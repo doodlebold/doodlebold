@@ -46,10 +46,10 @@ constexpr DWORD kUiLimitsOfEveryWindows = JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJEC
                                           JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS |
                                           JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_EXITWINDOWS;
 
-// JOB_OBJECT_UILIMIT_ALL is all the limits the SDK Doodlebold was built with has, and grows with it. A Windows older than one of them
-// refuses the lot, and then gets all it knows.
+// JOB_OBJECT_UILIMIT_ALL is all the limits the SDK Doodlebold was built with has, and each SDK adds its new ones as the next higher
+// bits. A Windows older than one of them refuses the lot, so the newest is left out until it has only those it knows.
 bool limitUi(HANDLE job) {
-    for (const DWORD limits : {DWORD{JOB_OBJECT_UILIMIT_ALL}, kUiLimitsOfEveryWindows}) {
+    for (DWORD limits = JOB_OBJECT_UILIMIT_ALL; limits >= kUiLimitsOfEveryWindows; limits >>= 1) {
         JOBOBJECT_BASIC_UI_RESTRICTIONS ui{};
         ui.UIRestrictionsClass = limits;
         if (SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui, sizeof ui))
