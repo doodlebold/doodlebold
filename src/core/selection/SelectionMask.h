@@ -64,6 +64,10 @@ public:
     void writeRow(int y, int x0, int n, const std::uint16_t* values);
     void squeeze();
     const std::unordered_map<TileCoord, SelectionTilePtr, TileCoordHash>& tiles() const { return m_tiles; }
+    // The bytes its tiles take, the shared full tile's apart; and what they would take if every tile held values of its own, the
+    // most it can come to while it is written, before squeeze().
+    std::int64_t allocated() const;
+    std::int64_t allocatedIfNoneShared() const { return std::int64_t{tilesX()} * tilesY() * std::int64_t{sizeof(SelectionTile)}; }
 
     QImage toImage(const QRect& r) const;
     QImage toImage() const { return toImage(rect()); }

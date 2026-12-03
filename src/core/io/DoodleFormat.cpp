@@ -1025,7 +1025,7 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
     return {};
 }
 
-FileResult<SelectionMask> readCoverage(ByteReader& r, const QSize& size, const QString& what) {
+FileResult<SelectionMask> readCoverage(ByteReader& r, const QSize& size, file_limits::DecodeBudget& budget, const QString& what) {
     using R = FileResult<SelectionMask>;
     SelectionMask mask(size);
     const std::uint32_t count = r.u32();
@@ -1053,6 +1053,9 @@ FileResult<SelectionMask> readCoverage(ByteReader& r, const QSize& size, const Q
             return R::failure(corrupt(QStringLiteral("(%1 tile list)").arg(what)));
         if (tx < 0 || ty < 0 || tx >= mask.tilesX() || ty >= mask.tilesY() || !seen.insert({tx, ty}).second)
             return R::failure(corrupt(QStringLiteral("(%1 tile position)").arg(what)));
+        // A full tile is the one they all share, except on the canvas's edge.
+        if ((blob || mask.isEdgeTile(tx, ty)) && !budget.take(sizeof(SelectionTile)))
+            return R::failure({FileError::Kind::TooLarge, QStringLiteral("(%1)").arg(what)});
         pending.push_back({tx, ty, blob, length});
     }
     if (!r.atEnd())
@@ -1091,20 +1094,20 @@ FileResult<SelectionMask> readCoverage(ByteReader& r, const QSize& size, const Q
     return mask;
 }
 
-FileResult<SelectionMask> readSelectionChunk(const Chunk& chunk, const QSize& size) {
+FileResult<SelectionMask> readSelectionChunk(const Chunk& chunk, const QSize& size, file_limits::DecodeBudget& budget) {
     ByteReader r(chunk.payload, ByteOrder::Little);
-    auto mask = readCoverage(r, size, QStringLiteral("the selection"));
+    auto mask = readCoverage(r, size, budget, QStringLiteral("the selection"));
     if (mask && mask.value().isEmpty())
         return FileResult<SelectionMask>::failure(corrupt(QStringLiteral("(the selection is empty)")));
     return mask;
 }
 
 // A layer mask: the layer's id, then its tiles. Unlike a selection it may be empty (it hides the whole layer).
-FileResult<> readMaskChunk(const Chunk& chunk, LayerNode& layer, const QSize& size) {
+FileResult<> readMaskChunk(const Chunk& chunk, LayerNode& layer, const QSize& size, file_limits::DecodeBudget& budget) {
     ByteReader r(chunk.payload, ByteOrder::Little);
     if (r.u32() != layer.props.id.value() || !r.ok())
         return FileResult<>::failure(corrupt(QStringLiteral("(mask chunk does not match the layer list)")));
-    auto mask = readCoverage(r, size, QStringLiteral("the mask of layer \"%1\"").arg(layer.props.name));
+    auto mask = readCoverage(r, size, budget, QStringLiteral("the mask of layer \"%1\"").arg(layer.props.name));
     if (!mask)
         return FileResult<>::failure(mask.error());
     layer.mask = mask.value();
@@ -1215,7 +1218,7 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
     Manifest description = parsed.value();
     DocumentContent& content = description.content;
 
-    file_limits::DecodeBudget budget;  // every layer's pixels, the canvas's and the frames' together
+    file_limits::DecodeBudget budget;  // every layer's pixels and mask, the canvas's and the frames', and the selection together
     // The pixels of a list of layers: LAYR (and LMSK) per raster layer in list order, then the folders' masks.
     const auto readPixels = [&](std::vector<LayerNode>& nodes) -> std::optional<FileError> {
         std::unordered_map<LayerId, LayerNode*> byId;
@@ -1246,7 +1249,7 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
                     return maskChunk.error();
                 if (!maskChunk.value().is(kMaskChunk))
                     return corrupt(QStringLiteral("(the mask of layer \"%1\" is missing)").arg(layer->props.name));
-                if (auto done = readMaskChunk(maskChunk.value(), *layer, content.size()); !done)
+                if (auto done = readMaskChunk(maskChunk.value(), *layer, content.size(), budget); !done)
                     return done.error();
             }
         }
@@ -1259,7 +1262,7 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
                 return maskChunk.error();
             if (!maskChunk.value().is(kMaskChunk))
                 return corrupt(QStringLiteral("(the mask of folder \"%1\" is missing)").arg(folder.props.name));
-            if (auto done = readMaskChunk(maskChunk.value(), folder, content.size()); !done)
+            if (auto done = readMaskChunk(maskChunk.value(), folder, content.size(), budget); !done)
                 return done.error();
         }
         return std::nullopt;
@@ -1276,7 +1279,7 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
             return R::failure(chunk.error());
         if (!chunk.value().is(kSelectionChunk))
             return R::failure(corrupt(QStringLiteral("(the selection is missing)")));
-        auto mask = readSelectionChunk(chunk.value(), content.size());
+        auto mask = readSelectionChunk(chunk.value(), content.size(), budget);
         if (!mask)
             return R::failure(mask.error());
         content.state.selection = mask.value();
