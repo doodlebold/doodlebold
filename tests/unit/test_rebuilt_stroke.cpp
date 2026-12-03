@@ -1257,10 +1257,12 @@ TEST(StrokeMemory, ACustomAmountIsUsedInPlaceOfAutomatic) {
 
 // With "Keep brushes within this memory" off, a brush is never limited as it starts, but a stroke that runs out still stops.
 TEST(StrokeMemory, WithBrushesNotKeptWithinAStrokeIsntLimitedButStillStops) {
+    // Less than any process holds, so the stroke has run out from its first look. One on so small a canvas takes too little itself to
+    // be sure of running out of a margin over what the process holds, however wide its brush.
+    constexpr std::int64_t kLessThanHeld = 1;
     QStringList messages;
     {
-        stroke_memory::giveBackFreed();
-        UsableGuard tight(stroke_memory::heldBytes() + stroke_memory::estimateBytes(marker(200), QSize(200, 80)));
+        UsableGuard spent(kLessThanHeld);
         stroke_memory::setPolicy({0, false});
         EXPECT_FALSE(stroke_memory::sizeLimit(marker(30000), QSize(200, 80)));
         paintedLine(marker(30000), &messages);
