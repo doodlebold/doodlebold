@@ -854,6 +854,31 @@ TEST(Background, AnEraserGivesTheSamePixels) {
     expectTheSameInBackground(settings);
 }
 
+// The blocks a zoomed-out view shows come with the frames, and the lift's and end's frames are shown without taking them. Kept,
+// they came out with the next stroke's first frame as that frame's level: a level-1 block (32² pixels) put where a level-2 view
+// has room for 16², past the end of the compositor's buffer.
+TEST(Background, ANewStrokeShowsNoBlocksOfTheLastOne) {
+    TiledImage target(QSize(460, 120));
+    RebuiltStroke stroke;
+    stroke.paintInBackground({}, {});
+    for (const int level : {1, 2}) {
+        stroke.begin(&target, Qt::black, pencil(400), timed(30, 0.5, 0));
+        stroke.setViewLevel(level);
+        int shownLevel = -1;
+        EXPECT_TRUE(stroke.takeShownBlocks(shownLevel).empty()) << "at level " << level;
+        for (int i = 1; i <= 30; ++i) {
+            stroke.add(timed(30 + i * 12.0, 0.5, i * 8u));
+            if (i % 5 == 0) {  // shown as a canvas does (StrokeController::reportShown)
+                stroke.waitUntilCaughtUp();
+                (void)stroke.showNow();
+                (void)stroke.takeShownBlocks(shownLevel);
+            }
+        }
+        stroke.lift();
+        (void)stroke.end();
+    }
+}
+
 namespace {
 
 // A stroke shown after every pen event once its thread has caught up, so each event's stamps are merged in a frame of their own.
@@ -1232,10 +1257,12 @@ TEST(StrokeMemory, ACustomAmountIsUsedInPlaceOfAutomatic) {
 
 // With "Keep brushes within this memory" off, a brush is never limited as it starts, but a stroke that runs out still stops.
 TEST(StrokeMemory, WithBrushesNotKeptWithinAStrokeIsntLimitedButStillStops) {
+    // Less than any process holds, so the stroke has run out from its first look. One on so small a canvas takes too little itself to
+    // be sure of running out of a margin over what the process holds, however wide its brush.
+    constexpr std::int64_t kLessThanHeld = 1;
     QStringList messages;
     {
-        stroke_memory::giveBackFreed();
-        UsableGuard tight(stroke_memory::heldBytes() + stroke_memory::estimateBytes(marker(200), QSize(200, 80)));
+        UsableGuard spent(kLessThanHeld);
         stroke_memory::setPolicy({0, false});
         EXPECT_FALSE(stroke_memory::sizeLimit(marker(30000), QSize(200, 80)));
         paintedLine(marker(30000), &messages);
