@@ -22,7 +22,6 @@
 #endif
 #include <windows.h>
 
-#include <fcntl.h>
 #include <io.h>
 #else
 #include <dlfcn.h>
@@ -35,8 +34,8 @@ using namespace doodlebold::plugin_host;
 
 namespace {
 
-// How long the helper waits with nothing to do before it ends: the owner's choice, so a plugin used again soon needn't start again,
-// and one not used doesn't keep its memory.
+// How long the helper waits with nothing to do before it ends: long enough that a plugin used again soon needn't start again,
+// short enough that one not used doesn't keep its memory.
 constexpr int kIdleExitMs = 60000;
 
 // ---- Standard input and output ----
@@ -409,17 +408,17 @@ bool keepProtocolStreams() {
 // the messages.
 const char* setStandardStreamsAside() {
 #ifdef _WIN32
-    // A C library the plugin brings takes its streams from these as it loads.
-    const HANDLE null = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (null == INVALID_HANDLE_VALUE)
-        return "the helper can't open the null device";
+    // Doodlebold gave it open, as standard error: the AppContainer may not be let open it here. A C library the plugin brings takes
+    // its streams from these as it loads.
+    const HANDLE null = GetStdHandle(STD_ERROR_HANDLE);
+    if (!null || null == INVALID_HANDLE_VALUE)
+        return "the helper was given no null device";
     if (!SetStdHandle(STD_INPUT_HANDLE, null) || !SetStdHandle(STD_OUTPUT_HANDLE, null))
         return "the helper can't set its standard streams aside";
 #ifndef _MSC_VER
     // MinGW's C library is a system library the plugin may share, with its streams open already. Built with MSVC, the helper's
     // own is linked in (/MT), so no plugin's is ever the same one.
-    const int crtNull = _open("NUL", _O_RDWR);
-    if (crtNull < 0 || _dup2(crtNull, 0) != 0 || _dup2(crtNull, 1) != 0)
+    if (_dup2(2, 0) != 0 || _dup2(2, 1) != 0)  // 2 is standard error
         return "the helper can't set its C library's standard streams aside";
 #endif
     return nullptr;

@@ -210,7 +210,9 @@ std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& p
     }
     SetHandleInformation(toChild, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(fromChild, HANDLE_FLAG_INHERIT, 0);
-    HANDLE nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherited, OPEN_EXISTING, 0, nullptr);
+    // The helper puts its standard input and output on this too, so it reads as well: not every Windows lets a process in an
+    // AppContainer open the null device itself, and a handle it inherits needs no such right.
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherited, OPEN_EXISTING, 0, nullptr);
 
     SIZE_T listSize = 0;
     InitializeProcThreadAttributeList(nullptr, 2, 0, &listSize);
