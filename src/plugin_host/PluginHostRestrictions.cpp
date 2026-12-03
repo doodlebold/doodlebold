@@ -39,6 +39,27 @@ std::uint64_t memoryLimit(int argc, char** argv) {
 
 #ifdef _WIN32
 
+namespace {
+
+// The limits on windows, the clipboard and the desktop that every Windows Doodlebold runs on knows.
+constexpr DWORD kUiLimitsOfEveryWindows = JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD |
+                                          JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS |
+                                          JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_EXITWINDOWS;
+
+// JOB_OBJECT_UILIMIT_ALL is all the limits the SDK Doodlebold was built with has, and grows with it. A Windows older than one of them
+// refuses the lot, and then gets all it knows.
+bool limitUi(HANDLE job) {
+    for (const DWORD limits : {DWORD{JOB_OBJECT_UILIMIT_ALL}, kUiLimitsOfEveryWindows}) {
+        JOBOBJECT_BASIC_UI_RESTRICTIONS ui{};
+        ui.UIRestrictionsClass = limits;
+        if (SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui, sizeof ui))
+            return true;
+    }
+    return false;
+}
+
+}
+
 const char* restrictBeforeLoading(int argc, char** argv) {
     HANDLE token = nullptr;
     DWORD inContainer = 0, size = 0;
@@ -60,11 +81,12 @@ const char* restrictBeforeLoading(int argc, char** argv) {
         limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
         limits.ProcessMemoryLimit = static_cast<SIZE_T>(most);
     }
-    JOBOBJECT_BASIC_UI_RESTRICTIONS ui{};
-    ui.UIRestrictionsClass = JOB_OBJECT_UILIMIT_ALL;
-    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits) ||
-        !SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui, sizeof ui) || !AssignProcessToJobObject(job, GetCurrentProcess()))
-        return "the helper's job can't be set up";
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits))
+        return "the helper's memory and processes can't be limited";
+    if (!limitUi(job))
+        return "the helper can't be kept from windows and the clipboard";
+    if (!AssignProcessToJobObject(job, GetCurrentProcess()))
+        return "the helper can't join its job";
     return nullptr;
 }
 
