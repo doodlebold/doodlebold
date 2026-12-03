@@ -49,6 +49,10 @@ void savePluginChoice(const QString& hash, const QString& path, PluginChoice cho
 // as module+offset (CrashReport.cpp), so a crash inside a plugin names its file.
 QStringList pluginsNamedIn(const QString& crashReport, const QStringList& paths);
 
+// The plugin files in `folders` with what the user said about each, loading none: for a start without plugins, whose Options still
+// turns them on and off. A file that can't be read is left out.
+std::vector<FoundPlugin> findFormatPlugins(const QStringList& folders = pluginFolders(), const PluginChoiceOf& choiceOf = savedPluginChoice);
+
 // Loads the format plugins (plugins/include/doodlebold/format_plugin.h) in `folders` that `choiceOf` says were allowed, in order and
 // by file name, and adds their formats to `registry` after the built-in ones. A plugin is hashed before it is loaded, and runs in a
 // process of its own (PluginHost), from a copy checked against that hash: its code never runs in Doodlebold. Those unasked or

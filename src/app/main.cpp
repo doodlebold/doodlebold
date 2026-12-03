@@ -61,14 +61,16 @@ int main(int argc, char* argv[]) {
     }
 
     // Format plugins join Open and Save before the window lists the formats: those the user allowed, unless they start without any
-    // (Shift held, or --no-plugins) to get past one that keeps the program from starting. One the last crash was in waits for
-    // their say (MainWindow::askAboutPlugins).
+    // (Shift held, or --no-plugins) to get past one that keeps the program from starting: then they are only listed, so Options can
+    // turn it off. One the last crash was in waits for their say (MainWindow::askAboutPlugins).
     QStringList arguments = QApplication::arguments().mid(1);
     const bool withoutPlugins =
         arguments.removeAll(kNoPluginsArgument) > 0 || QGuiApplication::queryKeyboardModifiers().testFlag(Qt::ShiftModifier);
     const QString crashed = doodlebold::crash_report::takeNewReport();
     doodlebold::io::PluginLoadReport plugins;
-    if (!withoutPlugins)
+    if (withoutPlugins)
+        plugins.found = doodlebold::io::findFormatPlugins();
+    else
         plugins = doodlebold::io::loadFormatPlugins(doodlebold::FormatRegistry::instance(), doodlebold::io::pluginFolders(),
                                                     doodlebold::io::savedPluginChoice,
                                                     doodlebold::io::pluginsNamedIn(crashed, doodlebold::io::pluginFiles()));

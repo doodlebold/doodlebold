@@ -661,8 +661,10 @@ void MainWindow::setPlugins(io::PluginLoadReport plugins, bool startedWithout) {
 }
 
 void MainWindow::askAboutPlugins() {
-    if (m_startedWithoutPlugins)
+    if (m_startedWithoutPlugins) {
         showError(tr("Doodlebold started without its plugins (Shift was held, or --no-plugins)."));
+        return;  // a yes would load one
+    }
     const qsizetype notesBefore = m_plugins.notes.size();
     for (io::FoundPlugin& plugin : m_plugins.found) {
         if (plugin.heldBack) {

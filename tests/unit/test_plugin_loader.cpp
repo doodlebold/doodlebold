@@ -338,6 +338,27 @@ TEST(PluginLoader, OnlyAllowedPluginsAreLoaded) {
     EXPECT_EQ(allowed.loaded, QStringList{QStringLiteral("Farbfeld")});
 }
 
+// A library left loaded can't be opened for writing on Windows, and a file that is no library at all is listed as readily: the files
+// are only read.
+TEST(PluginLoader, FindingPluginsListsThemWithTheirChoicesAndLoadsNone) {
+    QTemporaryDir dir;
+    const QString farbfeld = QDir(exampleFolder()).entryInfoList(QDir::Files).value(0).absoluteFilePath();
+    const QString copy = dir.filePath(QFileInfo(farbfeld).fileName());
+    const QString broken = dir.filePath(QStringLiteral("zz-broken.") + QFileInfo(farbfeld).suffix());
+    ASSERT_TRUE(QFile::copy(farbfeld, copy));
+    writeAll(broken, "not a library");
+    const auto found = io::findFormatPlugins({dir.path()}, [&](const QString& hash) {
+        return hash == io::pluginHash(copy) ? io::PluginChoice::Allowed : io::PluginChoice::Unasked;
+    });
+    ASSERT_EQ(found.size(), 2u);
+    EXPECT_EQ(found[0].path, copy);
+    EXPECT_EQ(found[0].hash, io::pluginHash(farbfeld));
+    EXPECT_EQ(found[0].choice, io::PluginChoice::Allowed);
+    EXPECT_EQ(found[1].path, broken);
+    EXPECT_EQ(found[1].choice, io::PluginChoice::Unasked);
+    EXPECT_TRUE(QFile(copy).open(QIODevice::ReadWrite));
+}
+
 TEST(PluginLoader, AChangedFileIsAskedAboutAgain) {
     QTemporaryDir dir;
     const QString farbfeld = QDir(exampleFolder()).entryInfoList(QDir::Files).value(0).absoluteFilePath();
