@@ -186,6 +186,14 @@ QStringList pluginFiles(const QStringList& folders) {
     return files;
 }
 
+std::vector<FoundPlugin> findFormatPlugins(const QStringList& folders, const PluginChoiceOf& choiceOf) {
+    std::vector<FoundPlugin> found;
+    for (const QString& path : pluginFiles(folders))
+        if (const QString hash = pluginHash(path); !hash.isEmpty())
+            found.push_back({path, hash, choiceOf(hash)});
+    return found;
+}
+
 PluginLoadReport loadFormatPlugins(FormatRegistry& registry, const QStringList& folders, const PluginChoiceOf& choiceOf,
                                    const QStringList& heldBack) {
     PluginLoadReport report;
