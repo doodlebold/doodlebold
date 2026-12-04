@@ -108,6 +108,8 @@ public:
     explicit RoundTipEvaluator(const RoundTip& tip, Threads threads = Threads::Workers);
     // What a mixing tip paints on, a copy of which it takes, and the paint it lays.
     void readFrom(const TiledImage* layer, const StrokePaint& paint);
+    // Where stamps are laid (StampLayer::stayWithin); a tip that mixes stays within the layer it reads from.
+    void stayWithin(const QRect& canvas);
     // For a mixing tip: the layer's tile as it's painted so far, which the stroke shows in place of merging. Otherwise null.
     TilePtr paintedTile(TileCoord coord) const;
     // And its outline at each pixel there (DabPainter::outline), or null.

@@ -4,19 +4,26 @@
 #include "core/util/ThreadPriority.h"
 
 #include <algorithm>
+#include <thread>
 #include <utility>
 
 namespace doodlebold {
 
 EffectJob::EffectJob(std::shared_ptr<const EffectSource> source, const EffectSettings& settings, const QRect& focus)
     : m_source(std::move(source)), m_settings(settings) {
-    m_thread = std::thread([this, focus] { run(focus); });
+    std::thread([this, focus, end = m_end] {
+        run(focus);
+        {
+            std::scoped_lock lock(end->mutex);
+            end->reached.store(true);
+        }
+        end->signal.notify_all();
+    }).detach();
 }
 
 EffectJob::~EffectJob() {
     cancel();
-    if (m_thread.joinable())
-        m_thread.join();
+    wait();
 }
 
 void EffectJob::cancel() {
@@ -24,13 +31,13 @@ void EffectJob::cancel() {
 }
 
 bool EffectJob::wait(std::chrono::milliseconds timeout) {
-    std::unique_lock lock(m_mutex);
-    return m_finishedSignal.wait_for(lock, timeout, [this] { return m_finished.load(); });
+    std::unique_lock lock(m_end->mutex);
+    return m_end->signal.wait_for(lock, timeout, [this] { return isFinished(); });
 }
 
 void EffectJob::wait() {
-    std::unique_lock lock(m_mutex);
-    m_finishedSignal.wait(lock, [this] { return m_finished.load(); });
+    std::unique_lock lock(m_end->mutex);
+    m_end->signal.wait(lock, [this] { return isFinished(); });
 }
 
 double EffectJob::progress() const {
@@ -45,7 +52,8 @@ std::vector<EffectTile> EffectJob::take() {
     return std::exchange(m_ready, {});
 }
 
-// On threads of lower priority, leaving the interface a core: the job's own plus helpers, each taking the next item.
+// On threads that give way to the interface (lowerThisThreadsPriority) and leave it a core: the job's own plus helpers, each taking
+// the next item.
 void EffectJob::parallel(int n, const std::function<void(int)>& item) {
     std::atomic<int> next{0};
     const auto work = [&] {
@@ -82,11 +90,6 @@ void EffectJob::run(QRect focus) {
         }
         ++m_done;
     });
-    {
-        std::scoped_lock lock(m_mutex);
-        m_finished.store(true);
-    }
-    m_finishedSignal.notify_all();
 }
 
 }

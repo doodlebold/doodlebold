@@ -77,13 +77,14 @@ TiledImage layerFromImage(const QImage& picture) {
     return out;
 }
 
-std::optional<TiledImage> layerWithin(file_limits::DecodeBudget& budget, const QSize& canvas, const QRect& rect, const FillTile& fill) {
+std::optional<TiledImage> layerWithin(file_limits::DecodeBudget& budget, const QSize& canvas, const QRect& rect, const FillTile& fill,
+                                      PastCanvas past) {
     TiledImage out(canvas);
-    const QRect area = rect.intersected(out.rect());
+    const QRect area = rect.intersected(past == PastCanvas::Keep ? out.paintArea() : out.rect());
     if (area.isEmpty())
         return out;
     const QRect range = out.tileRange(area);
-    std::vector<std::shared_ptr<Tile>> tiles(std::size_t(range.width()) * std::size_t(range.height()));
+    std::vector<TilePtr> tiles(std::size_t(range.width()) * std::size_t(range.height()));
     std::atomic<bool> spent{false};
     parallelFor(int(tiles.size()), [&](int i) {
         if (spent)
@@ -98,7 +99,7 @@ std::optional<TiledImage> layerWithin(file_limits::DecodeBudget& budget, const Q
         if (!tile)
             spent = true;
         else if (fill(*tile, tx, ty, TiledImage::tileRect(tx, ty).intersected(area)))
-            tiles[std::size_t(i)] = std::move(tile);
+            tiles[std::size_t(i)] = budget.kept(std::move(tile));
         else
             budget.giveBack(sizeof(Tile));
     });

@@ -14,6 +14,7 @@ add_executable(doodlebold_unit_tests
   unit/test_brush_settings.cpp
   unit/test_clone_stamp.cpp
   unit/test_quick_shape.cpp
+  unit/test_maths.cpp
   unit/test_stroke_smoother.cpp
   unit/test_rebuilt_stroke.cpp
   unit/test_event_backlog.cpp
@@ -112,7 +113,8 @@ add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel
 target_link_libraries(doodlebold_ui_tests PRIVATE doodlebold_ui GTest::gtest $<$<PLATFORM_ID:Windows>:dbghelp>)
 doodlebold_set_warnings(doodlebold_ui_tests)
 target_compile_definitions(doodlebold_ui_tests PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
-# Eight shards run side by side; each gets its own home so the tests that reset settings never meet.
+# Eight shards run side by side; each gets its own home so the tests that reset settings never meet. DOODLEBOLD_UI_SHARD does the
+# same on Windows, for the program a test starts too, which runs without gtest's sharding.
 set(DOODLEBOLD_UI_SHARDS 8)
 # Qt's own Linux builds have no OpenGL in the offscreen platform: there the UI tests need xcb on a virtual X display.
 set(DOODLEBOLD_UI_TEST_PLATFORM "offscreen" CACHE STRING "Qt platform the UI tests run on")
@@ -122,7 +124,7 @@ foreach(shard RANGE ${last_shard})
   file(MAKE_DIRECTORY "${home}")
   add_test(NAME doodlebold_ui_tests_${shard} COMMAND doodlebold_ui_tests)
   set_tests_properties(doodlebold_ui_tests_${shard} PROPERTIES LABELS ui ENVIRONMENT
-    "QT_QPA_PLATFORM=${DOODLEBOLD_UI_TEST_PLATFORM};GTEST_TOTAL_SHARDS=${DOODLEBOLD_UI_SHARDS};GTEST_SHARD_INDEX=${shard};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
+    "QT_QPA_PLATFORM=${DOODLEBOLD_UI_TEST_PLATFORM};GTEST_TOTAL_SHARDS=${DOODLEBOLD_UI_SHARDS};GTEST_SHARD_INDEX=${shard};DOODLEBOLD_UI_SHARD=${shard};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
 endforeach()
 
 if(DOODLEBOLD_BUILD_BENCHES)
@@ -187,7 +189,7 @@ add_executable(doodlebold_brush_pixels unit/brush_pixels.cpp)
 target_link_libraries(doodlebold_brush_pixels PRIVATE doodlebold_core)
 target_compile_definitions(doodlebold_brush_pixels PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 doodlebold_set_warnings(doodlebold_brush_pixels)
-# checksums.txt is Linux x86-64's with glibc; a platform whose maths library rounds differently names its own (unit/brush_pixels.cpp).
+# checksums.txt serves every platform; one that still paints differently can name its own (unit/brush_pixels.cpp).
 set(DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS "checksums.txt" CACHE STRING "The checksum file in tests/fixtures/brush-pixels to compare with")
 set(brush_pixels_check doodlebold_brush_pixels --check ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/brush-pixels
     --checksums ${DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS} --out ${CMAKE_CURRENT_BINARY_DIR}/brush-pixels-differences)
@@ -209,10 +211,11 @@ foreach(cores 2 4)
   set_tests_properties(brush_pixels_on_${cores}_cores PROPERTIES LABELS brush-pixels-cores RUN_SERIAL TRUE)
 endforeach()
 
-# The Python tools' own tests (among them the brush pictures no golden case paints) and the UI theme-token lint (tools/lint_ui_theme_tokens.py).
+# The Python tools' own tests (among them the brush pictures no golden case paints) and the lints of the UI's theme tokens and the painting's maths.
 find_package(Python3 3.10 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME tool_scripts COMMAND Python3::Interpreter -B -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/tests)
   add_test(NAME ui_theme_tokens COMMAND Python3::Interpreter -B ${CMAKE_SOURCE_DIR}/tools/lint_ui_theme_tokens.py)
-  set_tests_properties(tool_scripts ui_theme_tokens PROPERTIES LABELS tool-scripts)
+  add_test(NAME painting_maths COMMAND Python3::Interpreter -B ${CMAKE_SOURCE_DIR}/tools/lint_painting_maths.py)
+  set_tests_properties(tool_scripts ui_theme_tokens painting_maths PROPERTIES LABELS tool-scripts)
 endif()

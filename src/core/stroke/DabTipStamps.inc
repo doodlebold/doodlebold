@@ -145,7 +145,7 @@ void DabPainter::prepareWholeStamps(const Dab& dab) {
             whole.along = &alongTable(std::max(double(stamp.rampWidth), 1.0) /
                                       std::max(double(stamp.radius), 1e-3));  // its core's outline is whole anyway
         else if (m_mixing.passLength > 0.0)
-            whole.passed = -std::log1p(-std::min(mark.shape, kMostPassedShape)) *
+            whole.passed = -maths::log1p(-std::min(mark.shape, kMostPassedShape)) *
                            static_cast<float>(stamp.step / (m_mixing.passLength * outerOf(stamp)));
     }
     if (m_tip.skirtNeighbours <= 0)
@@ -629,7 +629,7 @@ const std::vector<float>& DabPainter::alongTable(double ratio) {
         double sum = 0.0;
         for (int j = 0; j < kAlongSteps; ++j) {
             const double t = (j + 0.5) * step;
-            const double d = std::hypot(r, t);
+            const double d = maths::hypot(r, t);
             sum += slope(d) / d;
         }
         table[static_cast<std::size_t>(k)] = static_cast<float>(sum * step / std::numbers::pi);
@@ -675,7 +675,7 @@ void DabPainter::prepareMarkerStamps(const Dab& dab) {
         const double diameter = std::max(2.0 * static_cast<double>(stamp.radius), 1.0);
         const double atEdge =
             kMarkerSpacingDiameter + (kMarkerSpacingDiameterFirm - kMarkerSpacingDiameter) * std::clamp(m_tip.edge, 0, 4) / 4.0;
-        const double perOld = kMarkerStampsPerOldStamp * std::max(std::pow(diameter / atEdge, -kMarkerSpacingPower), kMarkerSpacingLeast);
+        const double perOld = kMarkerStampsPerOldStamp * std::max(maths::pow(diameter / atEdge, -kMarkerSpacingPower), kMarkerSpacingLeast);
         prepared.weight = static_cast<float>(stamp.weight / perOld);  // the event-laid Marker doesn't climb
         const float own = stamp.opacity;
         const float weight = prepared.weight;
@@ -696,7 +696,7 @@ void DabPainter::prepareMarkerStamps(const Dab& dab) {
     float laid = 0.0f;
     for (const MarkerStamp& prepared : m_markerStamps)
         laid += prepared.laidWhole;
-    m_meltAllWhole = std::min(-std::expm1(-laid) * m_melt, 1.0f);
+    m_meltAllWhole = std::min(-maths::expm1(-laid) * m_melt, 1.0f);
 }
 
 void DabPainter::layMarkerPixel(const Dab& dab, const Premultiplied& paint, Laying& laying, int x, int y, MarkerClimb* climb,
@@ -768,7 +768,7 @@ void DabPainter::layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying&
     // Where every stamp is whole, the paint laid is the same sum everywhere, so its melt is the dab's. Where nothing was under the
     // stroke, the melt, which changes only colour, leaves nothing as nothing, so the blur isn't read.
     if ((m_wet || m_coarseWet) && !(m_mixing.meltColourOnly && reach.under[index] == Premultiplied{})) {
-        const float melt = allWhole ? m_meltAllWhole : std::min(-std::expm1(-laid) * m_melt, 1.0f);
+        const float melt = allWhole ? m_meltAllWhole : std::min(-maths::expm1(-laid) * m_melt, 1.0f);
         if (melt > 0.0f && reach.under.owned())
             softenUnder(reach.under[index], m_wet ? m_wet->at(x, y) : m_coarseWet->at(x, y), melt);
     }

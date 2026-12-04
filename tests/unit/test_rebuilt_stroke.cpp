@@ -12,6 +12,7 @@
 #include "core/stroke/StrokeWorker.h"
 
 #include "core/util/ThreadPriority.h"
+#include "core/util/WorkerPool.h"
 
 #include <gtest/gtest.h>
 
@@ -24,9 +25,17 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#elif defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -34,6 +43,7 @@
 #include <tuple>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 using namespace doodlebold;
 
@@ -1148,15 +1158,63 @@ TEST(BackgroundLift, CancellingAStrokeStillPaintingDoesntWaitForItAndLeavesNothi
     EXPECT_EQ(doc.projection(), before);
 }
 
+#if defined(__linux__) || defined(_WIN32)
+namespace {
+
+// How far the calling thread gives way: more the higher it is.
+int givesWayBy() {
 #ifdef __linux__
-TEST(ThreadPriority, AWorkerGivesWayToTheInterface) {
-    int niceness = 0;
-    std::thread worker([&niceness] {
+    return getpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)));
+#else
+    return -GetThreadPriority(GetCurrentThread());
+#endif
+}
+
+}
+
+TEST(ThreadPriority, AWorkerGivesWayToTheInterfaceExceptOnWindows) {
+    int worker = 0;
+    std::thread([&worker] {
         lowerThisThreadsPriority();
-        niceness = getpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)));
+        worker = givesWayBy();
+    }).join();
+#ifdef _WIN32
+    EXPECT_EQ(worker, givesWayBy());
+#else
+    EXPECT_GT(worker, givesWayBy()) << "and only the worker";
+#endif
+}
+
+TEST(ThreadPriority, AStrokeGivesWayToTheInterfaceExceptOnWindows) {
+    Document doc(QSize(200, 80), Qt::white);
+    StrokeController stroke(&doc);
+    std::atomic<bool> told{false};
+    std::atomic<int> strokes{0};
+    stroke.paintInBackground(
+        [&] {  // on the stroke's thread
+            strokes = givesWayBy();
+            told = true;
+        },
+        {});
+    ASSERT_TRUE(stroke.begin(timed(30, 0.5, 0), Qt::black, pencil()));
+    stroke.finish();
+    ASSERT_TRUE(told);
+    // Jobs enough, 1 ms each, for the pool's own threads to wake and take some from this one.
+    std::vector<int> jobs(64);
+    WorkerPool::forStrokes().run(static_cast<int>(jobs.size()), [&jobs](int i) {
+        jobs[static_cast<std::size_t>(i)] = givesWayBy();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     });
-    worker.join();
-    EXPECT_GT(niceness, getpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)))) << "and only the worker";
+    const int pools = *std::ranges::max_element(jobs);
+#ifdef _WIN32
+    EXPECT_EQ(strokes, givesWayBy());
+    EXPECT_EQ(pools, givesWayBy());
+#else
+    EXPECT_GT(strokes, givesWayBy());
+    if (WorkerPool::forStrokes().size() > 1) {
+        EXPECT_GT(pools, givesWayBy());
+    }
+#endif
 }
 #endif
 
@@ -1213,6 +1271,19 @@ TEST(StrokeMemory, TheLargestSizeThatFitsIsFound) {
     EXPECT_EQ(stroke_memory::largestSizeWithin(marker(2000), canvas, budget), 2000) << "a stroke that fits keeps its size";
 }
 
+// Painting stops at the canvas's edge, so a brush wider than the canvas holds no more for what lies past it.
+TEST(StrokeMemory, ABrushWiderThanASmallCanvasFits) {
+    constexpr std::int64_t kMiB = std::int64_t(1) << 20;
+    const QSize canvas(1000, 1000);
+    // `held`: the most each held at its peak there at 4000 px, over paint, in MiB.
+    EXPECT_EQ(stroke_memory::largestSizeWithin(marker(40000), canvas, 128 * kMiB), 40000);
+    for (const auto& [tool, held] : {std::pair{ToolType::Pencil, 17}, {ToolType::Brush, 23}, {ToolType::Marker, 19}, {ToolType::Smudge, 211}}) {
+        BrushSettings widest = defaultSettings(tool);
+        widest.size = BrushSettings::kMaxSize;
+        EXPECT_GE(stroke_memory::estimateBytes(widest, canvas), held * kMiB) << toolTypeKey(tool).toStdString();
+    }
+}
+
 TEST(StrokeMemory, AStrokeThatFitsPaintsExactlyAsWithNoLimit) {
     QImage unlimited;
     {
@@ -1257,10 +1328,12 @@ TEST(StrokeMemory, ACustomAmountIsUsedInPlaceOfAutomatic) {
 
 // With "Keep brushes within this memory" off, a brush is never limited as it starts, but a stroke that runs out still stops.
 TEST(StrokeMemory, WithBrushesNotKeptWithinAStrokeIsntLimitedButStillStops) {
+    // Less than any process holds, so the stroke has run out from its first look. One on so small a canvas takes too little itself to
+    // be sure of running out of a margin over what the process holds, however wide its brush.
+    constexpr std::int64_t kLessThanHeld = 1;
     QStringList messages;
     {
-        stroke_memory::giveBackFreed();
-        UsableGuard tight(stroke_memory::heldBytes() + stroke_memory::estimateBytes(marker(200), QSize(200, 80)));
+        UsableGuard spent(kLessThanHeld);
         stroke_memory::setPolicy({0, false});
         EXPECT_FALSE(stroke_memory::sizeLimit(marker(30000), QSize(200, 80)));
         paintedLine(marker(30000), &messages);

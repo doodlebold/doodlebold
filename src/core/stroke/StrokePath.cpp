@@ -1,4 +1,5 @@
 #include "core/stroke/StrokePath.h"
+#include "core/util/Maths.h"
 
 #include <algorithm>
 #include <array>
@@ -20,7 +21,7 @@ constexpr double kFlattenStep = 0.5;
 constexpr int kMostFlattenSteps = 512;
 
 double lengthOf(QPointF v) {
-    return std::hypot(v.x(), v.y());
+    return maths::hypot(v.x(), v.y());
 }
 
 QPointF mix(QPointF a, QPointF b, double t) {

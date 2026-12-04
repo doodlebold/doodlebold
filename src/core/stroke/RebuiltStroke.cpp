@@ -2,6 +2,7 @@
 
 #include "core/brush/BrushResources.h"
 #include "core/stroke/Bristles.h"
+#include "core/util/Maths.h"
 #include "core/util/WorkerPool.h"
 
 #include <QPointer>
@@ -9,7 +10,6 @@
 #include <algorithm>
 #include <numbers>
 #include <array>
-#include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <memory>
@@ -21,6 +21,26 @@
 namespace doodlebold {
 
 namespace {
+
+// Painting stops at the canvas's edge. A tile reaching past it keeps there what the layer held before the stroke, which may be
+// content moved off the canvas; on the canvas it is the stroke's to the bit.
+TilePtr keptOnCanvas(TilePtr fresh, const TilePtr& before, TileCoord coord, const QRect& canvas) {
+    const QRect tile = coord.pixelRect();
+    if (!fresh || canvas.contains(tile))
+        return fresh;
+    auto kept = std::make_shared<Tile>(*fresh);
+    const QRect inside = tile.intersected(canvas).translated(-tile.topLeft());
+    for (int y = 0; y < Tile::kSize; ++y)
+        for (int x = 0; x < Tile::kSize; ++x)
+            if (!inside.contains(x, y)) {
+                Channel* p = kept->at(x, y);
+                if (before)
+                    std::copy_n(before->at(x, y), 4, p);
+                else
+                    std::fill_n(p, 4, Channel{0});
+            }
+    return kept;
+}
 
 // Every `/ 100.0` below turns a panel setting's percent into a share, and every `/ 255.0` an 8-bit value into one.
 // Sharpness's range: the full point F = 1 - exp(-kSoftDensity · (kHardDensity / kSoftDensity)^s), a "really soft" at 0 % with
@@ -185,10 +205,9 @@ constexpr double kBlurPower = 1.4;  // the 13 Blur mocks' least of 1 to 2
 constexpr double kBlurDensityPower = 1.3;  // the three Blur mocks below full Density, least of 1 to 2
 constexpr double kBlurBell = 0.5;
 constexpr double kBlurGrow = 1.3;
-// Smudge, fitted to the reference's: how far its middle moves of each step at pressure 0.8, how far out it
-// reaches, a share of the radius, and how it falls off across the stroke.
+// Smudge, fitted to the reference's: how far its middle moves of each step at pressure 0.8, and how it falls off across the stroke, out to
+// kSmudgeReach.
 constexpr double kSmudgeShare = 0.75;
-constexpr double kSmudgeReach = 0.75;
 constexpr double kSmudgeFalloff = 0.7;
 constexpr double kSmudgeStartingDensity = 90.0;  // %: Smudge's starting Density, which gives all of kSmudgeShare
 constexpr double kEraserHardness =
@@ -233,8 +252,8 @@ double fullAtFrom(const BrushSettings& settings) {
     const bool hard = settings.tool == ToolType::Pencil || settings.tool == ToolType::Clone || settings.tool == ToolType::Brush ||
                       settings.tool == ToolType::WaterColor || settings.tool == ToolType::PixelArtPen || eraserAsPencil(settings);
     const double sharpness = hard ? 1.0 : settings.tool == ToolType::Eraser ? kEraserHardness : sharpnessOf(settings);
-    const double density = kSoftDensity * std::pow(kHardDensity / kSoftDensity, sharpness);
-    return -std::expm1(-density);
+    const double density = kSoftDensity * maths::pow(kHardDensity / kSoftDensity, sharpness);
+    return -maths::expm1(-density);
 }
 
 // The five Shape buttons, from soft to hard, for the Pencil, and the Brush follows.
@@ -300,7 +319,7 @@ void shapeBrush(RoundTip& tip, const BrushSettings& settings) {
     tip.mixing.emptyIsOwnColour = true;
     tip.mixing.fuller = 1.0;
     tip.mixing.colourFadePower = kBrushFadePower;
-    tip.mixing.colourFadeMost = std::pow(kBrushSettledShare, kBrushSettledPower - tip.mixing.colourFadePower);
+    tip.mixing.colourFadeMost = maths::pow(kBrushSettledShare, kBrushSettledPower - tip.mixing.colourFadePower);
     tip.mixing.persistenceStamps = kBrushPersistenceStamps;
     tip.mixing.firmLetGo = kBrushFirmLetGo;
     tip.mixing.mixMemory = kBrushMixMemory;
@@ -436,7 +455,7 @@ void shapeBlur(RoundTip& tip, const BrushSettings& settings) {
     tip.mixing.wetBlurRadii = width * kBlurReachShare;
     tip.mixing.blurPasses = kBlurPasses;
     tip.mixing.gaussian = true;
-    tip.mixing.blurStrength = std::pow(std::clamp(settings.density / 100.0, 0.0, 1.0), kBlurDensityPower);
+    tip.mixing.blurStrength = maths::pow(std::clamp(settings.density / 100.0, 0.0, 1.0), kBlurDensityPower);
     if (width <= 0.0)
         tip.mixing.blurStrength = 0.0;  // Blur Width 0 doesn't blur, as the reference's doesn't
     tip.mixing.blurPower = kBlurPower;
@@ -786,7 +805,7 @@ QRect RebuiltStroke::begin(TiledImage* target, const QColor& color, const BrushS
         alsoKeep = [wholeDensity](float share) { return wholeCoatThroughPaper(share, wholeDensity); };
     m_paint.grain = grainFrom(settings.clamped(), settings.textureEraseLow && m_paint.mode == LayMode::Erase, std::move(alsoKeep));
     if (m_paint.grain && settings.clamped().textureScratch > 0)  // Scratch Prs.
-        m_paint.scratchDepth = static_cast<float>(kScratchDepth * std::pow(settings.clamped().textureScratch / 100.0, kScratchPower));
+        m_paint.scratchDepth = static_cast<float>(kScratchDepth * maths::pow(settings.clamped().textureScratch / 100.0, kScratchPower));
     m_paint.thinsCoat = settings.tool == ToolType::Brush;
 
     // The coat's top through the paper comes in with the paper's Intensity: at Intensity 0 the paper takes nothing, as the
@@ -915,6 +934,7 @@ QRect RebuiltStroke::begin(TiledImage* target, const QColor& color, const BrushS
         return {};
     }
     m_evaluator.emplace(tip);
+    m_evaluator->stayWithin(target->rect());
     if (tip.mixing.isOn() || tip.layDirect) {
         m_layerBefore = *target;
         m_evaluator->readFrom(&*m_layerBefore, m_paint);
@@ -1017,7 +1037,7 @@ TileMap RebuiltStroke::end() {
 }
 
 QRect RebuiltStroke::show() {
-    const QRect dirty = m_evaluator->takeDirty().intersected(m_target->paintArea());
+    const QRect dirty = m_evaluator->takeDirty().intersected(m_target->rect());
     std::vector<TileMergeJob> jobs;
     for (const TileCoord coord : m_evaluator->takeChangedTiles()) {
         if (dirty.intersects(coord.pixelRect()))
@@ -1027,14 +1047,14 @@ QRect RebuiltStroke::show() {
         return {};
     mergeTiles(jobs, m_paint);
     for (TileMergeJob& job : jobs)
-        m_target->setTile(job.coord.x, job.coord.y, std::move(job.fresh));
+        m_target->setTile(job.coord.x, job.coord.y, keptOnCanvas(std::move(job.fresh), job.before, job.coord, m_target->rect()));
     return dirty;
 }
 
 void RebuiltStroke::listTileToShow(TileCoord coord, std::vector<TileMergeJob>& jobs) {
     const TilePtr painted = m_evaluator->paintedTile(coord);
     const auto density = m_buffer.tiles().find(coord);
-    if (!painted && density == m_buffer.tiles().end())
+    if ((!painted && density == m_buffer.tiles().end()) || !m_target->rect().intersects(coord.pixelRect()))
         return;
     const SelectionTile* selected = m_selection ? m_selection->tile(coord.x, coord.y) : nullptr;
     if (m_selection && !selected)
@@ -1058,13 +1078,15 @@ QRect RebuiltStroke::showNow() {
     }
     for (auto& [coord, block] : frame.blocks)
         m_shownBlocks[coord] = std::move(block);
-    const QRect area = frame.area.intersected(m_target->paintArea());
+    const QRect area = frame.area.intersected(m_target->rect());
     // The shown region is made once from all the tiles' rects: adding them one by one costs more with each.
     std::vector<QRect> shown;
     shown.reserve(frame.tiles.size());
     for (auto& [coord, tile] : frame.tiles) {
-        m_before.try_emplace(coord, m_target->tileShared(coord.x, coord.y));
-        m_target->setTile(coord.x, coord.y, std::move(tile));
+        if (!m_target->rect().intersects(coord.pixelRect()))
+            continue;  // wholly past the canvas's edge, where painting doesn't reach
+        const auto [before, isNew] = m_before.try_emplace(coord, m_target->tileShared(coord.x, coord.y));
+        m_target->setTile(coord.x, coord.y, keptOnCanvas(std::move(tile), before->second, coord, m_target->rect()));
         if (const QRect part = coord.pixelRect().intersected(area); !part.isEmpty())
             shown.push_back(part);
     }

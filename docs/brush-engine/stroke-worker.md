@@ -30,3 +30,22 @@ reference's lateness.
   and alike on 2.
 - **The lot:** 4, 8 and 16 samples leave it 341, 213 and 109 ms behind on 4 cores (Water Color 1006, 769, 629), and against 8
   move Water Color's backlog cases by up to 41 and 78 levels.
+
+## The thread's priority
+
+**What it does.** The stroke's thread and the pool that helps it (`WorkerPool::forStrokes`) give way to the interface, so a heavy
+stroke never holds up the window. On Windows they run at normal priority (`lowerThisThreadsPriority`).
+
+**How it was chosen.** Linux's niceness leaves a thread a smaller share of a busy processor. Windows hands a core to the higher
+priority first, so a lower one waits for as long as any other program wants every core. Timed on Windows 11 with 16 threads,
+3 s strokes on a 4000 × 3000 canvas (the Pencil at 20 px, the Brush at 300 and 1000 px), 3 to 5 plays a setting:
+
+- **As many busy threads of other programs as the processor has:** at the lower priority no stroke was done in 55 s. At normal
+  priority each was done 13 to 37 ms after the lift, and the ink was typically 5 to 18 ms behind the pen, at worst 0.2 s.
+- **Twice as many:** the lower priority again never finished. Normal was done within 80 ms of the lift, the ink at worst 1.3 s
+  behind.
+- **Nothing else running,** on 2 and 4 cores and on all 16 threads: the frames, the pen's events and the ink took the
+  same at either priority.
+
+Raising the window's thread above normal as well made no steady difference to the frames or the pen's events, and the threads Qt
+starts from it (recovery copies, the timelapse) would have taken the higher priority too, so it stays at normal.

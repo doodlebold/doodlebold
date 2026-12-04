@@ -7,6 +7,7 @@
 #include "core/stroke/PaperGrain.h"
 #include "core/stroke/PressureCurve.h"
 #include "core/stroke/StrokeMerge.h"
+#include "core/util/Maths.h"
 #include "core/util/WorkerPool.h"
 
 #include <immintrin.h>
@@ -101,7 +102,7 @@ constexpr float kStampShapeSpread = 1.0f / 32.0f;
 constexpr float kStampSpreadCap = 16.0f / 255.0f;
 
 double distanceBetween(QPointF a, QPointF b) {
-    return std::hypot(a.x() - b.x(), a.y() - b.y());
+    return maths::hypot(a.x() - b.x(), a.y() - b.y());
 }
 
 double lerp(double a, double b, double t) {
@@ -159,7 +160,7 @@ const std::array<float, kNormalSteps + 1> kNormalTable = [] {
     std::array<float, kNormalSteps + 1> t{};
     for (int i = 0; i <= kNormalSteps; ++i)
         t[static_cast<std::size_t>(i)] =
-            static_cast<float>(0.5 * std::erfc(-(2.0 * kNormalReach * i / kNormalSteps - kNormalReach) / std::numbers::sqrt2));
+            static_cast<float>(0.5 * maths::erfc(-(2.0 * kNormalReach * i / kNormalSteps - kNormalReach) / std::numbers::sqrt2));
     return t;
 }();
 
@@ -173,7 +174,7 @@ float normalBelow(float x) {
 // The skirt's share at kSkirtSteps places over its reach, made once as the program starts, as kNormalTable is.
 const std::array<float, kSkirtSteps + 1> kSkirtTable = [] {
     std::array<float, kSkirtSteps + 1> t{};
-    const auto gaussian = [](double steps) { return std::exp(-steps * steps / (2.0 * kSkirtWidth * kSkirtWidth)); };
+    const auto gaussian = [](double steps) { return maths::exp(-steps * steps / (2.0 * kSkirtWidth * kSkirtWidth)); };
     const double end = gaussian(kSkirtReach);
     for (int i = 0; i <= kSkirtSteps; ++i)
         t[static_cast<std::size_t>(i)] = static_cast<float>((gaussian(kSkirtReach * i / kSkirtSteps) - end) / (1.0 - end));
@@ -321,7 +322,7 @@ float rimCeiling(const Stamp& stamp, float distance) {
 
 float densityOf(float opacity, float paint) {
     const float laid = opacity * paint;
-    return laid >= 1.0f ? kSolidDensity : std::min(-std::log1p(-laid), kSolidDensity);
+    return laid >= 1.0f ? kSolidDensity : std::min(-maths::log1p(-laid), kSolidDensity);
 }
 
 float oneStrokeOutline(float opacity, double fullAt, float strength) {
@@ -386,7 +387,7 @@ double opacityForLine(double radius, double band, int edge, double spacing, doub
                       bool easedRamp, bool ramped, bool skirted, int profile) {
     if (target <= 0.0)
         return 0.0;
-    const double wanted = target >= 1.0 ? double(kSolidDensity) : std::min(-std::log1p(-target), double(kSolidDensity));
+    const double wanted = target >= 1.0 ? double(kSolidDensity) : std::min(-maths::log1p(-target), double(kSolidDensity));
     Stamp stamp{QPointF(), static_cast<float>(radius),   static_cast<float>(band),      1.0f,
                 1.0,       static_cast<float>(edgeBlur), static_cast<float>(rampWidth), easedRamp};
     stamp.paintRamp = ramped && !skirted ? paintRampFor(spacing) : 0.0f;
@@ -510,7 +511,7 @@ StampWalk::Outline StampWalk::outlineOf(double radius) const {
     }
     const double soft = m_tip.softShare * radius / (1.0 - m_tip.softInset);
     const double base = m_tip.edgeBlur > 0.0 ? m_tip.edgeBlur : m_tip.rampWidth / kRampPerBlur;
-    const double blur = std::hypot(base, soft);
+    const double blur = maths::hypot(base, soft);
     if (m_tip.edgeBlur <= 0.0)
         return {0.0, blur * kRampPerBlur * kEasedRampWidth, true};
     return {blur, m_tip.rampWidth};
@@ -557,7 +558,7 @@ double StampWalk::opacityAt(const Place& place, double drawn) {
             std::clamp(m_tip.density, 0.0, 1.0) * (m_tip.brushDabLinear ? 1.0 : brushTargetShare(m_tip.brushDabRow, place.pressure));
         const double densityShare = std::clamp(place.shares.density, 0.0, 1.0);
         const double power = kWaterShapePressurePower[static_cast<std::size_t>(std::clamp(m_tip.brushDabRow, 0, 4))];
-        const double linear = m_tip.brushDabLinear ? m_tip.brushDabScale * std::pow(densityShare, power) : 1.0;
+        const double linear = m_tip.brushDabLinear ? m_tip.brushDabScale * maths::pow(densityShare, power) : 1.0;
         const auto steps = static_cast<std::int64_t>(std::lround(targetShare * kBrushTargetSteps));
         const auto key = std::make_tuple(m_tip.brushDabRow, m_tip.spacingShare, steps);
         auto found = m_brushDabOpacities.find(key);
@@ -577,7 +578,7 @@ double StampWalk::opacityAt(const Place& place, double drawn) {
         return std::min(target * place.shares.density, 1.0);
     }
     if (m_tip.profile >= 0 && target < 1.0)  // a line of the reference's dabs is that much lighter, in density, than its target
-        target = -std::expm1(std::log1p(-target) * profileLineShare(m_tip.profile));
+        target = -maths::expm1(maths::log1p(-target) * profileLineShare(m_tip.profile));
     const double bodyDrawn = std::max(body, m_tip.thinnestRadius);
     // Disable Density Control Assist: the full stamp's strength times pressure's share of Density, a line building up past it. On the
     // reference's slow ramp, Density on pressure, it leaves the 5th and 1st Shapes 0.73 and 1.93 levels off.
@@ -586,14 +587,14 @@ double StampWalk::opacityAt(const Place& place, double drawn) {
     double whole = opacityFor(bodyDrawn, target);
     if (firming) {  // the solved share, which below firmFrom only melts what's under, fades out as the firm one comes in
         const double firm = std::clamp((place.shares.density - m_tip.firmFrom) / std::max(1.0 - m_tip.firmFrom, 1e-6), 0.0, 1.0);
-        whole = std::max(opacityFor(bodyDrawn, m_tip.density * fade) * std::pow(firm, m_tip.firmPower), whole * (1.0 - firm));
+        whole = std::max(opacityFor(bodyDrawn, m_tip.density * fade) * maths::pow(firm, m_tip.firmPower), whole * (1.0 - firm));
     }
-    const double opacity = -std::expm1(std::log1p(-std::min(whole, 1.0 - 1e-12)) * fullerAt(place.shares.density));
+    const double opacity = -maths::expm1(maths::log1p(-std::min(whole, 1.0 - 1e-12)) * fullerAt(place.shares.density));
     if (place.widthShare >= 1.0)
         return opacity;
     const double share =
         stampSpacing(drawn, m_tip.spacingShare, m_tip.leastSpacing) / stampSpacing(bodyDrawn, m_tip.spacingShare, m_tip.leastSpacing);
-    return -std::expm1(std::log1p(-std::min(opacity, 1.0 - 1e-12)) * share);
+    return -maths::expm1(maths::log1p(-std::min(opacity, 1.0 - 1e-12)) * share);
 }
 
 // Solving takes a while and a stroke asks the same thing over and over, so each answer is kept, by radius rounded to kRadiusSteps a
@@ -607,13 +608,13 @@ double StampWalk::fullerAt(double share) const {
 }
 
 double StampWalk::opacityFor(double radius, double target) {
-    const auto radiusStep = static_cast<std::int64_t>(std::lround(std::log2(radius) * kRadiusSteps));
+    const auto radiusStep = static_cast<std::int64_t>(std::lround(maths::log2(radius) * kRadiusSteps));
     const auto targetStep = static_cast<std::int64_t>(std::lround(target * kTargetSteps));
     const std::uint64_t key = (static_cast<std::uint64_t>(radiusStep + (1 << 20)) << 32) | static_cast<std::uint64_t>(targetStep);
     const auto found = m_opacities.find(key);
     if (found != m_opacities.end())
         return found->second;
-    const double rounded = std::exp2(static_cast<double>(radiusStep) / kRadiusSteps);
+    const double rounded = maths::exp2(static_cast<double>(radiusStep) / kRadiusSteps);
     const double band = bandOf(rounded);
     const Outline outline = outlineOf(rounded);
     const double solved = opacityForLine(rounded, band, m_tip.edge, stampSpacing(rounded, m_tip.spacingShare, m_tip.leastSpacing),
@@ -661,7 +662,7 @@ constexpr double kHairWanderMost = 0.025;
 constexpr double kHairLagMost = 2.0;
 
 QPointF unitOf(QPointF v, QPointF otherwise) {
-    const double length = std::hypot(v.x(), v.y());
+    const double length = maths::hypot(v.x(), v.y());
     return length > 0.0 ? v / length : otherwise;
 }
 
@@ -683,7 +684,7 @@ constexpr int kDoubleBits = 53;  // a double's precision: the top 53 bits make a
 // right, and spread `spread` px a half of the map's span about `centre`.
 QPointF StampWalk::hairAt(std::size_t i, QPointF centre, double turn, double spread, QPointF wander) const {
     const Hair& hair = m_tip.bristles->hairs[i];
-    const QPointF ahead(std::cos(turn), std::sin(turn));
+    const QPointF ahead(maths::cos(turn), maths::sin(turn));
     const QPointF right(-ahead.y(), ahead.x());  // y down the canvas
     return centre + (right * (hair.across + wander.x()) - ahead * (hair.along + wander.y())) * spread;
 }
@@ -715,7 +716,7 @@ QPointF StampWalk::wanderOf(std::size_t i) const {
     if (m_tip.hairWander <= 0.0)
         return {};
     const Hair& hair = m_tip.bristles->hairs[i];
-    const double middle = std::clamp(1.0 - std::hypot(hair.across, hair.along), 0.0, 1.0);
+    const double middle = std::clamp(1.0 - maths::hypot(hair.across, hair.along), 0.0, 1.0);
     const double spacing = kHairWanderLength * 2.0 * m_tip.radius;
     const double u = std::clamp(m_hairWandered / spacing - static_cast<double>(m_hairKnot), 0.0, 1.0);
     const double eased = u * u * (3.0 - 2.0 * u);
@@ -747,16 +748,16 @@ void StampWalk::advanceWander(double by) {
 void StampWalk::withHairs(Stamp& stamp, QPointF heading, const Place& here, double densityShare) {
     const double spread = m_tip.bristleSpread * here.shares.size * here.widthShare;
     const QPointF way = unitOf(heading, kHairStillWay);
-    const double headingTurn = std::atan2(way.y(), way.x());
+    const double headingTurn = maths::atan2(way.y(), way.x());
     const double step = m_hairsBegun ? distanceBetween(stamp.centre, m_hairCentre) : 0.0;
     const double size = 2.0 * m_tip.radius;
     const bool alongStroke = m_tip.hairWay == StampTip::HairWay::AlongStroke;
     double target = headingTurn;
     if (m_tip.hairWay == StampTip::HairWay::Fixed)
-        target = std::atan2(kHairFixedWay.y(), kHairFixedWay.x());
+        target = maths::atan2(kHairFixedWay.y(), kHairFixedWay.x());
     if (m_tip.hairWay == StampTip::HairWay::WithPen)  // the way the pen leans; without a lean, as None
-        target = std::hypot(here.lean.x(), here.lean.y()) > kHairLeastLean ? std::atan2(here.lean.y(), here.lean.x())
-                                                                           : std::atan2(kHairFixedWay.y(), kHairFixedWay.x());
+        target = maths::hypot(here.lean.x(), here.lean.y()) > kHairLeastLean ? maths::atan2(here.lean.y(), here.lean.x())
+                                                                             : maths::atan2(kHairFixedWay.y(), kHairFixedWay.x());
     const double headingStep = m_hairsBegun ? std::abs(std::remainder(headingTurn - m_hairHeading, 2.0 * std::numbers::pi)) : 0.0;
     bool corner = false;  // the hairs start afresh here
     bool cut = false;  // or lay none here: cut off at a corner, the way not settled yet
@@ -791,14 +792,14 @@ void StampWalk::withHairs(Stamp& stamp, QPointF heading, const Place& here, doub
     const auto addRun = [&](QPointF from, QPointF to) {
         const QPointF a = from - stamp.centre, b = to - stamp.centre;
         dots->push_back({static_cast<float>(b.x()), static_cast<float>(b.y()), static_cast<float>(a.x()), static_cast<float>(a.y())});
-        reach = std::max({reach, static_cast<float>(std::hypot(a.x(), a.y())), static_cast<float>(std::hypot(b.x(), b.y()))});
+        reach = std::max({reach, static_cast<float>(maths::hypot(a.x(), a.y())), static_cast<float>(maths::hypot(b.x(), b.y()))});
     };
     for (std::size_t i = 0; i < m_hairs.size(); ++i) {
         HairTrack& track = m_hairs[i];
         double turn = target;
         if (m_hairsBegun && !corner) {
             const double follow = kHairFollowShare * size * (1.0 + track.lag);
-            const double share = alongStroke && follow > 0.0 ? -std::expm1(-step / follow) : 1.0;
+            const double share = alongStroke && follow > 0.0 ? -maths::expm1(-step / follow) : 1.0;
             turn = track.turn + std::remainder(target - track.turn, 2.0 * std::numbers::pi) * share;
         }
         const QPointF wander = wanderOf(i);
@@ -836,10 +837,10 @@ void StampWalk::withHairs(Stamp& stamp, QPointF heading, const Place& here, doub
         // with a light touch a whole-width hair stays as dark (its plates 15.67 / 24.81 -> 7.68 /
         // 16.42 levels; the Pencil's the same).
         const double toneRadius = m_tip.hairRadius * pressureShare(stamp.pressure, m_tip.hairFollowsPressure, 0.0, m_tip.hairSensitivity);
-        stamp.opacity =
-            static_cast<float>(-std::expm1(std::log1p(-double(stamp.opacity)) * std::pow(stamp.radius / toneRadius, hairToneExponent())));
+        stamp.opacity = static_cast<float>(
+            -maths::expm1(maths::log1p(-double(stamp.opacity)) * maths::pow(stamp.radius / toneRadius, hairToneExponent())));
     }
-    const auto lighter = static_cast<float>(std::pow(std::clamp(densityShare, 0.0, 1.0), kHairThinPower));
+    const auto lighter = static_cast<float>(maths::pow(std::clamp(densityShare, 0.0, 1.0), kHairThinPower));
     stamp.opacity *= lighter;
     if (stamp.share > 0.0f)
         stamp.share *= lighter;
@@ -847,7 +848,7 @@ void StampWalk::withHairs(Stamp& stamp, QPointF heading, const Place& here, doub
 
 double StampWalk::hairToneExponent() const {
     const double size = 2.0 * m_tip.bristleSpread / kHairSpreadShare;  // px, the tool's size
-    return kHairToneExponent + kHairToneBySize * std::log2(size / kHairToneSize);
+    return kHairToneExponent + kHairToneBySize * maths::log2(size / kHairToneSize);
 }
 
 float hairCoverage(const Stamp& stamp, float dx, float dy) {
@@ -932,7 +933,7 @@ std::vector<Stamp> StampWalk::endStamps() {
 
 Stamp StampWalk::clickStamp() {
     Stamp stamp = stampAt({m_landing.pos, m_peak, 1.0, m_peakPressure}).stamp;
-    stamp.opacity = static_cast<float>(m_tip.clickShare * std::pow(double(stamp.opacity), m_tip.clickPower));
+    stamp.opacity = static_cast<float>(m_tip.clickShare * maths::pow(double(stamp.opacity), m_tip.clickPower));
     stamp.click = true;
     if (m_tip.pictureStamps)
         asPicture(stamp, 1.0, 0.0, m_peak.density);
@@ -963,12 +964,12 @@ void StampWalk::asPicture(Stamp& stamp, double headingX, double headingY, double
     stamp.skirt = 0.0f;
     stamp.paintRamp = 0.0f;
     stamp.chordRadius = 0.0f;
-    double angle = m_tip.pictureAngle + (m_tip.pictureAlongStroke ? std::atan2(headingY, headingX) : 0.0);
+    double angle = m_tip.pictureAngle + (m_tip.pictureAlongStroke ? maths::atan2(headingY, headingX) : 0.0);
     if (m_tip.pictureAngleJitter > 0.0 || m_tip.pictureSizeJitter > 0.0 || m_tip.pictureScatter > 0.0) {
         // Four draws a stamp whichever jitters are on, so turning one on leaves the others' draws where they were.
         const auto either = [this] { return 2.0 * nextJitter() - 1.0; };
         const double turn = either(), size = either(), along = either(), across = either();
-        const double length = std::hypot(headingX, headingY);
+        const double length = maths::hypot(headingX, headingY);
         const double ux = length > 0.0 ? headingX / length : 1.0, uy = length > 0.0 ? headingY / length : 0.0;
         const double spread = 2.0 * stamp.radius * m_tip.pictureScatter;
         stamp.centre += QPointF(ux * along - uy * across, uy * along + ux * across) * spread;
@@ -976,8 +977,8 @@ void StampWalk::asPicture(Stamp& stamp, double headingX, double headingY, double
         angle += m_tip.pictureAngleJitter * turn;
     }
     stamp.formReach = m_tip.form ? m_tip.form->reachFor(stamp.radius) : 0.0f;
-    stamp.turnCos = static_cast<float>(std::cos(angle));
-    stamp.turnSin = static_cast<float>(std::sin(angle));
+    stamp.turnCos = static_cast<float>(maths::cos(angle));
+    stamp.turnSin = static_cast<float>(maths::sin(angle));
 }
 
 std::vector<Stamp> StampWalk::tapStamps() {
@@ -996,7 +997,7 @@ std::vector<Stamp> StampWalk::tapStamps() {
 }
 
 double StampWalk::tapOpacity(double radius, double densityShare) const {
-    const double wide = std::pow(std::min(m_tip.tapFullRadius / radius, 1.0), m_tip.tapFalloff);
+    const double wide = maths::pow(std::min(m_tip.tapFullRadius / radius, 1.0), m_tip.tapFalloff);
     return m_tip.tapShare * wide * m_tip.density * densityShare;
 }
 
@@ -1008,7 +1009,7 @@ std::vector<Stamp> StampWalk::handOut() {
 void StampWalk::walkTo(const Place& to, const Place* after) {
     if (m_tip.bristles) {  // the way on to the sample after, for Detect Turn's settling
         const QPointF on = after ? after->pos - to.pos : to.pos - m_last.pos;
-        m_hairNextHeading = std::atan2(on.y(), on.x());
+        m_hairNextHeading = maths::atan2(on.y(), on.x());
     }
     Place from = m_last;
     const std::vector<Place> pieces = m_tip.followsCurve ? curveTo(m_last, to, after) : std::vector<Place>{to};
@@ -1079,7 +1080,7 @@ void StampWalk::walkLine(const Place& from, const Place& to) {
         if (m_tip.startFuller > 0.0) {  // how far along the stroke, in startReach of the stamp's diameters
             const double share = (m_travelled + at) / (m_tip.startReach * 2.0 * walked.radius);
             if (share < 1.0)
-                stamp.opacity = static_cast<float>(1.0 - std::pow(1.0 - double(stamp.opacity), 1.0 + m_tip.startFuller * (1.0 - share)));
+                stamp.opacity = static_cast<float>(1.0 - maths::pow(1.0 - double(stamp.opacity), 1.0 + m_tip.startFuller * (1.0 - share)));
         }
         const double spacing = std::min(stampSpacing(m_tip.softSpacedWide ? walked.radius / (1.0 - m_tip.softInset) : walked.radius,
                                                      m_tip.spacingShare, m_tip.leastSpacing),
@@ -1242,6 +1243,10 @@ void StampLayer::layStamps(const std::vector<std::size_t>& ready, StrokeBuffer& 
         area |= rectOf(bounds);
         pixels += static_cast<std::int64_t>(bounds.right - bounds.left) * (bounds.bottom - bounds.top);
     }
+    if (m_canvas)
+        area &= *m_canvas;
+    if (area.isEmpty())
+        return;
     m_dirty |= area;
     m_deep.resize(m_stamps.size());
     if (m_tip.skirtNeighbours > 0) {  // every stamp's frame, as a skirt's cut reads the outlines of those either side of it
@@ -1626,7 +1631,7 @@ void StampLayer::layDirectBatch(std::size_t first, std::size_t end) {
         }
         tableReach[i - first] = reach;
     }
-    area &= direct.layer.paintArea();
+    area &= direct.layer.rect();  // painting stops at the canvas's edge
     if (area.isEmpty())
         return;
     m_dirty |= area;

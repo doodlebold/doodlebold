@@ -977,9 +977,11 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
     const std::uint32_t count = r.u32();
     if (!r.ok() || id != layer.props.id.value())
         return FileResult<>::failure(corrupt(QStringLiteral("(layer chunk does not match the layer list)")));
-    // A layer can hold pixels past the canvas's edge.
+    // A layer can hold pixels past the canvas's edge. Each tile is listed with its column, row and length (4 bytes each), so the
+    // count can't be more than the bytes left hold: what is set aside for the list is then no more than the file's size.
+    constexpr std::size_t kTileEntryBytes = 12;
     const QRect tileArea = layer.pixels.tileRange(layer.pixels.paintArea());
-    if (count > std::size_t(tileArea.width()) * std::size_t(tileArea.height()))
+    if (count > std::size_t(tileArea.width()) * std::size_t(tileArea.height()) || count > r.remaining() / kTileEntryBytes)
         return FileResult<>::failure(corrupt(QStringLiteral("(too many tiles in layer \"%1\")").arg(layer.props.name)));
     if (!budget.take(std::int64_t{count} * std::int64_t{sizeof(Tile)}))
         return FileResult<>::failure({FileError::Kind::TooLarge, QStringLiteral("(layer \"%1\")").arg(layer.props.name)});
@@ -1005,7 +1007,7 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
     if (!r.atEnd())
         return FileResult<>::failure(corrupt(QStringLiteral("(extra data in layer \"%1\")").arg(layer.props.name)));
 
-    std::vector<std::shared_ptr<Tile>> tiles(pending.size());
+    std::vector<TilePtr> tiles(pending.size());  // none where a tile is empty
     std::atomic<bool> bad{false};
     parallelFor(static_cast<int>(pending.size()), [&](int i) {
         if (bad.load(std::memory_order_relaxed))
@@ -1014,13 +1016,15 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
         auto tile = std::make_shared<Tile>();
         if (!decodeValues(p.blob, p.size, 4, tile->px.data()))
             bad = true;
+        else if (isAllZero(*tile))
+            budget.giveBack(sizeof(Tile));
         else
-            tiles[static_cast<std::size_t>(i)] = std::move(tile);
+            tiles[static_cast<std::size_t>(i)] = budget.kept(std::move(tile));
     });
     if (bad)
         return FileResult<>::failure(corrupt(QStringLiteral("(tile data of layer \"%1\")").arg(layer.props.name)));
     for (std::size_t i = 0; i < pending.size(); ++i)
-        if (!isAllZero(*tiles[i]))
+        if (tiles[i])
             layer.pixels.setTile(pending[i].tx, pending[i].ty, std::move(tiles[i]));
     return {};
 }

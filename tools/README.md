@@ -49,7 +49,7 @@ The test presets pick tests by their CTest label.
 |---|---|---|
 | `unit` | About 1,050 unit tests, the plugin loader's included | before commit, before merge |
 | `ui` | The UI tests, in 8 shards | before commit, before merge |
-| `tool-scripts` | The Python tools' tests (`tools/tests/`) and the UI theme-token lint | before commit, before merge |
+| `tool-scripts` | The Python tools' tests (`tools/tests/`), the UI theme-token lint and the painting-maths lint | before commit, before merge |
 | `brush-pixels-subset` | 102 of the brush-pixel cases | before commit |
 | `brush-pixels-all` | All 479 brush-pixel cases, in 15 parts | before merge |
 | `brush-pixels-cores` | All 479 again on 2 and on 4 threads | `test-thread-counts`, and ci.yml |
@@ -79,34 +79,41 @@ build/tests/doodlebold_brush_pixels --write tests/fixtures/brush-pixels
 
 ### Why the pixels match to the bit
 
-`cmake/FloatingPoint.cmake` forbids fused multiply-adds, fast-math and processor-specific flags, and the painting files are built
-with AVX2 and nothing newer (`-mavx2`, `/arch:AVX2`). The program refuses processors without AVX2 at start-up. The thread count
-doesn't change a pixel (`brush-pixels-cores` proves it).
+Every system paints the same pixels, so there is one `checksums.txt`, and anyone can write it, on Linux or Windows.
 
-Measured on 2026-11-22, when there were 408 cases: all of them identical with GCC 16 and Clang 22, on 16 and on 4 cores, and on a processor without
-FMA (whose maths library takes other paths).
+- **The compiler:** `cmake/FloatingPoint.cmake` forbids fused multiply-adds, fast-math and processor-specific flags. The painting
+  files are built with AVX2 and nothing newer (`-mavx2`, `/arch:AVX2`), and the program refuses processors without AVX2 at start-up.
+- **The maths library:** every system rounds `pow`, `expm1`, `sin` and the like a little differently. With the system's own, MinGW-w64
+  painted 141 of the 479 cases otherwise than Linux. So the painting calls one copy of these functions, built into the program,
+  through `src/core/util/Maths.h`: musl's (`third_party/musl/`), and for speed CORE-MATH's float `expm1` and `log1p`
+  (`third_party/core-math/`). What IEEE 754 gives one right answer for (`sqrt`, `fmod`, `floor` and the like) stays the system's.
+- **The thread count** doesn't change a pixel (`brush-pixels-cores` proves it).
+
+Two checks keep it so. `tools/lint_painting_maths.py` fails on a call to the system's functions in `src/core/brush`, `stroke`, `paint`
+or `raster`. The unit test `Maths.EveryFunctionGivesTheSameBitsOnEverySystem` names the function when one differs.
+
+Measured on 2026-12-04: all 479 cases painted on Windows with GCC 16 (MinGW-w64) match the checksums that Linux had written with
+glibc's functions, so changing the functions moved no pixel.
+
+A MinGW build without optimization (`CMAKE_BUILD_TYPE=Debug`) is the exception: there `std::sqrt` calls MinGW's own function, which
+rounds twice and misses the right answer about once in 4,000 times. Every other build uses the processor's instruction.
 
 ### Brush pixels on other platforms
 
-`checksums.txt` is the reference: Linux x86-64 with glibc. A maths library that rounds `expm1`, `log1p`, `pow` and the like
-differently moves a few pixels by a level or two of 65,535. MinGW-w64 moves 97 of the 408 cases, by at most 3 levels, in at
-most 0.093 % of a case's pixels.
-
-Such a platform keeps a checksum file of its own, `checksums-<platform>.txt`, and is checked against it to the bit. Configure
-it with `-DDOODLEBOLD_BRUSH_PIXELS_CHECKSUMS=checksums-<platform>.txt`. The file is written only after the platform's renders
-pass a comparison with Linux's at the same commit, within 4 levels of 65,535 in at most 0.1 % of a case's pixels
-(`kPlatformMostLevels` and `kPlatformMostShare` in `tests/unit/brush_pixels.cpp`):
+Every platform is checked against the same `checksums.txt`. If one differs, find out where with a dump from a platform that matches:
 
 ```bash
-# on Linux, at the commit to compare
-build/tests/doodlebold_brush_pixels --check tests/fixtures/brush-pixels --dump linux-dumps
-# on the other platform, with linux-dumps copied over
-doodlebold_brush_pixels --compare linux-dumps --within
-doodlebold_brush_pixels --write tests/fixtures/brush-pixels --checksums checksums-<platform>.txt
+# where the cases match; all 479 come to more than 20 GB, so pick some
+doodlebold_brush_pixels --check tests/fixtures/brush-pixels --only grid/pencil- --dump dumps
+# where they don't, with dumps copied over: how many pixels moved and how far, and pictures of them
+doodlebold_brush_pixels --compare dumps --only grid/pencil- --pictures pictures
 ```
 
-ci.yml does this for Windows when run by hand. Until Windows has its own file, its brush-pixel runs are information only, and pull requests
-leave them out.
+`--write` gives the same checksums everywhere. The PNG files it writes can differ in their bytes between two versions of Qt while
+holding the same picture, so commit only the pictures whose checksum changed.
+
+A platform could also keep a checksum file of its own (`--checksums`, `--compare --within`, and the jobs of ci.yml that are run by hand).
+That is from before every platform painted the same, and none is known to need it.
 
 ## The workflows
 
@@ -152,6 +159,7 @@ first configure of a build folder; to change it, pass `-DDOODLEBOLD_RELEASE_VERS
 |---|---|
 | `compare_brush_speed.py` | Measures how much faster or slower this checkout paints than another commit, which it builds itself with the benches on. Linux only: CPU counters through `perf` (`perf_event_paranoid` at 2 or lower); `--time` needs `taskset`, `--screen` needs `xvfb-run` and Mesa. `--help` for its options. Speed is judged on 2 and 4 cores and software OpenGL, as typical machines have, never on one fast machine alone. |
 | `generate_brush_pictures.py` | Draws the built-in brush pictures in `resources/brushes/` again. The output is the same every time. |
+| `lint_painting_maths.py` | Flags calls to the system's maths functions in the painting code: they come from `src/core/util/Maths.h`, so every system paints the same pixels. |
 | `lint_ui_theme_tokens.py` | Flags raw sizes, spacings, radii, fonts and colours in the UI code: they come from `src/ui/Theme.h` or the shared components. Exceptions, each with its reason, are in `ui_theme_tokens_allowlist.txt`. |
 | `windows-start-and-quit.ps1` | Starts `doodlebold.exe`, closes it, and fails if it crashes, hangs or quits with an unexpected code. |
 | `sanitizer-suppressions/` | The leaks and races that belong to Qt, Mesa or the system, which the sanitizer presets pass on. |

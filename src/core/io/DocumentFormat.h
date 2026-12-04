@@ -73,6 +73,9 @@ public:
     // so with Unsupported. A reader whose TooLarge error carries the picture's size (FileError::size) can.
     virtual FileResult<LoadedDocument> readScaledToFit(QIODevice& device) const;
     virtual FileResult<> write(const DocumentContent& content, QIODevice& device, const ExportOptions& options) const;
+    // The names of the layers write() keeps only the canvas's part of, though the format keeps what lies past the canvas's edge: their
+    // content reaches further than a file of it can hold. Asked before saving, as the rest would be gone once the file is opened again.
+    virtual QStringList layersCutToCanvas(const DocumentContent&) const { return {}; }
 };
 
 }
