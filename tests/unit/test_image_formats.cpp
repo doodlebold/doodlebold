@@ -541,16 +541,31 @@ TEST(ImageFormats, AScaledReadOfAPictureWithinTheLimitKeepsItsSize) {
     EXPECT_EQ(scaled.value().content.size(), levelsPicture().size());
 }
 
-TEST(ImageFormats, ImportedPicturePlacedCentredOnAnotherCanvas) {
+// What a file holds over a rectangle that leaves room round it, or reaches past the canvas, lands at its place.
+TEST(ImageFormats, ALayerReadOverARectangleLandsAtItsPlaceOnTheCanvas) {
     const auto doc = importBytes("png", encode(levelsPicture(), "png"));
     const TiledImage layer = io::mergedLayer(doc.value().content);
-    const TiledImage placed = io::placeOnCanvas(layer, QSize(300, 5), QPoint((300 - 256) / 2, 1));
+    const auto placedAt = [&](const QSize& canvas, const QPoint& topLeft) {
+        file_limits::DecodeBudget budget;
+        const auto fill = [&](Tile& tile, int tx, int ty, const QRect& part) {
+            bool any = false;
+            for (int y = part.top(); y <= part.bottom(); ++y)
+                for (int x = part.left(); x <= part.right(); ++x) {
+                    const auto p = layer.pixel(x - topLeft.x(), y - topLeft.y());
+                    std::copy(p.begin(), p.end(), tile.at(x - tx * Tile::kSize, y - ty * Tile::kSize));
+                    any = any || p[3] != 0;
+                }
+            return any;
+        };
+        return io::layerWithin(budget, canvas, QRect(topLeft, layer.size()), fill).value();
+    };
+    const TiledImage placed = placedAt(QSize(300, 5), QPoint((300 - 256) / 2, 1));
     EXPECT_EQ(placed.size(), QSize(300, 5));
     EXPECT_EQ(placed.pixel(22 + 100, 1), layer.pixel(100, 0));
     EXPECT_EQ(placed.pixel(22 + 255, 3), layer.pixel(255, 2));
     EXPECT_EQ(placed.pixel(0, 0)[3], 0);
     EXPECT_EQ(placed.pixel(21, 1)[3], 0);
-    const TiledImage cropped = io::placeOnCanvas(layer, QSize(100, 2), QPoint(-100, -1));
+    const TiledImage cropped = placedAt(QSize(100, 2), QPoint(-100, -1));
     EXPECT_EQ(cropped.pixel(0, 0), layer.pixel(100, 1));
     EXPECT_EQ(cropped.pixel(99, 1), layer.pixel(199, 2));
 }
