@@ -4,7 +4,8 @@
 #   3. Check the Windows job builds at all: nothing here has been compiled with MSVC yet, and the setup action sets VCPKG_ROOT
 #      before ilammy/msvc-dev-cmd runs, which might change it.
 #   4. When a Windows run has given its first numbers, choose how its brush pixels are checked (tools/README.md, "Brush pixels
-#      on other platforms") and make the brush-pixels step below a gate instead of information.
+#      on other platforms") and add a step that checks them to windows-msvc. Until then they would differ in every run, and they
+#      take longer than the rest of the job.
 # Every job builds and tests through CMakePresets.json, the commands a developer runs; .github/actions/setup installs what each needs.
 name: Build and test a pull request
 
@@ -44,10 +45,6 @@ jobs:
 
       - name: Build, then the unit and UI tests
         run: cmake --workflow --preset windows-msvc
-
-      - name: Brush pixels (information only until Windows has its own checksums)
-        continue-on-error: true
-        run: ctest --preset windows-msvc-brush-pixels
 
   windows-mingw:
     # The Windows build made on Linux, as a release can be without a Windows machine: it must keep building.

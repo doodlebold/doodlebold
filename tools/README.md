@@ -105,13 +105,14 @@ doodlebold_brush_pixels --compare linux-dumps --within
 doodlebold_brush_pixels --write tests/fixtures/brush-pixels --checksums checksums-<platform>.txt
 ```
 
-ci.yml does this for Windows when run by hand. Until Windows has its own file, its brush-pixel runs are information only.
+ci.yml does this for Windows when run by hand. Until Windows has its own file, its brush-pixel runs are information only, and pull requests
+leave them out.
 
 ## The workflows
 
 | File | When | Jobs |
 |---|---|---|
-| `pr.yml` | Every pull request | Linux GCC (`test-before-commit`, in `fedora:44`), Windows MSVC (unit and UI tests; brush pixels as information), the MinGW cross-build |
+| `pr.yml` | Every pull request | Linux GCC (`test-before-commit`, in `fedora:44`), Windows MSVC (unit and UI tests), the MinGW cross-build |
 | `ci.yml` | Every push to master, or by hand | Linux GCC (`test-before-merge` and `test-thread-counts`), Linux Clang, ASan and UBSan, UI tests with OpenGL on Xvfb, Windows MSVC; by hand also the Windows platform checksums |
 | `release.yml` | A release is published, or by hand | The Windows zip (started once on a clean runner), the RPM, the AppImage, attached to the release |
 
