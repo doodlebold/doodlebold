@@ -422,7 +422,7 @@ StampMark DabPainter::formedMark(const Stamp& stamp, float dx, float dy) const {
             // 104 → 51), where the window's share alone took ours 143 → 127. So its share goes to kWaterBlotPower: on the 5th
             // Shape 42.76 / 65.15 levels off → 25.10 / 35.98, on the 2nd 27.70 / 12.25 → 20.36 / 10.43. The 1st, 3rd and 4th, unread, take
             // the 2nd's.
-            const float taken = std::pow(share, m_tip.edge >= 4 ? kWaterBlotPower[1] : kWaterBlotPower[0]);
+            const float taken = maths::pow(share, m_tip.edge >= 4 ? kWaterBlotPower[1] : kWaterBlotPower[0]);
             mark.paint = round.shape > 0.0f ? taken * round.paint : 0.0f;
             return mark;
         }
@@ -499,13 +499,13 @@ void DabPainter::mixInto(Reach& reach, std::size_t index, const Premultiplied& p
 // doesn't keep a darker pixel, softened less than those beside it.
 float DabPainter::meltOf(const StampMark& mark) const {
     if (m_mixing.meltsOwnPaint)
-        return mark.shape > 0.0f ? std::min(-std::expm1(-mark.paint / mark.shape) * m_melt, 1.0f) : 0.0f;
-    return std::min(mark.shape * -std::expm1(-mark.paint) * m_melt, 1.0f);
+        return mark.shape > 0.0f ? std::min(-maths::expm1(-mark.paint / mark.shape) * m_melt, 1.0f) : 0.0f;
+    return std::min(mark.shape * -maths::expm1(-mark.paint) * m_melt, 1.0f);
 }
 
 float DabPainter::paintShare(float held, float laid) const {
     if (m_mixing.depositsTowardPaint)
-        return static_cast<float>(std::expm1(-double(laid)) / std::expm1(-double(held + laid)));
+        return static_cast<float>(maths::expm1(-double(laid)) / maths::expm1(-double(held + laid)));
     return laid / (std::min(held, m_dabMemory) + laid);
 }
 

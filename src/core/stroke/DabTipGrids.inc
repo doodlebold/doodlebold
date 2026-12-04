@@ -462,7 +462,8 @@ void DabPainter::showMarkerCells(const Dab& dab, const Premultiplied& paint, Lay
                     // Only in the dab's area, where alone it lays anything and its blur is worked out; the middle melted as it was laid.
                     if ((m_wet || m_coarseWet) && laid > 0.0f && area.contains(x, y) && !isMiddle(x, y) &&
                         !(m_mixing.meltColourOnly && reach.under[index] == Premultiplied{}))
-                        soften(reach, index, m_wet ? m_wet->at(x, y) : m_coarseWet->at(x, y), std::min(-std::expm1(-laid) * m_melt, 1.0f));
+                        soften(reach, index, m_wet ? m_wet->at(x, y) : m_coarseWet->at(x, y),
+                               std::min(-maths::expm1(-laid) * m_melt, 1.0f));
                     const Premultiplied& under = reach.under[index];
                     const float alpha = m_mixing.ceilingOnly ? std::max(under[3], opacity * m_paint.opacity)
                                                              : under[3] + (1.0f - under[3]) * opacity * m_paint.opacity;

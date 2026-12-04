@@ -4,11 +4,11 @@
 
 #include "core/raster/TiledImage.h"
 #include "core/stroke/RebuiltStroke.h"
+#include "core/util/Maths.h"
 #include "core/util/ThreadPriority.h"
 
 #include <algorithm>
 #include <cstdlib>
-#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <string>
@@ -162,7 +162,7 @@ std::atomic<bool>& freedSinceGivenBack() {
 // The tiles a stroke `diameter` across reaches going once across `canvas`, corner to corner, within the area it can paint.
 double tilesOfCrossing(double diameter, QSize canvas) {
     const double across = diameter + Tile::kSize;
-    const double along = std::hypot(canvas.width(), canvas.height()) + diameter;
+    const double along = maths::hypot(double(canvas.width()), double(canvas.height())) + diameter;
     const double paintable = double(canvas.width() + 2 * TiledImage::kOffCanvas) * (canvas.height() + 2 * TiledImage::kOffCanvas);
     return std::min(across * along, paintable) / (Tile::kSize * Tile::kSize);
 }

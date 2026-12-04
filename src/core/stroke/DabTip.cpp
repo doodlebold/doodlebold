@@ -8,6 +8,7 @@
 #endif
 
 #include "core/stroke/PressureCurve.h"
+#include "core/util/Maths.h"
 #include "core/util/WorkerPool.h"
 
 #include <algorithm>

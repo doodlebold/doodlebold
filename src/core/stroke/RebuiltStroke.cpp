@@ -2,6 +2,7 @@
 
 #include "core/brush/BrushResources.h"
 #include "core/stroke/Bristles.h"
+#include "core/util/Maths.h"
 #include "core/util/WorkerPool.h"
 
 #include <QPointer>
@@ -9,7 +10,6 @@
 #include <algorithm>
 #include <numbers>
 #include <array>
-#include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <memory>
@@ -233,8 +233,8 @@ double fullAtFrom(const BrushSettings& settings) {
     const bool hard = settings.tool == ToolType::Pencil || settings.tool == ToolType::Clone || settings.tool == ToolType::Brush ||
                       settings.tool == ToolType::WaterColor || settings.tool == ToolType::PixelArtPen || eraserAsPencil(settings);
     const double sharpness = hard ? 1.0 : settings.tool == ToolType::Eraser ? kEraserHardness : sharpnessOf(settings);
-    const double density = kSoftDensity * std::pow(kHardDensity / kSoftDensity, sharpness);
-    return -std::expm1(-density);
+    const double density = kSoftDensity * maths::pow(kHardDensity / kSoftDensity, sharpness);
+    return -maths::expm1(-density);
 }
 
 // The five Shape buttons, from soft to hard, for the Pencil, and the Brush follows.
@@ -300,7 +300,7 @@ void shapeBrush(RoundTip& tip, const BrushSettings& settings) {
     tip.mixing.emptyIsOwnColour = true;
     tip.mixing.fuller = 1.0;
     tip.mixing.colourFadePower = kBrushFadePower;
-    tip.mixing.colourFadeMost = std::pow(kBrushSettledShare, kBrushSettledPower - tip.mixing.colourFadePower);
+    tip.mixing.colourFadeMost = maths::pow(kBrushSettledShare, kBrushSettledPower - tip.mixing.colourFadePower);
     tip.mixing.persistenceStamps = kBrushPersistenceStamps;
     tip.mixing.firmLetGo = kBrushFirmLetGo;
     tip.mixing.mixMemory = kBrushMixMemory;
@@ -436,7 +436,7 @@ void shapeBlur(RoundTip& tip, const BrushSettings& settings) {
     tip.mixing.wetBlurRadii = width * kBlurReachShare;
     tip.mixing.blurPasses = kBlurPasses;
     tip.mixing.gaussian = true;
-    tip.mixing.blurStrength = std::pow(std::clamp(settings.density / 100.0, 0.0, 1.0), kBlurDensityPower);
+    tip.mixing.blurStrength = maths::pow(std::clamp(settings.density / 100.0, 0.0, 1.0), kBlurDensityPower);
     if (width <= 0.0)
         tip.mixing.blurStrength = 0.0;  // Blur Width 0 doesn't blur, as the reference's doesn't
     tip.mixing.blurPower = kBlurPower;
@@ -786,7 +786,7 @@ QRect RebuiltStroke::begin(TiledImage* target, const QColor& color, const BrushS
         alsoKeep = [wholeDensity](float share) { return wholeCoatThroughPaper(share, wholeDensity); };
     m_paint.grain = grainFrom(settings.clamped(), settings.textureEraseLow && m_paint.mode == LayMode::Erase, std::move(alsoKeep));
     if (m_paint.grain && settings.clamped().textureScratch > 0)  // Scratch Prs.
-        m_paint.scratchDepth = static_cast<float>(kScratchDepth * std::pow(settings.clamped().textureScratch / 100.0, kScratchPower));
+        m_paint.scratchDepth = static_cast<float>(kScratchDepth * maths::pow(settings.clamped().textureScratch / 100.0, kScratchPower));
     m_paint.thinsCoat = settings.tool == ToolType::Brush;
 
     // The coat's top through the paper comes in with the paper's Intensity: at Intensity 0 the paper takes nothing, as the

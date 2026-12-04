@@ -106,7 +106,7 @@ template <typename Read> Premultiplied DabPainter::averageOverMask(const Dab& da
             bool touched = false;
             for (std::size_t k = 0; k < dab.count && !touched; ++k) {
                 const Stamp& stamp = m_stamps[dab.first + k];
-                const float distance = static_cast<float>(std::hypot(x - stamp.centre.x(), y - stamp.centre.y()));
+                const float distance = static_cast<float>(maths::hypot(x - stamp.centre.x(), y - stamp.centre.y()));
                 touched = distance < outerOf(stamp) && stampMark(stamp, m_tip.edge, distance).shape > 0.0f;
             }
             if (touched)
@@ -186,7 +186,7 @@ template <typename Read> Premultiplied DabPainter::averageUnder(const Dab& dab, 
     for (double y = area.top() + 0.5; y <= area.bottom(); y += step) {  // NOLINT(bugprone-float-loop-counter)
         for (double x = area.left() + 0.5; x <= area.right(); x += step) {  // NOLINT(bugprone-float-loop-counter)
             const float w =
-                stampMark(middle, m_tip.edge, static_cast<float>(std::hypot(x - middle.centre.x(), y - middle.centre.y()))).shape;
+                stampMark(middle, m_tip.edge, static_cast<float>(maths::hypot(x - middle.centre.x(), y - middle.centre.y()))).shape;
             if (w > 0.0f)
                 addPicked(total, weight, w, read(static_cast<int>(x), static_cast<int>(y)));
         }
@@ -232,8 +232,8 @@ Premultiplied DabPainter::paintFor(const Premultiplied& picked, const Dab& dab) 
         constexpr double kLeastThinner =
             0.05;  // so thinKeep's power never meets 0 and a full load over nothing is never held exactly; every value from 0 to 0.07 paints within half a level of it (b50251a)
         const double thinner = std::clamp(1.0 - double(m_carried[3] - under[3]), kLeastThinner, 1.0);
-        const double thin = m_mixing.thinKeep > 0.0 ? std::pow(thinner, m_mixing.thinKeep) : 1.0;
-        const double keep = m_stampsCarried == 0.0 ? 0.0 : std::pow(persistenceSoFar(), these * thin / persistenceStampsAt(dab.pressure));
+        const double thin = m_mixing.thinKeep > 0.0 ? maths::pow(thinner, m_mixing.thinKeep) : 1.0;
+        const double keep = m_stampsCarried == 0.0 ? 0.0 : maths::pow(persistenceSoFar(), these * thin / persistenceStampsAt(dab.pressure));
         m_stampsCarried += these;
         m_carried = lerp(moving ? movedPaint(under) : asPaint(under, dab), m_carried, static_cast<float>(keep));
     }
@@ -244,10 +244,10 @@ Premultiplied DabPainter::paintFor(const Premultiplied& picked, const Dab& dab) 
             // It rises with pressure at once, so the brush's colour counts from the first firm stamp; only a fall comes through slowly.
             m_laggingCeiling = m_laggingCeiling < 0.0
                                    ? ceiling
-                                   : std::max(ceiling, lerp(m_laggingCeiling, ceiling, -std::expm1(-stamps / m_mixing.shareLag)));
+                                   : std::max(ceiling, lerp(m_laggingCeiling, ceiling, -maths::expm1(-stamps / m_mixing.shareLag)));
             ceiling = m_laggingCeiling;
         }
-        m_dabShare *= static_cast<float>(std::pow(ceiling, m_mixing.shareByCeiling));
+        m_dabShare *= static_cast<float>(maths::pow(ceiling, m_mixing.shareByCeiling));
     }
     Premultiplied laid = lerp(m_carried, m_own, m_dabShare);
     if (m_mixing.depositsTowardPaint && m_own[3] > 0.0f) {
@@ -279,10 +279,10 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
         if (m_mixing.shareLag > 0.0) {  // it follows the ceiling, over shareLag stamps; it rises at once
             m_laggingCeiling = m_laggingCeiling < 0.0
                                    ? ceiling
-                                   : std::max(ceiling, lerp(m_laggingCeiling, ceiling, -std::expm1(-stamps / m_mixing.shareLag)));
+                                   : std::max(ceiling, lerp(m_laggingCeiling, ceiling, -maths::expm1(-stamps / m_mixing.shareLag)));
             ceiling = m_laggingCeiling;
         }
-        m_dabShare *= static_cast<float>(std::pow(ceiling, m_mixing.shareByCeiling));
+        m_dabShare *= static_cast<float>(maths::pow(ceiling, m_mixing.shareByCeiling));
     }
     const Premultiplied loaded = moving ? movedPaint(picked) : asPaint(picked, dab);
     const Premultiplied mix = lerp(loaded, m_own, m_dabShare);
@@ -295,11 +295,11 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
     if (laysEvents()) {  // each stamp counted by its spacing against the old, to kMarkerKeepSpacingPower
         perStamps = 0.0;
         for (std::size_t k = 0; k < dab.count; ++k)
-            perStamps += kMarkerKeepPerStamp * std::pow(spacingRatio(m_stamps[dab.first + k]), kMarkerKeepSpacingPower);
+            perStamps += kMarkerKeepPerStamp * maths::pow(spacingRatio(m_stamps[dab.first + k]), kMarkerKeepSpacingPower);
     }
     // Laid in groups, a group of more stamps lets go of a little more each stamp (kMarkerKeepCountPower).
-    const double byCount = laysEvents() ? std::pow(static_cast<double>(dab.count), kMarkerKeepCountPower - 1.0) : 1.0;
-    const double keep = m_stampsCarried == 0.0 ? 0.0 : std::pow(m_mixing.persistence, keepFaster * perStamps * byCount);
+    const double byCount = laysEvents() ? maths::pow(static_cast<double>(dab.count), kMarkerKeepCountPower - 1.0) : 1.0;
+    const double keep = m_stampsCarried == 0.0 ? 0.0 : maths::pow(m_mixing.persistence, keepFaster * perStamps * byCount);
     m_stampsCarried += stamps;
     m_carried = lerp(mix, m_carried, static_cast<float>(keep));
     Premultiplied laid = m_carried;
@@ -317,7 +317,7 @@ double DabPainter::memoryFor(const Dab& dab) const {
     if (m_mixing.fallMemory < 0.0 || m_lastDabPressure < 0.0)
         return m_mixing.mixMemory;
     const QPointF way = m_stamps[dab.first + dab.count / 2].centre - m_lastDabCentre;
-    const double travelled = std::max(std::hypot(way.x(), way.y()), 1.0);
+    const double travelled = std::max(maths::hypot(way.x(), way.y()), 1.0);
     const double falling = std::clamp((m_lastDabPressure - dab.pressure) / travelled / m_mixing.fallRate, 0.0, 1.0);
     return lerp(m_mixing.mixMemory, m_mixing.fallMemory, falling);
 }
@@ -365,7 +365,7 @@ Premultiplied DabPainter::asPaint(const Premultiplied& picked, const Dab& dab) c
     float alpha =
         static_cast<float>(m_mixing.paintCeiling ? std::max(1.0 - diluted, double(picked[3])) : lerp(1.0, double(picked[3]), diluted));
     if (m_mixing.dilutionPower > 0.0)  // what's under, raised by Dilution's share of what's missing
-        alpha = static_cast<float>(picked[3] + (1.0 - picked[3]) * std::pow(1.0 - diluted, m_mixing.dilutionPower));
+        alpha = static_cast<float>(picked[3] + (1.0 - picked[3]) * maths::pow(1.0 - diluted, m_mixing.dilutionPower));
     if (picked[3] > 1e-6f)
         return {picked[0] / picked[3] * alpha, picked[1] / picked[3] * alpha, picked[2] / picked[3] * alpha, alpha};
     if (m_own[3] <= 0.0f)
@@ -380,7 +380,7 @@ double DabPainter::mixingAt(double pressure) const {
     const double setting =
         byDilution ? m_mixing.dilution * (m_mixing.dilutionFollowsPressure ? pressureResponse(pressure, 100) : 1.0)
                    : m_mixing.blending * pressureShare(pressure, m_mixing.blendingFollowsPressure, 0.0, m_mixing.blendingSensitivity);
-    return 1.0 - std::pow(1.0 - std::clamp(setting, 0.0, 1.0), kBlendingCurve);
+    return 1.0 - maths::pow(1.0 - std::clamp(setting, 0.0, 1.0), kBlendingCurve);
 }
 
 // The brush colour's share of a dab. Water Color lays less of it over paint that's there: about half the Brush's, over solid paint at
@@ -397,18 +397,18 @@ double DabPainter::brushShare(double pressure, double pickedAlpha) const {
                         (curve[i + 1].second - curve[i].second) * (b - curve[i].first) / (curve[i + 1].first - curve[i].first);
                 break;
             }
-        rest = std::pow(1.0 - std::clamp(m_mixing.blending *
-                                             pressureShare(pressure, m_mixing.blendingFollowsPressure, 0.0, m_mixing.blendingSensitivity),
-                                         0.0, 1.0),
-                        power);
+        rest = maths::pow(1.0 - std::clamp(m_mixing.blending *
+                                               pressureShare(pressure, m_mixing.blendingFollowsPressure, 0.0, m_mixing.blendingSensitivity),
+                                           0.0, 1.0),
+                          power);
     }
     if (m_mixing.blendingPower > 0.0)
-        rest = std::pow(1.0 - std::clamp(m_mixing.blending *
-                                             pressureShare(pressure, m_mixing.blendingFollowsPressure, 0.0, m_mixing.blendingSensitivity),
-                                         0.0, 1.0),
-                        m_mixing.blendingPower);
+        rest = maths::pow(1.0 - std::clamp(m_mixing.blending *
+                                               pressureShare(pressure, m_mixing.blendingFollowsPressure, 0.0, m_mixing.blendingSensitivity),
+                                           0.0, 1.0),
+                          m_mixing.blendingPower);
     const double power = m_mixing.kind == TipMixing::Kind::WaterColor ? 1.0 + m_mixing.wetHold * pickedAlpha : 1.0;
-    return std::pow(rest, power) * colourFadeIn(pressure);
+    return maths::pow(rest, power) * colourFadeIn(pressure);
 }
 
 // From Blur Pressure up, the brush colour fades in with pressure, slowly at first: at Blur Pressure 50 % it starts to show at about
@@ -417,7 +417,7 @@ double DabPainter::colourFadeIn(double pressure) const {
     if (m_mixing.blurPressure <= 0.0)
         return 1.0;
     return m_mixing.colourFadeMost *
-           std::pow(std::clamp((pressure - m_mixing.blurPressure) / (1.0 - m_mixing.blurPressure), 0.0, 1.0), m_mixing.colourFadePower);
+           maths::pow(std::clamp((pressure - m_mixing.blurPressure) / (1.0 - m_mixing.blurPressure), 0.0, 1.0), m_mixing.colourFadePower);
 }
 
 // With dilutionBySamples, from dilutionBySamplesFrom pressure Dilution comes in to be times the table's at the dab's pen samples

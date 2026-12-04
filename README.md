@@ -131,6 +131,8 @@ The first builds and runs the tests, the second makes the zip, with Qt beside `d
 
 - 🔤 The interface font is [Inter](https://github.com/rsms/inter) (SIL Open Font License 1.1, `third_party/Inter-OFL.txt`).
 - 📦 [miniz](https://github.com/richgel999/miniz) (MIT, `third_party/miniz/`) reads `.zip` packs.
+- 🧮 The painting's maths functions are [musl](https://musl.libc.org/)'s and [CORE-MATH](https://core-math.gitlabpages.inria.fr/)'s
+  (both MIT, `third_party/musl/` and `third_party/core-math/`), so every system paints the same pixels.
 - 🧰 Everything else is Qt (LGPLv3), libjpeg-turbo and the platform: see `THIRD-PARTY-NOTICES.txt`. FFmpeg runs as a separate
   program and is never linked.
 

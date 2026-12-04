@@ -1,7 +1,7 @@
 #include "core/stroke/PressureCurve.h"
+#include "core/util/Maths.h"
 
 #include <algorithm>
-#include <cmath>
 
 namespace doodlebold {
 
@@ -18,7 +18,7 @@ double pressureResponse(double pressure, int sensitivity) {
     const double p = std::clamp(pressure, 0.0, 1.0);
     if (sensitivity >= 100)  // above 100 % it's a plain gain, sensitivity / 100
         return std::min(p * sensitivity / 100.0, 1.0);
-    return std::pow(p, std::pow(2.0, (100 - sensitivity) / kDoublingPercent));
+    return maths::pow(p, maths::pow(2.0, (100 - sensitivity) / kDoublingPercent));
 }
 
 double pressureShare(double pressure, bool followsPressure, double least, int sensitivity) {
