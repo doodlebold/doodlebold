@@ -110,6 +110,11 @@ void SelectionMask::squeeze() {
     }
 }
 
+std::int64_t SelectionMask::allocated() const {
+    const auto own = std::count_if(m_tiles.begin(), m_tiles.end(), [](const auto& entry) { return !isFull(entry.second.get()); });
+    return std::int64_t{own} * std::int64_t{sizeof(SelectionTile)};
+}
+
 int SelectionMask::at(int x, int y) const {
     if (!rect().contains(x, y))
         return 0;

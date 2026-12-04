@@ -4,6 +4,7 @@
 #include "core/document/Document.h"
 #include "core/input/TabletStats.h"
 #include "core/io/FormatRegistry.h"
+#include "core/io/PluginHost.h"
 #include "core/options/AppOptions.h"
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
@@ -29,6 +30,7 @@
 #include "ui/SelectionGrowDialog.h"
 #include "ui/TabletDiagnosticsDialog.h"
 #include "ui/TabletInput.h"
+#include "ui/PluginQuestions.h"
 #include "ui/Theme.h"
 #include "ui/UpdateNotice.h"
 #include "core/color/ColorAssets.h"
@@ -54,6 +56,7 @@
 #include <QOpenGLWidget>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QThread>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QDragEnterEvent>
@@ -101,6 +104,17 @@ MainWindow::MainWindow(QWidget* parent)
     centralLayout->addWidget(m_tabs, 1);
     setCentralWidget(central);
     m_toasts = new ToastStack(this, m_tabs);
+    // A plugin that has sent nothing for a while: the user says whether to wait. Files are read and written on other threads too,
+    // so the question is asked on this one, the window's.
+    io::PluginHost::setHangHandler([this](const QString& plugin) {
+        bool wait = true;
+        const auto ask = [&] { wait = plugin_questions::keepWaitingFor(this, plugin); };
+        if (QThread::currentThread() == thread())
+            ask();
+        else
+            QMetaObject::invokeMethod(this, ask, Qt::BlockingQueuedConnection);
+        return wait;
+    });
     setAcceptDrops(true);
     m_files = new FileController(m_tabs, FormatRegistry::instance(), this, this);
     connect(m_files, &FileController::documentCreated, this, &MainWindow::addDocument);
@@ -158,6 +172,7 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    io::PluginHost::setHangHandler([](const QString&) { return true; });  // it asked through this window
     // The documents are deleted with the tabs, after this class's members: their signals must not reach it by then.
     for (const QMetaObject::Connection& c : m_documentConnections)
         disconnect(c);
@@ -590,6 +605,7 @@ void MainWindow::showOptions(bool atMemory) {
     if (atMemory)
         dlg->showMemorySection();
     dlg->addResourcesPage(m_brushResources, m_tools);
+    dlg->addPluginsPage(m_plugins.found);
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->keysPage()->setTable(keyTable());
     if (CanvasView* canvas = m_tabs->currentCanvas())
@@ -629,10 +645,55 @@ void MainWindow::offerRecovery() {
 }
 
 void MainWindow::showStartDialogs(const QString& crashReport) {
-    if (crashReport.isEmpty())
+    const auto rest = [this] {
+        askAboutPlugins();
         offerRecovery();
+    };
+    if (crashReport.isEmpty())
+        rest();
     else
-        connect(showCrashReport(crashReport, true), &QDialog::finished, this, &MainWindow::offerRecovery);
+        connect(showCrashReport(crashReport, true), &QDialog::finished, this, rest);
+}
+
+void MainWindow::setPlugins(io::PluginLoadReport plugins, bool startedWithout) {
+    m_plugins = std::move(plugins);
+    m_startedWithoutPlugins = startedWithout;
+}
+
+void MainWindow::askAboutPlugins() {
+    if (m_startedWithoutPlugins) {
+        showError(tr("Doodlebold started without its plugins (Shift was held, or --no-plugins)."));
+        return;  // a yes would load one
+    }
+    const qsizetype notesBefore = m_plugins.notes.size();
+    for (io::FoundPlugin& plugin : m_plugins.found) {
+        if (plugin.heldBack) {
+            plugin.heldBack = false;
+            if (plugin_questions::keepOffAfterCrash(this, plugin.path)) {
+                plugin.choice = io::PluginChoice::Refused;
+                io::savePluginChoice(plugin.hash, plugin.path, plugin.choice);
+            } else {
+                io::loadAllowedPlugin(plugin.path, FormatRegistry::instance(), m_plugins);
+            }
+            continue;
+        }
+        if (plugin.choice != io::PluginChoice::Unasked)
+            continue;
+        switch (plugin_questions::askAboutNew(this, plugin.path)) {
+        case plugin_questions::NewPluginAnswer::Load:
+            plugin.choice = io::PluginChoice::Allowed;
+            io::savePluginChoice(plugin.hash, plugin.path, plugin.choice);
+            io::loadAllowedPlugin(plugin.path, FormatRegistry::instance(), m_plugins);
+            break;
+        case plugin_questions::NewPluginAnswer::Never:
+            plugin.choice = io::PluginChoice::Refused;
+            io::savePluginChoice(plugin.hash, plugin.path, plugin.choice);
+            break;
+        case plugin_questions::NewPluginAnswer::NotNow: break;
+        }
+    }
+    if (m_plugins.notes.size() > notesBefore)
+        QMessageBox::information(this, tr("Plugins"), m_plugins.notes.mid(notesBefore).join(QStringLiteral("\n\n")));
 }
 
 void MainWindow::showAbout() {

@@ -5,13 +5,22 @@
 
 #include <QImage>
 
+#include <functional>
+#include <optional>
+
 // Conversions between pictures (straight alpha, 8 or 16 bits) and the layers' premultiplied 16-bit pixels.
 namespace doodlebold::io {
 
 // Layer pixels (canvas = the picture's size) from a picture, 8 or 16 bits per channel.
 TiledImage layerFromImage(const QImage& picture);
 
-TiledImage placeOnCanvas(const TiledImage& pixels, const QSize& canvas, const QPoint& topLeft);
+// Writes the pixels that fall in `part` of the canvas into tile (tx, ty), all transparent until then. False if it stays so. Called
+// from several threads at once.
+using FillTile = std::function<bool(Tile& tile, int tx, int ty, const QRect& part)>;
+
+// A layer of the canvas's size from what a file holds over `rect`, taking from `budget` only the tiles that hold something. Nothing
+// if the budget runs out.
+std::optional<TiledImage> layerWithin(file_limits::DecodeBudget& budget, const QSize& canvas, const QRect& rect, const FillTile& fill);
 
 // The whole document as one 8-bit picture, ready for a picture file, rounded. With `keepAlpha` and
 // a transparent background the layers are flattened over transparency (RGBA8888, straight, RGB 0 where alpha is 0); otherwise
