@@ -17,7 +17,7 @@ workflows in `.github/workflows/` and every operating system run the same comman
 | Build an RPM and install it | `cmake --workflow --preset fedora-rpm`, then `sudo dnf install build-linux-release/*.rpm` | |
 | Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set) | |
 | Build and test on Windows without Visual Studio | `cmake --workflow --preset windows-mingw` (an MSYS2 MINGW64 shell with its gcc, cmake, ninja, qt6-base, qt6-svg, gtest and libjpeg-turbo packages) | |
-| Build the Windows zip on Linux | `cmake --workflow --preset windows-mingw-zip` (Fedora's mingw64 packages, or a `fedora:44` container) | 1.5 minutes |
+| Build the Windows zip on Linux | `cmake --workflow --preset windows-mingw-zip` (Fedora's mingw64 packages, which `ci/install-fedora-mingw-packages.sh` installs, or a `fedora:44` container) | 1.5 minutes |
 | See whether a change made painting faster | `tools/compare_brush_speed.py` | 1 minute, plus building |
 | Check formatting, clang-tidy and every warning | `cmake --workflow --preset lint` | 4 minutes after a build |
 | Lay out the sources as `.clang-format` says | `cmake --build build --target format` | Seconds |
@@ -111,7 +111,7 @@ ci.yml does this for Windows when run by hand. Until Windows has its own file, i
 
 | File | When | Jobs |
 |---|---|---|
-| `pr.yml` | Every pull request | Linux GCC (`test-before-commit`, in `fedora:44`), Windows MSVC (unit and UI tests; brush pixels as information), the MinGW cross-build |
+| `pr.yml` | Every pull request | Linux GCC (`test-before-commit`, in `fedora:44`), Windows MSVC (unit and UI tests; brush pixels as information) |
 | `ci.yml` | Every push to master, or by hand | Linux GCC (`test-before-merge` and `test-thread-counts`), Linux Clang, ASan and UBSan, UI tests with OpenGL on Xvfb, Windows MSVC; by hand also the Windows platform checksums |
 | `release.yml` | A release is published, or by hand | The Windows zip (started once on a clean runner), the RPM, the AppImage, attached to the release |
 

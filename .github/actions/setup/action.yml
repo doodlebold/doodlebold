@@ -5,8 +5,7 @@ description: Installs what one of the presets' platforms needs to build and test
 inputs:
   platform:
     description: >-
-      fedora (Linux GCC and Clang, in a fedora:44 container), mingw (the Windows cross-build, in a fedora:44 container),
-      windows (Visual Studio 2022) or appimage (Ubuntu 22.04)
+      fedora (Linux GCC and Clang, in a fedora:44 container), windows (Visual Studio 2022) or appimage (Ubuntu 22.04)
     required: true
 runs:
   using: composite
@@ -15,11 +14,6 @@ runs:
       if: inputs.platform == 'fedora'
       shell: bash
       run: ci/install-fedora-build-packages.sh
-
-    - name: Fedora MinGW packages
-      if: inputs.platform == 'mingw'
-      shell: bash
-      run: ci/install-fedora-mingw-packages.sh
 
     - name: Qt (Windows)
       if: inputs.platform == 'windows'
