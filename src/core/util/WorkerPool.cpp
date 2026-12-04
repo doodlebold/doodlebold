@@ -90,8 +90,8 @@ int cpu_cores::countAvailable() {
 WorkerPool::WorkerPool(int threads, Priority priority) {
     for (int i = 1; i < threads; ++i) {
         m_threads.emplace_back([this, priority] {
-            if (priority == Priority::GivesWay)
-                lowerThisThreadsPriority();
+            if (priority == Priority::PaintsStrokes)
+                lowerThisStrokeThreadsPriority();
             work();
         });
     }
@@ -113,7 +113,7 @@ WorkerPool& WorkerPool::shared() {
 }
 
 WorkerPool& WorkerPool::forStrokes() {
-    static WorkerPool pool(std::max(1, cpu_cores::forStrokes()), Priority::GivesWay);
+    static WorkerPool pool(std::max(1, cpu_cores::forStrokes()), Priority::PaintsStrokes);
     return pool;
 }
 

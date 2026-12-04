@@ -24,4 +24,10 @@ void lowerThisThreadsPriority() {
 #endif
 }
 
+void lowerThisStrokeThreadsPriority() {
+#ifndef _WIN32
+    lowerThisThreadsPriority();
+#endif
+}
+
 }
