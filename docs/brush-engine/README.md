@@ -21,6 +21,17 @@ it says what the value is, what it does, and how it was chosen, with the measure
 Their maths functions (`pow`, `expm1`, `sin` and the like) come from `src/core/util/Maths.h`, never from `<cmath>`, so every system
 paints the same pixels. `tools/README.md` says why under "Why the pixels match to the bit".
 
+Painting stops at the canvas's edge, though a layer keeps what was moved past it:
+
+- **Nothing is laid past the edge.** A tile that reaches past it keeps there what the layer held before the stroke (`keptOnCanvas`,
+  `RebuiltStroke.cpp`). A tile wholly past it isn't laid at all, so a wide brush on a small canvas costs little time or memory
+  (`StampLayer::stayWithin`, `StampTip.h`).
+- **The mixing tools pick up only from the canvas.** A sample past its edge counts for nothing: it adds neither colour nor weight
+  (`DabTipMixing.inc`).
+- **The Water Color and Marker melt sees the edge go on.** Past the edge, the melt reads the edge's pixels again
+  (`readRow`, `cellAverage`, `DabTipBlur.inc`).
+- **The Clone Stamp copies only from the canvas** (`StrokeMerge.cpp`).
+
 ## Pages
 
 | Page | Source |
