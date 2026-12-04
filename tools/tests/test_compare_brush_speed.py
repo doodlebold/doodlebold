@@ -103,7 +103,7 @@ class CompareTimeTest(unittest.TestCase):
 
 class DefaultBaseTest(unittest.TestCase):
     def base(self, merge_base: str, tracked_changes: str = "") -> str:
-        answers = {("merge-base", "HEAD", "master"): merge_base, ("rev-parse", "HEAD"): "head",
+        answers = {("merge-base", "HEAD", "main"): merge_base, ("rev-parse", "HEAD"): "head",
                    ("rev-parse", "HEAD~1"): "before",
                    ("status", "--porcelain", "--untracked-files=no"): tracked_changes}
         with mock.patch.object(speed, "git", lambda *args: answers[args]):
@@ -112,7 +112,7 @@ class DefaultBaseTest(unittest.TestCase):
     def test_on_a_branch_where_it_started(self) -> None:
         self.assertEqual(self.base("fork"), "fork")
 
-    def test_on_clean_master_the_commit_before(self) -> None:
+    def test_on_clean_main_the_commit_before(self) -> None:
         self.assertEqual(self.base("head"), "before")
 
     def test_with_uncommitted_changes_this_commit(self) -> None:
