@@ -363,6 +363,9 @@ int main(int argc, char** argv) {
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
+    // Each shard's files go to a folder of its own, named after the program: on Windows Qt doesn't follow the HOME the shard is given, and
+    // one shard deleted tools.json while another was about to read it.
+    QCoreApplication::setApplicationName(QCoreApplication::applicationName() + qEnvironmentVariable("DOODLEBOLD_UI_SHARD"));
     // Settings go to an ini file in a folder of their own: Qt's native format is the registry on Windows and the preferences
     // on macOS, which setPath() does not move, so the tests would share (and leave behind) the machine's settings.
     // (The code under test opens QSettings with QSettings::defaultFormat().)
