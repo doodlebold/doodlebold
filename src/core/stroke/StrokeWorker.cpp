@@ -137,6 +137,7 @@ void StrokeWorker::waitUntilDone(const std::function<void()>& whileWaiting) {
 
 void StrokeWorker::run() {
     lowerThisThreadsPriority();
+    m_evaluator.stayWithin(m_before.rect());
     m_evaluator.readFrom(&m_before, m_paint);
     m_evaluator.setBetweenDabs([this] { showBetweenDabs(); });
     m_evaluator.setMemoryPressed(m_memoryPressed);

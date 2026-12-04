@@ -159,20 +159,33 @@ std::atomic<bool>& freedSinceGivenBack() {
     return freed;
 }
 
-// The tiles a stroke `diameter` across reaches going once across `canvas`, corner to corner, within the canvas and the margin round it.
+// Over a whole canvas a stroke is counted at this many times the canvas's tiles. A brush as wide as the canvas lays every tile again at
+// once, and holds the new pixels beside the old: going over 4000 × 3000 three times at 4000 px, the Eraser held 0.084 MiB a tile at its
+// peak and the Pencil 0.073, not the 0.065 they're counted at, and no other tool went over its own. 1.35 comes to 0.088.
+constexpr double kWholeCanvasSpare = 1.35;
+
+// The tiles a stroke `diameter` across reaches going once across `canvas`, corner to corner: at most the canvas's own, as painting stops
+// at its edge.
 double tilesOfCrossing(double diameter, QSize canvas) {
     const double across = diameter + Tile::kSize;
     const double along = std::hypot(canvas.width(), canvas.height()) + diameter;
-    const double paintable = double(canvas.width() + 2 * TiledImage::kNearCanvas) * (canvas.height() + 2 * TiledImage::kNearCanvas);
-    return std::min(across * along, paintable) / (Tile::kSize * Tile::kSize);
+    const TiledImage whole(canvas);
+    return std::min(across * along / (Tile::kSize * Tile::kSize), kWholeCanvasSpare * whole.tilesX() * whole.tilesY());
 }
 
-// The pixels of the block round one dab, within the canvas and the margin round it.
+// The pixels of the block round one dab: the dab's own stop at the canvas's edge, and what it reads round them goes on past it.
 double dabBlockPixels(double diameter, QSize canvas) {
-    const double side = 2.0 * diameter;
-    const double width = std::min(side, double(canvas.width() + 2 * TiledImage::kNearCanvas));
-    const double height = std::min(side, double(canvas.height() + 2 * TiledImage::kNearCanvas));
+    const double width = std::min(diameter, double(canvas.width())) + diameter;
+    const double height = std::min(diameter, double(canvas.height())) + diameter;
     return width * height;
+}
+
+// The Smudge keeps a square for its stamp from stamp to stamp, whole wherever the canvas ends: for each pixel what it moves to, and
+// whether it moves (DabPainter's m_smudgeNext and m_smudgeMoved).
+constexpr double kSmudgePerPixel = sizeof(Premultiplied) + sizeof(char);
+double smudgeSquareBytes(const BrushSettings& settings) {
+    const double side = kSmudgeReach * settings.size / 10.0;
+    return settings.tool == ToolType::Smudge ? side * side * kSmudgePerPixel : 0.0;
 }
 
 }
@@ -259,7 +272,7 @@ void giveBackFreedSoon() {
 
 std::int64_t estimateBytes(const BrushSettings& settings, QSize canvas) {
     const double tileBytes = footprintOf(settings).perTile * tilesOfCrossing(settings.size / 10.0, canvas);
-    return static_cast<std::int64_t>(tileBytes) + dabBytes(settings, canvas);
+    return static_cast<std::int64_t>(tileBytes + smudgeSquareBytes(settings)) + dabBytes(settings, canvas);
 }
 
 std::int64_t dabBytes(const BrushSettings& settings, QSize canvas) {

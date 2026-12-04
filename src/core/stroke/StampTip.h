@@ -467,6 +467,8 @@ public:
     std::vector<TileCoord> takeChangedTiles();
     // With StampTip::layDirect, the layer as the stroke began and its paint: the stamps are laid on a copy of it, sample by sample.
     void layDirectOnto(const class TiledImage& before, const struct StrokePaint& paint);
+    // Tiles wholly outside this take nothing, as nothing laid past the canvas's edge is ever shown.
+    void stayWithin(const QRect& canvas) { m_canvas = canvas; }
     bool laysDirect() const { return m_direct != nullptr; }
     // A tile the stroke has painted directly, or none.
     std::shared_ptr<const struct Tile> paintedTile(TileCoord coord) const;
@@ -520,6 +522,7 @@ private:
     std::deque<std::uint32_t> m_stampSample;  // which pen sample each stamp in m_stamps came from
     std::uint32_t m_sample = 0;
     std::shared_ptr<Direct> m_direct;
+    std::optional<QRect> m_canvas;
 };
 
 }

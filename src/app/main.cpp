@@ -1,3 +1,4 @@
+#include "core/io/PluginHost.h"
 #include "core/io/PluginLoader.h"
 #include "core/options/AppOptions.h"
 #include "core/util/AppIdentity.h"
@@ -6,6 +7,7 @@
 #include "platform/Platform.h"
 #include "ui/GlassPopups.h"
 #include "ui/MainWindow.h"
+#include "ui/PluginQuestions.h"
 #include "ui/Theme.h"
 
 #include <QApplication>
@@ -14,6 +16,13 @@
 #include <QTimer>
 
 #include <memory>
+
+namespace {
+
+// Starts without any plugin, as holding Shift does: past one that keeps Doodlebold from starting.
+const QString kNoPluginsArgument = QStringLiteral("--no-plugins");
+
+}
 
 int main(int argc, char* argv[]) {
     // Every tablet event must reach the stroke.
@@ -53,8 +62,23 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // Format plugins join Open and Save before the window lists the formats.
-    const auto plugins = doodlebold::io::loadFormatPlugins(doodlebold::FormatRegistry::instance());
+    // Format plugins join Open and Save before the window lists the formats: those the user allowed, unless they start without any
+    // (Shift held, or --no-plugins) to get past one that keeps the program from starting: then they are only listed, so Options can
+    // turn it off. One the last crash was in waits for their say (MainWindow::askAboutPlugins).
+    QStringList arguments = QApplication::arguments().mid(1);
+    const bool withoutPlugins =
+        arguments.removeAll(kNoPluginsArgument) > 0 || QGuiApplication::queryKeyboardModifiers().testFlag(Qt::ShiftModifier);
+    const QString crashed = doodlebold::crash_report::takeNewReport();
+    // MainWindow asks this way once there is one: a plugin that hangs as it loads would keep it from ever being made.
+    doodlebold::io::PluginHost::setHangHandler(
+        [](const QString& plugin) { return doodlebold::plugin_questions::keepWaitingFor(nullptr, plugin); });
+    doodlebold::io::PluginLoadReport plugins;
+    if (withoutPlugins)
+        plugins.found = doodlebold::io::findFormatPlugins();
+    else
+        plugins = doodlebold::io::loadFormatPlugins(doodlebold::FormatRegistry::instance(), doodlebold::io::pluginFolders(),
+                                                    doodlebold::io::savedPluginChoice,
+                                                    doodlebold::io::pluginsNamedIn(crashed, doodlebold::io::pluginFiles()));
 
     auto window = std::make_unique<doodlebold::MainWindow>();
     window->show();
@@ -62,9 +86,9 @@ int main(int argc, char* argv[]) {
         QTimer::singleShot(0, window.get(), [w = window.get(), notes = plugins.notes] {
             QMessageBox::information(w, QCoreApplication::translate("main", "Plugins"), notes.join(QStringLiteral("\n\n")));
         });
-    QTimer::singleShot(0, window.get(),
-                       [w = window.get(), crashed = doodlebold::crash_report::takeNewReport()] { w->showStartDialogs(crashed); });
-    window->openFiles(QApplication::arguments().mid(1));
+    window->setPlugins(std::move(plugins), withoutPlugins);
+    QTimer::singleShot(0, window.get(), [w = window.get(), crashed] { w->showStartDialogs(crashed); });
+    window->openFiles(arguments);
     window->checkForUpdatesAtStart();
     const int status = QApplication::exec();
     // Gone before the crash report is let go, so a crash as the window and its canvases are torn down is reported too.

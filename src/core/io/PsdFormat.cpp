@@ -78,7 +78,11 @@ constexpr std::uint64_t kMaxFile = 1500ull << 20;
 constexpr int kMaxLayers = 8189;  // also what fits comfortably in Photoshop
 constexpr int kMaxDepth = LayerStack::kMaxFolderLevels;
 constexpr int kMaxLayerSide = 60000;
-constexpr std::uint64_t kMaxLayerArea = std::uint64_t(kMaxCanvasSide) * kMaxCanvasSide;
+constexpr std::uint64_t kMaxLayerArea = file_limits::kMaxLayerPixels;
+// What decoding a layer takes besides the tiles it fills, in channels of its rectangle: red, green, blue and alpha, and a second
+// copy of the one being inflated, if the file packs them with ZIP. A mask is one channel, and its copy.
+constexpr int kLayerPlanes = 5;
+constexpr int kMaskPlanes = 2;
 
 // Image resource that carries the canvas background (a block in Adobe's range for plug-ins, 4000-4999): a format byte, the
 // mode (the eight BackgroundMode entries) and the colour of the Color modes.
@@ -371,7 +375,32 @@ QImage pictureFromPlanes(const QByteArray* r, const QByteArray* g, const QByteAr
     return img;
 }
 
-FileResult<TiledImage> layerPixels(const ParsedLayer& l, const Header& h, const QSize& canvas) {
+// A channel's sample in the layers' own scale.
+int sampleAt(const QByteArray& plane, std::size_t index, int bps) {
+    const auto* p = reinterpret_cast<const std::uint8_t*>(plane.constData()) + index * std::size_t(bps);
+    return bps == 1 ? fromUnorm8(p[0]) : p[0] << 8 | p[1];
+}
+
+// The part of the layer's planes (red, green, blue, alpha) over `rect` that falls in tile (tx, ty), into that tile; opaque if there
+// is no alpha. False when it stays transparent.
+bool fillTile(Tile& tile, int tx, int ty, const QByteArray* planes, bool hasAlpha, int bps, const QRect& rect, const QRect& part) {
+    bool any = false;
+    for (int y = part.top(); y <= part.bottom(); ++y)
+        for (int x = part.left(); x <= part.right(); ++x) {
+            const std::size_t i = std::size_t(y - rect.top()) * std::size_t(rect.width()) + std::size_t(x - rect.left());
+            const int a = hasAlpha ? sampleAt(planes[3], i, bps) : kChannelOne;
+            if (a == 0)
+                continue;
+            Channel* d = tile.at(x - tx * Tile::kSize, y - ty * Tile::kSize);
+            for (int c = 0; c < 3; ++c)
+                d[c] = Channel(mulChannel(sampleAt(planes[c], i, bps), a));
+            d[3] = Channel(a);
+            any = true;
+        }
+    return any;
+}
+
+FileResult<TiledImage> layerPixels(const ParsedLayer& l, const Header& h, const QSize& canvas, file_limits::DecodeBudget& budget) {
     using R = FileResult<TiledImage>;
     const std::int64_t w = l.width(), hgt = l.height();
     if (w == 0 || hgt == 0)
@@ -381,7 +410,11 @@ FileResult<TiledImage> layerPixels(const ParsedLayer& l, const Header& h, const 
     const QRect rect(l.left, l.top, static_cast<int>(w), static_cast<int>(hgt));
     if (!rect.intersects(QRect(QPoint(0, 0), canvas)))
         return TiledImage(canvas);
+    const FileError tooLarge{FileError::Kind::TooLarge, QStringLiteral("(layer \"%1\")").arg(l.unicodeName.value_or(l.name))};
     const int bps = h.depth / 8;
+    const std::int64_t decoding = w * hgt * bps * kLayerPlanes;
+    if (!budget.take(decoding))
+        return R::failure(tooLarge);
     QByteArray planes[4];
     bool have[4] = {false, false, false, false};
     for (const ParsedChannel& c : l.channels) {
@@ -394,16 +427,22 @@ FileResult<TiledImage> layerPixels(const ParsedLayer& l, const Header& h, const 
     }
     if (!have[0] || !have[1] || !have[2])
         return R::failure(corrupt(QStringLiteral("(layer \"%1\" lacks a colour channel)").arg(l.unicodeName.value_or(l.name))));
-    const QImage picture = pictureFromPlanes(&planes[0], &planes[1], &planes[2], have[3] ? &planes[3] : nullptr, static_cast<int>(w),
-                                             static_cast<int>(hgt), bps);
-    if (picture.isNull())
-        return R::failure({FileError::Kind::TooLarge, {}});
-    return io::placeOnCanvas(io::layerFromImage(picture), canvas, rect.topLeft());
+    std::optional<TiledImage> pixels = io::layerWithin(budget, canvas, rect, [&](Tile& tile, int tx, int ty, const QRect& part) {
+        return fillTile(tile, tx, ty, planes, have[3], bps, rect, part);
+    });
+    if (!pixels)
+        return R::failure(tooLarge);
+    budget.giveBack(decoding);
+    return std::move(*pixels);
 }
 
-FileResult<SelectionMask> layerMask(const ParsedLayer& l, const Header& h, const QSize& canvas) {
+FileResult<SelectionMask> layerMask(const ParsedLayer& l, const Header& h, const QSize& canvas, file_limits::DecodeBudget& budget) {
     using R = FileResult<SelectionMask>;
     SelectionMask mask(canvas);
+    const FileError tooLarge{FileError::Kind::TooLarge, QStringLiteral("(mask of layer \"%1\")").arg(l.unicodeName.value_or(l.name))};
+    const std::int64_t whole = mask.allocatedIfNoneShared();
+    if (!budget.take(whole))
+        return R::failure(tooLarge);
     const int outside = fromUnorm8(l.maskDefault);
     for (int ty = 0; ty < mask.tilesY(); ++ty)
         for (int tx = 0; tx < mask.tilesX(); ++tx)
@@ -412,12 +451,15 @@ FileResult<SelectionMask> layerMask(const ParsedLayer& l, const Header& h, const
     const QString name = l.unicodeName.value_or(l.name);
     if (w > 0 && hgt > 0) {
         if (w > kMaxLayerSide || hgt > kMaxLayerSide || std::uint64_t(w) * std::uint64_t(hgt) > kMaxLayerArea)
-            return R::failure({FileError::Kind::TooLarge, QStringLiteral("(mask of layer \"%1\")").arg(name)});
+            return R::failure(tooLarge);
+        const int bps = h.depth / 8;
+        const std::int64_t decoding = w * hgt * bps * kMaskPlanes;
+        if (!budget.take(decoding))
+            return R::failure(tooLarge);
         const ParsedChannel* channel = nullptr;
         for (const ParsedChannel& c : l.channels)
             if (c.id == -2)
                 channel = &c;
-        const int bps = h.depth / 8;
         QByteArray plane;
         if (!channel || !decodeChannel(channel->data, channel->size, int(w), int(hgt), bps, h.large, plane))
             return R::failure(corrupt(QStringLiteral("(mask of layer \"%1\")").arg(name)));
@@ -433,8 +475,10 @@ FileResult<SelectionMask> layerMask(const ParsedLayer& l, const Header& h, const
             }
             mask.writeRow(y, part.left(), part.width(), row.data());
         }
+        budget.giveBack(decoding);
     }
     mask.squeeze();
+    budget.giveBack(whole - mask.allocated());
     return mask;
 }
 
@@ -647,6 +691,7 @@ FileResult<LoadedDocument> readImpl(QIODevice& device) {
 
     // Layers arrive bottom → top; a section end marker opens a folder frame and the folder's own record closes it.
     std::vector<std::vector<LayerNode>> frames(1);
+    file_limits::DecodeBudget budget;  // every layer's pixels and mask together
     for (const ParsedLayer& l : layers) {
         if (l.sectionType == 3) {
             if (static_cast<int>(frames.size()) > kMaxDepth)
@@ -660,7 +705,7 @@ FileResult<LoadedDocument> readImpl(QIODevice& device) {
             ++effects;
         std::optional<SelectionMask> mask;
         if (l.hasMask) {
-            auto m = layerMask(l, h, canvas);
+            auto m = layerMask(l, h, canvas, budget);
             if (!m)
                 return R::failure(m.error());
             mask = m.value();
@@ -678,7 +723,7 @@ FileResult<LoadedDocument> readImpl(QIODevice& device) {
         }
         LayerNode layer = stack.makeRaster({});
         applyProps(layer.props, l, false, out.notes, unknownModes);
-        auto pixels = layerPixels(l, h, canvas);
+        auto pixels = layerPixels(l, h, canvas, budget);
         if (!pixels)
             return R::failure(pixels.error());
         layer.pixels = pixels.value();
@@ -1057,6 +1102,12 @@ FileResult<> PsdFormat::write(const DocumentContent& content, QIODevice& device,
         out.bytes(counts.data());
         out.bytes(rows.data());
 
+        // Not written past what the reader opens (kMaxFile): the save would succeed and the file not open again. Being below 4 GiB,
+        // it also keeps a PSD's 32-bit section lengths from wrapping.
+        if (static_cast<std::uint64_t>(out.data().size()) > kMaxFile)
+            return R::failure({FileError::Kind::TooLarge, QStringLiteral("(the file would be %1 MB; at most %2 MB opens again)")
+                                                              .arg(out.data().size() >> 20)
+                                                              .arg(kMaxFile >> 20)});
         if (device.write(out.data()) != out.data().size())
             return R::failure({FileError::Kind::CannotWrite, device.errorString()});
         return {};

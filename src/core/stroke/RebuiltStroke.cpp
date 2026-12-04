@@ -205,10 +205,9 @@ constexpr double kBlurPower = 1.4;  // the 13 Blur mocks' least of 1 to 2
 constexpr double kBlurDensityPower = 1.3;  // the three Blur mocks below full Density, least of 1 to 2
 constexpr double kBlurBell = 0.5;
 constexpr double kBlurGrow = 1.3;
-// Smudge, fitted to the reference's: how far its middle moves of each step at pressure 0.8, how far out it
-// reaches, a share of the radius, and how it falls off across the stroke.
+// Smudge, fitted to the reference's: how far its middle moves of each step at pressure 0.8, and how it falls off across the stroke, out to
+// kSmudgeReach.
 constexpr double kSmudgeShare = 0.75;
-constexpr double kSmudgeReach = 0.75;
 constexpr double kSmudgeFalloff = 0.7;
 constexpr double kSmudgeStartingDensity = 90.0;  // %: Smudge's starting Density, which gives all of kSmudgeShare
 constexpr double kEraserHardness =
@@ -935,6 +934,7 @@ QRect RebuiltStroke::begin(TiledImage* target, const QColor& color, const BrushS
         return {};
     }
     m_evaluator.emplace(tip);
+    m_evaluator->stayWithin(target->rect());
     if (tip.mixing.isOn() || tip.layDirect) {
         m_layerBefore = *target;
         m_evaluator->readFrom(&*m_layerBefore, m_paint);
