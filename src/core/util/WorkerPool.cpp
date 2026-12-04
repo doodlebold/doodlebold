@@ -91,7 +91,7 @@ WorkerPool::WorkerPool(int threads, Priority priority) {
     for (int i = 1; i < threads; ++i) {
         m_threads.emplace_back([this, priority] {
             if (priority == Priority::PaintsStrokes)
-                lowerThisStrokeThreadsPriority();
+                lowerThisThreadsPriority();
             work();
         });
     }
