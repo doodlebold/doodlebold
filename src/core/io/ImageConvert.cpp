@@ -77,9 +77,10 @@ TiledImage layerFromImage(const QImage& picture) {
     return out;
 }
 
-std::optional<TiledImage> layerWithin(file_limits::DecodeBudget& budget, const QSize& canvas, const QRect& rect, const FillTile& fill) {
+std::optional<TiledImage> layerWithin(file_limits::DecodeBudget& budget, const QSize& canvas, const QRect& rect, const FillTile& fill,
+                                      PastCanvas past) {
     TiledImage out(canvas);
-    const QRect area = rect.intersected(out.rect());
+    const QRect area = rect.intersected(past == PastCanvas::Keep ? out.paintArea() : out.rect());
     if (area.isEmpty())
         return out;
     const QRect range = out.tileRange(area);

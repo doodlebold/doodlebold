@@ -523,7 +523,7 @@ TEST(PsdFormat, ReadsRawZipAndPredictedChannelsAndTheLr16Container) {
     }
 }
 
-TEST(PsdFormat, LayerPartlyOutsideTheCanvasIsCropped) {
+TEST(PsdFormat, LayerPartlyOutsideTheCanvasIsKeptWhole) {
     HandmadeLayer l;
     l.name = QStringLiteral("L");
     l.rect = QRect(-2, -1, 6, 4);
@@ -536,6 +536,23 @@ TEST(PsdFormat, LayerPartlyOutsideTheCanvasIsCropped) {
     EXPECT_EQ(px.pixel(3, 2)[0], fromUnorm8(10 * 5 + 3));
     EXPECT_EQ(px.pixel(4, 0)[3], 0);
     EXPECT_EQ(px.pixel(0, 3)[3], 0);
+    EXPECT_EQ(px.size(), QSize(5, 5));
+    EXPECT_EQ(px.contentBounds(true), l.rect);
+    EXPECT_EQ(px.pixel(-2, -1)[3], kChannelOne);
+    EXPECT_EQ(px.pixel(-1, -1)[0], fromUnorm8(10 * 1));
+}
+
+TEST(PsdFormat, LayerWhollyOutsideTheCanvasIsKept) {
+    HandmadeLayer l;
+    l.name = QStringLiteral("L");
+    l.rect = QRect(-700, 900, 3, 2);  // tiles away from the canvas
+    l.rgba = {plane8(3, 2, [](int x, int y) { return 10 * x + y; }), plane8(3, 2, [](int, int) { return 0; }),
+              plane8(3, 2, [](int, int) { return 0; }), plane8(3, 2, [](int, int) { return 255; })};
+    const auto loaded = parse(handmadePsd(QSize(5, 5), 1, {l}));
+    ASSERT_TRUE(loaded.ok());
+    const auto& px = loaded.value().content.state.layers.root().children[0].pixels;
+    EXPECT_EQ(px.contentBounds(true), l.rect);
+    EXPECT_EQ(px.pixel(-698, 901)[0], fromUnorm8(10 * 2 + 1));
 }
 
 TEST(PsdFormat, UnknownBlendModeBecomesNormalWithANote) {
@@ -778,11 +795,15 @@ TEST(PsdFormat, ALayerReachingFarPastTheCanvasKeepsItsCanvasPart) {
     expectSameImage(canvasPart, loaded.value().content.state.layers.root().children[0].pixels, QStringLiteral("background"));
 }
 
-TEST(PsdFormat, ALayerReachingALittlePastTheCanvasIsWrittenWhole) {
+TEST(PsdFormat, ALayerReachingALittlePastTheCanvasComesBackWhole) {
     constexpr int kNear = 500;  // px past the canvas: well within what a PSD's layer holds
     DocumentContent original = psdContent();
     LayerNode& background = original.state.layers.root().children[0];
     background.pixels = transform::composeOver(
         background.pixels, transform::moveExactly(background.pixels, QRect(0, 0, 30, 20), transform::Turn::None, QPoint(kNear, 0)));
     EXPECT_TRUE(PsdFormat().layersCutToCanvas(original).isEmpty());
+
+    const auto loaded = parse(written(original));
+    ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    EXPECT_EQ(loaded.value().content.state.layers.root().children[0].pixels.contentBounds(true), background.pixels.contentBounds(true));
 }

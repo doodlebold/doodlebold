@@ -186,7 +186,7 @@ TEST(OffCanvas, TheSelectionPenStopsAtTheCanvas) {
     EXPECT_GE(doc.selection()->bounds(true).left(), 0);
 }
 
-TEST(OffCanvas, ADoodleFileKeepsItAndAPsdOpens) {
+TEST(OffCanvas, ADoodleFileAndAPsdKeepIt) {
     Document doc(kCanvas, Qt::white);
     const LayerId layer = doc.currentLayerId();
     paintAndMoveLeft(doc, layer, 75, kShift);
@@ -208,4 +208,5 @@ TEST(OffCanvas, ADoodleFileKeepsItAndAPsdOpens) {
     psd.seek(0);
     const auto opened = PsdFormat().read(psd);
     ASSERT_TRUE(opened.ok()) << qPrintable(opened.error().describe());
+    EXPECT_EQ(opened.value().content.state.layers.root().children.front().pixels.contentBounds(true), bounds);
 }

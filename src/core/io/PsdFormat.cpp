@@ -408,7 +408,7 @@ FileResult<TiledImage> layerPixels(const ParsedLayer& l, const Header& h, const 
     if (w > kMaxLayerSide || hgt > kMaxLayerSide || std::uint64_t(w) * std::uint64_t(hgt) > kMaxLayerArea)
         return R::failure({FileError::Kind::TooLarge, QStringLiteral("(layer \"%1\")").arg(l.unicodeName.value_or(l.name))});
     const QRect rect(l.left, l.top, static_cast<int>(w), static_cast<int>(hgt));
-    if (!rect.intersects(QRect(QPoint(0, 0), canvas)))
+    if (!rect.intersects(TiledImage(canvas).paintArea()))
         return TiledImage(canvas);
     const FileError tooLarge{FileError::Kind::TooLarge, QStringLiteral("(layer \"%1\")").arg(l.unicodeName.value_or(l.name))};
     const int bps = h.depth / 8;
@@ -427,9 +427,10 @@ FileResult<TiledImage> layerPixels(const ParsedLayer& l, const Header& h, const 
     }
     if (!have[0] || !have[1] || !have[2])
         return R::failure(corrupt(QStringLiteral("(layer \"%1\" lacks a colour channel)").arg(l.unicodeName.value_or(l.name))));
-    std::optional<TiledImage> pixels = io::layerWithin(budget, canvas, rect, [&](Tile& tile, int tx, int ty, const QRect& part) {
+    const auto fill = [&](Tile& tile, int tx, int ty, const QRect& part) {
         return fillTile(tile, tx, ty, planes, have[3], bps, rect, part);
-    });
+    };
+    std::optional<TiledImage> pixels = io::layerWithin(budget, canvas, rect, fill, io::PastCanvas::Keep);
     if (!pixels)
         return R::failure(tooLarge);
     budget.giveBack(decoding);
