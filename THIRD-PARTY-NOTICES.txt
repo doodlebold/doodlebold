@@ -81,6 +81,33 @@ Licence:  MIT. Copyright 2013-2014 RAD Game Tools and Valve Software;
 Source:   https://github.com/richgel999/miniz
 
 
+musl
+----
+
+What:     Maths functions of the musl C library, copied unchanged into the
+          source as third_party/musl/math/ and built into the program, where
+          the painting uses them.
+Version:  1.2.5
+Licence:  MIT. Copyright 2005-2020 Rich Felker and others. Parts are copyright
+          1993, 2004 Sun Microsystems and 2017-2018 Arm Limited, under the
+          permissive terms in each file.
+          Text: third_party/musl/COPYRIGHT (musl-COPYRIGHT.txt in a package)
+Source:   https://musl.libc.org/
+
+
+CORE-MATH
+---------
+
+What:     Two maths functions of the CORE-MATH project, copied into the source
+          as third_party/core-math/ with the changes marked there, and built
+          into the program, where the painting uses them.
+Version:  revision e2e6db2d
+Licence:  MIT. Copyright 2022-2026 Alexei Sibidanov.
+          Text: third_party/core-math/LICENSE (core-math-LICENSE.txt in a
+          package)
+Source:   https://gitlab.inria.fr/core-math/core-math
+
+
 Inter
 -----
 

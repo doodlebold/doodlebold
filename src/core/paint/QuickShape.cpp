@@ -1,4 +1,5 @@
 #include "core/paint/QuickShape.h"
+#include "core/util/Maths.h"
 
 #include <algorithm>
 #include <cmath>
@@ -35,7 +36,7 @@ constexpr int kMaximumSamples = 4000;
 using Points = std::vector<QPointF>;
 
 double length(const QPointF& v) {
-    return std::hypot(v.x(), v.y());
+    return maths::hypot(v.x(), v.y());
 }
 
 double cross(const QPointF& a, const QPointF& b) {
@@ -47,7 +48,7 @@ double dot(const QPointF& a, const QPointF& b) {
 }
 
 QPointF turned(const QPointF& v, double angle) {
-    const double c = std::cos(angle), s = std::sin(angle);
+    const double c = maths::cos(angle), s = maths::sin(angle);
     return {v.x() * c - v.y() * s, v.x() * s + v.y() * c};
 }
 
@@ -132,7 +133,7 @@ double totalTurning(const Points& loop) {
     QPointF before = loop[std::size_t(span % n)] - loop[0];
     for (int i = 1; i <= n; ++i) {
         const QPointF after = loop[std::size_t((i + span) % n)] - loop[std::size_t(i % n)];
-        total += std::atan2(cross(before, after), dot(before, after));
+        total += maths::atan2(cross(before, after), dot(before, after));
         before = after;
     }
     return total / kDegree;
@@ -170,7 +171,7 @@ Ellipse fitEllipse(const Points& loop, double diagonal) {
         yy += d.y() * d.y();
     }
     Ellipse e;
-    e.angle = 0.5 * std::atan2(2.0 * xy, xx - yy);
+    e.angle = 0.5 * maths::atan2(2.0 * xy, xx - yy);
     Bounds local;
     Points flat;
     flat.reserve(loop.size());
@@ -199,7 +200,7 @@ Ellipse fitEllipse(const Points& loop, double diagonal) {
         return e;
     double sum = 0.0, worst = 0.0;
     for (const QPointF& p : flat) {
-        const double r = std::hypot(p.x() / e.a, p.y() / e.b);
+        const double r = maths::hypot(p.x() / e.a, p.y() / e.b);
         const double d = r > 0.0 ? std::abs(r - 1.0) * length(p) / r : std::min(e.a, e.b);
         sum += d;
         worst = std::max(worst, d);
@@ -216,7 +217,7 @@ std::vector<int> findCorners(const Points& loop) {
     for (int i = 0; i < n; ++i) {
         const QPointF before = loop[std::size_t(i)] - loop[std::size_t((i - window + n) % n)];
         const QPointF after = loop[std::size_t((i + window) % n)] - loop[std::size_t(i)];
-        turn[std::size_t(i)] = std::abs(std::atan2(cross(before, after), dot(before, after))) / kDegree;
+        turn[std::size_t(i)] = std::abs(maths::atan2(cross(before, after), dot(before, after))) / kDegree;
     }
     std::vector<int> corners;
     for (int i = 0; i < n; ++i) {
@@ -256,8 +257,8 @@ Line fitLine(const Points& loop, int from, int to) {
         xy += d.x() * d.y();
         yy += d.y() * d.y();
     }
-    const double angle = 0.5 * std::atan2(2.0 * xy, xx - yy);
-    return {mean, QPointF(std::cos(angle), std::sin(angle))};
+    const double angle = 0.5 * maths::atan2(2.0 * xy, xx - yy);
+    return {mean, QPointF(maths::cos(angle), maths::sin(angle))};
 }
 
 // The corners with the sides straightened: each corner where the lines of its two sides meet.
@@ -310,16 +311,16 @@ std::optional<QuickShape> asRectangle(const Points& corners) {
     for (std::size_t i = 0; i < 4; ++i) {
         const QPointF side = corners[(i + 1) % 4] - corners[i];
         const QPointF next = corners[(i + 2) % 4] - corners[(i + 1) % 4];
-        const double angle = std::abs(std::atan2(cross(side, next), dot(side, next))) / kDegree;
+        const double angle = std::abs(maths::atan2(cross(side, next), dot(side, next))) / kDegree;
         if (std::abs(angle - 90.0) > kRightAngleSlack)
             return std::nullopt;
         // Four times the side's angle: sides a right angle apart then add up.
-        const double a = 4.0 * std::atan2(side.y(), side.x());
-        directionX += std::cos(a) * length(side);
-        directionY += std::sin(a) * length(side);
+        const double a = 4.0 * maths::atan2(side.y(), side.x());
+        directionX += maths::cos(a) * length(side);
+        directionY += maths::sin(a) * length(side);
     }
     QuickShape shape;
-    shape.angle = uprightAngle(std::atan2(directionY, directionX) / 4.0);
+    shape.angle = uprightAngle(maths::atan2(directionY, directionX) / 4.0);
     Bounds flat;
     for (const QPointF& p : corners)
         flat.add(turned(p, -shape.angle));
@@ -354,7 +355,7 @@ QuickShape asOval(const Ellipse& e) {
     double width = 2.0 * e.a, height = 2.0 * e.b;
     double angle = uprightAngle(e.angle);
     // uprightAngle may have turned the box by a right angle: its width then lies along the other axis.
-    if (std::abs(std::cos(e.angle - angle)) < 0.5)
+    if (std::abs(maths::cos(e.angle - angle)) < 0.5)
         std::swap(width, height);
     shape.angle = angle;
     if (std::abs(width - height) <= kSameSides * std::max(width, height)) {
@@ -374,7 +375,7 @@ Points regularCorners(int count) {
     out.reserve(std::size_t(count));
     for (int i = 0; i < count; ++i) {
         const double a = -kPi / 2.0 + i * 2.0 * kPi / count;
-        out.emplace_back(std::cos(a) / 2.0, std::sin(a) / 2.0);
+        out.emplace_back(maths::cos(a) / 2.0, maths::sin(a) / 2.0);
     }
     return out;
 }
@@ -405,7 +406,7 @@ std::optional<QuickShape> recognizeShape(const std::vector<QPointF>& stroke) {
     if (line.empty())
         return std::nullopt;
     const Bounds whole = boundsOf(line);
-    const double diagonal = std::hypot(whole.width(), whole.height());
+    const double diagonal = maths::hypot(whole.width(), whole.height());
     if (diagonal < kMinimumDiagonal)
         return std::nullopt;
     const std::optional<Points> closed = closedLoop(line, diagonal);
@@ -460,10 +461,10 @@ std::vector<QPointF> shapeOutline(const QuickShape& shape) {
         const double a = shape.width / 2.0, b = shape.height / 2.0;
         const double around = kPi * (3.0 * (a + b) - std::sqrt((3.0 * a + b) * (a + 3.0 * b)));
         const int count = std::clamp(int(around / kOvalSampleSpacing), 16, kMaximumSamples);
-        const double from = std::atan2(shape.start.y(), shape.start.x());
+        const double from = maths::atan2(shape.start.y(), shape.start.x());
         for (int i = 0; i <= count; ++i) {
             const double t = from + (shape.reversed ? -1.0 : 1.0) * i * 2.0 * kPi / count;
-            out.push_back(shape.toDocument({std::cos(t) / 2.0, std::sin(t) / 2.0}));
+            out.push_back(shape.toDocument({maths::cos(t) / 2.0, maths::sin(t) / 2.0}));
         }
         return out;
     }
@@ -578,7 +579,7 @@ QuickShapeEdit::Hit QuickShapeEdit::hitTest(const QPointF& doc, double docPerPix
     const double dx = std::abs(flat.x()) - m_shape.width / 2.0, dy = std::abs(flat.y()) - m_shape.height / 2.0;
     if (dx <= 0.0 && dy <= 0.0)
         return {Grip::Inside, 0};
-    if (std::hypot(std::max(dx, 0.0), std::max(dy, 0.0)) <= kTurnRing * docPerPixel)
+    if (maths::hypot(std::max(dx, 0.0), std::max(dy, 0.0)) <= kTurnRing * docPerPixel)
         return {Grip::Turn, 0};
     return {};
 }
@@ -595,7 +596,7 @@ void QuickShapeEdit::dragTo(const QPointF& doc, bool keepRatio) {
     case Grip::Inside: m_shape.centre = m_start.centre + doc - m_from; return;
     case Grip::Turn: {
         const QPointF a = m_from - m_start.centre, b = doc - m_start.centre;
-        m_shape.angle = m_start.angle + std::atan2(cross(a, b), dot(a, b));
+        m_shape.angle = m_start.angle + maths::atan2(cross(a, b), dot(a, b));
         return;
     }
     case Grip::ShapeCorner:
@@ -660,7 +661,7 @@ void QuickShapeEdit::holdTo(const QPointF& doc) {
     m_shape.width = m_start.width * used;
     m_shape.height = m_start.height * used;
     if (m_shape.kind != QuickShapeKind::Circle)
-        m_shape.angle = m_start.angle + std::atan2(cross(a, b), dot(a, b));
+        m_shape.angle = m_start.angle + maths::atan2(cross(a, b), dot(a, b));
 }
 
 }

@@ -8,6 +8,7 @@
 #include "core/stroke/StampForm.h"
 #include "core/stroke/StampTip.h"
 #include "core/stroke/StrokeMerge.h"
+#include "core/util/Maths.h"
 
 #include <gtest/gtest.h>
 
@@ -101,21 +102,21 @@ TEST(Stamps, EveryToolButTheMixingBrushLaysThem) {
 }
 
 // From fullCoverageFrom on, coverageOf's min(1, ...) is 1, for every density past it, so skipping expm1 there gives the same coverage:
-// every float up to where expm1f is -1 is checked, for the Pencil's, the Eraser's and two soft tools' fullAt (A1, A2).
+// every float up to where expm1 is -1 is checked, for the Pencil's, the Eraser's and two soft tools' fullAt (A1, A2).
 TEST(Stamps, CoverageIsFullFromWhereItSaysForEveryDensityPast) {
-    const float pencil = static_cast<float>(-std::expm1(-12.0));
-    const float eraser = static_cast<float>(-std::expm1(-1.5 * std::pow(8.0, 0.8)) * 0.99);
-    for (const float fullAt : {pencil, eraser, static_cast<float>(-std::expm1(-1.5)), 0.9f}) {
-        const auto full = [fullAt](float perShape) { return -std::expm1(-perShape) / fullAt >= 1.0f; };
+    const float pencil = static_cast<float>(-maths::expm1(-12.0));
+    const float eraser = static_cast<float>(-maths::expm1(-1.5 * std::pow(8.0, 0.8)) * 0.99);
+    for (const float fullAt : {pencil, eraser, static_cast<float>(-maths::expm1(-1.5)), 0.9f}) {
+        const auto full = [fullAt](float perShape) { return -maths::expm1(-perShape) / fullAt >= 1.0f; };
         const float from = fullCoverageFrom(fullAt);
         ASSERT_TRUE(std::isfinite(from));
         EXPECT_FALSE(full(std::nextafter(from, 0.0f)));
         int notFull = 0;
-        for (float x = from; std::expm1(-x) > -1.0f; x = std::nextafter(x, 100.0f))
+        for (float x = from; maths::expm1(-x) > -1.0f; x = std::nextafter(x, 100.0f))
             notFull += full(x) ? 0 : 1;
         EXPECT_EQ(notFull, 0) << fullAt;
         const double inDoubles = fullCoverageFromInDoubles(fullAt);
-        const auto fullInDoubles = [fullAt](double perShape) { return -std::expm1(-perShape) / fullAt >= 1.0; };
+        const auto fullInDoubles = [fullAt](double perShape) { return -maths::expm1(-perShape) / fullAt >= 1.0; };
         EXPECT_FALSE(fullInDoubles(std::nextafter(inDoubles, 0.0)));
         double x = inDoubles;
         for (int i = 0; i < 1 << 22; ++i, x = std::nextafter(x, 100.0))

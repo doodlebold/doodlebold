@@ -1,10 +1,10 @@
 #include "core/paint/StrokeSmoother.h"
 
 #include "core/brush/BrushSettings.h"
+#include "core/util/Maths.h"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <utility>
 
 // docs/brush-engine/stroke-smoother.md says what the named values here are for and how they were chosen.
@@ -150,14 +150,14 @@ double StrokeSmoother::startEase() const {
     const int over = m_events + kStartEaseExtra;
     if (m_eventsSoFar >= over)
         return 1.0;
-    return std::pow(static_cast<double>(m_eventsSoFar) / over, kStartEase);
+    return maths::pow(static_cast<double>(m_eventsSoFar) / over, kStartEase);
 }
 
 bool StrokeSmoother::caughtUp() const {
     const bool placesThere = std::all_of(m_places.begin(), m_places.end(), [this](QPointF place) { return place == m_last.pos; });
     const bool pressureThere =
         !m_ends.liftAtZero || std::all_of(m_pressures.begin(), m_pressures.end(), [this](double p) { return p == m_last.pressure; });
-    return placesThere && pressureThere && std::hypot(m_out.x - m_last.pos.x(), m_out.y - m_last.pos.y()) < kCaughtUpPx;
+    return placesThere && pressureThere && maths::hypot(m_out.x - m_last.pos.x(), m_out.y - m_last.pos.y()) < kCaughtUpPx;
 }
 
 }

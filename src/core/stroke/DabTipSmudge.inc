@@ -62,9 +62,9 @@ void DabPainter::smudgeDab(const Dab& dab) {
             m_smudgeGrid.resize(static_cast<std::size_t>(gridAcross) * static_cast<std::size_t>(gridDown));
             const auto gridRow = [&](int j) {
                 for (int gx = 0; gx < gridAcross; ++gx) {
-                    const float d = std::hypot(warp.dx((gridLeft + gx) * cell), warp.dy((gridTop + j) * cell));
+                    const float d = maths::hypot(warp.dx((gridLeft + gx) * cell), warp.dy((gridTop + j) * cell));
                     m_smudgeGrid[static_cast<std::size_t>(j) * gridAcross + gx] =
-                        d >= reachInFloat ? 0.0f : vmax * std::pow(1.0f - d / reachInFloat, power);
+                        d >= reachInFloat ? 0.0f : vmax * maths::pow(1.0f - d / reachInFloat, power);
                 }
             };
             if (m_onWorkers && gridDown > 16)
@@ -101,7 +101,7 @@ void DabPainter::smudgeDab(const Dab& dab) {
                 // How far back along the step it reads from: vmax in the middle, falling off to nothing at the reach.
                 float v = cell > 1 && distanceSquared < exactFromSquared
                               ? readFromGrid(x, y)
-                              : vmax * std::pow(1.0f - std::sqrt(distanceSquared) / reachInFloat, power);
+                              : vmax * maths::pow(1.0f - std::sqrt(distanceSquared) / reachInFloat, power);
                 if (m_tip.form)  // the form shapes where it smudges
                     v *= formShapeAt(stamp, PixelFrame(stamp.centre).dx(x), PixelFrame(stamp.centre).dy(y));
                 // Kept as how far from the pixel it reads, so the place loses nothing to a float however far across the canvas.

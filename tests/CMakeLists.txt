@@ -14,6 +14,7 @@ add_executable(doodlebold_unit_tests
   unit/test_brush_settings.cpp
   unit/test_clone_stamp.cpp
   unit/test_quick_shape.cpp
+  unit/test_maths.cpp
   unit/test_stroke_smoother.cpp
   unit/test_rebuilt_stroke.cpp
   unit/test_event_backlog.cpp
@@ -188,7 +189,7 @@ add_executable(doodlebold_brush_pixels unit/brush_pixels.cpp)
 target_link_libraries(doodlebold_brush_pixels PRIVATE doodlebold_core)
 target_compile_definitions(doodlebold_brush_pixels PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 doodlebold_set_warnings(doodlebold_brush_pixels)
-# checksums.txt is Linux x86-64's with glibc; a platform whose maths library rounds differently names its own (unit/brush_pixels.cpp).
+# checksums.txt serves every platform; one that still paints differently can name its own (unit/brush_pixels.cpp).
 set(DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS "checksums.txt" CACHE STRING "The checksum file in tests/fixtures/brush-pixels to compare with")
 set(brush_pixels_check doodlebold_brush_pixels --check ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/brush-pixels
     --checksums ${DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS} --out ${CMAKE_CURRENT_BINARY_DIR}/brush-pixels-differences)
@@ -210,10 +211,11 @@ foreach(cores 2 4)
   set_tests_properties(brush_pixels_on_${cores}_cores PROPERTIES LABELS brush-pixels-cores RUN_SERIAL TRUE)
 endforeach()
 
-# The Python tools' own tests (among them the brush pictures no golden case paints) and the UI theme-token lint (tools/lint_ui_theme_tokens.py).
+# The Python tools' own tests (among them the brush pictures no golden case paints) and the lints of the UI's theme tokens and the painting's maths.
 find_package(Python3 3.10 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME tool_scripts COMMAND Python3::Interpreter -B -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/tests)
   add_test(NAME ui_theme_tokens COMMAND Python3::Interpreter -B ${CMAKE_SOURCE_DIR}/tools/lint_ui_theme_tokens.py)
-  set_tests_properties(tool_scripts ui_theme_tokens PROPERTIES LABELS tool-scripts)
+  add_test(NAME painting_maths COMMAND Python3::Interpreter -B ${CMAKE_SOURCE_DIR}/tools/lint_painting_maths.py)
+  set_tests_properties(tool_scripts ui_theme_tokens painting_maths PROPERTIES LABELS tool-scripts)
 endif()
