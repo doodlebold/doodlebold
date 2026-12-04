@@ -17,7 +17,7 @@ workflows in `.github/workflows/` and every operating system run the same comman
 | Build an RPM and install it | `cmake --workflow --preset fedora-rpm`, then `sudo dnf install build-linux-release/*.rpm` | |
 | Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set) | |
 | Build and test on Windows without Visual Studio | `cmake --workflow --preset windows-mingw` (an MSYS2 MINGW64 shell with its gcc, cmake, ninja, qt6-base, qt6-svg, gtest and libjpeg-turbo packages) | |
-| Build the Windows zip on Linux | `cmake --workflow --preset windows-mingw-zip` (Fedora's mingw64 packages, or a `fedora:44` container) | 1.5 minutes |
+| Build the Windows zip on Linux | `cmake --workflow --preset windows-mingw-zip` (Fedora's mingw64 packages, which `ci/install-fedora-mingw-packages.sh` installs, or a `fedora:44` container) | 1.5 minutes |
 | See whether a change made painting faster | `tools/compare_brush_speed.py` | 1 minute, plus building |
 | Check formatting, clang-tidy and every warning | `cmake --workflow --preset lint` | 4 minutes after a build |
 | Lay out the sources as `.clang-format` says | `cmake --build build --target format` | Seconds |
@@ -69,7 +69,7 @@ the case fails, and its new picture is saved in `build/tests/brush-pixels-differ
 A change to brush code that isn't meant to change how brushes look must leave every case as it was.
 
 The subset before a commit covers every tool at 200 px and at 1500 px over paint, and two stabilizer sweeps. All 479 run before a
-merge and on every merge to master.
+merge and on every merge to main.
 
 If you did mean to change how a brush looks, write the checksums again and say so in your commit:
 
@@ -119,8 +119,8 @@ That is from before every platform painted the same, and none is known to need i
 
 | File | When | Jobs |
 |---|---|---|
-| `pr.yml` | Every pull request | Linux GCC (`test-before-commit`, in `fedora:44`), Windows MSVC (unit and UI tests), the MinGW cross-build |
-| `ci.yml` | Every push to master, or by hand | Linux GCC (`test-before-merge` and `test-thread-counts`), Linux Clang, ASan and UBSan, UI tests with OpenGL on Xvfb, Windows MSVC; by hand also the Windows platform checksums |
+| `pr.yml` | Every pull request | Linux GCC (`test-before-commit`, in `fedora:44`), Windows MSVC (unit and UI tests) |
+| `ci.yml` | Every push to main, or by hand | Linux GCC (`test-before-merge` and `test-thread-counts`), Linux Clang, ASan and UBSan, UI tests with OpenGL on Xvfb, Windows MSVC; by hand also the Windows platform checksums |
 | `release.yml` | A release is published, or by hand | The Windows zip (started once on a clean runner), the RPM, the AppImage, attached to the release |
 
 They all install their dependencies through `.github/actions/setup/` and build through the presets above. A step that takes

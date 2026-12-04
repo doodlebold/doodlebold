@@ -4,7 +4,7 @@
   tools/compare_brush_speed.py             CPU cycles each tool's strokes take on one thread: quick, and it needs no quiet machine
   tools/compare_brush_speed.py --time      real time on 2 and 4 cores, on a quiet machine: for threads, memory and final figures
   tools/compare_brush_speed.py --screen    how far behind the pen the program is on screen, with software graphics
-  --base REF     what to compare with: unless given, the commit this branch started from, or on master the one before
+  --base REF     what to compare with: unless given, the commit this branch started from, or on main the one before
   --tools a,b    which tools; --sizes 200,1500 which sizes; --cores 2,4 which core counts
 
 tools/README.md explains the modes.
@@ -56,8 +56,8 @@ def git(*args: str) -> str:
 
 
 def default_base() -> str:
-    """The commit this branch started from. On master with nothing uncommitted, the commit before this one."""
-    base = git("merge-base", "HEAD", "master")
+    """The commit this branch started from. On main with nothing uncommitted, the commit before this one."""
+    base = git("merge-base", "HEAD", "main")
     if base == git("rev-parse", "HEAD") and not git("status", "--porcelain", "--untracked-files=no"):
         return git("rev-parse", "HEAD~1")
     return base

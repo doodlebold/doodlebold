@@ -1,16 +1,16 @@
 # TEMPLATE: complete and valid, kept to the essentials. It has never run, as the repository has no remote yet. Once it has one:
-#   1. Push master and check that every job starts. Run it once by hand too (Actions > Full checks after a merge > Run workflow):
+#   1. Push main and check that every job starts. Run it once by hand too (Actions > Full checks after a merge > Run workflow):
 #      that first run gives the Windows brush-pixel numbers the "platform checksums" job below needs.
 #   2. With those numbers, decide whether Windows keeps checksums of its own (tools/README.md, "Brush pixels on other platforms"),
 #      write them with the platform-checksums jobs, and drop continue-on-error from the Windows brush-pixels step.
 #   3. Check that the Windows jobs still see VCPKG_ROOT after the Visual Studio environment step (.github/actions/setup sets it
 #      before ilammy/msvc-dev-cmd runs, which might change it). Nothing here has been built with MSVC yet.
 # Every job builds and tests through CMakePresets.json, the commands a developer runs; .github/actions/setup installs what each needs.
-name: Full checks after a merge to master
+name: Full checks after a merge to main
 
 on:
   push:
-    branches: [master]
+    branches: [main]
   workflow_dispatch:
     inputs:
       only:
