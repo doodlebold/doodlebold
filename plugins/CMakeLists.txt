@@ -9,6 +9,7 @@ function(doodlebold_add_format_plugin target)
   target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/plugins/include)
   set_target_properties(${target} PROPERTIES PREFIX "" C_STANDARD 99 C_VISIBILITY_PRESET hidden
                         LIBRARY_OUTPUT_DIRECTORY "${PLUGIN_OUTPUT_DIRECTORY}" RUNTIME_OUTPUT_DIRECTORY "${PLUGIN_OUTPUT_DIRECTORY}")
+  doodlebold_leave_unsanitized(${target})
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 $<$<BOOL:${DOODLEBOLD_WARNINGS_AS_ERRORS}>:/WX>)
   else()

@@ -12,7 +12,7 @@ workflows in `.github/workflows/` and every operating system run the same comman
 | Check a change to threading code | `ctest --preset test-thread-counts` | 5 minutes |
 | Only build | `cmake --preset linux-develop` once, then `cmake --build --preset linux-develop` | Seconds to 2 minutes |
 | Run some tests by name | `ctest --test-dir build -R 'BrushEngine'` | |
-| Look for memory errors | `cmake --workflow --preset linux-address-sanitizer` | 16 minutes |
+| Look for memory errors (the plugin helper and the plugins are left out: the helper's own limits leave the sanitizer no room) | `cmake --workflow --preset linux-address-sanitizer` | 16 minutes |
 | Look for data races (by hand only) | `cmake --workflow --preset linux-thread-sanitizer` | |
 | Build an RPM and install it | `cmake --workflow --preset fedora-rpm`, then `sudo dnf install build-linux-release/*.rpm` | |
 | Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set) | |

@@ -59,6 +59,16 @@ if(DOODLEBOLD_SANITIZE)
   endif()
 endif()
 
+# The plugin helper and the plugins it loads stay out of a sanitizer build. The helper limits its own address space and system
+# calls, and AddressSanitizer, which reserves terabytes of address space, can't run within that. A plugin built with a sanitizer
+# can't be loaded by a helper built without it.
+function(doodlebold_leave_unsanitized target)
+  if(DOODLEBOLD_SANITIZE AND NOT MSVC)
+    target_compile_options(${target} PRIVATE -fno-sanitize=all)
+    target_link_options(${target} PRIVATE -fno-sanitize=all)
+  endif()
+endfunction()
+
 option(DOODLEBOLD_BUILD_TESTS "Build unit and golden-image tests" ON)
 
 add_subdirectory(src)
