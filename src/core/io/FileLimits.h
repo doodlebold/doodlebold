@@ -1,9 +1,14 @@
 #pragma once
 
+#include "core/raster/TiledImage.h"
+
 #include <QSize>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <mutex>
+#include <unordered_map>
 
 // What a file Doodlebold opens may hold, the same for every format, checked before anything is allocated for it. Each writer
 // refuses what its reader would refuse under the fixed limits, so nothing is saved that no machine opens again. The decode budget
@@ -35,7 +40,8 @@ inline std::atomic<std::int64_t>& decodeBudgetOverride() {
 }
 
 // The decoded bytes of one file as it is read, taken before each is allocated. What is only needed while a layer is decoded is
-// given back after it, so a file counts for what it keeps: the empty tiles a layer reaches over cost nothing. Any thread may call it.
+// given back after it, so a file counts for what it keeps: the empty tiles a layer reaches over cost nothing, and equal ones are kept
+// once. Any thread may call it.
 class DecodeBudget {
 public:
     DecodeBudget() : m_left(decodeBudgetBytes()), m_unlimited(m_left <= 0) {}
@@ -50,10 +56,16 @@ public:
         return false;
     }
     void giveBack(std::int64_t bytes) { m_left += bytes; }
+    // The tile to put in a layer for `tile`, whose sizeof(Tile) was taken: one equal to it that the file already holds, and then the
+    // bytes are given back, or else `tile`. A file lists every layer's tiles in full, so the copies of a layer or of an animation
+    // frame, which shared theirs when they were saved, would otherwise each take the memory of the first.
+    TilePtr kept(TilePtr tile);
 
 private:
     std::atomic<std::int64_t> m_left;
     const bool m_unlimited;
+    std::mutex m_mutex;                               // guards m_kept
+    std::unordered_map<std::size_t, TilePtr> m_kept;  // by the hash of their pixels
 };
 
 }

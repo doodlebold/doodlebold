@@ -53,12 +53,20 @@ constexpr int kManyLayers = 40;
 // rectangles, or the painted ones, come to (320 MiB).
 constexpr std::int64_t kFourPaintedLayers = std::int64_t{4} * kTilesAcross * kTilesAcross * std::int64_t{sizeof(Tile)};
 
-enum class Paint { Corners, Everywhere };
+// Everywhere: no two tiles of the file are equal. Copies: every layer is Everywhere's first one.
+enum class Paint { Corners, Everywhere, Copies };
 
-TiledImage paintedLayer(Paint paint) {
+// The colour a tile of a layer painted all over has: red and green its column and row, blue the layer.
+QColor tileColor(Paint paint, int layer, int tx, int ty) {
+    return QColor(tx, ty, paint == Paint::Copies ? 0 : layer);
+}
+
+TiledImage paintedLayer(Paint paint, int layer) {
     TiledImage px(QSize(kWideSide, kWideSide));
-    if (paint == Paint::Everywhere) {
-        px.fill(px.rect(), Qt::blue);
+    if (paint != Paint::Corners) {
+        for (int ty = 0; ty < kTilesAcross; ++ty)
+            for (int tx = 0; tx < kTilesAcross; ++tx)
+                px.fill(TiledImage::tileRect(tx, ty), tileColor(paint, layer, tx, ty));
     } else {
         px.fill(QRect(0, 0, 1, 1), Qt::blue);
         px.fill(QRect(kWideSide - 1, kWideSide - 1, 1, 1), Qt::blue);
@@ -83,12 +91,25 @@ DocumentContent manyLayers(Paint paint, bool masked = false) {
     stack = LayerStack(QSize(kWideSide, kWideSide));
     for (int i = 0; i < kManyLayers; ++i) {
         LayerNode n = stack.makeRaster(stack.nextLayerName());
-        n.pixels = paintedLayer(paint);
+        n.pixels = paintedLayer(paint, i);
         if (masked)
             n.mask = unevenMask();
         c.state.current = stack.insert(std::move(n), kNoLayer, -1);
     }
     return c;
+}
+
+// Every layer of `content`, a file of Paint::Copies, holds the first one's tiles themselves and looks as it did.
+void expectLayersShareTheirTiles(const DocumentContent& content) {
+    const TiledImage whole = paintedLayer(Paint::Copies, 0);
+    const std::vector<LayerNode>& layers = content.state.layers.root().children;
+    ASSERT_EQ(layers.size(), std::size_t{kManyLayers});
+    for (const LayerNode& layer : layers) {
+        EXPECT_EQ(layer.pixels.toImage(), whole.toImage());
+        for (int ty = 0; ty < kTilesAcross; ++ty)
+            for (int tx = 0; tx < kTilesAcross; ++tx)
+                ASSERT_EQ(layer.pixels.tile(tx, ty), layers.front().pixels.tile(tx, ty)) << tx << ", " << ty;
+    }
 }
 
 void expectTooLarge(const FileResult<LoadedDocument>& r) {
@@ -137,9 +158,7 @@ int oneLayer(const doodlebold_read_host* host) {
 template <Paint paint> int manyWideLayers(const doodlebold_read_host* host) {
     const std::uint8_t white[4] = {255, 255, 255, 255};
     host->set_canvas(host->context, kWideSide, kWideSide, 0.0, white);
-    std::vector<std::uint16_t> pixels(std::size_t(kWideSide) * kWideSide * 4, paint == Paint::Everywhere ? 0xFFFF : 0);
-    std::fill_n(pixels.begin(), 4, std::uint16_t{0xFFFF});
-    std::fill_n(pixels.end() - 4, 4, std::uint16_t{0xFFFF});
+    std::vector<std::uint16_t> pixels(std::size_t(kWideSide) * kWideSide * 4);
     doodlebold_layer layer{};
     layer.struct_size = sizeof(doodlebold_layer);
     layer.kind = DOODLEBOLD_LAYER_PIXELS;
@@ -149,9 +168,14 @@ template <Paint paint> int manyWideLayers(const doodlebold_read_host* host) {
     layer.width = layer.height = kWideSide;
     layer.pixels = pixels.data();
     layer.stride = std::size_t(kWideSide) * 4 * sizeof(std::uint16_t);
-    for (int i = 0; i < kManyLayers; ++i)
+    for (int i = 0; i < kManyLayers; ++i) {
+        const TiledImage painted = paintedLayer(paint, i);
+        for (int y = 0; y < kWideSide; ++y)
+            for (int x = 0; x < kWideSide; ++x)
+                std::ranges::copy(painted.pixel(x, y), pixels.begin() + (std::ptrdiff_t{y} * kWideSide + x) * 4);
         if (host->add_layer(host->context, &layer) < 0)
             return DOODLEBOLD_ERROR_CORRUPT;
+    }
     return DOODLEBOLD_OK;
 }
 
@@ -216,10 +240,44 @@ TEST(FileLimits, MostlyEmptyLayersCountForThePaintTheyHold) {
 }
 
 TEST(FileLimits, LayersPaintedAllOverAreRefusedPastTheBudget) {
-    const QByteArray psd = written(PsdFormat(), manyLayers(Paint::Everywhere));
+    const DocumentContent content = manyLayers(Paint::Everywhere);
+    const QByteArray psd = written(PsdFormat(), content), doodle = written(DoodleFormat(), content);
     const BudgetOf budget(kFourPaintedLayers);
     expectTooLarge(readBack(PsdFormat(), psd));
+    expectTooLarge(readBack(DoodleFormat(), doodle));
     expectTooLarge(readBack(pluginReadingWith(manyWideLayers<Paint::Everywhere>), "anything"));
+}
+
+// A file lists a copied layer's pixels in full, however little the copy took when it was saved: opened, it takes no more again.
+TEST(FileLimits, CopiedLayersCountOnceAndShareTheirTiles) {
+    const DocumentContent content = manyLayers(Paint::Copies);
+    const QByteArray psd = written(PsdFormat(), content), doodle = written(DoodleFormat(), content);
+    const BudgetOf budget(kFourPaintedLayers);
+    for (const auto& opened : {readBack(PsdFormat(), psd), readBack(DoodleFormat(), doodle),
+                               readBack(pluginReadingWith(manyWideLayers<Paint::Copies>), "anything")}) {
+        ASSERT_TRUE(opened.ok()) << qPrintable(opened.error().describe());
+        expectLayersShareTheirTiles(opened.value().content);
+    }
+}
+
+TEST(FileLimits, CopiedAnimationFramesCountOnce) {
+    Document doc(manyLayers(Paint::Copies));
+    ASSERT_TRUE(doc.duplicateFrames({0}));
+    const QByteArray file = written(DoodleFormat(), doc.content());
+    const BudgetOf budget(kFourPaintedLayers);
+    const auto r = readBack(DoodleFormat(), file);
+    ASSERT_TRUE(r.ok()) << qPrintable(r.error().describe());
+}
+
+// The layers share only what is equal: painting on one gives it tiles of its own.
+TEST(FileLimits, PaintingOnACopiedLayerLeavesTheOthersAsTheyWere) {
+    auto opened = readBack(DoodleFormat(), written(DoodleFormat(), manyLayers(Paint::Copies)));
+    ASSERT_TRUE(opened.ok()) << qPrintable(opened.error().describe());
+    Document doc(std::move(opened.value().content));
+    const std::vector<LayerNode>& layers = doc.layers().root().children;
+    ASSERT_TRUE(doc.fillLayer(layers.front().props.id, Qt::white));
+    EXPECT_EQ(layers.front().pixels.pixel(0, 0), TiledImage::premultiplied(Qt::white));
+    EXPECT_EQ(layers.back().pixels.toImage(), paintedLayer(Paint::Copies, 0).toImage());
 }
 
 // A layer is decoded whole before its empty tiles are left out, so one too large to decode is refused however little it keeps.
