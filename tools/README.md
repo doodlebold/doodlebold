@@ -69,7 +69,7 @@ the case fails, and its new picture is saved in `build/tests/brush-pixels-differ
 A change to brush code that isn't meant to change how brushes look must leave every case as it was.
 
 The subset before a commit covers every tool at 200 px and at 1500 px over paint, and two stabilizer sweeps. All 479 run before a
-merge and on every merge to master.
+merge and on every merge to main.
 
 If you did mean to change how a brush looks, write the checksums again and say so in your commit:
 
@@ -112,7 +112,7 @@ ci.yml does this for Windows when run by hand. Until Windows has its own file, i
 | File | When | Jobs |
 |---|---|---|
 | `pr.yml` | Every pull request | Linux GCC (`test-before-commit`, in `fedora:44`), Windows MSVC (unit and UI tests; brush pixels as information) |
-| `ci.yml` | Every push to master, or by hand | Linux GCC (`test-before-merge` and `test-thread-counts`), Linux Clang, ASan and UBSan, UI tests with OpenGL on Xvfb, Windows MSVC; by hand also the Windows platform checksums |
+| `ci.yml` | Every push to main, or by hand | Linux GCC (`test-before-merge` and `test-thread-counts`), Linux Clang, ASan and UBSan, UI tests with OpenGL on Xvfb, Windows MSVC; by hand also the Windows platform checksums |
 | `release.yml` | A release is published, or by hand | The Windows zip (started once on a clean runner), the RPM, the AppImage, attached to the release |
 
 They all install their dependencies through `.github/actions/setup/` and build through the presets above. A step that takes
