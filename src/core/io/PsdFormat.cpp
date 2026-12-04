@@ -408,7 +408,7 @@ FileResult<TiledImage> layerPixels(const ParsedLayer& l, const Header& h, const 
     if (w > kMaxLayerSide || hgt > kMaxLayerSide || std::uint64_t(w) * std::uint64_t(hgt) > kMaxLayerArea)
         return R::failure({FileError::Kind::TooLarge, QStringLiteral("(layer \"%1\")").arg(l.unicodeName.value_or(l.name))});
     const QRect rect(l.left, l.top, static_cast<int>(w), static_cast<int>(hgt));
-    if (!rect.intersects(QRect(QPoint(0, 0), canvas)))
+    if (!rect.intersects(TiledImage(canvas).paintArea()))
         return TiledImage(canvas);
     const FileError tooLarge{FileError::Kind::TooLarge, QStringLiteral("(layer \"%1\")").arg(l.unicodeName.value_or(l.name))};
     const int bps = h.depth / 8;
@@ -427,9 +427,10 @@ FileResult<TiledImage> layerPixels(const ParsedLayer& l, const Header& h, const 
     }
     if (!have[0] || !have[1] || !have[2])
         return R::failure(corrupt(QStringLiteral("(layer \"%1\" lacks a colour channel)").arg(l.unicodeName.value_or(l.name))));
-    std::optional<TiledImage> pixels = io::layerWithin(budget, canvas, rect, [&](Tile& tile, int tx, int ty, const QRect& part) {
+    const auto fill = [&](Tile& tile, int tx, int ty, const QRect& part) {
         return fillTile(tile, tx, ty, planes, have[3], bps, rect, part);
-    });
+    };
+    std::optional<TiledImage> pixels = io::layerWithin(budget, canvas, rect, fill, io::PastCanvas::Keep);
     if (!pixels)
         return R::failure(tooLarge);
     budget.giveBack(decoding);
@@ -780,12 +781,26 @@ struct Planes {
     QByteArray plane[4];
 };
 
+// Whether a layer with this content is larger than the reader opens.
+bool tooLargeToOpen(const QRect& content) {
+    return content.width() > kMaxLayerSide || content.height() > kMaxLayerSide ||
+           static_cast<std::uint64_t>(content.width()) * static_cast<std::uint64_t>(content.height()) > kMaxLayerArea;
+}
+
+void collectCutLayers(const LayerNode& node, QStringList& names) {
+    // The tiles' bounds are quick to find and never smaller than the pixels', which are looked at only if those don't fit.
+    if (!node.isFolder() && tooLargeToOpen(node.pixels.contentBounds()) && tooLargeToOpen(node.pixels.contentBounds(true)))
+        names << node.props.name;
+    for (const LayerNode& child : node.children)
+        collectCutLayers(child, names);
+}
+
 Planes extractPlanes(const TiledImage& img) {
     Planes p;
     p.rect = img.contentBounds(true);
-    // What lies past the canvas's edge goes along while the layer stays within what the reader opens (kMaxLayerArea); past that
-    // only the canvas's part is written, or the saved file wouldn't open again.
-    if (static_cast<std::uint64_t>(p.rect.width()) * static_cast<std::uint64_t>(p.rect.height()) > kMaxLayerArea)
+    // What lies past the canvas's edge goes along while the layer stays within what the reader opens; past that only the canvas's part is
+    // written, or the saved file wouldn't open again.
+    if (tooLargeToOpen(p.rect))
         p.rect &= img.rect();
     if (p.rect.isEmpty())
         return p;
@@ -993,6 +1008,12 @@ FileResult<LoadedDocument> PsdFormat::read(QIODevice& device) const {
     } catch (const std::bad_alloc&) {
         return FileResult<LoadedDocument>::failure({FileError::Kind::TooLarge, QStringLiteral("(out of memory)")});
     }
+}
+
+QStringList PsdFormat::layersCutToCanvas(const DocumentContent& content) const {
+    QStringList names;
+    collectCutLayers(content.state.layers.root(), names);
+    return names;
 }
 
 FileResult<> PsdFormat::write(const DocumentContent& content, QIODevice& device, const ExportOptions&) const {
