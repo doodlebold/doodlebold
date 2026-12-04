@@ -34,7 +34,7 @@ reference's lateness.
 ## The thread's priority
 
 **What it does.** The stroke's thread and the pool that helps it (`WorkerPool::forStrokes`) give way to the interface, so a heavy
-stroke never holds up the window. On Windows they run at normal priority (`lowerThisStrokeThreadsPriority`).
+stroke never holds up the window. On Windows they run at normal priority (`lowerThisThreadsPriority`).
 
 **How it was chosen.** Linux's niceness leaves a thread a smaller share of a busy processor. Windows hands a core to the higher
 priority first, so a lower one waits for as long as any other program wants every core. Timed on Windows 11 with 16 threads,

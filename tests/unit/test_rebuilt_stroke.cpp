@@ -1172,13 +1172,17 @@ int givesWayBy() {
 
 }
 
-TEST(ThreadPriority, AWorkerGivesWayToTheInterface) {
+TEST(ThreadPriority, AWorkerGivesWayToTheInterfaceExceptOnWindows) {
     int worker = 0;
     std::thread([&worker] {
         lowerThisThreadsPriority();
         worker = givesWayBy();
     }).join();
+#ifdef _WIN32
+    EXPECT_EQ(worker, givesWayBy());
+#else
     EXPECT_GT(worker, givesWayBy()) << "and only the worker";
+#endif
 }
 
 TEST(ThreadPriority, AStrokeGivesWayToTheInterfaceExceptOnWindows) {
