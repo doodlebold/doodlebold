@@ -12,6 +12,7 @@
 #include "core/stroke/StrokeWorker.h"
 
 #include "core/util/ThreadPriority.h"
+#include "core/util/WorkerPool.h"
 
 #include <gtest/gtest.h>
 
@@ -24,9 +25,17 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#elif defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -34,6 +43,7 @@
 #include <tuple>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 using namespace doodlebold;
 
@@ -1148,15 +1158,59 @@ TEST(BackgroundLift, CancellingAStrokeStillPaintingDoesntWaitForItAndLeavesNothi
     EXPECT_EQ(doc.projection(), before);
 }
 
+#if defined(__linux__) || defined(_WIN32)
+namespace {
+
+// How far the calling thread gives way: more the higher it is.
+int givesWayBy() {
 #ifdef __linux__
+    return getpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)));
+#else
+    return -GetThreadPriority(GetCurrentThread());
+#endif
+}
+
+}
+
 TEST(ThreadPriority, AWorkerGivesWayToTheInterface) {
-    int niceness = 0;
-    std::thread worker([&niceness] {
+    int worker = 0;
+    std::thread([&worker] {
         lowerThisThreadsPriority();
-        niceness = getpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)));
+        worker = givesWayBy();
+    }).join();
+    EXPECT_GT(worker, givesWayBy()) << "and only the worker";
+}
+
+TEST(ThreadPriority, AStrokeGivesWayToTheInterfaceExceptOnWindows) {
+    Document doc(QSize(200, 80), Qt::white);
+    StrokeController stroke(&doc);
+    std::atomic<bool> told{false};
+    std::atomic<int> strokes{0};
+    stroke.paintInBackground(
+        [&] {  // on the stroke's thread
+            strokes = givesWayBy();
+            told = true;
+        },
+        {});
+    ASSERT_TRUE(stroke.begin(timed(30, 0.5, 0), Qt::black, pencil()));
+    stroke.finish();
+    ASSERT_TRUE(told);
+    // Jobs enough, 1 ms each, for the pool's own threads to wake and take some from this one.
+    std::vector<int> jobs(64);
+    WorkerPool::forStrokes().run(static_cast<int>(jobs.size()), [&jobs](int i) {
+        jobs[static_cast<std::size_t>(i)] = givesWayBy();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     });
-    worker.join();
-    EXPECT_GT(niceness, getpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)))) << "and only the worker";
+    const int pools = *std::ranges::max_element(jobs);
+#ifdef _WIN32
+    EXPECT_EQ(strokes, givesWayBy());
+    EXPECT_EQ(pools, givesWayBy());
+#else
+    EXPECT_GT(strokes, givesWayBy());
+    if (WorkerPool::forStrokes().size() > 1) {
+        EXPECT_GT(pools, givesWayBy());
+    }
+#endif
 }
 #endif
 
