@@ -185,6 +185,11 @@ std::vector<TileCoord> RoundTipEvaluator::takeChangedTiles() {
     return m_stamps ? m_stamps->takeChangedTiles() : std::vector<TileCoord>{};
 }
 
+void RoundTipEvaluator::stayWithin(const QRect& canvas) {
+    if (m_stamps)
+        m_stamps->stayWithin(canvas);
+}
+
 void RoundTipEvaluator::setBetweenDabs(std::function<void()> betweenDabs) {
     if (m_dabs)
         m_dabs->setBetweenDabs(std::move(betweenDabs));

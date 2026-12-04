@@ -6,6 +6,7 @@
 #include "core/paint/SelectionStrokeController.h"
 #include "core/paint/StrokeController.h"
 #include "core/selection/SelectionOps.h"
+#include "core/stroke/RoundTip.h"
 
 #include <QBuffer>
 
@@ -71,6 +72,30 @@ TEST(OffCanvas, AStrokeLeavingTheCanvasStopsAtItsEdge) {
     EXPECT_TRUE(doc.layer(layer)->pixels.isEmpty()) << "one undo step takes all of it";
     ASSERT_TRUE(doc.redo().ok());
     EXPECT_TRUE(hasInk(doc.layer(layer)->pixels, QRect(0, 70, 20, 10)));
+}
+
+// A wide stamp keeps a record of density for each tile it lays in: past the canvas's edge that was most of what its stroke held.
+TEST(OffCanvas, AWideStampKeepsNoRecordPastTheEdge) {
+    RoundTip tip;
+    tip.radius = 500.0;
+    tip.hard = true;
+    const auto laid = [&tip](StrokeBuffer& buffer, bool within) {
+        RoundTipEvaluator evaluator(tip);
+        if (within)
+            evaluator.stayWithin(QRect(QPoint(0, 0), kCanvas));
+        evaluator.begin(at(20, 20), buffer);
+        evaluator.add(at(180, 130), buffer);
+        evaluator.end(buffer);
+    };
+    StrokeBuffer everywhere, within;
+    laid(everywhere, false);
+    laid(within, true);
+    ASSERT_FALSE(within.tiles().empty());
+    EXPECT_LT(within.tiles().size(), everywhere.tiles().size());
+    for (const auto& [coord, tile] : within.tiles()) {
+        EXPECT_TRUE(coord.pixelRect().intersects(QRect(QPoint(0, 0), kCanvas))) << coord.x << ", " << coord.y;
+        EXPECT_EQ(tile->value, everywhere.tiles().at(coord)->value) << "and what it lays on the canvas is the same";
+    }
 }
 
 TEST(OffCanvas, EveryToolPaintsPastAllFourEdgesWithoutHarm) {

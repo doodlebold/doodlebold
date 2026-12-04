@@ -23,6 +23,10 @@ namespace doodlebold {
 
 class BrushResourceLibrary;
 
+// How far out the Smudge reaches, a share of the radius, fitted to the reference's. The square it keeps for its stamp is as wide, which
+// the memory estimate counts (StrokeMemory.cpp).
+inline constexpr double kSmudgeReach = 0.75;
+
 // One stroke painted by the engine: begin() with the first sample, add() per further
 // sample, lift() when the pen lifts, end() for the tiles as they were before the stroke. The first three return the area they
 // changed. Each changed tile is worked out afresh from how it was before the stroke, so nothing painted can drift.

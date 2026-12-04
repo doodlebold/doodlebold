@@ -1242,6 +1242,10 @@ void StampLayer::layStamps(const std::vector<std::size_t>& ready, StrokeBuffer& 
         area |= rectOf(bounds);
         pixels += static_cast<std::int64_t>(bounds.right - bounds.left) * (bounds.bottom - bounds.top);
     }
+    if (m_canvas)
+        area &= *m_canvas;
+    if (area.isEmpty())
+        return;
     m_dirty |= area;
     m_deep.resize(m_stamps.size());
     if (m_tip.skirtNeighbours > 0) {  // every stamp's frame, as a skirt's cut reads the outlines of those either side of it
