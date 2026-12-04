@@ -2,7 +2,7 @@
 // define some of these functions in the header itself, which would clash with the names features.h gives them.
 #pragma once
 
-#include "features.h"
+#include <features.h>  // not "features.h": the search for the system's own would then find this folder's again
 
 // On x86-64 and ARM64 the compiler works in the type it is given. Said here so that no header of the system decides it.
 typedef float float_t;

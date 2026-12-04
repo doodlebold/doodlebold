@@ -1,6 +1,13 @@
 // Doodlebold's stand-in for musl's <features.h>, which every file in ../math reads before it declares anything.
 #pragma once
 
+// glibc has a <features.h> too, which its other headers can't do without, and this file hides it from them.
+#ifdef __has_include_next
+#if __has_include_next(<features.h>)
+#include_next <features.h>
+#endif
+#endif
+
 // Where the processor has fused multiply-adds, as ARM64 always does, musl takes other steps, which round differently, and leaves a table
 // out of log2_data. So this is said here, where the tables read it too.
 #undef __FP_FAST_FMA
