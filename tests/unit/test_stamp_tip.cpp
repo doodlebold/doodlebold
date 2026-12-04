@@ -132,8 +132,11 @@ TEST(Stamps, TheMergesRoundingIsLroundsForEveryFloatItCanMeet) {
     std::int64_t differ = 0;
     for (std::uint32_t bits = 0; bits <= last; ++bits) {
         const float x = std::bit_cast<float>(bits);
-        differ += roundToNearest(x) != std::lround(x);
-        differ += roundToNearest(-x) != std::lround(-x);
+        // Not std::lround itself: MinGW's gives 1 for the float just under a half. A double holds each of these floats and a half more
+        // closely than they are apart, so this is exact.
+        const long nearest = static_cast<long>(std::floor(static_cast<double>(x) + 0.5));
+        differ += roundToNearest(x) != nearest;
+        differ += roundToNearest(-x) != -nearest;
     }
     EXPECT_EQ(differ, 0);
 }

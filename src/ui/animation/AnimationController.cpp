@@ -426,6 +426,7 @@ void AnimationController::playTick() {
     int beat = m_playStartBeat + static_cast<int>(static_cast<double>(m_playClock.elapsed()) * a.fps * a.view.speed / 1000.0);
     if (beat > a.playLast()) {  // past the play range's end
         if (!a.loop) {
+            playTo(a.playLast());  // a late tick skips beats, and it ends on the last one all the same
             stop();
             return;
         }
@@ -435,6 +436,10 @@ void AnimationController::playTick() {
         const std::vector<SoundClip> heard = heardSounds(a);
         m_sound->play(heard, gainsOf(a, heard), a.fps, beat, a.view.speed);
     }
+    playTo(beat);
+}
+
+void AnimationController::playTo(int beat) {
     if (beat == m_beat)
         return;
     m_beat = beat;
