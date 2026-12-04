@@ -464,6 +464,10 @@ QString lastReport() {
     return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
 }
 
+// UndefinedBehaviorSanitizer would end the program at the bad write with an exit code, not with the crash this is for.
+#ifdef __GNUC__
+__attribute__((no_sanitize("undefined")))
+#endif
 void crashForTest() {
     static volatile std::uintptr_t nowhere = 0;
     *reinterpret_cast<volatile int*>(nowhere) = 1;

@@ -374,6 +374,7 @@ add_executable(doodlebold-plugin-host plugin_host/PluginHostMain.cpp plugin_host
                plugin_host/PluginHostProtocol.h plugin_host/PluginHostRestrictions.h)
 target_include_directories(doodlebold-plugin-host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/plugins/include)
 doodlebold_set_warnings(doodlebold-plugin-host)
+doodlebold_leave_unsanitized(doodlebold-plugin-host)
 if(WIN32)
   target_link_libraries(doodlebold-plugin-host PRIVATE shell32)
 endif()
