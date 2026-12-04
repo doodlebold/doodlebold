@@ -18,7 +18,7 @@ constexpr int kAlongSteps = 512;
 constexpr double kAlongRatioSteps = 256.0;
 constexpr double kAlongKneeShape = 0.95;
 constexpr float kWholeAlongShape = 0.995f;
-const float kWholeAlongPasses = -std::log1p(-kWholeAlongShape);
+const float kWholeAlongPasses = -maths::log1p(-kWholeAlongShape);
 constexpr double kSettleStamps =
     6.0;  // Persistence settles down to its setting over this many stamps from the start of a stroke; fitted on the Brush, whose mocks fit alike from 0 to 12
 constexpr double kPersistenceSpacing =
@@ -206,7 +206,7 @@ Premultiplied lerp(const Premultiplied& a, const Premultiplied& b, float t) {
 // How far a stamp that stands for `weight` of a step takes a pixel, where a whole one takes it `share` of the way.
 float overStep(float share, float weight) {
     // 0.99999994 is the largest float below 1, so the log stays finite.
-    return weight >= 1.0f ? share : -std::expm1(std::log1p(-std::min(share, 0.99999994f)) * weight);
+    return weight >= 1.0f ? share : -maths::expm1(maths::log1p(-std::min(share, 0.99999994f)) * weight);
 }
 
 // Every result is rounded the same way, to the nearest step, because rounding shows in slow gradients.
@@ -272,7 +272,7 @@ template <int Site> float keptLog1p(float v) {
     const std::uint32_t bits = std::bit_cast<std::uint32_t>(v);
     if (bits != in) {
         in = bits;
-        out = std::log1p(v);
+        out = maths::log1p(v);
     }
     return out;
 }
@@ -283,7 +283,7 @@ template <int Site> float keptExpm1(float v) {
     const std::uint32_t bits = std::bit_cast<std::uint32_t>(v);
     if (bits != in) {
         in = bits;
-        out = std::expm1(v);
+        out = maths::expm1(v);
     }
     return out;
 }
@@ -492,7 +492,7 @@ float coverOfDensity(float density) {
     static const std::array<float, kCoverSteps + 2> table = [] {
         std::array<float, kCoverSteps + 2> values{};
         for (int i = 0; i < kCoverSteps + 2; ++i)
-            values[static_cast<std::size_t>(i)] = static_cast<float>(-std::expm1(-static_cast<double>(i) * kCoverStep));
+            values[static_cast<std::size_t>(i)] = static_cast<float>(-maths::expm1(-static_cast<double>(i) * kCoverStep));
         return values;
     }();
     const float t = std::max(density, 0.0f) / kCoverStep;

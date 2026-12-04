@@ -299,7 +299,7 @@ void DabPainter::layBrushGroup(const Dab& dab) {
             if (even && edgeWhole) {
                 const std::int32_t value =
                     mark.shape > 0.0f
-                        ? maskOf(static_cast<float>(-std::expm1(-static_cast<double>(mark.paint))) * std::min(1.0f, 1.0f / mark.shape))
+                        ? maskOf(static_cast<float>(-maths::expm1(-static_cast<double>(mark.paint))) * std::min(1.0f, 1.0f / mark.shape))
                         : 0;
                 if (value > 0) {
                     std::fill(mask.begin(), mask.end(), value);
@@ -384,7 +384,7 @@ void DabPainter::layBrushGroup(const Dab& dab) {
                         int last = x;
                         while (last + 1 <= spanTo && !perPixel[static_cast<std::size_t>(last + 1 - box.left())])
                             ++last;
-                        const float whole = static_cast<float>(-std::expm1(-static_cast<double>(mark.paint)));
+                        const float whole = static_cast<float>(-maths::expm1(-static_cast<double>(mark.paint)));
                         // A stamp's edge share falls off convexly along a row (a circle's distance), so where one stamp's is whole with
                         // kWholeEdgeSpare to spare at both ends of the run, it's whole all along it, and so is the run's mask.
                         constexpr float kWholeEdgeSpare = 1e-3f;
@@ -733,10 +733,10 @@ Premultiplied DabPainter::waterGroupMix(const Premultiplied& picked, const Dab& 
                                       : m_own;
     const double touch = m_mixing.dilutionFollowsPressure ? pressureResponse(dab.pressure, 100) : 1.0;
     const double diluted = std::clamp(m_mixing.dilution * touch, 0.0, 1.0);
-    const Premultiplied loaded = lerp(picked, standIn, static_cast<float>(std::pow(1.0 - diluted, kWaterDilutionPower)));
+    const Premultiplied loaded = lerp(picked, standIn, static_cast<float>(maths::pow(1.0 - diluted, kWaterDilutionPower)));
     const double blending = std::clamp(
         m_mixing.blending * pressureShare(dab.pressure, m_mixing.blendingFollowsPressure, 0.0, m_mixing.blendingSensitivity), 0.0, 1.0);
-    share = std::min(1.0, std::pow(1.0 - blending, kWaterBlendingCurve) * std::pow(pastBlurPressure(dab.pressure), kWaterFadePower) *
+    share = std::min(1.0, maths::pow(1.0 - blending, kWaterBlendingCurve) * maths::pow(pastBlurPressure(dab.pressure), kWaterFadePower) *
                               kWaterShareScale) *
             (1.0 - kWaterThickShare * pickedAlpha * m_mixing.blending);
     const float a = loaded[3];
@@ -752,14 +752,14 @@ Premultiplied DabPainter::brushGroupPaintFor(const Premultiplied& picked, const 
     if (!moving) {
         const double blending = std::clamp(
             m_mixing.blending * pressureShare(dab.pressure, m_mixing.blendingFollowsPressure, 0.0, m_mixing.blendingSensitivity), 0.0, 1.0);
-        share = std::min(1.0, std::pow(1.0 - blending, kBrushGroupBlendingCurve) * colourFadeIn(dab.pressure) * kBrushGroupShareScale);
+        share = std::min(1.0, maths::pow(1.0 - blending, kBrushGroupBlendingCurve) * colourFadeIn(dab.pressure) * kBrushGroupShareScale);
     }
     const bool wet = m_mixing.kind == TipMixing::Kind::WaterColor;
     Premultiplied mixed = moving ? movedPaint(picked)
                           : wet  ? waterGroupMix(picked, dab, share)
                                  : lerp(asPaint(picked, dab), m_own, static_cast<float>(share));
-    const double stepKeep = 1.0 - std::pow(1.0 - std::clamp(m_mixing.persistence, 0.0, 1.0), kBrushCarryStepPower);
-    const double keep = m_stampsCarried == 0.0 ? 0.0 : std::pow(stepKeep, static_cast<double>(dab.count));
+    const double stepKeep = 1.0 - maths::pow(1.0 - std::clamp(m_mixing.persistence, 0.0, 1.0), kBrushCarryStepPower);
+    const double keep = m_stampsCarried == 0.0 ? 0.0 : maths::pow(stepKeep, static_cast<double>(dab.count));
     m_stampsCarried += dab.steps * m_tip.spacingShare / kPersistenceSpacing;
     m_carried = lerp(mixed, m_carried, static_cast<float>(keep));
     m_dabShare = static_cast<float>(share);
@@ -797,7 +797,7 @@ void DabPainter::paintDab(const Dab& dab) {
     m_melt = melts && m_mixing.meltRate >= 0.0 ? static_cast<float>(m_mixing.meltRate) : m_wetness;
     if (m_mixing.depositsTowardPaint) {  // all of it at Blur Pressure and below, none at full pressure, (1 - firmness) to meltFirmPower
         const double firm = std::clamp((dab.pressure - m_mixing.blurPressure) / std::max(1.0 - m_mixing.blurPressure, 1e-6), 0.0, 1.0);
-        m_melt *= static_cast<float>(std::pow(1.0 - firm, m_mixing.meltFirmPower));
+        m_melt *= static_cast<float>(maths::pow(1.0 - firm, m_mixing.meltFirmPower));
     }
     recycle(m_wide);
     m_coarseWet.reset();
@@ -819,7 +819,7 @@ void DabPainter::paintDab(const Dab& dab) {
     m_wetHasPaint = m_mixing.kind == TipMixing::Kind::WaterColor && blurHasPaint();
     // Blur's strength at the dab's pressure, the same at every pixel of it.
     const double share = m_mixing.blurFollowsPressure ? std::clamp(dab.pressure, 0.0, 1.0) : 1.0;
-    m_blurPressed = static_cast<float>(m_mixing.blurStrength * std::pow(share, m_mixing.blurPower));
+    m_blurPressed = static_cast<float>(m_mixing.blurStrength * maths::pow(share, m_mixing.blurPower));
     if (m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour)
         prepareMarkerStamps(dab);
     else

@@ -109,6 +109,7 @@ private:
     template <typename T> void report(const T& result);
     void playTick();
     void showBeat(int beat);
+    void playTo(int beat);
     void pictureReady(int index);
     QImage laneVideoPicture(int index);
     void syncVideo();

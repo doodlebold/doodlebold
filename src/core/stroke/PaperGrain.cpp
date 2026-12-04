@@ -1,4 +1,5 @@
 #include "core/stroke/PaperGrain.h"
+#include "core/util/Maths.h"
 
 #include <algorithm>
 #include <atomic>
@@ -84,7 +85,7 @@ TurnedRange turnedRangeOf(const QImage& grey) {
 }
 
 float PaperGrain::shareOf(float grain) const {
-    return std::pow(1.0f - m_intensity + m_intensity * grain, kPaperGrainPower);
+    return maths::pow(1.0f - m_intensity + m_intensity * grain, kPaperGrainPower);
 }
 
 float PaperGrain::darkAt(int x, int y) const {

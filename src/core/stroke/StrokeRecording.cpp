@@ -1,4 +1,5 @@
 #include "core/stroke/StrokeRecording.h"
+#include "core/util/Maths.h"
 
 #include <QFile>
 #include <QJsonDocument>
@@ -23,8 +24,8 @@ InputSample sampleFrom(const QJsonObject& line) {
     if (line.contains("az") && line.contains("alt")) {
         constexpr double kDegree = std::numbers::pi / 180.0;
         const double az = line["az"].toDouble() * kDegree, alt = line["alt"].toDouble() * kDegree;
-        sample.tiltX = std::atan2(std::sin(az) * std::cos(alt), std::sin(alt)) / kDegree;
-        sample.tiltY = -std::atan2(std::cos(az) * std::cos(alt), std::sin(alt)) / kDegree;
+        sample.tiltX = maths::atan2(maths::sin(az) * maths::cos(alt), maths::sin(alt)) / kDegree;
+        sample.tiltY = -maths::atan2(maths::cos(az) * maths::cos(alt), maths::sin(alt)) / kDegree;
     }
     sample.rotation = line["r"].toDouble();
     sample.timestampMs = static_cast<std::uint64_t>(line["t"].toDouble());

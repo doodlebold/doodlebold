@@ -18,6 +18,9 @@ it says what the value is, what it does, and how it was chosen, with the measure
 
 `StrokeWorker` runs all this on the stroke's own thread.
 
+Their maths functions (`pow`, `expm1`, `sin` and the like) come from `src/core/util/Maths.h`, never from `<cmath>`, so every system
+paints the same pixels. `tools/README.md` says why under "Why the pixels match to the bit".
+
 Painting stops at the canvas's edge, though a layer keeps what was moved past it:
 
 - **Nothing is laid past the edge.** A tile that reaches past it keeps there what the layer held before the stroke (`keptOnCanvas`,

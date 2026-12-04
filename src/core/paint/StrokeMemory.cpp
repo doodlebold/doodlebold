@@ -4,11 +4,11 @@
 
 #include "core/raster/TiledImage.h"
 #include "core/stroke/RebuiltStroke.h"
+#include "core/util/Maths.h"
 #include "core/util/ThreadPriority.h"
 
 #include <algorithm>
 #include <cstdlib>
-#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <string>
@@ -168,7 +168,7 @@ constexpr double kWholeCanvasSpare = 1.35;
 // at its edge.
 double tilesOfCrossing(double diameter, QSize canvas) {
     const double across = diameter + Tile::kSize;
-    const double along = std::hypot(canvas.width(), canvas.height()) + diameter;
+    const double along = maths::hypot(double(canvas.width()), double(canvas.height())) + diameter;
     const TiledImage whole(canvas);
     return std::min(across * along / (Tile::kSize * Tile::kSize), kWholeCanvasSpare * whole.tilesX() * whole.tilesY());
 }

@@ -1007,7 +1007,7 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
     if (!r.atEnd())
         return FileResult<>::failure(corrupt(QStringLiteral("(extra data in layer \"%1\")").arg(layer.props.name)));
 
-    std::vector<std::shared_ptr<Tile>> tiles(pending.size());
+    std::vector<TilePtr> tiles(pending.size());  // none where a tile is empty
     std::atomic<bool> bad{false};
     parallelFor(static_cast<int>(pending.size()), [&](int i) {
         if (bad.load(std::memory_order_relaxed))
@@ -1016,13 +1016,15 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
         auto tile = std::make_shared<Tile>();
         if (!decodeValues(p.blob, p.size, 4, tile->px.data()))
             bad = true;
+        else if (isAllZero(*tile))
+            budget.giveBack(sizeof(Tile));
         else
-            tiles[static_cast<std::size_t>(i)] = std::move(tile);
+            tiles[static_cast<std::size_t>(i)] = budget.kept(std::move(tile));
     });
     if (bad)
         return FileResult<>::failure(corrupt(QStringLiteral("(tile data of layer \"%1\")").arg(layer.props.name)));
     for (std::size_t i = 0; i < pending.size(); ++i)
-        if (!isAllZero(*tiles[i]))
+        if (tiles[i])
             layer.pixels.setTile(pending[i].tx, pending[i].ty, std::move(tiles[i]));
     return {};
 }

@@ -1,5 +1,6 @@
 #include "core/stroke/StrokeMerge.h"
 
+#include "core/util/Maths.h"
 #include "core/util/WorkerPool.h"
 
 #include <algorithm>
@@ -229,14 +230,14 @@ public:
                 thin *= std::clamp(1.0f + (share - m_paint.scratchDepth * std::sqrt(std::max(1.0f - c, 0.0f))) / kScratchWidth, 0.0f, 1.0f);
             if (!m_hardEdge || shape >= 1.0f || share >= 1.0f)
                 return thin * selected;
-            const float bar = m_barDepth * kHardEdgeBarDepth * std::min(kSoftEdgeBar * std::pow(1.0f - shape, kSoftEdgeBarPower), 1.0f);
+            const float bar = m_barDepth * kHardEdgeBarDepth * std::min(kSoftEdgeBar * maths::pow(1.0f - shape, kSoftEdgeBarPower), 1.0f);
             return thin * std::clamp(1.0f + (share - bar) / kHardEdgeBarWidth, 0.0f, 1.0f) * selected;
         }
         // Inside a whole outline the bar is 0, as the power would give it, without working it out.
-        const float bar = shape >= 1.0f ? 0.0f : m_barDepth * std::min(kSoftEdgeBar * std::pow(1.0f - shape, kSoftEdgeBarPower), 1.0f);
+        const float bar = shape >= 1.0f ? 0.0f : m_barDepth * std::min(kSoftEdgeBar * maths::pow(1.0f - shape, kSoftEdgeBarPower), 1.0f);
         if (share >= 1.0f)  // the paper's highest tops take all of it, so at Intensity 0 a soft line is its plain self
             return c * selected;
-        const float tops = share > bar ? c * std::pow((share - bar) / (1.0f - bar), kSoftEdgeRise) : 0.0f;
+        const float tops = share > bar ? c * maths::pow((share - bar) / (1.0f - bar), kSoftEdgeRise) : 0.0f;
         if (m_softEdge >= 1.0f)
             return tops * selected;
         // The hard edge's part fades below the same bar, so a firmer soft Shape leaves no haze past its clumps.
@@ -343,8 +344,8 @@ public:
 
 private:
     static float thinned(float paint, float share, float most = kPaperFullDensity) {
-        const float density = std::min(-std::log1p(-std::min(paint, 1.0f)), most);
-        return -std::expm1(-density * share);
+        const float density = std::min(-maths::log1p(-std::min(paint, 1.0f)), most);
+        return -maths::expm1(-density * share);
     }
     // Taking paint away through the paper (the Eraser, the transparent colour) the paper bites by the density the stamps laid there,
     // summed, kErasingDensityShare of it; without it, a coat counting as full from kPaperFullDensityErasing.
@@ -352,9 +353,9 @@ private:
         if (m_paint.mode == LayMode::Erase && density >= 0.0f) {
             const float summed = std::min(kErasingDensityShare * density, kPaperFullDensity);
             if (density >= m_fullFrom)  // a full coat: by the density summed
-                return -std::expm1(-summed * share);
+                return -maths::expm1(-summed * share);
             // Short of full, as at a light touch with Density on pressure, at least what the coat itself says.
-            return -std::expm1(-std::max(std::min(-std::log1p(-std::min(paint, 1.0f)), kPaperFullDensityErasing), summed) * share);
+            return -maths::expm1(-std::max(std::min(-maths::log1p(-std::min(paint, 1.0f)), kPaperFullDensityErasing), summed) * share);
         }
         return thinned(paint, share, m_paint.mode == LayMode::Erase ? kPaperFullDensityErasing : kPaperFullDensity);
     }
@@ -409,7 +410,7 @@ private:
 }
 
 float coverageOf(float density, float shape, float opacity, float fullAt) {
-    return opacity * shape * std::min(1.0f, -std::expm1(-density / shape) / fullAt);
+    return opacity * shape * std::min(1.0f, -maths::expm1(-density / shape) / fullAt);
 }
 
 namespace {
@@ -419,7 +420,7 @@ namespace {
 constexpr int kCheckedPastFull = 1 << 16;
 
 template <typename Real, typename Bits> Real findFullCoverage(float fullAt) {
-    const auto full = [fullAt](Real perShape) { return -std::expm1(-perShape) / static_cast<Real>(fullAt) >= Real(1); };
+    const auto full = [fullAt](Real perShape) { return -maths::expm1(-perShape) / static_cast<Real>(fullAt) >= Real(1); };
     if (!(fullAt > 0.0f) || !full(std::numeric_limits<Real>::max()))
         return std::numeric_limits<Real>::infinity();
     // Positive numbers are in the same order as their bits. 0 isn't full, the largest is.
