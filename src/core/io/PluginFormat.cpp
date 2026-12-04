@@ -1,5 +1,6 @@
 #include "core/io/PluginFormat.h"
 
+#include "core/io/ImageConvert.h"
 #include "core/layers/Compositor.h"
 
 #include <QCoreApplication>
@@ -16,7 +17,7 @@ namespace {
 
 constexpr int kT = Tile::kSize;
 constexpr std::int64_t kMaxPluginFile = std::int64_t{4} << 30;  // 4 GiB: the plugin is given the whole file at once
-constexpr std::int64_t kMaxArea = std::int64_t{kMaxCanvasSide} * kMaxCanvasSide;
+constexpr std::int64_t kMaxArea = file_limits::kMaxLayerPixels;
 constexpr std::size_t kSniffBytes = 4096;
 
 QString tr(const char* text) {
@@ -64,20 +65,6 @@ bool fillTile(Tile& tile, int tx, int ty, const std::uint16_t* pixels, std::size
     return any;
 }
 
-TiledImage layerFromStraight(const std::uint16_t* pixels, std::size_t stride, const QRect& rect, const QSize& canvas) {
-    TiledImage out(canvas);
-    const QRect area = rect.intersected(out.rect());
-    if (area.isEmpty())
-        return out;
-    for (int ty = area.top() / kT; ty <= area.bottom() / kT; ++ty)
-        for (int tx = area.left() / kT; tx <= area.right() / kT; ++tx) {
-            auto tile = std::make_shared<Tile>();
-            if (fillTile(*tile, tx, ty, pixels, stride, rect, TiledImage::tileRect(tx, ty).intersected(area)))
-                out.setTile(tx, ty, std::move(tile));
-        }
-    return out;
-}
-
 void unpremultiply(const Channel* p, std::uint16_t* out) {
     const std::int64_t a = p[3];
     for (int c = 0; c < 3; ++c)
@@ -102,8 +89,12 @@ void straightFromLayer(const TiledImage& image, const QRect& rect, std::uint16_t
     }
 }
 
-SelectionMask maskFromCoverage(const doodlebold_layer& l, const QSize& canvas) {
+// Nothing if it doesn't fit in `budget`.
+std::optional<SelectionMask> maskFromCoverage(const doodlebold_layer& l, const QSize& canvas, file_limits::DecodeBudget& budget) {
     SelectionMask mask(canvas);
+    const std::int64_t whole = mask.allocatedIfNoneShared();
+    if (!budget.take(whole))
+        return std::nullopt;
     for (int ty = 0; ty < mask.tilesY(); ++ty)
         for (int tx = 0; tx < mask.tilesX(); ++tx)
             mask.setUniform(tx, ty, l.mask_outside);
@@ -112,6 +103,7 @@ SelectionMask maskFromCoverage(const doodlebold_layer& l, const QSize& canvas) {
     for (int y = part.top(); y <= part.bottom(); ++y)
         mask.writeRow(y, part.left(), part.width(), rowAt(l.mask, l.mask_stride, y - rect.top()) + (part.left() - rect.left()));
     mask.squeeze();
+    budget.giveBack(whole - mask.allocated());
     return mask;
 }
 
@@ -124,6 +116,9 @@ struct ReadSession {
     QStringList unknownModes;
     QString error;
     QSize tooLarge;  // a canvas set_canvas refused for being beyond kMaxCanvasSide
+    // What the plugin hands over is held to the limits every reader keeps (FileLimits.h): it reads files Doodlebold doesn't know.
+    file_limits::DecodeBudget budget;
+    QString beyondLimits;  // why a layer was refused for its size or number, which fails the read whatever the plugin returns
 };
 
 ReadSession& sessionOf(void* context) {
@@ -178,7 +173,8 @@ BlendMode modeFor(ReadSession& s, const doodlebold_layer& l) {
     return *mode;
 }
 
-void applyLayer(ReadSession& s, const doodlebold_layer& l, LayerNode& node) {
+// False if its pixels or mask don't fit in what is left of the budget.
+bool applyLayer(ReadSession& s, const doodlebold_layer& l, LayerNode& node) {
     LayerProps& p = node.props;
     if (l.name && *l.name)
         p.name = QString::fromUtf8(l.name);
@@ -187,17 +183,29 @@ void applyLayer(ReadSession& s, const doodlebold_layer& l, LayerNode& node) {
     p.visible = l.visible != 0;
     p.clipping = l.clipping != 0;
     const QSize canvas = s.out.content.size();
-    if (l.kind == DOODLEBOLD_LAYER_PIXELS && l.width > 0)
-        node.pixels = layerFromStraight(l.pixels, l.stride, QRect(l.x, l.y, l.width, l.height), canvas);
+    if (l.kind == DOODLEBOLD_LAYER_PIXELS && l.width > 0) {
+        const QRect rect(l.x, l.y, l.width, l.height);
+        std::optional<TiledImage> pixels = io::layerWithin(s.budget, canvas, rect, [&](Tile& tile, int tx, int ty, const QRect& part) {
+            return fillTile(tile, tx, ty, l.pixels, l.stride, rect, part);
+        });
+        if (!pixels)
+            return false;
+        node.pixels = std::move(*pixels);
+    }
     if (l.has_mask) {
-        node.mask = maskFromCoverage(l, canvas);
+        node.mask = maskFromCoverage(l, canvas, s.budget);
         p.maskEnabled = l.mask_enabled != 0;
     }
+    return !l.has_mask || node.mask.has_value();
 }
 
 std::int32_t addLayerUnguarded(ReadSession& s, const doodlebold_layer& l) {
     if (!s.canvasSet || !layerFits(l))
         return -1;
+    if (s.added.size() >= std::size_t(file_limits::kMaxLayers)) {
+        s.beyondLimits = QStringLiteral("(more than %1 layers and folders)").arg(file_limits::kMaxLayers);
+        return -1;
+    }
     const std::optional<LayerId> parent = parentFolder(s, l.parent);
     if (!parent)
         return -1;
@@ -206,7 +214,10 @@ std::int32_t addLayerUnguarded(ReadSession& s, const doodlebold_layer& l) {
     if (folder ? !stack.hasRoomForFolders(*parent) : stack.depthOf(*parent) + 1 > LayerStack::kMaxFolderLevels)
         return -1;
     LayerNode node = folder ? stack.makeFolder(stack.nextFolderName()) : stack.makeRaster(stack.nextLayerName());
-    applyLayer(s, l, node);
+    if (!applyLayer(s, l, node)) {
+        s.beyondLimits = QStringLiteral("(layer %1)").arg(s.added.size() + 1);
+        return -1;
+    }
     s.added.push_back(stack.insert(std::move(node), *parent, -1));
     return static_cast<std::int32_t>(s.added.size() - 1);
 }
@@ -410,6 +421,8 @@ FileResult<LoadedDocument> PluginFormat::read(QIODevice& device) const {
                                     note,
                                     setReadError};
     const int code = m_format.read(&host);
+    if (!s.beyondLimits.isEmpty())
+        return R::failure({FileError::Kind::TooLarge, s.beyondLimits});
     if (code != DOODLEBOLD_OK && s.tooLarge.isValid())
         return R::failure(FileError::canvasTooLarge(s.tooLarge, false));
     if (code != DOODLEBOLD_OK)

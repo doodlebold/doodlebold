@@ -4,7 +4,9 @@
 #include "core/util/ParallelFor.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <new>
 
 namespace doodlebold::io {
 
@@ -75,26 +77,36 @@ TiledImage layerFromImage(const QImage& picture) {
     return out;
 }
 
-TiledImage placeOnCanvas(const TiledImage& pixels, const QSize& canvas, const QPoint& topLeft) {
+std::optional<TiledImage> layerWithin(file_limits::DecodeBudget& budget, const QSize& canvas, const QRect& rect, const FillTile& fill) {
     TiledImage out(canvas);
-    if (topLeft.isNull() && pixels.size() == canvas)
-        return pixels;
-    const QRect target = QRect(topLeft, pixels.size()).intersected(out.rect());
-    if (target.isEmpty())
+    const QRect area = rect.intersected(out.rect());
+    if (area.isEmpty())
         return out;
-    for (const auto& [coord, tile] : pixels.tiles()) {
+    const QRect range = out.tileRange(area);
+    std::vector<std::shared_ptr<Tile>> tiles(std::size_t(range.width()) * std::size_t(range.height()));
+    std::atomic<bool> spent{false};
+    parallelFor(int(tiles.size()), [&](int i) {
+        if (spent)
+            return;
+        if (!budget.take(sizeof(Tile))) {
+            spent = true;
+            return;
+        }
+        // An exception couldn't leave this thread, so running out of memory counts as the budget running out.
+        std::shared_ptr<Tile> tile(new (std::nothrow) Tile);
+        const int tx = range.left() + i % range.width(), ty = range.top() + i / range.width();
         if (!tile)
-            continue;
-        const QRect part = (coord.pixelRect().translated(topLeft)).intersected(target);
-        for (int y = part.top(); y <= part.bottom(); ++y)
-            for (int x = part.left(); x <= part.right(); ++x) {
-                const int sx = x - topLeft.x(), sy = y - topLeft.y();
-                const Channel* s = tile->at(sx - coord.x * kT, sy - coord.y * kT);
-                if (s[3] == 0)
-                    continue;
-                std::copy(s, s + 4, out.writableTile(x / kT, y / kT)->at(x % kT, y % kT));
-            }
-    }
+            spent = true;
+        else if (fill(*tile, tx, ty, TiledImage::tileRect(tx, ty).intersected(area)))
+            tiles[std::size_t(i)] = std::move(tile);
+        else
+            budget.giveBack(sizeof(Tile));
+    });
+    if (spent)
+        return std::nullopt;
+    for (std::size_t i = 0; i < tiles.size(); ++i)
+        if (tiles[i])
+            out.setTile(range.left() + int(i) % range.width(), range.top() + int(i) / range.width(), std::move(tiles[i]));
     return out;
 }
 

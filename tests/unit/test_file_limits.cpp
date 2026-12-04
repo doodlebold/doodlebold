@@ -1,0 +1,271 @@
+#include "core/document/Document.h"
+#include "core/io/DoodleFormat.h"
+#include "core/io/FileIo.h"
+#include "core/io/FileLimits.h"
+#include "core/io/PluginFormat.h"
+#include "core/io/PsdFormat.h"
+
+#include <QBuffer>
+#include <QFile>
+#include <QTemporaryDir>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <vector>
+
+using namespace doodlebold;
+
+namespace {
+
+// The decode budget for one test, then the machine's again.
+struct BudgetOf {
+    explicit BudgetOf(std::int64_t bytes) { file_limits::decodeBudgetOverride() = bytes; }
+    ~BudgetOf() { file_limits::decodeBudgetOverride() = 0; }
+    BudgetOf(const BudgetOf&) = delete;
+    BudgetOf& operator=(const BudgetOf&) = delete;
+};
+
+// A budget too small for one tile of 64 × 64 pixels.
+constexpr std::int64_t kLessThanATile = 1024;
+
+QByteArray written(const DocumentFormat& format, const DocumentContent& content) {
+    QBuffer buf;
+    buf.open(QIODevice::WriteOnly);
+    const auto r = format.write(content, buf, {});
+    EXPECT_TRUE(r.ok()) << qPrintable(r.ok() ? QString() : r.error().describe());
+    return buf.data();
+}
+
+FileResult<LoadedDocument> readBack(const DocumentFormat& format, const QByteArray& bytes) {
+    QBuffer buf;
+    buf.setData(bytes);
+    buf.open(QIODevice::ReadOnly);
+    return format.read(buf);
+}
+
+// The layered files below: a canvas of kTilesAcross tiles each way, so a layer painted all over takes 8 MiB decoded and one with paint only in
+// two corners 64 KiB, while both reach over the whole canvas.
+constexpr int kTilesAcross = 16;
+constexpr int kWideSide = kTilesAcross * Tile::kSize;
+constexpr int kManyLayers = 40;
+// Four painted layers' worth: past what the sparse ones keep (2.5 MiB) with room to decode each, and far under what their
+// rectangles, or the painted ones, come to (320 MiB).
+constexpr std::int64_t kFourPaintedLayers = std::int64_t{4} * kTilesAcross * kTilesAcross * std::int64_t{sizeof(Tile)};
+
+enum class Paint { Corners, Everywhere };
+
+TiledImage paintedLayer(Paint paint) {
+    TiledImage px(QSize(kWideSide, kWideSide));
+    if (paint == Paint::Everywhere) {
+        px.fill(px.rect(), Qt::blue);
+    } else {
+        px.fill(QRect(0, 0, 1, 1), Qt::blue);
+        px.fill(QRect(kWideSide - 1, kWideSide - 1, 1, 1), Qt::blue);
+    }
+    return px;
+}
+
+// Coverage that differs from pixel to pixel, so no tile of it is the shared full one.
+SelectionMask unevenMask() {
+    SelectionMask mask(QSize(kWideSide, kWideSide));
+    std::vector<std::uint16_t> row(kWideSide);
+    for (int x = 0; x < kWideSide; ++x)
+        row[std::size_t(x)] = fromUnorm8(1 + x % 200);
+    for (int y = 0; y < kWideSide; ++y)
+        mask.writeRow(y, 0, kWideSide, row.data());
+    return mask;
+}
+
+DocumentContent manyLayers(Paint paint, bool masked = false) {
+    DocumentContent c;
+    LayerStack& stack = c.state.layers;
+    stack = LayerStack(QSize(kWideSide, kWideSide));
+    for (int i = 0; i < kManyLayers; ++i) {
+        LayerNode n = stack.makeRaster(stack.nextLayerName());
+        n.pixels = paintedLayer(paint);
+        if (masked)
+            n.mask = unevenMask();
+        c.state.current = stack.insert(std::move(n), kNoLayer, -1);
+    }
+    return c;
+}
+
+void expectTooLarge(const FileResult<LoadedDocument>& r) {
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
+}
+
+DocumentContent painted() {
+    Document doc(QSize(200, 150), Qt::white);
+    EXPECT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::blue));
+    return doc.content();
+}
+
+// A plugin's reader that adds one folder more than a file may hold, and says it went well.
+int manyFolders(const doodlebold_read_host* host) {
+    const std::uint8_t white[4] = {255, 255, 255, 255};
+    host->set_canvas(host->context, 10, 10, 0.0, white);
+    doodlebold_layer folder{};
+    folder.struct_size = sizeof(doodlebold_layer);
+    folder.kind = DOODLEBOLD_LAYER_FOLDER;
+    folder.parent = -1;
+    for (int i = 0; i <= file_limits::kMaxLayers; ++i)
+        host->add_layer(host->context, &folder);
+    return DOODLEBOLD_OK;
+}
+
+// A plugin's reader that adds one 100 × 100 layer.
+int oneLayer(const doodlebold_read_host* host) {
+    constexpr int kSide = 100;
+    const std::uint8_t white[4] = {255, 255, 255, 255};
+    host->set_canvas(host->context, kSide, kSide, 0.0, white);
+    std::vector<std::uint16_t> pixels(std::size_t(kSide) * kSide * 4, 0xFFFF);
+    doodlebold_layer layer{};
+    layer.struct_size = sizeof(doodlebold_layer);
+    layer.kind = DOODLEBOLD_LAYER_PIXELS;
+    layer.parent = -1;
+    layer.opacity = 100;
+    layer.visible = 1;
+    layer.width = layer.height = kSide;
+    layer.pixels = pixels.data();
+    layer.stride = std::size_t(kSide) * 4 * sizeof(std::uint16_t);
+    return host->add_layer(host->context, &layer) < 0 ? DOODLEBOLD_ERROR_CORRUPT : DOODLEBOLD_OK;
+}
+
+// A plugin's reader that adds many layers over the whole canvas.
+template <Paint paint> int manyWideLayers(const doodlebold_read_host* host) {
+    const std::uint8_t white[4] = {255, 255, 255, 255};
+    host->set_canvas(host->context, kWideSide, kWideSide, 0.0, white);
+    std::vector<std::uint16_t> pixels(std::size_t(kWideSide) * kWideSide * 4, paint == Paint::Everywhere ? 0xFFFF : 0);
+    std::fill_n(pixels.begin(), 4, std::uint16_t{0xFFFF});
+    std::fill_n(pixels.end() - 4, 4, std::uint16_t{0xFFFF});
+    doodlebold_layer layer{};
+    layer.struct_size = sizeof(doodlebold_layer);
+    layer.kind = DOODLEBOLD_LAYER_PIXELS;
+    layer.parent = -1;
+    layer.opacity = 100;
+    layer.visible = 1;
+    layer.width = layer.height = kWideSide;
+    layer.pixels = pixels.data();
+    layer.stride = std::size_t(kWideSide) * 4 * sizeof(std::uint16_t);
+    for (int i = 0; i < kManyLayers; ++i)
+        if (host->add_layer(host->context, &layer) < 0)
+            return DOODLEBOLD_ERROR_CORRUPT;
+    return DOODLEBOLD_OK;
+}
+
+PluginFormat pluginReadingWith(int (*read)(const doodlebold_read_host*)) {
+    doodlebold_format f{};
+    f.struct_size = sizeof(doodlebold_format);
+    f.id = "limits-test";
+    f.name = "Limits test";
+    f.extensions = "limitstest";
+    f.read = read;
+    return PluginFormat(nullptr, f, {QStringLiteral("limitstest")});
+}
+
+}
+
+// A plugin reads files Doodlebold doesn't know, so what it hands over is held to the limits every reader keeps, whatever it returns.
+TEST(FileLimits, APluginsLayersAreHeldToTheLayerLimit) {
+    const PluginFormat plugin = pluginReadingWith(manyFolders);
+    const auto r = readBack(plugin, "anything");
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
+}
+
+TEST(FileLimits, APluginsPixelsAreHeldToTheDecodeBudget) {
+    const PluginFormat plugin = pluginReadingWith(oneLayer);
+    EXPECT_TRUE(readBack(plugin, "anything").ok()) << "within the machine's budget";
+    const BudgetOf small(kLessThanATile);
+    const auto r = readBack(plugin, "anything");
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
+}
+
+// Checked before the layer's tiles are decoded: a file's lengths say what its pictures will take.
+TEST(FileLimits, ADoodleFilesPixelsAreHeldToTheDecodeBudget) {
+    const QByteArray file = written(DoodleFormat(), painted());
+    EXPECT_TRUE(readBack(DoodleFormat(), file).ok());
+    const BudgetOf small(kLessThanATile);
+    const auto r = readBack(DoodleFormat(), file);
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
+}
+
+TEST(FileLimits, APsdFilesPixelsAreHeldToTheDecodeBudget) {
+    const QByteArray file = written(PsdFormat(), painted());
+    EXPECT_TRUE(readBack(PsdFormat(), file).ok());
+    const BudgetOf small(kLessThanATile);
+    const auto r = readBack(PsdFormat(), file);
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
+}
+
+// A layer reaching over the canvas with paint in two corners keeps two tiles, so that is what it counts for.
+TEST(FileLimits, MostlyEmptyLayersCountForThePaintTheyHold) {
+    const QByteArray psd = written(PsdFormat(), manyLayers(Paint::Corners));
+    const BudgetOf budget(kFourPaintedLayers);
+    const auto r = readBack(PsdFormat(), psd);
+    ASSERT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    EXPECT_EQ(r.value().content.state.layers.layerCount(), kManyLayers);
+    const auto fromPlugin = readBack(pluginReadingWith(manyWideLayers<Paint::Corners>), "anything");
+    ASSERT_TRUE(fromPlugin.ok()) << qPrintable(fromPlugin.error().describe());
+    EXPECT_EQ(fromPlugin.value().content.state.layers.layerCount(), kManyLayers);
+}
+
+TEST(FileLimits, LayersPaintedAllOverAreRefusedPastTheBudget) {
+    const QByteArray psd = written(PsdFormat(), manyLayers(Paint::Everywhere));
+    const BudgetOf budget(kFourPaintedLayers);
+    expectTooLarge(readBack(PsdFormat(), psd));
+    expectTooLarge(readBack(pluginReadingWith(manyWideLayers<Paint::Everywhere>), "anything"));
+}
+
+// A layer is decoded whole before its empty tiles are left out, so one too large to decode is refused however little it keeps.
+TEST(FileLimits, ALayerTooLargeToDecodeIsRefusedHoweverEmptyItIs) {
+    const QByteArray psd = written(PsdFormat(), manyLayers(Paint::Corners));
+    const BudgetOf budget(std::int64_t{kWideSide} * kWideSide);  // a byte a pixel, where a PSD's decoded layer takes four at least
+    expectTooLarge(readBack(PsdFormat(), psd));
+}
+
+// A mask that varies from pixel to pixel packs to little and takes 2 MiB decoded, as many times as the file has layers.
+TEST(FileLimits, MasksAreHeldToTheDecodeBudget) {
+    const DocumentContent content = manyLayers(Paint::Corners, true);
+    const QByteArray psd = written(PsdFormat(), content), doodle = written(DoodleFormat(), content);
+    EXPECT_TRUE(readBack(PsdFormat(), psd).ok());
+    EXPECT_TRUE(readBack(DoodleFormat(), doodle).ok());
+    const BudgetOf budget(kFourPaintedLayers);
+    expectTooLarge(readBack(PsdFormat(), psd));
+    expectTooLarge(readBack(DoodleFormat(), doodle));
+}
+
+// Each writer refuses what its reader would: the file would save, then not open again.
+TEST(FileLimits, ADoodleFileWithMoreLayersThanItHoldsIsntWritten) {
+    DocumentContent content = painted();
+    LayerStack& layers = content.state.layers;
+    while (layers.layerCount() <= file_limits::kMaxLayers)
+        layers.insert(layers.makeFolder(QStringLiteral("f")), kNoLayer, -1);
+    QBuffer buf;
+    buf.open(QIODevice::WriteOnly);
+    const auto r = DoodleFormat().write(content, buf, {});
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
+    EXPECT_TRUE(buf.data().isEmpty()) << "refused before anything is written";
+}
+
+// An 18-byte TGA header may claim 16384 × 16384 pixels it doesn't hold: refused before 2 GB are allocated for them.
+TEST(FileLimits, ATgaHeaderClaimingPixelsItDoesntHoldIsRefused) {
+    QByteArray tga(18, '\0');
+    tga[2] = 2;                                         // truecolour, uncompressed
+    tga[12] = char(0x00), tga[13] = char(0x40);         // width 16384
+    tga[14] = char(0x00), tga[15] = char(0x40);         // height 16384
+    tga[16] = 32;                                       // bits per pixel
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("claims.tga"));
+    QFile f(path);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write(tga);
+    f.close();
+    EXPECT_FALSE(io::loadFile(path).ok());
+}
