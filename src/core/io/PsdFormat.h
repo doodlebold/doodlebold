@@ -29,6 +29,7 @@ public:
 
     FileResult<LoadedDocument> read(QIODevice& device) const override;
     FileResult<> write(const DocumentContent& content, QIODevice& device, const ExportOptions& options) const override;
+    QStringList layersCutToCanvas(const DocumentContent& content) const override;
 
 private:
     bool m_large = false;

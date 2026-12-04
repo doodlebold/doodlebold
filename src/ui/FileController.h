@@ -76,6 +76,8 @@ protected:
     virtual void showNotes(const QString& title, const QStringList& notes);
     // "`what` is W × H pixels, and canvases are at most …: scale it down?" True to scale it down.
     virtual bool askScaleDown(const QString& title, const QString& what, QSize size);
+    // "What these layers hold past the canvas won't be in the file": true to write it all the same.
+    virtual bool askCutLayers(const QString& title, const QString& fileName, const QStringList& layers);
 
 private:
     void rememberOptions(Document* doc, const ExportOptions& options);

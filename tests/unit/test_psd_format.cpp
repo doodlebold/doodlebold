@@ -771,7 +771,18 @@ TEST(PsdFormat, ALayerReachingFarPastTheCanvasKeepsItsCanvasPart) {
     background.pixels = transform::composeOver(
         background.pixels, transform::moveExactly(background.pixels, QRect(0, 0, 30, 20), transform::Turn::None, QPoint(kFar, 0)));
 
+    EXPECT_EQ(PsdFormat().layersCutToCanvas(original), QStringList{background.props.name}) << "and says which layer it cuts";
+
     const auto loaded = parse(written(original));
     ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
     expectSameImage(canvasPart, loaded.value().content.state.layers.root().children[0].pixels, QStringLiteral("background"));
+}
+
+TEST(PsdFormat, ALayerReachingALittlePastTheCanvasIsWrittenWhole) {
+    constexpr int kNear = 500;  // px past the canvas: well within what a PSD's layer holds
+    DocumentContent original = psdContent();
+    LayerNode& background = original.state.layers.root().children[0];
+    background.pixels = transform::composeOver(
+        background.pixels, transform::moveExactly(background.pixels, QRect(0, 0, 30, 20), transform::Turn::None, QPoint(kNear, 0)));
+    EXPECT_TRUE(PsdFormat().layersCutToCanvas(original).isEmpty());
 }

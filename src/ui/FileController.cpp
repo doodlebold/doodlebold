@@ -190,6 +190,23 @@ bool FileController::askScaleDown(const QString& title, const QString& what, QSi
     return box.clickedButton() == scale;
 }
 
+bool FileController::askCutLayers(const QString& title, const QString& fileName, const QStringList& layers) {
+    constexpr int kMostNamed = 5;  // layers named in the question, so it stays a few lines however many there are
+    QStringList named = layers.mid(0, kMostNamed);
+    if (layers.size() > kMostNamed)
+        named << tr("and %n more", nullptr, static_cast<int>(layers.size()) - kMostNamed);
+    QMessageBox box(QMessageBox::Warning, title,
+                    tr("What these layers hold past the canvas reaches too far for “%1”. Only the part on the canvas will be in the "
+                       "file:\n\n%2\n\nA .doodle file keeps all of it.")
+                        .arg(fileName, named.join(QLatin1Char('\n'))),
+                    QMessageBox::Cancel, m_parent);
+    box.setTextFormat(Qt::PlainText);  // a layer's name may come from a file, and isn't markup
+    const QPushButton* write = box.addButton(tr("Leave It Out"), QMessageBox::AcceptRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    return box.clickedButton() == write;
+}
+
 void FileController::newDocumentFromPicture(QImage picture) {
     if (picture.isNull())
         return;
@@ -274,6 +291,9 @@ void FileController::rememberOptions(Document* doc, const ExportOptions& options
 
 bool FileController::write(Document* doc, const QString& path, const DocumentFormat& format, const ExportOptions& options, bool saving) {
     const DocumentContent content = doc->content();
+    const QStringList cut = format.layersCutToCanvas(content);
+    if (!cut.isEmpty() && !askCutLayers(saving ? tr("Save") : tr("Export"), QFileInfo(path).fileName(), cut))
+        return false;
     FileResult<> result;
     {
         WaitCursor wait;

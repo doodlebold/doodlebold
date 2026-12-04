@@ -780,13 +780,26 @@ struct Planes {
     QByteArray plane[4];
 };
 
+// Whether a layer with this content is larger than the reader opens.
+bool tooLargeToOpen(const QRect& content) {
+    return content.width() > kMaxLayerSide || content.height() > kMaxLayerSide ||
+           static_cast<std::uint64_t>(content.width()) * static_cast<std::uint64_t>(content.height()) > kMaxLayerArea;
+}
+
+void collectCutLayers(const LayerNode& node, QStringList& names) {
+    // The tiles' bounds are quick to find and never smaller than the pixels', which are looked at only if those don't fit.
+    if (!node.isFolder() && tooLargeToOpen(node.pixels.contentBounds()) && tooLargeToOpen(node.pixels.contentBounds(true)))
+        names << node.props.name;
+    for (const LayerNode& child : node.children)
+        collectCutLayers(child, names);
+}
+
 Planes extractPlanes(const TiledImage& img) {
     Planes p;
     p.rect = img.contentBounds(true);
-    // What lies past the canvas's edge goes along while the layer stays within what the reader opens (kMaxLayerSide, kMaxLayerArea);
-    // past that only the canvas's part is written, or the saved file wouldn't open again.
-    if (p.rect.width() > kMaxLayerSide || p.rect.height() > kMaxLayerSide ||
-        static_cast<std::uint64_t>(p.rect.width()) * static_cast<std::uint64_t>(p.rect.height()) > kMaxLayerArea)
+    // What lies past the canvas's edge goes along while the layer stays within what the reader opens; past that only the canvas's part is
+    // written, or the saved file wouldn't open again.
+    if (tooLargeToOpen(p.rect))
         p.rect &= img.rect();
     if (p.rect.isEmpty())
         return p;
@@ -994,6 +1007,12 @@ FileResult<LoadedDocument> PsdFormat::read(QIODevice& device) const {
     } catch (const std::bad_alloc&) {
         return FileResult<LoadedDocument>::failure({FileError::Kind::TooLarge, QStringLiteral("(out of memory)")});
     }
+}
+
+QStringList PsdFormat::layersCutToCanvas(const DocumentContent& content) const {
+    QStringList names;
+    collectCutLayers(content.state.layers.root(), names);
+    return names;
 }
 
 FileResult<> PsdFormat::write(const DocumentContent& content, QIODevice& device, const ExportOptions&) const {

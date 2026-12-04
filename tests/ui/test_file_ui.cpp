@@ -1,5 +1,6 @@
 #include "core/options/AppOptions.h"
 #include "core/document/Document.h"
+#include "core/selection/SelectionOps.h"
 #include "core/io/FileIo.h"
 #include "core/io/FormatRegistry.h"
 #include "core/tools/ToolBoxStore.h"
@@ -96,9 +97,16 @@ protected:
         return scaleDownAnswer;
     }
 
+    bool askCutLayers(const QString&, const QString& fileName, const QStringList& layers) override {
+        cutAsked << QStringLiteral("%1: %2").arg(fileName, layers.join(QLatin1Char(',')));
+        return cutAnswer;
+    }
+
 public:
     bool scaleDownAnswer = true;
     QStringList scaleDownAsked;
+    bool cutAnswer = false;
+    QStringList cutAsked;
 };
 
 class TestTabs : public DocumentTabs {
@@ -855,6 +863,31 @@ TEST_F(FileUiTest, SavingInAFormatThatLosesDataSetsTheBangMarker) {
     files->saveFormat = QStringLiteral("doodle");
     ASSERT_TRUE(files->saveAs(d));
     EXPECT_EQ(d->titleText(), QStringLiteral("flat.doodle"));
+}
+
+TEST_F(FileUiTest, SavingAPsdAsksBeforeItLeavesOutWhatLiesFarPastTheCanvas) {
+    constexpr int kFar = 100'000;  // px: past what a PSD's layer holds (60,000 a side)
+    Document* d = paintedDocument();
+    const QString layer = d->currentLayer()->props.name;
+    // Half of it on the canvas and half far off it.
+    ASSERT_TRUE(d->setSelection(selection::rectangle(d->size(), QRectF(0, 0, d->size().width() / 2, d->size().height()), false)).ok());
+    ASSERT_TRUE(d->moveLayerExactly(d->currentLayerId(), transform::Turn::None, QPoint(kFar, 0)).ok());
+
+    files->saveAnswer = path("far.psd");
+    EXPECT_FALSE(files->saveAs(d));
+    EXPECT_EQ(files->cutAsked, QStringList{QStringLiteral("far.psd: ") + layer});
+    EXPECT_FALSE(QFile::exists(path("far.psd"))) << "cancelled, nothing is written";
+    EXPECT_TRUE(d->filePath().isEmpty());
+
+    files->cutAnswer = true;
+    EXPECT_TRUE(files->saveAs(d));
+    EXPECT_TRUE(io::loadFile(path("far.psd")).ok());
+    EXPECT_TRUE(files->save(d));
+    EXPECT_EQ(files->cutAsked.size(), 3) << "asked again each time, as the file leaves it out each time";
+
+    files->saveAnswer = path("far.doodle");
+    EXPECT_TRUE(files->saveAs(d));
+    EXPECT_EQ(files->cutAsked.size(), 3) << "a .doodle file keeps all of it";
 }
 
 TEST_F(FileUiTest, SaveAsPicksTheFormatFromTheExtensionOrTheFilter) {
