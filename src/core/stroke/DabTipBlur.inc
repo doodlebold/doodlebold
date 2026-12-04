@@ -23,7 +23,7 @@ void DabPainter::layBlurPixel(const Dab& dab, Laying& laying, int x, int y) cons
             if (dist2 >= whole.outsideSquared)
                 continue;
             const float sigma = bell * m_stamps[i].radius;
-            const float within = dist2 < m_stamps[i].radius * m_stamps[i].radius ? std::exp(-dist2 / (2.0f * sigma * sigma)) : 0.0f;
+            const float within = dist2 < m_stamps[i].radius * m_stamps[i].radius ? maths::exp(-dist2 / (2.0f * sigma * sigma)) : 0.0f;
             const float picture = m_stamps[i].hairs ? hairCoverage(m_stamps[i], dx, dy) : m_tip.form->at(dx, dy, m_stamps[i].radius);
             const float shaped = within + (picture - within) * m_tip.form->strength();
             cover = std::max(cover, shaped);
@@ -46,12 +46,12 @@ void DabPainter::layBlurPixel(const Dab& dab, Laying& laying, int x, int y) cons
             any = true;
         }
         if (any)
-            cover = std::max(cover, std::exp(most));
+            cover = std::max(cover, maths::exp(most));
     } else {
         for (std::size_t i = dab.first; i < dab.first + dab.count; ++i) {
             const WholeStamp& whole = m_wholeStamps[i - dab.first];
             const float dx = whole.frame.dx(x), dy = whole.frame.dy(y);
-            const float distance = std::hypot(dx, dy);
+            const float distance = maths::hypot(dx, dy);
             const StampMark mark = m_tip.form
                                        ? formedMark(m_stamps[i], dx, dy)
                                        : limitedMark(m_stamps, i, m_tip.edge, distance, headingCosine(m_stamps[i], dx, dy, distance));

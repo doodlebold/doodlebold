@@ -1,5 +1,6 @@
 #include "core/stroke/StampForm.h"
 #include "core/stroke/PaperGrain.h"
+#include "core/util/Maths.h"
 
 #include <algorithm>
 #include <array>
@@ -238,7 +239,7 @@ float StampForm::Level::averageOver(float x0, float y0, float x1, float y1) cons
 float StampForm::stampedLight(float px, float py, float picturePerPixel) const {
     if (picturePerPixel <= 1.0f || m_levels.size() == 1)
         return m_levels.front().at(px, py);
-    const float level = std::min(std::log2(picturePerPixel), static_cast<float>(m_levels.size() - 1));
+    const float level = std::min(maths::log2(picturePerPixel), static_cast<float>(m_levels.size() - 1));
     const int finer = static_cast<int>(std::floor(level));
     const auto in = [px, py](int at) {  // the place in a halved copy, its pixels' centres at whole numbers
         const float step = std::ldexp(1.0f, at);

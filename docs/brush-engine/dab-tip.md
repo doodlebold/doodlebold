@@ -423,7 +423,7 @@ work out four pixels at once and give each what one at a time would.
 - Further out, exp(x) - 1: exp by its power of 2 and Cephes's polynomial on what's left.
 - From kExpFloor on, -1.
 
-**How they were chosen.** The soft Shapes' pixels come out with it within 0.01 of an 8-bit level of std::expm1's. With the series
+**How they were chosen.** The soft Shapes' pixels come out with it within 0.01 of an 8-bit level of expm1's. With the series
 below 0.15 to 0.35, laneExpm1 stays within 3 float steps and 0.006 of a 16-bit level of expm1; 7 to 12 terms give the same bits
 for every float below kSeriesUpTo, 6 don't, and 8 is one past the fewest.
 

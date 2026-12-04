@@ -41,7 +41,9 @@ const QSize kDoc(200, 150);
 
 // The selection pens paint on a thread of their own and finish once the pen has lifted and it's all painted, on the event loop.
 void waitUntilPainted(const Document& doc) {
-    constexpr qint64 kMostWaitMs = 5000;
+    // A stroke paints on a thread that gives way to all others. On Windows, with three busy programs to each core, the two strokes of one
+    // test took 8 to 30 s together.
+    constexpr qint64 kMostWaitMs = 60000;
     QElapsedTimer waited;
     waited.start();
     while (doc.isPainting() && waited.elapsed() < kMostWaitMs)
@@ -832,10 +834,10 @@ TEST_F(CanvasToolsTest, ADragThatPausesGetsItsCpuPreviewWhileTheButtonIsStillDow
     TransformSession* s = r.canvas.transformSession();
     const std::uint64_t cpu = s->cpuPreviewCount();
     r.press({140, 100});
+    QElapsedTimer waited;
+    waited.start();  // before the move, which starts the wait it measures and can itself take a while
     r.move({160, 120});
     ASSERT_TRUE(s->gpuPreviewActive());
-    QElapsedTimer waited;
-    waited.start();
     while (s->gpuPreviewActive() && waited.elapsed() < 3000)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     EXPECT_FALSE(s->gpuPreviewActive());

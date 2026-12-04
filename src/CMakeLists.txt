@@ -3,6 +3,14 @@ add_library(doodlebold_miniz STATIC ${CMAKE_SOURCE_DIR}/third_party/miniz/miniz.
 target_include_directories(doodlebold_miniz SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/third_party/miniz)
 set_target_properties(doodlebold_miniz PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# The maths functions the painting code calls through core/util/Maths.h, so that every system paints the same pixels: musl's and
+# CORE-MATH's. C too, without this project's warnings. Only musl's files read port/, which stands in for the system's headers.
+file(GLOB doodlebold_musl_sources CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/third_party/musl/math/*.c)
+add_library(doodlebold_musl STATIC ${doodlebold_musl_sources})
+target_include_directories(doodlebold_musl PRIVATE ${CMAKE_SOURCE_DIR}/third_party/musl/port)
+add_library(doodlebold_core_math STATIC ${CMAKE_SOURCE_DIR}/third_party/core-math/expm1f.c ${CMAKE_SOURCE_DIR}/third_party/core-math/log1pf.c)
+set_target_properties(doodlebold_musl doodlebold_core_math PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # doodlebold_core: document model, raster, placeholder brush engine, input model. Depends on QtCore/QtGui only (no widgets),
 # so it can be unit-tested headless and reused by tools.
 add_library(doodlebold_core STATIC
@@ -105,6 +113,7 @@ add_library(doodlebold_core STATIC
   core/tools/ToolBoxJson.cpp core/tools/ToolBoxJson.h
   core/tools/ToolBoxStore.cpp core/tools/ToolBoxStore.h
   core/util/CpuCores.h
+  core/util/Maths.h
   core/util/ParallelFor.h
   core/util/WorkerPool.cpp core/util/WorkerPool.h
   core/util/Result.h
@@ -134,7 +143,7 @@ target_include_directories(doodlebold_core PUBLIC ${CMAKE_SOURCE_DIR}/plugins/in
 find_package(JPEG REQUIRED)
 find_package(Threads REQUIRED)
 target_link_libraries(doodlebold_core PUBLIC Qt6::Core Qt6::Gui Threads::Threads)
-target_link_libraries(doodlebold_core PRIVATE JPEG::JPEG doodlebold_miniz)
+target_link_libraries(doodlebold_core PRIVATE JPEG::JPEG doodlebold_miniz doodlebold_musl doodlebold_core_math)
 if(WIN32)
   target_link_libraries(doodlebold_core PRIVATE userenv advapi32 shell32 ole32)  # the plugin helper's AppContainer (io::PluginHost)
 endif()
@@ -352,6 +361,8 @@ endif()
 # Doodlebold's own MIT licence, shipped with every package.
 install(FILES ${CMAKE_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/doodlebold)
 install(FILES ${CMAKE_SOURCE_DIR}/third_party/Inter-OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/doodlebold)
+install(FILES ${CMAKE_SOURCE_DIR}/third_party/musl/COPYRIGHT DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/doodlebold RENAME musl-COPYRIGHT.txt)
+install(FILES ${CMAKE_SOURCE_DIR}/third_party/core-math/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/doodlebold RENAME core-math-LICENSE.txt)
 # ... the LGPL / GPL texts that go with Qt and the libraries in the AppImage, and the list of everything third-party.
 install(FILES ${CMAKE_SOURCE_DIR}/third_party/LGPL-3.0.txt ${CMAKE_SOURCE_DIR}/third_party/GPL-3.0.txt
               ${CMAKE_SOURCE_DIR}/third_party/LGPL-2.1.txt ${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.txt

@@ -11,10 +11,11 @@
 //   ... --case <name>                                                 (one case by its whole name, in place of --only)
 //
 // <dir> holds checksums.txt, one "<case> <sha-256>" a line, and png/<case>.png for the cases picked to be looked at.
-// checksums.txt is Linux x86-64's, with glibc, the reference. Another platform whose maths library rounds differently keeps its own
-// file there (--checksums checksums-windows-msvc.txt), checked to the bit like the reference's. A platform's file is written
-// (--write --checksums, which writes no pictures) only once its renders pass --compare --within against the reference's dumps of
-// the same commit: no channel further than kPlatformMostLevels from Linux's, in no more than kPlatformMostShare of a case's pixels.
+// Every platform paints the same pixels (core/util/Maths.h), so checksums.txt serves them all, and any of them can write it. One that
+// still paints differently can keep its own file there (--checksums checksums-windows-msvc.txt), checked to the bit like the
+// reference's. A platform's file is written (--write --checksums, which writes no pictures) only once its renders
+// pass --compare --within against the reference's dumps of the same commit: no channel further than kPlatformMostLevels from Linux's,
+// in no more than kPlatformMostShare of a case's pixels.
 // --check re-renders the cases whose names contain the --only text (all of them without it), saying how long each took, and
 // exits with 1 if one differs. With --out it writes each one that differs there, and beside it, where <dir> has its PNG, a
 // picture of what changed: the pixels that moved in magenta over the stored picture, faded. --write renders every case and
@@ -690,7 +691,7 @@ bool savePng(const QImage& image, const QString& path) {
 std::map<QString, QByteArray> readChecksums(const QString& dir, const QString& name) {
     std::map<QString, QByteArray> sums;
     QFile file(dir + QLatin1Char('/') + name);
-    if (!file.open(QIODevice::ReadOnly))
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))  // git checks it out with CRLF on Windows
         return sums;
     for (const QByteArray& line : file.readAll().split('\n'))
         if (const QList<QByteArray> parts = line.split(' '); parts.size() == 2)

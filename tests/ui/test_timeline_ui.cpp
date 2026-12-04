@@ -42,6 +42,7 @@
 #include <QKeyEvent>
 #include <QSplitter>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QMouseEvent>
 #include <QToolButton>
 #include <QTreeView>
@@ -944,6 +945,18 @@ TEST_F(TimelineUiTest, DelClearsTheSelectedFrames) {
     EXPECT_FALSE(animation_ops::frameHasDrawing(doc->state(), 0, 0));
     ASSERT_TRUE(doc->undo());
     EXPECT_EQ(doc->frameCount(), 3);
+}
+
+// A slow machine's tick can come after the end is past, and skips the frames between: the last one is still where it stops.
+TEST_F(TimelineUiTest, PlaybackEndsOnTheLastFrameHoweverLateItsTick) {
+    showTimeline();
+    frames(3);
+    ASSERT_TRUE(doc->setPlayback(30, false));
+    ASSERT_TRUE(doc->goToFrame(0));
+    window->animation()->togglePlay();
+    QThread::msleep(300);  // three times what the three frames take, with no tick in between
+    EXPECT_TRUE(waitFor([&] { return !window->animation()->isPlaying(); }, 3000));
+    EXPECT_EQ(doc->currentFrame(), 2);
 }
 
 TEST_F(TimelineUiTest, PlaybackShowsEveryTrackAtEachBeat) {

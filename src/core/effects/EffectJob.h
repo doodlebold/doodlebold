@@ -9,7 +9,6 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
-#include <thread>
 #include <vector>
 
 namespace doodlebold {
@@ -21,7 +20,7 @@ struct EffectTile {
     bool changed = false;
 };
 
-// An effect worked out on threads of its own, which give way to the interface's, so the window stays responsive and painting
+// An effect worked out on threads of its own, which leave the interface a core, so the window stays responsive and painting
 // smooth while it runs. Finished tiles are collected with take(), in the order of orderTiles(focus). Cancelling stops it
 // between tiles; the destructor cancels and waits.
 class EffectJob {
@@ -35,7 +34,7 @@ public:
     void cancel();
     bool isCancelled() const { return m_cancel.load(); }
     // Every tile is done (or the job was cancelled and has stopped).
-    bool isFinished() const { return m_finished.load(); }
+    bool isFinished() const { return m_end->reached.load(); }
     // Waits until the job is finished or `timeout` passes; returns isFinished().
     bool wait(std::chrono::milliseconds timeout);
     void wait();
@@ -44,19 +43,25 @@ public:
     std::vector<EffectTile> take();
 
 private:
+    // The end of the job's work. Its thread holds it too, to say so as its last act, and then leaves on its own: waiting until the
+    // thread is gone held the window up, for half a second on Windows with many threads starting and ending at once.
+    struct End {
+        std::mutex mutex;
+        std::condition_variable signal;
+        std::atomic<bool> reached{false};
+    };
+
     void run(QRect focus);
     void parallel(int n, const std::function<void(int)>& item);
 
     std::shared_ptr<const EffectSource> m_source;
     EffectSettings m_settings;
     std::atomic<bool> m_cancel{false};
-    std::atomic<bool> m_finished{false};
     std::atomic<int> m_total{-1};
     std::atomic<int> m_done{0};
-    std::mutex m_mutex;
-    std::condition_variable m_finishedSignal;
+    std::mutex m_mutex;  // guards m_ready
     std::vector<EffectTile> m_ready;
-    std::thread m_thread;
+    std::shared_ptr<End> m_end = std::make_shared<End>();
 };
 
 }
