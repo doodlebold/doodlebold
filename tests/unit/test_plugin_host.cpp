@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 
 #include <gtest/gtest.h>
@@ -78,6 +79,23 @@ TEST(PluginHost, APluginThatCrashesFailsTheCallAndDoodleboldGoesOn) {
                     loaded.error().detail.contains(QStringLiteral("crashed")))
             << qPrintable(loaded.error().describe());
     }
+}
+
+// A Doodlebold just updated starts its own helper while one of the version before still runs: Windows doesn't let a running
+// program's file be replaced.
+TEST(PluginHost, AChangedHelperStartsWhileTheOneBeforeStillRuns) {
+    const auto before = registryWith("hang");  // its helper waits for a call
+    const QString helper = io::PluginHost::helperPath();
+    QTemporaryDir dir;
+    const QString changed = dir.filePath(QFileInfo(helper).fileName());
+    ASSERT_TRUE(QFile::copy(helper, changed));
+    QFile f(changed);
+    ASSERT_TRUE(f.open(QIODevice::Append));
+    f.write("x");  // past the program's end, where it changes nothing it does
+    f.close();
+    io::PluginHost::setHelperPath(changed);
+    registryWith("crash");  // checks that it loads
+    io::PluginHost::setHelperPath(helper);
 }
 
 // Nothing is stopped without asking: the user is asked after the hang time, Wait waits as long again, and Stop ends it.

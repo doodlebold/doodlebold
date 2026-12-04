@@ -11,8 +11,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QThread>
 
 #include <chrono>
+#include <cstdio>
 #include <deque>
 #include <string>
 
@@ -110,34 +112,60 @@ pp::Bytes messageOf(const QByteArray& body) {
 // The AppContainer every helper runs in: made once for the user, kept by Windows.
 constexpr wchar_t kContainerName[] = L"Doodlebold.PluginHost";
 
+// Held while the container is looked for and made, across every Doodlebold the user runs: two that make it at once can undo each
+// other's. How long one waits for it, in ms: making it takes well under a second, and a wait without limit could keep Doodlebold from
+// starting.
+constexpr wchar_t kContainerLockName[] = L"Doodlebold.PluginHost.Making";
+constexpr DWORD kContainerLockMs = 10000;
+
 struct Container {
     PSID sid = nullptr;
     QString folder;  // its own folder, the one place outside the system it may read
     QString why;     // why it couldn't be made
 };
 
+// The container's own folder, empty until it is there: Windows knows its path before it has made it.
+QString containerFolder(PSID sid) {
+    QString out;
+    LPWSTR sidText = nullptr;
+    PWSTR folder = nullptr;
+    if (ConvertSidToStringSidW(sid, &sidText) && SUCCEEDED(GetAppContainerFolderPath(sidText, &folder)))
+        out = QDir::fromNativeSeparators(QString::fromWCharArray(folder));
+    if (sidText)
+        LocalFree(sidText);
+    if (folder)
+        CoTaskMemFree(folder);
+    return QFileInfo(out).isDir() ? out : QString();
+}
+
+Container makeContainer() {
+    Container c;
+    HRESULT result = DeriveAppContainerSidFromAppContainerName(kContainerName, &c.sid);
+    if (SUCCEEDED(result))
+        c.folder = containerFolder(c.sid);
+    if (SUCCEEDED(result) && c.folder.isEmpty()) {
+        PSID sid = nullptr;
+        result = CreateAppContainerProfile(kContainerName, L"Doodlebold plugin host",
+                                           L"Runs Doodlebold's format plugins apart from Doodlebold", nullptr, 0, &sid);
+        if (sid)
+            FreeSid(sid);
+        c.folder = containerFolder(c.sid);
+    }
+    if (c.folder.isEmpty())
+        c.why = tr("this Windows can't make an AppContainer, which keeps a plugin from the network and from your files (0x%1)")
+                    .arg(quint32(result), 8, 16, QLatin1Char('0'));
+    return c;
+}
+
 const Container& container() {
     static const Container made = [] {
-        Container c;
-        HRESULT result = CreateAppContainerProfile(kContainerName, L"Doodlebold plugin host",
-                                                   L"Runs Doodlebold's format plugins apart from Doodlebold", nullptr, 0, &c.sid);
-        if (result == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
-            result = DeriveAppContainerSidFromAppContainerName(kContainerName, &c.sid);
-        if (FAILED(result)) {
-            c.why = tr("this Windows can't make an AppContainer, which keeps a plugin from the network and from your files (0x%1)")
-                        .arg(quint32(result), 8, 16, QLatin1Char('0'));
-            return c;
-        }
-        LPWSTR sidText = nullptr;
-        PWSTR folder = nullptr;
-        if (ConvertSidToStringSidW(c.sid, &sidText) && SUCCEEDED(GetAppContainerFolderPath(sidText, &folder)))
-            c.folder = QDir::fromNativeSeparators(QString::fromWCharArray(folder));
-        if (sidText)
-            LocalFree(sidText);
-        if (folder)
-            CoTaskMemFree(folder);
-        if (c.folder.isEmpty())
-            c.why = tr("the AppContainer's folder can't be found");
+        const HANDLE lock = CreateMutexW(nullptr, FALSE, kContainerLockName);
+        const DWORD waited = lock ? WaitForSingleObject(lock, kContainerLockMs) : WAIT_FAILED;
+        const Container c = makeContainer();
+        if (waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED)
+            ReleaseMutex(lock);
+        if (lock)
+            CloseHandle(lock);
         return c;
     }();
     return made;
@@ -163,6 +191,45 @@ QString copyFolder(QString* why) {
     (void)why;
     return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/plugin-cache");
 #endif
+}
+
+// Whether `copy` holds the contents of `file`, whose hash is `hash`, made so if it doesn't yet. Another Doodlebold may be making the
+// same copy or running it: each makes its own beside it and puts that in place whole, and one already in place is left alone.
+bool tryCopy(const QString& file, const QString& hash, const QString& copy) {
+    const QString there = pluginHash(copy);
+    if (there == hash)
+        return true;
+    if (!there.isEmpty())
+        QFile::remove(copy);
+    QDir().mkpath(QFileInfo(copy).path());
+    const QString own = copy + QLatin1Char('.') + QString::number(QCoreApplication::applicationPid());
+    QFile::remove(own);
+    if (QFile::copy(file, own) && pluginHash(own) == hash) {
+#ifdef _WIN32
+        MoveFileW(QDir::toNativeSeparators(own).toStdWString().c_str(), QDir::toNativeSeparators(copy).toStdWString().c_str());
+#else
+        std::rename(QFile::encodeName(own).constData(), QFile::encodeName(copy).constData());
+#endif
+    }
+    QFile::remove(own);
+    return pluginHash(copy) == hash;
+}
+
+// How often a copy is tried, and the wait between two tries in ms. Windows refuses a file that another Doodlebold or a virus scanner
+// holds just then, as each does with a new one for a moment: without a second try, 1 of 250 starts side by side failed.
+constexpr int kCopyTries = 5;
+constexpr int kCopyRetryMs = 50;
+
+bool haveCopy(const QString& file, const QString& hash, const QString& copy) {
+    static std::mutex one;  // two threads of this process would make theirs under the same name
+    const std::scoped_lock lock(one);
+    for (int tries = 0; tries < kCopyTries && !hash.isEmpty(); ++tries) {
+        if (tries > 0)
+            QThread::msleep(kCopyRetryMs);
+        if (tryCopy(file, hash, copy))
+            return true;
+    }
+    return false;
 }
 
 }
@@ -207,14 +274,13 @@ std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& p
         *why = c.why;
         return nullptr;
     }
-    // The helper itself goes where the AppContainer may run it; it needs no library beside it (it is linked statically).
-    const QString helper = c.folder + QLatin1Char('/') + helperFileName();
-    if (QFileInfo(helper).size() != QFileInfo(helperPath()).size() || QFileInfo(helper).lastModified() < QFileInfo(helperPath()).lastModified()) {
-        QFile::remove(helper);
-        if (!QFile::copy(helperPath(), helper)) {
-            *why = tr("the plugin helper can't be put where it may run (%1)").arg(QDir::toNativeSeparators(helper));
-            return nullptr;
-        }
+    // The helper itself goes where the AppContainer may run it; it needs no library beside it (it is linked statically). Each version
+    // has a folder of its own, as one that runs can't be replaced.
+    const QString hash = pluginHash(helperPath());
+    const QString helper = c.folder + QStringLiteral("/helpers/") + hash + QLatin1Char('/') + helperFileName();
+    if (!haveCopy(helperPath(), hash, helper)) {
+        *why = tr("the plugin helper can't be put where it may run (%1)").arg(QDir::toNativeSeparators(helper));
+        return nullptr;
     }
     SECURITY_ATTRIBUTES inherited{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE childIn = nullptr, toChild = nullptr, fromChild = nullptr, childOut = nullptr;
@@ -492,16 +558,10 @@ QString PluginHost::copiedForHelper(const QString& plugin, const QString& hash, 
     if (folder.isEmpty())
         return {};
     const QString copy = QDir(folder).filePath(hash + QLatin1Char('.') + QFileInfo(plugin).suffix());
-    if (pluginHash(copy) == hash)
+    if (haveCopy(plugin, hash, copy))
         return copy;
-    QDir().mkpath(folder);
-    QFile::remove(copy);
-    if (!QFile::copy(plugin, copy) || pluginHash(copy) != hash) {
-        QFile::remove(copy);
-        *why = tr("it changed while it was being copied, or can't be copied");
-        return {};
-    }
-    return copy;
+    *why = tr("it changed while it was being copied, or can't be copied");
+    return {};
 }
 
 // ---- Calls ----
