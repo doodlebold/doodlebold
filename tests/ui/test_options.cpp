@@ -20,6 +20,7 @@
 #include <QFile>
 #include <QLabel>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QRadioButton>
 #include "core/util/AppIdentity.h"
 #include <QSettings>
@@ -27,6 +28,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -182,6 +184,53 @@ TEST_F(OptionsTest, TheTimelapsePageHoldsOnlyRecordNewCanvases) {
         EXPECT_EQ(dlg.findChild<QWidget*>(QString::fromLatin1(name)), nullptr) << name;
     dlg.resize(960, 640);
     EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("options_timelapse")));
+}
+
+// Each plugin found at start has a switch, which keeps the user's say at once, by the file's contents, for the next start.
+TEST_F(OptionsTest, ThePluginsPageSwitchesEachPluginFoundForTheNextStart) {
+    const io::FoundPlugin allowed{QStringLiteral("/plugins/libone.so"), QStringLiteral("aa11"), io::PluginChoice::Allowed};
+    const io::FoundPlugin unasked{QStringLiteral("/plugins/libtwo.so"), QStringLiteral("bb22"), io::PluginChoice::Unasked};
+    OptionsDialog dlg(AppOptions::Values{});
+    dlg.addPluginsPage({allowed, unasked});
+    auto* pages = find<QListWidget>(&dlg, "optionsPages");
+    ASSERT_TRUE(pages);
+    EXPECT_EQ(pages->item(pages->count() - 1)->text(), QStringLiteral("Plugins")) << "the last page";
+    const QList<QCheckBox*> switches = dlg.findChildren<QCheckBox*>(QStringLiteral("pluginCheck"));
+    ASSERT_EQ(switches.size(), 2);
+    EXPECT_EQ(switches[0]->text(), QStringLiteral("libone.so"));
+    EXPECT_TRUE(switches[0]->isChecked());
+    EXPECT_FALSE(switches[1]->isChecked());
+    switches[0]->setChecked(false);
+    switches[1]->setChecked(true);
+    EXPECT_EQ(io::savedPluginChoice(QStringLiteral("aa11")), io::PluginChoice::Refused);
+    EXPECT_EQ(io::savedPluginChoice(QStringLiteral("bb22")), io::PluginChoice::Allowed);
+}
+
+// Starting without plugins is how one that keeps Doodlebold from starting is turned off, so Options still lists them, and nothing
+// that start asks or does could load one.
+TEST_F(OptionsTest, AStartWithoutPluginsListsThemAndAsksAboutNone) {
+    const io::FoundPlugin allowed{QStringLiteral("/plugins/libone.so"), QStringLiteral("cc33"), io::PluginChoice::Allowed};
+    const io::FoundPlugin unasked{QStringLiteral("/plugins/libtwo.so"), QStringLiteral("dd44"), io::PluginChoice::Unasked};
+    io::PluginLoadReport plugins;
+    plugins.found = {allowed, unasked};
+    window->setPlugins(std::move(plugins), true);
+    bool asked = false;
+    QTimer::singleShot(0, [&asked] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            asked = true;
+            box->reject();
+        }
+    });
+    window->showStartDialogs({});
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(asked);
+    EXPECT_EQ(io::savedPluginChoice(unasked.hash), io::PluginChoice::Unasked);
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    const QList<QCheckBox*> switches = dlg->findChildren<QCheckBox*>(QStringLiteral("pluginCheck"));
+    ASSERT_EQ(switches.size(), 2);
+    EXPECT_TRUE(switches[0]->isChecked());
+    EXPECT_FALSE(switches[1]->isChecked());
 }
 
 TEST_F(OptionsTest, OnlyRecordNewCanvasesIsSavedOfTheTimelapseOptions) {
