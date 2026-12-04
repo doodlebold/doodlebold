@@ -1,7 +1,7 @@
 // doodlebold-plugin-host: one format plugin, run apart from Doodlebold (plugin-process-design). It loads the plugin, keeps to its
-// restrictions (PluginHostRestrictions), and answers Doodlebold's messages (PluginHostProtocol.h) over its standard input and output,
-// turning them into the plugin's calls and the plugin's calls back into messages. Plain C++ and the system's own libraries: it is
-// started where it may read nothing else.
+// restrictions (PluginHostRestrictions), and answers Doodlebold's messages (PluginHostProtocol.h), turning
+// them into the plugin's calls and the plugin's calls back into messages. Plain C++ and the system's own libraries: it is started
+// where it may read nothing else.
 #include "plugin_host/PluginHostProtocol.h"
 #include "plugin_host/PluginHostRestrictions.h"
 
@@ -21,8 +21,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-
-#include <io.h>
 #else
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -38,7 +36,7 @@ namespace {
 // short enough that one not used doesn't keep its memory.
 constexpr int kIdleExitMs = 60000;
 
-// ---- Standard input and output ----
+// ---- The messages' input and output ----
 
 #ifdef _WIN32
 HANDLE g_in = INVALID_HANDLE_VALUE;
@@ -386,42 +384,29 @@ void write(Bytes& body) {
 
 }
 
-// The protocol keeps copies of standard input and output of its own.
-bool keepProtocolStreams() {
+// The protocol has streams of its own: a plugin that prints, or reads its input, would otherwise break the messages.
+bool takeProtocolStreams(int argc, char** argv) {
 #ifdef _WIN32
-    const auto own = [](DWORD which) {
-        HANDLE copy = nullptr;
-        DuplicateHandle(GetCurrentProcess(), GetStdHandle(which), GetCurrentProcess(), &copy, 0, FALSE, DUPLICATE_SAME_ACCESS);
-        return copy;
+    if (argc <= kOutputArgument)
+        return false;
+    const auto handleAt = [argv](int argument) {
+        return reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(std::strtoull(argv[argument], nullptr, 10)));
     };
-    g_in = own(STD_INPUT_HANDLE);
-    g_out = own(STD_OUTPUT_HANDLE);
+    g_in = handleAt(kInputArgument);
+    g_out = handleAt(kOutputArgument);
     return g_in && g_out;
 #else
+    (void)argc, (void)argv;
     g_in = fcntl(0, F_DUPFD_CLOEXEC, 3);
     g_out = fcntl(1, F_DUPFD_CLOEXEC, 3);
     return g_in >= 0 && g_out >= 0;
 #endif
 }
 
-// The plugin's standard input and output become the null device: a plugin that prints, or reads its input, would otherwise break
-// the messages.
+// The plugin's standard input and output become the null device.
 const char* setStandardStreamsAside() {
 #ifdef _WIN32
-    // Doodlebold gave it open, as standard error: the AppContainer may not be let open it here. A C library the plugin brings takes
-    // its streams from these as it loads.
-    const HANDLE null = GetStdHandle(STD_ERROR_HANDLE);
-    if (!null || null == INVALID_HANDLE_VALUE)
-        return "the helper was given no null device";
-    if (!SetStdHandle(STD_INPUT_HANDLE, null) || !SetStdHandle(STD_OUTPUT_HANDLE, null))
-        return "the helper can't set its standard streams aside";
-#ifndef _MSC_VER
-    // MinGW's C library is a system library the plugin may share, with its streams open already. Built with MSVC, the helper's
-    // own is linked in (/MT), so no plugin's is ever the same one.
-    if (_dup2(2, 0) != 0 || _dup2(2, 1) != 0)  // 2 is standard error
-        return "the helper can't set its C library's standard streams aside";
-#endif
-    return nullptr;
+    return nullptr;  // Doodlebold started the helper with them there
 #else
     const int null = open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null < 0 || dup2(null, 0) != 0 || dup2(null, 1) != 1)
@@ -431,7 +416,7 @@ const char* setStandardStreamsAside() {
 }
 
 int main(int argc, char** argv) {
-    if (!keepProtocolStreams())
+    if (!takeProtocolStreams(argc, argv))
         endHelper(1);  // with nothing to say it on
     if (const char* why = setStandardStreamsAside())
         sendText(Message::Failed, why), endHelper(1);

@@ -20,11 +20,14 @@ io::PluginChoice allowAll(const QString&) {
     return io::PluginChoice::Allowed;
 }
 
+QString pluginFolder(const char* variant) {
+    return QDir(QStringLiteral(DOODLEBOLD_TEST_PLUGIN_DIR)).filePath(QString::fromLatin1(variant));
+}
+
 // A registry with the misbehaving plugin `variant` (tests/plugins/misbehaving_plugin.c) loaded.
 std::unique_ptr<FormatRegistry> registryWith(const char* variant) {
     auto registry = std::make_unique<FormatRegistry>();
-    const auto report =
-        io::loadFormatPlugins(*registry, {QDir(QStringLiteral(DOODLEBOLD_TEST_PLUGIN_DIR)).filePath(QString::fromLatin1(variant))}, allowAll);
+    const auto report = io::loadFormatPlugins(*registry, {pluginFolder(variant)}, allowAll);
     EXPECT_EQ(report.loaded, QStringList{QStringLiteral("Misbehaving")}) << qPrintable(report.notes.join(QLatin1Char('\n')));
     return registry;
 }
@@ -87,6 +90,46 @@ TEST(PluginHost, AHangingPluginIsStoppedOnlyWhenTheUserSaysSo) {
     EXPECT_EQ(loaded.error().kind, FileError::Kind::PluginFailed);
     EXPECT_TRUE(loaded.error().detail.contains(QStringLiteral("stopped"))) << qPrintable(loaded.error().describe());
     EXPECT_EQ(answers.asked, 2u) << "asked, told to wait, asked again, told to stop";
+}
+
+// A plugin can hang as it loads too, where Doodlebold waits for its description.
+TEST(PluginHost, APluginHangingAsItLoadsIsStoppedWhenTheUserSaysSo) {
+    const HangAnswers answers({false});
+    FormatRegistry registry;
+    const auto report = io::loadFormatPlugins(registry, {pluginFolder("hang_on_load")}, allowAll);
+    EXPECT_TRUE(report.loaded.isEmpty());
+    EXPECT_TRUE(report.notes.join(QLatin1Char(' ')).contains(QStringLiteral("stopped"))) << qPrintable(report.notes.join(QLatin1Char('\n')));
+    EXPECT_EQ(answers.asked, 1u);
+}
+
+// A file is sent whole before the plugin reads it: a helper that takes none of it is one that sends nothing.
+TEST(PluginHost, AHelperThatDoesntTakeTheFileIsStoppedWhenTheUserSaysSo) {
+    const HangAnswers answers({false});
+    const QDir folder(pluginFolder("hang_on_load"));
+    const QStringList files = folder.entryList({QStringLiteral("*.dll"), QStringLiteral("*.so")}, QDir::Files);
+    ASSERT_EQ(files.size(), 1);
+    const QString plugin = folder.filePath(files.front());
+    QString why;
+    const QString copy = io::PluginHost::copiedForHelper(plugin, io::pluginHash(plugin), &why);
+    ASSERT_FALSE(copy.isEmpty()) << qPrintable(why);
+
+    const QByteArray file(16 << 20, 'x');  // far more than a pipe or a socket holds
+    doodlebold_read_host host{};
+    host.struct_size = sizeof host;
+    host.data = reinterpret_cast<const std::uint8_t*>(file.constData());
+    host.size = std::size_t(file.size());
+    EXPECT_EQ(io::PluginHost(copy, QStringLiteral("Misbehaving")).read(0, &host), io::PluginHost::kStopped);
+    EXPECT_EQ(answers.asked, 1u);
+}
+
+// What breaks the messages is no reason to wait for the helper to end: it may never do so.
+TEST(PluginHost, APluginThatBreaksTheMessagesAndRunsOnFailsTheCall) {
+    const auto registry = registryWith("babble");
+    QTemporaryDir dir;
+    const auto loaded = io::loadFile(fileWith(dir, "anything"), *registry);
+    ASSERT_FALSE(loaded.ok());
+    EXPECT_EQ(loaded.error().kind, FileError::Kind::PluginFailed);
+    EXPECT_TRUE(loaded.error().detail.contains(QStringLiteral("protocol"))) << qPrintable(loaded.error().describe());
 }
 
 // The helper may read nothing of the user's: on Windows the AppContainer refuses the file, on Linux seccomp ends the helper at the

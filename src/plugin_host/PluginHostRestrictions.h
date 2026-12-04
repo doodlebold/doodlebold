@@ -8,9 +8,11 @@
 namespace doodlebold::plugin_host {
 
 // The helper's arguments: the plugin's file (a copy only Doodlebold writes, checked by its hash), then the most memory it may use,
-// in bytes (0: no limit of Doodlebold's own).
+// in bytes (0: no limit of Doodlebold's own). On Windows the handles the messages come and go through follow, as numbers.
 inline constexpr int kPluginArgument = 1;
 inline constexpr int kMemoryArgument = 2;
+inline constexpr int kInputArgument = 3;
+inline constexpr int kOutputArgument = 4;
 
 // Windows: the helper must be in an AppContainer (Doodlebold starts it in one), and it puts itself in a job: one process, at most
 // the memory given, no clipboard or other windows. Linux: no new privileges, no network (where the system lets a user make its

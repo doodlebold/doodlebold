@@ -85,8 +85,8 @@ foreach(variant NO_ENTRY FUTURE_VERSION DECLINES BROKEN_FORMATS CLAIMS)
   target_compile_definitions(test_plugin_${folder} PRIVATE ${variant})
   list(APPEND test_plugin_targets test_plugin_${folder})
 endforeach()
-# Plugins that crash, hang or pry, for io::PluginHost's tests.
-foreach(variant CRASH HANG PRY)
+# Plugins that crash, hang, babble or pry, for io::PluginHost's tests.
+foreach(variant CRASH HANG HANG_ON_LOAD BABBLE PRY)
   string(TOLOWER ${variant} folder)
   doodlebold_add_format_plugin(test_plugin_${folder} OUTPUT_DIRECTORY "${test_plugins}/${folder}" SOURCES plugins/misbehaving_plugin.c)
   target_compile_definitions(test_plugin_${folder} PRIVATE ${variant})

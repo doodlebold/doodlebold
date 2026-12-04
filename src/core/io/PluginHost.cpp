@@ -59,7 +59,19 @@ constexpr int kWaitSliceMs = 100;
 // How long a wait for the helper only yields before it sleeps, in ms: a reply to a callback usually comes within it.
 [[maybe_unused]] constexpr int kSpinMs = 2;
 
-// The hang time, the owner's choice: a helper silent this long, the user is asked to wait or stop it.
+// How long a helper whose messages have broken off may take to be gone, in ms: a crashed one is within a few, and one still there
+// after this runs on and is stopped. It only decides whether the error can say how the helper ended.
+constexpr int kEndingMs = 2000;
+
+#ifdef _WIN32
+// What the pipe to the helper holds, in bytes, and how much of it is filled at a time. A pipe that doesn't wait takes a piece only
+// when it has room for all of it, so a piece is a part of what it holds: the helper empties the rest meanwhile. Opening a 91 MB
+// file takes 0.3 s with these, as it does with writes that wait; a pipe of 64 KiB took 0.6 s, and one of 4 MiB gained nothing.
+constexpr DWORD kPipeBytes = 1u << 20;
+constexpr DWORD kPipePieceBytes = kPipeBytes / 4;
+#endif
+
+// The hang time, in seconds: a helper silent this long, the user is asked to wait or stop it.
 constexpr int kDefaultHangSeconds = 15;
 
 std::mutex& configMutex() {
@@ -165,13 +177,15 @@ public:
     Process(const Process&) = delete;
     Process& operator=(const Process&) = delete;
 
-    bool write(const char* data, std::size_t size);
+    // Bytes written, 0 when the helper made room for none within `ms`, -1 when it has ended.
+    qint64 writeSome(const char* data, std::size_t size, int ms);
     // Bytes read, 0 when none came within `ms`, -1 when the helper has ended.
     qint64 readSome(char* data, std::size_t size, int ms);
     void kill();
-    // Why it ended: plainly, a crash, or a call its restrictions refused.
+    // Why it ended: plainly, a crash, or a call its restrictions refused. One that runs on without its messages is ended here.
     QString endReason();
 
+    bool stoppedByUser = false;
     std::chrono::steady_clock::time_point lastUse = std::chrono::steady_clock::now();
 
 private:
@@ -204,14 +218,18 @@ std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& p
     }
     SECURITY_ATTRIBUTES inherited{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE childIn = nullptr, toChild = nullptr, fromChild = nullptr, childOut = nullptr;
-    if (!CreatePipe(&childIn, &toChild, &inherited, 0) || !CreatePipe(&fromChild, &childOut, &inherited, 0)) {
+    // Doodlebold's writes don't wait for a helper that reads nothing, so the user can be asked about it.
+    DWORD withoutWaiting = PIPE_NOWAIT;
+    if (!CreatePipe(&childIn, &toChild, &inherited, kPipeBytes) || !CreatePipe(&fromChild, &childOut, &inherited, 0) ||
+        !SetNamedPipeHandleState(toChild, &withoutWaiting, nullptr, nullptr)) {
         *why = tr("the plugin helper's pipes can't be made");
         return nullptr;
     }
     SetHandleInformation(toChild, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(fromChild, HANDLE_FLAG_INHERIT, 0);
-    // The helper puts its standard input and output on this too, so it reads as well: not every Windows lets a process in an
-    // AppContainer open the null device itself, and a handle it inherits needs no such right.
+    // The helper's standard streams, from its start: the messages have handles of their own. Windows' C library is loaded with the
+    // system's libraries before any of the helper's code runs, and a plugin shares it, so what the plugin prints goes wherever
+    // standard output was then. Opened here, as not every Windows lets a process in an AppContainer open the null device.
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherited, OPEN_EXISTING, 0, nullptr);
 
     SIZE_T listSize = 0;
@@ -229,11 +247,11 @@ std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& p
     STARTUPINFOEXW start{};
     start.StartupInfo.cb = sizeof start;
     start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    start.StartupInfo.hStdInput = childIn;
-    start.StartupInfo.hStdOutput = childOut;
-    start.StartupInfo.hStdError = nul;
+    start.StartupInfo.hStdInput = start.StartupInfo.hStdOutput = start.StartupInfo.hStdError = nul;
     start.lpAttributeList = list;
-    std::wstring command = quoted(helper) + L" " + quoted(plugin) + L" " + std::to_wstring(std::max<std::int64_t>(0, stroke_memory::allowedBytes()));
+    const auto number = [](HANDLE h) { return std::to_wstring(reinterpret_cast<std::uintptr_t>(h)); };
+    std::wstring command = quoted(helper) + L" " + quoted(plugin) + L" " + std::to_wstring(std::max<std::int64_t>(0, stroke_memory::allowedBytes())) +
+                           L" " + number(childIn) + L" " + number(childOut);
     const std::wstring workingFolder = QDir::toNativeSeparators(c.folder).toStdWString();
     // Its own environment, of only what Windows needs to start a process in an AppContainer: the helper needs nothing of the user's.
     // Windows points LOCALAPPDATA and the temporary folders into the container's own, and without them CreateProcess fails with
@@ -282,15 +300,29 @@ std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& p
     return p;
 }
 
-bool PluginHost::Process::write(const char* data, std::size_t size) {
-    while (size > 0) {
+namespace {
+
+// A quick answer is met at once; past that the wait sleeps, as Sleep(1) lasts the system's tick (about 15 ms).
+void waitALittle(const QElapsedTimer& sinceTheWaitBegan) {
+    if (sinceTheWaitBegan.elapsed() < kSpinMs)
+        SwitchToThread();
+    else
+        Sleep(1);
+}
+
+}
+
+qint64 PluginHost::Process::writeSome(const char* data, std::size_t size, int ms) {
+    QElapsedTimer clock;
+    clock.start();
+    for (;;) {
         DWORD put = 0;
-        if (!WriteFile(m_toHelper, data, static_cast<DWORD>(std::min<std::size_t>(size, 1u << 30)), &put, nullptr) || put == 0)
-            return false;
-        data += put;
-        size -= put;
+        if (!WriteFile(m_toHelper, data, static_cast<DWORD>(std::min<std::size_t>(size, kPipePieceBytes)), &put, nullptr))
+            return -1;
+        if (put > 0 || clock.elapsed() >= ms)
+            return put;
+        waitALittle(clock);
     }
-    return true;
 }
 
 qint64 PluginHost::Process::readSome(char* data, std::size_t size, int ms) {
@@ -308,11 +340,7 @@ qint64 PluginHost::Process::readSome(char* data, std::size_t size, int ms) {
         }
         if (clock.elapsed() >= ms)
             return 0;
-        // A quick answer is met at once; past that the wait sleeps, as Sleep(1) lasts the system's tick (about 15 ms).
-        if (clock.elapsed() < kSpinMs)
-            SwitchToThread();
-        else
-            Sleep(1);
+        waitALittle(clock);
     }
 }
 
@@ -329,9 +357,12 @@ void PluginHost::Process::kill() {
 }
 
 QString PluginHost::Process::endReason() {
-    if (!m_process)
-        return tr("stopped");
-    WaitForSingleObject(m_process, INFINITE);
+    if (stoppedByUser)
+        return tr("you stopped it");
+    if (WaitForSingleObject(m_process, kEndingMs) != WAIT_OBJECT_0) {
+        kill();
+        return tr("its helper broke its protocol");
+    }
     DWORD code = 0;
     GetExitCodeProcess(m_process, &code);
     if (code == 0)
@@ -380,15 +411,13 @@ std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& p
     return p;
 }
 
-bool PluginHost::Process::write(const char* data, std::size_t size) {
-    while (size > 0) {
-        const ssize_t put = ::send(m_socket, data, size, MSG_NOSIGNAL);
-        if (put <= 0)
-            return false;
-        data += put;
-        size -= static_cast<std::size_t>(put);
-    }
-    return true;
+qint64 PluginHost::Process::writeSome(const char* data, std::size_t size, int ms) {
+    pollfd out{m_socket, POLLOUT, 0};
+    const int ready = ::poll(&out, 1, ms);
+    if (ready == 0)
+        return 0;
+    const ssize_t put = ready > 0 ? ::send(m_socket, data, size, MSG_NOSIGNAL | MSG_DONTWAIT) : -1;
+    return put > 0 ? put : -1;
 }
 
 qint64 PluginHost::Process::readSome(char* data, std::size_t size, int ms) {
@@ -413,9 +442,16 @@ void PluginHost::Process::kill() {
 }
 
 QString PluginHost::Process::endReason() {
-    if (m_pid > 0 && !m_reaped) {
-        waitpid(m_pid, &m_status, 0);
-        m_reaped = true;
+    if (stoppedByUser)
+        return tr("you stopped it");
+    for (int waited = 0; !m_reaped; ++waited) {
+        m_reaped = waitpid(m_pid, &m_status, WNOHANG) != 0;
+        if (!m_reaped && waited >= kEndingMs) {
+            kill();
+            return tr("its helper broke its protocol");
+        }
+        if (!m_reaped)
+            ::poll(nullptr, 0, 1);  // 1 ms, what the count is in
     }
     if (WIFSIGNALED(m_status))
         return WTERMSIG(m_status) == SIGSYS ? tr("it tried something its restrictions don't allow")
@@ -475,7 +511,7 @@ PluginHost::PluginHost(QString plugin, QString label) : m_plugin(std::move(plugi
 PluginHost::~PluginHost() {
     if (m_process) {
         const pp::Header quit{static_cast<std::uint32_t>(pp::Message::Quit), 0};
-        m_process->write(reinterpret_cast<const char*>(&quit), sizeof quit);
+        m_process->writeSome(reinterpret_cast<const char*>(&quit), sizeof quit, 0);
     }
 }
 
@@ -496,38 +532,47 @@ QString PluginHost::whyItEnded() {
     return m_process->endReason();
 }
 
+template <typename Some>
+PluginHost::Wait PluginHost::moveAll(std::size_t size, Some some) {
+    if (m_process->stoppedByUser)
+        return Wait::Stopped;
+    QElapsedTimer quiet;
+    quiet.start();
+    for (std::size_t done = 0; done < size;) {
+        const qint64 moved = some(done);
+        if (moved < 0)
+            return Wait::Ended;
+        done += std::size_t(moved);
+        if (moved > 0) {
+            quiet.restart();
+        } else if (quiet.elapsed() >= qint64(hangSeconds().load()) * 1000) {
+            std::function<bool(const QString&)> keepWaiting;
+            {
+                const std::scoped_lock lock(configMutex());
+                keepWaiting = hangHandler();
+            }
+            if (!keepWaiting(m_label)) {
+                m_process->kill();
+                m_process->stoppedByUser = true;
+                return Wait::Stopped;
+            }
+            quiet.restart();
+        }
+    }
+    return Wait::Got;
+}
+
 bool PluginHost::send(std::uint32_t type, const QByteArray& body) {
+    const auto writeExact = [this](const char* data, std::size_t size) {
+        return moveAll(size, [&](std::size_t done) { return m_process->writeSome(data + done, size - done, kWaitSliceMs); }) == Wait::Got;
+    };
     const pp::Header h{type, std::uint64_t(body.size())};
-    return m_process->write(reinterpret_cast<const char*>(&h), sizeof h) && m_process->write(body.constData(), std::size_t(body.size()));
+    return writeExact(reinterpret_cast<const char*>(&h), sizeof h) && writeExact(body.constData(), std::size_t(body.size()));
 }
 
 PluginHost::Wait PluginHost::receive(std::uint32_t& type, QByteArray& body) {
-    QElapsedTimer quiet;
-    quiet.start();
-    // Reads `size` bytes, asking the user whether to wait on whenever the helper has been silent for the hang time.
-    const auto readExact = [&](char* data, std::size_t size) -> Wait {
-        while (size > 0) {
-            const qint64 got = m_process->readSome(data, size, kWaitSliceMs);
-            if (got < 0)
-                return Wait::Ended;
-            if (got > 0) {
-                data += got;
-                size -= std::size_t(got);
-                quiet.restart();
-                continue;
-            }
-            if (quiet.elapsed() >= qint64(hangSeconds().load()) * 1000) {
-                std::function<bool(const QString&)> keepWaiting;
-                {
-                    const std::scoped_lock lock(configMutex());
-                    keepWaiting = hangHandler();
-                }
-                if (!keepWaiting(m_label))
-                    return Wait::Stopped;
-                quiet.restart();
-            }
-        }
-        return Wait::Got;
+    const auto readExact = [this](char* data, std::size_t size) {
+        return moveAll(size, [&](std::size_t done) { return m_process->readSome(data + done, size - done, kWaitSliceMs); });
     };
     pp::Header h{};
     if (const Wait w = readExact(reinterpret_cast<char*>(&h), sizeof h); w != Wait::Got)
@@ -564,7 +609,7 @@ Result<PluginHost::Description, QString> PluginHost::describe() {
         return R::failure(why);
     }
     if (receive(type, body) != Wait::Got) {
-        why = m_process ? m_process->endReason() : tr("stopped");
+        why = m_process->endReason();
         m_process.reset();
         return R::failure(why);
     }

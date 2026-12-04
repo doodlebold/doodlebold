@@ -1,3 +1,4 @@
+#include "core/io/PluginHost.h"
 #include "core/io/PluginLoader.h"
 #include "core/options/AppOptions.h"
 #include "core/util/AppIdentity.h"
@@ -6,6 +7,7 @@
 #include "platform/Platform.h"
 #include "ui/GlassPopups.h"
 #include "ui/MainWindow.h"
+#include "ui/PluginQuestions.h"
 #include "ui/Theme.h"
 
 #include <QApplication>
@@ -67,6 +69,9 @@ int main(int argc, char* argv[]) {
     const bool withoutPlugins =
         arguments.removeAll(kNoPluginsArgument) > 0 || QGuiApplication::queryKeyboardModifiers().testFlag(Qt::ShiftModifier);
     const QString crashed = doodlebold::crash_report::takeNewReport();
+    // MainWindow asks this way once there is one: a plugin that hangs as it loads would keep it from ever being made.
+    doodlebold::io::PluginHost::setHangHandler(
+        [](const QString& plugin) { return doodlebold::plugin_questions::keepWaitingFor(nullptr, plugin); });
     doodlebold::io::PluginLoadReport plugins;
     if (withoutPlugins)
         plugins.found = doodlebold::io::findFormatPlugins();

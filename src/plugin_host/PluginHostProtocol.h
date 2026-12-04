@@ -1,8 +1,8 @@
 #pragma once
 
 // The messages between Doodlebold and doodlebold-plugin-host, the process a format plugin runs in (plugin-process-design): over
-// the helper's standard input and output, each a type, a length and that many bytes. Both ends check every message; one that
-// doesn't fit ends the call. Plain C++, no Qt, so the helper needs no library beside it in its sandbox.
+// pipes of their own on Windows and the helper's standard input and output on Linux, each a type, a length and that many bytes.
+// Both ends check every message; one that doesn't fit ends the call. Plain C++, no Qt, so the helper needs no library beside it in its sandbox.
 #include <doodlebold/format_plugin.h>
 
 #include <algorithm>

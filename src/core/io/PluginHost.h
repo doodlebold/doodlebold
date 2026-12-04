@@ -56,9 +56,10 @@ public:
     // is the one the user allowed. Empty, with `why`, when it can't be made.
     static QString copiedForHelper(const QString& plugin, const QString& hash, QString* why);
 
-    // Asked when a helper has sent nothing for hangSeconds(): true to keep waiting, false to stop it. Called on the waiting thread.
+    // Asked when a helper has sent and taken nothing for hangSeconds(): true to keep waiting, false to stop it. Called on the
+    // waiting thread.
     static void setHangHandler(std::function<bool(const QString& plugin)> keepWaiting);
-    // How long a helper may send nothing before the user is asked, in seconds: 15, the owner's choice; tests shorten it.
+    // How long a helper may send nothing before the user is asked, in seconds: 15; tests shorten it.
     static std::atomic<int>& hangSeconds();
     // doodlebold-plugin-host next to the program; tests point it at their build's.
     static QString helperPath();
@@ -69,6 +70,11 @@ private:
     enum class Wait { Got, Ended, Stopped };
 
     bool ensureRunning(QString* why);
+    // Moves `size` bytes to or from the helper with `some`, given how many are done: it returns how many more it moved, or -1 once
+    // the helper has ended. Asks the user whether to wait on whenever the helper moves none for the hang time, and stops it if not.
+    template <typename Some>
+    Wait moveAll(std::size_t size, Some some);
+    // False when the helper has ended, or the user stopped it; a receive() after that says which.
     bool send(std::uint32_t type, const QByteArray& body);
     Wait receive(std::uint32_t& type, QByteArray& body);
     // Why the helper is gone once a message to it couldn't be sent. One that failed as it started has said why before it ended,
