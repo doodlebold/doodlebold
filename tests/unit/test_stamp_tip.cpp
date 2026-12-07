@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -562,6 +563,42 @@ TEST(HairCells, FileMoreHairsThanSixteenBitsHold) {
     int covered = 0;
     expectTheSameCoverage(plain, indexed, places, covered);
     EXPECT_EQ(covered, static_cast<int>(places.size()));
+}
+
+// The cells keep each hair once as hairCoverage tests it, the box and run worked out from the hair by today's very expressions, so the
+// same bits; and each cell holds its hairs' places in the hairs' own order.
+TEST(HairCells, KeepEachHairsOwnNumbersInTheHairsOrder) {
+    for (const float hairRadius : {0.02f, 1.0f, 12.0f}) {
+        const Stamp stamp = bristleStamp(randomHairs(600, 90.0f, 30.0f, 5), hairRadius);
+        const std::shared_ptr<const Stamp::HairCells> cells = hairCellsOf(*stamp.hairs, hairRadius);
+        ASSERT_TRUE(cells);
+        ASSERT_EQ(cells->hairs.size(), stamp.hairs->size());
+        const float edge = hairRadius + 0.5f;  // as hairCoverage's
+        for (std::size_t i = 0; i < stamp.hairs->size(); ++i) {
+            const Stamp::HairDot& dot = (*stamp.hairs)[i];
+            const Stamp::HairCells::Hair& kept = cells->hairs[i];
+            const float runX = dot.dx - dot.fromX, runY = dot.dy - dot.fromY;
+            const std::array<float, 9> expected = {std::min(dot.dx, dot.fromX) - edge,
+                                                   std::max(dot.dx, dot.fromX) + edge,
+                                                   std::min(dot.dy, dot.fromY) - edge,
+                                                   std::max(dot.dy, dot.fromY) + edge,
+                                                   dot.fromX,
+                                                   dot.fromY,
+                                                   runX,
+                                                   runY,
+                                                   runX * runX + runY * runY};
+            const std::array<float, 9> got = {kept.left,  kept.right, kept.top,  kept.bottom,    kept.fromX,
+                                              kept.fromY, kept.runX,  kept.runY, kept.runSquared};
+            ASSERT_TRUE(std::ranges::equal(expected, got, [](float a, float b) { return bitsOf(a) == bitsOf(b); })) << "hair " << i;
+        }
+        ASSERT_EQ(cells->starts.back(), cells->filed.size());
+        for (std::size_t cell = 0; cell + 1 < cells->starts.size(); ++cell)
+            for (std::uint32_t n = cells->starts[cell]; n < cells->starts[cell + 1]; ++n) {
+                ASSERT_LT(cells->filed[n], cells->hairs.size());
+                if (n > cells->starts[cell])
+                    ASSERT_LT(cells->filed[n - 1], cells->filed[n]) << "cell " << cell;
+            }
+    }
 }
 
 TEST(HairCells, NoHairsNoCells) {

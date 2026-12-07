@@ -114,8 +114,10 @@ At 500 px, Hair 1: 963 / 909 / 900 ms at 4 px, 893 / 903 / 900 at 8 px, the memo
 2,307 against 2,246 ms, 2,773 against 2,772 MiB. Without the cells the same stroke at 150 px was 1,289, 1,451, 1,840 and 2,111 ms
 behind. 4 px is ahead at the thin hairs at 150 px and level everywhere else; its filing is in those times, as it runs on the stroke's
 own thread. 16 px falls behind at the thin hairs. From Hair 50 a hair reaches wider than 8 px across, so 4 and 8 px make nearly the
-same grid. The grid holds at most a 4-byte entry per 16 px² of a stamp's reach, plus its hairs' places, where the stroke keeps a
-record for every pixel the stamp reaches.
+same grid. The grid holds at most a 4-byte start per 16 px² of a stamp's reach, each hair once as hairCoverage tests it (its box and
+run, 36 bytes), and a 4-byte place of a hair for every cell it reaches, where the stroke keeps a record for every pixel the stamp
+reaches. Keeping the 36 bytes in every cell instead was 4 % faster on Round Bristle but held 1.5 GB more with an imported map of
+70,000 hairs at 150 px.
 
 ### `kHairBytesBetweenLooks` (`StampTip.h`)
 
@@ -125,7 +127,7 @@ Each stamp is expected to hold what the one before it held. Once a look says no,
 they lay nothing and the stroke stops, as it does when the guard between lots of samples says no.
 
 **How it was chosen.** A look reads the process's memory, about a microsecond. At 32 MiB the stamps of the reference's maps (70 hairs,
-2 to 10 KB a stamp) look a few times a stroke, and an imported map of a million hairs (about 37 MB a stamp) looks before every stamp.
+2 to 10 KB a stamp) look a few times a stroke, and an imported map of a million hairs (about 72 MB a stamp) looks before every stamp.
 What's made unseen between two looks stays well inside the 256 MiB at least that a stroke keeps back (`stroke_memory::usableBytes`).
 Without it, one lot of samples of a 150 px stroke with such a map made stamps faster than the guard between lots looked, and ran a
 9 GB limit out of memory.
