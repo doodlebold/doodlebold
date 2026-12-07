@@ -13,6 +13,7 @@
 #include <QPointer>
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -27,6 +28,7 @@ class QMenu;
 namespace doodlebold {
 
 class BrushResourceLibrary;
+class UndoDisk;
 class ColorAssets;
 class ColumnDivider;
 class ColorAssetsStore;
@@ -74,6 +76,7 @@ public:
     EffectController* effects() const { return m_effects; }
     AnimationController* animation() const { return m_animation; }
     RecoveryController* recovery() const { return m_recovery; }
+    UndoDisk* undoDisk() const { return m_undoDisk.get(); }
 
     // The action of a menu entry or key command by its id in MenuSpec ("file.new", "tool.pencil"); null if there is no
     // such command.
@@ -242,6 +245,8 @@ private:
     FileController* m_files = nullptr;
     AppOptions* m_options = nullptr;
     RecoveryController* m_recovery = nullptr;
+    // The undo steps kept on disk, in AppOptions::undoFolder(). The canvases' steps share it, so it goes with the last of them.
+    std::shared_ptr<UndoDisk> m_undoDisk;
     MemoryNotice* m_memoryNotice = nullptr;
     UpdateNotice* m_updateNotice = nullptr;
     QHash<QString, Binding> m_bindings;

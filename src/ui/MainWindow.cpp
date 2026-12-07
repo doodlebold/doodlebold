@@ -21,6 +21,7 @@
 #include "ui/GlassPopups.h"
 #include "ui/KeysPage.h"
 #include "core/paint/StrokeMemory.h"
+#include "core/document/UndoDisk.h"
 #include "ui/MemoryNotice.h"
 #include "ui/OptionsDialog.h"
 #include "ui/QuickBar.h"
@@ -76,6 +77,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 
 namespace doodlebold {
 
@@ -142,6 +144,10 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_options, &AppOptions::changed, this, &MainWindow::applyOptions);
     m_recovery = new RecoveryController(this);
     connect(m_recovery, &RecoveryController::documentRestored, this, &MainWindow::addDocument);
+    m_undoDisk = std::make_shared<UndoDisk>(AppOptions::undoFolder());
+    if (!m_undoDisk->isOpen())
+        qWarning().noquote() << "Undo steps stay in RAM: their folder can't be made or locked:" << AppOptions::undoFolder();
+    Document::setUndoDisk(m_undoDisk);
     buildMemoryNotice();
     m_updateNotice = new UpdateNotice(this);
     buildPanels();
@@ -176,6 +182,9 @@ MainWindow::~MainWindow() {
     // The documents are deleted with the tabs, after this class's members: their signals must not reach it by then.
     for (const QMetaObject::Connection& c : m_documentConnections)
         disconnect(c);
+    // The canvases' steps keep the store until they go with the tabs; no canvas made later is to use it.
+    if (Document::undoDisk() == m_undoDisk)
+        Document::setUndoDisk(nullptr);
 }
 
 void MainWindow::buildPanels() {
@@ -574,7 +583,12 @@ void MainWindow::applyOptions() {
     m_tools->setOptions(brush);
     GlassPopups::setFrosted(v.frostedMenus);
     Document::setUndoSteps(v.undoSteps);
+    Document::setUndoPlace(v.undoPlace);
     stroke_memory::setPolicy({AppOptions::memoryBytes(v), v.keepBrushesInMemory});
+    // What waits to be written may keep the undo's share of the memory again; with no amount known, any.
+    const std::int64_t allowed = stroke_memory::allowedBytes();
+    m_undoDisk->setLimits(AppOptions::undoDiskBytes(v), allowed > 0 ? std::int64_t(double(allowed) * Document::kUndoMemoryShare)
+                                                                     : std::numeric_limits<std::int64_t>::max());
     m_recovery->apply(v);
     m_toolPanel->parameters()->refreshSizeLimit();
     for (int i = 0; i < m_tabs->count(); ++i)
@@ -636,6 +650,7 @@ CrashReportDialog* MainWindow::showCrashReport(const QString& report, bool after
 }
 
 void MainWindow::offerRecovery() {
+    UndoDisk::removeLeftovers(AppOptions::undoFolder());  // never offered back: they are no recovery copy
     const std::vector<LeftoverCanvas> canvases = m_recovery->leftovers();
     if (canvases.empty())
         return;

@@ -39,6 +39,14 @@ public:
         Smooth,
         Fast
     };
+    // Where undo steps keep their pixels (Options › Performance › Undo). Automatic: in RAM up to the undo's share of the memory
+    // (Document::kUndoMemoryShare), the oldest past it written to disk; RamOnly: the oldest past it let go; DiskOnly: every step
+    // but the newest written to disk.
+    enum class UndoPlace {
+        Automatic,
+        RamOnly,
+        DiskOnly
+    };
 
     struct Values {
         int minimumPressure = 0;  // %, 0 … 100: pen pressure below it is ignored
@@ -59,6 +67,8 @@ public:
         bool frostedMenus = true;  // menus and popups blur what's behind them, where the desktop can
         ZoomedOut zoomedOut = ZoomedOut::ByGraphics;  // Fast: zoomed out, without the smoothing that weak graphics find slow
         int undoSteps = kDefaultUndoSteps;  // how many steps Undo keeps, kLeastUndoSteps … kMostUndoSteps
+        UndoPlace undoPlace = UndoPlace::Automatic;
+        int undoDiskGB = kDefaultUndoDiskGB;  // the most the undo files of all canvases may take, kLeastUndoDiskGB … kMostUndoDiskGB
         bool brushOutline = true;  // the brush's outline is drawn under the pen
         bool strokeTiming = false;  // the canvas shows how long the pen events of a stroke took to paint
         // Options › Performance › Memory: what Doodlebold may use, the machine's amount (Automatic) or the user's own, and
@@ -71,13 +81,26 @@ public:
         bool saveRecoveryCopies = true;
         int recoveryMinutes = kDefaultRecoveryMinutes;  // how often, kLeastRecoveryMinutes … kMostRecoveryMinutes
         int recoveryCopiesKept = kDefaultRecoveryCopiesKept;  // of each canvas, kLeastRecoveryCopiesKept … kMostRecoveryCopiesKept
-        QString recoveryFolder;  // empty until clamped, which gives defaultRecoveryFolder()
+        // Empty until clamped, which gives defaultRecoveryFolder(); so does the undo folder or a folder inside it.
+        QString recoveryFolder;
         bool operator==(const Values&) const = default;
     };
 
     static constexpr int kLeastUndoSteps = 10;
     static constexpr int kMostUndoSteps = 1000;
     static constexpr int kDefaultUndoSteps = 25;
+    // GB (of 2^30 bytes) the undo files of all open canvases may take on disk, with Automatic or Disk only; past it the oldest
+    // steps on disk are let go. A step's file holds the tiles it changed, before and after, packed to about 36 % (undo_codec).
+    // Measured with doodlebold_undo_disk_bench: a step over every tile of an 8000 × 8000 canvas of brush strokes, to one colour,
+    // took 179 MB, and one painted after as well would take about twice that; 300 px Brush, Marker and Water Color strokes
+    // took about 10 MB each (239 MB for 24). A 1000 px brush over paint (47 MB of tiles before it, see
+    // Document::kUndoMemoryShare) would take about 35 MB. 10 holds the default 25 steps of whole-canvas edits, some 290 strokes
+    // of the 1000 px brush or 1000 of the 300 px ones, and is room most drives have to spare. 1 still holds some 30 strokes of
+    // the 1000 px brush; past 1000, a terabyte, few drives have the room, and a disk that fills lets steps go anyway. 2 and 5
+    // were thought too few for the 8000 px canvases this is for.
+    static constexpr int kDefaultUndoDiskGB = 10;
+    static constexpr int kLeastUndoDiskGB = 1;
+    static constexpr int kMostUndoDiskGB = 1000;
     // Minutes between recovery copies. 5 loses at most five minutes of painting to a crash while writing a large canvas (a few
     // hundred MB) seldom enough not to be felt. The setting is in whole minutes, so 1 is its least; past 60 a crash could lose
     // a whole session's painting.
@@ -103,6 +126,11 @@ public:
     static std::int64_t memoryBytes(const Values& values);
     // A "recovery" folder in the app's local data folder.
     static QString defaultRecoveryFolder();
+    // The "undo" folder beside it, where the undo steps kept on disk go. Fixed, so it is never a slow or backed-up drive the
+    // recovery copies were sent to. The recovery folder is never it or inside it (clamped): the start deletes what crashed runs
+    // left there.
+    static QString undoFolder();
+    static std::int64_t undoDiskBytes(const Values& values);
 
 signals:
     void changed();

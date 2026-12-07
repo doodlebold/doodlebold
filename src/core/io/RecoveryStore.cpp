@@ -2,8 +2,8 @@
 
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
+#include "core/io/RunFolder.h"
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -11,14 +11,11 @@
 #include <QSaveFile>
 
 #include <algorithm>
-#include <atomic>
 
 namespace doodlebold {
 
 namespace {
 
-const QString kRunPattern = QStringLiteral("run-*");
-const QString kLockName = QStringLiteral("run.lock");
 const QString kCopySuffix = QStringLiteral(".doodle");
 const QString kManifestSuffix = QStringLiteral(".json");
 // A copy's file name: when it was taken, in UTC to the millisecond, so the names sort as the copies were taken.
@@ -44,17 +41,6 @@ void keepNewest(const QString& canvasFolder, int keep) {
     }
 }
 
-// A run's lock is taken only by a process that is gone when nothing holds it. Never stale by age: a run lasts for hours.
-bool inUse(const QString& run) {
-    QLockFile lock(run + QLatin1Char('/') + kLockName);
-    lock.setStaleLockTime(0);
-    if (lock.tryLock(0)) {
-        lock.unlock();
-        return false;
-    }
-    return lock.error() == QLockFile::LockFailedError;
-}
-
 // A run that ended without closing holds nothing more once its canvases are restored or discarded.
 void removeRunIfEmpty(const QString& run) {
     if (QDir(run).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
@@ -68,20 +54,9 @@ QDateTime newestCopy(const LeftoverCanvas& canvas) {
 }
 
 RecoveryStore::RecoveryStore(const QString& root) : m_root(root) {
-    // The start time as well, as a process number comes round again, so a new run never takes up an old run's folder; and a
-    // count, so two stores made in the same millisecond never share one.
-    static std::atomic<int> made{0};
-    const QString run = root + QStringLiteral("/run-%1-%2-%3")
-                                   .arg(QCoreApplication::applicationPid())
-                                   .arg(QDateTime::currentMSecsSinceEpoch())
-                                   .arg(++made);
-    if (!QDir().mkpath(run))
-        return;
-    auto lock = std::make_unique<QLockFile>(run + QLatin1Char('/') + kLockName);
-    if (!lock->tryLock(0))
-        return;
-    m_run = run;
-    m_lock = std::move(lock);
+    run_folder::Opened run = run_folder::open(root);
+    m_run = run.path;
+    m_lock = std::move(run.lock);
 }
 
 RecoveryStore::~RecoveryStore() = default;
@@ -126,8 +101,8 @@ bool RecoveryStore::adopt(const LeftoverCanvas& leftover, const QString& canvas)
 
 std::vector<LeftoverCanvas> RecoveryStore::leftovers(const QString& root) {
     std::vector<LeftoverCanvas> found;
-    for (const QFileInfo& run : QDir(root).entryInfoList({kRunPattern}, QDir::Dirs | QDir::NoDotAndDotDot)) {
-        if (inUse(run.absoluteFilePath()))
+    for (const QFileInfo& run : run_folder::runs(root)) {
+        if (run_folder::inUse(run.absoluteFilePath()))
             continue;
         for (const QFileInfo& canvas : QDir(run.absoluteFilePath()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
             std::vector<RecoveryCopy> copies = copiesIn(canvas.absoluteFilePath());

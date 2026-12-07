@@ -33,7 +33,7 @@ enum class EditError {
     LastShownTrack,   // at least one track stays shown
     NoSuchTrack,      // a track index outside the animation
     TrackLocked,      // changing or painting a locked track
-    UndoLetGo,        // Undo reached a step whose pixels were freed to keep within memory
+    UndoLetGo,        // Undo or redo reached a step whose pixels were let go: to keep within memory or the undo files' disk space
 };
 
 QString describe(EditError e);

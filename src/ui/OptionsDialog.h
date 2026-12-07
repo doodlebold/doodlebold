@@ -47,6 +47,8 @@ private:
     QWidget* drawingPage();
     QWidget* recoveryPage();
     void enableRecoveryControls(bool on);
+    void buildUndoPlaceRows(QVBoxLayout* layout);
+    void showUndoDiskLimit();
     void buildMemorySection(QVBoxLayout* page);
     void showMemoryAmount();
     void showMemoryInUse();
@@ -62,6 +64,9 @@ private:
     AppOptions::ZoomedOut m_zoomedOutGiven = AppOptions::ZoomedOut::ByGraphics;
     int m_zoomedOutShown = 0;
     QSpinBox* m_undoSteps = nullptr;
+    QComboBox* m_undoPlace = nullptr;
+    QWidget* m_undoDiskRow = nullptr;
+    QSpinBox* m_undoDiskGB = nullptr;
     QCheckBox* m_brushOutline = nullptr;
     QCheckBox* m_strokeTiming = nullptr;
     QWidget* m_memorySection = nullptr;

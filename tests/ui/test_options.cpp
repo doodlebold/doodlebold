@@ -1,6 +1,7 @@
 #include "ScreenshotSupport.h"
 
 #include "core/document/Document.h"
+#include "core/document/UndoDisk.h"
 #include "core/options/AppOptions.h"
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
@@ -14,11 +15,13 @@
 
 #include <QAction>
 #include <QCheckBox>
+#include <QDir>
 #include <QDoubleSpinBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QRadioButton>
@@ -354,6 +357,86 @@ TEST_F(OptionsTest, OptionsAreKeptInQSettingsAndClamped) {
     const AppOptions reread;
     EXPECT_EQ(reread.values(), options.values());
     EXPECT_TRUE(app_identity::settings().contains(QStringLiteral("options/minimumPressure")));
+}
+
+// The owner's request: where undo steps keep their pixels, Automatic unless chosen, and a limit to the disk space their files
+// take, shown only where steps go to disk.
+TEST_F(OptionsTest, UndoStepsAreKeptAutomaticallyWithADiskLimitShownOnlyWhereTheyGoToDisk) {
+    EXPECT_EQ(AppOptions::Values{}.undoPlace, AppOptions::UndoPlace::Automatic);
+    EXPECT_EQ(AppOptions::Values{}.undoDiskGB, AppOptions::kDefaultUndoDiskGB);
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    find<QListWidget>(dlg, "optionsPages")->setCurrentRow(1);
+    auto* place = find<QComboBox>(dlg, "undoPlaceCombo");
+    auto* limit = find<QSpinBox>(dlg, "undoDiskLimitSpin");
+    ASSERT_EQ(place->count(), 3);
+    EXPECT_EQ(place->itemText(0), QStringLiteral("Automatic"));
+    EXPECT_EQ(place->itemText(1), QStringLiteral("RAM only"));
+    EXPECT_EQ(place->itemText(2), QStringLiteral("Disk only"));
+    EXPECT_EQ(place->currentIndex(), 0);
+    EXPECT_EQ(limit->value(), AppOptions::kDefaultUndoDiskGB);
+    EXPECT_EQ(limit->minimum(), AppOptions::kLeastUndoDiskGB);
+    EXPECT_EQ(limit->maximum(), AppOptions::kMostUndoDiskGB);
+    EXPECT_TRUE(limit->isVisibleTo(dlg) && limit->isEnabled());
+    place->setCurrentIndex(1);
+    EXPECT_FALSE(limit->isVisibleTo(dlg));
+    EXPECT_FALSE(limit->isEnabled());
+    place->setCurrentIndex(2);
+    EXPECT_TRUE(limit->isVisibleTo(dlg) && limit->isEnabled());
+    limit->setValue(50);
+    EXPECT_EQ(dlg->values().undoPlace, AppOptions::UndoPlace::DiskOnly);
+    EXPECT_EQ(dlg->values().undoDiskGB, 50);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(Document::undoPlace(), AppOptions::UndoPlace::DiskOnly) << "every canvas, from its next step";
+    ASSERT_TRUE(window->undoDisk());
+    EXPECT_EQ(Document::undoDisk().get(), window->undoDisk());
+    EXPECT_TRUE(window->undoDisk()->isOpen());
+    EXPECT_TRUE(window->undoDisk()->runFolder().startsWith(AppOptions::undoFolder()));
+
+    const AppOptions reread;
+    EXPECT_EQ(reread.values().undoPlace, AppOptions::UndoPlace::DiskOnly);
+    EXPECT_EQ(reread.values().undoDiskGB, 50);
+    AppOptions::Values v = reread.values();
+    v.undoPlace = AppOptions::UndoPlace::RamOnly;
+    v.undoDiskGB = 99999;
+    window->options()->setValues(v);
+    EXPECT_EQ(window->options()->values().undoDiskGB, AppOptions::kMostUndoDiskGB);
+    EXPECT_EQ(Document::undoPlace(), AppOptions::UndoPlace::RamOnly);
+    v.undoDiskGB = 0;
+    window->options()->setValues(v);
+    EXPECT_EQ(AppOptions().values().undoDiskGB, AppOptions::kLeastUndoDiskGB);
+    EXPECT_EQ(AppOptions().values().undoPlace, AppOptions::UndoPlace::RamOnly);
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    EXPECT_EQ(find<QComboBox>(dlg, "undoPlaceCombo")->currentIndex(), 1);
+    EXPECT_FALSE(find<QSpinBox>(dlg, "undoDiskLimitSpin")->isVisibleTo(dlg)) << "RAM only writes nothing";
+    dlg->reject();
+    window->options()->setValues(AppOptions::Values{});
+}
+
+// A run that crashed leaves its undo folder: the next start deletes it, beside offering the recovery copies, and leaves alone a
+// run still going (another copy of Doodlebold) and the recovery copies' own folder.
+TEST_F(OptionsTest, AStartDeletesTheUndoFilesACrashedRunLeft) {
+    const QString crashed = AppOptions::undoFolder() + QStringLiteral("/run-1-2-3");
+    ASSERT_TRUE(QDir().mkpath(crashed));
+    QFile(crashed + QStringLiteral("/step-1.undo")).open(QIODevice::WriteOnly);
+    const QString ownRun = window->undoDisk()->runFolder();
+    window->showStartDialogs(QString());
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(QDir(crashed).exists());
+    EXPECT_TRUE(QDir(ownRun).exists());
+}
+
+// The start deletes the undo runs a crash left, so the recovery copies are never kept in the undo folder.
+TEST_F(OptionsTest, TheUndoFolderAsRecoveryFolderGivesTheDefaultBack) {
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    find<QLineEdit>(dlg, "recoveryFolderEdit")->setText(QDir::toNativeSeparators(AppOptions::undoFolder()));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(window->options()->values().recoveryFolder, AppOptions::defaultRecoveryFolder());
+    EXPECT_EQ(AppOptions().values().recoveryFolder, AppOptions::defaultRecoveryFolder());
 }
 
 TEST_F(OptionsTest, MinimumPressureReachesTheBrushOptions) {
