@@ -18,9 +18,10 @@ QString tr(const char* text) {
 }
 
 NewPluginAnswer askAboutNew(QWidget* parent, const QString& path) {
-    QMessageBox box(QMessageBox::Question, tr("Load a Plugin?"),
+    QMessageBox box(QMessageBox::Warning, tr("Load a Plugin?"),
                     tr("Doodlebold found a format plugin it hasn't loaded before, or one that changed since:\n\n%1\n\nA plugin runs "
-                       "inside Doodlebold with your rights, and can do anything you can. Load only plugins you trust.")
+                       "in a restricted process of its own, but it reads and writes the files you open and save with it. Load only "
+                       "plugins you trust.")
                         .arg(QDir::toNativeSeparators(path)),
                     QMessageBox::NoButton, parent);
     QAbstractButton* load = box.addButton(tr("Load It"), QMessageBox::AcceptRole);

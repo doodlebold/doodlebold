@@ -316,7 +316,7 @@ TEST(PluginLoader, ThePluginInTwoFoldersLoadsOnce) {
         << "the first copy still works";
 }
 
-// A plugin runs inside Doodlebold with the user's rights: none is loaded before they say yes to it, by its contents.
+// A plugin reads and writes the files opened and saved with it: none is loaded before they say yes to it, by its contents.
 TEST(PluginLoader, OnlyAllowedPluginsAreLoaded) {
     const QString farbfeld = QDir(exampleFolder()).entryInfoList(QDir::Files).value(0).absoluteFilePath();
     const QString hash = io::pluginHash(farbfeld);

@@ -194,9 +194,9 @@ void OptionsDialog::addPluginsPage(const std::vector<io::FoundPlugin>& found) {
     if (found.empty())
         layout->addWidget(help(tr("No plugins were found. Doodlebold looks in:\n%1")
                                    .arg(QDir::toNativeSeparators(io::pluginFolders().join(QLatin1Char('\n'))))));
-    layout->addWidget(help(tr("A plugin runs inside Doodlebold with your rights, and can do anything you can: turn on only plugins you "
-                              "trust. A change takes effect when Doodlebold starts again. Hold Shift as it starts to start it "
-                              "without any plugin.")));
+    layout->addWidget(help(tr("A plugin runs in a restricted process of its own, but it reads and writes the files you open and save "
+                              "with it: turn on only plugins you trust. A change takes effect when Doodlebold starts again. Hold "
+                              "Shift as it starts to start it without any plugin.")));
     m_pages->addItem(tr("Plugins"));
     m_pages->item(m_pages->count() - 1)->setSizeHint(QSize(0, kPageRowHeight));
     m_stack->addWidget(pageOf(page));

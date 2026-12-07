@@ -4,8 +4,8 @@
 
 class QWidget;
 
-// The questions about format plugins at start: a plugin runs inside Doodlebold with the user's rights, so none is loaded before they
-// say yes to it, and one the last crash was in waits for their say before it runs again.
+// The questions about format plugins at start: a plugin reads and writes the files opened and saved with it, so none is loaded before
+// they say yes to it, and one the last crash was in waits for their say before it runs again.
 namespace doodlebold::plugin_questions {
 
 enum class NewPluginAnswer {

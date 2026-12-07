@@ -9,8 +9,8 @@
 
 namespace doodlebold::io {
 
-// What the user said about a plugin file, by its contents (SHA-256): a plugin runs inside Doodlebold with the user's rights, so
-// none is loaded before they say yes to it, and a changed file is asked about again.
+// What the user said about a plugin file, by its contents (SHA-256): a plugin reads and writes the files opened and saved with it,
+// so none is loaded before they say yes to it, and a changed file is asked about again.
 enum class PluginChoice {
     Unasked,
     Allowed,
