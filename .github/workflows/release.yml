@@ -99,8 +99,6 @@ jobs:
     needs: attach
     runs-on: ubuntu-24.04
     steps:
-      # The workflow's token can't push to the default branch: it takes changes only through pull requests, and on a
-      # repository a user owns only a deploy key may be let past that (tools/README.md, "Versions and releases").
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}

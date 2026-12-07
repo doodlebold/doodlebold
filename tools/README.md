@@ -137,18 +137,6 @@ version can't hold a `-`), stops every job at configure with a message, before a
 attached, release.yml writes the release's version to `VERSION` and commits it to the default branch (`ci/record-release-version.sh`;
 only ever forward, so a fix released for an older version leaves it alone).
 
-The default branch takes changes only through pull requests (the "main pull requests" ruleset), and on a repository a user owns the
-workflow's own token can't be let past that. A deploy key can: release.yml pushes `VERSION` with the one in the
-`RECORD_VERSION_DEPLOY_KEY` secret, and the commit carries `[skip ci]`, as a push with a deploy key starts workflows. The "main"
-ruleset, which keeps the branch from being deleted or force-pushed, lets no deploy key past. To make the key, or a new one:
-
-```bash
-ssh-keygen -t ed25519 -N "" -C "release.yml record-version" -f record-version-key
-gh repo deploy-key add record-version-key.pub --allow-write --title "release.yml record-version"
-gh secret set RECORD_VERSION_DEPLOY_KEY < record-version-key
-rm record-version-key record-version-key.pub
-```
-
 Any other build names the version in `VERSION`, the last release, with `-dev` after it, for example "Version 1.2.0-dev": work
 after 1.2.0, not released. No build asks git anything. The commit comes from GitHub's `GITHUB_SHA`, so builds on GitHub show
 it, for example "Version 1.2.0 (abc1234)", and a local build shows the version alone. The version and commit also go into bug
