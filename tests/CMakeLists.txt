@@ -187,8 +187,8 @@ endif()
 # The brush pixels, the golden results (tools/README.md): every case painted again and compared with the checksums in
 # fixtures/brush-pixels, to the bit. brush-pixels-all runs every case in parts, so a failure names its tools; one at a time, as each
 # uses every core and the widest strokes hold up to about 2.6 GB. brush-pixels-subset is the part worth running before every commit:
-# every tool at 200 px and at 1500 px over paint, and two stabilizer sweeps. brush-pixels-cores paints every case again on 2 and on 4
-# threads, as machines with that many cores do: the pixels mustn't depend on it.
+# every tool at 200 px and at 1500 px over paint, two stabilizer sweeps, and every bristle tool's Round Bristle at 200 px.
+# brush-pixels-cores paints every case again on 2 and on 4 threads, as machines with that many cores do: the pixels mustn't depend on it.
 add_executable(doodlebold_brush_pixels unit/brush_pixels.cpp)
 target_link_libraries(doodlebold_brush_pixels PRIVATE doodlebold_core)
 target_compile_definitions(doodlebold_brush_pixels PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
@@ -198,14 +198,14 @@ set(DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS "checksums.txt" CACHE STRING "The checksum
 set(brush_pixels_check doodlebold_brush_pixels --check ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/brush-pixels
     --checksums ${DOODLEBOLD_BRUSH_PIXELS_CHECKSUMS} --out ${CMAKE_CURRENT_BINARY_DIR}/brush-pixels-differences)
 foreach(part grid/pencil- grid/brush- grid/watercolor- grid/marker- grid/eraser- grid/blur- grid/smudge- grid/pixelart- grid/clone-
-             forms/ stabilizer/ background/ recorded/ backlog/ settings/)
+             forms/ stabilizer/ background/ recorded/ backlog/ settings/ bristles/)
   string(REGEX REPLACE "[-/]$" "" name ${part})
   string(REPLACE "/" "_" name ${name})
   add_test(NAME brush_pixels_${name} COMMAND ${brush_pixels_check} --only ${part})
   set_tests_properties(brush_pixels_${name} PROPERTIES LABELS brush-pixels-all RUN_SERIAL TRUE)
 endforeach()
-set(subset_parts -200px-s4- -1500px-s4-painted stabilizer/recorded-c1-pencil stabilizer/recorded-c5-brush)
-set(subset_names 200px 1500px_painted stabilizer_pencil stabilizer_brush)
+set(subset_parts -200px-s4- -1500px-s4-painted stabilizer/recorded-c1-pencil stabilizer/recorded-c5-brush -200px-round-bristle)
+set(subset_names 200px 1500px_painted stabilizer_pencil stabilizer_brush bristles)
 foreach(part name IN ZIP_LISTS subset_parts subset_names)
   add_test(NAME brush_pixels_subset_${name} COMMAND ${brush_pixels_check} --only ${part})
   set_tests_properties(brush_pixels_subset_${name} PROPERTIES LABELS brush-pixels-subset RUN_SERIAL TRUE)
