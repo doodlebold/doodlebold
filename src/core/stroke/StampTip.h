@@ -119,6 +119,10 @@ struct StampMark {
 // With a paintRamp, `cosine` is how far the pixel lies along the stamp's heading rather than across it, 0 to 1: a stamp moving by a step moves
 // its edge out only that much of a step at any angle, so the ramp is that much narrower, and to the side of the stroke there's none.
 StampMark stampMark(const Stamp& stamp, int edge, float distance, float cosine = 1.0f);
+// Whether stampMark gives a stamp paint 1 and shape 1 at a distance inside its outline, `in` = outerOf(stamp) less the distance, with
+// the cosine it's given, from the same comparisons it makes: true only where it does, so a caller may take {1, 1} in its place. False
+// says nothing: stampMark may still give 1 there.
+bool stampMarkWhole(const Stamp& stamp, float in, float cosine);
 
 // A mask's share of the way, in whole numbers, 0 to kMaskOne (2^kMaskBits): the direct lay's and the Marker's event mask (stage 3)
 // both lay through it. 15 bits, so a 16-bit channel's move times a share fits 32 bits.

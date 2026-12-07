@@ -567,3 +567,108 @@ TEST(HairCells, FileMoreHairsThanSixteenBitsHold) {
 TEST(HairCells, NoHairsNoCells) {
     EXPECT_FALSE(hairCellsOf({}, 1.0f));
 }
+
+namespace {
+
+// Outlines as the formed tools' stamps have them (the Brush, Water Color and Marker with a bristle map: no blur, no profile, a ramp
+// 1 to 1.6 px wide, a paint ramp of up to a twentieth of the size) and ones they don't, so every test stampMarkWhole makes is crossed.
+std::vector<Stamp> outlinesToTest() {
+    std::vector<Stamp> stamps;
+    // A float under half a pixel: its outer end can round to a whole pixel from its centre, where rampAt still caps it below 1.
+    for (const float radius : {0.3f, std::nextafter(0.5f, 0.0f), 0.5f, 0.66f, 3.0f, 75.0f})
+        for (const float rampWidth : {0.5f, 1.0f, 1.6f, 4.0f})
+            for (const float band : {1.0f, 6.0f})
+                for (const float paintRamp : {0.0f, 2.3f, 7.5f})
+                    for (const bool eased : {false, true}) {
+                        Stamp stamp;
+                        stamp.radius = radius;
+                        stamp.rampWidth = rampWidth;
+                        stamp.band = band;
+                        stamp.paintRamp = paintRamp;
+                        stamp.easedRamp = eased;
+                        stamp.headingX = 0.6f;
+                        stamp.headingY = -0.8f;
+                        stamps.push_back(stamp);
+                    }
+    Stamp blurred = stamps.back();
+    blurred.edgeBlur = 0.45f;  // the Pencil's
+    stamps.push_back(blurred);
+    Stamp profiled = stamps.back();
+    profiled.edgeBlur = 0.0f;
+    profiled.profile = 2;
+    stamps.push_back(profiled);
+    return stamps;
+}
+
+// Where stampMarkWhole says a stamp's mark is whole, stampMark gives exactly paint 1, shape 1 and no passes, and the density of paint
+// 1 that dabMark keeps for it is what densityOf gives that paint.
+void expectWholeWhereItSays(const Stamp& stamp, int edge, float distance, float cosine, int& whole) {
+    const float outer = outerOf(stamp);
+    if (!(distance < outer) || !stampMarkWhole(stamp, outer - distance, cosine))
+        return;
+    ++whole;
+    const StampMark mark = stampMark(stamp, edge, distance, cosine);
+    ASSERT_EQ(bitsOf(mark.paint), bitsOf(1.0f)) << "radius " << stamp.radius << " at " << distance << ", cosine " << cosine;
+    ASSERT_EQ(bitsOf(mark.shape), bitsOf(1.0f)) << "radius " << stamp.radius << " at " << distance << ", cosine " << cosine;
+    ASSERT_EQ(bitsOf(mark.passed), bitsOf(0.0f));
+    ASSERT_EQ(bitsOf(densityOf(stamp.opacity, mark.paint) * mark.shape), bitsOf(densityOf(stamp.opacity, 1.0f) * 1.0f));
+}
+
+}
+
+// At every pixel of each stamp, as formedMark asks: the distance and heading's cosine worked out from the pixel's place.
+TEST(StampMarkWhole, IsWholeOnlyWhereStampMarkIsAtEveryPixel) {
+    int whole = 0;
+    for (const Stamp& stamp : outlinesToTest()) {
+        const int reach = static_cast<int>(std::ceil(outerOf(stamp))) + 1;
+        for (const float offset : {0.5f, 0.17f}) {  // pixel centres from a centre on a pixel's corner, and off it
+            for (int y = -reach; y <= reach; ++y)
+                for (int x = -reach; x <= reach; ++x) {
+                    const float dx = static_cast<float>(x) + offset, dy = static_cast<float>(y) + offset;
+                    const float distance = std::sqrt(dx * dx + dy * dy);
+                    for (int edge = 0; edge <= 4; ++edge)
+                        expectWholeWhereItSays(stamp, edge, distance, headingCosine(stamp, dx, dy, distance), whole);
+                }
+        }
+    }
+    EXPECT_GT(whole, 0);
+}
+
+// A float either side of each place stampMark's own tests turn: the ramp's width, the band and the paint ramp in from the outer end,
+// at cosines from 0 to a float past 1, which headingCosine's rounding can give.
+TEST(StampMarkWhole, IsWholeOnlyWhereStampMarkIsAtItsTurningPlaces) {
+    int whole = 0;
+    for (const Stamp& stamp : outlinesToTest()) {
+        const float outer = outerOf(stamp);
+        for (const float cosine : {0.0f, 1e-6f, 0.3f, 0.999f, 1.0f, std::nextafter(1.0f, 2.0f), 1.0f + 4e-7f}) {
+            std::vector<float> ins = {std::max(stamp.rampWidth, 1.0f), stamp.band, stamp.paintRamp * cosine, stamp.paintRamp};
+            std::vector<float> distances = {0.0f, outer / 2.0f};
+            for (const float in : ins) {
+                float distance = outer - in;
+                for (int step = 0; step < 4; ++step)
+                    distance = std::nextafter(distance, -1.0f);
+                for (int step = 0; step < 9; ++step, distance = std::nextafter(distance, outer))
+                    distances.push_back(distance);
+            }
+            for (const float distance : distances)
+                for (int edge = 0; edge <= 4; ++edge)
+                    if (distance >= 0.0f)
+                        expectWholeWhereItSays(stamp, edge, distance, cosine, whole);
+        }
+    }
+    EXPECT_GT(whole, 0);
+}
+
+// The formed tools' stamps keep most of their pixels whole: what the shortcut is for.
+TEST(StampMarkWhole, FindsTheWholePartOfABrushStamp) {
+    Stamp stamp;
+    stamp.radius = 75.0f;
+    stamp.rampWidth = 1.6f;
+    stamp.paintRamp = 7.5f;
+    stamp.headingX = 1.0f;
+    EXPECT_TRUE(stampMarkWhole(stamp, outerOf(stamp), 1.0f));  // its centre
+    EXPECT_TRUE(stampMarkWhole(stamp, 7.5f, 1.0f));  // the paint ramp's inner end, along the heading
+    EXPECT_FALSE(stampMarkWhole(stamp, 7.4f, 1.0f));
+    EXPECT_TRUE(stampMarkWhole(stamp, 1.6f, 0.0f));  // the ramp's inner end, across the heading
+    EXPECT_FALSE(stampMarkWhole(stamp, 1.5f, 0.0f));
+}
