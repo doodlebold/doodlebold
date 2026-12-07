@@ -17,13 +17,18 @@
 // Min Size, --layer tiles that picture over the layer first, --before does what a painter might first (see below), --stabilizer sets the level (else the app's starting one) and
 // --all-pressures turns on pressure for size, density and blending, as a pen painter paints. --mouse plays the pen's samples as the mouse's.
 // --dump writes the layer's tiles to a file, each tile's place then its 16-bit pixels, to compare one run with another.
+// --slot paints with a painter's own tool, read from a file as tests/BenchToolSlot.h says (its tool, settings and Stabilizer, with the
+// pictures that come with Doodlebold for its tip shape and texture; --size, --stabilizer and the other settings' options given after it
+// still apply), and --full-pressure sets Options' "Full pressure at", in %.
 // --frames saves each update of the picture, scaled to 1000 px across, as numbered PNGs in the folder, to look at what a painter sees
 // (it slows the replay a little, so it's for the look, not for timing).
 //
 // The stroke file's first stroke is stretched from the 3000 × 3000 canvas it was drawn on to the side given, as
 // tests/fixtures/reference/strokes/recorded-c5-3k.jsonl is.
 
+#include "../BenchToolSlot.h"
 #include "core/stroke/StrokeWorker.h"
+#include "core/brush/BrushResources.h"
 #include "core/brush/BrushSettings.h"
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
@@ -115,6 +120,8 @@ struct Options {
     QColor colour = QColor(32, 80, 200);
     bool preserveOpacity = false;
     int viewLevel = 0;  // --view-level, the stroke shown as for a view zoomed out by 2^this
+    std::optional<BrushSettings> slot;  // --slot, a painter's own tool in place of the tool's starting settings
+    int fullPressure = 100;  // --full-pressure, %: the pen's pressure that counts as full (Options)
 };
 
 Options optionsFrom(int argc, char** argv) {
@@ -139,6 +146,19 @@ Options optionsFrom(int argc, char** argv) {
             options.cores = std::atoi(argv[++i]);
         } else if (arg == "--size") {
             options.sizePx = std::atof(argv[++i]);
+            if (options.slot)
+                options.slot->size = static_cast<int>(options.sizePx * 10.0);
+        } else if (arg == "--slot") {
+            if (const std::optional<BenchToolSlot> slot = readBenchToolSlot(QString::fromLocal8Bit(argv[++i]))) {
+                options.slot = slot->settings;
+                options.tool = slot->settings.tool;
+                options.sizePx = slot->settings.sizePx();
+                options.stabilizer = slot->settings.stabilizer.value_or(slot->options.stabilizer).value;
+            } else {
+                std::fprintf(stderr, "--slot: %s isn't a tool slot this build reads\n", argv[i]);
+            }
+        } else if (arg == "--full-pressure") {
+            options.fullPressure = std::atoi(argv[++i]);
         } else if (arg == "--usable") {
             options.usableMiB = std::atoll(argv[++i]);
         } else if (arg == "--tool") {
@@ -186,7 +206,7 @@ Options optionsFrom(int argc, char** argv) {
 }
 
 BrushSettings settingsFor(const Options& options) {
-    BrushSettings settings = defaultSettings(options.tool);
+    BrushSettings settings = options.slot ? *options.slot : defaultSettings(options.tool);
     settings.size = static_cast<int>(options.sizePx * 10.0);
     if (options.minSize >= 0)
         settings.minSize = options.minSize;
@@ -223,6 +243,7 @@ void paintLive(Document& doc, const RecordedStroke& stroke, const Options& optio
     QObject::connect(&doc, &Document::strokeLimited, [&](int, int used) { limitedTo = used / 10.0; });
     QObject::connect(&doc, &Document::strokeStopped, [&](int) { stopped = true; });
     StrokeController controller(&doc);
+    controller.setPressureRange({0.0, options.fullPressure / 100.0});
     std::vector<std::int64_t> inkUs, shownAtUs;
     std::int64_t lastStamp = 0, lastFrameUs = 0;
     const auto showFrame = [&] {
@@ -353,6 +374,13 @@ int main(int argc, char** argv) {
         return 2;
     }
     const Options options = optionsFrom(argc, argv);
+    // A painter's own tool names its tip shape and texture: the pictures that come with Doodlebold, as the app's library holds them.
+    QTemporaryDir ownPictures;
+    std::optional<BrushResourceLibrary> library;
+    if (options.slot) {
+        library.emplace(ownPictures.path());
+        RebuiltStroke::setResources(&*library);
+    }
     if (options.cores > 0)
         cpu_cores::setLimit(options.cores);
     if (options.noLimit)

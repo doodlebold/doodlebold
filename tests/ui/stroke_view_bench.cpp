@@ -15,6 +15,8 @@
 // many empty layers above it and paints on the top one.
 // BENCH_TOOL (pencil, brush, marker, water, eraser, blur, smudge), BENCH_MINSIZE (Min Size, %), BENCH_FORM, BENCH_TEXTURE (a built-in picture's name),
 // BENCH_FORM_STRENGTH and BENCH_TEXTURE_STRENGTH (their Strength, %; unset: the tool's starting values),
+// BENCH_SLOT=<json> paints with a painter's own tool in place of BENCH_TOOL's starting one (tests/BenchToolSlot.h: its settings, and its
+// file's global Stabilizer; the settings below still apply over it),
 // BENCH_STABILIZER (a level) and BENCH_ZOOM (instead of fitting the canvas in the view) set what it paints with; BENCH_FAST=1 shows it zoomed out without mipmaps, 0 with (unset: as the app starts);
 // BENCH_WINDOW_SIZE=<w>x<h> sizes the window, and BENCH_LIFT_WATCH=1 measures the event loop's stalls for a second after each lift and lists what it handled then that took BENCH_WATCH_MS (1) or more, BENCH_STROKE_WATCH=1 lists what it handled while the pen was down, BENCH_HOVER=1 hovers the pen meanwhile and BENCH_LEAVE_MS=<ms> takes it out of range that long after the lift, BENCH_TIMELINE=1 shows the timeline; BENCH_VIEW=<w>x<h> sizes the view (a small one makes a virtual display's copying of every frame cheap).
 // BENCH_CORES=<n> paints with n cores (as taskset does, since the app counts only the cores it may run on), BENCH_GO_MS=<ms> sets
@@ -28,6 +30,7 @@
 // about the view's middle, and prints each step's zoom and how long it took from the zoom's change to its frame shown and the GPU done
 // (zoomSweep). BENCH_SWEEP_WAIT_MS=<ms> lets the app run that long first, as a painter might look before zooming,
 // and BENCH_SWEEP_SHOTS=<dir> saves each step's view there as step-<n>.png, to compare two builds' pixels (it slows the steps). With DOODLEBOLD_TIMING_UPDATES=1 the canvas's own notes of each frame's parts come on stderr between them.
+#include "../BenchToolSlot.h"
 #include "core/brush/BrushResources.h"
 #include "core/document/Document.h"
 #include "core/input/TabletStats.h"
@@ -215,6 +218,15 @@ BrushSettings benchSettings(ToolBox& tools) {
     else if (!tool.isEmpty())
         std::fprintf(stderr, "BENCH_TOOL: no tool called %s; painting with the current one\n", qPrintable(tool));
     BrushSettings settings = tools.settings();
+    if (qEnvironmentVariableIsSet("BENCH_SLOT")) {
+        if (const std::optional<BenchToolSlot> slot = readBenchToolSlot(qEnvironmentVariable("BENCH_SLOT"))) {
+            tools.selectOrCreateToolOfType(slot->settings.tool);
+            tools.setOptions(slot->options);
+            settings = slot->settings;
+        } else {
+            std::fprintf(stderr, "BENCH_SLOT: %s isn't a tool slot this build reads\n", qPrintable(qEnvironmentVariable("BENCH_SLOT")));
+        }
+    }
     if (qEnvironmentVariableIsSet("BENCH_MINSIZE"))
         settings.minSize = qEnvironmentVariableIntValue("BENCH_MINSIZE");
     if (qEnvironmentVariableIsSet("BENCH_FORM")) {  // a brush shape brings its settings file's settings, as the panel does
