@@ -6,8 +6,9 @@ on:
     types: [published]
   workflow_dispatch:
 
+# Writing only where it's needed: the build jobs run tools they download (linuxdeploy, Mesa) and need to read only.
 permissions:
-  contents: write
+  contents: read
 
 # An environment variable because the jobs configure through `cmake --workflow` and ci/ scripts, which take no -D
 # (cmake/Version.cmake).
@@ -79,6 +80,8 @@ jobs:
     if: github.event_name == 'release'
     needs: [windows, rpm, appimage]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write  # the release's files
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
@@ -96,9 +99,21 @@ jobs:
     needs: attach
     runs-on: ubuntu-24.04
     steps:
+      # The workflow's token can't push to the default branch: it takes changes only through pull requests, and on a
+      # repository a user owns only a deploy key may be let past that (tools/README.md, "Versions and releases").
+      - name: The deploy key that may push VERSION is there
+        env:
+          HAS_KEY: ${{ secrets.RECORD_VERSION_DEPLOY_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::error::No RECORD_VERSION_DEPLOY_KEY secret: VERSION can't be pushed (tools/README.md, \"Versions and releases\")."
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
+          ssh-key: ${{ secrets.RECORD_VERSION_DEPLOY_KEY }}
 
       - name: The release's version into VERSION on the default branch
         run: ci/record-release-version.sh "${{ github.event.release.tag_name }}"
