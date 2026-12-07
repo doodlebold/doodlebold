@@ -355,6 +355,19 @@ StampMark stampMark(const Stamp& stamp, int edge, float distance, float cosine) 
     return {stampPaint(stamp, edge, distance, cosine), ramp};
 }
 
+bool stampMarkWhole(const Stamp& stamp, float in, float cosine) {
+    // rampAt's share is in over the ramp's width, so it is 1 from there in, as a division never rounds a number at least its divisor
+    // below 1; and the whole of it only on a stamp at least a pixel across. A blurred outline is whole nowhere exactly, and a profile
+    // has paint of its own.
+    if (stamp.edgeBlur > 0.0f || stamp.profile >= 0 || in < std::max(stamp.rampWidth, 1.0f) || stamp.radius * 2.0f < 1.0f)
+        return false;
+    // stampPaint's rim is whole from its band in, where 1 - in / band is 0 or less and every Shape's falloff is 1 at 0; its paint ramp
+    // from in / (paintRamp · cosine) of 1, the same product it divides by.
+    if (stamp.band > 1.0f && in < stamp.band)
+        return false;
+    return stamp.paintRamp <= 0.0f || !(cosine > 0.0f) || in >= stamp.paintRamp * cosine;
+}
+
 float stampCoverage(const Stamp& stamp, int edge, float distance) {
     const StampMark mark = stampMark(stamp, edge, distance);
     return std::min(mark.paint, mark.shape);
