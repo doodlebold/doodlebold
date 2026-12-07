@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -562,6 +563,35 @@ TEST(HairCells, FileMoreHairsThanSixteenBitsHold) {
     int covered = 0;
     expectTheSameCoverage(plain, indexed, places, covered);
     EXPECT_EQ(covered, static_cast<int>(places.size()));
+}
+
+// Each cell keeps its hairs as hairCoverage tests them: the box and run worked out from the hair by today's very expressions, so the
+// same bits, and in the hairs' own order.
+TEST(HairCells, KeepEachHairsOwnNumbersInTheHairsOrder) {
+    for (const float hairRadius : {0.02f, 1.0f, 12.0f}) {
+        const Stamp stamp = bristleStamp(randomHairs(600, 90.0f, 30.0f, 5), hairRadius);
+        const std::shared_ptr<const Stamp::HairCells> cells = hairCellsOf(*stamp.hairs, hairRadius);
+        ASSERT_TRUE(cells);
+        const float edge = hairRadius + 0.5f;  // as hairCoverage's
+        const auto sameHair = [&](const Stamp::HairDot& dot, const Stamp::HairCells::Hair& kept) {
+            const float runX = dot.dx - dot.fromX, runY = dot.dy - dot.fromY;
+            const std::array<float, 9> expected = {std::min(dot.dx, dot.fromX) - edge, std::max(dot.dx, dot.fromX) + edge,
+                                                   std::min(dot.dy, dot.fromY) - edge, std::max(dot.dy, dot.fromY) + edge,
+                                                   dot.fromX, dot.fromY, runX, runY, runX * runX + runY * runY};
+            const std::array<float, 9> got = {kept.left, kept.right, kept.top, kept.bottom, kept.fromX,
+                                              kept.fromY, kept.runX, kept.runY, kept.runSquared};
+            return std::ranges::equal(expected, got, [](float a, float b) { return bitsOf(a) == bitsOf(b); });
+        };
+        for (std::size_t cell = 0; cell + 1 < cells->starts.size(); ++cell) {
+            std::size_t hair = 0;  // each kept hair is the next of the stamp's hairs that matches it, so their order holds
+            for (std::uint32_t n = cells->starts[cell]; n < cells->starts[cell + 1]; ++n) {
+                while (hair < stamp.hairs->size() && !sameHair((*stamp.hairs)[hair], cells->hairs[n]))
+                    ++hair;
+                ASSERT_LT(hair, stamp.hairs->size()) << "cell " << cell << ", entry " << n;
+                ++hair;
+            }
+        }
+    }
 }
 
 TEST(HairCells, NoHairsNoCells) {

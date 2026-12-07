@@ -897,14 +897,18 @@ float hairEdgeOf(float hairRadius) {
     return hairRadius + 0.5f;
 }
 
-// The box round a hair's run past which it covers nothing, px from the stamp's centre.
-struct HairBox {
-    float left, right, top, bottom;
-};
-
-HairBox hairBoxOf(const Stamp::HairDot& dot, float edge) {
-    return {std::min(dot.dx, dot.fromX) - edge, std::max(dot.dx, dot.fromX) + edge, std::min(dot.dy, dot.fromY) - edge,
-            std::max(dot.dy, dot.fromY) + edge};
+// A hair as hairCoverage tests it: the box round its run past which it covers nothing, px from the stamp's centre, and its run.
+Stamp::HairCells::Hair keptHairOf(const Stamp::HairDot& dot, float edge) {
+    const float runX = dot.dx - dot.fromX, runY = dot.dy - dot.fromY;
+    return {std::min(dot.dx, dot.fromX) - edge,
+            std::max(dot.dx, dot.fromX) + edge,
+            std::min(dot.dy, dot.fromY) - edge,
+            std::max(dot.dy, dot.fromY) + edge,
+            dot.fromX,
+            dot.fromY,
+            runX,
+            runY,
+            runX * runX + runY * runY};
 }
 
 // The column or row of the hair cells a place falls in. It never goes down as `at` goes up, so a place inside a box is in a cell
@@ -913,29 +917,28 @@ int hairCellOf(float at, float from, float cellsPerPx) {
     return static_cast<int>((at - from) * cellsPerPx);
 }
 
-// Raises `most` to what the hair's run covers at (dx, dy).
-void coverByHair(const Stamp::HairDot& dot, float dx, float dy, float edge, float& most) {
-    if (most >= 1.0f)
-        return;
-    if (const HairBox box = hairBoxOf(dot, edge); dx < box.left || dx > box.right || dy < box.top || dy > box.bottom)
-        return;
-    const float runX = dot.dx - dot.fromX, runY = dot.dy - dot.fromY, runSquared = runX * runX + runY * runY;
-    const float t = runSquared > 0.0f ? std::clamp(((dx - dot.fromX) * runX + (dy - dot.fromY) * runY) / runSquared, 0.0f, 1.0f) : 0.0f;
-    const float x = dx - (dot.fromX + runX * t), y = dy - (dot.fromY + runY * t);
-    const float squared = x * x + y * y;
-    if (squared < edge * edge)
-        most = std::max(most, std::clamp(edge - std::sqrt(squared), 0.0f, 1.0f));
-}
-
 }
 
 float hairCoverage(const Stamp& stamp, float dx, float dy) {
     const float edge = hairEdgeOf(stamp.hairRadius);
     float most = 0.0f;
+    // Raises `most` to what the hair's run covers at (dx, dy). A lambda, so the loops below have it inline: as a call of its own,
+    // `most` passed through memory, it took 4 % more of a 150 px Round Bristle stroke's CPU.
+    const auto coverByHair = [&](const Stamp::HairCells::Hair& hair) {
+        if (most >= 1.0f || dx < hair.left || dx > hair.right || dy < hair.top || dy > hair.bottom)
+            return;
+        const float t = hair.runSquared > 0.0f
+                            ? std::clamp(((dx - hair.fromX) * hair.runX + (dy - hair.fromY) * hair.runY) / hair.runSquared, 0.0f, 1.0f)
+                            : 0.0f;
+        const float x = dx - (hair.fromX + hair.runX * t), y = dy - (hair.fromY + hair.runY * t);
+        const float squared = x * x + y * y;
+        if (squared < edge * edge)
+            most = std::max(most, std::clamp(edge - std::sqrt(squared), 0.0f, 1.0f));
+    };
     const Stamp::HairCells* cells = stamp.hairCells.get();
     if (!cells) {
         for (const Stamp::HairDot& dot : *stamp.hairs)
-            coverByHair(dot, dx, dy, edge, most);
+            coverByHair(keptHairOf(dot, edge));
         return most;
     }
     if (dx < cells->fromX || dx > cells->toX || dy < cells->fromY || dy > cells->toY)
@@ -944,7 +947,7 @@ float hairCoverage(const Stamp& stamp, float dx, float dy) {
         static_cast<std::size_t>(hairCellOf(dy, cells->fromY, cells->cellsPerPx)) * static_cast<std::size_t>(cells->columns) +
         static_cast<std::size_t>(hairCellOf(dx, cells->fromX, cells->cellsPerPx));
     for (std::uint32_t n = cells->starts[cell]; n < cells->starts[cell + 1]; ++n)
-        coverByHair((*stamp.hairs)[cells->hairs[n]], dx, dy, edge, most);
+        coverByHair(cells->hairs[n]);
     return most;
 }
 
@@ -959,11 +962,14 @@ std::shared_ptr<const Stamp::HairCells> hairCellsOf(const std::vector<Stamp::Hai
     if (hairs.empty())
         return nullptr;
     const float edge = hairEdgeOf(hairRadius);
+    std::vector<Stamp::HairCells::Hair> kept;
+    kept.reserve(hairs.size());
+    for (const Stamp::HairDot& dot : hairs)
+        kept.push_back(keptHairOf(dot, edge));
     auto cells = std::make_shared<Stamp::HairCells>();
     cells->fromX = cells->fromY = std::numeric_limits<float>::max();
     cells->toX = cells->toY = std::numeric_limits<float>::lowest();
-    for (const Stamp::HairDot& dot : hairs) {
-        const HairBox box = hairBoxOf(dot, edge);
+    for (const Stamp::HairCells::Hair& box : kept) {
         cells->fromX = std::min(cells->fromX, box.left);
         cells->toX = std::max(cells->toX, box.right);
         cells->fromY = std::min(cells->fromY, box.top);
@@ -972,9 +978,9 @@ std::shared_ptr<const Stamp::HairCells> hairCellsOf(const std::vector<Stamp::Hai
     cells->cellsPerPx = 1.0f / std::max(2.0f * edge, kLeastHairCellPx);
     cells->columns = hairCellOf(cells->toX, cells->fromX, cells->cellsPerPx) + 1;
     cells->rows = hairCellOf(cells->toY, cells->fromY, cells->cellsPerPx) + 1;
-    // Each hair's cells, counted, then filed in the hairs' order: so each cell's list keeps their order.
-    const auto eachCellOf = [&](const Stamp::HairDot& dot, const auto& visit) {
-        const HairBox box = hairBoxOf(dot, edge);
+    // Each hair's cells, counted, then filed in the hairs' order: so each cell's list keeps their order. A cell holds its hairs as
+    // hairCoverage tests them, so a pixel reads one run of memory, not a place and then the hair.
+    const auto eachCellOf = [&](const Stamp::HairCells::Hair& box, const auto& visit) {
         const int left = hairCellOf(box.left, cells->fromX, cells->cellsPerPx),
                   right = hairCellOf(box.right, cells->fromX, cells->cellsPerPx);
         const int top = hairCellOf(box.top, cells->fromY, cells->cellsPerPx),
@@ -984,13 +990,13 @@ std::shared_ptr<const Stamp::HairCells> hairCellsOf(const std::vector<Stamp::Hai
                 visit(static_cast<std::size_t>(row) * static_cast<std::size_t>(cells->columns) + static_cast<std::size_t>(column));
     };
     cells->starts.assign(static_cast<std::size_t>(cells->columns) * static_cast<std::size_t>(cells->rows) + 1, 0);
-    for (const Stamp::HairDot& dot : hairs)
-        eachCellOf(dot, [&](std::size_t cell) { ++cells->starts[cell + 1]; });
+    for (const Stamp::HairCells::Hair& hair : kept)
+        eachCellOf(hair, [&](std::size_t cell) { ++cells->starts[cell + 1]; });
     std::partial_sum(cells->starts.begin(), cells->starts.end(), cells->starts.begin());
     cells->hairs.resize(cells->starts.back());
     std::vector<std::uint32_t> next(cells->starts.begin(), cells->starts.end() - 1);
-    for (std::size_t i = 0; i < hairs.size(); ++i)
-        eachCellOf(hairs[i], [&](std::size_t cell) { cells->hairs[next[cell]++] = static_cast<std::uint32_t>(i); });
+    for (const Stamp::HairCells::Hair& hair : kept)
+        eachCellOf(hair, [&](std::size_t cell) { cells->hairs[next[cell]++] = hair; });
     return cells;
 }
 
