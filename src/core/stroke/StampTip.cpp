@@ -954,7 +954,8 @@ float hairCoverage(const Stamp& stamp, float dx, float dy) {
 std::int64_t hairBytesOf(const Stamp& stamp) {
     std::size_t bytes = stamp.hairs ? stamp.hairs->capacity() * sizeof(Stamp::HairDot) : 0;
     if (const Stamp::HairCells* cells = stamp.hairCells.get())
-        bytes += sizeof(*cells) + cells->starts.capacity() * sizeof(cells->starts[0]) + cells->hairs.capacity() * sizeof(cells->hairs[0]);
+        bytes += sizeof(*cells) + cells->starts.capacity() * sizeof(cells->starts[0]) + cells->filed.capacity() * sizeof(cells->filed[0]) +
+                 cells->hairs.capacity() * sizeof(cells->hairs[0]);
     return static_cast<std::int64_t>(bytes);
 }
 

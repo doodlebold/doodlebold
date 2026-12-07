@@ -127,7 +127,7 @@ Each stamp is expected to hold what the one before it held. Once a look says no,
 they lay nothing and the stroke stops, as it does when the guard between lots of samples says no.
 
 **How it was chosen.** A look reads the process's memory, about a microsecond. At 32 MiB the stamps of the reference's maps (70 hairs,
-2 to 10 KB a stamp) look a few times a stroke, and an imported map of a million hairs (about 37 MB a stamp) looks before every stamp.
+2 to 10 KB a stamp) look a few times a stroke, and an imported map of a million hairs (about 72 MB a stamp) looks before every stamp.
 What's made unseen between two looks stays well inside the 256 MiB at least that a stroke keeps back (`stroke_memory::usableBytes`).
 Without it, one lot of samples of a 150 px stroke with such a map made stamps faster than the guard between lots looked, and ran a
 9 GB limit out of memory.

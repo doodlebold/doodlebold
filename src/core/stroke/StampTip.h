@@ -181,11 +181,11 @@ float hairCoverage(const Stamp& stamp, float dx, float dy);
 // hairCoverage overlaps: hairCoverage then tests only the hairs of a pixel's cell, the same ones that would pass, in the same order.
 // Nothing for no hairs.
 std::shared_ptr<const Stamp::HairCells> hairCellsOf(const std::vector<Stamp::HairDot>& hairs, float hairRadius);
-// The bytes a stamp holds for its hairs: their runs and their cells.
+// The bytes a stamp holds for its hairs: their runs, kept as hairCoverage tests them, and their cells.
 std::int64_t hairBytesOf(const Stamp& stamp);
 // What a stroke's stamps may be expected to hold for their hairs between two looks at whether more still fits (StampWalk::setHairsFit),
 // bytes. A look reads the process's memory, about a microsecond: at 32 MiB the stamps of a map of 70 hairs, 2 to 10 KB each, look a few
-// times a stroke, and those of a map of a million hairs, about 37 MB each, before every stamp. What's made unseen between two looks
+// times a stroke, and those of a map of a million hairs, about 72 MB each, before every stamp. What's made unseen between two looks
 // stays well inside the 256 MiB at least that a stroke keeps back (stroke_memory::usableBytes).
 inline constexpr std::int64_t kHairBytesBetweenLooks = std::int64_t{32} << 20;
 // The share of the pixel a stamp's outline covers `distance` px from its centre: the shape stampMark gives.
