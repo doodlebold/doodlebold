@@ -18,6 +18,7 @@ public:
     void setMemoryGuard(std::function<bool()> stillFits) { m_rebuilt.setMemoryGuard(std::move(stillFits)); }
     void setMemoryPressed(std::function<bool()> pressed) { m_rebuilt.setMemoryPressed(std::move(pressed)); }
     void setMayGroupDabs(std::function<bool()> mayGroup) { m_rebuilt.setMayGroupDabs(std::move(mayGroup)); }
+    void setHairsFit(std::function<bool(std::int64_t)> fits) { m_rebuilt.setHairsFit(std::move(fits)); }
     void waitUntilRetired() const { m_rebuilt.waitUntilRetired(); }
     bool ranOutOfMemory() const { return m_painting && m_rebuilt.ranOutOfMemory(); }
     bool hasUnshown() const { return m_painting && m_rebuilt.active() && m_rebuilt.hasUnshown(); }

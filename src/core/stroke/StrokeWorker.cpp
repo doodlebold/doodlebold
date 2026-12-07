@@ -57,7 +57,7 @@ void StrokeWorker::setBacklogForTests(Backlog backlog) {
 
 StrokeWorker::StrokeWorker(const RoundTip& tip, StrokePaint paint, TiledImage before, std::optional<SelectionMask> selection,
                            std::function<void()> onFrame, std::function<bool()> stillFits, std::function<bool()> memoryPressed,
-                           std::function<bool()> mayGroupDabs)
+                           std::function<bool()> mayGroupDabs, std::function<bool(std::int64_t)> hairsFit)
     : m_evaluator(tip),
       m_paint(std::move(paint)),
       m_before(std::move(before)),
@@ -66,6 +66,7 @@ StrokeWorker::StrokeWorker(const RoundTip& tip, StrokePaint paint, TiledImage be
       m_stillFits(std::move(stillFits)),
       m_memoryPressed(std::move(memoryPressed)),
       m_mayGroupDabs(std::move(mayGroupDabs)),
+      m_hairsFit(std::move(hairsFit)),
       m_grouping(tip.radius * 2.0 >= kBehindFromDiameter &&
                  (tip.mixing.kind == TipMixing::Kind::Brush || tip.mixing.kind == TipMixing::Kind::WaterColor)),
       m_thread([this] { run(); }) {}
@@ -141,6 +142,13 @@ void StrokeWorker::run() {
     m_evaluator.readFrom(&m_before, m_paint);
     m_evaluator.setBetweenDabs([this] { showBetweenDabs(); });
     m_evaluator.setMemoryPressed(m_memoryPressed);
+    if (m_hairsFit)
+        m_evaluator.setHairsFit([this](std::int64_t bytes) {
+            if (m_hairsFit(bytes))
+                return true;
+            m_outOfMemory.store(true, std::memory_order_release);
+            return false;
+        });
     for (;;) {
         std::vector<Item> items;
         {

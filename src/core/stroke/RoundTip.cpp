@@ -200,6 +200,13 @@ void RoundTipEvaluator::setMemoryPressed(std::function<bool()> pressed) {
         m_dabs->setMemoryPressed(std::move(pressed));
 }
 
+void RoundTipEvaluator::setHairsFit(const std::function<bool(std::int64_t)>& fits) {
+    if (m_dabs)
+        m_dabs->setHairsFit(fits);
+    if (m_stamps)
+        m_stamps->setHairsFit(fits);
+}
+
 void RoundTipEvaluator::layNewPoints(StrokeBuffer& buffer) {
     if (!m_dabs && m_stamps)
         m_stamps->lay(buffer, false);

@@ -926,10 +926,11 @@ QRect RebuiltStroke::begin(TiledImage* target, const QColor& color, const BrushS
     m_before.clear();
     m_last = inRange(first);
     m_lifted = false;
+    m_hairsRefused = false;
     if (m_inBackground) {
         m_worker =
             std::make_unique<StrokeWorker>(tip, m_paint, *target, selection ? std::optional<SelectionMask>(*selection) : std::nullopt,
-                                           m_onFrame, m_stillFits, m_memoryPressed, m_mayGroupDabs);
+                                           m_onFrame, m_stillFits, m_memoryPressed, m_mayGroupDabs, m_hairsFit);
         m_worker->postBegin(m_last);
         return {};
     }
@@ -939,6 +940,11 @@ QRect RebuiltStroke::begin(TiledImage* target, const QColor& color, const BrushS
         m_layerBefore = *target;
         m_evaluator->readFrom(&*m_layerBefore, m_paint);
     }
+    if (m_hairsFit)
+        m_evaluator->setHairsFit([this](std::int64_t bytes) {
+            m_hairsRefused = m_hairsRefused || !m_hairsFit(bytes);
+            return !m_hairsRefused;
+        });
     m_evaluator->begin(m_last, m_buffer);
     return show();
 }

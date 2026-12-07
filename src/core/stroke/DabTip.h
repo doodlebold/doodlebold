@@ -193,6 +193,8 @@ public:
     // Asked before each dab: while it says yes, what the stroke holds for tiles it hasn't touched for a while is compressed, so that a
     // long wide stroke fits in the memory there is. A tile the stroke comes back to is unpacked first, the same numbers.
     void setMemoryPressed(std::function<bool()> pressed) { m_pressed = std::move(pressed); }
+    // StampWalk::setHairsFit.
+    void setHairsFit(std::function<bool(std::int64_t)> fits) { m_walk.setHairsFit(std::move(fits)); }
     // The copy's tile, painted so far.
     TilePtr tile(TileCoord coord) const;
     // The stroke's outline at each pixel of that tile so far (shapeOf), for the paper to break its edge; null where the stroke
