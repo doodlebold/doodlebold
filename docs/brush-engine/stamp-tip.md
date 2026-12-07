@@ -89,6 +89,34 @@ smooth ramp stays read between them, but a step near a corner, a quarter of itse
 
 ## Bristle hairs
 
+### `kLeastHairCellPx`
+
+**What it does.** Each bristle stamp files its hairs under the cells of a grid by where each can reach (`hairCellsOf`), so a pixel
+tests only the hairs of its own cell in place of every hair of the map. It changes no pixel: a hair left out is one whose box test
+would have failed, and the hairs tested keep their order. A cell is as wide as a hair's reach across (its radius and the half pixel
+of antialiasing, both sides), and never narrower than this, in px. Thin hairs would otherwise make thousands of cells a stamp, all
+filed on the stroke's own thread.
+
+**How it was chosen.** Timed on the big canvas bench, a Brush with Round Bristle (70 hairs, Strength 61), the recorded quick
+scribble crossing a fitted 15000 px canvas, 16 threads; ink median behind the pen, ms, a run each, and what filing cost on the
+stroke's own thread. At 150 px:
+
+| Least cell | 4 px | 8 px | 16 px |
+| --- | --- | --- | --- |
+| Hair 1 | 12 / 15 / 10 | 53 / 36 / 34 | 138 / 137 |
+| Hair 10 | 259 / 258 / 262 | 263 / 262 / 285 | 335 / 325 |
+| Hair 50 | 853 / 755 | 772 / 751 | 791 / 774 |
+| Hair 100 | 1,351 / 1,283 | 1,354 / 1,284 | 1,299 / 1,304 |
+| Filing, Hair 1 and 10: ms in a 2 s stroke | 41 to 50 | 21 to 25 | 14 to 15 |
+| Memory at most, Hair 1 and 10 | 1,316 / 1,328 MiB | 1,316 / 1,327 MiB | |
+
+At 500 px, Hair 1: 963 / 909 / 900 ms at 4 px, 893 / 903 / 900 at 8 px, the memory at most 2,824 against 2,819 MiB; Hair 50:
+2,307 against 2,246 ms, 2,773 against 2,772 MiB. Without the cells the same stroke at 150 px was 1,289, 1,451, 1,840 and 2,111 ms
+behind. 4 px is ahead at the thin hairs at 150 px and level everywhere else; its filing is in those times, as it runs on the stroke's
+own thread. 16 px falls behind at the thin hairs. From Hair 50 a hair reaches wider than 8 px across, so 4 and 8 px make nearly the
+same grid. The grid holds at most a 4-byte entry per 16 px² of a stamp's reach, plus its hairs' places, where the stroke keeps a
+record for every pixel the stamp reaches.
+
 ### `kHairToneExponent`
 
 **What it does.** A hair is crossed by fewer of the tool's stamps than a line's middle is, so each stamp lays more: what the

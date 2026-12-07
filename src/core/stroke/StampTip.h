@@ -69,6 +69,15 @@ struct Stamp {
     };
     std::shared_ptr<const std::vector<HairDot>> hairs{};
     float hairRadius = 0.0f;
+    // Its hairs filed under the cells of a grid by where each can reach, so a pixel tests only those of its cell (hairCellsOf).
+    struct HairCells {
+        float fromX = 0.0f, fromY = 0.0f, toX = 0.0f, toY = 0.0f;  // px from the stamp's centre: no hair reaches past these
+        float cellsPerPx = 0.0f;
+        int columns = 0, rows = 0;
+        std::vector<std::uint32_t> starts;  // each cell's first place in `hairs`, row after row, and one past the last cell's
+        std::vector<std::uint32_t> hairs;  // places in Stamp::hairs, each cell's in their order there
+    };
+    std::shared_ptr<const HairCells> hairCells{};  // none without hairs
     float nominalRadius = 0.0f;  // the tip's radius here before its outline's insets: a blot map's cone is measured from it
     float turnCos = 1.0f, turnSin = 0.0f;  // a stamped picture's turn (StampTip::pictureStamps)
     // The event-laid Marker: its own share in its group's mask, Density times the pressure's share; its opacity, the top a pixel
@@ -157,6 +166,10 @@ inline bool unevenedOver(const Stamp& stamp, float dxA, float dxB, float dyA, fl
 float outerOf(const Stamp& stamp);
 // A bristle map's stamp's outline at (dx, dy) from its centre: the most of its hairs', each an antialiased disc times its fade.
 float hairCoverage(const Stamp& stamp, float dx, float dy);
+// The hairs of a bristle stamp of hairs this many px across their radius, each filed under every cell of a grid its box in
+// hairCoverage overlaps: hairCoverage then tests only the hairs of a pixel's cell, the same ones that would pass, in the same order.
+// Nothing for no hairs.
+std::shared_ptr<const Stamp::HairCells> hairCellsOf(const std::vector<Stamp::HairDot>& hairs, float hairRadius);
 // The share of the pixel a stamp's outline covers `distance` px from its centre: the shape stampMark gives.
 float outlineShareOf(const Stamp& stamp, float distance);
 // With a skirt, the share of its density a stamp lays `outside` px past its radius, where its outline is half: 1 there, falling to 0
