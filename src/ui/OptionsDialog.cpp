@@ -120,6 +120,9 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     m_zoomedOutShown = v.zoomedOut == AppOptions::ZoomedOut::Fast ? 1 : 0;
     m_zoomedOut->setCurrentIndex(m_zoomedOutShown);
     m_undoSteps->setValue(v.undoSteps);
+    m_undoPlace->setCurrentIndex(int(v.undoPlace));
+    m_undoDiskGB->setValue(v.undoDiskGB);
+    showUndoDiskLimit();
     m_brushOutline->setChecked(v.brushOutline);
     m_strokeTiming->setChecked(v.strokeTiming);
     m_memoryGBGiven = v.customMemoryGB;
@@ -263,8 +266,9 @@ QWidget* OptionsDialog::environmentPage() {
     row->addWidget(new QLabel(tr("steps")));
     row->addStretch(1);
     layout->addLayout(row);
-    layout->addWidget(help(tr("More steps keep more memory. Canvases made or opened from now on keep this many; an open canvas "
-                              "keeps the number it was opened with.")));
+    layout->addWidget(help(tr("Canvases made or opened from now on keep this many; an open canvas keeps the number it was opened "
+                              "with.")));
+    buildUndoPlaceRows(layout);
 
     layout = addSection(page, tr("Stroke Timing"));
     m_strokeTiming = option(tr("Show stroke timing"), "strokeTimingCheck", false);
@@ -272,6 +276,46 @@ QWidget* OptionsDialog::environmentPage() {
     layout->addWidget(help(tr("A small readout in the corner of the canvas shows how long each stroke's pen events take to "
                               "paint, so you can see whether lag comes from the brush.")));
     return pageOf(page);
+}
+
+// Where undo steps keep their pixels, and the disk space they may take there: shown only where steps go to disk.
+void OptionsDialog::buildUndoPlaceRows(QVBoxLayout* layout) {
+    auto* row = new QHBoxLayout;
+    row->addWidget(new QLabel(tr("Keep undo steps:")));
+    m_undoPlace = new QComboBox;
+    m_undoPlace->setObjectName(QStringLiteral("undoPlaceCombo"));
+    // In the order of AppOptions::UndoPlace.
+    m_undoPlace->addItem(tr("Automatic"));
+    m_undoPlace->addItem(tr("RAM only"));
+    m_undoPlace->addItem(tr("Disk only"));
+    row->addWidget(m_undoPlace);
+    row->addStretch(1);
+    layout->addLayout(row);
+    m_undoDiskRow = new QWidget;
+    m_undoDiskRow->setObjectName(QStringLiteral("undoDiskLimitRow"));
+    row = new QHBoxLayout(m_undoDiskRow);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(layout->spacing());  // as the rows laid in the section itself, which take its spacing
+    row->addWidget(new QLabel(tr("Undo files may use at most:")));
+    m_undoDiskGB = new QSpinBox;
+    m_undoDiskGB->setObjectName(QStringLiteral("undoDiskLimitSpin"));
+    m_undoDiskGB->setRange(AppOptions::kLeastUndoDiskGB, AppOptions::kMostUndoDiskGB);
+    m_undoDiskGB->setSuffix(tr(" GB"));
+    row->addWidget(m_undoDiskGB);
+    row->addStretch(1);
+    layout->addWidget(m_undoDiskRow);
+    layout->addWidget(help(tr("Automatic keeps steps in memory up to a quarter of the memory Doodlebold may use, then writes the "
+                              "oldest to disk. RAM only lets the oldest go instead, so they can no longer be undone. Disk only "
+                              "writes every step but the newest to disk: the least memory, with a slower undo. Undo files of all "
+                              "open canvases are kept within the space set; past it, the oldest steps are let go. A choice "
+                              "applies to every canvas from its next step.")));
+    connect(m_undoPlace, &QComboBox::currentIndexChanged, this, &OptionsDialog::showUndoDiskLimit);
+}
+
+void OptionsDialog::showUndoDiskLimit() {
+    const bool toDisk = m_undoPlace->currentIndex() != int(AppOptions::UndoPlace::RamOnly);
+    m_undoDiskRow->setVisible(toDisk);
+    m_undoDiskRow->setEnabled(toDisk);
 }
 
 // What painting may use, and whether a brush too large for it is kept to what fits (the decisions of 2026-11-08).
@@ -470,6 +514,8 @@ AppOptions::Values OptionsDialog::values() const {
     else
         v.zoomedOut = m_zoomedOut->currentIndex() == 1 ? AppOptions::ZoomedOut::Fast : AppOptions::ZoomedOut::Smooth;
     v.undoSteps = m_undoSteps->value();
+    v.undoPlace = AppOptions::UndoPlace(m_undoPlace->currentIndex());
+    v.undoDiskGB = m_undoDiskGB->value();
     v.brushOutline = m_brushOutline->isChecked();
     v.strokeTiming = m_strokeTiming->isChecked();
     v.customMemory = m_memory->currentIndex() == 1;

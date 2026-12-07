@@ -28,6 +28,8 @@ constexpr const char* kCtrlMovesLayers = "options/ctrlMovesLayers";
 constexpr const char* kFrostedMenus = "options/frostedMenus";
 constexpr const char* kFastZoomedOut = "options/fastZoomedOut";
 constexpr const char* kUndoSteps = "options/undoSteps";
+constexpr const char* kUndoPlace = "options/undoPlace";
+constexpr const char* kUndoDiskGB = "options/undoDiskGB";
 constexpr const char* kBrushOutline = "options/brushOutline";
 constexpr const char* kStrokeTiming = "options/strokeTiming";
 constexpr const char* kPanKey = "options/panKey";
@@ -63,6 +65,31 @@ Qt::KeyboardModifier modifierNamed(const QString& name, Qt::KeyboardModifier fal
     for (const Qt::KeyboardModifier m : {Qt::ControlModifier, Qt::AltModifier, Qt::ShiftModifier})
         if (name == modifierName(m))
             return m;
+    return fallback;
+}
+
+// Saved by name, as the held keys are.
+struct UndoPlaceName {
+    AppOptions::UndoPlace place;
+    const char* name;
+};
+constexpr UndoPlaceName kUndoPlaceNames[] = {
+    {AppOptions::UndoPlace::Automatic, "automatic"},
+    {AppOptions::UndoPlace::RamOnly, "ramOnly"},
+    {AppOptions::UndoPlace::DiskOnly, "diskOnly"},
+};
+
+QString undoPlaceName(AppOptions::UndoPlace place) {
+    for (const UndoPlaceName& n : kUndoPlaceNames)
+        if (n.place == place)
+            return QLatin1String(n.name);
+    return {};
+}
+
+AppOptions::UndoPlace undoPlaceNamed(const QString& name, AppOptions::UndoPlace fallback) {
+    for (const UndoPlaceName& n : kUndoPlaceNames)
+        if (name == QLatin1String(n.name))
+            return n.place;
     return fallback;
 }
 
@@ -117,6 +144,7 @@ AppOptions::Values AppOptions::clamped(Values v) {
     v.fullPressure = std::clamp(v.fullPressure, 1, 100);
     v.quickShapeHoldMs = std::clamp(v.quickShapeHoldMs, 300, 3000);
     v.undoSteps = std::clamp(v.undoSteps, kLeastUndoSteps, kMostUndoSteps);
+    v.undoDiskGB = std::clamp(v.undoDiskGB, kLeastUndoDiskGB, kMostUndoDiskGB);
     v.held = clampedHeld(v.held);
     v.recoveryMinutes = std::clamp(v.recoveryMinutes, kLeastRecoveryMinutes, kMostRecoveryMinutes);
     v.recoveryCopiesKept = std::clamp(v.recoveryCopiesKept, kLeastRecoveryCopiesKept, kMostRecoveryCopiesKept);
@@ -145,6 +173,14 @@ QString AppOptions::defaultRecoveryFolder() {
     return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/recovery");
 }
 
+QString AppOptions::undoFolder() {
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/undo");
+}
+
+std::int64_t AppOptions::undoDiskBytes(const Values& v) {
+    return std::int64_t(v.undoDiskGB) * std::int64_t(kBytesPerGB);
+}
+
 AppOptions::AppOptions(QObject* parent) : QObject(parent) {
     QSettings s = settings();
     s.remove(QLatin1String(kLimitCpuCores));
@@ -164,6 +200,8 @@ AppOptions::AppOptions(QObject* parent) : QObject(parent) {
     if (s.contains(QLatin1String(kFastZoomedOut)))
         v.zoomedOut = s.value(QLatin1String(kFastZoomedOut)).toBool() ? ZoomedOut::Fast : ZoomedOut::Smooth;
     v.undoSteps = s.value(QLatin1String(kUndoSteps), v.undoSteps).toInt();
+    v.undoPlace = undoPlaceNamed(s.value(QLatin1String(kUndoPlace)).toString(), v.undoPlace);
+    v.undoDiskGB = s.value(QLatin1String(kUndoDiskGB), v.undoDiskGB).toInt();
     v.brushOutline = s.value(QLatin1String(kBrushOutline), v.brushOutline).toBool();
     v.strokeTiming = s.value(QLatin1String(kStrokeTiming), v.strokeTiming).toBool();
     v.customMemory = s.value(QLatin1String(kCustomMemory), v.customMemory).toBool();
@@ -202,6 +240,8 @@ void AppOptions::setValues(const Values& values) {
     else
         s.setValue(QLatin1String(kFastZoomedOut), v.zoomedOut == ZoomedOut::Fast);
     s.setValue(QLatin1String(kUndoSteps), v.undoSteps);
+    s.setValue(QLatin1String(kUndoPlace), undoPlaceName(v.undoPlace));
+    s.setValue(QLatin1String(kUndoDiskGB), v.undoDiskGB);
     s.setValue(QLatin1String(kBrushOutline), v.brushOutline);
     s.setValue(QLatin1String(kStrokeTiming), v.strokeTiming);
     s.setValue(QLatin1String(kCustomMemory), v.customMemory);

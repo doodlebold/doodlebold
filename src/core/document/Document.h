@@ -25,6 +25,8 @@ namespace doodlebold {
 
 class TimelapseRecorder;
 class Document;
+class TileEditCommand;
+class UndoDisk;
 
 // One open canvas. Document is the coordinator, not the place for rules: layer operations live in LayerOps, compositing in
 // Compositor/Projection, brushes in core/brush. It applies an operation to a copy of its state, installs the result,
@@ -39,11 +41,22 @@ public:
     // to 1.5 GB, and the most, 1000, up to 60 GB. A quarter caps it at about 3.4 GB on a 16 GB machine (about 13.7 GB allowed) and
     // 1.7 GB on an 8 GB one: the default stays under both, so it bites with more steps set or on a smaller machine (0.75 GB on
     // 4 GB). Half was tried on paper and doesn't bite before 100 steps on 16 GB.
+    // Where the undo steps go past it is the user's (Options › Performance › Undo, setUndoPlace): let go with RAM only; written to
+    // disk with Automatic, kept within the disk limit (AppOptions::kDefaultUndoDiskGB). The steps waiting to be written keep
+    // their RAM until they are, and may take up to this share again (MainWindow sets UndoDisk's limit for them): a disk that
+    // can't keep up costs steps, never a stroke waiting.
     static constexpr double kUndoMemoryShare = 0.25;
     // The undo depth of canvases made or opened from now on: Options > Performance > Undo history. A canvas keeps the
     // depth it was made with, since its history can't be cut short.
     static void setUndoSteps(int steps);
     static int undoSteps();
+    // Where the undo steps of every canvas keep their pixels, from the next step pushed (AppOptions::UndoPlace), and the store
+    // of those kept on disk. Without a store that's open, every canvas keeps them as RAM only does; RAM only is also where the
+    // core starts (the options' own default is Automatic). Steps already on disk stay readable whatever is chosen later.
+    static void setUndoPlace(AppOptions::UndoPlace place);
+    static AppOptions::UndoPlace undoPlace();
+    static void setUndoDisk(std::shared_ptr<UndoDisk> disk);
+    static std::shared_ptr<UndoDisk> undoDisk();
 
     // A new canvas has background and one empty layer, "Layer1". resolution (ppi) is only recorded (exports write it).
     Document(const QSize& size, const CanvasBackground& background, double resolution, QObject* parent = nullptr);
@@ -270,6 +283,9 @@ public:
     void notifyPixelsChanged(LayerId id, const QRect& rect);
     void commitPixelEdit(LayerId id, const TileMap& before, const QString& text);
     void restoreTiles(LayerId id, const TileMap& tiles);
+    // Lets go of the pixels of `step`, an undo step of this canvas, and of every older one: steps are let go from the oldest, so
+    // undo stops at the first one let go (undoLetGo).
+    void letUndoGoThrough(const QUndoCommand* step);
     // Painting the target mask: the brush paints a grey picture of it (each pixel's mask value in all four channels); grey g
     // moves a value toward g and the Eraser toward 0 by the brush's coverage. Full areas share one tile. Every
     // reported change is copied into the mask so the canvas shows it during the stroke; the end records one undo step (or
@@ -313,6 +329,10 @@ private:
     void pushUndo(QUndoCommand* command);
     void keepUndoWithinMemory();
     bool undoLetGo() const;
+    // The undo step at `index` of the stack, if it is a painting one.
+    TileEditCommand* tileStep(int index) const;
+    // UndoDisk::catchUp, where there's a store.
+    static void catchUpUndoDisk();
     void syncFrameTimer();
     void rebuildUnderlay();
     EditResult<ClipboardImage> copyWith(LayerId id, const SelectionMask& area) const;

@@ -30,6 +30,8 @@ add_library(doodlebold_core STATIC
   core/animation/VideoPictureLoader.cpp core/animation/VideoPictureLoader.h
   core/document/Document.cpp core/document/Document.h
   core/document/DocumentCommands.cpp core/document/DocumentCommands.h
+  core/document/UndoDisk.cpp core/document/UndoDisk.h
+  core/document/UndoTileCodec.cpp core/document/UndoTileCodec.h
   core/document/DocumentContent.h
   core/document/DocumentState.h
   core/document/EditError.cpp core/document/EditError.h
@@ -62,6 +64,7 @@ add_library(doodlebold_core STATIC
   core/io/PluginHost.cpp core/io/PluginHost.h plugin_host/PluginHostProtocol.h
   core/io/PsdFormat.cpp core/io/PsdFormat.h
   core/io/RecoveryStore.cpp core/io/RecoveryStore.h
+  core/io/RunFolder.cpp core/io/RunFolder.h
   core/layers/BlendMode.cpp core/layers/BlendMode.h
   core/layers/BlendOps.cpp core/layers/BlendOps.h
   core/layers/CanvasBackground.cpp core/layers/CanvasBackground.h

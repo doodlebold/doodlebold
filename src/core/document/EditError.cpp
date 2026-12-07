@@ -35,7 +35,7 @@ QString describe(EditError e) {
     case EditError::NoSuchTrack: return QCoreApplication::translate("EditError", "There is no such track.");
     case EditError::TrackLocked: return QCoreApplication::translate("EditError", "The track is locked.");
     case EditError::UndoLetGo:
-        return QCoreApplication::translate("EditError", "Older steps were let go to keep within the memory set in Options › Performance.");
+        return QCoreApplication::translate("EditError", "Steps were let go to keep within the memory or the disk space set in Options › Performance.");
     }
     return {};
 }

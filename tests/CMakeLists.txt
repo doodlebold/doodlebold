@@ -26,6 +26,7 @@ add_executable(doodlebold_unit_tests
   unit/test_color_panel_core.cpp
   unit/test_text_content.cpp
   unit/test_document_undo.cpp
+  unit/test_undo_disk.cpp
   unit/test_tablet_stats.cpp
   unit/test_tiled_image.cpp
   unit/test_off_canvas.cpp
@@ -178,6 +179,9 @@ if(DOODLEBOLD_BUILD_BENCHES)
   add_executable(doodlebold_big_canvas_bench unit/big_canvas_bench.cpp)
   target_link_libraries(doodlebold_big_canvas_bench PRIVATE doodlebold_core)
   doodlebold_set_warnings(doodlebold_big_canvas_bench)
+  add_executable(doodlebold_undo_disk_bench unit/undo_disk_bench.cpp)
+  target_link_libraries(doodlebold_undo_disk_bench PRIVATE doodlebold_core)
+  doodlebold_set_warnings(doodlebold_undo_disk_bench)
 endif()
 
 # The brush pixels, the golden results (tools/README.md): every case painted again and compared with the checksums in

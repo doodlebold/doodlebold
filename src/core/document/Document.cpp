@@ -6,6 +6,7 @@
 #include "core/document/LayerOps.h"
 #include "core/document/SelectionEdits.h"
 #include "core/document/TransformEdits.h"
+#include "core/document/UndoDisk.h"
 #include "core/layers/Compositor.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/timelapse/TimelapseRecorder.h"
@@ -47,6 +48,8 @@ QImage layerThumbnails(const std::vector<LayerNode>& nodes, const QSize& canvas,
 }
 
 std::atomic<int> s_undoSteps{Document::kUndoLimit};
+std::atomic<AppOptions::UndoPlace> s_undoPlace{AppOptions::UndoPlace::RamOnly};
+std::shared_ptr<UndoDisk> s_undoDisk;  // main thread only
 
 DocumentContent blankContent(const QSize& size, const CanvasBackground& background, double resolution) {
     DocumentContent c;
@@ -65,6 +68,27 @@ void Document::setUndoSteps(int steps) {
 
 int Document::undoSteps() {
     return s_undoSteps;
+}
+
+void Document::setUndoPlace(AppOptions::UndoPlace place) {
+    s_undoPlace = place;
+}
+
+AppOptions::UndoPlace Document::undoPlace() {
+    return s_undoPlace;
+}
+
+void Document::setUndoDisk(std::shared_ptr<UndoDisk> disk) {
+    s_undoDisk = std::move(disk);
+}
+
+std::shared_ptr<UndoDisk> Document::undoDisk() {
+    return s_undoDisk;
+}
+
+void Document::catchUpUndoDisk() {
+    if (s_undoDisk)
+        s_undoDisk->catchUp();
 }
 
 Document::Document(const QSize& size, const CanvasBackground& background, double resolution, QObject* parent)
@@ -194,6 +218,7 @@ void Document::recordStep(TimelapseStep::Kind kind) {
 
 // Pushes a finished step on the undo stack and records the picture it left (a merged step too: the picture changed).
 void Document::pushUndo(QUndoCommand* command) {
+    catchUpUndoDisk();
     m_pushing = true;
     m_undo.push(command);
     m_pushing = false;
@@ -202,37 +227,61 @@ void Document::pushUndo(QUndoCommand* command) {
     recordStep(TimelapseStep::Kind::Edit);
 }
 
-// The step just pushed is always kept, so one step can still be undone.
+// The step just pushed is always kept in RAM, so one step can still be undone at once. Past the budget the oldest steps in RAM
+// go to disk, or with RAM only (or no disk to go to) are let go; Disk only sends every other step.
 void Document::keepUndoWithinMemory() {
+    const AppOptions::UndoPlace place = s_undoPlace;
+    const bool toDisk = place != AppOptions::UndoPlace::RamOnly && s_undoDisk && s_undoDisk->isOpen();
+    const bool diskOnly = toDisk && place == AppOptions::UndoPlace::DiskOnly;
     const std::int64_t allowed = stroke_memory::allowedBytes();
-    if (allowed <= 0)
+    if (allowed <= 0 && !diskOnly)
         return;  // the machine can't say: only the step limit holds
-    const auto budget = static_cast<std::int64_t>(static_cast<double>(allowed) * kUndoMemoryShare);
+    const auto budget = diskOnly ? 0 : static_cast<std::int64_t>(static_cast<double>(allowed) * kUndoMemoryShare);
     std::vector<TileEditCommand*> held;
     std::int64_t bytes = 0;
     for (int i = 0; i + 1 < m_undo.count(); ++i)
-        if (auto* step = dynamic_cast<TileEditCommand*>(const_cast<QUndoCommand*>(m_undo.command(i))); step && !step->pixelsLetGo()) {
+        if (TileEditCommand* step = tileStep(i); step && step->inMemory()) {
             held.push_back(step);
             bytes += step->heldBytes();
         }
-    if (const auto* last = dynamic_cast<const TileEditCommand*>(m_undo.command(m_undo.count() - 1)))
+    if (const TileEditCommand* last = tileStep(m_undo.count() - 1); last && last->inMemory())
         bytes += last->heldBytes();
     bool freed = false;
     for (TileEditCommand* step : held) {
         if (bytes <= budget)
             break;
         bytes -= step->heldBytes();
-        step->letPixelsGo();
+        if (toDisk) {
+            step->sendToDisk(s_undoDisk);
+            continue;
+        }
+        letUndoGoThrough(step);  // older steps on disk, from before RAM only was chosen, go with it
         freed = true;
     }
     if (freed)
         stroke_memory::giveBackFreedSoon();
+    if (toDisk)
+        s_undoDisk->catchUp();  // the limit on what waits to be written
+}
+
+TileEditCommand* Document::tileStep(int index) const {
+    return index >= 0 && index < m_undo.count() ? dynamic_cast<TileEditCommand*>(const_cast<QUndoCommand*>(m_undo.command(index)))
+                                                : nullptr;
+}
+
+void Document::letUndoGoThrough(const QUndoCommand* step) {
+    int through = -1;
+    for (int i = 0; i < m_undo.count() && through < 0; ++i)
+        if (m_undo.command(i) == step)
+            through = i;
+    for (int i = 0; i <= through; ++i)
+        if (TileEditCommand* older = tileStep(i); older && !older->pixelsLetGo())
+            older->letPixelsGo();
 }
 
 // Only the step below the current one is looked at: steps are let go from the oldest, so every step under a let-go one is too.
 bool Document::undoLetGo() const {
-    const int index = m_undo.index();
-    const auto* step = index > 0 ? dynamic_cast<const TileEditCommand*>(m_undo.command(index - 1)) : nullptr;
+    const TileEditCommand* step = tileStep(m_undo.index() - 1);
     return step && step->pixelsLetGo();
 }
 
@@ -298,18 +347,31 @@ void Document::setMaskTarget(bool mask) {
     emit maskTargetChanged(mask);
 }
 
+// A step on disk is read back before the stack moves: one that can't be read is let go, with the steps under it, and undo is
+// refused there as for any let-go step.
 EditResult<> Document::undo() {
     if (m_painting)
         return EditResult<>::failure(EditError::StrokeInProgress);
+    catchUpUndoDisk();
     if (undoLetGo())
         return EditResult<>::failure(EditError::UndoLetGo);
+    if (TileEditCommand* step = tileStep(m_undo.index() - 1); step && !step->bringBack(true)) {
+        letUndoGoThrough(step);
+        return EditResult<>::failure(EditError::UndoLetGo);
+    }
     m_undo.undo();
     return {};
 }
 
+// A step let go is refused too: the disk's limit can reach steps undone, above the current one.
 EditResult<> Document::redo() {
     if (m_painting)
         return EditResult<>::failure(EditError::StrokeInProgress);
+    catchUpUndoDisk();
+    if (TileEditCommand* step = tileStep(m_undo.index()); step && (step->pixelsLetGo() || !step->bringBack(false))) {
+        letUndoGoThrough(step);
+        return EditResult<>::failure(EditError::UndoLetGo);
+    }
     m_undo.redo();
     return {};
 }
