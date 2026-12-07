@@ -134,8 +134,10 @@ A release takes its version from its GitHub tag. Publish a release on GitHub und
 build's version: About shows "Version 1.2.0 (abc1234)", with the commit it was built from, and the zip, RPM and AppImage are
 named for it. Nothing in the repository needs changing for a release. A tag in any other form, such as `v1.2.0-beta` (an RPM
 version can't hold a `-`), stops every job at configure with a message, before anything is packaged. Once the packages are
-attached, release.yml writes the release's version to `VERSION` and commits it to the default branch (`ci/record-release-version.sh`;
-only ever forward, so a fix released for an older version leaves it alone).
+attached, release.yml writes the release's version to `VERSION` and opens a pull request with it to the default branch
+(`ci/record-release-version.sh`; only ever forward, so a fix released for an older version leaves it alone). Merge it: the default
+branch takes changes only through pull requests, and its title carries `[skip ci]`, so the merge runs no checks. Opening it needs
+Settings › Actions › General › "Allow GitHub Actions to create and approve pull requests".
 
 Any other build names the version in `VERSION`, the last release, with `-dev` after it, for example "Version 1.2.0-dev": work
 after 1.2.0, not released. No build asks git anything. The commit comes from GitHub's `GITHUB_SHA`, so builds on GitHub show
