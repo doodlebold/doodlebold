@@ -114,9 +114,10 @@ At 500 px, Hair 1: 963 / 909 / 900 ms at 4 px, 893 / 903 / 900 at 8 px, the memo
 2,307 against 2,246 ms, 2,773 against 2,772 MiB. Without the cells the same stroke at 150 px was 1,289, 1,451, 1,840 and 2,111 ms
 behind. 4 px is ahead at the thin hairs at 150 px and level everywhere else; its filing is in those times, as it runs on the stroke's
 own thread. 16 px falls behind at the thin hairs. From Hair 50 a hair reaches wider than 8 px across, so 4 and 8 px make nearly the
-same grid. The grid holds at most a 4-byte start per 16 px² of a stamp's reach, and each hair once in every cell it reaches, as
-hairCoverage tests it (its box and run, 36 bytes), where the stroke keeps a record for every pixel the stamp reaches: the memory at
-most rose 2 to 6 MiB with those kept hairs, at 150 and 500 px.
+same grid. The grid holds at most a 4-byte start per 16 px² of a stamp's reach, each hair once as hairCoverage tests it (its box and
+run, 36 bytes), and a 4-byte place of a hair for every cell it reaches, where the stroke keeps a record for every pixel the stamp
+reaches. Keeping the 36 bytes in every cell instead was 4 % faster on Round Bristle but held 1.5 GB more with an imported map of
+70,000 hairs at 150 px.
 
 ### `kHairBytesBetweenLooks` (`StampTip.h`)
 

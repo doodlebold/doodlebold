@@ -947,7 +947,7 @@ float hairCoverage(const Stamp& stamp, float dx, float dy) {
         static_cast<std::size_t>(hairCellOf(dy, cells->fromY, cells->cellsPerPx)) * static_cast<std::size_t>(cells->columns) +
         static_cast<std::size_t>(hairCellOf(dx, cells->fromX, cells->cellsPerPx));
     for (std::uint32_t n = cells->starts[cell]; n < cells->starts[cell + 1]; ++n)
-        coverByHair(cells->hairs[n]);
+        coverByHair(cells->hairs[cells->filed[n]]);
     return most;
 }
 
@@ -962,14 +962,13 @@ std::shared_ptr<const Stamp::HairCells> hairCellsOf(const std::vector<Stamp::Hai
     if (hairs.empty())
         return nullptr;
     const float edge = hairEdgeOf(hairRadius);
-    std::vector<Stamp::HairCells::Hair> kept;
-    kept.reserve(hairs.size());
-    for (const Stamp::HairDot& dot : hairs)
-        kept.push_back(keptHairOf(dot, edge));
     auto cells = std::make_shared<Stamp::HairCells>();
+    cells->hairs.reserve(hairs.size());
+    for (const Stamp::HairDot& dot : hairs)
+        cells->hairs.push_back(keptHairOf(dot, edge));
     cells->fromX = cells->fromY = std::numeric_limits<float>::max();
     cells->toX = cells->toY = std::numeric_limits<float>::lowest();
-    for (const Stamp::HairCells::Hair& box : kept) {
+    for (const Stamp::HairCells::Hair& box : cells->hairs) {
         cells->fromX = std::min(cells->fromX, box.left);
         cells->toX = std::max(cells->toX, box.right);
         cells->fromY = std::min(cells->fromY, box.top);
@@ -978,8 +977,9 @@ std::shared_ptr<const Stamp::HairCells> hairCellsOf(const std::vector<Stamp::Hai
     cells->cellsPerPx = 1.0f / std::max(2.0f * edge, kLeastHairCellPx);
     cells->columns = hairCellOf(cells->toX, cells->fromX, cells->cellsPerPx) + 1;
     cells->rows = hairCellOf(cells->toY, cells->fromY, cells->cellsPerPx) + 1;
-    // Each hair's cells, counted, then filed in the hairs' order: so each cell's list keeps their order. A cell holds its hairs as
-    // hairCoverage tests them, so a pixel reads one run of memory, not a place and then the hair.
+    // Each hair's cells, counted, then filed in the hairs' order: so each cell's list keeps their order. The hairs are kept once, as
+    // hairCoverage tests them, and the cells hold their places: kept in every cell instead, an imported map of 70,000 hairs held
+    // 1.6 GB more at a 150 px stroke's most.
     const auto eachCellOf = [&](const Stamp::HairCells::Hair& box, const auto& visit) {
         const int left = hairCellOf(box.left, cells->fromX, cells->cellsPerPx),
                   right = hairCellOf(box.right, cells->fromX, cells->cellsPerPx);
@@ -990,13 +990,13 @@ std::shared_ptr<const Stamp::HairCells> hairCellsOf(const std::vector<Stamp::Hai
                 visit(static_cast<std::size_t>(row) * static_cast<std::size_t>(cells->columns) + static_cast<std::size_t>(column));
     };
     cells->starts.assign(static_cast<std::size_t>(cells->columns) * static_cast<std::size_t>(cells->rows) + 1, 0);
-    for (const Stamp::HairCells::Hair& hair : kept)
+    for (const Stamp::HairCells::Hair& hair : cells->hairs)
         eachCellOf(hair, [&](std::size_t cell) { ++cells->starts[cell + 1]; });
     std::partial_sum(cells->starts.begin(), cells->starts.end(), cells->starts.begin());
-    cells->hairs.resize(cells->starts.back());
+    cells->filed.resize(cells->starts.back());
     std::vector<std::uint32_t> next(cells->starts.begin(), cells->starts.end() - 1);
-    for (const Stamp::HairCells::Hair& hair : kept)
-        eachCellOf(hair, [&](std::size_t cell) { cells->hairs[next[cell]++] = hair; });
+    for (std::size_t i = 0; i < cells->hairs.size(); ++i)
+        eachCellOf(cells->hairs[i], [&](std::size_t cell) { cells->filed[next[cell]++] = static_cast<std::uint32_t>(i); });
     return cells;
 }
 

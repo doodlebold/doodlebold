@@ -75,13 +75,14 @@ struct Stamp {
         float fromX = 0.0f, fromY = 0.0f, toX = 0.0f, toY = 0.0f;  // px from the stamp's centre: no hair reaches past these
         float cellsPerPx = 0.0f;
         int columns = 0, rows = 0;
-        std::vector<std::uint32_t> starts;  // each cell's first place in `hairs`, row after row, and one past the last cell's
+        std::vector<std::uint32_t> starts;  // each cell's first place in `filed`, row after row, and one past the last cell's
+        std::vector<std::uint32_t> filed;  // each cell's hairs, as places in `hairs`, in their order
         // A hair as hairCoverage tests it, worked out once: its box, past which it covers nothing, and its run.
         struct Hair {
             float left, right, top, bottom;
             float fromX, fromY, runX, runY, runSquared;
         };
-        std::vector<Hair> hairs;  // each cell's, in their order in Stamp::hairs
+        std::vector<Hair> hairs;  // Stamp::hairs as hairCoverage tests them, in their order
     };
     std::shared_ptr<const HairCells> hairCells{};  // none without hairs
     float nominalRadius = 0.0f;  // the tip's radius here before its outline's insets: a blot map's cone is measured from it
