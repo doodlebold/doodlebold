@@ -42,10 +42,11 @@ public:
     // `onFrame` is called on the worker's thread, each time there's something new to take. Destroying the worker drops whatever it
     // hasn't got to yet.
     // `stillFits`, if given, is asked before each lot of samples is laid: once it says no, no more samples are laid, though the
-    // stroke still ends as usual, so a stroke can't take more memory than there is.
+    // stroke still ends as usual, so a stroke can't take more memory than there is. `hairsFit`, if given, is asked before a bristle
+    // stamp's hairs are made (StampWalk::setHairsFit), and its no counts as stillFits' does.
     StrokeWorker(const RoundTip& tip, StrokePaint paint, TiledImage before, std::optional<SelectionMask> selection,
                  std::function<void()> onFrame, std::function<bool()> stillFits = {}, std::function<bool()> memoryPressed = {},
-                 std::function<bool()> mayGroupDabs = {});
+                 std::function<bool()> mayGroupDabs = {}, std::function<bool(std::int64_t)> hairsFit = {});
     ~StrokeWorker();
     StrokeWorker(const StrokeWorker&) = delete;
     StrokeWorker& operator=(const StrokeWorker&) = delete;
@@ -112,6 +113,7 @@ private:
     std::function<bool()> m_stillFits;
     std::function<bool()> m_memoryPressed;
     std::function<bool()> m_mayGroupDabs;
+    std::function<bool(std::int64_t)> m_hairsFit;
     QRect m_unshownArea;
     std::unordered_set<TileCoord, TileCoordHash> m_unshownTiles;
     std::int64_t m_newestLaidUs = 0;

@@ -55,7 +55,9 @@ public:
     void setMemoryGuard(std::function<bool()> stillFits) { m_stillFits = std::move(stillFits); }
     void setMemoryPressed(std::function<bool()> pressed) { m_memoryPressed = std::move(pressed); }
     void setMayGroupDabs(std::function<bool()> mayGroup) { m_mayGroupDabs = std::move(mayGroup); }
-    bool ranOutOfMemory() const { return m_worker && m_worker->ranOutOfMemory(); }
+    // Asked before a bristle stamp's hairs are made (StampWalk::setHairsFit): its no counts as the memory guard's.
+    void setHairsFit(std::function<bool(std::int64_t)> fits) { m_hairsFit = std::move(fits); }
+    bool ranOutOfMemory() const { return (m_worker && m_worker->ranOutOfMemory()) || m_hairsRefused; }
     bool hasUnshown() const { return m_worker && m_worker->hasFrame(); }
     QRect showNow();
     // The blocks the last frame shown had in place of tiles (StrokeFrame), and their level; taking them leaves none.
@@ -120,6 +122,8 @@ private:
     std::function<bool()> m_stillFits;
     std::function<bool()> m_memoryPressed;
     std::function<bool()> m_mayGroupDabs;
+    std::function<bool(std::int64_t)> m_hairsFit;
+    bool m_hairsRefused = false;  // painting on the caller's thread, hairsFit said no
     std::function<void()> m_whileCatchingUp;
     std::unique_ptr<StrokeWorker> m_worker;
     // The last stroke's thread and records, being freed on a thread of their own once it ended (end()).

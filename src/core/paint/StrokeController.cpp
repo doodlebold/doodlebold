@@ -79,6 +79,7 @@ void StrokeController::fitToMemory() {
         m_engine.setMemoryGuard({});
         m_engine.setMemoryPressed({});
         m_engine.setMayGroupDabs({});
+        m_engine.setHairsFit({});
         return;
     }
     // While it's painted, what it holds between dabs must leave room for the next dab's own.
@@ -90,6 +91,9 @@ void StrokeController::fitToMemory() {
     m_engine.setMemoryPressed([packFrom] { return stroke_memory::heldBytes() > packFrom; });
     // A dab grouped from what's waiting reaches many new tiles at once, which the looks between lots don't see coming: with memory to spare only.
     m_engine.setMayGroupDabs([usable = m_usableMemory] { return stroke_memory::heldBytes() < usable / 4 * 3; });
+    // A bristle stamp's hairs can be tens of MB with an imported map, and a lot makes many stamps: they're looked at before they're
+    // made, as the lots are.
+    m_engine.setHairsFit([usable = m_usableMemory](std::int64_t bytes) { return stroke_memory::heldBytes() + bytes <= usable; });
 }
 
 bool StrokeController::stillFits() {

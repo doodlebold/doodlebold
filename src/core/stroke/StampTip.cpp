@@ -806,11 +806,14 @@ void StampWalk::withHairs(Stamp& stamp, QPointF heading, const Place& here, doub
     }
     // The wander goes on with the path, and the faster the more the map turns: by the arc the map's edge sweeps.
     advanceWander(step + headingStep * spread);
-    auto dots = std::make_shared<std::vector<Stamp::HairDot>>();
+    // Past the memory the stroke may use, the hairs are laid nowhere from here on, as where they're cut: the stroke stops.
+    if (!hairsStillFit())
+        cut = true;
+    m_hairRuns.clear();
     float reach = 0.0f;
     const auto addRun = [&](QPointF from, QPointF to) {
         const QPointF a = from - stamp.centre, b = to - stamp.centre;
-        dots->push_back({static_cast<float>(b.x()), static_cast<float>(b.y()), static_cast<float>(a.x()), static_cast<float>(a.y())});
+        m_hairRuns.push_back({static_cast<float>(b.x()), static_cast<float>(b.y()), static_cast<float>(a.x()), static_cast<float>(a.y())});
         reach = std::max({reach, static_cast<float>(maths::hypot(a.x(), a.y())), static_cast<float>(maths::hypot(b.x(), b.y()))});
     };
     for (std::size_t i = 0; i < m_hairs.size(); ++i) {
@@ -846,12 +849,13 @@ void StampWalk::withHairs(Stamp& stamp, QPointF heading, const Place& here, doub
     m_hairCentre = stamp.centre;
     m_hairSpread = spread;
     m_hairHeading = headingTurn;
-    stamp.hairs = std::move(dots);
+    stamp.hairs = std::make_shared<const std::vector<Stamp::HairDot>>(m_hairRuns.begin(), m_hairRuns.end());  // at its size
     // Hair Min: the hair's width follows the size's pressure, from Hair Min's share of it at none to all of it at full.
     stamp.hairRadius = static_cast<float>(m_tip.hairRadius *
                                           pressureShare(stamp.pressure, m_tip.hairFollowsPressure, m_tip.hairLeast, m_tip.hairSensitivity));
     stamp.formReach = reach + stamp.hairRadius + 1.0f;  // and a pixel's antialiasing
     stamp.hairCells = hairCellsOf(*stamp.hairs, stamp.hairRadius);
+    m_hairBytesLast = hairBytesOf(stamp);
     if (!m_tip.eachStampAlone && stamp.opacity > 0.0f && stamp.opacity < 1.0f) {  // the Marker's is a ceiling, whatever crosses it
         // Its tone as at Hair Min 0, which changes only the hair's width: on the reference's Brush
         // with a light touch a whole-width hair stays as dark (its plates 15.67 / 24.81 -> 7.68 /
@@ -864,6 +868,20 @@ void StampWalk::withHairs(Stamp& stamp, QPointF heading, const Place& here, doub
     stamp.opacity *= lighter;
     if (stamp.share > 0.0f)
         stamp.share *= lighter;
+}
+
+// Whether this stamp's hairs may be made: asked of hairsFit once the stamps since the last look are expected to hold
+// kHairBytesBetweenLooks, each as much as the last one held. Once it says no, never again.
+bool StampWalk::hairsStillFit() {
+    if (m_hairsRefused || !m_hairsFit)
+        return !m_hairsRefused;
+    const std::int64_t next = m_hairBytesLast > 0 ? m_hairBytesLast : static_cast<std::int64_t>(m_hairs.size() * sizeof(Stamp::HairDot));
+    m_hairBytesSinceLook += next;
+    if (m_hairBytesSinceLook < kHairBytesBetweenLooks)
+        return true;
+    m_hairBytesSinceLook = 0;
+    m_hairsRefused = !m_hairsFit(next);
+    return !m_hairsRefused;
 }
 
 double StampWalk::hairToneExponent() const {
@@ -928,6 +946,13 @@ float hairCoverage(const Stamp& stamp, float dx, float dy) {
     for (std::uint32_t n = cells->starts[cell]; n < cells->starts[cell + 1]; ++n)
         coverByHair((*stamp.hairs)[cells->hairs[n]], dx, dy, edge, most);
     return most;
+}
+
+std::int64_t hairBytesOf(const Stamp& stamp) {
+    std::size_t bytes = stamp.hairs ? stamp.hairs->capacity() * sizeof(Stamp::HairDot) : 0;
+    if (const Stamp::HairCells* cells = stamp.hairCells.get())
+        bytes += sizeof(*cells) + cells->starts.capacity() * sizeof(cells->starts[0]) + cells->hairs.capacity() * sizeof(cells->hairs[0]);
+    return static_cast<std::int64_t>(bytes);
 }
 
 std::shared_ptr<const Stamp::HairCells> hairCellsOf(const std::vector<Stamp::HairDot>& hairs, float hairRadius) {

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 #include <tuple>
@@ -174,6 +175,13 @@ float hairCoverage(const Stamp& stamp, float dx, float dy);
 // hairCoverage overlaps: hairCoverage then tests only the hairs of a pixel's cell, the same ones that would pass, in the same order.
 // Nothing for no hairs.
 std::shared_ptr<const Stamp::HairCells> hairCellsOf(const std::vector<Stamp::HairDot>& hairs, float hairRadius);
+// The bytes a stamp holds for its hairs: their runs and their cells.
+std::int64_t hairBytesOf(const Stamp& stamp);
+// What a stroke's stamps may be expected to hold for their hairs between two looks at whether more still fits (StampWalk::setHairsFit),
+// bytes. A look reads the process's memory, about a microsecond: at 32 MiB the stamps of a map of 70 hairs, 2 to 10 KB each, look a few
+// times a stroke, and those of a map of a million hairs, about 37 MB each, before every stamp. What's made unseen between two looks
+// stays well inside the 256 MiB at least that a stroke keeps back (stroke_memory::usableBytes).
+inline constexpr std::int64_t kHairBytesBetweenLooks = std::int64_t{32} << 20;
 // The share of the pixel a stamp's outline covers `distance` px from its centre: the shape stampMark gives.
 float outlineShareOf(const Stamp& stamp, float distance);
 // With a skirt, the share of its density a stamp lays `outside` px past its radius, where its outline is half: 1 there, falling to 0
@@ -377,6 +385,9 @@ public:
     // The rest when the pen lifts.
     std::vector<Stamp> end();
     std::vector<Stamp> endStamps();
+    // With bristles, asked now and then before a stamp's hairs are made whether that many bytes more still fit in the memory the stroke
+    // may use (StrokeController::fitToMemory): once it says no, that stamp and every later one take no hairs, so they lay nothing.
+    void setHairsFit(std::function<bool(std::int64_t)> fits) { m_hairsFit = std::move(fits); }
 
 private:
     struct Place {
@@ -431,11 +442,17 @@ private:
     };
     void beginHairs(const InputSample& first);
     void withHairs(Stamp& stamp, QPointF heading, const Place& here, double densityShare);
+    bool hairsStillFit();
     QPointF hairAt(std::size_t i, QPointF centre, double turn, double spread, QPointF wander) const;
     QPointF wanderOf(std::size_t i) const;
     void advanceWander(double by);
     double hairToneExponent() const;
     std::vector<HairTrack> m_hairs;
+    std::vector<Stamp::HairDot> m_hairRuns;  // a stamp's runs as they're made, kept between stamps so each is copied out at its size
+    std::function<bool(std::int64_t)> m_hairsFit;
+    std::int64_t m_hairBytesLast = 0;  // what the last stamp's hairs held (hairBytesOf)
+    std::int64_t m_hairBytesSinceLook = 0;  // what the stamps since hairsFit was last asked were expected to hold
+    bool m_hairsRefused = false;  // hairsFit said no: the stamps take no hairs from then on
     bool m_hairsBegun = false;  // the hairs have a place at a stamp
     QPointF m_hairCentre;  // the last stamp's centre, its spread and the stroke's way there
     double m_hairSpread = 0.0;
@@ -475,6 +492,7 @@ private:
 class StampLayer {
 public:
     StampLayer(const StampTip& tip, bool onWorkers);
+    void setHairsFit(std::function<bool(std::int64_t)> fits) { m_walk.setHairsFit(std::move(fits)); }
 
     void begin(const InputSample& first, PressureShares shares);
     void add(const InputSample& sample, PressureShares shares);

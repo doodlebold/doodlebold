@@ -121,6 +121,8 @@ public:
     // Called between a pen event's dabs, on a tip that mixes (after readFrom).
     void setBetweenDabs(std::function<void()> betweenDabs);
     void setMemoryPressed(std::function<bool()> pressed);
+    // StampWalk::setHairsFit, after readFrom.
+    void setHairsFit(const std::function<bool(std::int64_t)>& fits);
     void end(StrokeBuffer& buffer) override;
     // The area painted since the last call.
     QRect takeDirty();

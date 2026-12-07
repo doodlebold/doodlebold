@@ -2514,6 +2514,91 @@ TEST(Bristles, AHairThatSwingsBackIsLaidWhole) {
     EXPECT_GT(backwards, 0) << "the turn swings the hair back";
 }
 
+namespace {
+
+// A bristle map of `count` hairs spread over the map, the same every time.
+std::shared_ptr<Bristles> manyHairs(std::size_t count) {
+    auto bristles = std::make_shared<Bristles>();
+    const auto side = static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(count))));
+    for (std::size_t i = 0; i < count; ++i)
+        bristles->hairs.push_back({2.0 * (static_cast<double>(i % side) + 0.5) / static_cast<double>(side) - 1.0,
+                                   2.0 * (static_cast<double>(i / side) + 0.5) / static_cast<double>(side) - 1.0});
+    return bristles;
+}
+
+// A straight stroke of a bristle tip `radius` px across its radius, `length` px long, its stamps in order; `fits` asked as
+// StampWalk::setHairsFit says.
+std::vector<Stamp> bristleWalk(std::size_t hairs, double radius, double length, std::function<bool(std::int64_t)> fits = {}) {
+    StampTip tip{radius, 1.0, kEdgePresets - 1, 0.0};
+    tip.bristles = manyHairs(hairs);
+    tip.bristleSpread = radius;
+    tip.hairRadius = 0.5;
+    StampWalk walk(tip);
+    walk.setHairsFit(std::move(fits));
+    walk.begin(pen(0.0, 0.0, 1.0), {});
+    std::vector<Stamp> stamps;
+    for (double x = 10.0; x <= length; x += 10.0)
+        for (const Stamp& stamp : walk.add(pen(x, 0.0, 1.0), {}))
+            stamps.push_back(stamp);
+    for (const Stamp& stamp : walk.end())
+        stamps.push_back(stamp);
+    return stamps;
+}
+
+}
+
+// What a stamp holds for its hairs grows with the map's hairs, and its list of them is made at its size, not doubled as it grew.
+TEST(Bristles, AStampHoldsMoreForMoreHairs) {
+    std::int64_t before = 0;
+    for (const std::size_t hairs : {std::size_t(10), std::size_t(100), std::size_t(1000)}) {
+        const std::vector<Stamp> stamps = bristleWalk(hairs, 20.0, 100.0);
+        ASSERT_GT(stamps.size(), 2u);
+        const Stamp& stamp = stamps[stamps.size() / 2];
+        EXPECT_EQ(stamp.hairs->capacity(), stamp.hairs->size());
+        const std::int64_t bytes = hairBytesOf(stamp);
+        EXPECT_GE(bytes, static_cast<std::int64_t>(hairs * sizeof(Stamp::HairDot)));
+        EXPECT_GT(bytes, before) << hairs << " hairs";
+        before = bytes;
+    }
+}
+
+// Once the stroke's memory says the next stamp's hairs don't fit, that stamp and every later one take none, so they lay nothing: the
+// stroke stops there. It's asked with what the stamp before held.
+TEST(Bristles, AStrokeTakesNoMoreHairsOnceTheyDontFit) {
+    std::vector<std::int64_t> asked;
+    const std::vector<Stamp> stamps = bristleWalk(2000, 20.0, 4000.0, [&](std::int64_t bytes) {
+        asked.push_back(bytes);
+        return asked.size() < 3;
+    });
+    ASSERT_EQ(asked.size(), 3u) << "asked again until it said no, and never after";
+    const auto refused = std::ranges::find_if(stamps, [](const Stamp& stamp) { return stamp.hairs->empty(); });
+    ASSERT_NE(refused, stamps.end());
+    ASSERT_NE(refused, stamps.begin());
+    EXPECT_EQ(asked.back(), hairBytesOf(*(refused - 1))) << "the bytes the last stamp held";
+    for (auto stamp = refused; stamp != stamps.end(); ++stamp) {
+        EXPECT_TRUE(stamp->hairs->empty());
+        EXPECT_FALSE(stamp->hairCells);
+        EXPECT_EQ(hairBytesOf(*stamp), 0);
+    }
+}
+
+// Between two looks the stamps make no more than kHairBytesBetweenLooks and one stamp's hairs: a lot of stamps can't run far past
+// what the stroke may hold before it's looked at.
+TEST(Bristles, AStrokeLooksAtItsHairsBeforeTheyRunFarPastALook) {
+    int looks = 0;
+    const std::vector<Stamp> stamps = bristleWalk(2000, 20.0, 4000.0, [&](std::int64_t) {
+        ++looks;
+        return true;
+    });
+    std::int64_t made = 0, most = 0;
+    for (const Stamp& stamp : stamps) {
+        made += hairBytesOf(stamp);
+        most = std::max(most, hairBytesOf(stamp));
+    }
+    ASSERT_GT(made, 2 * kHairBytesBetweenLooks) << "a stroke long enough to look more than once";
+    EXPECT_LE(made, (looks + 1) * (kHairBytesBetweenLooks + most));
+}
+
 // Hair Min: with Size on pressure a hair's width follows the size's pressure response, from Hair Min's share of its full width at
 // no pressure to all of it at full; at Hair Min 100 %, or with Size off pressure, it keeps its full width.
 TEST(Bristles, HairMinIsTheThinnestAHairGetsUnderALightTouch) {
