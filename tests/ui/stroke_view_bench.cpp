@@ -11,6 +11,8 @@
 // BENCH_STROKE=<n> plays only the log's nth pen stroke (from 0), <strokes> times, at the sizes in turn; BENCH_AS_RECORDED=1 paints it
 // where it was drawn, where otherwise its first place goes to the canvas's middle (for a log drawn on a canvas of the same size).
 // BENCH_LAYER=<png> paints on that picture, the canvas's size, as its layer over the white, where it starts empty otherwise.
+// BENCH_TILED_LAYER=<png> repeats that picture over the layer instead, for a canvas of any size, and BENCH_ADD_LAYERS=<n> adds that
+// many empty layers above it and paints on the top one.
 // BENCH_TOOL (pencil, brush, marker, water, eraser, blur, smudge), BENCH_MINSIZE (Min Size, %), BENCH_FORM, BENCH_TEXTURE (a built-in picture's name),
 // BENCH_FORM_STRENGTH and BENCH_TEXTURE_STRENGTH (their Strength, %; unset: the tool's starting values),
 // BENCH_STABILIZER (a level) and BENCH_ZOOM (instead of fitting the canvas in the view) set what it paints with; BENCH_FAST=1 shows it zoomed out without mipmaps, 0 with (unset: as the app starts);
@@ -697,6 +699,23 @@ int main(int argc, char** argv) {
     CanvasView& canvas = *view;
     ToolBox& tools = *toolBox;
     Document& doc = *canvas.document();
+    // BENCH_TILED_LAYER=<png>: that picture repeated over the whole layer, so a canvas of any size starts painted without a picture
+    // of its own size on disk. BENCH_ADD_LAYERS=<n>: that many empty layers added above it, the stroke painted on the top one.
+    if (qEnvironmentVariableIsSet("BENCH_TILED_LAYER")) {
+        const QImage picture(qEnvironmentVariable("BENCH_TILED_LAYER"));
+        if (picture.isNull()) {
+            std::fprintf(stderr, "BENCH_TILED_LAYER: %s isn't a picture\n", qPrintable(qEnvironmentVariable("BENCH_TILED_LAYER")));
+            return 2;
+        }
+        TiledImage* layer = doc.paintTarget(doc.currentLayerId()).value();
+        for (int y = 0; y < doc.size().height(); y += picture.height())
+            for (int x = 0; x < doc.size().width(); x += picture.width())
+                layer->writeImage(picture, {x, y});
+        doc.notifyPixelsChanged(doc.currentLayerId(), doc.rect());
+    }
+    for (int added = 0; added < qEnvironmentVariableIntValue("BENCH_ADD_LAYERS"); ++added)
+        if (!doc.addLayer().ok())
+            std::fprintf(stderr, "BENCH_ADD_LAYERS: a layer couldn't be added\n");
     // A compositor can take a moment to show the window, and the canvas only has its GL once it's shown.
     QElapsedTimer shown;
     shown.start();
