@@ -3,6 +3,7 @@
 #include "core/paint/StrokeMemory.h"
 #include "core/util/AppIdentity.h"
 
+#include <QDir>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -93,6 +94,26 @@ AppOptions::UndoPlace undoPlaceNamed(const QString& name, AppOptions::UndoPlace 
     return fallback;
 }
 
+// Paths are compared as the file system does: without case on Windows only.
+#ifdef Q_OS_WIN
+constexpr Qt::CaseSensitivity kPathCase = Qt::CaseInsensitive;
+#else
+constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
+#endif
+
+QString cleanAbsolute(const QString& folder) {
+    return QDir::cleanPath(QDir(QDir::fromNativeSeparators(folder.trimmed())).absolutePath());
+}
+
+// A recovery folder that is the undo folder, or inside it, would lose a crashed run's copies to the next start's cleanup of the
+// undo runs (UndoDisk::removeLeftovers), which deletes every run there whose lock is free. A folder that holds the undo folder,
+// such as the app's data folder, is safe: recovery looks only at <folder>/run-*, and the undo runs are in <folder>/undo/run-*.
+bool inUndoFolder(const QString& folder) {
+    const QString undo = cleanAbsolute(AppOptions::undoFolder());
+    const QString f = cleanAbsolute(folder);
+    return f.compare(undo, kPathCase) == 0 || f.startsWith(undo + QLatin1Char('/'), kPathCase);
+}
+
 Qt::KeyboardModifier HeldKeys::* partnerOf(Qt::KeyboardModifier HeldKeys::* member) {
     if (member == &HeldKeys::zoom)
         return &HeldKeys::rotate;
@@ -148,7 +169,7 @@ AppOptions::Values AppOptions::clamped(Values v) {
     v.held = clampedHeld(v.held);
     v.recoveryMinutes = std::clamp(v.recoveryMinutes, kLeastRecoveryMinutes, kMostRecoveryMinutes);
     v.recoveryCopiesKept = std::clamp(v.recoveryCopiesKept, kLeastRecoveryCopiesKept, kMostRecoveryCopiesKept);
-    if (v.recoveryFolder.trimmed().isEmpty())
+    if (v.recoveryFolder.trimmed().isEmpty() || inUndoFolder(v.recoveryFolder))
         v.recoveryFolder = defaultRecoveryFolder();
     if (v.customMemoryGB > 0.0) {
         const double most = std::max(kLeastMemoryGB, std::floor(machineMemoryGB() / kMemoryStepGB) * kMemoryStepGB);

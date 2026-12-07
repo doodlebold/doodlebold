@@ -21,6 +21,7 @@
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QRadioButton>
@@ -425,6 +426,17 @@ TEST_F(OptionsTest, AStartDeletesTheUndoFilesACrashedRunLeft) {
     QCoreApplication::processEvents();
     EXPECT_FALSE(QDir(crashed).exists());
     EXPECT_TRUE(QDir(ownRun).exists());
+}
+
+// The start deletes the undo runs a crash left, so the recovery copies are never kept in the undo folder.
+TEST_F(OptionsTest, TheUndoFolderAsRecoveryFolderGivesTheDefaultBack) {
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    find<QLineEdit>(dlg, "recoveryFolderEdit")->setText(QDir::toNativeSeparators(AppOptions::undoFolder()));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(window->options()->values().recoveryFolder, AppOptions::defaultRecoveryFolder());
+    EXPECT_EQ(AppOptions().values().recoveryFolder, AppOptions::defaultRecoveryFolder());
 }
 
 TEST_F(OptionsTest, MinimumPressureReachesTheBrushOptions) {

@@ -81,7 +81,8 @@ public:
         bool saveRecoveryCopies = true;
         int recoveryMinutes = kDefaultRecoveryMinutes;  // how often, kLeastRecoveryMinutes … kMostRecoveryMinutes
         int recoveryCopiesKept = kDefaultRecoveryCopiesKept;  // of each canvas, kLeastRecoveryCopiesKept … kMostRecoveryCopiesKept
-        QString recoveryFolder;  // empty until clamped, which gives defaultRecoveryFolder()
+        // Empty until clamped, which gives defaultRecoveryFolder(); so does the undo folder or a folder inside it.
+        QString recoveryFolder;
         bool operator==(const Values&) const = default;
     };
 
@@ -126,7 +127,8 @@ public:
     // A "recovery" folder in the app's local data folder.
     static QString defaultRecoveryFolder();
     // The "undo" folder beside it, where the undo steps kept on disk go. Fixed, so it is never a slow or backed-up drive the
-    // recovery copies were sent to.
+    // recovery copies were sent to. The recovery folder is never it or inside it (clamped): the start deletes what crashed runs
+    // left there.
     static QString undoFolder();
     static std::int64_t undoDiskBytes(const Values& values);
 

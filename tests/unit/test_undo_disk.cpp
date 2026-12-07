@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QLockFile>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include <gtest/gtest.h>
@@ -458,4 +459,36 @@ TEST(UndoDisk, SwitchingToRamOnlyKeepsTheStepsOnDiskReadable) {
     const auto refused = doc.undo();
     ASSERT_FALSE(refused);
     EXPECT_EQ(refused.error(), EditError::UndoLetGo);
+}
+
+namespace {
+
+QString recoveryFolderClamped(const QString& folder) {
+    AppOptions::Values v;
+    v.recoveryFolder = folder;
+    return AppOptions::clamped(v).recoveryFolder;
+}
+
+}
+
+// The owner's decision: the start deletes the undo runs a crash left, so recovery copies are never kept among them.
+TEST(RecoveryFolder, TheUndoFolderOrOneInsideItGivesTheDefault) {
+    QStandardPaths::setTestModeEnabled(true);
+    const QString undo = AppOptions::undoFolder();
+    const QString fallback = AppOptions::defaultRecoveryFolder();
+    EXPECT_EQ(recoveryFolderClamped(undo), fallback);
+    EXPECT_EQ(recoveryFolderClamped(undo + QStringLiteral("/copies")), fallback);
+    EXPECT_EQ(recoveryFolderClamped(undo + QStringLiteral("/")), fallback);
+    EXPECT_EQ(recoveryFolderClamped(undo + QStringLiteral("/copies/")), fallback);
+    EXPECT_EQ(recoveryFolderClamped(undo + QStringLiteral("/../undo/copies")), fallback);
+    EXPECT_EQ(recoveryFolderClamped(QDir::toNativeSeparators(undo)), fallback);
+}
+
+TEST(RecoveryFolder, ASiblingOrAFolderHoldingTheUndoFolderIsKept) {
+    QStandardPaths::setTestModeEnabled(true);
+    const QString undo = AppOptions::undoFolder();
+    EXPECT_EQ(recoveryFolderClamped(undo + QStringLiteral("2")), undo + QStringLiteral("2"));
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    EXPECT_EQ(recoveryFolderClamped(data), data) << "it looks only at its own run-* folders, not at undo/run-*";
+    EXPECT_EQ(recoveryFolderClamped(undo + QStringLiteral("/..")), undo + QStringLiteral("/..")) << "the data folder, by another name";
 }
