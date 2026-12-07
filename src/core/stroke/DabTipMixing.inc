@@ -49,7 +49,10 @@ StampMark DabPainter::dabMark(const Dab& dab, int x, int y, const std::vector<Ba
                 *oneStroke += oneStrokeDensity(m_tip.pictureFullAt, mark.paint / m_tip.form->strength()) * outline * across;
                 continue;
             }
-            total.paint += densityOf(m_stamps[i].opacity, mark.paint) * mark.shape * acrossFactor(m_stamps[i], dx, dy);
+            // A form's paint is 1 wherever its round mark is whole and, at Strength 1 as a bristle map's stand-in form is, past its
+            // outline too: the stamp's own density for paint 1, kept, in place of working it out again.
+            const float density = mark.paint == 1.0f ? whole.paint : densityOf(m_stamps[i].opacity, mark.paint);
+            total.paint += density * mark.shape * acrossFactor(m_stamps[i], dx, dy);
             total.shape = std::max(total.shape, mark.shape);
             if ((m_mixing.passLength > 0.0 && withPasses) || m_mixing.outlineAlongPath)
                 total.passed += passOf(m_stamps[i], whole, std::sqrt(distanceSquared), mark.shape);

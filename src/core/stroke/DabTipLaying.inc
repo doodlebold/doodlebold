@@ -459,8 +459,12 @@ StampMark DabPainter::formedMark(const Stamp& stamp, float dx, float dy) const {
         mark.shape = mark.paint > 0.0f ? 1.0f : 0.0f;
         return mark;
     }
-    if (distance < outerOf(stamp))
-        mark = stampMark(stamp, m_tip.edge, distance, headingCosine(stamp, dx, dy, distance));
+    if (const float outer = outerOf(stamp); distance < outer) {
+        // Inside the round stamp's whole part, as most of a bristle stamp's pixels are, its mark is paint 1 and shape 1.
+        const float cosine = headingCosine(stamp, dx, dy, distance);
+        mark =
+            stampMarkWhole(stamp, outer - distance, cosine) ? StampMark{1.0f, 1.0f, 0.0f} : stampMark(stamp, m_tip.edge, distance, cosine);
+    }
     const float picture = stamp.hairs ? hairCoverage(stamp, dx, dy) : form.at(dx, dy, stamp.radius);
     mark.shape = mark.shape + (picture - mark.shape) * form.strength();
     mark.paint = mark.paint + (1.0f - mark.paint) * form.strength();
