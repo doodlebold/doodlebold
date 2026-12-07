@@ -6,6 +6,7 @@
 //   doodlebold_big_canvas_bench <side px> <stroke.jsonl> [--cores <n>] [--tool <name>] [--size <px>] [--stroke-only] [--no-limit]
 //                              [--usable <MiB>] [--background] [--live] [--stroke <n>] [--scale <factor>] [--min-size <percent>]
 //                              [--layer <png>] [--stabilizer <level>] [--all-pressures] [--mouse] [--dump <file>] [--frames <dir>] [--before fill-clear|painted-undone]
+//                              [--slot <file>] [--full-pressure <percent>] [--busy <n>] [--save-during <folder>]
 //
 // --tool and --size paint another tool (its key, "watercolor") or size in place of the 4000 px Marker;
 // --stroke-only stops after the stroke, for its memory alone; --no-limit paints it whatever memory it takes, to measure that;
@@ -22,6 +23,21 @@
 // still apply), and --full-pressure sets Options' "Full pressure at", in %.
 // --frames saves each update of the picture, scaled to 1000 px across, as numbered PNGs in the folder, to look at what a painter sees
 // (it slows the replay a little, so it's for the look, not for timing).
+// --busy keeps that many threads of the bench's own spinning at the interface's priority while each --live stroke plays, standing for
+// other programs keeping the processor busy. They aren't quite another program: the desktop shares the processor between apps by
+// cgroup, so threads inside the bench's own process compete with the stroke's threads as one app's threads do, where another app's
+// would be weighed against the whole of Doodlebold. On 16 threads, the starting Brush at 150 px crossing 15000 px, 8 of them left it
+// as far behind as 8 shells spinning in the desktop's own cgroup (ink 208 to 225 against 222 to 224 ms at the median), but 16 left it
+// 14 s behind against those shells' 2.5 s, as with every thread taken the stroke's lowered threads lose to them inside one process:
+// for a full machine, spin in another cgroup instead. Their CPU is left out of cpu_s and printed as busy_cpu_s.
+// --save-during writes a recovery copy of the canvas into that folder while each --live stroke plays, as RecoveryController does
+// through io::saveFile on a thread at the interface's priority: of the canvas as it was just before the pen went down, since the app
+// never takes a copy while a stroke paints, so this is a copy begun just before the stroke. It prints how long the save took; its CPU
+// is in cpu_s, as its own threads (parallelFor's) can't be told apart from the stroke's.
+// Give it a folder on a disk: in /tmp, often in memory, it would cost neither the disk's writes nor the memory it would take there.
+// Counts and times inside the painting (how many groups and dabs, the Brush's mask pass) need the painting code itself to count them,
+// which no bench switch reaches without adding to the app's painting code: count them with a probe added there by hand and never
+// committed.
 //
 // The stroke file's first stroke is stretched from the 3000 × 3000 canvas it was drawn on to the side given, as
 // tests/fixtures/reference/strokes/recorded-c5-3k.jsonl is.
@@ -39,14 +55,18 @@
 #include "core/util/CpuCores.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
 #include <QTemporaryDir>
 
+#include <pthread.h>
 #include <sys/resource.h>
+#include <time.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -122,6 +142,8 @@ struct Options {
     int viewLevel = 0;  // --view-level, the stroke shown as for a view zoomed out by 2^this
     std::optional<BrushSettings> slot;  // --slot, a painter's own tool in place of the tool's starting settings
     int fullPressure = 100;  // --full-pressure, %: the pen's pressure that counts as full (Options)
+    int busy = 0;  // --busy, threads of the bench's own kept spinning while a --live stroke plays
+    QString saveDuring;  // --save-during, the folder a recovery copy is written to while a --live stroke plays
 };
 
 Options optionsFrom(int argc, char** argv) {
@@ -159,6 +181,10 @@ Options optionsFrom(int argc, char** argv) {
             }
         } else if (arg == "--full-pressure") {
             options.fullPressure = std::atoi(argv[++i]);
+        } else if (arg == "--busy") {
+            options.busy = std::atoi(argv[++i]);
+        } else if (arg == "--save-during") {
+            options.saveDuring = QString::fromLocal8Bit(argv[++i]);
         } else if (arg == "--usable") {
             options.usableMiB = std::atoll(argv[++i]);
         } else if (arg == "--tool") {
@@ -235,6 +261,86 @@ double cpuSeconds(int who) {
     return double(used.ru_utime.tv_sec + used.ru_stime.tv_sec) + double(used.ru_utime.tv_usec + used.ru_stime.tv_usec) / 1e6;
 }
 
+// How long --busy's threads spin before the pen goes down, so every one is running when it does: as long as busy.sh waits after
+// starting its shells, which this stands for.
+constexpr std::chrono::milliseconds kBusySettle{500};
+
+// --busy: threads that do nothing but spin, at the priority the bench's main thread has, the interface's.
+class BusyThreads {
+public:
+    explicit BusyThreads(int count) {
+        for (int i = 0; i < count; ++i)
+            m_threads.emplace_back([this] {
+                while (!m_stop.load(std::memory_order_relaxed)) {
+                }
+            });
+        if (count > 0)
+            std::this_thread::sleep_for(kBusySettle);
+    }
+    ~BusyThreads() {
+        m_stop = true;
+        for (std::thread& thread : m_threads)
+            thread.join();
+    }
+    BusyThreads(const BusyThreads&) = delete;
+    BusyThreads& operator=(const BusyThreads&) = delete;
+
+    // The CPU they have taken so far, s: read from each thread's own clock, so the stroke's CPU can be told apart from theirs.
+    double cpuSeconds() {
+        double total = 0.0;
+        for (std::thread& thread : m_threads) {
+            clockid_t clock{};
+            timespec used{};
+            if (pthread_getcpuclockid(thread.native_handle(), &clock) == 0 && clock_gettime(clock, &used) == 0)
+                total += double(used.tv_sec) + double(used.tv_nsec) / 1e9;
+        }
+        return total;
+    }
+
+private:
+    std::atomic<bool> m_stop{false};
+    std::vector<std::thread> m_threads;
+};
+
+// --save-during: a recovery copy of the canvas as it is now, written on a thread of its own while the caller goes on. Made before the
+// pen goes down, as the app takes its copies only between strokes.
+class SaveDuring {
+public:
+    SaveDuring(const Document& doc, const QString& folder) {
+        if (folder.isEmpty())
+            return;
+        m_path = QDir(folder).filePath(QStringLiteral("save-during.doodle"));
+        m_startedUs = nowUs();
+        m_thread = std::thread([this, content = doc.content()] {
+            m_ok = io::saveFile(content, m_path, DoodleFormat()).ok();
+            m_endedUs = nowUs();
+        });
+    }
+    ~SaveDuring() {
+        if (m_thread.joinable())
+            m_thread.join();
+    }
+    SaveDuring(const SaveDuring&) = delete;
+    SaveDuring& operator=(const SaveDuring&) = delete;
+
+    // Waits for the copy, prints how long it took and when it ended against the pen going down at `penDownUs`, and removes it.
+    void finish(std::int64_t penDownUs) {
+        if (!m_thread.joinable())
+            return;
+        m_thread.join();
+        std::printf("save_during ok=%d save_ms=%.0f ended_after_pen_down_ms=%.0f file_mib=%.0f\n", m_ok ? 1 : 0,
+                    double(m_endedUs - m_startedUs) / 1000.0, double(m_endedUs - penDownUs) / 1000.0,
+                    double(QFileInfo(m_path).size()) / (1024.0 * 1024.0));
+        QFile::remove(m_path);
+    }
+
+private:
+    QString m_path;
+    std::thread m_thread;
+    bool m_ok = false;
+    std::int64_t m_startedUs = 0, m_endedUs = 0;
+};
+
 // --live: as recorded_strokes_bench plays a stroke, on any canvas, with what the view bench can't say without a screen.
 void paintLive(Document& doc, const RecordedStroke& stroke, const Options& options) {
     constexpr std::int64_t kFrameUs = 7000;
@@ -271,6 +377,8 @@ void paintLive(Document& doc, const RecordedStroke& stroke, const Options& optio
         (void)doc.setLayerProps(doc.currentLayerId(), props);
     }
     controller.paintInBackground([] {}, showFrame);
+    BusyThreads busy(options.busy);
+    const double busyStart = busy.cpuSeconds();
     const double cpuStart = cpuSeconds(RUSAGE_SELF), mainStart = cpuSeconds(RUSAGE_THREAD);
     const std::int64_t startUs = nowUs();
     const std::uint64_t firstMs = stroke.samples.front().timestampMs;
@@ -278,6 +386,7 @@ void paintLive(Document& doc, const RecordedStroke& stroke, const Options& optio
     constexpr double kCloneSourceLeft = 600.0;  // px
     if (options.tool == ToolType::Clone)
         controller.cloneStamp().setSource(stroke.samples.front().pos - QPointF(kCloneSourceLeft, 0.0));
+    SaveDuring save(doc, options.saveDuring);
     if (!controller.begin(stroke.samples.front(), options.colour, settingsFor(options), options.stabilizer).ok())
         return;
     controller.setViewLevel(options.viewLevel);
@@ -300,7 +409,8 @@ void paintLive(Document& doc, const RecordedStroke& stroke, const Options& optio
     const std::int64_t paintedUs = nowUs();
     controller.finish();
     const double finishMs = double(nowUs() - paintedUs) / 1000.0;
-    const double cpu = cpuSeconds(RUSAGE_SELF) - cpuStart, mainCpu = cpuSeconds(RUSAGE_THREAD) - mainStart;
+    const double busyCpu = busy.cpuSeconds() - busyStart;
+    const double cpu = cpuSeconds(RUSAGE_SELF) - cpuStart - busyCpu, mainCpu = cpuSeconds(RUSAGE_THREAD) - mainStart;
     std::vector<std::int64_t> gapsUs;
     for (std::size_t i = 1; i < shownAtUs.size(); ++i)
         gapsUs.push_back(shownAtUs[i] - shownAtUs[i - 1]);
@@ -319,12 +429,14 @@ void paintLive(Document& doc, const RecordedStroke& stroke, const Options& optio
     std::printf("live tool=%s px=%.0f used_px=%.0f side=%d cores=%d events=%zu drawn_ms=%.0f first_ink_ms=%.1f ink_med_ms=%.1f "
                 "ink_worst_ms=%.1f gap_med_ms=%.1f gap_p90_ms=%.1f gap_worst_ms=%.1f "
                 "after_lift_ms=%.1f finish_ms=%.1f updates=%zu updates_pen_down=%zu total_ms=%.0f cpu_s=%.2f main_cpu_s=%.2f peak_mib=%.0f "
-                "stopped=%d\n",
+                "stopped=%d busy=%d busy_cpu_s=%.2f\n",
                 qPrintable(toolTypeName(options.tool).replace(u' ', u'_')), options.sizePx, limitedTo, doc.size().width(),
                 cpu_cores::used(), stroke.samples.size(), double(stroke.samples.back().timestampMs - firstMs),
                 shownAtUs.empty() ? -1.0 : ms(shownAtUs.front() - startUs), inkUs.empty() ? -1.0 : ms(inkUs[inkUs.size() / 2]),
                 inkUs.empty() ? -1.0 : ms(inkUs.back()), ms(gapAt(0.5)), ms(gapAt(0.9)), ms(gapUs), ms(paintedUs - liftUs), finishMs,
-                shownAtUs.size(), updatesWithPenDown, ms(paintedUs - startUs), cpu, mainCpu, statusMiB("VmHWM:"), stopped ? 1 : 0);
+                shownAtUs.size(), updatesWithPenDown, ms(paintedUs - startUs), cpu, mainCpu, statusMiB("VmHWM:"), stopped ? 1 : 0,
+                options.busy, busyCpu);
+    save.finish(startUs);
 }
 
 // The picture repeated over the layer, for a stroke to have paint under it on a canvas of any size.
@@ -369,7 +481,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,
                      "usage: %s <side px> <stroke.jsonl> [--cores <n>] [--tool <name>] [--size <px>] [--stroke-only] [--no-limit] "
                      "[--usable <MiB>] [--background] [--live] [--stroke <n>] [--scale <factor>] [--min-size <percent>] [--layer <png>] "
-                     "[--stabilizer <level>] [--all-pressures] [--dilution <%%>] [--persistence <%%>] [--blending <%%>] [--dump <file>]\n",
+                     "[--stabilizer <level>] [--all-pressures] [--dilution <%%>] [--persistence <%%>] [--blending <%%>] [--dump <file>] "
+                     "[--slot <file>] [--full-pressure <%%>] [--busy <n>] [--save-during <folder>]\n",
                      argv[0]);
         return 2;
     }
