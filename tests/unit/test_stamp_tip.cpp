@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <random>
+#include <vector>
 
 using namespace doodlebold;
 
@@ -429,4 +431,139 @@ TEST(PaperGrain, ErasingTurnsAPaperAboutItsTopAndBottom) {
     EXPECT_FLOAT_EQ(turnedRangeOf(capped.copy(0, 0, 15, 16)).bottom, 0.0f) << "15 px wide: the bottom is black";
     EXPECT_FLOAT_EQ(range.turned(100.0f / 255.0f), 180.0f / 255.0f) << "160 - 100 + 2 x 60";
     EXPECT_FLOAT_EQ(turnedRangeOf(capped.copy(0, 0, 15, 16)).turned(200.0f / 255.0f), 0.0f) << "above its top with no bottom, nothing";
+}
+
+namespace {
+
+// Hairs as runs from a last place to a place, scattered over a square `spread` px from a stamp's centre, each run up to `run` px
+// long; half of them still (a hair landing), so there are dots and runs.
+std::vector<Stamp::HairDot> randomHairs(std::size_t count, float spread, float run, std::uint32_t seed) {
+    std::mt19937 random(seed);
+    std::uniform_real_distribution<float> place(-spread, spread), step(-run, run);
+    std::vector<Stamp::HairDot> hairs(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        Stamp::HairDot& hair = hairs[i];
+        hair.dx = place(random);
+        hair.dy = place(random);
+        hair.fromX = i % 2 ? hair.dx : hair.dx + step(random);
+        hair.fromY = i % 2 ? hair.dy : hair.dy + step(random);
+    }
+    return hairs;
+}
+
+Stamp bristleStamp(std::vector<Stamp::HairDot> hairs, float hairRadius) {
+    Stamp stamp;
+    stamp.hairs = std::make_shared<const std::vector<Stamp::HairDot>>(std::move(hairs));
+    stamp.hairRadius = hairRadius;
+    return stamp;
+}
+
+// The places worth testing a hair at: on each side of its box, just inside and just outside it, and at its middle.
+std::vector<QPointF> placesAround(const Stamp::HairDot& hair, float hairRadius) {
+    const float edge = hairRadius + 0.5f;  // as hairCoverage's
+    const std::array<float, 2> xs = {std::min(hair.dx, hair.fromX) - edge, std::max(hair.dx, hair.fromX) + edge};
+    const std::array<float, 2> ys = {std::min(hair.dy, hair.fromY) - edge, std::max(hair.dy, hair.fromY) + edge};
+    std::vector<QPointF> places = {{(hair.dx + hair.fromX) / 2.0f, (hair.dy + hair.fromY) / 2.0f}, {hair.dx, hair.dy}};
+    for (const float x : xs)
+        for (const float y : ys)
+            for (const float towards : {-1e9f, 1e9f})
+                places.emplace_back(std::nextafter(x, towards), std::nextafter(y, towards));
+    for (const float x : xs)
+        places.emplace_back(x, hair.dy);
+    for (const float y : ys)
+        places.emplace_back(hair.dx, y);
+    return places;
+}
+
+std::uint32_t bitsOf(float value) {
+    return std::bit_cast<std::uint32_t>(value);
+}
+
+// hairCoverage as it was before the hair cells, every hair tested: what both of its ways must give.
+float everyHairsCoverage(const Stamp& stamp, float dx, float dy) {
+    const float edge = stamp.hairRadius + 0.5f;
+    float most = 0.0f;
+    for (const Stamp::HairDot& dot : *stamp.hairs) {
+        if (most >= 1.0f || dx < std::min(dot.dx, dot.fromX) - edge || dx > std::max(dot.dx, dot.fromX) + edge ||
+            dy < std::min(dot.dy, dot.fromY) - edge || dy > std::max(dot.dy, dot.fromY) + edge)
+            continue;
+        const float runX = dot.dx - dot.fromX, runY = dot.dy - dot.fromY, runSquared = runX * runX + runY * runY;
+        const float t = runSquared > 0.0f ? std::clamp(((dx - dot.fromX) * runX + (dy - dot.fromY) * runY) / runSquared, 0.0f, 1.0f) : 0.0f;
+        const float x = dx - (dot.fromX + runX * t), y = dy - (dot.fromY + runY * t);
+        const float squared = x * x + y * y;
+        if (squared < edge * edge)
+            most = std::max(most, std::clamp(edge - std::sqrt(squared), 0.0f, 1.0f));
+    }
+    return most;
+}
+
+// Both ways of hairCoverage, with and without the stamp's cells, give the same float as every hair tested, at each place.
+void expectTheSameCoverage(const Stamp& plain, const Stamp& indexed, const std::vector<QPointF>& places, int& covered) {
+    for (const QPointF& place : places) {
+        const auto x = static_cast<float>(place.x()), y = static_cast<float>(place.y());
+        const float expected = everyHairsCoverage(plain, x, y);
+        ASSERT_EQ(bitsOf(hairCoverage(indexed, x, y)), bitsOf(expected)) << "with cells, at " << x << ", " << y;
+        ASSERT_EQ(bitsOf(hairCoverage(plain, x, y)), bitsOf(expected)) << "without, at " << x << ", " << y;
+        covered += expected > 0.0f ? 1 : 0;
+    }
+}
+
+}
+
+// The hair cells only leave out hairs whose box test would fail: every place gives the same float as testing every hair.
+TEST(HairCells, CoverTheSameAsTestingEveryHairToTheBit) {
+    std::mt19937 random(7);
+    for (const float hairRadius : {0.02f, 0.3f, 1.0f, 3.5f, 12.0f, 40.0f}) {
+        for (const std::size_t count : {std::size_t(1), std::size_t(5), std::size_t(70), std::size_t(600)}) {
+            for (const float run : {0.0f, 2.0f, 30.0f}) {
+                const Stamp plain = bristleStamp(randomHairs(count, 90.0f, run, static_cast<std::uint32_t>(random())), hairRadius);
+                Stamp indexed = plain;
+                indexed.hairCells = hairCellsOf(*plain.hairs, hairRadius);
+                ASSERT_TRUE(indexed.hairCells);
+                std::vector<QPointF> places;
+                for (const Stamp::HairDot& hair : *plain.hairs)
+                    for (const QPointF& place : placesAround(hair, hairRadius))
+                        places.push_back(place);
+                // The cells' own edges and either side of them, across the grid's middle; then anywhere, and past the grid.
+                const Stamp::HairCells& cells = *indexed.hairCells;
+                const float middleX = (cells.fromX + cells.toX) / 2.0f, middleY = (cells.fromY + cells.toY) / 2.0f;
+                for (const float towards : {-1e9f, 0.0f, 1e9f}) {
+                    for (int column = 0; column <= cells.columns; ++column) {
+                        const float x = cells.fromX + static_cast<float>(column) / cells.cellsPerPx;
+                        places.emplace_back(towards == 0.0f ? x : std::nextafter(x, towards), middleY);
+                    }
+                    for (int row = 0; row <= cells.rows; ++row) {
+                        const float y = cells.fromY + static_cast<float>(row) / cells.cellsPerPx;
+                        places.emplace_back(middleX, towards == 0.0f ? y : std::nextafter(y, towards));
+                    }
+                }
+                std::uniform_real_distribution<float> anywhere(-200.0f, 200.0f);
+                for (int i = 0; i < 2000; ++i)
+                    places.emplace_back(anywhere(random), anywhere(random));
+                SCOPED_TRACE(testing::Message() << "radius " << hairRadius << ", " << count << " hairs, runs up to " << run);
+                int covered = 0;
+                expectTheSameCoverage(plain, indexed, places, covered);
+                EXPECT_GT(covered, 0);
+            }
+        }
+    }
+}
+
+// A bristle map makes a hair of every dark pixel, with no cap: an imported map past 16 bits of hairs is filed whole.
+TEST(HairCells, FileMoreHairsThanSixteenBitsHold) {
+    constexpr std::size_t kHairs = 70000;  // past 65,535
+    const Stamp plain = bristleStamp(randomHairs(kHairs, 300.0f, 1.5f, 11), 0.4f);
+    Stamp indexed = plain;
+    indexed.hairCells = hairCellsOf(*plain.hairs, plain.hairRadius);
+    ASSERT_TRUE(indexed.hairCells);
+    std::vector<QPointF> places;  // where the last hairs, numbered past 16 bits, lie
+    for (std::size_t i = kHairs - 500; i < kHairs; ++i)
+        places.emplace_back((*plain.hairs)[i].dx, (*plain.hairs)[i].dy);
+    int covered = 0;
+    expectTheSameCoverage(plain, indexed, places, covered);
+    EXPECT_EQ(covered, static_cast<int>(places.size()));
+}
+
+TEST(HairCells, NoHairsNoCells) {
+    EXPECT_FALSE(hairCellsOf({}, 1.0f));
 }
