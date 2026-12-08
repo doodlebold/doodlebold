@@ -7,6 +7,7 @@
 #include "core/paint/StrokeController.h"
 #include "core/tools/ToolBox.h"
 #include "ui/tools/CanvasCursor.h"
+#include "core/view/MipmapChain.h"
 #include "core/view/ViewNavigator.h"
 #include "ui/FloatingLayerRenderer.h"
 #include "ui/StrokeTimingReadout.h"
@@ -154,10 +155,13 @@ public:
         GLuint id = 0;
         QRect held;   // the canvas pixels the texture holds
         QRect shown;  // those it draws
-        bool mipmapsStale = true;
+        MipmapChain mipmaps;  // null for a texture without mipmaps
+        QRegion mipmapsBehind;  // the texture's own pixels uploaded since its mipmaps were last brought up to date over them
     };
     static constexpr int kTextureMargin = 256;
     static constexpr int kTextureAlign = 512;  // a cut falls on a multiple of this, so mipmap pixels line up across it
+    // The most a reduced picture of the canvas is reduced by, as 2^level: a tile is 2^6 px a side, and no block goes past one.
+    static constexpr int kMostReducedLevel = 6;
     // How a canvas is cut for textures at most `largest` pixels on a side: a single part where it fits.
     static std::vector<TexturePart> textureLayout(const QSize& canvas, int largest);
     // Takes `px` as the graphics' largest texture where it is smaller (0: the graphics' own), so tests can cut a canvas.
@@ -295,10 +299,9 @@ public:
 
 private:
     void uploadReduced(int level, const QRect& area = QRect());
-    // Mipmaps of a picture drawn zoomed out: the display texture's are rebuilt when stale, the floating preview's are
-    // built at upload, the selection tint has none (it changes with every pen event).
+    // Mipmaps of a picture drawn zoomed out: the display textures' and the floating preview's are built before they're drawn
+    // (updateMipmaps, FloatingLayerRenderer), the selection tint has none (it changes with every pen event).
     enum class Mipmaps {
-        Display,
         Prebuilt,
         None
     };
@@ -311,6 +314,12 @@ private:
     void deleteTextures(std::vector<TexturePart>& parts);
     // Puts the pixels of `area` into every texture holding some of it; `bits` is the canvas pixel at `origin`.
     void uploadToParts(std::vector<TexturePart>& parts, const QRect& area, const uchar* bits, qsizetype bytesPerLine, const QPoint& origin);
+    // Brings a part's mipmaps up to date over what was uploaded since, within `within` (the texture's pixels) if it's valid, from the
+    // texture's pixels as they are at `base`: on the CPU, over the area the uploads reach, never the whole texture again.
+    void updateMipmaps(TexturePart& part, const uchar* base, qsizetype bytesPerLine, const QRect& within);
+    // The same for the full texture's parts, and for a reduced level's, within `within` in canvas pixels if it's valid.
+    void updateDisplayMipmaps(const QRect& within);
+    void updateReducedMipmaps(int level, const QRect& within);
     void drawSelectionTint(const QMatrix4x4& docToClip);
     void releaseGL();
     void settleSessionPreview();
