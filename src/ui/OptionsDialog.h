@@ -40,6 +40,7 @@ public:
     void showMemorySection();
 
 private:
+    void addPage(const QString& name, QWidget* page);
     QWidget* penTabletPage();
     QWidget* environmentPage();
     QWidget* preferencePage();

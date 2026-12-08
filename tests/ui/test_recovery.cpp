@@ -103,12 +103,13 @@ protected:
 
 }
 
-TEST_F(RecoveryTest, TheRecoveryPageComesLastWithItsDefaults) {
+TEST_F(RecoveryTest, TheRecoveryPageHoldsItsDefaults) {
     OptionsDialog dlg(AppOptions::Values{});
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
     ASSERT_TRUE(pages);
-    EXPECT_EQ(pages->item(pages->count() - 1)->text(), QStringLiteral("Recovery"));
-    pages->setCurrentRow(pages->count() - 1);
+    const QList<QListWidgetItem*> recovery = pages->findItems(QStringLiteral("Recovery"), Qt::MatchExactly);
+    ASSERT_EQ(recovery.size(), 1);
+    pages->setCurrentItem(recovery[0]);
     QWidget* page = dlg.findChild<QStackedWidget*>()->currentWidget();
 
     auto* save = find<QCheckBox>(page, "saveRecoveryCopiesCheck");

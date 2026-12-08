@@ -237,6 +237,10 @@ protected:
                 return d;
         return nullptr;
     }
+    static void showKeysPage(OptionsDialog* dlg) {
+        auto* pages = child<QListWidget>(dlg, "optionsPages");
+        pages->setCurrentItem(pages->findItems(QStringLiteral("Keys"), Qt::MatchExactly).value(0));
+    }
     static void press(QWidget* to, int key, Qt::KeyboardModifiers mods = {}) {
         QKeyEvent e(QEvent::KeyPress, key, mods);
         QCoreApplication::sendEvent(to, &e);
@@ -303,7 +307,7 @@ TEST_F(KeysTest, ThePageListsEveryCommandAndTrayToolUnderHeadings) {
     EXPECT_EQ(shown, 3) << "the File heading, Save and Save As";
     search->clear();
     dlg->resize(960, 640);
-    child<QListWidget>(dlg, "optionsPages")->setCurrentRow(4);
+    showKeysPage(dlg);
     EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_keys")));
     dlg->reject();
 }
@@ -504,7 +508,7 @@ TEST_F(KeysTest, TheKeyFieldShowsItIsListeningBeforeAKeyIsPressed) {
     EXPECT_TRUE(capture->placeholderText().contains(QStringLiteral("Listening")));
     EXPECT_NE(capture->grab().toImage().pixelColor(capture->width() / 2, 3), idle) << "it changes colour";
     dlg->resize(960, 640);
-    child<QListWidget>(dlg, "optionsPages")->setCurrentRow(4);
+    showKeysPage(dlg);
     EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_keys_listening")));
 
     QCoreApplication::sendEvent(capture, &out);
@@ -518,7 +522,7 @@ TEST_F(KeysTest, TheKeyFieldShowsItIsListeningBeforeAKeyIsPressed) {
 TEST_F(KeysTest, EscapeStopsListeningAndOnlyThenClosesTheDialog) {
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
-    child<QListWidget>(dlg, "optionsPages")->setCurrentRow(4);
+    showKeysPage(dlg);
     page->selectRow(QStringLiteral("file.open"));
     for (const auto& [field, hintName] : {std::pair{"keysCapture", "keysEscapeHint"}, std::pair{"heldPanKey", "heldPanEscapeHint"}}) {
         auto* capture = child<KeyCaptureEdit>(page, field);
