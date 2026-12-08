@@ -8,6 +8,7 @@
 #include <doodlebold/format_plugin.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -309,11 +310,19 @@ const doodlebold_format* formatAt(Bytes& body) {
     return &g_plugin->formats[*index];
 }
 
+// A field of the plugin's description added after the first, or null where the plugin was built before it and its struct stops
+// short of it.
+const char* laterField(const char* const doodlebold_plugin::* field, std::size_t offset) {
+    return g_plugin->struct_size >= offset + sizeof(const char*) ? g_plugin->*field : nullptr;
+}
+
 void describe() {
     Bytes b;
     b.put(kProtocolVersion);
     b.put(g_plugin->api_version);
     b.putText(g_plugin->name);
+    b.putText(laterField(&doodlebold_plugin::description, offsetof(doodlebold_plugin, description)));
+    b.putText(laterField(&doodlebold_plugin::source_url, offsetof(doodlebold_plugin, source_url)));
     b.put(g_plugin->format_count);
     for (std::uint32_t i = 0; i < g_plugin->format_count; ++i) {
         const doodlebold_format& f = g_plugin->formats[i];

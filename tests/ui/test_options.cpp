@@ -26,12 +26,15 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QRadioButton>
 #include "core/util/AppIdentity.h"
 #include <QSettings>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QHeaderView>
 #include <QStandardPaths>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWheelEvent>
@@ -45,6 +48,13 @@
 using namespace doodlebold;
 
 namespace {
+
+// Options > Plugins' columns, as the page lays them out.
+constexpr int kEnabledColumn = 0;
+constexpr int kNameColumn = 1;
+constexpr int kDescColumn = 2;
+constexpr int kTypeColumn = 3;
+constexpr int kLinkColumn = 4;
 
 template <typename T> T* find(QObject* parent, const char* name) {
     T* w = parent->findChild<T*>(QString::fromLatin1(name));
@@ -203,15 +213,121 @@ TEST_F(OptionsTest, ThePluginsPageSwitchesEachPluginFoundForTheNextStart) {
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
     ASSERT_TRUE(pages);
     EXPECT_EQ(pages->item(4)->text(), QStringLiteral("Plugins")) << "in its alphabetical place, after Performance";
-    const QList<QCheckBox*> switches = dlg.findChildren<QCheckBox*>(QStringLiteral("pluginCheck"));
-    ASSERT_EQ(switches.size(), 2);
-    EXPECT_EQ(switches[0]->text(), QStringLiteral("libone.so"));
-    EXPECT_TRUE(switches[0]->isChecked());
-    EXPECT_FALSE(switches[1]->isChecked());
-    switches[0]->setChecked(false);
-    switches[1]->setChecked(true);
+    auto* table = find<QTableWidget>(&dlg, "pluginTable");
+    ASSERT_TRUE(table);
+    ASSERT_EQ(table->rowCount(), 2);
+    EXPECT_EQ(table->item(0, kNameColumn)->text(), QStringLiteral("libone.so"));
+    EXPECT_EQ(table->item(0, kEnabledColumn)->checkState(), Qt::Checked);
+    EXPECT_EQ(table->item(1, kEnabledColumn)->checkState(), Qt::Unchecked);
+    table->item(0, kEnabledColumn)->setCheckState(Qt::Unchecked);
+    table->item(1, kEnabledColumn)->setCheckState(Qt::Checked);
     EXPECT_EQ(io::savedPluginChoice(QStringLiteral("aa11")), io::PluginChoice::Refused);
     EXPECT_EQ(io::savedPluginChoice(QStringLiteral("bb22")), io::PluginChoice::Allowed);
+}
+
+// One table, a plugin a row, with what it said of itself the last time it loaded; one never loaded shows its file name. A plugin's
+// texts are plain text, and only an https address is a link, written out in full.
+TEST_F(OptionsTest, ThePluginsPageListsPluginsInATableInTheirOwnWords) {
+    io::FoundPlugin described{QStringLiteral("/plugins/libone.so"), QStringLiteral("ee55"), io::PluginChoice::Refused};
+    described.summary = io::PluginSummary{QStringLiteral("One & Only"),
+                                          QStringLiteral("Reads <b>one</b> format."),
+                                          QStringLiteral("https://example.com/one?a=1&b=2"),
+                                          {QStringLiteral("One picture (.one)")}};
+    io::FoundPlugin plain{QStringLiteral("/plugins/libtwo.so"), QStringLiteral("ff66"), io::PluginChoice::Allowed};
+    plain.summary = io::PluginSummary{QStringLiteral("Two"), QString(), QStringLiteral("javascript:alert(1)"), {}};
+    const io::FoundPlugin never{QStringLiteral("/plugins/libthree.so"), QStringLiteral("gg77"), io::PluginChoice::Unasked};
+    io::FoundPlugin example{QStringLiteral("/plugins/libfarbfeld.so"), QStringLiteral("jj00"), io::PluginChoice::Allowed};
+    example.summary = io::PluginSummary{
+        QStringLiteral("Farbfeld"),
+        QStringLiteral("Opens and saves farbfeld pictures: one flattened image at 16 bits a channel. The example plugin."),
+        QStringLiteral("https://github.com/doodlebold/doodlebold/tree/main/plugins/examples/farbfeld"),
+        {QStringLiteral("Farbfeld image (.ff)")}};  // the example's own words, so the picture shows texts of a real length
+    OptionsDialog dlg(AppOptions::Values{});
+    dlg.addPluginsPage({described, plain, never, example});
+
+    auto* table = find<QTableWidget>(&dlg, "pluginTable");
+    ASSERT_TRUE(table);
+    QStringList headers;
+    for (int column = 0; column < table->columnCount(); ++column)
+        headers << table->horizontalHeaderItem(column)->text();
+    EXPECT_EQ(headers, QStringList({"Enabled", "Name", "Desc", "Type", "Link"}));
+    ASSERT_EQ(table->rowCount(), 4) << "one row a plugin";
+    EXPECT_EQ(table->item(0, kNameColumn)->text(), QStringLiteral("One & Only"));
+    EXPECT_EQ(table->item(0, kEnabledColumn)->checkState(), Qt::Unchecked) << "off, and still described";
+    EXPECT_EQ(table->item(0, kDescColumn)->text(), QStringLiteral("Reads <b>one</b> format.")) << "an item's text is plain text";
+    EXPECT_EQ(table->item(0, kTypeColumn)->text(), QStringLiteral("File format"));
+    EXPECT_TRUE(table->item(0, kTypeColumn)->toolTip().contains(QStringLiteral("One picture (.one)")));
+    EXPECT_EQ(table->item(1, kTypeColumn)->text(), QStringLiteral("None")) << "every format it has was skipped";
+    EXPECT_EQ(table->item(2, kNameColumn)->text(), QStringLiteral("libthree.so")) << "never loaded: its file name";
+    EXPECT_EQ(table->item(2, kDescColumn), nullptr);
+
+    const QList<QLabel*> links = dlg.findChildren<QLabel*>(QStringLiteral("pluginSourceLink"));
+    ASSERT_EQ(links.size(), 2) << "only the https addresses";
+    EXPECT_EQ(table->cellWidget(0, kLinkColumn), links[0]);
+    EXPECT_EQ(table->cellWidget(1, kLinkColumn), nullptr) << "javascript: leaves the cell blank";
+    EXPECT_EQ(table->item(1, kLinkColumn), nullptr);
+    EXPECT_TRUE(links[0]->text().contains(QStringLiteral(">https://example.com/one?a=1&amp;b=2</a>"))) << "written out in full";
+    QList<QUrl> opened;
+    links::setOpener([&](const QUrl& url) {
+        opened << url;
+        return true;
+    });
+    emit links[0]->linkActivated(QStringLiteral("https://elsewhere.example/"));
+    ASSERT_EQ(opened.size(), 1);
+    EXPECT_EQ(opened[0], QUrl(QStringLiteral("https://example.com/one?a=1&b=2"))) << "the plugin's address, whatever the label says";
+
+    table->item(0, kEnabledColumn)->setCheckState(Qt::Checked);
+    EXPECT_EQ(io::savedPluginChoice(QStringLiteral("ee55")), io::PluginChoice::Allowed);
+    for (const char* hash : {"ee55", "ff66", "gg77", "jj00"})
+        io::savePluginChoice(QString::fromLatin1(hash), QString(), io::PluginChoice::Unasked);
+    dlg.resize(960, 640);
+    auto* pages = find<QListWidget>(&dlg, "optionsPages");
+    ASSERT_TRUE(pages);
+    pages->setCurrentRow(4);
+    EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("options_plugins")));
+}
+
+// A plugin's texts can be as long as the helper takes (4 KiB): the name is cut, and nothing widens the page. An address with a
+// user name before the host can't pass for another site, nor a host in other letters.
+TEST_F(OptionsTest, ThePluginsPageKeepsAPluginsLongOrTrickyTextsInBounds) {
+    io::FoundPlugin plugin{QStringLiteral("/plugins/liblong.so"), QStringLiteral("hh88"), io::PluginChoice::Allowed};
+    plugin.summary = io::PluginSummary{
+        QString(4096, QLatin1Char('N')), QString(4096, QLatin1Char('d')), QStringLiteral("https://github.com@evil.example/"), {}};
+    io::FoundPlugin lines{QStringLiteral("/plugins/liblines.so"), QStringLiteral("kk11"), io::PluginChoice::Allowed};
+    lines.summary = io::PluginSummary{QStringLiteral("Two\nlines"), QStringLiteral("One\nTwo"), QString(), {}};
+    io::FoundPlugin lookalike{QStringLiteral("/plugins/libother.so"), QStringLiteral("ii99"), io::PluginChoice::Allowed};
+    lookalike.summary = io::PluginSummary{QStringLiteral("Other"), QString(), QStringLiteral("https://gіthub.com/x"), {}};
+    OptionsDialog dlg(AppOptions::Values{});
+    dlg.addPluginsPage({plugin, lookalike, lines});
+    auto* table = find<QTableWidget>(&dlg, "pluginTable");
+    ASSERT_TRUE(table);
+    EXPECT_EQ(table->item(0, kNameColumn)->text().size(), 32);
+    EXPECT_TRUE(table->item(0, kNameColumn)->toolTip().contains(QString(4096, QLatin1Char('N')))) << "the whole name in the tip";
+    EXPECT_TRUE(table->item(0, kDescColumn)->toolTip().contains(QString(4096, QLatin1Char('d')))) << "the whole description too";
+    dlg.resize(960, 640);
+    auto* pages = find<QListWidget>(&dlg, "optionsPages");
+    ASSERT_TRUE(pages);
+    pages->setCurrentRow(4);
+    QScrollArea* scroll = nullptr;
+    for (QScrollArea* area : dlg.findChildren<QScrollArea*>(QStringLiteral("optionsPageScroll")))
+        if (area->isVisibleTo(&dlg))
+            scroll = area;
+    ASSERT_TRUE(scroll);
+    EXPECT_LE(scroll->widget()->minimumSizeHint().width(), 960);
+    dlg.grab();  // lays the table out at the dialog's size
+    QHeaderView* header = table->horizontalHeader();
+    EXPECT_LE(header->length(), table->viewport()->width()) << "the long texts are cut in their cells, with no scrolling sideways";
+    for (int column : {kDescColumn, kLinkColumn})
+        EXPECT_GT(header->sectionSize(column), header->minimumSectionSize()) << "still stretching past their least, column " << column;
+    EXPECT_EQ(table->item(2, kNameColumn)->text(), QStringLiteral("Two lines")) << "one line to a row";
+    EXPECT_EQ(table->item(2, kDescColumn)->text(), QStringLiteral("One Two"));
+    EXPECT_EQ(table->cellWidget(0, kLinkColumn), nullptr) << "a user name before the host: not a link";
+    auto* link = qobject_cast<QLabel*>(table->cellWidget(1, kLinkColumn));
+    ASSERT_TRUE(link);
+    EXPECT_TRUE(link->text().contains(QStringLiteral(">https://xn--"))) << "the host in plain letters: " << qPrintable(link->text());
+    EXPECT_FALSE(link->text().contains(QStringLiteral("gіthub")));
+    for (const char* hash : {"hh88", "ii99", "kk11"})
+        io::savePluginChoice(QString::fromLatin1(hash), QString(), io::PluginChoice::Unasked);
 }
 
 // The button opens the user's own plugin folder, made first when a new user has none yet, without a real file manager here.
@@ -261,10 +377,11 @@ TEST_F(OptionsTest, AStartWithoutPluginsListsThemAndAsksAboutNone) {
     EXPECT_EQ(io::savedPluginChoice(unasked.hash), io::PluginChoice::Unasked);
     OptionsDialog* dlg = openOptions();
     ASSERT_TRUE(dlg);
-    const QList<QCheckBox*> switches = dlg->findChildren<QCheckBox*>(QStringLiteral("pluginCheck"));
-    ASSERT_EQ(switches.size(), 2);
-    EXPECT_TRUE(switches[0]->isChecked());
-    EXPECT_FALSE(switches[1]->isChecked());
+    auto* table = find<QTableWidget>(dlg, "pluginTable");
+    ASSERT_TRUE(table);
+    ASSERT_EQ(table->rowCount(), 2);
+    EXPECT_EQ(table->item(0, kEnabledColumn)->checkState(), Qt::Checked);
+    EXPECT_EQ(table->item(1, kEnabledColumn)->checkState(), Qt::Unchecked);
 }
 
 TEST_F(OptionsTest, OnlyRecordNewCanvasesIsSavedOfTheTimelapseOptions) {

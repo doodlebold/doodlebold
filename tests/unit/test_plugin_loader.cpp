@@ -9,9 +9,11 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QUuid>
 
 #include <gtest/gtest.h>
 
+#include <optional>
 #include <tuple>
 
 using namespace doodlebold;
@@ -387,4 +389,87 @@ TEST(PluginLoader, APluginTheLastCrashWasInIsHeldBack) {
     EXPECT_TRUE(report.loaded.isEmpty());
     ASSERT_EQ(report.found.size(), 1u);
     EXPECT_TRUE(report.found[0].heldBack);
+}
+
+namespace {
+
+// The summary the loader gives the one plugin in `folder`, loading it as allowed. It comes from the load itself, not read back
+// from the settings, which other tests running beside this one write too.
+std::optional<io::PluginSummary> summaryOfLoaded(const QString& folder, io::PluginLoadReport* reportOut = nullptr) {
+    auto registry = builtInRegistry();
+    io::PluginLoadReport report = io::loadFormatPlugins(*registry, {folder}, allowAll);
+    EXPECT_EQ(report.found.size(), 1u);
+    if (report.found.empty())
+        return std::nullopt;
+    const std::optional<io::PluginSummary> summary = report.found[0].summary;
+    if (reportOut)
+        *reportOut = std::move(report);
+    return summary;
+}
+
+}
+
+// What a plugin said of itself is kept by its hash beside the user's choice, and forgotten with it. A made-up hash: no other test
+// writes it.
+TEST(PluginLoader, ASummaryIsKeptByHashAndForgottenWithTheChoice) {
+    const QString hash = QStringLiteral("summary-round-trip-test");
+    const io::PluginSummary summary{QStringLiteral("Kept"),
+                                    QStringLiteral("Kept by its hash."),
+                                    QStringLiteral("https://example.com/"),
+                                    {QStringLiteral("Kept picture (.kept)")}};
+    io::savePluginChoice(hash, QStringLiteral("/plugins/kept.so"), io::PluginChoice::Refused);
+    io::savePluginSummary(hash, summary);
+    EXPECT_EQ(io::savedPluginSummary(hash), summary);
+    EXPECT_EQ(io::savedPluginChoice(hash), io::PluginChoice::Refused) << "beside the choice, not over it";
+    io::savePluginChoice(hash, QStringLiteral("/plugins/kept.so"), io::PluginChoice::Unasked);
+    EXPECT_EQ(io::savedPluginSummary(hash), std::nullopt);
+}
+
+// Options › Plugins shows what a plugin is while it is off: what it said of itself the last time it loaded is kept by its hash.
+TEST(PluginLoader, ALoadedPluginsDescriptionIsKeptByItsHash) {
+    const auto summary = summaryOfLoaded(exampleFolder());
+    ASSERT_TRUE(summary);
+    EXPECT_EQ(summary->name, QStringLiteral("Farbfeld"));
+    EXPECT_TRUE(summary->description.startsWith(QStringLiteral("Opens and saves farbfeld pictures")));
+    EXPECT_EQ(summary->sourceUrl, QStringLiteral("https://github.com/doodlebold/doodlebold/tree/main/plugins/examples/farbfeld"));
+    EXPECT_EQ(summary->formats, QStringList{QStringLiteral("Farbfeld image (.ff)")});
+}
+
+TEST(PluginLoader, APluginsOwnTextsArriveAsItGaveThem) {
+    const auto described = summaryOfLoaded(testPluginFolder("described"));
+    ASSERT_TRUE(described);
+    EXPECT_EQ(described->name, QStringLiteral("Described & test"));
+    EXPECT_EQ(described->description, QStringLiteral("Reads <b>nothing</b> & says so.")) << "shown later as plain text";
+    EXPECT_EQ(described->sourceUrl, QStringLiteral("https://example.com/described?a=1&b=2"));
+    const auto plain = summaryOfLoaded(testPluginFolder("plain_source"));
+    ASSERT_TRUE(plain);
+    EXPECT_EQ(plain->sourceUrl, QStringLiteral("javascript:alert(1)")) << "the page decides it isn't a link";
+}
+
+// The SAI plugin and every other built before the description fields keep loading: what lies past their struct isn't read.
+TEST(PluginLoader, APluginBuiltBeforeTheDescriptionLoadsWithoutOne) {
+    io::PluginLoadReport report;
+    const auto summary = summaryOfLoaded(testPluginFolder("old_size"), &report);
+    EXPECT_EQ(report.loaded, QStringList{QStringLiteral("Described & test")});
+    EXPECT_TRUE(report.notes.isEmpty()) << qPrintable(report.notes.join(QLatin1Char('\n')));
+    ASSERT_TRUE(summary);
+    EXPECT_TRUE(summary->description.isEmpty());
+    EXPECT_TRUE(summary->sourceUrl.isEmpty());
+    EXPECT_EQ(summary->formats, QStringList{QStringLiteral("Described test (.describedtest)")});
+}
+
+// One never loaded has no summary: its code can't run before the user allows it. A copy with bytes of its own, so its hash is one
+// no other test has loaded.
+TEST(PluginLoader, APluginNeverLoadedHasNoSummary) {
+    QTemporaryDir dir;
+    const QString plugin = QDir(testPluginFolder("described")).entryInfoList(QDir::Files).value(0).absoluteFilePath();
+    const QString copy = dir.filePath(QFileInfo(plugin).fileName());
+    ASSERT_TRUE(QFile::copy(plugin, copy));
+    QFile file(copy);
+    ASSERT_TRUE(file.open(QIODevice::Append));
+    file.write(QUuid::createUuid().toByteArray());
+    file.close();
+    const auto found = io::findFormatPlugins({dir.path()}, [](const QString&) { return io::PluginChoice::Unasked; });
+    ASSERT_EQ(found.size(), 1u);
+    EXPECT_EQ(found[0].summary, std::nullopt);
 }

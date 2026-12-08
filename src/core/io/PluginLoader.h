@@ -5,6 +5,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace doodlebold::io {
@@ -17,11 +18,21 @@ enum class PluginChoice {
     Refused,
 };
 
+// What a plugin is and adds, as it last described itself when it loaded: kept by its hash, so Options › Plugins shows it while it is
+// off. Its texts are the plugin's own, unchecked: they are shown as plain text.
+struct PluginSummary {
+    QString name, description, sourceUrl;
+    QStringList formats;  // the formats it added, each as its name and extensions: "Farbfeld image (.ff)"
+
+    bool operator==(const PluginSummary&) const = default;
+};
+
 struct FoundPlugin {
     QString path;
     QString hash;  // SHA-256 of the file, in hex
     PluginChoice choice = PluginChoice::Unasked;
     bool heldBack = false;  // allowed, but not loaded this time: the last crash was in it (pluginsNamedIn)
+    std::optional<PluginSummary> summary = std::nullopt;  // none before it has loaded once (savedPluginSummary)
 };
 
 struct PluginLoadReport {
@@ -41,9 +52,13 @@ QStringList pluginFiles(const QStringList& folders = pluginFolders());
 // SHA-256 of a file, in hex; empty if it can't be read.
 QString pluginHash(const QString& path);
 
-// What the user said, kept in the settings by hash.
+// What the user said, kept in the settings by hash. Unasked forgets the plugin, its summary too.
 PluginChoice savedPluginChoice(const QString& hash);
 void savePluginChoice(const QString& hash, const QString& path, PluginChoice choice);
+
+// What the plugin said of itself the last time it loaded, kept in the settings by hash.
+std::optional<PluginSummary> savedPluginSummary(const QString& hash);
+void savePluginSummary(const QString& hash, const PluginSummary& summary);
 
 // The plugin files `crashReport` names as modules on its crashing stack, of `paths`: Doodlebold's crash report gives each frame
 // as module+offset (CrashReport.cpp), so a crash inside a plugin names its file.
@@ -63,7 +78,7 @@ std::vector<FoundPlugin> findFormatPlugins(const QStringList& folders = pluginFo
 PluginLoadReport loadFormatPlugins(FormatRegistry& registry, const QStringList& folders = pluginFolders(),
                                    const PluginChoiceOf& choiceOf = savedPluginChoice, const QStringList& heldBack = {});
 
-// Loads one plugin the user has just allowed, as loadFormatPlugins would have.
-void loadAllowedPlugin(const QString& path, FormatRegistry& registry, PluginLoadReport& report);
+// Loads one plugin the user has just allowed, as loadFormatPlugins would have, and updates its summary.
+void loadAllowedPlugin(FoundPlugin& plugin, FormatRegistry& registry, PluginLoadReport& report);
 
 }
