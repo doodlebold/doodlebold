@@ -1,6 +1,7 @@
 #include "ui/OptionsDialog.h"
 
 #include "core/paint/StrokeMemory.h"
+#include "core/util/ProjectLinks.h"
 
 #include "ui/KeysPage.h"
 #include "ui/ResourcesPage.h"
@@ -68,6 +69,11 @@ QVBoxLayout* newPage() {
     layout->setSpacing(Theme::kCardGap);
     layout->setAlignment(Qt::AlignTop);
     return layout;
+}
+
+// The user's own plugin folder: the one beside the program is often read-only, and this is where a downloaded plugin goes.
+QString userPluginFolder() {
+    return io::pluginFolders().constFirst();
 }
 
 QWidget* pageOf(QLayout* layout) {
@@ -194,6 +200,18 @@ void OptionsDialog::addPluginsPage(const std::vector<io::FoundPlugin>& found) {
     if (found.empty())
         layout->addWidget(help(tr("No plugins were found. Doodlebold looks in:\n%1")
                                    .arg(QDir::toNativeSeparators(io::pluginFolders().join(QLatin1Char('\n'))))));
+    auto* openFolder = new QPushButton(tr("Open Plugins Folder"));
+    openFolder->setObjectName(QStringLiteral("openPluginFolderButton"));
+    openFolder->setToolTip(QDir::toNativeSeparators(userPluginFolder()));
+    connect(openFolder, &QPushButton::clicked, this, [] {
+        const QString folder = userPluginFolder();
+        QDir().mkpath(folder);  // a new user has none yet, and a file manager can't open what isn't there
+        links::open(QUrl::fromLocalFile(folder));
+    });
+    auto* row = new QHBoxLayout;
+    row->addWidget(openFolder);
+    row->addStretch(1);
+    layout->addLayout(row);
     layout->addWidget(help(tr("A plugin runs in a restricted process of its own, but it reads and writes the files you open and save "
                               "with it: turn on only plugins you trust. A change takes effect when Doodlebold starts again. Hold "
                               "Shift as it starts to start it without any plugin.")));
