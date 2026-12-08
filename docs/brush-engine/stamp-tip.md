@@ -119,6 +119,32 @@ run, 36 bytes), and a 4-byte place of a hair for every cell it reaches, where th
 reaches. Keeping the 36 bytes in every cell instead was 4 % faster on Round Bristle but held 1.5 GB more with an imported map of
 70,000 hairs at 150 px.
 
+### `kHairSpanSparePx`
+
+**What it does.** A bristle dab laid a row at a time works out each stamp's hairs' coverage along the row a hair at a time
+(`hairCoverageOnRow`), over the pixels whose places fall in the hair's box, in place of each pixel asking its cell's hairs. The
+pixels are found from the box's sides less the place of pixel 0, and this many px more are looked at on each side. A pixel's place
+from the stamp's centre is a float (`PixelFrame::dx`), rounded at large places on the canvas, so the pixels found from the box alone
+could leave out one at its very end. Each pixel looked at still takes `hairCoverage`'s own test of the box, so one too many is
+given nothing, and the row gives `hairCoverage`'s bits at every pixel.
+
+**How it was chosen.** It only has to cover a rounding, a thousandth of a pixel at 15,000 px, so one pixel is ample, and it costs
+two box tests a hair a row. A hair covers a pixel only inside its reach from its run, so the pixel at a box's very end gets almost
+nothing, and only where that rounding falls could it get a little. The tests don't find such a pixel:
+`HairCells.ARowsCoverageIsHairCoveragesToTheBit` (the bits against `hairCoverage`, stamps anywhere on a 15000 px canvas) and
+`Bristles.LaidARowAtATimeTheyGiveThePixelsOfOneAtATime` pass with the spare at 0, and both fail with two pixels taken off each
+hair's right end.
+
+### `kRowLanes`
+
+**What it does.** `hairCoverageOnRow` works out a hair's coverage at this many pixels of the row at once, the floats one AVX2
+register holds (the painting files are built with AVX2 and nothing newer). Each lane takes `coverInBox`'s steps in their order, with
+no fused multiply-add, and `std::clamp` and `std::max` kept as their own comparisons, so each gives the bits a pixel at a time gives.
+A hair's last pixels short of a full eight are worked out one at a time.
+
+**How it was chosen.** It is the register's width, not a tuning. `HairCells.ARowsCoverageIsHairCoveragesToTheBit` holds every pixel
+to `hairCoverage`'s bits, with hairs' boxes starting and ending anywhere in a group of eight.
+
 ### `kHairBytesBetweenLooks` (`StampTip.h`)
 
 **What it does.** In bytes: what a stroke's bristle stamps may be expected to hold for their hairs (their runs and cells) between two

@@ -165,6 +165,9 @@ double brushGroupSpacingShare(int edge, bool antiRipple);
 
 // For tests: the grids' read-back a pixel at a time, without its four- and eight-at-once paths, to prove those give the same pixels.
 void setGridOnePixelAtATime(bool on);
+// For tests: a bristle map's dab laid a pixel at a time, every pixel of each row it reaches with every stamp of the band asking
+// hairCoverage, without layHairRows's rows of coverage, to prove those give the same pixels.
+void setHairsOnePixelAtATime(bool on);
 
 // How far from stamps[i]'s centre limitedMark gives it exactly paint 1 and shape 1: its deepReach where that mark is whole; below 0,
 // nowhere.
@@ -354,8 +357,9 @@ private:
     // `withPasses`: whether the mark's passes are added up; the grid's points and its exact marks don't read them.
     // `oneStroke`, for a shape laid as one stroke (StampForm::oneStroke): what its stamps add to the stroke's coverage there,
     // oneStrokeDensity times oneStrokeOutline each, where the mark's paint is what they lay as ever, which mixes and melts by it.
+    // `hairsCover`, as layPixel's.
     StampMark dabMark(const Dab& dab, int x, int y, const std::vector<BandStamp>* band = nullptr, bool withPasses = true,
-                      float* oneStroke = nullptr) const;
+                      float* oneStroke = nullptr, const float* hairsCover = nullptr) const;
     // With a skirt, the density the dab's stamps' skirts add at (x, y) past what their outlines lay, each times the most of the outlines
     // of the stamps around it on the path (StampTip::skirtNeighbours). `outline` is raised to that most where a skirt adds anything, as
     // the pixel's outline will be once those stamps are laid, so the skirt shows from now.
@@ -423,6 +427,7 @@ private:
     // A formed stamp's mark at (dx, dy) from its centre: its round mark's outline Strength of the way to the picture, and its paint
     // Strength of the way to all of it, as a formed stamp tool's (StampLayer::formedMarkOf).
     StampMark formedMark(const Stamp& stamp, float dx, float dy) const;
+    StampMark pictureMark(const Stamp& stamp, float dx, float dy, float distance, float picture) const;
     // The picture's share of a formed stamp at (dx, dy): 1 inside the round stamp, Strength of the way to the picture; 1 without a form.
     StampForm::BlotWindow blotWindow() const;
     float formShapeAt(const Stamp& stamp, float dx, float dy) const;
@@ -462,11 +467,15 @@ private:
     bool reaches(const QRect& tile) const;
     void layInTile(const Dab& dab, const Premultiplied& paint, Laying& laying) const;
     void layRows(const Dab& dab, const Premultiplied& paint, Laying& laying, int top, int bottom) const;
+    bool laysHairsByRows() const;
+    void layHairRows(const Dab& dab, const Premultiplied& paint, Laying& laying, const QRect& area, int top, int bottom,
+                     const std::vector<BandStamp>& stamps) const;
     void stampsOverBand(const Dab& dab, const QRect& band, std::vector<BandStamp>& out) const;
     std::optional<StampMark> wholeDabMark(const Dab& dab) const;
     void layOnWorkers(const Dab& dab, const Premultiplied& paint, std::vector<Laying>& layings) const;
+    // `hairsCover`, with a bristle map's band laid by rows: each band stamp's hairs' coverage at the pixel, in place of hairCoverage.
     void layPixel(const Dab& dab, const Premultiplied& paint, Laying& laying, int x, int y, const StampMark* wholeMark, MarkerClimb* climb,
-                  const std::vector<BandStamp>& band) const;
+                  const std::vector<BandStamp>& band, const float* hairsCover = nullptr) const;
     // On a grid (onGrid): the dab's mixing at the grid's points, then each pixel's outline and what it shows, read between them. On a grid a
     // pixel apart every pixel is a point, and layPointRows does both at once, as layPixel does.
     void layOnGrid(const Dab& dab, const Premultiplied& paint, std::vector<Laying>& layings);

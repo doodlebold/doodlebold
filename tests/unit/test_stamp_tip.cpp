@@ -605,6 +605,59 @@ TEST(HairCells, NoHairsNoCells) {
     EXPECT_FALSE(hairCellsOf({}, 1.0f));
 }
 
+// A row's coverage worked out a hair at a time gives hairCoverage's bits at every pixel, wherever on a large canvas the stamp's centre
+// falls (its place from a pixel rounded to a float there), for thin and thick hairs, few and many, still and running, over the whole
+// reach and over a part that starts and ends inside it; rows past every hair are 0 throughout.
+TEST(HairCells, ARowsCoverageIsHairCoveragesToTheBit) {
+    constexpr int kSpare = 3;  // px: rows and pixels looked at past the hairs' reach, where nothing may be covered
+    std::mt19937 random(13);
+    std::uniform_real_distribution<double> onCanvas(0.0, 15000.0);
+    for (const float hairRadius : {0.02f, 0.3f, 3.5f, 40.0f})
+        for (const std::size_t count : {std::size_t(1), std::size_t(70), std::size_t(600)})
+            for (const float run : {0.0f, 30.0f}) {
+                Stamp stamp = bristleStamp(randomHairs(count, 90.0f, run, static_cast<std::uint32_t>(random())), hairRadius);
+                stamp.hairCells = hairCellsOf(*stamp.hairs, hairRadius);
+                const QPointF centre(onCanvas(random), onCanvas(random));
+                const PixelFrame frame(centre);
+                const Stamp::HairCells& cells = *stamp.hairCells;
+                const int top = static_cast<int>(std::floor(centre.y() + cells.fromY)) - kSpare,
+                          bottom = static_cast<int>(std::ceil(centre.y() + cells.toY)) + kSpare;
+                const int left = static_cast<int>(std::floor(centre.x() + cells.fromX)) - kSpare,
+                          right = static_cast<int>(std::ceil(centre.x() + cells.toX)) + kSpare;
+                const int middle = (left + right) / 2;
+                SCOPED_TRACE(testing::Message() << "radius " << hairRadius << ", " << count << " hairs, runs up to " << run << ", at "
+                                                << centre.x() << ", " << centre.y());
+                int covered = 0, emptyRows = 0;
+                std::vector<float> row;
+                for (int y = top; y <= bottom; ++y) {
+                    // The whole reach, then a part from a third of the way in to past the middle.
+                    for (const auto& [from, to] : {std::pair{left, right}, std::pair{left + (right - left) / 3, middle + 1}}) {
+                        row.assign(static_cast<std::size_t>(to - from + 1), -1.0f);
+                        hairCoverageOnRow(stamp, frame, y, from, to, row.data());
+                        for (int x = from; x <= to; ++x)
+                            ASSERT_EQ(bitsOf(row[static_cast<std::size_t>(x - from)]),
+                                      bitsOf(hairCoverage(stamp, frame.dx(x), frame.dy(y))))
+                                << "pixel " << x << ", " << y << " of " << from << " to " << to;
+                    }
+                    covered += static_cast<int>(std::ranges::count_if(row, [](float v) { return v > 0.0f; }));
+                    row.assign(static_cast<std::size_t>(right - left + 1), -1.0f);
+                    hairCoverageOnRow(stamp, frame, y, left, right, row.data());
+                    emptyRows += std::ranges::all_of(row, [](float v) { return v == 0.0f; }) ? 1 : 0;
+                }
+                EXPECT_GT(covered, 0);
+                EXPECT_GE(emptyRows, 2 * kSpare) << "the rows past the hairs";
+            }
+}
+
+// A stamp with no hairs covers nothing on any row.
+TEST(HairCells, NoHairsNoRowCoverage) {
+    Stamp stamp = bristleStamp({}, 1.0f);
+    std::array<float, 5> row;
+    row.fill(-1.0f);
+    hairCoverageOnRow(stamp, PixelFrame(QPointF(10.0, 10.0)), 10, 8, 12, row.data());
+    EXPECT_TRUE(std::ranges::all_of(row, [](float v) { return v == 0.0f; }));
+}
+
 namespace {
 
 // Outlines as the formed tools' stamps have them (the Brush, Water Color and Marker with a bristle map: no blur, no profile, a ramp

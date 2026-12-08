@@ -394,6 +394,7 @@ namespace {
 const std::array<Premultiplied, Tile::kSize * Tile::kSize> kNothing{};  // an empty what's-under, shared by every tile that has one
 
 std::atomic<bool> s_onePixelAtATime{false};  // see setGridOnePixelAtATime
+std::atomic<bool> s_hairsOnePixelAtATime{false};  // see setHairsOnePixelAtATime
 
 // All ones, shared by every tile where a column has reached it and can't change.
 const std::array<float, Tile::kSize * Tile::kSize>& allZeros() {
@@ -420,6 +421,10 @@ double solidReach(const std::deque<Stamp>& stamps, std::size_t i) {
 
 void setGridOnePixelAtATime(bool on) {
     s_onePixelAtATime.store(on, std::memory_order_relaxed);
+}
+
+void setHairsOnePixelAtATime(bool on) {
+    s_hairsOnePixelAtATime.store(on, std::memory_order_relaxed);
 }
 
 // The Brush laid in groups: its stamps as far apart as the reference's, as a share of their diameter, by Shape.
