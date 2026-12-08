@@ -110,9 +110,9 @@ TEST_F(OptionsTest, DialogHasPagesAndButtonsForWhatDoodleboldHonours) {
     QStringList names;
     for (int i = 0; i < pages->count(); ++i)
         names << pages->item(i)->text();
-    EXPECT_EQ(names, (QStringList{"Pen Tablet", "Performance", "View", "Drawing", "Keys", "Timelapse", "Recovery"}));
+    EXPECT_EQ(names, (QStringList{"Drawing", "Keys", "Pen Tablet", "Performance", "Recovery", "Timelapse", "View"})) << "alphabetical";
     dlg.addResourcesPage(nullptr);
-    EXPECT_EQ(pages->item(5)->text(), QStringLiteral("Resources")) << "before Timelapse";
+    EXPECT_EQ(pages->item(5)->text(), QStringLiteral("Resources")) << "in its alphabetical place";
     EXPECT_EQ(pages->count(), 8);
     EXPECT_EQ(pages->currentRow(), 0);
 
@@ -170,7 +170,7 @@ TEST_F(OptionsTest, TheTimelapsePageHoldsOnlyRecordNewCanvases) {
     ASSERT_TRUE(pages);
     const QList<QListWidgetItem*> timelapse = pages->findItems(QStringLiteral("Timelapse"), Qt::MatchExactly);
     ASSERT_EQ(timelapse.size(), 1);
-    EXPECT_EQ(pages->row(timelapse[0]), pages->count() - 2) << "the last page but Recovery";
+    EXPECT_EQ(pages->row(timelapse[0]), pages->count() - 2) << "before View";
     pages->setCurrentItem(timelapse[0]);
     auto* stack = dlg.findChild<QStackedWidget*>();
     ASSERT_TRUE(stack);
@@ -202,7 +202,7 @@ TEST_F(OptionsTest, ThePluginsPageSwitchesEachPluginFoundForTheNextStart) {
     dlg.addPluginsPage({allowed, unasked});
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
     ASSERT_TRUE(pages);
-    EXPECT_EQ(pages->item(pages->count() - 1)->text(), QStringLiteral("Plugins")) << "the last page";
+    EXPECT_EQ(pages->item(4)->text(), QStringLiteral("Plugins")) << "in its alphabetical place, after Performance";
     const QList<QCheckBox*> switches = dlg.findChildren<QCheckBox*>(QStringLiteral("pluginCheck"));
     ASSERT_EQ(switches.size(), 2);
     EXPECT_EQ(switches[0]->text(), QStringLiteral("libone.so"));
@@ -397,7 +397,8 @@ TEST_F(OptionsTest, UndoStepsAreKeptAutomaticallyWithADiskLimitShownOnlyWhereThe
     EXPECT_EQ(AppOptions::Values{}.undoDiskGB, AppOptions::kDefaultUndoDiskGB);
     OptionsDialog* dlg = openOptions();
     ASSERT_TRUE(dlg);
-    find<QListWidget>(dlg, "optionsPages")->setCurrentRow(1);
+    auto* pages = find<QListWidget>(dlg, "optionsPages");
+    pages->setCurrentItem(pages->findItems(QStringLiteral("Performance"), Qt::MatchExactly).value(0));
     auto* place = find<QComboBox>(dlg, "undoPlaceCombo");
     auto* limit = find<QSpinBox>(dlg, "undoDiskLimitSpin");
     ASSERT_EQ(place->count(), 3);
@@ -576,7 +577,7 @@ TEST_F(OptionsTest, ThePerformancePageHoldsTheNewSettingsAndTheyReachTheCanvasAt
     OptionsDialog* dlg = openOptions();
     ASSERT_TRUE(dlg);
     auto* pages = find<QListWidget>(dlg, "optionsPages");
-    pages->setCurrentRow(1);
+    pages->setCurrentItem(pages->findItems(QStringLiteral("Performance"), Qt::MatchExactly).value(0));
     EXPECT_EQ(pages->currentItem()->text(), QStringLiteral("Performance"));
     QWidget* page = dlg->findChild<QStackedWidget*>()->currentWidget();
     for (const char* name : {"frostedMenusCheck", "zoomedOutCombo", "undoStepsSpin", "brushOutlineCheck", "strokeTimingCheck"})

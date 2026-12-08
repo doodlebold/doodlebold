@@ -100,24 +100,13 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     m_stack = new QStackedWidget;
     const AppOptions::Values v = AppOptions::clamped(initial);
 
-    m_pages->addItem(tr("Pen Tablet"));
-    m_stack->addWidget(penTabletPage());
-    m_pages->addItem(tr("Performance"));
-    m_stack->addWidget(environmentPage());
-    m_pages->addItem(tr("View"));
-    m_stack->addWidget(preferencePage());
-    m_pages->addItem(tr("Drawing"));
-    m_stack->addWidget(drawingPage());
-    m_pages->addItem(tr("Keys"));
-    m_stack->addWidget(buildKeysPage(v));
-    m_pages->addItem(tr("Timelapse"));
-    m_stack->addWidget(timelapsePage());
-    m_pages->addItem(tr("Recovery"));
-    m_stack->addWidget(recoveryPage());
-
-    for (int i = 0; i < m_pages->count(); ++i)
-        // The style sheet's padding alone does not make a list row taller.
-        m_pages->item(i)->setSizeHint(QSize(0, kPageRowHeight));
+    addPage(tr("Pen Tablet"), penTabletPage());
+    addPage(tr("Performance"), environmentPage());
+    addPage(tr("View"), preferencePage());
+    addPage(tr("Drawing"), drawingPage());
+    addPage(tr("Keys"), buildKeysPage(v));
+    addPage(tr("Timelapse"), timelapsePage());
+    addPage(tr("Recovery"), recoveryPage());
 
     m_minimumPressure->setValue(v.minimumPressure);
     m_fullPressure->setValue(v.fullPressure);
@@ -174,14 +163,19 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     m_pages->setCurrentRow(0);
 }
 
-void OptionsDialog::addResourcesPage(BrushResourceLibrary* library, ToolBox* tools) {
-    int at = m_pages->count();
-    for (int i = 0; i < m_pages->count(); ++i)
-        if (m_pages->item(i)->text() == tr("Timelapse"))
-            at = i;
-    m_pages->insertItem(at, tr("Resources"));
+// The pages are listed alphabetically, in the language shown, wherever they're added: Resources and Plugins come later.
+void OptionsDialog::addPage(const QString& name, QWidget* page) {
+    int at = 0;
+    while (at < m_pages->count() && QString::localeAwareCompare(m_pages->item(at)->text(), name) < 0)
+        ++at;
+    m_pages->insertItem(at, name);
+    // The style sheet's padding alone does not make a list row taller.
     m_pages->item(at)->setSizeHint(QSize(0, kPageRowHeight));
-    m_stack->insertWidget(at, new ResourcesPage(library, tools));
+    m_stack->insertWidget(at, page);
+}
+
+void OptionsDialog::addResourcesPage(BrushResourceLibrary* library, ToolBox* tools) {
+    addPage(tr("Resources"), new ResourcesPage(library, tools));
 }
 
 // Each plugin found at start, on while the user allows it. A change is kept at once, by the file's contents (io::savePluginChoice),
@@ -215,9 +209,7 @@ void OptionsDialog::addPluginsPage(const std::vector<io::FoundPlugin>& found) {
     layout->addWidget(help(tr("A plugin runs in a restricted process of its own, but it reads and writes the files you open and save "
                               "with it: turn on only plugins you trust. A change takes effect when Doodlebold starts again. Hold "
                               "Shift as it starts to start it without any plugin.")));
-    m_pages->addItem(tr("Plugins"));
-    m_pages->item(m_pages->count() - 1)->setSizeHint(QSize(0, kPageRowHeight));
-    m_stack->addWidget(pageOf(page));
+    addPage(tr("Plugins"), pageOf(page));
 }
 
 QWidget* OptionsDialog::penTabletPage() {
