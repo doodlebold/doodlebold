@@ -74,7 +74,9 @@ void DabPainter::layEvent(const Dab& dab, const Premultiplied& paint) {
         float solidSquared, outsideSquared, top, share;  // its top, and its own share in the mask (Stamp::share)
         std::size_t i;
         MarkerEdge edge;  // a soft Shape's edge
+        bool hairRows;    // a bristle map's stamp whose hairs' coverage is worked out a row at a time (hairsTakeRows)
     };
+    const bool hairsByRows = hairsTakeRows();
     std::vector<EventStamp> stamps;
     for (std::size_t k = 0; k < dab.count; ++k) {
         const std::size_t i = dab.first + k;
@@ -86,7 +88,7 @@ void DabPainter::layEvent(const Dab& dab, const Premultiplied& paint) {
         // a bristle map's, whose cover is its hairs (laid as a round stamp's, the Marker's hairs didn't show).
         const bool soft = stamp.profile >= 0 || stamp.hairs;
         stamps.push_back({PixelFrame(stamp.centre), !soft && solid > 0.0f ? solid * solid : -1.0f, outside * outside, stamp.opacity,
-                          stamp.share >= 0.0f ? stamp.share : stamp.opacity, i, edge});
+                          stamp.share >= 0.0f ? stamp.share : stamp.opacity, i, edge, hairsByRows && stamp.hairs});
     }
     struct Job {
         TileCoord coord;
@@ -148,11 +150,12 @@ void DabPainter::layEvent(const Dab& dab, const Premultiplied& paint) {
     const bool cutsPaper = m_paint.paperPerDab && m_paint.grain;
     const auto paperCutAt = [&](int x, int y) { return cutsPaper ? m_paint.grain->intensity() * m_paint.grain->keptDarkAt(x, y) : 0.0f; };
     // A stamp's cover at a pixel past its solid, `dx`, `dy` from its centre: its rim as its own mark, the groups' mask a plain union, as the
-    // reference's; a bristle map's stamp its hairs.
-    const auto rimCover = [&](const EventStamp& stamp, float dx, float dy, float distanceSquared, int x, int y) {
+    // reference's; a bristle map's stamp its hairs, `hairs` their coverage there where the row's was worked out (formedMark's own steps).
+    const auto rimCover = [&](const EventStamp& stamp, float dx, float dy, float distanceSquared, int x, int y, const float* hairs) {
         const Stamp& own = m_stamps[stamp.i];
-        const StampMark mark =
-            own.hairs ? formedMark(own, dx, dy) : stampMark(own, m_tip.edge, stamp.edge.read(std::sqrt(distanceSquared)));
+        const StampMark mark = hairs       ? pictureMark(own, dx, dy, std::sqrt(dx * dx + dy * dy), *hairs)
+                               : own.hairs ? formedMark(own, dx, dy)
+                                           : stampMark(own, m_tip.edge, stamp.edge.read(std::sqrt(distanceSquared)));
         return std::max(mark.paint - paperCutAt(x, y), 0.0f) * mark.shape;
     };
     // A stamp's share of the mask: its own share times its cover there, each taking its share of what's left.
@@ -248,6 +251,13 @@ void DabPainter::layEvent(const Dab& dab, const Premultiplied& paint) {
         std::vector<KnownSet> sets;
         // A stamp a bit of a 64-bit set; with more stamps over a tile than it holds, its every pixel goes stamp by stamp.
         const bool bitsFit = here.size() <= static_cast<std::size_t>(std::numeric_limits<std::uint64_t>::digits);
+        // Each stamp's hairs' coverage along the part of the row it reaches, stamp after stamp, where its hairs take rows. hairsAt gives
+        // null for the others, and where more stamps reach the tile than a set's bits hold: those ask formedMark a pixel at a time.
+        const std::size_t width = static_cast<std::size_t>(area.width());
+        std::vector<float> rowHairs(hairsByRows && bitsFit ? here.size() * width : 0);
+        const auto hairsAt = [&](std::size_t k, int x) {
+            return bitsFit && here[k]->hairRows ? rowHairs.data() + k * width + static_cast<std::size_t>(x - area.left()) : nullptr;
+        };
         const auto runOf = [&](const EventStamp& stamp, float dy, float limit, int& from, int& to) {
             const auto inside = [&](int x) {
                 const float dx = stamp.frame.dx(x);
@@ -282,6 +292,8 @@ void DabPainter::layEvent(const Dab& dab, const Premultiplied& paint) {
                 Run& run = runs[k];
                 runOf(*here[k], dy, here[k]->solidSquared, run.solidFrom, run.solidTo);
                 runOf(*here[k], dy, here[k]->outsideSquared, run.reachFrom, run.reachTo);
+                if (float* hairs = hairsAt(k, run.reachFrom); hairs && run.reachFrom <= run.reachTo)
+                    hairCoverageOnRow(m_stamps[here[k]->i], here[k]->frame, y, run.reachFrom, run.reachTo, hairs);
                 const int index = static_cast<int>(k);
                 if (run.solidFrom <= run.solidTo) {
                     edges.push_back({run.solidFrom, index, Crossing::IntoSolid});
@@ -363,7 +375,10 @@ void DabPainter::layEvent(const Dab& dab, const Premultiplied& paint) {
                                     share[std::countr_zero(on)] = solidShare;
                                 for (unsigned on = rimLanes & inRun; on != 0; on &= on - 1) {
                                     const int i = std::countr_zero(on);
-                                    cover[i] = rimCover(*stamp, dx[i], stamp->frame.dy(y), distanceSquared[i], x0 + i, y);
+                                    const float* hairs = hairsAt(k, x0 + i);
+                                    if (hairs && *hairs <= 0.0f)
+                                        continue;  // its hairs give the pixel nothing: shape 0, so no share (hairsTakeRows)
+                                    cover[i] = rimCover(*stamp, dx[i], stamp->frame.dy(y), distanceSquared[i], x0 + i, y, hairs);
                                     share[i] = maskOf(stamp->share * cover[i]);
                                 }
                             }
@@ -392,11 +407,14 @@ void DabPainter::layEvent(const Dab& dab, const Premultiplied& paint) {
                         const EventStamp* stamp = here[k];
                         float cover = 1.0f;
                         if (!(bitsFit && ((solid >> k) & 1u))) {
+                            const float* hairs = hairsAt(k, x);
+                            if (hairs && *hairs <= 0.0f)
+                                continue;  // its hairs give the pixel nothing: shape 0, so no share (hairsTakeRows)
                             const float dx = stamp->frame.dx(x), dy = stamp->frame.dy(y), distanceSquared = dx * dx + dy * dy;
                             if (distanceSquared >= stamp->outsideSquared)
                                 continue;
                             if (distanceSquared >= stamp->solidSquared)
-                                cover = rimCover(*stamp, dx, dy, distanceSquared, x, y);
+                                cover = rimCover(*stamp, dx, dy, distanceSquared, x, y, hairs);
                         }
                         if (addShare(mask, stamp->share, cover))
                             top = std::max(top, stamp->top);
