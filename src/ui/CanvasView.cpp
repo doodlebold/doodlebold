@@ -251,7 +251,7 @@ void CanvasView::connectDocument(Document* doc) {
 
 CanvasView::~CanvasView() {
     setPenOverride(false, Qt::ArrowCursor);
-    if (m_penCursorHidden)
+    if (m_penCursor != Qt::ArrowCursor)
         platform::pen_cursor::set(Qt::ArrowCursor);
     if (m_tool)
         m_tool->cancel();
@@ -1796,7 +1796,10 @@ void CanvasView::enterEvent(QEnterEvent* e) {
 }
 
 void CanvasView::leaveEvent(QEvent*) {
+    // The blank cursor the pen had over the canvas is the whole program's: with only m_penOver cleared, a pen that left
+    // through a leave event, before any other widget had a tablet event, kept every widget's cursor hidden.
     m_penOver = false;
+    updateCursor();
     update();
 }
 
@@ -1845,7 +1848,11 @@ void CanvasView::updateCursor() {
         return;
     }
     if (CanvasTool* tool = activeTool()) {
-        const Qt::CursorShape shape = tool->cursor(widgetToDoc().map(m_hoverWidgetPos));
+        Qt::CursorShape shape = tool->cursor(widgetToDoc().map(m_hoverWidgetPos));
+        // A tool asks for no cursor where the brush outline stands in for it (the selection pens, Quick Shape): with the
+        // outline turned off nothing showed at all, so the cross takes its place, as it does for the painting tools.
+        if (shape == Qt::BlankCursor && !m_brushOutline)
+            shape = Qt::CrossCursor;
         showCursor(shape, glyphForToolCursor(shape));
         return;
     }
@@ -1866,24 +1873,27 @@ void CanvasView::updateCursor() {
 }
 
 // With the pen over the canvas only the drawn glyph shows: the canvas's own cursor is blank too, since some desktops (COSMIC)
-// move the mouse pointer with the pen and show its cursor there, and the hand with Space would show twice. The pen's own
-// cursor goes by where the pen is, not by which was used last: on those desktops an arrow set for the pen when the mouse moved
-// showed on top of the mouse's brush circle and hand.
+// move the mouse pointer with the pen and show its cursor there, and the hand with Space would show twice. A shape with no
+// glyph (the arrow outside a transform box, the text tool's I-beam) is the system's own for the pen as well: blanked, nothing
+// showed there at all. The pen's own cursor goes by where the pen is, not by which was used last: on those desktops an arrow
+// set for the pen when the mouse moved showed on top of the mouse's brush circle and hand.
 void CanvasView::showCursor(const QCursor& system, CanvasGlyph glyph) {
     const bool penOnCanvas = m_penActive && m_penInProximity && m_penOver;
     const bool penOverCanvas = m_penInProximity && m_penOver;
-    setCursor(penOnCanvas ? QCursor(Qt::BlankCursor) : system);
-    if (penOverCanvas != m_penCursorHidden) {
-        m_penCursorHidden = penOverCanvas;
+    const Qt::CursorShape penShape = glyph == CanvasGlyph::None ? system.shape() : Qt::BlankCursor;
+    setCursor(penOnCanvas ? QCursor(penShape) : system);
+    const Qt::CursorShape penCursor = penOverCanvas ? penShape : Qt::ArrowCursor;
+    if (penCursor != m_penCursor) {
+        m_penCursor = penCursor;
         // Wayland: Doodlebold sets the pen's cursor itself. Only this view's own changes are passed on, so that another canvas
         // window updating its cursor does not undo it.
         if (platform::pen_cursor::available())
-            platform::pen_cursor::set(penOverCanvas ? Qt::BlankCursor : Qt::ArrowCursor);
+            platform::pen_cursor::set(penCursor);
     }
     // Qt gives the pen the window's cursor too, which is the cursor where the mouse last was, often an arrow off the canvas: it
-    // showed inside the brush circle with the pen. A blank override while the pen is on the canvas
-    // keeps that blank as well, on Wayland too.
-    setPenOverride(penOnCanvas, Qt::BlankCursor);
+    // showed inside the brush circle with the pen. An override while the pen is on the canvas keeps the pen's shape there,
+    // on Wayland too.
+    setPenOverride(penOnCanvas, penShape);
     const CanvasGlyph drawn = penOnCanvas ? glyph : CanvasGlyph::None;
     if (drawn != m_drawnGlyph) {
         m_drawnGlyph = drawn;

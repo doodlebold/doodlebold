@@ -1061,3 +1061,81 @@ TEST_F(CanvasToolsTest, WithThePenTheCanvasDrawsTheCursorAndBlanksTheSystemOne) 
     QCoreApplication::sendEvent(&r.canvas, &release);
     r.stats.setProximity(false, InputDeviceInfo{});
 }
+
+// "On Windows, when selecting something the cursor seems to disappear." The selection pens ask for no cursor, as the brush
+// outline stands in for it; with the outline turned off nothing showed at all, with the mouse or the pen.
+TEST_F(CanvasToolsTest, TheSelectionPensShowTheCrossWithTheBrushOutlineOff) {
+    for (const ToolType type : {ToolType::SelectionPen, ToolType::SelectionEraser}) {
+        r.tools.selectOrCreateToolOfType(type);
+        r.canvas.setBrushOutline(true);
+        r.move({10.5, 10.5});
+        EXPECT_EQ(r.canvas.cursor().shape(), Qt::BlankCursor) << "the outline is the cursor";
+        r.canvas.setBrushOutline(false);
+        EXPECT_EQ(r.canvas.cursor().shape(), Qt::CrossCursor);
+        r.press({10.5, 10.5});
+        r.move({60.5, 60.5});
+        EXPECT_EQ(r.canvas.cursor().shape(), Qt::CrossCursor) << "while it selects";
+        r.release({60.5, 60.5});
+        waitUntilPainted(r.doc);
+        EXPECT_EQ(r.canvas.cursor().shape(), Qt::CrossCursor) << "after it selected";
+
+        r.stats.setProximity(true, InputDeviceInfo{});
+        penHover(r.canvas, Rig::w({30.5, 30.5}));
+        EXPECT_EQ(r.canvas.drawnCursor(), CanvasGlyph::Cross) << "the pen's cursor, drawn by the canvas";
+        r.stats.setProximity(false, InputDeviceInfo{});
+        EXPECT_EQ(QGuiApplication::overrideCursor(), nullptr);
+    }
+}
+
+// The pen's blank cursor over the canvas is the whole program's. A pen that left the canvas by a leave event, before any other
+// widget had a tablet event (off the window, or onto another one), kept it: no cursor anywhere until the pen went out of range.
+TEST_F(CanvasToolsTest, LeavingTheCanvasGivesTheProgramItsCursorBack) {
+    r.use(FixedTool::Lasso);
+    r.stats.setProximity(true, InputDeviceInfo{});
+    const QPointF at = Rig::w({50.5, 50.5});
+    penHover(r.canvas, at);
+    ASSERT_NE(QGuiApplication::overrideCursor(), nullptr);
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(&r.canvas, &leave);
+    EXPECT_EQ(QGuiApplication::overrideCursor(), nullptr);
+    EXPECT_EQ(r.canvas.cursor().shape(), Qt::CrossCursor);
+    EXPECT_EQ(r.canvas.drawnCursor(), CanvasGlyph::None);
+    EXPECT_FALSE(r.canvas.penCursorHidden());
+    // Where the mouse leaves while the pen still hovers (the pen and the mouse apart), the pen's next move hides it again.
+    penHover(r.canvas, at);
+    ASSERT_NE(QGuiApplication::overrideCursor(), nullptr);
+    EXPECT_EQ(QGuiApplication::overrideCursor()->shape(), Qt::BlankCursor);
+    EXPECT_EQ(r.canvas.drawnCursor(), CanvasGlyph::Cross);
+    r.stats.setProximity(false, InputDeviceInfo{});
+    EXPECT_EQ(QGuiApplication::overrideCursor(), nullptr);
+}
+
+// The recording of "when selecting something the cursor seems to disappear" (Windows, the pen): over a selection's transform box
+// the cursor went whenever the pen crossed out of the box. Outside it the tool asks for the arrow, which has no drawn glyph,
+// and with the pen the system's cursor was blanked, so nothing showed. The pen now has the system's arrow there.
+TEST_F(CanvasToolsTest, ThePenOutsideATransformBoxShowsTheArrow) {
+    r.paint(QRect(100, 60, 40, 40), Qt::red);
+    r.use(FixedTool::Marquee);
+    r.marquee({100, 60}, {139, 99});
+    ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Resize));
+    r.stats.setProximity(true, InputDeviceInfo{});
+
+    penHover(r.canvas, Rig::w({120.5, 80.5}));
+    ASSERT_NE(QGuiApplication::overrideCursor(), nullptr);
+    EXPECT_EQ(QGuiApplication::overrideCursor()->shape(), Qt::BlankCursor) << "inside, the canvas draws the move glyph";
+    EXPECT_EQ(r.canvas.drawnCursor(), CanvasGlyph::Move);
+
+    penHover(r.canvas, Rig::w({60.5, 80.5}));
+    ASSERT_NE(QGuiApplication::overrideCursor(), nullptr);
+    EXPECT_EQ(QGuiApplication::overrideCursor()->shape(), Qt::ArrowCursor) << "outside the box";
+    EXPECT_EQ(r.canvas.cursor().shape(), Qt::ArrowCursor);
+    EXPECT_EQ(r.canvas.drawnCursor(), CanvasGlyph::None);
+    EXPECT_FALSE(r.canvas.penCursorHidden());
+
+    penHover(r.canvas, Rig::w({120.5, 80.5}));
+    EXPECT_EQ(QGuiApplication::overrideCursor()->shape(), Qt::BlankCursor) << "back inside";
+    EXPECT_EQ(r.canvas.drawnCursor(), CanvasGlyph::Move);
+    EXPECT_TRUE(r.canvas.penCursorHidden());
+    r.stats.setProximity(false, InputDeviceInfo{});
+    EXPECT_EQ(QGuiApplication::overrideCursor(), nullptr);
+}
