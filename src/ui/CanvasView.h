@@ -74,7 +74,7 @@ public:
     ToolBox* toolBox() const { return m_tools; }
     CanvasGlyph drawnCursor() const { return m_drawnGlyph; }
     // Whether the pen's own cursor is hidden, where the platform lets Doodlebold set it: while the pen is over this canvas.
-    bool penCursorHidden() const { return m_penCursorHidden; }
+    bool penCursorHidden() const { return m_penCursor == Qt::BlankCursor; }
     bool isPainting() const { return m_stroke.isActive(); }
     // Lets a stroke that's still painting after the pen lifted finish now, waiting if need be, before something needs the picture.
     void settleStroke();
@@ -370,7 +370,7 @@ private:
     bool m_penActive = false;
     bool m_overrideCursor = false;
     Qt::CursorShape m_overrideShape = Qt::ArrowCursor;
-    bool m_penCursorHidden = false;
+    Qt::CursorShape m_penCursor = Qt::ArrowCursor;  // the pen's own cursor, where the platform lets Doodlebold set it
     AppOptions::ZoomedOut m_zoomedOut = AppOptions::ZoomedOut::ByGraphics;
     std::optional<bool> m_graphicsChoseFast;  // decided when the canvas first shows, by its size then; kept if it's resized
     bool m_fastZoomedOut = false;
