@@ -17,7 +17,7 @@ void DabPainter::layBlurPixel(const Dab& dab, Laying& laying, int x, int y) cons
         // With a form, each stamp's bell times the picture's share there, out to the picture's corners, the most of them.
         const float bell = static_cast<float>(m_mixing.blurBell);
         for (std::size_t i = dab.first; i < dab.first + dab.count; ++i) {
-            const WholeStamp& whole = m_wholeStamps[i - dab.first];
+            const WholeStamp& whole = m_prepared.whole[i - dab.first];
             const float dx = whole.frame.dx(x), dy = whole.frame.dy(y);
             const float dist2 = dx * dx + dy * dy;
             if (dist2 >= whole.outsideSquared)
@@ -35,7 +35,7 @@ void DabPainter::layBlurPixel(const Dab& dab, Laying& laying, int x, int y) cons
         bool any = false;
         const float bell = static_cast<float>(m_mixing.blurBell);
         for (std::size_t i = dab.first; i < dab.first + dab.count; ++i) {
-            const WholeStamp& whole = m_wholeStamps[i - dab.first];
+            const WholeStamp& whole = m_prepared.whole[i - dab.first];
             const float dx = whole.frame.dx(x), dy = whole.frame.dy(y);
             const float sigma = bell * m_stamps[i].radius;
             const float dist2 = dx * dx + dy * dy;
@@ -49,7 +49,7 @@ void DabPainter::layBlurPixel(const Dab& dab, Laying& laying, int x, int y) cons
             cover = std::max(cover, maths::exp(most));
     } else {
         for (std::size_t i = dab.first; i < dab.first + dab.count; ++i) {
-            const WholeStamp& whole = m_wholeStamps[i - dab.first];
+            const WholeStamp& whole = m_prepared.whole[i - dab.first];
             const float dx = whole.frame.dx(x), dy = whole.frame.dy(y);
             const float distance = maths::hypot(dx, dy);
             const StampMark mark = m_tip.form

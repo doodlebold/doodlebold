@@ -370,8 +370,6 @@ private:
     // Whether every pixel of the rect has its outline raised whole by one of the band's stamps' skirts: the rect lies inside that stamp's
     // reach and wholly inside the outline of a stamp around it.
     bool skirtRaisesWhole(const Dab& dab, const std::vector<BandStamp>& band, const QRect& rect) const;
-    // The outline of m_stamps[i], one of the stamps around the dab, at (x, y).
-    float outlineAround(std::size_t i, int x, int y) const;
     // Whether markEight can stand for dabMark over a band, and dabMark, without passes, at eight pixels of a row from x, `stride` px apart:
     // neighbouring pixels or a row's grid points.
     bool marksInLanes(const std::vector<BandStamp>& band) const;
@@ -563,14 +561,12 @@ private:
     std::deque<std::pair<std::size_t, std::size_t>>
         m_waitingDabs;  // with a skirt: the stamps in each dab placed but not painted yet, in order, and its Dab::pen
     // With a skirt: each stamp's place and outline from skirtNeighbours before the dab being painted to as many after it, for the
-    // outlines its stamps' skirts show inside, from m_stamps[m_aroundFirst] on.
+    // outlines its stamps' skirts show inside, from m_stamps[PreparedStamps::aroundFirst] on.
     struct AroundStamp {
         PixelFrame frame;
         float wholeSquared = -1.0f;  // within this, squared, its outline is whole
         float outerSquared = 0.0f;  // and from this far it's none
     };
-    std::vector<AroundStamp> m_around;
-    std::size_t m_aroundFirst = 0;
     Premultiplied m_own{};
     std::optional<Pixels> m_wet;  // Water Color: what's under the dab being painted, blurred
     float m_wetness = 0.0f;  // and how much of that blur it mixes in
@@ -605,7 +601,14 @@ private:
         float passed = 0.0f;
         const std::vector<float>* along = nullptr;  // with outlineAlongPath, its outline along the path (alongTable), times its radius
     };
-    std::vector<WholeStamp> m_wholeStamps;
+    // What prepareWholeStamps works out for a dab's stamps, before any pixel: each one's WholeStamp, and with a skirt the AroundStamps,
+    // from m_stamps[aroundFirst] on. A Brush group keeps its own (BrushGroupMask); every other dab uses m_prepared.
+    struct PreparedStamps {
+        std::vector<WholeStamp> whole;
+        std::vector<AroundStamp> around;
+        std::size_t aroundFirst = 0;
+    };
+    PreparedStamps m_prepared;
     // With outlineAlongPath: for a stamp whose outline ramps over `ratio` of its radius, the outline it lays along the path at each of
     // kAlongSamples places across its ramp, times its radius, kept by ratio.
     std::map<int, std::vector<float>> m_alongTables;
@@ -616,7 +619,69 @@ private:
     float mostOf(float shape) const { return m_mixing.outlineAlongPath ? 0.0f : shape; }
     // With outlineAlongPath, a pixel whose passes come to kWholeAlongShape counts as whole.
     void addPasses(Reach& reach, std::size_t index, float passes) const;
-    void prepareWholeStamps(const Dab& dab);
+    void prepareWholeStamps(const std::deque<Stamp>& stamps, const Dab& dab, PreparedStamps& into);
+    // dabMark and skirtAt of `stamps` and what was prepared of them, in place of m_stamps and m_prepared: a Brush group's own.
+    StampMark dabMark(const std::deque<Stamp>& stamps, const PreparedStamps& prepared, const Dab& dab, int x, int y,
+                      const std::vector<BandStamp>* band, bool withPasses, float* oneStroke, const float* hairsCover) const;
+    float skirtAt(const std::deque<Stamp>& stamps, const PreparedStamps& prepared, const Dab& dab, int x, int y,
+                  const std::vector<BandStamp>* band, float& outline, bool outlineOnly, const float* distancesSquared) const;
+    // The outline of stamps[i], one of the stamps around the dab, at (x, y).
+    float outlineAround(const std::deque<Stamp>& stamps, const PreparedStamps& prepared, std::size_t i, int x, int y) const;
+    // How many painted stamps m_stamps keeps before the next dab's first, and how far past a dab's last its marks read: its stamps'
+    // neighbours (kStampNeighbours) and the stamps around them (StampTip::skirtNeighbours).
+    std::size_t neighboursKept() const;
+    // A Brush group's mask (layBrushGroup), worked out from its stamps alone, never from the layer, so a group's can be worked out before
+    // the group before it lays: what goes in, made on the stroke's thread by brushGroupMask, and for each tile of the group's area what
+    // maskBrushGroupTile works out there.
+    struct BrushGroupMask {
+        // The stamps it reads, m_stamps as it holds them when the group lays, which mustn't change while its tiles are worked out. Its
+        // marks read from `from` (its plate's edges) to as many past its last stamp as neighboursKept().
+        const std::deque<Stamp>* stamps = nullptr;
+        std::size_t from = 0;
+        Dab dab;
+        PreparedStamps prepared;  // with the plate
+        // Each stamp's dab: where it is, its size, how far it reaches (squared) and its opacity.
+        struct GroupStamp {
+            PixelFrame frame;
+            float nominal, reachSquared, opacity;
+            float stretch = 1.0f,
+                  out = 0.0f;  // the dab read at its half point + (along - out - half point) * stretch, out a share of the radius
+            float penSamples = 0.0f;  // Stamp::penSamplesAcross
+        };
+        std::vector<GroupStamp> dabs;
+        int row = 0;  // brushDabRow's
+        bool plate = false, dabBlurred = false;
+        float halfAt = 0.0f;
+        // With the plate: the edge of each stamp from `from` to `edgeEnd`, and its width and tail.
+        struct EdgeStamp {
+            PixelFrame frame;
+            float end;  // px from its centre where its edge is gone
+            float core;  // px from its centre where its straight part ends
+        };
+        std::vector<EdgeStamp> edges;
+        std::size_t edgeEnd = 0;
+        float plateWidth = 0.0f, tailLength = 0.0f, kneeAt = 0.0f;
+        bool inRuns = false;
+        struct Circle {
+            double x, y, radius;
+        };
+        std::vector<Circle> reaches;  // where each stamp can lay anything, or with pickReach pick up
+        std::vector<double> maskRadii;  // and lay anything
+        double pickReach = 0.0;
+        bool keepsOutline = false;
+        QRect area;
+        std::vector<TileCoord> reached;
+        // For each tile of `reached`, once maskBrushGroupTile has worked it out: the mask over boxOf(j), each row's first and last pixel
+        // it may be above none at, or the pickup reach (rowExtents), and the mask's own (layExtents), its outline on paper with an edge
+        // bar, whether any stamp reaches it at all, and whether one value covers the whole tile.
+        std::vector<std::vector<std::int32_t>> masks;
+        std::vector<std::vector<std::pair<int, int>>> rowExtents, layExtents;
+        std::vector<std::vector<float>> outlines;
+        std::vector<char> nearTiles, wholeTiles;
+        QRect boxOf(std::size_t j) const { return area.intersected(reached[j].pixelRect()); }
+    };
+    BrushGroupMask brushGroupMask(const Dab& dab);
+    void maskBrushGroupTile(BrushGroupMask& group, std::size_t j) const;
     float m_meltAllWhole = 0.0f;
     float m_blurPressed =
         0.0f;  // Blur: its strength at the dab's pressure, before its cover  // how far what's under melts where every stamp of the dab is whole

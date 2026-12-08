@@ -51,11 +51,11 @@ bool DabPainter::writesWhole(const Dab& dab, TileCoord coord, Reach& reach) cons
     const QRect tile = coord.pixelRect().adjusted(-kWholeMargin, -kWholeMargin, kWholeMargin, kWholeMargin);
     for (std::size_t k = 0; k < dab.count; ++k) {
         const Stamp& stamp = m_stamps[dab.first + k];
-        const PixelFrame& frame = marker ? m_markerStamps[k].frame : m_wholeStamps[k].frame;
-        float solid = marker ? m_markerStamps[k].solidSquared : m_wholeStamps[k].solidSquared;
+        const PixelFrame& frame = marker ? m_markerStamps[k].frame : m_prepared.whole[k].frame;
+        float solid = marker ? m_markerStamps[k].solidSquared : m_prepared.whole[k].solidSquared;
         if (blur)
             solid = std::min(solid, static_cast<float>(stamp.radius * stamp.radius));
-        if (solid <= 0.0f || (marker ? m_markerStamps[k].laidWhole : m_wholeStamps[k].paint) <= 0.0f)
+        if (solid <= 0.0f || (marker ? m_markerStamps[k].laidWhole : m_prepared.whole[k].paint) <= 0.0f)
             continue;
         const float dx = std::max(std::abs(frame.dx(tile.left())), std::abs(frame.dx(tile.right())));
         const float dy = std::max(std::abs(frame.dy(tile.top())), std::abs(frame.dy(tile.bottom())));
@@ -196,7 +196,7 @@ void DabPainter::layHairRows(const Dab& dab, const Premultiplied& paint, Laying&
         if (left > right)
             continue;
         for (std::size_t j = 0; j < stamps.size(); ++j)
-            hairCoverageOnRow(m_stamps[dab.first + stamps[j].k], m_wholeStamps[stamps[j].k].frame, y, left, right,
+            hairCoverageOnRow(m_stamps[dab.first + stamps[j].k], m_prepared.whole[stamps[j].k].frame, y, left, right,
                               covered.data() + j * width);
         for (int x = left; x <= right; ++x) {
             reaching.clear();
@@ -217,9 +217,9 @@ void DabPainter::stampsOverBand(const Dab& dab, const QRect& band, std::vector<B
     const bool marker = m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour;
     out.clear();
     for (std::size_t k = 0; k < dab.count; ++k) {
-        const PixelFrame& frame = marker ? m_markerStamps[k].frame : m_wholeStamps[k].frame;
-        const float solid = marker ? m_markerStamps[k].solidSquared : m_wholeStamps[k].solidSquared;
-        const float outside = marker ? m_markerStamps[k].outsideSquared : m_wholeStamps[k].reachSquared;  // its skirt's too
+        const PixelFrame& frame = marker ? m_markerStamps[k].frame : m_prepared.whole[k].frame;
+        const float solid = marker ? m_markerStamps[k].solidSquared : m_prepared.whole[k].solidSquared;
+        const float outside = marker ? m_markerStamps[k].outsideSquared : m_prepared.whole[k].reachSquared;  // its skirt's too
         const float dxA = frame.dx(band.left()), dxB = frame.dx(band.right()), dyA = frame.dy(band.top()), dyB = frame.dy(band.bottom());
         const float nearX = dxA <= 0.0f && dxB >= 0.0f ? 0.0f : std::min(std::abs(dxA), std::abs(dxB));
         const float nearY = dyA <= 0.0f && dyB >= 0.0f ? 0.0f : std::min(std::abs(dyA), std::abs(dyB));
@@ -239,7 +239,7 @@ std::optional<StampMark> DabPainter::wholeDabMark(const Dab& dab) const {
         return std::nullopt;
     StampMark total;
     for (std::size_t i = dab.first; i < dab.first + dab.count; ++i) {
-        const WholeStamp& whole = m_wholeStamps[i - dab.first];
+        const WholeStamp& whole = m_prepared.whole[i - dab.first];
         if (m_stamps[i].chordRadius > 0.0f && m_stamps[i].evenFrom <= 0.0f)
             return std::nullopt;
         total.paint += whole.paint;
