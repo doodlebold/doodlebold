@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -35,18 +36,23 @@ public:
     // except on Windows (lowerThisThreadsPriority).
     static WorkerPool& forStrokes();
 
+    // Tests only: called on a worker each time it wakes for a run, with the run's number, before it claims any of the run's jobs, so
+    // a test can hold a worker there past the run's end. Set it before the pool's first run, and only once.
+    void setAfterWakingForTests(std::function<void(unsigned run)> afterWaking);
+
 private:
     void work();
-    void drain();
+    void claimJobs(unsigned run, const std::function<void(int)>* job, int count);
 
     std::vector<std::thread> m_threads;
     std::mutex m_mutex;
     std::condition_variable m_wake, m_done;
     const std::function<void(int)>* m_job = nullptr;
     int m_count = 0;
-    std::atomic<int> m_next{0};
-    int m_busy = 0;
-    unsigned m_generation = 0;
+    unsigned m_generation = 0;  // the run's number: a worker wakes when it isn't the last one it saw
+    std::atomic<std::uint64_t> m_claim{0};  // the run's number and its next job to claim, together (claimWord)
+    std::atomic<int> m_left{0};  // the run's jobs not yet finished: the run ends at 0, whichever threads ran them
+    std::function<void(unsigned)> m_afterWaking;  // setAfterWakingForTests
     std::atomic<bool> m_running{false};  // a job is being run: further calls run inline instead of replacing it
     bool m_stop = false;
 };
