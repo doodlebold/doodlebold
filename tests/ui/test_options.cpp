@@ -6,6 +6,7 @@
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
 #include "core/util/CpuCores.h"
+#include "core/util/ProjectLinks.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/MainWindow.h"
@@ -24,6 +25,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QRadioButton>
 #include "core/util/AppIdentity.h"
 #include <QSettings>
@@ -83,7 +85,10 @@ protected:
         window->show();
         QCoreApplication::processEvents();
     }
-    void TearDown() override { QFile::remove(ToolBoxStore::defaultPath()); }
+    void TearDown() override {
+        links::setOpener({});
+        QFile::remove(ToolBoxStore::defaultPath());
+    }
 
     OptionsDialog* openOptions() {
         window->command(QStringLiteral("other.options"))->trigger();
@@ -207,6 +212,32 @@ TEST_F(OptionsTest, ThePluginsPageSwitchesEachPluginFoundForTheNextStart) {
     switches[1]->setChecked(true);
     EXPECT_EQ(io::savedPluginChoice(QStringLiteral("aa11")), io::PluginChoice::Refused);
     EXPECT_EQ(io::savedPluginChoice(QStringLiteral("bb22")), io::PluginChoice::Allowed);
+}
+
+// The button opens the user's own plugin folder, made first when a new user has none yet, without a real file manager here.
+TEST_F(OptionsTest, ThePluginsPageOpensTheUsersPluginFolderMakingItWhenMissing) {
+    const QString folder = io::pluginFolders().constFirst();
+    QDir().rmdir(folder);
+    ASSERT_FALSE(QDir(folder).exists());
+    QList<QUrl> opened;
+    bool existedWhenOpened = false;
+    links::setOpener([&](const QUrl& url) {
+        opened << url;
+        existedWhenOpened = QDir(folder).exists();
+        return true;
+    });
+    OptionsDialog dlg(AppOptions::Values{});
+    dlg.addPluginsPage({});
+    auto* button = find<QPushButton>(&dlg, "openPluginFolderButton");
+    ASSERT_TRUE(button);
+    EXPECT_EQ(button->text(), QStringLiteral("Open Plugins Folder"));
+    EXPECT_EQ(button->toolTip(), QDir::toNativeSeparators(folder));
+    EXPECT_FALSE(QDir(folder).exists()) << "only a click makes it";
+    button->click();
+    EXPECT_TRUE(existedWhenOpened);
+    ASSERT_EQ(opened.size(), 1);
+    EXPECT_EQ(opened[0], QUrl::fromLocalFile(folder));
+    QDir().rmdir(folder);
 }
 
 // Starting without plugins is how one that keeps Doodlebold from starting is turned off, so Options still lists them, and nothing
