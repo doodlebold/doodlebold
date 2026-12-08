@@ -60,11 +60,10 @@ constexpr int kMostReducedLevel = 6;  // a tile is 2^6 px a side: no block past 
 // A texture of w x h, with room for all its mipmaps if `mipmapped`: a driver otherwise makes room for them when they're first built,
 // copying the whole texture.
 void allocateTexture(int width, int height, bool mipmapped) {
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    for (int level = 1; mipmapped && (width > 1 || height > 1); ++level) {
-        width = std::max(1, width / 2);
-        height = std::max(1, height / 2);
-        glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    const QSize base(width, height);
+    for (int level = 0; level <= (mipmapped ? MipmapChain::levelsAfter(base) : 0); ++level) {
+        const QSize size = MipmapChain::levelSize(base, level);
+        glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA8, size.width(), size.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     }
 }
 
@@ -504,6 +503,8 @@ std::vector<CanvasView::TexturePart> CanvasView::makeTextures(bool mipmapped) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         allocateTexture(part.held.width(), part.held.height(), mipmapped);
+        if (mipmapped)
+            part.mipmaps = MipmapChain(part.held.size());
     }
     return parts;
 }
@@ -523,7 +524,8 @@ void CanvasView::uploadToParts(std::vector<TexturePart>& parts, const QRect& are
         glBindTexture(GL_TEXTURE_2D, part.id);
         glTexSubImage2D(GL_TEXTURE_2D, 0, c.x() - part.held.x(), c.y() - part.held.y(), c.width(), c.height(), GL_RGBA, GL_UNSIGNED_BYTE,
                         bits + (c.y() - origin.y()) * bytesPerLine + (c.x() - origin.x()) * 4);
-        part.mipmapsStale = true;
+        if (!part.mipmaps.isNull())
+            part.mipmapsBehind += c.translated(-part.held.topLeft());
     }
 }
 
@@ -582,7 +584,7 @@ std::optional<int> CanvasView::levelBehind() const {
     const int shown = reducedLevel();
     std::optional<int> nearest;
     for (int level = 0; level <= kMostReducedLevel; ++level) {
-        if (level == shown || (level > 0 && !reducedFits(level)))
+        if (level > 0 && !reducedFits(level))
             continue;
         const std::vector<TexturePart>* parts = &m_texture;
         bool dirty = !m_dirty.isEmpty();
@@ -591,15 +593,17 @@ std::optional<int> CanvasView::levelBehind() const {
             parts = reduced == m_reducedTextures.end() ? nullptr : &reduced->second.parts;
             dirty = !parts || !reduced->second.dirty.isEmpty();
         }
-        const bool stale = parts && std::ranges::any_of(*parts, [](const TexturePart& part) { return part.mipmapsStale; });
-        if ((dirty || stale) && (!nearest || std::abs(level - shown) < std::abs(*nearest - shown)))
+        // The shown level's changes go up with every frame; only its mipmaps can be behind, where the frames don't need them.
+        dirty = dirty && level != shown;
+        const bool behind = parts && std::ranges::any_of(*parts, [](const TexturePart& part) { return !part.mipmapsBehind.isEmpty(); });
+        if ((dirty || behind) && (!nearest || std::abs(level - shown) < std::abs(*nearest - shown)))
             nearest = level;
     }
     return nearest;
 }
 
-// One band of the texture nearest the shown one that's behind, and once it's all there, its mipmaps; then again soon if more is behind.
-// It waits for a stroke, a transform and a hidden canvas.
+// One band of the texture nearest the shown one that's behind, with its mipmaps; then again soon if more is behind. Once a texture's
+// changes are all up, the bands go over what its mipmaps are behind on. It waits for a stroke, a transform and a hidden canvas.
 void CanvasView::catchUpView() {
     if (!m_glReady || !isVisible() || m_stroke.isActive() || m_session)
         return;
@@ -609,27 +613,26 @@ void CanvasView::catchUpView() {
     makeCurrent();
     QElapsedTimer timed;
     timed.start();
-    std::vector<TexturePart>* parts = &m_texture;
     if (*level == 0) {
-        if (!m_dirty.isEmpty()) {
-            const QRect next = m_dirty.boundingRect();
-            uploadDirty(QRect(next.left(), next.top(), next.width(), kCatchUpRows));
-        }
+        QRegion behind;
+        for (const TexturePart& part : m_texture)
+            behind += part.mipmapsBehind.translated(part.held.topLeft());
+        const QRect next = (m_dirty.isEmpty() ? behind : m_dirty).boundingRect();
+        const QRect band(next.left(), next.top(), next.width(), kCatchUpRows);
+        uploadDirty(band);
+        updateDisplayMipmaps(band);
     } else {
+        const int block = 1 << *level;
         ReducedTexture& reduced = m_reducedTextures[*level];
-        const QRect next = reduced.parts.empty() ? m_doc->rect() : reduced.dirty.boundingRect();
-        if (!next.isEmpty())
-            uploadReduced(*level, QRect(next.left(), next.top(), next.width(), kCatchUpRows << *level));
-        parts = &m_reducedTextures[*level].parts;
+        QRect next = reduced.parts.empty() ? m_doc->rect() : reduced.dirty.boundingRect();
+        if (next.isEmpty()) {
+            const QRect behind = reduced.parts.front().mipmapsBehind.boundingRect();
+            next = QRect(behind.topLeft() * block, behind.size() * block);
+        }
+        const QRect band(next.left(), next.top(), next.width(), kCatchUpRows << *level);
+        uploadReduced(*level, band);
+        updateReducedMipmaps(*level, band);
     }
-    const bool caughtUp = *level == 0 ? m_dirty.isEmpty() : m_reducedTextures[*level].dirty.isEmpty();
-    if (caughtUp)
-        for (TexturePart& part : *parts)
-            if (part.mipmapsStale) {
-                glBindTexture(GL_TEXTURE_2D, part.id);
-                glGenerateMipmap(GL_TEXTURE_2D);
-                part.mipmapsStale = false;
-            }
     doneCurrent();
     timing_log::note("catch-up", timed.nsecsElapsed() / 1000);
     if (levelBehind())
@@ -651,7 +654,9 @@ void CanvasView::uploadReduced(int level, const QRect& area) {
         glBindTexture(GL_TEXTURE_2D, part.id);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        allocateTexture((m_doc->size().width() + block - 1) / block, (m_doc->size().height() + block - 1) / block, true);
+        const QSize size((m_doc->size().width() + block - 1) / block, (m_doc->size().height() + block - 1) / block);
+        allocateTexture(size.width(), size.height(), true);
+        part.mipmaps = MipmapChain(size);
         reduced.parts.push_back(part);
         reduced.dirty = QRegion(m_doc->rect());
     }
@@ -676,15 +681,59 @@ void CanvasView::uploadReduced(int level, const QRect& area) {
             continue;
         glTexSubImage2D(GL_TEXTURE_2D, 0, r.x(), r.y(), r.width(), r.height(), GL_RGBA, GL_UNSIGNED_BYTE,
                         img.constBits() + r.y() * img.bytesPerLine() + r.x() * 4);
+        part.mipmapsBehind += r;
     }
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    part.mipmapsStale = true;
     reduced.dirty -= dirty;
     timing_log::note("upload", timed.nsecsElapsed() / 1000);
 }
 
+void CanvasView::updateMipmaps(TexturePart& part, const uchar* base, qsizetype bytesPerLine, const QRect& within) {
+    const QRegion behind = within.isValid() ? part.mipmapsBehind.intersected(within) : part.mipmapsBehind;
+    if (behind.isEmpty())
+        return;
+    QElapsedTimer timed;
+    timed.start();
+    glBindTexture(GL_TEXTURE_2D, part.id);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    part.mipmaps.update(behind, base, bytesPerLine, [this](int level, const QRect& r, const uchar* bits, qsizetype levelBytesPerLine) {
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, static_cast<GLint>(levelBytesPerLine / 4));
+        glTexSubImage2D(GL_TEXTURE_2D, level, r.x(), r.y(), r.width(), r.height(), GL_RGBA, GL_UNSIGNED_BYTE, bits);
+    });
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    part.mipmapsBehind -= behind;
+    timing_log::note("mipmaps", timed.nsecsElapsed() / 1000);
+}
+
+void CanvasView::updateDisplayMipmaps(const QRect& within) {
+    if (std::ranges::none_of(m_texture, [](const TexturePart& part) { return !part.mipmapsBehind.isEmpty(); }))
+        return;
+    const QImage& img = m_session ? m_session->image() : m_doc->displayImage();
+    for (TexturePart& part : m_texture)
+        updateMipmaps(part, img.constBits() + part.held.top() * img.bytesPerLine() + qsizetype(part.held.left()) * 4, img.bytesPerLine(),
+                      within.isValid() ? within.translated(-part.held.topLeft()) : QRect());
+}
+
+void CanvasView::updateReducedMipmaps(int level, const QRect& within) {
+    const auto found = m_reducedTextures.find(level);
+    if (found == m_reducedTextures.end() || found->second.parts.empty())
+        return;
+    TexturePart& part = found->second.parts.front();
+    // `within` in the texture's pixels, each a block of 2^level canvas pixels.
+    const QRect inTexture = within.isValid() ? QRect(QPoint(within.left() >> level, within.top() >> level),
+                                                     QPoint(within.right() >> level, within.bottom() >> level))
+                                             : QRect();
+    const QRect box = (inTexture.isValid() ? part.mipmapsBehind.intersected(inTexture) : part.mipmapsBehind).boundingRect();
+    if (box.isEmpty())
+        return;
+    // Only the blocks behind are brought up to date for this: the others the mipmaps reach are as they were uploaded, or are behind
+    // themselves and go over these again when they're uploaded.
+    const QImage& img = m_doc->reducedDisplayImage(level, QRect(box.topLeft() * (1 << level), box.size() * (1 << level)));
+    updateMipmaps(part, img.constBits(), img.bytesPerLine(), inTexture);
+}
+
 void CanvasView::drawPicture(GLuint texture, const QMatrix4x4& docToClip, Mipmaps mipmaps) {
-    std::vector<TexturePart> whole{{texture, m_doc->rect(), m_doc->rect(), false}};
+    std::vector<TexturePart> whole{{texture, m_doc->rect(), m_doc->rect(), {}, {}}};
     drawPicture(whole, docToClip, mipmaps);
 }
 
@@ -703,13 +752,6 @@ void CanvasView::drawPicture(std::vector<TexturePart>& parts, const QMatrix4x4& 
     const auto vec = [](const QPoint& p) { return QVector2D(float(p.x()), float(p.y())); };
     for (TexturePart& part : parts) {
         glBindTexture(GL_TEXTURE_2D, part.id);
-        if (minify && mipmaps == Mipmaps::Display && part.mipmapsStale) {
-            QElapsedTimer timed;
-            timed.start();
-            glGenerateMipmap(GL_TEXTURE_2D);
-            part.mipmapsStale = false;
-            timing_log::note("mipmaps", timed.nsecsElapsed() / 1000);
-        }
         // Magnified, the shader averages over each screen pixel's footprint (sharp at whole zoom factors, softened block
         // edges in between, also when rotated); it needs linear filtering.
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -832,6 +874,12 @@ void CanvasView::paintGL() {
         uploadReduced(reduced);  // the full texture's changes wait until it's shown again
     else if (!dragPreview)
         uploadDirty();  // while dragging the display texture is not shown; its changes wait
+    if (m_doc->view().zoom < 1.0 && !m_fastZoomedOut && !dragPreview) {
+        if (reduced > 0)
+            updateReducedMipmaps(reduced, QRect());
+        else
+            updateDisplayMipmaps(QRect());
+    }
 
     QMatrix4x4 proj;
     proj.ortho(0, float(width()), float(height()), 0, -1, 1);
@@ -847,7 +895,7 @@ void CanvasView::paintGL() {
         if (m_floating.aboveTexture())
             drawPicture(m_floating.aboveTexture(), docToClip, Mipmaps::Prebuilt);
     } else {
-        drawPicture(reduced > 0 ? m_reducedTextures[reduced].parts : m_texture, docToClip, Mipmaps::Display);
+        drawPicture(reduced > 0 ? m_reducedTextures[reduced].parts : m_texture, docToClip, Mipmaps::Prebuilt);
     }
     const bool tint = m_selectionVisible && selectionShownAsArea();
     if (tint)
@@ -974,8 +1022,6 @@ void CanvasView::setZoomedOut(AppOptions::ZoomedOut display) {
     if (fast == m_fastZoomedOut)
         return;
     m_fastZoomedOut = fast;
-    for (TexturePart& part : m_texture)
-        part.mipmapsStale = true;
     update();
 }
 

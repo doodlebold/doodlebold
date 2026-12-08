@@ -42,6 +42,7 @@ add_executable(doodlebold_unit_tests
   unit/test_ffmpeg.cpp
   unit/test_app_identity.cpp
   unit/test_layer_ops.cpp
+  unit/test_mipmap_chain.cpp
   unit/test_view_navigator.cpp
   unit/test_view_text.cpp
   unit/test_cpu_cores.cpp

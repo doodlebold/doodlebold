@@ -128,6 +128,7 @@ add_library(doodlebold_core STATIC
   core/ffmpeg/ExternalProcess.cpp core/ffmpeg/ExternalProcess.h
   core/ffmpeg/Ffmpeg.cpp core/ffmpeg/Ffmpeg.h
   core/ffmpeg/FrameEncoder.cpp core/ffmpeg/FrameEncoder.h
+  core/view/MipmapChain.cpp core/view/MipmapChain.h
   core/view/ViewNavigator.cpp core/view/ViewNavigator.h
   core/view/ViewState.h
   core/view/ViewText.cpp core/view/ViewText.h
