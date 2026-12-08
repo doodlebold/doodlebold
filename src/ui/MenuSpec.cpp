@@ -223,6 +223,7 @@ constexpr Entry kWindow[] = {
     sub("window.separatePanel", "Separate Panels", kSeparatePanel),
     check("window.colorToolRight", "Color and Tool Panels on the Right"),
     check("window.navigatorLayerRight", "Navigator and Layer Panels on the Right"),
+    cmd("window.resetPanelLayout", "Reset Panel Layout"),
     sep(),
     sub("window.hsvMode", "Color Sliders", kHsvMode),
     sub("window.swatchesSize", "Swatch Size", kSwatchesSize),

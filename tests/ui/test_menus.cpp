@@ -258,7 +258,8 @@ TEST_F(MenuTest, WithoutACanvasOnlyNewOpenRecentQuitAndTheWindowAndOtherMenusWor
                            "selection.all", "selection.deselect", "layer.newNormal", "layer.erase", "layer.fill", "view.zoomIn", "view.fit",
                            "view.resetPosition", "view.flip", "view.close", "canvas.background.white"})
         EXPECT_FALSE(command(id)->isEnabled()) << id;
-    for (const char* id : {"file.new", "file.open", "file.quit", "window.fullScreen", "window.showAll", "other.tabletDiagnostics"})
+    for (const char* id : {"file.new", "file.open", "file.quit", "window.fullScreen", "window.showAll", "window.resetPanelLayout",
+                           "other.tabletDiagnostics"})
         EXPECT_TRUE(command(id)->isEnabled()) << id;
     EXPECT_FALSE(window->findChild<QAction*>(QStringLiteral("file.recent"))->isEnabled());
 }
@@ -430,9 +431,10 @@ TEST_F(MenuTest, WindowMenuListsThePanelsDoodleboldHas) {
     const QAction* separate = window->findChild<QAction*>(QStringLiteral("window.separatePanel"));
     ASSERT_TRUE(separate && separate->menu());
     EXPECT_EQ(labels(separate->menu()), (QStringList{"Tool Panel", "Color Panel", "Layer Panel", "Navigator Panel"}));
-    EXPECT_EQ(labels(menu(QStringLiteral("Window"))), (QStringList{"Show Panels", "Separate Panels", "Color and Tool Panels on the Right",
-                                                                   "Navigator and Layer Panels on the Right", "---", "Color Sliders",
-                                                                   "Swatch Size", "---", "Full Screen", "Show All Panels"}));
+    EXPECT_EQ(
+        labels(menu(QStringLiteral("Window"))),
+        (QStringList{"Show Panels", "Separate Panels", "Color and Tool Panels on the Right", "Navigator and Layer Panels on the Right",
+                     "Reset Panel Layout", "---", "Color Sliders", "Swatch Size", "---", "Full Screen", "Show All Panels"}));
     EXPECT_TRUE(command("window.show.colorCircle")->isChecked());
     for (const char* id : {"window.show.rgbSlider", "window.show.hsvSlider", "window.show.swatches"})
         EXPECT_FALSE(command(id)->isChecked()) << id;

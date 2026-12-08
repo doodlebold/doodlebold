@@ -485,8 +485,24 @@ void MainWindow::registerWindowCommands() {
     }
     bindCheck("window.colorToolRight", false, [this](bool) { arrangeDocks(); });
     bindCheck("window.navigatorLayerRight", false, [this](bool) { arrangeDocks(); });
+    bind("window.resetPanelLayout", [this] { resetPanelLayout(); }, Enable::Always);
     bindCheck("window.fullScreen", false, [this](bool on) { on ? showFullScreen() : showNormal(); });
     bindCheck("window.showAll", true, [this](bool) { applyPanelVisibility(); });
+}
+
+void MainWindow::resetPanelLayout() {
+    for (QDockWidget* d : {m_navigatorDock, m_colorDock, m_toolsDock, m_layersDock})
+        d->setFloating(false);
+    for (const char* id : {"window.colorToolRight", "window.navigatorLayerRight"})
+        if (QAction* side = command(QString::fromLatin1(id))) {
+            const QSignalBlocker once(side);  // one arrangement below, not one for each side
+            side->setChecked(false);
+        }
+    for (const char* id : {"window.show.navigatorPanel", "window.show.colorPanel", "window.show.toolPanel", "window.show.layerPanel"})
+        if (QAction* shown = command(QString::fromLatin1(id)))
+            shown->setChecked(true);
+    m_docksArranged = false;  // the first sizes, not the ones the panels have now
+    arrangeDocks();
 }
 
 // The colour dock is never taller than its views (the card's largest height is the panel's plus its chrome) and takes
