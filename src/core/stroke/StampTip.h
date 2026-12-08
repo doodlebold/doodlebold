@@ -106,6 +106,9 @@ public:
 
     float dx(int x) const { return static_cast<float>(x - m_x) + m_toPixelX; }
     float dy(int y) const { return static_cast<float>(y - m_y) + m_toPixelY; }
+    // dx's two parts, for working it out several pixels at once by its own steps: float(x - wholeX()) + toPixelX().
+    int wholeX() const { return m_x; }
+    float toPixelX() const { return m_toPixelX; }
 
 private:
     int m_x = 0;

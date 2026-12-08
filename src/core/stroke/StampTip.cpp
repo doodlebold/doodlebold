@@ -672,6 +672,9 @@ constexpr float kLeastHairCellPx = 4.0f;
 // to a float (PixelFrame::dx), so the pixels worked out from the box alone could miss one at its very end by a rounding; one more pixel
 // each side holds every pixel the box does, and each still takes the box's own test, so a pixel too many gets nothing.
 constexpr double kHairSpanSparePx = 1.0;
+// The pixels of a row hairCoverageOnRow works out at once: the floats an AVX2 register holds.
+constexpr int kRowLanes = 8;
+static_assert(kRowLanes * sizeof(float) == sizeof(__m256), "coverEightInBox's lanes are an AVX2 register's floats");
 // Pen Direction: below this tilt, degrees, the pen gives no lean and the map lies as None. Qt reports 0 for a pen without tilt.
 constexpr double kHairLeastLean = 0.5;
 // Detect Turn: a turn this sharp within this much path ends the hairs; they start afresh once the way settles.
@@ -926,6 +929,35 @@ inline float coverInBox(const Stamp::HairCells::Hair& hair, float edge, float dx
     return squared < edge * edge ? std::clamp(edge - std::sqrt(squared), 0.0f, 1.0f) : 0.0f;
 }
 
+// coverInBox at kRowLanes pixels of a row at once, the places from the centre `dx` and the row's `dy`, each lane taking its steps in
+// its order with no fused multiply-add, std::clamp and std::max kept as their comparisons; and `most` raised to it where the box holds
+// the place, as hairCoverage raises it. So each lane gives the bits one pixel at a time does.
+__m256 coverEightInBox(const Stamp::HairCells::Hair& hair, float edge, __m256 dx, float dy, __m256 most) {
+    const __m256 zero = _mm256_setzero_ps(), one = _mm256_set1_ps(1.0f);
+    const auto clampToOne = [&](__m256 v) {  // std::clamp(v, 0, 1): v < 0 ? 0 : (1 < v ? 1 : v)
+        return _mm256_blendv_ps(_mm256_blendv_ps(v, one, _mm256_cmp_ps(one, v, _CMP_LT_OQ)), zero, _mm256_cmp_ps(v, zero, _CMP_LT_OQ));
+    };
+    __m256 t = zero;
+    if (hair.runSquared > 0.0f) {
+        const float acrossRow = (dy - hair.fromY) * hair.runY;
+        const __m256 along = _mm256_add_ps(_mm256_mul_ps(_mm256_sub_ps(dx, _mm256_set1_ps(hair.fromX)), _mm256_set1_ps(hair.runX)),
+                                           _mm256_set1_ps(acrossRow));
+        t = clampToOne(_mm256_div_ps(along, _mm256_set1_ps(hair.runSquared)));
+    }
+    const __m256 x = _mm256_sub_ps(dx, _mm256_add_ps(_mm256_set1_ps(hair.fromX), _mm256_mul_ps(_mm256_set1_ps(hair.runX), t)));
+    const __m256 y =
+        _mm256_sub_ps(_mm256_set1_ps(dy), _mm256_add_ps(_mm256_set1_ps(hair.fromY), _mm256_mul_ps(_mm256_set1_ps(hair.runY), t)));
+    const __m256 squared = _mm256_add_ps(_mm256_mul_ps(x, x), _mm256_mul_ps(y, y));
+    const __m256 inside = _mm256_cmp_ps(squared, _mm256_set1_ps(edge * edge), _CMP_LT_OQ);
+    const __m256 cover = _mm256_blendv_ps(zero, clampToOne(_mm256_sub_ps(_mm256_set1_ps(edge), _mm256_sqrt_ps(squared))), inside);
+    const __m256 raised = _mm256_blendv_ps(most, cover, _mm256_cmp_ps(most, cover, _CMP_LT_OQ));  // std::max(most, cover)
+    // The box's own test, as hairCoverage's: dx < left or dx > right leaves the pixel as it is.
+    const __m256 inBox = _mm256_andnot_ps(
+        _mm256_or_ps(_mm256_cmp_ps(dx, _mm256_set1_ps(hair.left), _CMP_LT_OQ), _mm256_cmp_ps(dx, _mm256_set1_ps(hair.right), _CMP_GT_OQ)),
+        _mm256_castsi256_ps(_mm256_set1_epi32(-1)));
+    return _mm256_blendv_ps(most, raised, inBox);
+}
+
 // The column or row of the hair cells a place falls in. It never goes down as `at` goes up, so a place inside a box is in a cell
 // between those of the box's two sides.
 int hairCellOf(float at, float from, float cellsPerPx) {
@@ -984,7 +1016,20 @@ void hairCoverageOnRow(const Stamp& stamp, const PixelFrame& frame, int y, int l
             // Its box's pixels, and kHairSpanSparePx more each side; each still takes hairCoverage's own test of the box.
             const int from = std::max(left, static_cast<int>(std::floor(hair.left - atZero - kHairSpanSparePx)));
             const int to = std::min(right, static_cast<int>(std::ceil(hair.right - atZero + kHairSpanSparePx)));
-            for (int x = from; x <= to; ++x) {
+            int x = from;
+            const __m256 one = _mm256_set1_ps(1.0f);
+            for (; x + kRowLanes - 1 <= to; x += kRowLanes) {
+                float* at = out + (x - left);
+                const __m256 most = _mm256_loadu_ps(at);
+                if (_mm256_movemask_ps(_mm256_cmp_ps(most, one, _CMP_GE_OQ)) == (1 << kRowLanes) - 1)
+                    continue;  // all whole already
+                // PixelFrame::dx's own steps: the whole pixels' difference as a float, then the centre's place in its pixel added.
+                const __m256 dx = _mm256_add_ps(
+                    _mm256_cvtepi32_ps(_mm256_add_epi32(_mm256_set1_epi32(x - frame.wholeX()), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7))),
+                    _mm256_set1_ps(frame.toPixelX()));
+                _mm256_storeu_ps(at, coverEightInBox(hair, edge, dx, dy, most));
+            }
+            for (; x <= to; ++x) {  // the last few, one at a time
                 float& most = out[x - left];
                 const float dx = frame.dx(x);
                 // A pixel already whole stays so, as hairCoverage stops there: with a map of many hairs most pixels get there early.
