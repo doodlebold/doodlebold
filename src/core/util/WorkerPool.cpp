@@ -117,9 +117,43 @@ WorkerPool& WorkerPool::forStrokes() {
     return pool;
 }
 
-void WorkerPool::drain() {
-    for (int i = m_next++; i < m_count; i = m_next++)
-        (*m_job)(i);
+namespace {
+
+// How many of the claim word's low bits hold the next job of a run; the bits above hold the run's number. A worker claims a job by
+// one compare-and-swap of the two together, so a worker that wakes late, for a run that has ended, can never take a job of the run
+// after it. 32 bits hold any int count of jobs. The run's number wraps after 2^32 runs: a worker would have to sleep through exactly
+// that many between waking and claiming to mistake one run for another.
+constexpr int kJobBits = 32;
+constexpr std::uint64_t kJobMask = (std::uint64_t{1} << kJobBits) - 1;
+
+std::uint64_t claimWord(unsigned run, int job) {
+    return (std::uint64_t{run} << kJobBits) | static_cast<std::uint32_t>(job);
+}
+
+}
+
+void WorkerPool::setAfterWakingForTests(std::function<void(unsigned)> afterWaking) {
+    std::scoped_lock lock(m_mutex);
+    m_afterWaking = std::move(afterWaking);
+}
+
+// Takes the run's jobs one at a time until none is left. job and count are the run's, and job is followed only once a job of that run
+// has been claimed, while the run is still waiting for it.
+void WorkerPool::claimJobs(unsigned run, const std::function<void(int)>* job, int count) {
+    std::uint64_t claim = m_claim.load(std::memory_order_acquire);
+    for (;;) {
+        const int next = static_cast<int>(claim & kJobMask);
+        if (claim >> kJobBits != run || next >= count)
+            return;
+        if (!m_claim.compare_exchange_weak(claim, claim + 1, std::memory_order_acq_rel, std::memory_order_acquire))
+            continue;  // another thread claimed it first: claim now holds the word as it left it
+        (*job)(next);
+        if (m_left.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            std::scoped_lock lock(m_mutex);  // so the caller can't miss it between testing m_left and waiting
+            m_done.notify_one();
+        }
+        claim = m_claim.load(std::memory_order_acquire);
+    }
 }
 
 void WorkerPool::run(int n, const std::function<void(int)>& job) {
@@ -132,36 +166,49 @@ void WorkerPool::run(int n, const std::function<void(int)>& job) {
             job(i);
         return;
     }
+    unsigned run = 0;
     {
         std::scoped_lock lock(m_mutex);
         m_job = &job;
         m_count = n;
-        m_next = 0;
-        m_busy = int(m_threads.size());
-        ++m_generation;
+        run = ++m_generation;
+        m_left.store(n, std::memory_order_release);
+        m_claim.store(claimWord(run, 0), std::memory_order_release);
     }
-    m_wake.notify_all();
-    drain();
-    std::unique_lock lock(m_mutex);
-    m_done.wait(lock, [this] { return m_busy == 0; });
-    m_job = nullptr;
+    // The caller takes jobs too, so it wakes one worker fewer than there are jobs; a worker woken for nothing would only cost a core
+    // that another program might have used.
+    const int helpers = n - 1;
+    if (helpers >= int(m_threads.size()))
+        m_wake.notify_all();
+    else
+        for (int i = 0; i < helpers; ++i)
+            m_wake.notify_one();
+    claimJobs(run, &job, n);
+    // Only the jobs still running hold the run up, not workers that haven't woken yet: those find nothing left to claim.
+    if (m_left.load(std::memory_order_acquire) != 0) {
+        std::unique_lock lock(m_mutex);
+        m_done.wait(lock, [this] { return m_left.load(std::memory_order_acquire) == 0; });
+    }
     m_running = false;
 }
 
 void WorkerPool::work() {
     unsigned seen = 0;
     for (;;) {
+        const std::function<void(int)>* job = nullptr;
+        int count = 0;
         {
             std::unique_lock lock(m_mutex);
             m_wake.wait(lock, [&] { return m_stop || m_generation != seen; });
             if (m_stop)
                 return;
             seen = m_generation;
+            job = m_job;
+            count = m_count;
         }
-        drain();
-        std::scoped_lock lock(m_mutex);
-        if (--m_busy == 0)
-            m_done.notify_one();
+        if (m_afterWaking)
+            m_afterWaking(seen);
+        claimJobs(seen, job, count);
     }
 }
 
