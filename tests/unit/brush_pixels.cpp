@@ -40,6 +40,9 @@
 //   doodlebold_recorded_strokes_bench paints them, as fast as they go and in the background.
 // - settings: grid cases with one setting changed (Opacity, pressure, Preserve Opacity, the transparent colour, a brush
 //   shape and its jitters, Randomize), and the selection pens.
+// - bristles: every tool a bristle map shapes, with Round Bristle at 50, 200 and 600 px and Sparse and Flat at 200, and at 200 px
+//   one change at a time (Hair, pressure on size, an empty layer, and on some tools Direction, the transparent colour, a backlog,
+//   the paper and a selection), and the Brush the pen lagged with on a 15000 px canvas.
 
 #ifdef __linux__
 #include <linux/perf_event.h>
@@ -333,6 +336,119 @@ void addSettings(std::vector<Case>& cases) {
         }
 }
 
+// The bristle maps that come with Doodlebold. Round Bristle is painted at every size and with every change below; Sparse and Flat
+// once a tool, for their other counts and spacings of hairs.
+const QString kRoundBristle = QStringLiteral("Round Bristle");
+const QStringList kOtherBristles = {QStringLiteral("Sparse Bristle"), QStringLiteral("Flat Bristle")};
+// The tools whose stamps a bristle map shapes (takesForm in RebuiltStroke.cpp) and that lay or move paint on a painted layer: the
+// mixing tools through DabPainter::formedMark, the Pencil through StampLayer::formedMarkOf.
+constexpr std::array kBristleTools = {ToolType::Pencil, ToolType::Brush, ToolType::WaterColor,
+                                      ToolType::Marker, ToolType::Blur,  ToolType::Smudge};
+// The Eraser and Clone Stamp take a bristle map through the Pencil's StampLayer, so one case each, as do the selection pens below.
+constexpr std::array kBristleStampTools = {ToolType::Eraser, ToolType::Clone};
+// px: small and large, the forms group's 50 and 600, and between them 200, where every change below is made and the subset paints
+// each tool once (the part "-200px-round-bristle").
+constexpr std::array kBristleSizesPx = {50, 200, 600};
+constexpr int kBristleChangesPx = 200;
+// Hair, %: 1, the thinnest hair that still has a width (at 0 a hair's radius is 0), and 100, the widest the bar goes, twice the
+// starting 50's. A thin hair is much smaller than a pixel and a thick one covers many, the two ends a row-at-a-time laying must keep.
+constexpr int kThinHair = 1;
+constexpr int kThickHair = 100;
+// px: a backlog lays the Brush's and Water Color's waiting samples together, into fuller dabs, only for a tip 1000 px across or wider
+// (kBehindFromDiameter in StrokeWorker.cpp); 1500, the backlog group's smaller size, is the nearest size the cases paint above it.
+constexpr int kBristleBacklogPx = 1500;
+// The Brush the pen lagged with on a 15000 px canvas (2026-12-07): Round Bristle at 150 px, its Strength 61 %, Min Size 0 % (its
+// stamps go below a pixel at a light touch), its brush-shape Angle -45° and Stabilizer 11.
+constexpr int kLaggedSizePx = 150;
+constexpr int kLaggedStrength = 61;
+constexpr int kLaggedMinSize = 0;
+constexpr int kLaggedShapeAngle = -45;
+constexpr int kLaggedStabilizer = 11;
+
+// A bristle case: `tool` at `px` over the field at Stabilizer 4 with the bristle map `map`. `change` names what else it changes, and goes
+// before the map's name, so the subset's part matches only the cases with nothing changed.
+Case bristleCase(ToolType tool, int px, const QString& map, const QString& change = QString()) {
+    Case c = gridCase(tool, px, 4, QStringLiteral("field-3k.png"));
+    c.form = map;
+    c.name = QStringLiteral("bristles/%1-%2%3-%4")
+                 .arg(toolName(tool), sizeName(px), change.isEmpty() ? QString() : QLatin1Char('-') + change,
+                      QString(map).toLower().replace(' ', '-'));
+    return c;
+}
+
+// The bristle maps' hairs are laid pixel by pixel, the slowest way a tip is laid; these hold them to today's pixels while that's made
+// faster. One thing changed at a time where a faster laying could go wrong: the hair's width, the size following pressure, an empty
+// layer, hairs left unturned by the stroke, the Marker's transparent colour (laid off its events), a backlog's fuller dabs, the paper,
+// a selection, and the Brush the pen lagged with. Not Preserve Opacity: over the opaque field it painted the same as its twin.
+void addBristles(std::vector<Case>& cases) {
+    for (const ToolType tool : kBristleTools) {
+        for (const int px : kBristleSizesPx) {
+            Case c = bristleCase(tool, px, kRoundBristle);
+            // Pictures of hairs take 100 to 500 KB, several times a grid case's, so only the two kinds of laying: stamps and dabs.
+            c.png = px == kBristleChangesPx && (tool == ToolType::Pencil || tool == ToolType::Brush);
+            cases.push_back(c);
+        }
+        for (const QString& map : kOtherBristles)
+            cases.push_back(bristleCase(tool, kBristleChangesPx, map));
+        Case thin = bristleCase(tool, kBristleChangesPx, kRoundBristle, QStringLiteral("hair%1").arg(kThinHair));
+        thin.adjust = [](BrushSettings& s) { s.bristleSize = kThinHair; };
+        cases.push_back(thin);
+        Case thick = bristleCase(tool, kBristleChangesPx, kRoundBristle, QStringLiteral("hair%1").arg(kThickHair));
+        thick.adjust = [](BrushSettings& s) { s.bristleSize = kThickHair; };
+        cases.push_back(thick);
+        const bool sizeFollows = defaultSettings(tool).pressureSize;
+        Case pressure = bristleCase(tool, kBristleChangesPx, kRoundBristle,
+                                    sizeFollows ? QStringLiteral("size-pressure-off") : QStringLiteral("size-pressure-on"));
+        pressure.adjust = [](BrushSettings& s) { s.pressureSize = !s.pressureSize; };
+        cases.push_back(pressure);
+        if (tool == ToolType::Blur || tool == ToolType::Smudge)
+            continue;  // on an empty layer they have nothing to move
+        Case empty = bristleCase(tool, kBristleChangesPx, kRoundBristle, QStringLiteral("empty"));
+        empty.layer.clear();
+        cases.push_back(empty);
+    }
+    for (const ToolType tool : kBristleStampTools)
+        cases.push_back(bristleCase(tool, kBristleChangesPx, kRoundBristle));
+    // The selection pens keep the tool's tip shape too (SelectionStrokeController::begin), as the settings group paints them.
+    for (const Case::Target pen : {Case::Target::SelectionPen, Case::Target::SelectionEraser}) {
+        Case c = bristleCase(pen == Case::Target::SelectionPen ? ToolType::SelectionPen : ToolType::SelectionEraser, kBristleChangesPx,
+                             kRoundBristle);
+        c.layer.clear();
+        c.target = pen;
+        c.inSelection = pen == Case::Target::SelectionEraser;  // the Eraser starts from the middle half selected
+        cases.push_back(c);
+    }
+
+    Case unturned = bristleCase(ToolType::Brush, kBristleChangesPx, kRoundBristle, QStringLiteral("direction-none"));
+    unturned.adjust = [](BrushSettings& s) { s.bristleDirection = kBristleDirectionNone; };
+    cases.push_back(unturned);
+    Case clear = bristleCase(ToolType::Marker, kBristleChangesPx, kRoundBristle, QStringLiteral("transparent"));
+    clear.colour.setAlpha(0);
+    cases.push_back(clear);
+    for (const ToolType tool : {ToolType::Brush, ToolType::WaterColor}) {
+        Case backlog = bristleCase(tool, kBristleBacklogPx, kRoundBristle, QStringLiteral("backlog"));
+        backlog.inBackground = true;
+        backlog.backlog = true;
+        cases.push_back(backlog);
+    }
+    Case grain = bristleCase(ToolType::Brush, kBristleChangesPx, kRoundBristle, QStringLiteral("paper-grain"));
+    grain.texture = QStringLiteral("Paper Grain");
+    cases.push_back(grain);
+    Case selected = bristleCase(ToolType::Brush, kBristleChangesPx, kRoundBristle, QStringLiteral("in-selection"));
+    selected.inSelection = true;
+    cases.push_back(selected);
+
+    Case lagged = bristleCase(ToolType::Brush, kLaggedSizePx, kRoundBristle, QStringLiteral("lagged"));
+    lagged.minSize = kLaggedMinSize;
+    lagged.stabilizer = kLaggedStabilizer;
+    lagged.adjust = [](BrushSettings& s) {
+        s.formStrength = kLaggedStrength;
+        s.shapeAngle = kLaggedShapeAngle;
+    };
+    lagged.png = true;
+    cases.push_back(lagged);
+}
+
 std::vector<Case> allCases() {
     std::vector<Case> cases;
     addGrid(cases);
@@ -342,6 +458,7 @@ std::vector<Case> allCases() {
     addRecorded(cases);
     addBacklog(cases);
     addSettings(cases);
+    addBristles(cases);
     return cases;
 }
 

@@ -224,7 +224,7 @@
     },
     {
       "name": "test-before-merge",
-      "displayName": "Before a merge: every test and all 479 brush-pixel cases",
+      "displayName": "Before a merge: every test and all 542 brush-pixel cases",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -238,7 +238,7 @@
     },
     {
       "name": "test-thread-counts",
-      "displayName": "All 479 brush-pixel cases again on 2 and on 4 threads (after a change to threading)",
+      "displayName": "All 542 brush-pixel cases again on 2 and on 4 threads (after a change to threading)",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -334,7 +334,7 @@
     },
     {
       "name": "windows-msvc-brush-pixels",
-      "displayName": "Windows: all 479 brush-pixel cases against Windows' own checksum file",
+      "displayName": "Windows: all 542 brush-pixel cases against Windows' own checksum file",
       "inherits": "gate",
       "configurePreset": "windows-msvc",
       "filter": {
@@ -397,7 +397,7 @@
     },
     {
       "name": "test-before-merge",
-      "displayName": "Build, then every test and all 479 brush-pixel cases",
+      "displayName": "Build, then every test and all 542 brush-pixel cases",
       "steps": [
         {
           "type": "configure",
