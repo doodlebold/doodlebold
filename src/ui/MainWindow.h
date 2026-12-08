@@ -185,6 +185,8 @@ private:
     void fitColorDock();
     void setColorDockHeight(int height);
     void arrangeDocks();
+    // Window > Reset Panel Layout: the four panels shown and docked as Doodlebold first starts, at their first sizes.
+    void resetPanelLayout();
     // The cards at the top and the bottom of a column get an extra edge gap, so that the panel area's gap to the menu
     // bar and the status bar equals the gap between two cards (outerGap()); the canvas area gets the same through its
     // margins.

@@ -54,6 +54,7 @@ protected:
     // Virtual so tests can answer without a dialog.
     virtual QColor askColor(const QColor& initial);
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     void showColor(const QColor& color);

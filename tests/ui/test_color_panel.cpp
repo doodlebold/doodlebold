@@ -22,10 +22,14 @@
 #include <QSet>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QSettings>
 #include <QStandardPaths>
+#include <QTabBar>
+#include <QTemporaryDir>
 #include <QToolButton>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include <gtest/gtest.h>
@@ -786,4 +790,80 @@ TEST_F(PanelSizesTest, ASeparatedColorPanelFitsItsViews) {
     panel()->toggle(ColorView::Rgb)->click();
     settle();
     EXPECT_NEAR(dock()->height(), circle, 2);
+}
+
+// Feedback: "When tabbing, the color wheel sometimes gets cut off." A colour panel that starts behind the tool panel's tab is
+// never laid out until its tab is picked, and was fitted to the width of a widget never shown.
+TEST_F(PanelSizesTest, ATabbedColorPanelShowsAllOfItsWheel) {
+    QTemporaryDir settingsDir;  // the tabbed layout this saves goes with it
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+    const auto tools = [&] { return window->findChild<QDockWidget*>(QStringLiteral("toolsDock")); };
+    const auto pickTab = [&](const QDockWidget* d) {
+        for (QTabBar* bar : window->findChildren<QTabBar*>(Qt::FindDirectChildrenOnly))
+            for (int i = 0; bar->isVisible() && i < bar->count(); ++i)
+                if (bar->tabText(i) == d->windowTitle())
+                    bar->setCurrentIndex(i);
+        settle();
+    };
+    const auto expectWholeWheel = [&](const char* when) {
+        settle();
+        const QWidget* viewport = panel()->findChild<QScrollArea*>(QStringLiteral("colorViewsScroll"))->viewport();
+        const auto* wheel = panel()->view(ColorView::Circle)->findChild<ColorWheelView*>();
+        const QRect seen(viewport->mapTo(window.get(), QPoint(0, 0)), viewport->size());
+        const QRect circle(wheel->mapTo(window.get(), QPoint(0, 0)), wheel->size());
+        EXPECT_TRUE(seen.contains(circle)) << when;
+        EXPECT_EQ(circle.height(), ColorWheelView::kSize) << when;
+    };
+    window->tabifyDockWidget(tools(), dock());
+    pickTab(dock());
+    expectWholeWheel("tabbed, in front");
+    panel()->toggle(ColorView::Rgb)->click();
+    settle();
+    panel()->toggle(ColorView::Rgb)->click();
+    pickTab(tools());
+    pickTab(dock());
+    expectWholeWheel("tabbed, after a view on and off and a turn behind the tools");
+    pickTab(tools());
+    ASSERT_TRUE(window->close());
+    window = std::make_unique<MainWindow>();
+    window->resize(1400, 900);
+    window->show();
+    settle();
+    ASSERT_EQ(window->tabifiedDockWidgets(tools()).size(), 1);
+    pickTab(dock());
+    expectWholeWheel("started behind the tools, then in front");
+}
+
+// Feedback: "There is currently no way to reset panel views whenever I separate panels."
+TEST_F(PanelSizesTest, ResetPanelLayoutPutsEveryPanelBackAsItStarted) {
+    const auto find = [&](const char* name) { return window->findChild<QDockWidget*>(QString::fromLatin1(name)); };
+    const std::array<QDockWidget*, 4> docks = {find("navigatorDock"), dock(), find("toolsDock"), find("layersDock")};
+    std::array<QRect, 4> start;
+    for (std::size_t i = 0; i < docks.size(); ++i)
+        start[i] = docks[i]->geometry();
+    docks[0]->setFloating(true);
+    window->tabifyDockWidget(docks[2], docks[3]);
+    window->command(QStringLiteral("window.colorToolRight"))->trigger();
+    window->command(QStringLiteral("window.show.colorPanel"))->trigger();
+    window->resizeDocks({docks[2]}, {420}, Qt::Horizontal);
+    settle();
+    window->command(QStringLiteral("window.resetPanelLayout"))->trigger();
+    settle();
+    EXPECT_FALSE(window->command(QStringLiteral("window.colorToolRight"))->isChecked());
+    EXPECT_TRUE(window->command(QStringLiteral("window.show.colorPanel"))->isChecked());
+    for (std::size_t i = 0; i < docks.size(); ++i) {
+        QDockWidget* d = docks[i];
+        const std::string name = d->objectName().toStdString();
+        EXPECT_FALSE(d->isFloating()) << name;
+        EXPECT_TRUE(d->isVisible()) << name;
+        EXPECT_EQ(window->dockWidgetArea(d), Qt::LeftDockWidgetArea) << name;
+        EXPECT_TRUE(window->tabifiedDockWidgets(d).isEmpty()) << name;
+        // The first start grows the navigator's column from the panels' own heights as the window opens; a reset shares out
+        // a column that already has its height, so Qt's rounding may put the line between them a pixel or two apart.
+        const QRect r = d->geometry();
+        EXPECT_EQ(r.x(), start[i].x()) << name;
+        EXPECT_EQ(r.width(), start[i].width()) << name;
+        EXPECT_NEAR(r.y(), start[i].y(), 2) << name;
+        EXPECT_NEAR(r.height(), start[i].height(), 2) << name;
+    }
 }

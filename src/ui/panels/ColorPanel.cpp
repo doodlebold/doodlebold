@@ -17,6 +17,7 @@
 #include <QHBoxLayout>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QToolButton>
@@ -232,6 +233,14 @@ void ColorPanel::fitHeight() {
     setMaximumHeight(preferred);
     updateGeometry();
     emit sizeWanted();
+}
+
+// The views' height follows the width (the circle is smaller in a narrow panel). A panel first laid out behind another
+// panel's tab was fitted at the width of a widget never shown; it fits again once it has its real width.
+void ColorPanel::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    if (event->size().width() != event->oldSize().width() && preferredHeight() != m_fittedHeight)
+        QMetaObject::invokeMethod(this, &ColorPanel::fitHeight, Qt::QueuedConnection);
 }
 
 QSize ColorPanel::sizeHint() const {
