@@ -34,6 +34,7 @@ enum class EditError {
     NoSuchTrack,      // a track index outside the animation
     TrackLocked,      // changing or painting a locked track
     UndoLetGo,        // Undo or redo reached a step whose pixels were let go: to keep within memory or the undo files' disk space
+    CanvasSizeOutOfRange, // Canvas Size or Image Size asked for a side under 1 or past kMaxCanvasSide
 };
 
 QString describe(EditError e);

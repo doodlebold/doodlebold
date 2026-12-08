@@ -94,6 +94,8 @@ constexpr Entry kBackground[] = {
 constexpr Entry kCanvas[] = {
     sub("canvas.background", "Background", kBackground),
     sep(),
+    cmd("canvas.size", "Canvas Size…"),
+    cmd("canvas.imageSize", "Image Size…"),
     cmd("canvas.trim", "Trim to Selection"),
     sep(),
     cmd("canvas.flipH", "Flip Horizontal"),

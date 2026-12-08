@@ -344,6 +344,153 @@ struct MaskSink {
     std::mutex lock;
 };
 
+// Image Size's filters, as kernels over the distance between a source pixel's centre and where a destination pixel's centre falls
+// in the source, in source pixels (stretched by the shrink factor when shrinking).
+// Bilinear: the triangle (tent) kernel, reaching one pixel each way.
+constexpr double kBilinearRadius = 1.0;
+// Bicubic: Keys' cubic convolution kernel, reaching two pixels each way.
+constexpr double kBicubicRadius = 2.0;
+// Its parameter a: −0.5 makes the kernel reproduce a quadratic exactly (Keys, "Cubic convolution interpolation for digital image
+// processing", 1981), the usual choice; −0.75 and −1 sharpen more and ring more at edges.
+constexpr double kBicubicA = -0.5;
+
+double kernel(ScaleFilter filter, double t) {
+    t = std::abs(t);
+    if (filter == ScaleFilter::Bilinear)
+        return std::max(0.0, 1.0 - t);
+    const double a = kBicubicA;
+    if (t <= 1.0)
+        return ((a + 2.0) * t - (a + 3.0)) * t * t + 1.0;
+    if (t < 2.0)
+        return ((a * t - 5.0 * a) * t + 8.0 * a) * t - 4.0 * a;
+    return 0.0;
+}
+
+// For each destination pixel along one axis: the run of source pixels it reads and their weights, which add up to one.
+struct ScaleAxis {
+    std::vector<int> first, count;
+    std::vector<std::size_t> offset;  // into weight
+    std::vector<double> weight;
+
+    int last(int i) const { return first[static_cast<std::size_t>(i)] + count[static_cast<std::size_t>(i)] - 1; }
+    // The destination pixels that read any of source pixels a … b.
+    std::pair<int, int> reading(int a, int b) const {
+        const int n = static_cast<int>(first.size());
+        int lo = 0, hi = n;
+        while (lo < hi) {  // the first whose run ends at a or later
+            const int mid = (lo + hi) / 2;
+            if (last(mid) < a)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        int end = lo;
+        while (end < n && first[static_cast<std::size_t>(end)] <= b)
+            ++end;
+        return {lo, end - 1};
+    }
+};
+
+ScaleAxis scaleAxis(int from, int to, ScaleFilter filter) {
+    ScaleAxis axis;
+    const auto n = static_cast<std::size_t>(to);
+    axis.first.resize(n), axis.count.resize(n), axis.offset.resize(n);
+    if (filter == ScaleFilter::Nearest) {
+        // The source pixel under the destination pixel's centre, in whole numbers: (i + ½) · from / to.
+        for (std::size_t i = 0; i < n; ++i) {
+            axis.first[i] = static_cast<int>((2 * static_cast<std::int64_t>(i) + 1) * from / (2 * std::int64_t{to}));
+            axis.count[i] = 1;
+            axis.offset[i] = i;
+        }
+        axis.weight.assign(n, 1.0);
+        return axis;
+    }
+    const double ratio = double(from) / to;
+    const double stretch = std::max(1.0, ratio);  // shrinking widens the kernel so that every source pixel is read
+    const double reach = (filter == ScaleFilter::Bilinear ? kBilinearRadius : kBicubicRadius) * stretch;
+    std::vector<double> w;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double centre = (double(i) + 0.5) * ratio - 0.5;
+        const int lo = static_cast<int>(std::ceil(centre - reach)), hi = static_cast<int>(std::floor(centre + reach));
+        const int a = std::clamp(lo, 0, from - 1), b = std::clamp(hi, 0, from - 1);
+        w.assign(static_cast<std::size_t>(b - a + 1), 0.0);
+        double sum = 0.0;
+        for (int j = lo; j <= hi; ++j) {
+            const double k = kernel(filter, (j - centre) / stretch);
+            w[static_cast<std::size_t>(std::clamp(j, 0, from - 1) - a)] += k;  // past the edge, the edge pixel again
+            sum += k;
+        }
+        axis.first[i] = a;
+        axis.count[i] = b - a + 1;
+        axis.offset[i] = axis.weight.size();
+        for (const double v : w)
+            axis.weight.push_back(v / sum);
+    }
+    return axis;
+}
+
+// Each destination tile in two passes: across the source rows it reads, then down them. A pixel's channels are premultiplied
+// (Channel.h): the colours stay at most the alpha, which a kernel's negative lobes could otherwise push past.
+template <int N, typename Source, typename Emit>
+void scalePlane(const Source& source, const QSize& from, const QSize& to, ScaleFilter filter, Emit& deliver) {
+    if (source.empty())
+        return;
+    const ScaleAxis xs = scaleAxis(from.width(), to.width(), filter), ys = scaleAxis(from.height(), to.height(), filter);
+    std::vector<TileCoord> tiles;
+    source.forEachTile([&](const QRect& part) {
+        const auto [x0, x1] = xs.reading(part.left(), part.right());
+        const auto [y0, y1] = ys.reading(part.top(), part.bottom());
+        if (x0 <= x1 && y0 <= y1)
+            addTilesOf(QRect(QPoint(x0, y0), QPoint(x1, y1)), tiles);
+    });
+    sortUnique(tiles);
+    const QRect canvas(QPoint(0, 0), to);
+    renderTiles<N>(
+        tiles,
+        [&](int tx, int ty, std::uint16_t* values) {
+            const QRect part = TiledImage::tileRect(tx, ty).intersected(canvas);
+            const int rowsFrom = ys.first[static_cast<std::size_t>(part.top())], rowsTo = ys.last(part.bottom());
+            const int cols = part.width();
+            std::vector<double> across(static_cast<std::size_t>(rowsTo - rowsFrom + 1) * cols * N, 0.0);
+            auto read = source.cursor();
+            for (int sy = rowsFrom; sy <= rowsTo; ++sy)
+                for (int x = part.left(); x <= part.right(); ++x) {
+                    const auto i = static_cast<std::size_t>(x);
+                    double* out = &across[(static_cast<std::size_t>(sy - rowsFrom) * cols + (x - part.left())) * N];
+                    for (int k = 0; k < xs.count[i]; ++k) {
+                        const int sx = xs.first[i] + k;
+                        if (!source.contains(sx, sy))
+                            continue;
+                        const std::uint16_t* q = read.at(sx, sy);
+                        const double wk = xs.weight[xs.offset[i] + static_cast<std::size_t>(k)];
+                        for (int c = 0; c < N; ++c)
+                            out[c] += wk * q[c];
+                    }
+                }
+            bool any = false;
+            for (int y = part.top(); y <= part.bottom(); ++y) {
+                const auto j = static_cast<std::size_t>(y);
+                for (int x = part.left(); x <= part.right(); ++x) {
+                    std::array<double, N> sum{};
+                    for (int k = 0; k < ys.count[j]; ++k) {
+                        const double wk = ys.weight[ys.offset[j] + static_cast<std::size_t>(k)];
+                        const double* in = &across[(static_cast<std::size_t>(ys.first[j] + k - rowsFrom) * cols + (x - part.left())) * N];
+                        for (int c = 0; c < N; ++c)
+                            sum[c] += wk * in[c];
+                    }
+                    std::uint16_t* out = values + (static_cast<std::size_t>(y - ty * kTile) * kTile + (x - tx * kTile)) * N;
+                    const long alpha = std::clamp(std::lround(sum[N - 1]), 0L, long{kChannelOne});
+                    for (int c = 0; c < N - 1; ++c)
+                        out[c] = static_cast<std::uint16_t>(std::clamp(std::lround(sum[c]), 0L, alpha));
+                    out[N - 1] = static_cast<std::uint16_t>(alpha);
+                    any = any || alpha != 0;
+                }
+            }
+            return any;
+        },
+        deliver);
+}
+
 }
 
 std::atomic<bool>& visitOnlyLandingTiles() {
@@ -410,6 +557,20 @@ SelectionMask moveExactly(const SelectionMask& src, const QRect& area, Turn turn
     MaskSink sink(target);
     const QRect canvas(QPoint(0, 0), target);
     moveExactlyPlane<1>(planeOf(src, area), area, turn, offset, canvas, tilesIn(canvas), sink);
+    sink.out.squeeze();
+    return std::move(sink.out);
+}
+
+TiledImage scaleCanvas(const TiledImage& src, const QSize& target, ScaleFilter filter) {
+    ImageSink sink(target);
+    scalePlane<4>(planeOf(src, src.rect()), src.size(), target, filter, sink);
+    sink.out.squeeze();
+    return std::move(sink.out);
+}
+
+SelectionMask scaleCanvas(const SelectionMask& src, const QSize& target, ScaleFilter filter) {
+    MaskSink sink(target);
+    scalePlane<1>(planeOf(src, src.rect()), src.size(), target, filter, sink);
     sink.out.squeeze();
     return std::move(sink.out);
 }

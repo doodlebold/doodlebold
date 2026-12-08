@@ -7,6 +7,7 @@
 #include "core/util/ProjectLinks.h"
 #include "core/view/ViewText.h"
 #include "platform/CrashReport.h"
+#include "ui/CanvasSizeDialogs.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/FileController.h"
@@ -290,6 +291,8 @@ void MainWindow::registerCanvasCommands() {
     bind("canvas.background.specify", [this] { specifyBackgroundColor(); });
     bind("canvas.flipH", [this] { withLayer([this](Document* d, LayerId) { report(d->reverseCanvas(true)); }); });
     bind("canvas.flipV", [this] { withLayer([this](Document* d, LayerId) { report(d->reverseCanvas(false)); }); });
+    bind("canvas.size", [this] { withLayer([this](Document* d, LayerId) { report(askCanvasSize(*d, this)); }); }, Enable::Document);
+    bind("canvas.imageSize", [this] { withLayer([this](Document* d, LayerId) { report(askImageSize(*d, this)); }); }, Enable::Document);
     bind("canvas.trim", [this] { withLayer([this](Document* d, LayerId) { report(d->trimCanvas()); }); }, Enable::Selection);
     bind("canvas.rotateCCW", [this] { withLayer([this](Document* d, LayerId) { report(d->rotateCanvas(false)); }); }, Enable::Document);
     bind("canvas.rotateCW", [this] { withLayer([this](Document* d, LayerId) { report(d->rotateCanvas(true)); }); }, Enable::Document);

@@ -219,6 +219,9 @@ public:
     EditResult<> reverseCanvas(bool horizontal);  // Flip Canvas Horizontal / Vertical
     EditResult<> trimCanvas();                    // Trim Canvas by Selection (the canvas size changes: canvasResized)
     EditResult<> rotateCanvas(bool clockwise);    // Rotate Canvas 90deg. CW / CCW (the sides swap)
+    // Canvas Size (`anchor`: the side or corner that stays put) and Image Size, on every animation frame too (LayerOps.h).
+    EditResult<> resizeCanvas(const QSize& size, Qt::Alignment anchor);
+    EditResult<> scaleImage(const QSize& size, transform::ScaleFilter filter);
     EditResult<> moveLayer(LayerId id, LayerId parent, int index);
     EditResult<> moveLayers(const std::vector<LayerId>& ids, LayerId parent, int index);
     EditResult<> moveLayersExactly(const std::vector<LayerId>& ids, const QPoint& offset);

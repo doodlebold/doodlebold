@@ -3,8 +3,11 @@
 #include "ui/Theme.h"
 
 #include <QAbstractButton>
+#include <QDoubleValidator>
 #include <QFrame>
 #include <QLabel>
+#include <QLineEdit>
+#include <QLocale>
 #include <QPainter>
 #include <QVBoxLayout>
 
@@ -32,6 +35,34 @@ QLabel* mutedLabel(const QString& text, QWidget* parent) {
     label->setProperty("role", "hint");  // the style sheet's TextMuted, so it follows the theme
     label->setWordWrap(true);
     return label;
+}
+
+QLabel* rightLabel(const QString& text, QWidget* parent) {
+    auto* l = new QLabel(text, parent);
+    l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    return l;
+}
+
+QLineEdit* numberEdit(const QString& name, QWidget* parent) {
+    // The largest number a field takes, so that any length, resolution or percentage fits while a stray paste doesn't.
+    constexpr double kMostTyped = 1e7;
+    // Decimals a field takes: a resolution or a length in inches needs a few.
+    constexpr int kDecimals = 4;
+    auto* e = new QLineEdit(parent);
+    e->setObjectName(name);
+    auto* v = new QDoubleValidator(0.0, kMostTyped, kDecimals, e);
+    v->setNotation(QDoubleValidator::StandardNotation);
+    v->setLocale(QLocale::c());
+    e->setValidator(v);
+    return e;
+}
+
+std::optional<double> parseNumber(const QString& text) {
+    bool ok = false;
+    const double v = QLocale::c().toDouble(text, &ok);
+    if (!ok || !(v > 0))
+        return std::nullopt;
+    return v;
 }
 
 void toolButton(QAbstractButton* button) {

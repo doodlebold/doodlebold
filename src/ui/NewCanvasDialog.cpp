@@ -9,14 +9,12 @@
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QDoubleValidator>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
-#include <QLocale>
 #include <QApplication>
 #include <QPainter>
 #include <QProgressBar>
@@ -39,29 +37,9 @@ namespace {
 
 constexpr int kSeparatorRole = Qt::UserRole + 1;
 
-QLabel* rightLabel(const QString& text, QWidget* parent) {
-    auto* l = new QLabel(text, parent);
-    l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    return l;
-}
-
-QLineEdit* numberEdit(const QString& name, QWidget* parent) {
-    auto* e = new QLineEdit(parent);
-    e->setObjectName(name);
-    auto* v = new QDoubleValidator(0.0, 1e7, 4, e);
-    v->setNotation(QDoubleValidator::StandardNotation);
-    v->setLocale(QLocale::c());
-    e->setValidator(v);
-    return e;
-}
-
-std::optional<double> parseNumber(const QString& text) {
-    bool ok = false;
-    const double v = QLocale::c().toDouble(text, &ok);
-    if (!ok || !(v > 0))
-        return std::nullopt;
-    return v;
-}
+using components::numberEdit;
+using components::parseNumber;
+using components::rightLabel;
 
 class PresetDelegate : public QStyledItemDelegate {
 public:

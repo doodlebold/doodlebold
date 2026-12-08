@@ -522,6 +522,19 @@ EditResult<> Document::rotateCanvas(bool clockwise) {
     });
 }
 
+EditResult<> Document::resizeCanvas(const QSize& size, Qt::Alignment anchor) {
+    const QPoint offset = layer_ops::canvasOffset(this->size(), size, anchor);
+    return apply(tr("Canvas Size"), [&](DocumentState& s) {
+        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::resizeCanvas(t, size, offset); });
+    });
+}
+
+EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filter) {
+    return apply(tr("Image Size"), [&](DocumentState& s) {
+        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::scaleCanvas(t, size, filter); });
+    });
+}
+
 EditResult<> Document::moveLayer(LayerId id, LayerId parent, int index) {
     return apply(tr("Move Layer"), [=](DocumentState& s) { return layer_ops::move(s, id, parent, index); });
 }

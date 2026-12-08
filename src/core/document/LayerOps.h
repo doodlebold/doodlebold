@@ -4,8 +4,14 @@
 #include "core/document/EditError.h"
 
 #include <QColor>
+#include <QPoint>
+#include <QSize>
 
 #include <vector>
+
+namespace doodlebold::transform {
+enum class ScaleFilter;
+}
 
 // Layer operations as pure functions on a DocumentState: no signals, no undo, no rendering; Document applies them to a copy of
 // its state and records one undo step. On failure the state may be partly modified and must be discarded.
@@ -37,6 +43,20 @@ EditResult<> reverseCanvas(DocumentState& s, bool horizontal);
 // Trim Canvas by Selection: the canvas becomes the selection's bounding box; the selection stays. Needs one.
 EditResult<> trimCanvas(DocumentState& s);
 EditResult<> rotateCanvas(DocumentState& s, bool clockwise);
+// Whether a canvas can have this size: 1 to kMaxCanvasSide pixels each way.
+bool withinCanvasLimits(const QSize& size);
+// Canvas Size: the canvas becomes `size`, with the old canvas's top-left at `offset` in it (canvasOffset gives it for an
+// anchor). No pixel is scaled. Room added is empty on the layers, so the background shows there, and shown by layer masks, as a
+// new mask shows all; what falls past the new edges is cut off. The selection moves along. CanvasSizeOutOfRange past
+// kMaxCanvasSide.
+EditResult<> resizeCanvas(DocumentState& s, const QSize& size, const QPoint& offset);
+// Where a canvas of `from` puts its top-left in one of `to` so that the side or corner named by `anchor` (a horizontal and a
+// vertical Qt::Alignment flag) stays where it was. Centred with an odd difference, it lies half a pixel up and left.
+QPoint canvasOffset(const QSize& from, const QSize& to, Qt::Alignment anchor);
+// Image Size: every layer, layer mask and the selection scaled to `size` with `filter`. Text layers keep their text: it moves
+// with the picture, and its size scales by the geometric mean of the two factors (one factor when they keep proportion), as
+// text can't stretch.
+EditResult<> scaleCanvas(DocumentState& s, const QSize& size, transform::ScaleFilter filter);
 EditResult<> move(DocumentState& s, LayerId id, LayerId parent, int index);
 EditResult<> raise(DocumentState& s, LayerId id);
 EditResult<> lower(DocumentState& s, LayerId id);
