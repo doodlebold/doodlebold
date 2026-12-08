@@ -10,6 +10,7 @@
 #include "core/layers/Compositor.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/timelapse/TimelapseRecorder.h"
+#include "core/util/StrokesPainting.h"
 
 #include <QFileInfo>
 #include <QPainter>
@@ -135,6 +136,8 @@ Document::~Document() {
     // The undo stack empties itself when it goes (and says so): by then there must be nothing left to record into.
     disconnect(&m_undo, nullptr, this, nullptr);
     m_recorder.reset();
+    if (m_painting)
+        strokes_painting::ended();  // gone in the middle of a stroke: background work mustn't go on waiting for it
 }
 
 void Document::startRecording() {
@@ -790,6 +793,10 @@ void Document::setPainting(bool painting) {
     if (painting == m_painting)
         return;
     m_painting = painting;
+    if (painting)
+        strokes_painting::began();
+    else
+        strokes_painting::ended();
     if (painting && m_recorder)
         m_recorder->beginStroke();
     syncFrameTimer();

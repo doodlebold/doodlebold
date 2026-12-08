@@ -46,6 +46,7 @@ add_executable(doodlebold_unit_tests
   unit/test_view_navigator.cpp
   unit/test_view_text.cpp
   unit/test_cpu_cores.cpp
+  unit/test_strokes_painting.cpp
   unit/test_selection.cpp
   unit/test_area_fill.cpp
   unit/test_document_selection.cpp

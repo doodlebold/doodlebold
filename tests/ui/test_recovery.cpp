@@ -1,8 +1,12 @@
 #include "ScreenshotSupport.h"
 
+#include "core/brush/BrushSettings.h"
 #include "core/document/Document.h"
+#include "core/input/InputSample.h"
+#include "core/io/FileIo.h"
 #include "core/io/RecoveryStore.h"
 #include "core/options/AppOptions.h"
+#include "core/paint/StrokeController.h"
 #include "core/tools/ToolBoxStore.h"
 #include "ui/CrashReportDialog.h"
 #include "ui/CanvasView.h"
@@ -195,6 +199,41 @@ TEST_F(RecoveryTest, ACanvasBeingPaintedIsCopiedWhenItsStrokeEnds) {
     doc->setPainting(false);
     recovery()->waitForWrites();
     EXPECT_EQ(copies().size(), 1u);
+}
+
+// A copy begun just before a stroke is written while it paints, on fewer threads (parallelForGivingWay): it must still be whole, and
+// hold the canvas as it was when it began.
+TEST_F(RecoveryTest, ACopyWrittenWhileAStrokePaintsIsWholeAndAsTheCanvasWas) {
+    openWindow();
+    Document* doc = newCanvas();
+    ASSERT_TRUE(doc->addLayer());
+    const LayerId layer = doc->currentLayerId();
+    TiledImage* pixels = doc->paintTarget(layer).value();
+    pixels->fill(QColor(40, 120, 200));  // a tile for every 64 px square: work enough for every thread
+    pixels->fill(QRect(300, 200, 700, 500), QColor(220, 60, 30));  // and tiles unlike the others, so a misplaced one would show
+    const QImage before = doc->layer(layer)->pixels.toImage();
+    recovery()->saveCopies();
+
+    StrokeController stroke(doc);
+    stroke.paintInBackground({}, {});
+    InputSample sample;
+    sample.pos = QPointF(100.5, 100.5);
+    ASSERT_TRUE(stroke.begin(sample, Qt::black, defaultSettings(ToolType::Pencil)));
+    for (int i = 1; i <= 40; ++i) {
+        sample.pos += QPointF(20.0, 10.0);
+        sample.timestampMs = static_cast<std::uint64_t>(i) * 8u;
+        stroke.add(sample);
+    }
+    recovery()->waitForWrites();  // with the stroke still painting
+    stroke.finish();
+    ASSERT_NE(doc->layer(layer)->pixels.toImage(), before) << "the stroke painted";
+
+    ASSERT_EQ(copies().size(), 1u);
+    const FileResult<LoadedDocument> loaded = io::loadFile(copies()[0].file);
+    ASSERT_TRUE(loaded);
+    const Document copy(loaded.value().content);
+    ASSERT_TRUE(copy.layer(layer));
+    EXPECT_EQ(copy.layer(layer)->pixels.toImage(), before);
 }
 
 TEST_F(RecoveryTest, SavingClosingAndANormalEndDeleteTheCopies) {
