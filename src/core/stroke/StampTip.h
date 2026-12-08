@@ -181,6 +181,9 @@ float hairCoverage(const Stamp& stamp, float dx, float dy);
 // hairCoverage overlaps: hairCoverage then tests only the hairs of a pixel's cell, the same ones that would pass, in the same order.
 // Nothing for no hairs.
 std::shared_ptr<const Stamp::HairCells> hairCellsOf(const std::vector<Stamp::HairDot>& hairs, float hairRadius);
+// hairCoverage at each pixel of row `y` from `left` to `right`, `frame` being the stamp's, into out[0] to out[right - left]: the same
+// bits, worked out a hair at a time over the pixels its box holds, in place of every pixel asking its cell's hairs.
+void hairCoverageOnRow(const Stamp& stamp, const PixelFrame& frame, int y, int left, int right, float* out);
 // The bytes a stamp holds for its hairs: their runs, kept as hairCoverage tests them, and their cells.
 std::int64_t hairBytesOf(const Stamp& stamp);
 // What a stroke's stamps may be expected to hold for their hairs between two looks at whether more still fits (StampWalk::setHairsFit),

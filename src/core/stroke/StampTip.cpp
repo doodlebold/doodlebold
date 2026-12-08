@@ -668,6 +668,10 @@ constexpr int kHairMostPieces = 36;
 // at 150 px, 4 px was ahead at Hair 1 and 10 (10 to 15 against 34 to 53 ms behind at Hair 1) and level from Hair 50 up, 8 and 16 px
 // behind it; at 500 px, Hair 1 and 50, 4 and 8 px were level, 4 px holding 5 MiB more. docs/brush-engine/stamp-tip.md has the table.
 constexpr float kLeastHairCellPx = 4.0f;
+// px: how far each side hairCoverageOnRow looks past the pixels a hair's box reaches. A pixel's place from the stamp's centre is rounded
+// to a float (PixelFrame::dx), so the pixels worked out from the box alone could miss one at its very end by a rounding; one more pixel
+// each side holds every pixel the box does, and each still takes the box's own test, so a pixel too many gets nothing.
+constexpr double kHairSpanSparePx = 1.0;
 // Pen Direction: below this tilt, degrees, the pen gives no lean and the map lies as None. Qt reports 0 for a pen without tilt.
 constexpr double kHairLeastLean = 0.5;
 // Detect Turn: a turn this sharp within this much path ends the hairs; they start afresh once the way settles.
@@ -911,6 +915,17 @@ Stamp::HairCells::Hair keptHairOf(const Stamp::HairDot& dot, float edge) {
             runX * runX + runY * runY};
 }
 
+// What a hair whose box holds (dx, dy) covers there: whole to half a pixel inside its edge, none from half a pixel past it, straight
+// between. hairCoverage and hairCoverageOnRow both work it out here, so they give the same bits.
+inline float coverInBox(const Stamp::HairCells::Hair& hair, float edge, float dx, float dy) {
+    const float t = hair.runSquared > 0.0f
+                        ? std::clamp(((dx - hair.fromX) * hair.runX + (dy - hair.fromY) * hair.runY) / hair.runSquared, 0.0f, 1.0f)
+                        : 0.0f;
+    const float x = dx - (hair.fromX + hair.runX * t), y = dy - (hair.fromY + hair.runY * t);
+    const float squared = x * x + y * y;
+    return squared < edge * edge ? std::clamp(edge - std::sqrt(squared), 0.0f, 1.0f) : 0.0f;
+}
+
 // The column or row of the hair cells a place falls in. It never goes down as `at` goes up, so a place inside a box is in a cell
 // between those of the box's two sides.
 int hairCellOf(float at, float from, float cellsPerPx) {
@@ -927,13 +942,7 @@ float hairCoverage(const Stamp& stamp, float dx, float dy) {
     const auto coverByHair = [&](const Stamp::HairCells::Hair& hair) {
         if (most >= 1.0f || dx < hair.left || dx > hair.right || dy < hair.top || dy > hair.bottom)
             return;
-        const float t = hair.runSquared > 0.0f
-                            ? std::clamp(((dx - hair.fromX) * hair.runX + (dy - hair.fromY) * hair.runY) / hair.runSquared, 0.0f, 1.0f)
-                            : 0.0f;
-        const float x = dx - (hair.fromX + hair.runX * t), y = dy - (hair.fromY + hair.runY * t);
-        const float squared = x * x + y * y;
-        if (squared < edge * edge)
-            most = std::max(most, std::clamp(edge - std::sqrt(squared), 0.0f, 1.0f));
+        most = std::max(most, coverInBox(hair, edge, dx, dy));
     };
     const Stamp::HairCells* cells = stamp.hairCells.get();
     if (!cells) {
@@ -949,6 +958,42 @@ float hairCoverage(const Stamp& stamp, float dx, float dy) {
     for (std::uint32_t n = cells->starts[cell]; n < cells->starts[cell + 1]; ++n)
         coverByHair(cells->hairs[cells->filed[n]]);
     return most;
+}
+
+void hairCoverageOnRow(const Stamp& stamp, const PixelFrame& frame, int y, int left, int right, float* out) {
+    std::fill(out, out + (right - left + 1), 0.0f);
+    const Stamp::HairCells* cells = stamp.hairCells.get();
+    if (!cells)
+        return;
+    const float dy = frame.dy(y);
+    if (dy < cells->fromY || dy > cells->toY)
+        return;  // hairCoverage's own test: no hair reaches the row
+    const float edge = hairEdgeOf(stamp.hairRadius);
+    // A pixel's hairs are those of its cell (hairCoverage), so every hair that covers a pixel of the row is filed in the row's cells. A
+    // hair filed in several of them is taken in the first, where its box's left side falls.
+    const std::size_t row = static_cast<std::size_t>(hairCellOf(dy, cells->fromY, cells->cellsPerPx));
+    const std::size_t columns = static_cast<std::size_t>(cells->columns);
+    const double atZero = frame.dx(0);  // x less this is a pixel's place from the centre, to a rounding
+    for (std::size_t column = 0; column < columns; ++column) {
+        const std::size_t cell = row * columns + column;
+        for (std::uint32_t n = cells->starts[cell]; n < cells->starts[cell + 1]; ++n) {
+            const Stamp::HairCells::Hair& hair = cells->hairs[cells->filed[n]];
+            if (dy < hair.top || dy > hair.bottom ||
+                static_cast<std::size_t>(hairCellOf(hair.left, cells->fromX, cells->cellsPerPx)) != column)
+                continue;
+            // Its box's pixels, and kHairSpanSparePx more each side; each still takes hairCoverage's own test of the box.
+            const int from = std::max(left, static_cast<int>(std::floor(hair.left - atZero - kHairSpanSparePx)));
+            const int to = std::min(right, static_cast<int>(std::ceil(hair.right - atZero + kHairSpanSparePx)));
+            for (int x = from; x <= to; ++x) {
+                float& most = out[x - left];
+                const float dx = frame.dx(x);
+                // A pixel already whole stays so, as hairCoverage stops there: with a map of many hairs most pixels get there early.
+                if (most >= 1.0f || dx < hair.left || dx > hair.right)
+                    continue;
+                most = std::max(most, coverInBox(hair, edge, dx, dy));
+            }
+        }
+    }
 }
 
 std::int64_t hairBytesOf(const Stamp& stamp) {

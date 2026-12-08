@@ -3,7 +3,8 @@
 
 // The dab's stamps added up at a pixel, as a stamped stroke's are: density times shape, and the most shape.
 // Inside a stamp's solid reach its mark is whole, so what it adds there is the dab's own number for it, added in the same order.
-StampMark DabPainter::dabMark(const Dab& dab, int x, int y, const std::vector<BandStamp>* band, bool withPasses, float* oneStroke) const {
+StampMark DabPainter::dabMark(const Dab& dab, int x, int y, const std::vector<BandStamp>* band, bool withPasses, float* oneStroke,
+                              const float* hairsCover) const {
     StampMark total;
     const std::size_t stamps = band ? band->size() : dab.count;
     // With a skirt, each stamp's distance squared, for skirtAt to take again: below 0 for a stamp whole over the band, which it passes.
@@ -38,7 +39,8 @@ StampMark DabPainter::dabMark(const Dab& dab, int x, int y, const std::vector<Ba
         if (distanceSquared >= whole.outsideSquared)
             continue;  // past its outline: limitedMark gives nothing there
         if (m_tip.form) {  // a form: the round mark and the picture, a pixel at a time
-            const StampMark mark = formedMark(m_stamps[i], dx, dy);
+            const StampMark mark =
+                hairsCover ? pictureMark(m_stamps[i], dx, dy, std::sqrt(distanceSquared), hairsCover[j]) : formedMark(m_stamps[i], dx, dy);
             if (mark.shape <= 0.0f || mark.paint <= 0.0f)
                 continue;
             if (oneStroke) {  // its outline the stroke's tone there, no passes to raise that, and the coverage it adds apart

@@ -145,6 +145,11 @@ void DabPainter::layRows(const Dab& dab, const Premultiplied& paint, Laying& lay
     const bool whole = !blurOrSmudge && stamps.size() == dab.count &&
                        std::all_of(stamps.begin(), stamps.end(), [](const BandStamp& s) { return s.whole; });
     const bool marker = m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour;
+    const bool allHairs = std::all_of(stamps.begin(), stamps.end(), [&](const BandStamp& s) { return m_stamps[dab.first + s.k].hairs; });
+    if (laysHairsByRows() && !whole && allHairs) {
+        layHairRows(dab, paint, laying, area, top, bottom, stamps);
+        return;
+    }
     const bool unevened = std::all_of(stamps.begin(), stamps.end(), [](const BandStamp& s) { return s.unevened; });
     const std::optional<StampMark> mark = whole && unevened && !marker ? wholeDabMark(dab) : std::nullopt;
     MarkerClimb climb;
@@ -152,6 +157,51 @@ void DabPainter::layRows(const Dab& dab, const Premultiplied& paint, Laying& lay
         const auto [left, right] = reachedOnRow(area, y);
         for (int x = left; x <= right; ++x)
             layPixel(dab, paint, laying, x, y, mark ? &*mark : nullptr, whole ? &climb : nullptr, stamps);
+    }
+}
+
+// Whether layRows may lay a bristle map's dab a row of hairs' coverage at a time (layHairRows): one laid pixel by pixel through
+// layPixel's own mark. There a stamp whose hairs give a pixel nothing gives it shape 0, which dabMark passes over before it adds anything, because the
+// map's stand-in form is at Strength 1 (hairsForm in RebuiltStroke.cpp): shape + (0 - shape) times 1 is 0. With a skirt a stamp's
+// distance counts even where its hairs give nothing, so a skirted dab goes pixel by pixel; a bristle map's has none.
+bool DabPainter::laysHairsByRows() const {
+    const bool ownLaying = (m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour) ||
+                           m_mixing.kind == TipMixing::Kind::Blur || m_mixing.kind == TipMixing::Kind::Smudge;
+    return m_tip.form && !m_tip.form->fixedToCanvas() && !m_tip.form->stamped() && m_tip.form->strength() == 1.0f &&
+           m_tip.skirtNeighbours <= 0 && !ownLaying && !s_hairsOnePixelAtATime.load(std::memory_order_relaxed);
+}
+
+// layRows for a bristle map's dab: on each row, each stamp's hairs' coverage worked out a hair at a time (hairCoverageOnRow), and each
+// pixel laid with only the stamps whose hairs cover it, in the band's order, with their coverage there in place of asking hairCoverage. A
+// pixel no hair covers gets shape 0 from every stamp, and layPixel lays nothing there, so it's passed over; a stamp left out of a
+// pixel's band is one dabMark would have passed over. So every pixel is laid as layPixel lays it with the whole band. A dab with a
+// stamp without hairs (a picture's) goes pixel by pixel.
+void DabPainter::layHairRows(const Dab& dab, const Premultiplied& paint, Laying& laying, const QRect& area, int top, int bottom,
+                             const std::vector<BandStamp>& stamps) const {
+    const std::size_t width = static_cast<std::size_t>(std::max(area.width(), 0));
+    std::vector<float> covered(stamps.size() * width);  // each stamp's hairs' coverage along the row, stamp after stamp
+    std::vector<BandStamp> reaching;
+    std::vector<float> reachingCover;
+    reaching.reserve(stamps.size());
+    reachingCover.reserve(stamps.size());
+    for (int y = top; y <= bottom; ++y) {
+        const auto [left, right] = reachedOnRow(area, y);
+        if (left > right)
+            continue;
+        for (std::size_t j = 0; j < stamps.size(); ++j)
+            hairCoverageOnRow(m_stamps[dab.first + stamps[j].k], m_wholeStamps[stamps[j].k].frame, y, left, right,
+                              covered.data() + j * width);
+        for (int x = left; x <= right; ++x) {
+            reaching.clear();
+            reachingCover.clear();
+            for (std::size_t j = 0; j < stamps.size(); ++j)
+                if (const float cover = covered[j * width + static_cast<std::size_t>(x - left)]; cover > 0.0f) {
+                    reaching.push_back(stamps[j]);
+                    reachingCover.push_back(cover);
+                }
+            if (!reaching.empty())
+                layPixel(dab, paint, laying, x, y, nullptr, nullptr, reaching, reachingCover.data());
+        }
     }
 }
 
@@ -353,7 +403,7 @@ float DabPainter::coverageOf(float value, float shape) const {
 // The dab adds to the stroke's coverage at the pixel, and mixes its paint into the stroke's paint there by as much as it lays, all of
 // it the first time.
 void DabPainter::layPixel(const Dab& dab, const Premultiplied& paint, Laying& laying, int x, int y, const StampMark* wholeMark,
-                          MarkerClimb* climb, const std::vector<BandStamp>& band) const {
+                          MarkerClimb* climb, const std::vector<BandStamp>& band, const float* hairsCover) const {
     if (m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour) {
         layMarkerPixel(dab, paint, laying, x, y, climb, band);
         return;
@@ -364,7 +414,7 @@ void DabPainter::layPixel(const Dab& dab, const Premultiplied& paint, Laying& la
     }
     const bool oneStroke = m_tip.form && m_tip.form->oneStroke();
     float oneStrokeValue = 0.0f;  // a shape laid as one stroke: what it adds to the coverage; its stamps are never whole
-    const StampMark mark = wholeMark ? *wholeMark : dabMark(dab, x, y, &band, true, oneStroke ? &oneStrokeValue : nullptr);
+    const StampMark mark = wholeMark ? *wholeMark : dabMark(dab, x, y, &band, true, oneStroke ? &oneStrokeValue : nullptr, hairsCover);
     if (mark.shape <= 0.0f || mark.paint <= 0.0f)
         return;
     const std::size_t index = static_cast<std::size_t>(indexIn(laying.coord, x, y));
@@ -459,15 +509,21 @@ StampMark DabPainter::formedMark(const Stamp& stamp, float dx, float dy) const {
         mark.shape = mark.paint > 0.0f ? 1.0f : 0.0f;
         return mark;
     }
+    return pictureMark(stamp, dx, dy, distance, stamp.hairs ? hairCoverage(stamp, dx, dy) : form.at(dx, dy, stamp.radius));
+}
+
+// formedMark for a picture's or a bristle map's stamp, `distance` px from its centre, where its picture is `picture`: its round mark's
+// outline Strength of the way to the picture, its paint Strength of the way to all of it.
+StampMark DabPainter::pictureMark(const Stamp& stamp, float dx, float dy, float distance, float picture) const {
+    StampMark mark;
     if (const float outer = outerOf(stamp); distance < outer) {
         // Inside the round stamp's whole part, as most of a bristle stamp's pixels are, its mark is paint 1 and shape 1.
         const float cosine = headingCosine(stamp, dx, dy, distance);
         mark =
             stampMarkWhole(stamp, outer - distance, cosine) ? StampMark{1.0f, 1.0f, 0.0f} : stampMark(stamp, m_tip.edge, distance, cosine);
     }
-    const float picture = stamp.hairs ? hairCoverage(stamp, dx, dy) : form.at(dx, dy, stamp.radius);
-    mark.shape = mark.shape + (picture - mark.shape) * form.strength();
-    mark.paint = mark.paint + (1.0f - mark.paint) * form.strength();
+    mark.shape = mark.shape + (picture - mark.shape) * m_tip.form->strength();
+    mark.paint = mark.paint + (1.0f - mark.paint) * m_tip.form->strength();
     return mark;
 }
 

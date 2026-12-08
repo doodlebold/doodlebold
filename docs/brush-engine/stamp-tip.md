@@ -119,6 +119,22 @@ run, 36 bytes), and a 4-byte place of a hair for every cell it reaches, where th
 reaches. Keeping the 36 bytes in every cell instead was 4 % faster on Round Bristle but held 1.5 GB more with an imported map of
 70,000 hairs at 150 px.
 
+### `kHairSpanSparePx`
+
+**What it does.** A bristle dab laid a row at a time works out each stamp's hairs' coverage along the row a hair at a time
+(`hairCoverageOnRow`), over the pixels whose places fall in the hair's box, in place of each pixel asking its cell's hairs. The
+pixels are found from the box's sides less the place of pixel 0, and this many px more are looked at on each side. A pixel's place
+from the stamp's centre is a float (`PixelFrame::dx`), rounded at large places on the canvas, so the pixels found from the box alone
+could leave out one at its very end. Each pixel looked at still takes `hairCoverage`'s own test of the box, so one too many is
+given nothing, and the row gives `hairCoverage`'s bits at every pixel.
+
+**How it was chosen.** It only has to cover a rounding, a thousandth of a pixel at 15,000 px, so one pixel is ample, and it costs
+two box tests a hair a row. A hair covers a pixel only inside its reach from its run, so the pixel at a box's very end gets almost
+nothing, and only where that rounding falls could it get a little. The tests don't find such a pixel:
+`HairCells.ARowsCoverageIsHairCoveragesToTheBit` (the bits against `hairCoverage`, stamps anywhere on a 15000 px canvas) and
+`Bristles.LaidARowAtATimeTheyGiveThePixelsOfOneAtATime` pass with the spare at 0, and both fail with two pixels taken off each
+hair's right end.
+
 ### `kHairBytesBetweenLooks` (`StampTip.h`)
 
 **What it does.** In bytes: what a stroke's bristle stamps may be expected to hold for their hairs (their runs and cells) between two

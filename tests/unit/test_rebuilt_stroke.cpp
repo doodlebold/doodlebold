@@ -4,6 +4,7 @@
 #include "core/paint/StrokeMemory.h"
 #include "core/paint/StrokeSmoother.h"
 #include "core/selection/SelectionOps.h"
+#include "core/stroke/DabTip.h"
 #include "core/stroke/RebuiltStroke.h"
 #include "core/stroke/StampTip.h"
 #include "core/stroke/StrokeMerge.h"
@@ -40,6 +41,7 @@
 #include <functional>
 #include <memory>
 #include <numbers>
+#include <random>
 #include <tuple>
 #include <unordered_set>
 #include <utility>
@@ -2923,4 +2925,87 @@ TEST(Bristles, AHairRunsOnFromItsLastPlace) {
     EXPECT_FLOAT_EQ(hairCoverage(stamp, -5.0f, 0.0f), 1.0f) << "half way along its run";
     EXPECT_FLOAT_EQ(hairCoverage(stamp, -5.0f, 3.0f), 0.0f) << "past its edge";
     EXPECT_FLOAT_EQ(hairCoverage(stamp, -5.0f, 2.0f), 0.5f) << "on its edge, half";
+}
+
+namespace {
+
+using TilePixels = std::map<std::pair<int, int>, std::vector<Channel>>;
+
+TilePixels tilePixels(const TiledImage& image) {
+    TilePixels tiles;
+    for (const auto& [coord, tile] : image.tiles())
+        tiles[{coord.x, coord.y}] = std::vector<Channel>(tile->px.begin(), tile->px.end());
+    return tiles;
+}
+
+// A bristle stroke of `tool` over paint: a plain Pencil line laid first, then the bristle stroke wandering across it and partly off the
+// canvas from a place `seed` picks, its pressure coming and going so its stamps and hairs change size. With the transparent colour, it
+// takes the paint away. Its layer's tiles.
+TilePixels wanderingBristleStroke(ToolType tool, const QString& map, double sizePx, int hair, bool clearColour, std::uint32_t seed) {
+    constexpr QSize kCanvas(480, 360);
+    constexpr int kSamples = 40;
+    constexpr double kLongestStep = 14.0, kMostTurn = 0.6, kLeastPressure = 0.05;  // px, radians, of 1
+    Document doc(kCanvas, Qt::white);
+    {
+        BrushSettings line = defaultSettings(ToolType::Pencil);
+        line.size = 600;  // tenths of a pixel
+        StrokeController under(&doc);
+        EXPECT_TRUE(under.begin(pen(20.0, 180.0, 1.0), Qt::darkRed, line));
+        for (double x = 30.0; x <= 460.0; x += 10.0)
+            under.add(pen(x, 180.0 + 60.0 * std::sin(x / 50.0), 1.0));
+        under.finish();
+    }
+    BrushSettings settings = defaultSettings(tool);
+    settings.size = static_cast<int>(std::lround(sizePx * 10.0));
+    settings.form = map;
+    settings.bristleSize = hair;
+    std::mt19937 random(seed);
+    std::uniform_real_distribution<double> place(-40.0, 520.0), step(0.5, kLongestStep), turn(-kMostTurn, kMostTurn),
+        pressure(kLeastPressure, 1.0);
+    QPointF at(place(random), place(random) * kCanvas.height() / kCanvas.width());
+    double heading = turn(random) * 5.0;
+    StrokeController stroke(&doc);
+    EXPECT_TRUE(
+        stroke.begin(pen(at.x(), at.y(), pressure(random)), clearColour ? QColor(Qt::transparent) : QColor(Qt::darkBlue), settings));
+    for (int i = 1; i < kSamples; ++i) {
+        heading += turn(random);
+        const double length = step(random);
+        at += QPointF(length * std::cos(heading), length * std::sin(heading));
+        stroke.add(pen(at.x(), at.y(), pressure(random)));
+    }
+    stroke.finish();
+    return tilePixels(doc.currentLayer()->pixels);
+}
+
+}
+
+// A bristle map's dab laid a row at a time, each pixel with only the stamps whose hairs cover it, gives every channel of
+// every tile the same bits as laid a pixel at a time with every stamp: on the Brush, Water Color and the Marker's transparent colour,
+// which lays through the same rows, with each map, thin and wide stamps, thin and thick hairs, over paint and off the canvas's edges.
+TEST(Bristles, LaidARowAtATimeTheyGiveThePixelsOfOneAtATime) {
+    static QTemporaryDir folder;
+    static const BrushResourceLibrary library(folder.path());
+    RebuiltStroke::setResources(&library);
+    struct Tip {
+        double sizePx;
+        int hair;
+    };
+    // A stamp a few pixels across with the widest hairs, a middle size with the thinnest, and 150 px, the size the pen lagged at, at the
+    // starting Hair.
+    constexpr std::array<Tip, 3> kTips = {{{9.5, 100}, {60.0, 1}, {150.0, kHairStart}}};
+    std::uint32_t seed = 1;
+    for (const auto& [tool, clear] : {std::pair{ToolType::Brush, false}, {ToolType::WaterColor, false}, {ToolType::Marker, true}})
+        for (const QString& map : {QStringLiteral("Round Bristle"), QStringLiteral("Sparse Bristle"), QStringLiteral("Flat Bristle")})
+            for (const Tip& tip : kTips) {
+                ++seed;
+                setHairsOnePixelAtATime(true);
+                const TilePixels oneAtATime = wanderingBristleStroke(tool, map, tip.sizePx, tip.hair, clear, seed);
+                setHairsOnePixelAtATime(false);
+                const TilePixels byRows = wanderingBristleStroke(tool, map, tip.sizePx, tip.hair, clear, seed);
+                SCOPED_TRACE(testing::Message() << qPrintable(toolTypeKey(tool)) << ", " << qPrintable(map) << ", " << tip.sizePx
+                                                << " px, Hair " << tip.hair << ", seed " << seed);
+                ASSERT_FALSE(oneAtATime.empty());
+                EXPECT_TRUE(byRows == oneAtATime);
+            }
+    RebuiltStroke::setResources(nullptr);
 }
