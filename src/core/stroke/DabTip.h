@@ -331,13 +331,16 @@ private:
 
     // `ending`: the stroke's last stamps, after which no dab waits for more (StampTip::skirtNeighbours).
     void paint(const std::vector<Stamp>& stamps, std::size_t most, bool ending = false);
-    // The dab of `count` stamps from m_stamps[first], which are placed already, worked out and painted.
-    void layDab(std::size_t first, std::size_t count, std::size_t pen);
+    struct BrushGroupMask;
+    // The dab of `count` stamps from m_stamps[first], which are placed already, worked out and painted; a Brush group with its mask
+    // worked out ahead (layGroups), if it was.
+    void layDab(std::size_t first, std::size_t count, std::size_t pen, BrushGroupMask* ahead = nullptr);
+    Dab dabOf(std::size_t first, std::size_t count, std::size_t pen) const;
     std::size_t stampsPerDab() const;
     bool dabPerEvent() const;
     bool laysBrushGroups() const;
     // The Brush laid a group at a time, as the reference's: its mask, its pickup over it, what it carries, and its laying.
-    void layBrushGroup(const Dab& dab);
+    void layBrushGroup(const Dab& dab, BrushGroupMask* ahead);
     Premultiplied brushGroupPaintFor(const Premultiplied& picked, const Dab& dab);
     Premultiplied waterGroupMix(const Premultiplied& picked, const Dab& dab, double& share) const;
     double pastBlurPressure(double pressure) const;
@@ -347,7 +350,7 @@ private:
     bool laysEvents() const;
     void layEvent(const Dab& dab, const Premultiplied& paint);
     std::size_t stampsPerDabWhenBehind() const;
-    void paintDab(const Dab& dab);
+    void paintDab(const Dab& dab, BrushGroupMask* ahead = nullptr);
     // Over a band of a tile, the stamps of the dab that can reach it, in the dab's order, and which of those are whole over all of it.
     struct BandStamp {
         std::uint16_t k = 0;
@@ -678,10 +681,12 @@ private:
         std::vector<std::vector<std::pair<int, int>>> rowExtents, layExtents;
         std::vector<std::vector<float>> outlines;
         std::vector<char> nearTiles, wholeTiles;
+        bool masked = false;  // every tile worked out already, with other groups' (maskGroupsAhead)
         QRect boxOf(std::size_t j) const { return area.intersected(reached[j].pixelRect()); }
     };
     BrushGroupMask brushGroupMask(const Dab& dab);
     void maskBrushGroupTile(BrushGroupMask& group, std::size_t j) const;
+    void maskGroupsAhead(std::vector<BrushGroupMask>& groups, std::int64_t pixels);
     float m_meltAllWhole = 0.0f;
     float m_blurPressed =
         0.0f;  // Blur: its strength at the dab's pressure, before its cover  // how far what's under melts where every stamp of the dab is whole
@@ -754,6 +759,12 @@ private:
     std::size_t m_groupSize = 1;
     double m_groupAverage = 1.0;
     void paintGroups(const std::vector<Stamp>& stamps, bool ending);
+    // A group paintGroups cut, in m_stamps' indices before any of the event's groups lays: `count` stamps from `first`, the pen's last
+    // stamp `pen` past it.
+    struct GroupCut {
+        std::size_t first, count, pen;
+    };
+    void layGroups(const std::vector<GroupCut>& cuts);
     std::size_t groupMost() const;  // how many stamps recent events have brought, followed by kMarkerRecentFollow
     QPointF m_lastCentre;  // Smudge: the last stamp's centre, for its step
     std::vector<Premultiplied> m_smudgeNext;  // and what each pixel of a stamp's square moves to, kept from stamp to stamp

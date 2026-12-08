@@ -599,6 +599,51 @@ average, all six of those quick lines 2.00.
   4 stamps gave 5.1 / 4.7 % against 3's 4.8 % before the size was updated ahead of the event's stamps, and 4 gave 3.1 % against
   3's 3.0 % after.
 
+### `kGroupsAheadMostPixels`
+
+**What it does.** A group's mask reads only its stamps, never the layer, so the groups an event brings are all cut before any
+lays, and their masks are worked out together: every tile of every group is a job of one run of the workers. Each group then
+picks up and lays in turn, as before. A batch takes the event's groups in order while their areas (width times height) come to at
+most kGroupsAheadMostPixels, 256 K px, and always at least one. A group alone works out its mask with its pickup, as it always
+has. The pixels are the same whatever the cap and however many workers there are: the masks are the same numbers, worked out
+earlier.
+
+**Why there is a cap.** Each pixel of a mask worked out ahead holds 4 bytes until its group lays, and the event's first group
+shows later by the time the rest of its batch takes. A large group keeps the workers busy by itself, and worked out ahead its mask
+is read again by its pickup in a run of its own, so batching it costs more than it saves.
+
+**How it was chosen.** Per event on the recorded stroke crossing 15000 px:
+
+| Brush | Groups an event | Area an event, median | Largest |
+| --- | --- | --- | --- |
+| 20 px | 57.6 | 58 K px | 119 K px |
+| 50 px | 15.6 | 109 K px | 229 K px |
+| 150 px | 5.6 | 325 K px | 685 K px |
+| 500 px | 2.0 | 1.15 M px | 2.5 M px |
+
+256 K px takes the whole of every event up to 50 px, 150 px events in two or three batches, and leaves alone a group of 500 px and
+up. Caps timed against each other in turns, on the recorded stroke, as time behind the pen (median, 2 or 3 pairs):
+
+| | 1 M px | 256 K px |
+| --- | --- | --- |
+| Brush 150 px, 4 threads | 6.8 ms | 6.5 ms |
+| Brush 150 px, 16 threads | 4.2 ms | 4.6 ms |
+| Water Color 150 px, 16 threads | 6.8 ms | 7.2 ms |
+| Brush 500 px, 4 threads | 1084 ms | 1083 ms |
+| Brush 500 px, 16 threads | 8.6 ms | 19.8 ms |
+
+4 M px against 1 M px: the Brush at 500 px 1116 against 1120 ms on 4 threads, 11.6 against 8.3 ms on 16. And the brush-pixel
+grid cases at 600 px on 4 cores (`--time`, median of 6, in turns):
+
+| | No batches | 1 M px | 256 K px | One group a batch |
+| --- | --- | --- | --- | --- |
+| Brush with Paper Grain | 294 ms | 307 ms | 294 ms | 295 ms |
+| Water Color with Paper Grain | 551 ms | 628 ms | 566 ms | 584 ms |
+
+The Brush at 500 px on 16 threads spreads widely: without the batches it was 9 to 58 ms behind across runs, and 256 K px against
+no batches came to 7.5 against 12.0 ms. So 1 M px is better in no case beyond that spread, and slower than no batches at 600 px on
+4 cores; 256 K px is slower than no batches in no case timed, so it's taken.
+
 ### `kBrushGroupFullFrom`, `kBrushGroupLeastShare`
 
 **What they do.** No group, the end's flush included, holds more than the Shape's most, and its smallest stamp shrinks that toward

@@ -67,29 +67,66 @@ void DabPainter::paintGroups(const std::vector<Stamp>& stamps, bool ending) {
         }
         return wanted;
     };
+    // Every group is cut before any lays: the cutting reads only stamps' counts and radii, and laying a group only lets go of stamps
+    // before the next one's first (forgetOldStamps), which takes as many from m_stamps' size as from m_painted.
+    std::vector<GroupCut> cuts;
     if (m_tip.skirtNeighbours <= 0) {
         m_stamps.insert(m_stamps.end(), stamps.begin(), stamps.end());
         for (std::size_t from = 0; from < stamps.size();) {
             const std::size_t first = m_stamps.size() - (stamps.size() - from);  // old stamps may have been let go
             const std::size_t count = limited(first, std::min(m_groupSize, stamps.size() - from));
-            if (from > 0 && m_betweenDabs)
-                m_betweenDabs();
-            layDab(first, count, stamps.size() - 1 - from);
+            cuts.push_back({first, count, stamps.size() - 1 - from});
             from += count;
         }
+        layGroups(cuts);
         return;
     }
     m_stamps.insert(m_stamps.end(), stamps.begin(), stamps.end());
     const std::size_t ahead = ending ? 0 : static_cast<std::size_t>(m_tip.skirtNeighbours);
     std::size_t size = m_groupSize;
-    for (bool laid = false; m_stamps.size() > m_painted + ahead; laid = true) {
-        if (laid && m_betweenDabs)
-            m_betweenDabs();
-        const std::size_t wanted = std::min(size, m_stamps.size() - ahead - m_painted);
-        const std::size_t count = limited(m_painted, wanted);
-        layDab(m_painted, count, m_stamps.size() - 1 - m_painted);
-        if (size < most && m_stamps.size() >= m_painted + ahead + size + 1)
+    for (std::size_t painted = m_painted; m_stamps.size() > painted + ahead;) {
+        const std::size_t wanted = std::min(size, m_stamps.size() - ahead - painted);
+        const std::size_t count = limited(painted, wanted);
+        cuts.push_back({painted, count, m_stamps.size() - 1 - painted});
+        painted += count;
+        if (size < most && m_stamps.size() >= painted + ahead + size + 1)
             ++size;
+    }
+    layGroups(cuts);
+}
+
+// An event's groups, in order. A group's mask reads only its stamps, so a batch of them is worked out at once, every tile of every
+// group a job of one pool run, before the first of them lays; each then picks up and lays in turn, as before. A batch takes groups
+// while their areas come to at most kGroupsAheadMostPixels, and at least one; a group alone works out its mask with its pickup, as it
+// always has.
+void DabPainter::layGroups(const std::vector<GroupCut>& cuts) {
+    const std::size_t cutAt = m_stamps.size();  // the cuts' indices are m_stamps' at this size, which laying shortens from the front
+    for (std::size_t n = 0; n < cuts.size();) {
+        // The batch is picked from its dabs before any of its values is made: a value holds m_stamps' indices as they are when it's made.
+        const std::size_t gone = cutAt - m_stamps.size();
+        std::vector<Dab> dabs;
+        std::int64_t pixels = 0;
+        for (std::size_t next = n; next < cuts.size(); ++next) {
+            const Dab dab = dabOf(cuts[next].first - gone, cuts[next].count, cuts[next].pen);
+            const std::int64_t area = static_cast<std::int64_t>(dab.area.width()) * dab.area.height();
+            if (!dabs.empty() && pixels + area > kGroupsAheadMostPixels)
+                break;
+            pixels += area;
+            dabs.push_back(dab);
+        }
+        std::vector<BrushGroupMask> groups;
+        if (dabs.size() > 1) {
+            groups.reserve(dabs.size());
+            for (const Dab& dab : dabs)
+                groups.push_back(brushGroupMask(dab));
+            maskGroupsAhead(groups, pixels);
+        }
+        for (std::size_t k = 0; k < dabs.size(); ++k, ++n) {
+            if (n > 0 && m_betweenDabs)
+                m_betweenDabs();
+            const GroupCut& cut = cuts[n];
+            layDab(cut.first - (cutAt - m_stamps.size()), cut.count, cut.pen, groups.empty() ? nullptr : &groups[k]);
+        }
     }
 }
 
@@ -217,7 +254,16 @@ void DabPainter::paint(const std::vector<Stamp>& stamps, std::size_t most, bool 
     }
 }
 
-void DabPainter::layDab(std::size_t first, std::size_t count, std::size_t pen) {
+void DabPainter::layDab(std::size_t first, std::size_t count, std::size_t pen, BrushGroupMask* ahead) {
+    const Dab dab = dabOf(first, count, pen);
+    for (std::size_t i = first; i < first + count; ++i)
+        m_firmest = std::max(m_firmest, double(m_stamps[i].opacity));
+    paintDab(dab, ahead);
+    m_painted = first + count;
+    forgetOldStamps();
+}
+
+DabPainter::Dab DabPainter::dabOf(std::size_t first, std::size_t count, std::size_t pen) const {
     Dab dab{first, count, QRect(), 0.0, 0.0};
     dab.pen = pen;
     double sampled = 0.0;  // stamps with a samplesAcross
@@ -233,7 +279,6 @@ void DabPainter::layDab(std::size_t first, std::size_t count, std::size_t pen) {
             dab.samplesAcross += stamp.samplesAcross;
             sampled += 1.0;
         }
-        m_firmest = std::max(m_firmest, double(stamp.opacity));
     }
     if (sampled > 0.0)
         dab.samplesAcross /= sampled;
@@ -245,9 +290,7 @@ void DabPainter::layDab(std::size_t first, std::size_t count, std::size_t pen) {
     }
     // Painting stops at the canvas's edge: a dab past it lays nothing there, nor reads its own paint back from there.
     dab.area &= m_layer.rect();
-    paintDab(dab);
-    m_painted = first + count;
-    forgetOldStamps();
+    return dab;
 }
 
 // A Marker wider than kWideDabFrom mixes and melts once for more of its stamps, up to kMostDabGrowth times as many, as the square of
