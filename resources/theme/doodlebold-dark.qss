@@ -50,6 +50,11 @@ QToolButton:checked { background: @Selected; color: @SelectedText; }
 QToolButton:disabled { background: transparent; }
 QToolButton:checked:disabled { background: @Selected~90; color: @TextDisabled; }
 QToolButton::menu-indicator { subcontrol-position: right bottom; subcontrol-origin: padding; right: @spaceHair; }
+/* Canvas Size's anchor: nine cells with a tool cell's raised fill, so each reads as a place to click; the chosen one is Selected. */
+QToolButton[role="anchorCell"] { background: @Base; }
+QToolButton[role="anchorCell"]:hover { background: @Hover; }
+QToolButton[role="anchorCell"]:pressed { background: @Pressed; }
+QToolButton[role="anchorCell"]:checked { background: @Selected; color: @SelectedText; }
 /* Toolbar buttons are exactly a compact control tall, text or not (Fusion pads a text button beyond it). */
 QToolBar QToolButton { padding: 0 @space1; min-height: @compactInnerMd; max-height: @compactInnerMd; }
 

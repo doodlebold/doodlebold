@@ -3,9 +3,12 @@
 #include <QRgb>
 #include <QString>
 
+#include <optional>
+
 class QAbstractButton;
 class QFrame;
 class QLabel;
+class QLineEdit;
 class QPainter;
 class QRect;
 class QVBoxLayout;
@@ -25,6 +28,13 @@ QFrame* sectionCard(const QString& title, QVBoxLayout*& body);
 
 // Secondary text (TextMuted), wrapped: hints, help under an option, a dialog's subtitle.
 QLabel* mutedLabel(const QString& text, QWidget* parent = nullptr);
+
+// A dialog field's label, right-aligned before its field ("Width :").
+QLabel* rightLabel(const QString& text, QWidget* parent);
+// A field for a number, typed with a dot for decimals whatever the language; parseNumber() reads it.
+QLineEdit* numberEdit(const QString& name, QWidget* parent);
+// The number in such a field; none unless it is above zero.
+std::optional<double> parseNumber(const QString& text);
 
 // The tool button's one size: a compact control square with a medium icon.
 void toolButton(QAbstractButton* button);

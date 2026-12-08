@@ -187,6 +187,7 @@ add_library(doodlebold_ui STATIC
   ui/FileController.cpp ui/FileController.h
   ui/JpegQualityDialog.cpp ui/JpegQualityDialog.h
   ui/NewCanvasDialog.cpp ui/NewCanvasDialog.h
+  ui/CanvasSizeDialogs.cpp ui/CanvasSizeDialogs.h
   ui/MemoryNotice.cpp ui/MemoryNotice.h
   ui/UpdateNotice.cpp ui/UpdateNotice.h
   ui/OptionsDialog.cpp ui/OptionsDialog.h ui/PluginQuestions.cpp ui/PluginQuestions.h

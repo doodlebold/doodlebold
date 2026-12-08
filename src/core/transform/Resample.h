@@ -62,6 +62,17 @@ SelectionMask moveExactly(const SelectionMask& src, const QRect& area, Turn turn
 TiledImage moveExactly(const TiledImage& src, const QRect& area, Turn turn, const QPoint& offset, const QSize& target);
 SelectionMask moveExactly(const SelectionMask& src, const QRect& area, Turn turn, const QPoint& offset, const QSize& target);
 
+// Image Size: the canvas's pixels scaled to a canvas of `target`, each axis on its own. Nearest keeps every pixel's value whole
+// (pixel art); Bilinear and Bicubic blend the pixels round each one, widened when shrinking so that every source pixel counts.
+// What lies past the canvas's edge is left out.
+enum class ScaleFilter {
+    Nearest,
+    Bilinear,
+    Bicubic
+};
+TiledImage scaleCanvas(const TiledImage& src, const QSize& target, ScaleFilter filter);
+SelectionMask scaleCanvas(const SelectionMask& src, const QSize& target, ScaleFilter filter);
+
 // A move or transform whose box reaches no farther than TiledImage::nearArea() goes over every tile of it; one reaching farther
 // visits only the tiles its content lands on. Set, the second way is always taken, so tests can check both give the same pixels.
 std::atomic<bool>& visitOnlyLandingTiles();

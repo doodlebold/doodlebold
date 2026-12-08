@@ -113,9 +113,9 @@ TEST_F(MenuTest, TheMenusHoldExactlyWhatDoodleboldImplements) {
     EXPECT_EQ(labels(menu("Edit")), (QStringList{"Undo", "Redo", "---", "Cut", "Copy", "Paste", "---", "Copy Selection Rectangle",
                                                  "Paste and Keep Selection", "---", "Options…"}));
     EXPECT_EQ(labels(menu("Canvas")),
-              (QStringList{"Background", "---", "Trim to Selection", "---", "Flip Horizontal", "Flip Vertical", "Rotate 90° Left",
-                           "Rotate 90° Right", "---", "Show Timeline", "New Frame", "Duplicate Frame", "Delete Frame", "---", "Add Video…",
-                           "Remove Video", "---", "Keep Only This Frame…"}));
+              (QStringList{"Background", "---", "Canvas Size…", "Image Size…", "Trim to Selection", "---", "Flip Horizontal",
+                           "Flip Vertical", "Rotate 90° Left", "Rotate 90° Right", "---", "Show Timeline", "New Frame", "Duplicate Frame",
+                           "Delete Frame", "---", "Add Video…", "Remove Video", "---", "Keep Only This Frame…"}));
     EXPECT_EQ(labels(menu("Layer")),
               (QStringList{"New Layer", "New Folder", "Duplicate Layer", "Delete Layer", "---", "Fill", "Clear", "Rasterize", "---",
                            "Move Painting to Layer Below", "Merge Layers", "Merge Visible Layers", "Flatten Image", "---", "Transform",

@@ -1,5 +1,6 @@
 #include "core/document/LayerOps.h"
 
+#include "core/io/FileLimits.h"
 #include "core/layers/Compositor.h"
 #include "core/selection/SelectionOps.h"
 #include "core/transform/Resample.h"
@@ -9,6 +10,7 @@
 #include <QGuiApplication>
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 namespace doodlebold::layer_ops {
@@ -391,6 +393,86 @@ EditResult<> rotateCanvas(DocumentState& s, bool clockwise) {
     // A quarter turn about the centre, then moved so that the turned canvas starts at (0, 0).
     const QRect turned = transform::movedArea(canvas, turn);
     remapCanvas(s, canvas, turn, -turned.topLeft(), turned.size());
+    return {};
+}
+
+bool withinCanvasLimits(const QSize& size) {
+    return size.width() >= 1 && size.height() >= 1 && size.width() <= kMaxCanvasSide && size.height() <= kMaxCanvasSide;
+}
+
+namespace {
+
+template <typename Visit> void forEachNode(LayerNode& folder, const Visit& visit) {
+    for (LayerNode& n : folder.children) {
+        visit(n);
+        if (n.isFolder())
+            forEachNode(n, visit);
+    }
+}
+
+}
+
+EditResult<> resizeCanvas(DocumentState& s, const QSize& size, const QPoint& offset) {
+    if (!withinCanvasLimits(size))
+        return Failure::failure(EditError::CanvasSizeOutOfRange);
+    if (size == s.layers.size() && offset.isNull())
+        return Failure::failure(EditError::NoChange);
+    // Only what lands on the new canvas is moved: pixels a layer keeps past the old edges would otherwise fill the room added.
+    const QRect kept = QRect(QPoint(0, 0), s.layers.size()) & QRect(-offset, size);
+    remapCanvas(s, kept, transform::Turn::None, offset, size);
+    const QRect landed = kept.translated(offset);
+    const SelectionMask added =
+        landed.isEmpty() ? selection::all(size) : selection::invert(selection::marquee(size, landed.topLeft(), landed.bottomRight()));
+    forEachNode(s.layers.root(), [&](LayerNode& n) {
+        if (n.mask)
+            n.mask = selection::combine(n.mask, added, selection::CombineMode::Add);
+    });
+    return {};
+}
+
+QPoint canvasOffset(const QSize& from, const QSize& to, Qt::Alignment anchor) {
+    const auto along = [](int difference, bool start, bool end) {
+        if (start)
+            return 0;
+        if (end)
+            return difference;
+        return static_cast<int>(std::floor(difference / 2.0));
+    };
+    return {along(to.width() - from.width(), anchor & Qt::AlignLeft, anchor & Qt::AlignRight),
+            along(to.height() - from.height(), anchor & Qt::AlignTop, anchor & Qt::AlignBottom)};
+}
+
+EditResult<> scaleCanvas(DocumentState& s, const QSize& size, transform::ScaleFilter filter) {
+    if (!withinCanvasLimits(size))
+        return Failure::failure(EditError::CanvasSizeOutOfRange);
+    const QSize old = s.layers.size();
+    if (size == old)
+        return Failure::failure(EditError::NoChange);
+    const double fx = double(size.width()) / old.width(), fy = double(size.height()) / old.height();
+    const double textFactor = std::sqrt(fx * fy);
+    s.layers.setSize(size);
+    forEachNode(s.layers.root(), [&](LayerNode& n) {
+        if (n.mask)
+            n.mask = transform::scaleCanvas(*n.mask, size, filter);
+        if (n.isFolder())
+            return;
+        if (n.isText()) {
+            n.text->origin = QPointF(n.text->origin.x() * fx, n.text->origin.y() * fy);
+            n.text->restyle(0, n.text->length(), [textFactor](TextStyle& style) { style.sizePx *= textFactor; });
+            n.text->emptyStyle.sizePx *= textFactor;
+            n.pixels = TiledImage(size);
+            renderText(n);
+        } else {
+            n.pixels = transform::scaleCanvas(n.pixels, size, filter);
+        }
+    });
+    if (s.selection) {
+        SelectionMask scaled = transform::scaleCanvas(*s.selection, size, filter);
+        if (scaled.isEmpty())
+            s.selection.reset();
+        else
+            s.selection = std::move(scaled);
+    }
     return {};
 }
 

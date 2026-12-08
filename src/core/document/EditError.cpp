@@ -1,5 +1,6 @@
 #include "core/document/EditError.h"
 
+#include "core/io/FileLimits.h"
 #include "core/layers/LayerStack.h"
 
 #include <QCoreApplication>
@@ -36,6 +37,8 @@ QString describe(EditError e) {
     case EditError::TrackLocked: return QCoreApplication::translate("EditError", "The track is locked.");
     case EditError::UndoLetGo:
         return QCoreApplication::translate("EditError", "Steps were let go to keep within the memory or the disk space set in Options › Performance.");
+    case EditError::CanvasSizeOutOfRange:
+        return QCoreApplication::translate("EditError", "Canvases are 1 to %1 pixels wide and high.").arg(kMaxCanvasSide);
     }
     return {};
 }
