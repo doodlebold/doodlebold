@@ -598,7 +598,7 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
         passes = 0.0f;
         for (const BandStamp& band : over) {
             const std::size_t i = dab.first + band.k;
-            const WholeStamp& whole = m_wholeStamps[band.k];
+            const WholeStamp& whole = m_prepared.whole[band.k];
             const float dx = whole.frame.dx(x), dy = whole.frame.dy(y);
             const float distanceSquared = dx * dx + dy * dy;
             // Whole there. With the outline along the path its passes go on adding up, from every stamp.
@@ -798,7 +798,7 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
             const float outer = outerOf(stamp);
             const float outside = outer + kSharpOutsideCells * static_cast<float>(cell);
             const float inside = std::max(outer - kSharpCells * static_cast<float>(cell) - kSharpInsideSpare, 0.0f);
-            const WholeStamp& whole = m_wholeStamps[band.k];
+            const WholeStamp& whole = m_prepared.whole[band.k];
             const float dy = whole.frame.dy(y);
             if (std::abs(dy) >= outside)
                 continue;

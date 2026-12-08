@@ -273,9 +273,12 @@ std::size_t DabPainter::stampsPerDabWhenBehind() const {
     return std::max(stampsPerDab(), static_cast<std::size_t>(std::max(kBehindDabWidthShare / std::max(spacing, 1e-3), 1.0)));
 }
 
+std::size_t DabPainter::neighboursKept() const {
+    return static_cast<std::size_t>(std::max(kStampNeighbours, m_tip.skirtNeighbours));
+}
+
 void DabPainter::forgetOldStamps() {
-    const auto kept =
-        static_cast<std::size_t>(std::max(kStampNeighbours, m_tip.skirtNeighbours));  // as neighbours of the next dab's stamps
+    const std::size_t kept = neighboursKept();  // as neighbours of the next dab's stamps
     while (m_painted > kept) {
         m_stamps.pop_front();
         --m_painted;

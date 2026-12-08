@@ -5,20 +5,25 @@
 // Inside a stamp's solid reach its mark is whole, so what it adds there is the dab's own number for it, added in the same order.
 StampMark DabPainter::dabMark(const Dab& dab, int x, int y, const std::vector<BandStamp>* band, bool withPasses, float* oneStroke,
                               const float* hairsCover) const {
+    return dabMark(m_stamps, m_prepared, dab, x, y, band, withPasses, oneStroke, hairsCover);
+}
+
+StampMark DabPainter::dabMark(const std::deque<Stamp>& stamps, const PreparedStamps& prepared, const Dab& dab, int x, int y,
+                              const std::vector<BandStamp>* band, bool withPasses, float* oneStroke, const float* hairsCover) const {
     StampMark total;
-    const std::size_t stamps = band ? band->size() : dab.count;
+    const std::size_t count = band ? band->size() : dab.count;
     // With a skirt, each stamp's distance squared, for skirtAt to take again: below 0 for a stamp whole over the band, which it passes.
     std::array<float, kMostSkirtedBand> distances;
-    const bool keepDistances = m_tip.skirtNeighbours > 0 && stamps <= distances.size();
-    for (std::size_t j = 0; j < stamps; ++j) {
+    const bool keepDistances = m_tip.skirtNeighbours > 0 && count <= distances.size();
+    for (std::size_t j = 0; j < count; ++j) {
         const std::size_t i = dab.first + (band ? (*band)[j].k : j);
-        const WholeStamp& whole = m_wholeStamps[i - dab.first];
+        const WholeStamp& whole = prepared.whole[i - dab.first];
         // With the outline along the path, a stamp's whole mark still adds its passes, by the pixel's distance, until they make it whole.
         const auto alongPasses = [&] {
             if (total.passed >= kWholeAlongPasses)
                 return 0.0f;
             const float px = whole.frame.dx(x), py = whole.frame.dy(y);
-            return passOf(m_stamps[i], whole, std::sqrt(px * px + py * py), 1.0f);
+            return passOf(stamps[i], whole, std::sqrt(px * px + py * py), 1.0f);
         };
         if (band && (*band)[j].whole && (*band)[j].unevened) {
             // Whole over the band, as the test below finds at each of its pixels: it adds the dab's own number for it.
@@ -40,28 +45,28 @@ StampMark DabPainter::dabMark(const Dab& dab, int x, int y, const std::vector<Ba
             continue;  // past its outline: limitedMark gives nothing there
         if (m_tip.form) {  // a form: the round mark and the picture, a pixel at a time
             const StampMark mark =
-                hairsCover ? pictureMark(m_stamps[i], dx, dy, std::sqrt(distanceSquared), hairsCover[j]) : formedMark(m_stamps[i], dx, dy);
+                hairsCover ? pictureMark(stamps[i], dx, dy, std::sqrt(distanceSquared), hairsCover[j]) : formedMark(stamps[i], dx, dy);
             if (mark.shape <= 0.0f || mark.paint <= 0.0f)
                 continue;
             if (oneStroke) {  // its outline the stroke's tone there, no passes to raise that, and the coverage it adds apart
-                const float across = acrossFactor(m_stamps[i], dx, dy);
-                const float outline = oneStrokeOutline(m_stamps[i].opacity, m_tip.pictureFullAt, m_tip.form->strength());
-                total.paint += densityOf(m_stamps[i].opacity, mark.paint) * across;
+                const float across = acrossFactor(stamps[i], dx, dy);
+                const float outline = oneStrokeOutline(stamps[i].opacity, m_tip.pictureFullAt, m_tip.form->strength());
+                total.paint += densityOf(stamps[i].opacity, mark.paint) * across;
                 total.shape = std::max(total.shape, outline);
                 *oneStroke += oneStrokeDensity(m_tip.pictureFullAt, mark.paint / m_tip.form->strength()) * outline * across;
                 continue;
             }
             // A form's paint is 1 wherever its round mark is whole and, at Strength 1 as a bristle map's stand-in form is, past its
             // outline too: the stamp's own density for paint 1, kept, in place of working it out again.
-            const float density = mark.paint == 1.0f ? whole.paint : densityOf(m_stamps[i].opacity, mark.paint);
-            total.paint += density * mark.shape * acrossFactor(m_stamps[i], dx, dy);
+            const float density = mark.paint == 1.0f ? whole.paint : densityOf(stamps[i].opacity, mark.paint);
+            total.paint += density * mark.shape * acrossFactor(stamps[i], dx, dy);
             total.shape = std::max(total.shape, mark.shape);
             if ((m_mixing.passLength > 0.0 && withPasses) || m_mixing.outlineAlongPath)
-                total.passed += passOf(m_stamps[i], whole, std::sqrt(distanceSquared), mark.shape);
+                total.passed += passOf(stamps[i], whole, std::sqrt(distanceSquared), mark.shape);
             continue;
         }
         if (distanceSquared < whole.solidSquared) {
-            total.paint += whole.paint * acrossFactor(m_stamps[i], dx, dy);
+            total.paint += whole.paint * acrossFactor(stamps[i], dx, dy);
             total.shape = std::max(total.shape, 1.0f);
             if (m_mixing.outlineAlongPath)
                 total.passed += alongPasses();
@@ -70,17 +75,17 @@ StampMark DabPainter::dabMark(const Dab& dab, int x, int y, const std::vector<Ba
             continue;
         }
         const float distance = std::sqrt(distanceSquared);
-        const StampMark mark = limitedMark(m_stamps, i, m_tip.edge, distance, headingCosine(m_stamps[i], dx, dy, distance));
+        const StampMark mark = limitedMark(stamps, i, m_tip.edge, distance, headingCosine(stamps[i], dx, dy, distance));
         if (mark.shape <= 0.0f || mark.paint <= 0.0f)
             continue;
         // Density adds up, times the share of the pixel the outline covers; the outline itself keeps the most, and adds its passes.
-        total.paint += densityOf(m_stamps[i].opacity, mark.paint) * mark.shape * acrossFactor(m_stamps[i], dx, dy);
+        total.paint += densityOf(stamps[i].opacity, mark.paint) * mark.shape * acrossFactor(stamps[i], dx, dy);
         total.shape = std::max(total.shape, mark.shape);
         if ((m_mixing.passLength > 0.0 && withPasses) || m_mixing.outlineAlongPath)
-            total.passed += passOf(m_stamps[i], whole, distance, mark.shape);
+            total.passed += passOf(stamps[i], whole, distance, mark.shape);
     }
     if (m_tip.skirtNeighbours > 0)
-        total.paint += skirtAt(dab, x, y, band, total.shape, false, keepDistances ? distances.data() : nullptr);
+        total.paint += skirtAt(stamps, prepared, dab, x, y, band, total.shape, false, keepDistances ? distances.data() : nullptr);
     return total;
 }
 

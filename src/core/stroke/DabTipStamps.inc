@@ -127,14 +127,14 @@ bool DabPainter::showEightWet(Laying& laying, const std::vector<GridColumn>& col
 // there, so it doesn't darken, while a second stroke lays over the first. Over paint its colour shows as strongly as its stamps'
 // opacities have built up, so a firm touch goes in at full strength and a light one shows what's under.
 // What each stamp adds to a pixel where its mark is whole, as dabMark works it out with paint 1 and shape 1.
-void DabPainter::prepareWholeStamps(const Dab& dab) {
-    m_wholeStamps.assign(dab.count, WholeStamp{});
+void DabPainter::prepareWholeStamps(const std::deque<Stamp>& stamps, const Dab& dab, PreparedStamps& into) {
+    into.whole.assign(dab.count, WholeStamp{});
     for (std::size_t k = 0; k < dab.count; ++k) {
-        const Stamp& stamp = m_stamps[dab.first + k];
-        WholeStamp& whole = m_wholeStamps[k];
+        const Stamp& stamp = stamps[dab.first + k];
+        WholeStamp& whole = into.whole[k];
         whole.frame = PixelFrame(stamp.centre);
         // A form's picture isn't even inside, so no part of it is whole.
-        const float reach = stamp.formReach > 0.0f ? 0.0f : static_cast<float>(solidReach(m_stamps, dab.first + k)) - kSolidMargin;
+        const float reach = stamp.formReach > 0.0f ? 0.0f : static_cast<float>(solidReach(stamps, dab.first + k)) - kSolidMargin;
         whole.solidSquared = reach > 0.0f ? reach * reach : -1.0f;
         whole.outsideSquared = (layReachOf(stamp) + kSolidMargin) * (layReachOf(stamp) + kSolidMargin);
         const float skirtReach = std::max(reachOf(stamp), stamp.formReach);
@@ -151,12 +151,12 @@ void DabPainter::prepareWholeStamps(const Dab& dab) {
     if (m_tip.skirtNeighbours <= 0)
         return;
     const auto around = static_cast<std::size_t>(m_tip.skirtNeighbours);
-    m_aroundFirst = dab.first >= around ? dab.first - around : 0;
-    const std::size_t end = std::min(dab.first + dab.count + around, m_stamps.size());
-    m_around.assign(end - m_aroundFirst, AroundStamp{});
-    for (std::size_t i = m_aroundFirst; i < end; ++i) {
-        const Stamp& stamp = m_stamps[i];
-        AroundStamp& at = m_around[i - m_aroundFirst];
+    into.aroundFirst = dab.first >= around ? dab.first - around : 0;
+    const std::size_t end = std::min(dab.first + dab.count + around, stamps.size());
+    into.around.assign(end - into.aroundFirst, AroundStamp{});
+    for (std::size_t i = into.aroundFirst; i < end; ++i) {
+        const Stamp& stamp = stamps[i];
+        AroundStamp& at = into.around[i - into.aroundFirst];
         at.frame = PixelFrame(stamp.centre);
         // A ramp's outline is whole its width in from its outer end (rampAt); a blurred one, or one thinner than a pixel, nowhere exactly.
         const float whole = outerOf(stamp) - std::max(stamp.rampWidth, 1.0f) - kSolidMargin;
@@ -169,9 +169,9 @@ void DabPainter::prepareWholeStamps(const Dab& dab) {
 // no rim, no paint ramp and no evening, as the Brush's 5th Shape's, and no more of them than its arrays hold.
 bool DabPainter::marksInLanes(const std::vector<BandStamp>& band) const {
     if (m_tip.skirtNeighbours <= 0 || m_gridCell <= kGridOne || m_mixing.outlineAlongPath || band.size() > kMostSkirtedBand ||
-        m_around.size() > kMostSkirtedBand)
+        m_prepared.around.size() > kMostSkirtedBand)
         return false;
-    for (std::size_t at = m_aroundFirst; at < m_aroundFirst + m_around.size(); ++at) {
+    for (std::size_t at = m_prepared.aroundFirst; at < m_prepared.aroundFirst + m_prepared.around.size(); ++at) {
         const Stamp& stamp = m_stamps[at];
         if (stamp.edgeBlur > 0.0f || stamp.band > 1.0f || stamp.paintRamp > 0.0f || stamp.chordRadius > 0.0f)
             return false;
@@ -225,7 +225,7 @@ void DabPainter::markEight(const Dab& dab, int x, int y, const std::vector<BandS
     __m256 distances[kMostSkirtedBand];  // squared; for a stamp whole over the band, unused
     for (std::size_t j = 0; j < band.size(); ++j) {
         const std::size_t k = band[j].k, i = dab.first + k;
-        const WholeStamp& whole = m_wholeStamps[k];
+        const WholeStamp& whole = m_prepared.whole[k];
         const Stamp& stamp = m_stamps[i];
         if (band[j].whole && band[j].unevened) {
             paint = _mm256_add_ps(paint, _mm256_set1_ps(whole.paint));
@@ -253,14 +253,14 @@ void DabPainter::markEight(const Dab& dab, int x, int y, const std::vector<BandS
     // skirtAt: the outlines of the stamps around at these pixels, how deep each lies inside them, and the skirt's ramps; not needed
     // where every stamp's cut is whole over the band.
     const auto around = static_cast<std::size_t>(m_tip.skirtNeighbours);
-    const std::size_t aroundEnd = m_aroundFirst + m_around.size();
+    const std::size_t aroundEnd = m_prepared.aroundFirst + m_prepared.around.size();
     const float cell = static_cast<float>(m_gridCell), spareIn = kSharpCells * cell + kSharpInsideSpare, width = kSkirtCutRampCells * cell;
     __m256 outlines[kMostSkirtedBand], deep[kMostSkirtedBand], ramps[kMostSkirtedBand];
     bool needsAround = false;
     for (std::size_t j = 0; j < band.size() && !needsAround; ++j)
         needsAround = !(band[j].whole && band[j].unevened) && !(cutWhole && cutWhole[j]);
-    for (std::size_t at = m_aroundFirst; at < aroundEnd && needsAround; ++at) {
-        const AroundStamp& near = m_around[at - m_aroundFirst];
+    for (std::size_t at = m_prepared.aroundFirst; at < aroundEnd && needsAround; ++at) {
+        const AroundStamp& near = m_prepared.around[at - m_prepared.aroundFirst];
         const Stamp& stamp = m_stamps[at];
         const __m256 dx = laneDx(near.frame, x, stride);
         const float dy = near.frame.dy(y);
@@ -269,10 +269,10 @@ void DabPainter::markEight(const Dab& dab, int x, int y, const std::vector<BandS
         const __m256 partial = laneOutline(stamp, distance);
         const __m256 whole = _mm256_cmp_ps(squared, _mm256_set1_ps(near.wholeSquared), _CMP_LT_OQ);
         const __m256 none = _mm256_cmp_ps(squared, _mm256_set1_ps(near.outerSquared), _CMP_GE_OQ);
-        outlines[at - m_aroundFirst] = _mm256_blendv_ps(_mm256_andnot_ps(none, partial), one, whole);
+        outlines[at - m_prepared.aroundFirst] = _mm256_blendv_ps(_mm256_andnot_ps(none, partial), one, whole);
         const float inner = outerOf(stamp) - spareIn;
-        deep[at - m_aroundFirst] = inner > 0.0f ? _mm256_cmp_ps(squared, _mm256_set1_ps(inner * inner), _CMP_LT_OQ) : zero;
-        ramps[at - m_aroundFirst] =
+        deep[at - m_prepared.aroundFirst] = inner > 0.0f ? _mm256_cmp_ps(squared, _mm256_set1_ps(inner * inner), _CMP_LT_OQ) : zero;
+        ramps[at - m_prepared.aroundFirst] =
             laneClamp(_mm256_add_ps(_mm256_div_ps(_mm256_sub_ps(_mm256_set1_ps(outerOf(stamp)), distance), _mm256_set1_ps(width)),
                                     _mm256_set1_ps(0.5f)),
                       zero, one);
@@ -282,7 +282,7 @@ void DabPainter::markEight(const Dab& dab, int x, int y, const std::vector<BandS
         if (band[j].whole && band[j].unevened)
             continue;  // whole over the band
         const std::size_t k = band[j].k, i = dab.first + k;
-        const WholeStamp& whole = m_wholeStamps[k];
+        const WholeStamp& whole = m_prepared.whole[k];
         const Stamp& stamp = m_stamps[i];
         const __m256 squared = distances[j];
         __m256 valid = _mm256_and_ps(_mm256_cmp_ps(squared, _mm256_set1_ps(whole.reachSquared), _CMP_LT_OQ),
@@ -308,17 +308,17 @@ void DabPainter::markEight(const Dab& dab, int x, int y, const std::vector<BandS
         }
         __m256 most = zero, ramp = zero, inside = zero;
         for (std::size_t step = 1; step <= around; ++step) {
-            if (i >= m_aroundFirst + step)
-                most = laneMax(most, outlines[i - step - m_aroundFirst]);
+            if (i >= m_prepared.aroundFirst + step)
+                most = laneMax(most, outlines[i - step - m_prepared.aroundFirst]);
             if (i + step < aroundEnd)
-                most = laneMax(most, outlines[i + step - m_aroundFirst]);
+                most = laneMax(most, outlines[i + step - m_prepared.aroundFirst]);
             for (const std::size_t at : {i - step, i + step})
-                if (at >= m_aroundFirst && at < aroundEnd)
-                    ramp = laneMax(ramp, ramps[at - m_aroundFirst]);
+                if (at >= m_prepared.aroundFirst && at < aroundEnd)
+                    ramp = laneMax(ramp, ramps[at - m_prepared.aroundFirst]);
         }
-        for (std::size_t at = m_aroundFirst; at < aroundEnd; ++at)
+        for (std::size_t at = m_prepared.aroundFirst; at < aroundEnd; ++at)
             if (at + around < i || at > i + around)
-                inside = _mm256_or_ps(inside, deep[at - m_aroundFirst]);
+                inside = _mm256_or_ps(inside, deep[at - m_prepared.aroundFirst]);
         const __m256 cut = _mm256_blendv_ps(most, ramp, inside);
         const __m256 cutShare = _mm256_mul_ps(share, cut);
         const __m256 adds = _mm256_and_ps(valid, _mm256_cmp_ps(cutShare, own, _CMP_GT_OQ));
@@ -344,10 +344,10 @@ std::vector<char> DabPainter::cutsWholeOver(const Dab& dab, const std::vector<Ba
     const float halfRamp = kSkirtCutRampCells * static_cast<float>(m_gridCell) / 2.0f;
     for (std::size_t j = 0; j < band.size(); ++j) {
         const std::size_t i = dab.first + band[j].k;
-        for (std::size_t at = m_aroundFirst; at < m_aroundFirst + m_around.size() && !whole[j]; ++at) {
-            if (at == i || at + around < i || at > i + around || m_around[at - m_aroundFirst].wholeSquared <= 0.0f)
+        for (std::size_t at = m_prepared.aroundFirst; at < m_prepared.aroundFirst + m_prepared.around.size() && !whole[j]; ++at) {
+            if (at == i || at + around < i || at > i + around || m_prepared.around[at - m_prepared.aroundFirst].wholeSquared <= 0.0f)
                 continue;
-            const AroundStamp& near = m_around[at - m_aroundFirst];
+            const AroundStamp& near = m_prepared.around[at - m_prepared.aroundFirst];
             const float r = std::min(std::sqrt(near.wholeSquared), outerOf(m_stamps[at]) - halfRamp) - kSkirtWholeSpare;
             if (r <= 0.0f)
                 continue;
@@ -363,19 +363,19 @@ std::vector<char> DabPainter::cutsWholeOver(const Dab& dab, const std::vector<Ba
     return whole;
 }
 
-float DabPainter::outlineAround(std::size_t i, int x, int y) const {
-    const AroundStamp& at = m_around[i - m_aroundFirst];
+float DabPainter::outlineAround(const std::deque<Stamp>& stamps, const PreparedStamps& prepared, std::size_t i, int x, int y) const {
+    const AroundStamp& at = prepared.around[i - prepared.aroundFirst];
     const float dx = at.frame.dx(x), dy = at.frame.dy(y), distanceSquared = dx * dx + dy * dy;
     if (distanceSquared < at.wholeSquared)
         return 1.0f;
     if (distanceSquared >= at.outerSquared)
         return 0.0f;
-    return outlineShareOf(m_stamps[i], std::sqrt(distanceSquared));
+    return outlineShareOf(stamps[i], std::sqrt(distanceSquared));
 }
 
 bool DabPainter::skirtRaisesWhole(const Dab& dab, const std::vector<BandStamp>& band, const QRect& rect) const {
     const auto around = static_cast<std::size_t>(m_tip.skirtNeighbours);
-    const std::size_t aroundEnd = m_aroundFirst + m_around.size();
+    const std::size_t aroundEnd = m_prepared.aroundFirst + m_prepared.around.size();
     // Whether every pixel of the rect lies within `squared` of a frame's centre: a disc holds a rect when it holds its four corners.
     const auto holds = [&](const PixelFrame& frame, float squared) {
         for (const int x : {rect.left(), rect.right()})
@@ -390,14 +390,14 @@ bool DabPainter::skirtRaisesWhole(const Dab& dab, const std::vector<BandStamp>& 
         const std::size_t i = dab.first + stamp.k;
         // Inside its reach by a pixel, where its skirt's share is still above none however the table rounds; skirtAt asks less.
         const float inside = reachOf(m_stamps[i]) - kSkirtWholeSpare;
-        if (inside <= 0.0f || !holds(m_wholeStamps[stamp.k].frame, inside * inside))
+        if (inside <= 0.0f || !holds(m_prepared.whole[stamp.k].frame, inside * inside))
             continue;
         for (std::size_t step = 1; step <= around; ++step)
-            for (const std::size_t j : {i >= m_aroundFirst + step ? i - step : aroundEnd, i + step})
-                if (j < aroundEnd && m_around[j - m_aroundFirst].wholeSquared > 0.0f) {
+            for (const std::size_t j : {i >= m_prepared.aroundFirst + step ? i - step : aroundEnd, i + step})
+                if (j < aroundEnd && m_prepared.around[j - m_prepared.aroundFirst].wholeSquared > 0.0f) {
                     // Wholly inside its outline by a pixel, so no rounding of a pixel's distance takes one past it where the corners aren't.
-                    const float whole = std::sqrt(m_around[j - m_aroundFirst].wholeSquared) - kSkirtWholeSpare;
-                    if (whole > 0.0f && holds(m_around[j - m_aroundFirst].frame, whole * whole))
+                    const float whole = std::sqrt(m_prepared.around[j - m_prepared.aroundFirst].wholeSquared) - kSkirtWholeSpare;
+                    if (whole > 0.0f && holds(m_prepared.around[j - m_prepared.aroundFirst].frame, whole * whole))
                         return true;
                 }
     }
@@ -406,17 +406,22 @@ bool DabPainter::skirtRaisesWhole(const Dab& dab, const std::vector<BandStamp>& 
 
 float DabPainter::skirtAt(const Dab& dab, int x, int y, const std::vector<BandStamp>* band, float& outline, bool outlineOnly,
                           const float* distancesSquared) const {
+    return skirtAt(m_stamps, m_prepared, dab, x, y, band, outline, outlineOnly, distancesSquared);
+}
+
+float DabPainter::skirtAt(const std::deque<Stamp>& stamps, const PreparedStamps& prepared, const Dab& dab, int x, int y,
+                          const std::vector<BandStamp>* band, float& outline, bool outlineOnly, const float* distancesSquared) const {
     float added = 0.0f;
-    const std::size_t stamps = band ? band->size() : dab.count;
+    const std::size_t count = band ? band->size() : dab.count;
     const auto around = static_cast<std::size_t>(m_tip.skirtNeighbours);
-    const std::size_t aroundEnd = m_aroundFirst + m_around.size();
+    const std::size_t aroundEnd = prepared.aroundFirst + prepared.around.size();
     // The outlines of the stamps around, as worked out for this pixel; below 0 not yet. Past its room they're worked out each time.
     std::array<float, kMostSkirtedBand> known;
-    std::fill_n(known.begin(), std::min(m_around.size(), known.size()), -1.0f);
-    for (std::size_t j = 0; j < stamps; ++j) {
+    std::fill_n(known.begin(), std::min(prepared.around.size(), known.size()), -1.0f);
+    for (std::size_t j = 0; j < count; ++j) {
         const std::size_t k = band ? (*band)[j].k : j;
         const std::size_t i = dab.first + k;
-        const WholeStamp& whole = m_wholeStamps[k];
+        const WholeStamp& whole = prepared.whole[k];
         float distanceSquared = 0.0f;
         if (distancesSquared) {
             distanceSquared = distancesSquared[j];
@@ -428,7 +433,7 @@ float DabPainter::skirtAt(const Dab& dab, int x, int y, const std::vector<BandSt
         }
         if (distanceSquared >= whole.reachSquared || distanceSquared < whole.solidSquared)
             continue;  // past its skirt, or where its own outline is whole, which no skirt passes
-        const Stamp& stamp = m_stamps[i];
+        const Stamp& stamp = stamps[i];
         const float distance = std::sqrt(distanceSquared);
         const float share = skirtShare(stamp, distance - stamp.radius), own = outlineShareOf(stamp, distance);
         if (share <= own)
@@ -436,16 +441,16 @@ float DabPainter::skirtAt(const Dab& dab, int x, int y, const std::vector<BandSt
         // The most of the outlines around it, nearest first, which mostly cover whole. A dab's stamps share most of theirs, so each is
         // worked out once for the pixel.
         const auto outlineOf = [&](std::size_t at) {
-            if (at - m_aroundFirst >= known.size())
-                return outlineAround(at, x, y);
-            float& kept = known[at - m_aroundFirst];
+            if (at - prepared.aroundFirst >= known.size())
+                return outlineAround(stamps, prepared, at, x, y);
+            float& kept = known[at - prepared.aroundFirst];
             if (kept < 0.0f)
-                kept = outlineAround(at, x, y);
+                kept = outlineAround(stamps, prepared, at, x, y);
             return kept;
         };
         float most = 0.0f;
         for (std::size_t step = 1; step <= around && most < 1.0f; ++step) {
-            if (i >= m_aroundFirst + step)
+            if (i >= prepared.aroundFirst + step)
                 most = std::max(most, outlineOf(i - step));
             if (i + step < aroundEnd && most < 1.0f)
                 most = std::max(most, outlineOf(i + step));
@@ -456,10 +461,10 @@ float DabPainter::skirtAt(const Dab& dab, int x, int y, const std::vector<BandSt
         if (!outlineOnly && m_gridCell > kGridOne) {  // a pixel apart, every pixel is worked out and the step is kept
             const float cell = static_cast<float>(m_gridCell), spareIn = kSharpCells * cell + kSharpInsideSpare;
             bool deep = false;
-            for (std::size_t at = m_aroundFirst; at < aroundEnd && !deep; ++at)
+            for (std::size_t at = prepared.aroundFirst; at < aroundEnd && !deep; ++at)
                 if (at + around < i || at > i + around) {
-                    const AroundStamp& other = m_around[at - m_aroundFirst];
-                    const float dx = other.frame.dx(x), dy = other.frame.dy(y), inner = outerOf(m_stamps[at]) - spareIn;
+                    const AroundStamp& other = prepared.around[at - prepared.aroundFirst];
+                    const float dx = other.frame.dx(x), dy = other.frame.dy(y), inner = outerOf(stamps[at]) - spareIn;
                     deep = inner > 0.0f && dx * dx + dy * dy < inner * inner;
                 }
             if (deep) {
@@ -467,11 +472,11 @@ float DabPainter::skirtAt(const Dab& dab, int x, int y, const std::vector<BandSt
                 cut = 0.0f;
                 for (std::size_t step = 1; step <= around; ++step)
                     for (const std::size_t at : {i - step, i + step})
-                        if (at >= m_aroundFirst && at < aroundEnd) {
-                            const AroundStamp& near = m_around[at - m_aroundFirst];
+                        if (at >= prepared.aroundFirst && at < aroundEnd) {
+                            const AroundStamp& near = prepared.around[at - prepared.aroundFirst];
                             const float dx = near.frame.dx(x), dy = near.frame.dy(y);
-                            cut = std::max(cut,
-                                           std::clamp((outerOf(m_stamps[at]) - std::sqrt(dx * dx + dy * dy)) / width + 0.5f, 0.0f, 1.0f));
+                            cut =
+                                std::max(cut, std::clamp((outerOf(stamps[at]) - std::sqrt(dx * dx + dy * dy)) / width + 0.5f, 0.0f, 1.0f));
                         }
             }
         }
@@ -523,10 +528,10 @@ void DabPainter::markSkirtedEdges(const Dab& dab, const BandStamp& band, int y, 
     const float spareOut = kSharpOutsideCells * cell, spareIn = kSharpCells * cell + kSharpInsideSpare;
     const std::size_t i = dab.first + band.k;
     const auto around = static_cast<std::size_t>(std::min(m_tip.skirtNeighbours, kMostSkirtNeighbours));
-    const std::size_t from = i >= m_aroundFirst + around ? i - around : m_aroundFirst;
-    const std::size_t to = std::min(i + around + 1, m_aroundFirst + m_around.size());
+    const std::size_t from = i >= m_prepared.aroundFirst + around ? i - around : m_prepared.aroundFirst;
+    const std::size_t to = std::min(i + around + 1, m_prepared.aroundFirst + m_prepared.around.size());
     const auto placeOf = [&](std::size_t j, float& at, float& dy) {
-        const PixelFrame& frame = m_around[j - m_aroundFirst].frame;
+        const PixelFrame& frame = m_prepared.around[j - m_prepared.aroundFirst].frame;
         at = 0.0f -
              frame.dx(0);  // where dx is 0, counted from the canvas's left edge, so the same pixels are marked however a row is bounded
         dy = frame.dy(y);
@@ -564,7 +569,8 @@ void DabPainter::markSkirtedEdges(const Dab& dab, const BandStamp& band, int y, 
     // room for them, a stamp's inside is marked too, which works the same pixels out exactly.
     std::array<Span, kMostSkirtedBand + 2 * kMostSkirtNeighbours> deep;
     int deeps = 0;
-    for (std::size_t j = m_aroundFirst; j < m_aroundFirst + m_around.size() && deeps < static_cast<int>(deep.size()); ++j) {
+    for (std::size_t j = m_prepared.aroundFirst;
+         j < m_prepared.aroundFirst + m_prepared.around.size() && deeps < static_cast<int>(deep.size()); ++j) {
         const float inner = outerOf(m_stamps[j]) - spareIn;
         float atJ = 0.0f, dyJ = 0.0f;
         placeOf(j, atJ, dyJ);
