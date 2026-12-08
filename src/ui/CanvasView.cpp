@@ -54,9 +54,13 @@ constexpr qint64 kStrokeFrameRest = 2;  // a frame showing a stroke leaves this 
 // The view's catch-up (catchUpView) starts this long after the last frame, so it waits while the view is busy, and goes on a band
 // at a time, kCatchUpNextMs apart, each band kCatchUpRows rows of the full texture, or as many output rows at a reduced level.
 constexpr int kCatchUpAfterMs = 100;
+// ms between bands. 5 was tried with 128-row bands: the same stalls in the second after a lift, and less of each frame's time free.
 constexpr int kCatchUpNextMs = 10;
-constexpr int kCatchUpRows = 512;  // texture rows, about 30 MB at 16000 px across
-constexpr int kMostReducedLevel = 6;  // a tile is 2^6 px a side: no block past it
+// Texture rows a band: about 8 MB at 16000 px across. A band uploads them and works out their mipmaps on the main thread, so it is
+// sized to leave most of a 16 ms frame: after a Brush 150 stroke across a fitted 15000 px canvas on software graphics, the longest
+// band was 14 to 15 ms at 512 rows, 10 ms at 256, 5 to 8 ms at 128 and 3.5 ms at 64, the stalls over 2 ms in the second after the
+// lift 430, 360, 250 and 180 ms. 64 was left for its twice as many bands, which make a texture take that much longer to catch up.
+constexpr int kCatchUpRows = 128;
 // A texture of w x h, with room for all its mipmaps if `mipmapped`: a driver otherwise makes room for them when they're first built,
 // copying the whole texture.
 void allocateTexture(int width, int height, bool mipmapped) {

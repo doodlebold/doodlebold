@@ -160,6 +160,8 @@ public:
     };
     static constexpr int kTextureMargin = 256;
     static constexpr int kTextureAlign = 512;  // a cut falls on a multiple of this, so mipmap pixels line up across it
+    // The most a reduced picture of the canvas is reduced by, as 2^level: a tile is 2^6 px a side, and no block goes past one.
+    static constexpr int kMostReducedLevel = 6;
     // How a canvas is cut for textures at most `largest` pixels on a side: a single part where it fits.
     static std::vector<TexturePart> textureLayout(const QSize& canvas, int largest);
     // Takes `px` as the graphics' largest texture where it is smaller (0: the graphics' own), so tests can cut a canvas.

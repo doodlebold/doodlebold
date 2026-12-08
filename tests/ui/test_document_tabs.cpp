@@ -14,8 +14,12 @@
 #include <QLayout>
 #include <QMdiArea>
 #include <QMdiSubWindow>
+#include <QPainter>
+#include <QRandomGenerator>
 #include <QUndoCommand>
 
+#include <algorithm>
+#include <cstdlib>
 #include <optional>
 #include <vector>
 
@@ -485,4 +489,75 @@ TEST(DocumentTabs, ACanvasWindowWiderThanTheAreaKeepsItsWidthAndItsButtonsIn) {
     QCoreApplication::processEvents();
     EXPECT_EQ(w.window->width(), 3000);
     EXPECT_EQ(w.titleBar().right(), w.room().width() - 1);
+}
+
+namespace {
+
+// Noise with lines through it, so a different way of scaling it down shows.
+QImage iconPattern(const QSize& size) {
+    QImage img(size, QImage::Format_RGBA8888_Premultiplied);
+    QRandomGenerator random(5);
+    for (int y = 0; y < size.height(); ++y)
+        for (int x = 0; x < size.width(); ++x)
+            img.setPixel(x, y, qPremultiply(QRgb(random.generate() | 0xff000000u)));
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    for (int i = 0; i < 12; ++i) {
+        p.setPen(QPen(QColor::fromHsv(i * 30, 255, 200), 1 + size.width() / 40));
+        p.drawLine(QPointF(i * size.width() / 12.0, 0), QPointF(size.width() - i * size.width() / 20.0, size.height()));
+    }
+    return img;
+}
+
+// The most any channel of `a` is from `b`'s, in levels of 255.
+int levelsApart(const QImage& a, const QImage& b) {
+    int most = 0;
+    const QImage x = a.convertToFormat(QImage::Format_RGBA8888_Premultiplied), y = b.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    for (int row = 0; row < x.height(); ++row)
+        for (int i = 0; i < x.width() * 4; ++i)
+            most = std::max(most, std::abs(int(x.constScanLine(row)[i]) - int(y.constScanLine(row)[i])));
+    return most;
+}
+
+// The icon from the projection's reduced picture may differ from the whole picture scaled down by a level or two (the owner's
+// decision): the reduced picture rounds each 2^level block on its way.
+constexpr int kIconLevelsApart = 2;
+
+QImage wholeScaled(Document& doc) {
+    return doc.projection().scaled(ViewSelector::kIconSize, ViewSelector::kIconSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
+}
+
+TEST(DocumentTabs, ATabsIconIsTheWholePictureScaledDownWithinALevelOrTwo) {
+    const QImage field(QStringLiteral(DOODLEBOLD_FIXTURE_DIR "/brush-pixels/strokes/field-3k.png"));
+    for (const bool noise : {false, true})
+        for (const QSize size : {QSize(3000, 3000), QSize(3000, 2000), QSize(1000, 1000), QSize(2001, 999), QSize(100, 40), QSize(15, 9)}) {
+            Document doc(size, Qt::white);
+            doc.paintTarget(doc.currentLayerId())
+                .value()
+                ->writeImage(noise ? iconPattern(size) : field.copy(QRect(QPoint(0, 0), size)), {0, 0});
+            doc.notifyPixelsChanged(doc.currentLayerId(), doc.rect());
+            const QImage want = wholeScaled(doc);
+            const QImage icon = DocumentTabs::iconOf(&doc);
+            ASSERT_EQ(icon.size(), want.size()) << size.width() << " x " << size.height();
+            EXPECT_LE(levelsApart(icon, want), kIconLevelsApart) << size.width() << " x " << size.height() << (noise ? " noise" : " field");
+        }
+}
+
+TEST(DocumentTabs, ATabsIconFollowsAChangeAndIsShownInTheSelector) {
+    auto* doc = new Document(QSize(3000, 2000), Qt::white);
+    doc->paintTarget(doc->currentLayerId()).value()->writeImage(iconPattern(doc->size()), {0, 0});
+    doc->notifyPixelsChanged(doc->currentLayerId(), doc->rect());
+    TestTabs tabs(nullptr);
+    tabs.addDocument(doc);
+    EXPECT_EQ(tabs.viewSelector()->item(0).icon, DocumentTabs::iconOf(doc));
+    const QImage before = DocumentTabs::iconOf(doc);
+    QImage red(1500, 1000, QImage::Format_RGBA8888_Premultiplied);
+    red.fill(Qt::red);
+    doc->paintTarget(doc->currentLayerId()).value()->writeImage(red, {700, 500});
+    doc->notifyPixelsChanged(doc->currentLayerId(), QRect(QPoint(700, 500), red.size()));
+    const QImage after = DocumentTabs::iconOf(doc);
+    EXPECT_NE(after, before);
+    EXPECT_LE(levelsApart(after, wholeScaled(*doc)), kIconLevelsApart);
 }

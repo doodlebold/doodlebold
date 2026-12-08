@@ -3,6 +3,7 @@
 #include "ui/timelapse/RecordingPill.h"
 #include "ui/timelapse/TimelapseReplayView.h"
 
+#include <QImage>
 #include <QPoint>
 #include <QPointer>
 #include <QTimer>
@@ -91,6 +92,8 @@ public:
     static QString windowTitleFor(const Document* doc, double zoom);
     static QString nameOf(const Document* doc);
     static bool isModified(const Document* doc);
+    // The canvas's picture as its tab's icon.
+    static QImage iconOf(Document* doc);
     static QString titleTextOf(const Document* doc);
 
 signals:
