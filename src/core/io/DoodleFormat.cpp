@@ -311,8 +311,10 @@ QByteArray layerPayload(const LayerNode& layer) {
             tiles.push_back({coord.x, coord.y, ptr.get()});
     std::ranges::sort(tiles, [](const TileEntry& a, const TileEntry& b) { return a.ty != b.ty ? a.ty < b.ty : a.tx < b.tx; });
     std::vector<QByteArray> blobs(tiles.size());
-    parallelFor(static_cast<int>(tiles.size()),
-                [&](int i) { blobs[static_cast<std::size_t>(i)] = encodeValues(tiles[static_cast<std::size_t>(i)].tile->px.data(), 4); });
+    // A recovery copy is written while the painter goes on painting: it leaves a stroke the cores.
+    parallelForGivingWay(static_cast<int>(tiles.size()), [&](int i) {
+        blobs[static_cast<std::size_t>(i)] = encodeValues(tiles[static_cast<std::size_t>(i)].tile->px.data(), 4);
+    });
     ByteWriter w(ByteOrder::Little);
     w.u32(layer.props.id.value());
     w.u32(static_cast<std::uint32_t>(tiles.size()));
@@ -332,7 +334,7 @@ QByteArray coveragePayload(const SelectionMask& mask, std::optional<LayerId> lay
     std::ranges::sort(tiles,
                       [](const auto& a, const auto& b) { return a.first.y != b.first.y ? a.first.y < b.first.y : a.first.x < b.first.x; });
     std::vector<QByteArray> blobs(tiles.size());
-    parallelFor(static_cast<int>(tiles.size()), [&](int i) {
+    parallelForGivingWay(static_cast<int>(tiles.size()), [&](int i) {
         const SelectionTile* t = tiles[static_cast<std::size_t>(i)].second;
         if (!SelectionMask::isFull(t))
             blobs[static_cast<std::size_t>(i)] = encodeValues(t->v.data(), 1);
