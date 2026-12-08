@@ -160,15 +160,22 @@ void DabPainter::layRows(const Dab& dab, const Premultiplied& paint, Laying& lay
     }
 }
 
+// Whether a bristle map's hairs may be worked out a row at a time (hairCoverageOnRow), and a stamp passed over where they give a pixel
+// nothing: there a stamp's mark has shape 0, because the map's stand-in form is at Strength 1 (hairsForm in RebuiltStroke.cpp):
+// shape + (0 - shape) times 1 is 0. layHairRows and the Marker's events (layEvent) both take them so.
+bool DabPainter::hairsTakeRows() const {
+    return m_tip.form && !m_tip.form->fixedToCanvas() && !m_tip.form->stamped() && m_tip.form->strength() == 1.0f &&
+           !s_hairsOnePixelAtATime.load(std::memory_order_relaxed);
+}
+
 // Whether layRows may lay a bristle map's dab a row of hairs' coverage at a time (layHairRows): one laid pixel by pixel through
-// layPixel's own mark. There a stamp whose hairs give a pixel nothing gives it shape 0, which dabMark passes over before it adds anything, because the
-// map's stand-in form is at Strength 1 (hairsForm in RebuiltStroke.cpp): shape + (0 - shape) times 1 is 0. With a skirt a stamp's
-// distance counts even where its hairs give nothing, so a skirted dab goes pixel by pixel; a bristle map's has none.
+// layPixel's own mark. There a stamp whose hairs give a pixel nothing has shape 0, which dabMark passes over before it adds anything
+// (hairsTakeRows). With a skirt a stamp's distance counts even where its hairs give nothing, so a skirted dab goes pixel by pixel; a
+// bristle map's has none.
 bool DabPainter::laysHairsByRows() const {
     const bool ownLaying = (m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour) ||
                            m_mixing.kind == TipMixing::Kind::Blur || m_mixing.kind == TipMixing::Kind::Smudge;
-    return m_tip.form && !m_tip.form->fixedToCanvas() && !m_tip.form->stamped() && m_tip.form->strength() == 1.0f &&
-           m_tip.skirtNeighbours <= 0 && !ownLaying && !s_hairsOnePixelAtATime.load(std::memory_order_relaxed);
+    return hairsTakeRows() && m_tip.skirtNeighbours <= 0 && !ownLaying;
 }
 
 // layRows for a bristle map's dab: on each row, each stamp's hairs' coverage worked out a hair at a time (hairCoverageOnRow), and each

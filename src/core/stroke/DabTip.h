@@ -166,7 +166,7 @@ double brushGroupSpacingShare(int edge, bool antiRipple);
 // For tests: the grids' read-back a pixel at a time, without its four- and eight-at-once paths, to prove those give the same pixels.
 void setGridOnePixelAtATime(bool on);
 // For tests: a bristle map's dab laid a pixel at a time, every pixel of each row it reaches with every stamp of the band asking
-// hairCoverage, without layHairRows's rows of coverage, to prove those give the same pixels.
+// hairCoverage, without the rows of coverage layHairRows and the Marker's events take, to prove those give the same pixels.
 void setHairsOnePixelAtATime(bool on);
 
 // How far from stamps[i]'s centre limitedMark gives it exactly paint 1 and shape 1: its deepReach where that mark is whole; below 0,
@@ -467,6 +467,7 @@ private:
     bool reaches(const QRect& tile) const;
     void layInTile(const Dab& dab, const Premultiplied& paint, Laying& laying) const;
     void layRows(const Dab& dab, const Premultiplied& paint, Laying& laying, int top, int bottom) const;
+    bool hairsTakeRows() const;
     bool laysHairsByRows() const;
     void layHairRows(const Dab& dab, const Premultiplied& paint, Laying& laying, const QRect& area, int top, int bottom,
                      const std::vector<BandStamp>& stamps) const;

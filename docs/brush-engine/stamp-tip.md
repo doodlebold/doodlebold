@@ -121,7 +121,8 @@ reaches. Keeping the 36 bytes in every cell instead was 4 % faster on Round Bris
 
 ### `kHairSpanSparePx`
 
-**What it does.** A bristle dab laid a row at a time works out each stamp's hairs' coverage along the row a hair at a time
+**What it does.** A bristle dab laid a row at a time, and the Marker's own colour laid a pen event at a time (`DabPainter::layEvent`),
+work out each stamp's hairs' coverage along the row a hair at a time
 (`hairCoverageOnRow`), over the pixels whose places fall in the hair's box, in place of each pixel asking its cell's hairs. The
 pixels are found from the box's sides less the place of pixel 0, and this many px more are looked at on each side. A pixel's place
 from the stamp's centre is a float (`PixelFrame::dx`), rounded at large places on the canvas, so the pixels found from the box alone
@@ -133,7 +134,8 @@ two box tests a hair a row. A hair covers a pixel only inside its reach from its
 nothing, and only where that rounding falls could it get a little. The tests don't find such a pixel:
 `HairCells.ARowsCoverageIsHairCoveragesToTheBit` (the bits against `hairCoverage`, stamps anywhere on a 15000 px canvas) and
 `Bristles.LaidARowAtATimeTheyGiveThePixelsOfOneAtATime` pass with the spare at 0, and both fail with two pixels taken off each
-hair's right end.
+hair's right end. `Bristles.TheMarkersEventsLaidARowAtATimeGiveThePixelsOfOneAtATime`, for the Marker's events, passes with the spare
+at 0 too, and fails with three pixels taken off each hair's right end.
 
 ### `kRowLanes`
 

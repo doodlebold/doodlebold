@@ -2977,6 +2977,14 @@ TilePixels wanderingBristleStroke(ToolType tool, const QString& map, double size
     return tilePixels(doc.currentLayer()->pixels);
 }
 
+struct BristleTip {
+    double sizePx;
+    int hair;
+};
+// A stamp a few pixels across with the widest hairs, a middle size with the thinnest, and 150 px, the size the pen lagged at, at the
+// starting Hair.
+constexpr std::array<BristleTip, 3> kRowBristleTips = {{{9.5, 100}, {60.0, 1}, {150.0, kHairStart}}};
+
 }
 
 // A bristle map's dab laid a row at a time, each pixel with only the stamps whose hairs cover it, gives every channel of
@@ -2986,17 +2994,10 @@ TEST(Bristles, LaidARowAtATimeTheyGiveThePixelsOfOneAtATime) {
     static QTemporaryDir folder;
     static const BrushResourceLibrary library(folder.path());
     RebuiltStroke::setResources(&library);
-    struct Tip {
-        double sizePx;
-        int hair;
-    };
-    // A stamp a few pixels across with the widest hairs, a middle size with the thinnest, and 150 px, the size the pen lagged at, at the
-    // starting Hair.
-    constexpr std::array<Tip, 3> kTips = {{{9.5, 100}, {60.0, 1}, {150.0, kHairStart}}};
     std::uint32_t seed = 1;
     for (const auto& [tool, clear] : {std::pair{ToolType::Brush, false}, {ToolType::WaterColor, false}, {ToolType::Marker, true}})
         for (const QString& map : {QStringLiteral("Round Bristle"), QStringLiteral("Sparse Bristle"), QStringLiteral("Flat Bristle")})
-            for (const Tip& tip : kTips) {
+            for (const BristleTip& tip : kRowBristleTips) {
                 ++seed;
                 setHairsOnePixelAtATime(true);
                 const TilePixels oneAtATime = wanderingBristleStroke(tool, map, tip.sizePx, tip.hair, clear, seed);
@@ -3004,6 +3005,33 @@ TEST(Bristles, LaidARowAtATimeTheyGiveThePixelsOfOneAtATime) {
                 const TilePixels byRows = wanderingBristleStroke(tool, map, tip.sizePx, tip.hair, clear, seed);
                 SCOPED_TRACE(testing::Message() << qPrintable(toolTypeKey(tool)) << ", " << qPrintable(map) << ", " << tip.sizePx
                                                 << " px, Hair " << tip.hair << ", seed " << seed);
+                ASSERT_FALSE(oneAtATime.empty());
+                EXPECT_TRUE(byRows == oneAtATime);
+            }
+    RebuiltStroke::setResources(nullptr);
+}
+
+// The Marker's own colour, laid a pen event at a time (layEvent), takes the same rows of hairs' coverage, each pixel asking only the
+// stamps whose hairs cover it: every channel of every tile has the same bits as with each stamp asking hairCoverage at every pixel it
+// reaches. With the event's eight pixels at once and a pixel at a time (setGridOnePixelAtATime), each map, thin and wide stamps, thin
+// and thick hairs, over paint and off the canvas's edges.
+TEST(Bristles, TheMarkersEventsLaidARowAtATimeGiveThePixelsOfOneAtATime) {
+    static QTemporaryDir folder;
+    static const BrushResourceLibrary library(folder.path());
+    RebuiltStroke::setResources(&library);
+    std::uint32_t seed = 1;
+    for (const QString& map : {QStringLiteral("Round Bristle"), QStringLiteral("Sparse Bristle"), QStringLiteral("Flat Bristle")})
+        for (const BristleTip& tip : kRowBristleTips)
+            for (const bool eightAtOnce : {true, false}) {
+                ++seed;
+                setGridOnePixelAtATime(!eightAtOnce);
+                setHairsOnePixelAtATime(true);
+                const TilePixels oneAtATime = wanderingBristleStroke(ToolType::Marker, map, tip.sizePx, tip.hair, false, seed);
+                setHairsOnePixelAtATime(false);
+                const TilePixels byRows = wanderingBristleStroke(ToolType::Marker, map, tip.sizePx, tip.hair, false, seed);
+                setGridOnePixelAtATime(false);
+                SCOPED_TRACE(testing::Message() << qPrintable(map) << ", " << tip.sizePx << " px, Hair " << tip.hair
+                                                << (eightAtOnce ? ", eight at once" : ", a pixel at a time") << ", seed " << seed);
                 ASSERT_FALSE(oneAtATime.empty());
                 EXPECT_TRUE(byRows == oneAtATime);
             }
