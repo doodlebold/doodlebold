@@ -467,6 +467,11 @@ constexpr double kBrushGroupBlendingCurve = 2.3;
 constexpr double kBrushCarryStepPower = 2.5;
 // Laid in groups, the groups' size follows the average of the stamps recent events brought, by this an event.
 constexpr double kBrushGroupFollow = 0.25;
+// px of group area (Dab::area, width times height) whose masks an event works out ahead, side by side, before its first group lays
+// (layGroups): each holds 4 bytes of mask until its group lays, so at most about 1 MB. It takes the whole of every event at 50 px on
+// the recorded stroke (at most 229 K px) and 150 px events in two or three batches, and leaves a group of 600 px alone, which keeps
+// the workers busy by itself: 1 M px batched those too, and the Brush at 600 px with Paper Grain took 4 % longer on 4 cores.
+constexpr std::int64_t kGroupsAheadMostPixels = std::int64_t{1} << 18;
 // No group holds more than the Shape's most; below kBrushGroupFullFrom px it shrinks toward this share of it.
 constexpr double kBrushGroupFullFrom = 30.0;
 constexpr double kBrushGroupLeastShare = 0.5;

@@ -412,14 +412,35 @@ void DabPainter::maskBrushGroupTile(BrushGroupMask& group, std::size_t j) const 
     group.wholeTiles[j] = wholeTile ? 1 : 0;
 }
 
+// Every tile of every group of a batch (layGroups), worked out side by side in one pool run: the groups' areas come to `pixels`.
+void DabPainter::maskGroupsAhead(std::vector<BrushGroupMask>& groups, std::int64_t pixels) {
+    std::vector<std::pair<std::size_t, std::size_t>> jobs;  // a group and one of its tiles
+    for (std::size_t g = 0; g < groups.size(); ++g)
+        for (std::size_t j = 0; j < groups[g].reached.size(); ++j)
+            jobs.emplace_back(g, j);
+    const auto work = [&](int n) {
+        const auto [g, j] = jobs[static_cast<std::size_t>(n)];
+        maskBrushGroupTile(groups[g], j);
+    };
+    if (m_onWorkers && pixels >= kParallelPixels && jobs.size() > 1)
+        WorkerPool::forStrokes().run(static_cast<int>(jobs.size()), work);
+    else
+        for (int n = 0; n < static_cast<int>(jobs.size()); ++n)
+            work(n);
+    for (BrushGroupMask& group : groups)
+        group.masked = true;
+}
+
 // The Brush's group, as the reference's. Its mask: over every pixel its stamps' dabs reach, each stamp takes its share of what's left
 // to full, in whole numbers, its opacity times the reference's dab at the pixel's distance (BrushDab.h); on the 5th Shape with Anti-Ripple
 // the dab Brush's mark with its neighbours' skirts, cut at the plate's edge (kBrushPlateEdgeEnd). Then its pickup, the plain average of
 // what's shown over every pixel the mask touches, read before it lays; what it carries from that (brushGroupPaintFor); and each pixel moved
 // toward that by the mask. Reading every pixel matters: the dab Brush's pickup, 8 places across over its stamps' outlines, missed most of
 // a one-stamp group's new ground, so a slow stroke picked up mostly its own paint (A2's slowed line at Persistence 0: 7.56 → 1.91 levels).
-void DabPainter::layBrushGroup(const Dab& dab) {
-    BrushGroupMask group = brushGroupMask(dab);
+// A group whose mask was worked out ahead (layGroups) reads only what that worked out over its tiles, never its stamps' indices, which
+// were m_stamps' before the groups ahead of it laid.
+void DabPainter::layBrushGroup(const Dab& dab, BrushGroupMask* ahead) {
+    BrushGroupMask group = ahead ? std::move(*ahead) : brushGroupMask(dab);
     const QRect& area = group.area;
     const std::vector<TileCoord>& reached = group.reached;
     const double pickReach = group.pickReach;
@@ -584,7 +605,8 @@ void DabPainter::layBrushGroup(const Dab& dab) {
                 work(j);
     };
     eachTile([&](int j) {
-        maskBrushGroupTile(group, static_cast<std::size_t>(j));
+        if (!group.masked)
+            maskBrushGroupTile(group, static_cast<std::size_t>(j));
         pickUpTile(static_cast<std::size_t>(j));
     });
     if (group.keepsOutline)  // kept per tile, the most of every group's, on this thread
@@ -796,7 +818,7 @@ Premultiplied DabPainter::brushGroupPaintFor(const Premultiplied& picked, const 
     return m_carried;
 }
 
-void DabPainter::paintDab(const Dab& dab) {
+void DabPainter::paintDab(const Dab& dab, BrushGroupMask* ahead) {
     if (m_mixing.kind == TipMixing::Kind::Smudge) {
         smudgeDab(dab);
         m_dirty |= dab.area;
@@ -807,7 +829,7 @@ void DabPainter::paintDab(const Dab& dab) {
         m_betweenDabs();  // what's done so far shows before this dab's blur is worked out
     unpackAround(dab);
     if (laysBrushGroups()) {  // it picks up over its own mask, so it works that out first
-        layBrushGroup(dab);
+        layBrushGroup(dab, ahead);
         m_dirty |= dab.area;
         return;
     }
