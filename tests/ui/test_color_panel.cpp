@@ -778,20 +778,6 @@ TEST_F(PanelSizesTest, DraggingTheColorDockTallerLeavesItAsTallAsItsViews) {
     EXPECT_EQ(dock()->height(), tall) << "never smaller than its views, so they never scroll";
 }
 
-TEST_F(PanelSizesTest, ASeparatedColorPanelFitsItsViews) {
-    dock()->setFloating(true);
-    settle();
-    EXPECT_NEAR(dock()->height(), dock()->sizeHint().height(), 2);
-    const int circle = dock()->height();
-    panel()->toggle(ColorView::Rgb)->click();
-    settle();
-    EXPECT_GT(dock()->height(), circle);
-    EXPECT_NEAR(dock()->height(), dock()->sizeHint().height(), 2);
-    panel()->toggle(ColorView::Rgb)->click();
-    settle();
-    EXPECT_NEAR(dock()->height(), circle, 2);
-}
-
 // Feedback: "When tabbing, the color wheel sometimes gets cut off." A colour panel that starts behind the tool panel's tab is
 // never laid out until its tab is picked, and was fitted to the width of a widget never shown.
 TEST_F(PanelSizesTest, ATabbedColorPanelShowsAllOfItsWheel) {
@@ -841,8 +827,7 @@ TEST_F(PanelSizesTest, ResetPanelLayoutPutsEveryPanelBackAsItStarted) {
     std::array<QRect, 4> start;
     for (std::size_t i = 0; i < docks.size(); ++i)
         start[i] = docks[i]->geometry();
-    docks[0]->setFloating(true);
-    window->tabifyDockWidget(docks[2], docks[3]);
+    window->tabifyDockWidget(docks[2], docks[3]);  // as a layout saved before tabs were taken out could have them
     window->command(QStringLiteral("window.colorToolRight"))->trigger();
     window->command(QStringLiteral("window.show.colorPanel"))->trigger();
     window->resizeDocks({docks[2]}, {420}, Qt::Horizontal);
@@ -854,7 +839,6 @@ TEST_F(PanelSizesTest, ResetPanelLayoutPutsEveryPanelBackAsItStarted) {
     for (std::size_t i = 0; i < docks.size(); ++i) {
         QDockWidget* d = docks[i];
         const std::string name = d->objectName().toStdString();
-        EXPECT_FALSE(d->isFloating()) << name;
         EXPECT_TRUE(d->isVisible()) << name;
         EXPECT_EQ(window->dockWidgetArea(d), Qt::LeftDockWidgetArea) << name;
         EXPECT_TRUE(window->tabifiedDockWidgets(d).isEmpty()) << name;

@@ -188,6 +188,7 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::buildPanels() {
+    setDockOptions(QMainWindow::AnimatedDocks);  // without AllowTabbedDocks: panels are never tabbed
     m_navigator = new NavigatorPanel(this);
     m_brushResources = new BrushResourceLibrary(BrushResourceLibrary::defaultFolder(), this);
     RebuiltStroke::setResources(m_brushResources);
@@ -202,9 +203,9 @@ void MainWindow::buildPanels() {
         auto* d = new QDockWidget(title, this);
         d->setObjectName(name);
         d->setWidget(new PanelCard(title, panel));
-        const auto titleBar = [d](bool floating) { d->setTitleBarWidget(floating ? nullptr : new QWidget(d)); };
-        titleBar(false);
-        connect(d, &QDockWidget::topLevelChanged, d, titleBar);
+        d->setTitleBarWidget(new QWidget(d));
+        // Panels aren't dragged out of their place, tabbed or floated as windows of their own.
+        d->setFeatures(QDockWidget::NoDockWidgetFeatures);
         d->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
         addDockWidget(Qt::LeftDockWidgetArea, d);
         m_panels.push_back({id, d});
@@ -280,9 +281,13 @@ void MainWindow::arrangeDocks() {
     // boxes. Again once the window has its size: before that, Qt shares out the columns' widths afresh. The cards add
     // their gap and inset (16 px) to that. The navigator and the layers share their column in proportion to the heights
     // they ask for, as Qt shares it while the window first opens: Reset Panel Layout arranges a column that already has
-    // its height, which Qt would otherwise halve.
+    // its height, which Qt would otherwise halve. The heights they ask for are without the cards' edge gaps, as the window
+    // first opens: a reset may come once they are set (syncCardEdges sets them again).
     const auto restore = [this, sizes] {
         if (sizes.empty()) {
+            for (QDockWidget* d : {m_navigatorDock, m_colorDock, m_toolsDock, m_layersDock})
+                static_cast<PanelCard*>(d->widget())->setEdgeGap(0, 0);
+            scheduleCardEdges();
             resizeDocks({m_navigatorDock, m_colorDock}, {252, 260}, Qt::Horizontal);
             resizeDocks({m_navigatorDock, m_layersDock}, {m_navigatorDock->sizeHint().height(), m_layersDock->sizeHint().height()},
                         Qt::Vertical);
@@ -926,8 +931,9 @@ void MainWindow::syncCardEdges() {
 }
 
 namespace {
-// QMainWindow::saveState() version: a different layout of panels starts afresh.
-constexpr int kLayoutVersion = 1;
+// QMainWindow::saveState() version: a different layout of panels starts afresh. 2: panels are never tabbed or floated, so a
+// layout of version 1, which may hold tabs or floating windows, starts afresh.
+constexpr int kLayoutVersion = 2;
 
 bool partOfLayout(const QString& id) {
     return id.startsWith(QLatin1String("window.show.")) || id == QLatin1String("window.colorToolRight") ||

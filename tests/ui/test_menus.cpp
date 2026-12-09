@@ -428,12 +428,9 @@ TEST_F(MenuTest, WindowMenuListsThePanelsDoodleboldHas) {
     EXPECT_EQ(labels(show->menu()),
               (QStringList{"Tool Panel", "Color Panel", "Layer Panel", "Navigator Panel", "---", "Quick Bar", "Status Bar", "View Selector",
                            "---", "Brush Preview", "Color Circle", "HSV/HSL Sliders", "RGB Sliders", "Swatches"}));
-    const QAction* separate = window->findChild<QAction*>(QStringLiteral("window.separatePanel"));
-    ASSERT_TRUE(separate && separate->menu());
-    EXPECT_EQ(labels(separate->menu()), (QStringList{"Tool Panel", "Color Panel", "Layer Panel", "Navigator Panel"}));
     EXPECT_EQ(
         labels(menu(QStringLiteral("Window"))),
-        (QStringList{"Show Panels", "Separate Panels", "Color and Tool Panels on the Right", "Navigator and Layer Panels on the Right",
+        (QStringList{"Show Panels", "Color and Tool Panels on the Right", "Navigator and Layer Panels on the Right",
                      "Reset Panel Layout", "---", "Color Sliders", "Swatch Size", "---", "Full Screen", "Show All Panels"}));
     EXPECT_TRUE(command("window.show.colorCircle")->isChecked());
     for (const char* id : {"window.show.rgbSlider", "window.show.hsvSlider", "window.show.swatches"})
@@ -564,21 +561,12 @@ TEST_F(MenuTest, ClosingAPanelWithItsOwnButtonUnchecksItsEntry) {
     EXPECT_TRUE(layers->isVisible());
 }
 
-TEST_F(MenuTest, SeparateAndRightSideEntriesMoveThePanels) {
+TEST_F(MenuTest, RightSideEntriesMoveThePanels) {
     window->show();
     QCoreApplication::processEvents();
     auto* navigator = window->findChild<QDockWidget*>(QStringLiteral("navigatorDock"));
     auto* tools = window->findChild<QDockWidget*>(QStringLiteral("toolsDock"));
     ASSERT_TRUE(navigator && tools);
-    EXPECT_FALSE(navigator->isFloating());
-    command("window.separate.navigatorPanel")->trigger();
-    EXPECT_TRUE(navigator->isFloating());
-    command("window.separate.navigatorPanel")->trigger();
-    EXPECT_FALSE(navigator->isFloating());
-    navigator->setFloating(true);
-    EXPECT_TRUE(command("window.separate.navigatorPanel")->isChecked());
-    navigator->setFloating(false);
-
     EXPECT_EQ(window->dockWidgetArea(tools), Qt::LeftDockWidgetArea);
     EXPECT_EQ(window->dockWidgetArea(navigator), Qt::LeftDockWidgetArea);
     command("window.colorToolRight")->trigger();

@@ -204,12 +204,6 @@ constexpr Entry kShowPanel[] = {
     check("window.show.rgbSlider", "RGB Sliders"),
     check("window.show.swatches", "Swatches"),
 };
-constexpr Entry kSeparatePanel[] = {
-    check("window.separate.toolPanel", "Tool Panel"),
-    check("window.separate.colorPanel", "Color Panel"),
-    check("window.separate.layerPanel", "Layer Panel"),
-    check("window.separate.navigatorPanel", "Navigator Panel"),
-};
 constexpr Entry kHsvMode[] = {
     radio("window.hsv.hsv", "HSV"),
     radio("window.hsv.hsl", "HSL"),
@@ -222,7 +216,6 @@ constexpr Entry kSwatchesSize[] = {
 
 constexpr Entry kWindow[] = {
     sub("window.showPanel", "Show Panels", kShowPanel),
-    sub("window.separatePanel", "Separate Panels", kSeparatePanel),
     check("window.colorToolRight", "Color and Tool Panels on the Right"),
     check("window.navigatorLayerRight", "Navigator and Layer Panels on the Right"),
     cmd("window.resetPanelLayout", "Reset Panel Layout"),
