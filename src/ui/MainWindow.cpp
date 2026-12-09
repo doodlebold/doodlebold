@@ -692,7 +692,7 @@ void MainWindow::askAboutPlugins() {
                 plugin.choice = io::PluginChoice::Refused;
                 io::savePluginChoice(plugin.hash, plugin.path, plugin.choice);
             } else {
-                io::loadAllowedPlugin(plugin.path, FormatRegistry::instance(), m_plugins);
+                io::loadAllowedPlugin(plugin, FormatRegistry::instance(), m_plugins);
             }
             continue;
         }
@@ -702,7 +702,7 @@ void MainWindow::askAboutPlugins() {
         case plugin_questions::NewPluginAnswer::Load:
             plugin.choice = io::PluginChoice::Allowed;
             io::savePluginChoice(plugin.hash, plugin.path, plugin.choice);
-            io::loadAllowedPlugin(plugin.path, FormatRegistry::instance(), m_plugins);
+            io::loadAllowedPlugin(plugin, FormatRegistry::instance(), m_plugins);
             break;
         case plugin_questions::NewPluginAnswer::Never:
             plugin.choice = io::PluginChoice::Refused;

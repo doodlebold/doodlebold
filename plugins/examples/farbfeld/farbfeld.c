@@ -134,7 +134,13 @@ static const doodlebold_format formats[] = {{
 }};
 
 static const doodlebold_plugin plugin = {
-    sizeof(doodlebold_plugin), DOODLEBOLD_PLUGIN_API_VERSION, "Farbfeld", 1, formats,
+    sizeof(doodlebold_plugin),
+    DOODLEBOLD_PLUGIN_API_VERSION,
+    "Farbfeld",
+    1,
+    formats,
+    "Opens and saves farbfeld pictures: one flattened image at 16 bits a channel. The example plugin.",
+    "https://github.com/doodlebold/doodlebold/tree/main/plugins/examples/farbfeld",
 };
 
 DOODLEBOLD_PLUGIN_EXPORT const doodlebold_plugin* doodlebold_plugin_entry(uint32_t program_api_version) {

@@ -32,6 +32,7 @@ public:
     };
     struct Description {
         QString name;
+        QString description, sourceUrl;  // as the plugin gives them, unchecked: empty for one built before them
         std::uint32_t apiVersion = 0;
         std::vector<Format> formats;
     };

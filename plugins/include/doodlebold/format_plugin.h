@@ -1,7 +1,8 @@
 /*
- * Doodlebold file format plugins, interface version 1.
+ * Doodlebold plugins, interface version 1.
  *
- * A plugin is a shared library (.so, .dll or .dylib) that adds file formats to Doodlebold's Open and Save. It exports one C
+ * A plugin is a shared library (.so, .dll or .dylib) that adds file formats to Doodlebold's Open and Save, and may say what it
+ * is and where its source is (doodlebold_plugin's description and source_url), for Options > Plugins. It exports one C
  * function, doodlebold_plugin_entry(), and everything that crosses between the plugin and the program is a plain C struct or
  * a C function pointer: no Qt and no C++, so a plugin can be built with any C compiler. plugins/examples/farbfeld/ is a
  * complete example.
@@ -153,9 +154,14 @@ typedef struct doodlebold_format {
 typedef struct doodlebold_plugin {
     uint32_t struct_size;
     uint32_t api_version;  /* DOODLEBOLD_PLUGIN_API_VERSION, as the plugin was built */
-    const char* name;      /* for notes, such as "Farbfeld" */
+    const char* name;      /* for notes and Options > Plugins, such as "Farbfeld" */
     uint32_t format_count;
     const doodlebold_format* formats;
+
+    /* Added later in version 1: a plugin built before them has a struct_size that stops short of them, and they count as NULL.
+     * Both may be NULL. Options > Plugins shows them as plain text. */
+    const char* description;  /* what the plugin is, in a sentence or two */
+    const char* source_url;   /* where its source is, such as its GitHub page; shown as a link only if it starts "https://" */
 } doodlebold_plugin;
 
 /* The one function a plugin exports. `program_api_version` is the newest interface version the program knows; return NULL

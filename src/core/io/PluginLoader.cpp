@@ -25,6 +25,11 @@ namespace {
 const QString kChoicesGroup = QStringLiteral("plugins/");
 const QString kAllowed = QStringLiteral("allowed");
 const QString kRefused = QStringLiteral("refused");
+// A plugin's summary, under its hash beside the user's choice.
+const QString kSummaryName = QStringLiteral("name");
+const QString kSummaryDescription = QStringLiteral("description");
+const QString kSummarySource = QStringLiteral("source");
+const QString kSummaryFormats = QStringLiteral("formats");
 
 // The interface versions this program loads: plugins built for any other are skipped.
 constexpr std::uint32_t kOldestApiVersion = 1;
@@ -85,11 +90,11 @@ QStringList freeExtensions(const PluginHost::Format& format, const FormatRegistr
     return out;
 }
 
-// Adds what the plugin's formats can; returns how many were added.
-int addFormats(const std::shared_ptr<PluginHost>& host, const PluginHost::Description& plugin, FormatRegistry& registry,
-               PluginLoadReport& report) {
+// Adds what the plugin's formats can; returns each one added as its name and extensions.
+QStringList addFormats(const std::shared_ptr<PluginHost>& host, const PluginHost::Description& plugin, FormatRegistry& registry,
+                       PluginLoadReport& report) {
     const QString pluginLabel = plugin.name.isEmpty() ? QStringLiteral("?") : plugin.name;
-    int added = 0;
+    QStringList added;
     for (std::uint32_t i = 0; i < plugin.formats.size(); ++i) {
         const PluginHost::Format& format = plugin.formats[i];
         const QString label = tr("Plugin \"%1\", format %2").arg(pluginLabel).arg(i + 1);
@@ -102,34 +107,37 @@ int addFormats(const std::shared_ptr<PluginHost>& host, const PluginHost::Descri
             report.notes << tr("%1 was skipped: it has no extension left to take.").arg(label);
             continue;
         }
+        added << QStringLiteral("%1 (.%2)").arg(format.name, extensions.join(QStringLiteral(", .")));
         registry.add(std::make_unique<PluginFormat>(host, i, format, std::move(extensions)));
-        ++added;
     }
-    if (added > 0)
+    if (!added.isEmpty())
         report.loaded << pluginLabel;
     return added;
 }
 
 // The plugin runs in a helper of its own (PluginHost), from a copy checked against the hash the user allowed: its code never runs
-// in Doodlebold.
-void loadPlugin(const QString& path, const QString& hash, FormatRegistry& registry, PluginLoadReport& report) {
+// in Doodlebold. What it said of itself is kept for Options, and given back; none when it didn't load.
+std::optional<PluginSummary> loadPlugin(const QString& path, const QString& hash, FormatRegistry& registry, PluginLoadReport& report) {
     QString why;
     const QString copy = PluginHost::copiedForHelper(path, hash, &why);
     if (copy.isEmpty()) {
         report.notes << tr("\"%1\" wasn't loaded: %2.").arg(fileOf(path), why);
-        return;
+        return std::nullopt;
     }
     auto host = std::make_shared<PluginHost>(copy, QFileInfo(path).fileName());
     const auto description = host->describe();
     if (!description) {
         report.notes << tr("\"%1\" was skipped: %2.").arg(fileOf(path), description.error());
-        return;
+        return std::nullopt;
     }
     if (const QString refused = checkPlugin(description.value()); !refused.isEmpty()) {
         report.notes << tr("\"%1\" was skipped: %2").arg(fileOf(path), refused);
-        return;
+        return std::nullopt;
     }
-    addFormats(host, description.value(), registry, report);
+    const PluginHost::Description& plugin = description.value();
+    const PluginSummary summary{plugin.name, plugin.description, plugin.sourceUrl, addFormats(host, plugin, registry, report)};
+    savePluginSummary(hash, summary);
+    return summary;
 }
 
 }
@@ -168,6 +176,24 @@ void savePluginChoice(const QString& hash, const QString& path, PluginChoice cho
     s.setValue(kChoicesGroup + hash + QStringLiteral("/path"), path);  // shown in Options; the hash decides
 }
 
+std::optional<PluginSummary> savedPluginSummary(const QString& hash) {
+    QSettings s = app_identity::settings();
+    s.beginGroup(kChoicesGroup + hash);
+    if (!s.contains(kSummaryName))
+        return std::nullopt;
+    return PluginSummary{s.value(kSummaryName).toString(), s.value(kSummaryDescription).toString(), s.value(kSummarySource).toString(),
+                         s.value(kSummaryFormats).toStringList()};
+}
+
+void savePluginSummary(const QString& hash, const PluginSummary& summary) {
+    QSettings s = app_identity::settings();
+    s.beginGroup(kChoicesGroup + hash);
+    s.setValue(kSummaryName, summary.name);
+    s.setValue(kSummaryDescription, summary.description);
+    s.setValue(kSummarySource, summary.sourceUrl);
+    s.setValue(kSummaryFormats, summary.formats);
+}
+
 QStringList pluginsNamedIn(const QString& crashReport, const QStringList& paths) {
     // A frame is "name.dll+0x…" on Windows, and "/path/libname.so(+0x…)" (glibc's backtrace) elsewhere.
     static const QRegularExpression frame(QStringLiteral(R"((?:^|[\s/\\])([^\s/\\()+]+)(?:\+0x|\(\+0x|\())"),
@@ -195,7 +221,7 @@ std::vector<FoundPlugin> findFormatPlugins(const QStringList& folders, const Plu
     std::vector<FoundPlugin> found;
     for (const QString& path : pluginFiles(folders))
         if (const QString hash = pluginHash(path); !hash.isEmpty())
-            found.push_back({path, hash, choiceOf(hash)});
+            found.push_back({path, hash, choiceOf(hash), false, savedPluginSummary(hash)});
     return found;
 }
 
@@ -211,14 +237,17 @@ PluginLoadReport loadFormatPlugins(FormatRegistry& registry, const QStringList& 
         found.choice = choiceOf(found.hash);
         found.heldBack = found.choice == PluginChoice::Allowed && heldBack.contains(found.path);
         if (found.choice == PluginChoice::Allowed && !found.heldBack)
-            loadPlugin(found.path, found.hash, registry, report);
+            found.summary = loadPlugin(found.path, found.hash, registry, report);
+        if (!found.summary)
+            found.summary = savedPluginSummary(found.hash);  // off, held back, or not loaded this time: as it last said
         report.found.push_back(std::move(found));
     }
     return report;
 }
 
-void loadAllowedPlugin(const QString& path, FormatRegistry& registry, PluginLoadReport& report) {
-    loadPlugin(path, pluginHash(path), registry, report);
+void loadAllowedPlugin(FoundPlugin& plugin, FormatRegistry& registry, PluginLoadReport& report) {
+    if (auto loaded = loadPlugin(plugin.path, plugin.hash, registry, report))
+        plugin.summary = std::move(loaded);
 }
 
 }

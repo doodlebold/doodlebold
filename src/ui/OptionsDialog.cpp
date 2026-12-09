@@ -11,12 +11,14 @@
 #include <QDoubleSpinBox>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -25,7 +27,10 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QTableWidget>
+#include <QTextDocument>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -74,6 +79,119 @@ QVBoxLayout* newPage() {
 // The user's own plugin folder: the one beside the program is often read-only, and this is where a downloaded plugin goes.
 QString userPluginFolder() {
     return io::pluginFolders().constFirst();
+}
+
+QString tr(const char* text) {
+    return QCoreApplication::translate("OptionsDialog", text);
+}
+
+// Options > Plugins' columns, in the order the table shows them.
+enum PluginColumn {
+    EnabledColumn,
+    NameColumn,
+    DescColumn,
+    TypeColumn,
+    LinkColumn,
+    PluginColumnCount
+};
+
+// A tip holding a plugin's own text or a file's place, as plain text: a tip that looks like markup is otherwise shown as markup.
+QString plainTip(const QString& text) {
+    return Qt::convertFromPlainText(text, Qt::WhiteSpaceNormal);
+}
+
+// A cell of the plugin's own text: plain text on one line (a row has room for one), cut at the column's edge, the whole of it in
+// the tip.
+QTableWidgetItem* textCell(const QString& text, const QString& tip) {
+    auto* item = new QTableWidgetItem(text.simplified());
+    item->setFlags(Qt::ItemIsEnabled);
+    if (!tip.isEmpty())
+        item->setToolTip(plainTip(tip));
+    return item;
+}
+
+// The plugin's name, or its file name until it has loaded and said what it is.
+QTableWidgetItem* nameCell(const io::FoundPlugin& plugin) {
+    // A name can be as long as the helper takes (4 KiB), and the Name column fits its longest: past this many characters it is cut,
+    // so the description and link keep room (at 64, one name took most of the table's width and pushed them out of sight).
+    constexpr qsizetype kNameShownMost = 32;
+    const QString full = plugin.summary && !plugin.summary->name.isEmpty() ? plugin.summary->name : QFileInfo(plugin.path).fileName();
+    const QString shown = full.size() > kNameShownMost ? full.left(kNameShownMost - 1) + QChar(0x2026) : full;
+    QString tip = full + QLatin1Char('\n') + QDir::toNativeSeparators(plugin.path);
+    if (!plugin.summary && plugin.choice == io::PluginChoice::Allowed)
+        tip += QLatin1Char('\n') + tr("On, but it didn't load at this start.");
+    return textCell(shown, tip);
+}
+
+// What the plugin adds, by type, with the formats themselves in the tip.
+QTableWidgetItem* typeCell(const io::PluginSummary& summary) {
+    if (summary.formats.isEmpty())
+        return textCell(tr("None"), tr("Adds no format: each one it has was skipped (see the notes at start)."));
+    return textCell(tr("File format"), summary.formats.join(QLatin1Char('\n')));
+}
+
+// A plugin's source address: a link only when it is https, with no user name before the host (github.com@elsewhere.example would
+// read as GitHub). It is written out in full as it is opened, the host in its plain-letter form, so a look-alike host shows as
+// what it is. Anything else leaves the cell blank and is never opened.
+QLabel* linkCell(const QString& source) {
+    const QUrl url(source, QUrl::StrictMode);
+    if (!url.isValid() || url.scheme() != QLatin1String("https") || url.host().isEmpty() || !url.userInfo().isEmpty())
+        return nullptr;
+    const QString shown = QString::fromLatin1(url.toEncoded());
+    auto* label = new QLabel(QStringLiteral("<a href=\"%1\">%1</a>").arg(shown.toHtmlEscaped()));
+    label->setObjectName(QStringLiteral("pluginSourceLink"));
+    label->setTextFormat(Qt::RichText);
+    label->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    label->setContentsMargins(Theme::kSpace1, 0, Theme::kSpace1, 0);  // as the style sheet pads the table's other cells
+    label->setToolTip(plainTip(shown));
+    QObject::connect(label, &QLabel::linkActivated, label, [url] { links::open(url); });
+    return label;
+}
+
+// One plugin's row: its switch, on while the user allows it, and what it said of itself the last time it loaded.
+void addPluginRow(QTableWidget* table, int row, const io::FoundPlugin& plugin) {
+    auto* enabled = new QTableWidgetItem;
+    enabled->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+    enabled->setCheckState(plugin.choice == io::PluginChoice::Allowed ? Qt::Checked : Qt::Unchecked);
+    enabled->setToolTip(plainTip(QDir::toNativeSeparators(plugin.path)));
+    table->setItem(row, EnabledColumn, enabled);
+    table->setItem(row, NameColumn, nameCell(plugin));
+    if (!plugin.summary)
+        return;
+    const io::PluginSummary& summary = *plugin.summary;
+    table->setItem(row, DescColumn, textCell(summary.description, summary.description));
+    table->setItem(row, TypeColumn, typeCell(summary));
+    if (QLabel* link = linkCell(summary.sourceUrl))
+        table->setCellWidget(row, LinkColumn, link);
+}
+
+// Every plugin found at start, one a row. A switch's change is kept at once, by the file's contents (io::savePluginChoice).
+QTableWidget* pluginTable(const std::vector<io::FoundPlugin>& found) {
+    auto* table = new QTableWidget(int(found.size()), PluginColumnCount);
+    table->setObjectName(QStringLiteral("pluginTable"));
+    table->setHorizontalHeaderLabels({tr("Enabled"), tr("Name"), tr("Desc"), tr("Type"), tr("Link")});
+    table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);  // over the cells' text, which starts at the left
+    for (int column = 0; column < PluginColumnCount; ++column)
+        table->horizontalHeaderItem(column)->setFont(Theme::font(Theme::TextRole::Overline));  // as the Keys list's group headings
+    table->verticalHeader()->hide();
+    table->setSelectionMode(QAbstractItemView::NoSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setWordWrap(false);  // a long description is cut at the column's edge, whole in its tip
+    table->setShowGrid(false);
+    for (int column : {EnabledColumn, NameColumn, TypeColumn})
+        table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    for (int column : {DescColumn, LinkColumn})
+        table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Stretch);
+    for (int row = 0; row < int(found.size()); ++row)
+        addPluginRow(table, row, found[std::size_t(row)]);
+    QObject::connect(table, &QTableWidget::itemChanged, table, [found](QTableWidgetItem* item) {
+        if (item->column() != EnabledColumn)
+            return;
+        const io::FoundPlugin& plugin = found[std::size_t(item->row())];
+        io::savePluginChoice(plugin.hash, plugin.path,
+                             item->checkState() == Qt::Checked ? io::PluginChoice::Allowed : io::PluginChoice::Refused);
+    });
+    return table;
 }
 
 QWidget* pageOf(QLayout* layout) {
@@ -178,22 +296,21 @@ void OptionsDialog::addResourcesPage(BrushResourceLibrary* library, ToolBox* too
     addPage(tr("Resources"), new ResourcesPage(library, tools));
 }
 
-// Each plugin found at start, on while the user allows it. A change is kept at once, by the file's contents (io::savePluginChoice),
-// and takes effect at the next start: a plugin's code can't be taken out of a running program.
+// Each plugin found at start, with its switch for the next start: a plugin's code can't be taken out of a running program. One that
+// has never loaded has said nothing of itself yet: it can't run before the user allows it.
 void OptionsDialog::addPluginsPage(const std::vector<io::FoundPlugin>& found) {
     QVBoxLayout* page = newPage();
-    QVBoxLayout* layout = addSection(page, tr("Format Plugins"));
-    for (const io::FoundPlugin& plugin : found) {
-        QCheckBox* load = option(QFileInfo(plugin.path).fileName(), "pluginCheck", plugin.choice == io::PluginChoice::Allowed);
-        load->setToolTip(QDir::toNativeSeparators(plugin.path));
-        connect(load, &QCheckBox::toggled, this, [hash = plugin.hash, path = plugin.path](bool on) {
-            io::savePluginChoice(hash, path, on ? io::PluginChoice::Allowed : io::PluginChoice::Refused);
-        });
-        layout->addWidget(load);
-    }
+    QVBoxLayout* body = addSection(page, tr("Plugins Found"));
+    body->addWidget(pluginTable(found), 1);
     if (found.empty())
-        layout->addWidget(help(tr("No plugins were found. Doodlebold looks in:\n%1")
-                                   .arg(QDir::toNativeSeparators(io::pluginFolders().join(QLatin1Char('\n'))))));
+        body->addWidget(components::mutedLabel(tr("No plugins were found. Doodlebold looks in:\n%1")
+                                                   .arg(QDir::toNativeSeparators(io::pluginFolders().join(QLatin1Char('\n'))))));
+    auto* footer = new QHBoxLayout;
+    footer->addWidget(components::mutedLabel(tr("A plugin runs in a restricted process of its own, but it reads and writes the files "
+                                                "you open and save with it: turn on only plugins you trust. A change takes effect "
+                                                "when Doodlebold starts again. Hold Shift as it starts to start it without any "
+                                                "plugin.")),
+                      1);
     auto* openFolder = new QPushButton(tr("Open Plugins Folder"));
     openFolder->setObjectName(QStringLiteral("openPluginFolderButton"));
     openFolder->setToolTip(QDir::toNativeSeparators(userPluginFolder()));
@@ -202,13 +319,8 @@ void OptionsDialog::addPluginsPage(const std::vector<io::FoundPlugin>& found) {
         QDir().mkpath(folder);  // a new user has none yet, and a file manager can't open what isn't there
         links::open(QUrl::fromLocalFile(folder));
     });
-    auto* row = new QHBoxLayout;
-    row->addWidget(openFolder);
-    row->addStretch(1);
-    layout->addLayout(row);
-    layout->addWidget(help(tr("A plugin runs in a restricted process of its own, but it reads and writes the files you open and save "
-                              "with it: turn on only plugins you trust. A change takes effect when Doodlebold starts again. Hold "
-                              "Shift as it starts to start it without any plugin.")));
+    footer->addWidget(openFolder, 0, Qt::AlignTop);
+    body->addLayout(footer);
     addPage(tr("Plugins"), pageOf(page));
 }
 

@@ -21,8 +21,9 @@ inline constexpr std::uint32_t kMostLayers = 20000;
 // The widest layer a plugin may hand over, in pixels: four times the largest canvas, so one band of it always fits a message.
 inline constexpr std::int32_t kWidestLayer = 65536;
 
-// The protocol's version: a helper of another one is refused at its first answer.
-inline constexpr std::uint32_t kProtocolVersion = 1;
+// The protocol's version: a helper of another one is refused at its first answer. 2: the Description carries the plugin's
+// description and source address.
+inline constexpr std::uint32_t kProtocolVersion = 2;
 
 // Pixels cross in bands of this many rows, so neither side holds a layer twice in full: a tile row's height.
 inline constexpr std::uint32_t kBandRows = 64;
@@ -47,7 +48,7 @@ enum class Message : std::uint32_t {
     Band = 6,       // a band of a plane asked for with GetPlane: u32 first row, u32 rows, the values
     Quit = 7,
     // The helper to Doodlebold.
-    Description = 101,  // u32 protocol, u32 plugin API version, text name, u32 count, then each format's numbers and texts
+    Description = 101,  // u32 protocol, u32 API version, texts name, description and source, u32 count, each format's numbers and texts
     Recognized = 102,   // u8
     SetCanvas = 103,    // i32 width, i32 height, f64 ppi, u8[4] background → Reply
     AddLayer = 104,     // the layer's numbers and texts, then its planes as LayerBand messages → Reply

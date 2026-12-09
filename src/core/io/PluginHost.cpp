@@ -680,13 +680,16 @@ Result<PluginHost::Description, QString> PluginHost::describe() {
     }
     Description d;
     const auto protocol = b.get<std::uint32_t>(), api = b.get<std::uint32_t>();
-    const auto name = b.getText();
+    const auto name = b.getText(), description = b.getText(), source = b.getText();
     const auto count = b.get<std::uint32_t>();
-    if (type != std::uint32_t(pp::Message::Description) || !protocol || *protocol != pp::kProtocolVersion || !api || !name || !count) {
+    if (type != std::uint32_t(pp::Message::Description) || !protocol || *protocol != pp::kProtocolVersion || !api || !name ||
+        !description || !source || !count) {
         m_process.reset();
         return R::failure(tr("its helper answered with something else than its description"));
     }
     d.name = QString::fromStdString(*name);
+    d.description = QString::fromStdString(*description);
+    d.sourceUrl = QString::fromStdString(*source);
     d.apiVersion = *api;
     for (std::uint32_t i = 0; i < *count; ++i) {
         Format f;

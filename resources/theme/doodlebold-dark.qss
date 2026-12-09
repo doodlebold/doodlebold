@@ -152,6 +152,8 @@ QTableView::item:hover, QTreeView::item:hover, QListView::item:hover { backgroun
 QTableView::item:selected, QTreeView::item:selected, QListView::item:selected { background: @Selected;
     color: @SelectedText; }
 QTableCornerButton::section { background: @Window; border: none; }
+/* Options > Plugins' column headings, as the Keys list's group headings: small capitals over a rule, with no fill. */
+QTableWidget#pluginTable QHeaderView, QTableWidget#pluginTable QHeaderView::section { background: transparent; }
 
 /* The view slider (timeline, navigator-like scrubbers): a thin track, the filled part in secondary text, an accent thumb. The
    setting slider is the ValueBar. */
