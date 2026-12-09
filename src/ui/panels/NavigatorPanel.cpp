@@ -25,7 +25,9 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <future>
 
 namespace doodlebold {
 
@@ -44,6 +46,10 @@ constexpr int kRefreshDelayMs = 120;
 // changed most of it, is the 34 to 38 ms that's left, and isn't a slice.
 constexpr std::size_t kCatchUpTiles = 256;
 constexpr qint64 kCatchUpSliceMs = 4;
+// When most of the picture changed, the thumbnail is scaled from all of it again on a thread of its own (scaledInBackground), 32 to
+// 34 ms at 15000 px, which held up the window's thread after a big stroke; it is looked for this often until it's ready. A look costs
+// nothing much, and a frame's 16 ms would leave it showing that much later.
+constexpr int kScaledWatchMs = 4;
 constexpr double kViewOutlineWidth = Theme::kGlyphStroke;
 constexpr int kLayoutSpacing = Theme::compact::kControlGap;
 
@@ -79,6 +85,11 @@ public:
         m_timer.setInterval(kRefreshDelayMs);
         connect(&m_timer, &QTimer::timeout, this, &NavigatorPreview::flush);
         connect(&m_catchUp, &QTimer::timeout, this, &NavigatorPreview::catchUpSlice);
+        m_scaledWatch.setInterval(kScaledWatchMs);
+        connect(&m_scaledWatch, &QTimer::timeout, this, [this] {
+            if (m_scaled.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+                takeScaled(true);
+        });
     }
 
     void setCanvas(CanvasView* canvas) {
@@ -89,6 +100,7 @@ public:
         m_doc = canvas ? canvas->document() : nullptr;
         m_timer.stop();
         m_catchUp.stop();
+        dropScaled();
         m_dirty = QRect();
         m_cache = QImage();
         if (canvas && m_doc) {
@@ -146,6 +158,8 @@ public:
     // Refreshes the thumbnail once the canvas's composite has caught up, a slice at a time.
     void flush() {
         m_timer.stop();
+        if (scaling())
+            return;  // its end refreshes what changed meanwhile
         if (!m_doc || m_dirty.isNull() || m_cache.isNull() || m_cache.size() != cacheSize()) {
             refresh();
             return;  // nothing to refresh: it drops the area at once
@@ -172,22 +186,27 @@ public:
     void flushNow() {
         m_timer.stop();
         m_catchUp.stop();
-        refresh();
+        if (scaling()) {
+            m_scaled.wait();
+            takeScaled(false);
+        }
+        refresh(true);
     }
 
-    void refresh() {
+    void refresh(bool atOnce = false) {
         const QRect dirty = m_dirty;
         m_dirty = QRect();
         if (!m_doc || dirty.isNull() || m_cache.isNull())
             return;
         if (m_cache.size() != cacheSize())
             return;
-        updateRegion(dirty & m_doc->rect());
+        updateRegion(dirty & m_doc->rect(), atOnce);
         update();
     }
 
     int rebuilds() const { return m_rebuilds; }
     int partialUpdates() const { return m_partials; }
+    bool scaling() const { return m_scaled.valid(); }
 
 protected:
     void paintEvent(QPaintEvent*) override {
@@ -273,9 +292,39 @@ private:
         ++m_rebuilds;
     }
 
+    // The same as rebuild(), on a thread of its own; the thumbnail shows what it had until it's taken.
+    void rebuildInBackground(const QSize& size) {
+        m_scaled = m_doc->scaledProjection(size);
+        m_scaledFor = m_doc;
+        m_scaledWatch.start();
+    }
+
+    // Puts the scaled picture in, unless the canvas or the thumbnail's size changed meanwhile, then refreshes what changed since
+    // it was started (with `refreshAfter`), so the newest picture is what stays.
+    void takeScaled(bool refreshAfter) {
+        m_scaledWatch.stop();
+        const QImage scaled = m_scaled.get();
+        m_scaled = {};
+        if (m_doc && m_doc == m_scaledFor && scaled.size() == m_cache.size() && m_cache.size() == cacheSize()) {
+            m_cache = scaled;
+            ++m_rebuilds;
+            update();
+        }
+        m_scaledFor = nullptr;
+        if (refreshAfter && !m_dirty.isNull())
+            flush();
+    }
+
+    // A scale for another canvas is left to finish on its own: its projection waits for it before freeing what it reads.
+    void dropScaled() {
+        m_scaledWatch.stop();
+        m_scaled = {};
+        m_scaledFor = nullptr;
+    }
+
     // The part is widened to whole thumbnail pixels and the document pixels behind it are copied out and scaled into
     // the cache, so the cost follows the size of the change and not the size of the document.
-    void updateRegion(const QRect& docRect) {
+    void updateRegion(const QRect& docRect, bool atOnce) {
         if (docRect.isEmpty())
             return;
         const QSize doc = m_doc->size();
@@ -289,7 +338,11 @@ private:
         if (target.isEmpty())
             return;
         if (target.width() * target.height() * 2 > m_cache.width() * m_cache.height()) {
-            rebuild(m_cache.size());  // most of it changed anyway; scaling the whole image is the cheaper way
+            // Most of it changed anyway; scaling the whole image is the cheaper way.
+            if (atOnce)
+                rebuild(m_cache.size());
+            else
+                rebuildInBackground(m_cache.size());
             return;
         }
         const QRect source =
@@ -314,6 +367,9 @@ private:
     QRect m_dirty;
     QTimer m_timer;
     QTimer m_catchUp;  // fires on every turn of the event loop while the composite catches up
+    std::shared_future<QImage> m_scaled;  // rebuildInBackground's, until it's taken
+    QPointer<Document> m_scaledFor;       // the canvas it's for
+    QTimer m_scaledWatch;
     int m_rebuilds = 0;
     int m_partials = 0;
 };
@@ -466,6 +522,10 @@ void NavigatorPanel::flushPreview() {
 
 int NavigatorPanel::previewRebuilds() const {
     return m_preview->rebuilds();
+}
+
+bool NavigatorPanel::previewScaling() const {
+    return m_preview->scaling();
 }
 
 int NavigatorPanel::previewPartialUpdates() const {
