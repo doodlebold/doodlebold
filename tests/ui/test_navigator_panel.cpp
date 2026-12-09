@@ -400,6 +400,29 @@ TEST(NavigatorPanel, APartialUpdateIsTheChangedPartScaledAsACopyOfItWas) {
     EXPECT_NE(r.panel.previewImage(), before);
 }
 
+// After a change over most of the canvas the thumbnail is scaled from the whole picture on a thread of its own. It ends on the finished
+// picture, scaled as the window's thread would scale it, and on the newest one when another change comes while it's being scaled.
+TEST(NavigatorPanel, ABigChangeIsScaledOffTheWindowsThreadAndEndsOnTheFinishedPicture) {
+    Rig r(QSize(2000, 2000));
+    const LayerId layer = addPaintLayer(r.doc);
+    ASSERT_FALSE(r.panel.previewImage().isNull());
+    const int rebuilds = r.panel.previewRebuilds();
+    ASSERT_TRUE(r.doc.fillLayer(layer, Qt::green).ok());
+    ASSERT_TRUE(waitUntil([&] { return r.panel.previewScaling(); }));
+    // While the green is being scaled, as a stroke: its end asks for a refresh at once, which waits for the scale.
+    r.doc.setPainting(true);
+    paintRect(r.doc, layer, r.doc.rect(), Qt::blue);
+    r.doc.setPainting(false);
+    ASSERT_TRUE(r.panel.previewScaling());
+    ASSERT_TRUE(waitUntil([&] { return !r.panel.previewScaling() && r.panel.previewRebuilds() >= rebuilds + 2; }));
+    QThread::msleep(200);
+    r.settle();
+    EXPECT_FALSE(r.panel.previewScaling());
+    const QImage shown = r.panel.previewImage();
+    EXPECT_EQ(shown, r.doc.projection().scaled(shown.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    EXPECT_GT(QColor(shown.pixel(10, 10)).blue(), 200);
+}
+
 TEST(NavigatorPanel, PreviewWaitsForTheStrokeToEnd) {
     Rig r(QSize(2000, 2000));
     const LayerId layer = addPaintLayer(r.doc);
