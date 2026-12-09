@@ -677,6 +677,7 @@ void MainWindow::showStartDialogs(const QString& crashReport) {
 void MainWindow::setPlugins(io::PluginLoadReport plugins, bool startedWithout) {
     m_plugins = std::move(plugins);
     m_startedWithoutPlugins = startedWithout;
+    showFilterMenus();
 }
 
 void MainWindow::askAboutPlugins() {
@@ -711,6 +712,7 @@ void MainWindow::askAboutPlugins() {
         case plugin_questions::NewPluginAnswer::NotNow: break;
         }
     }
+    showFilterMenus();  // a plugin allowed now may have added filters
     if (m_plugins.notes.size() > notesBefore)
         QMessageBox::information(this, tr("Plugins"), m_plugins.notes.mid(notesBefore).join(QStringLiteral("\n\n")));
 }

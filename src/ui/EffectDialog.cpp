@@ -1,5 +1,7 @@
 #include "ui/EffectDialog.h"
 
+#include "core/effects/PluginFilter.h"
+#include "ui/Components.h"
 #include "ui/Theme.h"
 #include "ui/ValueBar.h"
 
@@ -8,6 +10,7 @@
 #include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRandomGenerator>
@@ -26,6 +29,12 @@ QString translated(const char* text) {
     return QCoreApplication::translate("Effects", text);
 }
 
+// A plugin's text as a form row's label, plain text, written as the built-in effects' labels are ("Amount :").
+QLabel* plainLabel(const QString& text, QWidget* parent) {
+    auto* label = new QLabel(translated("%1 :").arg(text), parent);
+    label->setTextFormat(Qt::PlainText);
+    return label;
+}
 }
 
 EffectDialog::EffectDialog(EffectKind kind, QSize canvas, QWidget* parent)
@@ -62,6 +71,29 @@ EffectDialog::EffectDialog(EffectKind kind, QSize canvas, QWidget* parent)
         });
         form->addRow(QString(), m_option);
     }
+    finishLayout(form);
+}
+
+EffectDialog::EffectDialog(std::shared_ptr<const PluginFilter> filter, QWidget* parent)
+    : QDialog(parent), m_settings(EffectSettings::start(filter)) {
+    setObjectName(QStringLiteral("effectDialog"));
+    setWindowTitle(filter->name());
+    m_settings.seed = QRandomGenerator::global()->generate();
+    auto* form = new QFormLayout;
+    form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    for (std::size_t i = 0; i < filter->settings().size(); ++i)
+        addSetting(form, static_cast<int>(i), filter->settings()[i]);
+    QLabel* description = nullptr;
+    if (!filter->description().isEmpty()) {
+        description = components::mutedLabel(filter->description(), this);
+        description->setObjectName(QStringLiteral("effectDescription"));
+        description->setTextFormat(Qt::PlainText);
+    }
+    finishLayout(form, description);
+}
+
+// Preview, the progress bar and the buttons under the values; `above`, when given, over them.
+void EffectDialog::finishLayout(QFormLayout* form, QWidget* above) {
     m_preview = new QCheckBox(tr("Preview"), this);
     m_preview->setObjectName(QStringLiteral("effectPreview"));
     m_preview->setChecked(true);
@@ -80,6 +112,8 @@ EffectDialog::EffectDialog(EffectKind kind, QSize canvas, QWidget* parent)
 
     auto* layout = new QVBoxLayout(this);
     Theme::padDialog(layout);
+    if (above)
+        layout->addWidget(above);
     layout->addLayout(form);
     layout->addWidget(m_progress);
     layout->addWidget(m_buttons);
@@ -111,7 +145,54 @@ void EffectDialog::addSlider(QFormLayout* form, int i, const EffectSlider& spec,
     form->addRow(translated(spec.label), bar);
 }
 
+void EffectDialog::addSetting(QFormLayout* form, int i, const FilterSetting& setting) {
+    const QString name = QStringLiteral("effectSetting%1").arg(i);
+    QWidget* control = nullptr;
+    switch (setting.kind) {
+    case FilterSetting::Kind::Slider: {
+        auto* bar = new ValueBar(this);
+        bar->setRange(setting.minimum, setting.maximum);
+        bar->setDecimals(setting.decimals);
+        bar->setSuffix(setting.suffix);
+        bar->setValue(setting.start);
+        m_settings.values[static_cast<std::size_t>(i)] = bar->value();  // as the bar rounds it to its decimals
+        bar->setMinimumWidth(kSliderWidth);
+        connect(bar, &ValueBar::valueChanged, this, [this, i](double v) { setSettingValue(i, v); });
+        form->addRow(plainLabel(setting.label, this), bar);
+        control = bar;
+        break;
+    }
+    case FilterSetting::Kind::Check: {
+        QString text = setting.label;
+        auto* box = new QCheckBox(text.replace(QLatin1Char('&'), QStringLiteral("&&")), this);  // the plugin's &, not a key
+        box->setChecked(setting.start != 0);
+        connect(box, &QCheckBox::toggled, this, [this, i](bool on) { setSettingValue(i, on ? 1 : 0); });
+        form->addRow(QString(), box);
+        control = box;
+        break;
+    }
+    case FilterSetting::Kind::Choice: {
+        auto* combo = new QComboBox(this);
+        combo->addItems(setting.choices);
+        combo->setCurrentIndex(static_cast<int>(setting.start));
+        connect(combo, &QComboBox::currentIndexChanged, this, [this, i](int index) { setSettingValue(i, index); });
+        form->addRow(plainLabel(setting.label, this), combo);
+        control = combo;
+        break;
+    }
+    }
+    control->setObjectName(name);
+    m_settingControls.push_back(control);
+}
+
+void EffectDialog::setSettingValue(int i, double value) {
+    m_settings.values[static_cast<std::size_t>(i)] = value;
+    emit settingsChanged(m_settings);
+}
+
 void EffectDialog::enableForMode() {
+    if (m_settings.kind == EffectKind::Plugin)
+        return;  // a plugin's filter has no Mode
     const EffectSpec& spec = effectSpec(m_settings.kind);
     for (std::size_t i = 0; i < m_sliders.size(); ++i) {
         const int only = spec.sliders[i].onlyInMode;
@@ -136,6 +217,8 @@ void EffectDialog::showApplying(double progress) {
             m_option->setEnabled(false);
         if (m_mode)
             m_mode->setEnabled(false);
+        for (QWidget* control : m_settingControls)
+            control->setEnabled(false);
         m_preview->setEnabled(false);
         m_buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
         m_progress->show();

@@ -1,11 +1,11 @@
 /*
  * Doodlebold plugins, interface version 1.
  *
- * A plugin is a shared library (.so, .dll or .dylib) that adds file formats to Doodlebold's Open and Save, and may say what it
- * is and where its source is (doodlebold_plugin's description and source_url), for Options > Plugins. It exports one C
- * function, doodlebold_plugin_entry(), and everything that crosses between the plugin and the program is a plain C struct or
- * a C function pointer: no Qt and no C++, so a plugin can be built with any C compiler. plugins/examples/farbfeld/ is a
- * complete example.
+ * A plugin is a shared library (.so, .dll or .dylib) that adds file formats to Doodlebold's Open and Save, filters to its
+ * Effects menu, or both, and may say what it is and where its source is (doodlebold_plugin's description and source_url), for
+ * Options > Plugins. It exports one C function, doodlebold_plugin_entry(), and everything that crosses between the plugin and
+ * the program is a plain C struct or a C function pointer: no Qt and no C++, so a plugin can be built with any C compiler.
+ * plugins/examples/farbfeld/ (a format) and plugins/examples/sepia/ (a filter) are complete examples.
  *
  * The rules:
  * - Text is UTF-8 and ends with a 0 byte.
@@ -13,10 +13,11 @@
  *   Rows run top to bottom; `stride` is the number of bytes from the start of one row to the start of the next.
  * - Masks are 16-bit coverage values, one per pixel: 0 hides the layer there, 65535 shows it.
  * - Layers are given bottom to top, and a layer's parent folder is given before the layers inside it.
- * - The program may call read() and write() from any thread, and from several threads at once, so they must not keep state
- *   between calls.
+ * - The program may call read(), write() and apply() from any thread, and from several threads at once, so they must not keep
+ *   state between calls.
  * - Every struct starts with its own size, `struct_size`, so that a later version can add fields at the end. Whoever fills
- *   a struct sets it to sizeof() the struct as they compiled it.
+ *   a struct sets it to sizeof() the struct as they compiled it. In the arrays of filters and of settings the program steps
+ *   from one element to the next by the first element's struct_size, so every element of an array has the same.
  * - A plugin runs in a process of its own, never inside Doodlebold, and only once the user has allowed that very file. It
  *   gets a file's bytes in read() and gives everything back through these functions. It may not open files, use the network,
  *   or start programs or threads: Windows refuses (an AppContainer), and on Linux the process ends at the attempt (seccomp).
@@ -150,6 +151,71 @@ typedef struct doodlebold_format {
     int (*write)(const doodlebold_write_host* host);  /* NULL: can't save */
 } doodlebold_format;
 
+/* The most settings a filter may have, the farthest it may read round a pixel (in pixels), the most choices one setting may
+ * offer, and the largest rectangle apply() is given to fill (in pixels a side). A filter past a limit is skipped. */
+#define DOODLEBOLD_MOST_FILTER_SETTINGS 8u
+#define DOODLEBOLD_MOST_FILTER_REACH 256
+#define DOODLEBOLD_MOST_SETTING_CHOICES 32u
+#define DOODLEBOLD_MOST_SETTING_DECIMALS 4
+#define DOODLEBOLD_MOST_FILTER_SIDE 256
+
+/* doodlebold_setting.kind: how the filter's dialog asks for the value. */
+enum {
+    DOODLEBOLD_SETTING_SLIDER = 0, /* a number from minimum to maximum */
+    DOODLEBOLD_SETTING_CHECK = 1,  /* a check box: 0 or 1 */
+    DOODLEBOLD_SETTING_CHOICE = 2  /* one of `choices`: its index, from 0 */
+};
+
+/* One value a filter's dialog asks for. Doodlebold draws the dialog; the filter only gets the values. */
+typedef struct doodlebold_setting {
+    uint32_t struct_size;
+    int32_t kind;           /* DOODLEBOLD_SETTING_* */
+    const char* label;      /* shown beside it, such as "Amount" */
+    double minimum;         /* a slider's range; minimum < maximum */
+    double maximum;
+    double start;           /* the value the dialog opens with: within a slider's range, 0 or 1, or a choice's index */
+    int32_t decimals;       /* a slider's digits after the point, 0 to DOODLEBOLD_MOST_SETTING_DECIMALS */
+    const char* suffix;     /* written after a slider's value, such as " px" or "%"; may be NULL */
+    const char* choices;    /* a choice's entries, separated by ';': "Soft;Hard" */
+} doodlebold_setting;
+
+/* What the program gives apply(): one rectangle of the layer to fill. Every function takes `context` as its first argument. */
+typedef struct doodlebold_filter_host {
+    uint32_t struct_size;
+    void* context;
+    int32_t canvas_width, canvas_height;
+    /* The rectangle to fill, in canvas pixels. The program chooses its size, at most DOODLEBOLD_MOST_FILTER_SIDE a side, so a
+     * pixel's result must depend only on its place, the pixels within the filter's reach, the settings and the seed. A filter
+     * with reach 0 changes only the layer's own pixels, and its rectangle may lie partly outside the canvas, where a layer can
+     * reach; one with a reach changes only what lies on the canvas. */
+    int32_t x, y, width, height;
+    int32_t reach;          /* the filter's own reach: `pixels` holds the rectangle and this many pixels on each side round it */
+    /* (width + 2 * reach) * (height + 2 * reach) pixels, the rectangle's first at (reach, reach). Beyond the canvas's edge, a filter
+     * with a reach reads the edge's pixels carried on outwards. */
+    const uint16_t* pixels;
+    size_t stride;
+    uint16_t* out;          /* width * height pixels to write: the rectangle's new pixels */
+    size_t out_stride;
+    uint32_t setting_count; /* the filter's setting_count */
+    const double* settings; /* each setting's value, in the filter's order: a slider's number, a check box's 0 or 1, a choice's index */
+    uint32_t seed;          /* new each time the dialog opens: for grain and the like that should look the same across the picture */
+    /* What exactly went wrong, shown with the error apply() returns. */
+    void (*set_error)(void* context, const char* text);
+} doodlebold_filter_host;
+
+/* One filter, an entry in the Effects menu under the plugin's name. */
+typedef struct doodlebold_filter {
+    uint32_t struct_size;
+    const char* id;          /* unique in the plugin and never changing, such as "sepia" */
+    const char* name;        /* the menu entry and the dialog's title, such as "Sepia Tone" */
+    const char* description; /* a sentence shown in its dialog; may be NULL */
+    int32_t reach;           /* how far round each pixel it reads, 0 to DOODLEBOLD_MOST_FILTER_REACH: 0 for a filter of colours alone */
+    uint32_t setting_count;  /* 0 to DOODLEBOLD_MOST_FILTER_SETTINGS; with none, the filter applies at once, without a dialog */
+    const doodlebold_setting* settings;
+    /* Fills host->out; returns DOODLEBOLD_OK, or an error with set_error() saying why. */
+    int (*apply)(const doodlebold_filter_host* host);
+} doodlebold_filter;
+
 /* What the plugin gives the program. It must stay valid while the plugin is loaded: a static const struct is right. */
 typedef struct doodlebold_plugin {
     uint32_t struct_size;
@@ -162,6 +228,11 @@ typedef struct doodlebold_plugin {
      * Both may be NULL. Options > Plugins shows them as plain text. */
     const char* description;  /* what the plugin is, in a sentence or two */
     const char* source_url;   /* where its source is, such as its GitHub page; shown as a link only if it starts "https://" */
+
+    /* Added later in version 1, as the two above: a plugin built before them gives no filters. A plugin may give filters and
+     * no formats. */
+    uint32_t filter_count;
+    const doodlebold_filter* filters;
 } doodlebold_plugin;
 
 /* The one function a plugin exports. `program_api_version` is the newest interface version the program knows; return NULL

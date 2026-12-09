@@ -43,10 +43,13 @@ public:
     bool isComplete() const { return m_complete; }
     // 0 … 1.
     double progress() const;
+    // Why the current job's plugin filter failed, which stops it: empty while it hasn't.
+    QString failure() const;
     // Blocks until the result is complete or the timeout passes, computing it if needed; returns isComplete().
     bool waitForResult(std::chrono::milliseconds timeout);
 
-    // Needs the complete result. One undo step named after the effect; NoChange when no pixel changed (none is recorded).
+    // Needs the complete result. One undo step named after the effect; NoChange when no pixel changed (none is recorded),
+    // FilterFailed after failure().
     EditResult<> commit();
     // The layer back as it was.
     void cancel();

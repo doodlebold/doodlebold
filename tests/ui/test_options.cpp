@@ -287,6 +287,24 @@ TEST_F(OptionsTest, ThePluginsPageListsPluginsInATableInTheirOwnWords) {
     EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("options_plugins")));
 }
 
+// A plugin's Type says what it adds, a format, filters or both, with each one in the tip.
+TEST_F(OptionsTest, ThePluginsTypeNamesItsFormatsAndFilters) {
+    io::FoundPlugin both{QStringLiteral("/plugins/libboth.so"), QStringLiteral("kk11"), io::PluginChoice::Allowed};
+    both.summary = io::PluginSummary{
+        QStringLiteral("Both"), QString(), QString(), {QStringLiteral("One picture (.one)")}, {QStringLiteral("Sepia Tone")}};
+    io::FoundPlugin filters{QStringLiteral("/plugins/libfilters.so"), QStringLiteral("ll22"), io::PluginChoice::Allowed};
+    filters.summary =
+        io::PluginSummary{QStringLiteral("Filters"), QString(), QString(), {}, {QStringLiteral("Blur"), QStringLiteral("Glow")}};
+    OptionsDialog dlg(AppOptions::Values{});
+    dlg.addPluginsPage({both, filters});
+    auto* table = find<QTableWidget>(&dlg, "pluginTable");
+    ASSERT_TRUE(table);
+    EXPECT_EQ(table->item(0, kTypeColumn)->text(), QStringLiteral("File format, Filter"));
+    EXPECT_TRUE(table->item(0, kTypeColumn)->toolTip().contains(QStringLiteral("Effects › Sepia Tone")));
+    EXPECT_EQ(table->item(1, kTypeColumn)->text(), QStringLiteral("Filter"));
+    EXPECT_TRUE(table->item(1, kTypeColumn)->toolTip().contains(QStringLiteral("Effects › Glow")));
+}
+
 // A plugin's texts can be as long as the helper takes (4 KiB): the name is cut, and nothing widens the page. An address with a
 // user name before the host can't pass for another site, nor a host in other letters.
 TEST_F(OptionsTest, ThePluginsPageKeepsAPluginsLongOrTrickyTextsInBounds) {

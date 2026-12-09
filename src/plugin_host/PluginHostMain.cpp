@@ -316,6 +316,54 @@ const char* laterField(const char* const doodlebold_plugin::* field, std::size_t
     return g_plugin->struct_size >= offset + sizeof(const char*) ? g_plugin->*field : nullptr;
 }
 
+// The plugin's filters: none where its struct stops short of them, or past kMostFilters.
+std::uint32_t filterCount() {
+    if (g_plugin->struct_size < offsetof(doodlebold_plugin, filters) + sizeof g_plugin->filters || !g_plugin->filters ||
+        g_plugin->filter_count > kMostFilters)
+        return 0;
+    return g_plugin->filter_count;
+}
+
+// Element i of an array of the plugin's structs, each the first one's struct_size from the one before (format_plugin.h).
+template <typename T> const T* element(const T* first, std::uint32_t i) {
+    return reinterpret_cast<const T*>(reinterpret_cast<const char*>(first) + std::size_t(first->struct_size) * i);
+}
+
+// A setting's size, then, when the struct is whole, its fields.
+void putSetting(Bytes& b, const doodlebold_setting& s) {
+    b.put(s.struct_size);
+    if (s.struct_size < sizeof(doodlebold_setting))
+        return;
+    b.put(s.kind);
+    b.putText(s.label);
+    b.put(s.minimum);
+    b.put(s.maximum);
+    b.put(s.start);
+    b.put(s.decimals);
+    b.putText(s.suffix);
+    b.putText(s.choices);
+}
+
+// A filter's size, then, when the struct is whole, its fields, its setting count and whether its settings follow: not past
+// DOODLEBOLD_MOST_FILTER_SETTINGS, nor when they are missing, and Doodlebold then skips the filter.
+void putFilter(Bytes& b, const doodlebold_filter& f) {
+    b.put(f.struct_size);
+    if (f.struct_size < sizeof(doodlebold_filter))
+        return;
+    b.putText(f.id);
+    b.putText(f.name);
+    b.putText(f.description);
+    b.put(f.reach);
+    b.put(static_cast<std::uint8_t>(f.apply != nullptr));
+    b.put(f.setting_count);
+    const bool listed = f.setting_count <= DOODLEBOLD_MOST_FILTER_SETTINGS && (f.settings || f.setting_count == 0);
+    b.put(static_cast<std::uint8_t>(listed));
+    if (!listed)
+        return;
+    for (std::uint32_t i = 0; i < f.setting_count; ++i)
+        putSetting(b, *element(f.settings, i));
+}
+
 void describe() {
     Bytes b;
     b.put(kProtocolVersion);
@@ -335,6 +383,9 @@ void describe() {
         b.put(static_cast<std::uint8_t>(f.read != nullptr));
         b.put(static_cast<std::uint8_t>(f.write != nullptr));
     }
+    b.put(filterCount());
+    for (std::uint32_t i = 0; i < filterCount(); ++i)
+        putFilter(b, *element(g_plugin->filters, i));
     send(Message::Description, b);
 }
 
@@ -391,6 +442,64 @@ void write(Bytes& body) {
     send(Message::WriteDone, done);
 }
 
+// The filter a Filter message names, checked as Doodlebold checked it when it was described.
+const doodlebold_filter* filterAt(Bytes& body) {
+    const auto index = body.get<std::uint32_t>();
+    if (!index || *index >= filterCount())
+        endHelper(1);
+    const doodlebold_filter* f = element(g_plugin->filters, *index);
+    if (f->struct_size < sizeof(doodlebold_filter) || !f->apply || f->reach < 0 || f->reach > DOODLEBOLD_MOST_FILTER_REACH ||
+        f->setting_count > DOODLEBOLD_MOST_FILTER_SETTINGS)
+        endHelper(1);
+    return f;
+}
+
+void filter(Bytes& body) {
+    const doodlebold_filter* f = filterAt(body);
+    doodlebold_filter_host host{};
+    host.struct_size = sizeof host;
+    std::int32_t* numbers[] = {&host.canvas_width, &host.canvas_height, &host.x, &host.y, &host.width, &host.height};
+    for (std::int32_t* number : numbers) {
+        const auto v = body.get<std::int32_t>();
+        if (!v)
+            endHelper(1);
+        *number = *v;
+    }
+    const auto seed = body.get<std::uint32_t>(), count = body.get<std::uint32_t>();
+    if (!seed || !count || *count != f->setting_count || host.width < 1 || host.height < 1 || host.width > DOODLEBOLD_MOST_FILTER_SIDE ||
+        host.height > DOODLEBOLD_MOST_FILTER_SIDE)
+        endHelper(1);
+    std::vector<double> settings(*count);
+    for (double& value : settings) {
+        const auto v = body.get<double>();
+        if (!v)
+            endHelper(1);
+        value = *v;
+    }
+    const std::size_t inWidth = std::size_t(host.width) + 2 * std::size_t(f->reach),
+                      inHeight = std::size_t(host.height) + 2 * std::size_t(f->reach);
+    const std::size_t inBytes = inWidth * inHeight * 4 * sizeof(std::uint16_t);
+    const std::uint8_t* in = body.left() == inBytes ? body.getBytes(inBytes) : nullptr;
+    if (!in)
+        endHelper(1);
+    std::vector<std::uint16_t> pixels(inWidth * inHeight * 4), out(std::size_t(host.width) * std::size_t(host.height) * 4);
+    std::memcpy(pixels.data(), in, inBytes);  // into 16-bit values' own alignment
+    host.reach = f->reach;
+    host.pixels = pixels.data();
+    host.stride = inWidth * 4 * sizeof(std::uint16_t);
+    host.out = out.data();
+    host.out_stride = std::size_t(host.width) * 4 * sizeof(std::uint16_t);
+    host.setting_count = *count;
+    host.settings = settings.data();
+    host.seed = *seed;
+    host.set_error = setError;
+    Bytes done;
+    const std::int32_t result = f->apply(&host);
+    done.put(result);
+    if (result == DOODLEBOLD_OK)
+        done.putBytes(out.data(), out.size() * sizeof(std::uint16_t));
+    send(Message::FilterDone, done);
+}
 }
 
 // The protocol has streams of its own: a plugin that prints, or reads its input, would otherwise break the messages.
@@ -446,6 +555,7 @@ int main(int argc, char** argv) {
         case Message::Recognize: recognize(body); break;
         case Message::Read: read(body); break;
         case Message::Write: write(body); break;
+        case Message::Filter: filter(body); break;
         case Message::Quit: endHelper(0);
         default: endHelper(1);
         }

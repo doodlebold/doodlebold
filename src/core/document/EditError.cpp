@@ -39,6 +39,7 @@ QString describe(EditError e) {
         return QCoreApplication::translate("EditError", "Steps were let go to keep within the memory or the disk space set in Options › Performance.");
     case EditError::CanvasSizeOutOfRange:
         return QCoreApplication::translate("EditError", "Canvases are 1 to %1 pixels wide and high.").arg(kMaxCanvasSide);
+    case EditError::FilterFailed: return QCoreApplication::translate("EditError", "The plugin's filter failed, so the layer is as it was.");
     }
     return {};
 }

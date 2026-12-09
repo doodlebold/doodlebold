@@ -1,15 +1,22 @@
 #pragma once
 
+#include <doodlebold/format_plugin.h>
+
 #include <QSize>
 #include <QString>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 
 namespace doodlebold {
 
-// The Effects menu's entries, in its order.
+class PluginFilter;
+
+// The Effects menu's entries, in its order, and a plugin's filter after them (Plugin: EffectSettings::plugin says which; it has no
+// EffectSpec, and allEffects() leaves it out).
 enum class EffectKind : std::uint8_t {
     BrightnessContrast,
     HueSaturation,
@@ -24,6 +31,7 @@ enum class EffectKind : std::uint8_t {
     UnsharpMask,
     AddNoise,
     ChromaticAberration,
+    Plugin,
 };
 
 // What a slider's range is measured against: its own minimum and maximum, or the canvas, 0 to its width or height, starting
@@ -59,21 +67,29 @@ struct EffectSpec {
 };
 
 std::span<const EffectSpec> allEffects();
+// A built-in effect's spec: not for EffectKind::Plugin.
 const EffectSpec& effectSpec(EffectKind kind);
 
 // An effect with its dialog's values: values[i] is slider i of its spec, `mode` the index of its Mode. `seed` makes Add
-// Noise's grain; the dialog picks a new one each time it opens.
+// Noise's grain; the dialog picks a new one each time it opens. A plugin's filter has its settings' values in values[], in its
+// order: a slider's number, a check box's 0 or 1, a choice's index.
 struct EffectSettings {
-    static constexpr int kMaxSliders = 5;
+    // The most sliders a built-in effect has (Levels).
+    static constexpr int kMostBuiltInSliders = 5;
+    // The most values a dialog has: a built-in effect's sliders, or a plugin filter's settings.
+    static constexpr int kMaxValues = std::max(kMostBuiltInSliders, int(DOODLEBOLD_MOST_FILTER_SETTINGS));
 
     EffectKind kind = EffectKind::Invert;
-    std::array<double, kMaxSliders> values{};
+    std::array<double, kMaxValues> values{};
     bool option = false;
     int mode = 0;
     std::uint32_t seed = 1;
+    std::shared_ptr<const PluginFilter> plugin;  // kind Plugin: the filter
 
     // The effect at its spec's starting values; a slider measured against the canvas starts at the centre of `canvas`.
     static EffectSettings start(EffectKind kind, QSize canvas = {});
+    // A plugin's filter at its settings' starting values.
+    static EffectSettings start(std::shared_ptr<const PluginFilter> filter);
     double value(int i) const { return values[static_cast<std::size_t>(i)]; }
     bool operator==(const EffectSettings&) const = default;
 };
@@ -95,9 +111,12 @@ enum Value : int {
 // True when the effect would leave every pixel as it is (Brightness and Contrast at 0, a blur of nothing).
 bool isIdentity(const EffectSettings& s);
 
-// Whether the effect works pixel by pixel, reading nothing around it (the colour effects and Add Noise).
-bool isPointEffect(EffectKind kind);
+// Whether the effect works pixel by pixel, reading nothing around it (the colour effects, Add Noise, and a plugin's filter with
+// no reach).
+bool isPointEffect(const EffectSettings& s);
 
+// The menu entry and dialog title: a built-in effect's, translated, or a plugin filter's own name.
+QString effectTitle(const EffectSettings& s);
 QString effectTitle(EffectKind kind);
 
 }

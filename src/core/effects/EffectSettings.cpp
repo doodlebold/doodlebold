@@ -1,5 +1,7 @@
 #include "core/effects/EffectSettings.h"
 
+#include "core/effects/PluginFilter.h"
+
 #include <QCoreApplication>
 
 #include <algorithm>
@@ -103,6 +105,15 @@ EffectSettings EffectSettings::start(EffectKind kind, QSize canvas) {
     return s;
 }
 
+EffectSettings EffectSettings::start(std::shared_ptr<const PluginFilter> filter) {
+    EffectSettings s;
+    s.kind = EffectKind::Plugin;
+    for (std::size_t i = 0; i < filter->settings().size(); ++i)
+        s.values[i] = filter->settings()[i].start;
+    s.plugin = std::move(filter);
+    return s;
+}
+
 bool isIdentity(const EffectSettings& s) {
     switch (s.kind) {
     case EffectKind::BrightnessContrast: return s.value(0) == 0 && s.value(1) == 0;
@@ -117,20 +128,26 @@ bool isIdentity(const EffectSettings& s) {
     case EffectKind::Invert:
     case EffectKind::Desaturate:
     case EffectKind::Posterize:
-    case EffectKind::GaussianBlur: return false;
+    case EffectKind::GaussianBlur:
+    case EffectKind::Plugin: return false;
     }
     return false;
 }
 
-bool isPointEffect(EffectKind kind) {
-    switch (kind) {
+bool isPointEffect(const EffectSettings& s) {
+    switch (s.kind) {
     case EffectKind::GaussianBlur:
     case EffectKind::MotionBlur:
     case EffectKind::RadialBlur:
     case EffectKind::UnsharpMask:
     case EffectKind::ChromaticAberration: return false;
+    case EffectKind::Plugin: return s.plugin->reach() == 0;
     default: return true;
     }
+}
+
+QString effectTitle(const EffectSettings& s) {
+    return s.kind == EffectKind::Plugin ? s.plugin->name() : effectTitle(s.kind);
 }
 
 QString effectTitle(EffectKind kind) {

@@ -22,8 +22,12 @@ inline constexpr std::uint32_t kMostLayers = 20000;
 inline constexpr std::int32_t kWidestLayer = 65536;
 
 // The protocol's version: a helper of another one is refused at its first answer. 2: the Description carries the plugin's
-// description and source address.
-inline constexpr std::uint32_t kProtocolVersion = 2;
+// description and source address. 3: it carries the plugin's filters, and Filter runs one.
+inline constexpr std::uint32_t kProtocolVersion = 3;
+
+// The most filters a plugin's description may hold, as many as formats (PluginLoader's kMaxFormatsPerPlugin): one that gives more is
+// described with none, and skipped.
+inline constexpr std::uint32_t kMostFilters = 64;
 
 // Pixels cross in bands of this many rows, so neither side holds a layer twice in full: a tile row's height.
 inline constexpr std::uint32_t kBandRows = 64;
@@ -47,8 +51,13 @@ enum class Message : std::uint32_t {
     Reply = 5,      // i32: the answer to SetCanvas, AddLayer, GetPlane and WriteBytes
     Band = 6,       // a band of a plane asked for with GetPlane: u32 first row, u32 rows, the values
     Quit = 7,
+    // u32 filter, i32 canvas width and height, i32 x, y, width, height, u32 seed, u32 count, the settings' f64 values, then the
+    // rectangle and its reach's pixels → SetError…, then FilterDone
+    Filter = 8,
     // The helper to Doodlebold.
-    Description = 101,  // u32 protocol, u32 API version, texts name, description and source, u32 count, each format's numbers and texts
+    // u32 protocol, u32 API version, texts name, description and source, u32 count, each format's numbers and texts, u32 count,
+    // each filter's (putFilter)
+    Description = 101,
     Recognized = 102,   // u8
     SetCanvas = 103,    // i32 width, i32 height, f64 ppi, u8[4] background → Reply
     AddLayer = 104,     // the layer's numbers and texts, then its planes as LayerBand messages → Reply
@@ -60,6 +69,7 @@ enum class Message : std::uint32_t {
     WriteBytes = 110,   // the bytes to append → Reply
     WriteDone = 111,    // i32 the plugin's result
     Failed = 112,       // text: the helper couldn't load the plugin or keep to its restrictions
+    FilterDone = 113,  // i32 the plugin's result, then, when it is DOODLEBOLD_OK, the rectangle's new pixels
 };
 
 // The planes GetPlane and LayerBand name.

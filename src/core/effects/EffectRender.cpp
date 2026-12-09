@@ -2,6 +2,9 @@
 
 #include "core/effects/ColorEffect.h"
 #include "core/effects/EffectSampling.h"
+#include "core/effects/PluginFilter.h"
+
+#include <QCoreApplication>
 
 #include <algorithm>
 #include <array>
@@ -79,10 +82,11 @@ float aberrationScale(const EffectSettings& s, QSize canvas) {
 
 }
 
-EffectRenderer::EffectRenderer(const EffectSource& source, const EffectSettings& settings)
+EffectRenderer::EffectRenderer(const EffectSource& source, const EffectSettings& settings, const std::atomic<bool>* cancelled)
     : m_source(source),
       m_settings(settings),
-      m_canvasOnly(!isPointEffect(settings.kind)),
+      m_cancelled(cancelled),
+      m_canvasOnly(!isPointEffect(settings)),
       m_grid(std::make_unique<TileGrid>(source.pixels, m_canvasOnly ? QRect(QPoint(0, 0), source.canvas) : QRect())) {
     if (settings.kind == EffectKind::GaussianBlur)
         m_blur = std::make_unique<BlurField>(*m_grid, settings.value(0));
@@ -109,6 +113,7 @@ QRect EffectRenderer::reachArea() const {
     switch (m_settings.kind) {
     case EffectKind::GaussianBlur: reach = m_blur->reach(); break;
     case EffectKind::UnsharpMask: return content & QRect(QPoint(0, 0), m_source.canvas);  // alpha stays: nothing appears round it
+    case EffectKind::Plugin: reach = m_settings.plugin->reach(); break;
     case EffectKind::MotionBlur: reach = m_settings.value(1) / 2 + 2; break;
     case EffectKind::RadialBlur: {
         const double half = m_settings.value(0) / 200;
@@ -135,7 +140,7 @@ void EffectRenderer::planTiles() {
         return;
     const SelectionMask* selection = m_source.selection ? &*m_source.selection : nullptr;
     const auto selected = [&](int tx, int ty) { return !selection || selection->tile(tx, ty); };
-    if (isPointEffect(m_settings.kind)) {
+    if (isPointEffect(m_settings)) {
         for (const auto& [coord, tile] : m_source.pixels.tiles())
             if (selected(coord.x, coord.y))
                 m_tiles.push_back(coord);
@@ -152,7 +157,7 @@ void EffectRenderer::planTiles() {
 
 TilePtr EffectRenderer::render(TileCoord c) const {
     TilePtr before = m_source.pixels.tileShared(c.x, c.y);
-    if (!before && (isPointEffect(m_settings.kind) || m_source.keepAlpha))
+    if (!before && (isPointEffect(m_settings) || m_source.keepAlpha))
         return before;  // these leave transparent pixels as they are
     auto effect = std::make_unique<Patch>();
     effectPatch(c, effect->data());
@@ -166,6 +171,7 @@ void EffectRenderer::effectPatch(TileCoord c, float* out) const {
     case EffectKind::RadialBlur: radialPatch(c, out); break;
     case EffectKind::ChromaticAberration: chromaticPatch(c, out); break;
     case EffectKind::UnsharpMask: unsharpPatch(c, out); break;
+    case EffectKind::Plugin: pluginPatch(c, out); break;
     default: pointPatch(c, out); break;
     }
 }
@@ -282,6 +288,121 @@ void EffectRenderer::unsharpPatch(TileCoord c, float* out) const {
 
 namespace {
 
+// A premultiplied pixel as format_plugin.h's straight 16-bit RGBA, into `out`.
+void toStraight(const float* p, std::uint16_t* out) {
+    const float a = std::clamp(p[3], 0.0f, 1.0f);
+    for (int ch = 0; ch < 3; ++ch)
+        out[ch] = a <= 0 ? 0 : static_cast<std::uint16_t>(std::clamp(p[ch] / a, 0.0f, 1.0f) * kChannelOne + 0.5f);
+    out[3] = static_cast<std::uint16_t>(a * kChannelOne + 0.5f);
+}
+
+// format_plugin.h's straight 16-bit RGBA as a premultiplied pixel, into `out`.
+void fromStraight(const std::uint16_t* p, float* out) {
+    const float a = static_cast<float>(p[3]) * kChannelToFloat;
+    for (int ch = 0; ch < 3; ++ch)
+        out[ch] = static_cast<float>(p[ch]) * kChannelToFloat * a;
+    out[3] = a;
+}
+
+}
+
+// The block of a plugin filter's tiles that `c` is in: the tiles kPluginBlockTiles a side whose first is a multiple of it.
+QRect EffectRenderer::pluginBlockOf(TileCoord c) const {
+    const int n = m_settings.plugin->reach() > 0 ? kPluginBlockTiles : 1;
+    const auto first = [n](int t) { return t >= 0 ? t / n * n : -((-t + n - 1) / n) * n; };
+    return QRect(first(c.x) * kS, first(c.y) * kS, n * kS, n * kS);
+}
+
+// A plugin's filter: a block of tiles and its reach as straight 16-bit RGBA, through the plugin's helper, kept while its tiles are
+// asked for. A pixel the filter gives back as it got it keeps its old value exactly, without the round trip through straight
+// alpha, so a filter that changes nothing changes nothing. After a failure, here or on another tile, the tile stays as it was.
+void EffectRenderer::pluginPatch(TileCoord c, float* out) const {
+    const QRect r = c.pixelRect();
+    m_grid->read(r, out);
+    const std::scoped_lock lock(m_blockMutex);
+    if (m_failed.load() || (m_cancelled && m_cancelled->load()))
+        return;
+    const QRect block = pluginBlockOf(c);
+    if (block != m_block.rect && !runPluginBlock(block))
+        return;
+    const int reach = m_settings.plugin->reach();
+    const int inWidth = block.width() + 2 * reach;
+    for (int i = 0; i < kTilePixels; ++i) {
+        const int x = r.left() + i % kS - block.left(), y = r.top() + i / kS - block.top();
+        const std::uint16_t* mine = m_block.out.data() + static_cast<std::size_t>(y * block.width() + x) * 4;
+        const std::uint16_t* got = m_block.in.data() + static_cast<std::size_t>((y + reach) * inWidth + x + reach) * 4;
+        if (!std::equal(mine, mine + 4, got))
+            fromStraight(mine, out + i * 4);
+    }
+}
+
+bool EffectRenderer::runPluginBlock(const QRect& block) const {
+    const int reach = m_settings.plugin->reach();
+    const QRect around = block.adjusted(-reach, -reach, reach, reach);
+    const std::size_t count = static_cast<std::size_t>(around.width()) * static_cast<std::size_t>(around.height());
+    std::vector<float> read(count * 4);
+    m_grid->read(around, read.data());
+    m_block.rect = QRect();
+    m_block.in.resize(count * 4);
+    for (std::size_t i = 0; i < count; ++i)
+        toStraight(read.data() + i * 4, m_block.in.data() + i * 4);
+    io::PluginHost::FilterCall call;
+    call.canvasWidth = m_source.canvas.width(), call.canvasHeight = m_source.canvas.height();
+    call.x = block.x(), call.y = block.y(), call.width = block.width(), call.height = block.height();
+    call.reach = reach;
+    call.seed = m_settings.seed;
+    call.settings.assign(m_settings.values.begin(),
+                         m_settings.values.begin() + static_cast<std::ptrdiff_t>(m_settings.plugin->settings().size()));
+    call.pixels = m_block.in.data();
+    call.cancelled = m_cancelled;
+    QString why;
+    if (const int code = m_settings.plugin->apply(call, m_block.out, why); code != DOODLEBOLD_OK) {
+        if (code != PluginFilter::kCancelled)
+            fail(code, why);
+        return false;
+    }
+    m_block.rect = block;
+    return true;
+}
+
+void EffectRenderer::order(std::vector<TileCoord>& tiles, const QRect& focus) const {
+    orderTiles(tiles, focus);
+    if (m_settings.kind != EffectKind::Plugin || m_settings.plugin->reach() == 0)
+        return;
+    // A block's tiles one after another, the blocks in the order of their first tile: each block goes through the helper once.
+    std::vector<std::pair<QRect, std::size_t>> firstOf;
+    const auto rankOf = [&](TileCoord c) {
+        const QRect block = pluginBlockOf(c);
+        for (const auto& [rect, rank] : firstOf)
+            if (rect == block)
+                return rank;
+        firstOf.emplace_back(block, firstOf.size());
+        return firstOf.back().second;
+    };
+    std::vector<std::pair<std::size_t, TileCoord>> ranked;
+    ranked.reserve(tiles.size());
+    for (const TileCoord c : tiles)
+        ranked.emplace_back(rankOf(c), c);
+    std::ranges::stable_sort(ranked, {}, &std::pair<std::size_t, TileCoord>::first);
+    for (std::size_t i = 0; i < tiles.size(); ++i)
+        tiles[i] = ranked[i].second;
+}
+
+void EffectRenderer::fail(int code, const QString& why) const {
+    const std::scoped_lock lock(m_failureMutex);
+    if (m_failed.exchange(true))
+        return;  // the first failure says why
+    m_failure =
+        why.isEmpty() ? QCoreApplication::translate("Effects", "%1 failed (error %2).").arg(m_settings.plugin->name()).arg(code) : why;
+}
+
+QString EffectRenderer::failure() const {
+    const std::scoped_lock lock(m_failureMutex);
+    return m_failure;
+}
+
+namespace {
+
 // One row of a tile: the old pixels moved towards the effect's by the selection's coverage. Returns whether any of it is
 // left (not fully transparent).
 bool mixRow(const float* old, const float* effect, const std::uint16_t* coverage, Channel* dst) {
@@ -352,7 +473,9 @@ TiledImage renderEffect(const EffectSource& source, const EffectSettings& settin
     EffectRenderer renderer(source, settings);
     renderer.prepare(nullptr);
     TiledImage out = source.pixels;
-    for (const TileCoord c : renderer.tiles())
+    std::vector<TileCoord> tiles = renderer.tiles();
+    renderer.order(tiles, QRect());
+    for (const TileCoord c : tiles)
         out.setTile(c.x, c.y, renderer.render(c));
     return out;
 }

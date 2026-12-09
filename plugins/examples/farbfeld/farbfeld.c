@@ -141,6 +141,8 @@ static const doodlebold_plugin plugin = {
     formats,
     "Opens and saves farbfeld pictures: one flattened image at 16 bits a channel. The example plugin.",
     "https://github.com/doodlebold/doodlebold/tree/main/plugins/examples/farbfeld",
+    0,
+    NULL,
 };
 
 DOODLEBOLD_PLUGIN_EXPORT const doodlebold_plugin* doodlebold_plugin_entry(uint32_t program_api_version) {

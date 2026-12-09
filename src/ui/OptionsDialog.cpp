@@ -125,9 +125,16 @@ QTableWidgetItem* nameCell(const io::FoundPlugin& plugin) {
 
 // What the plugin adds, by type, with the formats themselves in the tip.
 QTableWidgetItem* typeCell(const io::PluginSummary& summary) {
-    if (summary.formats.isEmpty())
-        return textCell(tr("None"), tr("Adds no format: each one it has was skipped (see the notes at start)."));
-    return textCell(tr("File format"), summary.formats.join(QLatin1Char('\n')));
+    if (summary.formats.isEmpty() && summary.filters.isEmpty())
+        return textCell(tr("None"), tr("Adds no format or filter: each one it has was skipped (see the notes at start)."));
+    QStringList types, added = summary.formats;
+    if (!summary.formats.isEmpty())
+        types << tr("File format");
+    if (!summary.filters.isEmpty())
+        types << tr("Filter");
+    for (const QString& filter : summary.filters)
+        added << tr("Effects › %1").arg(filter);
+    return textCell(types.join(QStringLiteral(", ")), added.join(QLatin1Char('\n')));
 }
 
 // A plugin's source address: a link only when it is https, with no user name before the host (github.com@elsewhere.example would

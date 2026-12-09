@@ -2,9 +2,12 @@
 
 #include "core/document/Document.h"
 #include "core/effects/EffectSession.h"
+#include "core/effects/PluginFilter.h"
 #include "ui/EffectDialog.h"
 
+#include <QLabel>
 #include <QProgressDialog>
+#include <QRandomGenerator>
 #include <QWidget>
 
 namespace doodlebold {
@@ -24,32 +27,48 @@ EffectDialog* EffectController::dialog() const {
 }
 
 void EffectController::run(EffectKind kind, Document* doc) {
-    if (!doc || isBusy())
+    if (!begin(EffectSettings::start(kind, doc ? doc->size() : QSize()), doc))
         return;
+    if (effectSpec(kind).sliders.empty())
+        applyAtOnce();
+    else
+        openDialog(new EffectDialog(kind, m_doc->size(), m_window));
+}
+
+void EffectController::runFilter(std::shared_ptr<const PluginFilter> filter, Document* doc) {
+    EffectSettings start = EffectSettings::start(filter);
+    start.seed = QRandomGenerator::global()->generate();  // new each time, as its dialog's would be (format_plugin.h)
+    if (!begin(start, doc))
+        return;
+    if (filter->settings().empty())
+        applyAtOnce();
+    else
+        openDialog(new EffectDialog(filter, m_window));
+}
+
+bool EffectController::begin(const EffectSettings& start, Document* doc) {
+    if (!doc || isBusy())
+        return false;
     if (doc->isPainting()) {
         emit refused(EditError::StrokeInProgress);
-        return;
+        return false;
     }
     if (doc->maskTarget()) {
         emit message(tr("Effects change a layer's own pixels: click its thumbnail rather than its mask."));
-        return;
+        return false;
     }
-    auto begun = EffectSession::begin(*doc, EffectSettings::start(kind, doc->size()));
+    auto begun = EffectSession::begin(*doc, start);
     if (!begun) {
         emit refused(begun.error());
-        return;
+        return false;
     }
     m_doc = doc;
     m_session = begun.value();
     m_session->setFocus(m_focus ? m_focus() : QRect());
-    if (effectSpec(kind).sliders.empty())
-        applyAtOnce();
-    else
-        openDialog(kind);
+    return true;
 }
 
-void EffectController::openDialog(EffectKind kind) {
-    auto* dlg = new EffectDialog(kind, m_doc->size(), m_window);
+void EffectController::openDialog(EffectDialog* dlg) {
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     m_dialog = dlg;
     connect(dlg, &EffectDialog::settingsChanged, this, [this](const EffectSettings& s) {
@@ -72,8 +91,9 @@ void EffectController::openDialog(EffectKind kind) {
 void EffectController::applyAtOnce() {
     m_applying = true;
     m_session->setPreview(false);
-    if (m_session->waitForResult(std::chrono::milliseconds(kQuietWaitMs))) {
-        finish();
+    if (m_session->waitForResult(std::chrono::milliseconds(kQuietWaitMs)) || stopIfFailed()) {
+        if (m_session)
+            finish();
         return;
     }
     showProgress();
@@ -98,6 +118,8 @@ void EffectController::tick() {
         return;
     }
     const bool complete = m_session->update();
+    if (stopIfFailed())
+        return;
     if (!m_applying)
         return;
     if (complete)
@@ -115,8 +137,11 @@ void EffectController::showProgress() {
     if (!m_progress) {
         auto* p = new QProgressDialog(m_window);
         p->setObjectName(QStringLiteral("effectProgressDialog"));
-        p->setWindowTitle(effectTitle(m_session->settings().kind));
-        p->setLabelText(tr("Applying %1 …").arg(effectTitle(m_session->settings().kind)));
+        const QString title = effectTitle(m_session->settings());
+        p->setWindowTitle(title);
+        auto* label = new QLabel(tr("Applying %1 …").arg(title), p);
+        label->setTextFormat(Qt::PlainText);  // a plugin filter's name is the plugin's own text
+        p->setLabel(label);
         p->setRange(0, 100);
         p->setMinimumDuration(0);
         p->setAutoClose(false);
@@ -127,6 +152,16 @@ void EffectController::showProgress() {
         p->open();
     }
     m_progress->setValue(static_cast<int>(progress * 100));
+}
+
+bool EffectController::stopIfFailed() {
+    const QString why = m_session ? m_session->failure() : QString();
+    if (why.isEmpty())
+        return false;
+    const QString title = effectTitle(m_session->settings());
+    abort();
+    emit message(tr("%1 stopped, and the layer is as it was: %2").arg(title, why));
+    return true;
 }
 
 void EffectController::finish() {

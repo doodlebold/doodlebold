@@ -21,3 +21,4 @@ endfunction()
 # The example, built into the "plugins" folder next to the program, where a build run from its folder finds it. It isn't
 # installed: packages hold only the program.
 doodlebold_add_format_plugin(farbfeld OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:doodlebold>/plugins" SOURCES examples/farbfeld/farbfeld.c)
+doodlebold_add_format_plugin(sepia OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:doodlebold>/plugins" SOURCES examples/sepia/sepia.c)

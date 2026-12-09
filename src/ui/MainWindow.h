@@ -143,6 +143,7 @@ private:
     void registerCanvasCommands();
     void registerLayerCommands();
     void registerEffectCommands();
+    void showFilterMenus();
     void registerSelectionCommands();
     void registerViewCommands();
     void registerWindowCommands();
@@ -243,6 +244,10 @@ private:
     DocumentTabs* m_tabs;
     ToastStack* m_toasts = nullptr;
     io::PluginLoadReport m_plugins;
+    // The loaded plugins' filters in Effects (showFilterMenus): the separator over them, a submenu for each plugin, and their commands.
+    QAction* m_filterSeparator = nullptr;
+    std::vector<QMenu*> m_filterMenus;
+    QStringList m_filterCommands;
     bool m_startedWithoutPlugins = false;
     FileController* m_files = nullptr;
     AppOptions* m_options = nullptr;
