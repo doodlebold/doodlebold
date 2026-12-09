@@ -475,17 +475,6 @@ void MainWindow::registerWindowCommands() {
                                                                       {"window.swatches.large", SwatchSize::Large}}};
     for (const auto& [id, size] : sizes)
         bind(id, [this, size] { m_colorAssets->setSwatchSize(size); }, Enable::Always);
-    const std::array<std::pair<const char*, QDockWidget*>, 4> separate = {{{"window.separate.toolPanel", m_toolsDock},
-                                                                           {"window.separate.colorPanel", m_colorDock},
-                                                                           {"window.separate.layerPanel", m_layersDock},
-                                                                           {"window.separate.navigatorPanel", m_navigatorDock}}};
-    for (const auto& [id, dock] : separate) {
-        bindCheck(id, false, [dock](bool on) { dock->setFloating(on); });
-        connect(dock, &QDockWidget::topLevelChanged, this, [this, id](bool floating) {
-            if (QAction* a = command(QString::fromLatin1(id)))
-                a->setChecked(floating);
-        });
-    }
     bindCheck("window.colorToolRight", false, [this](bool) { arrangeDocks(); });
     bindCheck("window.navigatorLayerRight", false, [this](bool) { arrangeDocks(); });
     bind("window.resetPanelLayout", [this] { resetPanelLayout(); }, Enable::Always);
@@ -494,8 +483,6 @@ void MainWindow::registerWindowCommands() {
 }
 
 void MainWindow::resetPanelLayout() {
-    for (QDockWidget* d : {m_navigatorDock, m_colorDock, m_toolsDock, m_layersDock})
-        d->setFloating(false);
     for (const char* id : {"window.colorToolRight", "window.navigatorLayerRight"})
         if (QAction* side = command(QString::fromLatin1(id))) {
             const QSignalBlocker once(side);  // one arrangement below, not one for each side
@@ -521,11 +508,6 @@ void MainWindow::fitColorDock() {
         for (QLayout* l : {m_colorDock->widget()->layout(), m_colorDock->layout(), layout()})
             l->activate();
     };
-    if (m_colorDock->isFloating()) {
-        relayout();
-        m_colorDock->resize(m_colorDock->width(), m_colorDock->sizeHint().height());
-        return;
-    }
     const QSize chrome = static_cast<PanelCard*>(m_colorDock->widget())->chrome();
     const int views = colorViewsShown();
     const std::vector<QSize> before = m_colorLayouts.value(views);
@@ -575,7 +557,6 @@ int MainWindow::colorViewsShown() const {
 
 void MainWindow::bindColorPanel() {
     connect(m_colorPanel, &ColorPanel::sizeWanted, this, &MainWindow::fitColorDock, Qt::QueuedConnection);
-    connect(m_colorDock, &QDockWidget::topLevelChanged, this, &MainWindow::fitColorDock, Qt::QueuedConnection);
     // Only when the set of views changes: a second fit of the same set (a view that settles a moment later) would keep its
     // half-fitted sizes and give them back.
     connect(m_colorPanel, &ColorPanel::heightChanging, this, [this] {

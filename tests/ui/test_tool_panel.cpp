@@ -1334,16 +1334,8 @@ TEST_F(ToolWindowTest, SavedToolsAreLoadedAtStartUp) {
 TEST_F(ToolWindowTest, DockedPanelsHaveNoTitleBars) {
     const auto docks = window->findChildren<QDockWidget*>();
     ASSERT_GE(docks.size(), 4);
-    for (QDockWidget* d : docks) {
-        if (!d->isFloating()) {
-            EXPECT_NE(d->titleBarWidget(), nullptr) << qPrintable(d->objectName());
-        }
-    }
-    QDockWidget* tools = window->findChild<QDockWidget*>("toolsDock");
-    tools->setFloating(true);
-    EXPECT_EQ(tools->titleBarWidget(), nullptr);
-    tools->setFloating(false);
-    EXPECT_NE(tools->titleBarWidget(), nullptr);
+    for (QDockWidget* d : docks)
+        EXPECT_NE(d->titleBarWidget(), nullptr) << qPrintable(d->objectName());
 }
 
 // Feedback: "The tip options for tools shows off view. Verify that this is also fixed for texture." Every row of the tip shape's and the
