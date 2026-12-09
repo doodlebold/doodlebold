@@ -225,6 +225,31 @@ TEST_F(OptionsTest, ThePluginsPageSwitchesEachPluginFoundForTheNextStart) {
     EXPECT_EQ(io::savedPluginChoice(QStringLiteral("bb22")), io::PluginChoice::Allowed);
 }
 
+// A plugin that has loaded stays in the running program, so turning one off tells the user to restart; turning one on asks nothing.
+TEST_F(OptionsTest, TurningAPluginOffSaysItTakesEffectAfterARestart) {
+    const io::FoundPlugin allowed{QStringLiteral("/plugins/libone.so"), QStringLiteral("mm33"), io::PluginChoice::Allowed};
+    const io::FoundPlugin refused{QStringLiteral("/plugins/libtwo.so"), QStringLiteral("nn44"), io::PluginChoice::Refused};
+    OptionsDialog dlg(AppOptions::Values{});
+    dlg.addPluginsPage({allowed, refused});
+    auto* table = find<QTableWidget>(&dlg, "pluginTable");
+    ASSERT_TRUE(table);
+    EXPECT_EQ(dlg.findChild<QMessageBox*>(QStringLiteral("pluginRestartNotice")), nullptr) << "nothing said before a change";
+
+    table->item(1, kEnabledColumn)->setCheckState(Qt::Checked);
+    EXPECT_EQ(dlg.findChild<QMessageBox*>(QStringLiteral("pluginRestartNotice")), nullptr) << "turning one on asks nothing";
+
+    table->item(0, kEnabledColumn)->setCheckState(Qt::Unchecked);
+    auto* notice = dlg.findChild<QMessageBox*>(QStringLiteral("pluginRestartNotice"));
+    ASSERT_TRUE(notice);
+    EXPECT_TRUE(notice->isVisible());
+    EXPECT_TRUE(notice->text().contains(QStringLiteral("Restart Doodlebold")));
+    EXPECT_EQ(io::savedPluginChoice(allowed.hash), io::PluginChoice::Refused) << "kept at once, whatever the notice";
+    EXPECT_TRUE(test::saveScreenshot(notice->grab(), QStringLiteral("options_plugin_restart")));
+    notice->accept();
+    for (const QString& hash : {allowed.hash, refused.hash})
+        io::savePluginChoice(hash, QString(), io::PluginChoice::Unasked);
+}
+
 // One table, a plugin a row, with what it said of itself the last time it loaded; one never loaded shows its file name. A plugin's
 // texts are plain text, and only an https address is a link, written out in full.
 TEST_F(OptionsTest, ThePluginsPageListsPluginsInATableInTheirOwnWords) {

@@ -22,6 +22,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -172,6 +173,18 @@ void addPluginRow(QTableWidget* table, int row, const io::FoundPlugin& plugin) {
         table->setCellWidget(row, LinkColumn, link);
 }
 
+// Turning a plugin off is kept at once, but a plugin that has loaded can't be taken out of the running program, so the user is told
+// it stays until the next start. Not waited for: the switch has already been saved.
+void tellToRestart(QWidget* parent) {
+    auto* box = new QMessageBox(QMessageBox::Information, tr("Plugins"),
+                                tr("Restart Doodlebold for this to take effect: a plugin that has loaded stays until Doodlebold "
+                                   "starts again."),
+                                QMessageBox::Ok, parent);
+    box->setObjectName(QStringLiteral("pluginRestartNotice"));
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
+}
+
 // Every plugin found at start, one a row. A switch's change is kept at once, by the file's contents (io::savePluginChoice).
 QTableWidget* pluginTable(const std::vector<io::FoundPlugin>& found) {
     auto* table = new QTableWidget(int(found.size()), PluginColumnCount);
@@ -195,8 +208,10 @@ QTableWidget* pluginTable(const std::vector<io::FoundPlugin>& found) {
         if (item->column() != EnabledColumn)
             return;
         const io::FoundPlugin& plugin = found[std::size_t(item->row())];
-        io::savePluginChoice(plugin.hash, plugin.path,
-                             item->checkState() == Qt::Checked ? io::PluginChoice::Allowed : io::PluginChoice::Refused);
+        const bool on = item->checkState() == Qt::Checked;
+        io::savePluginChoice(plugin.hash, plugin.path, on ? io::PluginChoice::Allowed : io::PluginChoice::Refused);
+        if (!on)
+            tellToRestart(item->tableWidget()->window());
     });
     return table;
 }
