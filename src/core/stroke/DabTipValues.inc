@@ -110,8 +110,12 @@ constexpr std::int64_t kParallelPixels = 4096;
 // px kept inside a solid reach, so rounding can never take a pixel past where it's whole, as StampTip's kDeepMargin
 constexpr float kSolidMargin = 1.0f / 1024.0f;
 // A dab is laid on the workers in bands of rows of a tile, so a dab of a few tiles still keeps them busy. Reason for 16 not
-// recorded.
+// recorded for the Brush; the event-laid Marker's tiles take the same bands, timed against 4, 8 and 32 (dab-tip.md).
 constexpr int kRowsPerJob = 16;
+// The event-laid Marker cuts its tiles into bands only while an event reaches at most this many tiles a pool thread: past it the
+// tiles alone keep the workers busy, and the bands save less of the wait for the slowest tile than their own work costs. Modelled
+// over 4 to 15 threads and timed against 8 (dab-tip.md).
+constexpr std::size_t kMarkerBandsUpToTilesPerThread = 4;
 // A brush shape's dab goes to the workers from this many pixels, in bands of kPictureRowsPerJob rows.
 constexpr std::int64_t kParallelPicturePixels = 256;
 constexpr int kPictureRowsPerJob = 2;
