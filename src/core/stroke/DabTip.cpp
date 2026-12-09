@@ -29,6 +29,7 @@
 #include <functional>
 #include <limits>
 #include <numbers>
+#include <span>
 #include <utility>
 
 // docs/brush-engine/dab-tip.md says what the named values here are for and how they were chosen.

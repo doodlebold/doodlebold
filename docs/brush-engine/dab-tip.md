@@ -222,6 +222,55 @@ empty there when any of the pickup lies off it.
 **How it was chosen.** Fitted to the reference's drag-out readings: dragged out of red at alpha 1 and 2 the Brush lays within 0.2
 of a level of the reference, and any value from 515/65535 to 770/65535 fits.
 
+### `kRowsPerJob`
+
+**What it does.** A dab laid on the workers is cut into bands of this many rows of a tile, one job each, so a dab over a few tiles
+still keeps every worker busy. Bands are used by the Brush's round dabs (`layOnWorkers`, the grids), and by the event-laid
+Marker's tiles (`layEvent`) while an event reaches few tiles (`kMarkerBandsUpToTilesPerThread`). A Marker tile that one mask and
+top cover whole stays one job. Each pixel reads and writes only its own values, and a Marker tile's stamps are decided for the
+whole tile, so the pixels are the same however the bands are shared.
+
+**How it was chosen.** For the Brush, 16 is older than these notes, and no reason was recorded. For the Marker it was timed on
+2026-12-08 against 4, 8 and 32. The test was stroke 6 crossing 15000 px, `--live`, with the Round Bristle Marker at 150 px,
+about 14 tiles an event, bands on every event. Main and each band height were taken in turns on a quiet machine, two runs each.
+The figures are how far the ink is behind the pen, as a median:
+
+| Rows a band | 15 threads | 4 threads | CPU s, 15 threads |
+| --- | --- | --- | --- |
+| One job a tile (before) | 1,241 / 1,252 ms | 1,428 / 1,396 ms | 17.1 |
+| 4 | 303 / 302 ms | 1,275 / 1,277 ms | 20.8 |
+| 8 | 338 / 429 ms | 1,262 / 1,232 ms | 20.3 |
+| 16 | 365 / 361 ms | 1,262 / 1,245 ms | 19.5 |
+| 32 | 559 / 549 ms | 1,305 / 1,288 ms | 18.5 |
+
+- 4 rows is ahead only for the large bristle Markers on many threads.
+- 4 rows costs more CPU everywhere, and on 2 threads it is 6 to 9 % further behind than one job a tile was.
+- So the Marker shares the Brush's 16.
+
+### `kMarkerBandsUpToTilesPerThread`
+
+**What it does.** The event-laid Marker cuts its tiles into bands of `kRowsPerJob` rows only while an event reaches at most this
+many tiles for each of the pool's threads. With more tiles, the tiles alone keep the workers busy: each is one job, which decides
+its stamps itself, as before bands. An event that isn't laid on the workers is never cut.
+
+**How it was chosen.** On 2026-12-08, a build that timed every tile job and every 16 rows within it modelled how much bands
+would shorten each event's wait for its slowest tile. The test was stroke 6 crossing 15000 px, with the Round Bristle Marker at
+150 to 1000 px and the plain Marker at 500 and 1500 px, on 4, 8 and 15 threads. The saving depends on tiles per thread, and is
+about the same at every size:
+
+| Tiles per thread | up to 1 | up to 1.5 | up to 2 | up to 3 | up to 4 | up to 6 | up to 8 | up to 16 | more |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Wait saved | 34–64 % | 34–51 % | 22–31 % | 11–21 % | 9–14 % | 5–8 % | 3–6 % | 2–3 % | 0–1 % |
+
+- Without a gate, the plain 1500 px Marker on 4 threads fell from 71 to 425 ms behind the pen: there the bands bring work and no
+  idle worker to take it.
+- 4 and 8 were then timed against each other and against main, two runs each:
+  - On 2 threads, the 150 px bristle Marker was level with main at 4 and 0.5 to 2.8 % behind it at 8, using 2 % more CPU.
+  - At 300 px on 8 threads, 8 was 1 to 7 % ahead of 4.
+  - At 300 px on 4 threads, 4 was 1 to 3 % behind main and 8 level.
+  - At 500 px on 15 threads, all three were level.
+- 4 keeps every case timed within about 3 % of main and follows the model, so it was kept.
+
 ### `kPictureRowsPerJob`
 
 **What it does.** A brush shape's dab (StampTip::pictureStamps) goes to the workers from this many pixels, in bands of
