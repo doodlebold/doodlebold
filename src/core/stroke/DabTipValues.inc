@@ -107,6 +107,10 @@ constexpr double kSmudgeMostShare =
 // runs along, as the mock's is; the other tools' marks are centred on the stroke itself.
 constexpr double kSmudgeCentreShift = 0.5;  // px
 constexpr std::int64_t kParallelPixels = 4096;
+// px: a pickup place this far past a stamp's outer end, by its squared distance, is passed over without working out its distance
+// (averageOverMask). Any margin above double's rounding there (about 1e-11 px at 100000 px) passes over the same places; this one
+// is as small as kSolidMargin.
+constexpr double kPickUpPastOuter = 1.0 / 1024.0;
 // px kept inside a solid reach, so rounding can never take a pixel past where it's whole, as StampTip's kDeepMargin
 constexpr float kSolidMargin = 1.0f / 1024.0f;
 // A dab is laid on the workers in bands of rows of a tile, so a dab of a few tiles still keeps them busy. Reason for 16 not
