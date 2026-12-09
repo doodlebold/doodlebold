@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+
 using namespace doodlebold;
 
 namespace {
@@ -138,5 +140,71 @@ TEST(Projection, AReducedLevelComingBackShowsWhatAFreshOneDoes) {
     for (const int level : {2, 3, 1}) {
         Projection fresh(size, paper);
         EXPECT_EQ(kept.reducedImage(s, level), fresh.reducedImage(s, level)) << level;
+    }
+}
+
+namespace {
+
+// Sizes whose last block is part off the canvas, as 12033 x 12021 is at 16 (1 and 5 pixels left over), and one that ends on a block.
+const QSize kEdgeSizes[] = {{81, 69}, {16 * 7 + 1, 16 * 5 + 5}, {130, 67}, {128, 128}};
+
+// Every pixel of `reduced` that isn't `want`, as "(x, y)" for a failure message, the first few.
+std::string pixelsOtherThan(const QImage& reduced, QRgb want) {
+    std::string out;
+    int count = 0;
+    for (int y = 0; y < reduced.height(); ++y)
+        for (int x = 0; x < reduced.width(); ++x)
+            if (reduced.pixel(x, y) != want && count++ < 6)
+                out += " (" + std::to_string(x) + ", " + std::to_string(y) + ") " + QColor(reduced.pixel(x, y)).name().toStdString();
+    return count == 0 ? out : std::to_string(count) + " pixels:" + out;
+}
+
+}
+
+// A layer filled flat shows flat at every zoomed-out level, its last row and column too, where a block is part off the canvas:
+// that block is the average of the canvas pixels in it, not of the whole block with the paper filling what lies past the edge.
+TEST(Projection, AReducedLevelsLastRowAndColumnAreTheCanvasPixelsAverage) {
+    for (const QSize& size : kEdgeSizes) {
+        LayerStack s(size);
+        addFilled(s, QColor(0, 68, 71));
+        const QRgb want = render(s).pixel(0, 0);
+        for (int level = 1; level <= 6; ++level) {
+            Projection projection(size, CanvasBackground::fromPaper(Qt::white));
+            EXPECT_EQ(pixelsOtherThan(projection.reducedImage(s, level), want), "")
+                << size.width() << " x " << size.height() << ", level " << level;
+        }
+    }
+}
+
+// What a layer keeps past the canvas's edge is left out of the last blocks: they show the canvas's own pixels.
+TEST(Projection, AReducedLevelLeavesOutWhatLiesPastTheCanvasEdge) {
+    for (const QSize& size : kEdgeSizes) {
+        LayerStack s(size);
+        const LayerId layer = addFilled(s, QColor(0, 68, 71));
+        const QRgb want = render(s).pixel(0, 0);
+        QImage past(Tile::kSize, Tile::kSize, QImage::Format_ARGB32);
+        past.fill(QColor(255, 0, 0));
+        s.find(layer)->pixels.writeImage(past, QPoint(size.width(), 0));
+        s.find(layer)->pixels.writeImage(past, QPoint(0, size.height()));
+        for (int level = 1; level <= 6; ++level) {
+            Projection projection(size, CanvasBackground::fromPaper(Qt::white));
+            EXPECT_EQ(pixelsOtherThan(projection.reducedImage(s, level), want), "")
+                << size.width() << " x " << size.height() << ", level " << level;
+        }
+    }
+}
+
+// A mask is 0 past the canvas's edge: over all of the canvas, it leaves the last blocks as covered as the rest.
+TEST(Projection, AReducedLevelsMaskCoversTheLastBlocksWhole) {
+    for (const QSize& size : kEdgeSizes) {
+        LayerStack s(size);
+        const LayerId layer = addFilled(s, QColor(0, 68, 71));
+        s.find(layer)->mask = uniformMask(size, SelectionMask::kOne);
+        const QRgb want = render(s).pixel(0, 0);
+        for (int level = 1; level <= 6; ++level) {
+            Projection projection(size, CanvasBackground::fromPaper(Qt::white));
+            EXPECT_EQ(pixelsOtherThan(projection.reducedImage(s, level), want), "")
+                << size.width() << " x " << size.height() << ", level " << level;
+        }
     }
 }

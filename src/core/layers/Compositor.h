@@ -38,8 +38,14 @@ public:
     };
     static void renderDisplayTilesReduced(const LayerStack& stack, const std::vector<QPoint>& tiles, const CanvasBackground& background,
                                           int level, QImage* out, const ReducedOverride* override = nullptr);
-    // A tile averaged over blocks of 2^level pixels a side: (64 >> level)^2 pixels of four floats, premultiplied, 0 to 1.
-    static void reduceTile(const Tile& tile, int level, float* out);
+    // Tile `at` averaged over blocks of 2^level pixels a side: (64 >> level)^2 pixels of four floats, premultiplied, 0 to 1. A block
+    // part off a canvas `canvas` in size is the average of its pixels on it: what a layer keeps past the edge is left out.
+    static void reduceTile(const Tile& tile, TileCoord at, const QSize& canvas, int level, float* out);
+    // The columns and rows of tile `at` on a canvas `canvas` in size, from the tile's top-left: all 64 x 64 inside it, fewer along its
+    // right and bottom edge, none off it.
+    static QSize tileOnCanvas(TileCoord at, const QSize& canvas);
+    // How many of the `onCanvas` pixels (tileOnCanvas) a block of 2^level a side at block column x, row y of its tile holds.
+    static int blockPixelsOnCanvas(const QSize& onCanvas, int level, int x, int y);
     // The same canvas as renderOpaque() draws, at the layers' own precision: fully opaque tiles. For exports that keep more than 8 bits.
     static TiledImage flattenOverPaper(const LayerStack& stack, const QColor& paper);
     // The composite of `nodes` (bottom → top) over transparency, as a tiled image (Merge Down). Where the nodes are not opaque
