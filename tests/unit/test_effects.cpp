@@ -7,6 +7,9 @@
 #include <chrono>
 #include <cmath>
 #include <numbers>
+#include <optional>
+#include <set>
+#include <thread>
 
 #include <gtest/gtest.h>
 
@@ -581,4 +584,219 @@ TEST(EffectSession, ALargeLayerDoesNotHoldUpTheCaller) {
     ASSERT_TRUE(session->waitForResult(120s));
     EXPECT_DOUBLE_EQ(session->progress(), 1.0);
     must(session->commit());
+}
+
+// While a slider is dragged: a layer of one colour, large enough that a Brightness job is still running when the next value
+// comes, and the values the slider passes.
+namespace {
+
+const QSize kDragLayer(2048, 2048);
+const QColor kDragColour(90, 120, 160);
+constexpr double kDragValues[] = {-40, 40, -20, 20, -60, 60};
+
+// Sets how long a job may run and still be shown whole for one test, so whether a job is young doesn't depend on the
+// machine's speed.
+class WholeWithin {
+public:
+    explicit WholeWithin(std::chrono::milliseconds limit) { EffectSession::setWholeWithinForTesting(limit); }
+    ~WholeWithin() { EffectSession::setWholeWithinForTesting(EffectSession::kWholeWithin); }
+    WholeWithin(const WholeWithin&) = delete;
+    WholeWithin& operator=(const WholeWithin&) = delete;
+};
+
+EffectSettings brightness(double value) {
+    return settings(EffectKind::BrightnessContrast, {value, 0});
+}
+
+// What each tile of the layer shows, one pixel of it: a whole result is one colour, a mix of two values is two.
+std::set<std::array<Channel, 4>> tileColours(const TiledImage& image) {
+    std::set<std::array<Channel, 4>> out;
+    for (int y = 0; y < kDragLayer.height(); y += Tile::kSize)
+        for (int x = 0; x < kDragLayer.width(); x += Tile::kSize)
+            out.insert(image.pixel(x, y));
+    return out;
+}
+
+// The drag layer: one colour, and a dot of its own in each tile (not where tileColours looks), so no two tiles are the same and a
+// job works each out by itself.
+void fillDragLayer(Document& doc) {
+    const LayerId id = doc.currentLayerId();
+    must(doc.fillLayer(id, kDragColour));
+    TiledImage* pixels = doc.paintTarget(id).value();
+    int k = 0;
+    for (int y = 0; y < kDragLayer.height(); y += Tile::kSize)
+        for (int x = 0; x < kDragLayer.width(); x += Tile::kSize, ++k)
+            pixels->fill(QRect(x + 1, y + 1, 1, 1), QColor::fromRgb(QRgb(0xff000000u | unsigned(k))));
+}
+
+// The colour the drag layer shows at `value`.
+std::array<Channel, 4> draggedColour(double value) {
+    EffectSource one = source(QSize(Tile::kSize, Tile::kSize));
+    one.pixels.fill(kDragColour);
+    return renderEffect(one, brightness(value)).pixel(0, 0);
+}
+
+constexpr int kChanges = 40;  // values the slider passes
+const double kNewest = kDragValues[(kChanges - 1) % std::size(kDragValues)];
+
+struct Dragged {
+    int looks = 0;
+    int mixed = 0;    // looks that found tiles of two values
+    int unknown = 0;  // looks that found a colour no value gives
+    int waited = 0;   // values that waited for a running job
+    int stillWaiting = 0;  // values still waiting after the updates before the next
+};
+
+// Until a job has planned its tiles it may be large, and a new value stops it: tests that want a value to meet a running job
+// wait for this, so how fast the machine plans doesn't decide what they test.
+void waitUntilPlanned(const EffectSession& session) {
+    const auto until = std::chrono::steady_clock::now() + 30s;
+    while (session.tileCount() < 0 && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(100us);
+}
+
+// The slider passes kChanges values, each once the job it meets has planned its tiles; between two, the layer is updated and
+// looked at over and over, so a job's tiles shown before it finished are seen. A job on the drag layer takes longer than this,
+// so the next value comes while it runs.
+Dragged drag(EffectSession& session, const Document& doc) {
+    constexpr auto kBetweenValues = 3ms;
+    const TiledImage& pixels = doc.layer(doc.currentLayerId())->pixels;
+    std::set<std::array<Channel, 4>> known = tileColours(pixels);
+    for (const double v : kDragValues)
+        known.insert(draggedColour(v));
+    Dragged d;
+    for (int i = 0; i < kChanges; ++i) {
+        waitUntilPlanned(session);
+        session.setSettings(brightness(kDragValues[i % std::size(kDragValues)]));
+        d.waited += session.isWaiting() ? 1 : 0;
+        for (const auto until = std::chrono::steady_clock::now() + kBetweenValues; std::chrono::steady_clock::now() < until; ++d.looks) {
+            session.update();
+            const auto shown = tileColours(pixels);
+            d.mixed += shown.size() > 1 ? 1 : 0;
+            d.unknown += shown.size() == 1 && !known.contains(*shown.begin()) ? 1 : 0;
+        }
+        d.stillWaiting += session.isWaiting() ? 1 : 0;
+    }
+    return d;
+}
+
+// One value's job, with nothing coming after it, looked at over and over until it is complete: whether its tiles went up as
+// they finished, some look finding them over another value's.
+bool tilesGoUpAsTheyFinish(EffectSession& session, const Document& doc, double value) {
+    const TiledImage& pixels = doc.layer(doc.currentLayerId())->pixels;
+    session.setSettings(brightness(value));
+    bool mixed = false;
+    for (const auto until = std::chrono::steady_clock::now() + 30s; !session.update() && std::chrono::steady_clock::now() < until;)
+        mixed = mixed || tileColours(pixels).size() > 1;
+    return mixed;
+}
+
+}
+
+// A young job runs on while the slider moves, and the newest value waits for it: the layer only ever shows one value's whole
+// result, never one value's tiles over another's, and ends on the newest value.
+TEST(EffectSession, ValuesChangingWhileAJobRunsShowOnlyWholeResultsAndEndOnTheNewest) {
+    const WholeWithin young(std::chrono::hours(1));
+    Document doc(kDragLayer, Qt::white);
+    fillDragLayer(doc);
+    auto session = EffectSession::begin(doc, brightness(0)).value();
+    session->compute();
+    const Dragged d = drag(*session, doc);
+    EXPECT_EQ(d.mixed, 0) << "of " << d.looks << " looks at the layer, these found tiles of two values";
+    EXPECT_EQ(d.unknown, 0);
+    EXPECT_GT(d.waited, 0) << "no value came while a job ran, so this tested nothing";
+    ASSERT_TRUE(session->waitForResult(30s));
+    EXPECT_EQ(session->settings(), brightness(kNewest));
+    EXPECT_EQ(tileColours(doc.layer(doc.currentLayerId())->pixels), (std::set{draggedColour(kNewest)}));
+}
+
+// Past the limit a job is as before: a new value stops it, and its tiles go up as they finish. (A value meeting a job that has
+// finished but isn't shown yet waits for the next update, which shows it and starts the value's job.)
+TEST(EffectSession, PastTheLimitANewValueStopsTheJobAndItsTilesGoUpAsTheyFinish) {
+    const WholeWithin none(0ms);
+    Document doc(kDragLayer, Qt::white);
+    fillDragLayer(doc);
+    auto session = EffectSession::begin(doc, brightness(kDragValues[1])).value();
+    session->compute();
+    const Dragged d = drag(*session, doc);
+    EXPECT_EQ(d.stillWaiting, 0) << "a value waited past the updates after it";
+    EXPECT_EQ(d.unknown, 0);
+    ASSERT_TRUE(session->waitForResult(30s));
+    EXPECT_EQ(session->settings(), brightness(kNewest));
+    EXPECT_EQ(tileColours(doc.layer(doc.currentLayerId())->pixels), (std::set{draggedColour(kNewest)}));
+    EXPECT_TRUE(tilesGoUpAsTheyFinish(*session, doc, kDragValues[0]));
+}
+
+// A job over more tiles than the limit is as before, however young: a new value stops it and nothing waits, and its tiles go up
+// as they finish.
+TEST(EffectSession, AJobOverMoreTilesThanTheLimitIsAsBeforeHoweverYoung) {
+    const WholeWithin young(std::chrono::hours(1));
+    constexpr int kFewTiles = 16;  // the drag layer has 1,024
+    EffectSession::setWholeMostTilesForTesting(kFewTiles);
+    struct Reset {
+        ~Reset() { EffectSession::setWholeMostTilesForTesting(EffectSession::kWholeMostTiles); }
+    } reset;
+    Document doc(kDragLayer, Qt::white);
+    fillDragLayer(doc);
+    auto session = EffectSession::begin(doc, brightness(kDragValues[1])).value();  // a value that changes the layer: tiles to plan
+    session->compute();
+    const Dragged d = drag(*session, doc);
+    EXPECT_EQ(d.waited, 0) << "a value waited for a job over more tiles than the limit";
+    EXPECT_EQ(session->settings(), brightness(kNewest)) << "the newest value's job runs, the drag just over";
+    EXPECT_EQ(d.unknown, 0);
+    ASSERT_TRUE(session->waitForResult(30s));
+    EXPECT_EQ(tileColours(doc.layer(doc.currentLayerId())->pixels), (std::set{draggedColour(kNewest)}));
+    EXPECT_TRUE(tilesGoUpAsTheyFinish(*session, doc, kDragValues[0]));
+}
+
+// A value waiting for a job that runs on past the limit doesn't wait for it to finish: the job stops, as a new value stops a job
+// past the limit, and the value's own starts.
+TEST(EffectSession, AValueWaitingForAJobThatRunsPastTheLimitStopsIt) {
+    std::optional<WholeWithin> limit(std::in_place, std::chrono::hours(1));
+    Document doc(kDragLayer, Qt::white);
+    fillDragLayer(doc);
+    auto session = EffectSession::begin(doc, brightness(-40)).value();
+    session->compute();
+    waitUntilPlanned(*session);
+    session->setSettings(brightness(40));
+    ASSERT_TRUE(session->isWaiting());
+    limit.emplace(0ms);  // the running job is now past the limit
+    session->update();
+    EXPECT_FALSE(session->isWaiting());
+    EXPECT_EQ(session->settings(), brightness(40));
+    ASSERT_TRUE(session->waitForResult(30s));
+    EXPECT_EQ(tileColours(doc.layer(doc.currentLayerId())->pixels), (std::set{draggedColour(40)}));
+}
+
+// OK keeps the newest value though it was still waiting; Cancel puts the layer back though a value was.
+TEST(EffectSession, OkAppliesAWaitingValueAndCancelPutsTheLayerBack) {
+    const WholeWithin young(std::chrono::hours(1));
+    Document doc(kDragLayer, Qt::white);
+    const LayerId id = doc.currentLayerId();
+    fillDragLayer(doc);
+    const auto before = tileColours(doc.layer(id)->pixels);
+    const int steps = doc.undoStack()->count();
+    {
+        auto session = EffectSession::begin(doc, brightness(-40)).value();
+        session->compute();
+        waitUntilPlanned(*session);
+        session->setSettings(brightness(40));
+        session->setSettings(brightness(20));
+        EXPECT_TRUE(session->isWaiting());
+        ASSERT_TRUE(session->waitForResult(30s));
+        must(session->commit());
+    }
+    EXPECT_EQ(tileColours(doc.layer(id)->pixels), (std::set{draggedColour(20)}));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    must(doc.undo());
+    {
+        auto session = EffectSession::begin(doc, brightness(-40)).value();
+        session->compute();
+        waitUntilPlanned(*session);
+        session->setSettings(brightness(60));
+        EXPECT_TRUE(session->isWaiting());
+        session->cancel();
+    }
+    EXPECT_EQ(tileColours(doc.layer(id)->pixels), before);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1) << "Cancel records nothing; OK's step is still there to redo";
 }

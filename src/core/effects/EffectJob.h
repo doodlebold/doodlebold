@@ -43,6 +43,8 @@ public:
     void wait();
     // 0 … 1, the share of tiles done.
     double progress() const;
+    // How many tiles the job covers: -1 until it has planned them, which it does before it works any out.
+    int tileCount() const { return m_state->total.load(); }
     std::vector<EffectTile> take();
     // Why a plugin's filter failed, which stops the job: empty while none has.
     QString failure() const;
