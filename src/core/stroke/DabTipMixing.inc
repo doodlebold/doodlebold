@@ -108,6 +108,15 @@ template <typename Read> Premultiplied DabPainter::averageOverMask(const Dab& da
         diameter = std::max(diameter, 2.0 * static_cast<double>(stamp.radius));
     }
     const double step = std::max(1.0, diameter / static_cast<double>(m_mixing.pickUpAcross));
+    // Each stamp's outer end, and the squared distance from its centre past which a place is surely past it, so it's passed over
+    // without its distance: hypot's distance there rounds to at least the outer end, which the test below takes as outside.
+    std::vector<float> outer(dab.count);
+    std::vector<double> beyond(dab.count);
+    for (std::size_t k = 0; k < dab.count; ++k) {
+        outer[k] = outerOf(m_stamps[dab.first + k]);
+        const double past = static_cast<double>(outer[k]) + kPickUpPastOuter;
+        beyond[k] = past * past;
+    }
     Premultiplied total{};
     float weight = 0.0f;
     // The sample places step by adding, as the brush pixels were saved with: x0 + i * step would round differently.
@@ -118,8 +127,11 @@ template <typename Read> Premultiplied DabPainter::averageOverMask(const Dab& da
             bool touched = false;
             for (std::size_t k = 0; k < dab.count && !touched; ++k) {
                 const Stamp& stamp = m_stamps[dab.first + k];
-                const float distance = static_cast<float>(maths::hypot(x - stamp.centre.x(), y - stamp.centre.y()));
-                touched = distance < outerOf(stamp) && stampMark(stamp, m_tip.edge, distance).shape > 0.0f;
+                const double dx = x - stamp.centre.x(), dy = y - stamp.centre.y();
+                if (dx * dx + dy * dy >= beyond[k])
+                    continue;
+                const float distance = static_cast<float>(maths::hypot(dx, dy));
+                touched = distance < outer[k] && stampMark(stamp, m_tip.edge, distance).shape > 0.0f;
             }
             if (touched)
                 addPicked(total, weight, 1.0f, read(static_cast<int>(x), static_cast<int>(y)));

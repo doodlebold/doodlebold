@@ -167,6 +167,20 @@ if its cover were at most this, -ln(1 - 0.999) = 6.9, not kSolidDensity's 12.
 **How it was chosen.** Against the reference's Marker over flat paint the value is nearly flat from 0.5 to 1.0, a lower cap
 bringing the colour over paint closer and the colour past it further off: no test settles 0.999.
 
+### `kPickUpPastOuter`
+
+**What it does.** The Marker picks up once a dab, from places on a grid over all its stamps (`averageOverMask`). A place counts
+when some stamp touches it: its distance (`maths::hypot`, rounded to float) is inside the stamp's outer end and the stamp's mark
+there is more than nothing. The stamps are tried in order until one touches. A stamp whose squared distance from the place, worked
+out in double, is at least (outer end + `kPickUpPastOuter`)² is passed over without its distance. `hypot`'s distance there
+rounds to at least the outer end, which the test counts as outside, so the same places count as before, and the pixels are the
+same to the bit.
+
+**Why this value.** It has to be more than double's rounding of the squared distance, about 1e-11 px at 100000 px; any margin
+above that passes over the same places. 1/1024 px matches `kSolidMargin`. On the 150 px Round Bristle Marker each place had tried
+5.2 stamps, most of them far away, so the pickup's time on the stroke's thread fell from about 420 to 195 ms for a 2 s stroke
+across 15000 px (2026-12-09).
+
 ## Dabs
 
 ### `kStampsPerDab`
