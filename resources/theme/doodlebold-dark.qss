@@ -199,6 +199,9 @@ QScrollArea#toolParametersScroll > QWidget > QWidget, QScrollArea#colorViewsScro
 QScrollArea#toolGridScroll > QWidget > QWidget { background: transparent; }
 QTreeView#layerTree { background: transparent; border: none; }
 
+/* A recovery copy's picture (Recover Unsaved Work): its frame, empty for a copy without one; the picture is never themed. */
+QLabel#recoveryPicture { background: @AlternateBase; border: @border solid @Border; border-radius: @radiusXs; }
+
 QTabBar#toolGroupTabs { background: @Window; border-radius: @radiusMd; }
 QTabBar#toolGroupTabs::tab { min-width: 0; padding: @space1 @space3; margin: @spaceHair; background: transparent;
     color: @TextMuted; border: none; border-radius: @radiusSm; }

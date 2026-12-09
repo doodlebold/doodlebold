@@ -2,6 +2,8 @@
 
 #include "core/document/Document.h"
 #include "core/io/FileIo.h"
+#include "ui/CanvasPicture.h"
+#include "ui/RecoveryDialog.h"
 
 #include <QDebug>
 #include <QFileInfo>
@@ -84,11 +86,11 @@ void RecoveryController::watch(Document* doc) {
 }
 
 void RecoveryController::saveCopies() {
-    for (const Document* doc : m_canvases.keys())
+    for (Document* doc : m_canvases.keys())
         saveCopy(doc);
 }
 
-void RecoveryController::saveCopy(const Document* doc) {
+void RecoveryController::saveCopy(Document* doc) {
     const auto it = m_canvases.find(doc);
     if (!m_store || it == m_canvases.end() || !doc->isModified() || !it->changed)
         return;
@@ -99,8 +101,11 @@ void RecoveryController::saveCopy(const Document* doc) {
     it->changed = false;
     const RecoveryManifest manifest{doc->displayName(), doc->filePath().isEmpty() ? it->originalPath : doc->filePath(),
                                     QDateTime::currentDateTimeUtc()};
-    m_writer.start([store = m_store, folder = it->folder, content = doc->content(), manifest, kept = m_copiesKept] {
-        if (const FileResult<> written = store->writeCopy(folder, content, manifest, kept); !written)
+    // Made here, as the tab's icon is, from the reduced picture the canvas keeps up to date (about 3 ms at 15000 px): the writer gets
+    // a picture of its own, and no pixels the canvas goes on drawing into cross to its thread.
+    const QImage picture = canvasPicture(doc, RecoveryDialog::kPictureSide * RecoveryDialog::kPicturePixelsPerPoint);
+    m_writer.start([store = m_store, folder = it->folder, content = doc->content(), manifest, kept = m_copiesKept, picture] {
+        if (const FileResult<> written = store->writeCopy(folder, content, manifest, kept, picture); !written)
             qWarning().noquote() << "A recovery copy could not be written:" << written.error().describe();
     });
 }
@@ -110,7 +115,7 @@ void RecoveryController::removeCopies(const QString& folder) {
         m_writer.start([store = m_store, folder] { store->removeCanvas(folder); });
 }
 
-void RecoveryController::forget(const Document* doc) {
+void RecoveryController::forget(Document* doc) {
     if (const auto it = m_canvases.find(doc); it != m_canvases.end()) {
         removeCopies(it->folder);
         m_canvases.erase(it);

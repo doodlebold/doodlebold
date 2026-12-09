@@ -21,6 +21,11 @@ class RecoveryDialog : public QDialog {
 public:
     RecoveryDialog(RecoveryController* recovery, const std::vector<LeftoverCanvas>& canvases, QWidget* parent = nullptr);
 
+    // component metric: the frame of a copy's picture at the left of its row, px a side; a little taller than the row's two lines.
+    static constexpr int kPictureSide = 48;
+    // The picture kept with a copy has this many pixels for each of the frame's, so it stays sharp on a screen at up to 200 %.
+    static constexpr int kPicturePixelsPerPoint = 2;
+
 private:
     struct Row {
         LeftoverCanvas canvas;

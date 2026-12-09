@@ -101,6 +101,29 @@ TEST(RecoveryStore, OnlyTheNewestCopiesAreKept) {
     EXPECT_EQ(filesIn(folder), (QStringList{QStringLiteral("20261125-100005-250.doodle"), QStringLiteral("20261125-100005-250.json")}));
 }
 
+// A copy keeps the picture it was given beside it, under its own time, and an older copy's picture goes with it.
+TEST(RecoveryStore, ACopysPictureIsKeptBesideItAndGoesWithIt) {
+    QTemporaryDir root;
+    RecoveryStore store(root.path());
+    QImage picture(96, 72, QImage::Format_RGBA8888_Premultiplied);
+    picture.fill(Qt::red);
+    ASSERT_TRUE(store.writeCopy(kCanvas, richContent(), manifestAt(1), 2, picture));
+    ASSERT_TRUE(store.writeCopy(kCanvas, richContent(), manifestAt(2), 2));
+    const QString folder = store.runFolder() + QLatin1Char('/') + kCanvas;
+    const std::vector<RecoveryCopy> copies = RecoveryStore::copiesIn(folder);
+    ASSERT_EQ(copies.size(), 2u);
+    EXPECT_FALSE(QFile::exists(RecoveryStore::pictureOf(copies[0].file))) << "written without one";
+    const QImage kept(RecoveryStore::pictureOf(copies[1].file));
+    ASSERT_EQ(kept.size(), picture.size());
+    EXPECT_EQ(kept.pixelColor(48, 36), QColor(Qt::red));
+
+    ASSERT_TRUE(store.writeCopy(kCanvas, richContent(), manifestAt(3), 2, picture));
+    EXPECT_EQ(filesIn(folder), (QStringList{QStringLiteral("20261125-100002-250.doodle"), QStringLiteral("20261125-100002-250.json"),
+                                            QStringLiteral("20261125-100003-250.doodle"), QStringLiteral("20261125-100003-250.json"),
+                                            QStringLiteral("20261125-100003-250.png")}))
+        << "the oldest copy gone with its picture";
+}
+
 TEST(RecoveryStore, ACopyWithoutItsManifestIsNotOffered) {
     QTemporaryDir root;
     RecoveryStore store(root.path());

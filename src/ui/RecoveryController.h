@@ -50,9 +50,10 @@ private:
         QString originalPath;  // a restored canvas's file, which it no longer has as its own
     };
 
-    void saveCopy(const Document* doc);
+    // Not const: the copy's picture is made from the picture the canvas keeps up to date, which brings it up to date first.
+    void saveCopy(Document* doc);
     void removeCopies(const QString& folder);
-    void forget(const Document* doc);
+    void forget(Document* doc);
     void startRun();
     void endRun();
 
@@ -62,7 +63,7 @@ private:
     QTimer m_timer;
     // One thread, so copies, deletions and the run's end happen in the order they were asked for.
     QThreadPool m_writer;
-    QHash<const Document*, Canvas> m_canvases;
+    QHash<Document*, Canvas> m_canvases;
     int m_folders = 0;
 };
 

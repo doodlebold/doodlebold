@@ -200,6 +200,7 @@ add_library(doodlebold_ui STATIC
   ui/ButtonTips.cpp ui/ButtonTips.h
   ui/QuickBar.cpp ui/QuickBar.h
   ui/FloatingLayerRenderer.cpp ui/FloatingLayerRenderer.h
+  ui/CanvasPicture.cpp ui/CanvasPicture.h
   ui/DocumentTabs.cpp ui/DocumentTabs.h
   ui/ViewSelector.cpp ui/ViewSelector.h
   ui/UsageMeters.cpp ui/UsageMeters.h

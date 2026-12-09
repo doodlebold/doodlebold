@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
+#include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QVBoxLayout>
@@ -26,6 +27,23 @@ QString detailsOf(const RecoveryManifest& manifest) {
     return RecoveryDialog::tr("Copied %1 · %2").arg(when, where);
 }
 
+// The newest copy's picture in its frame, as it is: the user's own colours. A copy from before pictures were kept leaves the
+// frame empty.
+QLabel* pictureOf(const RecoveryCopy& copy, QWidget* row) {
+    auto* frame = new QLabel(row);
+    frame->setObjectName(QStringLiteral("recoveryPicture"));
+    frame->setFixedSize(RecoveryDialog::kPictureSide, RecoveryDialog::kPictureSide);
+    frame->setAlignment(Qt::AlignCenter);
+    const QImage picture(RecoveryStore::pictureOf(copy.file));
+    if (picture.isNull())
+        return frame;
+    const qreal scale = frame->devicePixelRatioF();
+    const int inside = RecoveryDialog::kPictureSide - 2 * Theme::kBorder;  // within the frame's border
+    QPixmap shown = QPixmap::fromImage(picture.scaled(QSize(inside, inside) * scale, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    shown.setDevicePixelRatio(scale);
+    frame->setPixmap(shown);
+    return frame;
+}
 }
 
 RecoveryDialog::RecoveryDialog(RecoveryController* recovery, const std::vector<LeftoverCanvas>& canvases, QWidget* parent)
@@ -69,6 +87,8 @@ RecoveryDialog::RecoveryDialog(RecoveryController* recovery, const std::vector<L
     layout->addWidget(intro);
     layout->addWidget(scroll, 1);
     layout->addWidget(buttons);
+    // The rows don't size the dialog (the list scrolls): it opens wider by the pictures' room, so their text wraps as without them.
+    resize(sizeHint() + QSize(kPictureSide + Theme::metric(Theme::Metric::FieldGap), 0));
 }
 
 void RecoveryDialog::addRow(const LeftoverCanvas& canvas) {
@@ -95,6 +115,7 @@ void RecoveryDialog::addRow(const LeftoverCanvas& canvas) {
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(Theme::metric(Theme::Metric::FieldGap));
+    layout->addWidget(pictureOf(canvas.copies.front(), row));
     layout->addLayout(text, 1);
     layout->addWidget(restore);
     layout->addWidget(discard);

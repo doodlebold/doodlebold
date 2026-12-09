@@ -4,6 +4,7 @@
 #include "core/io/FileError.h"
 
 #include <QDateTime>
+#include <QImage>
 #include <QString>
 
 #include <memory>
@@ -33,7 +34,8 @@ struct LeftoverCanvas {
     std::vector<RecoveryCopy> copies;
 };
 
-// The recovery copies of one run of Doodlebold: root/run-<process>-<start>-<n>/<canvas>/<time>.doodle, each with <time>.json. The
+// The recovery copies of one run of Doodlebold: root/run-<process>-<start>-<n>/<canvas>/<time>.doodle, each with <time>.json and,
+// from a copy written with one, a small picture of the canvas, <time>.png. The
 // run's folder holds a lock while the run lives, so another copy of the program running at the same time leaves it alone, and a
 // run that ended without end() (a crash, a kill) shows by a lock whose process is gone. The instance's file work may run on any
 // one thread at a time.
@@ -50,8 +52,10 @@ public:
     QString root() const { return m_root; }
     QString runFolder() const { return m_run; }
 
-    // Writes a copy of the canvas whose folder is `canvas`, and deletes all but its `keep` newest copies.
-    FileResult<> writeCopy(const QString& canvas, const DocumentContent& content, const RecoveryManifest& manifest, int keep) const;
+    // Writes a copy of the canvas whose folder is `canvas`, with `picture` unless it is null, and deletes all but its `keep` newest
+    // copies. A picture that can't be written leaves the copy without one.
+    FileResult<> writeCopy(const QString& canvas, const DocumentContent& content, const RecoveryManifest& manifest, int keep,
+                           const QImage& picture = QImage()) const;
     void removeCanvas(const QString& canvas) const;
     // A normal close: the run's copies and folder are deleted.
     void end();
@@ -66,6 +70,8 @@ public:
 
     static bool writeManifest(const QString& path, const RecoveryManifest& manifest);
     static std::optional<RecoveryManifest> readManifest(const QString& path);
+    // Where a copy's picture is kept; a copy written before pictures were, or whose picture couldn't be written, has no file there.
+    static QString pictureOf(const QString& copy);
     // The copies in a canvas's folder that have a manifest, the newest first.
     static std::vector<RecoveryCopy> copiesIn(const QString& canvasFolder);
 

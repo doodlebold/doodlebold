@@ -8,6 +8,7 @@
 #include "core/options/AppOptions.h"
 #include "core/paint/StrokeController.h"
 #include "core/tools/ToolBoxStore.h"
+#include "ui/CanvasPicture.h"
 #include "ui/CrashReportDialog.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
@@ -22,6 +23,9 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QListWidget>
 #include <QPushButton>
 #include <QSettings>
@@ -45,10 +49,24 @@ template <typename T> T* find(QObject* parent, const char* name) {
 }
 
 // A canvas a crash left in `root`: a run that ended without end(), with one copy of it.
-void leaveACrashedCanvas(const QString& root, const RecoveryManifest& manifest) {
+void leaveACrashedCanvas(const QString& root, const RecoveryManifest& manifest, const QImage& picture = QImage()) {
     RecoveryStore crashed(root);
     const Document canvas(QSize(64, 48), QColor(Qt::white));
-    ASSERT_TRUE(crashed.writeCopy(QStringLiteral("canvas-1"), canvas.content(), manifest, AppOptions::kDefaultRecoveryCopiesKept));
+    ASSERT_TRUE(crashed.writeCopy(QStringLiteral("canvas-1"), canvas.content(), manifest, AppOptions::kDefaultRecoveryCopiesKept, picture));
+}
+
+// The picture a copy of a canvas painted with `layer` keeps, made as the recovery copies make theirs.
+QImage pictureOfACanvas(const QImage& layer) {
+    Document doc(layer.size(), QColor(Qt::white));
+    doc.paintTarget(doc.currentLayerId()).value()->writeImage(layer, {0, 0});
+    doc.notifyPixelsChanged(doc.currentLayerId(), doc.rect());
+    return canvasPicture(&doc, RecoveryDialog::kPictureSide * RecoveryDialog::kPicturePixelsPerPoint);
+}
+
+QImage filled(const QSize& size, const QColor& colour) {
+    QImage image(size, QImage::Format_RGBA8888_Premultiplied);
+    image.fill(colour);
+    return image;
 }
 
 RecoveryManifest portrait() {
@@ -187,6 +205,23 @@ TEST_F(RecoveryTest, ACanvasWithUnsavedChangesGetsACopyOnceForEachChange) {
     recovery()->saveCopies();
     recovery()->waitForWrites();
     EXPECT_EQ(copies().size(), 1u) << "nothing changed since";
+}
+
+// Each copy keeps a small picture of the canvas in its shape, taken as the tab's icon is.
+TEST_F(RecoveryTest, ACopyKeepsAPictureOfTheCanvas) {
+    openWindow();
+    Document* doc = newCanvas();
+    ASSERT_TRUE(doc);
+    doc->paintTarget(doc->currentLayerId()).value()->writeImage(filled(doc->size(), Qt::red), {0, 0});
+    doc->notifyPixelsChanged(doc->currentLayerId(), doc->rect());
+    ASSERT_TRUE(doc->addLayer());
+    recovery()->saveCopies();
+    recovery()->waitForWrites();
+    ASSERT_EQ(copies().size(), 1u);
+    const QImage picture(RecoveryStore::pictureOf(copies()[0].file));
+    const int side = RecoveryDialog::kPictureSide * RecoveryDialog::kPicturePixelsPerPoint;
+    ASSERT_EQ(picture.size(), doc->size().scaled(side, side, Qt::KeepAspectRatio));
+    EXPECT_EQ(picture.pixelColor(picture.rect().center()), QColor(Qt::red));
 }
 
 TEST_F(RecoveryTest, ACanvasBeingPaintedIsCopiedWhenItsStrokeEnds) {
@@ -339,6 +374,41 @@ TEST_F(RecoveryTest, RestoreOpensTheCanvasAsAnUnsavedOneUnderANewName) {
     EXPECT_TRUE(RecoveryStore::leftovers(root.path()).empty()) << "its copy is the running run's now";
     ASSERT_EQ(copies().size(), 1u);
     EXPECT_EQ(copies()[0].manifest.originalPath, QStringLiteral("C:/Art/Portrait.doodle"));
+}
+
+// Each row shows its newest copy's picture at its left, as it is; a copy from before pictures were kept leaves the frame empty.
+TEST_F(RecoveryTest, EachRowShowsItsCopysPictureOrAnEmptyFrame) {
+    QImage painted(640, 400, QImage::Format_RGBA8888_Premultiplied);
+    {
+        QPainter p(&painted);
+        QLinearGradient sky(0, 0, 0, painted.height());
+        sky.setColorAt(0, QColor(70, 130, 200));
+        sky.setColorAt(1, QColor(250, 210, 150));
+        p.fillRect(painted.rect(), sky);
+        p.setBrush(QColor(40, 90, 60));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPoint(320, 520), 420, 220);
+    }
+    leaveACrashedCanvas(root.path(), portrait(), pictureOfACanvas(painted));
+    leaveACrashedCanvas(root.path(), {QStringLiteral("NewCanvas2"), QString(), QDateTime::currentDateTimeUtc().addSecs(-60)});
+    openWindow();
+    RecoveryDialog* dialog = offer();
+    ASSERT_TRUE(dialog);
+    const QList<QWidget*> rows = rowsOf(dialog);
+    ASSERT_EQ(rows.size(), 2);
+    auto* withPicture = find<QLabel>(rows[0], "recoveryPicture");
+    auto* without = find<QLabel>(rows[1], "recoveryPicture");
+    ASSERT_TRUE(withPicture && without);
+    EXPECT_EQ(find<QLabel>(rows[0], "recoveryName")->text(), QStringLiteral("Portrait.doodle"));
+    EXPECT_EQ(withPicture->size(), QSize(RecoveryDialog::kPictureSide, RecoveryDialog::kPictureSide));
+    EXPECT_FALSE(withPicture->pixmap().isNull());
+    EXPECT_TRUE(without->pixmap().isNull()) << "an empty frame";
+    EXPECT_EQ(without->size(), withPicture->size());
+    QCoreApplication::processEvents();
+    auto* list = find<QScrollArea>(dialog, "recoveryList");
+    ASSERT_TRUE(list);
+    EXPECT_FALSE(list->verticalScrollBar()->isVisible()) << "it opens with room for both rows, the pictures beside their text";
+    EXPECT_TRUE(test::saveScreenshot(dialog->grab(), QStringLiteral("recovery_dialog_pictures")));
 }
 
 TEST_F(RecoveryTest, DiscardDeletesTheCopiesAndOpensNothing) {
