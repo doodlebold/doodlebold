@@ -225,6 +225,31 @@ TEST_F(OptionsTest, ThePluginsPageSwitchesEachPluginFoundForTheNextStart) {
     EXPECT_EQ(io::savedPluginChoice(QStringLiteral("bb22")), io::PluginChoice::Allowed);
 }
 
+// A plugin that has loaded stays in the running program, so turning one off tells the user to restart; turning one on asks nothing.
+TEST_F(OptionsTest, TurningAPluginOffSaysItTakesEffectAfterARestart) {
+    const io::FoundPlugin allowed{QStringLiteral("/plugins/libone.so"), QStringLiteral("mm33"), io::PluginChoice::Allowed};
+    const io::FoundPlugin refused{QStringLiteral("/plugins/libtwo.so"), QStringLiteral("nn44"), io::PluginChoice::Refused};
+    OptionsDialog dlg(AppOptions::Values{});
+    dlg.addPluginsPage({allowed, refused});
+    auto* table = find<QTableWidget>(&dlg, "pluginTable");
+    ASSERT_TRUE(table);
+    EXPECT_EQ(dlg.findChild<QMessageBox*>(QStringLiteral("pluginRestartNotice")), nullptr) << "nothing said before a change";
+
+    table->item(1, kEnabledColumn)->setCheckState(Qt::Checked);
+    EXPECT_EQ(dlg.findChild<QMessageBox*>(QStringLiteral("pluginRestartNotice")), nullptr) << "turning one on asks nothing";
+
+    table->item(0, kEnabledColumn)->setCheckState(Qt::Unchecked);
+    auto* notice = dlg.findChild<QMessageBox*>(QStringLiteral("pluginRestartNotice"));
+    ASSERT_TRUE(notice);
+    EXPECT_TRUE(notice->isVisible());
+    EXPECT_TRUE(notice->text().contains(QStringLiteral("Restart Doodlebold")));
+    EXPECT_EQ(io::savedPluginChoice(allowed.hash), io::PluginChoice::Refused) << "kept at once, whatever the notice";
+    EXPECT_TRUE(test::saveScreenshot(notice->grab(), QStringLiteral("options_plugin_restart")));
+    notice->accept();
+    for (const QString& hash : {allowed.hash, refused.hash})
+        io::savePluginChoice(hash, QString(), io::PluginChoice::Unasked);
+}
+
 // One table, a plugin a row, with what it said of itself the last time it loaded; one never loaded shows its file name. A plugin's
 // texts are plain text, and only an https address is a link, written out in full.
 TEST_F(OptionsTest, ThePluginsPageListsPluginsInATableInTheirOwnWords) {
@@ -285,6 +310,24 @@ TEST_F(OptionsTest, ThePluginsPageListsPluginsInATableInTheirOwnWords) {
     ASSERT_TRUE(pages);
     pages->setCurrentRow(4);
     EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("options_plugins")));
+}
+
+// A plugin's Type says what it adds, a format, filters or both, with each one in the tip.
+TEST_F(OptionsTest, ThePluginsTypeNamesItsFormatsAndFilters) {
+    io::FoundPlugin both{QStringLiteral("/plugins/libboth.so"), QStringLiteral("kk11"), io::PluginChoice::Allowed};
+    both.summary = io::PluginSummary{
+        QStringLiteral("Both"), QString(), QString(), {QStringLiteral("One picture (.one)")}, {QStringLiteral("Sepia Tone")}};
+    io::FoundPlugin filters{QStringLiteral("/plugins/libfilters.so"), QStringLiteral("ll22"), io::PluginChoice::Allowed};
+    filters.summary =
+        io::PluginSummary{QStringLiteral("Filters"), QString(), QString(), {}, {QStringLiteral("Blur"), QStringLiteral("Glow")}};
+    OptionsDialog dlg(AppOptions::Values{});
+    dlg.addPluginsPage({both, filters});
+    auto* table = find<QTableWidget>(&dlg, "pluginTable");
+    ASSERT_TRUE(table);
+    EXPECT_EQ(table->item(0, kTypeColumn)->text(), QStringLiteral("File format, Filter"));
+    EXPECT_TRUE(table->item(0, kTypeColumn)->toolTip().contains(QStringLiteral("Effects › Sepia Tone")));
+    EXPECT_EQ(table->item(1, kTypeColumn)->text(), QStringLiteral("Filter"));
+    EXPECT_TRUE(table->item(1, kTypeColumn)->toolTip().contains(QStringLiteral("Effects › Glow")));
 }
 
 // A plugin's texts can be as long as the helper takes (4 KiB): the name is cut, and nothing widens the page. An address with a

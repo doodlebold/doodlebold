@@ -106,6 +106,10 @@ double EffectSession::progress() const {
     return m_job ? m_job->progress() : 0.0;
 }
 
+QString EffectSession::failure() const {
+    return m_job ? m_job->failure() : QString();
+}
+
 bool EffectSession::waitForResult(std::chrono::milliseconds timeout) {
     compute();
     if (m_job)
@@ -134,6 +138,8 @@ void EffectSession::restoreAll() {
 }
 
 EditResult<> EffectSession::commit() {
+    if (!failure().isEmpty())
+        return EditResult<>::failure(EditError::FilterFailed);
     if (m_done || !update())
         return EditResult<>::failure(EditError::NoChange);
     showAll();
@@ -143,7 +149,7 @@ EditResult<> EffectSession::commit() {
     TileMap before;
     for (const auto& [c, pixels] : m_shown)
         before[c] = m_source->pixels.tileShared(c.x, c.y);
-    m_doc.commitPixelEdit(m_layer, before, effectTitle(m_settings.kind));
+    m_doc.commitPixelEdit(m_layer, before, effectTitle(m_settings));
     return {};
 }
 

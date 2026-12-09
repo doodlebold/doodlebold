@@ -39,6 +39,7 @@ add_executable(doodlebold_unit_tests
   unit/test_format_plugins.cpp
   unit/test_plugin_host.cpp
   unit/test_plugin_loader.cpp
+  unit/test_plugin_filters.cpp
   unit/test_ffmpeg.cpp
   unit/test_app_identity.cpp
   unit/test_layer_ops.cpp
@@ -92,7 +93,7 @@ foreach(variant NO_ENTRY FUTURE_VERSION DECLINES BROKEN_FORMATS CLAIMS)
   list(APPEND test_plugin_targets test_plugin_${folder})
 endforeach()
 # Plugins that describe themselves, or were built before they could, for the loader's summaries.
-foreach(variant DESCRIBED PLAIN_SOURCE OLD_SIZE)
+foreach(variant DESCRIBED PLAIN_SOURCE OLD_SIZE DESCRIBED_ONLY)
   string(TOLOWER ${variant} folder)
   doodlebold_add_format_plugin(test_plugin_${folder} OUTPUT_DIRECTORY "${test_plugins}/${folder}" SOURCES plugins/described_plugin.c)
   target_compile_definitions(test_plugin_${folder} PRIVATE ${variant})
@@ -105,9 +106,23 @@ foreach(variant CRASH HANG HANG_ON_LOAD BABBLE PRY)
   target_compile_definitions(test_plugin_${folder} PRIVATE ${variant})
   list(APPEND test_plugin_targets test_plugin_${folder})
 endforeach()
-add_dependencies(doodlebold_unit_tests farbfeld test_plugin_layer_dump ${test_plugin_targets} doodlebold-plugin-host)
+# Filter plugins, each in a folder of its own: tests/plugins/filter_plugin.c.
+foreach(variant FILTERS HANG BAD_FILTERS LATER_SIZE)
+  string(TOLOWER ${variant} folder)
+  doodlebold_add_format_plugin(test_plugin_filter_${folder} OUTPUT_DIRECTORY "${test_plugins}/filter_${folder}" SOURCES plugins/filter_plugin.c)
+  target_compile_definitions(test_plugin_filter_${folder} PRIVATE ${variant})
+  list(APPEND test_plugin_targets test_plugin_filter_${folder})
+endforeach()
+# The examples as the program's plugins folder has them, each alone in a folder, so a test of one loads only it.
+foreach(example farbfeld sepia)
+  doodlebold_add_format_plugin(test_plugin_example_${example} OUTPUT_DIRECTORY "${test_plugins}/example_${example}"
+                               SOURCES ${CMAKE_SOURCE_DIR}/plugins/examples/${example}/${example}.c)
+  set_target_properties(test_plugin_example_${example} PROPERTIES OUTPUT_NAME ${example})
+  list(APPEND test_plugin_targets test_plugin_example_${example})
+endforeach()
+add_dependencies(doodlebold_unit_tests test_plugin_layer_dump ${test_plugin_targets} doodlebold-plugin-host)
 target_compile_definitions(doodlebold_unit_tests PRIVATE DOODLEBOLD_TEST_PLUGIN_DIR="${test_plugins}"
-                           DOODLEBOLD_EXAMPLE_PLUGIN_DIR="$<TARGET_FILE_DIR:doodlebold>/plugins"
+                           DOODLEBOLD_EXAMPLE_PLUGIN_DIR="${test_plugins}/example_farbfeld"
                            DOODLEBOLD_PLUGIN_HOST="$<TARGET_FILE:doodlebold-plugin-host>")
 # A home of their own, as the UI tests have: the tests never see the real settings or files of this computer.
 set(unit_home "${CMAKE_CURRENT_BINARY_DIR}/unit-home")

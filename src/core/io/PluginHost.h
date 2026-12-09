@@ -30,11 +30,42 @@ public:
         std::uint32_t flags = 0;
         bool recognizes = false, reads = false, writes = false;
     };
+    // A filter's setting and the filter, as the plugin gives them, unchecked (PluginLoader checks them). A struct shorter than
+    // this version's has only its size.
+    struct Setting {
+        std::uint32_t structSize = 0;
+        std::int32_t kind = 0;
+        QString label;
+        double minimum = 0, maximum = 0, start = 0;
+        std::int32_t decimals = 0;
+        QString suffix, choices;
+    };
+    struct Filter {
+        std::uint32_t structSize = 0;
+        QString id, name, description;
+        std::int32_t reach = 0;
+        bool applies = false;  // it has apply()
+        std::uint32_t settingCount = 0;
+        bool settingsListed = false;  // its settings follow: false past DOODLEBOLD_MOST_FILTER_SETTINGS or without them
+        std::vector<Setting> settings;
+    };
     struct Description {
         QString name;
         QString description, sourceUrl;  // as the plugin gives them, unchecked: empty for one built before them
         std::uint32_t apiVersion = 0;
         std::vector<Format> formats;
+        std::vector<Filter> filters;  // none for a plugin built before them
+    };
+    // One rectangle for a filter: the rectangle and its canvas, the settings' values and the seed, and `pixels`, the rectangle
+    // grown by the filter's reach on every side, (width + 2 reach) × (height + 2 reach) RGBA 16-bit values, straight alpha.
+    struct FilterCall {
+        std::int32_t canvasWidth = 0, canvasHeight = 0;
+        std::int32_t x = 0, y = 0, width = 0, height = 0;
+        std::int32_t reach = 0;
+        std::uint32_t seed = 0;
+        std::vector<double> settings;
+        const std::uint16_t* pixels = nullptr;
+        const std::atomic<bool>* cancelled = nullptr;  // the asking job's: once set, the call isn't made (PluginFilter::apply)
     };
 
     // What read() and write() return when the helper ended mid-call, broke the protocol or was stopped by the user; the reason goes
@@ -52,6 +83,9 @@ public:
     // The plugin's read() and write(), its calls back to `host` made here, as if it ran in this process.
     int read(std::uint32_t format, const doodlebold_read_host* host);
     int write(std::uint32_t format, const doodlebold_write_host* host);
+    // The plugin's filter `filter` over one rectangle: `out` gets its width × height new pixels. Returns DOODLEBOLD_OK, or the
+    // plugin's error or kStopped with `why` saying what went wrong.
+    int filter(std::uint32_t filter, const FilterCall& call, std::vector<std::uint16_t>& out, QString& why);
 
     // A copy of the approved plugin file where the helper may load it, named by its hash and checked against it, so the file loaded
     // is the one the user allowed. Empty, with `why`, when it can't be made.
@@ -83,6 +117,7 @@ private:
     QString whyItEnded();
     int relayRead(const doodlebold_read_host* host);
     int relayWrite(const doodlebold_write_host* host);
+    int relayFilter(const FilterCall& call, std::vector<std::uint16_t>& out, QString& why);
     int stopped(void* context, void (*setError)(void*, const char*), const QString& why);
 
     QString m_plugin, m_label;

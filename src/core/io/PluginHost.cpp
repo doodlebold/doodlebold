@@ -655,6 +655,72 @@ int PluginHost::stopped(void* context, void (*setError)(void*, const char*), con
     return kStopped;
 }
 
+namespace {
+
+QString textFrom(const std::optional<std::string>& text) {
+    return QString::fromStdString(*text);
+}
+
+// A setting as putSetting (PluginHostMain.cpp) wrote it; none when the message is broken.
+std::optional<PluginHost::Setting> settingFrom(pp::Bytes& b) {
+    PluginHost::Setting s;
+    const auto size = b.get<std::uint32_t>();
+    if (!size)
+        return std::nullopt;
+    s.structSize = *size;
+    if (s.structSize < sizeof(doodlebold_setting))
+        return s;
+    const auto kind = b.get<std::int32_t>();
+    const auto label = b.getText();
+    const auto minimum = b.get<double>(), maximum = b.get<double>(), start = b.get<double>();
+    const auto decimals = b.get<std::int32_t>();
+    const auto suffix = b.getText(), choices = b.getText();
+    if (!kind || !label || !minimum || !maximum || !start || !decimals || !suffix || !choices)
+        return std::nullopt;
+    s.kind = *kind;
+    s.label = textFrom(label);
+    s.minimum = *minimum, s.maximum = *maximum, s.start = *start;
+    s.decimals = *decimals;
+    s.suffix = textFrom(suffix), s.choices = textFrom(choices);
+    return s;
+}
+
+// A filter as putFilter (PluginHostMain.cpp) wrote it; none when the message is broken.
+std::optional<PluginHost::Filter> filterFrom(pp::Bytes& b) {
+    using Filter = PluginHost::Filter;
+    using Setting = PluginHost::Setting;
+    Filter f;
+    const auto size = b.get<std::uint32_t>();
+    if (!size)
+        return std::nullopt;
+    f.structSize = *size;
+    if (f.structSize < sizeof(doodlebold_filter))
+        return f;
+    const auto id = b.getText(), name = b.getText(), description = b.getText();
+    const auto reach = b.get<std::int32_t>();
+    const auto applies = b.get<std::uint8_t>();
+    const auto count = b.get<std::uint32_t>();
+    const auto listed = b.get<std::uint8_t>();
+    if (!id || !name || !description || !reach || !applies || !count || !listed)
+        return std::nullopt;
+    f.id = textFrom(id), f.name = textFrom(name), f.description = textFrom(description);
+    f.reach = *reach;
+    f.applies = *applies != 0;
+    f.settingCount = *count;
+    f.settingsListed = *listed != 0 && *count <= DOODLEBOLD_MOST_FILTER_SETTINGS;
+    if (*listed != 0 && !f.settingsListed)
+        return std::nullopt;  // the helper lists no more than that
+    for (std::uint32_t i = 0; f.settingsListed && i < *count; ++i) {
+        std::optional<Setting> setting = settingFrom(b);
+        if (!setting)
+            return std::nullopt;
+        f.settings.push_back(std::move(*setting));
+    }
+    return f;
+}
+
+}
+
 Result<PluginHost::Description, QString> PluginHost::describe() {
     using R = Result<Description, QString>;
     const std::scoped_lock lock(m_mutex);
@@ -707,6 +773,19 @@ Result<PluginHost::Description, QString> PluginHost::describe() {
         f.flags = *flags;
         f.recognizes = *recognizes != 0, f.reads = *reads != 0, f.writes = *writes != 0;
         d.formats.push_back(std::move(f));
+    }
+    const auto filters = b.get<std::uint32_t>();
+    if (!filters || *filters > pp::kMostFilters) {
+        m_process.reset();
+        return R::failure(tr("its helper's description is broken"));
+    }
+    for (std::uint32_t i = 0; i < *filters; ++i) {
+        std::optional<Filter> filter = filterFrom(b);
+        if (!filter) {
+            m_process.reset();
+            return R::failure(tr("its helper's description is broken"));
+        }
+        d.filters.push_back(std::move(*filter));
     }
     return d;
 }
@@ -936,4 +1015,61 @@ int PluginHost::relayWrite(const doodlebold_write_host* host) {
     }
 }
 
+// set_error for a filter call: the text into the call's `why`.
+static void setWhy(void* why, const char* text) {
+    *static_cast<QString*>(why) = QString::fromUtf8(text);
+}
+
+int PluginHost::filter(std::uint32_t filter, const FilterCall& call, std::vector<std::uint16_t>& out, QString& why) {
+    const std::scoped_lock lock(m_mutex);
+    QString cantRun;
+    if (!ensureRunning(&cantRun))
+        return stopped(&why, setWhy, tr("the plugin %1 can't run: %2").arg(m_label, cantRun));
+    pp::Bytes b;
+    b.put(filter);
+    for (const std::int32_t v : {call.canvasWidth, call.canvasHeight, call.x, call.y, call.width, call.height})
+        b.put(v);
+    b.put(call.seed);
+    b.put(std::uint32_t(call.settings.size()));
+    for (const double v : call.settings)
+        b.put(v);
+    const std::size_t inValues = std::size_t(call.width + 2 * call.reach) * std::size_t(call.height + 2 * call.reach) * 4;
+    b.putBytes(call.pixels, inValues * sizeof(std::uint16_t));
+    if (!send(std::uint32_t(pp::Message::Filter), bytesOf(b)))
+        return stopped(&why, setWhy, tr("the plugin %1 stopped: %2").arg(m_label, whyItEnded()));
+    return relayFilter(call, out, why);
+}
+
+int PluginHost::relayFilter(const FilterCall& call, std::vector<std::uint16_t>& out, QString& why) {
+    for (;;) {
+        std::uint32_t type = 0;
+        QByteArray body;
+        const Wait w = receive(type, body);
+        if (w == Wait::Stopped)
+            return stopped(&why, setWhy, tr("you stopped the plugin %1").arg(m_label));
+        if (w == Wait::Ended)
+            return stopped(&why, setWhy, tr("the plugin %1 stopped: %2").arg(m_label, m_process->endReason()));
+        pp::Bytes b = messageOf(body);
+        switch (static_cast<pp::Message>(type)) {
+        case pp::Message::SetError: why = QString::fromStdString(b.getText().value_or(std::string())); break;
+        case pp::Message::FilterDone: {
+            const auto result = b.get<std::int32_t>();
+            if (!result)
+                return stopped(&why, setWhy, tr("the plugin %1's helper broke its protocol").arg(m_label));
+            if (*result != DOODLEBOLD_OK)
+                return *result;
+            const std::size_t values = std::size_t(call.width) * std::size_t(call.height) * 4;
+            if (b.left() != values * sizeof(std::uint16_t))
+                return stopped(&why, setWhy, tr("the plugin %1's helper broke its protocol").arg(m_label));
+            out.resize(values);
+            std::memcpy(out.data(), b.getBytes(values * sizeof(std::uint16_t)), values * sizeof(std::uint16_t));
+            return DOODLEBOLD_OK;
+        }
+        case pp::Message::Failed:
+            return stopped(&why, setWhy,
+                           tr("the plugin %1 can't run: %2").arg(m_label, QString::fromStdString(b.getText().value_or(std::string()))));
+        default: return stopped(&why, setWhy, tr("the plugin %1's helper broke its protocol").arg(m_label));
+        }
+    }
+}
 }

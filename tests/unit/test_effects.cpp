@@ -69,7 +69,7 @@ TEST(Effects, EveryEntryIsInTheMenusOrderWithItsSliders) {
     ASSERT_EQ(all.size(), 13u);
     for (std::size_t i = 0; i < all.size(); ++i) {
         EXPECT_EQ(static_cast<std::size_t>(all[i].kind), i) << all[i].title;
-        EXPECT_LE(all[i].sliders.size(), static_cast<std::size_t>(EffectSettings::kMaxSliders));
+        EXPECT_LE(all[i].sliders.size(), static_cast<std::size_t>(EffectSettings::kMostBuiltInSliders));
         for (const EffectSlider& s : all[i].sliders)
             EXPECT_TRUE(s.minimum <= s.start && s.start <= s.maximum) << all[i].title << " " << s.label;
     }

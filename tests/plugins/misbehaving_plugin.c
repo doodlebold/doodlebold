@@ -94,7 +94,8 @@ static const doodlebold_format formats[] = {
     {sizeof(doodlebold_format), "misbehaving", "Misbehaving test", "misbehaving", 0, NULL, read_misbehaving, NULL},
 };
 
-static const doodlebold_plugin plugin = {sizeof(doodlebold_plugin), DOODLEBOLD_PLUGIN_API_VERSION, "Misbehaving", 1, formats};
+static const doodlebold_plugin plugin = {
+    sizeof(doodlebold_plugin), DOODLEBOLD_PLUGIN_API_VERSION, "Misbehaving", 1, formats, NULL, NULL, 0, NULL};
 
 DOODLEBOLD_PLUGIN_EXPORT const doodlebold_plugin* doodlebold_plugin_entry(uint32_t program_api_version) {
     (void)program_api_version;

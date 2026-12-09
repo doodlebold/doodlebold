@@ -19,6 +19,7 @@ namespace doodlebold {
 class Document;
 class EffectDialog;
 class EffectSession;
+class PluginFilter;
 
 // Runs the Effects menu's entries on the current layer. An entry with sliders opens its dialog, window-modal, and
 // shows the effect on the layer as the values change; one without (Invert, Desaturate) applies at once. The work runs on
@@ -37,6 +38,9 @@ public:
     ~EffectController() override;
 
     void run(EffectKind kind, Document* doc);
+    // A plugin's filter, as an entry with sliders runs: with its dialog, or at once when it has no settings. A filter that fails
+    // stops, leaves the layer as it was, and says why (message).
+    void runFilter(std::shared_ptr<const PluginFilter> filter, Document* doc);
     bool isBusy() const { return m_session != nullptr; }
     EffectDialog* dialog() const;  // the open dialog, or null
 
@@ -45,7 +49,10 @@ signals:
     void message(const QString& text);
 
 private:
-    void openDialog(EffectKind kind);
+    bool begin(const EffectSettings& start, Document* doc);
+    void openDialog(EffectDialog* dlg);
+    // Stops a job whose plugin filter failed; true when it had.
+    bool stopIfFailed();
     void applyAtOnce();
     void tick();
     void requestOk();

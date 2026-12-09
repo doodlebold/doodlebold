@@ -5,8 +5,13 @@
 #include <QStringList>
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
+
+namespace doodlebold {
+class PluginFilter;
+}
 
 namespace doodlebold::io {
 
@@ -23,6 +28,7 @@ enum class PluginChoice {
 struct PluginSummary {
     QString name, description, sourceUrl;
     QStringList formats;  // the formats it added, each as its name and extensions: "Farbfeld image (.ff)"
+    QStringList filters = {};  // the filters it added to the Effects menu, by name
 
     bool operator==(const PluginSummary&) const = default;
 };
@@ -36,9 +42,10 @@ struct FoundPlugin {
 };
 
 struct PluginLoadReport {
-    QStringList loaded;              // the names of the plugins that added a format
-    QStringList notes;               // one per plugin or format skipped, for the user
+    QStringList loaded;              // the names of the plugins that added a format or a filter
+    QStringList notes;               // one per plugin, format or filter skipped, for the user
     std::vector<FoundPlugin> found;  // every plugin file seen, loaded or not
+    std::vector<std::shared_ptr<const PluginFilter>> filters;  // the filters the loaded plugins added, in their order
 };
 
 using PluginChoiceOf = std::function<PluginChoice(const QString& hash)>;

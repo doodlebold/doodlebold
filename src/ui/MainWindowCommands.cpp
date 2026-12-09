@@ -14,6 +14,7 @@
 #include "ui/MenuSpec.h"
 #include "ui/EffectController.h"
 #include "core/effects/EffectSettings.h"
+#include "core/effects/PluginFilter.h"
 #include "ui/timelapse/TimelapseController.h"
 #include "core/color/ColorAssets.h"
 #include "ui/PanelCard.h"
@@ -401,6 +402,59 @@ void MainWindow::registerEffectCommands() {
     for (const EffectSpec& spec : allEffects())
         bind(QString::fromLatin1(spec.id),
              [this, kind = spec.kind] { withLayer([this, kind](Document* d, LayerId) { m_effects->run(kind, d); }); });
+}
+
+namespace {
+
+// A plugin's text as a menu's: its & shown, not taken as the entry's key.
+QString menuText(QString text) {
+    return text.replace(QLatin1Char('&'), QStringLiteral("&&"));
+}
+
+}
+
+// The loaded plugins' filters at the bottom of Effects, after a separator: a submenu under each plugin's name with an entry for each
+// of its filters, "…" where it opens a dialog. They are commands as the menu's own are ("effects.plugin.<n>"), so they follow the
+// canvas's state; a filter is in no table of keys.
+void MainWindow::showFilterMenus() {
+    QMenu* effects = nullptr;
+    for (QAction* top : menuBar()->actions())
+        if (top->objectName() == QLatin1String("Effects"))
+            effects = top->menu();
+    if (!effects)
+        return;
+    for (const QString& id : std::as_const(m_filterCommands)) {
+        delete m_actions.take(id);
+        m_bindings.remove(id);
+    }
+    m_filterCommands.clear();
+    for (QMenu* menu : m_filterMenus)
+        delete menu;
+    m_filterMenus.clear();
+    delete m_filterSeparator;
+    m_filterSeparator = nullptr;
+    if (m_plugins.filters.empty())
+        return;
+    m_filterSeparator = effects->addSeparator();
+    QString plugin;
+    for (std::size_t i = 0; i < m_plugins.filters.size(); ++i) {
+        const std::shared_ptr<const PluginFilter> filter = m_plugins.filters[i];
+        if (m_filterMenus.empty() || filter->plugin() != plugin) {
+            plugin = filter->plugin();
+            auto* menu = new QMenu(menuText(plugin), effects);
+            menu->setObjectName(QStringLiteral("effectsPluginMenu"));
+            effects->addMenu(menu);
+            m_filterMenus.push_back(menu);
+        }
+        const QString id = QStringLiteral("effects.plugin.%1").arg(i);
+        bind(id, [this, filter] { withLayer([this, filter](Document* d, LayerId) { m_effects->runFilter(filter, d); }); });
+        const QByteArray name = id.toUtf8();
+        QAction* action = actionFor(std::string_view(name.constData(), std::size_t(name.size())));
+        action->setText(menuText(filter->name()) + (filter->settings().empty() ? QString() : QStringLiteral("…")));
+        m_filterMenus.back()->addAction(action);
+        m_filterCommands << id;
+    }
+    updateCommandStates();
 }
 
 void MainWindow::registerSelectionCommands() {

@@ -1,5 +1,6 @@
 #include "core/document/Document.h"
 #include "core/effects/EffectRender.h"
+#include "core/effects/PluginFilter.h"
 #include "core/selection/SelectionOps.h"
 #include "core/tools/ToolBoxStore.h"
 #include "ui/DocumentTabs.h"
@@ -17,6 +18,8 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFormLayout>
+#include <QMenu>
+#include <QMenuBar>
 #include <QLabel>
 #include <QPainter>
 #include <QProgressBar>
@@ -226,6 +229,148 @@ TEST_F(EffectsUiTest, OkWithPreviewOffStillApplies) {
     EffectSettings s = EffectSettings::start(EffectKind::Posterize);
     s.values[0] = 2;
     EXPECT_EQ(pixels().toImage(), expected(s));
+}
+
+namespace {
+
+// A filter run in this process, as a plugin's helper would run it: `run` gets each rectangle's pixels and settings.
+std::shared_ptr<const PluginFilter> localFilter(const QString& plugin, const QString& name, std::vector<FilterSetting> settings,
+                                                PluginFilter::Run run, const QString& description = QString()) {
+    return std::make_shared<PluginFilter>(plugin, name.toLower(), name, description, 0, std::move(settings), std::move(run));
+}
+
+// Each channel turned over, alpha kept: the rectangle's straight 16-bit RGBA from what it got.
+int turnOver(const io::PluginHost::FilterCall& rect, std::vector<std::uint16_t>& out, QString&) {
+    out.assign(rect.pixels, rect.pixels + std::size_t(rect.width) * std::size_t(rect.height) * 4);
+    for (std::size_t i = 0; i < out.size(); i += 4)
+        for (std::size_t c = 0; c < 3; ++c)
+            out[i + c] = std::uint16_t(65535 - out[i + c]);
+    return DOODLEBOLD_OK;
+}
+
+std::vector<FilterSetting> threeSettings() {
+    FilterSetting slider{FilterSetting::Kind::Slider, QStringLiteral("Amount <b>"), 0, 100, 40, 0, QStringLiteral("%"), {}};
+    FilterSetting check{FilterSetting::Kind::Check, QStringLiteral("Both & more"), 0, 1, 1, 0, {}, {}};
+    FilterSetting choice{FilterSetting::Kind::Choice, QStringLiteral("Kind"), 0, 1, 1, 0, {}, {"One", "Two", "Three"}};
+    return {slider, check, choice};
+}
+
+QMenu* effectsMenu(MainWindow* window) {
+    for (QAction* top : window->menuBar()->actions())
+        if (top->objectName() == QLatin1String("Effects"))
+            return top->menu();
+    return nullptr;
+}
+
+}
+
+// Each plugin with filters has a submenu under its name at the end of Effects, after a separator, its entries following the canvas's
+// state as the menu's own do; loading again doesn't add them twice.
+TEST_F(EffectsUiTest, APluginsFiltersAreASubmenuUnderItsNameAtTheEndOfEffects) {
+    io::PluginLoadReport plugins;
+    plugins.filters = {localFilter(QStringLiteral("Local & test"), QStringLiteral("Turn & over"), {}, turnOver),
+                       localFilter(QStringLiteral("Local & test"), QStringLiteral("Tone"), threeSettings(), turnOver),
+                       localFilter(QStringLiteral("Second"), QStringLiteral("Other"), {}, turnOver)};
+    for (int load = 0; load < 2; ++load) {
+        window->setPlugins(plugins, false);
+        QMenu* effects = effectsMenu(window.get());
+        ASSERT_TRUE(effects);
+        const QList<QAction*> entries = effects->actions();
+        const qsizetype separators = std::ranges::count_if(entries, [](const QAction* a) { return a->isSeparator(); });
+        EXPECT_EQ(separators, 3) << "the menu's own two and the one over the filters, no more on loading again";
+        ASSERT_GE(entries.size(), 3);
+        EXPECT_TRUE(entries[entries.size() - 3]->isSeparator());
+        QMenu* local = entries[entries.size() - 2]->menu();
+        QMenu* second = entries.back()->menu();
+        ASSERT_TRUE(local && second);
+        EXPECT_EQ(local->title(), QStringLiteral("Local && test")) << "the plugin's &, not a key";
+        EXPECT_EQ(second->title(), QStringLiteral("Second"));
+        ASSERT_EQ(local->actions().size(), 2);
+        EXPECT_EQ(local->actions()[0]->text(), QStringLiteral("Turn && over"));
+        EXPECT_EQ(local->actions()[1]->text(), QStringLiteral("Tone…")) << "it opens a dialog";
+        EXPECT_EQ(window->command(QStringLiteral("effects.plugin.0")), local->actions()[0]) << "a command of the window's";
+        EXPECT_TRUE(local->actions()[0]->isEnabled());
+    }
+}
+
+TEST_F(EffectsUiTest, AFilterWithoutSettingsAppliesAtOnceAsOneUndoStep) {
+    io::PluginLoadReport plugins;
+    plugins.filters = {localFilter(QStringLiteral("Local"), QStringLiteral("Turn over"), {}, turnOver)};
+    window->setPlugins(plugins, false);
+    const int start = steps();
+    trigger("effects.plugin.0");
+    ASSERT_TRUE(waitUntil([&] { return !effects()->isBusy(); }));
+    EXPECT_EQ(dialog(), nullptr) << "no dialog";
+    EXPECT_EQ(steps(), start + 1);
+    const auto p = pixels().pixel(10, 10);
+    EXPECT_EQ(QColor::fromRgba64(p[0], p[1], p[2], p[3]).toRgb(), QColor(255 - kColour.red(), 255 - kColour.green(), 255 - kColour.blue()));
+    EXPECT_EQ(doc()->undoStack()->text(doc()->undoStack()->count() - 1), QStringLiteral("Turn over"));
+}
+
+// A filter's dialog: a slider, check box or choice for each setting, in its order, with its texts as plain text, and the values
+// the filter gets are the ones chosen.
+TEST_F(EffectsUiTest, AFiltersDialogOffersItsSettingsAsPlainText) {
+    std::vector<double> got;
+    io::PluginLoadReport plugins;
+    plugins.filters = {localFilter(
+        QStringLiteral("Local"), QStringLiteral("Tone"), threeSettings(),
+        [&got](const io::PluginHost::FilterCall& rect, std::vector<std::uint16_t>& out, QString& why) {
+            got = rect.settings;
+            return turnOver(rect, out, why);
+        },
+        QStringLiteral("Tones the <i>layer</i>."))};
+    window->setPlugins(plugins, false);
+    trigger("effects.plugin.0");
+    ASSERT_TRUE(dialog());
+    EXPECT_EQ(dialog()->windowTitle(), QStringLiteral("Tone"));
+    auto* description = dialog()->findChild<QLabel*>(QStringLiteral("effectDescription"));
+    ASSERT_TRUE(description);
+    EXPECT_EQ(description->text(), QStringLiteral("Tones the <i>layer</i>."));
+    EXPECT_EQ(description->textFormat(), Qt::PlainText);
+    EXPECT_TRUE(formLabels(dialog()).contains(QStringLiteral("Amount <b> :")));
+    for (const QLabel* label : dialog()->findChildren<QLabel*>())
+        if (label->text().startsWith(QStringLiteral("Amount")))
+            EXPECT_EQ(label->textFormat(), Qt::PlainText);
+    auto* slider = dialog()->findChild<ValueBar*>(QStringLiteral("effectSetting0"));
+    auto* check = dialog()->findChild<QCheckBox*>(QStringLiteral("effectSetting1"));
+    auto* choice = dialog()->findChild<QComboBox*>(QStringLiteral("effectSetting2"));
+    ASSERT_TRUE(slider && check && choice);
+    EXPECT_EQ(slider->value(), 40);
+    EXPECT_EQ(check->text(), QStringLiteral("Both && more"));
+    EXPECT_TRUE(check->isChecked());
+    EXPECT_EQ(choice->count(), 3);
+    EXPECT_EQ(choice->currentIndex(), 1);
+    EXPECT_TRUE(test::saveScreenshot(dialog()->grab(), QStringLiteral("effect_plugin_filter")));
+
+    slider->setValue(70);
+    check->setChecked(false);
+    choice->setCurrentIndex(2);
+    const int start = steps();
+    pressOk();
+    ASSERT_TRUE(waitUntil([&] { return !effects()->isBusy(); }));
+    EXPECT_EQ(steps(), start + 1);
+    EXPECT_EQ(got, (std::vector<double>{70, 0, 2}));
+}
+
+// A filter that fails stops, says why, and leaves the layer and its undo steps as they were.
+TEST_F(EffectsUiTest, AFilterThatFailsSaysWhyAndLeavesTheLayer) {
+    io::PluginLoadReport plugins;
+    plugins.filters = {localFilter(QStringLiteral("Local"), QStringLiteral("Broken"), {},
+                                   [](const io::PluginHost::FilterCall&, std::vector<std::uint16_t>&, QString& why) {
+                                       why = QStringLiteral("broken on purpose");
+                                       return int(DOODLEBOLD_ERROR_CORRUPT);
+                                   })};
+    window->setPlugins(plugins, false);
+    QStringList messages;
+    QObject::connect(effects(), &EffectController::message, effects(), [&messages](const QString& text) { messages << text; });
+    const QImage before = pixels().toImage();
+    const int start = steps();
+    trigger("effects.plugin.0");
+    ASSERT_TRUE(waitUntil([&] { return !effects()->isBusy(); }));
+    EXPECT_EQ(steps(), start);
+    EXPECT_EQ(pixels().toImage(), before);
+    ASSERT_EQ(messages.size(), 1);
+    EXPECT_TRUE(messages[0].contains(QStringLiteral("broken on purpose"))) << qPrintable(messages[0]);
 }
 
 TEST_F(EffectsUiTest, InvertAndDesaturateApplyAtOnce) {

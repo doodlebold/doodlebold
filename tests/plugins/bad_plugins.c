@@ -52,7 +52,7 @@ static const doodlebold_format formats[] = {
 #endif
 
 static const doodlebold_plugin plugin = {
-    sizeof(doodlebold_plugin), VERSION, "Bad", sizeof formats / sizeof formats[0], formats,
+    sizeof(doodlebold_plugin), VERSION, "Bad", sizeof formats / sizeof formats[0], formats, NULL, NULL, 0, NULL,
 };
 
 DOODLEBOLD_PLUGIN_EXPORT const doodlebold_plugin* doodlebold_plugin_entry(uint32_t program_api_version) {

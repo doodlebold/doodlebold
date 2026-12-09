@@ -5,10 +5,12 @@
 #include "core/selection/SelectionMask.h"
 
 #include <QRect>
+#include <QString>
 
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -34,7 +36,8 @@ class BlurField;
 // the renderer.
 class EffectRenderer {
 public:
-    EffectRenderer(const EffectSource& source, const EffectSettings& settings);
+    // `cancelled`, a job's: a plugin's filter makes no call once it is set.
+    EffectRenderer(const EffectSource& source, const EffectSettings& settings, const std::atomic<bool>* cancelled = nullptr);
     ~EffectRenderer();
     EffectRenderer(const EffectRenderer&) = delete;
     EffectRenderer& operator=(const EffectRenderer&) = delete;
@@ -43,8 +46,13 @@ public:
     void prepare(const ParallelRun& parallel);
     // The tiles the effect may change, in no order.
     const std::vector<TileCoord>& tiles() const { return m_tiles; }
+    // Puts `tiles` in the order to render them: orderTiles(focus), and for a plugin's filter with a reach, each of its blocks' tiles
+    // together.
+    void order(std::vector<TileCoord>& tiles, const QRect& focus) const;
     // A tile's new pixels: null when it ends transparent, the source's own tile when nothing in it changed. Thread-safe.
     TilePtr render(TileCoord c) const;
+    // Why a plugin's filter failed: empty while it hasn't. After a failure every tile is left as it was.
+    QString failure() const;
 
 private:
     void planTiles();
@@ -55,15 +63,34 @@ private:
     void radialPatch(TileCoord c, float* out) const;
     void chromaticPatch(TileCoord c, float* out) const;
     void unsharpPatch(TileCoord c, float* out) const;
+    void pluginPatch(TileCoord c, float* out) const;
+    QRect pluginBlockOf(TileCoord c) const;
+    bool runPluginBlock(const QRect& block) const;
+    void fail(int code, const QString& why) const;
     void coverageRow(int y, int x0, std::uint16_t* out) const;
     TilePtr finish(TileCoord c, float* effect) const;
 
     const EffectSource& m_source;
     EffectSettings m_settings;
+    const std::atomic<bool>* m_cancelled;
     bool m_canvasOnly;  // reads its neighbours: changes only the canvas, and reads past its border as the border
     std::unique_ptr<TileGrid> m_grid;
     std::unique_ptr<BlurField> m_blur;
     std::vector<TileCoord> m_tiles;
+    // A plugin filter with a reach is sent blocks of this many tiles a side, the largest rectangle format_plugin.h lets it be given
+    // (DOODLEBOLD_MOST_FILTER_SIDE): its margin then goes once for 16 tiles. At reach 256, a 2048 px layer took 8.1 s a tile at a
+    // time and 0.5 s in blocks. One with no reach is sent its tiles alone, as only the layer's own tiles change.
+    static constexpr int kPluginBlockTiles = DOODLEBOLD_MOST_FILTER_SIDE / Tile::kSize;
+    // The block the plugin's filter last filled, kept while its tiles are asked for: its pixels as sent, and as the filter gave them.
+    struct PluginBlock {
+        QRect rect;
+        std::vector<std::uint16_t> in, out;
+    };
+    mutable std::mutex m_blockMutex;  // guards m_block
+    mutable PluginBlock m_block;
+    mutable std::atomic<bool> m_failed{false};
+    mutable std::mutex m_failureMutex;  // guards m_failure
+    mutable QString m_failure;
 };
 
 // The tiles in the order a preview should fill them: those in `focus` (the part of the canvas on screen) first, nearest its

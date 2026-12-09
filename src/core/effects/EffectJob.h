@@ -3,6 +3,7 @@
 #include "core/effects/EffectRender.h"
 
 #include <QRect>
+#include <QString>
 
 #include <atomic>
 #include <chrono>
@@ -22,7 +23,9 @@ struct EffectTile {
 
 // An effect worked out on threads of its own, which leave the interface a core, so the window stays responsive and painting
 // smooth while it runs. Finished tiles are collected with take(), in the order of orderTiles(focus). Cancelling stops it
-// between tiles; the destructor cancels and waits.
+// between tiles; the destructor cancels and waits. The threads hold the job's state, so a plugin's filter's job is the exception:
+// its destructor only cancels, as its filter may be in the middle of a call for as long as its helper takes (asking the user, on
+// the window's thread, after 15 s), and the window must never wait on it.
 class EffectJob {
 public:
     EffectJob(std::shared_ptr<const EffectSource> source, const EffectSettings& settings, const QRect& focus);
@@ -30,38 +33,39 @@ public:
     EffectJob(const EffectJob&) = delete;
     EffectJob& operator=(const EffectJob&) = delete;
 
-    const EffectSettings& settings() const { return m_settings; }
+    const EffectSettings& settings() const { return m_state->settings; }
     void cancel();
-    bool isCancelled() const { return m_cancel.load(); }
-    // Every tile is done (or the job was cancelled and has stopped).
-    bool isFinished() const { return m_end->reached.load(); }
+    bool isCancelled() const { return m_state->cancel.load(); }
+    // Every tile is done (or the job was cancelled, or failed, and has stopped).
+    bool isFinished() const { return m_state->reached.load(); }
     // Waits until the job is finished or `timeout` passes; returns isFinished().
     bool wait(std::chrono::milliseconds timeout);
     void wait();
     // 0 … 1, the share of tiles done.
     double progress() const;
     std::vector<EffectTile> take();
+    // Why a plugin's filter failed, which stops the job: empty while none has.
+    QString failure() const;
 
 private:
-    // The end of the job's work. Its thread holds it too, to say so as its last act, and then leaves on its own: waiting until the
-    // thread is gone held the window up, for half a second on Windows with many threads starting and ending at once.
-    struct End {
-        std::mutex mutex;
+    struct State {
+        std::shared_ptr<const EffectSource> source;
+        EffectSettings settings;
+        std::atomic<bool> cancel{false};
+        std::atomic<int> total{-1};
+        std::atomic<int> done{0};
+        std::mutex mutex;  // guards ready and failure
+        std::vector<EffectTile> ready;
+        QString failure;
+        std::mutex endMutex;
         std::condition_variable signal;
         std::atomic<bool> reached{false};
     };
 
-    void run(QRect focus);
-    void parallel(int n, const std::function<void(int)>& item);
+    static void run(State& state, QRect focus);
+    static void parallel(State& state, int n, const std::function<void(int)>& item);
 
-    std::shared_ptr<const EffectSource> m_source;
-    EffectSettings m_settings;
-    std::atomic<bool> m_cancel{false};
-    std::atomic<int> m_total{-1};
-    std::atomic<int> m_done{0};
-    std::mutex m_mutex;  // guards m_ready
-    std::vector<EffectTile> m_ready;
-    std::shared_ptr<End> m_end = std::make_shared<End>();
+    std::shared_ptr<State> m_state = std::make_shared<State>();
 };
 
 }
