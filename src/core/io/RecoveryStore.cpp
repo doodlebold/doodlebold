@@ -18,6 +18,7 @@ namespace {
 
 const QString kCopySuffix = QStringLiteral(".doodle");
 const QString kManifestSuffix = QStringLiteral(".json");
+const QString kPictureSuffix = QStringLiteral(".png");
 // A copy's file name: when it was taken, in UTC to the millisecond, so the names sort as the copies were taken.
 const QString kStampFormat = QStringLiteral("yyyyMMdd-HHmmss-zzz");
 const QString kNameKey = QStringLiteral("name");
@@ -37,6 +38,7 @@ void keepNewest(const QString& canvasFolder, int keep) {
     const QFileInfoList copies = copyFiles(canvasFolder);
     for (qsizetype i = keep; i < copies.size(); ++i) {
         QFile::remove(manifestOf(copies[i].absoluteFilePath()));
+        QFile::remove(RecoveryStore::pictureOf(copies[i].absoluteFilePath()));
         QFile::remove(copies[i].absoluteFilePath());
     }
 }
@@ -65,14 +67,19 @@ bool RecoveryStore::isOpen() const {
     return m_lock && m_lock->isLocked();
 }
 
-FileResult<> RecoveryStore::writeCopy(const QString& canvas, const DocumentContent& content, const RecoveryManifest& manifest,
-                                      int keep) const {
+FileResult<> RecoveryStore::writeCopy(const QString& canvas, const DocumentContent& content, const RecoveryManifest& manifest, int keep,
+                                      const QImage& picture) const {
     const QString folder = m_run + QLatin1Char('/') + canvas;
     if (!isOpen() || !QDir().mkpath(folder))
         return FileResult<>::failure({FileError::Kind::CannotWrite, folder});
     const QString copy = folder + QLatin1Char('/') + manifest.savedAt.toUTC().toString(kStampFormat) + kCopySuffix;
     if (FileResult<> written = io::saveFile(content, copy, DoodleFormat()); !written)
         return written;
+    if (!picture.isNull()) {
+        QSaveFile file(pictureOf(copy));
+        if (file.open(QIODevice::WriteOnly) && picture.save(&file, "PNG"))
+            file.commit();
+    }
     // After the copy, so a manifest always has its copy: a copy without one is never offered.
     if (!writeManifest(manifestOf(copy), manifest))
         return FileResult<>::failure({FileError::Kind::CannotWrite, manifestOf(copy)});
@@ -143,6 +150,10 @@ std::optional<RecoveryManifest> RecoveryStore::readManifest(const QString& path)
     if (manifest.name.isEmpty() || !manifest.savedAt.isValid())
         return std::nullopt;
     return manifest;
+}
+
+QString RecoveryStore::pictureOf(const QString& copy) {
+    return copy.chopped(kCopySuffix.size()) + kPictureSuffix;
 }
 
 std::vector<RecoveryCopy> RecoveryStore::copiesIn(const QString& canvasFolder) {
