@@ -144,3 +144,30 @@ TEST(CanvasDisplay, ACutCanvasLooksAsItWouldInOneTexture) {
         EXPECT_LE(largestDifference(a, b), s.tolerance);
     }
 }
+
+// Zoomed out far enough for the reduced picture (kReducedFromZoom), the view looks as it does from the full texture's mipmaps, its
+// last row and column too, on a canvas whose last blocks are part off it, as 12033 x 12021 is at 16: the reduced picture's last
+// pixels are the average of the canvas pixels in their block, and each of its pixels lies over its own block, not stretched over the
+// canvas. The teal's white right part starts on a block's edge far from the left, where a stretch moves it most.
+TEST(CanvasDisplay, AReducedViewLooksAsTheMipmapsDoToItsEdges) {
+    constexpr int kBlock = 16;  // the reduced picture's blocks at kZoom
+    constexpr double kZoom = 1.0 / kBlock;
+    // Levels a channel may differ by. The mipmaps' level-4 pixels are 1601 / 100 canvas pixels across, not 16, so at the white's edge
+    // they're 0.8 canvas pixels off a block's: 5 levels at most here (llvmpipe), so 16 leaves room for other graphics. With the reduced
+    // picture stretched over the canvas it was 185, and 218 with its last row and column averaged with the paper as well.
+    constexpr int kTolerance = 16;
+    const QSize size(kBlock * 100 + 1, kBlock * 60 + 5);
+    QImage picture(size, QImage::Format_ARGB32_Premultiplied);
+    picture.fill(QColor(0, 68, 71));
+    QPainter(&picture).fillRect(QRect(QPoint(kBlock * 80, 0), size), Qt::white);
+    View view(picture, 0);
+    if (!view.canvas->isValid() || view.canvas->grabFramebuffer().isNull())
+        GTEST_SKIP() << "no OpenGL on this platform";
+    const QPointF middle(size.width() / 2.0, size.height() / 2.0);
+    const QImage reduced = view.shot(kZoom, 0, false, middle);
+    CanvasView::setReducedViewForTesting(false);
+    const QImage mipmapped = view.shot(kZoom, 0, false, middle);
+    CanvasView::setReducedViewForTesting(true);
+    ASSERT_EQ(reduced.size(), mipmapped.size());
+    EXPECT_LE(largestDifference(reduced, mipmapped), kTolerance);
+}

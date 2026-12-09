@@ -229,12 +229,15 @@ bool nodeContentReduced(const LayerNode& n, int tx, int ty, int level, Buffer& o
     const Tile* t = n.pixels.tile(tx, ty);
     if (!t)
         return false;
-    Compositor::reduceTile(*t, level, out.data());
+    Compositor::reduceTile(*t, TileCoord{tx, ty}, n.pixels.size(), level, out.data());
     return true;
 }
 
+// A mask is 0 off the canvas, so a block part off it is divided by its pixels on it alone (one at least for a block wholly off it,
+// which is never shown).
 void applyMaskReduced(const SelectionMask& mask, int tx, int ty, int level, Buffer& content) {
     const int side = kT >> level, block = 1 << level;
+    const QSize onCanvas = Compositor::tileOnCanvas(TileCoord{tx, ty}, mask.size());
     std::array<std::uint16_t, kT> row{};
     std::vector<float> k(static_cast<std::size_t>(side));
     for (int y = 0; y < side; ++y) {
@@ -245,7 +248,8 @@ void applyMaskReduced(const SelectionMask& mask, int tx, int ty, int level, Buff
                 k[static_cast<std::size_t>(x / block)] += static_cast<float>(row[static_cast<std::size_t>(x)]);
         }
         for (int x = 0; x < side; ++x) {
-            const float m = k[static_cast<std::size_t>(x)] / (static_cast<float>(block * block) * SelectionMask::kOne);
+            const float m = k[static_cast<std::size_t>(x)] /
+                            (static_cast<float>(std::max(1, Compositor::blockPixelsOnCanvas(onCanvas, level, x, y))) * SelectionMask::kOne);
             for (std::size_t c = 0; c < 4; ++c)
                 content[static_cast<std::size_t>((y * side + x) * 4) + c] *= m;
         }
@@ -295,21 +299,49 @@ void compositeChildrenReduced(const std::vector<LayerNode>& kids, int tx, int ty
 
 }
 
-void Compositor::reduceTile(const Tile& tile, int level, float* out) {
+QSize Compositor::tileOnCanvas(TileCoord at, const QSize& canvas) {
+    const QRect on = at.pixelRect() & QRect(QPoint(0, 0), canvas);
+    return on.isEmpty() ? QSize(0, 0) : on.size();
+}
+
+int Compositor::blockPixelsOnCanvas(const QSize& onCanvas, int level, int x, int y) {
+    const int block = 1 << level;
+    return std::clamp(onCanvas.width() - x * block, 0, block) * std::clamp(onCanvas.height() - y * block, 0, block);
+}
+
+namespace {
+
+// Compositor::reduceTile's blocks; `whole` for a tile all on the canvas, whose blocks all have block^2 pixels. Counting each block's
+// pixels on the canvas in every tile took 2 to 7 % longer a tile (levels 6 to 2); set apart, a whole tile takes what it did before.
+template <bool whole> void reduceBlocks(const Tile& tile, const QSize& onCanvas, int level, float* out) {
     const int side = kT >> level, block = 1 << level;
-    const float share = kChannelToFloat / static_cast<float>(block * block);
-    for (int y = 0; y < side; ++y)
+    for (int y = 0; y < side; ++y) {
+        const int rows = whole ? block : std::clamp(onCanvas.height() - y * block, 0, block);
         for (int x = 0; x < side; ++x) {
+            const int columns = whole ? block : std::clamp(onCanvas.width() - x * block, 0, block);
             std::array<std::uint32_t, 4> sum{};
-            for (int by = 0; by < block; ++by) {
+            for (int by = 0; by < rows; ++by) {
                 const Channel* p = tile.px.data() + static_cast<std::size_t>(((y * block + by) * kT + x * block) * 4);
-                for (int bx = 0; bx < block; ++bx, p += 4)
+                for (int bx = 0; bx < columns; ++bx, p += 4)
                     for (std::size_t c = 0; c < 4; ++c)
                         sum[c] += p[c];
             }
+            // A block wholly off the canvas has no pixels and sums to 0; it is never shown.
+            const float share = kChannelToFloat / static_cast<float>(std::max(1, rows * columns));
             for (std::size_t c = 0; c < 4; ++c)
                 out[(y * side + x) * 4 + static_cast<int>(c)] = static_cast<float>(sum[c]) * share;
         }
+    }
+}
+
+}
+
+void Compositor::reduceTile(const Tile& tile, TileCoord at, const QSize& canvas, int level, float* out) {
+    const QSize onCanvas = tileOnCanvas(at, canvas);
+    if (onCanvas == QSize(kT, kT))
+        reduceBlocks<true>(tile, onCanvas, level, out);
+    else
+        reduceBlocks<false>(tile, onCanvas, level, out);
 }
 
 void Compositor::renderDisplayTilesReduced(const LayerStack& stack, const std::vector<QPoint>& tiles, const CanvasBackground& background,

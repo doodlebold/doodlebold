@@ -123,9 +123,10 @@ void mixingWaysThroughPaper(const StrokePaint& paint, TileCoord coord, int index
 float wholeCoatThroughPaper(float share, float density);
 
 // What a plain grid's tile would reduce to (Compositor::reduceTile) once merged over `before`, without merging it: each pixel's
-// coverage as the merge reads it, laid over the pixel as before in floats, and averaged over blocks of 2^level pixels a side.
+// coverage as the merge reads it, laid over the pixel as before in floats, and averaged over blocks of 2^level pixels a side, of the
+// pixels on a canvas `canvas` in size.
 void reduceGridTile(const DensityTile& density, const StrokePaint& paint, const Tile* before, const SelectionTile* selection,
-                    TileCoord coord, int level, float* out);
+                    TileCoord coord, const QSize& canvas, int level, float* out);
 
 // For tests: what the merge lays on a pixel, Over and Erase, by its four channels at once where the processor has SSE2, or channel by
 // channel, to prove the two give the same pixels.

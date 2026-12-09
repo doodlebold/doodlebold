@@ -1,5 +1,6 @@
 #include "core/stroke/StrokeMerge.h"
 
+#include "core/layers/Compositor.h"
 #include "core/util/Maths.h"
 #include "core/util/WorkerPool.h"
 
@@ -588,7 +589,7 @@ void mergeGridTile(const DensityTile& density, const StrokePaint& paint, Tile& t
 }
 
 void reduceGridTile(const DensityTile& density, const StrokePaint& paint, const Tile* before, const SelectionTile* selection,
-                    TileCoord coord, int level, float* out) {
+                    TileCoord coord, const QSize& canvas, int level, float* out) {
     const int cell = density.gridCell, across = Tile::kSize / cell, side = across + 1;
     const int blocks = Tile::kSize >> level, block = 1 << level;
     const float full = fullCoverageFrom(paint.fullAt);
@@ -609,11 +610,17 @@ void reduceGridTile(const DensityTile& density, const StrokePaint& paint, const 
     const std::optional<ClonedTile> cloned = paint.source ? std::optional<ClonedTile>(std::in_place, paint, coord) : std::nullopt;
     const TileShares shares(selection, paint, coord);
     std::fill(out, out + blocks * blocks * 4, 0.0f);
-    const float share = 1.0f / static_cast<float>(block * block);
-    for (int y = 0; y < Tile::kSize; ++y) {
+    // Each pixel's share of its block, as Compositor::reduceTile counts it: of the block's pixels on the canvas alone.
+    const QSize onCanvas = Compositor::tileOnCanvas(coord, canvas);
+    std::vector<float> blockShares(static_cast<std::size_t>(blocks * blocks));
+    for (int by = 0; by < blocks; ++by)
+        for (int bx = 0; bx < blocks; ++bx)
+            blockShares[static_cast<std::size_t>(by * blocks + bx)] =
+                1.0f / static_cast<float>(std::max(1, Compositor::blockPixelsOnCanvas(onCanvas, level, bx, by)));
+    for (int y = 0; y < onCanvas.height(); ++y) {
         const int cy = y / cell;
         const float fy = static_cast<float>(y - cy * cell) / static_cast<float>(cell);
-        for (int x = 0; x < Tile::kSize; ++x) {
+        for (int x = 0; x < onCanvas.width(); ++x) {
             const int cx = x / cell, i = y * Tile::kSize + x;
             const std::uint8_t state = density.cellState[static_cast<std::size_t>(cy * across + cx)];
             float coverage = 0.0f, outline = 0.0f, laidDensity = 0.0f;
@@ -669,7 +676,9 @@ void reduceGridTile(const DensityTile& density, const StrokePaint& paint, const 
                 case LayMode::Untouched: break;
                 }
             }
-            float* o = out + ((y / block) * blocks + x / block) * 4;
+            const int at = (y / block) * blocks + x / block;
+            const float share = blockShares[static_cast<std::size_t>(at)];
+            float* o = out + at * 4;
             for (std::size_t c = 0; c < 4; ++c)
                 o[c] += laid[c] * share;
         }

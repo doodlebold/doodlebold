@@ -653,12 +653,15 @@ void CanvasView::uploadReduced(int level, const QRect& area) {
     ReducedTexture& reduced = m_reducedTextures[level];
     if (reduced.parts.empty()) {
         TexturePart part;
-        part.held = part.shown = m_doc->rect();  // in canvas pixels: the shader reads the texture by its share of these
+        const QSize size((m_doc->size().width() + block - 1) / block, (m_doc->size().height() + block - 1) / block);
+        // In canvas pixels: each texture pixel stands for a whole block, the last ones' part off the canvas too, so the shader reads
+        // the texture over its blocks, not stretched over the canvas, and the canvas's edge cuts the last ones.
+        part.held = QRect(QPoint(0, 0), size * block);
+        part.shown = m_doc->rect();
         glGenTextures(1, &part.id);
         glBindTexture(GL_TEXTURE_2D, part.id);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        const QSize size((m_doc->size().width() + block - 1) / block, (m_doc->size().height() + block - 1) / block);
         allocateTexture(size.width(), size.height(), true);
         part.mipmaps = MipmapChain(size);
         reduced.parts.push_back(part);

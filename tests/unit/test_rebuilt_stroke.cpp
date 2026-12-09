@@ -942,6 +942,64 @@ TEST(Background, FramesForAZoomedOutViewLeaveTheSamePixels) {
     StrokeWorker::setBacklogForTests(StrokeWorker::Backlog::ByTheClock);
 }
 
+// Zoomed out, a block along the canvas's right or bottom edge that is part off it is the average of its pixels on the canvas, as the
+// compositor's blocks are once the stroke is laid: a stroke over all of the canvas shows it as covered as the whole block beside it,
+// whatever the layer keeps past the edge.
+// Both ways a stroke makes its blocks: a plain grid's from its points (the Pencil this wide, short of full opacity, which it would
+// lay straight onto the layer), and the rest from merged tiles.
+TEST(Background, ZoomedOutBlocksPartOffTheCanvasAreAsCoveredAsTheRest) {
+    constexpr int kZoomedOut = 4;  // blocks of 16 px: 460 x 120 leaves 12 columns and 8 rows of the last ones on the canvas
+    constexpr int kOnGrid = 10000;  // tenths of a px: a 1000 px tip, past kStampGridTwoFrom, over all of the canvas
+    constexpr int kOnGridOpacity = 200;  // of 255: short of full, so the Pencil lays on its grid
+    // The blocks are floats from the same coverage, summed in another order: they agreed within 2e-6 here, and blocks that counted
+    // what lies past the edge were 0.04 to 0.11 off.
+    constexpr float kSameCoverage = 1e-3f;
+    constexpr int kLastTileX = 7, kLastTileY = 1;
+    constexpr int kSide = Tile::kSize >> kZoomedOut;  // blocks a side of a tile
+    StrokeWorker::setBacklogForTests(StrokeWorker::Backlog::Never);
+    for (const ToolType tool : {ToolType::Pencil, ToolType::Brush}) {
+        BrushSettings settings = tool == ToolType::Pencil ? pencil(kOnGrid) : defaultSettings(tool);
+        settings.size = kOnGrid;
+        // Hard and even, so the canvas is covered all over alike.
+        settings.sharpness = 100;
+        settings.density = 100;
+        settings.pressureSize = false;
+        settings.pressureDensity = false;
+        if (tool == ToolType::Pencil)
+            settings.opacity = kOnGridOpacity;
+        const QSize canvas(460, 120);
+        TiledImage target(canvas);
+        // Kept past the right and bottom edges, as after a move; the stroke covers it too, but not as it covers the empty canvas.
+        QImage past(canvas + QSize(Tile::kSize, Tile::kSize), QImage::Format_ARGB32);
+        past.fill(QColor(200, 40, 40));
+        target.writeImage(past.copy(0, 0, Tile::kSize, past.height()), QPoint(canvas.width(), 0));
+        target.writeImage(past.copy(0, 0, past.width(), Tile::kSize), QPoint(0, canvas.height()));
+        RebuiltStroke stroke;
+        stroke.paintInBackground({}, {});
+        stroke.begin(&target, Qt::black, settings, timed(30, 0.5, 0));
+        stroke.setViewLevel(kZoomedOut);
+        for (int i = 1; i <= 30; ++i)
+            stroke.add(timed(30 + i * 12.0, 0.5, i * 8u));
+        stroke.waitUntilCaughtUp();
+        (void)stroke.showNow();
+        int level = -1;
+        const auto blocks = stroke.takeShownBlocks(level);
+        ASSERT_EQ(level, kZoomedOut) << int(tool);
+        const auto alpha = [&](int tx, int ty, int x, int y) {
+            const auto found = blocks.find(TileCoord{tx, ty});
+            return found == blocks.end() ? -1.0f : found->second[std::size_t((y * kSide + x) * 4 + 3)];
+        };
+        const float whole = alpha(kLastTileX - 1, kLastTileY, kSide - 1, kSide - 1);
+        EXPECT_GT(whole, 0.0f) << "the stroke covers the block, " << int(tool);
+        EXPECT_NEAR(alpha(kLastTileX, kLastTileY - 1, 0, 0), whole, kSameCoverage) << "the last column, " << int(tool);
+        EXPECT_NEAR(alpha(kLastTileX - 1, kLastTileY, 0, kSide - 1), whole, kSameCoverage) << "the last row, " << int(tool);
+        EXPECT_NEAR(alpha(kLastTileX, kLastTileY, 0, kSide - 1), whole, kSameCoverage) << "the corner, " << int(tool);
+        stroke.lift();
+        (void)stroke.end();
+    }
+    StrokeWorker::setBacklogForTests(StrokeWorker::Backlog::ByTheClock);
+}
+
 TEST(Background, ASelectionLimitsItTheSameWay) {
     const SelectionMask selection = selection::rectangle(QSize(460, 120), QRectF(60, 0, 200, 120), false);
     expectTheSameInBackground(pencil(400), Qt::black, &selection);

@@ -340,10 +340,10 @@ void StrokeWorker::publish(int level, bool holdBack) {
         WorkerPool::forStrokes().run(static_cast<int>(reduced.size()), [&](int i) {
             const std::size_t k = static_cast<std::size_t>(i);
             if (k < jobs.size()) {
-                Compositor::reduceTile(*jobs[k].fresh, level, reduced[k].data());
+                Compositor::reduceTile(*jobs[k].fresh, jobs[k].coord, m_before.size(), level, reduced[k].data());
             } else {
                 const TileMergeJob& job = gridOnly[k - jobs.size()];
-                reduceGridTile(*job.density, m_paint, job.before.get(), job.selected, job.coord, level, reduced[k].data());
+                reduceGridTile(*job.density, m_paint, job.before.get(), job.selected, job.coord, m_before.size(), level, reduced[k].data());
             }
         });
         for (std::size_t k = 0; k < reduced.size(); ++k)
