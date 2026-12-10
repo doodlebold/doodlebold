@@ -1357,16 +1357,28 @@ TEST(DabPainterThreads, InsideItsDeepReachAStampsMarkIsTheSame) {
 
 namespace {
 
+// The generator's own 32 bits, as a share 0 … 1 and as a level 0 … 255: a distribution of the standard library's may differ from one
+// library to another, and the melt test's checksums are kept for every machine.
+constexpr double kGeneratorSpan = 0x1p32;  // std::mt19937 gives 32 bits
+constexpr int kLevelShift = 24;  // a level is the top 8 of them
+
+double shareOf(std::mt19937& random) {
+    return static_cast<double>(random()) / kGeneratorSpan;
+}
+
+int levelOf(std::mt19937& random) {
+    return static_cast<int>(random() >> kLevelShift);
+}
+
 // A blot map: random greys in blocks, white and black among them.
 QImage blockyBlotMap() {
     constexpr QSize kSize(29, 19);
     constexpr int kBlock = 3;  // px of the map each grey fills
     std::mt19937 random(29);
-    std::uniform_int_distribution<int> grey(0, 255);
     QImage map(kSize, QImage::Format_Grayscale8);
     for (int y = 0; y < kSize.height(); y += kBlock)
         for (int x = 0; x < kSize.width(); x += kBlock) {
-            const int level = grey(random) < 64 ? 0 : grey(random) < 64 ? 255 : grey(random);
+            const int level = levelOf(random) < 64 ? 0 : levelOf(random) < 64 ? 255 : levelOf(random);
             for (int v = y; v < std::min(y + kBlock, kSize.height()); ++v)
                 for (int u = x; u < std::min(x + kBlock, kSize.width()); ++u)
                     map.setPixel(u, v, qRgb(level, level, level));
@@ -1396,12 +1408,11 @@ struct MeltedMarker {
 };
 
 // The blue Marker, with `form` on Shape `edge`, laid from the empty part of a layer into opaque paint of reds, greens and yellows in
-// blocks, with no blue. Its mixing is built here, not from settings: there the Marker has no Dilution, so it always carries paint, and
-// a pixel it lays takes that paint's colour, whatever its melt does to what's under. Here, at Dilution, Blending and Persistence all of
-// it, it picks up nothing at its start and carries that nothing to its end, so over the paint a pixel it lays shows what's under it as
-// the melt leaves it, and its own blue shows nowhere. Its first dabs have nothing under them as far as their blur reads
-// (DabPainter::readsAround: some 450 px past a 100 px dab); its last are over the paint. At a lower `dilution` it carries its blue part
-// transparent, half at 0.5, which a Marker from settings never does either.
+// blocks, with no blue. Its mixing is built here, not from settings, with the Marker's melt (kMelt) and at Blending and Persistence all
+// of it. At Dilution 0, as every Marker from settings, it carries its blue opaque. At Dilution all of it, which settings never give it,
+// it picks up nothing at its start and carries that nothing to its end, so over the paint a pixel it lays shows what's under it as it
+// keeps it; at 0.5 it carries its blue half transparent. Its first dabs have nothing under them as far as a blur would read
+// (DabPainter::readsAround: some 450 px past a 100 px dab); its last are over the paint.
 MeltedMarker meltingMarker(std::shared_ptr<const StampForm> form, int edge, std::uint32_t seed, double dilution = 1.0) {
     constexpr QSize kLayer(1200, 300);
     constexpr int kPaintFrom = 800;  // px across: the paint, from here to the layer's right
@@ -1411,11 +1422,11 @@ MeltedMarker meltingMarker(std::shared_ptr<const StampForm> form, int edge, std:
     constexpr double kMelt = 5.0, kMeltRadii = 0.5;  // the Marker's own (RebuiltStroke.cpp's kWaterMelt and kWaterMeltRadii)
     TiledImage field(kLayer);
     std::mt19937 random(seed);
-    std::uniform_int_distribution<int> level(0, 255);
     QImage paint(kLayer.width() - kPaintFrom, kLayer.height(), QImage::Format_ARGB32);
     for (int y = 0; y < paint.height(); y += kBlock)
         for (int x = 0; x < paint.width(); x += kBlock) {
-            const QRgb colour = qRgb(level(random), level(random), 0);
+            const int red = levelOf(random);
+            const QRgb colour = qRgb(red, levelOf(random), 0);
             for (int v = y; v < std::min(y + kBlock, paint.height()); ++v)
                 for (int u = x; u < std::min(x + kBlock, paint.width()); ++u)
                     paint.setPixel(u, v, colour);
@@ -1440,7 +1451,8 @@ MeltedMarker meltingMarker(std::shared_ptr<const StampForm> form, int edge, std:
     StrokePaint blue;
     blue.color = {0.0f, 0.0f, 1.0f};
     DabPainter painter(tip, mixing, blue, field, true);
-    std::uniform_real_distribution<double> wander(-kWander, kWander), pressure(kLeastPressure, 1.0);
+    const auto wander = [](std::mt19937& r) { return kWander * (2.0 * shareOf(r) - 1.0); };
+    const auto pressure = [](std::mt19937& r) { return kLeastPressure + (1.0 - kLeastPressure) * shareOf(r); };
     const double middle = kLayer.height() / 2.0;
     InputSample s = at(kFromX, middle, pressure(random));
     painter.begin(s, {1.0, s.pressure});
@@ -1471,38 +1483,57 @@ MeltedMarker meltingMarker(std::shared_ptr<const StampForm> form, int edge, std:
     }
     return out;
 }
+
+// FNV-1a over the stroke's tiles, in order of their place, and every channel of each.
+std::uint64_t checksumOf(const MeltedMarker& m) {
+    constexpr std::uint64_t kFnvStart = 0xcbf29ce484222325, kFnvPrime = 0x100000001b3;
+    std::uint64_t h = kFnvStart;
+    const auto add = [&h](std::uint64_t v) { h = (h ^ v) * kFnvPrime; };
+    for (const auto& [place, channels] : m.tiles) {
+        add(static_cast<std::uint32_t>(place.first));
+        add(static_cast<std::uint32_t>(place.second));
+        for (const Channel c : channels)
+            add(c);
+    }
+    return h;
 }
 
-// The Marker melts what's under a pixel it lays toward the blur of what's under its dab. With its shortcuts (a blot map's rows laid
-// eight pixels at a time, their melt's curve kept from pixel to pixel, and no blur worked out where nothing is under as far as it
-// reads) every channel of every tile has the same bits as with none: a stroke whose melt shows, from where nothing is under it into
-// paint, with a blot map on the 5th Shape and a soft one, and a brush shape; and one carrying its paint half transparent. What both
-// share is checked on its own: carrying nothing, it shows what's under; half transparent, its own colour, straight.
-TEST(DabPainterMarker, ItsMeltWithItsShortcutsGivesThePixelsOfItsMeltWithout) {
+}
+
+// The Marker laid pixel by pixel melts nothing: it never changes the copy it keeps of what's under. Carrying nothing, over the paint
+// it shows what's under exactly as it was, and none of its own colour; carrying its blue half transparent, that blue shows straight
+// wherever it lays. Carrying its blue opaque, as every setting has it, its pixels are those of the earlier code, which melted:
+// checksums recorded with that code. A blot map on the 5th Shape and a soft one, and a brush shape; and with its shortcuts (a blot
+// map's rows laid eight pixels at a time) every channel of every tile has the same bits as with none.
+TEST(DabPainterMarker, LaidPixelByPixelItNeverSoftensWhatIsUnderIt) {
     constexpr int kSoft = 1, kFifth = 4;
     constexpr double kMapScale = 1.8, kMapStrength = 0.55;
+    constexpr double kNothingCarried = 1.0, kOpaque = 0.0, kHalfDiluted = 0.5;  // Dilution
     const auto blots = std::make_shared<const StampForm>(blockyBlotMap(), kMapScale, kMapStrength, false, true);
     const auto disc = std::make_shared<const StampForm>(litDisc(), 1.0, 1.0, false, false, false, true);
+    const auto laid = [](const std::shared_ptr<const StampForm>& form, int edge, std::uint32_t seed, double dilution) {
+        DabPainter::setMarkerShortcutsForTesting(false);
+        const MeltedMarker without = meltingMarker(form, edge, seed, dilution);
+        DabPainter::setMarkerShortcutsForTesting(true);
+        const MeltedMarker with = meltingMarker(form, edge, seed, dilution);
+        EXPECT_TRUE(with.tiles == without.tiles) << "with its shortcuts and without";
+        return with;
+    };
     std::uint32_t seed = 100;
-    for (const auto& [form, edge, name] :
-         {std::tuple{blots, kFifth, "a blot map"}, {blots, kSoft, "a blot map"}, {disc, kFifth, "a brush shape"}}) {
+    for (const auto& [form, edge, name, earlier] : {std::tuple{blots, kFifth, "a blot map", 0x85607ce5a98b5a29ull},
+                                                    {blots, kSoft, "a blot map", 0x50f6a6e39ca18bf8ull},
+                                                    {disc, kFifth, "a brush shape", 0x658a85b4f5d1bf20ull}}) {
         ++seed;
         SCOPED_TRACE(testing::Message() << name << ", Shape " << edge + 1 << ", seed " << seed);
-        DabPainter::setMarkerShortcutsForTesting(false);
-        const MeltedMarker without = meltingMarker(form, edge, seed);
-        DabPainter::setMarkerShortcutsForTesting(true);
-        const MeltedMarker with = meltingMarker(form, edge, seed);
-        EXPECT_GT(without.meltedPixels, 0) << "the melt shows";
-        EXPECT_EQ(without.ownColourPixels, 0) << "the Marker carries nothing";
-        EXPECT_EQ(with.blackOverPaint, 0) << "over the paint it shows what's under, not a colour of its own";
-        EXPECT_TRUE(with.tiles == without.tiles);
+        const MeltedMarker nothing = laid(form, edge, seed, kNothingCarried);
+        EXPECT_EQ(nothing.meltedPixels, 0) << "over the paint it shows what's under as it was";
+        EXPECT_EQ(nothing.ownColourPixels, 0) << "the Marker carries nothing";
+        EXPECT_EQ(nothing.blackOverPaint, 0) << "over the paint it shows what's under, not a colour of its own";
+        const MeltedMarker opaque = laid(form, edge, seed, kOpaque);
+        EXPECT_GT(opaque.ownColourPixels, 0) << "its blue shows";
+        EXPECT_EQ(checksumOf(opaque), earlier) << "as the earlier code laid it";
     }
-    constexpr double kHalfDiluted = 0.5;
-    DabPainter::setMarkerShortcutsForTesting(false);
-    const MeltedMarker without = meltingMarker(blots, kFifth, seed, kHalfDiluted);
-    DabPainter::setMarkerShortcutsForTesting(true);
-    const MeltedMarker with = meltingMarker(blots, kFifth, seed, kHalfDiluted);
-    EXPECT_GT(without.ownColourPixels, 0) << "half transparent, its blue shows";
-    EXPECT_EQ(with.notStraightBlue, 0) << "where it lays, its blue shows straight";
-    EXPECT_TRUE(with.tiles == without.tiles) << "half transparent";
+    const MeltedMarker half = laid(blots, kFifth, seed, kHalfDiluted);
+    EXPECT_GT(half.ownColourPixels, 0) << "half transparent, its blue shows";
+    EXPECT_EQ(half.notStraightBlue, 0) << "where it lays, its blue shows straight";
 }

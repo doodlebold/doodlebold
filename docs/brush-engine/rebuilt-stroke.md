@@ -96,8 +96,9 @@ sample changes nothing, as the reference's.
   stamps, so a light touch lays a little colour and a firm one more, and as pressure rises or falls the share comes behind it.
 - It keeps what it carries over kMarkerPersistenceStamps stamps, and picks up from kMarkerPickUpAcross places across, so fine
   detail doesn't alias.
-- Its edge is the Brush's, set in by the Pencil's inset. It melts what it crosses, in colour only, so empty canvas nearby doesn't
-  thin paint. A tap lays nothing, a click that never moves one stamp.
+- Its edge is the Brush's, set in by the Pencil's inset. On its grid it melts what it crosses, in colour only, so empty canvas nearby
+  doesn't thin paint. Laid pixel by pixel (a blot map or a brush shape) it melts nothing: with no Dilution it carries opaque paint,
+  whose colour a pixel takes wherever it lays, so its melt never showed. A tap lays nothing, a click that never moves one stamp.
 - Where its strength changes, stamps go in between so it changes in steps of kMarkerFadeStep. A stamp lighter than the stroke's
   firmest mixes its paint in, and changes the colour it lays, only by its share of the firmest, so a fading end keeps the body's
   colour.

@@ -780,7 +780,6 @@ void DabPainter::layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, La
     const int blocks = (right - left + 1) / kWideLanes * kWideLanes;
     alignas(32) std::array<float, Tile::kSize> eaten, nothingFrom, wholeTo;
     m_tip.form->blotSureRow(left, y, blocks, m_tip.edge, window, eaten.data(), nothingFrom.data(), wholeTo.data());
-    MeltCurve kept;
     int x = left;
     for (; x + kWideLanes - 1 <= right; x += kWideLanes) {
         const std::size_t index = static_cast<std::size_t>(indexIn(laying.coord, x, y));
@@ -856,7 +855,7 @@ void DabPainter::layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, La
             const std::size_t at = index + static_cast<std::size_t>(lane);
             // Every stamp of the band reaches its pixels by its outline, never whole by it, so not every stamp is whole (allWhole).
             showMarkerPixel(paint, laying, at, MarkerRecord{reach.value[at], reach.shape[at], reach.held[at], reach.paint[at]}, x + lane, y,
-                            opacities[lane], strengths[lane], laids[lane], false, &kept);
+                            opacities[lane], strengths[lane], laids[lane], false);
         }
     }
     for (; x <= right; ++x)
@@ -941,7 +940,7 @@ void DabPainter::layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying&
     }
     if (laid <= 0.0f)
         return;
-    showMarkerPixel(paint, laying, index, record, x, y, opacity, strength, laid, allWhole, nullptr);
+    showMarkerPixel(paint, laying, index, record, x, y, opacity, strength, laid, allWhole);
 }
 
 // Opacity climbs toward the stamp's ceiling where it covers, own · cover, never down; the colour's strength toward 1, faster; and the
@@ -954,24 +953,18 @@ inline void DabPainter::addMarkerStamp(const MarkerStamp& prepared, float cover,
     laid += full ? prepared.laidWhole : densityOf(1.0f, std::min(cover, kMostMarkerCover)) * weight * prepared.body;
 }
 
-float DabPainter::MeltCurve::of(float laid) {
-    const std::uint32_t bits = std::bit_cast<std::uint32_t>(laid);
-    if (!known || laidBits != bits)
-        *this = {true, bits, -maths::expm1(-laid)};
-    return curve;
-}
-
 inline void DabPainter::showMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x,
-                                        int y, float opacity, float strength, float laid, bool allWhole, MeltCurve* kept) const {
+                                        int y, float opacity, float strength, float laid, bool allWhole) const {
     Reach& reach = *laying.reach;
     Channel* px = laying.tile->px.data() + index * 4;
     const bool first = record.held <= 0.0f;
     if (first && reach.under.owned() && reach.markerCell == 0)  // on the grid it's kept from the start
         reach.under[index] = readPixel(px);
-    // Where every stamp is whole, the paint laid is the same sum everywhere, so its melt is the dab's. Where nothing was under the
-    // stroke, the melt, which changes only colour, leaves nothing as nothing, so the blur isn't read.
+    // Only the Marker's grid melts: laid pixel by pixel it works out no blur (paintDab), so what's under is kept as it was read. Where
+    // every stamp is whole, the paint laid is the same sum everywhere, so its melt is the dab's. Where nothing was under the stroke, the
+    // melt, which changes only colour, leaves nothing as nothing, so the blur isn't read.
     if ((m_wet || m_coarseWet) && !(m_mixing.meltColourOnly && reach.under[index] == Premultiplied{})) {
-        const float melt = allWhole ? m_meltAllWhole : std::min((kept ? kept->of(laid) : -maths::expm1(-laid)) * m_melt, 1.0f);
+        const float melt = allWhole ? m_meltAllWhole : std::min(-maths::expm1(-laid) * m_melt, 1.0f);
         if (melt > 0.0f && reach.under.owned())
             softenUnder(reach.under[index], m_wet ? m_wet->at(x, y) : m_coarseWet->at(x, y), melt);
     }

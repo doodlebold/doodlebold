@@ -209,8 +209,7 @@ public:
     const Premultiplied& carried() const { return m_carried; }
     // Off, the Marker laid pixel by pixel takes none of its shortcuts, for tests to compare their pixels with: with a blot map it asks
     // formedMark for every stamp's mark at every pixel, as it did before it read the map once a pixel, settled sure stamps from their
-    // squared distance and laid rows eight pixels at a time (layBlotMarkerRow); and it blurs what's under every dab, as it did before
-    // it passed over the blur where nothing is under. Read as each dab starts.
+    // squared distance and laid rows eight pixels at a time (layBlotMarkerRow). Read as each dab starts.
     static void setMarkerShortcutsForTesting(bool on);
 
 private:
@@ -426,19 +425,11 @@ private:
     // `record` by reference, as showMarkerPixel's.
     void layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x,
                      int y, MarkerClimb* climb, const std::vector<BandStamp>& band) const;
-    // The melt's curve, -expm1(-laid), kept from the last pixel that melted: a pixel that laid the same sum has the same curve.
-    struct MeltCurve {
-        bool known = false;
-        std::uint32_t laidBits = 0;
-        float curve = 0.0f;
-        float of(float laid);
-    };
-    // layMarkerAt's ending, once the pixel's stamps have brought it to `opacity` and `strength` and laid `laid`, over 0: what's under
-    // melts, and the pixel's numbers are kept and it is shown. `allWhole`: every stamp of the dab is whole there (m_meltAllWhole).
-    // `kept`, if given, keeps the melt's curve from one pixel to the next.
+    // layMarkerAt's ending, once the pixel's stamps have brought it to `opacity` and `strength` and laid `laid`, over 0: on the grid what's
+    // under melts, and the pixel's numbers are kept and it is shown. `allWhole`: every stamp of the dab is whole there (m_meltAllWhole).
     // `record` by reference: a copy of its four references is written and read back in one piece, which waits on the writes.
     void showMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x, int y,
-                         float opacity, float strength, float laid, bool allWhole, MeltCurve* kept) const;
+                         float opacity, float strength, float laid, bool allWhole) const;
     void prepareMarkerStamps(const Dab& dab, const Premultiplied& paint);
     // Whether a band's rows may be laid eight pixels at a time (layBlotMarkerRow).
     bool blotRowsApply(const std::vector<BandStamp>& band) const;
