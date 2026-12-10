@@ -671,7 +671,7 @@ float DabPainter::passOf(const Stamp& stamp, const WholeStamp& whole, float dist
 }
 
 // A whole mark, paint 1 and shape 1, covers the pixel fully, so there what a stamp lays is the dab's own number for it.
-void DabPainter::prepareMarkerStamps(const Dab& dab) {
+void DabPainter::prepareMarkerStamps(const Dab& dab, const Premultiplied& paint) {
     m_markerStamps.assign(dab.count, MarkerStamp{});
     m_markerBlot = s_markerShortcuts.load(std::memory_order_relaxed) && m_tip.form && m_tip.form->fixedToCanvas();
     for (std::size_t k = 0; k < dab.count; ++k) {
@@ -702,6 +702,8 @@ void DabPainter::prepareMarkerStamps(const Dab& dab) {
         if (m_markerBlot)
             prepared.coneReach = StampForm::blotConeReach(stamp.nominalRadius > 0.0f ? stamp.nominalRadius : stamp.radius);
     }
+    for (std::size_t c = 0; c < 3; ++c)
+        m_markerColour[c] = paint[3] > kLeastReadableAlpha ? paint[c] / paint[3] : 0.0f;
     float laid = 0.0f;
     for (const MarkerStamp& prepared : m_markerStamps)
         laid += prepared.laidWhole;
@@ -716,24 +718,39 @@ void DabPainter::layMarkerPixel(const Dab& dab, const Premultiplied& paint, Layi
                 y, climb, band);
 }
 
-// On the 5th Shape a stamp settled as whole has the mark {1, 1, 0}, so it lays its kept numbers; no stamp may be whole by its round
-// outline, which layMarkerAt lays without the map; and each stamp's numbers must fit the row's lanes.
+// No stamp may be whole by its round outline, which layMarkerAt lays without the map; and each stamp's numbers must fit the row's lanes.
 bool DabPainter::blotRowsApply(const std::vector<BandStamp>& band) const {
-    if (!m_markerBlot || m_tip.edge < 4 || band.size() > kMostBlotRowStamps)
+    if (!m_markerBlot || band.size() > kMostBlotRowStamps)
         return false;
     return std::all_of(band.begin(), band.end(), [&](const BandStamp& s) { return !s.whole && m_markerStamps[s.k].solidSquared < 0.0f; });
 }
 
-// Each stamp of the band in layMarkerAt's order, its squared distance and what settles it worked out for eight pixels with the single
-// operations a pixel alone takes (the file has no fused multiply-add), a stamp settled as whole adding its kept numbers to the pixels it
-// covers, and one unsure at a pixel worked out there as layMarkerAt does. No pixel's numbers read another's, so each comes out as
-// layMarkerAt gives it. A row's last pixels, fewer than eight, are layMarkerAt's own.
+namespace {
+
+// StampForm::blotShapeOver at eight pixels, its single operations in its order: the cone, 1 less the distance's share of its reach, at
+// least 0; what's left of it once the picture has eaten, through the window from `foot`, `span` wide, held to 0 to 1; 0 where the cone
+// is.
+__m256 blotShapeLanes(__m256 distance, __m256 coneReach, __m256 eaten, __m256 foot, __m256 span) {
+    const __m256 zero = _mm256_setzero_ps(), one = _mm256_set1_ps(1.0f);
+    const __m256 cone = _mm256_max_ps(_mm256_sub_ps(one, _mm256_div_ps(distance, coneReach)), zero);
+    const __m256 through = _mm256_min_ps(_mm256_max_ps(_mm256_div_ps(_mm256_sub_ps(_mm256_sub_ps(cone, eaten), foot), span), zero), one);
+    return _mm256_blendv_ps(through, zero, _mm256_cmp_ps(cone, zero, _CMP_LE_OQ));
+}
+
+}
+
+// Each stamp of the band in layMarkerAt's order, its squared distance, what settles it and, where it isn't settled, its blot worked out
+// for eight pixels with the single operations a pixel alone takes (the file has no fused multiply-add). On the 5th Shape a stamp whose
+// mark is {1, 1, 0} there, settled as whole or its blot 1, adds its kept numbers to the pixels it covers. Every other mark is worked
+// out from its blot a pixel at a time, as markerBlotMark does. No pixel's numbers read another's, so each comes out as layMarkerAt gives
+// it. A row's last pixels, fewer than eight, are layMarkerAt's own.
 void DabPainter::layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, Laying& laying, int y, int left, int right,
                                   const std::vector<BandStamp>& band) const {
     if (left > right || band.empty())
         return;  // no stamp over the band: every pixel lays nothing
     Reach& reach = *laying.reach;
     const StampForm::BlotWindow window = blotWindow();
+    const bool keptWhole = m_tip.edge >= 4;  // a stamp whose blot is 1 lays its kept numbers
     const std::size_t count = band.size();
     struct RowStamp {
         __m256i wholeX;
@@ -754,15 +771,21 @@ void DabPainter::layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, La
                   _mm256_set1_ps(prepared.laidWhole)};
     }
     const __m256 zero = _mm256_setzero_ps(), one = _mm256_set1_ps(1.0f);
+    const float windowFoot = StampForm::blotWindowFoot(m_tip.edge, window);
+    const __m256 foot = _mm256_set1_ps(windowFoot), span = _mm256_set1_ps(StampForm::blotWindowTop(m_tip.edge, window) - windowFoot);
     const __m256i lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
-    alignas(32) float eaten[kWideLanes], nothingFrom[kWideLanes], wholeTo[kWideLanes], opacities[kWideLanes], strengths[kWideLanes],
-        laids[kWideLanes], distancesSquared[kWideLanes];
+    alignas(32) float opacities[kWideLanes], strengths[kWideLanes], laids[kWideLanes], distances[kWideLanes], blots[kWideLanes];
+    // The map read for all the row's blocks of eight before the first, the row lying within one tile: a block's eight numbers then come
+    // back from writes long done. Read block by block, each load of eight waited on the eight writes just before it.
+    const int blocks = (right - left + 1) / kWideLanes * kWideLanes;
+    alignas(32) std::array<float, Tile::kSize> eaten, nothingFrom, wholeTo;
+    m_tip.form->blotSureRow(left, y, blocks, m_tip.edge, window, eaten.data(), nothingFrom.data(), wholeTo.data());
     MeltCurve kept;
     int x = left;
     for (; x + kWideLanes - 1 <= right; x += kWideLanes) {
         const std::size_t index = static_cast<std::size_t>(indexIn(laying.coord, x, y));
-        m_tip.form->blotSureRow(x, y, kWideLanes, m_tip.edge, window, eaten, nothingFrom, wholeTo);
-        const __m256 nothingShare = _mm256_load_ps(nothingFrom), wholeShare = _mm256_load_ps(wholeTo);
+        const std::size_t block = static_cast<std::size_t>(x - left);
+        const __m256 nothingShare = _mm256_load_ps(nothingFrom.data() + block), wholeShare = _mm256_load_ps(wholeTo.data() + block);
         // BlotSure::settle's two tests of the share alone: nothing anywhere, whole nowhere.
         const __m256 someReach = _mm256_cmp_ps(nothingShare, zero, _CMP_GT_OQ), someWhole = _mm256_cmp_ps(wholeShare, zero, _CMP_GT_OQ);
         __m256 opacity = _mm256_loadu_ps(reach.value.data() + index), strength = _mm256_loadu_ps(reach.shape.data() + index), laid = zero;
@@ -780,28 +803,39 @@ void DabPainter::layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, La
             const __m256 wholeAt = _mm256_mul_ps(s.coneReach, wholeShare);
             const __m256 whole = _mm256_and_ps(
                 reaches, _mm256_and_ps(someWhole, _mm256_cmp_ps(distanceSquared, _mm256_mul_ps(wholeAt, wholeAt), _CMP_LE_OQ)));
-            const int wholeBits = _mm256_movemask_ps(whole);
-            if (wholeBits != 0) {  // addMarkerStamp's three steps for a full mark, cover 1, so own · cover is own
+            // A stamp settled as whole has the blot 1 (markerBlotMark); one not settled, blotShapeOver's. On a softer Shape the distance
+            // is read for every mark, whole too (blotOutlineMark).
+            const bool unsure = (reachBits & ~_mm256_movemask_ps(whole)) != 0;
+            const __m256 distance = unsure || !keptWhole ? _mm256_sqrt_ps(distanceSquared) : zero;
+            const __m256 blot =
+                unsure
+                    ? _mm256_blendv_ps(blotShapeLanes(distance, s.coneReach, _mm256_load_ps(eaten.data() + block), foot, span), one, whole)
+                    : one;
+            const __m256 keptMask = keptWhole ? _mm256_and_ps(reaches, _mm256_cmp_ps(blot, one, _CMP_EQ_OQ)) : zero;
+            const int keptBits = _mm256_movemask_ps(keptMask);
+            if (keptBits != 0) {  // addMarkerStamp's three steps for a full mark, cover 1, so own · cover is own
                 const __m256 climbed = _mm256_add_ps(opacity, _mm256_mul_ps(_mm256_max_ps(_mm256_sub_ps(s.own, opacity), zero), s.climb));
                 const __m256 stronger = _mm256_add_ps(strength, _mm256_mul_ps(_mm256_sub_ps(one, strength), s.colourWhole));
                 const __m256 more = _mm256_add_ps(laid, s.laidWhole);
-                opacity = _mm256_blendv_ps(opacity, climbed, whole);
-                strength = _mm256_blendv_ps(strength, stronger, whole);
-                laid = _mm256_blendv_ps(laid, more, whole);
+                opacity = _mm256_blendv_ps(opacity, climbed, keptMask);
+                strength = _mm256_blendv_ps(strength, stronger, keptMask);
+                laid = _mm256_blendv_ps(laid, more, keptMask);
             }
-            const int unsureBits = reachBits & ~wholeBits;
-            if (unsureBits == 0)
+            // A blot of 0 is a mark of 0 (blotOutlineMark), which lays nothing.
+            const int oneAtATime = reachBits & ~keptBits & _mm256_movemask_ps(_mm256_cmp_ps(blot, zero, _CMP_GT_OQ));
+            if (oneAtATime == 0)
                 continue;
             _mm256_store_ps(opacities, opacity);
             _mm256_store_ps(strengths, strength);
             _mm256_store_ps(laids, laid);
-            _mm256_store_ps(distancesSquared, distanceSquared);
+            _mm256_store_ps(distances, distance);
+            _mm256_store_ps(blots, blot);
             const MarkerStamp& prepared = m_markerStamps[band[j].k];
             const Stamp& stamp = m_stamps[dab.first + band[j].k];
             for (int lane = 0; lane < kWideLanes; ++lane) {
-                if ((unsureBits >> lane & 1) == 0)
+                if ((oneAtATime >> lane & 1) == 0)
                     continue;
-                const StampMark mark = markerBlotMark(stamp, distancesSquared[lane], eaten[lane], false, window);
+                const StampMark mark = blotOutlineMark(stamp, distances[lane], blots[lane]);
                 const float cover = mark.paint * mark.shape;
                 if (cover > 0.0f)
                     addMarkerStamp(prepared, cover, cover == 1.0f, opacities[lane], strengths[lane], laids[lane]);
@@ -841,8 +875,8 @@ StampMark DabPainter::markerBlotMark(const Stamp& stamp, float distanceSquared, 
 }
 
 // The pixel at `index` of the laying's tile, its numbers kept in `record`.
-void DabPainter::layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying& laying, std::size_t index, MarkerRecord record, int x,
-                             int y, MarkerClimb* climb, const std::vector<BandStamp>& band) const {
+void DabPainter::layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record,
+                             int x, int y, MarkerClimb* climb, const std::vector<BandStamp>& band) const {
     float opacity = record.value;
     float strength = record.shape;
     const float opacityBefore = opacity, strengthBefore = strength;
@@ -881,7 +915,7 @@ void DabPainter::layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying&
                 mark = StampMark{1.0f, 1.0f, 0.0f};
             } else if (m_markerBlot) {
                 if (!sureRead) {
-                    sure = m_tip.form->blotSureAt(x, y, m_tip.edge, window);
+                    m_tip.form->blotSureAt(x, y, m_tip.edge, window, sure);
                     sureRead = true;
                 }
                 const StampForm::BlotSettled settled = sure.settle(distanceSquared, prepared.coneReach);
@@ -927,8 +961,8 @@ float DabPainter::MeltCurve::of(float laid) {
     return curve;
 }
 
-void DabPainter::showMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x, int y,
-                                 float opacity, float strength, float laid, bool allWhole, MeltCurve* kept) const {
+inline void DabPainter::showMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x,
+                                        int y, float opacity, float strength, float laid, bool allWhole, MeltCurve* kept) const {
     Reach& reach = *laying.reach;
     Channel* px = laying.tile->px.data() + index * 4;
     const bool first = record.held <= 0.0f;
@@ -957,15 +991,13 @@ void DabPainter::showMarkerPixel(const Premultiplied& paint, Laying& laying, std
     const float alpha =
         m_mixing.ceilingOnly ? std::max(under[3], opacity * m_paint.opacity) : under[3] + (1.0f - under[3]) * opacity * m_paint.opacity;
     Premultiplied out{0.0f, 0.0f, 0.0f, alpha};
-    // Unrolled: at -O3 GCC otherwise copies this loop for each way its two tests can go (unswitching), which made the whole Marker
-    // 6 % slower than at -O2. Written out by hand instead, it's slower again.
-#ifdef __GNUC__
-#pragma GCC unroll 3
-#endif
-    for (std::size_t c = 0; c < 3; ++c) {
-        const float underColour = under[3] > 1e-6f ? under[c] / under[3] : mine[c] / std::max(mine[3], 1e-6f);
-        const float myColour = mine[3] > 1e-6f ? mine[c] / mine[3] : underColour;
-        out[c] = (strength > 0.0f ? myColour : underColour) * alpha;  // every pixel its stamps touch takes the colour it carries
+    // Every pixel its stamps touch takes the colour it carries, the dab's paint (record.paint, just set), kept straight for the dab.
+    if (strength > 0.0f && mine[3] > kLeastReadableAlpha) {
+        for (std::size_t c = 0; c < 3; ++c)
+            out[c] = m_markerColour[c] * alpha;
+    } else {
+        for (std::size_t c = 0; c < 3; ++c)
+            out[c] = (under[3] > kLeastReadableAlpha ? under[c] / under[3] : mine[c] / std::max(mine[3], kLeastReadableAlpha)) * alpha;
     }
     writePixel(px, out);
 }

@@ -143,7 +143,7 @@ Rounded to the nearest instead, 4000 px never comes to one stamp a group.
 
 ### `kMostBlotRowStamps`
 
-**What it does.** The Marker with a blot map on the 5th Shape lays a band's rows eight pixels at a time (`layBlotMarkerRow`), and keeps
+**What it does.** The Marker with a blot map, on every Shape, lays a band's rows eight pixels at a time (`layBlotMarkerRow`), and keeps
 each of the band's stamps' numbers in eight lanes for the row. This is how many stamps it keeps room for; a band with more is laid
 pixel by pixel.
 

@@ -3188,8 +3188,8 @@ TilePixels wanderingBlotMarker(const BlotMarker& marker, std::uint32_t seed) {
 
 // The Marker with a blot map reads the map once a pixel, settles sure stamps from their squared distance and lays a whole one's kept
 // numbers; asking formedMark for every stamp at every pixel instead gives every channel of every tile the same bits. With maps of a
-// painter's own, sharp and soft, and one of Doodlebold's own; the 5th Shape and a soft one; 200, 500 and 1000 px; on an empty layer
-// and over paint.
+// painter's own, sharp and soft, and one of Doodlebold's own; every Shape at 200 px (the 1st and 2nd lay a stamp a dab, the 3rd and
+// 4th up to 8 and 10), the 5th and the 2nd at 500 and 1000 px; on an empty layer and over paint.
 TEST(FormedDabs, TheMarkersBlotMapShortcutsGiveThePixelsOfEveryStampAsked) {
     static QTemporaryDir folder;
     static BrushResourceLibrary library(folder.path());
@@ -3200,7 +3200,7 @@ TEST(FormedDabs, TheMarkersBlotMapShortcutsGiveThePixelsOfEveryStampAsked) {
     constexpr int kSoft = 1, kFifth = 4;
     std::vector<BlotMarker> markers;
     for (const QString& map : {kSharpBlots, kSoftBlots, builtIn})
-        for (const int edge : {kFifth, kSoft})
+        for (int edge = 0; edge < kEdgePresets; ++edge)
             for (const bool overPaint : {false, true})
                 markers.push_back({map, 200.0, edge, overPaint});
     markers.push_back({kSharpBlots, 500.0, kFifth, false});
