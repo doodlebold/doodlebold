@@ -82,7 +82,9 @@ private:
 };
 
 // Area whose composite can differ between two layer trees: changed tiles of layers that kept their place and look, and the
-// whole content of layers that were added, removed, moved or changed mode, opacity, visibility or clipping.
+// whole content of layers that were added, removed, moved or changed mode, opacity, visibility or clipping. A layer has moved when
+// its folder, its order among the layers both trees have there, or the layer it clips onto differs; one put in or taken out below
+// it doesn't move it.
 QRect changedArea(const LayerStack& before, const LayerStack& after);
 
 }

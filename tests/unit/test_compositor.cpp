@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <random>
 #include <string>
 
 using namespace doodlebold;
@@ -229,5 +230,208 @@ TEST(Projection, AReducedLevelsMaskCoversTheLastBlocksWhole) {
             EXPECT_EQ(pixelsOtherThan(projection.reducedImage(s, level), want), "")
                 << size.width() << " x " << size.height() << ", level " << level;
         }
+    }
+}
+
+// changedArea: what a layer edit has to composite again. Patches, not fills, so every layer's bounds differ from its neighbours'.
+namespace {
+
+const QSize kChangedCanvas(256, 256);
+const QRect kPatchA(0, 0, 100, 100);
+const QRect kPatchB(60, 60, 100, 100);
+const QRect kPatchC(150, 150, 90, 90);
+
+LayerId addPatch(LayerStack& s, const QRect& r, LayerId parent = kNoLayer, int index = -1) {
+    LayerNode n = s.makeRaster(s.nextLayerName());
+    n.pixels.fill(r, QColor(200, 40, 90, 180));
+    return s.insert(std::move(n), parent, index);
+}
+
+LayerId addEmpty(LayerStack& s, LayerId parent, int index) {
+    return s.insert(s.makeRaster(s.nextLayerName()), parent, index);
+}
+
+QRect boundsOf(const LayerStack& s, LayerId id) {
+    return s.find(id)->pixels.contentBounds();
+}
+
+}
+
+TEST(ChangedArea, AnEmptyLayerPutInOrTakenOutBelowOthersChangesNothing) {
+    LayerStack before(kChangedCanvas);
+    addPatch(before, kPatchA);
+    addPatch(before, kPatchB);
+    LayerStack after = before;
+    addEmpty(after, kNoLayer, 0);
+    EXPECT_TRUE(changedArea(before, after).isEmpty());
+    EXPECT_TRUE(changedArea(after, before).isEmpty());
+}
+
+TEST(ChangedArea, APaintedLayerPutInOrTakenOutBelowOthersChangesOnlyItsOwnBounds) {
+    LayerStack before(kChangedCanvas);
+    addPatch(before, kPatchA);
+    addPatch(before, kPatchB);
+    LayerStack after = before;
+    const LayerId added = addPatch(after, kPatchC, kNoLayer, 0);
+    EXPECT_EQ(changedArea(before, after), boundsOf(after, added));
+    EXPECT_EQ(changedArea(after, before), boundsOf(after, added));
+}
+
+TEST(ChangedArea, TwoLayersThatSwapChangeTheirBoundsAndNoOthers) {
+    LayerStack before(kChangedCanvas);
+    const LayerId a = addPatch(before, kPatchA);
+    const LayerId b = addPatch(before, kPatchB);
+    addPatch(before, kPatchC);
+    LayerStack after = before;
+    ASSERT_TRUE(after.move(a, kNoLayer, 1));
+    EXPECT_EQ(changedArea(before, after), boundsOf(before, a) | boundsOf(before, b));
+}
+
+TEST(ChangedArea, ALayerMovedIntoAFolderChangesOnlyItsBounds) {
+    LayerStack before(kChangedCanvas);
+    const LayerId folder = before.insert(before.makeFolder(QStringLiteral("F")), kNoLayer, -1);
+    addPatch(before, kPatchC, folder);
+    addPatch(before, kPatchA);
+    const LayerId moved = addPatch(before, kPatchB);
+    LayerStack after = before;
+    ASSERT_TRUE(after.move(moved, folder, 0));
+    EXPECT_EQ(changedArea(before, after), boundsOf(before, moved));
+}
+
+TEST(ChangedArea, AReorderInsideAFolderChangesOnlyTheLayersThatSwapped) {
+    LayerStack before(kChangedCanvas);
+    addPatch(before, kPatchA);
+    const LayerId folder = before.insert(before.makeFolder(QStringLiteral("F")), kNoLayer, -1);
+    const LayerId p = addPatch(before, kPatchB, folder);
+    const LayerId q = addPatch(before, kPatchC, folder);
+    LayerStack after = before;
+    ASSERT_TRUE(after.move(q, folder, 0));
+    EXPECT_EQ(changedArea(before, after), boundsOf(before, p) | boundsOf(before, q));
+}
+
+// The clipped layer vanishes: it now clips onto an empty layer, though no layer it was drawn with moved.
+TEST(ChangedArea, AnEmptyLayerPutBetweenABaseAndItsClippedLayerChangesTheClippedLayer) {
+    LayerStack before(kChangedCanvas);
+    addPatch(before, kPatchA);
+    const LayerId clipped = addPatch(before, kPatchB);
+    before.find(clipped)->props.clipping = true;
+    LayerStack after = before;
+    addEmpty(after, kNoLayer, 1);
+    EXPECT_EQ(changedArea(before, after), boundsOf(before, clipped));
+    EXPECT_EQ(changedArea(after, before), boundsOf(before, clipped));
+}
+
+// The first layer of a folder is drawn as an ordinary layer though it clips; with a layer under it, it clips onto that.
+TEST(ChangedArea, AnEmptyLayerPutUnderAClippingLayerAtTheBottomChangesIt) {
+    LayerStack before(kChangedCanvas);
+    const LayerId clipping = addPatch(before, kPatchB);
+    before.find(clipping)->props.clipping = true;
+    LayerStack after = before;
+    addEmpty(after, kNoLayer, 0);
+    EXPECT_EQ(changedArea(before, after), boundsOf(before, clipping));
+}
+
+TEST(ChangedArea, DeletingABaseChangesTheLayersClippedToIt) {
+    LayerStack before(kChangedCanvas);
+    addPatch(before, QRect(QPoint(0, 0), kChangedCanvas));
+    const LayerId base = addPatch(before, kPatchA);
+    const LayerId clipped = addPatch(before, kPatchC);
+    before.find(clipped)->props.clipping = true;
+    LayerStack after = before;
+    after.take(base);
+    EXPECT_EQ(changedArea(before, after), boundsOf(before, base) | boundsOf(before, clipped));
+}
+
+// The layers clipped above the one that stops clipping clip onto it now, not onto the run's base, which reaches further.
+TEST(ChangedArea, ALayerOfAClippingRunThatStopsClippingChangesTheLayersAboveIt) {
+    LayerStack before(kChangedCanvas);
+    addPatch(before, QRect(0, 0, 200, 200));
+    const LayerId middle = addPatch(before, QRect(0, 0, 30, 30));
+    const LayerId top = addPatch(before, QRect(100, 100, 100, 100));
+    before.find(middle)->props.clipping = true;
+    before.find(top)->props.clipping = true;
+    LayerStack after = before;
+    after.find(middle)->props.clipping = false;
+    EXPECT_EQ(changedArea(before, after), boundsOf(before, middle) | boundsOf(before, top));
+}
+
+// After any layer edit, its undo and its redo, the document's picture is the one composited from scratch: what changedArea leaves
+// out really didn't change. The picture is brought up to date before each edit, so only the edit's own area is composited again.
+TEST(ChangedArea, TheDocumentsPictureAfterLayerEditsIsOneMadeFromScratch) {
+    constexpr std::uint32_t kSeed = 20261210;  // any fixed seed: the edits are the same on every run
+    constexpr int kEdits = 300;                // enough for every kind of edit to meet clipping runs and folders many times
+    const QSize canvas(320, 256);
+    Document doc(canvas, Qt::white);
+    std::mt19937 random(kSeed);
+    const auto pick = [&random](int n) { return static_cast<int>(random() % static_cast<std::uint32_t>(n)); };
+    const auto anyLayer = [&] {
+        const auto order = doc.layers().displayOrder();
+        return order.empty() ? kNoLayer : order[static_cast<std::size_t>(pick(static_cast<int>(order.size())))]->props.id;
+    };
+    const auto anyFolder = [&] {
+        std::vector<LayerId> folders{kNoLayer};
+        for (const LayerNode* n : doc.layers().displayOrder())
+            if (n->isFolder())
+                folders.push_back(n->props.id);
+        return folders[static_cast<std::size_t>(pick(static_cast<int>(folders.size())))];
+    };
+    const auto expectFromScratch = [&](const char* when, int edit) {
+        Projection fresh(doc.size(), doc.background());
+        ASSERT_EQ(doc.projection(), fresh.image(doc.layers())) << when << " edit " << edit;
+    };
+    enum Edit {
+        Paint,
+        AddEmpty,
+        AddFolder,
+        Delete,
+        Move,
+        Reorder,
+        ToggleClipping,
+        kEditKinds
+    };
+    for (int i = 0; i < kEdits; ++i) {
+        doc.projection();
+        doc.setCurrentLayer(anyLayer());
+        bool done = false;
+        switch (pick(kEditKinds)) {
+        case Paint: {
+            TiledImage pixels(canvas);
+            const QRect r(pick(canvas.width()), pick(canvas.height()), 1 + pick(canvas.width()), 1 + pick(canvas.height()));
+            pixels.fill(r, QColor(pick(256), pick(256), pick(256), 1 + pick(255)));
+            done = bool(doc.addImageLayer(std::move(pixels), QStringLiteral("patch")));
+            break;
+        }
+        case AddEmpty: done = bool(doc.addLayer()); break;
+        case AddFolder: done = bool(doc.addFolder()); break;
+        case Delete: done = doc.layers().layerCount() > 1 && bool(doc.deleteLayer(anyLayer())); break;
+        case Move: {
+            const LayerId parent = anyFolder();
+            const LayerNode* folder = parent ? doc.layers().find(parent) : &doc.layers().root();
+            done = bool(doc.moveLayer(anyLayer(), parent, pick(static_cast<int>(folder->children.size()) + 1)));
+            break;
+        }
+        case Reorder:
+            if (const LayerId id = anyLayer()) {
+                const LayerNode* folder = doc.layers().parentOf(id);
+                done = bool(doc.moveLayer(id, folder->props.id, pick(static_cast<int>(folder->children.size()))));
+            }
+            break;
+        case ToggleClipping:
+            if (const LayerId id = anyLayer()) {
+                LayerProps props = doc.layer(id)->props;
+                props.clipping = !props.clipping;
+                done = bool(doc.setLayerProps(id, props));
+            }
+            break;
+        }
+        if (!done)
+            continue;
+        expectFromScratch("after", i);
+        doc.projection();
+        ASSERT_TRUE(doc.undo());
+        expectFromScratch("undone", i);
+        doc.projection();
+        ASSERT_TRUE(doc.redo());
+        expectFromScratch("redone", i);
     }
 }
