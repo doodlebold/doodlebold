@@ -430,6 +430,9 @@ private:
     // `record` by reference: a copy of its four references is written and read back in one piece, which waits on the writes.
     void showMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x, int y,
                          float opacity, float strength, float laid, bool allWhole) const;
+    // showMarkerPixel's first half: what's under melts, and the pixel's numbers are kept; layBlotMarkerRow then shows eight at once.
+    void keepMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x, int y,
+                         float opacity, float strength, float laid, bool allWhole) const;
     void prepareMarkerStamps(const Dab& dab, const Premultiplied& paint);
     // Whether a band's rows may be laid eight pixels at a time (layBlotMarkerRow).
     bool blotRowsApply(const std::vector<BandStamp>& band) const;
@@ -620,6 +623,9 @@ private:
     // What a Marker stamp whose mark covers `cover` of a pixel does to its opacity and colour strength and the paint laid there.
     // `full`: the mark covers it fully, so the numbers prepareMarkerStamps kept for a whole mark stand.
     static void addMarkerStamp(const MarkerStamp& prepared, float cover, bool full, float& opacity, float& strength, float& laid);
+    // The highest opacity of the dab's stamps: the most a pixel the per-pixel Marker covers can climb to, so over paint its opacity
+    // over this is how far the pixel takes the Marker's colour (showMarkerPixel). Any stamp that lays has opacity, so it's above 0 there.
+    float m_markerTop = 0.0f;
     bool m_markerBlot = false;  // the dab's Marker has a blot map, laid by its shortcuts (layMarkerAt)
     // The same for the other mixing tools: where a stamp's mark is whole, what it adds to a pixel's density and passes.
     struct WholeStamp {

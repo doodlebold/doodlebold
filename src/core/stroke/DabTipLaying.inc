@@ -522,9 +522,15 @@ StampMark DabPainter::blotOutlineMark(const Stamp& stamp, float distance, float 
     StampMark mark;
     mark.shape = blot;
     // On the 1st to 4th Shapes the blot is held inside the round stamp's soft outline, which already reaches well past the radius:
-    // the Brush's 2nd Shape 20.03 and 15.47 levels off → 11.47 and 14.48, the Marker's 1st and 3rd 31.44 and 19.23 → 23.39 and 12.76.
-    // On the 5th Shape the cone reaches past it, as the reference's mask does, which tears the Pastel Marker's edge over paint.
-    if (m_tip.edge < 4 && mark.shape > 0.0f)
+    // the Brush's 2nd Shape 20.03 and 15.47 levels off → 11.47 and 14.48. On the 5th Shape the cone reaches past it, as the reference's
+    // mask does, which tears the Pastel Marker's edge over paint.
+    // The Marker isn't held on any Shape, though its 1st and 3rd Shapes once fitted the hold (31.44 and 19.23 levels off → 23.39 and
+    // 12.76). With a form its stamp is a hard disc of the nominal radius (it takes its Shape's soft dab only without one, RebuiltStroke),
+    // with no soft outline reaching past it, so the hold cut its blot off on a hard line where the cone had a third of its reach to go.
+    // Not held, a recorded Pastel Marker stroke at 500 px on the 2nd Shape is 483.5 px across at half alpha against the reference's 482
+    // (held: 479), its rim 62.5 px against 54 (held: 29), and it covers 6 % more than the reference's (held: 10 % less).
+    // The Brush and Water Color keep the hold they were fitted with.
+    if (m_tip.edge < 4 && mark.shape > 0.0f && m_mixing.kind != TipMixing::Kind::Marker)
         mark.shape *= distance < outerOf(stamp) ? stampMark(stamp, m_tip.edge, distance).shape : 0.0f;
     const float bySamples = std::max(0.0f, 1.0f + kWaterBlotBySamples * (stamp.penSamplesAcross - kWaterBlotSamplesAt));
     mark.paint = mark.shape > 0.0f ? (m_mixing.kind == TipMixing::Kind::WaterColor ? kWaterBlotTone * bySamples : 1.0f) : 0.0f;

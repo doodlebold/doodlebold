@@ -199,6 +199,7 @@ constexpr int kLanes = 4;  // pixels the read-back works out at once with SSE2
 // finished stroke shown again from its points, cells within it of each other come out within 0.9 levels of the per-pixel model's.
 constexpr float kMarkerSmoothRange = 1.0f / 255.0f;
 constexpr int kWideLanes = 8;  // and with AVX2, where the grid's points are at least this far apart
+constexpr int kAllLanes = (1 << kWideLanes) - 1;  // a movemask with every one of the kWideLanes lanes set
 // A stamp whose outline ramps over at least this many cells is read between grid points.
 constexpr float kSmoothRimCells = 6.0f;
 // px: Water Color's stamps this wide and wider blur what's under on cells, as the Marker (at 555 px, which keeps up, nothing changes)

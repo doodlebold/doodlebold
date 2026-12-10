@@ -129,3 +129,35 @@ void rimAccumulateLanes(std::int32_t* mask, float* top, float* kept, const std::
     const __m256i add = _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(left, s), _mm256_set1_epi32(kMaskOne >> 1)), kMaskBits);
     _mm256_store_si256(reinterpret_cast<__m256i*>(mask), _mm256_blendv_epi8(m, _mm256_add_epi32(m, add), some));
 }
+
+// The per-pixel Marker's showing over eight pixels of a row at once, the steps of showMarkerPixel's showing in each lane where it
+// takes the colour it carries: alpha the higher of what's under's and the opacity times `scale` (or with !ceilingOnly, the opacity
+// laid over what's under); the colour `straight`, or where something is under, from what's under's toward it by the opacity over
+// `top`, held to 1; written as writePixel. `under` and `opacities` are the eight pixels'. Two pixels a step, one in each half of a
+// register.
+void markerShowEight(Channel* px, const Premultiplied* under, const float* opacities, const float* straight, float top, float scale,
+                     bool ceilingOnly) {
+    const __m256 zero = _mm256_setzero_ps(), one = _mm256_set1_ps(1.0f);
+    const __m256 channelOne = _mm256_set1_ps(static_cast<float>(kChannelOne)), half = _mm256_set1_ps(0.5f);
+    const __m256 least = _mm256_set1_ps(kLeastReadableAlpha), tops = _mm256_set1_ps(top), scales = _mm256_set1_ps(scale);
+    const __m256 colour = _mm256_setr_ps(straight[0], straight[1], straight[2], 1.0f, straight[0], straight[1], straight[2], 1.0f);
+    for (int k = 0; k < kWideLanes; k += 2) {
+        const __m256 was = _mm256_loadu_ps(under[k].data());  // pixels k and k + 1, four floats each
+        const __m256 wasAlpha = _mm256_permute_ps(was, 0xFF);
+        const __m256 opacity = _mm256_setr_ps(opacities[k], opacities[k], opacities[k], opacities[k], opacities[k + 1], opacities[k + 1],
+                                              opacities[k + 1], opacities[k + 1]);
+        const __m256 alpha = ceilingOnly
+                                 ? _mm256_max_ps(wasAlpha, _mm256_mul_ps(opacity, scales))
+                                 : _mm256_add_ps(wasAlpha, _mm256_mul_ps(_mm256_mul_ps(_mm256_sub_ps(one, wasAlpha), opacity), scales));
+        const __m256 share = _mm256_min_ps(_mm256_div_ps(opacity, tops), one);
+        const __m256 from = _mm256_div_ps(was, wasAlpha);  // what's under, straight; where nothing is, unused
+        const __m256 over = _mm256_mul_ps(_mm256_add_ps(from, _mm256_mul_ps(_mm256_sub_ps(colour, from), share)), alpha);
+        const __m256 plain = _mm256_mul_ps(colour, alpha);
+        // 0x88: each pixel's fourth float, its alpha
+        const __m256 shown = _mm256_blend_ps(_mm256_blendv_ps(plain, over, _mm256_cmp_ps(wasAlpha, least, _CMP_GT_OQ)), alpha, 0x88);
+        const __m256 rounded = _mm256_add_ps(_mm256_mul_ps(_mm256_min_ps(_mm256_max_ps(shown, zero), one), channelOne), half);
+        const __m256i whole = _mm256_cvttps_epi32(_mm256_min_ps(rounded, _mm256_permute_ps(rounded, 0xFF)));  // no channel above its alpha
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(px + k * 4),
+                         _mm256_castsi256_si128(_mm256_permute4x64_epi64(_mm256_packus_epi32(whole, whole), 0x08)));
+    }
+}

@@ -1404,7 +1404,7 @@ struct MeltedMarker {
     long meltedPixels = 0;  // of the paint, changed by the stroke
     long ownColourPixels = 0;  // with any of the Marker's own blue
     long blackOverPaint = 0;  // of the paint, changed by the stroke to no colour at all
-    long notStraightBlue = 0;  // anywhere, changed by the stroke to something other than its blue, straight: (0, 0, a, a)
+    long notStraightBlue = 0;  // where nothing was under, changed by the stroke to something other than its blue, straight: (0, 0, a, a)
 };
 
 // The blue Marker, with `form` on Shape `edge`, laid from the empty part of a layer into opaque paint of reds, greens and yellows in
@@ -1478,7 +1478,7 @@ MeltedMarker meltingMarker(std::shared_ptr<const StampForm> form, int edge, std:
                 out.ownColourPixels += now[2] > 0;
                 out.meltedPixels += changed && overPaint;
                 out.blackOverPaint += changed && overPaint && now[0] == 0 && now[1] == 0 && now[2] == 0;
-                out.notStraightBlue += changed && !(now[0] == 0 && now[1] == 0 && now[2] == now[3]);
+                out.notStraightBlue += changed && !overPaint && !(now[0] == 0 && now[1] == 0 && now[2] == now[3]);
             }
     }
     return out;
@@ -1502,8 +1502,9 @@ std::uint64_t checksumOf(const MeltedMarker& m) {
 
 // The Marker laid pixel by pixel melts nothing: it never changes the copy it keeps of what's under. Carrying nothing, over the paint
 // it shows what's under exactly as it was, and none of its own colour; carrying its blue half transparent, that blue shows straight
-// wherever it lays. Carrying its blue opaque, as every setting has it, its pixels are those of the earlier code, which melted:
-// checksums recorded with that code. A blot map on the 5th Shape and a soft one, and a brush shape; and with its shortcuts (a blot
+// wherever it lays where nothing was under. Carrying its blue opaque, as every setting has it, its pixels are checksums recorded when
+// it began to show what's under a pixel it covers in part (showMarkerPixel); the code before that, which melted, laid the same pixels
+// as the code after it, without the melt. A blot map on the 5th Shape and a soft one, and a brush shape; and with its shortcuts (a blot
 // map's rows laid eight pixels at a time) every channel of every tile has the same bits as with none.
 TEST(DabPainterMarker, LaidPixelByPixelItNeverSoftensWhatIsUnderIt) {
     constexpr int kSoft = 1, kFifth = 4;
@@ -1520,9 +1521,9 @@ TEST(DabPainterMarker, LaidPixelByPixelItNeverSoftensWhatIsUnderIt) {
         return with;
     };
     std::uint32_t seed = 100;
-    for (const auto& [form, edge, name, earlier] : {std::tuple{blots, kFifth, "a blot map", 0x85607ce5a98b5a29ull},
-                                                    {blots, kSoft, "a blot map", 0x50f6a6e39ca18bf8ull},
-                                                    {disc, kFifth, "a brush shape", 0x658a85b4f5d1bf20ull}}) {
+    for (const auto& [form, edge, name, recorded] : {std::tuple{blots, kFifth, "a blot map", 0x8b28c1c081c902ccull},
+                                                     {blots, kSoft, "a blot map", 0xd83cc1a273f42d15ull},
+                                                     {disc, kFifth, "a brush shape", 0x20684a57abe6f440ull}}) {
         ++seed;
         SCOPED_TRACE(testing::Message() << name << ", Shape " << edge + 1 << ", seed " << seed);
         const MeltedMarker nothing = laid(form, edge, seed, kNothingCarried);
@@ -1531,9 +1532,9 @@ TEST(DabPainterMarker, LaidPixelByPixelItNeverSoftensWhatIsUnderIt) {
         EXPECT_EQ(nothing.blackOverPaint, 0) << "over the paint it shows what's under, not a colour of its own";
         const MeltedMarker opaque = laid(form, edge, seed, kOpaque);
         EXPECT_GT(opaque.ownColourPixels, 0) << "its blue shows";
-        EXPECT_EQ(checksumOf(opaque), earlier) << "as the earlier code laid it";
+        EXPECT_EQ(checksumOf(opaque), recorded) << "as recorded";
     }
     const MeltedMarker half = laid(blots, kFifth, seed, kHalfDiluted);
     EXPECT_GT(half.ownColourPixels, 0) << "half transparent, its blue shows";
-    EXPECT_EQ(half.notStraightBlue, 0) << "where it lays, its blue shows straight";
+    EXPECT_EQ(half.notStraightBlue, 0) << "where it lays with nothing under, its blue shows straight";
 }

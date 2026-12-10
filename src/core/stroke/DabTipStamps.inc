@@ -702,6 +702,9 @@ void DabPainter::prepareMarkerStamps(const Dab& dab, const Premultiplied& paint)
         if (m_markerBlot)
             prepared.coneReach = StampForm::blotConeReach(stamp.nominalRadius > 0.0f ? stamp.nominalRadius : stamp.radius);
     }
+    m_markerTop = 0.0f;
+    for (const MarkerStamp& prepared : m_markerStamps)
+        m_markerTop = std::max(m_markerTop, prepared.opacity);
     for (std::size_t c = 0; c < 3; ++c)
         m_markerColour[c] = paint[3] > kLeastReadableAlpha ? paint[c] / paint[3] : 0.0f;
     float laid = 0.0f;
@@ -774,6 +777,7 @@ void DabPainter::layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, La
     const float windowFoot = StampForm::blotWindowFoot(m_tip.edge, window);
     const __m256 foot = _mm256_set1_ps(windowFoot), span = _mm256_set1_ps(StampForm::blotWindowTop(m_tip.edge, window) - windowFoot);
     const __m256i lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+    const bool ownColour = paint[3] > kLeastReadableAlpha;  // what each pixel's record.paint is set to where it lays
     alignas(32) float opacities[kWideLanes], strengths[kWideLanes], laids[kWideLanes], distances[kWideLanes], blots[kWideLanes];
     // The map read for all the row's blocks of eight before the first, the row lying within one tile: a block's eight numbers then come
     // back from writes long done. Read block by block, each load of eight waited on the eight writes just before it.
@@ -849,14 +853,24 @@ void DabPainter::layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, La
         _mm256_store_ps(opacities, opacity);
         _mm256_store_ps(strengths, strength);
         _mm256_store_ps(laids, laid);
+        // Where all eight lay and take the colour the Marker carries (showMarkerPixel's first two cases), each keeps its numbers and
+        // the eight are shown at once; else one at a time.
+        const bool showEight =
+            laidBits == kAllLanes && ownColour && _mm256_movemask_ps(_mm256_cmp_ps(strength, zero, _CMP_GT_OQ)) == kAllLanes;
         for (int lane = 0; lane < kWideLanes; ++lane) {
             if ((laidBits >> lane & 1) == 0)
                 continue;
             const std::size_t at = index + static_cast<std::size_t>(lane);
+            const MarkerRecord record{reach.value[at], reach.shape[at], reach.held[at], reach.paint[at]};
             // Every stamp of the band reaches its pixels by its outline, never whole by it, so not every stamp is whole (allWhole).
-            showMarkerPixel(paint, laying, at, MarkerRecord{reach.value[at], reach.shape[at], reach.held[at], reach.paint[at]}, x + lane, y,
-                            opacities[lane], strengths[lane], laids[lane], false);
+            if (showEight)
+                keepMarkerPixel(paint, laying, at, record, x + lane, y, opacities[lane], strengths[lane], laids[lane], false);
+            else
+                showMarkerPixel(paint, laying, at, record, x + lane, y, opacities[lane], strengths[lane], laids[lane], false);
         }
+        if (showEight)
+            markerShowEight(laying.tile->px.data() + index * 4, reach.under.data() + index, opacities, m_markerColour.data(), m_markerTop,
+                            m_paint.opacity, m_mixing.ceilingOnly);
     }
     for (; x <= right; ++x)
         layMarkerPixel(dab, paint, laying, x, y, nullptr, band);
@@ -953,7 +967,8 @@ inline void DabPainter::addMarkerStamp(const MarkerStamp& prepared, float cover,
     laid += full ? prepared.laidWhole : densityOf(1.0f, std::min(cover, kMostMarkerCover)) * weight * prepared.body;
 }
 
-inline void DabPainter::showMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x,
+// What showMarkerPixel keeps of a pixel before it shows it: what's under as it was at the stroke's first touch, and the pixel's records.
+inline void DabPainter::keepMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x,
                                         int y, float opacity, float strength, float laid, bool allWhole) const {
     Reach& reach = *laying.reach;
     Channel* px = laying.tile->px.data() + index * 4;
@@ -977,15 +992,35 @@ inline void DabPainter::showMarkerPixel(const Premultiplied& paint, Laying& layi
         record.value = opacity;
     if (strength != record.shape)
         record.shape = strength;
-    // Shown: the opacity over what's under, or with ceilingOnly the most of the two; the colour from what's under's toward the stroke's
-    // by its strength, each as a straight colour, an empty one taking the other's.
+}
+
+inline void DabPainter::showMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x,
+                                        int y, float opacity, float strength, float laid, bool allWhole) const {
+    keepMarkerPixel(paint, laying, index, record, x, y, opacity, strength, laid, allWhole);
+    Reach& reach = *laying.reach;
+    Channel* px = laying.tile->px.data() + index * 4;
+    // Shown: the opacity over what's under, or with ceilingOnly the most of the two, in the colour it carries, the dab's paint
+    // (record.paint, just set), kept straight for the dab. Over a pixel with nothing under, all of that colour. Over paint, the colour
+    // goes from what's under toward it by how much the stroke covers the pixel: its opacity over the dab's top, held to 1, which is
+    // what the same stroke shows as alpha on an empty layer, as a share of the most it can show there. At full pressure a pixel its
+    // stamps cover wholly reaches the top and takes all of the colour. Lighter, a pixel climbs toward the top more slowly and may not
+    // reach it, so some of what's under still shows (a level line at a third of full pressure: about a third). So a pixel at
+    // a blot's or a soft Shape's edge shows the ground tinted, as the reference's does, where it took the whole colour and hid the blot
+    // map over paint: a Pastel blot map against a map of blocks changed 7 % of the rim's pixels over paint, the reference's 80 %, now
+    // 73 % (the 2nd Shape, a recorded stroke at 500 px).
+    // layBlotMarkerRow shows eight pixels at once the same way (markerShowEight).
     const Premultiplied& under = reach.under[index];
     const Premultiplied& mine = record.paint;
     const float alpha =
         m_mixing.ceilingOnly ? std::max(under[3], opacity * m_paint.opacity) : under[3] + (1.0f - under[3]) * opacity * m_paint.opacity;
     Premultiplied out{0.0f, 0.0f, 0.0f, alpha};
-    // Every pixel its stamps touch takes the colour it carries, the dab's paint (record.paint, just set), kept straight for the dab.
-    if (strength > 0.0f && mine[3] > kLeastReadableAlpha) {
+    if (strength > 0.0f && mine[3] > kLeastReadableAlpha && under[3] > kLeastReadableAlpha) {
+        const float share = std::min(opacity / m_markerTop, 1.0f);
+        for (std::size_t c = 0; c < 3; ++c) {
+            const float from = under[c] / under[3];
+            out[c] = (from + (m_markerColour[c] - from) * share) * alpha;
+        }
+    } else if (strength > 0.0f && mine[3] > kLeastReadableAlpha) {
         for (std::size_t c = 0; c < 3; ++c)
             out[c] = m_markerColour[c] * alpha;
     } else {

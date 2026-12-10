@@ -151,6 +151,15 @@ pixel by pixel.
 `kMarkerGroupMostAntiRipple` (12), worked out from them, not a number of its own. A Marker dab is one group (`groupStamps`), and a band
 holds at most its dab's stamps, so no Marker band is turned down for how many stamps it has. The prototype kept room for 16.
 
+### `kAllLanes`
+
+**What it does.** A lane mask with all `kWideLanes` lanes set, as `_mm256_movemask_ps` gives it when every lane passes. Where all
+eight pixels of a block lay and take the colour the Marker carries, `layBlotMarkerRow` keeps each pixel's numbers and shows the eight
+at once (`markerShowEight`, the steps `showMarkerPixel` takes one pixel at a time, to the bit); any other block is shown a pixel at a
+time.
+
+**How it was chosen.** It follows from the register's width, eight floats; it is not a tuning.
+
 ### `kMarkerKeepCountPower`
 
 **What it does.** The carry's count of a group's stamps, to this power: a group of n stamps keeps Persistence to
