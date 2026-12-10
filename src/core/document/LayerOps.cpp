@@ -633,9 +633,18 @@ EditResult<> fill(DocumentState& s, LayerId id, const QColor& color) {
         return {};
     }
     const std::array<Channel, 4> target4 = TiledImage::premultiplied(color);
+    // Lerped all the way (weight kOne), a pixel lands on the colour exactly: a wholly selected tile becomes the colour itself, and
+    // every such tile shares one, made for the first.
+    TilePtr whole;
     for (const auto& [coord, selTile] : s.selection->tiles()) {
         if (n.props.preserveOpacity && !n.pixels.tile(coord.x, coord.y))
             continue;
+        if (!n.props.preserveOpacity && SelectionMask::isFull(selTile.get())) {
+            if (!whole)
+                whole = TiledImage::uniformTile(target4);
+            n.pixels.setTile(coord.x, coord.y, whole);
+            continue;
+        }
         Tile* t = n.pixels.writableTile(coord.x, coord.y);
         for (std::size_t i = 0; i < std::size_t(SelectionTile::kValues); ++i) {
             Channel* p = &t->px[i * 4];
