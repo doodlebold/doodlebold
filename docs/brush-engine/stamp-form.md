@@ -16,6 +16,27 @@ stamps overlap. The values were fitted to the reference's Pencil blot-map readin
 How far out a blot-map stamp's cone reaches, in the stamp's nominal radii (the tip's, before a soft Shape's inset). 1.4 to 1.6
 fit alike.
 
+### `kLeastBlotConeReach`
+
+The least a blot map's cone reaches, 0.001 px, so a stamp of no size (no pressure with Min Size 0) divides by something. Far under
+anything a stroke shows; it is the value the cone always had, named when `blotShape` was split in two (`blotConeReach` gives the
+reach to the Marker's stamps too).
+
+### `kBlotSureMargin`
+
+How far, as a share of a stamp's cone's reach, `blotSureAt` keeps clear of the two distances where `blotShape` leaves 0 and reaches
+1. The Marker with a blot map settles a stamp on the sure side of either line from its squared distance alone (nothing, or on the
+5th Shape all of it), and asks `blotShapeOver` only between them.
+
+- **What it must exceed**: exactly at a line, which side a stamp falls on is decided by rounding: `blotShape`'s square root,
+  division and three subtractions against the sure test's two subtractions, an addition, a multiplication and a square, each within
+  half a float's step. Over random maps, radii, pixels, windows and Shapes the two lines came at most 1.5e-7 of the reach apart
+  (`BlotMaps.AStampSettledAsSureHasExactlyTheMarkBlotShapeGives`, run at a margin of 0).
+- **Chosen**: 1/4096, about 2.4e-4, some 1,600 times that.
+- **Tried**: at 0 that test fails and the saved case `settings/marker-600px-blots` changes; at −1/500 and −1/50 both saved Marker
+  blot-map cases change and so does every stroke of `FormedDabs.TheMarkersBlotMapShortcutsGiveThePixelsOfEveryStampAsked`.
+- A larger margin changes no pixel: it only sends more stamps through `blotShapeOver`. No other value was tried.
+
 ### `kBlotDepth`
 
 How deep the picture eats into the cone at Mess. 100 %: its lightness times this. 1.0 leaves strokes too solid inside (the

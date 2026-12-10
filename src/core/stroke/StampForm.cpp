@@ -50,8 +50,47 @@ constexpr float kHalfDiagonal = 0.7072f;
 constexpr float kLitReachPerSpan = 4.0f;
 constexpr float kLitSlack = 1.0f;  // the shape's own pixels, for rounding
 
+// The least a blot map's cone reaches, in px, so a stamp of no size (no pressure with Min Size 0) divides by something: a
+// thousandth of a pixel, far under anything a stroke shows. The value it has always had, named when blotShape was split.
+constexpr float kLeastBlotConeReach = 1e-3f;
+// How far, as a share of a stamp's cone's reach, blotSureAt keeps clear of the two distances where blotShape leaves 0 and reaches 1.
+// Exactly there, which side a stamp falls on is decided by rounding: blotShape's square root, division and three subtractions (the
+// cone, the picture's eat, the window's foot) against the sure test's two subtractions, an addition, a multiplication and a square,
+// each within half a float's step. Over random maps, radii, pixels, windows and Shapes the two lines came at most 1.5e-7 of the reach
+// apart (BlotMaps.AStampSettledAsSureHasExactlyTheMarkBlotShapeGives, at margin 0). The margin must be well over that, or a stamp
+// within rounding of a line is settled on the wrong side of it: at 0 that test fails and the saved case settings/marker-600px-blots
+// changes; at -1/500 and -1/50 both saved Marker blot-map cases do. 1/4096, about 2.4e-4, is some 1,600 times the rounding found. A
+// larger margin changes no pixel, only sends more stamps through blotShape; no other value was tried.
+constexpr float kBlotSureMargin = 1.0f / 4096.0f;
+
 float lerp(float a, float b, float t) {
     return a + (b - a) * t;
+}
+
+float blotCone(float distance, float radius) {
+    return std::max(1.0f - distance / StampForm::blotConeReach(radius), 0.0f);
+}
+
+float blotFoot(int edge, StampForm::BlotWindow window) {
+    using Window = StampForm::BlotWindow;
+    return window == Window::Mixing || window == Window::MarkerSoft ? kMixingBlotFoot
+           : window == Window::BrushFifth                           ? kBrushBlotFoot
+                                                                    : kBlotWindowFoot[static_cast<std::size_t>(std::clamp(edge, 0, 4))];
+}
+
+float blotTop(int edge, StampForm::BlotWindow window) {
+    using Window = StampForm::BlotWindow;
+    return window == Window::MarkerSoft   ? kMixingSoftBlotTop
+           : window == Window::Mixing     ? kMixingBlotTop
+           : window == Window::BrushFifth ? kBrushBlotTop
+                                          : kBlotWindowTop[static_cast<std::size_t>(std::clamp(edge, 0, 4))];
+}
+
+// What's left of a stamp's cone where it reaches, `cone`, once the picture has eaten `eaten`, through the Shape's window.
+float blotThroughWindow(float cone, float eaten, int edge, StampForm::BlotWindow window) {
+    const float left = cone - eaten;
+    const float foot = blotFoot(edge, window);
+    return std::clamp((left - foot) / (blotTop(edge, window) - foot), 0.0f, 1.0f);
 }
 
 }
@@ -263,10 +302,12 @@ float StampForm::reachFor(float radius) const {
     return radius * 2.0f * m_scale * kHalfDiagonal;
 }
 
-float StampForm::blotShape(float distance, float radius, int x, int y, int edge, BlotWindow window) const {
-    const float cone = std::max(1.0f - distance / std::max(radius * kBlotConeReach, 1e-3f), 0.0f);
-    if (cone <= 0.0f)
-        return 0.0f;
+float StampForm::blotConeReach(float radius) {
+    return std::max(radius * kBlotConeReach, kLeastBlotConeReach);
+}
+
+// Inline, so blotShape reads the picture as it did before it was split in two, with no call between.
+inline float StampForm::blotEatenAt(int x, int y, int edge, BlotWindow window) const {
     const int tx = ((x % m_tileWidth) + m_tileWidth) % m_tileWidth, ty = ((y % m_tileHeight) + m_tileHeight) % m_tileHeight;
     const float depth = window == BlotWindow::BrushFifth   ? kBrushBlotDepth
                         : edge >= 4                        ? kBlotDepthFifth
@@ -274,16 +315,26 @@ float StampForm::blotShape(float distance, float radius, int x, int y, int edge,
                         : window == BlotWindow::MarkerSoft ? kMixingSoftBlotDepth
                                                            : kBlotDepth;
     const float light = m_lightness[static_cast<std::size_t>(ty * m_tileWidth + tx)];
-    const float left = m_groundEmpty ? cone - groundEaten(depth * m_strength * light, light) : cone - depth * m_strength * light;
-    const int e = std::clamp(edge, 0, 4);
-    const float foot = window == BlotWindow::Mixing || window == BlotWindow::MarkerSoft ? kMixingBlotFoot
-                       : window == BlotWindow::BrushFifth                               ? kBrushBlotFoot
-                                                                                        : kBlotWindowFoot[e];
-    const float top = window == BlotWindow::MarkerSoft   ? kMixingSoftBlotTop
-                      : window == BlotWindow::Mixing     ? kMixingBlotTop
-                      : window == BlotWindow::BrushFifth ? kBrushBlotTop
-                                                         : kBlotWindowTop[e];
-    return std::clamp((left - foot) / (top - foot), 0.0f, 1.0f);
+    return m_groundEmpty ? groundEaten(depth * m_strength * light, light) : depth * m_strength * light;
+}
+
+float StampForm::blotShape(float distance, float radius, int x, int y, int edge, BlotWindow window) const {
+    const float cone = blotCone(distance, radius);
+    if (cone <= 0.0f)
+        return 0.0f;  // past the cone the picture isn't read
+    return blotThroughWindow(cone, blotEatenAt(x, y, edge, window), edge, window);
+}
+
+float StampForm::blotShapeOver(float distance, float radius, float eaten, int edge, BlotWindow window) {
+    const float cone = blotCone(distance, radius);
+    return cone <= 0.0f ? 0.0f : blotThroughWindow(cone, eaten, edge, window);
+}
+
+// blotShapeOver is 0 where the cone less the eat is at most the window's foot, 1 where it is at least its top; the cone is 1 less the
+// distance's share of its reach.
+StampForm::BlotSure StampForm::blotSureAt(int x, int y, int edge, BlotWindow window) const {
+    const float eaten = blotEatenAt(x, y, edge, window);
+    return {eaten, 1.0f - blotFoot(edge, window) - eaten + kBlotSureMargin, 1.0f - blotTop(edge, window) - eaten - kBlotSureMargin};
 }
 
 // How deep a picture whose ground lays nothing eats at lightness `light`, the rule's eat being `eaten` (kGroundFrom).

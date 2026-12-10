@@ -670,9 +670,20 @@ float DabPainter::passOf(const Stamp& stamp, const WholeStamp& whole, float dist
     return f / std::max(stamp.radius, 1e-3f) * static_cast<float>(stamp.step);
 }
 
+namespace {
+
+bool blotShortcuts = true;
+
+}
+
+void DabPainter::setBlotShortcutsForTesting(bool on) {
+    blotShortcuts = on;
+}
+
 // A whole mark, paint 1 and shape 1, covers the pixel fully, so there what a stamp lays is the dab's own number for it.
 void DabPainter::prepareMarkerStamps(const Dab& dab) {
     m_markerStamps.assign(dab.count, MarkerStamp{});
+    m_markerBlot = blotShortcuts && m_tip.form && m_tip.form->fixedToCanvas();
     for (std::size_t k = 0; k < dab.count; ++k) {
         const Stamp& stamp = m_stamps[dab.first + k];
         MarkerStamp& prepared = m_markerStamps[k];
@@ -698,6 +709,8 @@ void DabPainter::prepareMarkerStamps(const Dab& dab) {
         const float cover = 1.0f;
         prepared.colourWhole = overStep(std::min(1.0f, cover * own * kMarkerColourStrength), weight);
         prepared.laidWhole = densityOf(1.0f, std::min(cover, kMostMarkerCover)) * weight * prepared.body;
+        if (m_markerBlot)
+            prepared.coneReach = StampForm::blotConeReach(stamp.nominalRadius > 0.0f ? stamp.nominalRadius : stamp.radius);
     }
     float laid = 0.0f;
     for (const MarkerStamp& prepared : m_markerStamps)
@@ -713,6 +726,17 @@ void DabPainter::layMarkerPixel(const Dab& dab, const Premultiplied& paint, Layi
                 y, climb, band);
 }
 
+// formedMark for the Marker's stamp with a blot map, `distanceSquared` px² from the pixel, where the picture eats `eaten`
+// (StampForm::BlotSure): with `wholeBlot`, one blotSureAt has settled as whole, which needs no blotShapeOver.
+StampMark DabPainter::markerBlotMark(const Stamp& stamp, float distanceSquared, float eaten, bool wholeBlot,
+                                     StampForm::BlotWindow window) const {
+    const float distance = std::sqrt(distanceSquared);
+    const float blot = wholeBlot ? 1.0f
+                                 : StampForm::blotShapeOver(distance, stamp.nominalRadius > 0.0f ? stamp.nominalRadius : stamp.radius,
+                                                            eaten, m_tip.edge, window);
+    return blotOutlineMark(stamp, distance, blot);
+}
+
 // The pixel at `index` of the laying's tile, its numbers kept in `record`.
 void DabPainter::layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying& laying, std::size_t index, MarkerRecord record, int x,
                              int y, MarkerClimb* climb, const std::vector<BandStamp>& band) const {
@@ -726,6 +750,10 @@ void DabPainter::layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying&
     // same: the last pixel's answer is kept, the same numbers.
     const bool knownClimb = climb && climb->valid && std::bit_cast<std::uint32_t>(opacity) == climb->inOpacity &&
                             std::bit_cast<std::uint32_t>(strength) == climb->inStrength;
+    // With a blot map, what the picture eats is the pixel's, the same for every stamp: read once, at the first stamp that reaches it.
+    const StampForm::BlotWindow window = m_markerBlot ? blotWindow() : StampForm::BlotWindow::Mixing;
+    StampForm::BlotSure sure;
+    bool sureRead = false;
     if (knownClimb) {
         opacity = climb->outOpacity;
         strength = climb->outStrength;
@@ -746,20 +774,38 @@ void DabPainter::layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying&
                 whole = distanceSquared < prepared.solidSquared;
                 allWhole = allWhole && whole;
             }
-            const StampMark mark = whole        ? StampMark{1.0f, 1.0f, 0.0f}
-                                   : m_tip.form ? formedMark(m_stamps[i], prepared.frame.dx(x), prepared.frame.dy(y))
-                                                : limitedMark(m_stamps, i, m_tip.edge, std::sqrt(distanceSquared));
+            StampMark mark;
+            if (whole) {
+                mark = StampMark{1.0f, 1.0f, 0.0f};
+            } else if (m_markerBlot) {
+                if (!sureRead) {
+                    sure = m_tip.form->blotSureAt(x, y, m_tip.edge, window);
+                    sureRead = true;
+                }
+                const StampForm::BlotSettled settled = sure.settle(distanceSquared, prepared.coneReach);
+                if (settled == StampForm::BlotSettled::Nothing)
+                    continue;  // its mark is 0: it lays nothing here
+                mark = settled == StampForm::BlotSettled::Whole && m_tip.edge >= 4
+                           ? StampMark{1.0f, 1.0f, 0.0f}  // blotOutlineMark of a whole blot on the 5th Shape
+                           : markerBlotMark(m_stamps[i], distanceSquared, sure.eaten, settled == StampForm::BlotSettled::Whole, window);
+            } else {
+                mark = m_tip.form ? formedMark(m_stamps[i], prepared.frame.dx(x), prepared.frame.dy(y))
+                                  : limitedMark(m_stamps, i, m_tip.edge, std::sqrt(distanceSquared));
+            }
             const float cover = mark.paint * mark.shape;
             if (cover <= 0.0f)
                 continue;
+            // A blot map's stamp that covers the pixel fully lays the numbers prepareMarkerStamps kept for a whole mark: the same
+            // expressions on the same cover, 1. It isn't whole for allWhole, which reads the stamps' round outline.
+            const bool full = whole || (m_markerBlot && cover == 1.0f);
             const float own = prepared.opacity;
             const float weight = prepared.weight;
             // Opacity climbs toward the stamp's ceiling where it covers, own · cover, never down; the colour's strength toward 1, faster;
             // and the paint laid adds up, as the other tools' density does.
             opacity += std::max(0.0f, own * cover - opacity) * prepared.climb;
             strength +=
-                (1.0f - strength) * (whole ? prepared.colourWhole : overStep(std::min(1.0f, cover * own * kMarkerColourStrength), weight));
-            laid += whole ? prepared.laidWhole : densityOf(1.0f, std::min(cover, kMostMarkerCover)) * weight * prepared.body;
+                (1.0f - strength) * (full ? prepared.colourWhole : overStep(std::min(1.0f, cover * own * kMarkerColourStrength), weight));
+            laid += full ? prepared.laidWhole : densityOf(1.0f, std::min(cover, kMostMarkerCover)) * weight * prepared.body;
         }
     }
     if (climb && !knownClimb) {
