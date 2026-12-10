@@ -78,6 +78,11 @@ constexpr std::array<double, 5> kMarkerEventSpacing{0.148, 0.0786, 0.0511, 0.032
 // 4000 px 266 / 167 / 75 / 77 / 70 (264 / 159 / 74 / 73 / 70).
 constexpr std::array<std::size_t, 5> kMarkerGroupMost{1, 1, 8, 10, 12};
 constexpr std::size_t kMarkerGroupMostAntiRipple = 10;
+// The most stamps of a band whose numbers layBlotMarkerRow keeps, eight lanes of each, for a row: a Marker dab's most, its largest
+// group, so no Marker band is laid pixel by pixel for how many stamps it has. A dab is one group (groupStamps), and a band holds at most
+// its dab's stamps.
+constexpr std::size_t kMostBlotRowStamps =
+    std::max(*std::max_element(kMarkerGroupMost.begin(), kMarkerGroupMost.end()), kMarkerGroupMostAntiRipple);
 // How far the stamps recent events brought follow each new event's count, for the Marker's group size.
 constexpr double kMarkerRecentFollow = 0.5;
 // The carry, fitted per old stamp (kMarkerKeepPerStamp), counts each stamp by its spacing against the old to this power: 0 / 0.3 / 0.5 /
@@ -403,6 +408,7 @@ const std::array<Premultiplied, Tile::kSize * Tile::kSize> kNothing{};  // an em
 
 std::atomic<bool> s_onePixelAtATime{false};  // see setGridOnePixelAtATime
 std::atomic<bool> s_hairsOnePixelAtATime{false};  // see setHairsOnePixelAtATime
+std::atomic<bool> s_markerShortcuts{true};  // see DabPainter::setMarkerShortcutsForTesting
 
 // All ones, shared by every tile where a column has reached it and can't change.
 const std::array<float, Tile::kSize * Tile::kSize>& allZeros() {
@@ -433,6 +439,10 @@ void setGridOnePixelAtATime(bool on) {
 
 void setHairsOnePixelAtATime(bool on) {
     s_hairsOnePixelAtATime.store(on, std::memory_order_relaxed);
+}
+
+void DabPainter::setMarkerShortcutsForTesting(bool on) {
+    s_markerShortcuts.store(on, std::memory_order_relaxed);
 }
 
 // The Brush laid in groups: its stamps as far apart as the reference's, as a share of their diameter, by Shape.

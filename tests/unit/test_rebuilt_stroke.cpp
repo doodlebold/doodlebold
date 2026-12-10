@@ -3216,9 +3216,9 @@ TEST(FormedDabs, TheMarkersBlotMapShortcutsGiveThePixelsOfEveryStampAsked) {
         SCOPED_TRACE(testing::Message() << qPrintable(marker.map) << ", " << marker.sizePx << " px, Shape " << marker.edge + 1
                                         << (marker.overPaint ? ", over paint" : ", on an empty layer") << ", seed " << seed);
         ASSERT_TRUE(library.form(marker.map));
-        DabPainter::setBlotShortcutsForTesting(false);
+        DabPainter::setMarkerShortcutsForTesting(false);
         const TilePixels everyStamp = wanderingBlotMarker(marker, seed);
-        DabPainter::setBlotShortcutsForTesting(true);
+        DabPainter::setMarkerShortcutsForTesting(true);
         const TilePixels shortcuts = wanderingBlotMarker(marker, seed);
         ASSERT_FALSE(everyStamp.empty());
         EXPECT_TRUE(shortcuts == everyStamp);

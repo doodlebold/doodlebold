@@ -515,6 +515,39 @@ TEST(BlotMaps, AStampSettledAsSureHasExactlyTheMarkBlotShapeGives) {
     EXPECT_GT(settledWhole, 0);
 }
 
+// blotSureRow gives each pixel of a row the bits blotSureAt gives it: for random maps, as narrow as a pixel so the row wraps at every
+// step, plain, inverted and turned for erasing, softened and not, with and without an empty ground; rows starting anywhere, left of 0
+// too; every window on every Shape.
+TEST(BlotMaps, ARowsSureNumbersAreEachPixelsOwn) {
+    constexpr int kTrials = 300;
+    constexpr int kLongestRow = 40;  // pixels
+    using Window = StampForm::BlotWindow;
+    std::mt19937 random(8);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    std::uniform_int_distribution<int> place(-40000, 40000), length(1, kLongestRow);
+    long wrong = 0, compared = 0;
+    for (int trial = 0; trial < kTrials; ++trial) {
+        const QImage map = randomBlotMap(1 + trial % 23, 1 + trial % 13, random);
+        const bool invert = trial % 3 != 0, turned = trial % 3 == 2;
+        const StampForm form(map, 0.5 + 3.0 * unit(random), trial % 4 == 0 ? 1.0 : unit(random), invert, true, trial % 5 == 0, false, false,
+                             turned, false, trial % 2 == 0);
+        const int x = place(random), y = place(random), count = length(random);
+        std::vector<float> eaten(count), nothingFrom(count), wholeTo(count);
+        for (const Window window : {Window::Stamp, Window::Mixing, Window::BrushFifth, Window::MarkerSoft})
+            for (int edge = 0; edge < kEdgePresets; ++edge) {
+                form.blotSureRow(x, y, count, edge, window, eaten.data(), nothingFrom.data(), wholeTo.data());
+                for (int i = 0; i < count; ++i) {
+                    const StampForm::BlotSure own = form.blotSureAt(x + i, y, edge, window);
+                    wrong += std::bit_cast<std::uint32_t>(own.eaten) != std::bit_cast<std::uint32_t>(eaten[i]) ||
+                             std::bit_cast<std::uint32_t>(own.nothingFrom) != std::bit_cast<std::uint32_t>(nothingFrom[i]) ||
+                             std::bit_cast<std::uint32_t>(own.wholeTo) != std::bit_cast<std::uint32_t>(wholeTo[i]);
+                    ++compared;
+                }
+            }
+    }
+    EXPECT_EQ(wrong, 0) << "of " << compared;
+}
+
 // formedMark reads a blot map at floor(the stamp's centre + PixelFrame::dx(x)), which the Marker takes to be pixel x itself, so it can
 // read the map once a pixel for all its stamps: so it is for centres all over the largest canvas and past it, its far corner too, and
 // every pixel the largest stamp's cone reaches.

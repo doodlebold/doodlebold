@@ -153,8 +153,13 @@ void DabPainter::layRows(const Dab& dab, const Premultiplied& paint, Laying& lay
     const bool unevened = std::all_of(stamps.begin(), stamps.end(), [](const BandStamp& s) { return s.unevened; });
     const std::optional<StampMark> mark = whole && unevened && !marker ? wholeDabMark(dab) : std::nullopt;
     MarkerClimb climb;
+    const bool blotRows = marker && !whole && blotRowsApply(stamps);
     for (int y = top; y <= bottom; ++y) {
         const auto [left, right] = reachedOnRow(area, y);
+        if (blotRows) {
+            layBlotMarkerRow(dab, paint, laying, y, left, right, stamps);
+            continue;
+        }
         for (int x = left; x <= right; ++x)
             layPixel(dab, paint, laying, x, y, mark ? &*mark : nullptr, whole ? &climb : nullptr, stamps);
     }

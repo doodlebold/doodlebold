@@ -207,9 +207,11 @@ public:
     std::vector<TileCoord> takeChangedTiles();
     // What it's picked up and kept, for tests.
     const Premultiplied& carried() const { return m_carried; }
-    // Off, the Marker with a blot map asks formedMark for every stamp's mark at every pixel, as it did before it read the map once a
-    // pixel and settled sure stamps from their squared distance: the same pixels, for tests to compare. Read as each dab starts.
-    static void setBlotShortcutsForTesting(bool on);
+    // Off, the Marker laid pixel by pixel takes none of its shortcuts, for tests to compare their pixels with: with a blot map it asks
+    // formedMark for every stamp's mark at every pixel, as it did before it read the map once a pixel, settled sure stamps from their
+    // squared distance and laid rows eight pixels at a time (layBlotMarkerRow); and it blurs what's under every dab, as it did before
+    // it passed over the blur where nothing is under. Read as each dab starts.
+    static void setMarkerShortcutsForTesting(bool on);
 
 private:
     // One number per pixel of a tile, kept in an array of its own or, where it is the same everywhere, in one shared by every tile.
@@ -423,7 +425,25 @@ private:
     };
     void layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying& laying, std::size_t index, MarkerRecord record, int x, int y,
                      MarkerClimb* climb, const std::vector<BandStamp>& band) const;
+    // The melt's curve, -expm1(-laid), kept from the last pixel that melted: a pixel that laid the same sum has the same curve.
+    struct MeltCurve {
+        bool known = false;
+        std::uint32_t laidBits = 0;
+        float curve = 0.0f;
+        float of(float laid);
+    };
+    // layMarkerAt's ending, once the pixel's stamps have brought it to `opacity` and `strength` and laid `laid`, over 0: what's under
+    // melts, and the pixel's numbers are kept and it is shown. `allWhole`: every stamp of the dab is whole there (m_meltAllWhole).
+    // `kept`, if given, keeps the melt's curve from one pixel to the next.
+    // `record` by reference: a copy of its four references is written and read back in one piece, which waits on the writes.
+    void showMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x, int y,
+                         float opacity, float strength, float laid, bool allWhole, MeltCurve* kept) const;
     void prepareMarkerStamps(const Dab& dab);
+    // Whether a band's rows may be laid eight pixels at a time (layBlotMarkerRow).
+    bool blotRowsApply(const std::vector<BandStamp>& band) const;
+    // layMarkerAt for row y's pixels `left` to `right`, eight at a time.
+    void layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, Laying& laying, int y, int left, int right,
+                          const std::vector<BandStamp>& band) const;
     void layBlurPixel(const Dab& dab, Laying& laying, int x, int y) const;
     void smudgeDab(const Dab& dab);
     double blurReachAt(double pressure) const;
@@ -602,6 +622,9 @@ private:
         float coneReach = 0.0f;  // with a blot map, how far its cone reaches (StampForm::blotConeReach)
     };
     std::vector<MarkerStamp> m_markerStamps;
+    // What a Marker stamp whose mark covers `cover` of a pixel does to its opacity and colour strength and the paint laid there.
+    // `full`: the mark covers it fully, so the numbers prepareMarkerStamps kept for a whole mark stand.
+    static void addMarkerStamp(const MarkerStamp& prepared, float cover, bool full, float& opacity, float& strength, float& laid);
     bool m_markerBlot = false;  // the dab's Marker has a blot map, laid by its shortcuts (layMarkerAt)
     // The same for the other mixing tools: where a stamp's mark is whole, what it adds to a pixel's density and passes.
     struct WholeStamp {
