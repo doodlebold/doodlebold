@@ -86,6 +86,22 @@ float blotTop(int edge, StampForm::BlotWindow window) {
                                           : kBlotWindowTop[static_cast<std::size_t>(std::clamp(edge, 0, 4))];
 }
 
+// How deep the picture eats, per unit of its lightness and of Mess., for the Shape and window.
+float blotDepth(int edge, StampForm::BlotWindow window) {
+    using Window = StampForm::BlotWindow;
+    return window == Window::BrushFifth   ? kBrushBlotDepth
+           : edge >= 4                    ? kBlotDepthFifth
+           : window == Window::Stamp      ? kBlotDepthSoft[static_cast<std::size_t>(std::clamp(edge, 0, 3))]
+           : window == Window::MarkerSoft ? kMixingSoftBlotDepth
+                                          : kBlotDepth;
+}
+
+// blotShapeOver is 0 where the cone less the eat is at most the window's foot, 1 where it is at least its top; the cone is 1 less the
+// distance's share of its reach.
+StampForm::BlotSure blotSureOver(float eaten, int edge, StampForm::BlotWindow window) {
+    return {eaten, 1.0f - blotFoot(edge, window) - eaten + kBlotSureMargin, 1.0f - blotTop(edge, window) - eaten - kBlotSureMargin};
+}
+
 // What's left of a stamp's cone where it reaches, `cone`, once the picture has eaten `eaten`, through the Shape's window.
 float blotThroughWindow(float cone, float eaten, int edge, StampForm::BlotWindow window) {
     const float left = cone - eaten;
@@ -306,16 +322,15 @@ float StampForm::blotConeReach(float radius) {
     return std::max(radius * kBlotConeReach, kLeastBlotConeReach);
 }
 
+// Inline, as blotEatenAt is, so the picture is read with no call between.
+inline float StampForm::eatenAtLight(float light, float depth) const {
+    return m_groundEmpty ? groundEaten(depth * m_strength * light, light) : depth * m_strength * light;
+}
+
 // Inline, so blotShape reads the picture as it did before it was split in two, with no call between.
 inline float StampForm::blotEatenAt(int x, int y, int edge, BlotWindow window) const {
     const int tx = ((x % m_tileWidth) + m_tileWidth) % m_tileWidth, ty = ((y % m_tileHeight) + m_tileHeight) % m_tileHeight;
-    const float depth = window == BlotWindow::BrushFifth   ? kBrushBlotDepth
-                        : edge >= 4                        ? kBlotDepthFifth
-                        : window == BlotWindow::Stamp      ? kBlotDepthSoft[static_cast<std::size_t>(std::clamp(edge, 0, 3))]
-                        : window == BlotWindow::MarkerSoft ? kMixingSoftBlotDepth
-                                                           : kBlotDepth;
-    const float light = m_lightness[static_cast<std::size_t>(ty * m_tileWidth + tx)];
-    return m_groundEmpty ? groundEaten(depth * m_strength * light, light) : depth * m_strength * light;
+    return eatenAtLight(m_lightness[static_cast<std::size_t>(ty * m_tileWidth + tx)], blotDepth(edge, window));
 }
 
 float StampForm::blotShape(float distance, float radius, int x, int y, int edge, BlotWindow window) const {
@@ -330,11 +345,25 @@ float StampForm::blotShapeOver(float distance, float radius, float eaten, int ed
     return cone <= 0.0f ? 0.0f : blotThroughWindow(cone, eaten, edge, window);
 }
 
-// blotShapeOver is 0 where the cone less the eat is at most the window's foot, 1 where it is at least its top; the cone is 1 less the
-// distance's share of its reach.
 StampForm::BlotSure StampForm::blotSureAt(int x, int y, int edge, BlotWindow window) const {
-    const float eaten = blotEatenAt(x, y, edge, window);
-    return {eaten, 1.0f - blotFoot(edge, window) - eaten + kBlotSureMargin, 1.0f - blotTop(edge, window) - eaten - kBlotSureMargin};
+    return blotSureOver(blotEatenAt(x, y, edge, window), edge, window);
+}
+
+// The picture's place is stepped along the row, wrapping, in place of blotEatenAt's two divisions a pixel; each pixel's numbers are
+// blotSureAt's, the same expressions.
+void StampForm::blotSureRow(int x, int y, int count, int edge, BlotWindow window, float* eaten, float* nothingFrom, float* wholeTo) const {
+    int tx = ((x % m_tileWidth) + m_tileWidth) % m_tileWidth;
+    const int ty = ((y % m_tileHeight) + m_tileHeight) % m_tileHeight;
+    const float depth = blotDepth(edge, window);
+    const float* line = m_lightness.data() + static_cast<std::size_t>(ty) * static_cast<std::size_t>(m_tileWidth);
+    for (int i = 0; i < count; ++i) {
+        const BlotSure sure = blotSureOver(eatenAtLight(line[tx], depth), edge, window);
+        eaten[i] = sure.eaten;
+        nothingFrom[i] = sure.nothingFrom;
+        wholeTo[i] = sure.wholeTo;
+        if (++tx == m_tileWidth)
+            tx = 0;
+    }
 }
 
 // How deep a picture whose ground lays nothing eats at lightness `light`, the rule's eat being `eaten` (kGroundFrom).

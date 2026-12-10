@@ -69,6 +69,8 @@ public:
         }
     };
     BlotSure blotSureAt(int x, int y, int edge, BlotWindow window = BlotWindow::Stamp) const;
+    // blotSureAt for `count` pixels of row y from x on, each pixel's three numbers at its place in `eaten`, `nothingFrom` and `wholeTo`.
+    void blotSureRow(int x, int y, int count, int edge, BlotWindow window, float* eaten, float* nothingFrom, float* wholeTo) const;
     // How far from the centre of a stamp of `radius` the picture can reach: its corners.
     float reachFor(float radius) const;
     // The picture at (dx, dy) px from the centre of a stamp of `radius`, the stamp turned by the angle whose cosine and sine are given:
@@ -86,6 +88,8 @@ private:
     bool m_sharpen = false;  // Sharpen: a blot map's picture laid unsoftened
     bool m_groundEmpty = false;  // a blot map whose white ground lays nothing
     float groundEaten(float eaten, float light) const;
+    // What the picture eats where its lightness is `light`, eating `depth` (blotDepth) per unit of lightness at Mess. 100 %.
+    float eatenAtLight(float light, float depth) const;
     // blotShape's first half: what the picture eats at canvas pixel (x, y).
     float blotEatenAt(int x, int y, int edge, BlotWindow window) const;
     bool m_stamped = false;  // a brush shape, stamped whole

@@ -141,6 +141,16 @@ that many, rounded down, so a run of events with few stamps keeps the groups sma
 
 Rounded to the nearest instead, 4000 px never comes to one stamp a group.
 
+### `kMostBlotRowStamps`
+
+**What it does.** The Marker with a blot map on the 5th Shape lays a band's rows eight pixels at a time (`layBlotMarkerRow`), and keeps
+each of the band's stamps' numbers in eight lanes for the row. This is how many stamps it keeps room for; a band with more is laid
+pixel by pixel.
+
+**How it was chosen.** It is the most stamps a Marker dab can hold, the largest of `kMarkerGroupMost` and
+`kMarkerGroupMostAntiRipple` (12), worked out from them, not a number of its own. A Marker dab is one group (`groupStamps`), and a band
+holds at most its dab's stamps, so no Marker band is turned down for how many stamps it has. The prototype kept room for 16.
+
 ### `kMarkerKeepCountPower`
 
 **What it does.** The carry's count of a group's stamps, to this power: a group of n stamps keeps Persistence to
