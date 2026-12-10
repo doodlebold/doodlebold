@@ -94,6 +94,11 @@ sample changes nothing, as the reference's.
 - Where pressure falls, its coverage follows it smoothly, stamp by stamp, so its ends fade out softly.
 - Its brush colour's share is times its dabs' ceiling to kMarkerShareByCeiling, following that ceiling over kMarkerShareLag
   stamps, so a light touch lays a little colour and a firm one more, and as pressure rises or falls the share comes behind it.
+  With Blending pressure, its Blending follows pressure the same way: at once as pressure rises, over kMarkerShareLag stamps as it
+  falls. Read at the pressure itself, a falling end blended less at once while the ceiling still held the share up, so its last
+  dabs carried its own colour and the stroke brightened at the lift, where the reference's keeps the body's colour. Over black, 12
+  recorded strokes: the brightest of the last 200 px against the stroke 350 to 550 px back is up to 5 levels in the reference's
+  (2.2 on average), was up to 28 in ours (7.8), and is up to 6 (2.9).
 - It keeps what it carries over kMarkerPersistenceStamps stamps, and picks up from kMarkerPickUpAcross places across, so fine
   detail doesn't alias.
 - Its edge is the Brush's, set in by the Pencil's inset. On its grid it melts what it crosses, in colour only, so empty canvas nearby

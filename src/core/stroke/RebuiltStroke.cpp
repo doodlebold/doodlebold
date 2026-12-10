@@ -193,7 +193,9 @@ constexpr double kWaterHold =
 constexpr double kWaterThinKeep = 4.0;
 // The Marker: its colour's share by its dabs' ceiling, how that share lags, its Persistence and its pickup.
 constexpr double kMarkerShareByCeiling = 1.25;
-constexpr double kMarkerShareLag = 40.0;  // 20 until round 6, so its colour held less far into a falling end
+// 20 until round 6, so its colour held less far into a falling end; its Blending, with Blending pressure, follows a falling pressure
+// over the same stamps (DabPainter::markerPaintFor)
+constexpr double kMarkerShareLag = 40.0;
 constexpr double kMarkerPersistenceStamps = 8.0;
 constexpr int kMarkerPickUpAcross = 32;  // in place of 8, which aliased with fine stripes
 // Blur: its reach and passes, how far further it reaches at full pressure, how pressure and Density set what it
