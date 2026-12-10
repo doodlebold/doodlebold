@@ -100,7 +100,7 @@ void DabPainter::unpackAround(const Dab& dab) {
 QByteArray DabPainter::packed(const Reach& reach) const {
     QByteArray raw;
     const std::size_t floats = Tile::kSize * Tile::kSize * sizeof(float);
-    raw.reserve(static_cast<qsizetype>(floats * 12 + 19));
+    raw.reserve(static_cast<qsizetype>(floats * 13 + 20));
     const auto add = [&raw](const void* data, std::size_t bytes) {
         raw.append(static_cast<const char*>(data), static_cast<qsizetype>(bytes));
     };
@@ -114,6 +114,10 @@ QByteArray DabPainter::packed(const Reach& reach) const {
     add(reach.held.data(), floats);
     if (reach.passed.owned())
         add(reach.passed.data(), floats);
+    const char wholeOwned = reach.whole.owned() ? 1 : 0;  // none where nothing is under (Reach::whole)
+    add(&wholeOwned, 1);
+    if (reach.whole.owned())
+        add(reach.whole.data(), floats);
     add(reach.paint.data(), floats * 4);
     const char underOwned = reach.under.owned() ? 1 : 0;
     add(&underOwned, 1);
@@ -151,6 +155,12 @@ std::unique_ptr<DabPainter::Reach> DabPainter::unpacked(const QByteArray& bytes,
     take(reach->held.data(), floats);
     if (reach->passed.owned())
         take(reach->passed.data(), floats);
+    char wholeOwned = 0;
+    take(&wholeOwned, 1);
+    if (wholeOwned) {
+        reach->whole.own();
+        take(reach->whole.data(), floats);
+    }
     take(reach->paint.data(), floats * 4);
     char underOwned = 0;
     take(&underOwned, 1);

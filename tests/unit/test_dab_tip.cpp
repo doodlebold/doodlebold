@@ -1404,7 +1404,7 @@ struct MeltedMarker {
     long meltedPixels = 0;  // of the paint, changed by the stroke
     long ownColourPixels = 0;  // with any of the Marker's own blue
     long blackOverPaint = 0;  // of the paint, changed by the stroke to no colour at all
-    long notStraightBlue = 0;  // anywhere, changed by the stroke to something other than its blue, straight: (0, 0, a, a)
+    long notStraightBlue = 0;  // where nothing was under, changed by the stroke to something other than its blue, straight: (0, 0, a, a)
 };
 
 // The blue Marker, with `form` on Shape `edge`, laid from the empty part of a layer into opaque paint of reds, greens and yellows in
@@ -1478,7 +1478,7 @@ MeltedMarker meltingMarker(std::shared_ptr<const StampForm> form, int edge, std:
                 out.ownColourPixels += now[2] > 0;
                 out.meltedPixels += changed && overPaint;
                 out.blackOverPaint += changed && overPaint && now[0] == 0 && now[1] == 0 && now[2] == 0;
-                out.notStraightBlue += changed && !(now[0] == 0 && now[1] == 0 && now[2] == now[3]);
+                out.notStraightBlue += changed && !overPaint && !(now[0] == 0 && now[1] == 0 && now[2] == now[3]);
             }
     }
     return out;
@@ -1502,8 +1502,9 @@ std::uint64_t checksumOf(const MeltedMarker& m) {
 
 // The Marker laid pixel by pixel melts nothing: it never changes the copy it keeps of what's under. Carrying nothing, over the paint
 // it shows what's under exactly as it was, and none of its own colour; carrying its blue half transparent, that blue shows straight
-// wherever it lays. Carrying its blue opaque, as every setting has it, its pixels are those of the earlier code, which melted:
-// checksums recorded with that code. A blot map on the 5th Shape and a soft one, and a brush shape; and with its shortcuts (a blot
+// wherever it lays where nothing was under. Carrying its blue opaque, as every setting has it, its pixels are checksums recorded when
+// it began to show what's under a pixel it covers in part (showMarkerPixel); the code before that, which melted, laid the same pixels
+// as the code after it, without the melt. A blot map on the 5th Shape and a soft one, and a brush shape; and with its shortcuts (a blot
 // map's rows laid eight pixels at a time) every channel of every tile has the same bits as with none.
 TEST(DabPainterMarker, LaidPixelByPixelItNeverSoftensWhatIsUnderIt) {
     constexpr int kSoft = 1, kFifth = 4;
@@ -1520,9 +1521,9 @@ TEST(DabPainterMarker, LaidPixelByPixelItNeverSoftensWhatIsUnderIt) {
         return with;
     };
     std::uint32_t seed = 100;
-    for (const auto& [form, edge, name, earlier] : {std::tuple{blots, kFifth, "a blot map", 0x85607ce5a98b5a29ull},
-                                                    {blots, kSoft, "a blot map", 0x50f6a6e39ca18bf8ull},
-                                                    {disc, kFifth, "a brush shape", 0x658a85b4f5d1bf20ull}}) {
+    for (const auto& [form, edge, name, recorded] : {std::tuple{blots, kFifth, "a blot map", 0xdcd111cd9aac740dull},
+                                                     {blots, kSoft, "a blot map", 0x1924ddf0d2412feaull},
+                                                     {disc, kFifth, "a brush shape", 0x20684a57abe6f440ull}}) {
         ++seed;
         SCOPED_TRACE(testing::Message() << name << ", Shape " << edge + 1 << ", seed " << seed);
         const MeltedMarker nothing = laid(form, edge, seed, kNothingCarried);
@@ -1531,9 +1532,87 @@ TEST(DabPainterMarker, LaidPixelByPixelItNeverSoftensWhatIsUnderIt) {
         EXPECT_EQ(nothing.blackOverPaint, 0) << "over the paint it shows what's under, not a colour of its own";
         const MeltedMarker opaque = laid(form, edge, seed, kOpaque);
         EXPECT_GT(opaque.ownColourPixels, 0) << "its blue shows";
-        EXPECT_EQ(checksumOf(opaque), earlier) << "as the earlier code laid it";
+        EXPECT_EQ(checksumOf(opaque), recorded) << "as recorded";
     }
     const MeltedMarker half = laid(blots, kFifth, seed, kHalfDiluted);
     EXPECT_GT(half.ownColourPixels, 0) << "half transparent, its blue shows";
-    EXPECT_EQ(half.notStraightBlue, 0) << "where it lays, its blue shows straight";
+    EXPECT_EQ(half.notStraightBlue, 0) << "where it lays with nothing under, its blue shows straight";
+}
+
+namespace {
+
+// The blue Marker with a blot map that eats nothing (a black picture), on Shape `edge`, a level line at a constant `pressure` across an
+// empty layer or one of opaque red. At Blending 0 it picks up nothing, so it carries its own blue over the red too. Its layer.
+TiledImage levelBlueMarker(int edge, double pressure, bool overRed) {
+    constexpr QSize kLayer(600, 240);
+    constexpr double kRadius = 50.0, kFromX = 60.0, kToX = 540.0;  // px
+    constexpr int kSamples = 21;  // pen events
+    constexpr double kMapScale = 1.0, kMapStrength = 1.0;
+    QImage black(16, 16, QImage::Format_Grayscale8);
+    black.fill(Qt::black);
+    TiledImage layer(kLayer);
+    if (overRed)
+        layer.fill(QColor(200, 30, 30));
+    TipMixing mixing;
+    mixing.kind = TipMixing::Kind::Marker;
+    mixing.blending = 0.0;
+    mixing.persistence = 1.0;
+    mixing.ceilingOnly = true;
+    mixing.meltColourOnly = true;
+    mixing.keepsBodyColour = true;
+    mixing.holdsColour = true;
+    StampTip tip;
+    tip.radius = kRadius;
+    tip.edge = edge;
+    tip.form = std::make_shared<const StampForm>(black, kMapScale, kMapStrength, false, true);
+    StrokePaint blue;
+    blue.color = {0.0f, 0.0f, 1.0f};
+    DabPainter painter(tip, mixing, blue, layer, true);
+    const double middle = kLayer.height() / 2.0 + 0.5;  // a pixel's centre
+    InputSample s = at(kFromX, middle, pressure);
+    painter.begin(s, {1.0, s.pressure});
+    for (int i = 1; i < kSamples; ++i) {
+        s.pos = QPointF(kFromX + (kToX - kFromX) * i / (kSamples - 1), middle);
+        painter.add(s, {1.0, s.pressure});
+    }
+    painter.end();
+    for (const TileCoord coord : painter.takeChangedTiles())
+        if (const TilePtr tile = painter.tile(coord))
+            layer.setTile(coord.x, coord.y, tile);
+    return layer;
+}
+
+}
+
+// Over opaque paint the Marker laid pixel by pixel takes its whole colour at a pixel its stamps cover wholly, at any pressure, as the
+// reference's does: there its opacity is the opacity a wholly covered pixel climbs to, its share 1. At a light pressure the opacity
+// climbs slowly and stops short of the dab's top, which a share over that top let part of the ground through. A pixel it covers in
+// part still shows some of the ground.
+TEST(DabPainterMarker, OverPaintAPixelItCoversWhollyTakesItsWholeColourAtAnyPressure) {
+    constexpr int kSoft = 1, kFifth = 4;
+    constexpr double kPartlyFrom = 0.05, kPartlyTo = 0.95;  // of the body's alpha on the empty layer: covered in part
+    for (const int edge : {kSoft, kFifth})
+        for (const double pressure : {0.3, 0.5, 0.7, 1.0}) {
+            SCOPED_TRACE(testing::Message() << "Shape " << edge + 1 << ", pressure " << pressure);
+            const TiledImage empty = levelBlueMarker(edge, pressure, false), over = levelBlueMarker(edge, pressure, true);
+            const QRect r = empty.rect();
+            int body = 0;
+            for (int y = 0; y < r.height(); ++y)
+                body = std::max<int>(body, empty.pixel(r.width() / 2, y)[3]);
+            ASSERT_GT(body, 0);
+            int whole = 0, partlyShowingGround = 0;
+            for (int y = 0; y < r.height(); ++y)
+                for (int x = r.width() * 2 / 5; x < r.width() * 3 / 5; ++x) {
+                    const int alpha = empty.pixel(x, y)[3];
+                    const std::array<Channel, 4> o = over.pixel(x, y);
+                    if (alpha == body) {
+                        ++whole;
+                        EXPECT_TRUE(o[0] == 0 && o[1] == 0 && o[2] == kChannelOne) << "covered wholly, its blue, at " << x << ", " << y;
+                    } else if (alpha > kPartlyFrom * body && alpha < kPartlyTo * body) {
+                        partlyShowingGround += o[0] > 0;
+                    }
+                }
+            EXPECT_GT(whole, 0);
+            EXPECT_GT(partlyShowingGround, 0) << "covered in part, the ground shows";
+        }
 }

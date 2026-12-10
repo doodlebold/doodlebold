@@ -93,7 +93,7 @@ Premultiplied DabPainter::shown(const Premultiplied& under, const Premultiplied&
 }
 
 DabPainter::Reach::Reach(bool underAsPixels, bool usesShape, bool usesPassed, const Tile* tileBefore, bool underStaysEmpty, int gridSpacing,
-                         int markerSpacing)
+                         int markerSpacing, bool usesWhole)
     : keepsUnderAsPixels(underAsPixels), before(tileBefore), gridCell(gridSpacing), markerCell(markerSpacing) {
     if (markerSpacing > 0) {
         const std::size_t points =
@@ -135,6 +135,8 @@ DabPainter::Reach::Reach(bool underAsPixels, bool usesShape, bool usesPassed, co
         shape.own();
     if (usesPassed)
         passed.own();
+    if (usesWhole && !underStaysEmpty)  // with nothing under, the pixel is never shown over paint, so it's never read
+        whole.own();
     if (underStaysEmpty) {
         under.share(kNothing.data());
     } else if (!keepsUnderAsPixels) {

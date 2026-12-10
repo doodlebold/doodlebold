@@ -244,11 +244,15 @@ private:
     // ever reads it as the pixel was, so keeps the pixel, a quarter the size, and reads it as the same numbers (A9).
     struct Reach {
         Reach(bool keepsUnderAsPixels, bool usesShape, bool usesPassed, const Tile* before, bool underStaysEmpty, int gridSpacing = 0,
-              int markerSpacing = 0);
+              int markerSpacing = 0, bool usesWhole = false);
         Column<float> value;
         Column<float> shape;
         Column<float> held;
         Column<float> passed;  // only a tool with passLength has these
+        // Only the Marker with a blot map: the opacity each pixel would have if every stamp that reached it had covered it wholly, the
+        // same climb toward each stamp's opacity, or kWhollyCovered once one has. Over paint the pixel's opacity over this is how much it
+        // is covered (showMarkerPixel).
+        Column<float> whole;
         Column<Premultiplied> paint;
         std::uint32_t lastDab = 0;  // the number of the last dab that laid here
         bool allReached = false;  // every pixel has been reached before, so none will read the tile for what's under
@@ -410,17 +414,19 @@ private:
     // What a Marker's whole stamps did to the last pixel's opacity and strength, kept for neighbours that start the same.
     struct MarkerClimb {
         bool valid = false;
-        std::uint32_t inOpacity = 0, inStrength = 0;
-        float outOpacity = 0.0f, outStrength = 0.0f, laid = 0.0f;
+        std::uint32_t inOpacity = 0, inStrength = 0, inWhole = 0;
+        float outOpacity = 0.0f, outStrength = 0.0f, outWhole = 0.0f, laid = 0.0f;
     };
     void layMarkerPixel(const Dab& dab, const Premultiplied& paint, Laying& laying, int x, int y, MarkerClimb* climb,
                         const std::vector<BandStamp>& band) const;
-    // A Marker pixel's own numbers, wherever they're kept: its opacity, colour strength, how much paint it holds and the paint.
+    // A Marker pixel's own numbers, wherever they're kept: its opacity, colour strength, how much paint it holds and the paint; and laid
+    // pixel by pixel, the opacity it would have if every stamp that reached it had covered it wholly (Reach::whole), none on the grid.
     struct MarkerRecord {
         float& value;
         float& shape;
         float& held;
         Premultiplied& paint;
+        float* whole = nullptr;
     };
     // `record` by reference, as showMarkerPixel's.
     void layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x,
@@ -429,7 +435,10 @@ private:
     // under melts, and the pixel's numbers are kept and it is shown. `allWhole`: every stamp of the dab is whole there (m_meltAllWhole).
     // `record` by reference: a copy of its four references is written and read back in one piece, which waits on the writes.
     void showMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x, int y,
-                         float opacity, float strength, float laid, bool allWhole) const;
+                         float opacity, float strength, float whole, float laid, bool allWhole) const;
+    // showMarkerPixel's first half: what's under melts, and the pixel's numbers are kept; layBlotMarkerRow then shows eight at once.
+    void keepMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x, int y,
+                         float opacity, float strength, float whole, float laid, bool allWhole) const;
     void prepareMarkerStamps(const Dab& dab, const Premultiplied& paint);
     // Whether a band's rows may be laid eight pixels at a time (layBlotMarkerRow).
     bool blotRowsApply(const std::vector<BandStamp>& band) const;
@@ -619,7 +628,15 @@ private:
     std::array<float, 3> m_markerColour{};
     // What a Marker stamp whose mark covers `cover` of a pixel does to its opacity and colour strength and the paint laid there.
     // `full`: the mark covers it fully, so the numbers prepareMarkerStamps kept for a whole mark stand.
-    static void addMarkerStamp(const MarkerStamp& prepared, float cover, bool full, float& opacity, float& strength, float& laid);
+    static void addMarkerStamp(const MarkerStamp& prepared, float cover, bool full, float& opacity, float& strength, float& whole,
+                               float& laid);
+    // Whether a tile's record keeps Reach::whole: the Marker laid pixel by pixel with a blot map.
+    bool keepsWhole() const;
+    static float* wholeAt(Reach& reach, std::size_t index);
+    // The highest opacity of the dab's stamps: with a brush shape or on the grid, which keep no Reach::whole, the most a pixel can climb
+    // to, so over paint its
+    // opacity over this is how far the pixel takes the Marker's colour (showMarkerPixel).
+    float m_markerTop = 0.0f;
     bool m_markerBlot = false;  // the dab's Marker has a blot map, laid by its shortcuts (layMarkerAt)
     // The same for the other mixing tools: where a stamp's mark is whole, what it adds to a pixel's density and passes.
     struct WholeStamp {

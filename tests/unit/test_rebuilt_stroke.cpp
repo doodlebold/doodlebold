@@ -3231,6 +3231,144 @@ TEST(FormedDabs, TheMarkersBlotMapShortcutsGiveThePixelsOfEveryStampAsked) {
     RebuiltStroke::setResources(nullptr);
 }
 
+namespace {
+
+const QString kFlatBlots = QStringLiteral("Test Flat Blots");
+
+// A blot map that is black everywhere: it eats nothing, so each stamp's blot is its cone through the window alone.
+QImage flatBlotMap() {
+    constexpr int kSide = 16;  // px
+    QImage map(kSide, kSide, QImage::Format_Grayscale8);
+    map.fill(Qt::black);
+    return map;
+}
+
+// A level line of `settings` at full pressure across `layer`'s middle, from a tenth of its width to nine tenths, on an empty layer or
+// over `ground`: the layer it leaves.
+TiledImage stroked(const BrushSettings& settings, const QSize& layer, const QColor& ground = QColor()) {
+    constexpr double kFrom = 0.1, kAcross = 0.8;  // of the layer's width
+    constexpr int kEvents = 20;  // pen events after the first
+    Document doc(layer, Qt::white);
+    if (ground.isValid())
+        EXPECT_TRUE(doc.fillLayer(doc.currentLayerId(), ground));
+    StrokeController stroke(&doc);
+    const double middle = layer.height() / 2.0 + 0.5;  // a pixel's centre
+    EXPECT_TRUE(stroke.begin(pen(layer.width() * kFrom, middle, 1.0), QColor(Qt::blue), settings));
+    for (int i = 1; i <= kEvents; ++i)
+        stroke.add(pen(layer.width() * (kFrom + kAcross * i / kEvents), middle, 1.0));
+    stroke.finish();
+    return doc.currentLayer()->pixels;
+}
+
+// How far from the line's middle row its stroke lays anything, at most, over the middle fifth of its length.
+int reachAcross(const TiledImage& layer) {
+    const QRect r = layer.rect();
+    const int middle = r.height() / 2;
+    int reach = 0;
+    for (int x = r.width() * 2 / 5; x < r.width() * 3 / 5; ++x)
+        for (int y = 0; y < r.height(); ++y)
+            if (layer.pixel(x, y)[3] > 0)
+                reach = std::max(reach, std::abs(y - middle));
+    return reach;
+}
+
+class BlotLibrary {
+public:
+    BlotLibrary() : m_library(m_folder.path()) {
+        EXPECT_TRUE(m_library.add({{ResourceKind::BlotMap, kFlatBlots, flatBlotMap()}}).ok());
+        RebuiltStroke::setResources(&m_library);
+    }
+    ~BlotLibrary() { RebuiltStroke::setResources(nullptr); }
+
+private:
+    QTemporaryDir m_folder;
+    BrushResourceLibrary m_library;
+};
+
+}
+
+// The Marker with a blot map isn't held inside its round stamp on the soft Shapes: with a form that stamp is a hard disc of the
+// nominal radius, and the blot's cone reaches half as far again past it. A map that eats nothing leaves the cone, whose Marker window
+// (from 0.05 of it) lays to 0.95 of its reach, 1.5 nominal radii. The Brush keeps its hold: with the map it lays no farther than its
+// round stamp does without one.
+TEST(FormedDabs, TheMarkersBlotMapOnASoftShapeReachesPastItsRoundStamp) {
+    const BlotLibrary library;
+    constexpr int kSecondShape = 1;
+    constexpr double kNominal = 50.0;  // px: the tip's radius
+    constexpr double kConeReach = 1.5, kWindowFoot = 0.05;  // nominal radii; of the cone (StampForm.cpp's kBlotConeReach, kMixingBlotFoot)
+    const QSize layer(600, 240);
+    BrushSettings marker = defaultSettings(ToolType::Marker);
+    marker.size = static_cast<int>(std::lround(kNominal * 2.0 * 10.0));  // tenths of a pixel across
+    marker.edge = kSecondShape;
+    marker.form = kFlatBlots;
+    const int markerReach = reachAcross(stroked(marker, layer));
+    EXPECT_GT(markerReach, kNominal * (1.0 + kConeReach) / 2.0) << "well past the disc";
+    constexpr double kRounding = 1.0;  // px: the line's middle a pixel's centre, its reach counted in whole rows
+    EXPECT_LE(markerReach, kNominal * kConeReach * (1.0 - kWindowFoot) + kRounding) << "no farther than the cone through the window";
+    // the Brush's map strength at which the picture starts to reach into the body (kBrushBlotBodyFrom): below it, only the outline
+    constexpr int kBodyFromStrength = 25;
+    BrushSettings brush = defaultSettings(ToolType::Brush);
+    brush.size = marker.size;
+    brush.edge = kSecondShape;
+    brush.formStrength = kBodyFromStrength;
+    brush.form = kFlatBlots;
+    BrushSettings roundBrush = brush;
+    roundBrush.form = BrushResourceLibrary::kSimpleCircle;
+    const int brushReach = reachAcross(stroked(brush, layer));
+    EXPECT_GT(brushReach, 0);
+    EXPECT_LE(brushReach, reachAcross(stroked(roundBrush, layer))) << "the Brush's map is held inside its round stamp";
+}
+
+// Over opaque paint the Marker with a blot map shows what's under a pixel it covers in part, tinted toward its colour as far as it
+// covers it: as far as the same stroke's alpha on an empty layer goes toward its body's. At full pressure a pixel it covers wholly
+// takes its colour, and on an empty layer every pixel it lays is its colour straight, as before. At Blending 0 and full pressure it
+// carries its own blue over the paint and the empty layer alike.
+TEST(FormedDabs, TheMarkersBlotMapShowsWhatIsUnderAPixelItCoversInPart) {
+    const BlotLibrary library;
+    constexpr int kSecondShape = 1;
+    constexpr double kNominal = 50.0;  // px: the tip's radius
+    // How far a partly covered pixel's channel may be from the ground's share toward the blue, of a channel's range: the body's
+    // opacity climbs toward its top without quite reaching it, so its alpha on the empty layer stands for the top a little short.
+    constexpr double kShareTolerance = 0.004;
+    constexpr double kPartlyFrom = 0.05, kPartlyTo = 0.95;  // of the body's alpha: the pixels counted as covered in part
+    constexpr int kLeastPartly = 1000;  // pixels: enough of the rim to have been looked at
+    const QSize layer(600, 240);
+    BrushSettings settings = defaultSettings(ToolType::Marker);
+    settings.size = static_cast<int>(std::lround(kNominal * 2.0 * 10.0));  // tenths of a pixel across
+    settings.edge = kSecondShape;
+    settings.blending = 0;
+    settings.pressureBlending = false;
+    settings.form = kFlatBlots;
+    const QColor red(200, 30, 30);
+    const TiledImage empty = stroked(settings, layer), over = stroked(settings, layer, red);
+    const std::array<double, 3> ground{red.redF(), red.greenF(), red.blueF()}, blue{0.0, 0.0, 1.0};
+    int body = 0;
+    for (int y = 0; y < layer.height(); ++y)
+        body = std::max<int>(body, empty.pixel(layer.width() / 2, y)[3]);
+    ASSERT_GT(body, 0);
+    int partly = 0, whole = 0;
+    double worst = 0.0;
+    for (int y = 0; y < layer.height(); ++y)
+        for (int x = layer.width() * 2 / 5; x < layer.width() * 3 / 5; ++x) {
+            const std::array<Channel, 4> e = empty.pixel(x, y), o = over.pixel(x, y);
+            if (e[3] == 0)
+                continue;
+            EXPECT_TRUE(e[0] == 0 && e[1] == 0 && e[2] == e[3]) << "on the empty layer its blue, straight, at " << x << ", " << y;
+            const double share = static_cast<double>(e[3]) / body;
+            if (e[3] == body) {
+                ++whole;
+                EXPECT_TRUE(o[0] == 0 && o[1] == 0 && o[2] == kChannelOne) << "covered wholly, its blue, at " << x << ", " << y;
+            } else if (share > kPartlyFrom && share < kPartlyTo) {
+                ++partly;
+                for (std::size_t c = 0; c < 3; ++c)
+                    worst = std::max(worst, std::abs(o[c] / double(kChannelOne) - (ground[c] + (blue[c] - ground[c]) * share)));
+            }
+        }
+    EXPECT_GT(whole, 0);
+    EXPECT_GT(partly, kLeastPartly);
+    EXPECT_LE(worst, kShareTolerance) << "over the paint, the ground toward its blue as far as it covers";
+}
+
 // The stroke's workers make the tiles of its own copy of the layer writable several at once; the layer's list of tiles is shared
 // with copies of it (an undo step's, a kept one) until something writes it. A stroke over paint through each of the ways the workers
 // write, in the background and not, leaves a copy made before it as it was, and its undo brings the layer back to it.
