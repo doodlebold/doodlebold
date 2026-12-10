@@ -98,6 +98,8 @@ public:
     void writeImage(const QImage& src, const QPoint& topLeft);
     // A straight QColor as the stored premultiplied pixel: the 8-bit colour and alpha are converted first, then multiplied.
     static std::array<Channel, 4> premultiplied(const QColor& c);
+    // A tile whose every pixel is `v`: one tile, shared by every place a fill covers whole, is copied when one of them is written.
+    static TilePtr uniformTile(const std::array<Channel, 4>& v);
     void fill(const QRect& r, const QColor& c);
     void fill(const QColor& c) { fill(rect(), c); }
     void clear() { m_tiles.reset(); }

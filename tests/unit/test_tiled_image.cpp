@@ -251,3 +251,43 @@ TEST(TiledImage, PremultipliedFillKeepsColourWithinAlpha) {
     EXPECT_EQ(qAlpha(out.pixel(0, 0)), 77);
     EXPECT_EQ(qRed(out.pixel(0, 0)), 77);
 }
+
+// A fill puts one tile at every place it covers whole; the canvas's edge tiles, covered in part, are their own. Every pixel is what a
+// fill a pixel at a time gives: the colour on the canvas, nothing past its edge.
+TEST(TiledImage, AFillSharesOneTileWhereItCoversTilesWhole) {
+    TiledImage img(QSize(200, 130));  // 3 × 2 whole tiles; the right column and the bottom row in part
+    const QColor colour(40, 90, 200, 128);
+    img.fill(colour);
+    const TilePtr shared = img.tileShared(0, 0);
+    for (int ty = 0; ty < 2; ++ty)
+        for (int tx = 0; tx < 3; ++tx)
+            EXPECT_EQ(img.tileShared(tx, ty), shared);
+    EXPECT_NE(img.tileShared(3, 0), shared);
+    EXPECT_NE(img.tileShared(0, 2), shared);
+    const std::array<Channel, 4> v = TiledImage::premultiplied(colour);
+    for (int y = 0; y < img.tilesY() * Tile::kSize; ++y)
+        for (int x = 0; x < img.tilesX() * Tile::kSize; ++x)
+            ASSERT_EQ(img.pixel(x, y), (img.rect().contains(x, y) ? v : std::array<Channel, 4>{})) << x << "," << y;
+}
+
+// The tile a fill shares is never written in place: each way of making a tile writable gives that place its own.
+TEST(TiledImage, WritingAFilledTileChangesOnlyThatPlace) {
+    TiledImage img(QSize(256, 128));
+    img.fill(Qt::blue);
+    const TilePtr shared = img.tileShared(0, 0);
+    const Tile before = *shared;
+    img.writableTile(0, 0)->px[0] = 1;
+    img.writableExistingTile(1, 0)->px[0] = 1;
+    TilePtr from;
+    Tile* fresh = img.freshExistingTile(2, 0, from);
+    EXPECT_EQ(from, shared);
+    *fresh = *from;
+    fresh->px[0] = 1;
+    EXPECT_EQ(shared->px, before.px);
+    for (int tx = 0; tx < 3; ++tx)
+        EXPECT_NE(img.tileShared(tx, 0), shared);
+    for (int tx = 3; tx < 4; ++tx)
+        EXPECT_EQ(img.tileShared(tx, 0), shared);
+    for (int tx = 0; tx < 4; ++tx)
+        EXPECT_EQ(img.tileShared(tx, 1), shared);
+}

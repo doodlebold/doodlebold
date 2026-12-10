@@ -189,17 +189,31 @@ std::array<Channel, 4> TiledImage::premultiplied(const QColor& c) {
     return {premul(c.red()), premul(c.green()), premul(c.blue()), static_cast<Channel>(a)};
 }
 
+TilePtr TiledImage::uniformTile(const std::array<Channel, 4>& v) {
+    auto t = std::make_shared<Tile>(Tile::Unset{});
+    for (int i = 0; i < Tile::kValues; i += 4)
+        std::memcpy(t->px.data() + i, v.data(), sizeof v);
+    return t;
+}
+
 void TiledImage::fill(const QRect& r, const QColor& c) {
     const QRect cl = r.intersected(rect());
     if (cl.isEmpty())
         return;
     const std::array<Channel, 4> v = premultiplied(c);
+    TilePtr whole;  // made for the first tile the fill covers whole
     const QRect tr = tileRange(cl);
     for (int ty = tr.top(); ty <= tr.bottom(); ++ty)
         for (int tx = tr.left(); tx <= tr.right(); ++tx) {
             const QRect part = tileRect(tx, ty).intersected(cl);
             if (v[3] == 0 && part == tileRect(tx, ty)) {
                 dropTile(TileCoord{tx, ty});
+                continue;
+            }
+            if (part == tileRect(tx, ty)) {
+                if (!whole)
+                    whole = uniformTile(v);
+                setTile(tx, ty, whole);
                 continue;
             }
             Tile* t = writableTile(tx, ty);

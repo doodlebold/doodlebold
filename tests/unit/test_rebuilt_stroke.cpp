@@ -3264,3 +3264,38 @@ TEST(Background, AStrokeLeavesACopyOfItsLayerAsItWas) {
         }
     }
 }
+
+// A filled layer's tiles are one tile shared; a stroke over part of it, through each of the ways the workers write, in the
+// background and not, changes only the tiles it paints, and its undo gives the fill back.
+TEST(Background, AStrokeOverAFillChangesOnlyTheTilesItPaints) {
+    BrushSettings brush = defaultSettings(ToolType::Brush);
+    brush.size = 30;
+    const std::vector<std::pair<const char*, BrushSettings>> tools = {{"Pencil", pencil(30)}, {"Marker", marker(30)}, {"Brush", brush}};
+    const QRect reach(0, 0, 160, 128);  // the stroke below, its tip's reach round it
+    for (const bool inBackground : {false, true}) {
+        for (const auto& [name, settings] : tools) {
+            const std::string what = std::string(name) + (inBackground ? " in the background" : "");
+            Document doc(QSize(400, 256), Qt::white);
+            ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), QColor(40, 120, 200)));
+            const TilePtr shared = doc.currentLayer()->pixels.tileShared(5, 3);
+            const QImage filled = doc.currentLayer()->pixels.toImage();
+            StrokeController stroke(&doc);
+            if (inBackground)
+                stroke.paintInBackground({}, {});
+            ASSERT_TRUE(stroke.begin(pen(20, 60.5, 1.0), Qt::black, settings));
+            for (int x = 30; x <= 120; x += 10)
+                stroke.add(pen(x, 60.5 + (x % 40) - 20, 1.0));
+            stroke.finish();
+            const TiledImage& layer = doc.currentLayer()->pixels;
+            EXPECT_NE(layer.toImage(), filled) << what;
+            for (int ty = 0; ty < layer.tilesY(); ++ty)
+                for (int tx = 0; tx < layer.tilesX(); ++tx)
+                    if (layer.rect().contains(TiledImage::tileRect(tx, ty)) && !reach.intersects(TiledImage::tileRect(tx, ty)))
+                        EXPECT_EQ(layer.tileShared(tx, ty), shared) << what << " " << tx << "," << ty;
+            EXPECT_EQ(layer.toImage(QRect(160, 0, 240, 256)), filled.copy(160, 0, 240, 256)) << what;
+            EXPECT_EQ(shared->px, doc.currentLayer()->pixels.tileShared(5, 3)->px) << what;
+            ASSERT_TRUE(doc.undo());
+            EXPECT_EQ(doc.currentLayer()->pixels.toImage(), filled) << what;
+        }
+    }
+}
