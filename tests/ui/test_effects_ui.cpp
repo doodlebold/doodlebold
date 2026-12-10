@@ -1,5 +1,6 @@
 #include "core/document/Document.h"
 #include "core/effects/EffectRender.h"
+#include "core/effects/EffectSession.h"
 #include "core/effects/PluginFilter.h"
 #include "core/selection/SelectionOps.h"
 #include "core/tools/ToolBoxStore.h"
@@ -30,6 +31,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <thread>
 #include <functional>
 #include <memory>
 
@@ -371,6 +375,84 @@ TEST_F(EffectsUiTest, AFilterThatFailsSaysWhyAndLeavesTheLayer) {
     EXPECT_EQ(pixels().toImage(), before);
     ASSERT_EQ(messages.size(), 1);
     EXPECT_TRUE(messages[0].contains(QStringLiteral("broken on purpose"))) << qPrintable(messages[0]);
+}
+
+namespace {
+
+// A filter whose one slider is the grey it paints, in percent, taking a moment over each rectangle as a plugin's helper would,
+// so its job is still running when the slider moves on.
+std::shared_ptr<const PluginFilter> greyFilter() {
+    FilterSetting grey{FilterSetting::Kind::Slider, QStringLiteral("Grey"), 0, 100, 40, 0, QStringLiteral("%"), {}};
+    return localFilter(QStringLiteral("Local"), QStringLiteral("Grey"), {grey},
+                       [](const io::PluginHost::FilterCall& rect, std::vector<std::uint16_t>& out, QString&) {
+                           constexpr auto kCallTakes = std::chrono::milliseconds(1);
+                           std::this_thread::sleep_for(kCallTakes);
+                           out.assign(rect.pixels, rect.pixels + std::size_t(rect.width) * std::size_t(rect.height) * 4);
+                           const auto level = std::uint16_t(std::lround(rect.settings[0] / 100 * 65535));
+                           for (std::size_t i = 0; i < out.size(); i += 4)
+                               out[i] = out[i + 1] = out[i + 2] = level;
+                           return DOODLEBOLD_OK;
+                       });
+}
+
+QColor colourAt(const TiledImage& pixels, int x, int y) {
+    const auto p = pixels.pixel(x, y);
+    return QColor::fromRgba64(p[0], p[1], p[2], p[3]).toRgb();
+}
+
+// Sets how long a job may run and still be shown whole for one test, so the filter's job counts as young however slow it is.
+class WholeWithin {
+public:
+    explicit WholeWithin(std::chrono::milliseconds limit) { EffectSession::setWholeWithinForTesting(limit); }
+    ~WholeWithin() { EffectSession::setWholeWithinForTesting(EffectSession::kWholeWithin); }
+    WholeWithin(const WholeWithin&) = delete;
+    WholeWithin& operator=(const WholeWithin&) = delete;
+};
+
+}
+
+// The slider moves on while the filter's job runs: its newest value waits for that job, and OK still applies the newest.
+TEST_F(EffectsUiTest, AFiltersNewestValueWaitsForTheRunningJobAndOkAppliesIt) {
+    const WholeWithin young(std::chrono::hours(1));
+    io::PluginLoadReport plugins;
+    plugins.filters = {greyFilter()};
+    window->setPlugins(plugins, false);
+    const int start = steps();
+    trigger("effects.plugin.0");
+    ASSERT_TRUE(dialog());
+    auto* slider = dialog()->findChild<ValueBar*>(QStringLiteral("effectSetting0"));
+    ASSERT_TRUE(slider);
+    slider->setValue(10);
+    slider->setValue(70);
+    pressOk();
+    ASSERT_TRUE(waitUntil([&] { return !effects()->isBusy(); }));
+    EXPECT_EQ(steps(), start + 1);
+    const auto seventy = std::uint16_t(std::lround(0.7 * 65535));
+    EXPECT_EQ(colourAt(pixels(), 10, 10), QColor::fromRgba64(seventy, seventy, seventy).toRgb());
+    EXPECT_EQ(colourAt(pixels(), doc()->size().width() - 1, doc()->size().height() - 1), colourAt(pixels(), 10, 10)) << "all of it";
+}
+
+// The same, and Cancel: the layer goes back, and the jobs still stopping leave it so.
+TEST_F(EffectsUiTest, CancelPutsTheLayerBackThoughAFiltersValueWaits) {
+    const WholeWithin young(std::chrono::hours(1));
+    io::PluginLoadReport plugins;
+    plugins.filters = {greyFilter()};
+    window->setPlugins(plugins, false);
+    const QImage before = pixels().toImage();
+    const int start = steps();
+    trigger("effects.plugin.0");
+    ASSERT_TRUE(dialog());
+    auto* slider = dialog()->findChild<ValueBar*>(QStringLiteral("effectSetting0"));
+    ASSERT_TRUE(slider);
+    slider->setValue(10);
+    slider->setValue(70);
+    pressCancel();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(pixels().toImage(), before);
+    constexpr int kAfterCancelMs = 300;  // many of the filter's calls: a job still stopping would have shown a tile by now
+    waitUntil([] { return false; }, kAfterCancelMs);
+    EXPECT_EQ(pixels().toImage(), before);
+    EXPECT_EQ(steps(), start);
 }
 
 TEST_F(EffectsUiTest, InvertAndDesaturateApplyAtOnce) {

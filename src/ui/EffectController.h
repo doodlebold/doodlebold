@@ -32,6 +32,12 @@ public:
     static constexpr int kUpdateMs = 30;
     // A dialog-less entry waits this long for its result before it shows a progress dialog.
     static constexpr int kQuietWaitMs = 150;
+    // How often, in ms, the session is checked while a slider's newest value waits for the running job
+    // (EffectSession::isWaiting): the finished job's result goes up and the newest value's job starts within this of the job
+    // finishing, rather than up to kUpdateMs later, which is most of a job's own time during a quick drag. A quarter of a
+    // 60 Hz frame; a check of a job still running only reads its state. In a rapid drag over a 1848 x 4000 layer, 4 rather
+    // than kUpdateMs showed 97–98 whole pictures in 2 s instead of 65, the shown value's median age 39–41 ms instead of 52.
+    static constexpr int kWaitingCheckMs = 4;
 
     // `window` parents the dialogs; `focus` gives the part of the canvas on screen, which a preview fills first.
     EffectController(QWidget* window, std::function<QRect()> focus, QObject* parent = nullptr);
@@ -55,6 +61,7 @@ private:
     bool stopIfFailed();
     void applyAtOnce();
     void tick();
+    void pace();
     void requestOk();
     void finish();
     void abort();

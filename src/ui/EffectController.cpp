@@ -74,6 +74,7 @@ void EffectController::openDialog(EffectDialog* dlg) {
     connect(dlg, &EffectDialog::settingsChanged, this, [this](const EffectSettings& s) {
         if (m_session)
             m_session->setSettings(s);
+        pace();
     });
     connect(dlg, &EffectDialog::previewToggled, this, [this](bool on) {
         if (m_session)
@@ -120,6 +121,7 @@ void EffectController::tick() {
     const bool complete = m_session->update();
     if (stopIfFailed())
         return;
+    pace();
     if (!m_applying)
         return;
     if (complete)
@@ -152,6 +154,13 @@ void EffectController::showProgress() {
         p->open();
     }
     m_progress->setValue(static_cast<int>(progress * 100));
+}
+
+// Quicker checks while values wait, kUpdateMs otherwise; the timer is only touched when that changes, as setting it restarts it.
+void EffectController::pace() {
+    const int ms = m_session && m_session->isWaiting() ? kWaitingCheckMs : kUpdateMs;
+    if (m_timer.interval() != ms)
+        m_timer.setInterval(ms);
 }
 
 bool EffectController::stopIfFailed() {
