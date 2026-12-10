@@ -226,15 +226,37 @@ QRect nodeBounds(const LayerNode& n) {
 struct Placement {
     const LayerNode* node = nullptr;
     LayerId parent;
-    int index = 0;
+    LayerId base;   // the layer it clips onto (Compositor's compositeChildren), or none
+    int keptRank = 0;  // its place among the siblings both trees keep in this folder (rankKeptSiblings)
 };
 
-void collectPlacements(const LayerNode& folder, std::map<LayerId, Placement>& out) {
+using Placements = std::map<LayerId, Placement>;
+
+// A clipping layer clips onto the nearest layer below it that doesn't clip, or onto the first layer of its folder; that first
+// layer itself is drawn as an ordinary one.
+void collectPlacements(const LayerNode& folder, Placements& out) {
+    LayerId base;
     for (std::size_t i = 0; i < folder.children.size(); ++i) {
         const LayerNode& c = folder.children[i];
-        out[c.props.id] = {&c, folder.props.id, static_cast<int>(i)};
+        const bool clips = c.props.clipping && i > 0;
+        out[c.props.id] = {&c, folder.props.id, clips ? base : kNoLayer, 0};
+        if (!clips)
+            base = c.props.id;
         if (c.isFolder())
             collectPlacements(c, out);
+    }
+}
+
+// Counts only the siblings the other tree has in the same folder, so a layer put in, taken out or moved away below a layer leaves
+// its rank as it was: the layers around it are drawn in the same order.
+void rankKeptSiblings(const LayerNode& folder, const Placements& other, Placements& mine) {
+    int rank = 0;
+    for (const LayerNode& c : folder.children) {
+        const auto it = other.find(c.props.id);
+        if (it != other.end() && it->second.parent == folder.props.id)
+            mine[c.props.id].keptRank = rank++;
+        if (c.isFolder())
+            rankKeptSiblings(c, other, mine);
     }
 }
 
@@ -269,9 +291,11 @@ QRect changedTiles(const TileMap& a, const TileMap& b) {
 }
 
 QRect changedArea(const LayerStack& before, const LayerStack& after) {
-    std::map<LayerId, Placement> pa, pb;
+    Placements pa, pb;
     collectPlacements(before.root(), pa);
     collectPlacements(after.root(), pb);
+    rankKeptSiblings(before.root(), pb, pa);
+    rankKeptSiblings(after.root(), pa, pb);
     QRect r;
     for (const auto& [id, p] : pa) {
         const auto it = pb.find(id);
@@ -280,7 +304,8 @@ QRect changedArea(const LayerStack& before, const LayerStack& after) {
             continue;
         }
         const Placement& q = it->second;
-        if (!sameLook(p.node->props, q.node->props) || p.parent != q.parent || p.index != q.index)
+        const bool moved = p.parent != q.parent || p.keptRank != q.keptRank || p.base != q.base;
+        if (!sameLook(p.node->props, q.node->props) || moved)
             r |= nodeBounds(*p.node) | nodeBounds(*q.node);
         else if (!p.node->isFolder())
             r |= changedTiles(p.node->pixels.tiles(), q.node->pixels.tiles());
