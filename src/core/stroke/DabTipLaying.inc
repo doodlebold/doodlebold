@@ -484,15 +484,9 @@ StampMark DabPainter::formedMark(const Stamp& stamp, float dx, float dy) const {
             mark.paint = round.shape > 0.0f ? taken * round.paint : 0.0f;
             return mark;
         }
-        mark.shape = m_tip.form->blotShape(distance, (stamp.nominalRadius > 0.0f ? stamp.nominalRadius : stamp.radius), x, y, m_tip.edge,
-                                           blotWindow());
-        // On the 1st to 4th Shapes the blot is held inside the round stamp's soft outline, which already reaches well past the radius:
-        // the Brush's 2nd Shape 20.03 and 15.47 levels off → 11.47 and 14.48, the Marker's 1st and 3rd 31.44 and 19.23 → 23.39 and 12.76.
-        // On the 5th Shape the cone reaches past it, as the reference's mask does, which tears the Pastel Marker's edge over paint.
-        if (m_tip.edge < 4 && mark.shape > 0.0f)
-            mark.shape *= distance < outerOf(stamp) ? stampMark(stamp, m_tip.edge, distance).shape : 0.0f;
-        const float bySamples = std::max(0.0f, 1.0f + kWaterBlotBySamples * (stamp.penSamplesAcross - kWaterBlotSamplesAt));
-        mark.paint = mark.shape > 0.0f ? (m_mixing.kind == TipMixing::Kind::WaterColor ? kWaterBlotTone * bySamples : 1.0f) : 0.0f;
+        mark = blotOutlineMark(stamp, distance,
+                               m_tip.form->blotShape(distance, (stamp.nominalRadius > 0.0f ? stamp.nominalRadius : stamp.radius), x, y,
+                                                     m_tip.edge, blotWindow()));
         // The Brush's soft Shapes: the picture reaches into the body as Strength grows: from the outline alone, as above, to
         // the stamp tools' own rule (each Shape's window, its share laid as paint, the outline whole), smoothly between kBrushBlotBodyFrom
         // and kBrushBlotBodyTo.
@@ -517,6 +511,19 @@ StampMark DabPainter::formedMark(const Stamp& stamp, float dx, float dy) const {
         return mark;
     }
     return pictureMark(stamp, dx, dy, distance, stamp.hairs ? hairCoverage(stamp, dx, dy) : form.at(dx, dy, stamp.radius));
+}
+
+StampMark DabPainter::blotOutlineMark(const Stamp& stamp, float distance, float blot) const {
+    StampMark mark;
+    mark.shape = blot;
+    // On the 1st to 4th Shapes the blot is held inside the round stamp's soft outline, which already reaches well past the radius:
+    // the Brush's 2nd Shape 20.03 and 15.47 levels off → 11.47 and 14.48, the Marker's 1st and 3rd 31.44 and 19.23 → 23.39 and 12.76.
+    // On the 5th Shape the cone reaches past it, as the reference's mask does, which tears the Pastel Marker's edge over paint.
+    if (m_tip.edge < 4 && mark.shape > 0.0f)
+        mark.shape *= distance < outerOf(stamp) ? stampMark(stamp, m_tip.edge, distance).shape : 0.0f;
+    const float bySamples = std::max(0.0f, 1.0f + kWaterBlotBySamples * (stamp.penSamplesAcross - kWaterBlotSamplesAt));
+    mark.paint = mark.shape > 0.0f ? (m_mixing.kind == TipMixing::Kind::WaterColor ? kWaterBlotTone * bySamples : 1.0f) : 0.0f;
+    return mark;
 }
 
 // formedMark for a picture's or a bristle map's stamp, `distance` px from its centre, where its picture is `picture`: its round mark's

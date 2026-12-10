@@ -3095,3 +3095,138 @@ TEST(Bristles, TheMarkersEventsLaidARowAtATimeGiveThePixelsOfOneAtATime) {
             }
     RebuiltStroke::setResources(nullptr);
 }
+
+namespace {
+
+// Blot maps of a painter's own, made here: small and sharp, random greys in blocks with white, black and the greys next to them, laid
+// unsoftened (Sharpen); and larger and soft, smooth waves that run past white and black and are held there.
+QImage sharpBlotMap() {
+    constexpr QSize kSize(37, 23);
+    constexpr std::array<int, 6> kEnds{0, 1, 2, 253, 254, 255};
+    constexpr int kBlock = 3;  // px of the map each random grey fills
+    std::mt19937 random(37);
+    std::uniform_int_distribution<int> grey(0, 255);
+    QImage map(kSize, QImage::Format_Grayscale8);
+    for (int y = 0; y < kSize.height(); y += kBlock)
+        for (int x = 0; x < kSize.width(); x += kBlock) {
+            const int level = grey(random) < 128 ? grey(random) : kEnds[static_cast<std::size_t>(grey(random)) % kEnds.size()];
+            for (int v = y; v < std::min(y + kBlock, kSize.height()); ++v)
+                for (int u = x; u < std::min(x + kBlock, kSize.width()); ++u)
+                    map.setPixel(u, v, qRgb(level, level, level));
+        }
+    return map;
+}
+
+QImage softBlotMap() {
+    constexpr QSize kSize(96, 80);
+    constexpr double kWaves = 1.6;  // how far past white and black the waves run, in their own height: held at both
+    QImage map(kSize, QImage::Format_Grayscale8);
+    for (int y = 0; y < kSize.height(); ++y)
+        for (int x = 0; x < kSize.width(); ++x) {
+            const double wave =
+                std::sin(x * 2.0 * std::numbers::pi / kSize.width()) * std::cos(y * 4.0 * std::numbers::pi / kSize.height());
+            const int level = std::clamp(static_cast<int>(std::lround(127.5 + 127.5 * kWaves * wave)), 0, 255);
+            map.setPixel(x, y, qRgb(level, level, level));
+        }
+    return map;
+}
+
+const QString kSharpBlots = QStringLiteral("Test Sharp Blots");
+const QString kSoftBlots = QStringLiteral("Test Soft Blots");
+
+struct BlotMarker {
+    QString map;
+    double sizePx;
+    int edge;  // the Shape, 0 the softest
+    bool overPaint;
+    int samples = 10;  // pen events
+};
+
+// The Marker with a blot map, wandering partly off a canvas a little larger than itself with its pressure coming and going, Blending
+// following it, on an empty layer or over lines of paint: its layer's tiles.
+TilePixels wanderingBlotMarker(const BlotMarker& marker, std::uint32_t seed) {
+    constexpr double kCanvasPerSize = 1.3, kStepPerSize = 0.08, kLeastPressure = 0.2;  // of the tip's size, of 1
+    const int side = static_cast<int>(marker.sizePx * kCanvasPerSize);
+    Document doc(QSize(side, side), Qt::white);
+    if (marker.overPaint) {
+        BrushSettings line = defaultSettings(ToolType::Pencil);
+        line.size = static_cast<int>(std::lround(marker.sizePx * 2.0));  // tenths of a pixel: a fifth of the Marker
+        for (const auto& [colour, y] : {std::pair{QColor(Qt::darkRed), 0.3}, {QColor(Qt::darkGreen), 0.55}, {QColor(Qt::yellow), 0.8}}) {
+            StrokeController under(&doc);
+            EXPECT_TRUE(under.begin(pen(0.0, side * y, 1.0), colour, line));
+            under.add(pen(side, side * (1.0 - y), 1.0));
+            under.finish();
+        }
+    }
+    BrushSettings settings = defaultSettings(ToolType::Marker);
+    settings.size = static_cast<int>(std::lround(marker.sizePx * 10.0));
+    settings.form = marker.map;
+    settings.formStrength = 55;
+    settings.formScale = 180;
+    settings.formSharpen = marker.map == kSharpBlots;
+    settings.edge = marker.edge;
+    settings.blending = 60;
+    settings.pressureBlending = true;
+    settings.pressureSize = true;
+    settings.minSize = 30;
+    std::mt19937 random(seed);
+    std::uniform_real_distribution<double> place(0.1 * side, 0.9 * side), turn(-1.0, 1.0), pressure(kLeastPressure, 1.0);
+    QPointF at(place(random), place(random));
+    double heading = turn(random) * 3.0;
+    StrokeController stroke(&doc);
+    EXPECT_TRUE(stroke.begin(pen(at.x(), at.y(), pressure(random)), QColor(Qt::darkBlue), settings));
+    for (int i = 1; i < marker.samples; ++i) {
+        heading += turn(random);
+        at += QPointF(std::cos(heading), std::sin(heading)) * (marker.sizePx * kStepPerSize);
+        stroke.add(pen(at.x(), at.y(), pressure(random)));
+    }
+    stroke.finish();
+    return tilePixels(doc.currentLayer()->pixels);
+}
+
+}
+
+// The Marker with a blot map reads the map once a pixel, settles sure stamps from their squared distance and lays a whole one's kept
+// numbers; asking formedMark for every stamp at every pixel instead gives every channel of every tile the same bits. With maps of a
+// painter's own, sharp and soft, and one of Doodlebold's own; the 5th Shape and a soft one; 200, 500 and 1000 px; on an empty layer
+// and over paint.
+TEST(FormedDabs, TheMarkersBlotMapShortcutsGiveThePixelsOfEveryStampAsked) {
+    static QTemporaryDir folder;
+    static BrushResourceLibrary library(folder.path());
+    ASSERT_TRUE(
+        library.add({{ResourceKind::BlotMap, kSharpBlots, sharpBlotMap()}, {ResourceKind::BlotMap, kSoftBlots, softBlotMap()}}).ok());
+    RebuiltStroke::setResources(&library);
+    const QString builtIn = QStringLiteral("Blots");
+    constexpr int kSoft = 1, kFifth = 4;
+    std::vector<BlotMarker> markers;
+    for (const QString& map : {kSharpBlots, kSoftBlots, builtIn})
+        for (const int edge : {kFifth, kSoft})
+            for (const bool overPaint : {false, true})
+                markers.push_back({map, 200.0, edge, overPaint});
+    markers.push_back({kSharpBlots, 500.0, kFifth, false});
+    markers.push_back({kSoftBlots, 500.0, kSoft, true});
+    markers.push_back({builtIn, 500.0, kFifth, true});
+    // At 1000 px, where asking every stamp is slow, shorter strokes: the soft Shapes lay more stamps a pixel.
+    constexpr int kShortStroke = 5, kShorterStroke = 3;  // pen events
+    markers.push_back({kSharpBlots, 1000.0, kFifth, true, kShortStroke});
+    markers.push_back({kSoftBlots, 1000.0, kSoft, false, kShorterStroke});
+    std::uint32_t seed = 1;
+    for (const BlotMarker& marker : markers) {
+        ++seed;
+        SCOPED_TRACE(testing::Message() << qPrintable(marker.map) << ", " << marker.sizePx << " px, Shape " << marker.edge + 1
+                                        << (marker.overPaint ? ", over paint" : ", on an empty layer") << ", seed " << seed);
+        ASSERT_TRUE(library.form(marker.map));
+        DabPainter::setBlotShortcutsForTesting(false);
+        const TilePixels everyStamp = wanderingBlotMarker(marker, seed);
+        DabPainter::setBlotShortcutsForTesting(true);
+        const TilePixels shortcuts = wanderingBlotMarker(marker, seed);
+        ASSERT_FALSE(everyStamp.empty());
+        EXPECT_TRUE(shortcuts == everyStamp);
+        if (marker.sizePx == 200.0 && !marker.overPaint) {  // the map is the one asked for: the stroke isn't the round Marker's
+            BlotMarker round = marker;
+            round.map = BrushResourceLibrary::kSimpleCircle;
+            EXPECT_FALSE(wanderingBlotMarker(round, seed) == shortcuts);
+        }
+    }
+    RebuiltStroke::setResources(nullptr);
+}

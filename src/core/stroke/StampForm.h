@@ -40,6 +40,35 @@ public:
         MarkerSoft
     };  // MarkerSoft: the Marker's 1st to 4th Shapes
     float blotShape(float distance, float radius, int x, int y, int edge, BlotWindow window = BlotWindow::Stamp) const;
+    // blotShape's second half, for a caller laying many stamps over one pixel: the cone of a stamp of `radius`, `distance` px from its
+    // centre, less what the picture eats at the pixel (BlotSure::eaten, the same for every stamp there), through the window.
+    static float blotShapeOver(float distance, float radius, float eaten, int edge, BlotWindow window = BlotWindow::Stamp);
+    // How far from its centre the cone of a stamp of `radius` reaches, in px: blotShape is 0 from there on.
+    static float blotConeReach(float radius);
+    // What blotShape comes to at canvas pixel (x, y), for every stamp there: what the picture eats, and where blotShape
+    // is sure to be 0, or 1, as shares of a stamp's cone's reach, kBlotSureMargin clear of where it changes, so a stamp is settled
+    // from its squared distance without the square root.
+    enum class BlotSettled {
+        Unsure,
+        Nothing,
+        Whole
+    };
+    struct BlotSure {
+        float eaten = 0.0f;
+        float nothingFrom = 0.0f;  // 0 from this share of the cone's reach on; at 0 or less, everywhere
+        float wholeTo = 0.0f;  // 1 up to this share; at 0 or less, nowhere
+        // A stamp whose cone reaches `coneReach` px (blotConeReach), `distanceSquared` px² from the pixel.
+        BlotSettled settle(float distanceSquared, float coneReach) const {
+            if (nothingFrom <= 0.0f)
+                return BlotSettled::Nothing;
+            const float nothing = coneReach * nothingFrom;
+            if (distanceSquared >= nothing * nothing)
+                return BlotSettled::Nothing;
+            const float whole = coneReach * wholeTo;
+            return wholeTo > 0.0f && distanceSquared <= whole * whole ? BlotSettled::Whole : BlotSettled::Unsure;
+        }
+    };
+    BlotSure blotSureAt(int x, int y, int edge, BlotWindow window = BlotWindow::Stamp) const;
     // How far from the centre of a stamp of `radius` the picture can reach: its corners.
     float reachFor(float radius) const;
     // The picture at (dx, dy) px from the centre of a stamp of `radius`, the stamp turned by the angle whose cosine and sine are given:
@@ -57,6 +86,8 @@ private:
     bool m_sharpen = false;  // Sharpen: a blot map's picture laid unsoftened
     bool m_groundEmpty = false;  // a blot map whose white ground lays nothing
     float groundEaten(float eaten, float light) const;
+    // blotShape's first half: what the picture eats at canvas pixel (x, y).
+    float blotEatenAt(int x, int y, int edge, BlotWindow window) const;
     bool m_stamped = false;  // a brush shape, stamped whole
     bool m_oneStroke = false;
     // A brush shape's picture and its halved copies, each half the last's size, lightness 0 to 1 by rows, down to a pixel.

@@ -207,6 +207,9 @@ public:
     std::vector<TileCoord> takeChangedTiles();
     // What it's picked up and kept, for tests.
     const Premultiplied& carried() const { return m_carried; }
+    // Off, the Marker with a blot map asks formedMark for every stamp's mark at every pixel, as it did before it read the map once a
+    // pixel and settled sure stamps from their squared distance: the same pixels, for tests to compare. Read as each dab starts.
+    static void setBlotShortcutsForTesting(bool on);
 
 private:
     // One number per pixel of a tile, kept in an array of its own or, where it is the same everywhere, in one shared by every tile.
@@ -429,6 +432,10 @@ private:
     // Strength of the way to all of it, as a formed stamp tool's (StampLayer::formedMarkOf).
     StampMark formedMark(const Stamp& stamp, float dx, float dy) const;
     StampMark pictureMark(const Stamp& stamp, float dx, float dy, float distance, float picture) const;
+    // formedMark for a blot map's stamp, `distance` px from its centre, where the picture gives `blot` (StampForm::blotShape), but for
+    // Water Color's soft Shapes and the Brush's body.
+    StampMark blotOutlineMark(const Stamp& stamp, float distance, float blot) const;
+    StampMark markerBlotMark(const Stamp& stamp, float distanceSquared, float eaten, bool wholeBlot, StampForm::BlotWindow window) const;
     // The picture's share of a formed stamp at (dx, dy): 1 inside the round stamp, Strength of the way to the picture; 1 without a form.
     StampForm::BlotWindow blotWindow() const;
     float formShapeAt(const Stamp& stamp, float dx, float dy) const;
@@ -592,8 +599,10 @@ private:
         float colourWhole = 0.0f;
         float laidWhole = 0.0f;
         float body = 1.0f;
+        float coneReach = 0.0f;  // with a blot map, how far its cone reaches (StampForm::blotConeReach)
     };
     std::vector<MarkerStamp> m_markerStamps;
+    bool m_markerBlot = false;  // the dab's Marker has a blot map, laid by its shortcuts (layMarkerAt)
     // The same for the other mixing tools: where a stamp's mark is whole, what it adds to a pixel's density and passes.
     struct WholeStamp {
         PixelFrame frame;

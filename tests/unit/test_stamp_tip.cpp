@@ -1,5 +1,6 @@
 #include "core/brush/BrushSettings.h"
 #include "core/document/Document.h"
+#include "core/io/FileLimits.h"
 #include "core/paint/StrokeController.h"
 #include "core/raster/Channel.h"
 #include "core/raster/TiledImage.h"
@@ -17,9 +18,11 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace doodlebold;
@@ -415,6 +418,128 @@ TEST(BlotMaps, ErasingTurnsAMapOverAboutItsTopAndBottom) {
             EXPECT_FLOAT_EQ(turned.blotShape(distance, 10.0f, 3, y, kEdgePresets - 1),
                             plain.blotShape(distance, 10.0f, 3, y, kEdgePresets - 1))
                 << y << ", " << distance;
+}
+
+namespace {
+
+// A blot map of random greys, white, black and the greys next to them among them, so the picture eats nothing, all and nearly either.
+QImage randomBlotMap(int width, int height, std::mt19937& random) {
+    constexpr std::array<int, 6> kEnds{0, 1, 2, 253, 254, 255};
+    QImage map(width, height, QImage::Format_Grayscale8);
+    std::uniform_int_distribution<int> grey(0, 255);
+    std::uniform_int_distribution<std::size_t> end(0, kEnds.size() - 1);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const int level = grey(random) < 128 ? grey(random) : kEnds[end(random)];
+            map.setPixel(x, y, qRgb(level, level, level));
+        }
+    return map;
+}
+
+// The largest squared distance, among floats from 0 to `farthest`, at which `holds` is still true, for a `holds` true near the
+// centre and false from some distance on (blotShape only falls with distance): found among the floats' bit patterns, which for
+// positive floats are in the same order as their values.
+float lastWhere(float farthest, const std::function<bool(float)>& holds) {
+    std::uint32_t inside = 0, outside = std::bit_cast<std::uint32_t>(farthest);
+    if (!holds(0.0f) || holds(farthest))
+        return holds(farthest) ? farthest : -1.0f;
+    while (outside - inside > 1) {
+        const std::uint32_t middle = inside + (outside - inside) / 2;
+        (holds(std::bit_cast<float>(middle)) ? inside : outside) = middle;
+    }
+    return std::bit_cast<float>(inside);
+}
+
+}
+
+// A stamp that blotSureAt settles, as laying nothing or as whole, has exactly that mark from blotShape: for random maps, Strengths,
+// radii, pixels and distances, and above all at the squared distances within a few hundred floats either side of where blotShape
+// leaves 0 and reaches 1, and of where the sure test's own lines lie, every window on every Shape.
+TEST(BlotMaps, AStampSettledAsSureHasExactlyTheMarkBlotShapeGives) {
+    constexpr int kTrials = 400;
+    constexpr int kFloatsEachSide = 300;  // squared distances tried either side of each line, a float apart
+    constexpr int kRandomDistances = 64;
+    constexpr float kPastTheCone = 1.2f;  // the farthest distance tried, in cone reaches
+    using Window = StampForm::BlotWindow;
+    std::mt19937 random(20261209);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    std::uniform_int_distribution<int> place(-40000, 40000);
+    long settledNothing = 0, settledWhole = 0, wrong = 0;
+    std::string firstWrong;
+    for (int trial = 0; trial < kTrials; ++trial) {
+        const QImage map = randomBlotMap(3 + trial % 29, 2 + trial % 17, random);
+        const double strength = trial % 5 == 0 ? 1.0 : trial % 5 == 1 ? 0.0 : unit(random);
+        const bool groundEmpty = trial % 2 == 0;
+        const StampForm form(map, 1.0 + 3.0 * unit(random), strength, false, true, trial % 3 == 0, false, false, false, false, groundEmpty);
+        const float radius = std::exp(std::log(0.3f) + unit(random) * (std::log(2000.0f) - std::log(0.3f)));
+        const int x = place(random), y = place(random);
+        for (const Window window : {Window::Stamp, Window::Mixing, Window::BrushFifth, Window::MarkerSoft})
+            for (int edge = 0; edge < kEdgePresets; ++edge) {
+                const StampForm::BlotSure sure = form.blotSureAt(x, y, edge, window);
+                const float coneReach = StampForm::blotConeReach(radius);
+                const auto shapeAt = [&](float squared) { return form.blotShape(std::sqrt(squared), radius, x, y, edge, window); };
+                const auto check = [&](float squared) {
+                    if (!(squared >= 0.0f))
+                        return;
+                    const StampForm::BlotSettled settled = sure.settle(squared, coneReach);
+                    const float shape = shapeAt(squared);
+                    const bool ok = settled == StampForm::BlotSettled::Unsure ||
+                                    (settled == StampForm::BlotSettled::Nothing ? shape == 0.0f : shape == 1.0f);
+                    settledNothing += settled == StampForm::BlotSettled::Nothing;
+                    settledWhole += settled == StampForm::BlotSettled::Whole;
+                    if (!ok && wrong++ == 0)
+                        firstWrong = "trial " + std::to_string(trial) + " edge " + std::to_string(edge) + " window " +
+                                     std::to_string(int(window)) + " radius " + std::to_string(radius) + " distance² " +
+                                     std::to_string(squared) + " shape " + std::to_string(shape);
+                };
+                const float farthest = (coneReach * kPastTheCone) * (coneReach * kPastTheCone);
+                for (int k = 0; k < kRandomDistances; ++k)
+                    check(unit(random) * farthest);
+                const float nothingLine = coneReach * sure.nothingFrom, wholeLine = coneReach * sure.wholeTo;
+                for (const float line : {lastWhere(farthest, [&](float squared) { return shapeAt(squared) > 0.0f; }),
+                                         lastWhere(farthest, [&](float squared) { return shapeAt(squared) == 1.0f; }),
+                                         nothingLine * nothingLine, wholeLine * wholeLine}) {
+                    if (line < 0.0f)
+                        continue;
+                    float below = line, above = line;
+                    for (int k = 0; k < kFloatsEachSide; ++k) {
+                        check(below = std::nextafter(below, 0.0f));
+                        check(above = std::nextafter(above, farthest));
+                    }
+                    check(line);
+                }
+            }
+    }
+    EXPECT_EQ(wrong, 0) << firstWrong;
+    EXPECT_GT(settledNothing, 0);
+    EXPECT_GT(settledWhole, 0);
+}
+
+// formedMark reads a blot map at floor(the stamp's centre + PixelFrame::dx(x)), which the Marker takes to be pixel x itself, so it can
+// read the map once a pixel for all its stamps: so it is for centres all over the largest canvas and past it, its far corner too, and
+// every pixel the largest stamp's cone reaches.
+TEST(BlotMaps, AFormedMarksPixelIsThePixelAskedAbout) {
+    constexpr int kCentres = 2000;
+    constexpr double kLargestCanvas = kMaxCanvasSide;
+    constexpr int kFarthestReach = 3100;  // px: the largest tip's cone, 4000 px across at 1.5 radii, and some
+    constexpr int kEveryPixelWithin = 64;  // px from the centre: every pixel; past it every kPixelStep-th
+    constexpr int kPixelStep = 7;
+    std::mt19937 random(9);
+    std::uniform_real_distribution<double> where(-kFarthestReach, kLargestCanvas + kFarthestReach);
+    long wrong = 0;
+    for (int n = 0; n < kCentres; ++n) {
+        const double far = std::nextafter(kLargestCanvas, 0.0);
+        const QPointF centre = n == 0   ? QPointF(far, far)
+                               : n == 1 ? QPointF(kLargestCanvas - 0.5, 0.25)
+                                        : QPointF(where(random), where(random));
+        const PixelFrame frame(centre);
+        const int middleX = static_cast<int>(std::floor(centre.x())), middleY = static_cast<int>(std::floor(centre.y()));
+        for (int k = -kFarthestReach; k <= kFarthestReach; k += (std::abs(k) < kEveryPixelWithin ? 1 : kPixelStep)) {
+            wrong += static_cast<int>(std::floor(centre.x() + frame.dx(middleX + k))) != middleX + k;
+            wrong += static_cast<int>(std::floor(centre.y() + frame.dy(middleY + k))) != middleY + k;
+        }
+    }
+    EXPECT_EQ(wrong, 0);
 }
 
 // A paper turned for erasing: its top is the lowest of the lightest greys of its columns taken 8 apart, so one such set held at
