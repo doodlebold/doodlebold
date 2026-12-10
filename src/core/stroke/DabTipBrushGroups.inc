@@ -876,7 +876,7 @@ void DabPainter::paintDab(const Dab& dab, BrushGroupMask* ahead) {
     const double share = m_mixing.blurFollowsPressure ? std::clamp(dab.pressure, 0.0, 1.0) : 1.0;
     m_blurPressed = static_cast<float>(m_mixing.blurStrength * maths::pow(share, m_mixing.blurPower));
     if (m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour)
-        prepareMarkerStamps(dab);
+        prepareMarkerStamps(dab, paint);
     else
         prepareWholeStamps(m_stamps, dab, m_prepared);
     prepareOutlines(dab);

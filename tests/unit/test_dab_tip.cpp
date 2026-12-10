@@ -1391,6 +1391,8 @@ struct MeltedMarker {
     std::map<std::pair<int, int>, std::vector<Channel>> tiles;
     long meltedPixels = 0;  // of the paint, changed by the stroke
     long ownColourPixels = 0;  // with any of the Marker's own blue
+    long blackOverPaint = 0;  // of the paint, changed by the stroke to no colour at all
+    long notStraightBlue = 0;  // anywhere, changed by the stroke to something other than its blue, straight: (0, 0, a, a)
 };
 
 // The blue Marker, with `form` on Shape `edge`, laid from the empty part of a layer into opaque paint of reds, greens and yellows in
@@ -1398,8 +1400,9 @@ struct MeltedMarker {
 // a pixel it lays takes that paint's colour, whatever its melt does to what's under. Here, at Dilution, Blending and Persistence all of
 // it, it picks up nothing at its start and carries that nothing to its end, so over the paint a pixel it lays shows what's under it as
 // the melt leaves it, and its own blue shows nowhere. Its first dabs have nothing under them as far as their blur reads
-// (DabPainter::readsAround: some 450 px past a 100 px dab); its last are over the paint.
-MeltedMarker meltingMarker(std::shared_ptr<const StampForm> form, int edge, std::uint32_t seed) {
+// (DabPainter::readsAround: some 450 px past a 100 px dab); its last are over the paint. At a lower `dilution` it carries its blue part
+// transparent, half at 0.5, which a Marker from settings never does either.
+MeltedMarker meltingMarker(std::shared_ptr<const StampForm> form, int edge, std::uint32_t seed, double dilution = 1.0) {
     constexpr QSize kLayer(1200, 300);
     constexpr int kPaintFrom = 800;  // px across: the paint, from here to the layer's right
     constexpr int kBlock = 6;  // px each colour fills
@@ -1421,7 +1424,7 @@ MeltedMarker meltingMarker(std::shared_ptr<const StampForm> form, int edge, std:
     TipMixing mixing;
     mixing.kind = TipMixing::Kind::Marker;
     mixing.blending = 1.0;
-    mixing.dilution = 1.0;
+    mixing.dilution = dilution;
     mixing.persistence = 1.0;
     mixing.ceilingOnly = true;
     mixing.meltRate = kMelt;
@@ -1458,19 +1461,23 @@ MeltedMarker meltingMarker(std::shared_ptr<const StampForm> form, int edge, std:
             for (int x = rect.left(); x <= rect.right(); ++x) {
                 const std::size_t index = static_cast<std::size_t>((y - rect.top()) * Tile::kSize + (x - rect.left())) * 4;
                 const std::array<Channel, 4> now{tile->px[index], tile->px[index + 1], tile->px[index + 2], tile->px[index + 3]};
+                const bool changed = x < kLayer.width() && y < kLayer.height() && now != field.pixel(x, y);
+                const bool overPaint = x >= kPaintFrom;
                 out.ownColourPixels += now[2] > 0;
-                out.meltedPixels += x >= kPaintFrom && x < kLayer.width() && y < kLayer.height() && now != field.pixel(x, y);
+                out.meltedPixels += changed && overPaint;
+                out.blackOverPaint += changed && overPaint && now[0] == 0 && now[1] == 0 && now[2] == 0;
+                out.notStraightBlue += changed && !(now[0] == 0 && now[1] == 0 && now[2] == now[3]);
             }
     }
     return out;
 }
-
 }
 
 // The Marker melts what's under a pixel it lays toward the blur of what's under its dab. With its shortcuts (a blot map's rows laid
 // eight pixels at a time, their melt's curve kept from pixel to pixel, and no blur worked out where nothing is under as far as it
 // reads) every channel of every tile has the same bits as with none: a stroke whose melt shows, from where nothing is under it into
-// paint, with a blot map on the 5th Shape and a soft one, and a brush shape.
+// paint, with a blot map on the 5th Shape and a soft one, and a brush shape; and one carrying its paint half transparent. What both
+// share is checked on its own: carrying nothing, it shows what's under; half transparent, its own colour, straight.
 TEST(DabPainterMarker, ItsMeltWithItsShortcutsGivesThePixelsOfItsMeltWithout) {
     constexpr int kSoft = 1, kFifth = 4;
     constexpr double kMapScale = 1.8, kMapStrength = 0.55;
@@ -1487,6 +1494,15 @@ TEST(DabPainterMarker, ItsMeltWithItsShortcutsGivesThePixelsOfItsMeltWithout) {
         const MeltedMarker with = meltingMarker(form, edge, seed);
         EXPECT_GT(without.meltedPixels, 0) << "the melt shows";
         EXPECT_EQ(without.ownColourPixels, 0) << "the Marker carries nothing";
+        EXPECT_EQ(with.blackOverPaint, 0) << "over the paint it shows what's under, not a colour of its own";
         EXPECT_TRUE(with.tiles == without.tiles);
     }
+    constexpr double kHalfDiluted = 0.5;
+    DabPainter::setMarkerShortcutsForTesting(false);
+    const MeltedMarker without = meltingMarker(blots, kFifth, seed, kHalfDiluted);
+    DabPainter::setMarkerShortcutsForTesting(true);
+    const MeltedMarker with = meltingMarker(blots, kFifth, seed, kHalfDiluted);
+    EXPECT_GT(without.ownColourPixels, 0) << "half transparent, its blue shows";
+    EXPECT_EQ(with.notStraightBlue, 0) << "where it lays, its blue shows straight";
+    EXPECT_TRUE(with.tiles == without.tiles) << "half transparent";
 }

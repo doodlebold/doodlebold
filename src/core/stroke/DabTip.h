@@ -423,8 +423,9 @@ private:
         float& held;
         Premultiplied& paint;
     };
-    void layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying& laying, std::size_t index, MarkerRecord record, int x, int y,
-                     MarkerClimb* climb, const std::vector<BandStamp>& band) const;
+    // `record` by reference, as showMarkerPixel's.
+    void layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x,
+                     int y, MarkerClimb* climb, const std::vector<BandStamp>& band) const;
     // The melt's curve, -expm1(-laid), kept from the last pixel that melted: a pixel that laid the same sum has the same curve.
     struct MeltCurve {
         bool known = false;
@@ -438,7 +439,7 @@ private:
     // `record` by reference: a copy of its four references is written and read back in one piece, which waits on the writes.
     void showMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x, int y,
                          float opacity, float strength, float laid, bool allWhole, MeltCurve* kept) const;
-    void prepareMarkerStamps(const Dab& dab);
+    void prepareMarkerStamps(const Dab& dab, const Premultiplied& paint);
     // Whether a band's rows may be laid eight pixels at a time (layBlotMarkerRow).
     bool blotRowsApply(const std::vector<BandStamp>& band) const;
     // layMarkerAt for row y's pixels `left` to `right`, eight at a time.
@@ -622,6 +623,9 @@ private:
         float coneReach = 0.0f;  // with a blot map, how far its cone reaches (StampForm::blotConeReach)
     };
     std::vector<MarkerStamp> m_markerStamps;
+    // The paint a Marker dab lays, as a straight colour: what every pixel it lays shows, where its strength is over 0 and the paint's
+    // alpha is over showMarkerPixel's guard. The same divisions, once for the dab.
+    std::array<float, 3> m_markerColour{};
     // What a Marker stamp whose mark covers `cover` of a pixel does to its opacity and colour strength and the paint laid there.
     // `full`: the mark covers it fully, so the numbers prepareMarkerStamps kept for a whole mark stand.
     static void addMarkerStamp(const MarkerStamp& prepared, float cover, bool full, float& opacity, float& strength, float& laid);

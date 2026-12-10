@@ -475,7 +475,8 @@ TEST(BlotMaps, AStampSettledAsSureHasExactlyTheMarkBlotShapeGives) {
         const int x = place(random), y = place(random);
         for (const Window window : {Window::Stamp, Window::Mixing, Window::BrushFifth, Window::MarkerSoft})
             for (int edge = 0; edge < kEdgePresets; ++edge) {
-                const StampForm::BlotSure sure = form.blotSureAt(x, y, edge, window);
+                StampForm::BlotSure sure;
+                form.blotSureAt(x, y, edge, window, sure);
                 const float coneReach = StampForm::blotConeReach(radius);
                 const auto shapeAt = [&](float squared) { return form.blotShape(std::sqrt(squared), radius, x, y, edge, window); };
                 const auto check = [&](float squared) {
@@ -537,7 +538,8 @@ TEST(BlotMaps, ARowsSureNumbersAreEachPixelsOwn) {
             for (int edge = 0; edge < kEdgePresets; ++edge) {
                 form.blotSureRow(x, y, count, edge, window, eaten.data(), nothingFrom.data(), wholeTo.data());
                 for (int i = 0; i < count; ++i) {
-                    const StampForm::BlotSure own = form.blotSureAt(x + i, y, edge, window);
+                    StampForm::BlotSure own;
+                    form.blotSureAt(x + i, y, edge, window, own);
                     wrong += std::bit_cast<std::uint32_t>(own.eaten) != std::bit_cast<std::uint32_t>(eaten[i]) ||
                              std::bit_cast<std::uint32_t>(own.nothingFrom) != std::bit_cast<std::uint32_t>(nothingFrom[i]) ||
                              std::bit_cast<std::uint32_t>(own.wholeTo) != std::bit_cast<std::uint32_t>(wholeTo[i]);
