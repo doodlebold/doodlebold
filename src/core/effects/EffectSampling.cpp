@@ -55,14 +55,7 @@ Px TileGrid::pixel(int x, int y) const {
 }
 
 Px TileGrid::bilinear(float x, float y) const {
-    const float fx = x - 0.5f, fy = y - 0.5f;
-    const int x0 = static_cast<int>(std::floor(fx)), y0 = static_cast<int>(std::floor(fy));
-    const float wx = fx - static_cast<float>(x0), wy = fy - static_cast<float>(y0);
-    Px out = pixel(x0, y0) * ((1 - wx) * (1 - wy));
-    out += pixel(x0 + 1, y0) * (wx * (1 - wy));
-    out += pixel(x0, y0 + 1) * ((1 - wx) * wy);
-    out += pixel(x0 + 1, y0 + 1) * (wx * wy);
-    return out;
+    return bilinearOf([this](int px, int py) { return pixel(px, py); }, x, y);
 }
 
 // Outside the edges: the run's part left of them repeats their first pixel, the part right of them their last.
@@ -101,6 +94,11 @@ void TileGrid::readInside(int y, int x0, int n, float* out) const {
 void TileGrid::read(const QRect& r, float* out) const {
     for (int y = r.top(); y <= r.bottom(); ++y)
         readRun(y, r.left(), r.width(), out + static_cast<std::ptrdiff_t>(y - r.top()) * r.width() * 4);
+}
+
+NearPixels::NearPixels(const TileGrid& grid, const QRect& r)
+    : m_rect(r), m_px(static_cast<std::size_t>(r.width()) * static_cast<std::size_t>(r.height()) * 4) {
+    grid.read(r, m_px.data());
 }
 
 std::vector<float> gaussianKernel(double sigma) {

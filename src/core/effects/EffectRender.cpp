@@ -18,6 +18,9 @@ namespace {
 constexpr int kS = Tile::kSize;
 constexpr int kMaxRadialSamples = 128;
 constexpr float kMaxAberrationScale = 0.5f;
+// Pixels Motion Blur reads beyond half its Distance either way: one for bilinear's second pixel, and one for the samples'
+// rounding, which can carry the last a hair past half the Distance.
+constexpr double kMotionReachMargin = 2;
 
 using Patch = std::array<float, kTilePixels * 4>;
 
@@ -47,6 +50,11 @@ Px premultiplied(Rgb c, float a) {
 // The pixel centre's position in the layer.
 float centreOf(int pixel) {
     return static_cast<float>(pixel) + 0.5f;
+}
+
+// How far from a pixel Motion Blur reads, in pixels.
+double motionReach(const EffectSettings& s) {
+    return s.value(1) / 2 + kMotionReachMargin;
 }
 
 double farthestCorner(const QRect& r, QPointF from) {
@@ -114,7 +122,7 @@ QRect EffectRenderer::reachArea() const {
     case EffectKind::GaussianBlur: reach = m_blur->reach(); break;
     case EffectKind::UnsharpMask: return content & QRect(QPoint(0, 0), m_source.canvas);  // alpha stays: nothing appears round it
     case EffectKind::Plugin: reach = m_settings.plugin->reach(); break;
-    case EffectKind::MotionBlur: reach = m_settings.value(1) / 2 + 2; break;
+    case EffectKind::MotionBlur: reach = motionReach(m_settings); break;
     case EffectKind::RadialBlur: {
         const double half = m_settings.value(0) / 200;
         reach = farthestCorner(content, radialCentre(m_settings, m_source.canvas)) * half / (1 - half) + 2;
@@ -195,12 +203,14 @@ void EffectRenderer::motionPatch(TileCoord c, float* out) const {
     const int samples = static_cast<int>(std::ceil(length)) + 1;
     const float step = length / static_cast<float>(samples - 1), weight = 1.0f / static_cast<float>(samples);
     const QRect r = c.pixelRect();
+    const int reach = static_cast<int>(std::ceil(motionReach(m_settings)));
+    const NearPixels near(*m_grid, r.adjusted(-reach, -reach, reach, reach));
     for (int i = 0; i < kTilePixels; ++i) {
         const float x = centreOf(r.left() + i % kS), y = centreOf(r.top() + i / kS);
         Px sum;
         for (int s = 0; s < samples; ++s) {
             const float t = -length / 2 + step * static_cast<float>(s);
-            sum += m_grid->bilinear(x + dx * t, y + dy * t) * weight;
+            sum += near.bilinear(x + dx * t, y + dy * t) * weight;
         }
         put(out, i, sum);
     }
