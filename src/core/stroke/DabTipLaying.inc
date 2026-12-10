@@ -96,7 +96,7 @@ std::vector<DabPainter::Laying> DabPainter::layingsFor(const QRect& wanted, bool
             const auto& [slot, coord] = fresh[static_cast<std::size_t>(i)];
             *slot = std::make_unique<Reach>(keepsUnderAsPixels(), m_mixing.kind != TipMixing::Kind::Blur,
                                             m_mixing.passLength > 0.0 || m_mixing.outlineAlongPath, m_before.tile(coord.x, coord.y),
-                                            underCanStayEmpty(coord), m_gridCell, m_markerCell);
+                                            underCanStayEmpty(coord), m_gridCell, m_markerCell, keepsWhole());
             return;
         }
         Copy& copy = copies[static_cast<std::size_t>(i) - fresh.size()];

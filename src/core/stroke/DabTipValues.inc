@@ -200,6 +200,9 @@ constexpr int kLanes = 4;  // pixels the read-back works out at once with SSE2
 constexpr float kMarkerSmoothRange = 1.0f / 255.0f;
 constexpr int kWideLanes = 8;  // and with AVX2, where the grid's points are at least this far apart
 constexpr int kAllLanes = (1 << kWideLanes) - 1;  // a movemask with every one of the kWideLanes lanes set
+// A pixel's whole opacity (DabPainter::Reach::whole) once a stamp has covered it wholly: below any opacity, so it reads as no climb, and
+// from then over paint the pixel takes all of the Marker's colour at any pressure, as the reference's does.
+constexpr float kWhollyCovered = -1.0f;
 // A stamp whose outline ramps over at least this many cells is read between grid points.
 constexpr float kSmoothRimCells = 6.0f;
 // px: Water Color's stamps this wide and wider blur what's under on cells, as the Marker (at 555 px, which keeps up, nothing changes)

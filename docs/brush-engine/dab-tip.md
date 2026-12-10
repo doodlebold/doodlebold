@@ -160,6 +160,19 @@ time.
 
 **How it was chosen.** It follows from the register's width, eight floats; it is not a tuning.
 
+### `kWhollyCovered`
+
+**What it does.** The Marker with a blot map: what a pixel's whole opacity (`Reach::whole`) is set to once a stamp has covered it
+wholly. From then, over paint the pixel takes all of the Marker's colour, at any pressure. Before that, the colour goes toward the Marker's by the pixel's opacity
+over its whole opacity: the opacity it would have had if every stamp that reached it had covered it wholly.
+
+**How it was chosen.** A marker, not a tuning: −1 lies below any opacity (0 to 1), so it can't be taken for one. Without it, a pixel
+reached first by the soft edge of a stamp and then covered wholly kept its whole opacity a little above its opacity; at light pressure,
+where the opacity climbs slowly, the gap stayed, and the Marker's body over paint showed some of the ground (about a third at a
+third of full pressure, measured against the dab's top). The reference's blot-map body over paint takes the whole colour at any
+pressure. A brush shape keeps no whole opacity: the reference's brush-shape specks let the ground through below full pressure (61 %
+at 0.4), so their share stays the opacity over the dab's top.
+
 ### `kMarkerKeepCountPower`
 
 **What it does.** The carry's count of a group's stamps, to this power: a group of n stamps keeps Persistence to
