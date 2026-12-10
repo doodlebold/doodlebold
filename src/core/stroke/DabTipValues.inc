@@ -553,6 +553,7 @@ DabPainter::DabPainter(const StampTip& tip, const TipMixing& mixing, const Strok
       m_walk(tip),
       m_layer(before),
       m_before(before) {
+    m_layer.ownTileList();  // its tiles are made writable on the workers, which can't take the list apart from each other
     m_own = mixing.transparentColour ? Premultiplied{} : Premultiplied{paint.color[0], paint.color[1], paint.color[2], 1.0f};
     const double diameter = 2.0 * tip.radius;
     // A form's picture isn't smooth between a grid's points: it's laid a pixel at a time.
