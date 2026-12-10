@@ -351,6 +351,33 @@ TEST(ImageExports, SemiTransparentPixelsKeepStraightColour) {
     EXPECT_EQ(back.pixelColor(2, 0), QColor(0, 0, 255, 200));
 }
 
+// The flattened picture is written straight into the image's rows from several threads at once: every pixel must land in its place
+// across tiles, and past the padding that ends an RGB row whose width isn't a multiple of 4 bytes.
+TEST(ImageExports, TheFlattenedPictureIsExactAcrossTilesAndPaddedRows) {
+    QImage img(131, 67, QImage::Format_RGBA8888);  // three tiles across, two down; an RGB row of 393 bytes, padded to 396
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x)
+            img.setPixelColor(x, y, QColor(x, y * 3, (x + y) % 256, x % 7 == 0 ? 0 : 255));
+    DocumentContent c = io::contentFromPicture(img);
+    c.state.background.mode = BackgroundMode::TransparencyBrightChecker;
+    const QImage withAlpha = io::flattenedPicture(c, true);
+    ASSERT_EQ(withAlpha.format(), QImage::Format_RGBA8888);
+    c.state.background.mode = BackgroundMode::Black;
+    const QImage opaque = io::flattenedPicture(c, true);
+    ASSERT_EQ(opaque.format(), QImage::Format_RGB888);
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x) {
+            const QColor want = img.pixelColor(x, y);
+            if (want.alpha() == 0) {
+                ASSERT_EQ(withAlpha.pixelColor(x, y), QColor(0, 0, 0, 0)) << x << ',' << y;
+                ASSERT_EQ(opaque.pixelColor(x, y), QColor(Qt::black)) << x << ',' << y;
+            } else {
+                ASSERT_EQ(withAlpha.pixelColor(x, y), want) << x << ',' << y;
+                ASSERT_EQ(opaque.pixelColor(x, y), want) << x << ',' << y;
+            }
+        }
+}
+
 TEST(ImageExports, BmpIs24BitWithTheInfoHeaderForOpaqueBackgrounds) {
     const QByteArray bmp = exportBytes("bmp", halfPaintedContent(BackgroundMode::White, 72.0));
     io::ByteReader r(bmp, io::ByteOrder::Little);

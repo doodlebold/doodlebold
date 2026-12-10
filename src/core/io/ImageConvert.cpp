@@ -129,6 +129,10 @@ QImage flattenedPicture(const DocumentContent& content, bool keepAlpha) {
         return out;
     out.setDotsPerMeterX(dotsPerMeter(content.resolution));
     out.setDotsPerMeterY(dotsPerMeter(content.resolution));
+    // The pixels are taken here, once, as Compositor::renderOpaqueTiles does: QImage::scanLine() detaches, and every thread calling
+    // it for every pixel both raced and took about half of a JPEG save's time.
+    std::uint8_t* const pixels = out.bits();
+    const qsizetype stride = out.bytesPerLine();
     parallelFor(flat.tilesY(), [&](int ty) {
         for (int tx = 0; tx < flat.tilesX(); ++tx) {
             const Tile* t = flat.tile(tx, ty);
@@ -138,12 +142,12 @@ QImage flattenedPicture(const DocumentContent& content, bool keepAlpha) {
                     const int a = p ? p[3] : 0;
                     if (alpha) {
                         // Straight colour: premultiplied value / alpha, rounded to the nearest level.
-                        std::uint8_t* d = out.scanLine(y) + x * 4;
+                        std::uint8_t* d = pixels + y * stride + x * 4;
                         for (int c = 0; c < 3; ++c)
                             d[c] = a == 0 ? 0 : static_cast<std::uint8_t>(std::min(255, (p[c] * 255 + a / 2) / a));
                         d[3] = toUnorm8(a);
                     } else {
-                        std::uint8_t* d = out.scanLine(y) + x * 3;
+                        std::uint8_t* d = pixels + y * stride + x * 3;
                         for (int c = 0; c < 3; ++c)
                             d[c] = p ? toUnorm8(p[c]) : 0;
                     }

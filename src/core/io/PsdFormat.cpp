@@ -359,16 +359,16 @@ QImage pictureFromPlanes(const QByteArray* r, const QByteArray* g, const QByteAr
         return img;
     const QByteArray* planes[4] = {r, g, b, a};
     for (int y = 0; y < h; ++y) {
+        std::uint8_t* const row = img.scanLine(y);  // once a row: scanLine() detaches, a call for every pixel
         for (int x = 0; x < w; ++x) {
             const std::size_t i =
                 (static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) * static_cast<std::size_t>(bps);
             for (int c = 0; c < 4; ++c) {
                 const auto* p = planes[c] ? reinterpret_cast<const std::uint8_t*>(planes[c]->constData()) + i : nullptr;
                 if (bps == 1)
-                    img.scanLine(y)[x * 4 + c] = p ? p[0] : 255;
+                    row[x * 4 + c] = p ? p[0] : 255;
                 else
-                    reinterpret_cast<std::uint16_t*>(img.scanLine(y))[x * 4 + c] =
-                        static_cast<std::uint16_t>(p ? (p[0] << 8) | p[1] : 65535);
+                    reinterpret_cast<std::uint16_t*>(row)[x * 4 + c] = static_cast<std::uint16_t>(p ? (p[0] << 8) | p[1] : 65535);
             }
         }
     }

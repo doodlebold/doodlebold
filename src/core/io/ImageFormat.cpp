@@ -89,12 +89,15 @@ QImage readTruecolourTga(const QByteArray& data, QSize* tooLarge, int largestSid
     QImage out(width, height, alpha ? QImage::Format_RGBA8888 : QImage::Format_RGB888);
     if (out.isNull())
         return {};
+    // Taken once: QImage::scanLine() detaches, a call for every pixel.
+    std::uint8_t* const bits = out.bits();
+    const qsizetype stride = out.bytesPerLine();
     const auto store = [&](std::size_t index, const std::uint8_t* p) {
         const int y0 = static_cast<int>(index / static_cast<std::size_t>(width));
         const int x0 = static_cast<int>(index % static_cast<std::size_t>(width));
         const int y = topDown ? y0 : height - 1 - y0;
         const int x = rightToLeft ? width - 1 - x0 : x0;
-        std::uint8_t* d = out.scanLine(y) + x * (alpha ? 4 : 3);
+        std::uint8_t* d = bits + y * stride + x * (alpha ? 4 : 3);
         d[0] = p[2];
         d[1] = p[1];
         d[2] = p[0];
