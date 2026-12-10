@@ -3230,3 +3230,37 @@ TEST(FormedDabs, TheMarkersBlotMapShortcutsGiveThePixelsOfEveryStampAsked) {
     }
     RebuiltStroke::setResources(nullptr);
 }
+
+// The stroke's workers make the tiles of its own copy of the layer writable several at once; the layer's list of tiles is shared
+// with copies of it (an undo step's, a kept one) until something writes it. A stroke over paint through each of the ways the workers
+// write, in the background and not, leaves a copy made before it as it was, and its undo brings the layer back to it.
+TEST(Background, AStrokeLeavesACopyOfItsLayerAsItWas) {
+    BrushSettings brush = defaultSettings(ToolType::Brush);
+    brush.size = 60;
+    BrushSettings waterColor = defaultSettings(ToolType::WaterColor);
+    waterColor.size = 60;
+    const std::vector<std::pair<const char*, BrushSettings>> tools = {
+        {"Pencil", pencil(60)}, {"Marker", marker(60)}, {"Brush", brush}, {"Water Color", waterColor}};
+    for (const bool inBackground : {false, true}) {
+        for (const auto& [name, settings] : tools) {
+            Document doc(QSize(400, 200), Qt::white);
+            doc.paintTarget(doc.currentLayerId()).value()->fill(QRect(0, 0, 400, 120), QColor(40, 120, 200));
+            LayerProps renamed = doc.currentLayer()->props;
+            renamed.name = QStringLiteral("renamed");  // an undo step holding the layer, as any edit that isn't a stroke makes
+            ASSERT_TRUE(doc.setLayerProps(doc.currentLayerId(), renamed));
+            const TiledImage kept = doc.currentLayer()->pixels;
+            const QImage before = kept.toImage();
+            StrokeController stroke(&doc);
+            if (inBackground)
+                stroke.paintInBackground({}, {});
+            ASSERT_TRUE(stroke.begin(pen(20, 60.5, 1.0), Qt::black, settings));
+            for (int x = 30; x <= 380; x += 10)
+                stroke.add(pen(x, 60.5 + (x % 40) - 20, 1.0));
+            stroke.finish();
+            EXPECT_NE(doc.currentLayer()->pixels.toImage(), before) << name << (inBackground ? " in the background" : "");
+            EXPECT_EQ(kept.toImage(), before) << name << (inBackground ? " in the background" : "");
+            ASSERT_TRUE(doc.undo());
+            EXPECT_EQ(doc.currentLayer()->pixels.toImage(), before) << name << (inBackground ? " in the background" : "");
+        }
+    }
+}

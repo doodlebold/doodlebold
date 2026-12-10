@@ -48,6 +48,24 @@ void addThumbnailSamples(const std::vector<const Tile*>& rowTiles, const std::ve
 
 }
 
+const TileMap& TiledImage::noTiles() {
+    static const TileMap none;
+    return none;
+}
+
+TileMap& TiledImage::ownTiles() {
+    if (!m_tiles)
+        m_tiles = std::make_shared<TileMap>();
+    else if (m_tiles.use_count() > 1)
+        m_tiles = std::make_shared<TileMap>(*m_tiles);
+    return *m_tiles;
+}
+
+void TiledImage::dropTile(TileCoord c) {
+    if (tiles().contains(c))
+        ownTiles().erase(c);
+}
+
 QRect TiledImage::tileRange(const QRect& r) const {
     const QRect c = r.intersected(paintArea());
     if (c.isEmpty())
@@ -56,17 +74,17 @@ QRect TiledImage::tileRange(const QRect& r) const {
 }
 
 const Tile* TiledImage::tile(int tx, int ty) const {
-    auto it = m_tiles.find(TileCoord{tx, ty});
-    return it == m_tiles.end() ? nullptr : it->second.get();
+    auto it = tiles().find(TileCoord{tx, ty});
+    return it == tiles().end() ? nullptr : it->second.get();
 }
 
 TilePtr TiledImage::tileShared(int tx, int ty) const {
-    auto it = m_tiles.find(TileCoord{tx, ty});
-    return it == m_tiles.end() ? nullptr : it->second;
+    auto it = tiles().find(TileCoord{tx, ty});
+    return it == tiles().end() ? nullptr : it->second;
 }
 
 Tile* TiledImage::writableTile(int tx, int ty) {
-    TilePtr& slot = m_tiles[TileCoord{tx, ty}];
+    TilePtr& slot = ownTiles()[TileCoord{tx, ty}];
     if (!slot)
         slot = std::make_shared<Tile>();
     else if (slot.use_count() > 1)
@@ -76,8 +94,11 @@ Tile* TiledImage::writableTile(int tx, int ty) {
 }
 
 Tile* TiledImage::writableExistingTile(int tx, int ty) {
-    const auto found = m_tiles.find(TileCoord{tx, ty});
-    if (found == m_tiles.end() || !found->second)
+    if (!m_tiles)
+        return nullptr;
+    TileMap& list = ownTiles();
+    const auto found = list.find(TileCoord{tx, ty});
+    if (found == list.end() || !found->second)
         return nullptr;
     TilePtr& slot = found->second;
     if (slot.use_count() > 1)
@@ -86,8 +107,11 @@ Tile* TiledImage::writableExistingTile(int tx, int ty) {
 }
 
 Tile* TiledImage::freshExistingTile(int tx, int ty, TilePtr& from) {
-    const auto found = m_tiles.find(TileCoord{tx, ty});
-    if (found == m_tiles.end() || !found->second)
+    if (!m_tiles)
+        return nullptr;
+    TileMap& list = ownTiles();
+    const auto found = list.find(TileCoord{tx, ty});
+    if (found == list.end() || !found->second)
         return nullptr;
     TilePtr& slot = found->second;
     from = slot;
@@ -98,9 +122,9 @@ Tile* TiledImage::freshExistingTile(int tx, int ty, TilePtr& from) {
 
 void TiledImage::setTile(int tx, int ty, TilePtr t) {
     if (t)
-        m_tiles[TileCoord{tx, ty}] = std::move(t);
+        ownTiles()[TileCoord{tx, ty}] = std::move(t);
     else
-        m_tiles.erase(TileCoord{tx, ty});
+        dropTile(TileCoord{tx, ty});
 }
 
 std::array<Channel, 4> TiledImage::pixel(int x, int y) const {
@@ -155,7 +179,7 @@ void TiledImage::writeImage(const QImage& src, const QPoint& topLeft) {
                     dst[i] = fromUnorm8(in[i]);
             }
             if (allTransparent(*t))
-                m_tiles.erase(TileCoord{tx, ty});
+                dropTile(TileCoord{tx, ty});
         }
 }
 
@@ -175,7 +199,7 @@ void TiledImage::fill(const QRect& r, const QColor& c) {
         for (int tx = tr.left(); tx <= tr.right(); ++tx) {
             const QRect part = tileRect(tx, ty).intersected(cl);
             if (v[3] == 0 && part == tileRect(tx, ty)) {
-                m_tiles.erase(TileCoord{tx, ty});
+                dropTile(TileCoord{tx, ty});
                 continue;
             }
             Tile* t = writableTile(tx, ty);
@@ -183,7 +207,7 @@ void TiledImage::fill(const QRect& r, const QColor& c) {
                 for (int x = part.left(); x <= part.right(); ++x)
                     std::memcpy(t->at(x - tx * Tile::kSize, y - ty * Tile::kSize), v.data(), sizeof v);
             if (v[3] == 0 && allTransparent(*t))
-                m_tiles.erase(TileCoord{tx, ty});
+                dropTile(TileCoord{tx, ty});
         }
 }
 
@@ -194,7 +218,7 @@ QImage TiledImage::thumbnail(int maxSide) const {
     const QSize out(std::max(1, int(std::lround(m_size.width() * scale))), std::max(1, int(std::lround(m_size.height() * scale))));
     QImage img(out, QImage::Format_RGBA8888_Premultiplied);
     img.fill(Qt::transparent);
-    if (m_tiles.empty())
+    if (isEmpty())
         return img;
     // Each thumbnail pixel averages kGrid × kGrid samples. The samples of a row of them fall on one row of tiles, looked up
     // once for the row rather than once a sample.
@@ -223,7 +247,7 @@ QImage TiledImage::thumbnail(int maxSide) const {
 
 QRect TiledImage::contentBounds(bool exact) const {
     QRect bounds;
-    for (const auto& [coord, t] : m_tiles) {
+    for (const auto& [coord, t] : tiles()) {
         if (!t)
             continue;
         const int tx = coord.x, ty = coord.y;
@@ -247,8 +271,12 @@ QRect TiledImage::contentBounds(bool exact) const {
 }
 
 void TiledImage::squeeze() {
-    for (auto it = m_tiles.begin(); it != m_tiles.end();)
-        it = (!it->second || allTransparent(*it->second)) ? m_tiles.erase(it) : std::next(it);
+    std::vector<TileCoord> empty;
+    for (const auto& [coord, t] : tiles())
+        if (!t || allTransparent(*t))
+            empty.push_back(coord);
+    for (const TileCoord c : empty)
+        ownTiles().erase(c);
 }
 
 }

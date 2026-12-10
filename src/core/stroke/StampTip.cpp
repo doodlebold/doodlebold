@@ -1797,6 +1797,7 @@ struct StampLayer::Direct {
 void StampLayer::layDirectOnto(const TiledImage& before, const StrokePaint& paint) {
     m_direct = std::make_shared<Direct>();
     m_direct->layer = before;
+    m_direct->layer.ownTileList();  // its tiles are made writable on the workers, which can't take the list apart from each other
     m_direct->paint = paint;
     for (int c = 0; c < 3; ++c)
         m_direct->source[static_cast<std::size_t>(c)] =

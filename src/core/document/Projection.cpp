@@ -276,6 +276,8 @@ QRect changedMask(const LayerNode& a, const LayerNode& b) {
 }
 
 QRect changedTiles(const TileMap& a, const TileMap& b) {
+    if (&a == &b)  // one list shared by both trees: nothing was written to the layer
+        return {};
     QRect r;
     for (const auto& [coord, tile] : a) {
         const auto it = b.find(coord);
