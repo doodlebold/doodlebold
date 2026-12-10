@@ -6,9 +6,14 @@
 #include "core/selection/MagicWand.h"
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxJson.h"
+#include "core/util/CpuCores.h"
 
 #include <gtest/gtest.h>
 
+#include <QImage>
+
+#include <cstdint>
+#include <cstdlib>
 #include <memory>
 
 using namespace doodlebold;
@@ -151,6 +156,97 @@ TEST(AreaFinding, AntiAliasingSoftensTheEdgeOutward) {
 TEST(AreaFinding, ASeedOffTheImageFindsNothing) {
     EXPECT_TRUE(selection::magicWand(white(), {-1, 5}, options(WandMode::SimilarColour)).isEmpty());
     EXPECT_TRUE(selection::magicWand(white(), {60, 5}, options(WandMode::SimilarColour)).isEmpty());
+}
+
+namespace {
+
+// Several tiles each way, neither side a multiple of the tile, nor of the 16 columns or rows the wand's passes hand out at once.
+const QSize kWideSize(203, 141);
+
+// Made from whole numbers alone, so it is the same on every machine: soft black rings on transparent (one with a gap, one past
+// the canvas's edge) and soft-edged patches of two close reds and a blue, crossing tile edges.
+TiledImage wandGround() {
+    struct Ring {
+        int cx, cy, r;
+    };
+    constexpr Ring kRings[] = {{60, 60, 40}, {150, 80, 35}, {195, 20, 30}, {100, 125, 22}};
+    QImage pic(kWideSize, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < kWideSize.height(); ++y)
+        for (int x = 0; x < kWideSize.width(); ++x) {
+            int alpha = 0;
+            for (const Ring& ring : kRings) {
+                const int d2 = (x - ring.cx) * (x - ring.cx) + (y - ring.cy) * (y - ring.cy);
+                const int off = std::abs(d2 - ring.r * ring.r) / ring.r;  // about twice the distance from the circle, in px
+                const bool gap = ring.cx == 60 && x > 90 && y > 50 && y < 55;
+                if (!gap)
+                    alpha = std::max(alpha, std::clamp(255 - off * 60, 0, 255));
+            }
+            QRgb colour = qRgba(0, 0, 0, alpha);
+            if (x > 20 && x < 70 && y > 70 && y < 110)
+                colour = (x + y) % 23 < 2 ? qRgba(205, 45, 45, 255) : qRgba(200, 40, 40, 255);
+            if (x > 120 && x < 180 && y > 100 && y < 135)
+                colour = qRgba(30, 30, std::min(255, 140 + 2 * (x - 120)), 255);
+            pic.setPixel(x, y, colour);
+        }
+    TiledImage img(kWideSize);
+    img.writeImage(pic, {0, 0});
+    return img;
+}
+
+// FNV-1a's start and step.
+constexpr std::uint64_t kFnvStart = 14695981039346656037ull;
+constexpr std::uint64_t kFnvPrime = 1099511628211ull;
+
+// FNV-1a over every pixel of the mask, row by row.
+std::uint64_t checksum(const SelectionMask& m) {
+    std::uint64_t h = kFnvStart;
+    for (int y = 0; y < m.size().height(); ++y)
+        for (int x = 0; x < m.size().width(); ++x)
+            for (const int byte : {m.at(x, y) & 0xff, m.at(x, y) >> 8})
+                h = (h ^ std::uint64_t(byte)) * kFnvPrime;
+    return h;
+}
+
+// One checksum for a mode and Gap Tolerance, over thresholds, Anti-Aliasing, eight-connected and seeds inside a ring, on a
+// line, in a patch, and at the canvas's edge and far corner.
+std::uint64_t checksumOf(WandMode mode, int gap) {
+    static const TiledImage ground = wandGround();
+    constexpr QPoint kSeeds[] = {{60, 60}, {150, 80}, {60, 20}, {40, 90}, {0, 70}, {202, 140}, {150, 120}};
+    std::uint64_t h = kFnvStart;
+    for (const QPoint seed : kSeeds)
+        for (const int threshold : {0, 40})
+            for (const bool antialias : {false, true})
+                for (const bool eight : {false, true}) {
+                    WandOptions o = options(mode, threshold, gap, antialias);
+                    o.eightConnected = eight;
+                    h = (h ^ checksum(selection::magicWand(ground, seed, o))) * kFnvPrime;
+                }
+    return h;
+}
+
+}
+
+// Written with the wand as it was before its whole-canvas passes went to the workers and skipped what couldn't change: the masks
+// must stay the same to the last value, on one thread and on all of them.
+TEST(AreaFinding, MasksMatchTheirRecordedChecksumsOnAnyThreadCount) {
+    struct Expected {
+        WandMode mode;
+        int gap;
+        std::uint64_t checksum;
+    };
+    const Expected expected[] = {
+        {WandMode::SimilarColour, 0, 0xf65d69b6d982a1f1ull},       {WandMode::SimilarColour, 3, 0xe42cd9984967f655ull},
+        {WandMode::SimilarColour, 8, 0xabaca7f5f33a2255ull},       {WandMode::EnclosedTransparent, 0, 0x360048d3ee59a165ull},
+        {WandMode::EnclosedTransparent, 3, 0x727de15abb468aadull}, {WandMode::EnclosedTransparent, 8, 0x7540b0f05fa25eb5ull},
+        {WandMode::AllSimilar, 0, 0x2fb07f74be531f75ull},          {WandMode::AllSimilar, 8, 0x2fb07f74be531f75ull},
+    };
+    for (const int cores : {1, 0}) {
+        cpu_cores::setLimit(cores);
+        for (const Expected& e : expected)
+            EXPECT_EQ(checksumOf(e.mode, e.gap), e.checksum)
+                << "mode " << int(e.mode) << ", gap " << e.gap << (cores == 1 ? ", one thread" : ", all threads");
+    }
+    cpu_cores::setLimit(0);
 }
 
 TEST(BucketFill, FillsTheAreaAsOneUndoStep) {
