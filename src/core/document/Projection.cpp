@@ -4,54 +4,12 @@
 
 #include <algorithm>
 #include <map>
-#include <thread>
-#include <utility>
 #include <vector>
 
 namespace doodlebold {
 
 Projection::Projection(const QSize& size, const CanvasBackground& background) : m_size(size), m_background(background) {
     invalidate(rect());
-}
-
-Projection::~Projection() {
-    waitForScale();
-}
-
-Projection& Projection::operator=(Projection&& other) noexcept {
-    waitForScale();
-    other.waitForScale();
-    m_size = other.m_size;
-    m_background = std::move(other.m_background);
-    m_image = std::move(other.m_image);
-    m_dirty = std::move(other.m_dirty);
-    m_reduced = std::move(other.m_reduced);
-    m_blocksLayer = other.m_blocksLayer;
-    m_blocksLevel = other.m_blocksLevel;
-    m_blocks = std::move(other.m_blocks);
-    m_blocksSinceFrame = std::move(other.m_blocksSinceFrame);
-    return *this;
-}
-
-void Projection::waitForScale() {
-    if (!m_scale.valid())
-        return;
-    m_scale.wait();
-    m_scale = {};
-}
-
-std::shared_future<QImage> Projection::scaledInBackground(const LayerStack& layers, const QSize& size) {
-    const QImage& whole = image(layers);  // waits for an earlier scale if it has tiles to recomposite
-    waitForScale();
-    std::promise<QImage> scaled;
-    m_scale = scaled.get_future().share();
-    // Where the pixels are, not the QImage: a copy of it would share them, and the next write would copy all of them first.
-    std::thread([bits = whole.constBits(), whole = whole.size(), bytesPerLine = whole.bytesPerLine(), format = whole.format(), size,
-                 scaled = std::move(scaled)]() mutable {
-        const QImage view(bits, whole.width(), whole.height(), bytesPerLine, format);
-        scaled.set_value(view.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-    }).detach();
-    return m_scale;
 }
 
 void Projection::setBackground(const CanvasBackground& background) {
@@ -168,48 +126,35 @@ std::unordered_map<TileCoord, QImage, TileCoordHash> Projection::takeStrokeFrame
 void Projection::assign(const QImage& image) {
     if (image.size() != m_size || image.format() != QImage::Format_RGBA8888_Premultiplied)
         return;
-    waitForScale();
     m_image = image;
     m_image.detach();  // recompositing writes from several threads: the pixels must not be shared with `image`
     m_dirty.clear();
 }
 
 void Projection::release() {
-    waitForScale();
     m_image = QImage();
     m_reduced.clear();
     invalidate(rect());
 }
 
-const QImage& Projection::image(const LayerStack& layers) {
+const QImage& Projection::image(const LayerStack& layers, const QRect& area) {
     if (m_image.isNull() && !m_size.isEmpty())
         m_image = QImage(m_size, QImage::Format_RGBA8888_Premultiplied);  // every tile is dirty since construction or release()
     if (m_dirty.empty())
         return m_image;
     std::vector<QPoint> tiles;
-    tiles.reserve(m_dirty.size());
-    for (const TileCoord& c : m_dirty)
-        tiles.emplace_back(c.x, c.y);
-    m_dirty.clear();
-    waitForScale();
-    Compositor::renderDisplayTiles(layers, tiles, m_background, &m_image);
-    return m_image;
-}
-
-bool Projection::catchUpSome(const LayerStack& layers, std::size_t most) {
-    if (m_image.isNull() && !m_size.isEmpty())
-        m_image = QImage(m_size, QImage::Format_RGBA8888_Premultiplied);
-    std::vector<QPoint> tiles;
-    tiles.reserve(std::min(most, m_dirty.size()));
-    for (auto it = m_dirty.begin(); it != m_dirty.end() && tiles.size() < most;) {
+    tiles.reserve(area.isValid() ? 0 : m_dirty.size());
+    for (auto it = m_dirty.begin(); it != m_dirty.end();) {
+        if (area.isValid() && !area.intersects(it->pixelRect())) {
+            ++it;
+            continue;
+        }
         tiles.emplace_back(it->x, it->y);
         it = m_dirty.erase(it);
     }
-    if (!tiles.empty()) {
-        waitForScale();
+    if (!tiles.empty())
         Compositor::renderDisplayTiles(layers, tiles, m_background, &m_image);
-    }
-    return !m_dirty.empty();
+    return m_image;
 }
 
 namespace {
@@ -226,15 +171,37 @@ QRect nodeBounds(const LayerNode& n) {
 struct Placement {
     const LayerNode* node = nullptr;
     LayerId parent;
-    int index = 0;
+    LayerId base;   // the layer it clips onto (Compositor's compositeChildren), or none
+    int keptRank = 0;  // its place among the siblings both trees keep in this folder (rankKeptSiblings)
 };
 
-void collectPlacements(const LayerNode& folder, std::map<LayerId, Placement>& out) {
+using Placements = std::map<LayerId, Placement>;
+
+// A clipping layer clips onto the nearest layer below it that doesn't clip, or onto the first layer of its folder; that first
+// layer itself is drawn as an ordinary one.
+void collectPlacements(const LayerNode& folder, Placements& out) {
+    LayerId base;
     for (std::size_t i = 0; i < folder.children.size(); ++i) {
         const LayerNode& c = folder.children[i];
-        out[c.props.id] = {&c, folder.props.id, static_cast<int>(i)};
+        const bool clips = c.props.clipping && i > 0;
+        out[c.props.id] = {&c, folder.props.id, clips ? base : kNoLayer, 0};
+        if (!clips)
+            base = c.props.id;
         if (c.isFolder())
             collectPlacements(c, out);
+    }
+}
+
+// Counts only the siblings the other tree has in the same folder, so a layer put in, taken out or moved away below a layer leaves
+// its rank as it was: the layers around it are drawn in the same order.
+void rankKeptSiblings(const LayerNode& folder, const Placements& other, Placements& mine) {
+    int rank = 0;
+    for (const LayerNode& c : folder.children) {
+        const auto it = other.find(c.props.id);
+        if (it != other.end() && it->second.parent == folder.props.id)
+            mine[c.props.id].keptRank = rank++;
+        if (c.isFolder())
+            rankKeptSiblings(c, other, mine);
     }
 }
 
@@ -254,6 +221,8 @@ QRect changedMask(const LayerNode& a, const LayerNode& b) {
 }
 
 QRect changedTiles(const TileMap& a, const TileMap& b) {
+    if (&a == &b)  // one list shared by both trees: nothing was written to the layer
+        return {};
     QRect r;
     for (const auto& [coord, tile] : a) {
         const auto it = b.find(coord);
@@ -269,9 +238,11 @@ QRect changedTiles(const TileMap& a, const TileMap& b) {
 }
 
 QRect changedArea(const LayerStack& before, const LayerStack& after) {
-    std::map<LayerId, Placement> pa, pb;
+    Placements pa, pb;
     collectPlacements(before.root(), pa);
     collectPlacements(after.root(), pb);
+    rankKeptSiblings(before.root(), pb, pa);
+    rankKeptSiblings(after.root(), pa, pb);
     QRect r;
     for (const auto& [id, p] : pa) {
         const auto it = pb.find(id);
@@ -280,7 +251,8 @@ QRect changedArea(const LayerStack& before, const LayerStack& after) {
             continue;
         }
         const Placement& q = it->second;
-        if (!sameLook(p.node->props, q.node->props) || p.parent != q.parent || p.index != q.index)
+        const bool moved = p.parent != q.parent || p.keptRank != q.keptRank || p.base != q.base;
+        if (!sameLook(p.node->props, q.node->props) || moved)
             r |= nodeBounds(*p.node) | nodeBounds(*q.node);
         else if (!p.node->isFolder())
             r |= changedTiles(p.node->pixels.tiles(), q.node->pixels.tiles());

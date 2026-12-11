@@ -1,5 +1,6 @@
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
+#include "core/selection/SelectionOps.h"
 
 #include <gtest/gtest.h>
 
@@ -330,4 +331,32 @@ TEST(LayerOpsSeveralLayers, DeleteRefusesToLeaveOnlyFolders) {
     ASSERT_TRUE(doc.addFolder().ok());
     EXPECT_EQ(doc.deleteLayers({first, second}).error(), EditError::LastLayer);
     EXPECT_EQ(doc.layers().layerCount(), 3);
+}
+
+// A fill through a selection lays the same pixels as the plain fill of the selected rectangle, over paint and over nothing: where a
+// tile is wholly selected the colour itself goes in, as one tile shared by every such place.
+TEST(LayerOps, AFillThroughASelectionIsThePlainFillOfItsArea) {
+    const QSize canvas(300, 200);
+    const QColor colour(40, 90, 200, 160);
+    for (const QRect area : {QRect(QPoint(0, 0), canvas), QRect(10, 10, 250, 150)}) {
+        for (const bool overPaint : {false, true}) {
+            DocumentState s;
+            s.layers = LayerStack(canvas);
+            s.current = s.layers.insert(s.layers.makeRaster(s.layers.nextLayerName()), kNoLayer, -1);
+            TiledImage& pixels = s.layers.find(s.current)->pixels;
+            if (overPaint)
+                pixels.fill(QRect(50, 0, 120, 90), QColor(250, 10, 10, 90));
+            TiledImage expected = pixels;
+            expected.fill(area, colour);
+            s.selection = selection::rectangle(canvas, QRectF(area), false);
+            ASSERT_TRUE(layer_ops::fill(s, s.current, colour));
+            ASSERT_EQ(pixels.tileCount(), expected.tileCount());
+            for (const auto& [coord, tile] : expected.tiles()) {
+                const Tile* got = pixels.tile(coord.x, coord.y);
+                ASSERT_TRUE(got);
+                EXPECT_EQ(got->px, tile->px) << coord.x << "," << coord.y << (overPaint ? " over paint" : "");
+            }
+            EXPECT_EQ(pixels.tileShared(1, 1), pixels.tileShared(2, 1));
+        }
+    }
 }

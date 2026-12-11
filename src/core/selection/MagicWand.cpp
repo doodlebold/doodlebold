@@ -1,5 +1,8 @@
 #include "core/selection/MagicWand.h"
 
+#include "core/io/FileLimits.h"
+#include "core/util/ParallelFor.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,6 +17,9 @@ namespace {
 constexpr int kFringeReach = 2;
 // Squared distance standing for "no such pixel anywhere".
 constexpr float kFar = 1e20f;
+// Whole-canvas passes over rows hand the workers this many rows at a time: enough that a job outlasts the hand-out, and that the
+// distance pass keeps one scratch for all of them.
+constexpr int kRowsAJob = 16;
 
 // One value per pixel of the canvas, row by row.
 template <typename T> struct Grid {
@@ -40,12 +46,14 @@ void copyTile(const Tile& tile, int tx, int ty, Grid<Pixel>& out) {
         }
 }
 
+// A row of tiles to each worker: each writes only its own rows of the grid.
 Grid<Pixel> readPixels(const TiledImage& image) {
     Grid<Pixel> out(image.size().width(), image.size().height());
-    for (int ty = 0; ty < image.tilesY(); ++ty)
+    parallelFor(image.tilesY(), [&](int ty) {
         for (int tx = 0; tx < image.tilesX(); ++tx)
             if (const Tile* t = image.tile(tx, ty))
                 copyTile(*t, tx, ty, out);
+    });
     return out;
 }
 
@@ -61,9 +69,12 @@ int difference(const Pixel& a, const Pixel& b) {
 Mask joinable(const Grid<Pixel>& px, const QPoint& seed, const WandOptions& o) {
     Mask out(px.width, px.height);
     const Pixel clicked = px.at(seed.x(), seed.y());
-    for (std::size_t i = 0; i < px.v.size(); ++i)
-        out.v[i] =
-            o.mode == WandMode::EnclosedTransparent ? px.v[i][3] <= o.transparencyRange : difference(px.v[i], clicked) <= o.colourThreshold;
+    parallelFor((px.height + kRowsAJob - 1) / kRowsAJob, [&](int job) {
+        const std::size_t from = px.index(0, job * kRowsAJob), to = px.index(0, std::min(px.height, (job + 1) * kRowsAJob));
+        for (std::size_t i = from; i < to; ++i)
+            out.v[i] = o.mode == WandMode::EnclosedTransparent ? px.v[i][3] <= o.transparencyRange
+                                                               : difference(px.v[i], clicked) <= o.colourThreshold;
+    });
     return out;
 }
 
@@ -102,10 +113,29 @@ Mask floodFrom(const Mask& allowed, const QPoint& seed, bool eight) {
 }
 
 // The squared distance transform along one row or column (Felzenszwalb and Huttenlocher, "Distance Transforms of Sampled
-// Functions", 2012): the lower envelope of the parabolas rooted at each sample.
-void distanceAlong(std::vector<float>& f, std::vector<int>& roots, std::vector<float>& bounds) {
-    const int n = int(f.size());
-    const std::vector<float> in = f;
+// Functions", 2012): the lower envelope of the parabolas rooted at each sample. Its scratch is kept from one line to the next.
+struct Envelope {
+    std::vector<float> in;
+    std::vector<int> roots;
+    std::vector<float> bounds;
+    explicit Envelope(std::size_t longest) : in(longest), roots(longest), bounds(longest + 1) {}
+};
+
+// A line all 0 or all kFar comes out as it went in, so it is left alone. All 0: each sample's parabola meets the last one's at
+// the half-way point, exact in float for any canvas, so every sample keeps its own, at 0. All kFar: the result is kFar plus a
+// squared distance of at most kMaxCanvasSide², 2^28, under half of kFar's float step (2^43), so it rounds back to kFar.
+static_assert(double(kMaxCanvasSide) * kMaxCanvasSide < 0x1p42, "kFar's float step must swallow any squared distance");
+bool leftAsItIs(const float* f, int n) {
+    return (f[0] == 0.0f || f[0] == kFar) && std::all_of(f, f + n, [first = f[0]](float v) { return v == first; });
+}
+
+void distanceAlong(float* f, int n, Envelope& e) {
+    if (leftAsItIs(f, n))
+        return;
+    std::copy_n(f, n, e.in.begin());
+    const std::vector<float>& in = e.in;
+    std::vector<int>& roots = e.roots;
+    std::vector<float>& bounds = e.bounds;
     int k = 0;
     roots[0] = 0;
     bounds[0] = -kFar;
@@ -132,51 +162,73 @@ void distanceAlong(std::vector<float>& f, std::vector<int>& roots, std::vector<f
         while (bounds[std::size_t(k) + 1] < float(q))
             ++k;
         const int r = roots[std::size_t(k)];
-        f[std::size_t(q)] = float((q - r) * (q - r)) + in[std::size_t(r)];
+        f[q] = float((q - r) * (q - r)) + in[std::size_t(r)];
     }
 }
 
-// The squared distance from every pixel to the nearest pixel of `mask` that holds `value`.
+// The columns' pass copies out a strip of this many adjacent columns at a time, reading the grid a row's part at a time instead
+// of a float a row, and works each column on its own copy. 16 floats are one 64-byte cache line. Also tried, on one thread with
+// Gap Tolerance 4 on 8000 px line art: 8 columns took 1.5 % longer, 32 and 64 about 0.5 % and 1.5 % less. 16 was kept because a
+// strip of a 16384 px column then needs 1 MiB of scratch a worker, which stays in the cache where 64 columns' 4 MiB doesn't.
+constexpr int kStripColumns = 16;
+
+// The squared distance from every pixel to the nearest pixel of `mask` that holds `value`. Each column, and then each row, is
+// worked out on its own, so they go to the workers.
 Grid<float> squaredDistanceTo(const Mask& mask, std::uint8_t value) {
     Grid<float> d(mask.width, mask.height);
     for (std::size_t i = 0; i < mask.v.size(); ++i)
         d.v[i] = mask.v[i] == value ? 0.0f : kFar;
-    const std::size_t longest = std::size_t(std::max(mask.width, mask.height));
-    std::vector<float> line;
-    std::vector<int> roots(longest);
-    std::vector<float> bounds(longest + 1);
-    for (int x = 0; x < d.width; ++x) {
-        line.resize(std::size_t(d.height));
-        for (int y = 0; y < d.height; ++y)
-            line[std::size_t(y)] = d.at(x, y);
-        distanceAlong(line, roots, bounds);
-        for (int y = 0; y < d.height; ++y)
-            d.at(x, y) = line[std::size_t(y)];
-    }
-    for (int y = 0; y < d.height; ++y) {
-        line.assign(d.v.begin() + std::ptrdiff_t(d.index(0, y)), d.v.begin() + std::ptrdiff_t(d.index(0, y) + std::size_t(d.width)));
-        distanceAlong(line, roots, bounds);
-        std::ranges::copy(line, d.v.begin() + std::ptrdiff_t(d.index(0, y)));
-    }
+    const int height = d.height, width = d.width;
+    parallelFor((width + kStripColumns - 1) / kStripColumns, [&](int strip) {
+        const int left = strip * kStripColumns, columns = std::min(kStripColumns, width - left);
+        Envelope e{std::size_t(height)};
+        std::vector<float> copy(std::size_t(columns) * std::size_t(height));
+        for (int y = 0; y < height; ++y)
+            for (int c = 0; c < columns; ++c)
+                copy[std::size_t(c) * std::size_t(height) + std::size_t(y)] = d.at(left + c, y);
+        for (int c = 0; c < columns; ++c)
+            distanceAlong(&copy[std::size_t(c) * std::size_t(height)], height, e);
+        for (int y = 0; y < height; ++y)
+            for (int c = 0; c < columns; ++c)
+                d.at(left + c, y) = copy[std::size_t(c) * std::size_t(height) + std::size_t(y)];
+    });
+    parallelFor((height + kRowsAJob - 1) / kRowsAJob, [&](int job) {
+        Envelope e{std::size_t(width)};
+        for (int y = job * kRowsAJob; y < std::min(height, (job + 1) * kRowsAJob); ++y)
+            distanceAlong(&d.at(0, y), width, e);
+    });
     return d;
+}
+
+// The allowed pixels further than `limit` from every pixel `allowed` leaves out, `limit` being a squared distance: the radius's
+// square, or less where the seed is nearer a wall. Its distance grid is freed on return, before the next is made, so Gap
+// Tolerance never holds two at once.
+Mask roomyPart(const Mask& allowed, const QPoint& seed, float radius, float& limit) {
+    const Grid<float> toWall = squaredDistanceTo(allowed, 0);
+    limit = std::min(radius * radius, toWall.at(seed.x(), seed.y()) - 1.0f);
+    Mask roomy(allowed.width, allowed.height);
+    for (std::size_t i = 0; i < roomy.v.size(); ++i)
+        roomy.v[i] = allowed.v[i] && toWall.v[i] > limit;
+    return roomy;
+}
+
+// The allowed pixels within `reach` of the core.
+Mask nearTheCore(const Mask& allowed, const Mask& core, float reach) {
+    const Grid<float> toCore = squaredDistanceTo(core, 1);
+    Mask near(allowed.width, allowed.height);
+    for (std::size_t i = 0; i < near.v.size(); ++i)
+        near.v[i] = allowed.v[i] && toCore.v[i] <= reach * reach;
+    return near;
 }
 
 // Gap Tolerance: the area is first found as if the lines around it were thicker by half the gap, so it can't pass through a gap
 // that narrow, and then grows back out to the lines. A click in a place narrower than that still fills it.
 Mask fillClosingGaps(const Mask& allowed, const QPoint& seed, int gap, bool eight) {
-    const Grid<float> toWall = squaredDistanceTo(allowed, 0);
     const float radius = float(gap + 1) / 2.0f;
-    const float limit = std::min(radius * radius, toWall.at(seed.x(), seed.y()) - 1.0f);
-    Mask roomy(allowed.width, allowed.height);
-    for (std::size_t i = 0; i < roomy.v.size(); ++i)
-        roomy.v[i] = allowed.v[i] && toWall.v[i] > limit;
-    const Mask core = floodFrom(roomy, seed, eight);
-    const Grid<float> toCore = squaredDistanceTo(core, 1);
+    float limit = 0.0f;
+    const Mask core = floodFrom(roomyPart(allowed, seed, radius, limit), seed, eight);
     const float back = std::sqrt(std::max(limit, 0.0f)) + 1.0f;
-    Mask near(allowed.width, allowed.height);
-    for (std::size_t i = 0; i < near.v.size(); ++i)
-        near.v[i] = allowed.v[i] && toCore.v[i] <= back * back;
-    return floodFrom(near, seed, eight);
+    return floodFrom(nearTheCore(allowed, core, back), seed, eight);
 }
 
 // The region's pixels with a neighbour outside it.
@@ -230,12 +282,33 @@ std::uint16_t softEdge(const Mask& region, int x, int y) {
     return std::uint16_t((inside * SelectionMask::kOne + 8) / 16);
 }
 
+// 1 where row y's pixel has a pixel of the area in its 3 × 3 neighbourhood, so softEdge is asked only where it can give more
+// than 0. `column` is scratch the row's width.
+void nearTheArea(const Mask& region, int y, std::vector<std::uint8_t>& column, std::vector<std::uint8_t>& out) {
+    const std::size_t width = column.size();
+    const std::uint8_t* here = &region.v[region.index(0, y)];
+    const std::uint8_t* above = y > 0 ? here - region.width : here;
+    const std::uint8_t* below = y + 1 < region.height ? here + region.width : here;
+    for (std::size_t x = 0; x < width; ++x)
+        column[x] = here[x] | above[x] | below[x];
+    out[0] = column[0] | (width > 1 ? column[1] : 0);
+    for (std::size_t x = 1; x + 1 < width; ++x)
+        out[x] = column[x - 1] | column[x] | column[x + 1];
+    if (width > 1)
+        out[width - 1] = column[width - 2] | column[width - 1];
+}
+
 SelectionMask toSelection(const Mask& region, bool antialias) {
     SelectionMask mask(QSize(region.width, region.height));
     std::vector<std::uint16_t> row(std::size_t(region.width));
+    std::vector<std::uint8_t> column(std::size_t(region.width)), near(std::size_t(region.width));
     for (int y = 0; y < region.height; ++y) {
+        if (antialias)
+            nearTheArea(region, y, column, near);
         for (int x = 0; x < region.width; ++x)
-            row[std::size_t(x)] = region.at(x, y) ? std::uint16_t(SelectionMask::kOne) : antialias ? softEdge(region, x, y) : 0;
+            row[std::size_t(x)] = region.at(x, y)                     ? std::uint16_t(SelectionMask::kOne)
+                                  : antialias && near[std::size_t(x)] ? softEdge(region, x, y)
+                                                                      : 0;
         mask.writeRow(y, 0, region.width, row.data());
     }
     mask.squeeze();

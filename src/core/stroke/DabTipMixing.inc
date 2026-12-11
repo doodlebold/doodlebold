@@ -301,6 +301,7 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
     m_dabMemory = static_cast<float>(memoryFor(dab));
     m_lastDabPressure = dab.pressure;
     m_lastDabCentre = m_stamps[dab.first + dab.count / 2].centre;
+    // Its Blending doesn't follow pressure (shapeMarker); with Blending pressure on, its share follows the ceiling instead.
     m_dabShare = moving ? 0.0f : static_cast<float>(brushShare(dab.pressure, picked[3]));
     if (m_mixing.shareByCeiling > 0.0) {  // pressure's part of the ceiling, not Density's
         double ceiling = std::clamp(dab.ceiling / std::max(m_tip.density, 1e-6), 0.0, 1.0);
@@ -318,12 +319,16 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
     // carry takes more of the mix the more stamps an event brings).
     // Above Blending 50 % the carry follows what's under it sooner.
     const double keepFaster = 1.0 + (kMarkerKeepFasterAt100 - 1.0) * std::clamp((m_mixing.blending - 0.5) / 0.5, 0.0, 1.0);
-    // Laid in groups, a group keeps Persistence to kMarkerKeepPerStamp a stamp, as the dabs before it did.
-    double perStamps = kMarkerKeepPerStamp * static_cast<double>(dab.count);
+    // Laid in groups, a group keeps Persistence to kMarkerKeepPerStamp a stamp, as the dabs before it did. A stamp counts by its weight,
+    // so stamps closer than their spacing count for the distance they cover: at the lift the stabilizer catches up in dabs a pixel or
+    // so apart, each of one stamp, and counted whole they took the colour toward the brush colour, so the stroke brightened there.
+    double perStamps = kMarkerKeepPerStamp * dab.steps;
     if (laysEvents()) {  // each stamp counted by its spacing against the old, to kMarkerKeepSpacingPower
         perStamps = 0.0;
-        for (std::size_t k = 0; k < dab.count; ++k)
-            perStamps += kMarkerKeepPerStamp * maths::pow(spacingRatio(m_stamps[dab.first + k]), kMarkerKeepSpacingPower);
+        for (std::size_t k = 0; k < dab.count; ++k) {
+            const Stamp& stamp = m_stamps[dab.first + k];
+            perStamps += kMarkerKeepPerStamp * stamp.weight * maths::pow(spacingRatio(stamp), kMarkerKeepSpacingPower);
+        }
     }
     // Laid in groups, a group of more stamps lets go of a little more each stamp (kMarkerKeepCountPower).
     const double byCount = laysEvents() ? maths::pow(static_cast<double>(dab.count), kMarkerKeepCountPower - 1.0) : 1.0;
@@ -415,9 +420,9 @@ double DabPainter::mixingAt(double pressure) const {
 // Blending 50 %. At Blending 0 the two are the same.
 double DabPainter::brushShare(double pressure, double pickedAlpha) const {
     double rest = 1.0 - mixingAt(pressure);
-    if (m_mixing.kind == TipMixing::Kind::Marker && m_mixing.blending > 0.5) {
-        const auto& curve = kMarkerBlendingCurveAbove50;
-        const double b = std::min(m_mixing.blending, curve.back().first);
+    if (m_mixing.kind == TipMixing::Kind::Marker) {
+        const auto& curve = kMarkerBlendingCurve;
+        const double b = std::clamp(m_mixing.blending, curve.front().first, curve.back().first);
         double power = curve.back().second;
         for (std::size_t i = 0; i + 1 < curve.size(); ++i)
             if (b <= curve[i + 1].first) {

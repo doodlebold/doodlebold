@@ -4,7 +4,9 @@
 #include "core/effects/EffectSession.h"
 #include "core/selection/SelectionOps.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cmath>
 #include <numbers>
 #include <optional>
@@ -288,6 +290,93 @@ TEST(EffectRender, MotionBlurStreaksAlongItsAngleOnly) {
     const TiledImage up = renderEffect(s, settings(EffectKind::MotionBlur, {90, 20}));
     EXPECT_GT(alpha(up, 64, 72), 0.03f);
     EXPECT_EQ(up.pixel(72, 64)[3], 0);
+}
+
+namespace {
+
+// Several tiles each way and not a whole number of them, so that Motion Blur reads across tiles and past the canvas's edge.
+const QSize kStreakCanvas(203, 141);
+constexpr std::uint64_t kFnvStart = 0xcbf29ce484222325;
+constexpr std::uint64_t kFnvPrime = 0x100000001b3;
+
+// Made from integers only: half transparent red over the top left corner, an opaque ring, an alpha ramp to the right edge, and
+// dots of varying colour and alpha along the bottom edge, on transparency.
+TiledImage streakGround() {
+    QImage pic(kStreakCanvas, QImage::Format_ARGB32);
+    pic.fill(Qt::transparent);
+    for (int y = 0; y < pic.height(); ++y)
+        for (int x = 0; x < pic.width(); ++x) {
+            const int dx = x - 90, dy = y - 70;
+            const int d2 = dx * dx + dy * dy;
+            if (x < 50 && y < 40)
+                pic.setPixel(x, y, qRgba(200, 40, 40, 128));
+            else if (d2 > 25 * 25 && d2 <= 40 * 40)
+                pic.setPixel(x, y, qRgba(20, 30, 160, 255));
+            else if (x >= 150 && y >= 20 && y < 110)
+                pic.setPixel(x, y, qRgba(40, 170, 60, (x - 150) * 255 / 52));
+            else if (y >= 130 && (x * 7 + y * 13) % 11 == 0)
+                pic.setPixel(x, y, qRgba(x % 256, (y * 5) % 256, 90, 60 + x % 190));
+        }
+    TiledImage image(kStreakCanvas);
+    image.writeImage(pic, {0, 0});
+    return image;
+}
+
+// A soft ramp over the left half, and all of a block on the right reaching the bottom edge.
+SelectionMask streakSelection() {
+    SelectionMask m(kStreakCanvas);
+    std::vector<std::uint16_t> row(static_cast<std::size_t>(kStreakCanvas.width()));
+    for (int y = 0; y < kStreakCanvas.height(); ++y) {
+        for (int x = 0; x < kStreakCanvas.width(); ++x) {
+            const int ramp = x < 100 && y > 10 ? x * SelectionMask::kOne / 100 : 0;
+            row[static_cast<std::size_t>(x)] = static_cast<std::uint16_t>(x >= 140 && y >= 60 ? SelectionMask::kOne : ramp);
+        }
+        m.writeRow(y, 0, kStreakCanvas.width(), row.data());
+    }
+    m.squeeze();
+    return m;
+}
+
+// FNV-1a over the stored tiles, in order of their place, and every channel of each.
+std::uint64_t checksum(const TiledImage& image) {
+    std::vector<std::pair<TileCoord, const Tile*>> tiles;
+    for (const auto& [c, t] : image.tiles())
+        tiles.emplace_back(c, t.get());
+    std::ranges::sort(tiles,
+                      [](const auto& a, const auto& b) { return std::pair(a.first.y, a.first.x) < std::pair(b.first.y, b.first.x); });
+    std::uint64_t h = kFnvStart;
+    const auto add = [&h](std::uint64_t v) { h = (h ^ v) * kFnvPrime; };
+    for (const auto& [c, t] : tiles) {
+        add(std::uint64_t(std::uint32_t(c.x)));
+        add(std::uint64_t(std::uint32_t(c.y)));
+        for (const Channel v : t->px)
+            add(v);
+    }
+    return h;
+}
+
+std::uint64_t motionChecksum(const EffectSource& s, std::initializer_list<int> angles, std::initializer_list<int> distances) {
+    std::uint64_t h = kFnvStart;
+    for (const int angle : angles)
+        for (const int distance : distances)
+            h = (h ^ checksum(renderEffect(s, settings(EffectKind::MotionBlur, {double(angle), double(distance)})))) * kFnvPrime;
+    return h;
+}
+
+}
+
+// Recorded with the code that looked up each sample's tile in the layer: reading each tile's neighbourhood once must give the
+// same pixels, tile for tile.
+TEST(EffectRender, MotionBlurMatchesItsRecordedChecksums) {
+    EffectSource s;
+    s.pixels = streakGround();
+    s.canvas = kStreakCanvas;
+    EXPECT_EQ(motionChecksum(s, {0, 33, -90, 135, 180}, {1, 7, 50, 200}), 0xe6fbac3e3b4ff117ull);
+    s.selection = streakSelection();
+    EXPECT_EQ(motionChecksum(s, {33, -90}, {7, 200}), 0xd9919dd3800a391dull) << "with a selection";
+    s.selection.reset();
+    s.keepAlpha = true;
+    EXPECT_EQ(motionChecksum(s, {135}, {50, 200}), 0x7bb89f1b33c8b699ull) << "with Preserve Opacity";
 }
 
 TEST(EffectRender, RadialBlurStreaksTowardsTheCentre) {

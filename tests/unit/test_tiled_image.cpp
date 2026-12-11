@@ -3,7 +3,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <functional>
+#include <map>
+#include <memory>
+#include <utility>
+#include <vector>
 
 using namespace doodlebold;
 
@@ -30,6 +36,84 @@ TEST(TiledImage, CopiesShareTilesUntilWritten) {
     EXPECT_EQ(a.tileShared(1, 1), b.tileShared(1, 1));
     EXPECT_EQ(toUnorm8(a.pixel(0, 0))[2], 255);
     EXPECT_EQ(toUnorm8(b.pixel(0, 0))[0], 255);
+}
+
+namespace {
+
+// Every tile's pixels by its place; a tile kept with no pixels counts as one.
+std::map<std::pair<int, int>, std::array<Channel, Tile::kValues>> tilesOf(const TiledImage& img) {
+    std::map<std::pair<int, int>, std::array<Channel, Tile::kValues>> out;
+    for (const auto& [coord, tile] : img.tiles())
+        out[{coord.x, coord.y}] = tile ? tile->px : std::array<Channel, Tile::kValues>{};
+    return out;
+}
+
+// Painted over most of four tiles, with one tile kept that holds nothing (for squeeze to drop).
+TiledImage paintedForCopies() {
+    TiledImage img(QSize(200, 130));
+    img.fill(QRect(10, 10, 100, 100), Qt::blue);
+    img.setTile(3, 0, std::make_shared<Tile>());
+    return img;
+}
+
+}
+
+TEST(TiledImage, ACopySharesTheListUntilOneOfThemIsWritten) {
+    TiledImage a = paintedForCopies();
+    TiledImage b = a;
+    EXPECT_EQ(&a.tiles(), &b.tiles());
+    b.setTile(3, 1, nullptr);  // nothing there to remove: no write
+    EXPECT_EQ(&a.tiles(), &b.tiles());
+    b.fill(QRect(150, 100, 4, 4), Qt::red);
+    EXPECT_NE(&a.tiles(), &b.tiles());
+    EXPECT_EQ(a.tileShared(0, 0), b.tileShared(0, 0));
+    EXPECT_EQ(a.tileShared(2, 1), nullptr);
+}
+
+TEST(TiledImage, EveryWriterLeavesACopyAsItWas) {
+    const std::vector<std::pair<const char*, std::function<void(TiledImage&)>>> writers = {
+        {"writableTile", [](TiledImage& t) { t.writableTile(0, 0)->px[0] = 1; }},
+        {"writableTile, a new place", [](TiledImage& t) { t.writableTile(2, 1)->px[3] = 1; }},
+        {"writableExistingTile", [](TiledImage& t) { t.writableExistingTile(1, 1)->px[0] = 1; }},
+        {"freshExistingTile",
+         [](TiledImage& t) {
+             TilePtr from;
+             Tile* fresh = t.freshExistingTile(1, 0, from);
+             *fresh = *from;
+             fresh->px[0] = 1;
+         }},
+        {"setTile", [](TiledImage& t) { t.setTile(0, 0, std::make_shared<Tile>()); }},
+        {"setTile to nothing", [](TiledImage& t) { t.setTile(1, 1, nullptr); }},
+        {"fill", [](TiledImage& t) { t.fill(QRect(5, 5, 90, 90), Qt::green); }},
+        {"fill with transparency", [](TiledImage& t) { t.fill(Qt::transparent); }},
+        {"writeImage",
+         [](TiledImage& t) {
+             QImage picture(70, 70, QImage::Format_RGBA8888_Premultiplied);
+             picture.fill(Qt::yellow);
+             t.writeImage(picture, {20, 20});
+         }},
+        {"squeeze", [](TiledImage& t) { t.squeeze(); }},
+        {"clear", [](TiledImage& t) { t.clear(); }},
+    };
+    for (const auto& [name, write] : writers) {
+        TiledImage written = paintedForCopies();
+        const TiledImage kept = written;
+        const auto before = tilesOf(kept);
+        write(written);
+        EXPECT_NE(tilesOf(written), before) << name;
+        EXPECT_EQ(tilesOf(kept), before) << name;
+    }
+}
+
+TEST(TiledImage, AnImageMovedFromIsEmptyAndCanBeWritten) {
+    TiledImage from = paintedForCopies();
+    const TiledImage to = std::move(from);
+    EXPECT_FALSE(to.isEmpty());
+    EXPECT_TRUE(from.isEmpty());  // NOLINT(bugprone-use-after-move): what a moved-from image holds is the point
+    EXPECT_EQ(from.writableExistingTile(0, 0), nullptr);
+    from.fill(QRect(0, 0, 4, 4), Qt::red);
+    EXPECT_EQ(toUnorm8(from.pixel(1, 1))[0], 255);
+    EXPECT_EQ(toUnorm8(to.pixel(20, 20))[2], 255);
 }
 
 TEST(TiledImage, ImageRoundTripAndPartialEdges) {
@@ -166,4 +250,44 @@ TEST(TiledImage, PremultipliedFillKeepsColourWithinAlpha) {
     const QImage out = img.toImage();
     EXPECT_EQ(qAlpha(out.pixel(0, 0)), 77);
     EXPECT_EQ(qRed(out.pixel(0, 0)), 77);
+}
+
+// A fill puts one tile at every place it covers whole; the canvas's edge tiles, covered in part, are their own. Every pixel is what a
+// fill a pixel at a time gives: the colour on the canvas, nothing past its edge.
+TEST(TiledImage, AFillSharesOneTileWhereItCoversTilesWhole) {
+    TiledImage img(QSize(200, 130));  // 3 × 2 whole tiles; the right column and the bottom row in part
+    const QColor colour(40, 90, 200, 128);
+    img.fill(colour);
+    const TilePtr shared = img.tileShared(0, 0);
+    for (int ty = 0; ty < 2; ++ty)
+        for (int tx = 0; tx < 3; ++tx)
+            EXPECT_EQ(img.tileShared(tx, ty), shared);
+    EXPECT_NE(img.tileShared(3, 0), shared);
+    EXPECT_NE(img.tileShared(0, 2), shared);
+    const std::array<Channel, 4> v = TiledImage::premultiplied(colour);
+    for (int y = 0; y < img.tilesY() * Tile::kSize; ++y)
+        for (int x = 0; x < img.tilesX() * Tile::kSize; ++x)
+            ASSERT_EQ(img.pixel(x, y), (img.rect().contains(x, y) ? v : std::array<Channel, 4>{})) << x << "," << y;
+}
+
+// The tile a fill shares is never written in place: each way of making a tile writable gives that place its own.
+TEST(TiledImage, WritingAFilledTileChangesOnlyThatPlace) {
+    TiledImage img(QSize(256, 128));
+    img.fill(Qt::blue);
+    const TilePtr shared = img.tileShared(0, 0);
+    const Tile before = *shared;
+    img.writableTile(0, 0)->px[0] = 1;
+    img.writableExistingTile(1, 0)->px[0] = 1;
+    TilePtr from;
+    Tile* fresh = img.freshExistingTile(2, 0, from);
+    EXPECT_EQ(from, shared);
+    *fresh = *from;
+    fresh->px[0] = 1;
+    EXPECT_EQ(shared->px, before.px);
+    for (int tx = 0; tx < 3; ++tx)
+        EXPECT_NE(img.tileShared(tx, 0), shared);
+    for (int tx = 3; tx < 4; ++tx)
+        EXPECT_EQ(img.tileShared(tx, 0), shared);
+    for (int tx = 0; tx < 4; ++tx)
+        EXPECT_EQ(img.tileShared(tx, 1), shared);
 }

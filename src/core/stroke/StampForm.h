@@ -45,6 +45,9 @@ public:
     static float blotShapeOver(float distance, float radius, float eaten, int edge, BlotWindow window = BlotWindow::Stamp);
     // How far from its centre the cone of a stamp of `radius` reaches, in px: blotShape is 0 from there on.
     static float blotConeReach(float radius);
+    // The window blotShapeOver takes what's left of the cone through: 0 at its foot and below, 1 at its top and above.
+    static float blotWindowFoot(int edge, BlotWindow window);
+    static float blotWindowTop(int edge, BlotWindow window);
     // What blotShape comes to at canvas pixel (x, y), for every stamp there: what the picture eats, and where blotShape
     // is sure to be 0, or 1, as shares of a stamp's cone's reach, kBlotSureMargin clear of where it changes, so a stamp is settled
     // from its squared distance without the square root.
@@ -68,7 +71,9 @@ public:
             return wholeTo > 0.0f && distanceSquared <= whole * whole ? BlotSettled::Whole : BlotSettled::Unsure;
         }
     };
-    BlotSure blotSureAt(int x, int y, int edge, BlotWindow window = BlotWindow::Stamp) const;
+    // Into `sure`, not returned: returned, its first two floats come back packed in one register by way of the stack, a load that waits
+    // on the two stores before it, at every pixel the Marker lays.
+    void blotSureAt(int x, int y, int edge, BlotWindow window, BlotSure& sure) const;
     // blotSureAt for `count` pixels of row y from x on, each pixel's three numbers at its place in `eaten`, `nothingFrom` and `wholeTo`.
     void blotSureRow(int x, int y, int count, int edge, BlotWindow window, float* eaten, float* nothingFrom, float* wholeTo) const;
     // How far from the centre of a stamp of `radius` the picture can reach: its corners.

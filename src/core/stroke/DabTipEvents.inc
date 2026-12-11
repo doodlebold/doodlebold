@@ -16,6 +16,11 @@ bool DabPainter::laysEvents() const {  // the Marker's own laying: not every too
     return m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour && (!m_tip.form || hairs);
 }
 
+bool DabPainter::keepsWhole() const {
+    return m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour && m_markerCell == 0 && m_tip.form &&
+           m_tip.form->fixedToCanvas();
+}
+
 // The Marker laid a pen event at a time: one mask a group, each pixel's top never falling. The soft Shapes' edge sits
 // kMarkerEdgeShiftSmall / Large px further in, between these radii.
 constexpr std::array<float, 4> kMarkerEdgeShiftSmall{0.2f, 0.9f, 0.9f, 0.5f};

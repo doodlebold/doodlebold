@@ -253,15 +253,15 @@ TEST(NewCanvasDialogTest, ShowsItIsWorkingOnlyForALargeCanvas) {
     EXPECT_EQ(large.result(), QDialog::Accepted);
 
     v.pixels = QSize(2000, 2000);
-    NewCanvasDialog small(QStringLiteral("NewCanvas2"), v, defaultCanvasPresets());
+    NewCanvasDialog smallDialog(QStringLiteral("NewCanvas2"), v, defaultCanvasPresets());
     bool asked = false;
-    small.createWhileShowing = [&asked](const NewCanvasAnswer&, const std::function<void()>&) { asked = true; };
-    small.show();
-    small.accept();
+    smallDialog.createWhileShowing = [&asked](const NewCanvasAnswer&, const std::function<void()>&) { asked = true; };
+    smallDialog.show();
+    smallDialog.accept();
     QCoreApplication::processEvents();
-    EXPECT_EQ(small.findChild<QProgressBar*>(QStringLiteral("newCanvasWorking")), nullptr);
+    EXPECT_EQ(smallDialog.findChild<QProgressBar*>(QStringLiteral("newCanvasWorking")), nullptr);
     EXPECT_FALSE(asked);
-    EXPECT_EQ(small.result(), QDialog::Accepted);
+    EXPECT_EQ(smallDialog.result(), QDialog::Accepted);
 }
 
 TEST(NewCanvasDialogTest, ShowsTheValuesItWasGivenAndItsReadouts) {
@@ -916,7 +916,7 @@ TEST_F(FileUiTest, SaveAsPictureAsksForItsOptionsOnceAndRemembersThem) {
     EXPECT_EQ(files->optionsAsked, 1);
     QFile f(path("shot.jpg"));
     ASSERT_TRUE(f.open(QIODevice::ReadOnly));
-    const qint64 small = f.size();
+    const qint64 smallSize = f.size();
     f.close();
     EXPECT_TRUE(d->lostData());
 
@@ -925,7 +925,7 @@ TEST_F(FileUiTest, SaveAsPictureAsksForItsOptionsOnceAndRemembersThem) {
     EXPECT_EQ(files->optionsAsked, 1);
     EXPECT_EQ(files->saveAsked, 1);
     ASSERT_TRUE(f.open(QIODevice::ReadOnly));
-    EXPECT_EQ(f.size(), small);
+    EXPECT_EQ(f.size(), smallSize);
     f.close();
 
     files->saveAnswer = path("other.jpg");

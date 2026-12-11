@@ -319,6 +319,29 @@ void addSettings(std::vector<Case>& cases) {
         blots.name = QStringLiteral("settings/marker-%1-blots").arg(sizeName(px));
         cases.push_back(blots);
     }
+    // And on a soft Shape, the 2nd, at a size where its blot was once held inside its round stamp on a hard line: on an empty layer,
+    // and over the field, where a pixel it covers in part shows what's under.
+    constexpr int kSoftBlotsPx = 500, kSecondShape = 1;
+    for (const QString& layer : {QString(), QStringLiteral("field-3k.png")}) {
+        Case soft = gridCase(ToolType::Marker, kSoftBlotsPx, 4, layer);
+        soft.form = QStringLiteral("Blots");
+        soft.adjust = [](BrushSettings& s) { s.edge = kSecondShape; };
+        soft.name = QStringLiteral("settings/marker-%1-blots-shape2-%2")
+                        .arg(sizeName(kSoftBlotsPx), layer.isEmpty() ? QStringLiteral("empty") : QStringLiteral("painted"));
+        cases.push_back(soft);
+    }
+    // The Marker above Blending 50, where kMarkerBlendingCurve sets how fast its colour falls away, at a painter's own 75: on an
+    // empty layer, and over the field.
+    constexpr int kHighBlendingPx = 600, kHighBlending = 75;
+    for (const QString& layer : {QString(), QStringLiteral("field-3k.png")}) {
+        Case high = gridCase(ToolType::Marker, kHighBlendingPx, 4, layer);
+        high.adjust = [](BrushSettings& s) { s.blending = kHighBlending; };
+        high.name = QStringLiteral("settings/marker-%1-blending%2-%3")
+                        .arg(sizeName(kHighBlendingPx))
+                        .arg(kHighBlending)
+                        .arg(layer.isEmpty() ? QStringLiteral("empty") : QStringLiteral("painted"));
+        cases.push_back(high);
+    }
     for (const int px : {50, 600}) {
         Case bristle = gridCase(ToolType::Brush, px, 4, QStringLiteral("field-3k.png"));
         bristle.form = QStringLiteral("Flat Bristle");

@@ -66,20 +66,88 @@ The four Shapes on the C at Sharpness 50, before -> after:
 
 The Marker's 35 readings went 5.970 -> 5.938: two better (its blot maps' ramps on the 1st and 3rd Shapes), none worse.
 
-### `kMarkerBlendingCurveAbove50`
+### `kMarkerBlendingCurve`
 
-**What it does.** Above Blending 50 % the Marker's brush colour falls away faster, and what it carries follows what's under it
-sooner: the reference's Marker at the Pastel settings carries far more of the field than the shared curve gives.
+**What it does.** The Marker's own Blending curve, in place of the shared one (`kBlendingCurve`, 1.6, which the Brush's dabs and
+Water Color use). Its brush colour falls away faster with Blending, and what it carries follows what's under it sooner: the
+reference's Marker keeps far more of what's under it than the shared curve gives.
 
-**How it was chosen.** Fitted on the reference's plain C stroke over the field at Blending 60, 70, 85, 95 and 100 %, all else at
-the Pastel settings: the curve's power at each of these Blendings, straight between them and held above the last, and the
-carry's keep per stamp, its power rising evenly to 1.3 times at 100 %.
+**How it was chosen.** The power of what Blending leaves, at each Blending, straight between the points, held below the first and
+above the last. Above 50 it was refitted when the Marker's Blending stopped following pressure (its colour's share follows the
+ceiling instead, `kMarkerColourShareByCeiling`). From 0 to 60 one power, the first point's, was fitted afterwards (below).
 
-| Blending | 60 % | 70 % | 85 % | 95 % | 100 % |
+The readings are the reference's Marker at a painter's own settings on a blot map, Blending changed alone. They are 250 pen events
+20 px apart along a level line, all at 1.0 or all at 0.3, with Blending pressure on and off. The lines are over black, for the brush
+colour's blue at x 1000 to 5000, and over grey (128), for the ground's share of the colour.
+
+- **How each point was fitted:** the power whose four lines over black come closest with Blending pressure on (the Marker's start).
+  Where two powers are within 2 levels there, the one closer on all four lines was taken.
+- **Blending pressure on and off pull apart a little:** off, the lines want a power about 0.1 lower.
+
+| Blending | 60 % | 70 % | 75 % | 85 % | 95 % |
 | --- | --- | --- | --- | --- | --- |
-| Levels off | 3.83 | 3.53 | 2.69 | 2.45 | 4.38 |
+| Power | 1.95 | 1.9 | 1.85 | 1.8 | 1.7 |
+| Levels off, the 10 readings with Blending pressure on | 28 | 17 | 16 | 9 | 5 |
+| Levels off, all 20 | 75 | 61 | 41 | 21 | 8 |
+| Most apart over grey, ground's share | 5 % | 5 % | 4 % | 2 % | 1 % |
 
-That's against 28.18 at 85 % with the shared curve. Every Marker reading at 50 % or less is as it was.
+- **Tried at each:**
+  - 60: 1.2 to 2.3;
+  - 70: 1.2 to 2.3;
+  - 75: 1.6 to 2.2;
+  - 85: 1.4 to 3.3;
+  - 95: 1.0 to 7.0.
+- **The curve before the refit:** 2.6 / 2.7 / 3.3 / 7.0 at 60 / 70 / 85 / 95, fitted on the reference's plain C stroke over the field
+  while Blending followed pressure. It was 485 / 555 / 570 / 364 / 73 levels off these lines at 60 / 70 / 75 / 85 / 95.
+  - It was fitted with the carry's keep per stamp, whose power rises evenly to 1.3 times at 100 % (`kMarkerKeepFasterAt100`). That
+    is unchanged.
+- **A transparent colour** keeps Blending following pressure, but shares this curve. No reading covers it.
+- **Above 95:** the reference lays almost nothing, and nothing at all from 99 (no pixel changes over black or grey). Held at 1.7 the
+  curve does the same: at 98 about 2.4 million pixels change, by 1 level at most, and at 99 and 100 none, as in the reference.
+**Below 60: one power, 1.95, held from the first point.** The Marker went through the shared curve up to Blending 50, and its lines
+there were 8 to 16 levels brighter than the reference's. The shared curve was set by the Brush (white at Blending 50 over red lays a
+third of the brush colour, `MixingRules.BlendingFiftyGivesAThirdOfTheBrushColour`), not by a Marker reading. Blending 51 to 59, once
+straight from 1.6 to 1.95, is now 1.95 too. The reference's lines at Blending 0, 10, 25, 40 and 50 are the same eight
+as above (full and 0.3, Blending pressure on and off, over black and grey).
+
+- **How it was fitted:** the one power closest on all eight lines at 25, 40 and 50 together, summed over black and over grey. It
+  isn't the rule above (closest with Blending pressure on), as that doesn't hold below 50. There the lines with Blending pressure
+  on are left too blue by something else: at Blending 0, where no power changes anything, their light line is 117 against 104 to
+  105 at the end. With that rule the power would climb to cover it, from 2.05 at 50 to 3 or more at 10, and the lines without
+  Blending pressure would move away from the reference's.
+
+  | Power at 25, 40 and 50 | Levels off over black, 60 readings | % off over grey, 60 readings |
+  | --- | --- | --- |
+  | 1.6 (the shared curve) | 615 | 406 |
+  | 1.8 | 364 | 239 |
+  | 1.9 | 265 | 180 |
+  | 1.95 | 245 | 179 |
+  | 2.0 | 259 | 184 |
+  | 2.05 | 269 | 190 |
+
+- **How close each Blending lands with 1.95.** Levels off over black are the blue at x 1000 to 5000, all eight lines; over grey, the
+  ground's share:
+
+  | Blending | 0 | 10 | 25 | 40 | 50 |
+  | --- | --- | --- | --- | --- | --- |
+  | Levels off over black, the shared curve | 113 | 138 | 176 | 213 | 226 |
+  | Levels off over black, 1.95 | 113 | 113 | 102 | 73 | 70 |
+  | % off over grey, the shared curve | 78 | 90 | 117 | 138 | 151 |
+  | % off over grey, 1.95 | 78 | 76 | 70 | 54 | 55 |
+
+- **At Blending 50, blue over black at x 1000 to 5000:**
+
+  | Line | The reference's | Shared curve | 1.95 |
+  | --- | --- | --- | --- |
+  | full, Blending pressure on | 51 / 84 / 100 / 107 / 111 | 67 / 100 / 112 / 117 / 119 | 56 / 87 / 100 / 107 / 110 |
+  | 0.3, Blending pressure on | 21 / 39 / 49 / 53 / 55 | 37 / 57 / 65 / 68 / 70 | 29 / 47 / 55 / 58 / 59 |
+  | full, Blending pressure off | 77 / 96 / 106 / 110 / 112 | 87 / 107 / 115 / 118 / 120 | 73 / 94 / 104 / 108 / 110 |
+  | 0.3, Blending pressure off | 83 / 101 / 107 / 109 / 109 | 93 / 110 / 114 / 115 / 115 | 79 / 99 / 103 / 105 / 105 |
+
+- **What's left:** the 0.3 line with Blending pressure on still carries too much of the brush colour at every Blending below 60,
+  more the lower it goes: 4 to 8 levels at 50, and at Blending 0, 87 / 111 / 116 / 117 / 117 against 57 / 90 / 101 / 104 / 105.
+  That is `kMarkerColourShareByCeiling`'s part, fitted at 75.
+- **Blending 60 and above are unchanged:** their points are the same, and the saved Marker cases at 75 keep their checksums.
 
 ### `kMarkerSpacingDiameter`
 
@@ -105,7 +173,14 @@ kMarkerSpacingLeast of it at large sizes.
 ### `kMarkerKeepPerStamp`
 
 **What it does.** How much of Persistence a Marker stamp's mix counts for in what the Marker carries, now that its brush colour
-goes into the carry.
+goes into the carry. A stamp counts by its weight: stamps that went closer than their spacing count for the distance they cover.
+
+At a lift the stabilizer catches up in dabs a pixel or so apart, each one stamp of weight about 0.08. Counted whole, they took the
+colour toward the brush colour over the last few pixels, and the last stamp laid it over the end of the stroke. Over black, a full
+line at Blending 75 ended 8 levels brighter than its body.
+
+Counted by weight, over the 12 recorded strokes the lift's step (the brightest of the last 200 px against 350 to 550 px back) is 2.0 on
+average and at most 4. The reference's is 2.2 and 5; it was 2.9 and 6 before. Each stroke is within a level of the reference's.
 
 **How it was chosen.** Fitted on the Marker's readings (its readings, the flat red line, the C stroke and the field):
 
@@ -143,13 +218,35 @@ Rounded to the nearest instead, 4000 px never comes to one stamp a group.
 
 ### `kMostBlotRowStamps`
 
-**What it does.** The Marker with a blot map on the 5th Shape lays a band's rows eight pixels at a time (`layBlotMarkerRow`), and keeps
+**What it does.** The Marker with a blot map, on every Shape, lays a band's rows eight pixels at a time (`layBlotMarkerRow`), and keeps
 each of the band's stamps' numbers in eight lanes for the row. This is how many stamps it keeps room for; a band with more is laid
 pixel by pixel.
 
 **How it was chosen.** It is the most stamps a Marker dab can hold, the largest of `kMarkerGroupMost` and
 `kMarkerGroupMostAntiRipple` (12), worked out from them, not a number of its own. A Marker dab is one group (`groupStamps`), and a band
 holds at most its dab's stamps, so no Marker band is turned down for how many stamps it has. The prototype kept room for 16.
+
+### `kAllLanes`
+
+**What it does.** A lane mask with all `kWideLanes` lanes set, as `_mm256_movemask_ps` gives it when every lane passes. Where all
+eight pixels of a block lay and take the colour the Marker carries, `layBlotMarkerRow` keeps each pixel's numbers and shows the eight
+at once (`markerShowEight`, the steps `showMarkerPixel` takes one pixel at a time, to the bit); any other block is shown a pixel at a
+time.
+
+**How it was chosen.** It follows from the register's width, eight floats; it is not a tuning.
+
+### `kWhollyCovered`
+
+**What it does.** The Marker with a blot map: what a pixel's whole opacity (`Reach::whole`) is set to once a stamp has covered it
+wholly. From then, over paint the pixel takes all of the Marker's colour, at any pressure. Before that, the colour goes toward the Marker's by the pixel's opacity
+over its whole opacity: the opacity it would have had if every stamp that reached it had covered it wholly.
+
+**How it was chosen.** A marker, not a tuning: −1 lies below any opacity (0 to 1), so it can't be taken for one. Without it, a pixel
+reached first by the soft edge of a stamp and then covered wholly kept its whole opacity a little above its opacity; at light pressure,
+where the opacity climbs slowly, the gap stayed, and the Marker's body over paint showed some of the ground (about a third at a
+third of full pressure, measured against the dab's top). The reference's blot-map body over paint takes the whole colour at any
+pressure. A brush shape keeps no whole opacity: the reference's brush-shape specks let the ground through below full pressure (61 %
+at 0.4), so their share stays the opacity over the dab's top.
 
 ### `kMarkerKeepCountPower`
 

@@ -100,6 +100,9 @@ Blots and Fine Blots at Strength 50, Shapes 1 and 3 at 100 px: depth 0.8 / 1.0 /
 best 1.0 / 0.05 / 0.3, the four cases 13.7 / 14.2 / 13.2 / 14.9 levels off (the 5th Shape's window and depth gave 18.2 / 17.1 /
 13.6 / 15.4).
 
+They were fitted while the Marker's blot was still held inside its round stamp (`blotOutlineMark`). It no longer is, so its blot now
+runs out through this window to the cone's end; these four cases weren't scored again, as their readings aren't in the repository.
+
 ### `kBrushBlotDepth`, `kBrushBlotFoot`, `kBrushBlotTop`
 
 The Brush's 5th Shape takes a window as its outline too, and its picture eats a little deeper. Fitted on the reference's C with

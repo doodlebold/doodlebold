@@ -6,7 +6,8 @@
 //   doodlebold_big_canvas_bench <side px> <stroke.jsonl> [--cores <n>] [--tool <name>] [--size <px>] [--stroke-only] [--no-limit]
 //                              [--usable <MiB>] [--background] [--live] [--stroke <n>] [--scale <factor>] [--min-size <percent>]
 //                              [--layer <png>] [--stabilizer <level>] [--all-pressures] [--mouse] [--dump <file>] [--frames <dir>] [--before fill-clear|painted-undone]
-//                              [--slot <file>] [--full-pressure <percent>] [--busy <n>] [--save-during <folder>]
+//                              [--slot <file>] [--library <folder>] [--full-pressure <percent>] [--busy <n>] [--save-during <folder>]
+//                              [--layer-once <png>]
 //
 // --tool and --size paint another tool (its key, "watercolor") or size in place of the 4000 px Marker;
 // --stroke-only stops after the stroke, for its memory alone; --no-limit paints it whatever memory it takes, to measure that;
@@ -15,12 +16,16 @@
 // of what the painter feels: how old the ink was when shown, the longest gap between updates that showed new ink, how long painting
 // went on after the lift, the CPU it took and the memory it held. It only runs the stroke. --stroke picks the recording's nth stroke,
 // --scale multiplies the pen's places by that factor in place of stretching them to the side given (1: as drawn), --min-size sets
-// Min Size, --layer tiles that picture over the layer first, --before does what a painter might first (see below), --stabilizer sets the level (else the app's starting one) and
+// Min Size, --layer tiles that picture over the layer first, --layer-once lays it once at the top left with the rest of the layer
+// left empty (so dabs with nothing under them and dabs over paint both occur), --before does what a painter might first (see below), --stabilizer sets the level (else the app's starting one) and
 // --all-pressures turns on pressure for size, density and blending, as a pen painter paints. --mouse plays the pen's samples as the mouse's.
 // --dump writes the layer's tiles to a file, each tile's place then its 16-bit pixels, to compare one run with another.
 // --slot paints with a painter's own tool, read from a file as tests/BenchToolSlot.h says (its tool, settings and Stabilizer, with the
 // pictures that come with Doodlebold for its tip shape and texture; --size, --stabilizer and the other settings' options given after it
-// still apply), and --full-pressure sets Options' "Full pressure at", in %.
+// still apply), and --full-pressure sets Options' "Full pressure at", in %. --library reads the slot's pictures from a painter's own
+// library folder as well (as the app's, a sub-folder for each kind of picture), for a tip shape or texture of their own. A slot
+// that names a picture the library doesn't hold, or a file that isn't a slot, stops the bench with an error: the app would paint
+// such a tool without it, so a run would time another tool than the one asked for.
 // --frames saves each update of the picture, scaled to 1000 px across, as numbered PNGs in the folder, to look at what a painter sees
 // (it slows the replay a little, so it's for the look, not for timing).
 // --busy keeps that many threads of the bench's own spinning at the interface's priority while each --live stroke plays, standing for
@@ -69,6 +74,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -141,6 +147,8 @@ struct Options {
     bool preserveOpacity = false;
     int viewLevel = 0;  // --view-level, the stroke shown as for a view zoomed out by 2^this
     std::optional<BrushSettings> slot;  // --slot, a painter's own tool in place of the tool's starting settings
+    QString library;  // --library, a painter's own library folder, for the pictures the slot names
+    bool layerOnce = false;  // --layer-once: the picture laid once, at the top left, not tiled over the layer
     int fullPressure = 100;  // --full-pressure, %: the pen's pressure that counts as full (Options)
     int busy = 0;  // --busy, threads of the bench's own kept spinning while a --live stroke plays
     QString saveDuring;  // --save-during, the folder a recovery copy is written to while a --live stroke plays
@@ -178,7 +186,10 @@ Options optionsFrom(int argc, char** argv) {
                 options.stabilizer = slot->settings.stabilizer.value_or(slot->options.stabilizer).value;
             } else {
                 std::fprintf(stderr, "--slot: %s isn't a tool slot this build reads\n", argv[i]);
+                std::exit(2);
             }
+        } else if (arg == "--library") {
+            options.library = QString::fromLocal8Bit(argv[++i]);
         } else if (arg == "--full-pressure") {
             options.fullPressure = std::atoi(argv[++i]);
         } else if (arg == "--busy") {
@@ -195,7 +206,8 @@ Options optionsFrom(int argc, char** argv) {
             options.scale = std::atof(argv[++i]);
         } else if (arg == "--min-size") {
             options.minSize = std::atoi(argv[++i]);
-        } else if (arg == "--layer") {
+        } else if (arg == "--layer" || arg == "--layer-once") {
+            options.layerOnce = arg == "--layer-once";
             options.layer = QString::fromLocal8Bit(argv[++i]);
         } else if (arg == "--dump") {
             options.dump = QString::fromLocal8Bit(argv[++i]);
@@ -439,15 +451,29 @@ void paintLive(Document& doc, const RecordedStroke& stroke, const Options& optio
     save.finish(startUs);
 }
 
-// The picture repeated over the layer, for a stroke to have paint under it on a canvas of any size.
-void tileLayer(Document& doc, const QString& path) {
+// The picture repeated over the layer, for a stroke to have paint under it on a canvas of any size; with `once`, laid once at the top
+// left.
+void tileLayer(Document& doc, const QString& path, bool once) {
     const QImage picture(path);
     if (picture.isNull())
         return;
     TiledImage* layer = doc.paintTarget(doc.currentLayerId()).value();
+    if (once) {
+        layer->writeImage(picture, {0, 0});
+        return;
+    }
     for (int y = 0; y < doc.size().height(); y += picture.height())
         for (int x = 0; x < doc.size().width(); x += picture.width())
             layer->writeImage(picture, {x, y});
+}
+
+// The first picture the slot names that the library doesn't hold, empty if it holds them all: its tip shape and its texture.
+QString missingPicture(const BrushSettings& slot, const BrushResourceLibrary& library) {
+    if (!BrushResourceLibrary::isReserved(slot.form) && !library.form(slot.form))
+        return QStringLiteral("tip shape \"%1\"").arg(slot.form);
+    if (!BrushResourceLibrary::isReserved(slot.texture) && !library.texture(slot.texture))
+        return QStringLiteral("texture \"%1\"").arg(slot.texture);
+    return {};
 }
 
 void paint(Document& doc, const RecordedStroke& stroke, const Options& options) {
@@ -478,20 +504,27 @@ void paint(Document& doc, const RecordedStroke& stroke, const Options& options) 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     if (argc < 3) {
-        std::fprintf(stderr,
-                     "usage: %s <side px> <stroke.jsonl> [--cores <n>] [--tool <name>] [--size <px>] [--stroke-only] [--no-limit] "
-                     "[--usable <MiB>] [--background] [--live] [--stroke <n>] [--scale <factor>] [--min-size <percent>] [--layer <png>] "
-                     "[--stabilizer <level>] [--all-pressures] [--dilution <%%>] [--persistence <%%>] [--blending <%%>] [--dump <file>] "
-                     "[--slot <file>] [--full-pressure <%%>] [--busy <n>] [--save-during <folder>]\n",
-                     argv[0]);
+        std::fprintf(
+            stderr,
+            "usage: %s <side px> <stroke.jsonl> [--cores <n>] [--tool <name>] [--size <px>] [--stroke-only] [--no-limit] "
+            "[--usable <MiB>] [--background] [--live] [--stroke <n>] [--scale <factor>] [--min-size <percent>] [--layer <png>] "
+            "[--stabilizer <level>] [--all-pressures] [--dilution <%%>] [--persistence <%%>] [--blending <%%>] [--dump <file>] "
+            "[--slot <file>] [--library <folder>] [--full-pressure <%%>] [--busy <n>] [--save-during <folder>] [--layer-once <png>]\n",
+            argv[0]);
         return 2;
     }
     const Options options = optionsFrom(argc, argv);
-    // A painter's own tool names its tip shape and texture: the pictures that come with Doodlebold, as the app's library holds them.
+    // A painter's own tool names its tip shape and texture: the pictures that come with Doodlebold, as the app's library holds them,
+    // and with --library the painter's own.
     QTemporaryDir ownPictures;
     std::optional<BrushResourceLibrary> library;
     if (options.slot) {
-        library.emplace(ownPictures.path());
+        library.emplace(options.library.isEmpty() ? ownPictures.path() : options.library);
+        if (const QString missing = missingPicture(*options.slot, *library); !missing.isEmpty()) {
+            std::fprintf(stderr, "--slot: its %s isn't in the library%s\n", qPrintable(missing),
+                         options.library.isEmpty() ? " (a painter's own picture needs --library <folder>)" : "");
+            return 2;
+        }
         RebuiltStroke::setResources(&*library);
     }
     if (options.cores > 0)
@@ -512,7 +545,7 @@ int main(int argc, char** argv) {
     if (options.live) {
         Document live(QSize(side, side), Qt::white);
         if (!options.layer.isEmpty())
-            tileLayer(live, options.layer);
+            tileLayer(live, options.layer, options.layerOnce);
         // --before: what a painter does first, as the app does it: the Bucket over the whole layer then Delete, or the stroke painted and undone.
         if (options.before == QLatin1String("fill-clear")) {
             check(live.fillLayer(live.currentLayerId(), Qt::white).ok(), "fill");

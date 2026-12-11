@@ -1,5 +1,8 @@
 #include "core/selection/SelectionOps.h"
+#include "core/util/CpuCores.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <numbers>
 
 #include <gtest/gtest.h>
@@ -296,4 +299,79 @@ TEST(SelectionOps, ErosionDoesNotEatIntoTheCanvasBorder) {
     EXPECT_TRUE(e == all(kCanvas));
     const SelectionMask half = erode(rectangle(kCanvas, QRectF(0, 0, 80, 100), false), 4);
     EXPECT_EQ(half.bounds(true), QRect(0, 0, 76, 100));
+}
+
+namespace {
+
+// Several tiles each way and not a whole number of them, so that Grow and Shrink leave tiles alone, work out others, and meet
+// the canvas's edge inside a tile.
+const QSize kWideCanvas(459, 331);
+constexpr std::uint64_t kFnvStart = 0xcbf29ce484222325;
+constexpr std::uint64_t kFnvPrime = 0x100000001b3;
+
+// Made from integers only, so it is the same on every machine: a ring, a block on the right and bottom edges with a thin hole,
+// a block in the top left corner, a soft ramp to the right edge, and soft noise on the bottom edge.
+int groundAt(int x, int y) {
+    const int dx = x - 150, dy = y - 160;
+    const int d2 = dx * dx + dy * dy;
+    int v = d2 > 60 * 60 && d2 <= 130 * 130 ? kOne : 0;
+    if (x >= 330 && y >= 200 && !(x >= 340 && x < 360 && y >= 250 && y < 253))
+        v = kOne;
+    if (x < 40 && y < 90)
+        v = kOne;
+    if (x >= 300 && y >= 20 && y < 150)
+        v = std::max(v, std::min(kOne, (x - 300) * kOne / 120));
+    if (x >= 20 && x < 120 && y >= 300 && (x * 7919 + y * 104729) % 97 < 30)
+        v = std::max(v, (x * 31 + y * 17) * 977 % (kOne + 1));
+    return v;
+}
+
+SelectionMask wideGround() {
+    SelectionMask m(kWideCanvas);
+    std::vector<std::uint16_t> row(static_cast<std::size_t>(kWideCanvas.width()));
+    for (int y = 0; y < kWideCanvas.height(); ++y) {
+        for (int x = 0; x < kWideCanvas.width(); ++x)
+            row[static_cast<std::size_t>(x)] = static_cast<std::uint16_t>(groundAt(x, y));
+        m.writeRow(y, 0, kWideCanvas.width(), row.data());
+    }
+    m.squeeze();
+    return m;
+}
+
+// FNV-1a over every pixel, then over which tiles the mask stores and which of them are the shared full tile.
+std::uint64_t checksum(const SelectionMask& m) {
+    std::uint64_t h = kFnvStart;
+    const auto add = [&h](std::uint64_t byte) { h = (h ^ byte) * kFnvPrime; };
+    for (int y = 0; y < m.size().height(); ++y)
+        for (int x = 0; x < m.size().width(); ++x) {
+            add(std::uint64_t(m.at(x, y)) & 0xff);
+            add(std::uint64_t(m.at(x, y)) >> 8);
+        }
+    for (int ty = 0; ty < m.tilesY(); ++ty)
+        for (int tx = 0; tx < m.tilesX(); ++tx) {
+            const SelectionTile* t = m.tile(tx, ty);
+            add(!t ? 0 : SelectionMask::isFull(t) ? 2 : 1);
+        }
+    return h;
+}
+
+std::uint64_t checksumOf(bool grow) {
+    std::uint64_t h = kFnvStart;
+    for (const SelectionMask& m : {wideGround(), SelectionMask(kWideCanvas), all(kWideCanvas)})
+        for (const int n : {1, 10, 63, 64, 65, 150})
+            h = (h ^ checksum(grow ? dilate(m, n) : erode(m, n))) * kFnvPrime;
+    return h;
+}
+
+}
+
+// Recorded with the code that worked the disc out over the whole of the mask's bounds: working it out only where something can
+// change must give the same masks, tile for tile.
+TEST(SelectionOps, GrowAndShrinkMatchTheirRecordedChecksumsOnAnyThreadCount) {
+    for (const int cores : {1, 0}) {
+        cpu_cores::setLimit(cores);
+        EXPECT_EQ(checksumOf(true), 0xa5b6b2934013cc61ull) << "cores " << cores;
+        EXPECT_EQ(checksumOf(false), 0x25330f27fb7858cfull) << "cores " << cores;
+    }
+    cpu_cores::setLimit(0);
 }

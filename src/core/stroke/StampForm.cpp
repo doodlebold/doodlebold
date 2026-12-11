@@ -318,6 +318,14 @@ float StampForm::reachFor(float radius) const {
     return radius * 2.0f * m_scale * kHalfDiagonal;
 }
 
+float StampForm::blotWindowFoot(int edge, BlotWindow window) {
+    return blotFoot(edge, window);
+}
+
+float StampForm::blotWindowTop(int edge, BlotWindow window) {
+    return blotTop(edge, window);
+}
+
 float StampForm::blotConeReach(float radius) {
     return std::max(radius * kBlotConeReach, kLeastBlotConeReach);
 }
@@ -345,8 +353,8 @@ float StampForm::blotShapeOver(float distance, float radius, float eaten, int ed
     return cone <= 0.0f ? 0.0f : blotThroughWindow(cone, eaten, edge, window);
 }
 
-StampForm::BlotSure StampForm::blotSureAt(int x, int y, int edge, BlotWindow window) const {
-    return blotSureOver(blotEatenAt(x, y, edge, window), edge, window);
+void StampForm::blotSureAt(int x, int y, int edge, BlotWindow window, BlotSure& sure) const {
+    sure = blotSureOver(blotEatenAt(x, y, edge, window), edge, window);
 }
 
 // The picture's place is stepped along the row, wrapping, in place of blotEatenAt's two divisions a pixel; each pixel's numbers are

@@ -78,8 +78,69 @@ void windowExtremum(const std::uint16_t* in, std::uint16_t* out, int n, std::ptr
     }
 }
 
-// Max (or min) over the disc of radius n, in place on a w×h buffer. The disc is cut into rows: for each distinct
-void discExtremum(std::vector<std::uint16_t>& buf, int w, int h, int n, bool maximum) {
+// What a tile of the mask holds, one bit each, so that what lies round a tile is the OR of its neighbours' bits.
+constexpr std::uint8_t kHoldsNothing = 1;  // no tile stored: every pixel 0
+constexpr std::uint8_t kHoldsAll = 2;      // the shared full tile: every pixel kOne
+constexpr std::uint8_t kHoldsSome = 4;     // a tile of its own, whose pixels may differ
+
+// Columns [first, last) of the buffer, in one row of tiles.
+using Runs = std::vector<std::pair<int, int>>;
+
+// Where Grow or Shrink has work, by rows of tiles: the runs whose result is worked out, and the runs whose rows the disc reads
+// for them. Everywhere else the result is known from the tiles round it.
+struct Work {
+    int top;  // the buffer's first row, in canvas rows
+    std::vector<Runs> worked, read;
+    const Runs& workedAt(int y) const { return worked[static_cast<std::size_t>((y + top) / kTile)]; }
+    const Runs& readAt(int y) const { return read[static_cast<std::size_t>((y + top) / kTile)]; }
+};
+
+std::vector<std::uint8_t> tileKinds(const SelectionMask& m) {
+    std::vector<std::uint8_t> kinds(static_cast<std::size_t>(m.tilesX()) * m.tilesY(), kHoldsNothing);
+    for (const auto& [c, t] : m.tiles())
+        kinds[static_cast<std::size_t>(c.y) * m.tilesX() + c.x] = SelectionMask::isFull(t.get()) ? kHoldsAll : kHoldsSome;
+    return kinds;
+}
+
+// Each cell becomes the OR of the cells up to `reach` away from it along its row, or along its column.
+std::vector<std::uint8_t> orAlong(const std::vector<std::uint8_t>& g, int w, int h, int reach, bool alongRows) {
+    std::vector<std::uint8_t> out(g.size(), 0);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            std::uint8_t& v = out[static_cast<std::size_t>(y) * w + x];
+            if (alongRows)
+                for (int k = std::max(0, x - reach); k <= std::min(w - 1, x + reach); ++k)
+                    v |= g[static_cast<std::size_t>(y) * w + k];
+            else
+                for (int k = std::max(0, y - reach); k <= std::min(h - 1, y + reach); ++k)
+                    v |= g[static_cast<std::size_t>(k) * w + x];
+        }
+    return out;
+}
+
+// The runs of chosen tiles in each row of tiles, as columns of the buffer, which covers `area` of the canvas.
+std::vector<Runs> runsOf(const std::vector<std::uint8_t>& chosen, int tilesX, int tilesY, const QRect& area) {
+    std::vector<Runs> runs(static_cast<std::size_t>(tilesY));
+    for (int ty = 0; ty < tilesY; ++ty)
+        for (int tx = 0; tx < tilesX; ++tx) {
+            if (!chosen[static_cast<std::size_t>(ty) * tilesX + tx])
+                continue;
+            const int first = std::max(tx * kTile, area.left()) - area.left();
+            const int last = std::min((tx + 1) * kTile, area.right() + 1) - area.left();
+            if (first >= last)
+                continue;
+            Runs& row = runs[static_cast<std::size_t>(ty)];
+            if (!row.empty() && row.back().second == first)
+                row.back().second = last;
+            else
+                row.emplace_back(first, last);
+        }
+    return runs;
+}
+
+// Max (or min) over the disc of radius n, in place on a w×h buffer, where `work` says. The disc is cut into rows: for each distinct
+// half width, a window pass along the rows the disc reads, then each worked pixel takes the extremum of its offsets' rows.
+void discExtremum(std::vector<std::uint16_t>& buf, int w, int h, int n, bool maximum, const Work& work) {
     std::vector<std::vector<int>> offsetsOfWidth(static_cast<std::size_t>(n + 1));
     for (int dy = -n; dy <= n; ++dy)
         offsetsOfWidth[static_cast<std::size_t>(std::floor(std::sqrt(double(n * n - dy * dy))))].push_back(dy);
@@ -91,7 +152,17 @@ void discExtremum(std::vector<std::uint16_t>& buf, int w, int h, int n, bool max
             continue;
         parallelFor(h, [&](int y) {
             std::vector<int> deque;
-            windowExtremum(&buf[static_cast<std::size_t>(y) * w], &filtered[static_cast<std::size_t>(y) * w], w, 1, half, maximum, deque);
+            std::vector<std::uint16_t> window;
+            const std::uint16_t* in = &buf[static_cast<std::size_t>(y) * w];
+            std::uint16_t* out = &filtered[static_cast<std::size_t>(y) * w];
+            // The window runs over the run widened by `half`, so that its ends see what lies beyond it, and only the run is
+            // kept: the widened ends are cut short, and could overwrite a neighbouring run's.
+            for (const auto& [first, last] : work.readAt(y)) {
+                const int from = std::max(0, first - half), to = std::min(w, last + half);
+                window.resize(static_cast<std::size_t>(to - from));
+                windowExtremum(in + from, window.data(), to - from, 1, half, maximum, deque);
+                std::copy(window.begin() + (first - from), window.begin() + (last - from), out + first);
+            }
         });
         parallelFor(h, [&](int y) {
             std::uint16_t* dst = &result[static_cast<std::size_t>(y) * w];
@@ -99,31 +170,50 @@ void discExtremum(std::vector<std::uint16_t>& buf, int w, int h, int n, bool max
                 if (y + dy < 0 || y + dy >= h)
                     continue;
                 const std::uint16_t* src = &filtered[static_cast<std::size_t>(y + dy) * w];
-                for (int x = 0; x < w; ++x)
-                    dst[x] = maximum ? std::max(dst[x], src[x]) : std::min(dst[x], src[x]);
+                for (const auto& [first, last] : work.workedAt(y))
+                    for (int x = first; x < last; ++x)
+                        dst[x] = maximum ? std::max(dst[x], src[x]) : std::min(dst[x], src[x]);
             }
         });
     }
     buf.swap(result);
 }
 
-// Dilation or erosion: the buffer covers the mask's bounds plus n, cells beyond the canvas hold the neutral value (dilation
-// sees nothing, erosion sees "selected"), so the border does not erode.
+// Dilation or erosion. The buffer covers the mask's bounds plus n, within the canvas; the windows and the disc's rows stop at
+// the canvas's edge, so beyond it counts as neutral (dilation sees nothing, erosion sees "selected") and the border does not
+// erode. A tile can change only if something else lies within n of it: a full tile stays full under dilation, an empty one
+// stays empty under erosion, and a tile with only its own kind round it stays as it is. Those are set whole, and the disc is
+// worked out only for the rest.
 SelectionMask morphology(const SelectionMask& m, int n, bool dilation) {
     if (n <= 0 || m.isEmpty())
         return m;
-    const QRect region = m.bounds().adjusted(-n, -n, n, n);
-    const int w = region.width(), h = region.height();
-    const std::uint16_t outside = dilation ? 0 : std::uint16_t(kOne);
-    std::vector<std::uint16_t> buf(static_cast<std::size_t>(w) * h, outside);
-    const QRect inside = region.intersected(m.rect());
-    for (int y = inside.top(); y <= inside.bottom(); ++y)
-        m.row(y, inside.left(), inside.width(), &buf[static_cast<std::size_t>(y - region.top()) * w + (inside.left() - region.left())]);
-    discExtremum(buf, w, h, n, dilation);
+    const QRect area = m.bounds().adjusted(-n, -n, n, n).intersected(m.rect());
+    const int w = area.width(), h = area.height();
+    const int tilesX = m.tilesX(), tilesY = m.tilesY();
+    const int reach = (n + kTile - 1) / kTile;  // the tiles a disc of radius n from a tile's pixels can touch, each side
+    const std::vector<std::uint8_t> kinds = tileKinds(m);
+    const std::vector<std::uint8_t> round = orAlong(orAlong(kinds, tilesX, tilesY, reach, true), tilesX, tilesY, reach, false);
     SelectionMask out(m.size());
-    for (int y = inside.top(); y <= inside.bottom(); ++y)
-        out.writeRow(y, inside.left(), inside.width(),
-                     &buf[static_cast<std::size_t>(y - region.top()) * w + (inside.left() - region.left())]);
+    std::vector<std::uint8_t> changing(kinds.size(), 0);
+    const std::uint8_t kept = dilation ? kHoldsAll : kHoldsNothing;  // every pixel's disc holds the pixel itself
+    for (int ty = 0; ty < tilesY; ++ty)
+        for (int tx = 0; tx < tilesX; ++tx) {
+            const std::size_t i = static_cast<std::size_t>(ty) * tilesX + tx;
+            const bool stays = kinds[i] == kept || (kinds[i] != kHoldsSome && round[i] == kinds[i]);
+            if (!stays)
+                changing[i] = 1;
+            else if (kinds[i] == kHoldsAll)
+                out.setUniform(tx, ty, kOne);
+        }
+    const Work work{area.top(), runsOf(changing, tilesX, tilesY, area),
+                    runsOf(orAlong(changing, tilesX, tilesY, reach, false), tilesX, tilesY, area)};
+    std::vector<std::uint16_t> buf(static_cast<std::size_t>(w) * h);
+    for (int y = 0; y < h; ++y)
+        m.row(area.top() + y, area.left(), w, &buf[static_cast<std::size_t>(y) * w]);
+    discExtremum(buf, w, h, n, dilation, work);
+    for (int y = 0; y < h; ++y)
+        for (const auto& [first, last] : work.workedAt(y))
+            out.writeRow(area.top() + y, area.left() + first, last - first, &buf[static_cast<std::size_t>(y) * w + first]);
     out.squeeze();
     return out;
 }

@@ -854,12 +854,13 @@ void DabPainter::paintDab(const Dab& dab, BrushGroupMask* ahead) {
     m_coarseWide.reset();
     // Water Color reads its blur only to melt, and to keep detail: with neither, as its 5th Shape at full pressure, it isn't worked out.
     const bool blurUnread = m_mixing.kind == TipMixing::Kind::WaterColor && m_melt <= 0.0f && !m_mixing.wetDetail;
-    // The Marker laid pixel by pixel reads its blur only to melt what's under a pixel, and passes over a pixel with nothing under it
-    // (showMarkerPixel), as its grid does: so where nothing is under as far as the blur reads, the blur isn't worked out either.
-    const bool markerMeltsColourOnly = s_markerShortcuts.load(std::memory_order_relaxed) && m_mixing.kind == TipMixing::Kind::Marker &&
-                                       !m_mixing.transparentColour && m_mixing.meltColourOnly && m_markerCell == 0 && m_gridCell == 0 &&
-                                       !laysEvents();
-    if ((m_wetness > 0.0f || m_melt > 0.0f) && !blurUnread && !((m_markerCell > 0 || markerMeltsColourOnly) && nothingUnder(dab))) {
+    // The Marker laid pixel by pixel (a blot map or a brush shape) melts nothing, so its blur, which it reads only to melt, isn't worked
+    // out. Its melt changed no pixel through any setting: with no Dilution it always carries opaque paint, whose colour a pixel takes
+    // wherever it lays. On its grid it still melts what's under a cell's points, and passes over a pixel with nothing under it
+    // (showMarkerPixel): so where nothing is under as far as the blur reads, the blur isn't worked out either.
+    const bool markerByPixel = m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour && m_mixing.meltColourOnly &&
+                               m_markerCell == 0 && m_gridCell == 0;
+    if ((m_wetness > 0.0f || m_melt > 0.0f) && !blurUnread && !markerByPixel && !(m_markerCell > 0 && nothingUnder(dab))) {
         const double radii = m_mixing.wetBlurRadii * blurReachAt(dab.pressure);
         if (coarseCellFor(dab, radii) > 1) {
             m_coarseWet = coarseBlurUnder(dab, radii);
@@ -876,7 +877,7 @@ void DabPainter::paintDab(const Dab& dab, BrushGroupMask* ahead) {
     const double share = m_mixing.blurFollowsPressure ? std::clamp(dab.pressure, 0.0, 1.0) : 1.0;
     m_blurPressed = static_cast<float>(m_mixing.blurStrength * maths::pow(share, m_mixing.blurPower));
     if (m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour)
-        prepareMarkerStamps(dab);
+        prepareMarkerStamps(dab, paint);
     else
         prepareWholeStamps(m_stamps, dab, m_prepared);
     prepareOutlines(dab);

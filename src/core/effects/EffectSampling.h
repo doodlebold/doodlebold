@@ -6,6 +6,7 @@
 #include <QPoint>
 #include <QRect>
 
+#include <cmath>
 #include <vector>
 
 namespace doodlebold {
@@ -25,6 +26,19 @@ struct Px {
 };
 
 inline constexpr int kTilePixels = Tile::kSize * Tile::kSize;
+
+// At a point where pixel (i, j) has its centre at (i + 0.5, j + 0.5): the four pixels round it, mixed by how near it is to each.
+// TileGrid and NearPixels both mix with this, so both give the same value to the last bit.
+template <typename PixelAt> Px bilinearOf(const PixelAt& pixel, float x, float y) {
+    const float fx = x - 0.5f, fy = y - 0.5f;
+    const int x0 = static_cast<int>(std::floor(fx)), y0 = static_cast<int>(std::floor(fy));
+    const float wx = fx - static_cast<float>(x0), wy = fy - static_cast<float>(y0);
+    Px out = pixel(x0, y0) * ((1 - wx) * (1 - wy));
+    out += pixel(x0 + 1, y0) * (wx * (1 - wy));
+    out += pixel(x0, y0 + 1) * ((1 - wx) * wy);
+    out += pixel(x0 + 1, y0 + 1) * (wx * wy);
+    return out;
+}
 
 // The layer's tiles in a flat table over the canvas and the margin round it (TiledImage::nearArea()), so reading a pixel there
 // costs no hash lookup; a tile farther out is looked up in the layer. With `edges`, a pixel outside it reads as the nearest one
@@ -48,6 +62,27 @@ private:
     QRect m_edges;
     int m_tx0 = 0, m_ty0 = 0, m_cols = 0, m_rows = 0;
     std::vector<const Tile*> m_tiles;
+};
+
+// A rectangle of the grid's pixels read once, for an effect that samples round each pixel many times: a sample then reads a
+// flat table instead of finding its tile four times. Its bilinear() is the grid's at any point whose four pixels lie inside.
+class NearPixels {
+public:
+    NearPixels(const TileGrid& grid, const QRect& r);
+
+    Px bilinear(float x, float y) const {
+        return bilinearOf([this](int px, int py) { return pixel(px, py); }, x, y);
+    }
+
+private:
+    Px pixel(int x, int y) const {
+        Q_ASSERT(m_rect.contains(x, y));
+        const float* p = m_px.data() + (static_cast<std::ptrdiff_t>(y - m_rect.top()) * m_rect.width() + (x - m_rect.left())) * 4;
+        return {p[0], p[1], p[2], p[3]};
+    }
+
+    QRect m_rect;
+    std::vector<float> m_px;
 };
 
 // A Gaussian blur of the layer, read a tile at a time. Up to kDirectSigma it convolves each tile's own neighbourhood; above,
