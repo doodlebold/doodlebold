@@ -3406,13 +3406,13 @@ TEST(MarkerLift, AFallingEndKeepsTheColourItCarries) {
 
 // A level Marker line in blue at one pressure over black, Blending pressure on or off: its blue at the line's middle, which is all the
 // Marker's own colour, as black has none.
-int markerBlueOverBlack(double pressure, bool blendingPressure) {
+int markerBlueOverBlack(double pressure, bool blendingPressure, int blending) {
     constexpr int kEvents = 40;  // pen events along a level line
     constexpr double kStep = 20.0;  // px between them
     const QSize layer(1200, 400);
     BrushSettings settings = defaultSettings(ToolType::Marker);
     settings.size = 3000;  // 300 px, in tenths
-    settings.blending = 75;  // above 50, where the old way turned over: a light line carried more of its own colour than a full one
+    settings.blending = blending;
     settings.pressureBlending = blendingPressure;
     Document doc(layer, Qt::white);
     EXPECT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::black));
@@ -3430,10 +3430,11 @@ int markerBlueOverBlack(double pressure, bool blendingPressure) {
 // the ceiling. Its Blending once followed pressure, so a light line carried more of its own colour than a full one.
 TEST(MarkerPressure, ALightLineCarriesLessOfItsOwnColourWithBlendingPressure) {
     constexpr double kLight = 0.3;
+    constexpr int kBlending = 75;  // above 50, where the old way turned over: a light line carried more of its own colour than a full one
     // Levels in 255: the light line's blue at least this much under the full one's: 8 against 45, and 15 against 11 when the
     // Marker's Blending followed pressure.
     constexpr int kLeastLess = 16;
-    const int full = markerBlueOverBlack(1.0, true), light = markerBlueOverBlack(kLight, true);
+    const int full = markerBlueOverBlack(1.0, true, kBlending), light = markerBlueOverBlack(kLight, true, kBlending);
     ASSERT_GT(full, 0) << "the line lays its colour";
     EXPECT_LE(light, full - kLeastLess) << "light " << light << " against full " << full;
 }
@@ -3441,12 +3442,25 @@ TEST(MarkerPressure, ALightLineCarriesLessOfItsOwnColourWithBlendingPressure) {
 // Without Blending pressure, pressure leaves the Marker's colour alone, as the reference's: a light line ends as the full one does.
 TEST(MarkerPressure, WithoutBlendingPressureTheColourDoesNotFollowPressure) {
     constexpr double kLight = 0.3;
+    constexpr int kBlending = 75;  // where the share once followed the ceiling without Blending pressure too
     // Levels in 255: the reference's light and full lines end within 1; here 47 against 45, and 1 against 11 when the Marker's
     // share followed the ceiling without Blending pressure too.
     constexpr int kMostApart = 4;
-    const int full = markerBlueOverBlack(1.0, false), light = markerBlueOverBlack(kLight, false);
+    const int full = markerBlueOverBlack(1.0, false, kBlending), light = markerBlueOverBlack(kLight, false, kBlending);
     ASSERT_GT(full, 0) << "the line lays its colour";
     EXPECT_LE(std::abs(light - full), kMostApart) << "light " << light << " against full " << full;
+}
+
+// At its starting Blending the Marker keeps more of what's under it than the shared curve gives, as the reference's does: its own
+// curve's power, held from Blending 0 to 60, is fitted on the reference's lines there (kMarkerBlendingCurve).
+TEST(MarkerPressure, AtItsStartingBlendingAFullLineKeepsSomeOfWhatsUnder) {
+    // Levels in 255: the full line's blue with the Marker's own curve. Through the shared curve (kBlendingCurve) it was 144, and
+    // the lines it was fitted on were 8 to 16 levels brighter than the reference's.
+    constexpr int kFitted = 120;
+    constexpr int kMostOff = 12;  // half the way to the shared curve's, either way
+    const BrushSettings start = defaultSettings(ToolType::Marker);
+    const int full = markerBlueOverBlack(1.0, start.pressureBlending, start.blending);
+    EXPECT_NEAR(full, kFitted, kMostOff);
 }
 
 // The stroke's workers make the tiles of its own copy of the layer writable several at once; the layer's list of tiles is shared

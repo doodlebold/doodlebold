@@ -66,14 +66,15 @@ The four Shapes on the C at Sharpness 50, before -> after:
 
 The Marker's 35 readings went 5.970 -> 5.938: two better (its blot maps' ramps on the 1st and 3rd Shapes), none worse.
 
-### `kMarkerBlendingCurveAbove50`
+### `kMarkerBlendingCurve`
 
-**What it does.** Above Blending 50 % the Marker's brush colour falls away faster, and what it carries follows what's under it
-sooner: the reference's Marker at the Pastel settings carries far more of the field than the shared curve gives.
+**What it does.** The Marker's own Blending curve, in place of the shared one (`kBlendingCurve`, 1.6, which the Brush's dabs and
+Water Color use). Its brush colour falls away faster with Blending, and what it carries follows what's under it sooner: the
+reference's Marker keeps far more of what's under it than the shared curve gives.
 
-**How it was chosen.** The power of what Blending leaves, at each Blending, straight between the points and held above the last.
-Refitted when the Marker's Blending stopped following pressure (its colour's share follows the ceiling instead,
-`kMarkerColourShareByCeiling`).
+**How it was chosen.** The power of what Blending leaves, at each Blending, straight between the points, held below the first and
+above the last. Above 50 it was refitted when the Marker's Blending stopped following pressure (its colour's share follows the
+ceiling instead, `kMarkerColourShareByCeiling`). From 0 to 60 one power, the first point's, was fitted afterwards (below).
 
 The readings are the reference's Marker at a painter's own settings on a blot map, Blending changed alone. They are 250 pen events
 20 px apart along a level line, all at 1.0 or all at 0.3, with Blending pressure on and off. The lines are over black, for the brush
@@ -100,11 +101,53 @@ colour's blue at x 1000 to 5000, and over grey (128), for the ground's share of 
   while Blending followed pressure. It was 485 / 555 / 570 / 364 / 73 levels off these lines at 60 / 70 / 75 / 85 / 95.
   - It was fitted with the carry's keep per stamp, whose power rises evenly to 1.3 times at 100 % (`kMarkerKeepFasterAt100`). That
     is unchanged.
-- **A transparent colour** keeps Blending following pressure, but shares this curve above 50. No reading covers it.
+- **A transparent colour** keeps Blending following pressure, but shares this curve. No reading covers it.
 - **Above 95:** the reference lays almost nothing, and nothing at all from 99 (no pixel changes over black or grey). Held at 1.7 the
   curve does the same: at 98 about 2.4 million pixels change, by 1 level at most, and at 99 and 100 none, as in the reference.
-- **At 50 % and below the shared curve is unchanged.** There the reference's lines at Blending 50 are 8 to 16 levels darker than
-  these (226 levels off the 20). That was left alone: the shared curve was fitted on the Marker's own readings at 50.
+**Below 60: one power, 1.95, held from the first point.** The Marker went through the shared curve up to Blending 50, and its lines
+there were 8 to 16 levels brighter than the reference's. The shared curve was set by the Brush (white at Blending 50 over red lays a
+third of the brush colour, `MixingRules.BlendingFiftyGivesAThirdOfTheBrushColour`), not by a Marker reading. Blending 51 to 59, once
+straight from 1.6 to 1.95, is now 1.95 too. The reference's lines at Blending 0, 10, 25, 40 and 50 are the same eight
+as above (full and 0.3, Blending pressure on and off, over black and grey).
+
+- **How it was fitted:** the one power closest on all eight lines at 25, 40 and 50 together, summed over black and over grey. It
+  isn't the rule above (closest with Blending pressure on), as that doesn't hold below 50. There the lines with Blending pressure
+  on are left too blue by something else: at Blending 0, where no power changes anything, their light line is 117 against 104 to
+  105 at the end. With that rule the power would climb to cover it, from 2.05 at 50 to 3 or more at 10, and the lines without
+  Blending pressure would move away from the reference's.
+
+  | Power at 25, 40 and 50 | Levels off over black, 60 readings | % off over grey, 60 readings |
+  | --- | --- | --- |
+  | 1.6 (the shared curve) | 615 | 406 |
+  | 1.8 | 364 | 239 |
+  | 1.9 | 265 | 180 |
+  | 1.95 | 245 | 179 |
+  | 2.0 | 259 | 184 |
+  | 2.05 | 269 | 190 |
+
+- **How close each Blending lands with 1.95.** Levels off over black are the blue at x 1000 to 5000, all eight lines; over grey, the
+  ground's share:
+
+  | Blending | 0 | 10 | 25 | 40 | 50 |
+  | --- | --- | --- | --- | --- | --- |
+  | Levels off over black, the shared curve | 113 | 138 | 176 | 213 | 226 |
+  | Levels off over black, 1.95 | 113 | 113 | 102 | 73 | 70 |
+  | % off over grey, the shared curve | 78 | 90 | 117 | 138 | 151 |
+  | % off over grey, 1.95 | 78 | 76 | 70 | 54 | 55 |
+
+- **At Blending 50, blue over black at x 1000 to 5000:**
+
+  | Line | The reference's | Shared curve | 1.95 |
+  | --- | --- | --- | --- |
+  | full, Blending pressure on | 51 / 84 / 100 / 107 / 111 | 67 / 100 / 112 / 117 / 119 | 56 / 87 / 100 / 107 / 110 |
+  | 0.3, Blending pressure on | 21 / 39 / 49 / 53 / 55 | 37 / 57 / 65 / 68 / 70 | 29 / 47 / 55 / 58 / 59 |
+  | full, Blending pressure off | 77 / 96 / 106 / 110 / 112 | 87 / 107 / 115 / 118 / 120 | 73 / 94 / 104 / 108 / 110 |
+  | 0.3, Blending pressure off | 83 / 101 / 107 / 109 / 109 | 93 / 110 / 114 / 115 / 115 | 79 / 99 / 103 / 105 / 105 |
+
+- **What's left:** the 0.3 line with Blending pressure on still carries too much of the brush colour at every Blending below 60,
+  more the lower it goes: 4 to 8 levels at 50, and at Blending 0, 87 / 111 / 116 / 117 / 117 against 57 / 90 / 101 / 104 / 105.
+  That is `kMarkerColourShareByCeiling`'s part, fitted at 75.
+- **Blending 60 and above are unchanged:** their points are the same, and the saved Marker cases at 75 keep their checksums.
 
 ### `kMarkerSpacingDiameter`
 

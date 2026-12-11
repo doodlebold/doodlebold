@@ -89,8 +89,8 @@ sample changes nothing, as the reference's.
 
 **What it does.** The Marker painting a colour has its Blending not follow pressure. With Blending pressure on, its colour's share is
 times its dabs' ceiling to this power instead, so a lighter touch keeps more of what's under it. With it off, pressure leaves its
-colour alone. A transparent colour keeps Blending following pressure and kMarkerShareByCeiling. Above Blending 50 it shares the
-refitted curve. That hasn't been measured.
+colour alone. A transparent colour keeps Blending following pressure and kMarkerShareByCeiling. It shares the Marker's
+Blending curve. That hasn't been measured.
 
 **Why.** Blending that followed pressure gave a light touch more of the brush colour, not less, the other way from the reference's:
 
@@ -112,7 +112,7 @@ tried on a prototype:
 
 As built, 0.75 gives 10 / 17 / 21 / 22 / 23.
 
-The curve above Blending 50 (`kMarkerBlendingCurveAbove50`) was refitted with it. Over grey, the ground's share in a light line
+The Marker's Blending curve above 50 (`kMarkerBlendingCurve`) was refitted with it. Over grey, the ground's share in a light line
 is within 4 % of the reference's at every Blending from 60 to 95, with Blending pressure on.
 
 ### `kMarkerEdgeShift`

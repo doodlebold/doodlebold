@@ -420,9 +420,9 @@ double DabPainter::mixingAt(double pressure) const {
 // Blending 50 %. At Blending 0 the two are the same.
 double DabPainter::brushShare(double pressure, double pickedAlpha) const {
     double rest = 1.0 - mixingAt(pressure);
-    if (m_mixing.kind == TipMixing::Kind::Marker && m_mixing.blending > 0.5) {
-        const auto& curve = kMarkerBlendingCurveAbove50;
-        const double b = std::min(m_mixing.blending, curve.back().first);
+    if (m_mixing.kind == TipMixing::Kind::Marker) {
+        const auto& curve = kMarkerBlendingCurve;
+        const double b = std::clamp(m_mixing.blending, curve.front().first, curve.back().first);
         double power = curve.back().second;
         for (std::size_t i = 0; i + 1 < curve.size(); ++i)
             if (b <= curve[i + 1].first) {
