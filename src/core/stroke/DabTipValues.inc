@@ -35,10 +35,9 @@ const int kEmptyChannel = [] {
 // Water Color's detail is its blur less one this many times wider; no tool turns the detail on, so today it only widens how
 // far the Marker, from 500 px, looks for paint under its melt, and which records a stroke short of memory packs; 1 to 4 paint the same.
 constexpr double kWideBlur = 3.0;
-// Above Blending 50 % the Marker's brush colour falls away faster and its carry follows what's under it sooner: the power of what
-// Blending leaves, by Blending, straight between these and held above the last. Fitted on the reference's lines at each.
-constexpr std::array<std::pair<double, double>, 6> kMarkerBlendingCurveAbove50{
-    {{0.5, 1.6}, {0.6, 1.95}, {0.7, 1.9}, {0.75, 1.85}, {0.85, 1.8}, {0.95, 1.7}}};
+// The Marker's own Blending curve, in place of kBlendingCurve: the power of what Blending leaves, by Blending, straight between these,
+// held below the first and above the last. Fitted on the reference's lines at each; one power fits it from Blending 0 to 60.
+constexpr std::array<std::pair<double, double>, 5> kMarkerBlendingCurve{{{0.6, 1.95}, {0.7, 1.9}, {0.75, 1.85}, {0.85, 1.8}, {0.95, 1.7}}};
 constexpr double kMarkerKeepFasterAt100 = 1.3;
 constexpr std::array<float, 2> kWaterBlotPower{1.5f, 12.0f};
 // The Brush's 1st to 4th Shapes with a blot map: from these Strengths the picture reaches into the stroke's body.
