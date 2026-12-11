@@ -962,10 +962,10 @@ void Document::restoreTiles(LayerId id, const TileMap& tiles) {
     emit layerPixelsChanged(id);
 }
 
-const QImage& Document::displayImage() {
+const QImage& Document::displayImage(const QRect& area) {
     if (!hasUnderlay())
-        return projection();
-    return m_display.image(animation_ops::displayStack(m_state, m_videoNode, m_onions));
+        return m_projection.image(m_state.layers, area);
+    return m_display.image(animation_ops::displayStack(m_state, m_videoNode, m_onions), area);
 }
 
 namespace {

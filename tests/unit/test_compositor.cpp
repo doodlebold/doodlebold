@@ -122,6 +122,26 @@ TEST(Compositor, LayerMaskOnANormalLayerActsLikeAlpha) {
     EXPECT_NEAR(qBlue(half), qBlue(byOpacity), 1);
 }
 
+// An area brings only its tiles of the full-size image up to date, so the canvas's catch-up can go a band at a time; the rest come
+// with the next call, and the image ends as a fresh one does.
+TEST(Projection, AnAreaBringsOnlyItsTilesUpToDate) {
+    const QSize size(300, 200);
+    const CanvasBackground paper = CanvasBackground::fromPaper(Qt::white);
+    LayerStack s(size);
+    const LayerId layer = addFilled(s, QColor(0, 0, 255));
+    Projection kept(size, paper);
+    const QRgb blue = kept.image(s).pixel(10, 150);
+    QImage red(size, QImage::Format_ARGB32);
+    red.fill(QColor(255, 0, 0));
+    s.find(layer)->pixels.writeImage(red, {0, 0});
+    kept.invalidate(QRect(QPoint(0, 0), size));
+    const QRect band(0, 0, size.width(), 64);
+    EXPECT_EQ(kept.image(s, band).pixel(10, 10), qRgb(255, 0, 0));
+    EXPECT_EQ(kept.image(s, band).pixel(10, 150), blue) << "a tile outside the band waits";
+    Projection fresh(size, paper);
+    EXPECT_EQ(kept.image(s), fresh.image(s));
+}
+
 // A projection keeps each zoomed-out level it was asked for: coming back to one, or bringing it up to date a band at a time, it shows
 // what a fresh one does.
 // A scale on a thread of its own reads the projection where it is: the document closing, or its canvas changing size, waits for it,

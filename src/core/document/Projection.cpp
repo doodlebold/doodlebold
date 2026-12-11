@@ -181,18 +181,25 @@ void Projection::release() {
     invalidate(rect());
 }
 
-const QImage& Projection::image(const LayerStack& layers) {
+const QImage& Projection::image(const LayerStack& layers, const QRect& area) {
     if (m_image.isNull() && !m_size.isEmpty())
         m_image = QImage(m_size, QImage::Format_RGBA8888_Premultiplied);  // every tile is dirty since construction or release()
     if (m_dirty.empty())
         return m_image;
     std::vector<QPoint> tiles;
-    tiles.reserve(m_dirty.size());
-    for (const TileCoord& c : m_dirty)
-        tiles.emplace_back(c.x, c.y);
-    m_dirty.clear();
-    waitForScale();
-    Compositor::renderDisplayTiles(layers, tiles, m_background, &m_image);
+    tiles.reserve(area.isValid() ? 0 : m_dirty.size());
+    for (auto it = m_dirty.begin(); it != m_dirty.end();) {
+        if (area.isValid() && !area.intersects(it->pixelRect())) {
+            ++it;
+            continue;
+        }
+        tiles.emplace_back(it->x, it->y);
+        it = m_dirty.erase(it);
+    }
+    if (!tiles.empty()) {
+        waitForScale();
+        Compositor::renderDisplayTiles(layers, tiles, m_background, &m_image);
+    }
     return m_image;
 }
 

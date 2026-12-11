@@ -33,8 +33,8 @@ public:
     // afterwards is recomposited.
     void assign(const QImage& image);
     // The image is made on first use, so a projection that is never shown costs no pixels. layers must be the tree the
-    // invalidations described.
-    const QImage& image(const LayerStack& layers);
+    // invalidations described. A valid `area` brings only its tiles up to date, so a catch-up can be spread out; the rest wait.
+    const QImage& image(const LayerStack& layers, const QRect& area = QRect());
     // Brings up to `most` of the image's dirty tiles up to date, as image() would, and says whether any are left: a caller can
     // spread a big catch-up over several turns of the event loop.
     bool catchUpSome(const LayerStack& layers, std::size_t most);
