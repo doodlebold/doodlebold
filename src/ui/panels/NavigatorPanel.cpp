@@ -1,8 +1,10 @@
 #include "ui/panels/NavigatorPanel.h"
 
 #include "core/document/Document.h"
+#include "core/raster/TiledImage.h"
 #include "core/view/ViewNavigator.h"
 #include "ui/ButtonTips.h"
+#include "ui/CanvasPicture.h"
 #include "ui/CanvasView.h"
 #include "ui/Components.h"
 #include "ui/Theme.h"
@@ -25,9 +27,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <future>
 
 namespace doodlebold {
 
@@ -39,17 +39,18 @@ constexpr int kSliderMax = 1000;
 constexpr int kPreviewMinHeight = 140;  // px: the preview's least height (component metric)
 constexpr int kPreviewMargin = Theme::kSpace2;
 constexpr int kRefreshDelayMs = 120;
-// Before refreshing, the canvas's composite catches up a slice at a time, as many tiles at once as kCatchUpTiles, for at most
-// kCatchUpSliceMs a turn of the event loop: after a big stroke that's about 100 ms of work, which mustn't hold up the next stroke.
-// After a Brush 150 stroke across a fitted 15000 px canvas on software graphics the slices took 4.2 to 5.2 ms, well within a frame;
-// 64 tiles at once in place of 256 gave the same. The refresh after the last slice, scaling the whole picture again when the stroke
-// changed most of it, is the 34 to 38 ms that's left, and isn't a slice.
+// The thumbnail is made from the most reduced picture the projection keeps that still has this many of its pixels for each of the
+// thumbnail's, along the longer side (canvasPictureLevel). Against the whole picture scaled down, a 284 px thumbnail over painted
+// strokes was 1 level apart at 4 on canvases 3000 and 9000 px across and 6 at 15000, and took 4 to 6 ms to make all again from an
+// up-to-date reduced picture; at 2, 1 to 11 levels in 2 ms; at 8, 1 level but 13 to 16 ms, too long on the window's thread. On noise,
+// which no painting is, 3 to 10 levels at 4.
+constexpr int kSamplesPerPreviewPixel = 4;
+// Before refreshing, that reduced picture is brought up to date behind the change a band of tiles at a time, about kCatchUpTiles in a
+// band, for at most kCatchUpSliceMs a turn of the event loop: after a big stroke on a big canvas that's more work than a frame has room
+// for, and it mustn't hold up the next stroke. The time is looked at after each band, so a slice can run a band over: after a 2500 px
+// stroke across an 8000 x 6000 canvas the slices, the last with the thumbnail's refresh, took 4 to 6 ms, well within a frame.
 constexpr std::size_t kCatchUpTiles = 256;
 constexpr qint64 kCatchUpSliceMs = 4;
-// When most of the picture changed, the thumbnail is scaled from all of it again on a thread of its own (scaledInBackground), 32 to
-// 34 ms at 15000 px, which held up the window's thread after a big stroke; it is looked for this often until it's ready. A look costs
-// nothing much, and a frame's 16 ms would leave it showing that much later.
-constexpr int kScaledWatchMs = 4;
 constexpr double kViewOutlineWidth = Theme::kGlyphStroke;
 constexpr int kLayoutSpacing = Theme::compact::kControlGap;
 
@@ -62,18 +63,12 @@ QToolButton* makeButton(const QString& name, const QString& iconPath, const QStr
     return b;
 }
 
-// The pixels of `area` inside `image`, read where they are: copying a wide stroke's box out first took longer than scaling it, 7 ms
-// for one 2000 px across, on the window's thread as the stroke ends.
-QImage viewOf(const QImage& image, const QRect& area) {
-    return QImage(image.constScanLine(area.top()) + static_cast<qsizetype>(area.left()) * (image.depth() / 8), area.width(), area.height(),
-                  image.bytesPerLine(), image.format());
 }
 
-}
-
-// The thumbnail owns a cache of the document scaled to fit and re-scales only the part an edit touched. It does not
-// follow a stroke while it is painted: the area is collected and refreshed once the stroke ends, so painting does no
-// thumbnail work.
+// The thumbnail owns a cache of the document scaled to fit and remakes only the part an edit touched, from a picture the projection
+// keeps reduced (canvasPicturePart), as a tab's icon is: what a change costs follows its size, and nothing waits for the full-size
+// picture to catch up or is scaled down from it. It does not follow a stroke while it is painted: the area is collected and refreshed
+// once the stroke ends, so painting does no thumbnail work.
 class NavigatorPreview : public QWidget {
     Q_OBJECT
 public:
@@ -85,11 +80,6 @@ public:
         m_timer.setInterval(kRefreshDelayMs);
         connect(&m_timer, &QTimer::timeout, this, &NavigatorPreview::flush);
         connect(&m_catchUp, &QTimer::timeout, this, &NavigatorPreview::catchUpSlice);
-        m_scaledWatch.setInterval(kScaledWatchMs);
-        connect(&m_scaledWatch, &QTimer::timeout, this, [this] {
-            if (m_scaled.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-                takeScaled(true);
-        });
     }
 
     void setCanvas(CanvasView* canvas) {
@@ -100,7 +90,6 @@ public:
         m_doc = canvas ? canvas->document() : nullptr;
         m_timer.stop();
         m_catchUp.stop();
-        dropScaled();
         m_dirty = QRect();
         m_cache = QImage();
         if (canvas && m_doc) {
@@ -155,15 +144,14 @@ public:
         return m_cache;
     }
 
-    // Refreshes the thumbnail once the canvas's composite has caught up, a slice at a time.
+    // Refreshes the thumbnail once the reduced picture behind the change has caught up, a slice at a time.
     void flush() {
         m_timer.stop();
-        if (scaling())
-            return;  // its end refreshes what changed meanwhile
-        if (!m_doc || m_dirty.isNull() || m_cache.isNull() || m_cache.size() != cacheSize()) {
+        if (!m_doc || (m_dirty & m_doc->rect()).isEmpty() || m_cache.isNull() || m_cache.size() != cacheSize()) {
             refresh();
             return;  // nothing to refresh: it drops the area at once
         }
+        m_caughtUpTo = (m_dirty & m_doc->rect()).top() / Tile::kSize * Tile::kSize;
         if (!m_catchUp.isActive())
             m_catchUp.start();
     }
@@ -173,11 +161,18 @@ public:
             m_catchUp.stop();  // a stroke comes first; its end starts this again
             return;
         }
+        const QRect dirty = m_dirty & m_doc->rect();
+        const int tilesAcross = dirty.right() / Tile::kSize - dirty.left() / Tile::kSize + 1;
+        const int band = std::max(1, int(kCatchUpTiles) / tilesAcross) * Tile::kSize;
+        const int level = levelFor(m_cache.size());
         QElapsedTimer slice;
         slice.start();
-        while (m_doc->catchUpProjection(kCatchUpTiles))
+        while (m_caughtUpTo <= dirty.bottom()) {
+            m_doc->reducedDisplayImage(level, QRect(dirty.left(), m_caughtUpTo, dirty.width(), band));
+            m_caughtUpTo += band;
             if (slice.elapsed() >= kCatchUpSliceMs)
                 return;  // the rest on the next turn of the event loop
+        }
         m_catchUp.stop();
         refresh();
     }
@@ -186,27 +181,22 @@ public:
     void flushNow() {
         m_timer.stop();
         m_catchUp.stop();
-        if (scaling()) {
-            m_scaled.wait();
-            takeScaled(false);
-        }
-        refresh(true);
+        refresh();
     }
 
-    void refresh(bool atOnce = false) {
+    void refresh() {
         const QRect dirty = m_dirty;
         m_dirty = QRect();
         if (!m_doc || dirty.isNull() || m_cache.isNull())
             return;
         if (m_cache.size() != cacheSize())
             return;
-        updateRegion(dirty & m_doc->rect(), atOnce);
+        updateRegion(dirty & m_doc->rect());
         update();
     }
 
     int rebuilds() const { return m_rebuilds; }
     int partialUpdates() const { return m_partials; }
-    bool scaling() const { return m_scaled.valid(); }
 
 protected:
     void paintEvent(QPaintEvent*) override {
@@ -287,76 +277,37 @@ private:
             QPointF(std::clamp(d.x(), 0.0, double(m_doc->size().width())), std::clamp(d.y(), 0.0, double(m_doc->size().height()))));
     }
 
+    int levelFor(const QSize& size) const {
+        return canvasPictureLevel(m_doc->size(), std::max(size.width(), size.height()), kSamplesPerPreviewPixel);
+    }
+
     void rebuild(const QSize& size) {
-        m_cache = m_doc->projection().scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        m_cache = canvasPicturePart(m_doc, size, levelFor(size), QRect(QPoint(0, 0), size));
         ++m_rebuilds;
     }
 
-    // The same as rebuild(), on a thread of its own; the thumbnail shows what it had until it's taken.
-    void rebuildInBackground(const QSize& size) {
-        m_scaled = m_doc->scaledProjection(size);
-        m_scaledFor = m_doc;
-        m_scaledWatch.start();
-    }
-
-    // Puts the scaled picture in, unless the canvas or the thumbnail's size changed meanwhile, then refreshes what changed since
-    // it was started (with `refreshAfter`), so the newest picture is what stays.
-    void takeScaled(bool refreshAfter) {
-        m_scaledWatch.stop();
-        const QImage scaled = m_scaled.get();
-        m_scaled = {};
-        if (m_doc && m_doc == m_scaledFor && scaled.size() == m_cache.size() && m_cache.size() == cacheSize()) {
-            m_cache = scaled;
-            ++m_rebuilds;
-            update();
-        }
-        m_scaledFor = nullptr;
-        if (refreshAfter && !m_dirty.isNull())
-            flush();
-    }
-
-    // A scale for another canvas is left to finish on its own: its projection waits for it before freeing what it reads.
-    void dropScaled() {
-        m_scaledWatch.stop();
-        m_scaled = {};
-        m_scaledFor = nullptr;
-    }
-
-    // The part is widened to whole thumbnail pixels and the document pixels behind it are copied out and scaled into
-    // the cache, so the cost follows the size of the change and not the size of the document.
-    void updateRegion(const QRect& docRect, bool atOnce) {
+    // The part is widened to whole thumbnail pixels and made again from what's behind it, so the cost follows the size of the change
+    // and not the size of the document.
+    void updateRegion(const QRect& docRect) {
         if (docRect.isEmpty())
             return;
-        const QSize doc = m_doc->size();
-        const double sx = double(m_cache.width()) / doc.width();
-        const double sy = double(m_cache.height()) / doc.height();
-        const int x0 = int(std::floor(docRect.left() * sx));
-        const int y0 = int(std::floor(docRect.top() * sy));
-        const int x1 = int(std::ceil((docRect.right() + 1) * sx));
-        const int y1 = int(std::ceil((docRect.bottom() + 1) * sy));
-        const QRect target = QRect(x0, y0, x1 - x0, y1 - y0) & m_cache.rect();
+        // Widened to whole blocks of the reduced picture: a block's average reaches every thumbnail pixel it falls in.
+        const int block = 1 << levelFor(m_cache.size());
+        const QRect blocks = QRect(QPoint(docRect.left() / block * block, docRect.top() / block * block),
+                                   QPoint((docRect.right() / block + 1) * block - 1, (docRect.bottom() / block + 1) * block - 1)) &
+                             m_doc->rect();
+        // The thumbnail pixels whose canvas area meets those blocks.
+        const QSize doc = m_doc->size(), size = m_cache.size();
+        const QRect target =
+            QRect(QPoint(int(qint64(blocks.left()) * size.width() / doc.width()), int(qint64(blocks.top()) * size.height() / doc.height())),
+                  QPoint(int((qint64(blocks.right() + 1) * size.width() - 1) / doc.width()),
+                         int((qint64(blocks.bottom() + 1) * size.height() - 1) / doc.height()))) &
+            m_cache.rect();
         if (target.isEmpty())
             return;
-        if (target.width() * target.height() * 2 > m_cache.width() * m_cache.height()) {
-            // Most of it changed anyway; scaling the whole image is the cheaper way.
-            if (atOnce)
-                rebuild(m_cache.size());
-            else
-                rebuildInBackground(m_cache.size());
-            return;
-        }
-        const QRect source =
-            QRectF(target.x() / sx, target.y() / sy, target.width() / sx, target.height() / sy).toAlignedRect() & m_doc->rect();
-        const QRectF dest(source.x() * sx, source.y() * sy, source.width() * sx, source.height() * sy);
-        // Two steps: area-averaged scaling to about the final size (what QImage::scaled does for the full rebuild
-        // too), then a drawn copy at the exact sub-pixel place, clipped to the pixels being replaced.
-        const QSize pieceSize(std::max(1, int(std::lround(dest.width()))), std::max(1, int(std::lround(dest.height()))));
-        const QImage piece = viewOf(m_doc->projection(), source).scaled(pieceSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         QPainter p(&m_cache);
         p.setCompositionMode(QPainter::CompositionMode_Source);
-        p.setRenderHint(QPainter::SmoothPixmapTransform);
-        p.setClipRect(target);
-        p.drawImage(dest, piece);
+        p.drawImage(target.topLeft(), canvasPicturePart(m_doc, size, levelFor(size), target));
         ++m_partials;
     }
 
@@ -366,10 +317,8 @@ private:
     QImage m_cache;
     QRect m_dirty;
     QTimer m_timer;
-    QTimer m_catchUp;  // fires on every turn of the event loop while the composite catches up
-    std::shared_future<QImage> m_scaled;  // rebuildInBackground's, until it's taken
-    QPointer<Document> m_scaledFor;       // the canvas it's for
-    QTimer m_scaledWatch;
+    QTimer m_catchUp;  // fires on every turn of the event loop while the reduced picture catches up
+    int m_caughtUpTo = 0;  // the canvas row the catch-up's next band starts at
     int m_rebuilds = 0;
     int m_partials = 0;
 };
@@ -522,10 +471,6 @@ void NavigatorPanel::flushPreview() {
 
 int NavigatorPanel::previewRebuilds() const {
     return m_preview->rebuilds();
-}
-
-bool NavigatorPanel::previewScaling() const {
-    return m_preview->scaling();
 }
 
 int NavigatorPanel::previewPartialUpdates() const {

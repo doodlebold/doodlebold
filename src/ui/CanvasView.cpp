@@ -52,11 +52,13 @@ namespace {
 constexpr qint64 kLongestFrameWaitMs = 50;  // past this, a change is drawn at once, with pen events still waiting
 constexpr qint64 kStrokeFrameRest = 2;  // a frame showing a stroke leaves this many times its own cost free before the next
 // The view's catch-up (catchUpView) starts this long after the last frame, so it waits while the view is busy, and goes on a band
-// at a time, kCatchUpNextMs apart, each band kCatchUpRows rows of the full texture, or as many output rows at a reduced level.
+// at a time, kCatchUpNextMs apart, each band kCatchUpRows rows of the canvas at every level: a reduced level's band composites the
+// same canvas tiles a full texture's does, which is what costs. As many of its own rows, 2^level canvas rows each, put a whole 8000 px
+// canvas in one band at the most reduced level, and held the window's thread 70 to 760 ms after a Marker 1000 stroke on it.
 constexpr int kCatchUpAfterMs = 100;
 // ms between bands. 5 was tried with 128-row bands: the same stalls in the second after a lift, and less of each frame's time free.
 constexpr int kCatchUpNextMs = 10;
-// Texture rows a band: about 8 MB at 16000 px across. A band uploads them and works out their mipmaps on the main thread, so it is
+// Canvas rows a band: about 8 MB of the full texture at 16000 px across. A band uploads them and works out their mipmaps on the main thread, so it is
 // sized to leave most of a 16 ms frame: after a Brush 150 stroke across a fitted 15000 px canvas on software graphics, the longest
 // band was 14 to 15 ms at 512 rows, 10 ms at 256, 5 to 8 ms at 128 and 3.5 ms at 64, the stalls over 2 ms in the second after the
 // lift 430, 360, 250 and 180 ms. 64 was left for its twice as many bands, which make a texture take that much longer to catch up.
@@ -540,7 +542,7 @@ void CanvasView::uploadDirty(const QRect& area) {
     pullSessionDirty();
     QElapsedTimer timed;
     timed.start();
-    const QImage& img = m_session ? m_session->image() : m_doc->displayImage();
+    const QImage& img = m_session ? m_session->image() : m_doc->displayImage(area);
     timing_log::note("composite", timed.nsecsElapsed() / 1000);
     timed.restart();
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -633,7 +635,7 @@ void CanvasView::catchUpView() {
             const QRect behind = reduced.parts.front().mipmapsBehind.boundingRect();
             next = QRect(behind.topLeft() * block, behind.size() * block);
         }
-        const QRect band(next.left(), next.top(), next.width(), kCatchUpRows << *level);
+        const QRect band(next.left(), next.top(), next.width(), kCatchUpRows);
         uploadReduced(*level, band);
         updateReducedMipmaps(*level, band);
     }
@@ -715,7 +717,7 @@ void CanvasView::updateMipmaps(TexturePart& part, const uchar* base, qsizetype b
 void CanvasView::updateDisplayMipmaps(const QRect& within) {
     if (std::ranges::none_of(m_texture, [](const TexturePart& part) { return !part.mipmapsBehind.isEmpty(); }))
         return;
-    const QImage& img = m_session ? m_session->image() : m_doc->displayImage();
+    const QImage& img = m_session ? m_session->image() : m_doc->displayImage(within);
     for (TexturePart& part : m_texture)
         updateMipmaps(part, img.constBits() + part.held.top() * img.bytesPerLine() + qsizetype(part.held.left()) * 4, img.bytesPerLine(),
                       within.isValid() ? within.translated(-part.held.topLeft()) : QRect());

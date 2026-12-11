@@ -36,7 +36,6 @@ public:
     void flushPreview();
     int previewRebuilds() const;
     int previewPartialUpdates() const;
-    bool previewScaling() const;  // a rebuild of the thumbnail is being scaled on a thread of its own
 
 private:
     void syncControls();

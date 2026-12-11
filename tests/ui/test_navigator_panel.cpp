@@ -354,7 +354,8 @@ TEST(NavigatorPanel, PreviewRescalesOnlyWhatChangedAndCoalescesUpdates) {
 
     ASSERT_TRUE(r.doc.fillLayer(layer, Qt::green).ok());
     r.panel.flushPreview();
-    EXPECT_EQ(r.panel.previewRebuilds(), 2);
+    EXPECT_EQ(r.panel.previewRebuilds(), 1);
+    EXPECT_EQ(r.panel.previewPartialUpdates(), 3);
     EXPECT_EQ(QColor(r.panel.previewImage().pixel(10, 10)).green(), 255);
     EXPECT_LT(QColor(r.panel.previewImage().pixel(10, 10)).red(), 40);
 
@@ -362,65 +363,80 @@ TEST(NavigatorPanel, PreviewRescalesOnlyWhatChangedAndCoalescesUpdates) {
     r.settle();
     r.panel.previewImage();
     r.panel.previewImage();
-    EXPECT_EQ(r.panel.previewRebuilds(), 3);
+    EXPECT_EQ(r.panel.previewRebuilds(), 2);
 }
 
-// The changed part is scaled from the projection where it is, not from a copy of it: the same thumbnail as the copy gave.
-TEST(NavigatorPanel, APartialUpdateIsTheChangedPartScaledAsACopyOfItWas) {
-    Rig r(QSize(2000, 2000));
-    const LayerId layer = addPaintLayer(r.doc);
-    const QImage before = r.panel.previewImage().copy();
-    ASSERT_FALSE(before.isNull());
-    const QRect changed(333, 517, 610, 455);
-    paintRect(r.doc, layer, changed, Qt::darkCyan);
-    for (int x = changed.left(); x <= changed.right(); x += 7)
-        paintRect(r.doc, layer, QRect(x, changed.top() + x % 11, 7, changed.height()).intersected(changed),
-                  QColor::fromHsv(x % 360, 200, 40 + x % 200));
-    const int partials = r.panel.previewPartialUpdates();
-    r.panel.flushPreview();
-    ASSERT_EQ(r.panel.previewPartialUpdates(), partials + 1);
-
-    // What the partial update did before, with QImage::copy.
-    QImage expected = before;
-    const double sx = double(expected.width()) / 2000.0, sy = double(expected.height()) / 2000.0;
-    const int x0 = int(std::floor(changed.left() * sx)), y0 = int(std::floor(changed.top() * sy));
-    const QRect target =
-        QRect(x0, y0, int(std::ceil((changed.right() + 1) * sx)) - x0, int(std::ceil((changed.bottom() + 1) * sy)) - y0) & expected.rect();
-    const QRect source = QRectF(target.x() / sx, target.y() / sy, target.width() / sx, target.height() / sy).toAlignedRect() & r.doc.rect();
-    const QRectF dest(source.x() * sx, source.y() * sy, source.width() * sx, source.height() * sy);
-    const QSize pieceSize(std::max(1, int(std::lround(dest.width()))), std::max(1, int(std::lround(dest.height()))));
-    const QImage piece = r.doc.projection().copy(source).scaled(pieceSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    QPainter p(&expected);
-    p.setCompositionMode(QPainter::CompositionMode_Source);
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.setClipRect(target);
-    p.drawImage(dest, piece);
-    p.end();
-    EXPECT_EQ(r.panel.previewImage(), expected);
-    EXPECT_NE(r.panel.previewImage(), before);
+// A part made again after a change is what a new thumbnail gives: at a level of its own (2000 px), and from a reduced picture (6000 px)
+// whose blocks the change's edges fall inside, which reach the thumbnail pixels beside the change.
+TEST(NavigatorPanel, APartialUpdateIsWhatANewThumbnailGives) {
+    for (const int side : {2000, 6000}) {
+        Rig r(QSize(side, side));
+        const LayerId layer = addPaintLayer(r.doc);
+        const QImage before = r.panel.previewImage().copy();
+        ASSERT_FALSE(before.isNull());
+        const QRect changed(333, 517, 610, 455);
+        paintRect(r.doc, layer, changed, Qt::darkCyan);
+        for (int x = changed.left(); x <= changed.right(); x += 7)
+            paintRect(r.doc, layer, QRect(x, changed.top() + x % 11, 7, changed.height()).intersected(changed),
+                      QColor::fromHsv(x % 360, 200, 40 + x % 200));
+        const int partials = r.panel.previewPartialUpdates();
+        r.panel.flushPreview();
+        ASSERT_EQ(r.panel.previewPartialUpdates(), partials + 1);
+        EXPECT_EQ(r.panel.previewRebuilds(), 1);
+        NavigatorPanel fresh;
+        fresh.resize(r.panel.size());
+        fresh.show();
+        fresh.setCanvas(&r.canvas);
+        EXPECT_EQ(r.panel.previewImage(), fresh.previewImage()) << side;
+        EXPECT_NE(r.panel.previewImage(), before) << side;
+    }
 }
 
-// After a change over most of the canvas the thumbnail is scaled from the whole picture on a thread of its own. It ends on the finished
-// picture, scaled as the window's thread would scale it, and on the newest one when another change comes while it's being scaled.
-TEST(NavigatorPanel, ABigChangeIsScaledOffTheWindowsThreadAndEndsOnTheFinishedPicture) {
-    Rig r(QSize(2000, 2000));
+// The thumbnail, made from a reduced picture, is the whole picture scaled down within a level or two, over painted strokes: the
+// reduced picture rounds each block on its way, and a block across two thumbnail pixels counts its average for both.
+TEST(NavigatorPanel, TheThumbnailIsTheWholePictureScaledDownWithinALevelOrTwo) {
+    constexpr int kLevelsApart = 2;
+    const QImage field(QStringLiteral(DOODLEBOLD_FIXTURE_DIR "/brush-pixels/strokes/field-3k.png"));
+    for (const QSize size : {QSize(3000, 3000), QSize(3000, 2000), QSize(2001, 999)}) {
+        Rig r(size);
+        r.doc.paintTarget(r.doc.currentLayerId()).value()->writeImage(field.copy(QRect(QPoint(0, 0), size)), {0, 0});
+        r.doc.notifyPixelsChanged(r.doc.currentLayerId(), r.doc.rect());
+        r.panel.flushPreview();
+        const QImage shown = r.panel.previewImage().convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+        const QImage want =
+            r.doc.projection().scaled(shown.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(shown.format());
+        int most = 0;
+        for (int y = 0; y < shown.height(); ++y)
+            for (int i = 0; i < shown.width() * 4; ++i)
+                most = std::max(most, std::abs(int(shown.constScanLine(y)[i]) - int(want.constScanLine(y)[i])));
+        EXPECT_LE(most, kLevelsApart) << size.width() << " x " << size.height();
+    }
+}
+
+// After a change over all of a big canvas, the reduced picture behind it catches up on the event loop a band at a time, after a stroke
+// that came first, and the thumbnail ends on the newest picture.
+TEST(NavigatorPanel, ABigChangeCatchesUpOnTheEventLoopAndEndsOnTheNewestPicture) {
+    Rig r(QSize(6000, 6000));
     const LayerId layer = addPaintLayer(r.doc);
     ASSERT_FALSE(r.panel.previewImage().isNull());
-    const int rebuilds = r.panel.previewRebuilds();
+    const int partials = r.panel.previewPartialUpdates();
     ASSERT_TRUE(r.doc.fillLayer(layer, Qt::green).ok());
-    ASSERT_TRUE(waitUntil([&] { return r.panel.previewScaling(); }));
-    // While the green is being scaled, as a stroke: its end asks for a refresh at once, which waits for the scale.
     r.doc.setPainting(true);
     paintRect(r.doc, layer, r.doc.rect(), Qt::blue);
     r.doc.setPainting(false);
-    ASSERT_TRUE(r.panel.previewScaling());
-    ASSERT_TRUE(waitUntil([&] { return !r.panel.previewScaling() && r.panel.previewRebuilds() >= rebuilds + 2; }));
+    EXPECT_EQ(r.panel.previewPartialUpdates(), partials);
+    ASSERT_TRUE(waitUntil([&] { return r.panel.previewPartialUpdates() > partials; }));
     QThread::msleep(200);
     r.settle();
-    EXPECT_FALSE(r.panel.previewScaling());
+    EXPECT_EQ(r.panel.previewPartialUpdates(), partials + 1);
+    EXPECT_EQ(r.panel.previewRebuilds(), 1);
     const QImage shown = r.panel.previewImage();
-    EXPECT_EQ(shown, r.doc.projection().scaled(shown.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
     EXPECT_GT(QColor(shown.pixel(10, 10)).blue(), 200);
+    NavigatorPanel fresh;
+    fresh.resize(r.panel.size());
+    fresh.show();
+    fresh.setCanvas(&r.canvas);
+    EXPECT_EQ(shown, fresh.previewImage());
 }
 
 TEST(NavigatorPanel, PreviewWaitsForTheStrokeToEnd) {
