@@ -209,13 +209,13 @@ TEST(QuickShapesSnap, MovingBeforeReleaseResizesAndTurnsThePictureFollows) {
     Rig r;
     r.snapCircle();
     const double width = r.shape().width;
-    const QImage small = r.picture();
+    const QImage smallPicture = r.picture();
     r.move(QPointF(200, 100) + QPointF(0, -1));  // trembling, within the still pixels
     EXPECT_EQ(r.shape().width, width);
     r.move({200, 40});
     EXPECT_NEAR(r.shape().width, width * 1.6, width * 0.03);
     r.release({200, 40});
-    EXPECT_NE(r.picture(), small);
+    EXPECT_NE(r.picture(), smallPicture);
     EXPECT_TRUE(r.canvas.shapeTool()->adjusting());
 }
 

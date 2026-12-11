@@ -41,7 +41,7 @@ using namespace doodlebold;
 
 namespace {
 
-::testing::AssertionResult near(const QColor& a, const QColor& b) {
+::testing::AssertionResult nearlySame(const QColor& a, const QColor& b) {
     if (std::abs(a.red() - b.red()) <= 1 && std::abs(a.green() - b.green()) <= 1 && std::abs(a.blue() - b.blue()) <= 1)
         return ::testing::AssertionSuccess();
     return ::testing::AssertionFailure() << a.name().toStdString() << " vs " << b.name().toStdString();
@@ -244,9 +244,9 @@ TEST_F(ColorPanelTest, TheKnobSitsWhereTheDiscShowsItsColour) {
         tools.setColor(colour);
         const QPointF knob = wheel->discPoint(colour.hsvSaturationF() * colour.valueF(), colour.valueF());
         const auto [chroma, value] = wheel->chromaValueAt(knob);
-        EXPECT_TRUE(near(ColorWheelView::discColor(panel->state()->hue(), chroma, value), colour)) << colour.name().toStdString();
+        EXPECT_TRUE(nearlySame(ColorWheelView::discColor(panel->state()->hue(), chroma, value), colour)) << colour.name().toStdString();
         click(wheel, knob);
-        EXPECT_TRUE(near(tools.color(), colour)) << colour.name().toStdString();
+        EXPECT_TRUE(nearlySame(tools.color(), colour)) << colour.name().toStdString();
     }
 }
 
