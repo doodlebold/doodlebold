@@ -85,6 +85,36 @@ sample changes nothing, as the reference's.
 - the stamps over which it keeps Persistence of what it carries;
 - and the density share below which a light touch lays nothing, and the scale it fades in over.
 
+### `kMarkerColourShareByCeiling`
+
+**What it does.** The Marker painting a colour has its Blending not follow pressure. With Blending pressure on, its colour's share is
+times its dabs' ceiling to this power instead, so a lighter touch keeps more of what's under it. With it off, pressure leaves its
+colour alone. A transparent colour keeps Blending following pressure and kMarkerShareByCeiling. Above Blending 50 it shares the
+refitted curve. That hasn't been measured.
+
+**Why.** Blending that followed pressure gave a light touch more of the brush colour, not less, the other way from the reference's:
+
+- over black at Blending 75, a line at pressure 0.3 ended at blue 56, against the full line's 20;
+- the reference's ends at 22, against 58.
+
+**How it was chosen.** On the reference's lines at Blending 75 over black at 0.3, the blue at x 1000 to 5000. The powers were
+tried on a prototype:
+
+- the brush colour's share at full pressure four times the old curve's, about what the refit gives (power 1.85 against 2.9);
+- the carry counting whole stamps.
+
+| Power | Blue at x 1000 / 2000 / 3000 / 4000 / 5000 |
+| --- | --- |
+| 0.75 | 10 / 17 / 20 / 21 / 22 |
+| 0.5 | 15 / 23 / 27 / 29 / 30 |
+| 1.25 (kMarkerShareByCeiling) | 5 / 8 / 10 / 11 / 11 |
+| The reference's | 7 / 14 / 19 / 21 / 22 |
+
+As built, 0.75 gives 10 / 17 / 21 / 22 / 23.
+
+The curve above Blending 50 (`kMarkerBlendingCurveAbove50`) was refitted with it. Over grey, the ground's share in a light line
+is within 4 % of the reference's at every Blending from 60 to 95, with Blending pressure on.
+
 ### `kMarkerEdgeShift`
 
 **How the Marker lays paint.**
@@ -94,11 +124,12 @@ sample changes nothing, as the reference's.
 - Where pressure falls, its coverage follows it smoothly, stamp by stamp, so its ends fade out softly.
 - Its brush colour's share is times its dabs' ceiling to kMarkerShareByCeiling, following that ceiling over kMarkerShareLag
   stamps, so a light touch lays a little colour and a firm one more, and as pressure rises or falls the share comes behind it.
-  With Blending pressure, its Blending follows pressure the same way: at once as pressure rises, over kMarkerShareLag stamps as it
-  falls. Read at the pressure itself, a falling end blended less at once while the ceiling still held the share up, so its last
-  dabs carried its own colour and the stroke brightened at the lift, where the reference's keeps the body's colour. Over black, 12
-  recorded strokes: the brightest of the last 200 px against the stroke 350 to 550 px back is up to 5 levels in the reference's
-  (2.2 on average), was up to 28 in ours (7.8), and is up to 6 (2.9).
+  Painting a colour, its share follows the ceiling to kMarkerColourShareByCeiling only with Blending pressure on, and its Blending
+  doesn't follow pressure. The stabilizer's catch-up at a lift counts by the distance it covers (`kMarkerKeepPerStamp`), so the
+  lift keeps the body's colour.
+  - Over black, 12 recorded strokes: the brightest of the last 200 px against the stroke 350 to 550 px back is up to 5 levels in
+    the reference's (2.2 on average) and up to 4 in ours (2.0).
+  - It was up to 28 (7.8) before the lift fix, and up to 6 (2.9) with it.
 - It keeps what it carries over kMarkerPersistenceStamps stamps, and picks up from kMarkerPickUpAcross places across, so fine
   detail doesn't alias.
 - Its edge is the Brush's, set in by the Pencil's inset. On its grid it melts what it crosses, in colour only, so empty canvas nearby
