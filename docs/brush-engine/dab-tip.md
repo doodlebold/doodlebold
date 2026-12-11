@@ -226,6 +226,20 @@ pixel by pixel.
 `kMarkerGroupMostAntiRipple` (12), worked out from them, not a number of its own. A Marker dab is one group (`groupStamps`), and a band
 holds at most its dab's stamps, so no Marker band is turned down for how many stamps it has. The prototype kept room for 16.
 
+### `kMostBlotSurePixels`
+
+**What it does.** The Marker with a blot map reads, for each pixel of a row it lays, what the map eats there and where a stamp is
+sure to lay nothing or all (`StampForm::blotSureRow`). Those numbers depend only on the pixel's place in the map's repeat over the
+canvas and on the stroke's Shape, so the stroke keeps them for the whole repeat (`DabPainter::m_blotSure`). A row of the repeat is
+filled before the first dab that covers a canvas row it repeats on, and every later dab copies its rows' numbers. Before, each dab
+read the map for each of its rows again: on the 2nd Shape, where every dab is one stamp, 9 to 11 % of the samples. Kept, the
+painter's Marker on its 2nd Shape takes 4 to 7 % less CPU. This is the largest repeat, in pixels, it keeps; past it each dab reads
+the map as before.
+
+**How it was chosen.** For memory, not speed: three floats a pixel, so 4,194,304 px, a repeat 2048 px square, is 48 MB at most for
+the stroke. The painter's Pastel map, 256 px at a Scale of 424 %, repeats every 1085 px: 1.2 million px, 14 MB. A row is only
+written, and its memory only taken, once a dab covers it.
+
 ### `kAllLanes`
 
 **What it does.** A lane mask with all `kWideLanes` lanes set, as `_mm256_movemask_ps` gives it when every lane passes. Where all
