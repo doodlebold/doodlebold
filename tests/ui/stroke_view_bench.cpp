@@ -18,7 +18,7 @@
 // BENCH_SLOT=<json> paints with a painter's own tool in place of BENCH_TOOL's starting one (tests/BenchToolSlot.h: its settings, and its
 // file's global Stabilizer; the settings below still apply over it),
 // BENCH_STABILIZER (a level) and BENCH_ZOOM (instead of fitting the canvas in the view) set what it paints with; BENCH_FAST=1 shows it zoomed out without mipmaps, 0 with (unset: as the app starts);
-// BENCH_WINDOW_SIZE=<w>x<h> sizes the window, and BENCH_LIFT_WATCH=1 measures the event loop's stalls for a second after each lift and lists what it handled then that took BENCH_WATCH_MS (1) or more, BENCH_STROKE_WATCH=1 lists what it handled while the pen was down, BENCH_HOVER=1 hovers the pen meanwhile and BENCH_LEAVE_MS=<ms> takes it out of range that long after the lift, BENCH_TIMELINE=1 shows the timeline; BENCH_VIEW=<w>x<h> sizes the view (a small one makes a virtual display's copying of every frame cheap).
+// BENCH_WINDOW_SIZE=<w>x<h> sizes the window, and BENCH_LIFT_WATCH=1 measures the event loop's stalls for a second after each lift and lists what it handled then that took BENCH_WATCH_MS (1) or more, BENCH_STROKE_WATCH=1 lists what it handled while the pen was down, BENCH_HOVER=1 hovers the pen meanwhile and BENCH_LEAVE_MS=<ms> takes it out of range that long after the lift, BENCH_TIMELINE=1 shows the timeline, BENCH_NO_NAVIGATOR=1 leaves the navigator following no canvas; BENCH_VIEW=<w>x<h> sizes the view (a small one makes a virtual display's copying of every frame cheap).
 // BENCH_CORES=<n> paints with n cores (as taskset does, since the app counts only the cores it may run on), BENCH_GO_MS=<ms> sets
 // how long the stroke's thread lays for between merges (StrokeWorker, 30).
 // BENCH_SCALE=<factor> multiplies the pen's places by that factor and paints them where they then fall, for a stroke drawn on a smaller canvas to cross this one.
@@ -46,6 +46,7 @@
 #include "ui/DocumentTabs.h"
 #include "ui/MainWindow.h"
 #include "ui/panels/LayerTreeModel.h"
+#include "ui/panels/NavigatorPanel.h"
 
 #include <QAction>
 #include <QApplication>
@@ -57,6 +58,7 @@
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QPointingDevice>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTabletEvent>
@@ -359,12 +361,12 @@ private:
     static QString describe(const QObject* receiver, QEvent::Type type) {
         QString what = QString::fromLatin1(receiver->metaObject()->className());
         if (!receiver->objectName().isEmpty())
-            what += u" \"" + receiver->objectName() + u'"';
+            what += QStringLiteral(" \"") + receiver->objectName() + QLatin1Char('"');
         if (const QObject* parent = receiver->parent())
-            what += u" in " + QString::fromLatin1(parent->metaObject()->className());
+            what += QStringLiteral(" in ") + QString::fromLatin1(parent->metaObject()->className());
         if (const auto* timer = qobject_cast<const QTimer*>(receiver))
             what += QStringLiteral(" of %1 ms").arg(timer->interval());  // which one it is, where it has no name
-        return what + u", " + QString::fromLatin1(QMetaEnum::fromType<QEvent::Type>().valueToKey(type));
+        return what + QStringLiteral(", ") + QString::fromLatin1(QMetaEnum::fromType<QEvent::Type>().valueToKey(type));
     }
 
     struct Total {
@@ -619,6 +621,10 @@ int main(int argc, char** argv) {
     if (qEnvironmentVariableIsSet("BENCH_MAX_TEXTURE"))
         CanvasView::setLargestTextureForTesting(qEnvironmentVariableIntValue("BENCH_MAX_TEXTURE"));
     QStandardPaths::setTestModeEnabled(true);  // and anything it saves goes to a folder of its own, under HOME
+    // Windows keeps settings in the registry, which a new HOME doesn't move: a file in a folder of the run's own instead.
+    QTemporaryDir settingsDir;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
     const QSize canvasSize(std::atoi(argv[3]), std::atoi(argv[4]));
     const bool longStroke = QString::fromLocal8Bit(argv[1]) == QLatin1String("long");
     const bool hardStroke = QString::fromLocal8Bit(argv[1]) == QLatin1String("hard");
@@ -673,6 +679,10 @@ int main(int argc, char** argv) {
         }
         toolBox = window->tools();
         s_benchLibrary = window->findChild<BrushResourceLibrary*>();
+        // BENCH_NO_NAVIGATOR=1: the navigator follows no canvas, so what it costs shows against a run with it.
+        if (qEnvironmentVariableIsSet("BENCH_NO_NAVIGATOR"))
+            if (auto* navigator = window->findChild<NavigatorPanel*>())
+                navigator->setCanvas(nullptr);
         if (qEnvironmentVariableIsSet("BENCH_TIMELINE"))
             if (auto* timeline = window->findChild<QAction*>(QStringLiteral("canvas.showTimeline")); timeline && !timeline->isChecked())
                 timeline->trigger();
@@ -741,7 +751,8 @@ int main(int argc, char** argv) {
         canvas.setZoom(qEnvironmentVariable("BENCH_ZOOM").toDouble(), QPointF(canvas.rect().center()));
     QCoreApplication::processEvents();
     std::printf("zoom %.3f, GL %s\n", doc.view().zoom, canvas.isValid() ? "ready" : "not ready");
-    if (QOpenGLContext* gl = canvas.context()) {
+    // Offscreen there's no OpenGL: the context isn't valid, and reading from it crashes.
+    if (QOpenGLContext* gl = canvas.isValid() ? canvas.context() : nullptr) {
         canvas.makeCurrent();
         const QSurfaceFormat format = gl->format();
         const auto* renderer = reinterpret_cast<const char*>(gl->functions()->glGetString(GL_RENDERER));
