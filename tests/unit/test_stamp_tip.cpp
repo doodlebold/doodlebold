@@ -10,11 +10,13 @@
 #include "core/stroke/StampTip.h"
 #include "core/stroke/StrokeMerge.h"
 #include "core/util/Maths.h"
+#include "core/util/ParallelFor.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -921,4 +923,56 @@ TEST(StampMarkWhole, FindsTheWholePartOfABrushStamp) {
     EXPECT_FALSE(stampMarkWhole(stamp, 7.4f, 1.0f));
     EXPECT_TRUE(stampMarkWhole(stamp, 1.6f, 0.0f));  // the ramp's inner end, across the heading
     EXPECT_FALSE(stampMarkWhole(stamp, 1.5f, 0.0f));
+}
+
+// Every float log1pEight takes, -0 and +0 among them: each must come out as maths::log1p's own float, bit for bit. About 1.07 billion,
+// on every core.
+TEST(Log1pEight, GivesMathsLog1psFloatForEveryFloatFromMinusOneToZero) {
+    // -0 up to the largest negative float above -1, by their bits; +0 asked with them
+    constexpr std::uint32_t first = 0x80000000u, end = 0xbf800000u;
+    constexpr int kJobs = 1024;  // pieces handed to the cores, small enough to balance
+    constexpr std::uint32_t perJob = (end - first) / kJobs;  // the span divides by kJobs
+    static_assert(perJob * kJobs == end - first && perJob % 8 == 0);
+    std::atomic<std::uint64_t> wrong{0};
+    std::atomic<std::uint32_t> firstWrong{0};
+    parallelFor(kJobs, [&](int job) {
+        alignas(32) float x[8], out[8];
+        std::uint64_t mine = 0;
+        for (std::uint32_t bits = first + perJob * static_cast<std::uint32_t>(job), stop = bits + perJob; bits != stop; bits += 8) {
+            for (std::uint32_t k = 0; k < 8; ++k)
+                x[k] = std::bit_cast<float>(bits + k);
+            log1pEight(x, out);
+            for (int k = 0; k < 8; ++k)
+                if (bitsOf(out[k]) != bitsOf(maths::log1p(x[k]))) {
+                    ++mine;
+                    firstWrong = bitsOf(x[k]);
+                }
+        }
+        wrong += mine;
+    });
+    alignas(32) float x[8] = {0.0f, -0.0f, -0.5f, -0.25f, -1e-30f, -1.0f + 6e-8f, -0.75f, std::numeric_limits<float>::denorm_min()};
+    alignas(32) float out[8];
+    x[7] = -x[7];
+    log1pEight(x, out);
+    for (int k = 0; k < 8; ++k)
+        EXPECT_EQ(bitsOf(out[k]), bitsOf(maths::log1p(x[k]))) << x[k];
+    EXPECT_EQ(wrong.load(), 0u) << "one is at the float of bits 0x" << std::hex << firstWrong.load();
+}
+
+// densityOf at opacity 1, as the Marker asks it, for every cover from 0 to 1 in steps of 2^-24 and past 1.
+TEST(Log1pEight, DensityOfEightGivesDensityOfsFloats) {
+    constexpr int kSteps = 1 << 24;  // a float's mantissa: every float from 0.5 to 1, and a sample below
+    std::vector<float> laid;
+    for (int i = 0; i <= kSteps; ++i)
+        laid.push_back(static_cast<float>(i) / static_cast<float>(kSteps));
+    for (const float past : {1.5f, 12.0f, std::numeric_limits<float>::infinity()})
+        laid.push_back(past);
+    laid.push_back(std::numeric_limits<float>::denorm_min());
+    while (laid.size() % 8 != 0)
+        laid.push_back(1.0f);
+    std::vector<float> density(laid.size());
+    for (std::size_t i = 0; i < laid.size(); i += 8)
+        densityOfEight(laid.data() + i, density.data() + i);
+    for (std::size_t i = 0; i < laid.size(); ++i)
+        ASSERT_EQ(bitsOf(density[i]), bitsOf(densityOf(1.0f, laid[i]))) << "laid " << laid[i];
 }

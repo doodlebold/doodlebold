@@ -630,6 +630,9 @@ private:
     // `full`: the mark covers it fully, so the numbers prepareMarkerStamps kept for a whole mark stand.
     static void addMarkerStamp(const MarkerStamp& prepared, float cover, bool full, float& opacity, float& strength, float& whole,
                                float& laid);
+    // The same with `density`, densityOf(1, its cover held under kMostMarkerCover), worked out already; not read where it's `full`.
+    static void addMarkerStampOf(const MarkerStamp& prepared, float cover, bool full, float density, float& opacity, float& strength,
+                                 float& whole, float& laid);
     // Whether a tile's record keeps Reach::whole: the Marker laid pixel by pixel with a blot map.
     bool keepsWhole() const;
     static float* wholeAt(Reach& reach, std::size_t index);
