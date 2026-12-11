@@ -86,10 +86,6 @@ public:
     void setMaskTarget(bool mask);
 
     const QImage& projection() { return m_projection.image(m_state.layers); }
-    // Brings up to `mostTiles` tiles of projection() up to date and says whether any are left (Projection::catchUpSome).
-    bool catchUpProjection(std::size_t mostTiles) { return m_projection.catchUpSome(m_state.layers, mostTiles); }
-    // projection() scaled to `size`, smoothly, on a thread of its own (Projection::scaledInBackground).
-    std::shared_future<QImage> scaledProjection(const QSize& size) { return m_projection.scaledInBackground(m_state.layers, size); }
     // What the canvas shows: the projection, or with an animation's onion skins or video under the current frame's own
     // layers, a second composite with them in. Only for showing: picking a colour or anything a tool reads uses projection().
     // A valid `area` brings only its tiles up to date (Projection::image).

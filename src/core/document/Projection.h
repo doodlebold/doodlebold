@@ -7,7 +7,6 @@
 #include <QImage>
 #include <QRect>
 
-#include <future>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -20,11 +19,6 @@ namespace doodlebold {
 class Projection {
 public:
     Projection(const QSize& size, const CanvasBackground& background);
-    // A scale still reading the image is waited for before the image goes.
-    ~Projection();
-    Projection(const Projection&) = delete;
-    Projection& operator=(const Projection&) = delete;
-    Projection& operator=(Projection&& other) noexcept;
 
     const CanvasBackground& background() const { return m_background; }
     void setBackground(const CanvasBackground& background);
@@ -35,16 +29,8 @@ public:
     // The image is made on first use, so a projection that is never shown costs no pixels. layers must be the tree the
     // invalidations described. A valid `area` brings only its tiles up to date, so a catch-up can be spread out; the rest wait.
     const QImage& image(const LayerStack& layers, const QRect& area = QRect());
-    // Brings up to `most` of the image's dirty tiles up to date, as image() would, and says whether any are left: a caller can
-    // spread a big catch-up over several turns of the event loop.
-    bool catchUpSome(const LayerStack& layers, std::size_t most);
     // Frees the image; the next image() recomposites everything.
     void release();
-    // The image, brought up to date, scaled to `size` as QImage::scaled() does it smoothly, on a thread of its own: reading the whole
-    // image is what costs, and the window's thread shouldn't. The thread reads the image where it is, so anything that would write or
-    // free it (image() and catchUpSome() with tiles to recomposite, assign(), release(), replacing or destroying the projection)
-    // waits for it first; reading it never waits. One at a time: a second waits for the first.
-    std::shared_future<QImage> scaledInBackground(const LayerStack& layers, const QSize& size);
     // The same, for a view zoomed out by 2^level, composited from the layers averaged in blocks (Compositor), kept and brought
     // up to date apart from image(). Each level asked for is kept, with its own dirty tiles, so a zoom that comes back to a level
     // only brings what changed since up to date. A valid `area` brings only its tiles up to date, so a catch-up can be spread out.
@@ -61,8 +47,6 @@ public:
 
 private:
     QRect rect() const { return QRect(QPoint(0, 0), m_size); }
-    // Before the image is written or freed: waits for a scale still reading it. With none, one check.
-    void waitForScale();
 
     QSize m_size;
     CanvasBackground m_background;
@@ -78,7 +62,6 @@ private:
     int m_blocksLevel = 0;
     std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> m_blocks;
     std::unordered_set<TileCoord, TileCoordHash> m_blocksSinceFrame;  // blocks set since takeStrokeFrameTiles
-    std::shared_future<QImage> m_scale;  // scaledInBackground's, until something that writes the image has waited for it
 };
 
 // Area whose composite can differ between two layer trees: changed tiles of layers that kept their place and look, and the

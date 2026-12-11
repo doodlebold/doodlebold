@@ -4,54 +4,12 @@
 
 #include <algorithm>
 #include <map>
-#include <thread>
-#include <utility>
 #include <vector>
 
 namespace doodlebold {
 
 Projection::Projection(const QSize& size, const CanvasBackground& background) : m_size(size), m_background(background) {
     invalidate(rect());
-}
-
-Projection::~Projection() {
-    waitForScale();
-}
-
-Projection& Projection::operator=(Projection&& other) noexcept {
-    waitForScale();
-    other.waitForScale();
-    m_size = other.m_size;
-    m_background = std::move(other.m_background);
-    m_image = std::move(other.m_image);
-    m_dirty = std::move(other.m_dirty);
-    m_reduced = std::move(other.m_reduced);
-    m_blocksLayer = other.m_blocksLayer;
-    m_blocksLevel = other.m_blocksLevel;
-    m_blocks = std::move(other.m_blocks);
-    m_blocksSinceFrame = std::move(other.m_blocksSinceFrame);
-    return *this;
-}
-
-void Projection::waitForScale() {
-    if (!m_scale.valid())
-        return;
-    m_scale.wait();
-    m_scale = {};
-}
-
-std::shared_future<QImage> Projection::scaledInBackground(const LayerStack& layers, const QSize& size) {
-    const QImage& whole = image(layers);  // waits for an earlier scale if it has tiles to recomposite
-    waitForScale();
-    std::promise<QImage> scaled;
-    m_scale = scaled.get_future().share();
-    // Where the pixels are, not the QImage: a copy of it would share them, and the next write would copy all of them first.
-    std::thread([bits = whole.constBits(), whole = whole.size(), bytesPerLine = whole.bytesPerLine(), format = whole.format(), size,
-                 scaled = std::move(scaled)]() mutable {
-        const QImage view(bits, whole.width(), whole.height(), bytesPerLine, format);
-        scaled.set_value(view.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-    }).detach();
-    return m_scale;
 }
 
 void Projection::setBackground(const CanvasBackground& background) {
@@ -168,14 +126,12 @@ std::unordered_map<TileCoord, QImage, TileCoordHash> Projection::takeStrokeFrame
 void Projection::assign(const QImage& image) {
     if (image.size() != m_size || image.format() != QImage::Format_RGBA8888_Premultiplied)
         return;
-    waitForScale();
     m_image = image;
     m_image.detach();  // recompositing writes from several threads: the pixels must not be shared with `image`
     m_dirty.clear();
 }
 
 void Projection::release() {
-    waitForScale();
     m_image = QImage();
     m_reduced.clear();
     invalidate(rect());
@@ -196,27 +152,9 @@ const QImage& Projection::image(const LayerStack& layers, const QRect& area) {
         tiles.emplace_back(it->x, it->y);
         it = m_dirty.erase(it);
     }
-    if (!tiles.empty()) {
-        waitForScale();
+    if (!tiles.empty())
         Compositor::renderDisplayTiles(layers, tiles, m_background, &m_image);
-    }
     return m_image;
-}
-
-bool Projection::catchUpSome(const LayerStack& layers, std::size_t most) {
-    if (m_image.isNull() && !m_size.isEmpty())
-        m_image = QImage(m_size, QImage::Format_RGBA8888_Premultiplied);
-    std::vector<QPoint> tiles;
-    tiles.reserve(std::min(most, m_dirty.size()));
-    for (auto it = m_dirty.begin(); it != m_dirty.end() && tiles.size() < most;) {
-        tiles.emplace_back(it->x, it->y);
-        it = m_dirty.erase(it);
-    }
-    if (!tiles.empty()) {
-        waitForScale();
-        Compositor::renderDisplayTiles(layers, tiles, m_background, &m_image);
-    }
-    return !m_dirty.empty();
 }
 
 namespace {

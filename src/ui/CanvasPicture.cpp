@@ -32,32 +32,37 @@ std::vector<std::pair<int, qint64>> sharesOf(int i, int block, int canvas, int l
 constexpr int kSamplesPerTabPixel = 32;
 constexpr int kChannels = 4;  // RGBA, a byte each
 
-// A picture of the canvas `size` across, each pixel the average of the canvas area it stands for, from `picture`, the canvas with
-// each pixel a block of `block` canvas pixels a side, itself their average. QImage::scaled() averages the area only when it shrinks
-// a picture a long way, and samples between pixels at 2 to 8 times: that put the icon 10 to 120 levels from the whole picture scaled
-// down on noise.
-QImage areaAverage(const QImage& picture, int block, const QSize& canvas, const QSize& size) {
-    QImage out(size, QImage::Format_RGBA8888_Premultiplied);
+// Pixels `part` of a picture of the canvas `size` across, each pixel the average of the canvas area it stands for, from `picture`, the
+// canvas with each pixel a block of `block` canvas pixels a side, itself their average. QImage::scaled() averages the area only when
+// it shrinks a picture a long way, and samples between pixels at 2 to 8 times: that put the icon 10 to 120 levels from the whole
+// picture scaled down on noise.
+QImage areaAverage(const QImage& picture, int block, const QSize& canvas, const QSize& size, const QRect& part) {
+    QImage out(part.size(), QImage::Format_RGBA8888_Premultiplied);
+    if (out.isNull())
+        return out;  // a canvas too thin to show
     const QImage in = picture.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
     std::vector<std::vector<std::pair<int, qint64>>> columns;
-    columns.reserve(std::size_t(size.width()));
-    for (int x = 0; x < size.width(); ++x)
+    columns.reserve(std::size_t(part.width()));
+    for (int x = part.left(); x <= part.right(); ++x)
         columns.push_back(sharesOf(x, block, canvas.width(), size.width()));
+    // Only the columns of `picture` behind the part are summed.
+    const int first = columns.front().front().first, last = columns.back().back().first;
     const qint64 whole = qint64(canvas.width()) * canvas.height();
-    std::vector<qint64> across(std::size_t(in.width()) * kChannels);  // an icon row's share of each column of `picture`, by channel
-    for (int y = 0; y < size.height(); ++y) {
+    std::vector<qint64> across(std::size_t(last - first + 1) * kChannels);  // a row's share of each of those columns, by channel
+    for (int y = part.top(); y <= part.bottom(); ++y) {
         std::ranges::fill(across, 0);
         for (const auto& [row, rowShare] : sharesOf(y, block, canvas.height(), size.height())) {
-            const uchar* line = in.constScanLine(row);
+            const uchar* line = in.constScanLine(row) + std::size_t(first) * kChannels;
             for (std::size_t i = 0; i < across.size(); ++i)
                 across[i] += line[i] * rowShare;
         }
-        for (int x = 0; x < size.width(); ++x)
+        uchar* outLine = out.scanLine(y - part.top());
+        for (int x = 0; x < part.width(); ++x)
             for (int c = 0; c < kChannels; ++c) {
                 qint64 sum = 0;
                 for (const auto& [column, columnShare] : columns[std::size_t(x)])
-                    sum += across[std::size_t(column) * kChannels + std::size_t(c)] * columnShare;
-                out.scanLine(y)[x * kChannels + c] = uchar((sum + whole / 2) / whole);
+                    sum += across[std::size_t(column - first) * kChannels + std::size_t(c)] * columnShare;
+                outLine[x * kChannels + c] = uchar((sum + whole / 2) / whole);
             }
     }
     return out;
@@ -65,14 +70,29 @@ QImage areaAverage(const QImage& picture, int block, const QSize& canvas, const 
 
 }
 
+int canvasPictureLevel(const QSize& canvas, int side, int samples) {
+    const int longest = std::max(canvas.width(), canvas.height());
+    int level = 0;
+    while (level < CanvasView::kMostReducedLevel && (longest >> (level + 1)) >= samples * side)
+        ++level;
+    return level;
+}
+
+QImage canvasPicturePart(Document* doc, const QSize& size, int level, const QRect& part) {
+    const QSize canvas = doc->size();
+    // The canvas pixels the part stands for, so only the tiles behind it are brought up to date.
+    const QRect behind(
+        QPoint(int(qint64(part.left()) * canvas.width() / size.width()), int(qint64(part.top()) * canvas.height() / size.height())),
+        QPoint(int((qint64(part.right() + 1) * canvas.width() - 1) / size.width()),
+               int((qint64(part.bottom() + 1) * canvas.height() - 1) / size.height())));
+    return areaAverage(doc->reducedDisplayImage(level, behind), 1 << level, canvas, size, part);
+}
+
 QImage canvasPicture(Document* doc, int side) {
     const QSize size = doc->size().scaled(side, side, Qt::KeepAspectRatio);
-    const int longest = std::max(doc->size().width(), doc->size().height());
-    int level = 0;
-    while (level < CanvasView::kMostReducedLevel && (longest >> (level + 1)) >= kSamplesPerTabPixel * ViewSelector::kIconSize)
-        ++level;
+    const int level = canvasPictureLevel(doc->size(), ViewSelector::kIconSize, kSamplesPerTabPixel);
     if (level == 0)
         return doc->projection().scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    return areaAverage(doc->reducedDisplayImage(level), 1 << level, doc->size(), size);
+    return areaAverage(doc->reducedDisplayImage(level), 1 << level, doc->size(), size, QRect(QPoint(0, 0), size));
 }
 }

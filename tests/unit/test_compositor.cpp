@@ -144,28 +144,6 @@ TEST(Projection, AnAreaBringsOnlyItsTilesUpToDate) {
 
 // A projection keeps each zoomed-out level it was asked for: coming back to one, or bringing it up to date a band at a time, it shows
 // what a fresh one does.
-// A scale on a thread of its own reads the projection where it is: the document closing, or its canvas changing size, waits for it,
-// and it gives what scaling the picture on the window's thread gives. The picture is large enough (48 MB) that freeing it gives its
-// memory back to the system, so a scale reading it after that would crash, not read what was left there.
-TEST(Projection, AScaleInBackgroundOutlivesItsDocumentAndACanvasResize) {
-    const QSize thumb(97, 61);
-    QImage picture(4001, 2999, QImage::Format_ARGB32_Premultiplied);
-    for (int y = 0; y < picture.height(); ++y)
-        for (int x = 0; x < picture.width(); ++x)
-            picture.setPixel(x, y, qRgb((x * 7) & 255, (y * 3) & 255, (x ^ y) & 255));
-    for (const bool close : {true, false}) {
-        auto doc = std::make_unique<Document>(picture.size(), Qt::white);
-        doc->paintTarget(doc->currentLayerId()).value()->writeImage(picture, {0, 0});
-        const QImage expected = doc->projection().scaled(thumb, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        const std::shared_future<QImage> scaled = doc->scaledProjection(thumb);
-        if (close)
-            doc.reset();
-        else
-            ASSERT_TRUE(doc->resizeCanvas(QSize(1500, 1000), Qt::AlignCenter).ok());
-        EXPECT_EQ(scaled.get(), expected) << (close ? "closed" : "resized");
-    }
-}
-
 TEST(Projection, AReducedLevelComingBackShowsWhatAFreshOneDoes) {
     const QSize size(300, 200);
     const CanvasBackground paper = CanvasBackground::fromPaper(Qt::white);
