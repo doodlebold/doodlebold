@@ -3374,24 +3374,22 @@ TEST(FormedDabs, TheMarkersBlotMapShowsWhatIsUnderAPixelItCoversInPart) {
 // kMarkerShareLag stamps; read at once, the lift came out brighter than the stroke before it.
 TEST(MarkerLift, AFallingEndKeepsTheColourItCarries) {
     constexpr int kEvents = 30;  // pen events at full pressure, along a level line
-    constexpr double kStep = 20.0;  // px between them
+    constexpr double kStep = 40.0;  // px between them
     constexpr std::array<double, 3> kFalling{0.6, 0.3, 0.0};  // the last moves' pressures, as a recorded pen lift's
     constexpr int kLiftBack = 200;  // px: the colour this far back along the line, against the lift's
-    constexpr int kMostBrighter = 2;  // levels in 255: how much brighter the lift may be, for rounding
-    const QSize layer(1200, 400);
-    BrushSettings settings = defaultSettings(ToolType::Marker);
+    // Levels in 255: how much brighter the lift may be, for rounding. Here it's as bright as the line before it; before the lift
+    // was fixed, 4 brighter.
+    constexpr int kMostBrighter = 2;
+    const QSize layer(1600, 400);
+    BrushSettings settings = defaultSettings(ToolType::Marker);  // with Blending pressure
     settings.size = 3000;  // 300 px, in tenths
-    settings.blending = 75;  // with Persistence, Min Size and Min Density as a painter's own Marker has them
-    settings.persistence = 68;
-    settings.minSize = 43;
-    settings.minDensity = 28;
-    settings.pressureBlending = true;
+    settings.blending = 75;  // above 50, where the Marker's colour is mostly what it picks up
     Document doc(layer, Qt::white);
     ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::black));
     StrokeController stroke(&doc);
     const double y = layer.height() / 2.0 + 0.5;
     double x = 100.0;
-    ASSERT_TRUE(stroke.begin(pen(x, y, 1.0), QColor(0, 83, 148), settings));
+    ASSERT_TRUE(stroke.begin(pen(x, y, 1.0), QColor(0, 0, 255), settings));
     for (int i = 1; i < kEvents; ++i)
         stroke.add(pen(x += kStep, y, 1.0));
     for (const double p : kFalling)
@@ -3406,25 +3404,22 @@ TEST(MarkerLift, AFallingEndKeepsTheColourItCarries) {
     EXPECT_LE(brightness(int(x)), before + kMostBrighter) << "at the lift, no brighter than " << kLiftBack << " px before it";
 }
 
-// A level Marker line at one pressure over black, with a painter's own Marker (as MarkerLift's), Blending pressure on or off: its blue
-// at the line's middle, which is all the Marker's own colour, as black has none.
+// A level Marker line in blue at one pressure over black, Blending pressure on or off: its blue at the line's middle, which is all the
+// Marker's own colour, as black has none.
 int markerBlueOverBlack(double pressure, bool blendingPressure) {
     constexpr int kEvents = 40;  // pen events along a level line
     constexpr double kStep = 20.0;  // px between them
     const QSize layer(1200, 400);
     BrushSettings settings = defaultSettings(ToolType::Marker);
     settings.size = 3000;  // 300 px, in tenths
-    settings.blending = 75;
-    settings.persistence = 68;
-    settings.minSize = 43;
-    settings.minDensity = 28;
+    settings.blending = 75;  // above 50, where the old way turned over: a light line carried more of its own colour than a full one
     settings.pressureBlending = blendingPressure;
     Document doc(layer, Qt::white);
     EXPECT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::black));
     StrokeController stroke(&doc);
     const double y = layer.height() / 2.0 + 0.5;
     double x = 100.0;
-    EXPECT_TRUE(stroke.begin(pen(x, y, pressure), QColor(0, 83, 148), settings));
+    EXPECT_TRUE(stroke.begin(pen(x, y, pressure), QColor(0, 0, 255), settings));
     for (int i = 1; i < kEvents; ++i)
         stroke.add(pen(x += kStep, y, pressure));
     stroke.finish();
@@ -3435,9 +3430,9 @@ int markerBlueOverBlack(double pressure, bool blendingPressure) {
 // the ceiling. Its Blending once followed pressure, so a light line carried more of its own colour than a full one.
 TEST(MarkerPressure, ALightLineCarriesLessOfItsOwnColourWithBlendingPressure) {
     constexpr double kLight = 0.3;
-    // Levels in 255: the light line's blue at least this much under the full one's: 14 against 35, and 40 against 9 when the
+    // Levels in 255: the light line's blue at least this much under the full one's: 8 against 45, and 15 against 11 when the
     // Marker's Blending followed pressure.
-    constexpr int kLeastLess = 8;
+    constexpr int kLeastLess = 16;
     const int full = markerBlueOverBlack(1.0, true), light = markerBlueOverBlack(kLight, true);
     ASSERT_GT(full, 0) << "the line lays its colour";
     EXPECT_LE(light, full - kLeastLess) << "light " << light << " against full " << full;
@@ -3446,7 +3441,7 @@ TEST(MarkerPressure, ALightLineCarriesLessOfItsOwnColourWithBlendingPressure) {
 // Without Blending pressure, pressure leaves the Marker's colour alone, as the reference's: a light line ends as the full one does.
 TEST(MarkerPressure, WithoutBlendingPressureTheColourDoesNotFollowPressure) {
     constexpr double kLight = 0.3;
-    // Levels in 255: the reference's light and full lines end within 1; here 37 against 35, and 2 against 9 when the Marker's
+    // Levels in 255: the reference's light and full lines end within 1; here 47 against 45, and 1 against 11 when the Marker's
     // share followed the ceiling without Blending pressure too.
     constexpr int kMostApart = 4;
     const int full = markerBlueOverBlack(1.0, false), light = markerBlueOverBlack(kLight, false);
