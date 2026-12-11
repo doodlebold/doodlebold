@@ -511,13 +511,13 @@ TEST(SelectionTintTest, UploadsOnlyWhatChanged) {
     tint.invalidate(QRect(10, 10, 8, 8));
     EXPECT_EQ(tint.takeDirty(&all), QRegion(QRect(10, 10, 8, 8)));
 
-    SelectionMask small(kDoc);
-    fillMask(small, QRect(50, 50, 10, 10), SelectionMask::kOne);
-    const QRect smallBounds = small.bounds();
+    SelectionMask smallMask(kDoc);
+    fillMask(smallMask, QRect(50, 50, 10, 10), SelectionMask::kOne);
+    const QRect smallBounds = smallMask.bounds();
     tint.invalidate();
-    EXPECT_EQ(tint.takeDirty(&small), QRegion(doc));
+    EXPECT_EQ(tint.takeDirty(&smallMask), QRegion(doc));
     tint.invalidate();
-    EXPECT_EQ(tint.takeDirty(&small), QRegion(smallBounds));
+    EXPECT_EQ(tint.takeDirty(&smallMask), QRegion(smallBounds));
     tint.invalidate();
     EXPECT_EQ(tint.takeDirty(nullptr), QRegion(smallBounds));
 }
