@@ -54,6 +54,16 @@ constexpr double kLeastSpacing = 0.25;
 // px: a pen that travels less than this has tapped (the Pencil's tip only).
 constexpr double kLongestTap = 1.5;
 constexpr float kSolidDensity = 12.0f;  // 1 - exp(-12) rounds to full in 16 bits
+// log1pEight. From this x up, log(1 + x) is worked out from x alone; below it, from 1 + x, which is exact in double there, as a power of
+// 2 times a part from √½ to √2. It is the x where 1 + x is √½, so either way the series' s stays within (√2 - 1) / (√2 + 1) = 0.172.
+constexpr double kLog1pFromXAlone = std::numbers::sqrt2 / 2.0 - 1.0;
+// log1pEight's terms of 2 atanh(s) = 2 (s + s³/3 + s⁵/5 + ...): past s¹⁷ the rest is under 1e-15 of the sum while |s| < 0.172.
+constexpr int kLog1pSeriesTerms = 9;
+// log1pEight's answers in double come within 1.2e-15 of the true logarithm's size: the worst over every float it takes, measured against
+// a long double logarithm. Where the answer less and more this share of itself (9e-13, 800 times that) round to the same float, that
+// float is the true logarithm rounded, maths::log1p's; where they round apart, maths::log1p is asked, for 1 float in 218,000. The proof
+// is log1pEight's test, which tries every float, not this margin.
+constexpr double kLog1pSureShare = 0x1p-40;
 constexpr int kLineSamples = 48;  // across a stamp, to add up a line's coverage
 constexpr int kOpacitySteps = 24;
 // per doubling of radius, about a quarter of a percent each way: half or twice moves no pixel by more than 0.14 of an 8-bit level, but
@@ -324,6 +334,80 @@ float rimCeiling(const Stamp& stamp, float distance) {
 float densityOf(float opacity, float paint) {
     const float laid = opacity * paint;
     return laid >= 1.0f ? kSolidDensity : std::min(-maths::log1p(-laid), kSolidDensity);
+}
+
+namespace {
+
+// log(1 + x) for four x from -1 (not included) to 0, in double: 2 atanh(s), with s = x / (2 + x) near 0; further down, 1 + x as 2^e · m
+// and e · ln 2 + 2 atanh((m - 1) / (m + 1)). Multiplies and adds only, so no fused multiply-adds.
+__m256d log1pFour(__m256d x) {
+    constexpr int mantissaBits = std::numeric_limits<double>::digits - 1;
+    constexpr int exponentBias = std::numeric_limits<double>::max_exponent - 1;
+    constexpr double twoToMantissa = static_cast<double>(std::int64_t{1} << mantissaBits);
+    const __m256d one = _mm256_set1_pd(1.0);
+    const __m256i bits = _mm256_castpd_si256(_mm256_add_pd(x, one));
+    // m from 1 to 2, the exponent taken off; halved where it is √2 or more, and e one more for it
+    const __m256d m2 = _mm256_castsi256_pd(
+        _mm256_or_si256(_mm256_and_si256(bits, _mm256_set1_epi64x((std::int64_t{1} << mantissaBits) - 1)), _mm256_castpd_si256(one)));
+    const __m256d halved = _mm256_cmp_pd(m2, _mm256_set1_pd(std::numbers::sqrt2), _CMP_GE_OQ);
+    const __m256d m = _mm256_blendv_pd(m2, _mm256_mul_pd(m2, _mm256_set1_pd(0.5)), halved);
+    // e as a double: the biased exponent set into the low bits of 2^52, whose own value then comes off with the bias
+    const __m256i biased = _mm256_sub_epi64(_mm256_srli_epi64(bits, mantissaBits), _mm256_castpd_si256(halved));
+    const __m256d e = _mm256_sub_pd(_mm256_castsi256_pd(_mm256_or_si256(biased, _mm256_castpd_si256(_mm256_set1_pd(twoToMantissa)))),
+                                    _mm256_set1_pd(twoToMantissa + exponentBias));
+    const __m256d fromX = _mm256_cmp_pd(x, _mm256_set1_pd(kLog1pFromXAlone), _CMP_GE_OQ);
+    const __m256d s = _mm256_div_pd(_mm256_blendv_pd(_mm256_sub_pd(m, one), x, fromX),
+                                    _mm256_blendv_pd(_mm256_add_pd(m, one), _mm256_add_pd(x, _mm256_set1_pd(2.0)), fromX));
+    const __m256d z = _mm256_mul_pd(s, s);
+    __m256d series = _mm256_set1_pd(1.0 / (2 * kLog1pSeriesTerms - 1));
+    for (int k = kLog1pSeriesTerms - 2; k >= 0; --k)
+        series = _mm256_add_pd(_mm256_mul_pd(series, z), _mm256_set1_pd(1.0 / (2 * k + 1)));
+    const __m256d atanhTwice = _mm256_mul_pd(_mm256_mul_pd(s, series), _mm256_set1_pd(2.0));
+    // from x alone the sum is left as it is, so log1p(-0) stays -0
+    return _mm256_blendv_pd(_mm256_add_pd(_mm256_mul_pd(e, _mm256_set1_pd(std::numbers::ln2)), atanhTwice), atanhTwice, fromX);
+}
+
+__m256 floatsOf(__m256d low, __m256d high) {
+    return _mm256_set_m128(_mm256_cvtpd_ps(high), _mm256_cvtpd_ps(low));
+}
+
+__m256d apartBy(__m256d answer, double share) {
+    return _mm256_add_pd(answer, _mm256_mul_pd(_mm256_andnot_pd(_mm256_set1_pd(-0.0), answer), _mm256_set1_pd(share)));
+}
+
+// maths::log1p's floats for eight x from -1 (not included) to 0: log1pFour's answer rounded where kLog1pSureShare says it is sure.
+__m256 log1pLanes(__m256 x) {
+    const __m256d low = log1pFour(_mm256_cvtps_pd(_mm256_castps256_ps128(x)));
+    const __m256d high = log1pFour(_mm256_cvtps_pd(_mm256_extractf128_ps(x, 1)));
+    const __m256 below = floatsOf(apartBy(low, -kLog1pSureShare), apartBy(high, -kLog1pSureShare));
+    const __m256 above = floatsOf(apartBy(low, kLog1pSureShare), apartBy(high, kLog1pSureShare));
+    const int unsure = _mm256_movemask_ps(_mm256_cmp_ps(below, above, _CMP_NEQ_UQ));
+    const __m256 answer = floatsOf(low, high);
+    if (unsure == 0)
+        return answer;
+    alignas(32) float xs[kSpanLanes], out[kSpanLanes];
+    _mm256_store_ps(xs, x);
+    _mm256_store_ps(out, answer);
+    for (int k = 0; k < kSpanLanes; ++k)
+        if ((unsure >> k & 1) != 0)
+            out[k] = maths::log1p(xs[k]);
+    return _mm256_load_ps(out);
+}
+
+}  // namespace
+
+void densityOfEight(const float* laid, float* density) {
+    // densityOf's steps, its opacity 1 leaving `laid` as it is. A lane of 1 or more asks for the largest float under 1, whose -log1p,
+    // 16.6, is over kSolidDensity, so it comes out kSolidDensity as densityOf's does.
+    constexpr float largestUnderOne = 1.0f - std::numeric_limits<float>::epsilon() / 2.0f;
+    const __m256 l = _mm256_loadu_ps(laid), sign = _mm256_set1_ps(-0.0f);
+    const __m256 minusLog = _mm256_xor_ps(log1pLanes(_mm256_xor_ps(_mm256_min_ps(l, _mm256_set1_ps(largestUnderOne)), sign)), sign);
+    // _mm256_min_ps(a, b) is a < b ? a : b, std::min(v, solid) solid < v ? solid : v
+    _mm256_storeu_ps(density, _mm256_min_ps(_mm256_set1_ps(kSolidDensity), minusLog));
+}
+
+void log1pEight(const float* x, float* out) {
+    _mm256_storeu_ps(out, log1pLanes(_mm256_loadu_ps(x)));
 }
 
 float oneStrokeOutline(float opacity, double fullAt, float strength) {

@@ -235,3 +235,35 @@ strokes each at Randomize 10 and 20):
 - at 1.0 and 0.05 ours moved 0.97 px and decorrelated over 45 px.
 
 The lag, which straight lines can't show, is untuned.
+
+## log1p eight at a time
+
+`log1pEight` works out eight of `maths::log1p`'s floats at once, for x from -1 (not included) to 0; `densityOfEight` gives
+`densityOf` at opacity 1 from it. The Marker laid with a blot map takes them for its partial marks, eight pixels of a row at once.
+Each answer is exactly `maths::log1p`'s float: CORE-MATH's `log1pf`, the float nearest the true logarithm. It is worked out in double
+from a textbook series, rounded, and checked: where the rounding could go either way, `maths::log1p` is asked. The test
+`Log1pEight.GivesMathsLog1psFloatForEveryFloatFromMinusOneToZero` tries all 1,065,353,217 floats it takes, bit for bit: 0.5 s on 16
+cores, 8 s of CPU.
+
+### `kLog1pFromXAlone`
+
+**What it does.** From this x up, log(1 + x) is 2 atanh(s) with s = x / (2 + x). Below it, 1 + x, exact in double there, is split
+into 2^e · m with m from √½ to √2, and log(1 + x) is e · ln 2 + 2 atanh((m - 1) / (m + 1)).
+
+**How it was chosen.** It is 1/√2 - 1, the x where 1 + x is √½. Either way |s| stays under (√2 - 1) / (√2 + 1) = 0.172, so one
+series serves both. Near 0, where 1 + x would lose x's last bits, x is used alone.
+
+### `kLog1pSeriesTerms`
+
+**What it does.** The terms of 2 atanh(s) = 2 (s + s³/3 + s⁵/5 + ...) taken: 9, up to s¹⁷.
+
+**How it was chosen.** While |s| < 0.172 the rest past s¹⁷ is under 1e-15 of the sum. Measured over every float taken against a
+long double logarithm, the answers in double come within 1.15e-15 of the true value's size (2^-49.6).
+
+### `kLog1pSureShare`
+
+**What it does.** Where the answer less and more this share of itself round to the same float, that float is taken; where they
+round apart, `maths::log1p` is asked.
+
+**How it was chosen.** 2^-40 (9e-13) is 800 times the worst error, and still sends only 1 float in 218,000 (4,879 of all of them)
+to `maths::log1p`. The proof of the bits is the test over every float, not this margin.
