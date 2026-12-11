@@ -882,9 +882,11 @@ bool TimelinePanel::zoomByWheel(QObject* over, QWheelEvent* event) {
     int wanted = static_cast<int>(std::lround(was * std::pow(kZoomPerNotch, notches)));
     if (wanted == was)
         wanted += sign;
-    // The pointer's place along the lanes, in the strip's pixels.
+    // The pointer's place along the lanes, in the strip's pixels. Through the screen, as the ruler and the headers aren't the
+    // strip's parents, and Qt 6.5's mapFrom() crashes on a widget that isn't.
     auto* w = qobject_cast<QWidget*>(over);
-    const int pointerX = w ? m_strip->mapFrom(w, event->position().toPoint()).x() : m_strip->xOfBeat(m_doc ? m_doc->beat() : 0);
+    const int pointerX =
+        w ? m_strip->mapFromGlobal(w->mapToGlobal(event->position())).toPoint().x() : m_strip->xOfBeat(m_doc ? m_doc->beat() : 0);
     const double beat = double(pointerX - FrameStrip::kMargin) / was;
     m_zoom->setValue(wanted);
     const int movedBy = static_cast<int>(std::lround(FrameStrip::kMargin + beat * m_strip->beatWidth())) - pointerX;
