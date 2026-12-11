@@ -13,7 +13,6 @@ void DabPainter::begin(const InputSample& first, PressureShares shares) {
     m_groupSize = 1;
     m_groupAverage = 1.0;
     m_laggingCeiling = -1.0;
-    m_laggingPressure = -1.0;
     m_firmest = 0.0;
     m_hasLaid = false;
     m_hasLastCentre = false;

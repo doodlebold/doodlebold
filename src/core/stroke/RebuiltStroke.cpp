@@ -192,10 +192,13 @@ constexpr double kWaterHold =
 // paper the colour it carries thins out gradually: fitted to the reference's drag-out.
 constexpr double kWaterThinKeep = 4.0;
 // The Marker: its colour's share by its dabs' ceiling, how that share lags, its Persistence and its pickup.
-constexpr double kMarkerShareByCeiling = 1.25;
-// 20 until round 6, so its colour held less far into a falling end; its Blending, with Blending pressure, follows a falling pressure
-// over the same stamps (DabPainter::markerPaintFor)
-constexpr double kMarkerShareLag = 40.0;
+constexpr double kMarkerShareByCeiling = 1.25;  // painting with a transparent colour, as its Blending follows pressure too
+// Painting a colour with Blending pressure on: the power of the ceiling its colour's share follows, in place of Blending following
+// pressure, so a lighter touch keeps more of what's under it, as the reference's does. Fitted on the reference's lines at Blending 75
+// over black at 0.3, the blue at x 1000 to 5000: theirs 7 / 14 / 19 / 21 / 22, 0.75 as built 10 / 17 / 21 / 22 / 23. On the
+// prototype it was fitted on, 0.5 gave 15 to 30, and 1.25 5 to 11.
+constexpr double kMarkerColourShareByCeiling = 0.75;
+constexpr double kMarkerShareLag = 40.0;  // 20 until round 6, so its colour held less far into a falling end
 constexpr double kMarkerPersistenceStamps = 8.0;
 constexpr int kMarkerPickUpAcross = 32;  // in place of 8, which aliased with fine stripes
 // Blur: its reach and passes, how far further it reaches at full pressure, how pressure and Density set what it
@@ -421,12 +424,19 @@ void shapeWater(RoundTip& tip, const BrushSettings& settings) {
 // px: its outline sits this far inside where the Brush's edge would put it.
 constexpr double kMarkerEdgeShift = -0.5;
 
-void shapeMarker(RoundTip& tip, const BrushSettings&) {
+void shapeMarker(RoundTip& tip, const BrushSettings& settings) {
     tip.tapIsWalked = true;
     tip.clickShare = 1.0;  // a click is the one stamp under the stroke's own top, as the reference's
     tip.clickPower = 1.0;
     tip.mixing.ceilingOnly = true;
     tip.mixing.shareByCeiling = kMarkerShareByCeiling;
+    // Painting a colour, its Blending doesn't follow pressure: with Blending pressure on, its colour's share follows the ceiling, so a
+    // lighter touch keeps more of what's under it; with it off, pressure leaves the colour alone. As the reference's: Blending that
+    // followed pressure gave a light touch more of the brush colour, not less.
+    if (!tip.mixing.transparentColour) {
+        tip.mixing.blendingFollowsPressure = false;
+        tip.mixing.shareByCeiling = settings.pressureBlending ? kMarkerColourShareByCeiling : 0.0;
+    }
     tip.mixing.persistenceStamps = kMarkerPersistenceStamps;
     tip.mixing.pickUpAcross = kMarkerPickUpAcross;
     tip.rimReach = kPencilRimReach;

@@ -71,15 +71,40 @@ The Marker's 35 readings went 5.970 -> 5.938: two better (its blot maps' ramps o
 **What it does.** Above Blending 50 % the Marker's brush colour falls away faster, and what it carries follows what's under it
 sooner: the reference's Marker at the Pastel settings carries far more of the field than the shared curve gives.
 
-**How it was chosen.** Fitted on the reference's plain C stroke over the field at Blending 60, 70, 85, 95 and 100 %, all else at
-the Pastel settings: the curve's power at each of these Blendings, straight between them and held above the last, and the
-carry's keep per stamp, its power rising evenly to 1.3 times at 100 %.
+**How it was chosen.** The power of what Blending leaves, at each Blending, straight between the points and held above the last.
+Refitted when the Marker's Blending stopped following pressure (its colour's share follows the ceiling instead,
+`kMarkerColourShareByCeiling`).
 
-| Blending | 60 % | 70 % | 85 % | 95 % | 100 % |
+The readings are the reference's Marker at a painter's own settings on a blot map, Blending changed alone. They are 250 pen events
+20 px apart along a level line, all at 1.0 or all at 0.3, with Blending pressure on and off. The lines are over black, for the brush
+colour's blue at x 1000 to 5000, and over grey (128), for the ground's share of the colour.
+
+- **How each point was fitted:** the power whose four lines over black come closest with Blending pressure on (the Marker's start).
+  Where two powers are within 2 levels there, the one closer on all four lines was taken.
+- **Blending pressure on and off pull apart a little:** off, the lines want a power about 0.1 lower.
+
+| Blending | 60 % | 70 % | 75 % | 85 % | 95 % |
 | --- | --- | --- | --- | --- | --- |
-| Levels off | 3.83 | 3.53 | 2.69 | 2.45 | 4.38 |
+| Power | 1.95 | 1.9 | 1.85 | 1.8 | 1.7 |
+| Levels off, the 10 readings with Blending pressure on | 28 | 17 | 16 | 9 | 5 |
+| Levels off, all 20 | 75 | 61 | 41 | 21 | 8 |
+| Most apart over grey, ground's share | 5 % | 5 % | 4 % | 2 % | 1 % |
 
-That's against 28.18 at 85 % with the shared curve. Every Marker reading at 50 % or less is as it was.
+- **Tried at each:**
+  - 60: 1.2 to 2.3;
+  - 70: 1.2 to 2.3;
+  - 75: 1.6 to 2.2;
+  - 85: 1.4 to 3.3;
+  - 95: 1.0 to 7.0.
+- **The curve before the refit:** 2.6 / 2.7 / 3.3 / 7.0 at 60 / 70 / 85 / 95, fitted on the reference's plain C stroke over the field
+  while Blending followed pressure. It was 485 / 555 / 570 / 364 / 73 levels off these lines at 60 / 70 / 75 / 85 / 95.
+  - It was fitted with the carry's keep per stamp, whose power rises evenly to 1.3 times at 100 % (`kMarkerKeepFasterAt100`). That
+    is unchanged.
+- **A transparent colour** keeps Blending following pressure, but shares this curve above 50. No reading covers it.
+- **Above 95:** the reference lays almost nothing, and nothing at all from 99 (no pixel changes over black or grey). Held at 1.7 the
+  curve does the same: at 98 about 2.4 million pixels change, by 1 level at most, and at 99 and 100 none, as in the reference.
+- **At 50 % and below the shared curve is unchanged.** There the reference's lines at Blending 50 are 8 to 16 levels darker than
+  these (226 levels off the 20). That was left alone: the shared curve was fitted on the Marker's own readings at 50.
 
 ### `kMarkerSpacingDiameter`
 
@@ -105,7 +130,14 @@ kMarkerSpacingLeast of it at large sizes.
 ### `kMarkerKeepPerStamp`
 
 **What it does.** How much of Persistence a Marker stamp's mix counts for in what the Marker carries, now that its brush colour
-goes into the carry.
+goes into the carry. A stamp counts by its weight: stamps that went closer than their spacing count for the distance they cover.
+
+At a lift the stabilizer catches up in dabs a pixel or so apart, each one stamp of weight about 0.08. Counted whole, they took the
+colour toward the brush colour over the last few pixels, and the last stamp laid it over the end of the stroke. Over black, a full
+line at Blending 75 ended 8 levels brighter than its body.
+
+Counted by weight, over the 12 recorded strokes the lift's step (the brightest of the last 200 px against 350 to 550 px back) is 2.0 on
+average and at most 4. The reference's is 2.2 and 5; it was 2.9 and 6 before. Each stroke is within a level of the reference's.
 
 **How it was chosen.** Fitted on the Marker's readings (its readings, the flat red line, the C stroke and the field):
 

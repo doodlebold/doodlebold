@@ -819,7 +819,6 @@ private:
     Premultiplied m_lastLaid{};  // the paint the dab before laid, with holdsColour
     bool m_hasLaid = false;
     double m_laggingCeiling = -1.0;  // the dab ceiling the brush colour's share follows, with shareLag; below 0, none yet
-    double m_laggingPressure = -1.0;  // the Marker's pressure its Blending follows, with shareLag; below 0, none yet
     QRect m_dirty;
     std::unordered_set<TileCoord, TileCoordHash> m_changed;
 };
