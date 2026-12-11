@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <vector>
 
 namespace doodlebold {
 
@@ -25,6 +26,24 @@ bool allEqual(const SelectionTile& t, std::uint16_t value) {
 
 }
 
+const SelectionMask::TileList& SelectionMask::noTiles() {
+    static const TileList none;
+    return none;
+}
+
+SelectionMask::TileList& SelectionMask::ownTiles() {
+    if (!m_tiles)
+        m_tiles = std::make_shared<TileList>();
+    else if (m_tiles.use_count() > 1)
+        m_tiles = std::make_shared<TileList>(*m_tiles);
+    return *m_tiles;
+}
+
+void SelectionMask::dropTile(TileCoord c) {
+    if (tiles().contains(c))
+        ownTiles().erase(c);
+}
+
 QRect SelectionMask::tileRange(const QRect& r) const {
     const QRect c = r.intersected(rect());
     if (c.isEmpty())
@@ -37,17 +56,17 @@ bool SelectionMask::isFull(const SelectionTile* t) {
 }
 
 const SelectionTile* SelectionMask::tile(int tx, int ty) const {
-    const auto it = m_tiles.find(TileCoord{tx, ty});
-    return it == m_tiles.end() ? nullptr : it->second.get();
+    const auto it = tiles().find(TileCoord{tx, ty});
+    return it == tiles().end() ? nullptr : it->second.get();
 }
 
 SelectionTilePtr SelectionMask::tileShared(int tx, int ty) const {
-    const auto it = m_tiles.find(TileCoord{tx, ty});
-    return it == m_tiles.end() ? nullptr : it->second;
+    const auto it = tiles().find(TileCoord{tx, ty});
+    return it == tiles().end() ? nullptr : it->second;
 }
 
 SelectionTile* SelectionMask::writableTile(int tx, int ty) {
-    SelectionTilePtr& slot = m_tiles[TileCoord{tx, ty}];
+    SelectionTilePtr& slot = ownTiles()[TileCoord{tx, ty}];
     if (!slot)
         slot = std::make_shared<SelectionTile>();
     else if (slot.use_count() > 1)  // shared with a snapshot, or the full tile
@@ -57,9 +76,9 @@ SelectionTile* SelectionMask::writableTile(int tx, int ty) {
 
 void SelectionMask::setTile(int tx, int ty, SelectionTilePtr t) {
     if (t)
-        m_tiles[TileCoord{tx, ty}] = std::move(t);
+        ownTiles()[TileCoord{tx, ty}] = std::move(t);
     else
-        m_tiles.erase(TileCoord{tx, ty});
+        dropTile(TileCoord{tx, ty});
 }
 
 bool SelectionMask::isEdgeTile(int tx, int ty) const {
@@ -68,9 +87,9 @@ bool SelectionMask::isEdgeTile(int tx, int ty) const {
 
 void SelectionMask::setUniform(int tx, int ty, int value) {
     if (value <= 0) {
-        m_tiles.erase(TileCoord{tx, ty});
+        dropTile(TileCoord{tx, ty});
     } else if (value >= kOne && !isEdgeTile(tx, ty)) {
-        m_tiles[TileCoord{tx, ty}] = fullTile();
+        ownTiles()[TileCoord{tx, ty}] = fullTile();
     } else {
         SelectionTile* t = writableTile(tx, ty);
         const QRect in = tileRect(tx, ty).intersected(rect());
@@ -95,23 +114,28 @@ void SelectionMask::writeRow(int y, int x0, int n, const std::uint16_t* values) 
     }
 }
 
+// Looks first and writes only if there is something to change, so a list shared with a copy stays shared when nothing does.
 void SelectionMask::squeeze() {
-    for (auto it = m_tiles.begin(); it != m_tiles.end();) {
-        const SelectionTilePtr& t = it->second;
-        if (isFull(t.get())) {
-            ++it;
-        } else if (!t || allEqual(*t, 0)) {
-            it = m_tiles.erase(it);
-        } else {
-            if (!isEdgeTile(it->first.x, it->first.y) && allEqual(*t, kOne))
-                it->second = fullTile();
-            ++it;
-        }
+    std::vector<TileCoord> empty, full;
+    for (const auto& [coord, t] : tiles()) {
+        if (isFull(t.get()))
+            continue;
+        if (!t || allEqual(*t, 0))
+            empty.push_back(coord);
+        else if (!isEdgeTile(coord.x, coord.y) && allEqual(*t, kOne))
+            full.push_back(coord);
     }
+    if (empty.empty() && full.empty())
+        return;
+    TileList& list = ownTiles();
+    for (const TileCoord c : empty)
+        list.erase(c);
+    for (const TileCoord c : full)
+        list.find(c)->second = fullTile();
 }
 
 std::int64_t SelectionMask::allocated() const {
-    const auto own = std::count_if(m_tiles.begin(), m_tiles.end(), [](const auto& entry) { return !isFull(entry.second.get()); });
+    const auto own = std::ranges::count_if(tiles(), [](const auto& entry) { return !isFull(entry.second.get()); });
     return std::int64_t{own} * std::int64_t{sizeof(SelectionTile)};
 }
 
@@ -138,7 +162,7 @@ void SelectionMask::row(int y, int x0, int n, std::uint16_t* out) const {
 
 QRect SelectionMask::bounds(bool exact) const {
     QRect b;
-    for (const auto& [coord, t] : m_tiles) {
+    for (const auto& [coord, t] : tiles()) {
         const QRect tr = coord.pixelRect().intersected(rect());
         if (!exact || isFull(t.get())) {
             b |= tr;
@@ -185,17 +209,19 @@ QImage SelectionMask::toImage(const QRect& r) const {
 }
 
 QRect SelectionMask::differingArea(const SelectionMask* o) const {
-    static const std::unordered_map<TileCoord, SelectionTilePtr, TileCoordHash> kNone;
-    const auto& other = o ? o->m_tiles : kNone;
+    const TileList& mine = tiles();
+    const TileList& other = o ? o->tiles() : noTiles();
+    if (&mine == &other)  // one list shared by both: neither was written since the copy
+        return {};
     const auto differs = [](const SelectionTilePtr& a, const SelectionTilePtr& b) { return a != b && (!a || !b || a->v != b->v); };
     QRect area;
-    for (const auto& [coord, t] : m_tiles) {
+    for (const auto& [coord, t] : mine) {
         const auto it = other.find(coord);
         if (differs(t, it == other.end() ? nullptr : it->second))
             area |= coord.pixelRect();
     }
     for (const auto& [coord, t] : other)
-        if (!m_tiles.contains(coord))
+        if (!mine.contains(coord))
             area |= coord.pixelRect();
     return area;
 }
