@@ -29,6 +29,9 @@ template <typename T> struct LeftUnset : std::allocator<T> {
     template <typename U> struct rebind {
         using other = LeftUnset<U>;
     };
+    LeftUnset() = default;
+    // A container may make an allocator of another type from it (MSVC's vector does in debug builds).
+    template <typename U> LeftUnset(const LeftUnset<U>&) noexcept {}
     template <typename U> void construct(U* p) noexcept { ::new (static_cast<void*>(p)) U; }
     template <typename U, typename... A> void construct(U* p, A&&... a) { ::new (static_cast<void*>(p)) U(std::forward<A>(a)...); }
 };
