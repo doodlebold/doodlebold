@@ -690,21 +690,46 @@ TEST(JpegQualityDialogTest, ASmallCanvasOpensAtHundredPercentNotEnlarged) {
     waitUntilIdle(dlg);
 }
 
+// The preview pane of a 640 × 492 dialog when no scroll bar is up, in screen pixels.
+QSize wholePreviewPane() {
+    JpegQualityDialog small(detailedCanvas(QSize(64, 64)), ExportOptions{}, 72.0);
+    small.resize(640, 492);
+    small.show();
+    return small.preview()->deviceViewportSize();  // a picture this small needs no scroll bars
+}
+
 TEST(JpegQualityDialogTest, ACanvasAsLargeAsThePaneOpensAtHundredPercent) {
-    QSize pane;
-    {
-        JpegQualityDialog small(detailedCanvas(QSize(64, 64)), ExportOptions{}, 72.0);
-        small.resize(640, 492);
-        small.show();
-        pane = small.preview()->deviceViewportSize();  // the whole pane: a picture this small needs no scroll bars
-    }
     // A picture this large has scroll bars before it is fitted; the fit must measure the pane without them.
-    JpegQualityDialog dlg(detailedCanvas(pane), ExportOptions{}, 72.0);
+    JpegQualityDialog dlg(detailedCanvas(wholePreviewPane()), ExportOptions{}, 72.0);
     dlg.resize(640, 492);
     dlg.show();
     EXPECT_EQ(dlg.scaleCombo()->currentText(), QStringLiteral("100%"));
     QCoreApplication::processEvents();  // Qt hides scroll bars that have no range left on a queued call
     expectWholePictureShown(dlg.preview());
+    waitUntilIdle(dlg);
+}
+
+TEST(JpegQualityDialogTest, FitFromAScrolledZoomInLandsOnTheOpeningStep) {
+    JpegQualityDialog dlg(detailedCanvas(wholePreviewPane()), ExportOptions{}, 72.0);
+    dlg.resize(640, 492);
+    dlg.show();
+    QCoreApplication::processEvents();
+    const QString opened = dlg.scaleCombo()->currentText();
+    JpegPreviewView* view = dlg.preview();
+    auto* zoomIn = dlg.findChild<QPushButton*>(QStringLiteral("zoomInButton"));
+    for (int i = 0; i < 3; ++i)
+        zoomIn->click();
+    QCoreApplication::processEvents();
+    view->horizontalScrollBar()->setValue(view->horizontalScrollBar()->maximum());
+    view->verticalScrollBar()->setValue(view->verticalScrollBar()->maximum());
+    ASSERT_GT(view->horizontalScrollBar()->maximum(), 0);
+    ASSERT_TRUE(view->horizontalScrollBar()->isVisible() && view->verticalScrollBar()->isVisible());
+
+    // The scroll bars are up now; "=" must measure the pane they leave once the picture fits.
+    dlg.findChild<QPushButton*>(QStringLiteral("fitButton"))->click();
+    EXPECT_EQ(dlg.scaleCombo()->currentText(), opened);
+    QCoreApplication::processEvents();
+    expectWholePictureShown(view);
     waitUntilIdle(dlg);
 }
 

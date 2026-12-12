@@ -53,6 +53,8 @@ public:
     double scalePercent() const { return m_scale; }
     QSize scaledSize() const;
     QSize deviceViewportSize() const;
+    // The pane as it is once no scroll bar is needed, in screen pixels: what a picture must fit to be shown whole.
+    QSize deviceFullViewportSize() const;
     const QImage& image() const { return m_image; }
 
 protected:
