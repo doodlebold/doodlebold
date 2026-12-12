@@ -923,30 +923,6 @@ TEST_F(TimelineUiTest, EndAtSetsWhereAClipStops) {
     EXPECT_DOUBLE_EQ(rig.doc.animation().sounds.front().trimEnd, 0.0);
 }
 
-// Del clears, as Clear does; with every frame of the track selected (Ctrl+A) it is Clear Track.
-TEST_F(TimelineUiTest, DelClearsTheSelectedFrames) {
-    showTimeline();
-    ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::red));
-    command("canvas.newFrame")->trigger();
-    ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::green));
-    command("canvas.newFrame")->trigger();
-    ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::blue));
-    settle();
-    click(strip(), strip()->cellRect(1).center());
-    auto del = QKeyEvent(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
-    QCoreApplication::sendEvent(strip(), &del);
-    EXPECT_EQ(doc->frameCount(), 3);
-    EXPECT_FALSE(animation_ops::frameHasDrawing(doc->state(), 0, 1));
-    EXPECT_TRUE(animation_ops::frameHasDrawing(doc->state(), 0, 2));
-    auto selectAll = QKeyEvent(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
-    QCoreApplication::sendEvent(strip(), &selectAll);
-    QCoreApplication::sendEvent(strip(), &del);
-    EXPECT_EQ(doc->frameCount(), 1);
-    EXPECT_FALSE(animation_ops::frameHasDrawing(doc->state(), 0, 0));
-    ASSERT_TRUE(doc->undo());
-    EXPECT_EQ(doc->frameCount(), 3);
-}
-
 // A slow machine's tick can come after the end is past, and skips the frames between: the last one is still where it stops.
 TEST_F(TimelineUiTest, PlaybackEndsOnTheLastFrameHoweverLateItsTick) {
     showTimeline();
@@ -1058,8 +1034,8 @@ TEST_F(TimelineUiTest, HidingASoundTrackWhilePlayingSilencesItAtOnce) {
 }
 
 // After a click on the canvas, frames chosen in the timeline and Delete cleared the canvas's
-// layer. Delete clears the frames chosen in the timeline until the next click elsewhere.
-TEST_F(TimelineUiTest, DeleteClearsTheFramesChosenInTheTimeline) {
+// layer. Delete deletes the frames chosen in the timeline until the next click elsewhere.
+TEST_F(TimelineUiTest, DeleteDeletesTheFramesChosenInTheTimeline) {
     showTimeline();
     ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::red));
     command("canvas.newFrame")->trigger();
@@ -1074,11 +1050,9 @@ TEST_F(TimelineUiTest, DeleteClearsTheFramesChosenInTheTimeline) {
     click(strip(), strip()->cellRect(1).center(), Qt::ShiftModifier);
     canvas->setFocus();  // the canvas takes the keyboard when the pointer passes over it
     command("layer.erase")->trigger();
-    EXPECT_FALSE(animation_ops::frameHasDrawing(doc->state(), 0, 0));
-    EXPECT_FALSE(animation_ops::frameHasDrawing(doc->state(), 0, 1));
-    EXPECT_TRUE(animation_ops::frameHasDrawing(doc->state(), 0, 2));
+    ASSERT_EQ(doc->frameCount(), 1);
+    EXPECT_TRUE(animation_ops::frameHasDrawing(doc->state(), 0, 0));  // the blue one, left
     // A click on the canvas gives Delete back to the layer.
-    ASSERT_TRUE(doc->goToFrame(2));
     click(canvas, canvas->rect().center());
     EXPECT_FALSE(strip()->selectionActive());
 }
@@ -1240,10 +1214,8 @@ TEST_F(TimelineUiTest, DeleteActsOnWhatWasUsedLast) {
     // The timeline used last, with the keyboard: its frames.
     chooseFrames01();
     del();
-    EXPECT_FALSE(drawn(0));
-    EXPECT_FALSE(drawn(1));
-    EXPECT_TRUE(drawn(2));
-    paintFrames();
+    EXPECT_EQ(doc->frameCount(), 1);
+    ASSERT_TRUE(doc->undo());
 
     // A pen's press elsewhere, as on the canvas: the layer, though the timeline still has the keyboard.
     chooseFrames01();
@@ -1269,9 +1241,8 @@ TEST_F(TimelineUiTest, DeleteActsOnWhatWasUsedLast) {
     EXPECT_EQ(window->focusWidget(), strip());
     canvas->setFocus();
     del();
-    EXPECT_FALSE(drawn(0));
-    EXPECT_FALSE(drawn(1));
-    paintFrames();
+    EXPECT_EQ(doc->frameCount(), 1);
+    ASSERT_TRUE(doc->undo());
 
     // A dialog belongs to what opened it: a press there leaves Delete where it was.
     chooseFrames01();
@@ -1526,15 +1497,15 @@ TEST_F(TimelineUiTest, VideoFramesAreChosenMovedHeldAndDeletedLikeDrawnOnes) {
     release(s, edge + QPoint(2 * s->beatWidth(), 0));
     EXPECT_EQ(rig.doc.animation().tracks[static_cast<std::size_t>(video)].frames[0].hold, 3);
 
-    // Delete takes the chosen frame out; Del empties one, its picture gone.
+    // Delete takes the chosen frame out, and so does Del.
     click(s, s->cellRect(video, 1).center());
     use(&rig.panel, "timelineDelete");
     EXPECT_EQ(pictures(3), (std::vector<int>{0, 4, 5}));
     click(s, s->cellRect(video, 1).center());
     QKeyEvent del(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
     QCoreApplication::sendEvent(s, &del);
-    EXPECT_EQ(pictures(3), (std::vector<int>{0, -1, 5}));
-    EXPECT_EQ(static_cast<int>(pictures().size()), 11);
+    EXPECT_EQ(pictures(3), (std::vector<int>{0, 5, 2}));
+    EXPECT_EQ(static_cast<int>(pictures().size()), 10);
 }
 
 // Feedback: "Scrolling when the mouse is on a track's black square doesnt scroll the timeline up or down",
@@ -2378,9 +2349,10 @@ TEST_F(TimelineUiTest, SeveralTracksChosenAndDeletedWithDel) {
             command("layer.erase")->trigger();
         }
     };
-    // On the canvas, Del is the layer's.
-    ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::red));
+    // On the canvas, used since the rows, Del is the layer's.
     CanvasView* canvas = window->tabs()->currentCanvas();
+    click(canvas, canvas->rect().center());
+    ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::red));
     canvas->setFocus();
     del(canvas);
     EXPECT_EQ(doc->animation().trackCount(), 5);
@@ -2500,4 +2472,55 @@ TEST_F(TimelineUiTest, TheTimelinesDialogsCantBeStretched) {
     EXPECT_EQ(settings.minimumSize(), settings.maximumSize());
     EXPECT_TRUE(test::saveScreenshot(video.grab(), QStringLiteral("dialog_add_video")));
     EXPECT_TRUE(test::saveScreenshot(settings.grab(), QStringLiteral("dialog_timeline_settings")));
+}
+
+// Feedback: "if i select a frame and have not clicked anywhere else, i should be able to delete the frame with the DEL key."
+// Del cleared the frame's drawing and left the frame, so on a blank frame nothing seemed to happen. It removes the selected
+// frames now, however the window delivers it: to the timeline when it has the keyboard, else through Canvas > Clear.
+TEST_F(TimelineUiTest, DelRemovesTheFrameChosenInTheTimeline) {
+    showTimeline();
+    QWidget* canvas = window->tabs()->currentCanvas();
+    ASSERT_TRUE(canvas);
+    const auto del = [&] {
+        QWidget* focus = window->focusWidget() ? window->focusWidget() : window.get();
+        auto override = key(QEvent::ShortcutOverride, Qt::Key_Delete);
+        QCoreApplication::sendEvent(focus, &override);
+        if (override.isAccepted()) {
+            auto press = key(QEvent::KeyPress, Qt::Key_Delete);
+            QCoreApplication::sendEvent(focus, &press);
+        } else {
+            command("layer.erase")->trigger();
+        }
+    };
+    frames(4);
+    ASSERT_TRUE(doc->goToFrame(1));
+    ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::red));
+    settle();
+
+    // A drawn frame, the timeline keeping the keyboard.
+    click(strip(), strip()->cellRect(1).center());
+    ASSERT_EQ(window->focusWidget(), strip());
+    del();
+    EXPECT_EQ(doc->frameCount(), 3);
+    ASSERT_TRUE(doc->undo());
+    EXPECT_EQ(doc->frameCount(), 4);
+    EXPECT_TRUE(animation_ops::frameHasDrawing(doc->state(), 0, 1));
+
+    // A blank frame, the canvas having taken the keyboard as the pointer passed over it.
+    click(strip(), strip()->cellRect(2).center());
+    canvas->setFocus();
+    del();
+    EXPECT_EQ(doc->frameCount(), 3);
+
+    // After a click on the canvas, Delete is the layer's again.
+    click(canvas, canvas->rect().center());
+    del();
+    EXPECT_EQ(doc->frameCount(), 3);
+
+    // Every frame of the track (Ctrl+A): a track keeps one, so nothing goes; Clear Track in the frame menu empties it.
+    click(strip(), strip()->cellRect(0).center());
+    auto selectAll = key(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
+    QCoreApplication::sendEvent(strip(), &selectAll);
+    del();
+    EXPECT_EQ(doc->frameCount(), 3);
 }

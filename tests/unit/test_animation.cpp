@@ -900,7 +900,7 @@ TEST(AnimationVideoFrames, TheVideosPicturesAreTheFramesOfItsTrack) {
     EXPECT_EQ(t().frames[3].picture, 3);
     ASSERT_TRUE(doc.deleteFrames({2, 3}));
     EXPECT_EQ(pictures(t(), 4), (std::vector<int>{-1, 2, 0, 1}));
-    // Del empties a video frame: its picture goes, the frame and its hold stay.
+    // Clear Frame empties a video frame: its picture goes, the frame and its hold stay.
     ASSERT_TRUE(doc.clearFrames({1}));
     EXPECT_EQ(t().frames[1].picture, -1);
     EXPECT_EQ(t().frames[1].hold, 4);

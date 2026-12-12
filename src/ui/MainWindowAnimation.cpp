@@ -120,7 +120,7 @@ void MainWindow::updateFrameStatus() {
 bool MainWindow::deleteInTimeline() {
     if (!m_animation->timelineShown() || !m_animation->panel()->strip()->selectionActive())
         return false;
-    m_animation->clearSelected();
+    m_animation->deleteSelected();
     return true;
 }
 

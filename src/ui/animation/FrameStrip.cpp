@@ -632,7 +632,7 @@ void FrameStrip::keyPressEvent(QKeyEvent* event) {
     } else if (!m_selectedSounds.empty() && isDelete(event) && m_selectionActive) {
         emit removeSoundsRequested(selectedSounds());
     } else if (isDelete(event) && m_selectionActive) {
-        emit clearFramesRequested();
+        emit deleteFramesRequested();
     } else {
         QWidget::keyPressEvent(event);
     }

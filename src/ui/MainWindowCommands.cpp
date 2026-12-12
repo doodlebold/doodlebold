@@ -347,7 +347,7 @@ void MainWindow::registerLayerCommands() {
         },
         Enable::Deletable);
     bind("layer.erase", [this] {
-        // Frames chosen in the timeline since the last click elsewhere are what Delete clears, wherever the keyboard went.
+        // Frames chosen in the timeline since the last click elsewhere are what Delete deletes, wherever the keyboard went.
         if (deleteInTimeline())
             return;
         withLayer([this](Document* d, LayerId id) {

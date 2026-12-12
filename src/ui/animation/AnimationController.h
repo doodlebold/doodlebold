@@ -63,7 +63,7 @@ public:
     void setSoundEnd(int id, double seconds);
     void setTrackLocked(int track, bool locked);
     void clearFrames();
-    void clearSelected();
+    void deleteSelected();
     bool keepOnlyThisFrame();
     void previousFrame();
     void nextFrame();

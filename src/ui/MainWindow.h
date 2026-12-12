@@ -158,7 +158,7 @@ private:
     void buildTimeline();
     void registerAnimationCommands();
     void setTimelineShown(bool shown);
-    // Delete clears the timeline's selection instead of the layer while the timeline holds it (FrameStrip::selectionActive).
+    // Delete deletes the timeline's selection instead of clearing the layer while the timeline holds it (FrameStrip::selectionActive).
     bool deleteInTimeline();
     void updateFrameStatus();
     void bind(const QString& id, std::function<void()> run, Enable enable = Enable::Document);

@@ -85,7 +85,7 @@ EditResult<> setTrackLocked(DocumentState& s, int track, bool locked);
 // A sound track's volume, 0 … AnimationTrack::kFullVolume percent (clamped). NoSuchTrack for another kind; TrackLocked when
 // locked.
 EditResult<> setTrackVolume(DocumentState& s, int track, int volume);
-// Del in the timeline: the drawings on the current track's frames go, the frames and their holds stay. Every frame of the
+// Clear Frame: the drawings on the current track's frames go, the frames and their holds stay. Every frame of the
 // track: Clear Track. On the video track their pictures go too, and Clear Track empties every frame the same way.
 EditResult<> clearFrames(DocumentState& s, std::vector<int> frames);
 

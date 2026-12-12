@@ -265,17 +265,17 @@ void AnimationController::setTrackLocked(int track, bool locked) {
         report(m_doc->setTrackLocked(track, locked));
 }
 
-// Delete for the timeline: the selected clip goes, else the selected frames' drawings.
-void AnimationController::clearSelected() {
+// Delete for the timeline: the selected clips go, else the selected frames.
+void AnimationController::deleteSelected() {
     if (!m_doc)
         return;
     if (const std::vector<int> clips = m_panel->strip()->selectedSounds(); !clips.empty())
         report(m_doc->removeSounds(clips));
     else
-        clearFrames();
+        deleteFrames();
 }
 
-// Del in the timeline: the selected frames' drawings go (all of the track's: Clear Track).
+// Clear Frame: the selected frames' drawings go (all of the track's: Clear Track).
 void AnimationController::clearFrames() {
     if (!m_doc)
         return;
