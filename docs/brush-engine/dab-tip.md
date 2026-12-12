@@ -73,8 +73,9 @@ Water Color use). Its brush colour falls away faster with Blending, and what it 
 reference's Marker keeps far more of what's under it than the shared curve gives.
 
 **How it was chosen.** The power of what Blending leaves, at each Blending, straight between the points, held below the first and
-above the last. Above 50 it was refitted when the Marker's Blending stopped following pressure (its colour's share follows the
-ceiling instead, `kMarkerColourShareByCeiling`). From 0 to 60 one power, the first point's, was fitted afterwards (below).
+above the last. Above 50 it was refitted when the Marker's Blending stopped following pressure (its colour's share followed the
+ceiling instead; since then a lighter touch counts as a higher Blending, `kMarkerBlendingByTouch`). From 0 to 60 one power, the first
+point's, was fitted afterwards (below). With Blending pressure on, a light touch reads the curve at its higher Blending.
 
 The readings are the reference's Marker at a painter's own settings on a blot map, Blending changed alone. They are 250 pen events
 20 px apart along a level line, all at 1.0 or all at 0.3, with Blending pressure on and off. The lines are over black, for the brush
@@ -146,7 +147,8 @@ as above (full and 0.3, Blending pressure on and off, over black and grey).
 
 - **What's left:** the 0.3 line with Blending pressure on still carries too much of the brush colour at every Blending below 60,
   more the lower it goes: 4 to 8 levels at 50, and at Blending 0, 87 / 111 / 116 / 117 / 117 against 57 / 90 / 101 / 104 / 105.
-  That is `kMarkerColourShareByCeiling`'s part, fitted at 75.
+  That was the colour's share following the dabs' ceiling, fitted at 75. `kMarkerBlendingByTouch` replaced it: the light line at
+  Blending 0 now ends at 105, the reference's.
 - **Blending 60 and above are unchanged:** their points are the same, and the saved Marker cases at 75 keep their checksums.
 
 ### `kMarkerSpacingDiameter`

@@ -292,6 +292,21 @@ Premultiplied DabPainter::paintFor(const Premultiplied& picked, const Dab& dab) 
     return laid;
 }
 
+// The power of what Blending leaves on the Marker's own curve (kMarkerBlendingCurve) at `blending`: straight between its points, held
+// below the first and above the last.
+static double markerBlendingPower(double blending) {
+    const auto& curve = kMarkerBlendingCurve;
+    const double b = std::clamp(blending, curve.front().first, curve.back().first);
+    double power = curve.back().second;
+    for (std::size_t i = 0; i + 1 < curve.size(); ++i)
+        if (b <= curve[i + 1].first) {
+            power =
+                curve[i].second + (curve[i + 1].second - curve[i].second) * (b - curve[i].first) / (curve[i + 1].first - curve[i].first);
+            break;
+        }
+    return power;
+}
+
 // The Marker in the reference's order: its dab's mix is what it picked up with the brush colour moved in by Blending's share
 // (and the share's own following of the ceiling), what it carries moves toward that mix, and it lays what it carries. The brush colour
 // goes into the carry, not each lay; the first dab carries its own mix.
@@ -301,17 +316,18 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
     m_dabMemory = static_cast<float>(memoryFor(dab));
     m_lastDabPressure = dab.pressure;
     m_lastDabCentre = m_stamps[dab.first + dab.count / 2].centre;
-    // Its Blending doesn't follow pressure (shapeMarker); with Blending pressure on, its share follows the ceiling instead.
+    // Its Blending doesn't follow pressure (shapeMarker); with Blending pressure on, a lighter touch counts as a higher Blending instead.
     m_dabShare = moving ? 0.0f : static_cast<float>(brushShare(dab.pressure, picked[3]));
-    if (m_mixing.shareByCeiling > 0.0) {  // pressure's part of the ceiling, not Density's
-        double ceiling = std::clamp(dab.ceiling / std::max(m_tip.density, 1e-6), 0.0, 1.0);
-        if (m_mixing.shareLag > 0.0) {  // it follows the ceiling, over shareLag stamps; it rises at once
-            m_laggingCeiling = m_laggingCeiling < 0.0
-                                   ? ceiling
-                                   : std::max(ceiling, lerp(m_laggingCeiling, ceiling, -maths::expm1(-stamps / m_mixing.shareLag)));
-            ceiling = m_laggingCeiling;
+    if (m_mixing.blendingByTouch > 0.0) {
+        double touch = pressureResponse(dab.pressure, m_mixing.blendingSensitivity);
+        if (m_mixing.shareLag > 0.0) {  // it follows the touch, over shareLag stamps; it rises at once
+            m_laggingCeiling =
+                m_laggingCeiling < 0.0 ? touch : std::max(touch, lerp(m_laggingCeiling, touch, -maths::expm1(-stamps / m_mixing.shareLag)));
+            touch = m_laggingCeiling;
         }
-        m_dabShare *= static_cast<float>(maths::pow(ceiling, m_mixing.shareByCeiling));
+        const double leaves = (1.0 - std::clamp(m_mixing.blending, 0.0, 1.0)) * maths::pow(touch, m_mixing.blendingByTouch);
+        if (!moving)
+            m_dabShare = static_cast<float>(maths::pow(leaves, markerBlendingPower(1.0 - leaves)));
     }
     const Premultiplied loaded = moving ? movedPaint(picked) : asPaint(picked, dab);
     const Premultiplied mix = lerp(loaded, m_own, m_dabShare);
@@ -421,15 +437,7 @@ double DabPainter::mixingAt(double pressure) const {
 double DabPainter::brushShare(double pressure, double pickedAlpha) const {
     double rest = 1.0 - mixingAt(pressure);
     if (m_mixing.kind == TipMixing::Kind::Marker) {
-        const auto& curve = kMarkerBlendingCurve;
-        const double b = std::clamp(m_mixing.blending, curve.front().first, curve.back().first);
-        double power = curve.back().second;
-        for (std::size_t i = 0; i + 1 < curve.size(); ++i)
-            if (b <= curve[i + 1].first) {
-                power = curve[i].second +
-                        (curve[i + 1].second - curve[i].second) * (b - curve[i].first) / (curve[i + 1].first - curve[i].first);
-                break;
-            }
+        const double power = markerBlendingPower(m_mixing.blending);
         rest = maths::pow(1.0 - std::clamp(m_mixing.blending *
                                                pressureShare(pressure, m_mixing.blendingFollowsPressure, 0.0, m_mixing.blendingSensitivity),
                                            0.0, 1.0),
