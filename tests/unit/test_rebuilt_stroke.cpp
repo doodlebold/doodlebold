@@ -3435,7 +3435,7 @@ int markerBlueOverBlack(double pressure, bool blendingPressure, int blending, in
 TEST(MarkerPressure, ALightLineCarriesLessOfItsOwnColourWithBlendingPressure) {
     constexpr double kLight = 0.3;
     constexpr int kBlending = 75;  // above 50, where the old way turned over: a light line carried more of its own colour than a full one
-    // Levels in 255: the light line's blue at least this much under the full one's: 8 against 45, and 15 against 11 when the
+    // Levels in 255: the light line's blue at least this much under the full one's: 12 against 38, and 15 against 11 when the
     // Marker's Blending followed pressure.
     constexpr int kLeastLess = 16;
     const int full = markerBlueOverBlack(1.0, true, kBlending), light = markerBlueOverBlack(kLight, true, kBlending);
@@ -3452,10 +3452,10 @@ TEST(MarkerPressure, BlendingSensitivityMovesALightLinesColour) {
     const int lightLeast = markerBlueOverBlack(kLight, true, kBlending, kLeast);
     const int lightMost = markerBlueOverBlack(kLight, true, kBlending, kMost);
     const int fullLeast = markerBlueOverBlack(1.0, true, kBlending, kLeast), fullMost = markerBlueOverBlack(1.0, true, kBlending, kMost);
-    // Levels in 255: the light line's blue at least this much more at 200 than at 0: 30 against 1 here (the reference's, on its own
+    // Levels in 255: the light line's blue at least this much more at 200 than at 0: 24 against 0 here (the reference's, on its own
     // lines, 40 against 2); none when the colour followed the dabs' ceiling, which reads no Blending sensitivity.
     constexpr int kLeastMore = 15;
-    // And the full line's at most this far apart: 45 and 45 here (the reference's within 2).
+    // And the full line's at most this far apart: 38 and 38 here (the reference's within 2).
     constexpr int kMostApart = 4;
     EXPECT_GE(lightMost - lightLeast, kLeastMore) << "light " << lightLeast << " at 0 against " << lightMost << " at 200";
     EXPECT_LE(std::abs(fullMost - fullLeast), kMostApart) << "full " << fullLeast << " at 0 against " << fullMost << " at 200";
@@ -3468,7 +3468,7 @@ TEST(MarkerPressure, WithoutDensityPressureALightLineStillKeepsMoreOfWhatsUnder)
     constexpr int kBlending = 75;
     const int full = markerBlueOverBlack(1.0, true, kBlending, kStartingSensitivity, false);
     const int light = markerBlueOverBlack(kLight, true, kBlending, kStartingSensitivity, false);
-    // Levels in 255: the light line's blue at least this much under the full one's: 18 against 45 here (the reference's, on its own
+    // Levels in 255: the light line's blue at least this much under the full one's: 13 against 38 here (the reference's, on its own
     // lines, 25 against 58); the same when the colour followed the ceiling, whole without Density pressure.
     constexpr int kLeastLess = 16;
     ASSERT_GT(full, 0) << "the line lays its colour";
@@ -3479,7 +3479,7 @@ TEST(MarkerPressure, WithoutDensityPressureALightLineStillKeepsMoreOfWhatsUnder)
 TEST(MarkerPressure, WithoutBlendingPressureTheColourDoesNotFollowPressure) {
     constexpr double kLight = 0.3;
     constexpr int kBlending = 75;  // where the share once followed the ceiling without Blending pressure too
-    // Levels in 255: the reference's light and full lines end within 1; here 47 against 45, and 1 against 11 when the Marker's
+    // Levels in 255: the reference's light and full lines end within 1; here 40 against 38, and 1 against 11 when the Marker's
     // share followed the ceiling without Blending pressure too.
     constexpr int kMostApart = 4;
     const int full = markerBlueOverBlack(1.0, false, kBlending), light = markerBlueOverBlack(kLight, false, kBlending);
@@ -3491,9 +3491,10 @@ TEST(MarkerPressure, WithoutBlendingPressureTheColourDoesNotFollowPressure) {
 // curve's power, held from Blending 0 to 60, is fitted on the reference's lines there (kMarkerBlendingCurve).
 TEST(MarkerPressure, AtItsStartingBlendingAFullLineKeepsSomeOfWhatsUnder) {
     // Levels in 255: the full line's blue with the Marker's own curve, at its starting Persistence 80, whose carry builds the brush
-    // colour slowly as the reference's does (kMarkerLetGo; 120 when Persistence counted as a plain power). Through the shared curve
-    // (kBlendingCurve) it was 144, and the lines it was fitted on were 8 to 16 levels brighter than the reference's.
-    constexpr int kFitted = 96;
+    // colour slowly as the reference's does (kMarkerLetGo; 120 when Persistence counted as a plain power, 96 before the curve was
+    // refitted on top of it). Through the shared curve (kBlendingCurve) it was 144, and the lines it was fitted on were 8 to 16 levels
+    // brighter than the reference's.
+    constexpr int kFitted = 102;
     constexpr int kMostOff = 12;  // half the way to the shared curve's, either way
     const BrushSettings start = defaultSettings(ToolType::Marker);
     const int full = markerBlueOverBlack(1.0, start.pressureBlending, start.blending);

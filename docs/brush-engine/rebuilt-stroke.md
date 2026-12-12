@@ -110,13 +110,15 @@ replaced by the pressure's response, and the same power holds.
 - **Readings:** the reference's Marker at a painter's own settings on a blot map. The full and 0.3 lines at Blending 0 to 95, with
   Blending pressure on and off, over black and grey. The 16 lines at Blending sensitivity 0 / 50 / 150 / 200 (Blending 75 and 50, full
   and 0.3). The light line with Density pressure off and with Min Density 0 and 100.
-- **The power:** the one closest on the lines with Blending pressure on, at Blending 0 to 95. Each cell is levels off over black / %
-  off over grey, 180 readings each:
+- **The power, first fitted:** the one closest on the lines with Blending pressure on, at Blending 0 to 95. Each cell is levels off
+  over black / % off over grey, 180 readings each:
 
   | Power | 0.55 | 0.57 | 0.6 | 0.64 | 0.75 | the ceiling to 0.75 |
   | --- | --- | --- | --- | --- | --- | --- |
   | Off | 195 / 131 | **162 / 113** | 173 / 119 | 252 / 174 | 520 / 354 | 484 / 333 |
 
+- **Now 0.62:** fitted again with the Marker's Blending curve once `kMarkerLetGo` came in (`kMarkerBlendingCurve`), on all 400
+  readings: 0.57 gave 238 / 163 there, 0.62 198 / 141, 0.67 338 / 234. The figures below are 0.57's, before that refit.
 - **The light line over black, blue at x 1000 to 5000** (the reference's | the ceiling's | 0.57):
 
   | Blending | The reference's | The ceiling's | 0.57 |
@@ -126,7 +128,7 @@ replaced by the pressure's response, and the same power holds.
   | 50 | 21 / 39 / 49 / 53 / 55 | 29 / 47 / 55 / 58 / 59 | 23 / 41 / 48 / 52 / 53 |
   | 75 | 7 / 14 / 19 / 21 / 22 | 10 / 17 / 21 / 22 / 23 | 9 / 16 / 19 / 21 / 22 |
 
-- **Blending sensitivity, the 16 lines:** 119 levels off with 0.57, 865 with the ceiling. At Blending 75, the light line at
+- **Blending sensitivity, the 16 lines:** 119 levels off with 0.57, 114 with 0.62 and the refitted curve, 865 with the ceiling. At Blending 75, the light line at
   sensitivity 0 / 200 ends at blue 1 / 37 against the reference's 2 / 40.
 - **Density, the light line at Blending 75:**
   - with Density pressure off, 23 at x 5000 against the reference's 25 (the ceiling's 56);

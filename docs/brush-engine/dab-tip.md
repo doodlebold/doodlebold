@@ -85,6 +85,14 @@ colour's blue at x 1000 to 5000, and over grey (128), for the ground's share of 
   Where two powers are within 2 levels there, the one closer on all four lines was taken.
 - **Blending pressure on and off pull apart a little:** off, the lines want a power about 0.1 lower.
 
+**Now, refitted with `kMarkerLetGo` and `kMarkerBlendingByTouch` (below):**
+
+| Blending | 60 % | 70 % | 75 % | 85 % | 95 % |
+| --- | --- | --- | --- | --- | --- |
+| Power | 1.85 | 1.8 | 1.75 | 1.75 | 1.7 |
+
+**As first fitted, with Persistence as a plain power:**
+
 | Blending | 60 % | 70 % | 75 % | 85 % | 95 % |
 | --- | --- | --- | --- | --- | --- |
 | Power | 1.95 | 1.9 | 1.85 | 1.8 | 1.7 |
@@ -149,7 +157,22 @@ as above (full and 0.3, Blending pressure on and off, over black and grey).
   more the lower it goes: 4 to 8 levels at 50, and at Blending 0, 87 / 111 / 116 / 117 / 117 against 57 / 90 / 101 / 104 / 105.
   That was the colour's share following the dabs' ceiling, fitted at 75. `kMarkerBlendingByTouch` replaced it: the light line at
   Blending 0 now ends at 105, the reference's.
-- **Blending 60 and above are unchanged:** their points are the same, and the saved Marker cases at 75 keep their checksums.
+- **Blending 60 and above were unchanged then:** their points were the same, and the saved Marker cases at 75 kept their checksums.
+
+**The refit with `kMarkerLetGo`.** Letting go as the square of -ln Persistence builds the brush colour more slowly at middle
+Persistence, so the full lines from Blending 40 to 85 ended 3 to 6 levels dark at the painter's Persistence. The point at 60 also sets
+everything below 60, and with Blending pressure on a light touch reads the curve at its higher Blending (`kMarkerBlendingByTouch`), so
+lowering the points lightens the light lines at low Blending too. The points at 60 to 85 and that power were refitted as one, on all 80
+of the reference's lines (Blending 0 to 95; full and 0.3; Blending pressure on and off; over black and grey).
+
+| Blending | 0 | 10 | 25 | 40 | 50 | 60 | 70 | 75 | 85 | 95 | all |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Levels / % off, the old points | 14 / 12 | 13 / 11 | 20 / 14 | 43 / 35 | 81 / 56 | 103 / 65 | 93 / 59 | 64 / 41 | 34 / 21 | 2 / 2 | 467 / 316 |
+| Levels / % off, refitted | 16 / 13 | 22 / 18 | 25 / 17 | 19 / 14 | 26 / 18 | 38 / 20 | 22 / 18 | 20 / 13 | 7 / 5 | 3 / 5 | 198 / 141 |
+
+- **Tried:** all four points lowered by 0.05 to 0.2 together (0.1 best, 259 / 172 with the old power); per-point variants; a fuller
+  curve with points added below 60 (268 to 382 / 199 to 283); 85 at 1.8 (34 levels off there) and 1.75 (7); and with the points at
+  1.85 / 1.8 / 1.75 / 1.75, `kMarkerBlendingByTouch` at 0.57, 0.62 and 0.67 (238 / 198 / 338 levels in all).
 
 ### `kMarkerSpacingDiameter`
 
@@ -229,31 +252,35 @@ reference's full line reaches blue 78 at x 5000 (of 148). As a power it reached 
   Persistence 50, where it forgets too soon. 1.5 was closer there (394 % on the 16 lines without 80 and 90, against 411), and far off at 80 and 90.
 - **Persistence 100** keeps the first dab's colour for good in both programs: nearly the ground alone, 95 to 100 % of it at Blending 25
   to 75 in the reference's, 98 to 100 % in ours.
-- **What it moves:** the Marker's Blending curve was fitted with Persistence as a power, so its full lines from Blending 40 to 85 at
-  Persistence 68 built up a few levels too slowly with this alone. The curve is refitted on top of it (`kMarkerBlendingCurve`).
+- **What it moved:** the Marker's Blending curve was fitted with Persistence as a power, so its full lines from Blending 40 to 85 at
+  the painter's Persistence built up a few levels too slowly with this alone. The curve was refitted on top of it (`kMarkerBlendingCurve`).
 
 
 ### `kMarkerSoftShapeKeep`
 
 **What it does.** With a blot map on the 1st to 4th Shapes, a Marker stamp counts for this share of itself in what the Marker carries
-(1st to 4th: 0.45 / 0.55 / 0.7 / 1). So the softer Shapes let go of what they carry more slowly and build up less of the brush colour,
-as the reference's do. The 5th Shape, a brush shape, a bristle map and the Marker without a map are unchanged.
+(1st to 4th: 0.45 / 0.47 / 0.55 / 0.75). So the softer Shapes let go of what they carry more slowly and build up less of the brush
+colour, as the reference's do. The 5th Shape, a brush shape, a bristle map and the Marker without a map are unchanged.
 
 **Why.** The reference's Shapes build up more colour Shape by Shape: over black at Blending 75, the full line's blue at x 5000 is 23 /
 31 / 37 / 47 / 58 on the 1st to 5th. Ours, with each Shape's own window (`kMarkerSoftBlotFoot`) and whole stamps, gave 30 / 40 / 44 /
-48 / 57.
+48 / 57 before `kMarkerLetGo`.
 
-**How it was chosen.** On those lines (with `kMarkerBlendingByTouch`), the full line's blue at x 5000, and the light line's (0.3):
+**How it was chosen.** On those lines, the full line's blue at x 5000, and the light line's (0.3). First fitted before `kMarkerLetGo`,
+then again on top of it and the refitted Blending curve:
 
-| Weights, 1st to 4th | Full | Light |
-| --- | --- | --- |
-| whole stamps | 30 / 40 / 44 / 48 | 11 / 15 / 17 / 19 |
-| 0.6 / 0.7 / 0.8 / 1 | 26 / 36 / 41 / 48 | 10 / 14 / 16 / 18 |
-| 0.45 / 0.55 / 0.7 / 1 | 22 / 33 / 41 / 50 | 9 / 13 / 16 / 19 |
-| The reference's | 23 / 31 / 37 / 47 | 7 / 10 / 13 / 17 |
+| Weights, 1st to 4th | Fitted on | Full | Light |
+| --- | --- | --- | --- |
+| whole stamps | before | 30 / 40 / 44 / 48 | 11 / 15 / 17 / 19 |
+| 0.6 / 0.7 / 0.8 / 1 | before | 26 / 36 / 41 / 48 | 10 / 14 / 16 / 18 |
+| 0.45 / 0.55 / 0.7 / 1 | before | 22 / 33 / 41 / 50 | 9 / 13 / 16 / 19 |
+| 0.45 / 0.55 / 0.7 / 1 | now | 23 / 34 / 43 / 53 | 8 / 12 / 15 / 18 |
+| 0.45 / 0.45 / 0.5 / 0.7 | now | 23 / 30 / 36 / 47 | 8 / 11 / 14 / 17 |
+| 0.45 / 0.47 / 0.55 / 0.75 (taken) | now | 23 / 31 / 38 / 48 | 8 / 11 / 14 / 17 |
+| The reference's | | 23 / 31 / 37 / 47 | 7 / 10 / 13 / 17 |
 
-A recorded stroke agrees: on the 2nd Shape over the field, the body of a painter's stroke over the red goes from (109, 64,
-139) to (83, 70, 165), with `kMarkerLetGo`, against the reference's (79, 70, 168).
+A recorded stroke agrees. On the 2nd Shape over the field, the body of a painter's stroke over the red goes from (109, 64, 139),
+with `kMarkerLetGo` alone, to (78, 71, 170), against the reference's (79, 70, 168).
 
 ### `kMarkerEventSpacing`
 

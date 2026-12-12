@@ -196,12 +196,12 @@ constexpr double kMarkerShareByCeiling = 1.25;  // painting with a transparent c
 // Painting a colour with Blending pressure on: what Blending leaves is times the pressure's response (with Blending sensitivity) to this
 // power, so a lighter touch counts as a higher Blending and keeps more of what's under it, as the reference's does. The reference's
 // light line lands where its line without Blending pressure lands at a higher Blending, (1 - Blending) times about 0.47 at 0.3, at every
-// Blending. Fitted on its full and 0.3 lines at Blending 0 to 95 with Blending pressure on, over black and grey: 162 levels / 113 %
-// off their 180 readings each (0.55: 195 / 131, 0.6: 173 / 119, 0.64: 252 / 174, 0.75: 520 / 354; the dabs' ceiling to 0.75 it
-// replaces, 484 / 333). Its 16 lines at Blending sensitivity 0 to 200 follow within 119 levels (865 with the ceiling, which reads
-// none of it), and its light line hardly moves with Density settings, as the reference's (Density sensitivity 50 / 150 at Blending 75:
-// blue 21 / 22 at x 5000 against 20 / 23; the ceiling gave 14 / 30).
-constexpr double kMarkerBlendingByTouch = 0.57;
+// Blending. Fitted on its full and 0.3 lines at Blending 0 to 95, with Blending pressure on and off, over black and grey, together with
+// kMarkerBlendingCurve's points at 60 to 85 once kMarkerLetGo came in: 198 levels / 141 % off their 400 readings each (0.57, fitted
+// before kMarkerLetGo, 238 / 163 with the refitted curve; 0.67, 338 / 234; the dabs' ceiling to 0.75 it replaces, before kMarkerLetGo,
+// 587 / 413 on the readings to 75). Its 16 lines at Blending sensitivity 0 to 200 follow within 114 levels (865 with the ceiling, which
+// reads none of it), and its light line hardly moves with Density settings, as the reference's.
+constexpr double kMarkerBlendingByTouch = 0.62;
 constexpr double kMarkerShareLag = 40.0;  // 20 until round 6, so its colour held less far into a falling end
 constexpr double kMarkerPersistenceStamps = 8.0;
 constexpr int kMarkerPickUpAcross = 32;  // in place of 8, which aliased with fine stripes

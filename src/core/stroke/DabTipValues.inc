@@ -36,8 +36,10 @@ const int kEmptyChannel = [] {
 // far the Marker, from 500 px, looks for paint under its melt, and which records a stroke short of memory packs; 1 to 4 paint the same.
 constexpr double kWideBlur = 3.0;
 // The Marker's own Blending curve, in place of kBlendingCurve: the power of what Blending leaves, by Blending, straight between these,
-// held below the first and above the last. Fitted on the reference's lines at each; one power fits it from Blending 0 to 60.
-constexpr std::array<std::pair<double, double>, 5> kMarkerBlendingCurve{{{0.6, 1.95}, {0.7, 1.9}, {0.75, 1.85}, {0.85, 1.8}, {0.95, 1.7}}};
+// held below the first and above the last. Fitted on the reference's lines at each; one power fits it from Blending 0 to 60. Its points
+// at 60 to 85 were fitted again with kMarkerLetGo, which builds the brush colour more slowly at middle Persistence, together with
+// kMarkerBlendingByTouch, as a light touch reads this curve higher up (1.95 / 1.9 / 1.85 / 1.8 before).
+constexpr std::array<std::pair<double, double>, 5> kMarkerBlendingCurve{{{0.6, 1.85}, {0.7, 1.8}, {0.75, 1.75}, {0.85, 1.75}, {0.95, 1.7}}};
 constexpr double kMarkerKeepFasterAt100 = 1.3;
 constexpr std::array<float, 2> kWaterBlotPower{1.5f, 12.0f};
 // The Brush's 1st to 4th Shapes with a blot map: from these Strengths the picture reaches into the stroke's body.
@@ -80,11 +82,11 @@ constexpr double kMarkerKeepPerStamp = 0.08;
 // Persistence 80 and 90 were read (311 % and 164 levels there, against 44 and 51 with the square).
 constexpr double kMarkerLetGo = 2.204;
 // With a blot map on the 1st to 4th Shapes a Marker stamp counts for this share of itself in what the Marker carries, so the softer
-// Shapes build up less of the brush colour, as the reference's do. Fitted (with kMarkerBlendingByTouch, before kMarkerLetGo) on its full
-// lines at Blending 75 over black on a painter's own map, the blue at x 5000: 22 / 33 / 41 / 50 against the reference's 23 / 31 / 37 / 47
-// (whole stamps, 36 / 38 / 39 / 40; 0.6 / 0.7 / 0.8 / 1, 26 / 36 / 41 / 48); its light lines follow, 9 / 13 / 16 / 19 against
-// 7 / 10 / 13 / 17.
-constexpr std::array<double, 4> kMarkerSoftShapeKeep{0.45, 0.55, 0.7, 1.0};
+// Shapes build up less of the brush colour, as the reference's do. Fitted on its full lines at Blending 75 over black on a painter's own
+// map, the blue at x 5000: 23 / 31 / 38 / 48 against the reference's 23 / 31 / 37 / 47 (whole stamps, 36 / 38 / 39 / 40 before
+// kMarkerLetGo; 0.45 / 0.55 / 0.7 / 1, fitted before it, 23 / 34 / 43 / 53 with it; 0.45 / 0.45 / 0.5 / 0.7, 23 / 30 / 36 / 47); its
+// light lines follow, 8 / 11 / 14 / 17 against 7 / 10 / 13 / 17.
+constexpr std::array<double, 4> kMarkerSoftShapeKeep{0.45, 0.47, 0.55, 0.75};
 // Laid in groups, the Marker's stamps lie as far apart as the reference's, as a share of their diameter by Shape.
 constexpr std::array<double, 5> kMarkerEventSpacing{0.148, 0.0786, 0.0511, 0.0329, 0.0235};
 // The most stamps in a group, by Shape (1st to 5th), and on the 5th with Anti-Ripple on: the reference's, counted on the C:
