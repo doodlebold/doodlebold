@@ -81,6 +81,10 @@ add_executable(doodlebold_unit_tests
   unit/FfmpegTestSupport.h
 )
 target_link_libraries(doodlebold_unit_tests PRIVATE doodlebold_core doodlebold_miniz GTest::gtest_main)
+# The thread sanitizer can't see Qt's thread joins without it: TsanClockJoin.cpp says why.
+if(DOODLEBOLD_SANITIZE MATCHES "thread" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(doodlebold_unit_tests PRIVATE TsanClockJoin.cpp)
+endif()
 target_compile_definitions(doodlebold_unit_tests PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 doodlebold_set_warnings(doodlebold_unit_tests)
 # Format plugins for test_plugin_loader, each in a folder of its own.
