@@ -79,6 +79,12 @@ constexpr double kMarkerKeepPerStamp = 0.08;
 // black (415). Tried: -ln Persistence to the powers 1 (as before), 1.5, 2 and 2.5, each over a range of scales; 1.5 came closest before
 // Persistence 80 and 90 were read (311 % and 164 levels there, against 44 and 51 with the square).
 constexpr double kMarkerLetGo = 2.204;
+// With a blot map on the 1st to 4th Shapes a Marker stamp counts for this share of itself in what the Marker carries, so the softer
+// Shapes build up less of the brush colour, as the reference's do. Fitted (with kMarkerBlendingByTouch, before kMarkerLetGo) on its full
+// lines at Blending 75 over black on a painter's own map, the blue at x 5000: 22 / 33 / 41 / 50 against the reference's 23 / 31 / 37 / 47
+// (whole stamps, 36 / 38 / 39 / 40; 0.6 / 0.7 / 0.8 / 1, 26 / 36 / 41 / 48); its light lines follow, 9 / 13 / 16 / 19 against
+// 7 / 10 / 13 / 17.
+constexpr std::array<double, 4> kMarkerSoftShapeKeep{0.45, 0.55, 0.7, 1.0};
 // Laid in groups, the Marker's stamps lie as far apart as the reference's, as a share of their diameter by Shape.
 constexpr std::array<double, 5> kMarkerEventSpacing{0.148, 0.0786, 0.0511, 0.0329, 0.0235};
 // The most stamps in a group, by Shape (1st to 5th), and on the 5th with Anti-Ripple on: the reference's, counted on the C:

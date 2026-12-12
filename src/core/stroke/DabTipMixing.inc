@@ -346,6 +346,8 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
             perStamps += kMarkerKeepPerStamp * stamp.weight * maths::pow(spacingRatio(stamp), kMarkerKeepSpacingPower);
         }
     }
+    if (m_tip.form && m_tip.form->fixedToCanvas() && m_tip.edge < 4)  // a blot map on a soft Shape
+        perStamps *= kMarkerSoftShapeKeep[static_cast<std::size_t>(std::max(m_tip.edge, 0))];
     // Laid in groups, a group of more stamps lets go of a little more each stamp (kMarkerKeepCountPower).
     const double byCount = laysEvents() ? maths::pow(static_cast<double>(dab.count), kMarkerKeepCountPower - 1.0) : 1.0;
     // It lets go as the square of -ln Persistence (kMarkerLetGo), so its memory grows with Persistence as the reference's does.

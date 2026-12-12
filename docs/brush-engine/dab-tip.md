@@ -232,6 +232,29 @@ reference's full line reaches blue 78 at x 5000 (of 148). As a power it reached 
 - **What it moves:** the Marker's Blending curve was fitted with Persistence as a power, so its full lines from Blending 40 to 85 at
   Persistence 68 built up a few levels too slowly with this alone. The curve is refitted on top of it (`kMarkerBlendingCurve`).
 
+
+### `kMarkerSoftShapeKeep`
+
+**What it does.** With a blot map on the 1st to 4th Shapes, a Marker stamp counts for this share of itself in what the Marker carries
+(1st to 4th: 0.45 / 0.55 / 0.7 / 1). So the softer Shapes let go of what they carry more slowly and build up less of the brush colour,
+as the reference's do. The 5th Shape, a brush shape, a bristle map and the Marker without a map are unchanged.
+
+**Why.** The reference's Shapes build up more colour Shape by Shape: over black at Blending 75, the full line's blue at x 5000 is 23 /
+31 / 37 / 47 / 58 on the 1st to 5th. Ours, with each Shape's own window (`kMarkerSoftBlotFoot`) and whole stamps, gave 30 / 40 / 44 /
+48 / 57.
+
+**How it was chosen.** On those lines (with `kMarkerBlendingByTouch`), the full line's blue at x 5000, and the light line's (0.3):
+
+| Weights, 1st to 4th | Full | Light |
+| --- | --- | --- |
+| whole stamps | 30 / 40 / 44 / 48 | 11 / 15 / 17 / 19 |
+| 0.6 / 0.7 / 0.8 / 1 | 26 / 36 / 41 / 48 | 10 / 14 / 16 / 18 |
+| 0.45 / 0.55 / 0.7 / 1 | 22 / 33 / 41 / 50 | 9 / 13 / 16 / 19 |
+| The reference's | 23 / 31 / 37 / 47 | 7 / 10 / 13 / 17 |
+
+A recorded stroke agrees: on the 2nd Shape over the field, the body of a painter's stroke over the red goes from (109, 64,
+139) to (83, 70, 165), with `kMarkerLetGo`, against the reference's (79, 70, 168).
+
 ### `kMarkerEventSpacing`
 
 **What it does.** Laid in groups, the Marker's stamps lie as far apart as the reference's, as a share of their diameter by Shape
