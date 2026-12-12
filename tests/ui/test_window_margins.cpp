@@ -143,8 +143,8 @@ TEST_F(WindowMarginsTest, AGapThatCanMoveKeepsItsCueAndDrag) {
     const QPoint layers = gapBetween("navigatorDock", "layersDock");
     const int navigatorHeight = dock("navigatorDock")->height();
     EXPECT_EQ(cursorHovering(layers), Qt::SplitVCursor);
-    dragBy(layers, -30);
-    EXPECT_EQ(dock("navigatorDock")->height(), navigatorHeight - 30);
+    dragBy(layers, 30);  // down: the navigator starts as short as it can be
+    EXPECT_EQ(dock("navigatorDock")->height(), navigatorHeight + 30);
     cursorHovering(QPoint(5, 5));
 
     // The colour card is as tall as its views and never smaller (no scroll bar): dragging its lower gap up leaves it.
