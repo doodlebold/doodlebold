@@ -462,6 +462,22 @@ TEST_F(ToolPanelTest, StartAndTrailAreGone) {
     EXPECT_EQ(panel->findChild<ValueBar*>("trailLengthBar"), nullptr);
 }
 
+// The Marker's lighter touch mixes in more of what's under it (its Blending pressure since 4b), the Brush's and Water Color's less, so
+// the Blending pressure button tells each its own way round.
+TEST_F(ToolPanelTest, TheBlendingPressureTipSaysWhichWayALighterTouchGoes) {
+    const auto tipFor = [this](ToolType tool) {
+        EXPECT_TRUE(tools.selectToolOfType(tool));
+        QCoreApplication::processEvents();
+        return child<QToolButton>("blendingPressure")->toolTip();
+    };
+    EXPECT_TRUE(tipFor(ToolType::Marker).contains(QStringLiteral("mixes in more")));
+    for (const ToolType tool : {ToolType::Brush, ToolType::WaterColor}) {
+        const QString tip = tipFor(tool);
+        EXPECT_TRUE(tip.contains(QStringLiteral("mixes in less"))) << tip.toStdString();
+    }
+    EXPECT_TRUE(tipFor(ToolType::Marker).contains(QStringLiteral("mixes in more"))) << "and back again";
+}
+
 TEST_F(ToolPanelTest, MixingShowsOnThePaintingToolsAndEditsThem) {
     ASSERT_TRUE(tools.selectToolOfType(ToolType::Brush));
     QCoreApplication::processEvents();
