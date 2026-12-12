@@ -249,6 +249,92 @@ TEST(AreaFinding, MasksMatchTheirRecordedChecksumsOnAnyThreadCount) {
     cpu_cores::setLimit(0);
 }
 
+namespace {
+
+// FNV-1a over every pixel of the mask, then over which tiles it stores, in rows, each marked whether it is the shared full tile.
+std::uint64_t checksumWithTiles(const SelectionMask& m) {
+    std::uint64_t h = checksum(m);
+    for (int ty = 0; ty < m.tilesY(); ++ty)
+        for (int tx = 0; tx < m.tilesX(); ++tx) {
+            const SelectionTile* t = m.tile(tx, ty);
+            const int kind = !t ? 0 : SelectionMask::isFull(t) ? 1 : 2;
+            h = (h ^ std::uint64_t(kind)) * kFnvPrime;
+        }
+    return h;
+}
+
+// A blank or white ground with one opaque black pixel at `dot` (none if it is off the canvas), so that every pixel may join, or all
+// but one and the area must go round it.
+TiledImage evenGround(bool whiteGround, QPoint dot) {
+    TiledImage img(kWideSize);
+    if (whiteGround)
+        img.fill(Qt::white);
+    img.fill(QRect(dot, QSize(1, 1)), Qt::black);
+    return img;
+}
+
+std::uint64_t checksumWithTilesOf(const TiledImage& ground, WandMode mode, int gap) {
+    constexpr QPoint kSeeds[] = {{60, 60}, {0, 0}, {202, 140}, {129, 70}};
+    std::uint64_t h = kFnvStart;
+    for (const QPoint seed : kSeeds)
+        for (const int threshold : {0, 40})
+            for (const bool antialias : {false, true})
+                for (const bool eight : {false, true}) {
+                    WandOptions o = options(mode, threshold, gap, antialias);
+                    o.eightConnected = eight;
+                    h = (h ^ checksumWithTiles(selection::magicWand(ground, seed, o))) * kFnvPrime;
+                }
+    return h;
+}
+
+}
+
+// Written with the wand as it was before a click where every pixel may join skipped the flood and the mask's tiles were made on
+// the workers: the masks, and which of their tiles are stored and which are the shared full one, must stay the same on one thread
+// and on all of them. The lone pixel sits in the middle of a tile, in the canvas's far corner, at tile corners (its soft edge then
+// spans four tiles) and beside the edge tiles.
+TEST(AreaFinding, MasksKeepTheirTilesOnAnyThreadCount) {
+    const QPoint kNone(-1, -1);
+    struct Expected {
+        bool white;
+        QPoint dot;
+        WandMode mode;
+        int gap;
+        std::uint64_t checksum;
+    };
+    const Expected expected[] = {
+        {false, kNone, WandMode::SimilarColour, 0, 0x102f5fb598f673c5ull},
+        {false, kNone, WandMode::EnclosedTransparent, 0, 0x102f5fb598f673c5ull},
+        {false, kNone, WandMode::AllSimilar, 0, 0x102f5fb598f673c5ull},
+        {false, kNone, WandMode::EnclosedTransparent, 3, 0x102f5fb598f673c5ull},
+        {true, kNone, WandMode::SimilarColour, 0, 0x102f5fb598f673c5ull},
+        {true, kNone, WandMode::EnclosedTransparent, 0, 0xa374cb5e45c523c5ull},
+        {false, {130, 70}, WandMode::SimilarColour, 0, 0xa3eed93bfc7f84a5ull},
+        {false, {130, 70}, WandMode::EnclosedTransparent, 0, 0xa3eed93bfc7f84a5ull},
+        {true, {130, 70}, WandMode::SimilarColour, 0, 0xa3eed93bfc7f84a5ull},
+        {true, {130, 70}, WandMode::AllSimilar, 0, 0xa3eed93bfc7f84a5ull},
+        {false, {202, 140}, WandMode::EnclosedTransparent, 0, 0x41f82e5f98e93a95ull},
+        {true, {202, 140}, WandMode::SimilarColour, 0, 0xbef80dfbfbe0f515ull},
+        {false, {63, 63}, WandMode::EnclosedTransparent, 0, 0x8f649e8488a346a5ull},
+        {false, {64, 64}, WandMode::SimilarColour, 0, 0x5a65cb791155aae5ull},
+        {false, {191, 127}, WandMode::EnclosedTransparent, 0, 0xa37150a330f800a5ull},
+        {true, {191, 127}, WandMode::SimilarColour, 0, 0xa37150a330f800a5ull},
+    };
+    constexpr std::uint64_t kRings[] = {0x134a3fa662ba0299ull, 0x18dabc284158915dull, 0xb86d609721ca2935ull};
+    const TiledImage rings = wandGround();
+    for (const int cores : {1, 0}) {
+        cpu_cores::setLimit(cores);
+        for (const Expected& e : expected)
+            EXPECT_EQ(checksumWithTilesOf(evenGround(e.white, e.dot), e.mode, e.gap), e.checksum)
+                << (e.white ? "white" : "blank") << ", pixel at " << e.dot.x() << "," << e.dot.y() << ", mode " << int(e.mode)
+                << ", gap " << e.gap << (cores == 1 ? ", one thread" : ", all threads");
+        std::size_t i = 0;
+        for (const WandMode mode : {WandMode::SimilarColour, WandMode::EnclosedTransparent, WandMode::AllSimilar})
+            EXPECT_EQ(checksumWithTilesOf(rings, mode, 0), kRings[i++]) << "rings, mode " << int(mode);
+    }
+    cpu_cores::setLimit(0);
+}
+
 TEST(BucketFill, FillsTheAreaAsOneUndoStep) {
     Document doc(kSize, Qt::white);
     const LayerId layer = doc.currentLayerId();

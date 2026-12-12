@@ -8,6 +8,7 @@
 #include "core/selection/SelectionOps.h"
 #include "core/transform/Lift.h"
 #include "core/transform/Resample.h"
+#include "core/util/CpuCores.h"
 
 #include <QBuffer>
 #include <QFile>
@@ -15,7 +16,9 @@
 #include <QImageReader>
 #include <QTemporaryDir>
 
+#include <cstdint>
 #include <functional>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -806,4 +809,98 @@ TEST(PsdFormat, ALayerReachingALittlePastTheCanvasComesBackWhole) {
     const auto loaded = parse(written(original));
     ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
     EXPECT_EQ(loaded.value().content.state.layers.root().children[0].pixels.contentBounds(true), background.pixels.contentBounds(true));
+}
+
+namespace {
+
+// Ten tiles and more each way, and more pixels than the writer leaves to one thread, so the large layers' planes, the masks and the
+// rows are made on several workers and the small layers' on one, neither side a multiple of the tile: random soft pixels on every
+// layer, blend modes, a folder with a mask, a mask on a layer and one switched off, and a layer reaching up and to the left past the
+// canvas. Made from whole numbers alone, the same on every machine.
+DocumentContent manyTilesContent() {
+    DocumentContent c;
+    LayerStack& s = c.state.layers;
+    s = LayerStack(QSize(710, 590));
+    const auto mask = [&](int seed) {
+        SelectionMask m(s.size());
+        m.setUniform(1, 1, SelectionMask::kOne);
+        std::vector<std::uint16_t> row(400);
+        for (int y = 150; y < 460; ++y) {
+            for (std::size_t i = 0; i < row.size(); ++i)
+                row[i] = static_cast<std::uint16_t>((int(i) * 97 + y * 31 + seed * 1000) % (SelectionMask::kOne + 1));
+            m.writeRow(y, 120 + seed * 40, static_cast<int>(row.size()), row.data());
+        }
+        m.squeeze();
+        return m;
+    };
+    LayerNode bg = raster(s, QStringLiteral("Background"), BlendMode::Normal, 100);
+    scribble(bg.pixels = TiledImage(s.size()), QRect(0, 0, 710, 590), 11);
+    bg.pixels = transform::composeOver(bg.pixels,
+                                       transform::moveExactly(bg.pixels, QRect(0, 0, 200, 150), transform::Turn::None, QPoint(-170, -90)));
+    s.insert(std::move(bg), kNoLayer, -1);
+    LayerNode folder = s.makeFolder(QStringLiteral("folder"));
+    folder.props.mode = BlendMode::Multiply;
+    folder.mask = mask(0);
+    const LayerId folderId = s.insert(std::move(folder), kNoLayer, -1);
+    LayerNode ink = raster(s, QStringLiteral("ink"), BlendMode::Darken, 70);
+    scribble(ink.pixels = TiledImage(s.size()), QRect(40, 70, 560, 400), 12);
+    ink.mask = mask(1);
+    s.insert(std::move(ink), folderId, -1);
+    LayerNode off = raster(s, QStringLiteral("mask off"), BlendMode::Burn, 45);
+    scribble(off.pixels = TiledImage(s.size()), QRect(300, 0, 410, 590), 13);
+    off.mask = mask(2);
+    off.props.maskEnabled = false;
+    s.insert(std::move(off), kNoLayer, -1);
+    c.state.current = s.root().children.back().props.id;
+    return c;
+}
+
+// FNV-1a's start and step.
+constexpr std::uint64_t kFnvStart = 14695981039346656037ull;
+constexpr std::uint64_t kFnvPrime = 1099511628211ull;
+
+std::uint64_t checksum(const QByteArray& bytes) {
+    std::uint64_t h = kFnvStart;
+    for (const char b : bytes)
+        h = (h ^ std::uint64_t(std::uint8_t(b))) * kFnvPrime;
+    return h;
+}
+
+// The file up to the end of its layers, leaving out the merged picture: that is the compositor's, and changes with its blend modes.
+QByteArray layersWrittenAs(const DocumentContent& c, bool large) {
+    QBuffer buf;
+    buf.open(QIODevice::WriteOnly);
+    EXPECT_TRUE(PsdFormat(large).write(c, buf, {}).ok());
+    const QByteArray& file = buf.data();
+    const auto bigEndian = [&](qsizetype at, int bytes) {
+        std::uint64_t v = 0;
+        for (int i = 0; i < bytes; ++i)
+            v = (v << 8) | std::uint8_t(file[at + i]);
+        return qsizetype(v);
+    };
+    constexpr qsizetype kHeader = 26;  // the file header's bytes, before the colour mode data's length
+    qsizetype at = kHeader;
+    at += 4 + bigEndian(at, 4);  // colour mode data
+    at += 4 + bigEndian(at, 4);  // image resources
+    const int lengthBytes = large ? 8 : 4;
+    at += lengthBytes + bigEndian(at, lengthBytes);  // layer and mask information
+    constexpr qsizetype kRle = 1;
+    EXPECT_EQ(bigEndian(at, 2), kRle) << "the merged picture, packed, starts here";
+    return file.left(at);
+}
+
+}
+
+// Written with each layer's planes, masks and rows made on one thread: the files' layers must stay the same to the last byte, on one
+// thread and on all of them.
+TEST(PsdFormat, FilesMatchTheirRecordedChecksumsOnAnyThreadCount) {
+    const DocumentContent many = manyTilesContent();
+    const DocumentContent rich = richContent();
+    for (const int cores : {1, 0}) {
+        cpu_cores::setLimit(cores);
+        EXPECT_EQ(checksum(layersWrittenAs(many, false)), 0x4a4420085306c7fbull) << "PSD" << (cores == 1 ? ", one thread" : ", all threads");
+        EXPECT_EQ(checksum(layersWrittenAs(many, true)), 0x72b1ebe6e5154663ull) << "PSB" << (cores == 1 ? ", one thread" : ", all threads");
+        EXPECT_EQ(checksum(layersWrittenAs(rich, false)), 0xc6e9cf9f7d4e886full) << "rich PSD" << (cores == 1 ? ", one thread" : ", all threads");
+    }
+    cpu_cores::setLimit(0);
 }

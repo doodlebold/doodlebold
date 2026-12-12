@@ -28,7 +28,7 @@ using SelectionTilePtr = std::shared_ptr<const SelectionTile>;
 
 // Per-pixel selection coverage, 0 … kOne (the layers' own scale), so it weights a pixel with the same integer
 // arithmetic as a brush mask. Sparse 64×64 copy-on-write tiles: a missing tile is 0, a fully selected tile is one shared "full"
-// tile. Edits go through writableTile()/writeRow() and then squeeze(), which restores the invariant: no stored tile is
+// tile. The list of tiles is shared the same way: a copy costs one pointer until one of the two is written. Edits go through writableTile()/writeRow() and then squeeze(), which restores the invariant: no stored tile is
 // all-zero, every all-full tile inside the canvas is the shared one. Pixels outside the canvas are always 0. "No selection" is
 // not an empty mask: Document keeps a std::optional<SelectionMask> (missing = the whole canvas is editable) and never stores an
 // empty mask.
@@ -46,7 +46,7 @@ public:
     static QRect tileRect(int tx, int ty) { return TileCoord{tx, ty}.pixelRect(); }
     QRect tileRange(const QRect& r) const;
 
-    bool isEmpty() const { return m_tiles.empty(); }
+    bool isEmpty() const { return tiles().empty(); }
     int at(int x, int y) const;
     void row(int y, int x0, int n, std::uint16_t* out) const;
     QRect bounds(bool exact = false) const;
@@ -63,7 +63,8 @@ public:
     // Tiles that would stay zero are not allocated; call squeeze() when done.
     void writeRow(int y, int x0, int n, const std::uint16_t* values);
     void squeeze();
-    const std::unordered_map<TileCoord, SelectionTilePtr, TileCoordHash>& tiles() const { return m_tiles; }
+    using TileList = std::unordered_map<TileCoord, SelectionTilePtr, TileCoordHash>;
+    const TileList& tiles() const { return m_tiles ? *m_tiles : noTiles(); }
     // The bytes its tiles take, the shared full tile's apart; and what they would take if every tile held values of its own, the
     // most it can come to while it is written, before squeeze().
     std::int64_t allocated() const;
@@ -77,8 +78,15 @@ public:
     QRect differingArea(const SelectionMask* o) const;
 
 private:
+    static const TileList& noTiles();
+    // The list to write to: copied first if a copy of the mask still shares it, so the copy never sees the write.
+    TileList& ownTiles();
+    // Removes the tile at `c`, leaving a shared list shared when there is none to remove.
+    void dropTile(TileCoord c);
+
     QSize m_size;
-    std::unordered_map<TileCoord, SelectionTilePtr, TileCoordHash> m_tiles;
+    // Shared with copies of this mask until one of them is written (ownTiles); null for a mask that has had no tiles.
+    std::shared_ptr<TileList> m_tiles;
 };
 
 QRect selectionChangedArea(const std::optional<SelectionMask>& a, const std::optional<SelectionMask>& b);

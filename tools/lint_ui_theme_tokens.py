@@ -60,6 +60,11 @@ QSS_PX = re.compile(r"(?<![\w@-])-?\d+(?:\.\d+)?(px|pt)\b")
 QSS_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(")
 
 
+def repo_path(path):
+    """A repository path with `/` between its parts, as the allowlist writes them; Windows walks the tree with `\\`."""
+    return path.replace("\\", "/")
+
+
 def load_allowlist():
     files, lines = set(), []
     if not os.path.exists(ALLOWLIST):
@@ -150,7 +155,7 @@ def main():
     for source in SOURCES:
         for directory, _, names in os.walk(os.path.join(ROOT, source)):
             for name in sorted(names):
-                path = os.path.relpath(os.path.join(directory, name), ROOT)
+                path = repo_path(os.path.relpath(os.path.join(directory, name), ROOT))
                 if not name.endswith((".cpp", ".h", ".qss")) or path in allowed_files:
                     continue
                 with open(os.path.join(ROOT, path), encoding="utf-8") as f:

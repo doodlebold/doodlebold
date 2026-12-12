@@ -67,6 +67,7 @@ private:
     QSpinBox* m_undoSteps = nullptr;
     QComboBox* m_undoPlace = nullptr;
     QWidget* m_undoDiskRow = nullptr;
+    QLabel* m_undoDiskHelp = nullptr;
     QSpinBox* m_undoDiskGB = nullptr;
     QCheckBox* m_brushOutline = nullptr;
     QCheckBox* m_strokeTiming = nullptr;

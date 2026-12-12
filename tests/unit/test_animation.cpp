@@ -137,6 +137,50 @@ TEST(Animation, DuplicateCopiesThePaintingAfterTheFrames) {
     EXPECT_EQ(shown(doc, 5, 5), QColor(Qt::red).rgba());
 }
 
+// Ctrl+C and Ctrl+V in the timeline: the copied frames keep their drawings and holds as they were copied, go after the frame
+// named, and are layers of their own. One undo step.
+TEST(Animation, PastedFramesAreCopiesOfTheCopiedOnes) {
+    Document doc(QSize(64, 64), Qt::white);
+    paint(doc, QRect(0, 0, 10, 10), Qt::red);
+    ASSERT_TRUE(doc.changeHold({0}, +2));
+    ASSERT_TRUE(doc.newFrame());
+    paint(doc, QRect(0, 0, 10, 10), Qt::blue);
+    const animation_ops::CopiedFrames copied = doc.copyFrames({0});
+    ASSERT_EQ(copied.frames.size(), 1u);
+    ASSERT_TRUE(doc.goToFrame(0));
+    paint(doc, QRect(0, 0, 10, 10), Qt::black);
+    const int steps = doc.undoStack()->count();
+    const auto pasted = doc.pasteFrames(copied, 1);
+    ASSERT_TRUE(pasted);
+    EXPECT_EQ(pasted.value(), 2);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(doc.frameCount(), 3);
+    EXPECT_EQ(doc.currentFrame(), 2);
+    EXPECT_EQ(doc.animation().track()->frames[2].hold, 3);
+    EXPECT_EQ(shown(doc, 5, 5), QColor(Qt::red).rgba());
+    // A layer of its own: painting it leaves the frame it came from alone.
+    paint(doc, QRect(0, 0, 10, 10), Qt::green);
+    ASSERT_TRUE(doc.goToFrame(0));
+    EXPECT_EQ(shown(doc, 5, 5), QColor(Qt::black).rgba());
+    ASSERT_TRUE(doc.undo());  // the green
+    ASSERT_TRUE(doc.undo());  // the paste
+    EXPECT_EQ(doc.frameCount(), 2);
+}
+
+TEST(Animation, FramesArePastedOnlyWhereTheyFit) {
+    Document doc(QSize(64, 64), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    const animation_ops::CopiedFrames copied = doc.copyFrames({0, 1});
+    EXPECT_EQ(doc.pasteFrames({}, 0).error(), EditError::NoSuchFrame);
+    Document other(QSize(32, 32), Qt::white);
+    EXPECT_EQ(other.pasteFrames(copied, 0).error(), EditError::SizeMismatch);
+    Document same(QSize(64, 64), Qt::white);
+    ASSERT_TRUE(same.pasteFrames(copied, 0));  // another canvas of the size
+    EXPECT_EQ(same.frameCount(), 3);
+    ASSERT_TRUE(doc.setTrackLocked(doc.currentTrack(), true));
+    EXPECT_EQ(doc.pasteFrames(copied, 0).error(), EditError::TrackLocked);
+}
+
 TEST(Animation, DeleteKeepsAtLeastOneFrameAndMovesToTheNextOne) {
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.newFrame());
@@ -900,7 +944,7 @@ TEST(AnimationVideoFrames, TheVideosPicturesAreTheFramesOfItsTrack) {
     EXPECT_EQ(t().frames[3].picture, 3);
     ASSERT_TRUE(doc.deleteFrames({2, 3}));
     EXPECT_EQ(pictures(t(), 4), (std::vector<int>{-1, 2, 0, 1}));
-    // Del empties a video frame: its picture goes, the frame and its hold stay.
+    // Clear Frame empties a video frame: its picture goes, the frame and its hold stay.
     ASSERT_TRUE(doc.clearFrames({1}));
     EXPECT_EQ(t().frames[1].picture, -1);
     EXPECT_EQ(t().frames[1].hold, 4);

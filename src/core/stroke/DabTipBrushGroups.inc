@@ -876,10 +876,13 @@ void DabPainter::paintDab(const Dab& dab, BrushGroupMask* ahead) {
     // Blur's strength at the dab's pressure, the same at every pixel of it.
     const double share = m_mixing.blurFollowsPressure ? std::clamp(dab.pressure, 0.0, 1.0) : 1.0;
     m_blurPressed = static_cast<float>(m_mixing.blurStrength * maths::pow(share, m_mixing.blurPower));
-    if (m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour)
+    if (m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour) {
         prepareMarkerStamps(dab, paint);
-    else
+        if (m_markerBlot && m_markerCell == 0 && m_gridCell == 0)  // laid pixel by pixel, in rows (layBlotMarkerRow)
+            fillBlotSure(dab);
+    } else {
         prepareWholeStamps(m_stamps, dab, m_prepared);
+    }
     prepareOutlines(dab);
     std::vector<Laying> layings = layingsFor(dab.area, true, &dab);
     const std::int64_t pixels = static_cast<std::int64_t>(dab.area.width()) * dab.area.height();

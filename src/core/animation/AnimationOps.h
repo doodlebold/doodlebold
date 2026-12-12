@@ -40,6 +40,18 @@ EditResult<int> newFrame(DocumentState& s);
 EditResult<int> duplicateFrames(DocumentState& s, std::vector<int> frames);
 // LastFrame if the track would have none left. The playhead's frame, if deleted, is replaced by the next one left (or the last).
 EditResult<> deleteFrames(DocumentState& s, std::vector<int> frames);
+// Frames copied in the timeline (Ctrl+C), with their own layers and holds as they were then, and the canvas size they fit.
+struct CopiedFrames {
+    QSize canvas;
+    std::vector<AnimationFrame> frames;
+};
+// The current track's frames (in their order), copied; the state is left as it is. None on a track that isn't drawn: the video
+// track's pictures belong to its video.
+CopiedFrames copiedFrames(const DocumentState& s, std::vector<int> frames);
+// Ctrl+V in the timeline: copies of `copied` after the current track's frame `after`, their layers given new ids; the playhead
+// goes to the first. Returns its index. NoSuchFrame with nothing copied, NoSuchTrack on a track that isn't drawn, TrackLocked
+// on a locked one, SizeMismatch when they were copied from a canvas of another size.
+EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int after);
 // Keep Only This Frame: what the playhead shows stays (every shown track's frame, and the shared layers) as ordinary layers;
 // the other frames, the tracks, the sound clips and video go. The canvas is an ordinary picture again. NoChange on a picture.
 EditResult<> keepOnly(DocumentState& s);
@@ -85,7 +97,7 @@ EditResult<> setTrackLocked(DocumentState& s, int track, bool locked);
 // A sound track's volume, 0 … AnimationTrack::kFullVolume percent (clamped). NoSuchTrack for another kind; TrackLocked when
 // locked.
 EditResult<> setTrackVolume(DocumentState& s, int track, int volume);
-// Del in the timeline: the drawings on the current track's frames go, the frames and their holds stay. Every frame of the
+// Clear Frame: the drawings on the current track's frames go, the frames and their holds stay. Every frame of the
 // track: Clear Track. On the video track their pictures go too, and Clear Track empties every frame the same way.
 EditResult<> clearFrames(DocumentState& s, std::vector<int> frames);
 

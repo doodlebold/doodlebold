@@ -70,8 +70,8 @@ struct TipMixing {
     bool wetDetail = true;  // and carries that blur's detail in its paint, so what's under shows through
     double thinKeep = 0.0;  // and it keeps what it carries longer over paint thinner than it: its stamps count
     // (1 - (carried - picked opacity))^this
-    double shareByCeiling = 0.0;  // the brush colour's share is times the dab's ceiling, over Density, to this power: a lighter touch
-    // lays less
+    double blendingByTouch = 0.0;  // above 0, what Blending leaves is times the pressure's response (with Blending sensitivity) to
+    // this power, so a lighter touch counts as a higher Blending and lays less of the brush colour: the Marker painting a colour
     bool ceilingOnly = false;  // the Marker: a pixel's opacity is the most of what's there and the stroke's, so strokes don't build up
     double layRamp = 0.0;  // with layOnlyAbove, what it lays comes in over this much pressure above Blur Pressure, not at once
     bool layOnlyAbove = false;  // below Blur Pressure it lays no paint of its own, carried or picked up, and only melts what's under
@@ -95,7 +95,7 @@ struct TipMixing {
     bool keepsBodyColour = false;  // a stamp lighter than the stroke's firmest so far mixes its paint in only that much
     bool holdsColour = false;  // and a dab lighter than it lays a colour only that much changed from the dab before's
     double passLength = 0.0;  // above 0, soft edges add up over the stroke, a pass every this many outer radii of path
-    double shareLag = 0.0;  // above 0, the share by ceiling follows the dabs' ceiling over this many stamps, so it lags pressure
+    double shareLag = 0.0;  // above 0, the share by touch follows the touch over this many stamps, so it lags pressure
     double meltRate = -1.0;  // what's under moves toward the blur by this times the dab's coverage; below 0, by its mixing
     double lightFuller = -1.0;  // above 0, stamps' fullness at light pressure: see StampTip::lightFuller
     bool evenAcross = false;  // what a stamp lays is evened out across the stroke: Water Color's flat body and crisp sides
@@ -630,6 +630,9 @@ private:
     // `full`: the mark covers it fully, so the numbers prepareMarkerStamps kept for a whole mark stand.
     static void addMarkerStamp(const MarkerStamp& prepared, float cover, bool full, float& opacity, float& strength, float& whole,
                                float& laid);
+    // The same with `density`, densityOf(1, its cover held under kMostMarkerCover), worked out already; not read where it's `full`.
+    static void addMarkerStampOf(const MarkerStamp& prepared, float cover, bool full, float density, float& opacity, float& strength,
+                                 float& whole, float& laid);
     // Whether a tile's record keeps Reach::whole: the Marker laid pixel by pixel with a blot map.
     bool keepsWhole() const;
     static float* wholeAt(Reach& reach, std::size_t index);
@@ -638,6 +641,18 @@ private:
     // opacity over this is how far the pixel takes the Marker's colour (showMarkerPixel).
     float m_markerTop = 0.0f;
     bool m_markerBlot = false;  // the dab's Marker has a blot map, laid by its shortcuts (layMarkerAt)
+    // blotSureRow's three numbers over the blot map's whole repeat, a row of the repeat filled before the first dab that covers a canvas
+    // row it repeats on (fillBlotSure). They depend only on the place in the repeat and the stroke's Shape and window, so each dab copies
+    // its rows' (blotSureRowOf) rather than reading the map again. None kept for a repeat of more than kMostBlotSurePixels.
+    struct BlotSureRepeat {
+        int width = 0, height = 0;
+        std::unique_ptr<float[]> eaten, nothingFrom, wholeTo;  // width × height each, row by row
+        std::vector<char> filled;  // by row of the repeat
+    };
+    BlotSureRepeat m_blotSure;
+    void fillBlotSure(const Dab& dab);
+    // blotSureRow's numbers for `count` pixels of row y from x on, through `window`: m_blotSure's where its row is filled.
+    void blotSureRowOf(int x, int y, int count, StampForm::BlotWindow window, float* eaten, float* nothingFrom, float* wholeTo) const;
     // The same for the other mixing tools: where a stamp's mark is whole, what it adds to a pixel's density and passes.
     struct WholeStamp {
         PixelFrame frame;
@@ -818,7 +833,7 @@ private:
     double m_firmest = 0.0;  // the most opacity a stamp has had so far in the stroke
     Premultiplied m_lastLaid{};  // the paint the dab before laid, with holdsColour
     bool m_hasLaid = false;
-    double m_laggingCeiling = -1.0;  // the dab ceiling the brush colour's share follows, with shareLag; below 0, none yet
+    double m_laggingTouch = -1.0;  // the touch the brush colour's share follows, with shareLag; below 0, none yet
     QRect m_dirty;
     std::unordered_set<TileCoord, TileCoordHash> m_changed;
 };

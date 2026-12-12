@@ -227,6 +227,10 @@ double opacityForLine(double radius, double band, int edge, double spacing, doub
 
 // What one stamp adds to a pixel's density, which adds up the way layers of paint do: 1 - coverage multiplies.
 float densityOf(float opacity, float paint);
+// densityOf(1, laid[k]) for eight `laid` from 0 up, the same floats, worked out together.
+void densityOfEight(const float* laid, float* density);
+// maths::log1p(x[k]) for eight x from -1 (not included) to 0, the same floats, worked out together.
+void log1pEight(const float* x, float* out);
 // A stamp of a shape laid as one stroke (StampForm::oneStroke): its outline, the most coverage the stroke reaches where it lays, is
 // its opacity over the tool's full point (StampTip::pictureFullAt), the tool's Density times the pressure's share of it, times Dens.
 // (`strength`). Over that outline it lays the density a stamp at full opacity and Dens. 100 lays over the whole, by the picture's

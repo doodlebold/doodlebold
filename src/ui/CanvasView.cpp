@@ -200,7 +200,7 @@ CanvasView::CanvasView(Document* doc, TabletStats* stats, QWidget* parent)
         updateCursor();
         update();
     });
-    m_antsTimer.setInterval(100);
+    m_antsTimer.setInterval(kAntStepMs);
     connect(&m_antsTimer, &QTimer::timeout, this, [this] {
         m_antPhase = (m_antPhase + 1) % kAntPeriod;
         update();

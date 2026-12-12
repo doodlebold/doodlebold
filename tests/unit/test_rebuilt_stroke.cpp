@@ -3405,8 +3405,10 @@ TEST(MarkerLift, AFallingEndKeepsTheColourItCarries) {
 }
 
 // A level Marker line in blue at one pressure over black, Blending pressure on or off: its blue at the line's middle, which is all the
-// Marker's own colour, as black has none.
-int markerBlueOverBlack(double pressure, bool blendingPressure, int blending) {
+// Marker's own colour, as black has none. Blending sensitivity and Density pressure as the Marker starts unless given.
+constexpr int kStartingSensitivity = 100;  // %
+int markerBlueOverBlack(double pressure, bool blendingPressure, int blending, int blendingSensitivity = kStartingSensitivity,
+                        bool densityPressure = true) {
     constexpr int kEvents = 40;  // pen events along a level line
     constexpr double kStep = 20.0;  // px between them
     const QSize layer(1200, 400);
@@ -3414,6 +3416,8 @@ int markerBlueOverBlack(double pressure, bool blendingPressure, int blending) {
     settings.size = 3000;  // 300 px, in tenths
     settings.blending = blending;
     settings.pressureBlending = blendingPressure;
+    settings.sensitivityBlending = blendingSensitivity;
+    settings.pressureDensity = densityPressure;
     Document doc(layer, Qt::white);
     EXPECT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::black));
     StrokeController stroke(&doc);
@@ -3426,15 +3430,47 @@ int markerBlueOverBlack(double pressure, bool blendingPressure, int blending) {
     return qBlue(doc.currentLayer()->pixels.toImage().pixel(int(100.0 + kStep * kEvents / 2), int(y)));
 }
 
-// With Blending pressure the Marker's light touch keeps more of what's under it, as the reference's does: its colour's share follows
-// the ceiling. Its Blending once followed pressure, so a light line carried more of its own colour than a full one.
+// With Blending pressure the Marker's light touch keeps more of what's under it, as the reference's does: a lighter touch counts as a
+// higher Blending. Its Blending once followed pressure, so a light line carried more of its own colour than a full one.
 TEST(MarkerPressure, ALightLineCarriesLessOfItsOwnColourWithBlendingPressure) {
     constexpr double kLight = 0.3;
     constexpr int kBlending = 75;  // above 50, where the old way turned over: a light line carried more of its own colour than a full one
-    // Levels in 255: the light line's blue at least this much under the full one's: 8 against 45, and 15 against 11 when the
+    // Levels in 255: the light line's blue at least this much under the full one's: 12 against 38, and 15 against 11 when the
     // Marker's Blending followed pressure.
     constexpr int kLeastLess = 16;
     const int full = markerBlueOverBlack(1.0, true, kBlending), light = markerBlueOverBlack(kLight, true, kBlending);
+    ASSERT_GT(full, 0) << "the line lays its colour";
+    EXPECT_LE(light, full - kLeastLess) << "light " << light << " against full " << full;
+}
+
+// Blending sensitivity sets how light the Marker's touch counts, for its colour alone, as the reference's: a light line carries far more
+// of its own colour at 200 than at 0, and a full line hardly changes.
+TEST(MarkerPressure, BlendingSensitivityMovesALightLinesColour) {
+    constexpr double kLight = 0.3;
+    constexpr int kBlending = 75;
+    constexpr int kLeast = 0, kMost = 200;  // %: Blending sensitivity's ends
+    const int lightLeast = markerBlueOverBlack(kLight, true, kBlending, kLeast);
+    const int lightMost = markerBlueOverBlack(kLight, true, kBlending, kMost);
+    const int fullLeast = markerBlueOverBlack(1.0, true, kBlending, kLeast), fullMost = markerBlueOverBlack(1.0, true, kBlending, kMost);
+    // Levels in 255: the light line's blue at least this much more at 200 than at 0: 24 against 0 here (the reference's, on its own
+    // lines, 40 against 2); none when the colour followed the dabs' ceiling, which reads no Blending sensitivity.
+    constexpr int kLeastMore = 15;
+    // And the full line's at most this far apart: 38 and 38 here (the reference's within 2).
+    constexpr int kMostApart = 4;
+    EXPECT_GE(lightMost - lightLeast, kLeastMore) << "light " << lightLeast << " at 0 against " << lightMost << " at 200";
+    EXPECT_LE(std::abs(fullMost - fullLeast), kMostApart) << "full " << fullLeast << " at 0 against " << fullMost << " at 200";
+}
+
+// With Density pressure off the light Marker still keeps more of what's under it, as the reference's does: its colour follows the
+// pressure, not the dabs' ceiling, which Density pressure off makes whole.
+TEST(MarkerPressure, WithoutDensityPressureALightLineStillKeepsMoreOfWhatsUnder) {
+    constexpr double kLight = 0.3;
+    constexpr int kBlending = 75;
+    const int full = markerBlueOverBlack(1.0, true, kBlending, kStartingSensitivity, false);
+    const int light = markerBlueOverBlack(kLight, true, kBlending, kStartingSensitivity, false);
+    // Levels in 255: the light line's blue at least this much under the full one's: 13 against 38 here (the reference's, on its own
+    // lines, 25 against 58); the same when the colour followed the ceiling, whole without Density pressure.
+    constexpr int kLeastLess = 16;
     ASSERT_GT(full, 0) << "the line lays its colour";
     EXPECT_LE(light, full - kLeastLess) << "light " << light << " against full " << full;
 }
@@ -3443,7 +3479,7 @@ TEST(MarkerPressure, ALightLineCarriesLessOfItsOwnColourWithBlendingPressure) {
 TEST(MarkerPressure, WithoutBlendingPressureTheColourDoesNotFollowPressure) {
     constexpr double kLight = 0.3;
     constexpr int kBlending = 75;  // where the share once followed the ceiling without Blending pressure too
-    // Levels in 255: the reference's light and full lines end within 1; here 47 against 45, and 1 against 11 when the Marker's
+    // Levels in 255: the reference's light and full lines end within 1; here 40 against 38, and 1 against 11 when the Marker's
     // share followed the ceiling without Blending pressure too.
     constexpr int kMostApart = 4;
     const int full = markerBlueOverBlack(1.0, false, kBlending), light = markerBlueOverBlack(kLight, false, kBlending);
@@ -3451,12 +3487,53 @@ TEST(MarkerPressure, WithoutBlendingPressureTheColourDoesNotFollowPressure) {
     EXPECT_LE(std::abs(light - full), kMostApart) << "light " << light << " against full " << full;
 }
 
+// A level Marker line painting the transparent colour at one pressure over opaque grey, Blending 50: the alpha it leaves at `along` px
+// into the line, at its middle row.
+int markerTransparentAlpha(double pressure, int along) {
+    constexpr int kEvents = 60;  // pen events along a level line
+    constexpr double kStep = 20.0;  // px between them
+    constexpr int kBlending = 50;
+    constexpr double kStartX = 100.0;  // px
+    const QSize layer(1400, 400);
+    BrushSettings settings = defaultSettings(ToolType::Marker);
+    settings.size = 3000;  // 300 px, in tenths
+    settings.blending = kBlending;
+    Document doc(layer, Qt::white);
+    EXPECT_TRUE(doc.fillLayer(doc.currentLayerId(), QColor(128, 128, 128)));
+    StrokeController stroke(&doc);
+    const double y = layer.height() / 2.0 + 0.5;
+    double x = kStartX;
+    EXPECT_TRUE(stroke.begin(pen(x, y, pressure), QColor(0, 0, 0, 0), settings));
+    for (int i = 1; i < kEvents; ++i)
+        stroke.add(pen(x += kStep, y, pressure));
+    stroke.finish();
+    return qAlpha(doc.currentLayer()->pixels.toImage().pixel(int(kStartX) + along, int(y)));
+}
+
+// The Marker painting the transparent colour clears more as the stroke goes on, as its colour builds up, and a light touch clears far
+// less, as the reference's does. It once cleared one amount from its first dab, and a light touch more.
+TEST(MarkerPressure, ItsTransparentColourClearsMoreAlongTheStrokeAndLessLightly) {
+    constexpr int kEarly = 150, kLate = 1000;  // px into the line
+    constexpr double kLight = 0.3;
+    const int early = markerTransparentAlpha(1.0, kEarly), late = markerTransparentAlpha(1.0, kLate);
+    const int light = markerTransparentAlpha(kLight, kLate);
+    // Levels of alpha in 255: the line at least this much clearer late than early: 131 against 169 here (the reference's full line at
+    // Blending 50, 75 at x 5000 against 175 at x 1000); none when it took what it picked up as opaque, which settled at once.
+    constexpr int kLeastClearer = 20;
+    // And the light line at least this much less clear than the full one, late: 216 against 131 here (the reference's 219 against 75).
+    constexpr int kLeastLessClear = 40;
+    EXPECT_LE(late, early - kLeastClearer) << "late " << late << " against early " << early;
+    EXPECT_GE(light, late + kLeastLessClear) << "light " << light << " against full " << late;
+}
+
 // At its starting Blending the Marker keeps more of what's under it than the shared curve gives, as the reference's does: its own
 // curve's power, held from Blending 0 to 60, is fitted on the reference's lines there (kMarkerBlendingCurve).
 TEST(MarkerPressure, AtItsStartingBlendingAFullLineKeepsSomeOfWhatsUnder) {
-    // Levels in 255: the full line's blue with the Marker's own curve. Through the shared curve (kBlendingCurve) it was 144, and
-    // the lines it was fitted on were 8 to 16 levels brighter than the reference's.
-    constexpr int kFitted = 120;
+    // Levels in 255: the full line's blue with the Marker's own curve, at its starting Persistence 80, whose carry builds the brush
+    // colour slowly as the reference's does (kMarkerLetGo; 120 when Persistence counted as a plain power, 96 before the curve was
+    // refitted on top of it). Through the shared curve (kBlendingCurve) it was 144, and the lines it was fitted on were 8 to 16 levels
+    // brighter than the reference's.
+    constexpr int kFitted = 102;
     constexpr int kMostOff = 12;  // half the way to the shared curve's, either way
     const BrushSettings start = defaultSettings(ToolType::Marker);
     const int full = markerBlueOverBlack(1.0, start.pressureBlending, start.blending);

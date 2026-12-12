@@ -37,7 +37,15 @@ constexpr std::array<float, 5> kBlotWindowFoot{0.07f, 0.11f, 0.15f, 0.1f, 0.05f}
 constexpr std::array<float, 5> kBlotWindowTop{1.0f, 0.9f, 0.8f, 0.4f, 0.45f};
 constexpr std::array<float, 4> kBlotDepthSoft{0.75f, 0.775f, 0.8f, kBlotDepth};
 constexpr float kMixingBlotFoot = 0.05f, kMixingBlotTop = 0.15f;  // a mixing tool's window, taken as its dab's outline
-constexpr float kMixingSoftBlotDepth = 1.0f, kMixingSoftBlotTop = 0.3f;  // the Marker's softer Shapes: wider, shallower
+constexpr float kMixingSoftBlotDepth = 1.0f;  // the Marker's softer Shapes: shallower
+// The Marker's soft Shapes, 1st to 4th, each with its own window, foot and top, in the cone's units, so the four differ as the
+// reference's do: from a wide soft feather on the 1st to hard-cut blots on the 4th. Fitted on its full lines at a painter's own size
+// on their own blot map: the top less the foot sets how wide the edge's soft part is (about 380 px a unit there), their middle where half
+// coverage falls; one pass by that rule, then one correction from the soft parts measured. Width at half coverage and the soft part (10 to 90 %):
+// 483 / 519 / 497 / 537 px and 137 / 82 / 66 / 65 px, against the reference's 483 / 523 / 500 / 539 and 138 / 78 / 61 / 57. With one
+// window for all four (0.05 to 0.3) they were one Shape: 535 px and 95 px each.
+constexpr std::array<float, 4> kMarkerSoftBlotFoot{0.048f, 0.0945f, 0.155f, 0.106f};
+constexpr std::array<float, 4> kMarkerSoftBlotTop{0.438f, 0.2875f, 0.287f, 0.234f};
 constexpr float kBrushBlotDepth = 1.35f;  // the Brush's 5th Shape: its window and a deeper eat
 constexpr float kBrushBlotFoot = 0.06f, kBrushBlotTop = 0.25f;
 // Doodlebold's own blot maps leave their white ground empty, so no band runs along a stroke's middle between the blots.
@@ -73,14 +81,15 @@ float blotCone(float distance, float radius) {
 
 float blotFoot(int edge, StampForm::BlotWindow window) {
     using Window = StampForm::BlotWindow;
-    return window == Window::Mixing || window == Window::MarkerSoft ? kMixingBlotFoot
-           : window == Window::BrushFifth                           ? kBrushBlotFoot
-                                                                    : kBlotWindowFoot[static_cast<std::size_t>(std::clamp(edge, 0, 4))];
+    return window == Window::Mixing       ? kMixingBlotFoot
+           : window == Window::MarkerSoft ? kMarkerSoftBlotFoot[static_cast<std::size_t>(std::clamp(edge, 0, 3))]
+           : window == Window::BrushFifth ? kBrushBlotFoot
+                                          : kBlotWindowFoot[static_cast<std::size_t>(std::clamp(edge, 0, 4))];
 }
 
 float blotTop(int edge, StampForm::BlotWindow window) {
     using Window = StampForm::BlotWindow;
-    return window == Window::MarkerSoft   ? kMixingSoftBlotTop
+    return window == Window::MarkerSoft   ? kMarkerSoftBlotTop[static_cast<std::size_t>(std::clamp(edge, 0, 3))]
            : window == Window::Mixing     ? kMixingBlotTop
            : window == Window::BrushFifth ? kBrushBlotTop
                                           : kBlotWindowTop[static_cast<std::size_t>(std::clamp(edge, 0, 4))];

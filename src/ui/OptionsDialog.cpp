@@ -422,37 +422,47 @@ QWidget* OptionsDialog::environmentPage() {
     return pageOf(page);
 }
 
-// Where undo steps keep their pixels, and the disk space they may take there: shown only where steps go to disk.
+// Where undo steps keep their pixels, a note on what each choice trades, and the disk space they may take there: the disk row
+// and its help shown only where steps go to disk.
 void OptionsDialog::buildUndoPlaceRows(QVBoxLayout* layout) {
     auto* row = new QHBoxLayout;
-    row->addWidget(new QLabel(tr("Keep undo steps:")));
+    row->addWidget(new QLabel(tr("Keep undo steps in:")));
     m_undoPlace = new QComboBox;
     m_undoPlace->setObjectName(QStringLiteral("undoPlaceCombo"));
-    // In the order of AppOptions::UndoPlace.
-    m_undoPlace->addItem(tr("Automatic"));
-    m_undoPlace->addItem(tr("RAM only"));
-    m_undoPlace->addItem(tr("Disk only"));
+    // In the order of AppOptions::UndoPlace, each with what it trades, all shown so they can be compared.
+    const QList<std::pair<QString, QString>> places = {
+        {tr("Automatic"), tr("Best for most. Fast undo; older steps move to disk when memory fills.")},
+        {tr("Memory only"), tr("Fastest undo, no disk use. Older steps are lost when memory fills.")},
+        {tr("Disk only"), tr("Least memory, for huge canvases. Undo is slower.")},
+    };
+    for (const auto& place : places)
+        m_undoPlace->addItem(place.first);
     row->addWidget(m_undoPlace);
     row->addStretch(1);
     layout->addLayout(row);
+    layout->addLayout(components::termList(places, components::Density::Comfortable));
+
     m_undoDiskRow = new QWidget;
     m_undoDiskRow->setObjectName(QStringLiteral("undoDiskLimitRow"));
     row = new QHBoxLayout(m_undoDiskRow);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(layout->spacing());  // as the rows laid in the section itself, which take its spacing
-    row->addWidget(new QLabel(tr("Undo files may use at most:")));
+    row->addWidget(new QLabel(tr("Disk space for undo:")));
     m_undoDiskGB = new QSpinBox;
     m_undoDiskGB->setObjectName(QStringLiteral("undoDiskLimitSpin"));
     m_undoDiskGB->setRange(AppOptions::kLeastUndoDiskGB, AppOptions::kMostUndoDiskGB);
     m_undoDiskGB->setSuffix(tr(" GB"));
     row->addWidget(m_undoDiskGB);
+    auto* ofDisk = components::mutedLabel(tr("of disk"));
+    ofDisk->setWordWrap(false);  // two words beside a stretch: wrapped, they could break onto two lines
+    row->addWidget(ofDisk);
     row->addStretch(1);
     layout->addWidget(m_undoDiskRow);
-    layout->addWidget(help(tr("Automatic keeps steps in memory up to a quarter of the memory Doodlebold may use, then writes the "
-                              "oldest to disk. RAM only lets the oldest go instead, so they can no longer be undone. Disk only "
-                              "writes every step but the newest to disk: the least memory, with a slower undo. Undo files of all "
-                              "open canvases are kept within the space set; past it, the oldest steps are let go. A choice "
-                              "applies to every canvas from its next step.")));
+    // In the section itself, not in the row's widget: a wrapped label nested there was given less height than its lines need.
+    m_undoDiskHelp = help(tr("Shared by all open canvases. When it's full, the oldest steps are let go. A choice applies to every "
+                             "canvas from its next step."));
+    m_undoDiskHelp->setObjectName(QStringLiteral("undoDiskLimitHelp"));
+    layout->addWidget(m_undoDiskHelp);
     connect(m_undoPlace, &QComboBox::currentIndexChanged, this, &OptionsDialog::showUndoDiskLimit);
 }
 
@@ -460,6 +470,7 @@ void OptionsDialog::showUndoDiskLimit() {
     const bool toDisk = m_undoPlace->currentIndex() != int(AppOptions::UndoPlace::RamOnly);
     m_undoDiskRow->setVisible(toDisk);
     m_undoDiskRow->setEnabled(toDisk);
+    m_undoDiskHelp->setVisible(toDisk);
 }
 
 // What painting may use, and whether a brush too large for it is kept to what fits (the decisions of 2026-11-08).

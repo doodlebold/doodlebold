@@ -2,8 +2,14 @@
 #include "core/util/CpuCores.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
 #include <numbers>
+#include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -66,6 +72,79 @@ TEST(SelectionMask, WritingToASharedTileLeavesTheCopyAlone) {
     EXPECT_EQ(a.at(5, 3), kOne);
     EXPECT_FALSE(a == b);
     EXPECT_EQ(a.differingArea(&b), QRect(0, 0, 64, 64));
+}
+
+namespace {
+
+// Every value of every tile by its place, each marked whether it is the shared full tile.
+std::map<std::pair<int, int>, std::pair<bool, std::array<std::uint16_t, SelectionTile::kValues>>> tilesOf(const SelectionMask& m) {
+    std::map<std::pair<int, int>, std::pair<bool, std::array<std::uint16_t, SelectionTile::kValues>>> out;
+    for (const auto& [coord, tile] : m.tiles())
+        out[{coord.x, coord.y}] = {SelectionMask::isFull(tile.get()), tile->v};
+    return out;
+}
+
+// On a canvas of 3 × 2 whole tiles and edge tiles right and below: one tile full, one half covered, one kept with nothing in it and
+// one with every value full but its own (for squeeze to drop and to share).
+SelectionMask maskForCopies() {
+    SelectionMask m(QSize(200, 130));
+    m.setUniform(0, 0, kOne);
+    m.setUniform(1, 0, kOne / 2);
+    m.writableTile(2, 0);
+    m.writableTile(0, 1)->v.fill(kOne);
+    return m;
+}
+
+}
+
+TEST(SelectionMask, ACopySharesTheListUntilOneOfThemIsWritten) {
+    SelectionMask a = maskForCopies();
+    SelectionMask b = a;
+    EXPECT_EQ(&a.tiles(), &b.tiles());
+    EXPECT_TRUE(a.differingArea(&b).isEmpty());
+    b.setTile(3, 1, nullptr);  // nothing there to remove: no write
+    b.setUniform(3, 0, 0);
+    EXPECT_EQ(&a.tiles(), &b.tiles());
+    b.setUniform(1, 1, kOne);
+    EXPECT_NE(&a.tiles(), &b.tiles());
+    EXPECT_EQ(a.tileShared(1, 0), b.tileShared(1, 0));
+    EXPECT_EQ(a.tile(1, 1), nullptr);
+    EXPECT_EQ(a.differingArea(&b), QRect(64, 64, 64, 64));
+}
+
+TEST(SelectionMask, SqueezeLeavesASharedListSharedWhenNothingChanges) {
+    SelectionMask a = all(QSize(200, 130));
+    SelectionMask b = a;
+    b.squeeze();
+    EXPECT_EQ(&a.tiles(), &b.tiles());
+}
+
+TEST(SelectionMask, EveryWriterLeavesACopyAsItWas) {
+    const std::vector<std::pair<const char*, std::function<void(SelectionMask&)>>> writers = {
+        {"writableTile", [](SelectionMask& m) { m.writableTile(1, 0)->v[0] = 1; }},
+        {"writableTile of the full tile", [](SelectionMask& m) { m.writableTile(0, 0)->v[0] = 1; }},
+        {"writableTile, a new place", [](SelectionMask& m) { m.writableTile(3, 1)->v[0] = 1; }},
+        {"setTile", [](SelectionMask& m) { m.setTile(1, 0, std::make_shared<SelectionTile>()); }},
+        {"setTile to nothing", [](SelectionMask& m) { m.setTile(1, 0, nullptr); }},
+        {"setUniform to 0", [](SelectionMask& m) { m.setUniform(0, 0, 0); }},
+        {"setUniform to full", [](SelectionMask& m) { m.setUniform(1, 1, kOne); }},
+        {"setUniform in between", [](SelectionMask& m) { m.setUniform(0, 0, kOne / 4); }},
+        {"setUniform on an edge tile", [](SelectionMask& m) { m.setUniform(3, 1, kOne); }},
+        {"writeRow",
+         [](SelectionMask& m) {
+             const std::vector<std::uint16_t> row(100, kOne / 3);
+             m.writeRow(70, 50, 100, row.data());
+         }},
+        {"squeeze", [](SelectionMask& m) { m.squeeze(); }},
+    };
+    for (const auto& [name, write] : writers) {
+        SelectionMask written = maskForCopies();
+        const SelectionMask kept = written;
+        const auto before = tilesOf(kept);
+        write(written);
+        EXPECT_NE(tilesOf(written), before) << name;
+        EXPECT_EQ(tilesOf(kept), before) << name;
+    }
 }
 
 TEST(SelectionMask, SqueezeDropsZeroTilesAndSharesFullOnes) {

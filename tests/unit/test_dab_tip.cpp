@@ -1503,8 +1503,8 @@ std::uint64_t checksumOf(const MeltedMarker& m) {
 // The Marker laid pixel by pixel melts nothing: it never changes the copy it keeps of what's under. Carrying nothing, over the paint
 // it shows what's under exactly as it was, and none of its own colour; carrying its blue half transparent, that blue shows straight
 // wherever it lays where nothing was under. Carrying its blue opaque, as every setting has it, its pixels are checksums recorded when
-// it began to show what's under a pixel it covers in part (showMarkerPixel); the code before that, which melted, laid the same pixels
-// as the code after it, without the melt. A blot map on the 5th Shape and a soft one, and a brush shape; and with its shortcuts (a blot
+// it began to show what's under a pixel it covers in part (showMarkerPixel), the soft Shape's again when the soft Shapes took their own
+// blot windows (kMarkerSoftBlotFoot); the code before that, which melted, laid the same pixels as the code after it, without the melt. A blot map on the 5th Shape and a soft one, and a brush shape; and with its shortcuts (a blot
 // map's rows laid eight pixels at a time) every channel of every tile has the same bits as with none.
 TEST(DabPainterMarker, LaidPixelByPixelItNeverSoftensWhatIsUnderIt) {
     constexpr int kSoft = 1, kFifth = 4;
@@ -1522,7 +1522,7 @@ TEST(DabPainterMarker, LaidPixelByPixelItNeverSoftensWhatIsUnderIt) {
     };
     std::uint32_t seed = 100;
     for (const auto& [form, edge, name, recorded] : {std::tuple{blots, kFifth, "a blot map", 0xdcd111cd9aac740dull},
-                                                     {blots, kSoft, "a blot map", 0x1924ddf0d2412feaull},
+                                                     {blots, kSoft, "a blot map", 0xe270661caf3a784dull},
                                                      {disc, kFifth, "a brush shape", 0x20684a57abe6f440ull}}) {
         ++seed;
         SCOPED_TRACE(testing::Message() << name << ", Shape " << edge + 1 << ", seed " << seed);

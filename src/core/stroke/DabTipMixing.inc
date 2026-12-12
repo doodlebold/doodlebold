@@ -238,7 +238,7 @@ void DabPainter::addPicked(Premultiplied& total, float& weight, float w, const P
 // keeps none, so a stroke starts loaded with what it lands on. Then the brush colour goes in. Below Blur Pressure none does, and
 // what's picked up keeps its transparency, so a light touch only moves the paint that's there.
 Premultiplied DabPainter::paintFor(const Premultiplied& picked, const Dab& dab) {
-    if (m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour)
+    if (m_mixing.kind == TipMixing::Kind::Marker)  // its transparent colour too, so its clearing builds up as its colour does
         return markerPaintFor(picked, dab);
     const bool moving = onlyMoving(dab.pressure);
     if (m_mixing.depositsTowardPaint && moving) {  // it lays nothing, and leaves what it carries as it was, for its first firm dab
@@ -266,17 +266,6 @@ Premultiplied DabPainter::paintFor(const Premultiplied& picked, const Dab& dab) 
         m_carried = lerp(moving ? movedPaint(under) : asPaint(under, dab), m_carried, static_cast<float>(keep));
     }
     m_dabShare = moving ? 0.0f : static_cast<float>(brushShare(dab.pressure, (carries > 1 ? m_picked : picked)[3]));
-    if (m_mixing.shareByCeiling > 0.0) {  // pressure's part of the ceiling, not Density's: Density doesn't touch colour over paint
-        double ceiling = std::clamp(dab.ceiling / std::max(m_tip.density, 1e-6), 0.0, 1.0);
-        if (m_mixing.shareLag > 0.0) {  // it follows the ceiling, over shareLag stamps
-            // It rises with pressure at once, so the brush's colour counts from the first firm stamp; only a fall comes through slowly.
-            m_laggingCeiling = m_laggingCeiling < 0.0
-                                   ? ceiling
-                                   : std::max(ceiling, lerp(m_laggingCeiling, ceiling, -maths::expm1(-stamps / m_mixing.shareLag)));
-            ceiling = m_laggingCeiling;
-        }
-        m_dabShare *= static_cast<float>(maths::pow(ceiling, m_mixing.shareByCeiling));
-    }
     Premultiplied laid = lerp(m_carried, m_own, m_dabShare);
     if (m_mixing.depositsTowardPaint && m_own[3] > 0.0f) {
         // The colour mixes as Blending says, the opacity stays what it carries, none where it carries none.
@@ -292,6 +281,21 @@ Premultiplied DabPainter::paintFor(const Premultiplied& picked, const Dab& dab) 
     return laid;
 }
 
+// The power of what Blending leaves on the Marker's own curve (kMarkerBlendingCurve) at `blending`: straight between its points, held
+// below the first and above the last.
+static double markerBlendingPower(double blending) {
+    const auto& curve = kMarkerBlendingCurve;
+    const double b = std::clamp(blending, curve.front().first, curve.back().first);
+    double power = curve.back().second;
+    for (std::size_t i = 0; i + 1 < curve.size(); ++i)
+        if (b <= curve[i + 1].first) {
+            power =
+                curve[i].second + (curve[i + 1].second - curve[i].second) * (b - curve[i].first) / (curve[i + 1].first - curve[i].first);
+            break;
+        }
+    return power;
+}
+
 // The Marker in the reference's order: its dab's mix is what it picked up with the brush colour moved in by Blending's share
 // (and the share's own following of the ceiling), what it carries moves toward that mix, and it lays what it carries. The brush colour
 // goes into the carry, not each lay; the first dab carries its own mix.
@@ -301,25 +305,26 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
     m_dabMemory = static_cast<float>(memoryFor(dab));
     m_lastDabPressure = dab.pressure;
     m_lastDabCentre = m_stamps[dab.first + dab.count / 2].centre;
-    // Its Blending doesn't follow pressure (shapeMarker); with Blending pressure on, its share follows the ceiling instead.
+    // Its Blending doesn't follow pressure (shapeMarker); with Blending pressure on, a lighter touch counts as a higher Blending instead.
     m_dabShare = moving ? 0.0f : static_cast<float>(brushShare(dab.pressure, picked[3]));
-    if (m_mixing.shareByCeiling > 0.0) {  // pressure's part of the ceiling, not Density's
-        double ceiling = std::clamp(dab.ceiling / std::max(m_tip.density, 1e-6), 0.0, 1.0);
-        if (m_mixing.shareLag > 0.0) {  // it follows the ceiling, over shareLag stamps; it rises at once
-            m_laggingCeiling = m_laggingCeiling < 0.0
-                                   ? ceiling
-                                   : std::max(ceiling, lerp(m_laggingCeiling, ceiling, -maths::expm1(-stamps / m_mixing.shareLag)));
-            ceiling = m_laggingCeiling;
+    if (m_mixing.blendingByTouch > 0.0) {
+        double touch = pressureResponse(dab.pressure, m_mixing.blendingSensitivity);
+        if (m_mixing.shareLag > 0.0) {  // it follows the touch, over shareLag stamps; it rises at once
+            m_laggingTouch =
+                m_laggingTouch < 0.0 ? touch : std::max(touch, lerp(m_laggingTouch, touch, -maths::expm1(-stamps / m_mixing.shareLag)));
+            touch = m_laggingTouch;
         }
-        m_dabShare *= static_cast<float>(maths::pow(ceiling, m_mixing.shareByCeiling));
+        const double leaves = (1.0 - std::clamp(m_mixing.blending, 0.0, 1.0)) * maths::pow(touch, m_mixing.blendingByTouch);
+        if (!moving)
+            m_dabShare = static_cast<float>(maths::pow(leaves, markerBlendingPower(1.0 - leaves)));
     }
     const Premultiplied loaded = moving ? movedPaint(picked) : asPaint(picked, dab);
     const Premultiplied mix = lerp(loaded, m_own, m_dabShare);
-    // It keeps Persistence to kMarkerKeepPerStamp of what it carries for each stamp the dab brings, from the first dab on (the reference's
-    // carry takes more of the mix the more stamps an event brings).
+    // For each stamp the dab brings, counted as kMarkerKeepPerStamp of one, it lets go of what it carries by Persistence (kMarkerLetGo),
+    // from the first dab on (the reference's carry takes more of the mix the more stamps an event brings).
     // Above Blending 50 % the carry follows what's under it sooner.
     const double keepFaster = 1.0 + (kMarkerKeepFasterAt100 - 1.0) * std::clamp((m_mixing.blending - 0.5) / 0.5, 0.0, 1.0);
-    // Laid in groups, a group keeps Persistence to kMarkerKeepPerStamp a stamp, as the dabs before it did. A stamp counts by its weight,
+    // Laid in groups, a group counts kMarkerKeepPerStamp a stamp, as the dabs before it did. A stamp counts by its weight,
     // so stamps closer than their spacing count for the distance they cover: at the lift the stabilizer catches up in dabs a pixel or
     // so apart, each of one stamp, and counted whole they took the colour toward the brush colour, so the stroke brightened there.
     double perStamps = kMarkerKeepPerStamp * dab.steps;
@@ -330,9 +335,19 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
             perStamps += kMarkerKeepPerStamp * stamp.weight * maths::pow(spacingRatio(stamp), kMarkerKeepSpacingPower);
         }
     }
+    if (m_tip.form && m_tip.form->fixedToCanvas() && m_tip.edge < 4)  // a blot map on a soft Shape
+        perStamps *= kMarkerSoftShapeKeep[static_cast<std::size_t>(std::max(m_tip.edge, 0))];
     // Laid in groups, a group of more stamps lets go of a little more each stamp (kMarkerKeepCountPower).
     const double byCount = laysEvents() ? maths::pow(static_cast<double>(dab.count), kMarkerKeepCountPower - 1.0) : 1.0;
-    const double keep = m_stampsCarried == 0.0 ? 0.0 : maths::pow(m_mixing.persistence, keepFaster * perStamps * byCount);
+    // It lets go as the square of -ln Persistence (kMarkerLetGo), so its memory grows with Persistence as the reference's does.
+    const double persistence = m_mixing.persistence;
+    double keep = 0.0;
+    if (m_stampsCarried != 0.0 && persistence >= 1.0)
+        keep = 1.0;
+    else if (m_stampsCarried != 0.0 && persistence > 0.0) {
+        const double letsGo = maths::log1p(persistence - 1.0);
+        keep = maths::exp(-kMarkerLetGo * letsGo * letsGo * keepFaster * perStamps * byCount);
+    }
     m_stampsCarried += stamps;
     m_carried = lerp(mix, m_carried, static_cast<float>(keep));
     Premultiplied laid = m_carried;
@@ -393,6 +408,10 @@ Premultiplied DabPainter::carriedColour(const Premultiplied& picked) const {
 // Dilution only matters where there's transparency. At 0, picked-up paint counts as opaque; higher, it keeps the layer's
 // transparency. Empty canvas has no colour of its own, so it counts as the brush colour.
 Premultiplied DabPainter::asPaint(const Premultiplied& picked, const Dab& dab) const {
+    // The Marker painting the transparent colour takes what it picks up with its transparency, though its Dilution is 0, so what it has
+    // cleared is picked up again and its clearing builds up along the stroke, as the reference's does.
+    if (m_mixing.transparentColour && m_mixing.kind == TipMixing::Kind::Marker)
+        return picked;
     const double touch = m_mixing.dilutionFollowsPressure ? pressureResponse(dab.pressure, 100) : 1.0;
     const double diluted = std::min(m_mixing.dilution * touch * dilutionBySamplesAt(dab), 1.0);
     float alpha =
@@ -421,15 +440,7 @@ double DabPainter::mixingAt(double pressure) const {
 double DabPainter::brushShare(double pressure, double pickedAlpha) const {
     double rest = 1.0 - mixingAt(pressure);
     if (m_mixing.kind == TipMixing::Kind::Marker) {
-        const auto& curve = kMarkerBlendingCurve;
-        const double b = std::clamp(m_mixing.blending, curve.front().first, curve.back().first);
-        double power = curve.back().second;
-        for (std::size_t i = 0; i + 1 < curve.size(); ++i)
-            if (b <= curve[i + 1].first) {
-                power = curve[i].second +
-                        (curve[i + 1].second - curve[i].second) * (b - curve[i].first) / (curve[i + 1].first - curve[i].first);
-                break;
-            }
+        const double power = markerBlendingPower(m_mixing.blending);
         rest = maths::pow(1.0 - std::clamp(m_mixing.blending *
                                                pressureShare(pressure, m_mixing.blendingFollowsPressure, 0.0, m_mixing.blendingSensitivity),
                                            0.0, 1.0),

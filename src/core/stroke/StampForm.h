@@ -76,6 +76,9 @@ public:
     void blotSureAt(int x, int y, int edge, BlotWindow window, BlotSure& sure) const;
     // blotSureAt for `count` pixels of row y from x on, each pixel's three numbers at its place in `eaten`, `nothingFrom` and `wholeTo`.
     void blotSureRow(int x, int y, int count, int edge, BlotWindow window, float* eaten, float* nothingFrom, float* wholeTo) const;
+    // How far apart, across and down, a blot map's picture repeats over the canvas, in px: blotSureAt repeats with it.
+    int repeatWidth() const { return m_tileWidth; }
+    int repeatHeight() const { return m_tileHeight; }
     // How far from the centre of a stamp of `radius` the picture can reach: its corners.
     float reachFor(float radius) const;
     // The picture at (dx, dy) px from the centre of a stamp of `radius`, the stamp turned by the angle whose cosine and sine are given:

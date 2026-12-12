@@ -1,3 +1,4 @@
+#include "ui/Components.h"
 #include "ui/DoodleboldStyle.h"
 #include "ui/tools/CanvasCursor.h"
 #include "ui/Theme.h"
@@ -13,6 +14,8 @@
 #include <QStyleFactory>
 #include <QStyleOption>
 #include <QFile>
+#include <QGridLayout>
+#include <QLabel>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 
@@ -135,6 +138,32 @@ TEST(Theme, StyleSheetPlaceholders) {
 }
 
 // The design system's contrast promises (WCAG 2.1): text roles 4.5:1 on the grounds they are allowed on, the focus ring 3:1.
+// The owner's request: a name-and-description list spaced by its density, not by its own gaps, so the next list is spaced alike.
+TEST(Components, TermListRowsAreTheDensitysRowGapApart) {
+    const QList<std::pair<QString, QString>> terms = {{QStringLiteral("One"), QStringLiteral("The first.")},
+                                                      {QStringLiteral("Two"), QStringLiteral("The second.")}};
+    const struct {
+        components::Density density;
+        int rowGap;
+        int labelGap;
+    } densities[] = {{components::Density::Comfortable, Theme::comfortable::kRowGap, Theme::comfortable::kLabelGap},
+                     {components::Density::Compact, Theme::compact::kRowGap, Theme::compact::kLabelGap}};
+    for (const auto& d : densities) {
+        QWidget host;
+        QGridLayout* list = components::termList(terms, d.density);
+        host.setLayout(list);
+        host.adjustSize();
+        EXPECT_EQ(list->verticalSpacing(), d.rowGap);
+        EXPECT_EQ(list->horizontalSpacing(), d.labelGap);
+        const QRect first = list->itemAtPosition(0, 1)->widget()->geometry();
+        const QRect second = list->itemAtPosition(1, 1)->widget()->geometry();
+        EXPECT_EQ(second.top() - first.bottom() - 1, d.rowGap) << "laid out, the rows keep the gap";
+        const QRect name = list->itemAtPosition(0, 0)->widget()->geometry();
+        EXPECT_EQ(first.left() - name.right() - 1, d.labelGap);
+        EXPECT_EQ(qobject_cast<QLabel*>(list->itemAtPosition(1, 1)->widget())->property("role").toString(), QStringLiteral("hint"));
+    }
+}
+
 TEST(Theme, BuiltInRolesKeepTheirContrast) {
     const Theme::Values v = Theme::builtIn();
     const auto c = [&](Token t) { return v.colors[static_cast<int>(t)]; };

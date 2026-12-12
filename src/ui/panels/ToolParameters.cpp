@@ -695,10 +695,17 @@ void ToolParameters::sync() {
     m_sizeBar->setValue(s.size / 10.0);
     showSizeLimit();
 
+    // The Marker's Blending-pressure tip, in this class's translation context: its lighter touch mixes in more of what's under it, the
+    // other way round from the Brush and Water Color, whose tip is the Blending row's own.
+    static constexpr const char* kMarkerBlendingPressureTip =
+        QT_TR_NOOP("Full pressure reaches Blending; a lighter touch mixes in more of what's under it and lays less of your colour.");
     for (RowUi& r : m_rows) {
         r.bar->setValue(s.*(r.def->value));
         if (r.pressure)
             r.pressure->setChecked(s.*(r.def->pressure));
+        if (r.pressure && r.def->pressure == &BrushSettings::pressureBlending)  // the Marker's light touch works the other way
+            control_tips::set({r.pressure}, tr(r.def->pressureName),
+                              type == ToolType::Marker ? tr(kMarkerBlendingPressureTip) : tr(r.def->pressureTip));
         const bool shown = r.def->usedBy(type);
         for (QWidget* w : {static_cast<QWidget*>(r.pressure), static_cast<QWidget*>(r.label), static_cast<QWidget*>(r.bar)})
             if (w)

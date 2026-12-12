@@ -34,8 +34,8 @@ struct SoundPeaks;
 //   frames to the same place along it, the clips by the same beats.
 // - Drag a frame's right edge to hold it for more or fewer beats.
 // - Click a sound clip to select it; Ctrl+click adds or removes one, Shift+click adds one. Drag a clip to move it (onto another
-//   sound track too); drag a clip's ends to trim it. Del removes the selected clips; with none, it clears the selected
-//   frames' drawings (a video frame's picture too). Space plays or stops. Right-click a frame or clip for its menu.
+//   sound track too); drag a clip's ends to trim it. Del removes the selected clips; with none, it deletes the selected
+//   frames (all of the track's: Clear Track). Space plays or stops. Right-click a frame or clip for its menu.
 // Only what is on screen is painted, and frames' places are kept between edits, so thousands of frames stay quick.
 class FrameStrip : public QWidget {
     Q_OBJECT
@@ -118,6 +118,10 @@ public:
     // in a menu or dialog leave it as it was: they belong to what opened them. Hiding the timeline or showing another canvas
     // ends it.
     bool selectionActive() const { return m_selectionActive; }
+    // Frames chosen for the keys: the timeline was used last and no clip is selected. Then Ctrl+C, Ctrl+X and Ctrl+V copy, cut
+    // and paste the selected frames (Del deletes them), and they show it: their borders dashed and moving, as the canvas's
+    // marching ants, and the Layers panel's current layer greyed (framesChosenChanged).
+    bool framesChosen() const { return m_selectionActive && m_selectedSounds.empty(); }
     void setSelectionScope(QWidget* scope) { m_scope = scope; }
     // The selected sound clips' ids, in the order of the clips; empty for none.
     std::vector<int> selectedSounds() const;
@@ -171,7 +175,11 @@ signals:
     void soundMenuRequested(int id, const QPoint& globalPos);
     void removeSoundsRequested(const std::vector<int>& ids);
     void playRequested();
-    void clearFramesRequested();
+    void deleteFramesRequested();
+    void copyFramesRequested();
+    void cutFramesRequested();
+    void pasteFramesRequested();
+    void framesChosenChanged(bool chosen);
     void refused(const QString& why);
 
 protected:
@@ -221,6 +229,8 @@ private:
     const SoundClip* sound(int id) const;
     void pressSound(int id, SoundPart part, Qt::KeyboardModifiers mods);
     void noteUse(QWidget* w);
+    void setSelectionActive(bool active);
+    void noteFramesChosen();  // repaints and tells when framesChosen() changes
     std::vector<int> soundTrackIds() const;  // bottom first
     int groupTrackShift(const QPoint& pos, const std::vector<int>& ids);
     // Whether the selection is more than the one frame or clip pressed: then a drag moves all of it.
@@ -243,6 +253,8 @@ private:
     void paintCell(QPainter& p, int track, int frame);
     void paintLabels(QPainter& p, int track, const QRect& exposed);
     void paintCollapsedCell(QPainter& p, const QRect& r, bool current, bool selected);
+    QPen antPen(const QColor& ink, double width) const;
+    void moveAnts();
     void paintHeldEnd(QPainter& p, int track);
     void paintPlayhead(QPainter& p);
     void paintSound(QPainter& p, const SoundClip& clip, const QRect& exposed);
@@ -271,6 +283,9 @@ private:
     int m_anchor = 0;                        // frame id Shift+click ranges from
     std::set<int> m_selectedSounds;
     bool m_selectionActive = false;
+    bool m_framesChosen = false;  // framesChosen() as last told
+    QTimer m_antsTimer;           // moves the chosen frames' dashes while they are chosen
+    int m_antPhase = 0;           // px along kAntPeriod
     QPointer<QWidget> m_scope;
 
     Drag m_drag = Drag::None;

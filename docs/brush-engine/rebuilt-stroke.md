@@ -76,44 +76,70 @@ sample changes nothing, as the reference's.
 
 ## Marker
 
-### `kMarkerShareByCeiling`
+### `kMarkerShareLag`
 
 **What it does.** The Marker, fitted to the reference's. The entry covers:
 
-- the power of its dabs' ceiling its brush colour's share is multiplied by;
-- the stamps over which that share follows the ceiling (1 diameter, counted as Persistence counts them);
-- the stamps over which it keeps Persistence of what it carries;
+- the stamps over which its brush colour's share follows the touch (`kMarkerBlendingByTouch`), counted as Persistence counts them:
+  it rises at once and falls over these 40, so a falling end keeps its colour (20 until round 6);
 - and the density share below which a light touch lays nothing, and the scale it fades in over.
 
-### `kMarkerColourShareByCeiling`
+Its share once followed its dabs' ceiling to a power (`kMarkerShareByCeiling`, 1.25, last for the transparent colour), and it kept
+what it carried over `kMarkerPersistenceStamps` (8) stamps, last read by the transparent colour too. The touch and `kMarkerLetGo`
+replaced them.
 
-**What it does.** The Marker painting a colour has its Blending not follow pressure. With Blending pressure on, its colour's share is
-times its dabs' ceiling to this power instead, so a lighter touch keeps more of what's under it. With it off, pressure leaves its
-colour alone. A transparent colour keeps Blending following pressure and kMarkerShareByCeiling. It shares the Marker's
-Blending curve. That hasn't been measured.
+### `kMarkerBlendingByTouch`
 
-**Why.** Blending that followed pressure gave a light touch more of the brush colour, not less, the other way from the reference's:
+**What it does.** The Marker painting a colour has its Blending not follow pressure. With Blending pressure on, a lighter touch counts
+as a higher Blending instead: what Blending leaves, 1 − Blending, is times the pressure's response (with Blending sensitivity,
+`pressureResponse`) to this power, and the colour's share is what's left through the Marker's Blending curve (`kMarkerBlendingCurve`).
+So a lighter touch keeps more of what's under it, and Blending sensitivity sets how light a touch counts. With Blending pressure off,
+pressure leaves its colour alone. Full pressure is untouched. The share follows the touch over kMarkerShareLag stamps, rising at once,
+so a falling end keeps its colour. The transparent colour takes it too (below, "How the Marker lays paint").
 
-- over black at Blending 75, a line at pressure 0.3 ended at blue 56, against the full line's 20;
-- the reference's ends at 22, against 58.
+**Why.** It replaces the colour's share following the dabs' ceiling to a power (`kMarkerColourShareByCeiling`, 0.75, fitted at
+Blending 75 only).
 
-**How it was chosen.** On the reference's lines at Blending 75 over black at 0.3, the blue at x 1000 to 5000. The powers were
-tried on a prototype:
+- **Below Blending 60 the ceiling left a light touch far too much colour.** At Blending 0 the reference's light line ends at blue 105,
+  and the ceiling's at 117.
+- **The ceiling comes from Density's pressure,** so Density sensitivity and Min Density moved the colour, which the reference's barely
+  follows (Density sensitivity 50 / 100 / 150 at Blending 75: the reference's 20 / 22 / 23 at x 5000, the ceiling's 14 / 23 / 30). It
+  read no Blending sensitivity at all, which changes the reference's colour a lot.
 
-- the brush colour's share at full pressure four times the old curve's, about what the refit gives (power 1.85 against 2.9);
-- the carry counting whole stamps.
+**How it was chosen.** The reference's light line with Blending pressure on lands where its line without Blending pressure lands at a
+higher Blending: (1 − Blending) times about 0.47 at pressure 0.3, at every Blending from 0 to 75. With Blending sensitivity, 0.3 is
+replaced by the pressure's response, and the same power holds.
 
-| Power | Blue at x 1000 / 2000 / 3000 / 4000 / 5000 |
-| --- | --- |
-| 0.75 | 10 / 17 / 20 / 21 / 22 |
-| 0.5 | 15 / 23 / 27 / 29 / 30 |
-| 1.25 (kMarkerShareByCeiling) | 5 / 8 / 10 / 11 / 11 |
-| The reference's | 7 / 14 / 19 / 21 / 22 |
+- **Readings:** the reference's Marker at a painter's own settings on a blot map. The full and 0.3 lines at Blending 0 to 95, with
+  Blending pressure on and off, over black and grey. The 16 lines at Blending sensitivity 0 / 50 / 150 / 200 (Blending 75 and 50, full
+  and 0.3). The light line with Density pressure off and with Min Density 0 and 100.
+- **The power, first fitted:** the one closest on the lines with Blending pressure on, at Blending 0 to 95. Each cell is levels off
+  over black / % off over grey, 180 readings each:
 
-As built, 0.75 gives 10 / 17 / 21 / 22 / 23.
+  | Power | 0.55 | 0.57 | 0.6 | 0.64 | 0.75 | the ceiling to 0.75 |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Off | 195 / 131 | **162 / 113** | 173 / 119 | 252 / 174 | 520 / 354 | 484 / 333 |
 
-The Marker's Blending curve above 50 (`kMarkerBlendingCurve`) was refitted with it. Over grey, the ground's share in a light line
-is within 4 % of the reference's at every Blending from 60 to 95, with Blending pressure on.
+- **Now 0.62:** fitted again with the Marker's Blending curve once `kMarkerLetGo` came in (`kMarkerBlendingCurve`), on all 400
+  readings: 0.57 gave 238 / 163 there, 0.62 198 / 141, 0.67 338 / 234. The figures below are 0.57's, before that refit.
+- **The light line over black, blue at x 1000 to 5000** (the reference's | the ceiling's | 0.57):
+
+  | Blending | The reference's | The ceiling's | 0.57 |
+  | --- | --- | --- | --- |
+  | 0 | 57 / 90 / 101 / 104 / 105 | 87 / 111 / 116 / 117 / 117 | 65 / 96 / 103 / 105 / 105 |
+  | 25 | 38 / 66 / 77 / 82 / 83 | 58 / 83 / 91 / 93 / 94 | 41 / 68 / 77 / 80 / 81 |
+  | 50 | 21 / 39 / 49 / 53 / 55 | 29 / 47 / 55 / 58 / 59 | 23 / 41 / 48 / 52 / 53 |
+  | 75 | 7 / 14 / 19 / 21 / 22 | 10 / 17 / 21 / 22 / 23 | 9 / 16 / 19 / 21 / 22 |
+
+- **Blending sensitivity, the 16 lines:** 119 levels off with 0.57, 114 with 0.62 and the refitted curve, 865 with the ceiling. At
+  Blending 75, the light line at sensitivity 0 / 200 ends at blue 1 / 37 against the reference's 2 / 40.
+- **Density, the light line at Blending 75:**
+  - with Density pressure off, 23 at x 5000 against the reference's 25 (the ceiling's 56);
+  - with Min Density 0, 21 against 20 (the ceiling's 11).
+- **The lift (`kMarkerKeepPerStamp`) holds:** at Blending 75 the slow fall and the dip end within a level of the ceiling's lines (slow
+  fall 38 against 39, the reference's 34; dip 56, all three).
+- **Tried also:** keeping the ceiling and fitting its power by Blending, straight from 1.0 at Blending 0 to 0.75 at 75. That gave
+  214 / 151, and followed Density settings and not Blending sensitivity.
 
 ### `kMarkerEdgeShift`
 
@@ -122,16 +148,27 @@ is within 4 % of the reference's at every Blending from 60 to 95, with Blending 
 - A Marker pixel's opacity is the most of what's there and each stamp's ceiling over it, so neither its crossings nor passes of
   its colour at the same pressure build up, and it never lightens what it laid.
 - Where pressure falls, its coverage follows it smoothly, stamp by stamp, so its ends fade out softly.
-- Its brush colour's share is times its dabs' ceiling to kMarkerShareByCeiling, following that ceiling over kMarkerShareLag
-  stamps, so a light touch lays a little colour and a firm one more, and as pressure rises or falls the share comes behind it.
-  Painting a colour, its share follows the ceiling to kMarkerColourShareByCeiling only with Blending pressure on, and its Blending
-  doesn't follow pressure. The stabilizer's catch-up at a lift counts by the distance it covers (`kMarkerKeepPerStamp`), so the
+- Its Blending doesn't follow pressure: with Blending pressure on a lighter touch counts as a higher Blending
+  (`kMarkerBlendingByTouch`), and the share follows that touch over kMarkerShareLag stamps, so as pressure rises or falls the share
+  comes behind it. The stabilizer's catch-up at a lift counts by the distance it covers (`kMarkerKeepPerStamp`), so the
   lift keeps the body's colour.
   - Over black, 12 recorded strokes: the brightest of the last 200 px against the stroke 350 to 550 px back is up to 5 levels in
     the reference's (2.2 on average) and up to 4 in ours (2.0).
   - It was up to 28 (7.8) before the lift fix, and up to 6 (2.9) with it.
-- It keeps what it carries over kMarkerPersistenceStamps stamps, and picks up from kMarkerPickUpAcross places across, so fine
+- It lets go of what it carries by Persistence (`kMarkerLetGo`), and picks up from kMarkerPickUpAcross places across, so fine
   detail doesn't alias.
+- **Painting the transparent colour** it carries as it does a colour, and takes what it picks up with its transparency (its Dilution
+  is 0, at which other tools count picked-up paint as opaque). So what it has cleared is picked up again, and its clearing builds up
+  along the stroke as its colour does. With Blending pressure on, a light touch clears less, as for a colour. That is the reference's.
+  Over opaque grey at Blending 50, its full line's alpha at x 1000 to 5000 is 180 / 130 / 110 / 102 / 99, against the reference's
+  175 / 118 / 92 / 81 / 75. It used to stay at 189 from the first dab on. The light line (0.3) is 229 / 208 / 201 / 199 / 198,
+  against 233 / 221 / 220 / 219 / 219.
+  - It used to go through the Brush's carry, with Blending following pressure and its share following its dabs' ceiling. At Blending
+    75 that cleared more at light pressure than at full, the other way from the reference's.
+  - On the reference's 12 lines (Blending 25 / 50 / 75, full and 0.3, over grey and over a red | yellow edge), alpha is 750 levels off,
+    where it was 2192. Red's share dragged onto the yellow is 561 % off, where it was 580.
+  - **What's left:** the full lines' clearing levels off too early, the light lines clear a little too much, and the full lines let
+    go of the red they drag a little soon.
 - Its edge is the Brush's, set in by the Pencil's inset. On its grid it melts what it crosses, in colour only, so empty canvas nearby
   doesn't thin paint. Laid pixel by pixel (a blot map or a brush shape) it melts nothing: with no Dilution it carries opaque paint,
   whose colour a pixel takes wherever it lays, so its melt never showed. A tap lays nothing, a click that never moves one stamp.

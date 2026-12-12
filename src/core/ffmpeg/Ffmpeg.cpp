@@ -86,8 +86,10 @@ Result<FfmpegTools, FfmpegError> FfmpegLocator::check(const QString& ffmpegPath,
 
     const QString probeName = executableName(QStringLiteral("ffprobe"));
     QString probe = QDir(QFileInfo(ffmpegPath).absolutePath()).filePath(probeName);
-    if (!QFileInfo(probe).isFile() && probeOnPath)
-        probe = QStandardPaths::findExecutable(QStringLiteral("ffprobe"));
+    // A probe that isn't there is not started: there is nothing to run, and under the thread sanitizer a QProcess whose program
+    // is missing waits forever for its child's exit signal, which the sanitizer holds back.
+    if (!QFileInfo(probe).isFile())
+        probe = probeOnPath ? QStandardPaths::findExecutable(QStringLiteral("ffprobe")) : QString();
     if (probe.isEmpty() || !runProcess(probe, {QStringLiteral("-version")}, kTimeoutMs).succeeded())
         return R::failure(FfmpegError::NoProbe);
     tools.ffprobe = probe;

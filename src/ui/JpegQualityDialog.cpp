@@ -141,6 +141,10 @@ QSize JpegPreviewView::deviceViewportSize() const {
     return QSize(static_cast<int>(std::lround(viewport()->width() * dpr)), static_cast<int>(std::lround(viewport()->height() * dpr)));
 }
 
+QSize JpegPreviewView::deviceFullViewportSize() const {
+    return maximumViewportSize() * viewport()->devicePixelRatioF();
+}
+
 void JpegPreviewView::rebuildScaled() {
     m_scaled = QImage();
     if (m_scale < 100.0 && !m_image.isNull()) {
@@ -151,7 +155,10 @@ void JpegPreviewView::rebuildScaled() {
 
 void JpegPreviewView::updateScrollBars() {
     const QSize s = scaledSize();
-    const QSize pane = deviceViewportSize();
+    // A picture that fits the pane without scroll bars needs none. Measured against the pane as it is, bars still up from a
+    // larger scale would take enough room to keep themselves up.
+    const QSize full = deviceFullViewportSize();
+    const QSize pane = s.width() <= full.width() && s.height() <= full.height() ? full : deviceViewportSize();
     horizontalScrollBar()->setRange(0, std::max(0, s.width() - pane.width()));
     horizontalScrollBar()->setPageStep(pane.width());
     verticalScrollBar()->setRange(0, std::max(0, s.height() - pane.height()));
@@ -436,7 +443,22 @@ void JpegQualityDialog::stepScale(int delta) {
 }
 
 void JpegQualityDialog::fitScale() {
-    const int best = io::fitScaleIndex(m_canvas.size(), m_view->deviceViewportSize());
+    const int best = io::fitScaleIndex(m_canvas.size(), m_view->deviceFullViewportSize());
+    m_scale->setCurrentIndex(m_scale->findData(best));
+}
+
+void JpegQualityDialog::showEvent(QShowEvent* e) {
+    QDialog::showEvent(e);
+    if (!m_fittedOnOpen) {  // only the first show: later ones (after a minimise) keep the scale the user chose
+        m_fittedOnOpen = true;
+        fitScaleOnOpen();
+    }
+}
+
+// The pane has its real size only once the dialog is shown. A large canvas opens wholly visible; a small one opens at 100 %,
+// never enlarged, so its pixels are seen as they are.
+void JpegQualityDialog::fitScaleOnOpen() {
+    const int best = std::min(io::fitScaleIndex(m_canvas.size(), m_view->deviceFullViewportSize()), io::kPreviewScale100);
     m_scale->setCurrentIndex(m_scale->findData(best));
 }
 

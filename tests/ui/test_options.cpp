@@ -563,7 +563,7 @@ TEST_F(OptionsTest, UndoStepsAreKeptAutomaticallyWithADiskLimitShownOnlyWhereThe
     auto* limit = find<QSpinBox>(dlg, "undoDiskLimitSpin");
     ASSERT_EQ(place->count(), 3);
     EXPECT_EQ(place->itemText(0), QStringLiteral("Automatic"));
-    EXPECT_EQ(place->itemText(1), QStringLiteral("RAM only"));
+    EXPECT_EQ(place->itemText(1), QStringLiteral("Memory only"));
     EXPECT_EQ(place->itemText(2), QStringLiteral("Disk only"));
     EXPECT_EQ(place->currentIndex(), 0);
     EXPECT_EQ(limit->value(), AppOptions::kDefaultUndoDiskGB);
@@ -602,7 +602,43 @@ TEST_F(OptionsTest, UndoStepsAreKeptAutomaticallyWithADiskLimitShownOnlyWhereThe
     dlg = openOptions();
     ASSERT_TRUE(dlg);
     EXPECT_EQ(find<QComboBox>(dlg, "undoPlaceCombo")->currentIndex(), 1);
-    EXPECT_FALSE(find<QSpinBox>(dlg, "undoDiskLimitSpin")->isVisibleTo(dlg)) << "RAM only writes nothing";
+    EXPECT_FALSE(find<QSpinBox>(dlg, "undoDiskLimitSpin")->isVisibleTo(dlg)) << "Memory only writes nothing";
+    dlg->reject();
+    window->options()->setValues(AppOptions::Values{});
+}
+
+// The owner's request: the disk limit's help goes with the disk row, hidden where nothing goes to disk, also in a dialog opened
+// with Memory only already chosen.
+TEST_F(OptionsTest, UndoDiskHelpShowsOnlyWhereStepsGoToDisk) {
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    auto* pages = find<QListWidget>(dlg, "optionsPages");
+    pages->setCurrentItem(pages->findItems(QStringLiteral("Performance"), Qt::MatchExactly).value(0));
+    auto* place = find<QComboBox>(dlg, "undoPlaceCombo");
+    auto* diskHelp = find<QLabel>(dlg, "undoDiskLimitHelp");
+    EXPECT_TRUE(diskHelp->isVisibleTo(dlg)) << "Automatic";
+    dlg->grab();  // lays the page out at the dialog's size
+    QWidget* undoCard = place->parentWidget();
+    for (QWidget* w = undoCard; w; w = w->parentWidget())
+        if (auto* scroll = qobject_cast<QScrollArea*>(w)) {
+            scroll->ensureWidgetVisible(undoCard);
+            break;
+        }
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_performance_undo")));
+    place->setCurrentIndex(int(AppOptions::UndoPlace::RamOnly));
+    EXPECT_FALSE(diskHelp->isVisibleTo(dlg)) << "Memory only";
+    place->setCurrentIndex(int(AppOptions::UndoPlace::DiskOnly));
+    EXPECT_TRUE(diskHelp->isVisibleTo(dlg)) << "Disk only";
+    dlg->reject();
+    QCoreApplication::processEvents();  // the closed dialog goes, so the next one found is the new one
+
+    AppOptions::Values v = window->options()->values();
+    v.undoPlace = AppOptions::UndoPlace::RamOnly;
+    window->options()->setValues(v);
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    EXPECT_FALSE(find<QLabel>(dlg, "undoDiskLimitHelp")->isVisibleTo(dlg)) << "opened with Memory only";
     dlg->reject();
     window->options()->setValues(AppOptions::Values{});
 }

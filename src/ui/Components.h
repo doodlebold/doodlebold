@@ -3,10 +3,14 @@
 #include <QRgb>
 #include <QString>
 
+#include <QList>
+
 #include <optional>
+#include <utility>
 
 class QAbstractButton;
 class QFrame;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QPainter;
@@ -28,6 +32,14 @@ QFrame* sectionCard(const QString& title, QVBoxLayout*& body);
 
 // Secondary text (TextMuted), wrapped: hints, help under an option, a dialog's subtitle.
 QLabel* mutedLabel(const QString& text, QWidget* parent = nullptr);
+
+// The two densities of Theme.h: comfortable in a dialog, compact everywhere else.
+enum class Density { Compact, Comfortable };
+
+// A list of names, each with its description beside it (choices and what each trades, under an option): names in the Label type
+// role, descriptions as mutedLabel(), rows the density's row gap apart and the columns its label gap, indented as the help under
+// an option is.
+QGridLayout* termList(const QList<std::pair<QString, QString>>& terms, Density density);
 
 // A dialog field's label, right-aligned before its field ("Width :").
 QLabel* rightLabel(const QString& text, QWidget* parent);

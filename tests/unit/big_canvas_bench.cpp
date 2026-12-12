@@ -3,6 +3,15 @@
 // step prints how long it took, and the memory the program holds after it and at most so far (VmRSS, VmHWM). Not a test: run by
 // hand, alone, in a memory-capped scope.
 //
+// On Windows the same figures come from the system's own counters, and some mean a little else:
+// - the memory now and at most are the working set and its peak (GetProcessMemoryInfo): the pages in physical memory, as VmRSS
+//   and VmHWM count, but a working set also counts pages shared with other programs, and Windows trims it on its own when memory
+//   runs short, so it can fall without the program giving anything back;
+// - cpu_s, main_cpu_s and busy_cpu_s are the process's, the main thread's and each --busy thread's user and kernel time
+//   (GetProcessTimes, GetThreadTimes), as on Linux; Windows updates them at its timer's tick, so a short stretch reads coarser;
+// - faults counts every page fault (PageFaultCount), those served from memory and those read from disk alike, where Linux's count
+//   is only those served from memory (minor faults).
+//
 //   doodlebold_big_canvas_bench <side px> <stroke.jsonl> [--cores <n>] [--tool <name>] [--size <px>] [--stroke-only] [--no-limit]
 //                              [--usable <MiB>] [--background] [--live] [--stroke <n>] [--scale <factor>] [--min-size <percent>]
 //                              [--layer <png>] [--stabilizer <level>] [--all-pressures] [--mouse] [--dump <file>] [--frames <dir>] [--before fill-clear|painted-undone]
@@ -66,13 +75,23 @@
 #include <QImage>
 #include <QTemporaryDir>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#else
 #include <pthread.h>
 #include <sys/resource.h>
 #include <time.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -89,6 +108,21 @@ constexpr double kRecordedSide = 3000.0;
 constexpr int kLayerThumbnail = 40;  // LayerTreeModel::kThumbSize
 constexpr int kFrameThumbnail = 64;
 
+#ifdef _WIN32
+constexpr double kBytesPerMiB = 1024.0 * 1024.0;
+constexpr double kFileTimeTicksPerSecond = 1e7;  // a FILETIME counts 100 ns ticks
+
+PROCESS_MEMORY_COUNTERS memoryCounters() {
+    PROCESS_MEMORY_COUNTERS counters{};
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)))
+        counters = {};
+    return counters;
+}
+
+double seconds(const FILETIME& time) {
+    return double((std::uint64_t(time.dwHighDateTime) << 32) | time.dwLowDateTime) / kFileTimeTicksPerSecond;
+}
+#else
 // A line of /proc/self/status, in MiB.
 double statusMiB(const char* key) {
     QFile status(QStringLiteral("/proc/self/status"));
@@ -98,6 +132,82 @@ double statusMiB(const char* key) {
         if (line.startsWith(key))
             return line.mid(qstrlen(key)).trimmed().split(' ').value(0).toDouble() / 1024.0;
     return -1.0;
+}
+
+double cpuSeconds(int who) {
+    rusage used{};
+    getrusage(who, &used);
+    return double(used.ru_utime.tv_sec + used.ru_stime.tv_sec) + double(used.ru_utime.tv_usec + used.ru_stime.tv_usec) / 1e6;
+}
+#endif
+
+// The memory the program holds now, MiB: VmRSS, or on Windows the working set.
+double heldMiB() {
+#ifdef _WIN32
+    return double(memoryCounters().WorkingSetSize) / kBytesPerMiB;
+#else
+    return statusMiB("VmRSS:");
+#endif
+}
+
+// The most it has held so far, MiB: VmHWM, or on Windows the working set's peak.
+double peakMiB() {
+#ifdef _WIN32
+    return double(memoryCounters().PeakWorkingSetSize) / kBytesPerMiB;
+#else
+    return statusMiB("VmHWM:");
+#endif
+}
+
+// The CPU the whole process has taken, user and kernel, s.
+double processCpuSeconds() {
+#ifdef _WIN32
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user))
+        return 0.0;
+    return seconds(kernel) + seconds(user);
+#else
+    return cpuSeconds(RUSAGE_SELF);
+#endif
+}
+
+// The CPU the calling thread has taken, user and kernel, s.
+double callingThreadCpuSeconds() {
+#ifdef _WIN32
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user))
+        return 0.0;
+    return seconds(kernel) + seconds(user);
+#else
+    return cpuSeconds(RUSAGE_THREAD);
+#endif
+}
+
+// The CPU another thread has taken, s: from its own clock, or on Windows its user and kernel time; 0 if it can't be read.
+double threadCpuSeconds(std::thread& thread) {
+#ifdef _WIN32
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetThreadTimes(thread.native_handle(), &created, &exited, &kernel, &user))
+        return 0.0;
+    return seconds(kernel) + seconds(user);
+#else
+    clockid_t clock{};
+    timespec used{};
+    if (pthread_getcpuclockid(thread.native_handle(), &clock) == 0 && clock_gettime(clock, &used) == 0)
+        return double(used.tv_sec) + double(used.tv_nsec) / 1e9;
+    return 0.0;
+#endif
+}
+
+// The page faults the process has had so far: minor ones, or on Windows every one.
+long pageFaults() {
+#ifdef _WIN32
+    return long(memoryCounters().PageFaultCount);
+#else
+    rusage used{};
+    getrusage(RUSAGE_SELF, &used);
+    return used.ru_minflt;
+#endif
 }
 
 // Says so if a step's edit or file operation was refused, as its time would mean nothing.
@@ -110,7 +220,7 @@ void step(const char* name, const std::function<void()>& work) {
     const auto start = std::chrono::steady_clock::now();
     work();
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    std::printf("%-34s %9.1f ms %8.0f MiB now %8.0f MiB at most\n", name, ms, statusMiB("VmRSS:"), statusMiB("VmHWM:"));
+    std::printf("%-34s %9.1f ms %8.0f MiB now %8.0f MiB at most\n", name, ms, heldMiB(), peakMiB());
     std::fflush(stdout);
 }
 
@@ -267,12 +377,6 @@ std::int64_t nowUs() {
     return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-double cpuSeconds(int who) {
-    rusage used{};
-    getrusage(who, &used);
-    return double(used.ru_utime.tv_sec + used.ru_stime.tv_sec) + double(used.ru_utime.tv_usec + used.ru_stime.tv_usec) / 1e6;
-}
-
 // How long --busy's threads spin before the pen goes down, so every one is running when it does: as long as busy.sh waits after
 // starting its shells, which this stands for.
 constexpr std::chrono::milliseconds kBusySettle{500};
@@ -300,12 +404,8 @@ public:
     // The CPU they have taken so far, s: read from each thread's own clock, so the stroke's CPU can be told apart from theirs.
     double cpuSeconds() {
         double total = 0.0;
-        for (std::thread& thread : m_threads) {
-            clockid_t clock{};
-            timespec used{};
-            if (pthread_getcpuclockid(thread.native_handle(), &clock) == 0 && clock_gettime(clock, &used) == 0)
-                total += double(used.tv_sec) + double(used.tv_nsec) / 1e9;
-        }
+        for (std::thread& thread : m_threads)
+            total += threadCpuSeconds(thread);
         return total;
     }
 
@@ -391,7 +491,7 @@ void paintLive(Document& doc, const RecordedStroke& stroke, const Options& optio
     controller.paintInBackground([] {}, showFrame);
     BusyThreads busy(options.busy);
     const double busyStart = busy.cpuSeconds();
-    const double cpuStart = cpuSeconds(RUSAGE_SELF), mainStart = cpuSeconds(RUSAGE_THREAD);
+    const double cpuStart = processCpuSeconds(), mainStart = callingThreadCpuSeconds();
     const std::int64_t startUs = nowUs();
     const std::uint64_t firstMs = stroke.samples.front().timestampMs;
     // The Clone Stamp's source, as set for the reference: an Alt tap this far left of where the stroke starts.
@@ -422,7 +522,7 @@ void paintLive(Document& doc, const RecordedStroke& stroke, const Options& optio
     controller.finish();
     const double finishMs = double(nowUs() - paintedUs) / 1000.0;
     const double busyCpu = busy.cpuSeconds() - busyStart;
-    const double cpu = cpuSeconds(RUSAGE_SELF) - cpuStart - busyCpu, mainCpu = cpuSeconds(RUSAGE_THREAD) - mainStart;
+    const double cpu = processCpuSeconds() - cpuStart - busyCpu, mainCpu = callingThreadCpuSeconds() - mainStart;
     std::vector<std::int64_t> gapsUs;
     for (std::size_t i = 1; i < shownAtUs.size(); ++i)
         gapsUs.push_back(shownAtUs[i] - shownAtUs[i - 1]);
@@ -446,8 +546,8 @@ void paintLive(Document& doc, const RecordedStroke& stroke, const Options& optio
                 cpu_cores::used(), stroke.samples.size(), double(stroke.samples.back().timestampMs - firstMs),
                 shownAtUs.empty() ? -1.0 : ms(shownAtUs.front() - startUs), inkUs.empty() ? -1.0 : ms(inkUs[inkUs.size() / 2]),
                 inkUs.empty() ? -1.0 : ms(inkUs.back()), ms(gapAt(0.5)), ms(gapAt(0.9)), ms(gapUs), ms(paintedUs - liftUs), finishMs,
-                shownAtUs.size(), updatesWithPenDown, ms(paintedUs - startUs), cpu, mainCpu, statusMiB("VmHWM:"), stopped ? 1 : 0,
-                options.busy, busyCpu);
+                shownAtUs.size(), updatesWithPenDown, ms(paintedUs - startUs), cpu, mainCpu, peakMiB(), stopped ? 1 : 0, options.busy,
+                busyCpu);
     save.finish(startUs);
 }
 
@@ -552,19 +652,16 @@ int main(int argc, char** argv) {
             const std::size_t filled = live.layer(live.currentLayerId())->pixels.tileCount();
             check(live.clearLayer(live.currentLayerId()).ok(), "clear");
             std::printf("before: filled %zu tiles, %zu left after the clear, %.0f MiB held\n", filled,
-                        live.layer(live.currentLayerId())->pixels.tileCount(), statusMiB("VmRSS:"));
+                        live.layer(live.currentLayerId())->pixels.tileCount(), heldMiB());
         } else if (options.before == QLatin1String("painted-undone")) {
             paintLive(live, stroke, options);
             check(live.undo().ok(), "undo");
             std::printf("before: painted and undone, %zu tiles left, %.0f MiB held\n",
-                        live.layer(live.currentLayerId())->pixels.tileCount(), statusMiB("VmRSS:"));
+                        live.layer(live.currentLayerId())->pixels.tileCount(), heldMiB());
         }
-        rusage faultsBefore{};
-        getrusage(RUSAGE_SELF, &faultsBefore);
+        const long faultsBefore = pageFaults();
         paintLive(live, stroke, options);
-        rusage faultsAfter{};
-        getrusage(RUSAGE_SELF, &faultsAfter);
-        std::printf("faults %ld\n", faultsAfter.ru_minflt - faultsBefore.ru_minflt);
+        std::printf("faults %ld\n", pageFaults() - faultsBefore);
         if (!options.dump.isEmpty()) {
             QFile file(options.dump);
             if (!file.open(QIODevice::WriteOnly))

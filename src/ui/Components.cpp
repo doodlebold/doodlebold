@@ -5,6 +5,7 @@
 #include <QAbstractButton>
 #include <QDoubleValidator>
 #include <QFrame>
+#include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
@@ -35,6 +36,23 @@ QLabel* mutedLabel(const QString& text, QWidget* parent) {
     label->setProperty("role", "hint");  // the style sheet's TextMuted, so it follows the theme
     label->setWordWrap(true);
     return label;
+}
+
+QGridLayout* termList(const QList<std::pair<QString, QString>>& terms, Density density) {
+    const bool comfortable = density == Density::Comfortable;
+    auto* grid = new QGridLayout;
+    // Under its option as help text is: in by the check box's width, with help's hairline below so it sits as help does between rows.
+    grid->setContentsMargins(Theme::kSpace5, 0, 0, Theme::kSpaceHair);
+    grid->setHorizontalSpacing(comfortable ? Theme::comfortable::kLabelGap : Theme::compact::kLabelGap);
+    grid->setVerticalSpacing(comfortable ? Theme::comfortable::kRowGap : Theme::compact::kRowGap);
+    for (int row = 0; row < terms.size(); ++row) {
+        auto* name = new QLabel(terms[row].first);
+        name->setFont(Theme::font(Theme::TextRole::Label));
+        grid->addWidget(name, row, 0, Qt::AlignTop);
+        grid->addWidget(mutedLabel(terms[row].second), row, 1);
+    }
+    grid->setColumnStretch(1, 1);  // the descriptions take the width and wrap in it
+    return grid;
 }
 
 QLabel* rightLabel(const QString& text, QWidget* parent) {

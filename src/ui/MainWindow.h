@@ -120,9 +120,11 @@ private:
         Always,
         Document,
         Selection,
+        SelectionOrFrames,  // or frames chosen in the timeline (FrameStrip::framesChosen)
         CanUndo,
         CanRedo,
         Paste,
+        PasteOrFrames,
         Clipboard,
         SeveralLayers,
         Deletable,
@@ -158,8 +160,9 @@ private:
     void buildTimeline();
     void registerAnimationCommands();
     void setTimelineShown(bool shown);
-    // Delete clears the timeline's selection instead of the layer while the timeline holds it (FrameStrip::selectionActive).
+    // Delete deletes the timeline's selection instead of clearing the layer while the timeline holds it (FrameStrip::selectionActive).
     bool deleteInTimeline();
+    bool framesChosenInTimeline() const;
     void updateFrameStatus();
     void bind(const QString& id, std::function<void()> run, Enable enable = Enable::Document);
     void bindCheck(const QString& id, bool checked, std::function<void(bool)> toggled, Enable enable = Enable::Always);
@@ -209,6 +212,11 @@ private:
     // Whether a point is on the gap between two panels of a column that neither panel's height lets move, such as under the
     // Color card with only its circle. Qt gives every gap a resize cursor and a drag; these get neither.
     bool isStuckPanelGap(const QPoint& pos) const;
+    // The navigator keeps the height it was given (by the first arrangement, a drag of the line under it or the saved layout)
+    // when its column grows or shrinks: the layers take the difference. Qt would share it out among both in proportion, so
+    // a column briefly shorter as the window first opens gave a remembered navigator back taller than it was left.
+    bool navigatorAboveLayers() const;
+    void keepNavigatorHeight();
     void addDocument(Document* doc, bool restoreView);
     void setUpView(CanvasView* view, bool restoreView);
     void updateTitle();
@@ -279,6 +287,8 @@ private:
     int m_arrangement = 0;  // an arrangement's second pass is dropped once a later one or a restored layout has replaced it
     ColumnDivider* m_columnDivider = nullptr;
     ColumnDrag m_columnDrag;
+    int m_navigatorHeight = 0;  // what keepNavigatorHeight gives the navigator; 0 until there is one
+    bool m_panelLineHeld = false;  // a press on the window (a line between panels) not released yet: the user is resizing
     QDockWidget* m_toolsDock = nullptr;
     QDockWidget* m_layersDock = nullptr;
     LayerPanel* m_layers = nullptr;
