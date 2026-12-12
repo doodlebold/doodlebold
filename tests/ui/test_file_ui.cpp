@@ -692,10 +692,10 @@ TEST(JpegQualityDialogTest, ASmallCanvasOpensAtHundredPercentNotEnlarged) {
 
 // The preview pane of a 640 × 492 dialog when no scroll bar is up, in screen pixels.
 QSize wholePreviewPane() {
-    JpegQualityDialog small(detailedCanvas(QSize(64, 64)), ExportOptions{}, 72.0);
-    small.resize(640, 492);
-    small.show();
-    return small.preview()->deviceViewportSize();  // a picture this small needs no scroll bars
+    JpegQualityDialog smallDialog(detailedCanvas(QSize(64, 64)), ExportOptions{}, 72.0);
+    smallDialog.resize(640, 492);
+    smallDialog.show();
+    return smallDialog.preview()->deviceViewportSize();  // a picture this small needs no scroll bars
 }
 
 TEST(JpegQualityDialogTest, ACanvasAsLargeAsThePaneOpensAtHundredPercent) {
