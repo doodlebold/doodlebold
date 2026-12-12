@@ -793,17 +793,17 @@ __m256 blotShapeLanes(__m256 distance, __m256 coneReach, __m256 eaten, __m256 fo
 }
 
 // Each stamp of the band in layMarkerAt's order, its squared distance, what settles it and, where it isn't settled, its blot worked out
-// for eight pixels with the single operations a pixel alone takes (the file has no fused multiply-add). On the 5th Shape a stamp whose
-// mark is {1, 1, 0} there, settled as whole or its blot 1, adds its kept numbers to the pixels it covers. Every other mark covers its
-// blot, as markerBlotMark's does; its densities are worked out eight at once and the rest a pixel at a time. No pixel's numbers read
-// another's, so each comes out as layMarkerAt gives it. A row's last pixels, fewer than eight, are layMarkerAt's own.
+// for eight pixels with the single operations a pixel alone takes (the file has no fused multiply-add). A stamp whose blot is 1 there,
+// settled as whole or not, has the mark {1, 1, 0} on every Shape, as the Marker's blot is held inside no round outline
+// (blotOutlineMark), and adds its kept numbers to the pixels it covers. Every other mark covers its blot, as markerBlotMark's does;
+// its densities are worked out eight at once and the rest a pixel at a time. No pixel's numbers read another's, so each comes out as
+// layMarkerAt gives it. A row's last pixels, fewer than eight, are layMarkerAt's own.
 void DabPainter::layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, Laying& laying, int y, int left, int right,
                                   const std::vector<BandStamp>& band) const {
     if (left > right || band.empty())
         return;  // no stamp over the band: every pixel lays nothing
     Reach& reach = *laying.reach;
     const StampForm::BlotWindow window = blotWindow();
-    const bool keptWhole = m_tip.edge >= 4;  // a stamp whose blot is 1 lays its kept numbers
     const std::size_t count = band.size();
     struct RowStamp {
         __m256i wholeX;
@@ -833,7 +833,7 @@ void DabPainter::layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, La
     // back from writes long done. Read block by block, each load of eight waited on the eight writes just before it.
     const int blocks = (right - left + 1) / kWideLanes * kWideLanes;
     alignas(32) std::array<float, Tile::kSize> eaten, nothingFrom, wholeTo;
-    m_tip.form->blotSureRow(left, y, blocks, m_tip.edge, window, eaten.data(), nothingFrom.data(), wholeTo.data());
+    blotSureRowOf(left, y, blocks, window, eaten.data(), nothingFrom.data(), wholeTo.data());
     int x = left;
     for (; x + kWideLanes - 1 <= right; x += kWideLanes) {
         const std::size_t index = static_cast<std::size_t>(indexIn(laying.coord, x, y));
@@ -864,7 +864,7 @@ void DabPainter::layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, La
                                                                          _mm256_load_ps(eaten.data() + block), foot, span),
                                                           one, whole)
                                        : one;
-            const __m256 keptMask = keptWhole ? _mm256_and_ps(reaches, _mm256_cmp_ps(blot, one, _CMP_EQ_OQ)) : zero;
+            const __m256 keptMask = _mm256_and_ps(reaches, _mm256_cmp_ps(blot, one, _CMP_EQ_OQ));
             const int keptBits = _mm256_movemask_ps(keptMask);
             if (keptBits != 0) {  // addMarkerStamp's three steps for a full mark, cover 1, so own · cover is own
                 const __m256 climbed = _mm256_add_ps(opacity, _mm256_mul_ps(_mm256_max_ps(_mm256_sub_ps(s.own, opacity), zero), s.climb));
@@ -931,6 +931,63 @@ void DabPainter::layBlotMarkerRow(const Dab& dab, const Premultiplied& paint, La
     }
     for (; x <= right; ++x)
         layMarkerPixel(dab, paint, laying, x, y, nullptr, band);
+}
+
+void DabPainter::fillBlotSure(const Dab& dab) {
+    const StampForm& form = *m_tip.form;
+    BlotSureRepeat& repeat = m_blotSure;
+    if (repeat.filled.empty()) {  // the stroke's first dab
+        const std::int64_t pixels = std::int64_t{form.repeatWidth()} * form.repeatHeight();
+        if (pixels > kMostBlotSurePixels)
+            return;  // too large to keep: each dab reads the map
+        repeat.width = form.repeatWidth();
+        repeat.height = form.repeatHeight();
+        // left unset, as only filled rows are read
+        repeat.eaten = std::make_unique_for_overwrite<float[]>(static_cast<std::size_t>(pixels));
+        repeat.nothingFrom = std::make_unique_for_overwrite<float[]>(static_cast<std::size_t>(pixels));
+        repeat.wholeTo = std::make_unique_for_overwrite<float[]>(static_cast<std::size_t>(pixels));
+        repeat.filled.assign(static_cast<std::size_t>(repeat.height), 0);
+    }
+    std::vector<int> rows;
+    for (int y = dab.area.top(); y <= dab.area.bottom(); ++y) {
+        const int row = ((y % repeat.height) + repeat.height) % repeat.height;
+        if (!repeat.filled[static_cast<std::size_t>(row)]) {
+            repeat.filled[static_cast<std::size_t>(row)] = 1;
+            rows.push_back(row);
+        }
+    }
+    const StampForm::BlotWindow window = blotWindow();
+    const auto fillRow = [&](int i) {
+        const int row = rows[static_cast<std::size_t>(i)];
+        const std::size_t at = static_cast<std::size_t>(row) * static_cast<std::size_t>(repeat.width);
+        form.blotSureRow(0, row, repeat.width, m_tip.edge, window, repeat.eaten.get() + at, repeat.nothingFrom.get() + at,
+                         repeat.wholeTo.get() + at);
+    };
+    if (m_onWorkers && rows.size() > 1)
+        WorkerPool::forStrokes().run(static_cast<int>(rows.size()), fillRow);
+    else
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i)
+            fillRow(i);
+}
+
+void DabPainter::blotSureRowOf(int x, int y, int count, StampForm::BlotWindow window, float* eaten, float* nothingFrom,
+                               float* wholeTo) const {
+    const BlotSureRepeat& repeat = m_blotSure;
+    const int row = repeat.height > 0 ? ((y % repeat.height) + repeat.height) % repeat.height : 0;
+    if (repeat.filled.empty() || !repeat.filled[static_cast<std::size_t>(row)]) {
+        m_tip.form->blotSureRow(x, y, count, m_tip.edge, window, eaten, nothingFrom, wholeTo);
+        return;
+    }
+    const std::size_t at = static_cast<std::size_t>(row) * static_cast<std::size_t>(repeat.width);
+    int from = ((x % repeat.width) + repeat.width) % repeat.width;
+    for (int done = 0; done < count;) {  // the row read on past the repeat's right edge goes on from its left
+        const int run = std::min(count - done, repeat.width - from);
+        std::copy_n(repeat.eaten.get() + at + from, run, eaten + done);
+        std::copy_n(repeat.nothingFrom.get() + at + from, run, nothingFrom + done);
+        std::copy_n(repeat.wholeTo.get() + at + from, run, wholeTo + done);
+        done += run;
+        from = 0;
+    }
 }
 
 // formedMark for the Marker's stamp with a blot map, `distanceSquared` px² from the pixel, where the picture eats `eaten`

@@ -121,6 +121,9 @@ constexpr float kSolidMargin = 1.0f / 1024.0f;
 // A dab is laid on the workers in bands of rows of a tile, so a dab of a few tiles still keeps them busy. Reason for 16 not
 // recorded for the Brush; the event-laid Marker's tiles take the same bands, timed against 4, 8 and 32 (dab-tip.md).
 constexpr int kRowsPerJob = 16;
+// px of a blot map's repeat over the canvas, at most, for which the blot-map Marker keeps blotSureRow's numbers for the stroke
+// (DabPainter::m_blotSure): 4,194,304, a repeat of 2048 px square, 48 MB of floats. Past it each dab reads the map as before.
+constexpr std::int64_t kMostBlotSurePixels = std::int64_t{1} << 22;
 // The event-laid Marker cuts its tiles into bands only while an event reaches at most this many tiles a pool thread: past it the
 // tiles alone keep the workers busy, and the bands save less of the wait for the slowest tile than their own work costs. Modelled
 // over 4 to 15 threads and timed against 8 (dab-tip.md).

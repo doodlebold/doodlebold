@@ -641,6 +641,18 @@ private:
     // opacity over this is how far the pixel takes the Marker's colour (showMarkerPixel).
     float m_markerTop = 0.0f;
     bool m_markerBlot = false;  // the dab's Marker has a blot map, laid by its shortcuts (layMarkerAt)
+    // blotSureRow's three numbers over the blot map's whole repeat, a row of the repeat filled before the first dab that covers a canvas
+    // row it repeats on (fillBlotSure). They depend only on the place in the repeat and the stroke's Shape and window, so each dab copies
+    // its rows' (blotSureRowOf) rather than reading the map again. None kept for a repeat of more than kMostBlotSurePixels.
+    struct BlotSureRepeat {
+        int width = 0, height = 0;
+        std::unique_ptr<float[]> eaten, nothingFrom, wholeTo;  // width × height each, row by row
+        std::vector<char> filled;  // by row of the repeat
+    };
+    BlotSureRepeat m_blotSure;
+    void fillBlotSure(const Dab& dab);
+    // blotSureRow's numbers for `count` pixels of row y from x on, through `window`: m_blotSure's where its row is filled.
+    void blotSureRowOf(int x, int y, int count, StampForm::BlotWindow window, float* eaten, float* nothingFrom, float* wholeTo) const;
     // The same for the other mixing tools: where a stamp's mark is whole, what it adds to a pixel's density and passes.
     struct WholeStamp {
         PixelFrame frame;
