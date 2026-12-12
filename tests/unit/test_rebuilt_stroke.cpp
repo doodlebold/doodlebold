@@ -3490,9 +3490,10 @@ TEST(MarkerPressure, WithoutBlendingPressureTheColourDoesNotFollowPressure) {
 // At its starting Blending the Marker keeps more of what's under it than the shared curve gives, as the reference's does: its own
 // curve's power, held from Blending 0 to 60, is fitted on the reference's lines there (kMarkerBlendingCurve).
 TEST(MarkerPressure, AtItsStartingBlendingAFullLineKeepsSomeOfWhatsUnder) {
-    // Levels in 255: the full line's blue with the Marker's own curve. Through the shared curve (kBlendingCurve) it was 144, and
-    // the lines it was fitted on were 8 to 16 levels brighter than the reference's.
-    constexpr int kFitted = 120;
+    // Levels in 255: the full line's blue with the Marker's own curve, at its starting Persistence 80, whose carry builds the brush
+    // colour slowly as the reference's does (kMarkerLetGo; 120 when Persistence counted as a plain power). Through the shared curve
+    // (kBlendingCurve) it was 144, and the lines it was fitted on were 8 to 16 levels brighter than the reference's.
+    constexpr int kFitted = 96;
     constexpr int kMostOff = 12;  // half the way to the shared curve's, either way
     const BrushSettings start = defaultSettings(ToolType::Marker);
     const int full = markerBlueOverBlack(1.0, start.pressureBlending, start.blending);

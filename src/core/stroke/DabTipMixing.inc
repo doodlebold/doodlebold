@@ -331,11 +331,11 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
     }
     const Premultiplied loaded = moving ? movedPaint(picked) : asPaint(picked, dab);
     const Premultiplied mix = lerp(loaded, m_own, m_dabShare);
-    // It keeps Persistence to kMarkerKeepPerStamp of what it carries for each stamp the dab brings, from the first dab on (the reference's
-    // carry takes more of the mix the more stamps an event brings).
+    // For each stamp the dab brings, counted as kMarkerKeepPerStamp of one, it lets go of what it carries by Persistence (kMarkerLetGo),
+    // from the first dab on (the reference's carry takes more of the mix the more stamps an event brings).
     // Above Blending 50 % the carry follows what's under it sooner.
     const double keepFaster = 1.0 + (kMarkerKeepFasterAt100 - 1.0) * std::clamp((m_mixing.blending - 0.5) / 0.5, 0.0, 1.0);
-    // Laid in groups, a group keeps Persistence to kMarkerKeepPerStamp a stamp, as the dabs before it did. A stamp counts by its weight,
+    // Laid in groups, a group counts kMarkerKeepPerStamp a stamp, as the dabs before it did. A stamp counts by its weight,
     // so stamps closer than their spacing count for the distance they cover: at the lift the stabilizer catches up in dabs a pixel or
     // so apart, each of one stamp, and counted whole they took the colour toward the brush colour, so the stroke brightened there.
     double perStamps = kMarkerKeepPerStamp * dab.steps;
@@ -348,7 +348,15 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
     }
     // Laid in groups, a group of more stamps lets go of a little more each stamp (kMarkerKeepCountPower).
     const double byCount = laysEvents() ? maths::pow(static_cast<double>(dab.count), kMarkerKeepCountPower - 1.0) : 1.0;
-    const double keep = m_stampsCarried == 0.0 ? 0.0 : maths::pow(m_mixing.persistence, keepFaster * perStamps * byCount);
+    // It lets go as the square of -ln Persistence (kMarkerLetGo), so its memory grows with Persistence as the reference's does.
+    const double persistence = m_mixing.persistence;
+    double keep = 0.0;
+    if (m_stampsCarried != 0.0 && persistence >= 1.0)
+        keep = 1.0;
+    else if (m_stampsCarried != 0.0 && persistence > 0.0) {
+        const double letsGo = maths::log1p(persistence - 1.0);
+        keep = maths::exp(-kMarkerLetGo * letsGo * letsGo * keepFaster * perStamps * byCount);
+    }
     m_stampsCarried += stamps;
     m_carried = lerp(mix, m_carried, static_cast<float>(keep));
     Premultiplied laid = m_carried;

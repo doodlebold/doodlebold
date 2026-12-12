@@ -71,6 +71,14 @@ constexpr double kMarkerSpacingLeast = 0.2;
 constexpr float kMarkerColourStrength = 12.0f;
 // How much of Persistence a Marker stamp's mix counts for in what the Marker carries.
 constexpr double kMarkerKeepPerStamp = 0.08;
+// What the Marker carries lets go as the square of -ln Persistence times this, per stamp as kMarkerKeepPerStamp counts them, in place of
+// Persistence to the power of those stamps, so its memory grows as fast with Persistence as the reference's: a dab keeps
+// exp(-kMarkerLetGo (ln P)^2 ...) of what it carries. Fitted on the reference's full lines from blue onto red at Persistence 0, 50, a
+// painter's own, 80, 90 and 100 (Blending 25 to 75, and sparse and light lines at 50 and the painter's) and its lines over black at the
+// painter's, 80 and 90: 449 % off its 20 lines of blue's share where Persistence as a power was 1446, and 51 levels off its 6 lines over
+// black (415). Tried: -ln Persistence to the powers 1 (as before), 1.5, 2 and 2.5, each over a range of scales; 1.5 came closest before
+// Persistence 80 and 90 were read (311 % and 164 levels there, against 44 and 51 with the square).
+constexpr double kMarkerLetGo = 2.204;
 // Laid in groups, the Marker's stamps lie as far apart as the reference's, as a share of their diameter by Shape.
 constexpr std::array<double, 5> kMarkerEventSpacing{0.148, 0.0786, 0.0511, 0.0329, 0.0235};
 // The most stamps in a group, by Shape (1st to 5th), and on the 5th with Anti-Ripple on: the reference's, counted on the C:
