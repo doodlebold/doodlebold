@@ -3,11 +3,15 @@
 python3 -m unittest discover -s tools/tests (the tool-scripts tests run it).
 """
 
+import contextlib
 import importlib.util
+import io
+import ntpath
 import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(TOOLS, "lint_ui_theme_tokens.py")
@@ -20,6 +24,20 @@ class CheckUiTokens(unittest.TestCase):
     def test_the_ui_code_is_clean(self):
         run = subprocess.run([sys.executable, "-I", SCRIPT], capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_windows_paths_meet_the_allowlist(self):
+        # Windows walks the tree with `\`; the allowlist names files with `/`. Every allowed file and line must still match.
+        relpath = os.path.relpath
+
+        def windows_relpath(path, start):
+            return ntpath.normpath(relpath(path, start))
+
+        out = io.StringIO()
+        with mock.patch.object(check.os.path, "relpath", windows_relpath), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            result = check.main()
+        self.assertEqual(result, 0, out.getvalue())
+        self.assertEqual(check.repo_path("src\\ui\\CanvasView.cpp"), "src/ui/CanvasView.cpp")
 
     def flags(self, line):
         return [what for _, what in check.check_cpp("x.cpp", line)]
