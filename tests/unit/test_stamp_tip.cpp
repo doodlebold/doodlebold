@@ -404,6 +404,24 @@ TEST(StampEnds, TheClosingEndNeverGetsDenserTowardItsPoint) {
 
 // Erasing, Invert for Transparency turns a blot map over about its top and bottom: a map whose rows are greys 0 and 128,
 // 16 px wide, turned so is the map with its rows swapped, as it stands; turned about black every part of it would be lighter than 128.
+// With a blot map the Marker's four soft Shapes each take the blot through their own window, from the 1st's widest to firmer ones, so
+// they no longer paint one Shape, as the reference's don't: its soft edge is 138 / 78 / 61 / 57 px wide on the 1st to 4th.
+TEST(BlotMaps, TheMarkersSoftShapesEachHaveTheirOwnWindow) {
+    using Window = StampForm::BlotWindow;
+    constexpr int kSoftShapes = 4;
+    float widest = 0.0f;
+    for (int edge = 0; edge < kSoftShapes; ++edge) {
+        const float span = StampForm::blotWindowTop(edge, Window::MarkerSoft) - StampForm::blotWindowFoot(edge, Window::MarkerSoft);
+        EXPECT_GT(span, 0.0f) << "Shape " << edge + 1;
+        for (int other = 0; other < edge; ++other)
+            EXPECT_NE(span, StampForm::blotWindowTop(other, Window::MarkerSoft) - StampForm::blotWindowFoot(other, Window::MarkerSoft))
+                << "Shapes " << other + 1 << " and " << edge + 1;
+        widest = std::max(widest, span);
+    }
+    EXPECT_EQ(widest, StampForm::blotWindowTop(0, Window::MarkerSoft) - StampForm::blotWindowFoot(0, Window::MarkerSoft))
+        << "the 1st Shape's soft edge is the widest";
+}
+
 TEST(BlotMaps, ErasingTurnsAMapOverAboutItsTopAndBottom) {
     QImage map(16, 2, QImage::Format_Grayscale8);
     QImage swapped(16, 2, QImage::Format_Grayscale8);

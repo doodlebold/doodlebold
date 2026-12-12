@@ -191,15 +191,17 @@ constexpr double kWaterHold =
 // Over paint thinner than what it carries, its persistence stamps count (1 - (carried - picked-up opacity))^this, so on empty
 // paper the colour it carries thins out gradually: fitted to the reference's drag-out.
 constexpr double kWaterThinKeep = 4.0;
-// The Marker: its colour's share by its dabs' ceiling, how that share lags, its Persistence and its pickup.
-constexpr double kMarkerShareByCeiling = 1.25;  // painting with a transparent colour, as its Blending follows pressure too
-// Painting a colour with Blending pressure on: the power of the ceiling its colour's share follows, in place of Blending following
-// pressure, so a lighter touch keeps more of what's under it, as the reference's does. Fitted on the reference's lines at Blending 75
-// over black at 0.3, the blue at x 1000 to 5000: theirs 7 / 14 / 19 / 21 / 22, 0.75 as built 10 / 17 / 21 / 22 / 23. On the
-// prototype it was fitted on, 0.5 gave 15 to 30, and 1.25 5 to 11.
-constexpr double kMarkerColourShareByCeiling = 0.75;
+// The Marker: its colour's share by its touch, how that share lags, and its pickup.
+// Painting a colour with Blending pressure on: what Blending leaves is times the pressure's response (with Blending sensitivity) to this
+// power, so a lighter touch counts as a higher Blending and keeps more of what's under it, as the reference's does. The reference's
+// light line lands where its line without Blending pressure lands at a higher Blending, (1 - Blending) times about 0.47 at 0.3, at every
+// Blending. Fitted on its full and 0.3 lines at Blending 0 to 95, with Blending pressure on and off, over black and grey, together with
+// kMarkerBlendingCurve's points at 60 to 85 once kMarkerLetGo came in: 198 levels / 141 % off their 400 readings each (0.57, fitted
+// before kMarkerLetGo, 238 / 163 with the refitted curve; 0.67, 338 / 234; the dabs' ceiling to 0.75 it replaces, before kMarkerLetGo,
+// 587 / 413 on the readings to 75). Its 16 lines at Blending sensitivity 0 to 200 follow within 114 levels (865 with the ceiling, which
+// reads none of it), and its light line hardly moves with Density settings, as the reference's.
+constexpr double kMarkerBlendingByTouch = 0.62;
 constexpr double kMarkerShareLag = 40.0;  // 20 until round 6, so its colour held less far into a falling end
-constexpr double kMarkerPersistenceStamps = 8.0;
 constexpr int kMarkerPickUpAcross = 32;  // in place of 8, which aliased with fine stripes
 // Blur: its reach and passes, how far further it reaches at full pressure, how pressure and Density set what it
 // lays, and its bell across the stroke.
@@ -429,15 +431,11 @@ void shapeMarker(RoundTip& tip, const BrushSettings& settings) {
     tip.clickShare = 1.0;  // a click is the one stamp under the stroke's own top, as the reference's
     tip.clickPower = 1.0;
     tip.mixing.ceilingOnly = true;
-    tip.mixing.shareByCeiling = kMarkerShareByCeiling;
-    // Painting a colour, its Blending doesn't follow pressure: with Blending pressure on, its colour's share follows the ceiling, so a
-    // lighter touch keeps more of what's under it; with it off, pressure leaves the colour alone. As the reference's: Blending that
-    // followed pressure gave a light touch more of the brush colour, not less.
-    if (!tip.mixing.transparentColour) {
-        tip.mixing.blendingFollowsPressure = false;
-        tip.mixing.shareByCeiling = settings.pressureBlending ? kMarkerColourShareByCeiling : 0.0;
-    }
-    tip.mixing.persistenceStamps = kMarkerPersistenceStamps;
+    // Its Blending doesn't follow pressure: with Blending pressure on, a lighter touch counts as a higher Blending, so it keeps more of
+    // what's under it; with it off, pressure leaves the colour alone. As the reference's: Blending that followed pressure gave a light
+    // touch more of the brush colour, not less, and its transparent colour clearing more, not less.
+    tip.mixing.blendingFollowsPressure = false;
+    tip.mixing.blendingByTouch = settings.pressureBlending ? kMarkerBlendingByTouch : 0.0;
     tip.mixing.pickUpAcross = kMarkerPickUpAcross;
     tip.rimReach = kPencilRimReach;
     tip.rampWidth = kBrushRampWidth;

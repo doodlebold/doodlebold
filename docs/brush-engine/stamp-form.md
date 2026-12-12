@@ -93,15 +93,46 @@ The depth on the 1st to 4th Shapes for the stamp tools, fitted with their window
 A mixing tool's dab takes its window as its outline, the most any dab gives a pixel, as the reference gathers a pen event's dabs
 into one mask. A narrower window, fitted to the Pastel Marker on the 5th Shape; untuned on the others, which no reading reaches.
 
-### `kMixingSoftBlotDepth`, `kMixingSoftBlotTop`
+### `kMixingSoftBlotDepth`
 
-On the Marker's softer Shapes the mixing window is wider and the picture eats less deep. Fitted on the reference's Marker with
-Blots and Fine Blots at Strength 50, Shapes 1 and 3 at 100 px: depth 0.8 / 1.0 / 1.2, foot 0.05 / 0.15, top 0.3 / 0.6 / 1.0;
-best 1.0 / 0.05 / 0.3, the four cases 13.7 / 14.2 / 13.2 / 14.9 levels off (the 5th Shape's window and depth gave 18.2 / 17.1 /
-13.6 / 15.4).
+On the Marker's softer Shapes the picture eats less deep. Fitted on the reference's Marker with Blots and Fine Blots at Strength 50,
+Shapes 1 and 3 at 100 px: depth 0.8 / 1.0 / 1.2, foot 0.05 / 0.15, top 0.3 / 0.6 / 1.0. Best 1.0 / 0.05 / 0.3, the four cases 13.7 /
+14.2 / 13.2 / 14.9 levels off (the 5th Shape's window and depth gave 18.2 / 17.1 / 13.6 / 15.4). The window, 0.05 to 0.3 for all four
+Shapes then, is now one per Shape (`kMarkerSoftBlotFoot`, `kMarkerSoftBlotTop`).
 
 They were fitted while the Marker's blot was still held inside its round stamp (`blotOutlineMark`). It no longer is, so its blot now
-runs out through this window to the cone's end; these four cases weren't scored again, as their readings aren't in the repository.
+runs out through its window to the cone's end; these four cases weren't scored again, as their readings aren't in the repository.
+
+### `kMarkerSoftBlotFoot`, `kMarkerSoftBlotTop`
+
+**What they do.** The Marker's 1st to 4th Shapes each take the blot through their own window, foot to top in the cone's units, so the
+four differ as the reference's do. With one window (0.05 to 0.3) for all four, they painted one Shape with a map: the soft Shape's own
+dab is given to the Marker only without a form, so nothing else told them apart.
+
+**What the reference does.** With a painter's own blot map its five Shapes form a smooth series: from a fine grainy feather on the 1st
+(its edge's soft part 138 px on a painter's own size) to hard-cut blots on the 4th (57 px), the 3rd the narrowest. On a blank layer stroke
+8's mean alpha goes 193 / 220 / 230 / 240 on the 1st to 4th.
+
+**How they were chosen.** On the reference's full lines at that size on that map, on an empty layer: the width where coverage,
+averaged over x 2000 to 4000, reaches half of the body's, and the soft part from 10 to 90 % on the upper side.
+
+- The top less the foot sets how wide the soft part is, about 380 px a unit there; their middle sets where half coverage falls.
+- One pass by that rule from the single window's measurements, then one correction from the soft parts measured.
+
+| Shape | Foot | Top | Width at half, px | Soft part, px | Stroke 8, mean alpha |
+| --- | --- | --- | --- | --- | --- |
+| 1st | 0.048 | 0.438 | 483 (483) | 137 (138) | 193.4 (192.6) |
+| 2nd | 0.0945 | 0.2875 | 519 (523) | 82 (78) | 222.4 (219.9) |
+| 3rd | 0.155 | 0.287 | 497 (500) | 66 (61) | 230.4 (229.7) |
+| 4th | 0.106 | 0.234 | 537 (539) | 65 (57) | 232.9 (239.6) |
+| one window, any | 0.05 | 0.3 | 535 | 95 | 215.5 |
+
+The reference's in brackets. The light lines (0.3) follow: soft parts 79 / 45 / 34 / 34 px against 99 / 57 / 37 / 29.
+
+- **The first pass** (foot / top 0.061 / 0.425, 0.088 / 0.294, 0.141 / 0.301, 0.095 / 0.245) gave soft parts of 129 / 83 / 74 / 67 px.
+- **What they don't reach:** the reference's 1st Shape body isn't wholly solid on a blank layer (3.6 million of stroke 8's pixels at full
+  alpha, against 10.7 million here). Its feather shows the map a little more finely.
+- **Fitted on one map, one size and its Strength.** Other maps and sizes take the same windows.
 
 ### `kBrushBlotDepth`, `kBrushBlotFoot`, `kBrushBlotTop`
 
