@@ -645,6 +645,69 @@ TEST(JpegQualityDialogTest, ZoomButtonsStepThroughTheListAndFitShowsEverything) 
     EXPECT_LE(shown.height(), view.height());
 }
 
+void expectWholePictureShown(const JpegPreviewView* view) {
+    const QSize pane = view->deviceViewportSize();
+    const QSize shown = view->scaledSize();
+    EXPECT_LE(shown.width(), pane.width());
+    EXPECT_LE(shown.height(), pane.height());
+    EXPECT_EQ(view->horizontalScrollBar()->maximum(), 0);
+    EXPECT_EQ(view->verticalScrollBar()->maximum(), 0);
+}
+
+TEST(JpegQualityDialogTest, ALargeCanvasOpensWhollyVisibleAndTheZoomStillWorks) {
+    JpegQualityDialog dlg(detailedCanvas(QSize(2000, 1500)), ExportOptions{}, 72.0);
+    dlg.resize(640, 492);
+    dlg.show();
+    JpegPreviewView* view = dlg.preview();
+    expectWholePictureShown(view);
+    const QString opened = dlg.scaleCombo()->currentText();
+    EXPECT_EQ(opened, io::previewScaleLabel(dlg.scaleCombo()->currentData().toInt()));
+    EXPECT_DOUBLE_EQ(view->scalePercent(), io::previewScales()[static_cast<std::size_t>(dlg.scaleCombo()->currentData().toInt())]);
+    // The largest scale of the list that fits, not merely a small one.
+    const double nextUp = io::previewScales()[static_cast<std::size_t>(dlg.scaleCombo()->currentData().toInt() + 1)] / 100.0;
+    const QSize pane = view->deviceViewportSize();
+    EXPECT_TRUE(2000 * nextUp > pane.width() || 1500 * nextUp > pane.height()) << opened.toStdString();
+
+    waitUntilIdle(dlg);  // the encoded picture replacing the original keeps the scale
+    EXPECT_EQ(dlg.scaleCombo()->currentText(), opened);
+    expectWholePictureShown(view);
+
+    dlg.resize(900, 700);  // only the opening fits: a resize leaves the scale alone
+    QCoreApplication::processEvents();
+    EXPECT_EQ(dlg.scaleCombo()->currentText(), opened);
+    dlg.findChild<QPushButton*>(QStringLiteral("zoomInButton"))->click();
+    EXPECT_DOUBLE_EQ(view->scalePercent(), nextUp * 100.0);
+    dlg.findChild<QPushButton*>(QStringLiteral("zoomOutButton"))->click();
+    EXPECT_EQ(dlg.scaleCombo()->currentText(), opened);
+}
+
+TEST(JpegQualityDialogTest, ASmallCanvasOpensAtHundredPercentNotEnlarged) {
+    JpegQualityDialog dlg(detailedCanvas(QSize(64, 64)), ExportOptions{}, 72.0);
+    dlg.resize(640, 492);
+    dlg.show();
+    EXPECT_EQ(dlg.scaleCombo()->currentText(), QStringLiteral("100%"));
+    EXPECT_DOUBLE_EQ(dlg.preview()->scalePercent(), 100.0);
+    waitUntilIdle(dlg);
+}
+
+TEST(JpegQualityDialogTest, ACanvasAsLargeAsThePaneOpensAtHundredPercent) {
+    QSize pane;
+    {
+        JpegQualityDialog small(detailedCanvas(QSize(64, 64)), ExportOptions{}, 72.0);
+        small.resize(640, 492);
+        small.show();
+        pane = small.preview()->deviceViewportSize();  // the whole pane: a picture this small needs no scroll bars
+    }
+    // A picture this large has scroll bars before it is fitted; the fit must measure the pane without them.
+    JpegQualityDialog dlg(detailedCanvas(pane), ExportOptions{}, 72.0);
+    dlg.resize(640, 492);
+    dlg.show();
+    EXPECT_EQ(dlg.scaleCombo()->currentText(), QStringLiteral("100%"));
+    QCoreApplication::processEvents();  // Qt hides scroll bars that have no range left on a queued call
+    expectWholePictureShown(dlg.preview());
+    waitUntilIdle(dlg);
+}
+
 TEST(JpegQualityDialogTest, HundredPercentIsOnePicturePixelPerScreenPixelAtAnyScale) {
     JpegQualityDialog dlg(detailedCanvas(QSize(300, 40)), ExportOptions{}, 72.0);
     dlg.resize(640, 492);

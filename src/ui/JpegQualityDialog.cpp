@@ -151,7 +151,10 @@ void JpegPreviewView::rebuildScaled() {
 
 void JpegPreviewView::updateScrollBars() {
     const QSize s = scaledSize();
-    const QSize pane = deviceViewportSize();
+    // A picture that fits the pane without scroll bars needs none. Measured against the pane as it is, bars still up from a
+    // larger scale would take enough room to keep themselves up.
+    const QSize full = maximumViewportSize() * viewport()->devicePixelRatioF();
+    const QSize pane = s.width() <= full.width() && s.height() <= full.height() ? full : deviceViewportSize();
     horizontalScrollBar()->setRange(0, std::max(0, s.width() - pane.width()));
     horizontalScrollBar()->setPageStep(pane.width());
     verticalScrollBar()->setRange(0, std::max(0, s.height() - pane.height()));
@@ -437,6 +440,23 @@ void JpegQualityDialog::stepScale(int delta) {
 
 void JpegQualityDialog::fitScale() {
     const int best = io::fitScaleIndex(m_canvas.size(), m_view->deviceViewportSize());
+    m_scale->setCurrentIndex(m_scale->findData(best));
+}
+
+void JpegQualityDialog::showEvent(QShowEvent* e) {
+    QDialog::showEvent(e);
+    if (!m_fittedOnOpen) {  // only the first show: later ones (after a minimise) keep the scale the user chose
+        m_fittedOnOpen = true;
+        fitScaleOnOpen();
+    }
+}
+
+// The pane has its real size only once the dialog is shown. A large canvas opens wholly visible; a small one opens at 100 %,
+// never enlarged, so its pixels are seen as they are. Measured without the scroll bars: a picture not yet fitted has them, and
+// they go once it fits.
+void JpegQualityDialog::fitScaleOnOpen() {
+    const QSize pane = m_view->maximumViewportSize() * m_view->viewport()->devicePixelRatioF();
+    const int best = std::min(io::fitScaleIndex(m_canvas.size(), pane), io::kPreviewScale100);
     m_scale->setCurrentIndex(m_scale->findData(best));
 }
 
