@@ -200,7 +200,7 @@ void Compositor::renderOverBackdropTiles(const LayerStack& stack, const std::vec
 
 void Compositor::renderDisplay(const LayerStack& stack, const QRect& rect, const CanvasBackground& background, QImage* out) {
     if (background.isTransparent())
-        renderOverBackdrop(stack, rect, background.backdrop(), out);
+        renderOverBackdrop(stack, rect, background.backdrop(stack.size()), out);
     else
         renderOpaque(stack, rect, background.paperColor(), out);
 }
@@ -351,6 +351,7 @@ void Compositor::renderDisplayTilesReduced(const LayerStack& stack, const std::v
     std::uint8_t* const pixels = out->bits();
     const qsizetype stride = out->bytesPerLine();
     const bool transparent = background.isTransparent();
+    const Backdrop backdrop = background.backdrop(stack.size());
     const QColor paper = background.paperColor();
     const float pr = fromUnorm8(paper.red()) * kChannelToFloat, pg = fromUnorm8(paper.green()) * kChannelToFloat,
                 pb = fromUnorm8(paper.blue()) * kChannelToFloat;
@@ -369,7 +370,7 @@ void Compositor::renderDisplayTilesReduced(const LayerStack& stack, const std::v
             for (int x = part.left(); x <= part.right(); ++x, s += 4, dst += 4) {
                 if (transparent) {
                     // The backdrop at the block's middle shows through (1 - alpha) of it.
-                    const QRgb back = background.backdrop().at(x * block + block / 2, y * block + block / 2);
+                    const QRgb back = backdrop.at(x * block + block / 2, y * block + block / 2);
                     const float through = 1.0f - s[3];
                     dst[0] = toDisplay(s[0] + through * fromUnorm8(qRed(back)) * kChannelToFloat);
                     dst[1] = toDisplay(s[1] + through * fromUnorm8(qGreen(back)) * kChannelToFloat);
@@ -389,7 +390,7 @@ void Compositor::renderDisplayTiles(const LayerStack& stack, const std::vector<Q
                                     QImage* out) {
     const QRect doc(QPoint(0, 0), stack.size());
     if (background.isTransparent())
-        renderOverBackdropTiles(stack, tiles, doc, background.backdrop(), out);
+        renderOverBackdropTiles(stack, tiles, doc, background.backdrop(stack.size()), out);
     else
         renderOpaqueTiles(stack, tiles, doc, background.paperColor(), out);
 }

@@ -232,14 +232,14 @@ CanvasPicture canvasPicture(const QImage& composite, const Backdrop& backdrop) {
 }
 
 EditResult<> askCanvasSize(Document& doc, QWidget* parent) {
-    CanvasSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop()), parent);
+    CanvasSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), parent);
     if (dialog.exec() != QDialog::Accepted)
         return EditResult<>::failure(EditError::NoChange);
     return doc.resizeCanvas(dialog.newSize(), dialog.anchor());
 }
 
 EditResult<> askImageSize(Document& doc, QWidget* parent) {
-    ImageSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop()), parent);
+    ImageSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), parent);
     if (dialog.exec() != QDialog::Accepted)
         return EditResult<>::failure(EditError::NoChange);
     return doc.scaleImage(dialog.newSize(), dialog.filter());

@@ -1325,7 +1325,7 @@ TEST_F(FileMenuTest, CanvasBackgroundChangesTheCanvasIsCheckedAndUndoable) {
     backgroundAction(menu, QStringLiteral("Transparent (Dark Checker)"))->trigger();
     EXPECT_EQ(d->background().mode, BackgroundMode::TransparencyDarkChecker);
     EXPECT_EQ(d->undoStack()->count(), steps + 1);
-    EXPECT_EQ(d->projection().pixel(0, 0), d->background().backdrop().a);
+    EXPECT_EQ(d->projection().pixel(0, 0), d->background().backdrop(d->size()).a);
     emit menu->aboutToShow();
     EXPECT_TRUE(backgroundAction(menu, QStringLiteral("Transparent (Dark Checker)"))->isChecked());
     EXPECT_FALSE(backgroundAction(menu, QStringLiteral("White"))->isChecked());
