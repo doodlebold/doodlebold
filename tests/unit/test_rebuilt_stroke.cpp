@@ -3487,6 +3487,45 @@ TEST(MarkerPressure, WithoutBlendingPressureTheColourDoesNotFollowPressure) {
     EXPECT_LE(std::abs(light - full), kMostApart) << "light " << light << " against full " << full;
 }
 
+// A level Marker line painting the transparent colour at one pressure over opaque grey, Blending 50: the alpha it leaves at `along` px
+// into the line, at its middle row.
+int markerTransparentAlpha(double pressure, int along) {
+    constexpr int kEvents = 60;  // pen events along a level line
+    constexpr double kStep = 20.0;  // px between them
+    constexpr int kBlending = 50;
+    constexpr double kStartX = 100.0;  // px
+    const QSize layer(1400, 400);
+    BrushSettings settings = defaultSettings(ToolType::Marker);
+    settings.size = 3000;  // 300 px, in tenths
+    settings.blending = kBlending;
+    Document doc(layer, Qt::white);
+    EXPECT_TRUE(doc.fillLayer(doc.currentLayerId(), QColor(128, 128, 128)));
+    StrokeController stroke(&doc);
+    const double y = layer.height() / 2.0 + 0.5;
+    double x = kStartX;
+    EXPECT_TRUE(stroke.begin(pen(x, y, pressure), QColor(0, 0, 0, 0), settings));
+    for (int i = 1; i < kEvents; ++i)
+        stroke.add(pen(x += kStep, y, pressure));
+    stroke.finish();
+    return qAlpha(doc.currentLayer()->pixels.toImage().pixel(int(kStartX) + along, int(y)));
+}
+
+// The Marker painting the transparent colour clears more as the stroke goes on, as its colour builds up, and a light touch clears far
+// less, as the reference's does. It once cleared one amount from its first dab, and a light touch more.
+TEST(MarkerPressure, ItsTransparentColourClearsMoreAlongTheStrokeAndLessLightly) {
+    constexpr int kEarly = 150, kLate = 1000;  // px into the line
+    constexpr double kLight = 0.3;
+    const int early = markerTransparentAlpha(1.0, kEarly), late = markerTransparentAlpha(1.0, kLate);
+    const int light = markerTransparentAlpha(kLight, kLate);
+    // Levels of alpha in 255: the line at least this much clearer late than early: 131 against 169 here (the reference's full line at
+    // Blending 50, 75 at x 5000 against 175 at x 1000); none when it took what it picked up as opaque, which settled at once.
+    constexpr int kLeastClearer = 20;
+    // And the light line at least this much less clear than the full one, late: 216 against 131 here (the reference's 219 against 75).
+    constexpr int kLeastLessClear = 40;
+    EXPECT_LE(late, early - kLeastClearer) << "late " << late << " against early " << early;
+    EXPECT_GE(light, late + kLeastLessClear) << "light " << light << " against full " << late;
+}
+
 // At its starting Blending the Marker keeps more of what's under it than the shared curve gives, as the reference's does: its own
 // curve's power, held from Blending 0 to 60, is fitted on the reference's lines there (kMarkerBlendingCurve).
 TEST(MarkerPressure, AtItsStartingBlendingAFullLineKeepsSomeOfWhatsUnder) {

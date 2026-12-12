@@ -238,7 +238,7 @@ void DabPainter::addPicked(Premultiplied& total, float& weight, float w, const P
 // keeps none, so a stroke starts loaded with what it lands on. Then the brush colour goes in. Below Blur Pressure none does, and
 // what's picked up keeps its transparency, so a light touch only moves the paint that's there.
 Premultiplied DabPainter::paintFor(const Premultiplied& picked, const Dab& dab) {
-    if (m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour)
+    if (m_mixing.kind == TipMixing::Kind::Marker)  // its transparent colour too, so its clearing builds up as its colour does
         return markerPaintFor(picked, dab);
     const bool moving = onlyMoving(dab.pressure);
     if (m_mixing.depositsTowardPaint && moving) {  // it lays nothing, and leaves what it carries as it was, for its first firm dab
@@ -266,17 +266,6 @@ Premultiplied DabPainter::paintFor(const Premultiplied& picked, const Dab& dab) 
         m_carried = lerp(moving ? movedPaint(under) : asPaint(under, dab), m_carried, static_cast<float>(keep));
     }
     m_dabShare = moving ? 0.0f : static_cast<float>(brushShare(dab.pressure, (carries > 1 ? m_picked : picked)[3]));
-    if (m_mixing.shareByCeiling > 0.0) {  // pressure's part of the ceiling, not Density's: Density doesn't touch colour over paint
-        double ceiling = std::clamp(dab.ceiling / std::max(m_tip.density, 1e-6), 0.0, 1.0);
-        if (m_mixing.shareLag > 0.0) {  // it follows the ceiling, over shareLag stamps
-            // It rises with pressure at once, so the brush's colour counts from the first firm stamp; only a fall comes through slowly.
-            m_laggingCeiling = m_laggingCeiling < 0.0
-                                   ? ceiling
-                                   : std::max(ceiling, lerp(m_laggingCeiling, ceiling, -maths::expm1(-stamps / m_mixing.shareLag)));
-            ceiling = m_laggingCeiling;
-        }
-        m_dabShare *= static_cast<float>(maths::pow(ceiling, m_mixing.shareByCeiling));
-    }
     Premultiplied laid = lerp(m_carried, m_own, m_dabShare);
     if (m_mixing.depositsTowardPaint && m_own[3] > 0.0f) {
         // The colour mixes as Blending says, the opacity stays what it carries, none where it carries none.
@@ -321,9 +310,9 @@ Premultiplied DabPainter::markerPaintFor(const Premultiplied& picked, const Dab&
     if (m_mixing.blendingByTouch > 0.0) {
         double touch = pressureResponse(dab.pressure, m_mixing.blendingSensitivity);
         if (m_mixing.shareLag > 0.0) {  // it follows the touch, over shareLag stamps; it rises at once
-            m_laggingCeiling =
-                m_laggingCeiling < 0.0 ? touch : std::max(touch, lerp(m_laggingCeiling, touch, -maths::expm1(-stamps / m_mixing.shareLag)));
-            touch = m_laggingCeiling;
+            m_laggingTouch =
+                m_laggingTouch < 0.0 ? touch : std::max(touch, lerp(m_laggingTouch, touch, -maths::expm1(-stamps / m_mixing.shareLag)));
+            touch = m_laggingTouch;
         }
         const double leaves = (1.0 - std::clamp(m_mixing.blending, 0.0, 1.0)) * maths::pow(touch, m_mixing.blendingByTouch);
         if (!moving)
@@ -419,6 +408,10 @@ Premultiplied DabPainter::carriedColour(const Premultiplied& picked) const {
 // Dilution only matters where there's transparency. At 0, picked-up paint counts as opaque; higher, it keeps the layer's
 // transparency. Empty canvas has no colour of its own, so it counts as the brush colour.
 Premultiplied DabPainter::asPaint(const Premultiplied& picked, const Dab& dab) const {
+    // The Marker painting the transparent colour takes what it picks up with its transparency, though its Dilution is 0, so what it has
+    // cleared is picked up again and its clearing builds up along the stroke, as the reference's does.
+    if (m_mixing.transparentColour && m_mixing.kind == TipMixing::Kind::Marker)
+        return picked;
     const double touch = m_mixing.dilutionFollowsPressure ? pressureResponse(dab.pressure, 100) : 1.0;
     const double diluted = std::min(m_mixing.dilution * touch * dilutionBySamplesAt(dab), 1.0);
     float alpha =

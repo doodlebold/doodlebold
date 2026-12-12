@@ -110,7 +110,7 @@ colour's blue at x 1000 to 5000, and over grey (128), for the ground's share of 
   while Blending followed pressure. It was 485 / 555 / 570 / 364 / 73 levels off these lines at 60 / 70 / 75 / 85 / 95.
   - It was fitted with the carry's keep per stamp, whose power rises evenly to 1.3 times at 100 % (`kMarkerKeepFasterAt100`). That
     is unchanged.
-- **A transparent colour** keeps Blending following pressure, but shares this curve. No reading covers it.
+- **The transparent colour** reads this curve as a colour does (rebuilt-stroke.md, "How the Marker lays paint").
 - **Above 95:** the reference lays almost nothing, and nothing at all from 99 (no pixel changes over black or grey). Held at 1.7 the
   curve does the same: at 98 about 2.4 million pixels change, by 1 level at most, and at 99 and 100 none, as in the reference.
 **Below 60: one power, 1.95, held from the first point.** The Marker went through the shared curve up to Blending 50, and its lines
@@ -215,7 +215,8 @@ average and at most 4. The reference's is 2.2 and 5; it was 2.9 and 6 before. Ea
 
 ### `kMarkerLetGo`
 
-**What it does.** How fast what the Marker carries lets go, by Persistence. For each stamp a dab brings (counted as `kMarkerKeepPerStamp`
+**What it does.** How fast what the Marker carries lets go, by Persistence. For each stamp a dab brings (counted as
+`kMarkerKeepPerStamp`
 counts them, with the faster letting go above Blending 50 and the group powers), it keeps exp(−kMarkerLetGo × (ln Persistence)²) of
 what it carries, in place of Persistence to the power of those stamps. Persistence 0 forgets at once and 100 never lets go, as before.
 Between them, memory now grows with Persistence as fast as the reference's.
@@ -248,12 +249,14 @@ reference's full line reaches blue 78 at x 5000 (of 148). As a power it reached 
 | 2, scale 2.204 (taken) | 44 | 51 |
 
 - **Each power was tried over a range of scales** (0.75 to 1.05 times one that meets the plain power at a middle Persistence).
-- **On all 20 lines over the edge** the square is 449 % off, against 1446 as a power. It is off most on the sparse and light lines at
-  Persistence 50, where it forgets too soon. 1.5 was closer there (394 % on the 16 lines without 80 and 90, against 411), and far off at 80 and 90.
+- **On all 20 lines over the edge** the square is 449 % off, against 1446 as a power. It is off most on the sparse and light lines
+  at Persistence 50, where it forgets too soon. 1.5 was closer there (394 % on the 16 lines without 80 and 90, against 411), and far
+  off at 80 and 90.
 - **Persistence 100** keeps the first dab's colour for good in both programs: nearly the ground alone, 95 to 100 % of it at Blending 25
   to 75 in the reference's, 98 to 100 % in ours.
 - **What it moved:** the Marker's Blending curve was fitted with Persistence as a power, so its full lines from Blending 40 to 85 at
-  the painter's Persistence built up a few levels too slowly with this alone. The curve was refitted on top of it (`kMarkerBlendingCurve`).
+  the painter's Persistence built up a few levels too slowly with this alone. The curve was refitted on top of it
+  (`kMarkerBlendingCurve`).
 
 
 ### `kMarkerSoftShapeKeep`
