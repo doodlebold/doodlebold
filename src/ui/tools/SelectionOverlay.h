@@ -15,6 +15,9 @@ namespace doodlebold {
 // A white line with black dashes of 4 px on / 4 px off, moved along by `phase` pixels.
 void paintAnts(QPainter& painter, const QPainterPath& path, int phase);
 inline constexpr int kAntPeriod = 8;
+// How often marching ants move on by a pixel, ms: a period every 0.8 s, quick enough to read as moving, slow enough not to
+// distract. The timeline's chosen frames march at the same pace as the canvas's selection.
+inline constexpr int kAntStepMs = 100;
 
 // Drawn at screen resolution through the view transform, so it follows zoom, rotation and flip without being
 // recomputed.

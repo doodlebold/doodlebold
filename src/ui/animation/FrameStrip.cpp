@@ -6,6 +6,7 @@
 #include "ui/Theme.h"
 #include "ui/animation/TimeRuler.h"
 #include "ui/animation/TrackLabels.h"
+#include "ui/tools/SelectionOverlay.h"
 
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -33,10 +34,6 @@ constexpr double kHiddenOpacity = 0.35;
 constexpr double kCurrentBorder = 3.0;  // kept at 3's request above, a step past Theme::kBorderStrong (component metric)
 constexpr double kSelectedBorder = Theme::kBorderStrong;
 constexpr double kShownBorder = Theme::kBorder;
-// The dotted outline round frames chosen for the keys (Del, Ctrl+C, Ctrl+X, Ctrl+V): this far outside the cell, px, clear of its
-// border and inside the kGap between cells, so it reads as a mark round the frame rather than another border. Its corners follow
-// the cell's (Theme::kRadiusXs) at that distance, which is Theme::kRadiusSm.
-constexpr double kChosenOutlineGap = Theme::kSpaceHair;
 // The playhead's line across the lanes, px, and its band's alpha over the playhead's beat (0-255) with several tracks. With
 // one track no line was drawn, and a more visible playhead was asked for; the band's 36 is as it was.
 constexpr double kPlayheadWidth = Theme::kBorderStrong;
@@ -135,6 +132,8 @@ FrameStrip::FrameStrip(QWidget* parent) : QWidget(parent) {
     m_thumbTimer.setSingleShot(true);
     m_thumbTimer.setInterval(0);
     connect(&m_thumbTimer, &QTimer::timeout, this, &FrameStrip::makeNextThumbnail);
+    m_antsTimer.setInterval(kAntStepMs);
+    connect(&m_antsTimer, &QTimer::timeout, this, &FrameStrip::moveAnts);
     // While pictures are read, the loading signs turn; it stops when nothing is left to read.
     m_spinTimer.setInterval(60);
     connect(&m_spinTimer, &QTimer::timeout, this, [this] {
@@ -176,6 +175,10 @@ void FrameStrip::noteFramesChosen() {
     if (framesChosen() == m_framesChosen)
         return;
     m_framesChosen = framesChosen();
+    if (m_framesChosen)
+        m_antsTimer.start();
+    else
+        m_antsTimer.stop();
     update();
     emit framesChosenChanged(m_framesChosen);
 }
@@ -1209,31 +1212,42 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
         p.setBrush(Qt::NoBrush);
         const QColor ink = Theme::color(current ? Token::AccentHover : selected ? Token::Accent : Token::BorderStrong);
         const double border = current ? kCurrentBorder : selected ? kSelectedBorder : kShownBorder;
-        p.setPen(QPen(ink, border));
+        p.setPen(selected && m_framesChosen ? antPen(ink, border) : QPen(ink, border));
         const double in = border / 2;
         p.drawRoundedRect(QRectF(r).adjusted(in, in, -in, -in), Theme::kRadiusXs, Theme::kRadiusXs);
     }
-    if (selected && m_framesChosen)
-        paintChosenOutline(p, r);
 }
 
-void FrameStrip::paintChosenOutline(QPainter& p, const QRect& r) {
-    p.save();
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(Theme::color(Token::FocusRing), Theme::kBorder, Qt::DotLine));
-    p.setBrush(Qt::NoBrush);
-    const double out = kChosenOutlineGap + Theme::kBorder / 2.0;
-    p.drawRoundedRect(QRectF(r).adjusted(-out, -out, out, out), Theme::kRadiusSm, Theme::kRadiusSm);
-    p.restore();
+// Chosen frames' borders as the canvas's marching ants: half of kAntPeriod on, half off, moved on by the phase. Qt measures dashes
+// in pen widths; flat ends keep the gaps as long as the dashes.
+QPen FrameStrip::antPen(const QColor& ink, double width) const {
+    QPen pen(ink, width, Qt::CustomDashLine, Qt::FlatCap);
+    const double half = kAntPeriod / 2.0 / width;
+    pen.setDashPattern({half, half});
+    pen.setDashOffset(m_antPhase / width);
+    return pen;
+}
+
+// Only the chosen cells on screen are painted again as the ants move.
+void FrameStrip::moveAnts() {
+    m_antPhase = (m_antPhase + 1) % kAntPeriod;
+    const QRect shown = visibleRegion().boundingRect();
+    for (int track = 0; track < trackCount(); ++track) {
+        if (!hasCells(track))
+            continue;
+        const auto [first, last] = framesBetween(track, shown.left(), shown.right());
+        for (int frame = first; frame <= last; ++frame)
+            if (m_selected.contains(frameIdOf(m_doc->animation(), track, frame)))
+                update(cellRect(track, frame));
+    }
 }
 
 // A folded track's frame: a thin bar, lit when it is the current frame or selected.
 void FrameStrip::paintCollapsedCell(QPainter& p, const QRect& r, bool current, bool selected) {
-    p.setPen(current ? QPen(Theme::color(Token::AccentHover), kSelectedBorder) : Qt::NoPen);
+    const QColor ring = Theme::color(Token::AccentHover);  // on the Accent fill of a selected one, as the current one has
+    p.setPen(selected && m_framesChosen ? antPen(ring, kSelectedBorder) : current ? QPen(ring, kSelectedBorder) : QPen(Qt::NoPen));
     p.setBrush(Theme::color(current || selected ? Token::Accent : Token::BorderStrong));
     p.drawRoundedRect(QRectF(r).adjusted(0.5, kFoldedInset + 0.5, -0.5, -kFoldedInset - 0.5), kFoldedRadius, kFoldedRadius);
-    if (selected && m_framesChosen)
-        paintChosenOutline(p, r.adjusted(0, kFoldedInset, 0, -kFoldedInset));
 }
 
 // A frame or video picture still being read: a turning arc, so it doesn't just look blank.
