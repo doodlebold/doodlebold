@@ -25,17 +25,22 @@
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QThread>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <thread>
 #include <functional>
+#include <latch>
+#include <map>
 #include <memory>
+#include <mutex>
 
 using namespace doodlebold;
 
@@ -379,14 +384,22 @@ TEST_F(EffectsUiTest, AFilterThatFailsSaysWhyAndLeavesTheLayer) {
 
 namespace {
 
-// A filter whose one slider is the grey it paints, in percent, taking a moment over each rectangle as a plugin's helper would,
-// so its job is still running when the slider moves on.
-std::shared_ptr<const PluginFilter> greyFilter() {
-    FilterSetting grey{FilterSetting::Kind::Slider, QStringLiteral("Grey"), 0, 100, 40, 0, QStringLiteral("%"), {}};
+// A moment over a rectangle, as a plugin's helper would take.
+void takeAMoment(double) {
+    constexpr auto kCallTakes = std::chrono::milliseconds(1);
+    std::this_thread::sleep_for(kCallTakes);
+}
+
+// The grey filter's slider when its dialog opens, in percent.
+constexpr int kGreyOpening = 40;
+
+// A filter whose one slider is the grey it paints, in percent. `beforeEachRect` runs before each rectangle, given that grey, so its
+// job is still running when the slider moves on.
+std::shared_ptr<const PluginFilter> greyFilter(std::function<void(double grey)> beforeEachRect = takeAMoment) {
+    FilterSetting grey{FilterSetting::Kind::Slider, QStringLiteral("Grey"), 0, 100, kGreyOpening, 0, QStringLiteral("%"), {}};
     return localFilter(QStringLiteral("Local"), QStringLiteral("Grey"), {grey},
-                       [](const io::PluginHost::FilterCall& rect, std::vector<std::uint16_t>& out, QString&) {
-                           constexpr auto kCallTakes = std::chrono::milliseconds(1);
-                           std::this_thread::sleep_for(kCallTakes);
+                       [beforeEachRect](const io::PluginHost::FilterCall& rect, std::vector<std::uint16_t>& out, QString&) {
+                           beforeEachRect(rect.settings[0]);
                            out.assign(rect.pixels, rect.pixels + std::size_t(rect.width) * std::size_t(rect.height) * 4);
                            const auto level = std::uint16_t(std::lround(rect.settings[0] / 100 * 65535));
                            for (std::size_t i = 0; i < out.size(); i += 4)
@@ -399,6 +412,36 @@ QColor colourAt(const TiledImage& pixels, int x, int y) {
     const auto p = pixels.pixel(x, y);
     return QColor::fromRgba64(p[0], p[1], p[2], p[3]).toRgb();
 }
+
+// Holds a filter's calls until the test opens it: once the first call has reached it, the job is running and has planned its
+// tiles, however slow or busy the machine, without each call taking a set time. Counts the calls by the value they were for.
+class Gate {
+public:
+    void pass(double value) {
+        {
+            const std::lock_guard lock(m_mutex);
+            ++m_passed[value];
+        }
+        m_reached = true;
+        m_open.wait();
+    }
+    bool reached() const { return m_reached; }
+    void open() {
+        std::call_once(m_opened, [this] { m_open.count_down(); });
+    }
+    int passed(double value) const {
+        const std::lock_guard lock(m_mutex);
+        const auto found = m_passed.find(value);
+        return found == m_passed.end() ? 0 : found->second;
+    }
+
+private:
+    mutable std::mutex m_mutex;
+    std::map<double, int> m_passed;
+    std::atomic<bool> m_reached{false};
+    std::latch m_open{1};
+    std::once_flag m_opened;
+};
 
 // Sets how long a job may run and still be shown whole for one test, so the filter's job counts as young however slow it is.
 class WholeWithin {
@@ -413,22 +456,36 @@ public:
 
 // The slider moves on while the filter's job runs: its newest value waits for that job, and OK still applies the newest.
 TEST_F(EffectsUiTest, AFiltersNewestValueWaitsForTheRunningJobAndOkAppliesIt) {
+    // A tenth of the fixture's canvas each way: 12 tiles a job instead of 768, so the filter's calls, made one at a time and
+    // handed between threads, are few even on a busy machine.
+    constexpr QSize kCanvas{200, 150};
+    constexpr int kGreyPassedOver = 10;  // set while the opening value's job runs, then replaced before that job is done
+    constexpr int kGreyNewest = 70;
+    ASSERT_TRUE(doc()->resizeCanvas(kCanvas, Qt::AlignLeft | Qt::AlignTop));
     const WholeWithin young(std::chrono::hours(1));
+    const auto gate = std::make_shared<Gate>();
+    const auto openOnLeaving = qScopeGuard([gate] { gate->open(); });  // a failed check mustn't leave the job's thread held
     io::PluginLoadReport plugins;
-    plugins.filters = {greyFilter()};
+    plugins.filters = {greyFilter([gate](double grey) { gate->pass(grey); })};
     window->setPlugins(plugins, false);
     const int start = steps();
     trigger("effects.plugin.0");
     ASSERT_TRUE(dialog());
+    ASSERT_TRUE(waitUntil([&] { return gate->reached(); })) << "the first value's job runs";
     auto* slider = dialog()->findChild<ValueBar*>(QStringLiteral("effectSetting0"));
     ASSERT_TRUE(slider);
-    slider->setValue(10);
-    slider->setValue(70);
+    slider->setValue(kGreyPassedOver);
+    slider->setValue(kGreyNewest);
     pressOk();
+    gate->open();
     ASSERT_TRUE(waitUntil([&] { return !effects()->isBusy(); }));
     EXPECT_EQ(steps(), start + 1);
-    const auto seventy = std::uint16_t(std::lround(0.7 * 65535));
-    EXPECT_EQ(colourAt(pixels(), 10, 10), QColor::fromRgba64(seventy, seventy, seventy).toRgb());
+    EXPECT_GT(gate->passed(kGreyOpening), 0);
+    EXPECT_EQ(gate->passed(kGreyOpening), gate->passed(kGreyNewest))
+        << "the running job finished every rectangle before the newest value's job began";
+    EXPECT_EQ(gate->passed(kGreyPassedOver), 0) << "passed over while it waited";
+    const auto newest = std::uint16_t(std::lround(kGreyNewest / 100.0 * 65535));
+    EXPECT_EQ(colourAt(pixels(), 10, 10), QColor::fromRgba64(newest, newest, newest).toRgb());
     EXPECT_EQ(colourAt(pixels(), doc()->size().width() - 1, doc()->size().height() - 1), colourAt(pixels(), 10, 10)) << "all of it";
 }
 
