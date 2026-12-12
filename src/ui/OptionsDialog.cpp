@@ -17,6 +17,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -84,6 +85,29 @@ QString userPluginFolder() {
 
 QString tr(const char* text) {
     return QCoreApplication::translate("OptionsDialog", text);
+}
+
+// What each undo place trades, all always shown so they can be compared: the name, then its note, indented as the help lines.
+QGridLayout* undoPlaceNotes(const QStringList& names) {
+    // In the order of AppOptions::UndoPlace, as the names.
+    const QStringList notes = {
+        tr("Best for most. Fast undo; older steps move to disk when memory fills."),
+        tr("Fastest undo, no disk use. Older steps are lost when memory fills."),
+        tr("Least memory, for huge canvases. Undo is slower."),
+    };
+    auto* grid = new QGridLayout;
+    grid->setContentsMargins(Theme::kSpace5, 0, 0, Theme::kSpaceHair);  // as help()'s lines, so it sits as they do between rows
+    // Spaced as a dialog's rows and labels (feedback: the notes were "packed too tight; space them out evenly").
+    grid->setHorizontalSpacing(Theme::comfortable::kLabelGap);
+    grid->setVerticalSpacing(Theme::comfortable::kRowGap);
+    for (qsizetype i = 0; i < names.size(); ++i) {
+        auto* name = new QLabel(names[i]);
+        name->setFont(Theme::font(Theme::TextRole::Label));
+        grid->addWidget(name, int(i), 0, Qt::AlignTop);
+        grid->addWidget(components::mutedLabel(notes.value(i)), int(i), 1);
+    }
+    grid->setColumnStretch(1, 1);
+    return grid;
 }
 
 // Options > Plugins' columns, in the order the table shows them.
@@ -422,37 +446,42 @@ QWidget* OptionsDialog::environmentPage() {
     return pageOf(page);
 }
 
-// Where undo steps keep their pixels, and the disk space they may take there: shown only where steps go to disk.
+// Where undo steps keep their pixels, a note on what each choice trades, and the disk space they may take there: the disk row
+// and its help shown only where steps go to disk.
 void OptionsDialog::buildUndoPlaceRows(QVBoxLayout* layout) {
     auto* row = new QHBoxLayout;
-    row->addWidget(new QLabel(tr("Keep undo steps:")));
+    row->addWidget(new QLabel(tr("Keep undo steps in:")));
     m_undoPlace = new QComboBox;
     m_undoPlace->setObjectName(QStringLiteral("undoPlaceCombo"));
-    // In the order of AppOptions::UndoPlace.
-    m_undoPlace->addItem(tr("Automatic"));
-    m_undoPlace->addItem(tr("RAM only"));
-    m_undoPlace->addItem(tr("Disk only"));
+    // In the order of AppOptions::UndoPlace, as the notes below.
+    const QStringList names = {tr("Automatic"), tr("Memory only"), tr("Disk only")};
+    m_undoPlace->addItems(names);
     row->addWidget(m_undoPlace);
     row->addStretch(1);
     layout->addLayout(row);
+    layout->addLayout(undoPlaceNotes(names));  // the section's row gap above and below, as its help lines
+
     m_undoDiskRow = new QWidget;
     m_undoDiskRow->setObjectName(QStringLiteral("undoDiskLimitRow"));
     row = new QHBoxLayout(m_undoDiskRow);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(layout->spacing());  // as the rows laid in the section itself, which take its spacing
-    row->addWidget(new QLabel(tr("Undo files may use at most:")));
+    row->addWidget(new QLabel(tr("Disk space for undo:")));
     m_undoDiskGB = new QSpinBox;
     m_undoDiskGB->setObjectName(QStringLiteral("undoDiskLimitSpin"));
     m_undoDiskGB->setRange(AppOptions::kLeastUndoDiskGB, AppOptions::kMostUndoDiskGB);
     m_undoDiskGB->setSuffix(tr(" GB"));
     row->addWidget(m_undoDiskGB);
+    auto* ofDisk = components::mutedLabel(tr("of disk"));
+    ofDisk->setWordWrap(false);  // two words beside a stretch: wrapped, they could break onto two lines
+    row->addWidget(ofDisk);
     row->addStretch(1);
     layout->addWidget(m_undoDiskRow);
-    layout->addWidget(help(tr("Automatic keeps steps in memory up to a quarter of the memory Doodlebold may use, then writes the "
-                              "oldest to disk. RAM only lets the oldest go instead, so they can no longer be undone. Disk only "
-                              "writes every step but the newest to disk: the least memory, with a slower undo. Undo files of all "
-                              "open canvases are kept within the space set; past it, the oldest steps are let go. A choice "
-                              "applies to every canvas from its next step.")));
+    // In the section itself, not in the row's widget: a wrapped label nested there was given less height than its lines need.
+    m_undoDiskHelp = help(tr("Shared by all open canvases. When it's full, the oldest steps are let go. A choice applies to every "
+                             "canvas from its next step."));
+    m_undoDiskHelp->setObjectName(QStringLiteral("undoDiskLimitHelp"));
+    layout->addWidget(m_undoDiskHelp);
     connect(m_undoPlace, &QComboBox::currentIndexChanged, this, &OptionsDialog::showUndoDiskLimit);
 }
 
@@ -460,6 +489,7 @@ void OptionsDialog::showUndoDiskLimit() {
     const bool toDisk = m_undoPlace->currentIndex() != int(AppOptions::UndoPlace::RamOnly);
     m_undoDiskRow->setVisible(toDisk);
     m_undoDiskRow->setEnabled(toDisk);
+    m_undoDiskHelp->setVisible(toDisk);
 }
 
 // What painting may use, and whether a brush too large for it is kept to what fits (the decisions of 2026-11-08).
