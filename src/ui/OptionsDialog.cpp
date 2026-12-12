@@ -17,7 +17,6 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -85,29 +84,6 @@ QString userPluginFolder() {
 
 QString tr(const char* text) {
     return QCoreApplication::translate("OptionsDialog", text);
-}
-
-// What each undo place trades, all always shown so they can be compared: the name, then its note, indented as the help lines.
-QGridLayout* undoPlaceNotes(const QStringList& names) {
-    // In the order of AppOptions::UndoPlace, as the names.
-    const QStringList notes = {
-        tr("Best for most. Fast undo; older steps move to disk when memory fills."),
-        tr("Fastest undo, no disk use. Older steps are lost when memory fills."),
-        tr("Least memory, for huge canvases. Undo is slower."),
-    };
-    auto* grid = new QGridLayout;
-    grid->setContentsMargins(Theme::kSpace5, 0, 0, Theme::kSpaceHair);  // as help()'s lines, so it sits as they do between rows
-    // Spaced as a dialog's rows and labels (feedback: the notes were "packed too tight; space them out evenly").
-    grid->setHorizontalSpacing(Theme::comfortable::kLabelGap);
-    grid->setVerticalSpacing(Theme::comfortable::kRowGap);
-    for (qsizetype i = 0; i < names.size(); ++i) {
-        auto* name = new QLabel(names[i]);
-        name->setFont(Theme::font(Theme::TextRole::Label));
-        grid->addWidget(name, int(i), 0, Qt::AlignTop);
-        grid->addWidget(components::mutedLabel(notes.value(i)), int(i), 1);
-    }
-    grid->setColumnStretch(1, 1);
-    return grid;
 }
 
 // Options > Plugins' columns, in the order the table shows them.
@@ -453,13 +429,18 @@ void OptionsDialog::buildUndoPlaceRows(QVBoxLayout* layout) {
     row->addWidget(new QLabel(tr("Keep undo steps in:")));
     m_undoPlace = new QComboBox;
     m_undoPlace->setObjectName(QStringLiteral("undoPlaceCombo"));
-    // In the order of AppOptions::UndoPlace, as the notes below.
-    const QStringList names = {tr("Automatic"), tr("Memory only"), tr("Disk only")};
-    m_undoPlace->addItems(names);
+    // In the order of AppOptions::UndoPlace, each with what it trades, all shown so they can be compared.
+    const QList<std::pair<QString, QString>> places = {
+        {tr("Automatic"), tr("Best for most. Fast undo; older steps move to disk when memory fills.")},
+        {tr("Memory only"), tr("Fastest undo, no disk use. Older steps are lost when memory fills.")},
+        {tr("Disk only"), tr("Least memory, for huge canvases. Undo is slower.")},
+    };
+    for (const auto& place : places)
+        m_undoPlace->addItem(place.first);
     row->addWidget(m_undoPlace);
     row->addStretch(1);
     layout->addLayout(row);
-    layout->addLayout(undoPlaceNotes(names));  // the section's row gap above and below, as its help lines
+    layout->addLayout(components::termList(places, components::Density::Comfortable));
 
     m_undoDiskRow = new QWidget;
     m_undoDiskRow->setObjectName(QStringLiteral("undoDiskLimitRow"));
