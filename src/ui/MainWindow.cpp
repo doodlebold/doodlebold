@@ -295,7 +295,8 @@ void MainWindow::arrangeDocks() {
             resizeDocks({m_navigatorDock, m_colorDock}, {252, 260}, Qt::Horizontal);
             // The layers are asked for the whole window's height, more than the column holds: Qt takes what doesn't fit from
             // the panels above their least height, so from the layers alone, and the navigator keeps its least height.
-            resizeDocks({m_navigatorDock, m_layersDock}, {m_navigatorDock->minimumSizeHint().height(), height()}, Qt::Vertical);
+            m_navigatorHeight = m_navigatorDock->minimumSizeHint().height();
+            resizeDocks({m_navigatorDock, m_layersDock}, {m_navigatorHeight, height()}, Qt::Vertical);
             const QSize chrome = static_cast<PanelCard*>(m_colorDock->widget())->chrome();
             setColorDockHeight(m_colorPanel->preferredHeight() + chrome.height());
             return;
@@ -854,8 +855,20 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* e) {
     }
     if (watched == this && e->type() == QEvent::MouseButtonPress && isStuckPanelGap(static_cast<QMouseEvent*>(e)->position().toPoint()))
         return true;
-    if (watched == this && e->type() == QEvent::MouseButtonRelease)
+    if (watched == this && e->type() == QEvent::MouseButtonPress)
+        m_panelLineHeld = true;
+    if (watched == this && e->type() == QEvent::MouseButtonRelease) {
         m_colorLayouts.clear();  // a divider between the panels may have been dragged: the colour dock's height is the user's
+        // Once Qt has ended the drag: the navigator's height as the user left it is the one to keep.
+        QMetaObject::invokeMethod(
+            this,
+            [this] {
+                m_panelLineHeld = false;
+                if (navigatorAboveLayers())
+                    m_navigatorHeight = m_navigatorDock->height();
+            },
+            Qt::QueuedConnection);
+    }
     if (e->type() == QEvent::TabletEnterProximity || e->type() == QEvent::TabletLeaveProximity) {
         auto* te = static_cast<QTabletEvent*>(e);
         m_stats->setProximity(e->type() == QEvent::TabletEnterProximity, TabletInput::describe(te->pointingDevice()));
@@ -934,7 +947,25 @@ void MainWindow::syncCardEdges() {
         const QRect r = d->geometry();
         card->setEdgeGap(docked && r.top() <= area.top() + 1 ? extra : 0, docked && r.bottom() >= area.bottom() - 1 ? extra : 0);
     }
+    keepNavigatorHeight();  // after the edge gaps: they set the navigator's least height
     placeColumnDivider();
+}
+
+bool MainWindow::navigatorAboveLayers() const {
+    const auto docked = [](const QDockWidget* d) { return d->isVisible() && !d->isFloating(); };
+    return docked(m_navigatorDock) && docked(m_layersDock) && m_navigatorDock->x() == m_layersDock->x() &&
+           m_navigatorDock->y() < m_layersDock->y();
+}
+
+void MainWindow::keepNavigatorHeight() {
+    if (m_navigatorHeight <= 0 || m_panelLineHeld || !navigatorAboveLayers())
+        return;
+    const int height = std::max(m_navigatorHeight, m_navigatorDock->minimumSizeHint().height());
+    if (m_navigatorDock->height() == height)
+        return;
+    // Both docks of the column, so Qt sets them rather than moving the line only part of the way (see setColorDockHeight).
+    const int column = m_navigatorDock->height() + m_layersDock->height();
+    resizeDocks({m_navigatorDock, m_layersDock}, {height, std::max(1, column - height)}, Qt::Vertical);
 }
 
 namespace {
@@ -966,6 +997,10 @@ void MainWindow::saveLayout() {
     for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it)
         if (it.value()->isCheckable() && partOfLayout(it.key()))
             s.setValue(QStringLiteral("check/") + it.key(), it.value()->isChecked());
+    if (navigatorAboveLayers())
+        m_navigatorHeight = m_navigatorDock->height();  // with its card's edge gap, as it is shown
+    if (m_navigatorHeight > 0)
+        s.setValue(QStringLiteral("navigatorHeight"), m_navigatorHeight);
     s.endGroup();
 }
 
@@ -988,8 +1023,11 @@ void MainWindow::restoreLayout() {
         const bool shown = m_quickBar && !m_quickBar->isHidden();
         if (inToolBarArea)
             removeToolBar(m_quickBar);
-        if (restoreState(st, kLayoutVersion))
+        if (restoreState(st, kLayoutVersion)) {
             ++m_arrangement;  // the sizes are the user's: arrangeDocks's second pass must not replace them
+            // None in a layout saved before there was one: the restored height stands, kept from the next drag or close.
+            m_navigatorHeight = s.value(QStringLiteral("navigatorHeight"), 0).toInt();
+        }
         if (inToolBarArea) {
             addToolBar(m_quickBar);
             m_quickBar->setVisible(shown);
