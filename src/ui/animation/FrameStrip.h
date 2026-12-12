@@ -35,7 +35,7 @@ struct SoundPeaks;
 // - Drag a frame's right edge to hold it for more or fewer beats.
 // - Click a sound clip to select it; Ctrl+click adds or removes one, Shift+click adds one. Drag a clip to move it (onto another
 //   sound track too); drag a clip's ends to trim it. Del removes the selected clips; with none, it deletes the selected
-//   frames. Space plays or stops. Right-click a frame or clip for its menu.
+//   frames (all of the track's: Clear Track). Space plays or stops. Right-click a frame or clip for its menu.
 // Only what is on screen is painted, and frames' places are kept between edits, so thousands of frames stay quick.
 class FrameStrip : public QWidget {
     Q_OBJECT

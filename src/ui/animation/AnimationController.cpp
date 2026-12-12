@@ -112,6 +112,7 @@ AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools
     connect(panel, &TimelinePanel::loopRequested, this, &AnimationController::setLoop);
     connect(panel, &TimelinePanel::soundStartRequested, this, &AnimationController::setSoundStart);
     connect(panel, &TimelinePanel::deleteRequested, this, [this] { deleteFrames(); });
+    connect(panel->strip(), &FrameStrip::deleteFramesRequested, this, &AnimationController::deleteSelected);
     connect(panel->strip(), &FrameStrip::copyFramesRequested, this, &AnimationController::copyFrames);
     connect(panel->strip(), &FrameStrip::cutFramesRequested, this, &AnimationController::cutFrames);
     connect(panel->strip(), &FrameStrip::pasteFramesRequested, this, &AnimationController::pasteFrames);
@@ -268,12 +269,15 @@ void AnimationController::setTrackLocked(int track, bool locked) {
         report(m_doc->setTrackLocked(track, locked));
 }
 
-// Delete for the timeline: the selected clips go, else the selected frames.
+// Delete for the timeline: the selected clips go, else the selected frames; with every frame of the track selected, a track
+// keeping one, it is Clear Track.
 void AnimationController::deleteSelected() {
     if (!m_doc)
         return;
     if (const std::vector<int> clips = m_panel->strip()->selectedSounds(); !clips.empty())
         report(m_doc->removeSounds(clips));
+    else if (static_cast<int>(targetFrames().size()) >= m_doc->frameCount())
+        clearFrames();
     else
         deleteFrames();
 }

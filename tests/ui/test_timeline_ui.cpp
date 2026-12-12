@@ -2518,12 +2518,26 @@ TEST_F(TimelineUiTest, DelRemovesTheFrameChosenInTheTimeline) {
     del();
     EXPECT_EQ(doc->frameCount(), 3);
 
-    // Every frame of the track (Ctrl+A): a track keeps one, so nothing goes; Clear Track in the frame menu empties it.
+    // Fewer than all of the track's frames go; every one of them (Ctrl+A) is Clear Track, a track keeping one frame: one empty
+    // frame of one beat is left. Each is one undo step.
+    ASSERT_EQ(doc->currentFrame(), 2);
+    ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::blue));
+    click(strip(), strip()->cellRect(1).center());
+    click(strip(), strip()->cellRect(2).center(), Qt::ShiftModifier);
+    del();
+    ASSERT_EQ(doc->frameCount(), 1);
+    ASSERT_TRUE(doc->undo());
+    ASSERT_EQ(doc->frameCount(), 3);
     click(strip(), strip()->cellRect(0).center());
     auto selectAll = key(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
     QCoreApplication::sendEvent(strip(), &selectAll);
     del();
+    ASSERT_EQ(doc->frameCount(), 1);
+    EXPECT_FALSE(animation_ops::frameHasDrawing(doc->state(), 0, 0));
+    ASSERT_TRUE(doc->undo());
     EXPECT_EQ(doc->frameCount(), 3);
+    EXPECT_TRUE(animation_ops::frameHasDrawing(doc->state(), 0, 1));
+    EXPECT_TRUE(animation_ops::frameHasDrawing(doc->state(), 0, 2));
 }
 
 namespace {
