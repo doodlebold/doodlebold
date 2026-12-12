@@ -14,6 +14,8 @@
 #include "ui/ColumnDivider.h"
 #include "ui/DocumentTabs.h"
 #include "ui/animation/AnimationController.h"
+#include "ui/animation/FrameStrip.h"
+#include "ui/animation/TimelinePanel.h"
 #include "ui/Toast.h"
 #include "ui/UsageMeters.h"
 #include "ui/ViewSelector.h"
@@ -182,6 +184,8 @@ MainWindow::~MainWindow() {
     // The documents are deleted with the tabs, after this class's members: their signals must not reach it by then.
     for (const QMetaObject::Connection& c : m_documentConnections)
         disconnect(c);
+    // The timeline is hidden as the window closes, after this class's members: what it tells must not reach them by then.
+    m_animation->panel()->strip()->disconnect(this);
     // The canvases' steps keep the store until they go with the tabs; no canvas made later is to use it.
     if (Document::undoDisk() == m_undoDisk)
         Document::setUndoDisk(nullptr);

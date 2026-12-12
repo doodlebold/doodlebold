@@ -144,15 +144,17 @@ public:
           m_linkOff(QStringLiteral(":/icons/link-off.svg")) {}
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return {160, kRowHeight}; }
+    void setDimmed(bool dimmed) { m_dimmed = dimmed; }
 
     void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         const bool folder = index.data(LayerTreeModel::IsFolderRole).toBool();
-        const bool highlighted = index.data(LayerTreeModel::IsCurrentRole).toBool() || (option.state & QStyle::State_Selected);
+        const bool chosen = index.data(LayerTreeModel::IsCurrentRole).toBool() || (option.state & QStyle::State_Selected);
+        const bool highlighted = chosen && !m_dimmed;
         const bool visible = index.data(LayerTreeModel::VisibleRole).toBool();
         const RowRects r = rowRectsFor(option.rect, index);
 
         p->save();
-        if (highlighted || (option.state & QStyle::State_MouseOver)) {
+        if (chosen || (option.state & QStyle::State_MouseOver)) {
             const double radius = Theme::metric(Theme::Metric::Radius);
             p->setRenderHint(QPainter::Antialiasing);
             p->setPen(Qt::NoPen);
@@ -338,6 +340,7 @@ private:
     }
 
     QIcon m_visible, m_hidden, m_lock, m_folder, m_folderOpen, m_targetLayer, m_targetMask, m_maskOn, m_maskLink, m_linkOff;
+    bool m_dimmed = false;  // LayerPanel::setCurrentDimmed: the chosen rows drawn with the hover fill
 };
 
 // Where a row dragged in the layer list lands, as Qt's item views place a drop: within this many px of a row's top or bottom edge, its
@@ -767,7 +770,8 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     m_view = new LayerTreeView(this);
     m_view->setObjectName(QStringLiteral("layerTree"));
     m_view->setModel(m_model);
-    m_view->setItemDelegate(new LayerItemDelegate(m_view));
+    m_delegate = new LayerItemDelegate(m_view);
+    m_view->setItemDelegate(m_delegate);
     m_view->setHeaderHidden(true);
     m_view->setRootIsDecorated(false);
     m_view->setIndentation(0);
@@ -886,6 +890,12 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     connect(m_model, &LayerTreeModel::editRefused, this, &LayerPanel::editRefused);
 
     syncControls();
+}
+
+void LayerPanel::setCurrentDimmed(bool dimmed) {
+    m_currentDimmed = dimmed;
+    m_delegate->setDimmed(dimmed);
+    m_view->viewport()->update();
 }
 
 void LayerPanel::setDocument(Document* doc) {

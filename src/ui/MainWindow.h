@@ -120,9 +120,11 @@ private:
         Always,
         Document,
         Selection,
+        SelectionOrFrames,  // or frames chosen in the timeline (FrameStrip::framesChosen)
         CanUndo,
         CanRedo,
         Paste,
+        PasteOrFrames,
         Clipboard,
         SeveralLayers,
         Deletable,
@@ -158,8 +160,9 @@ private:
     void buildTimeline();
     void registerAnimationCommands();
     void setTimelineShown(bool shown);
-    // Delete clears the timeline's selection instead of the layer while the timeline holds it (FrameStrip::selectionActive).
+    // Delete deletes the timeline's selection instead of clearing the layer while the timeline holds it (FrameStrip::selectionActive).
     bool deleteInTimeline();
+    bool framesChosenInTimeline() const;
     void updateFrameStatus();
     void bind(const QString& id, std::function<void()> run, Enable enable = Enable::Document);
     void bindCheck(const QString& id, bool checked, std::function<void(bool)> toggled, Enable enable = Enable::Always);

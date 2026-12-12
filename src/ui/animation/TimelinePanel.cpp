@@ -372,7 +372,6 @@ TimelinePanel::TimelinePanel(QWidget* parent)
         if (m_doc)
             report(m_doc->moveTrack(track, to));
     });
-    connect(m_strip, &FrameStrip::clearFramesRequested, this, &TimelinePanel::clearFramesRequested);
     // The wheel scrolls the lanes from over the track headers and the ruler too, and Shift+wheel sideways; with Ctrl it zooms.
     for (QWidget* w : std::initializer_list<QWidget*>{m_headers, m_ruler, m_strip, m_scroll->viewport()})
         w->installEventFilter(this);
