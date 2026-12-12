@@ -311,7 +311,7 @@
           "label": "^unit$"
         },
         "exclude": {
-          "name": "TimelapseCost|EffectSession\\.ALargeLayerDoesNotHoldUpTheCaller|DeletingDropsItAndANewCanvas|AReopenedFileKeepsRecording"
+          "name": "TimelapseCost|EffectSession\\.ALargeLayerDoesNotHoldUpTheCaller"
         }
       },
       "environment": {
