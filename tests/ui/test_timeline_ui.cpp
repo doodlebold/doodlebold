@@ -17,6 +17,7 @@
 #include "ui/animation/TrackHeaders.h"
 #include "ui/animation/TrackLabels.h"
 #include "core/animation/AnimationOps.h"
+#include "ui/panels/LayerPanel.h"
 #include "ui/panels/LayerTreeModel.h"
 
 #include <QAbstractButton>
@@ -2523,4 +2524,130 @@ TEST_F(TimelineUiTest, DelRemovesTheFrameChosenInTheTimeline) {
     QCoreApplication::sendEvent(strip(), &selectAll);
     del();
     EXPECT_EQ(doc->frameCount(), 3);
+}
+
+namespace {
+
+// A key as the window delivers it: to the widget with the keyboard if it takes it, else to the command it is bound to, when
+// that is enabled (the shortcut map skips a disabled one).
+void pressKey(MainWindow* window, int code, Qt::KeyboardModifiers mods, const char* commandId) {
+    QWidget* focus = window->focusWidget() ? window->focusWidget() : window;
+    auto override = key(QEvent::ShortcutOverride, code, mods);
+    QCoreApplication::sendEvent(focus, &override);
+    if (override.isAccepted()) {
+        auto press = key(QEvent::KeyPress, code, mods);
+        QCoreApplication::sendEvent(focus, &press);
+    } else if (QAction* command = window->command(QString::fromLatin1(commandId)); command->isEnabled()) {
+        command->trigger();
+    }
+}
+
+}
+
+// Feedback: frames selected in the timeline, nothing else clicked since, should "gray out" the current layer "slightly to
+// indicate that the frame is selected" and "have some indicator of the frame being selected, perhaps some dotted lines".
+TEST_F(TimelineUiTest, ChosenFramesAreOutlinedAndTheCurrentLayerGreyed) {
+    showTimeline();
+    frames(3);
+    const std::array<QColor, 3> colours = {Qt::red, Qt::green, Qt::blue};
+    for (int f = 0; f < 3; ++f) {
+        ASSERT_TRUE(doc->goToFrame(f));
+        ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), colours[static_cast<std::size_t>(f)]));
+    }
+    ASSERT_TRUE(doc->goToFrame(0));
+    auto* layers = window->findChild<LayerPanel*>();
+    ASSERT_TRUE(layers);
+    waitFor([] { return false; }, 400);  // the thumbnails
+    EXPECT_FALSE(strip()->framesChosen());
+    EXPECT_FALSE(layers->currentDimmed());
+    EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("frames_not_chosen_window")));
+    EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("frames_not_chosen_timeline")));
+    EXPECT_TRUE(test::saveScreenshot(layers->grab(), QStringLiteral("frames_not_chosen_layers")));
+
+    click(strip(), strip()->cellRect(1).center());
+    const LayerId painting = doc->currentLayerId();
+    EXPECT_TRUE(strip()->framesChosen());
+    EXPECT_TRUE(layers->currentDimmed());
+    EXPECT_EQ(doc->currentLayerId(), painting);  // greyed, not let go: painting goes on where it was
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("frames_chosen_window")));
+    EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("frames_chosen_timeline")));
+    EXPECT_TRUE(test::saveScreenshot(layers->grab(), QStringLiteral("frames_chosen_layers")));
+    click(strip(), strip()->cellRect(2).center(), Qt::ShiftModifier);
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("frames_chosen_two_timeline")));
+
+    // A press elsewhere ends it: both go back, and Ctrl+C is no longer the timeline's though it keeps the keyboard.
+    click(window->statusBar(), QPoint(10, 10));
+    EXPECT_FALSE(strip()->framesChosen());
+    EXPECT_FALSE(layers->currentDimmed());
+    ASSERT_EQ(window->focusWidget(), strip());
+    auto copy = key(QEvent::ShortcutOverride, Qt::Key_C, Qt::ControlModifier);
+    QCoreApplication::sendEvent(strip(), &copy);
+    EXPECT_FALSE(copy.isAccepted());
+}
+
+// Feedback: with a frame selected and nothing else clicked, "copy / paste the frame with CTRL+C and CTRL+V; cut the frame with
+// CTRL + X". Copied frames go after the chosen frame with their drawings; Cut and Paste are one undo step each.
+TEST_F(TimelineUiTest, CtrlCCtrlXAndCtrlVCopyCutAndPasteTheChosenFrames) {
+    showTimeline();
+    QWidget* canvas = window->tabs()->currentCanvas();
+    ASSERT_TRUE(canvas);
+    frames(3);
+    ASSERT_TRUE(doc->goToFrame(0));
+    ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::red));
+    ASSERT_TRUE(doc->goToFrame(1));
+    ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::green));
+    settle();
+    const auto drawn = [&](int frame) { return animation_ops::frameHasDrawing(doc->state(), 0, frame); };
+    const auto steps = [&] { return doc->undoStack()->index(); };
+
+    // Ctrl+C on the red frame, the timeline keeping the keyboard; Ctrl+V on the blank one puts the copy after it.
+    click(strip(), strip()->cellRect(0).center());
+    ASSERT_EQ(window->focusWidget(), strip());
+    pressKey(window.get(), Qt::Key_C, Qt::ControlModifier, "edit.copy");
+    EXPECT_EQ(doc->frameCount(), 3);
+    click(strip(), strip()->cellRect(2).center());
+    int before = steps();
+    pressKey(window.get(), Qt::Key_V, Qt::ControlModifier, "edit.paste");
+    ASSERT_EQ(doc->frameCount(), 4);
+    EXPECT_EQ(steps(), before + 1);
+    EXPECT_EQ(doc->currentFrame(), 3);
+    EXPECT_FALSE(drawn(2));
+    EXPECT_TRUE(drawn(3));
+    ASSERT_TRUE(doc->undo());
+    EXPECT_EQ(doc->frameCount(), 3);
+
+    // Ctrl+X on the green frame with the canvas having taken the keyboard: through Edit > Cut, there for the frames though the
+    // canvas has no selection. Ctrl+V puts it back after the chosen frame.
+    click(strip(), strip()->cellRect(1).center());
+    canvas->setFocus();
+    EXPECT_TRUE(command("edit.cut")->isEnabled());
+    EXPECT_TRUE(command("edit.paste")->isEnabled());
+    before = steps();
+    pressKey(window.get(), Qt::Key_X, Qt::ControlModifier, "edit.cut");
+    ASSERT_EQ(doc->frameCount(), 2);
+    EXPECT_EQ(steps(), before + 1);
+    EXPECT_FALSE(drawn(1));
+    pressKey(window.get(), Qt::Key_V, Qt::ControlModifier, "edit.paste");
+    ASSERT_EQ(doc->frameCount(), 3);
+    EXPECT_TRUE(drawn(2));
+
+    // A track keeps a frame: Ctrl+X on all of them is refused, and what was cut before stays to paste.
+    click(strip(), strip()->cellRect(0).center());
+    auto selectAll = key(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
+    QCoreApplication::sendEvent(strip(), &selectAll);
+    pressKey(window.get(), Qt::Key_X, Qt::ControlModifier, "edit.cut");
+    EXPECT_EQ(doc->frameCount(), 3);
+    click(strip(), strip()->cellRect(0).center());
+    pressKey(window.get(), Qt::Key_V, Qt::ControlModifier, "edit.paste");
+    ASSERT_EQ(doc->frameCount(), 4);
+    EXPECT_TRUE(drawn(1));
+
+    // After a click on the canvas the keys are the canvas's again: with no selection there, Cut and Copy have nothing to take.
+    click(canvas, canvas->rect().center());
+    EXPECT_FALSE(command("edit.cut")->isEnabled());
+    EXPECT_FALSE(command("edit.copy")->isEnabled());
+    pressKey(window.get(), Qt::Key_X, Qt::ControlModifier, "edit.cut");
+    EXPECT_EQ(doc->frameCount(), 4);
 }

@@ -1122,6 +1122,10 @@ EditResult<> Document::deleteFrames(const std::vector<int>& frames) {
     return apply(tr("Delete Frame"), [&](DocumentState& s) { return animation_ops::deleteFrames(s, frames); });
 }
 
+EditResult<int> Document::pasteFrames(const animation_ops::CopiedFrames& frames, int after) {
+    return apply(tr("Paste Frames"), [&](DocumentState& s) { return animation_ops::pasteFrames(s, frames, after); });
+}
+
 EditResult<> Document::keepOnlyCurrentFrame() {
     return apply(tr("Keep Only This Frame"), [](DocumentState& s) { return animation_ops::keepOnly(s); });
 }

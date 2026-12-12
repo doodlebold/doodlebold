@@ -10,6 +10,7 @@
 #include "ui/animation/AnimationController.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimelinePanel.h"
+#include "ui/panels/LayerPanel.h"
 #include "ui/timelapse/TimelapseController.h"
 
 #include <QAction>
@@ -57,6 +58,12 @@ void MainWindow::buildTimeline() {
     connect(m_animation, &AnimationController::documentCreated, this, [this](Document* doc) { addDocument(doc, false); });
     connect(m_animation, &AnimationController::timelineShownChanged, this, &MainWindow::setTimelineShown);
     connect(panel, &TimelinePanel::selectionChanged, this, &MainWindow::updateFrameStatus);
+    // While frames are chosen in the timeline the keys are theirs, so the current layer looks less chosen; Copy, Cut and Paste
+    // follow them.
+    connect(panel->strip(), &FrameStrip::framesChosenChanged, this, [this](bool chosen) {
+        m_layers->setCurrentDimmed(chosen);
+        updateCommandStates();
+    });
     connect(m_tabs, &DocumentTabs::timelineCommand, this, [this](Document* doc, DocumentTabs::TimelineCommand command) {
         if (doc != m_tabs->currentDocument()) {
             if (command == DocumentTabs::TimelineCommand::Toggle)
@@ -115,6 +122,10 @@ void MainWindow::updateFrameStatus() {
     const std::size_t selected = shown ? m_animation->panel()->selectedFrames().size() : 1;
     m_frameStatus->setText(selected > 1 ? tr("%n frames selected", nullptr, static_cast<int>(selected))
                                         : tr("Frame %1 of %2").arg(d->currentFrame() + 1).arg(d->frameCount()));
+}
+
+bool MainWindow::framesChosenInTimeline() const {
+    return m_animation && m_animation->timelineShown() && m_animation->panel()->strip()->framesChosen();
 }
 
 bool MainWindow::deleteInTimeline() {

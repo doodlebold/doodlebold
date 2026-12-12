@@ -23,6 +23,7 @@ namespace doodlebold {
 
 class Document;
 class LayerTreeModel;
+class LayerItemDelegate;
 class LayerTreeView;
 class ValueBar;
 enum class EditError;
@@ -39,6 +40,10 @@ public:
     void selectionFromLayer(LayerId id, Qt::KeyboardModifiers mods, bool mask = false);
     // The rows selected in the tree; the current layer is always one of them. View state, never written to the Document.
     const std::vector<LayerId>& selectedLayers() const { return m_selected; }
+    // While frames are chosen in the timeline (FrameStrip::framesChosen) the current layer's row is greyed, the hover fill in
+    // place of the selection's: the keys act on the frames. It stays the layer painted on.
+    void setCurrentDimmed(bool dimmed);
+    bool currentDimmed() const { return m_currentDimmed; }
 
 signals:
     void editRefused(const QString& message);
@@ -62,6 +67,8 @@ private:
     QPointer<Document> m_doc;
     LayerTreeModel* m_model = nullptr;
     LayerTreeView* m_view = nullptr;
+    LayerItemDelegate* m_delegate = nullptr;
+    bool m_currentDimmed = false;
     QWidget* m_controls = nullptr;
     QToolButton* m_effectExpander = nullptr;
     QComboBox* m_modeCombo = nullptr;

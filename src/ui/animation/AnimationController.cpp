@@ -112,6 +112,9 @@ AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools
     connect(panel, &TimelinePanel::loopRequested, this, &AnimationController::setLoop);
     connect(panel, &TimelinePanel::soundStartRequested, this, &AnimationController::setSoundStart);
     connect(panel, &TimelinePanel::deleteRequested, this, [this] { deleteFrames(); });
+    connect(panel->strip(), &FrameStrip::copyFramesRequested, this, &AnimationController::copyFrames);
+    connect(panel->strip(), &FrameStrip::cutFramesRequested, this, &AnimationController::cutFrames);
+    connect(panel->strip(), &FrameStrip::pasteFramesRequested, this, &AnimationController::pasteFrames);
     connect(panel, &TimelinePanel::addSoundRequested, this, &AnimationController::addSound);
     connect(panel, &TimelinePanel::addVideoRequested, this, &AnimationController::addVideo);
     connect(panel, &TimelinePanel::removeSoundRequested, this, [this](int id) {
@@ -273,6 +276,41 @@ void AnimationController::deleteSelected() {
         report(m_doc->removeSounds(clips));
     else
         deleteFrames();
+}
+
+bool AnimationController::refusedOnVideoTrack(const QString& why) {
+    const AnimationTrack* t = m_doc->animation().track();
+    if (t && !t->isDrawn())
+        emit refused(why);
+    return t && !t->isDrawn();
+}
+
+void AnimationController::copyFrames() {
+    if (!m_doc || refusedOnVideoTrack(tr("The video track's frames can't be copied.")))
+        return;
+    m_copiedFrames = m_doc->copyFrames(targetFrames());
+}
+
+void AnimationController::cutFrames() {
+    if (!m_doc || refusedOnVideoTrack(tr("The video track's frames can't be cut.")))
+        return;
+    stop();
+    animation_ops::CopiedFrames copied = m_doc->copyFrames(targetFrames());
+    const EditResult<> cut = m_doc->deleteFrames(targetFrames());
+    if (cut)
+        m_copiedFrames = std::move(copied);
+    report(cut);
+}
+
+void AnimationController::pasteFrames() {
+    if (!m_doc || refusedOnVideoTrack(tr("Frames can't be pasted onto the video track.")))
+        return;
+    if (m_copiedFrames.frames.empty()) {
+        emit refused(tr("No frames have been copied."));
+        return;
+    }
+    stop();
+    report(m_doc->pasteFrames(m_copiedFrames, targetFrames().back()));
 }
 
 // Clear Frame: the selected frames' drawings go (all of the track's: Clear Track).

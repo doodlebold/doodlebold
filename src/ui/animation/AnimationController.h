@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/animation/AnimationOps.h"
 #include "core/animation/AnimationVideo.h"
 #include "core/animation/VideoPictureLoader.h"
 #include "core/ffmpeg/Ffmpeg.h"
@@ -64,6 +65,12 @@ public:
     void setTrackLocked(int track, bool locked);
     void clearFrames();
     void deleteSelected();
+    // Ctrl+C, Ctrl+X and Ctrl+V while frames are chosen in the timeline: the selected frames of a drawn track are kept here (for
+    // this canvas or another of its size); Ctrl+V puts copies after the last selected frame. Cut and Paste are one undo step
+    // each. The video track's pictures belong to its video, so its frames are neither copied nor pasted onto.
+    void copyFrames();
+    void cutFrames();
+    void pasteFrames();
     bool keepOnlyThisFrame();
     void previousFrame();
     void nextFrame();
@@ -118,11 +125,13 @@ private:
     void pollReading();
     void dropVideo(Document* doc);
     void forget(Document* doc);
+    bool refusedOnVideoTrack(const QString& why);
 
     TimelinePanel* m_panel;
     ToolsSource m_tools;
     QPointer<QWidget> m_parent;
     QPointer<Document> m_doc;
+    animation_ops::CopiedFrames m_copiedFrames;
 
     QTimer m_playTimer;
     QElapsedTimer m_playClock;

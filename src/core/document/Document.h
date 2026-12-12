@@ -152,6 +152,9 @@ public:
     EditResult<int> newFrame();
     EditResult<int> duplicateFrames(const std::vector<int>& frames);
     EditResult<> deleteFrames(const std::vector<int>& frames);
+    // Ctrl+C and Ctrl+V in the timeline (animation_ops::copiedFrames, pasteFrames): copying is no undo step, pasting is one.
+    animation_ops::CopiedFrames copyFrames(const std::vector<int>& frames) const { return animation_ops::copiedFrames(m_state, frames); }
+    EditResult<int> pasteFrames(const animation_ops::CopiedFrames& frames, int after);
     EditResult<> keepOnlyCurrentFrame();
     EditResult<> changeHold(const std::vector<int>& frames, int delta);
     // Consecutive calls with the same non-zero mergeKey are one undo step (dragging a frame's right edge).

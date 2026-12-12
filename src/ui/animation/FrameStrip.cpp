@@ -33,6 +33,10 @@ constexpr double kHiddenOpacity = 0.35;
 constexpr double kCurrentBorder = 3.0;  // kept at 3's request above, a step past Theme::kBorderStrong (component metric)
 constexpr double kSelectedBorder = Theme::kBorderStrong;
 constexpr double kShownBorder = Theme::kBorder;
+// The dotted outline round frames chosen for the keys (Del, Ctrl+C, Ctrl+X, Ctrl+V): this far outside the cell, px, clear of its
+// border and inside the kGap between cells, so it reads as a mark round the frame rather than another border. Its corners follow
+// the cell's (Theme::kRadiusXs) at that distance, which is Theme::kRadiusSm.
+constexpr double kChosenOutlineGap = Theme::kSpaceHair;
 // The playhead's line across the lanes, px, and its band's alpha over the playhead's beat (0-255) with several tracks. With
 // one track no line was drawn, and a more visible playhead was asked for; the band's 36 is as it was.
 constexpr double kPlayheadWidth = Theme::kBorderStrong;
@@ -83,6 +87,10 @@ quint64 hashNode(quint64 h, const LayerNode& n) {
 
 bool isDelete(const QKeyEvent* e) {
     return e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace;
+}
+
+bool isFrameClipboardKey(const QKeyEvent* e) {
+    return e->matches(QKeySequence::Copy) || e->matches(QKeySequence::Cut) || e->matches(QKeySequence::Paste);
 }
 
 bool isPlay(const QKeyEvent* e) {
@@ -152,15 +160,28 @@ void FrameStrip::noteUse(QWidget* w) {
     QWidget* scope = m_scope ? m_scope.data() : this;
     if (!isVisible() || inMenuOrDialog(w))
         return;
-    m_selectionActive = w == scope || scope->isAncestorOf(w);
+    setSelectionActive(w == scope || scope->isAncestorOf(w));
     // A part of the timeline that takes the keyboard itself (the track rows, for Del on their tracks) keeps it.
     const bool takesKeys = w != this && (w->focusPolicy() & Qt::ClickFocus);
     if (m_selectionActive && !takesKeys && QApplication::focusWidget() != this && !scope->isAncestorOf(QApplication::focusWidget()))
         setFocus(Qt::MouseFocusReason);
 }
 
+void FrameStrip::setSelectionActive(bool active) {
+    m_selectionActive = active;
+    noteFramesChosen();
+}
+
+void FrameStrip::noteFramesChosen() {
+    if (framesChosen() == m_framesChosen)
+        return;
+    m_framesChosen = framesChosen();
+    update();
+    emit framesChosenChanged(m_framesChosen);
+}
+
 void FrameStrip::hideEvent(QHideEvent* event) {
-    m_selectionActive = false;
+    setSelectionActive(false);
     QWidget::hideEvent(event);
 }
 
@@ -181,7 +202,7 @@ void FrameStrip::setDocument(Document* doc) {
     m_thumbsVideo = doc ? doc->animation().video : std::nullopt;
     m_selected.clear();
     m_selectedSounds.clear();
-    m_selectionActive = false;  // the timeline now shows another canvas
+    setSelectionActive(false);  // the timeline now shows another canvas
     m_wanted.clear();
     m_wantedSet.clear();
     m_wantedVideo.clear();
@@ -329,6 +350,7 @@ void FrameStrip::selectSounds(std::set<int> ids) {
         return;
     m_selectedSounds = std::move(ids);
     update();
+    noteFramesChosen();
     emit soundSelectionChanged();
 }
 
@@ -611,10 +633,12 @@ int FrameStrip::dropIndex(int track, int x, const std::vector<int>& moving) cons
 
 bool FrameStrip::event(QEvent* event) {
     // Ctrl+A and Space belong to the timeline while it has the keyboard, not to the menus, and so does Delete while the
-    // timeline was used last; after a press elsewhere Delete goes to the window's Clear, as it does wherever the keyboard is.
+    // timeline was used last, and Copy, Cut and Paste while frames are chosen; after a press elsewhere they go to the window's
+    // commands, as they do wherever the keyboard is.
     if (event->type() == QEvent::ShortcutOverride) {
         const auto* key = static_cast<QKeyEvent*>(event);
-        if (key->matches(QKeySequence::SelectAll) || isPlay(key) || (isDelete(key) && m_selectionActive)) {
+        if (key->matches(QKeySequence::SelectAll) || isPlay(key) || (isDelete(key) && m_selectionActive) ||
+            (isFrameClipboardKey(key) && framesChosen())) {
             event->accept();
             return true;
         }
@@ -624,7 +648,7 @@ bool FrameStrip::event(QEvent* event) {
 
 void FrameStrip::keyPressEvent(QKeyEvent* event) {
     if (event->matches(QKeySequence::SelectAll)) {
-        m_selectionActive = true;
+        setSelectionActive(true);
         selectAllFrames();
     } else if (isPlay(event)) {
         if (!event->isAutoRepeat())
@@ -633,6 +657,12 @@ void FrameStrip::keyPressEvent(QKeyEvent* event) {
         emit removeSoundsRequested(selectedSounds());
     } else if (isDelete(event) && m_selectionActive) {
         emit deleteFramesRequested();
+    } else if (event->matches(QKeySequence::Copy) && framesChosen()) {
+        emit copyFramesRequested();
+    } else if (event->matches(QKeySequence::Cut) && framesChosen()) {
+        emit cutFramesRequested();
+    } else if (event->matches(QKeySequence::Paste) && framesChosen()) {
+        emit pasteFramesRequested();
     } else {
         QWidget::keyPressEvent(event);
     }
@@ -641,7 +671,7 @@ void FrameStrip::keyPressEvent(QKeyEvent* event) {
 void FrameStrip::mousePressEvent(QMouseEvent* event) {
     if (!m_doc || event->button() != Qt::LeftButton)
         return;
-    m_selectionActive = true;
+    setSelectionActive(true);
     const QPoint pos = event->position().toPoint();
     const Qt::KeyboardModifiers mods = event->modifiers();
     m_pressPos = m_dragPos = pos;
@@ -868,7 +898,7 @@ void FrameStrip::mouseReleaseEvent(QMouseEvent* event) {
 void FrameStrip::contextMenuEvent(QContextMenuEvent* event) {
     if (!m_doc)
         return;
-    m_selectionActive = true;
+    setSelectionActive(true);
     if (const int id = soundAt(event->pos())) {
         if (!m_selectedSounds.contains(id))
             selectSound(id);
@@ -1183,6 +1213,18 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
         const double in = border / 2;
         p.drawRoundedRect(QRectF(r).adjusted(in, in, -in, -in), Theme::kRadiusXs, Theme::kRadiusXs);
     }
+    if (selected && m_framesChosen)
+        paintChosenOutline(p, r);
+}
+
+void FrameStrip::paintChosenOutline(QPainter& p, const QRect& r) {
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(Theme::color(Token::FocusRing), Theme::kBorder, Qt::DotLine));
+    p.setBrush(Qt::NoBrush);
+    const double out = kChosenOutlineGap + Theme::kBorder / 2.0;
+    p.drawRoundedRect(QRectF(r).adjusted(-out, -out, out, out), Theme::kRadiusSm, Theme::kRadiusSm);
+    p.restore();
 }
 
 // A folded track's frame: a thin bar, lit when it is the current frame or selected.
@@ -1190,6 +1232,8 @@ void FrameStrip::paintCollapsedCell(QPainter& p, const QRect& r, bool current, b
     p.setPen(current ? QPen(Theme::color(Token::AccentHover), kSelectedBorder) : Qt::NoPen);
     p.setBrush(Theme::color(current || selected ? Token::Accent : Token::BorderStrong));
     p.drawRoundedRect(QRectF(r).adjusted(0.5, kFoldedInset + 0.5, -0.5, -kFoldedInset - 0.5), kFoldedRadius, kFoldedRadius);
+    if (selected && m_framesChosen)
+        paintChosenOutline(p, r.adjusted(0, kFoldedInset, 0, -kFoldedInset));
 }
 
 // A frame or video picture still being read: a turning arc, so it doesn't just look blank.

@@ -15,6 +15,7 @@
 #include "ui/EffectController.h"
 #include "core/effects/EffectSettings.h"
 #include "core/effects/PluginFilter.h"
+#include "ui/animation/AnimationController.h"
 #include "ui/timelapse/TimelapseController.h"
 #include "core/color/ColorAssets.h"
 #include "ui/PanelCard.h"
@@ -170,6 +171,8 @@ bool MainWindow::isEnabled(Enable e) const {
     case Enable::CanUndo: return d && d->undoStack()->canUndo();
     case Enable::CanRedo: return d && d->undoStack()->canRedo();
     case Enable::Paste: return d && (m_clip.has_value() || m_clipboardHasImage);
+    case Enable::SelectionOrFrames: return d && (d->selection().has_value() || framesChosenInTimeline());
+    case Enable::PasteOrFrames: return d && (m_clip.has_value() || m_clipboardHasImage || framesChosenInTimeline());
     case Enable::Clipboard: return m_clip.has_value() || m_clipboardHasImage;
     case Enable::SeveralLayers: return d && d->layers().layerCount() > 1;
     case Enable::Recording: return d && d->isRecording();
@@ -281,10 +284,11 @@ void MainWindow::registerEditCommands() {
     // Undo would replace the layer tree under a running stroke, so it waits until the pen is lifted.
     bind("edit.undo", [this] { withLayer([this](Document* d, LayerId) { report(d->undo()); }); }, Enable::CanUndo);
     bind("edit.redo", [this] { withLayer([this](Document* d, LayerId) { report(d->redo()); }); }, Enable::CanRedo);
-    bind("edit.cut", [this] { copyOrCut(true); }, Enable::Selection);
-    bind("edit.copy", [this] { copyOrCut(false); }, Enable::Selection);
+    // Frames chosen in the timeline since the last click elsewhere are what Cut, Copy and Paste act on, wherever the keyboard went.
+    bind("edit.cut", [this] { framesChosenInTimeline() ? m_animation->cutFrames() : copyOrCut(true); }, Enable::SelectionOrFrames);
+    bind("edit.copy", [this] { framesChosenInTimeline() ? m_animation->copyFrames() : copyOrCut(false); }, Enable::SelectionOrFrames);
     bind("edit.copyBounds", [this] { copyOrCut(false, true); }, Enable::Selection);
-    bind("edit.paste", [this] { paste(false); }, Enable::Paste);
+    bind("edit.paste", [this] { framesChosenInTimeline() ? m_animation->pasteFrames() : paste(false); }, Enable::PasteOrFrames);
     bind("edit.pasteKeep", [this] { paste(true); }, Enable::Paste);
 }
 

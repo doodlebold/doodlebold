@@ -648,6 +648,55 @@ EditResult<> deleteFrames(DocumentState& s, std::vector<int> frames) {
     return {};
 }
 
+CopiedFrames copiedFrames(const DocumentState& s, std::vector<int> frames) {
+    const Animation& a = s.animation;
+    CopiedFrames out{s.layers.size(), {}};
+    if (a.track() && !a.track()->isDrawn())
+        return out;
+    for (const int frame : cleaned(s, std::move(frames))) {
+        AnimationFrame f;
+        f.hold = a.holdOf(frame);
+        for (const LayerNode* n : ownLayers(s, frame))
+            f.layers.push_back(*n);  // shares tiles until either side is painted
+        const AnimationTrack* t = a.track();
+        f.current = !t ? s.current : t->current == frame ? rememberedLayer(s, *t) : t->frames[static_cast<std::size_t>(frame)].current;
+        out.frames.push_back(std::move(f));
+    }
+    return out;
+}
+
+EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int after) {
+    ensureFrames(s);
+    if (copied.frames.empty() || !validFrame(s, after))
+        return EditResult<int>::failure(EditError::NoSuchFrame);
+    if (!currentTrack(s).isDrawn())
+        return EditResult<int>::failure(EditError::NoSuchTrack);
+    if (currentTrackLocked(s))
+        return EditResult<int>::failure(EditError::TrackLocked);
+    if (copied.canvas != s.layers.size())
+        return EditResult<int>::failure(EditError::SizeMismatch);
+    Animation& a = s.animation;
+    std::vector<AnimationFrame> copies;
+    for (const AnimationFrame& from : copied.frames) {
+        AnimationFrame f = makeFrame(a);
+        f.hold = from.hold;
+        std::map<LayerId, LayerId> renamed;
+        for (const LayerNode& n : from.layers)
+            f.layers.push_back(deepCopy(s.layers, n, renamed));
+        const auto it = renamed.find(from.current);
+        f.current = it != renamed.end() ? it->second : f.layers.empty() ? kNoLayer : f.layers.back().props.id;
+        copies.push_back(std::move(f));
+    }
+    AnimationTrack& t = currentTrack(s);
+    stashTrack(s, t);
+    const int at = after + 1;
+    t.frames.insert(t.frames.begin() + at, std::make_move_iterator(copies.begin()), std::make_move_iterator(copies.end()));
+    a.beat = t.startBeat(at);
+    install(s);
+    chooseTrackLayer(s);
+    return at;
+}
+
 EditResult<> keepOnly(DocumentState& s) {
     Animation& a = s.animation;
     if (a.tracks.empty())
