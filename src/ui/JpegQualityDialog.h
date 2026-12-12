@@ -53,6 +53,8 @@ public:
     double scalePercent() const { return m_scale; }
     QSize scaledSize() const;
     QSize deviceViewportSize() const;
+    // The pane as it is once no scroll bar is needed, in screen pixels: what a picture must fit to be shown whole.
+    QSize deviceFullViewportSize() const;
     const QImage& image() const { return m_image; }
 
 protected:
@@ -92,6 +94,9 @@ public:
     QCheckBox* verticalBox() const { return m_vertical; }
     QProgressBar* progress() const { return m_progress; }
 
+protected:
+    void showEvent(QShowEvent* e) override;
+
 private:
     void requestEncode();
     void startEncode();
@@ -100,6 +105,7 @@ private:
     void updatePreviewImage();
     void stepScale(int delta);
     void fitScale();
+    void fitScaleOnOpen();
 
     QImage m_canvas;
     QImage m_decoded;
@@ -109,6 +115,7 @@ private:
     bool m_dirty = false;
     std::future<void> m_job;
     bool m_running = false;
+    bool m_fittedOnOpen = false;
 
     QTimer m_debounce;
     JpegPreviewView* m_view;
