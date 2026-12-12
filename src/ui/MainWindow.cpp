@@ -283,18 +283,19 @@ void MainWindow::arrangeDocks() {
     // Doodlebold's 9 pt font needs room: the navigator column's zoom row is 236 px
     // at the least (a smaller request is made up from the other column), the tool column fits the tool names and value
     // boxes. Again once the window has its size: before that, Qt shares out the columns' widths afresh. The cards add
-    // their gap and inset (16 px) to that. The navigator and the layers share their column in proportion to the heights
-    // they ask for, as Qt shares it while the window first opens: Reset Panel Layout arranges a column that already has
-    // its height, which Qt would otherwise halve. The heights they ask for are without the cards' edge gaps, as the window
-    // first opens: a reset may come once they are set (syncCardEdges sets them again).
+    // their gap and inset (16 px) to that. The navigator starts as short as its preview and zoom row allow, and the layers
+    // take the rest of the column (feedback, 2026-12-12: "Doodlebold's navigator should start at its minimum available
+    // size"). Its least height is taken without the cards' edge gaps, as the window first opens: a reset may come once they
+    // are set (syncCardEdges sets them again, and Qt then grows the navigator to its least height with its gap).
     const auto restore = [this, sizes] {
         if (sizes.empty()) {
             for (QDockWidget* d : {m_navigatorDock, m_colorDock, m_toolsDock, m_layersDock})
                 static_cast<PanelCard*>(d->widget())->setEdgeGap(0, 0);
             scheduleCardEdges();
             resizeDocks({m_navigatorDock, m_colorDock}, {252, 260}, Qt::Horizontal);
-            resizeDocks({m_navigatorDock, m_layersDock}, {m_navigatorDock->sizeHint().height(), m_layersDock->sizeHint().height()},
-                        Qt::Vertical);
+            // The layers are asked for the whole window's height, more than the column holds: Qt takes what doesn't fit from
+            // the panels above their least height, so from the layers alone, and the navigator keeps its least height.
+            resizeDocks({m_navigatorDock, m_layersDock}, {m_navigatorDock->minimumSizeHint().height(), height()}, Qt::Vertical);
             const QSize chrome = static_cast<PanelCard*>(m_colorDock->widget())->chrome();
             setColorDockHeight(m_colorPanel->preferredHeight() + chrome.height());
             return;

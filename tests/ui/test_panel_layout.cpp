@@ -120,3 +120,56 @@ TEST_F(PanelLayoutTest, ALayoutWithTabsOrFloatingPanelsFromBeforeStartsAsTheNorm
         EXPECT_EQ(d->geometry(), start[i]) << kDocks[i];
     }
 }
+
+namespace {
+
+constexpr int kSizeSlack = 2;      // px: how far Qt's sharing out of a column may put a remembered line from where it was left
+constexpr int kTallerBy = 60;      // px: a navigator dragged this much taller than it started
+constexpr int kWiderBy = 40;       // px: each column made this much wider than it started
+
+int leastHeight(const QDockWidget* d) {
+    return d->minimumSizeHint().height();
+}
+
+}
+
+// Feedback: "Doodlebold's navigator should start at its minimum available size as a default." The layers take the rest of
+// the column, which ends where the colour column does.
+TEST_F(PanelLayoutTest, TheNavigatorStartsAtItsLeastHeight) {
+    QDockWidget* navigator = dock("navigatorDock");
+    EXPECT_EQ(navigator->height(), leastHeight(navigator));
+    EXPECT_EQ(dock("layersDock")->geometry().bottom(), dock("toolsDock")->geometry().bottom());
+    EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("default_panel_layout")));
+}
+
+TEST_F(PanelLayoutTest, ResetPanelLayoutPutsTheNavigatorBackAtItsLeastHeight) {
+    QDockWidget* navigator = dock("navigatorDock");
+    window->resizeDocks({navigator, dock("layersDock")}, {navigator->height() + kTallerBy, dock("layersDock")->height() - kTallerBy},
+                        Qt::Vertical);
+    settle();
+    ASSERT_GT(navigator->height(), leastHeight(navigator));
+    window->command(QStringLiteral("window.resetPanelLayout"))->trigger();
+    settle();
+    EXPECT_EQ(navigator->height(), leastHeight(navigator));
+    EXPECT_EQ(dock("layersDock")->geometry().bottom(), dock("toolsDock")->geometry().bottom());
+}
+
+// Feedback: "If the user changes panel sizes, they should be remembered on next start."
+TEST_F(PanelLayoutTest, PanelSizesComeBackAfterClosingAndStartingAgain) {
+    QDockWidget* navigator = dock("navigatorDock");
+    QDockWidget* layers = dock("layersDock");
+    window->resizeDocks({navigator, layers}, {navigator->height() + kTallerBy, layers->height() - kTallerBy}, Qt::Vertical);
+    window->resizeDocks({navigator, dock("colorDock")}, {navigator->width() + kWiderBy, dock("colorDock")->width() + kWiderBy},
+                        Qt::Horizontal);
+    settle();
+    QSize left[std::size(kDocks)];
+    for (std::size_t i = 0; i < std::size(kDocks); ++i)
+        left[i] = dock(kDocks[i])->size();
+    ASSERT_TRUE(window->close());
+    window.reset();
+    open();
+    for (std::size_t i = 0; i < std::size(kDocks); ++i) {
+        EXPECT_NEAR(dock(kDocks[i])->width(), left[i].width(), kSizeSlack) << kDocks[i];
+        EXPECT_NEAR(dock(kDocks[i])->height(), left[i].height(), kSizeSlack) << kDocks[i];
+    }
+}
