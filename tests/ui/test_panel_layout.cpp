@@ -131,6 +131,20 @@ int leastHeight(const QDockWidget* d) {
     return d->minimumSizeHint().height();
 }
 
+// The line between the navigator and the layers dragged down by dy, as the user would: what the pointer is over at the press
+// keeps the mouse.
+void dragLineUnderNavigator(QMainWindow* window, int dy) {
+    const QRect navigator = window->findChild<QDockWidget*>(QStringLiteral("navigatorDock"))->geometry();
+    const QRect layers = window->findChild<QDockWidget*>(QStringLiteral("layersDock"))->geometry();
+    const QPoint line(navigator.center().x(), (navigator.bottom() + layers.top()) / 2 + 1);
+    QWidget* target = window->childAt(line) ? window->childAt(line) : window;
+    const QPoint start = target->mapToGlobal(target->mapFrom(window, line));
+    mouse(target, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+    for (int i = 1; i <= kDragSteps; ++i)
+        mouse(target, QEvent::MouseMove, start + QPoint(0, dy * i / kDragSteps), Qt::NoButton, Qt::LeftButton);
+    mouse(target, QEvent::MouseButtonRelease, start + QPoint(0, dy), Qt::LeftButton, Qt::NoButton);
+    settle();
+}
 }
 
 // Feedback: "Doodlebold's navigator should start at its minimum available size as a default." The layers take the rest of
@@ -144,9 +158,7 @@ TEST_F(PanelLayoutTest, TheNavigatorStartsAtItsLeastHeight) {
 
 TEST_F(PanelLayoutTest, ResetPanelLayoutPutsTheNavigatorBackAtItsLeastHeight) {
     QDockWidget* navigator = dock("navigatorDock");
-    window->resizeDocks({navigator, dock("layersDock")}, {navigator->height() + kTallerBy, dock("layersDock")->height() - kTallerBy},
-                        Qt::Vertical);
-    settle();
+    dragLineUnderNavigator(window.get(), kTallerBy);
     ASSERT_GT(navigator->height(), leastHeight(navigator));
     window->command(QStringLiteral("window.resetPanelLayout"))->trigger();
     settle();
@@ -157,8 +169,7 @@ TEST_F(PanelLayoutTest, ResetPanelLayoutPutsTheNavigatorBackAtItsLeastHeight) {
 // Feedback: "If the user changes panel sizes, they should be remembered on next start."
 TEST_F(PanelLayoutTest, PanelSizesComeBackAfterClosingAndStartingAgain) {
     QDockWidget* navigator = dock("navigatorDock");
-    QDockWidget* layers = dock("layersDock");
-    window->resizeDocks({navigator, layers}, {navigator->height() + kTallerBy, layers->height() - kTallerBy}, Qt::Vertical);
+    dragLineUnderNavigator(window.get(), kTallerBy);
     window->resizeDocks({navigator, dock("colorDock")}, {navigator->width() + kWiderBy, dock("colorDock")->width() + kWiderBy},
                         Qt::Horizontal);
     settle();
@@ -172,4 +183,44 @@ TEST_F(PanelLayoutTest, PanelSizesComeBackAfterClosingAndStartingAgain) {
         EXPECT_NEAR(dock(kDocks[i])->width(), left[i].width(), kSizeSlack) << kDocks[i];
         EXPECT_NEAR(dock(kDocks[i])->height(), left[i].height(), kSizeSlack) << kDocks[i];
     }
+}
+
+// A navigator left at its least height (as it starts) comes back at exactly that height, each time. Before, it came back
+// 11 px taller: its column is briefly shorter while the window first opens, and Qt shared the regrowth out among the panels.
+TEST_F(PanelLayoutTest, ANavigatorAtItsLeastHeightComesBackAtThatHeight) {
+    const int left = dock("navigatorDock")->height();
+    ASSERT_EQ(left, leastHeight(dock("navigatorDock")));
+    for (int restart = 0; restart < 2; ++restart) {
+        ASSERT_TRUE(window->close());
+        window.reset();
+        open();
+        EXPECT_EQ(dock("navigatorDock")->height(), left) << "restart " << restart;
+    }
+}
+
+TEST_F(PanelLayoutTest, ANavigatorMadeTallerComesBackAtThatHeight) {
+    QDockWidget* navigator = dock("navigatorDock");
+    dragLineUnderNavigator(window.get(), kTallerBy);
+    const int left = navigator->height();
+    ASSERT_GT(left, leastHeight(navigator));
+    for (int restart = 0; restart < 2; ++restart) {
+        ASSERT_TRUE(window->close());
+        window.reset();
+        open();
+        EXPECT_EQ(dock("navigatorDock")->height(), left) << "restart " << restart;
+    }
+}
+
+// A layout saved before the navigator's own height was kept: the height Qt restores stands, not the least height.
+TEST_F(PanelLayoutTest, ALayoutSavedWithoutTheNavigatorsHeightKeepsTheOneItRestores) {
+    dragLineUnderNavigator(window.get(), kTallerBy);
+    const int left = dock("navigatorDock")->height();
+    ASSERT_TRUE(window->close());
+    window.reset();
+    {
+        QSettings s = AppOptions::settings();
+        s.remove(QStringLiteral("layout/navigatorHeight"));
+    }
+    open();
+    EXPECT_NEAR(dock("navigatorDock")->height(), left, kSizeSlack);
 }
