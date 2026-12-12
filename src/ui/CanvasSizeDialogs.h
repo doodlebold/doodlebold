@@ -25,7 +25,9 @@ class Document;
 struct CanvasPicture {
     QImage thumbnail;   // the composited picture, small
     QImage centre;      // its middle at full size, for Image Size's sample of the resampling
-    Backdrop backdrop;  // what shows where the layers are empty, as the Background setting has it
+    // What shows where the layers are empty, as the Background setting has it, with the current canvas's squares: the composite
+    // shows those, so room added around it continues them.
+    Backdrop backdrop;
 };
 CanvasPicture canvasPicture(const QImage& composite, const Backdrop& backdrop);
 

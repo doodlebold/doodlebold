@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QRgb>
+#include <QSize>
 #include <QString>
 
 #include <optional>
@@ -9,7 +10,7 @@
 namespace doodlebold {
 
 // What is seen behind a transparent canvas: one flat colour, or a checkerboard of square-pixel squares alternating between a
-// and b (a at (0, 0)), anchored to canvas pixels.
+// and b (a at (0, 0)), anchored to canvas pixels. The squares grow with the canvas (CanvasBackground::backdrop).
 struct Backdrop {
     QRgb a = 0xffffffff;
     QRgb b = 0xffffffff;
@@ -48,7 +49,8 @@ struct CanvasBackground {
 
     bool isTransparent() const { return mode >= BackgroundMode::TransparencyBrightChecker; }
     QColor paperColor() const;
-    Backdrop backdrop() const;
+    // What shows behind a canvas of `canvas` pixels: a checker mode's squares grow with its longer side.
+    Backdrop backdrop(const QSize& canvas) const;
 
     bool operator==(const CanvasBackground&) const = default;
 };

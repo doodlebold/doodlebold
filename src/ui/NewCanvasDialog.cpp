@@ -76,7 +76,8 @@ QPixmap backgroundPreview(const CanvasBackground& background, QSize size, qreal 
     const int cell = std::max(1, qRound(kSwatchChecker * pixelRatio));
     QPixmap pixmap(area.size());
     QPainter p(&pixmap);
-    const Backdrop backdrop = background.backdrop();
+    // Only its colours, and whether it is a checkerboard: the swatch draws squares of its own size.
+    const Backdrop backdrop = background.backdrop(QSize());
     if (backdrop.square > 0) {
         components::paintChecker(p, area, cell, backdrop.a, backdrop.b);
     } else {

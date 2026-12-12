@@ -1,5 +1,6 @@
 #include "core/document/Document.h"
 #include "core/layers/Compositor.h"
+#include "core/transform/Resample.h"
 #include "../SignalCounter.h"
 
 #include <QUndoStack>
@@ -75,7 +76,7 @@ TEST(CanvasBackground, PaperColorsFollowTheMode) {
 TEST(CanvasBackground, CheckerboardAlternatesAndAnchorsAtTheCorner) {
     CanvasBackground b;
     b.mode = BackgroundMode::TransparencyBrightChecker;
-    const Backdrop bright = b.backdrop();
+    const Backdrop bright = b.backdrop(QSize(40, 40));
     ASSERT_GT(bright.square, 0);
     EXPECT_NE(bright.a, bright.b);
     const int s = bright.square;
@@ -87,14 +88,14 @@ TEST(CanvasBackground, CheckerboardAlternatesAndAnchorsAtTheCorner) {
     EXPECT_EQ(bright.at(5 * s + 1, 3 * s + 2), bright.a);
     EXPECT_EQ(bright.at(5 * s, 4 * s), bright.b);
     b.mode = BackgroundMode::TransparencyDarkChecker;
-    const Backdrop dark = b.backdrop();
+    const Backdrop dark = b.backdrop(QSize(40, 40));
     EXPECT_NE(dark, bright);
     EXPECT_LT(qGray(dark.a), qGray(bright.a));
     EXPECT_LT(qGray(dark.b), qGray(bright.b));
     EXPECT_GT(bright.square, 0);
     EXPECT_EQ(dark.square, bright.square);
     b.mode = BackgroundMode::TransparencyBlack;
-    const Backdrop flat = b.backdrop();
+    const Backdrop flat = b.backdrop(QSize(40, 40));
     EXPECT_EQ(flat.square, 0);
     EXPECT_EQ(flat.at(0, 0), QColor(Qt::black).rgb());
     EXPECT_EQ(flat.at(77, 13), QColor(Qt::black).rgb());
@@ -134,7 +135,7 @@ TEST(CanvasDisplay, TransparencyWhiteShowsFlatWhiteButTheDocumentIsTransparent) 
 TEST(CanvasDisplay, CheckerboardsShowThroughTransparentPixels) {
     for (const BackgroundMode mode : {BackgroundMode::TransparencyBrightChecker, BackgroundMode::TransparencyDarkChecker}) {
         CanvasBackground b{mode};
-        const Backdrop pattern = b.backdrop();
+        const Backdrop pattern = b.backdrop(QSize(40, 40));
         Document doc(QSize(40, 40), b, 72.0);
         addProbeLayer(doc);
         for (const QPoint p : {QPoint(0, 0), QPoint(pattern.square, 0), QPoint(0, pattern.square),
@@ -175,7 +176,7 @@ TEST(CanvasDisplay, ChangingTheBackgroundRecompositesEverythingAndIsUndoable) {
     EXPECT_EQ(doc.background(), dark);
     EXPECT_EQ(background.count(), 1);
     EXPECT_GE(image.count(), 1);
-    EXPECT_EQ(doc.projection().pixel(0, 0), dark.backdrop().a);
+    EXPECT_EQ(doc.projection().pixel(0, 0), dark.backdrop(doc.size()).a);
     EXPECT_EQ(doc.undoStack()->count(), steps + 1) << "changing the background is an edit";
     EXPECT_TRUE(doc.isModified());
     EXPECT_EQ(doc.undoStack()->undoText(), QStringLiteral("Canvas Background"));
@@ -191,7 +192,7 @@ TEST(CanvasDisplay, ChangingTheBackgroundRecompositesEverythingAndIsUndoable) {
     EXPECT_EQ(background.count(), 2);
     ASSERT_TRUE(doc.redo().ok());
     EXPECT_EQ(doc.background(), dark);
-    EXPECT_EQ(doc.projection().pixel(0, 0), dark.backdrop().a);
+    EXPECT_EQ(doc.projection().pixel(0, 0), dark.backdrop(doc.size()).a);
 }
 
 TEST(CanvasDisplay, SwitchingBetweenOpaqueModesChangesThePaper) {
@@ -218,4 +219,53 @@ TEST(DocumentResolution, DefaultsTo72AndTravelsWithTheContent) {
     EXPECT_DOUBLE_EQ(copy.resolution(), 350.0);
     EXPECT_EQ(copy.background(), content.background());
     EXPECT_EQ(copy.projection().pixelColor(0, 0), QColor(Qt::black));
+}
+
+TEST(CanvasBackground, CheckerSquaresGrowWithTheCanvasLongerSide) {
+    const CanvasBackground b{BackgroundMode::TransparencyBrightChecker};
+    const auto square = [&](int w, int h) { return b.backdrop(QSize(w, h)).square; };
+    EXPECT_EQ(square(40, 40), 10) << "a small canvas keeps the smallest square";
+    EXPECT_EQ(square(1000, 1000), 10);
+    EXPECT_EQ(square(1049, 300), 10);
+    EXPECT_EQ(square(1050, 300), 11) << "past 1000 px the square is the longer side / 100, rounded";
+    EXPECT_EQ(square(4000, 3000), 40);
+    EXPECT_EQ(square(3000, 8000), 80) << "the longer side, whichever it is";
+    EXPECT_EQ(square(15000, 15000), 150);
+    EXPECT_EQ(CanvasBackground{BackgroundMode::TransparencyDarkChecker}.backdrop(QSize(15000, 15000)).square, 150);
+    EXPECT_EQ(CanvasBackground{BackgroundMode::TransparencyWhite}.backdrop(QSize(15000, 15000)).square, 0) << "flat stays flat";
+}
+
+TEST(CanvasDisplay, CheckerSquaresFollowCanvasSizeImageSizeAndUndo) {
+    Document doc(QSize(1000, 1000), CanvasBackground{BackgroundMode::TransparencyBrightChecker}, 72.0);
+    const Backdrop small = doc.background().backdrop(doc.size());
+    ASSERT_EQ(small.square, 10);
+    const auto squareShown = [&](int square) {
+        const QImage& shownImage = doc.projection();
+        return shownImage.pixel(square - 1, 0) == small.a && shownImage.pixel(square, 0) == small.b;
+    };
+    EXPECT_TRUE(squareShown(10));
+
+    ASSERT_TRUE(doc.resizeCanvas(QSize(2000, 1500), Qt::AlignLeft | Qt::AlignTop).ok());
+    EXPECT_EQ(doc.background().backdrop(doc.size()).square, 20);
+    EXPECT_TRUE(squareShown(20)) << "Canvas Size";
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_TRUE(squareShown(10)) << "undoing Canvas Size";
+    ASSERT_TRUE(doc.redo().ok());
+    EXPECT_TRUE(squareShown(20)) << "redoing Canvas Size";
+
+    ASSERT_TRUE(doc.scaleImage(QSize(3000, 2250), transform::ScaleFilter::Bilinear).ok());
+    EXPECT_TRUE(squareShown(30)) << "Image Size";
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_TRUE(squareShown(20)) << "undoing Image Size";
+}
+
+TEST(CanvasDisplay, ZoomedOutPictureShowsTheGrownSquares) {
+    Document doc(QSize(4000, 4000), CanvasBackground{BackgroundMode::TransparencyDarkChecker}, 72.0);
+    const Backdrop pattern = doc.background().backdrop(doc.size());
+    ASSERT_EQ(pattern.square, 40);
+    constexpr int kLevel = 3;  // 8 canvas pixels to a picture pixel, as a view zoomed out to 12.5 % takes
+    constexpr int kBlock = 1 << kLevel;
+    const QImage reduced = doc.reducedDisplayImage(kLevel).copy();
+    for (const QPoint p : {QPoint(0, 0), QPoint(4, 0), QPoint(5, 0), QPoint(5, 5), QPoint(9, 4), QPoint(499, 3)})
+        EXPECT_EQ(reduced.pixel(p), pattern.at(p.x() * kBlock + kBlock / 2, p.y() * kBlock + kBlock / 2)) << p.x() << "," << p.y();
 }
