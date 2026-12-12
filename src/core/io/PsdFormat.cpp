@@ -8,10 +8,13 @@
 #include <QSet>
 
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cmath>
 #include <cstring>
 #include <new>
+#include <utility>
+#include <vector>
 
 namespace doodlebold {
 
@@ -795,6 +798,28 @@ void collectCutLayers(const LayerNode& node, QStringList& names) {
         collectCutLayers(child, names);
 }
 
+// A pass over fewer pixels than this (a 600 px square's) runs on the calling thread: starting the workers, a thread each, costs about
+// 0.4 ms a pass, more than they save on a small layer. Measured on 16 threads, saving 100 layers of a square patch each (ms, all on
+// the calling thread / all on the workers): 50 px 93 / 222, 350 px 144 / 284, 450 px 200 / 279, 500 px 273 / 294, 600 px 326 / 337,
+// 700 px 431 / 373, 1000 px 776 / 455.
+constexpr std::int64_t kPixelsForWorkers = 600 * 600;
+
+// f(i) for every i < n, on the workers when the pass covers kPixelsForWorkers or more.
+template <typename F> void overRows(std::int64_t pixels, int n, F&& f) {
+    if (pixels < kPixelsForWorkers) {
+        for (int i = 0; i < n; ++i)
+            f(i);
+        return;
+    }
+    parallelFor(n, std::forward<F>(f));
+}
+
+// The row of tiles holding pixel row y, for rows above the canvas too.
+int tileRowOf(int y) {
+    return y >= 0 ? y / Tile::kSize : -((-y + Tile::kSize - 1) / Tile::kSize);
+}
+
+// A row of tiles to each worker: it clears its rows of the planes, then fills them from its tiles.
 Planes extractPlanes(const TiledImage& img) {
     Planes p;
     p.rect = img.contentBounds(true);
@@ -804,37 +829,52 @@ Planes extractPlanes(const TiledImage& img) {
         p.rect &= img.rect();
     if (p.rect.isEmpty())
         return p;
-    const std::size_t n = static_cast<std::size_t>(p.rect.width()) * static_cast<std::size_t>(p.rect.height());
-    for (QByteArray& q : p.plane)
-        q = QByteArray(static_cast<qsizetype>(n), '\0');
-    constexpr int kT = Tile::kSize;
-    for (const auto& [coord, tile] : img.tiles()) {
-        if (!tile)
-            continue;
-        const QRect part = coord.pixelRect().intersected(p.rect);
-        for (int y = part.top(); y <= part.bottom(); ++y)
-            for (int x = part.left(); x <= part.right(); ++x) {
-                const Channel* c = tile->at(x - coord.x * kT, y - coord.y * kT);
-                const int a = c[3];
-                const std::size_t i = static_cast<std::size_t>(y - p.rect.top()) * static_cast<std::size_t>(p.rect.width()) +
-                                      static_cast<std::size_t>(x - p.rect.left());
-                if (a == 0)
-                    continue;
-                for (int ch = 0; ch < 3; ++ch)
-                    p.plane[ch][static_cast<qsizetype>(i)] = static_cast<char>(std::min(255, (c[ch] * 255 + a / 2) / a));
-                p.plane[3][static_cast<qsizetype>(i)] = static_cast<char>(toUnorm8(a));
-            }
+    const std::size_t width = static_cast<std::size_t>(p.rect.width());
+    const std::size_t n = width * static_cast<std::size_t>(p.rect.height());
+    std::array<char*, 4> plane{};
+    for (std::size_t ch = 0; ch < plane.size(); ++ch) {
+        p.plane[ch] = QByteArray(static_cast<qsizetype>(n), Qt::Uninitialized);
+        plane[ch] = p.plane[ch].data();
     }
+    const int firstRow = tileRowOf(p.rect.top());
+    std::vector<std::vector<std::pair<TileCoord, const Tile*>>> byRow(static_cast<std::size_t>(tileRowOf(p.rect.bottom()) - firstRow + 1));
+    for (const auto& [coord, tile] : img.tiles())
+        if (tile && coord.pixelRect().intersects(p.rect))
+            byRow[static_cast<std::size_t>(coord.y - firstRow)].emplace_back(coord, tile.get());
+    constexpr int kT = Tile::kSize;
+    overRows(static_cast<std::int64_t>(n), static_cast<int>(byRow.size()), [&](int row) {
+        const int top = std::max(p.rect.top(), (firstRow + row) * kT), bottom = std::min(p.rect.bottom(), (firstRow + row) * kT + kT - 1);
+        for (char* q : plane)
+            std::memset(q + static_cast<std::size_t>(top - p.rect.top()) * width, 0, static_cast<std::size_t>(bottom - top + 1) * width);
+        for (const auto& [coord, tile] : byRow[static_cast<std::size_t>(row)]) {
+            const QRect part = coord.pixelRect().intersected(p.rect);
+            for (int y = part.top(); y <= part.bottom(); ++y)
+                for (int x = part.left(); x <= part.right(); ++x) {
+                    const Channel* c = tile->at(x - coord.x * kT, y - coord.y * kT);
+                    const int a = c[3];
+                    const std::size_t i = static_cast<std::size_t>(y - p.rect.top()) * width + static_cast<std::size_t>(x - p.rect.left());
+                    if (a == 0)
+                        continue;
+                    for (std::size_t ch = 0; ch < 3; ++ch)
+                        plane[ch][i] = static_cast<char>(std::min(255, (c[ch] * 255 + a / 2) / a));
+                    plane[3][i] = static_cast<char>(toUnorm8(a));
+                }
+        }
+    });
     return p;
 }
 
+// Each row is packed on the workers, then the counts and the rows are laid down in order.
 QByteArray rleChannel(const QByteArray& plane, int w, int h, bool large) {
+    std::vector<QByteArray> packed(static_cast<std::size_t>(h));
+    const auto* data = reinterpret_cast<const std::uint8_t*>(plane.constData());
+    overRows(std::int64_t{w} * h, h, [&](int y) {
+        packed[static_cast<std::size_t>(y)] = psd::packBitsRow(data + static_cast<std::size_t>(y) * static_cast<std::size_t>(w), w);
+    });
     ByteWriter counts(ByteOrder::Big);
     ByteWriter rows(ByteOrder::Big);
     counts.u16(1);
-    for (int y = 0; y < h; ++y) {
-        const QByteArray row = psd::packBitsRow(
-            reinterpret_cast<const std::uint8_t*>(plane.constData()) + static_cast<std::size_t>(y) * static_cast<std::size_t>(w), w);
+    for (const QByteArray& row : packed) {
         if (large)
             counts.u32(static_cast<std::uint32_t>(row.size()));
         else
@@ -865,11 +905,19 @@ struct MaskPlane {
     QByteArray plane;
 };
 
+// The bounds are found a row of tiles to each worker and joined; the plane is filled a row to each.
 MaskPlane extractMask(const SelectionMask& mask) {
     MaskPlane m;
-    int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
-    std::array<std::uint16_t, SelectionTile::kSize> row{};
-    for (int ty = 0; ty < mask.tilesY(); ++ty)
+    struct Bounds {
+        int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
+    };
+    std::vector<Bounds> byRow(static_cast<std::size_t>(mask.tilesY()));
+    // It reads every place but the full tiles', inside the canvas.
+    const std::int64_t fullTiles = static_cast<std::int64_t>(mask.tiles().size()) - mask.allocated() / std::int64_t{sizeof(SelectionTile)};
+    const std::int64_t read = std::int64_t{mask.size().width()} * mask.size().height() - fullTiles * SelectionTile::kValues;
+    overRows(read, mask.tilesY(), [&](int ty) {
+        Bounds& b = byRow[static_cast<std::size_t>(ty)];
+        std::array<std::uint16_t, SelectionTile::kSize> row{};
         for (int tx = 0; tx < mask.tilesX(); ++tx) {
             if (SelectionMask::isFull(mask.tile(tx, ty)))
                 continue;
@@ -878,22 +926,27 @@ MaskPlane extractMask(const SelectionMask& mask) {
                 mask.row(y, r.left(), r.width(), row.data());
                 for (int x = 0; x < r.width(); ++x)
                     if (row[std::size_t(x)] != SelectionMask::kOne) {
-                        x0 = std::min(x0, r.left() + x), x1 = std::max(x1, r.left() + x);
-                        y0 = std::min(y0, y), y1 = std::max(y1, y);
+                        b.x0 = std::min(b.x0, r.left() + x), b.x1 = std::max(b.x1, r.left() + x);
+                        b.y0 = std::min(b.y0, y), b.y1 = std::max(b.y1, y);
                     }
             }
         }
-    if (x1 < x0)
+    });
+    Bounds all;
+    for (const Bounds& b : byRow)
+        all = {std::min(all.x0, b.x0), std::min(all.y0, b.y0), std::max(all.x1, b.x1), std::max(all.y1, b.y1)};
+    if (all.x1 < all.x0)
         return m;
-    m.rect = QRect(QPoint(x0, y0), QPoint(x1, y1));
+    m.rect = QRect(QPoint(all.x0, all.y0), QPoint(all.x1, all.y1));
     m.plane = QByteArray(qsizetype(m.rect.width()) * m.rect.height(), Qt::Uninitialized);
-    std::vector<std::uint16_t> values(std::size_t(m.rect.width()));
-    for (int y = m.rect.top(); y <= m.rect.bottom(); ++y) {
-        mask.row(y, m.rect.left(), m.rect.width(), values.data());
-        char* out = m.plane.data() + qsizetype(y - m.rect.top()) * m.rect.width();
+    char* plane = m.plane.data();
+    overRows(std::int64_t{m.rect.width()} * m.rect.height(), m.rect.height(), [&](int i) {
+        std::vector<std::uint16_t> values(std::size_t(m.rect.width()));
+        mask.row(m.rect.top() + i, m.rect.left(), m.rect.width(), values.data());
+        char* out = plane + qsizetype(i) * m.rect.width();
         for (int x = 0; x < m.rect.width(); ++x)
             out[x] = static_cast<char>(toUnorm8(values[std::size_t(x)]));
-    }
+    });
     return m;
 }
 
