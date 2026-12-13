@@ -167,10 +167,12 @@ public:
     // What Automatic lets animation frames keep whole, in GB (of 2^30 bytes), and the amount `values` gives, in bytes.
     static double automaticFrameMemoryGB();
     static std::int64_t frameMemoryBytes(const Values& values);
-    // Where the frame files' folder is unless one is chosen (Options › Performance › Animation frames).
+    // Where the frame files go unless a folder is chosen (Options › Performance › Animation frames): a "frames" folder beside
+    // the undo folder.
     static QString defaultFrameFolder();
-    // The folder the frame store keeps its runs in: one of its own inside the chosen folder, so its start's cleanup of crashed
-    // runs (FrameStore::removeLeftovers) never reaches the recovery copies' or the undo files' runs, wherever those are.
+    // The folder the frame store keeps its runs in: the default folder itself, or one of its own inside a chosen folder, so its
+    // start's cleanup of crashed runs (FrameStore::removeLeftovers) never reaches anything else's runs there. The recovery folder
+    // is never it or inside it (clamped).
     static QString frameStoreRoot(const Values& values);
 
 signals:

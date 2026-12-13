@@ -47,7 +47,7 @@ constexpr const char* kRecoveryFolder = "options/recoveryFolder";
 constexpr const char* kCustomFrameMemory = "options/customFrameMemory";
 constexpr const char* kCustomFrameMemoryGB = "options/customFrameMemoryGB";
 constexpr const char* kFrameFolder = "options/frameFolder";
-// The frame store's own folder inside the chosen one (frameStoreRoot).
+// The frame store's own folder inside a chosen one (frameStoreRoot).
 constexpr const char* kFrameStoreFolderName = "doodlebold-frames";
 constexpr double kBytesPerGB = 1024.0 * 1024.0 * 1024.0;
 constexpr double kLeastMemoryGB = 1.0;
@@ -112,13 +112,14 @@ QString cleanAbsolute(const QString& folder) {
     return QDir::cleanPath(QDir(QDir::fromNativeSeparators(folder.trimmed())).absolutePath());
 }
 
-// A recovery folder that is the undo folder, or inside it, would lose a crashed run's copies to the next start's cleanup of the
-// undo runs (UndoDisk::removeLeftovers), which deletes every run there whose lock is free. A folder that holds the undo folder,
-// such as the app's data folder, is safe: recovery looks only at <folder>/run-*, and the undo runs are in <folder>/undo/run-*.
-bool inUndoFolder(const QString& folder) {
-    const QString undo = cleanAbsolute(AppOptions::undoFolder());
+// A recovery folder that is the undo folder or the frame store's, or inside one, would lose a crashed run's copies to the next
+// start's cleanup of those runs (UndoDisk::removeLeftovers, FrameStore::removeLeftovers), which deletes every run there whose lock
+// is free. A folder that holds them, such as the app's data folder, is safe: recovery looks only at <folder>/run-*, and the undo
+// runs are in <folder>/undo/run-*.
+bool inFolder(const QString& folder, const QString& root) {
+    const QString r = cleanAbsolute(root);
     const QString f = cleanAbsolute(folder);
-    return f.compare(undo, kPathCase) == 0 || f.startsWith(undo + QLatin1Char('/'), kPathCase);
+    return f.compare(r, kPathCase) == 0 || f.startsWith(r + QLatin1Char('/'), kPathCase);
 }
 
 Qt::KeyboardModifier HeldKeys::* partnerOf(Qt::KeyboardModifier HeldKeys::* member) {
@@ -177,15 +178,16 @@ AppOptions::Values AppOptions::clamped(Values v) {
     v.uiSize = std::clamp(v.uiSize, kLeastUiSize, kMostUiSize);
     v.recoveryMinutes = std::clamp(v.recoveryMinutes, kLeastRecoveryMinutes, kMostRecoveryMinutes);
     v.recoveryCopiesKept = std::clamp(v.recoveryCopiesKept, kLeastRecoveryCopiesKept, kMostRecoveryCopiesKept);
-    if (v.recoveryFolder.trimmed().isEmpty() || inUndoFolder(v.recoveryFolder))
+    if (v.frameFolder.trimmed().isEmpty())
+        v.frameFolder = defaultFrameFolder();
+    if (v.recoveryFolder.trimmed().isEmpty() || inFolder(v.recoveryFolder, undoFolder()) ||
+        inFolder(v.recoveryFolder, frameStoreRoot(v)))
         v.recoveryFolder = defaultRecoveryFolder();
     const double most = std::max(kLeastMemoryGB, std::floor(machineMemoryGB() / kMemoryStepGB) * kMemoryStepGB);
     if (v.customMemoryGB > 0.0)
         v.customMemoryGB = std::clamp(std::round(v.customMemoryGB / kMemoryStepGB) * kMemoryStepGB, kLeastMemoryGB, most);
     if (v.customFrameMemoryGB > 0.0)
         v.customFrameMemoryGB = std::clamp(std::round(v.customFrameMemoryGB / kMemoryStepGB) * kMemoryStepGB, kLeastMemoryGB, most);
-    if (v.frameFolder.trimmed().isEmpty())
-        v.frameFolder = defaultFrameFolder();
     return v;
 }
 
@@ -229,12 +231,17 @@ std::int64_t AppOptions::frameMemoryBytes(const Values& v) {
     return std::int64_t(gb * kBytesPerGB);
 }
 
+// Beside the undo folder, on every system (decided 2026-12-13): the temporary folder was asked for first, but on Linux it is
+// often a RAM disk (tmpfs), where frames "on disk" would stay in RAM.
 QString AppOptions::defaultFrameFolder() {
-    return QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/frames");
 }
 
 QString AppOptions::frameStoreRoot(const Values& v) {
-    return cleanAbsolute(v.frameFolder) + QLatin1Char('/') + QLatin1String(kFrameStoreFolderName);
+    const QString folder = cleanAbsolute(v.frameFolder);
+    if (folder.compare(cleanAbsolute(defaultFrameFolder()), kPathCase) == 0)
+        return folder;  // the store's own already
+    return folder + QLatin1Char('/') + QLatin1String(kFrameStoreFolderName);
 }
 
 AppOptions::AppOptions(QObject* parent) : QObject(parent) {

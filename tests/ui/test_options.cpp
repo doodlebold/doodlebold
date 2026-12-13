@@ -24,6 +24,7 @@
 #include <QGuiApplication>
 #include <QDialogButtonBox>
 #include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -1041,6 +1042,8 @@ TEST_F(OptionsTest, TheHoldTimeIsOffWithQuickShapesAndTheOptionsReachTheCanvas) 
 TEST_F(OptionsTest, TheAnimationFramesMemoryAndFolderAreKept) {
     EXPECT_EQ(window->frameStore()->budget(), AppOptions::frameMemoryBytes(window->options()->values()));
     EXPECT_EQ(window->options()->values().frameFolder, AppOptions::defaultFrameFolder());
+    EXPECT_EQ(AppOptions::defaultFrameFolder(), QFileInfo(AppOptions::undoFolder()).path() + QStringLiteral("/frames"));
+    EXPECT_EQ(AppOptions::frameStoreRoot(window->options()->values()), AppOptions::defaultFrameFolder());
     QTemporaryDir chosen;
     OptionsDialog* dlg = openOptions();
     ASSERT_TRUE(dlg);
@@ -1063,4 +1066,12 @@ TEST_F(OptionsTest, TheAnimationFramesMemoryAndFolderAreKept) {
     EXPECT_DOUBLE_EQ(saved.customFrameMemoryGB, 2.0);
     EXPECT_EQ(saved.frameFolder, chosen.path());
     EXPECT_EQ(AppOptions::frameStoreRoot(saved), chosen.path() + QStringLiteral("/doodlebold-frames"));
+}
+
+// The start deletes the frame store's runs a crash left, so the recovery copies are never kept in its folder.
+TEST_F(OptionsTest, TheFrameFolderAsRecoveryFolderGivesTheDefaultBack) {
+    AppOptions::Values v = window->options()->values();
+    v.recoveryFolder = AppOptions::defaultFrameFolder();
+    window->options()->setValues(v);
+    EXPECT_EQ(window->options()->values().recoveryFolder, AppOptions::defaultRecoveryFolder());
 }
