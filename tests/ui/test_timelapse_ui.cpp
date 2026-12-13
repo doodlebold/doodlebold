@@ -1066,6 +1066,7 @@ TEST_F(TimelapseUiTest, ExportingWritesAnMp4ThroughFfmpeg) {
     const auto& tools = test::systemFfmpeg();
     if (!tools)
         GTEST_SKIP() << "no FFmpeg on this machine";
+    test::approvePathFfmpegForTheProgram();
     QTemporaryDir dir;
     Document* doc = newCanvas();
     paintLine(*doc, 40);
@@ -1096,6 +1097,7 @@ TEST_F(TimelapseUiTest, ExportingARecordingWithoutStepsSaysSo) {
     timelapse.exportPath = QStringLiteral("/nonexistent/never.mp4");
     if (!test::systemFfmpeg())
         GTEST_SKIP() << "no FFmpeg on this machine";
+    test::approvePathFfmpegForTheProgram();
     EXPECT_FALSE(timelapse.exportTimelapse(doc));
     ASSERT_EQ(timelapse.errors.size(), 1);
     EXPECT_TRUE(timelapse.errors[0].contains(QStringLiteral("Nothing has been recorded")));
