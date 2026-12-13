@@ -17,6 +17,7 @@
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimelinePanel.h"
 #include "ui/Toast.h"
+#include "ui/UiSize.h"
 #include "ui/UsageMeters.h"
 #include "ui/ViewSelector.h"
 #include "ui/FileController.h"
@@ -644,11 +645,13 @@ void MainWindow::showOptions(bool atMemory) {
     if (CanvasView* canvas = m_tabs->currentCanvas())
         dlg->showGraphicsChoice(canvas->fastZoomedOut());
     connect(dlg, &QDialog::accepted, this, [this, dlg] {
-        const int uiSizeBefore = m_options->values().uiSize;
+        // The size a choice draws at: Automatic's is this screen's.
+        const auto drawnAt = [this](const AppOptions::Values& v) { return v.automaticUiSize ? ui_size::automatic(screen()) : v.uiSize; };
+        const int before = drawnAt(m_options->values());
         m_options->setValues(dlg->values());
         // Changed, and not back to the size this run is drawn at, which needs no restart.
-        const int uiSize = m_options->values().uiSize;
-        if (uiSize != uiSizeBefore && uiSize != Theme::uiSize())
+        const int now = drawnAt(m_options->values());
+        if (now != before && now != Theme::uiSize())
             OptionsDialog::tellUiSizeWaitsForARestart(this);
         applyKeyTable(dlg->keysPage()->table());
     });

@@ -86,7 +86,8 @@ private:
     QCheckBox* m_swapWheel = nullptr;
     QCheckBox* m_wheelAtCentre = nullptr;
     QCheckBox* m_checkForUpdates = nullptr;
-    QComboBox* m_uiSize = nullptr;  // the sizes listed, then Custom
+    QComboBox* m_uiSize = nullptr;  // Automatic, the sizes listed, then Custom
+    int m_automaticUiSize = 0;      // %, what Automatic is on this screen
     QSpinBox* m_uiSizeCustom = nullptr;  // %, typed only with Custom; it shows the listed size otherwise
     QCheckBox* m_recordNewCanvases = nullptr;
     QCheckBox* m_quickShapes = nullptr;

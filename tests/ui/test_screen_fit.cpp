@@ -1,9 +1,12 @@
 #include "ScreenshotSupport.h"
 #include "core/animation/AnimationVideo.h"
 #include "core/brush/BrushPack.h"
+#include "core/brush/BrushResources.h"
+#include "core/effects/PluginFilter.h"
 #include "core/document/Document.h"
 #include "core/effects/EffectSettings.h"
 #include "core/input/TabletStats.h"
+#include "core/io/PluginLoader.h"
 #include "core/io/RecoveryStore.h"
 #include "core/options/AppOptions.h"
 #include "core/tools/ToolBox.h"
@@ -239,9 +242,21 @@ TEST(ScreenFit, EveryWindowAndDialog) {
         report.check(QStringLiteral("Main window (maximised)"), &window);
     }
 
-    // Options, a page at a time.
+    // Options, a page at a time, with the Resources page and a Plugins page of three plugins (one with long texts).
     {
         OptionsDialog dialog(AppOptions::Values{});
+        QTemporaryDir brushes;
+        BrushResourceLibrary library(brushes.filePath(QStringLiteral("brushes")));
+        ToolBox tools;
+        dialog.addResourcesPage(&library, &tools);
+        io::FoundPlugin wordy{QStringLiteral("/plugins/libwordy.so"), QStringLiteral("aa11"), io::PluginChoice::Allowed};
+        wordy.summary = io::PluginSummary{QStringLiteral("A plugin with a rather long name"),
+                                          QStringLiteral("Opens and saves pictures in a format with a rather long description"),
+                                          QStringLiteral("https://example.com/a/rather/long/link"),
+                                          {}};
+        dialog.addPluginsPage({wordy,
+                               io::FoundPlugin{QStringLiteral("/plugins/libtwo.so"), QStringLiteral("bb22"), io::PluginChoice::Allowed},
+                               io::FoundPlugin{QStringLiteral("/plugins/libthree.so"), QStringLiteral("cc33"), io::PluginChoice::Refused}});
         dialog.show();
         auto* pages = dialog.findChild<QListWidget*>(QStringLiteral("optionsPages"));
         for (int i = 0; pages && i < pages->count(); ++i) {
@@ -273,6 +288,22 @@ TEST(ScreenFit, EveryWindowAndDialog) {
     for (const EffectSpec& effect : allEffects())
         checkDialog(report, QStringLiteral("Effects › %1").arg(QString::fromUtf8(effect.title)),
                     std::make_unique<EffectDialog>(effect.kind, QSize(2000, 1500)));
+    {
+        // A plugin's filter with the most settings a filter may have, of every kind: the tallest effect dialog.
+        std::vector<FilterSetting> settings;
+        for (unsigned i = 0; i < DOODLEBOLD_MOST_FILTER_SETTINGS; ++i) {
+            FilterSetting setting;
+            setting.kind = i % 3 == 0 ? FilterSetting::Kind::Slider : i % 3 == 1 ? FilterSetting::Kind::Check : FilterSetting::Kind::Choice;
+            setting.label = QStringLiteral("A setting with a long name %1").arg(i + 1);
+            setting.maximum = 100;
+            setting.choices = {QStringLiteral("First choice"), QStringLiteral("Second, longer choice")};
+            settings.push_back(setting);
+        }
+        auto filter = std::make_shared<PluginFilter>(
+            QStringLiteral("/plugins/libfilter.so"), QStringLiteral("filter"), QStringLiteral("A Plugin's Filter"),
+            QStringLiteral("What the filter does, in a sentence."), 0, std::move(settings), PluginFilter::Run{});
+        checkDialog(report, QStringLiteral("Effects › a plugin's filter"), std::make_unique<EffectDialog>(filter));
+    }
 
     // The timeline and animation.
     {

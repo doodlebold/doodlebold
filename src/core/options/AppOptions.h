@@ -4,6 +4,7 @@
 #include <QSettings>
 
 #include <cstdint>
+#include <optional>
 
 namespace doodlebold {
 
@@ -78,7 +79,9 @@ public:
         bool keepBrushesInMemory = true;
         bool checkForUpdatesAtStart = true;  // at most once a day, Doodlebold asks GitHub whether a newer release exists
         // Options › View: the interface's size, %, kLeastUiSize … kMostUiSize: Doodlebold draws its interface at it from the next
-        // start (Theme::setUiSize).
+        // start (Theme::setUiSize). Automatic (the default) picks it from the screen at each start instead (ui_size::automatic),
+        // and uiSize is then the size the list showed, for Custom to start from.
+        bool automaticUiSize = true;
         int uiSize = kDefaultUiSize;
         // Options › Recovery: copies of the canvases with unsaved changes, kept so a crash loses little work.
         bool saveRecoveryCopies = true;
@@ -136,8 +139,9 @@ public:
 
     static QSettings settings();
     static Values clamped(Values values);
-    // The saved interface size alone, read at start before the theme is applied and any widget is made.
-    static int savedUiSize();
+    // The saved interface size alone, read at start before the theme is applied and any widget is made: none when it is
+    // Automatic.
+    static std::optional<int> savedFixedUiSize();
     // The machine's memory and what Automatic allows, in GB (of 2^30 bytes), and the amount `values` lets painting use, in bytes.
     static double machineMemoryGB();
     static double automaticMemoryGB();

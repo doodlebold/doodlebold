@@ -12,6 +12,7 @@
 #include "ui/MainWindow.h"
 #include "ui/GlassPopups.h"
 #include "ui/OptionsDialog.h"
+#include "ui/UiSize.h"
 #include "ui/panels/LayerPanel.h"
 
 #include <QAction>
@@ -19,6 +20,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QComboBox>
+#include <QGuiApplication>
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QLabel>
@@ -80,6 +82,7 @@ AppOptions::Values everythingChanged() {
     v.altPicksColour = false;
     v.ctrlMovesLayers = false;
     v.checkForUpdatesAtStart = false;
+    v.automaticUiSize = false;
     v.uiSize = 80;
     return v;
 }
@@ -176,20 +179,23 @@ TEST_F(OptionsTest, CheckForUpdatesAtStartIsOnByDefaultAndLivesInTheViewPage) {
 }
 
 // Feedback: on a laptop's small screen the window ran off the bottom, the brush settings with it; then "allow sizes down to 25 %
-// and up to 300 %, plus Custom".
+// and up to 300 %, plus Custom". Automatic, first, picks the size from the screen at each start until a size is chosen.
 TEST_F(OptionsTest, TheUiSizeIsOnTheViewPageAndKeptForTheNextStart) {
     OptionsDialog* dlg = openOptions();
     ASSERT_TRUE(dlg);
     auto* combo = find<QComboBox>(dlg, "uiSizeCombo");
     auto* spin = find<QSpinBox>(dlg, "uiSizeSpin");
     ASSERT_TRUE(combo && spin);
+    const int automatic = ui_size::automatic(QGuiApplication::primaryScreen());
     QStringList shown;
     for (int i = 0; i < combo->count(); ++i)
         shown << combo->itemText(i);
-    EXPECT_EQ(shown, (QStringList{"50%", "75%", "90%", "100%", "125%", "150%", "200%", "300%", "Custom"}));
-    EXPECT_EQ(combo->currentText(), QStringLiteral("100%"));
+    EXPECT_EQ(shown, (QStringList{QStringLiteral("Automatic (%1%)").arg(automatic), "50%", "75%", "90%", "100%", "125%", "150%", "200%",
+                                  "300%", "Custom"}));
+    EXPECT_EQ(combo->currentIndex(), 0) << "Automatic until a size is chosen";
+    EXPECT_TRUE(dlg->values().automaticUiSize);
     EXPECT_FALSE(spin->isEnabled()) << "typed only with Custom";
-    EXPECT_EQ(spin->value(), 100);
+    EXPECT_EQ(spin->value(), automatic);
     EXPECT_EQ(spin->minimum(), 25);
     EXPECT_EQ(spin->maximum(), 300);
     auto* pages = find<QListWidget>(dlg, "optionsPages");
@@ -211,14 +217,18 @@ TEST_F(OptionsTest, TheUiSizeIsOnTheViewPageAndKeptForTheNextStart) {
     dlg->accept();
     QCoreApplication::processEvents();
     EXPECT_EQ(window->options()->values().uiSize, 63);
-    EXPECT_EQ(AppOptions::savedUiSize(), 63) << "where the next start reads it";
+    EXPECT_FALSE(window->options()->values().automaticUiSize);
+    EXPECT_EQ(AppOptions::savedFixedUiSize(), 63) << "where the next start reads it";
 
     dlg = openOptions();
     ASSERT_TRUE(dlg);
     EXPECT_EQ(find<QComboBox>(dlg, "uiSizeCombo")->currentText(), QStringLiteral("Custom")) << "a size not listed is Custom";
     EXPECT_TRUE(find<QSpinBox>(dlg, "uiSizeSpin")->isEnabled());
     EXPECT_EQ(find<QSpinBox>(dlg, "uiSizeSpin")->value(), 63);
-    dlg->reject();
+    find<QComboBox>(dlg, "uiSizeCombo")->setCurrentIndex(0);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(AppOptions::savedFixedUiSize(), std::nullopt) << "back to Automatic: the next start picks the size again";
 }
 
 // The new size waits for the next start, so OK says so; OK with the size as it was, or back to the size this run is drawn at, says
@@ -568,6 +578,7 @@ TEST_F(OptionsTest, ValuesFollowTheControls) {
     EXPECT_FALSE(v.altPicksColour);
     EXPECT_FALSE(v.ctrlMovesLayers);
     EXPECT_FALSE(v.checkForUpdatesAtStart);
+    EXPECT_FALSE(v.automaticUiSize);
     EXPECT_EQ(v.uiSize, 80);
 
     find<QComboBox>(&dlg, "zoomedOutCombo")->setCurrentIndex(0);

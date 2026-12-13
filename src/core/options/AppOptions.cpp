@@ -39,6 +39,7 @@ constexpr const char* kCustomMemoryGB = "options/customMemoryGB";
 constexpr const char* kKeepBrushesInMemory = "options/keepBrushesInMemory";
 constexpr const char* kCheckForUpdatesAtStart = "options/checkForUpdatesAtStart";
 constexpr const char* kUiSize = "options/uiSize";
+constexpr const char* kAutomaticUiSize = "options/automaticUiSize";
 constexpr const char* kSaveRecoveryCopies = "options/saveRecoveryCopies";
 constexpr const char* kRecoveryMinutes = "options/recoveryMinutes";
 constexpr const char* kRecoveryCopiesKept = "options/recoveryCopiesKept";
@@ -180,8 +181,11 @@ AppOptions::Values AppOptions::clamped(Values v) {
     return v;
 }
 
-int AppOptions::savedUiSize() {
-    return std::clamp(settings().value(QLatin1String(kUiSize), kDefaultUiSize).toInt(), kLeastUiSize, kMostUiSize);
+std::optional<int> AppOptions::savedFixedUiSize() {
+    const QSettings s = settings();
+    if (s.value(QLatin1String(kAutomaticUiSize), Values{}.automaticUiSize).toBool())
+        return std::nullopt;
+    return std::clamp(s.value(QLatin1String(kUiSize), kDefaultUiSize).toInt(), kLeastUiSize, kMostUiSize);
 }
 
 double AppOptions::machineMemoryGB() {
@@ -235,6 +239,7 @@ AppOptions::AppOptions(QObject* parent) : QObject(parent) {
     v.customMemoryGB = s.value(QLatin1String(kCustomMemoryGB), v.customMemoryGB).toDouble();
     v.keepBrushesInMemory = s.value(QLatin1String(kKeepBrushesInMemory), v.keepBrushesInMemory).toBool();
     v.checkForUpdatesAtStart = s.value(QLatin1String(kCheckForUpdatesAtStart), v.checkForUpdatesAtStart).toBool();
+    v.automaticUiSize = s.value(QLatin1String(kAutomaticUiSize), v.automaticUiSize).toBool();
     v.uiSize = s.value(QLatin1String(kUiSize), v.uiSize).toInt();
     v.saveRecoveryCopies = s.value(QLatin1String(kSaveRecoveryCopies), v.saveRecoveryCopies).toBool();
     v.recoveryMinutes = s.value(QLatin1String(kRecoveryMinutes), v.recoveryMinutes).toInt();
@@ -276,6 +281,7 @@ void AppOptions::setValues(const Values& values) {
     s.setValue(QLatin1String(kCustomMemoryGB), v.customMemoryGB);
     s.setValue(QLatin1String(kKeepBrushesInMemory), v.keepBrushesInMemory);
     s.setValue(QLatin1String(kCheckForUpdatesAtStart), v.checkForUpdatesAtStart);
+    s.setValue(QLatin1String(kAutomaticUiSize), v.automaticUiSize);
     s.setValue(QLatin1String(kUiSize), v.uiSize);
     s.setValue(QLatin1String(kSaveRecoveryCopies), v.saveRecoveryCopies);
     s.setValue(QLatin1String(kRecoveryMinutes), v.recoveryMinutes);

@@ -1,4 +1,5 @@
 #include "ui/OptionsDialog.h"
+#include "ui/UiSize.h"
 
 #include "core/paint/StrokeMemory.h"
 #include "core/util/ProjectLinks.h"
@@ -8,6 +9,7 @@
 #include "ui/Components.h"
 #include "ui/Theme.h"
 
+#include <QGuiApplication>
 #include <QDoubleSpinBox>
 #include <QCheckBox>
 #include <QComboBox>
@@ -39,6 +41,9 @@
 namespace doodlebold {
 
 namespace {
+
+// The UI size list's Automatic entry: its item data, a size no listed entry has.
+constexpr int kAutomaticUiSizeItem = 0;
 
 // Big enough that a page's buttons show without scrolling (component metrics).
 constexpr Theme::Px kOpeningWidth{960};   // component metric, described above
@@ -285,7 +290,7 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     m_wheelAtCentre->setChecked(v.wheelZoomAtCentre);
     m_checkForUpdates->setChecked(v.checkForUpdatesAtStart);
     m_uiSizeCustom->setValue(v.uiSize);
-    const int listed = m_uiSize->findData(v.uiSize);
+    const int listed = m_uiSize->findData(v.automaticUiSize ? kAutomaticUiSizeItem : v.uiSize);
     m_uiSize->setCurrentIndex(listed >= 0 ? listed : m_uiSize->count() - 1);
     showUiSize();
     m_recordNewCanvases->setChecked(v.recordNewCanvases);
@@ -568,6 +573,8 @@ void OptionsDialog::buildUiSizeRow(QVBoxLayout* layout) {
     row->addWidget(new QLabel(tr("UI size:")));
     m_uiSize = new QComboBox;
     m_uiSize->setObjectName(QStringLiteral("uiSizeCombo"));
+    m_automaticUiSize = ui_size::automatic(QGuiApplication::primaryScreen());
+    m_uiSize->addItem(tr("Automatic (%1%)").arg(m_automaticUiSize), kAutomaticUiSizeItem);
     for (const int percent : AppOptions::kUiSizes)
         m_uiSize->addItem(QStringLiteral("%1%").arg(percent), percent);
     m_uiSize->addItem(tr("Custom"));
@@ -579,7 +586,8 @@ void OptionsDialog::buildUiSizeRow(QVBoxLayout* layout) {
     row->addWidget(m_uiSizeCustom);
     row->addStretch(1);
     layout->addLayout(row);
-    layout->addWidget(help(tr("Smaller sizes fit the panels on a small screen and leave the canvas more room; larger ones suit a "
+    layout->addWidget(help(tr("Automatic picks the size from the screen at each start: the largest that fits the window on it. "
+                              "Smaller sizes fit the panels on a small screen and leave the canvas more room; larger ones suit a "
                               "screen the desktop doesn't scale up enough. Custom takes any size from %1% to %2%. Takes effect "
                               "after Doodlebold restarts. The canvas's 100% stays the same size.")
                                .arg(AppOptions::kLeastUiSize)
@@ -587,12 +595,12 @@ void OptionsDialog::buildUiSizeRow(QVBoxLayout* layout) {
     connect(m_uiSize, &QComboBox::currentIndexChanged, this, &OptionsDialog::showUiSize);
 }
 
-// A listed size shows in the box too, greyed; Custom starts from whatever the box shows.
+// A listed size, and Automatic's, shows in the box too, greyed; Custom starts from whatever the box shows.
 void OptionsDialog::showUiSize() {
     const QVariant listed = m_uiSize->currentData();
     m_uiSizeCustom->setEnabled(!listed.isValid());
     if (listed.isValid())
-        m_uiSizeCustom->setValue(listed.toInt());
+        m_uiSizeCustom->setValue(listed.toInt() == kAutomaticUiSizeItem ? m_automaticUiSize : listed.toInt());
 }
 
 void OptionsDialog::tellUiSizeWaitsForARestart(QWidget* parent) {
@@ -738,6 +746,7 @@ AppOptions::Values OptionsDialog::values() const {
     v.swapWheelZoom = m_swapWheel->isChecked();
     v.wheelZoomAtCentre = m_wheelAtCentre->isChecked();
     v.checkForUpdatesAtStart = m_checkForUpdates->isChecked();
+    v.automaticUiSize = m_uiSize->currentData() == QVariant(kAutomaticUiSizeItem);
     v.uiSize = m_uiSizeCustom->value();
     v.recordNewCanvases = m_recordNewCanvases->isChecked();
     v.quickShapes = m_quickShapes->isChecked();

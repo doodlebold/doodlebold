@@ -198,6 +198,7 @@ add_library(doodlebold_ui STATIC
   ui/KeysPage.cpp ui/KeysPage.h
   ui/HoverWheelGuard.cpp ui/HoverWheelGuard.h
   ui/WindowFit.cpp ui/WindowFit.h
+  ui/UiSize.cpp ui/UiSize.h
   ui/Components.cpp ui/Components.h
   ui/ButtonTips.cpp ui/ButtonTips.h
   ui/QuickBar.cpp ui/QuickBar.h
