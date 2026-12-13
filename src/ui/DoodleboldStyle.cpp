@@ -33,6 +33,17 @@ constexpr Theme::PxF kSpinChevronRise{1.5};   // component metric, described abo
 // width, so the width follows the UI size for the margin to.
 constexpr Theme::Px kProgressLeastWidth{200};  // component metric, described above
 
+// How deep this thread is in Fusion's pixelMetric: Fusion works some of its sizes out from others it asks this style for (a tab's
+// icon from the small icon), so only the outermost call is scaled to the UI size.
+thread_local int fusionMetricDepth = 0;
+
+int fusionMetric(const QProxyStyle* style, QStyle::PixelMetric metric, const QStyleOption* option, const QWidget* widget) {
+    ++fusionMetricDepth;
+    const int value = style->QProxyStyle::pixelMetric(metric, option, widget);
+    --fusionMetricDepth;
+    return fusionMetricDepth == 0 ? Theme::scaled(value) : value;
+}
+
 std::vector<QStyle::SubControl> buttonsFromRight(const QStyleOptionTitleBar& bar) {
     const Qt::WindowFlags flags = bar.titleBarFlags;
     const bool minimized = bar.titleBarState & Qt::WindowMinimized;
@@ -115,21 +126,21 @@ int DoodleboldStyle::pixelMetric(PixelMetric metric, const QStyleOption* option,
     case PM_LayoutVerticalSpacing:
         if (widget && qobject_cast<const QDialog*>(widget->window()))
             return Theme::metric(metric == PM_LayoutVerticalSpacing ? Theme::Metric::FieldSpacing : Theme::Metric::FieldGap);
-        return Theme::scaled(QProxyStyle::pixelMetric(metric, option, widget));
+        return fusionMetric(this, metric, option, widget);
     case PM_LayoutLeftMargin:
     case PM_LayoutTopMargin:
     case PM_LayoutRightMargin:
     case PM_LayoutBottomMargin:
         if (qobject_cast<const QDialog*>(widget))
             return Theme::metric(Theme::Metric::DialogPadding);
-        return Theme::scaled(QProxyStyle::pixelMetric(metric, option, widget));
+        return fusionMetric(this, metric, option, widget);
     case PM_IndicatorWidth:
     case PM_IndicatorHeight:
     case PM_ExclusiveIndicatorWidth:
     case PM_ExclusiveIndicatorHeight: return kIndicatorSize;
     default:
         // Fusion's own sizes (icons, menu and frame margins, splitters, dock separators) are written for 100 %, as Theme's are.
-        return Theme::scaled(QProxyStyle::pixelMetric(metric, option, widget));
+        return fusionMetric(this, metric, option, widget);
     }
 }
 

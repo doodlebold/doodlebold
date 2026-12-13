@@ -11,6 +11,7 @@
 #include <QPainter>
 #include <QMenuBar>
 #include <QMdiSubWindow>
+#include <QStyle>
 #include <QStyleFactory>
 #include <QStyleOption>
 #include <QFile>
@@ -179,6 +180,22 @@ TEST(UiSize, LengthsAreRoundedHalfUpAndNeverUnderOnePixel) {
         EXPECT_EQ(int(Theme::kBorder), 2);  // 1.5, half up
         EXPECT_EQ(int(Theme::kIconMd), 24);
         EXPECT_DOUBLE_EQ(double(Theme::kGlyphStroke), 2.25);  // strokes are antialiased: not rounded
+    }
+}
+
+// Fusion works some of its sizes out from others it asks the style for (a tab's icon from the small icon): each is scaled once.
+TEST(UiSize, FusionsOwnSizesAreScaledOnce) {
+    test::applyTheme();
+    QWidget plain;
+    for (const QStyle::PixelMetric metric : {QStyle::PM_SmallIconSize, QStyle::PM_TabBarIconSize, QStyle::PM_ToolBarIconSize,
+                                             QStyle::PM_ScrollBarExtent, QStyle::PM_LayoutHorizontalSpacing}) {
+        int design = 0;
+        {
+            const AtUiSize size(Theme::kDesignUiSize);
+            design = plain.style()->pixelMetric(metric, nullptr, &plain);
+        }
+        const AtUiSize size(2 * Theme::kDesignUiSize);
+        EXPECT_EQ(plain.style()->pixelMetric(metric, nullptr, &plain), 2 * design) << metric;
     }
 }
 
