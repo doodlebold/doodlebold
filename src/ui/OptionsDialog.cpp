@@ -76,7 +76,6 @@ QVBoxLayout* newPage() {
     auto* layout = new QVBoxLayout;
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(Theme::kCardGap);
-    layout->setAlignment(Qt::AlignTop);
     return layout;
 }
 
@@ -223,7 +222,15 @@ QTableWidget* pluginTable(const std::vector<io::FoundPlugin>& found) {
     return table;
 }
 
-QWidget* pageOf(QLayout* layout) {
+// The page's cards at its top, unless one stretches to fill the page (a list). A stretch under them rather than the layout aligned
+// to the top: Qt caps an aligned layout at its size hint, so a card with wrapped text in a page narrower than the text's own width
+// was given less than its wrapped height.
+QWidget* pageOf(QVBoxLayout* layout) {
+    bool fills = false;
+    for (int i = 0; i < layout->count(); ++i)
+        fills = fills || layout->stretch(i) > 0;
+    if (!fills)
+        layout->addStretch(1);
     auto* page = new QWidget;
     page->setObjectName(QStringLiteral("optionsPage"));
     page->setLayout(layout);
@@ -354,6 +361,7 @@ void OptionsDialog::addPluginsPage(const std::vector<io::FoundPlugin>& found) {
     });
     footer->addWidget(openFolder, 0, Qt::AlignTop);
     body->addLayout(footer);
+    page->setStretch(0, 1);  // the list fills the page
     addPage(tr("Plugins"), pageOf(page));
 }
 
@@ -637,7 +645,7 @@ QWidget* OptionsDialog::drawingPage() {
 QWidget* OptionsDialog::buildKeysPage(const AppOptions::Values& v) {
     QVBoxLayout* page = newPage();
     m_keys = new KeysPage(v);
-    page->addWidget(m_keys);
+    page->addWidget(m_keys, 1);  // the list fills the page
     return pageOf(page);
 }
 
