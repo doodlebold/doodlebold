@@ -18,10 +18,15 @@ import subprocess
 import sys
 import tempfile
 
-# Common screens, logical px: a 1080p laptop at 150 %, 1366 x 768, 1440 x 900, 1080p at 125 %, 1080p, 1440p at 150 % and 125 %,
-# 1440p, 2560 x 1600, a 2400p panel at 200 %, and 4K at 100 %; each with a taskbar of TASKBAR px.
-SCREENS = ["1280x720", "1366x768", "1440x900", "1536x864", "1920x1080", "1707x960", "2048x1152", "2560x1440", "2560x1600",
-           "1920x1200", "3840x2160"]
+# Common screens, by the logical size a desktop's scaling makes of the panel, with the panel's own pixels and that scaling: Qt
+# draws text at the panel's pixels, so a 1080p panel at 150 % lays text out a little taller than a 1280 x 720 panel at 100 %. Each
+# has a taskbar of TASKBAR logical px.
+PANELS = {"1280x720": (1920, 1080, 1.5), "1366x768": (1366, 768, 1.0), "1440x900": (1440, 900, 1.0), "1536x864": (1920, 1080, 1.25),
+          "1920x1080": (1920, 1080, 1.0), "1707x960": (2560, 1440, 1.5), "2048x1152": (2560, 1440, 1.25),
+          "2560x1440": (2560, 1440, 1.0), "2560x1600": (2560, 1600, 1.0), "1920x1200": (3840, 2400, 2.0),
+          "3840x2160": (3840, 2160, 1.0)}
+SCREENS = list(PANELS)
+BASE_DPI = 96  # the logical DPI of a panel at 100 %
 SIZES = [50, 75, 90, 100, 125, 150, 200, 300]  # AppOptions::kUiSizes
 TIMEOUT_SECONDS = 600  # one run: every window at one screen and size
 
@@ -29,13 +34,14 @@ TIMEOUT_SECONDS = 600  # one run: every window at one screen and size
 TASKBAR = 48  # px: a taskbar at the bottom of each screen
 
 
-# The offscreen platform can't make a screen with a taskbar: the screen made is the work area, the screen less the taskbar.
+# The offscreen platform can't make a screen with a taskbar: the screen made is the work area, the panel less the taskbar. It is
+# given as a desktop gives it, in panel pixels at a logical DPI of its scaling, which Qt turns into its logical size and ratio.
 def screen_config(folder, screen):
-    width, height = (int(n) for n in screen.split("x"))
+    width, height, scaling = PANELS.get(screen) or (*(int(n) for n in screen.split("x")), 1.0)
     path = os.path.join(folder, f"screen-{screen}.json")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"screens": [{"name": screen, "x": 0, "y": 0, "width": width, "height": height - TASKBAR, "logicalDpi": 96,
-                                "logicalBaseDpi": 96, "dpr": 1.0}]}, f)
+        json.dump({"screens": [{"name": screen, "x": 0, "y": 0, "width": width, "height": height - round(TASKBAR * scaling),
+                                "logicalDpi": round(BASE_DPI * scaling), "logicalBaseDpi": BASE_DPI, "dpr": 1.0}]}, f)
     return path
 
 
