@@ -1545,10 +1545,14 @@ QImage FrameStrip::shownThumbnail(int track) const {
     return it != m_thumbs.end() ? it->second.image : QImage();
 }
 
+// A frame away from the playhead by its handle, which never changes, so drawing the timeline never reads frames back from the
+// frame store; the frame at the playhead by its layers.
 quint64 FrameStrip::contentKey(int track, int frame) const {
     const DocumentState& s = m_doc->state();
     quint64 h = 0xcbf29ce484222325ULL;
     h = mix(h, quint64(s.background.mode) << 32 | s.background.color.rgb());
+    if (const FrameHandle away = awayHandle(track, frame))
+        return mix(h, reinterpret_cast<quintptr>(away.get()));
     for (const LayerNode* n : animation_ops::ownLayers(s, track, frame))
         h = hashNode(h, *n);
     return h;
@@ -1617,18 +1621,29 @@ void FrameStrip::makeThumbnailAway(int id, Cell cell) {
         m_thumbWorker.join();  // the last one is made: it said so before it ended
     m_makingThumb = true;
     m_thumbWorker = std::thread([this, id, cell, key = contentKey(cell.track, cell.frame), generation = m_thumbGeneration,
+                                 handle = std::weak_ptr<const FrameLayers>(awayHandle(cell.track, cell.frame)),
                                  make = m_doc->cellThumbnailMaker(cell.track, cell.frame, kCellHeight * 2)] {
         const QImage image = make();
         // Run on the window's thread; the strip waits for this thread before it goes, so it's still here.
         QMetaObject::invokeMethod(
-            this, [this, id, cell, key, image, generation] { thumbnailMade(id, cell, key, image, generation); }, Qt::QueuedConnection);
+            this, [this, id, cell, key, image, generation, handle] { thumbnailMade(id, cell, key, image, generation, handle); },
+            Qt::QueuedConnection);
     });
 }
 
-void FrameStrip::thumbnailMade(int id, Cell cell, quint64 key, const QImage& image, int generation) {
+FrameHandle FrameStrip::awayHandle(int track, int frame) const {
+    const Animation& a = m_doc->animation();
+    if (track < 0 || track >= a.trackCount())
+        return nullptr;
+    const AnimationTrack& t = a.tracks[static_cast<std::size_t>(track)];
+    return frame >= 0 && frame < t.frameCount() && frame != t.current ? t.frames[static_cast<std::size_t>(frame)].layers : nullptr;
+}
+
+void FrameStrip::thumbnailMade(int id, Cell cell, quint64 key, const QImage& image, int generation,
+                               const std::weak_ptr<const FrameLayers>& handle) {
     m_makingThumb = false;
     if (generation == m_thumbGeneration) {
-        m_thumbs[id] = Thumb{key, image};
+        m_thumbs[id] = Thumb{key, image, handle};
         update(cellRect(cell.track, cell.frame).adjusted(-kRepaintReach, -kRepaintReach, kRepaintReach, kRepaintReach));
         emit thumbnailsChanged();
     }

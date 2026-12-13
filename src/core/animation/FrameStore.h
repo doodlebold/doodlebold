@@ -1,0 +1,171 @@
+#pragma once
+
+#include "core/animation/FrameLayers.h"
+#include "core/raster/TiledImage.h"
+
+#include <QObject>
+#include <QString>
+
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <list>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+namespace doodlebold {
+
+struct StoredTile;
+struct TileSum;
+struct FrameStoreBatch;
+struct FrameStoreFolder;
+struct FrameStoreCounts;
+
+// A frame's layers packed (FrameStore): the layers without their pixels, and for each layer with pixels where its tiles are in
+// the store. Every tile is packed once however many frames have it, and lives as long as one of them does.
+struct PackedFrame {
+    struct Place {
+        TileCoord at;
+        std::shared_ptr<StoredTile> tile;
+    };
+    struct Pixels {
+        std::size_t node = 0;  // which layer: its place in a walk of the layers, each before its children
+        std::vector<Place> places;
+    };
+    FrameNodes outline;
+    std::vector<Pixels> pixels;
+};
+
+// Where the layers of frames away from the playhead go when memory is short (frames-off-memory research, design part 2): one
+// store for the whole program, as UndoDisk is for the undo steps, keeping frames in three tiers.
+//   1. In memory: those used most recently, up to the budget for frames kept whole (Options › Performance › Animation frames),
+//      counted by their tiles, each once however many frames share it. The frames near the playhead are always among them:
+//      the document holds them (Document::keepNearFrames).
+//   2. Packed in RAM: every frame is packed once, on the store's own thread, as soon as it is made; past the budget, the frames
+//      used least recently let go of their layers and keep only this. Up to kPackedShare of the budget.
+//   3. On disk: past that, the oldest packed tiles go to files in the store's folder (root/run-…, run_folder), and pictures
+//      from video (8-bit tiles) go there as soon as they are packed, or they alone would fill memory.
+// The files are scratch, like the undo files: deleted when the program ends, and at the next start if it crashed. A frame's
+// packed tiles can never be let go to keep under a limit (they may be its only copy): a full disk keeps them in RAM, and the
+// store says so once (diskFull).
+//
+// The store's thread starts no job while a stroke paints, and runs at lowered priority, so painting never waits on it; painting
+// itself is never packed (the frames at the playhead are layers of the stack, not handles).
+class FrameStore : public QObject {
+    Q_OBJECT
+public:
+    // The share of the budget for frames kept whole that packed tiles may take in RAM before the oldest go to disk. A drawn
+    // frame packs to about 5 % of its size and a video frame to 10 to 25 % (research, run 2), so a quarter keeps about five
+    // times as many drawn frames packed as whole: with a quarter of a 16 GB machine's RAM as the budget, 1 GB, some three
+    // minutes of hand-drawn 1080p animation at 24 drawings a second (0.3 GB a minute) without touching the disk. Half was
+    // weighed: it would take as much RAM again as the frames kept whole for a minute or two more.
+    static constexpr double kPackedShare = 0.25;
+    // The frames each side of the playhead that the document keeps in memory on every shown track, at least: a step to the next
+    // frame shows at once. Two, or the onion skins' reach where that is more (research, design part 2).
+    static constexpr int kNearFrames = 2;
+    // How many threads unpack one frame read back, at most: the research's knee on 1080p video (4 → 8 threads read a frame 1.5×
+    // faster, 1 → 4 threads 3×).
+    static constexpr int kUnpackThreads = 8;
+    // How many threads pack one frame, at most, giving way to strokes: the same knee (undo packing of a 1080p video frame,
+    // 8 threads: 10 to 15 ms, against 73 to 112 on one).
+    static constexpr int kPackThreads = 8;
+
+    // Opens a run's folder under `root`; without one (it can't be made or locked) packed tiles all stay in RAM.
+    explicit FrameStore(const QString& root);
+    // Waits for the job running, drops the others; the folder goes once the last frame that has tiles in it does.
+    ~FrameStore() override;
+    FrameStore(const FrameStore&) = delete;
+    FrameStore& operator=(const FrameStore&) = delete;
+
+    bool isOpen() const;
+    QString runFolder() const;
+
+    // The budget for frames kept whole, in bytes; at most 0: no limit (nothing is let go).
+    void setBudget(std::int64_t wholeBytes);
+    std::int64_t budget() const;
+    std::int64_t wholeBytes() const;   // the tiles of the frames kept in memory, each counted once
+    std::int64_t packedBytes() const;  // packed tiles kept in RAM
+    std::int64_t diskBytes() const;    // packed tiles in the store's files
+
+    // The store new handles go to (FrameLayers::make); none: every frame stays in memory.
+    static void setShared(std::shared_ptr<FrameStore> store);
+    static std::shared_ptr<FrameStore> shared();
+    // Deletes the folders under `root` of runs that ended without closing.
+    static void removeLeftovers(const QString& root);
+
+    // For tests and benches: until every packing and write asked for so far is done; and a handle packed if need be and let go
+    // of at once (its layers stay in memory only while someone holds them).
+    void waitForWork();
+    void letGo(const FrameHandle& handle);
+
+signals:
+    // A frame's tiles could not be written to the store's folder (a full disk): they stay in RAM. Once a run, on the main thread.
+    void diskFull();
+
+private:
+    friend class FrameLayers;
+
+    struct Resident {
+        std::weak_ptr<const FrameLayers> handle;
+        std::vector<const Tile*> tiles;  // its tiles' addresses, alive while it is resident: it holds them
+        bool packed = false;
+    };
+
+    // A handle's layers are in memory, held by the store: the most recently used. Packed later if `packed` is false. The
+    // caller holds the handle's lock. trim() afterwards, without it.
+    void adopt(const FrameLayers& handle, const FrameNodes& nodes, bool packed);
+    void touch(const FrameLayers& handle);
+    void forget(const FrameLayers* handle);
+    bool keeps(const FrameLayers* handle) const;
+    // Lets go of the layers of the handles used least recently, past the budget, among those packed.
+    void trim();
+    void release(const Resident& r);  // under m_mutex
+
+    void packLater(std::weak_ptr<const FrameLayers> handle);
+    void packNow(const FrameHandle& handle);
+    std::shared_ptr<const PackedFrame> pack(const FrameNodes& nodes);
+    std::vector<TilePtr> packTiles(const std::vector<TilePtr>& fresh, const std::vector<TileSum>& sums,
+                                   std::vector<std::shared_ptr<StoredTile>>& stored);
+    void keepPackedWithinRam(const std::shared_ptr<FrameStoreBatch>& batch, bool toDisk);
+    void writeToDisk(const std::shared_ptr<FrameStoreBatch>& batch);
+    // The tiles of `packed` back in memory (shared with any frame that has them in memory already), as layers.
+    static FrameNodes unpack(const PackedFrame& packed, FrameStore* store);
+    void registerTile(const TilePtr& tile, const std::shared_ptr<StoredTile>& stored);
+    std::shared_ptr<StoredTile> storedOf(const TilePtr& tile, const TileSum& sum);  // under m_mutex
+
+    void send(std::function<void()> job);
+    // Returns once no stroke paints, or the store is ending.
+    void waitForStrokes();
+    void writerLoop();
+
+    std::shared_ptr<FrameStoreFolder> m_folder;
+    std::shared_ptr<FrameStoreCounts> m_counts;
+
+    mutable std::mutex m_mutex;  // the rest up to the writer's
+    std::list<Resident> m_lru;   // least recently used first
+    std::unordered_map<const FrameLayers*, std::list<Resident>::iterator> m_residentAt;
+    std::unordered_map<const Tile*, int> m_tileUses;  // by the resident handles: the budget counts each tile once
+    // Every packed tile by the address of its tile in memory. A freed and reused address is never mistaken for it: the tile's
+    // sum, or the stored tile's own weak pointer to a tile it read back, tells (storedOf).
+    std::unordered_map<const Tile*, std::weak_ptr<StoredTile>> m_byAddress;
+    std::size_t m_sweepAt = 0;  // m_byAddress's size at which entries of tiles gone are swept out
+    std::deque<std::weak_ptr<FrameStoreBatch>> m_inRam;  // packed tiles kept in RAM, oldest first
+    std::int64_t m_budget = 0;
+    bool m_toldDiskFull = false;
+    std::uint64_t m_lastBatch = 0;
+
+    // The writer: one thread of std::thread's (ThreadSanitizer follows it), running its jobs in the order sent.
+    std::mutex m_jobsMutex;
+    std::condition_variable m_wake;
+    std::condition_variable m_idle;
+    std::deque<std::function<void()>> m_jobs;
+    bool m_busy = false;
+    bool m_stopping = false;
+    std::thread m_writer;  // last: started once the rest is made
+};
+
+}

@@ -337,6 +337,7 @@ private:
     // Runs `op` on a copy of the state; on success installs the copy and pushes one undo step.
     template <typename Op> auto apply(const QString& text, Op&& op, int mergeKey = 0, LayerId mergeLayer = kNoLayer);
     void installState(DocumentState s);
+    void keepNearFrames();
     void invalidate(const QRect& rect);
     void pushUndo(QUndoCommand* command);
     void keepUndoWithinMemory();
@@ -359,6 +360,7 @@ private:
     std::shared_ptr<const TiledImage> m_videoTiles;
     quint64 m_underlayKey = 0;  // the video picture and onion skins m_display was last composited with
     QImage m_videoPicture;
+    std::vector<FrameLease> m_nearFrames;  // the frames near the playhead, held in memory (keepNearFrames)
     bool m_playing = false;
     QUndoStack m_undo;
     ViewState m_view;

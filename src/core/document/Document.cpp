@@ -1,6 +1,7 @@
 #include "core/document/Document.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/FrameStore.h"
 
 #include "core/document/DocumentCommands.h"
 #include "core/document/LayerOps.h"
@@ -119,6 +120,7 @@ Document::Document(DocumentContent content, QObject* parent)
         m_view = *content.view;
     animation_ops::normalize(m_state);
     rebuildUnderlay();
+    keepNearFrames();
     m_undo.setUndoLimit(undoSteps());
     m_frameTimer = new QTimer(this);
     m_frameTimer->setInterval(kStrokeFrameMs);
@@ -449,6 +451,7 @@ void Document::installState(DocumentState s) {
         invalidate(area);
     }
     rebuildUnderlay();
+    keepNearFrames();
     emit layersChanged();
     emit animationChanged();
     if (playhead(m_state.animation) != oldPlayhead)
@@ -459,6 +462,26 @@ void Document::installState(DocumentState s) {
         emit currentLayerChanged(m_state.current);
     if (m_state.maskTarget != oldMaskTarget)
         emit maskTargetChanged(m_state.maskTarget);
+}
+
+// The frames near the playhead on every shown track stay in memory (FrameStore::kNearFrames, or as far as the onion skins reach
+// where that is more), so stepping to the next frame never waits for the frame store to read one back.
+void Document::keepNearFrames() {
+    if (!FrameStore::shared()) {
+        m_nearFrames.clear();
+        return;
+    }
+    const Animation& a = m_state.animation;
+    const int reach = std::max({FrameStore::kNearFrames, a.view.onionBefore, a.view.onionAfter});
+    std::vector<FrameLease> near;
+    for (const AnimationTrack& t : a.tracks) {
+        if (t.hidden || !t.hasFrames() || t.current < 0)
+            continue;
+        for (int f = std::max(0, t.current - reach); f <= std::min(t.frameCount() - 1, t.current + reach); ++f)
+            if (const FrameHandle& handle = t.frames[static_cast<std::size_t>(f)].layers)
+                near.push_back(handle->read());
+    }
+    m_nearFrames = std::move(near);
 }
 
 void Document::restoreState(const DocumentState& s) {
@@ -1257,15 +1280,30 @@ QImage Document::cellThumbnail(int track, int frame, int height) const {
 std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int height) const {
     const QSize canvas = size();
     const int maxSide = std::max(1, height * std::max(canvas.width(), canvas.height()) / std::max(1, canvas.height()));
+    // A frame away from the playhead is read on the thread that makes the thumbnail, so the window never waits for the frame
+    // store to read one back.
+    const Animation& a = m_state.animation;
+    FrameHandle away;
+    if (track >= 0 && track < a.trackCount()) {
+        const AnimationTrack& t = a.tracks[static_cast<std::size_t>(track)];
+        if (frame >= 0 && frame < t.frameCount() && frame != t.current)
+            away = t.frames[static_cast<std::size_t>(frame)].layers;
+    }
     std::vector<LayerNode> nodes;
-    const auto take = [&nodes](const LayerNode& n) {
+    const auto take = [](std::vector<LayerNode>& out, const LayerNode& n) {
         if (n.props.visible)
-            nodes.push_back(n);
+            out.push_back(n);
     };
-    for (const LayerNode* n : animation_ops::ownLayers(m_state, track, frame))
-        take(*n);  // copies sharing the tiles: they keep them in memory while the thumbnail is made
-    return [nodes = std::move(nodes), canvas, maxSide, height, paper = m_state.background.paperColor()] {
-        return layerThumbnails(nodes, canvas, maxSide, height, paper);
+    if (!away)
+        for (const LayerNode* n : animation_ops::ownLayers(m_state, track, frame))
+            take(nodes, *n);  // copies sharing the tiles: they keep them in memory while the thumbnail is made
+    return [nodes = std::move(nodes), away, take, canvas, maxSide, height, paper = m_state.background.paperColor()] {
+        if (!away)
+            return layerThumbnails(nodes, canvas, maxSide, height, paper);
+        std::vector<LayerNode> held;
+        for (const LayerNode& n : *away->read())
+            take(held, n);
+        return layerThumbnails(held, canvas, maxSide, height, paper);
     };
 }
 

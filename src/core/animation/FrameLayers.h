@@ -3,9 +3,13 @@
 #include "core/layers/LayerStack.h"
 
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace doodlebold {
+
+class FrameStore;
+struct PackedFrame;
 
 using FrameNodes = std::vector<LayerNode>;
 // A frame's layers held in memory: whoever holds one keeps them there while using them (a composite, an export worker, the file
@@ -16,30 +20,45 @@ using FrameLease = std::shared_ptr<const FrameNodes>;
 // document's state (Document::apply's, the undo steps', export's and saving's). Undo steps hold whole states, so a frame's tiles
 // can only leave memory if every copy lets go of them at once: they all hold this one handle. An edit to such a frame makes a
 // new handle and leaves this one as it was.
-class FrameLayers {
+//
+// With a frame store (FrameStore::shared), the store packs every handle once, on its own thread, and lets go of the layers of
+// those used least recently past its budget; read() brings them back. Safe to use on any thread.
+class FrameLayers : public std::enable_shared_from_this<FrameLayers> {
 public:
-    // A handle holding `nodes`; none for no layers (a frame without layers has a null handle).
+    // A handle holding `nodes`, given to the frame store if there is one; none for no layers (a frame without layers has a null
+    // handle).
     static std::shared_ptr<const FrameLayers> make(FrameNodes nodes);
 
+    ~FrameLayers();
     FrameLayers(const FrameLayers&) = delete;
     FrameLayers& operator=(const FrameLayers&) = delete;
 
-    // The layers, held in memory while the lease lives.
+    // The layers, held in memory while the lease lives: read back from the store if it let go of them.
     FrameLease read() const;
 
     // What is known of the layers without reading them.
     bool holds(LayerId id) const;      // a layer or folder of them, at any depth
     int nodeCount() const { return static_cast<int>(m_ids.size()); }  // their layers and folders, at any depth
     bool hasDrawing() const { return m_hasDrawing; }
+    // Whether their layers are in memory now, for tests and the store's own accounting.
+    bool inMemory() const;
 
 private:
+    friend class FrameStore;
     struct Key {};  // only make() makes one
 
 public:
     FrameLayers(Key, FrameNodes nodes);
 
 private:
-    FrameLease m_nodes;
+    // The layers in memory, if anyone holds them.
+    FrameLease liveNodes() const;
+
+    mutable std::mutex m_mutex;  // guards the three below; taken before any of the store's own locks, never after
+    mutable FrameLease m_resident;                 // held by the store while it keeps the layers in memory
+    mutable std::weak_ptr<const FrameNodes> m_live;  // the layers in memory while anyone holds them: never two copies
+    mutable std::shared_ptr<const PackedFrame> m_packed;  // set once packed, for its whole life: letting go again is free
+    std::weak_ptr<FrameStore> m_store;
     std::vector<LayerId> m_ids;  // sorted
     bool m_hasDrawing = false;
 };

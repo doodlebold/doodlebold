@@ -267,8 +267,11 @@ private:
     QImage videoThumbnail(int index);
     void makeNextThumbnail();
     void makeThumbnailAway(int id, Cell cell);
-    void thumbnailMade(int id, Cell cell, quint64 key, const QImage& image, int generation);
+    void thumbnailMade(int id, Cell cell, quint64 key, const QImage& image, int generation,
+                       const std::weak_ptr<const FrameLayers>& handle);
     quint64 contentKey(int track, int frame) const;
+    // A track's frame's handle when the frame is away from the playhead; null at the playhead or without layers.
+    FrameHandle awayHandle(int track, int frame) const;
 
     QPointer<Document> m_doc;
     std::function<QImage(int)> m_videoPictures;
@@ -308,6 +311,9 @@ private:
     struct Thumb {
         quint64 key = 0;
         QImage image;
+        // The handle of the away frame it was made of (contentKey keys it by its address): held weakly, it keeps the address
+        // from being used again by another handle while the thumbnail is kept.
+        std::weak_ptr<const FrameLayers> handle;
     };
     std::map<int, Thumb> m_thumbs;     // by frame id
     std::vector<Cell> m_wanted;        // cells whose thumbnail is out of date, painted last

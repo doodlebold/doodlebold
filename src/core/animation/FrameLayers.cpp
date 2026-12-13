@@ -1,5 +1,7 @@
 #include "core/animation/FrameLayers.h"
 
+#include "core/animation/FrameStore.h"
+
 #include <algorithm>
 
 namespace doodlebold {
@@ -38,18 +40,63 @@ bool sameLayers(const FrameNodes& a, const std::vector<const LayerNode*>& b) {
 std::shared_ptr<const FrameLayers> FrameLayers::make(FrameNodes nodes) {
     if (nodes.empty())
         return nullptr;
-    return std::make_shared<const FrameLayers>(Key{}, std::move(nodes));
+    auto handle = std::make_shared<FrameLayers>(Key{}, std::move(nodes));
+    if (const std::shared_ptr<FrameStore> store = FrameStore::shared()) {
+        handle->m_store = store;
+        {
+            const std::scoped_lock lock(handle->m_mutex);
+            store->adopt(*handle, *handle->m_resident, false);
+        }
+        store->trim();
+    }
+    return handle;
 }
 
-FrameLayers::FrameLayers(Key, FrameNodes nodes) : m_nodes(std::make_shared<const FrameNodes>(std::move(nodes))) {
-    for (const LayerNode& n : *m_nodes)
+FrameLayers::FrameLayers(Key, FrameNodes nodes) : m_resident(std::make_shared<const FrameNodes>(std::move(nodes))) {
+    m_live = m_resident;
+    for (const LayerNode& n : *m_resident)
         collectIds(n, m_ids);
     std::ranges::sort(m_ids);
-    m_hasDrawing = std::ranges::any_of(*m_nodes, [](const LayerNode& n) { return layerHasDrawing(n); });
+    m_hasDrawing = std::ranges::any_of(*m_resident, [](const LayerNode& n) { return layerHasDrawing(n); });
 }
 
+FrameLayers::~FrameLayers() {
+    if (const std::shared_ptr<FrameStore> store = m_store.lock())
+        store->forget(this);
+}
+
+FrameLease FrameLayers::liveNodes() const {
+    return m_resident ? m_resident : m_live.lock();
+}
+
+// Brought back from the store's packed tiles when nobody holds the layers; the store then keeps them as the most recently used,
+// and lets go of others past its budget (trim, outside this handle's lock).
 FrameLease FrameLayers::read() const {
-    return m_nodes;
+    const std::shared_ptr<FrameStore> store = m_store.lock();
+    FrameLease nodes;
+    {
+        const std::scoped_lock lock(m_mutex);
+        nodes = liveNodes();
+        if (!nodes) {
+            nodes = std::make_shared<const FrameNodes>(FrameStore::unpack(*m_packed, store.get()));
+            m_live = nodes;
+        }
+        if (!store)
+            return nodes;
+        if (m_resident) {
+            store->touch(*this);
+        } else {
+            m_resident = nodes;
+            store->adopt(*this, *nodes, m_packed != nullptr);
+        }
+    }
+    store->trim();
+    return nodes;
+}
+
+bool FrameLayers::inMemory() const {
+    const std::scoped_lock lock(m_mutex);
+    return liveNodes() != nullptr;
 }
 
 bool FrameLayers::holds(LayerId id) const {
