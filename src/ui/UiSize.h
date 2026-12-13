@@ -15,8 +15,8 @@ namespace doodlebold::ui_size {
 // The main window's least size at each listed UI size (AppOptions::kUiSizes, in order), px: the largest tools/screen_fit.py
 // measured on its screens (a narrow screen wraps the tool tray into more rows, so the window is tallest there). A test checks
 // the window never needs more.
-inline constexpr QSize kMainWindowLeast[] = {{381, 473},  {570, 637},   {693, 754},   {754, 849},
-                                             {944, 1049}, {1132, 1227}, {1508, 1615}, {2259, 2387}};
+inline constexpr QSize kMainWindowLeast[] = {{381, 441},  {570, 621},   {693, 748},   {754, 849},
+                                             {944, 1065}, {1132, 1259}, {1508, 1679}, {2259, 2515}};
 static_assert(std::size(kMainWindowLeast) == std::size(AppOptions::kUiSizes));
 
 // Room left in the work area for the window's own title bar, which the desktop draws outside the window, logical px: about what
