@@ -41,7 +41,9 @@ void showNotices(QWidget* parent) {
     Theme::padDialog(layout, true);
     layout->addWidget(view);
     layout->addWidget(buttons);
-    dialog->resize(QFontMetrics(view->font()).averageCharWidth() * 90, 480);
+    constexpr int kLicenceColumns = 90;              // characters across, so the licence's lines fit
+    constexpr Theme::Px kLicenceHeight{480};         // component metric: the licence window's height
+    dialog->resize(QFontMetrics(view->font()).averageCharWidth() * kLicenceColumns, kLicenceHeight);
     dialog->open();
 }
 

@@ -59,6 +59,43 @@ constexpr int kHoldLineAlpha = 40;
 constexpr int kClipChipAlpha = 90;  // component metric, described above
 constexpr int kClipChipAlphaIdle = 60;  // component metric, described above
 
+// The strip's drawn details, px at 100 % (component metrics), each read at the UI size.
+// From this beat width cells are kGap apart; narrower ones are a pixel apart. At 34 a frame's own beat numbers fit.
+constexpr Theme::Px kGapLeastBeat{24};        // component metric, described above
+constexpr Theme::Px kPerFrameLeastBeat{34};   // component metric, described above
+constexpr Theme::Px kLabelEvery{30};          // component metric: the least room between two beat numbers of narrow cells
+constexpr Theme::Px kLeastCellWidth{2};       // component metric: a cell is never narrower
+constexpr Theme::Px kLeastClipWidth{10};      // component metric: nor a clip, which ends kClipGap short of the next beat
+constexpr Theme::Px kClipGap{2};              // component metric, described above
+constexpr Theme::Px kLeastMediaHeight{22};    // component metric: a sound or video lane at the smallest lane scale
+constexpr Theme::Px kDragStart{6};            // component metric: how far a pressed frame moves before it is dragged
+constexpr Theme::Px kClickSlop{4};            // component metric: a release this near the press is a click
+constexpr Theme::Px kHoldLineInset{4};        // component metric: a hold's line between pictures, short of the cell's ends
+constexpr Theme::Px kDotLeastCell{8};         // component metric: a video cell this wide shows its drawn-on dot
+constexpr Theme::PxF kDrawnDotInset{5.5};     // component metric: the dot's middle from the cell's top right corner
+constexpr Theme::PxF kDrawnDot{3};            // component metric: the dot's radius
+constexpr Theme::Px kBadgeLeastCell{30};      // component metric: a cell this wide shows its hold's ×N chip
+constexpr Theme::Px kBadgeRight{12};          // component metric: the chip's right edge plus its padding from the cell's
+constexpr Theme::Px kBadgeBottom{17};         // component metric: the chip's top from the cell's bottom
+constexpr Theme::Px kBadgePad{8};             // component metric: the chip's padding round its text, across
+constexpr Theme::Px kBadgeHeight{14};         // component metric: the chip's height
+constexpr Theme::Px kLoadingMost{18};         // component metric: the loading arc's largest side
+constexpr Theme::Px kLoadingInset{4};         // component metric: its room inside the cell
+constexpr Theme::Px kLoadingLeast{6};         // component metric: below this side it isn't drawn
+constexpr Theme::Px kHeldEndHeight{6};        // component metric: the bar past a shorter track's last frame
+constexpr Theme::Px kLabelTop{2};             // component metric: the beat numbers below the cells
+constexpr Theme::PxF kLabelDot{2.5};          // component metric: a drawn frame's dot beside its number, radius
+constexpr Theme::Px kWaveInset{3};            // component metric: a clip's waveform inside the clip, up and down
+constexpr Theme::Px kTrimX{4};                // component metric: a trim handle's line from the clip's end
+constexpr Theme::Px kTrimY{7};                // component metric: and from its top and bottom
+constexpr Theme::Px kTrimLeastClip{30};       // component metric: a clip this wide shows its right trim handle
+constexpr Theme::Px kNameInsetX{12};          // component metric: a clip's name chip from the clip's ends
+constexpr Theme::Px kNameInsetY{4};           // component metric: and from its top
+constexpr Theme::Px kChipPadX{8};             // component metric: the name chip's padding round its text, across
+constexpr Theme::Px kChipPadY{2};             // component metric: and up and down
+constexpr Theme::Px kDropMarkReach{2};        // component metric: the drop mark past the cells, above and below
+constexpr Theme::Px kRepaintReach{2};         // component metric: a new thumbnail's repaint past its cell (the outlines)
+
 int nextMergeKey() {
     static int key = 0x4e1d0000;
     return ++key;
@@ -278,7 +315,7 @@ int FrameStrip::labelHeight() const {
 }
 
 int FrameStrip::mediaHeight() const {
-    return std::max(22, kVideoLaneHeight * m_laneScale / 100);
+    return std::max<int>(kLeastMediaHeight, kVideoLaneHeight * m_laneScale / 100);
 }
 
 void FrameStrip::setBeatWidth(int px) {
@@ -534,10 +571,10 @@ QRect FrameStrip::cellRect(int track, int frame) const {
     if (!m_doc || frame < 0 || frame + 1 >= static_cast<int>(s.size()))
         return {};
     const auto f = static_cast<std::size_t>(frame);
-    const int gap = m_beatWidth >= 24 ? kGap : 1;
+    const int gap = m_beatWidth >= kGapLeastBeat ? kGap : 1;
     const int width = (s[f + 1] - s[f]) * m_beatWidth - gap;
     const int top = laneTop(track) + (kindOf(track) == TrackKind::Video && !collapsed(track) ? kClipInset : 0);
-    return QRect(xOfBeat(s[f]), top, std::max(2, width), cellHeightOf(track));
+    return QRect(xOfBeat(s[f]), top, std::max<int>(kLeastCellWidth, width), cellHeightOf(track));
 }
 
 QRect FrameStrip::cellRect(int frame) const {
@@ -575,7 +612,7 @@ QRect FrameStrip::soundRect(int id) const {
         return {};
     const Animation& a = m_doc->animation();
     const int track = a.indexOfTrack(c->track);
-    const int w = std::max(10, static_cast<int>(std::lround(c->playedSeconds() * a.fps * m_beatWidth)) - 2);
+    const int w = std::max<int>(kLeastClipWidth, static_cast<int>(std::lround(c->playedSeconds() * a.fps * m_beatWidth)) - kClipGap);
     const int inset = collapsed(track) ? kFoldedInset : kClipInset;
     return QRect(xOfBeat(c->startBeat), laneTop(track) + inset, w, laneHeight(track) - 2 * inset);
 }
@@ -836,7 +873,7 @@ void FrameStrip::mouseMoveEvent(QMouseEvent* event) {
     m_dragPos = pos;
     switch (m_drag) {
     case Drag::Pending:
-        if ((pos - m_pressPos).manhattanLength() >= 6)
+        if ((pos - m_pressPos).manhattanLength() >= kDragStart)
             m_drag = Drag::Move;
         update();
         break;
@@ -882,12 +919,12 @@ void FrameStrip::mouseReleaseEvent(QMouseEvent* event) {
         emit selectionChanged();
     } else if (drag == Drag::Move) {  // NOLINT(bugprone-branch-clone): see the Sounds branch below
         finishMove(pos);
-    } else if (drag == Drag::Sounds && (pos - m_pressPos).manhattanLength() < 4) {
+    } else if (drag == Drag::Sounds && (pos - m_pressPos).manhattanLength() < kClickSlop) {
         selectSound(m_dragSound);  // a click on one of several selected clips leaves it alone selected
         unpickFrames();
     } else if (drag == Drag::Sounds && m_dragFrames) {  // after the click above, so not merged with Move
         finishMove(pos);
-    } else if (drag == Drag::Box && (pos - m_pressPos).manhattanLength() < 4) {
+    } else if (drag == Drag::Box && (pos - m_pressPos).manhattanLength() < kClickSlop) {
         // A click on a beat number is a click on its frame.
         const int track = trackAtY(pos.y());
         const auto [first, last] = track >= 0 ? framesBetween(track, pos.x(), pos.x()) : std::pair{0, -1};
@@ -1100,9 +1137,10 @@ void FrameStrip::paintEvent(QPaintEvent* event) {
         const QRect box = QRect(m_pressPos, m_dragPos).normalized();
         QColor fill = Theme::color(Token::Accent);
         fill.setAlpha(60);
+        const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
         p.setPen(QPen(Theme::color(Token::Accent), Theme::kBorder));
         p.setBrush(fill);
-        p.drawRect(QRectF(box).adjusted(0.5, 0.5, -0.5, -0.5));
+        p.drawRect(QRectF(box).adjusted(half, half, -half, -half));
     }
     if ((!m_wanted.empty() || !m_wantedVideo.empty()) && !m_thumbTimer.isActive()) {
         m_thumbTimer.setInterval(0);
@@ -1166,8 +1204,9 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
     const QImage thumb = video ? (picture >= 0 ? videoThumbnail(picture) : QImage()) : thumbnail(track, frame);
     const bool loading =
         video ? picture >= 0 && thumb.isNull() && m_videoPictures : thumb.isNull() || m_wantedSet.contains(frameIdOf(a, track, frame));
+    const double half = Theme::kBorder / 2.0;  // the hold lines are crisp with their middle half their width in
     QPainterPath shape;
-    shape.addRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), Theme::kRadiusXs, Theme::kRadiusXs);
+    shape.addRoundedRect(QRectF(r).adjusted(half, half, -half, -half), Theme::kRadiusXs, Theme::kRadiusXs);
     p.save();
     p.setClipPath(shape);
     p.fillRect(r, Theme::color(Token::Window));
@@ -1179,7 +1218,8 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
         p.drawImage(QRectF(cell), thumb, coverSource(thumb, cell));
         if (b > 0) {
             p.setPen(QPen(QColor(0, 0, 0, kHoldLineAlpha), Theme::kBorder));
-            p.drawLine(QPointF(cell.left() + 0.5, cell.top() + 4), QPointF(cell.left() + 0.5, cell.bottom() - 4));
+            p.drawLine(QPointF(cell.left() + half, cell.top() + kHoldLineInset),
+                       QPointF(cell.left() + half, cell.bottom() - kHoldLineInset));
         }
     }
     if (selected && a.isAnimation() && (m_selected.size() > 1 || (m_framesPicked && !m_selectedSounds.empty()))) {
@@ -1190,18 +1230,18 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
     p.restore();
     if (thumb.isNull() && loading)
         paintLoading(p, r);
-    if (video && r.width() >= 8 && animation_ops::frameHasDrawing(m_doc->state(), track, frame)) {
+    if (video && r.width() >= kDotLeastCell && animation_ops::frameHasDrawing(m_doc->state(), track, frame)) {
         // Drawn on: a dot in its corner, as a drawn frame's beat number has.
         p.setPen(QPen(Theme::color(Token::Base), Theme::kBorder));
         p.setBrush(Theme::color(Token::Accent));
-        p.drawEllipse(QPointF(r.right() - 5.5, r.top() + 5.5), 3, 3);
+        p.drawEllipse(QPointF(r.right() - kDrawnDotInset, r.top() + kDrawnDotInset), double(kDrawnDot), double(kDrawnDot));
     }
-    if (hold > 1 && r.width() >= 30) {
+    if (hold > 1 && r.width() >= kBadgeLeastCell) {
         const QString text = QStringLiteral("×%1").arg(hold);
         const QFont f = Theme::font(Theme::TextRole::Caption);
         p.setFont(f);
         const int w = QFontMetrics(f).horizontalAdvance(text);
-        const QRect badge(r.right() - w - 12, r.bottom() - 17, w + 8, 14);
+        const QRect badge(r.right() - w - kBadgeRight, r.bottom() - kBadgeBottom, w + kBadgePad, kBadgeHeight);
         p.setPen(Qt::NoPen);
         p.setBrush(QColor::fromRgba(kChipGround));
         p.drawRoundedRect(badge, Theme::kRadiusSm, Theme::kRadiusSm);
@@ -1247,15 +1287,17 @@ void FrameStrip::paintCollapsedCell(QPainter& p, const QRect& r, bool current, b
     const QColor ring = Theme::color(Token::AccentHover);  // on the Accent fill of a selected one, as the current one has
     p.setPen(selected && m_framesChosen ? antPen(ring, kSelectedBorder) : current ? QPen(ring, kSelectedBorder) : QPen(Qt::NoPen));
     p.setBrush(Theme::color(current || selected ? Token::Accent : Token::BorderStrong));
-    p.drawRoundedRect(QRectF(r).adjusted(0.5, kFoldedInset + 0.5, -0.5, -kFoldedInset - 0.5), kFoldedRadius, kFoldedRadius);
+    const double half = Theme::kBorder / 2.0;  // as it was drawn at 100 %, scaled
+    p.drawRoundedRect(QRectF(r).adjusted(half, kFoldedInset + half, -half, -kFoldedInset - half), kFoldedRadius, kFoldedRadius);
 }
 
 // A frame or video picture still being read: a turning arc, so it doesn't just look blank.
 void FrameStrip::paintLoading(QPainter& p, const QRect& r) {
-    const int side = std::min({18, r.width() - 4, r.height() - 4});
-    if (side < 6)
+    const int side = std::min({int(kLoadingMost), r.width() - kLoadingInset, r.height() - kLoadingInset});
+    if (side < kLoadingLeast)
         return;
-    const QRectF ring(r.center().x() - side / 2.0 + 0.5, r.center().y() - side / 2.0 + 0.5, side, side);
+    const double half = Theme::kBorder / 2.0;  // as it was drawn at 100 %, scaled
+    const QRectF ring(r.center().x() - side / 2.0 + half, r.center().y() - side / 2.0 + half, side, side);
     const int turn = static_cast<int>((QDateTime::currentMSecsSinceEpoch() / 3) % 360);
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
@@ -1273,7 +1315,7 @@ void FrameStrip::paintHeldEnd(QPainter& p, int track) {
     const int total = m_doc->animation().totalBeats();
     if (end >= total)
         return;
-    const QRect bar(xOfBeat(end), cellRect(track, 0).center().y() - 3, (total - end) * m_beatWidth - kGap, 6);
+    const QRect bar(xOfBeat(end), cellRect(track, 0).center().y() - kHeldEndHeight / 2, (total - end) * m_beatWidth - kGap, kHeldEndHeight);
     QColor fill = Theme::color(Token::BorderStrong);
     fill.setAlpha(120);
     p.setPen(Qt::NoPen);
@@ -1282,13 +1324,13 @@ void FrameStrip::paintHeldEnd(QPainter& p, int track) {
 }
 
 void FrameStrip::paintLabels(QPainter& p, int track, const QRect& exposed) {
-    const int top = laneTop(track) + cellHeight() + 2;
-    if (labelHeight() == 0 || exposed.bottom() < top - 2 || exposed.top() > top + labelHeight())
+    const int top = laneTop(track) + cellHeight() + kLabelTop;
+    if (labelHeight() == 0 || exposed.bottom() < top - kLabelTop || exposed.top() > top + labelHeight())
         return;
     QFont f = Theme::font(Theme::TextRole::Caption);
     p.setFont(f);
     const QFontMetrics fm(f);
-    const bool perFrame = m_beatWidth >= 34;
+    const bool perFrame = m_beatWidth >= kPerFrameLeastBeat;
     const std::vector<int>& s = starts(track);
     const int shownFrame =
         m_doc->animation().tracks.empty() ? 0 : m_doc->animation().tracks[static_cast<std::size_t>(track)].frameAtBeat(m_doc->beat());
@@ -1315,12 +1357,12 @@ void FrameStrip::paintLabels(QPainter& p, int track, const QRect& exposed) {
         if (drawn) {
             p.setPen(Qt::NoPen);
             p.setBrush(Theme::color(Token::Accent));
-            p.drawEllipse(QPointF(x + w - 2.5, top + fm.height() / 2.0), 2.5, 2.5);
+            p.drawEllipse(QPointF(x + w - kLabelDot, top + fm.height() / 2.0), double(kLabelDot), double(kLabelDot));
         }
     }
     if (perFrame)
         return;
-    const int every = std::max(1, static_cast<int>(std::ceil(30.0 / m_beatWidth)));
+    const int every = std::max(1, static_cast<int>(std::ceil(double(kLabelEvery) / m_beatWidth)));
     const int step = every <= 2 ? 2 : every <= 5 ? 5 : ((every + 9) / 10) * 10;
     const int from = std::max(0, ((exposed.left() - kMargin) / m_beatWidth) / step * step);
     const int to = std::min(s.back() - 1, (exposed.right() - kMargin) / m_beatWidth + step);
@@ -1328,7 +1370,8 @@ void FrameStrip::paintLabels(QPainter& p, int track, const QRect& exposed) {
     for (int beat = from; beat <= to; beat += step) {
         const int x = xOfBeat(beat) + m_beatWidth / 2;
         const QString text = TimeRuler::beatLabel(beat, m_doc->animation().fps, m_showTime);
-        p.drawText(QRect(x - fm.horizontalAdvance(text), top + 2, 2 * fm.horizontalAdvance(text), fm.height()), Qt::AlignCenter, text);
+        p.drawText(QRect(x - fm.horizontalAdvance(text), top + kLabelTop, 2 * fm.horizontalAdvance(text), fm.height()), Qt::AlignCenter,
+                   text);
     }
 }
 
@@ -1342,7 +1385,8 @@ void FrameStrip::paintPlayhead(QPainter& p) {
     if (trackCount() > 1) {
         QColor fill = Theme::color(Token::Accent);
         fill.setAlpha(kPlayheadBandAlpha);
-        p.fillRect(QRect(x, top, std::max(2, m_beatWidth - (m_beatWidth >= 24 ? kGap : 1)), bottom - top), fill);
+        p.fillRect(QRect(x, top, std::max<int>(kLeastCellWidth, m_beatWidth - (m_beatWidth >= kGapLeastBeat ? kGap : 1)), bottom - top),
+                   fill);
     }
     p.setPen(QPen(Theme::color(Token::AccentHover), kPlayheadWidth));
     p.drawLine(QPointF(x, top), QPointF(x, bottom));
@@ -1362,7 +1406,8 @@ void FrameStrip::paintSoundLane(QPainter& p, int track, const QRect& exposed) {
     const QRect lane(0, laneTop(track), width(), laneHeight(track));
     p.fillRect(lane, ground);
     p.setPen(QPen(Theme::color(Token::Border), Theme::kBorder));
-    p.drawLine(QPointF(lane.left(), lane.center().y() + 0.5), QPointF(lane.right(), lane.center().y() + 0.5));
+    const double half = Theme::kBorder / 2.0;  // the line is crisp with its middle half its width below the lane's middle
+    p.drawLine(QPointF(lane.left(), lane.center().y() + half), QPointF(lane.right(), lane.center().y() + half));
     if (t.hidden)
         p.setOpacity(kHiddenOpacity);
     for (const SoundClip& c : m_doc->animation().sounds)
@@ -1390,19 +1435,19 @@ void FrameStrip::paintSound(QPainter& p, const SoundClip& clip, const QRect& exp
         p.setOpacity(opacity);
         return;
     }
-    paintWaveform(p, clip, r.adjusted(kEdgeGrip, 3, -kEdgeGrip, -3), exposed, ink);
+    paintWaveform(p, clip, r.adjusted(kEdgeGrip, kWaveInset, -kEdgeGrip, -kWaveInset), exposed, ink);
     // The ends, which trim the clip when dragged.
     p.setPen(QPen(selected ? Theme::color(Token::AccentText) : Theme::color(Token::TextMuted), Theme::kBorderStrong, Qt::SolidLine,
                   Qt::RoundCap));
-    p.drawLine(QPoint(r.left() + 4, r.top() + 7), QPoint(r.left() + 4, r.bottom() - 7));
-    if (r.width() > 30)
-        p.drawLine(QPoint(r.right() - 4, r.top() + 7), QPoint(r.right() - 4, r.bottom() - 7));
+    p.drawLine(QPoint(r.left() + kTrimX, r.top() + kTrimY), QPoint(r.left() + kTrimX, r.bottom() - kTrimY));
+    if (r.width() > kTrimLeastClip)
+        p.drawLine(QPoint(r.right() - kTrimX, r.top() + kTrimY), QPoint(r.right() - kTrimX, r.bottom() - kTrimY));
     const QFontMetrics fm(p.font());
-    const QRect name = r.adjusted(12, 4, -12, 0);
+    const QRect name = r.adjusted(kNameInsetX, kNameInsetY, -kNameInsetX, 0);
     const QString label = clip.muted ? tr("%1 · muted").arg(clip.name) : clip.name;
-    const QString text = fm.elidedText(label, Qt::ElideRight, name.width() - 8);
+    const QString text = fm.elidedText(label, Qt::ElideRight, name.width() - kChipPadX);
     if (!text.isEmpty()) {
-        const QRect chip(name.left(), name.top(), fm.horizontalAdvance(text) + 8, fm.height() + 2);
+        const QRect chip(name.left(), name.top(), fm.horizontalAdvance(text) + kChipPadX, fm.height() + kChipPadY);
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(0, 0, 0, selected ? kClipChipAlpha : kClipChipAlphaIdle));
         p.drawRoundedRect(chip, Theme::kRadiusXs, Theme::kRadiusXs);
@@ -1421,14 +1466,15 @@ void FrameStrip::paintWaveform(QPainter& p, const SoundClip& clip, const QRect& 
     const double clipLeft = xOfBeat(clip.startBeat);
     const int x0 = std::max(body.left(), exposed.left());
     const int x1 = std::min(body.right(), exposed.right());
-    const double middle = body.center().y() + 0.5;
+    const double line = Theme::kBorder / 2.0;  // each column's line is crisp with its middle half its width in
+    const double middle = body.center().y() + line;
     const double half = body.height() / 2.0;
     QVector<QLineF> lines;
     lines.reserve(std::max(0, x1 - x0 + 1));
     for (int x = x0; x <= x1; ++x) {
         const double t = clip.trimStart + (x - clipLeft) / pxPerSecond;
         const double h = std::max(0.5, half * peaks->loudest(t, t + 1.0 / pxPerSecond) / 255.0);
-        lines.append(QLineF(x + 0.5, middle - h, x + 0.5, middle + h));
+        lines.append(QLineF(x + line, middle - h, x + line, middle + h));
     }
     p.setPen(QPen(ink, Theme::kBorder));
     p.drawLines(lines);
@@ -1449,7 +1495,7 @@ void FrameStrip::paintDropMark(QPainter& p) {
             ++index;
         }
         const QRect cells = cellRect(m.track, 0);
-        p.drawLine(QPoint(x, cells.top() - 2), QPoint(x, cells.bottom() + 2));
+        p.drawLine(QPoint(x, cells.top() - kDropMarkReach), QPoint(x, cells.bottom() + kDropMarkReach));
     }
 }
 
@@ -1556,7 +1602,7 @@ void FrameStrip::thumbnailMade(int id, Cell cell, quint64 key, const QImage& ima
     m_makingThumb = false;
     if (generation == m_thumbGeneration) {
         m_thumbs[id] = Thumb{key, image};
-        update(cellRect(cell.track, cell.frame).adjusted(-2, -2, 2, 2));
+        update(cellRect(cell.track, cell.frame).adjusted(-kRepaintReach, -kRepaintReach, kRepaintReach, kRepaintReach));
         emit thumbnailsChanged();
     }
     if (m_doc && (!m_wanted.empty() || !m_wantedVideo.empty()))

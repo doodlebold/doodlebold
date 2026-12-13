@@ -47,7 +47,8 @@ void QualityBar::paintEvent(QPaintEvent*) {
     QPainter p(this);
     // The value bar's look (ValueBar, Look::Bar): the raised ground, the filled part, the value at the right, the focus ring.
     p.setRenderHint(QPainter::Antialiasing);
-    const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
+    const QRectF frame = QRectF(rect()).adjusted(half, half, -half, -half);
     const double radius = std::min<double>(Theme::kRadiusMd, height() / 2.0);
     QPainterPath clip;
     clip.addRoundedRect(frame, radius, radius);
@@ -214,7 +215,9 @@ JpegQualityDialog::JpegQualityDialog(const QImage& canvas, const ExportOptions& 
     : QDialog(parent), m_canvas(canvas), m_resolution(resolution) {
     setWindowTitle(tr("JPEG Quality"));
     setSizeGripEnabled(true);
-    resize(640, 492);
+    constexpr Theme::Px kOpeningWidth{640};   // component metric: the dialog's size when it opens
+    constexpr Theme::Px kOpeningHeight{492};  // component metric, as the width
+    resize(kOpeningWidth, kOpeningHeight);
 
     m_view = new JpegPreviewView(this);
     m_view->setObjectName(QStringLiteral("jpegPreview"));

@@ -107,7 +107,9 @@ PackImportDialog::PackImportDialog(const BrushPack& pack, QWidget* parent) : QDi
     layout->addWidget(leftOutTitle);
     layout->addWidget(m_leftOut, 1);
     layout->addWidget(buttons);
-    resize(840, 560);
+    constexpr Theme::Px kOpeningWidth{840};   // component metric: the dialog's size when it opens
+    constexpr Theme::Px kOpeningHeight{560};  // component metric, as the width
+    resize(kOpeningWidth, kOpeningHeight);
     refresh();
 }
 

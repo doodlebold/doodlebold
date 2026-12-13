@@ -18,6 +18,14 @@ namespace doodlebold {
 
 namespace {
 
+// The picture's room and the bar's, px at 100 % (component metrics): the picture's margins across and at the top, and above
+// the bar; the bar's least width and its margins from the view's sides.
+constexpr Theme::Px kPictureMarginX{24};   // component metric, described above
+constexpr Theme::Px kPictureMarginY{16};   // component metric, described above
+constexpr Theme::Px kPictureAboveBar{18};  // component metric, described above
+constexpr Theme::Px kBarLeastWidth{200};   // component metric, described above
+constexpr Theme::Px kBarMargin{16};        // component metric, described above
+
 class ReplayBar : public QWidget {
 public:
     using QWidget::QWidget;
@@ -29,8 +37,9 @@ protected:
         QColor fill = Theme::color(Theme::Token::Surface);
         fill.setAlpha(Theme::kFloatingAlpha);
         p.setBrush(fill);
+        const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
         p.setPen(QPen(Theme::color(Theme::Token::Border), Theme::kBorder));
-        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Theme::kRadiusLg, Theme::kRadiusLg);
+        p.drawRoundedRect(QRectF(rect()).adjusted(half, half, -half, -half), Theme::kRadiusLg, Theme::kRadiusLg);
     }
 };
 
@@ -175,7 +184,8 @@ QImage TimelapseReplayView::picture() {
 
 QRect TimelapseReplayView::pictureRect() const {
     const QSize canvas = m_replay.recording().finalSize();
-    const QRect free = rect().adjusted(24, 16, -24, -(m_bar->height() + kBarBottom + 18));
+    const QRect free =
+        rect().adjusted(kPictureMarginX, kPictureMarginY, -kPictureMarginX, -(m_bar->height() + kBarBottom + kPictureAboveBar));
     QSize size = canvas.isValid() ? canvas.scaled(free.size().expandedTo(QSize(1, 1)), Qt::KeepAspectRatio) : QSize();
     if (canvas.isValid() && size.width() > canvas.width())
         size = canvas;
@@ -189,7 +199,7 @@ QRect TimelapseReplayView::barRect() const {
 }
 
 void TimelapseReplayView::placeBar() {
-    const int width = std::min<int>(kBarWidth, std::max(200, this->width() - 32));
+    const int width = std::min<int>(kBarWidth, std::max<int>(kBarLeastWidth, this->width() - 2 * kBarMargin));
     m_bar->resize(width, m_bar->sizeHint().height());
     m_bar->move((this->width() - width) / 2, this->height() - kBarBottom - m_bar->height());
     m_bar->raise();

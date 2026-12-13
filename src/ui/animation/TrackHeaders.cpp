@@ -54,6 +54,16 @@ constexpr double kOffOpacity = 0.3;
 // The drawn signs (chevron, kind, speaker), px: one line width for all, as the layers panel's icons' strokes look at 18 px.
 // Chosen by eye on the redesign's screenshots. The signs' own shapes are drawn in fractions of their box.
 constexpr Theme::PxF kSignPen = Theme::kGlyphStroke;
+// How far each sign sits inside its box, px at 100 % (component metrics): the lock, the chevron, the kind (across and up and
+// down), the speaker (the same), and the video sign's play triangle (from its middle back and half its height).
+constexpr Theme::Px kLockInset{2};        // component metric, described above
+constexpr Theme::Px kChevronInset{3};     // component metric, described above
+constexpr Theme::Px kKindInsetX{1};       // component metric, described above
+constexpr Theme::Px kKindInsetY{2};       // component metric, described above
+constexpr Theme::Px kSpeakerInsetX{2};    // component metric, described above
+constexpr Theme::Px kSpeakerInsetY{3};    // component metric, described above
+constexpr Theme::Px kPlayBack{2};         // component metric, described above
+constexpr Theme::Px kPlayHalf{3};         // component metric, described above
 
 }
 
@@ -216,7 +226,7 @@ void TrackHeaders::paintRow(QPainter& p, int track) {
         (hidden ? m_hidden : m_visible).paint(&p, eyeRect(row));
     p.save();
     p.setOpacity(t && t->locked ? 1.0 : kOffOpacity);
-    m_lock.paint(&p, lockRect(row).adjusted(2, 2, -2, -2));
+    m_lock.paint(&p, lockRect(row).adjusted(kLockInset, kLockInset, -kLockInset, -kLockInset));
     p.restore();
     const QRect volume = volumeRect(track);
     if (!volume.isEmpty())
@@ -234,7 +244,7 @@ void TrackHeaders::paintRow(QPainter& p, int track) {
 
 // › open, ⌄ folded: the mock's chevron points along the row.
 void TrackHeaders::paintChevron(QPainter& p, const QRect& r, bool collapsed, const QColor& ink) const {
-    const QRectF box = QRectF(r).adjusted(3, 3, -3, -3);
+    const QRectF box = QRectF(r).adjusted(kChevronInset, kChevronInset, -kChevronInset, -kChevronInset);
     QPainterPath path;
     if (!collapsed) {
         path.moveTo(box.left() + box.width() * 0.3, box.top());
@@ -272,12 +282,13 @@ void TrackHeaders::paintThumb(QPainter& p, const QRect& r, int track, TrackKind 
     p.restore();
     p.setPen(QPen(Theme::color(Token::BorderStrong), Theme::kBorder));
     p.setBrush(Qt::NoBrush);
-    p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), kThumbRadius, kThumbRadius);
+    const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
+    p.drawRoundedRect(QRectF(r).adjusted(half, half, -half, -half), kThumbRadius, kThumbRadius);
 }
 
 // The track's kind, drawn: a frame (a picture's outline with a hill), a sound (bars of a waveform), the video (a play sign).
 void TrackHeaders::paintKind(QPainter& p, const QRect& r, TrackKind kind) const {
-    const QRectF box = QRectF(r).adjusted(1, 2, -1, -2);
+    const QRectF box = QRectF(r).adjusted(kKindInsetX, kKindInsetY, -kKindInsetX, -kKindInsetY);
     p.setPen(QPen(Theme::color(Token::TextMuted), kSignPen, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.setBrush(Qt::NoBrush);
     switch (kind) {
@@ -302,9 +313,9 @@ void TrackHeaders::paintKind(QPainter& p, const QRect& r, TrackKind kind) const 
     case TrackKind::Video: {
         p.drawRoundedRect(box, Theme::kRadiusXs, Theme::kRadiusXs);
         QPainterPath play;
-        play.moveTo(box.center().x() - 2, box.center().y() - 3);
-        play.lineTo(box.center().x() + 3, box.center().y());
-        play.lineTo(box.center().x() - 2, box.center().y() + 3);
+        play.moveTo(box.center().x() - kPlayBack, box.center().y() - kPlayHalf);
+        play.lineTo(box.center().x() + kPlayHalf, box.center().y());
+        play.lineTo(box.center().x() - kPlayBack, box.center().y() + kPlayHalf);
         play.closeSubpath();
         p.setBrush(Theme::color(Token::TextMuted));
         p.drawPath(play);
@@ -315,7 +326,7 @@ void TrackHeaders::paintKind(QPainter& p, const QRect& r, TrackKind kind) const 
 
 // A speaker; crossed out when the track is muted (hidden).
 void TrackHeaders::paintSpeaker(QPainter& p, const QRect& r, bool muted, const QColor& ink) const {
-    const QRectF box = QRectF(r).adjusted(2, 3, -2, -3);
+    const QRectF box = QRectF(r).adjusted(kSpeakerInsetX, kSpeakerInsetY, -kSpeakerInsetX, -kSpeakerInsetY);
     const double w = box.width(), h = box.height();
     QPainterPath cone;
     cone.moveTo(box.left(), box.top() + h * 0.35);

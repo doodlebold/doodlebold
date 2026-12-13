@@ -107,6 +107,7 @@ constexpr Theme::Px kSwitchInset = Theme::kSpaceHair;
 // The mark beside the chosen speed in its menu, px square: a drawn dot in the accent, again in place of the platform's tick.
 constexpr Theme::Px kMarkSize = Theme::kIconMd;
 constexpr Theme::Px kMarkRadius = Theme::kRadiusXs;
+constexpr Theme::PxF kMarkInset{2.5};  // component metric: a label mark's square inside its icon
 // The settings key of the frames-or-time choice (feedback: "the choice is saved in settings").
 const QString kShowTimeKey = QStringLiteral("timeline/showTime");
 // The Height slider in the bottom bar, px: master's width for it.
@@ -242,7 +243,8 @@ QIcon labelIcon(int label) {
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(QPen(Theme::color(Theme::Token::BorderStrong), Theme::kBorder));
     p.setBrush(label ? QBrush(track_labels::colour(label)) : QBrush(Qt::NoBrush));
-    p.drawRoundedRect(QRectF(2.5, 2.5, kMarkSize - 5, kMarkSize - 5), Theme::kRadiusXs, Theme::kRadiusXs);
+    const double inset = kMarkInset;
+    p.drawRoundedRect(QRectF(inset, inset, kMarkSize - 2 * inset, kMarkSize - 2 * inset), Theme::kRadiusXs, Theme::kRadiusXs);
     return QIcon(pixmap);
 }
 

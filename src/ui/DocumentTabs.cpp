@@ -346,7 +346,8 @@ void DocumentTabs::setTimelineHeight(int height) {
     m_timelineHeight = std::max(height, m_timelinePanel ? m_timelinePanel->minimumHeight() : 0);
     if (!m_timelineSplitter || !m_timelineShown)
         return;
-    const int total = std::max(m_timelineSplitter->height(), m_timelineHeight + 200);
+    constexpr Theme::Px kCanvasRoom{200};  // component metric: the canvas's least share above a timeline being made taller
+    const int total = std::max(m_timelineSplitter->height(), m_timelineHeight + kCanvasRoom);
     m_timelineSplitter->setSizes({total - m_timelineHeight, m_timelineHeight});
 }
 
@@ -362,7 +363,9 @@ RecordingPill* DocumentTabs::pillOf(const Document* doc) const {
 void DocumentTabs::place(QMdiSubWindow* window, const QSize& canvas) {
     const QSize area = m_area->contentsRect().size();
     const QSize frame = window->size() - window->widget()->size();
-    QSize size = (canvas + frame).boundedTo(area * 3 / 4).expandedTo(QSize(240, 180));
+    constexpr Theme::Px kLeastWidth{240};  // component metric: a new canvas window's least size
+    constexpr Theme::Px kLeastHeight{180};  // component metric, as the width
+    QSize size = (canvas + frame).boundedTo(area * 3 / 4).expandedTo(QSize(kLeastWidth, kLeastHeight));
     QPoint at = m_cascade.x() < 0 ? QPoint(0, 0) : m_cascade + QPoint(kCascadeStep, kCascadeStep);
     if (!area.isEmpty() && (at.x() + size.width() > area.width() || at.y() + size.height() > area.height()))
         at = QPoint(0, 0);

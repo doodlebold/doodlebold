@@ -4,6 +4,7 @@
 
 #include <QAbstractSpinBox>
 #include <QDialog>
+#include <QProgressDialog>
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyleOption>
@@ -17,6 +18,13 @@ namespace doodlebold {
 namespace {
 
 using Theme::Token;
+
+// The window buttons' glyphs, px at 100 %: half a glyph's side, and the step by which the restore glyph's two squares are offset.
+constexpr Theme::PxF kGlyphHalf{4.0};  // component metric, described above
+constexpr Theme::PxF kGlyphStep{2.0};  // component metric, described above
+// QProgressDialog's own least width, px at 100 % (Qt's, in its size hint): its text's margin is at most a tenth of the dialog's
+// width, so the width follows the UI size for the margin to.
+constexpr Theme::Px kProgressLeastWidth{200};  // component metric, described above
 
 std::vector<QStyle::SubControl> buttonsFromRight(const QStyleOptionTitleBar& bar) {
     const Qt::WindowFlags flags = bar.titleBarFlags;
@@ -57,7 +65,8 @@ void drawButton(QPainter* p, const QRect& r, QStyle::SubControl which, bool hove
     p->setPen(pen);
     p->setBrush(Qt::NoBrush);
     const QPointF c = QRectF(r).center();
-    constexpr double k = 4.0;
+    const double k = kGlyphHalf;
+    const double step = kGlyphStep;
     switch (which) {
     case QStyle::SC_TitleBarCloseButton:
         p->drawLine(c + QPointF(-k, -k), c + QPointF(k, k));
@@ -65,9 +74,9 @@ void drawButton(QPainter* p, const QRect& r, QStyle::SubControl which, bool hove
         break;
     case QStyle::SC_TitleBarMaxButton: p->drawRect(QRectF(c.x() - k, c.y() - k, 2 * k, 2 * k)); break;
     case QStyle::SC_TitleBarNormalButton:
-        p->drawRect(QRectF(c.x() - k, c.y() - k + 2, 2 * k - 2, 2 * k - 2));
-        p->drawPolyline(QPolygonF({c + QPointF(-k + 2, -k + 2 - 2), c + QPointF(-k + 2, -k), c + QPointF(k, -k), c + QPointF(k, k - 2),
-                                   c + QPointF(k - 2, k - 2)}));
+        p->drawRect(QRectF(c.x() - k, c.y() - k + step, 2 * k - step, 2 * k - step));
+        p->drawPolyline(QPolygonF({c + QPointF(-k + step, -k + step - step), c + QPointF(-k + step, -k), c + QPointF(k, -k),
+                                   c + QPointF(k, k - step), c + QPointF(k - step, k - step)}));
         break;
     case QStyle::SC_TitleBarMinButton: p->drawLine(c + QPointF(-k, 0), c + QPointF(k, 0)); break;
     default: break;
@@ -120,9 +129,18 @@ int DoodleboldStyle::pixelMetric(PixelMetric metric, const QStyleOption* option,
 QSize DoodleboldStyle::sizeFromContents(ContentsType type, const QStyleOption* option, const QSize& contents, const QWidget* widget) const {
     QSize size = QProxyStyle::sizeFromContents(type, option, contents, widget);
     if (type == CT_ComboBox || type == CT_SpinBox) {
-        // The density's control height: a dialog's fields are comfortable, everything else is compact.
+        // The density's control height: a dialog's fields are comfortable, everything else is compact. Fusion's own room
+        // round the contents is fixed px (written for 100 %): round a picture (a tip's) it is kept, at the UI size; round
+        // text, whose height doesn't shrink in step with the UI size, the text and the border decide only when they need
+        // more than the control's height.
         const bool inDialog = widget && qobject_cast<const QDialog*>(widget->window());
-        size.setHeight(std::max<int>(size.height(), inDialog ? Theme::comfortable::kControlMd : Theme::compact::kControlMd));
+        const int control = inDialog ? Theme::comfortable::kControlMd : Theme::compact::kControlMd;
+        // A combo given a larger icon size than the style's small icon shows pictures in it.
+        const auto* box = qstyleoption_cast<const QStyleOptionComboBox*>(option);
+        const bool picture = box && box->iconSize.height() > pixelMetric(PM_SmallIconSize, option, widget);
+        const int needed =
+            picture ? contents.height() + Theme::scaled(size.height() - contents.height()) : contents.height() + 2 * Theme::kBorder;
+        size.setHeight(std::max(needed, control));
     }
     return size;
 }
@@ -159,16 +177,17 @@ void DoodleboldStyle::drawComplexControl(ComplexControl control, const QStyleOpt
             // outline); its title is brighter.
             const QRect h = headerRect(bar->rect);  // the margin is left unpainted: what is behind shows through
             const double radius = Theme::metric(Theme::Metric::CardRadius);
+            const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
             QPainterPath card;
-            card.addRoundedRect(QRectF(h).adjusted(0.5, 0.5, -0.5, 4 * radius), radius, radius);
+            card.addRoundedRect(QRectF(h).adjusted(half, half, -half, 4 * radius), radius, radius);
             painter->save();
             painter->setClipRect(bar->rect);
             painter->setRenderHint(QPainter::Antialiasing);
-            painter->setPen(Theme::color(Token::Border));
+            painter->setPen(QPen(Theme::color(Token::Border), Theme::kBorder));
             painter->setBrush(Theme::color(Token::Surface));
             painter->drawPath(card);
             painter->restore();
-            painter->fillRect(QRect(h.left(), h.bottom(), h.width(), 1), Theme::color(Token::Border));
+            painter->fillRect(QRect(h.left(), h.bottom(), h.width(), Theme::kBorder), Theme::color(Token::Border));
             const QRect label = subControlRect(CC_TitleBar, bar, SC_TitleBarLabel, widget);
             painter->setPen(Theme::color(active ? Token::Text : Token::TextMuted));
             painter->setFont(widget ? widget->font() : painter->font());
@@ -187,7 +206,8 @@ void DoodleboldStyle::drawComplexControl(ComplexControl control, const QStyleOpt
             const bool focus = enabled && (box->state & State_HasFocus);
             painter->save();
             painter->setRenderHint(QPainter::Antialiasing);
-            const QRectF r = QRectF(box->rect).adjusted(0.5, 0.5, -0.5, -0.5);
+            const double half = Theme::kBorder / 2.0;  // the focus ring is crisp with its middle half its width inside
+            const QRectF r = QRectF(box->rect).adjusted(half, half, -half, -half);
             const double radius = std::min<double>(Theme::metric(Theme::Metric::Radius), r.height() / 2.0);
             painter->setPen(focus ? QPen(Theme::color(Token::FocusRing), Theme::kBorder) : QPen(Qt::NoPen));
             painter->setBrush(Theme::color(!enabled ? Token::AlternateBase : hover ? Token::Hover : Token::Base));
@@ -199,7 +219,8 @@ void DoodleboldStyle::drawComplexControl(ComplexControl control, const QStyleOpt
                 chevron.setJoinStyle(Qt::RoundJoin);
                 painter->setPen(chevron);
                 painter->setBrush(Qt::NoBrush);
-                painter->drawPolyline(QPolygonF({c + QPointF(-3.5, -1.5), c + QPointF(0, 2), c + QPointF(3.5, -1.5)}));
+                const double s = Theme::uiScale();  // the chevron is drawn in 100 % px about its middle
+                painter->drawPolyline(QPolygonF({c + s * QPointF(-3.5, -1.5), c + s * QPointF(0, 2), c + s * QPointF(3.5, -1.5)}));
             }
             painter->restore();
             return;
@@ -211,7 +232,8 @@ void DoodleboldStyle::drawComplexControl(ComplexControl control, const QStyleOpt
             const bool focus = enabled && (spin->state & State_HasFocus);
             painter->save();
             painter->setRenderHint(QPainter::Antialiasing);
-            const QRectF r = QRectF(spin->rect).adjusted(0.5, 0.5, -0.5, -0.5);
+            const double half = Theme::kBorder / 2.0;  // the focus ring is crisp with its middle half its width inside
+            const QRectF r = QRectF(spin->rect).adjusted(half, half, -half, -half);
             const double radius = std::min<double>(Theme::metric(Theme::Metric::RadiusSmall), r.height() / 2.0);
             painter->setPen(focus ? QPen(Theme::color(Token::FocusRing), Theme::kBorder) : QPen(Qt::NoPen));
             painter->setBrush(Theme::color(enabled ? Token::Base : Token::AlternateBase));
@@ -230,7 +252,9 @@ void DoodleboldStyle::drawComplexControl(ComplexControl control, const QStyleOpt
                 painter->setPen(chevron);
                 const QPointF c = area.center();
                 const double d = up ? -1.0 : 1.0;
-                painter->drawPolyline(QPolygonF({c + QPointF(-3, -1.5 * d), c + QPointF(0, 1.5 * d), c + QPointF(3, -1.5 * d)}));
+                const double s = Theme::uiScale();  // the chevron is drawn in 100 % px about its middle
+                painter->drawPolyline(
+                    QPolygonF({c + s * QPointF(-3, -1.5 * d), c + s * QPointF(0, 1.5 * d), c + s * QPointF(3, -1.5 * d)}));
             }
             painter->restore();
             return;
@@ -258,6 +282,12 @@ void DoodleboldStyle::drawComplexControl(ComplexControl control, const QStyleOpt
     QProxyStyle::drawComplexControl(control, option, painter, widget);
 }
 
+void DoodleboldStyle::polish(QWidget* widget) {
+    QProxyStyle::polish(widget);
+    if (auto* progress = qobject_cast<QProgressDialog*>(widget))
+        progress->setMinimumWidth(kProgressLeastWidth);
+}
+
 QPixmap DoodleboldStyle::generatedIconPixmap(QIcon::Mode mode, const QPixmap& pixmap, const QStyleOption* option) const {
     if (mode != QIcon::Disabled)
         return QProxyStyle::generatedIconPixmap(mode, pixmap, option);
@@ -278,11 +308,12 @@ void DoodleboldStyle::drawPrimitive(PrimitiveElement element, const QStyleOption
         const bool on = option->state & State_On;
         const bool partly = option->state & State_NoChange;
         const bool hover = enabled && (option->state & State_MouseOver);
-        const QRectF box = QRectF(option->rect).adjusted(0.5, 0.5, -0.5, -0.5);
+        const double half = Theme::kBorder / 2.0;  // the frame is crisp with its middle half its width inside
+        const QRectF box = QRectF(option->rect).adjusted(half, half, -half, -half);
         const QColor accent = Theme::color(enabled ? Token::Accent : Token::Border);
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
-        painter->setPen(Theme::color(hover ? Token::TextMuted : enabled ? Token::BorderStrong : Token::Border));
+        painter->setPen(QPen(Theme::color(hover ? Token::TextMuted : enabled ? Token::BorderStrong : Token::Border), Theme::kBorder));
         painter->setBrush(Theme::color(enabled ? Token::Base : Token::AlternateBase));
         if (element == PE_IndicatorRadioButton) {
             painter->drawEllipse(box);
@@ -294,7 +325,7 @@ void DoodleboldStyle::drawPrimitive(PrimitiveElement element, const QStyleOption
         } else {
             const double radius = Theme::kRadiusXs;  // a rounded square: at the small radius it looked like a radio button
             if (on || partly) {
-                painter->setPen(accent);
+                painter->setPen(QPen(accent, Theme::kBorder));
                 painter->setBrush(accent);
             }
             painter->drawRoundedRect(box, radius, radius);
@@ -314,11 +345,12 @@ void DoodleboldStyle::drawPrimitive(PrimitiveElement element, const QStyleOption
     if (element == PE_FrameWindow) {
         const int m = frameMargin();
         const double radius = Theme::metric(Theme::Metric::CardRadius);
+        const double inset = m + Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside the margin
         QPainterPath card;
-        card.addRoundedRect(QRectF(option->rect).adjusted(m + 0.5, m + 0.5, -m - 0.5, -m - 0.5), radius, radius);
+        card.addRoundedRect(QRectF(option->rect).adjusted(inset, inset, -inset, -inset), radius, radius);
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
-        painter->setPen(Theme::color(Token::Border));
+        painter->setPen(QPen(Theme::color(Token::Border), Theme::kBorder));
         painter->setBrush(Qt::NoBrush);
         painter->drawPath(card);
         painter->restore();

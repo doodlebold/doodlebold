@@ -66,6 +66,9 @@ QColor mixed(const QColor& a, const QColor& b, double t) {
                   int(a.blue() + (b.blue() - a.blue()) * t));
 }
 
+// A length card's least width, px at 100 % (component metric).
+constexpr Theme::Px kCardLeastWidth{200};  // component metric, described above
+
 class LengthCard : public QPushButton {
 public:
     LengthCard(const QString& title, const QString& text, const QString& name, QWidget* parent) : QPushButton(parent) {
@@ -91,7 +94,7 @@ public:
     }
     QLabel* textLabel() const { return m_text; }
     QSize minimumSizeHint() const override { return sizeHint(); }
-    QSize sizeHint() const override { return {200, layout()->totalHeightForWidth(std::max(200, width()))}; }
+    QSize sizeHint() const override { return {kCardLeastWidth, layout()->totalHeightForWidth(std::max<int>(kCardLeastWidth, width()))}; }
     int heightForWidth(int w) const override { return layout()->totalHeightForWidth(w); }
 
 protected:
@@ -143,7 +146,8 @@ protected:
         p.translate(kChevron / 2.0, height() / 2.0);
         if (isChecked())
             p.rotate(90);
-        p.drawPolyline(QPolygonF{QPointF(-2, -4), QPointF(2, 0), QPointF(-2, 4)});
+        const double s = Theme::uiScale();  // the chevron is drawn in 100 % px about its middle
+        p.drawPolyline(QPolygonF{s * QPointF(-2, -4), s * QPointF(2, 0), s * QPointF(-2, 4)});
         p.restore();
         p.drawText(QRect(kChevron + Theme::kSpace2, 0, width() - kChevron - Theme::kSpace2, height()), Qt::AlignVCenter | Qt::AlignLeft,
                    text());

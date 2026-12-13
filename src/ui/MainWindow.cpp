@@ -172,7 +172,9 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_tabs, &DocumentTabs::documentTitleChanged, this, &MainWindow::updateTitle);
 
     qApp->installEventFilter(this);  // TabletEnterProximity / LeaveProximity are delivered to the application
-    resize(1400, 900);
+    constexpr Theme::Px kOpeningWidth{1400};  // component metric: the window's size before a saved one is restored
+    constexpr Theme::Px kOpeningHeight{900};  // component metric, as the width
+    resize(kOpeningWidth, kOpeningHeight);
     restoreLayout();
     applyPanelVisibility();
     applyOptions();
@@ -292,7 +294,9 @@ void MainWindow::arrangeDocks() {
             for (QDockWidget* d : {m_navigatorDock, m_colorDock, m_toolsDock, m_layersDock})
                 static_cast<PanelCard*>(d->widget())->setEdgeGap(0, 0);
             scheduleCardEdges();
-            resizeDocks({m_navigatorDock, m_colorDock}, {252, 260}, Qt::Horizontal);
+            constexpr Theme::Px kNavigatorColumn{252};  // component metric: the navigator and layers column's starting width
+            constexpr Theme::Px kColorColumn{260};      // component metric: the colour and tools column's starting width
+            resizeDocks({m_navigatorDock, m_colorDock}, {kNavigatorColumn, kColorColumn}, Qt::Horizontal);
             // The layers are asked for the whole window's height, more than the column holds: Qt takes what doesn't fit from
             // the panels above their least height, so from the layers alone, and the navigator keeps its least height.
             m_navigatorHeight = m_navigatorDock->minimumSizeHint().height();

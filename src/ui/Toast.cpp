@@ -135,8 +135,9 @@ void Toast::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::Antialiasing);
     p.setOpacity(m_opacity);
     const double radius = Theme::metric(Theme::Metric::Radius);
+    const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
     QPainterPath shape;
-    shape.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+    shape.addRoundedRect(QRectF(rect()).adjusted(half, half, -half, -half), radius, radius);
     QColor fill = Theme::color(Theme::Token::Surface);
     fill.setAlpha(kAlpha);
     p.fillPath(shape, fill);

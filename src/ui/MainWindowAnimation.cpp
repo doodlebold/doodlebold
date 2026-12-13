@@ -38,7 +38,7 @@ void MainWindow::buildTimeline() {
     if (auto* title = card->findChild<QLabel*>(QStringLiteral("cardTitle")))
         title->hide();
     m_tabs->setTimelinePanel(card);
-    m_tabs->setTimelineHeight(app_identity::settings().value(kTimelineHeightKey, 300).toInt());
+    m_tabs->setTimelineHeight(app_identity::settings().value(kTimelineHeightKey, int(DocumentTabs::kDefaultTimelineHeight)).toInt());
     // Maximised, the timeline takes all the room the canvases leave (the splitter keeps their least height); back, the height
     // it had. Not saved as the timeline's height.
     connect(panel, &TimelinePanel::maximizeToggled, this, [this, before = std::make_shared<int>(0)](bool maximized) {

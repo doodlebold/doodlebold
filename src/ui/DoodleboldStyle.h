@@ -42,6 +42,9 @@ public:
     // A disabled icon at a third of its opacity. Fusion greys an icon by its lightness, which leaves light icons on a
     // dark theme looking almost enabled.
     QPixmap generatedIconPixmap(QIcon::Mode mode, const QPixmap& pixmap, const QStyleOption* option) const override;
+    // Qt's own dialogs' fixed sizes, written for 100 %, at the UI size (QProgressDialog's least width).
+    void polish(QWidget* widget) override;
+    using QProxyStyle::polish;
 
     static constexpr double kDisabledIconOpacity = 0.35;
 };

@@ -33,6 +33,7 @@ public:
     // A canvas window is never smaller than its title bar with the title, its buttons and a little canvas.
     static constexpr Theme::Px kMinimumTitleWidth{100};  // component metric: a canvas title's least width
     static constexpr Theme::Px kMinimumCanvasHeight{60};  // component metric: a canvas window's least height
+    static constexpr Theme::Px kDefaultTimelineHeight{300};  // component metric: the timeline's height before one is saved
     static QSize minimumWindowSize();
 
     DocumentTabs(TabletStats* stats, QWidget* parent = nullptr);
@@ -146,7 +147,7 @@ private:
     QTimer m_iconTimer;
     QWidget* m_timelinePanel = nullptr;
     QSplitter* m_timelineSplitter = nullptr;
-    int m_timelineHeight = 300;
+    int m_timelineHeight = kDefaultTimelineHeight;
     bool m_timelineShown = false;
 };
 

@@ -76,6 +76,12 @@ inline double scaledF(double design) {
     return percent == kDesignUiSize ? design : design * percent / kDesignUiSize;
 }
 
+// The UI size as a factor of kDesignUiSize, for a drawing made in 100 % coordinates as a whole (a glyph's path, scaled once
+// when it is made).
+inline double uiScale() {
+    return scaledF(1.0);
+}
+
 // A size token or component metric: its value at kDesignUiSize, read as an int at the UI size. It is a constant, but reading
 // it is not, so the compiler refuses to freeze it at its design value in another constant: a value made from several lengths
 // is a function of the rounded lengths (`int height() { return kInner + 2 * Theme::kSpace1; }`), never a length of its own.

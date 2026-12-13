@@ -64,10 +64,11 @@ void PanelCard::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const double radius = Theme::metric(Theme::Metric::CardRadius);
+    const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
     QPainterPath card;
-    card.addRoundedRect(QRectF(cardRect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+    card.addRoundedRect(QRectF(cardRect()).adjusted(half, half, -half, -half), radius, radius);
     p.fillPath(card, Theme::color(Theme::Token::Surface));
-    p.setPen(Theme::color(Theme::Token::Border));
+    p.setPen(QPen(Theme::color(Theme::Token::Border), Theme::kBorder));
     p.drawPath(card);
 }
 

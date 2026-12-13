@@ -132,8 +132,9 @@ protected:
         p.setRenderHint(QPainter::Antialiasing);
         const double radius = Theme::metric(Metric::Radius);
         const SlotRef current = m_tools->currentSlot();
+        const double half = Theme::kBorder / 2.0;  // a cell's edge is crisp with its middle half its width inside
         for (int i = 0; i < cellCount(); ++i) {
-            const QRectF r = QRectF(cellRect(i)).adjusted(0.5, 0.5, -0.5, -0.5);
+            const QRectF r = QRectF(cellRect(i)).adjusted(half, half, -half, -half);
             const ToolSlot* slot = m_tools->slot({m_tray->group(), i});
             const bool isCurrent = slot && current == SlotRef{m_tray->group(), i} && !m_tools->fixedTool();
             if (!slot) {

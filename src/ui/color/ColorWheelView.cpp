@@ -17,6 +17,17 @@ namespace {
 
 constexpr double kRingWidth = 0.24;
 constexpr double kDiscGap = 0.06;
+// The wheel's drawn details, px at 100 % (component metrics): the ring's room inside the widget, the knobs' black outline
+// (its width and its reach past the knob) and white ring, how far the hue knob reaches past the ring's width, the disc
+// knob's radius, and the reach of a press round the disc and the ring.
+constexpr Theme::PxF kRingMargin{8.0};     // component metric, described above
+constexpr Theme::PxF kKnobOutline{1.0};    // component metric, described above
+constexpr Theme::PxF kKnobOutlineReach{1.5};  // component metric, described above
+constexpr Theme::PxF kKnobRing{2.5};       // component metric, described above
+constexpr Theme::PxF kHueKnobReach{1.0};   // component metric, described above
+constexpr Theme::PxF kDiscKnob{6.0};       // component metric, described above
+constexpr Theme::PxF kDiscPressReach{1.0};  // component metric, described above
+constexpr Theme::PxF kRingPressReach{2.0};  // component metric, described above
 
 // The square (-1 … 1 each way) into the disc and back, by the elliptical grid mapping: smooth everywhere, the square's edges
 // become the rim.
@@ -56,7 +67,7 @@ QPointF ColorWheelView::centre() const {
 }
 
 double ColorWheelView::outerRadius() const {
-    return std::min(width(), height()) / 2.0 - 8.0;
+    return std::min(width(), height()) / 2.0 - kRingMargin;
 }
 
 double ColorWheelView::innerRadius() const {
@@ -169,15 +180,15 @@ void ColorWheelView::paintEvent(QPaintEvent*) {
     const double hue = m_state ? m_state->hue() : 0.0;
     // The knobs sit on the user's colours, so they are black and white in every theme (as the canvas's marching ants are).
     const auto knob = [&p](const QPointF& at, double radius, const QColor& fill) {
-        p.setPen(QPen(QColor(0, 0, 0, 120), 1.0));
+        p.setPen(QPen(QColor(0, 0, 0, 120), kKnobOutline));
         p.setBrush(Qt::NoBrush);
-        p.drawEllipse(at, radius + 1.5, radius + 1.5);
-        p.setPen(QPen(Qt::white, 2.5));
+        p.drawEllipse(at, radius + kKnobOutlineReach, radius + kKnobOutlineReach);
+        p.setPen(QPen(Qt::white, kKnobRing));
         p.setBrush(fill);
         p.drawEllipse(at, radius, radius);
     };
-    knob(ringPoint(hue), (outer - inner) / 2.0 + 1.0, color::fromHsv(hue, 1.0, 1.0));
-    knob(discPoint(m_chroma, m_v), 6.0, discColor(hue, m_chroma, m_v));
+    knob(ringPoint(hue), (outer - inner) / 2.0 + kHueKnobReach, color::fromHsv(hue, 1.0, 1.0));
+    knob(discPoint(m_chroma, m_v), kDiscKnob, discColor(hue, m_chroma, m_v));
 }
 
 void ColorWheelView::mousePressEvent(QMouseEvent* e) {
@@ -188,9 +199,9 @@ void ColorWheelView::mousePressEvent(QMouseEvent* e) {
     const QPointF pos = e->position();
     const QPointF d = pos - centre();
     const double r = std::hypot(d.x(), d.y());
-    if (r <= discRadius() + 1.0)
+    if (r <= discRadius() + kDiscPressReach)
         m_drag = Drag::Disc;
-    else if (r >= innerRadius() - 2 && r <= outerRadius() + 2)
+    else if (r >= innerRadius() - kRingPressReach && r <= outerRadius() + kRingPressReach)
         m_drag = Drag::Ring;
     else
         return;

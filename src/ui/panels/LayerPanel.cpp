@@ -64,6 +64,15 @@ constexpr Theme::Px kTargetSize = Theme::kIconSm;
 constexpr Theme::Px kMaskSwitch = Theme::kIconSm;
 constexpr Theme::Px kMaskGap = Theme::kSpace1;
 constexpr Theme::Px kShareSize = Theme::kIconMd;
+// A shared layer's chain badge and the mask's link sign, px at 100 % (component metrics): the badge's side, how far it sits in
+// from the thumbnail's bottom right corner, and an icon's room inside its badge or box.
+constexpr Theme::Px kBadgeSide{14};      // component metric, described above
+constexpr Theme::Px kBadgeIn{11};        // component metric, described above
+constexpr Theme::Px kBadgeIconInset{2};  // component metric, described above
+// A folder's open or folded arrow, px at 100 % (component metrics): half its base and its depth to the tip.
+constexpr Theme::Px kArrowHalfBase{4};   // component metric, described above
+constexpr Theme::Px kArrowBack{2};       // component metric, described above
+constexpr Theme::Px kArrowTip{3};        // component metric, described above
 constexpr Theme::Px kFolderIcon{26};  // px: a folder in the thumbnail's place (component metric)
 
 struct RowRects {
@@ -232,7 +241,7 @@ private:
             p->setBrush(Theme::color(Token::Accent));
             p->drawRoundedRect(QRectF(box).adjusted(-1, -1, 1, 1), Theme::kRadiusXs, Theme::kRadiusXs);
         }
-        (shared ? m_maskLink : m_linkOff).paint(p, box.adjusted(2, 2, -2, -2));
+        (shared ? m_maskLink : m_linkOff).paint(p, box.adjusted(kBadgeIconInset, kBadgeIconInset, -kBadgeIconInset, -kBadgeIconInset));
         p->restore();
     }
 
@@ -241,11 +250,11 @@ private:
         p->save();
         p->setOpacity(1.0);
         p->setRenderHint(QPainter::Antialiasing);
-        const QRect badge(thumb.right() - 11, thumb.bottom() - 11, 14, 14);
+        const QRect badge(thumb.right() - kBadgeIn, thumb.bottom() - kBadgeIn, kBadgeSide, kBadgeSide);
         p->setPen(QPen(Theme::color(Token::Base), Theme::kGlyphStroke));
         p->setBrush(Theme::color(Token::Accent));
         p->drawEllipse(QRectF(badge));
-        m_maskLink.paint(p, badge.adjusted(2, 2, -2, -2));
+        m_maskLink.paint(p, badge.adjusted(kBadgeIconInset, kBadgeIconInset, -kBadgeIconInset, -kBadgeIconInset));
         p->restore();
     }
 
@@ -255,9 +264,11 @@ private:
         p->setPen(Qt::NoPen);
         p->setBrush(Theme::color(onSelected ? Token::SelectedText : Token::TextMuted));
         if (open)
-            p->drawPolygon(QPolygon({c + QPoint(-4, -2), c + QPoint(4, -2), c + QPoint(0, 3)}));
+            p->drawPolygon(
+                QPolygon({c + QPoint(-kArrowHalfBase, -kArrowBack), c + QPoint(kArrowHalfBase, -kArrowBack), c + QPoint(0, kArrowTip)}));
         else
-            p->drawPolygon(QPolygon({c + QPoint(-2, -4), c + QPoint(-2, 4), c + QPoint(3, 0)}));
+            p->drawPolygon(
+                QPolygon({c + QPoint(-kArrowBack, -kArrowHalfBase), c + QPoint(-kArrowBack, kArrowHalfBase), c + QPoint(kArrowTip, 0)}));
         p->setRenderHint(QPainter::Antialiasing, false);
     }
 

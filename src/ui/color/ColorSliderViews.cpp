@@ -20,6 +20,12 @@ namespace {
 constexpr Theme::Px kLetterWidth{14};  // component metric, described above
 constexpr Theme::Px kNumberWidth{30};  // component metric, described above
 constexpr Theme::Px kTrackHeight{11};  // component metric, described above
+// Its finer details, px at 100 % (component metrics): the track's room from the letter and the top, the room it leaves before
+// the number, and the pointer under the track (its gap below the track, its depth and half its width).
+constexpr Theme::Px kTrackGap{2};        // component metric, described above
+constexpr Theme::Px kNumberGap{6};       // component metric, described above
+constexpr Theme::PxF kPointerDepth{8};   // component metric, described above
+constexpr Theme::PxF kPointerHalf{4.5};  // component metric, described above
 
 QVBoxLayout* column(QWidget* w) {
     auto* layout = new QVBoxLayout(w);
@@ -55,35 +61,35 @@ int ColorSliderRow::number() const {
 }
 
 QRect ColorSliderRow::track() const {
-    return QRect(kLetterWidth + 2, 2, width() - kLetterWidth - kNumberWidth - 6, kTrackHeight);
+    return QRect(kLetterWidth + kTrackGap, kTrackGap, width() - kLetterWidth - kNumberWidth - kNumberGap, kTrackHeight);
 }
 
 void ColorSliderRow::paintEvent(QPaintEvent*) {
     QPainter p(this);
     const QRect t = track();
     p.setPen(Theme::color(Theme::Token::Text));
-    p.drawText(QRect(0, 0, kLetterWidth, t.bottom() + 2), Qt::AlignCenter, m_letter);
+    p.drawText(QRect(0, 0, kLetterWidth, t.bottom() + kTrackGap), Qt::AlignCenter, m_letter);
     if (m_gradient && t.width() > 1) {
         for (int x = 0; x < t.width(); ++x) {
             p.setPen(m_gradient((x + 0.5) / t.width()));
             p.drawLine(t.left() + x, t.top(), t.left() + x, t.bottom());
         }
     }
-    p.setPen(Theme::color(Theme::Token::Border));
+    p.setPen(QPen(Theme::color(Theme::Token::Border), Theme::kBorder));
     p.setBrush(Qt::NoBrush);
-    p.drawRect(t.adjusted(-1, -1, 0, 0));
+    p.drawRect(t.adjusted(-Theme::kBorder, -Theme::kBorder, 0, 0));
     const double x = t.left() + m_position * (t.width() - 1);
     QPainterPath arrow;
-    arrow.moveTo(x, t.bottom() + 2);
-    arrow.lineTo(x - 4.5, t.bottom() + 8);
-    arrow.lineTo(x + 4.5, t.bottom() + 8);
+    arrow.moveTo(x, t.bottom() + kTrackGap);
+    arrow.lineTo(x - kPointerHalf, t.bottom() + kPointerDepth);
+    arrow.lineTo(x + kPointerHalf, t.bottom() + kPointerDepth);
     arrow.closeSubpath();
     p.setRenderHint(QPainter::Antialiasing);
     p.setBrush(Theme::color(Theme::Token::Window));
     p.setPen(QPen(Theme::color(Theme::Token::Text), Theme::kBorder));
     p.drawPath(arrow);
     p.setRenderHint(QPainter::Antialiasing, false);
-    p.drawText(QRect(width() - kNumberWidth, 0, kNumberWidth, t.bottom() + 2), Qt::AlignRight | Qt::AlignVCenter,
+    p.drawText(QRect(width() - kNumberWidth, 0, kNumberWidth, t.bottom() + kTrackGap), Qt::AlignRight | Qt::AlignVCenter,
                QStringLiteral("%1").arg(number(), 3, 10, QLatin1Char('0')));
 }
 

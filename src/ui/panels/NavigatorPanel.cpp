@@ -36,6 +36,8 @@ namespace {
 using Theme::Token;
 
 constexpr int kSliderMax = 1000;
+constexpr Theme::Px kPreviewWidth{220};  // component metric: the preview's width asked for
+constexpr Theme::Px kPreviewSpare{40};   // component metric: the height it asks for past its least
 constexpr Theme::Px kPreviewMinHeight{140};  // px: the preview's least height (component metric)
 constexpr Theme::Px kPreviewMargin = Theme::kSpace2;
 constexpr int kRefreshDelayMs = 120;
@@ -103,7 +105,7 @@ public:
         update();
     }
 
-    QSize sizeHint() const override { return QSize(220, kPreviewMinHeight + 40); }
+    QSize sizeHint() const override { return QSize(kPreviewWidth, kPreviewMinHeight + kPreviewSpare); }
 
     QRect imageRect() const {
         if (!m_doc || m_doc->size().isEmpty())

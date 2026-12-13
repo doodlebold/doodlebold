@@ -36,6 +36,7 @@ using Theme::Token;
 namespace {
 
 constexpr int kSeparatorRole = Qt::UserRole + 1;
+constexpr Theme::Px kSeparatorHeight{10};  // component metric: the preset list's separator row
 
 using components::numberEdit;
 using components::parseNumber;
@@ -49,14 +50,14 @@ public:
             QStyledItemDelegate::paint(p, option, index);
             return;
         }
-        p->setPen(Theme::color(Token::Border));
+        p->setPen(QPen(Theme::color(Token::Border), Theme::kBorder));
         const int y = option.rect.center().y();
-        p->drawLine(option.rect.left() + 2, y, option.rect.right() - 2, y);
+        p->drawLine(option.rect.left() + Theme::kSpaceHair, y, option.rect.right() - Theme::kSpaceHair, y);
     }
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         QSize s = QStyledItemDelegate::sizeHint(option, index);
         if (index.data(kSeparatorRole).toBool())
-            s.setHeight(10);
+            s.setHeight(kSeparatorHeight);
         return s;
     }
 };
@@ -576,7 +577,8 @@ CanvasPreset PresetEditDialog::preset() const {
 PresetListDialog::PresetListDialog(const CanvasPresetList& presets, const NewCanvasValues& current, QWidget* parent)
     : QDialog(parent), m_current(current), m_list(new QListWidget(this)) {
     setWindowTitle(tr("Configure Canvas Presets"));
-    resize(400, 400);
+    constexpr Theme::Px kOpeningSide{400};  // component metric: the dialog's width and height when it opens
+    resize(kOpeningSide, kOpeningSide);
     editPreset = [this](const CanvasPreset& initial) -> std::optional<CanvasPreset> {
         PresetEditDialog dlg(initial, this);
         if (dlg.exec() != QDialog::Accepted)
