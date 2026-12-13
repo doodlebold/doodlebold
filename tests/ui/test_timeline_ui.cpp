@@ -316,28 +316,6 @@ TEST_F(TimelineUiTest, DraggingAFramesRightEdgeHoldsItAsOneUndoStep) {
     EXPECT_EQ(doc->animation().holdOf(0), 1);
 }
 
-TEST_F(TimelineUiTest, TheLayersPanelMarksSharedLayersAndPinsThemAtTheBottom) {
-    const LayerId sky = doc->currentLayerId();
-    ASSERT_TRUE(doc->addLayer());
-    frames(2);
-    ASSERT_TRUE(doc->goToFrame(0));  // the frame the two layers belong to
-    auto* tree = window->findChild<QTreeView*>(QStringLiteral("layerTree"));
-    ASSERT_TRUE(tree);
-    auto* model = static_cast<LayerTreeModel*>(tree->model());
-    const QModelIndex skyRow = model->indexOf(sky);
-    ASSERT_TRUE(skyRow.isValid());
-    EXPECT_TRUE(skyRow.data(LayerTreeModel::ShareableRole).toBool());
-    EXPECT_FALSE(skyRow.data(LayerTreeModel::SharedRole).toBool());
-    ASSERT_TRUE(model->setData(skyRow, true, LayerTreeModel::SharedRole));
-    EXPECT_TRUE(doc->animation().isShared(sky));
-    EXPECT_EQ(model->indexOf(sky).row(), model->rowCount() - 1);  // the bottom row
-    EXPECT_TRUE(model->indexOf(sky).data(LayerTreeModel::SharedRole).toBool());
-    ASSERT_TRUE(model->setData(model->indexOf(sky), false, LayerTreeModel::SharedRole));
-    EXPECT_FALSE(doc->animation().isShared(sky));
-    ASSERT_TRUE(doc->keepOnlyCurrentFrame());  // a picture again shows no marks
-    EXPECT_FALSE(model->indexOf(sky).data(LayerTreeModel::ShareableRole).toBool());
-}
-
 TEST_F(TimelineUiTest, PlaybackRunsThroughTheFramesAndLoops) {
     showTimeline();
     frames(3);
@@ -481,13 +459,12 @@ TEST_F(TimelineUiTest, AVideoGoesUnderTheFramesAndAnAnimationExportsAsAVideo) {
     rig.controller.setDocument(nullptr);
 }
 
-// For looking at by hand (DOODLEBOLD_SCREENSHOT_DIR): a ball over a shared sky, held frames, a sound clip, with the timeline
+// For looking at by hand (DOODLEBOLD_SCREENSHOT_DIR): a ball over a sky, held frames, a sound clip, with the timeline
 // shown, then hidden with the frame chip in the title bar.
 TEST_F(TimelineUiTest, ScreenshotsOfTheTimeline) {
     const LayerId sky = doc->currentLayerId();
     ASSERT_TRUE(doc->fillLayer(sky, QColor(208, 226, 246)));
     ASSERT_TRUE(doc->addLayer());
-    ASSERT_TRUE(doc->setLayerShared(sky, true));
     for (int i = 0; i < 8; ++i) {
         if (i > 0) {
             ASSERT_TRUE(doc->newFrame());
@@ -753,18 +730,6 @@ TEST_F(TimelineUiTest, HoldFrameTakesAnExactNumberAndLoopIsOnTheTimeline) {
     loop->trigger();
     EXPECT_EQ(doc->animation().loop, !was);
     EXPECT_EQ(loop->isChecked(), !was);
-}
-
-// The share button was easy to miss: with the timeline open every top-level layer shows it, even before a second frame.
-TEST_F(TimelineUiTest, TheShareButtonShowsOnceTheTimelineIsOpen) {
-    auto* tree = window->findChild<QTreeView*>(QStringLiteral("layerTree"));
-    auto* model = static_cast<LayerTreeModel*>(tree->model());
-    const QModelIndex row = model->indexOf(doc->currentLayerId());
-    EXPECT_FALSE(row.data(LayerTreeModel::ShareableRole).toBool());
-    showTimeline();
-    EXPECT_TRUE(model->indexOf(doc->currentLayerId()).data(LayerTreeModel::ShareableRole).toBool());
-    ASSERT_TRUE(model->setData(model->indexOf(doc->currentLayerId()), true, LayerTreeModel::SharedRole));
-    EXPECT_TRUE(doc->animation().isShared(doc->currentLayerId()));
 }
 
 // The tracks: frames on one track draw over another's; each has a row with an eye, its name, Clear and a menu.
@@ -1729,33 +1694,6 @@ TEST_F(TimelineUiTest, ThePickedLayerStaysSelectedAfterPaintingAndSwitchingFrame
     EXPECT_EQ(model->layerAt(tree->currentIndex()), t.layers[1]);
 }
 
-// A layer shared by every frame stays the one in use when the frame changes.
-TEST_F(TimelineUiTest, ASharedLayerStaysSelectedAcrossFrames) {
-    showTimeline();
-    const LayerId sky = doc->currentLayerId();
-    ASSERT_TRUE(doc->addLayer());
-    frames(3);
-    ASSERT_TRUE(doc->goToFrame(0));
-    settle();
-    auto* tree = window->findChild<QTreeView*>(QStringLiteral("layerTree"));
-    auto* model = static_cast<LayerTreeModel*>(tree->model());
-    ASSERT_TRUE(model->setData(model->indexOf(sky), true, LayerTreeModel::SharedRole));
-    settle();
-    click(tree->viewport(), tree->visualRect(model->indexOf(sky)).center());
-    settle();
-    ASSERT_EQ(doc->currentLayerId(), sky);
-    use(panel(), "timelineNext");
-    settle();
-    EXPECT_EQ(doc->currentLayerId(), sky);
-    EXPECT_EQ(model->layerAt(tree->currentIndex()), sky);
-    click(strip(), strip()->cellRect(2).center());
-    settle();
-    EXPECT_EQ(doc->currentLayerId(), sky);
-    click(panel()->ruler(), QPoint(panel()->ruler()->xOfBeat(0) + 2, 10));
-    settle();
-    EXPECT_EQ(doc->currentLayerId(), sky);
-}
-
 // The redesigned layout: the top bar's Timeline menu, undo and redo,
 // the Frame menu (Delete at its foot), Play with its menu; the speed, Export, + Add and ⋯ on the right; the bottom bar's
 // transport on the left, the play range, and the zoom and maximise on the right. No Remove Video button.
@@ -2106,7 +2044,6 @@ TEST_F(TimelineUiTest, ScreenshotsOfTheRedesignedTimeline) {
     const LayerId sky = doc->currentLayerId();
     ASSERT_TRUE(doc->fillLayer(sky, QColor(208, 226, 246)));
     ASSERT_TRUE(doc->addLayer());
-    ASSERT_TRUE(doc->setLayerShared(sky, true));
     for (int i = 0; i < 10; ++i) {
         if (i > 0) {
             ASSERT_TRUE(doc->newFrame());
@@ -2710,13 +2647,11 @@ TEST_F(TimelineUiTest, AFrameKeepsItsPickedLayerAfterANewFrame) {
     newFrameAndBack(0, makeLayer(), true);
     newFrameAndBack(0, bottom, false);
 
-    // On an upper track: its layer shared, picked, and a new layer made over it.
+    // On an upper track: a layer picked, and a new layer made over it.
     use(panel(), "timelineAddTrackButton");
     settle();
     const LayerId upper = doc->currentLayerId();
     makeLayer();
-    ASSERT_TRUE(doc->setLayerShared(upper, true));
-    settle();
     click(strip(), strip()->cellRect(1, 0).center());
     settle();
     pick(upper);

@@ -950,8 +950,6 @@ LayerNode* Document::restoreHidden(LayerId id) {
         for (AnimationFrame& f : track.frames)
             if (LayerNode* n = find(find, f.layers))
                 return n;
-        if (LayerNode* n = find(find, track.sharedLayers))
-            return n;
     }
     return nullptr;
 }
@@ -1180,11 +1178,6 @@ EditResult<> Document::moveFrameGroups(const std::vector<animation_ops::FrameMov
     return apply(tr("Move Frames"), [&](DocumentState& s) { return animation_ops::moveFrameGroups(s, moves); }, mergeKey);
 }
 
-EditResult<> Document::setLayerShared(LayerId id, bool shared) {
-    return apply(shared ? tr("Share Layer With Every Frame") : tr("Make Per-Frame"),
-                 [=](DocumentState& s) { return animation_ops::setShared(s, id, shared); });
-}
-
 EditResult<> Document::setPlayback(double fps, bool loop) {
     return apply(tr("Timeline Settings"), [=](DocumentState& s) { return animation_ops::setPlayback(s, fps, loop); });
 }
@@ -1258,8 +1251,6 @@ std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int h
         if (n.props.visible)
             nodes.push_back(n);
     };
-    for (const LayerNode* n : animation_ops::sharedLayers(m_state, track))
-        take(*n);
     for (const LayerNode* n : animation_ops::ownLayers(m_state, track, frame))
         take(*n);
     return [nodes = std::move(nodes), canvas, maxSide, height, paper = m_state.background.paperColor()] {

@@ -101,11 +101,6 @@ void LayerTreeModel::setDocument(Document* doc) {
         connect(doc, &Document::currentLayerChanged, this, &LayerTreeModel::onCurrentLayerChanged);
         connect(doc, &Document::layerPixelsChanged, this, &LayerTreeModel::onLayerPixelsChanged);
         connect(doc, &Document::maskTargetChanged, this, &LayerTreeModel::onMaskTargetChanged);
-        // Opening the timeline or adding frames shows the share marks; sharing changes them.
-        connect(doc, &Document::animationChanged, this, [this] {
-            if (const int rows = rowCount(); rows > 0)
-                emit dataChanged(index(0, 0), index(rows - 1, 0), {ShareableRole, SharedRole});
-        });
         // Choosing a layer of another track chooses that track's frame, whose layers the rows become.
         connect(doc, &Document::currentFrameChanged, this, &LayerTreeModel::onLayersChanged);
         connect(doc, &QObject::destroyed, this, [this] { setDocument(nullptr); });
@@ -205,11 +200,6 @@ QVariant LayerTreeModel::data(const QModelIndex& index, int role) const {
     case MaskLinkedRole: return p.maskLinked;
     case MaskThumbRole: return node->mask ? maskThumbnail(p.id) : QImage();
     case MaskTargetRole: return p.id == m_doc->currentLayerId() && m_doc->maskTarget();
-    case ShareableRole: {
-        const Animation& a = m_doc->animation();
-        return (a.isAnimation() || a.view.timelineShown) && !index.parent().isValid();
-    }
-    case SharedRole: return m_doc->animation().isShared(p.id);
     default: return {};
     }
 }
@@ -234,11 +224,6 @@ bool LayerTreeModel::setData(const QModelIndex& index, const QVariant& value, in
         props.maskEnabled = value.toBool();
     } else if (role == MaskLinkedRole && node->mask) {
         props.maskLinked = value.toBool();
-    } else if (role == SharedRole) {
-        const auto shared = m_doc->setLayerShared(props.id, value.toBool());
-        if (!shared && shared.error() != EditError::NoChange)
-            refuse(shared.error());
-        return shared.ok();
     } else {
         return false;
     }

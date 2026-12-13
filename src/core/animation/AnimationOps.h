@@ -11,15 +11,15 @@
 #include <vector>
 
 // Frame and track operations as pure functions on a DocumentState, like layer_ops: Document applies them to a copy of its state
-// and records one undo step. At the playhead every shown track has its shared layers and its frame's own layers in the stack,
-// as top-level layers: each track's, the lowest track first, its shared ones at the bottom of its own. Moving the playhead swaps
-// them in and out, so painting a frame is painting layers of the stack, the same as on a picture. The frame commands act on the
+// and records one undo step. At the playhead every shown track has its frame's own layers in the stack, as top-level layers:
+// each track's, the lowest track first. A frame's layers are its own, never another frame's. Moving the playhead swaps them in
+// and out, so painting a frame is painting layers of the stack, the same as on a picture. The frame commands act on the
 // current track.
 namespace doodlebold::animation_ops {
 
 // A picture becomes an animation of one track of one frame (nothing changes if it is one already).
 void ensureFrames(DocumentState& s);
-// Keeps each track's layers in the tracks' order, its shared ones at the bottom of its own; a new top-level layer joins the
+// Keeps each track's layers in the tracks' order; a new top-level layer joins the
 // track of the layer under it (else the current track). Forgets ids that are no longer top-level layers. Document calls it
 // after every edit.
 void normalize(DocumentState& s);
@@ -53,7 +53,7 @@ CopiedFrames copiedFrames(const DocumentState& s, std::vector<int> frames);
 // goes to the first. Returns its index. NoSuchFrame with nothing copied, NoSuchTrack on a track that isn't drawn, TrackLocked
 // on a locked one, SizeMismatch when they were copied from a canvas of another size.
 EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int after);
-// Keep Only This Frame: what the playhead shows stays (every shown track's frame and shared layers) as ordinary layers;
+// Keep Only This Frame: what the playhead shows stays (every shown track's frame) as ordinary layers;
 // the other frames, the tracks, the sound clips and video go. The canvas is an ordinary picture again. NoChange on a picture.
 EditResult<> keepOnly(DocumentState& s);
 // Hold More / Hold Less: each frame's hold by `delta` beats, kept in 1 … kMaxHold. NoChange if none changed.
@@ -102,10 +102,6 @@ EditResult<> setTrackVolume(DocumentState& s, int track, int volume);
 // track: Clear Track. On the video track their pictures go too, and Clear Track empties every frame the same way.
 EditResult<> clearFrames(DocumentState& s, std::vector<int> frames);
 
-// Shared: a top-level layer shown in every frame of its own track, and in no other track's (one inside a folder moves out to
-// the top level). Per-frame again: it goes back to the frame at the playhead, and every other frame of its track keeps a copy
-// of it as its own bottom layer, so no frame changes. TrackLocked on a locked track: every one of its frames would change.
-EditResult<> setShared(DocumentState& s, LayerId id, bool shared);
 EditResult<> setPlayback(DocumentState& s, double fps, bool loop);
 // The beats Play plays and loops over, start … end, both included; end -1: to the last beat, however long the animation
 // grows. Kept within the animation.
@@ -144,16 +140,13 @@ EditResult<> followVideo(DocumentState& s, const VideoReference& video);
 // stack has before the edit; then on the stack itself.
 EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(DocumentState&)>& op);
 
-// The layers that make up the picture at `beat`: every shown track's shared layers and its frame there, as a stack.
+// The layers that make up the picture at `beat`: every shown track's frame there, as a stack.
 LayerStack beatStack(const DocumentState& s, int beat);
 // The same at the first beat of the current track's `frame`.
 LayerStack frameStack(const DocumentState& s, int frame);
 // A track's frame's own layers (the stack's for the frame at the playhead).
 std::vector<const LayerNode*> ownLayers(const DocumentState& s, int track, int frame);
 std::vector<const LayerNode*> ownLayers(const DocumentState& s, int frame);  // the current track's
-// A track's shared layers, in the stack or held while it is hidden.
-std::vector<const LayerNode*> sharedLayers(const DocumentState& s, int track);
-
 // The top-level layers of the frame the timeline has chosen, bottom → top: the current track's layers in the stack. The Layers
 // panel lists only these; the other tracks' layers stay in the stack, drawn but not listed. Every top-level layer of a picture.
 std::vector<LayerId> frameLayers(const DocumentState& s);

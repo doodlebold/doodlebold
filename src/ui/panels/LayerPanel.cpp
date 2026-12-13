@@ -11,12 +11,10 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QContextMenuEvent>
-#include <QMenu>
 #include <QComboBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QHelpEvent>
 #include <QIcon>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
@@ -35,7 +33,6 @@
 #include <QTabletEvent>
 #include <QTimer>
 #include <QToolButton>
-#include <QToolTip>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -63,12 +60,6 @@ constexpr Theme::Px kChecker{5};  // px: a thumbnail checkerboard's square (comp
 constexpr Theme::Px kTargetSize = Theme::kIconSm;
 constexpr Theme::Px kMaskSwitch = Theme::kIconSm;
 constexpr Theme::Px kMaskGap = Theme::kSpace1;
-constexpr Theme::Px kShareSize = Theme::kIconMd;
-// A shared layer's chain badge and the mask's link sign, px at 100 % (component metrics): the badge's side, how far it sits in
-// from the thumbnail's bottom right corner, and an icon's room inside its badge or box.
-constexpr Theme::Px kBadgeSide{14};      // component metric, described above
-constexpr Theme::Px kBadgeIn{11};        // component metric, described above
-constexpr Theme::Px kBadgeIconInset{2};  // component metric, described above
 // A folder's open or folded arrow, px at 100 % (component metrics): half its base and its depth to the tip.
 constexpr Theme::Px kArrowHalfBase{4};   // component metric, described above
 constexpr Theme::Px kArrowBack{2};       // component metric, described above
@@ -85,10 +76,9 @@ struct RowRects {
     QRect mask;
     QRect text;
     QRect lock;
-    QRect share;  // the shared / per-frame mark of an animation's top-level layers
 };
 
-RowRects rowRects(const QRect& row, int depth, bool hasMask, bool shareable = false) {
+RowRects rowRects(const QRect& row, int depth, bool hasMask) {
     RowRects r;
     const int cy = row.top() + row.height() / 2;
     int x = row.left() + kMargin;
@@ -110,12 +100,7 @@ RowRects rowRects(const QRect& row, int depth, bool hasMask, bool shareable = fa
     x += kTextGap;
     const int right = row.right() - kMargin;
     r.lock = QRect(right - kLockSize + 1, cy - kLockSize / 2, kLockSize, kLockSize);
-    int textRight = r.lock.left();
-    if (shareable) {
-        r.share = QRect(r.lock.left() - kTextGap / 2 - kShareSize, cy - kShareSize / 2, kShareSize, kShareSize);
-        textRight = r.share.left();
-    }
-    r.text = QRect(x, row.top(), std::max(0, textRight - kTextGap - x), row.height());
+    r.text = QRect(x, row.top(), std::max(0, r.lock.left() - kTextGap - x), row.height());
     return r;
 }
 
@@ -127,8 +112,7 @@ int depthOf(const QModelIndex& index) {
 }
 
 RowRects rowRectsFor(const QRect& row, const QModelIndex& index) {
-    return rowRects(row, depthOf(index), index.data(LayerTreeModel::HasMaskRole).toBool(),
-                    index.data(LayerTreeModel::ShareableRole).toBool());
+    return rowRects(row, depthOf(index), index.data(LayerTreeModel::HasMaskRole).toBool());
 }
 
 void drawChecker(QPainter* p, const QRect& r) {
@@ -149,8 +133,7 @@ public:
           m_targetLayer(QStringLiteral(":/icons/tool-pencil.svg")),
           m_targetMask(QStringLiteral(":/icons/target-mask.svg")),
           m_maskOn(QStringLiteral(":/icons/mask-on.svg")),
-          m_maskLink(QStringLiteral(":/icons/mask-link.svg")),
-          m_linkOff(QStringLiteral(":/icons/link-off.svg")) {}
+          m_maskLink(QStringLiteral(":/icons/mask-link.svg")) {}
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return {160, kRowHeight}; }
     void setDimmed(bool dimmed) { m_dimmed = dimmed; }
@@ -192,29 +175,13 @@ public:
         } else {
             drawThumbnail(p, r.thumb, qvariant_cast<QImage>(index.data(Qt::DecorationRole)));
         }
-        if (index.data(LayerTreeModel::SharedRole).toBool())
-            drawSharedBadge(p, r.thumb);
         if (index.data(LayerTreeModel::HasMaskRole).toBool())
             drawMask(p, r, index, maskTarget);
 
         drawTexts(p, option, index, r.text, highlighted);
         if (index.data(LayerTreeModel::LockedRole).toBool())
             m_lock.paint(p, r.lock);
-        if (!r.share.isEmpty())
-            drawShareMark(p, r.share, index.data(LayerTreeModel::SharedRole).toBool());
         p->restore();
-    }
-
-    bool helpEvent(QHelpEvent* event, QAbstractItemView* view, const QStyleOptionViewItem& option, const QModelIndex& index) override {
-        const RowRects r = rowRectsFor(option.rect, index);
-        if (event->type() != QEvent::ToolTip || r.share.isEmpty() || !r.share.contains(event->pos()))
-            return QStyledItemDelegate::helpEvent(event, view, option, index);
-        const bool shared = index.data(LayerTreeModel::SharedRole).toBool();
-        QToolTip::showText(event->globalPos(),
-                           shared ? LayerPanel::tr("Shared with every frame. Click to make it this frame's own again.")
-                                  : LayerPanel::tr("This frame's own layer. Click to share it with every frame."),
-                           view, r.share);
-        return true;
     }
 
     void setEditorData(QWidget* editor, const QModelIndex& index) const override {
@@ -230,34 +197,6 @@ public:
     }
 
 private:
-    // The share button: a chain on an accent-coloured button for a layer shared by every frame; a broken chain for a layer of
-    // this frame only.
-    void drawShareMark(QPainter* p, const QRect& box, bool shared) const {
-        p->save();
-        p->setOpacity(1.0);
-        p->setRenderHint(QPainter::Antialiasing);
-        if (shared) {
-            p->setPen(Qt::NoPen);
-            p->setBrush(Theme::color(Token::Accent));
-            p->drawRoundedRect(QRectF(box).adjusted(-1, -1, 1, 1), Theme::kRadiusXs, Theme::kRadiusXs);
-        }
-        (shared ? m_maskLink : m_linkOff).paint(p, box.adjusted(kBadgeIconInset, kBadgeIconInset, -kBadgeIconInset, -kBadgeIconInset));
-        p->restore();
-    }
-
-    // A shared layer's thumbnail carries a small chain in its corner.
-    void drawSharedBadge(QPainter* p, const QRect& thumb) const {
-        p->save();
-        p->setOpacity(1.0);
-        p->setRenderHint(QPainter::Antialiasing);
-        const QRect badge(thumb.right() - kBadgeIn, thumb.bottom() - kBadgeIn, kBadgeSide, kBadgeSide);
-        p->setPen(QPen(Theme::color(Token::Base), Theme::kGlyphStroke));
-        p->setBrush(Theme::color(Token::Accent));
-        p->drawEllipse(QRectF(badge));
-        m_maskLink.paint(p, badge.adjusted(kBadgeIconInset, kBadgeIconInset, -kBadgeIconInset, -kBadgeIconInset));
-        p->restore();
-    }
-
     static void drawArrow(QPainter* p, const QRect& area, bool open, bool onSelected) {
         const QPoint c = area.center();
         p->setRenderHint(QPainter::Antialiasing);
@@ -350,7 +289,7 @@ private:
         }
     }
 
-    QIcon m_visible, m_hidden, m_lock, m_folder, m_folderOpen, m_targetLayer, m_targetMask, m_maskOn, m_maskLink, m_linkOff;
+    QIcon m_visible, m_hidden, m_lock, m_folder, m_folderOpen, m_targetLayer, m_targetMask, m_maskOn, m_maskLink;
     bool m_dimmed = false;  // LayerPanel::setCurrentDimmed: the chosen rows drawn with the hover fill
 };
 
@@ -683,8 +622,6 @@ private:
                    event->type() == QEvent::MouseButtonPress) {
             chooseTarget(id, onMask);
             return false;  // the stock press still selects the row (and may start a drag)
-        } else if (r.share.contains(pos)) {
-            model()->setData(index, !index.data(LayerTreeModel::SharedRole).toBool(), LayerTreeModel::SharedRole);
         } else if (r.eye.contains(pos)) {
             model()->setData(index, !index.data(LayerTreeModel::VisibleRole).toBool(), LayerTreeModel::VisibleRole);
         } else if (index.data(LayerTreeModel::IsFolderRole).toBool() && r.arrow.contains(pos)) {
@@ -797,19 +734,6 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
         m_doc->setMaskTarget(mask);
     };
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    // In an animation a top-level layer's menu shares it with every frame or makes it the current frame's own again.
-    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_view, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
-        const QModelIndex index = m_view->indexAt(pos);
-        if (!m_doc || !index.isValid() || !index.data(LayerTreeModel::ShareableRole).toBool())
-            return;
-        const bool shared = index.data(LayerTreeModel::SharedRole).toBool();
-        QMenu menu(m_view);
-        QAction* toggle = menu.addAction(shared ? tr("Make Per-Frame") : tr("Share With Every Frame"));
-        toggle->setObjectName(QStringLiteral("layerShareAction"));
-        if (menu.exec(m_view->viewport()->mapToGlobal(pos)) == toggle)
-            m_model->setData(index, !shared, LayerTreeModel::SharedRole);
-    });
     m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_view->setMouseTracking(true);
     m_view->setDragEnabled(true);

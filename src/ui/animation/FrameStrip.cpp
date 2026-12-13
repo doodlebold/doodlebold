@@ -1518,8 +1518,6 @@ quint64 FrameStrip::contentKey(int track, int frame) const {
     const DocumentState& s = m_doc->state();
     quint64 h = 0xcbf29ce484222325ULL;
     h = mix(h, quint64(s.background.mode) << 32 | s.background.color.rgb());
-    for (const LayerNode* n : animation_ops::sharedLayers(s, track))
-        h = hashNode(h, *n);
     for (const LayerNode* n : animation_ops::ownLayers(s, track, frame))
         h = hashNode(h, *n);
     return h;

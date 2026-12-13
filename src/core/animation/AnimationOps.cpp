@@ -267,36 +267,9 @@ void loadTrack(DocumentState& s, AnimationTrack& t, int frame) {
     f.layers.clear();
 }
 
-// Takes a track's shared layers out of the stack, keeping their order, to be held while it is hidden or as it goes.
-void stashShared(DocumentState& s, AnimationTrack& t) {
-    if (!t.sharedLayers.empty())
-        return;
-    std::vector<LayerNode>& kids = topLevel(s);
-    const auto out = std::ranges::stable_partition(kids, [&](const LayerNode& n) { return !t.isShared(n.props.id); }).begin();
-    t.sharedLayers.assign(std::make_move_iterator(out), std::make_move_iterator(kids.end()));
-    kids.erase(out, kids.end());
-}
-
-// Puts the shared layers a track held back into the stack (where normalize's order puts them).
-void loadShared(DocumentState& s, AnimationTrack& t) {
-    for (LayerNode& n : t.sharedLayers)
-        topLevel(s).push_back(std::move(n));
-    t.sharedLayers.clear();
-}
-
-// A track's layers all out of the stack: its frame's and its shared ones.
-void stashWholeTrack(DocumentState& s, AnimationTrack& t) {
-    stashTrack(s, t);
-    stashShared(s, t);
-}
-
-// A shown track has its frame at the playhead and its shared layers in the stack, a hidden one none.
+// A shown track has its frame at the playhead in the stack, a hidden one none.
 void installTrack(DocumentState& s, AnimationTrack& t) {
     const int wanted = t.hidden ? -1 : t.frameAtBeat(s.animation.beat);
-    if (t.hidden)
-        stashShared(s, t);
-    else
-        loadShared(s, t);
     if (t.current == wanted)
         return;
     stashTrack(s, t);
@@ -304,10 +277,10 @@ void installTrack(DocumentState& s, AnimationTrack& t) {
         loadTrack(s, t, wanted);
 }
 
-// Each track's layers, the lowest track first, its shared layers at the bottom of its own.
+// Each track's layers, the lowest track first.
 void arrange(DocumentState& s) {
     const Animation& a = s.animation;
-    const auto rank = [&](const LayerNode& n) { return std::pair(a.trackOfLayer(n.props.id), !a.isShared(n.props.id)); };
+    const auto rank = [&](const LayerNode& n) { return a.trackOfLayer(n.props.id); };
     std::stable_sort(topLevel(s).begin(), topLevel(s).end(), [&](const LayerNode& x, const LayerNode& y) { return rank(x) < rank(y); });
 }
 
@@ -320,7 +293,7 @@ LayerId rememberedLayer(const DocumentState& s, const AnimationTrack& t) {
         const LayerNode* n = s.layers.find(top);
         return n && contains(*n, remembered);
     };
-    const bool mine = std::ranges::any_of(t.layers, holds) || std::ranges::any_of(t.shared, holds);
+    const bool mine = std::ranges::any_of(t.layers, holds);
     return mine ? remembered : t.layers.empty() ? kNoLayer : t.layers.back();
 }
 
@@ -356,8 +329,7 @@ void install(DocumentState& s) {
 }
 
 // The track a new top-level layer joins: the one of the nearest track layer under it, else over it, else the current track (or
-// the first shown one). A layer made in a frame always has a layer of that frame's track under it, its own or a shared one,
-// so it joins that frame; one dropped at the very bottom stays in the lowest track.
+// the first shown one). A layer made in a frame always has a layer of that frame's track under it, so it joins that frame; one dropped at the very bottom stays in the lowest track.
 int trackForNewLayer(const DocumentState& s, std::size_t at) {
     const Animation& a = s.animation;
     const std::vector<LayerNode>& kids = s.layers.root().children;
@@ -466,7 +438,7 @@ void keepMediaTracks(DocumentState& s) {
         a.tracks.insert(a.tracks.begin(), std::move(t));
         ++a.currentTrack;
     } else if (!a.video && video >= 0) {
-        stashWholeTrack(s, a.tracks[static_cast<std::size_t>(video)]);
+        stashTrack(s, a.tracks[static_cast<std::size_t>(video)]);
         a.tracks.erase(a.tracks.begin() + video);
         if (a.currentTrack > video)
             --a.currentTrack;
@@ -519,13 +491,8 @@ void normalize(DocumentState& s) {
     a.currentTrack = nearestFramesTrack(a, std::clamp(a.currentTrack, 0, a.trackCount() - 1));
     const std::vector<LayerNode>& kids = topLevel(s);
     const auto isTop = [&](LayerId id) { return std::ranges::any_of(kids, [id](const LayerNode& n) { return n.props.id == id; }); };
-    for (AnimationTrack& t : a.tracks) {
+    for (AnimationTrack& t : a.tracks)
         std::erase_if(t.layers, [&](LayerId id) { return !isTop(id); });
-        const auto held = [&](LayerId id) {
-            return std::ranges::any_of(t.sharedLayers, [id](const LayerNode& n) { return n.props.id == id; });
-        };
-        std::erase_if(t.shared, [&](LayerId id) { return !isTop(id) && !held(id); });
-    }
     for (std::size_t i = 0; i < kids.size(); ++i) {
         const LayerId id = kids[i].props.id;
         if (a.trackOfLayer(id) < 0)
@@ -544,26 +511,14 @@ void followLayer(DocumentState& s, LayerId id) {
     noteCurrentLayer(s);
 }
 
-// Whether the current layer is one shared by every frame of the current track (or inside one). The playhead moving leaves it
-// current: it is in the stack at every beat, and choosing the new frame's layer instead lost it on every frame change
-// (feedback: "If i have Layer 2 selected, then move to another frame and back, Layer 2 will no longer be selected").
-bool usingSharedLayer(const DocumentState& s) {
-    for (const LayerNode& n : s.layers.root().children)
-        if (contains(n, s.current))
-            return s.animation.track() && s.animation.track()->isShared(n.props.id);
-    return false;
-}
-
 EditResult<> goTo(DocumentState& s, int frame) {
     if (!validFrame(s, frame))
         return Failure::failure(EditError::NoSuchFrame);
     if (s.animation.tracks.empty() || frame == s.animation.currentFrame())
         return Failure::failure(EditError::NoChange);
     s.animation.beat = currentTrack(s).startBeat(frame);
-    const bool shared = usingSharedLayer(s);
     install(s);
-    if (!shared)
-        chooseTrackLayer(s);
+    chooseTrackLayer(s);
     return {};
 }
 
@@ -572,10 +527,9 @@ EditResult<> goToBeat(DocumentState& s, int beat) {
     if (s.animation.tracks.empty() || beat == s.animation.beat)
         return Failure::failure(EditError::NoChange);
     const int before = s.animation.currentFrame();
-    const bool shared = usingSharedLayer(s);
     s.animation.beat = beat;
     install(s);
-    if (s.animation.currentFrame() != before && !shared)
+    if (s.animation.currentFrame() != before)
         chooseTrackLayer(s);
     return {};
 }
@@ -589,9 +543,8 @@ EditResult<> goToCell(DocumentState& s, int track, int frame) {
     a.currentTrack = track;
     if (currentTrack(s).frameAtBeat(a.beat) != frame)
         a.beat = currentTrack(s).startBeat(frame);
-    const bool shared = usingSharedLayer(s);
     install(s);
-    if (a.trackOfLayer(s.current) != track && !shared)
+    if (a.trackOfLayer(s.current) != track)
         chooseTrackLayer(s);
     const bool same = a.currentTrack == wasTrack && a.beat == wasBeat && s.current == wasLayer;
     return same ? Failure::failure(EditError::NoChange) : Failure{};
@@ -731,8 +684,7 @@ EditResult<> keepOnly(DocumentState& s) {
     Animation& a = s.animation;
     if (a.tracks.empty())
         return Failure::failure(EditError::NoChange);
-    // What the playhead shows is in the stack already, each shown track's shared layers with it, which stay as ordinary
-    // layers; a hidden track's go with its frames.
+    // What the playhead shows is in the stack already, and stays as ordinary layers.
     const Animation old = a;
     a = Animation{};
     a.fps = old.fps;
@@ -883,11 +835,6 @@ EditResult<int> duplicateTrack(DocumentState& s, int track) {
         f.current = it != renamed.end() ? it->second : f.layers.back().props.id;
         copy.frames.push_back(std::move(f));
     }
-    std::map<LayerId, LayerId> renamed;
-    for (const LayerNode* n : sharedLayers(s, track)) {
-        copy.sharedLayers.push_back(deepCopy(s.layers, *n, renamed));
-        copy.shared.push_back(copy.sharedLayers.back().props.id);
-    }
     a.tracks.insert(a.tracks.begin() + track + 1, std::move(copy));
     a.currentTrack = track + 1;
     install(s);
@@ -907,7 +854,7 @@ EditResult<> deleteTrack(DocumentState& s, int track) {
     if (t.isDrawn() && !t.hidden && shownTracks(a) <= 1)
         return Failure::failure(EditError::LastShownTrack);
     const int currentId = a.tracks[static_cast<std::size_t>(a.currentTrack)].id;
-    stashWholeTrack(s, t);  // its shared layers go with it, not to a neighbour
+    stashTrack(s, t);
     if (t.kind == TrackKind::Video)
         a.video.reset();
     std::erase_if(a.sounds, [&](const SoundClip& c) { return c.track == t.id; });
@@ -1097,46 +1044,6 @@ EditResult<> setTrackVolume(DocumentState& s, int track, int volume) {
     return {};
 }
 
-EditResult<> setShared(DocumentState& s, LayerId id, bool shared) {
-    const LayerNode* node = s.layers.find(id);
-    if (!node)
-        return Failure::failure(EditError::NoSuchLayer);
-    ensureFrames(s);
-    Animation& a = s.animation;
-    if (a.isShared(id) == shared)
-        return Failure::failure(EditError::NoChange);
-    // The track of the top-level layer holding it.
-    const auto top = std::ranges::find_if(topLevel(s), [id](const LayerNode& n) { return contains(n, id); });
-    const int owner = top != topLevel(s).end() ? a.trackOfLayer(top->props.id) : -1;
-    if (owner < 0)
-        return Failure::failure(EditError::NoSuchLayer);
-    AnimationTrack& t = a.tracks[static_cast<std::size_t>(owner)];
-    if (t.locked)
-        return Failure::failure(EditError::TrackLocked);  // every frame of the track would change
-    if (shared) {
-        const int at = static_cast<int>(top - topLevel(s).begin());
-        if (s.layers.parentOf(id) != &s.layers.root() && !s.layers.move(id, kNoLayer, at))
-            return Failure::failure(EditError::InvalidMove);
-        std::erase(t.layers, id);
-        t.shared.push_back(id);
-        normalize(s);
-        return {};
-    }
-    // The track's other frames get a copy of it, as their own bottom layer, so that no frame changes.
-    const LayerNode copyFrom = *node;
-    for (int i = 0; i < t.frameCount(); ++i) {
-        if (i == t.current)
-            continue;
-        std::map<LayerId, LayerId> renamed;
-        std::vector<LayerNode>& own = t.frames[static_cast<std::size_t>(i)].layers;
-        own.insert(own.begin(), deepCopy(s.layers, copyFrom, renamed));
-    }
-    std::erase(t.shared, id);
-    t.layers.insert(t.layers.begin(), id);
-    normalize(s);
-    return {};
-}
-
 EditResult<> setPlayback(DocumentState& s, double fps, bool loop) {
     fps = std::clamp(fps, Animation::kMinFps, Animation::kMaxFps);
     Animation& a = s.animation;
@@ -1146,7 +1053,7 @@ EditResult<> setPlayback(DocumentState& s, double fps, bool loop) {
     a.loop = loop;
     if (a.video)
         a.video->fps = fps;  // one picture of the video per beat, at the new rate
-    separateSounds(a);       // the clips keep their beats, so their lengths in beats change
+    separateSounds(a);  // the clips keep their beats, so their lengths in beats change
     return {};
 }
 
@@ -1351,8 +1258,6 @@ EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(Doc
         for (AnimationFrame& f : track.frames)
             if (auto done = onHeldLayers(s, f.layers, op); !done)
                 return done;
-        if (auto done = onHeldLayers(s, track.sharedLayers, op); !done)  // a hidden track's
-            return done;
     }
     return op(s);
 }
@@ -1370,8 +1275,6 @@ LayerStack beatStack(const DocumentState& s, int beat) {
         const AnimationTrack& t = a.tracks[static_cast<std::size_t>(i)];
         if (t.hidden || !t.hasFrames())
             continue;
-        for (const LayerNode* n : sharedLayers(s, i))
-            kids.push_back(*n);
         for (const LayerNode* n : ownLayers(s, i, t.frameAtBeat(beat)))
             kids.push_back(*n);
     }
@@ -1387,8 +1290,7 @@ std::vector<const LayerNode*> ownLayers(const DocumentState& s, int track, int f
     const Animation& a = s.animation;
     if (a.tracks.empty()) {
         for (const LayerNode& n : s.layers.root().children)
-            if (!a.isShared(n.props.id))
-                out.push_back(&n);
+            out.push_back(&n);
         return out;
     }
     if (!validTrack(s, track))
@@ -1409,19 +1311,6 @@ std::vector<const LayerNode*> ownLayers(const DocumentState& s, int track, int f
 
 std::vector<const LayerNode*> ownLayers(const DocumentState& s, int frame) {
     return ownLayers(s, s.animation.currentTrack, frame);
-}
-
-std::vector<const LayerNode*> sharedLayers(const DocumentState& s, int track) {
-    std::vector<const LayerNode*> out;
-    if (!validTrack(s, track))
-        return out;
-    const AnimationTrack& t = s.animation.tracks[static_cast<std::size_t>(track)];
-    for (const LayerNode& n : s.layers.root().children)
-        if (t.isShared(n.props.id))
-            out.push_back(&n);
-    for (const LayerNode& n : t.sharedLayers)
-        out.push_back(&n);
-    return out;
 }
 
 std::vector<LayerId> frameLayers(const DocumentState& s) {
@@ -1472,8 +1361,7 @@ void putFrame(DocumentState& s, FrameSlice slice) {
     AnimationTrack& t = currentTrack(s);
     t.layers.clear();
     for (const LayerNode& n : f.layers.root().children)
-        if (!t.isShared(n.props.id))
-            t.layers.push_back(n.props.id);  // a layer the command made is the frame's, wherever it lies among them
+        t.layers.push_back(n.props.id);  // a layer the command made is the frame's, wherever it lies among them
     std::vector<LayerNode>& kids = topLevel(s);
     kids.insert(kids.begin() + static_cast<std::ptrdiff_t>(slice.at), std::make_move_iterator(f.layers.root().children.begin()),
                 std::make_move_iterator(f.layers.root().children.end()));
@@ -1541,13 +1429,12 @@ LayerStack displayStack(const DocumentState& s, const std::optional<LayerNode>& 
     std::vector<LayerNode>& kids = out.root().children;
     const Animation& a = s.animation;
     const AnimationTrack* t = a.track();
-    // Right under the current track's frame's layers: over its shared layers and the lower tracks.
-    const auto under = std::ranges::find_if(kids, [&](const LayerNode& n) {
-        return t ? t->owns(n.props.id) || a.trackOfLayer(n.props.id) > a.currentTrack : !a.isShared(n.props.id);
-    });
+    // Right under the current track's frame's layers: over the lower tracks.
+    const auto under = std::ranges::find_if(
+        kids, [&](const LayerNode& n) { return !t || t->owns(n.props.id) || a.trackOfLayer(n.props.id) > a.currentTrack; });
     kids.insert(under, onions.begin(), onions.end());
     if (video) {
-        // Where its track lies: over the tracks under it, under its own track's shared layers and the drawings on its frames.
+        // Where its track lies: over the tracks under it, under the drawings on its frames.
         const int at = a.videoTrack();
         const auto over = std::ranges::find_if(
             kids, [&](const LayerNode& n) { return at < 0 || a.trackOfLayer(n.props.id) >= at || a.trackOfLayer(n.props.id) < 0; });

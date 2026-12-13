@@ -38,10 +38,6 @@ public:
         MaskThumbRole,
         MaskTargetRole,
         PaperRole,
-        // In an animation, a top-level layer is shared by every frame or belongs to the current frame only (the mark at the
-        // row's right; setting it shares the layer or makes it per-frame again).
-        ShareableRole,
-        SharedRole,
     };
 
     static constexpr Theme::Px kThumbSize{40};  // component metric: a layer's thumbnail
