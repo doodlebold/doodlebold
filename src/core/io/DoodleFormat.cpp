@@ -65,6 +65,11 @@ enum class Codec : std::uint8_t {
 // miniz's level for EightBitPlanes in a file: written once and kept, so the level that packs smallest for its time. On 1080p video
 // frames level 6 packs 1 to 11 % smaller than level 1 at several times the time (frames-off-memory research); the store packs at 1.
 constexpr int kFileEightBitLevel = 6;
+// Bytes a tile's blob must be the smaller in EightBitPlanes than in today's codecs for that one to be taken: so a picture's tiles
+// (a 1080p video's save some 1.3 to 5 KB each) take it and the file is kEightBitVersion, while an animation whose only 8-bit
+// tiles are flat fills (a background, a bucket's colour), which today's codecs pack to a few hundred bytes, stays version 22,
+// which 0.1.4 opens.
+constexpr qsizetype kLeastEightBitSaving = 1024;
 // Where the header's version is: after the magic.
 constexpr qint64 kVersionOffset = 8;
 
@@ -321,20 +326,21 @@ std::vector<const LayerNode*> maskedFolders(const LayerNode& n) {
     return out;
 }
 
-// A tile's blob: EightBitPlanes for an 8-bit tile where that codec is allowed (an animation), saying so in `usedEightBit`; else
-// the smaller of the two others.
+// A tile's blob: the smaller of the two codecs every version has; or EightBitPlanes for an 8-bit tile where that codec is allowed
+// (an animation) and saves kLeastEightBitSaving, saying so in `usedEightBit`.
 QByteArray tileBlob(const Tile& tile, bool eightBitAllowed, std::atomic<bool>& usedEightBit) {
-    if (eightBitAllowed && frame_codec::isEightBit(tile)) {
-        thread_local frame_codec::EightBitPacker packer(kFileEightBitLevel);  // miniz's compressor, made once a thread
-        const std::vector<std::uint8_t>& packed = packer.pack(tile);
-        if (!packed.empty()) {
-            usedEightBit = true;
-            QByteArray blob(1, static_cast<char>(Codec::EightBitPlanes));
-            blob.append(reinterpret_cast<const char*>(packed.data()), qsizetype(packed.size()));
-            return blob;
-        }
-    }
-    return encodeValues(tile.px.data(), 4);
+    QByteArray blob = encodeValues(tile.px.data(), 4);
+    if (!eightBitAllowed || !frame_codec::isEightBit(tile))
+        return blob;
+    thread_local frame_codec::EightBitPacker packer(kFileEightBitLevel);  // miniz's compressor, made once a thread
+    const std::vector<std::uint8_t>& packed = packer.pack(tile);
+    const qsizetype eightBitSize = 1 + qsizetype(packed.size());  // with its codec byte
+    if (packed.empty() || blob.size() - eightBitSize < kLeastEightBitSaving)
+        return blob;
+    usedEightBit = true;
+    blob = QByteArray(1, static_cast<char>(Codec::EightBitPlanes));
+    blob.append(reinterpret_cast<const char*>(packed.data()), qsizetype(packed.size()));
+    return blob;
 }
 
 QByteArray layerPayload(const LayerNode& layer, bool eightBitAllowed, std::atomic<bool>& usedEightBit) {
