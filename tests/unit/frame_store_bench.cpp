@@ -171,8 +171,9 @@ int main(int argc, char** argv) {
             inMemory += f.layers && f.layers->inMemory();
         std::printf("  frames whose layers are in memory: %d of %d\n", inMemory, frames);
         if (store)
-            std::printf("  store: %.0f MB whole, %.0f MB packed in RAM, %.0f MB on disk\n", double(store->wholeBytes()) / kBytesPerMB,
-                        double(store->packedBytes()) / kBytesPerMB, double(store->diskBytes()) / kBytesPerMB);
+            std::printf("  store: %.0f MB whole, %.0f MB packed in RAM, %.0f MB on disk, %.0f MB of previews in RAM\n",
+                        double(store->wholeBytes()) / kBytesPerMB, double(store->packedBytes()) / kBytesPerMB,
+                        double(store->diskBytes()) / kBytesPerMB, double(store->previewBytes()) / kBytesPerMB);
         double worstMs = 0.0;
         const auto played = Clock::now();
         for (int f = 1; f < frames; ++f) {

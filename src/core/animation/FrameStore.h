@@ -96,8 +96,8 @@ public:
     static constexpr int kPreviewLongSide = 960;
     // JPEG quality, 0 to 100, for an opaque frame's preview: the research's choice, 45 to 70 KB for a 1080p video frame.
     static constexpr int kPreviewJpegQuality = 80;
-    // zlib's level for a preview's pixels: the fastest. A drawn frame's mostly transparent pixels deflate to about 35 KB anyway,
-    // and an opaque frame's are only kept when smaller than its JPEG.
+    // zlib's level for a preview's pixels, a frame with transparency's: the fastest. A drawn frame's mostly transparent pixels
+    // deflate to about 35 KB anyway.
     static constexpr int kPreviewDeflateLevel = 1;
     // Bytes of previews kept in RAM; past it the oldest go to the store's folder. A minute of grainy 1080p video's previews take
     // about 100 MB (research), so this keeps some two and a half minutes' at hand.

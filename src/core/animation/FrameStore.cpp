@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <unordered_set>
@@ -167,6 +168,50 @@ QSize canvasOf(const FrameNodes& nodes) {
         if (!n->pixels.size().isEmpty())
             return n->pixels.size();
     return {};
+}
+
+// Samples a preview pixel averages along each side, at most: all the canvas pixels it covers at half size (2 × 2), and as many as
+// TiledImage::thumbnail takes (4 × 4) where a canvas capped at kPreviewLongSide is reduced further. Made for previews rather than
+// with thumbnail(), which takes 4 × 4 everywhere on one thread: 17 ms a 1080p frame against about 2 here.
+constexpr int kPreviewSamples = 4;
+// Output rows a thread takes at once, so each looks its rows' tiles up together.
+constexpr int kPreviewRowsInParallel = 2;
+
+// `flat` reduced to `out`, each pixel the mean of samples spread evenly over the canvas pixels it covers: premultiplied RGBA8888.
+QImage downscaled(const TiledImage& flat, QSize out) {
+    QImage picture(out, QImage::Format_RGBA8888_Premultiplied);
+    const double scaleX = double(flat.size().width()) / out.width();
+    const double scaleY = double(flat.size().height()) / out.height();
+    const int samplesX = std::clamp(int(std::ceil(scaleX)), 1, kPreviewSamples);
+    const int samplesY = std::clamp(int(std::ceil(scaleY)), 1, kPreviewSamples);
+    std::vector<int> columns;  // each output column's sample columns, in canvas pixels
+    for (int x = 0; x < out.width(); ++x)
+        for (int i = 0; i < samplesX; ++i)
+            columns.push_back(std::min(flat.size().width() - 1, int((x + (i + 0.5) / samplesX) * scaleX)));
+    const int count = samplesX * samplesY;
+    parallelFor(out.height(), [&](int y) {
+        std::vector<std::array<int, 4>> sums(std::size_t(out.width()), std::array<int, 4>{});
+        std::vector<const Tile*> rowTiles(std::size_t(flat.tilesX()));
+        for (int j = 0; j < samplesY; ++j) {
+            const int py = std::min(flat.size().height() - 1, int((y + (j + 0.5) / samplesY) * scaleY));
+            for (int tx = 0; tx < flat.tilesX(); ++tx)
+                rowTiles[std::size_t(tx)] = flat.tile(tx, py / Tile::kSize);
+            for (int x = 0; x < out.width(); ++x)
+                for (int i = 0; i < samplesX; ++i) {
+                    const int px = columns[std::size_t(x * samplesX + i)];
+                    if (const Tile* t = rowTiles[std::size_t(px / Tile::kSize)]) {
+                        const Channel* v = t->at(px % Tile::kSize, py % Tile::kSize);
+                        for (std::size_t c = 0; c < 4; ++c)
+                            sums[std::size_t(x)][c] += v[c];
+                    }
+                }
+        }
+        uchar* row = picture.scanLine(y);
+        for (int x = 0; x < out.width(); ++x)
+            for (std::size_t c = 0; c < 4; ++c)
+                row[x * 4 + int(c)] = toUnorm8(sums[std::size_t(x)][c] / count);
+    }, kPreviewRowsInParallel);
+    return picture;
 }
 
 bool opaque(const QImage& picture) {
@@ -684,8 +729,10 @@ QImage FramePreview::image() const {
     return out;
 }
 
-// JPEG for an opaque frame when it is the smaller (a drawn frame on a filled layer, a picture from a video), else the pixels
-// deflated, which keep the transparency that compositing tracks over one another needs.
+// JPEG for an opaque frame (a drawn frame on a filled layer, a picture from a video), else the pixels deflated, which keep the
+// transparency that compositing tracks over one another needs. The research picked whichever was smaller; for an opaque frame
+// that was always the JPEG (45 to 70 KB against 0.9 to 1.5 MB for video), and deflating its 2 MB of pixels only to throw them away
+// took 22 ms a 1080p frame, half of what a preview cost.
 std::shared_ptr<const FramePreview> FrameStore::makePreview(const FrameNodes& nodes) {
     const QSize canvas = canvasOf(nodes);
     if (canvas.isEmpty())
@@ -694,17 +741,21 @@ std::shared_ptr<const FramePreview> FrameStore::makePreview(const FrameNodes& no
     for (const LayerNode& n : nodes)
         top.push_back(&n);
     const int longSide = std::max(1, std::min(kPreviewLongSide, std::max(canvas.width(), canvas.height()) / kPreviewDivisor));
-    const QImage picture = Compositor::flatten(top, canvas).thumbnail(longSide);
-    QByteArray encoded = qCompress(picture.constBits(), picture.sizeInBytes(), kPreviewDeflateLevel);
+    const double scale = double(longSide) / std::max(canvas.width(), canvas.height());
+    const QSize size(std::max(1, int(std::lround(canvas.width() * scale))), std::max(1, int(std::lround(canvas.height() * scale))));
+    const QImage picture = downscaled(Compositor::flatten(top, canvas), size);
+    QByteArray encoded;
     bool jpeg = false;
     if (opaque(picture)) {
         io::JpegSettings settings;
         settings.quality = kPreviewJpegQuality;
-        if (const auto made = io::encodeJpeg(picture, settings); made && made.value().size() < encoded.size()) {
+        if (const auto made = io::encodeJpeg(picture, settings)) {
             encoded = made.value();
             jpeg = true;
         }
     }
+    if (!jpeg)
+        encoded = qCompress(picture.constBits(), picture.sizeInBytes(), kPreviewDeflateLevel);
     auto bytes = std::make_shared<FrameStoreBatch>();
     bytes->folder = m_folder;
     bytes->counts = m_previewCounts;
