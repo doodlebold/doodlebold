@@ -919,11 +919,15 @@ LayerNode* Document::restoreHidden(LayerId id) {
         }
         return nullptr;
     };
-    for (AnimationTrack& track : m_state.animation.tracks)
-        if (track.hidden)
-            for (AnimationFrame& f : track.frames)
-                if (LayerNode* n = find(find, f.layers))
-                    return n;
+    for (AnimationTrack& track : m_state.animation.tracks) {
+        if (!track.hidden)
+            continue;
+        for (AnimationFrame& f : track.frames)
+            if (LayerNode* n = find(find, f.layers))
+                return n;
+        if (LayerNode* n = find(find, track.sharedLayers))
+            return n;
+    }
     return nullptr;
 }
 
@@ -1229,10 +1233,8 @@ std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int h
         if (n.props.visible)
             nodes.push_back(n);
     };
-    if (track == 0)
-        for (const LayerNode& n : m_state.layers.root().children)
-            if (m_state.animation.isShared(n.props.id))
-                take(n);
+    for (const LayerNode* n : animation_ops::sharedLayers(m_state, track))
+        take(*n);
     for (const LayerNode* n : animation_ops::ownLayers(m_state, track, frame))
         take(*n);
     return [nodes = std::move(nodes), canvas, maxSide, height, paper = m_state.background.paperColor()] {

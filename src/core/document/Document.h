@@ -325,7 +325,7 @@ signals:
 private:
     template <typename Op> EditResult<> movePlayhead(Op&& op);
     bool trackLocked(LayerId id) const;
-    // A layer of a hidden track's frame, where an undone stroke's pixels go back without showing the track.
+    // A layer of a hidden track's frame or shared layers, where an undone stroke's pixels go back without showing the track.
     LayerNode* restoreHidden(LayerId id);
     // Runs `op` on a copy of the state; on success installs the copy and pushes one undo step.
     template <typename Op> auto apply(const QString& text, Op&& op, int mergeKey = 0, LayerId mergeLayer = kNoLayer);
