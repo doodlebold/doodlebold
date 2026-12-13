@@ -19,9 +19,9 @@ using namespace doodlebold;
 
 // A laptop's 1920 x 1080 panel at 150 % scaling, where Qt sees a 1280 x 720 screen at a device pixel ratio of 1.5, with
 // Doodlebold's UI size at 75 % (Options › View), the size that fits it: Doodlebold draws its interface at that size itself. These
-// tests run only there, which the offscreen platform makes from a config file, with the UI tests' UI size (run from the source
-// folder; ctest runs them so as doodlebold_ui_small_display):
-//   QT_QPA_PLATFORM=offscreen:configfile=tests/fixtures/screens/laptop-1280x720-at-150.json DOODLEBOLD_TEST_UI_SIZE=75
+// tests run only there, which the offscreen platform makes from a config file, with the UI tests' UI size (ctest runs them so as
+// doodlebold_ui_small_display):
+//   QT_QPA_PLATFORM=offscreen DOODLEBOLD_TEST_SCREEN=laptop-1280x720-at-150.json DOODLEBOLD_TEST_UI_SIZE=75
 //     ./build/tests/doodlebold_ui_tests --gtest_filter='SmallDisplay.*'
 // The file gives the screen as Windows does: 1920 x 1080 device px at a logical DPI of 144 over a base of 96, so Qt scales it by
 // 1.5 itself. Its "dpr" key would only set the screen's ratio: windows on it would still paint at a ratio of 1.

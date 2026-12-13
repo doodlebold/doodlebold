@@ -370,16 +370,18 @@ int main(int argc, char** argv) {
     printCrashStacks();
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
-    // Offscreen, a 1920 x 1080 screen (tests/fixtures/screens), as the OpenGL tests' virtual display has: Qt's own offscreen screen
-    // is 800 x 800, and every window opens within its screen (WindowFit). A screen QT_QPA_PLATFORM names (the small-display
-    // tests') is kept. The file is named from its own folder, there while the application is made: Qt splits the platform's
-    // arguments at colons, which a Windows drive letter has. The variable is put back after, for the programs a test starts.
+    // Offscreen, a screen from tests/fixtures/screens (copied into the build folder): the file DOODLEBOLD_TEST_SCREEN names, or a
+    // 1920 x 1080 one, as the OpenGL tests' virtual display has. Qt's own offscreen screen is 800 x 800, and every window opens
+    // within its screen (WindowFit). A screen QT_QPA_PLATFORM names itself (tools/screen_fit.py's) is kept. The file is named
+    // from its own folder, there only while the application is made: Qt splits the platform's arguments at colons, which a
+    // Windows drive letter has. The variable is put back after, for the programs a test starts.
     const QByteArray platform = qgetenv("QT_QPA_PLATFORM");
     const bool plainOffscreen = platform == "offscreen";
     const QString folder = QDir::currentPath();
     if (plainOffscreen) {
-        qputenv("QT_QPA_PLATFORM", "offscreen:configfile=desktop-1920x1080.json");
-        QDir::setCurrent(QStringLiteral(DOODLEBOLD_FIXTURE_DIR "/screens"));
+        const QString screen = qEnvironmentVariable("DOODLEBOLD_TEST_SCREEN", QStringLiteral("desktop-1920x1080.json"));
+        qputenv("QT_QPA_PLATFORM", "offscreen:configfile=" + screen.toUtf8());
+        QDir::setCurrent(QStringLiteral(DOODLEBOLD_SCREENS_DIR));
     }
     QApplication app(argc, argv);
     if (plainOffscreen) {
