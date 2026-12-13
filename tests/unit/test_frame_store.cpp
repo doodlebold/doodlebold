@@ -455,3 +455,79 @@ TEST_F(FrameStoreTest, ScrubbingOverFramesInMemoryMovesThePlayheadAtOnce) {
     doc.endScrub();
     EXPECT_EQ(doc.beat(), FrameStore::kNearFrames);
 }
+
+namespace {
+
+// `frames` frames, each painted all over with grain of its own: distinct tiles, none shared.
+void grainyAnimation(Document& doc, int frames) {
+    for (int f = 0; f < frames; ++f) {
+        if (f > 0)
+            ASSERT_TRUE(doc.newFrame());
+        TiledImage* target = doc.paintTarget(doc.currentLayerId()).value();
+        std::mt19937 random(static_cast<unsigned>(f));
+        for (int ty = 0; ty < target->tilesY(); ++ty)
+            for (int tx = 0; tx < target->tilesX(); ++tx)
+                for (Channel& v : target->writableTile(tx, ty)->px)
+                    v = Channel(random() & 0xffffU);
+    }
+    ASSERT_TRUE(doc.goToFrame(0));
+}
+
+std::vector<FrameHandle> handlesOf(const Document& doc) {
+    std::vector<FrameHandle> out;
+    for (const AnimationFrame& f : doc.animation().track()->frames)
+        out.push_back(f.layers);
+    return out;
+}
+
+}
+
+TEST_F(FrameStoreTest, AnEditOnEveryFrameTellsItsProgressFrameByFrame) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    std::vector<std::pair<int, int>> told;
+    ASSERT_TRUE(doc.reverseCanvas(true, [&told](int done, int total) {
+        told.emplace_back(done, total);
+        return true;
+    }));
+    ASSERT_EQ(told.size(), std::size_t(kFrames - 1));  // the frames away from the playhead
+    EXPECT_EQ(told.front(), std::pair(1, kFrames - 1));
+    EXPECT_EQ(told.back(), std::pair(kFrames - 1, kFrames - 1));
+    ASSERT_TRUE(doc.goToFrame(kFrames - 1));
+    EXPECT_EQ(doc.projection().pixelColor(kCanvas.width() - 5, 5).rgba(), frameColour(kFrames - 1).rgba());  // flipped
+}
+
+TEST_F(FrameStoreTest, CancellingAnEditOnEveryFrameLeavesTheCanvasAsItWas) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    const std::vector<FrameHandle> before = handlesOf(doc);
+    const int steps = doc.undoStack()->count();
+    constexpr int kStopAt = 3;
+    const EditResult<> rotated = doc.rotateCanvas(true, [](int done, int) { return done < kStopAt; });
+    ASSERT_FALSE(rotated);
+    EXPECT_EQ(rotated.error(), EditError::Cancelled);
+    EXPECT_EQ(handlesOf(doc), before);  // every frame as it was, the same handles
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+    EXPECT_EQ(doc.projection().pixelColor(5, 5).rgba(), frameColour(0).rgba());
+}
+
+TEST_F(FrameStoreTest, AnEditOnEveryFrameOfALongAnimationStaysWithinTheBudget) {
+    constexpr int kLongFrames = 40;
+    const std::int64_t frameBytes = 16 * std::int64_t(sizeof(Tile));  // kCanvas: 4 × 4 tiles
+    const std::int64_t budget = 4 * frameBytes;
+    // Kept whole besides the budget: the frames waiting to be packed, those the document keeps near the playhead, and the one
+    // being edited.
+    const std::int64_t slack = (4 + 2 * FrameStore::kNearFrames + 2) * frameBytes;
+    Document doc(kCanvas, Qt::white);
+    grainyAnimation(doc, kLongFrames);
+    m_store->setBudget(budget);
+    m_store->waitForWork();
+    std::int64_t most = 0;
+    ASSERT_TRUE(doc.reverseCanvas(false, [&](int, int) {
+        most = std::max(most, m_store->wholeBytes());
+        return true;
+    }));
+    EXPECT_LE(most, budget + slack);
+    m_store->waitForWork();
+    EXPECT_LE(m_store->wholeBytes(), budget + slack);
+}

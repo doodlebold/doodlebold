@@ -7,6 +7,7 @@
 // Without a budget, no store: every frame stays in memory, as before the store. Drawn frames are line art on a quarter of the
 // tiles (painted values, never 8-bit); video frames are pictures over every tile (8-bit values), as Add Video makes them.
 // --strokes: each frame also gets a stroke over a few tiles, an undo step of its own, at the default undo depth.
+// --flip: then Flip Horizontal over every frame, timed, with the most the store kept whole while it ran.
 // edit: how long one edit of the whole state takes (a hold changed) on three frames of a square canvas painted all over.
 // The store's folder is made in the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
 
@@ -119,7 +120,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     const bool strokes = QString::fromLocal8Bit(argv[argc - 1]) == QStringLiteral("--strokes");
-    const int counted = strokes ? argc - 1 : argc;
+    const bool flip = QString::fromLocal8Bit(argv[argc - 1]) == QStringLiteral("--flip");
+    const int counted = strokes || flip ? argc - 1 : argc;
     std::optional<int> budgetMB;
     if (counted > 3)
         budgetMB = QString::fromLocal8Bit(argv[3]).toInt();
@@ -181,6 +183,21 @@ int main(int argc, char** argv) {
         const double playedMs = std::chrono::duration<double, std::milli>(Clock::now() - played).count();
         std::printf("  played through: %.2f ms a step, %.2f ms at worst; then the process holds %.0f MB more\n",
                     playedMs / std::max(1, frames - 1), worstMs, heldMB() - atStart);
+        if (flip) {
+            std::int64_t mostWhole = 0;
+            const auto flipped = Clock::now();
+            (void)doc.reverseCanvas(true, [&](int, int) {
+                if (store)
+                    mostWhole = std::max(mostWhole, store->wholeBytes());
+                return true;
+            });
+            if (store)
+                store->waitForWork();
+            const double flipMs = std::chrono::duration<double, std::milli>(Clock::now() - flipped).count();
+            std::printf("  Flip Horizontal on every frame: %.1f s, %.1f ms a frame; at most %.0f MB kept whole meanwhile; then the "
+                        "process holds %.0f MB more\n",
+                        flipMs / 1000.0, flipMs / frames, double(mostWhole) / kBytesPerMB, heldMB() - atStart);
+        }
     }
     FrameStore::setShared(nullptr);
     return 0;

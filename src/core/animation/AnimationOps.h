@@ -145,9 +145,14 @@ EditResult<> setVideo(DocumentState& s, std::optional<VideoReference> video);
 // beat each, until they reach its last picture. The frames already there keep their places.
 EditResult<> followVideo(DocumentState& s, const VideoReference& video);
 
-// A canvas-wide edit (flip, rotate, trim) on the frames whose layers aren't in the stack, with the selection and size the
-// stack has before the edit; then on the stack itself.
-EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(DocumentState&)>& op);
+// How an edit on every frame tells its progress: after each frame away from the playhead, `done` of `total`. Returning false
+// stops it: the edit fails with Cancelled, and the state it was given is dropped (Document keeps the canvas as it was).
+using FrameProgress = std::function<bool(int done, int total)>;
+// A canvas-wide edit (flip, rotate, trim, canvas and image size) on the frames whose layers aren't in the stack, with the
+// selection and size the stack has before the edit; then on the stack itself. One frame at a time: each read (from the frame
+// store if it let go of it), changed and given a new handle, the store packing them no more than kFramesAhead behind, so memory
+// stays within its budget however long the animation.
+EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(DocumentState&)>& op, const FrameProgress& progress = {});
 
 // The layers that make up the picture at `beat`: every shown track's frame there, as a stack (copies sharing their tiles).
 LayerStack beatStack(const DocumentState& s, int beat);

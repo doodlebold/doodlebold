@@ -139,6 +139,9 @@ public:
     // of at once (its layers stay in memory only while someone holds them).
     void waitForWork();
     void letGo(const FrameHandle& handle);
+    // Until no more than `jobs` packings and writes wait for the store's thread: for work that makes frames faster than they
+    // pack (animation_ops::onEveryFrame).
+    void waitForJobsAtMost(std::size_t jobs);
 
 signals:
     // A frame's tiles could not be written to the store's folder (a full disk): they stay in RAM. Once a run, on the main thread.

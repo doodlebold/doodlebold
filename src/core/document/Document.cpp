@@ -566,34 +566,34 @@ EditResult<LayerId> Document::flattenImage() {
     return apply(tr("Flatten Image"), framed([](DocumentState& s) { return layer_ops::flatten(s); }));
 }
 
-EditResult<> Document::reverseCanvas(bool horizontal) {
-    return apply(horizontal ? tr("Flip Canvas Horizontal") : tr("Flip Canvas Vertical"), [horizontal](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [horizontal](DocumentState& t) { return layer_ops::reverseCanvas(t, horizontal); });
+EditResult<> Document::reverseCanvas(bool horizontal, const FrameProgress& progress) {
+    return apply(horizontal ? tr("Flip Canvas Horizontal") : tr("Flip Canvas Vertical"), [&](DocumentState& s) {
+        return animation_ops::onEveryFrame(s, [horizontal](DocumentState& t) { return layer_ops::reverseCanvas(t, horizontal); }, progress);
     });
 }
 
-EditResult<> Document::trimCanvas() {
-    return apply(tr("Trim Canvas by Selection"), [](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [](DocumentState& t) { return layer_ops::trimCanvas(t); });
+EditResult<> Document::trimCanvas(const FrameProgress& progress) {
+    return apply(tr("Trim Canvas by Selection"), [&](DocumentState& s) {
+        return animation_ops::onEveryFrame(s, [](DocumentState& t) { return layer_ops::trimCanvas(t); }, progress);
     });
 }
 
-EditResult<> Document::rotateCanvas(bool clockwise) {
-    return apply(clockwise ? tr("Rotate Canvas 90deg. CW") : tr("Rotate Canvas 90deg. CCW"), [clockwise](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [clockwise](DocumentState& t) { return layer_ops::rotateCanvas(t, clockwise); });
+EditResult<> Document::rotateCanvas(bool clockwise, const FrameProgress& progress) {
+    return apply(clockwise ? tr("Rotate Canvas 90deg. CW") : tr("Rotate Canvas 90deg. CCW"), [&](DocumentState& s) {
+        return animation_ops::onEveryFrame(s, [clockwise](DocumentState& t) { return layer_ops::rotateCanvas(t, clockwise); }, progress);
     });
 }
 
-EditResult<> Document::resizeCanvas(const QSize& size, Qt::Alignment anchor) {
+EditResult<> Document::resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress) {
     const QPoint offset = layer_ops::canvasOffset(this->size(), size, anchor);
     return apply(tr("Canvas Size"), [&](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::resizeCanvas(t, size, offset); });
+        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::resizeCanvas(t, size, offset); }, progress);
     });
 }
 
-EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filter) {
+EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filter, const FrameProgress& progress) {
     return apply(tr("Image Size"), [&](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::scaleCanvas(t, size, filter); });
+        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::scaleCanvas(t, size, filter); }, progress);
     });
 }
 

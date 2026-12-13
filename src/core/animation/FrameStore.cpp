@@ -831,6 +831,11 @@ void FrameStore::waitForWork() {
     m_idle.wait(lock, [this] { return m_jobs.empty() && !m_busy; });
 }
 
+void FrameStore::waitForJobsAtMost(std::size_t jobs) {
+    std::unique_lock<std::mutex> lock(m_jobsMutex);
+    m_idle.wait(lock, [this, jobs] { return m_jobs.size() <= jobs || m_stopping; });
+}
+
 void FrameStore::send(std::function<void()> job) {
     {
         const std::lock_guard<std::mutex> lock(m_jobsMutex);
@@ -865,8 +870,7 @@ void FrameStore::writerLoop() {
         job = nullptr;  // what it held let go of before the writer counts as idle
         lock.lock();
         m_busy = false;
-        if (m_jobs.empty())
-            m_idle.notify_all();
+        m_idle.notify_all();  // waitForJobsAtMost waits for fewer jobs, waitForWork for none
     }
 }
 

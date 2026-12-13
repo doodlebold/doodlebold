@@ -2,6 +2,7 @@
 
 #include "core/animation/AnimationOps.h"
 #include "core/document/Document.h"
+#include "ui/FrameProgress.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/SoundPlayback.h"
 #include "ui/animation/TimelinePanel.h"
@@ -857,7 +858,7 @@ bool AnimationController::exportVideo() {
     QProgressDialog progress(tr("Writing the video …"), tr("Cancel"), 0, total, m_parent);
     progress.setWindowTitle(tr("Export Video"));
     progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(300);
+    progress.setMinimumDuration(kProgressShowsAfterMs);
     while (!finished) {
         progress.setValue(std::min(done.load(), std::max(0, total - 1)));
         if (progress.wasCanceled())

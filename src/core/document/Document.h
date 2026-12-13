@@ -230,12 +230,16 @@ public:
     EditResult<> transferDown(LayerId id);   // Move Painting to Layer Below
     EditResult<LayerId> mergeVisible();      // Merge Visible Layers
     EditResult<LayerId> flattenImage();      // Flatten Image
-    EditResult<> reverseCanvas(bool horizontal);  // Flip Canvas Horizontal / Vertical
-    EditResult<> trimCanvas();                    // Trim Canvas by Selection (the canvas size changes: canvasResized)
-    EditResult<> rotateCanvas(bool clockwise);    // Rotate Canvas 90deg. CW / CCW (the sides swap)
+    // The edits on every frame of an animation take `progress`, told after each frame away from the playhead, which can stop
+    // them (animation_ops::onEveryFrame): a stopped one fails with Cancelled and leaves the canvas as it was.
+    using FrameProgress = animation_ops::FrameProgress;
+    EditResult<> reverseCanvas(bool horizontal, const FrameProgress& progress = {});  // Flip Canvas Horizontal / Vertical
+    // Trim Canvas by Selection (the canvas size changes: canvasResized)
+    EditResult<> trimCanvas(const FrameProgress& progress = {});
+    EditResult<> rotateCanvas(bool clockwise, const FrameProgress& progress = {});  // Rotate Canvas 90deg. CW / CCW (the sides swap)
     // Canvas Size (`anchor`: the side or corner that stays put) and Image Size, on every animation frame too (LayerOps.h).
-    EditResult<> resizeCanvas(const QSize& size, Qt::Alignment anchor);
-    EditResult<> scaleImage(const QSize& size, transform::ScaleFilter filter);
+    EditResult<> resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress = {});
+    EditResult<> scaleImage(const QSize& size, transform::ScaleFilter filter, const FrameProgress& progress = {});
     EditResult<> moveLayer(LayerId id, LayerId parent, int index);
     EditResult<> moveLayers(const std::vector<LayerId>& ids, LayerId parent, int index);
     EditResult<> moveLayersExactly(const std::vector<LayerId>& ids, const QPoint& offset);

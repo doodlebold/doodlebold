@@ -36,6 +36,7 @@ enum class EditError {
     UndoLetGo,        // Undo or redo reached a step whose pixels were let go: to keep within memory or the undo files' disk space
     CanvasSizeOutOfRange, // Canvas Size or Image Size asked for a side under 1 or past kMaxCanvasSide
     FilterFailed,     // a plugin's filter failed on part of the layer: nothing of it is kept
+    Cancelled,        // an edit on every frame of an animation was stopped (its progress's Cancel): the canvas is as it was
 };
 
 QString describe(EditError e);
