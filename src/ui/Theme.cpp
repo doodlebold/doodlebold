@@ -3,6 +3,7 @@
 #include "ui/DoodleboldStyle.h"
 #include "ui/HoverWheelGuard.h"
 #include "ui/GlassPopups.h"
+#include "ui/WindowFit.h"
 
 #include <QWidget>
 #include <QApplication>
@@ -459,6 +460,7 @@ void apply(QApplication& app, Source source) {
         app.setStyleSheet(styleSheet(QString::fromUtf8(sheet.readAll()), values));
     GlassPopups::install(app);
     HoverWheelGuard::install(app);
+    WindowFit::install(app);
 }
 
 }

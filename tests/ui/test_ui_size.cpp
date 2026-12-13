@@ -4,7 +4,14 @@
 #include "core/util/AppIdentity.h"
 #include "ui/CanvasView.h"
 #include "ui/Theme.h"
+#include "ui/WindowFit.h"
+#include "ScreenshotSupport.h"
 
+#include <QDialog>
+#include <QLabel>
+#include <QVBoxLayout>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -83,4 +90,49 @@ TEST_F(UiSizeSetting, TheCanvasKeepsItsFullZoomSizeWhateverTheUiSize) {
     canvas.actualPixels();
     EXPECT_DOUBLE_EQ(canvas.zoom(), 1.0);
     EXPECT_DOUBLE_EQ(canvas.visibleDocumentArea().boundingRect().width(), kCanvasWidget.width()) << "at UI size " << Theme::uiSize();
+}
+
+// A window opens within its screen's work area: at a large UI size on a small screen, a dialog's opening size or a least size set
+// by hand could be larger than the screen (the test screen is 1920 x 1080).
+TEST(WindowFit, AWindowLargerThanTheScreenOpensWithinIt) {
+    const QSize area = QGuiApplication::primaryScreen()->availableGeometry().size();
+    QDialog big;
+    big.setMinimumSize(area + QSize(100, 100));
+    big.resize(area + QSize(300, 200));
+    WindowFit::fit(&big);
+    EXPECT_LE(big.width(), area.width());
+    EXPECT_LE(big.height(), area.height());
+    EXPECT_EQ(big.minimumSize(), area) << "a least size set by hand, lowered to the work area";
+
+    QDialog small;
+    small.setMinimumSize(200, 100);
+    small.resize(400, 300);
+    WindowFit::fit(&small);
+    EXPECT_EQ(small.size(), QSize(400, 300)) << "a window that fits is left as it is";
+    EXPECT_EQ(small.minimumSize(), QSize(200, 100));
+}
+
+TEST(WindowFit, EveryWindowShownIsFitted) {
+    test::applyTheme();  // installs it, as Theme::apply does in the program
+    const QSize area = QGuiApplication::primaryScreen()->availableGeometry().size();
+    QDialog big;
+    big.resize(area * 2);
+    big.show();
+    QCoreApplication::processEvents();
+    EXPECT_LE(big.width(), area.width());
+    EXPECT_LE(big.height(), area.height());
+}
+
+// Qt gives a window its least height without its text's wrapping: made as narrow as it goes, wrapped text was cut short.
+TEST(WindowFit, AWindowMadeNarrowGrowsTallerToShowItsWrappedText) {
+    QDialog dialog;
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* text = new QLabel(QStringLiteral("A paragraph long enough to wrap onto several lines once the window is made narrow, as the "
+                                           "recovery dialog's introduction is."));
+    text->setWordWrap(true);
+    layout->addWidget(text);
+    dialog.show();
+    dialog.resize(dialog.minimumSizeHint());
+    QCoreApplication::processEvents();
+    EXPECT_GE(text->height(), text->heightForWidth(text->width())) << "the whole text shows";
 }

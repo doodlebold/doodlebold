@@ -149,12 +149,20 @@ set(DOODLEBOLD_UI_SHARDS 8)
 # Qt's own Linux builds have no OpenGL in the offscreen platform: there the UI tests need xcb on a virtual X display.
 set(DOODLEBOLD_UI_TEST_PLATFORM "offscreen" CACHE STRING "Qt platform the UI tests run on")
 math(EXPR last_shard "${DOODLEBOLD_UI_SHARDS} - 1")
+# Offscreen, a 1920 x 1080 screen, as the virtual display of the OpenGL tests (ci/): Qt's own offscreen screen is 800 x 600, and
+# windows open within their screen (WindowFit). The config file is named from its own folder, as for the small-display tests.
+set(ui_test_platform "${DOODLEBOLD_UI_TEST_PLATFORM}")
+set(ui_test_folder "${CMAKE_CURRENT_BINARY_DIR}")
+if(DOODLEBOLD_UI_TEST_PLATFORM STREQUAL "offscreen")
+  set(ui_test_platform "offscreen:configfile=desktop-1920x1080.json")
+  set(ui_test_folder "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/screens")
+endif()
 foreach(shard RANGE ${last_shard})
   set(home "${CMAKE_CURRENT_BINARY_DIR}/ui-shard-${shard}")
   file(MAKE_DIRECTORY "${home}")
-  add_test(NAME doodlebold_ui_tests_${shard} COMMAND doodlebold_ui_tests)
+  add_test(NAME doodlebold_ui_tests_${shard} COMMAND doodlebold_ui_tests WORKING_DIRECTORY "${ui_test_folder}")
   set_tests_properties(doodlebold_ui_tests_${shard} PROPERTIES LABELS ui ENVIRONMENT
-    "QT_QPA_PLATFORM=${DOODLEBOLD_UI_TEST_PLATFORM};GTEST_TOTAL_SHARDS=${DOODLEBOLD_UI_SHARDS};GTEST_SHARD_INDEX=${shard};DOODLEBOLD_UI_SHARD=${shard};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
+    "QT_QPA_PLATFORM=${ui_test_platform};GTEST_TOTAL_SHARDS=${DOODLEBOLD_UI_SHARDS};GTEST_SHARD_INDEX=${shard};DOODLEBOLD_UI_SHARD=${shard};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
 endforeach()
 # The small-display tests (ui/test_small_display.cpp), which skip in the shards: a laptop's 1920 x 1080 screen at 150 %, which only
 # the offscreen platform makes from a file, with the UI size at 75 %.
