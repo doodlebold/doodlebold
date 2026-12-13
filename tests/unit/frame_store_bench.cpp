@@ -8,10 +8,13 @@
 // tiles (painted values, never 8-bit); video frames are pictures over every tile (8-bit values), as Add Video makes them.
 // --strokes: each frame also gets a stroke over a few tiles, an undo step of its own, at the default undo depth.
 // --flip: then Flip Horizontal over every frame, timed, with the most the store kept whole while it ran.
+// --pen-down: then how long a pen-down's look at what can give way to a brush takes (FrameStore::reclaimableBytes, and the
+// size limit that asks it), with every frame kept whole: give a budget the frames fill.
 // edit: how long one edit of the whole state takes (a hold changed) on three frames of a square canvas painted all over.
 // The store's folder is made in the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
 
 #include "core/animation/FrameStore.h"
+#include "core/brush/BrushSettings.h"
 #include "core/document/Document.h"
 #include "core/paint/StrokeMemory.h"
 
@@ -121,7 +124,8 @@ int main(int argc, char** argv) {
     }
     const bool strokes = QString::fromLocal8Bit(argv[argc - 1]) == QStringLiteral("--strokes");
     const bool flip = QString::fromLocal8Bit(argv[argc - 1]) == QStringLiteral("--flip");
-    const int counted = strokes || flip ? argc - 1 : argc;
+    const bool penDown = QString::fromLocal8Bit(argv[argc - 1]) == QStringLiteral("--pen-down");
+    const int counted = strokes || flip || penDown ? argc - 1 : argc;
     std::optional<int> budgetMB;
     if (counted > 3)
         budgetMB = QString::fromLocal8Bit(argv[3]).toInt();
@@ -184,6 +188,22 @@ int main(int argc, char** argv) {
         const double playedMs = std::chrono::duration<double, std::milli>(Clock::now() - played).count();
         std::printf("  played through: %.2f ms a step, %.2f ms at worst; then the process holds %.0f MB more\n",
                     playedMs / std::max(1, frames - 1), worstMs, heldMB() - atStart);
+        if (penDown && store) {
+            constexpr int kLooks = 20;
+            BrushSettings brush = defaultSettings(ToolType::Brush);
+            brush.size = BrushSettings::kMaxSize;
+            std::int64_t bytes = 0;
+            const auto looked = Clock::now();
+            for (int i = 0; i < kLooks; ++i)
+                bytes = store->reclaimableBytes();
+            const double lookMs = std::chrono::duration<double, std::milli>(Clock::now() - looked).count() / kLooks;
+            const auto limited = Clock::now();
+            for (int i = 0; i < kLooks; ++i)
+                (void)stroke_memory::sizeLimit(brush, QSize(16000, 16000));
+            const double limitMs = std::chrono::duration<double, std::milli>(Clock::now() - limited).count() / kLooks;
+            std::printf("  pen-down with %.0f MB kept whole (%.0f MB could give way): reclaimableBytes %.2f ms, sizeLimit %.2f ms\n",
+                        double(store->wholeBytes()) / kBytesPerMB, double(bytes) / kBytesPerMB, lookMs, limitMs);
+        }
         if (flip) {
             std::int64_t mostWhole = 0;
             const auto flipped = Clock::now();
