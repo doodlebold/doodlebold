@@ -18,18 +18,20 @@ public:
     // pixel scale (Channel.h), LMSK for masks, SELM for the selection, the timelapse recording if there is one (TLPS, TLST), END.
     static constexpr std::uint32_t kVersion = 10;
     // A canvas with frames, sound clips or a video is written as this version, which adds to the manifest an "animation" object
-    // (the frames with their own layers, the tracks' shared layers, the sound clips and the video's path), after the stack's layers the
+    // (the frames with their own layers, the sound clips and the video's path), after the stack's layers the
     // LAYR and LMSK chunks of the other frames' layers, frame by frame, and after SELM one SOND chunk per sound clip. Both
     // versions are read. Not 11: earlier builds wrote their canvases with frames as 11, in a layout this version doesn't read,
     // so those stay refused as another version's files.
     // Version 21 has tracks: the "animation" object lists them, each with its frames, and the pixel chunks of the frames' own
     // layers follow track by track. Version 22 adds sound and video tracks (a track's "kind", a clip's "track") and locks.
-    // Version 23 moves the shared layers onto their tracks: a track lists its "shared" layers, and a hidden track, whose shared
-    // layers are out of the stack, holds them ("sharedLayers", their pixel chunks after its frames'). Versions 20 (one row of
-    // frames, before tracks), 21 (clips in rows of a sound lane) and 22 are still read; their canvas-wide "shared" list is
-    // left out, those layers becoming their tracks' own.
-    static constexpr std::uint32_t kAnimationVersion = 23;
-    static constexpr std::uint32_t kCanvasSharedVersion = 22;
+    // Version 22 is written again since layers stopped being shared, with an empty canvas-wide "shared" list, so the release
+    // that wrote it (0.1.4) opens these files. Versions 20 (one row of frames, before tracks) and 21 (clips in rows of a sound
+    // lane) are still read, and so is 23, which a build between releases wrote: a track listed its "shared" layers, and a
+    // hidden track held them ("sharedLayers", their pixel chunks after its frames'). Shared layers, a version 22 file's
+    // canvas-wide ones or a version 23 file's, become the own layers of the frame at the playhead.
+    // A frame on Hold Always carries "holdAlways", which older readers leave out, reading it as its plain "hold".
+    static constexpr std::uint32_t kAnimationVersion = 22;
+    static constexpr std::uint32_t kTrackSharedVersion = 23;
     static constexpr std::uint32_t kFramesTracksVersion = 21;
     static constexpr std::uint32_t kOneTrackVersion = 20;
 

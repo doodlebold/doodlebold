@@ -281,15 +281,12 @@ int nodesIn(const std::vector<LayerNode>& nodes) {
     return count;
 }
 
-// The layers and folders the reader counts against kMaxLayers (TreeBuilder): the canvas's, every frame's and those hidden
-// tracks hold.
+// The layers and folders the reader counts against kMaxLayers (TreeBuilder): the canvas's and every frame's.
 int layersIn(const DocumentContent& content) {
     int count = nodesIn(content.state.layers.root().children);
-    for (const AnimationTrack& track : content.state.animation.tracks) {
+    for (const AnimationTrack& track : content.state.animation.tracks)
         for (const AnimationFrame& frame : track.frames)
             count += nodesIn(frame.layers);
-        count += nodesIn(track.sharedLayers);
-    }
     return count;
 }
 
@@ -367,7 +364,10 @@ bool hasAnimation(const Animation& a) {
 QJsonObject frameToJson(const AnimationFrame& f) {
     QJsonObject fo;
     fo[QLatin1String("id")] = f.id;
-    fo[QLatin1String("hold")] = f.hold;
+    // A Hold Always frame's hold is worked out again as the file opens; the written one stays in the range every reader takes.
+    fo[QLatin1String("hold")] = std::min(f.hold, AnimationFrame::kMaxHold);
+    if (f.holdAlways)
+        fo[QLatin1String("holdAlways")] = true;  // older readers, 0.1.4's among them, leave it out: a plain hold
     fo[QLatin1String("currentLayer")] = static_cast<qint64>(f.current.value());
     if (f.picture >= 0)
         fo[QLatin1String("picture")] = f.picture;
@@ -403,16 +403,6 @@ QJsonObject trackToJson(const AnimationTrack& t) {
     for (LayerId id : t.layers)
         layers.append(static_cast<qint64>(id.value()));
     to[QLatin1String("layers")] = layers;
-    QJsonArray shared;
-    for (LayerId id : t.shared)
-        shared.append(static_cast<qint64>(id.value()));
-    to[QLatin1String("shared")] = shared;
-    if (!t.sharedLayers.empty()) {
-        QJsonArray held;
-        for (const LayerNode& n : t.sharedLayers)
-            held.append(nodeToJson(n));
-        to[QLatin1String("sharedLayers")] = held;
-    }
     QJsonArray frames;
     for (const AnimationFrame& f : t.frames)
         frames.append(frameToJson(f));
@@ -429,6 +419,7 @@ QJsonObject animationToJson(const Animation& a) {
     o[QLatin1String("currentTrack")] = a.currentTrack;
     o[QLatin1String("beat")] = a.beat;
     o[QLatin1String("nextTrackId")] = a.nextTrackId;
+    o[QLatin1String("shared")] = QJsonArray();  // no layer is shared; 0.1.4 requires the list
     o[QLatin1String("fps")] = a.fps;
     o[QLatin1String("loop")] = a.loop;
     o[QLatin1String("playStart")] = a.playStart;
@@ -686,6 +677,8 @@ bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, 
     f.current = LayerId(static_cast<std::uint32_t>(m.integer(fo, "currentLayer", 0, 0xFFFFFFFFLL)));
     if (fo.contains(QLatin1String("picture")))
         f.picture = static_cast<int>(m.integer(fo, "picture", 0, 0x7FFFFFFF));
+    if (fo.contains(QLatin1String("holdAlways")))  // none in files from before Hold Always
+        f.holdAlways = m.boolean(fo, "holdAlways");
     if (frameIds.contains(f.id) || !fo.value(QLatin1String("layers")).isArray() || frameIds.size() >= kMaxFrames)
         m.fail(QStringLiteral("(animation frames)"));
     frameIds.insert(f.id);
@@ -706,29 +699,42 @@ bool parseFrames(const QJsonValue& value, TreeBuilder& builder, ManifestReader& 
     return true;
 }
 
-// A hidden track holds its shared layers, a shown one has them in the stack; none is also a frame's.
-bool sharedAreWhole(const AnimationTrack& t) {
-    if (std::ranges::any_of(t.shared, [&](LayerId id) { return t.owns(id); }))
-        return false;
-    if (!t.hidden)
-        return t.sharedLayers.empty();
-    return t.sharedLayers.size() == t.shared.size() &&
-           std::ranges::all_of(t.sharedLayers, [&](const LayerNode& n) { return t.isShared(n.props.id); });
-}
-
 // A track's frame whose layers are in the stack holds none of its own; a hidden track's are all held. A video track from
 // before its pictures were frames has none (they are made when the file is read).
 bool trackIsWhole(const AnimationTrack& t) {
-    if (!sharedAreWhole(t))
-        return false;
     if (!t.hasFrames() || (t.kind == TrackKind::Video && t.frames.empty()))
-        return t.layers.empty() && t.frames.empty() && t.shared.empty();
+        return t.layers.empty() && t.frames.empty();
     if (t.hidden)
         return t.current == -1 && t.layers.empty();
     return t.current >= 0 && t.current < t.frameCount() && t.frames[static_cast<std::size_t>(t.current)].layers.empty();
 }
 
-void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds) {
+// A version 23 track's shared layers (none in other versions). A shown track's are in the stack: they join the layers of its
+// frame there. A hidden track's held ones go into `held`, read after its frames' pixels (DoodleFormat::read keepHeldShared).
+void parseShared(const QJsonObject& to, const Animation& a, TreeBuilder& builder, ManifestReader& m, AnimationTrack& t,
+                 std::vector<LayerNode>& held) {
+    if (to.contains(QLatin1String("sharedLayers")) && !builder.buildNodes(to.value(QLatin1String("sharedLayers")).toArray(), 0, held))
+        return;
+    std::vector<LayerId> ids;
+    for (const auto& id : to.value(QLatin1String("shared")).toArray()) {
+        if (!id.isDouble() || !builder.ids.contains(static_cast<std::uint32_t>(id.toDouble())))
+            m.fail(QStringLiteral("(shared layers)"));
+        const LayerId shared(static_cast<std::uint32_t>(id.toDouble()));
+        const auto taken = [&](const AnimationTrack& other) { return other.owns(shared); };
+        if (t.owns(shared) || std::ranges::find(ids, shared) != ids.end() || std::ranges::any_of(a.tracks, taken))
+            m.fail(QStringLiteral("(shared layers)"));
+        ids.push_back(shared);
+    }
+    // A hidden track held its shared layers, every one listed; a shown one held none.
+    const auto listed = [&](const LayerNode& n) { return std::ranges::find(ids, n.props.id) != ids.end(); };
+    if (t.hidden ? held.size() != ids.size() || !std::ranges::all_of(held, listed) : !held.empty())
+        m.fail(QStringLiteral("(shared layers)"));
+    if (!t.hidden)
+        t.layers.insert(t.layers.begin(), ids.begin(), ids.end());
+}
+
+void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds,
+                 std::vector<std::vector<LayerNode>>& held) {
     a.nextTrackId = static_cast<int>(m.integer(o, "nextTrackId", 1, 0x7FFFFFFF));
     QSet<int> trackIds;
     for (const auto& tv : o.value(QLatin1String("tracks")).toArray()) {
@@ -755,18 +761,10 @@ void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, Manif
                 m.fail(QStringLiteral("(track layers)"));
             t.layers.emplace_back(static_cast<std::uint32_t>(id.toDouble()));
         }
-        if (to.contains(QLatin1String("sharedLayers")) &&
-            !builder.buildNodes(to.value(QLatin1String("sharedLayers")).toArray(), 0, t.sharedLayers))
+        held.emplace_back();
+        parseShared(to, a, builder, m, t, held.back());
+        if (!m.ok)
             return;
-        for (const auto& id : to.value(QLatin1String("shared")).toArray()) {  // none before version 23
-            if (!id.isDouble() || !builder.ids.contains(static_cast<std::uint32_t>(id.toDouble())))
-                m.fail(QStringLiteral("(shared layers)"));
-            const LayerId shared(static_cast<std::uint32_t>(id.toDouble()));
-            const auto taken = [&](const AnimationTrack& other) { return other.isShared(shared) || other.owns(shared); };
-            if (t.isShared(shared) || std::ranges::any_of(a.tracks, taken))
-                m.fail(QStringLiteral("(shared layers)"));
-            t.shared.push_back(shared);
-        }
         if (trackIds.contains(t.id) || t.id >= a.nextTrackId || !to.value(QLatin1String("layers")).isArray())
             m.fail(QStringLiteral("(animation tracks)"));
         trackIds.insert(t.id);
@@ -832,7 +830,7 @@ void moveToSoundTracks(Animation& a, bool soundsHidden, bool videoHidden) {
     }
 }
 
-Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m) {
+Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, std::vector<std::vector<LayerNode>>& held) {
     Animation a;
     if (!value.isObject()) {
         m.fail(QStringLiteral("(animation)"));
@@ -846,12 +844,12 @@ Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, Manifest
     }
     QSet<int> frameIds;
     if (tracks)
-        parseTracks(o, a, builder, m, frameIds);
+        parseTracks(o, a, builder, m, frameIds, held);
     else
         parseOneTrack(o, a, builder, m, frameIds);
     if (!m.ok)
         return a;
-    // Up to version 22 a canvas-wide "shared" list: not read, so those layers join their tracks as their own (normalize).
+    // Version 22's canvas-wide "shared" list: not read, so those layers join their tracks as their own (normalize).
     a.fps = m.real(o, "fps");
     if (!(a.fps >= Animation::kMinFps && a.fps <= Animation::kMaxFps))
         m.fail(QStringLiteral("(animation fps)"));
@@ -929,7 +927,18 @@ Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, Manifest
 struct Manifest {
     DocumentContent content;
     bool hasSelection = false;
+    std::vector<std::vector<LayerNode>> heldShared;  // by track: a version 23 hidden track's shared layers (parseShared)
 };
+
+// A version 23 hidden track's shared layers, their pixels read, become the own layers of its frame at the playhead, at the
+// bottom: showing the track again shows the same picture there.
+void keepHeldShared(AnimationTrack& t, int beat, std::vector<LayerNode>& held) {
+    if (held.empty() || t.frames.empty())
+        return;
+    std::vector<LayerNode>& own = t.frames[static_cast<std::size_t>(t.frameAtBeat(beat))].layers;
+    own.insert(own.begin(), std::make_move_iterator(held.begin()), std::make_move_iterator(held.end()));
+    held.clear();
+}
 
 FileResult<Manifest> parseManifest(const QByteArray& compressed) {
     using R = FileResult<Manifest>;
@@ -991,7 +1000,7 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed) {
     if (m.ok && out.content.state.layers.root().children.empty())
         m.fail(QStringLiteral("(no layers)"));
     if (m.ok && root.contains(QLatin1String("animation")))
-        out.content.state.animation = parseAnimation(root.value(QLatin1String("animation")), builder, m);
+        out.content.state.animation = parseAnimation(root.value(QLatin1String("animation")), builder, m, out.heldShared);
     if (m.ok && (nextId <= builder.maxId || !builder.ids.contains(current)))
         m.fail(QStringLiteral("(layer ids)"));
     if (!m.ok)
@@ -1207,13 +1216,10 @@ FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& devi
         holder.children = layers;
         return writePixels(holder);
     };
-    for (const AnimationTrack& track : animation.tracks) {
+    for (const AnimationTrack& track : animation.tracks)
         for (const AnimationFrame& frame : track.frames)
             if (!writeHeld(frame.layers))
                 return FileResult<>::failure(refused.value_or(failed));
-        if (!writeHeld(track.sharedLayers))
-            return FileResult<>::failure(refused.value_or(failed));
-    }
     if (content.state.selection && !writeChunk(device, kSelectionChunk, coveragePayload(*content.state.selection)))
         return FileResult<>::failure(failed);
     for (const SoundClip& clip : animation.sounds) {
@@ -1242,7 +1248,7 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
     if (!isOurMagic(reinterpret_cast<const char*>(h.span(kMagic.size()))))
         return R::failure(FileError{FileError::Kind::NotADoodleFile, {}});
     const std::uint32_t version = h.u32();
-    if (version != kVersion && version != kAnimationVersion && version != kCanvasSharedVersion && version != kOneTrackVersion &&
+    if (version != kVersion && version != kAnimationVersion && version != kTrackSharedVersion && version != kOneTrackVersion &&
         version != kFramesTracksVersion)
         return R::failure(FileError{FileError::Kind::UnsupportedVersion, QStringLiteral("(file version %1)").arg(version)});
 
@@ -1308,12 +1314,17 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
     };
     if (auto failed = readPixels(content.state.layers.root().children))
         return R::failure(*failed);
-    for (AnimationTrack& track : content.state.animation.tracks) {
+    Animation& animation = content.state.animation;
+    for (std::size_t i = 0; i < animation.tracks.size(); ++i) {
+        AnimationTrack& track = animation.tracks[i];
         for (AnimationFrame& frame : track.frames)
             if (auto failed = readPixels(frame.layers))
                 return R::failure(*failed);
-        if (auto failed = readPixels(track.sharedLayers))
-            return R::failure(*failed);
+        if (i < description.heldShared.size()) {
+            if (auto failed = readPixels(description.heldShared[i]))
+                return R::failure(*failed);
+            keepHeldShared(track, animation.beat, description.heldShared[i]);
+        }
     }
     if (description.hasSelection) {
         auto chunk = readChunk(device);

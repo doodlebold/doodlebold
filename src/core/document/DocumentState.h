@@ -21,7 +21,7 @@ struct DocumentState {
     // The current layer's mask, not its pixels, is what painting, Erase, Fill and Delete act on (the red frame round the mask
     // thumbnail). Only true while the current layer has a mask; not stored in files.
     bool maskTarget = false;
-    // The frames, shared layers, sound clips and video of an animation; none for an ordinary picture (AnimationOps.h).
+    // The frames, sound clips and video of an animation; none for an ordinary picture (AnimationOps.h).
     Animation animation;
 };
 

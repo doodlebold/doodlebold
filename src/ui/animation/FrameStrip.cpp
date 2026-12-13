@@ -917,13 +917,13 @@ void FrameStrip::mouseReleaseEvent(QMouseEvent* event) {
             m_selected = {0};
         selectSound(0);
         emit selectionChanged();
-    } else if (drag == Drag::Move) {  // NOLINT(bugprone-branch-clone): see the Sounds branch below
-        finishMove(pos);
+    } else if (drag == Drag::Move) {
+        finishMove(pos, true);
     } else if (drag == Drag::Sounds && (pos - m_pressPos).manhattanLength() < kClickSlop) {
         selectSound(m_dragSound);  // a click on one of several selected clips leaves it alone selected
         unpickFrames();
-    } else if (drag == Drag::Sounds && m_dragFrames) {  // after the click above, so not merged with Move
-        finishMove(pos);
+    } else if (drag == Drag::Sounds && m_dragFrames) {
+        finishMove(pos, false);  // a grabbed clip leads: the frames stay on their tracks
     } else if (drag == Drag::Box && (pos - m_pressPos).manhattanLength() < kClickSlop) {
         // A click on a beat number is a click on its frame.
         const int track = trackAtY(pos.y());
@@ -967,9 +967,35 @@ std::vector<animation_ops::FrameMove> FrameStrip::frameMoves(int dx) const {
     return out;
 }
 
+// The drawn track a drag of frames is over when it isn't the grabbed frame's own: the frames go onto it. -1: none, and over
+// the video track none either (its frames are the video's pictures).
+int FrameStrip::dropTrack(const QPoint& pos) const {
+    const int over = trackAtY(pos.y());
+    const bool drawn = over >= 0 && kindOf(over) == TrackKind::Frames && kindOf(m_dragCell.track) == TrackKind::Frames;
+    return drawn && over != m_dragCell.track ? over : -1;
+}
+
+// Where the frames dragged onto dropTrack() go: among its frames that stay, where the pointer is.
+animation_ops::FrameMove FrameStrip::trackDrop(const QPoint& pos) const {
+    animation_ops::FrameMove drop{dropTrack(pos), {}, 0};
+    for (const Cell& c : selectedCells())
+        if (c.track == drop.track)
+            drop.frames.push_back(c.frame);
+    drop.to = dropIndex(drop.track, pos.x(), drop.frames);
+    return drop;
+}
+
 // One undo step with the clips the drag moved (the same merge key).
-void FrameStrip::finishMove(const QPoint& pos) {
-    const auto moved = m_doc->moveFrameGroups(frameMoves(pos.x() - m_pressPos.x()), m_mergeKey);
+void FrameStrip::finishMove(const QPoint& pos, bool acrossTracks) {
+    std::map<int, std::vector<int>> byTrack;
+    for (const Cell& c : selectedCells())
+        byTrack[c.track].push_back(c.frame);
+    std::vector<animation_ops::FrameMove> from;
+    for (auto& [track, frames] : byTrack)
+        from.push_back({track, std::move(frames), 0});
+    const animation_ops::FrameMove drop = trackDrop(pos);
+    const auto moved = acrossTracks && drop.track >= 0 ? m_doc->moveFramesToTrack(from, drop.track, drop.to, m_mergeKey)
+                                                       : m_doc->moveFrameGroups(frameMoves(pos.x() - m_pressPos.x()), m_mergeKey);
     if (!moved && moved.error() != EditError::NoChange)
         emit refused(describe(moved.error()));
 }
@@ -1236,8 +1262,10 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
         p.setBrush(Theme::color(Token::Accent));
         p.drawEllipse(QPointF(r.right() - kDrawnDotInset, r.top() + kDrawnDotInset), double(kDrawnDot), double(kDrawnDot));
     }
-    if (hold > 1 && r.width() >= kBadgeLeastCell) {
-        const QString text = QStringLiteral("×%1").arg(hold);
+    // Hold Always: the cell reaches the timeline's end, and its chip says so instead of counting the beats.
+    const bool always = t && t->frames[static_cast<std::size_t>(frame)].holdAlways;
+    if ((hold > 1 || always) && r.width() >= kBadgeLeastCell) {
+        const QString text = always ? QStringLiteral("∞") : QStringLiteral("×%1").arg(hold);
         const QFont f = Theme::font(Theme::TextRole::Caption);
         p.setFont(f);
         const int w = QFontMetrics(f).horizontalAdvance(text);
@@ -1483,7 +1511,10 @@ void FrameStrip::paintWaveform(QPainter& p, const SoundClip& clip, const QRect& 
 // Where each track's dragged frames would go.
 void FrameStrip::paintDropMark(QPainter& p) {
     p.setPen(QPen(Theme::color(Token::AccentHover), kCurrentBorder, Qt::SolidLine, Qt::RoundCap));
-    for (const animation_ops::FrameMove& m : frameMoves(m_dragPos.x() - m_pressPos.x())) {
+    const bool acrossTracks = m_drag == Drag::Move && dropTrack(m_dragPos) >= 0;
+    const std::vector<animation_ops::FrameMove> marks =
+        acrossTracks ? std::vector{trackDrop(m_dragPos)} : frameMoves(m_dragPos.x() - m_pressPos.x());
+    for (const animation_ops::FrameMove& m : marks) {
         int x = kMargin - kGap / 2;
         int index = 0;
         for (int i = 0; i + 1 < static_cast<int>(starts(m.track).size()); ++i) {
@@ -1518,8 +1549,6 @@ quint64 FrameStrip::contentKey(int track, int frame) const {
     const DocumentState& s = m_doc->state();
     quint64 h = 0xcbf29ce484222325ULL;
     h = mix(h, quint64(s.background.mode) << 32 | s.background.color.rgb());
-    for (const LayerNode* n : animation_ops::sharedLayers(s, track))
-        h = hashNode(h, *n);
     for (const LayerNode* n : animation_ops::ownLayers(s, track, frame))
         h = hashNode(h, *n);
     return h;

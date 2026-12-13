@@ -15,7 +15,7 @@
 
 namespace doodlebold {
 
-// One frame of a track. Its own layers ("per-frame" layers) sit in the document's layer stack while it is its track's frame
+// One frame of a track. Its own layers, never another frame's, sit in the document's layer stack while it is its track's frame
 // at the playhead; the other frames keep theirs here. A frame is shown for `hold` beats (the timeline's cells); a beat lasts
 // 1/fps s. A frame of the video track also has the video's picture under its layers.
 struct AnimationFrame {
@@ -24,8 +24,13 @@ struct AnimationFrame {
     LayerId current = kNoLayer;     // the layer that was current when the frame was left
     int hold = 1;
     int picture = -1;               // on the video track, the video's picture under it (VideoFrames::picture); -1: none
+    // Hold Always: only ever a track's last frame, held until the timeline's end, however the other tracks grow or shrink
+    // (a background that needn't be given a frame for every frame the other tracks add). normalize works out its `hold`:
+    // to the end of the longest track, counting any Hold Always frame there as one beat, so two of them don't lengthen each
+    // other; at least one beat. A frame coming after it, or a hold set on it, makes it a plain hold of the length it had.
+    bool holdAlways = false;
 
-    static constexpr int kMaxHold = 999;
+    static constexpr int kMaxHold = 999;  // a hold set by hand; a Hold Always frame's may be longer
 };
 
 // A sound clip in the timeline's sound lane. The file's bytes are kept in the canvas (saved in its .doodle file), so the
@@ -118,10 +123,6 @@ struct AnimationTrack {
     std::vector<AnimationFrame> frames;  // a frames track's: never empty; none for the others
     int current = 0;                     // the frame whose layers are in the stack; -1 while hidden
     std::vector<LayerId> layers;         // those layers: top-level ids, bottom → top
-    // Its shared layers: top-level layers shown in every one of its frames, never in another track's, at the bottom of its
-    // layers in the stack. While the track is hidden they are out of the stack, held in `sharedLayers` (empty while shown).
-    std::vector<LayerId> shared;
-    std::vector<LayerNode> sharedLayers;
     int volume = kFullVolume;            // a sound track's loudness, percent of its clips' own: played and exported so
     int label = 0;                       // its label colour, to sort tracks by (1 … kLabels, the timeline's palette); 0: none
 
@@ -142,7 +143,6 @@ struct AnimationTrack {
     int frameAtBeat(int beat) const;
     int indexOfFrame(int id) const;  // -1 if none
     bool owns(LayerId layer) const { return std::ranges::find(layers, layer) != layers.end(); }  // its frame's own
-    bool isShared(LayerId layer) const { return std::ranges::find(shared, layer) != shared.end(); }
 };
 
 // The animation of a canvas. A canvas without tracks is an ordinary picture: one frame, its layers all in the stack.
@@ -177,7 +177,7 @@ struct Animation {
     int frameAtBeat(int at) const { return tracks.empty() ? 0 : track()->frameAtBeat(at); }
     int indexOfFrame(int id) const { return tracks.empty() ? -1 : track()->indexOfFrame(id); }
     int frameId(int frame) const;
-    int trackOfLayer(LayerId id) const;  // the track that has it in the stack, as its frame's or a shared layer; -1 if none
+    int trackOfLayer(LayerId id) const;  // the track that has it in the stack, as its frame's layer; -1 if none
     int indexOfTrack(int id) const;
     int videoTrack() const;  // its index; -1 without a video
     // The video's picture under `beat`: its track's frame there (past its end, the last frame, as any track); -1: none.
@@ -190,7 +190,6 @@ struct Animation {
     // Whether the track holding the layer (by its top-level layer), the clip or the video is locked.
     bool lockedLayer(LayerId topLevel) const;
     bool lockedSound(const SoundClip& clip) const;
-    bool isShared(LayerId id) const;  // a shared layer of any track
     double seconds() const { return totalBeats() / fps; }
     // The play range as beats inside the animation: first … last, both included.
     int playFirst() const;

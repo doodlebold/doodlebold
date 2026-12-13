@@ -27,6 +27,11 @@ int Document::s_untitledCounter = 0;
 
 namespace {
 
+// A Layers panel command, acting on the chosen frame's layers alone (animation_ops::inFrame): it never reaches another track's.
+template <typename Op> auto framed(Op op) {
+    return [op = std::move(op)](DocumentState& s) { return animation_ops::inFrame(s, op); };
+}
+
 // Each layer's thumbnail, `maxSide` pixels at most, drawn at its opacity over the paper (Document::cellThumbnail).
 QImage layerThumbnails(const std::vector<LayerNode>& nodes, const QSize& canvas, int maxSide, int height, const QColor& paper) {
     QImage out;
@@ -325,6 +330,26 @@ QString Document::titleText() const {
     return marks + displayName();
 }
 
+std::vector<LayerId> Document::frameLayers() const {
+    return animation_ops::frameLayers(m_state);
+}
+
+int Document::frameLayerCount() const {
+    int count = 0;
+    const auto add = [&count](const auto& self, const LayerNode& n) -> void {
+        ++count;
+        for (const LayerNode& c : n.children)
+            self(self, c);
+    };
+    for (const LayerId id : frameLayers())
+        add(add, *m_state.layers.find(id));
+    return count;
+}
+
+bool Document::inChosenFrame(LayerId id) const {
+    return animation_ops::inChosenFrame(m_state, id);
+}
+
 void Document::setCurrentLayer(LayerId id) {
     const LayerNode* n = m_state.layers.find(id);
     if (id == m_state.current || !n)
@@ -465,43 +490,43 @@ EditResult<> Document::setBackground(const CanvasBackground& background) {
 }
 
 EditResult<LayerId> Document::addLayer() {
-    return apply(tr("New Layer"), [](DocumentState& s) { return layer_ops::addLayer(s); });
+    return apply(tr("New Layer"), framed([](DocumentState& s) { return layer_ops::addLayer(s); }));
 }
 
 EditResult<LayerId> Document::addFolder() {
-    return apply(tr("New Layer Folder"), [](DocumentState& s) { return layer_ops::addFolder(s); });
+    return apply(tr("New Layer Folder"), framed([](DocumentState& s) { return layer_ops::addFolder(s); }));
 }
 
 EditResult<LayerId> Document::duplicateLayer(LayerId id) {
-    return apply(tr("Duplicate Layer"), [id](DocumentState& s) { return layer_ops::duplicate(s, id); });
+    return apply(tr("Duplicate Layer"), framed([id](DocumentState& s) { return layer_ops::duplicate(s, id); }));
 }
 
 EditResult<> Document::deleteLayer(LayerId id) {
-    return apply(tr("Delete Layer"), [id](DocumentState& s) { return layer_ops::remove(s, id); });
+    return apply(tr("Delete Layer"), framed([id](DocumentState& s) { return layer_ops::remove(s, id); }));
 }
 
 EditResult<> Document::deleteLayers(const std::vector<LayerId>& ids) {
-    return apply(tr("Delete Layers"), [&ids](DocumentState& s) { return layer_ops::removeLayers(s, ids); });
+    return apply(tr("Delete Layers"), framed([&ids](DocumentState& s) { return layer_ops::removeLayers(s, ids); }));
 }
 
 EditResult<LayerId> Document::mergeLayers(const std::vector<LayerId>& ids) {
-    return apply(tr("Merge Layers"), [&ids](DocumentState& s) { return layer_ops::mergeLayers(s, ids); });
+    return apply(tr("Merge Layers"), framed([&ids](DocumentState& s) { return layer_ops::mergeLayers(s, ids); }));
 }
 
 EditResult<> Document::mergeDown(LayerId id) {
-    return apply(tr("Merge Down"), [id](DocumentState& s) { return layer_ops::mergeDown(s, id); });
+    return apply(tr("Merge Down"), framed([id](DocumentState& s) { return layer_ops::mergeDown(s, id); }));
 }
 
 EditResult<> Document::transferDown(LayerId id) {
-    return apply(tr("Move Painting to Layer Below"), [id](DocumentState& s) { return layer_ops::transferDown(s, id); });
+    return apply(tr("Move Painting to Layer Below"), framed([id](DocumentState& s) { return layer_ops::transferDown(s, id); }));
 }
 
 EditResult<LayerId> Document::mergeVisible() {
-    return apply(tr("Merge Visible Layers"), [](DocumentState& s) { return layer_ops::mergeVisible(s); });
+    return apply(tr("Merge Visible Layers"), framed([](DocumentState& s) { return layer_ops::mergeVisible(s); }));
 }
 
 EditResult<LayerId> Document::flattenImage() {
-    return apply(tr("Flatten Image"), [](DocumentState& s) { return layer_ops::flatten(s); });
+    return apply(tr("Flatten Image"), framed([](DocumentState& s) { return layer_ops::flatten(s); }));
 }
 
 EditResult<> Document::reverseCanvas(bool horizontal) {
@@ -536,23 +561,23 @@ EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filt
 }
 
 EditResult<> Document::moveLayer(LayerId id, LayerId parent, int index) {
-    return apply(tr("Move Layer"), [=](DocumentState& s) { return layer_ops::move(s, id, parent, index); });
+    return apply(tr("Move Layer"), framed([=](DocumentState& s) { return layer_ops::move(s, id, parent, index); }));
 }
 
 EditResult<> Document::raiseLayer(LayerId id) {
-    return apply(tr("Move Layer"), [id](DocumentState& s) { return layer_ops::raise(s, id); });
+    return apply(tr("Move Layer"), framed([id](DocumentState& s) { return layer_ops::raise(s, id); }));
 }
 
 EditResult<> Document::lowerLayer(LayerId id) {
-    return apply(tr("Move Layer"), [id](DocumentState& s) { return layer_ops::lower(s, id); });
+    return apply(tr("Move Layer"), framed([id](DocumentState& s) { return layer_ops::lower(s, id); }));
 }
 
 EditResult<> Document::layerToFront(LayerId id) {
-    return apply(tr("Move Layer"), [id](DocumentState& s) { return layer_ops::toFront(s, id); });
+    return apply(tr("Move Layer"), framed([id](DocumentState& s) { return layer_ops::toFront(s, id); }));
 }
 
 EditResult<> Document::layerToBack(LayerId id) {
-    return apply(tr("Move Layer"), [id](DocumentState& s) { return layer_ops::toBack(s, id); });
+    return apply(tr("Move Layer"), framed([id](DocumentState& s) { return layer_ops::toBack(s, id); }));
 }
 
 EditResult<> Document::setLayerProps(LayerId id, const LayerProps& props, int mergeKey) {
@@ -560,7 +585,7 @@ EditResult<> Document::setLayerProps(LayerId id, const LayerProps& props, int me
 }
 
 EditResult<LayerId> Document::addTextLayer(const TextContent& content) {
-    return apply(tr("New Text Layer"), [&](DocumentState& s) { return layer_ops::addTextLayer(s, content); });
+    return apply(tr("New Text Layer"), framed([&](DocumentState& s) { return layer_ops::addTextLayer(s, content); }));
 }
 
 EditResult<> Document::setText(LayerId id, const TextContent& content, int mergeKey) {
@@ -675,7 +700,7 @@ EditResult<> Document::transformLayer(LayerId id, const transform::Quad& destina
 }
 
 EditResult<> Document::moveLayers(const std::vector<LayerId>& ids, LayerId parent, int index) {
-    return apply(tr("Move Layers"), [&](DocumentState& s) { return layer_ops::moveLayers(s, ids, parent, index); });
+    return apply(tr("Move Layers"), framed([&](DocumentState& s) { return layer_ops::moveLayers(s, ids, parent, index); }));
 }
 
 EditResult<> Document::moveLayersExactly(const std::vector<LayerId>& ids, const QPoint& offset) {
@@ -925,8 +950,6 @@ LayerNode* Document::restoreHidden(LayerId id) {
         for (AnimationFrame& f : track.frames)
             if (LayerNode* n = find(find, f.layers))
                 return n;
-        if (LayerNode* n = find(find, track.sharedLayers))
-            return n;
     }
     return nullptr;
 }
@@ -1147,6 +1170,10 @@ EditResult<> Document::setFramesHold(const std::vector<int>& frames, int hold) {
     return apply(tr("Hold"), [&](DocumentState& s) { return animation_ops::setHolds(s, frames, hold); });
 }
 
+EditResult<> Document::setHoldAlways(int frame, bool always) {
+    return apply(tr("Hold Always"), [=](DocumentState& s) { return animation_ops::setHoldAlways(s, frame, always); });
+}
+
 EditResult<> Document::moveFrames(const std::vector<int>& frames, int to) {
     return apply(tr("Move Frames"), [&](DocumentState& s) { return animation_ops::moveFrames(s, frames, to); });
 }
@@ -1155,9 +1182,8 @@ EditResult<> Document::moveFrameGroups(const std::vector<animation_ops::FrameMov
     return apply(tr("Move Frames"), [&](DocumentState& s) { return animation_ops::moveFrameGroups(s, moves); }, mergeKey);
 }
 
-EditResult<> Document::setLayerShared(LayerId id, bool shared) {
-    return apply(shared ? tr("Share Layer With Every Frame") : tr("Make Per-Frame"),
-                 [=](DocumentState& s) { return animation_ops::setShared(s, id, shared); });
+EditResult<> Document::moveFramesToTrack(const std::vector<animation_ops::FrameMove>& from, int track, int to, int mergeKey) {
+    return apply(tr("Move Frames"), [&](DocumentState& s) { return animation_ops::moveFramesToTrack(s, from, track, to); }, mergeKey);
 }
 
 EditResult<> Document::setPlayback(double fps, bool loop) {
@@ -1233,8 +1259,6 @@ std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int h
         if (n.props.visible)
             nodes.push_back(n);
     };
-    for (const LayerNode* n : animation_ops::sharedLayers(m_state, track))
-        take(*n);
     for (const LayerNode* n : animation_ops::ownLayers(m_state, track, frame))
         take(*n);
     return [nodes = std::move(nodes), canvas, maxSide, height, paper = m_state.background.paperColor()] {

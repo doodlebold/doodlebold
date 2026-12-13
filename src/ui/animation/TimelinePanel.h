@@ -73,6 +73,7 @@ signals:
     void newFrameRequested();
     void duplicateRequested();
     void holdSetRequested(int hold);
+    void holdAlwaysRequested(bool always);  // on the current track's last frame, the one chosen
     void loopRequested(bool loop);
     void deleteRequested();
     void addSoundRequested();
@@ -139,6 +140,8 @@ private:
     void askTrackName(int track);
     template <typename T> void report(const T& result);
     void askHold();
+    bool holdAlwaysOffered() const;
+    QAction* addHoldAlways(QMenu* menu);
 
     QPointer<Document> m_doc;
     FrameStrip* m_strip;
@@ -157,6 +160,7 @@ private:
     QToolButton* m_speed = nullptr;
     QAction* m_duplicate = nullptr;
     QAction* m_holdFrame = nullptr;
+    QAction* m_holdAlways = nullptr;
     QAction* m_delete = nullptr;
     QAction* m_loop = nullptr;
     QAction* m_onion = nullptr;

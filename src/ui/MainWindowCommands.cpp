@@ -174,11 +174,11 @@ bool MainWindow::isEnabled(Enable e) const {
     case Enable::SelectionOrFrames: return d && (d->selection().has_value() || framesChosenInTimeline());
     case Enable::PasteOrFrames: return d && (m_clip.has_value() || m_clipboardHasImage || framesChosenInTimeline());
     case Enable::Clipboard: return m_clip.has_value() || m_clipboardHasImage;
-    case Enable::SeveralLayers: return d && d->layers().layerCount() > 1;
+    case Enable::SeveralLayers: return d && d->frameLayerCount() > 1;
     case Enable::Recording: return d && d->isRecording();
     case Enable::SeveralFrames: return d && d->animation().isAnimation();
     case Enable::Video: return d && d->animation().video.has_value();
-    case Enable::Deletable: return d && (d->layers().layerCount() > 1 || d->maskTarget());  // the mask goes, not the layer
+    case Enable::Deletable: return d && (d->frameLayerCount() > 1 || d->maskTarget());  // the mask goes, not the layer
     }
     return false;
 }
@@ -720,8 +720,15 @@ void MainWindow::registerKeyCommands() {
     bind("layer.backward", [this] { withLayer([this](Document* d, LayerId id) { report(d->lowerLayer(id)); }); });
     bind("layer.toFront", [this] { withLayer([this](Document* d, LayerId id) { report(d->layerToFront(id)); }); });
     bind("layer.toBack", [this] { withLayer([this](Document* d, LayerId id) { report(d->layerToBack(id)); }); });
-    bind("layer.selectForward", [this] { withLayer([](Document* d, LayerId id) { d->setCurrentLayer(d->layers().above(id)); }); });
-    bind("layer.selectBackward", [this] { withLayer([](Document* d, LayerId id) { d->setCurrentLayer(d->layers().below(id)); }); });
+    // Within the chosen frame's layers, as the Layers panel lists them: past its top or bottom is another track's.
+    const auto selectInFrame = [](Document* d, LayerId next) {
+        if (d->inChosenFrame(next))
+            d->setCurrentLayer(next);
+    };
+    bind("layer.selectForward",
+         [this, selectInFrame] { withLayer([&](Document* d, LayerId id) { selectInFrame(d, d->layers().above(id)); }); });
+    bind("layer.selectBackward",
+         [this, selectInFrame] { withLayer([&](Document* d, LayerId id) { selectInFrame(d, d->layers().below(id)); }); });
     bind("layer.selectMask", [this] { withLayer([](Document* d, LayerId) { d->setMaskTarget(!d->maskTarget()); }); });
 }
 

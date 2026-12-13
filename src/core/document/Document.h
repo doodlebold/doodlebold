@@ -78,6 +78,11 @@ public:
     LayerId currentLayerId() const { return m_state.current; }
     const LayerNode* currentLayer() const { return m_state.layers.find(m_state.current); }
     const LayerNode* layer(LayerId id) const { return m_state.layers.find(id); }
+    // The layers the Layers panel lists: the chosen frame's top-level ones (animation_ops::frameLayers); how many layers and
+    // folders they hold, at every depth; and whether a layer is one of them or inside one.
+    std::vector<LayerId> frameLayers() const;
+    int frameLayerCount() const;
+    bool inChosenFrame(LayerId id) const;
     void setCurrentLayer(LayerId id);
     // Whether the current layer's mask is the editing target (the red frame round the mask thumbnail): painting, Erase, Fill
     // and the panel's Delete act on the mask. Not an undo step. A layer without a mask is always its own target; selecting
@@ -139,7 +144,7 @@ public:
     void captureStrokeFrame();
     void dropStrokeFrames();
 
-    // The animation (AnimationOps.h). Tracks, frames, holds, shared layers, sound clips and the video are undo steps; moving
+    // The animation (AnimationOps.h). Tracks, frames, holds, sound clips and the video are undo steps; moving
     // the playhead, choosing a track and the timeline's view (onion skins) are not. The frame methods act on the current track.
     const Animation& animation() const { return m_state.animation; }
     int frameCount() const { return m_state.animation.frameCount(); }
@@ -160,9 +165,11 @@ public:
     // Consecutive calls with the same non-zero mergeKey are one undo step (dragging a frame's right edge).
     EditResult<> setFrameHold(int frame, int hold, int mergeKey = 0);
     EditResult<> setFramesHold(const std::vector<int>& frames, int hold);
+    EditResult<> setHoldAlways(int frame, bool always);  // the current track's last frame (animation_ops::setHoldAlways)
     EditResult<> moveFrames(const std::vector<int>& frames, int to);
     // Frames of several tracks at once; with the same non-zero mergeKey as the clips moved in the same drag, one undo step.
     EditResult<> moveFrameGroups(const std::vector<animation_ops::FrameMove>& moves, int mergeKey = 0);
+    EditResult<> moveFramesToTrack(const std::vector<animation_ops::FrameMove>& from, int track, int to, int mergeKey = 0);
     EditResult<int> addTrack();
     EditResult<int> duplicateTrack(int track);
     EditResult<> setPlayRange(int start, int end);
@@ -177,7 +184,6 @@ public:
     // Consecutive calls with the same non-zero mergeKey are one undo step (the volume slider's drag).
     EditResult<> setTrackVolume(int track, int volume, int mergeKey = 0);
     EditResult<> clearFrames(const std::vector<int>& frames);
-    EditResult<> setLayerShared(LayerId id, bool shared);
     EditResult<> setPlayback(double fps, bool loop);
     EditResult<int> addSound(SoundClip clip);
     EditResult<> moveSound(int id, int startBeat, int track, int mergeKey = 0);
@@ -199,7 +205,7 @@ public:
     // `tiles`, when given, is the picture as tiles already (read on another thread), so it isn't converted here.
     void setVideoPicture(const QImage& picture, std::shared_ptr<const TiledImage> tiles = {});
     // Frame `frame` of the current track composited as the canvas shows it there without onion skins or video: with the other
-    // tracks and the shared layers.
+    // tracks.
     QImage framePicture(int frame) const;
     // The same, quickly and roughly (each layer's thumbnail drawn at its opacity, blend modes left out), `height` pixels high.
     QImage cellThumbnail(int track, int frame, int height) const;
@@ -315,7 +321,7 @@ signals:
     void modifiedChanged(bool modified);
     void displayNameChanged(const QString& name);
     void recordingChanged();
-    void animationChanged();      // frames, holds, shared layers, sounds, video or the timeline's view
+    void animationChanged();      // frames, holds, sounds, video or the timeline's view
     void currentFrameChanged(int frame);  // the current track's frame, the playhead or the current track changed
     // A stroke's brush was kept to `used` instead of `chosen` to fit the memory there is, or it ran out and stopped partway at
     // `size` (StrokeController; sizes in tenths of a pixel, as BrushSettings').
@@ -325,7 +331,7 @@ signals:
 private:
     template <typename Op> EditResult<> movePlayhead(Op&& op);
     bool trackLocked(LayerId id) const;
-    // A layer of a hidden track's frame or shared layers, where an undone stroke's pixels go back without showing the track.
+    // A layer of a hidden track's frame, where an undone stroke's pixels go back without showing the track.
     LayerNode* restoreHidden(LayerId id);
     // Runs `op` on a copy of the state; on success installs the copy and pushes one undo step.
     template <typename Op> auto apply(const QString& text, Op&& op, int mergeKey = 0, LayerId mergeLayer = kNoLayer);
