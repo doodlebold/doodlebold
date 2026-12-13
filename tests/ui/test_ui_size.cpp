@@ -62,7 +62,7 @@ protected:
 TEST_F(UiSizeSetting, TheSizesListedAreOneListWithinTheLimits) {
     EXPECT_EQ(std::vector<int>(std::begin(AppOptions::kUiSizes), std::end(AppOptions::kUiSizes)),
               (std::vector<int>{50, 75, 90, 100, 125, 150, 200, 300}));
-    EXPECT_EQ(AppOptions::kLeastUiSize, 25);
+    EXPECT_EQ(AppOptions::kLeastUiSize, 50) << "the smallest listed size";
     EXPECT_EQ(AppOptions::kMostUiSize, 300);
     for (const int percent : AppOptions::kUiSizes) {
         EXPECT_GE(percent, AppOptions::kLeastUiSize);

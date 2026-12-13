@@ -595,10 +595,11 @@ void OptionsDialog::buildUiSizeRow(QVBoxLayout* layout) {
     connect(m_uiSize, &QComboBox::currentIndexChanged, this, &OptionsDialog::showUiSize);
 }
 
-// A listed size, and Automatic's, shows in the box too, greyed; Custom starts from whatever the box shows.
+// The box shows only for Custom (feedback, 2026-12-12); it holds a listed size, and Automatic's, too, so Custom starts from the
+// size picked before.
 void OptionsDialog::showUiSize() {
     const QVariant listed = m_uiSize->currentData();
-    m_uiSizeCustom->setEnabled(!listed.isValid());
+    m_uiSizeCustom->setVisible(!listed.isValid());
     if (listed.isValid())
         m_uiSizeCustom->setValue(listed.toInt() == kAutomaticUiSizeItem ? m_automaticUiSize : listed.toInt());
 }

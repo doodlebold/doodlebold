@@ -194,9 +194,9 @@ TEST_F(OptionsTest, TheUiSizeIsOnTheViewPageAndKeptForTheNextStart) {
                                   "300%", "Custom"}));
     EXPECT_EQ(combo->currentIndex(), 0) << "Automatic until a size is chosen";
     EXPECT_TRUE(dlg->values().automaticUiSize);
-    EXPECT_FALSE(spin->isEnabled()) << "typed only with Custom";
+    EXPECT_TRUE(spin->isHidden()) << "shown only with Custom";
     EXPECT_EQ(spin->value(), automatic);
-    EXPECT_EQ(spin->minimum(), 25);
+    EXPECT_EQ(spin->minimum(), 50) << "no smaller than the smallest listed size";
     EXPECT_EQ(spin->maximum(), 300);
     auto* pages = find<QListWidget>(dlg, "optionsPages");
     pages->setCurrentItem(pages->findItems(QStringLiteral("View"), Qt::MatchExactly).value(0));
@@ -209,9 +209,12 @@ TEST_F(OptionsTest, TheUiSizeIsOnTheViewPageAndKeptForTheNextStart) {
     combo->setCurrentIndex(combo->findText(QStringLiteral("75%")));
     EXPECT_EQ(spin->value(), 75);
     EXPECT_EQ(dlg->values().uiSize, 75);
+    EXPECT_TRUE(spin->isHidden());
     combo->setCurrentIndex(combo->findText(QStringLiteral("Custom")));
-    EXPECT_TRUE(spin->isEnabled());
-    EXPECT_EQ(spin->value(), 75) << "Custom starts from the size shown";
+    EXPECT_FALSE(spin->isHidden());
+    EXPECT_EQ(spin->value(), 75) << "Custom starts from the size picked before";
+    spin->setValue(10);
+    EXPECT_EQ(spin->value(), 50) << "nothing below the smallest listed size";
     spin->setValue(63);
     EXPECT_EQ(dlg->values().uiSize, 63);
     dlg->accept();
@@ -223,7 +226,7 @@ TEST_F(OptionsTest, TheUiSizeIsOnTheViewPageAndKeptForTheNextStart) {
     dlg = openOptions();
     ASSERT_TRUE(dlg);
     EXPECT_EQ(find<QComboBox>(dlg, "uiSizeCombo")->currentText(), QStringLiteral("Custom")) << "a size not listed is Custom";
-    EXPECT_TRUE(find<QSpinBox>(dlg, "uiSizeSpin")->isEnabled());
+    EXPECT_FALSE(find<QSpinBox>(dlg, "uiSizeSpin")->isHidden());
     EXPECT_EQ(find<QSpinBox>(dlg, "uiSizeSpin")->value(), 63);
     find<QComboBox>(dlg, "uiSizeCombo")->setCurrentIndex(0);
     dlg->accept();

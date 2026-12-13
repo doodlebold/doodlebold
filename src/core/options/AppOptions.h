@@ -94,16 +94,18 @@ public:
 
     // The interface's size, %. Feedback: on a laptop's 1920 × 1080 screen at 150 % (1280 × 720 to Qt, 649 px left under the
     // taskbar) the 849 px window ran off the screen, the brush settings with it; and then: "allow sizes down to 25 % and up to
-    // 300 %, plus Custom". 100 draws the interface as the desktop's scaling has it. 25 is the least asked for (9 pt text is then
-    // about 3 px tall on a screen at 100 %, so it is for screens scaled up a lot); 300 the most asked for, for screens the desktop
-    // doesn't scale up enough. A saved size outside them is clamped to them.
+    // 300 %, plus Custom". 100 draws the interface as the desktop's scaling has it. 300 is the most asked for, for screens the
+    // desktop doesn't scale up enough.
     static constexpr int kDefaultUiSize = 100;
-    static constexpr int kLeastUiSize = 25;
-    static constexpr int kMostUiSize = 300;
     // The sizes Options › View lists, besides Custom. 75 stays: measured offscreen on that laptop, with the interface drawn at
     // 75 %, the window fits whole (its least height 637 px of the 649 left). 90 is the step under 100; 50 and 125 … 300 are the
     // halves and the steps of desktop scaling (125, 150, 200), then the most.
     static constexpr int kUiSizes[] = {50, 75, 90, 100, 125, 150, 200, 300};
+    // Custom's limits; a saved size outside them is clamped to them. The least is the smallest listed size (feedback,
+    // 2026-12-12): below it the interface is too small to show properly or to set the size back, so 25 %, asked for first, was
+    // taken out.
+    static constexpr int kLeastUiSize = kUiSizes[0];
+    static constexpr int kMostUiSize = 300;
 
     static constexpr int kLeastUndoSteps = 10;
     static constexpr int kMostUndoSteps = 1000;
