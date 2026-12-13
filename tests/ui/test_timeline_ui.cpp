@@ -2665,3 +2665,62 @@ TEST_F(TimelineUiTest, CtrlCCtrlXAndCtrlVCopyCutAndPasteTheChosenFrames) {
     pressKey(window.get(), Qt::Key_X, Qt::ControlModifier, "edit.cut");
     EXPECT_EQ(doc->frameCount(), 4);
 }
+
+// Feedback: "make a new layer inside of a frame. Create a new frame. Going back to the previous frame should have the previously
+// selected layer as active." Through the layers list's New Layer button and rows, Shift+N or + Frame, and a click on the frame:
+// the new layer picked, an older one picked, and a new layer made over a shared layer while on an upper track's frame.
+TEST_F(TimelineUiTest, AFrameKeepsItsPickedLayerAfterANewFrame) {
+    showTimeline();
+    auto* tree = window->findChild<QTreeView*>(QStringLiteral("layerTree"));
+    auto* model = static_cast<LayerTreeModel*>(tree->model());
+    auto* newLayer = window->findChild<QToolButton*>(QStringLiteral("newLayerButton"));
+    ASSERT_TRUE(newLayer);
+    const auto makeLayer = [&] {
+        click(static_cast<QWidget*>(newLayer), newLayer->rect().center());
+        settle();
+        return doc->currentLayerId();
+    };
+    const auto pick = [&](LayerId id) {
+        click(tree->viewport(), tree->visualRect(model->indexOf(id)).center());
+        settle();
+    };
+    const auto selected = [&] {
+        const auto rows = tree->selectionModel()->selectedRows();
+        return rows.size() == 1 ? model->layerAt(rows.front()) : kNoLayer;
+    };
+    // Picks a layer of the track's first frame, makes a frame after it, and goes back to the first frame.
+    const auto newFrameAndBack = [&](int track, LayerId picked, bool key) {
+        pick(picked);
+        ASSERT_EQ(doc->currentLayerId(), picked);
+        if (key)
+            pressKey(window.get(), Qt::Key_N, Qt::ShiftModifier, "canvas.newFrame");
+        else
+            use(panel(), "timelineNewFrame");
+        settle();
+        ASSERT_NE(doc->currentLayerId(), picked);
+        click(strip(), strip()->cellRect(track, 0).center());
+        settle();
+        EXPECT_EQ(doc->currentLayerId(), picked);
+        EXPECT_EQ(selected(), picked);
+    };
+    const LayerId bottom = doc->currentLayerId();
+    makeLayer();  // the first frame has two layers
+    click(strip(), strip()->cellRect(0).center());
+    settle();
+    newFrameAndBack(0, makeLayer(), true);
+    newFrameAndBack(0, bottom, false);
+
+    // On an upper track: its layer shared, picked, and a new layer made over it.
+    use(panel(), "timelineAddTrackButton");
+    settle();
+    const LayerId upper = doc->currentLayerId();
+    makeLayer();
+    ASSERT_TRUE(doc->setLayerShared(upper, true));
+    settle();
+    click(strip(), strip()->cellRect(1, 0).center());
+    settle();
+    pick(upper);
+    const LayerId made = makeLayer();
+    EXPECT_EQ(doc->currentTrack(), 1);
+    newFrameAndBack(1, made, true);
+}

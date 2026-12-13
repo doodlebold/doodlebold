@@ -1200,3 +1200,57 @@ TEST(Animation, SeveralTracksGoInOneStepAndTracksHaveLabelColours) {
     ASSERT_TRUE(doc.undo());
     EXPECT_EQ(doc.animation().tracks[1].label, 0);
 }
+
+// Feedback: "make a new layer inside of a frame. Create a new frame. Going back to the previous frame should have the previously
+// selected layer as active." Through the calls the timeline and the layers list make, and each way back to the frame.
+TEST(Animation, AFrameKeepsTheLayerPickedBeforeANewFrame) {
+    for (const std::string back : {"frame", "cell", "beat"}) {
+        Document doc(QSize(32, 32), Qt::white);
+        ASSERT_TRUE(doc.addLayer());  // the first frame has two layers
+        ASSERT_TRUE(doc.newFrame());
+        ASSERT_TRUE(doc.goToCell(0, 0));
+        const auto added = doc.addLayer();
+        ASSERT_TRUE(added);
+        doc.setCurrentLayer(added.value());
+        ASSERT_TRUE(doc.newFrame());
+        ASSERT_NE(doc.currentLayerId(), added.value());
+        const auto went = back == "frame" ? doc.goToFrame(0) : back == "cell" ? doc.goToCell(0, 0) : doc.goToBeat(0);
+        ASSERT_TRUE(went) << back;
+        EXPECT_EQ(doc.currentLayerId(), added.value()) << back;
+    }
+}
+
+// The same with an older layer picked instead of the new one.
+TEST(Animation, AFrameKeepsAnOlderLayerPickedBeforeANewFrame) {
+    Document doc(QSize(32, 32), Qt::white);
+    const LayerId bottom = doc.currentLayerId();
+    ASSERT_TRUE(doc.addLayer());
+    ASSERT_TRUE(doc.addLayer());
+    doc.setCurrentLayer(bottom);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.goToFrame(0));
+    EXPECT_EQ(doc.currentLayerId(), bottom);
+    ASSERT_TRUE(doc.goToFrame(1));
+    ASSERT_TRUE(doc.goToCell(0, 0));
+    EXPECT_EQ(doc.currentLayerId(), bottom);
+}
+
+// A layer made over a shared layer while on an upper track's frame is that frame's: it joined the track over it, the lowest one,
+// so going back to the frame picked another layer.
+TEST(Animation, ALayerMadeOverASharedLayerJoinsTheFrameItWasMadeIn) {
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.addTrack());
+    const LayerId upper = doc.currentLayerId();
+    ASSERT_TRUE(doc.addLayer());
+    ASSERT_TRUE(doc.setLayerShared(upper, true));
+    ASSERT_EQ(doc.currentTrack(), 1);
+    doc.setCurrentLayer(upper);
+    const auto made = doc.addLayer();
+    ASSERT_TRUE(made);
+    EXPECT_EQ(doc.currentTrack(), 1);
+    EXPECT_EQ(doc.animation().trackOfLayer(made.value()), 1);
+    ASSERT_TRUE(doc.newFrame());
+    EXPECT_EQ(doc.animation().tracks[1].frameCount(), 2);
+    ASSERT_TRUE(doc.goToCell(1, 0));
+    EXPECT_EQ(doc.currentLayerId(), made.value());
+}
