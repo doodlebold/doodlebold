@@ -176,6 +176,7 @@ private:
     QSpinBox* m_rangeEnd = nullptr;
     QToolButton* m_duration = nullptr;
     int m_volumeKey = 0;  // while a sound track's volume is dragged
+    int m_trackOpacityKey = 0;  // while a drawn track's opacity is dragged
 };
 
 }

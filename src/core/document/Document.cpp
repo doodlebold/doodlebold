@@ -313,7 +313,7 @@ bool Document::undoLetGo() const {
 }
 
 DocumentContent Document::content() const {
-    return {m_state, m_resolution, m_view, timelapse()};
+    return {m_state, m_resolution, m_view, timelapse(), std::nullopt};  // its older video was taken as the document was made
 }
 
 QString Document::displayName() const {
@@ -1103,10 +1103,15 @@ void Document::rebuildUnderlay() {
     const bool had = hasUnderlay();
     const quint64 before = m_underlayKey;
     m_onions = m_playing ? std::vector<LayerNode>{} : animation_ops::onionSkins(m_state);
-    // The whole canvas is composited again only when the onion skins changed (not on every edit of the frames).
+    const std::vector<AnimationTrack>& tracks = m_state.animation.tracks;
+    m_fadedTracks = std::ranges::any_of(tracks, [](const AnimationTrack& t) { return !t.hidden && t.faded(); });
+    // The whole canvas is composited again only when the onion skins or a track's opacity changed (not on every edit of the
+    // frames): an opacity changes no layer, so nothing else would mark the canvas for it.
     m_underlayKey = 0xcbf29ce484222325ULL;
     for (const LayerNode& n : m_onions)
         m_underlayKey = nodeKey(m_underlayKey, n);
+    for (const AnimationTrack& t : tracks)
+        m_underlayKey = (m_underlayKey ^ (quint64(quint32(t.id)) << 32 | quint32(t.opacity))) * 0x100000001b3ULL;
     if ((hasUnderlay() || had) && (m_underlayKey != before || hasUnderlay() != had)) {
         m_display.invalidate(rect());
         emit imageChanged(rect());
@@ -1218,6 +1223,7 @@ QImage Document::previewPicture(int beat) const {
             continue;
         const int frame = t.frameAtBeat(beat);
         const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
+        p.setOpacity(double(t.opacity) / AnimationTrack::kFullOpacity);  // over the tracks below, the frame's own preview as it is
         if (frame == t.current || (handle && handle->inMemory())) {
             const animation_ops::OwnLayers own = animation_ops::ownLayers(m_state, i, frame);
             p.drawImage(0, 0, Compositor::flatten(own.nodes, size()).toImage());
@@ -1377,6 +1383,10 @@ EditResult<int> Document::addPictureTrack(const animation_ops::PictureTrack& spe
 
 EditResult<> Document::setTrackVolume(int track, int volume, int mergeKey) {
     return apply(tr("Track Volume"), [=](DocumentState& s) { return animation_ops::setTrackVolume(s, track, volume); }, mergeKey);
+}
+
+EditResult<> Document::setTrackOpacity(int track, int opacity, int mergeKey) {
+    return apply(tr("Track Opacity"), [=](DocumentState& s) { return animation_ops::setTrackOpacity(s, track, opacity); }, mergeKey);
 }
 
 LayerStack Document::frameStack(int frame) const {

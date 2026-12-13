@@ -127,6 +127,7 @@ struct AnimationTrack {
     FrameHandle loaded;
     FrameLease loadedNodes;
     int volume = kFullVolume;            // a sound track's loudness, percent of its clips' own: played and exported so
+    int opacity = kFullOpacity;          // a drawn track's, percent: its frame's layers flattened, then drawn so over the tracks below
     int label = 0;                       // its label colour, to sort tracks by (1 … kLabels, the timeline's palette); 0: none
 
     // How many label colours a track can have (the timeline's palette, TrackLabels): eight, as many as can be told apart at a
@@ -135,9 +136,14 @@ struct AnimationTrack {
     // Percent: a sound track's clips as loud as their files. The track's slider goes from silent up to this, not past it,
     // so a clip never plays louder than its file and can't clip (volume was asked for, not a gain).
     static constexpr int kFullVolume = 100;
+    // Percent: a drawn track as its layers make it, the default. Below this the track is composited as a folder of its layers
+    // at that opacity is (Normal, not Pass Through): flattened first, so its own layers don't show through each other, then faded.
+    // A layer of it in a mode, or clipping, then acts only on the track's own layers, not on the tracks below.
+    static constexpr int kFullOpacity = 100;
 
     bool hasFrames() const { return kind != TrackKind::Sound; }  // a drawn track's
     bool isDrawn() const { return kind == TrackKind::Frames; }
+    bool faded() const { return isDrawn() && opacity < kFullOpacity; }
     int frameCount() const { return static_cast<int>(frames.size()); }
     int holdOf(int frame) const;
     int startBeat(int frame) const;  // the first beat of `frame`

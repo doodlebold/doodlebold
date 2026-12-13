@@ -1462,3 +1462,116 @@ TEST(Animation, ANewFrameHasOneLayerNamedAsAFramesFirst) {
     ASSERT_EQ(first.size(), 1u);
     EXPECT_EQ(first.front()->props.name, QStringLiteral("Layer1"));
 }
+
+namespace {
+
+// twoTracks with a second layer on the upper track: yellow over its blue in the top-left corner.
+void twoLayersOnTop(Document& doc) {
+    twoTracks(doc);
+    ASSERT_TRUE(doc.addLayer());
+    paint(doc, QRect(0, 0, 4, 4), Qt::yellow);
+}
+
+// Whether `got` is `want` give or take the rounding of compositing in floats and drawing to 8 bits.
+bool near(QRgb got, const QColor& want) {
+    constexpr int kRounding = 2;
+    const QColor g = QColor::fromRgba(got);
+    return std::abs(g.red() - want.red()) <= kRounding && std::abs(g.green() - want.green()) <= kRounding &&
+           std::abs(g.blue() - want.blue()) <= kRounding;
+}
+
+constexpr int kHalf = 50;  // percent
+
+}
+
+// A track at 50 %: its layers are flattened first (the yellow hides the blue under it), then drawn at half over the tracks below,
+// on the canvas, in export and in the frame's picture alike. A track whose layers each faded would show its blue through the
+// yellow.
+TEST(AnimationTracks, AFadedTracksLayersAreFlattenedThenDrawnAtItsOpacity) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoLayersOnTop(doc);
+    EXPECT_FALSE(doc.hasUnderlay());  // every track at full opacity: the canvas is its layers as they are
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    EXPECT_TRUE(doc.hasUnderlay());
+    ASSERT_EQ(doc.beat(), 1);  // the green frame below
+    const QImage canvas = doc.displayImage();
+    EXPECT_TRUE(near(canvas.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
+    EXPECT_TRUE(near(canvas.pixel(6, 6), QColor(0, 128, 128)));  // blue, half over green
+    EXPECT_EQ(canvas.pixel(20, 20), QColor(Qt::green).rgba());   // nothing of the faded track there
+    EXPECT_EQ(doc.projection().pixel(2, 2), QColor(Qt::yellow).rgba());  // what the tools read: the layers as they are
+    const QImage exported = animation_ops::exportedBeat(doc.state(), 1);
+    for (const QPoint at : {QPoint(2, 2), QPoint(6, 6), QPoint(20, 20)})
+        EXPECT_TRUE(near(exported.pixel(at), QColor::fromRgba(canvas.pixel(at))));
+    // At beat 0 the lower track shows its red frame, from outside the stack.
+    const QImage first = animation_ops::exportedBeat(doc.state(), 0);
+    EXPECT_TRUE(near(first.pixel(2, 2), QColor(255, 128, 0)));
+    EXPECT_TRUE(near(doc.framePicture(0).pixel(2, 2), QColor(255, 128, 0)));
+    ASSERT_TRUE(doc.setTrackOpacity(1, AnimationTrack::kFullOpacity));
+    EXPECT_FALSE(doc.hasUnderlay());
+    EXPECT_EQ(doc.displayImage().pixel(2, 2), QColor(Qt::yellow).rgba());
+}
+
+// While a stroke paints the faded track, the canvas shows what it paints at the track's opacity, as it will be.
+TEST(AnimationTracks, AStrokeOnAFadedTrackShowsAtItsOpacity) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoLayersOnTop(doc);
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    (void)doc.displayImage();
+    doc.setPainting(true);
+    TiledImage* layer = doc.paintTarget(doc.currentLayerId()).value();
+    const QRect dab(10, 0, 4, 4);
+    layer->fill(dab, Qt::blue);
+    doc.notifyPixelsChanged(doc.currentLayerId(), dab);
+    EXPECT_TRUE(near(doc.displayImage().pixel(11, 1), QColor(0, 128, 128)));
+    doc.setPainting(false);
+}
+
+// A drag on the opacity bar is one undo step; a locked track and a sound track refuse it.
+TEST(AnimationTracks, ADragOnATracksOpacityIsOneUndoStep) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoTracks(doc);
+    const int steps = doc.undoStack()->count();
+    constexpr int kDrag = 0x51ed;  // a merge key, as the bar's drag has
+    for (const int opacity : {80, 60, 40})
+        ASSERT_TRUE(doc.setTrackOpacity(1, opacity, kDrag));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(doc.animation().tracks[1].opacity, 40);
+    EXPECT_EQ(doc.setTrackOpacity(1, 40).error(), EditError::NoChange);
+    ASSERT_TRUE(doc.setTrackOpacity(1, 500));  // clamped to full
+    EXPECT_EQ(doc.animation().tracks[1].opacity, AnimationTrack::kFullOpacity);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(doc.animation().tracks[1].opacity, 40);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(doc.animation().tracks[1].opacity, AnimationTrack::kFullOpacity);
+    EXPECT_FALSE(doc.hasUnderlay());
+    ASSERT_TRUE(doc.setTrackLocked(1, true));
+    EXPECT_EQ(doc.setTrackOpacity(1, 10).error(), EditError::TrackLocked);
+    ASSERT_TRUE(doc.addSound(oneSecond("a.wav")));
+    const auto sound = std::ranges::find_if(doc.animation().tracks, [](const AnimationTrack& t) { return t.kind == TrackKind::Sound; });
+    EXPECT_EQ(doc.setTrackOpacity(static_cast<int>(sound - doc.animation().tracks.begin()), 10).error(), EditError::NoSuchTrack);
+}
+
+// A track's opacity is kept in the file, written only below full: a file without faded tracks is as before.
+TEST(AnimationFile, ATracksOpacityIsSavedOnlyBelowFull) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoTracks(doc);
+    constexpr int kFaded = 35;
+    ASSERT_TRUE(doc.setTrackOpacity(1, kFaded));
+    const QByteArray bytes = saved(doc.content());
+    auto loaded = parse(bytes);
+    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    Document back(loaded.value().content);
+    EXPECT_EQ(back.animation().tracks[0].opacity, AnimationTrack::kFullOpacity);
+    EXPECT_EQ(back.animation().tracks[1].opacity, kFaded);
+    EXPECT_TRUE(back.hasUnderlay());
+    const int version = quint8(bytes[8]);
+    QJsonArray tracks;
+    asVersion(bytes, version, [&](QJsonObject& a) { tracks = a.value(QStringLiteral("tracks")).toArray(); });
+    EXPECT_FALSE(tracks[0].toObject().contains(QStringLiteral("opacity")));
+    EXPECT_EQ(tracks[1].toObject().value(QStringLiteral("opacity")).toInt(), kFaded);
+    constexpr int kPastFull = 150;
+    const QByteArray damaged = asVersion(bytes, version, [](QJsonObject& a) {
+        changeTrack(a, 1, [](QJsonObject& t) { t[QStringLiteral("opacity")] = kPastFull; });
+    });
+    EXPECT_FALSE(parse(damaged));  // refused as a damaged manifest, as a volume past full is
+}

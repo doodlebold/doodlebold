@@ -484,6 +484,31 @@ TEST_F(FrameStoreTest, ScrubbingShowsPreviewsOfFramesOutOfMemoryAndReadsThemAtTh
     EXPECT_EQ(doc.displayImage().pixelColor(4, 4).rgba(), frameColour(kFrames - 1).rgba());
 }
 
+// A scrub's picture draws a faded track at its opacity over the tracks below, whether the track's frame is in memory (the upper
+// track's, at the playhead) or comes from its preview (the lower track's last frame, let go).
+TEST_F(FrameStoreTest, AScrubsPictureDrawsAFadedTrackAtItsOpacity) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    ASSERT_TRUE(doc.addTrack());  // over the first, one frame at beat 0 that stays to the end
+    paint(doc, QRect(0, 0, 4, 4), Qt::black);
+    constexpr int kHalf = 50;  // percent
+    ASSERT_TRUE(doc.setTrackOpacity(0, kHalf));
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    const FrameHandle last = doc.animation().tracks[0].frames[kFrames - 1].layers;
+    m_store->letGo(last);
+    ASSERT_TRUE(doc.scrubTo(kFrames - 1));
+    EXPECT_EQ(doc.beat(), 0);  // shown from the previews: the frame was out of memory (the read-ahead reads it back now)
+    const QImage picture = doc.displayImage();
+    const QColor colour = frameColour(kFrames - 1);
+    const auto halfOver = [](const QColor& top, const QColor& below) {
+        return QColor((top.red() + below.red()) / 2, (top.green() + below.green()) / 2, (top.blue() + below.blue()) / 2);
+    };
+    const QColor lower = halfOver(colour, Qt::white);  // the lower track's preview, half over the paper
+    EXPECT_TRUE(near(picture.pixelColor(6, 6), lower));
+    EXPECT_TRUE(near(picture.pixelColor(2, 2), halfOver(Qt::black, lower)));
+    EXPECT_TRUE(near(picture.pixelColor(100, 100), Qt::white));
+}
+
 TEST_F(FrameStoreTest, ScrubbingOverFramesInMemoryMovesThePlayheadAtOnce) {
     Document doc(kCanvas, Qt::white);
     animation(doc);

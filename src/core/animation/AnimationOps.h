@@ -106,6 +106,9 @@ EditResult<> setTrackLocked(DocumentState& s, int track, bool locked);
 // A sound track's volume, 0 … AnimationTrack::kFullVolume percent (clamped). NoSuchTrack for another kind; TrackLocked when
 // locked.
 EditResult<> setTrackVolume(DocumentState& s, int track, int volume);
+// A drawn track's opacity, 0 … AnimationTrack::kFullOpacity percent (clamped): on the canvas, in export and over the tracks below
+// in previews. NoSuchTrack for a sound track; TrackLocked when locked.
+EditResult<> setTrackOpacity(DocumentState& s, int track, int opacity);
 // Clear Frame: the drawings on the current track's frames go, the frames and their holds stay. Every frame of the
 // track: Clear Track.
 EditResult<> clearFrames(DocumentState& s, std::vector<int> frames);
@@ -170,7 +173,8 @@ EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(Doc
 
 // The layers and folders of the canvas and every frame, at any depth: what a file's layer limit counts (file_limits::kMaxLayers).
 int layersAndFolders(const DocumentState& s);
-// The layers that make up the picture at `beat`: every shown track's frame there, as a stack (copies sharing their tiles).
+// The layers that make up the picture at `beat`: every shown track's frame there, as a stack (copies sharing their tiles), a
+// faded track's in a folder at its opacity.
 LayerStack beatStack(const DocumentState& s, int beat);
 // The same at the first beat of the current track's `frame`.
 LayerStack frameStack(const DocumentState& s, int frame);
@@ -235,7 +239,8 @@ QImage exportedBeat(const DocumentState& s, int beat);
 inline const QColor kOnionBefore{226, 72, 72};
 inline const QColor kOnionAfter{56, 126, 236};
 std::vector<LayerNode> onionSkins(const DocumentState& s);
-// The stack with the onion skins right under the current track's layers.
+// The stack with the onion skins right under the current track's layers, and each faded track's layers in a folder at its
+// opacity.
 LayerStack displayStack(const DocumentState& s, const std::vector<LayerNode>& onions);
 
 }

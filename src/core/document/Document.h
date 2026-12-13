@@ -105,7 +105,9 @@ public:
     void showStrokeBlocks(LayerId layer, int level, std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> blocks,
                           const QRect& area);
     void clearStrokeBlocks() { m_projection.clearStrokeBlocks(); }
-    bool hasUnderlay() const { return !m_onions.empty() || !m_scrubPicture.isNull(); }
+    // Whether the canvas shows more than its layers composited as they are: onion skins, a scrub's previews, or a faded track
+    // (AnimationTrack::kFullOpacity), which composites its layers in a folder of their own.
+    bool hasUnderlay() const { return !m_onions.empty() || !m_scrubPicture.isNull() || m_fadedTracks; }
 
     QUndoStack* undoStack() { return &m_undo; }
     // Undo/redo, refused while a stroke runs (the brush is painting into the current tree).
@@ -190,6 +192,8 @@ public:
     EditResult<> setTrackLocked(int track, bool locked);
     // Consecutive calls with the same non-zero mergeKey are one undo step (the volume slider's drag).
     EditResult<> setTrackVolume(int track, int volume, int mergeKey = 0);
+    // The same for a drawn track's opacity (its slider's drag).
+    EditResult<> setTrackOpacity(int track, int opacity, int mergeKey = 0);
     EditResult<> clearFrames(const std::vector<int>& frames);
     EditResult<> setPlayback(double fps, bool loop);
     EditResult<int> addSound(SoundClip clip);
@@ -370,9 +374,10 @@ private:
     static int s_untitledCounter;
     DocumentState m_state;
     Projection m_projection;
-    Projection m_display;                 // with the onion skins, while there are any
+    Projection m_display;                 // with the onion skins and the faded tracks, while there are any
     std::vector<LayerNode> m_onions;
-    quint64 m_underlayKey = 0;  // the onion skins m_display was last composited with
+    bool m_fadedTracks = false;           // a shown drawn track below full opacity
+    quint64 m_underlayKey = 0;  // the onion skins and tracks' opacities m_display was last composited with
     std::unique_ptr<FrameReadAhead> m_readAhead;  // holds the frames near the playhead, and ahead of it while playing (readAhead)
     std::optional<OlderVideo> m_olderVideo;  // from the file, until the program puts its pictures in (takeOlderVideo)
     int m_scrubBeat = -1;                   // while a scrub shows previews: its beat

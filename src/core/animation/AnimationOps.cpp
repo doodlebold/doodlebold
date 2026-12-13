@@ -146,6 +146,32 @@ LayerNode folderNode(const QString& name, int opacity, std::vector<LayerNode> ch
     return n;
 }
 
+// A faded track's layers as one folder at its opacity (AnimationTrack::kFullOpacity says why a folder).
+LayerNode trackFolder(const AnimationTrack& t, std::vector<LayerNode> layers) {
+    return folderNode(t.name, t.opacity, std::move(layers));
+}
+
+// Each faded track's layers among `kids` (the stack's top level, the tracks' frames installed) put in their track's folder. A
+// track's layers are found by id, one run of them a track; what no track holds (the onion skins) stays where it is.
+void fadeTracks(const Animation& a, std::vector<LayerNode>& kids) {
+    if (std::ranges::none_of(a.tracks, [](const AnimationTrack& t) { return t.faded(); }))
+        return;
+    std::vector<LayerNode> out;
+    out.reserve(kids.size());
+    for (std::size_t i = 0; i < kids.size();) {
+        const int track = a.trackOfLayer(kids[i].props.id);
+        if (track < 0 || !a.tracks[static_cast<std::size_t>(track)].faded()) {
+            out.push_back(std::move(kids[i++]));
+            continue;
+        }
+        std::vector<LayerNode> own;
+        while (i < kids.size() && a.trackOfLayer(kids[i].props.id) == track)
+            own.push_back(std::move(kids[i++]));
+        out.push_back(trackFolder(a.tracks[static_cast<std::size_t>(track)], std::move(own)));
+    }
+    kids = std::move(out);
+}
+
 LayerNode onionOf(const DocumentState& s, int frame, int opacity, const QColor& tint) {
     std::vector<LayerNode> own;
     for (const LayerNode* n : ownLayers(s, s.animation.currentTrack, frame))
@@ -1118,6 +1144,21 @@ EditResult<> setTrackVolume(DocumentState& s, int track, int volume) {
     return {};
 }
 
+EditResult<> setTrackOpacity(DocumentState& s, int track, int opacity) {
+    if (!validTrack(s, track))
+        return Failure::failure(EditError::NoSuchTrack);
+    AnimationTrack& t = s.animation.tracks[static_cast<std::size_t>(track)];
+    if (!t.isDrawn())
+        return Failure::failure(EditError::NoSuchTrack);
+    if (t.locked)
+        return Failure::failure(EditError::TrackLocked);
+    opacity = std::clamp(opacity, 0, AnimationTrack::kFullOpacity);
+    if (t.opacity == opacity)
+        return Failure::failure(EditError::NoChange);
+    t.opacity = opacity;
+    return {};
+}
+
 EditResult<> setPlayback(DocumentState& s, double fps, bool loop) {
     fps = std::clamp(fps, Animation::kMinFps, Animation::kMaxFps);
     Animation& a = s.animation;
@@ -1421,16 +1462,23 @@ LayerStack beatStack(const DocumentState& s, int beat) {
     const Animation& a = s.animation;
     const bool installed = std::ranges::all_of(
         a.tracks, [&](const AnimationTrack& t) { return t.hidden || !t.hasFrames() || t.current == t.frameAtBeat(beat); });
-    if (installed)
-        return out;
     std::vector<LayerNode>& kids = out.root().children;
+    if (installed) {
+        fadeTracks(a, kids);
+        return out;
+    }
     kids.clear();
     for (int i = 0; i < a.trackCount(); ++i) {
         const AnimationTrack& t = a.tracks[static_cast<std::size_t>(i)];
         if (t.hidden || !t.hasFrames())
             continue;
+        std::vector<LayerNode> own;
         for (const LayerNode* n : ownLayers(s, i, t.frameAtBeat(beat)))
-            kids.push_back(*n);
+            own.push_back(*n);
+        if (t.faded())
+            kids.push_back(trackFolder(t, std::move(own)));
+        else
+            kids.insert(kids.end(), std::make_move_iterator(own.begin()), std::make_move_iterator(own.end()));
     }
     return out;
 }
@@ -1643,6 +1691,7 @@ LayerStack displayStack(const DocumentState& s, const std::vector<LayerNode>& on
     const auto under = std::ranges::find_if(
         kids, [&](const LayerNode& n) { return !t || t->owns(n.props.id) || a.trackOfLayer(n.props.id) > a.currentTrack; });
     kids.insert(under, onions.begin(), onions.end());
+    fadeTracks(a, kids);  // after the onions are placed by the tracks' layer ids; they stay out of the folders
     return out;
 }
 

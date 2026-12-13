@@ -160,6 +160,8 @@ bool decodeValues(const std::uint8_t* blob, std::size_t size, int channels, std:
             }
         }
         return true;
+    case Codec::EightBitPlanes:  // read above, without qUncompress
+        break;
     }
     return false;
 }
@@ -433,6 +435,10 @@ QJsonObject trackToJson(const AnimationTrack& t) {
     to[QLatin1String("locked")] = t.locked;
     if (t.kind == TrackKind::Sound)
         to[QLatin1String("volume")] = t.volume;
+    // Only below full: a file without it opens in 0.1.4 as it always did, and 0.1.4 reads past it in a file that has it (it
+    // reads the track keys it knows), showing the track at full opacity and saving the file again without it.
+    if (t.faded())
+        to[QLatin1String("opacity")] = t.opacity;
     if (t.label != 0)
         to[QLatin1String("label")] = t.label;
     to[QLatin1String("current")] = t.current;
@@ -789,6 +795,8 @@ void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, Manif
             t.locked = m.boolean(to, "locked");
         if (to.contains(QLatin1String("volume")))  // files from before the tracks' volume: as loud as their files
             t.volume = static_cast<int>(m.integer(to, "volume", 0, AnimationTrack::kFullVolume));
+        if (to.contains(QLatin1String("opacity")))  // written only below full opacity
+            t.opacity = static_cast<int>(m.integer(to, "opacity", 0, AnimationTrack::kFullOpacity));
         if (to.contains(QLatin1String("label")))  // files from before label colours: none
             t.label = static_cast<int>(m.integer(to, "label", 0, AnimationTrack::kLabels));
         // "keys" and "pivot", from the timeline build that had tweens, aren't read: those files open as still tracks.

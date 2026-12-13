@@ -355,6 +355,16 @@ TimelinePanel::TimelinePanel(QWidget* parent)
         if (!dragging)
             m_volumeKey = 0;
     });
+    // And on a drawn track's opacity bar.
+    connect(m_headers, &TrackHeaders::opacityChanged, this, [this](int track, int opacity, bool dragging) {
+        if (!m_doc)
+            return;
+        if (dragging && !m_trackOpacityKey)
+            m_trackOpacityKey = nextOpacityKey();
+        report(m_doc->setTrackOpacity(track, opacity, m_trackOpacityKey));
+        if (!dragging)
+            m_trackOpacityKey = 0;
+    });
     connect(m_headers, &TrackHeaders::moveTrackRequested, this, [this](int track, int to) {
         if (m_doc)
             report(m_doc->moveTrack(track, to));
