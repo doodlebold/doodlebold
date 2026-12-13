@@ -136,3 +136,20 @@ TEST(WindowFit, AWindowMadeNarrowGrowsTallerToShowItsWrappedText) {
     QCoreApplication::processEvents();
     EXPECT_GE(text->height(), text->heightForWidth(text->width())) << "the whole text shows";
 }
+
+// A least size its contents need stays: lowered further, they would be squeezed and cut off. That window doesn't fit this screen at
+// this UI size.
+TEST(WindowFit, AWindowsContentsKeepTheRoomTheyNeed) {
+    const QSize area = QGuiApplication::primaryScreen()->availableGeometry().size();
+    QDialog dialog;
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* content = new QWidget;
+    content->setMinimumSize(area.width() / 2, area.height() + 50);
+    layout->addWidget(content);
+    dialog.setMinimumSize(area + QSize(100, 100));  // set by hand, beyond the screen
+    dialog.resize(dialog.minimumSize());
+    WindowFit::fit(&dialog);
+    EXPECT_EQ(dialog.minimumWidth(), area.width()) << "lowered to the work area across, where the contents allow";
+    EXPECT_GE(dialog.minimumHeight(), layout->totalMinimumSize().height()) << "kept up and down, where they don't";
+    EXPECT_GE(dialog.height(), layout->totalMinimumSize().height());
+}

@@ -19,11 +19,13 @@ void WindowFit::fit(QWidget* window) {
     if (!screen || window->isMaximized() || window->isFullScreen())
         return;
     const QSize area = screen->availableGeometry().size();
+    // What the window's contents need can't be given up: below that they would be squeezed and cut off.
+    const QSize needed = window->layout() ? window->layout()->totalMinimumSize() : QSize(0, 0);
     const QSize least = window->minimumSize();
     if (least.width() > area.width() || least.height() > area.height())
-        window->setMinimumSize(least.boundedTo(area));
+        window->setMinimumSize(least.boundedTo(area).expandedTo(needed));
     if (window->width() > area.width() || window->height() > area.height())
-        window->resize(window->size().boundedTo(area));
+        window->resize(window->size().boundedTo(area).expandedTo(window->minimumSize()));
 }
 
 void WindowFit::showWrappedText(QWidget* window) {

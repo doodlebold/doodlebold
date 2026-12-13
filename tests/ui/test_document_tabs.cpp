@@ -10,6 +10,7 @@
 
 #include <QAccessible>
 #include <QApplication>
+#include <QDir>
 #include <QMouseEvent>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -369,7 +370,22 @@ int main(int argc, char** argv) {
     printCrashStacks();
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
+    // Offscreen, a 1920 x 1080 screen (tests/fixtures/screens), as the OpenGL tests' virtual display has: Qt's own offscreen screen
+    // is 800 x 800, and every window opens within its screen (WindowFit). A screen QT_QPA_PLATFORM names (the small-display
+    // tests') is kept. The file is named from its own folder, there while the application is made: Qt splits the platform's
+    // arguments at colons, which a Windows drive letter has. The variable is put back after, for the programs a test starts.
+    const QByteArray platform = qgetenv("QT_QPA_PLATFORM");
+    const bool plainOffscreen = platform == "offscreen";
+    const QString folder = QDir::currentPath();
+    if (plainOffscreen) {
+        qputenv("QT_QPA_PLATFORM", "offscreen:configfile=desktop-1920x1080.json");
+        QDir::setCurrent(QStringLiteral(DOODLEBOLD_FIXTURE_DIR "/screens"));
+    }
     QApplication app(argc, argv);
+    if (plainOffscreen) {
+        QDir::setCurrent(folder);
+        qputenv("QT_QPA_PLATFORM", platform);
+    }
     // The UI size the whole run draws at, as Options › View › UI size sets it in the program: DOODLEBOLD_TEST_UI_SIZE=75 runs
     // every test at 75 %. Set before any widget is made, as the program does.
     if (const int uiSize = qEnvironmentVariableIntValue("DOODLEBOLD_TEST_UI_SIZE"); uiSize > 0)
