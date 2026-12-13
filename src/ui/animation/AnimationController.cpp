@@ -532,6 +532,7 @@ void AnimationController::putInOlderVideo(Document* doc) {
     else if (const auto tools = m_tools(true)) {
         pictures.emplace(older->video, doc->size(), VideoFrames::defaultCacheRoot());
         if (!readVideoPictures(*pictures, *tools, older->video.path)) {
+            QDir(pictures->folder()).removeRecursively();  // cancelled or failed partway
             pictures.reset();
             why = tr("Its pictures couldn't be read.");
         }
@@ -586,8 +587,10 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file) {
     // layers, the canvas's own, so the cache goes once they are made (frames-off-memory design, part 7).
     VideoFrames pictures(v, doc->size(), VideoFrames::defaultCacheRoot());
     const QString cache = pictures.folder();
-    if (!readVideoPictures(pictures, *tools, file))
+    if (!readVideoPictures(pictures, *tools, file)) {
+        QDir(cache).removeRecursively();  // cancelled or failed partway
         return false;
+    }
     animation_ops::PictureTrack spec;
     spec.name = QFileInfo(file).completeBaseName();
     spec.pictureName = QFileInfo(file).fileName();

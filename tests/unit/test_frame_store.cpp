@@ -4,6 +4,7 @@
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
+#include "core/io/FileLimits.h"
 #include "core/paint/StrokeMemory.h"
 
 #include <QBuffer>
@@ -798,4 +799,33 @@ TEST_F(FrameStoreTest, AddVideoTakesItsSoundAndCanBeCancelled) {
     EXPECT_EQ(doc.undoStack()->count(), steps + 1);  // the track and its sound, one step
     ASSERT_EQ(doc.animation().sounds.size(), 1u);
     EXPECT_EQ(doc.animation().sounds.front().name, QStringLiteral("walk.wav"));
+}
+
+// A frame's file moved away while it waits in it, then back: the frame shows without its pixels meanwhile, and comes whole once
+// the file is there again (the failed read isn't kept).
+TEST_F(FrameStoreTest, AFrameWhoseFileWasAwayReadsItAgainOnceItIsBack) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, 4, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("d.doodle"));
+    ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));
+    const auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    const FrameHandle& away = loaded.value().content.state.animation.tracks.front().frames[3].layers;
+    const QString aside = path + QStringLiteral(".aside");
+    ASSERT_TRUE(QFile::rename(path, aside));
+    EXPECT_TRUE(away->read()->front().pixels.isEmpty());
+    EXPECT_TRUE(away->damaged());
+    ASSERT_TRUE(QFile::rename(aside, path));
+    EXPECT_TRUE(sameTiles(away->read()->front().pixels, framePixels(doc.content(), 3)));
+    EXPECT_FALSE(away->damaged());
+}
+
+TEST_F(FrameStoreTest, AddVideoPastTheFilesLayerLimitIsRefused) {
+    Document doc(kCanvas, Qt::white);
+    animation_ops::PictureTrack spec = pictureTrack();
+    spec.pictures = file_limits::kMaxLayers / 2;  // two layers a picture, with the canvas's own: past the limit
+    const auto refused = doc.addPictureTrack(spec, [](int) { return QImage(); });
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error(), EditError::TooManyLayers);
+    EXPECT_TRUE(doc.animation().tracks.empty());
 }

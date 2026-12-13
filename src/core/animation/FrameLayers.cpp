@@ -107,12 +107,18 @@ FrameLease FrameLayers::read() const {
                 nodes = std::make_shared<const FrameNodes>(FrameStore::unpack(*m_packed, store.get(), failed));
             } else {  // waiting in its file
                 std::optional<FrameNodes> loaded = m_load ? m_load(*m_outline) : std::nullopt;
-                failed = !loaded;
-                nodes = loaded ? std::make_shared<const FrameNodes>(std::move(*loaded)) : m_outline;
-                if (loaded) {
-                    m_load = nullptr;  // never the file again: whole now, until packed
-                    m_outline.reset();
+                if (!loaded) {
+                    // Kept as nothing: the next read tries the file again (moved away and back, say). Meanwhile it shows
+                    // without its pixels, and is never saved so.
+                    m_damaged = true;
+                    if (store)
+                        store->tellReadFailed();
+                    return m_outline;
                 }
+                m_damaged = false;  // read whole this time
+                nodes = std::make_shared<const FrameNodes>(std::move(*loaded));
+                m_load = nullptr;  // never the file again: whole now, until packed
+                m_outline.reset();
             }
             m_live = nodes;
             if (failed) {

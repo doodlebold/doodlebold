@@ -168,6 +168,8 @@ void putOlderPictures(DocumentState& s, const OlderVideo& older, const std::func
 // so memory stays within its budget however long the animation.
 EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(DocumentState&)>& op, const FrameProgress& progress = {});
 
+// The layers and folders of the canvas and every frame, at any depth: what a file's layer limit counts (file_limits::kMaxLayers).
+int layersAndFolders(const DocumentState& s);
 // The layers that make up the picture at `beat`: every shown track's frame there, as a stack (copies sharing their tiles).
 LayerStack beatStack(const DocumentState& s, int beat);
 // The same at the first beat of the current track's `frame`.

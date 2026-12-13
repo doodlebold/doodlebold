@@ -56,8 +56,9 @@ public:
     bool hasDrawing() const { return m_hasDrawing; }
     // Whether their layers are in memory now, for tests and the store's own accounting.
     bool inMemory() const;
-    // Whether some of their tiles could not be read back from the store's files: those show transparent, and the frame must not
-    // be saved as if they were (DoodleFormat refuses).
+    // Whether some of their tiles could not be read back from the store's files, or the last read from the file they wait in
+    // failed: those show transparent, and the frame must not be saved as if they were (DoodleFormat refuses). A frame waiting in
+    // its file tries it again at each read until one succeeds.
     bool damaged() const { return m_damaged; }
     // Its preview (FramePreview), decoded; null until the store has made it, or without a store.
     QImage previewImage() const;

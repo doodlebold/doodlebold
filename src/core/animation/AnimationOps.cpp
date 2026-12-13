@@ -1,6 +1,7 @@
 #include "core/animation/AnimationOps.h"
 
 #include "core/animation/FrameStore.h"
+#include "core/io/FileLimits.h"
 #include "core/layers/Compositor.h"
 
 #include <QFileInfo>
@@ -1278,6 +1279,9 @@ void growTrackTo(DocumentState& s, AnimationTrack& t, int beats) {
     }
 }
 
+// Layers a picture of Add Video makes: its picture and the empty layer over it to draw on (pictureFrame).
+constexpr int kLayersAPicture = 2;
+
 // A frame of a video's pictures: its picture as an ordinary raster layer at `opacity`, under an empty current layer named as a
 // new frame's first ("Layer1"), so drawing there draws over the picture. A null picture leaves the picture layer empty.
 AnimationFrame pictureFrame(DocumentState& s, const QImage& picture, const QString& name, int opacity) {
@@ -1306,6 +1310,11 @@ EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, cons
         a.fps = std::clamp(spec.fps, Animation::kMinFps, Animation::kMaxFps);
         growTrackTo(s, currentTrack(s), spec.startBeat + spec.pictures);
     }
+    // Each picture makes two layers and each frame before it one: refused at once rather than made and then never saved (the
+    // file's limit, DoodleFormat).
+    const int leadFrames = (spec.startBeat + AnimationFrame::kMaxHold - 1) / AnimationFrame::kMaxHold;
+    if (std::int64_t(layersAndFolders(s)) + leadFrames + std::int64_t(kLayersAPicture) * spec.pictures > file_limits::kMaxLayers)
+        return EditResult<int>::failure(EditError::TooManyLayers);
     AnimationTrack t = makeTrack(s);
     t.name = spec.name;
     for (int lead = spec.startBeat; lead > 0; lead -= AnimationFrame::kMaxHold) {
@@ -1325,11 +1334,12 @@ EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, cons
         t.frames.push_back(blankFrame(s));
     a.tracks.insert(a.tracks.begin(), std::move(t));  // under the drawings: the lowest track
     ++a.currentTrack;
+    const int trackId = a.tracks.front().id;
     install(s);
     if (spec.sound)
-        if (auto added = addSound(s, *spec.sound); !added)
+        if (auto added = addSound(s, *spec.sound); !added)  // on a sound track of its own, under the video's
             return EditResult<int>::failure(added.error());
-    return a.indexOfTrack(a.tracks.front().id) >= 0 ? a.indexOfTrack(a.tracks.front().id) : 0;
+    return a.indexOfTrack(trackId);
 }
 
 namespace {
@@ -1436,6 +1446,21 @@ std::vector<FrameHandle> handlesAt(const DocumentState& s, int beat) {
             out.push_back(handle);
     }
     return out;
+}
+
+int layersAndFolders(const DocumentState& s) {
+    int count = 0;
+    const auto walk = [&count](const auto& self, const std::vector<LayerNode>& nodes) -> void {
+        for (const LayerNode& n : nodes) {
+            ++count;
+            self(self, n.children);
+        }
+    };
+    walk(walk, s.layers.root().children);
+    for (const AnimationTrack& t : s.animation.tracks)
+        for (const AnimationFrame& f : t.frames)
+            count += f.layers ? f.layers->nodeCount() : 0;
+    return count;
 }
 
 LayerStack frameStack(const DocumentState& s, int frame) {

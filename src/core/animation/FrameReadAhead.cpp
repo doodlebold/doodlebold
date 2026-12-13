@@ -1,5 +1,6 @@
 #include "core/animation/FrameReadAhead.h"
 
+#include "core/animation/FrameStore.h"
 #include "core/util/StrokesPainting.h"
 
 #include <algorithm>
@@ -75,6 +76,9 @@ void FrameReadAhead::readerLoop() {
         m_reading = true;
         lock.unlock();
         FrameLease read = next->read();
+        // A frame read from the file it was opened from is whole until packed: reads go no faster than the store packs them.
+        if (const std::shared_ptr<FrameStore> store = FrameStore::shared())
+            store->waitForJobsAtMost(FrameStore::kJobsAhead);
         lock.lock();
         m_reading = false;
         const bool stillWanted = std::ranges::any_of(m_wanted, [&](const FrameHandle& w) { return w == next; });
