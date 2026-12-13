@@ -883,6 +883,9 @@ void FrameStore::waitForWork() {
 }
 
 void FrameStore::waitForJobsAtMost(std::size_t jobs) {
+    // A stroke begins on the thread that ends it, so one that isn't painting here as this starts can't begin while it waits.
+    if (strokes_painting::anyHere())
+        return;
     std::unique_lock<std::mutex> lock(m_jobsMutex);
     m_idle.wait(lock, [this, jobs] { return m_jobs.size() <= jobs || m_stopping; });
 }

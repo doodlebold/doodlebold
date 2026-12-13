@@ -98,6 +98,7 @@ FrameLease FrameLayers::liveNodes() const {
 FrameLease FrameLayers::read() const {
     const std::shared_ptr<FrameStore> store = m_store.lock();
     FrameLease nodes;
+    bool fromFile = false;
     {
         const std::scoped_lock lock(m_mutex);
         nodes = liveNodes();
@@ -116,6 +117,7 @@ FrameLease FrameLayers::read() const {
                     return m_outline;
                 }
                 m_damaged = false;  // read whole this time
+                fromFile = true;
                 nodes = std::make_shared<const FrameNodes>(std::move(*loaded));
                 m_load = nullptr;  // never the file again: whole now, until packed
                 m_outline.reset();
@@ -137,6 +139,11 @@ FrameLease FrameLayers::read() const {
         }
     }
     store->trim();
+    // A frame read from its file is whole until the store packs it: whoever reads one (the playhead, the read-ahead, export,
+    // saving) goes no faster than the store packs them, or playing through a file just opened would keep them all whole. Waited
+    // for outside this handle's lock, which packing it takes.
+    if (fromFile)
+        store->waitForJobsAtMost(FrameStore::kJobsAhead);
     return nodes;
 }
 

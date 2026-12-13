@@ -80,6 +80,11 @@ void stroke(Document& doc, const QColor& color) {
 
 // One edit of the whole state on three frames of a canvas painted all over, timed (Document::apply: normalize, sealStack, the
 // undo step's stashed states).
+double heldMB() {
+    stroke_memory::giveBackFreed();
+    return double(stroke_memory::heldBytes()) / kBytesPerMB;
+}
+
 // A device that can't go back, as a pipe is: DoodleFormat writes no 8-bit codec to it (it can't mark the version after).
 class SequentialBuffer : public QIODevice {
 public:
@@ -134,28 +139,33 @@ int importVideo(const QString& file, int budgetMB) {
         spec.pictureName = QFileInfo(file).fileName();
         spec.pictures = count;
         start = Clock::now();
+        const double atStart = heldMB();
         (void)doc.addPictureTrack(spec, [&pictures](int i) { return pictures.picture(i); });
         store->waitForWork();
-        std::printf("  Add Video: %.1f ms a frame, packed and previewed; store %.0f MB whole, %.0f MB on disk\n", ms(start) / count,
-                    double(store->wholeBytes()) / kBytesPerMB, double(store->diskBytes()) / kBytesPerMB);
-        QBuffer saved;
-        saved.open(QIODevice::WriteOnly);
-        start = Clock::now();
-        (void)DoodleFormat().write(doc.content(), saved, {});
-        const double saveMs = ms(start);
-        SequentialBuffer plain;
-        (void)DoodleFormat().write(doc.content(), plain, {});
-        const std::uint32_t version = std::uint8_t(saved.data()[8]);
-        const double tiles = double(count) * double(info.value().size.width() / Tile::kSize + 1) * double(info.value().size.height() / Tile::kSize + 1);
-        std::printf("  saved (version %u) in %.1f ms a frame: %.2f MB a frame; without the 8-bit codec %.2f MB a frame (%.0f %% "
-                    "smaller with it, %.0f bytes a tile)\n",
-                    version, saveMs / count, double(saved.size()) / kBytesPerMB / count, double(plain.size()) / kBytesPerMB / count,
-                    100.0 * (1.0 - double(saved.size()) / double(plain.size())), double(plain.size() - saved.size()) / tiles);
+        std::printf("  Add Video: %.1f ms a frame, packed and previewed; store %.0f MB whole, %.0f MB on disk; the process holds %.0f MB "
+                    "more\n",
+                    ms(start) / count, double(store->wholeBytes()) / kBytesPerMB, double(store->diskBytes()) / kBytesPerMB,
+                    heldMB() - atStart);
         const QString path = folder.filePath(QStringLiteral("video.doodle"));
-        QFile out(path);
-        out.open(QIODevice::WriteOnly);
-        out.write(saved.data());
-        out.close();
+        start = Clock::now();
+        (void)io::saveFile(doc.content(), path, DoodleFormat());
+        const double saveMs = ms(start);
+        QFile written(path);
+        written.open(QIODevice::ReadOnly);
+        const std::uint32_t version = std::uint8_t(written.read(9).at(8));
+        const double fileMB = double(QFileInfo(path).size()) / kBytesPerMB;
+        std::printf("  saved (version %u) in %.1f ms a frame: %.2f MB a frame; the process holds %.0f MB more\n", version, saveMs / count,
+                    fileMB / count, heldMB() - atStart);
+        constexpr int kComparedFrames = 200;  // the file again without the 8-bit codec, for a short video only: its time again
+        if (count <= kComparedFrames) {
+            SequentialBuffer plain;
+            (void)DoodleFormat().write(doc.content(), plain, {});
+            const double tiles =
+                double(count) * double(info.value().size.width() / Tile::kSize + 1) * double(info.value().size.height() / Tile::kSize + 1);
+            std::printf("  without the 8-bit codec %.2f MB a frame (%.0f %% smaller with it, %.0f bytes a tile)\n",
+                        double(plain.size()) / kBytesPerMB / count, 100.0 * (1.0 - fileMB * kBytesPerMB / double(plain.size())),
+                        (double(plain.size()) - fileMB * kBytesPerMB) / tiles);
+        }
         start = Clock::now();
         auto loaded = io::loadFile(path);
         if (!loaded) {
@@ -163,7 +173,7 @@ int importVideo(const QString& file, int budgetMB) {
             return 1;
         }
         Document back(std::move(loaded.value().content));
-        std::printf("  opened from the file in %.0f ms\n", ms(start));
+        std::printf("  opened from the file in %.0f ms; the process holds %.0f MB more\n", ms(start), heldMB() - atStart);
         start = Clock::now();
         double worst = 0.0;
         const int track = 0;
@@ -173,8 +183,14 @@ int importVideo(const QString& file, int budgetMB) {
             worst = std::max(worst, ms(step));
         }
         const QImage last = back.displayImage();
-        std::printf("  played through from the file: %.2f ms a step, %.2f at worst; the last picture %s\n", ms(start) / (count - 1),
-                    worst, last.pixelColor(100, 100) == pictures.picture(count - 1).pixelColor(100, 100) ? "as read" : "DIFFERS");
+        const double playMs = ms(start);
+        const double wholeAfterPlay = double(store->wholeBytes()) / kBytesPerMB;
+        store->waitForWork();
+        std::printf("  played through from the file: %.2f ms a step, %.2f at worst; the last picture %s; store %.0f MB whole then "
+                    "(%.0f once packed), the process holds %.0f MB more\n",
+                    playMs / (count - 1), worst,
+                    last.pixelColor(100, 100) == pictures.picture(count - 1).pixelColor(100, 100) ? "as read" : "DIFFERS", wholeAfterPlay,
+                    double(store->wholeBytes()) / kBytesPerMB, heldMB() - atStart);
         start = Clock::now();
         (void)doc.undo();
         std::printf("  Add Video undone in %.1f ms; %zu tracks left\n", ms(start), doc.animation().tracks.size());
@@ -220,11 +236,6 @@ void setPixels(Document& doc, TiledImage pixels) {
     TileMap before = target->tiles();
     *target = std::move(pixels);
     doc.commitPixelEdit(doc.currentLayerId(), before, QStringLiteral("Frame"));
-}
-
-double heldMB() {
-    stroke_memory::giveBackFreed();
-    return double(stroke_memory::heldBytes()) / kBytesPerMB;
 }
 
 }

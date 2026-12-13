@@ -6,6 +6,7 @@
 #include "core/io/FileIo.h"
 #include "core/io/FileLimits.h"
 #include "core/paint/StrokeMemory.h"
+#include "core/util/StrokesPainting.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -14,8 +15,11 @@
 #include <QtEndian>
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
+#include <future>
 #include <random>
+#include <thread>
 
 #include <gtest/gtest.h>
 
@@ -715,6 +719,34 @@ TEST_F(FrameStoreTest, SavingOverTheOpenFileKeepsEveryFrameTheUndoStepsHoldToo) 
     EXPECT_FALSE(back->damaged());
 }
 
+// A Save while a stroke paints reads the frames waiting in the file, on the thread that will end the stroke: it mustn't wait for
+// the store's writer, which waits for that stroke's end.
+TEST_F(FrameStoreTest, SavingDuringAStrokeNeverWaitsForItsEnd) {
+    constexpr auto kHangsAfter = std::chrono::seconds(20);  // a save of these few small frames takes milliseconds
+    Document original(kCanvas, Qt::white);
+    pictureAnimation(original, kFrames, m_stack);  // more frames waiting than FrameStore::kJobsAhead
+    const QString path = m_root.filePath(QStringLiteral("stroke.doodle"));
+    ASSERT_TRUE(io::saveFile(original.content(), path, DoodleFormat()));
+    auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    const DocumentContent content = loaded.value().content;
+    std::promise<bool> saved;
+    std::future<bool> result = saved.get_future();
+    std::atomic<bool> strokeEnded{false};  // by the painter, or by the test to free a save that waited
+    std::thread painter([&] {
+        strokes_painting::began();
+        saved.set_value(bool(io::saveFile(content, path, DoodleFormat())));
+        if (!strokeEnded.exchange(true))
+            strokes_painting::ended();
+    });
+    const bool finished = result.wait_for(kHangsAfter) == std::future_status::ready;
+    if (!finished && !strokeEnded.exchange(true))
+        strokes_painting::ended();
+    painter.join();
+    ASSERT_TRUE(finished) << "the save waited for the stroke's end";
+    EXPECT_TRUE(result.get());
+}
+
 TEST_F(FrameStoreTest, AFrameWhoseFileChangedSinceOpeningIsDamaged) {
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, 4, m_stack);
@@ -785,7 +817,7 @@ TEST_F(FrameStoreTest, AddVideoTakesItsSoundAndCanBeCancelled) {
     animation_ops::PictureTrack spec = pictureTrack();
     SoundClip clip;
     clip.name = QStringLiteral("walk.wav");
-    clip.data = std::make_shared<const QByteArray>(QByteArray(16, '\\0'));
+    clip.data = std::make_shared<const QByteArray>(QByteArray(16, '\0'));
     clip.seconds = 1.0;
     spec.sound = clip;
     const int steps = doc.undoStack()->count();

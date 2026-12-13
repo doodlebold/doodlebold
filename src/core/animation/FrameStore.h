@@ -145,7 +145,8 @@ public:
     void waitForWork();
     void letGo(const FrameHandle& handle);
     // Until no more than `jobs` packings and writes wait for the store's thread: for work that makes frames faster than they
-    // pack (animation_ops::onEveryFrame).
+    // pack (animation_ops::onEveryFrame). On the thread painting a stroke it returns at once: the writer waits for the stroke's
+    // end, which only that thread can bring (a Save during a stroke reads the frames waiting in the file).
     void waitForJobsAtMost(std::size_t jobs);
 
 signals:

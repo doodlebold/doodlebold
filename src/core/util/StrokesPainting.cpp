@@ -19,12 +19,15 @@ Gate& gate() {
     return shared;
 }
 
+thread_local int t_paintingHere = 0;  // strokes this thread began and hasn't ended
+
 }
 
 void began() {
     Gate& g = gate();
     const std::scoped_lock lock(g.mutex);
     ++g.painting;
+    ++t_paintingHere;
 }
 
 void ended() {
@@ -32,12 +35,17 @@ void ended() {
     {
         const std::scoped_lock lock(g.mutex);
         --g.painting;
+        --t_paintingHere;
     }
     g.changed.notify_all();
 }
 
 bool any() {
     return gate().painting.load() > 0;
+}
+
+bool anyHere() {
+    return t_paintingHere > 0;
 }
 
 void waitWhileAny(const std::function<bool()>& stop) {
