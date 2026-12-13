@@ -644,7 +644,12 @@ void MainWindow::showOptions(bool atMemory) {
     if (CanvasView* canvas = m_tabs->currentCanvas())
         dlg->showGraphicsChoice(canvas->fastZoomedOut());
     connect(dlg, &QDialog::accepted, this, [this, dlg] {
+        const int uiSizeBefore = m_options->values().uiSize;
         m_options->setValues(dlg->values());
+        // Changed, and not back to the size this run is drawn at, which needs no restart.
+        const int uiSize = m_options->values().uiSize;
+        if (uiSize != uiSizeBefore && uiSize != Theme::uiSize())
+            OptionsDialog::tellUiSizeWaitsForARestart(this);
         applyKeyTable(dlg->keysPage()->table());
     });
     dlg->open();
@@ -977,15 +982,24 @@ namespace {
 // layout of version 1, which may hold tabs or floating windows, starts afresh.
 constexpr int kLayoutVersion = 2;
 
+const QString kLayoutUiSizeKey = QStringLiteral("uiSize");  // in the layout group: the UI size its sizes were saved at
+const QString kLayoutMaximizedKey = QStringLiteral("maximized");  // and whether the window was maximised then
+
 bool partOfLayout(const QString& id) {
     return id.startsWith(QLatin1String("window.show.")) || id == QLatin1String("window.colorToolRight") ||
            id == QLatin1String("window.navigatorLayerRight");
 }
 }
 
+bool MainWindow::layoutSavedAtThisUiSize() {
+    return AppOptions::settings().value(QStringLiteral("layout/") + kLayoutUiSizeKey, Theme::kDesignUiSize).toInt() == Theme::uiSize();
+}
+
 void MainWindow::saveLayout() {
     QSettings s = AppOptions::settings();
     s.beginGroup(QStringLiteral("layout"));
+    s.setValue(kLayoutUiSizeKey, Theme::uiSize());
+    s.setValue(kLayoutMaximizedKey, isMaximized());
     s.setValue(QStringLiteral("geometry"), saveGeometry());
     // Without the quick bar: placeQuickBar moves it between the toolbar area and the menu bar, and a restored layout that
     // puts it back in the toolbar area while the menu bar holds it leaves Qt's toolbar layout with a dangling item.
@@ -1009,6 +1023,10 @@ void MainWindow::saveLayout() {
 }
 
 void MainWindow::restoreLayout() {
+    // Which panels show and on which side are kept whatever the UI size; their sizes and the window's only at the size they
+    // were saved at. At another the panels start at their defaults (the navigator at its least height) and the window keeps
+    // only whether it was maximised.
+    const bool sameUiSize = layoutSavedAtThisUiSize();
     QSettings s = AppOptions::settings();
     s.beginGroup(QStringLiteral("layout"));
     for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it) {
@@ -1018,6 +1036,13 @@ void MainWindow::restoreLayout() {
             if (it.value()->isChecked() != on)
                 it.value()->trigger();
         }
+    }
+    if (!sameUiSize) {
+        if (s.value(kLayoutMaximizedKey, false).toBool())
+            setWindowState(windowState() | Qt::WindowMaximized);
+        m_colorLayouts.clear();
+        s.endGroup();
+        return;
     }
     if (const QByteArray g = s.value(QStringLiteral("geometry")).toByteArray(); !g.isEmpty())
         restoreGeometry(g);

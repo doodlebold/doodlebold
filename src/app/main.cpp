@@ -42,6 +42,8 @@ int main(int argc, char* argv[]) {
     doodlebold::platform::turnOffPenGestures();
     // Options > Performance > Frosted menus, known before the first menu is made; MainWindow follows its changes.
     doodlebold::GlassPopups::setFrosted(doodlebold::AppOptions().values().frostedMenus);
+    // Options › View › UI size: the interface is drawn at it, so it is known before the theme and any widget are made.
+    doodlebold::Theme::setUiSize(doodlebold::AppOptions::savedUiSize());
     doodlebold::Theme::apply(app);
 
     if (!doodlebold::platform::processorIsSupported()) {

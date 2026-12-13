@@ -80,6 +80,7 @@ AppOptions::Values everythingChanged() {
     v.altPicksColour = false;
     v.ctrlMovesLayers = false;
     v.checkForUpdatesAtStart = false;
+    v.uiSize = 80;
     return v;
 }
 
@@ -172,6 +173,95 @@ TEST_F(OptionsTest, CheckForUpdatesAtStartIsOnByDefaultAndLivesInTheViewPage) {
     EXPECT_TRUE(stack->currentWidget()->isAncestorOf(box));
     box->setChecked(false);
     EXPECT_FALSE(dlg.values().checkForUpdatesAtStart);
+}
+
+// Feedback: on a laptop's small screen the window ran off the bottom, the brush settings with it; then "allow sizes down to 25 %
+// and up to 300 %, plus Custom".
+TEST_F(OptionsTest, TheUiSizeIsOnTheViewPageAndKeptForTheNextStart) {
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    auto* combo = find<QComboBox>(dlg, "uiSizeCombo");
+    auto* spin = find<QSpinBox>(dlg, "uiSizeSpin");
+    ASSERT_TRUE(combo && spin);
+    QStringList shown;
+    for (int i = 0; i < combo->count(); ++i)
+        shown << combo->itemText(i);
+    EXPECT_EQ(shown, (QStringList{"50%", "75%", "90%", "100%", "125%", "150%", "200%", "300%", "Custom"}));
+    EXPECT_EQ(combo->currentText(), QStringLiteral("100%"));
+    EXPECT_FALSE(spin->isEnabled()) << "typed only with Custom";
+    EXPECT_EQ(spin->value(), 100);
+    EXPECT_EQ(spin->minimum(), 25);
+    EXPECT_EQ(spin->maximum(), 300);
+    auto* pages = find<QListWidget>(dlg, "optionsPages");
+    pages->setCurrentItem(pages->findItems(QStringLiteral("View"), Qt::MatchExactly).value(0));
+    EXPECT_TRUE(dlg->findChild<QStackedWidget*>()->currentWidget()->isAncestorOf(combo));
+    QStringList texts;
+    for (const QLabel* l : dlg->findChildren<QLabel*>())
+        texts << l->text();
+    EXPECT_TRUE(texts.join(QLatin1Char('\n')).contains(QLatin1String("Takes effect after Doodlebold restarts.")));
+
+    combo->setCurrentIndex(combo->findText(QStringLiteral("75%")));
+    EXPECT_EQ(spin->value(), 75);
+    EXPECT_EQ(dlg->values().uiSize, 75);
+    combo->setCurrentIndex(combo->findText(QStringLiteral("Custom")));
+    EXPECT_TRUE(spin->isEnabled());
+    EXPECT_EQ(spin->value(), 75) << "Custom starts from the size shown";
+    spin->setValue(63);
+    EXPECT_EQ(dlg->values().uiSize, 63);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(window->options()->values().uiSize, 63);
+    EXPECT_EQ(AppOptions::savedUiSize(), 63) << "where the next start reads it";
+
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    EXPECT_EQ(find<QComboBox>(dlg, "uiSizeCombo")->currentText(), QStringLiteral("Custom")) << "a size not listed is Custom";
+    EXPECT_TRUE(find<QSpinBox>(dlg, "uiSizeSpin")->isEnabled());
+    EXPECT_EQ(find<QSpinBox>(dlg, "uiSizeSpin")->value(), 63);
+    dlg->reject();
+}
+
+// The new size waits for the next start, so OK says so; OK with the size as it was, or back to the size this run is drawn at, says
+// nothing.
+TEST_F(OptionsTest, OkSaysARestartIsNeededOnlyWhenTheUiSizeChanged) {
+    const auto notices = [this] { return window->findChildren<QMessageBox*>(QStringLiteral("uiSizeRestartNotice")).size(); };
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    find<QCheckBox>(dlg, "swapWheelCheck")->setChecked(true);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(notices(), 0) << "the size didn't change";
+
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    auto* combo = find<QComboBox>(dlg, "uiSizeCombo");
+    combo->setCurrentIndex(combo->findText(QStringLiteral("150%")));
+    combo->setCurrentIndex(combo->findText(QStringLiteral("100%")));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(notices(), 0) << "changed and changed back";
+
+    // 200 % is neither the saved size nor one the tests run at.
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    combo = find<QComboBox>(dlg, "uiSizeCombo");
+    combo->setCurrentIndex(combo->findText(QStringLiteral("200%")));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(notices(), 1);
+    auto* box = window->findChild<QMessageBox*>(QStringLiteral("uiSizeRestartNotice"));
+    EXPECT_EQ(box->text(), QStringLiteral("Restart Doodlebold for the new UI size to take effect."));
+    EXPECT_TRUE(box->isVisible());
+    box->accept();
+    QCoreApplication::processEvents();
+
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    combo = find<QComboBox>(dlg, "uiSizeCombo");
+    combo->setCurrentIndex(combo->findText(QStringLiteral("%1%").arg(Theme::uiSize())));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(notices(), 0) << "back to the size this run is drawn at: nothing waits for a restart";
 }
 
 TEST_F(OptionsTest, TheTimelapsePageHoldsOnlyRecordNewCanvases) {
@@ -478,6 +568,7 @@ TEST_F(OptionsTest, ValuesFollowTheControls) {
     EXPECT_FALSE(v.altPicksColour);
     EXPECT_FALSE(v.ctrlMovesLayers);
     EXPECT_FALSE(v.checkForUpdatesAtStart);
+    EXPECT_EQ(v.uiSize, 80);
 
     find<QComboBox>(&dlg, "zoomedOutCombo")->setCurrentIndex(0);
     EXPECT_EQ(dlg.values().zoomedOut, AppOptions::ZoomedOut::Smooth);

@@ -137,7 +137,7 @@ gtest_discover_tests(doodlebold_unit_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIM
 # UI tests: need QApplication (offscreen platform), so they live in their own executable.
 add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel.cpp ui/test_text_layers.cpp ui/test_platform.cpp ui/test_theme.cpp ui/test_value_bar.cpp ui/test_glass_popups.cpp ui/test_dialog_glass.cpp ui/test_brush_resource_rows.cpp ui/test_timelapse_ui.cpp ui/test_timeline_ui.cpp ui/test_layer_panel.cpp
                                ui/test_canvas_background_stroke.cpp ui/test_navigator_panel.cpp ui/test_tool_panel.cpp ui/test_selection_tools.cpp ui/test_selection_menus.cpp ui/test_file_ui.cpp ui/test_menus.cpp ui/test_options.cpp ui/test_memory_notice.cpp ui/test_update_notice.cpp ui/test_quick_bar.cpp ui/test_window_margins.cpp ui/test_panel_divider.cpp ui/test_panel_layout.cpp ui/test_button_tips.cpp ui/test_about.cpp ui/test_crash_report.cpp ui/test_toast.cpp ui/test_held_keys.cpp ui/test_quick_shapes.cpp ui/test_effects_ui.cpp ui/test_recovery.cpp
-                               ui/test_resources_page.cpp ui/test_bucket_and_keys.cpp ui/test_tool_tips.cpp ui/test_canvas_display.cpp ui/test_canvas_size_dialogs.cpp
+                               ui/test_resources_page.cpp ui/test_bucket_and_keys.cpp ui/test_tool_tips.cpp ui/test_canvas_display.cpp ui/test_canvas_size_dialogs.cpp ui/test_small_display.cpp ui/test_ui_size.cpp
                                ui/ScreenshotSupport.h ui/CrashStack.h ui/CrashStack.cpp
                                ${CMAKE_SOURCE_DIR}/resources/doodlebold.qrc)  # icons and theme, as in the app
 target_link_libraries(doodlebold_ui_tests PRIVATE doodlebold_ui GTest::gtest $<$<PLATFORM_ID:Windows>:dbghelp>)
@@ -156,6 +156,16 @@ foreach(shard RANGE ${last_shard})
   set_tests_properties(doodlebold_ui_tests_${shard} PROPERTIES LABELS ui ENVIRONMENT
     "QT_QPA_PLATFORM=${DOODLEBOLD_UI_TEST_PLATFORM};GTEST_TOTAL_SHARDS=${DOODLEBOLD_UI_SHARDS};GTEST_SHARD_INDEX=${shard};DOODLEBOLD_UI_SHARD=${shard};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
 endforeach()
+# The small-display tests (ui/test_small_display.cpp), which skip in the shards: a laptop's 1920 x 1080 screen at 150 %, which only
+# the offscreen platform makes from a file, with the UI size at 75 %.
+set(home "${CMAKE_CURRENT_BINARY_DIR}/ui-small-display")
+file(MAKE_DIRECTORY "${home}")
+# The config file is named from its own folder: Qt splits the platform's arguments at colons, which a Windows drive letter has.
+# A skip fails the test: it means the screen wasn't made.
+add_test(NAME doodlebold_ui_small_display COMMAND doodlebold_ui_tests --gtest_filter=SmallDisplay.*
+         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/screens")
+set_tests_properties(doodlebold_ui_small_display PROPERTIES LABELS ui FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]" ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen:configfile=laptop-1280x720-at-150.json;DOODLEBOLD_TEST_UI_SIZE=75;DOODLEBOLD_UI_SHARD=small-display;HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
 
 if(DOODLEBOLD_BUILD_BENCHES)
   add_executable(doodlebold_transform_bench ui/transform_bench.cpp)

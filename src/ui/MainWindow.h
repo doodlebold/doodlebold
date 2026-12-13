@@ -246,6 +246,9 @@ private:
     void syncViewChecks();
     void saveLayout();
     void restoreLayout();
+    // Whether the saved panel and window sizes were saved at the UI size this run draws at. Sizes saved at another size are
+    // left out (the defaults follow the UI size); a layout saved before the UI size was kept with it was saved at 100 %.
+    static bool layoutSavedAtThisUiSize();
 
     TabletStats* m_stats;
     ToolBox* m_tools;

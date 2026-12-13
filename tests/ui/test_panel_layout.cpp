@@ -211,6 +211,37 @@ TEST_F(PanelLayoutTest, ANavigatorMadeTallerComesBackAtThatHeight) {
     }
 }
 
+// Panel and window sizes saved at another UI size would not fit this one: the panels start at their defaults, the navigator at
+// its least height, while which panels show stays as it was.
+TEST_F(PanelLayoutTest, ALayoutSavedAtAnotherUiSizeStartsAtTheDefaults) {
+    QDockWidget* navigator = dock("navigatorDock");
+    dragLineUnderNavigator(window.get(), kTallerBy);
+    ASSERT_GT(navigator->height(), leastHeight(navigator) + kSizeSlack);
+    window->command(QStringLiteral("window.show.colorPanel"))->trigger();
+    settle();
+    ASSERT_FALSE(window->command(QStringLiteral("window.show.colorPanel"))->isChecked());
+    ASSERT_TRUE(window->close());
+    window.reset();
+    EXPECT_EQ(AppOptions::settings().value(QStringLiteral("layout/uiSize")).toInt(), Theme::uiSize()) << "kept with the layout";
+    AppOptions::settings().setValue(QStringLiteral("layout/uiSize"), 2 * Theme::uiSize());
+    open();
+    EXPECT_EQ(dock("navigatorDock")->height(), leastHeight(dock("navigatorDock"))) << "the default, not the size left";
+    EXPECT_FALSE(window->command(QStringLiteral("window.show.colorPanel"))->isChecked()) << "the panel stays hidden";
+    EXPECT_FALSE(window->isMaximized());
+}
+
+// And the window keeps only whether it was maximised.
+TEST_F(PanelLayoutTest, AWindowMaximisedAtAnotherUiSizeStartsMaximised) {
+    window->showMaximized();
+    settle();
+    ASSERT_TRUE(window->close());
+    window.reset();
+    EXPECT_TRUE(AppOptions::settings().value(QStringLiteral("layout/maximized")).toBool());
+    AppOptions::settings().setValue(QStringLiteral("layout/uiSize"), 2 * Theme::uiSize());
+    open();
+    EXPECT_TRUE(window->windowState() & Qt::WindowMaximized);
+}
+
 // A layout saved before the navigator's own height was kept: the height Qt restores stands, not the least height.
 TEST_F(PanelLayoutTest, ALayoutSavedWithoutTheNavigatorsHeightKeepsTheOneItRestores) {
     dragLineUnderNavigator(window.get(), kTallerBy);

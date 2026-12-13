@@ -176,16 +176,20 @@ void addPluginRow(QTableWidget* table, int row, const io::FoundPlugin& plugin) {
         table->setCellWidget(row, LinkColumn, link);
 }
 
-// Turning a plugin off is kept at once, but a plugin that has loaded can't be taken out of the running program, so the user is told
-// it stays until the next start. Not waited for: the switch has already been saved.
-void tellToRestart(QWidget* parent) {
-    auto* box = new QMessageBox(QMessageBox::Information, tr("Plugins"),
-                                tr("Restart Doodlebold for this to take effect: a plugin that has loaded stays until Doodlebold "
-                                   "starts again."),
-                                QMessageBox::Ok, parent);
-    box->setObjectName(QStringLiteral("pluginRestartNotice"));
+// A change kept at once that takes effect only at the next start. Not waited for: it has already been saved.
+void tellToRestart(QWidget* parent, const QString& title, const QString& text, const char* name) {
+    auto* box = new QMessageBox(QMessageBox::Information, title, text, QMessageBox::Ok, parent);
+    box->setObjectName(QLatin1String(name));
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->open();
+}
+
+// Turning a plugin off is kept at once, but a plugin that has loaded can't be taken out of the running program, so the user is told
+// it stays until the next start.
+void tellPluginWaitsForARestart(QWidget* parent) {
+    tellToRestart(parent, tr("Plugins"),
+                  tr("Restart Doodlebold for this to take effect: a plugin that has loaded stays until Doodlebold starts again."),
+                  "pluginRestartNotice");
 }
 
 // Every plugin found at start, one a row. A switch's change is kept at once, by the file's contents (io::savePluginChoice).
@@ -214,7 +218,7 @@ QTableWidget* pluginTable(const std::vector<io::FoundPlugin>& found) {
         const bool on = item->checkState() == Qt::Checked;
         io::savePluginChoice(plugin.hash, plugin.path, on ? io::PluginChoice::Allowed : io::PluginChoice::Refused);
         if (!on)
-            tellToRestart(item->tableWidget()->window());
+            tellPluginWaitsForARestart(item->tableWidget()->window());
     });
     return table;
 }
@@ -273,6 +277,10 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     m_swapWheel->setChecked(v.swapWheelZoom);
     m_wheelAtCentre->setChecked(v.wheelZoomAtCentre);
     m_checkForUpdates->setChecked(v.checkForUpdatesAtStart);
+    m_uiSizeCustom->setValue(v.uiSize);
+    const int listed = m_uiSize->findData(v.uiSize);
+    m_uiSize->setCurrentIndex(listed >= 0 ? listed : m_uiSize->count() - 1);
+    showUiSize();
     m_recordNewCanvases->setChecked(v.recordNewCanvases);
     m_quickShapes->setChecked(v.quickShapes);
     m_quickShapeHold->setValue(v.quickShapeHoldMs / 1000.0);
@@ -547,9 +555,48 @@ void OptionsDialog::showMemorySection() {
     });
 }
 
+void OptionsDialog::buildUiSizeRow(QVBoxLayout* layout) {
+    auto* row = new QHBoxLayout;
+    row->addWidget(new QLabel(tr("UI size:")));
+    m_uiSize = new QComboBox;
+    m_uiSize->setObjectName(QStringLiteral("uiSizeCombo"));
+    for (const int percent : AppOptions::kUiSizes)
+        m_uiSize->addItem(QStringLiteral("%1%").arg(percent), percent);
+    m_uiSize->addItem(tr("Custom"));
+    row->addWidget(m_uiSize);
+    m_uiSizeCustom = new QSpinBox;
+    m_uiSizeCustom->setObjectName(QStringLiteral("uiSizeSpin"));
+    m_uiSizeCustom->setRange(AppOptions::kLeastUiSize, AppOptions::kMostUiSize);
+    m_uiSizeCustom->setSuffix(QStringLiteral("%"));
+    row->addWidget(m_uiSizeCustom);
+    row->addStretch(1);
+    layout->addLayout(row);
+    layout->addWidget(help(tr("Smaller sizes fit the panels on a small screen and leave the canvas more room; larger ones suit a "
+                              "screen the desktop doesn't scale up enough. Custom takes any size from %1% to %2%. Takes effect "
+                              "after Doodlebold restarts. The canvas's 100% stays the same size.")
+                               .arg(AppOptions::kLeastUiSize)
+                               .arg(AppOptions::kMostUiSize)));
+    connect(m_uiSize, &QComboBox::currentIndexChanged, this, &OptionsDialog::showUiSize);
+}
+
+// A listed size shows in the box too, greyed; Custom starts from whatever the box shows.
+void OptionsDialog::showUiSize() {
+    const QVariant listed = m_uiSize->currentData();
+    m_uiSizeCustom->setEnabled(!listed.isValid());
+    if (listed.isValid())
+        m_uiSizeCustom->setValue(listed.toInt());
+}
+
+void OptionsDialog::tellUiSizeWaitsForARestart(QWidget* parent) {
+    tellToRestart(parent, tr("UI Size"), tr("Restart Doodlebold for the new UI size to take effect."), "uiSizeRestartNotice");
+}
+
 QWidget* OptionsDialog::preferencePage() {
     QVBoxLayout* page = newPage();
-    QVBoxLayout* layout = addSection(page, tr("View"));
+    // Feedback: on a laptop's small screen the window ran off the bottom, and the brush settings with it.
+    QVBoxLayout* layout = addSection(page, tr("Interface"));
+    buildUiSizeRow(layout);
+    layout = addSection(page, tr("View"));
     m_fitOnReset = option(tr("Fit the canvas to the window when resetting the view"), "fitOnResetCheck", false);
     m_swapWheel = option(tr("Reverse the mouse wheel's zoom direction"), "swapWheelCheck", false);
     m_wheelAtCentre = option(tr("Mouse wheel always zooms at the center of the view"), "wheelAtCentreCheck", false);
@@ -683,6 +730,7 @@ AppOptions::Values OptionsDialog::values() const {
     v.swapWheelZoom = m_swapWheel->isChecked();
     v.wheelZoomAtCentre = m_wheelAtCentre->isChecked();
     v.checkForUpdatesAtStart = m_checkForUpdates->isChecked();
+    v.uiSize = m_uiSizeCustom->value();
     v.recordNewCanvases = m_recordNewCanvases->isChecked();
     v.quickShapes = m_quickShapes->isChecked();
     v.quickShapeHoldMs = int(std::lround(m_quickShapeHold->value() * 1000.0));

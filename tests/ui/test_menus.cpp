@@ -32,6 +32,7 @@
 #include <functional>
 #include <memory>
 #include <string_view>
+#include <utility>
 
 using namespace doodlebold;
 
@@ -193,6 +194,19 @@ TEST_F(MenuTest, EntriesKeepTheirKeys) {
     };
     for (const auto& [id, key] : keys)
         EXPECT_EQ(command(id)->shortcuts(), keysOf(key)) << id;
+}
+
+// On a small screen, hiding the panels and full screen give the canvas room: the Window menu shows both with their keys.
+TEST_F(MenuTest, TheWindowMenuShowsHidingThePanelsAndFullScreenWithTheirKeys) {
+    QMenu* windowMenu = menu(QStringLiteral("Window"));
+    ASSERT_TRUE(windowMenu);
+    for (const auto& [id, shown] :
+         {std::pair{"window.showAll", "Show All Panels\tTab"}, std::pair{"window.fullScreen", "Full Screen\tF11, Shift+Tab"}}) {
+        QAction* a = command(id);
+        EXPECT_TRUE(windowMenu->actions().contains(a)) << id;
+        EXPECT_EQ(a->text(), QString::fromLatin1(shown)) << id;
+        EXPECT_TRUE(a->isVisible()) << id;
+    }
 }
 
 TEST_F(MenuTest, NoImportEntries) {
