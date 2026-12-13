@@ -474,6 +474,7 @@ template <typename Op> auto Document::apply(const QString& text, Op&& op, int me
     if (!result)
         return result;  // `next` may be half-modified; it is dropped
     animation_ops::normalize(next);
+    animation_ops::sealStack(next);
     DocumentState before = m_state;
     installState(next);
     pushUndo(new StateCommand(this, std::move(before), std::move(next), text, mergeKey, mergeLayer));
@@ -934,7 +935,7 @@ void Document::endMaskPaint(LayerId id, bool keep, const QString& text) {
     pushUndo(new StateCommand(this, std::exchange(m_maskBefore, {}), m_state, text, 0, kNoLayer));
 }
 
-LayerNode* Document::restoreHidden(LayerId id) {
+bool Document::restoreHidden(LayerId id, const TileMap& tiles) {
     const auto find = [id](const auto& self, std::vector<LayerNode>& nodes) -> LayerNode* {
         for (LayerNode& n : nodes) {
             if (n.props.id == id)
@@ -947,30 +948,32 @@ LayerNode* Document::restoreHidden(LayerId id) {
     for (AnimationTrack& track : m_state.animation.tracks) {
         if (!track.hidden)
             continue;
-        for (AnimationFrame& f : track.frames)
-            if (LayerNode* n = find(find, f.layers))
-                return n;
+        for (AnimationFrame& f : track.frames) {
+            if (!f.layers || !f.layers->holds(id))
+                continue;
+            FrameNodes nodes = *f.layers->read();  // the handle is shared with the undo steps: patched as a copy
+            LayerNode* n = find(find, nodes);
+            for (const auto& [coord, tile] : tiles)
+                n->pixels.setTile(coord.x, coord.y, tile);
+            f.layers = FrameLayers::make(std::move(nodes));
+            return true;
+        }
     }
-    return nullptr;
+    return false;
 }
 
 void Document::restoreTiles(LayerId id, const TileMap& tiles) {
     if (!m_state.layers.find(id)) {
         // Painted on another frame: undo and redo go back to it. On a hidden track's frame the pixels change where they are.
-        if (LayerNode* stashed = restoreHidden(id)) {
-            for (const auto& [coord, tile] : tiles)
-                stashed->pixels.setTile(coord.x, coord.y, tile);
+        if (restoreHidden(id, tiles)) {
             emit animationChanged();
             return;
         }
         const Animation& a = m_state.animation;
-        const auto holds = [id](const auto& self, const std::vector<LayerNode>& nodes) -> bool {
-            return std::any_of(nodes.begin(), nodes.end(), [&](const LayerNode& n) { return n.props.id == id || self(self, n.children); });
-        };
         for (int t = 0; t < a.trackCount(); ++t) {
             const AnimationTrack& track = a.tracks[static_cast<std::size_t>(t)];
             for (int f = 0; f < track.frameCount(); ++f) {
-                if (holds(holds, track.frames[static_cast<std::size_t>(f)].layers)) {
+                if (const FrameHandle& held = track.frames[static_cast<std::size_t>(f)].layers; held && held->holds(id)) {
                     (void)goToCell(t, f);
                     break;
                 }
@@ -1260,7 +1263,7 @@ std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int h
             nodes.push_back(n);
     };
     for (const LayerNode* n : animation_ops::ownLayers(m_state, track, frame))
-        take(*n);
+        take(*n);  // copies sharing the tiles: they keep them in memory while the thumbnail is made
     return [nodes = std::move(nodes), canvas, maxSide, height, paper = m_state.background.paperColor()] {
         return layerThumbnails(nodes, canvas, maxSide, height, paper);
     };

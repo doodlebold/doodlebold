@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/animation/FrameLayers.h"
 #include "core/layers/LayerStack.h"
 
 #include <QByteArray>
@@ -16,11 +17,11 @@
 namespace doodlebold {
 
 // One frame of a track. Its own layers, never another frame's, sit in the document's layer stack while it is its track's frame
-// at the playhead; the other frames keep theirs here. A frame is shown for `hold` beats (the timeline's cells); a beat lasts
+// at the playhead; the other frames keep theirs here, in a handle every copy of the state shares (FrameLayers). A frame is shown for `hold` beats (the timeline's cells); a beat lasts
 // 1/fps s. A frame of the video track also has the video's picture under its layers.
 struct AnimationFrame {
     int id = 0;                     // stable while the frame lives, unique across tracks: selection and thumbnails follow it
-    std::vector<LayerNode> layers;  // bottom → top; empty while its layers are in the stack
+    FrameHandle layers;             // bottom → top; null while its layers are in the stack, or with none
     LayerId current = kNoLayer;     // the layer that was current when the frame was left
     int hold = 1;
     int picture = -1;               // on the video track, the video's picture under it (VideoFrames::picture); -1: none
@@ -123,6 +124,11 @@ struct AnimationTrack {
     std::vector<AnimationFrame> frames;  // a frames track's: never empty; none for the others
     int current = 0;                     // the frame whose layers are in the stack; -1 while hidden
     std::vector<LayerId> layers;         // those layers: top-level ids, bottom → top
+    // The handle the frame at the playhead was loaded from, and its layers held. Put back unchanged, the frame gets the same
+    // handle again, so looking at frames makes none. Holding the layers keeps their tiles shared with the stack's: painting there
+    // copies a tile before writing it and never changes the handle's in place. Null when the frame had none.
+    FrameHandle loaded;
+    FrameLease loadedNodes;
     int volume = kFullVolume;            // a sound track's loudness, percent of its clips' own: played and exported so
     int label = 0;                       // its label colour, to sort tracks by (1 … kLabels, the timeline's palette); 0: none
 

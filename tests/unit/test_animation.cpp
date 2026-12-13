@@ -887,7 +887,7 @@ TEST(AnimationVideoFrames, TheVideosPicturesAreTheFramesOfItsTrack) {
     EXPECT_EQ(doc.animation().videoPictureAt(3), 0);
     EXPECT_EQ(doc.animation().totalBeats(), 27);  // the video's track counts for the length
     for (std::size_t i = 1; i < t().frames.size(); ++i)
-        EXPECT_TRUE(t().frames[i].layers.empty());  // none painted on: no layers kept (the first is in the stack)
+        EXPECT_FALSE(t().frames[i].layers);  // none painted on: no layers kept (the first is in the stack)
 
     const int video = doc.animation().videoTrack();
     ASSERT_TRUE(doc.goToCell(video, 1));
@@ -938,8 +938,9 @@ TEST(AnimationVideoFrames, AVideoFrameIsPaintedOnOverItsPicture) {
     EXPECT_LT(videoAt, at(doc.currentLayerId()));
     ASSERT_TRUE(doc.goToCell(video, 6));
     ASSERT_TRUE(doc.goToCell(drawn, 0));
-    EXPECT_EQ(videoTrackOf(doc).frames[5].layers.size(), 1u);  // painted: kept
-    EXPECT_TRUE(videoTrackOf(doc).frames[6].layers.empty());   // only visited: let go
+    ASSERT_TRUE(videoTrackOf(doc).frames[5].layers);  // painted: kept
+    EXPECT_EQ(videoTrackOf(doc).frames[5].layers->read()->size(), 1u);
+    EXPECT_FALSE(videoTrackOf(doc).frames[6].layers);   // only visited: let go
     EXPECT_EQ(doc.projection().pixel(4, 4), 0xffffffffu);
     ASSERT_TRUE(doc.goToBeat(videoTrackOf(doc).startBeat(5)));
     EXPECT_EQ(doc.projection().pixel(4, 4), QColor(Qt::red).rgba());  // shown with the frames under it

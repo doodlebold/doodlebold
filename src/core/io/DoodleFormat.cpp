@@ -286,7 +286,7 @@ int layersIn(const DocumentContent& content) {
     int count = nodesIn(content.state.layers.root().children);
     for (const AnimationTrack& track : content.state.animation.tracks)
         for (const AnimationFrame& frame : track.frames)
-            count += nodesIn(frame.layers);
+            count += frame.layers ? frame.layers->nodeCount() : 0;
     return count;
 }
 
@@ -372,8 +372,9 @@ QJsonObject frameToJson(const AnimationFrame& f) {
     if (f.picture >= 0)
         fo[QLatin1String("picture")] = f.picture;
     QJsonArray own;
-    for (const LayerNode& n : f.layers)
-        own.append(nodeToJson(n));
+    if (f.layers)
+        for (const LayerNode& n : *f.layers->read())
+            own.append(nodeToJson(n));
     fo[QLatin1String("layers")] = own;
     return fo;
 }
@@ -682,7 +683,11 @@ bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, 
     if (frameIds.contains(f.id) || !fo.value(QLatin1String("layers")).isArray() || frameIds.size() >= kMaxFrames)
         m.fail(QStringLiteral("(animation frames)"));
     frameIds.insert(f.id);
-    return m.ok && builder.buildNodes(fo.value(QLatin1String("layers")).toArray(), 0, f.layers);
+    FrameNodes nodes;  // without pixels yet: DoodleFormat::read gives the frame a handle with them once they are read
+    if (!m.ok || !builder.buildNodes(fo.value(QLatin1String("layers")).toArray(), 0, nodes))
+        return false;
+    f.layers = FrameLayers::make(std::move(nodes));
+    return true;
 }
 
 bool parseFrames(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationTrack& t) {
@@ -706,7 +711,7 @@ bool trackIsWhole(const AnimationTrack& t) {
         return t.layers.empty() && t.frames.empty();
     if (t.hidden)
         return t.current == -1 && t.layers.empty();
-    return t.current >= 0 && t.current < t.frameCount() && t.frames[static_cast<std::size_t>(t.current)].layers.empty();
+    return t.current >= 0 && t.current < t.frameCount() && !t.frames[static_cast<std::size_t>(t.current)].layers;
 }
 
 // A version 23 track's shared layers (none in other versions). A shown track's are in the stack: they join the layers of its
@@ -935,9 +940,11 @@ struct Manifest {
 void keepHeldShared(AnimationTrack& t, int beat, std::vector<LayerNode>& held) {
     if (held.empty() || t.frames.empty())
         return;
-    std::vector<LayerNode>& own = t.frames[static_cast<std::size_t>(t.frameAtBeat(beat))].layers;
+    FrameHandle& frame = t.frames[static_cast<std::size_t>(t.frameAtBeat(beat))].layers;
+    FrameNodes own = frame ? *frame->read() : FrameNodes{};
     own.insert(own.begin(), std::make_move_iterator(held.begin()), std::make_move_iterator(held.end()));
     held.clear();
+    frame = FrameLayers::make(std::move(own));
 }
 
 FileResult<Manifest> parseManifest(const QByteArray& compressed) {
@@ -1218,7 +1225,7 @@ FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& devi
     };
     for (const AnimationTrack& track : animation.tracks)
         for (const AnimationFrame& frame : track.frames)
-            if (!writeHeld(frame.layers))
+            if (frame.layers && !writeHeld(*frame.layers->read()))  // one frame's layers in memory at a time
                 return FileResult<>::failure(refused.value_or(failed));
     if (content.state.selection && !writeChunk(device, kSelectionChunk, coveragePayload(*content.state.selection)))
         return FileResult<>::failure(failed);
@@ -1317,9 +1324,14 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
     Animation& animation = content.state.animation;
     for (std::size_t i = 0; i < animation.tracks.size(); ++i) {
         AnimationTrack& track = animation.tracks[i];
-        for (AnimationFrame& frame : track.frames)
-            if (auto failed = readPixels(frame.layers))
+        for (AnimationFrame& frame : track.frames) {
+            if (!frame.layers)
+                continue;
+            FrameNodes nodes = *frame.layers->read();
+            if (auto failed = readPixels(nodes))
                 return R::failure(*failed);
+            frame.layers = FrameLayers::make(std::move(nodes));
+        }
         if (i < description.heldShared.size()) {
             if (auto failed = readPixels(description.heldShared[i]))
                 return R::failure(*failed);

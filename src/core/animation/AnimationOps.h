@@ -149,13 +149,31 @@ EditResult<> followVideo(DocumentState& s, const VideoReference& video);
 // stack has before the edit; then on the stack itself.
 EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(DocumentState&)>& op);
 
-// The layers that make up the picture at `beat`: every shown track's frame there, as a stack.
+// The layers that make up the picture at `beat`: every shown track's frame there, as a stack (copies sharing their tiles).
 LayerStack beatStack(const DocumentState& s, int beat);
 // The same at the first beat of the current track's `frame`.
 LayerStack frameStack(const DocumentState& s, int frame);
-// A track's frame's own layers (the stack's for the frame at the playhead).
-std::vector<const LayerNode*> ownLayers(const DocumentState& s, int track, int frame);
-std::vector<const LayerNode*> ownLayers(const DocumentState& s, int frame);  // the current track's
+// A track's frame's own layers: the stack's for the frame at the playhead, else its handle's, held in memory while this lives.
+struct OwnLayers {
+    FrameLease held;
+    std::vector<const LayerNode*> nodes;
+    auto begin() const { return nodes.begin(); }
+    auto end() const { return nodes.end(); }
+    bool empty() const { return nodes.empty(); }
+    std::size_t size() const { return nodes.size(); }
+    const LayerNode* front() const { return nodes.front(); }
+    const LayerNode* operator[](std::size_t i) const { return nodes[i]; }
+};
+OwnLayers ownLayers(const DocumentState& s, int track, int frame);
+OwnLayers ownLayers(const DocumentState& s, int frame);  // the current track's
+// A copy of the state for an undo step to keep: every track's frame at the playhead put away into its handle (the one it was
+// loaded from when unchanged), so the step holds no layers of its own past the handles every copy shares.
+DocumentState stashed(DocumentState s);
+// That state with the frames at the playhead in the stack again, as they were.
+DocumentState unstashed(DocumentState s);
+// Each track's frame at the playhead that was changed since it was loaded gets a handle of what it holds now, and the track
+// remembers it as the one loaded: the undo steps taken from this state then share that handle instead of each making one.
+void sealStack(DocumentState& s);
 // The top-level layers of the frame the timeline has chosen, bottom → top: the current track's layers in the stack. The Layers
 // panel lists only these; the other tracks' layers stay in the stack, drawn but not listed. Every top-level layer of a picture.
 std::vector<LayerId> frameLayers(const DocumentState& s);
