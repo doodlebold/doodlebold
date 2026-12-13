@@ -1424,6 +1424,67 @@ std::vector<const LayerNode*> sharedLayers(const DocumentState& s, int track) {
     return out;
 }
 
+std::vector<LayerId> frameLayers(const DocumentState& s) {
+    std::vector<LayerId> out;
+    const Animation& a = s.animation;
+    for (const LayerNode& n : s.layers.root().children)
+        if (a.tracks.empty() || a.trackOfLayer(n.props.id) == a.currentTrack)
+            out.push_back(n.props.id);
+    return out;
+}
+
+bool inChosenFrame(const DocumentState& s, LayerId id) {
+    const std::vector<LayerId> listed = frameLayers(s);
+    return std::ranges::any_of(listed, [&](LayerId top) {
+        const LayerNode* n = s.layers.find(top);
+        return n && contains(*n, id);
+    });
+}
+
+FrameSlice takeFrame(DocumentState& s) {
+    const Animation& a = s.animation;
+    std::vector<LayerNode>& kids = topLevel(s);
+    // arrange keeps a track's layers together, in the tracks' order: they lie over every lower track's.
+    const auto mine = [&](const LayerNode& n) { return a.trackOfLayer(n.props.id) == a.currentTrack; };
+    const auto over = [&](const LayerNode& n) { return a.trackOfLayer(n.props.id) > a.currentTrack; };
+    const auto first = std::ranges::find_if(kids, [&](const LayerNode& n) { return mine(n) || over(n); });
+    const auto last = std::find_if_not(first, kids.end(), mine);
+    FrameSlice slice;
+    slice.at = static_cast<std::size_t>(first - kids.begin());
+    DocumentState& f = slice.state;
+    f.layers = LayerStack(s.layers.size());
+    f.layers.setNextIdValue(s.layers.nextIdValue());
+    f.layers.root().children.assign(std::make_move_iterator(first), std::make_move_iterator(last));
+    kids.erase(first, last);
+    f.selection = s.selection;
+    f.background = s.background;
+    if (f.layers.find(s.current)) {
+        f.current = s.current;
+        f.maskTarget = s.maskTarget;
+    } else if (!f.layers.root().children.empty()) {
+        f.current = f.layers.root().children.back().props.id;
+    }
+    return slice;
+}
+
+void putFrame(DocumentState& s, FrameSlice slice) {
+    DocumentState& f = slice.state;
+    AnimationTrack& t = currentTrack(s);
+    t.layers.clear();
+    for (const LayerNode& n : f.layers.root().children)
+        if (!t.isShared(n.props.id))
+            t.layers.push_back(n.props.id);  // a layer the command made is the frame's, wherever it lies among them
+    std::vector<LayerNode>& kids = topLevel(s);
+    kids.insert(kids.begin() + static_cast<std::ptrdiff_t>(slice.at), std::make_move_iterator(f.layers.root().children.begin()),
+                std::make_move_iterator(f.layers.root().children.end()));
+    s.layers.setNextIdValue(std::max(s.layers.nextIdValue(), f.layers.nextIdValue()));
+    if (f.current != kNoLayer) {
+        s.current = f.current;
+        s.maskTarget = f.maskTarget;
+    }
+    s.selection = f.selection;
+}
+
 bool frameHasDrawing(const DocumentState& s, int track, int frame) {
     const auto own = ownLayers(s, track, frame);
     return std::ranges::any_of(own, [](const LayerNode* n) { return hasDrawing(*n); });

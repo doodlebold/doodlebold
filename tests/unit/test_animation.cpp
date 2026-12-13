@@ -1466,3 +1466,68 @@ TEST(AnimationFile, AVersion22CanvasWideSharedListOpens) {
     EXPECT_EQ(back.projection().pixel(28, 28), QColor(Qt::cyan).rgba());
     EXPECT_TRUE(back.goToCell(0, 0));
 }
+
+// The Layers panel lists the chosen frame's layers alone: the other tracks' stay in the stack, drawn, but aren't listed.
+TEST(AnimationTracks, OnlyTheChosenFramesLayersAreListed) {
+    Document picture(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(picture.addLayer());
+    EXPECT_EQ(picture.frameLayers().size(), 2u);  // a picture lists every layer
+
+    Document doc(QSize(32, 32), Qt::white);
+    twoTracks(doc);
+    const LayerId upper = doc.currentLayerId();
+    EXPECT_EQ(doc.frameLayers(), std::vector<LayerId>{upper});
+    ASSERT_TRUE(doc.goToCell(0, 0));
+    const LayerId red = doc.currentLayerId();
+    EXPECT_EQ(doc.frameLayers(), std::vector<LayerId>{red});
+    EXPECT_EQ(topLevelCount(doc), 2);  // the upper track's layer is still drawn
+    EXPECT_FALSE(doc.inChosenFrame(upper));
+    EXPECT_EQ(shown(doc, 0, 0), QColor(Qt::blue).rgba());
+    // A new layer is the chosen frame's, and listed.
+    const auto added = doc.addLayer();
+    ASSERT_TRUE(added);
+    EXPECT_EQ(doc.animation().trackOfLayer(added.value()), 0);
+    EXPECT_EQ(doc.frameLayers(), (std::vector<LayerId>{red, added.value()}));
+}
+
+// Merge Down, moving, deleting and merging every layer stop at the chosen frame's layers, never reaching another track's.
+TEST(AnimationTracks, LayerCommandsStayInsideTheChosenFrame) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoTracks(doc);
+    const LayerId upper = doc.currentLayerId();
+    const LayerId lower = doc.state().layers.root().children.front().props.id;
+    const auto refused = [](const EditResult<>& r) { return r ? EditError::NoChange : r.error(); };
+    EXPECT_EQ(refused(doc.mergeDown(upper)), EditError::NothingBelow);  // the layer under it is the lower track's
+    EXPECT_EQ(refused(doc.transferDown(upper)), EditError::NothingBelow);
+    EXPECT_EQ(refused(doc.lowerLayer(upper)), EditError::NoChange);
+    EXPECT_EQ(refused(doc.deleteLayer(upper)), EditError::LastLayer);  // a frame keeps a layer
+    const int steps = doc.undoStack()->count();
+
+    // A layer moved to the bottom of the frame's rows stays the frame's, over the lower track's.
+    const auto added = doc.addLayer();
+    ASSERT_TRUE(added);
+    ASSERT_TRUE(doc.moveLayers({added.value()}, kNoLayer, 0));
+    EXPECT_EQ(doc.frameLayers(), (std::vector<LayerId>{added.value(), upper}));
+    EXPECT_EQ(doc.state().layers.root().children.front().props.id, lower);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 2);
+
+    // A folder made of it, and the layer taken out again to the frame's bottom, stays the frame's.
+    const auto folder = doc.addFolder();
+    ASSERT_TRUE(folder);
+    ASSERT_TRUE(doc.moveLayers({upper}, folder.value(), 0));
+    ASSERT_TRUE(doc.moveLayers({upper}, kNoLayer, 0));
+    EXPECT_EQ(doc.animation().trackOfLayer(upper), 1);
+    EXPECT_EQ(doc.frameLayers().front(), upper);
+
+    // Merge Visible and Flatten Image merge the frame's layers: the lower track keeps its own.
+    ASSERT_TRUE(doc.flattenImage());
+    ASSERT_EQ(doc.frameLayers().size(), 1u);
+    EXPECT_EQ(doc.animation().trackOfLayer(doc.currentLayerId()), 1);
+    EXPECT_EQ(doc.state().layers.root().children.front().props.id, lower);
+    EXPECT_EQ(shown(doc, 20, 20), QColor(Qt::green).rgba());
+    EXPECT_EQ(shown(doc, 0, 0), QColor(Qt::blue).rgba());
+    ASSERT_TRUE(doc.addLayer());
+    ASSERT_TRUE(doc.mergeVisible());
+    EXPECT_EQ(doc.frameLayers().size(), 1u);
+    EXPECT_EQ(doc.state().layers.root().children.front().props.id, lower);
+}

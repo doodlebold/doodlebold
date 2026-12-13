@@ -2724,3 +2724,35 @@ TEST_F(TimelineUiTest, AFrameKeepsItsPickedLayerAfterANewFrame) {
     EXPECT_EQ(doc->currentTrack(), 1);
     newFrameAndBack(1, made, true);
 }
+
+// A new track's layer isn't listed while another track's frame is chosen, and New Layer puts its layer in the chosen frame.
+TEST_F(TimelineUiTest, TheLayersPanelListsTheChosenFramesLayersOnly) {
+    showTimeline();
+    auto* tree = window->findChild<QTreeView*>(QStringLiteral("layerTree"));
+    auto* model = static_cast<LayerTreeModel*>(tree->model());
+    auto* newLayer = window->findChild<QToolButton*>(QStringLiteral("newLayerButton"));
+    ASSERT_TRUE(newLayer);
+    const LayerId first = doc->currentLayerId();
+    use(panel(), "timelineAddTrackButton");
+    settle();
+    const LayerId upper = doc->currentLayerId();
+    ASSERT_NE(upper, first);
+    EXPECT_EQ(model->rowCount(), 1);
+    EXPECT_TRUE(model->indexOf(upper).isValid());
+    EXPECT_FALSE(model->indexOf(first).isValid());
+
+    click(strip(), strip()->cellRect(0, 0).center());
+    settle();
+    EXPECT_EQ(doc->currentTrack(), 0);
+    EXPECT_EQ(model->rowCount(), 1);
+    EXPECT_FALSE(model->indexOf(upper).isValid());
+    EXPECT_TRUE(model->indexOf(first).isValid());
+
+    click(static_cast<QWidget*>(newLayer), newLayer->rect().center());
+    settle();
+    const LayerId made = doc->currentLayerId();
+    EXPECT_EQ(doc->animation().trackOfLayer(made), 0);
+    EXPECT_EQ(model->rowCount(), 2);
+    EXPECT_EQ(model->indexOf(made).row(), 0);  // the top row, over the frame's first layer
+    EXPECT_FALSE(model->indexOf(upper).isValid());
+}

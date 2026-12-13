@@ -84,12 +84,14 @@ private:
     void onLayerPixelsChanged(LayerId id);
     void flushThumbnails();
     void emitRowsChanged(const LayerNode& folder, const QModelIndex& parent);
+    void emitTopRowsChanged();
     const QImage& thumbnail(LayerId id) const;
     const QImage& maskThumbnail(LayerId id) const;
     void refuse(EditError error);
 
     QPointer<Document> m_doc;
     Shape m_shape;
+    std::vector<LayerId> m_top;  // the top-level rows' layers, bottom → top: the chosen frame's (Document::frameLayers)
     LayerId m_current;
     mutable QHash<quint32, QImage> m_thumbs;
     mutable QHash<quint32, QImage> m_maskThumbs;

@@ -988,7 +988,7 @@ void LayerPanel::syncControls() {
     for (QToolButton* button : std::as_const(m_oneLayerButtons))
         button->setEnabled(!several);
     m_mergeButton->setEnabled(several);
-    m_deleteButton->setEnabled(m_doc && (m_doc->layers().layerCount() > 1 || m_doc->maskTarget()));  // the mask goes, not the layer
+    m_deleteButton->setEnabled(m_doc && (m_doc->frameLayerCount() > 1 || m_doc->maskTarget()));  // the mask goes, not the layer
     m_newMaskButton->setEnabled(layer && !several && !layer->mask);
     m_applyMaskButton->setEnabled(layer && !several && layer->mask && !layer->isFolder() && !layer->isText());
 

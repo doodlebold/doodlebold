@@ -153,6 +153,33 @@ std::vector<const LayerNode*> ownLayers(const DocumentState& s, int track, int f
 std::vector<const LayerNode*> ownLayers(const DocumentState& s, int frame);  // the current track's
 // A track's shared layers, in the stack or held while it is hidden.
 std::vector<const LayerNode*> sharedLayers(const DocumentState& s, int track);
+
+// The top-level layers of the frame the timeline has chosen, bottom → top: the current track's layers in the stack. The Layers
+// panel lists only these; the other tracks' layers stay in the stack, drawn but not listed. Every top-level layer of a picture.
+std::vector<LayerId> frameLayers(const DocumentState& s);
+// Whether a layer (at any depth) is inside one of those.
+bool inChosenFrame(const DocumentState& s, LayerId id);
+
+// The chosen frame's layers taken out of the stack as a state of their own (with the selection, background and current layer,
+// when it is one of them), so a layer command acts on them alone: "the layer below", "every layer" and the top and bottom of
+// the top level are the frame's. `at` is where they go back into the stack.
+struct FrameSlice {
+    DocumentState state;
+    std::size_t at = 0;
+};
+FrameSlice takeFrame(DocumentState& s);
+// Puts them back where they were, as the current track's layers, with the current layer and selection the command left.
+void putFrame(DocumentState& s, FrameSlice slice);
+// A layer command (layer_ops) on the chosen frame's layers only; on a picture, on the whole stack.
+template <typename Op> auto inFrame(DocumentState& s, Op&& op) {
+    if (s.animation.tracks.empty())
+        return op(s);
+    FrameSlice slice = takeFrame(s);
+    auto done = op(slice.state);
+    if (done)
+        putFrame(s, std::move(slice));
+    return done;  // a failed command leaves `s` half taken apart: Document drops it
+}
 bool frameHasDrawing(const DocumentState& s, int track, int frame);
 bool frameHasDrawing(const DocumentState& s, int frame);
 // The picture at `beat` as a video shows it: composited onto the canvas's paper colour, opaque (a transparent canvas's paper

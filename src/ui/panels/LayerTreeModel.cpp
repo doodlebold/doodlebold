@@ -33,6 +33,15 @@ void collectShape(const LayerNode& folder, LayerId folderId, std::vector<std::pa
     }
 }
 
+// The rows' shape: the chosen frame's top-level layers, top → bottom, each followed by what its folders hold.
+void collectShape(const Document& doc, const std::vector<LayerId>& top, std::vector<std::pair<LayerId, LayerId>>& out) {
+    for (const LayerId id : std::views::reverse(top)) {
+        out.emplace_back(id, kNoLayer);
+        if (const LayerNode* n = doc.layer(id); n && n->isFolder())
+            collectShape(*n, id, out);
+    }
+}
+
 QImage maskPicture(const SelectionMask& mask, int maxSide) {
     const QSize full = mask.size();
     const double scale = std::min(1.0, double(maxSide) / std::max(full.width(), full.height()));
@@ -81,6 +90,7 @@ void LayerTreeModel::setDocument(Document* doc) {
         m_doc->disconnect(this);
     m_doc = doc;
     m_shape.clear();
+    m_top.clear();
     m_thumbs.clear();
     m_maskThumbs.clear();
     m_dirtyThumbs.clear();
@@ -96,9 +106,12 @@ void LayerTreeModel::setDocument(Document* doc) {
             if (const int rows = rowCount(); rows > 0)
                 emit dataChanged(index(0, 0), index(rows - 1, 0), {ShareableRole, SharedRole});
         });
+        // Choosing a layer of another track chooses that track's frame, whose layers the rows become.
+        connect(doc, &Document::currentFrameChanged, this, &LayerTreeModel::onLayersChanged);
         connect(doc, &QObject::destroyed, this, [this] { setDocument(nullptr); });
         m_current = doc->currentLayerId();
-        collectShape(doc->layers().root(), kNoLayer, m_shape);
+        m_top = doc->frameLayers();
+        collectShape(*doc, m_top, m_shape);
     }
     endResetModel();
 }
@@ -113,6 +126,13 @@ QModelIndex LayerTreeModel::indexOf(LayerId id) const {
     const LayerNode* folder = m_doc->layers().parentOf(id);
     if (!folder)
         return {};
+    if (folder == &m_doc->layers().root()) {
+        const auto it = std::ranges::find(m_top, id);
+        if (it == m_top.end())
+            return {};  // another track's: drawn, not listed
+        return createIndex(rowOfChild(static_cast<int>(it - m_top.begin()), static_cast<int>(m_top.size())), 0,
+                           static_cast<quintptr>(id.value()));
+    }
     const int count = static_cast<int>(folder->children.size());
     return createIndex(rowOfChild(m_doc->layers().indexOf(id), count), 0, static_cast<quintptr>(id.value()));
 }
@@ -120,7 +140,11 @@ QModelIndex LayerTreeModel::indexOf(LayerId id) const {
 QModelIndex LayerTreeModel::index(int row, int column, const QModelIndex& parent) const {
     if (!m_doc || column != 0 || row < 0)
         return {};
-    const LayerNode* folder = parent.isValid() ? m_doc->layer(layerAt(parent)) : &m_doc->layers().root();
+    if (!parent.isValid()) {
+        const int count = static_cast<int>(m_top.size());
+        return row < count ? createIndex(row, 0, static_cast<quintptr>(m_top[toSize(rowOfChild(row, count))].value())) : QModelIndex();
+    }
+    const LayerNode* folder = m_doc->layer(layerAt(parent));
     if (!folder || !folder->isFolder())
         return {};
     const int count = static_cast<int>(folder->children.size());
@@ -142,7 +166,9 @@ QModelIndex LayerTreeModel::parent(const QModelIndex& child) const {
 int LayerTreeModel::rowCount(const QModelIndex& parent) const {
     if (!m_doc || parent.column() > 0)
         return 0;
-    const LayerNode* folder = parent.isValid() ? m_doc->layer(layerAt(parent)) : &m_doc->layers().root();
+    if (!parent.isValid())
+        return static_cast<int>(m_top.size());
+    const LayerNode* folder = m_doc->layer(layerAt(parent));
     return folder && folder->isFolder() ? static_cast<int>(folder->children.size()) : 0;
 }
 
@@ -275,7 +301,8 @@ bool LayerTreeModel::dropMimeData(const QMimeData* mime, Qt::DropAction action, 
     const std::vector<LayerId> ids = layersFromMime(mime);
     const LayerId target = layerAt(parent);
     const LayerNode* folder = parent.isValid() ? m_doc->layer(target) : &m_doc->layers().root();
-    int count = static_cast<int>(folder->children.size());
+    // At the top level the rows are the chosen frame's layers, and Document::moveLayers counts among them alone.
+    int count = parent.isValid() ? static_cast<int>(folder->children.size()) : static_cast<int>(m_top.size());
     int displayRow = row < 0 ? (parent.isValid() ? 0 : count) : std::min(row, count);
 
     // Document::moveLayers wants the index among the folder's children once the layers have been taken out. Within the
@@ -283,10 +310,13 @@ bool LayerTreeModel::dropMimeData(const QMimeData* mime, Qt::DropAction action, 
     // to appear at display row d have d rows above them and count-d below, which makes count-d their child index.
     const int rows = count;
     const int dropRow = displayRow;
+    const auto childIndex = [&](LayerId id) {
+        return parent.isValid() ? m_doc->layers().indexOf(id) : static_cast<int>(std::ranges::find(m_top, id) - m_top.begin());
+    };
     for (const LayerId id : ids) {
         if (m_doc->layers().parentOf(id) != folder)
             continue;
-        if (dropRow > rowOfChild(m_doc->layers().indexOf(id), rows))
+        if (dropRow > rowOfChild(childIndex(id), rows))
             --displayRow;
         --count;
     }
@@ -298,16 +328,18 @@ bool LayerTreeModel::dropMimeData(const QMimeData* mime, Qt::DropAction action, 
 
 void LayerTreeModel::onLayersChanged() {
     Shape shape;
-    collectShape(m_doc->layers().root(), kNoLayer, shape);
+    std::vector<LayerId> top = m_doc->frameLayers();
+    collectShape(*m_doc, top, shape);
     m_thumbs.clear();  // undo/redo and merges change pixels without a layerPixelsChanged
     m_maskThumbs.clear();
     if (shape == m_shape) {
         // Only properties changed: keep the rows, so the view keeps its expansion, scroll position and editor.
-        emitRowsChanged(m_doc->layers().root(), {});
+        emitTopRowsChanged();
         return;
     }
     beginResetModel();
     m_shape = std::move(shape);
+    m_top = std::move(top);
     m_dirtyThumbs.clear();
     endResetModel();
 }
@@ -322,6 +354,16 @@ void LayerTreeModel::emitRowsChanged(const LayerNode& folder, const QModelIndex&
         if (child.isFolder())
             emitRowsChanged(child, index(row, 0, parent));
     }
+}
+
+void LayerTreeModel::emitTopRowsChanged() {
+    const int count = static_cast<int>(m_top.size());
+    if (count == 0)
+        return;
+    emit dataChanged(index(0, 0), index(count - 1, 0));
+    for (int row = 0; row < count; ++row)
+        if (const LayerNode* n = m_doc->layer(m_top[toSize(rowOfChild(row, count))]); n && n->isFolder())
+            emitRowsChanged(*n, index(row, 0));
 }
 
 void LayerTreeModel::onCurrentLayerChanged(LayerId id) {

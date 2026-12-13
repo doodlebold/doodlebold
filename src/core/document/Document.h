@@ -78,6 +78,11 @@ public:
     LayerId currentLayerId() const { return m_state.current; }
     const LayerNode* currentLayer() const { return m_state.layers.find(m_state.current); }
     const LayerNode* layer(LayerId id) const { return m_state.layers.find(id); }
+    // The layers the Layers panel lists: the chosen frame's top-level ones (animation_ops::frameLayers); how many layers and
+    // folders they hold, at every depth; and whether a layer is one of them or inside one.
+    std::vector<LayerId> frameLayers() const;
+    int frameLayerCount() const;
+    bool inChosenFrame(LayerId id) const;
     void setCurrentLayer(LayerId id);
     // Whether the current layer's mask is the editing target (the red frame round the mask thumbnail): painting, Erase, Fill
     // and the panel's Delete act on the mask. Not an undo step. A layer without a mask is always its own target; selecting
