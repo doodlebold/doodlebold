@@ -77,6 +77,12 @@ public:
         bool customMemory = false;
         double customMemoryGB = 0.0;  // 0 until one is set: the dialog starts it at Automatic's amount
         bool keepBrushesInMemory = true;
+        // Options › Performance › Animation frames: the memory the frames of animations away from the playhead may keep whole
+        // (the frame store's budget), Automatic's share of the machine or the user's own; and the folder their files go to past
+        // it, from the next start. Empty until clamped, which gives defaultFrameFolder().
+        bool customFrameMemory = false;
+        double customFrameMemoryGB = 0.0;  // 0 until one is set: the dialog starts it at Automatic's amount
+        QString frameFolder;
         bool checkForUpdatesAtStart = true;  // at most once a day, Doodlebold asks GitHub whether a newer release exists
         // Options › View: the interface's size, %, kLeastUiSize … kMostUiSize: Doodlebold draws its interface at it from the next
         // start (Theme::setUiSize). Automatic (the default) picks it from the screen at each start instead (ui_size::automatic),
@@ -131,6 +137,9 @@ public:
     // Copies kept of each canvas. 3 leaves two older ones if the newest can't be read, for three times the canvas's size on the
     // drive; 20 reaches back 100 minutes at the default interval, and more would mostly fill the drive.
     static constexpr int kDefaultRecoveryCopiesKept = 3;
+    // The share of the machine's memory that Automatic lets animation frames keep whole: a quarter (decided 2026-12-13, with
+    // the frame store's design). On a 16 GB machine about 4 GB: some 250 frames of 1080p video, or 1000 drawn frames.
+    static constexpr double kFrameMemoryShare = 0.25;
     static constexpr int kLeastRecoveryCopiesKept = 1;
     static constexpr int kMostRecoveryCopiesKept = 20;
 
@@ -155,6 +164,14 @@ public:
     // left there.
     static QString undoFolder();
     static std::int64_t undoDiskBytes(const Values& values);
+    // What Automatic lets animation frames keep whole, in GB (of 2^30 bytes), and the amount `values` gives, in bytes.
+    static double automaticFrameMemoryGB();
+    static std::int64_t frameMemoryBytes(const Values& values);
+    // Where the frame files' folder is unless one is chosen (Options › Performance › Animation frames).
+    static QString defaultFrameFolder();
+    // The folder the frame store keeps its runs in: one of its own inside the chosen folder, so its start's cleanup of crashed
+    // runs (FrameStore::removeLeftovers) never reaches the recovery copies' or the undo files' runs, wherever those are.
+    static QString frameStoreRoot(const Values& values);
 
 signals:
     void changed();

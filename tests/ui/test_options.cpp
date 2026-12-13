@@ -1,6 +1,7 @@
 #include "ScreenshotSupport.h"
 
 #include "core/document/Document.h"
+#include "core/animation/FrameStore.h"
 #include "core/document/UndoDisk.h"
 #include "core/options/AppOptions.h"
 #include "core/tools/ToolBox.h"
@@ -885,7 +886,7 @@ TEST_F(OptionsTest, ThePerformancePageHoldsTheNewSettingsAndTheyReachTheCanvasAt
         EXPECT_NE(page->findChild<QWidget*>(QString::fromLatin1(name)), nullptr) << name;
     EXPECT_EQ(find<QComboBox>(dlg, "zoomedOutCombo")->itemText(0), QStringLiteral("Smooth"));
     EXPECT_EQ(find<QComboBox>(dlg, "zoomedOutCombo")->itemText(1), QStringLiteral("Fast"));
-    // The sections top to bottom: Display, then Memory, then Undo and Stroke Timing.
+    // The sections top to bottom: Display, then Memory, then Undo, Animation Frames and Stroke Timing.
     QStringList titles;
     for (QLabel* title : page->findChildren<QLabel*>())
         if (title->property("role").toString() == QLatin1String("sectionTitle"))
@@ -899,7 +900,7 @@ TEST_F(OptionsTest, ThePerformancePageHoldsTheNewSettingsAndTheyReachTheCanvasAt
         };
         return top(a) < top(b);
     });
-    EXPECT_EQ(titles, (QStringList{"Display", "Memory", "Undo", "Stroke Timing"}));
+    EXPECT_EQ(titles, (QStringList{"Display", "Memory", "Undo", "Animation Frames", "Stroke Timing"}));
     dlg->resize(960, 640);
     EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_performance")));
 
@@ -1033,4 +1034,33 @@ TEST_F(OptionsTest, TheHoldTimeIsOffWithQuickShapesAndTheOptionsReachTheCanvas) 
     EXPECT_EQ(canvas->cursor().shape(), before) << "Ctrl is off";
     QKeyEvent up(QEvent::KeyRelease, Qt::Key_Control, Qt::ControlModifier);
     QCoreApplication::sendEvent(canvas, &up);
+}
+
+// The frames' memory and folder sit with the undo files' (decided 2026-12-13): the memory reaches the frame store at once, the
+// folder is kept for the next start.
+TEST_F(OptionsTest, TheAnimationFramesMemoryAndFolderAreKept) {
+    EXPECT_EQ(window->frameStore()->budget(), AppOptions::frameMemoryBytes(window->options()->values()));
+    EXPECT_EQ(window->options()->values().frameFolder, AppOptions::defaultFrameFolder());
+    QTemporaryDir chosen;
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    auto* pages = find<QListWidget>(dlg, "optionsPages");
+    pages->setCurrentItem(pages->findItems(QStringLiteral("Performance"), Qt::MatchExactly).value(0));
+    dlg->resize(960, 640);
+    QCoreApplication::processEvents();
+    if (auto* scroll = qobject_cast<QScrollArea*>(dlg->findChild<QStackedWidget*>()->currentWidget()))
+        scroll->ensureWidgetVisible(find<QLineEdit>(dlg, "frameFolderEdit"));
+    EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_animation_frames")));
+    find<QComboBox>(dlg, "frameMemoryCombo")->setCurrentIndex(1);
+    find<QDoubleSpinBox>(dlg, "frameMemorySpin")->setValue(2.0);
+    find<QLineEdit>(dlg, "frameFolderEdit")->setText(QDir::toNativeSeparators(chosen.path()));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    constexpr std::int64_t kTwoGB = std::int64_t(2) << 30;
+    EXPECT_EQ(window->frameStore()->budget(), kTwoGB);
+    const AppOptions::Values saved = AppOptions().values();
+    EXPECT_TRUE(saved.customFrameMemory);
+    EXPECT_DOUBLE_EQ(saved.customFrameMemoryGB, 2.0);
+    EXPECT_EQ(saved.frameFolder, chosen.path());
+    EXPECT_EQ(AppOptions::frameStoreRoot(saved), chosen.path() + QStringLiteral("/doodlebold-frames"));
 }
