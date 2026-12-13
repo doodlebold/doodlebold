@@ -1,16 +1,21 @@
 // Memory and speed of a long 1080p animation with and without the frame store (FrameStore): what the process holds once the
 // frames are made, the store's tiers, and how long a step to each frame takes, played through once from the first.
 //
-//   doodlebold_frame_store_bench <drawn|video> <frames> [<budget MB>]
+//   doodlebold_frame_store_bench <drawn|video> <frames> [<budget MB>] [--strokes]
+//   doodlebold_frame_store_bench edit <canvas side> [<budget MB>]
 //
 // Without a budget, no store: every frame stays in memory, as before the store. Drawn frames are line art on a quarter of the
 // tiles (painted values, never 8-bit); video frames are pictures over every tile (8-bit values), as Add Video makes them.
+// --strokes: each frame also gets a stroke over a few tiles, an undo step of its own, at the default undo depth.
+// edit: how long one edit of the whole state takes (a hold changed) on three frames of a square canvas painted all over.
+// The store's folder is made in the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
 
 #include "core/animation/FrameStore.h"
 #include "core/document/Document.h"
 #include "core/paint/StrokeMemory.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QTemporaryDir>
 
 #include <chrono>
@@ -45,6 +50,54 @@ TiledImage frameImage(bool video, unsigned seed) {
     return out;
 }
 
+// A stroke over a few tiles near the top left, recorded as one undo step as a brush stroke is.
+void stroke(Document& doc, const QColor& color) {
+    constexpr QRect kArea(10, 10, 150, 90);  // px: over six tiles
+    const LayerId id = doc.currentLayerId();
+    TiledImage* image = doc.paintTarget(id).value();
+    TileMap before;
+    const QRect tiles = image->tileRange(kArea);
+    for (int ty = tiles.top(); ty <= tiles.bottom(); ++ty)
+        for (int tx = tiles.left(); tx <= tiles.right(); ++tx)
+            before[TileCoord{tx, ty}] = image->tileShared(tx, ty);
+    image->fill(kArea, color);
+    doc.commitPixelEdit(id, before, QStringLiteral("Stroke"));
+}
+
+// One edit of the whole state on three frames of a canvas painted all over, timed (Document::apply: normalize, sealStack, the
+// undo step's stashed states).
+int timeEdit(int side, std::optional<int> budgetMB) {
+    QTemporaryDir folder(QDir::currentPath() + QStringLiteral("/frame-store-XXXXXX"));
+    std::shared_ptr<FrameStore> store;
+    if (budgetMB) {
+        store = std::make_shared<FrameStore>(folder.path());
+        store->setBudget(std::int64_t(*budgetMB) << 20);
+        FrameStore::setShared(store);
+    }
+    {
+        Document doc(QSize(side, side), Qt::white);
+        for (int f = 0; f < 3; ++f) {
+            if (f > 0)
+                (void)doc.newFrame();
+            (void)doc.fillLayer(doc.currentLayerId(), QColor::fromHsv(f * 90, 200, 200));
+        }
+        (void)doc.goToFrame(1);
+        if (store)
+            store->waitForWork();
+        constexpr int kEdits = 10;
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
+        for (int i = 0; i < kEdits; ++i)
+            (void)doc.setFrameHold(1, 2 + i % 2);
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count() / kEdits;
+        std::printf("edit on %d x %d, %s: %.2f ms an edit\n", side, side, store ? "store" : "no store", ms);
+        if (store)
+            store->waitForWork();
+    }
+    FrameStore::setShared(nullptr);
+    return 0;
+}
+
 void setPixels(Document& doc, TiledImage pixels) {
     TiledImage* target = doc.paintTarget(doc.currentLayerId()).value();
     TileMap before = target->tiles();
@@ -65,19 +118,24 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: %s <drawn|video> <frames> [<budget MB>]\n", argv[0]);
         return 2;
     }
+    const bool strokes = QString::fromLocal8Bit(argv[argc - 1]) == QStringLiteral("--strokes");
+    const int counted = strokes ? argc - 1 : argc;
+    std::optional<int> budgetMB;
+    if (counted > 3)
+        budgetMB = QString::fromLocal8Bit(argv[3]).toInt();
+    if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("edit"))
+        return timeEdit(QString::fromLocal8Bit(argv[2]).toInt(), budgetMB);
     const bool video = QString::fromLocal8Bit(argv[1]) == QStringLiteral("video");
     const int frames = QString::fromLocal8Bit(argv[2]).toInt();
-    std::optional<int> budgetMB;
-    if (argc > 3)
-        budgetMB = QString::fromLocal8Bit(argv[3]).toInt();
-    QTemporaryDir folder;
+    QTemporaryDir folder(QDir::currentPath() + QStringLiteral("/frame-store-XXXXXX"));
     std::shared_ptr<FrameStore> store;
     if (budgetMB) {
         store = std::make_shared<FrameStore>(folder.path());
         store->setBudget(std::int64_t(*budgetMB) << 20);
         FrameStore::setShared(store);
     }
-    Document::setUndoSteps(1);  // the undo history out of the way: what is measured is the frames
+    if (!strokes)
+        Document::setUndoSteps(1);  // the undo history out of the way: what is measured is the frames
     const double atStart = heldMB();
     using Clock = std::chrono::steady_clock;
     const auto made = Clock::now();
@@ -87,14 +145,16 @@ int main(int argc, char** argv) {
             if (f > 0)
                 (void)doc.newFrame();
             setPixels(doc, frameImage(video, unsigned(f)));
+            if (strokes)
+                stroke(doc, QColor::fromHsv(f % 360, 255, 255));
         }
         (void)doc.goToFrame(0);
         if (store)
             store->waitForWork();
         const double makeS = std::chrono::duration<double>(Clock::now() - made).count();
         const double held = heldMB() - atStart;
-        std::printf("%s, %d frames of 1920 x 1080, %s: made in %.1f s; the process holds %.0f MB more (%.2f MB a frame)\n",
-                    video ? "video" : "drawn", frames, budgetMB ? qPrintable(QStringLiteral("store, budget %1 MB").arg(*budgetMB))
+        std::printf("%s%s, %d frames of 1920 x 1080, %s: made in %.1f s; the process holds %.0f MB more (%.2f MB a frame)\n",
+                    video ? "video" : "drawn", strokes ? " with a stroke each (25 undo steps)" : "", frames, budgetMB ? qPrintable(QStringLiteral("store, budget %1 MB").arg(*budgetMB))
                                                                 : "no store",
                     makeS, held, held / frames);
         int inMemory = 0;

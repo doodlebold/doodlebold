@@ -53,8 +53,9 @@ struct PackedFrame {
 // packed tiles can never be let go to keep under a limit (they may be its only copy): a full disk keeps them in RAM, and the
 // store says so once (diskFull).
 //
-// The store's thread starts no job while a stroke paints, and runs at lowered priority, so painting never waits on it; painting
-// itself is never packed (the frames at the playhead are layers of the stack, not handles).
+// The store's thread starts no job while a stroke paints, and runs at lowered priority, so painting never waits on it. Strokes
+// are never packed: the frames at the playhead are layers of the stack. An edit of the whole state seals them into a handle
+// (animation_ops::sealStack) for its undo step, and that handle is packed between strokes.
 class FrameStore : public QObject {
     Q_OBJECT
 public:

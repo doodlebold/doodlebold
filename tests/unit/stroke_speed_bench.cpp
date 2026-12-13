@@ -17,6 +17,7 @@
 #include "core/util/StrokesPainting.h"
 
 #include <QString>
+#include <QDir>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -140,7 +141,8 @@ private:
         }
     }
 
-    QTemporaryDir m_folder;
+    // In the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
+    QTemporaryDir m_folder{QDir::currentPath() + QStringLiteral("/frame-store-XXXXXX")};
     std::shared_ptr<FrameStore> m_store;
     std::atomic<bool> m_stop{false};
     std::atomic<int> m_made{0};

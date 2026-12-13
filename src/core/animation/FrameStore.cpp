@@ -303,9 +303,11 @@ void FrameStore::release(const Resident& r) {
 }
 
 // The handles are chosen under the store's lock, and let go of under their own, never both: a handle's lock is always taken
-// first (read() takes the store's inside it).
+// first (read() takes the store's inside it). Every handle locked here is let go of only after the store's lock: the last
+// reference to one ending under it would forget() it, taking the lock again.
 void FrameStore::trim() {
     std::vector<FrameHandle> chosen;
+    std::vector<FrameHandle> passed;
     {
         const std::scoped_lock lock(m_mutex);
         if (m_budget <= 0)
@@ -314,6 +316,8 @@ void FrameStore::trim() {
             FrameHandle handle = it->handle.lock();
             if (!handle || !it->packed) {
                 ++it;  // a handle ending is forgotten in its destructor; one not packed yet can't be let go of
+                if (handle)
+                    passed.push_back(std::move(handle));
                 continue;
             }
             release(*it);
