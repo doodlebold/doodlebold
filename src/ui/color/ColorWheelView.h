@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/Theme.h"
+
 #include <QImage>
 #include <QPointer>
 #include <QWidget>
@@ -20,12 +22,12 @@ public:
     explicit ColorWheelView(ColorState* state, QWidget* parent = nullptr);
 
     // The circle is fixed; smaller only when the panel is narrower.
-    static constexpr int kSize = 180;  // component metric: the colour wheel's size
+    static constexpr Theme::Px kSize{180};  // component metric: the colour wheel's size
 
     QSize sizeHint() const override { return {kSize, kSize}; }
     QSize minimumSizeHint() const override { return {100, 100}; }
     bool hasHeightForWidth() const override { return true; }
-    int heightForWidth(int w) const override { return std::min(w, kSize); }
+    int heightForWidth(int w) const override { return std::min<int>(w, kSize); }
 
     QPointF centre() const;
     double outerRadius() const;

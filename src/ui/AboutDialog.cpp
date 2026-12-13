@@ -19,7 +19,7 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kIconSize = 93;  // 45 % larger than the 64 px it was, a design choice (component metric)
+constexpr Theme::Px kIconSize{93};  // 45 % larger than the 64 px it was, a design choice (component metric)
 
 // A scrollable, read-only window with the third-party notices embedded in the program (THIRD-PARTY-NOTICES.txt).
 void showNotices(QWidget* parent) {

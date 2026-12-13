@@ -18,7 +18,8 @@ QToolButton* chipButton(const QString& text, const char* name, QWidget* parent) 
     b->setText(text);
     b->setAutoRaise(true);
     b->setFocusPolicy(Qt::NoFocus);
-    b->setFixedSize(16, Theme::compact::kControlSm);  // 16 px wide: the chevron and its room (component metric)
+    constexpr Theme::Px kWidth{16};  // px: the chevron and its room (component metric)
+    b->setFixedSize(kWidth, Theme::compact::kControlSm);
     b->setProperty("role", "chip");
     return b;
 }

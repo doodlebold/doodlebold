@@ -168,8 +168,8 @@ TEST_F(TimelapseUiTest, ANarrowCanvasWindowHidesHeaderItemsRatherThanCuttingThem
     const auto check = [&](QWidget* item, int width) {
         if (!item->isVisibleTo(sub))
             return;
-        EXPECT_GE(item->x(), DoodleboldStyle::kFrameMargin) << "cut off at the left at width " << width;
-        EXPECT_LT(item->geometry().right(), sub->width() - DoodleboldStyle::kFrameMargin - buttons)
+        EXPECT_GE(item->x(), DoodleboldStyle::frameMargin()) << "cut off at the left at width " << width;
+        EXPECT_LT(item->geometry().right(), sub->width() - DoodleboldStyle::frameMargin() - buttons)
             << "under the buttons at width " << width;
     };
     bool sawTheMark = false, sawItGone = false;
@@ -197,7 +197,7 @@ TEST_F(TimelapseUiTest, TheMarkSitsAtTheRightEndOfTheHeaderJustLeftOfTheWindowBu
     ASSERT_TRUE(mark);
     const QMdiSubWindow* sub = window->tabs()->windowAt(0);
     EXPECT_EQ(mark->parentWidget(), sub);
-    const int margin = DoodleboldStyle::kFrameMargin;
+    const int margin = DoodleboldStyle::frameMargin();
     EXPECT_GE(mark->y(), margin);
     EXPECT_LE(mark->geometry().bottom(), DoodleboldStyle::kTitleBarHeight) << "inside the header, not over the canvas";
     const int headerRight = sub->width() - margin;

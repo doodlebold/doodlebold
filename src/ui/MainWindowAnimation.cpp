@@ -32,7 +32,8 @@ void MainWindow::buildTimeline() {
     auto* panel = new TimelinePanel;
     auto* card = new PanelCard(tr("Timeline"), panel);
     card->setObjectName(QStringLiteral("timelineCard"));
-    card->setMinimumHeight(170);  // component metric: the timeline card's least height
+    constexpr Theme::Px kCardLeastHeight{170};  // component metric: the timeline card's least height
+    card->setMinimumHeight(kCardLeastHeight);
     // The panel's own Timeline menu is its title.
     if (auto* title = card->findChild<QLabel*>(QStringLiteral("cardTitle")))
         title->hide();

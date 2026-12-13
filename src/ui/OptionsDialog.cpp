@@ -40,11 +40,14 @@ namespace doodlebold {
 
 namespace {
 
-constexpr QSize kOpeningSize(960, 640);  // big enough that a page's buttons show without scrolling
-constexpr QSize kLeastSize(640, 420);
+// Big enough that a page's buttons show without scrolling (component metrics).
+constexpr Theme::Px kOpeningWidth{960};   // component metric, described above
+constexpr Theme::Px kOpeningHeight{640};  // component metric, described above
+constexpr Theme::Px kLeastWidth{640};     // component metric: the least room for a page
+constexpr Theme::Px kLeastHeight{420};    // component metric, as the width
 constexpr int kMemoryInUseMs = 1000;  // how often "In use now" is read again while the dialog is open
 constexpr double kMemoryStepGB = 0.5;
-constexpr int kPageRowHeight = 34;  // component metric: a page list row, px (the style sheet's padding alone keeps it short)
+constexpr Theme::Px kPageRowHeight{34};  // component metric: a page list row, px (the style sheet's padding alone keeps it short)
 
 QString gb(double value) {
     return QString::number(value, 'f', 1);
@@ -296,8 +299,8 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     Theme::padDialog(layout, true);  // resizable: a page with a list wants room
     layout->addWidget(splitter, 1);
     layout->addWidget(buttons);
-    setMinimumSize(kLeastSize);
-    resize(kOpeningSize);
+    setMinimumSize(kLeastWidth, kLeastHeight);
+    resize(kOpeningWidth, kOpeningHeight);
 
     connect(m_pages, &QListWidget::currentRowChanged, m_stack, &QStackedWidget::setCurrentIndex);
     m_pages->setCurrentRow(0);

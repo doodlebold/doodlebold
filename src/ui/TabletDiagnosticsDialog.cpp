@@ -88,7 +88,9 @@ QString buttonsText(std::uint8_t buttons) {
 class DiagBar : public QWidget {
 public:
     explicit DiagBar(QWidget* parent = nullptr) : QWidget(parent) {
-        setMinimumSize(80, 16);  // component metric: a pressure bar
+        constexpr Theme::Px kLeastWidth{80};   // component metric: a pressure bar
+        constexpr Theme::Px kLeastHeight{16};  // component metric: a pressure bar
+        setMinimumSize(kLeastWidth, kLeastHeight);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
 
@@ -124,7 +126,10 @@ private:
 // Small circular indicator: the dot sits where the pen leans (centre = upright, edge = 60 degrees).
 class DiagTilt : public QWidget {
 public:
-    explicit DiagTilt(QWidget* parent = nullptr) : QWidget(parent) { setFixedSize(56, 56); }  // component metric: the tilt dial
+    explicit DiagTilt(QWidget* parent = nullptr) : QWidget(parent) {
+        constexpr Theme::Px kSide{56};  // component metric: the tilt dial
+        setFixedSize(kSide, kSide);
+    }
 
     void setTilt(double x, double y) {
         if (x == m_x && y == m_y)
@@ -201,7 +206,8 @@ private:
 class DiagHistory : public QWidget {
 public:
     explicit DiagHistory(QWidget* parent = nullptr) : QWidget(parent) {
-        setMinimumHeight(90);  // component metric: the pressure history graph
+        constexpr Theme::Px kLeastHeight{90};  // component metric: the pressure history graph
+        setMinimumHeight(kLeastHeight);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
@@ -284,7 +290,9 @@ public:
     explicit DiagTestPad(TabletStats* stats, QWidget* parent = nullptr) : QWidget(parent), m_stats(stats) {
         setAttribute(Qt::WA_TabletTracking);
         setMouseTracking(true);
-        setMinimumSize(240, 160);  // component metric: the test pad
+        constexpr Theme::Px kLeastWidth{240};   // component metric: the test pad
+        constexpr Theme::Px kLeastHeight{160};  // component metric: the test pad
+        setMinimumSize(kLeastWidth, kLeastHeight);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
@@ -547,7 +555,8 @@ void TabletDiagnosticsDialog::buildUi() {
     m_deviceList->setFont(mono);
     m_deviceList->setLineWrapMode(QPlainTextEdit::NoWrap);
     m_deviceList->setPlainText(platform::inputDeviceReport().join(QLatin1Char('\n')));
-    m_deviceList->setFixedHeight(QFontMetrics(mono).lineSpacing() * 5 + 12);  // component metric: five lines and the list's padding
+    constexpr Theme::Px kListPadding{12};  // component metric: the device list's padding, above and below its five lines
+    m_deviceList->setFixedHeight(QFontMetrics(mono).lineSpacing() * 5 + kListPadding);
     systemForm->addRow(tr("Session"), session);
     systemForm->addRow(tr("Qt version"), qtVersion);
     systemForm->addRow(tr("Theme"), theme);
@@ -572,7 +581,8 @@ void TabletDiagnosticsDialog::buildUi() {
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setWidget(leftContent);
-    scroll->setMinimumWidth(460);  // component metric: the readings column
+    constexpr Theme::Px kReadingsWidth{460};  // component metric: the readings column
+    scroll->setMinimumWidth(kReadingsWidth);
 
     m_pad = new DiagTestPad(m_stats, this);
     m_history = new DiagHistory(this);

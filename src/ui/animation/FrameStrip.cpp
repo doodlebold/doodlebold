@@ -31,7 +31,7 @@ constexpr int kVideoPicturesPerTurn = 4;
 constexpr double kHiddenOpacity = 0.35;
 // The frames' outlines, px: the current frame's, a selected frame's, and a frame its track shows at the playhead. The
 // redesign asked for stronger selection borders: they were 2, 1 and 1, and a selected frame looked like any other.
-constexpr double kCurrentBorder = 3.0;  // kept at 3's request above, a step past Theme::kBorderStrong (component metric)
+constexpr Theme::Px kCurrentBorder{3};  // kept at 3's request above, a step past Theme::kBorderStrong (component metric)
 constexpr Theme::Px kSelectedBorder = Theme::kBorderStrong;
 constexpr Theme::Px kShownBorder = Theme::kBorder;
 // The playhead's line across the lanes, px, and its band's alpha over the playhead's beat (0-255) with several tracks. With
@@ -41,10 +41,10 @@ constexpr int kPlayheadBandAlpha = 36;  // component metric, described above
 // A sound lane's own ground, alpha over the timeline's (0-255), so the lane reads as one even where it has no clip.
 constexpr int kSoundLaneAlpha = 60;  // component metric, described above
 // A clip shorter than this, px (a folded lane's), shows only its body: no waveform, name or trim handles.
-constexpr int kClipDetailHeight = 18;  // component metric, described above
+constexpr Theme::Px kClipDetailHeight{18};  // component metric, described above
 // A folded lane's frames and clips, px: kFoldedInset from the lane's top and bottom (kClipInset's 3 would leave a hairline of
 // kCollapsedLaneHeight), with corners of kFoldedRadius, a thin bar's.
-constexpr int kFoldedInset = 1;
+constexpr Theme::Px kFoldedInset{1};  // component metric
 constexpr Theme::Px kFoldedRadius = Theme::kRadiusXs;
 // A labelled track's lane tint, alpha 0-255: enough to tell the colour, faint enough not to colour the drawings' white. By
 // eye: 34 read as a coloured lane rather than a hint of one; 18 was faint beside a row that is its colour whole (feedback:
@@ -282,7 +282,7 @@ int FrameStrip::mediaHeight() const {
 }
 
 void FrameStrip::setBeatWidth(int px) {
-    px = std::clamp(px, kMinBeatWidth, kMaxBeatWidth);
+    px = std::clamp<int>(px, kMinBeatWidth, kMaxBeatWidth);
     if (px == m_beatWidth)
         return;
     m_beatWidth = px;
@@ -291,7 +291,7 @@ void FrameStrip::setBeatWidth(int px) {
 
 int FrameStrip::fitBeatWidth(int width) const {
     const int beats = m_doc ? m_doc->animation().totalBeats() : 1;
-    return std::clamp((width - 2 * kMargin) / std::max(1, beats), kMinBeatWidth, kMaxBeatWidth);
+    return std::clamp<int>((width - 2 * kMargin) / std::max(1, beats), kMinBeatWidth, kMaxBeatWidth);
 }
 
 std::vector<int> FrameStrip::selectedFrames() const {

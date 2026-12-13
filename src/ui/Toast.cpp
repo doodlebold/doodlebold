@@ -20,7 +20,7 @@ namespace {
 constexpr int kFadeMs = Theme::kMotionBase;
 constexpr int kMoveMs = Theme::kMotionFast;
 constexpr int kShakeMs = Theme::kMotionSlow;
-constexpr int kShakeWidth = 6;    // px to each side, dying away (component metric)
+constexpr Theme::Px kShakeWidth{6};    // px to each side, dying away (component metric)
 constexpr int kShakes = 3;
 // Where it comes from: the top right.
 QPoint enterFrom() {
@@ -30,9 +30,9 @@ QPoint enterFrom() {
 int fromTop() {
     return DoodleboldStyle::kTitleBarHeight + Theme::kSpace1 + Theme::kSpace4;
 }
-constexpr int kMaxWidth = 420;    // px: about 60 characters a line (component metric)
+constexpr Theme::Px kMaxWidth{420};    // px: about 60 characters a line (component metric)
 constexpr int kMaxShown = 5;      // an older one leaves for a sixth
-constexpr int kAccentWidth = 5;   // px: the danger stripe at its left edge (component metric)
+constexpr Theme::Px kAccentWidth{5};   // px: the danger stripe at its left edge (component metric)
 constexpr int kAlpha = Theme::kFloatingAlpha;
 
 int padding() {
@@ -79,7 +79,7 @@ Toast::Toast(QWidget* window, QString text) : QWidget(window), m_text(std::move(
 }
 
 void Toast::setMaxWidth(int width) {
-    const int inner = std::max(1, std::min(kMaxWidth, width) - 2 * padding());
+    const int inner = std::max(1, std::min<int>(kMaxWidth, width) - 2 * padding());
     const QRect box = QFontMetrics(font()).boundingRect(QRect(0, 0, inner, 10000), Qt::TextWordWrap | Qt::AlignLeft, m_text);
     resize(box.width() + 2 * padding(), box.height() + 2 * padding());
 }

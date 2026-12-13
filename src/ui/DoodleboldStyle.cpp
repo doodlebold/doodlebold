@@ -33,7 +33,7 @@ std::vector<QStyle::SubControl> buttonsFromRight(const QStyleOptionTitleBar& bar
 }
 
 QRect headerRect(const QRect& bar) {
-    const int m = DoodleboldStyle::kFrameMargin;
+    const int m = DoodleboldStyle::frameMargin();
     return bar.adjusted(m, m, -m, 0);
 }
 
@@ -312,7 +312,7 @@ void DoodleboldStyle::drawPrimitive(PrimitiveElement element, const QStyleOption
         return;
     }
     if (element == PE_FrameWindow) {
-        const int m = kFrameMargin;
+        const int m = frameMargin();
         const double radius = Theme::metric(Theme::Metric::CardRadius);
         QPainterPath card;
         card.addRoundedRect(QRectF(option->rect).adjusted(m + 0.5, m + 0.5, -m - 0.5, -m - 0.5), radius, radius);

@@ -23,7 +23,7 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kSliderWidth = 240;  // component metric: an effect's value bar
+constexpr Theme::Px kSliderWidth{240};  // component metric: an effect's value bar
 
 QString translated(const char* text) {
     return QCoreApplication::translate("Effects", text);

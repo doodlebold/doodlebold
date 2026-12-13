@@ -103,9 +103,11 @@ public:
         return -1;
     }
 
-    // 240 px wide by default, 40 px a column at the least (component metrics: room for a tool's name).
-    QSize sizeHint() const override { return QSize(240, heightForRows(rows())); }
-    QSize minimumSizeHint() const override { return QSize(ToolBox::kColumns * 40, heightForRows(rows())); }
+    // Room for a tool's name: the width by default, and a column's at the least.
+    static constexpr Theme::Px kDefaultWidth{240};  // component metric, described above
+    static constexpr Theme::Px kLeastColumn{40};    // component metric, described above
+    QSize sizeHint() const override { return QSize(kDefaultWidth, heightForRows(rows())); }
+    QSize minimumSizeHint() const override { return QSize(ToolBox::kColumns * kLeastColumn, heightForRows(rows())); }
 
     QString tipAt(const QPoint& pos) const {
         const int cell = cellAt(pos);

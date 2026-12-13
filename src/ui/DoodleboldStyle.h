@@ -12,15 +12,15 @@ namespace doodlebold {
 class DoodleboldStyle : public QProxyStyle {
 public:
     // The canvas window's header and its round window buttons (component metrics: the window controls are their own component).
-    static constexpr int kTitleBarHeight = 38;  // component metric: the canvas window's header
+    static constexpr Theme::Px kTitleBarHeight{38};  // component metric: the canvas window's header
     static constexpr Theme::Px kButtonSize = Theme::compact::kControlSm;
     static constexpr Theme::Px kButtonGap = Theme::kSpace2;  // between the buttons, and from the last to the header's edge
     // A check box's or radio button's indicator, px square (component metric).
-    static constexpr int kIndicatorSize = 14;  // component metric, described above
+    static constexpr Theme::Px kIndicatorSize{14};  // component metric, described above
     // The canvas window's frame: as wide as the band in which the pointer resizes the window (2 px, then 6 px, needed
     // aiming).
-    static constexpr int kFrameWidth = 10;  // component metric, described above
-    static constexpr int kFrameMargin = kFrameWidth - 1;
+    static constexpr Theme::Px kFrameWidth{10};  // component metric, described above
+    static int frameMargin() { return kFrameWidth - 1; }
 
     // A canvas window's dynamic property: how far from the header's right edge something of the window's own (the REC
     // mark) reaches. The title is centred and keeps this clear on both sides.

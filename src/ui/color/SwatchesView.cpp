@@ -24,7 +24,7 @@ namespace doodlebold {
 namespace {
 
 constexpr int kGridRows = 6;
-constexpr int kHistoryCell = 15;  // px: a recent colour's square (component metric)
+constexpr Theme::Px kHistoryCell{15};  // px: a recent colour's square (component metric)
 // An empty cell's checkerboard: lighter than the panels' own (question 5 of the design system keeps each as it was).
 constexpr QRgb kEmptyLight = 0xfff0f0f0;
 constexpr QRgb kEmptyDark = 0xffe0e0e0;

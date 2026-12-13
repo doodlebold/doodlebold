@@ -21,7 +21,9 @@ What it flags, in src/ui, src/platform, src/app and resources/theme:
 Numbers 0 and 1, and a number that multiplies or divides (x / 2, 2 * gap), are not flagged.
 
 Exceptions:
-  - a line that says "component metric" (a component's own geometry, with what it is) or "ui-tokens: allow" (with why)
+  - a line that says "component metric" (a component's own geometry, with what it is) or "ui-tokens: allow" (with why). A
+    component metric that is a length is still a Theme::Px or PxF (it follows the UI size), never a plain int or double, and is
+    named rather than written in a call; one that isn't a length (an alpha, an opacity, a count, a ratio) may stay a number
   - tools/ui_theme_tokens_allowlist.txt: whole files or lines, each with its reason (the canvas, the user's own colours, Theme)
 """
 
@@ -33,6 +35,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCES = ["src/ui", "src/platform", "src/app", "resources/theme"]
 ALLOWLIST = os.path.join(ROOT, "tools", "ui_theme_tokens_allowlist.txt")
 INLINE_ALLOW = re.compile(r"component metric|ui-tokens: allow")
+COMPONENT_METRIC = re.compile(r"component metric")
+# Component metrics that aren't lengths, so they don't follow the UI size.
+NOT_A_LENGTH = re.compile(r"Alpha|Opacity|Columns|Count|Detail|PerPoint|Ms$")
 
 # A number that counts: not 0 or 1, and not a factor or divisor (`/ 2`, `* 2`, `2 *`).
 NUMBER = re.compile(r"(?<![\w.])(?<![*/]\s)(?<![*/])(\d+(?:\.\d+)?)(?!\s*\*)(?![\w.])")
@@ -90,6 +95,18 @@ def load_allowlist():
     return files, lines
 
 
+def unscaled_metric(code):
+    """A component metric's line: a length given as a plain number, which wouldn't follow the UI size."""
+    what = []
+    for m in CONSTANT.finditer(code):
+        if not NOT_A_LENGTH.search(m.group(1)) and counts(m.group(2)):
+            what.append(f"component metric {m.group(1)} is a plain number (make it a Theme::Px, read at the UI size)")
+    for m in CPP_CALLS.finditer(code):
+        if counts(m.group(2)):
+            what.append(m.group(1) + " with a number (name the component metric as a Theme::Px)")
+    return what
+
+
 def check_cpp(path, text):
     found = []
     in_comment = False
@@ -104,6 +121,8 @@ def check_cpp(path, text):
             in_comment = True
             code = code.split("/*", 1)[0]
         code = code.split("//", 1)[0]
+        if code.strip() and COMPONENT_METRIC.search(line) and "ui-tokens: allow" not in line:
+            found += [(number, w) for w in unscaled_metric(code)]
         if not code.strip() or INLINE_ALLOW.search(line):
             continue
         what = []

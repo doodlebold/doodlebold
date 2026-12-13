@@ -41,7 +41,7 @@ void silenceStateChanges(QMdiSubWindow* window) {
 
 // The title bar as it shows, inside the window's invisible margin, in the window's own coordinates.
 QRect visibleTitleBar(const QMdiSubWindow* window) {
-    const int margin = DoodleboldStyle::kFrameMargin;
+    const int margin = DoodleboldStyle::frameMargin();
     return {margin, margin, window->width() - 2 * margin, DoodleboldStyle::kTitleBarHeight - margin};
 }
 
@@ -59,7 +59,7 @@ int offsetAcross(int from, int length, int room) {
 }
 
 QSize DocumentTabs::minimumWindowSize() {
-    const int margin = DoodleboldStyle::kFrameMargin;
+    const int margin = DoodleboldStyle::frameMargin();
     return {2 * margin + kMinimumTitleWidth + titleButtonsWidth(), DoodleboldStyle::kTitleBarHeight + kMinimumCanvasHeight + margin};
 }
 
@@ -94,7 +94,7 @@ DocumentTabs::DocumentTabs(TabletStats* stats, QWidget* parent)
 }
 
 void DocumentTabs::setOuterGap(int gap) {
-    const int margin = std::max(0, gap - DoodleboldStyle::kFrameMargin);
+    const int margin = std::max(0, gap - DoodleboldStyle::frameMargin());
     layout()->setContentsMargins(0, margin, 0, margin);
 }
 
@@ -212,7 +212,7 @@ void DocumentTabs::placePill(const Entry& entry) {
     constexpr Theme::Px kGapToButtons = Theme::kSpace2;
     constexpr Theme::Px kGapBetween = Theme::kSpace2;
     constexpr Theme::Px kGapToEdge = Theme::kSpace2;
-    const int margin = DoodleboldStyle::kFrameMargin;
+    const int margin = DoodleboldStyle::frameMargin();
     const int header = DoodleboldStyle::kTitleBarHeight - margin;
     QWidget* mark = entry.badge ? static_cast<QWidget*>(entry.badge) : static_cast<QWidget*>(pill);
     const int buttons = titleButtonsWidth();

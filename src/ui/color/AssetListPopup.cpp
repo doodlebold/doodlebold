@@ -22,7 +22,9 @@ AssetListPopup::AssetListPopup(const QString& kind, const std::vector<QString>& 
     for (const QString& n : names)
         m_list->addItem(n);
     m_list->setCurrentRow(current);
-    m_list->setMinimumSize(180, 220);  // px: a dozen names (component metric)
+    constexpr Theme::Px kLeastWidth{180};   // px: a dozen names (component metric)
+    constexpr Theme::Px kLeastHeight{220};  // component metric, as the width
+    m_list->setMinimumSize(kLeastWidth, kLeastHeight);
 
     const auto button = [this](const char* icon, const QString& tip, const char* name) {
         auto* b = new QToolButton(this);

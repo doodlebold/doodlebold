@@ -54,8 +54,8 @@ protected:
     }
     QRect canvasCard() const {
         const QMdiSubWindow* sub = window->tabs()->findChild<QMdiSubWindow*>();
-        return inWindow(sub).adjusted(DoodleboldStyle::kFrameMargin, DoodleboldStyle::kFrameMargin, -DoodleboldStyle::kFrameMargin,
-                                      -DoodleboldStyle::kFrameMargin);
+        return inWindow(sub).adjusted(DoodleboldStyle::frameMargin(), DoodleboldStyle::frameMargin(), -DoodleboldStyle::frameMargin(),
+                                      -DoodleboldStyle::frameMargin());
     }
     void expectOuterGapsEqual() {
         const int top = window->menuBar()->geometry().bottom() + 1;

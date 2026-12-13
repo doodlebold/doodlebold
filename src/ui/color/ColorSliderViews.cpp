@@ -17,9 +17,9 @@ namespace doodlebold {
 namespace {
 
 // A channel row's geometry, px (component metrics): the channel's letter, its three-digit value and the colour track.
-constexpr int kLetterWidth = 14;  // component metric, described above
-constexpr int kNumberWidth = 30;  // component metric, described above
-constexpr int kTrackHeight = 11;  // component metric, described above
+constexpr Theme::Px kLetterWidth{14};  // component metric, described above
+constexpr Theme::Px kNumberWidth{30};  // component metric, described above
+constexpr Theme::Px kTrackHeight{11};  // component metric, described above
 
 QVBoxLayout* column(QWidget* w) {
     auto* layout = new QVBoxLayout(w);

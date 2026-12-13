@@ -42,8 +42,8 @@ constexpr std::array<ViewInfo, kColorViewCount> kViews = {{
     {"swatches", "swatches", QT_TRANSLATE_NOOP("ColorPanel", "Show/Hide Swatches")},
 }};
 
-constexpr int kSwatchSize = 26;     // px: the brush colour's disc (component metric, user colour)
-constexpr int kSecondarySize = 20;  // px: the second colour's disc (component metric, user colour)
+constexpr Theme::Px kSwatchSize{26};     // px: the brush colour's disc (component metric, user colour)
+constexpr Theme::Px kSecondarySize{20};  // px: the second colour's disc (component metric, user colour)
 constexpr Theme::Px kToolSize = Theme::compact::kControlMd;  // the tool buttons beside the circle
 constexpr Theme::Px kCircleClearance = Theme::kSpace4;
 
@@ -271,7 +271,8 @@ void ColorPanel::showColor(const QColor& color) {
 void ColorPanel::showTransparent(bool on) {
     m_transparent->setChecked(on);
     m_swatch->setIcon(on ? QIcon(checkerDisc(kSwatchSize - 4, devicePixelRatioF())) : QIcon());
-    m_swatch->setIconSize(QSize(kSwatchSize - 4, kSwatchSize - 4));  // component metric: the checker disc 2 px inside the swatch's ring
+    // The checker disc inside the swatch's ring.
+    m_swatch->setIconSize(QSize(kSwatchSize - 2 * Theme::kBorderStrong, kSwatchSize - 2 * Theme::kBorderStrong));
 }
 
 void ColorPanel::showSecondaryColor(const QColor& color) {

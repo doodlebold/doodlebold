@@ -387,7 +387,7 @@ TEST(DoodleboldStyle, TheActiveCanvasHasNoColouredOutline) {
         QPainter p(&img);
         style.drawComplexControl(QStyle::CC_TitleBar, &bar, &p, nullptr);
     }
-    const int m = DoodleboldStyle::kFrameMargin;
+    const int m = DoodleboldStyle::frameMargin();
     EXPECT_EQ(img.pixelColor(150, m), Theme::color(Token::Border));
     EXPECT_EQ(img.pixelColor(m, 25), Theme::color(Token::Border));
     EXPECT_EQ(img.pixelColor(150, 0).alpha(), 0) << "the margin where the pointer resizes shows what is behind";

@@ -2,6 +2,7 @@
 
 #include "core/animation/Animation.h"
 #include "core/animation/AnimationVideo.h"
+#include "ui/Theme.h"
 
 #include <QDialog>
 
@@ -44,7 +45,7 @@ public:
 
 private:
     // px: its width, as its least width was before it was fixed; room for the video's name and the choices on a line.
-    static constexpr int kAddVideoWidth = 600;  // component metric: the dialog's fixed width
+    static constexpr Theme::Px kAddVideoWidth{600};  // component metric: the dialog's fixed width
     void fitHeight();
     void update();
 

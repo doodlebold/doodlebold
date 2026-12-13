@@ -63,7 +63,8 @@ TimelapseReplayView::TimelapseReplayView(std::shared_ptr<const Timelapse> record
     m_play = new QPushButton(tr("Play"), m_bar);
     m_play->setObjectName(QStringLiteral("replayPlay"));
     m_play->setProperty("role", "primary");
-    m_play->setMinimumSize(72, Theme::compact::kControlLg);  // 72 px: "Pause" fits (component metric)
+    constexpr Theme::Px kPlayWidth{72};  // px: "Pause" fits (component metric)
+    m_play->setMinimumSize(kPlayWidth, Theme::compact::kControlLg);
     m_play->setCursor(Qt::PointingHandCursor);
     m_play->setFocusPolicy(Qt::NoFocus);
     m_scrubber = new QSlider(Qt::Horizontal, m_bar);
@@ -72,7 +73,8 @@ TimelapseReplayView::TimelapseReplayView(std::shared_ptr<const Timelapse> record
     m_scrubber->setFocusPolicy(Qt::NoFocus);
     m_clock = new QLabel(m_bar);
     m_clock->setObjectName(QStringLiteral("replayClock"));
-    m_clock->setMinimumWidth(84);  // component metric: "0:00 / 0:00" fits
+    constexpr Theme::Px kClockWidth{84};  // component metric: "0:00 / 0:00" fits
+    m_clock->setMinimumWidth(kClockWidth);
     m_clock->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_clock->setProperty("role", "hint");
     auto* exportButton = new QPushButton(tr("Export …"), m_bar);
@@ -187,7 +189,7 @@ QRect TimelapseReplayView::barRect() const {
 }
 
 void TimelapseReplayView::placeBar() {
-    const int width = std::min(kBarWidth, std::max(200, this->width() - 32));
+    const int width = std::min<int>(kBarWidth, std::max(200, this->width() - 32));
     m_bar->resize(width, m_bar->sizeHint().height());
     m_bar->move((this->width() - width) / 2, this->height() - kBarBottom - m_bar->height());
     m_bar->raise();

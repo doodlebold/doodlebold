@@ -36,7 +36,7 @@ namespace {
 using Theme::Token;
 
 constexpr int kSliderMax = 1000;
-constexpr int kPreviewMinHeight = 140;  // px: the preview's least height (component metric)
+constexpr Theme::Px kPreviewMinHeight{140};  // px: the preview's least height (component metric)
 constexpr Theme::Px kPreviewMargin = Theme::kSpace2;
 constexpr int kRefreshDelayMs = 120;
 // The thumbnail is made from the most reduced picture the projection keeps that still has this many of its pixels for each of the

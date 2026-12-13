@@ -172,7 +172,8 @@ QuickShapePill::QuickShapePill(QWidget* parent) : QWidget(parent) {
     m_more->setToolTip(m_more->text());
     m_count = new QLabel(m_stepper);
     m_count->setAlignment(Qt::AlignCenter);
-    m_count->setFixedWidth(22);  // px: two digits (component metric)
+    constexpr Theme::Px kCountWidth{22};  // px: two digits (component metric)
+    m_count->setFixedWidth(kCountWidth);
     m_count->setFont(pillFont(this));
     stepper->addWidget(m_fewer);
     stepper->addWidget(m_count);
@@ -183,7 +184,8 @@ QuickShapePill::QuickShapePill(QWidget* parent) : QWidget(parent) {
 
     auto* divider = new QWidget(this);
     divider->setObjectName(QStringLiteral("quickShapeDivider"));
-    divider->setFixedSize(13, Theme::compact::kControlMd);  // 13 px wide: the line and its room (component metric)
+    constexpr Theme::Px kDividerWidth{13};  // px: the line and its room (component metric)
+    divider->setFixedSize(kDividerWidth, Theme::compact::kControlMd);
     row->addWidget(divider);
 
     QPainterPath cross, tick;

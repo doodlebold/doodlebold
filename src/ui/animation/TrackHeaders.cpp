@@ -28,16 +28,16 @@ constexpr Theme::Px kIcon = Theme::kIconMd;
 constexpr Theme::Px kSign = Theme::kIconSm;
 constexpr Theme::Px kInset = Theme::kSpace2;
 constexpr Theme::Px kButtonGap = Theme::kSpaceHair;
-constexpr int kDragDistance = 5;
+constexpr Theme::Px kDragDistance{5};  // component metric
 // The tile of what the track shows, px: as tall as the row allows up to kThumbMax (the mock's tiles are about two thirds of
 // its rows' height), with corners of kThumbRadius.
-constexpr int kThumbMax = 44;  // 52 before the compacting
+constexpr Theme::Px kThumbMax{44};  // 52 before the compacting (component metric)
 constexpr Theme::Px kThumbRadius = Theme::kRadiusSm;
 // The volume bar, px: kVolumeHeight tall (its knob kVolumeKnob across), kInlineVolumeWidth wide beside the speaker. Chosen by
 // eye: a knob a little smaller than the sliders' handles (12), as the row is smaller than a toolbar.
-constexpr int kVolumeHeight = 4;  // component metric, described above
-constexpr int kVolumeKnob = 10;
-constexpr int kInlineVolumeWidth = 44;  // component metric, described above
+constexpr Theme::Px kVolumeHeight{4};  // component metric, described above
+constexpr Theme::Px kVolumeKnob{10};  // component metric
+constexpr Theme::Px kInlineVolumeWidth{44};  // component metric, described above
 // A chosen (selected) track's row, the accent at this alpha (0-255) over the panel: told apart from the current track's full
 // accent at a glance. By eye.
 constexpr int kChosenAlpha = 70;  // component metric, described above
@@ -110,7 +110,7 @@ int TrackHeaders::controlsTop(const QRect& row) const {
 }
 
 QRect TrackHeaders::thumbRect(const QRect& row) const {
-    const int side = std::clamp(row.height() - 2 * kInset, 0, kThumbMax);
+    const int side = std::clamp<int>(row.height() - 2 * kInset, 0, kThumbMax);
     return QRect(row.left() + kInset, row.center().y() - side / 2, side, side);
 }
 

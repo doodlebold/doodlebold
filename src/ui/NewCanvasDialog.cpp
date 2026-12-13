@@ -65,8 +65,8 @@ QString presetLabel(const CanvasPreset& p) {
     return p.separator ? QString() : p.name;
 }
 
-constexpr int kSwatchWidth = 40;  // px: the background swatch's width beside its select box (component metric)
-constexpr int kSwatchChecker = 5;  // px: a square of the swatch's checkerboard, so a 40 × 28 swatch shows a few (component metric)
+constexpr Theme::Px kSwatchWidth{40};  // px: the background swatch's width beside its select box (component metric)
+constexpr Theme::Px kSwatchChecker{5};  // px: a square of the swatch's checkerboard, so a 40 × 28 swatch shows a few (component metric)
 
 // What the canvas shows behind its layers. A transparent mode over a flat colour shows that colour on its left half and
 // checkerboard on its right, so it doesn't look like the opaque mode of the same colour. Drawn in the screen's own pixels: one made at
@@ -347,7 +347,8 @@ void CanvasFieldsEditor::refreshSwatch() {
 NewCanvasDialog::NewCanvasDialog(const QString& fileName, const NewCanvasValues& values, CanvasPresetList presets, QWidget* parent)
     : QDialog(parent), m_defaultName(fileName), m_presets(std::move(presets)), m_fields(new CanvasFieldsEditor(values, false, this)) {
     setWindowTitle(tr("New Canvas"));
-    setMinimumWidth(480);  // component metric: the dialog's least width
+    constexpr Theme::Px kLeastWidth{480};  // component metric: the dialog's least width
+    setMinimumWidth(kLeastWidth);
     registerPreset = [this](const CanvasPreset& initial) -> std::optional<CanvasPreset> {
         PresetEditDialog dlg(initial, this);
         if (dlg.exec() != QDialog::Accepted)
@@ -528,7 +529,8 @@ void NewCanvasDialog::openConfigureDialog() {
 PresetEditDialog::PresetEditDialog(const CanvasPreset& initial, QWidget* parent)
     : QDialog(parent), m_fields(new CanvasFieldsEditor(NewCanvasValues{}, true, this)) {
     setWindowTitle(tr("Register New Canvas Preset"));
-    setMinimumWidth(440);  // component metric: the preset dialog's least width
+    constexpr Theme::Px kLeastWidth{440};  // component metric: the preset dialog's least width
+    setMinimumWidth(kLeastWidth);
     auto* grid = new QGridLayout;
     grid->setColumnStretch(1, 1);
     m_name = new QLineEdit(initial.name, this);

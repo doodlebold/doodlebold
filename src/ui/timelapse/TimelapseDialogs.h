@@ -3,6 +3,7 @@
 #include "core/timelapse/Timelapse.h"
 #include "core/timelapse/TimelapseExport.h"
 #include "core/timelapse/TimelapseReplay.h"
+#include "ui/Theme.h"
 
 #include <QDialog>
 #include <QElapsedTimer>
@@ -77,8 +78,8 @@ QString timelapseClock(double seconds);
 class ExportTimelapseDialog : public QDialog {
     Q_OBJECT
 public:
-    static constexpr int kPreviewWidth = 560;  // component metric: the preview box
-    static constexpr int kPreviewHeight = 400;  // component metric: the preview box
+    static constexpr Theme::Px kPreviewWidth{560};  // component metric: the preview box
+    static constexpr Theme::Px kPreviewHeight{400};  // component metric: the preview box
 
     ExportTimelapseDialog(std::shared_ptr<const Timelapse> recording, const QString& canvasName, QString encoderNote,
                           QWidget* parent = nullptr);

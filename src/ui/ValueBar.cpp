@@ -24,8 +24,8 @@ using Theme::Token;
 
 constexpr Theme::Px kBarHeight = Theme::compact::kControlMd;
 // The view slider (Look::Line), as the style sheet's QSlider: a 4 px track and a 12 px round thumb (component metrics).
-constexpr int kTrackHeight = 12;  // component metric, described above
-constexpr double kTrackLine = 4;
+constexpr Theme::Px kTrackHeight{12};  // component metric, described above
+constexpr Theme::Px kTrackLine{4};  // component metric
 constexpr Theme::Px kTextInset = Theme::kSpace1;
 constexpr Theme::Px kLockSize = Theme::kIconSm;
 constexpr Theme::Px kLimitGap = Theme::kSpace1;  // between the value struck through, the limit and the lock

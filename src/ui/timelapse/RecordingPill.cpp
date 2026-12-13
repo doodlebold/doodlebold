@@ -22,7 +22,7 @@ namespace doodlebold {
 namespace {
 
 constexpr Theme::Px kHeight = Theme::compact::kControlSm;
-constexpr int kDot = 8;  // px: the recording dot (component metric)
+constexpr Theme::Px kDot{8};  // px: the recording dot (component metric)
 constexpr Theme::Px kPadding = Theme::kSpace2;
 constexpr Theme::Px kGap = Theme::kSpace2;
 

@@ -404,7 +404,7 @@ struct LooseWindow {
     QSize room() const { return tabs.area()->viewport()->size(); }
     // The title bar as it shows, in the area's coordinates.
     QRect titleBar() const {
-        const int margin = DoodleboldStyle::kFrameMargin;
+        const int margin = DoodleboldStyle::frameMargin();
         return QRect(window->pos() + QPoint(margin, margin),
                      QSize(window->width() - 2 * margin, DoodleboldStyle::kTitleBarHeight - margin));
     }
@@ -426,7 +426,7 @@ TEST(DocumentTabs, ACanvasWindowKeepsItsTitleAndALittleCanvas) {
     QCoreApplication::processEvents();
     EXPECT_EQ(w.window->size(), DocumentTabs::minimumWindowSize());
     EXPECT_GE(w.window->widget()->height(), DocumentTabs::kMinimumCanvasHeight - 2) << "a little of the canvas shows";
-    EXPECT_GE(w.window->width(), 2 * DoodleboldStyle::kFrameMargin + DocumentTabs::kMinimumTitleWidth + 3 * DoodleboldStyle::kButtonSize);
+    EXPECT_GE(w.window->width(), 2 * DoodleboldStyle::frameMargin() + DocumentTabs::kMinimumTitleWidth + 3 * DoodleboldStyle::kButtonSize);
 }
 
 TEST(DocumentTabs, ACanvasWindowGoesHalfBehindThePanelsButKeepsItsButtonsIn) {

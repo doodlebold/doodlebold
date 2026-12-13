@@ -41,7 +41,7 @@ constexpr double kWholePercent = 100.0;
 constexpr int kPixelsEntry = 0;
 constexpr int kPercentEntry = 1;
 
-constexpr int kPreviewSide = 160;  // px: a preview box's side (component metric), a little shorter than the fields beside it
+constexpr Theme::Px kPreviewSide{160};  // px: a preview box's side (component metric), a little shorter than the fields beside it
 // The thumbnail is made at this many times the box's side, so the preview stays sharp on screens scaled up to 200 %.
 constexpr int kPreviewOversample = 2;
 // A large picture is first cut down fast to this many times the thumbnail's size, then smoothly: four samples each way for each

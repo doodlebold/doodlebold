@@ -310,7 +310,8 @@ JpegQualityDialog::JpegQualityDialog(const QImage& canvas, const ExportOptions& 
     side->addStretch(1);
     auto* sideWidget = new QWidget(this);
     sideWidget->setLayout(side);
-    sideWidget->setFixedWidth(212);  // px: the settings column (component metric)
+    constexpr Theme::Px kSideWidth{212};  // px: the settings column (component metric)
+    sideWidget->setFixedWidth(kSideWidth);
     side->setContentsMargins(0, 0, 0, 0);
 
     m_progress = new QProgressBar(this);
