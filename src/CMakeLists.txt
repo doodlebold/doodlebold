@@ -27,6 +27,7 @@ add_library(doodlebold_core STATIC
   core/animation/Animation.cpp core/animation/Animation.h
   core/animation/AnimationOps.cpp core/animation/AnimationOps.h
   core/animation/FrameLayers.cpp core/animation/FrameLayers.h
+  core/animation/FrameReadAhead.cpp core/animation/FrameReadAhead.h
   core/animation/FrameStore.cpp core/animation/FrameStore.h
   core/animation/FrameTileCodec.cpp core/animation/FrameTileCodec.h
   core/animation/AnimationVideo.cpp core/animation/AnimationVideo.h

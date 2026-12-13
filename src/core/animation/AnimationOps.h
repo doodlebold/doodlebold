@@ -158,6 +158,9 @@ EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(Doc
 LayerStack beatStack(const DocumentState& s, int beat);
 // The same at the first beat of the current track's `frame`.
 LayerStack frameStack(const DocumentState& s, int frame);
+// The handles of every shown track's frame at `beat` that is away from the playhead (in the stack's frames have none): what
+// showing the beat reads. In the tracks' order, the lowest first, each once.
+std::vector<FrameHandle> handlesAt(const DocumentState& s, int beat);
 // A track's frame's own layers: the stack's for the frame at the playhead, else its handle's, held in memory while this lives.
 struct OwnLayers {
     FrameLease held;

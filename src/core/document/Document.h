@@ -27,6 +27,7 @@ class TimelapseRecorder;
 class Document;
 class TileEditCommand;
 class UndoDisk;
+class FrameReadAhead;
 
 // One open canvas. Document is the coordinator, not the place for rules: layer operations live in LayerOps, compositing in
 // Compositor/Projection, brushes in core/brush. It applies an operation to a copy of its state, installs the result,
@@ -204,8 +205,10 @@ public:
     // Consecutive calls with the same non-zero mergeKey are one undo step (the opacity slider's drag).
     EditResult<> setVideoOpacity(int opacity, int mergeKey = 0);
     void setTimelineView(const TimelineView& view);
-    // While the animation plays, the onion skins are left out.
+    // While the animation plays, the onion skins are left out, and the frames of the beats coming next are read ahead.
     void setPlaying(bool playing);
+    // Until the frames the read-ahead wants are read and their arrival handled, for tests and benches.
+    void waitForReadAhead();
     bool isPlaying() const { return m_playing; }
     // The video picture under the current frame (canvas sized), from the timeline's cache; a null image: none.
     // `tiles`, when given, is the picture as tiles already (read on another thread), so it isn't converted here.
@@ -348,7 +351,8 @@ private:
     // Runs `op` on a copy of the state; on success installs the copy and pushes one undo step.
     template <typename Op> auto apply(const QString& text, Op&& op, int mergeKey = 0, LayerId mergeLayer = kNoLayer);
     void installState(DocumentState s);
-    void keepNearFrames();
+    void readAhead();
+    void framesArrived();
     bool inMemoryAt(int beat) const;
     QImage previewPicture(int beat) const;
     void invalidate(const QRect& rect);
@@ -373,7 +377,7 @@ private:
     std::shared_ptr<const TiledImage> m_videoTiles;
     quint64 m_underlayKey = 0;  // the video picture and onion skins m_display was last composited with
     QImage m_videoPicture;
-    std::vector<FrameLease> m_nearFrames;  // the frames near the playhead, held in memory (keepNearFrames)
+    std::unique_ptr<FrameReadAhead> m_readAhead;  // holds the frames near the playhead, and ahead of it while playing (readAhead)
     int m_scrubBeat = -1;                   // while a scrub shows previews: its beat
     QImage m_scrubPicture;                  // and what it shows
     bool m_playing = false;

@@ -1,3 +1,4 @@
+#include "core/animation/FrameReadAhead.h"
 #include "core/animation/FrameStore.h"
 #include "core/animation/FrameTileCodec.h"
 #include "core/document/Document.h"
@@ -96,8 +97,9 @@ constexpr int kFrames = 8;  // far enough that the last is out of the document's
 // A drawn animation of kFrames frames, each its own colour at the top left; the playhead on the first.
 void animation(Document& doc) {
     for (int f = 0; f < kFrames; ++f) {
-        if (f > 0)
+        if (f > 0) {
             ASSERT_TRUE(doc.newFrame());
+        }
         paint(doc, QRect(0, 0, 10, 10), QColor::fromHsv(f * 40, 255, 255));
     }
     ASSERT_TRUE(doc.goToFrame(0));
@@ -280,6 +282,7 @@ TEST_F(FrameStoreTest, TheDocumentKeepsTheFramesNearThePlayheadInMemory) {
     animation(doc);
     m_store->setBudget(1);
     m_store->waitForWork();
+    doc.waitForReadAhead();
     EXPECT_TRUE(frameHandle(doc, 1)->inMemory());
     EXPECT_TRUE(frameHandle(doc, FrameStore::kNearFrames)->inMemory());
     EXPECT_FALSE(frameHandle(doc, kFrames - 1)->inMemory());
@@ -331,47 +334,75 @@ TEST_F(FrameStoreTest, AFrameWhoseFilesAreDamagedIsToldOnceAndNeverSaved) {
     EXPECT_EQ(told, 1);  // once a run
 }
 
-// Frames give way to brushes (decided 2026-12-13): a big brush gets as much room with a long animation open as without it, and
-// the frames come back when they are next used.
-TEST_F(FrameStoreTest, FramesKeptWholeGiveWayToABigBrush) {
-    constexpr std::int64_t kRoom = std::int64_t(512) << 20;    // bytes free for the brush before the animation
-    constexpr std::int64_t kNearAndSlack = std::int64_t(96) << 20;  // the frames near the playhead stay, and what the process holds wavers
-    constexpr int kVideoFrames = 32;  // 1080p pictures: 16 MB each kept whole, 512 MB in all
-    const QSize brushCanvas(16000, 16000);  // a canvas a brush's estimate reaches hundreds of MB on
-    BrushSettings brush = defaultSettings(ToolType::Brush);
-    brush.size = BrushSettings::kMaxSize;
-    stroke_memory::giveBackFreed();
-    stroke_memory::usableOverride() = stroke_memory::heldBytes() + kRoom;
-    const int alone = stroke_memory::sizeLimit(brush, brushCanvas).value_or(brush.size);
-    m_store->setBudget(std::int64_t(4) << 30);  // room to keep them all whole
-    constexpr QSize kVideoCanvas(1920, 1080);
-    Document doc(kVideoCanvas, Qt::white);
+namespace {
+
+constexpr int kVideoFrames = 32;  // 1080p pictures, 16 MB each kept whole: 512 MB in all
+constexpr QSize kVideoCanvas(1920, 1080);
+const QSize kBrushCanvas(16000, 16000);  // a canvas a big brush's estimate reaches hundreds of MB on
+
+// kVideoFrames frames of pictures, each tile its own, as a video's are; the playhead on the first, every frame packed.
+void videoAnimation(Document& doc, FrameStore& store) {
     for (int f = 0; f < kVideoFrames; ++f) {
-        if (f > 0)
+        if (f > 0) {
             ASSERT_TRUE(doc.newFrame());
+        }
         QImage picture(kVideoCanvas, QImage::Format_RGBA8888_Premultiplied);
         picture.fill(QColor::fromHsv(f * 10, 200, 200));
         picture.setPixelColor(f, f, Qt::black);
         TiledImage* target = doc.paintTarget(doc.currentLayerId()).value();
         target->writeImage(picture, QPoint(0, 0));
-        for (const auto& [coord, tile] : target->tiles())  // every tile its own, as a video's are
+        for (const auto& [coord, tile] : target->tiles())
             target->setTile(coord.x, coord.y, std::make_shared<Tile>(*tile));
     }
     ASSERT_TRUE(doc.goToFrame(0));
-    m_store->waitForWork();
-    stroke_memory::giveBackFreed();
-    const auto estimate = [&](int size) {
-        BrushSettings at = brush;
-        at.size = size;
-        return stroke_memory::estimateBytes(at, brushCanvas);
-    };
-    const int withFrames = stroke_memory::sizeLimit(brush, brushCanvas).value_or(brush.size);
-    EXPECT_GE(estimate(withFrames), estimate(alone) - kNearAndSlack);
-    stroke_memory::makeRoomFor(brush, brushCanvas);  // as a stroke starts
+    store.waitForWork();
+    doc.waitForReadAhead();
+}
+
+BrushSettings bigBrush() {
+    BrushSettings brush = defaultSettings(ToolType::Brush);
+    brush.size = BrushSettings::kMaxSize;
+    return brush;
+}
+
+std::int64_t estimateAt(int size) {
+    BrushSettings brush = bigBrush();
+    brush.size = size;
+    return stroke_memory::estimateBytes(brush, kBrushCanvas);
+}
+
+}
+
+// Frames give way to brushes (decided 2026-12-13): the frames kept whole that could go count as room for a brush, so a big brush
+// gets the size it would with no animation open. Checked on the store's own count rather than on what the process holds, which a
+// sanitizer's allocator inflates and never gives back (frame_store_bench shows the memory itself going).
+TEST_F(FrameStoreTest, FramesKeptWholeCountAsRoomForABigBrush) {
+    m_store->setBudget(std::int64_t(4) << 30);  // room to keep them all whole
+    Document doc(kVideoCanvas, Qt::white);
+    videoAnimation(doc, *m_store);
+    const std::int64_t frameBytes = 510 * std::int64_t(sizeof(Tile));  // a 1080p frame's tiles
+    // All but the frame in the stack and those the document keeps near the playhead.
+    EXPECT_GE(stroke_memory::givesWayBytes(), (kVideoFrames - 1 - FrameStore::kNearFrames) * frameBytes);
+    constexpr std::int64_t kRoom = std::int64_t(512) << 20;  // bytes free for the brush, the frames that can go aside
+    constexpr std::int64_t kSlack = std::int64_t(32) << 20;  // what the process holds wavers between two looks
+    stroke_memory::usableOverride() = stroke_memory::heldBytes() - stroke_memory::givesWayBytes() + kRoom;
+    const int withFrames = stroke_memory::sizeLimit(bigBrush(), kBrushCanvas).value_or(bigBrush().size);
+    const int alone = stroke_memory::largestSizeWithin(bigBrush(), kBrushCanvas, kRoom);  // as with nothing held
+    EXPECT_GE(estimateAt(withFrames), estimateAt(alone) - kSlack);
+    stroke_memory::usableOverride() = 0;
+}
+
+// A stroke that needs the room has the frames that can go let go of before it starts; those near the playhead stay, and the
+// others come back when next used.
+TEST_F(FrameStoreTest, ABigBrushLetsTheFarFramesGoAndTheyComeBack) {
+    m_store->setBudget(std::int64_t(4) << 30);
+    Document doc(kVideoCanvas, Qt::white);
+    videoAnimation(doc, *m_store);
+    stroke_memory::usableOverride() = stroke_memory::heldBytes();  // no room: the big brush needs the frames' memory
+    stroke_memory::makeRoomFor(bigBrush(), kBrushCanvas);  // as a stroke starts
     EXPECT_FALSE(frameHandle(doc, kVideoFrames - 1)->inMemory());
-    EXPECT_TRUE(frameHandle(doc, 1)->inMemory());  // near the playhead: stays
-    const int afterGoing = stroke_memory::sizeLimit(brush, brushCanvas).value_or(brush.size);
-    EXPECT_GE(estimate(afterGoing), estimate(alone) - kNearAndSlack);
+    EXPECT_TRUE(frameHandle(doc, 1)->inMemory());  // near the playhead
+    EXPECT_EQ(stroke_memory::givesWayBytes(), 0);
     ASSERT_TRUE(doc.goToFrame(kVideoFrames - 1));  // comes back
     EXPECT_EQ(doc.projection().pixel(100, 100), QColor::fromHsv((kVideoFrames - 1) * 10, 200, 200).rgba());
     stroke_memory::usableOverride() = 0;
@@ -438,7 +469,6 @@ TEST_F(FrameStoreTest, ScrubbingShowsPreviewsOfFramesOutOfMemoryAndReadsThemAtTh
     ASSERT_TRUE(doc.scrubTo(kFrames - 1));
     EXPECT_EQ(doc.beat(), 0);  // the frames stay as they were
     EXPECT_EQ(doc.shownBeat(), kFrames - 1);
-    EXPECT_FALSE(last->inMemory());
     EXPECT_TRUE(near(doc.displayImage().pixelColor(4, 4), frameColour(kFrames - 1)));
     doc.endScrub();
     EXPECT_EQ(doc.beat(), kFrames - 1);
@@ -461,8 +491,9 @@ namespace {
 // `frames` frames, each painted all over with grain of its own: distinct tiles, none shared.
 void grainyAnimation(Document& doc, int frames) {
     for (int f = 0; f < frames; ++f) {
-        if (f > 0)
+        if (f > 0) {
             ASSERT_TRUE(doc.newFrame());
+        }
         TiledImage* target = doc.paintTarget(doc.currentLayerId()).value();
         std::mt19937 random(static_cast<unsigned>(f));
         for (int ty = 0; ty < target->tilesY(); ++ty)
@@ -530,4 +561,57 @@ TEST_F(FrameStoreTest, AnEditOnEveryFrameOfALongAnimationStaysWithinTheBudget) {
     EXPECT_LE(most, budget + slack);
     m_store->waitForWork();
     EXPECT_LE(m_store->wholeBytes(), budget + slack);
+}
+
+TEST_F(FrameStoreTest, TheReadAheadHoldsWhatIsWantedAndLetsGoOfTheRest) {
+    std::vector<FrameHandle> handles;
+    for (unsigned i = 0; i < 3; ++i) {
+        std::vector<LayerNode> nodes;
+        nodes.push_back(paintedLayer(m_stack, 60 + i));
+        handles.push_back(handleOf(std::move(nodes)));
+    }
+    m_store->setBudget(1);
+    for (const FrameHandle& h : handles)
+        m_store->letGo(h);
+    FrameReadAhead ahead;
+    ahead.want({handles[0], handles[2]});
+    ahead.waitUntilRead();
+    EXPECT_TRUE(handles[0]->inMemory());
+    EXPECT_FALSE(handles[1]->inMemory());
+    EXPECT_TRUE(handles[2]->inMemory());
+    ahead.want({handles[2]});
+    EXPECT_FALSE(handles[0]->inMemory());  // let go of: the store keeps nothing past its budget
+    EXPECT_TRUE(handles[2]->inMemory());
+}
+
+TEST_F(FrameStoreTest, PlayingReadsTheBeatsAheadOfThePlayheadAndLetsGoAfter) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    m_store->setBudget(1);
+    m_store->waitForWork();
+    doc.waitForReadAhead();
+    ASSERT_FALSE(frameHandle(doc, kFrames - 1)->inMemory());  // past the frames near the playhead
+    doc.setPlaying(true);
+    doc.waitForReadAhead();
+    for (int f = 1; f < kFrames; ++f)
+        EXPECT_TRUE(frameHandle(doc, f)->inMemory()) << f;  // all within FrameReadAhead::kPlayAhead beats
+    doc.setPlaying(false);
+    doc.waitForReadAhead();
+    EXPECT_FALSE(frameHandle(doc, kFrames - 1)->inMemory());
+    EXPECT_TRUE(frameHandle(doc, 1)->inMemory());
+}
+
+TEST_F(FrameStoreTest, ABeatShownFromPreviewsGetsItsFramesAsTheyArrive) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    m_store->setBudget(1);
+    m_store->waitForWork();
+    doc.waitForReadAhead();
+    ASSERT_FALSE(frameHandle(doc, kFrames - 1)->inMemory());
+    ASSERT_TRUE(doc.scrubTo(kFrames - 1));  // as playback does when a beat's frames aren't read yet
+    EXPECT_EQ(doc.beat(), 0);
+    doc.waitForReadAhead();  // the read-ahead reads the shown beat's frames first; they take the previews' place
+    EXPECT_EQ(doc.beat(), kFrames - 1);
+    EXPECT_EQ(doc.shownBeat(), kFrames - 1);
+    EXPECT_EQ(doc.displayImage().pixelColor(4, 4).rgba(), frameColour(kFrames - 1).rgba());
 }

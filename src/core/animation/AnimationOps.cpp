@@ -1475,6 +1475,19 @@ LayerStack beatStack(const DocumentState& s, int beat) {
     return out;
 }
 
+std::vector<FrameHandle> handlesAt(const DocumentState& s, int beat) {
+    std::vector<FrameHandle> out;
+    for (const AnimationTrack& t : s.animation.tracks) {
+        if (t.hidden || !t.hasFrames())
+            continue;
+        const int frame = t.frameAtBeat(beat);
+        const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
+        if (frame != t.current && handle && std::ranges::find(out, handle) == out.end())
+            out.push_back(handle);
+    }
+    return out;
+}
+
 LayerStack frameStack(const DocumentState& s, int frame) {
     return beatStack(s, s.animation.startBeat(frame));
 }

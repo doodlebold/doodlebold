@@ -1,6 +1,7 @@
 #include "ui/animation/AnimationController.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/FrameReadAhead.h"
 #include "core/document/Document.h"
 #include "ui/FrameProgress.h"
 #include "ui/animation/FrameStrip.h"
@@ -25,6 +26,27 @@
 namespace doodlebold {
 
 namespace {
+
+// The export's frames read ahead of the encoder: those of the next FrameReadAhead::kPlayAhead beats it shows, held while they are
+// near, so memory stays bounded however long the animation (frames-off-memory design, part 5). `beats` is the plan's, in order.
+std::function<QImage(int)> readingAhead(const DocumentState& state, const std::vector<int>& beats, FrameReadAhead& ahead) {
+    return [&state, &beats, &ahead, at = std::size_t(0)](int beat) mutable {
+        while (at < beats.size() && beats[at] < beat)
+            ++at;
+        std::vector<FrameHandle> wanted;
+        int distinct = 0;  // a beat repeats in the plan for as long as its picture shows
+        for (std::size_t i = at; i < beats.size() && distinct < FrameReadAhead::kPlayAhead; ++i) {
+            if (i > at && beats[i] == beats[i - 1])
+                continue;
+            ++distinct;
+            for (const FrameHandle& h : animation_ops::handlesAt(state, beats[i]))
+                if (std::ranges::find(wanted, h) == wanted.end())
+                    wanted.push_back(h);
+        }
+        ahead.want(wanted);
+        return animation_ops::exportedBeat(state, beat);
+    };
+}
 
 // A copy, not a reference: an edit replaces the document's state, and with it the clip list a reference would point into.
 std::optional<SoundClip> soundClip(const Animation& a, int id) {
@@ -459,8 +481,10 @@ void AnimationController::stop() {
         return;
     m_playTimer.stop();
     m_sound->stop();
-    if (m_doc)
+    if (m_doc) {
+        m_doc->endScrub();  // a beat showing from previews is read, as a drag's end reads it
         m_doc->setPlaying(false);
+    }
     m_panel->setPlaying(false);
     emit playingChanged(false);
 }
@@ -488,11 +512,13 @@ void AnimationController::playTick() {
     playTo(beat);
 }
 
+// A beat whose frames aren't read yet shows from their previews and plays on, never waiting for the disk; they take the previews'
+// place as the read-ahead brings them (Document::scrubTo).
 void AnimationController::playTo(int beat) {
     if (beat == m_beat)
         return;
     m_beat = beat;
-    (void)m_doc->goToBeat(beat);
+    (void)m_doc->scrubTo(beat);
     showBeat(beat);
 }
 
@@ -845,9 +871,10 @@ bool AnimationController::exportVideo() {
     std::atomic<bool> finished{false};
     AnimationExportResult result;
     const FfmpegTools& tools = *ffmpeg;
+    FrameReadAhead ahead;
     std::thread worker([&] {
         result = exportAnimation(
-            tools, plan, settings, audio, [&](int beat) { return animation_ops::exportedBeat(state, beat); },
+            tools, plan, settings, audio, readingAhead(state, plan.beats, ahead),
             [&](int n, int) {
                 done = n;
                 return !cancel.load();

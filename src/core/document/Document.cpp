@@ -1,6 +1,7 @@
 #include "core/document/Document.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/FrameReadAhead.h"
 #include "core/animation/FrameStore.h"
 
 #include "core/document/DocumentCommands.h"
@@ -13,6 +14,7 @@
 #include "core/timelapse/TimelapseRecorder.h"
 #include "core/util/StrokesPainting.h"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QPainter>
 #include <QTimer>
@@ -133,7 +135,7 @@ Document::Document(DocumentContent content, QObject* parent)
         m_view = *content.view;
     animation_ops::normalize(m_state);
     rebuildUnderlay();
-    keepNearFrames();
+    readAhead();
     m_undo.setUndoLimit(undoSteps());
     m_frameTimer = new QTimer(this);
     m_frameTimer->setInterval(kStrokeFrameMs);
@@ -153,6 +155,7 @@ Document::Document(DocumentContent content, QObject* parent)
 }
 
 Document::~Document() {
+    m_readAhead.reset();  // its reader ended first: it tells this canvas of each frame it reads
     // The undo stack empties itself when it goes (and says so): by then there must be nothing left to record into.
     disconnect(&m_undo, nullptr, this, nullptr);
     m_recorder.reset();
@@ -464,7 +467,7 @@ void Document::installState(DocumentState s) {
         invalidate(area);
     }
     rebuildUnderlay();
-    keepNearFrames();
+    readAhead();
     emit layersChanged();
     emit animationChanged();
     if (playhead(m_state.animation) != oldPlayhead)
@@ -477,24 +480,66 @@ void Document::installState(DocumentState s) {
         emit maskTargetChanged(m_state.maskTarget);
 }
 
-// The frames near the playhead on every shown track stay in memory (FrameStore::kNearFrames, or as far as the onion skins reach
-// where that is more), so stepping to the next frame never waits for the frame store to read one back.
-void Document::keepNearFrames() {
+// What the read-ahead holds in memory, the most urgent first (frames-off-memory design, part 5): the frames of the beat the canvas
+// shows, which a scrub or playback showing previews waits for; while playing, those of the next FrameReadAhead::kPlayAhead beats
+// in play order; then each shown track's frames near its frame there (FrameStore::kNearFrames, or as far as the onion skins reach
+// where that is more), nearest first, so stepping to the next frame finds it read. Only with a frame store: without one every
+// frame is in memory.
+void Document::readAhead() {
     if (!FrameStore::shared()) {
-        m_nearFrames.clear();
+        m_readAhead.reset();
         return;
     }
+    if (!m_readAhead)
+        m_readAhead = std::make_unique<FrameReadAhead>([this] {
+            if (QCoreApplication::instance())  // without one (core tests), waitForReadAhead handles the arrivals
+                QMetaObject::invokeMethod(this, &Document::framesArrived, Qt::QueuedConnection);
+        });
     const Animation& a = m_state.animation;
-    const int reach = std::max({FrameStore::kNearFrames, a.view.onionBefore, a.view.onionAfter});
-    std::vector<FrameLease> near;
-    for (const AnimationTrack& t : a.tracks) {
-        if (t.hidden || !t.hasFrames() || t.current < 0)
-            continue;
-        for (int f = std::max(0, t.current - reach); f <= std::min(t.frameCount() - 1, t.current + reach); ++f)
-            if (const FrameHandle& handle = t.frames[static_cast<std::size_t>(f)].layers)
-                near.push_back(handle->read());
+    const int shown = shownBeat();
+    std::vector<FrameHandle> wanted = animation_ops::handlesAt(m_state, shown);
+    const auto add = [&wanted](const FrameHandle& h) {
+        if (h && std::ranges::find(wanted, h) == wanted.end())
+            wanted.push_back(h);
+    };
+    if (m_playing) {
+        const int first = a.playFirst(), last = a.playLast();
+        for (int ahead = 1, beat = shown; ahead <= FrameReadAhead::kPlayAhead; ++ahead) {
+            beat = beat >= last ? (a.loop ? first : last) : beat + 1;
+            for (const FrameHandle& h : animation_ops::handlesAt(m_state, beat))
+                add(h);
+        }
     }
-    m_nearFrames = std::move(near);
+    const int reach = std::max({FrameStore::kNearFrames, a.view.onionBefore, a.view.onionAfter});
+    for (int d = 1; d <= reach; ++d)
+        for (const AnimationTrack& t : a.tracks) {
+            if (t.hidden || !t.hasFrames())
+                continue;
+            const int at = t.frameAtBeat(shown);
+            for (const int f : {at - d, at + d})
+                if (f >= 0 && f < t.frameCount() && f != t.current)
+                    add(t.frames[static_cast<std::size_t>(f)].layers);
+        }
+    m_readAhead->want(wanted);
+}
+
+void Document::waitForReadAhead() {
+    if (m_readAhead)
+        m_readAhead->waitUntilRead();
+    framesArrived();
+}
+
+// A frame the read-ahead held arrived: where the canvas shows the beat from previews (a scrub, or playback ahead of the reads)
+// and all its frames are in memory now, they take the previews' place (decided 2026-12-13).
+void Document::framesArrived() {
+    if (m_scrubBeat < 0 || !inMemoryAt(m_scrubBeat) || m_painting)
+        return;
+    const int beat = std::exchange(m_scrubBeat, -1);
+    m_scrubPicture = QImage();
+    (void)goToBeat(beat);
+    m_display.invalidate(rect());
+    emit imageChanged(rect());
+    emit shownBeatChanged();
 }
 
 void Document::restoreState(const DocumentState& s) {
@@ -1083,6 +1128,7 @@ void Document::setPlaying(bool playing) {
         return;
     m_playing = playing;
     rebuildUnderlay();
+    readAhead();
 }
 
 void Document::setVideoPicture(const QImage& picture, std::shared_ptr<const TiledImage> tiles) {
@@ -1143,6 +1189,7 @@ EditResult<> Document::scrubTo(int beat) {
         return EditResult<>::failure(EditError::NoChange);
     m_scrubBeat = beat;
     m_scrubPicture = previewPicture(beat);
+    readAhead();  // its frames first: they replace the previews as they arrive
     emit imageChanged(rect());
     emit shownBeatChanged();
     return {};
