@@ -243,8 +243,23 @@ std::int64_t FrameStore::diskBytes() const {
 }
 
 void FrameStore::setShared(std::shared_ptr<FrameStore> store) {
-    const std::scoped_lock lock(s_sharedMutex);
-    s_shared = std::move(store);
+    const std::weak_ptr<FrameStore> weak = store;
+    {
+        const std::scoped_lock lock(s_sharedMutex);
+        s_shared = std::move(store);
+    }
+    if (weak.expired()) {
+        stroke_memory::setGivesWay({});
+        return;
+    }
+    stroke_memory::setGivesWay({[weak] {
+                                    const std::shared_ptr<FrameStore> s = weak.lock();
+                                    return s ? s->reclaimableBytes() : 0;
+                                },
+                                [weak] {
+                                    if (const std::shared_ptr<FrameStore> s = weak.lock())
+                                        s->giveWay();
+                                }});
 }
 
 std::shared_ptr<FrameStore> FrameStore::shared() {
@@ -333,6 +348,50 @@ void FrameStore::trim() {
     }
     if (!chosen.empty())
         send([] { stroke_memory::giveBackFreed(); });  // on the writer, rather than a thread of its own each time
+}
+
+std::vector<FrameHandle> FrameStore::packedResidents() const {
+    std::vector<FrameHandle> out;
+    const std::scoped_lock lock(m_mutex);
+    for (const Resident& r : m_lru)
+        if (r.packed)
+            if (FrameHandle handle = r.handle.lock())
+                out.push_back(std::move(handle));
+    return out;  // let go of after the lock (trim says why)
+}
+
+std::int64_t FrameStore::reclaimableBytes() const {
+    const std::vector<FrameHandle> handles = packedResidents();
+    std::size_t tiles = 0;
+    for (const FrameHandle& handle : handles) {
+        const std::scoped_lock lock(handle->m_mutex);
+        if (!handle->m_resident || handle->m_resident.use_count() != 1)
+            continue;  // held by someone besides the store
+        std::vector<const LayerNode*> layers;
+        walk(*handle->m_resident, layers);
+        for (const LayerNode* n : layers)
+            for (const auto& [coord, tile] : n->pixels.tiles())
+                tiles += tile && tile.use_count() == 1;
+    }
+    return tileBytes(tiles);
+}
+
+void FrameStore::giveWay() {
+    const std::vector<FrameHandle> handles = packedResidents();
+    for (const FrameHandle& handle : handles) {
+        const std::scoped_lock lock(handle->m_mutex);
+        if (!handle->m_resident || handle->m_resident.use_count() != 1)
+            continue;
+        {
+            const std::scoped_lock storeLock(m_mutex);
+            if (const auto it = m_residentAt.find(handle.get()); it != m_residentAt.end()) {
+                release(*it->second);
+                m_lru.erase(it->second);
+                m_residentAt.erase(it);
+            }
+        }
+        handle->m_resident.reset();
+    }
 }
 
 void FrameStore::letGo(const FrameHandle& handle) {

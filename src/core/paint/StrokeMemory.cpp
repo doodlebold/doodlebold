@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -283,12 +284,54 @@ std::optional<int> sizeLimit(const BrushSettings& settings, QSize canvas) {
     const std::int64_t usable = usableOrOverride();
     if (usable <= 0 || !keepBrushesWithin().load())
         return std::nullopt;
-    int size = largestSizeWithin(settings, canvas, usable - heldBytes());
+    const std::int64_t givesWay = givesWayBytes();
+    int size = largestSizeWithin(settings, canvas, usable - heldBytes() + givesWay);
     if (size < settings.size && freedSinceGivenBack().exchange(false)) {
         giveBackFreed();
-        size = largestSizeWithin(settings, canvas, usable - heldBytes());
+        size = largestSizeWithin(settings, canvas, usable - heldBytes() + givesWay);
     }
     return size < settings.size ? std::optional(size) : std::nullopt;
+}
+
+namespace {
+
+std::mutex& givesWayMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+GivesWay& givesWayHook() {
+    static GivesWay hook;  // under givesWayMutex
+    return hook;
+}
+
+GivesWay currentGivesWay() {
+    const std::scoped_lock lock(givesWayMutex());
+    return givesWayHook();
+}
+
+}
+
+void setGivesWay(GivesWay givesWay) {
+    const std::scoped_lock lock(givesWayMutex());
+    givesWayHook() = std::move(givesWay);
+}
+
+std::int64_t givesWayBytes() {
+    const GivesWay hook = currentGivesWay();
+    return hook.bytes ? hook.bytes() : 0;
+}
+
+void makeRoomFor(const BrushSettings& settings, QSize canvas) {
+    const std::int64_t usable = usableOrOverride();
+    if (usable <= 0 || estimateBytes(settings, canvas) <= usable - heldBytes())
+        return;
+    const GivesWay hook = currentGivesWay();
+    if (!hook.letGo)
+        return;
+    hook.letGo();
+    giveBackFreed();  // what was let go counts as held until it is
+    freedSinceGivenBack() = false;
 }
 
 void strokeEnded() {

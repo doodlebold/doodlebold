@@ -92,11 +92,19 @@ public:
     std::int64_t packedBytes() const;  // packed tiles kept in RAM
     std::int64_t diskBytes() const;    // packed tiles in the store's files
 
-    // The store new handles go to (FrameLayers::make); none: every frame stays in memory.
+    // The store new handles go to (FrameLayers::make); none: every frame stays in memory. The shared store's frames give way to
+    // brushes (stroke_memory::setGivesWay): reclaimableBytes() and giveWay().
     static void setShared(std::shared_ptr<FrameStore> store);
     static std::shared_ptr<FrameStore> shared();
     // Deletes the folders under `root` of runs that ended without closing.
     static void removeLeftovers(const QString& root);
+
+    // The layers of the frames kept whole that could go at once, and letting go of them, for a stroke that needs the room: those
+    // packed already that nobody else holds (not near the playhead, not loaded in the stack, not being read). Counted by their
+    // tiles that no other handle shares, so a little under what going frees. A frame not packed yet can't go: one made just
+    // before a stroke, since the store packs nothing while one paints.
+    std::int64_t reclaimableBytes() const;
+    void giveWay();
 
     // For tests and benches: until every packing and write asked for so far is done; and a handle packed if need be and let go
     // of at once (its layers stay in memory only while someone holds them).
@@ -125,6 +133,7 @@ private:
     // Lets go of the layers of the handles used least recently, past the budget, among those packed.
     void trim();
     void release(const Resident& r);  // under m_mutex
+    std::vector<FrameHandle> packedResidents() const;
 
     void packLater(std::weak_ptr<const FrameLayers> handle);
     void packNow(const FrameHandle& handle);

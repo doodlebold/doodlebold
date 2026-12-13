@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 // How much memory a stroke may hold, so a stroke too large for the machine is limited instead of the app being killed mid-stroke
@@ -62,5 +63,18 @@ int largestSizeWithin(const BrushSettings& settings, QSize canvas, std::int64_t 
 // strokes before it left.
 std::optional<int> sizeLimit(const BrushSettings& settings, QSize canvas);
 void strokeEnded();
+
+// Memory the process holds that is let go of when a stroke needs it (the decision of 2026-12-13: animation frames give way to
+// brushes; FrameStore sets it): how much could go now, and letting go of it. A brush's limit counts it as free (sizeLimit).
+// None by default.
+struct GivesWay {
+    std::function<std::int64_t()> bytes;
+    std::function<void()> letGo;
+};
+void setGivesWay(GivesWay givesWay);
+std::int64_t givesWayBytes();
+// Before a stroke, on the thread that starts it, never during one: if `settings` doesn't fit in what is free, what gives way lets
+// go of its memory and that is handed back to the system, so the stroke has all the room its limit counted on.
+void makeRoomFor(const BrushSettings& settings, QSize canvas);
 
 }

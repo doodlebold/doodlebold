@@ -1,6 +1,7 @@
 #include "core/animation/FrameStore.h"
 #include "core/animation/FrameTileCodec.h"
 #include "core/document/Document.h"
+#include "core/paint/StrokeMemory.h"
 
 #include <QDir>
 #include <QFile>
@@ -301,4 +302,50 @@ TEST_F(FrameStoreTest, AFrameReadBackOnAnotherThreadIsSafe) {
     for (std::thread& t : threads)
         t.join();
     EXPECT_EQ(read, 16);
+}
+
+// Frames give way to brushes (decided 2026-12-13): a big brush gets as much room with a long animation open as without it, and
+// the frames come back when they are next used.
+TEST_F(FrameStoreTest, FramesKeptWholeGiveWayToABigBrush) {
+    constexpr std::int64_t kRoom = std::int64_t(512) << 20;    // bytes free for the brush before the animation
+    constexpr std::int64_t kNearAndSlack = std::int64_t(96) << 20;  // the frames near the playhead stay, and what the process holds wavers
+    constexpr int kVideoFrames = 32;  // 1080p pictures: 16 MB each kept whole, 512 MB in all
+    const QSize brushCanvas(16000, 16000);  // a canvas a brush's estimate reaches hundreds of MB on
+    BrushSettings brush = defaultSettings(ToolType::Brush);
+    brush.size = BrushSettings::kMaxSize;
+    stroke_memory::giveBackFreed();
+    stroke_memory::usableOverride() = stroke_memory::heldBytes() + kRoom;
+    const int alone = stroke_memory::sizeLimit(brush, brushCanvas).value_or(brush.size);
+    m_store->setBudget(std::int64_t(4) << 30);  // room to keep them all whole
+    constexpr QSize kVideoCanvas(1920, 1080);
+    Document doc(kVideoCanvas, Qt::white);
+    for (int f = 0; f < kVideoFrames; ++f) {
+        if (f > 0)
+            ASSERT_TRUE(doc.newFrame());
+        QImage picture(kVideoCanvas, QImage::Format_RGBA8888_Premultiplied);
+        picture.fill(QColor::fromHsv(f * 10, 200, 200));
+        picture.setPixelColor(f, f, Qt::black);
+        TiledImage* target = doc.paintTarget(doc.currentLayerId()).value();
+        target->writeImage(picture, QPoint(0, 0));
+        for (const auto& [coord, tile] : target->tiles())  // every tile its own, as a video's are
+            target->setTile(coord.x, coord.y, std::make_shared<Tile>(*tile));
+    }
+    ASSERT_TRUE(doc.goToFrame(0));
+    m_store->waitForWork();
+    stroke_memory::giveBackFreed();
+    const auto estimate = [&](int size) {
+        BrushSettings at = brush;
+        at.size = size;
+        return stroke_memory::estimateBytes(at, brushCanvas);
+    };
+    const int withFrames = stroke_memory::sizeLimit(brush, brushCanvas).value_or(brush.size);
+    EXPECT_GE(estimate(withFrames), estimate(alone) - kNearAndSlack);
+    stroke_memory::makeRoomFor(brush, brushCanvas);  // as a stroke starts
+    EXPECT_FALSE(frameHandle(doc, kVideoFrames - 1)->inMemory());
+    EXPECT_TRUE(frameHandle(doc, 1)->inMemory());  // near the playhead: stays
+    const int afterGoing = stroke_memory::sizeLimit(brush, brushCanvas).value_or(brush.size);
+    EXPECT_GE(estimate(afterGoing), estimate(alone) - kNearAndSlack);
+    ASSERT_TRUE(doc.goToFrame(kVideoFrames - 1));  // comes back
+    EXPECT_EQ(doc.projection().pixel(100, 100), QColor::fromHsv((kVideoFrames - 1) * 10, 200, 200).rgba());
+    stroke_memory::usableOverride() = 0;
 }

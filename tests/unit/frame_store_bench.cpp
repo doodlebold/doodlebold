@@ -149,8 +149,15 @@ int main(int argc, char** argv) {
                 stroke(doc, QColor::fromHsv(f % 360, 255, 255));
         }
         (void)doc.goToFrame(0);
-        if (store)
+        if (store) {
+            // How much of what is kept whole could give way to a brush at once, before and after the store catches up: a frame
+            // not packed yet can't go.
+            std::printf("  could give way to a brush: %.0f MB of %.0f MB kept whole, as the last frame is made\n",
+                        double(store->reclaimableBytes()) / kBytesPerMB, double(store->wholeBytes()) / kBytesPerMB);
             store->waitForWork();
+            std::printf("  could give way to a brush: %.0f MB of %.0f MB kept whole, once all are packed\n",
+                        double(store->reclaimableBytes()) / kBytesPerMB, double(store->wholeBytes()) / kBytesPerMB);
+        }
         const double makeS = std::chrono::duration<double>(Clock::now() - made).count();
         const double held = heldMB() - atStart;
         std::printf("%s%s, %d frames of 1920 x 1080, %s: made in %.1f s; the process holds %.0f MB more (%.2f MB a frame)\n",
