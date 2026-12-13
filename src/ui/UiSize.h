@@ -20,13 +20,22 @@ inline constexpr QSize kMainWindowLeast[] = {{381, 441},  {570, 621},   {693, 74
 static_assert(std::size(kMainWindowLeast) == std::size(AppOptions::kUiSizes));
 
 // Room left in the work area for the window's own title bar, which the desktop draws outside the window, logical px: about what
-// Windows 11 and KDE give one (30 to 32). With it a 1440 x 900 screen gets 90 %: at 100 % its window is 817 px tall there,
-// leaving 3 px of the 852 with the title bar, and on a narrower screen 849, which doesn't fit.
+// Windows 11 and KDE give one (30 to 32). Qt reports a window's frame only once the window shows, after the size is picked, so it
+// is a named allowance. With it a 1440 x 900 screen gets 90 %: at 100 % its window is 817 px tall at the width it opens at, which
+// would leave 3 px of the 852 with the title bar, and 849 at its least width, which doesn't fit. The rule counts the worst width
+// and doesn't take the 3 px: some desktops draw title bars taller than 32 px.
 inline constexpr int kTitleBarRoom = 32;  // ui-tokens: allow: the desktop's title bar, not drawn by Doodlebold
 
-// The largest listed size up to 100 % (the interface as designed) whose main window, with its title bar, fits `workArea`; the
-// smallest listed size when none fits.
-int automatic(const QSize& workArea);
+// The screen height, logical px, up to which the automatic size is at most 100 %; above it the interface keeps the share of the
+// screen it has on a screen this tall (the largest listed size up to 100 % x height / 1440). 1440 is the tallest screen commonly
+// used at 100 %, so 1440p and 2560 x 1600 stay at 100 %, while a 4K screen at 100 % gets 150 % (2160 / 1440) and 5K 200 %,
+// where 100 % would look small. Chosen from pictures of the main window on 4K at 100, 150 and 200 %; a lower height (1080) would
+// give 4K 200 % and lift 1440p to 125 %.
+inline constexpr int kLargestScreenAtFullSize = 1440;  // ui-tokens: allow: a screen's height, not a size in the interface
+
+// The largest listed size whose main window, with its title bar, fits `workArea`, and no larger than the screen's height allows
+// (kLargestScreenAtFullSize); the smallest listed size when none fits.
+int automatic(const QSize& workArea, const QSize& screen);
 // The same for a screen.
 int automatic(const QScreen* screen);
 
