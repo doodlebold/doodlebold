@@ -22,6 +22,13 @@ using Theme::Token;
 // The window buttons' glyphs, px at 100 %: half a glyph's side, and the step by which the restore glyph's two squares are offset.
 constexpr Theme::PxF kGlyphHalf{4.0};  // component metric, described above
 constexpr Theme::PxF kGlyphStep{2.0};  // component metric, described above
+// The fields' chevrons, px at 100 % from their middle (component metrics): a combo box's arrow, half its width, how far its
+// ends sit above the middle and its point below; a spin box's up and down arrows, half their width and half their height.
+constexpr Theme::PxF kComboChevronHalf{3.5};  // component metric, described above
+constexpr Theme::PxF kComboChevronRise{1.5};  // component metric, described above
+constexpr Theme::PxF kComboChevronDrop{2.0};  // component metric, described above
+constexpr Theme::PxF kSpinChevronHalf{3.0};   // component metric, described above
+constexpr Theme::PxF kSpinChevronRise{1.5};   // component metric, described above
 // QProgressDialog's own least width, px at 100 % (Qt's, in its size hint): its text's margin is at most a tenth of the dialog's
 // width, so the width follows the UI size for the margin to.
 constexpr Theme::Px kProgressLeastWidth{200};  // component metric, described above
@@ -219,8 +226,8 @@ void DoodleboldStyle::drawComplexControl(ComplexControl control, const QStyleOpt
                 chevron.setJoinStyle(Qt::RoundJoin);
                 painter->setPen(chevron);
                 painter->setBrush(Qt::NoBrush);
-                const double s = Theme::uiScale();  // the chevron is drawn in 100 % px about its middle
-                painter->drawPolyline(QPolygonF({c + s * QPointF(-3.5, -1.5), c + s * QPointF(0, 2), c + s * QPointF(3.5, -1.5)}));
+                const double half = kComboChevronHalf, rise = kComboChevronRise;
+                painter->drawPolyline(QPolygonF({c + QPointF(-half, -rise), c + QPointF(0, kComboChevronDrop), c + QPointF(half, -rise)}));
             }
             painter->restore();
             return;
@@ -252,9 +259,8 @@ void DoodleboldStyle::drawComplexControl(ComplexControl control, const QStyleOpt
                 painter->setPen(chevron);
                 const QPointF c = area.center();
                 const double d = up ? -1.0 : 1.0;
-                const double s = Theme::uiScale();  // the chevron is drawn in 100 % px about its middle
-                painter->drawPolyline(
-                    QPolygonF({c + s * QPointF(-3, -1.5 * d), c + s * QPointF(0, 1.5 * d), c + s * QPointF(3, -1.5 * d)}));
+                const double half = kSpinChevronHalf, rise = kSpinChevronRise;
+                painter->drawPolyline(QPolygonF({c + QPointF(-half, -rise * d), c + QPointF(0, rise * d), c + QPointF(half, -rise * d)}));
             }
             painter->restore();
             return;
