@@ -221,10 +221,14 @@ QString LayerStack::nextLayerName() const {
     QSet<QString> used;
     forEach([&used](const LayerNode& n) { used.insert(n.props.name); });
     for (int i = 1;; ++i) {
-        const QString name = QStringLiteral("Layer%1").arg(i);
+        const QString name = layerName(i);
         if (!used.contains(name))
             return name;
     }
+}
+
+QString LayerStack::layerName(int number) {
+    return QStringLiteral("Layer%1").arg(number);
 }
 
 QString LayerStack::nextTextName() const {

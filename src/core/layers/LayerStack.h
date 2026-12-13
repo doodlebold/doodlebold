@@ -113,6 +113,7 @@ public:
     void forEach(const std::function<void(const LayerNode&)>& f) const;
     int layerCount() const;
     QString nextLayerName() const;
+    static QString layerName(int number);  // the default name of the layer numbered so: "Layer1", "Layer2" …
     QString nextFolderName() const;
     QString nextTextName() const;
 

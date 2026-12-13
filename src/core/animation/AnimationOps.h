@@ -33,8 +33,8 @@ EditResult<> goToBeat(DocumentState& s, int beat);
 // A frame of any track: the track becomes current and its frame's layer the current layer (when the track is shown).
 EditResult<> goToCell(DocumentState& s, int track, int frame);
 
-// New Frame: after the current track's frame at the playhead, with empty layers named and set like that frame's own (one empty
-// layer if it has none); the playhead goes to it. Returns its index.
+// New Frame: after the current track's frame at the playhead, with one empty layer named as a frame's first ("Layer1"); the
+// playhead goes to it. Returns its index.
 EditResult<int> newFrame(DocumentState& s);
 // Copies of the current track's frames (in their order) after the last of them; the playhead goes to the copy of the frame
 // it was on, or else to the first copy. Returns its index.
@@ -81,7 +81,8 @@ EditResult<> moveFrameGroups(DocumentState& s, const std::vector<FrameMove>& mov
 // isn't a drawn track; LastShownTrack if only hidden drawn tracks would be left; NoSuchFrame with no frames.
 EditResult<> moveFramesToTrack(DocumentState& s, const std::vector<FrameMove>& from, int track, int to);
 
-// + Track: a frames track above the current track, one frame with one empty layer; it becomes current. Returns its index.
+// + Track: a frames track above the current track, one frame with one empty layer named as New Frame names it; it becomes
+// current. Returns its index.
 EditResult<int> addTrack(DocumentState& s);
 // Duplicate Track: a drawn track's copy above it, every frame's layers copied (new ids, the same pixels) with its holds; it
 // becomes current, unlocked. Returns its index. NoSuchTrack for a sound or the video track.

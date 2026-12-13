@@ -1684,14 +1684,14 @@ TEST_F(TimelineUiTest, ThePickedLayerStaysSelectedAfterPaintingAndSwitchingFrame
     click(panel()->ruler(), QPoint(panel()->ruler()->xOfBeat(0) + 2, 10));
     settle();
     EXPECT_EQ(selectedName(), QStringLiteral("Layer2"));
-    // A new frame made from here starts on its copy of Layer2, not on its top layer.
+    // A new frame made from here has one layer of its own, chosen in the list.
     use(panel(), "timelineNewFrame");
     settle();
     EXPECT_EQ(doc->currentFrame(), 1);
     const AnimationTrack& t = doc->animation().tracks[0];
-    ASSERT_EQ(t.layers.size(), 3u);
-    EXPECT_EQ(doc->currentLayerId(), t.layers[1]);  // the middle one, as Layer2 is
-    EXPECT_EQ(model->layerAt(tree->currentIndex()), t.layers[1]);
+    ASSERT_EQ(t.layers.size(), 1u);
+    EXPECT_EQ(doc->currentLayerId(), t.layers[0]);
+    EXPECT_EQ(model->layerAt(tree->currentIndex()), t.layers[0]);
 }
 
 // The redesigned layout: the top bar's Timeline menu, undo and redo,
@@ -2761,4 +2761,27 @@ TEST_F(TimelineUiTest, FramesDraggedOntoAnotherTracksRowMoveThere) {
     EXPECT_EQ(frameIdsOf(doc, 0), (std::vector<int>{upper[0], lower[1], lower[0]}));
     ASSERT_TRUE(doc->undo());
     EXPECT_EQ(doc->animation().trackCount(), 2);
+}
+
+// New Frame and + Track give a frame one empty layer, named as a frame's first; Duplicate Frame copies every layer.
+TEST_F(TimelineUiTest, ANewFrameAndANewTracksFrameHaveOneLayer) {
+    showTimeline();
+    ASSERT_TRUE(doc->addLayer());
+    ASSERT_TRUE(doc->addLayer());  // three layers in the first frame
+    ASSERT_EQ(animation_ops::ownLayers(doc->state(), 0).size(), 3u);
+    use(panel(), "timelineNewFrame");
+    settle();
+    const auto made = animation_ops::ownLayers(doc->state(), 1);
+    ASSERT_EQ(made.size(), 1u);
+    EXPECT_EQ(made.front()->props.name, QStringLiteral("Layer1"));
+    EXPECT_TRUE(made.front()->pixels.isEmpty());
+    ASSERT_TRUE(doc->goToFrame(0));
+    use(panel(), "timelineDuplicate");
+    settle();
+    EXPECT_EQ(animation_ops::ownLayers(doc->state(), 1).size(), 3u);
+    use(panel(), "timelineAddTrackButton");
+    settle();
+    const auto first = animation_ops::ownLayers(doc->state(), doc->currentTrack(), 0);
+    ASSERT_EQ(first.size(), 1u);
+    EXPECT_EQ(first.front()->props.name, QStringLiteral("Layer1"));
 }
