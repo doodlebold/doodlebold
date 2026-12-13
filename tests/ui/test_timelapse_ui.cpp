@@ -507,7 +507,7 @@ protected:
 
 const QString kName = QStringLiteral("sky.doodle");
 
-void paintFramed(Document& doc, double y, int frames, const QColor& colour, int size) {
+void paintFramed(Document& doc, double y, int frames, const QColor& colour, int size, bool leadIn = false) {
     StrokeController stroke(&doc);
     BrushSettings st = defaultSettings(ToolType::Pencil);
     st.size = size;
@@ -516,6 +516,12 @@ void paintFramed(Document& doc, double y, int frames, const QColor& colour, int 
     // paint.
     stroke.add(at(7.5, y));
     stroke.add(at(10, y));
+    // With a lead-in, two more samples before the first frame: the held-back ones are laid by then, so every frame from the
+    // first adds a stretch of stroke rather than the first two showing only its starting dot.
+    if (leadIn) {
+        stroke.add(at(10 + 1900.0 / frames / 3, y));
+        stroke.add(at(10 + 2 * 1900.0 / frames / 3, y));
+    }
     for (int i = 1; i <= frames; ++i) {
         stroke.add(at(10 + i * 1900.0 / frames, y));
         doc.captureStrokeFrame();
@@ -523,11 +529,11 @@ void paintFramed(Document& doc, double y, int frames, const QColor& colour, int 
     stroke.finish();
 }
 
-std::shared_ptr<const Timelapse> framedRecording(int strokes, int frames, bool undoOne = false) {
+std::shared_ptr<const Timelapse> framedRecording(int strokes, int frames, bool undoOne = false, bool leadIn = false) {
     Document doc(QSize(2000, 1000), Qt::white);
     doc.startRecording();
     for (int i = 0; i < strokes; ++i)
-        paintFramed(doc, 60 + 120.0 * (i % 7), frames, QColor::fromHsv((i * 53) % 360, 230, 235), 70);
+        paintFramed(doc, 60 + 120.0 * (i % 7), frames, QColor::fromHsv((i * 53) % 360, 230, 235), 70, leadIn);
     if (undoOne) {
         EXPECT_TRUE(doc.undo());
     }
@@ -731,7 +737,8 @@ TEST_F(ExportTimelapseDialogTest, PlayShowsTheVideoInThePreview) {
 }
 
 TEST_F(ExportTimelapseDialogTest, StrokesDrawInFrameByFrame) {
-    ExportTimelapseDialog dialog(framedRecording(1, 8), kName, QString());
+    // Led in, so its second frame adds a stretch the preview shows at any UI size (without, it added one pixel at 100 %).
+    ExportTimelapseDialog dialog(framedRecording(1, 8, false, true), kName, QString());
     child<QSpinBox>(&dialog, "timelapseHoldSeconds")->setValue(0);
     auto* preview = child<QLabel>(&dialog, "timelapsePreview");
     const auto redPixels = [&] {
