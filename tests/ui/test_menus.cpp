@@ -502,7 +502,7 @@ TEST_F(MenuTest, TheSavedLayoutLeavesTheQuickBarOut) {
         window->resize(width, 900);
         QCoreApplication::processEvents();
         ASSERT_TRUE(window->close());
-        const QByteArray state = AppOptions::settings().value(QStringLiteral("layout/state")).toByteArray();
+        const QByteArray state = AppOptions::settings().value(MainWindow::layoutKey(QStringLiteral("layout/state"))).toByteArray();
         EXPECT_FALSE(state.isEmpty());
         EXPECT_FALSE(state.contains(name)) << "width " << width;
         window = std::make_unique<MainWindow>();

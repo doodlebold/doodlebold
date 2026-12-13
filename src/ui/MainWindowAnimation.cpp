@@ -38,9 +38,9 @@ void MainWindow::buildTimeline() {
     if (auto* title = card->findChild<QLabel*>(QStringLiteral("cardTitle")))
         title->hide();
     m_tabs->setTimelinePanel(card);
-    // A height saved at another UI size is left out, as the panels' sizes are (layoutSavedAtThisUiSize).
-    const int savedHeight = app_identity::settings().value(kTimelineHeightKey, int(DocumentTabs::kDefaultTimelineHeight)).toInt();
-    m_tabs->setTimelineHeight(layoutSavedAtThisUiSize() ? savedHeight : int(DocumentTabs::kDefaultTimelineHeight));
+    // Kept for each UI size, as the panels' sizes are (layoutKey).
+    m_tabs->setTimelineHeight(
+        app_identity::settings().value(layoutKey(kTimelineHeightKey), int(DocumentTabs::kDefaultTimelineHeight)).toInt());
     // Maximised, the timeline takes all the room the canvases leave (the splitter keeps their least height); back, the height
     // it had. Not saved as the timeline's height.
     connect(panel, &TimelinePanel::maximizeToggled, this, [this, before = std::make_shared<int>(0)](bool maximized) {
@@ -53,7 +53,7 @@ void MainWindow::buildTimeline() {
     });
     connect(m_tabs, &DocumentTabs::timelineResized, this, [](int height) {
         QSettings settings = app_identity::settings();
-        settings.setValue(kTimelineHeightKey, height);
+        settings.setValue(layoutKey(kTimelineHeightKey), height);
     });
     m_animation = new AnimationController(panel, [this](bool ask) { return m_timelapse->tools(ask); }, this, this);
     connect(m_animation, &AnimationController::message, this, [this](const QString& text) { statusBar()->showMessage(text, 4000); });

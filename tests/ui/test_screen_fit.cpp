@@ -230,11 +230,14 @@ TEST(ScreenFit, EveryWindowAndDialog) {
     test::applyTheme();
     Report report(path);
 
-    // The main window restarted after the UI size changed, maximised and not: its layout was saved at another size, so its
-    // sizes are left out (MainWindow::restoreLayout) and the window opens as at a first start, or maximised. Any size but this
+    // The main window restarted after the UI size changed, maximised and not: its layout was saved at another size, and this
+    // size has none of its own (MainWindow::layoutKey), so the window opens as at a first start, or maximised. Any size but this
     // run's will do: 100 %, or the largest when the run is at 100.
-    const int otherUiSize = Theme::uiSize() == AppOptions::kDefaultUiSize ? AppOptions::kMostUiSize : AppOptions::kDefaultUiSize;
+    const int runUiSize = Theme::uiSize();
+    const int otherUiSize = runUiSize == AppOptions::kDefaultUiSize ? AppOptions::kMostUiSize : AppOptions::kDefaultUiSize;
     for (const bool maximised : {false, true}) {
+        Theme::setUiSize(otherUiSize);
+        test::applyTheme();
         {
             MainWindow before;
             if (maximised)
@@ -244,14 +247,15 @@ TEST(ScreenFit, EveryWindowAndDialog) {
             settle();
             before.close();  // saves the layout
         }
-        AppOptions::settings().setValue(QStringLiteral("layout/uiSize"), otherUiSize);
+        Theme::setUiSize(runUiSize);
+        test::applyTheme();
         MainWindow window;
         window.newDocument();
         window.show();
         report.check(maximised ? QStringLiteral("Main window (restart, maximised)") : QStringLiteral("Main window (restart)"),
                      &window);
     }
-    AppOptions::settings().remove(QStringLiteral("layout"));
+    AppOptions::settings().clear();
 
     // The main window, maximised in the work area as a desktop keeps it, with a canvas; and as it first opens, nothing saved.
     {
