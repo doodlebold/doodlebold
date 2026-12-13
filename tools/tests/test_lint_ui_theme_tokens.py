@@ -58,8 +58,23 @@ class CheckUiTokens(unittest.TestCase):
         self.assertFalse(self.flags("row->setSpacing(Theme::kSpace2);"))
         self.assertFalse(self.flags("b->setFixedSize(Theme::compact::kControlMd, Theme::compact::kControlMd);"))
         self.assertFalse(self.flags("p.drawRoundedRect(r, height() / 2.0, height() / 2.0);"))
-        self.assertFalse(self.flags("constexpr int kRowHeight = 44;  // component metric: a layer row"))
+        self.assertFalse(self.flags("constexpr Theme::Px kRowHeight{44};  // component metric: a layer row"))
         self.assertFalse(self.flags("constexpr int kMaxRows = 3;"), "not a visual constant")
+
+    def test_component_metrics_follow_the_ui_size(self):
+        # A length marked as a component metric is a Theme::Px, named, so it is read at the UI size.
+        self.assertTrue(self.flags("constexpr int kRowHeight = 44;  // component metric: a layer row"))
+        self.assertTrue(self.flags("row->setFixedHeight(44);  // component metric: a layer row"))
+        self.assertFalse(self.flags("row->setFixedHeight(kRowHeight);  // component metric: a layer row"))
+        self.assertFalse(self.flags("constexpr int kRowAlpha = 120;  // component metric: a row's fill"), "not a length")
+
+    def test_the_ui_size_is_not_worked_around(self):
+        self.assertTrue(self.flags("const int h = kRowHeight.design;"), "the design value, not the one at the UI size")
+        self.assertTrue(self.flags("const int kGap = Theme::kSpace2;"), "made before the UI size is set")
+        self.assertTrue(self.flags("    static const int gap = Theme::kSpace2;"), "made once, at the first call")
+        self.assertFalse(self.flags("    const int gap = Theme::kSpace2;"), "read at each call")
+        self.assertTrue(self.flags("const int w = Theme::scaled(12);"))
+        self.assertFalse(self.flags("const int w = Theme::scaled(kRowHeight);"))
 
     def test_the_style_sheet_takes_placeholders(self):
         self.assertTrue(check.check_qss("x.qss", "QMenu { padding: 4px; }"))
