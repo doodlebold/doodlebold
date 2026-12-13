@@ -613,10 +613,8 @@ void FrameStore::writeToDisk(const std::shared_ptr<FrameStoreBatch>& batch) {
             const std::scoped_lock storeLock(m_mutex);
             tell = !std::exchange(m_toldDiskFull, true);
         }
-        if (tell && QCoreApplication::instance())
-            QMetaObject::invokeMethod(this, [this] { emit diskFull(); }, Qt::QueuedConnection);
-        else if (tell)
-            emit diskFull();  // no event loop to reach (tests)
+        if (tell)
+            tellOnMainThread([this] { emit diskFull(); });
         return;
     }
     batch->file = path;
@@ -625,7 +623,7 @@ void FrameStore::writeToDisk(const std::shared_ptr<FrameStoreBatch>& batch) {
     std::vector<std::uint8_t>().swap(batch->bytes);
 }
 
-FrameNodes FrameStore::unpack(const PackedFrame& packed, FrameStore* store) {
+FrameNodes FrameStore::unpack(const PackedFrame& packed, FrameStore* store, bool& failed) {
     FrameNodes nodes = packed.outline;
     std::vector<LayerNode*> layers;
     walk(nodes, layers);
@@ -667,6 +665,7 @@ FrameNodes FrameStore::unpack(const PackedFrame& packed, FrameStore* store) {
         StoredTile* t = missing[i];
         if (!unpacked[i]) {
             qWarning() << "A frame's tile could not be read back; it is left transparent";
+            failed = true;
             continue;
         }
         TilePtr tile;
@@ -687,6 +686,22 @@ FrameNodes FrameStore::unpack(const PackedFrame& packed, FrameStore* store) {
             if (const TilePtr& tile = tiles.at(place.tile.get()))
                 layers[p.node]->pixels.setTile(place.at.x, place.at.y, tile);
     return nodes;
+}
+
+void FrameStore::tellReadFailed() {
+    {
+        const std::scoped_lock lock(m_mutex);
+        if (std::exchange(m_toldReadFailed, true))
+            return;
+    }
+    tellOnMainThread([this] { emit readFailed(); });
+}
+
+void FrameStore::tellOnMainThread(const std::function<void()>& tell) {
+    if (QCoreApplication::instance())
+        QMetaObject::invokeMethod(this, tell, Qt::QueuedConnection);
+    else
+        tell();  // no event loop to reach (tests)
 }
 
 void FrameStore::waitForStrokes() {

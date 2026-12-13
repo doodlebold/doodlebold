@@ -204,11 +204,18 @@ void MainWindow::startFrameStore() {
     const QString root = AppOptions::frameStoreRoot(m_options->values());
     FrameStore::removeLeftovers(root);
     m_frameStore = std::make_shared<FrameStore>(root);
-    if (!m_frameStore->isOpen())
+    if (!m_frameStore->isOpen()) {
         qWarning().noquote() << "Animation frames stay in RAM: their folder can't be made or locked:" << root;
+        showError(tr("The folder for animation frames can't be used, so they are kept in memory. Choose another folder for them in "
+                     "Options › Performance."));
+    }
     connect(m_frameStore.get(), &FrameStore::diskFull, this, [this] {
         showError(tr("The disk is full, so animation frames are kept in memory. Free some space, or choose another folder for "
                      "them in Options › Performance."));
+    });
+    connect(m_frameStore.get(), &FrameStore::readFailed, this, [this] {
+        showError(tr("Some animation frames could not be read back from their files, and parts of them show as transparent. "
+                     "Saving those frames is refused, so the saved file keeps what it had."));
     });
     FrameStore::setShared(m_frameStore);
 }

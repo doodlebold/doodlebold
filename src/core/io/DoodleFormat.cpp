@@ -1224,9 +1224,19 @@ FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& devi
         return writePixels(holder);
     };
     for (const AnimationTrack& track : animation.tracks)
-        for (const AnimationFrame& frame : track.frames)
-            if (frame.layers && !writeHeld(*frame.layers->read()))  // one frame's layers in memory at a time
+        for (std::size_t f = 0; f < track.frames.size(); ++f) {
+            const FrameHandle& held = track.frames[f].layers;
+            if (!held)
+                continue;
+            const FrameLease nodes = held->read();  // one frame's layers in memory at a time
+            // Never written as if its lost tiles were blank: the file being saved over keeps what it had (QSaveFile).
+            if (held->damaged())
+                return FileResult<>::failure(
+                    {FileError::Kind::CannotWrite,
+                     QStringLiteral("(frame %1 of track \"%2\" could not be read back from the animation frames' files)").arg(f + 1).arg(track.name)});
+            if (!writeHeld(*nodes))
                 return FileResult<>::failure(refused.value_or(failed));
+        }
     if (content.state.selection && !writeChunk(device, kSelectionChunk, coveragePayload(*content.state.selection)))
         return FileResult<>::failure(failed);
     for (const SoundClip& clip : animation.sounds) {

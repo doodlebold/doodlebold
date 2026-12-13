@@ -1,8 +1,10 @@
 #include "core/animation/FrameStore.h"
 #include "core/animation/FrameTileCodec.h"
 #include "core/document/Document.h"
+#include "core/io/DoodleFormat.h"
 #include "core/paint/StrokeMemory.h"
 
+#include <QBuffer>
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
@@ -302,6 +304,31 @@ TEST_F(FrameStoreTest, AFrameReadBackOnAnotherThreadIsSafe) {
     for (std::thread& t : threads)
         t.join();
     EXPECT_EQ(read, 16);
+}
+
+TEST_F(FrameStoreTest, AFrameWhoseFilesAreDamagedIsToldOnceAndNeverSaved) {
+    std::atomic<int> told{0};
+    QObject::connect(m_store.get(), &FrameStore::readFailed, [&told] { ++told; });
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    m_store->setBudget(1);  // every packed tile to disk
+    m_store->waitForWork();
+    const FrameHandle last = frameHandle(doc, kFrames - 1);
+    ASSERT_FALSE(last->inMemory());
+    for (const QString& name : QDir(m_store->runFolder()).entryList({QStringLiteral("*.pack")}, QDir::Files)) {
+        QFile file(QDir(m_store->runFolder()).filePath(name));
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));  // as a damaged disk would leave it
+    }
+    EXPECT_TRUE(last->read());
+    EXPECT_TRUE(last->damaged());
+    EXPECT_EQ(told, 1);
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    const FileResult<> saved = DoodleFormat().write(doc.content(), buffer, {});
+    ASSERT_FALSE(saved);
+    EXPECT_TRUE(saved.error().detail.contains(QStringLiteral("of track \"%1\"").arg(doc.animation().track()->name)));
+    EXPECT_TRUE(saved.error().detail.contains(QStringLiteral("frame ")));
+    EXPECT_EQ(told, 1);  // once a run
 }
 
 // Frames give way to brushes (decided 2026-12-13): a big brush gets as much room with a long animation open as without it, and

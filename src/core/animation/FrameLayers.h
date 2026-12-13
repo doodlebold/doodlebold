@@ -2,6 +2,7 @@
 
 #include "core/layers/LayerStack.h"
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -42,6 +43,9 @@ public:
     bool hasDrawing() const { return m_hasDrawing; }
     // Whether their layers are in memory now, for tests and the store's own accounting.
     bool inMemory() const;
+    // Whether some of their tiles could not be read back from the store's files: those show transparent, and the frame must not
+    // be saved as if they were (DoodleFormat refuses).
+    bool damaged() const { return m_damaged; }
 
 private:
     friend class FrameStore;
@@ -59,6 +63,7 @@ private:
     mutable std::weak_ptr<const FrameNodes> m_live;  // the layers in memory while anyone holds them: never two copies
     mutable std::shared_ptr<const PackedFrame> m_packed;  // set once packed, for its whole life: letting go again is free
     std::weak_ptr<FrameStore> m_store;
+    mutable std::atomic<bool> m_damaged{false};
     std::vector<LayerId> m_ids;  // sorted
     bool m_hasDrawing = false;
 };

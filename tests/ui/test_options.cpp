@@ -13,6 +13,7 @@
 #include "ui/MainWindow.h"
 #include "ui/GlassPopups.h"
 #include "ui/OptionsDialog.h"
+#include "ui/Toast.h"
 #include "ui/UiSize.h"
 #include "ui/panels/LayerPanel.h"
 
@@ -1074,4 +1075,18 @@ TEST_F(OptionsTest, TheFrameFolderAsRecoveryFolderGivesTheDefaultBack) {
     v.recoveryFolder = AppOptions::defaultFrameFolder();
     window->options()->setValues(v);
     EXPECT_EQ(window->options()->values().recoveryFolder, AppOptions::defaultRecoveryFolder());
+}
+
+// A frame folder that can't be made keeps the frames in memory, and says so at the start.
+TEST_F(OptionsTest, AFrameFolderThatCantBeUsedIsToldAtTheStart) {
+    QTemporaryDir home;
+    const QString file = home.filePath(QStringLiteral("a-file"));
+    QFile(file).open(QIODevice::WriteOnly);
+    AppOptions::Values v = window->options()->values();
+    v.frameFolder = file + QStringLiteral("/frames");  // inside a file: can't be made
+    window->options()->setValues(v);
+    const auto second = std::make_unique<MainWindow>();
+    EXPECT_FALSE(second->frameStore()->isOpen());
+    const QList<Toast*>& toasts = second->findChild<ToastStack*>()->toasts();
+    EXPECT_TRUE(std::ranges::any_of(toasts, [](const Toast* t) { return t->text().contains(QStringLiteral("animation frames")); }));
 }

@@ -114,6 +114,9 @@ public:
 signals:
     // A frame's tiles could not be written to the store's folder (a full disk): they stay in RAM. Once a run, on the main thread.
     void diskFull();
+    // A frame's tiles could not be read back from the store's files (a file gone or damaged): they show transparent, and the
+    // frame says so (FrameLayers::damaged). Once a run, on the main thread.
+    void readFailed();
 
 private:
     friend class FrameLayers;
@@ -143,7 +146,10 @@ private:
     void keepPackedWithinRam(const std::shared_ptr<FrameStoreBatch>& batch, bool toDisk);
     void writeToDisk(const std::shared_ptr<FrameStoreBatch>& batch);
     // The tiles of `packed` back in memory (shared with any frame that has them in memory already), as layers.
-    static FrameNodes unpack(const PackedFrame& packed, FrameStore* store);
+    // `failed` is set if any tile couldn't be read back: it is left out (transparent).
+    static FrameNodes unpack(const PackedFrame& packed, FrameStore* store, bool& failed);
+    void tellReadFailed();
+    void tellOnMainThread(const std::function<void()>& tell);
     void registerTile(const TilePtr& tile, const std::shared_ptr<StoredTile>& stored);
     std::shared_ptr<StoredTile> storedOf(const TilePtr& tile, const TileSum& sum);  // under m_mutex
 
@@ -166,6 +172,7 @@ private:
     std::deque<std::weak_ptr<FrameStoreBatch>> m_inRam;  // packed tiles kept in RAM, oldest first
     std::int64_t m_budget = 0;
     bool m_toldDiskFull = false;
+    bool m_toldReadFailed = false;
     std::uint64_t m_lastBatch = 0;
 
     // The writer: one thread of std::thread's (ThreadSanitizer follows it), running its jobs in the order sent.

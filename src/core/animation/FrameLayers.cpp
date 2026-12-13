@@ -78,8 +78,14 @@ FrameLease FrameLayers::read() const {
         const std::scoped_lock lock(m_mutex);
         nodes = liveNodes();
         if (!nodes) {
-            nodes = std::make_shared<const FrameNodes>(FrameStore::unpack(*m_packed, store.get()));
+            bool failed = false;
+            nodes = std::make_shared<const FrameNodes>(FrameStore::unpack(*m_packed, store.get(), failed));
             m_live = nodes;
+            if (failed) {
+                m_damaged = true;
+                if (store)
+                    store->tellReadFailed();
+            }
         }
         if (!store)
             return nodes;
