@@ -1236,8 +1236,10 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
         p.setBrush(Theme::color(Token::Accent));
         p.drawEllipse(QPointF(r.right() - kDrawnDotInset, r.top() + kDrawnDotInset), double(kDrawnDot), double(kDrawnDot));
     }
-    if (hold > 1 && r.width() >= kBadgeLeastCell) {
-        const QString text = QStringLiteral("×%1").arg(hold);
+    // Hold Always: the cell reaches the timeline's end, and its chip says so instead of counting the beats.
+    const bool always = t && t->frames[static_cast<std::size_t>(frame)].holdAlways;
+    if ((hold > 1 || always) && r.width() >= kBadgeLeastCell) {
+        const QString text = always ? QStringLiteral("∞") : QStringLiteral("×%1").arg(hold);
         const QFont f = Theme::font(Theme::TextRole::Caption);
         p.setFont(f);
         const int w = QFontMetrics(f).horizontalAdvance(text);

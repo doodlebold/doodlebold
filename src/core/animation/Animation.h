@@ -24,8 +24,13 @@ struct AnimationFrame {
     LayerId current = kNoLayer;     // the layer that was current when the frame was left
     int hold = 1;
     int picture = -1;               // on the video track, the video's picture under it (VideoFrames::picture); -1: none
+    // Hold Always: only ever a track's last frame, held until the timeline's end, however the other tracks grow or shrink
+    // (a background that needn't be given a frame for every frame the other tracks add). normalize works out its `hold`:
+    // to the end of the longest track, counting any Hold Always frame there as one beat, so two of them don't lengthen each
+    // other; at least one beat. A frame coming after it, or a hold set on it, makes it a plain hold of the length it had.
+    bool holdAlways = false;
 
-    static constexpr int kMaxHold = 999;
+    static constexpr int kMaxHold = 999;  // a hold set by hand; a Hold Always frame's may be longer
 };
 
 // A sound clip in the timeline's sound lane. The file's bytes are kept in the canvas (saved in its .doodle file), so the

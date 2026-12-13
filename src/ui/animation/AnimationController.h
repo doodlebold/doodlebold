@@ -59,6 +59,7 @@ public:
     void clearTrack(int track);
     void setTrackHidden(int track, bool hidden);
     void setHold(int hold);
+    void setHoldAlways(bool always);
     void setLoop(bool loop);
     void setSoundStart(int id, double seconds);
     void setSoundEnd(int id, double seconds);

@@ -1,4 +1,5 @@
 #include "core/animation/AnimationOps.h"
+#include "core/animation/AnimationVideo.h"
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
 
@@ -1390,3 +1391,98 @@ TEST(AnimationTracks, LayerCommandsStayInsideTheChosenFrame) {
     EXPECT_EQ(doc.frameLayers().size(), 1u);
     EXPECT_EQ(doc.state().layers.root().children.front().props.id, lower);
 }
+
+namespace {
+
+const AnimationFrame& frameOf(const Document& doc, int track, int frame) {
+    return doc.animation().tracks[static_cast<std::size_t>(track)].frames[static_cast<std::size_t>(frame)];
+}
+
+}
+
+// Hold Always: a track's last frame shows until the timeline's end, growing and shrinking with the other tracks.
+TEST(AnimationTracks, AHoldAlwaysFrameHoldsToTheTimelinesEnd) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoTracks(doc);  // the lower track: two frames of a beat; the upper one, current: one frame
+    ASSERT_TRUE(doc.setHoldAlways(0, true));
+    EXPECT_TRUE(frameOf(doc, 1, 0).holdAlways);
+    EXPECT_EQ(frameOf(doc, 1, 0).hold, 2);
+    ASSERT_TRUE(doc.goToCell(0, 1));
+    ASSERT_TRUE(doc.newFrame());  // the lower track grows
+    EXPECT_EQ(frameOf(doc, 1, 0).hold, 3);
+    ASSERT_TRUE(doc.changeHold({0}, +2));
+    EXPECT_EQ(frameOf(doc, 1, 0).hold, 5);
+    ASSERT_TRUE(doc.deleteFrames({2}));  // and shrinks
+    EXPECT_EQ(frameOf(doc, 1, 0).hold, 4);
+    const Animation& a = doc.animation();
+    EXPECT_EQ(a.totalBeats(), 4);
+    EXPECT_EQ(a.tracks[1].totalBeats(), 4);
+    EXPECT_EQ(a.tracks[1].frameAtBeat(3), 0);
+    EXPECT_EQ(animation_ops::exportedBeat(doc.state(), 3).pixel(0, 0), QColor(Qt::blue).rgba());
+    EXPECT_EQ(planAnimationExport(a, doc.size()).beats.size(), 4u);
+
+    // Undone and redone with the edit that changed it.
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(frameOf(doc, 1, 0).hold, 5);
+    ASSERT_TRUE(doc.redo());
+    EXPECT_EQ(frameOf(doc, 1, 0).hold, 4);
+
+    // A last frame's alone, and a frame coming after it makes it a plain hold of the length it had.
+    EXPECT_EQ(doc.setHoldAlways(0, true).error(), EditError::NoSuchFrame);  // the lower track's first frame
+    ASSERT_TRUE(doc.goToCell(1, 0));
+    ASSERT_TRUE(doc.newFrame());
+    EXPECT_FALSE(frameOf(doc, 1, 0).holdAlways);
+    EXPECT_EQ(frameOf(doc, 1, 0).hold, 4);
+    EXPECT_EQ(doc.setHoldAlways(0, true).error(), EditError::NoSuchFrame);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_TRUE(frameOf(doc, 1, 0).holdAlways);
+
+    // A hold set on it does too.
+    ASSERT_TRUE(doc.setFramesHold({0}, 2));
+    EXPECT_FALSE(frameOf(doc, 1, 0).holdAlways);
+    EXPECT_EQ(frameOf(doc, 1, 0).hold, 2);
+    ASSERT_TRUE(doc.setHoldAlways(0, true));
+    ASSERT_TRUE(doc.setHoldAlways(0, false));  // off: the length it had
+    EXPECT_EQ(frameOf(doc, 1, 0).hold, 4);
+    EXPECT_EQ(doc.setHoldAlways(0, false).error(), EditError::NoChange);
+}
+
+// Two Hold Always frames count as a beat each towards the end, so they don't lengthen each other; the end is the longest other
+// track's, or one beat past where they start.
+TEST(AnimationTracks, HoldAlwaysFramesDontLengthenEachOther) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoTracks(doc);
+    ASSERT_TRUE(doc.setHoldAlways(0, true));
+    ASSERT_TRUE(doc.goToCell(0, 1));
+    ASSERT_TRUE(doc.setHoldAlways(1, true));  // the lower track's last frame starts at beat 1
+    EXPECT_EQ(frameOf(doc, 0, 1).hold, 1);
+    EXPECT_EQ(frameOf(doc, 1, 0).hold, 2);
+    EXPECT_EQ(doc.animation().totalBeats(), 2);
+}
+
+// The file keeps Hold Always; its hold is worked out again as it opens, past kMaxHold if the timeline is longer, while the
+// written hold stays in the range every reader takes.
+TEST(AnimationFile, HoldAlwaysSurvivesSaving) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoTracks(doc);
+    ASSERT_TRUE(doc.setHoldAlways(0, true));
+    ASSERT_TRUE(doc.goToCell(0, 0));
+    ASSERT_TRUE(doc.setFramesHold({0, 1}, AnimationFrame::kMaxHold));
+    const int end = 2 * AnimationFrame::kMaxHold;
+    EXPECT_EQ(frameOf(doc, 1, 0).hold, end);
+    const QByteArray bytes = saved(doc.content());
+    EXPECT_EQ(quint8(bytes[8]), DoodleFormat::kAnimationVersion);
+    QJsonObject written;
+    asVersion(bytes, DoodleFormat::kAnimationVersion, [&](QJsonObject& a) {
+        written = a.value(QStringLiteral("tracks")).toArray()[1].toObject().value(QStringLiteral("frames")).toArray()[0].toObject();
+    });
+    EXPECT_EQ(written.value(QStringLiteral("hold")).toInt(), AnimationFrame::kMaxHold);
+    EXPECT_TRUE(written.value(QStringLiteral("holdAlways")).toBool());
+    auto loaded = parse(bytes);
+    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    Document back(loaded.value().content);
+    EXPECT_TRUE(frameOf(back, 1, 0).holdAlways);
+    EXPECT_EQ(frameOf(back, 1, 0).hold, end);
+    EXPECT_FALSE(frameOf(back, 0, 1).holdAlways);
+}
+

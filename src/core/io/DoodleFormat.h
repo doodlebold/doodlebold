@@ -29,6 +29,7 @@ public:
     // lane) are still read, and so is 23, which a build between releases wrote: a track listed its "shared" layers, and a
     // hidden track held them ("sharedLayers", their pixel chunks after its frames'). Shared layers, a version 22 file's
     // canvas-wide ones or a version 23 file's, become the own layers of the frame at the playhead.
+    // A frame on Hold Always carries "holdAlways", which older readers leave out, reading it as its plain "hold".
     static constexpr std::uint32_t kAnimationVersion = 22;
     static constexpr std::uint32_t kTrackSharedVersion = 23;
     static constexpr std::uint32_t kFramesTracksVersion = 21;

@@ -102,6 +102,7 @@ AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools
     connect(panel, &TimelinePanel::newFrameRequested, this, &AnimationController::newFrame);
     connect(panel, &TimelinePanel::duplicateRequested, this, [this] { duplicateFrames(); });
     connect(panel, &TimelinePanel::holdSetRequested, this, &AnimationController::setHold);
+    connect(panel, &TimelinePanel::holdAlwaysRequested, this, &AnimationController::setHoldAlways);
     connect(panel, &TimelinePanel::addTrackRequested, this, &AnimationController::addTrack);
     connect(panel, &TimelinePanel::deleteTrackRequested, this, &AnimationController::deleteTrack);
     connect(panel, &TimelinePanel::clearTrackRequested, this, &AnimationController::clearTrack);
@@ -328,6 +329,11 @@ void AnimationController::clearFrames() {
 void AnimationController::setHold(int hold) {
     if (m_doc)
         report(m_doc->setFramesHold(targetFrames(), hold));
+}
+
+void AnimationController::setHoldAlways(bool always) {
+    if (m_doc)
+        report(m_doc->setHoldAlways(m_doc->animation().track() ? m_doc->animation().track()->frameCount() - 1 : 0, always));
 }
 
 void AnimationController::setLoop(bool loop) {

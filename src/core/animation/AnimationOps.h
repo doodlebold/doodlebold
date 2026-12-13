@@ -61,6 +61,9 @@ EditResult<> changeHold(DocumentState& s, std::vector<int> frames, int delta);
 EditResult<> setHold(DocumentState& s, int frame, int hold);
 // Hold For: every one of the frames for `hold` beats (kept in 1 … kMaxHold). NoChange if all are already.
 EditResult<> setHolds(DocumentState& s, std::vector<int> frames, int hold);
+// Hold Always on the current track's last frame (AnimationFrame::holdAlways), or off: a plain hold of the length it has.
+// NoSuchFrame for any other frame, TrackLocked on a locked track, NoChange if it is so already.
+EditResult<> setHoldAlways(DocumentState& s, int frame, bool always);
 // Moves the frames, keeping their order, so that they start at index `to` among the frames that stay.
 EditResult<> moveFrames(DocumentState& s, std::vector<int> frames, int to);
 // Frames of several tracks moved together, each track's as moveFrames does (a track by index, a frames or the video track).

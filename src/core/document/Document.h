@@ -165,6 +165,7 @@ public:
     // Consecutive calls with the same non-zero mergeKey are one undo step (dragging a frame's right edge).
     EditResult<> setFrameHold(int frame, int hold, int mergeKey = 0);
     EditResult<> setFramesHold(const std::vector<int>& frames, int hold);
+    EditResult<> setHoldAlways(int frame, bool always);  // the current track's last frame (animation_ops::setHoldAlways)
     EditResult<> moveFrames(const std::vector<int>& frames, int to);
     // Frames of several tracks at once; with the same non-zero mergeKey as the clips moved in the same drag, one undo step.
     EditResult<> moveFrameGroups(const std::vector<animation_ops::FrameMove>& moves, int mergeKey = 0);

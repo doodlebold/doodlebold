@@ -364,7 +364,10 @@ bool hasAnimation(const Animation& a) {
 QJsonObject frameToJson(const AnimationFrame& f) {
     QJsonObject fo;
     fo[QLatin1String("id")] = f.id;
-    fo[QLatin1String("hold")] = f.hold;
+    // A Hold Always frame's hold is worked out again as the file opens; the written one stays in the range every reader takes.
+    fo[QLatin1String("hold")] = std::min(f.hold, AnimationFrame::kMaxHold);
+    if (f.holdAlways)
+        fo[QLatin1String("holdAlways")] = true;  // older readers, 0.1.4's among them, leave it out: a plain hold
     fo[QLatin1String("currentLayer")] = static_cast<qint64>(f.current.value());
     if (f.picture >= 0)
         fo[QLatin1String("picture")] = f.picture;
@@ -674,6 +677,8 @@ bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, 
     f.current = LayerId(static_cast<std::uint32_t>(m.integer(fo, "currentLayer", 0, 0xFFFFFFFFLL)));
     if (fo.contains(QLatin1String("picture")))
         f.picture = static_cast<int>(m.integer(fo, "picture", 0, 0x7FFFFFFF));
+    if (fo.contains(QLatin1String("holdAlways")))  // none in files from before Hold Always
+        f.holdAlways = m.boolean(fo, "holdAlways");
     if (frameIds.contains(f.id) || !fo.value(QLatin1String("layers")).isArray() || frameIds.size() >= kMaxFrames)
         m.fail(QStringLiteral("(animation frames)"));
     frameIds.insert(f.id);

@@ -483,11 +483,39 @@ void noteCurrentLayer(DocumentState& s) {
     }
 }
 
+namespace {
+
+// Where a track ends with any Hold Always frame of it counted as one beat.
+int plainEnd(const AnimationTrack& t) {
+    if (t.frames.empty())
+        return 0;
+    const AnimationFrame& last = t.frames.back();
+    return t.startBeat(t.frameCount() - 1) + (last.holdAlways ? 1 : last.hold);
+}
+
+// Hold Always is a last frame's alone: one that isn't last any more keeps the length it had, as a plain hold. Each that stays
+// holds to the end of the longest track.
+void resolveHoldAlways(Animation& a) {
+    int end = 1;
+    for (AnimationTrack& t : a.tracks) {
+        for (int i = 0; i + 1 < t.frameCount(); ++i)
+            t.frames[static_cast<std::size_t>(i)].holdAlways = false;
+        if (t.hasFrames())
+            end = std::max(end, plainEnd(t));
+    }
+    for (AnimationTrack& t : a.tracks)
+        if (!t.frames.empty() && t.frames.back().holdAlways)
+            t.frames.back().hold = std::max(1, end - t.startBeat(t.frameCount() - 1));
+}
+
+}
+
 void normalize(DocumentState& s) {
     Animation& a = s.animation;
     if (a.tracks.empty())
         return;
     keepMediaTracks(s);
+    resolveHoldAlways(a);
     a.currentTrack = nearestFramesTrack(a, std::clamp(a.currentTrack, 0, a.trackCount() - 1));
     const std::vector<LayerNode>& kids = topLevel(s);
     const auto isTop = [&](LayerId id) { return std::ranges::any_of(kids, [id](const LayerNode& n) { return n.props.id == id; }); };
@@ -706,10 +734,11 @@ EditResult<> changeHold(DocumentState& s, std::vector<int> frames, int delta) {
     const int stayOn = s.animation.frameId(s.animation.currentFrame());
     bool changed = false;
     for (int f : frames) {
-        int& hold = currentTrack(s).frames[static_cast<std::size_t>(f)].hold;
-        const int next = std::clamp(hold + delta, 1, AnimationFrame::kMaxHold);
-        changed = changed || next != hold;
-        hold = next;
+        AnimationFrame& frame = currentTrack(s).frames[static_cast<std::size_t>(f)];
+        const int next = std::clamp(frame.hold + delta, 1, AnimationFrame::kMaxHold);
+        changed = changed || next != frame.hold;
+        frame.hold = next;
+        frame.holdAlways = false;  // a hold set on it
     }
     if (!changed)
         return Failure::failure(EditError::NoChange);
@@ -732,10 +761,29 @@ EditResult<> setHolds(DocumentState& s, std::vector<int> frames, int hold) {
     const int stayOn = s.animation.frameId(s.animation.currentFrame());
     hold = std::clamp(hold, 1, AnimationFrame::kMaxHold);
     bool changed = false;
-    for (int f : frames)
-        changed = std::exchange(currentTrack(s).frames[static_cast<std::size_t>(f)].hold, hold) != hold || changed;
+    for (int f : frames) {
+        AnimationFrame& frame = currentTrack(s).frames[static_cast<std::size_t>(f)];
+        const bool wasAlways = std::exchange(frame.holdAlways, false);  // a hold set on it
+        changed = std::exchange(frame.hold, hold) != hold || wasAlways || changed;
+    }
     if (!changed)
         return Failure::failure(EditError::NoChange);
+    stayOnFrame(s, stayOn);
+    install(s);
+    return {};
+}
+
+EditResult<> setHoldAlways(DocumentState& s, int frame, bool always) {
+    if (auto locked = unlessLocked(s); !locked)
+        return locked;
+    ensureFrames(s);
+    AnimationTrack& t = currentTrack(s);
+    if (frame != t.frameCount() - 1)
+        return Failure::failure(EditError::NoSuchFrame);  // a last frame's alone
+    if (std::exchange(t.frames.back().holdAlways, always) == always)
+        return Failure::failure(EditError::NoChange);
+    const int stayOn = s.animation.frameId(s.animation.currentFrame());
+    resolveHoldAlways(s.animation);
     stayOnFrame(s, stayOn);
     install(s);
     return {};
@@ -825,6 +873,7 @@ EditResult<int> duplicateTrack(DocumentState& s, int track) {
     for (int i = 0; i < from.frameCount(); ++i) {
         AnimationFrame f = makeFrame(a);
         f.hold = from.frames[static_cast<std::size_t>(i)].hold;
+        f.holdAlways = from.frames[static_cast<std::size_t>(i)].holdAlways;
         std::map<LayerId, LayerId> renamed;
         for (const LayerNode* n : ownLayers(s, track, i))
             f.layers.push_back(deepCopy(s.layers, *n, renamed));

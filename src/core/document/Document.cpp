@@ -1170,6 +1170,10 @@ EditResult<> Document::setFramesHold(const std::vector<int>& frames, int hold) {
     return apply(tr("Hold"), [&](DocumentState& s) { return animation_ops::setHolds(s, frames, hold); });
 }
 
+EditResult<> Document::setHoldAlways(int frame, bool always) {
+    return apply(tr("Hold Always"), [=](DocumentState& s) { return animation_ops::setHoldAlways(s, frame, always); });
+}
+
 EditResult<> Document::moveFrames(const std::vector<int>& frames, int to) {
     return apply(tr("Move Frames"), [&](DocumentState& s) { return animation_ops::moveFrames(s, frames, to); });
 }

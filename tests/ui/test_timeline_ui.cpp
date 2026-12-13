@@ -2691,3 +2691,33 @@ TEST_F(TimelineUiTest, TheLayersPanelListsTheChosenFramesLayersOnly) {
     EXPECT_EQ(model->indexOf(made).row(), 0);  // the top row, over the frame's first layer
     EXPECT_FALSE(model->indexOf(upper).isValid());
 }
+
+// Hold Always is offered on a track's last frame alone; its cell then reaches the timeline's end.
+TEST_F(TimelineUiTest, HoldAlwaysIsOfferedOnALastFrameAndReachesTheEnd) {
+    showTimeline();
+    frames(3);
+    use(panel(), "timelineAddTrackButton");
+    settle();
+    QAction* always = panel()->action(QStringLiteral("timelineHoldAlways"));
+    ASSERT_TRUE(always);
+    click(strip(), strip()->cellRect(0, 1).center());
+    settle();
+    EXPECT_FALSE(always->isEnabled());  // not its track's last frame
+    click(strip(), strip()->cellRect(1, 0).center());
+    settle();
+    ASSERT_TRUE(always->isEnabled());
+    EXPECT_FALSE(always->isChecked());
+    always->trigger();
+    settle();
+    const AnimationFrame& f = doc->animation().tracks[1].frames[0];
+    EXPECT_TRUE(f.holdAlways);
+    EXPECT_EQ(f.hold, 3);
+    EXPECT_TRUE(always->isChecked());
+    EXPECT_EQ(strip()->cellRect(1, 0).left(), strip()->cellRect(0, 0).left());
+    EXPECT_EQ(strip()->cellRect(1, 0).right(), strip()->cellRect(0, 2).right());
+    always->trigger();  // off again: a plain hold of three beats
+    settle();
+    EXPECT_FALSE(doc->animation().tracks[1].frames[0].holdAlways);
+    EXPECT_EQ(doc->animation().tracks[1].frames[0].hold, 3);
+}
+

@@ -516,6 +516,8 @@ QWidget* TimelinePanel::makeFrameMenu() {
     QAction* newFrame = makeAction(menu, tr("+ Frame") + QStringLiteral("\tShift+N"), "timelineNewFrame");
     m_duplicate = makeAction(menu, tr("Duplicate"), "timelineDuplicate");
     m_holdFrame = makeAction(menu, tr("Hold …"), "timelineHoldFrame");
+    m_holdAlways = addHoldAlways(menu);
+    m_holdAlways->setObjectName(QStringLiteral("timelineHoldAlways"));
     menu->addSeparator();
     m_delete = makeAction(menu, tr("Delete"), "timelineDelete");
     connect(newFrame, &QAction::triggered, this, &TimelinePanel::newFrameRequested);
@@ -1009,6 +1011,10 @@ void TimelinePanel::syncButtons() {
     m_delete->setEnabled(a && static_cast<int>(selected.size()) < a->frameCount());
     m_duplicate->setEnabled(a != nullptr);
     m_holdFrame->setEnabled(a != nullptr);
+    const bool always = holdAlwaysOffered();
+    m_holdAlways->setEnabled(always);
+    const QSignalBlocker blockAlways(m_holdAlways);
+    m_holdAlways->setChecked(always && a->track()->frames.back().holdAlways);
     const QSignalBlocker blockOnion(m_onion), blockLoop(m_loop), blockStrength(m_onionStrength);
     m_onion->setChecked(a && a->view.onionSkin);
     m_loop->setChecked(a && a->loop);
@@ -1112,6 +1118,9 @@ void TimelinePanel::showFrameMenu(int, const QPoint& globalPos) {
     menu.setObjectName(QStringLiteral("frameMenu"));
     QAction* duplicate = menu.addAction(tr("Duplicate Frame"));
     QAction* hold = menu.addAction(tr("Hold …"));
+    QAction* always = addHoldAlways(&menu);
+    always->setEnabled(m_holdAlways->isEnabled());
+    always->setChecked(m_holdAlways->isChecked());
     QAction* clear = menu.addAction(tr("Clear Frame"));
     menu.addSeparator();
     QAction* remove = menu.addAction(tr("Delete Frame"));
@@ -1130,6 +1139,20 @@ void TimelinePanel::showFrameMenu(int, const QPoint& globalPos) {
 }
 
 namespace doodlebold {
+
+// Hold Always is offered on a track's last frame alone, chosen by itself (AnimationFrame::holdAlways).
+bool TimelinePanel::holdAlwaysOffered() const {
+    const AnimationTrack* t = m_doc ? m_doc->animation().track() : nullptr;
+    return t && selectedFrames() == std::vector<int>{t->frameCount() - 1};
+}
+
+QAction* TimelinePanel::addHoldAlways(QMenu* menu) {
+    QAction* always = menu->addAction(tr("Hold Always"));
+    always->setCheckable(true);
+    always->setToolTip(tr("Show this frame until the timeline's end, however long the other tracks grow"));
+    connect(always, &QAction::triggered, this, &TimelinePanel::holdAlwaysRequested);
+    return always;
+}
 
 void TimelinePanel::askHold() {
     if (!m_doc)
