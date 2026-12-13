@@ -1,6 +1,7 @@
 #include "ui/RecoveryController.h"
 
 #include "core/document/Document.h"
+#include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
 #include "ui/CanvasPicture.h"
 #include "ui/RecoveryDialog.h"
@@ -139,6 +140,8 @@ bool RecoveryController::restore(const LeftoverCanvas& canvas) {
         const FileResult<LoadedDocument> loaded = io::loadFile(copy.file);
         if (!loaded)
             continue;
+        // The copy is moved into this run or deleted, and later let go of for newer ones: no frame waits in it.
+        DoodleFormat::readFramesWaitingIn(copy.file);
         DocumentContent content = loaded.value().content;
         const bool restoreView = content.view.has_value();
         auto* doc = new Document(std::move(content));

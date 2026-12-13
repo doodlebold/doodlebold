@@ -5,8 +5,10 @@
 #include <QImage>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 namespace doodlebold {
@@ -32,13 +34,21 @@ public:
     // A handle holding `nodes`, given to the frame store if there is one; none for no layers (a frame without layers has a null
     // handle).
     static std::shared_ptr<const FrameLayers> make(FrameNodes nodes);
+    // Reads a frame's layers from the file it was opened from: `outline`'s with their pixels, or nothing if they can't be read.
+    using Loader = std::function<std::optional<FrameNodes>(const FrameNodes& outline)>;
+    // A frame whose pixels wait in its file until first read (opening on demand, frames-off-memory design part 6): its layers
+    // without pixels, whether it has a drawing, and how to read them. Once read it is like any other, and never reads the file
+    // again: its layers stay whole until the store has packed them.
+    static std::shared_ptr<const FrameLayers> fromFile(FrameNodes outline, bool hasDrawing, Loader load);
 
     ~FrameLayers();
     FrameLayers(const FrameLayers&) = delete;
     FrameLayers& operator=(const FrameLayers&) = delete;
 
-    // The layers, held in memory while the lease lives: read back from the store if it let go of them.
+    // The layers, held in memory while the lease lives: read back from the store if it let go of them, or from the file.
     FrameLease read() const;
+    // The layers without needing their pixels (the file's manifest): with them where they are in memory, else without.
+    FrameLease outline() const;
 
     // What is known of the layers without reading them.
     bool holds(LayerId id) const;      // a layer or folder of them, at any depth
@@ -58,16 +68,19 @@ private:
 
 public:
     FrameLayers(Key, FrameNodes nodes);
+    FrameLayers(Key, FrameLease outline, bool hasDrawing, Loader load);
 
 private:
     // The layers in memory, if anyone holds them.
     FrameLease liveNodes() const;
 
-    mutable std::mutex m_mutex;  // guards the four below; taken before any of the store's own locks, never after
+    mutable std::mutex m_mutex;  // guards the six below; taken before any of the store's own locks, never after
     mutable FrameLease m_resident;                 // held by the store while it keeps the layers in memory
     mutable std::weak_ptr<const FrameNodes> m_live;  // the layers in memory while anyone holds them: never two copies
     mutable std::shared_ptr<const PackedFrame> m_packed;  // set once packed, for its whole life: letting go again is free
     mutable std::shared_ptr<const FramePreview> m_preview;  // made with the packing
+    mutable Loader m_load;          // until first read, for a frame waiting in its file
+    mutable FrameLease m_outline;   // meanwhile, its layers without pixels
     std::weak_ptr<FrameStore> m_store;
     mutable std::atomic<bool> m_damaged{false};
     std::vector<LayerId> m_ids;  // sorted

@@ -3,14 +3,17 @@
 #include "core/animation/FrameTileCodec.h"
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
+#include "core/io/FileIo.h"
 #include "core/paint/StrokeMemory.h"
 
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QtEndian>
 
 #include <atomic>
+#include <cstring>
 #include <random>
 
 #include <gtest/gtest.h>
@@ -614,4 +617,115 @@ TEST_F(FrameStoreTest, ABeatShownFromPreviewsGetsItsFramesAsTheyArrive) {
     EXPECT_EQ(doc.beat(), kFrames - 1);
     EXPECT_EQ(doc.shownBeat(), kFrames - 1);
     EXPECT_EQ(doc.displayImage().pixelColor(4, 4).rgba(), frameColour(kFrames - 1).rgba());
+}
+
+namespace {
+
+std::uint32_t versionOf(const QByteArray& file) {
+    constexpr int kVersionAt = 8;  // after the magic
+    std::uint32_t v = 0;
+    std::memcpy(&v, file.constData() + kVersionAt, sizeof v);
+    return qFromLittleEndian(v);
+}
+
+QByteArray savedBytes(const DocumentContent& content) {
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    EXPECT_TRUE(DoodleFormat().write(content, buffer, {}));
+    return buffer.data();
+}
+
+DocumentContent opened(const QByteArray& bytes) {
+    QBuffer buffer;
+    buffer.setData(bytes);
+    buffer.open(QIODevice::ReadOnly);
+    auto read = DoodleFormat().read(buffer);
+    EXPECT_TRUE(read);
+    return read ? read.value().content : DocumentContent{};
+}
+
+// An animation of `frames` frames whose layers are pictures, as from a video (8-bit tiles); the playhead on the first.
+void pictureAnimation(Document& doc, int frames, LayerStack& stack) {
+    for (int f = 0; f < frames; ++f) {
+        if (f > 0) {
+            ASSERT_TRUE(doc.newFrame());
+        }
+        TiledImage* target = doc.paintTarget(doc.currentLayerId()).value();
+        *target = pictureLayer(stack, 70 + unsigned(f)).pixels;
+    }
+    ASSERT_TRUE(doc.goToFrame(0));
+}
+
+TiledImage framePixels(const DocumentContent& content, int frame) {
+    return content.state.animation.tracks.front().frames[static_cast<std::size_t>(frame)].layers->read()->front().pixels;
+}
+
+}
+
+TEST_F(FrameStoreTest, AnAnimationOfPicturesSavesInTheSmallerCodecAndComesBackTheSame) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, 3, m_stack);
+    const QByteArray file = savedBytes(doc.content());
+    EXPECT_EQ(versionOf(file), DoodleFormat::kEightBitVersion);
+    const DocumentContent back = opened(file);
+    for (int f = 1; f < 3; ++f)
+        EXPECT_TRUE(sameTiles(framePixels(back, f), framePixels(doc.content(), f))) << f;
+}
+
+TEST_F(FrameStoreTest, OnlyAnAnimationWithPicturesTakesTheNewVersion) {
+    Document drawn(kCanvas, Qt::white);
+    grainyAnimation(drawn, 3);
+    EXPECT_EQ(versionOf(savedBytes(drawn.content())), DoodleFormat::kAnimationVersion);
+    Document picture(kCanvas, Qt::white);  // an ordinary picture made of 8-bit tiles, as one opened from a PNG
+    *picture.paintTarget(picture.currentLayerId()).value() = pictureLayer(m_stack, 80).pixels;
+    EXPECT_EQ(versionOf(savedBytes(picture.content())), DoodleFormat::kVersion);
+}
+
+TEST_F(FrameStoreTest, AFileOpensWithItsAwayFramesReadOnlyWhenNeeded) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, 4, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("a.doodle"));
+    ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));
+    const auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    const DocumentContent& content = loaded.value().content;
+    const FrameHandle& away = content.state.animation.tracks.front().frames[3].layers;
+    ASSERT_TRUE(away);
+    EXPECT_FALSE(away->inMemory());  // still in the file
+    EXPECT_TRUE(away->hasDrawing());
+    EXPECT_TRUE(sameTiles(away->read()->front().pixels, framePixels(doc.content(), 3)));
+    EXPECT_FALSE(away->damaged());
+}
+
+TEST_F(FrameStoreTest, SavingOverTheOpenFileKeepsEveryFrameTheUndoStepsHoldToo) {
+    Document original(kCanvas, Qt::white);
+    pictureAnimation(original, 4, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("b.doodle"));
+    ASSERT_TRUE(io::saveFile(original.content(), path, DoodleFormat()));
+    auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    Document doc(std::move(loaded.value().content));
+    ASSERT_TRUE(doc.deleteFrames({3}));  // only the undo step holds it now, never read
+    ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));  // over the file it waits in
+    ASSERT_TRUE(doc.undo());
+    const FrameHandle& back = doc.animation().track()->frames[3].layers;
+    ASSERT_TRUE(back);
+    EXPECT_TRUE(sameTiles(back->read()->front().pixels, framePixels(original.content(), 3)));
+    EXPECT_FALSE(back->damaged());
+}
+
+TEST_F(FrameStoreTest, AFrameWhoseFileChangedSinceOpeningIsDamaged) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, 4, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("c.doodle"));
+    ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));
+    const auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    QFile changed(path);
+    ASSERT_TRUE(changed.open(QIODevice::WriteOnly | QIODevice::Truncate));  // another program writes over it
+    changed.write("not the canvas any more");
+    changed.close();
+    const FrameHandle& away = loaded.value().content.state.animation.tracks.front().frames[3].layers;
+    (void)away->read();
+    EXPECT_TRUE(away->damaged());
 }

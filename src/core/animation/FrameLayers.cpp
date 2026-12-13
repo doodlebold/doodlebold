@@ -60,6 +60,30 @@ FrameLayers::FrameLayers(Key, FrameNodes nodes) : m_resident(std::make_shared<co
     m_hasDrawing = std::ranges::any_of(*m_resident, [](const LayerNode& n) { return layerHasDrawing(n); });
 }
 
+std::shared_ptr<const FrameLayers> FrameLayers::fromFile(FrameNodes outline, bool hasDrawing, Loader load) {
+    if (outline.empty())
+        return nullptr;
+    auto handle = std::make_shared<FrameLayers>(Key{}, std::make_shared<const FrameNodes>(std::move(outline)), hasDrawing, std::move(load));
+    handle->m_store = FrameStore::shared();  // given to it when first read
+    return handle;
+}
+
+FrameLayers::FrameLayers(Key, FrameLease outline, bool hasDrawing, Loader load)
+    : m_load(std::move(load)), m_outline(std::move(outline)), m_hasDrawing(hasDrawing) {
+    for (const LayerNode& n : *m_outline)
+        collectIds(n, m_ids);
+    std::ranges::sort(m_ids);
+}
+
+FrameLease FrameLayers::outline() const {
+    const std::scoped_lock lock(m_mutex);
+    if (FrameLease nodes = liveNodes())
+        return nodes;
+    if (m_packed)
+        return {m_packed, &m_packed->outline};
+    return m_outline;
+}
+
 FrameLayers::~FrameLayers() {
     if (const std::shared_ptr<FrameStore> store = m_store.lock())
         store->forget(this);
@@ -79,7 +103,17 @@ FrameLease FrameLayers::read() const {
         nodes = liveNodes();
         if (!nodes) {
             bool failed = false;
-            nodes = std::make_shared<const FrameNodes>(FrameStore::unpack(*m_packed, store.get(), failed));
+            if (m_packed) {
+                nodes = std::make_shared<const FrameNodes>(FrameStore::unpack(*m_packed, store.get(), failed));
+            } else {  // waiting in its file
+                std::optional<FrameNodes> loaded = m_load ? m_load(*m_outline) : std::nullopt;
+                failed = !loaded;
+                nodes = loaded ? std::make_shared<const FrameNodes>(std::move(*loaded)) : m_outline;
+                if (loaded) {
+                    m_load = nullptr;  // never the file again: whole now, until packed
+                    m_outline.reset();
+                }
+            }
             m_live = nodes;
             if (failed) {
                 m_damaged = true;

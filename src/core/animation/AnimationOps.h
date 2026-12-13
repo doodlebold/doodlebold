@@ -150,8 +150,8 @@ EditResult<> followVideo(DocumentState& s, const VideoReference& video);
 using FrameProgress = std::function<bool(int done, int total)>;
 // A canvas-wide edit (flip, rotate, trim, canvas and image size) on the frames whose layers aren't in the stack, with the
 // selection and size the stack has before the edit; then on the stack itself. One frame at a time: each read (from the frame
-// store if it let go of it), changed and given a new handle, the store packing them no more than kFramesAhead behind, so memory
-// stays within its budget however long the animation.
+// store if it let go of it), changed and given a new handle, the store packing them no more than FrameStore::kJobsAhead behind,
+// so memory stays within its budget however long the animation.
 EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(DocumentState&)>& op, const FrameProgress& progress = {});
 
 // The layers that make up the picture at `beat`: every shown track's frame there, as a stack (copies sharing their tiles).

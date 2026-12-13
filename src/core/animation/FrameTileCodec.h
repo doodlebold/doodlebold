@@ -38,5 +38,7 @@ private:
 
 // The tile EightBitPacker packed, into `into`. False if the bytes aren't a whole packed tile.
 bool unpackEightBit(const std::uint8_t* packed, std::size_t size, Tile& into);
+// The same into a tile's Tile::kValues values.
+bool unpackEightBit(const std::uint8_t* packed, std::size_t size, Channel* values);
 
 }

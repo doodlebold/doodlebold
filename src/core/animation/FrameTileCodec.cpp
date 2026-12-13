@@ -64,6 +64,10 @@ const std::vector<std::uint8_t>& EightBitPacker::pack(const Tile& tile) {
 }
 
 bool unpackEightBit(const std::uint8_t* packed, std::size_t size, Tile& into) {
+    return unpackEightBit(packed, size, into.px.data());
+}
+
+bool unpackEightBit(const std::uint8_t* packed, std::size_t size, Channel* values) {
     std::vector<std::uint8_t> planes(kPlaneBytes);
     if (tinfl_decompress_mem_to_mem(planes.data(), planes.size(), packed, size, 0) != kPlaneBytes)
         return false;
@@ -73,7 +77,7 @@ bool unpackEightBit(const std::uint8_t* packed, std::size_t size, Tile& into) {
             for (int x = 0; x < Tile::kSize; ++x) {
                 const std::size_t px = std::size_t(y * Tile::kSize + x);
                 left = std::uint8_t(left + planes[std::size_t(ch) * kPixels + px]);
-                into.px[valueAt(px, ch)] = Channel((unsigned(left) << kByteBits) | left);
+                values[valueAt(px, ch)] = Channel((unsigned(left) << kByteBits) | left);
             }
         }
     return true;

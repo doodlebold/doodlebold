@@ -1,11 +1,16 @@
 #include "core/io/DoodleFormat.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/FrameStore.h"
+#include "core/animation/FrameTileCodec.h"
 #include "core/io/ByteIO.h"
 #include "core/timelapse/TimelapseFile.h"
 #include "core/util/BuildInfo.h"
 #include "core/util/ParallelFor.h"
 
+#include <QDateTime>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -15,6 +20,8 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -47,11 +54,19 @@ constexpr char kMaskChunk[] = "LMSK";  // a layer mask, right after its layer's 
 constexpr char kSoundChunk[] = "SOND";  // a sound clip's file: its id, then the bytes
 constexpr char kEndChunk[] = "END ";
 
-// A tile blob is one codec byte and a qCompress stream of the values.
+// A tile blob is one codec byte and a qCompress stream of the values; or, for EightBitPlanes, the codec byte and a raw deflate
+// stream.
 enum class Codec : std::uint8_t {
-    Raw = 0,          // the values as little-endian 16-bit words
-    PlanesDelta = 1,  // per channel: horizontal difference within the row, then low bytes, then high bytes
+    Raw = 0,             // the values as little-endian 16-bit words
+    PlanesDelta = 1,     // per channel: horizontal difference within the row, then low bytes, then high bytes
+    EightBitPlanes = 2,  // a tile of 8-bit values (v × 257), as frame_codec packs it: its high bytes per channel, as differences
+                         // from the left; written only in animations (kEightBitVersion)
 };
+// miniz's level for EightBitPlanes in a file: written once and kept, so the level that packs smallest for its time. On 1080p video
+// frames level 6 packs 1 to 11 % smaller than level 1 at several times the time (frames-off-memory research); the store packs at 1.
+constexpr int kFileEightBitLevel = 6;
+// Where the header's version is: after the magic.
+constexpr qint64 kVersionOffset = 8;
 
 FileError corrupt(const QString& detail) {
     return {FileError::Kind::Corrupt, detail};
@@ -109,6 +124,8 @@ QByteArray encodeValues(const std::uint16_t* v, int channels) {
 
 bool decodeValues(const std::uint8_t* blob, std::size_t size, int channels, std::uint16_t* v) {
     const std::size_t bytes = static_cast<std::size_t>(kTileValues) * static_cast<std::size_t>(channels) * 2;
+    if (size >= 1 && static_cast<Codec>(blob[0]) == Codec::EightBitPlanes)
+        return channels == 4 && frame_codec::unpackEightBit(blob + 1, size - 1, v);
     if (size < 1 + 4)
         return false;
     // qCompress prefixes the unpacked size (big endian); check it before qUncompress allocates anything.
@@ -304,7 +321,23 @@ std::vector<const LayerNode*> maskedFolders(const LayerNode& n) {
     return out;
 }
 
-QByteArray layerPayload(const LayerNode& layer) {
+// A tile's blob: EightBitPlanes for an 8-bit tile where that codec is allowed (an animation), saying so in `usedEightBit`; else
+// the smaller of the two others.
+QByteArray tileBlob(const Tile& tile, bool eightBitAllowed, std::atomic<bool>& usedEightBit) {
+    if (eightBitAllowed && frame_codec::isEightBit(tile)) {
+        thread_local frame_codec::EightBitPacker packer(kFileEightBitLevel);  // miniz's compressor, made once a thread
+        const std::vector<std::uint8_t>& packed = packer.pack(tile);
+        if (!packed.empty()) {
+            usedEightBit = true;
+            QByteArray blob(1, static_cast<char>(Codec::EightBitPlanes));
+            blob.append(reinterpret_cast<const char*>(packed.data()), qsizetype(packed.size()));
+            return blob;
+        }
+    }
+    return encodeValues(tile.px.data(), 4);
+}
+
+QByteArray layerPayload(const LayerNode& layer, bool eightBitAllowed, std::atomic<bool>& usedEightBit) {
     std::vector<TileEntry> tiles;
     for (const auto& [coord, ptr] : layer.pixels.tiles())
         if (ptr && !isAllZero(*ptr))
@@ -313,7 +346,7 @@ QByteArray layerPayload(const LayerNode& layer) {
     std::vector<QByteArray> blobs(tiles.size());
     // A recovery copy is written while the painter goes on painting: it leaves a stroke the cores.
     parallelForGivingWay(static_cast<int>(tiles.size()), [&](int i) {
-        blobs[static_cast<std::size_t>(i)] = encodeValues(tiles[static_cast<std::size_t>(i)].tile->px.data(), 4);
+        blobs[static_cast<std::size_t>(i)] = tileBlob(*tiles[static_cast<std::size_t>(i)].tile, eightBitAllowed, usedEightBit);
     });
     ByteWriter w(ByteOrder::Little);
     w.u32(layer.props.id.value());
@@ -373,7 +406,7 @@ QJsonObject frameToJson(const AnimationFrame& f) {
         fo[QLatin1String("picture")] = f.picture;
     QJsonArray own;
     if (f.layers)
-        for (const LayerNode& n : *f.layers->read())
+        for (const LayerNode& n : *f.layers->outline())  // no pixels needed: never read back from the store or file for this
             own.append(nodeToJson(n));
     fo[QLatin1String("layers")] = own;
     return fo;
@@ -1178,6 +1211,178 @@ FileResult<Chunk> readChunk(QIODevice& device) {
 
 }
 
+namespace {
+
+// The file a canvas was opened from, as it was then: a frame read from it later checks it is still that file.
+struct FileIdentity {
+    QString path;
+    qint64 size = 0;
+    QDateTime modified;
+};
+
+// A file on disk that can be read again later, at any place: a canvas opened from anything else is read whole.
+std::optional<FileIdentity> identityOf(QIODevice& device) {
+    const auto* file = qobject_cast<const QFile*>(&device);
+    if (!file || file->fileName().isEmpty() || device.isSequential())
+        return std::nullopt;
+    const QFileInfo info(file->fileName());
+    return FileIdentity{info.absoluteFilePath(), info.size(), info.lastModified()};
+}
+
+std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>& nodes, QSize canvas, file_limits::DecodeBudget& budget);
+
+// The frames still waiting in each file they were opened from, by its absolute path, for a save over it to read first: those of
+// every canvas opened from it, the undo steps' too.
+std::mutex s_waitingMutex;
+std::map<QString, std::vector<std::weak_ptr<const FrameLayers>>> s_waiting;  // under s_waitingMutex
+
+void noteWaiting(const QString& path, const FrameHandle& handle) {
+    const std::scoped_lock lock(s_waitingMutex);
+    std::vector<std::weak_ptr<const FrameLayers>>& list = s_waiting[path];
+    std::erase_if(list, [](const auto& h) { return h.expired(); });
+    list.push_back(handle);
+}
+
+// Every frame still waiting in `path` read into the frame store, no faster than it packs, so the file can be written over: a frame
+// read once never reads its file again.
+void readWaitingFrames(const QString& path) {
+    std::vector<FrameHandle> handles;
+    {
+        const std::scoped_lock lock(s_waitingMutex);
+        const auto found = s_waiting.find(path);
+        if (found == s_waiting.end())
+            return;
+        for (const auto& weak : found->second)
+            if (FrameHandle handle = weak.lock())
+                handles.push_back(std::move(handle));
+        s_waiting.erase(found);
+    }
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    for (const FrameHandle& handle : handles) {
+        (void)handle->read();
+        if (store)
+            store->waitForJobsAtMost(FrameStore::kJobsAhead);
+    }
+}
+
+// Reads a frame opened on demand from its file: its chunks from `at`, as the file was when opened. Nothing if the file has changed
+// or gone since (the frame shows what it can, and is never saved as if whole: FrameLayers::damaged).
+FrameLayers::Loader loaderOf(const FileIdentity& file, qint64 at, QSize canvas) {
+    return [file, at, canvas](const FrameNodes& outline) -> std::optional<FrameNodes> {
+        const QFileInfo now(file.path);
+        QFile in(file.path);  // opened for each read and closed after: saving over it, on Windows too, finds it free
+        if (now.size() != file.size || now.lastModified() != file.modified || !in.open(QIODevice::ReadOnly) || !in.seek(at))
+            return std::nullopt;
+        FrameNodes nodes = outline;
+        file_limits::DecodeBudget budget;
+        if (readPixelsOf(in, nodes, canvas, budget))
+            return std::nullopt;
+        return nodes;
+    };
+}
+
+// The pixels of a list of layers: LAYR (and LMSK) per raster layer in list order, then the folders' masks.
+std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>& nodes, QSize canvas, file_limits::DecodeBudget& budget) {
+    std::unordered_map<LayerId, LayerNode*> byId;
+    std::vector<LayerNode*> rasters;
+    const auto walk = [&](auto&& self, std::vector<LayerNode>& list) -> void {
+        for (LayerNode& n : list) {
+            byId[n.props.id] = &n;
+            if (n.isFolder()) {
+                self(self, n.children);
+            } else {
+                n.pixels = TiledImage(canvas);
+                rasters.push_back(&n);
+            }
+        }
+    };
+    walk(walk, nodes);
+    for (LayerNode* layer : rasters) {
+        auto chunk = readChunk(device);
+        if (!chunk)
+            return chunk.error();
+        if (!chunk.value().is(kLayerChunk))
+            return corrupt(QStringLiteral("(layer \"%1\" has no pixel data)").arg(layer->props.name));
+        if (auto done = readLayerChunk(chunk.value(), *layer, budget); !done)
+            return done.error();
+        if (layer->mask) {
+            auto maskChunk = readChunk(device);
+            if (!maskChunk)
+                return maskChunk.error();
+            if (!maskChunk.value().is(kMaskChunk))
+                return corrupt(QStringLiteral("(the mask of layer \"%1\" is missing)").arg(layer->props.name));
+            if (auto done = readMaskChunk(maskChunk.value(), *layer, canvas, budget); !done)
+                return done.error();
+        }
+    }
+    LayerNode holder;
+    holder.children = nodes;  // only to list the masked folders, in order
+    for (const LayerNode* f : maskedFolders(holder)) {
+        LayerNode& folder = *byId.at(f->props.id);
+        auto maskChunk = readChunk(device);
+        if (!maskChunk)
+            return maskChunk.error();
+        if (!maskChunk.value().is(kMaskChunk))
+            return corrupt(QStringLiteral("(the mask of folder \"%1\" is missing)").arg(folder.props.name));
+        if (auto done = readMaskChunk(maskChunk.value(), folder, canvas, budget); !done)
+            return done.error();
+    }
+    return std::nullopt;
+}
+
+// How many chunks a list of layers' pixels take (readPixelsOf): one LAYR a raster layer, one LMSK for each with a mask, one for
+// each masked folder.
+int pixelChunksOf(const std::vector<LayerNode>& nodes) {
+    int count = 0;
+    const auto walk = [&count](const auto& self, const std::vector<LayerNode>& list) -> void {
+        for (const LayerNode& n : list) {
+            count += n.isFolder() ? (n.mask ? 1 : 0) : (n.mask ? 2 : 1);
+            if (n.isFolder())
+                self(self, n.children);
+        }
+    };
+    walk(walk, nodes);
+    return count;
+}
+
+// Steps over `count` chunks without reading them (a frame opened on demand); whether a LAYR among them lists any tile (its payload
+// is more than its layer's id and tile count).
+FileResult<bool> skipChunks(QIODevice& device, int count) {
+    constexpr std::uint64_t kEmptyLayerPayload = 8;  // id and tile count, both 32-bit
+    constexpr qint64 kCrcBytes = 4;
+    bool drawn = false;
+    for (int i = 0; i < count; ++i) {
+        auto head = readExact(device, 12);
+        if (!head)
+            return FileResult<bool>::failure(head.error());
+        ByteReader h(head.value(), ByteOrder::Little);
+        const char* type = reinterpret_cast<const char*>(h.span(4));
+        const std::uint64_t length = h.u64();
+        if (length > kMaxChunk || !device.seek(device.pos() + qint64(length) + kCrcBytes))
+            return FileResult<bool>::failure(corrupt(QStringLiteral("(chunk length)")));
+        drawn = drawn || (std::memcmp(type, kLayerChunk, 4) == 0 && length > kEmptyLayerPayload);
+    }
+    return drawn;
+}
+
+}
+
+namespace {
+
+// The header's version made kEightBitVersion, the device left at its end.
+bool markEightBitVersion(QIODevice& device) {
+    const qint64 end = device.pos();
+    ByteWriter version(ByteOrder::Little);
+    version.u32(DoodleFormat::kEightBitVersion);
+    return device.seek(kVersionOffset) && writeAll(device, version.data().constData(), version.data().size()) && device.seek(end);
+}
+
+}
+
+void DoodleFormat::readFramesWaitingIn(const QString& path) {
+    readWaitingFrames(QFileInfo(path).absoluteFilePath());
+}
+
 bool DoodleFormat::recognizes(QIODevice& device) const {
     const QByteArray head = device.read(static_cast<qint64>(kMagic.size()));
     return head.size() == static_cast<qint64>(kMagic.size()) && isOurMagic(head.constData());
@@ -1185,6 +1390,9 @@ bool DoodleFormat::recognizes(QIODevice& device) const {
 
 FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& device, const ExportOptions&) const {
     const FileError failed{FileError::Kind::CannotWrite, device.errorString()};
+    // Saving over the file frames were opened from on demand: they are read first, as it is replaced (QSaveFile names its target).
+    if (const auto* target = qobject_cast<const QFileDevice*>(&device); target && !target->fileName().isEmpty())
+        readWaitingFrames(QFileInfo(target->fileName()).absoluteFilePath());
     ByteWriter head(ByteOrder::Little);
     head.bytes(reinterpret_cast<const char*>(kMagic.data()), kMagic.size());
     const Animation& animation = content.state.animation;
@@ -1197,11 +1405,15 @@ FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& devi
     if (!writeAll(device, head.data().constData(), head.data().size()) || !writeChunk(device, kManifestChunk, manifest(content)))
         return FileResult<>::failure(failed);
     std::optional<FileError> refused;
+    // An animation's 8-bit tiles take the smaller codec, and the header says kEightBitVersion once any did: written over at the
+    // end, so a device that can't go back (a pipe) writes them as before.
+    const bool eightBitAllowed = hasAnimation(animation) && !device.isSequential();
+    std::atomic<bool> usedEightBit{false};
     const auto writePixels = [&](const LayerNode& root) {
         std::vector<const LayerNode*> rasters;
         collectRastersPreorder(root, rasters);
         for (const LayerNode* layer : rasters) {
-            const QByteArray payload = layerPayload(*layer);
+            const QByteArray payload = layerPayload(*layer, eightBitAllowed, usedEightBit);
             if (std::uint64_t(payload.size()) > kMaxChunk) {
                 refused = FileError{FileError::Kind::TooLarge, QStringLiteral("(layer \"%1\")").arg(layer->props.name)};
                 return false;
@@ -1229,6 +1441,8 @@ FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& devi
             if (!held)
                 continue;
             const FrameLease nodes = held->read();  // one frame's layers in memory at a time
+            if (const std::shared_ptr<FrameStore> store = FrameStore::shared())
+                store->waitForJobsAtMost(FrameStore::kJobsAhead);  // read no faster than the store packs
             // Never written as if its lost tiles were blank: the file being saved over keeps what it had (QSaveFile).
             if (held->damaged())
                 return FileResult<>::failure(
@@ -1251,8 +1465,11 @@ FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& devi
         return FileResult<>::failure(failed);
     if (!writeChunk(device, kEndChunk, {}))
         return FileResult<>::failure(failed);
+    if (usedEightBit && !markEightBitVersion(device))
+        return FileResult<>::failure(failed);
     return {};
 }
+
 
 FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
     using R = FileResult<LoadedDocument>;
@@ -1266,7 +1483,7 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
         return R::failure(FileError{FileError::Kind::NotADoodleFile, {}});
     const std::uint32_t version = h.u32();
     if (version != kVersion && version != kAnimationVersion && version != kTrackSharedVersion && version != kOneTrackVersion &&
-        version != kFramesTracksVersion)
+        version != kFramesTracksVersion && version != kEightBitVersion)
         return R::failure(FileError{FileError::Kind::UnsupportedVersion, QStringLiteral("(file version %1)").arg(version)});
 
     auto first = readChunk(device);
@@ -1281,66 +1498,33 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
     DocumentContent& content = description.content;
 
     file_limits::DecodeBudget budget;  // every layer's pixels and mask, the canvas's and the frames', and the selection together
-    // The pixels of a list of layers: LAYR (and LMSK) per raster layer in list order, then the folders' masks.
-    const auto readPixels = [&](std::vector<LayerNode>& nodes) -> std::optional<FileError> {
-        std::unordered_map<LayerId, LayerNode*> byId;
-        std::vector<LayerNode*> rasters;
-        const auto walk = [&](auto&& self, std::vector<LayerNode>& list) -> void {
-            for (LayerNode& n : list) {
-                byId[n.props.id] = &n;
-                if (n.isFolder()) {
-                    self(self, n.children);
-                } else {
-                    n.pixels = TiledImage(content.size());
-                    rasters.push_back(&n);
-                }
-            }
-        };
-        walk(walk, nodes);
-        for (LayerNode* layer : rasters) {
-            auto chunk = readChunk(device);
-            if (!chunk)
-                return chunk.error();
-            if (!chunk.value().is(kLayerChunk))
-                return corrupt(QStringLiteral("(layer \"%1\" has no pixel data)").arg(layer->props.name));
-            if (auto done = readLayerChunk(chunk.value(), *layer, budget); !done)
-                return done.error();
-            if (layer->mask) {
-                auto maskChunk = readChunk(device);
-                if (!maskChunk)
-                    return maskChunk.error();
-                if (!maskChunk.value().is(kMaskChunk))
-                    return corrupt(QStringLiteral("(the mask of layer \"%1\" is missing)").arg(layer->props.name));
-                if (auto done = readMaskChunk(maskChunk.value(), *layer, content.size(), budget); !done)
-                    return done.error();
-            }
-        }
-        LayerNode holder;
-        holder.children = nodes;  // only to list the masked folders, in order
-        for (const LayerNode* f : maskedFolders(holder)) {
-            LayerNode& folder = *byId.at(f->props.id);
-            auto maskChunk = readChunk(device);
-            if (!maskChunk)
-                return maskChunk.error();
-            if (!maskChunk.value().is(kMaskChunk))
-                return corrupt(QStringLiteral("(the mask of folder \"%1\" is missing)").arg(folder.props.name));
-            if (auto done = readMaskChunk(maskChunk.value(), folder, content.size(), budget); !done)
-                return done.error();
-        }
-        return std::nullopt;
-    };
+    const auto readPixels = [&](std::vector<LayerNode>& nodes) { return readPixelsOf(device, nodes, content.size(), budget); };
     if (auto failed = readPixels(content.state.layers.root().children))
         return R::failure(*failed);
     Animation& animation = content.state.animation;
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    const std::optional<FileIdentity> file = store ? identityOf(device) : std::nullopt;
     for (std::size_t i = 0; i < animation.tracks.size(); ++i) {
         AnimationTrack& track = animation.tracks[i];
         for (AnimationFrame& frame : track.frames) {
             if (!frame.layers)
                 continue;
             FrameNodes nodes = *frame.layers->read();
+            if (file) {
+                // Opened on demand: its pixels stay in the file until first needed (frames-off-memory design, part 6).
+                const qint64 at = device.pos();
+                const FileResult<bool> drawn = skipChunks(device, pixelChunksOf(nodes));
+                if (!drawn)
+                    return R::failure(drawn.error());
+                frame.layers = FrameLayers::fromFile(std::move(nodes), drawn.value(), loaderOf(*file, at, content.size()));
+                noteWaiting(file->path, frame.layers);
+                continue;
+            }
             if (auto failed = readPixels(nodes))
                 return R::failure(*failed);
             frame.layers = FrameLayers::make(std::move(nodes));
+            if (store)
+                store->waitForJobsAtMost(FrameStore::kJobsAhead);  // read no faster than the store packs
         }
         if (i < description.heldShared.size()) {
             if (auto failed = readPixels(description.heldShared[i]))

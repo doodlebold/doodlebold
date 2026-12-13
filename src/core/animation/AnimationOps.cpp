@@ -1405,9 +1405,6 @@ EditResult<> onHeldLayers(DocumentState& s, FrameHandle& layers, const std::func
 }
 
 EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(DocumentState&)>& op, const FrameProgress& progress) {
-    // Frames changed but not packed yet are kept whole whatever the budget: this many may wait for the store at once, so editing
-    // overlaps packing without outrunning it (4: a 1080p video frame packs in 10 to 15 ms on 8 threads, about as long as its edit).
-    constexpr int kFramesAhead = 4;
     int total = 0;
     for (const AnimationTrack& track : s.animation.tracks)
         total += static_cast<int>(std::ranges::count_if(track.frames, [](const AnimationFrame& f) { return f.layers != nullptr; }));
@@ -1420,7 +1417,7 @@ EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(Doc
             if (auto edited = onHeldLayers(s, f.layers, op); !edited)
                 return edited;
             if (store)
-                store->waitForJobsAtMost(kFramesAhead);
+                store->waitForJobsAtMost(FrameStore::kJobsAhead);
             if (progress && !progress(++done, total))
                 return Failure::failure(EditError::Cancelled);
         }

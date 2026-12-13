@@ -88,6 +88,11 @@ public:
     // How many threads pack one frame, at most, giving way to strokes: the same knee (undo packing of a 1080p video frame,
     // 8 threads: 10 to 15 ms, against 73 to 112 on one).
     static constexpr int kPackThreads = 8;
+    // Jobs that work making frames faster than they pack (an edit of every frame, loading, saving) lets wait for the store's thread
+    // at once (waitForJobsAtMost): frames not packed yet are kept whole whatever the budget, so this many may wait, and the work
+    // overlaps packing without outrunning it. 4: a 1080p video frame packs in 10 to 15 ms on 8 threads, about as long as an edit
+    // or a read of it.
+    static constexpr std::size_t kJobsAhead = 4;
     // A preview is half the canvas's size, its long side at most kPreviewLongSide px (the owner's answer of 2026-12-13: half, but
     // capped, so a 16 000 px canvas doesn't make 8 000 px previews). 960 is half of 1080p's long side: playback, the use that
     // needs them most, shows them at full canvas size, where a quarter was blurry (research); a 1080p frame's preview is 32 to
