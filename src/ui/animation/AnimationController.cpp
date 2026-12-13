@@ -81,25 +81,7 @@ public:
     WaitCursor& operator=(const WaitCursor&) = delete;
 };
 
-bool sameCache(const VideoFrames& frames, const VideoReference& video, const QSize& canvas) {
-    const VideoReference& v = frames.video();
-    return frames.canvas() == canvas && v.path == video.path && v.fps == video.fps && v.lossless == video.lossless;
 }
-
-}
-
-// The video being read on a thread of its own.
-struct AnimationController::Reading {
-    QPointer<Document> doc;
-    VideoFrames* frames = nullptr;
-    std::thread worker;
-    std::atomic<int> done{0};
-    std::atomic<int> total{0};
-    std::atomic<bool> cancel{false};
-    std::atomic<bool> finished{false};
-    QString error;
-    bool ok = false;
-};
 
 template <typename T> void AnimationController::report(const T& result) {
     if (!result && result.error() != EditError::NoChange)
@@ -116,8 +98,6 @@ AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools
         if (m_doc && !isPlaying())
             m_sound->prepare(m_doc->animation().sounds);
     });
-    m_readTimer.setInterval(100);
-    connect(&m_readTimer, &QTimer::timeout, this, &AnimationController::pollReading);
     connect(panel, &TimelinePanel::settingsRequested, this, &AnimationController::showSettings);
     connect(panel, &TimelinePanel::previousRequested, this, &AnimationController::previousFrame);
     connect(panel, &TimelinePanel::nextRequested, this, &AnimationController::nextFrame);
@@ -169,18 +149,12 @@ AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools
     connect(panel, &TimelinePanel::hideRequested, this, [this] { setTimelineShown(false); });
     connect(panel, &TimelinePanel::refused, this, &AnimationController::refused);
     panel->strip()->setSoundPeaks([this](const SoundClip& clip) { return soundPeaks(clip); });
-    panel->strip()->setVideoPictures([this](int index) { return laneVideoPicture(index); });
 }
 
 AnimationController::~AnimationController() {
     m_playTimer.stop();
-    m_loader.reset();
     for (std::thread& t : m_measurers)
         t.join();
-    if (m_reading) {
-        m_reading->cancel = true;
-        m_reading->worker.join();
-    }
 }
 
 void AnimationController::setDocument(Document* doc) {
@@ -193,20 +167,16 @@ void AnimationController::setDocument(Document* doc) {
     m_doc = doc;
     m_panel->setDocument(doc);
     if (doc) {
-        m_docConnections = {connect(doc, &Document::animationChanged, this, &AnimationController::syncVideo),
-                            connect(doc, &Document::animationChanged, this, &AnimationController::syncSound),
-                            connect(doc, &Document::currentFrameChanged, this, [this] {
-                                if (!isPlaying())
-                                    showBeat(m_doc->beat());
-                            })};
+        m_docConnections = {connect(doc, &Document::animationChanged, this, &AnimationController::syncSound)};
         if (!m_known.contains(doc)) {
             m_known.insert(doc);
             connect(doc, &QObject::destroyed, this, [this, doc] { forget(doc); });
         }
     }
-    syncVideo();
     syncSound();
     emit timelineShownChanged(timelineShown());
+    if (doc)
+        putInOlderVideo(doc);
 }
 
 bool AnimationController::timelineShown() const {
@@ -306,21 +276,14 @@ void AnimationController::deleteSelected() {
         deleteFrames();
 }
 
-bool AnimationController::refusedOnVideoTrack(const QString& why) {
-    const AnimationTrack* t = m_doc->animation().track();
-    if (t && !t->isDrawn())
-        emit refused(why);
-    return t && !t->isDrawn();
-}
-
 void AnimationController::copyFrames() {
-    if (!m_doc || refusedOnVideoTrack(tr("The video track's frames can't be copied.")))
+    if (!m_doc)
         return;
     m_copiedFrames = m_doc->copyFrames(targetFrames());
 }
 
 void AnimationController::cutFrames() {
-    if (!m_doc || refusedOnVideoTrack(tr("The video track's frames can't be cut.")))
+    if (!m_doc)
         return;
     stop();
     animation_ops::CopiedFrames copied = m_doc->copyFrames(targetFrames());
@@ -331,7 +294,7 @@ void AnimationController::cutFrames() {
 }
 
 void AnimationController::pasteFrames() {
-    if (!m_doc || refusedOnVideoTrack(tr("Frames can't be pasted onto the video track.")))
+    if (!m_doc)
         return;
     if (m_copiedFrames.frames.empty()) {
         emit refused(tr("No frames have been copied."));
@@ -442,11 +405,11 @@ void AnimationController::togglePlay() {
     m_beat = m_playStartBeat;
     (void)m_doc->goToBeat(m_playStartBeat);  // at once, not at the first tick
     m_doc->setPlaying(true);
+    m_beat = m_playStartBeat;
     m_playClock.start();
     m_playTimer.start(std::max(1, static_cast<int>(1000.0 / (a.fps * a.view.speed) / 2)));
     const std::vector<SoundClip> heard = heardSounds(a);
     m_sound->play(heard, gainsOf(a, heard), a.fps, m_playStartBeat, a.view.speed);
-    showBeat(m_beat);
     m_panel->setPlaying(true);
     emit playingChanged(true);
 }
@@ -519,47 +482,6 @@ void AnimationController::playTo(int beat) {
         return;
     m_beat = beat;
     (void)m_doc->scrubTo(beat);
-    showBeat(beat);
-}
-
-// The video picture under the beat (its track's frame's) comes from the loader's thread: at once if it has read it (it reads
-// ahead of the playhead), else a moment later, the previous one staying on the canvas meanwhile.
-void AnimationController::showBeat(int beat) {
-    m_beat = beat;
-    if (!m_doc)
-        return;
-    VideoFrames* frames = videoFrames(m_doc);
-    if (!frames) {
-        m_loader.reset();
-        m_doc->setVideoPicture({});
-        return;
-    }
-    if (!m_loader || !m_loader->video().samePictures(frames->video()) || m_loader->video().lossless != frames->video().lossless ||
-        m_loader->canvas() != frames->canvas()) {
-        m_loader = std::make_unique<VideoPictureLoader>(
-            *frames, [this](int ready) { QMetaObject::invokeMethod(this, [this, ready] { pictureReady(ready); }, Qt::QueuedConnection); });
-    }
-    const int index = m_doc->animation().videoPictureAt(beat);
-    m_wantedPicture = index;
-    if (index < 0) {
-        m_doc->setVideoPicture({});
-        return;
-    }
-    if (const auto picture = m_loader->picture(index))
-        m_doc->setVideoPicture(picture->image, picture->tiles);
-    m_loader->want(index);
-}
-
-void AnimationController::pictureReady(int index) {
-    if (index != m_wantedPicture || !m_loader || !m_doc || !videoFrames(m_doc))
-        return;
-    if (const auto picture = m_loader->picture(index))
-        m_doc->setVideoPicture(picture->image, picture->tiles);
-}
-
-QImage AnimationController::laneVideoPicture(int index) {
-    VideoFrames* frames = videoFrames(m_doc);
-    return frames ? frames->smallPicture(index, FrameStrip::kVideoLaneHeight * 2) : QImage();
 }
 
 const SoundPeaks* AnimationController::soundPeaks(const SoundClip& clip) {
@@ -592,124 +514,40 @@ void AnimationController::waitForPeaks() {
         QApplication::processEvents(QEventLoop::AllEvents, 20);
 }
 
-VideoFrames* AnimationController::videoFrames(Document* doc) {
-    if (!doc || !doc->animation().video)
-        return nullptr;
-    const auto it = m_videos.find(doc);
-    if (it == m_videos.end() || !it->second->isCached())
-        return nullptr;
-    if (m_reading && m_reading->frames == it->second.get())
-        return nullptr;
-    return it->second.get();
-}
-
-void AnimationController::syncVideo() {
-    Document* doc = m_doc;
-    if (!doc)
-        return;
-    const auto& video = doc->animation().video;
-    auto it = m_videos.find(doc);
-    if (!video) {
-        dropVideo(doc);
-        doc->setVideoPicture({});
-        m_panel->setVideoStatus({});
-        return;
-    }
-    if (it == m_videos.end() || !sameCache(*it->second, *video, doc->size())) {
-        dropVideo(doc);
-        m_videos[doc] = std::make_unique<VideoFrames>(*video, doc->size(), VideoFrames::defaultCacheRoot());
-    }
-    if (!m_videos[doc]->isCached() && !m_reading && !m_unreadable.contains(m_videos[doc].get()))
-        startReading(doc);
-    if (!isPlaying())
-        showBeat(doc->beat());
-}
-
-void AnimationController::startReading(Document* doc) {
-    if (!QFileInfo::exists(doc->animation().video->path)) {
-        m_panel->setVideoStatus(tr("The video file is missing: %1").arg(doc->animation().video->path));
-        return;
-    }
-    const auto tools = m_tools(false);
-    if (!tools) {
-        m_panel->setVideoStatus(tr("FFmpeg is needed to show the video."));
-        return;
-    }
-    m_reading = std::make_unique<Reading>();
-    Reading* r = m_reading.get();
-    r->doc = doc;
-    r->frames = m_videos[doc].get();
-    r->worker = std::thread([r, t = *tools] {
-        const auto done = r->frames->extract(t, [r](int n, int total) {
-            r->done = n;
-            r->total = total;
-            return !r->cancel.load();
-        });
-        r->ok = done.ok();
-        if (!done)
-            r->error = done.error();
-        r->finished = true;
-    });
-    m_panel->setVideoStatus(tr("Reading the video …"));
-    m_readTimer.start();
-}
-
-void AnimationController::pollReading() {
-    if (!m_reading)
-        return;
-    Reading& r = *m_reading;
-    if (!r.finished) {
-        const int total = std::max(1, r.total.load());
-        if (r.doc == m_doc)
-            m_panel->setVideoStatus(tr("Reading the video … %1%").arg(100 * r.done.load() / total));
-        return;
-    }
-    r.worker.join();
-    m_readTimer.stop();
-    const QPointer<Document> doc = r.doc;
-    const QString error = r.ok ? QString() : r.error;
-    // Not read again at once: syncVideo would start the same failing read over and over, and its status would hide the error.
-    if (!r.ok)
-        m_unreadable.insert(r.frames);
-    m_reading.reset();
-    if (doc == m_doc)
-        m_panel->setVideoStatus(error.isEmpty() ? QString() : tr("The video could not be read: %1").arg(error));
-    syncVideo();  // the current canvas's video, which may have waited for another canvas's to be read
-    if (doc == m_doc)
-        m_panel->strip()->setVideoPictures([this](int index) { return laneVideoPicture(index); });
-}
-
-// A reading into the document's pictures is stopped before they go: its thread writes into them.
-void AnimationController::dropVideo(Document* doc) {
-    const auto it = m_videos.find(doc);
-    if (it == m_videos.end())
-        return;
-    if (m_reading && m_reading->frames == it->second.get()) {
-        m_reading->cancel = true;
-        m_reading->worker.join();
-        m_reading.reset();
-        m_readTimer.stop();
-    }
-    m_unreadable.erase(it->second.get());
-    m_videos.erase(it);
-}
-
-void AnimationController::waitForVideo() {
-    while (m_reading) {
-        if (m_reading->finished)
-            pollReading();
-        else
-            QApplication::processEvents(QEventLoop::AllEvents, 20);
-    }
-    if (m_loader) {
-        m_loader->waitIdle();
-        QApplication::processEvents();
-    }
-}
-
 void AnimationController::forget(Document* doc) {
-    dropVideo(doc);
     m_known.erase(doc);
+}
+
+// A file from before a video's pictures were frames (0.1.4 and earlier), as it first becomes the current canvas: its video's
+// pictures read with FFmpeg and put into their frames as raster layers at the bottom, at the video's opacity (decided
+// 2026-12-13). Without the video file or FFmpeg the frames keep their drawings, and the user is told.
+void AnimationController::putInOlderVideo(Document* doc) {
+    const std::optional<OlderVideo> older = doc->takeOlderVideo();
+    if (!older)
+        return;
+    std::optional<VideoFrames> pictures;
+    QString why;
+    if (!QFileInfo::exists(older->video.path))
+        why = tr("The video file is missing: %1").arg(QDir::toNativeSeparators(older->video.path));
+    else if (const auto tools = m_tools(true)) {
+        pictures.emplace(older->video, doc->size(), VideoFrames::defaultCacheRoot());
+        if (!readVideoPictures(*pictures, *tools, older->video.path)) {
+            pictures.reset();
+            why = tr("Its pictures couldn't be read.");
+        }
+    } else {
+        why = tr("FFmpeg is needed to read it.");
+    }
+    (void)withFrameProgress(m_parent, tr("Add Video"), [&](const Document::FrameProgress& progress) {
+        doc->putOlderPictures(*older, [&pictures](int i) { return pictures ? pictures->picture(i) : QImage(); }, progress);
+        return EditResult<>{};
+    });
+    if (pictures)
+        QDir(pictures->folder()).removeRecursively();  // the canvas's own now
+    else
+        showError(tr("Video"), tr("This file is from an earlier Doodlebold that showed a video under its frames. The video's pictures "
+                                  "could not be added to the frames, which keep their drawings.\n\n%1")
+                                   .arg(why));
 }
 
 bool AnimationController::addVideo() {
@@ -819,13 +657,6 @@ bool AnimationController::readVideoPictures(const VideoFrames& pictures, const F
         return false;
     }
     return true;
-}
-
-void AnimationController::removeVideo() {
-    if (!m_doc)
-        return;
-    stop();
-    report(m_doc->removeVideo());
 }
 
 bool AnimationController::newFromVideo() {

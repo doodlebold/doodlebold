@@ -178,7 +178,6 @@ bool MainWindow::isEnabled(Enable e) const {
     case Enable::SeveralLayers: return d && d->frameLayerCount() > 1;
     case Enable::Recording: return d && d->isRecording();
     case Enable::SeveralFrames: return d && d->animation().isAnimation();
-    case Enable::Video: return d && d->animation().video.has_value();
     case Enable::Deletable: return d && (d->frameLayerCount() > 1 || d->maskTarget());  // the mask goes, not the layer
     }
     return false;

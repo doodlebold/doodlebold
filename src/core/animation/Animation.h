@@ -17,14 +17,13 @@
 namespace doodlebold {
 
 // One frame of a track. Its own layers, never another frame's, sit in the document's layer stack while it is its track's frame
-// at the playhead; the other frames keep theirs here, in a handle every copy of the state shares (FrameLayers). A frame is shown for `hold` beats (the timeline's cells); a beat lasts
-// 1/fps s. A frame of the video track also has the video's picture under its layers.
+// at the playhead; the other frames keep theirs here, in a handle every copy of the state shares (FrameLayers). A frame is shown
+// for `hold` beats (the timeline's cells); a beat lasts 1/fps s.
 struct AnimationFrame {
     int id = 0;                     // stable while the frame lives, unique across tracks: selection and thumbnails follow it
     FrameHandle layers;             // bottom → top; null while its layers are in the stack, or with none
     LayerId current = kNoLayer;     // the layer that was current when the frame was left
     int hold = 1;
-    int picture = -1;               // on the video track, the video's picture under it (VideoFrames::picture); -1: none
     // Hold Always: only ever a track's last frame, held until the timeline's end, however the other tracks grow or shrink
     // (a background that needn't be given a frame for every frame the other tracks add). normalize works out its `hold`:
     // to the end of the longest track, counting any Hold Always frame there as one beat, so two of them don't lengthen each
@@ -57,9 +56,9 @@ struct SoundClip {
     }
 };
 
-// A video under the frames, to draw over. The video file is not copied or changed: the canvas keeps its path, and its
-// pictures are cached on disk (VideoFrames). Which picture is under which beat is up to the video track's frames, one per
-// picture when the video is added; `startBeat` is where they start then.
+// A video file read at a rate: what Add Video reads its pictures from (VideoFrames, cached on disk while their frames are made),
+// and what a file from before a video's pictures were frames of their own named (DoodleFormat: its video track's pictures,
+// from `startBeat`, at `opacity`).
 struct VideoReference {
     QString path;
     QSize sourceSize;
@@ -102,19 +101,17 @@ struct TimelineView {
     static constexpr int kMaxOnionOpacity = 80;
 };
 
-// What a track holds: frames to draw on, sound clips, or the video to draw over.
+// What a track holds: frames to draw on, or sound clips.
 enum class TrackKind {
     Frames,
-    Sound,
-    Video
+    Sound
 };
 
 // A row of the timeline. A frames track: at every beat each shown one shows its frame for that beat, the upper tracks over
 // the lower ones (a background on one, a character on another); past its last frame a track keeps showing that frame. A
-// sound track holds clips (SoundClip::track). The video track is a frames track whose frames each show one of the video's
-// pictures under their layers, drawn where the track lies among the others: its frames are chosen, moved, held, deleted and
-// painted like any others. A hidden track shows and plays nothing: a frames track's layers stay out of the stack, a sound
-// track's clips are silent, the video isn't drawn. A locked track's frames, clips or video can't be changed or painted.
+// sound track holds clips (SoundClip::track). A video added (Add Video) is a frames track like any other, its pictures raster
+// layers of its frames. A hidden track shows and plays nothing: a frames track's layers stay out of the stack, a sound track's
+// clips are silent. A locked track's frames or clips can't be changed or painted.
 struct AnimationTrack {
     int id = 0;
     QString name;
@@ -139,7 +136,7 @@ struct AnimationTrack {
     // so a clip never plays louder than its file and can't clip (volume was asked for, not a gain).
     static constexpr int kFullVolume = 100;
 
-    bool hasFrames() const { return kind != TrackKind::Sound; }  // a drawn track's or the video's
+    bool hasFrames() const { return kind != TrackKind::Sound; }  // a drawn track's
     bool isDrawn() const { return kind == TrackKind::Frames; }
     int frameCount() const { return static_cast<int>(frames.size()); }
     int holdOf(int frame) const;
@@ -162,7 +159,6 @@ struct Animation {
     int playStart = 0;                    // the first beat Play plays and loops from
     int playEnd = -1;                     // the last beat it plays (included); -1: the animation's last beat, as it grows
     std::vector<SoundClip> sounds;
-    std::optional<VideoReference> video;  // with a video track
     TimelineView view;
     int nextFrameId = 1;
     int nextSoundId = 1;
@@ -185,15 +181,11 @@ struct Animation {
     int frameId(int frame) const;
     int trackOfLayer(LayerId id) const;  // the track that has it in the stack, as its frame's layer; -1 if none
     int indexOfTrack(int id) const;
-    int videoTrack() const;  // its index; -1 without a video
-    // The video's picture under `beat`: its track's frame there (past its end, the last frame, as any track); -1: none.
-    int videoPictureAt(int atBeat) const;
     // Whether a clip plays: not muted, and its track shown.
     bool heard(const SoundClip& clip) const;
     // How loud a clip plays, 0 … 1 of its file: its sound track's volume.
     double gainOf(const SoundClip& clip) const;
-    bool videoShown() const;
-    // Whether the track holding the layer (by its top-level layer), the clip or the video is locked.
+    // Whether the track holding the layer (by its top-level layer) or the clip is locked.
     bool lockedLayer(LayerId topLevel) const;
     bool lockedSound(const SoundClip& clip) const;
     double seconds() const { return totalBeats() / fps; }

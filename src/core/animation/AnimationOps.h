@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/document/DocumentContent.h"
 #include "core/document/DocumentState.h"
 #include "core/document/EditError.h"
 
@@ -46,15 +47,14 @@ struct CopiedFrames {
     QSize canvas;
     std::vector<AnimationFrame> frames;
 };
-// The current track's frames (in their order), copied; the state is left as it is. None on a track that isn't drawn: the video
-// track's pictures belong to its video.
+// The current track's frames (in their order), copied; the state is left as it is.
 CopiedFrames copiedFrames(const DocumentState& s, std::vector<int> frames);
 // Ctrl+V in the timeline: copies of `copied` after the current track's frame `after`, their layers given new ids; the playhead
 // goes to the first. Returns its index. NoSuchFrame with nothing copied, NoSuchTrack on a track that isn't drawn, TrackLocked
 // on a locked one, SizeMismatch when they were copied from a canvas of another size.
 EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int after);
 // Keep Only This Frame: what the playhead shows stays (every shown track's frame) as ordinary layers;
-// the other frames, the tracks, the sound clips and video go. The canvas is an ordinary picture again. NoChange on a picture.
+// the other frames, the tracks and the sound clips go. The canvas is an ordinary picture again. NoChange on a picture.
 EditResult<> keepOnly(DocumentState& s);
 // Hold More / Hold Less: each frame's hold by `delta` beats, kept in 1 … kMaxHold. NoChange if none changed.
 EditResult<> changeHold(DocumentState& s, std::vector<int> frames, int delta);
@@ -66,7 +66,7 @@ EditResult<> setHolds(DocumentState& s, std::vector<int> frames, int hold);
 EditResult<> setHoldAlways(DocumentState& s, int frame, bool always);
 // Moves the frames, keeping their order, so that they start at index `to` among the frames that stay.
 EditResult<> moveFrames(DocumentState& s, std::vector<int> frames, int to);
-// Frames of several tracks moved together, each track's as moveFrames does (a track by index, a frames or the video track).
+// Frames of several tracks moved together, each track's as moveFrames does (a drawn track by index).
 // The playhead stays on the current track's frame. TrackLocked if any of the tracks is locked (then none moves); NoChange if
 // none moves.
 struct FrameMove {
@@ -85,10 +85,9 @@ EditResult<> moveFramesToTrack(DocumentState& s, const std::vector<FrameMove>& f
 // current. Returns its index.
 EditResult<int> addTrack(DocumentState& s);
 // Duplicate Track: a drawn track's copy above it, every frame's layers copied (new ids, the same pixels) with its holds; it
-// becomes current, unlocked. Returns its index. NoSuchTrack for a sound or the video track.
+// becomes current, unlocked. Returns its index. NoSuchTrack for a sound track.
 EditResult<int> duplicateTrack(DocumentState& s, int track);
-// LastTrack for the only frames track; LastShownTrack for the only shown one. A sound track goes with its clips, the video
-// track with the video.
+// LastTrack for the only frames track; LastShownTrack for the only shown one. A sound track goes with its clips.
 EditResult<> deleteTrack(DocumentState& s, int track);
 // Several tracks at once (any order); refused whole when any one can't go (deleteTrack's reasons).
 EditResult<> deleteTracks(DocumentState& s, std::vector<int> tracks);
@@ -102,13 +101,13 @@ EditResult<> renameTrack(DocumentState& s, int track, const QString& name);
 EditResult<> moveTrack(DocumentState& s, int track, int to);
 // A hidden track shows and plays nothing, and is left out of Export Video. LastShownTrack for the only shown frames track.
 EditResult<> setTrackHidden(DocumentState& s, int track, bool hidden);
-// A locked track's frames, clips or video can't be changed, nor its layers painted (TrackLocked).
+// A locked track's frames or clips can't be changed, nor its layers painted (TrackLocked).
 EditResult<> setTrackLocked(DocumentState& s, int track, bool locked);
 // A sound track's volume, 0 … AnimationTrack::kFullVolume percent (clamped). NoSuchTrack for another kind; TrackLocked when
 // locked.
 EditResult<> setTrackVolume(DocumentState& s, int track, int volume);
 // Clear Frame: the drawings on the current track's frames go, the frames and their holds stay. Every frame of the
-// track: Clear Track. On the video track their pictures go too, and Clear Track empties every frame the same way.
+// track: Clear Track.
 EditResult<> clearFrames(DocumentState& s, std::vector<int> frames);
 
 EditResult<> setPlayback(DocumentState& s, double fps, bool loop);
@@ -137,13 +136,6 @@ EditResult<> setSoundMuted(DocumentState& s, int id, bool muted);
 EditResult<> removeSound(DocumentState& s, int id);
 // Every one of the clips, one undo step; TrackLocked if any is on a locked track (then none goes).
 EditResult<> removeSounds(DocumentState& s, const std::vector<int>& ids);
-// Adds (with a video track at the bottom, a frame for each picture from its startBeat), replaces or (nullopt) removes the
-// video under the frames. The same file at the same rate keeps the track's frames (an opacity change); another makes them
-// again.
-EditResult<> setVideo(DocumentState& s, std::optional<VideoReference> video);
-// Add Video with "Drawings follow the video": the frame rate becomes the video's and the current track's frames grow, one
-// beat each, until they reach its last picture. The frames already there keep their places.
-EditResult<> followVideo(DocumentState& s, const VideoReference& video);
 // How an edit on every frame tells its progress: after each frame away from the playhead, `done` of `total`. Returning false
 // stops it: the edit fails with Cancelled, and the state it was given is dropped (Document keeps the canvas as it was).
 using FrameProgress = std::function<bool(int done, int total)>;
@@ -164,6 +156,11 @@ struct PictureTrack {
 };
 EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, const std::function<QImage(int)>& picture,
                                 const FrameProgress& progress = {});
+// A file from before a video's pictures were frames, opened: each frame of its video's track gets its picture as a raster
+// layer at the bottom, at the video's opacity, named as Add Video names them; `picture(i)` gives picture i canvas-sized (null:
+// none, the frame left as it is). A frame left without layers gets an empty one to draw on, picture or not.
+void putOlderPictures(DocumentState& s, const OlderVideo& older, const std::function<QImage(int)>& picture,
+                      const FrameProgress& progress = {});
 
 // A canvas-wide edit (flip, rotate, trim, canvas and image size) on the frames whose layers aren't in the stack, with the
 // selection and size the stack has before the edit; then on the stack itself. One frame at a time: each read (from the frame
@@ -231,14 +228,12 @@ bool frameHasDrawing(const DocumentState& s, int frame);
 // is its light or dark backdrop colour). Safe on any thread with a copy of the state.
 QImage exportedBeat(const DocumentState& s, int beat);
 
-// What the canvas shows besides the stack: the video picture (canvas sized; null: none) at the bottom, and the onion skins of
-// the current track's neighbouring frames, tinted kOnionBefore / kOnionAfter, right under that track's layers.
+// What the canvas shows besides the stack: the onion skins of the current track's neighbouring frames, tinted kOnionBefore /
+// kOnionAfter, right under that track's layers.
 inline const QColor kOnionBefore{226, 72, 72};
 inline const QColor kOnionAfter{56, 126, 236};
 std::vector<LayerNode> onionSkins(const DocumentState& s);
-LayerNode videoNode(const QImage& picture, int opacity);
-LayerNode videoNode(const TiledImage& picture, int opacity);  // read already (VideoPictureLoader)
-// The stack with the underlay nodes in place: `video` (if any) at the bottom, `onions` right under the current track's layers.
-LayerStack displayStack(const DocumentState& s, const std::optional<LayerNode>& video, const std::vector<LayerNode>& onions);
+// The stack with the onion skins right under the current track's layers.
+LayerStack displayStack(const DocumentState& s, const std::vector<LayerNode>& onions);
 
 }

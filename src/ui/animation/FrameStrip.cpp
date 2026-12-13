@@ -27,7 +27,6 @@ namespace {
 
 using Theme::Token;
 
-constexpr int kVideoPicturesPerTurn = 4;
 constexpr double kHiddenOpacity = 0.35;
 // The frames' outlines, px: the current frame's, a selected frame's, and a frame its track shows at the playhead. The
 // redesign asked for stronger selection borders: they were 2, 1 and 1, and a selected frame looked like any other.
@@ -67,13 +66,10 @@ constexpr Theme::Px kLabelEvery{30};          // component metric: the least roo
 constexpr Theme::Px kLeastCellWidth{2};       // component metric: a cell is never narrower
 constexpr Theme::Px kLeastClipWidth{10};      // component metric: nor a clip, which ends kClipGap short of the next beat
 constexpr Theme::Px kClipGap{2};              // component metric, described above
-constexpr Theme::Px kLeastMediaHeight{22};    // component metric: a sound or video lane at the smallest lane scale
+constexpr Theme::Px kLeastMediaHeight{22};    // component metric: a sound lane at the smallest lane scale
 constexpr Theme::Px kDragStart{6};            // component metric: how far a pressed frame moves before it is dragged
 constexpr Theme::Px kClickSlop{4};            // component metric: a release this near the press is a click
 constexpr Theme::Px kHoldLineInset{4};        // component metric: a hold's line between pictures, short of the cell's ends
-constexpr Theme::Px kDotLeastCell{8};         // component metric: a video cell this wide shows its drawn-on dot
-constexpr Theme::PxF kDrawnDotInset{5.5};     // component metric: the dot's middle from the cell's top right corner
-constexpr Theme::PxF kDrawnDot{3};            // component metric: the dot's radius
 constexpr Theme::Px kBadgeLeastCell{30};      // component metric: a cell this wide shows its hold's ×N chip
 constexpr Theme::Px kBadgeRight{12};          // component metric: the chip's right edge plus its padding from the cell's
 constexpr Theme::Px kBadgeBottom{17};         // component metric: the chip's top from the cell's bottom
@@ -174,7 +170,7 @@ FrameStrip::FrameStrip(QWidget* parent) : QWidget(parent) {
     // While pictures are read, the loading signs turn; it stops when nothing is left to read.
     m_spinTimer.setInterval(60);
     connect(&m_spinTimer, &QTimer::timeout, this, [this] {
-        if (m_wanted.empty() && m_wantedVideo.empty())
+        if (m_wanted.empty())
             m_spinTimer.stop();
         update();
     });
@@ -238,20 +234,16 @@ void FrameStrip::setDocument(Document* doc) {
     m_doc = doc;
     ++m_thumbGeneration;
     m_thumbs.clear();
-    m_videoThumbs.clear();
-    m_thumbsVideo = doc ? doc->animation().video : std::nullopt;
     m_selected.clear();
     m_selectedSounds.clear();
     setSelectionActive(false);  // the timeline now shows another canvas
     m_wanted.clear();
     m_wantedSet.clear();
-    m_wantedVideo.clear();
     if (doc) {
         connect(doc, &Document::animationChanged, this, [this] {
             placeFrames();
             pruneSelection();
             relayout();
-            videoPicturesChanged();
         });
         connect(doc, &Document::shownBeatChanged, this, qOverload<>(&QWidget::update));  // a scrub showing previews
         connect(doc, &Document::currentFrameChanged, this, [this] {
@@ -274,22 +266,6 @@ void FrameStrip::setDocument(Document* doc) {
     placeFrames();
     pruneSelection();
     relayout();
-}
-
-void FrameStrip::setVideoPictures(std::function<QImage(int index)> pictures) {
-    m_videoPictures = std::move(pictures);
-    m_videoThumbs.clear();
-    m_wantedVideo.clear();
-    update();
-}
-
-void FrameStrip::videoPicturesChanged() {
-    const auto& video = m_doc ? m_doc->animation().video : std::optional<VideoReference>{};
-    if (video != m_thumbsVideo) {
-        m_videoThumbs.clear();
-        m_thumbsVideo = video;
-    }
-    update(videoLaneRect());
 }
 
 void FrameStrip::setSoundPeaks(PeaksSource peaks) {
@@ -316,7 +292,7 @@ int FrameStrip::labelHeight() const {
 }
 
 int FrameStrip::mediaHeight() const {
-    return std::max<int>(kLeastMediaHeight, kVideoLaneHeight * m_laneScale / 100);
+    return std::max<int>(kLeastMediaHeight, kSoundLaneHeight * m_laneScale / 100);
 }
 
 void FrameStrip::setBeatWidth(int px) {
@@ -564,7 +540,7 @@ void FrameStrip::relayout() {
 int FrameStrip::cellHeightOf(int track) const {
     if (collapsed(track))
         return kCollapsedLaneHeight;
-    return kindOf(track) == TrackKind::Video ? mediaHeight() - 2 * kClipInset : cellHeight();
+    return cellHeight();
 }
 
 QRect FrameStrip::cellRect(int track, int frame) const {
@@ -574,8 +550,7 @@ QRect FrameStrip::cellRect(int track, int frame) const {
     const auto f = static_cast<std::size_t>(frame);
     const int gap = m_beatWidth >= kGapLeastBeat ? kGap : 1;
     const int width = (s[f + 1] - s[f]) * m_beatWidth - gap;
-    const int top = laneTop(track) + (kindOf(track) == TrackKind::Video && !collapsed(track) ? kClipInset : 0);
-    return QRect(xOfBeat(s[f]), top, std::max<int>(kLeastCellWidth, width), cellHeightOf(track));
+    return QRect(xOfBeat(s[f]), laneTop(track), std::max<int>(kLeastCellWidth, width), cellHeightOf(track));
 }
 
 QRect FrameStrip::cellRect(int frame) const {
@@ -589,13 +564,6 @@ QRect FrameStrip::labelRect(int track, int frame) const {
 
 QRect FrameStrip::labelRect(int frame) const {
     return labelRect(currentTrack(), frame);
-}
-
-QRect FrameStrip::videoLaneRect() const {
-    const int track = m_doc ? m_doc->animation().videoTrack() : -1;
-    if (track < 0)
-        return {};
-    return QRect(kMargin, laneTop(track), std::max(0, width() - 2 * kMargin), laneHeight(track));
 }
 
 const SoundClip* FrameStrip::sound(int id) const {
@@ -968,8 +936,7 @@ std::vector<animation_ops::FrameMove> FrameStrip::frameMoves(int dx) const {
     return out;
 }
 
-// The drawn track a drag of frames is over when it isn't the grabbed frame's own: the frames go onto it. -1: none, and over
-// the video track none either (its frames are the video's pictures).
+// The drawn track a drag of frames is over when it isn't the grabbed frame's own: the frames go onto it. -1: none.
 int FrameStrip::dropTrack(const QPoint& pos) const {
     const int over = trackAtY(pos.y());
     const bool drawn = over >= 0 && kindOf(over) == TrackKind::Frames && kindOf(m_dragCell.track) == TrackKind::Frames;
@@ -1152,8 +1119,7 @@ void FrameStrip::paintEvent(QPaintEvent* event) {
         return;
     for (int t = 0; t < trackCount(); ++t) {
         switch (kindOf(t)) {
-        case TrackKind::Frames:
-        case TrackKind::Video: paintLane(p, t, exposed); break;
+        case TrackKind::Frames: paintLane(p, t, exposed); break;
         case TrackKind::Sound: paintSoundLane(p, t, exposed); break;
         }
     }
@@ -1169,11 +1135,11 @@ void FrameStrip::paintEvent(QPaintEvent* event) {
         p.setBrush(fill);
         p.drawRect(QRectF(box).adjusted(half, half, -half, -half));
     }
-    if ((!m_wanted.empty() || !m_wantedVideo.empty()) && !m_thumbTimer.isActive()) {
+    if (!m_wanted.empty() && !m_thumbTimer.isActive()) {
         m_thumbTimer.setInterval(0);
         m_thumbTimer.start();
     }
-    if ((!m_wanted.empty() || !m_wantedVideo.empty()) && !m_spinTimer.isActive())
+    if (!m_wanted.empty() && !m_spinTimer.isActive())
         m_spinTimer.start();
 }
 
@@ -1225,12 +1191,8 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
     const bool shown = t ? t->frameAtBeat(a.beat) == frame : true;  // its track shows it at the playhead
     const bool current = isCurrentTrack && shown;
     const bool selected = m_selected.contains(t ? frameIdOf(a, track, frame) : 0);
-    // A video frame shows its picture (none: an empty frame); a drawn frame its thumbnail.
-    const bool video = t && t->kind == TrackKind::Video;
-    const int picture = video ? t->frames[static_cast<std::size_t>(frame)].picture : -1;
-    const QImage thumb = video ? (picture >= 0 ? videoThumbnail(picture) : QImage()) : thumbnail(track, frame);
-    const bool loading =
-        video ? picture >= 0 && thumb.isNull() && m_videoPictures : thumb.isNull() || m_wantedSet.contains(frameIdOf(a, track, frame));
+    const QImage thumb = thumbnail(track, frame);
+    const bool loading = thumb.isNull() || m_wantedSet.contains(frameIdOf(a, track, frame));
     const double half = Theme::kBorder / 2.0;  // the hold lines are crisp with their middle half their width in
     QPainterPath shape;
     shape.addRoundedRect(QRectF(r).adjusted(half, half, -half, -half), Theme::kRadiusXs, Theme::kRadiusXs);
@@ -1257,12 +1219,6 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
     p.restore();
     if (thumb.isNull() && loading)
         paintLoading(p, r);
-    if (video && r.width() >= kDotLeastCell && animation_ops::frameHasDrawing(m_doc->state(), track, frame)) {
-        // Drawn on: a dot in its corner, as a drawn frame's beat number has.
-        p.setPen(QPen(Theme::color(Token::Base), Theme::kBorder));
-        p.setBrush(Theme::color(Token::Accent));
-        p.drawEllipse(QPointF(r.right() - kDrawnDotInset, r.top() + kDrawnDotInset), double(kDrawnDot), double(kDrawnDot));
-    }
     // Hold Always: the cell reaches the timeline's end, and its chip says so instead of counting the beats.
     const bool always = t && t->frames[static_cast<std::size_t>(frame)].holdAlways;
     if ((hold > 1 || always) && r.width() >= kBadgeLeastCell) {
@@ -1538,10 +1494,6 @@ QImage FrameStrip::shownThumbnail(int track) const {
     if (!t.hasFrames())
         return {};
     const AnimationFrame& f = t.frames[static_cast<std::size_t>(t.frameAtBeat(m_doc->beat()))];
-    if (t.kind == TrackKind::Video) {
-        const auto it = m_videoThumbs.find(f.picture);
-        return it != m_videoThumbs.end() ? it->second : QImage();
-    }
     const auto it = m_thumbs.find(f.id);
     return it != m_thumbs.end() ? it->second.image : QImage();
 }
@@ -1571,34 +1523,12 @@ QImage FrameStrip::thumbnail(int track, int frame) {
     return it != m_thumbs.end() ? it->second.image : QImage();
 }
 
-// The video's pictures are read from the disk cache a few at a time after painting, so scrolling never waits for them.
-QImage FrameStrip::videoThumbnail(int index) {
-    const auto it = m_videoThumbs.find(index);
-    if (it != m_videoThumbs.end())
-        return it->second;
-    if (m_videoPictures && std::ranges::find(m_wantedVideo, index) == m_wantedVideo.end())
-        m_wantedVideo.push_back(index);
-    return {};
-}
-
 // One frame's thumbnail per turn of the event loop, so a long animation fills in without holding up the window.
 void FrameStrip::makeNextThumbnail() {
     if (!m_doc || m_makingThumb)
         return;  // the one being made asks for the next
-    for (int n = 0; n < kVideoPicturesPerTurn && !m_wantedVideo.empty(); ++n) {
-        const int index = m_wantedVideo.front();
-        m_wantedVideo.erase(m_wantedVideo.begin());
-        const QImage small = m_videoPictures ? m_videoPictures(index) : QImage();
-        if (small.isNull())
-            continue;  // not read yet: asked again when the lane is painted after the video is read
-        m_videoThumbs[index] = small;
-        update(videoLaneRect());
-    }
     if (m_wanted.empty()) {
-        if (!m_wantedVideo.empty())
-            m_thumbTimer.start(0);
-        else
-            update(cellRect(m_doc->currentFrame()));  // a repaint finds whether the current frame changed
+        update(cellRect(m_doc->currentFrame()));  // a repaint finds whether the current frame changed
         return;
     }
     const Cell cell = m_wanted.front();
@@ -1611,7 +1541,7 @@ void FrameStrip::makeNextThumbnail() {
         makeThumbnailAway(id, cell);
         return;
     }
-    if (!m_wanted.empty() || !m_wantedVideo.empty())
+    if (!m_wanted.empty())
         m_thumbTimer.start(0);
 }
 
@@ -1648,7 +1578,7 @@ void FrameStrip::thumbnailMade(int id, Cell cell, quint64 key, const QImage& ima
         update(cellRect(cell.track, cell.frame).adjusted(-kRepaintReach, -kRepaintReach, kRepaintReach, kRepaintReach));
         emit thumbnailsChanged();
     }
-    if (m_doc && (!m_wanted.empty() || !m_wantedVideo.empty()))
+    if (m_doc && !m_wanted.empty())
         m_thumbTimer.start(0);
 }
 

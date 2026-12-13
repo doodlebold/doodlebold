@@ -135,8 +135,7 @@ private:
         SeveralLayers,
         Deletable,
         Recording,
-        SeveralFrames,
-        Video
+        SeveralFrames
     };
     struct Binding {
         std::function<void()> run;

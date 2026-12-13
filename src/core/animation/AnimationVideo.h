@@ -43,9 +43,6 @@ public:
     Result<int, QString> extract(const FfmpegTools& tools, const VideoProgress& progress) const;
     // Picture `index` on a transparent canvas-sized image, or a null image when there is none (-1, or past the end).
     QImage picture(int index);
-    // The picture as it is in the cache (not fitted into the canvas), decoded straight at `height` pixels high: much quicker
-    // than the whole picture, for the timeline's video lane. Not kept in memory.
-    QImage smallPicture(int index, int height) const;
     QString picturePath(int index) const;
     const VideoReference& video() const { return m_video; }
     QSize canvas() const { return m_canvas; }

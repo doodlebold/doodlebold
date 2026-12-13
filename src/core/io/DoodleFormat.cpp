@@ -397,7 +397,7 @@ QByteArray coveragePayload(const SelectionMask& mask, std::optional<LayerId> lay
 }
 
 bool hasAnimation(const Animation& a) {
-    return !a.tracks.empty() || !a.sounds.empty() || a.video.has_value();
+    return !a.tracks.empty() || !a.sounds.empty();
 }
 
 QJsonObject frameToJson(const AnimationFrame& f) {
@@ -408,8 +408,6 @@ QJsonObject frameToJson(const AnimationFrame& f) {
     if (f.holdAlways)
         fo[QLatin1String("holdAlways")] = true;  // older readers, 0.1.4's among them, leave it out: a plain hold
     fo[QLatin1String("currentLayer")] = static_cast<qint64>(f.current.value());
-    if (f.picture >= 0)
-        fo[QLatin1String("picture")] = f.picture;
     QJsonArray own;
     if (f.layers)
         for (const LayerNode& n : *f.layers->outline())  // no pixels needed: never read back from the store or file for this
@@ -421,7 +419,6 @@ QJsonObject frameToJson(const AnimationFrame& f) {
 QString trackKindKey(TrackKind kind) {
     switch (kind) {
     case TrackKind::Sound: return QStringLiteral("sound");
-    case TrackKind::Video: return QStringLiteral("video");
     case TrackKind::Frames: break;
     }
     return QStringLiteral("frames");
@@ -492,21 +489,6 @@ QJsonObject animationToJson(const Animation& a) {
         sounds.append(so);
     }
     o[QLatin1String("sounds")] = sounds;
-    if (a.video) {
-        const VideoReference& v = *a.video;
-        QJsonObject vo;
-        vo[QLatin1String("path")] = v.path;
-        vo[QLatin1String("width")] = v.sourceSize.width();
-        vo[QLatin1String("height")] = v.sourceSize.height();
-        vo[QLatin1String("sourceFps")] = v.sourceFps;
-        vo[QLatin1String("seconds")] = v.seconds;
-        vo[QLatin1String("hasSound")] = v.hasSound;
-        vo[QLatin1String("fps")] = v.fps;
-        vo[QLatin1String("startBeat")] = v.startBeat;
-        vo[QLatin1String("opacity")] = v.opacity;
-        vo[QLatin1String("lossless")] = v.lossless;
-        o[QLatin1String("video")] = vo;
-    }
     return o;
 }
 
@@ -711,12 +693,21 @@ struct TreeBuilder {
 
 constexpr int kMaxFrames = 100000;
 
-bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationFrame& f) {
+// What a file from before a video's pictures were frames of their own (0.1.4 and earlier) says of its video track, gathered as
+// the manifest is read into the note the program puts the pictures in from (OlderVideo).
+struct OlderParts {
+    int track = 0;                       // the id of the track that showed the video; 0: none
+    bool framed = false;                 // whether that track listed frames of its own (else they are made for its pictures)
+    std::vector<std::pair<int, int>> pictures;  // frame id, the video's picture it showed
+};
+
+bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationFrame& f,
+                OlderParts* older) {
     f.id = static_cast<int>(m.integer(fo, "id", 1, kMaxFrames * 100));
     f.hold = static_cast<int>(m.integer(fo, "hold", 1, AnimationFrame::kMaxHold));
     f.current = LayerId(static_cast<std::uint32_t>(m.integer(fo, "currentLayer", 0, 0xFFFFFFFFLL)));
-    if (fo.contains(QLatin1String("picture")))
-        f.picture = static_cast<int>(m.integer(fo, "picture", 0, 0x7FFFFFFF));
+    if (older && fo.contains(QLatin1String("picture")))  // a frame of an older file's video track
+        older->pictures.emplace_back(f.id, static_cast<int>(m.integer(fo, "picture", -1, 0x7FFFFFFF)));
     if (fo.contains(QLatin1String("holdAlways")))  // none in files from before Hold Always
         f.holdAlways = m.boolean(fo, "holdAlways");
     if (frameIds.contains(f.id) || !fo.value(QLatin1String("layers")).isArray() || frameIds.size() >= kMaxFrames)
@@ -729,24 +720,24 @@ bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, 
     return true;
 }
 
-bool parseFrames(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationTrack& t) {
+bool parseFrames(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationTrack& t,
+                 OlderParts* older = nullptr) {
     if (!value.isArray() || value.toArray().isEmpty()) {
         m.fail(QStringLiteral("(animation frames)"));
         return false;
     }
     for (const auto& fv : value.toArray()) {
         AnimationFrame f;
-        if (!parseFrame(fv.toObject(), builder, m, frameIds, f))
+        if (!parseFrame(fv.toObject(), builder, m, frameIds, f, older))
             return false;
         t.frames.push_back(std::move(f));
     }
     return true;
 }
 
-// A track's frame whose layers are in the stack holds none of its own; a hidden track's are all held. A video track from
-// before its pictures were frames has none (they are made when the file is read).
+// A track's frame whose layers are in the stack holds none of its own; a hidden track's are all held.
 bool trackIsWhole(const AnimationTrack& t) {
-    if (!t.hasFrames() || (t.kind == TrackKind::Video && t.frames.empty()))
+    if (!t.hasFrames())
         return t.layers.empty() && t.frames.empty();
     if (t.hidden)
         return t.current == -1 && t.layers.empty();
@@ -778,7 +769,7 @@ void parseShared(const QJsonObject& to, const Animation& a, TreeBuilder& builder
 }
 
 void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds,
-                 std::vector<std::vector<LayerNode>>& held) {
+                 std::vector<std::vector<LayerNode>>& held, OlderParts& older) {
     a.nextTrackId = static_cast<int>(m.integer(o, "nextTrackId", 1, 0x7FFFFFFF));
     QSet<int> trackIds;
     for (const auto& tv : o.value(QLatin1String("tracks")).toArray()) {
@@ -787,9 +778,11 @@ void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, Manif
         t.id = static_cast<int>(m.integer(to, "id", 1, 0x7FFFFFFF));
         t.name = to.value(QLatin1String("name")).toString();
         const QString kind = to.value(QLatin1String("kind")).toString(QStringLiteral("frames"));  // version 21: frames only
-        if (kind != trackKindKey(TrackKind::Frames))
-            t.kind = kind == trackKindKey(TrackKind::Sound) ? TrackKind::Sound : TrackKind::Video;
-        if (kind != trackKindKey(t.kind))
+        // A video track (0.1.4 and earlier) is read as a drawn track; its pictures go into the note (OlderParts).
+        const bool video = kind == QLatin1String("video");
+        if (kind == trackKindKey(TrackKind::Sound))
+            t.kind = TrackKind::Sound;
+        else if (kind != trackKindKey(TrackKind::Frames) && !video)
             m.fail(QStringLiteral("(track kind)"));
         t.hidden = m.boolean(to, "hidden");
         if (to.contains(QLatin1String("locked")))
@@ -812,12 +805,17 @@ void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, Manif
         if (trackIds.contains(t.id) || t.id >= a.nextTrackId || !to.value(QLatin1String("layers")).isArray())
             m.fail(QStringLiteral("(animation tracks)"));
         trackIds.insert(t.id);
-        const bool oldVideo = t.kind == TrackKind::Video && to.value(QLatin1String("frames")).toArray().isEmpty();
-        if (t.hasFrames() && !oldVideo && !parseFrames(to.value(QLatin1String("frames")), builder, m, frameIds, t))
+        const bool frameless = video && to.value(QLatin1String("frames")).toArray().isEmpty();  // its frames made later
+        if (video) {
+            older.track = t.id;
+            older.framed = !frameless;
+        }
+        if (t.hasFrames() && !frameless &&
+            !parseFrames(to.value(QLatin1String("frames")), builder, m, frameIds, t, video ? &older : nullptr))
             return;
-        if (!t.hasFrames() || oldVideo)
+        if (!t.hasFrames() || frameless)
             t.current = -1;
-        if (!trackIsWhole(t))
+        if (!frameless && !trackIsWhole(t))
             m.fail(QStringLiteral("(animation track %1)").arg(t.name));
         a.tracks.push_back(std::move(t));
     }
@@ -844,7 +842,7 @@ void parseOneTrack(const QJsonObject& o, Animation& a, TreeBuilder& builder, Man
 
 // Version 21's sound lane and video row become tracks: one sound track per row of clips, over the frames tracks, and the
 // video's track at the bottom, hidden as the lane and row were.
-void moveToSoundTracks(Animation& a, bool soundsHidden, bool videoHidden) {
+void moveToSoundTracks(Animation& a, bool soundsHidden, bool videoHidden, bool hasVideo, OlderParts& older) {
     std::map<int, int> trackOfRow;
     for (SoundClip& c : a.sounds) {
         if (c.track > 0)
@@ -862,19 +860,52 @@ void moveToSoundTracks(Animation& a, bool soundsHidden, bool videoHidden) {
         }
         c.track = it->second;
     }
-    if (a.video && a.videoTrack() < 0 && !a.tracks.empty()) {
+    if (hasVideo && older.track == 0 && !a.tracks.empty()) {
         AnimationTrack t;
         t.id = a.nextTrackId++;
-        t.kind = TrackKind::Video;
         t.name = QStringLiteral("Video");
         t.hidden = videoHidden;
         t.current = -1;
+        older.track = t.id;
         a.tracks.insert(a.tracks.begin(), std::move(t));
         ++a.currentTrack;
     }
 }
 
-Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, std::vector<std::vector<LayerNode>>& held) {
+// The track that showed an older file's video, a drawn track now: given a frame for each picture from the start beat where it
+// had none (a version 20 or 21 file, or a track from before its frames were listed), and the note of which frame shows which
+// picture, at the video's opacity.
+std::optional<OlderVideo> olderVideoOf(Animation& a, OlderParts& older, const VideoReference& v) {
+    const int at = a.indexOfTrack(older.track);
+    if (at < 0)
+        return std::nullopt;
+    AnimationTrack& t = a.tracks[static_cast<std::size_t>(at)];
+    if (!older.framed) {
+        for (int lead = v.startBeat; lead > 0; lead -= AnimationFrame::kMaxHold) {
+            AnimationFrame f;
+            f.id = a.nextFrameId++;
+            f.hold = std::min(lead, AnimationFrame::kMaxHold);
+            t.frames.push_back(std::move(f));
+        }
+        for (int i = 0; i < v.pictureCount(); ++i) {
+            AnimationFrame f;
+            f.id = a.nextFrameId++;
+            older.pictures.emplace_back(f.id, i);
+            t.frames.push_back(std::move(f));
+        }
+        if (t.frames.empty()) {
+            AnimationFrame f;
+            f.id = a.nextFrameId++;
+            t.frames.push_back(std::move(f));
+        }
+    }
+    std::erase_if(older.pictures, [](const auto& p) { return p.second < 0; });
+    return OlderVideo{v, t.id, older.pictures};
+}
+
+Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, std::vector<std::vector<LayerNode>>& held,
+                         std::optional<OlderVideo>& olderVideo) {
+    OlderParts older;
     Animation a;
     if (!value.isObject()) {
         m.fail(QStringLiteral("(animation)"));
@@ -888,7 +919,7 @@ Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, Manifest
     }
     QSet<int> frameIds;
     if (tracks)
-        parseTracks(o, a, builder, m, frameIds, held);
+        parseTracks(o, a, builder, m, frameIds, held, older);
     else
         parseOneTrack(o, a, builder, m, frameIds);
     if (!m.ok)
@@ -962,9 +993,11 @@ Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, Manifest
         v.lossless = m.boolean(vo, "lossless");
         if (v.path.isEmpty() || !(v.fps > 0.0) || v.seconds < 0.0)
             m.fail(QStringLiteral("(video)"));
-        a.video = v;
+        moveToSoundTracks(a, soundsHidden, videoHidden, true, older);
+        olderVideo = olderVideoOf(a, older, v);
+        return a;
     }
-    moveToSoundTracks(a, soundsHidden, videoHidden);
+    moveToSoundTracks(a, soundsHidden, videoHidden, false, older);
     return a;
 }
 
@@ -1046,7 +1079,8 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed) {
     if (m.ok && out.content.state.layers.root().children.empty())
         m.fail(QStringLiteral("(no layers)"));
     if (m.ok && root.contains(QLatin1String("animation")))
-        out.content.state.animation = parseAnimation(root.value(QLatin1String("animation")), builder, m, out.heldShared);
+        out.content.state.animation =
+            parseAnimation(root.value(QLatin1String("animation")), builder, m, out.heldShared, out.content.olderVideo);
     if (m.ok && (nextId <= builder.maxId || !builder.ids.contains(current)))
         m.fail(QStringLiteral("(layer ids)"));
     if (!m.ok)

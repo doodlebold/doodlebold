@@ -133,6 +133,7 @@ Document::Document(DocumentContent content, QObject* parent)
     }
     if (content.view)
         m_view = *content.view;
+    m_olderVideo = std::move(content.olderVideo);
     animation_ops::normalize(m_state);
     rebuildUnderlay();
     readAhead();
@@ -1078,7 +1079,7 @@ const QImage& Document::displayImage(const QRect& area) {
         return m_scrubPicture;
     if (!hasUnderlay())
         return m_projection.image(m_state.layers, area);
-    return m_display.image(animation_ops::displayStack(m_state, m_videoNode, m_onions), area);
+    return m_display.image(animation_ops::displayStack(m_state, m_onions), area);
 }
 
 namespace {
@@ -1102,17 +1103,8 @@ void Document::rebuildUnderlay() {
     const bool had = hasUnderlay();
     const quint64 before = m_underlayKey;
     m_onions = m_playing ? std::vector<LayerNode>{} : animation_ops::onionSkins(m_state);
-    // The video picture becomes a layer once per picture and opacity, not on every change of the frames.
-    const bool video = !m_videoPicture.isNull() && m_videoPicture.size() == size() && m_state.animation.videoShown();
-    const auto key = std::pair(m_videoPicture.cacheKey(), video ? m_state.animation.video->opacity : -1);
-    if (!video)
-        m_videoNode.reset();
-    else if (!m_videoNode || key != m_videoNodeKey)
-        m_videoNode = m_videoTiles ? animation_ops::videoNode(*m_videoTiles, m_state.animation.video->opacity)
-                                   : animation_ops::videoNode(m_videoPicture, m_state.animation.video->opacity);
-    m_videoNodeKey = key;
-    // The whole canvas is composited again only when what lies under the frames changed (not on every edit of the frames).
-    m_underlayKey = 0xcbf29ce484222325ULL ^ quint64(key.first) ^ (quint64(key.second) << 48);
+    // The whole canvas is composited again only when the onion skins changed (not on every edit of the frames).
+    m_underlayKey = 0xcbf29ce484222325ULL;
     for (const LayerNode& n : m_onions)
         m_underlayKey = nodeKey(m_underlayKey, n);
     if ((hasUnderlay() || had) && (m_underlayKey != before || hasUnderlay() != had)) {
@@ -1129,14 +1121,6 @@ void Document::setPlaying(bool playing) {
     m_playing = playing;
     rebuildUnderlay();
     readAhead();
-}
-
-void Document::setVideoPicture(const QImage& picture, std::shared_ptr<const TiledImage> tiles) {
-    if (picture.cacheKey() == m_videoPicture.cacheKey() || (picture.isNull() && m_videoPicture.isNull()))
-        return;
-    m_videoPicture = picture;
-    m_videoTiles = tiles && tiles->size() == picture.size() ? std::move(tiles) : nullptr;
-    rebuildUnderlay();
 }
 
 void Document::setTimelineView(const TimelineView& view) {
@@ -1378,9 +1362,12 @@ EditResult<> Document::removeSounds(const std::vector<int>& ids) {
                  [ids](DocumentState& s) { return animation_ops::removeSounds(s, ids); });
 }
 
-EditResult<> Document::setVideo(const VideoReference& video, bool follow) {
-    return apply(tr("Add Video"),
-                 [&](DocumentState& s) { return follow ? animation_ops::followVideo(s, video) : animation_ops::setVideo(s, video); });
+void Document::putOlderPictures(const OlderVideo& older, const std::function<QImage(int)>& picture,
+                                const animation_ops::FrameProgress& progress) {
+    DocumentState next = m_state;
+    animation_ops::putOlderPictures(next, older, picture, progress);
+    animation_ops::normalize(next);
+    installState(std::move(next));
 }
 
 EditResult<int> Document::addPictureTrack(const animation_ops::PictureTrack& spec, const std::function<QImage(int)>& picture,
@@ -1388,20 +1375,8 @@ EditResult<int> Document::addPictureTrack(const animation_ops::PictureTrack& spe
     return apply(tr("Add Video"), [&](DocumentState& s) { return animation_ops::addPictureTrack(s, spec, picture, progress); });
 }
 
-EditResult<> Document::removeVideo() {
-    return apply(tr("Remove Video"), [](DocumentState& s) { return animation_ops::setVideo(s, std::nullopt); });
-}
-
 EditResult<> Document::setTrackVolume(int track, int volume, int mergeKey) {
     return apply(tr("Track Volume"), [=](DocumentState& s) { return animation_ops::setTrackVolume(s, track, volume); }, mergeKey);
-}
-
-EditResult<> Document::setVideoOpacity(int opacity, int mergeKey) {
-    if (!m_state.animation.video)
-        return EditResult<>::failure(EditError::NoChange);
-    VideoReference v = *m_state.animation.video;
-    v.opacity = std::clamp(opacity, 0, 100);
-    return apply(tr("Video Opacity"), [&](DocumentState& s) { return animation_ops::setVideo(s, v); }, mergeKey);
 }
 
 LayerStack Document::frameStack(int frame) const {

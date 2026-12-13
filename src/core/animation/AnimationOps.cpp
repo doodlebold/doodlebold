@@ -3,6 +3,8 @@
 #include "core/animation/FrameStore.h"
 #include "core/layers/Compositor.h"
 
+#include <QFileInfo>
+
 #include <algorithm>
 #include <functional>
 #include <cmath>
@@ -218,14 +220,6 @@ EditResult<> unlessLocked(const DocumentState& s) {
     return currentTrackLocked(s) ? Failure::failure(EditError::TrackLocked) : Failure{};
 }
 
-// The layer a video frame is given to paint on while it is at the playhead, as it was made: nothing on it, nothing set.
-bool untouchedLayer(const LayerNode& n) {
-    LayerProps plain;
-    plain.id = n.props.id;
-    plain.name = n.props.name;
-    return n.props == plain && n.pixels.isEmpty() && n.children.empty() && !n.mask && !n.text;
-}
-
 // The track's layers in the stack, in the stack's order.
 std::vector<const LayerNode*> stackLayers(const DocumentState& s, const AnimationTrack& t) {
     std::vector<const LayerNode*> out;
@@ -246,9 +240,8 @@ FrameHandle handleFor(const AnimationTrack& t, FrameNodes own) {
     return FrameLayers::make(std::move(own));
 }
 
-// Moves a track's layers out of the stack into its frame's handle, remembering which of them was current. A video frame's lone
-// layer left untouched goes, unless `keepUntouched`: the thousands of a video's frames keep no layers until they are painted on.
-void stashTrack(DocumentState& s, AnimationTrack& t, bool keepUntouched = false) {
+// Moves a track's layers out of the stack into its frame's handle, remembering which of them was current.
+void stashTrack(DocumentState& s, AnimationTrack& t) {
     if (t.current < 0)
         return;
     AnimationFrame& f = t.frames[static_cast<std::size_t>(t.current)];
@@ -258,10 +251,6 @@ void stashTrack(DocumentState& s, AnimationTrack& t, bool keepUntouched = false)
         f.current = s.current;
     FrameNodes taken(std::make_move_iterator(own), std::make_move_iterator(kids.end()));
     kids.erase(own, kids.end());
-    if (!keepUntouched && t.kind == TrackKind::Video && taken.size() == 1 && untouchedLayer(taken.front())) {
-        taken.clear();
-        f.current = kNoLayer;
-    }
     f.layers = handleFor(t, std::move(taken));
     t.loaded.reset();
     t.loadedNodes.reset();
@@ -270,18 +259,10 @@ void stashTrack(DocumentState& s, AnimationTrack& t, bool keepUntouched = false)
 }
 
 // Puts a track's frame's layers into the stack (where normalize's order puts them), copies sharing the handle's tiles; the
-// track holds the handle and its layers while they are there (AnimationTrack::loaded). A video frame without layers is given
-// an empty one, so painting there paints on it.
+// track holds the handle and its layers while they are there (AnimationTrack::loaded).
 void loadTrack(DocumentState& s, AnimationTrack& t, int frame) {
     t.current = frame;
     AnimationFrame& f = t.frames[static_cast<std::size_t>(frame)];
-    if (t.kind == TrackKind::Video && !f.layers) {
-        LayerNode blank = s.layers.makeRaster(s.layers.nextLayerName());
-        f.current = blank.props.id;
-        t.layers.push_back(blank.props.id);
-        topLevel(s).push_back(std::move(blank));
-        return;
-    }
     if (!f.layers)
         return;
     t.loadedNodes = f.layers->read();
@@ -443,49 +424,9 @@ void ensureFrames(DocumentState& s) {
 
 namespace {
 
-// The video track's frames as the video is added: one a picture, from its startBeat (empty frames before it).
-void makeVideoFrames(Animation& a, AnimationTrack& t) {
-    const VideoReference& v = *a.video;
-    for (int lead = v.startBeat; lead > 0; lead -= AnimationFrame::kMaxHold) {
-        AnimationFrame f = makeFrame(a);
-        f.hold = std::min(lead, AnimationFrame::kMaxHold);
-        t.frames.push_back(std::move(f));
-    }
-    for (int i = 0; i < v.pictureCount(); ++i) {
-        AnimationFrame f = makeFrame(a);
-        f.picture = i;
-        t.frames.push_back(std::move(f));
-    }
-    if (t.frames.empty())
-        t.frames.push_back(makeFrame(a));
-}
-
-// The video has its track, with a frame for each of its pictures, and every clip a sound track: files from before sound and
-// video were tracks, or before the video's pictures were frames, and the edits that add or remove them, end up the same.
+// Every clip has a sound track: files from before sound clips were tracks, and the edits that add them, end up the same.
 void keepMediaTracks(DocumentState& s) {
     Animation& a = s.animation;
-    const int video = a.videoTrack();
-    if (a.video && video < 0) {
-        AnimationTrack t;
-        t.id = a.nextTrackId++;
-        t.kind = TrackKind::Video;
-        t.name = QStringLiteral("Video");
-        t.current = -1;
-        a.tracks.insert(a.tracks.begin(), std::move(t));
-        ++a.currentTrack;
-    } else if (!a.video && video >= 0) {
-        stashTrack(s, a.tracks[static_cast<std::size_t>(video)]);
-        a.tracks.erase(a.tracks.begin() + video);
-        if (a.currentTrack > video)
-            --a.currentTrack;
-    }
-    if (const int t = a.videoTrack(); t >= 0 && a.tracks[static_cast<std::size_t>(t)].frames.empty()) {
-        AnimationTrack& track = a.tracks[static_cast<std::size_t>(t)];
-        track.layers.clear();
-        track.current = -1;
-        makeVideoFrames(a, track);
-        installTrack(s, track);
-    }
     for (SoundClip& c : a.sounds) {
         const int t = a.indexOfTrack(c.track);
         if (t >= 0 && a.tracks[static_cast<std::size_t>(t)].kind == TrackKind::Sound)
@@ -644,7 +585,6 @@ EditResult<int> duplicateFrames(DocumentState& s, std::vector<int> frames) {
     for (std::size_t i = 0; i < frames.size(); ++i) {
         AnimationFrame f = makeFrame(a);
         f.hold = currentTrack(s).holdOf(frames[i]);
-        f.picture = currentTrack(s).frames[static_cast<std::size_t>(frames[i])].picture;
         f.layers = FrameLayers::make(copiedLayers(s, frames[i], false, f.current));
         if (frames[i] == wasCurrent)
             target = static_cast<int>(i);
@@ -913,7 +853,7 @@ EditResult<> moveFramesToTrack(DocumentState& s, const std::vector<FrameMove>& f
     Animation& a = s.animation;
     if (!validTrack(s, track) || !a.tracks[static_cast<std::size_t>(track)].isDrawn() ||
         !std::ranges::all_of(from, [&](const FrameMove& m) { return drawnAndValid(a, m); }))
-        return Failure::failure(EditError::NoSuchTrack);  // the video track's pictures belong to its video
+        return Failure::failure(EditError::NoSuchTrack);  // a sound track's
     if (std::ranges::all_of(from, [](const FrameMove& m) { return m.frames.empty(); }))
         return Failure::failure(EditError::NoSuchFrame);
     const auto locked = [&](int t) { return a.tracks[static_cast<std::size_t>(t)].locked; };
@@ -995,8 +935,6 @@ EditResult<> deleteTrack(DocumentState& s, int track) {
         return Failure::failure(EditError::LastShownTrack);
     const int currentId = a.tracks[static_cast<std::size_t>(a.currentTrack)].id;
     stashTrack(s, t);
-    if (t.kind == TrackKind::Video)
-        a.video.reset();
     std::erase_if(a.sounds, [&](const SoundClip& c) { return c.track == t.id; });
     a.tracks.erase(a.tracks.begin() + track);
     const int stays = a.indexOfTrack(currentId);
@@ -1042,14 +980,6 @@ EditResult<> clearTrack(DocumentState& s, int track) {
     const int wasCurrent = a.currentTrack;
     a.currentTrack = track;
     AnimationTrack& t = currentTrack(s);
-    if (t.kind == TrackKind::Video) {
-        // The video's frames stay, each emptied: their pictures and drawings go.
-        std::vector<int> every(static_cast<std::size_t>(t.frameCount()));
-        std::iota(every.begin(), every.end(), 0);
-        EditResult<> cleared = clearFrames(s, every);
-        a.currentTrack = wasCurrent;
-        return cleared;
-    }
     const bool empty = t.frameCount() == 1 && t.holdOf(0) == 1 && !frameHasDrawing(s, track, 0);
     if (empty) {
         a.currentTrack = wasCurrent;
@@ -1077,8 +1007,7 @@ EditResult<> clearFrames(DocumentState& s, std::vector<int> frames) {
         return Failure::failure(EditError::NoSuchFrame);
     if (auto locked = unlessLocked(s); !locked)
         return locked;
-    const bool video = currentTrack(s).kind == TrackKind::Video;
-    if (static_cast<int>(frames.size()) == s.animation.frameCount() && !video)
+    if (static_cast<int>(frames.size()) == s.animation.frameCount())
         return clearTrack(s, s.animation.currentTrack);
     const auto clear = [&](const auto& self, LayerNode& n) -> bool {
         bool changed = false;
@@ -1097,8 +1026,6 @@ EditResult<> clearFrames(DocumentState& s, std::vector<int> frames) {
     AnimationTrack& t = currentTrack(s);
     bool changed = false;
     for (int f : frames) {
-        if (video)
-            changed = std::exchange(t.frames[static_cast<std::size_t>(f)].picture, -1) >= 0 || changed;
         if (f == t.current) {
             for (LayerNode& n : topLevel(s))
                 if (t.owns(n.props.id))
@@ -1197,8 +1124,6 @@ EditResult<> setPlayback(DocumentState& s, double fps, bool loop) {
         return Failure::failure(EditError::NoChange);
     a.fps = fps;
     a.loop = loop;
-    if (a.video)
-        a.video->fps = fps;  // one picture of the video per beat, at the new rate
     separateSounds(a);  // the clips keep their beats, so their lengths in beats change
     return {};
 }
@@ -1332,27 +1257,6 @@ EditResult<> removeSounds(DocumentState& s, const std::vector<int>& ids) {
     return {};
 }
 
-EditResult<> setVideo(DocumentState& s, std::optional<VideoReference> video) {
-    Animation& a = s.animation;
-    if (a.video == video)
-        return Failure::failure(EditError::NoChange);
-    const int t = a.videoTrack();
-    if (t >= 0 && a.tracks[static_cast<std::size_t>(t)].locked)
-        return Failure::failure(EditError::TrackLocked);
-    if (video)
-        ensureFrames(s);
-    // Another file, or the same at another rate: its frames are made again.
-    const bool others = a.video && video && !a.video->samePictures(*video);
-    a.video = std::move(video);
-    if (others) {
-        stashTrack(s, a.tracks[static_cast<std::size_t>(t)]);
-        a.tracks[static_cast<std::size_t>(t)].frames.clear();
-    }
-    normalize(s);  // the video's track comes or goes with it
-    install(s);
-    return {};
-}
-
 namespace {
 
 // "Drawings follow the video": a track's frames grow, one beat each and blank copies of its last frame's layers, until it lasts
@@ -1392,17 +1296,6 @@ AnimationFrame pictureFrame(DocumentState& s, const QImage& picture, const QStri
     return f;
 }
 
-}
-
-EditResult<> followVideo(DocumentState& s, const VideoReference& video) {
-    ensureFrames(s);
-    Animation& a = s.animation;
-    a.fps = std::clamp(video.fps, Animation::kMinFps, Animation::kMaxFps);
-    a.video = video;
-    keepMediaTracks(s);
-    growTrackTo(s, currentTrack(s), video.startBeat + video.pictureCount());
-    install(s);
-    return {};
 }
 
 EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, const std::function<QImage(int)>& picture,
@@ -1488,7 +1381,7 @@ EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(Doc
 DocumentState stashed(DocumentState s) {
     for (AnimationTrack& t : s.animation.tracks)
         if (t.hasFrames())
-            stashTrack(s, t, true);  // a video frame's untouched layer too: unstashed gives back the same layer
+            stashTrack(s, t);
     return s;
 }
 
@@ -1680,24 +1573,43 @@ std::vector<LayerNode> onionSkins(const DocumentState& s) {
     return out;
 }
 
-LayerNode videoNode(const TiledImage& picture, int opacity) {
-    LayerNode n;
-    n.props.name = QStringLiteral("video");
-    n.props.opacity = std::clamp(opacity, 0, 100);
-    n.pixels = picture;
-    return n;
+void putOlderPictures(DocumentState& s, const OlderVideo& older, const std::function<QImage(int)>& picture,
+                      const FrameProgress& progress) {
+    Animation& a = s.animation;
+    const int at = a.indexOfTrack(older.track);
+    if (at < 0)
+        return;
+    AnimationTrack& t = a.tracks[static_cast<std::size_t>(at)];
+    stashTrack(s, t);
+    const QString name = QFileInfo(older.video.path).fileName();
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    int done = 0;
+    const int total = static_cast<int>(t.frames.size());
+    for (AnimationFrame& f : t.frames) {
+        FrameNodes nodes = f.layers ? *f.layers->read() : FrameNodes{};
+        const auto shown = std::ranges::find(older.pictures, f.id, &std::pair<int, int>::first);
+        const QImage image = shown != older.pictures.end() ? picture(shown->second) : QImage();
+        if (!image.isNull()) {
+            LayerNode layer = s.layers.makeRaster(QStringLiteral("%1 · %2").arg(name).arg(shown->second + 1));
+            layer.props.opacity = std::clamp(older.video.opacity, 0, 100);
+            layer.pixels = TiledImage(s.layers.size());
+            layer.pixels.writeImage(image.convertToFormat(QImage::Format_RGBA8888_Premultiplied), QPoint(0, 0));
+            nodes.insert(nodes.begin(), std::move(layer));  // under what was drawn over it
+        }
+        if (nodes.empty() || (!image.isNull() && nodes.size() == 1)) {
+            nodes.push_back(s.layers.makeRaster(LayerStack::layerName(1)));
+            f.current = nodes.back().props.id;
+        }
+        f.layers = FrameLayers::make(std::move(nodes));
+        if (store)
+            store->waitForJobsAtMost(FrameStore::kJobsAhead);
+        if (progress)
+            (void)progress(++done, total);
+    }
+    install(s);
 }
 
-LayerNode videoNode(const QImage& picture, int opacity) {
-    LayerNode n;
-    n.props.name = QStringLiteral("video");
-    n.props.opacity = std::clamp(opacity, 0, 100);
-    n.pixels = TiledImage(picture.size());
-    n.pixels.writeImage(picture.convertToFormat(QImage::Format_RGBA8888_Premultiplied), QPoint(0, 0));
-    return n;
-}
-
-LayerStack displayStack(const DocumentState& s, const std::optional<LayerNode>& video, const std::vector<LayerNode>& onions) {
+LayerStack displayStack(const DocumentState& s, const std::vector<LayerNode>& onions) {
     LayerStack out = s.layers;
     std::vector<LayerNode>& kids = out.root().children;
     const Animation& a = s.animation;
@@ -1706,13 +1618,6 @@ LayerStack displayStack(const DocumentState& s, const std::optional<LayerNode>& 
     const auto under = std::ranges::find_if(
         kids, [&](const LayerNode& n) { return !t || t->owns(n.props.id) || a.trackOfLayer(n.props.id) > a.currentTrack; });
     kids.insert(under, onions.begin(), onions.end());
-    if (video) {
-        // Where its track lies: over the tracks under it, under the drawings on its frames.
-        const int at = a.videoTrack();
-        const auto over = std::ranges::find_if(
-            kids, [&](const LayerNode& n) { return at < 0 || a.trackOfLayer(n.props.id) >= at || a.trackOfLayer(n.props.id) < 0; });
-        kids.insert(at < 0 ? kids.begin() : over, *video);
-    }
     return out;
 }
 

@@ -2,7 +2,6 @@
 
 #include "core/animation/AnimationOps.h"
 #include "core/animation/AnimationVideo.h"
-#include "core/animation/VideoPictureLoader.h"
 #include "core/ffmpeg/Ffmpeg.h"
 #include "ui/animation/AnimationDialogs.h"
 #include "ui/animation/SoundPlayback.h"
@@ -29,7 +28,7 @@ class Document;
 class TimelinePanel;
 
 // Carries out the timeline's and the menus' animation commands on the current canvas: frames, holds, playback, sound clips,
-// the video under the frames (reading its pictures with FFmpeg into a cache on disk), New from Video and Export Video. The
+// Add Video (its pictures read with FFmpeg into a cache on disk, then made frames of their own), New from Video and Export Video. The
 // questions go through protected virtuals, so tests can answer without dialogs.
 class AnimationController : public QObject {
     Q_OBJECT
@@ -68,7 +67,7 @@ public:
     void deleteSelected();
     // Ctrl+C, Ctrl+X and Ctrl+V while frames are chosen in the timeline: the selected frames of a drawn track are kept here (for
     // this canvas or another of its size); Ctrl+V puts copies after the last selected frame. Cut and Paste are one undo step
-    // each. The video track's pictures belong to its video, so its frames are neither copied nor pasted onto.
+    // each.
     void copyFrames();
     void cutFrames();
     void pasteFrames();
@@ -85,17 +84,14 @@ public:
     bool addVideo();
     bool addVideoFile(Document* doc, const QString& file);
     bool readVideoPictures(const VideoFrames& pictures, const FfmpegTools& tools, const QString& file);
-    void removeVideo();
+    void putInOlderVideo(Document* doc);
     bool newFromVideo();
     bool exportVideo();
     void showSettings();
 
-    // The video's pictures for the current canvas, if it has a video and they're cached; for the timeline's video lane.
-    VideoFrames* videoFrames(Document* doc);
     // A clip's waveform once FFmpeg has measured it (it starts measuring the first time it is asked); nullptr until then.
     const SoundPeaks* soundPeaks(const SoundClip& clip);
     void waitForPeaks();  // for tests: until every clip asked for is measured
-    void waitForVideo();  // for tests: until the pictures are read
 
 signals:
     void message(const QString& text);
@@ -113,21 +109,12 @@ protected:
     virtual void showError(const QString& title, const QString& text);
 
 private:
-    struct Reading;
 
     template <typename T> void report(const T& result);
     void playTick();
-    void showBeat(int beat);
     void playTo(int beat);
-    void pictureReady(int index);
-    QImage laneVideoPicture(int index);
-    void syncVideo();
     void syncSound();
-    void startReading(Document* doc);
-    void pollReading();
-    void dropVideo(Document* doc);
     void forget(Document* doc);
-    bool refusedOnVideoTrack(const QString& why);
 
     TimelinePanel* m_panel;
     ToolsSource m_tools;
@@ -144,15 +131,9 @@ private:
 
     std::vector<QMetaObject::Connection> m_docConnections;
     std::set<Document*> m_known;  // documents whose end is watched
-    std::map<Document*, std::unique_ptr<VideoFrames>> m_videos;
-    std::unique_ptr<Reading> m_reading;
-    std::set<const VideoFrames*> m_unreadable;  // read and failed: not read again until the video or its canvas changes
-    std::unique_ptr<VideoPictureLoader> m_loader;  // the current canvas's video pictures, read ahead on a thread
-    int m_wantedPicture = -1;
     std::map<std::shared_ptr<const QByteArray>, std::shared_ptr<const SoundPeaks>> m_peaks;  // empty peaks: unreadable
     std::vector<std::thread> m_measurers;
     int m_measuring = 0;
-    QTimer m_readTimer;
 };
 
 }

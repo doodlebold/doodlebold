@@ -33,7 +33,6 @@ class TrackHeaders;
 // - Top, left to right: the Timeline menu (Hide Timeline, Keep Only This Frame), undo and redo, the Frame menu (+ Frame,
 //   Duplicate, Hold, and Delete apart at its foot), Play (its menu: Loop and Settings); on the right the playback speed,
 //   Export, + Add (+ Track, + Sound, + Video) and ⋯ (the onion skin, its strength, the tracks' height, Fit).
-// - A video bar with the video's name and its opacity while the canvas has a video (Canvas ▸ Remove Video takes it away).
 // - The track headers' bar (eye, lock, duplicate and delete for the current track) beside the ruler (TimeRuler); the track
 //   headers (TrackHeaders) beside the lanes (FrameStrip); + Add Track under the headers.
 // - Bottom: first, previous, play, next and last; the play range's Start and End and its duration (a click on it shows frames
@@ -53,8 +52,6 @@ public:
     TimeRuler* ruler() const { return m_ruler; }
     std::vector<int> selectedFrames() const;
     void setPlaying(bool playing);
-    // Shown while the video's pictures are being read, empty when done.
-    void setVideoStatus(const QString& text);
 
     // A button, or an item of one of the toolbars' menus, by its object name; nullptr if there is none.
     QAbstractButton* button(const QString& objectName) const;
@@ -122,7 +119,6 @@ private:
     QWidget* makeTransport();
     QWidget* makeRange();
     QWidget* makeZoom();
-    QWidget* makeVideoGroup();
     QWidget* sliderRow(const QString& label, QSlider* slider);
     static double wheelNotches(const QWheelEvent* event);
     bool zoomByWheel(QObject* over, QWheelEvent* event);
@@ -132,7 +128,6 @@ private:
     void syncButtons();
     void syncTrackBar();
     void syncRange();
-    void syncVideoBar();
     void setPlayRange();
     void showFrameMenu(int frame, const QPoint& globalPos);
     void showSoundMenu(int id, const QPoint& globalPos);
@@ -148,11 +143,6 @@ private:
     TrackHeaders* m_headers;
     TimeRuler* m_ruler = nullptr;
     QScrollArea* m_scroll;
-    QWidget* m_videoBar;
-    QLabel* m_videoText;
-    QLabel* m_videoStatus;
-    QWidget* m_videoGroup = nullptr;
-    QSlider* m_videoOpacity = nullptr;
     QToolButton* m_undo = nullptr;
     QToolButton* m_redo = nullptr;
     QToolButton* m_play = nullptr;      // the top bar's Play, with its menu
@@ -185,7 +175,6 @@ private:
     QSpinBox* m_rangeStart = nullptr;
     QSpinBox* m_rangeEnd = nullptr;
     QToolButton* m_duration = nullptr;
-    int m_opacityKey = 0;
     int m_volumeKey = 0;  // while a sound track's volume is dragged
 };
 
