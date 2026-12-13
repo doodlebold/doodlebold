@@ -355,14 +355,16 @@ void install(DocumentState& s) {
     keepCurrentLayer(s);
 }
 
-// The track a new top-level layer joins: the one of the nearest track layer under it (a frame's or a shared one), else the
-// current track (or the first shown one). Not the track over it: a new layer with no track's layer under it is the frame's in
-// use, not the lowest track's, which never showed it there (feedback: going back to the frame lost "the previously selected
-// layer").
+// The track a new top-level layer joins: the one of the nearest track layer under it, else over it, else the current track (or
+// the first shown one). A layer made in a frame always has a layer of that frame's track under it, its own or a shared one,
+// so it joins that frame; one dropped at the very bottom stays in the lowest track.
 int trackForNewLayer(const DocumentState& s, std::size_t at) {
     const Animation& a = s.animation;
     const std::vector<LayerNode>& kids = s.layers.root().children;
     for (std::size_t i = at; i-- > 0;)
+        if (const int t = a.trackOfLayer(kids[i].props.id); t >= 0)
+            return t;
+    for (std::size_t i = at + 1; i < kids.size(); ++i)
         if (const int t = a.trackOfLayer(kids[i].props.id); t >= 0)
             return t;
     if (!a.tracks[static_cast<std::size_t>(a.currentTrack)].hidden)

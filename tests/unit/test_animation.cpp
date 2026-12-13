@@ -1460,8 +1460,9 @@ TEST(AnimationFile, AVersion22CanvasWideSharedListOpens) {
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
     Document back(loaded.value().content);
     EXPECT_FALSE(back.animation().isShared(sky));
-    // With no track's layer under it, it joins the current track's frame, as a new layer there would.
-    EXPECT_EQ(back.animation().trackOfLayer(sky), back.currentTrack());
+    // At the bottom of the stack, it joins the lowest track, so the picture stays as it was.
+    EXPECT_EQ(back.animation().trackOfLayer(sky), 0);
+    EXPECT_EQ(back.state().layers.root().children.front().props.id, sky);
     EXPECT_EQ(back.projection().pixel(28, 28), QColor(Qt::cyan).rgba());
     EXPECT_TRUE(back.goToCell(0, 0));
 }
