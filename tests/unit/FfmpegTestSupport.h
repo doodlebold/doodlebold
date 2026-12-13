@@ -15,7 +15,8 @@ namespace doodlebold::test {
 
 inline const std::optional<FfmpegTools>& systemFfmpeg() {
     static const std::optional<FfmpegTools> tools = [] {
-        const auto found = FfmpegLocator::locate({}, {});
+        // The PATH's FFmpeg is run only once the user says yes (FfmpegLocator::locate); the tests say yes for this machine's.
+        const auto found = FfmpegLocator::locate({}, {}, FfmpegLocator::onPath());
         return found.ok() ? std::optional<FfmpegTools>(found.value()) : std::nullopt;
     }();
     return tools;
