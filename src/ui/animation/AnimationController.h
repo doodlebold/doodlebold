@@ -84,6 +84,7 @@ public:
     bool addSoundFile(const QString& file, const QByteArray& bytes, double seconds);
     bool addVideo();
     bool addVideoFile(Document* doc, const QString& file);
+    bool readVideoPictures(const VideoFrames& pictures, const FfmpegTools& tools, const QString& file);
     void removeVideo();
     bool newFromVideo();
     bool exportVideo();

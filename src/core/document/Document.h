@@ -202,6 +202,9 @@ public:
     // Add Video: with `follow` the drawings follow the video (its rate, and frames up to its length).
     EditResult<> setVideo(const VideoReference& video, bool follow);
     EditResult<> removeVideo();
+    // Add Video with its pictures read (animation_ops::addPictureTrack): one undo step, which `progress` can stop.
+    EditResult<int> addPictureTrack(const animation_ops::PictureTrack& spec, const std::function<QImage(int)>& picture,
+                                    const animation_ops::FrameProgress& progress = {});
     // Consecutive calls with the same non-zero mergeKey are one undo step (the opacity slider's drag).
     EditResult<> setVideoOpacity(int opacity, int mergeKey = 0);
     void setTimelineView(const TimelineView& view);

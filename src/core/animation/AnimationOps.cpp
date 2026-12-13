@@ -1353,18 +1353,15 @@ EditResult<> setVideo(DocumentState& s, std::optional<VideoReference> video) {
     return {};
 }
 
-EditResult<> followVideo(DocumentState& s, const VideoReference& video) {
-    ensureFrames(s);
-    Animation& a = s.animation;
-    a.fps = std::clamp(video.fps, Animation::kMinFps, Animation::kMaxFps);
-    a.video = video;
-    keepMediaTracks(s);
-    const int wanted = video.startBeat + video.pictureCount();
-    AnimationTrack& t = currentTrack(s);
+namespace {
+
+// "Drawings follow the video": a track's frames grow, one beat each and blank copies of its last frame's layers, until it lasts
+// `beats`. Its layers are out of the stack afterwards (installed again after).
+void growTrackTo(DocumentState& s, AnimationTrack& t, int beats) {
     stashTrack(s, t);
     std::map<LayerId, LayerId> renamed;
-    while (t.totalBeats() < wanted) {
-        AnimationFrame f = makeFrame(a);
+    while (t.totalBeats() < beats) {
+        AnimationFrame f = makeFrame(s.animation);
         FrameNodes nodes;
         if (const FrameHandle& last = t.frames.back().layers)
             for (const LayerNode& n : *last->read())
@@ -1375,8 +1372,71 @@ EditResult<> followVideo(DocumentState& s, const VideoReference& video) {
         f.layers = FrameLayers::make(std::move(nodes));
         t.frames.push_back(std::move(f));
     }
+}
+
+// A frame of a video's pictures: its picture as an ordinary raster layer at `opacity`, under an empty current layer named as a
+// new frame's first ("Layer1"), so drawing there draws over the picture. A null picture leaves the picture layer empty.
+AnimationFrame pictureFrame(DocumentState& s, const QImage& picture, const QString& name, int opacity) {
+    AnimationFrame f = makeFrame(s.animation);
+    LayerNode shown = s.layers.makeRaster(name);
+    shown.props.opacity = std::clamp(opacity, 0, 100);
+    shown.pixels = TiledImage(s.layers.size());
+    if (!picture.isNull())
+        shown.pixels.writeImage(picture.convertToFormat(QImage::Format_RGBA8888_Premultiplied), QPoint(0, 0));
+    LayerNode drawing = s.layers.makeRaster(LayerStack::layerName(1));
+    f.current = drawing.props.id;
+    FrameNodes nodes;
+    nodes.push_back(std::move(shown));
+    nodes.push_back(std::move(drawing));
+    f.layers = FrameLayers::make(std::move(nodes));
+    return f;
+}
+
+}
+
+EditResult<> followVideo(DocumentState& s, const VideoReference& video) {
+    ensureFrames(s);
+    Animation& a = s.animation;
+    a.fps = std::clamp(video.fps, Animation::kMinFps, Animation::kMaxFps);
+    a.video = video;
+    keepMediaTracks(s);
+    growTrackTo(s, currentTrack(s), video.startBeat + video.pictureCount());
     install(s);
     return {};
+}
+
+EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, const std::function<QImage(int)>& picture,
+                                const FrameProgress& progress) {
+    ensureFrames(s);
+    Animation& a = s.animation;
+    if (spec.follow) {
+        a.fps = std::clamp(spec.fps, Animation::kMinFps, Animation::kMaxFps);
+        growTrackTo(s, currentTrack(s), spec.startBeat + spec.pictures);
+    }
+    AnimationTrack t = makeTrack(s);
+    t.name = spec.name;
+    for (int lead = spec.startBeat; lead > 0; lead -= AnimationFrame::kMaxHold) {
+        AnimationFrame f = blankFrame(s);
+        f.hold = std::min(lead, AnimationFrame::kMaxHold);
+        t.frames.push_back(std::move(f));
+    }
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    for (int i = 0; i < spec.pictures; ++i) {
+        t.frames.push_back(pictureFrame(s, picture(i), QStringLiteral("%1 · %2").arg(spec.pictureName).arg(i + 1), spec.opacity));
+        if (store)
+            store->waitForJobsAtMost(FrameStore::kJobsAhead);  // into the store as it is made, no faster than it packs
+        if (progress && !progress(i + 1, spec.pictures))
+            return EditResult<int>::failure(EditError::Cancelled);
+    }
+    if (t.frames.empty())
+        t.frames.push_back(blankFrame(s));
+    a.tracks.insert(a.tracks.begin(), std::move(t));  // under the drawings: the lowest track
+    ++a.currentTrack;
+    install(s);
+    if (spec.sound)
+        if (auto added = addSound(s, *spec.sound); !added)
+            return EditResult<int>::failure(added.error());
+    return a.indexOfTrack(a.tracks.front().id) >= 0 ? a.indexOfTrack(a.tracks.front().id) : 0;
 }
 
 namespace {

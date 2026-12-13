@@ -430,7 +430,8 @@ TEST_F(TimelineUiTest, AVideoGoesUnderTheFramesAndAnAnimationExportsAsAVideo) {
     ASSERT_TRUE(info);
     EXPECT_EQ(info.value().size, QSize(64, 48));
 
-    // New from Video makes a canvas of the video's size with the video under its frames.
+    // New from Video makes a canvas of the video's size, the video's pictures the frames of a track under its drawings: ordinary
+    // raster layers, the canvas's own.
     Document* made = nullptr;
     QObject::connect(&rig.controller, &AnimationController::documentCreated, [&](Document* d) { made = d; });
     rig.controller.videoFile = rig.controller.exportPath;
@@ -443,19 +444,15 @@ TEST_F(TimelineUiTest, AVideoGoesUnderTheFramesAndAnAnimationExportsAsAVideo) {
     ASSERT_TRUE(made);
     std::unique_ptr<Document> owned(made);
     EXPECT_EQ(made->size(), QSize(64, 48));
-    ASSERT_TRUE(made->animation().video);
-    EXPECT_EQ(made->frameCount(), 2);
-    rig.controller.waitForVideo();
-    ASSERT_TRUE(rig.controller.videoFrames(made));
-    EXPECT_TRUE(made->hasUnderlay());
-    EXPECT_GT(qRed(made->displayImage().pixel(32, 24)), 150);
+    ASSERT_EQ(made->animation().trackCount(), 2);
+    const AnimationTrack& video = made->animation().tracks.front();
+    EXPECT_EQ(video.frameCount(), 2);
+    EXPECT_EQ(made->frameCount(), 2);  // the drawings followed the video
+    EXPECT_GT(qRed(made->projection().pixel(32, 24)), 150);
     ASSERT_TRUE(made->goToFrame(1));
-    rig.controller.waitForVideo();  // the picture is read on the loader's thread
-    EXPECT_GT(qBlue(made->displayImage().pixel(32, 24)), 150);
-    EXPECT_EQ(made->projection().pixel(32, 24), 0xffffffffu);  // never painted on
-    rig.controller.removeVideo();
-    EXPECT_FALSE(made->animation().video);
-    EXPECT_EQ(made->displayImage().pixel(32, 24), 0xffffffffu);
+    EXPECT_GT(qBlue(made->projection().pixel(32, 24)), 150);
+    ASSERT_TRUE(made->undo());  // Add Video is one step
+    EXPECT_TRUE(made->animation().tracks.empty());
     rig.controller.setDocument(nullptr);
 }
 

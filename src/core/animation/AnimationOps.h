@@ -144,10 +144,27 @@ EditResult<> setVideo(DocumentState& s, std::optional<VideoReference> video);
 // Add Video with "Drawings follow the video": the frame rate becomes the video's and the current track's frames grow, one
 // beat each, until they reach its last picture. The frames already there keep their places.
 EditResult<> followVideo(DocumentState& s, const VideoReference& video);
-
 // How an edit on every frame tells its progress: after each frame away from the playhead, `done` of `total`. Returning false
 // stops it: the edit fails with Cancelled, and the state it was given is dropped (Document keeps the canvas as it was).
 using FrameProgress = std::function<bool(int done, int total)>;
+// Add Video, its pictures read already: a drawn track of its own at the bottom, named `name`, with a frame for each picture from
+// `startBeat` (empty frames before it). Each frame holds its picture as an ordinary raster layer at `opacity`, named after the
+// file and the picture's number, under an empty current layer to draw on. With `follow`, the frame rate becomes `fps` first, and
+// the current track's frames grow to the pictures' end. Each frame goes to the frame store as it is made, no faster than the store
+// packs, and is told to `progress`, which can stop it (Cancelled). Returns the track's index. The current track stays current.
+struct PictureTrack {
+    QString name;         // the track's: the video file's name without its suffix
+    QString pictureName;  // its pictures' layers': the file's name
+    int pictures = 0;
+    int startBeat = 0;
+    int opacity = 100;    // percent
+    bool follow = false;
+    double fps = 12.0;
+    std::optional<SoundClip> sound;  // the video's sound, added as a clip on a sound track of its own in the same edit
+};
+EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, const std::function<QImage(int)>& picture,
+                                const FrameProgress& progress = {});
+
 // A canvas-wide edit (flip, rotate, trim, canvas and image size) on the frames whose layers aren't in the stack, with the
 // selection and size the stack has before the edit; then on the stack itself. One frame at a time: each read (from the frame
 // store if it let go of it), changed and given a new handle, the store packing them no more than FrameStore::kJobsAhead behind,

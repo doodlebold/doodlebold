@@ -1383,6 +1383,11 @@ EditResult<> Document::setVideo(const VideoReference& video, bool follow) {
                  [&](DocumentState& s) { return follow ? animation_ops::followVideo(s, video) : animation_ops::setVideo(s, video); });
 }
 
+EditResult<int> Document::addPictureTrack(const animation_ops::PictureTrack& spec, const std::function<QImage(int)>& picture,
+                                         const FrameProgress& progress) {
+    return apply(tr("Add Video"), [&](DocumentState& s) { return animation_ops::addPictureTrack(s, spec, picture, progress); });
+}
+
 EditResult<> Document::removeVideo() {
     return apply(tr("Remove Video"), [](DocumentState& s) { return animation_ops::setVideo(s, std::nullopt); });
 }

@@ -743,27 +743,82 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file) {
     v.seconds = info.value().seconds;
     v.hasSound = info.value().hasSound;
     v.fps = choice->follow ? choice->fps : doc->animation().fps;
-    v.startBeat = choice->atCurrentFrame ? doc->animation().startBeat(doc->currentFrame()) : 0;
-    v.opacity = choice->opacity;
     v.lossless = choice->lossless;
-    doc->undoStack()->beginMacro(tr("Add Video"));
-    const auto added = doc->setVideo(v, choice->follow);
-    if (added && choice->keepSound) {
+    // The video's pictures, read into the disk cache at the timeline's rate, become the frames of a drawn track: ordinary raster
+    // layers, the canvas's own, so the cache goes once they are made (frames-off-memory design, part 7).
+    VideoFrames pictures(v, doc->size(), VideoFrames::defaultCacheRoot());
+    const QString cache = pictures.folder();
+    if (!readVideoPictures(pictures, *tools, file))
+        return false;
+    animation_ops::PictureTrack spec;
+    spec.name = QFileInfo(file).completeBaseName();
+    spec.pictureName = QFileInfo(file).fileName();
+    spec.pictures = v.pictureCount();
+    spec.startBeat = choice->atCurrentFrame ? doc->animation().startBeat(doc->currentFrame()) : 0;
+    spec.opacity = choice->opacity;
+    spec.follow = choice->follow;
+    spec.fps = v.fps;
+    if (choice->keepSound) {
         WaitCursor wait;
         if (const auto sound = extractVideoSound(*tools, file)) {
             SoundClip clip;
             clip.name = QFileInfo(file).completeBaseName() + QStringLiteral(".wav");
             clip.data = std::make_shared<const QByteArray>(sound.value());
             clip.seconds = v.seconds;
-            clip.startBeat = v.startBeat;
-            report(doc->addSound(clip));
+            clip.startBeat = spec.startBeat;
+            spec.sound = clip;
         }
     }
-    doc->undoStack()->endMacro();
+    const EditResult<> added = withFrameProgress(m_parent, tr("Add Video"), [&](const Document::FrameProgress& progress) {
+        const EditResult<int> made = doc->addPictureTrack(spec, [&pictures](int i) { return pictures.picture(i); }, progress);
+        return made ? EditResult<>{} : EditResult<>::failure(made.error());
+    });
+    QDir(cache).removeRecursively();
     report(added);
     if (added)
         setTimelineShown(doc, true);
     return added.ok();
+}
+
+// The video's pictures written into the disk cache by FFmpeg, with a progress bar and Cancel as Export Video has. False if
+// cancelled or they couldn't be read (said so).
+bool AnimationController::readVideoPictures(const VideoFrames& pictures, const FfmpegTools& tools, const QString& file) {
+    if (pictures.isCached())
+        return true;
+    std::atomic<int> done{0};
+    std::atomic<int> total{0};
+    std::atomic<bool> cancel{false};
+    std::atomic<bool> finished{false};
+    Result<int, QString> read = Result<int, QString>::failure({});
+    std::thread worker([&] {
+        read = pictures.extract(tools, [&](int n, int of) {
+            done = n;
+            total = of;
+            return !cancel.load();
+        });
+        finished = true;
+    });
+    QProgressDialog progress(tr("Reading the video …"), tr("Cancel"), 0, 0, m_parent);
+    progress.setWindowTitle(tr("Add Video"));
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(kProgressShowsAfterMs);
+    while (!finished) {
+        progress.setMaximum(std::max(1, total.load()));
+        progress.setValue(std::min(done.load(), std::max(0, total.load() - 1)));
+        if (progress.wasCanceled())
+            cancel = true;
+        QApplication::processEvents(QEventLoop::AllEvents, kProgressEventsMs);
+        std::this_thread::sleep_for(std::chrono::milliseconds(kProgressPollMs));
+    }
+    worker.join();
+    progress.reset();
+    if (cancel)
+        return false;
+    if (!read) {
+        showError(tr("Add Video"), tr("“%1” could not be read.\n\n%2").arg(QFileInfo(file).fileName(), read.error()));
+        return false;
+    }
+    return true;
 }
 
 void AnimationController::removeVideo() {
@@ -890,8 +945,8 @@ bool AnimationController::exportVideo() {
         progress.setValue(std::min(done.load(), std::max(0, total - 1)));
         if (progress.wasCanceled())
             cancel = true;
-        QApplication::processEvents(QEventLoop::AllEvents, 30);
-        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        QApplication::processEvents(QEventLoop::AllEvents, kProgressEventsMs);
+        std::this_thread::sleep_for(std::chrono::milliseconds(kProgressPollMs));
     }
     worker.join();
     progress.reset();

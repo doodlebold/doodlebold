@@ -729,3 +729,73 @@ TEST_F(FrameStoreTest, AFrameWhoseFileChangedSinceOpeningIsDamaged) {
     (void)away->read();
     EXPECT_TRUE(away->damaged());
 }
+
+namespace {
+
+constexpr int kPictures = 6;
+
+// A video's picture as the cache gives it: canvas-sized, a colour of its own.
+QImage videoPicture(int index) {
+    QImage picture(kCanvas, QImage::Format_RGBA8888_Premultiplied);
+    picture.fill(QColor::fromHsv(index * 50, 220, 220));
+    return picture;
+}
+
+animation_ops::PictureTrack pictureTrack() {
+    animation_ops::PictureTrack spec;
+    spec.name = QStringLiteral("walk");
+    spec.pictureName = QStringLiteral("walk.mp4");
+    spec.pictures = kPictures;
+    spec.opacity = 40;
+    return spec;
+}
+
+}
+
+TEST_F(FrameStoreTest, AddVideoMakesADrawnTrackOfPlainRasterFrames) {
+    Document doc(kCanvas, Qt::white);
+    paint(doc, QRect(0, 0, 10, 10), Qt::red);
+    const auto added = doc.addPictureTrack(pictureTrack(), videoPicture);
+    ASSERT_TRUE(added);
+    const Animation& a = doc.animation();
+    ASSERT_EQ(a.trackCount(), 2);
+    const AnimationTrack& video = a.tracks.front();  // under the drawings
+    EXPECT_EQ(video.name, QStringLiteral("walk"));
+    EXPECT_TRUE(video.isDrawn());
+    ASSERT_EQ(video.frameCount(), kPictures);
+    EXPECT_EQ(a.currentTrack, 1);  // the drawings stay current
+    const FrameNodes& layers = *video.frames[3].layers->read();
+    ASSERT_EQ(layers.size(), 2u);
+    EXPECT_EQ(layers[0].props.kind, LayerKind::Raster);
+    EXPECT_EQ(layers[0].props.name, QStringLiteral("walk.mp4 · 4"));
+    EXPECT_EQ(layers[0].props.opacity, 40);
+    EXPECT_EQ(QColor::fromRgba64(layers[0].pixels.pixel(5, 5)[0], layers[0].pixels.pixel(5, 5)[1], layers[0].pixels.pixel(5, 5)[2]).rgb(),
+              videoPicture(3).pixelColor(5, 5).rgb());
+    EXPECT_TRUE(layers[1].pixels.isEmpty());  // the empty layer to draw on, over the picture
+    EXPECT_EQ(video.frames[3].current, layers[1].props.id);
+    m_store->waitForWork();
+    EXPECT_TRUE(video.frames[kPictures - 1].layers->previewImage().width() > 0);  // in the store, packed and previewed
+    ASSERT_TRUE(doc.undo());
+    EXPECT_TRUE(doc.animation().tracks.empty());  // a picture again, as before
+}
+
+TEST_F(FrameStoreTest, AddVideoTakesItsSoundAndCanBeCancelled) {
+    Document doc(kCanvas, Qt::white);
+    animation_ops::PictureTrack spec = pictureTrack();
+    SoundClip clip;
+    clip.name = QStringLiteral("walk.wav");
+    clip.data = std::make_shared<const QByteArray>(QByteArray(16, '\\0'));
+    clip.seconds = 1.0;
+    spec.sound = clip;
+    const int steps = doc.undoStack()->count();
+    constexpr int kStopAt = 2;
+    const auto stopped = doc.addPictureTrack(spec, videoPicture, [](int done, int) { return done < kStopAt; });
+    ASSERT_FALSE(stopped);
+    EXPECT_EQ(stopped.error(), EditError::Cancelled);
+    EXPECT_TRUE(doc.animation().tracks.empty());  // as it was: a picture
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+    ASSERT_TRUE(doc.addPictureTrack(spec, videoPicture));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);  // the track and its sound, one step
+    ASSERT_EQ(doc.animation().sounds.size(), 1u);
+    EXPECT_EQ(doc.animation().sounds.front().name, QStringLiteral("walk.wav"));
+}
