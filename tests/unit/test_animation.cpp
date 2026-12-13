@@ -534,7 +534,8 @@ TEST(AnimationFile, FramesSharedLayersSoundsAndVideoSurviveSaving) {
     ASSERT_EQ(back.frameCount(), 2);
     EXPECT_EQ(back.currentFrame(), 0);
     EXPECT_EQ(holds(a), (std::vector<int>{1, 3}));
-    EXPECT_EQ(a.shared, std::vector<LayerId>{sky});
+    ASSERT_GE(a.trackOfLayer(sky), 0);
+    EXPECT_EQ(a.tracks[static_cast<std::size_t>(a.trackOfLayer(sky))].shared, std::vector<LayerId>{sky});
     EXPECT_DOUBLE_EQ(a.fps, 24.0);
     EXPECT_FALSE(a.loop);
     ASSERT_EQ(a.sounds.size(), 1u);
@@ -1199,4 +1200,269 @@ TEST(Animation, SeveralTracksGoInOneStepAndTracksHaveLabelColours) {
     ASSERT_TRUE(doc.undo());
     ASSERT_TRUE(doc.undo());
     EXPECT_EQ(doc.animation().tracks[1].label, 0);
+}
+
+// Feedback: "make a new layer inside of a frame. Create a new frame. Going back to the previous frame should have the previously
+// selected layer as active." Through the calls the timeline and the layers list make, and each way back to the frame.
+TEST(Animation, AFrameKeepsTheLayerPickedBeforeANewFrame) {
+    for (const std::string back : {"frame", "cell", "beat"}) {
+        Document doc(QSize(32, 32), Qt::white);
+        ASSERT_TRUE(doc.addLayer());  // the first frame has two layers
+        ASSERT_TRUE(doc.newFrame());
+        ASSERT_TRUE(doc.goToCell(0, 0));
+        const auto added = doc.addLayer();
+        ASSERT_TRUE(added);
+        doc.setCurrentLayer(added.value());
+        ASSERT_TRUE(doc.newFrame());
+        ASSERT_NE(doc.currentLayerId(), added.value());
+        const auto went = back == "frame" ? doc.goToFrame(0) : back == "cell" ? doc.goToCell(0, 0) : doc.goToBeat(0);
+        ASSERT_TRUE(went) << back;
+        EXPECT_EQ(doc.currentLayerId(), added.value()) << back;
+    }
+}
+
+// The same with an older layer picked instead of the new one.
+TEST(Animation, AFrameKeepsAnOlderLayerPickedBeforeANewFrame) {
+    Document doc(QSize(32, 32), Qt::white);
+    const LayerId bottom = doc.currentLayerId();
+    ASSERT_TRUE(doc.addLayer());
+    ASSERT_TRUE(doc.addLayer());
+    doc.setCurrentLayer(bottom);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.goToFrame(0));
+    EXPECT_EQ(doc.currentLayerId(), bottom);
+    ASSERT_TRUE(doc.goToFrame(1));
+    ASSERT_TRUE(doc.goToCell(0, 0));
+    EXPECT_EQ(doc.currentLayerId(), bottom);
+}
+
+// A layer made over a shared layer while on an upper track's frame is that frame's: it joined the track over it, the lowest one,
+// so going back to the frame picked another layer.
+TEST(Animation, ALayerMadeOverASharedLayerJoinsTheFrameItWasMadeIn) {
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.addTrack());
+    const LayerId upper = doc.currentLayerId();
+    ASSERT_TRUE(doc.addLayer());
+    ASSERT_TRUE(doc.setLayerShared(upper, true));
+    ASSERT_EQ(doc.currentTrack(), 1);
+    doc.setCurrentLayer(upper);
+    const auto made = doc.addLayer();
+    ASSERT_TRUE(made);
+    EXPECT_EQ(doc.currentTrack(), 1);
+    EXPECT_EQ(doc.animation().trackOfLayer(made.value()), 1);
+    ASSERT_TRUE(doc.newFrame());
+    EXPECT_EQ(doc.animation().tracks[1].frameCount(), 2);
+    ASSERT_TRUE(doc.goToCell(1, 0));
+    EXPECT_EQ(doc.currentLayerId(), made.value());
+}
+
+namespace {
+
+// Two tracks of two frames each. The lower one: red, then green, in the top-left corner, over `sky`, a layer shared by its
+// frames, cyan in the bottom-right corner. The upper one: blue, then yellow, in the middle; it is current. Returns `sky`.
+LayerId twoTracksWithASharedSky(Document& doc) {
+    paint(doc, QRect(0, 0, 8, 8), Qt::red);
+    EXPECT_TRUE(doc.addLayer());
+    const LayerId sky = doc.currentLayerId();
+    paint(doc, QRect(24, 24, 8, 8), Qt::cyan);
+    EXPECT_TRUE(doc.setLayerShared(sky, true));
+    EXPECT_TRUE(doc.newFrame());
+    paint(doc, QRect(0, 0, 8, 8), Qt::green);
+    EXPECT_TRUE(doc.addTrack());
+    paint(doc, QRect(12, 12, 8, 8), Qt::blue);
+    EXPECT_TRUE(doc.newFrame());
+    paint(doc, QRect(12, 12, 8, 8), Qt::yellow);
+    return sky;
+}
+
+// Whether `id` is one of the track's frame's own layers, for any of its frames.
+bool inAFrameOf(const Document& doc, int track, LayerId id) {
+    for (int f = 0; f < doc.animation().tracks[static_cast<std::size_t>(track)].frameCount(); ++f)
+        for (const LayerNode* n : animation_ops::ownLayers(doc.state(), track, f))
+            if (n->props.id == id)
+                return true;
+    return false;
+}
+
+std::vector<LayerId> sharedOf(const Document& doc, int track) {
+    std::vector<LayerId> out;
+    for (const LayerNode* n : animation_ops::sharedLayers(doc.state(), track))
+        out.push_back(n->props.id);
+    return out;
+}
+
+}
+
+// Feedback: "If a layer is shared, it is only shared within its own track. Each track is independent from each other."
+TEST(AnimationTracks, ASharedLayerShowsInEveryFrameOfItsOwnTrackOnly) {
+    Document doc(QSize(32, 32), Qt::white);
+    const LayerId sky = twoTracksWithASharedSky(doc);
+    const Animation& a = doc.animation();
+    const QRgb cyan = QColor(Qt::cyan).rgba();
+    const auto check = [&](const char* where) {
+        EXPECT_EQ(a.trackOfLayer(sky), 0) << where;
+        EXPECT_EQ(sharedOf(doc, 0), std::vector<LayerId>{sky}) << where;
+        EXPECT_TRUE(sharedOf(doc, 1).empty()) << where;
+        EXPECT_FALSE(inAFrameOf(doc, 0, sky)) << where;
+        EXPECT_FALSE(inAFrameOf(doc, 1, sky)) << where;
+        // At the bottom of its own track's layers, under the lower track's frame, the upper track's over both.
+        const auto& kids = doc.state().layers.root().children;
+        ASSERT_FALSE(kids.empty()) << where;
+        EXPECT_EQ(kids.front().props.id, sky) << where;
+        EXPECT_EQ(std::ranges::count_if(kids, [&](const LayerNode& n) { return n.props.id == sky; }), 1) << where;
+        for (int beat = 0; beat < 2; ++beat)
+            EXPECT_EQ(animation_ops::exportedBeat(doc.state(), beat).pixel(28, 28), cyan) << where << " " << beat;
+        // Every frame of the lower track shows it; no cell of the upper track has it.
+        for (int f = 0; f < 2; ++f) {
+            EXPECT_EQ(doc.cellThumbnail(0, f, 32).pixel(28, 28), cyan) << where << " " << f;
+            EXPECT_NE(doc.cellThumbnail(1, f, 32).pixel(28, 28), cyan) << where << " " << f;
+        }
+    };
+    check("made");
+    ASSERT_TRUE(doc.goToCell(1, 0));
+    check("upper track, first frame");
+    ASSERT_TRUE(doc.goToCell(0, 1));
+    check("lower track, second frame");
+    ASSERT_TRUE(doc.goToBeat(0));
+    check("first beat");
+    ASSERT_TRUE(doc.goToCell(1, 1));
+    check("upper track, second frame");
+    EXPECT_EQ(shown(doc, 28, 28), cyan);
+    EXPECT_EQ(shown(doc, 14, 14), QColor(Qt::yellow).rgba());
+
+    // Hidden with its track, locked with it.
+    ASSERT_TRUE(doc.setTrackHidden(0, true));
+    EXPECT_FALSE(doc.layers().find(sky));
+    EXPECT_EQ(shown(doc, 28, 28), 0xffffffffu);
+    EXPECT_EQ(sharedOf(doc, 0), std::vector<LayerId>{sky});
+    ASSERT_TRUE(doc.setTrackHidden(0, false));
+    EXPECT_EQ(shown(doc, 28, 28), cyan);
+    ASSERT_TRUE(doc.setTrackLocked(0, true));
+    EXPECT_EQ(doc.paintTarget(sky).error(), EditError::TrackLocked);
+    EXPECT_EQ(doc.setLayerShared(sky, false).error(), EditError::TrackLocked);
+    ASSERT_TRUE(doc.setTrackLocked(0, false));
+
+    // A layer of the upper track shared is shared by its frames only, at the bottom of its layers, over the lower track's.
+    ASSERT_TRUE(doc.goToCell(1, 0));
+    const LayerId blue = doc.currentLayerId();
+    ASSERT_TRUE(doc.setLayerShared(blue, true));
+    EXPECT_EQ(sharedOf(doc, 1), std::vector<LayerId>{blue});
+    EXPECT_EQ(sharedOf(doc, 0), std::vector<LayerId>{sky});
+    EXPECT_EQ(doc.cellThumbnail(1, 1, 32).pixel(14, 14), QColor(Qt::yellow).rgba());
+    EXPECT_NE(doc.cellThumbnail(0, 0, 32).pixel(14, 14), QColor(Qt::blue).rgba());
+    ASSERT_TRUE(doc.goToCell(0, 1));
+    const auto& kids = doc.state().layers.root().children;
+    EXPECT_EQ(kids.front().props.id, sky);
+    EXPECT_EQ(std::ranges::find_if(kids, [&](const LayerNode& n) { return n.props.id == blue; }) - kids.begin(), 2);
+}
+
+TEST(AnimationTracks, SharingAndMakingPerFrameAreUndone) {
+    Document doc(QSize(32, 32), Qt::white);
+    const LayerId sky = twoTracksWithASharedSky(doc);
+    ASSERT_TRUE(doc.goToCell(0, 1));
+    ASSERT_TRUE(doc.setLayerShared(sky, false));
+    EXPECT_TRUE(sharedOf(doc, 0).empty());
+    EXPECT_TRUE(inAFrameOf(doc, 0, sky));
+    EXPECT_FALSE(inAFrameOf(doc, 1, sky));
+    for (int f = 0; f < 2; ++f)  // each frame of its track has its own copy; the upper track none
+        EXPECT_EQ(animation_ops::ownLayers(doc.state(), 0, f).size(), 2u) << f;
+    EXPECT_EQ(animation_ops::ownLayers(doc.state(), 1, 0).size(), 1u);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(sharedOf(doc, 0), std::vector<LayerId>{sky});
+    EXPECT_EQ(animation_ops::ownLayers(doc.state(), 0, 0).size(), 1u);
+    ASSERT_TRUE(doc.redo());
+    EXPECT_TRUE(sharedOf(doc, 0).empty());
+
+    // Sharing a layer of the upper track, undone and done again.
+    ASSERT_TRUE(doc.goToCell(1, 0));
+    const LayerId blue = doc.currentLayerId();
+    ASSERT_TRUE(doc.setLayerShared(blue, true));
+    EXPECT_EQ(sharedOf(doc, 1), std::vector<LayerId>{blue});
+    ASSERT_TRUE(doc.undo());
+    EXPECT_TRUE(sharedOf(doc, 1).empty());
+    EXPECT_TRUE(inAFrameOf(doc, 1, blue));
+    ASSERT_TRUE(doc.redo());
+    EXPECT_EQ(sharedOf(doc, 1), std::vector<LayerId>{blue});
+    EXPECT_FALSE(inAFrameOf(doc, 1, blue));
+    EXPECT_TRUE(sharedOf(doc, 0).empty());
+}
+
+TEST(AnimationTracks, ATracksSharedLayersAreCopiedAndDeletedWithIt) {
+    Document doc(QSize(32, 32), Qt::white);
+    const LayerId sky = twoTracksWithASharedSky(doc);
+    ASSERT_TRUE(doc.duplicateTrack(0));
+    ASSERT_EQ(doc.animation().trackCount(), 3);
+    ASSERT_EQ(sharedOf(doc, 1).size(), 1u);
+    EXPECT_NE(sharedOf(doc, 1).front(), sky);
+    EXPECT_EQ(sharedOf(doc, 0), std::vector<LayerId>{sky});
+    const auto count = [&] { return doc.state().layers.root().children.size(); };
+    const std::size_t before = count();
+    ASSERT_TRUE(doc.deleteTrack(1));
+    EXPECT_EQ(count(), before - 2);  // its frame's layer and its shared one, none left to another track
+    EXPECT_EQ(sharedOf(doc, 0), std::vector<LayerId>{sky});
+}
+
+TEST(AnimationFile, EachTracksSharedLayersSurviveSavingHiddenOrShown) {
+    Document doc(QSize(32, 32), Qt::white);
+    const LayerId sky = twoTracksWithASharedSky(doc);
+    ASSERT_TRUE(doc.goToCell(1, 0));
+    const LayerId blue = doc.currentLayerId();
+    ASSERT_TRUE(doc.setLayerShared(blue, true));
+    for (const bool hidden : {false, true}) {
+        if (hidden)
+            ASSERT_TRUE(doc.setTrackHidden(0, true));
+        const QByteArray bytes = saved(doc.content());
+        EXPECT_EQ(quint8(bytes[8]), DoodleFormat::kAnimationVersion);
+        auto loaded = parse(bytes);
+        ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+        Document back(loaded.value().content);
+        EXPECT_EQ(sharedOf(back, 0), std::vector<LayerId>{sky}) << hidden;
+        EXPECT_EQ(sharedOf(back, 1), std::vector<LayerId>{blue}) << hidden;
+        EXPECT_EQ(back.layers().find(sky) != nullptr, !hidden);
+        if (hidden)
+            ASSERT_TRUE(back.setTrackHidden(0, false));
+        EXPECT_EQ(back.cellThumbnail(0, 1, 32).pixel(28, 28), QColor(Qt::cyan).rgba()) << hidden;
+        EXPECT_EQ(back.projection().pixel(28, 28), QColor(Qt::cyan).rgba()) << hidden;
+        EXPECT_EQ(back.projection().pixel(14, 14), QColor(Qt::blue).rgba()) << hidden;
+    }
+}
+
+// A canvas edit reaches a hidden track's shared layers, held out of the stack.
+TEST(AnimationTracks, CanvasEditsReachAHiddenTracksSharedLayers) {
+    Document doc(QSize(64, 32), Qt::white);
+    const LayerId sky = doc.currentLayerId();
+    paint(doc, QRect(0, 0, 8, 8), Qt::red);
+    ASSERT_TRUE(doc.setLayerShared(sky, true));
+    ASSERT_TRUE(doc.addTrack());
+    ASSERT_TRUE(doc.setTrackHidden(0, true));
+    ASSERT_TRUE(doc.rotateCanvas(true));
+    ASSERT_TRUE(doc.setTrackHidden(0, false));
+    ASSERT_TRUE(doc.layers().find(sky));
+    EXPECT_EQ(doc.layers().find(sky)->pixels.size(), QSize(32, 64));
+    EXPECT_EQ(shown(doc, 28, 4), QColor(Qt::red).rgba());
+}
+
+// Files from before tracks had their own shared layers kept one list for the canvas: they open, those layers their tracks' own.
+TEST(AnimationFile, AVersion22CanvasWideSharedListOpens) {
+    Document doc(QSize(32, 32), Qt::white);
+    const LayerId sky = twoTracksWithASharedSky(doc);
+    const QByteArray old = asVersion(saved(doc.content()), DoodleFormat::kCanvasSharedVersion, [&](QJsonObject& a) {
+        QJsonArray tracks;
+        for (const auto& t : a.value(QStringLiteral("tracks")).toArray()) {
+            QJsonObject track = t.toObject();
+            track.remove(QStringLiteral("shared"));
+            tracks.append(track);
+        }
+        a[QStringLiteral("tracks")] = tracks;
+        a[QStringLiteral("shared")] = QJsonArray{static_cast<qint64>(sky.value())};
+    });
+    auto loaded = parse(old);
+    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    Document back(loaded.value().content);
+    EXPECT_FALSE(back.animation().isShared(sky));
+    // At the bottom of the stack, it joins the lowest track, so the picture stays as it was.
+    EXPECT_EQ(back.animation().trackOfLayer(sky), 0);
+    EXPECT_EQ(back.state().layers.root().children.front().props.id, sky);
+    EXPECT_EQ(back.projection().pixel(28, 28), QColor(Qt::cyan).rgba());
+    EXPECT_TRUE(back.goToCell(0, 0));
 }

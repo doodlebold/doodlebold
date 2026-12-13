@@ -58,7 +58,7 @@ int Animation::frameId(int frame) const {
 
 int Animation::trackOfLayer(LayerId id) const {
     for (std::size_t i = 0; i < tracks.size(); ++i)
-        if (tracks[i].owns(id))
+        if (tracks[i].owns(id) || tracks[i].isShared(id))
             return static_cast<int>(i);
     return -1;
 }
@@ -120,7 +120,7 @@ bool Animation::lockedSound(const SoundClip& clip) const {
 }
 
 bool Animation::isShared(LayerId id) const {
-    return std::ranges::find(shared, id) != shared.end();
+    return std::ranges::any_of(tracks, [id](const AnimationTrack& t) { return t.isShared(id); });
 }
 
 }

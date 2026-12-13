@@ -118,6 +118,10 @@ struct AnimationTrack {
     std::vector<AnimationFrame> frames;  // a frames track's: never empty; none for the others
     int current = 0;                     // the frame whose layers are in the stack; -1 while hidden
     std::vector<LayerId> layers;         // those layers: top-level ids, bottom → top
+    // Its shared layers: top-level layers shown in every one of its frames, never in another track's, at the bottom of its
+    // layers in the stack. While the track is hidden they are out of the stack, held in `sharedLayers` (empty while shown).
+    std::vector<LayerId> shared;
+    std::vector<LayerNode> sharedLayers;
     int volume = kFullVolume;            // a sound track's loudness, percent of its clips' own: played and exported so
     int label = 0;                       // its label colour, to sort tracks by (1 … kLabels, the timeline's palette); 0: none
 
@@ -137,7 +141,8 @@ struct AnimationTrack {
     // The frame shown at `beat` (0-based); past the end, the last frame.
     int frameAtBeat(int beat) const;
     int indexOfFrame(int id) const;  // -1 if none
-    bool owns(LayerId layer) const { return std::ranges::find(layers, layer) != layers.end(); }
+    bool owns(LayerId layer) const { return std::ranges::find(layers, layer) != layers.end(); }  // its frame's own
+    bool isShared(LayerId layer) const { return std::ranges::find(shared, layer) != shared.end(); }
 };
 
 // The animation of a canvas. A canvas without tracks is an ordinary picture: one frame, its layers all in the stack.
@@ -146,7 +151,6 @@ struct Animation {
     std::vector<AnimationTrack> tracks;   // bottom → top; empty: an ordinary picture
     int currentTrack = 0;                 // always a frames track
     int beat = 0;                         // the playhead
-    std::vector<LayerId> shared;          // top-level layers shown in every frame, kept at the bottom of the stack
     double fps = 12.0;
     bool loop = true;
     int playStart = 0;                    // the first beat Play plays and loops from
@@ -173,7 +177,7 @@ struct Animation {
     int frameAtBeat(int at) const { return tracks.empty() ? 0 : track()->frameAtBeat(at); }
     int indexOfFrame(int id) const { return tracks.empty() ? -1 : track()->indexOfFrame(id); }
     int frameId(int frame) const;
-    int trackOfLayer(LayerId id) const;  // the track whose frame has it in the stack; -1 if none
+    int trackOfLayer(LayerId id) const;  // the track that has it in the stack, as its frame's or a shared layer; -1 if none
     int indexOfTrack(int id) const;
     int videoTrack() const;  // its index; -1 without a video
     // The video's picture under `beat`: its track's frame there (past its end, the last frame, as any track); -1: none.
@@ -186,7 +190,7 @@ struct Animation {
     // Whether the track holding the layer (by its top-level layer), the clip or the video is locked.
     bool lockedLayer(LayerId topLevel) const;
     bool lockedSound(const SoundClip& clip) const;
-    bool isShared(LayerId id) const;
+    bool isShared(LayerId id) const;  // a shared layer of any track
     double seconds() const { return totalBeats() / fps; }
     // The play range as beats inside the animation: first … last, both included.
     int playFirst() const;
