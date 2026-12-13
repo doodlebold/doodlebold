@@ -3,6 +3,7 @@
 //
 //   doodlebold_frame_store_bench <drawn|video> <frames> [<budget MB>] [--strokes]
 //   doodlebold_frame_store_bench edit <canvas side> [<budget MB>]
+//   doodlebold_frame_store_bench video <file> <budget MB>   (a real video, with the FFmpeg on the PATH)
 //
 // Without a budget, no store: every frame stays in memory, as before the store. Drawn frames are line art on a quarter of the
 // tiles (painted values, never 8-bit); video frames are pictures over every tile (8-bit values), as Add Video makes them.
@@ -11,12 +12,21 @@
 // --pen-down: then how long a pen-down's look at what can give way to a brush takes (FrameStore::reclaimableBytes, and the
 // size limit that asks it), with every frame kept whole: give a budget the frames fill.
 // edit: how long one edit of the whole state takes (a hold changed) on three frames of a square canvas painted all over.
+// video: Add Video end to end with a real file: its pictures read with FFmpeg, made a track's frames, the canvas saved (and saved
+// again without the codec for 8-bit tiles, to a device that can't go back, for its saving), opened from the file, played through
+// and the import undone; each timed.
 // The store's folder is made in the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
 
 #include "core/animation/FrameStore.h"
 #include "core/brush/BrushSettings.h"
 #include "core/document/Document.h"
+#include "core/animation/AnimationVideo.h"
+#include "core/io/DoodleFormat.h"
+#include "core/io/FileIo.h"
 #include "core/paint/StrokeMemory.h"
+
+#include <QBuffer>
+#include <QFileInfo>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -70,6 +80,109 @@ void stroke(Document& doc, const QColor& color) {
 
 // One edit of the whole state on three frames of a canvas painted all over, timed (Document::apply: normalize, sealStack, the
 // undo step's stashed states).
+// A device that can't go back, as a pipe is: DoodleFormat writes no 8-bit codec to it (it can't mark the version after).
+class SequentialBuffer : public QIODevice {
+public:
+    SequentialBuffer() { open(QIODevice::WriteOnly); }
+    bool isSequential() const override { return true; }
+    qint64 size() const override { return m_bytes; }
+
+protected:
+    qint64 readData(char*, qint64) override { return -1; }
+    qint64 writeData(const char*, qint64 n) override {
+        m_bytes += n;
+        return n;
+    }
+
+private:
+    qint64 m_bytes = 0;
+};
+
+int importVideo(const QString& file, int budgetMB) {
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point since) { return std::chrono::duration<double, std::milli>(Clock::now() - since).count(); };
+    const auto tools = FfmpegLocator::locate({}, {}, FfmpegLocator::onPath());
+    if (!tools) {
+        std::fprintf(stderr, "no FFmpeg\n");
+        return 1;
+    }
+    const auto info = probeVideo(tools.value(), file);
+    if (!info) {
+        std::fprintf(stderr, "can't read %s\n", qPrintable(file));
+        return 1;
+    }
+    QTemporaryDir folder(QDir::currentPath() + QStringLiteral("/frame-store-XXXXXX"));
+    auto store = std::make_shared<FrameStore>(folder.filePath(QStringLiteral("store")));
+    store->setBudget(std::int64_t(budgetMB) << 20);
+    FrameStore::setShared(store);
+    {
+        VideoReference v;
+        v.path = QFileInfo(file).absoluteFilePath();
+        v.sourceSize = info.value().size;
+        v.sourceFps = info.value().fps;
+        v.seconds = info.value().seconds;
+        v.fps = info.value().fps;
+        VideoFrames pictures(v, info.value().size, folder.filePath(QStringLiteral("cache")));
+        auto start = Clock::now();
+        (void)pictures.extract(tools.value(), {});
+        const int count = v.pictureCount();
+        std::printf("%s: %d pictures of %d x %d; read by FFmpeg in %.0f ms (%.1f ms a picture)\n", qPrintable(QFileInfo(file).fileName()),
+                    count, info.value().size.width(), info.value().size.height(), ms(start), ms(start) / count);
+        Document doc(info.value().size, Qt::white);
+        animation_ops::PictureTrack spec;
+        spec.name = QFileInfo(file).completeBaseName();
+        spec.pictureName = QFileInfo(file).fileName();
+        spec.pictures = count;
+        start = Clock::now();
+        (void)doc.addPictureTrack(spec, [&pictures](int i) { return pictures.picture(i); });
+        store->waitForWork();
+        std::printf("  Add Video: %.1f ms a frame, packed and previewed; store %.0f MB whole, %.0f MB on disk\n", ms(start) / count,
+                    double(store->wholeBytes()) / kBytesPerMB, double(store->diskBytes()) / kBytesPerMB);
+        QBuffer saved;
+        saved.open(QIODevice::WriteOnly);
+        start = Clock::now();
+        (void)DoodleFormat().write(doc.content(), saved, {});
+        const double saveMs = ms(start);
+        SequentialBuffer plain;
+        (void)DoodleFormat().write(doc.content(), plain, {});
+        const std::uint32_t version = std::uint8_t(saved.data()[8]);
+        const double tiles = double(count) * double(info.value().size.width() / Tile::kSize + 1) * double(info.value().size.height() / Tile::kSize + 1);
+        std::printf("  saved (version %u) in %.1f ms a frame: %.2f MB a frame; without the 8-bit codec %.2f MB a frame (%.0f %% "
+                    "smaller with it, %.0f bytes a tile)\n",
+                    version, saveMs / count, double(saved.size()) / kBytesPerMB / count, double(plain.size()) / kBytesPerMB / count,
+                    100.0 * (1.0 - double(saved.size()) / double(plain.size())), double(plain.size() - saved.size()) / tiles);
+        const QString path = folder.filePath(QStringLiteral("video.doodle"));
+        QFile out(path);
+        out.open(QIODevice::WriteOnly);
+        out.write(saved.data());
+        out.close();
+        start = Clock::now();
+        auto loaded = io::loadFile(path);
+        if (!loaded) {
+            std::fprintf(stderr, "can't open what was saved\n");
+            return 1;
+        }
+        Document back(std::move(loaded.value().content));
+        std::printf("  opened from the file in %.0f ms\n", ms(start));
+        start = Clock::now();
+        double worst = 0.0;
+        const int track = 0;
+        for (int f = 1; f < count; ++f) {
+            const auto step = Clock::now();
+            (void)back.goToCell(track, f);
+            worst = std::max(worst, ms(step));
+        }
+        const QImage last = back.displayImage();
+        std::printf("  played through from the file: %.2f ms a step, %.2f at worst; the last picture %s\n", ms(start) / (count - 1),
+                    worst, last.pixelColor(100, 100) == pictures.picture(count - 1).pixelColor(100, 100) ? "as read" : "DIFFERS");
+        start = Clock::now();
+        (void)doc.undo();
+        std::printf("  Add Video undone in %.1f ms; %zu tracks left\n", ms(start), doc.animation().tracks.size());
+    }
+    FrameStore::setShared(nullptr);
+    return 0;
+}
+
 int timeEdit(int side, std::optional<int> budgetMB) {
     QTemporaryDir folder(QDir::currentPath() + QStringLiteral("/frame-store-XXXXXX"));
     std::shared_ptr<FrameStore> store;
@@ -131,6 +244,8 @@ int main(int argc, char** argv) {
         budgetMB = QString::fromLocal8Bit(argv[3]).toInt();
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("edit"))
         return timeEdit(QString::fromLocal8Bit(argv[2]).toInt(), budgetMB);
+    if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("video") && argc > 3 && QFileInfo::exists(QString::fromLocal8Bit(argv[2])))
+        return importVideo(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]).toInt());
     const bool video = QString::fromLocal8Bit(argv[1]) == QStringLiteral("video");
     const int frames = QString::fromLocal8Bit(argv[2]).toInt();
     QTemporaryDir folder(QDir::currentPath() + QStringLiteral("/frame-store-XXXXXX"));
