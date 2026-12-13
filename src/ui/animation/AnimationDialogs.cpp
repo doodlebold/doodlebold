@@ -151,7 +151,8 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     m_opacity->setObjectName(QStringLiteral("videoOpacity"));
     m_opacity->setRange(0, 100);
     m_opacity->setValue(40);
-    m_opacity->setFixedWidth(220);  // px (component metric)
+    constexpr Theme::Px kOpacityWidth{220};  // px (component metric)
+    m_opacity->setFixedWidth(kOpacityWidth);
     m_opacityText = new QLabel(this);
     auto* opacityRow = new QHBoxLayout;
     opacityRow->addWidget(m_opacity);

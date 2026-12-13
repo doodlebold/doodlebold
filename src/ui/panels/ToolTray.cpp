@@ -34,17 +34,17 @@ namespace {
 using Theme::Metric;
 using Theme::Token;
 
-constexpr int kIconSize = Theme::kIconMd;
+constexpr Theme::Px kIconSize = Theme::kIconMd;
 constexpr const char* kSlotMime = "application/x-doodlebold-toolslot";  // "group,index" of the dragged slot
 
 constexpr ToolType kCreatable[] = {ToolType::Pencil,       ToolType::Brush,           ToolType::WaterColor,  ToolType::Marker,
                                    ToolType::Eraser,       ToolType::Bucket,          ToolType::Blur,        ToolType::Smudge,
                                    ToolType::SelectionPen, ToolType::SelectionEraser, ToolType::PixelArtPen, ToolType::Clone};
 
-constexpr int kCellGap = Theme::kSpace2;
-constexpr int kSectionGap = Theme::compact::kSectionGap;
-constexpr int kPadY = Theme::kSpace2;  // a cell's padding round its name and icon
-constexpr int kPadX = Theme::kSpace2;
+constexpr Theme::Px kCellGap = Theme::kSpace2;
+constexpr Theme::Px kSectionGap = Theme::compact::kSectionGap;
+constexpr Theme::Px kPadY = Theme::kSpace2;  // a cell's padding round its name and icon
+constexpr Theme::Px kPadX = Theme::kSpace2;
 constexpr int kMostVisibleRows = 30;
 const QString kVisibleRowsKey = QStringLiteral("layout/toolTrayRows");
 
@@ -103,9 +103,11 @@ public:
         return -1;
     }
 
-    // 240 px wide by default, 40 px a column at the least (component metrics: room for a tool's name).
-    QSize sizeHint() const override { return QSize(240, heightForRows(rows())); }
-    QSize minimumSizeHint() const override { return QSize(ToolBox::kColumns * 40, heightForRows(rows())); }
+    // Room for a tool's name: the width by default, and a column's at the least.
+    static constexpr Theme::Px kDefaultWidth{240};  // component metric, described above
+    static constexpr Theme::Px kLeastColumn{40};    // component metric, described above
+    QSize sizeHint() const override { return QSize(kDefaultWidth, heightForRows(rows())); }
+    QSize minimumSizeHint() const override { return QSize(ToolBox::kColumns * kLeastColumn, heightForRows(rows())); }
 
     QString tipAt(const QPoint& pos) const {
         const int cell = cellAt(pos);
@@ -130,8 +132,9 @@ protected:
         p.setRenderHint(QPainter::Antialiasing);
         const double radius = Theme::metric(Metric::Radius);
         const SlotRef current = m_tools->currentSlot();
+        const double half = Theme::kBorder / 2.0;  // a cell's edge is crisp with its middle half its width inside
         for (int i = 0; i < cellCount(); ++i) {
-            const QRectF r = QRectF(cellRect(i)).adjusted(0.5, 0.5, -0.5, -0.5);
+            const QRectF r = QRectF(cellRect(i)).adjusted(half, half, -half, -half);
             const ToolSlot* slot = m_tools->slot({m_tray->group(), i});
             const bool isCurrent = slot && current == SlotRef{m_tray->group(), i} && !m_tools->fixedTool();
             if (!slot) {

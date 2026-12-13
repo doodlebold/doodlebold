@@ -33,7 +33,7 @@ protected:
         QStandardPaths::setTestModeEnabled(true);
         test::applyTheme();
         window = std::make_unique<MainWindow>();
-        window->resize(1400, 900);
+        window->resize(test::px(1400), test::px(900));
         window->newDocument();
         window->show();
         for (int i = 0; i < 5; ++i) {
@@ -54,8 +54,8 @@ protected:
     }
     QRect canvasCard() const {
         const QMdiSubWindow* sub = window->tabs()->findChild<QMdiSubWindow*>();
-        return inWindow(sub).adjusted(DoodleboldStyle::kFrameMargin, DoodleboldStyle::kFrameMargin, -DoodleboldStyle::kFrameMargin,
-                                      -DoodleboldStyle::kFrameMargin);
+        return inWindow(sub).adjusted(DoodleboldStyle::frameMargin(), DoodleboldStyle::frameMargin(), -DoodleboldStyle::frameMargin(),
+                                      -DoodleboldStyle::frameMargin());
     }
     void expectOuterGapsEqual() {
         const int top = window->menuBar()->geometry().bottom() + 1;
@@ -179,7 +179,7 @@ TEST(MenuBarItems, SitInTheMiddleOfABarOfOneHeightWhereverTheQuickBarIs) {
     QStandardPaths::setTestModeEnabled(true);
     test::applyTheme();
     int height = 0;
-    for (const int width : {1500, 900}) {
+    for (const int width : {test::px(1500), test::px(900)}) {
         MainWindow window;
         window.resize(width, 700);
         window.show();

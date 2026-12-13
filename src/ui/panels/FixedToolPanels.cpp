@@ -383,7 +383,8 @@ QWidget* FixedToolPanels::buildText() {
     grid->addWidget(m_textVertical, row++, 1, 1, 2);
     m_textColor = new QWidget(page);
     m_textColor->setObjectName(QStringLiteral("textColor"));
-    m_textColor->setFixedSize(32, Theme::compact::kControlSm);  // 32 px wide: a colour chip (component metric)
+    constexpr Theme::Px kChipWidth{32};  // px: a colour chip (component metric)
+    m_textColor->setFixedSize(kChipWidth, Theme::compact::kControlSm);
     m_textColor->setAutoFillBackground(true);
     auto* colorLabel = new QLabel(tr("Color"), page);
     control_tips::set({m_textColor, colorLabel}, tr("Color"), tr("The text's colour, the main colour: choose it in the Color panel."));
@@ -416,14 +417,17 @@ QWidget* FixedToolPanels::buildText() {
 
     m_fonts = new QListWidget(page);
     m_fonts->setObjectName(QStringLiteral("textFonts"));
-    m_fonts->setMinimumHeight(220);  // px: about ten font names (component metric)
+    constexpr Theme::Px kFontsLeastHeight{220};  // px: about ten font names (component metric)
+    m_fonts->setMinimumHeight(kFontsLeastHeight);
     control_tips::set({m_fonts}, tr("Font"), tr("The text's font: click one to use it."));
     for (const QString& family : QFontDatabase::families()) {
         if (QFontDatabase::isPrivateFamily(family))
             continue;
         auto* item = new QListWidgetItem(family, m_fonts);
         QFont f(family);
-        f.setPixelSize(15);  // each font shown in itself, larger than the panel's text: the user's fonts, not themed (ui-tokens: allow)
+        // Each font shown in itself, larger than the panel's text: the user's fonts, not themed, at the UI size.
+        constexpr Theme::Px kFontPreview{15};  // component metric, described above
+        f.setPixelSize(kFontPreview);
         item->setFont(f);
     }
 

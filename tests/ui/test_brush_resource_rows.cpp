@@ -368,7 +368,7 @@ TEST_F(BrushResourceRowsTest, TheStrengthIsAFullRowLabelledByWhatItIs) {
     EXPECT_GT(child<ValueBar>("formStrengthBar")->width(), 100);
     EXPECT_EQ(x("textureStrengthBar"), x("textureScaleBar"));
     EXPECT_GT(child<QWidget>("brushFormList")->width(), child<ValueBar>("formStrengthBar")->width()) << "the list spans the box";
-    EXPECT_EQ(x("formStrengthLabel"), x("formScaleBar") - child<QWidget>("formStrengthLabel")->width() - 8)
+    EXPECT_EQ(x("formStrengthLabel"), x("formScaleBar") - child<QWidget>("formStrengthLabel")->width() - test::px(8))
         << "labels in one column, 8 px from the bars";
     EXPECT_GE(x("formInvertCheck"), x("formScaleBar"));
 

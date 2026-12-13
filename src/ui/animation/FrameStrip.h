@@ -40,35 +40,35 @@ struct SoundPeaks;
 class FrameStrip : public QWidget {
     Q_OBJECT
 public:
-    static constexpr int kMargin = Theme::kSpace3;
-    static constexpr int kGap = Theme::kSpace2;
-    static constexpr int kLaneGap = Theme::kSpace4;
-    static constexpr int kTrackGap = Theme::kSpace2;
+    static constexpr Theme::Px kMargin = Theme::kSpace3;
+    static constexpr Theme::Px kGap = Theme::kSpace2;
+    static constexpr Theme::Px kLaneGap = Theme::kSpace4;
+    static constexpr Theme::Px kTrackGap = Theme::kSpace2;
     // A frame's cell at full height, px. The redesign asked for larger previews: 76, about a third larger than the
     // 58 it was, then 64 after feedback found "alot of empty space"; still larger than before. The Height slider makes it
     // smaller.
-    static constexpr int kCellHeight = 64;  // component metric: a frame's cell at full height
-    static constexpr int kLabelHeight = 16;  // px, the beats' labels under the frames (20 before the compacting) (component metric)
-    static constexpr int kVideoLaneHeight = 44;  // a sound or video track's lane (component metric)
-    static constexpr int kClipInset = Theme::kSpace1;  // a clip's or video picture's space from its lane's edges
-    static constexpr int kEdgeGrip = 7;  // component metric: the trim handle's width
-    static constexpr int kMinBeatWidth = 8;  // component metric: the narrowest zoom
+    static constexpr Theme::Px kCellHeight{64};  // component metric: a frame's cell at full height
+    static constexpr Theme::Px kLabelHeight{16};  // px, the beats' labels under the frames (20 before the compacting) (component metric)
+    static constexpr Theme::Px kVideoLaneHeight{44};  // a sound or video track's lane (component metric)
+    static constexpr Theme::Px kClipInset = Theme::kSpace1;  // a clip's or video picture's space from its lane's edges
+    static constexpr Theme::Px kEdgeGrip{7};  // component metric: the trim handle's width
+    static constexpr Theme::Px kMinBeatWidth{8};  // component metric: the narrowest zoom
     // Where the zoom and the tracks' height start, at every start of Doodlebold (they aren't kept): a design choice,
     // timeline-default-zoom-height.png, read at its 125 % display scale: cells 73 device px apart (58 px a beat, labels
     // every 2 beats, 0.17 s at 12 fps) and about 52 tall (41.6 px: 65 % of kCellHeight, short enough that the beats' labels
     // under the frames are left out, as in the picture); its sliders' handles agree, Zoom about half way, Height near 65.
-    static constexpr int kDefaultBeatWidth = 58;  // component metric: the starting zoom
+    static constexpr Theme::Px kDefaultBeatWidth{58};  // component metric: the starting zoom
     static constexpr int kDefaultLaneScale = 65;
     // The widest a beat's cell gets when zoomed in, px: about as wide as a full-height cell (kCellHeight) shows a 4:3 canvas
     // whole. It was 82 for the 58 px cells.
-    static constexpr int kMaxBeatWidth = 104;  // component metric: the widest zoom
+    static constexpr Theme::Px kMaxBeatWidth{104};  // component metric: the widest zoom
     // A folded track's lane, px (TimelineView::collapsed): its frames and clips as thin bars, still clickable, so many
     // tracks fit. Chosen by eye: a quarter of a full frames lane, as tall as a line of the headers' smaller signs (14).
-    static constexpr int kCollapsedLaneHeight = 14;  // component metric: a folded lane
+    static constexpr Theme::Px kCollapsedLaneHeight{14};  // component metric: a folded lane
     // How near, px, a dragged clip's edge, a trimmed end or a held frame's end comes to a frame's start, a clip's edge or the
     // playhead before it jumps onto it. Chosen so that at the narrowest zoom (8 px a beat) it reaches a beat either side;
     // zoomed in, beats are wider than this and a move goes by whole beats as before.
-    static constexpr int kSnapDistance = 10;
+    static constexpr Theme::Px kSnapDistance{10};  // component metric
     static constexpr int kThumbDelayMs = 250;
 
     using PeaksSource = std::function<const SoundPeaks*(const SoundClip& clip)>;

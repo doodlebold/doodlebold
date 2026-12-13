@@ -17,6 +17,7 @@
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimelinePanel.h"
 #include "ui/Toast.h"
+#include "ui/UiSize.h"
 #include "ui/UsageMeters.h"
 #include "ui/ViewSelector.h"
 #include "ui/FileController.h"
@@ -85,7 +86,7 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kMenuItemPadding = Theme::kSpace2;  // a menu-bar item's side padding, as the style sheet has it
+constexpr Theme::Px kMenuItemPadding = Theme::kSpace2;  // a menu-bar item's side padding, as the style sheet has it
 
 // The panels while a timelapse replays: dimmed to say they wait, as a disabled control's icon is (component metric).
 constexpr double kReplayDimOpacity = 0.45;
@@ -172,7 +173,9 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_tabs, &DocumentTabs::documentTitleChanged, this, &MainWindow::updateTitle);
 
     qApp->installEventFilter(this);  // TabletEnterProximity / LeaveProximity are delivered to the application
-    resize(1400, 900);
+    constexpr Theme::Px kOpeningWidth{1400};  // component metric: the window's size before a saved one is restored
+    constexpr Theme::Px kOpeningHeight{900};  // component metric, as the width
+    resize(kOpeningWidth, kOpeningHeight);
     restoreLayout();
     applyPanelVisibility();
     applyOptions();
@@ -292,7 +295,9 @@ void MainWindow::arrangeDocks() {
             for (QDockWidget* d : {m_navigatorDock, m_colorDock, m_toolsDock, m_layersDock})
                 static_cast<PanelCard*>(d->widget())->setEdgeGap(0, 0);
             scheduleCardEdges();
-            resizeDocks({m_navigatorDock, m_colorDock}, {252, 260}, Qt::Horizontal);
+            constexpr Theme::Px kNavigatorColumn{252};  // component metric: the navigator and layers column's starting width
+            constexpr Theme::Px kColorColumn{260};      // component metric: the colour and tools column's starting width
+            resizeDocks({m_navigatorDock, m_colorDock}, {kNavigatorColumn, kColorColumn}, Qt::Horizontal);
             // The layers are asked for the whole window's height, more than the column holds: Qt takes what doesn't fit from
             // the panels above their least height, so from the layers alone, and the navigator keeps its least height.
             m_navigatorHeight = m_navigatorDock->minimumSizeHint().height();
@@ -640,7 +645,16 @@ void MainWindow::showOptions(bool atMemory) {
     if (CanvasView* canvas = m_tabs->currentCanvas())
         dlg->showGraphicsChoice(canvas->fastZoomedOut());
     connect(dlg, &QDialog::accepted, this, [this, dlg] {
+        // The size a choice draws at: Automatic's is the primary screen's, as at start.
+        const auto drawnAt = [](const AppOptions::Values& v) {
+            return v.automaticUiSize ? ui_size::automatic(QGuiApplication::primaryScreen()) : v.uiSize;
+        };
+        const int before = drawnAt(m_options->values());
         m_options->setValues(dlg->values());
+        // Changed, and not back to the size this run is drawn at, which needs no restart.
+        const int now = drawnAt(m_options->values());
+        if (now != before && now != Theme::uiSize())
+            OptionsDialog::tellUiSizeWaitsForARestart(this);
         applyKeyTable(dlg->keysPage()->table());
     });
     dlg->open();
@@ -973,38 +987,51 @@ namespace {
 // layout of version 1, which may hold tabs or floating windows, starts afresh.
 constexpr int kLayoutVersion = 2;
 
+const QString kLayoutMaximizedKey = QStringLiteral("maximized");  // in the layout group: whether the window was last maximised
+const QString kGeometryKey = QStringLiteral("layout/geometry");      // sizes, kept for each UI size (layoutKey)
+const QString kStateKey = QStringLiteral("layout/state");
+const QString kNavigatorHeightKey = QStringLiteral("layout/navigatorHeight");
+
 bool partOfLayout(const QString& id) {
     return id.startsWith(QLatin1String("window.show.")) || id == QLatin1String("window.colorToolRight") ||
            id == QLatin1String("window.navigatorLayerRight");
 }
 }
 
+QString MainWindow::layoutKey(const QString& key) {
+    return Theme::uiSize() == Theme::kDesignUiSize ? key : QStringLiteral("uiSize%1/").arg(Theme::uiSize()) + key;
+}
+
 void MainWindow::saveLayout() {
     QSettings s = AppOptions::settings();
-    s.beginGroup(QStringLiteral("layout"));
-    s.setValue(QStringLiteral("geometry"), saveGeometry());
+    s.setValue(layoutKey(kGeometryKey), saveGeometry());
     // Without the quick bar: placeQuickBar moves it between the toolbar area and the menu bar, and a restored layout that
     // puts it back in the toolbar area while the menu bar holds it leaves Qt's toolbar layout with a dangling item.
     const bool inToolBarArea = m_quickBar && toolBarArea(m_quickBar) != Qt::NoToolBarArea;
     const bool shown = m_quickBar && !m_quickBar->isHidden();
     if (inToolBarArea)
         removeToolBar(m_quickBar);
-    s.setValue(QStringLiteral("state"), saveState(kLayoutVersion));
+    s.setValue(layoutKey(kStateKey), saveState(kLayoutVersion));
     if (inToolBarArea) {
         addToolBar(m_quickBar);
         m_quickBar->setVisible(shown);
     }
-    for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it)
-        if (it.value()->isCheckable() && partOfLayout(it.key()))
-            s.setValue(QStringLiteral("check/") + it.key(), it.value()->isChecked());
     if (navigatorAboveLayers())
         m_navigatorHeight = m_navigatorDock->height();  // with its card's edge gap, as it is shown
     if (m_navigatorHeight > 0)
-        s.setValue(QStringLiteral("navigatorHeight"), m_navigatorHeight);
+        s.setValue(layoutKey(kNavigatorHeightKey), m_navigatorHeight);
+    s.beginGroup(QStringLiteral("layout"));
+    s.setValue(kLayoutMaximizedKey, isMaximized());
+    for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it)
+        if (it.value()->isCheckable() && partOfLayout(it.key()))
+            s.setValue(QStringLiteral("check/") + it.key(), it.value()->isChecked());
     s.endGroup();
 }
 
 void MainWindow::restoreLayout() {
+    // Which panels show and on which side are kept whatever the UI size; their sizes and the window's for each UI size
+    // (layoutKey). At a size with none of its own the panels start at their defaults (the navigator at its least height) and the
+    // window keeps only whether it was last maximised.
     QSettings s = AppOptions::settings();
     s.beginGroup(QStringLiteral("layout"));
     for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it) {
@@ -1015,9 +1042,13 @@ void MainWindow::restoreLayout() {
                 it.value()->trigger();
         }
     }
-    if (const QByteArray g = s.value(QStringLiteral("geometry")).toByteArray(); !g.isEmpty())
+    const bool maximized = s.value(kLayoutMaximizedKey, false).toBool();
+    s.endGroup();
+    if (const QByteArray g = s.value(layoutKey(kGeometryKey)).toByteArray(); !g.isEmpty())
         restoreGeometry(g);
-    if (const QByteArray st = s.value(QStringLiteral("state")).toByteArray(); !st.isEmpty()) {
+    else if (maximized)
+        setWindowState(windowState() | Qt::WindowMaximized);
+    if (const QByteArray st = s.value(layoutKey(kStateKey)).toByteArray(); !st.isEmpty()) {
         // The quick bar stays out of it (see saveLayout), wherever placeQuickBar has put it.
         const bool inToolBarArea = m_quickBar && toolBarArea(m_quickBar) != Qt::NoToolBarArea;
         const bool shown = m_quickBar && !m_quickBar->isHidden();
@@ -1026,7 +1057,15 @@ void MainWindow::restoreLayout() {
         if (restoreState(st, kLayoutVersion)) {
             ++m_arrangement;  // the sizes are the user's: arrangeDocks's second pass must not replace them
             // None in a layout saved before there was one: the restored height stands, kept from the next drag or close.
-            m_navigatorHeight = s.value(QStringLiteral("navigatorHeight"), 0).toInt();
+            m_navigatorHeight = s.value(layoutKey(kNavigatorHeightKey), 0).toInt();
+            // The columns' sides are kept whatever the UI size: a layout saved at this size before they were changed at another
+            // has them where they were, so they are moved, keeping the sizes.
+            const auto onItsSide = [this](QDockWidget* dock, const char* rightId) {
+                const QAction* right = command(QString::fromLatin1(rightId));
+                return dockWidgetArea(dock) == (right && right->isChecked() ? Qt::RightDockWidgetArea : Qt::LeftDockWidgetArea);
+            };
+            if (!onItsSide(m_navigatorDock, "window.navigatorLayerRight") || !onItsSide(m_colorDock, "window.colorToolRight"))
+                arrangeDocks();
         }
         if (inToolBarArea) {
             addToolBar(m_quickBar);
@@ -1034,7 +1073,6 @@ void MainWindow::restoreLayout() {
         }
     }
     m_colorLayouts.clear();
-    s.endGroup();
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {

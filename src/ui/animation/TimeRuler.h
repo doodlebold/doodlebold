@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/Theme.h"
+
 #include <QPointer>
 #include <QWidget>
 
@@ -20,8 +22,8 @@ public:
     // px: the labels' line over the ticks, with the playhead's chip on the labels' line. It was 26, with a marker under the
     // ticks that was hard to find (the redesign: "a more visible playhead"), then 32, then 28 when less empty
     // space was asked for.
-    static constexpr int kHeight = 28;  // component metric: the ruler's height
-    static constexpr int kLabelSpacing = 72;  // the least room between two labels (component metric)
+    static constexpr Theme::Px kHeight{28};  // component metric: the ruler's height
+    static constexpr Theme::Px kLabelSpacing{72};  // the least room between two labels (component metric)
 
     TimeRuler(FrameStrip* strip, QWidget* parent = nullptr);
 

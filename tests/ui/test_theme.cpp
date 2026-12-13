@@ -11,6 +11,7 @@
 #include <QPainter>
 #include <QMenuBar>
 #include <QMdiSubWindow>
+#include <QStyle>
 #include <QStyleFactory>
 #include <QStyleOption>
 #include <QFile>
@@ -27,6 +28,18 @@ using namespace doodlebold;
 using Theme::Token;
 
 namespace {
+
+// Draws the chrome at `percent` for one test, then at the size the run was started at again.
+class AtUiSize {
+public:
+    explicit AtUiSize(int percent) : m_before(Theme::uiSize()) { Theme::setUiSize(percent); }
+    ~AtUiSize() { Theme::setUiSize(m_before); }
+    AtUiSize(const AtUiSize&) = delete;
+    AtUiSize& operator=(const AtUiSize&) = delete;
+
+private:
+    int m_before;
+};
 
 void write(const QString& path, const char* text) {
     QDir().mkpath(QFileInfo(path).path());
@@ -123,10 +136,11 @@ TEST(Theme, BuiltInIsNeutralWithABlueCurrentItem) {
 }
 
 TEST(Theme, StyleSheetPlaceholders) {
+    const AtUiSize size(Theme::kDesignUiSize);  // the px below are the design values
     Theme::Values v = Theme::builtIn();
     v.colors[static_cast<int>(Token::Accent)] = QColor(1, 2, 3);
-    v.radius = 9;
-    v.radiusSmall = 5;
+    v.radius = Theme::Px{9};
+    v.radiusSmall = Theme::Px{5};
     EXPECT_EQ(Theme::styleSheet(QStringLiteral("a { color: @Accent; background: @Accent~90; border-radius: @radius; }"), v),
               QStringLiteral("a { color: #010203; background: rgba(1, 2, 3, 90); border-radius: 9px; }"));
     EXPECT_EQ(Theme::styleSheet(QStringLiteral("b { x: @radiusSmall; } /* @unknown */"), v),
@@ -139,6 +153,78 @@ TEST(Theme, StyleSheetPlaceholders) {
 
 // The design system's contrast promises (WCAG 2.1): text roles 4.5:1 on the grounds they are allowed on, the focus ring 3:1.
 // The owner's request: a name-and-description list spaced by its density, not by its own gaps, so the next list is spaced alike.
+// Every length is its 100 % value × the UI size, rounded half up, and never under 1 px unless it is 0 (option C of the UI
+// size: the chrome is drawn at the size, with no scale factor of Qt's).
+TEST(UiSize, LengthsAreRoundedHalfUpAndNeverUnderOnePixel) {
+    {
+        const AtUiSize size(Theme::kDesignUiSize);
+        EXPECT_EQ(int(Theme::kBorder), 1);
+        EXPECT_EQ(int(Theme::compact::kControlMd), 24);
+    }
+    {
+        const AtUiSize size(75);
+        EXPECT_EQ(int(Theme::kBorder), 1);              // 0.75
+        EXPECT_EQ(int(Theme::kBorderStrong), 2);        // 1.5, half up
+        EXPECT_EQ(int(Theme::kSpace1), 3);
+        EXPECT_EQ(int(Theme::compact::kControlMd), 18);
+        EXPECT_EQ(Theme::scaled(0), 0);
+        EXPECT_EQ(Theme::scaled(-4), -3);               // an overhang the other way, rounded as its length
+    }
+    {
+        const AtUiSize size(50);
+        EXPECT_EQ(int(Theme::kBorder), 1);  // 0.5, and never under 1 px
+        EXPECT_EQ(int(Theme::kBorderStrong), 1);
+    }
+    {
+        const AtUiSize size(150);
+        EXPECT_EQ(int(Theme::kBorder), 2);  // 1.5, half up
+        EXPECT_EQ(int(Theme::kIconMd), 24);
+        EXPECT_DOUBLE_EQ(double(Theme::kGlyphStroke), 2.25);  // strokes are antialiased: not rounded
+    }
+}
+
+// Fusion works some of its sizes out from others it asks the style for (a tab's icon from the small icon): each is scaled once.
+TEST(UiSize, FusionsOwnSizesAreScaledOnce) {
+    test::applyTheme();
+    QWidget plain;
+    for (const QStyle::PixelMetric metric : {QStyle::PM_SmallIconSize, QStyle::PM_TabBarIconSize, QStyle::PM_ToolBarIconSize,
+                                             QStyle::PM_ScrollBarExtent, QStyle::PM_LayoutHorizontalSpacing}) {
+        int design = 0;
+        {
+            const AtUiSize size(Theme::kDesignUiSize);
+            design = plain.style()->pixelMetric(metric, nullptr, &plain);
+        }
+        const AtUiSize size(2 * Theme::kDesignUiSize);
+        EXPECT_EQ(plain.style()->pixelMetric(metric, nullptr, &plain), 2 * design) << metric;
+    }
+}
+
+// A value made of several lengths is worked out from the rounded lengths, so it agrees with the parts it is made of: at 75 % a
+// compact control's inside is 18 − 2 × 1, not 22 × 0.75 rounded.
+TEST(UiSize, StyleSheetSizesAreMadeFromTheRoundedLengths) {
+    const AtUiSize size(75);
+    EXPECT_EQ(Theme::styleSheet(QStringLiteral("c { padding: @space1; min-height: @compactInnerMd; margin: -@sliderThumbOverhang; }"),
+                                Theme::builtIn()),
+              QStringLiteral("c { padding: 3px; min-height: 16px; margin: -3px; }"));
+}
+
+// The app font and the type roles follow the UI size; applying the theme again doesn't scale them twice.
+TEST(UiSize, FontsFollowTheUiSize) {
+    test::applyTheme();
+    const double body = Theme::font(Theme::TextRole::Body).pointSizeF();
+    const double title = Theme::font(Theme::TextRole::Title).pointSizeF();
+    {
+        const AtUiSize size(Theme::uiSize() * 2);
+        test::applyTheme();
+        test::applyTheme();
+        EXPECT_DOUBLE_EQ(Theme::font(Theme::TextRole::Body).pointSizeF(), 2 * body);
+        EXPECT_DOUBLE_EQ(Theme::font(Theme::TextRole::Title).pointSizeF(), 2 * title);
+        EXPECT_DOUBLE_EQ(QApplication::font().pointSizeF(), 2 * body);
+    }
+    test::applyTheme();
+    EXPECT_DOUBLE_EQ(Theme::font(Theme::TextRole::Body).pointSizeF(), body);
+}
+
 TEST(Components, TermListRowsAreTheDensitysRowGapApart) {
     const QList<std::pair<QString, QString>> terms = {{QStringLiteral("One"), QStringLiteral("The first.")},
                                                       {QStringLiteral("Two"), QStringLiteral("The second.")}};
@@ -318,10 +404,10 @@ TEST(DoodleboldStyle, TheActiveCanvasHasNoColouredOutline) {
         QPainter p(&img);
         style.drawComplexControl(QStyle::CC_TitleBar, &bar, &p, nullptr);
     }
-    const int m = DoodleboldStyle::kFrameMargin;
+    const int m = DoodleboldStyle::frameMargin();
     EXPECT_EQ(img.pixelColor(150, m), Theme::color(Token::Border));
-    EXPECT_EQ(img.pixelColor(m, 25), Theme::color(Token::Border));
+    EXPECT_EQ(img.pixelColor(m, test::px(25)), Theme::color(Token::Border));
     EXPECT_EQ(img.pixelColor(150, 0).alpha(), 0) << "the margin where the pointer resizes shows what is behind";
-    EXPECT_EQ(img.pixelColor(150, 20), Theme::color(Token::Surface)) << "the header is the top of a card";
+    EXPECT_EQ(img.pixelColor(150, test::px(20)), Theme::color(Token::Surface)) << "the header is the top of a card";
     EXPECT_EQ(img.pixelColor(m + 1, m + 1).alpha(), 0) << "its corner is rounded";
 }

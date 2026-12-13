@@ -146,7 +146,7 @@ protected:
         test::applyTheme();
         AppOptions::settings().clear();
         window = std::make_unique<MainWindow>();
-        window->resize(1400, 900);
+        window->resize(test::px(1400), test::px(900));
         window->show();
         settle();
         window->newDocument();
@@ -178,7 +178,7 @@ struct ControllerRig {
     ScriptedAnimation controller{&panel, [](bool) { return test::systemFfmpeg(); }, nullptr};
     Document doc{QSize(64, 48), Qt::white};
     ControllerRig() {
-        panel.resize(900, 360);  // the bars over and under the lanes, and the lanes' least height
+        panel.resize(test::px(900), test::px(360));  // the bars over and under the lanes, and the lanes' least height
         controller.setDocument(&doc);
         controller.setTimelineShown(true);
     }
@@ -539,7 +539,7 @@ TEST_F(TimelineUiTest, AThousandsOfFramesTimelineStaysQuick) {
     v.fps = 12.0;
     ASSERT_TRUE(rig.doc.setVideo(v, true));
     ASSERT_GE(rig.doc.frameCount(), 3000);
-    rig.panel.resize(1200, 300);
+    rig.panel.resize(test::px(1200), test::px(300));
     rig.panel.show();
     settle();
     FrameStrip* s = rig.panel.strip();
@@ -625,12 +625,12 @@ TEST_F(TimelineUiTest, TheTimelineIsMadeTallerOrShorterWithAHandle) {
     auto* splitter = window->findChild<QSplitter*>(QStringLiteral("timelineSplitter"));
     ASSERT_TRUE(splitter);
     EXPECT_EQ(splitter->widget(1), card());
-    window->tabs()->setTimelineHeight(420);
+    window->tabs()->setTimelineHeight(test::px(420));
     settle();
-    EXPECT_NEAR(card()->height(), 420, 2);
-    window->tabs()->setTimelineHeight(190);
+    EXPECT_NEAR(card()->height(), test::px(420), 2);
+    window->tabs()->setTimelineHeight(test::px(190));
     settle();
-    EXPECT_NEAR(card()->height(), 190, 2);
+    EXPECT_NEAR(card()->height(), test::px(190), 2);
     EXPECT_GT(strip()->parentWidget()->height(), 0);
 }
 
@@ -817,7 +817,7 @@ TEST_F(TimelineUiTest, TheHeadersHideAndLockTracksOfEveryKind) {
     EXPECT_EQ(a.tracks[1].kind, TrackKind::Sound);
     EXPECT_EQ(a.tracks[2].kind, TrackKind::Frames);
     EXPECT_EQ(a.tracks[3].kind, TrackKind::Frames);
-    rig.panel.resize(1000, 520);
+    rig.panel.resize(test::px(1000), test::px(520));
     rig.panel.show();
     settle();
     TrackHeaders* h = rig.panel.headers();
@@ -854,7 +854,7 @@ TEST_F(TimelineUiTest, DraggingATrackRowMovesTheTrack) {
     ControllerRig rig;
     ASSERT_TRUE(rig.doc.addTrack());
     ASSERT_TRUE(rig.doc.renameTrack(1, QStringLiteral("Top")));
-    rig.panel.resize(1000, 420);
+    rig.panel.resize(test::px(1000), test::px(420));
     rig.panel.show();
     settle();
     TrackHeaders* h = rig.panel.headers();
@@ -875,7 +875,7 @@ TEST_F(TimelineUiTest, AClipDraggedOverFramesStaysOnItsSoundTrack) {
     ControllerRig rig;
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 1.0));
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/b.wav"), QByteArray("RIFF"), 1.0));
-    rig.panel.resize(1000, 420);
+    rig.panel.resize(test::px(1000), test::px(420));
     rig.panel.show();
     settle();
     FrameStrip* s = rig.panel.strip();
@@ -995,7 +995,7 @@ TEST_F(TimelineUiTest, TheSameSoundTwiceDraggedUpStaysInSight) {
     ControllerRig rig;
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 2.0));
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 2.0));
-    rig.panel.resize(1000, 420);
+    rig.panel.resize(test::px(1000), test::px(420));
     rig.panel.show();
     settle();
     FrameStrip* s = rig.panel.strip();
@@ -1101,9 +1101,9 @@ TEST_F(TimelineUiTest, TheTracksCanBeMadeShorterToSeeMore) {
 TEST_F(TimelineUiTest, AFrameStillLoadingShowsASign) {
     ControllerRig rig;
     ASSERT_TRUE(rig.doc.fillLayer(rig.doc.currentLayerId(), Qt::white));
-    rig.panel.resize(900, 300);
+    rig.panel.resize(test::px(900), test::px(300));
     FrameStrip* s = rig.panel.strip();
-    s->resize(800, 200);
+    s->resize(test::px(800), test::px(200));
     const QRect cell = s->cellRect(0);
     const QPoint onRing(cell.center().x() - 9, cell.center().y());
     const QImage loading = s->grab().toImage();  // nothing read yet: the sign's ring, not the frame's white
@@ -1139,7 +1139,7 @@ const SoundClip& clipOf(const Document& doc, int id) {
 // the screen, so the window had to grow past its tile. Shown and clicked anywhere, the timeline leaves the window's place,
 // size, least size and state as they were.
 TEST_F(TimelineUiTest, ClickingTheTimelineLeavesTheWindowAsItIs) {
-    window->resize(1270, 1380);  // a tiled half of the screen, narrower than the timeline's rows laid side by side
+    window->resize(test::px(1270), test::px(1380));  // a tiled half of the screen, narrower than the timeline's rows laid side by side
     settle();
     const QRect geometry = window->geometry();
     const QSize least = window->minimumSize();
@@ -1301,7 +1301,7 @@ TEST_F(TimelineUiTest, SeveralClipsAreChosenAndMovedTogether) {
     const int trackA = clipOf(rig.doc, a).track, trackB = clipOf(rig.doc, b).track;
     ASSERT_TRUE(rig.doc.moveSound(b, 20, trackB));
     ASSERT_TRUE(rig.doc.moveSound(c, 40, clipOf(rig.doc, c).track));
-    rig.panel.resize(1000, 520);
+    rig.panel.resize(test::px(1000), test::px(520));
     rig.panel.show();
     FrameStrip* s = rig.panel.strip();
     s->setBeatWidth(10);
@@ -1406,7 +1406,7 @@ TEST_F(TimelineUiTest, FramesAndClipsChosenOnSeveralTracksMoveTogether) {
     ASSERT_TRUE(rig.doc.moveSound(clip, 0, clipOf(rig.doc, clip).track));
     const int lower = 1, upper = 2;  // over the sound track
     ASSERT_EQ(rig.doc.animation().tracks[upper].kind, TrackKind::Frames);
-    rig.panel.resize(1000, 520);
+    rig.panel.resize(test::px(1000), test::px(520));
     rig.panel.show();
     FrameStrip* s = rig.panel.strip();
     s->setBeatWidth(30);
@@ -1428,9 +1428,9 @@ TEST_F(TimelineUiTest, FramesAndClipsChosenOnSeveralTracksMoveTogether) {
 
     const int steps = rig.doc.undoStack()->count();
     const QPoint grab = s->cellRect(lower, 0).center();
-    const QPoint drop = grab + QPoint(s->beatWidth() + 6, 0);  // past the middle of the next frame
+    const QPoint drop = grab + QPoint(s->beatWidth() + test::px(6), 0);  // past the middle of the next frame
     press(s, grab);
-    move(s, grab + QPoint(8, 0));
+    move(s, grab + QPoint(test::px(8), 0));
     move(s, drop);
     release(s, drop);
     EXPECT_EQ(frameIds(rig.doc, lower), (std::vector<int>{lowerBefore[1], lowerBefore[0]}));
@@ -1462,7 +1462,7 @@ TEST_F(TimelineUiTest, VideoFramesAreChosenMovedHeldAndDeletedLikeDrawnOnes) {
     v.fps = 12;
     ASSERT_TRUE(rig.doc.setVideo(v, false));
     const int video = rig.doc.animation().videoTrack();
-    rig.panel.resize(1000, 400);
+    rig.panel.resize(test::px(1000), test::px(400));
     rig.panel.show();
     FrameStrip* s = rig.panel.strip();
     s->setBeatWidth(30);
@@ -1517,7 +1517,7 @@ TEST_F(TimelineUiTest, TheWheelScrollsTheTracksFromTheHeadersAndShiftScrollsSide
         ASSERT_TRUE(rig.doc.newFrame());
     for (int i = 0; i < 6; ++i)
         ASSERT_TRUE(rig.doc.addTrack());
-    rig.panel.resize(900, 300);
+    rig.panel.resize(test::px(900), test::px(300));
     rig.panel.show();
     settle();
     auto* scroll = rig.panel.findChild<QScrollArea*>(QStringLiteral("timelineScroll"));
@@ -1797,9 +1797,9 @@ TEST_F(TimelineUiTest, TheBarsFollowTheMock) {
     auto* title = card()->findChild<QLabel*>(QStringLiteral("cardTitle"));
     EXPECT_TRUE(title && !title->isVisible());
     // The panel still fits the tiled half of the screen, every button's text whole.
-    window->resize(1280, 900);
+    window->resize(test::px(1280), test::px(900));
     settle();
-    EXPECT_LE(window->width(), 1280);
+    EXPECT_LE(window->width(), test::px(1280));
     for (QAbstractButton* b : p->findChildren<QAbstractButton*>())
         if (b->isVisible() && b->minimumWidth() != b->maximumWidth()) {  // the track bar's icons have their own fixed size
             EXPECT_GE(b->width(), b->sizeHint().width()) << b->objectName().toStdString();
@@ -1877,11 +1877,11 @@ TEST_F(TimelineUiTest, ThePlayRangeAndSpeed) {
 // The ruler labels beats from 0, as the mock: "0f, 6f, 12f".
 TEST_F(TimelineUiTest, TheRulerLabelsBeatsAsTheMock) {
     EXPECT_EQ(TimeRuler::beatLabel(12), QStringLiteral("12f"));
-    EXPECT_EQ(TimeRuler::beatLabelStep(104, 12), 1);
-    EXPECT_EQ(TimeRuler::beatLabelStep(20, 12), 4);
-    EXPECT_EQ(TimeRuler::beatLabelStep(14, 12), 6);
-    EXPECT_EQ(TimeRuler::beatLabelStep(8, 12), 12);
-    EXPECT_EQ(TimeRuler::beatLabelStep(2, 12), 60);  // whole seconds (5) when zoomed right out
+    EXPECT_EQ(TimeRuler::beatLabelStep(test::px(104), 12), 1);
+    EXPECT_EQ(TimeRuler::beatLabelStep(test::px(20), 12), 4);
+    EXPECT_EQ(TimeRuler::beatLabelStep(test::px(14), 12), 6);
+    EXPECT_EQ(TimeRuler::beatLabelStep(test::px(8), 12), 12);
+    EXPECT_EQ(TimeRuler::beatLabelStep(test::px(2), 12), 60);  // whole seconds (5) when zoomed right out
 }
 
 // Feedback: "Ctrl+mouse wheel on the timeline should zoom in and out. Ctrl+shift+mouse wheel should increase/decrease height
@@ -2009,7 +2009,7 @@ TEST_F(TimelineUiTest, ATrackRowAndTheTrackBar) {
 // The redesign: a sound track's row has a speaker that mutes it and its volume, one undo step a drag.
 TEST_F(TimelineUiTest, ASoundTrackHasMuteAndVolume) {
     ControllerRig rig;
-    rig.panel.resize(1000, 420);
+    rig.panel.resize(test::px(1000), test::px(420));
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 1.0));
     rig.panel.show();
     settle();
@@ -2041,7 +2041,7 @@ TEST_F(TimelineUiTest, ASoundTrackHasMuteAndVolume) {
 // frame's start lands on it; a trimmed end snaps at any zoom.
 TEST_F(TimelineUiTest, ClipsAndHoldsSnap) {
     ControllerRig rig;
-    rig.panel.resize(1000, 420);
+    rig.panel.resize(test::px(1000), test::px(420));
     rig.panel.show();
     for (int i = 0; i < 3; ++i)
         ASSERT_TRUE(rig.doc.newFrame());
@@ -2097,7 +2097,7 @@ TEST_F(TimelineUiTest, ThePlayheadShowsWithOneTrack) {
 // The redesigned timeline, to look at: empty, with frames, with a sound, folded and open, and the onion skins at
 // three strengths (DOODLEBOLD_SCREENSHOT_DIR).
 TEST_F(TimelineUiTest, ScreenshotsOfTheRedesignedTimeline) {
-    window->resize(1280, 900);  // the tiled half of the screen
+    window->resize(test::px(1280), test::px(900));  // the tiled half of the screen
     showTimeline();
     window->tabs()->setTimelineHeight(330);
     waitFor([] { return false; }, 300);
@@ -2149,12 +2149,12 @@ TEST_F(TimelineUiTest, ScreenshotsOfTheRedesignedTimeline) {
     EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("redesign_3_audio_expanded")));
     // Beside the mock: the 1280 px window, and the narrowest the window goes.
     EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("mock_compare_1280")));
-    window->resize(1, 900);
+    window->resize(test::px(1), test::px(900));
     settle();
     waitFor([] { return false; }, 300);
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("mock_compare_narrowest_window")));
     EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("mock_compare_narrowest")));
-    window->resize(1280, 900);
+    window->resize(test::px(1280), test::px(900));
     settle();
     // Every track folded, then the drawn ones open again.
     view = doc->animation().view;
@@ -2390,7 +2390,7 @@ TEST_F(TimelineUiTest, ACustomSpeedUpToTenTimes) {
 // The list, for them to look at (DOODLEBOLD_SCREENSHOT_DIR): label colours and two tracks chosen, time shown, the
 // menus' switches, ten tracks scrolled to the bottom over + Add Track, and the narrowest window.
 TEST_F(TimelineUiTest, ScreenshotsForReview) {
-    window->resize(1280, 900);
+    window->resize(test::px(1280), test::px(900));
     showTimeline();
     window->tabs()->setTimelineHeight(400);
     frames(8);
@@ -2425,7 +2425,7 @@ TEST_F(TimelineUiTest, ScreenshotsForReview) {
     scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum() / 2 + FrameStrip::kTrackGap * 3);  // a row cut
     waitFor([] { return false; }, 300);
     EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("list_ten_tracks_middle")));
-    window->resize(1, 900);
+    window->resize(test::px(1), test::px(900));
     settle();
     waitFor([] { return false; }, 300);
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("list_narrowest_window")));

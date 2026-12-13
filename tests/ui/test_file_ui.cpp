@@ -619,7 +619,7 @@ TEST(JpegQualityDialogTest, ScaleAndImageOnlyChangeThePreview) {
 
 TEST(JpegQualityDialogTest, ZoomButtonsStepThroughTheListAndFitShowsEverything) {
     JpegQualityDialog dlg(detailedCanvas(), ExportOptions{}, 72.0);
-    dlg.resize(640, 492);
+    dlg.resize(test::px(640), test::px(492));
     dlg.show();
     waitUntilIdle(dlg);
     auto* zoomIn = dlg.findChild<QPushButton*>(QStringLiteral("zoomInButton"));
@@ -656,7 +656,7 @@ void expectWholePictureShown(const JpegPreviewView* view) {
 
 TEST(JpegQualityDialogTest, ALargeCanvasOpensWhollyVisibleAndTheZoomStillWorks) {
     JpegQualityDialog dlg(detailedCanvas(QSize(2000, 1500)), ExportOptions{}, 72.0);
-    dlg.resize(640, 492);
+    dlg.resize(test::px(640), test::px(492));
     dlg.show();
     JpegPreviewView* view = dlg.preview();
     expectWholePictureShown(view);
@@ -683,7 +683,7 @@ TEST(JpegQualityDialogTest, ALargeCanvasOpensWhollyVisibleAndTheZoomStillWorks) 
 
 TEST(JpegQualityDialogTest, ASmallCanvasOpensAtHundredPercentNotEnlarged) {
     JpegQualityDialog dlg(detailedCanvas(QSize(64, 64)), ExportOptions{}, 72.0);
-    dlg.resize(640, 492);
+    dlg.resize(test::px(640), test::px(492));
     dlg.show();
     EXPECT_EQ(dlg.scaleCombo()->currentText(), QStringLiteral("100%"));
     EXPECT_DOUBLE_EQ(dlg.preview()->scalePercent(), 100.0);
@@ -693,7 +693,7 @@ TEST(JpegQualityDialogTest, ASmallCanvasOpensAtHundredPercentNotEnlarged) {
 // The preview pane of a 640 × 492 dialog when no scroll bar is up, in screen pixels.
 QSize wholePreviewPane() {
     JpegQualityDialog smallDialog(detailedCanvas(QSize(64, 64)), ExportOptions{}, 72.0);
-    smallDialog.resize(640, 492);
+    smallDialog.resize(test::px(640), test::px(492));
     smallDialog.show();
     return smallDialog.preview()->deviceViewportSize();  // a picture this small needs no scroll bars
 }
@@ -701,7 +701,7 @@ QSize wholePreviewPane() {
 TEST(JpegQualityDialogTest, ACanvasAsLargeAsThePaneOpensAtHundredPercent) {
     // A picture this large has scroll bars before it is fitted; the fit must measure the pane without them.
     JpegQualityDialog dlg(detailedCanvas(wholePreviewPane()), ExportOptions{}, 72.0);
-    dlg.resize(640, 492);
+    dlg.resize(test::px(640), test::px(492));
     dlg.show();
     EXPECT_EQ(dlg.scaleCombo()->currentText(), QStringLiteral("100%"));
     QCoreApplication::processEvents();  // Qt hides scroll bars that have no range left on a queued call
@@ -711,7 +711,7 @@ TEST(JpegQualityDialogTest, ACanvasAsLargeAsThePaneOpensAtHundredPercent) {
 
 TEST(JpegQualityDialogTest, FitFromAScrolledZoomInLandsOnTheOpeningStep) {
     JpegQualityDialog dlg(detailedCanvas(wholePreviewPane()), ExportOptions{}, 72.0);
-    dlg.resize(640, 492);
+    dlg.resize(test::px(640), test::px(492));
     dlg.show();
     QCoreApplication::processEvents();
     const QString opened = dlg.scaleCombo()->currentText();
@@ -734,8 +734,10 @@ TEST(JpegQualityDialogTest, FitFromAScrolledZoomInLandsOnTheOpeningStep) {
 }
 
 TEST(JpegQualityDialogTest, HundredPercentIsOnePicturePixelPerScreenPixelAtAnyScale) {
-    JpegQualityDialog dlg(detailedCanvas(QSize(300, 40)), ExportOptions{}, 72.0);
-    dlg.resize(640, 492);
+    // A picture as wide as fits the pane at 100 %, at any UI size (the pane follows it; the picture's pixels don't).
+    const int wide = test::px(300);
+    JpegQualityDialog dlg(detailedCanvas(QSize(wide, 40)), ExportOptions{}, 72.0);
+    dlg.resize(test::px(640), test::px(492));
     dlg.show();
     waitUntilIdle(dlg);
     dlg.originalRadio()->setChecked(true);
@@ -745,14 +747,14 @@ TEST(JpegQualityDialogTest, HundredPercentIsOnePicturePixelPerScreenPixelAtAnySc
     int white = 0;
     for (int x = 0; x < shown.width(); ++x)
         white += shown.pixelColor(x, row) == QColor(Qt::white);
-    EXPECT_EQ(white, 300) << "device pixel ratio " << view->viewport()->devicePixelRatioF();
+    EXPECT_EQ(white, wide) << "device pixel ratio " << view->viewport()->devicePixelRatioF();
 
     dlg.scaleCombo()->setCurrentIndex(dlg.scaleCombo()->findText(QStringLiteral("800%")));
-    EXPECT_EQ(view->horizontalScrollBar()->maximum(), 2400 - view->deviceViewportSize().width());
+    EXPECT_EQ(view->horizontalScrollBar()->maximum(), 8 * wide - view->deviceViewportSize().width());
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     QEvent changed(QEvent::DevicePixelRatioChange);
     QCoreApplication::sendEvent(view, &changed);
-    EXPECT_EQ(view->horizontalScrollBar()->maximum(), 2400 - view->deviceViewportSize().width());
+    EXPECT_EQ(view->horizontalScrollBar()->maximum(), 8 * wide - view->deviceViewportSize().width());
 #endif
 }
 

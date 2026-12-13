@@ -106,6 +106,10 @@ public slots:
     // The plugins the start found (main.cpp), for the questions at start and Options › Plugins; `startedWithout` when the user
     // started without them (Shift held, or --no-plugins).
     void setPlugins(io::PluginLoadReport plugins, bool startedWithout);
+    // The settings key for a size in the layout (the window's geometry, the panels' state, the navigator's and the timeline's
+    // heights) at the UI size this run draws at: each UI size keeps a layout of its own. At 100 % it is `key` itself, where
+    // layouts were kept before, so those belong to 100 %; at another size it is in a group named for that size.
+    static QString layoutKey(const QString& key);
 
 protected:
     void closeEvent(QCloseEvent* e) override;

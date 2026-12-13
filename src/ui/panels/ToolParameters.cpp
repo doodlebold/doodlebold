@@ -39,13 +39,13 @@ namespace {
 
 using Theme::Metric;
 
-constexpr int kButtonSize = Theme::compact::kControlMd;  // the pressure buttons' column: one tool button
+constexpr Theme::Px kButtonSize = Theme::compact::kControlMd;  // the pressure buttons' column: one tool button
 constexpr int kMaxSize = BrushSettings::kMaxSize;  // 0.1 px units, as BrushSettings::size
 
-constexpr int kColumnGap = kParameterColumnGap;
-constexpr int kRowGap = kParameterRowGap;
-constexpr int kGroupGap = Theme::kPanelSectionGap;
-constexpr int kBoxGap = Theme::kSpace2;
+constexpr Theme::Px kColumnGap = kParameterColumnGap;
+constexpr Theme::Px kRowGap = kParameterRowGap;
+constexpr Theme::Px kGroupGap = Theme::kPanelSectionGap;
+constexpr Theme::Px kBoxGap = Theme::kSpace2;
 
 int gap() {
     return Theme::metric(Metric::Gap);
@@ -156,7 +156,7 @@ protected:
     }
 
 private:
-    static constexpr int kArrow = Theme::kIconSm;
+    static constexpr Theme::Px kArrow = Theme::kIconSm;
 };
 
 class CollapsibleSection : public QWidget {
@@ -562,7 +562,7 @@ QButtonGroup* ToolParameters::addRadioPair(Group& group, const QString& label, c
 
 namespace {
 
-constexpr int kEdgeIcon = Theme::kIconMd;
+constexpr Theme::Px kEdgeIcon = Theme::kIconMd;
 constexpr int kEdgeIconDetail =
     2;  // the Shape icons' pixels per icon pixel, so they stay sharp on screens at twice the scale (component metric)
 
@@ -572,20 +572,24 @@ constexpr int kEdgeIconDetail =
 // order.
 // In drawn pixels, kEdgeIconDetail to an icon pixel (32 across): the disc's outer edge, half a pixel inside the icon's, and the softest
 // and crispest rims, the softest leaving a solid middle about a quarter of the disc across, the crispest one pixel, an antialiased edge.
-constexpr double kEdgeDiscOuter = kEdgeIcon - 0.5;
-constexpr double kSoftestRim = kEdgeIcon * 0.75;
+double edgeDiscOuter() {
+    return kEdgeIcon - 0.5;
+}
+double softestRim() {
+    return kEdgeIcon * 0.75;
+}
 constexpr double kCrispestRim = 1.0;
 
 QIcon edgeIcon(int edge, const QColor& colour) {
     const int side = kEdgeIcon * kEdgeIconDetail;
     QImage picture(side, side, QImage::Format_ARGB32_Premultiplied);
     picture.fill(Qt::transparent);
-    const double rim = kSoftestRim + (kCrispestRim - kSoftestRim) * edge / (kEdgePresets - 1);
+    const double rim = softestRim() + (kCrispestRim - softestRim()) * edge / (kEdgePresets - 1);
     const double middle = side / 2.0;
     for (int y = 0; y < side; ++y)
         for (int x = 0; x < side; ++x) {
             const double distance = std::hypot(x + 0.5 - middle, y + 0.5 - middle);
-            const double t = std::clamp((kEdgeDiscOuter - distance) / rim, 0.0, 1.0);  // 0 at the outer edge, 1 inside the rim
+            const double t = std::clamp((edgeDiscOuter() - distance) / rim, 0.0, 1.0);  // 0 at the outer edge, 1 inside the rim
             QColor c = colour;
             c.setAlphaF(static_cast<float>(colour.alphaF() * t * t * (3.0 - 2.0 * t)));  // a smooth step, so the rim has no hard inner edge
             picture.setPixelColor(x, y, c);

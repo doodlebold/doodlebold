@@ -11,8 +11,8 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kGripWidth = 36;     // px: the grip's length (component metric)
-constexpr int kGripThickness = 4;  // px: the grip's thickness (component metric)
+constexpr Theme::Px kGripWidth{36};     // px: the grip's length (component metric)
+constexpr Theme::Px kGripThickness{4};  // px: the grip's thickness (component metric)
 
 }
 

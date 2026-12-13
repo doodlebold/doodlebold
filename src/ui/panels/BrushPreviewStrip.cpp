@@ -27,7 +27,6 @@ constexpr int kStrokeEvents = 96;
 constexpr double kStrokeMargin = 0.163;  // of the strip's width, at each end
 constexpr double kStrokeWave = 0.065;    // how far the stroke swings up and down, of the strip's height
 constexpr int kLargestTip = 490;  // tenths of a px: larger brushes show at this size, as from Size 50 px up in the mocks' preview
-constexpr double kLargestShare = 0.8;  // of the strip's height, on a strip too low for kLargestTip
 constexpr double kPi = 3.14159265358979;
 // The background is the same whatever the colour, as the reference's is.
 constexpr QRgb kLeftGround = qRgb(0, 0, 0);  // the Pencil's: a light stroke shows on the left, a dark one on the right
@@ -139,7 +138,7 @@ std::vector<InputSample> previewStroke(const QSize& px, const BrushSettings& set
 
 // The stroke runs across both sides, so it shows how it looks over each of them.
 void paintSample(TiledImage& picture, BrushSettings settings, const QColor& color) {
-    settings.size = std::min({settings.size, kLargestTip, int(picture.size().height() * kLargestShare) * 10});
+    settings.size = std::min({settings.size, kLargestTip, int(picture.size().height() * BrushPreviewStrip::kLargestShare) * 10});
     if (settings.tool == ToolType::Eraser)
         settings.pressureSize = true;  // the Pencil's stroke, pointed at both ends, though the Eraser's size starts without pressure
     // Its path is the pen's samples as they are, whatever the level: it never goes through the stabilizer, and at 0 every tool's

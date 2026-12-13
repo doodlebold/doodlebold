@@ -14,7 +14,9 @@ namespace doodlebold {
 namespace {
 
 // The card's padding past the gap round it: the edge to the content is the compact padding in all.
-constexpr int kInset = Theme::compact::kPadding - Theme::kSpace1;
+int inset() {
+    return Theme::compact::kPadding - Theme::kSpace1;
+}
 
 }
 
@@ -22,7 +24,7 @@ PanelCard::PanelCard(const QString& title, QWidget* content, QWidget* parent)
     : QWidget(parent), m_content(content), m_title(new QLabel(title.toUpper(), this)) {
     m_title->setObjectName(QStringLiteral("cardTitle"));
     m_title->setFont(Theme::font(Theme::TextRole::Overline));
-    const int edge = Theme::metric(Theme::Metric::CardGap) + kInset;
+    const int edge = Theme::metric(Theme::Metric::CardGap) + inset();
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(edge, edge, edge, edge);
     layout->setSpacing(Theme::kSpaceHair);
@@ -48,7 +50,7 @@ void PanelCard::setEdgeGap(int top, int bottom) {
         return;
     m_edgeTop = top;
     m_edgeBottom = bottom;
-    const int edge = Theme::metric(Theme::Metric::CardGap) + kInset;
+    const int edge = Theme::metric(Theme::Metric::CardGap) + inset();
     layout()->setContentsMargins(edge, edge + top, edge, edge + bottom);
     update();
 }
@@ -62,10 +64,11 @@ void PanelCard::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const double radius = Theme::metric(Theme::Metric::CardRadius);
+    const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
     QPainterPath card;
-    card.addRoundedRect(QRectF(cardRect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+    card.addRoundedRect(QRectF(cardRect()).adjusted(half, half, -half, -half), radius, radius);
     p.fillPath(card, Theme::color(Theme::Token::Surface));
-    p.setPen(Theme::color(Theme::Token::Border));
+    p.setPen(QPen(Theme::color(Theme::Token::Border), Theme::kBorder));
     p.drawPath(card);
 }
 

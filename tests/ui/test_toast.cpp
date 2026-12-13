@@ -41,8 +41,8 @@ struct Host {
 
     Host() {
         test::applyTheme();
-        window.resize(800, 600);
-        anchor->setGeometry(100, 50, 500, 400);
+        window.resize(test::px(800), test::px(600));
+        anchor->setGeometry(test::px(100), test::px(50), test::px(500), test::px(400));
         window.show();
         QCoreApplication::processEvents();
     }
@@ -82,10 +82,13 @@ TEST(Toast, TextStartsAtTheLeftInsideTheDialogPadding) {
 
     // Both lines start at the same place, one padding in; a centred text would start each line by its own length.
     const QImage shot = toast->grab().toImage();
+    // Ink: lighter than halfway from the toast's ground to its text. A thin stroke of small text (at a smaller UI size) is
+    // spread over two or three pixels and never reaches the text's own lightness. Past the danger stripe at the left edge.
+    const int ink = (Theme::color(Theme::Token::Surface).lightness() + Theme::color(Theme::Token::Text).lightness()) / 2;
     const auto firstInk = [&](int top, int bottom) {
-        for (int x = 6; x < shot.width(); ++x)
+        for (int x = test::px(6); x < shot.width(); ++x)
             for (int y = top; y < bottom; ++y)
-                if (shot.pixelColor(x, y).lightness() > 150)
+                if (shot.pixelColor(x, y).lightness() > ink)
                     return x;
         return -1;
     };

@@ -27,10 +27,13 @@ namespace {
 
 constexpr int kRowRole = Qt::UserRole;       // the row's index in the table; -1 for a heading
 constexpr int kKeysRole = Qt::UserRole + 1;  // the row's keys as the key caps show them
-constexpr int kListHeight = 300;  // component metric: the shortcut list's least height
-constexpr int kCapPadding = Theme::kSpace2;
-constexpr int kCapGap = Theme::kSpace1;
-constexpr int kRowHeight = 30;  // component metric: a shortcut row, room for its key caps
+constexpr Theme::Px kListHeight{300};  // component metric: the shortcut list's least height
+constexpr Theme::Px kCapPadding = Theme::kSpace2;
+constexpr Theme::Px kCapGap = Theme::kSpace1;
+constexpr Theme::Px kRowHeight{30};  // component metric: a shortcut row, room for its key caps
+constexpr Theme::Px kRowLead{20};    // component metric: a row's text indented from the list's left edge
+constexpr Theme::Px kRowTrail{12};   // component metric: the last cap's room from the list's right edge
+constexpr Theme::Px kCapHeight{21};  // component metric: a key cap's height, inside the row
 
 QColor token(Theme::Token t) {
     return Theme::color(t);
@@ -63,11 +66,12 @@ public:
         const QWidget* view = option.widget;
         (view ? view->style() : QApplication::style())->drawPrimitive(QStyle::PE_PanelItemViewItem, &plain, p, view);
         const QStringList caps = index.data(kKeysRole).toStringList();
-        const QRect area = option.rect.adjusted(20, 0, -12, 0);
+        const QRect area = option.rect.adjusted(kRowLead, 0, -kRowTrail, 0);
         const int capsLeft = paintCaps(p, option, area, caps);
         p->setPen(option.state & QStyle::State_Selected ? token(Theme::Token::SelectedText) : token(Theme::Token::Text));
-        p->drawText(QRect(area.left(), area.top(), capsLeft - area.left() - 8, area.height()), Qt::AlignVCenter | Qt::AlignLeft,
-                    option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, capsLeft - area.left() - 8));
+        const int textWidth = capsLeft - area.left() - Theme::kSpace2;  // the name stops a label gap short of the caps
+        p->drawText(QRect(area.left(), area.top(), textWidth, area.height()), Qt::AlignVCenter | Qt::AlignLeft,
+                    option.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, textWidth));
     }
 
 private:
@@ -75,9 +79,9 @@ private:
         p->save();
         p->setFont(Theme::font(Theme::TextRole::Overline));
         p->setPen(token(Theme::Token::TextMuted));
-        const QRect r = option.rect.adjusted(20, 4, -12, 0);
+        const QRect r = option.rect.adjusted(kRowLead, Theme::kSpace1, -kRowTrail, 0);
         p->drawText(r, Qt::AlignVCenter | Qt::AlignLeft, title);
-        p->setPen(token(Theme::Token::Border));
+        p->setPen(QPen(token(Theme::Token::Border), Theme::kBorder));
         p->drawLine(r.left(), option.rect.bottom(), r.right(), option.rect.bottom());
         p->restore();
     }
@@ -89,10 +93,11 @@ private:
         p->setRenderHint(QPainter::Antialiasing);
         for (const auto& it : std::views::reverse(caps)) {
             const int width = option.fontMetrics.horizontalAdvance(it) + 2 * kCapPadding;
-            const QRectF cap(right - width, area.center().y() - 10.5, width, 21);
+            const QRectF cap(right - width, area.center().y() - kCapHeight / 2.0, width, kCapHeight);
+            const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
             p->setPen(QPen(token(Theme::Token::BorderStrong), Theme::kBorder));
             p->setBrush(token(Theme::Token::Base));
-            p->drawRoundedRect(cap.adjusted(0.5, 0.5, -0.5, -0.5), Theme::kRadiusXs, Theme::kRadiusXs);
+            p->drawRoundedRect(cap.adjusted(half, half, -half, -half), Theme::kRadiusXs, Theme::kRadiusXs);
             p->setPen(token(Theme::Token::Text));
             p->drawText(cap, Qt::AlignCenter, it);
             right -= width + kCapGap;

@@ -137,12 +137,19 @@ gtest_discover_tests(doodlebold_unit_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIM
 # UI tests: need QApplication (offscreen platform), so they live in their own executable.
 add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel.cpp ui/test_text_layers.cpp ui/test_platform.cpp ui/test_theme.cpp ui/test_value_bar.cpp ui/test_glass_popups.cpp ui/test_dialog_glass.cpp ui/test_brush_resource_rows.cpp ui/test_timelapse_ui.cpp ui/test_timeline_ui.cpp ui/test_layer_panel.cpp
                                ui/test_canvas_background_stroke.cpp ui/test_navigator_panel.cpp ui/test_tool_panel.cpp ui/test_selection_tools.cpp ui/test_selection_menus.cpp ui/test_file_ui.cpp ui/test_menus.cpp ui/test_options.cpp ui/test_memory_notice.cpp ui/test_update_notice.cpp ui/test_quick_bar.cpp ui/test_window_margins.cpp ui/test_panel_divider.cpp ui/test_panel_layout.cpp ui/test_button_tips.cpp ui/test_about.cpp ui/test_crash_report.cpp ui/test_toast.cpp ui/test_held_keys.cpp ui/test_quick_shapes.cpp ui/test_effects_ui.cpp ui/test_recovery.cpp
-                               ui/test_resources_page.cpp ui/test_bucket_and_keys.cpp ui/test_tool_tips.cpp ui/test_canvas_display.cpp ui/test_canvas_size_dialogs.cpp
+                               ui/test_resources_page.cpp ui/test_bucket_and_keys.cpp ui/test_tool_tips.cpp ui/test_canvas_display.cpp ui/test_canvas_size_dialogs.cpp ui/test_small_display.cpp ui/test_ui_size.cpp ui/test_screen_fit.cpp
                                ui/ScreenshotSupport.h ui/CrashStack.h ui/CrashStack.cpp
                                ${CMAKE_SOURCE_DIR}/resources/doodlebold.qrc)  # icons and theme, as in the app
 target_link_libraries(doodlebold_ui_tests PRIVATE doodlebold_ui GTest::gtest $<$<PLATFORM_ID:Windows>:dbghelp>)
 doodlebold_set_warnings(doodlebold_ui_tests)
 target_compile_definitions(doodlebold_ui_tests PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+# The offscreen screens the UI tests run on, copied into the build folder: DOODLEBOLD_TEST_SCREEN names one (the tests' main),
+# and nothing then reads the source tree.
+set(ui_screens "${CMAKE_CURRENT_BINARY_DIR}/screens")
+foreach(screen desktop-1920x1080 desktop-2880x1620 laptop-1280x720-at-150)
+  configure_file(fixtures/screens/${screen}.json "${ui_screens}/${screen}.json" COPYONLY)
+endforeach()
+target_compile_definitions(doodlebold_ui_tests PRIVATE DOODLEBOLD_SCREENS_DIR="${ui_screens}")
 # Eight shards run side by side; each gets its own home so the tests that reset settings never meet. DOODLEBOLD_UI_SHARD does the
 # same on Windows, for the program a test starts too, which runs without gtest's sharding.
 set(DOODLEBOLD_UI_SHARDS 8)
@@ -155,6 +162,29 @@ foreach(shard RANGE ${last_shard})
   add_test(NAME doodlebold_ui_tests_${shard} COMMAND doodlebold_ui_tests)
   set_tests_properties(doodlebold_ui_tests_${shard} PROPERTIES LABELS ui ENVIRONMENT
     "QT_QPA_PLATFORM=${DOODLEBOLD_UI_TEST_PLATFORM};GTEST_TOTAL_SHARDS=${DOODLEBOLD_UI_SHARDS};GTEST_SHARD_INDEX=${shard};DOODLEBOLD_UI_SHARD=${shard};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
+endforeach()
+# The small-display tests (ui/test_small_display.cpp), which skip in the shards: a laptop's 1920 x 1080 screen at 150 %, which only
+# the offscreen platform makes from a file, with the UI size at 75 %.
+set(home "${CMAKE_CURRENT_BINARY_DIR}/ui-small-display")
+file(MAKE_DIRECTORY "${home}")
+# A skip fails the test: it means the screen wasn't made.
+add_test(NAME doodlebold_ui_small_display COMMAND doodlebold_ui_tests --gtest_filter=SmallDisplay.*)
+set_tests_properties(doodlebold_ui_small_display PROPERTIES LABELS ui FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]" ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;DOODLEBOLD_TEST_SCREEN=laptop-1280x720-at-150.json;DOODLEBOLD_TEST_UI_SIZE=75;DOODLEBOLD_UI_SHARD=small-display;HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
+# The suites whose layouts follow the UI size most, again at 75 % on a 1920 x 1080 screen and at 150 % on a 2880 x 1620 one (as
+# large for that size as 1920 x 1080 is at 100 %): the ones that found the faults a size other than 100 % brings.
+set(ui_size_suites "UiSize.*:Theme.*:DoodleboldStyle.*:LayerPanel.*:ColorPanelTest.*:PanelSizesTest.*:ColorCardTest.*")
+string(APPEND ui_size_suites ":WindowMarginsTest.*:MenuBarItems.*:DocumentTabs.*:DialogGlassTest.*:Toast.*:AboutTest.*")
+string(APPEND ui_size_suites ":NavigatorPanel.*:BrushResourceRowsTest.*")
+string(APPEND ui_size_suites ":QuickShapesAdjust.*:CanvasSizeDialogs.*:PanelLayoutTest.*:PanelDividerTest.*")
+foreach(size_screen "75;desktop-1920x1080" "150;desktop-2880x1620")
+  list(GET size_screen 0 size)
+  list(GET size_screen 1 screen)
+  set(home "${CMAKE_CURRENT_BINARY_DIR}/ui-at-${size}")
+  file(MAKE_DIRECTORY "${home}")
+  add_test(NAME doodlebold_ui_at_${size} COMMAND doodlebold_ui_tests --gtest_filter=${ui_size_suites})
+  set_tests_properties(doodlebold_ui_at_${size} PROPERTIES LABELS ui ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;DOODLEBOLD_TEST_SCREEN=${screen}.json;DOODLEBOLD_TEST_UI_SIZE=${size};DOODLEBOLD_UI_SHARD=at-${size};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
 endforeach()
 
 if(DOODLEBOLD_BUILD_BENCHES)

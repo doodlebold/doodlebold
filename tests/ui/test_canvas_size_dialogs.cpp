@@ -96,8 +96,9 @@ TEST_F(CanvasSizeDialogs, TheCanvasSizePreviewFollowsTheFieldsAndTheAnchor) {
 
 TEST_F(CanvasSizeDialogs, ThePictureIsMadeSmallOnceWithItsMiddleKeptWhole) {
     const CanvasPicture picture = canvasPicture(painting(QSize(3000, 1000)), white());
-    EXPECT_EQ(picture.thumbnail.width(), 320);
-    EXPECT_NEAR(picture.thumbnail.height(), 1000 * 320 / 3000, 1) << "in proportion";
+    const int thumbnail = 2 * test::px(160);  // the preview box's side, drawn at twice the screen's pixels
+    EXPECT_EQ(picture.thumbnail.width(), thumbnail);
+    EXPECT_NEAR(picture.thumbnail.height(), 1000 * thumbnail / 3000, 1) << "in proportion";
     EXPECT_EQ(picture.centre.size(), QSize(512, 512));
     const CanvasPicture small = canvasPicture(painting(QSize(40, 30)), white());
     EXPECT_EQ(small.centre.size(), QSize(40, 30));

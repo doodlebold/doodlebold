@@ -12,6 +12,7 @@
 #include "ui/MainWindow.h"
 #include "ui/GlassPopups.h"
 #include "ui/OptionsDialog.h"
+#include "ui/UiSize.h"
 #include "ui/panels/LayerPanel.h"
 
 #include <QAction>
@@ -19,6 +20,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QComboBox>
+#include <QGuiApplication>
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QLabel>
@@ -80,6 +82,8 @@ AppOptions::Values everythingChanged() {
     v.altPicksColour = false;
     v.ctrlMovesLayers = false;
     v.checkForUpdatesAtStart = false;
+    v.automaticUiSize = false;
+    v.uiSize = 80;
     return v;
 }
 
@@ -140,11 +144,11 @@ TEST_F(OptionsTest, DialogHasPagesAndButtonsForWhatDoodleboldHonours) {
 TEST_F(OptionsTest, TheDialogOpensRoomyAndResizes) {
     OptionsDialog dlg(AppOptions::Values{});
     dlg.show();
-    EXPECT_GE(dlg.width(), 900);
-    EXPECT_GE(dlg.height(), 600);
+    EXPECT_GE(dlg.width(), test::px(900));
+    EXPECT_GE(dlg.height(), test::px(600));
     EXPECT_NE(dlg.minimumSize(), dlg.maximumSize());
-    dlg.resize(1100, 760);
-    EXPECT_EQ(dlg.size(), QSize(1100, 760));
+    dlg.resize(test::px(1100), test::px(760));
+    EXPECT_EQ(dlg.size(), QSize(test::px(1100), test::px(760)));
 }
 
 TEST_F(OptionsTest, RecordNewCanvasesIsOffByDefaultAndLivesInTheTimelapsePage) {
@@ -174,6 +178,105 @@ TEST_F(OptionsTest, CheckForUpdatesAtStartIsOnByDefaultAndLivesInTheViewPage) {
     EXPECT_FALSE(dlg.values().checkForUpdatesAtStart);
 }
 
+// Feedback: on a laptop's small screen the window ran off the bottom, the brush settings with it; then "allow sizes down to 25 %
+// and up to 300 %, plus Custom". Automatic, first, picks the size from the screen at each start until a size is chosen.
+TEST_F(OptionsTest, TheUiSizeIsOnTheViewPageAndKeptForTheNextStart) {
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    auto* combo = find<QComboBox>(dlg, "uiSizeCombo");
+    auto* spin = find<QSpinBox>(dlg, "uiSizeSpin");
+    ASSERT_TRUE(combo && spin);
+    const int automatic = ui_size::automatic(QGuiApplication::primaryScreen());
+    QStringList shown;
+    for (int i = 0; i < combo->count(); ++i)
+        shown << combo->itemText(i);
+    EXPECT_EQ(shown, (QStringList{QStringLiteral("Automatic (%1%)").arg(automatic), "50%", "75%", "90%", "100%", "125%", "150%", "200%",
+                                  "300%", "Custom"}));
+    EXPECT_EQ(combo->currentIndex(), 0) << "Automatic until a size is chosen";
+    EXPECT_TRUE(dlg->values().automaticUiSize);
+    EXPECT_TRUE(spin->isHidden()) << "shown only with Custom";
+    EXPECT_EQ(spin->value(), automatic);
+    EXPECT_EQ(spin->minimum(), 50) << "no smaller than the smallest listed size";
+    EXPECT_EQ(spin->maximum(), 300);
+    auto* pages = find<QListWidget>(dlg, "optionsPages");
+    pages->setCurrentItem(pages->findItems(QStringLiteral("View"), Qt::MatchExactly).value(0));
+    EXPECT_TRUE(dlg->findChild<QStackedWidget*>()->currentWidget()->isAncestorOf(combo));
+    QStringList texts;
+    for (const QLabel* l : dlg->findChildren<QLabel*>())
+        texts << l->text();
+    EXPECT_TRUE(texts.join(QLatin1Char('\n')).contains(QLatin1String("Takes effect after Doodlebold restarts.")));
+
+    combo->setCurrentIndex(combo->findText(QStringLiteral("75%")));
+    EXPECT_EQ(spin->value(), 75);
+    EXPECT_EQ(dlg->values().uiSize, 75);
+    EXPECT_TRUE(spin->isHidden());
+    combo->setCurrentIndex(combo->findText(QStringLiteral("Custom")));
+    EXPECT_FALSE(spin->isHidden());
+    EXPECT_EQ(spin->value(), 75) << "Custom starts from the size picked before";
+    spin->setValue(10);
+    EXPECT_EQ(spin->value(), 50) << "nothing below the smallest listed size";
+    spin->setValue(63);
+    EXPECT_EQ(dlg->values().uiSize, 63);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(window->options()->values().uiSize, 63);
+    EXPECT_FALSE(window->options()->values().automaticUiSize);
+    EXPECT_EQ(AppOptions::savedFixedUiSize(), 63) << "where the next start reads it";
+
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    EXPECT_EQ(find<QComboBox>(dlg, "uiSizeCombo")->currentText(), QStringLiteral("Custom")) << "a size not listed is Custom";
+    EXPECT_FALSE(find<QSpinBox>(dlg, "uiSizeSpin")->isHidden());
+    EXPECT_EQ(find<QSpinBox>(dlg, "uiSizeSpin")->value(), 63);
+    find<QComboBox>(dlg, "uiSizeCombo")->setCurrentIndex(0);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(AppOptions::savedFixedUiSize(), std::nullopt) << "back to Automatic: the next start picks the size again";
+}
+
+// The new size waits for the next start, so OK says so; OK with the size as it was, or back to the size this run is drawn at, says
+// nothing.
+TEST_F(OptionsTest, OkSaysARestartIsNeededOnlyWhenTheUiSizeChanged) {
+    const auto notices = [this] { return window->findChildren<QMessageBox*>(QStringLiteral("uiSizeRestartNotice")).size(); };
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    find<QCheckBox>(dlg, "swapWheelCheck")->setChecked(true);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(notices(), 0) << "the size didn't change";
+
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    auto* combo = find<QComboBox>(dlg, "uiSizeCombo");
+    combo->setCurrentIndex(combo->findText(QStringLiteral("150%")));
+    combo->setCurrentIndex(combo->findText(QStringLiteral("100%")));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(notices(), 0) << "changed and changed back";
+
+    // 200 % is neither the saved size nor one the tests run at.
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    combo = find<QComboBox>(dlg, "uiSizeCombo");
+    combo->setCurrentIndex(combo->findText(QStringLiteral("200%")));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(notices(), 1);
+    auto* box = window->findChild<QMessageBox*>(QStringLiteral("uiSizeRestartNotice"));
+    EXPECT_EQ(box->text(), QStringLiteral("Restart Doodlebold for the new UI size to take effect."));
+    EXPECT_TRUE(box->isVisible());
+    box->accept();
+    QCoreApplication::processEvents();
+
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    combo = find<QComboBox>(dlg, "uiSizeCombo");
+    combo->setCurrentIndex(combo->findText(QStringLiteral("%1%").arg(Theme::uiSize())));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(notices(), 0) << "back to the size this run is drawn at: nothing waits for a restart";
+}
+
 TEST_F(OptionsTest, TheTimelapsePageHoldsOnlyRecordNewCanvases) {
     OptionsDialog dlg(AppOptions::Values{});
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
@@ -200,7 +303,7 @@ TEST_F(OptionsTest, TheTimelapsePageHoldsOnlyRecordNewCanvases) {
     EXPECT_FALSE(all.contains(QStringLiteral("Frame rate")));
     for (const char* name : {"timelapseLengthCombo", "timelapseSecondsSpin", "timelapseFpsSpin", "timelapseHoldSpin"})
         EXPECT_EQ(dlg.findChild<QWidget*>(QString::fromLatin1(name)), nullptr) << name;
-    dlg.resize(960, 640);
+    dlg.resize(test::px(960), test::px(640));
     EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("options_timelapse")));
 }
 
@@ -305,7 +408,7 @@ TEST_F(OptionsTest, ThePluginsPageListsPluginsInATableInTheirOwnWords) {
     EXPECT_EQ(io::savedPluginChoice(QStringLiteral("ee55")), io::PluginChoice::Allowed);
     for (const char* hash : {"ee55", "ff66", "gg77", "jj00"})
         io::savePluginChoice(QString::fromLatin1(hash), QString(), io::PluginChoice::Unasked);
-    dlg.resize(960, 640);
+    dlg.resize(test::px(960), test::px(640));
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
     ASSERT_TRUE(pages);
     pages->setCurrentRow(4);
@@ -347,7 +450,7 @@ TEST_F(OptionsTest, ThePluginsPageKeepsAPluginsLongOrTrickyTextsInBounds) {
     EXPECT_EQ(table->item(0, kNameColumn)->text().size(), 32);
     EXPECT_TRUE(table->item(0, kNameColumn)->toolTip().contains(QString(4096, QLatin1Char('N')))) << "the whole name in the tip";
     EXPECT_TRUE(table->item(0, kDescColumn)->toolTip().contains(QString(4096, QLatin1Char('d')))) << "the whole description too";
-    dlg.resize(960, 640);
+    dlg.resize(test::px(960), test::px(640));
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
     ASSERT_TRUE(pages);
     pages->setCurrentRow(4);
@@ -356,7 +459,7 @@ TEST_F(OptionsTest, ThePluginsPageKeepsAPluginsLongOrTrickyTextsInBounds) {
         if (area->isVisibleTo(&dlg))
             scroll = area;
     ASSERT_TRUE(scroll);
-    EXPECT_LE(scroll->widget()->minimumSizeHint().width(), 960);
+    EXPECT_LE(scroll->widget()->minimumSizeHint().width(), test::px(960));
     dlg.grab();  // lays the table out at the dialog's size
     QHeaderView* header = table->horizontalHeader();
     EXPECT_LE(header->length(), table->viewport()->width()) << "the long texts are cut in their cells, with no scrolling sideways";
@@ -478,6 +581,8 @@ TEST_F(OptionsTest, ValuesFollowTheControls) {
     EXPECT_FALSE(v.altPicksColour);
     EXPECT_FALSE(v.ctrlMovesLayers);
     EXPECT_FALSE(v.checkForUpdatesAtStart);
+    EXPECT_FALSE(v.automaticUiSize);
+    EXPECT_EQ(v.uiSize, 80);
 
     find<QComboBox>(&dlg, "zoomedOutCombo")->setCurrentIndex(0);
     EXPECT_EQ(dlg.values().zoomedOut, AppOptions::ZoomedOut::Smooth);

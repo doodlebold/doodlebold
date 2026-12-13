@@ -194,7 +194,7 @@ TEST_F(ToolPanelTest, TheTrayShowsThreeRowsAndScrolls) {
     const int rows = (int(tools.group(0).cells.size()) + ToolBox::kColumns - 1) / ToolBox::kColumns;
     ASSERT_GT(rows, ToolTray::kVisibleRows) << "the default Basic group has more rows than show";
     const int cell = panel->tray()->cellRect(0).height();
-    EXPECT_LT(scroll->height(), ToolTray::kVisibleRows * cell + ToolTray::kVisibleRows * 8);
+    EXPECT_LT(scroll->height(), ToolTray::kVisibleRows * cell + ToolTray::kVisibleRows * test::px(8));
     EXPECT_GE(scroll->height(), ToolTray::kVisibleRows * cell);
     EXPECT_GT(grid()->height(), scroll->height()) << "the rest scroll";
 }
@@ -754,8 +754,8 @@ TEST_F(ToolPanelTest, PreviewSitsBetweenTrayAndParameters) {
     const int paramsTop = panel->parameters()->mapTo(panel.get(), QPoint(0, 0)).y();
     EXPECT_GE(previewTop, trayBottom);
     EXPECT_GE(paramsTop, previewTop + preview->height());
-    EXPECT_GE(preview->height(), 50);
-    EXPECT_LE(preview->height(), 70);
+    EXPECT_GE(preview->height(), test::px(50));
+    EXPECT_LE(preview->height(), test::px(70));
 }
 
 TEST_F(ToolPanelTest, PreviewRedrawsWhenSettingsOrColourChange) {
@@ -800,9 +800,14 @@ const QColor kStrokeRed(200, 30, 30);
 constexpr int kPreviewStrokeStart = 39;  // kStrokeMargin of 240 px
 constexpr int kPreviewStrokeEnd = 200;  // the start's mirror image
 
+// The engine's picture in the strip, which these tests read at the columns of a 240 x 64 strip: made at the design size whatever
+// the run's UI size.
 QImage previewOf(const BrushSettings& settings, const QColor& color) {
+    const int uiSize = Theme::uiSize();
+    Theme::setUiSize(Theme::kDesignUiSize);
     BrushPreviewStrip strip;
-    strip.resize(240, BrushPreviewStrip::kHeight);
+    strip.resize(BrushPreviewStrip::kPreferredWidth, BrushPreviewStrip::kHeight);
+    Theme::setUiSize(uiSize);
     strip.setBrush(settings, color);
     return strip.image();
 }
@@ -1118,8 +1123,10 @@ TEST_F(ToolPanelTest, PreviewShowsTheStrokeAtItsTrueWidth) {
         const QImage img = panel->preview()->image();
         return strokePixelsInColumn(img, img.width() / 2);
     };
-    EXPECT_NEAR(widestWith(100), 10, 2);
-    EXPECT_NEAR(widestWith(500), 50, 3);
+    // At its true width while the strip has room for it (a small UI size makes the strip lower).
+    const int most = int(panel->preview()->height() * BrushPreviewStrip::kLargestShare);
+    EXPECT_NEAR(widestWith(100), std::min(10, most), 2);
+    EXPECT_NEAR(widestWith(500), std::min(50, most), 3);
 }
 
 // Black, white and grey keep the hue the wheel is on, so moving into the wheel's dark or pale corner never changes the sides; only

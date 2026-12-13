@@ -38,6 +38,8 @@ public:
     void showGraphicsChoice(bool fast);
     // Opens on Options › Performance, scrolled to its Memory section (from the notice of a stroke too large).
     void showMemorySection();
+    // The message after OK changed Options › View › UI size, which waits for the next start.
+    static void tellUiSizeWaitsForARestart(QWidget* parent);
 
 private:
     void addPage(const QString& name, QWidget* page);
@@ -50,6 +52,8 @@ private:
     void enableRecoveryControls(bool on);
     void buildUndoPlaceRows(QVBoxLayout* layout);
     void showUndoDiskLimit();
+    void buildUiSizeRow(QVBoxLayout* layout);
+    void showUiSize();
     void buildMemorySection(QVBoxLayout* page);
     void showMemoryAmount();
     void showMemoryInUse();
@@ -82,6 +86,9 @@ private:
     QCheckBox* m_swapWheel = nullptr;
     QCheckBox* m_wheelAtCentre = nullptr;
     QCheckBox* m_checkForUpdates = nullptr;
+    QComboBox* m_uiSize = nullptr;  // Automatic, the sizes listed, then Custom
+    int m_automaticUiSize = 0;      // %, what Automatic is on this screen
+    QSpinBox* m_uiSizeCustom = nullptr;  // %, typed only with Custom; it shows the listed size otherwise
     QCheckBox* m_recordNewCanvases = nullptr;
     QCheckBox* m_quickShapes = nullptr;
     QDoubleSpinBox* m_quickShapeHold = nullptr;

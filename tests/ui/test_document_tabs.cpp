@@ -1,13 +1,16 @@
 #include "CrashStack.h"
+#include "ScreenshotSupport.h"
 #include "core/document/Document.h"
 #include "core/input/TabletStats.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/DoodleboldStyle.h"
+#include "ui/Theme.h"
 #include "ui/ViewSelector.h"
 
 #include <QAccessible>
 #include <QApplication>
+#include <QDir>
 #include <QMouseEvent>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -16,6 +19,7 @@
 #include <QMdiSubWindow>
 #include <QPainter>
 #include <QRandomGenerator>
+#include <QStyle>
 #include <QUndoCommand>
 
 #include <algorithm>
@@ -366,7 +370,28 @@ int main(int argc, char** argv) {
     printCrashStacks();
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
+    // Offscreen, a screen from tests/fixtures/screens (copied into the build folder): the file DOODLEBOLD_TEST_SCREEN names, or a
+    // 1920 x 1080 one, as the OpenGL tests' virtual display has. Qt's own offscreen screen is 800 x 800, and every window opens
+    // within its screen (WindowFit). A screen QT_QPA_PLATFORM names itself (tools/screen_fit.py's) is kept. The file is named
+    // from its own folder, there only while the application is made: Qt splits the platform's arguments at colons, which a
+    // Windows drive letter has. The variable is put back after, for the programs a test starts.
+    const QByteArray platform = qgetenv("QT_QPA_PLATFORM");
+    const bool plainOffscreen = platform == "offscreen";
+    const QString folder = QDir::currentPath();
+    if (plainOffscreen) {
+        const QString screen = qEnvironmentVariable("DOODLEBOLD_TEST_SCREEN", QStringLiteral("desktop-1920x1080.json"));
+        qputenv("QT_QPA_PLATFORM", "offscreen:configfile=" + screen.toUtf8());
+        QDir::setCurrent(QStringLiteral(DOODLEBOLD_SCREENS_DIR));
+    }
     QApplication app(argc, argv);
+    if (plainOffscreen) {
+        QDir::setCurrent(folder);
+        qputenv("QT_QPA_PLATFORM", platform);
+    }
+    // The UI size the whole run draws at, as Options › View › UI size sets it in the program: DOODLEBOLD_TEST_UI_SIZE=75 runs
+    // every test at 75 %. Set before any widget is made, as the program does.
+    if (const int uiSize = qEnvironmentVariableIntValue("DOODLEBOLD_TEST_UI_SIZE"); uiSize > 0)
+        Theme::setUiSize(uiSize);
     // Each shard's files go to a folder of its own, named after the program: on Windows Qt doesn't follow the HOME the shard is given, and
     // one shard deleted tools.json while another was about to read it.
     QCoreApplication::setApplicationName(QCoreApplication::applicationName() + qEnvironmentVariable("DOODLEBOLD_UI_SHARD"));
@@ -388,18 +413,18 @@ struct LooseWindow {
     QMdiSubWindow* window = nullptr;
 
     LooseWindow() {
-        tabs.resize(900, 700);
+        tabs.resize(test::px(900), test::px(700));
         tabs.show();
         tabs.addDocument(newDoc());
         window = tabs.windowAt(0);
         window->showNormal();
-        window->setGeometry(100, 100, 400, 300);
+        window->setGeometry(test::px(100), test::px(100), test::px(400), test::px(300));
         QCoreApplication::processEvents();
     }
     QSize room() const { return tabs.area()->viewport()->size(); }
     // The title bar as it shows, in the area's coordinates.
     QRect titleBar() const {
-        const int margin = DoodleboldStyle::kFrameMargin;
+        const int margin = DoodleboldStyle::frameMargin();
         return QRect(window->pos() + QPoint(margin, margin),
                      QSize(window->width() - 2 * margin, DoodleboldStyle::kTitleBarHeight - margin));
     }
@@ -421,7 +446,7 @@ TEST(DocumentTabs, ACanvasWindowKeepsItsTitleAndALittleCanvas) {
     QCoreApplication::processEvents();
     EXPECT_EQ(w.window->size(), DocumentTabs::minimumWindowSize());
     EXPECT_GE(w.window->widget()->height(), DocumentTabs::kMinimumCanvasHeight - 2) << "a little of the canvas shows";
-    EXPECT_GE(w.window->width(), 2 * DoodleboldStyle::kFrameMargin + DocumentTabs::kMinimumTitleWidth + 3 * DoodleboldStyle::kButtonSize);
+    EXPECT_GE(w.window->width(), 2 * DoodleboldStyle::frameMargin() + DocumentTabs::kMinimumTitleWidth + 3 * DoodleboldStyle::kButtonSize);
 }
 
 TEST(DocumentTabs, ACanvasWindowGoesHalfBehindThePanelsButKeepsItsButtonsIn) {
@@ -437,13 +462,15 @@ TEST(DocumentTabs, ACanvasWindowGoesHalfBehindThePanelsButKeepsItsButtonsIn) {
         EXPECT_TRUE(w.controlsShow()) << to.x() << ", " << to.y();
     }
     EXPECT_EQ(w.titleBar().right(), w.room().width() - 1) << "the buttons stop at the right edge";
-    w.window->move(w.room().width() - w.window->width(), w.room().height() - 60);
+    w.window->move(w.room().width() - w.window->width(), w.room().height() - test::px(60));
     QCoreApplication::processEvents();
     EXPECT_GT(w.window->geometry().bottom(), w.room().height()) << "only the title bar has to stay in: the rest may hang below";
 
     const auto dragBy = [&](QPoint by) {
-        // Near the title's start: the timeline buttons and the pill sit further right in the title bar.
-        const QPoint grab = QPoint(w.titleBar().left() + 24, w.titleBar().center().y()) - w.window->pos();
+        // Near the title's start: the timeline buttons and the pill sit further right in the title bar. Its middle as the
+        // window's own style makes it: these tests run without Doodlebold's theme, so the desktop's style draws the title bar.
+        const int titleMiddle = w.window->style()->pixelMetric(QStyle::PM_TitleBarHeight, nullptr, w.window) / 2;
+        const QPoint grab(w.titleBar().left() + test::px(24) - w.window->x(), titleMiddle);
         // The window chooses what a press does from where the pointer hovers, as on screen.
         QMouseEvent hover(QEvent::MouseMove, grab, w.window->mapToGlobal(grab), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
         QCoreApplication::sendEvent(w.window, &hover);

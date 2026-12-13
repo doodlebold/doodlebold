@@ -42,10 +42,11 @@ constexpr std::array<ViewInfo, kColorViewCount> kViews = {{
     {"swatches", "swatches", QT_TRANSLATE_NOOP("ColorPanel", "Show/Hide Swatches")},
 }};
 
-constexpr int kSwatchSize = 26;     // px: the brush colour's disc (component metric, user colour)
-constexpr int kSecondarySize = 20;  // px: the second colour's disc (component metric, user colour)
-constexpr int kToolSize = Theme::compact::kControlMd;  // the tool buttons beside the circle
-constexpr int kCircleClearance = Theme::kSpace4;
+constexpr Theme::Px kSwatchSize{26};     // px: the brush colour's disc (component metric, user colour)
+constexpr Theme::Px kSecondarySize{20};  // px: the second colour's disc (component metric, user colour)
+constexpr Theme::Px kToolSize = Theme::compact::kControlMd;  // the tool buttons beside the circle
+constexpr Theme::Px kCircleClearance = Theme::kSpace4;
+constexpr Theme::Px kHeightSpare{4};  // component metric: the panel's height past its views, so the last one is never cut off
 
 QPixmap checkerDisc(int size, qreal ratio) {
     QPixmap pix(QSize(size, size) * ratio);
@@ -212,7 +213,7 @@ int ColorPanel::preferredHeight() const {
     const int pad = Theme::metric(Theme::Metric::Padding);
     const int width = std::max(1, m_scroll->width() - 2 * m_scroll->frameWidth());
     const int column = m_column->layout()->hasHeightForWidth() ? m_column->layout()->heightForWidth(width) : m_column->sizeHint().height();
-    return 2 * pad + m_toggles[0]->sizeHint().height() + Theme::metric(Theme::Metric::Gap) + column + 4;
+    return 2 * pad + m_toggles[0]->sizeHint().height() + Theme::metric(Theme::Metric::Gap) + column + kHeightSpare;
 }
 
 // Room for the circle and its buttons, and for the widest view shown, so nothing is cut off.
@@ -263,21 +264,22 @@ void ColorPanel::showColor(const QColor& color) {
     // The user's colour, so an inline sheet (the theme gives only its ring).
     m_swatch->setStyleSheet(QStringLiteral("background:%1; border:%2px solid %3; border-radius:%4px;")
                                 .arg(color.name())
-                                .arg(Theme::kBorderStrong)
+                                .arg(int(Theme::kBorderStrong))
                                 .arg(Theme::color(Theme::Token::Text).name())
                                 .arg(kSwatchSize / 2));
 }
 
 void ColorPanel::showTransparent(bool on) {
     m_transparent->setChecked(on);
-    m_swatch->setIcon(on ? QIcon(checkerDisc(kSwatchSize - 4, devicePixelRatioF())) : QIcon());
-    m_swatch->setIconSize(QSize(kSwatchSize - 4, kSwatchSize - 4));  // component metric: the checker disc 2 px inside the swatch's ring
+    m_swatch->setIcon(on ? QIcon(checkerDisc(kSwatchSize - 2 * Theme::kBorderStrong, devicePixelRatioF())) : QIcon());
+    // The checker disc inside the swatch's ring.
+    m_swatch->setIconSize(QSize(kSwatchSize - 2 * Theme::kBorderStrong, kSwatchSize - 2 * Theme::kBorderStrong));
 }
 
 void ColorPanel::showSecondaryColor(const QColor& color) {
     m_secondary->setStyleSheet(QStringLiteral("background:%1; border:%2px solid %3; border-radius:%4px;")
                                    .arg(color.name())
-                                   .arg(Theme::kBorderStrong)
+                                   .arg(int(Theme::kBorderStrong))
                                    .arg(Theme::color(Theme::Token::Text).name())
                                    .arg(kSecondarySize / 2));
 }

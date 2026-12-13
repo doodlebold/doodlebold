@@ -51,20 +51,29 @@ namespace {
 using Theme::Token;
 
 // A layer row's geometry (component metrics where not a token): its height, room for a 40 px thumbnail.
-constexpr int kRowHeight = 44;  // component metric, described above
-constexpr int kMargin = Theme::kSpace1;
-constexpr int kEyeSize = Theme::kIconMd;
-constexpr int kLockSize = Theme::kIconSm;
-constexpr int kClipBarWidth = 3;  // px, fits in kMargin (component metric)
-constexpr int kArrowWidth = Theme::kIconSm;
-constexpr int kDepthIndent = Theme::kSpace3;
-constexpr int kTextGap = Theme::kSpace2;
-constexpr int kChecker = 5;  // px: a thumbnail checkerboard's square (component metric)
-constexpr int kTargetSize = Theme::kIconSm;
-constexpr int kMaskSwitch = Theme::kIconSm;
-constexpr int kMaskGap = Theme::kSpace1;
-constexpr int kShareSize = Theme::kIconMd;
-constexpr int kFolderIcon = 26;  // px: a folder in the thumbnail's place (component metric)
+constexpr Theme::Px kRowHeight{44};  // component metric, described above
+constexpr Theme::Px kMargin = Theme::kSpace1;
+constexpr Theme::Px kEyeSize = Theme::kIconMd;
+constexpr Theme::Px kLockSize = Theme::kIconSm;
+constexpr Theme::Px kClipBarWidth{3};  // px, fits in kMargin (component metric)
+constexpr Theme::Px kArrowWidth = Theme::kIconSm;
+constexpr Theme::Px kDepthIndent = Theme::kSpace3;
+constexpr Theme::Px kTextGap = Theme::kSpace2;
+constexpr Theme::Px kChecker{5};  // px: a thumbnail checkerboard's square (component metric)
+constexpr Theme::Px kTargetSize = Theme::kIconSm;
+constexpr Theme::Px kMaskSwitch = Theme::kIconSm;
+constexpr Theme::Px kMaskGap = Theme::kSpace1;
+constexpr Theme::Px kShareSize = Theme::kIconMd;
+// A shared layer's chain badge and the mask's link sign, px at 100 % (component metrics): the badge's side, how far it sits in
+// from the thumbnail's bottom right corner, and an icon's room inside its badge or box.
+constexpr Theme::Px kBadgeSide{14};      // component metric, described above
+constexpr Theme::Px kBadgeIn{11};        // component metric, described above
+constexpr Theme::Px kBadgeIconInset{2};  // component metric, described above
+// A folder's open or folded arrow, px at 100 % (component metrics): half its base and its depth to the tip.
+constexpr Theme::Px kArrowHalfBase{4};   // component metric, described above
+constexpr Theme::Px kArrowBack{2};       // component metric, described above
+constexpr Theme::Px kArrowTip{3};        // component metric, described above
+constexpr Theme::Px kFolderIcon{26};  // px: a folder in the thumbnail's place (component metric)
 
 struct RowRects {
     QRect eye;
@@ -232,7 +241,7 @@ private:
             p->setBrush(Theme::color(Token::Accent));
             p->drawRoundedRect(QRectF(box).adjusted(-1, -1, 1, 1), Theme::kRadiusXs, Theme::kRadiusXs);
         }
-        (shared ? m_maskLink : m_linkOff).paint(p, box.adjusted(2, 2, -2, -2));
+        (shared ? m_maskLink : m_linkOff).paint(p, box.adjusted(kBadgeIconInset, kBadgeIconInset, -kBadgeIconInset, -kBadgeIconInset));
         p->restore();
     }
 
@@ -241,11 +250,11 @@ private:
         p->save();
         p->setOpacity(1.0);
         p->setRenderHint(QPainter::Antialiasing);
-        const QRect badge(thumb.right() - 11, thumb.bottom() - 11, 14, 14);
+        const QRect badge(thumb.right() - kBadgeIn, thumb.bottom() - kBadgeIn, kBadgeSide, kBadgeSide);
         p->setPen(QPen(Theme::color(Token::Base), Theme::kGlyphStroke));
         p->setBrush(Theme::color(Token::Accent));
         p->drawEllipse(QRectF(badge));
-        m_maskLink.paint(p, badge.adjusted(2, 2, -2, -2));
+        m_maskLink.paint(p, badge.adjusted(kBadgeIconInset, kBadgeIconInset, -kBadgeIconInset, -kBadgeIconInset));
         p->restore();
     }
 
@@ -255,9 +264,11 @@ private:
         p->setPen(Qt::NoPen);
         p->setBrush(Theme::color(onSelected ? Token::SelectedText : Token::TextMuted));
         if (open)
-            p->drawPolygon(QPolygon({c + QPoint(-4, -2), c + QPoint(4, -2), c + QPoint(0, 3)}));
+            p->drawPolygon(
+                QPolygon({c + QPoint(-kArrowHalfBase, -kArrowBack), c + QPoint(kArrowHalfBase, -kArrowBack), c + QPoint(0, kArrowTip)}));
         else
-            p->drawPolygon(QPolygon({c + QPoint(-2, -4), c + QPoint(-2, 4), c + QPoint(3, 0)}));
+            p->drawPolygon(
+                QPolygon({c + QPoint(-kArrowBack, -kArrowHalfBase), c + QPoint(-kArrowBack, kArrowHalfBase), c + QPoint(kArrowTip, 0)}));
         p->setRenderHint(QPainter::Antialiasing, false);
     }
 
@@ -347,8 +358,8 @@ private:
 // height divided by kDropEdgeShare and held between kDropEdgeLeast and kDropEdgeMost, above or below it; between, onto it when it is a
 // folder. The same numbers as Qt's, so the layers land where the mouse's drag put them before it moved into the list.
 constexpr double kDropEdgeShare = 5.5;
-constexpr int kDropEdgeLeast = 2;  // px
-constexpr int kDropEdgeMost = 12;  // px
+constexpr Theme::Px kDropEdgeLeast{2};  // px (component metric)
+constexpr Theme::Px kDropEdgeMost{12};  // px (component metric)
 // While rows are dragged, a picture of them follows the pointer, and the list scrolls when the pointer is within its autoScrollMargin of
 // the top or bottom edge, as Qt's drag did (feedback: "Add both back"). The picture is drawn at this opacity so the rows and the
 // drop line under it show through while its own name still reads: chosen by eye on the test's screenshot; no other value was compared.
@@ -500,7 +511,7 @@ private:
             drop.indicator = viewport()->rect();
         } else {
             const QRect rect = visualRect(index);
-            const int edge = std::clamp(static_cast<int>(std::lround(rect.height() / kDropEdgeShare)), kDropEdgeLeast, kDropEdgeMost);
+            const int edge = std::clamp<int>(static_cast<int>(std::lround(rect.height() / kDropEdgeShare)), kDropEdgeLeast, kDropEdgeMost);
             const bool folder = model()->flags(index) & Qt::ItemIsDropEnabled;
             const bool above = pos.y() - rect.top() < edge || (!folder && pos.y() < rect.center().y());
             const bool below = !above && (rect.bottom() - pos.y() < edge || !folder);

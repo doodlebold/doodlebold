@@ -1209,7 +1209,7 @@ void CanvasView::syncShapePill() {
 void CanvasView::placeShapePill() {
     if (!m_shapePill)
         return;
-    constexpr int kTop = 12;
+    constexpr Theme::Px kTop{12};  // the quick-shape pill's own room from the canvas's top and sides (component metric)
     m_shapePill->setCompact(false);
     if (m_shapePill->sizeHint().width() > width() - 2 * kTop)
         m_shapePill->setCompact(true);

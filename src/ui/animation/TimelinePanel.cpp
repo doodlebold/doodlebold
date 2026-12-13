@@ -94,32 +94,33 @@ int nextOpacityKey() {
 // The bars' spacing, px: kBarGap between the controls of the top and bottom bars, kBarGroupGap between the mock's groups
 // (the Timeline menu and undo / redo; Frame and Play; the right-hand buttons). They were 6 and 14, as the mock spaces them;
 // feedback found "alot of empty space, compact it a little more".
-constexpr int kBarGap = Theme::compact::kControlGap;
-constexpr int kBarGroupGap = Theme::kSpace2;
+constexpr Theme::Px kBarGap = Theme::compact::kControlGap;
+constexpr Theme::Px kBarGroupGap = Theme::kSpace2;
 // The rows of the panel (bars, video bar, lanes), px apart: the panels' row gap (7) left the "empty space".
-constexpr int kRowGap = Theme::compact::kStackGap;
+constexpr Theme::Px kRowGap = Theme::compact::kStackGap;
 // The switches in the menus (Onion Skin, Loop, Show Time) in place of the platform's tick, which feedback found strange
 // ("Change it to something else that looks good cross-platform"): a rounded track twice as wide as tall with a knob
 // kSwitchInset px in, as the mock's Keyframe switch, drawn so it looks the same everywhere.
-constexpr int kSwitchWidth = 32;  // component metric: the menu switch
-constexpr int kSwitchHeight = 18;  // component metric: the menu switch
-constexpr double kSwitchInset = Theme::kSpaceHair;
+constexpr Theme::Px kSwitchWidth{32};  // component metric: the menu switch
+constexpr Theme::Px kSwitchHeight{18};  // component metric: the menu switch
+constexpr Theme::Px kSwitchInset = Theme::kSpaceHair;
 // The mark beside the chosen speed in its menu, px square: a drawn dot in the accent, again in place of the platform's tick.
-constexpr int kMarkSize = Theme::kIconMd;
-constexpr double kMarkRadius = Theme::kRadiusXs;
+constexpr Theme::Px kMarkSize = Theme::kIconMd;
+constexpr Theme::Px kMarkRadius = Theme::kRadiusXs;
+constexpr Theme::PxF kMarkInset{2.5};  // component metric: a label mark's square inside its icon
 // The settings key of the frames-or-time choice (feedback: "the choice is saved in settings").
 const QString kShowTimeKey = QStringLiteral("timeline/showTime");
 // The Height slider in the bottom bar, px: master's width for it.
-constexpr int kHeightSliderWidth = 70;  // component metric, described above
+constexpr Theme::Px kHeightSliderWidth{70};  // component metric, described above
 // The ⋯ menu's slider (the onion skin's strength) and the bottom bar's zoom, px: the mock's zoom slider is about 110 px beside
 // a 1774 px wide panel; 100 fitted the 1280 px window until Height came back beside it. Now master's Height slider's
 // width, 70, for both sliders of the bottom bar, keeping it compact; where it still doesn't fit, its right half wraps.
-constexpr int kSliderWidth = kHeightSliderWidth;
+constexpr Theme::Px kSliderWidth = kHeightSliderWidth;
 // The drawn icons (transport, maximise), px square, and their lines' width.
-constexpr int kGlyphSize = Theme::kIconMd;
-constexpr double kGlyphPen = Theme::kGlyphStroke;
+constexpr Theme::Px kGlyphSize = Theme::kIconMd;
+constexpr Theme::PxF kGlyphPen = Theme::kGlyphStroke;
 // The track headers' bar's icon buttons, px square: the mock's eye, lock, duplicate and delete, the size of the layers panel's.
-constexpr int kTrackBarButton = Theme::compact::kControlMd;  // 26 before the compacting
+constexpr Theme::Px kTrackBarButton = Theme::compact::kControlMd;  // 26 before the compacting
 // A wheel's notch in Qt's angle units (1/8 degree; 15 degrees a notch).
 constexpr double kWheelNotch = 120.0;
 // Ctrl+wheel: each notch makes the frames this many times wider (or narrower): the narrowest to the widest in about a dozen
@@ -130,7 +131,9 @@ constexpr double kZoomPerNotch = 1.25;
 constexpr double kHeightPerNotch = 10.0;  // ui-tokens: allow: percent points of height a wheel notch, not a size
 // Under this width, px, the track column folds away: it would leave the lanes less than its own width. At the narrowest
 // window (745 px here, the side panels taking the rest) the timeline is about 190 px wide.
-constexpr int kCompactWidth = 2 * TrackHeaders::kWidth;
+int compactWidth() {
+    return 2 * TrackHeaders::kWidth;
+}
 // The zoom's − and + buttons: each press this many times narrower or wider, as a notch of Ctrl+wheel.
 constexpr double kZoomPerPress = kZoomPerNotch;
 
@@ -240,7 +243,8 @@ QIcon labelIcon(int label) {
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(QPen(Theme::color(Theme::Token::BorderStrong), Theme::kBorder));
     p.setBrush(label ? QBrush(track_labels::colour(label)) : QBrush(Qt::NoBrush));
-    p.drawRoundedRect(QRectF(2.5, 2.5, kMarkSize - 5, kMarkSize - 5), Theme::kRadiusXs, Theme::kRadiusXs);
+    const double inset = kMarkInset;
+    p.drawRoundedRect(QRectF(inset, inset, kMarkSize - 2 * inset, kMarkSize - 2 * inset), Theme::kRadiusXs, Theme::kRadiusXs);
     return QIcon(pixmap);
 }
 
@@ -301,8 +305,8 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     m_scroll->setWidget(m_strip);
     m_scroll->setWidgetResizable(false);
     m_scroll->setFrameShape(QFrame::NoFrame);
-    m_scroll->setMinimumHeight(FrameStrip::kCellHeight + FrameStrip::kLabelHeight + 4 * FrameStrip::kMargin +
-                               20);  // component metric: the lanes' least room
+    constexpr Theme::Px kLanesRoom{20};  // component metric: the lanes' least room past a frame row and its margins
+    m_scroll->setMinimumHeight(FrameStrip::kCellHeight + FrameStrip::kLabelHeight + 4 * FrameStrip::kMargin + kLanesRoom);
     m_scroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
     m_ruler = new TimeRuler(m_strip, this);
@@ -933,7 +937,7 @@ QPushButton* TimelinePanel::makeButton(const QString& text, const char* name, co
 // have them), so what stays can be read.
 void TimelinePanel::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    const bool compact = width() < kCompactWidth;
+    const bool compact = width() < compactWidth();
     m_side->setVisible(!compact);
     m_headers->setVisible(!compact);
     m_trackBar->setVisible(!compact);

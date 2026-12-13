@@ -93,7 +93,7 @@ protected:
             return v;
         }());
         window = std::make_unique<MainWindow>();
-        window->resize(1400, 900);
+        window->resize(test::px(1400), test::px(900));
         window->show();
         settle();
     }
@@ -168,8 +168,8 @@ TEST_F(TimelapseUiTest, ANarrowCanvasWindowHidesHeaderItemsRatherThanCuttingThem
     const auto check = [&](QWidget* item, int width) {
         if (!item->isVisibleTo(sub))
             return;
-        EXPECT_GE(item->x(), DoodleboldStyle::kFrameMargin) << "cut off at the left at width " << width;
-        EXPECT_LT(item->geometry().right(), sub->width() - DoodleboldStyle::kFrameMargin - buttons)
+        EXPECT_GE(item->x(), DoodleboldStyle::frameMargin()) << "cut off at the left at width " << width;
+        EXPECT_LT(item->geometry().right(), sub->width() - DoodleboldStyle::frameMargin() - buttons)
             << "under the buttons at width " << width;
     };
     bool sawTheMark = false, sawItGone = false;
@@ -186,7 +186,7 @@ TEST_F(TimelapseUiTest, ANarrowCanvasWindowHidesHeaderItemsRatherThanCuttingThem
     EXPECT_TRUE(sawTheMark);
     EXPECT_TRUE(sawItGone);
 
-    sub->resize(700, 300);
+    sub->resize(test::px(700), test::px(300));
     settle();
     EXPECT_TRUE(mark->isVisibleTo(sub)) << "it comes back with the room";
 }
@@ -197,7 +197,7 @@ TEST_F(TimelapseUiTest, TheMarkSitsAtTheRightEndOfTheHeaderJustLeftOfTheWindowBu
     ASSERT_TRUE(mark);
     const QMdiSubWindow* sub = window->tabs()->windowAt(0);
     EXPECT_EQ(mark->parentWidget(), sub);
-    const int margin = DoodleboldStyle::kFrameMargin;
+    const int margin = DoodleboldStyle::frameMargin();
     EXPECT_GE(mark->y(), margin);
     EXPECT_LE(mark->geometry().bottom(), DoodleboldStyle::kTitleBarHeight) << "inside the header, not over the canvas";
     const int headerRight = sub->width() - margin;
@@ -209,7 +209,7 @@ TEST_F(TimelapseUiTest, TheMarkSitsAtTheRightEndOfTheHeaderJustLeftOfTheWindowBu
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("timelapse_rec_mark")));
     QMdiSubWindow* restored = window->tabs()->windowAt(0);
     restored->showNormal();
-    restored->resize(700, 500);
+    restored->resize(test::px(700), test::px(500));
     settle();
     const int rightEnd = restored->width() - margin - (6 + 3 * (DoodleboldStyle::kButtonSize + DoodleboldStyle::kButtonGap));
     EXPECT_LT(mark->geometry().right(), rightEnd);
@@ -507,7 +507,7 @@ protected:
 
 const QString kName = QStringLiteral("sky.doodle");
 
-void paintFramed(Document& doc, double y, int frames, const QColor& colour, int size) {
+void paintFramed(Document& doc, double y, int frames, const QColor& colour, int size, bool leadIn = false) {
     StrokeController stroke(&doc);
     BrushSettings st = defaultSettings(ToolType::Pencil);
     st.size = size;
@@ -516,6 +516,12 @@ void paintFramed(Document& doc, double y, int frames, const QColor& colour, int 
     // paint.
     stroke.add(at(7.5, y));
     stroke.add(at(10, y));
+    // With a lead-in, two more samples before the first frame: the held-back ones are laid by then, so every frame from the
+    // first adds a stretch of stroke rather than the first two showing only its starting dot.
+    if (leadIn) {
+        stroke.add(at(10 + 1900.0 / frames / 3, y));
+        stroke.add(at(10 + 2 * 1900.0 / frames / 3, y));
+    }
     for (int i = 1; i <= frames; ++i) {
         stroke.add(at(10 + i * 1900.0 / frames, y));
         doc.captureStrokeFrame();
@@ -523,11 +529,11 @@ void paintFramed(Document& doc, double y, int frames, const QColor& colour, int 
     stroke.finish();
 }
 
-std::shared_ptr<const Timelapse> framedRecording(int strokes, int frames, bool undoOne = false) {
+std::shared_ptr<const Timelapse> framedRecording(int strokes, int frames, bool undoOne = false, bool leadIn = false) {
     Document doc(QSize(2000, 1000), Qt::white);
     doc.startRecording();
     for (int i = 0; i < strokes; ++i)
-        paintFramed(doc, 60 + 120.0 * (i % 7), frames, QColor::fromHsv((i * 53) % 360, 230, 235), 70);
+        paintFramed(doc, 60 + 120.0 * (i % 7), frames, QColor::fromHsv((i * 53) % 360, 230, 235), 70, leadIn);
     if (undoOne) {
         EXPECT_TRUE(doc.undo());
     }
@@ -613,7 +619,7 @@ TEST_F(ExportTimelapseDialogTest, HasTwoColumnsAndExportIsTheRightmostDefaultBut
     dialog.show();
     settle();
     auto* preview = child<QLabel>(&dialog, "timelapsePreview");
-    EXPECT_EQ(preview->size(), QSize(560, 400));
+    EXPECT_EQ(preview->size(), QSize(test::px(560), test::px(400)));
     auto* cards = child<QWidget>(&dialog, "timelapseLength");
     EXPECT_GT(cards->mapTo(&dialog, QPoint(0, 0)).x(), preview->geometry().right()) << "the length is in the right column";
     auto* full = child<QAbstractButton>(&dialog, "timelapseFullLength");
@@ -731,7 +737,8 @@ TEST_F(ExportTimelapseDialogTest, PlayShowsTheVideoInThePreview) {
 }
 
 TEST_F(ExportTimelapseDialogTest, StrokesDrawInFrameByFrame) {
-    ExportTimelapseDialog dialog(framedRecording(1, 8), kName, QString());
+    // Led in, so its second frame adds a stretch the preview shows at any UI size (without, it added one pixel at 100 %).
+    ExportTimelapseDialog dialog(framedRecording(1, 8, false, true), kName, QString());
     child<QSpinBox>(&dialog, "timelapseHoldSeconds")->setValue(0);
     auto* preview = child<QLabel>(&dialog, "timelapsePreview");
     const auto redPixels = [&] {
@@ -766,8 +773,8 @@ TEST_F(ExportTimelapseDialogTest, TheScrubberShowsThePictureAtThatStep) {
     const QImage finished = preview->pixmap().toImage();
     EXPECT_NE(empty, finished);
     EXPECT_EQ(dialog.previewedSize(), QSize(2000, 1000));
-    EXPECT_LE(finished.width(), 560);
-    EXPECT_LE(finished.height(), 400);
+    EXPECT_LE(finished.width(), test::px(560));
+    EXPECT_LE(finished.height(), test::px(400));
     const auto hasRed = [](const QImage& image) {
         for (int y = 0; y < image.height(); ++y) {
             for (int x = 0; x < image.width(); ++x) {
@@ -867,9 +874,9 @@ TEST_F(TimelapseUiTest, TimelapseReplayPlaysTheRecordingInTheCanvasWindowAndDone
     EXPECT_LE(badge->geometry().bottom(), DoodleboldStyle::kTitleBarHeight) << "in the header, not over the canvas";
     auto* bar = replay->findChild<QWidget*>(QStringLiteral("replayBar"));
     ASSERT_TRUE(bar);
-    EXPECT_EQ(bar->width(), 640);
+    EXPECT_EQ(bar->width(), test::px(640));
     EXPECT_NEAR(bar->geometry().center().x(), replay->width() / 2, 1);
-    EXPECT_EQ(replay->height() - bar->geometry().bottom() - 1, 18);
+    EXPECT_EQ(replay->height() - bar->geometry().bottom() - 1, test::px(18));
     auto* play = replay->findChild<QPushButton*>(QStringLiteral("replayPlay"));
     auto* scrubber = replay->findChild<QSlider*>(QStringLiteral("replayScrubber"));
     auto* clock = replay->findChild<QLabel*>(QStringLiteral("replayClock"));
@@ -990,13 +997,13 @@ TEST_F(TimelapseUiTest, TheReplayFollowsItsWindowAndEndsWhenAnotherCanvasComesTo
     ASSERT_TRUE(window->startReplay(first));
     QMdiSubWindow* sub = window->tabs()->windowAt(0);
     sub->showNormal();
-    sub->resize(700, 520);
+    sub->resize(test::px(700), test::px(520));
     settle();
     TimelapseReplayView* replay = window->tabs()->replayOf(first);
     ASSERT_TRUE(replay);
     EXPECT_EQ(replay->geometry(), window->tabs()->canvasAt(0)->geometry()) << "covers the canvas wherever the window puts it";
     auto* bar = replay->findChild<QWidget*>(QStringLiteral("replayBar"));
-    EXPECT_LE(bar->width(), 640);
+    EXPECT_LE(bar->width(), test::px(640));
     EXPECT_GE(bar->geometry().left(), 0);
     EXPECT_LE(bar->geometry().right(), replay->width());
     window->tabs()->setCurrentIndex(1);

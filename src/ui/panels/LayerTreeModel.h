@@ -2,6 +2,7 @@
 
 #include "core/document/EditError.h"
 #include "core/layers/LayerId.h"
+#include "ui/Theme.h"
 
 #include <QAbstractItemModel>
 #include <QHash>
@@ -43,7 +44,7 @@ public:
         SharedRole,
     };
 
-    static constexpr int kThumbSize = 40;  // component metric: a layer's thumbnail
+    static constexpr Theme::Px kThumbSize{40};  // component metric: a layer's thumbnail
     static constexpr int kThumbDelayMs = 150;
 
     explicit LayerTreeModel(QObject* parent = nullptr);

@@ -18,13 +18,13 @@ using Theme::Token;
 
 // The ticks' lengths, px, from the ruler's bottom: a labelled second's runs up to the labels, another second's is the middle
 // length, a beat's the shortest. Three lengths tell a second from a beat without reading the labels.
-constexpr int kSecondTick = 11;
-constexpr int kBeatTick = 5;
-constexpr int kLabelTop = Theme::kSpaceHair;  // from the top to the labels (the labels and the chip are captions)
+constexpr Theme::Px kSecondTick{11};  // component metric
+constexpr Theme::Px kBeatTick{5};  // component metric
+constexpr Theme::Px kLabelTop = Theme::kSpaceHair;  // from the top to the labels (the labels and the chip are captions)
 // The playhead's chip, px: kChipHeight tall, kChipPadding either side of its number.
-constexpr int kChipHeight = 16;  // component metric, described above
-constexpr int kChipPadding = Theme::kSpace1;
-constexpr double kPlayheadWidth = Theme::kBorderStrong;  // as the line through the lanes (FrameStrip)
+constexpr Theme::Px kChipHeight{16};  // component metric, described above
+constexpr Theme::Px kChipPadding = Theme::kSpace1;
+constexpr Theme::Px kPlayheadWidth = Theme::kBorderStrong;  // as the line through the lanes (FrameStrip)
 
 }
 

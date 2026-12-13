@@ -2,6 +2,7 @@
 
 #include "ui/timelapse/RecordingPill.h"
 #include "ui/timelapse/TimelapseReplayView.h"
+#include "ui/Theme.h"
 
 #include <QImage>
 #include <QPoint>
@@ -28,17 +29,18 @@ class ViewSelector;
 class DocumentTabs : public QWidget {
     Q_OBJECT
 public:
-    static constexpr int kCascadeStep = 26;
+    static constexpr Theme::Px kCascadeStep{26};  // component metric
     // A canvas window is never smaller than its title bar with the title, its buttons and a little canvas.
-    static constexpr int kMinimumTitleWidth = 100;  // component metric: a canvas title's least width
-    static constexpr int kMinimumCanvasHeight = 60;  // component metric: a canvas window's least height
+    static constexpr Theme::Px kMinimumTitleWidth{100};  // component metric: a canvas title's least width
+    static constexpr Theme::Px kMinimumCanvasHeight{60};  // component metric: a canvas window's least height
+    static constexpr Theme::Px kDefaultTimelineHeight{300};  // component metric: the timeline's height before one is saved
     static QSize minimumWindowSize();
 
     DocumentTabs(TabletStats* stats, QWidget* parent = nullptr);
     ~DocumentTabs() override;
 
     // The gap between the top and the bottom of the area and a canvas card (the frame's invisible margin counts: the
-    // card is drawn `kFrameMargin` px inside its window), so that the card lines up with the panels' cards.
+    // card is drawn `frameMargin()` px inside its window), so that the card lines up with the panels' cards.
     void setOuterGap(int gap);
 
     CanvasView* addDocument(Document* doc);
@@ -145,7 +147,7 @@ private:
     QTimer m_iconTimer;
     QWidget* m_timelinePanel = nullptr;
     QSplitter* m_timelineSplitter = nullptr;
-    int m_timelineHeight = 300;
+    int m_timelineHeight = kDefaultTimelineHeight;
     bool m_timelineShown = false;
 };
 

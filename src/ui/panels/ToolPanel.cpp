@@ -28,7 +28,7 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kSectionGap = Theme::kPanelSectionGap;
+constexpr Theme::Px kSectionGap = Theme::kPanelSectionGap;
 
 // Only where a fixed tool has a key (M, L, W); the others show the name only.
 QString toolCommand(FixedTool t) {

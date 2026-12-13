@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/animation/Animation.h"
+#include "ui/Theme.h"
 
 #include <QIcon>
 #include <QPointer>
@@ -25,7 +26,7 @@ class TrackHeaders : public QWidget {
 public:
     // px: room for the chevron, kind, a name of about a dozen letters, a volume bar and three buttons in one row. The old 156
     // held only the eye, lock and name.
-    static constexpr int kWidth = 210;  // component metric: the track column's width
+    static constexpr Theme::Px kWidth{210};  // component metric: the track column's width
 
     TrackHeaders(FrameStrip* strip, QWidget* parent = nullptr);
 
