@@ -14,6 +14,9 @@ What it flags, in src/ui, src/platform, src/app and resources/theme:
   - inline style sheets: setStyleSheet, and padding/margin/border-radius/font-size inside a C++ string
   - a visual constant (a size, gap, padding, margin, inset, radius, icon, border, pen, font, alpha or opacity) defined as a
     number instead of from Theme
+  - the UI size (Theme::Px, read at the size this run draws at) worked around: a token's `.design` value read outside Theme, a
+    namespace-scope or static `const` made from a token (it would be made before the UI size is set), and Theme::scaled() given a
+    number of its own
   - in the style sheet: px values, hex and rgba colours (placeholders such as @space3 and @Accent are the way)
 Numbers 0 and 1, and a number that multiplies or divides (x / 2, 2 * gap), are not flagged.
 
@@ -56,6 +59,11 @@ QSS_IN_CPP = re.compile(r"\"[^\"]*(padding|margin|border-radius|font-size)\s*:[^
 VISUAL_NAME = re.compile(r"(Size|Width|Height|Gap|Pad|Padding|Margin|Inset|Radius|Spacing|Icon|Border|Pen|Font|Alpha|Opacity|"
                          r"Indent|Clearance|Thickness|Inner|Stepper|Swatch|Grip)")
 CONSTANT = re.compile(r"\bconstexpr\s+(?:int|double|qreal|float)\s+(k\w+)\s*=\s*([^;]+);")
+TOKEN = r"\b(?:Theme::)?(?:k(?:Space|Radius|Icon|Border|GlyphStroke|Card|Panel|OverlayShadowBlur|OverlayShadowOffset)\w*|compact::k|comfortable::k)"
+DESIGN = re.compile(r"\.design\b")
+FROZEN = re.compile(r"^(?:static\s+)?const\s+(?:int|double|qreal|float|QSize|QSizeF|QPoint|QPointF|QMargins|QRect)\s+k\w+\s*[=({][^;]*" + TOKEN
+                    + r"|^\s+static\s+const\s+(?:int|double|qreal|float|QSize|QSizeF|QPoint|QPointF|QMargins|QRect)\s+\w+\s*[=({][^;]*" + TOKEN)
+SCALED_NUMBER = re.compile(r"\bscaledF?\s*\(([^()]*)\)")
 QSS_PX = re.compile(r"(?<![\w@-])-?\d+(?:\.\d+)?(px|pt)\b")
 QSS_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(")
 
@@ -119,6 +127,13 @@ def check_cpp(path, text):
             what.append("an inline style sheet")
         if QSS_IN_CPP.search(code):
             what.append("style sheet values in a string")
+        if DESIGN.search(code):
+            what.append("a token's design value read outside Theme (read the token: it is at the UI size)")
+        if FROZEN.search(code):
+            what.append("a token kept in a namespace-scope or static const (made before the UI size is set: use a function)")
+        for m in SCALED_NUMBER.finditer(code):
+            if counts(m.group(1)):
+                what.append("Theme::scaled() given a number (make it a named Theme::Px)")
         for m in CONSTANT.finditer(code):
             if VISUAL_NAME.search(m.group(1)) and "Theme::" not in m.group(2) and counts(m.group(2)):
                 what.append(f"{m.group(1)} defined as a number")

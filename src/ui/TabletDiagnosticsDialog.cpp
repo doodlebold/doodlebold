@@ -44,7 +44,7 @@ QString penCursorText() {
 
 using Theme::Token;
 
-constexpr int kSpacing = Theme::comfortable::kRowGap;
+constexpr Theme::Px kSpacing = Theme::comfortable::kRowGap;
 constexpr int kRefreshIntervalMs = 17;
 constexpr qint64 kHistoryMs = 3000;
 constexpr double kMaxTilt = 60.0;

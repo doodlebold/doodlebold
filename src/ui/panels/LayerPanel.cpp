@@ -52,18 +52,18 @@ using Theme::Token;
 
 // A layer row's geometry (component metrics where not a token): its height, room for a 40 px thumbnail.
 constexpr int kRowHeight = 44;  // component metric, described above
-constexpr int kMargin = Theme::kSpace1;
-constexpr int kEyeSize = Theme::kIconMd;
-constexpr int kLockSize = Theme::kIconSm;
+constexpr Theme::Px kMargin = Theme::kSpace1;
+constexpr Theme::Px kEyeSize = Theme::kIconMd;
+constexpr Theme::Px kLockSize = Theme::kIconSm;
 constexpr int kClipBarWidth = 3;  // px, fits in kMargin (component metric)
-constexpr int kArrowWidth = Theme::kIconSm;
-constexpr int kDepthIndent = Theme::kSpace3;
-constexpr int kTextGap = Theme::kSpace2;
+constexpr Theme::Px kArrowWidth = Theme::kIconSm;
+constexpr Theme::Px kDepthIndent = Theme::kSpace3;
+constexpr Theme::Px kTextGap = Theme::kSpace2;
 constexpr int kChecker = 5;  // px: a thumbnail checkerboard's square (component metric)
-constexpr int kTargetSize = Theme::kIconSm;
-constexpr int kMaskSwitch = Theme::kIconSm;
-constexpr int kMaskGap = Theme::kSpace1;
-constexpr int kShareSize = Theme::kIconMd;
+constexpr Theme::Px kTargetSize = Theme::kIconSm;
+constexpr Theme::Px kMaskSwitch = Theme::kIconSm;
+constexpr Theme::Px kMaskGap = Theme::kSpace1;
+constexpr Theme::Px kShareSize = Theme::kIconMd;
 constexpr int kFolderIcon = 26;  // px: a folder in the thumbnail's place (component metric)
 
 struct RowRects {

@@ -85,7 +85,7 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kMenuItemPadding = Theme::kSpace2;  // a menu-bar item's side padding, as the style sheet has it
+constexpr Theme::Px kMenuItemPadding = Theme::kSpace2;  // a menu-bar item's side padding, as the style sheet has it
 
 // The panels while a timelapse replays: dimmed to say they wait, as a disabled control's icon is (component metric).
 constexpr double kReplayDimOpacity = 0.45;

@@ -32,11 +32,11 @@ constexpr double kHiddenOpacity = 0.35;
 // The frames' outlines, px: the current frame's, a selected frame's, and a frame its track shows at the playhead. The
 // redesign asked for stronger selection borders: they were 2, 1 and 1, and a selected frame looked like any other.
 constexpr double kCurrentBorder = 3.0;  // kept at 3's request above, a step past Theme::kBorderStrong (component metric)
-constexpr double kSelectedBorder = Theme::kBorderStrong;
-constexpr double kShownBorder = Theme::kBorder;
+constexpr Theme::Px kSelectedBorder = Theme::kBorderStrong;
+constexpr Theme::Px kShownBorder = Theme::kBorder;
 // The playhead's line across the lanes, px, and its band's alpha over the playhead's beat (0-255) with several tracks. With
 // one track no line was drawn, and a more visible playhead was asked for; the band's 36 is as it was.
-constexpr double kPlayheadWidth = Theme::kBorderStrong;
+constexpr Theme::Px kPlayheadWidth = Theme::kBorderStrong;
 constexpr int kPlayheadBandAlpha = 36;  // component metric, described above
 // A sound lane's own ground, alpha over the timeline's (0-255), so the lane reads as one even where it has no clip.
 constexpr int kSoundLaneAlpha = 60;  // component metric, described above
@@ -45,7 +45,7 @@ constexpr int kClipDetailHeight = 18;  // component metric, described above
 // A folded lane's frames and clips, px: kFoldedInset from the lane's top and bottom (kClipInset's 3 would leave a hairline of
 // kCollapsedLaneHeight), with corners of kFoldedRadius, a thin bar's.
 constexpr int kFoldedInset = 1;
-constexpr double kFoldedRadius = Theme::kRadiusXs;
+constexpr Theme::Px kFoldedRadius = Theme::kRadiusXs;
 // A labelled track's lane tint, alpha 0-255: enough to tell the colour, faint enough not to colour the drawings' white. By
 // eye: 34 read as a coloured lane rather than a hint of one; 18 was faint beside a row that is its colour whole (feedback:
 // "color the entire block"), so 26, to match it.

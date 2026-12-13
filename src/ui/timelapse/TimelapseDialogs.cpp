@@ -127,7 +127,7 @@ public:
     QSize sizeHint() const override {
         const QFontMetrics fm(font());
         return {kChevron + Theme::kSpace2 + fm.horizontalAdvance(text()) + Theme::kSpace1,
-                std::max(fm.height() + Theme::kSpace2, Theme::comfortable::kControlSm)};
+                std::max<int>(fm.height() + Theme::kSpace2, Theme::comfortable::kControlSm)};
     }
     QSize minimumSizeHint() const override { return sizeHint(); }
 

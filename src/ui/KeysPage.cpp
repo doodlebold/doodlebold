@@ -28,8 +28,8 @@ namespace {
 constexpr int kRowRole = Qt::UserRole;       // the row's index in the table; -1 for a heading
 constexpr int kKeysRole = Qt::UserRole + 1;  // the row's keys as the key caps show them
 constexpr int kListHeight = 300;  // component metric: the shortcut list's least height
-constexpr int kCapPadding = Theme::kSpace2;
-constexpr int kCapGap = Theme::kSpace1;
+constexpr Theme::Px kCapPadding = Theme::kSpace2;
+constexpr Theme::Px kCapGap = Theme::kSpace1;
 constexpr int kRowHeight = 30;  // component metric: a shortcut row, room for its key caps
 
 QColor token(Theme::Token t) {

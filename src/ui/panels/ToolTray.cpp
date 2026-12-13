@@ -34,17 +34,17 @@ namespace {
 using Theme::Metric;
 using Theme::Token;
 
-constexpr int kIconSize = Theme::kIconMd;
+constexpr Theme::Px kIconSize = Theme::kIconMd;
 constexpr const char* kSlotMime = "application/x-doodlebold-toolslot";  // "group,index" of the dragged slot
 
 constexpr ToolType kCreatable[] = {ToolType::Pencil,       ToolType::Brush,           ToolType::WaterColor,  ToolType::Marker,
                                    ToolType::Eraser,       ToolType::Bucket,          ToolType::Blur,        ToolType::Smudge,
                                    ToolType::SelectionPen, ToolType::SelectionEraser, ToolType::PixelArtPen, ToolType::Clone};
 
-constexpr int kCellGap = Theme::kSpace2;
-constexpr int kSectionGap = Theme::compact::kSectionGap;
-constexpr int kPadY = Theme::kSpace2;  // a cell's padding round its name and icon
-constexpr int kPadX = Theme::kSpace2;
+constexpr Theme::Px kCellGap = Theme::kSpace2;
+constexpr Theme::Px kSectionGap = Theme::compact::kSectionGap;
+constexpr Theme::Px kPadY = Theme::kSpace2;  // a cell's padding round its name and icon
+constexpr Theme::Px kPadX = Theme::kSpace2;
 constexpr int kMostVisibleRows = 30;
 const QString kVisibleRowsKey = QStringLiteral("layout/toolTrayRows");
 

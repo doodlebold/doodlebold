@@ -21,10 +21,10 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kHeight = Theme::compact::kControlSm;
+constexpr Theme::Px kHeight = Theme::compact::kControlSm;
 constexpr int kDot = 8;  // px: the recording dot (component metric)
-constexpr int kPadding = Theme::kSpace2;
-constexpr int kGap = Theme::kSpace2;
+constexpr Theme::Px kPadding = Theme::kSpace2;
+constexpr Theme::Px kGap = Theme::kSpace2;
 
 QFont pillFont(const QWidget*) {
     return Theme::font(Theme::TextRole::Caption);

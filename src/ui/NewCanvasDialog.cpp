@@ -339,9 +339,9 @@ void CanvasFieldsEditor::refreshSwatch() {
     // The user's colours as an icon; the edge and corners are the theme's.
     m_swatch->setIcon(QIcon(backgroundPreview(m_model.background(), m_swatch->iconSize(), m_swatch->devicePixelRatioF())));
     m_swatch->setStyleSheet(QStringLiteral("background:transparent; padding:0px; border:%1px solid %2; border-radius:%3px;")
-                                .arg(Theme::kBorder)
+                                .arg(int(Theme::kBorder))
                                 .arg(Theme::color(Token::Border).name())
-                                .arg(Theme::kRadiusXs));
+                                .arg(int(Theme::kRadiusXs)));
 }
 
 NewCanvasDialog::NewCanvasDialog(const QString& fileName, const NewCanvasValues& values, CanvasPresetList presets, QWidget* parent)

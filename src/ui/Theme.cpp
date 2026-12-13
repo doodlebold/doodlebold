@@ -45,12 +45,13 @@ constexpr int kRoleCount = static_cast<int>(TextRole::Mono) + 1;
 constexpr double kLeastAppPointSize = 9.0;
 
 // The type roles' fonts, made from `base` (the app font).
+// `base` is at the UI size already; the steps between the roles are scaled here.
 std::array<QFont, kRoleCount> makeFonts(const QFont& base) {
     std::array<QFont, kRoleCount> f;
-    const double size = base.pointSizeF() > 0 ? base.pointSizeF() : kLeastAppPointSize;
+    const double size = base.pointSizeF() > 0 ? base.pointSizeF() : scaledF(kLeastAppPointSize);
     const auto sized = [&](double delta, QFont::Weight weight) {
         QFont font = base;
-        font.setPointSizeF(size + delta);
+        font.setPointSizeF(size + scaledF(delta));
         font.setWeight(weight);
         return font;
     };
@@ -73,9 +74,32 @@ std::optional<std::array<QFont, kRoleCount>>& fonts() {
     return made;
 }
 
-// The size tokens a style sheet can name, px.
-const QHash<QString, int>& sizePlaceholders() {
-    static const QHash<QString, int> sizes = {
+// The app font at kDesignUiSize: the system's, in Inter, raised to kLeastAppPointSize. Kept from the first apply(), so applying
+// the theme again doesn't scale an already scaled font.
+std::optional<QFont>& designAppFont() {
+    static std::optional<QFont> font;
+    return font;
+}
+
+// A font at kDesignUiSize, at the UI size.
+QFont atUiSize(QFont font) {
+    if (font.pointSizeF() > 0)
+        font.setPointSizeF(scaledF(font.pointSizeF()));
+    return font;
+}
+
+// The style sheet's own components, px at kDesignUiSize (component metrics: the sheet can't scale, so it names these).
+constexpr Px kTabLeastWidth{120};      // component metric: a canvas tab's least width
+constexpr Px kScrollBarWidth{14};      // component metric: the scroll bar's width
+constexpr Px kScrollHandleLeast{36};   // component metric: the scroll bar handle's least length
+constexpr Px kSliderTrack{4};          // component metric: the view slider's track thickness
+constexpr Px kSliderThumbInner{10};    // component metric: the view slider's thumb inside its border (12 px round at 100 %)
+
+// The size tokens a style sheet can name, px at the UI size. Made again for each sheet: a value made of several lengths is
+// worked out from the rounded lengths.
+QHash<QString, int> sizePlaceholders() {
+    const int thumb = kSliderThumbInner + 2 * kBorder;
+    return {
         {QStringLiteral("spaceHair"), kSpaceHair},
         {QStringLiteral("space1"), kSpace1},
         {QStringLiteral("space2"), kSpace2},
@@ -92,8 +116,16 @@ const QHash<QString, int>& sizePlaceholders() {
         // A QSS min-height is the content's: the control's height less its two 1 px borders.
         {QStringLiteral("compactInnerMd"), compact::kControlMd - 2 * kBorder},
         {QStringLiteral("comfortableInnerMd"), comfortable::kControlMd - 2 * kBorder},
+        {QStringLiteral("tabLeastWidth"), kTabLeastWidth},
+        {QStringLiteral("scrollBarWidth"), kScrollBarWidth},
+        {QStringLiteral("scrollHandleLeast"), kScrollHandleLeast},
+        {QStringLiteral("sliderTrack"), kSliderTrack},
+        {QStringLiteral("sliderTrackRadius"), kSliderTrack / 2},
+        {QStringLiteral("sliderThumb"), kSliderThumbInner},
+        {QStringLiteral("sliderThumbRadius"), thumb / 2},
+        // How far the round thumb reaches past the track on each side.
+        {QStringLiteral("sliderThumbOverhang"), (thumb - kSliderTrack) / 2},
     };
-    return sizes;
 }
 
 QPalette buildPalette() {
@@ -175,6 +207,14 @@ std::optional<QColor> parseColour(const QString& s) {
 
 }
 
+void setUiSize(int percent) {
+    detail::uiSizePercent = percent;
+}
+
+int uiSize() {
+    return detail::uiSizePercent;
+}
+
 QColor color(Token token) {
     return active().colors[static_cast<int>(token)];
 }
@@ -223,7 +263,7 @@ const Values& current() {
 
 const QFont& font(TextRole role) {
     if (!fonts())
-        fonts() = makeFonts(QGuiApplication::font());
+        fonts() = makeFonts(atUiSize(QGuiApplication::font()));
     return (*fonts())[static_cast<int>(role)];
 }
 
@@ -345,6 +385,7 @@ QString styleSheet(const QString& source, const Values& values) {
         return t;
     }();
     static const QRegularExpression placeholder(QStringLiteral(R"(@(\w+)(?:~(\d+))?)"));
+    const QHash<QString, int> sizes = sizePlaceholders();
     QString out;
     out.reserve(source.size());
     qsizetype last = 0;
@@ -354,10 +395,10 @@ QString styleSheet(const QString& source, const Values& values) {
         last = m.capturedEnd();
         const QString name = m.captured(1);
         if (name == QLatin1String("radius")) {
-            out += QStringLiteral("%1px").arg(values.radius);
+            out += QStringLiteral("%1px").arg(int(values.radius));
         } else if (name == QLatin1String("radiusSmall")) {
-            out += QStringLiteral("%1px").arg(values.radiusSmall);
-        } else if (const auto s = sizePlaceholders().find(name); s != sizePlaceholders().end()) {
+            out += QStringLiteral("%1px").arg(int(values.radiusSmall));
+        } else if (const auto s = sizes.find(name); s != sizes.end()) {
             out += QStringLiteral("%1px").arg(*s);
         } else if (name == QLatin1String("captionSize") || name == QLatin1String("titleSize")) {
             const TextRole role = name == QLatin1String("captionSize") ? TextRole::Caption : TextRole::Title;
@@ -367,7 +408,7 @@ QString styleSheet(const QString& source, const Values& values) {
             const int spare = std::max(0, compact::kControlMd - QFontMetrics(font(TextRole::Body)).height());
             out += QStringLiteral("%1px").arg(name == QLatin1String("menuItemPadTop") ? spare / 2 : spare - spare / 2);
         } else if (name == QLatin1String("overlineSpacing")) {
-            out += QStringLiteral("%1px").arg(kOverlineSpacing);
+            out += QStringLiteral("%1px").arg(double(kOverlineSpacing));
         } else if (const auto t = tokens.find(name); t != tokens.end()) {
             const QColor c = values.colors[static_cast<int>(*t)];
             out += m.captured(2).isEmpty()
@@ -398,14 +439,18 @@ void apply(QApplication& app, Source source) {
     QApplication::setStyle(new DoodleboldStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
     QApplication::setPalette(buildPalette());
 
-    QFont font = QApplication::font();
-    // Inter is bundled, so every platform lays the interface out with the same metrics.
-    for (const char* weight : {"Regular", "Medium", "SemiBold", "Bold"})
-        QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Inter-%1.ttf").arg(QLatin1String(weight)));
-    if (QFontDatabase::hasFamily(QStringLiteral("Inter")))
-        font.setFamily(QStringLiteral("Inter"));
-    if (font.pointSizeF() < kLeastAppPointSize)
-        font.setPointSizeF(kLeastAppPointSize);
+    if (!designAppFont()) {
+        QFont font = QApplication::font();
+        // Inter is bundled, so every platform lays the interface out with the same metrics.
+        for (const char* weight : {"Regular", "Medium", "SemiBold", "Bold"})
+            QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Inter-%1.ttf").arg(QLatin1String(weight)));
+        if (QFontDatabase::hasFamily(QStringLiteral("Inter")))
+            font.setFamily(QStringLiteral("Inter"));
+        if (font.pointSizeF() < kLeastAppPointSize)
+            font.setPointSizeF(kLeastAppPointSize);
+        designAppFont() = font;
+    }
+    const QFont font = atUiSize(*designAppFont());
     QApplication::setFont(font);
     fonts() = makeFonts(font);
 

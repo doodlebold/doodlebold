@@ -28,7 +28,9 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kTitleButtonsWidth = DoodleboldStyle::kButtonGap + 3 * (DoodleboldStyle::kButtonSize + DoodleboldStyle::kButtonGap);
+int titleButtonsWidth() {
+    return DoodleboldStyle::kButtonGap + 3 * (DoodleboldStyle::kButtonSize + DoodleboldStyle::kButtonGap);
+}
 
 // Some Qt versions emit windowStateChanged from ~QMdiSubWindow while its children are going, so nothing may hear it then. Only
 // that signal: a blanket disconnect() would also cut destroyed() from Qt's accessibility cache, which then keeps the dead window's
@@ -58,7 +60,7 @@ int offsetAcross(int from, int length, int room) {
 
 QSize DocumentTabs::minimumWindowSize() {
     const int margin = DoodleboldStyle::kFrameMargin;
-    return {2 * margin + kMinimumTitleWidth + kTitleButtonsWidth, DoodleboldStyle::kTitleBarHeight + kMinimumCanvasHeight + margin};
+    return {2 * margin + kMinimumTitleWidth + titleButtonsWidth(), DoodleboldStyle::kTitleBarHeight + kMinimumCanvasHeight + margin};
 }
 
 DocumentTabs::DocumentTabs(TabletStats* stats, QWidget* parent)
@@ -207,13 +209,13 @@ void DocumentTabs::placePill(const Entry& entry) {
     RecordingPill* pill = entry.pill;
     if (!pill)
         return;
-    constexpr int kGapToButtons = Theme::kSpace2;
-    constexpr int kGapBetween = Theme::kSpace2;
-    constexpr int kGapToEdge = Theme::kSpace2;
+    constexpr Theme::Px kGapToButtons = Theme::kSpace2;
+    constexpr Theme::Px kGapBetween = Theme::kSpace2;
+    constexpr Theme::Px kGapToEdge = Theme::kSpace2;
     const int margin = DoodleboldStyle::kFrameMargin;
     const int header = DoodleboldStyle::kTitleBarHeight - margin;
     QWidget* mark = entry.badge ? static_cast<QWidget*>(entry.badge) : static_cast<QWidget*>(pill);
-    const int buttons = kTitleButtonsWidth;
+    const int buttons = titleButtonsWidth();
     const bool minimized = entry.window->isMinimized();
     const bool shown = !minimized && (entry.badge || !pill->text().isEmpty());
     if (entry.badge)

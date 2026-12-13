@@ -22,13 +22,13 @@ namespace {
 
 using Theme::Token;
 
-constexpr int kBarHeight = Theme::compact::kControlMd;
+constexpr Theme::Px kBarHeight = Theme::compact::kControlMd;
 // The view slider (Look::Line), as the style sheet's QSlider: a 4 px track and a 12 px round thumb (component metrics).
 constexpr int kTrackHeight = 12;  // component metric, described above
 constexpr double kTrackLine = 4;
-constexpr int kTextInset = Theme::kSpace1;
-constexpr int kLockSize = Theme::kIconSm;
-constexpr int kLimitGap = Theme::kSpace1;  // between the value struck through, the limit and the lock
+constexpr Theme::Px kTextInset = Theme::kSpace1;
+constexpr Theme::Px kLockSize = Theme::kIconSm;
+constexpr Theme::Px kLimitGap = Theme::kSpace1;  // between the value struck through, the limit and the lock
 
 }
 

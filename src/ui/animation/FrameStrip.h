@@ -40,17 +40,17 @@ struct SoundPeaks;
 class FrameStrip : public QWidget {
     Q_OBJECT
 public:
-    static constexpr int kMargin = Theme::kSpace3;
-    static constexpr int kGap = Theme::kSpace2;
-    static constexpr int kLaneGap = Theme::kSpace4;
-    static constexpr int kTrackGap = Theme::kSpace2;
+    static constexpr Theme::Px kMargin = Theme::kSpace3;
+    static constexpr Theme::Px kGap = Theme::kSpace2;
+    static constexpr Theme::Px kLaneGap = Theme::kSpace4;
+    static constexpr Theme::Px kTrackGap = Theme::kSpace2;
     // A frame's cell at full height, px. The redesign asked for larger previews: 76, about a third larger than the
     // 58 it was, then 64 after feedback found "alot of empty space"; still larger than before. The Height slider makes it
     // smaller.
     static constexpr int kCellHeight = 64;  // component metric: a frame's cell at full height
     static constexpr int kLabelHeight = 16;  // px, the beats' labels under the frames (20 before the compacting) (component metric)
     static constexpr int kVideoLaneHeight = 44;  // a sound or video track's lane (component metric)
-    static constexpr int kClipInset = Theme::kSpace1;  // a clip's or video picture's space from its lane's edges
+    static constexpr Theme::Px kClipInset = Theme::kSpace1;  // a clip's or video picture's space from its lane's edges
     static constexpr int kEdgeGrip = 7;  // component metric: the trim handle's width
     static constexpr int kMinBeatWidth = 8;  // component metric: the narrowest zoom
     // Where the zoom and the tracks' height start, at every start of Doodlebold (they aren't kept): a design choice,

@@ -23,8 +23,8 @@ public:
     static constexpr int kTabWidth = 182;  // px: a canvas's tab (component metric)
     static constexpr int kRowHeight = 30;  // px: a row of tabs (component metric)
     static constexpr int kMaxRows = 3;  // rows before scrolling
-    static constexpr int kArrowWidth = Theme::kIconMd;
-    static constexpr int kIconSize = Theme::kIconMd;
+    static constexpr Theme::Px kArrowWidth = Theme::kIconMd;
+    static constexpr Theme::Px kIconSize = Theme::kIconMd;
 
     explicit ViewSelector(QWidget* parent = nullptr);
 

@@ -24,15 +24,15 @@ using Theme::Token;
 
 // A row's controls, px: the eye and lock are kIcon square, kInset from the row's edges and kButtonGap apart; the chevron is
 // smaller, kSign square. 18 is the icons' size in the layers panel, so an eye reads the same in both.
-constexpr int kIcon = Theme::kIconMd;
-constexpr int kSign = Theme::kIconSm;
-constexpr int kInset = Theme::kSpace2;
-constexpr int kButtonGap = Theme::kSpaceHair;
+constexpr Theme::Px kIcon = Theme::kIconMd;
+constexpr Theme::Px kSign = Theme::kIconSm;
+constexpr Theme::Px kInset = Theme::kSpace2;
+constexpr Theme::Px kButtonGap = Theme::kSpaceHair;
 constexpr int kDragDistance = 5;
 // The tile of what the track shows, px: as tall as the row allows up to kThumbMax (the mock's tiles are about two thirds of
 // its rows' height), with corners of kThumbRadius.
 constexpr int kThumbMax = 44;  // 52 before the compacting
-constexpr double kThumbRadius = Theme::kRadiusSm;
+constexpr Theme::Px kThumbRadius = Theme::kRadiusSm;
 // The volume bar, px: kVolumeHeight tall (its knob kVolumeKnob across), kInlineVolumeWidth wide beside the speaker. Chosen by
 // eye: a knob a little smaller than the sliders' handles (12), as the row is smaller than a toolbar.
 constexpr int kVolumeHeight = 4;  // component metric, described above
@@ -46,14 +46,14 @@ constexpr int kChosenAlpha = 70;  // component metric, described above
 // with the accent's kCurrentFrame px frame round it, stands out from the others in any colour.
 constexpr double kLabelShare = 0.5;
 constexpr double kLabelCurrentShare = 0.7;
-constexpr double kCurrentFrame = Theme::kBorderStrong;
+constexpr Theme::Px kCurrentFrame = Theme::kBorderStrong;
 // Above this lightness (0 … 1) a row's ground takes dark text: the light labels at the current row's share.
 constexpr double kLightRow = 0.62;
 // How faint a button that is off (an unlocked lock) is drawn: there, but not asking to be pressed.
 constexpr double kOffOpacity = 0.3;
 // The drawn signs (chevron, kind, speaker), px: one line width for all, as the layers panel's icons' strokes look at 18 px.
 // Chosen by eye on the redesign's screenshots. The signs' own shapes are drawn in fractions of their box.
-constexpr double kSignPen = Theme::kGlyphStroke;
+constexpr Theme::PxF kSignPen = Theme::kGlyphStroke;
 
 }
 
@@ -266,7 +266,7 @@ void TrackHeaders::paintThumb(QPainter& p, const QRect& r, int track, TrackKind 
         const QSizeF size(r.width() / scale, r.height() / scale);
         p.drawImage(QRectF(r), image, QRectF(QPointF((image.width() - size.width()) / 2, (image.height() - size.height()) / 2), size));
     } else {
-        const int side = std::min(r.width(), kIcon);
+        const int side = std::min<int>(r.width(), kIcon);
         paintKind(p, QRect(r.center().x() - side / 2, r.center().y() - side / 2, side, side), kind);
     }
     p.restore();

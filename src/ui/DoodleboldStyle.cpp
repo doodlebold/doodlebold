@@ -99,19 +99,21 @@ int DoodleboldStyle::pixelMetric(PixelMetric metric, const QStyleOption* option,
     case PM_LayoutVerticalSpacing:
         if (widget && qobject_cast<const QDialog*>(widget->window()))
             return Theme::metric(metric == PM_LayoutVerticalSpacing ? Theme::Metric::FieldSpacing : Theme::Metric::FieldGap);
-        return QProxyStyle::pixelMetric(metric, option, widget);
+        return Theme::scaled(QProxyStyle::pixelMetric(metric, option, widget));
     case PM_LayoutLeftMargin:
     case PM_LayoutTopMargin:
     case PM_LayoutRightMargin:
     case PM_LayoutBottomMargin:
         if (qobject_cast<const QDialog*>(widget))
             return Theme::metric(Theme::Metric::DialogPadding);
-        return QProxyStyle::pixelMetric(metric, option, widget);
+        return Theme::scaled(QProxyStyle::pixelMetric(metric, option, widget));
     case PM_IndicatorWidth:
     case PM_IndicatorHeight:
     case PM_ExclusiveIndicatorWidth:
     case PM_ExclusiveIndicatorHeight: return kIndicatorSize;
-    default: return QProxyStyle::pixelMetric(metric, option, widget);
+    default:
+        // Fusion's own sizes (icons, menu and frame margins, splitters, dock separators) are written for 100 %, as Theme's are.
+        return Theme::scaled(QProxyStyle::pixelMetric(metric, option, widget));
     }
 }
 
@@ -120,7 +122,7 @@ QSize DoodleboldStyle::sizeFromContents(ContentsType type, const QStyleOption* o
     if (type == CT_ComboBox || type == CT_SpinBox) {
         // The density's control height: a dialog's fields are comfortable, everything else is compact.
         const bool inDialog = widget && qobject_cast<const QDialog*>(widget->window());
-        size.setHeight(std::max(size.height(), inDialog ? Theme::comfortable::kControlMd : Theme::compact::kControlMd));
+        size.setHeight(std::max<int>(size.height(), inDialog ? Theme::comfortable::kControlMd : Theme::compact::kControlMd));
     }
     return size;
 }

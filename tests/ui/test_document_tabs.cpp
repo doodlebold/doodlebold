@@ -4,6 +4,7 @@
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/DoodleboldStyle.h"
+#include "ui/Theme.h"
 #include "ui/ViewSelector.h"
 
 #include <QAccessible>
@@ -367,6 +368,10 @@ int main(int argc, char** argv) {
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
+    // The UI size the whole run draws at, as Options › View › UI size sets it in the program: DOODLEBOLD_TEST_UI_SIZE=75 runs
+    // every test at 75 %. Set before any widget is made, as the program does.
+    if (const int uiSize = qEnvironmentVariableIntValue("DOODLEBOLD_TEST_UI_SIZE"); uiSize > 0)
+        Theme::setUiSize(uiSize);
     // Each shard's files go to a folder of its own, named after the program: on Windows Qt doesn't follow the HOME the shard is given, and
     // one shard deleted tools.json while another was about to read it.
     QCoreApplication::setApplicationName(QCoreApplication::applicationName() + qEnvironmentVariable("DOODLEBOLD_UI_SHARD"));

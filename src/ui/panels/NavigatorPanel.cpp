@@ -37,7 +37,7 @@ using Theme::Token;
 
 constexpr int kSliderMax = 1000;
 constexpr int kPreviewMinHeight = 140;  // px: the preview's least height (component metric)
-constexpr int kPreviewMargin = Theme::kSpace2;
+constexpr Theme::Px kPreviewMargin = Theme::kSpace2;
 constexpr int kRefreshDelayMs = 120;
 // The thumbnail is made from the most reduced picture the projection keeps that still has this many of its pixels for each of the
 // thumbnail's, along the longer side (canvasPictureLevel). Against the whole picture scaled down, a 284 px thumbnail over painted
@@ -51,8 +51,8 @@ constexpr int kSamplesPerPreviewPixel = 4;
 // stroke across an 8000 x 6000 canvas the slices, the last with the thumbnail's refresh, took 4 to 6 ms, well within a frame.
 constexpr std::size_t kCatchUpTiles = 256;
 constexpr qint64 kCatchUpSliceMs = 4;
-constexpr double kViewOutlineWidth = Theme::kGlyphStroke;
-constexpr int kLayoutSpacing = Theme::compact::kControlGap;
+constexpr Theme::PxF kViewOutlineWidth = Theme::kGlyphStroke;
+constexpr Theme::Px kLayoutSpacing = Theme::compact::kControlGap;
 
 QToolButton* makeButton(const QString& name, const QString& iconPath, const QString& tip, const QString& commandId, QWidget* parent) {
     auto* b = new QToolButton(parent);

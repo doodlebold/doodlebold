@@ -14,12 +14,16 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kInner = Theme::compact::kControlLg;     // a button's height
-constexpr int kHeight = kInner + 2 * Theme::kSpace1;   // the pill round its buttons
-constexpr int kStepper = Theme::compact::kControlLg;
-constexpr int kMargin = Theme::kSpace2;
-constexpr int kIcon = Theme::kIconMd;
-constexpr int kIconGap = Theme::kSpace2;
+constexpr Theme::Px kInner = Theme::compact::kControlLg;     // a button's height
+constexpr Theme::Px kStepper = Theme::compact::kControlLg;
+constexpr Theme::Px kMargin = Theme::kSpace2;
+constexpr Theme::Px kIcon = Theme::kIconMd;
+constexpr Theme::Px kIconGap = Theme::kSpace2;
+
+// The pill's height round its buttons.
+int pillHeight() {
+    return kInner + 2 * Theme::kSpace1;
+}
 
 QFont pillFont(const QWidget*) {
     return Theme::font(Theme::TextRole::Body);
@@ -134,7 +138,7 @@ QuickShapePill::QuickShapePill(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("quickShapePill"));
     setFocusPolicy(Qt::NoFocus);
     setCursor(Qt::ArrowCursor);
-    setFixedHeight(kHeight);
+    setFixedHeight(pillHeight());
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(kMargin, 0, kMargin, 0);
     row->setSpacing(Theme::kSpaceHair);

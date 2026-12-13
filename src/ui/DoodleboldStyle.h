@@ -13,8 +13,8 @@ class DoodleboldStyle : public QProxyStyle {
 public:
     // The canvas window's header and its round window buttons (component metrics: the window controls are their own component).
     static constexpr int kTitleBarHeight = 38;  // component metric: the canvas window's header
-    static constexpr int kButtonSize = Theme::compact::kControlSm;
-    static constexpr int kButtonGap = Theme::kSpace2;  // between the buttons, and from the last to the header's edge
+    static constexpr Theme::Px kButtonSize = Theme::compact::kControlSm;
+    static constexpr Theme::Px kButtonGap = Theme::kSpace2;  // between the buttons, and from the last to the header's edge
     // A check box's or radio button's indicator, px square (component metric).
     static constexpr int kIndicatorSize = 14;  // component metric, described above
     // The canvas window's frame: as wide as the band in which the pointer resizes the window (2 px, then 6 px, needed

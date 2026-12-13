@@ -44,8 +44,8 @@ constexpr std::array<ViewInfo, kColorViewCount> kViews = {{
 
 constexpr int kSwatchSize = 26;     // px: the brush colour's disc (component metric, user colour)
 constexpr int kSecondarySize = 20;  // px: the second colour's disc (component metric, user colour)
-constexpr int kToolSize = Theme::compact::kControlMd;  // the tool buttons beside the circle
-constexpr int kCircleClearance = Theme::kSpace4;
+constexpr Theme::Px kToolSize = Theme::compact::kControlMd;  // the tool buttons beside the circle
+constexpr Theme::Px kCircleClearance = Theme::kSpace4;
 
 QPixmap checkerDisc(int size, qreal ratio) {
     QPixmap pix(QSize(size, size) * ratio);
@@ -263,7 +263,7 @@ void ColorPanel::showColor(const QColor& color) {
     // The user's colour, so an inline sheet (the theme gives only its ring).
     m_swatch->setStyleSheet(QStringLiteral("background:%1; border:%2px solid %3; border-radius:%4px;")
                                 .arg(color.name())
-                                .arg(Theme::kBorderStrong)
+                                .arg(int(Theme::kBorderStrong))
                                 .arg(Theme::color(Theme::Token::Text).name())
                                 .arg(kSwatchSize / 2));
 }
@@ -277,7 +277,7 @@ void ColorPanel::showTransparent(bool on) {
 void ColorPanel::showSecondaryColor(const QColor& color) {
     m_secondary->setStyleSheet(QStringLiteral("background:%1; border:%2px solid %3; border-radius:%4px;")
                                    .arg(color.name())
-                                   .arg(Theme::kBorderStrong)
+                                   .arg(int(Theme::kBorderStrong))
                                    .arg(Theme::color(Theme::Token::Text).name())
                                    .arg(kSecondarySize / 2));
 }

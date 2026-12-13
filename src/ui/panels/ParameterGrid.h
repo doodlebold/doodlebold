@@ -11,8 +11,8 @@
 namespace doodlebold {
 
 // A label column of the same width in every group, box and section, so the value bars start at one x all the way down.
-inline constexpr int kParameterColumnGap = Theme::kPanelColumnGap;
-inline constexpr int kParameterRowGap = Theme::kPanelRowGap;
+inline constexpr Theme::Px kParameterColumnGap = Theme::kPanelColumnGap;
+inline constexpr Theme::Px kParameterRowGap = Theme::kPanelRowGap;
 inline constexpr int kParameterLabelColumn = 84;
 
 inline void alignLabelColumns(const std::vector<QGridLayout*>& grids, int column) {

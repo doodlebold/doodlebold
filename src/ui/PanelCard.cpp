@@ -14,7 +14,9 @@ namespace doodlebold {
 namespace {
 
 // The card's padding past the gap round it: the edge to the content is the compact padding in all.
-constexpr int kInset = Theme::compact::kPadding - Theme::kSpace1;
+int inset() {
+    return Theme::compact::kPadding - Theme::kSpace1;
+}
 
 }
 
@@ -22,7 +24,7 @@ PanelCard::PanelCard(const QString& title, QWidget* content, QWidget* parent)
     : QWidget(parent), m_content(content), m_title(new QLabel(title.toUpper(), this)) {
     m_title->setObjectName(QStringLiteral("cardTitle"));
     m_title->setFont(Theme::font(Theme::TextRole::Overline));
-    const int edge = Theme::metric(Theme::Metric::CardGap) + kInset;
+    const int edge = Theme::metric(Theme::Metric::CardGap) + inset();
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(edge, edge, edge, edge);
     layout->setSpacing(Theme::kSpaceHair);
@@ -48,7 +50,7 @@ void PanelCard::setEdgeGap(int top, int bottom) {
         return;
     m_edgeTop = top;
     m_edgeBottom = bottom;
-    const int edge = Theme::metric(Theme::Metric::CardGap) + kInset;
+    const int edge = Theme::metric(Theme::Metric::CardGap) + inset();
     layout()->setContentsMargins(edge, edge + top, edge, edge + bottom);
     update();
 }

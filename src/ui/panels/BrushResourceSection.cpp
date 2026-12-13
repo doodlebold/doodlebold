@@ -21,8 +21,8 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kBoxPadding = Theme::kSpace3;
-constexpr int kCheckTextGap = Theme::kSpace2;  // between a switch's box and its text
+constexpr Theme::Px kBoxPadding = Theme::kSpace3;
+constexpr Theme::Px kCheckTextGap = Theme::kSpace2;  // between a switch's box and its text
 
 // A switch's text, wrapped to the column: a click on it toggles the switch, and it greys with it.
 class WrappedCheckText : public QLabel {
