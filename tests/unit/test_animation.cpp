@@ -1547,3 +1547,28 @@ TEST(AnimationTracks, FramesMovedOntoAnotherTrackGoThereAndAnEmptiedTrackGoes) {
     EXPECT_EQ(doc.moveFramesToTrack({{top, {0}, 0}}, video, 0).error(), EditError::NoSuchTrack);
     EXPECT_EQ(doc.moveFramesToTrack({{video, {0}, 0}}, top, 0).error(), EditError::NoSuchTrack);
 }
+
+// New Frame gives one empty layer named as a frame's first, however many the frame it follows has; + Track's frame the same;
+// Duplicate Frame copies every layer with its name.
+TEST(Animation, ANewFrameHasOneLayerNamedAsAFramesFirst) {
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.addLayer());
+    ASSERT_TRUE(doc.addLayer());
+    paint(doc, QRect(0, 0, 8, 8), Qt::red);
+    ASSERT_EQ(animation_ops::ownLayers(doc.state(), 0).size(), 3u);
+    ASSERT_TRUE(doc.newFrame());
+    const auto made = animation_ops::ownLayers(doc.state(), 1);
+    ASSERT_EQ(made.size(), 1u);
+    EXPECT_EQ(made.front()->props.name, QStringLiteral("Layer1"));
+    EXPECT_TRUE(made.front()->pixels.isEmpty());
+    EXPECT_EQ(doc.currentLayerId(), made.front()->props.id);
+    const auto copied = doc.duplicateFrames({0});
+    ASSERT_TRUE(copied);
+    const auto copies = animation_ops::ownLayers(doc.state(), copied.value());
+    ASSERT_EQ(copies.size(), 3u);
+    EXPECT_EQ(copies[2]->props.name, QStringLiteral("Layer3"));
+    ASSERT_TRUE(doc.addTrack());
+    const auto first = animation_ops::ownLayers(doc.state(), doc.currentTrack(), 0);
+    ASSERT_EQ(first.size(), 1u);
+    EXPECT_EQ(first.front()->props.name, QStringLiteral("Layer1"));
+}

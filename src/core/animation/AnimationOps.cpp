@@ -374,6 +374,15 @@ AnimationTrack makeTrack(DocumentState& s) {
     return t;
 }
 
+// A new frame as New Frame and + Track make it: a frame's layers are its own, so it starts with one empty layer, named as a
+// frame's first ("Layer1"), not copied from or numbered after another frame's.
+AnimationFrame blankFrame(DocumentState& s) {
+    AnimationFrame f = makeFrame(s.animation);
+    f.layers.push_back(s.layers.makeRaster(LayerStack::layerName(1)));
+    f.current = f.layers.back().props.id;
+    return f;
+}
+
 // The current track's frame `frame`'s layers, copied (deep: new ids) or blank.
 std::vector<LayerNode> copiedLayers(DocumentState& s, int frame, bool blank, LayerId& current) {
     const AnimationTrack& t = currentTrack(s);
@@ -584,12 +593,7 @@ EditResult<int> newFrame(DocumentState& s) {
         return EditResult<int>::failure(EditError::TrackLocked);
     Animation& a = s.animation;
     const int from = a.currentFrame();
-    AnimationFrame f = makeFrame(a);
-    f.layers = copiedLayers(s, from, true, f.current);
-    if (f.layers.empty()) {
-        f.layers.push_back(s.layers.makeRaster(s.layers.nextLayerName()));
-        f.current = f.layers.back().props.id;
-    }
+    AnimationFrame f = blankFrame(s);
     AnimationTrack& t = currentTrack(s);
     stashTrack(s, t);
     t.frames.insert(t.frames.begin() + from + 1, std::move(f));
@@ -905,10 +909,7 @@ EditResult<int> addTrack(DocumentState& s) {
     ensureFrames(s);
     Animation& a = s.animation;
     AnimationTrack t = makeTrack(s);
-    AnimationFrame f = makeFrame(a);
-    f.layers.push_back(s.layers.makeRaster(s.layers.nextLayerName()));
-    f.current = f.layers.back().props.id;
-    t.frames.push_back(std::move(f));
+    t.frames.push_back(blankFrame(s));
     const int at = a.currentTrack + 1;
     a.tracks.insert(a.tracks.begin() + at, std::move(t));
     a.currentTrack = at;
