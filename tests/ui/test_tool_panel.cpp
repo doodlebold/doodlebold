@@ -194,7 +194,7 @@ TEST_F(ToolPanelTest, TheTrayShowsThreeRowsAndScrolls) {
     const int rows = (int(tools.group(0).cells.size()) + ToolBox::kColumns - 1) / ToolBox::kColumns;
     ASSERT_GT(rows, ToolTray::kVisibleRows) << "the default Basic group has more rows than show";
     const int cell = panel->tray()->cellRect(0).height();
-    EXPECT_LT(scroll->height(), ToolTray::kVisibleRows * cell + ToolTray::kVisibleRows * 8);
+    EXPECT_LT(scroll->height(), ToolTray::kVisibleRows * cell + ToolTray::kVisibleRows * test::px(8));
     EXPECT_GE(scroll->height(), ToolTray::kVisibleRows * cell);
     EXPECT_GT(grid()->height(), scroll->height()) << "the rest scroll";
 }

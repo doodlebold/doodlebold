@@ -140,11 +140,11 @@ TEST_F(OptionsTest, DialogHasPagesAndButtonsForWhatDoodleboldHonours) {
 TEST_F(OptionsTest, TheDialogOpensRoomyAndResizes) {
     OptionsDialog dlg(AppOptions::Values{});
     dlg.show();
-    EXPECT_GE(dlg.width(), 900);
-    EXPECT_GE(dlg.height(), 600);
+    EXPECT_GE(dlg.width(), test::px(900));
+    EXPECT_GE(dlg.height(), test::px(600));
     EXPECT_NE(dlg.minimumSize(), dlg.maximumSize());
-    dlg.resize(1100, 760);
-    EXPECT_EQ(dlg.size(), QSize(1100, 760));
+    dlg.resize(test::px(1100), test::px(760));
+    EXPECT_EQ(dlg.size(), QSize(test::px(1100), test::px(760)));
 }
 
 TEST_F(OptionsTest, RecordNewCanvasesIsOffByDefaultAndLivesInTheTimelapsePage) {
@@ -200,7 +200,7 @@ TEST_F(OptionsTest, TheTimelapsePageHoldsOnlyRecordNewCanvases) {
     EXPECT_FALSE(all.contains(QStringLiteral("Frame rate")));
     for (const char* name : {"timelapseLengthCombo", "timelapseSecondsSpin", "timelapseFpsSpin", "timelapseHoldSpin"})
         EXPECT_EQ(dlg.findChild<QWidget*>(QString::fromLatin1(name)), nullptr) << name;
-    dlg.resize(960, 640);
+    dlg.resize(test::px(960), test::px(640));
     EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("options_timelapse")));
 }
 
@@ -305,7 +305,7 @@ TEST_F(OptionsTest, ThePluginsPageListsPluginsInATableInTheirOwnWords) {
     EXPECT_EQ(io::savedPluginChoice(QStringLiteral("ee55")), io::PluginChoice::Allowed);
     for (const char* hash : {"ee55", "ff66", "gg77", "jj00"})
         io::savePluginChoice(QString::fromLatin1(hash), QString(), io::PluginChoice::Unasked);
-    dlg.resize(960, 640);
+    dlg.resize(test::px(960), test::px(640));
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
     ASSERT_TRUE(pages);
     pages->setCurrentRow(4);
@@ -347,7 +347,7 @@ TEST_F(OptionsTest, ThePluginsPageKeepsAPluginsLongOrTrickyTextsInBounds) {
     EXPECT_EQ(table->item(0, kNameColumn)->text().size(), 32);
     EXPECT_TRUE(table->item(0, kNameColumn)->toolTip().contains(QString(4096, QLatin1Char('N')))) << "the whole name in the tip";
     EXPECT_TRUE(table->item(0, kDescColumn)->toolTip().contains(QString(4096, QLatin1Char('d')))) << "the whole description too";
-    dlg.resize(960, 640);
+    dlg.resize(test::px(960), test::px(640));
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
     ASSERT_TRUE(pages);
     pages->setCurrentRow(4);
@@ -356,7 +356,7 @@ TEST_F(OptionsTest, ThePluginsPageKeepsAPluginsLongOrTrickyTextsInBounds) {
         if (area->isVisibleTo(&dlg))
             scroll = area;
     ASSERT_TRUE(scroll);
-    EXPECT_LE(scroll->widget()->minimumSizeHint().width(), 960);
+    EXPECT_LE(scroll->widget()->minimumSizeHint().width(), test::px(960));
     dlg.grab();  // lays the table out at the dialog's size
     QHeaderView* header = table->horizontalHeader();
     EXPECT_LE(header->length(), table->viewport()->width()) << "the long texts are cut in their cells, with no scrolling sideways";

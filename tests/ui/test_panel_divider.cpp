@@ -39,7 +39,7 @@ protected:
     void TearDown() override { window.reset(); }
     void open() {
         window = std::make_unique<MainWindow>();
-        window->resize(1400, 900);
+        window->resize(test::px(1400), test::px(900));
         window->newDocument();
         window->show();
         settle();
@@ -135,7 +135,7 @@ TEST_F(PanelDividerTest, TheDividerStaysOnTopWhenQtLaysTheWindowOutAgain) {
     window->command(QStringLiteral("window.show.layerPanel"))->setChecked(false);
     settle();
     window->command(QStringLiteral("window.show.layerPanel"))->setChecked(true);
-    window->resize(1300, 800);
+    window->resize(test::px(1300), test::px(800));
     settle();
     EXPECT_NE(qobject_cast<ColumnDivider*>(window->childAt(gapCentre())), nullptr);
 }

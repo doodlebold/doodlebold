@@ -389,8 +389,8 @@ TEST(DoodleboldStyle, TheActiveCanvasHasNoColouredOutline) {
     }
     const int m = DoodleboldStyle::frameMargin();
     EXPECT_EQ(img.pixelColor(150, m), Theme::color(Token::Border));
-    EXPECT_EQ(img.pixelColor(m, 25), Theme::color(Token::Border));
+    EXPECT_EQ(img.pixelColor(m, test::px(25)), Theme::color(Token::Border));
     EXPECT_EQ(img.pixelColor(150, 0).alpha(), 0) << "the margin where the pointer resizes shows what is behind";
-    EXPECT_EQ(img.pixelColor(150, 20), Theme::color(Token::Surface)) << "the header is the top of a card";
+    EXPECT_EQ(img.pixelColor(150, test::px(20)), Theme::color(Token::Surface)) << "the header is the top of a card";
     EXPECT_EQ(img.pixelColor(m + 1, m + 1).alpha(), 0) << "its corner is rounded";
 }

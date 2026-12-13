@@ -1,4 +1,5 @@
 #include "CrashStack.h"
+#include "ScreenshotSupport.h"
 #include "core/document/Document.h"
 #include "core/input/TabletStats.h"
 #include "ui/CanvasView.h"
@@ -17,6 +18,7 @@
 #include <QMdiSubWindow>
 #include <QPainter>
 #include <QRandomGenerator>
+#include <QStyle>
 #include <QUndoCommand>
 
 #include <algorithm>
@@ -393,12 +395,12 @@ struct LooseWindow {
     QMdiSubWindow* window = nullptr;
 
     LooseWindow() {
-        tabs.resize(900, 700);
+        tabs.resize(test::px(900), test::px(700));
         tabs.show();
         tabs.addDocument(newDoc());
         window = tabs.windowAt(0);
         window->showNormal();
-        window->setGeometry(100, 100, 400, 300);
+        window->setGeometry(test::px(100), test::px(100), test::px(400), test::px(300));
         QCoreApplication::processEvents();
     }
     QSize room() const { return tabs.area()->viewport()->size(); }
@@ -442,13 +444,15 @@ TEST(DocumentTabs, ACanvasWindowGoesHalfBehindThePanelsButKeepsItsButtonsIn) {
         EXPECT_TRUE(w.controlsShow()) << to.x() << ", " << to.y();
     }
     EXPECT_EQ(w.titleBar().right(), w.room().width() - 1) << "the buttons stop at the right edge";
-    w.window->move(w.room().width() - w.window->width(), w.room().height() - 60);
+    w.window->move(w.room().width() - w.window->width(), w.room().height() - test::px(60));
     QCoreApplication::processEvents();
     EXPECT_GT(w.window->geometry().bottom(), w.room().height()) << "only the title bar has to stay in: the rest may hang below";
 
     const auto dragBy = [&](QPoint by) {
-        // Near the title's start: the timeline buttons and the pill sit further right in the title bar.
-        const QPoint grab = QPoint(w.titleBar().left() + 24, w.titleBar().center().y()) - w.window->pos();
+        // Near the title's start: the timeline buttons and the pill sit further right in the title bar. Its middle as the
+        // window's own style makes it: these tests run without Doodlebold's theme, so the desktop's style draws the title bar.
+        const int titleMiddle = w.window->style()->pixelMetric(QStyle::PM_TitleBarHeight, nullptr, w.window) / 2;
+        const QPoint grab(w.titleBar().left() + test::px(24) - w.window->x(), titleMiddle);
         // The window chooses what a press does from where the pointer hovers, as on screen.
         QMouseEvent hover(QEvent::MouseMove, grab, w.window->mapToGlobal(grab), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
         QCoreApplication::sendEvent(w.window, &hover);

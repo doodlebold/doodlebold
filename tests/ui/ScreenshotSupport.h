@@ -7,6 +7,8 @@
 #include <QPixmap>
 #include <QString>
 
+#include <cmath>
+
 namespace doodlebold::test {
 
 // Screenshots of widgets for visual review. Tests always render them (so painting code runs), but only write PNGs
@@ -19,6 +21,20 @@ inline bool saveScreenshot(const QPixmap& shot, const QString& name) {
         return true;
     QDir().mkpath(dir);
     return shot.save(QDir(dir).filePath(name + QStringLiteral(".png")));
+}
+
+// A length a test reads off the 100 % design (a row's parts, a click's offset, a least size), at the UI size the run draws at
+// (DOODLEBOLD_TEST_UI_SIZE), rounded as the interface rounds it. At 100 % it is `design` itself.
+inline int px(int design) {
+    return Theme::scaled(design);
+}
+inline double pxF(double design) {
+    return Theme::scaledF(design);
+}
+// A count of pixels in an area read off the 100 % design (pixels that differ in a region), at the UI size: × the size squared.
+inline int pxArea(int design) {
+    const double scale = Theme::scaledF(1.0);
+    return int(std::lround(design * scale * scale));
 }
 
 inline void applyTheme() {

@@ -251,7 +251,7 @@ TEST_F(DialogGlassTest, TheStyleSheetMakesGlassDialogsTranslucent) {
 
 TEST_F(DialogGlassTest, EveryDialogKeepsTheMenusPaddingRoundItsContent) {
     const int pad = Theme::metric(Theme::Metric::DialogPadding);
-    EXPECT_EQ(pad, 16) << "the menu's padding (4) and its items' left padding (12)";
+    EXPECT_EQ(pad, test::px(4) + test::px(12)) << "the menu's padding (4) and its items' left padding (12)";
     for (const Named& d : dialogs()) {
         std::unique_ptr<QDialog> dialog(d.make());
         ASSERT_NE(dialog->layout(), nullptr) << d.name;

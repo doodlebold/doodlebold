@@ -60,7 +60,7 @@ protected:
     }
     void open() {
         window = std::make_unique<MainWindow>();
-        window->resize(1400, 900);
+        window->resize(test::px(1400), test::px(900));
         window->show();
         settle();
     }

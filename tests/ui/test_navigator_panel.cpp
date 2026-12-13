@@ -204,7 +204,7 @@ TEST(NavigatorPanel, PreviewMappingKeepsAspectRatioAndCentres) {
     Rig r(QSize(1200, 600));
     const QWidget* preview = r.find<QWidget>("navigatorPreview");
     ASSERT_NE(preview, nullptr);
-    EXPECT_GE(preview->minimumHeight(), 140);
+    EXPECT_GE(preview->minimumHeight(), test::px(140));
 
     const QPointF topLeft = r.panel.documentToPreview(QPointF(0, 0));
     const QPointF bottomRight = r.panel.documentToPreview(QPointF(1200, 600));

@@ -114,9 +114,9 @@ TEST_F(AboutTest, TheIconIsLargerAndCentredBesideTheText) {
     const auto* icon = dialog.findChild<QLabel*>(QStringLiteral("aboutIcon"));
     const auto* version = dialog.findChild<QLabel*>(QStringLiteral("aboutVersion"));
     ASSERT_TRUE(icon && version);
-    EXPECT_EQ(icon->pixmap().deviceIndependentSize().toSize(), QSize(93, 93));
+    EXPECT_EQ(icon->pixmap().deviceIndependentSize().toSize(), QSize(test::px(93), test::px(93)));
     EXPECT_TRUE(icon->alignment() & Qt::AlignVCenter);
-    EXPECT_GE(icon->height(), 93);
+    EXPECT_GE(icon->height(), test::px(93));
     EXPECT_LE(icon->geometry().top(), version->geometry().top()) << "the column runs from the top of the text";
 }
 

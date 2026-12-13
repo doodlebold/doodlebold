@@ -93,7 +93,7 @@ protected:
             return v;
         }());
         window = std::make_unique<MainWindow>();
-        window->resize(1400, 900);
+        window->resize(test::px(1400), test::px(900));
         window->show();
         settle();
     }
@@ -186,7 +186,7 @@ TEST_F(TimelapseUiTest, ANarrowCanvasWindowHidesHeaderItemsRatherThanCuttingThem
     EXPECT_TRUE(sawTheMark);
     EXPECT_TRUE(sawItGone);
 
-    sub->resize(700, 300);
+    sub->resize(test::px(700), test::px(300));
     settle();
     EXPECT_TRUE(mark->isVisibleTo(sub)) << "it comes back with the room";
 }
@@ -209,7 +209,7 @@ TEST_F(TimelapseUiTest, TheMarkSitsAtTheRightEndOfTheHeaderJustLeftOfTheWindowBu
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("timelapse_rec_mark")));
     QMdiSubWindow* restored = window->tabs()->windowAt(0);
     restored->showNormal();
-    restored->resize(700, 500);
+    restored->resize(test::px(700), test::px(500));
     settle();
     const int rightEnd = restored->width() - margin - (6 + 3 * (DoodleboldStyle::kButtonSize + DoodleboldStyle::kButtonGap));
     EXPECT_LT(mark->geometry().right(), rightEnd);
@@ -613,7 +613,7 @@ TEST_F(ExportTimelapseDialogTest, HasTwoColumnsAndExportIsTheRightmostDefaultBut
     dialog.show();
     settle();
     auto* preview = child<QLabel>(&dialog, "timelapsePreview");
-    EXPECT_EQ(preview->size(), QSize(560, 400));
+    EXPECT_EQ(preview->size(), QSize(test::px(560), test::px(400)));
     auto* cards = child<QWidget>(&dialog, "timelapseLength");
     EXPECT_GT(cards->mapTo(&dialog, QPoint(0, 0)).x(), preview->geometry().right()) << "the length is in the right column";
     auto* full = child<QAbstractButton>(&dialog, "timelapseFullLength");
@@ -766,8 +766,8 @@ TEST_F(ExportTimelapseDialogTest, TheScrubberShowsThePictureAtThatStep) {
     const QImage finished = preview->pixmap().toImage();
     EXPECT_NE(empty, finished);
     EXPECT_EQ(dialog.previewedSize(), QSize(2000, 1000));
-    EXPECT_LE(finished.width(), 560);
-    EXPECT_LE(finished.height(), 400);
+    EXPECT_LE(finished.width(), test::px(560));
+    EXPECT_LE(finished.height(), test::px(400));
     const auto hasRed = [](const QImage& image) {
         for (int y = 0; y < image.height(); ++y) {
             for (int x = 0; x < image.width(); ++x) {
@@ -867,9 +867,9 @@ TEST_F(TimelapseUiTest, TimelapseReplayPlaysTheRecordingInTheCanvasWindowAndDone
     EXPECT_LE(badge->geometry().bottom(), DoodleboldStyle::kTitleBarHeight) << "in the header, not over the canvas";
     auto* bar = replay->findChild<QWidget*>(QStringLiteral("replayBar"));
     ASSERT_TRUE(bar);
-    EXPECT_EQ(bar->width(), 640);
+    EXPECT_EQ(bar->width(), test::px(640));
     EXPECT_NEAR(bar->geometry().center().x(), replay->width() / 2, 1);
-    EXPECT_EQ(replay->height() - bar->geometry().bottom() - 1, 18);
+    EXPECT_EQ(replay->height() - bar->geometry().bottom() - 1, test::px(18));
     auto* play = replay->findChild<QPushButton*>(QStringLiteral("replayPlay"));
     auto* scrubber = replay->findChild<QSlider*>(QStringLiteral("replayScrubber"));
     auto* clock = replay->findChild<QLabel*>(QStringLiteral("replayClock"));
@@ -990,13 +990,13 @@ TEST_F(TimelapseUiTest, TheReplayFollowsItsWindowAndEndsWhenAnotherCanvasComesTo
     ASSERT_TRUE(window->startReplay(first));
     QMdiSubWindow* sub = window->tabs()->windowAt(0);
     sub->showNormal();
-    sub->resize(700, 520);
+    sub->resize(test::px(700), test::px(520));
     settle();
     TimelapseReplayView* replay = window->tabs()->replayOf(first);
     ASSERT_TRUE(replay);
     EXPECT_EQ(replay->geometry(), window->tabs()->canvasAt(0)->geometry()) << "covers the canvas wherever the window puts it";
     auto* bar = replay->findChild<QWidget*>(QStringLiteral("replayBar"));
-    EXPECT_LE(bar->width(), 640);
+    EXPECT_LE(bar->width(), test::px(640));
     EXPECT_GE(bar->geometry().left(), 0);
     EXPECT_LE(bar->geometry().right(), replay->width());
     window->tabs()->setCurrentIndex(1);

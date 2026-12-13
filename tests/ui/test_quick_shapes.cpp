@@ -1,3 +1,4 @@
+#include "ScreenshotSupport.h"
 #include "core/document/Document.h"
 #include "core/input/TabletStats.h"
 #include "core/paint/QuickShape.h"
@@ -363,16 +364,25 @@ TEST(QuickShapesAdjust, ClickingThePillDoesNotEndTheShape) {
 TEST(QuickShapesAdjust, ThePillSitsCentredAtTheTopAndNarrowsOnASmallCanvas) {
     Rig r;
     r.adjustCircle();
+    // The canvas with the room it has at 100 % for the pill, which follows the UI size (the canvas's own pixels don't).
+    const QSize roomy(test::px(800), test::px(600));
+    if (r.canvas.size() != roomy) {
+        const QSize before = r.canvas.size();
+        r.canvas.resize(roomy);
+        QResizeEvent grown(roomy, before);
+        QCoreApplication::sendEvent(&r.canvas, &grown);
+    }
     const QRect wide = r.pill()->geometry();
-    EXPECT_EQ(wide.top(), 12);
+    EXPECT_EQ(wide.top(), test::px(12));
     EXPECT_NEAR(wide.center().x(), r.canvas.width() / 2, 1);
     const QSize wideSize = r.canvas.size();
-    r.canvas.resize(420, 300);
-    QResizeEvent resized(QSize(420, 300), wideSize);  // a canvas never shown gets none by itself
+    const QSize narrow(test::px(420), test::px(300));
+    r.canvas.resize(narrow);
+    QResizeEvent resized(narrow, wideSize);  // a canvas never shown gets none by itself
     QCoreApplication::sendEvent(&r.canvas, &resized);
     EXPECT_LT(r.pill()->width(), wide.width());
-    EXPECT_LE(r.pill()->width(), 420);
-    EXPECT_NEAR(r.pill()->geometry().center().x(), 210, 1);
+    EXPECT_LE(r.pill()->width(), narrow.width());
+    EXPECT_NEAR(r.pill()->geometry().center().x(), narrow.width() / 2, 1);
 }
 
 TEST(QuickShapesPen, APenSnapsWithItsPressureAndThePillIsLeftToTheMouse) {
