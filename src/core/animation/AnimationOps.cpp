@@ -845,6 +845,62 @@ EditResult<> moveFrameGroups(DocumentState& s, const std::vector<FrameMove>& mov
     return changed ? Failure{} : Failure::failure(EditError::NoChange);
 }
 
+namespace {
+
+// The frames named by `from` (each track's in order, the lower tracks first), taken out of their tracks.
+std::vector<AnimationFrame> takeFrames(Animation& a, const std::vector<FrameMove>& from) {
+    std::vector<FrameMove> sorted = from;
+    std::ranges::sort(sorted, {}, &FrameMove::track);
+    std::vector<AnimationFrame> out;
+    for (FrameMove& m : sorted) {
+        AnimationTrack& t = a.tracks[static_cast<std::size_t>(m.track)];
+        std::ranges::sort(m.frames);
+        m.frames.erase(std::ranges::unique(m.frames).begin(), m.frames.end());
+        for (const int f : m.frames)
+            out.push_back(std::move(t.frames[static_cast<std::size_t>(f)]));
+        for (const int f : std::views::reverse(m.frames))
+            t.frames.erase(t.frames.begin() + f);
+    }
+    return out;
+}
+
+bool drawnAndValid(const Animation& a, const FrameMove& m) {
+    if (m.track < 0 || m.track >= a.trackCount() || !a.tracks[static_cast<std::size_t>(m.track)].isDrawn())
+        return false;
+    const int count = a.tracks[static_cast<std::size_t>(m.track)].frameCount();
+    return std::ranges::all_of(m.frames, [count](int f) { return f >= 0 && f < count; });
+}
+
+}
+
+EditResult<> moveFramesToTrack(DocumentState& s, const std::vector<FrameMove>& from, int track, int to) {
+    Animation& a = s.animation;
+    if (!validTrack(s, track) || !a.tracks[static_cast<std::size_t>(track)].isDrawn() ||
+        !std::ranges::all_of(from, [&](const FrameMove& m) { return drawnAndValid(a, m); }))
+        return Failure::failure(EditError::NoSuchTrack);  // the video track's pictures belong to its video
+    if (std::ranges::all_of(from, [](const FrameMove& m) { return m.frames.empty(); }))
+        return Failure::failure(EditError::NoSuchFrame);
+    const auto locked = [&](int t) { return a.tracks[static_cast<std::size_t>(t)].locked; };
+    if (locked(track) || std::ranges::any_of(from, [&](const FrameMove& m) { return locked(m.track); }))
+        return Failure::failure(EditError::TrackLocked);
+    for (AnimationTrack& t : a.tracks)
+        stashTrack(s, t);
+    const int targetId = a.tracks[static_cast<std::size_t>(track)].id;
+    std::vector<AnimationFrame> moving = takeFrames(a, from);
+    const int firstId = moving.front().id;
+    AnimationTrack& target = a.tracks[static_cast<std::size_t>(track)];
+    to = std::clamp(to, 0, target.frameCount());
+    target.frames.insert(target.frames.begin() + to, std::make_move_iterator(moving.begin()), std::make_move_iterator(moving.end()));
+    std::erase_if(a.tracks, [](const AnimationTrack& t) { return t.isDrawn() && t.frames.empty(); });  // emptied: they go
+    if (shownTracks(a) == 0)
+        return Failure::failure(EditError::LastShownTrack);
+    a.currentTrack = a.indexOfTrack(targetId);
+    a.beat = currentTrack(s).startBeat(currentTrack(s).indexOfFrame(firstId));
+    install(s);
+    chooseTrackLayer(s);
+    return {};
+}
+
 EditResult<int> addTrack(DocumentState& s) {
     ensureFrames(s);
     Animation& a = s.animation;

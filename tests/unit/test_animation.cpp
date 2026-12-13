@@ -1486,3 +1486,64 @@ TEST(AnimationFile, HoldAlwaysSurvivesSaving) {
     EXPECT_FALSE(frameOf(back, 0, 1).holdAlways);
 }
 
+namespace {
+
+std::vector<int> frameIds(const Document& doc, int track) {
+    std::vector<int> out;
+    for (const AnimationFrame& f : doc.animation().tracks[static_cast<std::size_t>(track)].frames)
+        out.push_back(f.id);
+    return out;
+}
+
+}
+
+// Frames dragged onto another track move there with their layers and holds; a track left without frames goes, and one undo
+// brings it back.
+TEST(AnimationTracks, FramesMovedOntoAnotherTrackGoThereAndAnEmptiedTrackGoes) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoTracks(doc);  // the lower track: red, green; the upper one: blue in a corner
+    const std::vector<int> lower = frameIds(doc, 0), upper = frameIds(doc, 1);
+    ASSERT_TRUE(doc.goToCell(0, 1));
+    ASSERT_TRUE(doc.changeHold({1}, +1));
+    ASSERT_TRUE(doc.moveFramesToTrack({{0, {1}, 0}}, 1, 1));  // the green frame after the blue one
+    EXPECT_EQ(frameIds(doc, 0), std::vector<int>{lower[0]});
+    EXPECT_EQ(frameIds(doc, 1), (std::vector<int>{upper[0], lower[1]}));
+    EXPECT_EQ(doc.animation().tracks[1].holdOf(1), 2);
+    EXPECT_EQ(doc.currentTrack(), 1);
+    EXPECT_EQ(doc.beat(), 1);  // on the moved frame
+    EXPECT_EQ(shown(doc, 20, 20), QColor(Qt::green).rgba());
+    EXPECT_EQ(doc.animation().trackOfLayer(doc.currentLayerId()), 1);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(frameIds(doc, 0), lower);
+    EXPECT_EQ(frameIds(doc, 1), upper);
+
+    // The upper track's only frame and the lower track's first, onto the lower track's start: the upper track goes.
+    ASSERT_TRUE(doc.moveFramesToTrack({{1, {0}, 0}, {0, {0}, 0}}, 0, 0));
+    ASSERT_EQ(doc.animation().trackCount(), 1);
+    EXPECT_EQ(frameIds(doc, 0), (std::vector<int>{lower[0], upper[0], lower[1]}));  // the lower track's first
+    ASSERT_TRUE(doc.undo());
+    ASSERT_EQ(doc.animation().trackCount(), 2);
+    EXPECT_EQ(doc.animation().tracks[1].name, QStringLiteral("Track 2"));
+    EXPECT_EQ(frameIds(doc, 1), upper);
+    ASSERT_TRUE(doc.redo());
+    EXPECT_EQ(doc.animation().trackCount(), 1);
+    ASSERT_TRUE(doc.undo());
+
+    // A locked track refuses, as other edits do, and so does the video's track.
+    ASSERT_TRUE(doc.setTrackLocked(0, true));
+    EXPECT_EQ(doc.moveFramesToTrack({{1, {0}, 0}}, 0, 0).error(), EditError::TrackLocked);
+    EXPECT_EQ(doc.moveFramesToTrack({{0, {0}, 0}}, 1, 0).error(), EditError::TrackLocked);
+    ASSERT_TRUE(doc.setTrackLocked(0, false));
+    VideoReference v;
+    v.path = QStringLiteral("/videos/walk.mp4");
+    v.sourceSize = QSize(32, 32);
+    v.sourceFps = 12;
+    v.seconds = 0.5;
+    v.fps = 12;
+    ASSERT_TRUE(doc.setVideo(v, false));
+    const int video = doc.animation().videoTrack();
+    ASSERT_GE(video, 0);
+    const int top = doc.animation().trackCount() - 1;
+    EXPECT_EQ(doc.moveFramesToTrack({{top, {0}, 0}}, video, 0).error(), EditError::NoSuchTrack);
+    EXPECT_EQ(doc.moveFramesToTrack({{video, {0}, 0}}, top, 0).error(), EditError::NoSuchTrack);
+}

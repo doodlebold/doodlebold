@@ -169,6 +169,7 @@ public:
     EditResult<> moveFrames(const std::vector<int>& frames, int to);
     // Frames of several tracks at once; with the same non-zero mergeKey as the clips moved in the same drag, one undo step.
     EditResult<> moveFrameGroups(const std::vector<animation_ops::FrameMove>& moves, int mergeKey = 0);
+    EditResult<> moveFramesToTrack(const std::vector<animation_ops::FrameMove>& from, int track, int to, int mergeKey = 0);
     EditResult<int> addTrack();
     EditResult<int> duplicateTrack(int track);
     EditResult<> setPlayRange(int start, int end);

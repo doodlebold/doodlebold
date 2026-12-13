@@ -238,7 +238,9 @@ private:
     void startClipGroup();
     // Where each track's selected frames go when the drag has gone `dx` from where it started.
     std::vector<animation_ops::FrameMove> frameMoves(int dx) const;
-    void finishMove(const QPoint& pos);
+    int dropTrack(const QPoint& pos) const;
+    animation_ops::FrameMove trackDrop(const QPoint& pos) const;
+    void finishMove(const QPoint& pos, bool acrossTracks);
     void updateHold(const QPoint& pos);
     int snapClipStart(const SoundClip& clip, int start, const std::set<int>& moving) const;
     void updateSound(const QPoint& pos);

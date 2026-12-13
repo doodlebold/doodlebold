@@ -1182,6 +1182,10 @@ EditResult<> Document::moveFrameGroups(const std::vector<animation_ops::FrameMov
     return apply(tr("Move Frames"), [&](DocumentState& s) { return animation_ops::moveFrameGroups(s, moves); }, mergeKey);
 }
 
+EditResult<> Document::moveFramesToTrack(const std::vector<animation_ops::FrameMove>& from, int track, int to, int mergeKey) {
+    return apply(tr("Move Frames"), [&](DocumentState& s) { return animation_ops::moveFramesToTrack(s, from, track, to); }, mergeKey);
+}
+
 EditResult<> Document::setPlayback(double fps, bool loop) {
     return apply(tr("Timeline Settings"), [=](DocumentState& s) { return animation_ops::setPlayback(s, fps, loop); });
 }

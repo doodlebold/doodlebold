@@ -2721,3 +2721,44 @@ TEST_F(TimelineUiTest, HoldAlwaysIsOfferedOnALastFrameAndReachesTheEnd) {
     EXPECT_EQ(doc->animation().tracks[1].frames[0].hold, 3);
 }
 
+namespace {
+
+std::vector<int> frameIdsOf(const Document* doc, int track) {
+    std::vector<int> out;
+    for (const AnimationFrame& f : doc->animation().tracks[static_cast<std::size_t>(track)].frames)
+        out.push_back(f.id);
+    return out;
+}
+
+}
+
+// A frame, or several chosen, dragged onto another track's row move there; a track left with none goes.
+TEST_F(TimelineUiTest, FramesDraggedOntoAnotherTracksRowMoveThere) {
+    showTimeline();
+    frames(2);
+    use(panel(), "timelineAddTrackButton");
+    settle();
+    const std::vector<int> lower = frameIdsOf(doc, 0), upper = frameIdsOf(doc, 1);
+    const auto drag = [&](const QPoint& grab, const QPoint& drop) {
+        press(strip(), grab);
+        move(strip(), grab + QPoint(20, 0));
+        move(strip(), drop);
+        release(strip(), drop);
+        settle();
+    };
+    // The lower track's second frame onto the upper track, after its frame.
+    click(strip(), strip()->cellRect(0, 1).center());
+    drag(strip()->cellRect(0, 1).center(), QPoint(strip()->cellRect(1, 0).right() + 3, strip()->cellRect(1, 0).center().y()));
+    EXPECT_EQ(frameIdsOf(doc, 0), std::vector<int>{lower[0]});
+    EXPECT_EQ(frameIdsOf(doc, 1), (std::vector<int>{upper[0], lower[1]}));
+
+    // Both of the upper track's frames, chosen together, onto the lower track's start: the upper track goes.
+    click(strip(), strip()->cellRect(1, 0).center());
+    click(strip(), strip()->cellRect(1, 1).center(), Qt::ShiftModifier);
+    ASSERT_EQ(panel()->selectedFrames(), (std::vector<int>{0, 1}));
+    drag(strip()->cellRect(1, 0).center(), QPoint(strip()->cellRect(0, 0).left() + 2, strip()->cellRect(0, 0).center().y()));
+    ASSERT_EQ(doc->animation().trackCount(), 1);
+    EXPECT_EQ(frameIdsOf(doc, 0), (std::vector<int>{upper[0], lower[1], lower[0]}));
+    ASSERT_TRUE(doc->undo());
+    EXPECT_EQ(doc->animation().trackCount(), 2);
+}

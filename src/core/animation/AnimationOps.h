@@ -75,6 +75,11 @@ struct FrameMove {
     int to = 0;
 };
 EditResult<> moveFrameGroups(DocumentState& s, const std::vector<FrameMove>& moves);
+// Frames dragged onto another drawn track: moved there, not copied, with their own layers and holds, to index `to` among the
+// frames of `track` that stay, in their order (a lower track's first). A track left without frames goes. The moved frames'
+// track becomes current, the playhead on the first of them. TrackLocked if any of the tracks is locked; NoSuchTrack if any
+// isn't a drawn track; LastShownTrack if only hidden drawn tracks would be left; NoSuchFrame with no frames.
+EditResult<> moveFramesToTrack(DocumentState& s, const std::vector<FrameMove>& from, int track, int to);
 
 // + Track: a frames track above the current track, one frame with one empty layer; it becomes current. Returns its index.
 EditResult<int> addTrack(DocumentState& s);
