@@ -645,8 +645,10 @@ void MainWindow::showOptions(bool atMemory) {
     if (CanvasView* canvas = m_tabs->currentCanvas())
         dlg->showGraphicsChoice(canvas->fastZoomedOut());
     connect(dlg, &QDialog::accepted, this, [this, dlg] {
-        // The size a choice draws at: Automatic's is this screen's.
-        const auto drawnAt = [this](const AppOptions::Values& v) { return v.automaticUiSize ? ui_size::automatic(screen()) : v.uiSize; };
+        // The size a choice draws at: Automatic's is the primary screen's, as at start.
+        const auto drawnAt = [](const AppOptions::Values& v) {
+            return v.automaticUiSize ? ui_size::automatic(QGuiApplication::primaryScreen()) : v.uiSize;
+        };
         const int before = drawnAt(m_options->values());
         m_options->setValues(dlg->values());
         // Changed, and not back to the size this run is drawn at, which needs no restart.
