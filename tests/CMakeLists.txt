@@ -146,7 +146,7 @@ target_compile_definitions(doodlebold_ui_tests PRIVATE DOODLEBOLD_FIXTURE_DIR="$
 # The offscreen screens the UI tests run on, copied into the build folder: DOODLEBOLD_TEST_SCREEN names one (the tests' main),
 # and nothing then reads the source tree.
 set(ui_screens "${CMAKE_CURRENT_BINARY_DIR}/screens")
-foreach(screen desktop-1920x1080 laptop-1280x720-at-150)
+foreach(screen desktop-1920x1080 desktop-2880x1620 laptop-1280x720-at-150)
   configure_file(fixtures/screens/${screen}.json "${ui_screens}/${screen}.json" COPYONLY)
 endforeach()
 target_compile_definitions(doodlebold_ui_tests PRIVATE DOODLEBOLD_SCREENS_DIR="${ui_screens}")
@@ -171,6 +171,21 @@ file(MAKE_DIRECTORY "${home}")
 add_test(NAME doodlebold_ui_small_display COMMAND doodlebold_ui_tests --gtest_filter=SmallDisplay.*)
 set_tests_properties(doodlebold_ui_small_display PROPERTIES LABELS ui FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]" ENVIRONMENT
   "QT_QPA_PLATFORM=offscreen;DOODLEBOLD_TEST_SCREEN=laptop-1280x720-at-150.json;DOODLEBOLD_TEST_UI_SIZE=75;DOODLEBOLD_UI_SHARD=small-display;HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
+# The suites whose layouts follow the UI size most, again at 75 % on a 1920 x 1080 screen and at 150 % on a 2880 x 1620 one (as
+# large for that size as 1920 x 1080 is at 100 %): the ones that found the faults a size other than 100 % brings.
+set(ui_size_suites "UiSize.*:Theme.*:DoodleboldStyle.*:LayerPanel.*:ColorPanelTest.*:PanelSizesTest.*:ColorCardTest.*")
+string(APPEND ui_size_suites ":WindowMarginsTest.*:MenuBarItems.*:DocumentTabs.*:DialogGlassTest.*:Toast.*:AboutTest.*")
+string(APPEND ui_size_suites ":NavigatorPanel.*:BrushResourceRowsTest.*")
+string(APPEND ui_size_suites ":QuickShapesAdjust.*:CanvasSizeDialogs.*:PanelLayoutTest.*:PanelDividerTest.*")
+foreach(size_screen "75;desktop-1920x1080" "150;desktop-2880x1620")
+  list(GET size_screen 0 size)
+  list(GET size_screen 1 screen)
+  set(home "${CMAKE_CURRENT_BINARY_DIR}/ui-at-${size}")
+  file(MAKE_DIRECTORY "${home}")
+  add_test(NAME doodlebold_ui_at_${size} COMMAND doodlebold_ui_tests --gtest_filter=${ui_size_suites})
+  set_tests_properties(doodlebold_ui_at_${size} PROPERTIES LABELS ui ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;DOODLEBOLD_TEST_SCREEN=${screen}.json;DOODLEBOLD_TEST_UI_SIZE=${size};DOODLEBOLD_UI_SHARD=at-${size};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
+endforeach()
 
 if(DOODLEBOLD_BUILD_BENCHES)
   add_executable(doodlebold_transform_bench ui/transform_bench.cpp)
