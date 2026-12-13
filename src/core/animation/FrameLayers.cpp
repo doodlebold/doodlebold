@@ -100,6 +100,15 @@ FrameLease FrameLayers::read() const {
     return nodes;
 }
 
+QImage FrameLayers::previewImage() const {
+    std::shared_ptr<const FramePreview> preview;
+    {
+        const std::scoped_lock lock(m_mutex);
+        preview = m_preview;
+    }
+    return preview ? preview->image() : QImage();
+}
+
 bool FrameLayers::inMemory() const {
     const std::scoped_lock lock(m_mutex);
     return liveNodes() != nullptr;

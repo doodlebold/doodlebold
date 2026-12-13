@@ -2,12 +2,15 @@
 
 #include "core/animation/FrameTileCodec.h"
 #include "core/document/UndoTileCodec.h"
+#include "core/io/JpegCodec.h"
+#include "core/layers/Compositor.h"
 #include "core/io/RunFolder.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/util/ParallelFor.h"
 #include "core/util/StrokesPainting.h"
 #include "core/util/ThreadPriority.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
@@ -156,6 +159,44 @@ bool unpackTile(const std::vector<std::uint8_t>& packed, bool eightBit, Tile& in
                     : undo_codec::unpack(packed.data(), packed.size(), into);
 }
 
+// The canvas's size, from the first layer that has one (folders have none of their own).
+QSize canvasOf(const FrameNodes& nodes) {
+    std::vector<const LayerNode*> layers;
+    walk(nodes, layers);
+    for (const LayerNode* n : layers)
+        if (!n->pixels.size().isEmpty())
+            return n->pixels.size();
+    return {};
+}
+
+bool opaque(const QImage& picture) {
+    constexpr int kAlphaByte = 3;  // of a pixel of RGBA8888
+    constexpr uchar kOpaque = 0xff;
+    for (int y = 0; y < picture.height(); ++y) {
+        const uchar* row = picture.constScanLine(y);
+        for (int x = 0; x < picture.width(); ++x)
+            if (row[x * 4 + kAlphaByte] != kOpaque)
+                return false;
+    }
+    return true;
+}
+
+// A batch's bytes, from RAM or from its file.
+std::vector<std::uint8_t> bytesOf(FrameStoreBatch& batch) {
+    QString file;
+    {
+        const std::scoped_lock lock(batch.mutex);
+        if (batch.file.isEmpty())
+            return batch.bytes;
+        file = batch.file;  // once written a batch stays in its file
+    }
+    QFile in(file);
+    if (!in.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray all = in.readAll();
+    return {all.begin(), all.end()};
+}
+
 // The packed bytes of `tiles`, from RAM or from their files: each file opened once.
 std::vector<std::vector<std::uint8_t>> packedBytesOf(const std::vector<StoredTile*>& tiles) {
     std::vector<std::vector<std::uint8_t>> out(tiles.size());
@@ -190,7 +231,7 @@ std::vector<std::vector<std::uint8_t>> packedBytesOf(const std::vector<StoredTil
 
 FrameStore::FrameStore(const QString& root)
     : m_folder(std::make_shared<FrameStoreFolder>()), m_counts(std::make_shared<FrameStoreCounts>()),
-      m_writer(&FrameStore::writerLoop, this) {
+      m_previewCounts(std::make_shared<FrameStoreCounts>()), m_writer(&FrameStore::writerLoop, this) {
     run_folder::Opened run = run_folder::open(root);
     m_folder->path = run.path;
     m_folder->lock = std::move(run.lock);
@@ -240,6 +281,10 @@ std::int64_t FrameStore::packedBytes() const {
 
 std::int64_t FrameStore::diskBytes() const {
     return m_counts->disk;
+}
+
+std::int64_t FrameStore::previewBytes() const {
+    return m_previewCounts->ram;
 }
 
 void FrameStore::setShared(std::shared_ptr<FrameStore> store) {
@@ -431,9 +476,11 @@ void FrameStore::packNow(const FrameHandle& handle) {
     std::shared_ptr<const PackedFrame> packed = pack(*nodes);
     if (!packed)
         return;  // miniz failed: the frame stays in memory
+    std::shared_ptr<const FramePreview> preview = makePreview(*nodes);  // from the tiles while they are in memory
     {
         const std::scoped_lock lock(handle->m_mutex);
         handle->m_packed = std::move(packed);
+        handle->m_preview = std::move(preview);
     }
     {
         const std::scoped_lock lock(m_mutex);
@@ -618,9 +665,77 @@ void FrameStore::writeToDisk(const std::shared_ptr<FrameStoreBatch>& batch) {
         return;
     }
     batch->file = path;
-    m_counts->ram -= batch->size;
-    m_counts->disk += batch->size;
+    batch->counts->ram -= batch->size;
+    batch->counts->disk += batch->size;
     std::vector<std::uint8_t>().swap(batch->bytes);
+}
+
+QImage FramePreview::image() const {
+    const std::vector<std::uint8_t> data = bytesOf(*bytes);
+    if (data.empty())
+        return {};
+    if (jpeg)
+        return QImage::fromData(data.data(), int(data.size()), "JPEG").convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    const QByteArray pixels = qUncompress(data.data(), qsizetype(data.size()));
+    QImage out(size, QImage::Format_RGBA8888_Premultiplied);
+    if (out.isNull() || pixels.size() != out.sizeInBytes())
+        return {};
+    std::memcpy(out.bits(), pixels.constData(), std::size_t(pixels.size()));
+    return out;
+}
+
+// JPEG for an opaque frame when it is the smaller (a drawn frame on a filled layer, a picture from a video), else the pixels
+// deflated, which keep the transparency that compositing tracks over one another needs.
+std::shared_ptr<const FramePreview> FrameStore::makePreview(const FrameNodes& nodes) {
+    const QSize canvas = canvasOf(nodes);
+    if (canvas.isEmpty())
+        return nullptr;
+    std::vector<const LayerNode*> top;
+    for (const LayerNode& n : nodes)
+        top.push_back(&n);
+    const int longSide = std::max(1, std::min(kPreviewLongSide, std::max(canvas.width(), canvas.height()) / kPreviewDivisor));
+    const QImage picture = Compositor::flatten(top, canvas).thumbnail(longSide);
+    QByteArray encoded = qCompress(picture.constBits(), picture.sizeInBytes(), kPreviewDeflateLevel);
+    bool jpeg = false;
+    if (opaque(picture)) {
+        io::JpegSettings settings;
+        settings.quality = kPreviewJpegQuality;
+        if (const auto made = io::encodeJpeg(picture, settings); made && made.value().size() < encoded.size()) {
+            encoded = made.value();
+            jpeg = true;
+        }
+    }
+    auto bytes = std::make_shared<FrameStoreBatch>();
+    bytes->folder = m_folder;
+    bytes->counts = m_previewCounts;
+    bytes->bytes.assign(encoded.begin(), encoded.end());
+    bytes->size = encoded.size();
+    m_previewCounts->ram += bytes->size;
+    keepPreviewsWithinRam(bytes);
+    auto preview = std::make_shared<FramePreview>();
+    preview->size = picture.size();
+    preview->jpeg = jpeg;
+    preview->bytes = std::move(bytes);
+    return preview;
+}
+
+void FrameStore::keepPreviewsWithinRam(const std::shared_ptr<FrameStoreBatch>& bytes) {
+    {
+        const std::scoped_lock lock(m_mutex);
+        m_previewsInRam.push_back(bytes);
+    }
+    while (m_previewCounts->ram > kPreviewBudget) {
+        std::shared_ptr<FrameStoreBatch> oldest;
+        {
+            const std::scoped_lock lock(m_mutex);
+            if (m_previewsInRam.empty())
+                return;
+            oldest = m_previewsInRam.front().lock();
+            m_previewsInRam.pop_front();
+        }
+        if (oldest)
+            writeToDisk(oldest);
+    }
 }
 
 FrameNodes FrameStore::unpack(const PackedFrame& packed, FrameStore* store, bool& failed) {

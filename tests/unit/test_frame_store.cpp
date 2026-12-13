@@ -376,3 +376,82 @@ TEST_F(FrameStoreTest, FramesKeptWholeGiveWayToABigBrush) {
     EXPECT_EQ(doc.projection().pixel(100, 100), QColor::fromHsv((kVideoFrames - 1) * 10, 200, 200).rgba());
     stroke_memory::usableOverride() = 0;
 }
+
+namespace {
+
+bool near(QColor a, QColor b) {
+    constexpr int kTolerance = 16;  // 8-bit steps: a preview is scaled down and drawn back up
+    return std::abs(a.red() - b.red()) <= kTolerance && std::abs(a.green() - b.green()) <= kTolerance &&
+           std::abs(a.blue() - b.blue()) <= kTolerance && std::abs(a.alpha() - b.alpha()) <= kTolerance;
+}
+
+QColor frameColour(int frame) {
+    return QColor::fromHsv(frame * 40, 255, 255);  // as animation() paints them
+}
+
+}
+
+TEST_F(FrameStoreTest, APreviewIsHalfTheCanvasCappedOnItsLongSide) {
+    std::vector<LayerNode> nodes;
+    nodes.push_back(paintedLayer(m_stack, 50));
+    const FrameHandle small = handleOf(std::move(nodes));
+    LayerStack wide(QSize(4000, 2000));
+    LayerNode n = wide.makeRaster(QStringLiteral("wide"));
+    n.pixels = TiledImage(QSize(4000, 2000));
+    n.pixels.fill(QRect(0, 0, 100, 100), Qt::red);
+    std::vector<LayerNode> wideNodes;
+    wideNodes.push_back(std::move(n));
+    const FrameHandle large = handleOf(std::move(wideNodes));
+    m_store->waitForWork();
+    EXPECT_EQ(small->previewImage().size(), QSize(128, 128));
+    EXPECT_EQ(large->previewImage().size(), QSize(FrameStore::kPreviewLongSide, FrameStore::kPreviewLongSide / 2));
+    EXPECT_GT(m_store->previewBytes(), 0);
+}
+
+TEST_F(FrameStoreTest, APreviewKeepsItsFramesTransparencyAndColours) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    m_store->waitForWork();
+    const QImage preview = frameHandle(doc, kFrames - 1)->previewImage();
+    ASSERT_FALSE(preview.isNull());
+    EXPECT_TRUE(near(preview.pixelColor(2, 2), frameColour(kFrames - 1)));
+    EXPECT_EQ(preview.pixelColor(100, 100).alpha(), 0);  // its track alone: transparent where nothing is drawn
+}
+
+TEST_F(FrameStoreTest, ACellOfAFrameOutOfMemoryComesFromItsPreview) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    const FrameHandle last = frameHandle(doc, kFrames - 1);
+    m_store->letGo(last);
+    constexpr int kCellHeight = 64;
+    const QImage cell = doc.cellThumbnail(0, kFrames - 1, kCellHeight);
+    EXPECT_FALSE(last->inMemory());  // not read back to make it
+    EXPECT_TRUE(near(cell.pixelColor(1, 1), frameColour(kFrames - 1)));
+    EXPECT_TRUE(near(cell.pixelColor(cell.width() - 2, cell.height() - 2), Qt::white));
+}
+
+TEST_F(FrameStoreTest, ScrubbingShowsPreviewsOfFramesOutOfMemoryAndReadsThemAtTheEnd) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    const FrameHandle last = frameHandle(doc, kFrames - 1);
+    m_store->letGo(last);
+    ASSERT_TRUE(doc.scrubTo(kFrames - 1));
+    EXPECT_EQ(doc.beat(), 0);  // the frames stay as they were
+    EXPECT_EQ(doc.shownBeat(), kFrames - 1);
+    EXPECT_FALSE(last->inMemory());
+    EXPECT_TRUE(near(doc.displayImage().pixelColor(4, 4), frameColour(kFrames - 1)));
+    doc.endScrub();
+    EXPECT_EQ(doc.beat(), kFrames - 1);
+    EXPECT_EQ(doc.shownBeat(), kFrames - 1);
+    EXPECT_EQ(doc.displayImage().pixelColor(4, 4).rgba(), frameColour(kFrames - 1).rgba());
+}
+
+TEST_F(FrameStoreTest, ScrubbingOverFramesInMemoryMovesThePlayheadAtOnce) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    ASSERT_TRUE(doc.scrubTo(FrameStore::kNearFrames));
+    EXPECT_EQ(doc.beat(), FrameStore::kNearFrames);
+    EXPECT_EQ(doc.displayImage().pixelColor(4, 4).rgba(), frameColour(FrameStore::kNearFrames).rgba());
+    doc.endScrub();
+    EXPECT_EQ(doc.beat(), FrameStore::kNearFrames);
+}

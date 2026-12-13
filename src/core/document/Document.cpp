@@ -54,6 +54,19 @@ QImage layerThumbnails(const std::vector<LayerNode>& nodes, const QSize& canvas,
     return out;
 }
 
+// A frame's preview drawn over the paper at the size layerThumbnails gives (TiledImage::thumbnail's: the canvas scaled so its long
+// side is `maxSide` at most).
+QImage previewThumbnail(const QImage& preview, const QSize& canvas, int maxSide, const QColor& paper) {
+    const double scale = std::min(1.0, double(maxSide) / std::max(canvas.width(), canvas.height()));
+    const QSize size(std::max(1, int(std::lround(canvas.width() * scale))), std::max(1, int(std::lround(canvas.height() * scale))));
+    QImage out(size, QImage::Format_RGBA8888_Premultiplied);
+    out.fill(paper);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawImage(out.rect(), preview);
+    return out;
+}
+
 std::atomic<int> s_undoSteps{Document::kUndoLimit};
 std::atomic<AppOptions::UndoPlace> s_undoPlace{AppOptions::UndoPlace::RamOnly};
 std::shared_ptr<UndoDisk> s_undoDisk;  // main thread only
@@ -1016,6 +1029,8 @@ void Document::restoreTiles(LayerId id, const TileMap& tiles) {
 }
 
 const QImage& Document::displayImage(const QRect& area) {
+    if (!m_scrubPicture.isNull())
+        return m_scrubPicture;
     if (!hasUnderlay())
         return m_projection.image(m_state.layers, area);
     return m_display.image(animation_ops::displayStack(m_state, m_videoNode, m_onions), area);
@@ -1106,6 +1121,80 @@ EditResult<> Document::goToBeat(int beat) {
 
 EditResult<> Document::goToCell(int track, int frame) {
     return movePlayhead([=](DocumentState& s) { return animation_ops::goToCell(s, track, frame); });
+}
+
+EditResult<> Document::scrubTo(int beat) {
+    if (m_painting)
+        return EditResult<>::failure(EditError::StrokeInProgress);
+    beat = std::max(0, beat);
+    if (inMemoryAt(beat)) {
+        const bool showed = m_scrubBeat >= 0;
+        m_scrubBeat = -1;
+        m_scrubPicture = QImage();
+        const EditResult<> moved = goToBeat(beat);
+        if (showed) {
+            m_display.invalidate(rect());
+            emit imageChanged(rect());
+            emit shownBeatChanged();
+        }
+        return moved;
+    }
+    if (beat == m_scrubBeat)
+        return EditResult<>::failure(EditError::NoChange);
+    m_scrubBeat = beat;
+    m_scrubPicture = previewPicture(beat);
+    emit imageChanged(rect());
+    emit shownBeatChanged();
+    return {};
+}
+
+void Document::endScrub() {
+    if (m_scrubBeat < 0)
+        return;
+    const int beat = std::exchange(m_scrubBeat, -1);
+    m_scrubPicture = QImage();
+    (void)goToBeat(beat);
+    m_display.invalidate(rect());
+    emit imageChanged(rect());
+    emit shownBeatChanged();
+}
+
+// Whether every shown track's frame at `beat` is in memory: in the stack, or kept by the frame store or someone using it.
+bool Document::inMemoryAt(int beat) const {
+    for (const AnimationTrack& t : m_state.animation.tracks) {
+        if (t.hidden || !t.hasFrames())
+            continue;
+        const int frame = t.frameAtBeat(beat);
+        const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
+        if (frame != t.current && handle && !handle->inMemory())
+            return false;
+    }
+    return true;
+}
+
+// What the canvas shows at `beat`, from each shown track's frame there, the lowest first: its layers where they are in memory,
+// else its preview drawn at the canvas's size. A frame without either yet shows nothing. Each track is flattened on its own, so
+// a blend mode over the tracks below shows as Normal until the frames are read (research, design part 3).
+QImage Document::previewPicture(int beat) const {
+    QImage out(size(), QImage::Format_RGBA8888_Premultiplied);
+    Compositor::renderDisplay(LayerStack(size()), rect(), m_state.background, &out);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const Animation& a = m_state.animation;
+    for (int i = 0; i < a.trackCount(); ++i) {
+        const AnimationTrack& t = a.tracks[static_cast<std::size_t>(i)];
+        if (t.hidden || !t.hasFrames())
+            continue;
+        const int frame = t.frameAtBeat(beat);
+        const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
+        if (frame == t.current || (handle && handle->inMemory())) {
+            const animation_ops::OwnLayers own = animation_ops::ownLayers(m_state, i, frame);
+            p.drawImage(0, 0, Compositor::flatten(own.nodes, size()).toImage());
+        } else if (handle) {
+            p.drawImage(rect(), handle->previewImage());
+        }
+    }
+    return out;
 }
 
 EditResult<int> Document::addTrack() {
@@ -1280,8 +1369,8 @@ QImage Document::cellThumbnail(int track, int frame, int height) const {
 std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int height) const {
     const QSize canvas = size();
     const int maxSide = std::max(1, height * std::max(canvas.width(), canvas.height()) / std::max(1, canvas.height()));
-    // A frame away from the playhead is read on the thread that makes the thumbnail, so the window never waits for the frame
-    // store to read one back.
+    // A frame away from the playhead is made from its preview where it has one, else read on the thread that makes the
+    // thumbnail, so the window never waits for the frame store to read one back.
     const Animation& a = m_state.animation;
     FrameHandle away;
     if (track >= 0 && track < a.trackCount()) {
@@ -1300,6 +1389,8 @@ std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int h
     return [nodes = std::move(nodes), away, take, canvas, maxSide, height, paper = m_state.background.paperColor()] {
         if (!away)
             return layerThumbnails(nodes, canvas, maxSide, height, paper);
+        if (const QImage preview = away->previewImage(); !preview.isNull())
+            return previewThumbnail(preview, canvas, maxSide, paper);
         std::vector<LayerNode> held;
         for (const LayerNode& n : *away->read())
             take(held, n);

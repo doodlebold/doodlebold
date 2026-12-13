@@ -2,6 +2,8 @@
 
 #include "core/layers/LayerStack.h"
 
+#include <QImage>
+
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -11,6 +13,7 @@ namespace doodlebold {
 
 class FrameStore;
 struct PackedFrame;
+struct FramePreview;
 
 using FrameNodes = std::vector<LayerNode>;
 // A frame's layers held in memory: whoever holds one keeps them there while using them (a composite, an export worker, the file
@@ -46,6 +49,8 @@ public:
     // Whether some of their tiles could not be read back from the store's files: those show transparent, and the frame must not
     // be saved as if they were (DoodleFormat refuses).
     bool damaged() const { return m_damaged; }
+    // Its preview (FramePreview), decoded; null until the store has made it, or without a store.
+    QImage previewImage() const;
 
 private:
     friend class FrameStore;
@@ -58,10 +63,11 @@ private:
     // The layers in memory, if anyone holds them.
     FrameLease liveNodes() const;
 
-    mutable std::mutex m_mutex;  // guards the three below; taken before any of the store's own locks, never after
+    mutable std::mutex m_mutex;  // guards the four below; taken before any of the store's own locks, never after
     mutable FrameLease m_resident;                 // held by the store while it keeps the layers in memory
     mutable std::weak_ptr<const FrameNodes> m_live;  // the layers in memory while anyone holds them: never two copies
     mutable std::shared_ptr<const PackedFrame> m_packed;  // set once packed, for its whole life: letting go again is free
+    mutable std::shared_ptr<const FramePreview> m_preview;  // made with the packing
     std::weak_ptr<FrameStore> m_store;
     mutable std::atomic<bool> m_damaged{false};
     std::vector<LayerId> m_ids;  // sorted

@@ -3,7 +3,9 @@
 #include "core/animation/FrameLayers.h"
 #include "core/raster/TiledImage.h"
 
+#include <QImage>
 #include <QObject>
+#include <QSize>
 #include <QString>
 
 #include <condition_variable>
@@ -40,6 +42,18 @@ struct PackedFrame {
     std::vector<Pixels> pixels;
 };
 
+// A frame's preview (research, design part 3): its own layers composited, its track alone with its transparency, at half the
+// canvas's size and at most kPreviewLongSide on the long side. Made once, with the handle's packing, so it is made again exactly
+// when the frame changes (a new handle). Used where reading the frame's layers back would be too slow: the timeline's cells and
+// scrubbing; never for onion skins, export, saving or anything a tool reads.
+struct FramePreview {
+    QSize size;          // px
+    bool jpeg = false;   // a JPEG, else its premultiplied 8-bit pixels deflated
+    std::shared_ptr<FrameStoreBatch> bytes;  // in RAM, or in the store's folder past kPreviewBudget
+    // Decoded: premultiplied RGBA8888, `size`; null if its bytes can't be read.
+    QImage image() const;
+};
+
 // Where the layers of frames away from the playhead go when memory is short (frames-off-memory research, design part 2): one
 // store for the whole program, as UndoDisk is for the undo steps, keeping frames in three tiers.
 //   1. In memory: those used most recently, up to the budget for frames kept whole (Options › Performance › Animation frames),
@@ -74,6 +88,20 @@ public:
     // How many threads pack one frame, at most, giving way to strokes: the same knee (undo packing of a 1080p video frame,
     // 8 threads: 10 to 15 ms, against 73 to 112 on one).
     static constexpr int kPackThreads = 8;
+    // A preview is half the canvas's size, its long side at most kPreviewLongSide px (the owner's answer of 2026-12-13: half, but
+    // capped, so a 16 000 px canvas doesn't make 8 000 px previews). 960 is half of 1080p's long side: playback, the use that
+    // needs them most, shows them at full canvas size, where a quarter was blurry (research); a 1080p frame's preview is 32 to
+    // 70 KB as JPEG.
+    static constexpr int kPreviewDivisor = 2;
+    static constexpr int kPreviewLongSide = 960;
+    // JPEG quality, 0 to 100, for an opaque frame's preview: the research's choice, 45 to 70 KB for a 1080p video frame.
+    static constexpr int kPreviewJpegQuality = 80;
+    // zlib's level for a preview's pixels: the fastest. A drawn frame's mostly transparent pixels deflate to about 35 KB anyway,
+    // and an opaque frame's are only kept when smaller than its JPEG.
+    static constexpr int kPreviewDeflateLevel = 1;
+    // Bytes of previews kept in RAM; past it the oldest go to the store's folder. A minute of grainy 1080p video's previews take
+    // about 100 MB (research), so this keeps some two and a half minutes' at hand.
+    static constexpr std::int64_t kPreviewBudget = std::int64_t(256) << 20;
 
     // Opens a run's folder under `root`; without one (it can't be made or locked) packed tiles all stay in RAM.
     explicit FrameStore(const QString& root);
@@ -91,6 +119,7 @@ public:
     std::int64_t wholeBytes() const;   // the tiles of the frames kept in memory, each counted once
     std::int64_t packedBytes() const;  // packed tiles kept in RAM
     std::int64_t diskBytes() const;    // packed tiles in the store's files
+    std::int64_t previewBytes() const;  // previews kept in RAM
 
     // The store new handles go to (FrameLayers::make); none: every frame stays in memory. The shared store's frames give way to
     // brushes (stroke_memory::setGivesWay): reclaimableBytes() and giveWay().
@@ -144,6 +173,8 @@ private:
     std::vector<TilePtr> packTiles(const std::vector<TilePtr>& fresh, const std::vector<TileSum>& sums,
                                    std::vector<std::shared_ptr<StoredTile>>& stored);
     void keepPackedWithinRam(const std::shared_ptr<FrameStoreBatch>& batch, bool toDisk);
+    std::shared_ptr<const FramePreview> makePreview(const FrameNodes& nodes);
+    void keepPreviewsWithinRam(const std::shared_ptr<FrameStoreBatch>& bytes);
     void writeToDisk(const std::shared_ptr<FrameStoreBatch>& batch);
     // The tiles of `packed` back in memory (shared with any frame that has them in memory already), as layers.
     // `failed` is set if any tile couldn't be read back: it is left out (transparent).
@@ -160,6 +191,7 @@ private:
 
     std::shared_ptr<FrameStoreFolder> m_folder;
     std::shared_ptr<FrameStoreCounts> m_counts;
+    std::shared_ptr<FrameStoreCounts> m_previewCounts;
 
     mutable std::mutex m_mutex;  // the rest up to the writer's
     std::list<Resident> m_lru;   // least recently used first
@@ -170,6 +202,7 @@ private:
     std::unordered_map<const Tile*, std::weak_ptr<StoredTile>> m_byAddress;
     std::size_t m_sweepAt = 0;  // m_byAddress's size at which entries of tiles gone are swept out
     std::deque<std::weak_ptr<FrameStoreBatch>> m_inRam;  // packed tiles kept in RAM, oldest first
+    std::deque<std::weak_ptr<FrameStoreBatch>> m_previewsInRam;  // previews kept in RAM, oldest first
     std::int64_t m_budget = 0;
     bool m_toldDiskFull = false;
     bool m_toldReadFailed = false;

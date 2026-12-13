@@ -253,6 +253,7 @@ void FrameStrip::setDocument(Document* doc) {
             relayout();
             videoPicturesChanged();
         });
+        connect(doc, &Document::shownBeatChanged, this, qOverload<>(&QWidget::update));  // a scrub showing previews
         connect(doc, &Document::currentFrameChanged, this, [this] {
             pruneSelection();
             const int id = m_doc->animation().frameId(m_doc->currentFrame());
@@ -1407,7 +1408,7 @@ void FrameStrip::paintLabels(QPainter& p, int track, const QRect& exposed) {
 // redesign asked for a more visible playhead), and with several tracks its beat lit faintly across them, to see which frame
 // of each is shown. With one, the current frame's outline says so, and a band would dim the drawing being worked on.
 void FrameStrip::paintPlayhead(QPainter& p) {
-    const int x = xOfBeat(m_doc->beat());
+    const int x = xOfBeat(m_doc->shownBeat());
     const int top = 0;
     const int bottom = std::max(slotRect(0).bottom(), height());
     if (trackCount() > 1) {

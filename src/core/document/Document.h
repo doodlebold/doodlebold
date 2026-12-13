@@ -104,7 +104,7 @@ public:
     void showStrokeBlocks(LayerId layer, int level, std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> blocks,
                           const QRect& area);
     void clearStrokeBlocks() { m_projection.clearStrokeBlocks(); }
-    bool hasUnderlay() const { return m_videoNode.has_value() || !m_onions.empty(); }
+    bool hasUnderlay() const { return m_videoNode.has_value() || !m_onions.empty() || !m_scrubPicture.isNull(); }
 
     QUndoStack* undoStack() { return &m_undo; }
     // Undo/redo, refused while a stroke runs (the brush is painting into the current tree).
@@ -154,6 +154,12 @@ public:
     EditResult<> goToFrame(int frame);
     EditResult<> goToBeat(int beat);
     EditResult<> goToCell(int track, int frame);
+    // The playhead dragged along the ruler. A beat whose frames are all in memory is gone to at once (goToBeat); one with a frame
+    // the frame store let go of shows from the frames' previews (FrameLayers::previewImage), its track over the lower ones,
+    // until endScrub() goes to it and reads them. Not undo steps.
+    EditResult<> scrubTo(int beat);
+    void endScrub();
+    int shownBeat() const { return m_scrubBeat >= 0 ? m_scrubBeat : beat(); }  // the beat the canvas shows
     EditResult<int> newFrame();
     EditResult<int> duplicateFrames(const std::vector<int>& frames);
     EditResult<> deleteFrames(const std::vector<int>& frames);
@@ -323,6 +329,7 @@ signals:
     void recordingChanged();
     void animationChanged();      // frames, holds, sounds, video or the timeline's view
     void currentFrameChanged(int frame);  // the current track's frame, the playhead or the current track changed
+    void shownBeatChanged();              // the beat the canvas shows (a scrub showing previews) changed
     // A stroke's brush was kept to `used` instead of `chosen` to fit the memory there is, or it ran out and stopped partway at
     // `size` (StrokeController; sizes in tenths of a pixel, as BrushSettings').
     void strokeLimited(int chosen, int used);
@@ -338,6 +345,8 @@ private:
     template <typename Op> auto apply(const QString& text, Op&& op, int mergeKey = 0, LayerId mergeLayer = kNoLayer);
     void installState(DocumentState s);
     void keepNearFrames();
+    bool inMemoryAt(int beat) const;
+    QImage previewPicture(int beat) const;
     void invalidate(const QRect& rect);
     void pushUndo(QUndoCommand* command);
     void keepUndoWithinMemory();
@@ -361,6 +370,8 @@ private:
     quint64 m_underlayKey = 0;  // the video picture and onion skins m_display was last composited with
     QImage m_videoPicture;
     std::vector<FrameLease> m_nearFrames;  // the frames near the playhead, held in memory (keepNearFrames)
+    int m_scrubBeat = -1;                   // while a scrub shows previews: its beat
+    QImage m_scrubPicture;                  // and what it shows
     bool m_playing = false;
     QUndoStack m_undo;
     ViewState m_view;
