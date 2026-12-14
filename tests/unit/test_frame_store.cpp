@@ -2,6 +2,7 @@
 #include "core/animation/FrameStore.h"
 #include "core/animation/FrameTileCodec.h"
 #include "core/document/Document.h"
+#include "core/io/ByteIO.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
 #include "core/io/FileLimits.h"
@@ -19,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <functional>
 #include <future>
 #include <random>
 #include <thread>
@@ -1159,6 +1161,157 @@ TEST_F(FrameStoreTest, ARecoveryCopyWritesFramesWholeWhoseSavedFileIsntAtItsPath
         if constexpr (DoodleFormat::kHoldsSavedFiles)
             expectWholeCopy(doc, copy);
     }
+}
+
+namespace {
+
+using io::ByteReader;
+using io::ByteWriter;
+using io::ByteOrder;
+
+// An animation whose frames repeat each other's tiles: kFrames frames, then the first three duplicated.
+void repeatingAnimation(Document& doc) {
+    animation(doc);
+    ASSERT_TRUE(doc.duplicateFrames({0, 1, 2}));
+    ASSERT_TRUE(doc.goToFrame(0));
+}
+
+FileResult<LoadedDocument> readBytes(const QByteArray& bytes) {
+    QBuffer buffer;
+    buffer.setData(bytes);
+    buffer.open(QIODevice::ReadOnly);
+    return DoodleFormat().read(buffer);
+}
+
+// The file with the `which`-th SameAs blob (from 0) changed by `change` (its 13 bytes, and where it is in the file), each chunk
+// written again with its CRC made right: only the reference is wrong.
+QByteArray withSameAs(const QByteArray& file, int which, const std::function<void(QByteArray& blob, qint64 at)>& change) {
+    constexpr qsizetype kHead = 12;
+    constexpr qsizetype kChunkHead = 12;
+    constexpr qsizetype kSameAs = 13;
+    QBuffer in;
+    in.setData(file);
+    in.open(QIODevice::ReadOnly);
+    QBuffer out;
+    out.open(QIODevice::WriteOnly);
+    out.write(in.read(kHead));
+    int seen = 0;
+    for (auto chunk = doodle_file::readChunk(in); chunk; chunk = doodle_file::readChunk(in)) {
+        QByteArray payload = chunk.value().payload;
+        const qint64 payloadAt = out.pos() + kChunkHead;
+        if (chunk.value().is("LAYR")) {
+            ByteReader r(payload, ByteOrder::Little);
+            r.u32();
+            const std::uint32_t count = r.u32();
+            for (std::uint32_t i = 0; i < count; ++i) {
+                r.i32();
+                r.i32();
+                const std::uint32_t length = r.u32();
+                const qsizetype blobAt = qsizetype(payload.size()) - qsizetype(r.remaining());
+                r.span(length);
+                if (length == std::uint32_t(kSameAs) && std::uint8_t(payload.at(blobAt)) == 3 && seen++ == which) {
+                    QByteArray blob = payload.mid(blobAt, kSameAs);
+                    change(blob, payloadAt + blobAt);
+                    payload.replace(blobAt, kSameAs, blob);
+                }
+            }
+        }
+        EXPECT_TRUE(doodle_file::writeChunk(out, chunk.value().type.data(), payload));
+        if (chunk.value().is("END "))
+            break;
+    }
+    return out.data();
+}
+
+void pointAt(QByteArray& blob, qint64 at, std::uint32_t length) {
+    ByteWriter w(ByteOrder::Little);
+    w.u8(3);
+    w.u64(std::uint64_t(at));
+    w.u32(length);
+    blob = w.take();
+}
+
+std::uint32_t lengthOf(const QByteArray& blob) {
+    ByteReader r(blob, ByteOrder::Little);
+    r.span(9);  // the codec byte and the place
+    return r.u32();
+}
+
+qint64 targetOf(const QByteArray& blob) {
+    return qint64(ByteReader(blob.mid(1), ByteOrder::Little).u64());
+}
+
+}
+
+// Storage item 3: an animation's repeated tiles are written once (version 25), and read back the same whether the file is read
+// whole or its frames on demand.
+TEST_F(FrameStoreTest, RepeatedTilesAreStoredOnceAndReadBackTheSameWholeOrOnDemand) {
+    Document doc(kCanvas, Qt::white);
+    repeatingAnimation(doc);
+    const std::vector<FrameNodes> before = framesOf(doc);
+    const QByteArray bytes = savedBytes(doc.content());
+    EXPECT_EQ(std::uint8_t(bytes[8]), DoodleFormat::kSharedTilesVersion);
+    EXPECT_FALSE(withSameAs(bytes, 0, [](QByteArray&, qint64) {}).isEmpty());  // it has SameAs blobs
+    const auto whole = readBytes(bytes);  // read whole: not a file on disk
+    ASSERT_TRUE(whole) << qPrintable(whole.error().describe());
+    const QString path = m_root.filePath(QStringLiteral("repeated.doodle"));
+    ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));
+    const auto onDemand = io::loadFile(path);
+    ASSERT_TRUE(onDemand) << qPrintable(onDemand.error().describe());
+    const std::vector<AnimationFrame>& a = whole.value().content.state.animation.tracks.front().frames;
+    const std::vector<AnimationFrame>& b = onDemand.value().content.state.animation.tracks.front().frames;
+    ASSERT_EQ(a.size(), before.size());
+    ASSERT_EQ(b.size(), before.size());
+    for (std::size_t f = 1; f < before.size(); ++f) {
+        ASSERT_TRUE(a[f].layers && b[f].layers) << f;
+        EXPECT_FALSE(b[f].layers->inMemory() && f > std::size_t(FrameStore::kNearFrames)) << f;
+        EXPECT_TRUE(sameFrame(*a[f].layers->read(), before[f])) << f;
+        EXPECT_TRUE(sameFrame(*b[f].layers->read(), before[f])) << f;
+    }
+}
+
+// A canvas without a repeated tile keeps the version it had: 0.1.4 opens it.
+TEST_F(FrameStoreTest, AnAnimationWithoutRepeatedTilesKeepsItsVersion) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    EXPECT_EQ(std::uint8_t(savedBytes(doc.content())[8]), DoodleFormat::kAnimationVersion);
+}
+
+// A SameAs is untrusted: out of the file, at itself, ahead of itself, at another SameAs, with a wrong length, or in a file whose
+// version has none, the file is refused as damaged.
+TEST_F(FrameStoreTest, AHostileSameAsRefusesTheFile) {
+    Document doc(kCanvas, Qt::white);
+    repeatingAnimation(doc);
+    const QByteArray bytes = savedBytes(doc.content());
+    ASSERT_TRUE(readBytes(bytes));
+    const auto refused = [](const QByteArray& file, const char* what) {
+        const auto read = readBytes(file);
+        ASSERT_FALSE(read) << what;
+        EXPECT_EQ(read.error().kind, FileError::Kind::Corrupt) << what;
+    };
+    refused(withSameAs(bytes, 0, [&](QByteArray& b, qint64) { pointAt(b, qint64(bytes.size()) + 100, lengthOf(b)); }), "out of range");
+    refused(withSameAs(bytes, 0, [](QByteArray& b, qint64 at) { pointAt(b, at, lengthOf(b)); }), "at itself");
+    refused(withSameAs(bytes, 0, [&](QByteArray& b, qint64 at) { pointAt(b, at + 13, 13); }), "ahead of itself");
+    qint64 firstAt = -1;
+    (void)withSameAs(bytes, 0, [&](QByteArray&, qint64 at) { firstAt = at; });
+    refused(withSameAs(bytes, 1, [&](QByteArray& b, qint64) { pointAt(b, firstAt, 13); }), "at another SameAs");
+    refused(withSameAs(bytes, 0, [](QByteArray& b, qint64) { pointAt(b, targetOf(b), lengthOf(b) + 1); }), "a wrong length");
+    QByteArray older = bytes;
+    older[8] = char(DoodleFormat::kEightBitVersion);
+    refused(older, "a version without SameAs");
+}
+
+// A recovery copy of an animation with repeated tiles restores whole: the frames it points at in the saved file read their
+// SameAs targets from there.
+TEST_F(FrameStoreTest, ARecoveryCopyOfRepeatedTilesRestores) {
+    Document doc(kCanvas, Qt::white);
+    repeatingAnimation(doc);
+    const QString saved = m_root.filePath(QStringLiteral("repeated.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), saved));
+    ASSERT_TRUE(doc.goToFrame(5));
+    paint(doc, QRect(0, 0, 30, 30), Qt::red);
+    ASSERT_TRUE(doc.goToFrame(0));
+    expectWholeCopy(doc, m_root.filePath(QStringLiteral("copy.doodle")));
 }
 
 TEST_F(FrameStoreTest, AddVideoPastTheFilesLayerLimitIsRefused) {

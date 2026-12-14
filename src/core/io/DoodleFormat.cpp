@@ -1255,6 +1255,7 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
         if (tiles[i])
             layer.pixels.setTile(pending[i].tx, pending[i].ty, std::move(tiles[i]));
     // A SameAs takes the tile its target decoded to: one read here, or read from the file now.
+    // Each took sizeof(Tile) of the budget: given back for a tile already decoded, or kept for one decoded now (DecodeBudget::kept).
     for (const Pointing& p : pointing) {
         auto found = source->decoded.find(p.target);
         if (found == source->decoded.end()) {
@@ -1264,7 +1265,14 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
             auto tile = std::make_shared<Tile>();
             if (!decodeValues(reinterpret_cast<const std::uint8_t*>(bytes->constData()), std::size_t(bytes->size()), 4, tile->px.data()))
                 return damaged();
-            found = source->decoded.emplace(p.target, std::make_pair(p.length, isAllZero(*tile) ? TilePtr() : TilePtr(std::move(tile)))).first;
+            TilePtr kept;
+            if (isAllZero(*tile))
+                budget.giveBack(sizeof(Tile));
+            else
+                kept = budget.kept(std::move(tile));
+            found = source->decoded.emplace(p.target, std::make_pair(p.length, std::move(kept))).first;
+        } else {
+            budget.giveBack(sizeof(Tile));
         }
         if (found->second.first != p.length)
             return damaged();

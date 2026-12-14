@@ -263,8 +263,8 @@ TEST(DoodleFormat, EveryOtherVersionIsRefusedWithThePlainError) {
     EXPECT_EQ(quint8(good[8]), DoodleFormat::kVersion);
     EXPECT_TRUE(parse(good).ok());
     QTemporaryDir dir;
-    // earlier builds' 1 … 9, 11 (a canvas with frames), and 25, past the newest (24, kEightBitVersion)
-    for (const int version : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 19, 25}) {
+    // earlier builds' 1 … 9, 11 (a canvas with frames), and 26, past the newest (25, kSharedTilesVersion)
+    for (const int version : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 19, 26}) {
         QByteArray file = good;
         file[8] = static_cast<char>(version);
         const auto r = parse(file);
