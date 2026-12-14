@@ -303,7 +303,7 @@
       "inherits": "gate",
       "configurePreset": "linux-thread-sanitizer",
       "execution": {
-        "jobs": 2,
+        "jobs": 4,
         "timeout": 3600
       },
       "filter": {
