@@ -8,6 +8,8 @@
 #include "core/util/BuildInfo.h"
 #include "core/util/ParallelFor.h"
 
+#include <QBuffer>
+#include <QSaveFile>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -1261,38 +1263,96 @@ FileResult<Chunk> readChunk(QIODevice& device) {
 
 namespace {
 
-// The file a canvas was opened from, as it was then: a frame read from it later checks it is still that file.
-struct FileIdentity {
-    QString path;
-    qint64 size = 0;
-    QDateTime modified;
+// A .doodle file frames are read from later: the one a canvas was opened from (opening on demand), or saved to
+// (saveKeepingFrames), as it was then. Held open where DoodleFormat::kHoldsSavedFiles says, so it stays readable however its path
+// changes. A read checks the file is still as it was (its size and modification time, of the held file itself where held).
+class SavedFile {
+public:
+    static std::shared_ptr<SavedFile> open(const QString& path) {
+        auto file = std::make_shared<SavedFile>();
+        file->m_path = path;
+        if constexpr (DoodleFormat::kHoldsSavedFiles) {
+            file->m_held = std::make_unique<QFile>(path);
+            if (!file->m_held->open(QIODevice::ReadOnly))
+                return nullptr;
+            file->m_size = file->m_held->size();
+            file->m_modified = file->m_held->fileTime(QFileDevice::FileModificationTime);
+        } else {
+            const QFileInfo info(path);
+            if (!info.isFile())
+                return nullptr;
+            file->m_size = info.size();
+            file->m_modified = info.lastModified();
+        }
+        return file;
+    }
+
+    // The bytes from `at` to `end`; nothing if the file has changed or gone since it was opened.
+    std::optional<QByteArray> read(qint64 at, qint64 end) {
+        const std::scoped_lock lock(m_mutex);  // one seek and read at a time on the held file
+        QFile perRead(m_path);
+        QFile* in = m_held.get();
+        if (in) {
+            if (in->size() != m_size || in->fileTime(QFileDevice::FileModificationTime) != m_modified)
+                return std::nullopt;
+        } else {
+            const QFileInfo now(m_path);
+            // Opened for each read and closed after: saving over it, on Windows too, finds it free.
+            if (now.size() != m_size || now.lastModified() != m_modified || !perRead.open(QIODevice::ReadOnly))
+                return std::nullopt;
+            in = &perRead;
+        }
+        if (!in->seek(at))
+            return std::nullopt;
+        QByteArray bytes = in->read(end - at);
+        if (bytes.size() != end - at)
+            return std::nullopt;
+        return bytes;
+    }
+
+    const QString& path() const { return m_path; }
+
+private:
+    QString m_path;
+    qint64 m_size = 0;
+    QDateTime m_modified;
+    std::mutex m_mutex;
+    std::unique_ptr<QFile> m_held;
 };
 
-// A file on disk that can be read again later, at any place: a canvas opened from anything else is read whole.
-std::optional<FileIdentity> identityOf(QIODevice& device) {
+// The file a canvas is being read from, to read its frames from later: none for anything but a file on disk (read whole).
+std::shared_ptr<SavedFile> savedFileOf(QIODevice& device) {
     const auto* file = qobject_cast<const QFile*>(&device);
     if (!file || file->fileName().isEmpty() || device.isSequential())
-        return std::nullopt;
-    const QFileInfo info(file->fileName());
-    return FileIdentity{info.absoluteFilePath(), info.size(), info.lastModified()};
+        return nullptr;
+    return SavedFile::open(QFileInfo(file->fileName()).absoluteFilePath());
 }
+
+// A frame written by writeCanvas: its handle, and where its pixels' chunks are in the file.
+struct WrittenFrame {
+    FrameHandle handle;
+    qint64 at = 0;
+    qint64 end = 0;
+};
 
 std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>& nodes, QSize canvas, file_limits::DecodeBudget& budget);
 
-// The frames still waiting in each file they were opened from, by its absolute path, for a save over it to read first: those of
-// every canvas opened from it, the undo steps' too.
+// The frames whose copy is each file (opened from it, or saved to it), by its absolute path, for a save over it to read first where
+// files aren't held open: those of every canvas, the undo steps' too.
 std::mutex s_waitingMutex;
 std::map<QString, std::vector<std::weak_ptr<const FrameLayers>>> s_waiting;  // under s_waitingMutex
 
 void noteWaiting(const QString& path, const FrameHandle& handle) {
+    if constexpr (DoodleFormat::kHoldsSavedFiles)
+        return;  // a held file stays readable however it is moved or replaced
     const std::scoped_lock lock(s_waitingMutex);
     std::vector<std::weak_ptr<const FrameLayers>>& list = s_waiting[path];
     std::erase_if(list, [](const auto& h) { return h.expired(); });
     list.push_back(handle);
 }
 
-// Every frame still waiting in `path` read into the frame store, no faster than it packs, so the file can be written over: a frame
-// read once never reads its file again.
+// Every frame whose copy is `path` read into the frame store, no faster than it packs, so the file can be written over, moved or
+// deleted (where it isn't held open). Saving the canvas over it then makes the new file their copy again.
 void readWaitingFrames(const QString& path) {
     std::vector<FrameHandle> handles;
     {
@@ -1307,19 +1367,22 @@ void readWaitingFrames(const QString& path) {
     }
     const std::shared_ptr<FrameStore> store = FrameStore::shared();
     for (const FrameHandle& handle : handles) {
-        (void)handle->read();
+        const FrameLease held = handle->read();
+        handle->dropFile();  // packed into the store now, while held in memory
         if (store)
             store->waitForJobsAtMost(FrameStore::kJobsAhead);
     }
 }
 
-// Reads a frame opened on demand from its file: its chunks from `at`, as the file was when opened. Nothing if the file has changed
-// or gone since (the frame shows what it can, and is never saved as if whole: FrameLayers::damaged).
-FrameLayers::Loader loaderOf(const FileIdentity& file, qint64 at, QSize canvas) {
-    return [file, at, canvas](const FrameNodes& outline) -> std::optional<FrameNodes> {
-        const QFileInfo now(file.path);
-        QFile in(file.path);  // opened for each read and closed after: saving over it, on Windows too, finds it free
-        if (now.size() != file.size || now.lastModified() != file.modified || !in.open(QIODevice::ReadOnly) || !in.seek(at))
+// Reads a frame from the file that is its copy: its chunks from `at` to `end`, decoded once read. Nothing if the file has changed
+// since, or is gone where it isn't held (the frame shows what it can, and is never saved as if whole: FrameLayers::damaged).
+FrameLayers::Loader loaderOf(const std::shared_ptr<SavedFile>& file, qint64 at, qint64 end, QSize canvas) {
+    return [file, at, end, canvas](const FrameNodes& outline) -> std::optional<FrameNodes> {
+        std::optional<QByteArray> bytes = file->read(at, end);
+        if (!bytes)
+            return std::nullopt;
+        QBuffer in(&*bytes);
+        if (!in.open(QIODevice::ReadOnly))
             return std::nullopt;
         FrameNodes nodes = outline;
         file_limits::DecodeBudget budget;
@@ -1436,15 +1499,18 @@ bool DoodleFormat::recognizes(QIODevice& device) const {
     return head.size() == static_cast<qint64>(kMagic.size()) && isOurMagic(head.constData());
 }
 
-FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& device, const ExportOptions&) const {
+namespace {
+
+FileResult<> writeCanvas(const DocumentContent& content, QIODevice& device, std::vector<WrittenFrame>* written) {
     const FileError failed{FileError::Kind::CannotWrite, device.errorString()};
-    // Saving over the file frames were opened from on demand: they are read first, as it is replaced (QSaveFile names its target).
+    // Saving over a file frames are read from: where it isn't held open (Windows), they are read first, as it is replaced
+    // (QSaveFile names its target). A held file stays readable after it is replaced.
     if (const auto* target = qobject_cast<const QFileDevice*>(&device); target && !target->fileName().isEmpty())
         readWaitingFrames(QFileInfo(target->fileName()).absoluteFilePath());
     ByteWriter head(ByteOrder::Little);
     head.bytes(reinterpret_cast<const char*>(kMagic.data()), kMagic.size());
     const Animation& animation = content.state.animation;
-    head.u32(hasAnimation(animation) ? kAnimationVersion : kVersion);
+    head.u32(hasAnimation(animation) ? DoodleFormat::kAnimationVersion : DoodleFormat::kVersion);
     const bool recording = content.timelapse && !content.timelapse->isEmpty();
     // Nothing is written that the reader would refuse: the file would save, then not open.
     if (const int layers = layersIn(content); layers > kMaxLayers)
@@ -1496,8 +1562,11 @@ FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& devi
                 return FileResult<>::failure(
                     {FileError::Kind::CannotWrite,
                      QStringLiteral("(frame %1 of track \"%2\" could not be read back from the animation frames' files)").arg(f + 1).arg(track.name)});
+            const qint64 at = device.pos();
             if (!writeHeld(*nodes))
                 return FileResult<>::failure(refused.value_or(failed));
+            if (written)
+                written->push_back({held, at, device.pos()});
         }
     if (content.state.selection && !writeChunk(device, kSelectionChunk, coveragePayload(*content.state.selection)))
         return FileResult<>::failure(failed);
@@ -1515,6 +1584,36 @@ FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& devi
         return FileResult<>::failure(failed);
     if (usedEightBit && !markEightBitVersion(device))
         return FileResult<>::failure(failed);
+    return {};
+}
+
+}
+
+FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& device, const ExportOptions&) const {
+    return writeCanvas(content, device, nullptr);
+}
+
+FileResult<> DoodleFormat::saveKeepingFrames(const DocumentContent& content, const QString& path) {
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
+    std::vector<WrittenFrame> written;
+    if (auto done = writeCanvas(content, file, &written); !done) {
+        file.cancelWriting();
+        return done;
+    }
+    if (!file.commit())
+        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
+    if (written.empty() || !FrameStore::shared())
+        return {};
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+    const std::shared_ptr<SavedFile> saved = SavedFile::open(absolute);
+    if (!saved)
+        return {};  // saved, but not readable again: the frames keep the copies they have
+    for (const WrittenFrame& w : written) {
+        w.handle->keepIn(loaderOf(saved, w.at, w.end, content.size()));
+        noteWaiting(absolute, w.handle);
+    }
     return {};
 }
 
@@ -1551,7 +1650,7 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
         return R::failure(*failed);
     Animation& animation = content.state.animation;
     const std::shared_ptr<FrameStore> store = FrameStore::shared();
-    const std::optional<FileIdentity> file = store ? identityOf(device) : std::nullopt;
+    const std::shared_ptr<SavedFile> file = store ? savedFileOf(device) : nullptr;
     for (std::size_t i = 0; i < animation.tracks.size(); ++i) {
         AnimationTrack& track = animation.tracks[i];
         for (AnimationFrame& frame : track.frames) {
@@ -1564,8 +1663,8 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
                 const FileResult<bool> drawn = skipChunks(device, pixelChunksOf(nodes));
                 if (!drawn)
                     return R::failure(drawn.error());
-                frame.layers = FrameLayers::fromFile(std::move(nodes), drawn.value(), loaderOf(*file, at, content.size()));
-                noteWaiting(file->path, frame.layers);
+                frame.layers = FrameLayers::fromFile(std::move(nodes), drawn.value(), loaderOf(file, at, device.pos(), content.size()));
+                noteWaiting(file->path(), frame.layers);
                 continue;
             }
             if (auto failed = readPixels(nodes))

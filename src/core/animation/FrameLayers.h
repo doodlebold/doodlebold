@@ -36,10 +36,18 @@ public:
     static std::shared_ptr<const FrameLayers> make(FrameNodes nodes);
     // Reads a frame's layers from the file it was opened from: `outline`'s with their pixels, or nothing if they can't be read.
     using Loader = std::function<std::optional<FrameNodes>(const FrameNodes& outline)>;
-    // A frame whose pixels wait in its file until first read (opening on demand, frames-off-memory design part 6): its layers
-    // without pixels, whether it has a drawing, and how to read them. Once read it is like any other, and never reads the file
-    // again: its layers stay whole until the store has packed them.
+    // A frame whose pixels wait in its file until read (opening on demand, frames-off-memory design part 6): its layers without
+    // pixels, whether it has a drawing, and how to read them. The file stays its copy: read, its layers are kept in memory while
+    // used and let go of again at no cost, never packed into the store (storage item 1).
     static std::shared_ptr<const FrameLayers> fromFile(FrameNodes outline, bool hasDrawing, Loader load);
+    // The frame was just saved into a file, as `load` reads it back: the file is its copy from now on, as for a frame opened from
+    // it, and any copy the store packed is let go of. Only after the file is committed (FileController's Save and Save As).
+    void keepIn(Loader load) const;
+    // Whether a file is the frame's copy (fromFile, keepIn).
+    bool inFile() const;
+    // The file stops being the frame's copy, before it is written over where files aren't held open: the store packs the frame
+    // like any other. Only while its layers are in memory (held by the caller); else nothing changes.
+    void dropFile() const;
 
     ~FrameLayers();
     FrameLayers(const FrameLayers&) = delete;
@@ -80,8 +88,8 @@ private:
     mutable std::weak_ptr<const FrameNodes> m_live;  // the layers in memory while anyone holds them: never two copies
     mutable std::shared_ptr<const PackedFrame> m_packed;  // set once packed, for its whole life: letting go again is free
     mutable std::shared_ptr<const FramePreview> m_preview;  // made with the packing
-    mutable Loader m_load;          // until first read, for a frame waiting in its file
-    mutable FrameLease m_outline;   // meanwhile, its layers without pixels
+    mutable Loader m_load;          // for a frame whose copy is a file: how to read it from there
+    mutable FrameLease m_outline;   // then, its layers without pixels, what m_load reads into
     std::weak_ptr<FrameStore> m_store;
     mutable std::atomic<bool> m_damaged{false};
     std::vector<LayerId> m_ids;  // sorted

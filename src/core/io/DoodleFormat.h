@@ -39,10 +39,22 @@ public:
     static constexpr std::uint32_t kFramesTracksVersion = 21;
     static constexpr std::uint32_t kOneTrackVersion = 20;
 
-    // With a frame store, an animation's frames away from the playhead are read from the file when first needed (opening on
-    // demand). This reads into the store every frame still waiting in the file at `path`, so the file can be moved, deleted or
-    // written over: a frame read once never reads its file again. Saving over the file does it itself.
+    // With a frame store, an animation's frames away from the playhead are read from the file when needed (opening on demand),
+    // and after Save or Save As (saveKeepingFrames) every frame written has the new file as its copy (storage item 1).
+    // Elsewhere than Windows the file is held open, so the frames survive it being moved, deleted, or saved over by rename (the
+    // old file stays readable while frames refer to it). On Windows it is opened for each read: a held file could stop a save
+    // over it by rename, so moving or deleting it there damages the frames that are only in it.
+#ifdef Q_OS_WIN
+    static constexpr bool kHoldsSavedFiles = false;
+#else
+    static constexpr bool kHoldsSavedFiles = true;
+#endif
+    // Where files aren't held open: reads into the store every frame whose copy is the file at `path`, so it can be moved,
+    // deleted or written over. Saving over the file does it itself. Nothing where files are held.
     static void readFramesWaitingIn(const QString& path);
+    // Save and Save As of a canvas: written as write() writes it, committed, then every frame written has the new file as its
+    // copy, and the store keeps only the frames changed since. Not for exports or recovery copies, whose files don't last.
+    static FileResult<> saveKeepingFrames(const DocumentContent& content, const QString& path);
 
     QString id() const override { return QStringLiteral("doodle"); }
     QString name() const override { return QCoreApplication::translate("DoodleFormat", "Doodlebold canvas"); }

@@ -16,6 +16,20 @@ void collectIds(const LayerNode& n, std::vector<LayerId>& out) {
         collectIds(c, out);
 }
 
+// The layers as a file's loader reads into them: settings, masks and text as they are, the pixels empty (as the store's packed
+// outline keeps them).
+FrameNodes withoutPixels(const FrameNodes& nodes) {
+    FrameNodes out = nodes;
+    const auto strip = [](const auto& self, std::vector<LayerNode>& list) -> void {
+        for (LayerNode& n : list) {
+            n.pixels = TiledImage(n.pixels.size());
+            self(self, n.children);
+        }
+    };
+    strip(strip, out);
+    return out;
+}
+
 bool sameImage(const TiledImage& a, const TiledImage& b) {
     return a.size() == b.size() && a.tiles() == b.tiles();
 }
@@ -77,6 +91,42 @@ FrameLayers::FrameLayers(Key, FrameLease outline, bool hasDrawing, Loader load)
     std::ranges::sort(m_ids);
 }
 
+void FrameLayers::keepIn(Loader load) const {
+    const std::shared_ptr<FrameStore> store = m_store.lock();
+    {
+        const std::scoped_lock lock(m_mutex);
+        if (!m_outline) {
+            FrameLease from = liveNodes();
+            if (!from && m_packed)
+                from = FrameLease(m_packed, &m_packed->outline);
+            if (!from)
+                return;
+            m_outline = std::make_shared<const FrameNodes>(withoutPixels(*from));
+        }
+        m_load = std::move(load);
+        m_packed.reset();  // the file is its copy now: the store's packed tiles go once no other frame shares them
+        if (store)
+            store->letGoFreely(*this);
+    }
+    if (store)
+        store->trim();
+}
+
+void FrameLayers::dropFile() const {
+    const std::scoped_lock lock(m_mutex);
+    if (!m_load || !liveNodes())
+        return;
+    m_load = nullptr;
+    m_outline.reset();
+    if (const std::shared_ptr<FrameStore> store = m_store.lock())
+        store->packAgain(*this);
+}
+
+bool FrameLayers::inFile() const {
+    const std::scoped_lock lock(m_mutex);
+    return m_load != nullptr;
+}
+
 FrameLease FrameLayers::outline() const {
     const std::scoped_lock lock(m_mutex);
     if (FrameLease nodes = liveNodes())
@@ -95,8 +145,8 @@ FrameLease FrameLayers::liveNodes() const {
     return m_resident ? m_resident : m_live.lock();
 }
 
-// Brought back from the store's packed tiles when nobody holds the layers; the store then keeps them as the most recently used,
-// and lets go of others past its budget (trim, outside this handle's lock).
+// Brought back, when nobody holds the layers, from the file that is the frame's copy or else from the store's packed tiles; the
+// store then keeps them as the most recently used, and lets go of others past its budget (trim, outside this handle's lock).
 FrameLease FrameLayers::read() const {
     const std::shared_ptr<FrameStore> store = m_store.lock();
     FrameLease nodes;
@@ -106,9 +156,9 @@ FrameLease FrameLayers::read() const {
         nodes = liveNodes();
         if (!nodes) {
             bool failed = false;
-            if (m_packed) {
+            if (m_packed && !m_load) {
                 nodes = std::make_shared<const FrameNodes>(FrameStore::unpack(*m_packed, store.get(), failed));
-            } else {  // waiting in its file
+            } else {  // its copy is a file
                 std::optional<FrameNodes> loaded = m_load ? m_load(*m_outline) : std::nullopt;
                 if (!loaded) {
                     // Kept as nothing: the next read tries the file again (moved away and back, say). Meanwhile it shows
@@ -121,8 +171,6 @@ FrameLease FrameLayers::read() const {
                 m_damaged = false;  // read whole this time
                 fromFile = true;
                 nodes = std::make_shared<const FrameNodes>(std::move(*loaded));
-                m_load = nullptr;  // never the file again: whole now, until packed
-                m_outline.reset();
             }
             m_live = nodes;
             if (failed) {
@@ -140,7 +188,7 @@ FrameLease FrameLayers::read() const {
             store->touch(*this);
         } else {
             m_resident = nodes;
-            store->adopt(*this, *nodes, m_packed != nullptr);
+            store->adopt(*this, *nodes, m_packed != nullptr || m_load != nullptr);
         }
     }
     store->trim();

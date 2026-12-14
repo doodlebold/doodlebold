@@ -374,8 +374,23 @@ void FrameStore::adopt(const FrameLayers& handle, const FrameNodes& nodes, bool 
         m_lru.push_back(std::move(r));
         m_residentAt[&handle] = std::prev(m_lru.end());
     }
-    if (!packed)
+    if (!packed || !handle.m_preview)
         packLater(handle.weak_from_this());
+}
+
+void FrameStore::packAgain(const FrameLayers& handle) {
+    {
+        const std::scoped_lock lock(m_mutex);
+        if (const auto it = m_residentAt.find(&handle); it != m_residentAt.end())
+            it->second->packed = false;
+    }
+    packLater(handle.weak_from_this());
+}
+
+void FrameStore::letGoFreely(const FrameLayers& handle) {
+    const std::scoped_lock lock(m_mutex);
+    if (const auto it = m_residentAt.find(&handle); it != m_residentAt.end())
+        it->second->packed = true;
 }
 
 void FrameStore::touch(const FrameLayers& handle) {
@@ -504,26 +519,37 @@ void FrameStore::packLater(std::weak_ptr<const FrameLayers> handle) {
     send([this, handle = std::move(handle)] { packNow(handle.lock()); });
 }
 
+// Packs a frame and makes its preview; a frame whose copy is a file gets only its preview. A frame saved into a file meanwhile
+// (keepIn) keeps the file as its copy, and the packing is dropped.
 void FrameStore::packNow(const FrameHandle& handle) {
     if (!handle)
         return;
     FrameLease nodes;
+    bool canGo = false;  // packed already, or its copy is a file
+    bool previewed = false;
     {
         const std::scoped_lock lock(handle->m_mutex);
-        if (handle->m_packed)
+        canGo = handle->m_packed || handle->m_load;
+        previewed = handle->m_preview != nullptr;
+        if (canGo && previewed)
             return;
         nodes = handle->liveNodes();
     }
     if (!nodes)
         return;
-    std::shared_ptr<const PackedFrame> packed = pack(*nodes);
-    if (!packed)
-        return;  // miniz failed: the frame stays in memory
-    std::shared_ptr<const FramePreview> preview = makePreview(*nodes);  // from the tiles while they are in memory
+    std::shared_ptr<const PackedFrame> packed;
+    if (!canGo) {
+        packed = pack(*nodes);
+        if (!packed)
+            return;  // miniz failed: the frame stays in memory
+    }
+    std::shared_ptr<const FramePreview> preview = previewed ? nullptr : makePreview(*nodes);  // from the tiles while in memory
     {
         const std::scoped_lock lock(handle->m_mutex);
-        handle->m_packed = std::move(packed);
-        handle->m_preview = std::move(preview);
+        if (packed && !handle->m_load)
+            handle->m_packed = std::move(packed);
+        if (preview && !handle->m_preview)
+            handle->m_preview = std::move(preview);
     }
     {
         const std::scoped_lock lock(m_mutex);

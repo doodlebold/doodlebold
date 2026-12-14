@@ -163,12 +163,18 @@ private:
     struct Resident {
         std::weak_ptr<const FrameLayers> handle;
         std::vector<const Tile*> tiles;  // its tiles' addresses, alive while it is resident: it holds them
-        bool packed = false;
+        bool packed = false;  // its layers can be let go of: packed, or its copy is a file (FrameLayers::inFile)
     };
 
-    // A handle's layers are in memory, held by the store: the most recently used. Packed later if `packed` is false. The
-    // caller holds the handle's lock. trim() afterwards, without it.
+    // A handle's layers are in memory, held by the store: the most recently used. `packed`: they can be let go of at once
+    // (Resident::packed); else packed later. Either way its preview is made later if it has none. The caller holds the handle's
+    // lock. trim() afterwards, without it.
     void adopt(const FrameLayers& handle, const FrameNodes& nodes, bool packed);
+    // A handle's copy is a file now (FrameLayers::keepIn): its layers can be let go of. The caller holds the handle's lock.
+    void letGoFreely(const FrameLayers& handle);
+    // A handle's copy is no longer a file (FrameLayers::dropFile): it is packed before its layers can go. The caller holds the
+    // handle's lock.
+    void packAgain(const FrameLayers& handle);
     void touch(const FrameLayers& handle);
     void forget(const FrameLayers* handle);
     bool keeps(const FrameLayers* handle) const;

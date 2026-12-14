@@ -4,6 +4,7 @@
 
 #include "core/document/Clipboard.h"
 #include "core/document/Document.h"
+#include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
 #include "core/io/FormatRegistry.h"
 #include "core/io/ImageConvert.h"
@@ -298,7 +299,10 @@ bool FileController::write(Document* doc, const QString& path, const DocumentFor
     FileResult<> result;
     {
         WaitCursor wait;
-        result = io::saveFile(content, path, format, options);
+        // Saving a canvas as a .doodle: its frames then have the file as their copy (DoodleFormat::saveKeepingFrames). An export
+        // isn't the canvas's file, and keeps nothing.
+        result = saving && dynamic_cast<const DoodleFormat*>(&format) ? DoodleFormat::saveKeepingFrames(content, path)
+                                                                     : io::saveFile(content, path, format, options);
     }
     if (!result) {
         showError(saving ? tr("Save") : tr("Export"),
