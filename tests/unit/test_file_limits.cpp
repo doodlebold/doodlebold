@@ -136,6 +136,38 @@ int manyFolders(const doodlebold_read_host* host) {
     return DOODLEBOLD_OK;
 }
 
+// A plugin's reader adding layers and folders, some named by the file and some not, folders inside folders, and names a new layer
+// would otherwise start with: the names given where the file has none stay as LayerStack gives them.
+int mixedLayers(const doodlebold_read_host* host) {
+    const std::uint8_t white[4] = {255, 255, 255, 255};
+    host->set_canvas(host->context, 10, 10, 0.0, white);
+    const std::uint16_t pixel[4] = {0xFFFF, 0, 0, 0xFFFF};
+    const auto add = [host, &pixel](std::int32_t kind, std::int32_t parent, const char* name) {
+        doodlebold_layer l{};
+        l.struct_size = sizeof(doodlebold_layer);
+        l.kind = kind;
+        l.parent = parent;
+        l.name = name;
+        l.opacity = 100;
+        l.visible = 1;
+        if (kind == DOODLEBOLD_LAYER_PIXELS) {
+            l.width = l.height = 1;
+            l.pixels = pixel;
+            l.stride = sizeof(pixel);
+        }
+        return host->add_layer(host->context, &l);
+    };
+    const std::int32_t outer = add(DOODLEBOLD_LAYER_FOLDER, -1, nullptr);  // Folder1
+    add(DOODLEBOLD_LAYER_PIXELS, -1, "Layer2");
+    add(DOODLEBOLD_LAYER_PIXELS, outer, nullptr);                            // Layer1
+    add(DOODLEBOLD_LAYER_PIXELS, outer, nullptr);                            // Layer3: Layer2 is the file's
+    const std::int32_t inner = add(DOODLEBOLD_LAYER_FOLDER, outer, nullptr);  // Folder2
+    add(DOODLEBOLD_LAYER_PIXELS, -1, "Folder3");
+    add(DOODLEBOLD_LAYER_FOLDER, -1, nullptr);                               // Folder4: Folder3 is the file's
+    add(DOODLEBOLD_LAYER_PIXELS, inner, nullptr);                            // Layer4
+    return DOODLEBOLD_OK;
+}
+
 // A plugin's reader that adds one 100 × 100 layer.
 int oneLayer(const doodlebold_read_host* host) {
     constexpr int kSide = 100;
@@ -197,6 +229,24 @@ TEST(FileLimits, APluginsLayersAreHeldToTheLayerLimit) {
     const auto r = readBack(plugin, "anything");
     ASSERT_FALSE(r.ok());
     EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
+}
+
+// The plugin reader names layers without reading every layer for each one (the layer-limit test above took 62 s), and the names
+// come out as LayerStack::nextLayerName and nextFolderName give them.
+TEST(FileLimits, APluginsUnnamedLayersAreNamedAsBefore) {
+    const PluginFormat plugin = pluginReadingWith(mixedLayers);
+    const auto r = readBack(plugin, "anything");
+    ASSERT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    const auto namesIn = [](const std::vector<LayerNode>& nodes) {
+        QStringList out;
+        for (const LayerNode& n : nodes)
+            out << n.props.name;
+        return out;
+    };
+    const std::vector<LayerNode>& top = r.value().content.state.layers.root().children;
+    ASSERT_EQ(namesIn(top), (QStringList{"Folder1", "Layer2", "Folder3", "Folder4"}));
+    ASSERT_EQ(namesIn(top[0].children), (QStringList{"Layer1", "Layer3", "Folder2"}));
+    EXPECT_EQ(namesIn(top[0].children[2].children), QStringList{"Layer4"});
 }
 
 TEST(FileLimits, APluginsPixelsAreHeldToTheDecodeBudget) {
