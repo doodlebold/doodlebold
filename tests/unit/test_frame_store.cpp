@@ -1169,9 +1169,10 @@ using io::ByteReader;
 using io::ByteWriter;
 using io::ByteOrder;
 
-// An animation whose frames repeat each other's tiles: kFrames frames, then the first three duplicated.
-void repeatingAnimation(Document& doc) {
-    animation(doc);
+// An animation whose frames repeat each other's tiles, pictures that pack to a few KB a tile: kFrames frames, then the first
+// three duplicated.
+void repeatingAnimation(Document& doc, LayerStack& stack) {
+    pictureAnimation(doc, kFrames, stack);
     ASSERT_TRUE(doc.duplicateFrames({0, 1, 2}));
     ASSERT_TRUE(doc.goToFrame(0));
 }
@@ -1247,7 +1248,7 @@ qint64 targetOf(const QByteArray& blob) {
 // whole or its frames on demand.
 TEST_F(FrameStoreTest, RepeatedTilesAreStoredOnceAndReadBackTheSameWholeOrOnDemand) {
     Document doc(kCanvas, Qt::white);
-    repeatingAnimation(doc);
+    repeatingAnimation(doc, m_stack);
     const std::vector<FrameNodes> before = framesOf(doc);
     const QByteArray bytes = savedBytes(doc.content());
     EXPECT_EQ(std::uint8_t(bytes[8]), DoodleFormat::kSharedTilesVersion);
@@ -1270,24 +1271,50 @@ TEST_F(FrameStoreTest, RepeatedTilesAreStoredOnceAndReadBackTheSameWholeOrOnDema
     }
 }
 
-// A canvas without a repeated tile keeps the version it had: 0.1.4 opens it.
+// A canvas without a repeated tile keeps the version it had: 0.1.4 opens it. So does one whose only repeats are flat fills (a
+// background on every frame), which pack too small to be worth a SameAs (kLeastSharedSaving).
 TEST_F(FrameStoreTest, AnAnimationWithoutRepeatedTilesKeepsItsVersion) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     EXPECT_EQ(std::uint8_t(savedBytes(doc.content())[8]), DoodleFormat::kAnimationVersion);
+    Document filled(kCanvas, Qt::white);
+    ASSERT_TRUE(filled.fillLayer(filled.currentLayerId(), QColor(210, 190, 160)));
+    ASSERT_TRUE(filled.duplicateFrames({0}));
+    ASSERT_TRUE(filled.duplicateFrames({0}));
+    EXPECT_EQ(std::uint8_t(savedBytes(filled.content())[8]), DoodleFormat::kAnimationVersion);
 }
 
 // A SameAs is untrusted: out of the file, at itself, ahead of itself, at another SameAs, with a wrong length, or in a file whose
 // version has none, the file is refused as damaged.
 TEST_F(FrameStoreTest, AHostileSameAsRefusesTheFile) {
     Document doc(kCanvas, Qt::white);
-    repeatingAnimation(doc);
+    repeatingAnimation(doc, m_stack);
     const QByteArray bytes = savedBytes(doc.content());
     ASSERT_TRUE(readBytes(bytes));
-    const auto refused = [](const QByteArray& file, const char* what) {
+    // Read whole, the file is refused. Opened from disk, its frames wait in it and are read on demand: the frame with the bad
+    // SameAs (or the file, if the bad one is in what is read at once) is damaged when read.
+    const auto refused = [this](const QByteArray& file, const char* what) {
         const auto read = readBytes(file);
         ASSERT_FALSE(read) << what;
         EXPECT_EQ(read.error().kind, FileError::Kind::Corrupt) << what;
+        const QString path = m_root.filePath(QStringLiteral("hostile.doodle"));
+        QFile out(path);
+        ASSERT_TRUE(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        out.write(file);
+        out.close();
+        const auto opened = io::loadFile(path);
+        if (!opened) {
+            EXPECT_EQ(opened.error().kind, FileError::Kind::Corrupt) << what;
+            return;
+        }
+        bool damaged = false;
+        for (const AnimationTrack& t : opened.value().content.state.animation.tracks)
+            for (const AnimationFrame& f : t.frames)
+                if (f.layers) {
+                    (void)f.layers->read();
+                    damaged = damaged || f.layers->damaged();
+                }
+        EXPECT_TRUE(damaged) << what << " (read on demand)";
     };
     refused(withSameAs(bytes, 0, [&](QByteArray& b, qint64) { pointAt(b, qint64(bytes.size()) + 100, lengthOf(b)); }), "out of range");
     refused(withSameAs(bytes, 0, [](QByteArray& b, qint64 at) { pointAt(b, at, lengthOf(b)); }), "at itself");
@@ -1305,7 +1332,7 @@ TEST_F(FrameStoreTest, AHostileSameAsRefusesTheFile) {
 // SameAs targets from there.
 TEST_F(FrameStoreTest, ARecoveryCopyOfRepeatedTilesRestores) {
     Document doc(kCanvas, Qt::white);
-    repeatingAnimation(doc);
+    repeatingAnimation(doc, m_stack);
     const QString saved = m_root.filePath(QStringLiteral("repeated.doodle"));
     ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), saved));
     ASSERT_TRUE(doc.goToFrame(5));

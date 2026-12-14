@@ -95,6 +95,16 @@ constexpr int kFileEightBitLevel = 6;
 constexpr qsizetype kLeastEightBitSaving = 1024;
 // Where the header's version is: after the magic.
 constexpr qint64 kVersionOffset = 8;
+// A chunk's type and length (4 + 8 bytes) before its payload, and its CRC-32 (4 bytes) after (writeChunk).
+constexpr qint64 kChunkHeadBytes = 12;
+constexpr qint64 kChunkCrcBytes = 4;
+// Bytes a repeated tile's blob must be longer than a SameAs for the SameAs to be written: the 8-bit codec's floor, for its reason.
+// A flat fill's tiles (a background, a bucket's colour) pack to a few hundred bytes and are written whole, so an animation whose
+// only repeats are fills keeps the version it had; repeated drawing and pictures, a few KB a tile, are shared.
+constexpr qsizetype kLeastSharedSaving = kLeastEightBitSaving;
+// The longest a tile's blob can be: its values raw (Codec::Raw, sizeof(Tile)), or zlib's stream of them, which grows by under
+// 0.1 % and a few bytes on what it can't shrink. A SameAs pointing at a longer target is refused without reading it.
+constexpr qint64 kLongestBlob = 2 * qint64(sizeof(Tile));
 
 FileError corrupt(const QString& detail) {
     return {FileError::Kind::Corrupt, detail};
@@ -418,8 +428,13 @@ QByteArray layerPayload(const LayerNode& layer, bool eightBitAllowed, std::atomi
         w.i32(tiles[i].tx);
         w.i32(tiles[i].ty);
         if (!whole[i]) {
-            blobs[i] = sameAsBlob(shared->bySum.at(sums[i]));
-            shared->used = true;
+            const WrittenTiles::Blob& first = shared->bySum.at(sums[i]);
+            if (qsizetype(first.length) - kSameAsBytes >= kLeastSharedSaving) {
+                blobs[i] = sameAsBlob(first);
+                shared->used = true;
+            } else {
+                blobs[i] = tileBlob(*tiles[i].tile, eightBitAllowed, usedEightBit);  // small (a fill): written whole again
+            }
         }
         w.u32(static_cast<std::uint32_t>(blobs[i].size()));
         if (shared && whole[i])
@@ -617,7 +632,7 @@ FileResult<QByteArray> readExact(QIODevice& device, std::uint64_t n) {
 using Chunk = doodle_file::Chunk;
 
 FileResult<Chunk> readChunk(QIODevice& device) {
-    auto head = readExact(device, 12);
+    auto head = readExact(device, std::uint64_t(kChunkHeadBytes));
     if (!head)
         return FileResult<Chunk>::failure(head.error());
     ByteReader h(head.value(), ByteOrder::Little);
@@ -1222,7 +1237,8 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
             const auto targetAt = static_cast<qint64>(target.u64());
             const std::uint32_t targetLength = target.u32();
             // Inside the file and wholly before this blob: never itself, never ahead, so never a loop.
-            if (targetLength < 1 || targetAt < 0 || targetAt > at - qint64(targetLength) || targetAt + qint64(targetLength) > source->fileSize)
+            if (targetLength < 1 || qint64(targetLength) > kLongestBlob || targetAt < qint64(sizeof(std::uint32_t)) ||
+                targetAt > at - qint64(targetLength) || targetAt + qint64(targetLength) > source->fileSize)
                 return damaged();
             pointing.push_back({tx, ty, targetAt, targetLength});
             continue;
@@ -1255,25 +1271,50 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
         if (tiles[i])
             layer.pixels.setTile(pending[i].tx, pending[i].ty, std::move(tiles[i]));
     // A SameAs takes the tile its target decoded to: one read here, or read from the file now.
-    // Each took sizeof(Tile) of the budget: given back for a tile already decoded, or kept for one decoded now (DecodeBudget::kept).
-    for (const Pointing& p : pointing) {
-        auto found = source->decoded.find(p.target);
-        if (found == source->decoded.end()) {
-            std::optional<QByteArray> bytes = source->fetch ? source->fetch(p.target, p.length) : std::nullopt;
-            if (!bytes || bytes->size() != qsizetype(p.length) || static_cast<Codec>(std::uint8_t(bytes->at(0))) == Codec::SameAs)
-                return damaged();
-            auto tile = std::make_shared<Tile>();
-            if (!decodeValues(reinterpret_cast<const std::uint8_t*>(bytes->constData()), std::size_t(bytes->size()), 4, tile->px.data()))
-                return damaged();
-            TilePtr kept;
-            if (isAllZero(*tile))
-                budget.giveBack(sizeof(Tile));
-            else
-                kept = budget.kept(std::move(tile));
-            found = source->decoded.emplace(p.target, std::make_pair(p.length, std::move(kept))).first;
-        } else {
-            budget.giveBack(sizeof(Tile));
+    // Targets this reading hasn't decoded (in other frames' chunks, for a frame read on demand) are read from the file: each must be
+    // a blob, its length written just before it as the tile list writes it, not a SameAs, and decode in exactly that length.
+    // Decoded on several threads, as a chunk's own tiles are.
+    std::vector<std::pair<qint64, std::uint32_t>> fetch;
+    for (const Pointing& p : pointing)
+        if (!source->decoded.contains(p.target) &&
+            std::ranges::find(fetch, std::make_pair(p.target, p.length)) == fetch.end())
+            fetch.emplace_back(p.target, p.length);
+    std::vector<QByteArray> fetched(fetch.size());
+    for (std::size_t i = 0; i < fetch.size(); ++i) {
+        const auto [target, length] = fetch[i];
+        constexpr qint64 kLengthBytes = sizeof(std::uint32_t);
+        std::optional<QByteArray> bytes = source->fetch ? source->fetch(target - kLengthBytes, qint64(length) + kLengthBytes) : std::nullopt;
+        if (!bytes || bytes->size() != qsizetype(length) + kLengthBytes ||
+            ByteReader(*bytes, ByteOrder::Little).u32() != length || static_cast<Codec>(std::uint8_t(bytes->at(kLengthBytes))) == Codec::SameAs)
+            return damaged();
+        fetched[i] = bytes->mid(kLengthBytes);
+    }
+    std::vector<std::shared_ptr<Tile>> fresh(fetch.size());
+    parallelFor(static_cast<int>(fetch.size()), [&](int i) {
+        if (bad.load(std::memory_order_relaxed))
+            return;
+        auto tile = std::make_shared<Tile>();
+        const QByteArray& bytes = fetched[std::size_t(i)];
+        if (decodeValues(reinterpret_cast<const std::uint8_t*>(bytes.constData()), std::size_t(bytes.size()), 4, tile->px.data()))
+            fresh[std::size_t(i)] = std::move(tile);
+        else
+            bad = true;
+    });
+    if (bad)
+        return damaged();
+    // Each SameAs took sizeof(Tile) of the budget: kept for a tile decoded now (DecodeBudget::kept), given back for the rest.
+    std::int64_t kept = 0;
+    for (std::size_t i = 0; i < fetch.size(); ++i) {
+        TilePtr tile;
+        if (!isAllZero(*fresh[i])) {
+            tile = budget.kept(std::move(fresh[i]));
+            ++kept;
         }
+        source->decoded.emplace(fetch[i].first, std::make_pair(fetch[i].second, std::move(tile)));
+    }
+    budget.giveBack(std::int64_t(sizeof(Tile)) * (std::int64_t(pointing.size()) - kept));
+    for (const Pointing& p : pointing) {
+        const auto found = source->decoded.find(p.target);
         if (found->second.first != p.length)
             return damaged();
         if (found->second.second)
@@ -1404,9 +1445,8 @@ public:
         file->m_size = in->size();
         file->m_modified = in->fileTime(QFileDevice::FileModificationTime);
         // Its version, from the header: whether its tiles may point at each other (Codec::SameAs).
-        constexpr qint64 kVersionAt = 8;
         constexpr qint64 kVersionBytes = 4;
-        if (!in->seek(kVersionAt))
+        if (!in->seek(kVersionOffset))
             return nullptr;
         const QByteArray version = in->read(kVersionBytes);
         if (version.size() != kVersionBytes)
@@ -1467,10 +1507,6 @@ public:
     const QString& path() const { return m_path; }
 
 private:
-    // A chunk's type and length (4 + 8 bytes) before its payload, and its CRC-32 (4 bytes) after (doodle_file::writeChunk).
-    static constexpr std::size_t kChunkHeadBytes = 12;
-    static constexpr std::size_t kChunkCrcBytes = 4;
-
     // The file to read, if it is still as it was: the held one, or `perRead` opened now. Under m_mutex.
     QFile* opened(QFile& perRead) {
         if (QFile* held = m_held.get())
@@ -1638,7 +1674,6 @@ std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>&
         }
     };
     walk(walk, nodes);
-    constexpr qint64 kChunkHeadBytes = 12;  // a chunk's type and length before its payload
     for (LayerNode* layer : rasters) {
         const qint64 payloadAt = (source ? source->base : 0) + device.pos() + kChunkHeadBytes;
         auto chunk = readChunk(device);
@@ -1697,10 +1732,9 @@ struct SkippedChunks {
 // Steps over `count` chunks without reading their payloads (a frame opened on demand), reading only their heads and CRCs.
 FileResult<SkippedChunks> skipChunks(QIODevice& device, int count) {
     constexpr std::uint64_t kEmptyLayerPayload = 8;  // id and tile count, both 32-bit
-    constexpr qint64 kCrcBytes = 4;
     SkippedChunks out;
     for (int i = 0; i < count; ++i) {
-        auto head = readExact(device, 12);
+        auto head = readExact(device, std::uint64_t(kChunkHeadBytes));
         if (!head)
             return FileResult<SkippedChunks>::failure(head.error());
         ByteReader h(head.value(), ByteOrder::Little);
@@ -1708,7 +1742,7 @@ FileResult<SkippedChunks> skipChunks(QIODevice& device, int count) {
         const std::uint64_t length = h.u64();
         if (length > kMaxChunk || !device.seek(device.pos() + qint64(length)))
             return FileResult<SkippedChunks>::failure(corrupt(QStringLiteral("(chunk length)")));
-        auto crc = readExact(device, std::size_t(kCrcBytes));
+        auto crc = readExact(device, std::uint64_t(kChunkCrcBytes));
         if (!crc)
             return FileResult<SkippedChunks>::failure(crc.error());
         out.crcs.push_back(ByteReader(crc.value(), ByteOrder::Little).u32());
@@ -1806,7 +1840,6 @@ FileResult<> writeCanvas(const DocumentContent& content, QIODevice& device, std:
     // And a tile whose pixels were written before points there (Codec::SameAs), under the same conditions: kSharedTilesVersion.
     WrittenTiles sharedTiles;
     WrittenTiles* const shared = eightBitAllowed ? &sharedTiles : nullptr;
-    constexpr qint64 kChunkHeadBytes = 12;  // a chunk's type and length before its payload (writeChunk)
     const auto writePixels = [&](const LayerNode& root) {
         std::vector<const LayerNode*> rasters;
         collectRastersPreorder(root, rasters);
