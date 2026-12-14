@@ -47,12 +47,12 @@ The test presets pick tests by their CTest label.
 
 | Label | What | In |
 |---|---|---|
-| `unit` | About 1,050 unit tests, the plugin loader's included | before commit, before merge |
+| `unit` | About 1,300 unit tests, the plugin loader's included | before commit, before merge |
 | `ui` | The UI tests, in 8 shards | before commit, before merge |
 | `tool-scripts` | The Python tools' tests (`tools/tests/`), the UI theme-token lint and the painting-maths lint | before commit, before merge |
 | `brush-pixels-subset` | 112 of the brush-pixel cases | before commit |
-| `brush-pixels-all` | All 542 brush-pixel cases, in 16 parts | before merge |
-| `brush-pixels-cores` | All 542 again on 2 and on 4 threads | `test-thread-counts`, and ci.yml |
+| `brush-pixels-all` | All 546 brush-pixel cases, in 16 parts | before merge |
+| `brush-pixels-cores` | All 546 again on 2 and on 4 threads | `test-thread-counts`, and ci.yml |
 | `speed-budget` | Speed checks, built only with `-DDOODLEBOLD_BUILD_BENCHES=ON` | Never a gate |
 
 Two unit tests that check wall-clock time are left out of the gates by name, and so is `LargeTips.SavingWork…` (90 s) before a
@@ -61,7 +61,7 @@ commit. The presets say which.
 ## Brush pixels
 
 The brush pixels are Doodlebold's golden results for its brushes: a saved record of the correct output, used to notice when it
-changes by accident. `tests/fixtures/brush-pixels/` holds 542 cases. Each is a stroke painted with a certain tool and settings,
+changes by accident. `tests/fixtures/brush-pixels/` holds 546 cases. Each is a stroke painted with a certain tool and settings,
 kept as a SHA-256 of the layer's 16-bit pixels, and for some cases a picture.
 
 `build/tests/doodlebold_brush_pixels` paints every case again and compares it with its checksum. If even one pixel is different,
@@ -69,7 +69,7 @@ the case fails, and its new picture is saved in `build/tests/brush-pixels-differ
 A change to brush code that isn't meant to change how brushes look must leave every case as it was.
 
 The subset before a commit covers every tool at 200 px and at 1500 px over paint, two stabilizer sweeps, and every bristle tool's
-Round Bristle at 200 px. All 542 run before a merge and on every merge to main.
+Round Bristle at 200 px. All 546 run before a merge and on every merge to main.
 
 The `bristles/` cases hold a bristle map's hairs, which are laid a pixel at a time, to their pixels. Each tool a bristle map shapes
 and that works on a painted layer (the Pencil, Brush, Water Color, Marker, Blur and Smudge) paints Round Bristle at 50, 200 and
@@ -113,7 +113,7 @@ rounds twice and misses the right answer about once in 4,000 times. Every other 
 Every platform is checked against the same `checksums.txt`. If one differs, find out where with a dump from a platform that matches:
 
 ```bash
-# where the cases match; all 542 come to more than 20 GB, so pick some
+# where the cases match; all 546 come to more than 20 GB, so pick some
 doodlebold_brush_pixels --check tests/fixtures/brush-pixels --only grid/pencil- --dump dumps
 # where they don't, with dumps copied over: how many pixels moved and how far, and pictures of them
 doodlebold_brush_pixels --compare dumps --only grid/pencil- --pictures pictures
