@@ -1,6 +1,7 @@
 #include "core/animation/FrameStore.h"
 
 #include "core/animation/FrameTileCodec.h"
+#include "core/raster/TileSum.h"
 #include "core/document/UndoTileCodec.h"
 #include "core/io/JpegCodec.h"
 #include "core/layers/Compositor.h"
@@ -66,14 +67,6 @@ struct FrameStoreBatch {
     }
 };
 
-// A tile's pixels summed up in 128 bits, so the store can tell a tile at an address it knows from another one made there since
-// (storedOf): two different tiles at one address with the same sum are as likely as 2^-128.
-struct TileSum {
-    std::uint64_t a = 0;
-    std::uint64_t b = 0;
-    bool operator==(const TileSum&) const = default;
-};
-
 // One tile packed, shared by every packed frame that has it.
 struct StoredTile {
     std::shared_ptr<FrameStoreBatch> batch;
@@ -133,23 +126,6 @@ std::vector<const Tile*> tilesOf(const FrameNodes& nodes) {
     return out;
 }
 
-// Two running sums of the tile's 64-bit words, each mixed by a multiplier (64-bit golden ratio and a large odd prime, as
-// hash mixers use) so that no reordering or small change of the pixels gives the same pair.
-constexpr std::uint64_t kSumMixA = 0x9e3779b97f4a7c15ULL;
-constexpr std::uint64_t kSumMixB = 0xc2b2ae3d27d4eb4fULL;
-constexpr int kSumRotate = 31;  // bits b is turned by each word, so its bits spread across the whole sum
-
-TileSum sumOf(const Tile& tile) {
-    TileSum s;
-    const auto* bytes = reinterpret_cast<const unsigned char*>(tile.px.data());
-    for (std::size_t i = 0; i < sizeof(tile.px); i += sizeof(std::uint64_t)) {
-        std::uint64_t w = 0;
-        std::memcpy(&w, bytes + i, sizeof w);
-        s.a = (s.a ^ w) * kSumMixA;
-        s.b = std::rotl(s.b + w, kSumRotate) * kSumMixB;
-    }
-    return s;
-}
 
 std::int64_t tileBytes(std::size_t tiles) {
     return static_cast<std::int64_t>(tiles) * static_cast<std::int64_t>(sizeof(Tile));

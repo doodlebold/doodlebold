@@ -35,6 +35,11 @@ public:
     // tiles in a smaller codec (DoodleFormat.cpp's Codec::EightBitPlanes): about 40 % smaller for video. 0.1.4 can't open it.
     // An ordinary picture never uses it, and keeps version 10 and the codecs it has (decided 2026-12-13).
     static constexpr std::uint32_t kEightBitVersion = 24;
+    // An animation some of whose tiles are written once and pointed at from every other place with the same pixels (storage item
+    // 3, DoodleFormat.cpp's Codec::SameAs): 94 % smaller for frames duplicated and partly redrawn, 63 % for a still camera's
+    // footage without grain (bench formats). 0.1.4 can't open it; an animation without a repeated tile keeps 22 or 24
+    // (decided 2026-12-13).
+    static constexpr std::uint32_t kSharedTilesVersion = 25;
     static constexpr std::uint32_t kTrackSharedVersion = 23;
     static constexpr std::uint32_t kFramesTracksVersion = 21;
     static constexpr std::uint32_t kOneTrackVersion = 20;
