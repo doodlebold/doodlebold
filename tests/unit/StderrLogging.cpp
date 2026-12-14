@@ -5,6 +5,7 @@
 // the read-ahead thread and one on the test's thread warn together. The tests' messages go to stderr instead, where ctest keeps
 // them with the test's output. Set before main, before any message is written.
 
+#include <QByteArray>
 #include <QtGlobal>
 
 namespace {
