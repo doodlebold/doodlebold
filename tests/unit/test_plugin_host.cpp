@@ -261,20 +261,33 @@ bool goneWithin(qint64 pid, int ms) {
 
 }
 
-// The Doodlebold of AHelperStuckInALoopEndsWithDoodlebold, in a process of its own: a plugin's read stuck in its loop, then it
-// waits to be ended. Skipped in any other run.
-TEST(PluginHost, IsTheDoodleboldAStuckHelperOutlives) {
-    if (!qEnvironmentVariableIsSet(kHelperParentVariable))
-        GTEST_SKIP() << "run by AHelperStuckInALoopEndsWithDoodlebold";
-    const auto registry = registryWith("hang");
-    QTemporaryDir dir;
-    const QString path = fileWith(dir, "anything");
-    std::thread([&] { io::loadFile(path, *registry); }).detach();  // never returns: the user is never asked, so it waits on
-    QThread::msleep(kIntoTheLoopMs);
-    std::puts("ready");
-    std::fflush(stdout);
-    for (;;)
+namespace {
+
+// The Doodlebold of AHelperStuckInALoopEndsWithDoodlebold, when this program is started again as it (kHelperParentVariable): a
+// plugin's read stuck in its loop, then it waits to be ended. Set up before any test, it never lets one run. Not a test of its own,
+// so no other run lists it, skipped.
+class StandInDoodlebold : public testing::Environment {
+public:
+    void SetUp() override {
+        if (!qEnvironmentVariableIsSet(kHelperParentVariable))
+            return;
+        const auto registry = registryWith("hang");
+        QTemporaryDir dir;
+        const QString path = fileWith(dir, "anything");
+        std::thread([&] { io::loadFile(path, *registry); }).detach();  // never returns: the user is never asked, so it waits on
         QThread::msleep(kIntoTheLoopMs);
+        std::puts("ready");
+        std::fflush(stdout);
+        for (;;)
+            QThread::msleep(kIntoTheLoopMs);
+    }
+};
+
+[[maybe_unused]] testing::Environment* const kStandIn = testing::AddGlobalTestEnvironment(new StandInDoodlebold);
+
+// The test the stand-in is started with: gtest sets its environments up only when a test is to run. Any one would do.
+const char* const kStandInFilter = "--gtest_filter=PluginHost.AHelperOutlivesTheThreadThatStartedIt";
+
 }
 
 // A helper stuck in a plugin's loop ends with Doodlebold, even when Doodlebold is killed: it doesn't run on by itself.
@@ -283,7 +296,7 @@ TEST(PluginHost, AHelperStuckInALoopEndsWithDoodlebold) {
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QString::fromLatin1(kHelperParentVariable), QStringLiteral("1"));
     doodlebold.setProcessEnvironment(environment);
-    doodlebold.start(thisProgram(), {QStringLiteral("--gtest_filter=PluginHost.IsTheDoodleboldAStuckHelperOutlives")});
+    doodlebold.start(thisProgram(), {QString::fromLatin1(kStandInFilter)});
     ASSERT_TRUE(doodlebold.waitForStarted(kParentReadyMs));
     QByteArray said;
     while (!said.contains("ready") && doodlebold.waitForReadyRead(kParentReadyMs))
