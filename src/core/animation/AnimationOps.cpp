@@ -603,9 +603,15 @@ EditResult<int> newFrame(DocumentState& s) {
     const int from = a.currentFrame();
     AnimationFrame f = blankFrame(s);
     AnimationTrack& t = currentTrack(s);
+    // On a track ended at the playhead, the new frame goes after its last one and holds through the playhead, which stays: it
+    // shows where the user is (the owner's answer of 2026-12-13).
+    const bool ended = !t.showsAt(a.beat);
+    if (ended)
+        f.hold = std::clamp(a.beat - t.totalBeats() + 1, 1, AnimationFrame::kMaxHold);
     stashTrack(s, t);
     t.frames.insert(t.frames.begin() + from + 1, std::move(f));
-    a.beat = t.startBeat(from + 1);
+    if (!ended)
+        a.beat = t.startBeat(from + 1);
     install(s);
     chooseTrackLayer(s);
     return from + 1;
@@ -925,6 +931,7 @@ EditResult<int> addTrack(DocumentState& s) {
     const int at = a.currentTrack + 1;
     a.tracks.insert(a.tracks.begin() + at, std::move(t));
     a.currentTrack = at;
+    a.beat = 0;  // its one frame, of one beat (the owner's answer of 2026-12-13: it doesn't hold up to the playhead)
     install(s);
     chooseTrackLayer(s);
     return at;
