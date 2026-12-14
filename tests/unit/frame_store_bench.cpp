@@ -5,6 +5,7 @@
 //   doodlebold_frame_store_bench edit <canvas side> [<budget MB>]
 //   doodlebold_frame_store_bench video <file> <budget MB>   (a real video, with the FFmpeg on the PATH)
 //   doodlebold_frame_store_bench limit <budget MB>
+//   doodlebold_frame_store_bench readback <file>   (a real video, with the FFmpeg on the PATH)
 //
 // Without a budget, no store: every frame stays in memory, as before the store. Drawn frames are line art on a quarter of the
 // tiles (painted values, never 8-bit); video frames are pictures over every tile (8-bit values), as Add Video makes them.
@@ -19,6 +20,9 @@
 // limit: a canvas at the file's layer limit (file_limits::kMaxLayers), a picture track filling it, each picture a small square:
 // saved, then opened and timed, with what the process holds once open (away frames kept as their outlines) and how many frames
 // are in memory then.
+// readback: how long a frame takes to come back into memory, from the store (packed, on its disk) and from the saved file (decoded
+// from its chunks): a real video's pictures made a track, saved, each frame let go of and read back from the store, then the file
+// read whole without a store, its frames decoded one after another.
 // The store's folder is made in the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
 
 #include "core/animation/FrameStore.h"
@@ -173,6 +177,68 @@ int openAtTheLimit(int budgetMB) {
     return 0;
 }
 
+int timeReadBack(const QString& file) {
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point since) { return std::chrono::duration<double, std::milli>(Clock::now() - since).count(); };
+    const auto tools = FfmpegLocator::locate({}, {}, FfmpegLocator::onPath());
+    if (!tools) {
+        std::fprintf(stderr, "no FFmpeg\n");
+        return 1;
+    }
+    const auto info = probeVideo(tools.value(), file);
+    if (!info) {
+        std::fprintf(stderr, "can't read %s\n", qPrintable(file));
+        return 1;
+    }
+    QTemporaryDir folder(QDir::currentPath() + QStringLiteral("/frame-store-XXXXXX"));
+    auto store = std::make_shared<FrameStore>(folder.filePath(QStringLiteral("store")));
+    constexpr int kReadBackBudgetMB = 512;
+    store->setBudget(std::int64_t(kReadBackBudgetMB) << 20);
+    FrameStore::setShared(store);
+    const QString path = folder.filePath(QStringLiteral("video.doodle"));
+    int count = 0;
+    {
+        VideoReference v;
+        v.path = QFileInfo(file).absoluteFilePath();
+        v.sourceSize = info.value().size;
+        v.sourceFps = info.value().fps;
+        v.seconds = info.value().seconds;
+        v.fps = info.value().fps;
+        VideoFrames pictures(v, info.value().size, folder.filePath(QStringLiteral("cache")));
+        (void)pictures.extract(tools.value(), {});
+        count = v.pictureCount();
+        Document doc(info.value().size, Qt::white);
+        animation_ops::PictureTrack spec;
+        spec.name = spec.pictureName = QFileInfo(file).fileName();
+        spec.pictures = count;
+        (void)doc.addPictureTrack(spec, [&pictures](int i) { return pictures.picture(i); });
+        store->waitForWork();
+        (void)io::saveFile(doc.content(), path, DoodleFormat());
+        const std::vector<AnimationFrame>& frames = doc.animation().tracks.front().frames;
+        double total = 0.0, worst = 0.0;
+        for (const AnimationFrame& f : frames) {
+            if (!f.layers)
+                continue;  // the frame at the playhead: in the stack
+            store->letGo(f.layers);
+            const auto start = Clock::now();
+            (void)f.layers->read();
+            const double took = ms(start);
+            total += took;
+            worst = std::max(worst, took);
+            store->letGo(f.layers);
+        }
+        std::printf("%s: %d frames of %d x %d\n  from the store (packed, on its disk): %.2f ms a frame, %.2f at worst\n",
+                    qPrintable(QFileInfo(file).fileName()), count, info.value().size.width(), info.value().size.height(),
+                    total / double(frames.size() - 1), worst);
+    }
+    store->waitForWork();
+    FrameStore::setShared(nullptr);  // the file read whole: every frame decoded from its chunks, one after another
+    const auto start = Clock::now();
+    const auto loaded = io::loadFile(path);
+    std::printf("  from the file (decoded from its chunks): %.2f ms a frame%s\n", ms(start) / count, loaded ? "" : " (FAILED)");
+    return 0;
+}
+
 int importVideo(const QString& file, int budgetMB) {
     using Clock = std::chrono::steady_clock;
     const auto ms = [](Clock::time_point since) { return std::chrono::duration<double, std::milli>(Clock::now() - since).count(); };
@@ -323,6 +389,8 @@ int main(int argc, char** argv) {
     std::optional<int> budgetMB;
     if (counted > 3)
         budgetMB = QString::fromLocal8Bit(argv[3]).toInt();
+    if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("readback"))
+        return timeReadBack(QString::fromLocal8Bit(argv[2]));
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("limit"))
         return openAtTheLimit(QString::fromLocal8Bit(argv[2]).toInt());
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("edit"))
