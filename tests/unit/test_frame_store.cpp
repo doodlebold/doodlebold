@@ -974,13 +974,35 @@ TEST_F(FrameStoreTest, AFrameOnlyAnUndoStepHoldsSurvivesSavingOverItsFile) {
     const FrameHandle deleted = frameHandle(doc, 3);
     ASSERT_TRUE(doc.deleteFrames({3}));
     ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));  // the frame isn't in it
-    EXPECT_FALSE(deleted->inFile());  // one frame of four: read into the store, so the replaced file can go
     m_store->letGo(deleted);
     ASSERT_TRUE(doc.undo());
     const FrameHandle& back = frameHandle(doc, 3);
     ASSERT_TRUE(back);
     EXPECT_TRUE(sameTiles(back->read()->front().pixels, original));
     EXPECT_FALSE(back->damaged());
+}
+
+// After a save over its file, a frame only an undo step holds, one of a few, is read into the store, so the replaced file can go;
+// most of a file's frames keep it (kCopyOutShare), as an edit of every frame's undo step does.
+TEST_F(FrameStoreTest, AFewUndoOnlyFramesLetTheReplacedFileGo) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, kFrames, m_stack);
+    const int last = kFrames - 1;
+    const TiledImage original = framePixels(doc.content(), last);
+    const QString path = m_root.filePath(QStringLiteral("few.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    const FrameHandle deleted = frameHandle(doc, last);
+    ASSERT_TRUE(doc.deleteFrames({last}));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    EXPECT_FALSE(deleted->inFile());  // one of the file's frames: into the store
+    m_store->letGo(deleted);
+    EXPECT_TRUE(sameTiles(deleted->read()->front().pixels, original));
+    ASSERT_TRUE(doc.reverseCanvas(true));  // every frame's undo step reads from the file
+    ASSERT_TRUE(doc.undo());
+    const FrameHandle flippedFrom = frameHandle(doc, 3);
+    ASSERT_TRUE(doc.redo());
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    EXPECT_TRUE(flippedFrom->inFile());  // most of the file's frames: the file is kept
 }
 
 // A saved file changed in place by another program: its frames are damaged, and saving refuses them rather than write them blank.
