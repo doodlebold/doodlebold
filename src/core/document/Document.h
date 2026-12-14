@@ -157,6 +157,9 @@ public:
     EditResult<> goToFrame(int frame);
     EditResult<> goToBeat(int beat);
     EditResult<> goToCell(int track, int frame);
+    // When the current track has ended at the playhead (AnimationTrack::showsAt), the playhead goes back to its last frame, so
+    // what is painted, or a layer added, shows. Before a stroke and New Layer; true if the playhead moved. No frame is made.
+    bool showCurrentTrack();
     // The playhead dragged along the ruler. A beat whose frames are all in memory is gone to at once (goToBeat); one with a frame
     // the frame store let go of shows from the frames' previews (FrameLayers::previewImage), its track over the lower ones,
     // until endScrub() goes to it and reads them. Not undo steps.

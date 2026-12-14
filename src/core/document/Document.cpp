@@ -572,7 +572,15 @@ EditResult<> Document::setBackground(const CanvasBackground& background) {
     });
 }
 
+bool Document::showCurrentTrack() {
+    const AnimationTrack* t = m_state.animation.track();
+    if (!t || t->hidden || t->frameCount() == 0 || t->showsAt(m_state.animation.beat))
+        return false;
+    return bool(goToCell(m_state.animation.currentTrack, t->frameCount() - 1));
+}
+
 EditResult<LayerId> Document::addLayer() {
+    (void)showCurrentTrack();
     return apply(tr("New Layer"), framed([](DocumentState& s) { return layer_ops::addLayer(s); }));
 }
 
@@ -1198,7 +1206,7 @@ void Document::endScrub() {
 // Whether every shown track's frame at `beat` is in memory: in the stack, or kept by the frame store or someone using it.
 bool Document::inMemoryAt(int beat) const {
     for (const AnimationTrack& t : m_state.animation.tracks) {
-        if (t.hidden || !t.hasFrames())
+        if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
             continue;
         const int frame = t.frameAtBeat(beat);
         const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
@@ -1219,7 +1227,7 @@ QImage Document::previewPicture(int beat) const {
     const Animation& a = m_state.animation;
     for (int i = 0; i < a.trackCount(); ++i) {
         const AnimationTrack& t = a.tracks[static_cast<std::size_t>(i)];
-        if (t.hidden || !t.hasFrames())
+        if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
             continue;
         const int frame = t.frameAtBeat(beat);
         const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;

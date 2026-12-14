@@ -176,6 +176,12 @@ int layersAndFolders(const DocumentState& s);
 // The layers that make up the picture at `beat`: every shown track's frame there, as a stack (copies sharing their tiles), a
 // faded track's in a folder at its opacity.
 LayerStack beatStack(const DocumentState& s, int beat);
+// Whether a shown track has ended at the playhead (AnimationTrack::showsAt), its layers out of the stack.
+bool hasEndedTracks(const DocumentState& s);
+// The state as a file keeps it: every shown track with a frame in the stack, as this build's reader and 0.1.4's require (a shown
+// track's frame is in the stack). A track ended at the playhead has its last frame put back there; opening it, normalize takes it
+// out again. No file format change.
+DocumentState withEndedTracksLoaded(DocumentState s);
 // The same at the first beat of the current track's `frame`.
 LayerStack frameStack(const DocumentState& s, int frame);
 // The handles of every shown track's frame at `beat` that is away from the playhead (in the stack's frames have none): what

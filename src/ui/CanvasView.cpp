@@ -960,6 +960,7 @@ void CanvasView::beginStroke(const InputSample& s) {
         m_mode = Mode::Painting;
         return;
     }
+    m_doc->showCurrentTrack();  // a stroke on a track ended at the playhead paints its last frame, shown
     if (const auto started = m_stroke.begin(s, m_tools->paintColor(), m_tools->settings(), m_tools->stabilizerLevel()); !started) {
         emit paintRefused(describe(started.error()));
         return;

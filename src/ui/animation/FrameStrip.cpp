@@ -1172,7 +1172,8 @@ void FrameStrip::paintLane(QPainter& p, int track, const QRect& exposed) {
     const AnimationTrack* t = m_doc->animation().tracks.empty() ? nullptr : &m_doc->animation().tracks[static_cast<std::size_t>(track)];
     for (int i = first; i <= last; ++i) {
         if (folded)
-            paintCollapsedCell(p, cellRect(track, i), track == currentTrack() && t && t->frameAtBeat(m_doc->beat()) == i,
+            paintCollapsedCell(p, cellRect(track, i),
+                               track == currentTrack() && t && t->showsAt(m_doc->beat()) && t->frameAtBeat(m_doc->beat()) == i,
                                m_selected.contains(frameIdOf(m_doc->animation(), track, i)));
         else
             paintCell(p, track, i);
@@ -1188,7 +1189,7 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
     const Animation& a = m_doc->animation();
     const bool isCurrentTrack = track == currentTrack();
     const AnimationTrack* t = a.tracks.empty() ? nullptr : &a.tracks[static_cast<std::size_t>(track)];
-    const bool shown = t ? t->frameAtBeat(a.beat) == frame : true;  // its track shows it at the playhead
+    const bool shown = t ? t->showsAt(a.beat) && t->frameAtBeat(a.beat) == frame : true;  // its track shows it at the playhead
     const bool current = isCurrentTrack && shown;
     const bool selected = m_selected.contains(t ? frameIdOf(a, track, frame) : 0);
     const QImage thumb = thumbnail(track, frame);
@@ -1317,8 +1318,8 @@ void FrameStrip::paintLabels(QPainter& p, int track, const QRect& exposed) {
     const QFontMetrics fm(f);
     const bool perFrame = m_beatWidth >= kPerFrameLeastBeat;
     const std::vector<int>& s = starts(track);
-    const int shownFrame =
-        m_doc->animation().tracks.empty() ? 0 : m_doc->animation().tracks[static_cast<std::size_t>(track)].frameAtBeat(m_doc->beat());
+    const AnimationTrack* shownIn = m_doc->animation().tracks.empty() ? nullptr : &m_doc->animation().tracks[static_cast<std::size_t>(track)];
+    const int shownFrame = !shownIn ? 0 : shownIn->showsAt(m_doc->beat()) ? shownIn->frameAtBeat(m_doc->beat()) : -1;  // -1: ended
     const auto [first, last] = framesBetween(track, exposed.left() - 40, exposed.right() + 40);
     for (int i = first; i <= last; ++i) {
         const QRect r = cellRect(track, i);
@@ -1491,8 +1492,8 @@ QImage FrameStrip::shownThumbnail(int track) const {
     if (!m_doc || track < 0 || track >= m_doc->animation().trackCount())
         return {};
     const AnimationTrack& t = m_doc->animation().tracks[static_cast<std::size_t>(track)];
-    if (!t.hasFrames())
-        return {};
+    if (!t.hasFrames() || !t.showsAt(m_doc->beat()))
+        return {};  // ended at the playhead: it shows nothing there
     const AnimationFrame& f = t.frames[static_cast<std::size_t>(t.frameAtBeat(m_doc->beat()))];
     const auto it = m_thumbs.find(f.id);
     return it != m_thumbs.end() ? it->second.image : QImage();

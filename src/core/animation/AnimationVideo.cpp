@@ -288,7 +288,7 @@ AnimationExportPlan planAnimationExport(const Animation& animation, const QSize&
     for (int beat = 0; beat < animation.totalBeats(); ++beat) {
         shown.clear();
         for (const AnimationTrack& t : animation.tracks)
-            shown.push_back(t.hidden ? -1 : t.frameAtBeat(beat));
+            shown.push_back(t.hidden || !t.showsAt(beat) ? -1 : t.frameAtBeat(beat));
         plan.beats.push_back(beat > 0 && shown == before ? plan.beats.back() : beat);
         std::swap(shown, before);
     }
