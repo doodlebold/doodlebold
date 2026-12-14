@@ -1,5 +1,6 @@
 #include "IoTestSupport.h"
 
+#include "core/document/Document.h"
 #include "core/io/FileIo.h"
 #include "core/io/FormatRegistry.h"
 #include "core/io/PluginHost.h"
@@ -185,6 +186,27 @@ TEST(PluginLoader, AnOpaqueCanvasIsSavedOverItsBackground) {
     ASSERT_EQ(loaded.content.state.layers.root().children.size(), 1u);
     const TiledImage expected = Compositor::flattenOverPaper(content.state.layers, content.background().paperColor());
     expectSameOnCanvas(loaded.content.state.layers.root().children[0].pixels, expected);
+}
+
+// A plugin's composite of an animation shows a faded track as the canvas does (track opacity), as the built-in formats' do.
+TEST(PluginLoader, ThePluginsCompositeOfAnAnimationFadesItsFadedTracks) {
+    auto registry = builtInRegistry();
+    io::loadFormatPlugins(*registry, {exampleFolder()}, allowAll);
+    Document doc(QSize(16, 16), Qt::white);
+    ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::green));
+    ASSERT_TRUE(doc.addTrack());
+    ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::yellow));
+    constexpr int kHalf = 50;  // percent
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    QTemporaryDir dir;
+    const LoadedDocument loaded = roundTrip(*registry, doc.content(), dir.filePath(QStringLiteral("animation.ff")));
+    ASSERT_EQ(loaded.content.state.layers.root().children.size(), 1u);
+    const std::array<Channel, 4> p = loaded.content.state.layers.root().children[0].pixels.pixel(4, 4);
+    const QColor got = QColor::fromRgba64(p[0], p[1], p[2], p[3]);
+    constexpr int kRounding = 2;  // 8-bit steps
+    EXPECT_NEAR(got.red(), 128, kRounding);  // yellow at half over green
+    EXPECT_NEAR(got.green(), 255, kRounding);
+    EXPECT_NEAR(got.blue(), 0, kRounding);
 }
 
 TEST(PluginLoader, APluginFileIsRecognisedByItsContent) {

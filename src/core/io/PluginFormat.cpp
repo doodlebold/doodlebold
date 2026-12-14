@@ -1,5 +1,6 @@
 #include "core/io/PluginFormat.h"
 
+#include "core/animation/AnimationOps.h"
 #include "core/io/ImageConvert.h"
 #include "core/layers/Compositor.h"
 
@@ -335,7 +336,8 @@ int getMask(void* context, std::uint32_t layer, std::uint16_t* out, std::size_t 
 }
 
 TiledImage composite(const DocumentContent& content) {
-    const LayerStack& stack = content.state.layers;
+    // An animation's beat as the canvas shows it, a faded track faded (as io::flattenedPicture does for the built-in formats).
+    const LayerStack stack = animation_ops::beatStack(content.state, content.state.animation.beat);
     if (!content.background().isTransparent())
         return Compositor::flattenOverPaper(stack, content.background().paperColor());
     std::vector<const LayerNode*> nodes;
