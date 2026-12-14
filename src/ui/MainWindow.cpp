@@ -206,7 +206,7 @@ MainWindow::~MainWindow() {
 void MainWindow::startFrameStore() {
     const QString root = AppOptions::frameStoreRoot(m_options->values());
     FrameStore::removeLeftovers(root);
-    m_frameStore = std::make_shared<FrameStore>(root);
+    m_frameStore = FrameStore::make(root);  // ends on the main thread, however it is let go of
     if (!m_frameStore->isOpen()) {
         qWarning().noquote() << "Animation frames stay in RAM: their folder can't be made or locked:" << root;
         showError(tr("The folder for animation frames can't be used, so they are kept in memory. Choose another folder for them in "
