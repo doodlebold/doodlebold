@@ -7,6 +7,7 @@
 //   doodlebold_frame_store_bench limit <budget MB>
 //   doodlebold_frame_store_bench readback <file>   (a real video, with the FFmpeg on the PATH)
 //   doodlebold_frame_store_bench storage <file|drawn> [--old]
+//   doodlebold_frame_store_bench formats <file|drawn>
 //
 // Without a budget, no store: every frame stays in memory, as before the store. Drawn frames are line art on a quarter of the
 // tiles (painted values, never 8-bit); video frames are pictures over every tile (8-bit values), as Add Video makes them.
@@ -29,9 +30,14 @@
 // frame edited and saved: a real video's pictures, or 240 drawn frames. --old saves as an
 // export does (io::saveFile), as every save did before frames stayed references into their saved file, to compare with. Files the
 // process holds open though deleted (an older save, kept readable for the frames only an undo step holds) are counted too.
+// formats: what storage items 3 to 5 would save in a canvas's file, estimated by packing its frames' tiles as the file does (8-bit
+// tiles with the frame codec at the file's level, others zlib'd): tiles stored once (by content), one-colour tiles as their colour,
+// and each 8-bit tile as its difference from the previous frame's tile there, or from the last keyframe's, one every
+// kKeyframeEvery frames. No file format is changed.
 // The store's folder is made in the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
 
 #include "core/animation/FrameStore.h"
+#include "core/animation/FrameTileCodec.h"
 #include "core/brush/BrushSettings.h"
 #include "core/document/Document.h"
 #include "core/animation/AnimationVideo.h"
@@ -52,6 +58,8 @@
 #include <chrono>
 #include <filesystem>
 #include <cstdio>
+#include <map>
+#include <unordered_map>
 #include <optional>
 #include <random>
 
@@ -372,6 +380,136 @@ int measureStorage(const QString& what, bool old) {
     return 0;
 }
 
+std::uint64_t tileHash(const Tile& t) {
+    constexpr std::uint64_t kFnvOffset = 0xcbf29ce484222325ULL;
+    constexpr std::uint64_t kFnvPrime = 0x100000001b3ULL;
+    std::uint64_t h = kFnvOffset;
+    for (const Channel v : t.px)
+        h = (h ^ v) * kFnvPrime;
+    return h;
+}
+
+bool oneColour(const Tile& t) {
+    constexpr int kChannels = 4;
+    for (std::size_t i = kChannels; i < t.px.size(); ++i)
+        if (t.px[i] != t.px[i % kChannels])
+            return false;
+    return true;
+}
+
+// The 8-bit tile whose high bytes are `cur`'s less `base`'s, each mod 256: what a difference from another frame's tile packs.
+Tile differenceOf(const Tile& cur, const Tile& base) {
+    constexpr unsigned kByteBits = 8;
+    constexpr unsigned kByte = 0xffU;
+    Tile out(Tile::Unset{});
+    for (std::size_t i = 0; i < cur.px.size(); ++i) {
+        const unsigned d = ((unsigned(cur.px[i]) >> kByteBits) - (unsigned(base.px[i]) >> kByteBits)) & kByte;
+        out.px[i] = Channel(d << kByteBits | d);
+    }
+    return out;
+}
+
+int estimateFormats(const QString& what) {
+    constexpr int kKeyframeEvery = 12;  // half a second at 24 fps: a frame read on demand decodes its keyframe's tiles too
+    constexpr int kFileLevel = 6;       // the file's level for 8-bit tiles (DoodleFormat kEightBitLevel)
+    constexpr std::int64_t kRefBytes = 12;   // a reference to a tile written before: its place in the file and its size
+    constexpr std::int64_t kColourBytes = 8;  // one colour: four 16-bit values
+    QTemporaryDir folder(QDir::currentPath() + QStringLiteral("/frame-store-XXXXXX"));
+    auto store = std::make_shared<FrameStore>(folder.filePath(QStringLiteral("store")));
+    constexpr int kFormatsBudgetMB = 512;
+    store->setBudget(std::int64_t(kFormatsBudgetMB) << 20);
+    FrameStore::setShared(store);
+    std::unique_ptr<Document> doc;
+    if (what == QStringLiteral("drawn")) {
+        constexpr int kDrawnFrames = 48;
+        doc = std::make_unique<Document>(kCanvas, Qt::white);
+        for (int f = 0; f < kDrawnFrames; ++f) {
+            if (f > 0)
+                (void)doc->newFrame();
+            setPixels(*doc, frameImage(false, unsigned(f)));
+        }
+        (void)doc->goToFrame(0);
+    } else {
+        const auto tools = FfmpegLocator::locate({}, {}, FfmpegLocator::onPath());
+        if (!tools)
+            return 1;
+        const auto info = probeVideo(tools.value(), what);
+        if (!info)
+            return 1;
+        VideoReference v;
+        v.path = QFileInfo(what).absoluteFilePath();
+        v.sourceSize = info.value().size;
+        v.sourceFps = info.value().fps;
+        v.seconds = info.value().seconds;
+        v.fps = info.value().fps;
+        VideoFrames pictures(v, info.value().size, folder.filePath(QStringLiteral("cache")));
+        (void)pictures.extract(tools.value(), {});
+        doc = std::make_unique<Document>(info.value().size, Qt::white);
+        animation_ops::PictureTrack spec;
+        spec.name = spec.pictureName = QFileInfo(what).fileName();
+        spec.pictures = v.pictureCount();
+        (void)doc->addPictureTrack(spec, [&pictures](int i) { return pictures.picture(i); });
+        (void)doc->goToCell(0, 0);
+        (void)doc->goToCell(1, 0);  // the pictures' first frame into its handle too
+    }
+    frame_codec::EightBitPacker packer(kFileLevel);
+    const auto packed = [&packer](const Tile& t) -> std::int64_t {
+        if (frame_codec::isEightBit(t))
+            return std::int64_t(packer.pack(t).size());
+        return std::int64_t(qCompress(reinterpret_cast<const uchar*>(t.px.data()), int(t.px.size() * sizeof(Channel))).size());
+    };
+    std::int64_t total = 0, shared = 0, flat = 0, fromPrevious = 0, fromKeyframe = 0, tiles = 0;
+    std::unordered_map<std::uint64_t, int> seen;
+    double deltaMs = 0.0;
+    using Clock = std::chrono::steady_clock;
+    const std::vector<AnimationFrame>& frames = doc->animation().tracks.front().frames;
+    std::map<std::pair<int, TileCoord>, TilePtr> previous, keyframe;  // by layer index and place
+    for (std::size_t f = 0; f < frames.size(); ++f) {
+        if (!frames[f].layers)
+            continue;
+        const FrameLease nodes = frames[f].layers->read();
+        const bool key = f % kKeyframeEvery == 0;
+        std::map<std::pair<int, TileCoord>, TilePtr> now;
+        for (std::size_t l = 0; l < nodes->size(); ++l)
+            for (const auto& [coord, tile] : (*nodes)[l].pixels.tiles()) {
+                if (!tile)
+                    continue;
+                ++tiles;
+                const std::int64_t size = packed(*tile);
+                total += size;
+                if (!seen.emplace(tileHash(*tile), 1).second)
+                    shared += size - kRefBytes;
+                else if (oneColour(*tile))
+                    flat += size - kColourBytes;
+                const auto place = std::make_pair(int(l), coord);
+                now[place] = tile;
+                if (!frame_codec::isEightBit(*tile))
+                    continue;
+                const auto start = Clock::now();
+                if (const auto p = previous.find(place); p != previous.end() && frame_codec::isEightBit(*p->second))
+                    fromPrevious += std::max<std::int64_t>(0, size - std::int64_t(packer.pack(differenceOf(*tile, *p->second)).size()));
+                deltaMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                if (const auto k = keyframe.find(place); !key && k != keyframe.end() && frame_codec::isEightBit(*k->second))
+                    fromKeyframe += std::max<std::int64_t>(0, size - std::int64_t(packer.pack(differenceOf(*tile, *k->second)).size()));
+            }
+        previous = now;
+        if (key)
+            keyframe = std::move(now);
+    }
+    const auto share = [total](std::int64_t saved) { return 100.0 * double(saved) / double(std::max<std::int64_t>(1, total)); };
+    std::printf("%s: %zu frames, %lld tiles, %.1f MB of tiles as written now\n", qPrintable(QFileInfo(what).fileName()), frames.size(),
+                (long long)tiles, double(total) / kBytesPerMB);
+    std::printf("  item 3, tiles stored once: saves %.1f MB (%.1f %%)\n", double(shared) / kBytesPerMB, share(shared));
+    std::printf("  item 4, one-colour tiles as their colour: saves %.2f MB (%.2f %%)\n", double(flat) / kBytesPerMB, share(flat));
+    std::printf("  item 5, from the previous frame: saves %.1f MB (%.1f %%); from a keyframe every %d: %.1f MB (%.1f %%); packing a "
+                "difference %.2f ms a tile\n",
+                double(fromPrevious) / kBytesPerMB, share(fromPrevious), kKeyframeEvery, double(fromKeyframe) / kBytesPerMB,
+                share(fromKeyframe), deltaMs / double(std::max<std::int64_t>(1, tiles)));
+    doc.reset();
+    FrameStore::setShared(nullptr);
+    return 0;
+}
+
 int importVideo(const QString& file, int budgetMB) {
     using Clock = std::chrono::steady_clock;
     const auto ms = [](Clock::time_point since) { return std::chrono::duration<double, std::milli>(Clock::now() - since).count(); };
@@ -522,6 +660,8 @@ int main(int argc, char** argv) {
     std::optional<int> budgetMB;
     if (counted > 3)
         budgetMB = QString::fromLocal8Bit(argv[3]).toInt();
+    if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("formats"))
+        return estimateFormats(QString::fromLocal8Bit(argv[2]));
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("storage"))
         return measureStorage(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[argc - 1]) == QStringLiteral("--old"));
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("readback"))
