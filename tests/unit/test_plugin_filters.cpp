@@ -327,6 +327,39 @@ TEST(PluginFilters, DroppingAJobDoesntWaitForAFilterThatHangs) {
     io::PluginHost::setHangHandler([](const QString&) { return true; });
 }
 
+namespace {
+
+std::atomic<int> s_askedAfterCancel{0};  // static, as above: a job's thread may ask after its test has gone
+// How long the job is given to be in the plugin's call before it is cancelled, in ms: well under the hang time of 1 s.
+constexpr int kIntoTheCallMs = 300;
+// How long the test waits for a question after the cancel, in ms: past the hang time of 1 s, with room for a busy machine.
+constexpr int kQuestionWouldComeMs = 2500;
+
+}
+
+// Cancel ends a hanging filter's question too: the call's job is cancelled before the plugin has been silent for the hang time, and
+// at the hang time its helper is stopped without asking whether to wait for it.
+TEST(PluginFilters, ACancelledFilterThatHangsAsksNothing) {
+    const io::PluginLoadReport report = loadFrom("filter_hang");
+    io::PluginHost::hangSeconds() = 1;
+    io::PluginHost::setHangHandler([](const QString&) {
+        ++s_askedAfterCancel;
+        return false;
+    });
+    EffectSource source;
+    source.canvas = QSize(64, 64);
+    source.pixels = TiledImage(source.canvas);
+    source.pixels.fill(QRect(0, 0, 64, 64), Qt::green);
+    auto job = std::make_unique<EffectJob>(std::make_shared<const EffectSource>(source),
+                                           EffectSettings::start(filterNamed(report, QStringLiteral("Hang"))), QRect());
+    std::this_thread::sleep_for(std::chrono::milliseconds(kIntoTheCallMs));
+    job.reset();  // cancels it
+    std::this_thread::sleep_for(std::chrono::milliseconds(kQuestionWouldComeMs));
+    EXPECT_EQ(s_askedAfterCancel.load(), 0);
+    io::PluginHost::hangSeconds() = 15;
+    io::PluginHost::setHangHandler([](const QString&) { return true; });
+}
+
 // The example filter: Sepia Tone, the full tone at its start.
 TEST(PluginFilters, TheExampleFilterTonesTheLayer) {
     const io::PluginLoadReport report = loadFrom("example_sepia");

@@ -10,6 +10,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QThread>
 
@@ -691,7 +692,9 @@ PluginHost::Wait PluginHost::moveAll(std::size_t size, Some some) {
                 const std::scoped_lock lock(configMutex());
                 keepWaiting = hangHandler();
             }
-            if (!keepWaiting(m_label)) {
+            // Cancelled, nobody waits for the answer: the user has said it isn't wanted, and isn't asked again.
+            const bool cancelled = m_cancelled && m_cancelled->load();
+            if (cancelled || !keepWaiting(m_label)) {
                 m_process->kill();
                 m_process->stoppedByUser = true;
                 return Wait::Stopped;
@@ -1102,6 +1105,8 @@ static void setWhy(void* why, const char* text) {
 
 int PluginHost::filter(std::uint32_t filter, const FilterCall& call, std::vector<std::uint16_t>& out, QString& why) {
     const std::scoped_lock lock(m_mutex);
+    m_cancelled = call.cancelled;
+    const auto callMade = qScopeGuard([this] { m_cancelled = nullptr; });
     QString cantRun;
     if (!ensureRunning(&cantRun))
         return stopped(&why, setWhy, tr("the plugin %1 can't run: %2").arg(m_label, cantRun));
