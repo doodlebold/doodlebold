@@ -1044,7 +1044,7 @@ TEST_F(FrameStoreTest, ARecoveryCopyPointsIntoTheSavedFileForFramesUnchangedSinc
     saveThenChange(doc, m_stack, m_root, files);
     EXPECT_LT(QFileInfo(files.copy).size(), QFileInfo(files.saved).size() / 2);  // the playhead's frame and the changed one
     const std::vector<FrameNodes> before = framesOf(doc);
-    const auto loaded = io::loadFile(files.copy);
+    const auto loaded = DoodleFormat::loadRecoveryCopy(files.copy);
     ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
     EXPECT_TRUE(loaded.value().notes.isEmpty());
     const std::vector<AnimationFrame>& frames = loaded.value().content.state.animation.tracks.front().frames;
@@ -1064,7 +1064,7 @@ TEST_F(FrameStoreTest, ARecoveryCopyWhoseSavedFileIsGoneSaysSoAndLeavesThoseFram
     saveThenChange(doc, m_stack, m_root, files);
     const std::vector<FrameNodes> before = framesOf(doc);
     ASSERT_TRUE(QFile::remove(files.saved));
-    const auto loaded = io::loadFile(files.copy);
+    const auto loaded = DoodleFormat::loadRecoveryCopy(files.copy);
     ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
     ASSERT_EQ(loaded.value().notes.size(), 1);
     EXPECT_TRUE(loaded.value().notes.front().contains(QDir::toNativeSeparators(QFileInfo(files.saved).absoluteFilePath())));
@@ -1074,6 +1074,68 @@ TEST_F(FrameStoreTest, ARecoveryCopyWhoseSavedFileIsGoneSaysSoAndLeavesThoseFram
     EXPECT_FALSE(frames[1].layers->hasDrawing());
     Document restored(loaded.value().content);
     EXPECT_TRUE(DoodleFormat::saveKeepingFrames(restored.content(), m_root.filePath(QStringLiteral("restored.doodle"))));
+}
+
+// Only a recovery copy may point into other files: opened as an ordinary file, one with references is refused.
+TEST_F(FrameStoreTest, AnOrdinaryOpenRefusesAFileWithFrameReferences) {
+    Document doc(kCanvas, Qt::white);
+    SavedThenChanged files;
+    saveThenChange(doc, m_stack, m_root, files);
+    const auto opened = io::loadFile(files.copy);
+    ASSERT_FALSE(opened);
+    EXPECT_EQ(opened.error().kind, FileError::Kind::Corrupt);
+}
+
+namespace {
+
+// Writes a recovery copy after `change` and checks every frame comes back from it whole, without notes: frames whose saved file
+// isn't at its path as it was are written whole, not pointed at.
+void expectWholeCopy(Document& doc, const QString& copy) {
+    ASSERT_TRUE(DoodleFormat::writeRecoveryCopy(doc.content(), copy));
+    const std::vector<FrameNodes> before = framesOf(doc);
+    const auto loaded = DoodleFormat::loadRecoveryCopy(copy);
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    EXPECT_TRUE(loaded.value().notes.isEmpty());
+    const std::vector<AnimationFrame>& frames = loaded.value().content.state.animation.tracks.front().frames;
+    const std::vector<AnimationFrame>& own = doc.animation().track()->frames;
+    ASSERT_EQ(frames.size(), own.size());
+    for (std::size_t f = 0; f < frames.size(); ++f)
+        if (own[f].layers)  // not the frame at the playhead (an undo goes to the frame it changes), which is in the stack
+            EXPECT_TRUE(frames[f].layers && sameFrame(*frames[f].layers->read(), before[f])) << f;
+}
+
+}
+
+// The held file isn't the one at its path any more: saved over (an undone frame points into the old version), moved, or deleted.
+// A recovery copy then writes those frames whole.
+TEST_F(FrameStoreTest, ARecoveryCopyWritesFramesWholeWhoseSavedFileIsntAtItsPath) {
+    const QString copy = m_root.filePath(QStringLiteral("whole.doodle"));
+    {  // saved, a frame changed, saved over, the change undone: that frame points into the replaced file
+        Document doc(kCanvas, Qt::white);
+        SavedThenChanged files;
+        saveThenChange(doc, m_stack, m_root, files);
+        ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), files.saved));
+        ASSERT_TRUE(doc.undo());
+        (void)doc.goToFrame(0);  // the undone frame back into its handle, which points into the replaced file
+        ASSERT_TRUE(frameHandle(doc, files.changed));
+        expectWholeCopy(doc, copy);
+    }
+    {  // moved
+        Document doc(kCanvas, Qt::white);
+        SavedThenChanged files;
+        saveThenChange(doc, m_stack, m_root, files);
+        ASSERT_TRUE(QFile::rename(files.saved, files.saved + QStringLiteral(".moved")));
+        if constexpr (DoodleFormat::kHoldsSavedFiles)
+            expectWholeCopy(doc, copy);
+    }
+    {  // deleted
+        Document doc(kCanvas, Qt::white);
+        SavedThenChanged files;
+        saveThenChange(doc, m_stack, m_root, files);
+        ASSERT_TRUE(QFile::remove(files.saved));
+        if constexpr (DoodleFormat::kHoldsSavedFiles)
+            expectWholeCopy(doc, copy);
+    }
 }
 
 TEST_F(FrameStoreTest, AddVideoPastTheFilesLayerLimitIsRefused) {

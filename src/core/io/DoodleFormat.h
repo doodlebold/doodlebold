@@ -60,6 +60,8 @@ public:
     // still the one pointed at (its size, time and the frames' chunk CRCs); frames from one that isn't come back blank, and the
     // loaded file's notes name it and say how many. Only recovery copies have references.
     static FileResult<> writeRecoveryCopy(const DocumentContent& content, const QString& path);
+    // Reads a recovery copy, following its references (writeRecoveryCopy). Any other reading refuses a file that has them.
+    static FileResult<LoadedDocument> loadRecoveryCopy(const QString& path);
 
     QString id() const override { return QStringLiteral("doodle"); }
     QString name() const override { return QCoreApplication::translate("DoodleFormat", "Doodlebold canvas"); }
@@ -72,6 +74,9 @@ public:
 
     FileResult<LoadedDocument> read(QIODevice& device) const override;
     FileResult<> write(const DocumentContent& content, QIODevice& device, const ExportOptions& options) const override;
+
+private:
+    FileResult<LoadedDocument> readCanvas(QIODevice& device, bool references) const;
 };
 
 // The chunks of .doodle files, checksummed: type, 64-bit length, payload, CRC-32. They follow a 12-byte header (magic, version).

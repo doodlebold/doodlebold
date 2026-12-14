@@ -1601,11 +1601,25 @@ FileResult<> writeCanvas(const DocumentContent& content, QIODevice& device, std:
     QJsonArray referencedFiles;
     if (references) {
         std::map<const SavedFile*, int> fileIndex;
+        // Each file as a restore will find it, by its path: a held file may have been moved, deleted or saved over since (its old
+        // version kept readable for the frames still pointing into it), and then a reference would bring nothing back.
+        std::map<const SavedFile*, std::shared_ptr<SavedFile>> byPath;
+        const auto atItsPath = [&byPath](const SavedFile& held) {
+            const auto [it, added] = byPath.emplace(&held, nullptr);
+            if (added) {
+                std::shared_ptr<SavedFile> now = SavedFile::open(held.path());
+                it->second = now && now->size() == held.size() && now->modified() == held.modified() ? now : nullptr;
+            }
+            return it->second;
+        };
         for (const AnimationTrack& track : animation.tracks)
             for (const AnimationFrame& frame : track.frames) {
                 std::shared_ptr<const FrameFileRef> ref = frame.layers ? frame.layers->fileRef() : nullptr;
-                if (!ref || frame.layers->damaged() || ref->file->chunkCrcs(ref->at, ref->end) != ref->crcs)
-                    continue;  // its pixels are written: no file to point at, or the file isn't as it was
+                if (!ref || frame.layers->damaged())
+                    continue;  // its pixels are written: no file to point at
+                const std::shared_ptr<SavedFile> found = atItsPath(*ref->file);
+                if (!found || found->chunkCrcs(ref->at, ref->end) != ref->crcs)
+                    continue;  // nor if the file at its path isn't the one the frame is in
                 const auto [it, added] = fileIndex.emplace(ref->file.get(), int(fileIndex.size()));
                 if (added) {
                     QJsonObject f;
@@ -1802,6 +1816,17 @@ void blankPixels(std::vector<LayerNode>& nodes, QSize canvas) {
 }
 
 FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
+    return readCanvas(device, false);
+}
+
+FileResult<LoadedDocument> DoodleFormat::loadRecoveryCopy(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return FileResult<LoadedDocument>::failure({FileError::Kind::CannotOpen, file.errorString()});
+    return DoodleFormat().readCanvas(file, true);
+}
+
+FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool references) const {
     using R = FileResult<LoadedDocument>;
     auto head = readExact(device, kHeaderSize);
     if (!head) {
@@ -1844,6 +1869,9 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
                 continue;
             FrameNodes nodes = *frame.layers->read();
             if (device.peek(4) == QByteArray(kFrameRefChunk, 4)) {
+                // Only a recovery copy may point into other files: an ordinary file doing it is refused, never followed.
+                if (!references)
+                    return R::failure(corrupt(QStringLiteral("(a frame reference outside a recovery copy)")));
                 auto chunk = readChunk(device);
                 if (!chunk)
                     return R::failure(chunk.error());
