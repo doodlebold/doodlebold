@@ -1348,6 +1348,9 @@ public:
 
     qint64 size() const { return m_size; }
     const QDateTime& modified() const { return m_modified; }
+    // How many frames were given it as their copy (opened from it, saved to it, or pointed into by a restored recovery copy).
+    void addFrame() { ++m_frames; }
+    int frames() const { return m_frames.load(); }
 
     const QString& path() const { return m_path; }
 
@@ -1372,6 +1375,7 @@ private:
     QDateTime m_modified;
     std::mutex m_mutex;
     std::unique_ptr<QFile> m_held;
+    std::atomic<int> m_frames{0};
 };
 
 // Where a frame's pixels are in a saved file: its chunks from `at` to `end`, and their CRCs, so a recovery copy can point there
@@ -1408,6 +1412,8 @@ std::mutex s_waitingMutex;
 std::map<QString, std::vector<std::weak_ptr<const FrameLayers>>> s_waiting;  // under s_waitingMutex
 
 void noteWaiting(const QString& path, const FrameHandle& handle) {
+    if (const std::shared_ptr<const FrameFileRef> ref = handle->fileRef())
+        ref->file->addFrame();
     const std::scoped_lock lock(s_waitingMutex);
     std::vector<std::weak_ptr<const FrameLayers>>& list = s_waiting[path];
     std::erase_if(list, [](const auto& h) { return h.expired(); });
@@ -1434,6 +1440,42 @@ void readWaitingFrames(const QString& path) {
         handle->dropFile();  // packed into the store now, while held in memory
         if (store)
             store->waitForJobsAtMost(FrameStore::kJobsAhead);
+    }
+}
+
+// The share of a replaced file's frames, at most, that are read into the frame store after a save over it (releaseReplaced): a
+// quarter. Below it, the few frames only undo steps hold cost their own size in the store instead of the whole old file on disk
+// (an edit of one frame of a minute of 1080p video and a save kept about 4.5 GB, deleted but held open: storage bench, round
+// after round). Above it, as for the undo of an edit of every frame, the old file is kept: it is the most compact copy there is,
+// and reading most of it into the store would make the save take about as long again.
+constexpr double kCopyOutShare = 0.25;
+
+// After a save over `path` where files are held open: the frames that still read from a version it replaced (an undo step's
+// only) keep that whole file on disk, deleted from its folder. When they are a small share of it they are read into the store,
+// and the old file goes with the last of them.
+void releaseReplaced(const QString& path, const std::shared_ptr<SavedFile>& current) {
+    std::map<const SavedFile*, std::vector<FrameHandle>> pinning;
+    {
+        const std::scoped_lock lock(s_waitingMutex);
+        const auto found = s_waiting.find(path);
+        if (found == s_waiting.end())
+            return;
+        std::erase_if(found->second, [](const auto& h) { return h.expired(); });
+        for (const auto& weak : found->second)
+            if (FrameHandle handle = weak.lock())
+                if (const std::shared_ptr<const FrameFileRef> ref = handle->fileRef(); ref && ref->file != current)
+                    pinning[ref->file.get()].push_back(std::move(handle));
+    }
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    for (const auto& [file, handles] : pinning) {
+        if (double(handles.size()) > kCopyOutShare * double(file->frames()))
+            continue;
+        for (const FrameHandle& handle : handles) {
+            const FrameLease held = handle->read();
+            handle->dropFile();  // packed into the store while held: the old file no longer its copy
+            if (store)
+                store->waitForJobsAtMost(FrameStore::kJobsAhead);
+        }
     }
 }
 
@@ -1759,6 +1801,8 @@ FileResult<> DoodleFormat::saveKeepingFrames(const DocumentContent& content, con
         w.handle->keepIn(loaderOf(saved, w.at, w.end, content.size()), std::move(ref));
         noteWaiting(absolute, w.handle);
     }
+    if constexpr (kHoldsSavedFiles)
+        releaseReplaced(absolute, saved);
     return {};
 }
 

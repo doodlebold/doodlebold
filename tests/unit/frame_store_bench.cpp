@@ -25,7 +25,8 @@
 // from its chunks): a real video's pictures made a track, saved, each frame let go of and read back from the store, then the file
 // read whole without a store, its frames decoded one after another.
 // storage: what the frame store keeps on disk, and the saved file, through Save, a play-through, a recovery copy, Flip on every
-// frame (its undo step holding the frames before), a recovery copy again and Save again over the same file: a real video's pictures, or 240 drawn frames. --old saves as an
+// frame (its undo step holding the frames before), a recovery copy again, Save again over the same file, and five rounds of one
+// frame edited and saved: a real video's pictures, or 240 drawn frames. --old saves as an
 // export does (io::saveFile), as every save did before frames stayed references into their saved file, to compare with. Files the
 // process holds open though deleted (an older save, kept readable for the frames only an undo step holds) are counted too.
 // The store's folder is made in the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
@@ -349,6 +350,21 @@ int measureStorage(const QString& what, bool old) {
         std::printf("  saved again over the file: the store %.1f MB on disk, %.1f MB held open though deleted; %d frames not in the "
                     "file\n",
                     disk(), heldDeletedMB(), notInFile);
+        // An edit of one frame and a save, a few times over: the frame before each edit is an undo step's only, and points into
+        // the file the next save replaces.
+        constexpr int kEditRounds = 5;
+        constexpr QRect kEdit(0, 0, 64, 64);
+        for (int round = 1; round <= kEditRounds; ++round) {
+            (void)doc->goToCell(0, round * kEditRounds % doc->animation().tracks.front().frameCount());
+            TiledImage* target = doc->paintTarget(doc->currentLayerId()).value();
+            TileMap before = target->tiles();
+            target->fill(kEdit, QColor::fromHsv(round * 60, 255, 255));
+            doc->commitPixelEdit(doc->currentLayerId(), before, QStringLiteral("Edit"));
+            (void)doc->goToCell(0, 0);
+            (void)save(*doc, path);
+            std::printf("  one frame edited and saved, round %d: the store %.1f MB on disk, %.1f MB held open though deleted\n", round,
+                        disk(), heldDeletedMB());
+        }
         doc->undoStack()->clear();
         std::printf("  the undo history cleared: the store %.1f MB on disk, %.1f MB held open though deleted\n", disk(), heldDeletedMB());
     }

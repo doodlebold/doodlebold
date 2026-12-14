@@ -974,6 +974,7 @@ TEST_F(FrameStoreTest, AFrameOnlyAnUndoStepHoldsSurvivesSavingOverItsFile) {
     const FrameHandle deleted = frameHandle(doc, 3);
     ASSERT_TRUE(doc.deleteFrames({3}));
     ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));  // the frame isn't in it
+    EXPECT_FALSE(deleted->inFile());  // one frame of four: read into the store, so the replaced file can go
     m_store->letGo(deleted);
     ASSERT_TRUE(doc.undo());
     const FrameHandle& back = frameHandle(doc, 3);
