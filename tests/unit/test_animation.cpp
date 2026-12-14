@@ -2,6 +2,7 @@
 #include "core/animation/AnimationVideo.h"
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
+#include "core/io/ImageConvert.h"
 
 #include <QBuffer>
 #include <QJsonObject>
@@ -1574,4 +1575,15 @@ TEST(AnimationFile, ATracksOpacityIsSavedOnlyBelowFull) {
         changeTrack(a, 1, [](QJsonObject& t) { t[QStringLiteral("opacity")] = kPastFull; });
     });
     EXPECT_FALSE(parse(damaged));  // refused as a damaged manifest, as a volume past full is
+}
+
+// A picture file of an animation (PNG, JPEG, the PSD composite) shows a faded track as the canvas does.
+TEST(AnimationTracks, APictureSavedOfAnAnimationShowsItsFadedTracks) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoLayersOnTop(doc);
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    const QImage picture = io::flattenedPicture(doc.content(), false);
+    EXPECT_TRUE(near(picture.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
+    EXPECT_TRUE(near(picture.pixel(6, 6), QColor(0, 128, 128)));
+    EXPECT_EQ(picture.pixel(20, 20), QColor(Qt::green).rgb());
 }
