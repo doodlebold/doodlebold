@@ -4,9 +4,10 @@
 
 namespace doodlebold {
 
-PluginFilter::PluginFilter(QString plugin, QString id, QString name, QString description, int reach, std::vector<FilterSetting> settings,
-                           Run run)
+PluginFilter::PluginFilter(QString plugin, QString pluginFile, QString id, QString name, QString description, int reach,
+                           std::vector<FilterSetting> settings, Run run)
     : m_plugin(std::move(plugin)),
+      m_pluginFile(std::move(pluginFile)),
       m_id(std::move(id)),
       m_name(std::move(name)),
       m_description(std::move(description)),

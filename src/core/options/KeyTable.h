@@ -59,7 +59,8 @@ namespace key_settings {
 
 // The commands whose keys the user changed, by id, from the program's settings ("keys/<id>"). An empty list: no key.
 QMap<QString, QList<QKeySequence>> load();
-// Keeps every command row that differs from its starting keys, and forgets the others. Tray rows are saved with the tray.
+// Keeps every command row that differs from its starting keys, and forgets the others. Tray rows are saved with the tray. The saved
+// keys of a command the table hasn't are kept, unless the table gives one of them to a command of its own.
 void save(const KeyTable& table);
 
 }

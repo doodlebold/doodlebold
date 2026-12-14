@@ -70,10 +70,11 @@ protected:
     EffectController* effects() const { return window->effects(); }
     EffectDialog* dialog() const { return effects()->dialog(); }
 
-    void trigger(const char* id) const {
-        QAction* a = window->command(QString::fromLatin1(id));
-        ASSERT_NE(a, nullptr) << id;
-        ASSERT_TRUE(a->isEnabled()) << id;
+    void trigger(const char* id) const { trigger(QString::fromLatin1(id)); }
+    void trigger(const QString& id) const {
+        QAction* a = window->command(id);
+        ASSERT_NE(a, nullptr) << qPrintable(id);
+        ASSERT_TRUE(a->isEnabled()) << qPrintable(id);
         a->trigger();
         QCoreApplication::processEvents();
     }
@@ -242,10 +243,13 @@ TEST_F(EffectsUiTest, OkWithPreviewOffStillApplies) {
 
 namespace {
 
-// A filter run in this process, as a plugin's helper would run it: `run` gets each rectangle's pixels and settings.
+// A filter run in this process, as a plugin's helper would run it: `run` gets each rectangle's pixels and settings. Its plugin's file
+// is named after the plugin unless `file` names it.
 std::shared_ptr<const PluginFilter> localFilter(const QString& plugin, const QString& name, std::vector<FilterSetting> settings,
-                                                PluginFilter::Run run, const QString& description = QString()) {
-    return std::make_shared<PluginFilter>(plugin, name.toLower(), name, description, 0, std::move(settings), std::move(run));
+                                                PluginFilter::Run run, const QString& description = QString(), QString file = QString()) {
+    if (file.isEmpty())
+        file = plugin.toLower() + QStringLiteral(".so");
+    return std::make_shared<PluginFilter>(plugin, file, name.toLower(), name, description, 0, std::move(settings), std::move(run));
 }
 
 // Each channel turned over, alpha kept: the rectangle's straight 16-bit RGBA from what it got.
@@ -297,9 +301,34 @@ TEST_F(EffectsUiTest, APluginsFiltersAreASubmenuUnderItsNameAtTheEndOfEffects) {
         ASSERT_EQ(local->actions().size(), 2);
         EXPECT_EQ(local->actions()[0]->text(), QStringLiteral("Turn && over"));
         EXPECT_EQ(local->actions()[1]->text(), QStringLiteral("Tone…")) << "it opens a dialog";
-        EXPECT_EQ(window->command(QStringLiteral("effects.plugin.0")), local->actions()[0]) << "a command of the window's";
+        EXPECT_EQ(window->command(MainWindow::filterCommandId(*plugins.filters[0])), local->actions()[0]) << "a command of the window's";
         EXPECT_TRUE(local->actions()[0]->isEnabled());
     }
+}
+
+// Two plugins of one name, from two files, have a submenu each, named with the file in brackets; a plugin whose name no other has
+// keeps its name alone.
+TEST_F(EffectsUiTest, PluginsOfOneNameHaveASubmenuEach) {
+    io::PluginLoadReport plugins;
+    plugins.filters = {localFilter(QStringLiteral("Twin"), QStringLiteral("Blur"), {}, turnOver, {}, QStringLiteral("twin-a.so")),
+                       localFilter(QStringLiteral("Twin"), QStringLiteral("Sharpen"), {}, turnOver, {}, QStringLiteral("twin-b.so")),
+                       localFilter(QStringLiteral("Single"), QStringLiteral("Other"), {}, turnOver)};
+    window->setPlugins(plugins, false);
+    QMenu* effects = effectsMenu(window.get());
+    ASSERT_TRUE(effects);
+    const QList<QAction*> entries = effects->actions();
+    ASSERT_GE(entries.size(), 4);
+    QMenu* first = entries[entries.size() - 3]->menu();
+    QMenu* second = entries[entries.size() - 2]->menu();
+    QMenu* single = entries.back()->menu();
+    ASSERT_TRUE(first && second && single);
+    EXPECT_EQ(first->title(), QStringLiteral("Twin (twin-a.so)"));
+    EXPECT_EQ(second->title(), QStringLiteral("Twin (twin-b.so)"));
+    EXPECT_EQ(single->title(), QStringLiteral("Single"));
+    ASSERT_EQ(first->actions().size(), 1);
+    ASSERT_EQ(second->actions().size(), 1);
+    EXPECT_EQ(first->actions()[0]->text(), QStringLiteral("Blur"));
+    EXPECT_EQ(second->actions()[0]->text(), QStringLiteral("Sharpen"));
 }
 
 TEST_F(EffectsUiTest, AFilterWithoutSettingsAppliesAtOnceAsOneUndoStep) {
@@ -307,7 +336,7 @@ TEST_F(EffectsUiTest, AFilterWithoutSettingsAppliesAtOnceAsOneUndoStep) {
     plugins.filters = {localFilter(QStringLiteral("Local"), QStringLiteral("Turn over"), {}, turnOver)};
     window->setPlugins(plugins, false);
     const int start = steps();
-    trigger("effects.plugin.0");
+    trigger(MainWindow::filterCommandId(*plugins.filters[0]));
     ASSERT_TRUE(waitUntil([&] { return !effects()->isBusy(); }));
     EXPECT_EQ(dialog(), nullptr) << "no dialog";
     EXPECT_EQ(steps(), start + 1);
@@ -329,7 +358,7 @@ TEST_F(EffectsUiTest, AFiltersDialogOffersItsSettingsAsPlainText) {
         },
         QStringLiteral("Tones the <i>layer</i>."))};
     window->setPlugins(plugins, false);
-    trigger("effects.plugin.0");
+    trigger(MainWindow::filterCommandId(*plugins.filters[0]));
     ASSERT_TRUE(dialog());
     EXPECT_EQ(dialog()->windowTitle(), QStringLiteral("Tone"));
     auto* description = dialog()->findChild<QLabel*>(QStringLiteral("effectDescription"));
@@ -374,7 +403,7 @@ TEST_F(EffectsUiTest, AFilterThatFailsSaysWhyAndLeavesTheLayer) {
     QObject::connect(effects(), &EffectController::message, effects(), [&messages](const QString& text) { messages << text; });
     const QImage before = pixels().toImage();
     const int start = steps();
-    trigger("effects.plugin.0");
+    trigger(MainWindow::filterCommandId(*plugins.filters[0]));
     ASSERT_TRUE(waitUntil([&] { return !effects()->isBusy(); }));
     EXPECT_EQ(steps(), start);
     EXPECT_EQ(pixels().toImage(), before);
@@ -469,7 +498,7 @@ TEST_F(EffectsUiTest, AFiltersNewestValueWaitsForTheRunningJobAndOkAppliesIt) {
     plugins.filters = {greyFilter([gate](double grey) { gate->pass(grey); })};
     window->setPlugins(plugins, false);
     const int start = steps();
-    trigger("effects.plugin.0");
+    trigger(MainWindow::filterCommandId(*plugins.filters[0]));
     ASSERT_TRUE(dialog());
     ASSERT_TRUE(waitUntil([&] { return gate->reached(); })) << "the first value's job runs";
     auto* slider = dialog()->findChild<ValueBar*>(QStringLiteral("effectSetting0"));
@@ -497,7 +526,7 @@ TEST_F(EffectsUiTest, CancelPutsTheLayerBackThoughAFiltersValueWaits) {
     window->setPlugins(plugins, false);
     const QImage before = pixels().toImage();
     const int start = steps();
-    trigger("effects.plugin.0");
+    trigger(MainWindow::filterCommandId(*plugins.filters[0]));
     ASSERT_TRUE(dialog());
     auto* slider = dialog()->findChild<ValueBar*>(QStringLiteral("effectSetting0"));
     ASSERT_TRUE(slider);

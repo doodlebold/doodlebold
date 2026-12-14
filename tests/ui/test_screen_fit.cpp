@@ -327,7 +327,7 @@ TEST(ScreenFit, EveryWindowAndDialog) {
             settings.push_back(setting);
         }
         auto filter = std::make_shared<PluginFilter>(
-            QStringLiteral("/plugins/libfilter.so"), QStringLiteral("filter"), QStringLiteral("A Plugin's Filter"),
+            QStringLiteral("/plugins/libfilter.so"), QStringLiteral("libfilter.so"), QStringLiteral("filter"), QStringLiteral("A Plugin's Filter"),
             QStringLiteral("What the filter does, in a sentence."), 0, std::move(settings), PluginFilter::Run{});
         checkDialog(report, QStringLiteral("Effects › a plugin's filter"), std::make_unique<EffectDialog>(filter));
     }

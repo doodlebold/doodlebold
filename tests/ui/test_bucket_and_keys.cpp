@@ -1,5 +1,7 @@
 // The Bucket on the canvas and in the tool panel, and Options › Keys.
 #include "core/document/Document.h"
+#include "core/effects/PluginFilter.h"
+#include "core/io/PluginLoader.h"
 #include "core/input/TabletStats.h"
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
@@ -31,8 +33,11 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QElapsedTimer>
+#include <QMenu>
 #include <QRadioButton>
 #include <QSettings>
+#include <QShortcutEvent>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -41,6 +46,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <memory>
 
 using namespace doodlebold;
@@ -370,6 +376,61 @@ TEST_F(KeysTest, OkGivesTheWindowTheKeysAndTheyAreKept) {
     EXPECT_EQ(window->command(QStringLiteral("file.open"))->shortcuts(), QList<QKeySequence>{f5}) << "kept for the next start";
     EXPECT_TRUE(window->command(QStringLiteral("file.new"))->shortcuts().isEmpty());
     EXPECT_EQ(window->command(QStringLiteral("edit.undo"))->shortcuts(), QList<QKeySequence>{QKeySequence(QStringLiteral("Ctrl+Z"))});
+}
+
+namespace {
+
+std::atomic<int> s_filterRuns{0};  // static: the effect's job may still be running as the test ends
+// How long the test waits for the filter's job to run, in ms: it is one small layer's tiles.
+constexpr int kFilterRunsWithinMs = 10000;
+
+}
+
+// A plugin's filter is a row of Options › Keys under its plugin's heading; the key given it is kept for the next start, and runs it.
+TEST_F(KeysTest, APluginFiltersKeyIsKeptAndRunsIt) {
+    io::PluginLoadReport plugins;
+    plugins.filters = {std::make_shared<PluginFilter>(
+        QStringLiteral("Local"), QStringLiteral("local.so"), QStringLiteral("turn"), QStringLiteral("Turn Over"), QString(), 0,
+        std::vector<FilterSetting>{}, [](const io::PluginHost::FilterCall& rect, std::vector<std::uint16_t>& out, QString&) {
+            ++s_filterRuns;
+            out.assign(rect.pixels, rect.pixels + std::size_t(rect.width) * std::size_t(rect.height) * 4);
+            return int(DOODLEBOLD_OK);
+        })};
+    const QString id = MainWindow::filterCommandId(*plugins.filters[0]);
+    window->setPlugins(plugins, false);
+    OptionsDialog* dlg = openOptions();
+    KeysPage* page = dlg->keysPage();
+    const int row = page->table().find(id);
+    ASSERT_GE(row, 0);
+    EXPECT_EQ(page->table().row(row).group, QStringLiteral("Effects: Local"));
+    EXPECT_EQ(page->table().row(row).label, QStringLiteral("Turn Over"));
+    page->selectRow(id);
+    answerTaken("keysOverwrite");
+    press(child<KeyCaptureEdit>(page, "keysCapture"), Qt::Key_F9, Qt::ControlModifier | Qt::AltModifier);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    const QList<QKeySequence> key{QKeySequence(QStringLiteral("Ctrl+Alt+F9"))};
+    EXPECT_EQ(window->command(id)->shortcuts(), key);
+
+    window.reset();
+    window = std::make_unique<MainWindow>();
+    window->newDocument();
+    window->show();
+    window->setPlugins(plugins, false);
+    QAction* filter = window->command(id);
+    ASSERT_NE(filter, nullptr);
+    EXPECT_EQ(filter->shortcuts(), key) << "kept for the next start";
+    ASSERT_FALSE(filter->associatedObjects().isEmpty()) << "in the Effects menu, where the window's keys reach it";
+    Document* doc = window->tabs()->currentDocument();
+    ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::red).ok());  // pixels for the filter to run on
+    s_filterRuns = 0;
+    QShortcutEvent pressed(key.front());  // as Qt sends it once the key is pressed in the window
+    QCoreApplication::sendEvent(filter, &pressed);
+    QElapsedTimer waited;
+    waited.start();
+    while (s_filterRuns.load() == 0 && waited.elapsed() < kFilterRunsWithinMs)
+        QCoreApplication::processEvents();
+    EXPECT_GT(s_filterRuns.load(), 0) << "the key runs the filter";
 }
 
 TEST_F(KeysTest, ATrayToolsKeyPicksItAndStaysThroughARename) {
