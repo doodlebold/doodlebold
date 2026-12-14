@@ -525,6 +525,11 @@ int estimateFormats(const QString& what) {
         if (key)
             keyframe = std::move(now);
     }
+    QBuffer file;
+    file.open(QIODevice::WriteOnly);
+    (void)DoodleFormat().write(doc->content(), file, {});
+    std::printf("  saved now (tiles stored once where they repeat): %.1f MB, version %u\n", double(file.size()) / kBytesPerMB,
+                unsigned(std::uint8_t(file.data().at(8))));
     const auto share = [total](std::int64_t saved) { return 100.0 * double(saved) / double(std::max<std::int64_t>(1, total)); };
     std::printf("%s: %zu frames, %lld tiles, %.1f MB of tiles as written now\n", qPrintable(QFileInfo(what).fileName()), frames.size(),
                 (long long)tiles, double(total) / kBytesPerMB);
