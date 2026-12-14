@@ -2,6 +2,7 @@
 #include "ScreenshotSupport.h"
 
 #include "core/animation/AnimationVideo.h"
+#include "core/animation/FrameStore.h"
 #include "core/document/Document.h"
 #include "core/options/AppOptions.h"
 #include "ui/ValueBar.h"
@@ -41,6 +42,8 @@
 #include <QContextMenuEvent>
 #include <QMenu>
 #include <QTimer>
+
+#include <thread>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QKeyEvent>
@@ -1988,6 +1991,25 @@ TEST_F(TimelineUiTest, AtBeatThreeOnlyTheTrackWithAFrameThereShows) {
     EXPECT_EQ(rig.doc.currentTrack(), 2);
     EXPECT_EQ(rig.doc.beat(), 0);
     EXPECT_EQ(rig.doc.displayImage().pixelColor(10, 10), QColor(Qt::blue));
+}
+
+// The frame store let go of last on another thread (a frame forgetting itself on a reading or packing thread as every other owner
+// lets go) ends on the main thread, where it lives: a QObject can't be deleted off its own thread while that thread may deliver
+// its signals. Before, it ended on that thread, and on its own one joined itself ("Resource deadlock avoided").
+TEST_F(TimelineUiTest, TheFrameStoreEndsOnTheMainThreadWhereverItIsLetGo) {
+    QTemporaryDir dir;
+    std::shared_ptr<FrameStore> store = FrameStore::make(dir.path());
+    std::thread::id endedOn;
+    bool ended = false;
+    QObject::connect(store.get(), &QObject::destroyed, [&] {
+        endedOn = std::this_thread::get_id();
+        ended = true;
+    });
+    std::thread elsewhere([s = std::move(store)]() mutable { s.reset(); });
+    elsewhere.join();
+    EXPECT_FALSE(ended);  // not on that thread
+    EXPECT_TRUE(waitFor([&] { return ended; }, 2000));
+    EXPECT_EQ(endedOn, std::this_thread::get_id());
 }
 
 // The redesign: moves snap to frames, the sound clips' edges and the playhead. Zoomed out, a clip dragged near a

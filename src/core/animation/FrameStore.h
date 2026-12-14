@@ -112,6 +112,12 @@ public:
 
     // Opens a run's folder under `root`; without one (it can't be made or locked) packed tiles all stay in RAM.
     explicit FrameStore(const QString& root);
+    // The program's store: one that always ends on the thread it lives in, the main one. Its last reference can be let go of on
+    // another thread (a frame forgetting itself on a reading or packing thread just as every other owner lets go); there it is
+    // deleted by an event posted to the application. A QObject can't safely be deleted off its own thread while that thread may
+    // deliver its queued calls (tellOnMainThread) or its signals to the window. Without an application to post to (core tests,
+    // benches), it is deleted where it is let go of, and ~FrameStore detaches its thread if that is the one.
+    static std::shared_ptr<FrameStore> make(const QString& root);
     // Waits for the job running, drops the others; the folder goes once the last frame that has tiles in it does.
     ~FrameStore() override;
     FrameStore(const FrameStore&) = delete;
