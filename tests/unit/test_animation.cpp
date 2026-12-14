@@ -521,25 +521,29 @@ int topLevelCount(const Document& doc) {
     return static_cast<int>(doc.state().layers.root().children.size());
 }
 
-// Two tracks: the first with a red frame and a green one, the second (over it, current) with one frame, blue in a corner.
+// Two tracks: the first with a red frame and a green one, the second (over it, current) with one frame of two beats, blue in a
+// corner, so it shows over both; the playhead on beat 1, the green frame.
 void twoTracks(Document& doc) {
     paint(doc, QRect(0, 0, 32, 32), Qt::red);
     ASSERT_TRUE(doc.newFrame());
     paint(doc, QRect(0, 0, 32, 32), Qt::green);
-    ASSERT_TRUE(doc.addTrack());
+    ASSERT_TRUE(doc.addTrack());  // one frame of one beat, the playhead at beat 0
     paint(doc, QRect(0, 0, 8, 8), Qt::blue);
+    ASSERT_TRUE(doc.setFrameHold(0, 2));
+    ASSERT_TRUE(doc.goToBeat(1));
 }
 
 }
 
-TEST(AnimationTracks, AnUpperTrackDrawsOverALowerOneAndItsLastFrameStays) {
+// An upper track draws over a lower one. Past its end a track shows nothing (AnimationTrack::showsAt): the canvas and export at a
+// beat past it hold only the other tracks.
+TEST(AnimationTracks, AnUpperTrackDrawsOverALowerOneAndShowsNothingPastItsEnd) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     const Animation& a = doc.animation();
     ASSERT_EQ(a.trackCount(), 2);
     EXPECT_EQ(doc.currentTrack(), 1);
     EXPECT_EQ(a.tracks[1].name, QStringLiteral("Track 2"));
-    EXPECT_EQ(doc.beat(), 1);  // the new track came in at the playhead, on the green frame
     EXPECT_EQ(shown(doc, 0, 0), QColor(Qt::blue).rgba());
     EXPECT_EQ(shown(doc, 20, 20), QColor(Qt::green).rgba());
     EXPECT_EQ(topLevelCount(doc), 2);  // one layer of each track's frame at the playhead
@@ -547,9 +551,151 @@ TEST(AnimationTracks, AnUpperTrackDrawsOverALowerOneAndItsLastFrameStays) {
     EXPECT_EQ(shown(doc, 20, 20), QColor(Qt::red).rgba());
     EXPECT_EQ(shown(doc, 0, 0), QColor(Qt::blue).rgba());
     EXPECT_EQ(a.totalBeats(), 2);
-    // The second track has one beat; at beat 1 its last frame still shows.
-    EXPECT_EQ(animation_ops::exportedBeat(doc.state(), 1).pixel(0, 0), QColor(Qt::blue).rgba());
-    EXPECT_EQ(animation_ops::exportedBeat(doc.state(), 1).pixel(20, 20), QColor(Qt::green).rgba());
+    // The upper track's frame one beat again: at beat 1 it has ended, and shows nothing there.
+    ASSERT_TRUE(doc.setFrameHold(0, 1));
+    EXPECT_TRUE(a.tracks[1].showsAt(0));
+    EXPECT_FALSE(a.tracks[1].showsAt(1));
+    EXPECT_EQ(animation_ops::exportedBeat(doc.state(), 1).pixel(0, 0), QColor(Qt::green).rgba());
+    ASSERT_TRUE(doc.goToCell(0, 1));  // the lower track's green frame, at beat 1
+    EXPECT_EQ(doc.beat(), 1);
+    EXPECT_EQ(shown(doc, 0, 0), QColor(Qt::green).rgba());
+    EXPECT_EQ(topLevelCount(doc), 1);  // only the lower track's layer in the stack
+    EXPECT_EQ(doc.displayImage().pixel(0, 0), QColor(Qt::green).rgba());
+}
+
+namespace {
+
+// The owner's case: Track 2 has three frames; Track 1 under it and Track 3 over it one frame each, of one beat. Track 1 red all
+// over, Track 2 green in a corner, Track 3 blue in another.
+void threeTracks(Document& doc) {
+    paint(doc, QRect(0, 0, 32, 32), Qt::red);
+    ASSERT_TRUE(doc.addTrack());
+    paint(doc, QRect(0, 0, 8, 8), Qt::green);
+    ASSERT_TRUE(doc.newFrame());
+    paint(doc, QRect(0, 0, 8, 8), Qt::green);
+    ASSERT_TRUE(doc.newFrame());
+    paint(doc, QRect(0, 0, 8, 8), Qt::green);
+    ASSERT_TRUE(doc.addTrack());  // the third, at beat 0
+    paint(doc, QRect(24, 24, 8, 8), Qt::blue);
+}
+
+}
+
+// The owner's report: at beat 3 (the third beat, 2 from 0) only Track 2 has a frame, and only it shows, on the canvas, in export, in
+// a frame picture and in the frames read ahead; Tracks 1 and 3 have ended.
+TEST(AnimationTracks, AtABeatPastTwoTracksEndsOnlyTheThirdShows) {
+    Document doc(QSize(32, 32), Qt::white);
+    threeTracks(doc);
+    ASSERT_EQ(doc.animation().trackCount(), 3);
+    ASSERT_TRUE(doc.goToCell(1, 2));  // Track 2's third frame
+    EXPECT_EQ(doc.beat(), 2);
+    EXPECT_EQ(doc.displayImage().pixel(2, 2), QColor(Qt::green).rgba());
+    EXPECT_EQ(doc.displayImage().pixel(20, 20), QColor(Qt::white).rgba());  // no red: Track 1 has ended
+    EXPECT_EQ(doc.displayImage().pixel(28, 28), QColor(Qt::white).rgba());  // no blue: Track 3 has ended
+    EXPECT_EQ(topLevelCount(doc), 1);
+    const QImage exported = animation_ops::exportedBeat(doc.state(), 2);
+    EXPECT_EQ(exported.pixel(20, 20), QColor(Qt::white).rgba());
+    EXPECT_EQ(exported.pixel(28, 28), QColor(Qt::white).rgba());
+    EXPECT_EQ(doc.framePicture(2).pixel(28, 28), QColor(Qt::white).rgba());
+    EXPECT_TRUE(animation_ops::handlesAt(doc.state(), 2).empty());  // nothing to read but Track 2's frame, in the stack
+    // At beat 0 all three show.
+    EXPECT_EQ(animation_ops::exportedBeat(doc.state(), 0).pixel(28, 28), QColor(Qt::blue).rgba());
+    EXPECT_EQ(animation_ops::exportedBeat(doc.state(), 0).pixel(20, 20), QColor(Qt::red).rgba());
+}
+
+// A Hold Always last frame reaches the timeline's end: its track shows at every beat, however long the others grow.
+TEST(AnimationTracks, AHoldAlwaysFrameShowsToTheEnd) {
+    Document doc(QSize(32, 32), Qt::white);
+    threeTracks(doc);
+    ASSERT_TRUE(doc.goToCell(0, 0));
+    ASSERT_TRUE(doc.setHoldAlways(0, true));  // Track 1's red frame
+    const AnimationTrack& t = doc.animation().tracks[0];
+    EXPECT_TRUE(t.showsAt(2));
+    EXPECT_FALSE(doc.animation().tracks[2].showsAt(2));  // Track 3's plain frame of one beat
+    EXPECT_EQ(animation_ops::exportedBeat(doc.state(), 2).pixel(20, 20), QColor(Qt::red).rgba());
+    EXPECT_EQ(doc.animation().totalBeats(), 3);
+}
+
+// Choosing a track ended at the playhead selects its last frame and moves the playhead to its start; a stroke or New Layer on a
+// current track that has ended does the same (Document::showCurrentTrack). No frame is made.
+TEST(AnimationTracks, ChoosingATrackThatHasEndedGoesToItsLastFrame) {
+    Document doc(QSize(32, 32), Qt::white);
+    threeTracks(doc);
+    ASSERT_TRUE(doc.goToCell(1, 2));
+    ASSERT_EQ(doc.beat(), 2);
+    ASSERT_TRUE(doc.goToCell(2, doc.animation().tracks[2].frameAtBeat(doc.beat())));  // as a click on Track 3's header does
+    EXPECT_EQ(doc.currentTrack(), 2);
+    EXPECT_EQ(doc.beat(), 0);
+    EXPECT_EQ(doc.animation().tracks[2].frameCount(), 1);
+    // A current track that has ended (the playhead moved on along another track's frames): New Layer brings it back.
+    ASSERT_TRUE(doc.goToBeat(2));
+    EXPECT_FALSE(doc.animation().track()->showsAt(doc.beat()));
+    EXPECT_TRUE(doc.showCurrentTrack());
+    EXPECT_EQ(doc.beat(), 0);
+    EXPECT_FALSE(doc.showCurrentTrack());  // it shows now: nothing to do
+    ASSERT_TRUE(doc.goToBeat(2));
+    ASSERT_TRUE(doc.addLayer());
+    EXPECT_EQ(doc.beat(), 0);
+    EXPECT_EQ(doc.animation().trackOfLayer(doc.currentLayerId()), 2);
+}
+
+// + Track makes one frame of one beat at beat 0 and goes there. New Frame on a track ended at the playhead puts the frame after
+// its last one, holding through the playhead, which stays; on a track that hasn't ended there it goes after the frame there.
+TEST(AnimationTracks, NewTrackAndNewFramePastATracksEnd) {
+    Document doc(QSize(32, 32), Qt::white);
+    threeTracks(doc);
+    ASSERT_TRUE(doc.goToCell(1, 2));
+    ASSERT_TRUE(doc.addTrack());
+    EXPECT_EQ(doc.beat(), 0);
+    EXPECT_EQ(doc.animation().track()->frameCount(), 1);
+    EXPECT_EQ(doc.animation().track()->holdOf(0), 1);
+    ASSERT_TRUE(doc.goToCell(1, 2));  // beat 2
+    ASSERT_TRUE(doc.goToCell(0, 0));  // Track 1, ended at beat 2: the playhead goes back to 0
+    ASSERT_TRUE(doc.goToBeat(2));
+    ASSERT_FALSE(doc.animation().track()->showsAt(2));
+    const auto added = doc.newFrame();
+    ASSERT_TRUE(added);
+    EXPECT_EQ(added.value(), 1);
+    EXPECT_EQ(doc.beat(), 2);  // stays
+    EXPECT_EQ(doc.animation().track()->holdOf(1), 2);  // beats 1 and 2: through the playhead
+    EXPECT_TRUE(doc.animation().track()->showsAt(2));
+    ASSERT_TRUE(doc.goToBeat(1));
+    ASSERT_TRUE(doc.newFrame());  // shown there: after the frame at the playhead (beats 1 and 2), as before
+    EXPECT_EQ(doc.beat(), 3);
+}
+
+// Onion skins: none for a current track ended at the playhead. And with the longest track hidden, a beat where no shown track has a
+// frame shows the paper alone.
+TEST(AnimationTracks, NoOnionSkinsOrLayersWhereNothingShows) {
+    Document doc(QSize(32, 32), Qt::white);
+    threeTracks(doc);
+    TimelineView view = doc.animation().view;
+    view.onionSkin = true;
+    doc.setTimelineView(view);
+    ASSERT_TRUE(doc.goToCell(1, 2));
+    ASSERT_TRUE(doc.goToCell(1, 1));
+    ASSERT_TRUE(doc.goToCell(0, 0));
+    ASSERT_TRUE(doc.goToBeat(2));  // Track 1 current, ended
+    EXPECT_TRUE(animation_ops::onionSkins(doc.state()).empty());
+    ASSERT_TRUE(doc.setTrackHidden(1, true));  // the longest track hidden: nothing shows at beat 2
+    EXPECT_EQ(topLevelCount(doc), 0);
+    EXPECT_EQ(doc.displayImage().pixel(2, 2), QColor(Qt::white).rgba());
+}
+
+// Saved with the playhead past a track's end, the file keeps that track's last frame in the stack, as 0.1.4 reads it; opened, the
+// track has ended again, its frame whole.
+TEST(AnimationFile, ATrackEndedAtThePlayheadSavesAndOpens) {
+    Document doc(QSize(32, 32), Qt::white);
+    threeTracks(doc);
+    ASSERT_TRUE(doc.goToCell(1, 2));
+    ASSERT_TRUE(animation_ops::hasEndedTracks(doc.state()));
+    auto loaded = parse(saved(doc.content()));
+    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    Document back(loaded.value().content);
+    EXPECT_EQ(back.beat(), 2);
+    EXPECT_EQ(back.displayImage().pixel(20, 20), QColor(Qt::white).rgba());  // Track 1 ended
+    EXPECT_EQ(animation_ops::exportedBeat(back.state(), 0).pixel(20, 20), QColor(Qt::red).rgba());  // its frame whole
+    EXPECT_EQ(animation_ops::exportedBeat(back.state(), 0).pixel(28, 28), QColor(Qt::blue).rgba());
 }
 
 // A hidden track shows and plays nothing.
@@ -576,7 +722,7 @@ TEST(AnimationTracks, FrameCommandsActOnTheCurrentTrack) {
     EXPECT_EQ(doc.animation().tracks[0].frameCount(), 2);
     EXPECT_EQ(doc.frameCount(), 2);
     ASSERT_TRUE(doc.changeHold({0}, +2));
-    EXPECT_EQ(doc.animation().tracks[1].holdOf(0), 3);
+    EXPECT_EQ(doc.animation().tracks[1].holdOf(0), 4);  // twoTracks gave it two beats
     EXPECT_EQ(doc.animation().tracks[0].holdOf(0), 1);
     // Going to a frame of the first track makes it current, with its layer.
     ASSERT_TRUE(doc.goToCell(0, 0));
@@ -643,9 +789,10 @@ TEST(AnimationTracks, UndoingAStrokeOnAnotherTrackGoesBackToIt) {
     ASSERT_TRUE(doc.newFrame());  // the blue frame of the second track is set aside
     ASSERT_TRUE(doc.goToCell(0, 0));
     ASSERT_TRUE(doc.undo());  // the new frame
+    ASSERT_TRUE(doc.undo());  // the hold twoTracks set
     ASSERT_TRUE(doc.undo());  // the blue stroke: its track and frame are shown again
     EXPECT_EQ(doc.currentTrack(), 1);
-    EXPECT_EQ(shown(doc, 0, 0), QColor(Qt::green).rgba());
+    EXPECT_EQ(shown(doc, 0, 0), QColor(Qt::red).rgba());  // it was made at beat 0 (+ Track goes there), over the red frame
     ASSERT_TRUE(doc.redo());
     EXPECT_EQ(shown(doc, 0, 0), QColor(Qt::blue).rgba());
 }
@@ -1422,7 +1569,7 @@ TEST(AnimationTracks, FramesMovedOntoAnotherTrackGoThereAndAnEmptiedTrackGoes) {
     EXPECT_EQ(frameIds(doc, 1), (std::vector<int>{upper[0], lower[1]}));
     EXPECT_EQ(doc.animation().tracks[1].holdOf(1), 2);
     EXPECT_EQ(doc.currentTrack(), 1);
-    EXPECT_EQ(doc.beat(), 1);  // on the moved frame
+    EXPECT_EQ(doc.beat(), 2);  // on the moved frame, after the blue one's two beats
     EXPECT_EQ(shown(doc, 20, 20), QColor(Qt::green).rgba());
     EXPECT_EQ(doc.animation().trackOfLayer(doc.currentLayerId()), 1);
     ASSERT_TRUE(doc.undo());
