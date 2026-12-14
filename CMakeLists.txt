@@ -22,11 +22,17 @@ set(CMAKE_JOB_POOL_COMPILE doodlebold_compile)
 set(CMAKE_JOB_POOL_LINK doodlebold_link)
 
 # With ccache installed, unchanged files are not compiled again in a new build folder or after a branch switch. CI passes
-# its own launcher (sccache).
+# its own launcher (sccache), which this leaves alone.
+# Two of ccache's settings are given with it, so every checkout gets them, on any system ccache runs on: base_dir makes the paths
+# under this checkout relative before they are hashed, and hash_dir off leaves the build folder's own path out. A file built in
+# one worktree is then a hit in every other: 440 hits of 454 in a new worktree, where ccache's own settings gave 2 (147 s → 17 s,
+# test and tooling research). The cost: an object's debug information names the folder of the worktree that built it first, so
+# a debugger may open that worktree's copy of a source file.
 find_program(DOODLEBOLD_CCACHE ccache)
 if(DOODLEBOLD_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
-  set(CMAKE_C_COMPILER_LAUNCHER "${DOODLEBOLD_CCACHE}")
-  set(CMAKE_CXX_COMPILER_LAUNCHER "${DOODLEBOLD_CCACHE}")
+  set(doodlebold_ccache_launcher "${CMAKE_COMMAND}" -E env "CCACHE_BASEDIR=${CMAKE_SOURCE_DIR}" CCACHE_NOHASHDIR=1 "${DOODLEBOLD_CCACHE}")
+  set(CMAKE_C_COMPILER_LAUNCHER ${doodlebold_ccache_launcher})
+  set(CMAKE_CXX_COMPILER_LAUNCHER ${doodlebold_ccache_launcher})
 endif()
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Svg Network)
