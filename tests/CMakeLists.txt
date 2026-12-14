@@ -231,6 +231,11 @@ if(DOODLEBOLD_BUILD_BENCHES)
   target_link_libraries(doodlebold_replay_case PRIVATE doodlebold_core)
   doodlebold_set_warnings(doodlebold_replay_case)
 
+  # Research for a smaller 8-bit tile packing; links miniz itself, as FrameTileCodec.cpp does.
+  add_executable(doodlebold_tile_codec_bench unit/tile_codec_bench.cpp)
+  target_link_libraries(doodlebold_tile_codec_bench PRIVATE doodlebold_core doodlebold_miniz)
+  doodlebold_set_warnings(doodlebold_tile_codec_bench)
+
   add_executable(doodlebold_tile_size_bench unit/tile_size_bench.cpp)
   target_link_libraries(doodlebold_tile_size_bench PRIVATE doodlebold_core)
   doodlebold_set_warnings(doodlebold_tile_size_bench)
