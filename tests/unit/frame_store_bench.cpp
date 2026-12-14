@@ -61,6 +61,7 @@
 #include <map>
 #include <unordered_map>
 #include <optional>
+#include <tuple>
 #include <random>
 
 using namespace doodlebold;
@@ -463,13 +464,14 @@ int estimateFormats(const QString& what) {
     double deltaMs = 0.0;
     using Clock = std::chrono::steady_clock;
     const std::vector<AnimationFrame>& frames = doc->animation().tracks.front().frames;
-    std::map<std::pair<int, TileCoord>, TilePtr> previous, keyframe;  // by layer index and place
+    using Place = std::tuple<int, int, int>;  // layer index, tile column, tile row
+    std::map<Place, TilePtr> previous, keyframe;
     for (std::size_t f = 0; f < frames.size(); ++f) {
         if (!frames[f].layers)
             continue;
         const FrameLease nodes = frames[f].layers->read();
         const bool key = f % kKeyframeEvery == 0;
-        std::map<std::pair<int, TileCoord>, TilePtr> now;
+        std::map<Place, TilePtr> now;
         for (std::size_t l = 0; l < nodes->size(); ++l)
             for (const auto& [coord, tile] : (*nodes)[l].pixels.tiles()) {
                 if (!tile)
@@ -481,7 +483,7 @@ int estimateFormats(const QString& what) {
                     shared += size - kRefBytes;
                 else if (oneColour(*tile))
                     flat += size - kColourBytes;
-                const auto place = std::make_pair(int(l), coord);
+                const Place place{int(l), coord.x, coord.y};
                 now[place] = tile;
                 if (!frame_codec::isEightBit(*tile))
                     continue;
