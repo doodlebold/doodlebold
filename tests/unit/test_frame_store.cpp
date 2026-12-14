@@ -823,14 +823,13 @@ TEST_F(FrameStoreTest, AddVideoMakesADrawnTrackOfPlainRasterFrames) {
     ASSERT_EQ(video.frameCount(), kPictures);
     EXPECT_EQ(a.currentTrack, 1);  // the drawings stay current
     const FrameNodes& layers = *video.frames[3].layers->read();
-    ASSERT_EQ(layers.size(), 2u);
+    ASSERT_EQ(layers.size(), 1u);  // the picture alone: a layer to draw on is added where one is drawn
     EXPECT_EQ(layers[0].props.kind, LayerKind::Raster);
     EXPECT_EQ(layers[0].props.name, QStringLiteral("walk.mp4 · 4"));
     EXPECT_EQ(layers[0].props.opacity, 40);
     EXPECT_EQ(QColor::fromRgba64(layers[0].pixels.pixel(5, 5)[0], layers[0].pixels.pixel(5, 5)[1], layers[0].pixels.pixel(5, 5)[2]).rgb(),
               videoPicture(3).pixelColor(5, 5).rgb());
-    EXPECT_TRUE(layers[1].pixels.isEmpty());  // the empty layer to draw on, over the picture
-    EXPECT_EQ(video.frames[3].current, layers[1].props.id);
+    EXPECT_EQ(video.frames[3].current, layers[0].props.id);
     m_store->waitForWork();
     EXPECT_TRUE(video.frames[kPictures - 1].layers->previewImage().width() > 0);  // in the store, packed and previewed
     ASSERT_TRUE(doc.undo());
@@ -880,7 +879,7 @@ TEST_F(FrameStoreTest, AFrameWhoseFileWasAwayReadsItAgainOnceItIsBack) {
 TEST_F(FrameStoreTest, AddVideoPastTheFilesLayerLimitIsRefused) {
     Document doc(kCanvas, Qt::white);
     animation_ops::PictureTrack spec = pictureTrack();
-    spec.pictures = file_limits::kMaxLayers / 2;  // two layers a picture, with the canvas's own: past the limit
+    spec.pictures = file_limits::kMaxLayers;  // a layer a picture, with the canvas's own: past the limit
     const auto refused = doc.addPictureTrack(spec, [](int) { return QImage(); });
     ASSERT_FALSE(refused);
     EXPECT_EQ(refused.error(), EditError::TooManyLayers);

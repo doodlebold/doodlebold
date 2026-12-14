@@ -913,6 +913,15 @@ TEST(AnimationFile, AVideoTrackWithoutFramesGetsThemAsItOpens) {
     back.putOlderPictures(*back.takeOlderVideo(), [](int) { return QImage(); });  // the video couldn't be read
     for (int f = 0; f < 3; ++f)  // each frame has a layer to draw on all the same
         EXPECT_EQ(animation_ops::ownLayers(back.state(), 0, f).size(), 1u);
+    Document pictured(loaded.value().content);
+    pictured.putOlderPictures(*pictured.takeOlderVideo(), [](int) {
+        QImage picture(32, 32, QImage::Format_RGBA8888_Premultiplied);
+        picture.fill(Qt::blue);
+        return picture;
+    });
+    const auto own = animation_ops::ownLayers(pictured.state(), 0, 1);
+    ASSERT_EQ(own.size(), 1u);  // the picture alone, current, as Add Video makes it
+    EXPECT_EQ(pictured.animation().tracks[0].frames[1].current, own[0]->props.id);
 }
 
 // The timeline redesign: a sound track's volume is an undo step, kept in the file with the folded tracks; a frames track has

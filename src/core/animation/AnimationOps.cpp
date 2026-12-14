@@ -1320,11 +1320,9 @@ void growTrackTo(DocumentState& s, AnimationTrack& t, int beats) {
     }
 }
 
-// Layers a picture of Add Video makes: its picture and the empty layer over it to draw on (pictureFrame).
-constexpr int kLayersAPicture = 2;
-
-// A frame of a video's pictures: its picture as an ordinary raster layer at `opacity`, under an empty current layer named as a
-// new frame's first ("Layer1"), so drawing there draws over the picture. A null picture leaves the picture layer empty.
+// A frame of a video's pictures: its picture as an ordinary raster layer at `opacity`, and the frame's only one, so it is the
+// current layer. A layer to draw on is added where one is drawn, not made empty on every frame (asked for on 2026-12-13: one
+// layer a picture). A null picture leaves the layer empty.
 AnimationFrame pictureFrame(DocumentState& s, const QImage& picture, const QString& name, int opacity) {
     AnimationFrame f = makeFrame(s.animation);
     LayerNode shown = s.layers.makeRaster(name);
@@ -1332,11 +1330,9 @@ AnimationFrame pictureFrame(DocumentState& s, const QImage& picture, const QStri
     shown.pixels = TiledImage(s.layers.size());
     if (!picture.isNull())
         shown.pixels.writeImage(picture.convertToFormat(QImage::Format_RGBA8888_Premultiplied), QPoint(0, 0));
-    LayerNode drawing = s.layers.makeRaster(LayerStack::layerName(1));
-    f.current = drawing.props.id;
+    f.current = shown.props.id;
     FrameNodes nodes;
     nodes.push_back(std::move(shown));
-    nodes.push_back(std::move(drawing));
     f.layers = FrameLayers::make(std::move(nodes));
     return f;
 }
@@ -1351,10 +1347,10 @@ EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, cons
         a.fps = std::clamp(spec.fps, Animation::kMinFps, Animation::kMaxFps);
         growTrackTo(s, currentTrack(s), spec.startBeat + spec.pictures);
     }
-    // Each picture makes two layers and each frame before it one: refused at once rather than made and then never saved (the
+    // Each picture makes a layer, and so does each frame before it: refused at once rather than made and then never saved (the
     // file's limit, DoodleFormat).
     const int leadFrames = (spec.startBeat + AnimationFrame::kMaxHold - 1) / AnimationFrame::kMaxHold;
-    if (std::int64_t(layersAndFolders(s)) + leadFrames + std::int64_t(kLayersAPicture) * spec.pictures > file_limits::kMaxLayers)
+    if (std::int64_t(layersAndFolders(s)) + leadFrames + spec.pictures > file_limits::kMaxLayers)
         return EditResult<int>::failure(EditError::TooManyLayers);
     AnimationTrack t = makeTrack(s);
     t.name = spec.name;
@@ -1669,10 +1665,11 @@ void putOlderPictures(DocumentState& s, const OlderVideo& older, const std::func
             layer.pixels.writeImage(image.convertToFormat(QImage::Format_RGBA8888_Premultiplied), QPoint(0, 0));
             nodes.insert(nodes.begin(), std::move(layer));  // under what was drawn over it
         }
-        if (nodes.empty() || (!image.isNull() && nodes.size() == 1)) {
+        // A frame with no drawing keeps its picture alone, current, as Add Video makes it; one with neither gets an empty layer.
+        if (nodes.empty())
             nodes.push_back(s.layers.makeRaster(LayerStack::layerName(1)));
-            f.current = nodes.back().props.id;
-        }
+        if (nodes.size() == 1)
+            f.current = nodes.front().props.id;
         f.layers = FrameLayers::make(std::move(nodes));
         if (store)
             store->waitForJobsAtMost(FrameStore::kJobsAhead);
