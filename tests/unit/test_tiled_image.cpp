@@ -26,6 +26,28 @@ TEST(TiledImage, StartsTransparentAndAllocatesOnWrite) {
     EXPECT_EQ(img.contentBounds(true), QRect(70, 70, 4, 4));
 }
 
+// A picture written over a whole tile that leaves it transparent drops the tile, as every write does: no empty tile is kept (no
+// test noticed when that was taken out). Written over part of a drawn tile, the tile stays.
+TEST(TiledImage, WritingAPictureDropsATileItLeavesTransparent) {
+    constexpr int kSide = Tile::kSize;
+    TiledImage image(QSize(2 * kSide, kSide));
+    QImage opaque(kSide, kSide, QImage::Format_RGBA8888_Premultiplied);
+    opaque.fill(Qt::red);
+    QImage clear(kSide, kSide, QImage::Format_RGBA8888_Premultiplied);
+    clear.fill(Qt::transparent);
+    image.writeImage(opaque, QPoint(0, 0));
+    image.writeImage(opaque, QPoint(kSide, 0));
+    ASSERT_EQ(image.tileCount(), 2);
+    image.writeImage(clear, QPoint(0, 0));  // the first tile, all of it
+    EXPECT_EQ(image.tileCount(), 1);
+    EXPECT_EQ(image.tile(0, 0), nullptr);
+    image.writeImage(clear.copy(0, 0, kSide / 2, kSide), QPoint(kSide, 0));  // half the second
+    EXPECT_EQ(image.tileCount(), 1);
+    EXPECT_NE(image.tile(1, 0), nullptr);
+    image.writeImage(clear, QPoint(0, 0));  // over a tile that was never there
+    EXPECT_EQ(image.tileCount(), 1);
+}
+
 TEST(TiledImage, CopiesShareTilesUntilWritten) {
     TiledImage a(QSize(128, 128));
     a.fill(Qt::blue);

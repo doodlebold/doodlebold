@@ -8,6 +8,8 @@
 #include <QJsonArray>
 #include <QTemporaryDir>
 
+#include <optional>
+
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -154,12 +156,15 @@ TEST(ColorAssets, TheSliderModeIsSavedAndRead) {
 }
 
 TEST(ColorAssetsStore, SavesAfterAChangeAndLoadsBack) {
-    if (!QCoreApplication::instance()) {
-        static int argc = 1;
-        static char name[] = "doodlebold_unit_tests";
-        static char* argv[] = {name};
-        new QCoreApplication(argc, argv);
-    }
+    // An application for this test alone, ended with it. One left behind made every later test in the process see one, and the
+    // frame store then queues what it tells (FrameStore::tellOnMainThread) for an event loop those tests don't run: three
+    // FrameStoreTest tests were never told, run after this one in one process.
+    static int argc = 1;
+    static char name[] = "doodlebold_unit_tests";
+    static char* argv[] = {name};
+    std::optional<QCoreApplication> app;
+    if (!QCoreApplication::instance())
+        app.emplace(argc, argv);
     QTemporaryDir dir;
     const QString path = dir.filePath("config/colors.json");
     ColorAssets a;
