@@ -24,8 +24,8 @@
 // readback: how long a frame takes to come back into memory, from the store (packed, on its disk) and from the saved file (decoded
 // from its chunks): a real video's pictures made a track, saved, each frame let go of and read back from the store, then the file
 // read whole without a store, its frames decoded one after another.
-// storage: what the frame store keeps on disk, and the saved file, through Save, a play-through, Flip on every frame (its undo step
-// holding the frames before) and Save again over the same file: a real video's pictures, or 240 drawn frames. --old saves as an
+// storage: what the frame store keeps on disk, and the saved file, through Save, a play-through, a recovery copy, Flip on every
+// frame (its undo step holding the frames before), a recovery copy again and Save again over the same file: a real video's pictures, or 240 drawn frames. --old saves as an
 // export does (io::saveFile), as every save did before frames stayed references into their saved file, to compare with. Files the
 // process holds open though deleted (an older save, kept readable for the frames only an undo step holds) are counted too.
 // The store's folder is made in the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
@@ -272,6 +272,12 @@ int measureStorage(const QString& what, bool old) {
     const auto save = [old](const Document& doc, const QString& path) {
         return old ? io::saveFile(doc.content(), path, DoodleFormat()) : DoodleFormat::saveKeepingFrames(doc.content(), path);
     };
+    const auto copy = [old, &folder, &ms](const Document& doc, const char* when) {
+        const QString path = folder.filePath(QStringLiteral("recovery.doodle"));
+        const auto start = Clock::now();
+        (void)(old ? io::saveFile(doc.content(), path, DoodleFormat()) : DoodleFormat::writeRecoveryCopy(doc.content(), path));
+        std::printf("  a recovery copy %s: %.1f MB in %.0f ms\n", when, double(QFileInfo(path).size()) / kBytesPerMB, ms(start));
+    };
     const auto disk = [&store] {
         store->waitForWork();
         return double(store->diskBytes()) / kBytesPerMB;
@@ -329,10 +335,12 @@ int measureStorage(const QString& what, bool old) {
         std::printf("  played through: %.2f ms a step, %.2f at worst; the store %.1f MB on disk\n", ms(start) / (beats - 1), worst,
                     disk());
         (void)doc->goToBeat(0);
+        copy(*doc, "after the save");
         start = Clock::now();
         (void)doc->reverseCanvas(true);
         std::printf("  Flip on every frame in %.0f ms, its undo step holding the frames before: the store %.1f MB on disk\n",
                     ms(start), disk());
+        copy(*doc, "after Flip on every frame");
         (void)save(*doc, path);
         int notInFile = 0;
         for (const AnimationTrack& t : doc->animation().tracks)
