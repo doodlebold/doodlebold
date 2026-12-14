@@ -210,7 +210,7 @@
     },
     {
       "name": "test-before-commit",
-      "displayName": "Before a commit: unit and UI tests, tool scripts, 102 brush-pixel cases (about a minute)",
+      "displayName": "Before a commit: unit and UI tests, tool scripts, 112 brush-pixel cases (about a minute)",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -224,7 +224,7 @@
     },
     {
       "name": "test-before-merge",
-      "displayName": "Before a merge: every test and all 542 brush-pixel cases",
+      "displayName": "Before a merge: every test and all 546 brush-pixel cases",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -238,7 +238,7 @@
     },
     {
       "name": "test-thread-counts",
-      "displayName": "All 542 brush-pixel cases again on 2 and on 4 threads (after a change to threading)",
+      "displayName": "All 546 brush-pixel cases again on 2 and on 4 threads (after a change to threading)",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -257,7 +257,7 @@
     },
     {
       "name": "linux-ui-gl",
-      "displayName": "The 3 UI tests that need OpenGL, which skip offscreen, on X11 with software OpenGL: run under xvfb-run. Only those: on llvmpipe the playback tests miss their wall-clock beats",
+      "displayName": "The 4 UI tests that need OpenGL, which skip offscreen, on X11 with software OpenGL: run under xvfb-run. Only those: on llvmpipe the playback tests miss their wall-clock beats",
       "inherits": "gate",
       "configurePreset": "linux-ui-gl",
       "filter": {
@@ -270,7 +270,7 @@
       },
       "environment": {
         "LIBGL_ALWAYS_SOFTWARE": "1",
-        "GTEST_FILTER": "CanvasDisplay.ACutCanvasLooksAsItWouldInOneTexture:OptionsTest.ZoomedOutIsLeftToTheGraphicsUntilTheUserPicks:TimelapseUiTest.APenStrokeOnTheCanvasRecordsItselfBeingDrawnAtAnyZoom"
+        "GTEST_FILTER": "CanvasDisplay.ACutCanvasLooksAsItWouldInOneTexture:CanvasDisplay.AReducedViewLooksAsTheMipmapsDoToItsEdges:OptionsTest.ZoomedOutIsLeftToTheGraphicsUntilTheUserPicks:TimelapseUiTest.APenStrokeOnTheCanvasRecordsItselfBeingDrawnAtAnyZoom"
       }
     },
     {
@@ -303,7 +303,7 @@
       "inherits": "gate",
       "configurePreset": "linux-thread-sanitizer",
       "execution": {
-        "jobs": 2,
+        "jobs": 4,
         "timeout": 3600
       },
       "filter": {
@@ -334,7 +334,7 @@
     },
     {
       "name": "windows-msvc-brush-pixels",
-      "displayName": "Windows: all 542 brush-pixel cases against Windows' own checksum file",
+      "displayName": "Windows: all 546 brush-pixel cases against Windows' own checksum file",
       "inherits": "gate",
       "configurePreset": "windows-msvc",
       "filter": {
@@ -397,7 +397,7 @@
     },
     {
       "name": "test-before-merge",
-      "displayName": "Build, then every test and all 542 brush-pixel cases",
+      "displayName": "Build, then every test and all 546 brush-pixel cases",
       "steps": [
         {
           "type": "configure",

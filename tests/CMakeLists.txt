@@ -279,7 +279,9 @@ foreach(part name IN ZIP_LISTS subset_parts subset_names)
 endforeach()
 foreach(cores 2 4)
   add_test(NAME brush_pixels_on_${cores}_cores COMMAND ${brush_pixels_check} --cores ${cores})
-  set_tests_properties(brush_pixels_on_${cores}_cores PROPERTIES LABELS brush-pixels-cores RUN_SERIAL TRUE)
+  # Each counts for the cores it paints on, not the whole machine, so the two run side by side: 185 s together against 281 s one
+  # after the other, 1.5 GiB at most (test and tooling research).
+  set_tests_properties(brush_pixels_on_${cores}_cores PROPERTIES LABELS brush-pixels-cores PROCESSORS ${cores})
 endforeach()
 
 # The Python tools' own tests (among them the brush pictures no golden case paints) and the lints of the UI's theme tokens and the painting's maths.
