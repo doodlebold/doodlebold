@@ -151,6 +151,7 @@ private:
     void registerLayerCommands();
     void registerEffectCommands();
     void showFilterMenus();
+    QString filterMenuTitle(const PluginFilter& filter) const;
     void registerSelectionCommands();
     void registerViewCommands();
     void registerWindowCommands();

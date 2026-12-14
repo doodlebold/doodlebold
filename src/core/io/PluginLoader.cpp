@@ -180,8 +180,9 @@ Result<std::vector<FilterSetting>, QString> checkFilter(const PluginHost::Filter
     return settings;
 }
 
-// Adds the plugin's filters that fit; returns each one added by name.
-QStringList addFilters(const std::shared_ptr<PluginHost>& host, const PluginHost::Description& plugin, PluginLoadReport& report) {
+// Adds the plugin's filters that fit, the plugin's from the file `file`; returns each one added by name.
+QStringList addFilters(const std::shared_ptr<PluginHost>& host, const PluginHost::Description& plugin, const QString& file,
+                       PluginLoadReport& report) {
     const QString pluginLabel = plugin.name.isEmpty() ? QStringLiteral("?") : plugin.name;
     QStringList added, ids;
     for (std::uint32_t i = 0; i < plugin.filters.size(); ++i) {
@@ -203,7 +204,7 @@ QStringList addFilters(const std::shared_ptr<PluginHost>& host, const PluginHost
         ids << filter.id;
         added << shortened(filter.name);
         report.filters.push_back(std::make_shared<PluginFilter>(
-            shortened(pluginLabel), filter.id, shortened(filter.name), filter.description.simplified(), filter.reach,
+            shortened(pluginLabel), file, filter.id, shortened(filter.name), filter.description.simplified(), filter.reach,
             std::move(settings.value()), [host, i](const PluginHost::FilterCall& rect, std::vector<std::uint16_t>& out, QString& why) {
                 return host->filter(i, rect, out, why);
             }));
@@ -255,7 +256,7 @@ std::optional<PluginSummary> loadPlugin(const QString& path, const QString& hash
     }
     const PluginHost::Description& plugin = description.value();
     const PluginSummary summary{plugin.name, plugin.description, plugin.sourceUrl, addFormats(host, plugin, registry, report),
-                                addFilters(host, plugin, report)};
+                                addFilters(host, plugin, QFileInfo(path).fileName(), report)};
     if (!summary.formats.isEmpty() || !summary.filters.isEmpty())
         report.loaded << (plugin.name.isEmpty() ? QStringLiteral("?") : plugin.name);
     savePluginSummary(hash, summary);

@@ -243,7 +243,7 @@ TEST(PluginFilters, ChangingTheValuesDropsTheCallsOfTheJobsLeftBehind) {
     static std::atomic<int> calls{0};
     calls = 0;
     FilterSetting amount{FilterSetting::Kind::Slider, QStringLiteral("Amount"), 0, 100, 0, 0, {}, {}};
-    const auto slow = std::make_shared<PluginFilter>(QStringLiteral("Local"), QStringLiteral("slow"), QStringLiteral("Slow"), QString(), 1,
+    const auto slow = std::make_shared<PluginFilter>(QStringLiteral("Local"), QStringLiteral("local.so"), QStringLiteral("slow"), QStringLiteral("Slow"), QString(), 1,
                                                      std::vector<FilterSetting>{amount},
                                                      [](const io::PluginHost::FilterCall& rect, std::vector<std::uint16_t>& out, QString&) {
                                                          ++calls;

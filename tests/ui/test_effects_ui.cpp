@@ -242,10 +242,13 @@ TEST_F(EffectsUiTest, OkWithPreviewOffStillApplies) {
 
 namespace {
 
-// A filter run in this process, as a plugin's helper would run it: `run` gets each rectangle's pixels and settings.
+// A filter run in this process, as a plugin's helper would run it: `run` gets each rectangle's pixels and settings. Its plugin's file
+// is named after the plugin unless `file` names it.
 std::shared_ptr<const PluginFilter> localFilter(const QString& plugin, const QString& name, std::vector<FilterSetting> settings,
-                                                PluginFilter::Run run, const QString& description = QString()) {
-    return std::make_shared<PluginFilter>(plugin, name.toLower(), name, description, 0, std::move(settings), std::move(run));
+                                                PluginFilter::Run run, const QString& description = QString(), QString file = QString()) {
+    if (file.isEmpty())
+        file = plugin.toLower() + QStringLiteral(".so");
+    return std::make_shared<PluginFilter>(plugin, file, name.toLower(), name, description, 0, std::move(settings), std::move(run));
 }
 
 // Each channel turned over, alpha kept: the rectangle's straight 16-bit RGBA from what it got.
@@ -300,6 +303,31 @@ TEST_F(EffectsUiTest, APluginsFiltersAreASubmenuUnderItsNameAtTheEndOfEffects) {
         EXPECT_EQ(window->command(QStringLiteral("effects.plugin.0")), local->actions()[0]) << "a command of the window's";
         EXPECT_TRUE(local->actions()[0]->isEnabled());
     }
+}
+
+// Two plugins of one name, from two files, have a submenu each, named with the file in brackets; a plugin whose name no other has
+// keeps its name alone.
+TEST_F(EffectsUiTest, PluginsOfOneNameHaveASubmenuEach) {
+    io::PluginLoadReport plugins;
+    plugins.filters = {localFilter(QStringLiteral("Twin"), QStringLiteral("Blur"), {}, turnOver, {}, QStringLiteral("twin-a.so")),
+                       localFilter(QStringLiteral("Twin"), QStringLiteral("Sharpen"), {}, turnOver, {}, QStringLiteral("twin-b.so")),
+                       localFilter(QStringLiteral("Single"), QStringLiteral("Other"), {}, turnOver)};
+    window->setPlugins(plugins, false);
+    QMenu* effects = effectsMenu(window.get());
+    ASSERT_TRUE(effects);
+    const QList<QAction*> entries = effects->actions();
+    ASSERT_GE(entries.size(), 4);
+    QMenu* first = entries[entries.size() - 3]->menu();
+    QMenu* second = entries[entries.size() - 2]->menu();
+    QMenu* single = entries.back()->menu();
+    ASSERT_TRUE(first && second && single);
+    EXPECT_EQ(first->title(), QStringLiteral("Twin (twin-a.so)"));
+    EXPECT_EQ(second->title(), QStringLiteral("Twin (twin-b.so)"));
+    EXPECT_EQ(single->title(), QStringLiteral("Single"));
+    ASSERT_EQ(first->actions().size(), 1);
+    ASSERT_EQ(second->actions().size(), 1);
+    EXPECT_EQ(first->actions()[0]->text(), QStringLiteral("Blur"));
+    EXPECT_EQ(second->actions()[0]->text(), QStringLiteral("Sharpen"));
 }
 
 TEST_F(EffectsUiTest, AFilterWithoutSettingsAppliesAtOnceAsOneUndoStep) {

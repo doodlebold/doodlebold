@@ -38,9 +38,11 @@ public:
     // What apply() returns when the job asking was cancelled before its turn came: nothing was run.
     static constexpr int kCancelled = -2;
 
-    PluginFilter(QString plugin, QString id, QString name, QString description, int reach, std::vector<FilterSetting> settings, Run run);
+    PluginFilter(QString plugin, QString pluginFile, QString id, QString name, QString description, int reach,
+                 std::vector<FilterSetting> settings, Run run);
 
-    const QString& plugin() const { return m_plugin; }  // the plugin's name, the filter's submenu
+    const QString& plugin() const { return m_plugin; }          // the plugin's name, the filter's submenu
+    const QString& pluginFile() const { return m_pluginFile; }  // its file's name, which tells plugins of one name apart
     const QString& id() const { return m_id; }
     const QString& name() const { return m_name; }
     const QString& description() const { return m_description; }
@@ -52,7 +54,7 @@ public:
     int apply(const io::PluginHost::FilterCall& rect, std::vector<std::uint16_t>& out, QString& why) const;
 
 private:
-    QString m_plugin, m_id, m_name, m_description;
+    QString m_plugin, m_pluginFile, m_id, m_name, m_description;
     mutable std::mutex m_mutex;  // one call at a time
     int m_reach = 0;
     std::vector<FilterSetting> m_settings;

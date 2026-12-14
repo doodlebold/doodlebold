@@ -44,6 +44,7 @@
 #include <QTimer>
 #include <QUndoStack>
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -449,6 +450,14 @@ QString menuText(QString text) {
 // The loaded plugins' filters at the bottom of Effects, after a separator: a submenu under each plugin's name with an entry for each
 // of its filters, "…" where it opens a dialog. They are commands as the menu's own are ("effects.plugin.<n>"), so they follow the
 // canvas's state; a filter is in no table of keys.
+// The plugin's name, and its file's in brackets when another plugin loaded has that name too: each has a submenu of its own.
+QString MainWindow::filterMenuTitle(const PluginFilter& filter) const {
+    const auto namesake = [&](const std::shared_ptr<const PluginFilter>& other) {
+        return other->plugin() == filter.plugin() && other->pluginFile() != filter.pluginFile();
+    };
+    return std::ranges::any_of(m_plugins.filters, namesake) ? tr("%1 (%2)").arg(filter.plugin(), filter.pluginFile()) : filter.plugin();
+}
+
 void MainWindow::showFilterMenus() {
     QMenu* effects = nullptr;
     for (QAction* top : menuBar()->actions())
@@ -469,12 +478,13 @@ void MainWindow::showFilterMenus() {
     if (m_plugins.filters.empty())
         return;
     m_filterSeparator = effects->addSeparator();
-    QString plugin;
+    QString plugin, file;  // the submenu being filled: one for each plugin, told apart by file as well as name
     for (std::size_t i = 0; i < m_plugins.filters.size(); ++i) {
         const std::shared_ptr<const PluginFilter> filter = m_plugins.filters[i];
-        if (m_filterMenus.empty() || filter->plugin() != plugin) {
+        if (m_filterMenus.empty() || filter->plugin() != plugin || filter->pluginFile() != file) {
             plugin = filter->plugin();
-            auto* menu = new QMenu(menuText(plugin), effects);
+            file = filter->pluginFile();
+            auto* menu = new QMenu(menuText(filterMenuTitle(*filter)), effects);
             menu->setObjectName(QStringLiteral("effectsPluginMenu"));
             effects->addMenu(menu);
             m_filterMenus.push_back(menu);
