@@ -483,7 +483,7 @@ int estimateFormats(const QString& what) {
             return std::int64_t(packer.pack(t).size());
         return std::int64_t(qCompress(reinterpret_cast<const uchar*>(t.px.data()), int(t.px.size() * sizeof(Channel))).size());
     };
-    std::int64_t total = 0, shared = 0, flat = 0, fromPrevious = 0, fromKeyframe = 0, tiles = 0;
+    std::int64_t total = 0, shared = 0, flat = 0, flatAlone = 0, fromPrevious = 0, fromKeyframe = 0, tiles = 0;
     std::unordered_map<std::uint64_t, int> seen;
     double deltaMs = 0.0;
     using Clock = std::chrono::steady_clock;
@@ -503,10 +503,13 @@ int estimateFormats(const QString& what) {
                 ++tiles;
                 const std::int64_t size = packed(*tile);
                 total += size;
+                const bool one = oneColour(*tile);
+                if (one)
+                    flatAlone += size - kColourBytes;  // item 4 without item 3
                 if (!seen.emplace(tileHash(*tile), 1).second)
                     shared += size - kRefBytes;
-                else if (oneColour(*tile))
-                    flat += size - kColourBytes;
+                else if (one)
+                    flat += size - kColourBytes;  // and with it: the first of each colour only
                 const Place place{int(l), coord.x, coord.y};
                 now[place] = tile;
                 if (!frame_codec::isEightBit(*tile))
@@ -526,7 +529,8 @@ int estimateFormats(const QString& what) {
     std::printf("%s: %zu frames, %lld tiles, %.1f MB of tiles as written now\n", qPrintable(QFileInfo(what).fileName()), frames.size(),
                 (long long)tiles, double(total) / kBytesPerMB);
     std::printf("  item 3, tiles stored once: saves %.1f MB (%.1f %%)\n", double(shared) / kBytesPerMB, share(shared));
-    std::printf("  item 4, one-colour tiles as their colour: saves %.2f MB (%.2f %%)\n", double(flat) / kBytesPerMB, share(flat));
+    std::printf("  item 4, one-colour tiles as their colour: saves %.2f MB (%.2f %%) alone, %.2f MB (%.2f %%) with item 3\n",
+                double(flatAlone) / kBytesPerMB, share(flatAlone), double(flat) / kBytesPerMB, share(flat));
     std::printf("  item 5, from the previous frame: saves %.1f MB (%.1f %%); from a keyframe every %d: %.1f MB (%.1f %%); packing a "
                 "difference %.2f ms a tile\n",
                 double(fromPrevious) / kBytesPerMB, share(fromPrevious), kKeyframeEvery, double(fromKeyframe) / kBytesPerMB,
