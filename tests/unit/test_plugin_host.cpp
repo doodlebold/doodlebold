@@ -6,9 +6,26 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
 #include <QTemporaryDir>
+#include <QThread>
 
 #include <gtest/gtest.h>
+
+#include <cstdio>
+#include <thread>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <tlhelp32.h>
+#endif
 
 using namespace doodlebold;
 
@@ -169,4 +186,128 @@ TEST(PluginHost, APluginCantOpenTheUsersFiles) {
     EXPECT_EQ(loaded.error().kind, FileError::Kind::PluginFailed);
     EXPECT_TRUE(loaded.error().detail.contains(QStringLiteral("restrictions"))) << qPrintable(loaded.error().describe());
 #endif
+}
+
+namespace {
+
+// Set for this program started again as the Doodlebold a helper outlives (AHelperStuckInALoopEndsWithDoodlebold).
+const char* const kHelperParentVariable = "DOODLEBOLD_TEST_HELPER_PARENT";
+// How long that Doodlebold may take to start its helper and have the plugin in its loop, in ms: generous for the sanitizer builds.
+constexpr int kParentReadyMs = 60000;
+// How long the plugin is given to be in its loop before the Doodlebold says it's ready, in ms.
+constexpr int kIntoTheLoopMs = 500;
+// How long a helper may take to be gone once its Doodlebold has ended, in ms: it is killed at once; this allows for a busy machine.
+constexpr int kHelperGoneMs = 5000;
+// How often the test looks whether the helper is gone, in ms.
+constexpr int kLookEveryMs = 10;
+
+QString thisProgram() {
+#ifdef _WIN32
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    return QString::fromWCharArray(path);
+#else
+    return QFile::symLinkTarget(QStringLiteral("/proc/self/exe"));
+#endif
+}
+
+// The processes `parent` started.
+std::vector<qint64> childrenOf(qint64 parent) {
+    std::vector<qint64> children;
+#ifdef _WIN32
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof entry;
+    for (BOOL more = Process32FirstW(all, &entry); more; more = Process32NextW(all, &entry))
+        if (entry.th32ParentProcessID == DWORD(parent))
+            children.push_back(entry.th32ProcessID);
+    CloseHandle(all);
+#else
+    for (const QString& name : QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        QFile stat(QStringLiteral("/proc/%1/stat").arg(name));
+        if (!stat.open(QIODevice::ReadOnly))
+            continue;
+        // "pid (name) state ppid ...": the name may hold spaces, so the fields are counted from its closing bracket.
+        const QByteArray line = stat.readAll();
+        const QList<QByteArray> after = line.mid(line.lastIndexOf(')') + 2).split(' ');
+        if (after.size() > 1 && after[1].toLongLong() == parent)
+            children.push_back(name.toLongLong());
+    }
+#endif
+    return children;
+}
+
+bool goneWithin(qint64 pid, int ms) {
+#ifdef _WIN32
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, DWORD(pid));
+    if (!process)
+        return true;
+    const bool ended = WaitForSingleObject(process, DWORD(ms)) == WAIT_OBJECT_0;
+    CloseHandle(process);
+    return ended;
+#else
+    for (int waited = 0; waited <= ms; waited += kLookEveryMs) {
+        QFile stat(QStringLiteral("/proc/%1/stat").arg(pid));
+        if (!stat.open(QIODevice::ReadOnly))
+            return true;
+        const QByteArray line = stat.readAll();
+        if (line.mid(line.lastIndexOf(')') + 2, 1) == "Z")  // ended, not yet reaped by whoever took it over
+            return true;
+        QThread::msleep(kLookEveryMs);
+    }
+    return false;
+#endif
+}
+
+}
+
+// The Doodlebold of AHelperStuckInALoopEndsWithDoodlebold, in a process of its own: a plugin's read stuck in its loop, then it
+// waits to be ended. Skipped in any other run.
+TEST(PluginHost, IsTheDoodleboldAStuckHelperOutlives) {
+    if (!qEnvironmentVariableIsSet(kHelperParentVariable))
+        GTEST_SKIP() << "run by AHelperStuckInALoopEndsWithDoodlebold";
+    const auto registry = registryWith("hang");
+    QTemporaryDir dir;
+    const QString path = fileWith(dir, "anything");
+    std::thread([&] { io::loadFile(path, *registry); }).detach();  // never returns: the user is never asked, so it waits on
+    QThread::msleep(kIntoTheLoopMs);
+    std::puts("ready");
+    std::fflush(stdout);
+    for (;;)
+        QThread::msleep(kIntoTheLoopMs);
+}
+
+// A helper stuck in a plugin's loop ends with Doodlebold, even when Doodlebold is killed: it doesn't run on by itself.
+TEST(PluginHost, AHelperStuckInALoopEndsWithDoodlebold) {
+    QProcess doodlebold;
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QString::fromLatin1(kHelperParentVariable), QStringLiteral("1"));
+    doodlebold.setProcessEnvironment(environment);
+    doodlebold.start(thisProgram(), {QStringLiteral("--gtest_filter=PluginHost.IsTheDoodleboldAStuckHelperOutlives")});
+    ASSERT_TRUE(doodlebold.waitForStarted(kParentReadyMs));
+    QByteArray said;
+    while (!said.contains("ready") && doodlebold.waitForReadyRead(kParentReadyMs))
+        said += doodlebold.readAllStandardOutput();
+    ASSERT_TRUE(said.contains("ready")) << said.constData();
+    const std::vector<qint64> helpers = childrenOf(doodlebold.processId());
+    ASSERT_EQ(helpers.size(), 1u);
+    doodlebold.kill();
+    doodlebold.waitForFinished(kParentReadyMs);
+    EXPECT_TRUE(goneWithin(helpers.front(), kHelperGoneMs)) << "the helper runs on without its Doodlebold";
+}
+
+// A helper ends with Doodlebold, not with the thread that started it: the threads that ask for one come and go.
+TEST(PluginHost, AHelperOutlivesTheThreadThatStartedIt) {
+    const QDir folder(pluginFolder("crash"));
+    const QStringList files = folder.entryList({QStringLiteral("*.dll"), QStringLiteral("*.so")}, QDir::Files);
+    ASSERT_EQ(files.size(), 1);
+    const QString plugin = folder.filePath(files.front());
+    QString why;
+    const QString copy = io::PluginHost::copiedForHelper(plugin, io::pluginHash(plugin), &why);
+    ASSERT_FALSE(copy.isEmpty()) << qPrintable(why);
+    io::PluginHost host(copy, QStringLiteral("Misbehaving"));
+    std::thread([&] { EXPECT_TRUE(host.describe().ok()); }).join();
+    QThread::msleep(kIntoTheLoopMs);  // time for a helper ended with that thread to be gone
+    const auto again = host.describe();
+    EXPECT_TRUE(again.ok()) << qPrintable(again.ok() ? QString() : again.error());
 }
