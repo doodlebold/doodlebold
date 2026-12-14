@@ -109,6 +109,7 @@ TransformSession::TransformSession(Document& doc, LayerId id, Kind kind, Transfo
 EditResult<std::shared_ptr<TransformSession>> TransformSession::beginTransform(Document& doc, LayerId id, TransformMode mode,
                                                                                const MarqueeOptions& options) {
     using R = EditResult<std::shared_ptr<TransformSession>>;
+    id = doc.reachLayer(id);  // the current track's own layer, shown (Document::reachLayer)
     const LayerNode* n = doc.layer(id);
     if (!n)
         return R::failure(EditError::NoSuchLayer);
@@ -127,6 +128,7 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginTransform(D
 
 EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMove(Document& doc, LayerId id, const MarqueeOptions& options) {
     using R = EditResult<std::shared_ptr<TransformSession>>;
+    id = doc.reachLayer(id);  // the current track's own layer, shown (Document::reachLayer)
     const LayerNode* n = doc.layer(id);
     if (!n)
         return R::failure(EditError::NoSuchLayer);
@@ -144,11 +146,14 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMove(Docume
 EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMoveLayers(Document& doc, const std::vector<LayerId>& selected,
                                                                                 const MarqueeOptions& options) {
     using R = EditResult<std::shared_ptr<TransformSession>>;
-    const auto leaves = transform_edits::layersToMove(doc.layers(), selected);
+    std::vector<LayerId> reached;  // the current track's own layers, shown (Document::reachLayer)
+    for (const LayerId id : selected)
+        reached.push_back(doc.reachLayer(id));
+    const auto leaves = transform_edits::layersToMove(doc.layers(), reached);
     if (!leaves)
         return R::failure(leaves.error());
     std::shared_ptr<TransformSession> s(new TransformSession(doc, kNoLayer, Kind::Move, options.transformMode, options));
-    s->m_selected = selected;
+    s->m_selected = reached;
     s->m_layers = doc.layers();
     s->m_selection = doc.selection();
     for (const LayerId id : leaves.value()) {

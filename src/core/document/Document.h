@@ -160,6 +160,11 @@ public:
     // When the current track has ended at the playhead (AnimationTrack::showsAt), the playhead goes back to its last frame, so
     // what is painted, or a layer added, shows. Before a stroke and New Layer; true if the playhead moved. No frame is made.
     bool showCurrentTrack();
+    // Every edit of layers or pixels goes through this first, so none reaches another track's layer: when the current track has
+    // ended at the playhead, the playhead goes back to its last frame (showCurrentTrack), and `id`, if it isn't the track's (the
+    // current layer stood in from another track while this one showed nothing), becomes the track's own current layer. Returns
+    // `id` otherwise.
+    LayerId reachLayer(LayerId id);
     // The playhead dragged along the ruler. A beat whose frames are all in memory is gone to at once (goToBeat); one with a frame
     // the frame store let go of shows from the frames' previews (FrameLayers::previewImage), its track over the lower ones,
     // until endScrub() goes to it and reads them. Not undo steps.

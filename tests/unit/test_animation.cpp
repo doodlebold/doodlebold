@@ -1,5 +1,6 @@
 #include "core/animation/AnimationOps.h"
 #include "core/animation/AnimationVideo.h"
+#include "core/document/Clipboard.h"
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/ImageConvert.h"
@@ -637,6 +638,71 @@ TEST(AnimationTracks, ChoosingATrackThatHasEndedGoesToItsLastFrame) {
     ASSERT_TRUE(doc.addLayer());
     EXPECT_EQ(doc.beat(), 0);
     EXPECT_EQ(doc.animation().trackOfLayer(doc.currentLayerId()), 2);
+}
+
+namespace {
+
+// threeTracks with Track 1 current and the playhead at beat 2, where it has ended: the current layer stands in from Track 2.
+void endedCurrentTrack(Document& doc) {
+    threeTracks(doc);
+    ASSERT_TRUE(doc.goToCell(1, 2));
+    ASSERT_TRUE(doc.goToCell(0, 0));  // back to beat 0, Track 1's frame
+    ASSERT_TRUE(doc.goToBeat(2));
+    ASSERT_EQ(doc.currentTrack(), 0);
+    ASSERT_FALSE(doc.animation().track()->showsAt(2));
+    ASSERT_NE(doc.animation().trackOfLayer(doc.currentLayerId()), 0);  // another track's layer stands in
+}
+
+// Track 2's third frame's pixel at (x, y), read from its frame wherever it is.
+QRgb track2Pixel(const Document& doc, int x, int y) {
+    const auto own = animation_ops::ownLayers(doc.state(), 1, 2);
+    EXPECT_FALSE(own.nodes.empty());
+    return own.nodes.empty() ? 0 : own.nodes.front()->pixels.toImage().pixel(x, y);
+}
+
+}
+
+// No edit reaches another track's layer: on a current track ended at the playhead, a fill, a paste, Clear and a transform each move
+// the playhead back to its last frame and change that frame alone (Document::reachLayer).
+TEST(AnimationTracks, EditsOfAnEndedCurrentTrackGoBackToItsLastFrame) {
+    {
+        Document doc(QSize(32, 32), Qt::white);
+        endedCurrentTrack(doc);
+        const QRgb before = track2Pixel(doc, 20, 20);
+        ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::yellow));
+        EXPECT_EQ(doc.beat(), 0);
+        EXPECT_EQ(doc.animation().trackOfLayer(doc.currentLayerId()), 0);
+        EXPECT_EQ(animation_ops::exportedBeat(doc.state(), 0).pixel(20, 20), QColor(Qt::yellow).rgba());
+        EXPECT_EQ(track2Pixel(doc, 20, 20), before);
+    }
+    {
+        Document doc(QSize(32, 32), Qt::white);
+        endedCurrentTrack(doc);
+        QImage picture(4, 4, QImage::Format_RGBA8888);
+        picture.fill(Qt::yellow);
+        const auto pasted = doc.paste(ClipboardImage{picture, QPoint(0, 0), {}}, false);
+        ASSERT_TRUE(pasted);
+        EXPECT_EQ(doc.beat(), 0);
+        EXPECT_EQ(doc.animation().trackOfLayer(pasted.value()), 0);
+    }
+    {
+        Document doc(QSize(32, 32), Qt::white);
+        endedCurrentTrack(doc);
+        const QRgb before = track2Pixel(doc, 2, 2);
+        ASSERT_TRUE(doc.clearLayer(doc.currentLayerId()));
+        EXPECT_EQ(doc.beat(), 0);
+        EXPECT_EQ(animation_ops::exportedBeat(doc.state(), 0).pixel(20, 20), QColor(Qt::white).rgba());  // Track 1's red cleared
+        EXPECT_EQ(track2Pixel(doc, 2, 2), before);
+    }
+    {
+        Document doc(QSize(32, 32), Qt::white);
+        endedCurrentTrack(doc);
+        const QRgb before = track2Pixel(doc, 2, 2);
+        ASSERT_TRUE(doc.transformLayer(doc.currentLayerId(), transform::Quad::of(QRectF(0, 0, 16, 16)), transform::Interpolation::Bilinear));
+        EXPECT_EQ(doc.beat(), 0);
+        EXPECT_EQ(animation_ops::exportedBeat(doc.state(), 0).pixel(20, 20), QColor(Qt::white).rgba());  // red shrunk to a corner
+        EXPECT_EQ(track2Pixel(doc, 2, 2), before);
+    }
 }
 
 // + Track makes one frame of one beat at beat 0 and goes there. New Frame on a track ended at the playhead puts the frame after
