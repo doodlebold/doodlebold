@@ -20,6 +20,7 @@ class QScrollArea;
 class QSlider;
 class QSpinBox;
 class QToolButton;
+class QWidgetAction;
 class QWheelEvent;
 
 namespace doodlebold {
@@ -132,6 +133,7 @@ private:
     void showFrameMenu(int frame, const QPoint& globalPos);
     void showSoundMenu(int id, const QPoint& globalPos);
     void showTrackMenu(int track, const QPoint& globalPos);
+    QWidgetAction* trackOpacityRow(QMenu* menu, int track);
     void askTrackName(int track);
     template <typename T> void report(const T& result);
     void askHold();
@@ -176,7 +178,6 @@ private:
     QSpinBox* m_rangeEnd = nullptr;
     QToolButton* m_duration = nullptr;
     int m_volumeKey = 0;  // while a sound track's volume is dragged
-    int m_trackOpacityKey = 0;  // while a drawn track's opacity is dragged
 };
 
 }

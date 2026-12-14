@@ -5,6 +5,7 @@
 #include "ui/animation/TrackLabels.h"
 #include "core/util/AppIdentity.h"
 #include "ui/Theme.h"
+#include "ui/ValueBar.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimeRuler.h"
 #include "ui/animation/TrackHeaders.h"
@@ -354,16 +355,6 @@ TimelinePanel::TimelinePanel(QWidget* parent)
         report(m_doc->setTrackVolume(track, volume, m_volumeKey));
         if (!dragging)
             m_volumeKey = 0;
-    });
-    // And on a drawn track's opacity bar.
-    connect(m_headers, &TrackHeaders::opacityChanged, this, [this](int track, int opacity, bool dragging) {
-        if (!m_doc)
-            return;
-        if (dragging && !m_trackOpacityKey)
-            m_trackOpacityKey = nextOpacityKey();
-        report(m_doc->setTrackOpacity(track, opacity, m_trackOpacityKey));
-        if (!dragging)
-            m_trackOpacityKey = 0;
     });
     connect(m_headers, &TrackHeaders::moveTrackRequested, this, [this](int track, int to) {
         if (m_doc)
@@ -1177,6 +1168,33 @@ void TimelinePanel::askTrackName(int track) {
         report(m_doc->renameTrack(track, name));
 }
 
+// A drawn track's opacity in its menu, as a layer's is in the layers panel: a drag is one undo step, a typed or stepped value one
+// each. A locked track's is shown but can't be changed.
+QWidgetAction* TimelinePanel::trackOpacityRow(QMenu* menu, int track) {
+    const AnimationTrack& t = m_doc->animation().tracks[static_cast<std::size_t>(track)];
+    auto* row = new QWidget(menu);
+    auto* line = new QHBoxLayout(row);
+    line->setContentsMargins(Theme::kPanelSectionGap, Theme::kPanelRowGap / 2, Theme::kPanelSectionGap, Theme::kPanelRowGap / 2);
+    auto* bar = new ValueBar(row);
+    bar->setObjectName(QStringLiteral("trackOpacityBar"));
+    bar->setLabel(tr("Opacity"));
+    bar->setRange(0, AnimationTrack::kFullOpacity);
+    bar->setSuffix(QStringLiteral("%"));
+    bar->setValue(t.opacity);
+    bar->setEnabled(!t.locked);
+    line->addWidget(bar);
+    auto dragKey = std::make_shared<int>(0);  // while the bar is dragged
+    connect(bar, &ValueBar::dragStarted, row, [dragKey] { *dragKey = nextOpacityKey(); });
+    connect(bar, &ValueBar::dragFinished, row, [dragKey] { *dragKey = 0; });
+    connect(bar, &ValueBar::valueChanged, row, [this, track, dragKey](double value) {
+        if (m_doc)
+            report(m_doc->setTrackOpacity(track, static_cast<int>(std::lround(value)), *dragKey));
+    });
+    auto* action = new QWidgetAction(menu);
+    action->setDefaultWidget(row);
+    return action;
+}
+
 void TimelinePanel::showTrackMenu(int track, const QPoint& globalPos) {
     if (!m_doc || track < 0 || track >= m_doc->animation().trackCount())
         return;
@@ -1207,6 +1225,8 @@ void TimelinePanel::showTrackMenu(int track, const QPoint& globalPos) {
             c->setText(c->text() + QStringLiteral("  ✓"));
         labels[c] = label;
     }
+    if (t.isDrawn())
+        menu.addAction(trackOpacityRow(&menu, track));
     menu.addSeparator();
     QAction* clear = menu.addAction(tr("Clear Track"));
     QAction* remove = menu.addAction(tr("Delete Track"));

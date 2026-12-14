@@ -16,10 +16,10 @@ class Document;
 class FrameStrip;
 
 // The column left of the timeline's lanes, row for row with them as they scroll: each track's
-// row (frames or sound), touching the next, the current one filled with the accent. Along it: a tile with what the
-// track shows at the playhead (its frame's thumbnail; a sound's sign), its name, and on the right the
+// row (frames, sound or video), touching the next, the current one filled with the accent. Along it: a tile with what the
+// track shows at the playhead (its frame's thumbnail; a sound's or the video's sign), its name, and on the right the
 // lock (faint while unlocked), an eye that hides or shows it (a speaker that mutes a sound track, with its volume before
-// it; a drawn track has its opacity there) and a chevron, › open, ⌄ folded to a thin row, that folds or opens it. Clicking a frames track's row makes it the
+// it) and a chevron, › open, ⌄ folded to a thin row, that folds or opens it. Clicking a frames track's row makes it the
 // current track; double-clicking renames it; right-clicking opens its menu; dragging a row up or down moves the track.
 class TrackHeaders : public QWidget {
     Q_OBJECT
@@ -42,8 +42,6 @@ public:
     QRect thumbRect(const QRect& row) const;
     // A sound track's volume bar; empty for other tracks.
     QRect volumeRect(int track) const;
-    // A drawn track's opacity bar, where a sound track has its volume; empty for other tracks.
-    QRect opacityRect(int track) const;
     int trackAt(const QPoint& pos) const;
 
     QSize sizeHint() const override;
@@ -60,8 +58,6 @@ signals:
     void collapseToggled(int track);
     // While dragging, `dragging` is true; the release sends the last value with it false.
     void volumeChanged(int track, int volume, bool dragging);
-    // The same for a drawn track's opacity.
-    void opacityChanged(int track, int opacity, bool dragging);
     // Del with tracks selected (indices, bottom first).
     void deleteTracksRequested(const std::vector<int>& tracks);
 
@@ -84,11 +80,9 @@ private:
     void paintThumb(QPainter& p, const QRect& r, int track, TrackKind kind) const;
     void paintKind(QPainter& p, const QRect& r, TrackKind kind) const;
     void paintSpeaker(QPainter& p, const QRect& r, bool muted, const QColor& ink) const;
-    void paintLevel(QPainter& p, const QRect& r, double share, const QColor* onCurrent) const;
+    void paintVolume(QPainter& p, const QRect& r, int volume) const;
     int controlsTop(const QRect& row) const;
-    QRect levelRect(int track) const;  // the volume or opacity bar, whichever the track has
-    int levelAt(int track, int x) const;
-    void emitLevel(int track, int x, bool dragging);
+    int volumeAt(int track, int x) const;
     void selectByClick(int track, Qt::KeyboardModifiers mods);
     void pruneSelection();
 
@@ -99,7 +93,7 @@ private:
     QPoint m_pressPos;
     bool m_dragging = false;
     int m_dropTrack = -1;
-    int m_levelTrack = -1;  // the track whose volume or opacity is being dragged
+    int m_volumeTrack = -1;  // the track whose volume is being dragged
     std::set<int> m_selected;  // the selected tracks, by id
     int m_anchor = 0;          // the track Shift+click selects from, by id
     QIcon m_visible, m_hidden, m_lock;

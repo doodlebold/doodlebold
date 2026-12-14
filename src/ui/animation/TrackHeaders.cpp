@@ -34,8 +34,7 @@ constexpr Theme::Px kDragDistance{5};  // component metric
 constexpr Theme::Px kThumbMax{44};  // 52 before the compacting (component metric)
 constexpr Theme::Px kThumbRadius = Theme::kRadiusSm;
 // The volume bar, px: kVolumeHeight tall (its knob kVolumeKnob across), kInlineVolumeWidth wide beside the speaker. Chosen by
-// eye: a knob a little smaller than the sliders' handles (12), as the row is smaller than a toolbar. A drawn track's opacity bar
-// is the same bar in the same place, beside the eye.
+// eye: a knob a little smaller than the sliders' handles (12), as the row is smaller than a toolbar.
 constexpr Theme::Px kVolumeHeight{4};  // component metric, described above
 constexpr Theme::Px kVolumeKnob{10};  // component metric
 constexpr Theme::Px kInlineVolumeWidth{44};  // component metric, described above
@@ -50,8 +49,7 @@ constexpr double kLabelCurrentShare = 0.7;
 constexpr Theme::Px kCurrentFrame = Theme::kBorderStrong;
 // Above this lightness (0 … 1) a row's ground takes dark text: the light labels at the current row's share.
 constexpr double kLightRow = 0.62;
-// How faint a button that is off (an unlocked lock) is drawn: there, but not asking to be pressed. The empty part of the current
-// row's volume or opacity bar is drawn as faint.
+// How faint a button that is off (an unlocked lock) is drawn: there, but not asking to be pressed.
 constexpr double kOffOpacity = 0.3;
 // The drawn signs (chevron, kind, speaker), px: one line width for all, as the layers panel's icons' strokes look at 18 px.
 // Chosen by eye on the redesign's screenshots. The signs' own shapes are drawn in fractions of their box.
@@ -124,7 +122,7 @@ QRect TrackHeaders::thumbRect(const QRect& row) const {
     return QRect(row.left() + kInset, row.center().y() - side / 2, side, side);
 }
 
-// From the right: the chevron, the eye, the lock, and a sound track's volume or a drawn track's opacity.
+// From the right: the chevron, the eye, the lock, and a sound track's volume.
 QRect TrackHeaders::chevronRect(const QRect& row) const {
     return QRect(row.right() - kInset - kSign + 1, row.center().y() - kSign / 2, kSign, kSign);
 }
@@ -137,38 +135,18 @@ QRect TrackHeaders::lockRect(const QRect& row) const {
     return eyeRect(row).translated(-(kIcon + kButtonGap), 0);
 }
 
-QRect TrackHeaders::levelRect(int track) const {
-    if (!m_doc || track < 0 || track >= m_doc->animation().trackCount())
+QRect TrackHeaders::volumeRect(int track) const {
+    if (!m_doc || track < 0 || track >= m_doc->animation().trackCount() ||
+        m_doc->animation().tracks[static_cast<std::size_t>(track)].kind != TrackKind::Sound)
         return {};
     const QRect row = trackRow(track);
     return QRect(lockRect(row).left() - kInset - kInlineVolumeWidth, row.center().y() - kVolumeKnob / 2, kInlineVolumeWidth, kVolumeKnob);
 }
 
-QRect TrackHeaders::volumeRect(int track) const {
-    const QRect r = levelRect(track);
-    return !r.isEmpty() && m_doc->animation().tracks[static_cast<std::size_t>(track)].kind == TrackKind::Sound ? r : QRect();
-}
-
-QRect TrackHeaders::opacityRect(int track) const {
-    const QRect r = levelRect(track);
-    return !r.isEmpty() && m_doc->animation().tracks[static_cast<std::size_t>(track)].isDrawn() ? r : QRect();
-}
-
-// The volume or opacity at x along the track's bar; both are percent, so one scale serves.
-int TrackHeaders::levelAt(int track, int x) const {
-    static_assert(AnimationTrack::kFullVolume == AnimationTrack::kFullOpacity);
-    const QRect r = levelRect(track).adjusted(kVolumeKnob / 2, 0, -kVolumeKnob / 2, 0);
+int TrackHeaders::volumeAt(int track, int x) const {
+    const QRect r = volumeRect(track).adjusted(kVolumeKnob / 2, 0, -kVolumeKnob / 2, 0);
     const double along = std::clamp(double(x - r.left()) / std::max(1, r.width()), 0.0, 1.0);
     return static_cast<int>(std::lround(along * AnimationTrack::kFullVolume));
-}
-
-void TrackHeaders::emitLevel(int track, int x, bool dragging) {
-    if (!m_doc || track >= m_doc->animation().trackCount())
-        return;
-    if (m_doc->animation().tracks[static_cast<std::size_t>(track)].kind == TrackKind::Sound)
-        emit volumeChanged(track, levelAt(track, x), dragging);
-    else
-        emit opacityChanged(track, levelAt(track, x), dragging);
 }
 
 int TrackHeaders::trackAt(const QPoint& pos) const {
@@ -248,10 +226,9 @@ void TrackHeaders::paintRow(QPainter& p, int track) {
     p.setOpacity(t && t->locked ? 1.0 : kOffOpacity);
     m_lock.paint(&p, lockRect(row).adjusted(kLockInset, kLockInset, -kLockInset, -kLockInset));
     p.restore();
-    const QRect volume = t ? levelRect(track) : QRect();
+    const QRect volume = volumeRect(track);
     if (!volume.isEmpty())
-        paintLevel(p, volume, double(kind == TrackKind::Sound ? t->volume : t->opacity) / AnimationTrack::kFullVolume,
-                   current ? &ink : nullptr);
+        paintVolume(p, volume, t->volume);
     QFont f = font();
     f.setWeight(current ? QFont::DemiBold : QFont::Normal);
     p.setFont(f);
@@ -358,23 +335,17 @@ void TrackHeaders::paintSpeaker(QPainter& p, const QRect& r, bool muted, const Q
     }
 }
 
-// A bar filled up to `share` (0 … 1) of it, the volume or the opacity, with a knob there. On the current track's row
-// (`onCurrent`: its ink) it is drawn in the row's ink, as its other controls are: the accent knob would vanish on the accent.
-void TrackHeaders::paintLevel(QPainter& p, const QRect& r, double share, const QColor* onCurrent) const {
+// A bar filled up to the volume, with a knob at it.
+void TrackHeaders::paintVolume(QPainter& p, const QRect& r, int volume) const {
     const QRectF bar(r.left() + kVolumeKnob / 2.0, r.center().y() - kVolumeHeight / 2.0 + 0.5, r.width() - kVolumeKnob, kVolumeHeight);
-    const double x = bar.left() + bar.width() * share;
-    p.save();
+    const double x = bar.left() + bar.width() * volume / AnimationTrack::kFullVolume;
     p.setPen(Qt::NoPen);
-    if (onCurrent)
-        p.setOpacity(kOffOpacity);
-    p.setBrush(onCurrent ? *onCurrent : Theme::color(Token::Border));
+    p.setBrush(Theme::color(Token::Border));
     p.drawRoundedRect(bar, kVolumeHeight / 2.0, kVolumeHeight / 2.0);
-    p.setOpacity(1.0);
-    p.setBrush(onCurrent ? *onCurrent : Theme::color(Token::TextMuted));
+    p.setBrush(Theme::color(Token::TextMuted));
     p.drawRoundedRect(QRectF(bar.left(), bar.top(), x - bar.left(), bar.height()), kVolumeHeight / 2.0, kVolumeHeight / 2.0);
-    p.setBrush(onCurrent ? *onCurrent : Theme::color(Token::Accent));
+    p.setBrush(Theme::color(Token::Accent));
     p.drawEllipse(QPointF(x, bar.center().y()), kVolumeKnob / 2.0, kVolumeKnob / 2.0);
-    p.restore();
 }
 
 void TrackHeaders::mousePressEvent(QMouseEvent* event) {
@@ -392,9 +363,9 @@ void TrackHeaders::mousePressEvent(QMouseEvent* event) {
         emit trackLockToggled(t, !track.locked);
     } else if (chevronRect(row).adjusted(-kInset / 2, -kInset / 2, kInset / 2, kInset / 2).contains(pos)) {
         emit collapseToggled(t);
-    } else if (levelRect(t).contains(pos)) {
-        m_levelTrack = t;
-        emitLevel(t, pos.x(), true);
+    } else if (volumeRect(t).contains(pos)) {
+        m_volumeTrack = t;
+        emit volumeChanged(t, volumeAt(t, pos.x()), true);
     } else {
         selectByClick(t, event->modifiers());
         m_pressTrack = event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier) ? -1 : t;  // a plain press goes to the track
@@ -448,8 +419,8 @@ void TrackHeaders::keyPressEvent(QKeyEvent* event) {
 
 void TrackHeaders::mouseMoveEvent(QMouseEvent* event) {
     const QPoint pos = event->position().toPoint();
-    if (m_levelTrack >= 0) {
-        emitLevel(m_levelTrack, pos.x(), true);
+    if (m_volumeTrack >= 0) {
+        emit volumeChanged(m_volumeTrack, volumeAt(m_volumeTrack, pos.x()), true);
         return;
     }
     if (m_pressTrack < 0)
@@ -464,8 +435,8 @@ void TrackHeaders::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void TrackHeaders::mouseReleaseEvent(QMouseEvent* event) {
-    if (const int levelTrack = std::exchange(m_levelTrack, -1); levelTrack >= 0) {
-        emitLevel(levelTrack, event->position().toPoint().x(), false);
+    if (const int volumeTrack = std::exchange(m_volumeTrack, -1); volumeTrack >= 0) {
+        emit volumeChanged(volumeTrack, volumeAt(volumeTrack, event->position().toPoint().x()), false);
         return;
     }
     const int pressed = std::exchange(m_pressTrack, -1);
@@ -489,7 +460,7 @@ void TrackHeaders::mouseDoubleClickEvent(QMouseEvent* event) {
     if (t < 0)
         return;
     const QRect row = trackRow(t);
-    for (const QRect& control : {eyeRect(row), lockRect(row), chevronRect(row), levelRect(t)})
+    for (const QRect& control : {eyeRect(row), lockRect(row), chevronRect(row), volumeRect(t)})
         if (control.contains(pos))
             return;
     emit renameTrackRequested(t);
@@ -527,9 +498,6 @@ bool TrackHeaders::event(QEvent* event) {
         tip = tr("Fold the track to a thin row, or open it");
     else if (t >= 0 && volumeRect(t).contains(help->pos()))
         tip = tr("The track's volume: %1%").arg(m_doc->animation().tracks[static_cast<std::size_t>(t)].volume);
-    else if (t >= 0 && opacityRect(t).contains(help->pos()))
-        tip = tr("The track's opacity: %1%. Its layers are drawn together, then faded over the tracks below")
-                  .arg(m_doc->animation().tracks[static_cast<std::size_t>(t)].opacity);
     else if (t >= 0)
         tip = tr("Drag to move the track up or down; right-click for its menu");
     if (tip.isEmpty())

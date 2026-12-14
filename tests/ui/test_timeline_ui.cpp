@@ -4,6 +4,7 @@
 #include "core/animation/AnimationVideo.h"
 #include "core/document/Document.h"
 #include "core/options/AppOptions.h"
+#include "ui/ValueBar.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/MainWindow.h"
@@ -37,7 +38,9 @@
 #include <QWidgetAction>
 #include <QStandardPaths>
 #include <QSlider>
+#include <QContextMenuEvent>
 #include <QMenu>
+#include <QTimer>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QKeyEvent>
@@ -110,16 +113,6 @@ void click(QWidget* w, const QPoint& pos, Qt::KeyboardModifiers mods = {}) {
     press(w, pos, mods);
     release(w, pos, mods);
 }
-// Where a click on a track's row chooses it: on its name, between the tile and the volume or opacity bar (a drawn row's middle is
-// its opacity bar).
-QPoint onName(const TrackHeaders* h, int track) {
-    const QRect row = h->trackRow(track);
-    const QRect volume = h->volumeRect(track);
-    const QRect opacity = h->opacityRect(track);
-    const int barLeft = !volume.isEmpty() ? volume.left() : !opacity.isEmpty() ? opacity.left() : h->lockRect(row).left();
-    return QPoint((h->thumbRect(row).right() + barLeft) / 2, row.center().y());
-}
-
 void click(QAbstractButton* b) {
     b->click();
 }
@@ -772,7 +765,7 @@ TEST_F(TimelineUiTest, TracksHaveTheirOwnLanesAndHeaders) {
     EXPECT_EQ(doc->animation().tracks[1].frameCount(), 1);
     // Clicking the upper track's row chooses it, without moving the playhead.
     const int beat = doc->beat();
-    click(headers, onName(headers, 1));
+    click(headers, headers->trackRow(1).center());
     EXPECT_EQ(doc->currentTrack(), 1);
     EXPECT_EQ(doc->beat(), beat);
 }
@@ -814,7 +807,7 @@ TEST_F(TimelineUiTest, TheHeadersHideAndLockTracksOfEveryKind) {
     EXPECT_TRUE(rig.doc.animation().tracks[1].hidden);
     EXPECT_FALSE(rig.doc.animation().heard(rig.doc.animation().sounds.front()));
     // Locked: its frames can't change and its layers can't be painted.
-    click(h, onName(h, 3));
+    click(h, h->trackRow(3).center());
     click(h, h->lockRect(h->trackRow(3)).center());
     EXPECT_TRUE(rig.doc.animation().tracks[3].locked);
     EXPECT_EQ(rig.doc.currentTrack(), 3);
@@ -833,15 +826,15 @@ TEST_F(TimelineUiTest, DraggingATrackRowMovesTheTrack) {
     rig.panel.show();
     settle();
     TrackHeaders* h = rig.panel.headers();
-    const QPoint from = onName(h, 1);
-    const QPoint to = onName(h, 0);
+    const QPoint from = h->trackRow(1).center();
+    const QPoint to = h->trackRow(0).center();
     press(h, from);
     move(h, from + QPoint(0, 10));
     move(h, to);
     release(h, to);
     EXPECT_EQ(rig.doc.animation().tracks[0].name, QStringLiteral("Top"));
     // A click without dragging chooses the track.
-    click(h, onName(h, 1));
+    click(h, h->trackRow(1).center());
     EXPECT_EQ(rig.doc.currentTrack(), 1);
 }
 
@@ -1919,29 +1912,54 @@ TEST_F(TimelineUiTest, ASoundTrackHasMuteAndVolume) {
     EXPECT_LT(inline_.right(), h->eyeRect(h->trackRow(sound)).left());
 }
 
-// A drawn track's row has its opacity where a sound track has its volume, between the name and the lock; a drag on it is one
-// undo step, and the canvas shows the track faded.
-TEST_F(TimelineUiTest, ADrawnTrackHasItsOpacity) {
+// A drawn track's opacity is in its right-click menu, as a ValueBar: a drag on it is one undo step, and the canvas shows the
+// track faded. A sound track's menu has none.
+TEST_F(TimelineUiTest, ADrawnTracksMenuSetsItsOpacity) {
     ControllerRig rig;
     rig.panel.resize(test::px(1000), test::px(420));
     ASSERT_TRUE(rig.doc.addTrack());
+    ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 1.0));
     rig.panel.show();
     settle();
+    const Animation& a = rig.doc.animation();
+    const int sound = a.indexOfTrack(a.sounds.front().track);
+    const int drawn = a.trackCount() - 1;
     TrackHeaders* h = rig.panel.headers();
-    const QRect opacity = h->opacityRect(1);
-    ASSERT_FALSE(opacity.isEmpty());
-    EXPECT_TRUE(h->volumeRect(1).isEmpty());
-    const QRect row = h->trackRow(1);
-    EXPECT_TRUE(row.contains(opacity));
-    EXPECT_LT(h->thumbRect(row).right(), opacity.left());
-    EXPECT_LT(opacity.right(), h->lockRect(row).left());
+    // Opens the track's menu and hands its opacity bar (or nullptr) to `use` while it is open.
+    const auto withMenu = [&](int track, const std::function<void(ValueBar*)>& use) {
+        bool ran = false;
+        QTimer::singleShot(0, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            ASSERT_TRUE(menu);
+            use(menu->findChild<ValueBar*>(QStringLiteral("trackOpacityBar")));
+            ran = true;
+            menu->close();
+        });
+        const QPoint at = h->trackRow(track).center();
+        QContextMenuEvent e(QContextMenuEvent::Mouse, at, h->mapToGlobal(at));
+        QCoreApplication::sendEvent(h, &e);
+        EXPECT_TRUE(ran);
+    };
+    withMenu(sound, [](ValueBar* bar) { EXPECT_FALSE(bar); });
     const int steps = rig.doc.undoStack()->count();
-    press(h, QPoint(opacity.right() - 2, opacity.center().y()));
-    move(h, QPoint(opacity.left() + opacity.width() / 3, opacity.center().y()));
-    release(h, QPoint(opacity.left() + opacity.width() / 2, opacity.center().y()));
-    EXPECT_NEAR(rig.doc.animation().tracks[1].opacity, 50, 3);
+    withMenu(drawn, [&](ValueBar* bar) {
+        ASSERT_TRUE(bar);
+        EXPECT_EQ(bar->value(), AnimationTrack::kFullOpacity);
+        const int y = bar->height() / 2;
+        mouse(bar, QEvent::MouseButtonPress, QPoint(bar->width() - 2, y));
+        mouse(bar, QEvent::MouseMove, QPoint(bar->width() * 3 / 4, y));
+        mouse(bar, QEvent::MouseMove, QPoint(bar->width() / 2, y));
+        mouse(bar, QEvent::MouseButtonRelease, QPoint(bar->width() / 2, y));
+    });
+    const int opacity = rig.doc.animation().tracks[static_cast<std::size_t>(drawn)].opacity;
+    EXPECT_LT(opacity, AnimationTrack::kFullOpacity);
+    EXPECT_GT(opacity, 0);
     EXPECT_EQ(rig.doc.undoStack()->count(), steps + 1);
     EXPECT_TRUE(rig.doc.hasUnderlay());  // the canvas composites the track in a folder at its opacity
+    withMenu(drawn, [&](ValueBar* bar) {
+        ASSERT_TRUE(bar);
+        EXPECT_EQ(bar->value(), opacity);  // the menu opens on the track's opacity
+    });
 }
 
 // The redesign: moves snap to frames, the sound clips' edges and the playhead. Zoomed out, a clip dragged near a
@@ -2235,7 +2253,7 @@ TEST_F(TimelineUiTest, SeveralTracksChosenAndDeletedWithDel) {
     settle();
     ASSERT_EQ(doc->animation().trackCount(), 5);
     TrackHeaders* h = panel()->headers();
-    const auto name = [&](int t) { return onName(h, t); };
+    const auto name = [&](int t) { return h->trackRow(t).center() - QPoint(0, 0); };
     h->setFocus();
     click(h, name(1));
     click(h, name(3), Qt::ControlModifier);
@@ -2308,8 +2326,8 @@ TEST_F(TimelineUiTest, ScreenshotsForReview) {
         ASSERT_TRUE(doc->setTrackLabel(t, t * 2 + 1));
     }
     TrackHeaders* h = panel()->headers();
-    click(h, onName(h, 1));
-    click(h, onName(h, 2), Qt::ControlModifier);
+    click(h, h->trackRow(1).center());
+    click(h, h->trackRow(2).center(), Qt::ControlModifier);
     waitFor([] { return false; }, 400);
     EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("list_1280_frames")));
     panel()->setShowTime(true);
@@ -2754,4 +2772,3 @@ TEST_F(TimelineUiTest, ANewFrameAndANewTracksFrameHaveOneLayer) {
     ASSERT_EQ(first.size(), 1u);
     EXPECT_EQ(first.front()->props.name, QStringLiteral("Layer1"));
 }
-
