@@ -10,6 +10,8 @@
 
 namespace doodlebold {
 
+struct Tile;
+
 // Doodlebold's own format, ".doodle": lossless, versioned, chunked and checksummed.
 class DoodleFormat : public DocumentFormat {
 public:
@@ -67,6 +69,8 @@ public:
     static FileResult<> writeRecoveryCopy(const DocumentContent& content, const QString& path);
     // Reads a recovery copy, following its references (writeRecoveryCopy). Any other reading refuses a file that has them.
     static FileResult<LoadedDocument> loadRecoveryCopy(const QString& path);
+    // The bytes a tile of an animation's frame takes in its file, as it is written there: for Add Video's estimate.
+    static std::size_t animationTileBytes(const Tile& tile);
 
     QString id() const override { return QStringLiteral("doodle"); }
     QString name() const override { return QCoreApplication::translate("DoodleFormat", "Doodlebold canvas"); }

@@ -340,9 +340,13 @@ TEST(ScreenFit, EveryWindowAndDialog) {
         info.fps = 24;
         info.seconds = 221.1;
         info.hasSound = true;
+        // With its estimate's sentence, as it opens for a video FFmpeg reads (bytes a frame at each size: the store, the file).
+        FrameCosts estimate;
+        estimate.jpeg = {{3.7e6, 3.7e6}, {2.4e6, 2.2e6}, {1.8e6, 1.6e6}};
+        estimate.lossless = estimate.jpeg;
         checkDialog(report, QStringLiteral("Add Video"),
                     std::make_unique<AddVideoDialog>(QStringLiteral("a rather long song's video, as it was (Official).mp4"), info,
-                                                     animation, QSize(2000, 1125)));
+                                                     animation, QSize(2000, 1125), nullptr, estimate));
         checkDialog(report, QStringLiteral("Timeline settings"), std::make_unique<TimelineSettingsDialog>(animation));
     }
 

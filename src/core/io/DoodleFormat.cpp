@@ -1945,6 +1945,11 @@ FileResult<> DoodleFormat::writeRecoveryCopy(const DocumentContent& content, con
     return {};
 }
 
+std::size_t DoodleFormat::animationTileBytes(const Tile& tile) {
+    std::atomic<bool> usedEightBit{false};
+    return std::size_t(tileBlob(tile, true, usedEightBit).size());
+}
+
 FileResult<> DoodleFormat::saveKeepingFrames(const DocumentContent& content, const QString& path) {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly))

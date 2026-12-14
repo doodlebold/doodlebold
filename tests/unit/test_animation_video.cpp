@@ -9,6 +9,8 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
+
 using namespace doodlebold;
 
 namespace {
@@ -102,6 +104,99 @@ TEST(AnimationVideo, PicturesAreFittedIntoTheCanvas) {
     EXPECT_TRUE(args.last().endsWith(QStringLiteral("%06d.jpg")));
     v.lossless = true;
     EXPECT_TRUE(videoExtractArguments(v, QSize(2000, 1125), QStringLiteral("/cache/x")).last().endsWith(QStringLiteral("%06d.png")));
+}
+
+// Add Video's smaller size and lower rate: the pictures read at a share of the size fitted into the canvas, and every 2nd or 3rd
+// of the pictures at the timeline's rate, counted so the last covers the beats that are left.
+TEST(AnimationVideo, ASmallerSizeAndEveryNthPictureAreWhatIsRead) {
+    VideoReference v;
+    v.path = QStringLiteral("/v/walk.mp4");
+    v.sourceSize = QSize(1920, 1080);
+    const QSize canvas(2000, 1125);
+    EXPECT_EQ(pictureSize(v, canvas), QSize(2000, 1125));
+    v.scale = 75;
+    EXPECT_EQ(pictureSize(v, canvas), QSize(1500, 844));
+    v.scale = 50;
+    EXPECT_EQ(pictureSize(v, canvas), QSize(1000, 563));
+    v.seconds = 2.1;
+    v.fps = 12;
+    EXPECT_EQ(v.beatCount(), 25);
+    EXPECT_EQ(v.pictureCount(), 25);
+    v.step = 2;
+    EXPECT_EQ(v.pictureCount(), 13);
+    v.step = 3;
+    EXPECT_EQ(v.pictureCount(), 9);
+    EXPECT_EQ(v.beatCount(), 25);  // the timeline keeps its beats
+    EXPECT_TRUE(videoExtractArguments(v, canvas, QStringLiteral("/cache/x"))
+                    .contains(QStringLiteral("fps=12.000000,select='not(mod(n\\,3))',setpts=N/(12.000000/3*TB),fps=12.000000/3,"
+                                             "scale=1000:563:flags=bicubic")));
+}
+
+namespace {
+
+VideoReference patternAt12(const QString& file, int step, int scale) {
+    VideoReference v;
+    v.path = file;
+    v.sourceSize = QSize(64, 48);
+    v.sourceFps = 30;
+    v.seconds = 2.1;
+    v.fps = 12;
+    v.step = step;
+    v.scale = scale;
+    v.lossless = true;  // PNG, so pictures can be compared to the bit
+    return v;
+}
+
+}
+
+TEST(AnimationVideo, EveryThirdPictureIsThePictureAtItsBeatAndHalfSizeIsScaledUp) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const auto file = test::movingPatternVideo(*tools, dir.path());
+    ASSERT_TRUE(file);
+    const QString cache = dir.filePath(QStringLiteral("cache"));
+    VideoFrames every(patternAt12(*file, 1, VideoReference::kFullScale), QSize(64, 48), cache);
+    VideoFrames third(patternAt12(*file, 3, VideoReference::kFullScale), QSize(64, 48), cache);
+    VideoFrames half(patternAt12(*file, 1, 50), QSize(64, 48), cache);
+    EXPECT_NE(every.folder(), third.folder());
+    EXPECT_NE(every.folder(), half.folder());
+    for (VideoFrames* frames : {&every, &third, &half})
+        ASSERT_TRUE(frames->extract(*tools, {}));
+    // FFmpeg wrote as many as are counted: the ninth covers beat 24, the one left after eight of 3.
+    EXPECT_TRUE(QFile::exists(every.picturePath(24)));
+    EXPECT_FALSE(QFile::exists(every.picturePath(25)));
+    EXPECT_TRUE(QFile::exists(third.picturePath(8)));
+    EXPECT_FALSE(QFile::exists(third.picturePath(9)));
+    for (int i = 0; i < 9; ++i)
+        EXPECT_EQ(third.picture(i), every.picture(i * 3)) << "picture " << i;
+    // At half the size: a 32 × 24 picture, scaled up to fill the canvas.
+    EXPECT_EQ(QImage(half.picturePath(0)).size(), QSize(32, 24));
+    EXPECT_EQ(half.picture(0).size(), QSize(64, 48));
+}
+
+TEST(AnimationVideo, TheEstimateOfWhatFramesTakeComesFromTheVideosPictures) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const auto file = test::movingPatternVideo(*tools, dir.path());
+    ASSERT_TRUE(file);
+    const auto costs = estimateFrameCosts(*tools, patternAt12(*file, 1, VideoReference::kFullScale), QSize(64, 48), {100, 50});
+    ASSERT_TRUE(costs) << costs.error().toStdString();
+    for (const std::vector<FrameCost>* cache : {&costs.value().jpeg, &costs.value().lossless}) {
+        ASSERT_EQ(cache->size(), 2u);
+        for (const FrameCost& c : *cache) {
+            EXPECT_GT(c.storeBytes, 0);
+            EXPECT_GT(c.fileBytes, 0);
+        }
+        // Each scale packs its own picture. (Whether the half-size one is the smaller isn't asked here: on a 64 × 48 test
+        // pattern, one tile, it needn't be; on 1080p video it is, by 21 to 58 % in the file.)
+        EXPECT_NE((*cache)[1].fileBytes, (*cache)[0].fileBytes);
+    }
+    EXPECT_NE(costs.value().jpeg[0].fileBytes, costs.value().lossless[0].fileBytes);  // the JPEG's and the PNG's pictures
+    EXPECT_FALSE(estimateFrameCosts(*tools, patternAt12(dir.filePath(QStringLiteral("none.mp4")), 1, 100), QSize(64, 48), {100}));
 }
 
 TEST(AnimationVideo, AnExportedAnimationComesBackAsAVideoUnderTheFrames) {

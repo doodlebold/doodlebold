@@ -260,6 +260,40 @@ TEST(Animation, DrawingsFollowTheVideoGrowsTheFrames) {
     EXPECT_EQ(doc.animation().tracks.front().frameCount(), 30);  // the video's own
 }
 
+// Every 3rd picture of 25 beats: 9 frames held 3 beats each, the last 1, so the track covers the beats every picture would; the
+// drawings grow to them, the rate stays, and the sound keeps its place and length.
+TEST(Animation, EveryThirdPictureIsHeldThreeBeatsAndTheTimingStays) {
+    Document doc(QSize(32, 32), Qt::white);
+    animation_ops::PictureTrack spec;
+    spec.name = QStringLiteral("walk");
+    spec.pictureName = QStringLiteral("walk.mp4");
+    spec.pictures = 9;
+    spec.step = 3;
+    spec.beats = 25;  // 2.1 s at 12 a second
+    spec.follow = true;
+    spec.fps = 12;
+    SoundClip sound;
+    sound.name = QStringLiteral("walk.wav");
+    sound.data = std::make_shared<const QByteArray>("RIFF");
+    sound.seconds = 2.1;
+    spec.sound = sound;
+    ASSERT_TRUE(doc.addPictureTrack(spec, [](int) { return QImage(); }));
+    const auto& tracks = doc.animation().tracks;
+    const auto walk = std::ranges::find_if(tracks, [](const AnimationTrack& t) { return t.name == QStringLiteral("walk"); });
+    ASSERT_NE(walk, tracks.end());  // over the sound's own track, the lowest
+    const AnimationTrack& video = *walk;
+    ASSERT_EQ(video.frameCount(), 9);
+    for (int i = 0; i < 8; ++i)
+        EXPECT_EQ(video.holdOf(i), 3) << "frame " << i;
+    EXPECT_EQ(video.holdOf(8), 1);
+    EXPECT_EQ(video.totalBeats(), 25);
+    EXPECT_EQ(doc.frameCount(), 25);  // the drawings' track grew to the same beats
+    EXPECT_DOUBLE_EQ(doc.animation().fps, 12.0);
+    ASSERT_EQ(doc.animation().sounds.size(), 1u);
+    EXPECT_EQ(doc.animation().sounds.front().startBeat, 0);
+    EXPECT_DOUBLE_EQ(doc.animation().sounds.front().seconds, 2.1);
+}
+
 // An imported sound goes on a track of its own, at the bottom, as a video does.
 TEST(Animation, AnImportedSoundGoesOnASoundTrackOfItsOwnAtTheBottom) {
     Document doc(QSize(32, 32), Qt::white);

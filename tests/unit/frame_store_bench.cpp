@@ -6,8 +6,9 @@
 //   doodlebold_frame_store_bench video <file> <budget MB>   (a real video, with the FFmpeg on the PATH)
 //   doodlebold_frame_store_bench limit <budget MB>
 //   doodlebold_frame_store_bench readback <file>   (a real video, with the FFmpeg on the PATH)
-//   doodlebold_frame_store_bench storage <file|drawn|redrawn> [--old]
+//   doodlebold_frame_store_bench storage <file|drawn|redrawn> [--old] [--scale <percent>] [--step <n>]
 //   doodlebold_frame_store_bench formats <file|drawn|redrawn>
+//   doodlebold_frame_store_bench estimate <file> <canvas width> <canvas height>
 //
 // Without a budget, no store: every frame stays in memory, as before the store. Drawn frames are line art on a quarter of the
 // tiles (painted values, never 8-bit); video frames are pictures over every tile (8-bit values), as Add Video makes them.
@@ -27,13 +28,16 @@
 // read whole without a store, its frames decoded one after another.
 // storage: what the frame store keeps on disk, and the saved file, through Save, a play-through, a recovery copy, Flip on every
 // frame (its undo step holding the frames before), a recovery copy again, Save again over the same file, and five rounds of one
-// frame edited and saved: a real video's pictures, or 240 drawn frames. --old saves as an
+// frame edited and saved: a real video's pictures (--scale and --step as Add Video's smaller size and lower rate, with its estimate
+// of the store and the file printed first), or 240 drawn frames. --old saves as an
 // export does (io::saveFile), as every save did before frames stayed references into their saved file, to compare with. Files the
 // process holds open though deleted (an older save, kept readable for the frames only an undo step holds) are counted too.
 // formats: what storage items 3 to 5 would save in a canvas's file, estimated by packing its frames' tiles as the file does (8-bit
 // tiles with the frame codec at the file's level, others zlib'd): tiles stored once (by content), one-colour tiles as their colour,
 // and each 8-bit tile as its difference from the previous frame's tile there, or from the last keyframe's, one every
 // kKeyframeEvery frames. No file format is changed.
+// estimate: how long Add Video's estimate keeps its dialog waiting (estimateFrameCosts at each of the dialog's sizes, as
+// AnimationController::askAddVideo asks), on a canvas of the size given.
 // The store's folder is made in the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
 
 #include "core/animation/FrameStore.h"
@@ -293,7 +297,7 @@ void redrawnFrames(Document& doc) {
     }
 }
 
-int measureStorage(const QString& what, bool old) {
+int measureStorage(const QString& what, bool old, int scale, int pictureStep) {
     using Clock = std::chrono::steady_clock;
     const auto ms = [](Clock::time_point since) { return std::chrono::duration<double, std::milli>(Clock::now() - since).count(); };
     constexpr int kDrawnFrames = 240;  // ten seconds at 24 drawings a second
@@ -346,12 +350,21 @@ int measureStorage(const QString& what, bool old) {
             v.sourceFps = info.value().fps;
             v.seconds = info.value().seconds;
             v.fps = info.value().fps;
+            v.scale = scale;
+            v.step = pictureStep;
+            // Add Video's estimate, to set against what the store and the file come to below.
+            if (const auto costs = estimateFrameCosts(tools.value(), v, info.value().size, {scale}))
+                std::printf("  estimated at %d %%, every %d: the store %.1f MB, the file %.1f MB at most\n", scale, pictureStep,
+                            costs.value().jpeg.front().storeBytes * v.pictureCount() / kBytesPerMB,
+                            costs.value().jpeg.front().fileBytes * v.pictureCount() / kBytesPerMB);
             VideoFrames pictures(v, info.value().size, folder.filePath(QStringLiteral("cache")));
             (void)pictures.extract(tools.value(), {});
             doc = std::make_unique<Document>(info.value().size, Qt::white);
             animation_ops::PictureTrack spec;
             spec.name = spec.pictureName = QFileInfo(what).fileName();
             spec.pictures = v.pictureCount();
+            spec.step = v.step;
+            spec.beats = v.beatCount();
             (void)doc->addPictureTrack(spec, [&pictures](int i) { return pictures.picture(i); });
         }
         const int beats = doc->animation().totalBeats();
@@ -703,6 +716,36 @@ void setPixels(Document& doc, TiledImage pixels) {
 
 }
 
+int timeEstimate(const QString& file, QSize canvas) {
+    const auto tools = FfmpegLocator::locate({}, {}, FfmpegLocator::onPath());
+    if (!tools)
+        return 1;
+    const auto info = probeVideo(tools.value(), file);
+    if (!info)
+        return 1;
+    VideoReference v;
+    v.path = QFileInfo(file).absoluteFilePath();
+    v.sourceSize = info.value().size;
+    v.seconds = info.value().seconds;
+    const std::vector<int> scales = {VideoReference::kFullScale, 75, 50};  // AddVideoDialog::kScales, which is UI code
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    const auto costs = estimateFrameCosts(tools.value(), v, canvas, scales);
+    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    std::printf("%s on %d x %d: %.0f ms\n", qPrintable(QFileInfo(file).fileName()), canvas.width(), canvas.height(), ms);
+    if (!costs)
+        return 1;
+    for (const bool lossless : {false, true}) {
+        std::printf("  %s", lossless ? "lossless" : "JPEG");
+        for (std::size_t s = 0; s < scales.size(); ++s) {
+            const FrameCost& c = (lossless ? costs.value().lossless : costs.value().jpeg)[s];
+            std::printf("; %d %%: store %.2f, file %.2f MB a frame", scales[s], c.storeBytes / kBytesPerMB, c.fileBytes / kBytesPerMB);
+        }
+        std::printf("\n");
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     if (argc < 3) {
@@ -716,10 +759,19 @@ int main(int argc, char** argv) {
     std::optional<int> budgetMB;
     if (counted > 3)
         budgetMB = QString::fromLocal8Bit(argv[3]).toInt();
+    if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("estimate") && argc > 4)
+        return timeEstimate(QString::fromLocal8Bit(argv[2]), QSize(QString::fromLocal8Bit(argv[3]).toInt(), QString::fromLocal8Bit(argv[4]).toInt()));
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("formats"))
         return estimateFormats(QString::fromLocal8Bit(argv[2]));
-    if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("storage"))
-        return measureStorage(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[argc - 1]) == QStringLiteral("--old"));
+    if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("storage")) {
+        const QStringList args = QCoreApplication::arguments();
+        const auto valueAfter = [&args](const char* flag, int otherwise) {
+            const qsizetype at = args.indexOf(QString::fromLatin1(flag));
+            return at >= 0 && at + 1 < args.size() ? args[at + 1].toInt() : otherwise;
+        };
+        return measureStorage(QString::fromLocal8Bit(argv[2]), args.contains(QStringLiteral("--old")),
+                              valueAfter("--scale", VideoReference::kFullScale), valueAfter("--step", 1));
+    }
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("readback"))
         return timeReadBack(QString::fromLocal8Bit(argv[2]));
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("limit"))

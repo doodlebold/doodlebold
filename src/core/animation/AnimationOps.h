@@ -144,14 +144,17 @@ EditResult<> removeSounds(DocumentState& s, const std::vector<int>& ids);
 // stops it: the edit fails with Cancelled, and the state it was given is dropped (Document keeps the canvas as it was).
 using FrameProgress = std::function<bool(int done, int total)>;
 // Add Video, its pictures read already: a drawn track of its own at the bottom, named `name`, with a frame for each picture from
-// `startBeat` (empty frames before it). Each frame holds its picture as an ordinary raster layer at `opacity`, named after the
-// file and the picture's number, under an empty current layer to draw on. With `follow`, the frame rate becomes `fps` first, and
-// the current track's frames grow to the pictures' end. Each frame goes to the frame store as it is made, no faster than the store
-// packs, and is told to `progress`, which can stop it (Cancelled). Returns the track's index. The current track stays current.
+// `startBeat` (empty frames before it), each held `step` beats. Each frame holds its picture as an ordinary raster layer at
+// `opacity`, named after the file and the picture's number, under an empty current layer to draw on. With `follow`, the frame
+// rate becomes `fps` first, and the current track's frames grow to the pictures' end. Each frame goes to the frame store as it
+// is made, no faster than the store packs, and is told to `progress`, which can stop it (Cancelled). Returns the track's index.
+// The current track stays current.
 struct PictureTrack {
     QString name;         // the track's: the video file's name without its suffix
     QString pictureName;  // its pictures' layers': the file's name
     int pictures = 0;
+    int step = 1;         // the beats each picture holds (VideoReference::step)
+    int beats = 0;        // the beats the pictures cover, the last holding what is left of them (0: pictures × step)
     int startBeat = 0;
     int opacity = 100;    // percent
     bool follow = false;

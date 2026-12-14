@@ -1,5 +1,6 @@
 #include "ui/animation/AnimationDialogs.h"
 
+#include "ui/Components.h"
 #include "ui/Theme.h"
 
 #include <QButtonGroup>
@@ -11,24 +12,22 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPromise>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSlider>
 #include <QSpinBox>
+#include <QThreadPool>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <utility>
 
 namespace doodlebold {
 
 namespace {
-
-QLabel* hintLabel(const QString& text, QWidget* parent) {
-    auto* label = new QLabel(text, parent);
-    label->setProperty("role", "hint");
-    label->setWordWrap(true);
-    return label;
-}
 
 QPushButton* choiceButton(const QString& text, const QString& name, QWidget* parent) {
     auto* b = new QPushButton(text, parent);
@@ -47,11 +46,23 @@ QString frameNumber(int frame) {
     return QStringLiteral("%1").arg(frame + 1, 2, 10, QLatin1Char('0'));
 }
 
+QString stepText(int step) {
+    switch (step) {
+    case 1:
+        return AddVideoDialog::tr("Every one");
+    case 2:
+        return AddVideoDialog::tr("Every 2nd");
+    default:
+        return AddVideoDialog::tr("Every 3rd");
+    }
+}
+
 }
 
 AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, const Animation& animation, const QSize& canvas,
-                               QWidget* parent)
-    : QDialog(parent), m_info(info), m_frames(animation.frameCount()), m_fps(animation.fps), m_currentFrame(animation.currentFrame()) {
+                               QWidget* parent, FrameCosts estimate)
+    : QDialog(parent), m_info(info), m_estimate(std::move(estimate)), m_frames(animation.frameCount()), m_fps(animation.fps),
+      m_currentFrame(animation.currentFrame()) {
     setObjectName(QStringLiteral("addVideoDialog"));
     setWindowTitle(tr("Add Video"));
     auto* layout = new QVBoxLayout(this);
@@ -85,19 +96,20 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     m_follow->setObjectName(QStringLiteral("videoFollow"));
     m_keep = new QRadioButton(tr("Keep my timing"), this);
     m_keep->setObjectName(QStringLiteral("videoKeepTiming"));
+    // What each choice does is in its tip, so the dialog fits a small screen at a large UI size (1366 × 768 at 150 %).
+    m_follow->setToolTip(components::tipHtml(
+        m_follow->text(), {},
+        tr("One frame per video frame at the rate below. The timeline grows to the video's length; your %n frames keep their "
+           "places at the start.",
+           nullptr, m_frames)));
+    m_keep->setToolTip(components::tipHtml(
+        m_keep->text(), {},
+        tr("Stays at %1 fps and %n frames. The video plays under them at its own speed, as a reference.", nullptr, m_frames)
+            .arg(rateText(m_fps))));
     auto* timing = new QVBoxLayout;
-    timing->setSpacing(Theme::kSpaceHair);
+    timing->setSpacing(Theme::comfortable::kRowGap);
     timing->addWidget(m_follow);
-    timing->addWidget(hintLabel(tr("One frame per video frame at the rate below. The timeline grows to the video's length; your %n "
-                                   "frames keep their places at the start.",
-                                   nullptr, m_frames),
-                                this));
-    timing->addSpacing(Theme::kSpace2);
     timing->addWidget(m_keep);
-    timing->addWidget(
-        hintLabel(tr("Stays at %1 fps and %n frames. The video plays under them at its own speed, as a reference.", nullptr, m_frames)
-                      .arg(rateText(m_fps)),
-                  this));
     addRow(tr("Timing"), timing);
 
     m_rates = new QButtonGroup(this);
@@ -127,6 +139,19 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     rates->addStretch(1);
     addRow(tr("Frame rate"), rates);
 
+    std::vector<Choice> steps;
+    for (const int step : kSteps)
+        steps.push_back({stepText(step), step,
+                         step == 1 ? tr("A picture for every frame at the rate above.")
+                                   : tr("Fewer pictures to trace and to store: each is held for %1 beats, so the timing and the sound "
+                                        "stay the video's.")
+                                         .arg(step)});
+    auto* pictures = new QHBoxLayout;
+    pictures->setSpacing(Theme::kSpace1);  // one segmented choice, as the rates
+    m_steps = choiceRow(QStringLiteral("videoStep"), steps, pictures);
+    pictures->addStretch(1);
+    addRow(tr("Pictures"), pictures);
+
     m_fromFirst = choiceButton(tr("Frame 1"), QStringLiteral("videoStartFirst"), this);
     m_fromCurrent = choiceButton(tr("This frame (%1)").arg(frameNumber(m_currentFrame)), QStringLiteral("videoStartCurrent"), this);
     auto* starts = new QButtonGroup(this);
@@ -140,12 +165,20 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     addRow(tr("Starts at"), startRow);
 
     const QSize fit = fittedSize(info.size, canvas);
-    auto* sizeRow = new QHBoxLayout;
-    sizeRow->addWidget(
-        new QLabel(fit == info.size ? tr("The video's own size; the canvas keeps its size.")
-                                    : tr("Fitted into the canvas (%1 × %2). The canvas keeps its size.").arg(fit.width()).arg(fit.height()),
-                   this));
-    addRow(tr("Size"), sizeRow);
+    const QString fitted = fit == info.size ? tr("The video's own size; the canvas keeps its size.")
+                                            : tr("Fitted into the canvas (%1 × %2). The canvas keeps its size.").arg(fit.width()).arg(fit.height());
+    std::vector<Choice> scales;
+    for (const int scale : kScales)
+        scales.push_back({QStringLiteral("%1%").arg(scale), scale,
+                          scale == VideoReference::kFullScale
+                              ? fitted
+                              : fitted + QLatin1Char(' ') +
+                                    tr("Read at %1 % of that and scaled up to fill it: softer, and smaller on disk.").arg(scale)});
+    auto* sizes = new QHBoxLayout;
+    sizes->setSpacing(Theme::kSpace1);  // one segmented choice, as the rates
+    m_scales = choiceRow(QStringLiteral("videoScale"), scales, sizes);
+    sizes->addStretch(1);
+    addRow(tr("Size"), sizes);
 
     m_opacity = new QSlider(Qt::Horizontal, this);
     m_opacity->setObjectName(QStringLiteral("videoOpacity"));
@@ -202,11 +235,27 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     connect(m_rates, &QButtonGroup::idClicked, this, &AddVideoDialog::update);
     connect(m_customRate, &QDoubleSpinBox::valueChanged, this, &AddVideoDialog::update);
     connect(m_opacity, &QSlider::valueChanged, this, &AddVideoDialog::update);
+    connect(m_lossless, &QAbstractButton::toggled, this, &AddVideoDialog::update);  // the estimate is for the pictures cached
     update();
     // Not to be stretched (feedback: "it should not be able to be stretched"): its width fixed, its height its contents'
     // at that width (fitHeight, again whenever the summary's text changes).
     setFixedWidth(kAddVideoWidth);
     fitHeight();
+}
+
+// A segmented choice of `choices`, the first chosen, each button named `name` and its value with its explanation as its tip; the
+// group's ids are the values.
+QButtonGroup* AddVideoDialog::choiceRow(const QString& name, const std::vector<Choice>& choices, QHBoxLayout* row) {
+    auto* group = new QButtonGroup(this);
+    for (const auto& [text, value, explanation] : choices) {
+        QPushButton* b = choiceButton(text, name + QString::number(value), this);
+        b->setToolTip(components::tipHtml(text, {}, explanation));
+        group->addButton(b, value);
+        row->addWidget(b);
+    }
+    group->buttons().constFirst()->setChecked(true);
+    connect(group, &QButtonGroup::idClicked, this, &AddVideoDialog::update);
+    return group;
 }
 
 void AddVideoDialog::fitHeight() {
@@ -244,6 +293,8 @@ AddVideoChoice AddVideoDialog::choice() const {
     c.opacity = m_opacity->value();
     c.keepSound = m_sound->isEnabled() && m_sound->isChecked();
     c.lossless = m_lossless->isChecked();
+    c.step = m_steps->checkedId();
+    c.scale = m_scales->checkedId();
     return c;
 }
 
@@ -251,7 +302,49 @@ int AddVideoDialog::pictureCount() const {
     VideoReference v;
     v.seconds = m_info.seconds;
     v.fps = choice().fps;
+    v.step = choice().step;
     return v.pictureCount();
+}
+
+void AddVideoDialog::estimateWith(std::function<std::optional<FrameCosts>()> estimate) {
+    auto promise = std::make_shared<QPromise<FrameCosts>>();
+    m_estimating = new QFutureWatcher<FrameCosts>(this);  // gone with the dialog: a result after it is never shown
+    connect(m_estimating, &QFutureWatcherBase::finished, this, [this] {
+        if (m_estimating->future().resultCount() > 0)
+            m_estimate = m_estimating->future().result();
+        m_estimating->deleteLater();
+        m_estimating = nullptr;
+        update();
+    });
+    m_estimating->setFuture(promise->future());
+    // The global pool, which the program waits for as it ends, so the estimate never outlives what it uses.
+    QThreadPool::globalInstance()->start([promise, estimate = std::move(estimate)] {
+        promise->start();
+        if (const std::optional<FrameCosts> costs = estimate())
+            promise->addResult(*costs);
+        promise->finish();
+    });
+    update();
+}
+
+bool AddVideoDialog::estimating() const {
+    return m_estimating != nullptr;
+}
+
+// What the frames are estimated to take on disk at the chosen size and pictures, or nothing without an estimate.
+QString AddVideoDialog::estimateText() const {
+    // As long as the estimate it stands for, so the dialog, fitted to its text, keeps its height when the estimate comes (on
+    // 1366 × 768 at 150 % it fits with 2 px to spare).
+    if (m_estimating)
+        return tr("Working out what the frames will take in the frame store until the canvas is saved, and in its saved file …");
+    const std::vector<FrameCost>& costs = m_lossless->isChecked() ? m_estimate.lossless : m_estimate.jpeg;
+    const auto at = std::ranges::find(kScales, choice().scale);
+    if (costs.size() != std::size(kScales) || at == std::end(kScales))
+        return {};
+    const FrameCost& cost = costs[std::size_t(at - std::begin(kScales))];
+    const auto size = [&](double perFrame) { return locale().formattedDataSize(qint64(perFrame * pictureCount())); };
+    return tr("About %1 in the frame store until the canvas is saved, and at most %2 in its saved file.")
+        .arg(size(cost.storeBytes), size(cost.fileBytes));
 }
 
 QString AddVideoDialog::summary() const {
@@ -264,10 +357,15 @@ void AddVideoDialog::update() {
         b->setEnabled(follow);
     m_customRate->setEnabled(follow && m_custom->isChecked());
     m_opacityText->setText(QStringLiteral("%1%").arg(m_opacity->value()));
-    m_summary->setText(tr("<b>%n frames</b> at %1 fps. The frames are cached on disk and only those near the one you draw on are kept "
-                          "in memory. The video file is not changed.",
-                          nullptr, pictureCount())
-                           .arg(rateText(choice().fps)));
+    const int step = choice().step;
+    const QString frames = step == 1 ? tr("<b>%n frames</b> at %1 fps.", nullptr, pictureCount()).arg(rateText(choice().fps))
+                                     : tr("<b>%n frames</b> at %1 fps, each held for %2 beats.", nullptr, pictureCount())
+                                           .arg(rateText(choice().fps))
+                                           .arg(step);
+    const QString estimate = estimateText();
+    m_summary->setText(frames + QLatin1Char(' ') + (estimate.isEmpty() ? QString() : estimate + QLatin1Char(' ')) +
+                       tr("The frames are cached on disk and only those near the one you draw on are kept in memory. The video "
+                          "file is not changed."));
     if (layout())
         fitHeight();
 }

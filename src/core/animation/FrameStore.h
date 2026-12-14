@@ -140,6 +140,8 @@ public:
     static std::shared_ptr<FrameStore> shared();
     // Deletes the folders under `root` of runs that ended without closing.
     static void removeLeftovers(const QString& root);
+    // The bytes a tile takes packed in the store's files, as packTiles packs it: for Add Video's estimate.
+    static std::size_t packedTileBytes(const Tile& tile);
 
     // The layers of the frames kept whole that could go at once, and letting go of them, for a stroke that needs the room: those
     // packed already that nobody else holds (not near the playhead, not loaded in the stack, not being read). Counted by their

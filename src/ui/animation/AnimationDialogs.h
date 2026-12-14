@@ -5,9 +5,15 @@
 #include "ui/Theme.h"
 
 #include <QDialog>
+#include <QFutureWatcher>
+
+#include <functional>
+#include <optional>
+#include <vector>
 
 class QButtonGroup;
 class QCheckBox;
+class QHBoxLayout;
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
@@ -25,31 +31,53 @@ struct AddVideoChoice {
     int opacity = 40;
     bool keepSound = true;
     bool lossless = false;
+    int step = 1;                              // VideoReference::step: every picture, or every 2nd or 3rd
+    int scale = VideoReference::kFullScale;    // VideoReference::scale, percent
 };
 
-// Add Video …: how the video lines up with the frames, its rate, where it starts, its opacity, whether its sound becomes a
-// sound clip, and how its pictures are cached.
+// Add Video …: how the video lines up with the frames, its rate, how many of its pictures are taken and at what size, where it
+// starts, its opacity, whether its sound becomes a sound clip, and how its pictures are cached; with what the frames are
+// estimated to take on disk.
 class AddVideoDialog : public QDialog {
     Q_OBJECT
 public:
     static constexpr double kRates[] = {12.0, 15.0, 16.0, 24.0};
+    // Every picture, every 2nd, every 3rd: a 24 fps video traced at 24, 12 or 8 drawings a second, as animators work on ones,
+    // twos and threes; more than 3 leaves too little of a movement to trace.
+    static constexpr int kSteps[] = {1, 2, 3};
+    // Percent of the size fitted into the canvas. At 50 % a picture has a quarter of the pixels, scaled up softer; below that a
+    // 1080p video's details go, which tracing needs.
+    static constexpr int kScales[] = {VideoReference::kFullScale, 75, 50};
 
     AddVideoDialog(const QString& fileName, const VideoInfo& info, const Animation& animation, const QSize& canvas,
-                   QWidget* parent = nullptr);
+                   QWidget* parent = nullptr, FrameCosts estimate = {});
 
     AddVideoChoice choice() const;
     void setFollow(bool follow);
     void setRate(double fps);  // one of the buttons, the source's rate, or a custom one
-    int pictureCount() const;  // at the chosen rate
+    int pictureCount() const;  // at the chosen rate, every picture or every 2nd or 3rd
     QString summary() const;
+    // Works out the estimate with `estimate` on a thread of Qt's pool and shows it when it comes: the dialog opens at once, and the
+    // estimate (FFmpeg reading a few pictures, then packing them: 1.8 s for a 1080p video) follows. None: none is shown.
+    void estimateWith(std::function<std::optional<FrameCosts>()> estimate);
+    bool estimating() const;
 
 private:
     // px: its width, as its least width was before it was fixed; room for the video's name and the choices on a line.
     static constexpr Theme::Px kAddVideoWidth{600};  // component metric: the dialog's fixed width
     void fitHeight();
     void update();
+    QString estimateText() const;
+    struct Choice {
+        QString text;
+        int value;
+        QString explanation;  // its tip
+    };
+    QButtonGroup* choiceRow(const QString& name, const std::vector<Choice>& choices, QHBoxLayout* row);
 
     VideoInfo m_info;
+    FrameCosts m_estimate;  // estimateFrameCosts at each of kScales; empty, no estimate is shown
+    QFutureWatcher<FrameCosts>* m_estimating = nullptr;
     int m_frames;
     double m_fps;
     int m_currentFrame;
@@ -58,6 +86,8 @@ private:
     QButtonGroup* m_rates;
     QPushButton* m_custom;
     QDoubleSpinBox* m_customRate;
+    QButtonGroup* m_steps;
+    QButtonGroup* m_scales;
     QPushButton* m_fromFirst;
     QPushButton* m_fromCurrent;
     QSlider* m_opacity;

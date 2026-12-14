@@ -635,6 +635,12 @@ std::shared_ptr<const PackedFrame> FrameStore::pack(const FrameNodes& nodes) {
     return out;
 }
 
+std::size_t FrameStore::packedTileBytes(const Tile& tile) {
+    thread_local frame_codec::EightBitPacker picture(kStoreLevel, kStorePrediction);  // miniz's compressor, made once a thread
+    thread_local undo_codec::TilePacker painted;
+    return (frame_codec::isEightBit(tile) ? picture.pack(tile) : painted.pack(tile)).size();
+}
+
 // The tiles packed into one batch, on up to kPackThreads threads giving way to strokes. Returns those packed, all of them or
 // none (miniz failed); `stored` gets their stored tiles.
 std::vector<TilePtr> FrameStore::packTiles(const std::vector<TilePtr>& fresh, const std::vector<TileSum>& sums,

@@ -103,7 +103,9 @@ signals:
 protected:
     virtual bool confirmKeepOnly(int frameCount, int currentFrame);
     virtual QString askVideoFile();
-    virtual std::optional<AddVideoChoice> askAddVideo(const QString& file, const VideoInfo& info, const Document& doc);
+    // The dialog, with the estimate of what the frames will take on disk read from the video's own pictures (`tools`).
+    virtual std::optional<AddVideoChoice> askAddVideo(const QString& file, const VideoInfo& info, const FfmpegTools& tools,
+                                                      const Document& doc);
     virtual QString askSoundFile();
     virtual QString askExportPath(const QString& suggested);
     virtual void showError(const QString& title, const QString& text);
