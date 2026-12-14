@@ -16,6 +16,7 @@
 #include <memory>
 #include <set>
 #include <mutex>
+#include <atomic>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -239,6 +240,9 @@ private:
     std::deque<std::function<void()>> m_jobs;
     bool m_busy = false;
     bool m_stopping = false;
+    // False once the store has ended on its own thread (~FrameStore): the writer then returns from the job it was in without
+    // touching the store again. Shared with writerLoop, so it outlives the store.
+    std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
     std::thread m_writer;  // last: started once the rest is made
 };
 

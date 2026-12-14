@@ -156,6 +156,26 @@ TEST_F(FrameStoreTest, AFrameLetGoComesBackTheSame) {
     EXPECT_EQ(back->front().props, handle->read()->front().props);
 }
 
+// A store let go of while its thread packs a frame nobody else holds. The crash this guards ("Resource deadlock avoided", after a
+// test that passed) needs the store's last other owner to let go just while the frame, forgetting itself on the store's thread,
+// holds the store: the store then ended there and its thread joined itself. No test can force that moment; this one runs the
+// let-go-while-packing path many times, and the sanitizers watch it.
+TEST_F(FrameStoreTest, AStoreLetGoWhileItPacksEnds) {
+    constexpr int kRounds = 30;
+    for (int round = 0; round < kRounds; ++round) {
+        auto store = std::make_shared<FrameStore>(m_root.filePath(QStringLiteral("round-%1").arg(round)));
+        FrameStore::setShared(store);
+        std::vector<LayerNode> nodes;
+        nodes.push_back(paintedLayer(m_stack, 500 + unsigned(round)));
+        FrameHandle handle = FrameLayers::make(std::move(nodes));
+        FrameStore::setShared(m_store);
+        store->waitForJobsAtMost(0);  // its packing taken by the store's thread
+        handle.reset();
+        store.reset();
+    }
+    m_store->waitForWork();
+}
+
 TEST_F(FrameStoreTest, AFrameHeldStaysInMemoryWhenTheStoreLetsGo) {
     std::vector<LayerNode> nodes;
     nodes.push_back(paintedLayer(m_stack, 4));

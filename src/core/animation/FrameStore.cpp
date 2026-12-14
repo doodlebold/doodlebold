@@ -265,6 +265,14 @@ FrameStore::~FrameStore() {
     }
     m_wake.notify_all();
     strokes_painting::wakeWaiting();  // a writer waiting for a stroke's end stops
+    // Let go of on its own thread: a job there held the last reference (a frame it packed, nobody else's, forgetting itself as it
+    // ended, while every other owner let go). A thread can't join itself ("Resource deadlock avoided"); it is left to end on its
+    // own as it gets back from that job (writerLoop checks m_alive).
+    if (std::this_thread::get_id() == m_writer.get_id()) {
+        m_alive->store(false);
+        m_writer.detach();
+        return;
+    }
     m_writer.join();
 }
 
@@ -914,6 +922,7 @@ void FrameStore::send(std::function<void()> job) {
 // (--while-packing, 2026-12-13); frames are made by edits, never during a stroke, so they wait for its end at no cost.
 void FrameStore::writerLoop() {
     lowerThisThreadsPriority();
+    const std::shared_ptr<std::atomic<bool>> alive = m_alive;  // outlives the store, should it end in a job (~FrameStore)
     std::unique_lock<std::mutex> lock(m_jobsMutex);
     for (;;) {
         m_wake.wait(lock, [this] { return m_stopping || !m_jobs.empty(); });
@@ -930,6 +939,8 @@ void FrameStore::writerLoop() {
         lock.unlock();
         job();
         job = nullptr;  // what it held let go of before the writer counts as idle
+        if (!alive->load())
+            return;  // the store ended in that job, on this thread: nothing of it is left to touch (`lock` holds nothing)
         lock.lock();
         m_busy = false;
         m_idle.notify_all();  // waitForJobsAtMost waits for fewer jobs, waitForWork for none
