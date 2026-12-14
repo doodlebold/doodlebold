@@ -6,6 +6,7 @@
 #include "core/io/FileIo.h"
 #include "core/io/FileLimits.h"
 #include "core/paint/StrokeMemory.h"
+#include "core/text/TextContent.h"
 #include "core/util/StrokesPainting.h"
 
 #include <QBuffer>
@@ -857,9 +858,10 @@ TEST_F(FrameStoreTest, AddVideoTakesItsSoundAndCanBeCancelled) {
     EXPECT_EQ(doc.animation().sounds.front().name, QStringLiteral("walk.wav"));
 }
 
-// A frame's file moved away while it waits in it, then back: the frame shows without its pixels meanwhile, and comes whole once
+// A frame's file moved away while the frame waits in it, then deleted. Where the file is held open (DoodleFormat::kHoldsSavedFiles)
+// the frame reads whole all the same. Where it isn't (Windows) the frame shows without its pixels meanwhile, and comes whole once
 // the file is there again (the failed read isn't kept).
-TEST_F(FrameStoreTest, AFrameWhoseFileWasAwayReadsItAgainOnceItIsBack) {
+TEST_F(FrameStoreTest, AFrameWhoseFileIsMovedOrDeletedReadsWhereTheFileIsHeld) {
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, 4, m_stack);
     const QString path = m_root.filePath(QStringLiteral("d.doodle"));
@@ -869,11 +871,141 @@ TEST_F(FrameStoreTest, AFrameWhoseFileWasAwayReadsItAgainOnceItIsBack) {
     const FrameHandle& away = loaded.value().content.state.animation.tracks.front().frames[3].layers;
     const QString aside = path + QStringLiteral(".aside");
     ASSERT_TRUE(QFile::rename(path, aside));
-    EXPECT_TRUE(away->read()->front().pixels.isEmpty());
-    EXPECT_TRUE(away->damaged());
-    ASSERT_TRUE(QFile::rename(aside, path));
-    EXPECT_TRUE(sameTiles(away->read()->front().pixels, framePixels(doc.content(), 3)));
-    EXPECT_FALSE(away->damaged());
+    if constexpr (DoodleFormat::kHoldsSavedFiles) {
+        EXPECT_TRUE(sameTiles(away->read()->front().pixels, framePixels(doc.content(), 3)));
+        EXPECT_FALSE(away->damaged());
+        ASSERT_TRUE(QFile::remove(aside));
+        m_store->letGo(away);
+        ASSERT_FALSE(away->inMemory());
+        EXPECT_TRUE(sameTiles(away->read()->front().pixels, framePixels(doc.content(), 3)));  // from the held file, deleted
+        EXPECT_FALSE(away->damaged());
+    } else {
+        EXPECT_TRUE(away->read()->front().pixels.isEmpty());
+        EXPECT_TRUE(away->damaged());
+        ASSERT_TRUE(QFile::rename(aside, path));
+        EXPECT_TRUE(sameTiles(away->read()->front().pixels, framePixels(doc.content(), 3)));
+        EXPECT_FALSE(away->damaged());
+    }
+}
+
+namespace {
+
+// Whether two frames' layers are the same, their pixels compared by value: settings, masks, text, tiles, at any depth.
+bool sameFrame(const FrameNodes& a, const FrameNodes& b) {
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (!(a[i].props == b[i].props) || !sameTiles(a[i].pixels, b[i].pixels) || a[i].mask != b[i].mask || a[i].text != b[i].text ||
+            !sameFrame(a[i].children, b[i].children))
+            return false;
+    return true;
+}
+
+// Every frame's layers as they are now, copies by value (FrameNodes share tiles, which no edit writes into).
+std::vector<FrameNodes> framesOf(const Document& doc) {
+    std::vector<FrameNodes> out;
+    for (const AnimationFrame& f : doc.animation().track()->frames)
+        out.push_back(f.layers ? *f.layers->read() : FrameNodes{});
+    return out;
+}
+
+}
+
+// Saving makes the file each frame's copy (storage item 1): let go of, a frame comes back from the file exactly as it was, with
+// a layer mask, a masked folder, a text layer and an empty layer.
+TEST_F(FrameStoreTest, ASavedFrameComesBackFromItsFileExactly) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    constexpr int kRich = kFrames - 1;  // past the frames the document keeps in memory near the playhead
+    ASSERT_TRUE(doc.goToFrame(kRich));
+    ASSERT_TRUE(doc.addLayerMask(doc.currentLayerId()));
+    ASSERT_TRUE(doc.addLayer());  // empty
+    const auto folder = doc.addFolder();
+    ASSERT_TRUE(folder);
+    ASSERT_TRUE(doc.addLayerMask(folder.value()));
+    TextContent text;
+    text.insert(0, QStringLiteral("Hi"), TextStyle{QStringLiteral("DejaVu Sans"), 20.0, false, false, Qt::black});
+    ASSERT_TRUE(doc.addTextLayer(text));
+    ASSERT_TRUE(doc.goToFrame(0));  // that frame into its handle
+    const std::vector<FrameNodes> before = framesOf(doc);
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), m_root.filePath(QStringLiteral("saved.doodle"))));
+    const std::vector<AnimationFrame>& frames = doc.animation().track()->frames;
+    for (std::size_t f = 0; f < frames.size(); ++f) {
+        const FrameHandle& h = frames[f].layers;
+        if (!h)
+            continue;  // the frame at the playhead: in the stack
+        EXPECT_TRUE(h->inFile()) << f;
+        m_store->letGo(h);
+        if (f > std::size_t(FrameStore::kNearFrames))  // the near ones stay held by the document
+            EXPECT_FALSE(h->inMemory()) << f;
+        EXPECT_TRUE(sameFrame(*h->read(), before[f])) << f;
+        EXPECT_FALSE(h->damaged()) << f;
+    }
+}
+
+// After a save the store keeps none of the frames saved but the one at the playhead, written from the stack, whose handle keeps its
+// packed copy until the playhead moves on and the canvas is saved again.
+TEST_F(FrameStoreTest, AfterASaveTheStoreKeepsOnlyFramesChangedSince) {
+    Document doc(kCanvas, Qt::white);
+    ASSERT_TRUE(doc.addPictureTrack(pictureTrack(), videoPicture));  // its frames made in one undo step
+    m_store->waitForWork();
+    const std::int64_t allFrames = m_store->diskBytes();
+    ASSERT_GT(allFrames, 0);  // pictures go to disk as soon as they are packed
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), m_root.filePath(QStringLiteral("saved.doodle"))));
+    m_store->waitForWork();
+    EXPECT_LE(m_store->diskBytes(), allFrames / kPictures);  // the playhead's frame at most
+    for (const AnimationFrame& f : doc.animation().tracks.front().frames)
+        if (f.layers)
+            EXPECT_TRUE(f.layers->inFile());
+    ASSERT_TRUE(doc.reverseCanvas(true));  // every frame changed since the save
+    m_store->waitForWork();
+    EXPECT_GT(m_store->diskBytes(), 0);
+    EXPECT_FALSE(doc.animation().tracks.front().frames[kPictures - 1].layers->inFile());
+}
+
+// Saved twice over the same file, a frame only an undo step holds (deleted between the saves) still comes back whole.
+TEST_F(FrameStoreTest, AFrameOnlyAnUndoStepHoldsSurvivesSavingOverItsFile) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, 4, m_stack);
+    const TiledImage original = framePixels(doc.content(), 3);
+    const QString path = m_root.filePath(QStringLiteral("twice.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    const FrameHandle deleted = frameHandle(doc, 3);
+    ASSERT_TRUE(doc.deleteFrames({3}));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));  // the frame isn't in it
+    m_store->letGo(deleted);
+    ASSERT_TRUE(doc.undo());
+    const FrameHandle& back = frameHandle(doc, 3);
+    ASSERT_TRUE(back);
+    EXPECT_TRUE(sameTiles(back->read()->front().pixels, original));
+    EXPECT_FALSE(back->damaged());
+}
+
+// A saved file changed in place by another program: its frames are damaged, and saving refuses them rather than write them blank.
+TEST_F(FrameStoreTest, ASavedFileChangedInPlaceDamagesItsFramesAndSavingRefusesThem) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, 4, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("changed.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    const FrameHandle& h = frameHandle(doc, 3);  // past the frames kept near the playhead
+    m_store->letGo(h);
+    QFile changed(path);
+    ASSERT_TRUE(changed.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    changed.write("not the canvas any more");
+    changed.close();
+    (void)h->read();
+    EXPECT_TRUE(h->damaged());
+    EXPECT_FALSE(DoodleFormat::saveKeepingFrames(doc.content(), m_root.filePath(QStringLiteral("elsewhere.doodle"))));
+}
+
+// An export or a recovery copy (io::saveFile) isn't the canvas's file: its frames don't take it as their copy.
+TEST_F(FrameStoreTest, OnlySavingTheCanvasMakesTheFileItsFramesCopy) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, 4, m_stack);
+    ASSERT_TRUE(io::saveFile(doc.content(), m_root.filePath(QStringLiteral("copy.doodle")), DoodleFormat()));
+    EXPECT_FALSE(frameHandle(doc, 2)->inFile());
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), m_root.filePath(QStringLiteral("canvas.doodle"))));
+    EXPECT_TRUE(frameHandle(doc, 2)->inFile());
 }
 
 TEST_F(FrameStoreTest, AddVideoPastTheFilesLayerLimitIsRefused) {
