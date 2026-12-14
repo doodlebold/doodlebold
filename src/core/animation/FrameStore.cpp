@@ -1,6 +1,7 @@
 #include "core/animation/FrameStore.h"
 
 #include "core/animation/FrameTileCodec.h"
+#include "core/raster/TileSum.h"
 #include "core/document/UndoTileCodec.h"
 #include "core/io/JpegCodec.h"
 #include "core/layers/Compositor.h"
@@ -66,14 +67,6 @@ struct FrameStoreBatch {
     }
 };
 
-// A tile's pixels summed up in 128 bits, so the store can tell a tile at an address it knows from another one made there since
-// (storedOf): two different tiles at one address with the same sum are as likely as 2^-128.
-struct TileSum {
-    std::uint64_t a = 0;
-    std::uint64_t b = 0;
-    bool operator==(const TileSum&) const = default;
-};
-
 // One tile packed, shared by every packed frame that has it.
 struct StoredTile {
     std::shared_ptr<FrameStoreBatch> batch;
@@ -133,23 +126,6 @@ std::vector<const Tile*> tilesOf(const FrameNodes& nodes) {
     return out;
 }
 
-// Two running sums of the tile's 64-bit words, each mixed by a multiplier (64-bit golden ratio and a large odd prime, as
-// hash mixers use) so that no reordering or small change of the pixels gives the same pair.
-constexpr std::uint64_t kSumMixA = 0x9e3779b97f4a7c15ULL;
-constexpr std::uint64_t kSumMixB = 0xc2b2ae3d27d4eb4fULL;
-constexpr int kSumRotate = 31;  // bits b is turned by each word, so its bits spread across the whole sum
-
-TileSum sumOf(const Tile& tile) {
-    TileSum s;
-    const auto* bytes = reinterpret_cast<const unsigned char*>(tile.px.data());
-    for (std::size_t i = 0; i < sizeof(tile.px); i += sizeof(std::uint64_t)) {
-        std::uint64_t w = 0;
-        std::memcpy(&w, bytes + i, sizeof w);
-        s.a = (s.a ^ w) * kSumMixA;
-        s.b = std::rotl(s.b + w, kSumRotate) * kSumMixB;
-    }
-    return s;
-}
 
 std::int64_t tileBytes(std::size_t tiles) {
     return static_cast<std::int64_t>(tiles) * static_cast<std::int64_t>(sizeof(Tile));
@@ -374,8 +350,23 @@ void FrameStore::adopt(const FrameLayers& handle, const FrameNodes& nodes, bool 
         m_lru.push_back(std::move(r));
         m_residentAt[&handle] = std::prev(m_lru.end());
     }
-    if (!packed)
+    if (!packed || !handle.m_preview)
         packLater(handle.weak_from_this());
+}
+
+void FrameStore::packAgain(const FrameLayers& handle) {
+    {
+        const std::scoped_lock lock(m_mutex);
+        if (const auto it = m_residentAt.find(&handle); it != m_residentAt.end())
+            it->second->packed = false;
+    }
+    packLater(handle.weak_from_this());
+}
+
+void FrameStore::letGoFreely(const FrameLayers& handle) {
+    const std::scoped_lock lock(m_mutex);
+    if (const auto it = m_residentAt.find(&handle); it != m_residentAt.end())
+        it->second->packed = true;
 }
 
 void FrameStore::touch(const FrameLayers& handle) {
@@ -504,26 +495,37 @@ void FrameStore::packLater(std::weak_ptr<const FrameLayers> handle) {
     send([this, handle = std::move(handle)] { packNow(handle.lock()); });
 }
 
+// Packs a frame and makes its preview; a frame whose copy is a file gets only its preview. A frame saved into a file meanwhile
+// (keepIn) keeps the file as its copy, and the packing is dropped.
 void FrameStore::packNow(const FrameHandle& handle) {
     if (!handle)
         return;
     FrameLease nodes;
+    bool canGo = false;  // packed already, or its copy is a file
+    bool previewed = false;
     {
         const std::scoped_lock lock(handle->m_mutex);
-        if (handle->m_packed)
+        canGo = handle->m_packed || handle->m_load;
+        previewed = handle->m_preview != nullptr;
+        if (canGo && previewed)
             return;
         nodes = handle->liveNodes();
     }
     if (!nodes)
         return;
-    std::shared_ptr<const PackedFrame> packed = pack(*nodes);
-    if (!packed)
-        return;  // miniz failed: the frame stays in memory
-    std::shared_ptr<const FramePreview> preview = makePreview(*nodes);  // from the tiles while they are in memory
+    std::shared_ptr<const PackedFrame> packed;
+    if (!canGo) {
+        packed = pack(*nodes);
+        if (!packed)
+            return;  // miniz failed: the frame stays in memory
+    }
+    std::shared_ptr<const FramePreview> preview = previewed ? nullptr : makePreview(*nodes);  // from the tiles while in memory
     {
         const std::scoped_lock lock(handle->m_mutex);
-        handle->m_packed = std::move(packed);
-        handle->m_preview = std::move(preview);
+        if (packed && !handle->m_load)
+            handle->m_packed = std::move(packed);
+        if (preview && !handle->m_preview)
+            handle->m_preview = std::move(preview);
     }
     {
         const std::scoped_lock lock(m_mutex);
@@ -858,6 +860,15 @@ void FrameStore::tellReadFailed() {
             return;
     }
     tellOnMainThread([this] { emit readFailed(); });
+}
+
+void FrameStore::tellFileUnreadable(const QString& path) {
+    {
+        const std::scoped_lock lock(m_mutex);
+        if (!m_toldUnreadable.insert(path).second)
+            return;
+    }
+    tellOnMainThread([this, path] { emit savedFileUnreadable(path); });
 }
 
 void FrameStore::tellOnMainThread(const std::function<void()>& tell) {

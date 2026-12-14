@@ -14,6 +14,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <set>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -149,6 +150,8 @@ public:
     // end, which only that thread can bring. (Saving waits for the stroke's end before it reads the frames waiting in the file,
     // FileController::waitForStroke; this keeps any other read there from hanging.)
     void waitForJobsAtMost(std::size_t jobs);
+    // A frame could not be read from `path`, the saved file that is its copy: told once a run for each file (savedFileUnreadable).
+    void tellFileUnreadable(const QString& path);
 
 signals:
     // A frame's tiles could not be written to the store's folder (a full disk): they stay in RAM. Once a run, on the main thread.
@@ -156,6 +159,10 @@ signals:
     // A frame's tiles could not be read back from the store's files (a file gone or damaged): they show transparent, and the
     // frame says so (FrameLayers::damaged). Once a run, on the main thread.
     void readFailed();
+    // Frames could not be read from `path`, the saved file that is their copy: moved, deleted or changed since it was opened or
+    // saved (FrameLayers::inFile). They show without their pixels, saving refuses them, and they come back if the file does. Once
+    // a run for each file, on the main thread.
+    void savedFileUnreadable(const QString& path);
 
 private:
     friend class FrameLayers;
@@ -163,12 +170,18 @@ private:
     struct Resident {
         std::weak_ptr<const FrameLayers> handle;
         std::vector<const Tile*> tiles;  // its tiles' addresses, alive while it is resident: it holds them
-        bool packed = false;
+        bool packed = false;  // its layers can be let go of: packed, or its copy is a file (FrameLayers::inFile)
     };
 
-    // A handle's layers are in memory, held by the store: the most recently used. Packed later if `packed` is false. The
-    // caller holds the handle's lock. trim() afterwards, without it.
+    // A handle's layers are in memory, held by the store: the most recently used. `packed`: they can be let go of at once
+    // (Resident::packed); else packed later. Either way its preview is made later if it has none. The caller holds the handle's
+    // lock. trim() afterwards, without it.
     void adopt(const FrameLayers& handle, const FrameNodes& nodes, bool packed);
+    // A handle's copy is a file now (FrameLayers::keepIn): its layers can be let go of. The caller holds the handle's lock.
+    void letGoFreely(const FrameLayers& handle);
+    // A handle's copy is no longer a file (FrameLayers::dropFile): it is packed before its layers can go. The caller holds the
+    // handle's lock.
+    void packAgain(const FrameLayers& handle);
     void touch(const FrameLayers& handle);
     void forget(const FrameLayers* handle);
     bool keeps(const FrameLayers* handle) const;
@@ -216,6 +229,7 @@ private:
     std::int64_t m_budget = 0;
     bool m_toldDiskFull = false;
     bool m_toldReadFailed = false;
+    std::set<QString> m_toldUnreadable;  // the saved files told of (tellFileUnreadable), under m_mutex
     std::uint64_t m_lastBatch = 0;
 
     // The writer: one thread of std::thread's (ThreadSanitizer follows it), running its jobs in the order sent.

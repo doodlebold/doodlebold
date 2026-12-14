@@ -55,6 +55,7 @@
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QDebug>
+#include <QDir>
 #include <QDockWidget>
 #include <QGraphicsOpacityEffect>
 #include <QFileInfo>
@@ -148,6 +149,8 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_options, &AppOptions::changed, this, &MainWindow::applyOptions);
     m_recovery = new RecoveryController(this);
     connect(m_recovery, &RecoveryController::documentRestored, this, &MainWindow::addDocument);
+    connect(m_recovery, &RecoveryController::restoredWithNotes, this,
+            [this](const QStringList& notes) { showError(notes.join(QLatin1Char('\n'))); });
     m_undoDisk = std::make_shared<UndoDisk>(AppOptions::undoFolder());
     if (!m_undoDisk->isOpen())
         qWarning().noquote() << "Undo steps stay in RAM: their folder can't be made or locked:" << AppOptions::undoFolder();
@@ -216,6 +219,11 @@ void MainWindow::startFrameStore() {
     connect(m_frameStore.get(), &FrameStore::readFailed, this, [this] {
         showError(tr("Some animation frames could not be read back from their files, and parts of them show as transparent. "
                      "Saving those frames is refused, so the saved file keeps what it had."));
+    });
+    connect(m_frameStore.get(), &FrameStore::savedFileUnreadable, this, [this](const QString& path) {
+        showError(tr("Animation frames can't be read from “%1”: it was moved, deleted or changed since it was opened or saved. They "
+                     "show without their pixels and can't be saved until the file is back where it was.")
+                      .arg(QDir::toNativeSeparators(path)));
     });
     FrameStore::setShared(m_frameStore);
 }
