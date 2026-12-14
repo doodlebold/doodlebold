@@ -763,11 +763,15 @@ TEST_F(TimelineUiTest, TracksHaveTheirOwnLanesAndHeaders) {
     use(panel(), "timelineNewFrame");
     EXPECT_EQ(doc->animation().tracks[0].frameCount(), 4);
     EXPECT_EQ(doc->animation().tracks[1].frameCount(), 1);
-    // Clicking the upper track's row chooses it, without moving the playhead.
-    const int beat = doc->beat();
+    // Clicking the upper track's row chooses it. It has ended at the playhead (one frame of one beat), so the playhead goes back to
+    // its frame; clicking a track that shows at the playhead leaves the playhead where it is.
+    ASSERT_GT(doc->beat(), 0);
     click(headers, headers->trackRow(1).center());
     EXPECT_EQ(doc->currentTrack(), 1);
-    EXPECT_EQ(doc->beat(), beat);
+    EXPECT_EQ(doc->beat(), 0);
+    click(headers, headers->trackRow(0).center());
+    EXPECT_EQ(doc->currentTrack(), 0);
+    EXPECT_EQ(doc->beat(), 0);
 }
 
 // Tracks, sound and video can be hidden; what is hidden doesn't play or show.
@@ -912,7 +916,7 @@ TEST_F(TimelineUiTest, PlaybackShowsEveryTrackAtEachBeat) {
     ASSERT_TRUE(doc->addTrack());  // one frame, its layer empty: the first track shows through
     // Slow: playback skips a beat whose tick comes late, and a busy CI runner's ticks came later than a 30 fps beat lasts.
     ASSERT_TRUE(doc->setPlayback(4, false));
-    ASSERT_TRUE(doc->goToBeat(0));
+    (void)doc->goToBeat(0);  // + Track went there already
     std::set<QRgb> seen;
     window->animation()->togglePlay();
     EXPECT_TRUE(waitFor(
@@ -1960,6 +1964,30 @@ TEST_F(TimelineUiTest, ADrawnTracksMenuSetsItsOpacity) {
         ASSERT_TRUE(bar);
         EXPECT_EQ(bar->value(), opacity);  // the menu opens on the track's opacity
     });
+}
+
+// The owner's report: Track 2 has three frames, Tracks 1 and 3 one each of one beat. At beat 3 the canvas holds Track 2 alone;
+// a click on Track 3's header, ended there, chooses its frame and moves the playhead back to it.
+TEST_F(TimelineUiTest, AtBeatThreeOnlyTheTrackWithAFrameThereShows) {
+    ControllerRig rig;
+    rig.panel.resize(test::px(1000), test::px(420));
+    ASSERT_TRUE(rig.doc.fillLayer(rig.doc.currentLayerId(), Qt::red));  // Track 1
+    ASSERT_TRUE(rig.doc.addTrack());  // Track 2: three empty frames
+    ASSERT_TRUE(rig.doc.newFrame());
+    ASSERT_TRUE(rig.doc.newFrame());
+    ASSERT_TRUE(rig.doc.addTrack());  // Track 3
+    ASSERT_TRUE(rig.doc.fillLayer(rig.doc.currentLayerId(), Qt::blue));
+    rig.panel.show();
+    settle();
+    ASSERT_TRUE(rig.doc.goToCell(1, 2));
+    ASSERT_EQ(rig.doc.beat(), 2);
+    EXPECT_EQ(rig.doc.displayImage().pixelColor(10, 10), QColor(Qt::white));  // neither Track 1's red nor Track 3's blue
+    EXPECT_EQ(rig.doc.layers().root().children.size(), 1u);  // Track 2's layer alone
+    TrackHeaders* h = rig.panel.headers();
+    click(h, h->trackRow(2).center());
+    EXPECT_EQ(rig.doc.currentTrack(), 2);
+    EXPECT_EQ(rig.doc.beat(), 0);
+    EXPECT_EQ(rig.doc.displayImage().pixelColor(10, 10), QColor(Qt::blue));
 }
 
 // The redesign: moves snap to frames, the sound clips' edges and the playhead. Zoomed out, a clip dragged near a
