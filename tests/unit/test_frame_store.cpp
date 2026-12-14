@@ -493,8 +493,9 @@ TEST_F(FrameStoreTest, ScrubbingShowsPreviewsOfFramesOutOfMemoryAndReadsThemAtTh
 TEST_F(FrameStoreTest, AScrubsPictureDrawsAFadedTrackAtItsOpacity) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
-    ASSERT_TRUE(doc.addTrack());  // over the first, one frame at beat 0 that stays to the end
+    ASSERT_TRUE(doc.addTrack());  // over the first, one frame at beat 0
     paint(doc, QRect(0, 0, 4, 4), Qt::black);
+    ASSERT_TRUE(doc.setFrameHold(0, kFrames));  // held to the first track's end, where the scrub goes
     constexpr int kHalf = 50;  // percent
     ASSERT_TRUE(doc.setTrackOpacity(0, kHalf));
     ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));

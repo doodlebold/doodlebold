@@ -148,8 +148,13 @@ struct AnimationTrack {
     int holdOf(int frame) const;
     int startBeat(int frame) const;  // the first beat of `frame`
     int totalBeats() const;
-    // The frame shown at `beat` (0-based); past the end, the last frame.
+    // The frame at `beat` (0-based); past the end, the last frame: the one to choose, select or edit there. Whether it shows
+    // there is showsAt.
     int frameAtBeat(int beat) const;
+    // Whether the track shows a frame at `beat`: only within its frames' holds, as the timeline draws them (the owner's rule of
+    // 2026-12-13: "if a track has a frame there, it should show; otherwise, it does not show"). Past its end it shows nothing.
+    // A Hold Always last frame reaches the timeline's end (normalize sets its hold so), so its track shows to the end.
+    bool showsAt(int beat) const { return beat < totalBeats(); }
     int indexOfFrame(int id) const;  // -1 if none
     bool owns(LayerId layer) const { return std::ranges::find(layers, layer) != layers.end(); }  // its frame's own
 };

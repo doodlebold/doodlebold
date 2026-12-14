@@ -24,7 +24,7 @@ void EffectSession::setWholeMostTilesForTesting(int tiles) {
 
 EditResult<std::shared_ptr<EffectSession>> EffectSession::begin(Document& doc, const EffectSettings& settings) {
     using R = EditResult<std::shared_ptr<EffectSession>>;
-    const LayerId id = doc.currentLayerId();
+    const LayerId id = doc.reachLayer(doc.currentLayerId());  // the current track's own layer, shown (Document::reachLayer)
     const EditResult<TiledImage*> target = doc.paintTarget(id);
     if (!target)
         return R::failure(target.error());

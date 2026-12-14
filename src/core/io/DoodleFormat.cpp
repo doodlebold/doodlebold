@@ -1778,7 +1778,14 @@ namespace {
 
 // `references`: a recovery copy, whose frames that are in a saved file still as it was are written as references into it
 // (kFrameRefChunk), not as their pixels.
-FileResult<> writeCanvas(const DocumentContent& content, QIODevice& device, std::vector<WrittenFrame>* written, bool references) {
+FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::vector<WrittenFrame>* written, bool references) {
+    // A track ended at the playhead is written with its last frame in the stack, as files always have had them.
+    std::optional<DocumentContent> loaded;
+    if (animation_ops::hasEndedTracks(given.state)) {
+        loaded = given;
+        loaded->state = animation_ops::withEndedTracksLoaded(given.state);
+    }
+    const DocumentContent& content = loaded ? *loaded : given;
     const FileError failed{FileError::Kind::CannotWrite, device.errorString()};
     // Saving over a file frames are read from: where it isn't held open (Windows), they are read first, as it is replaced
     // (QSaveFile names its target). A held file stays readable after it is replaced.

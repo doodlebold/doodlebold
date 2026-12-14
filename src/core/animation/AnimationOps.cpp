@@ -302,7 +302,7 @@ void loadTrack(DocumentState& s, AnimationTrack& t, int frame) {
 
 // A shown track has its frame at the playhead in the stack, a hidden one none.
 void installTrack(DocumentState& s, AnimationTrack& t) {
-    const int wanted = t.hidden ? -1 : t.frameAtBeat(s.animation.beat);
+    const int wanted = t.hidden || !t.showsAt(s.animation.beat) ? -1 : t.frameAtBeat(s.animation.beat);
     if (t.current == wanted)
         return;
     stashTrack(s, t);
@@ -530,9 +530,21 @@ void normalize(DocumentState& s) {
         if (a.trackOfLayer(id) < 0)
             a.tracks[static_cast<std::size_t>(trackForNewLayer(s, i))].layers.push_back(id);
     }
-    arrange(s);
+    install(s);  // a track ended at the playhead out of the stack: a file keeps its last frame there (withEndedTracksLoaded)
     reorderTrackLayers(s);
     noteCurrentLayer(s);
+}
+
+bool hasEndedTracks(const DocumentState& s) {
+    return std::ranges::any_of(s.animation.tracks, [](const AnimationTrack& t) { return t.hasFrames() && !t.hidden && t.current < 0; });
+}
+
+DocumentState withEndedTracksLoaded(DocumentState s) {
+    for (AnimationTrack& t : s.animation.tracks)
+        if (t.hasFrames() && !t.hidden && t.current < 0 && t.frameCount() > 0)
+            loadTrack(s, t, t.frameCount() - 1);
+    arrange(s);
+    return s;
 }
 
 void followLayer(DocumentState& s, LayerId id) {
@@ -573,7 +585,8 @@ EditResult<> goToCell(DocumentState& s, int track, int frame) {
     const LayerId wasLayer = s.current;
     const int wasTrack = a.currentTrack, wasBeat = a.beat;
     a.currentTrack = track;
-    if (currentTrack(s).frameAtBeat(a.beat) != frame)
+    // Onto the frame: also when the track has ended at the playhead, so the frame chosen shows (AnimationTrack::showsAt).
+    if (currentTrack(s).frameAtBeat(a.beat) != frame || !currentTrack(s).showsAt(a.beat))
         a.beat = currentTrack(s).startBeat(frame);
     install(s);
     if (a.trackOfLayer(s.current) != track)
@@ -590,9 +603,15 @@ EditResult<int> newFrame(DocumentState& s) {
     const int from = a.currentFrame();
     AnimationFrame f = blankFrame(s);
     AnimationTrack& t = currentTrack(s);
+    // On a track ended at the playhead, the new frame goes after its last one and holds through the playhead, which stays: it
+    // shows where the user is (the owner's answer of 2026-12-13).
+    const bool ended = !t.showsAt(a.beat);
+    if (ended)
+        f.hold = std::clamp(a.beat - t.totalBeats() + 1, 1, AnimationFrame::kMaxHold);
     stashTrack(s, t);
     t.frames.insert(t.frames.begin() + from + 1, std::move(f));
-    a.beat = t.startBeat(from + 1);
+    if (!ended)
+        a.beat = t.startBeat(from + 1);
     install(s);
     chooseTrackLayer(s);
     return from + 1;
@@ -912,6 +931,7 @@ EditResult<int> addTrack(DocumentState& s) {
     const int at = a.currentTrack + 1;
     a.tracks.insert(a.tracks.begin() + at, std::move(t));
     a.currentTrack = at;
+    a.beat = 0;  // its one frame, of one beat (the owner's answer of 2026-12-13: it doesn't hold up to the playhead)
     install(s);
     chooseTrackLayer(s);
     return at;
@@ -1456,8 +1476,9 @@ void sealStack(DocumentState& s) {
 LayerStack beatStack(const DocumentState& s, int beat) {
     LayerStack out = s.layers;
     const Animation& a = s.animation;
-    const bool installed = std::ranges::all_of(
-        a.tracks, [&](const AnimationTrack& t) { return t.hidden || !t.hasFrames() || t.current == t.frameAtBeat(beat); });
+    const bool installed = std::ranges::all_of(a.tracks, [&](const AnimationTrack& t) {
+        return t.hidden || !t.hasFrames() || t.current == (t.showsAt(beat) ? t.frameAtBeat(beat) : -1);
+    });
     std::vector<LayerNode>& kids = out.root().children;
     if (installed) {
         fadeTracks(a, kids);
@@ -1466,7 +1487,7 @@ LayerStack beatStack(const DocumentState& s, int beat) {
     kids.clear();
     for (int i = 0; i < a.trackCount(); ++i) {
         const AnimationTrack& t = a.tracks[static_cast<std::size_t>(i)];
-        if (t.hidden || !t.hasFrames())
+        if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
             continue;
         std::vector<LayerNode> own;
         for (const LayerNode* n : ownLayers(s, i, t.frameAtBeat(beat)))
@@ -1482,7 +1503,7 @@ LayerStack beatStack(const DocumentState& s, int beat) {
 std::vector<FrameHandle> handlesAt(const DocumentState& s, int beat) {
     std::vector<FrameHandle> out;
     for (const AnimationTrack& t : s.animation.tracks) {
-        if (t.hidden || !t.hasFrames())
+        if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
             continue;
         const int frame = t.frameAtBeat(beat);
         const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
@@ -1628,8 +1649,8 @@ std::vector<LayerNode> onionSkins(const DocumentState& s) {
     std::vector<LayerNode> out;
     const Animation& a = s.animation;
     const AnimationTrack* t = a.track();
-    if (!t || t->hidden || t->frameCount() < 2 || !a.view.onionSkin)
-        return out;
+    if (!t || t->hidden || t->current < 0 || t->frameCount() < 2 || !a.view.onionSkin)
+        return out;  // a track ended at the playhead shows nothing, nor do its neighbours
     const int current = t->current;
     const auto fade = [&](int distance, int count) { return std::max(1, a.view.onionOpacity * (count - distance + 1) / count); };
     // Farthest first, so the nearest lie on top.

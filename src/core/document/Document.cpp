@@ -572,43 +572,68 @@ EditResult<> Document::setBackground(const CanvasBackground& background) {
     });
 }
 
+LayerId Document::reachLayer(LayerId id) {
+    const AnimationTrack* t = m_state.animation.track();
+    if (!t || t->hidden || t->frameCount() == 0 || t->showsAt(m_state.animation.beat))
+        return id;
+    (void)showCurrentTrack();
+    return inChosenFrame(id) ? id : m_state.current;
+}
+
+bool Document::showCurrentTrack() {
+    const AnimationTrack* t = m_state.animation.track();
+    if (!t || t->hidden || t->frameCount() == 0 || t->showsAt(m_state.animation.beat))
+        return false;
+    return bool(goToCell(m_state.animation.currentTrack, t->frameCount() - 1));
+}
+
 EditResult<LayerId> Document::addLayer() {
+    (void)showCurrentTrack();
     return apply(tr("New Layer"), framed([](DocumentState& s) { return layer_ops::addLayer(s); }));
 }
 
 EditResult<LayerId> Document::addFolder() {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("New Layer Folder"), framed([](DocumentState& s) { return layer_ops::addFolder(s); }));
 }
 
 EditResult<LayerId> Document::duplicateLayer(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Duplicate Layer"), framed([id](DocumentState& s) { return layer_ops::duplicate(s, id); }));
 }
 
 EditResult<> Document::deleteLayer(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Delete Layer"), framed([id](DocumentState& s) { return layer_ops::remove(s, id); }));
 }
 
 EditResult<> Document::deleteLayers(const std::vector<LayerId>& ids) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("Delete Layers"), framed([&ids](DocumentState& s) { return layer_ops::removeLayers(s, ids); }));
 }
 
 EditResult<LayerId> Document::mergeLayers(const std::vector<LayerId>& ids) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("Merge Layers"), framed([&ids](DocumentState& s) { return layer_ops::mergeLayers(s, ids); }));
 }
 
 EditResult<> Document::mergeDown(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Merge Down"), framed([id](DocumentState& s) { return layer_ops::mergeDown(s, id); }));
 }
 
 EditResult<> Document::transferDown(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Move Painting to Layer Below"), framed([id](DocumentState& s) { return layer_ops::transferDown(s, id); }));
 }
 
 EditResult<LayerId> Document::mergeVisible() {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("Merge Visible Layers"), framed([](DocumentState& s) { return layer_ops::mergeVisible(s); }));
 }
 
 EditResult<LayerId> Document::flattenImage() {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("Flatten Image"), framed([](DocumentState& s) { return layer_ops::flatten(s); }));
 }
 
@@ -644,58 +669,71 @@ EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filt
 }
 
 EditResult<> Document::moveLayer(LayerId id, LayerId parent, int index) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Move Layer"), framed([=](DocumentState& s) { return layer_ops::move(s, id, parent, index); }));
 }
 
 EditResult<> Document::raiseLayer(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Move Layer"), framed([id](DocumentState& s) { return layer_ops::raise(s, id); }));
 }
 
 EditResult<> Document::lowerLayer(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Move Layer"), framed([id](DocumentState& s) { return layer_ops::lower(s, id); }));
 }
 
 EditResult<> Document::layerToFront(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Move Layer"), framed([id](DocumentState& s) { return layer_ops::toFront(s, id); }));
 }
 
 EditResult<> Document::layerToBack(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Move Layer"), framed([id](DocumentState& s) { return layer_ops::toBack(s, id); }));
 }
 
 EditResult<> Document::setLayerProps(LayerId id, const LayerProps& props, int mergeKey) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Layer Properties"), [&](DocumentState& s) { return layer_ops::setProps(s, id, props); }, mergeKey, id);
 }
 
 EditResult<LayerId> Document::addTextLayer(const TextContent& content) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("New Text Layer"), framed([&](DocumentState& s) { return layer_ops::addTextLayer(s, content); }));
 }
 
 EditResult<> Document::setText(LayerId id, const TextContent& content, int mergeKey) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Edit Text"), [&](DocumentState& s) { return layer_ops::setText(s, id, content); }, mergeKey, id);
 }
 
 EditResult<> Document::rasterizeLayer(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Rasterize"), [id](DocumentState& s) { return layer_ops::rasterize(s, id); });
 }
 
 EditResult<> Document::clearLayers(const std::vector<LayerId>& ids) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("Clear Layers"), [&ids](DocumentState& s) { return layer_ops::clearLayers(s, ids); });
 }
 
 EditResult<> Document::clearLayer(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Clear Layer"), [id](DocumentState& s) {
         return s.maskTarget && id == s.current ? layer_ops::clearMask(s, id) : layer_ops::clear(s, id);
     });
 }
 
 EditResult<> Document::fillLayer(LayerId id, const QColor& color) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Fill"), [&](DocumentState& s) {
         return s.maskTarget && id == s.current ? layer_ops::fillMask(s, id, color) : layer_ops::fill(s, id, color);
     });
 }
 
 EditResult<> Document::fillArea(LayerId id, const QColor& color, const SelectionMask& area) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     if (area.isEmpty())
         return EditResult<>::failure(EditError::NoChange);
     return apply(tr("Bucket"), [&](DocumentState& s) {
@@ -707,14 +745,17 @@ EditResult<> Document::fillArea(LayerId id, const QColor& color, const Selection
 }
 
 EditResult<> Document::addLayerMask(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("New Layer Mask"), [id](DocumentState& s) { return layer_ops::addMask(s, id); });
 }
 
 EditResult<> Document::applyLayerMask(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Apply Layer Mask"), [id](DocumentState& s) { return layer_ops::applyMask(s, id); });
 }
 
 EditResult<> Document::deleteLayerMask(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Delete Layer Mask"), [id](DocumentState& s) { return layer_ops::removeMask(s, id); });
 }
 
@@ -778,19 +819,23 @@ QRect Document::transformBounds(LayerId id) const {
 
 EditResult<> Document::transformLayer(LayerId id, const transform::Quad& destination, transform::Interpolation interpolation,
                                       double perspective) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Transform Layer"),
                  [&](DocumentState& s) { return transform_edits::transformLayer(s, id, destination, interpolation, perspective); });
 }
 
 EditResult<> Document::moveLayers(const std::vector<LayerId>& ids, LayerId parent, int index) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("Move Layers"), framed([&](DocumentState& s) { return layer_ops::moveLayers(s, ids, parent, index); }));
 }
 
 EditResult<> Document::moveLayersExactly(const std::vector<LayerId>& ids, const QPoint& offset) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("Move Layer Pixels"), [&](DocumentState& s) { return transform_edits::moveLayersExactly(s, ids, offset); });
 }
 
 EditResult<> Document::moveLayerExactly(LayerId id, transform::Turn turn, const QPoint& offset) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     QString text = tr("Move Layer Pixels");
     switch (turn) {
     case transform::Turn::FlipHorizontal: text = tr("Flip Horizontal"); break;
@@ -838,6 +883,7 @@ EditResult<ClipboardImage> Document::copyWith(LayerId id, const SelectionMask& a
 }
 
 EditResult<ClipboardImage> Document::cut(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Cut"), [&](DocumentState& s) -> EditResult<ClipboardImage> {
         using R = EditResult<ClipboardImage>;
         const LayerNode* n = s.layers.find(id);
@@ -857,6 +903,7 @@ EditResult<ClipboardImage> Document::cut(LayerId id) {
 }
 
 EditResult<LayerId> Document::paste(const ClipboardImage& picture, bool keepSelection) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("Paste"), [&](DocumentState& s) -> EditResult<LayerId> {
         if (picture.isNull())
             return EditResult<LayerId>::failure(EditError::NoChange);
@@ -869,6 +916,7 @@ EditResult<LayerId> Document::paste(const ClipboardImage& picture, bool keepSele
 }
 
 EditResult<LayerId> Document::addImageLayer(TiledImage pixels, const QString& name) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     if (pixels.size() != size())
         return EditResult<LayerId>::failure(EditError::SizeMismatch);
     return apply(tr("Import Layer"), [&](DocumentState& s) -> EditResult<LayerId> {
@@ -894,6 +942,7 @@ bool Document::trackLocked(LayerId id) const {
 }
 
 EditResult<TiledImage*> Document::paintTarget(LayerId id) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
     LayerNode* n = m_state.layers.find(id);
     if (!n)
         return EditResult<TiledImage*>::failure(EditError::NoSuchLayer);
@@ -1198,7 +1247,7 @@ void Document::endScrub() {
 // Whether every shown track's frame at `beat` is in memory: in the stack, or kept by the frame store or someone using it.
 bool Document::inMemoryAt(int beat) const {
     for (const AnimationTrack& t : m_state.animation.tracks) {
-        if (t.hidden || !t.hasFrames())
+        if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
             continue;
         const int frame = t.frameAtBeat(beat);
         const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
@@ -1219,7 +1268,7 @@ QImage Document::previewPicture(int beat) const {
     const Animation& a = m_state.animation;
     for (int i = 0; i < a.trackCount(); ++i) {
         const AnimationTrack& t = a.tracks[static_cast<std::size_t>(i)];
-        if (t.hidden || !t.hasFrames())
+        if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
             continue;
         const int frame = t.frameAtBeat(beat);
         const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
