@@ -371,6 +371,20 @@ int measureStorage(const QString& what, bool old) {
         }
         std::printf("  played through: %.2f ms a step, %.2f at worst; the store %.1f MB on disk\n", ms(start) / (beats - 1), worst,
                     disk());
+        {  // opened from the file and played through: every frame read on demand, shared tiles fetched from where they are
+            auto opened = io::loadFile(path);
+            if (opened) {
+                Document back(std::move(opened.value().content));
+                const auto from = Clock::now();
+                double slowest = 0.0;
+                for (int b = 1; b < beats; ++b) {
+                    const auto step = Clock::now();
+                    (void)back.goToBeat(b);
+                    slowest = std::max(slowest, ms(step));
+                }
+                std::printf("  opened from the file and played through: %.2f ms a step, %.2f at worst\n", ms(from) / (beats - 1), slowest);
+            }
+        }
         (void)doc->goToBeat(0);
         copy(*doc, "after the save");
         start = Clock::now();
