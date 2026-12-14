@@ -83,6 +83,9 @@ public:
     // The action of a menu entry or key command by its id in MenuSpec ("file.new", "tool.pencil"); null if there is no
     // such command.
     QAction* command(const QString& id) const { return m_actions.value(id); }
+    // A plugin filter's command id, the same from run to run: "effects.plugin.<plugin's name>.<filter's id>", the two
+    // percent-encoded. No two loaded filters share one: the loader skips a second filter of one plugin name and id.
+    static QString filterCommandId(const PluginFilter& filter);
     int outerGap() const;
 
     bool startReplay(Document* doc);

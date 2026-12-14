@@ -1,5 +1,6 @@
 #include "ui/MainWindow.h"
 
+#include "core/effects/PluginFilter.h"
 #include "core/tools/ToolBox.h"
 #include "ui/MenuSpec.h"
 
@@ -17,12 +18,16 @@ void MainWindow::bindKeys() {
     rebuildTrayKeys();
 }
 
-// Every command the window has, then every tray tool, each group of the tray under its own heading.
+// Every command the window has, then the plugins' filters, each plugin's under its own heading, then every tray tool, each group of
+// the tray under its own heading.
 KeyTable MainWindow::keyTable() const {
     std::vector<KeyRow> rows;
     for (const menu::CommandInfo& c : menu::allCommands())
         if (const QAction* a = command(c.id))
             rows.push_back({c.id, c.group, c.label, c.defaults, a->shortcuts()});
+    for (const std::shared_ptr<const PluginFilter>& filter : m_plugins.filters)
+        if (const QAction* a = command(filterCommandId(*filter)))
+            rows.push_back({filterCommandId(*filter), tr("Effects: %1").arg(filterMenuTitle(*filter)), filter->name(), {}, a->shortcuts()});
     for (int g = 0; g < m_tools->groupCount(); ++g) {
         const ToolGroup& group = m_tools->group(g);
         for (int i = 0; i < int(group.cells.size()); ++i)

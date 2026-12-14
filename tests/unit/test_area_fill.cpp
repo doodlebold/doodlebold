@@ -6,6 +6,7 @@
 #include "core/selection/MagicWand.h"
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxJson.h"
+#include "core/util/AppIdentity.h"
 #include "core/util/CpuCores.h"
 
 #include <gtest/gtest.h>
@@ -525,6 +526,22 @@ TEST(KeyTableTest, OnlyChangedCommandsAreSaved) {
     t.restoreAllDefaults();
     key_settings::save(t);
     EXPECT_TRUE(key_settings::load().isEmpty());
+}
+
+// A command not in the table this run (a plugin's filter, with Doodlebold started without plugins) keeps its saved key, unless a
+// command in the table has taken it since.
+TEST(KeyTableTest, ACommandNotHereKeepsItsSavedKey) {
+    KeyTable t = sampleTable();
+    key_settings::save(KeyTable({{QStringLiteral("effects.plugin.Absent.one"), QString(), QStringLiteral("One"), {},
+                                  {QKeySequence(QStringLiteral("Ctrl+Alt+1"))}},
+                                 {QStringLiteral("effects.plugin.Absent.two"), QString(), QStringLiteral("Two"), {},
+                                  {QKeySequence(QStringLiteral("Ctrl+Alt+2"))}}}));
+    t.assign(1, QKeySequence(QStringLiteral("Ctrl+Alt+2")));
+    key_settings::save(t);
+    const auto saved = key_settings::load();
+    EXPECT_EQ(saved.value(QStringLiteral("effects.plugin.Absent.one")), (QList<QKeySequence>{QKeySequence(QStringLiteral("Ctrl+Alt+1"))}));
+    EXPECT_FALSE(saved.contains(QStringLiteral("effects.plugin.Absent.two"))) << "its key is Open's now";
+    app_identity::settings().remove(QStringLiteral("keys"));  // as the other tests expect to find them
 }
 
 TEST(HeldKeyChoices, ChoosingAKeyThePartnerHasSwapsThem) {

@@ -43,6 +43,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QUndoStack>
+#include <QUrl>
 
 #include <algorithm>
 #include <array>
@@ -447,9 +448,6 @@ QString menuText(QString text) {
 
 }
 
-// The loaded plugins' filters at the bottom of Effects, after a separator: a submenu under each plugin's name with an entry for each
-// of its filters, "…" where it opens a dialog. They are commands as the menu's own are ("effects.plugin.<n>"), so they follow the
-// canvas's state; a filter is in no table of keys.
 // The plugin's name, and its file's in brackets when another plugin loaded has that name too: each has a submenu of its own.
 QString MainWindow::filterMenuTitle(const PluginFilter& filter) const {
     const auto namesake = [&](const std::shared_ptr<const PluginFilter>& other) {
@@ -458,6 +456,15 @@ QString MainWindow::filterMenuTitle(const PluginFilter& filter) const {
     return std::ranges::any_of(m_plugins.filters, namesake) ? tr("%1 (%2)").arg(filter.plugin(), filter.pluginFile()) : filter.plugin();
 }
 
+QString MainWindow::filterCommandId(const PluginFilter& filter) {
+    // Dots too, so the two parts can't run into each other; nor can a slash, which a settings key takes as a group.
+    const auto part = [](const QString& text) { return QString::fromLatin1(QUrl::toPercentEncoding(text, {}, ".")); };
+    return QStringLiteral("effects.plugin.%1.%2").arg(part(filter.plugin()), part(filter.id()));
+}
+
+// The loaded plugins' filters at the bottom of Effects, after a separator: a submenu for each plugin with an entry for each of its
+// filters, "…" where it opens a dialog. They are commands as the menu's own are (filterCommandId), so they follow the canvas's
+// state, and take the keys the user gave them in Options › Keys.
 void MainWindow::showFilterMenus() {
     QMenu* effects = nullptr;
     for (QAction* top : menuBar()->actions())
@@ -478,6 +485,7 @@ void MainWindow::showFilterMenus() {
     if (m_plugins.filters.empty())
         return;
     m_filterSeparator = effects->addSeparator();
+    const QMap<QString, QList<QKeySequence>> savedKeys = key_settings::load();
     QString plugin, file;  // the submenu being filled: one for each plugin, told apart by file as well as name
     for (std::size_t i = 0; i < m_plugins.filters.size(); ++i) {
         const std::shared_ptr<const PluginFilter> filter = m_plugins.filters[i];
@@ -489,11 +497,13 @@ void MainWindow::showFilterMenus() {
             effects->addMenu(menu);
             m_filterMenus.push_back(menu);
         }
-        const QString id = QStringLiteral("effects.plugin.%1").arg(i);
+        const QString id = filterCommandId(*filter);
         bind(id, [this, filter] { withLayer([this, filter](Document* d, LayerId) { m_effects->runFilter(filter, d); }); });
         const QByteArray name = id.toUtf8();
         QAction* action = actionFor(std::string_view(name.constData(), std::size_t(name.size())));
         action->setText(menuText(filter->name()) + (filter->settings().empty() ? QString() : QStringLiteral("…")));
+        if (const auto keys = savedKeys.constFind(id); keys != savedKeys.cend())
+            menu::setKeys(action, id, *keys);
         m_filterMenus.back()->addAction(action);
         m_filterCommands << id;
     }
