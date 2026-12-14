@@ -4,6 +4,7 @@
 #include "core/animation/AnimationVideo.h"
 #include "core/document/Document.h"
 #include "core/options/AppOptions.h"
+#include "ui/ValueBar.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/MainWindow.h"
@@ -37,7 +38,9 @@
 #include <QWidgetAction>
 #include <QStandardPaths>
 #include <QSlider>
+#include <QContextMenuEvent>
 #include <QMenu>
+#include <QTimer>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QKeyEvent>
@@ -60,6 +63,21 @@
 using namespace doodlebold;
 
 namespace {
+
+// Add Video's track of `pictures` frames, their pictures not read (none): as many frames as a long video's, quickly.
+animation_ops::PictureTrack videoOf(int pictures, bool follow) {
+    animation_ops::PictureTrack spec;
+    spec.name = QStringLiteral("long");
+    spec.pictureName = QStringLiteral("long.mp4");
+    spec.pictures = pictures;
+    spec.follow = follow;
+    spec.fps = 12.0;
+    return spec;
+}
+
+QImage noPictures(int) {
+    return {};
+}
 
 void settle() {
     for (int i = 0; i < 5; ++i) {
@@ -211,7 +229,6 @@ TEST_F(TimelineUiTest, TheFrameCommandsAreInTheCanvasMenuWithTheirKeys) {
     EXPECT_EQ(command("canvas.newFrame")->shortcut(), QKeySequence(QStringLiteral("Shift+N")));
     EXPECT_FALSE(command("canvas.deleteFrame")->isEnabled());
     EXPECT_FALSE(command("canvas.keepOnlyFrame")->isEnabled());
-    EXPECT_FALSE(command("canvas.removeVideo")->isEnabled());
     command("canvas.newFrame")->trigger();
     settle();
     EXPECT_EQ(doc->frameCount(), 2);
@@ -430,7 +447,8 @@ TEST_F(TimelineUiTest, AVideoGoesUnderTheFramesAndAnAnimationExportsAsAVideo) {
     ASSERT_TRUE(info);
     EXPECT_EQ(info.value().size, QSize(64, 48));
 
-    // New from Video makes a canvas of the video's size with the video under its frames.
+    // New from Video makes a canvas of the video's size, the video's pictures the frames of a track under its drawings: ordinary
+    // raster layers, the canvas's own.
     Document* made = nullptr;
     QObject::connect(&rig.controller, &AnimationController::documentCreated, [&](Document* d) { made = d; });
     rig.controller.videoFile = rig.controller.exportPath;
@@ -443,19 +461,15 @@ TEST_F(TimelineUiTest, AVideoGoesUnderTheFramesAndAnAnimationExportsAsAVideo) {
     ASSERT_TRUE(made);
     std::unique_ptr<Document> owned(made);
     EXPECT_EQ(made->size(), QSize(64, 48));
-    ASSERT_TRUE(made->animation().video);
-    EXPECT_EQ(made->frameCount(), 2);
-    rig.controller.waitForVideo();
-    ASSERT_TRUE(rig.controller.videoFrames(made));
-    EXPECT_TRUE(made->hasUnderlay());
-    EXPECT_GT(qRed(made->displayImage().pixel(32, 24)), 150);
+    ASSERT_EQ(made->animation().trackCount(), 2);
+    const AnimationTrack& video = made->animation().tracks.front();
+    EXPECT_EQ(video.frameCount(), 2);
+    EXPECT_EQ(made->frameCount(), 2);  // the drawings followed the video
+    EXPECT_GT(qRed(made->projection().pixel(32, 24)), 150);
     ASSERT_TRUE(made->goToFrame(1));
-    rig.controller.waitForVideo();  // the picture is read on the loader's thread
-    EXPECT_GT(qBlue(made->displayImage().pixel(32, 24)), 150);
-    EXPECT_EQ(made->projection().pixel(32, 24), 0xffffffffu);  // never painted on
-    rig.controller.removeVideo();
-    EXPECT_FALSE(made->animation().video);
-    EXPECT_EQ(made->displayImage().pixel(32, 24), 0xffffffffu);
+    EXPECT_GT(qBlue(made->projection().pixel(32, 24)), 150);
+    ASSERT_TRUE(made->undo());  // Add Video is one step
+    EXPECT_TRUE(made->animation().tracks.empty());
     rig.controller.setDocument(nullptr);
 }
 
@@ -508,13 +522,7 @@ TEST_F(TimelineUiTest, ScreenshotsOfTheTimeline) {
 // few frames (before, each mouse move of a box took over 20 ms here).
 TEST_F(TimelineUiTest, AThousandsOfFramesTimelineStaysQuick) {
     ControllerRig rig;
-    VideoReference v;
-    v.path = QStringLiteral("/nowhere/long.mp4");
-    v.sourceSize = QSize(640, 360);
-    v.sourceFps = 24.0;
-    v.seconds = 250.0;
-    v.fps = 12.0;
-    ASSERT_TRUE(rig.doc.setVideo(v, true));
+    ASSERT_TRUE(rig.doc.addPictureTrack(videoOf(250 * 12, true), noPictures));  // 250 s at 12 a second
     ASSERT_GE(rig.doc.frameCount(), 3000);
     rig.panel.resize(test::px(1200), test::px(300));
     rig.panel.show();
@@ -769,16 +777,11 @@ TEST_F(TimelineUiTest, TheHeadersHideAndLockTracksOfEveryKind) {
     ASSERT_TRUE(rig.doc.addTrack());
     ASSERT_TRUE(rig.doc.fillLayer(rig.doc.currentLayerId(), QColor(30, 30, 200)));
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 1.0));
-    VideoReference v;
-    v.path = QStringLiteral("/nowhere/v.mp4");
-    v.sourceSize = QSize(64, 48);
-    v.seconds = 1.0;
-    v.fps = 12.0;
-    ASSERT_TRUE(rig.doc.setVideo(v, false));
+    ASSERT_TRUE(rig.doc.addPictureTrack(videoOf(12, false), noPictures));
     const Animation& a = rig.doc.animation();
     // Imports go to the bottom: the video's track under the sound's, then the frames tracks.
     ASSERT_EQ(a.trackCount(), 4);
-    EXPECT_EQ(a.tracks[0].kind, TrackKind::Video);
+    EXPECT_EQ(a.tracks[0].kind, TrackKind::Frames);  // the video's: a drawn track like any
     EXPECT_EQ(a.tracks[1].kind, TrackKind::Sound);
     EXPECT_EQ(a.tracks[2].kind, TrackKind::Frames);
     EXPECT_EQ(a.tracks[3].kind, TrackKind::Frames);
@@ -795,14 +798,14 @@ TEST_F(TimelineUiTest, TheHeadersHideAndLockTracksOfEveryKind) {
     click(h, h->eyeRect(h->trackRow(3)).center());
     EXPECT_TRUE(rig.doc.animation().tracks[3].hidden);
     EXPECT_GT(qRed(rig.doc.projection().pixel(10, 10)), 150);
+    click(h, h->eyeRect(h->trackRow(0)).center());  // the video's track: a drawn track, hidden as any
+    EXPECT_TRUE(rig.doc.animation().tracks[0].hidden);
     click(h, h->eyeRect(h->trackRow(2)).center());  // the only frames track shown stays shown
     EXPECT_FALSE(rig.doc.animation().tracks[2].hidden);
     click(h, h->eyeRect(h->trackRow(3)).center());
     click(h, h->eyeRect(h->trackRow(1)).center());
     EXPECT_TRUE(rig.doc.animation().tracks[1].hidden);
     EXPECT_FALSE(rig.doc.animation().heard(rig.doc.animation().sounds.front()));
-    click(h, h->eyeRect(h->trackRow(0)).center());
-    EXPECT_FALSE(rig.doc.animation().videoShown());
     // Locked: its frames can't change and its layers can't be painted.
     click(h, h->trackRow(3).center());
     click(h, h->lockRect(h->trackRow(3)).center());
@@ -926,12 +929,7 @@ TEST_F(TimelineUiTest, PlaybackShowsEveryTrackAtEachBeat) {
 // Thousands of frames were still slow in the window (canvas, Layers panel, timeline together).
 // Going to a frame, New Frame, a hold and a click cost about the same as with a few frames (before: 28 to 110 ms each here).
 TEST_F(TimelineUiTest, AThousandsOfFramesCanvasStaysQuickInTheWindow) {
-    VideoReference v;
-    v.path = QStringLiteral("/nowhere/long.mp4");
-    v.sourceSize = QSize(640, 360);
-    v.seconds = 250.0;
-    v.fps = 12.0;
-    ASSERT_TRUE(doc->setVideo(v, true));
+    ASSERT_TRUE(doc->addPictureTrack(videoOf(250 * 12, true), noPictures));  // 250 s at 12 a second
     ASSERT_GE(doc->frameCount(), 3000);
     showTimeline();
     settle();
@@ -1416,66 +1414,6 @@ TEST_F(TimelineUiTest, FramesAndClipsChosenOnSeveralTracksMoveTogether) {
     EXPECT_EQ(s->selectedCells().size(), 1u);
 }
 
-// Feedback: "i cannot seem to move the video frame track or remove frames from it", and "I cant seem to
-// move or edit individual video frames, they are unselectable. They should act like canvases."
-TEST_F(TimelineUiTest, VideoFramesAreChosenMovedHeldAndDeletedLikeDrawnOnes) {
-    ControllerRig rig;
-    VideoReference v;
-    v.path = QStringLiteral("/nowhere/walk.mp4");
-    v.sourceSize = QSize(640, 360);
-    v.seconds = 1.0;
-    v.fps = 12;
-    ASSERT_TRUE(rig.doc.setVideo(v, false));
-    const int video = rig.doc.animation().videoTrack();
-    rig.panel.resize(test::px(1000), test::px(400));
-    rig.panel.show();
-    FrameStrip* s = rig.panel.strip();
-    s->setBeatWidth(30);
-    settle();
-    const auto pictures = [&](std::size_t count = 0) {
-        std::vector<int> out;
-        for (const AnimationFrame& f : rig.doc.animation().tracks[static_cast<std::size_t>(video)].frames)
-            if (count == 0 || out.size() < count)
-                out.push_back(f.picture);
-        return out;
-    };
-
-    click(s, s->cellRect(video, 2).center());
-    EXPECT_EQ(rig.doc.currentTrack(), video);
-    EXPECT_EQ(rig.doc.currentFrame(), 2);
-    click(s, s->cellRect(video, 3).center(), Qt::ControlModifier);
-    EXPECT_EQ(s->selectedFrames(), (std::vector<int>{2, 3}));
-    // Dragged past the middle of the sixth picture, the two go after it.
-    const QPoint grab = s->cellRect(video, 2).center();
-    const QPoint drop = s->cellRect(video, 5).center() + QPoint(2, 0);
-    press(s, grab);
-    move(s, grab + QPoint(8, 0));
-    move(s, drop);
-    release(s, drop);
-    EXPECT_EQ(pictures(7), (std::vector<int>{0, 1, 4, 5, 2, 3, 6}));
-
-    // Held by its right edge.
-    const QRect first = s->cellRect(video, 0);
-    const QPoint edge(first.right(), first.center().y());
-    press(s, edge);
-    move(s, edge + QPoint(s->beatWidth(), 0));
-    move(s, edge + QPoint(2 * s->beatWidth(), 0));
-    release(s, edge + QPoint(2 * s->beatWidth(), 0));
-    EXPECT_EQ(rig.doc.animation().tracks[static_cast<std::size_t>(video)].frames[0].hold, 3);
-
-    // Delete takes the chosen frame out, and so does Del.
-    click(s, s->cellRect(video, 1).center());
-    use(&rig.panel, "timelineDelete");
-    EXPECT_EQ(pictures(3), (std::vector<int>{0, 4, 5}));
-    click(s, s->cellRect(video, 1).center());
-    QKeyEvent del(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
-    QCoreApplication::sendEvent(s, &del);
-    EXPECT_EQ(pictures(3), (std::vector<int>{0, 5, 2}));
-    EXPECT_EQ(static_cast<int>(pictures().size()), 10);
-}
-
-// Feedback: "Scrolling when the mouse is on a track's black square doesnt scroll the timeline up or down",
-// "Shift+mousescroll should scroll the timeline horizontally".
 TEST_F(TimelineUiTest, TheWheelScrollsTheTracksFromTheHeadersAndShiftScrollsSideways) {
     ControllerRig rig;
     for (int i = 0; i < 40; ++i)
@@ -1730,7 +1668,6 @@ TEST_F(TimelineUiTest, TheBarsFollowTheMock) {
     EXPECT_EQ(p->button(QStringLiteral("timelinePlay"))->property("role").toString(), QStringLiteral("primary"));
     EXPECT_FALSE(p->button(QStringLiteral("timelineRemoveVideo")));
     EXPECT_FALSE(p->action(QStringLiteral("timelineRemoveVideo")));
-    EXPECT_TRUE(command("canvas.removeVideo"));  // the Canvas menu still takes a video away
     // The card's own title gives way to the Timeline menu.
     auto* title = card()->findChild<QLabel*>(QStringLiteral("cardTitle"));
     EXPECT_TRUE(title && !title->isVisible());
@@ -1973,6 +1910,56 @@ TEST_F(TimelineUiTest, ASoundTrackHasMuteAndVolume) {
     EXPECT_FALSE(inline_.isEmpty());
     EXPECT_TRUE(h->trackRow(sound).contains(inline_));
     EXPECT_LT(inline_.right(), h->eyeRect(h->trackRow(sound)).left());
+}
+
+// A drawn track's opacity is in its right-click menu, as a ValueBar: a drag on it is one undo step, and the canvas shows the
+// track faded. A sound track's menu has none.
+TEST_F(TimelineUiTest, ADrawnTracksMenuSetsItsOpacity) {
+    ControllerRig rig;
+    rig.panel.resize(test::px(1000), test::px(420));
+    ASSERT_TRUE(rig.doc.addTrack());
+    ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 1.0));
+    rig.panel.show();
+    settle();
+    const Animation& a = rig.doc.animation();
+    const int sound = a.indexOfTrack(a.sounds.front().track);
+    const int drawn = a.trackCount() - 1;
+    TrackHeaders* h = rig.panel.headers();
+    // Opens the track's menu and hands its opacity bar (or nullptr) to `use` while it is open.
+    const auto withMenu = [&](int track, const std::function<void(ValueBar*)>& use) {
+        bool ran = false;
+        QTimer::singleShot(0, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            ASSERT_TRUE(menu);
+            use(menu->findChild<ValueBar*>(QStringLiteral("trackOpacityBar")));
+            ran = true;
+            menu->close();
+        });
+        const QPoint at = h->trackRow(track).center();
+        QContextMenuEvent e(QContextMenuEvent::Mouse, at, h->mapToGlobal(at));
+        QCoreApplication::sendEvent(h, &e);
+        EXPECT_TRUE(ran);
+    };
+    withMenu(sound, [](ValueBar* bar) { EXPECT_FALSE(bar); });
+    const int steps = rig.doc.undoStack()->count();
+    withMenu(drawn, [&](ValueBar* bar) {
+        ASSERT_TRUE(bar);
+        EXPECT_EQ(bar->value(), AnimationTrack::kFullOpacity);
+        const int y = bar->height() / 2;
+        mouse(bar, QEvent::MouseButtonPress, QPoint(bar->width() - 2, y));
+        mouse(bar, QEvent::MouseMove, QPoint(bar->width() * 3 / 4, y));
+        mouse(bar, QEvent::MouseMove, QPoint(bar->width() / 2, y));
+        mouse(bar, QEvent::MouseButtonRelease, QPoint(bar->width() / 2, y));
+    });
+    const int opacity = rig.doc.animation().tracks[static_cast<std::size_t>(drawn)].opacity;
+    EXPECT_LT(opacity, AnimationTrack::kFullOpacity);
+    EXPECT_GT(opacity, 0);
+    EXPECT_EQ(rig.doc.undoStack()->count(), steps + 1);
+    EXPECT_TRUE(rig.doc.hasUnderlay());  // the canvas composites the track in a folder at its opacity
+    withMenu(drawn, [&](ValueBar* bar) {
+        ASSERT_TRUE(bar);
+        EXPECT_EQ(bar->value(), opacity);  // the menu opens on the track's opacity
+    });
 }
 
 // The redesign: moves snap to frames, the sound clips' edges and the playhead. Zoomed out, a clip dragged near a

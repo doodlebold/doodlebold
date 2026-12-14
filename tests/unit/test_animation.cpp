@@ -2,6 +2,7 @@
 #include "core/animation/AnimationVideo.h"
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
+#include "core/io/ImageConvert.h"
 
 #include <QBuffer>
 #include <QJsonObject>
@@ -243,38 +244,19 @@ TEST(Animation, OnionSkinsShowTheNeighboursOnlyOnTheDisplay) {
     EXPECT_EQ(doc.displayImage().pixel(5, 5), 0xffffffffu);
 }
 
-TEST(Animation, TheVideoPictureIsUnderTheDrawings) {
-    Document doc(QSize(32, 32), Qt::white);
-    paint(doc, QRect(0, 0, 8, 8), Qt::red);
-    VideoReference v;
-    v.path = QStringLiteral("/nowhere/walk.mp4");
-    v.sourceSize = QSize(32, 32);
-    v.seconds = 1.0;
-    v.fps = 12;
-    v.opacity = 100;
-    ASSERT_TRUE(doc.setVideo(v, false));
-    QImage picture(32, 32, QImage::Format_RGBA8888_Premultiplied);
-    picture.fill(Qt::blue);
-    doc.setVideoPicture(picture);
-    EXPECT_EQ(doc.displayImage().pixel(4, 4), QColor(Qt::red).rgba());
-    EXPECT_EQ(doc.displayImage().pixel(20, 20), QColor(Qt::blue).rgba());
-    EXPECT_EQ(shown(doc, 20, 20), 0xffffffffu);
-    ASSERT_TRUE(doc.removeVideo());
-    EXPECT_FALSE(doc.hasUnderlay());
-}
-
 TEST(Animation, DrawingsFollowTheVideoGrowsTheFrames) {
     Document doc(QSize(32, 32), Qt::white);
-    VideoReference v;
-    v.path = QStringLiteral("/nowhere/walk.mp4");
-    v.seconds = 2.0;
-    v.fps = 15;
-    ASSERT_TRUE(doc.setVideo(v, true));
-    EXPECT_EQ(doc.frameCount(), 30);
+    animation_ops::PictureTrack spec;
+    spec.name = QStringLiteral("walk");
+    spec.pictureName = QStringLiteral("walk.mp4");
+    spec.pictures = 30;  // two seconds at 15 a second
+    spec.follow = true;
+    spec.fps = 15;
+    ASSERT_TRUE(doc.addPictureTrack(spec, [](int) { return QImage(); }));
+    EXPECT_EQ(doc.frameCount(), 30);  // the drawings' track, still current, grew to the video's end
     EXPECT_DOUBLE_EQ(doc.animation().fps, 15.0);
     EXPECT_EQ(doc.currentFrame(), 0);
-    EXPECT_EQ(doc.animation().videoPictureAt(29), 29);
-    EXPECT_EQ(doc.animation().videoPictureAt(30), 29);  // past its end its last frame stays, as any track's
+    EXPECT_EQ(doc.animation().tracks.front().frameCount(), 30);  // the video's own
 }
 
 // An imported sound goes on a track of its own, at the bottom, as a video does.
@@ -299,15 +281,6 @@ TEST(Animation, AnImportedSoundGoesOnASoundTrackOfItsOwnAtTheBottom) {
     EXPECT_EQ(anim.tracks[1].kind, TrackKind::Sound);
     EXPECT_EQ(anim.tracks[0].name, QStringLiteral("b.wav"));
     EXPECT_EQ(doc.currentTrack(), 2);  // the current track stays the frames one
-    // A video goes at the bottom too, under the sounds.
-    VideoReference v;
-    v.path = QStringLiteral("/nowhere/walk.mp4");
-    v.seconds = 1.0;
-    ASSERT_TRUE(doc.setVideo(v, false));
-    EXPECT_EQ(doc.animation().tracks[0].kind, TrackKind::Video);
-    EXPECT_EQ(doc.animation().tracks[3].kind, TrackKind::Frames);
-    EXPECT_EQ(doc.currentTrack(), 3);
-    ASSERT_TRUE(doc.removeVideo());
     ASSERT_TRUE(doc.removeSound(first.value()));
     EXPECT_EQ(doc.animation().sounds.size(), 1u);
     EXPECT_EQ(doc.animation().trackCount(), 3);  // its track stays, empty, until deleted
@@ -455,7 +428,7 @@ TEST(Animation, CanvasEditsChangeEveryFrame) {
     EXPECT_EQ(shown(doc, 28, 4), QColor(Qt::red).rgba());
 }
 
-TEST(AnimationFile, FramesSoundsAndVideoSurviveSaving) {
+TEST(AnimationFile, FramesAndSoundsSurviveSaving) {
     Document doc(QSize(64, 64), Qt::white);
     const LayerId sky = doc.currentLayerId();
     paint(doc, QRect(0, 0, 64, 64), Qt::cyan);
@@ -471,14 +444,6 @@ TEST(AnimationFile, FramesSoundsAndVideoSurviveSaving) {
     clip.seconds = 0.5;
     clip.startBeat = 3;
     ASSERT_TRUE(doc.addSound(clip));
-    VideoReference v;
-    v.path = QStringLiteral("/videos/walk.mp4");
-    v.sourceSize = QSize(1920, 1080);
-    v.sourceFps = 30;
-    v.seconds = 9.4;
-    v.fps = 16;
-    v.opacity = 40;
-    ASSERT_TRUE(doc.setVideo(v, false));
     ASSERT_TRUE(doc.goToFrame(0));
 
     const QByteArray bytes = saved(doc.content());
@@ -497,8 +462,6 @@ TEST(AnimationFile, FramesSoundsAndVideoSurviveSaving) {
     EXPECT_EQ(a.sounds[0].name, clip.name);
     EXPECT_EQ(*a.sounds[0].data, *clip.data);
     EXPECT_EQ(a.sounds[0].startBeat, 3);
-    ASSERT_TRUE(a.video);
-    EXPECT_EQ(*a.video, v);
     EXPECT_EQ(back.projection().pixel(4, 4), QColor(Qt::red).rgba());
     EXPECT_EQ(back.framePicture(1).pixel(34, 34), QColor(Qt::blue).rgba());
     EXPECT_EQ(back.framePicture(1).pixel(4, 4), QColor(Qt::white).rgba());  // the sky is the first frame's own
@@ -844,107 +807,6 @@ TEST(AnimationTracks, ALockedTrackKeepsItsFramesAndClips) {
     EXPECT_TRUE(doc.newFrame());  // the other track isn't locked
 }
 
-namespace {
-
-// Two seconds at 12 pictures a second, from beat 3.
-VideoReference twoSecondVideo() {
-    VideoReference v;
-    v.path = QStringLiteral("/videos/walk.mp4");
-    v.sourceSize = QSize(640, 360);
-    v.seconds = 2.0;
-    v.fps = 12;
-    v.startBeat = 3;
-    return v;
-}
-
-// The first `count` frames' pictures (all of them for 0).
-std::vector<int> pictures(const AnimationTrack& t, std::size_t count = 0) {
-    std::vector<int> out;
-    for (const AnimationFrame& f : t.frames)
-        if (count == 0 || out.size() < count)
-            out.push_back(f.picture);
-    return out;
-}
-
-const AnimationTrack& videoTrackOf(const Document& doc) {
-    return doc.animation().tracks[static_cast<std::size_t>(doc.animation().videoTrack())];
-}
-
-}
-
-// Feedback: "I cant seem to move or edit individual video frames, they are unselectable. They should act
-// like canvases." The video's pictures are the frames of its track: chosen, moved, held, duplicated and deleted like any.
-TEST(AnimationVideoFrames, TheVideosPicturesAreTheFramesOfItsTrack) {
-    Document doc(QSize(32, 32), Qt::white);
-    ASSERT_TRUE(doc.setVideo(twoSecondVideo(), false));
-    const auto t = [&]() -> const AnimationTrack& { return videoTrackOf(doc); };
-    ASSERT_EQ(t().frameCount(), 25);  // an empty frame held to where it starts, then a picture each
-    EXPECT_EQ(t().frames[0].picture, -1);
-    EXPECT_EQ(t().frames[0].hold, 3);
-    EXPECT_EQ(t().frames[1].picture, 0);
-    EXPECT_EQ(t().frames[24].picture, 23);
-    EXPECT_EQ(doc.animation().videoPictureAt(2), -1);
-    EXPECT_EQ(doc.animation().videoPictureAt(3), 0);
-    EXPECT_EQ(doc.animation().totalBeats(), 27);  // the video's track counts for the length
-    for (std::size_t i = 1; i < t().frames.size(); ++i)
-        EXPECT_TRUE(t().frames[i].layers.empty());  // none painted on: no layers kept (the first is in the stack)
-
-    const int video = doc.animation().videoTrack();
-    ASSERT_TRUE(doc.goToCell(video, 1));
-    EXPECT_EQ(doc.currentTrack(), video);
-    ASSERT_TRUE(doc.moveFrames({1, 2}, 3));  // pictures 0 and 1 after picture 3
-    EXPECT_EQ(pictures(t(), 7), (std::vector<int>{-1, 2, 3, 0, 1, 4, 5}));
-    ASSERT_TRUE(doc.setFramesHold({1}, 4));
-    EXPECT_EQ(doc.animation().videoPictureAt(6), 2);
-    ASSERT_TRUE(doc.duplicateFrames({2}));
-    EXPECT_EQ(t().frames[3].picture, 3);
-    ASSERT_TRUE(doc.deleteFrames({2, 3}));
-    EXPECT_EQ(pictures(t(), 4), (std::vector<int>{-1, 2, 0, 1}));
-    // Clear Frame empties a video frame: its picture goes, the frame and its hold stay.
-    ASSERT_TRUE(doc.clearFrames({1}));
-    EXPECT_EQ(t().frames[1].picture, -1);
-    EXPECT_EQ(t().frames[1].hold, 4);
-    // The opacity keeps the frames; another rate makes them again.
-    ASSERT_TRUE(doc.setVideoOpacity(80));
-    EXPECT_EQ(t().frames[1].picture, -1);
-    VideoReference faster = twoSecondVideo();
-    faster.fps = 24;
-    ASSERT_TRUE(doc.setVideo(faster, false));
-    EXPECT_EQ(videoTrackOf(doc).frameCount(), 49);
-    ASSERT_TRUE(doc.removeVideo());
-    EXPECT_EQ(doc.animation().videoTrack(), -1);
-    EXPECT_EQ(doc.animation().totalBeats(), 1);
-}
-
-// Painting a video frame paints a layer of its own, over its picture; one never painted on keeps no layer.
-TEST(AnimationVideoFrames, AVideoFrameIsPaintedOnOverItsPicture) {
-    Document doc(QSize(32, 32), Qt::white);
-    ASSERT_TRUE(doc.setVideo(twoSecondVideo(), false));
-    const int video = doc.animation().videoTrack();
-    const int drawn = doc.animation().currentTrack;
-    ASSERT_TRUE(doc.goToCell(video, 5));
-    EXPECT_EQ(doc.animation().trackOfLayer(doc.currentLayerId()), video);
-    paint(doc, QRect(0, 0, 8, 8), Qt::red);
-    EXPECT_TRUE(animation_ops::frameHasDrawing(doc.state(), video, 5));
-    // The picture is drawn under the frame's drawing, over the lower tracks.
-    LayerNode picture = animation_ops::videoNode(QImage(32, 32, QImage::Format_RGBA8888_Premultiplied), 40);
-    const LayerStack shown = animation_ops::displayStack(doc.state(), picture, {});
-    const auto& kids = shown.root().children;
-    const auto at = [&](LayerId id) {
-        return std::ranges::find_if(kids, [&](const LayerNode& n) { return n.props.id == id; }) - kids.begin();
-    };
-    const auto videoAt =
-        std::ranges::find_if(kids, [](const LayerNode& n) { return n.props.name == QLatin1String("video"); }) - kids.begin();
-    EXPECT_LT(videoAt, at(doc.currentLayerId()));
-    ASSERT_TRUE(doc.goToCell(video, 6));
-    ASSERT_TRUE(doc.goToCell(drawn, 0));
-    EXPECT_EQ(videoTrackOf(doc).frames[5].layers.size(), 1u);  // painted: kept
-    EXPECT_TRUE(videoTrackOf(doc).frames[6].layers.empty());   // only visited: let go
-    EXPECT_EQ(doc.projection().pixel(4, 4), 0xffffffffu);
-    ASSERT_TRUE(doc.goToBeat(videoTrackOf(doc).startBeat(5)));
-    EXPECT_EQ(doc.projection().pixel(4, 4), QColor(Qt::red).rgba());  // shown with the frames under it
-}
-
 // Feedback: "It works in a single track, but I should be able to move them from all tracks."
 TEST(AnimationTracks, FramesOfSeveralTracksMoveTogetherAsOneStep) {
     Document doc(QSize(32, 32), Qt::white);
@@ -969,47 +831,97 @@ TEST(AnimationTracks, FramesOfSeveralTracksMoveTogetherAsOneStep) {
     EXPECT_EQ(a.tracks[upper].frames[0].id, blue);
 }
 
-TEST(AnimationFile, VideoFramesKeepTheirPicturesAndDrawings) {
-    Document doc(QSize(32, 32), Qt::white);
-    ASSERT_TRUE(doc.setVideo(twoSecondVideo(), false));
-    const int video = doc.animation().videoTrack();
-    ASSERT_TRUE(doc.goToCell(video, 3));
-    ASSERT_TRUE(doc.moveFrames({3}, 1));
-    paint(doc, QRect(0, 0, 8, 8), Qt::red);
-    ASSERT_TRUE(doc.goToCell(doc.animation().videoTrack() == 0 ? 1 : 0, 0));
-    auto loaded = parse(saved(doc.content()));
-    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
-    Document back(loaded.value().content);
-    const AnimationTrack& t = videoTrackOf(back);
-    EXPECT_EQ(pictures(t), pictures(videoTrackOf(doc)));
-    EXPECT_EQ(t.frames[1].picture, 2);
-    EXPECT_TRUE(animation_ops::frameHasDrawing(back.state(), back.animation().videoTrack(), 1));
+namespace {
+
+// A file as 0.1.4 wrote one with a video under its frames: `doc`'s lower track made its video track, its frames showing the
+// video's pictures 0, 1, …, with the video at 40 % from the first beat; or, frameless, the track listing none
+// (files from before the video's pictures were frames).
+QByteArray olderVideoFile(const Document& doc, bool frameless) {
+    return asVersion(saved(doc.content()), DoodleFormat::kAnimationVersion, [frameless](QJsonObject& a) {
+        QJsonArray tracks = a.value(QStringLiteral("tracks")).toArray();
+        QJsonObject video = tracks[0].toObject();
+        video[QStringLiteral("kind")] = QStringLiteral("video");
+        QJsonArray frames;
+        int picture = 0;
+        for (const auto& f : video.value(QStringLiteral("frames")).toArray()) {
+            QJsonObject frame = f.toObject();
+            frame[QStringLiteral("picture")] = picture++;
+            frames.append(frame);
+        }
+        video[QStringLiteral("frames")] = frameless ? QJsonArray() : frames;
+        if (frameless) {
+            video[QStringLiteral("layers")] = QJsonArray();
+            video[QStringLiteral("current")] = -1;
+            video[QStringLiteral("hidden")] = true;
+        }
+        tracks[0] = video;
+        a[QStringLiteral("tracks")] = tracks;
+        a[QStringLiteral("video")] = QJsonObject{{"path", "/videos/walk.mp4"}, {"width", 32}, {"height", 32}, {"sourceFps", 12.0},
+                                               {"seconds", 0.25}, {"hasSound", false}, {"fps", 12.0}, {"startBeat", 0},
+                                               {"opacity", 40}, {"lossless", false}};
+    });
 }
 
-// Files from before the video's pictures were frames: its track had none, and gets them as it opens.
+}
+
+// Files from 0.1.4 and before with a video under the frames: its track opens as a drawn track keeping its drawings, with a note
+// of which picture each frame showed, and the pictures put in become raster layers at the bottom at the old opacity.
+TEST(AnimationFile, AnOlderFilesVideoTrackOpensAsADrawnTrackAndItsPicturesGoIn) {
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());  // the lower track's two frames: the video's
+    paint(doc, QRect(0, 0, 8, 8), Qt::red);  // drawn over picture 1
+    ASSERT_TRUE(doc.addTrack());
+    auto loaded = parse(olderVideoFile(doc, false));
+    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    const DocumentContent& content = loaded.value().content;
+    ASSERT_TRUE(content.olderVideo);
+    EXPECT_EQ(content.olderVideo->video.path, QStringLiteral("/videos/walk.mp4"));
+    EXPECT_EQ(content.olderVideo->video.opacity, 40);
+    const AnimationTrack& lower = content.state.animation.tracks[0];
+    EXPECT_EQ(lower.kind, TrackKind::Frames);
+    EXPECT_EQ(content.olderVideo->track, lower.id);
+    ASSERT_EQ(content.olderVideo->pictures.size(), 2u);
+    EXPECT_EQ(content.olderVideo->pictures[1], std::make_pair(lower.frames[1].id, 1));
+    Document back(loaded.value().content);
+    const std::optional<OlderVideo> older = back.takeOlderVideo();
+    ASSERT_TRUE(older);
+    back.putOlderPictures(*older, [](int i) {
+        QImage picture(32, 32, QImage::Format_RGBA8888_Premultiplied);
+        picture.fill(i == 0 ? Qt::blue : Qt::green);
+        return picture;
+    });
+    EXPECT_FALSE(back.takeOlderVideo());  // once
+    const auto own = animation_ops::ownLayers(back.state(), 0, 1);
+    ASSERT_EQ(own.size(), 2u);
+    EXPECT_EQ(own[0]->props.name, QStringLiteral("walk.mp4 · 2"));  // at the bottom, at the old opacity
+    EXPECT_EQ(own[0]->props.opacity, 40);
+    EXPECT_TRUE(animation_ops::frameHasDrawing(back.state(), 0, 1));
+    EXPECT_FALSE(back.isModified());  // part of opening it
+}
+
+// Files from before the video's pictures were frames: its track had none, and gets a frame a picture as it opens.
 TEST(AnimationFile, AVideoTrackWithoutFramesGetsThemAsItOpens) {
     Document doc(QSize(32, 32), Qt::white);
-    ASSERT_TRUE(doc.newFrame());
-    ASSERT_TRUE(doc.setVideo(twoSecondVideo(), false));
-    ASSERT_TRUE(doc.setTrackHidden(doc.animation().videoTrack(), true));  // no frame of it in the stack, as such files had
-    const QByteArray old = asVersion(saved(doc.content()), DoodleFormat::kAnimationVersion, [](QJsonObject& a) {
-        QJsonArray tracks;
-        for (const auto& v : a.value(QStringLiteral("tracks")).toArray()) {
-            QJsonObject t = v.toObject();
-            if (t.value(QStringLiteral("kind")).toString() == QLatin1String("video")) {
-                t[QStringLiteral("frames")] = QJsonArray();
-                t[QStringLiteral("layers")] = QJsonArray();
-                t[QStringLiteral("current")] = -1;
-            }
-            tracks.append(t);
-        }
-        a[QStringLiteral("tracks")] = tracks;
-    });
-    auto loaded = parse(old);
+    ASSERT_TRUE(doc.addTrack());
+    auto loaded = parse(olderVideoFile(doc, true));
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    const DocumentContent& content = loaded.value().content;
+    ASSERT_TRUE(content.olderVideo);
+    EXPECT_EQ(content.state.animation.tracks[0].frameCount(), 3);  // a quarter of a second at 12 a second
+    EXPECT_EQ(content.olderVideo->pictures.size(), 3u);
     Document back(loaded.value().content);
-    EXPECT_EQ(pictures(videoTrackOf(back)), pictures(videoTrackOf(doc)));
-    EXPECT_EQ(back.frameCount(), 2);
+    back.putOlderPictures(*back.takeOlderVideo(), [](int) { return QImage(); });  // the video couldn't be read
+    for (int f = 0; f < 3; ++f)  // each frame has a layer to draw on all the same
+        EXPECT_EQ(animation_ops::ownLayers(back.state(), 0, f).size(), 1u);
+    Document pictured(loaded.value().content);
+    pictured.putOlderPictures(*pictured.takeOlderVideo(), [](int) {
+        QImage picture(32, 32, QImage::Format_RGBA8888_Premultiplied);
+        picture.fill(Qt::blue);
+        return picture;
+    });
+    const auto own = animation_ops::ownLayers(pictured.state(), 0, 1);
+    ASSERT_EQ(own.size(), 1u);  // the picture alone, current, as Add Video makes it
+    EXPECT_EQ(pictured.animation().tracks[0].frames[1].current, own[0]->props.id);
 }
 
 // The timeline redesign: a sound track's volume is an undo step, kept in the file with the folded tracks; a frames track has
@@ -1534,18 +1446,6 @@ TEST(AnimationTracks, FramesMovedOntoAnotherTrackGoThereAndAnEmptiedTrackGoes) {
     EXPECT_EQ(doc.moveFramesToTrack({{1, {0}, 0}}, 0, 0).error(), EditError::TrackLocked);
     EXPECT_EQ(doc.moveFramesToTrack({{0, {0}, 0}}, 1, 0).error(), EditError::TrackLocked);
     ASSERT_TRUE(doc.setTrackLocked(0, false));
-    VideoReference v;
-    v.path = QStringLiteral("/videos/walk.mp4");
-    v.sourceSize = QSize(32, 32);
-    v.sourceFps = 12;
-    v.seconds = 0.5;
-    v.fps = 12;
-    ASSERT_TRUE(doc.setVideo(v, false));
-    const int video = doc.animation().videoTrack();
-    ASSERT_GE(video, 0);
-    const int top = doc.animation().trackCount() - 1;
-    EXPECT_EQ(doc.moveFramesToTrack({{top, {0}, 0}}, video, 0).error(), EditError::NoSuchTrack);
-    EXPECT_EQ(doc.moveFramesToTrack({{video, {0}, 0}}, top, 0).error(), EditError::NoSuchTrack);
 }
 
 // New Frame gives one empty layer named as a frame's first, however many the frame it follows has; + Track's frame the same;
@@ -1571,4 +1471,128 @@ TEST(Animation, ANewFrameHasOneLayerNamedAsAFramesFirst) {
     const auto first = animation_ops::ownLayers(doc.state(), doc.currentTrack(), 0);
     ASSERT_EQ(first.size(), 1u);
     EXPECT_EQ(first.front()->props.name, QStringLiteral("Layer1"));
+}
+
+namespace {
+
+// twoTracks with a second layer on the upper track: yellow over its blue in the top-left corner.
+void twoLayersOnTop(Document& doc) {
+    twoTracks(doc);
+    ASSERT_TRUE(doc.addLayer());
+    paint(doc, QRect(0, 0, 4, 4), Qt::yellow);
+}
+
+// Whether `got` is `want` give or take the rounding of compositing in floats and drawing to 8 bits.
+bool near(QRgb got, const QColor& want) {
+    constexpr int kRounding = 2;
+    const QColor g = QColor::fromRgba(got);
+    return std::abs(g.red() - want.red()) <= kRounding && std::abs(g.green() - want.green()) <= kRounding &&
+           std::abs(g.blue() - want.blue()) <= kRounding;
+}
+
+constexpr int kHalf = 50;  // percent
+
+}
+
+// A track at 50 %: its layers are flattened first (the yellow hides the blue under it), then drawn at half over the tracks below,
+// on the canvas, in export and in the frame's picture alike. A track whose layers each faded would show its blue through the
+// yellow.
+TEST(AnimationTracks, AFadedTracksLayersAreFlattenedThenDrawnAtItsOpacity) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoLayersOnTop(doc);
+    EXPECT_FALSE(doc.hasUnderlay());  // every track at full opacity: the canvas is its layers as they are
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    EXPECT_TRUE(doc.hasUnderlay());
+    ASSERT_EQ(doc.beat(), 1);  // the green frame below
+    const QImage canvas = doc.displayImage();
+    EXPECT_TRUE(near(canvas.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
+    EXPECT_TRUE(near(canvas.pixel(6, 6), QColor(0, 128, 128)));  // blue, half over green
+    EXPECT_EQ(canvas.pixel(20, 20), QColor(Qt::green).rgba());   // nothing of the faded track there
+    EXPECT_EQ(doc.projection().pixel(2, 2), QColor(Qt::yellow).rgba());  // what the tools read: the layers as they are
+    const QImage exported = animation_ops::exportedBeat(doc.state(), 1);
+    for (const QPoint at : {QPoint(2, 2), QPoint(6, 6), QPoint(20, 20)})
+        EXPECT_TRUE(near(exported.pixel(at), QColor::fromRgba(canvas.pixel(at))));
+    // At beat 0 the lower track shows its red frame, from outside the stack.
+    const QImage first = animation_ops::exportedBeat(doc.state(), 0);
+    EXPECT_TRUE(near(first.pixel(2, 2), QColor(255, 128, 0)));
+    EXPECT_TRUE(near(doc.framePicture(0).pixel(2, 2), QColor(255, 128, 0)));
+    ASSERT_TRUE(doc.setTrackOpacity(1, AnimationTrack::kFullOpacity));
+    EXPECT_FALSE(doc.hasUnderlay());
+    EXPECT_EQ(doc.displayImage().pixel(2, 2), QColor(Qt::yellow).rgba());
+}
+
+// While a stroke paints the faded track, the canvas shows what it paints at the track's opacity, as it will be.
+TEST(AnimationTracks, AStrokeOnAFadedTrackShowsAtItsOpacity) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoLayersOnTop(doc);
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    (void)doc.displayImage();
+    doc.setPainting(true);
+    TiledImage* layer = doc.paintTarget(doc.currentLayerId()).value();
+    const QRect dab(10, 0, 4, 4);
+    layer->fill(dab, Qt::blue);
+    doc.notifyPixelsChanged(doc.currentLayerId(), dab);
+    EXPECT_TRUE(near(doc.displayImage().pixel(11, 1), QColor(0, 128, 128)));
+    doc.setPainting(false);
+}
+
+// A drag on the opacity bar is one undo step; a locked track and a sound track refuse it.
+TEST(AnimationTracks, ADragOnATracksOpacityIsOneUndoStep) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoTracks(doc);
+    const int steps = doc.undoStack()->count();
+    constexpr int kDrag = 0x51ed;  // a merge key, as the bar's drag has
+    for (const int opacity : {80, 60, 40})
+        ASSERT_TRUE(doc.setTrackOpacity(1, opacity, kDrag));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(doc.animation().tracks[1].opacity, 40);
+    EXPECT_EQ(doc.setTrackOpacity(1, 40).error(), EditError::NoChange);
+    ASSERT_TRUE(doc.setTrackOpacity(1, 500));  // clamped to full
+    EXPECT_EQ(doc.animation().tracks[1].opacity, AnimationTrack::kFullOpacity);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(doc.animation().tracks[1].opacity, 40);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(doc.animation().tracks[1].opacity, AnimationTrack::kFullOpacity);
+    EXPECT_FALSE(doc.hasUnderlay());
+    ASSERT_TRUE(doc.setTrackLocked(1, true));
+    EXPECT_EQ(doc.setTrackOpacity(1, 10).error(), EditError::TrackLocked);
+    ASSERT_TRUE(doc.addSound(oneSecond("a.wav")));
+    const auto sound = std::ranges::find_if(doc.animation().tracks, [](const AnimationTrack& t) { return t.kind == TrackKind::Sound; });
+    EXPECT_EQ(doc.setTrackOpacity(static_cast<int>(sound - doc.animation().tracks.begin()), 10).error(), EditError::NoSuchTrack);
+}
+
+// A track's opacity is kept in the file, written only below full: a file without faded tracks is as before.
+TEST(AnimationFile, ATracksOpacityIsSavedOnlyBelowFull) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoTracks(doc);
+    constexpr int kFaded = 35;
+    ASSERT_TRUE(doc.setTrackOpacity(1, kFaded));
+    const QByteArray bytes = saved(doc.content());
+    auto loaded = parse(bytes);
+    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    Document back(loaded.value().content);
+    EXPECT_EQ(back.animation().tracks[0].opacity, AnimationTrack::kFullOpacity);
+    EXPECT_EQ(back.animation().tracks[1].opacity, kFaded);
+    EXPECT_TRUE(back.hasUnderlay());
+    const int version = quint8(bytes[8]);
+    QJsonArray tracks;
+    asVersion(bytes, version, [&](QJsonObject& a) { tracks = a.value(QStringLiteral("tracks")).toArray(); });
+    EXPECT_FALSE(tracks[0].toObject().contains(QStringLiteral("opacity")));
+    EXPECT_EQ(tracks[1].toObject().value(QStringLiteral("opacity")).toInt(), kFaded);
+    constexpr int kPastFull = 150;
+    const QByteArray damaged = asVersion(bytes, version, [](QJsonObject& a) {
+        changeTrack(a, 1, [](QJsonObject& t) { t[QStringLiteral("opacity")] = kPastFull; });
+    });
+    EXPECT_FALSE(parse(damaged));  // refused as a damaged manifest, as a volume past full is
+}
+
+// A picture file of an animation (PNG, JPEG, the PSD composite) shows a faded track as the canvas does.
+TEST(AnimationTracks, APictureSavedOfAnAnimationShowsItsFadedTracks) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoLayersOnTop(doc);
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    const QImage picture = io::flattenedPicture(doc.content(), false);
+    EXPECT_TRUE(near(picture.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
+    EXPECT_TRUE(near(picture.pixel(6, 6), QColor(0, 128, 128)));
+    EXPECT_EQ(picture.pixel(20, 20), QColor(Qt::green).rgb());
 }

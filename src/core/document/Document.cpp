@@ -1,6 +1,8 @@
 #include "core/document/Document.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/FrameReadAhead.h"
+#include "core/animation/FrameStore.h"
 
 #include "core/document/DocumentCommands.h"
 #include "core/document/LayerOps.h"
@@ -12,6 +14,7 @@
 #include "core/timelapse/TimelapseRecorder.h"
 #include "core/util/StrokesPainting.h"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QPainter>
 #include <QTimer>
@@ -50,6 +53,19 @@ QImage layerThumbnails(const std::vector<LayerNode>& nodes, const QSize& canvas,
                      QImage::Format_RGBA8888_Premultiplied);
         out.fill(paper);
     }
+    return out;
+}
+
+// A frame's preview drawn over the paper at the size layerThumbnails gives (TiledImage::thumbnail's: the canvas scaled so its long
+// side is `maxSide` at most).
+QImage previewThumbnail(const QImage& preview, const QSize& canvas, int maxSide, const QColor& paper) {
+    const double scale = std::min(1.0, double(maxSide) / std::max(canvas.width(), canvas.height()));
+    const QSize size(std::max(1, int(std::lround(canvas.width() * scale))), std::max(1, int(std::lround(canvas.height() * scale))));
+    QImage out(size, QImage::Format_RGBA8888_Premultiplied);
+    out.fill(paper);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawImage(out.rect(), preview);
     return out;
 }
 
@@ -117,8 +133,10 @@ Document::Document(DocumentContent content, QObject* parent)
     }
     if (content.view)
         m_view = *content.view;
+    m_olderVideo = std::move(content.olderVideo);
     animation_ops::normalize(m_state);
     rebuildUnderlay();
+    readAhead();
     m_undo.setUndoLimit(undoSteps());
     m_frameTimer = new QTimer(this);
     m_frameTimer->setInterval(kStrokeFrameMs);
@@ -138,6 +156,7 @@ Document::Document(DocumentContent content, QObject* parent)
 }
 
 Document::~Document() {
+    m_readAhead.reset();  // its reader ended first: it tells this canvas of each frame it reads
     // The undo stack empties itself when it goes (and says so): by then there must be nothing left to record into.
     disconnect(&m_undo, nullptr, this, nullptr);
     m_recorder.reset();
@@ -294,7 +313,7 @@ bool Document::undoLetGo() const {
 }
 
 DocumentContent Document::content() const {
-    return {m_state, m_resolution, m_view, timelapse()};
+    return {m_state, m_resolution, m_view, timelapse(), std::nullopt};  // its older video was taken as the document was made
 }
 
 QString Document::displayName() const {
@@ -449,6 +468,7 @@ void Document::installState(DocumentState s) {
         invalidate(area);
     }
     rebuildUnderlay();
+    readAhead();
     emit layersChanged();
     emit animationChanged();
     if (playhead(m_state.animation) != oldPlayhead)
@@ -459,6 +479,68 @@ void Document::installState(DocumentState s) {
         emit currentLayerChanged(m_state.current);
     if (m_state.maskTarget != oldMaskTarget)
         emit maskTargetChanged(m_state.maskTarget);
+}
+
+// What the read-ahead holds in memory, the most urgent first (frames-off-memory design, part 5): the frames of the beat the canvas
+// shows, which a scrub or playback showing previews waits for; while playing, those of the next FrameReadAhead::kPlayAhead beats
+// in play order; then each shown track's frames near its frame there (FrameStore::kNearFrames, or as far as the onion skins reach
+// where that is more), nearest first, so stepping to the next frame finds it read. Only with a frame store: without one every
+// frame is in memory.
+void Document::readAhead() {
+    if (!FrameStore::shared()) {
+        m_readAhead.reset();
+        return;
+    }
+    if (!m_readAhead)
+        m_readAhead = std::make_unique<FrameReadAhead>([this] {
+            if (QCoreApplication::instance())  // without one (core tests), waitForReadAhead handles the arrivals
+                QMetaObject::invokeMethod(this, &Document::framesArrived, Qt::QueuedConnection);
+        });
+    const Animation& a = m_state.animation;
+    const int shown = shownBeat();
+    std::vector<FrameHandle> wanted = animation_ops::handlesAt(m_state, shown);
+    const auto add = [&wanted](const FrameHandle& h) {
+        if (h && std::ranges::find(wanted, h) == wanted.end())
+            wanted.push_back(h);
+    };
+    if (m_playing) {
+        const int first = a.playFirst(), last = a.playLast();
+        for (int ahead = 1, beat = shown; ahead <= FrameReadAhead::kPlayAhead; ++ahead) {
+            beat = beat >= last ? (a.loop ? first : last) : beat + 1;
+            for (const FrameHandle& h : animation_ops::handlesAt(m_state, beat))
+                add(h);
+        }
+    }
+    const int reach = std::max({FrameStore::kNearFrames, a.view.onionBefore, a.view.onionAfter});
+    for (int d = 1; d <= reach; ++d)
+        for (const AnimationTrack& t : a.tracks) {
+            if (t.hidden || !t.hasFrames())
+                continue;
+            const int at = t.frameAtBeat(shown);
+            for (const int f : {at - d, at + d})
+                if (f >= 0 && f < t.frameCount() && f != t.current)
+                    add(t.frames[static_cast<std::size_t>(f)].layers);
+        }
+    m_readAhead->want(wanted);
+}
+
+void Document::waitForReadAhead() {
+    if (m_readAhead)
+        m_readAhead->waitUntilRead();
+    framesArrived();
+}
+
+// A frame the read-ahead held arrived: where the canvas shows the beat from previews (a scrub, or playback ahead of the reads)
+// and all its frames are in memory now, they take the previews' place (decided 2026-12-13).
+void Document::framesArrived() {
+    if (m_scrubBeat < 0 || !inMemoryAt(m_scrubBeat) || m_painting)
+        return;
+    const int beat = std::exchange(m_scrubBeat, -1);
+    m_scrubPicture = QImage();
+    (void)goToBeat(beat);
+    m_display.invalidate(rect());
+    emit imageChanged(rect());
+    emit shownBeatChanged();
 }
 
 void Document::restoreState(const DocumentState& s) {
@@ -474,6 +556,7 @@ template <typename Op> auto Document::apply(const QString& text, Op&& op, int me
     if (!result)
         return result;  // `next` may be half-modified; it is dropped
     animation_ops::normalize(next);
+    animation_ops::sealStack(next);
     DocumentState before = m_state;
     installState(next);
     pushUndo(new StateCommand(this, std::move(before), std::move(next), text, mergeKey, mergeLayer));
@@ -529,34 +612,34 @@ EditResult<LayerId> Document::flattenImage() {
     return apply(tr("Flatten Image"), framed([](DocumentState& s) { return layer_ops::flatten(s); }));
 }
 
-EditResult<> Document::reverseCanvas(bool horizontal) {
-    return apply(horizontal ? tr("Flip Canvas Horizontal") : tr("Flip Canvas Vertical"), [horizontal](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [horizontal](DocumentState& t) { return layer_ops::reverseCanvas(t, horizontal); });
+EditResult<> Document::reverseCanvas(bool horizontal, const FrameProgress& progress) {
+    return apply(horizontal ? tr("Flip Canvas Horizontal") : tr("Flip Canvas Vertical"), [&](DocumentState& s) {
+        return animation_ops::onEveryFrame(s, [horizontal](DocumentState& t) { return layer_ops::reverseCanvas(t, horizontal); }, progress);
     });
 }
 
-EditResult<> Document::trimCanvas() {
-    return apply(tr("Trim Canvas by Selection"), [](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [](DocumentState& t) { return layer_ops::trimCanvas(t); });
+EditResult<> Document::trimCanvas(const FrameProgress& progress) {
+    return apply(tr("Trim Canvas by Selection"), [&](DocumentState& s) {
+        return animation_ops::onEveryFrame(s, [](DocumentState& t) { return layer_ops::trimCanvas(t); }, progress);
     });
 }
 
-EditResult<> Document::rotateCanvas(bool clockwise) {
-    return apply(clockwise ? tr("Rotate Canvas 90deg. CW") : tr("Rotate Canvas 90deg. CCW"), [clockwise](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [clockwise](DocumentState& t) { return layer_ops::rotateCanvas(t, clockwise); });
+EditResult<> Document::rotateCanvas(bool clockwise, const FrameProgress& progress) {
+    return apply(clockwise ? tr("Rotate Canvas 90deg. CW") : tr("Rotate Canvas 90deg. CCW"), [&](DocumentState& s) {
+        return animation_ops::onEveryFrame(s, [clockwise](DocumentState& t) { return layer_ops::rotateCanvas(t, clockwise); }, progress);
     });
 }
 
-EditResult<> Document::resizeCanvas(const QSize& size, Qt::Alignment anchor) {
+EditResult<> Document::resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress) {
     const QPoint offset = layer_ops::canvasOffset(this->size(), size, anchor);
     return apply(tr("Canvas Size"), [&](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::resizeCanvas(t, size, offset); });
+        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::resizeCanvas(t, size, offset); }, progress);
     });
 }
 
-EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filter) {
+EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filter, const FrameProgress& progress) {
     return apply(tr("Image Size"), [&](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::scaleCanvas(t, size, filter); });
+        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::scaleCanvas(t, size, filter); }, progress);
     });
 }
 
@@ -934,7 +1017,7 @@ void Document::endMaskPaint(LayerId id, bool keep, const QString& text) {
     pushUndo(new StateCommand(this, std::exchange(m_maskBefore, {}), m_state, text, 0, kNoLayer));
 }
 
-LayerNode* Document::restoreHidden(LayerId id) {
+bool Document::restoreHidden(LayerId id, const TileMap& tiles) {
     const auto find = [id](const auto& self, std::vector<LayerNode>& nodes) -> LayerNode* {
         for (LayerNode& n : nodes) {
             if (n.props.id == id)
@@ -947,30 +1030,32 @@ LayerNode* Document::restoreHidden(LayerId id) {
     for (AnimationTrack& track : m_state.animation.tracks) {
         if (!track.hidden)
             continue;
-        for (AnimationFrame& f : track.frames)
-            if (LayerNode* n = find(find, f.layers))
-                return n;
+        for (AnimationFrame& f : track.frames) {
+            if (!f.layers || !f.layers->holds(id))
+                continue;
+            FrameNodes nodes = *f.layers->read();  // the handle is shared with the undo steps: patched as a copy
+            LayerNode* n = find(find, nodes);
+            for (const auto& [coord, tile] : tiles)
+                n->pixels.setTile(coord.x, coord.y, tile);
+            f.layers = FrameLayers::make(std::move(nodes));
+            return true;
+        }
     }
-    return nullptr;
+    return false;
 }
 
 void Document::restoreTiles(LayerId id, const TileMap& tiles) {
     if (!m_state.layers.find(id)) {
         // Painted on another frame: undo and redo go back to it. On a hidden track's frame the pixels change where they are.
-        if (LayerNode* stashed = restoreHidden(id)) {
-            for (const auto& [coord, tile] : tiles)
-                stashed->pixels.setTile(coord.x, coord.y, tile);
+        if (restoreHidden(id, tiles)) {
             emit animationChanged();
             return;
         }
         const Animation& a = m_state.animation;
-        const auto holds = [id](const auto& self, const std::vector<LayerNode>& nodes) -> bool {
-            return std::any_of(nodes.begin(), nodes.end(), [&](const LayerNode& n) { return n.props.id == id || self(self, n.children); });
-        };
         for (int t = 0; t < a.trackCount(); ++t) {
             const AnimationTrack& track = a.tracks[static_cast<std::size_t>(t)];
             for (int f = 0; f < track.frameCount(); ++f) {
-                if (holds(holds, track.frames[static_cast<std::size_t>(f)].layers)) {
+                if (const FrameHandle& held = track.frames[static_cast<std::size_t>(f)].layers; held && held->holds(id)) {
                     (void)goToCell(t, f);
                     break;
                 }
@@ -990,9 +1075,11 @@ void Document::restoreTiles(LayerId id, const TileMap& tiles) {
 }
 
 const QImage& Document::displayImage(const QRect& area) {
+    if (!m_scrubPicture.isNull())
+        return m_scrubPicture;
     if (!hasUnderlay())
         return m_projection.image(m_state.layers, area);
-    return m_display.image(animation_ops::displayStack(m_state, m_videoNode, m_onions), area);
+    return m_display.image(animation_ops::displayStack(m_state, m_onions), area);
 }
 
 namespace {
@@ -1016,19 +1103,15 @@ void Document::rebuildUnderlay() {
     const bool had = hasUnderlay();
     const quint64 before = m_underlayKey;
     m_onions = m_playing ? std::vector<LayerNode>{} : animation_ops::onionSkins(m_state);
-    // The video picture becomes a layer once per picture and opacity, not on every change of the frames.
-    const bool video = !m_videoPicture.isNull() && m_videoPicture.size() == size() && m_state.animation.videoShown();
-    const auto key = std::pair(m_videoPicture.cacheKey(), video ? m_state.animation.video->opacity : -1);
-    if (!video)
-        m_videoNode.reset();
-    else if (!m_videoNode || key != m_videoNodeKey)
-        m_videoNode = m_videoTiles ? animation_ops::videoNode(*m_videoTiles, m_state.animation.video->opacity)
-                                   : animation_ops::videoNode(m_videoPicture, m_state.animation.video->opacity);
-    m_videoNodeKey = key;
-    // The whole canvas is composited again only when what lies under the frames changed (not on every edit of the frames).
-    m_underlayKey = 0xcbf29ce484222325ULL ^ quint64(key.first) ^ (quint64(key.second) << 48);
+    const std::vector<AnimationTrack>& tracks = m_state.animation.tracks;
+    m_fadedTracks = std::ranges::any_of(tracks, [](const AnimationTrack& t) { return !t.hidden && t.faded(); });
+    // The whole canvas is composited again only when the onion skins or a track's opacity changed (not on every edit of the
+    // frames): an opacity changes no layer, so nothing else would mark the canvas for it.
+    m_underlayKey = 0xcbf29ce484222325ULL;
     for (const LayerNode& n : m_onions)
         m_underlayKey = nodeKey(m_underlayKey, n);
+    for (const AnimationTrack& t : tracks)
+        m_underlayKey = (m_underlayKey ^ (quint64(quint32(t.id)) << 32 | quint32(t.opacity))) * 0x100000001b3ULL;
     if ((hasUnderlay() || had) && (m_underlayKey != before || hasUnderlay() != had)) {
         m_display.invalidate(rect());
         emit imageChanged(rect());
@@ -1042,14 +1125,7 @@ void Document::setPlaying(bool playing) {
         return;
     m_playing = playing;
     rebuildUnderlay();
-}
-
-void Document::setVideoPicture(const QImage& picture, std::shared_ptr<const TiledImage> tiles) {
-    if (picture.cacheKey() == m_videoPicture.cacheKey() || (picture.isNull() && m_videoPicture.isNull()))
-        return;
-    m_videoPicture = picture;
-    m_videoTiles = tiles && tiles->size() == picture.size() ? std::move(tiles) : nullptr;
-    rebuildUnderlay();
+    readAhead();
 }
 
 void Document::setTimelineView(const TimelineView& view) {
@@ -1080,6 +1156,82 @@ EditResult<> Document::goToBeat(int beat) {
 
 EditResult<> Document::goToCell(int track, int frame) {
     return movePlayhead([=](DocumentState& s) { return animation_ops::goToCell(s, track, frame); });
+}
+
+EditResult<> Document::scrubTo(int beat) {
+    if (m_painting)
+        return EditResult<>::failure(EditError::StrokeInProgress);
+    beat = std::max(0, beat);
+    if (inMemoryAt(beat)) {
+        const bool showed = m_scrubBeat >= 0;
+        m_scrubBeat = -1;
+        m_scrubPicture = QImage();
+        const EditResult<> moved = goToBeat(beat);
+        if (showed) {
+            m_display.invalidate(rect());
+            emit imageChanged(rect());
+            emit shownBeatChanged();
+        }
+        return moved;
+    }
+    if (beat == m_scrubBeat)
+        return EditResult<>::failure(EditError::NoChange);
+    m_scrubBeat = beat;
+    m_scrubPicture = previewPicture(beat);
+    readAhead();  // its frames first: they replace the previews as they arrive
+    emit imageChanged(rect());
+    emit shownBeatChanged();
+    return {};
+}
+
+void Document::endScrub() {
+    if (m_scrubBeat < 0)
+        return;
+    const int beat = std::exchange(m_scrubBeat, -1);
+    m_scrubPicture = QImage();
+    (void)goToBeat(beat);
+    m_display.invalidate(rect());
+    emit imageChanged(rect());
+    emit shownBeatChanged();
+}
+
+// Whether every shown track's frame at `beat` is in memory: in the stack, or kept by the frame store or someone using it.
+bool Document::inMemoryAt(int beat) const {
+    for (const AnimationTrack& t : m_state.animation.tracks) {
+        if (t.hidden || !t.hasFrames())
+            continue;
+        const int frame = t.frameAtBeat(beat);
+        const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
+        if (frame != t.current && handle && !handle->inMemory())
+            return false;
+    }
+    return true;
+}
+
+// What the canvas shows at `beat`, from each shown track's frame there, the lowest first: its layers where they are in memory,
+// else its preview drawn at the canvas's size. A frame without either yet shows nothing. Each track is flattened on its own, so
+// a blend mode over the tracks below shows as Normal until the frames are read (research, design part 3).
+QImage Document::previewPicture(int beat) const {
+    QImage out(size(), QImage::Format_RGBA8888_Premultiplied);
+    Compositor::renderDisplay(LayerStack(size()), rect(), m_state.background, &out);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const Animation& a = m_state.animation;
+    for (int i = 0; i < a.trackCount(); ++i) {
+        const AnimationTrack& t = a.tracks[static_cast<std::size_t>(i)];
+        if (t.hidden || !t.hasFrames())
+            continue;
+        const int frame = t.frameAtBeat(beat);
+        const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
+        p.setOpacity(double(t.opacity) / AnimationTrack::kFullOpacity);  // over the tracks below, the frame's own preview as it is
+        if (frame == t.current || (handle && handle->inMemory())) {
+            const animation_ops::OwnLayers own = animation_ops::ownLayers(m_state, i, frame);
+            p.drawImage(0, 0, Compositor::flatten(own.nodes, size()).toImage());
+        } else if (handle) {
+            p.drawImage(rect(), handle->previewImage());
+        }
+    }
+    return out;
 }
 
 EditResult<int> Document::addTrack() {
@@ -1216,25 +1368,25 @@ EditResult<> Document::removeSounds(const std::vector<int>& ids) {
                  [ids](DocumentState& s) { return animation_ops::removeSounds(s, ids); });
 }
 
-EditResult<> Document::setVideo(const VideoReference& video, bool follow) {
-    return apply(tr("Add Video"),
-                 [&](DocumentState& s) { return follow ? animation_ops::followVideo(s, video) : animation_ops::setVideo(s, video); });
+void Document::putOlderPictures(const OlderVideo& older, const std::function<QImage(int)>& picture,
+                                const animation_ops::FrameProgress& progress) {
+    DocumentState next = m_state;
+    animation_ops::putOlderPictures(next, older, picture, progress);
+    animation_ops::normalize(next);
+    installState(std::move(next));
 }
 
-EditResult<> Document::removeVideo() {
-    return apply(tr("Remove Video"), [](DocumentState& s) { return animation_ops::setVideo(s, std::nullopt); });
+EditResult<int> Document::addPictureTrack(const animation_ops::PictureTrack& spec, const std::function<QImage(int)>& picture,
+                                         const FrameProgress& progress) {
+    return apply(tr("Add Video"), [&](DocumentState& s) { return animation_ops::addPictureTrack(s, spec, picture, progress); });
 }
 
 EditResult<> Document::setTrackVolume(int track, int volume, int mergeKey) {
     return apply(tr("Track Volume"), [=](DocumentState& s) { return animation_ops::setTrackVolume(s, track, volume); }, mergeKey);
 }
 
-EditResult<> Document::setVideoOpacity(int opacity, int mergeKey) {
-    if (!m_state.animation.video)
-        return EditResult<>::failure(EditError::NoChange);
-    VideoReference v = *m_state.animation.video;
-    v.opacity = std::clamp(opacity, 0, 100);
-    return apply(tr("Video Opacity"), [&](DocumentState& s) { return animation_ops::setVideo(s, v); }, mergeKey);
+EditResult<> Document::setTrackOpacity(int track, int opacity, int mergeKey) {
+    return apply(tr("Track Opacity"), [=](DocumentState& s) { return animation_ops::setTrackOpacity(s, track, opacity); }, mergeKey);
 }
 
 LayerStack Document::frameStack(int frame) const {
@@ -1254,15 +1406,32 @@ QImage Document::cellThumbnail(int track, int frame, int height) const {
 std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int height) const {
     const QSize canvas = size();
     const int maxSide = std::max(1, height * std::max(canvas.width(), canvas.height()) / std::max(1, canvas.height()));
+    // A frame away from the playhead is made from its preview where it has one, else read on the thread that makes the
+    // thumbnail, so the window never waits for the frame store to read one back.
+    const Animation& a = m_state.animation;
+    FrameHandle away;
+    if (track >= 0 && track < a.trackCount()) {
+        const AnimationTrack& t = a.tracks[static_cast<std::size_t>(track)];
+        if (frame >= 0 && frame < t.frameCount() && frame != t.current)
+            away = t.frames[static_cast<std::size_t>(frame)].layers;
+    }
     std::vector<LayerNode> nodes;
-    const auto take = [&nodes](const LayerNode& n) {
+    const auto take = [](std::vector<LayerNode>& out, const LayerNode& n) {
         if (n.props.visible)
-            nodes.push_back(n);
+            out.push_back(n);
     };
-    for (const LayerNode* n : animation_ops::ownLayers(m_state, track, frame))
-        take(*n);
-    return [nodes = std::move(nodes), canvas, maxSide, height, paper = m_state.background.paperColor()] {
-        return layerThumbnails(nodes, canvas, maxSide, height, paper);
+    if (!away)
+        for (const LayerNode* n : animation_ops::ownLayers(m_state, track, frame))
+            take(nodes, *n);  // copies sharing the tiles: they keep them in memory while the thumbnail is made
+    return [nodes = std::move(nodes), away, take, canvas, maxSide, height, paper = m_state.background.paperColor()] {
+        if (!away)
+            return layerThumbnails(nodes, canvas, maxSide, height, paper);
+        if (const QImage preview = away->previewImage(); !preview.isNull())
+            return previewThumbnail(preview, canvas, maxSide, paper);
+        std::vector<LayerNode> held;
+        for (const LayerNode& n : *away->read())
+            take(held, n);
+        return layerThumbnails(held, canvas, maxSide, height, paper);
     };
 }
 

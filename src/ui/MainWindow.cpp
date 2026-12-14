@@ -25,6 +25,7 @@
 #include "ui/KeysPage.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/document/UndoDisk.h"
+#include "core/animation/FrameStore.h"
 #include "ui/MemoryNotice.h"
 #include "ui/OptionsDialog.h"
 #include "ui/QuickBar.h"
@@ -151,6 +152,7 @@ MainWindow::MainWindow(QWidget* parent)
     if (!m_undoDisk->isOpen())
         qWarning().noquote() << "Undo steps stay in RAM: their folder can't be made or locked:" << AppOptions::undoFolder();
     Document::setUndoDisk(m_undoDisk);
+    startFrameStore();
     buildMemoryNotice();
     m_updateNotice = new UpdateNotice(this);
     buildPanels();
@@ -192,6 +194,30 @@ MainWindow::~MainWindow() {
     // The canvases' steps keep the store until they go with the tabs; no canvas made later is to use it.
     if (Document::undoDisk() == m_undoDisk)
         Document::setUndoDisk(nullptr);
+    if (FrameStore::shared() == m_frameStore)
+        FrameStore::setShared(nullptr);
+}
+
+// Runs left by a crash are deleted first: their files are scratch, never a recovery copy. A full disk keeps frames in memory,
+// and says so once.
+void MainWindow::startFrameStore() {
+    const QString root = AppOptions::frameStoreRoot(m_options->values());
+    FrameStore::removeLeftovers(root);
+    m_frameStore = std::make_shared<FrameStore>(root);
+    if (!m_frameStore->isOpen()) {
+        qWarning().noquote() << "Animation frames stay in RAM: their folder can't be made or locked:" << root;
+        showError(tr("The folder for animation frames can't be used, so they are kept in memory. Choose another folder for them in "
+                     "Options › Performance."));
+    }
+    connect(m_frameStore.get(), &FrameStore::diskFull, this, [this] {
+        showError(tr("The disk is full, so animation frames are kept in memory. Free some space, or choose another folder for "
+                     "them in Options › Performance."));
+    });
+    connect(m_frameStore.get(), &FrameStore::readFailed, this, [this] {
+        showError(tr("Some animation frames could not be read back from their files, and parts of them show as transparent. "
+                     "Saving those frames is refused, so the saved file keeps what it had."));
+    });
+    FrameStore::setShared(m_frameStore);
 }
 
 void MainWindow::buildPanels() {
@@ -609,6 +635,7 @@ void MainWindow::applyOptions() {
     const std::int64_t allowed = stroke_memory::allowedBytes();
     m_undoDisk->setLimits(AppOptions::undoDiskBytes(v), allowed > 0 ? std::int64_t(double(allowed) * Document::kUndoMemoryShare)
                                                                      : std::numeric_limits<std::int64_t>::max());
+    m_frameStore->setBudget(AppOptions::frameMemoryBytes(v));
     m_recovery->apply(v);
     m_toolPanel->parameters()->refreshSizeLimit();
     for (int i = 0; i < m_tabs->count(); ++i)

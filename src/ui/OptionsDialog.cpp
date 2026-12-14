@@ -285,6 +285,13 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     m_memory->setCurrentIndex(v.customMemory ? 1 : 0);
     showMemoryAmount();
     m_keepBrushesInMemory->setChecked(v.keepBrushesInMemory);
+    m_frameMemoryGBGiven = v.customFrameMemoryGB;
+    m_frameMemoryGBCustom = v.customFrameMemoryGB > 0.0
+                                ? v.customFrameMemoryGB
+                                : std::floor(AppOptions::automaticFrameMemoryGB() / kMemoryStepGB) * kMemoryStepGB;
+    m_frameMemory->setCurrentIndex(v.customFrameMemory ? 1 : 0);
+    showFrameMemoryAmount();
+    m_frameFolder->setText(QDir::toNativeSeparators(v.frameFolder));
     m_fitOnReset->setChecked(v.fitOnResetPosition);
     m_swapWheel->setChecked(v.swapWheelZoom);
     m_wheelAtCentre->setChecked(v.wheelZoomAtCentre);
@@ -437,6 +444,7 @@ QWidget* OptionsDialog::environmentPage() {
     layout->addWidget(help(tr("Canvases made or opened from now on keep this many; an open canvas keeps the number it was opened "
                               "with.")));
     buildUndoPlaceRows(layout);
+    buildFrameSection(page);  // next to the undo files' place, as its own folder is
 
     layout = addSection(page, tr("Stroke Timing"));
     m_strokeTiming = option(tr("Show stroke timing"), "strokeTimingCheck", false);
@@ -540,6 +548,60 @@ void OptionsDialog::buildMemorySection(QVBoxLayout* page) {
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &OptionsDialog::showMemoryInUse);
     timer->start(kMemoryInUseMs);
+}
+
+// The memory the frames of animations away from the playhead may keep whole, and the folder their files go to past it: the
+// Memory section's row and the recovery folder's, for these (decided 2026-12-13).
+void OptionsDialog::buildFrameSection(QVBoxLayout* page) {
+    QVBoxLayout* layout = addSection(page, tr("Animation Frames"));
+    auto* row = new QHBoxLayout;
+    row->addWidget(new QLabel(tr("Memory for frames:")));
+    m_frameMemory = new QComboBox;
+    m_frameMemory->setObjectName(QStringLiteral("frameMemoryCombo"));
+    m_frameMemory->addItem(tr("Automatic"));
+    m_frameMemory->addItem(tr("Custom"));
+    row->addWidget(m_frameMemory);
+    m_frameMemoryGB = new QDoubleSpinBox;
+    m_frameMemoryGB->setObjectName(QStringLiteral("frameMemorySpin"));
+    m_frameMemoryGB->setDecimals(1);
+    m_frameMemoryGB->setSingleStep(kMemoryStepGB);
+    m_frameMemoryGB->setRange(1.0, std::max(1.0, std::floor(AppOptions::machineMemoryGB() / kMemoryStepGB) * kMemoryStepGB));
+    m_frameMemoryGB->setSuffix(tr(" GB"));
+    row->addWidget(m_frameMemoryGB);
+    row->addStretch(1);
+    layout->addLayout(row);
+    layout->addWidget(help(tr("The frames of an animation away from the playhead stay whole in memory up to this. Past it, those "
+                              "used least recently are packed, and then written to disk. Automatic is a quarter of this "
+                              "computer's memory: %1 GB.")
+                               .arg(gb(AppOptions::automaticFrameMemoryGB()))));
+    row = new QHBoxLayout;
+    row->addWidget(new QLabel(tr("Folder for frames:")));
+    m_frameFolder = new QLineEdit;
+    m_frameFolder->setObjectName(QStringLiteral("frameFolderEdit"));
+    row->addWidget(m_frameFolder, 1);
+    m_frameFolderBrowse = new QPushButton(tr("Browse…"));
+    m_frameFolderBrowse->setObjectName(QStringLiteral("frameFolderBrowse"));
+    row->addWidget(m_frameFolderBrowse);
+    layout->addLayout(row);
+    layout->addWidget(help(tr("Where frames go past that memory while Doodlebold runs, with no limit on their size; they are "
+                              "deleted when it closes. Takes effect after Doodlebold restarts.")));
+    connect(m_frameMemory, &QComboBox::currentIndexChanged, this, [this] {
+        if (m_frameMemoryGB->isEnabled())
+            m_frameMemoryGBCustom = m_frameMemoryGB->value();  // leaving Custom: kept for coming back to it
+        showFrameMemoryAmount();
+    });
+    connect(m_frameFolderBrowse, &QPushButton::clicked, this, [this] {
+        const QString folder = QFileDialog::getExistingDirectory(this, tr("Folder for Frames"), m_frameFolder->text());
+        if (!folder.isEmpty())
+            m_frameFolder->setText(QDir::toNativeSeparators(folder));
+    });
+}
+
+// As showMemoryAmount, for the frames' memory.
+void OptionsDialog::showFrameMemoryAmount() {
+    const bool custom = m_frameMemory->currentIndex() == 1;
+    m_frameMemoryGB->setEnabled(custom);
+    m_frameMemoryGB->setValue(custom ? m_frameMemoryGBCustom : AppOptions::automaticFrameMemoryGB());
 }
 
 // Automatic shows its own amount, greyed; Custom the user's, or Automatic's rounded down to a step to start from.
@@ -743,6 +805,9 @@ AppOptions::Values OptionsDialog::values() const {
     v.customMemory = m_memory->currentIndex() == 1;
     v.customMemoryGB = v.customMemory ? m_memoryGB->value() : m_memoryGBGiven;
     v.keepBrushesInMemory = m_keepBrushesInMemory->isChecked();
+    v.customFrameMemory = m_frameMemory->currentIndex() == 1;
+    v.customFrameMemoryGB = v.customFrameMemory ? m_frameMemoryGB->value() : m_frameMemoryGBGiven;
+    v.frameFolder = QDir::fromNativeSeparators(m_frameFolder->text().trimmed());  // left empty: the default, once clamped
     v.fitOnResetPosition = m_fitOnReset->isChecked();
     v.swapWheelZoom = m_swapWheel->isChecked();
     v.wheelZoomAtCentre = m_wheelAtCentre->isChecked();

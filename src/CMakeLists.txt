@@ -26,8 +26,11 @@ add_library(doodlebold_core STATIC
   core/color/ColorAssetsStore.cpp core/color/ColorAssetsStore.h
   core/animation/Animation.cpp core/animation/Animation.h
   core/animation/AnimationOps.cpp core/animation/AnimationOps.h
+  core/animation/FrameLayers.cpp core/animation/FrameLayers.h
+  core/animation/FrameReadAhead.cpp core/animation/FrameReadAhead.h
+  core/animation/FrameStore.cpp core/animation/FrameStore.h
+  core/animation/FrameTileCodec.cpp core/animation/FrameTileCodec.h
   core/animation/AnimationVideo.cpp core/animation/AnimationVideo.h
-  core/animation/VideoPictureLoader.cpp core/animation/VideoPictureLoader.h
   core/document/Document.cpp core/document/Document.h
   core/document/DocumentCommands.cpp core/document/DocumentCommands.h
   core/document/UndoDisk.cpp core/document/UndoDisk.h
@@ -189,6 +192,7 @@ add_library(doodlebold_ui STATIC
   ui/JpegQualityDialog.cpp ui/JpegQualityDialog.h
   ui/NewCanvasDialog.cpp ui/NewCanvasDialog.h
   ui/CanvasSizeDialogs.cpp ui/CanvasSizeDialogs.h
+  ui/FrameProgress.cpp ui/FrameProgress.h
   ui/MemoryNotice.cpp ui/MemoryNotice.h
   ui/UpdateNotice.cpp ui/UpdateNotice.h
   ui/OptionsDialog.cpp ui/OptionsDialog.h ui/PluginQuestions.cpp ui/PluginQuestions.h

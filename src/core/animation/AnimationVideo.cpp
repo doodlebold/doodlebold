@@ -8,7 +8,6 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -204,17 +203,6 @@ QImage VideoFrames::picture(int index) {
     if (m_recent.size() > std::size_t(kMemoryPictures))
         m_recent.pop_back();
     return out;
-}
-
-QImage VideoFrames::smallPicture(int index, int height) const {
-    if (index < 0)
-        return {};
-    QImageReader reader(picturePath(index));
-    const QSize full = reader.size();
-    if (full.isEmpty())
-        return reader.read();
-    reader.setScaledSize(QSize(std::max(1, full.width() * height / full.height()), height));
-    return reader.read();
 }
 
 Result<QByteArray, QString> extractVideoSound(const FfmpegTools& tools, const QString& file) {

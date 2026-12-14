@@ -55,15 +55,13 @@ constexpr double kOffOpacity = 0.3;
 // Chosen by eye on the redesign's screenshots. The signs' own shapes are drawn in fractions of their box.
 constexpr Theme::PxF kSignPen = Theme::kGlyphStroke;
 // How far each sign sits inside its box, px at 100 % (component metrics): the lock, the chevron, the kind (across and up and
-// down), the speaker (the same), and the video sign's play triangle (from its middle back and half its height).
+// down) and the speaker (the same).
 constexpr Theme::Px kLockInset{2};        // component metric, described above
 constexpr Theme::Px kChevronInset{3};     // component metric, described above
 constexpr Theme::Px kKindInsetX{1};       // component metric, described above
 constexpr Theme::Px kKindInsetY{2};       // component metric, described above
 constexpr Theme::Px kSpeakerInsetX{2};    // component metric, described above
 constexpr Theme::Px kSpeakerInsetY{3};    // component metric, described above
-constexpr Theme::Px kPlayBack{2};         // component metric, described above
-constexpr Theme::Px kPlayHalf{3};         // component metric, described above
 
 }
 
@@ -286,7 +284,7 @@ void TrackHeaders::paintThumb(QPainter& p, const QRect& r, int track, TrackKind 
     p.drawRoundedRect(QRectF(r).adjusted(half, half, -half, -half), kThumbRadius, kThumbRadius);
 }
 
-// The track's kind, drawn: a frame (a picture's outline with a hill), a sound (bars of a waveform), the video (a play sign).
+// The track's kind, drawn: a frame (a picture's outline with a hill), a sound (bars of a waveform).
 void TrackHeaders::paintKind(QPainter& p, const QRect& r, TrackKind kind) const {
     const QRectF box = QRectF(r).adjusted(kKindInsetX, kKindInsetY, -kKindInsetX, -kKindInsetY);
     p.setPen(QPen(Theme::color(Token::TextMuted), kSignPen, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -308,17 +306,6 @@ void TrackHeaders::paintKind(QPainter& p, const QRect& r, TrackKind kind) const 
             const double x = box.left() + static_cast<double>(i) * step, h = box.height() * heights[i] / 2;
             p.drawLine(QPointF(x, box.center().y() - h), QPointF(x, box.center().y() + h));
         }
-        break;
-    }
-    case TrackKind::Video: {
-        p.drawRoundedRect(box, Theme::kRadiusXs, Theme::kRadiusXs);
-        QPainterPath play;
-        play.moveTo(box.center().x() - kPlayBack, box.center().y() - kPlayHalf);
-        play.lineTo(box.center().x() + kPlayHalf, box.center().y());
-        play.lineTo(box.center().x() - kPlayBack, box.center().y() + kPlayHalf);
-        play.closeSubpath();
-        p.setBrush(Theme::color(Token::TextMuted));
-        p.drawPath(play);
         break;
     }
     }

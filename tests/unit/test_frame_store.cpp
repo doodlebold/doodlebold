@@ -1,0 +1,887 @@
+#include "core/animation/FrameReadAhead.h"
+#include "core/animation/FrameStore.h"
+#include "core/animation/FrameTileCodec.h"
+#include "core/document/Document.h"
+#include "core/io/DoodleFormat.h"
+#include "core/io/FileIo.h"
+#include "core/io/FileLimits.h"
+#include "core/paint/StrokeMemory.h"
+#include "core/util/StrokesPainting.h"
+
+#include <QBuffer>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QtEndian>
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <future>
+#include <random>
+#include <thread>
+
+#include <gtest/gtest.h>
+
+using namespace doodlebold;
+
+namespace {
+
+constexpr QSize kCanvas(256, 256);  // 4 × 4 tiles
+
+// A layer painted in a different colour on each tile, with grain, as painting leaves it: no tile is an 8-bit one.
+LayerNode paintedLayer(LayerStack& stack, unsigned seed) {
+    LayerNode n = stack.makeRaster(QStringLiteral("painted"));
+    n.pixels = TiledImage(kCanvas);
+    std::mt19937 random(seed);
+    for (int ty = 0; ty < n.pixels.tilesY(); ++ty)
+        for (int tx = 0; tx < n.pixels.tilesX(); ++tx) {
+            Tile* t = n.pixels.writableTile(tx, ty);
+            for (Channel& v : t->px)
+                v = Channel(random() & 0xffffU);
+        }
+    return n;
+}
+
+// A layer as a video's picture comes in: every value an 8-bit one (v × 257).
+LayerNode pictureLayer(LayerStack& stack, unsigned seed) {
+    LayerNode n = stack.makeRaster(QStringLiteral("picture"));
+    QImage picture(kCanvas, QImage::Format_RGBA8888_Premultiplied);
+    std::mt19937 random(seed);
+    for (int y = 0; y < picture.height(); ++y)
+        for (int x = 0; x < picture.width(); ++x)
+            picture.setPixelColor(x, y, QColor(int(random() % 256), x % 256, y % 256));
+    n.pixels = TiledImage(kCanvas);
+    n.pixels.writeImage(picture, QPoint(0, 0));
+    return n;
+}
+
+bool sameTiles(const TiledImage& a, const TiledImage& b) {
+    if (a.tileCount() != b.tileCount())
+        return false;
+    for (const auto& [coord, tile] : a.tiles()) {
+        const Tile* other = b.tile(coord.x, coord.y);
+        if (!other || other->px != tile->px)
+            return false;
+    }
+    return true;
+}
+
+class FrameStoreTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        ASSERT_TRUE(m_root.isValid());
+        m_store = std::make_shared<FrameStore>(m_root.path());
+        ASSERT_TRUE(m_store->isOpen());
+        FrameStore::setShared(m_store);
+    }
+    void TearDown() override { FrameStore::setShared(nullptr); }
+
+    FrameHandle handleOf(std::vector<LayerNode> nodes) { return FrameLayers::make(std::move(nodes)); }
+
+    QTemporaryDir m_root;
+    std::shared_ptr<FrameStore> m_store;
+    LayerStack m_stack{kCanvas};
+};
+
+// Paints `color` over `area` of the current layer and records it as one undo step, as a brush stroke would.
+void paint(Document& doc, const QRect& area, const QColor& color) {
+    const LayerId id = doc.currentLayerId();
+    auto target = doc.paintTarget(id);
+    ASSERT_TRUE(target);
+    TiledImage* image = target.value();
+    TileMap before;
+    const QRect tiles = image->tileRange(area);
+    for (int ty = tiles.top(); ty <= tiles.bottom(); ++ty)
+        for (int tx = tiles.left(); tx <= tiles.right(); ++tx)
+            before[TileCoord{tx, ty}] = image->tileShared(tx, ty);
+    image->fill(area, color);
+    doc.notifyPixelsChanged(id, area);
+    doc.commitPixelEdit(id, before, QStringLiteral("Paint"));
+}
+
+constexpr int kFrames = 8;  // far enough that the last is out of the document's reach of frames it keeps near the playhead
+
+// A drawn animation of kFrames frames, each its own colour at the top left; the playhead on the first.
+void animation(Document& doc) {
+    for (int f = 0; f < kFrames; ++f) {
+        if (f > 0) {
+            ASSERT_TRUE(doc.newFrame());
+        }
+        paint(doc, QRect(0, 0, 10, 10), QColor::fromHsv(f * 40, 255, 255));
+    }
+    ASSERT_TRUE(doc.goToFrame(0));
+}
+
+const FrameHandle& frameHandle(const Document& doc, int frame) {
+    return doc.animation().track()->frames[static_cast<std::size_t>(frame)].layers;
+}
+
+}
+
+TEST(FrameTileCodec, AnEightBitTileComesBackToTheBit) {
+    LayerStack stack(kCanvas);
+    const LayerNode n = pictureLayer(stack, 1);
+    frame_codec::EightBitPacker packer(1);
+    for (const auto& [coord, tile] : n.pixels.tiles()) {
+        ASSERT_TRUE(frame_codec::isEightBit(*tile));
+        const std::vector<std::uint8_t>& packed = packer.pack(*tile);
+        ASSERT_FALSE(packed.empty());
+        Tile back(Tile::Unset{});
+        ASSERT_TRUE(frame_codec::unpackEightBit(packed.data(), packed.size(), back));
+        EXPECT_EQ(back.px, tile->px);
+    }
+}
+
+TEST(FrameTileCodec, APaintedTileIsNotAnEightBitOne) {
+    LayerStack stack(kCanvas);
+    const LayerNode n = paintedLayer(stack, 2);
+    EXPECT_FALSE(frame_codec::isEightBit(*n.pixels.tile(0, 0)));
+}
+
+TEST_F(FrameStoreTest, AFrameLetGoComesBackTheSame) {
+    std::vector<LayerNode> nodes;
+    nodes.push_back(paintedLayer(m_stack, 3));
+    const TiledImage original = nodes.front().pixels;
+    const FrameHandle handle = handleOf(std::move(nodes));
+    m_store->letGo(handle);
+    EXPECT_FALSE(handle->inMemory());
+    const FrameLease back = handle->read();
+    EXPECT_TRUE(handle->inMemory());
+    EXPECT_TRUE(sameTiles(back->front().pixels, original));
+    EXPECT_EQ(back->front().props, handle->read()->front().props);
+}
+
+TEST_F(FrameStoreTest, AFrameHeldStaysInMemoryWhenTheStoreLetsGo) {
+    std::vector<LayerNode> nodes;
+    nodes.push_back(paintedLayer(m_stack, 4));
+    const FrameHandle handle = handleOf(std::move(nodes));
+    const FrameLease held = handle->read();
+    m_store->letGo(handle);
+    EXPECT_TRUE(handle->inMemory());
+    EXPECT_EQ(handle->read(), held);  // the same layers, never a second copy
+}
+
+TEST_F(FrameStoreTest, ATileSharedByFramesIsPackedOnce) {
+    std::vector<LayerNode> one;
+    one.push_back(paintedLayer(m_stack, 5));
+    LayerNode copy = one.front();  // a duplicated frame: the same tiles
+    copy.props.id = m_stack.allocateId();
+    const FrameHandle first = handleOf(std::move(one));
+    m_store->waitForWork();
+    const std::int64_t packedOnce = m_store->packedBytes() + m_store->diskBytes();
+    std::vector<LayerNode> two;
+    two.push_back(std::move(copy));
+    const FrameHandle second = handleOf(std::move(two));
+    m_store->waitForWork();
+    EXPECT_EQ(m_store->packedBytes() + m_store->diskBytes(), packedOnce);
+    // Read back, both share their tiles again.
+    m_store->letGo(first);
+    m_store->letGo(second);
+    const FrameLease a = first->read();
+    const FrameLease b = second->read();
+    EXPECT_EQ(a->front().pixels.tileShared(1, 1), b->front().pixels.tileShared(1, 1));
+}
+
+TEST_F(FrameStoreTest, TheFramesUsedLeastRecentlyGoPastTheBudget) {
+    constexpr int kHandles = 6;
+    constexpr int kKept = 2;  // the budget holds two frames' tiles
+    m_store->setBudget(static_cast<std::int64_t>(kKept) * 16 * static_cast<std::int64_t>(sizeof(Tile)));
+    std::vector<FrameHandle> handles;
+    for (int i = 0; i < kHandles; ++i) {
+        std::vector<LayerNode> nodes;
+        nodes.push_back(paintedLayer(m_stack, 10 + unsigned(i)));
+        handles.push_back(handleOf(std::move(nodes)));
+    }
+    m_store->waitForWork();
+    EXPECT_LE(m_store->wholeBytes(), m_store->budget());
+    EXPECT_FALSE(handles.front()->inMemory());
+    EXPECT_TRUE(handles.back()->inMemory());
+}
+
+TEST_F(FrameStoreTest, PackedTilesPastTheirShareGoToDiskAndComeBack) {
+    m_store->setBudget(1);  // nothing kept whole, and no room for packed tiles in RAM
+    std::vector<LayerNode> nodes;
+    nodes.push_back(paintedLayer(m_stack, 20));
+    const TiledImage original = nodes.front().pixels;
+    const FrameHandle handle = handleOf(std::move(nodes));
+    m_store->waitForWork();
+    EXPECT_GT(m_store->diskBytes(), 0);
+    EXPECT_EQ(m_store->packedBytes(), 0);
+    EXPECT_FALSE(handle->inMemory());
+    EXPECT_TRUE(sameTiles(handle->read()->front().pixels, original));
+}
+
+TEST_F(FrameStoreTest, PicturesGoToDiskAsSoonAsTheyArePacked) {
+    std::vector<LayerNode> nodes;
+    nodes.push_back(pictureLayer(m_stack, 21));
+    const TiledImage original = nodes.front().pixels;
+    const FrameHandle handle = handleOf(std::move(nodes));
+    m_store->waitForWork();
+    EXPECT_GT(m_store->diskBytes(), 0);
+    EXPECT_EQ(m_store->packedBytes(), 0);
+    m_store->letGo(handle);
+    EXPECT_TRUE(sameTiles(handle->read()->front().pixels, original));
+}
+
+TEST_F(FrameStoreTest, AFrameGoneTakesItsFilesWithIt) {
+    std::vector<LayerNode> nodes;
+    nodes.push_back(pictureLayer(m_stack, 22));
+    FrameHandle handle = handleOf(std::move(nodes));
+    m_store->waitForWork();
+    ASSERT_GT(m_store->diskBytes(), 0);
+    handle.reset();
+    EXPECT_EQ(m_store->diskBytes(), 0);
+    EXPECT_TRUE(QDir(m_store->runFolder()).entryList(QDir::Files).filter(QStringLiteral(".pack")).isEmpty());
+}
+
+TEST_F(FrameStoreTest, AFullDiskKeepsTheFrameInMemoryAndSaysSoOnce) {
+    std::atomic<int> told{0};
+    QObject::connect(m_store.get(), &FrameStore::diskFull, [&told] { ++told; });
+    ASSERT_TRUE(QDir(m_store->runFolder()).removeRecursively());  // nowhere to write: as a full disk, the writes fail
+    std::vector<FrameHandle> handles;
+    for (unsigned i = 0; i < 2; ++i) {
+        std::vector<LayerNode> nodes;
+        nodes.push_back(pictureLayer(m_stack, 30 + i));
+        handles.push_back(handleOf(std::move(nodes)));
+    }
+    m_store->waitForWork();
+    EXPECT_EQ(m_store->diskBytes(), 0);
+    EXPECT_GT(m_store->packedBytes(), 0);
+    EXPECT_EQ(told, 1);
+    m_store->letGo(handles.front());
+    EXPECT_FALSE(handles.front()->inMemory());
+    EXPECT_TRUE(handles.front()->read());
+}
+
+TEST_F(FrameStoreTest, PaintingAFrameReadBackNeverChangesItsHandle) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    const FrameHandle last = frameHandle(doc, kFrames - 1);
+    m_store->letGo(last);
+    ASSERT_FALSE(last->inMemory());
+    ASSERT_TRUE(doc.goToFrame(kFrames - 1));
+    paint(doc, QRect(0, 0, 10, 10), Qt::black);
+    ASSERT_TRUE(doc.goToFrame(0));
+    ASSERT_TRUE(frameHandle(doc, kFrames - 1));
+    EXPECT_NE(frameHandle(doc, kFrames - 1), last);
+    const std::array<Channel, 4> was = last->read()->front().pixels.pixel(5, 5);
+    EXPECT_NE(was[0], 0);  // still its own colour, not the black painted over a copy
+    ASSERT_TRUE(doc.goToFrame(kFrames - 1));
+    EXPECT_EQ(doc.projection().pixel(5, 5), QColor(Qt::black).rgba());
+}
+
+TEST_F(FrameStoreTest, UndoReachesAFrameTheStoreLetGo) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    ASSERT_TRUE(doc.goToFrame(kFrames - 1));
+    const QRgb before = doc.projection().pixel(5, 5);
+    paint(doc, QRect(0, 0, 10, 10), Qt::black);
+    ASSERT_TRUE(doc.goToFrame(0));
+    m_store->letGo(frameHandle(doc, kFrames - 1));
+    ASSERT_FALSE(frameHandle(doc, kFrames - 1)->inMemory());
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(doc.currentFrame(), kFrames - 1);
+    EXPECT_EQ(doc.projection().pixel(5, 5), before);
+}
+
+TEST_F(FrameStoreTest, TheDocumentKeepsTheFramesNearThePlayheadInMemory) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    m_store->setBudget(1);
+    m_store->waitForWork();
+    doc.waitForReadAhead();
+    EXPECT_TRUE(frameHandle(doc, 1)->inMemory());
+    EXPECT_TRUE(frameHandle(doc, FrameStore::kNearFrames)->inMemory());
+    EXPECT_FALSE(frameHandle(doc, kFrames - 1)->inMemory());
+}
+
+TEST_F(FrameStoreTest, AFrameReadBackOnAnotherThreadIsSafe) {
+    std::vector<FrameHandle> handles;
+    for (unsigned i = 0; i < 4; ++i) {
+        std::vector<LayerNode> nodes;
+        nodes.push_back(paintedLayer(m_stack, 40 + i));
+        handles.push_back(handleOf(std::move(nodes)));
+    }
+    m_store->setBudget(1);
+    m_store->waitForWork();
+    std::atomic<int> read{0};
+    std::vector<std::thread> threads;
+    for (const FrameHandle& h : handles)
+        threads.emplace_back([&read, h] {
+            for (int i = 0; i < 4; ++i)
+                read += h->read()->front().pixels.tileCount() > 0;
+        });
+    for (std::thread& t : threads)
+        t.join();
+    EXPECT_EQ(read, 16);
+}
+
+TEST_F(FrameStoreTest, AFrameWhoseFilesAreDamagedIsToldOnceAndNeverSaved) {
+    std::atomic<int> told{0};
+    QObject::connect(m_store.get(), &FrameStore::readFailed, [&told] { ++told; });
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    m_store->setBudget(1);  // every packed tile to disk
+    m_store->waitForWork();
+    const FrameHandle last = frameHandle(doc, kFrames - 1);
+    ASSERT_FALSE(last->inMemory());
+    for (const QString& name : QDir(m_store->runFolder()).entryList({QStringLiteral("*.pack")}, QDir::Files)) {
+        QFile file(QDir(m_store->runFolder()).filePath(name));
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));  // as a damaged disk would leave it
+    }
+    EXPECT_TRUE(last->read());
+    EXPECT_TRUE(last->damaged());
+    EXPECT_EQ(told, 1);
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    const FileResult<> saved = DoodleFormat().write(doc.content(), buffer, {});
+    ASSERT_FALSE(saved);
+    EXPECT_TRUE(saved.error().detail.contains(QStringLiteral("of track \"%1\"").arg(doc.animation().track()->name)));
+    EXPECT_TRUE(saved.error().detail.contains(QStringLiteral("frame ")));
+    EXPECT_EQ(told, 1);  // once a run
+}
+
+namespace {
+
+constexpr int kVideoFrames = 32;  // 1080p pictures, 16 MB each kept whole: 512 MB in all
+constexpr QSize kVideoCanvas(1920, 1080);
+const QSize kBrushCanvas(16000, 16000);  // a canvas a big brush's estimate reaches hundreds of MB on
+
+// kVideoFrames frames of pictures, each tile its own, as a video's are; the playhead on the first, every frame packed.
+void videoAnimation(Document& doc, FrameStore& store) {
+    for (int f = 0; f < kVideoFrames; ++f) {
+        if (f > 0) {
+            ASSERT_TRUE(doc.newFrame());
+        }
+        QImage picture(kVideoCanvas, QImage::Format_RGBA8888_Premultiplied);
+        picture.fill(QColor::fromHsv(f * 10, 200, 200));
+        picture.setPixelColor(f, f, Qt::black);
+        TiledImage* target = doc.paintTarget(doc.currentLayerId()).value();
+        target->writeImage(picture, QPoint(0, 0));
+        for (const auto& [coord, tile] : target->tiles())
+            target->setTile(coord.x, coord.y, std::make_shared<Tile>(*tile));
+    }
+    ASSERT_TRUE(doc.goToFrame(0));
+    store.waitForWork();
+    doc.waitForReadAhead();
+}
+
+BrushSettings bigBrush() {
+    BrushSettings brush = defaultSettings(ToolType::Brush);
+    brush.size = BrushSettings::kMaxSize;
+    return brush;
+}
+
+std::int64_t estimateAt(int size) {
+    BrushSettings brush = bigBrush();
+    brush.size = size;
+    return stroke_memory::estimateBytes(brush, kBrushCanvas);
+}
+
+}
+
+// Frames give way to brushes (decided 2026-12-13): the frames kept whole that could go count as room for a brush, so a big brush
+// gets the size it would with no animation open. Checked on the store's own count rather than on what the process holds, which a
+// sanitizer's allocator inflates and never gives back (frame_store_bench shows the memory itself going).
+TEST_F(FrameStoreTest, FramesKeptWholeCountAsRoomForABigBrush) {
+    m_store->setBudget(std::int64_t(4) << 30);  // room to keep them all whole
+    Document doc(kVideoCanvas, Qt::white);
+    videoAnimation(doc, *m_store);
+    const std::int64_t frameBytes = 510 * std::int64_t(sizeof(Tile));  // a 1080p frame's tiles
+    // All but the frame in the stack and those the document keeps near the playhead.
+    EXPECT_GE(stroke_memory::givesWayBytes(), (kVideoFrames - 1 - FrameStore::kNearFrames) * frameBytes);
+    constexpr std::int64_t kRoom = std::int64_t(512) << 20;  // bytes free for the brush, the frames that can go aside
+    constexpr std::int64_t kSlack = std::int64_t(32) << 20;  // what the process holds wavers between two looks
+    stroke_memory::usableOverride() = stroke_memory::heldBytes() - stroke_memory::givesWayBytes() + kRoom;
+    const int withFrames = stroke_memory::sizeLimit(bigBrush(), kBrushCanvas).value_or(bigBrush().size);
+    const int alone = stroke_memory::largestSizeWithin(bigBrush(), kBrushCanvas, kRoom);  // as with nothing held
+    EXPECT_GE(estimateAt(withFrames), estimateAt(alone) - kSlack);
+    stroke_memory::usableOverride() = 0;
+}
+
+// A stroke that needs the room has the frames that can go let go of before it starts; those near the playhead stay, and the
+// others come back when next used.
+TEST_F(FrameStoreTest, ABigBrushLetsTheFarFramesGoAndTheyComeBack) {
+    m_store->setBudget(std::int64_t(4) << 30);
+    Document doc(kVideoCanvas, Qt::white);
+    videoAnimation(doc, *m_store);
+    stroke_memory::usableOverride() = stroke_memory::heldBytes();  // no room: the big brush needs the frames' memory
+    stroke_memory::makeRoomFor(bigBrush(), kBrushCanvas);  // as a stroke starts
+    EXPECT_FALSE(frameHandle(doc, kVideoFrames - 1)->inMemory());
+    EXPECT_TRUE(frameHandle(doc, 1)->inMemory());  // near the playhead
+    EXPECT_EQ(stroke_memory::givesWayBytes(), 0);
+    ASSERT_TRUE(doc.goToFrame(kVideoFrames - 1));  // comes back
+    EXPECT_EQ(doc.projection().pixel(100, 100), QColor::fromHsv((kVideoFrames - 1) * 10, 200, 200).rgba());
+    stroke_memory::usableOverride() = 0;
+}
+
+namespace {
+
+bool near(QColor a, QColor b) {
+    constexpr int kTolerance = 16;  // 8-bit steps: a preview is scaled down and drawn back up
+    return std::abs(a.red() - b.red()) <= kTolerance && std::abs(a.green() - b.green()) <= kTolerance &&
+           std::abs(a.blue() - b.blue()) <= kTolerance && std::abs(a.alpha() - b.alpha()) <= kTolerance;
+}
+
+QColor frameColour(int frame) {
+    return QColor::fromHsv(frame * 40, 255, 255);  // as animation() paints them
+}
+
+}
+
+TEST_F(FrameStoreTest, APreviewIsHalfTheCanvasCappedOnItsLongSide) {
+    std::vector<LayerNode> nodes;
+    nodes.push_back(paintedLayer(m_stack, 50));
+    const FrameHandle small = handleOf(std::move(nodes));
+    LayerStack wide(QSize(4000, 2000));
+    LayerNode n = wide.makeRaster(QStringLiteral("wide"));
+    n.pixels = TiledImage(QSize(4000, 2000));
+    n.pixels.fill(QRect(0, 0, 100, 100), Qt::red);
+    std::vector<LayerNode> wideNodes;
+    wideNodes.push_back(std::move(n));
+    const FrameHandle large = handleOf(std::move(wideNodes));
+    m_store->waitForWork();
+    EXPECT_EQ(small->previewImage().size(), QSize(128, 128));
+    EXPECT_EQ(large->previewImage().size(), QSize(FrameStore::kPreviewLongSide, FrameStore::kPreviewLongSide / 2));
+    EXPECT_GT(m_store->previewBytes(), 0);
+}
+
+TEST_F(FrameStoreTest, APreviewKeepsItsFramesTransparencyAndColours) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    m_store->waitForWork();
+    const QImage preview = frameHandle(doc, kFrames - 1)->previewImage();
+    ASSERT_FALSE(preview.isNull());
+    EXPECT_TRUE(near(preview.pixelColor(2, 2), frameColour(kFrames - 1)));
+    EXPECT_EQ(preview.pixelColor(100, 100).alpha(), 0);  // its track alone: transparent where nothing is drawn
+}
+
+TEST_F(FrameStoreTest, ACellOfAFrameOutOfMemoryComesFromItsPreview) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    const FrameHandle last = frameHandle(doc, kFrames - 1);
+    m_store->letGo(last);
+    constexpr int kCellHeight = 64;
+    const QImage cell = doc.cellThumbnail(0, kFrames - 1, kCellHeight);
+    EXPECT_FALSE(last->inMemory());  // not read back to make it
+    EXPECT_TRUE(near(cell.pixelColor(1, 1), frameColour(kFrames - 1)));
+    EXPECT_TRUE(near(cell.pixelColor(cell.width() - 2, cell.height() - 2), Qt::white));
+}
+
+TEST_F(FrameStoreTest, ScrubbingShowsPreviewsOfFramesOutOfMemoryAndReadsThemAtTheEnd) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    const FrameHandle last = frameHandle(doc, kFrames - 1);
+    m_store->letGo(last);
+    ASSERT_TRUE(doc.scrubTo(kFrames - 1));
+    EXPECT_EQ(doc.beat(), 0);  // the frames stay as they were
+    EXPECT_EQ(doc.shownBeat(), kFrames - 1);
+    EXPECT_TRUE(near(doc.displayImage().pixelColor(4, 4), frameColour(kFrames - 1)));
+    doc.endScrub();
+    EXPECT_EQ(doc.beat(), kFrames - 1);
+    EXPECT_EQ(doc.shownBeat(), kFrames - 1);
+    EXPECT_EQ(doc.displayImage().pixelColor(4, 4).rgba(), frameColour(kFrames - 1).rgba());
+}
+
+// A scrub's picture draws a faded track at its opacity over the tracks below, whether the track's frame is in memory (the upper
+// track's, at the playhead) or comes from its preview (the lower track's last frame, let go).
+TEST_F(FrameStoreTest, AScrubsPictureDrawsAFadedTrackAtItsOpacity) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    ASSERT_TRUE(doc.addTrack());  // over the first, one frame at beat 0 that stays to the end
+    paint(doc, QRect(0, 0, 4, 4), Qt::black);
+    constexpr int kHalf = 50;  // percent
+    ASSERT_TRUE(doc.setTrackOpacity(0, kHalf));
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    const FrameHandle last = doc.animation().tracks[0].frames[kFrames - 1].layers;
+    m_store->letGo(last);
+    ASSERT_TRUE(doc.scrubTo(kFrames - 1));
+    EXPECT_EQ(doc.beat(), 0);  // shown from the previews: the frame was out of memory (the read-ahead reads it back now)
+    const QImage picture = doc.displayImage();
+    const QColor colour = frameColour(kFrames - 1);
+    const auto halfOver = [](const QColor& top, const QColor& below) {
+        return QColor((top.red() + below.red()) / 2, (top.green() + below.green()) / 2, (top.blue() + below.blue()) / 2);
+    };
+    const QColor lower = halfOver(colour, Qt::white);  // the lower track's preview, half over the paper
+    EXPECT_TRUE(near(picture.pixelColor(6, 6), lower));
+    EXPECT_TRUE(near(picture.pixelColor(2, 2), halfOver(Qt::black, lower)));
+    EXPECT_TRUE(near(picture.pixelColor(100, 100), Qt::white));
+}
+
+TEST_F(FrameStoreTest, ScrubbingOverFramesInMemoryMovesThePlayheadAtOnce) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    ASSERT_TRUE(doc.scrubTo(FrameStore::kNearFrames));
+    EXPECT_EQ(doc.beat(), FrameStore::kNearFrames);
+    EXPECT_EQ(doc.displayImage().pixelColor(4, 4).rgba(), frameColour(FrameStore::kNearFrames).rgba());
+    doc.endScrub();
+    EXPECT_EQ(doc.beat(), FrameStore::kNearFrames);
+}
+
+namespace {
+
+// `frames` frames, each painted all over with grain of its own: distinct tiles, none shared.
+void grainyAnimation(Document& doc, int frames) {
+    for (int f = 0; f < frames; ++f) {
+        if (f > 0) {
+            ASSERT_TRUE(doc.newFrame());
+        }
+        TiledImage* target = doc.paintTarget(doc.currentLayerId()).value();
+        std::mt19937 random(static_cast<unsigned>(f));
+        for (int ty = 0; ty < target->tilesY(); ++ty)
+            for (int tx = 0; tx < target->tilesX(); ++tx)
+                for (Channel& v : target->writableTile(tx, ty)->px)
+                    v = Channel(random() & 0xffffU);
+    }
+    ASSERT_TRUE(doc.goToFrame(0));
+}
+
+std::vector<FrameHandle> handlesOf(const Document& doc) {
+    std::vector<FrameHandle> out;
+    for (const AnimationFrame& f : doc.animation().track()->frames)
+        out.push_back(f.layers);
+    return out;
+}
+
+}
+
+TEST_F(FrameStoreTest, AnEditOnEveryFrameTellsItsProgressFrameByFrame) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    std::vector<std::pair<int, int>> told;
+    ASSERT_TRUE(doc.reverseCanvas(true, [&told](int done, int total) {
+        told.emplace_back(done, total);
+        return true;
+    }));
+    ASSERT_EQ(told.size(), std::size_t(kFrames - 1));  // the frames away from the playhead
+    EXPECT_EQ(told.front(), std::pair(1, kFrames - 1));
+    EXPECT_EQ(told.back(), std::pair(kFrames - 1, kFrames - 1));
+    ASSERT_TRUE(doc.goToFrame(kFrames - 1));
+    EXPECT_EQ(doc.projection().pixelColor(kCanvas.width() - 5, 5).rgba(), frameColour(kFrames - 1).rgba());  // flipped
+}
+
+TEST_F(FrameStoreTest, CancellingAnEditOnEveryFrameLeavesTheCanvasAsItWas) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    const std::vector<FrameHandle> before = handlesOf(doc);
+    const int steps = doc.undoStack()->count();
+    constexpr int kStopAt = 3;
+    const EditResult<> rotated = doc.rotateCanvas(true, [](int done, int) { return done < kStopAt; });
+    ASSERT_FALSE(rotated);
+    EXPECT_EQ(rotated.error(), EditError::Cancelled);
+    EXPECT_EQ(handlesOf(doc), before);  // every frame as it was, the same handles
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+    EXPECT_EQ(doc.projection().pixelColor(5, 5).rgba(), frameColour(0).rgba());
+}
+
+TEST_F(FrameStoreTest, AnEditOnEveryFrameOfALongAnimationStaysWithinTheBudget) {
+    constexpr int kLongFrames = 40;
+    const std::int64_t frameBytes = 16 * std::int64_t(sizeof(Tile));  // kCanvas: 4 × 4 tiles
+    const std::int64_t budget = 4 * frameBytes;
+    // Kept whole besides the budget: the frames waiting to be packed, those the document keeps near the playhead, and the one
+    // being edited.
+    const std::int64_t slack = (4 + 2 * FrameStore::kNearFrames + 2) * frameBytes;
+    Document doc(kCanvas, Qt::white);
+    grainyAnimation(doc, kLongFrames);
+    m_store->setBudget(budget);
+    m_store->waitForWork();
+    std::int64_t most = 0;
+    ASSERT_TRUE(doc.reverseCanvas(false, [&](int, int) {
+        most = std::max(most, m_store->wholeBytes());
+        return true;
+    }));
+    EXPECT_LE(most, budget + slack);
+    m_store->waitForWork();
+    EXPECT_LE(m_store->wholeBytes(), budget + slack);
+}
+
+TEST_F(FrameStoreTest, TheReadAheadHoldsWhatIsWantedAndLetsGoOfTheRest) {
+    std::vector<FrameHandle> handles;
+    for (unsigned i = 0; i < 3; ++i) {
+        std::vector<LayerNode> nodes;
+        nodes.push_back(paintedLayer(m_stack, 60 + i));
+        handles.push_back(handleOf(std::move(nodes)));
+    }
+    m_store->setBudget(1);
+    for (const FrameHandle& h : handles)
+        m_store->letGo(h);
+    FrameReadAhead ahead;
+    ahead.want({handles[0], handles[2]});
+    ahead.waitUntilRead();
+    EXPECT_TRUE(handles[0]->inMemory());
+    EXPECT_FALSE(handles[1]->inMemory());
+    EXPECT_TRUE(handles[2]->inMemory());
+    ahead.want({handles[2]});
+    EXPECT_FALSE(handles[0]->inMemory());  // let go of: the store keeps nothing past its budget
+    EXPECT_TRUE(handles[2]->inMemory());
+}
+
+TEST_F(FrameStoreTest, PlayingReadsTheBeatsAheadOfThePlayheadAndLetsGoAfter) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    m_store->setBudget(1);
+    m_store->waitForWork();
+    doc.waitForReadAhead();
+    ASSERT_FALSE(frameHandle(doc, kFrames - 1)->inMemory());  // past the frames near the playhead
+    doc.setPlaying(true);
+    doc.waitForReadAhead();
+    for (int f = 1; f < kFrames; ++f)
+        EXPECT_TRUE(frameHandle(doc, f)->inMemory()) << f;  // all within FrameReadAhead::kPlayAhead beats
+    doc.setPlaying(false);
+    doc.waitForReadAhead();
+    EXPECT_FALSE(frameHandle(doc, kFrames - 1)->inMemory());
+    EXPECT_TRUE(frameHandle(doc, 1)->inMemory());
+}
+
+TEST_F(FrameStoreTest, ABeatShownFromPreviewsGetsItsFramesAsTheyArrive) {
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    m_store->setBudget(1);
+    m_store->waitForWork();
+    doc.waitForReadAhead();
+    ASSERT_FALSE(frameHandle(doc, kFrames - 1)->inMemory());
+    ASSERT_TRUE(doc.scrubTo(kFrames - 1));  // as playback does when a beat's frames aren't read yet
+    EXPECT_EQ(doc.beat(), 0);
+    doc.waitForReadAhead();  // the read-ahead reads the shown beat's frames first; they take the previews' place
+    EXPECT_EQ(doc.beat(), kFrames - 1);
+    EXPECT_EQ(doc.shownBeat(), kFrames - 1);
+    EXPECT_EQ(doc.displayImage().pixelColor(4, 4).rgba(), frameColour(kFrames - 1).rgba());
+}
+
+namespace {
+
+std::uint32_t versionOf(const QByteArray& file) {
+    constexpr int kVersionAt = 8;  // after the magic
+    std::uint32_t v = 0;
+    std::memcpy(&v, file.constData() + kVersionAt, sizeof v);
+    return qFromLittleEndian(v);
+}
+
+QByteArray savedBytes(const DocumentContent& content) {
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    EXPECT_TRUE(DoodleFormat().write(content, buffer, {}));
+    return buffer.data();
+}
+
+DocumentContent opened(const QByteArray& bytes) {
+    QBuffer buffer;
+    buffer.setData(bytes);
+    buffer.open(QIODevice::ReadOnly);
+    auto read = DoodleFormat().read(buffer);
+    EXPECT_TRUE(read);
+    return read ? read.value().content : DocumentContent{};
+}
+
+// An animation of `frames` frames whose layers are pictures, as from a video (8-bit tiles); the playhead on the first.
+void pictureAnimation(Document& doc, int frames, LayerStack& stack) {
+    for (int f = 0; f < frames; ++f) {
+        if (f > 0) {
+            ASSERT_TRUE(doc.newFrame());
+        }
+        TiledImage* target = doc.paintTarget(doc.currentLayerId()).value();
+        *target = pictureLayer(stack, 70 + unsigned(f)).pixels;
+    }
+    ASSERT_TRUE(doc.goToFrame(0));
+}
+
+TiledImage framePixels(const DocumentContent& content, int frame) {
+    return content.state.animation.tracks.front().frames[static_cast<std::size_t>(frame)].layers->read()->front().pixels;
+}
+
+}
+
+TEST_F(FrameStoreTest, AnAnimationOfPicturesSavesInTheSmallerCodecAndComesBackTheSame) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, 3, m_stack);
+    const QByteArray file = savedBytes(doc.content());
+    EXPECT_EQ(versionOf(file), DoodleFormat::kEightBitVersion);
+    const DocumentContent back = opened(file);
+    for (int f = 1; f < 3; ++f)
+        EXPECT_TRUE(sameTiles(framePixels(back, f), framePixels(doc.content(), f))) << f;
+}
+
+TEST_F(FrameStoreTest, OnlyAnAnimationWithPicturesTakesTheNewVersion) {
+    Document drawn(kCanvas, Qt::white);
+    grainyAnimation(drawn, 3);
+    EXPECT_EQ(versionOf(savedBytes(drawn.content())), DoodleFormat::kAnimationVersion);
+    Document picture(kCanvas, Qt::white);  // an ordinary picture made of 8-bit tiles, as one opened from a PNG
+    *picture.paintTarget(picture.currentLayerId()).value() = pictureLayer(m_stack, 80).pixels;
+    EXPECT_EQ(versionOf(savedBytes(picture.content())), DoodleFormat::kVersion);
+}
+
+TEST_F(FrameStoreTest, AFileOpensWithItsAwayFramesReadOnlyWhenNeeded) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, 4, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("a.doodle"));
+    ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));
+    const auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    const DocumentContent& content = loaded.value().content;
+    const FrameHandle& away = content.state.animation.tracks.front().frames[3].layers;
+    ASSERT_TRUE(away);
+    EXPECT_FALSE(away->inMemory());  // still in the file
+    EXPECT_TRUE(away->hasDrawing());
+    EXPECT_TRUE(sameTiles(away->read()->front().pixels, framePixels(doc.content(), 3)));
+    EXPECT_FALSE(away->damaged());
+}
+
+TEST_F(FrameStoreTest, SavingOverTheOpenFileKeepsEveryFrameTheUndoStepsHoldToo) {
+    Document original(kCanvas, Qt::white);
+    pictureAnimation(original, 4, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("b.doodle"));
+    ASSERT_TRUE(io::saveFile(original.content(), path, DoodleFormat()));
+    auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    Document doc(std::move(loaded.value().content));
+    ASSERT_TRUE(doc.deleteFrames({3}));  // only the undo step holds it now, never read
+    ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));  // over the file it waits in
+    ASSERT_TRUE(doc.undo());
+    const FrameHandle& back = doc.animation().track()->frames[3].layers;
+    ASSERT_TRUE(back);
+    EXPECT_TRUE(sameTiles(back->read()->front().pixels, framePixels(original.content(), 3)));
+    EXPECT_FALSE(back->damaged());
+}
+
+// A Save while a stroke paints reads the frames waiting in the file, on the thread that will end the stroke: it mustn't wait for
+// the store's writer, which waits for that stroke's end.
+TEST_F(FrameStoreTest, SavingDuringAStrokeNeverWaitsForItsEnd) {
+    constexpr auto kHangsAfter = std::chrono::seconds(20);  // a save of these few small frames takes milliseconds
+    Document original(kCanvas, Qt::white);
+    pictureAnimation(original, kFrames, m_stack);  // more frames waiting than FrameStore::kJobsAhead
+    const QString path = m_root.filePath(QStringLiteral("stroke.doodle"));
+    ASSERT_TRUE(io::saveFile(original.content(), path, DoodleFormat()));
+    auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    const DocumentContent content = loaded.value().content;
+    std::promise<bool> saved;
+    std::future<bool> result = saved.get_future();
+    std::atomic<bool> strokeEnded{false};  // by the painter, or by the test to free a save that waited
+    std::thread painter([&] {
+        strokes_painting::began();
+        saved.set_value(bool(io::saveFile(content, path, DoodleFormat())));
+        if (!strokeEnded.exchange(true))
+            strokes_painting::ended();
+    });
+    const bool finished = result.wait_for(kHangsAfter) == std::future_status::ready;
+    if (!finished && !strokeEnded.exchange(true))
+        strokes_painting::ended();
+    painter.join();
+    ASSERT_TRUE(finished) << "the save waited for the stroke's end";
+    EXPECT_TRUE(result.get());
+}
+
+TEST_F(FrameStoreTest, AFrameWhoseFileChangedSinceOpeningIsDamaged) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, 4, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("c.doodle"));
+    ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));
+    const auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    QFile changed(path);
+    ASSERT_TRUE(changed.open(QIODevice::WriteOnly | QIODevice::Truncate));  // another program writes over it
+    changed.write("not the canvas any more");
+    changed.close();
+    const FrameHandle& away = loaded.value().content.state.animation.tracks.front().frames[3].layers;
+    (void)away->read();
+    EXPECT_TRUE(away->damaged());
+}
+
+namespace {
+
+constexpr int kPictures = 6;
+
+// A video's picture as the cache gives it: canvas-sized, a colour of its own.
+QImage videoPicture(int index) {
+    QImage picture(kCanvas, QImage::Format_RGBA8888_Premultiplied);
+    picture.fill(QColor::fromHsv(index * 50, 220, 220));
+    return picture;
+}
+
+animation_ops::PictureTrack pictureTrack() {
+    animation_ops::PictureTrack spec;
+    spec.name = QStringLiteral("walk");
+    spec.pictureName = QStringLiteral("walk.mp4");
+    spec.pictures = kPictures;
+    spec.opacity = 40;
+    return spec;
+}
+
+}
+
+TEST_F(FrameStoreTest, AddVideoMakesADrawnTrackOfPlainRasterFrames) {
+    Document doc(kCanvas, Qt::white);
+    paint(doc, QRect(0, 0, 10, 10), Qt::red);
+    const auto added = doc.addPictureTrack(pictureTrack(), videoPicture);
+    ASSERT_TRUE(added);
+    const Animation& a = doc.animation();
+    ASSERT_EQ(a.trackCount(), 2);
+    const AnimationTrack& video = a.tracks.front();  // under the drawings
+    EXPECT_EQ(video.name, QStringLiteral("walk"));
+    EXPECT_TRUE(video.isDrawn());
+    ASSERT_EQ(video.frameCount(), kPictures);
+    EXPECT_EQ(a.currentTrack, 1);  // the drawings stay current
+    const FrameNodes& layers = *video.frames[3].layers->read();
+    ASSERT_EQ(layers.size(), 1u);  // the picture alone: a layer to draw on is added where one is drawn
+    EXPECT_EQ(layers[0].props.kind, LayerKind::Raster);
+    EXPECT_EQ(layers[0].props.name, QStringLiteral("walk.mp4 · 4"));
+    EXPECT_EQ(layers[0].props.opacity, 40);
+    EXPECT_EQ(QColor::fromRgba64(layers[0].pixels.pixel(5, 5)[0], layers[0].pixels.pixel(5, 5)[1], layers[0].pixels.pixel(5, 5)[2]).rgb(),
+              videoPicture(3).pixelColor(5, 5).rgb());
+    EXPECT_EQ(video.frames[3].current, layers[0].props.id);
+    m_store->waitForWork();
+    EXPECT_TRUE(video.frames[kPictures - 1].layers->previewImage().width() > 0);  // in the store, packed and previewed
+    ASSERT_TRUE(doc.undo());
+    EXPECT_TRUE(doc.animation().tracks.empty());  // a picture again, as before
+}
+
+TEST_F(FrameStoreTest, AddVideoTakesItsSoundAndCanBeCancelled) {
+    Document doc(kCanvas, Qt::white);
+    animation_ops::PictureTrack spec = pictureTrack();
+    SoundClip clip;
+    clip.name = QStringLiteral("walk.wav");
+    clip.data = std::make_shared<const QByteArray>(QByteArray(16, '\0'));
+    clip.seconds = 1.0;
+    spec.sound = clip;
+    const int steps = doc.undoStack()->count();
+    constexpr int kStopAt = 2;
+    const auto stopped = doc.addPictureTrack(spec, videoPicture, [](int done, int) { return done < kStopAt; });
+    ASSERT_FALSE(stopped);
+    EXPECT_EQ(stopped.error(), EditError::Cancelled);
+    EXPECT_TRUE(doc.animation().tracks.empty());  // as it was: a picture
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+    ASSERT_TRUE(doc.addPictureTrack(spec, videoPicture));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);  // the track and its sound, one step
+    ASSERT_EQ(doc.animation().sounds.size(), 1u);
+    EXPECT_EQ(doc.animation().sounds.front().name, QStringLiteral("walk.wav"));
+}
+
+// A frame's file moved away while it waits in it, then back: the frame shows without its pixels meanwhile, and comes whole once
+// the file is there again (the failed read isn't kept).
+TEST_F(FrameStoreTest, AFrameWhoseFileWasAwayReadsItAgainOnceItIsBack) {
+    Document doc(kCanvas, Qt::white);
+    pictureAnimation(doc, 4, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("d.doodle"));
+    ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));
+    const auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    const FrameHandle& away = loaded.value().content.state.animation.tracks.front().frames[3].layers;
+    const QString aside = path + QStringLiteral(".aside");
+    ASSERT_TRUE(QFile::rename(path, aside));
+    EXPECT_TRUE(away->read()->front().pixels.isEmpty());
+    EXPECT_TRUE(away->damaged());
+    ASSERT_TRUE(QFile::rename(aside, path));
+    EXPECT_TRUE(sameTiles(away->read()->front().pixels, framePixels(doc.content(), 3)));
+    EXPECT_FALSE(away->damaged());
+}
+
+TEST_F(FrameStoreTest, AddVideoPastTheFilesLayerLimitIsRefused) {
+    Document doc(kCanvas, Qt::white);
+    animation_ops::PictureTrack spec = pictureTrack();
+    spec.pictures = file_limits::kMaxLayers;  // a layer a picture, with the canvas's own: past the limit
+    const auto refused = doc.addPictureTrack(spec, [](int) { return QImage(); });
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error(), EditError::TooManyLayers);
+    EXPECT_TRUE(doc.animation().tracks.empty());
+}

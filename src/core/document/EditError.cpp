@@ -40,6 +40,11 @@ QString describe(EditError e) {
     case EditError::CanvasSizeOutOfRange:
         return QCoreApplication::translate("EditError", "Canvases are 1 to %1 pixels wide and high.").arg(kMaxCanvasSide);
     case EditError::FilterFailed: return QCoreApplication::translate("EditError", "The plugin's filter failed, so the layer is as it was.");
+    case EditError::Cancelled: return QCoreApplication::translate("EditError", "Cancelled: the canvas is as it was.");
+    case EditError::TooManyLayers:
+        return QCoreApplication::translate("EditError", "That would make more layers than a file holds (%1): add a shorter part of the "
+                                                        "video, or at a lower frame rate.")
+            .arg(file_limits::kMaxLayers);
     }
     return {};
 }

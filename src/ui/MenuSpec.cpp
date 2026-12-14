@@ -109,7 +109,6 @@ constexpr Entry kCanvas[] = {
     cmd("canvas.deleteFrame", "Delete Frame"),
     sep(),
     cmd("canvas.addVideo", "Add Video…"),
-    cmd("canvas.removeVideo", "Remove Video"),
     sep(),
     cmd("canvas.keepOnlyFrame", "Keep Only This Frame…"),
 };

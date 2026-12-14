@@ -13,6 +13,7 @@
 #include "ui/NewCanvasDialog.h"
 
 #include <QFileDialog>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -308,8 +309,25 @@ bool FileController::write(Document* doc, const QString& path, const DocumentFor
     return true;
 }
 
+// A stroke paints into the layers' tiles on threads of its own, and the frame store waits for its end before packing, so a save
+// can't take the canvas in the middle of one: asked for during a stroke, it starts when the pen lifts, as a recovery copy waits.
+// False if the canvas was closed meanwhile.
+bool FileController::waitForStroke(Document* doc) {
+    const QPointer<Document> canvas(doc);
+    if (!canvas || !canvas->isPainting())
+        return bool(canvas);
+    QEventLoop untilLifted;
+    connect(canvas, &Document::paintingChanged, &untilLifted, [&untilLifted](bool painting) {
+        if (!painting)
+            untilLifted.quit();
+    });
+    connect(canvas, &QObject::destroyed, &untilLifted, &QEventLoop::quit);
+    untilLifted.exec();
+    return canvas && !canvas->isPainting();
+}
+
 bool FileController::save(Document* doc) {
-    if (!doc)
+    if (!waitForStroke(doc))
         return false;
     const DocumentFormat* format = doc->filePath().isEmpty() ? nullptr : m_registry.forPath(doc->filePath(), true);
     if (!format)
@@ -322,7 +340,7 @@ bool FileController::save(Document* doc) {
 }
 
 bool FileController::saveAs(Document* doc) {
-    if (!doc)
+    if (!waitForStroke(doc))
         return false;
     const DocumentFormat* chosen = nullptr;
     const QString asked = askSavePath(doc, &chosen);
@@ -350,7 +368,7 @@ bool FileController::saveAs(Document* doc) {
 }
 
 bool FileController::exportAs(Document* doc, const DocumentFormat& format) {
-    if (!doc)
+    if (!waitForStroke(doc))
         return false;
     const QString base = QFileInfo(doc->displayName()).completeBaseName();
     const QString dir = doc->filePath().isEmpty() ? lastDirectory() : QFileInfo(doc->filePath()).absolutePath();

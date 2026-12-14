@@ -70,21 +70,6 @@ int Animation::indexOfTrack(int id) const {
     return -1;
 }
 
-int Animation::videoTrack() const {
-    for (std::size_t i = 0; i < tracks.size(); ++i)
-        if (tracks[i].kind == TrackKind::Video)
-            return static_cast<int>(i);
-    return -1;
-}
-
-int Animation::videoPictureAt(int atBeat) const {
-    const int t = videoTrack();
-    if (t < 0 || tracks[static_cast<std::size_t>(t)].frames.empty())
-        return -1;
-    const AnimationTrack& track = tracks[static_cast<std::size_t>(t)];
-    return track.frames[static_cast<std::size_t>(track.frameAtBeat(atBeat))].picture;
-}
-
 bool Animation::heard(const SoundClip& clip) const {
     const int t = indexOfTrack(clip.track);
     return !clip.muted && (t < 0 || !tracks[static_cast<std::size_t>(t)].hidden);
@@ -102,11 +87,6 @@ int Animation::playFirst() const {
 double Animation::gainOf(const SoundClip& clip) const {
     const int t = indexOfTrack(clip.track);
     return t < 0 ? 1.0 : double(tracks[static_cast<std::size_t>(t)].volume) / AnimationTrack::kFullVolume;
-}
-
-bool Animation::videoShown() const {
-    const int t = videoTrack();
-    return video && (t < 0 || !tracks[static_cast<std::size_t>(t)].hidden);
 }
 
 bool Animation::lockedLayer(LayerId topLevel) const {

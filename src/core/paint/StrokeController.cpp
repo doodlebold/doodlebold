@@ -69,6 +69,7 @@ EditResult<> StrokeController::begin(const InputSample& first, const QColor& col
 void StrokeController::fitToMemory() {
     m_stopped = false;
     m_engine.waitUntilRetired();  // the last stroke's records are freed before this one counts what it may use
+    stroke_memory::makeRoomFor(m_settings, m_target->size());  // animation frames give way, before the stroke and never in it
     if (const std::optional<int> size = stroke_memory::sizeLimit(m_settings, m_target->size())) {
         emit m_doc->strokeLimited(m_settings.size, *size);
         m_settings.size = *size;

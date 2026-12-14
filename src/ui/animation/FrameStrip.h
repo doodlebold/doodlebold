@@ -25,9 +25,9 @@ struct SoundPeaks;
 
 // The timeline's lanes, drawn in one widget inside a scroll area: one lane per track, the top track on top. A frames track's
 // frames are cells as wide as their beats, with a thumbnail and their beat numbers under them; a sound track's lane holds its
-// clips; the video track's frames are cells showing their video pictures. The playhead's beat is lit across the lanes; past a
+// clips; a video's frames are frames like any other. The playhead's beat is lit across the lanes; past a
 // track's end a faint bar shows that its last frame stays.
-// - Click a frame (a video frame too) to go to it (its track becomes the current one); Ctrl+click adds or removes a frame of
+// - Click a frame to go to it (its track becomes the current one); Ctrl+click adds or removes a frame of
 //   any track, Shift+click selects up to it along its track; Ctrl+A selects every frame of the current track.
 // - Drag from anywhere but a frame or clip (the margins, the beat numbers, between the lanes) for a selection box: it picks
 //   every frame and clip it touches, on every track. Drag one of the selected frames or clips to move them all: each track's
@@ -49,8 +49,8 @@ public:
     // smaller.
     static constexpr Theme::Px kCellHeight{64};  // component metric: a frame's cell at full height
     static constexpr Theme::Px kLabelHeight{16};  // px, the beats' labels under the frames (20 before the compacting) (component metric)
-    static constexpr Theme::Px kVideoLaneHeight{44};  // a sound or video track's lane (component metric)
-    static constexpr Theme::Px kClipInset = Theme::kSpace1;  // a clip's or video picture's space from its lane's edges
+    static constexpr Theme::Px kSoundLaneHeight{44};  // a sound track's lane (component metric)
+    static constexpr Theme::Px kClipInset = Theme::kSpace1;  // a clip's space from its lane's edges
     static constexpr Theme::Px kEdgeGrip{7};  // component metric: the trim handle's width
     static constexpr Theme::Px kMinBeatWidth{8};  // component metric: the narrowest zoom
     // Where the zoom and the tracks' height start, at every start of Doodlebold (they aren't kept): a design choice,
@@ -85,13 +85,8 @@ public:
 
     void setDocument(Document* doc);
     Document* document() const { return m_doc.data(); }
-    // A video picture for the video track's cells, from the timeline's cache, kVideoLaneHeight * 2 high (a null image: none, or
-    // not read yet).
-    void setVideoPictures(std::function<QImage(int index)> pictures);
     // A clip's waveform, when it has been measured (nullptr: not yet, or it can't be).
     void setSoundPeaks(PeaksSource peaks);
-    // The video's pictures have been read (or the video changed): the lane asks for them again.
-    void videoPicturesChanged();
 
     int beatWidth() const { return m_beatWidth; }
     // The lanes' heights in percent of their full size (kMinLaneScale … 100): smaller shows more tracks.
@@ -141,18 +136,17 @@ public:
     QRect slotRect(int track) const;
     int trackAtY(int y) const;  // the track whose slot is at y; -1 if none
     QRect cellRect(int track, int frame) const;
-    int cellHeightOf(int track) const;  // a frames track's cells are taller than the video's
+    int cellHeightOf(int track) const;
     bool collapsed(int track) const;    // folded to a thin lane (TimelineView::collapsed)
     // The beats' labels under the frames as frames ("12f") or time ("0.50s").
     void setShowTime(bool asTime);
-    // The thumbnail already made of what a track shows at the playhead (its frame's, or the video's picture); a null image
+    // The thumbnail already made of what a track shows at the playhead (its frame's); a null image
     // when there is none yet. For the track headers' rows.
     QImage shownThumbnail(int track) const;
     QRect cellRect(int frame) const;  // the current track's
     QRect labelRect(int track, int frame) const;
     QRect labelRect(int frame) const;
     QRect soundRect(int id) const;
-    QRect videoLaneRect() const;  // the video track's lane; empty without a video
     Cell cellAt(const QPoint& pos) const;
     int frameAt(const QPoint& pos) const { return cellAt(pos).frame; }
     bool onRightEdge(int track, int frame, const QPoint& pos) const;
@@ -214,7 +208,7 @@ private:
 
     int trackCount() const;
     int currentTrack() const;
-    bool hasCells(int track) const;  // a frames track or the video's
+    bool hasCells(int track) const;  // a frames track
     const std::vector<int>& starts(int track) const;
     TrackKind kindOf(int track) const;
     void placeFrames();
@@ -264,14 +258,15 @@ private:
     void paintDropMark(QPainter& p);
     void paintLoading(QPainter& p, const QRect& r);
     QImage thumbnail(int track, int frame);
-    QImage videoThumbnail(int index);
     void makeNextThumbnail();
     void makeThumbnailAway(int id, Cell cell);
-    void thumbnailMade(int id, Cell cell, quint64 key, const QImage& image, int generation);
+    void thumbnailMade(int id, Cell cell, quint64 key, const QImage& image, int generation,
+                       const std::weak_ptr<const FrameLayers>& handle);
     quint64 contentKey(int track, int frame) const;
+    // A track's frame's handle when the frame is away from the playhead; null at the playhead or without layers.
+    FrameHandle awayHandle(int track, int frame) const;
 
     QPointer<Document> m_doc;
-    std::function<QImage(int)> m_videoPictures;
     PeaksSource m_peaks;
     int m_beatWidth = kDefaultBeatWidth;
     int m_laneScale = kDefaultLaneScale;
@@ -308,12 +303,12 @@ private:
     struct Thumb {
         quint64 key = 0;
         QImage image;
+        // The handle of the away frame it was made of (contentKey keys it by its address): held weakly, it keeps the address
+        // from being used again by another handle while the thumbnail is kept.
+        std::weak_ptr<const FrameLayers> handle;
     };
     std::map<int, Thumb> m_thumbs;     // by frame id
     std::vector<Cell> m_wanted;        // cells whose thumbnail is out of date, painted last
-    std::map<int, QImage> m_videoThumbs;          // by picture, the lane's height
-    std::optional<VideoReference> m_thumbsVideo;  // the video they are of
-    std::vector<int> m_wantedVideo;    // pictures not read yet
     std::set<int> m_wantedSet;         // their frame ids
     QTimer m_thumbTimer;
     QTimer m_spinTimer;

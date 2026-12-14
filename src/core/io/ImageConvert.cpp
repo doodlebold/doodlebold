@@ -1,5 +1,6 @@
 #include "core/io/ImageConvert.h"
 
+#include "core/animation/AnimationOps.h"
 #include "core/layers/Compositor.h"
 #include "core/util/ParallelFor.h"
 
@@ -112,7 +113,8 @@ std::optional<TiledImage> layerWithin(file_limits::DecodeBudget& budget, const Q
 }
 
 QImage flattenedPicture(const DocumentContent& content, bool keepAlpha) {
-    const LayerStack& stack = content.state.layers;
+    // An animation's beat as the canvas shows it: a faded track's layers in a folder at its opacity (the same stack otherwise).
+    const LayerStack stack = animation_ops::beatStack(content.state, content.state.animation.beat);
     const bool alpha = keepAlpha && hasTransparentBackground(content);
     TiledImage flat;
     if (alpha) {

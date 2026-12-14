@@ -31,6 +31,7 @@
 #include <QToolButton>
 #include <QDropEvent>
 #include <QFile>
+#include <QTimer>
 #include <QImage>
 #include <QMenuBar>
 #include <QMimeData>
@@ -796,6 +797,23 @@ TEST(JpegQualityDialogTest, ManyQuickChangesGiveOneUpToDateResult) {
     io::JpegSettings s;
     s.quality = 40;
     EXPECT_EQ(dlg.compression().fileSize, io::encodeJpeg(canvas, s).value().size());
+}
+
+// Save asked for during a stroke starts when the pen lifts: the stroke paints into the layers' tiles on threads of its own.
+TEST_F(FileUiTest, SavingDuringAStrokeStartsWhenThePenLifts) {
+    Document* d = paintedDocument();
+    files->saveAnswer = path("stroke.doodle");
+    files->saveFormat = QStringLiteral("doodle");
+    d->setPainting(true);
+    bool waited = false;
+    QTimer::singleShot(0, d, [&] {
+        waited = !QFile::exists(path("stroke.doodle"));
+        d->setPainting(false);  // the pen lifts
+    });
+    ASSERT_TRUE(files->save(d));
+    EXPECT_TRUE(waited);
+    EXPECT_TRUE(QFile::exists(path("stroke.doodle")));
+    EXPECT_FALSE(d->isModified());
 }
 
 TEST_F(FileUiTest, NewCanvasFromTheDialog) {

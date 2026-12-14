@@ -11,6 +11,7 @@
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/FileController.h"
+#include "ui/FrameProgress.h"
 #include "ui/MenuSpec.h"
 #include "ui/EffectController.h"
 #include "core/effects/EffectSettings.h"
@@ -177,7 +178,6 @@ bool MainWindow::isEnabled(Enable e) const {
     case Enable::SeveralLayers: return d && d->frameLayerCount() > 1;
     case Enable::Recording: return d && d->isRecording();
     case Enable::SeveralFrames: return d && d->animation().isAnimation();
-    case Enable::Video: return d && d->animation().video.has_value();
     case Enable::Deletable: return d && (d->frameLayerCount() > 1 || d->maskTarget());  // the mask goes, not the layer
     }
     return false;
@@ -294,13 +294,42 @@ void MainWindow::registerEditCommands() {
 
 void MainWindow::registerCanvasCommands() {
     bind("canvas.background.specify", [this] { specifyBackgroundColor(); });
-    bind("canvas.flipH", [this] { withLayer([this](Document* d, LayerId) { report(d->reverseCanvas(true)); }); });
-    bind("canvas.flipV", [this] { withLayer([this](Document* d, LayerId) { report(d->reverseCanvas(false)); }); });
+    bind("canvas.flipH", [this] {
+        withLayer([this](Document* d, LayerId) {
+            report(withFrameProgress(this, tr("Flip Horizontal"), [d](const auto& p) { return d->reverseCanvas(true, p); }));
+        });
+    });
+    bind("canvas.flipV", [this] {
+        withLayer([this](Document* d, LayerId) {
+            report(withFrameProgress(this, tr("Flip Vertical"), [d](const auto& p) { return d->reverseCanvas(false, p); }));
+        });
+    });
     bind("canvas.size", [this] { withLayer([this](Document* d, LayerId) { report(askCanvasSize(*d, this)); }); }, Enable::Document);
     bind("canvas.imageSize", [this] { withLayer([this](Document* d, LayerId) { report(askImageSize(*d, this)); }); }, Enable::Document);
-    bind("canvas.trim", [this] { withLayer([this](Document* d, LayerId) { report(d->trimCanvas()); }); }, Enable::Selection);
-    bind("canvas.rotateCCW", [this] { withLayer([this](Document* d, LayerId) { report(d->rotateCanvas(false)); }); }, Enable::Document);
-    bind("canvas.rotateCW", [this] { withLayer([this](Document* d, LayerId) { report(d->rotateCanvas(true)); }); }, Enable::Document);
+    bind(
+        "canvas.trim",
+        [this] {
+            withLayer([this](Document* d, LayerId) {
+                report(withFrameProgress(this, tr("Trim to Selection"), [d](const auto& p) { return d->trimCanvas(p); }));
+            });
+        },
+        Enable::Selection);
+    bind(
+        "canvas.rotateCCW",
+        [this] {
+            withLayer([this](Document* d, LayerId) {
+                report(withFrameProgress(this, tr("Rotate 90° Left"), [d](const auto& p) { return d->rotateCanvas(false, p); }));
+            });
+        },
+        Enable::Document);
+    bind(
+        "canvas.rotateCW",
+        [this] {
+            withLayer([this](Document* d, LayerId) {
+                report(withFrameProgress(this, tr("Rotate 90° Right"), [d](const auto& p) { return d->rotateCanvas(true, p); }));
+            });
+        },
+        Enable::Document);
     for (const auto& entry : kBackgrounds)
         bind(entry.id, [this, mode = entry.mode] { setCanvasBackground(mode); });
 }

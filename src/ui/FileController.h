@@ -44,6 +44,7 @@ public:
     void newDocumentFromPicture(QImage picture);
     void open();
     bool openFile(const QString& path);
+    // Each, asked for during a stroke, starts when the pen lifts (waitForStroke).
     bool save(Document* doc);
     bool saveAs(Document* doc);
     bool exportAs(Document* doc, const DocumentFormat& format);
@@ -81,6 +82,7 @@ protected:
 
 private:
     void rememberOptions(Document* doc, const ExportOptions& options);
+    bool waitForStroke(Document* doc);
     bool write(Document* doc, const QString& path, const DocumentFormat& format, const ExportOptions& options, bool saving);
     void addRecent(const QString& path);
     QString lastDirectory() const;

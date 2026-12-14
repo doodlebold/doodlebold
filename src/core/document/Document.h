@@ -27,6 +27,7 @@ class TimelapseRecorder;
 class Document;
 class TileEditCommand;
 class UndoDisk;
+class FrameReadAhead;
 
 // One open canvas. Document is the coordinator, not the place for rules: layer operations live in LayerOps, compositing in
 // Compositor/Projection, brushes in core/brush. It applies an operation to a copy of its state, installs the result,
@@ -91,8 +92,8 @@ public:
     void setMaskTarget(bool mask);
 
     const QImage& projection() { return m_projection.image(m_state.layers); }
-    // What the canvas shows: the projection, or with an animation's onion skins or video under the current frame's own
-    // layers, a second composite with them in. Only for showing: picking a colour or anything a tool reads uses projection().
+    // What the canvas shows: the projection, or with an animation's onion skins under the current frame's own layers, a second
+    // composite with them in; or a scrub's previews (scrubTo). Only for showing: picking a colour or anything a tool reads uses projection().
     // A valid `area` brings only its tiles up to date (Projection::image).
     const QImage& displayImage(const QRect& area = QRect());
     // The display for a view zoomed out by 2^level, when nothing underlays the layers (Projection::reducedImage).
@@ -104,7 +105,9 @@ public:
     void showStrokeBlocks(LayerId layer, int level, std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> blocks,
                           const QRect& area);
     void clearStrokeBlocks() { m_projection.clearStrokeBlocks(); }
-    bool hasUnderlay() const { return m_videoNode.has_value() || !m_onions.empty(); }
+    // Whether the canvas shows more than its layers composited as they are: onion skins, a scrub's previews, or a faded track
+    // (AnimationTrack::kFullOpacity), which composites its layers in a folder of their own.
+    bool hasUnderlay() const { return !m_onions.empty() || !m_scrubPicture.isNull() || m_fadedTracks; }
 
     QUndoStack* undoStack() { return &m_undo; }
     // Undo/redo, refused while a stroke runs (the brush is painting into the current tree).
@@ -144,7 +147,7 @@ public:
     void captureStrokeFrame();
     void dropStrokeFrames();
 
-    // The animation (AnimationOps.h). Tracks, frames, holds, sound clips and the video are undo steps; moving
+    // The animation (AnimationOps.h). Tracks, frames, holds and sound clips are undo steps; moving
     // the playhead, choosing a track and the timeline's view (onion skins) are not. The frame methods act on the current track.
     const Animation& animation() const { return m_state.animation; }
     int frameCount() const { return m_state.animation.frameCount(); }
@@ -154,6 +157,12 @@ public:
     EditResult<> goToFrame(int frame);
     EditResult<> goToBeat(int beat);
     EditResult<> goToCell(int track, int frame);
+    // The playhead dragged along the ruler. A beat whose frames are all in memory is gone to at once (goToBeat); one with a frame
+    // the frame store let go of shows from the frames' previews (FrameLayers::previewImage), its track over the lower ones,
+    // until endScrub() goes to it and reads them. Not undo steps.
+    EditResult<> scrubTo(int beat);
+    void endScrub();
+    int shownBeat() const { return m_scrubBeat >= 0 ? m_scrubBeat : beat(); }  // the beat the canvas shows
     EditResult<int> newFrame();
     EditResult<int> duplicateFrames(const std::vector<int>& frames);
     EditResult<> deleteFrames(const std::vector<int>& frames);
@@ -183,6 +192,8 @@ public:
     EditResult<> setTrackLocked(int track, bool locked);
     // Consecutive calls with the same non-zero mergeKey are one undo step (the volume slider's drag).
     EditResult<> setTrackVolume(int track, int volume, int mergeKey = 0);
+    // The same for a drawn track's opacity (its slider's drag).
+    EditResult<> setTrackOpacity(int track, int opacity, int mergeKey = 0);
     EditResult<> clearFrames(const std::vector<int>& frames);
     EditResult<> setPlayback(double fps, bool loop);
     EditResult<int> addSound(SoundClip clip);
@@ -192,20 +203,22 @@ public:
     EditResult<> placeSounds(const std::vector<animation_ops::SoundPlace>& places, int mergeKey = 0);
     EditResult<> removeSounds(const std::vector<int>& ids);
     EditResult<> setSoundMuted(int id, bool muted);
-    // Add Video: with `follow` the drawings follow the video (its rate, and frames up to its length).
-    EditResult<> setVideo(const VideoReference& video, bool follow);
-    EditResult<> removeVideo();
-    // Consecutive calls with the same non-zero mergeKey are one undo step (the opacity slider's drag).
-    EditResult<> setVideoOpacity(int opacity, int mergeKey = 0);
+    // Add Video with its pictures read (animation_ops::addPictureTrack): one undo step, which `progress` can stop.
+    EditResult<int> addPictureTrack(const animation_ops::PictureTrack& spec, const std::function<QImage(int)>& picture,
+                                    const animation_ops::FrameProgress& progress = {});
+    // A file from before a video's pictures were frames: what is left to put in (DocumentContent::olderVideo), once. Then the
+    // pictures put in (animation_ops::putOlderPictures; null pictures where they couldn't be read): part of opening the file, so
+    // no undo step and no change to save.
+    std::optional<OlderVideo> takeOlderVideo() { return std::exchange(m_olderVideo, std::nullopt); }
+    void putOlderPictures(const OlderVideo& older, const std::function<QImage(int)>& picture,
+                          const animation_ops::FrameProgress& progress = {});
     void setTimelineView(const TimelineView& view);
-    // While the animation plays, the onion skins are left out.
+    // While the animation plays, the onion skins are left out, and the frames of the beats coming next are read ahead.
     void setPlaying(bool playing);
+    // Until the frames the read-ahead wants are read and their arrival handled, for tests and benches.
+    void waitForReadAhead();
     bool isPlaying() const { return m_playing; }
-    // The video picture under the current frame (canvas sized), from the timeline's cache; a null image: none.
-    // `tiles`, when given, is the picture as tiles already (read on another thread), so it isn't converted here.
-    void setVideoPicture(const QImage& picture, std::shared_ptr<const TiledImage> tiles = {});
-    // Frame `frame` of the current track composited as the canvas shows it there without onion skins or video: with the other
-    // tracks.
+    // Frame `frame` of the current track composited as the canvas shows it there without onion skins: with the other tracks.
     QImage framePicture(int frame) const;
     // The same, quickly and roughly (each layer's thumbnail drawn at its opacity, blend modes left out), `height` pixels high.
     QImage cellThumbnail(int track, int frame, int height) const;
@@ -224,12 +237,16 @@ public:
     EditResult<> transferDown(LayerId id);   // Move Painting to Layer Below
     EditResult<LayerId> mergeVisible();      // Merge Visible Layers
     EditResult<LayerId> flattenImage();      // Flatten Image
-    EditResult<> reverseCanvas(bool horizontal);  // Flip Canvas Horizontal / Vertical
-    EditResult<> trimCanvas();                    // Trim Canvas by Selection (the canvas size changes: canvasResized)
-    EditResult<> rotateCanvas(bool clockwise);    // Rotate Canvas 90deg. CW / CCW (the sides swap)
+    // The edits on every frame of an animation take `progress`, told after each frame away from the playhead, which can stop
+    // them (animation_ops::onEveryFrame): a stopped one fails with Cancelled and leaves the canvas as it was.
+    using FrameProgress = animation_ops::FrameProgress;
+    EditResult<> reverseCanvas(bool horizontal, const FrameProgress& progress = {});  // Flip Canvas Horizontal / Vertical
+    // Trim Canvas by Selection (the canvas size changes: canvasResized)
+    EditResult<> trimCanvas(const FrameProgress& progress = {});
+    EditResult<> rotateCanvas(bool clockwise, const FrameProgress& progress = {});  // Rotate Canvas 90deg. CW / CCW (the sides swap)
     // Canvas Size (`anchor`: the side or corner that stays put) and Image Size, on every animation frame too (LayerOps.h).
-    EditResult<> resizeCanvas(const QSize& size, Qt::Alignment anchor);
-    EditResult<> scaleImage(const QSize& size, transform::ScaleFilter filter);
+    EditResult<> resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress = {});
+    EditResult<> scaleImage(const QSize& size, transform::ScaleFilter filter, const FrameProgress& progress = {});
     EditResult<> moveLayer(LayerId id, LayerId parent, int index);
     EditResult<> moveLayers(const std::vector<LayerId>& ids, LayerId parent, int index);
     EditResult<> moveLayersExactly(const std::vector<LayerId>& ids, const QPoint& offset);
@@ -321,8 +338,9 @@ signals:
     void modifiedChanged(bool modified);
     void displayNameChanged(const QString& name);
     void recordingChanged();
-    void animationChanged();      // frames, holds, sounds, video or the timeline's view
+    void animationChanged();      // frames, holds, sounds or the timeline's view
     void currentFrameChanged(int frame);  // the current track's frame, the playhead or the current track changed
+    void shownBeatChanged();              // the beat the canvas shows (a scrub showing previews) changed
     // A stroke's brush was kept to `used` instead of `chosen` to fit the memory there is, or it ran out and stopped partway at
     // `size` (StrokeController; sizes in tenths of a pixel, as BrushSettings').
     void strokeLimited(int chosen, int used);
@@ -331,11 +349,16 @@ signals:
 private:
     template <typename Op> EditResult<> movePlayhead(Op&& op);
     bool trackLocked(LayerId id) const;
-    // A layer of a hidden track's frame, where an undone stroke's pixels go back without showing the track.
-    LayerNode* restoreHidden(LayerId id);
+    // An undone stroke's pixels put back on a layer of a hidden track's frame, without showing the track: the frame gets a new
+    // handle with them. False if no hidden track's frame has the layer.
+    bool restoreHidden(LayerId id, const TileMap& tiles);
     // Runs `op` on a copy of the state; on success installs the copy and pushes one undo step.
     template <typename Op> auto apply(const QString& text, Op&& op, int mergeKey = 0, LayerId mergeLayer = kNoLayer);
     void installState(DocumentState s);
+    void readAhead();
+    void framesArrived();
+    bool inMemoryAt(int beat) const;
+    QImage previewPicture(int beat) const;
     void invalidate(const QRect& rect);
     void pushUndo(QUndoCommand* command);
     void keepUndoWithinMemory();
@@ -351,13 +374,14 @@ private:
     static int s_untitledCounter;
     DocumentState m_state;
     Projection m_projection;
-    Projection m_display;                 // with the onion skins and video, while there are any
+    Projection m_display;                 // with the onion skins and the faded tracks, while there are any
     std::vector<LayerNode> m_onions;
-    std::optional<LayerNode> m_videoNode;
-    std::pair<qint64, int> m_videoNodeKey{0, -1};  // the picture and opacity m_videoNode is of
-    std::shared_ptr<const TiledImage> m_videoTiles;
-    quint64 m_underlayKey = 0;  // the video picture and onion skins m_display was last composited with
-    QImage m_videoPicture;
+    bool m_fadedTracks = false;           // a shown drawn track below full opacity
+    quint64 m_underlayKey = 0;  // the onion skins and tracks' opacities m_display was last composited with
+    std::unique_ptr<FrameReadAhead> m_readAhead;  // holds the frames near the playhead, and ahead of it while playing (readAhead)
+    std::optional<OlderVideo> m_olderVideo;  // from the file, until the program puts its pictures in (takeOlderVideo)
+    int m_scrubBeat = -1;                   // while a scrub shows previews: its beat
+    QImage m_scrubPicture;                  // and what it shows
     bool m_playing = false;
     QUndoStack m_undo;
     ViewState m_view;

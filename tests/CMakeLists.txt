@@ -61,6 +61,8 @@ add_executable(doodlebold_unit_tests
   unit/test_doodle_format.cpp
   unit/test_file_limits.cpp
   unit/test_animation.cpp
+  unit/test_frame_layers.cpp
+  unit/test_frame_store.cpp
   unit/test_animation_video.cpp
   unit/test_image_formats.cpp
   unit/test_layer_commands.cpp
@@ -81,6 +83,8 @@ add_executable(doodlebold_unit_tests
   unit/FfmpegTestSupport.h
 )
 target_link_libraries(doodlebold_unit_tests PRIVATE doodlebold_core doodlebold_miniz GTest::gtest_main)
+# Qt's messages to stderr, not journald: StderrLogging.cpp says why.
+target_sources(doodlebold_unit_tests PRIVATE unit/StderrLogging.cpp)
 # The thread sanitizer can't see Qt's thread joins without it: TsanClockJoin.cpp says why.
 if(DOODLEBOLD_SANITIZE MATCHES "thread" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(doodlebold_unit_tests PRIVATE TsanClockJoin.cpp)
@@ -213,6 +217,10 @@ if(DOODLEBOLD_BUILD_BENCHES)
   doodlebold_set_warnings(doodlebold_stroke_speed_bench)
   add_test(NAME stroke_speed_small_tips COMMAND doodlebold_stroke_speed_bench ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pen-sample.jsonl --small-tips)
   set_tests_properties(stroke_speed_small_tips PROPERTIES LABELS speed-budget RUN_SERIAL TRUE)
+
+  add_executable(doodlebold_frame_store_bench unit/frame_store_bench.cpp)
+  target_link_libraries(doodlebold_frame_store_bench PRIVATE doodlebold_core)
+  doodlebold_set_warnings(doodlebold_frame_store_bench)
 
   # Renders one reference case to a PNG, by hand.
   add_executable(doodlebold_stamp_survey unit/stamp_survey.cpp)

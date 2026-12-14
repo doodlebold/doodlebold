@@ -4,6 +4,7 @@
 #include "core/document/LayerOps.h"
 #include "core/io/FileLimits.h"
 #include "ui/ButtonTips.h"
+#include "ui/FrameProgress.h"
 #include "ui/Components.h"
 #include "ui/Theme.h"
 
@@ -235,14 +236,16 @@ EditResult<> askCanvasSize(Document& doc, QWidget* parent) {
     CanvasSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), parent);
     if (dialog.exec() != QDialog::Accepted)
         return EditResult<>::failure(EditError::NoChange);
-    return doc.resizeCanvas(dialog.newSize(), dialog.anchor());
+    return withFrameProgress(parent, CanvasSizeDialog::tr("Canvas Size"),
+                             [&](const Document::FrameProgress& p) { return doc.resizeCanvas(dialog.newSize(), dialog.anchor(), p); });
 }
 
 EditResult<> askImageSize(Document& doc, QWidget* parent) {
     ImageSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), parent);
     if (dialog.exec() != QDialog::Accepted)
         return EditResult<>::failure(EditError::NoChange);
-    return doc.scaleImage(dialog.newSize(), dialog.filter());
+    return withFrameProgress(parent, ImageSizeDialog::tr("Image Size"),
+                             [&](const Document::FrameProgress& p) { return doc.scaleImage(dialog.newSize(), dialog.filter(), p); });
 }
 
 CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, QWidget* parent)

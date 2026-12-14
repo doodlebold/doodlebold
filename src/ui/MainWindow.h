@@ -29,6 +29,7 @@ namespace doodlebold {
 
 class BrushResourceLibrary;
 class UndoDisk;
+class FrameStore;
 class ColorAssets;
 class ColumnDivider;
 class ColorAssetsStore;
@@ -77,6 +78,7 @@ public:
     AnimationController* animation() const { return m_animation; }
     RecoveryController* recovery() const { return m_recovery; }
     UndoDisk* undoDisk() const { return m_undoDisk.get(); }
+    FrameStore* frameStore() const { return m_frameStore.get(); }
 
     // The action of a menu entry or key command by its id in MenuSpec ("file.new", "tool.pencil"); null if there is no
     // such command.
@@ -133,8 +135,7 @@ private:
         SeveralLayers,
         Deletable,
         Recording,
-        SeveralFrames,
-        Video
+        SeveralFrames
     };
     struct Binding {
         std::function<void()> run;
@@ -187,6 +188,7 @@ private:
     void applyOptions();
     // Edit › Options…; `atMemory` opens it on Options › Performance › Memory.
     void showOptions(bool atMemory = false);
+    void startFrameStore();
     void buildMemoryNotice();
     void applyPanelVisibility();
     void bindColorPanel();
@@ -266,6 +268,9 @@ private:
     RecoveryController* m_recovery = nullptr;
     // The undo steps kept on disk, in AppOptions::undoFolder(). The canvases' steps share it, so it goes with the last of them.
     std::shared_ptr<UndoDisk> m_undoDisk;
+    // The animation frames kept out of memory (AppOptions::frameStoreRoot), as the frames' handles share it. Its folder is the
+    // one chosen when the program started.
+    std::shared_ptr<FrameStore> m_frameStore;
     MemoryNotice* m_memoryNotice = nullptr;
     UpdateNotice* m_updateNotice = nullptr;
     QHash<QString, Binding> m_bindings;

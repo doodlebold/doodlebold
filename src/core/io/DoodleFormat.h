@@ -31,9 +31,18 @@ public:
     // canvas-wide ones or a version 23 file's, become the own layers of the frame at the playhead.
     // A frame on Hold Always carries "holdAlways", which older readers leave out, reading it as its plain "hold".
     static constexpr std::uint32_t kAnimationVersion = 22;
+    // An animation some of whose tiles are 8-bit ones (a picture from a video) is written as this version, as 22 but with those
+    // tiles in a smaller codec (DoodleFormat.cpp's Codec::EightBitPlanes): about 40 % smaller for video. 0.1.4 can't open it.
+    // An ordinary picture never uses it, and keeps version 10 and the codecs it has (decided 2026-12-13).
+    static constexpr std::uint32_t kEightBitVersion = 24;
     static constexpr std::uint32_t kTrackSharedVersion = 23;
     static constexpr std::uint32_t kFramesTracksVersion = 21;
     static constexpr std::uint32_t kOneTrackVersion = 20;
+
+    // With a frame store, an animation's frames away from the playhead are read from the file when first needed (opening on
+    // demand). This reads into the store every frame still waiting in the file at `path`, so the file can be moved, deleted or
+    // written over: a frame read once never reads its file again. Saving over the file does it itself.
+    static void readFramesWaitingIn(const QString& path);
 
     QString id() const override { return QStringLiteral("doodle"); }
     QString name() const override { return QCoreApplication::translate("DoodleFormat", "Doodlebold canvas"); }

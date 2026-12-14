@@ -90,7 +90,6 @@ void MainWindow::registerAnimationCommands() {
     bind("canvas.duplicateFrame", [this] { m_animation->duplicateFrames(false); });
     bind("canvas.deleteFrame", [this] { m_animation->deleteFrames(false); }, Enable::SeveralFrames);
     bind("canvas.addVideo", [this] { m_animation->addVideo(); });
-    bind("canvas.removeVideo", [this] { m_animation->removeVideo(); }, Enable::Video);
     bind("canvas.keepOnlyFrame", [this] { m_animation->keepOnlyThisFrame(); }, Enable::SeveralFrames);
     bind("file.newFromVideo", [this] { m_animation->newFromVideo(); }, Enable::Always);
     bind("file.exportVideo", [this] { m_animation->exportVideo(); });

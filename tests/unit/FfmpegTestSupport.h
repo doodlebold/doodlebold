@@ -2,6 +2,7 @@
 
 #include "core/ffmpeg/ExternalProcess.h"
 #include "core/ffmpeg/Ffmpeg.h"
+#include "core/util/AppIdentity.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -15,10 +16,18 @@ namespace doodlebold::test {
 
 inline const std::optional<FfmpegTools>& systemFfmpeg() {
     static const std::optional<FfmpegTools> tools = [] {
-        const auto found = FfmpegLocator::locate({}, {});
+        // The PATH's FFmpeg is run only once the user says yes (FfmpegLocator::locate); the tests say yes for this machine's.
+        const auto found = FfmpegLocator::locate({}, {}, FfmpegLocator::onPath());
         return found.ok() ? std::optional<FfmpegTools>(found.value()) : std::nullopt;
     }();
     return tools;
+}
+
+// For a test that has the program find FFmpeg itself (TimelapseController::tools): says yes, in the tests' own settings, to the
+// FFmpeg on the PATH, as the user does once in the program's "Use FFmpeg from the PATH?" question, which otherwise waits for an
+// answer no one gives offscreen. The key is TimelapseController's kFfmpegApprovedKey.
+inline void approvePathFfmpegForTheProgram() {
+    app_identity::settings().setValue(QStringLiteral("ffmpeg/approvedOnPath"), FfmpegLocator::onPath());
 }
 
 // What ffprobe says about a written file.

@@ -5,6 +5,7 @@
 #include "ui/animation/TrackLabels.h"
 #include "core/util/AppIdentity.h"
 #include "ui/Theme.h"
+#include "ui/ValueBar.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimeRuler.h"
 #include "ui/animation/TrackHeaders.h"
@@ -284,22 +285,6 @@ private:
 TimelinePanel::TimelinePanel(QWidget* parent)
     : QWidget(parent), m_strip(new FrameStrip), m_headers(new TrackHeaders(m_strip, this)), m_scroll(new QScrollArea(this)) {
     setObjectName(QStringLiteral("timelinePanel"));
-    m_videoBar = new QWidget(this);
-    m_videoText = new QLabel(m_videoBar);
-    m_videoText->setObjectName(QStringLiteral("timelineVideoText"));
-    m_videoStatus = new QLabel(m_videoBar);
-    m_videoStatus->setProperty("role", "hint");
-    // The video's name and how far its pictures are read can be long: they are cut short rather than widen the window.
-    m_videoText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    m_videoStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto* videoRow = new QHBoxLayout(m_videoBar);
-    videoRow->setContentsMargins(0, 0, 0, 0);
-    videoRow->addWidget(m_videoText);
-    videoRow->addWidget(m_videoStatus);
-    videoRow->addStretch(1);
-    m_videoGroup = makeVideoGroup();
-    m_videoGroup->setParent(m_videoBar);
-    videoRow->addWidget(m_videoGroup);
 
     m_scroll->setObjectName(QStringLiteral("timelineScroll"));
     m_scroll->setWidget(m_strip);
@@ -333,7 +318,6 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(kRowGap);
     layout->addWidget(makeTopBar());
-    layout->addWidget(m_videoBar);
     layout->addLayout(lanes, 1);
     layout->addWidget(makeBottomBar());
 
@@ -832,27 +816,6 @@ QWidget* TimelinePanel::makeZoom() {
     return box;
 }
 
-QWidget* TimelinePanel::makeVideoGroup() {
-    auto* box = new QWidget(this);
-    box->setObjectName(QStringLiteral("timelineVideoGroup"));
-    auto* row = new QHBoxLayout(box);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(kBarGap);
-    row->addWidget(new QLabel(tr("Opacity"), box));
-    m_videoOpacity = new QSlider(Qt::Horizontal, box);
-    m_videoOpacity->setObjectName(QStringLiteral("timelineVideoOpacity"));
-    m_videoOpacity->setRange(0, 100);
-    m_videoOpacity->setFixedWidth(kSliderWidth);
-    m_videoOpacity->setToolTip(tr("The video's opacity under the frames"));
-    connect(m_videoOpacity, &QSlider::sliderPressed, this, [this] { m_opacityKey = nextOpacityKey(); });
-    connect(m_videoOpacity, &QSlider::valueChanged, this, [this](int value) {
-        if (m_doc && m_doc->animation().video && m_doc->animation().video->opacity != value)
-            (void)m_doc->setVideoOpacity(value, m_videoOpacity->isSliderDown() ? m_opacityKey : 0);
-    });
-    row->addWidget(m_videoOpacity);
-    return box;
-}
-
 bool TimelinePanel::eventFilter(QObject* watched, QEvent* event) {
     if (event->type() == QEvent::Wheel) {
         auto* wheel = static_cast<QWheelEvent*>(event);
@@ -970,10 +933,7 @@ void TimelinePanel::setDocument(Document* doc) {
     m_headers->setDocument(doc);
     m_ruler->setDocument(doc);
     if (doc) {
-        connect(doc, &Document::animationChanged, this, [this] {
-            syncButtons();
-            syncVideoBar();
-        });
+        connect(doc, &Document::animationChanged, this, &TimelinePanel::syncButtons);
         connect(doc, &Document::currentFrameChanged, this, [this] {
             syncButtons();
             // The playhead's beat stays in sight (a long-held frame's cell may be wider than the lanes).
@@ -987,7 +947,6 @@ void TimelinePanel::setDocument(Document* doc) {
     m_undo->setEnabled(doc && doc->undoStack()->canUndo());
     m_redo->setEnabled(doc && doc->undoStack()->canRedo());
     syncButtons();
-    syncVideoBar();
 }
 
 std::vector<int> TimelinePanel::selectedFrames() const {
@@ -998,11 +957,6 @@ void TimelinePanel::setPlaying(bool playing) {
     m_play->setText(playing ? tr("Stop") : tr("Play"));
     m_play->setIcon(glyphIcon(playing ? Glyph::Stop : Glyph::Play));
     m_playBottom->setIcon(glyphIcon(playing ? Glyph::Stop : Glyph::Play));
-}
-
-void TimelinePanel::setVideoStatus(const QString& text) {
-    m_videoStatus->setText(text);
-    m_strip->update();
 }
 
 void TimelinePanel::syncButtons() {
@@ -1098,19 +1052,6 @@ void TimelinePanel::syncSwitches() {
 
 bool TimelinePanel::showsTime() const {
     return m_showTime->isChecked();
-}
-
-void TimelinePanel::syncVideoBar() {
-    const bool video = m_doc && m_doc->animation().video;
-    m_videoBar->setVisible(video);
-    m_addVideo->setVisible(!video);
-    m_videoGroup->setVisible(video);
-    if (!video)
-        return;
-    const VideoReference& v = *m_doc->animation().video;
-    m_videoText->setText(tr("<b>%1</b> Video · %2% · %3 fps").arg(QFileInfo(v.path).fileName().toHtmlEscaped()).arg(v.opacity).arg(v.fps));
-    const QSignalBlocker block(m_videoOpacity);
-    m_videoOpacity->setValue(v.opacity);
 }
 
 void TimelinePanel::showFrameMenu(int, const QPoint& globalPos) {
@@ -1227,6 +1168,33 @@ void TimelinePanel::askTrackName(int track) {
         report(m_doc->renameTrack(track, name));
 }
 
+// A drawn track's opacity in its menu, as a layer's is in the layers panel: a drag is one undo step, a typed or stepped value one
+// each. A locked track's is shown but can't be changed.
+QWidgetAction* TimelinePanel::trackOpacityRow(QMenu* menu, int track) {
+    const AnimationTrack& t = m_doc->animation().tracks[static_cast<std::size_t>(track)];
+    auto* row = new QWidget(menu);
+    auto* line = new QHBoxLayout(row);
+    line->setContentsMargins(Theme::kPanelSectionGap, Theme::kPanelRowGap / 2, Theme::kPanelSectionGap, Theme::kPanelRowGap / 2);
+    auto* bar = new ValueBar(row);
+    bar->setObjectName(QStringLiteral("trackOpacityBar"));
+    bar->setLabel(tr("Opacity"));
+    bar->setRange(0, AnimationTrack::kFullOpacity);
+    bar->setSuffix(QStringLiteral("%"));
+    bar->setValue(t.opacity);
+    bar->setEnabled(!t.locked);
+    line->addWidget(bar);
+    auto dragKey = std::make_shared<int>(0);  // while the bar is dragged
+    connect(bar, &ValueBar::dragStarted, row, [dragKey] { *dragKey = nextOpacityKey(); });
+    connect(bar, &ValueBar::dragFinished, row, [dragKey] { *dragKey = 0; });
+    connect(bar, &ValueBar::valueChanged, row, [this, track, dragKey](double value) {
+        if (m_doc)
+            report(m_doc->setTrackOpacity(track, static_cast<int>(std::lround(value)), *dragKey));
+    });
+    auto* action = new QWidgetAction(menu);
+    action->setDefaultWidget(row);
+    return action;
+}
+
 void TimelinePanel::showTrackMenu(int track, const QPoint& globalPos) {
     if (!m_doc || track < 0 || track >= m_doc->animation().trackCount())
         return;
@@ -1257,8 +1225,10 @@ void TimelinePanel::showTrackMenu(int track, const QPoint& globalPos) {
             c->setText(c->text() + QStringLiteral("  ✓"));
         labels[c] = label;
     }
+    if (t.isDrawn())
+        menu.addAction(trackOpacityRow(&menu, track));
     menu.addSeparator();
-    QAction* clear = t.kind == TrackKind::Video ? nullptr : menu.addAction(tr("Clear Track"));
+    QAction* clear = menu.addAction(tr("Clear Track"));
     QAction* remove = menu.addAction(tr("Delete Track"));
     const auto framesTracks = std::count_if(a.tracks.begin(), a.tracks.end(), [](const AnimationTrack& o) { return o.isDrawn(); });
     remove->setEnabled(!(t.isDrawn() && framesTracks < 2) && !t.locked);

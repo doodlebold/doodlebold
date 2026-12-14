@@ -1,0 +1,86 @@
+#include "core/animation/FrameTileCodec.h"
+
+#include <miniz.h>
+
+namespace doodlebold::frame_codec {
+
+namespace {
+
+constexpr int kChannels = 4;
+constexpr std::size_t kPixels = std::size_t(Tile::kSize) * Tile::kSize;
+constexpr std::size_t kPlaneBytes = std::size_t(Tile::kValues);  // one byte a value: the high bytes alone
+constexpr int kByteBits = 8;
+constexpr unsigned kLowByte = 0xffU;
+// Raw deflate, without zlib's header and checksum: the bytes are read back knowing their size.
+constexpr int kRawDeflateWindowBits = -MZ_DEFAULT_WINDOW_BITS;
+// Room for what deflate makes of bytes it can't shrink: its stored blocks add 5 bytes for every 64 KiB, far under an eighth.
+constexpr std::size_t kPackedRoom = kPlaneBytes + kPlaneBytes / 8;
+
+tdefl_compressor* compressorOf(void* p) {
+    return static_cast<tdefl_compressor*>(p);
+}
+
+std::size_t valueAt(std::size_t pixel, int channel) {
+    return pixel * kChannels + std::size_t(channel);
+}
+
+}
+
+bool isEightBit(const Tile& tile) {
+    for (const Channel v : tile.px)
+        if ((v >> kByteBits) != (v & kLowByte))
+            return false;
+    return true;
+}
+
+EightBitPacker::EightBitPacker(int level)
+    : m_compressor(tdefl_compressor_alloc()), m_level(level), m_planes(kPlaneBytes), m_packed(kPackedRoom) {}
+
+EightBitPacker::~EightBitPacker() {
+    tdefl_compressor_free(compressorOf(m_compressor));
+}
+
+// Each channel's plane, row by row, each byte the difference from the one on its left (the first of a row from 0).
+const std::vector<std::uint8_t>& EightBitPacker::pack(const Tile& tile) {
+    for (int ch = 0; ch < kChannels; ++ch)
+        for (int y = 0; y < Tile::kSize; ++y) {
+            std::uint8_t left = 0;
+            for (int x = 0; x < Tile::kSize; ++x) {
+                const std::size_t px = std::size_t(y * Tile::kSize + x);
+                const auto v = std::uint8_t(tile.px[valueAt(px, ch)] >> kByteBits);
+                m_planes[std::size_t(ch) * kPixels + px] = std::uint8_t(v - left);
+                left = v;
+            }
+        }
+    m_packed.resize(kPackedRoom);
+    std::size_t in = m_planes.size();
+    std::size_t out = m_packed.size();
+    const mz_uint flags = tdefl_create_comp_flags_from_zip_params(m_level, kRawDeflateWindowBits, MZ_DEFAULT_STRATEGY);
+    if (!m_compressor || tdefl_init(compressorOf(m_compressor), nullptr, nullptr, int(flags)) != TDEFL_STATUS_OKAY ||
+        tdefl_compress(compressorOf(m_compressor), m_planes.data(), &in, m_packed.data(), &out, TDEFL_FINISH) != TDEFL_STATUS_DONE)
+        out = 0;
+    m_packed.resize(out);
+    return m_packed;
+}
+
+bool unpackEightBit(const std::uint8_t* packed, std::size_t size, Tile& into) {
+    return unpackEightBit(packed, size, into.px.data());
+}
+
+bool unpackEightBit(const std::uint8_t* packed, std::size_t size, Channel* values) {
+    std::vector<std::uint8_t> planes(kPlaneBytes);
+    if (tinfl_decompress_mem_to_mem(planes.data(), planes.size(), packed, size, 0) != kPlaneBytes)
+        return false;
+    for (int ch = 0; ch < kChannels; ++ch)
+        for (int y = 0; y < Tile::kSize; ++y) {
+            std::uint8_t left = 0;
+            for (int x = 0; x < Tile::kSize; ++x) {
+                const std::size_t px = std::size_t(y * Tile::kSize + x);
+                left = std::uint8_t(left + planes[std::size_t(ch) * kPixels + px]);
+                values[valueAt(px, ch)] = Channel((unsigned(left) << kByteBits) | left);
+            }
+        }
+    return true;
+}
+
+}
