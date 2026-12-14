@@ -12,6 +12,7 @@
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QtEndian>
 
@@ -989,12 +990,16 @@ TEST_F(FrameStoreTest, ASavedFileChangedInPlaceDamagesItsFramesAndSavingRefusesT
     ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
     const FrameHandle& h = frameHandle(doc, 3);  // past the frames kept near the playhead
     m_store->letGo(h);
+    QStringList told;
+    QObject::connect(m_store.get(), &FrameStore::savedFileUnreadable, [&told](const QString& file) { told << file; });
     QFile changed(path);
     ASSERT_TRUE(changed.open(QIODevice::WriteOnly | QIODevice::Truncate));
     changed.write("not the canvas any more");
     changed.close();
     (void)h->read();
     EXPECT_TRUE(h->damaged());
+    (void)h->read();  // tried again: still unreadable, not told again
+    EXPECT_EQ(told, QStringList{QFileInfo(path).absoluteFilePath()});  // once, naming the file
     EXPECT_FALSE(DoodleFormat::saveKeepingFrames(doc.content(), m_root.filePath(QStringLiteral("elsewhere.doodle"))));
 }
 

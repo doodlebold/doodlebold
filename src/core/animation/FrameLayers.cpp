@@ -162,10 +162,8 @@ FrameLease FrameLayers::read() const {
                 std::optional<FrameNodes> loaded = m_load ? m_load(*m_outline) : std::nullopt;
                 if (!loaded) {
                     // Kept as nothing: the next read tries the file again (moved away and back, say). Meanwhile it shows
-                    // without its pixels, and is never saved so.
+                    // without its pixels, and is never saved so. The loader names the file to the user.
                     m_damaged = true;
-                    if (store)
-                        store->tellReadFailed();
                     return m_outline;
                 }
                 m_damaged = false;  // read whole this time

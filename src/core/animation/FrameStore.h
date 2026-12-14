@@ -14,6 +14,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <set>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -149,6 +150,8 @@ public:
     // end, which only that thread can bring. (Saving waits for the stroke's end before it reads the frames waiting in the file,
     // FileController::waitForStroke; this keeps any other read there from hanging.)
     void waitForJobsAtMost(std::size_t jobs);
+    // A frame could not be read from `path`, the saved file that is its copy: told once a run for each file (savedFileUnreadable).
+    void tellFileUnreadable(const QString& path);
 
 signals:
     // A frame's tiles could not be written to the store's folder (a full disk): they stay in RAM. Once a run, on the main thread.
@@ -156,6 +159,10 @@ signals:
     // A frame's tiles could not be read back from the store's files (a file gone or damaged): they show transparent, and the
     // frame says so (FrameLayers::damaged). Once a run, on the main thread.
     void readFailed();
+    // Frames could not be read from `path`, the saved file that is their copy: moved, deleted or changed since it was opened or
+    // saved (FrameLayers::inFile). They show without their pixels, saving refuses them, and they come back if the file does. Once
+    // a run for each file, on the main thread.
+    void savedFileUnreadable(const QString& path);
 
 private:
     friend class FrameLayers;
@@ -222,6 +229,7 @@ private:
     std::int64_t m_budget = 0;
     bool m_toldDiskFull = false;
     bool m_toldReadFailed = false;
+    std::set<QString> m_toldUnreadable;  // the saved files told of (tellFileUnreadable), under m_mutex
     std::uint64_t m_lastBatch = 0;
 
     // The writer: one thread of std::thread's (ThreadSanitizer follows it), running its jobs in the order sent.

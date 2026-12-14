@@ -1378,16 +1378,21 @@ void readWaitingFrames(const QString& path) {
 // since, or is gone where it isn't held (the frame shows what it can, and is never saved as if whole: FrameLayers::damaged).
 FrameLayers::Loader loaderOf(const std::shared_ptr<SavedFile>& file, qint64 at, qint64 end, QSize canvas) {
     return [file, at, end, canvas](const FrameNodes& outline) -> std::optional<FrameNodes> {
+        const auto unreadable = [&file]() -> std::optional<FrameNodes> {
+            if (const std::shared_ptr<FrameStore> store = FrameStore::shared())
+                store->tellFileUnreadable(file->path());
+            return std::nullopt;
+        };
         std::optional<QByteArray> bytes = file->read(at, end);
         if (!bytes)
-            return std::nullopt;
+            return unreadable();
         QBuffer in(&*bytes);
         if (!in.open(QIODevice::ReadOnly))
-            return std::nullopt;
+            return unreadable();
         FrameNodes nodes = outline;
         file_limits::DecodeBudget budget;
         if (readPixelsOf(in, nodes, canvas, budget))
-            return std::nullopt;
+            return unreadable();
         return nodes;
     };
 }

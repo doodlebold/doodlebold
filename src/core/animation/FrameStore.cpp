@@ -886,6 +886,15 @@ void FrameStore::tellReadFailed() {
     tellOnMainThread([this] { emit readFailed(); });
 }
 
+void FrameStore::tellFileUnreadable(const QString& path) {
+    {
+        const std::scoped_lock lock(m_mutex);
+        if (!m_toldUnreadable.insert(path).second)
+            return;
+    }
+    tellOnMainThread([this, path] { emit savedFileUnreadable(path); });
+}
+
 void FrameStore::tellOnMainThread(const std::function<void()>& tell) {
     if (QCoreApplication::instance())
         QMetaObject::invokeMethod(this, tell, Qt::QueuedConnection);
