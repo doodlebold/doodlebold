@@ -85,6 +85,31 @@ void stroke(Document& doc, const QColor& color) {
     doc.commitPixelEdit(id, before, QStringLiteral("Stroke"));
 }
 
+// One edit of the whole state on three frames of a canvas painted all over, timed (Document::apply: normalize, sealStack, the
+// undo step's stashed states).
+double heldMB() {
+    stroke_memory::giveBackFreed();
+    return double(stroke_memory::heldBytes()) / kBytesPerMB;
+}
+
+// A device that can't go back, as a pipe is: DoodleFormat writes no 8-bit codec to it (it can't mark the version after).
+class SequentialBuffer : public QIODevice {
+public:
+    SequentialBuffer() { open(QIODevice::WriteOnly); }
+    bool isSequential() const override { return true; }
+    qint64 size() const override { return m_bytes; }
+
+protected:
+    qint64 readData(char*, qint64) override { return -1; }
+    qint64 writeData(const char*, qint64 n) override {
+        m_bytes += n;
+        return n;
+    }
+
+private:
+    qint64 m_bytes = 0;
+};
+
 // The square each picture of the limit bench shows, px: one tile, so a frame has pixels to leave in the file but the file stays
 // small at the limit's 30 000 frames.
 constexpr int kLimitSquare = Tile::kSize;
@@ -147,31 +172,6 @@ int openAtTheLimit(int budgetMB) {
     FrameStore::setShared(nullptr);
     return 0;
 }
-
-// One edit of the whole state on three frames of a canvas painted all over, timed (Document::apply: normalize, sealStack, the
-// undo step's stashed states).
-double heldMB() {
-    stroke_memory::giveBackFreed();
-    return double(stroke_memory::heldBytes()) / kBytesPerMB;
-}
-
-// A device that can't go back, as a pipe is: DoodleFormat writes no 8-bit codec to it (it can't mark the version after).
-class SequentialBuffer : public QIODevice {
-public:
-    SequentialBuffer() { open(QIODevice::WriteOnly); }
-    bool isSequential() const override { return true; }
-    qint64 size() const override { return m_bytes; }
-
-protected:
-    qint64 readData(char*, qint64) override { return -1; }
-    qint64 writeData(const char*, qint64 n) override {
-        m_bytes += n;
-        return n;
-    }
-
-private:
-    qint64 m_bytes = 0;
-};
 
 int importVideo(const QString& file, int budgetMB) {
     using Clock = std::chrono::steady_clock;
