@@ -4,6 +4,7 @@
 //   doodlebold_frame_store_bench <drawn|video> <frames> [<budget MB>] [--strokes]
 //   doodlebold_frame_store_bench edit <canvas side> [<budget MB>]
 //   doodlebold_frame_store_bench video <file> <budget MB>   (a real video, with the FFmpeg on the PATH)
+//   doodlebold_frame_store_bench limit <budget MB>
 //
 // Without a budget, no store: every frame stays in memory, as before the store. Drawn frames are line art on a quarter of the
 // tiles (painted values, never 8-bit); video frames are pictures over every tile (8-bit values), as Add Video makes them.
@@ -15,6 +16,9 @@
 // video: Add Video end to end with a real file: its pictures read with FFmpeg, made a track's frames, the canvas saved (and saved
 // again without the codec for 8-bit tiles, to a device that can't go back, for its saving), opened from the file, played through
 // and the import undone; each timed.
+// limit: a canvas at the file's layer limit (file_limits::kMaxLayers), a picture track filling it, each picture a small square:
+// saved, then opened and timed, with what the process holds once open (away frames kept as their outlines) and how many frames
+// are in memory then.
 // The store's folder is made in the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
 
 #include "core/animation/FrameStore.h"
@@ -23,10 +27,13 @@
 #include "core/animation/AnimationVideo.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
+#include "core/io/FileLimits.h"
+#include "core/document/EditError.h"
 #include "core/paint/StrokeMemory.h"
 
 #include <QBuffer>
 #include <QFileInfo>
+#include <QPainter>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -76,6 +83,69 @@ void stroke(Document& doc, const QColor& color) {
             before[TileCoord{tx, ty}] = image->tileShared(tx, ty);
     image->fill(kArea, color);
     doc.commitPixelEdit(id, before, QStringLiteral("Stroke"));
+}
+
+// The square each picture of the limit bench shows, px: one tile, so a frame has pixels to leave in the file but the file stays
+// small at the limit's 30 000 frames.
+constexpr int kLimitSquare = Tile::kSize;
+
+int openAtTheLimit(int budgetMB) {
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point since) { return std::chrono::duration<double, std::milli>(Clock::now() - since).count(); };
+    QTemporaryDir folder(QDir::currentPath() + QStringLiteral("/frame-store-XXXXXX"));
+    auto store = std::make_shared<FrameStore>(folder.filePath(QStringLiteral("store")));
+    store->setBudget(std::int64_t(budgetMB) << 20);
+    FrameStore::setShared(store);
+    const QString path = folder.filePath(QStringLiteral("limit.doodle"));
+    {
+        Document doc(kCanvas, Qt::white);
+        animation_ops::PictureTrack spec;
+        spec.name = QStringLiteral("limit");
+        spec.pictureName = QStringLiteral("limit.mp4");
+        // A layer a picture, and the canvas's own drawing track's layer: the limit exactly.
+        spec.pictures = file_limits::kMaxLayers - animation_ops::layersAndFolders(doc.state());
+        auto start = Clock::now();
+        const auto added = doc.addPictureTrack(spec, [](int i) {
+            QImage picture(kCanvas, QImage::Format_RGBA8888_Premultiplied);
+            picture.fill(Qt::transparent);
+            QPainter(&picture).fillRect(QRect(0, 0, kLimitSquare, kLimitSquare), QColor::fromHsv(i % 360, 255, 255));
+            return picture;
+        });
+        if (!added) {
+            std::fprintf(stderr, "Add Video refused: %s\n", qPrintable(describe(added.error())));
+            return 1;
+        }
+        store->waitForWork();
+        std::printf("%d frames, %d layers and folders (the limit %d); made in %.0f ms\n", spec.pictures,
+                    animation_ops::layersAndFolders(doc.state()), file_limits::kMaxLayers, ms(start));
+        start = Clock::now();
+        if (!io::saveFile(doc.content(), path, DoodleFormat())) {
+            std::fprintf(stderr, "can't save\n");
+            return 1;
+        }
+        std::printf("  saved in %.0f ms: %.1f MB\n", ms(start), double(QFileInfo(path).size()) / kBytesPerMB);
+    }
+    store->waitForWork();
+    const double atStart = heldMB();
+    const auto start = Clock::now();
+    auto loaded = io::loadFile(path);
+    if (!loaded) {
+        std::fprintf(stderr, "can't open what was saved: %s\n", qPrintable(loaded.error().describe()));
+        return 1;
+    }
+    const double readMs = ms(start);
+    const double readMB = heldMB() - atStart;
+    Document back(std::move(loaded.value().content));
+    const double openMs = ms(start);
+    int inMemory = 0;
+    for (const AnimationFrame& f : back.animation().tracks.front().frames)
+        inMemory += f.layers && f.layers->inMemory() ? 1 : 0;
+    std::printf("  opened: read in %.0f ms (the process holds %.1f MB more), the canvas made in %.0f ms in all (%.1f MB more, %.0f "
+                "bytes a frame); %d of %d frames in memory\n",
+                readMs, readMB, openMs, heldMB() - atStart, (heldMB() - atStart) * kBytesPerMB / back.animation().tracks.front().frameCount(),
+                inMemory, back.animation().tracks.front().frameCount());
+    FrameStore::setShared(nullptr);
+    return 0;
 }
 
 // One edit of the whole state on three frames of a canvas painted all over, timed (Document::apply: normalize, sealStack, the
@@ -253,6 +323,8 @@ int main(int argc, char** argv) {
     std::optional<int> budgetMB;
     if (counted > 3)
         budgetMB = QString::fromLocal8Bit(argv[3]).toInt();
+    if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("limit"))
+        return openAtTheLimit(QString::fromLocal8Bit(argv[2]).toInt());
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("edit"))
         return timeEdit(QString::fromLocal8Bit(argv[2]).toInt(), budgetMB);
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("video") && argc > 3 && QFileInfo::exists(QString::fromLocal8Bit(argv[2])))

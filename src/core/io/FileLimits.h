@@ -23,8 +23,11 @@ inline constexpr int kMaxCanvasSide = 16384;
 namespace file_limits {
 
 // Layers and folders in a file, the canvas's and every animation frame's together: far past what a painting uses (Clip Studio
-// Paint allows 10,000, Photoshop about 8,000), and a bound on the file's layer list, which is read before any pixel.
-inline constexpr int kMaxLayers = 20000;
+// Paint allows 10,000, Photoshop about 8,000), and a bound on the file's layer list, which is read before any pixel. 30,000, half
+// as many again as the 20,000 it was (2026-12-13), for animations: Add Video makes a layer a picture, so a video of about 40
+// minutes at 12 pictures a second, or 16 at 30, fits with its drawings. Opening a file at the limit reads the list and keeps each
+// away frame's outline only (frames are read from the file when wanted): its cost is in the frame store's checkpoint 3 report.
+inline constexpr int kMaxLayers = 30000;
 
 // The largest layer, in pixels: a layer as large as the largest canvas.
 inline constexpr std::int64_t kMaxLayerPixels = std::int64_t{kMaxCanvasSide} * kMaxCanvasSide;
