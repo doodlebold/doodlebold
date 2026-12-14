@@ -6,7 +6,7 @@
 //   doodlebold_frame_store_bench video <file> <budget MB>   (a real video, with the FFmpeg on the PATH)
 //   doodlebold_frame_store_bench limit <budget MB>
 //   doodlebold_frame_store_bench readback <file>   (a real video, with the FFmpeg on the PATH)
-//   doodlebold_frame_store_bench storage <file|drawn> [--old]
+//   doodlebold_frame_store_bench storage <file|drawn|redrawn> [--old]
 //   doodlebold_frame_store_bench formats <file|drawn|redrawn>
 //
 // Without a budget, no store: every frame stays in memory, as before the store. Drawn frames are line art on a quarter of the
@@ -270,6 +270,29 @@ double heldDeletedMB() {
 
 void setPixels(Document& doc, TiledImage pixels);
 
+// As hand-drawn work often goes: 48 frames, each its previous one duplicated (Duplicate Frame) with a 256 px square redrawn, over a
+// background layer of one colour.
+void redrawnFrames(Document& doc) {
+    constexpr int kDrawnFrames = 48;
+    constexpr int kRedrawnSide = 256;  // px redrawn a frame, a square moving across
+    TiledImage background(kCanvas);
+    background.fill(QRect(QPoint(0, 0), kCanvas), QColor(210, 190, 160));
+    setPixels(doc, background);
+    (void)doc.addLayer();
+    setPixels(doc, frameImage(false, 1));
+    for (int f = 1; f < kDrawnFrames; ++f) {
+        (void)doc.duplicateFrames({doc.currentFrame()});
+        const QRect part(f * kRedrawnSide % (kCanvas.width() - kRedrawnSide), (f * 3 * kRedrawnSide / 2) % (kCanvas.height() - kRedrawnSide),
+                         kRedrawnSide, kRedrawnSide);
+        TiledImage redrawn = *doc.paintTarget(doc.currentLayerId()).value();  // tiles shared until replaced
+        const TiledImage fresh = frameImage(false, unsigned(f + 100));
+        for (int ty = part.top() / Tile::kSize; ty <= part.bottom() / Tile::kSize; ++ty)
+            for (int tx = part.left() / Tile::kSize; tx <= part.right() / Tile::kSize; ++tx)
+                redrawn.setTile(tx, ty, fresh.tileShared(tx, ty));
+        setPixels(doc, redrawn);
+    }
+}
+
 int measureStorage(const QString& what, bool old) {
     using Clock = std::chrono::steady_clock;
     const auto ms = [](Clock::time_point since) { return std::chrono::duration<double, std::milli>(Clock::now() - since).count(); };
@@ -294,7 +317,11 @@ int measureStorage(const QString& what, bool old) {
     };
     {
         std::unique_ptr<Document> doc;
-        if (what == QStringLiteral("drawn")) {
+        if (what == QStringLiteral("redrawn")) {
+            doc = std::make_unique<Document>(kCanvas, Qt::white);
+            redrawnFrames(*doc);
+            (void)doc->goToFrame(0);
+        } else if (what == QStringLiteral("drawn")) {
             doc = std::make_unique<Document>(kCanvas, Qt::white);
             for (int f = 0; f < kDrawnFrames; ++f) {
                 if (f > 0)
@@ -431,28 +458,8 @@ int estimateFormats(const QString& what) {
         }
         (void)doc->goToFrame(0);
     } else if (what == QStringLiteral("redrawn")) {
-        // As hand-drawn work often goes: each frame its previous one duplicated (Duplicate Frame) with a part redrawn, over a
-        // background layer of one colour.
-        constexpr int kDrawnFrames = 48;
-        constexpr int kRedrawnSide = 256;  // px redrawn a frame, a square moving across
         doc = std::make_unique<Document>(kCanvas, Qt::white);
-        TiledImage background(kCanvas);
-        background.fill(QRect(QPoint(0, 0), kCanvas), QColor(210, 190, 160));
-        setPixels(*doc, background);
-        (void)doc->addLayer();
-        TiledImage lines = frameImage(false, 1);
-        setPixels(*doc, lines);
-        for (int f = 1; f < kDrawnFrames; ++f) {
-            (void)doc->duplicateFrames({doc->currentFrame()});
-            const QRect part(f * kRedrawnSide % (kCanvas.width() - kRedrawnSide), (f * 3 * kRedrawnSide / 2) % (kCanvas.height() - kRedrawnSide),
-                             kRedrawnSide, kRedrawnSide);
-            TiledImage redrawn = *doc->paintTarget(doc->currentLayerId()).value();  // tiles shared until replaced
-            const TiledImage fresh = frameImage(false, unsigned(f + 100));
-            for (int ty = part.top() / Tile::kSize; ty <= part.bottom() / Tile::kSize; ++ty)
-                for (int tx = part.left() / Tile::kSize; tx <= part.right() / Tile::kSize; ++tx)
-                    redrawn.setTile(tx, ty, fresh.tileShared(tx, ty));
-            setPixels(*doc, redrawn);
-        }
+        redrawnFrames(*doc);
         (void)doc->goToFrame(0);
     } else {
         const auto tools = FfmpegLocator::locate({}, {}, FfmpegLocator::onPath());
