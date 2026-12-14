@@ -149,6 +149,8 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_options, &AppOptions::changed, this, &MainWindow::applyOptions);
     m_recovery = new RecoveryController(this);
     connect(m_recovery, &RecoveryController::documentRestored, this, &MainWindow::addDocument);
+    connect(m_recovery, &RecoveryController::restoredWithNotes, this,
+            [this](const QStringList& notes) { showError(notes.join(QLatin1Char('\n'))); });
     m_undoDisk = std::make_shared<UndoDisk>(AppOptions::undoFolder());
     if (!m_undoDisk->isOpen())
         qWarning().noquote() << "Undo steps stay in RAM: their folder can't be made or locked:" << AppOptions::undoFolder();

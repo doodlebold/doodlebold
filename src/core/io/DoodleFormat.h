@@ -49,12 +49,17 @@ public:
 #else
     static constexpr bool kHoldsSavedFiles = true;
 #endif
-    // Where files aren't held open: reads into the store every frame whose copy is the file at `path`, so it can be moved,
-    // deleted or written over. Saving over the file does it itself. Nothing where files are held.
+    // Reads into the store every frame whose copy is the file at `path`, so it can be moved, deleted or written over: a restored
+    // recovery copy, which is moved and later deleted. Saving over a file does it itself where files aren't held open.
     static void readFramesWaitingIn(const QString& path);
     // Save and Save As of a canvas: written as write() writes it, committed, then every frame written has the new file as its
     // copy, and the store keeps only the frames changed since. Not for exports or recovery copies, whose files don't last.
     static FileResult<> saveKeepingFrames(const DocumentContent& content, const QString& path);
+    // A recovery copy (RecoveryStore): frames that are in a saved file still as it was are written as references into it, not as
+    // their pixels (storage item 2), so a copy holds only the frames changed since the last save. Restoring checks each file is
+    // still the one pointed at (its size, time and the frames' chunk CRCs); frames from one that isn't come back blank, and the
+    // loaded file's notes name it and say how many. Only recovery copies have references.
+    static FileResult<> writeRecoveryCopy(const DocumentContent& content, const QString& path);
 
     QString id() const override { return QStringLiteral("doodle"); }
     QString name() const override { return QCoreApplication::translate("DoodleFormat", "Doodlebold canvas"); }

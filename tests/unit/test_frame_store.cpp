@@ -1013,6 +1013,69 @@ TEST_F(FrameStoreTest, OnlySavingTheCanvasMakesTheFileItsFramesCopy) {
     EXPECT_TRUE(frameHandle(doc, 2)->inFile());
 }
 
+namespace {
+
+// A saved canvas of kFrames pictures with one frame changed since the save (frame 5, past the frames kept near the playhead), and
+// a recovery copy of it.
+struct SavedThenChanged {
+    QString saved;
+    QString copy;
+    int changed = 5;
+};
+
+void saveThenChange(Document& doc, LayerStack& stack, const QTemporaryDir& root, SavedThenChanged& out) {
+    pictureAnimation(doc, kFrames, stack);
+    out.saved = root.filePath(QStringLiteral("saved.doodle"));
+    out.copy = root.filePath(QStringLiteral("copy.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), out.saved));
+    ASSERT_TRUE(doc.goToFrame(out.changed));
+    paint(doc, QRect(0, 0, 30, 30), Qt::red);
+    ASSERT_TRUE(doc.goToFrame(0));
+    ASSERT_TRUE(DoodleFormat::writeRecoveryCopy(doc.content(), out.copy));
+}
+
+}
+
+// A recovery copy holds only the frames changed since the save (storage item 2): the others are references into the saved file,
+// and come back from it exactly.
+TEST_F(FrameStoreTest, ARecoveryCopyPointsIntoTheSavedFileForFramesUnchangedSince) {
+    Document doc(kCanvas, Qt::white);
+    SavedThenChanged files;
+    saveThenChange(doc, m_stack, m_root, files);
+    EXPECT_LT(QFileInfo(files.copy).size(), QFileInfo(files.saved).size() / 2);  // the playhead's frame and the changed one
+    const std::vector<FrameNodes> before = framesOf(doc);
+    const auto loaded = io::loadFile(files.copy);
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    EXPECT_TRUE(loaded.value().notes.isEmpty());
+    const std::vector<AnimationFrame>& frames = loaded.value().content.state.animation.tracks.front().frames;
+    for (std::size_t f = 1; f < frames.size(); ++f) {
+        ASSERT_TRUE(frames[f].layers) << f;
+        EXPECT_TRUE(sameFrame(*frames[f].layers->read(), before[f])) << f;
+        EXPECT_FALSE(frames[f].layers->damaged()) << f;
+    }
+    EXPECT_TRUE(frames[1].layers->fileRef());  // unchanged: from the saved file
+}
+
+// A recovery copy whose saved file is gone since: the frames it pointed at come back blank, the notes name the file and how many,
+// and the restored canvas saves.
+TEST_F(FrameStoreTest, ARecoveryCopyWhoseSavedFileIsGoneSaysSoAndLeavesThoseFramesBlank) {
+    Document doc(kCanvas, Qt::white);
+    SavedThenChanged files;
+    saveThenChange(doc, m_stack, m_root, files);
+    const std::vector<FrameNodes> before = framesOf(doc);
+    ASSERT_TRUE(QFile::remove(files.saved));
+    const auto loaded = io::loadFile(files.copy);
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    ASSERT_EQ(loaded.value().notes.size(), 1);
+    EXPECT_TRUE(loaded.value().notes.front().contains(QDir::toNativeSeparators(QFileInfo(files.saved).absoluteFilePath())));
+    EXPECT_TRUE(loaded.value().notes.front().contains(QString::number(kFrames - 2)));  // all but the playhead's and the changed
+    const std::vector<AnimationFrame>& frames = loaded.value().content.state.animation.tracks.front().frames;
+    EXPECT_TRUE(sameFrame(*frames[std::size_t(files.changed)].layers->read(), before[std::size_t(files.changed)]));
+    EXPECT_FALSE(frames[1].layers->hasDrawing());
+    Document restored(loaded.value().content);
+    EXPECT_TRUE(DoodleFormat::saveKeepingFrames(restored.content(), m_root.filePath(QStringLiteral("restored.doodle"))));
+}
+
 TEST_F(FrameStoreTest, AddVideoPastTheFilesLayerLimitIsRefused) {
     Document doc(kCanvas, Qt::white);
     animation_ops::PictureTrack spec = pictureTrack();

@@ -160,6 +160,8 @@ bool RecoveryController::restore(const LeftoverCanvas& canvas) {
         else
             RecoveryStore::discard(canvas);
         emit documentRestored(doc, restoreView);
+        if (!loaded.value().notes.isEmpty())
+            emit restoredWithNotes(loaded.value().notes);
         return true;
     }
     return false;

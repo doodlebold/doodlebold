@@ -76,10 +76,12 @@ FrameLayers::FrameLayers(Key, FrameNodes nodes) : m_resident(std::make_shared<co
     m_hasDrawing = std::ranges::any_of(*m_resident, [](const LayerNode& n) { return layerHasDrawing(n); });
 }
 
-std::shared_ptr<const FrameLayers> FrameLayers::fromFile(FrameNodes outline, bool hasDrawing, Loader load) {
+std::shared_ptr<const FrameLayers> FrameLayers::fromFile(FrameNodes outline, bool hasDrawing, Loader load,
+                                                       std::shared_ptr<const FrameFileRef> ref) {
     if (outline.empty())
         return nullptr;
     auto handle = std::make_shared<FrameLayers>(Key{}, std::make_shared<const FrameNodes>(std::move(outline)), hasDrawing, std::move(load));
+    handle->m_fileRef = std::move(ref);
     handle->m_store = FrameStore::shared();  // given to it when first read
     return handle;
 }
@@ -91,7 +93,7 @@ FrameLayers::FrameLayers(Key, FrameLease outline, bool hasDrawing, Loader load)
     std::ranges::sort(m_ids);
 }
 
-void FrameLayers::keepIn(Loader load) const {
+void FrameLayers::keepIn(Loader load, std::shared_ptr<const FrameFileRef> ref) const {
     const std::shared_ptr<FrameStore> store = m_store.lock();
     {
         const std::scoped_lock lock(m_mutex);
@@ -104,6 +106,7 @@ void FrameLayers::keepIn(Loader load) const {
             m_outline = std::make_shared<const FrameNodes>(withoutPixels(*from));
         }
         m_load = std::move(load);
+        m_fileRef = std::move(ref);
         m_packed.reset();  // the file is its copy now: the store's packed tiles go once no other frame shares them
         if (store)
             store->letGoFreely(*this);
@@ -118,8 +121,14 @@ void FrameLayers::dropFile() const {
         return;
     m_load = nullptr;
     m_outline.reset();
+    m_fileRef.reset();
     if (const std::shared_ptr<FrameStore> store = m_store.lock())
         store->packAgain(*this);
+}
+
+std::shared_ptr<const FrameFileRef> FrameLayers::fileRef() const {
+    const std::scoped_lock lock(m_mutex);
+    return m_fileRef;
 }
 
 bool FrameLayers::inFile() const {

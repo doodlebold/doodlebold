@@ -16,6 +16,7 @@ namespace doodlebold {
 class FrameStore;
 struct PackedFrame;
 struct FramePreview;
+struct FrameFileRef;  // where in a saved .doodle a frame's pixels are (DoodleFormat): for recovery copies to point at
 
 using FrameNodes = std::vector<LayerNode>;
 // A frame's layers held in memory: whoever holds one keeps them there while using them (a composite, an export worker, the file
@@ -39,12 +40,14 @@ public:
     // A frame whose pixels wait in its file until read (opening on demand, frames-off-memory design part 6): its layers without
     // pixels, whether it has a drawing, and how to read them. The file stays its copy: read, its layers are kept in memory while
     // used and let go of again at no cost, never packed into the store (storage item 1).
-    static std::shared_ptr<const FrameLayers> fromFile(FrameNodes outline, bool hasDrawing, Loader load);
+    static std::shared_ptr<const FrameLayers> fromFile(FrameNodes outline, bool hasDrawing, Loader load,
+                                                       std::shared_ptr<const FrameFileRef> ref = nullptr);
     // The frame was just saved into a file, as `load` reads it back: the file is its copy from now on, as for a frame opened from
     // it, and any copy the store packed is let go of. Only after the file is committed (FileController's Save and Save As).
-    void keepIn(Loader load) const;
-    // Whether a file is the frame's copy (fromFile, keepIn).
+    void keepIn(Loader load, std::shared_ptr<const FrameFileRef> ref = nullptr) const;
+    // Whether a file is the frame's copy (fromFile, keepIn), and where in it, if known: a recovery copy writes that, not the pixels.
     bool inFile() const;
+    std::shared_ptr<const FrameFileRef> fileRef() const;
     // The file stops being the frame's copy, before it is written over where files aren't held open: the store packs the frame
     // like any other. Only while its layers are in memory (held by the caller); else nothing changes.
     void dropFile() const;
@@ -83,13 +86,14 @@ private:
     // The layers in memory, if anyone holds them.
     FrameLease liveNodes() const;
 
-    mutable std::mutex m_mutex;  // guards the six below; taken before any of the store's own locks, never after
+    mutable std::mutex m_mutex;  // guards the ones below up to m_store; taken before any of the store's own locks, never after
     mutable FrameLease m_resident;                 // held by the store while it keeps the layers in memory
     mutable std::weak_ptr<const FrameNodes> m_live;  // the layers in memory while anyone holds them: never two copies
     mutable std::shared_ptr<const PackedFrame> m_packed;  // set once packed, for its whole life: letting go again is free
     mutable std::shared_ptr<const FramePreview> m_preview;  // made with the packing
     mutable Loader m_load;          // for a frame whose copy is a file: how to read it from there
     mutable FrameLease m_outline;   // then, its layers without pixels, what m_load reads into
+    mutable std::shared_ptr<const FrameFileRef> m_fileRef;  // and where in the file, when known
     std::weak_ptr<FrameStore> m_store;
     mutable std::atomic<bool> m_damaged{false};
     std::vector<LayerId> m_ids;  // sorted
