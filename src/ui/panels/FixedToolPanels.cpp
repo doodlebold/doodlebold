@@ -18,6 +18,8 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollBar>
+#include <QEvent>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -33,6 +35,47 @@ namespace {
 
 using Theme::Metric;
 using transform::Interpolation;
+
+// Each font in the Text tool's list shown in itself, larger than the panel's text: the user's fonts, not themed, at the UI size.
+constexpr Theme::Px kFontPreview{15};  // component metric, described above
+
+QFont previewFont(const QString& family) {
+    QFont f(family);
+    f.setPixelSize(kFontPreview);
+    return f;
+}
+
+// The font list's rows in view get their own fonts, as they come into view. Giving every row its font at once loaded and shaped
+// every family the system has as the window was laid out (237 here: about 0.57 s at every window's start, the test and tooling
+// research). The list holds every family's name from the start; only the fonts wait.
+void giveRowsInViewTheirFonts(QListWidget* list) {
+    const QRect view = list->viewport()->rect();
+    if (!list->viewport()->isVisible() || view.isEmpty() || list->count() == 0)
+        return;
+    const QModelIndex first = list->indexAt(view.topLeft());
+    const QModelIndex last = list->indexAt(view.bottomLeft());
+    const int from = first.isValid() ? first.row() : 0;
+    const int to = last.isValid() ? last.row() : list->count() - 1;  // the list ends above the view's bottom
+    for (int row = from; row <= to; ++row)
+        if (QListWidgetItem* item = list->item(row); item->data(Qt::FontRole).isNull())
+            item->setFont(previewFont(item->text()));
+}
+
+// Calls giveRowsInViewTheirFonts as the list's view is shown or resized.
+class FontsAsRowsShow : public QObject {
+public:
+    explicit FontsAsRowsShow(QListWidget* list) : QObject(list), m_list(list) { list->viewport()->installEventFilter(this); }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Show || event->type() == QEvent::Resize)
+            giveRowsInViewTheirFonts(m_list);
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QListWidget* m_list;
+};
 
 int gap() {
     return Theme::metric(Metric::Gap);
@@ -420,16 +463,15 @@ QWidget* FixedToolPanels::buildText() {
     constexpr Theme::Px kFontsLeastHeight{220};  // px: about ten font names (component metric)
     m_fonts->setMinimumHeight(kFontsLeastHeight);
     control_tips::set({m_fonts}, tr("Font"), tr("The text's font: click one to use it."));
-    for (const QString& family : QFontDatabase::families()) {
-        if (QFontDatabase::isPrivateFamily(family))
-            continue;
-        auto* item = new QListWidgetItem(family, m_fonts);
-        QFont f(family);
-        // Each font shown in itself, larger than the panel's text: the user's fonts, not themed, at the UI size.
-        constexpr Theme::Px kFontPreview{15};  // component metric, described above
-        f.setPixelSize(kFontPreview);
-        item->setFont(f);
-    }
+    for (const QString& family : QFontDatabase::families())
+        if (!QFontDatabase::isPrivateFamily(family))
+            new QListWidgetItem(family, m_fonts);
+    // Every row as tall as the first, which has its font at once: the rows given theirs as they show don't move the list.
+    m_fonts->setUniformItemSizes(true);
+    if (m_fonts->count() > 0)
+        m_fonts->item(0)->setFont(previewFont(m_fonts->item(0)->text()));
+    new FontsAsRowsShow(m_fonts);
+    connect(m_fonts->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { giveRowsInViewTheirFonts(m_fonts); });
 
     auto* column = new QVBoxLayout(page);
     column->setContentsMargins(0, 0, 0, 0);

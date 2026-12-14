@@ -17,6 +17,8 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QListWidget>
+#include <QFontDatabase>
 #include <QElapsedTimer>
 #include <QMenu>
 #include <QKeyEvent>
@@ -156,6 +158,40 @@ TEST_F(SelectionToolsTest, FixedToolsRowSwitchesBetweenFixedAndTrayTools) {
     EXPECT_FALSE(panel.fixedToolButton(FixedTool::Hand)->isChecked());
     EXPECT_TRUE(panel.parameters()->isVisibleTo(&panel));
     EXPECT_TRUE(panel.preview()->isVisibleTo(&panel));
+}
+
+// The Text tool's font list holds every family the system has, and each row shown is in its own font; a row out of view gets its
+// font only as it scrolls in (loading every family's font at once cost each window about 0.57 s).
+TEST_F(SelectionToolsTest, TheFontListShowsEachFamilyInItsFontAsItsRowShows) {
+    ToolBox tools;
+    ToolPanel panel(&tools);
+    panel.resize(320, 760);
+    panel.show();
+    tools.setFixedTool(FixedTool::Text);
+    QCoreApplication::processEvents();
+    auto* fonts = panel.fixedPanels()->findChild<QListWidget*>(QStringLiteral("textFonts"));
+    ASSERT_TRUE(fonts);
+    QStringList families;
+    for (const QString& family : QFontDatabase::families())
+        if (!QFontDatabase::isPrivateFamily(family))
+            families << family;
+    ASSERT_EQ(fonts->count(), families.size());
+    for (int row = 0; row < fonts->count(); ++row)
+        ASSERT_EQ(fonts->item(row)->text(), families[row]);
+    const auto hasItsFont = [fonts](int row) {
+        const QVariant font = fonts->item(row)->data(Qt::FontRole);
+        return !font.isNull() && font.value<QFont>().family() == fonts->item(row)->text();
+    };
+    EXPECT_TRUE(hasItsFont(0));
+    const QModelIndex shown = fonts->indexAt(fonts->viewport()->rect().bottomLeft());
+    if (shown.isValid() && shown.row() + 1 < fonts->count()) {  // more families than the list shows at once
+        EXPECT_TRUE(hasItsFont(shown.row()));
+        const int last = fonts->count() - 1;
+        EXPECT_FALSE(hasItsFont(last));
+        fonts->scrollToBottom();
+        QCoreApplication::processEvents();
+        EXPECT_TRUE(hasItsFont(last));
+    }
 }
 
 TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
