@@ -2,6 +2,8 @@
 
 #include "core/animation/FrameStore.h"
 
+#include <QDebug>
+
 #include <algorithm>
 
 namespace doodlebold {
@@ -124,6 +126,9 @@ FrameLease FrameLayers::read() const {
             }
             m_live = nodes;
             if (failed) {
+                // Said once for the frame, not for each tile or read: the user is told once a run (tellReadFailed).
+                if (!m_damaged)
+                    qWarning() << "An animation frame's tiles could not be read back from the frame store; they show transparent";
                 m_damaged = true;
                 if (store)
                     store->tellReadFailed();

@@ -368,6 +368,8 @@ TEST(DocumentTabs, DocumentsKeepIndependentUndoAndView) {
 
 int main(int argc, char** argv) {
     printCrashStacks();
+    // Qt's messages to stderr, not journald, whose socket libsystemd opens without a lock (tests/unit/StderrLogging.cpp).
+    qputenv("QT_FORCE_STDERR_LOGGING", "1");
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
     // Offscreen, a screen from tests/fixtures/screens (copied into the build folder): the file DOODLEBOLD_TEST_SCREEN names, or a

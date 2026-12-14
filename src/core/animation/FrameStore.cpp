@@ -258,10 +258,8 @@ std::vector<std::vector<std::uint8_t>> packedBytesOf(const std::vector<StoredTil
     }
     for (const auto& [path, indices] : fromFiles) {
         QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) {
-            qWarning().noquote() << "A frame's tiles could not be read back from" << path;
-            continue;
-        }
+        if (!file.open(QIODevice::ReadOnly))
+            continue;  // its tiles left unread: the frame says it is damaged, once (FrameLayers::read)
         for (const std::size_t i : indices) {
             out[i].resize(tiles[i]->size);
             if (!file.seek(tiles[i]->offset) ||
@@ -830,8 +828,7 @@ FrameNodes FrameStore::unpack(const PackedFrame& packed, FrameStore* store, bool
     for (std::size_t i = 0; i < missing.size(); ++i) {
         StoredTile* t = missing[i];
         if (!unpacked[i]) {
-            qWarning() << "A frame's tile could not be read back; it is left transparent";
-            failed = true;
+            failed = true;  // left transparent; said once for the frame (FrameLayers::read)
             continue;
         }
         TilePtr tile;

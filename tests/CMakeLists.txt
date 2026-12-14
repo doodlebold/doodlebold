@@ -83,6 +83,8 @@ add_executable(doodlebold_unit_tests
   unit/FfmpegTestSupport.h
 )
 target_link_libraries(doodlebold_unit_tests PRIVATE doodlebold_core doodlebold_miniz GTest::gtest_main)
+# Qt's messages to stderr, not journald: StderrLogging.cpp says why.
+target_sources(doodlebold_unit_tests PRIVATE unit/StderrLogging.cpp)
 # The thread sanitizer can't see Qt's thread joins without it: TsanClockJoin.cpp says why.
 if(DOODLEBOLD_SANITIZE MATCHES "thread" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(doodlebold_unit_tests PRIVATE TsanClockJoin.cpp)
