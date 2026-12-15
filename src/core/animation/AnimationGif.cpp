@@ -3,17 +3,21 @@
 #include "core/io/FileError.h"
 #include "core/io/FileLimits.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QImageWriter>
+#include <QPainter>
 #include <QProcess>
 
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <optional>
+#include <utility>
 
 namespace doodlebold {
 
@@ -161,6 +165,148 @@ QSize logicalScreen(const QString& path) {
     return QSize(u16(kScreenSizeAt), u16(kScreenSizeAt + 2));
 }
 
+// ---- Composing a GIF's pictures as browsers show them. Qt's reader composes them itself, but fills an area disposed to the
+// background, and what a partial first picture leaves, with the GIF's background colour unless its first picture has a clear
+// colour; browsers show those areas clear. Its reader gives neither a picture's rectangle nor its disposal, so the file's blocks are walked
+// here, as the GIF89a description lays them out, each picture is decoded alone by Qt (a GIF of just it), and they are composed here.
+
+// The blocks a GIF is made of, by their first byte.
+constexpr char kExtensionBlock = 0x21;
+constexpr char kImageBlock = 0x2c;
+constexpr char kTrailerBlock = 0x3b;
+constexpr quint8 kGraphicControlLabel = 0xf9;  // an extension that sets the next picture's delay, clear colour and disposal
+// The header (signature and version, 6 bytes) and the logical screen descriptor (7) before the global colour table.
+constexpr qsizetype kHeadBytes = 13;
+constexpr qsizetype kScreenFlagsAt = 10;
+// A colour table's flag in its flags byte, and its size: 2^(bits + 1) colours of 3 bytes.
+constexpr quint8 kColourTableFlag = 0x80;
+constexpr quint8 kColourTableSizeBits = 0x07;
+constexpr int kBytesPerColour = 3;
+// An image descriptor: the separator, left, top, width and height (two bytes each), then its flags byte.
+constexpr qsizetype kDescriptorBytes = 10;
+constexpr qsizetype kDescriptorFlagsAt = 9;
+// A graphic control extension's packed byte, after the introducer, label and block size: disposal is bits 2 … 4.
+constexpr qsizetype kControlPackedAt = 3;
+constexpr int kDisposalShift = 2;
+constexpr quint8 kDisposalBits = 0x07;
+constexpr int kRestoreBackground = 2;  // the picture's area is cleared after it shows
+constexpr int kRestorePrevious = 3;    // the picture's area goes back to what it was before it
+
+struct GifBlockPicture {
+    QRect rect;
+    int disposal = 0;
+    QByteArray control;  // its graphic control extension, whole; empty if it has none
+    QByteArray image;    // its image descriptor, local colour table and coded data
+};
+struct GifBlocks {
+    QByteArray head;  // header, logical screen descriptor and global colour table
+    std::vector<GifBlockPicture> pictures;
+};
+
+int u16At(const QByteArray& b, qsizetype at) {
+    return int(quint8(b[at])) | int(quint8(b[at + 1])) << 8;
+}
+
+qsizetype colourTableBytes(quint8 flags) {
+    return (flags & kColourTableFlag) ? qsizetype(kBytesPerColour) << ((flags & kColourTableSizeBits) + 1) : 0;
+}
+
+// Past the data sub-blocks starting at `at` (each a length byte and that many bytes, a 0 length ending them); -1 if the file ends
+// first.
+qsizetype pastSubBlocks(const QByteArray& b, qsizetype at) {
+    while (at < b.size()) {
+        const int length = quint8(b[at]);
+        at += 1 + length;
+        if (length == 0)
+            return at <= b.size() ? at : -1;
+    }
+    return -1;
+}
+
+// The pictures' blocks, or none if the file isn't laid out as a GIF should be (then Qt's own composing is used).
+std::optional<GifBlocks> gifBlocks(const QByteArray& b) {
+    if (b.size() < kHeadBytes || !b.startsWith("GIF8"))
+        return std::nullopt;
+    const qsizetype headEnd = kHeadBytes + colourTableBytes(quint8(b[kScreenFlagsAt]));
+    if (headEnd > b.size())
+        return std::nullopt;
+    GifBlocks blocks{b.left(headEnd), {}};
+    QByteArray control;
+    for (qsizetype at = headEnd; at < b.size();) {
+        if (b[at] == kTrailerBlock)
+            return blocks;
+        if (b[at] == kExtensionBlock && at + 2 < b.size()) {
+            const qsizetype end = pastSubBlocks(b, at + 2);
+            if (end < 0)
+                return std::nullopt;
+            if (quint8(b[at + 1]) == kGraphicControlLabel)
+                control = b.mid(at, end - at);
+            at = end;
+        } else if (b[at] == kImageBlock && at + kDescriptorBytes < b.size()) {
+            const qsizetype data = at + kDescriptorBytes + colourTableBytes(quint8(b[at + kDescriptorFlagsAt]));
+            const qsizetype end = data < b.size() ? pastSubBlocks(b, data + 1) : -1;  // past the LZW code size byte
+            if (end < 0)
+                return std::nullopt;
+            GifBlockPicture p;
+            p.rect = QRect(u16At(b, at + 1), u16At(b, at + 3), u16At(b, at + 5), u16At(b, at + 7));
+            p.disposal = control.size() > kControlPackedAt ? (quint8(control[kControlPackedAt]) >> kDisposalShift) & kDisposalBits : 0;
+            p.control = std::exchange(control, {});
+            p.image = b.mid(at, end - at);
+            blocks.pictures.push_back(std::move(p));
+            at = end;
+        } else {
+            return std::nullopt;
+        }
+    }
+    return blocks;  // no trailer: the pictures found, as readers show a cut-short GIF
+}
+
+// One picture's own pixels, its rectangle's worth: decoded by Qt from a GIF of only it. Its clear colour comes out clear.
+QImage decodedAlone(const GifBlocks& blocks, const GifBlockPicture& p, const QRect& area) {
+    QByteArray one = blocks.head + p.control + p.image;
+    one.append(kTrailerBlock);
+    QBuffer buffer(&one);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer, kGifFormat);
+    const QImage picture = reader.read();
+    return picture.isNull() ? picture : picture.copy(area).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+}
+
+// The pictures in order, each over what the ones before left, on a canvas that starts clear: as browsers compose a GIF.
+class BrowserComposer {
+public:
+    BrowserComposer(GifBlocks blocks, const QSize& screen)
+        : m_blocks(std::move(blocks)), m_canvas(screen, QImage::Format_ARGB32_Premultiplied) {
+        m_canvas.fill(Qt::transparent);
+    }
+    int count() const { return static_cast<int>(m_blocks.pictures.size()); }
+
+    QImage next() {
+        if (m_next >= m_blocks.pictures.size())
+            return {};
+        const GifBlockPicture& p = m_blocks.pictures[m_next++];
+        const QRect area = p.rect.intersected(m_canvas.rect());
+        const QImage before = p.disposal == kRestorePrevious ? m_canvas.copy(area) : QImage();
+        if (const QImage own = decodedAlone(m_blocks, p, area); !own.isNull()) {
+            QPainter paint(&m_canvas);
+            paint.drawImage(area.topLeft(), own);
+        }
+        const QImage shown = m_canvas.copy();
+        QPainter dispose(&m_canvas);
+        dispose.setCompositionMode(QPainter::CompositionMode_Source);
+        if (p.disposal == kRestoreBackground)
+            dispose.fillRect(area, Qt::transparent);
+        else if (p.disposal == kRestorePrevious)
+            dispose.drawImage(area.topLeft(), before);
+        return shown;
+    }
+
+private:
+    GifBlocks m_blocks;
+    QImage m_canvas;
+    std::size_t m_next = 0;
+};
+
 }
 
 int GifInfo::totalMs() const {
@@ -240,11 +386,18 @@ EditResult<DocumentContent> gifContent(const QString& path, const GifInfo& info,
     using R = EditResult<DocumentContent>;
     DocumentContent content;
     content.state.layers = LayerStack(info.size);
+    // The pictures are asked for in order, one at a time: each read as its frame is made. One that can't be decoded leaves its frame
+    // empty. Composed as browsers show them; by Qt's reader alone if the file's blocks can't be followed.
+    QFile bytes(path);
+    std::optional<GifBlocks> blocks;
+    if (bytes.open(QIODevice::ReadOnly))
+        blocks = gifBlocks(bytes.readAll());
+    std::optional<BrowserComposer> composer;
+    if (blocks && static_cast<int>(blocks->pictures.size()) == info.pictureCount())
+        composer.emplace(std::move(*blocks), info.size);
     QImageReader reader(path);
     reader.setDecideFormatFromContent(true);
-    // The pictures are asked for in order, one at a time: each read as its frame is made. One the reader fails on leaves its
-    // frame empty.
-    const auto picture = [&reader](int) { return reader.read(); };
+    const auto picture = [&](int) { return composer ? composer->next() : reader.read(); };
     const double fps = std::clamp(choice.fps, Animation::kMinFps, Animation::kMaxFps);
     const QFileInfo file(path);
     const EditResult<> made = animation_ops::picturesAsOnlyTrack(content.state, file.completeBaseName(), file.fileName(),

@@ -186,14 +186,40 @@ TEST(AnimationGif, PartialPicturesAreComposedAndDisposedOf) {
     ASSERT_EQ(b.size(), 5u);
     EXPECT_EQ(b[1].pixelColor(1, 1), kGreen);
     EXPECT_EQ(b[1].pixelColor(0, 0), kRed);
-    // The green square went back to the background: this GIF has no clear colour, so Qt fills in its background colour.
-    EXPECT_EQ(b[2].pixelColor(1, 1), kWhite);
+    // The green square went back to the background: clear, as browsers show it, though the GIF has no clear colour.
+    EXPECT_EQ(qAlpha(b[2].pixel(1, 1)), 0);
     EXPECT_EQ(b[2].pixelColor(0, 0), kBlue);
     EXPECT_EQ(b[3].pixelColor(0, 0), kRed);  // restored to before the blue
     EXPECT_EQ(b[3].pixelColor(3, 3), kBlue);
     EXPECT_EQ(b[4].pixelColor(0, 0), kWhite);
     EXPECT_EQ(b[4].pixelColor(1, 0), kRed);  // the clear pixel shows what was under it
     EXPECT_EQ(b[4].pixelColor(3, 3), kBlue);
+}
+
+TEST(AnimationGif, AnOpaqueGifClearsWhatIsDisposedOfAndWhatItsFirstPictureLeaves) {
+    QTemporaryDir dir;
+    // gif.md's disposal-difference.gif: an opaque red picture, a green square in the middle restored to the background, then a
+    // blue corner pixel. Qt's reader alone fills the square with the background colour (white); browsers clear it.
+    GifTestFile f = fourByFour({test::filledPicture(kSide, kSide, Red, 50), patch(1, 1, 2, 2, Green, 2), patch(3, 3, 1, 1, Blue, 1)});
+    f.width = f.height = 8;
+    f.pictures[0] = test::filledPicture(8, 8, Red, 50);
+    f.pictures[1] = patch(2, 2, 4, 4, Green, 2);
+    f.pictures[2] = patch(7, 7, 1, 1, Blue, 1);
+    const std::vector<QImage> b = beats(opened(written(dir, QStringLiteral("disposal-difference.gif"), f)));
+    ASSERT_EQ(b.size(), 3u);
+    EXPECT_EQ(b[1].pixelColor(4, 4), kGreen);
+    EXPECT_EQ(qAlpha(b[2].pixel(4, 4)), 0);
+    EXPECT_EQ(b[2].pixelColor(1, 1), kRed);
+    EXPECT_EQ(b[2].pixelColor(7, 7), kBlue);
+
+    // A partial first picture with no clear colour: the rest of the canvas is clear, not the background colour.
+    const std::vector<QImage> partial =
+        beats(opened(written(dir, QStringLiteral("partial.gif"), fourByFour({patch(0, 0, 2, 2, Green, 1), patch(3, 3, 1, 1, Blue, 1)}))));
+    ASSERT_EQ(partial.size(), 2u);
+    EXPECT_EQ(partial[0].pixelColor(1, 1), kGreen);
+    EXPECT_EQ(qAlpha(partial[0].pixel(3, 0)), 0);
+    EXPECT_EQ(qAlpha(partial[1].pixel(3, 0)), 0);
+    EXPECT_EQ(partial[1].pixelColor(3, 3), kBlue);
 }
 
 TEST(AnimationGif, AGifWithAClearColourClearsWhatIsDisposedOf) {
