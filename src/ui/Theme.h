@@ -47,8 +47,12 @@ enum class Token {
     Success,
     Warning,
     Shadow,         // the one shadow colour (alpha included): a slider thumb's, an overlay's
+    DangerFill,     // a destructive button's fill (role="destructive"): an action that deletes, at most one per dialog
+    DangerHover,    // a destructive button under the pointer
+    DangerPressed,  // a destructive button held down
+    DangerText,     // text on DangerFill, DangerHover or DangerPressed
 };
-inline constexpr int kTokenCount = static_cast<int>(Token::Shadow) + 1;
+inline constexpr int kTokenCount = static_cast<int>(Token::DangerText) + 1;
 
 // The UI size (Options › View › UI size), percent: the whole chrome is drawn at it, with no scale factor of Qt's. Every px
 // value in this file and every component metric is written as it is at kDesignUiSize; Px and PxF give it at the UI size this

@@ -255,6 +255,17 @@ public:
     // Canvas Size (`anchor`: the side or corner that stays put) and Image Size, on every animation frame too (LayerOps.h).
     EditResult<> resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress = {});
     EditResult<> scaleImage(const QSize& size, transform::ScaleFilter filter, const FrameProgress& progress = {});
+    // Frames commands, on several frames of the current track selected in the timeline (animation_ops::onFrames): one undo step
+    // each, which `progress` can stop, as the edits on every frame.
+    // Clear: each frame's layers all go, one empty layer left.
+    EditResult<> clearFramesToOneLayer(const std::vector<int>& frames, const FrameProgress& progress = {});
+    // `op` on each frame's own layers (Merge Visible Layers, Flatten Image); `text` names the undo step.
+    EditResult<> changeFrames(const QString& text, const std::vector<int>& frames, const std::function<EditResult<>(DocumentState&)>& op,
+                              const FrameProgress& progress = {});
+    // `op` on every one of each frame's layers named `name`, the current layer's name (decided 2026-12-14); a frame with none is
+    // passed by (animation_ops::framesWithout says which).
+    EditResult<> changeNamedLayers(const QString& text, const std::vector<int>& frames, const QString& name,
+                                   const std::function<EditResult<>(DocumentState&, LayerId)>& op, const FrameProgress& progress = {});
     EditResult<> moveLayer(LayerId id, LayerId parent, int index);
     EditResult<> moveLayers(const std::vector<LayerId>& ids, LayerId parent, int index);
     EditResult<> moveLayersExactly(const std::vector<LayerId>& ids, const QPoint& offset);

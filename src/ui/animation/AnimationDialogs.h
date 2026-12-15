@@ -25,20 +25,34 @@ class QTimeEdit;
 
 namespace doodlebold {
 
+// Where Add Video puts the video's first picture: under the first frame, after the animation's last beat, or under a frame chosen.
+enum class VideoAt {
+    AnimationStart,
+    AnimationEnd,
+    Frame
+};
+
 // What Add Video … settles.
 struct AddVideoChoice {
+    // Percent: the opacity Add Video starts at, the pictures at full strength as an ordinary layer is made (decided 2026-12-14;
+    // it was 40).
+    static constexpr int kDefaultOpacity = 100;
+
     bool follow = true;       // Match my animation to the video: the animation takes `fps`, its frames grow to the video's length
     double fps = 12.0;
-    int atFrame = 0;          // the frame its first picture goes under, from 0
+    VideoAt at = VideoAt::Frame;
+    int atFrame = 0;          // with VideoAt::Frame, the frame its first picture goes under, from 0
     // Splice: the part of the video added, from `start` to `end` seconds into it. Not spliced: the whole video.
     bool spliced = false;
     double start = 0.0;
     double end = 0.0;
-    int opacity = 40;
+    int opacity = kDefaultOpacity;
     bool keepSound = true;
     bool lossless = false;
-    int step = 1;                              // VideoReference::step: every picture, or every 2nd or 3rd
     int scale = VideoReference::kFullScale;    // VideoReference::scale, percent
+
+    // The beat of `animation` the video's first picture goes under.
+    int startBeat(const Animation& animation) const;
 };
 
 // Where Add Video's dialog puts the video: in the canvas open, or in a new canvas made for it (New from Video), which always
@@ -55,9 +69,6 @@ class AddVideoDialog : public QDialog {
     Q_OBJECT
 public:
     static constexpr double kRates[] = {12.0, 15.0, 16.0, 24.0};
-    // Every picture, every 2nd, every 3rd: a 24 fps video traced at 24, 12 or 8 drawings a second, as animators work on ones,
-    // twos and threes; more than 3 leaves too little of a movement to trace.
-    static constexpr int kSteps[] = {1, 2, 3};
     // Percent of the size fitted into the canvas. At 50 % a picture has a quarter of the pixels, scaled up softer; below that a
     // 1080p video's details go, which tracing needs.
     static constexpr int kScales[] = {VideoReference::kFullScale, 75, 50};
@@ -68,7 +79,7 @@ public:
     AddVideoChoice choice() const;
     void setFollow(bool follow);
     void setRate(double fps);  // one of the buttons, the source's rate, or a custom one
-    int pictureCount() const;  // at the chosen rate, every picture or every 2nd or 3rd
+    int pictureCount() const;  // at the chosen rate
     QString summary() const;
     // Works out the estimate with `estimate` on a thread of Qt's pool and shows it when it comes: the dialog opens at once, and the
     // estimate (FFmpeg reading a few pictures, then packing them: 1.8 s for a 1080p video) follows. None: none is shown.
@@ -105,9 +116,10 @@ private:
     QPushButton* m_source;
     QPushButton* m_custom;
     QDoubleSpinBox* m_customRate;
-    QButtonGroup* m_steps;
     QButtonGroup* m_scales;
     QComboBox* m_addAt;
+    QSpinBox* m_addAtFrame;  // with Frame chosen in m_addAt: the frame, from 1
+    QLabel* m_addAtOf;       // "of N" beside it
     QTimeEdit* m_spliceStart;
     QTimeEdit* m_spliceEnd;
     int m_lengthMs;       // the video's length, as the Splice fields count it

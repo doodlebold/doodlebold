@@ -174,6 +174,18 @@ void putOlderPictures(DocumentState& s, const OlderVideo& older, const std::func
 // store if it let go of it), changed and given a new handle, the store packing them no more than FrameStore::kJobsAhead behind,
 // so memory stays within its budget however long the animation.
 EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(DocumentState&)>& op, const FrameProgress& progress = {});
+// A Frames command, on several frames selected in the timeline: `op` on each of the current track's `frames`, the one at the
+// playhead too, each with its own layers held out of the stack as onEveryFrame holds them (a state of that frame's layers alone,
+// with the canvas's selection and size). A frame `op` leaves as it was (NoChange) stays so; any other failure stops it all.
+// NoSuchFrame with no frames, TrackLocked on a locked track, NoChange if no frame changed.
+EditResult<> onFrames(DocumentState& s, std::vector<int> frames, const std::function<EditResult<>(DocumentState&)>& op,
+                      const FrameProgress& progress = {});
+// The layers and folders of `layers` named `name` (all of the name, case and all), in the tree's order, inside folders too.
+std::vector<LayerId> layersNamed(const LayerStack& layers, const QString& name);
+// Which of the current track's `frames` have no layer or folder named `name`: a Frames command passes them by.
+std::vector<int> framesWithout(const DocumentState& s, const std::vector<int>& frames, const QString& name);
+// Frames › Clear, on a frame held by onFrames: its layers all go, one empty layer left, named as a new frame's first.
+EditResult<> clearToOneLayer(DocumentState& frame);
 
 // The layers and folders of the canvas and every frame, at any depth: what a file's layer limit counts (file_limits::kMaxLayers).
 int layersAndFolders(const DocumentState& s);
@@ -204,6 +216,8 @@ struct OwnLayers {
 };
 OwnLayers ownLayers(const DocumentState& s, int track, int frame);
 OwnLayers ownLayers(const DocumentState& s, int frame);  // the current track's
+// The same without needing their pixels (FrameLayers::outline): names and structure, never read back from the store.
+OwnLayers ownOutline(const DocumentState& s, int frame);  // the current track's
 // A copy of the state for an undo step to keep: every track's frame at the playhead put away into its handle (the one it was
 // loaded from when unchanged), so the step holds no layers of its own past the handles every copy shares.
 DocumentState stashed(DocumentState s);

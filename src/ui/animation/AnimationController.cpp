@@ -539,10 +539,17 @@ void AnimationController::putInOlderVideo(Document* doc) {
     } else {
         why = tr("FFmpeg is needed to read it.");
     }
-    (void)withFrameProgress(m_parent, tr("Add Video"), [&](const Document::FrameProgress& progress) {
-        doc->putOlderPictures(*older, [&pictures](int i) { return pictures ? pictures->picture(i) : QImage(); }, progress);
-        return EditResult<>{};
-    });
+    const Animation& a = doc->animation();
+    const int track = a.indexOfTrack(older->track);
+    const int frames = track < 0 ? 0 : a.tracks[static_cast<std::size_t>(track)].frameCount();
+    // Part of opening the file, which goes on to the end: no Cancel.
+    (void)withFrameProgress(
+        m_parent, tr("Add Video"), tr("Adding the video's pictures to %1 frames"), frames,
+        [&](const Document::FrameProgress& progress) {
+            doc->putOlderPictures(*older, [&pictures](int i) { return pictures ? pictures->picture(i) : QImage(); }, progress);
+            return EditResult<>{};
+        },
+        FrameCancel::Uncancellable);
     if (pictures)
         QDir(pictures->folder()).removeRecursively();  // the canvas's own now
     else
@@ -587,7 +594,6 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file, Video
     }
     v.hasSound = info.value().hasSound;
     v.fps = choice->follow ? choice->fps : doc->animation().fps;
-    v.step = choice->step;
     v.scale = choice->scale;
     v.lossless = choice->lossless;
     // The video's pictures, read into the disk cache at the timeline's rate, become the frames of a drawn track: ordinary raster
@@ -604,7 +610,7 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file, Video
     spec.pictures = v.pictureCount();
     spec.step = v.step;
     spec.beats = v.beatCount();
-    spec.startBeat = doc->animation().startBeat(choice->atFrame);
+    spec.startBeat = choice->startBeat(doc->animation());
     spec.opacity = choice->opacity;
     spec.follow = choice->follow;
     spec.fps = v.fps;
@@ -619,10 +625,11 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file, Video
             spec.sound = clip;
         }
     }
-    const EditResult<> added = withFrameProgress(m_parent, tr("Add Video"), [&](const Document::FrameProgress& progress) {
-        const EditResult<int> made = doc->addPictureTrack(spec, [&pictures](int i) { return pictures.picture(i); }, progress);
-        return made ? EditResult<>{} : EditResult<>::failure(made.error());
-    });
+    const EditResult<> added = withFrameProgress(
+        m_parent, tr("Add Video"), tr("Adding the video's %1 frames"), spec.pictures, [&](const Document::FrameProgress& progress) {
+            const EditResult<int> made = doc->addPictureTrack(spec, [&pictures](int i) { return pictures.picture(i); }, progress);
+            return made ? EditResult<>{} : EditResult<>::failure(made.error());
+        });
     QDir(cache).removeRecursively();
     report(added);
     if (added)

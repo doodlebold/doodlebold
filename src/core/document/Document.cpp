@@ -668,6 +668,32 @@ EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filt
     });
 }
 
+EditResult<> Document::clearFramesToOneLayer(const std::vector<int>& frames, const FrameProgress& progress) {
+    return changeFrames(tr("Clear Frames"), frames, [](DocumentState& t) { return animation_ops::clearToOneLayer(t); }, progress);
+}
+
+EditResult<> Document::changeFrames(const QString& text, const std::vector<int>& frames,
+                                    const std::function<EditResult<>(DocumentState&)>& op, const FrameProgress& progress) {
+    return apply(text, [&](DocumentState& s) { return animation_ops::onFrames(s, frames, op, progress); });
+}
+
+EditResult<> Document::changeNamedLayers(const QString& text, const std::vector<int>& frames, const QString& name,
+                                         const std::function<EditResult<>(DocumentState&, LayerId)>& op, const FrameProgress& progress) {
+    const auto onNamed = [&](DocumentState& t) {
+        bool changed = false;
+        for (const LayerId id : animation_ops::layersNamed(t.layers, name)) {
+            if (!t.layers.find(id))
+                continue;  // gone with an earlier one of the name (Merge Layers)
+            const EditResult<> done = op(t, id);
+            if (!done && done.error() != EditError::NoChange)
+                return done;
+            changed = changed || done;
+        }
+        return changed ? EditResult<>{} : EditResult<>::failure(EditError::NoChange);
+    };
+    return changeFrames(text, frames, onNamed, progress);
+}
+
 EditResult<> Document::moveLayer(LayerId id, LayerId parent, int index) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Move Layer"), framed([=](DocumentState& s) { return layer_ops::move(s, id, parent, index); }));

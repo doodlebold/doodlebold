@@ -47,6 +47,11 @@ public:
     // A plugin's filter, as an entry with sliders runs: with its dialog, or at once when it has no settings. A filter that fails
     // stops, leaves the layer as it was, and says why (message).
     void runFilter(std::shared_ptr<const PluginFilter> filter, Document* doc);
+    // A Frames command: the entry's dialog shows the effect on the current layer as ever, but OK hands its values to `apply`, the
+    // layer put back as it was, to change the selected frames; an entry without a dialog hands its first values at once.
+    using FramesApply = std::function<void(const EffectSettings&)>;
+    void runOnFrames(EffectKind kind, Document* doc, FramesApply apply);
+    void runFilterOnFrames(std::shared_ptr<const PluginFilter> filter, Document* doc, FramesApply apply);
     bool isBusy() const { return m_session != nullptr; }
     EffectDialog* dialog() const;  // the open dialog, or null
 
@@ -75,6 +80,7 @@ private:
     QPointer<QProgressDialog> m_progress;
     QTimer m_timer;
     bool m_applying = false;  // OK given (or a dialog-less entry): the result is kept as soon as it is complete
+    FramesApply m_onFrames;   // while a Frames command's dialog is open: what OK hands its values to
 };
 
 }

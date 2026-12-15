@@ -508,26 +508,65 @@ TEST_F(TimelineUiTest, FittingTheVideoShowsTheAnimationsRateGreyedOut) {
     EXPECT_TRUE(other.findChild<QPushButton*>(QStringLiteral("videoRate24"))->isChecked());
 }
 
-// Add at: a choice of the animation's frames, the current one chosen.
-TEST_F(TimelineUiTest, TheAddVideoDialogAddsAtAFrameChosenFromTheAnimations) {
+// Add at: the animation's start, its end, or a frame, the frame you're on at first, typed in a field with "of N" beside it that
+// shows only for Frame. Each choice's beat is where the video's first picture goes.
+TEST_F(TimelineUiTest, TheAddVideoDialogAddsAtTheStartTheEndOrAFrame) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 24;
     info.seconds = 2.0;
     Document d(QSize(64, 48), Qt::white);
     for (int i = 0; i < 4; ++i)
-        ASSERT_TRUE(d.newFrame());
+        ASSERT_TRUE(d.newFrame());  // five frames
+    ASSERT_TRUE(d.setFramesHold({1}, 3));  // frame 2 holds 3 beats: frame 3 starts on beat 4, the animation ends after beat 7
     ASSERT_TRUE(d.goToFrame(2));
     AddVideoDialog dialog(QStringLiteral("walk.mp4"), info, d.animation(), QSize(64, 48));
     auto* addAt = dialog.findChild<QComboBox*>(QStringLiteral("videoAddAt"));
-    ASSERT_TRUE(addAt);
-    ASSERT_EQ(addAt->count(), 5);
-    EXPECT_EQ(addAt->itemText(0), QStringLiteral("01"));
-    EXPECT_EQ(addAt->itemText(4), QStringLiteral("05"));
-    EXPECT_EQ(addAt->currentIndex(), 2);
+    auto* frame = dialog.findChild<QSpinBox*>(QStringLiteral("videoAddAtFrame"));
+    auto* of = dialog.findChild<QLabel*>(QStringLiteral("videoAddAtOf"));
+    ASSERT_TRUE(addAt && frame && of);
+    ASSERT_EQ(addAt->count(), 3);
+    EXPECT_EQ(addAt->itemText(0), QStringLiteral("Animation Start"));
+    EXPECT_EQ(addAt->itemText(1), QStringLiteral("Animation End"));
+    EXPECT_EQ(addAt->itemText(2), QStringLiteral("Frame"));
+    EXPECT_EQ(addAt->currentText(), QStringLiteral("Frame"));
+    EXPECT_FALSE(frame->isHidden());
+    EXPECT_EQ(frame->value(), 3);
+    EXPECT_EQ(frame->minimum(), 1);
+    EXPECT_EQ(frame->maximum(), 5);
+    EXPECT_EQ(of->text(), QStringLiteral("of 5"));
+    EXPECT_EQ(dialog.choice().at, VideoAt::Frame);
     EXPECT_EQ(dialog.choice().atFrame, 2);
+    EXPECT_EQ(dialog.choice().startBeat(d.animation()), 4);
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("dialog_add_video_add_at_frame")));
+    frame->setValue(1);
+    EXPECT_EQ(dialog.choice().startBeat(d.animation()), 0);
+    addAt->setCurrentIndex(1);
+    EXPECT_TRUE(frame->isHidden());
+    EXPECT_TRUE(of->isHidden());
+    EXPECT_EQ(dialog.choice().at, VideoAt::AnimationEnd);
+    EXPECT_EQ(dialog.choice().startBeat(d.animation()), 7);
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("dialog_add_video_add_at_end")));
     addAt->setCurrentIndex(0);
-    EXPECT_EQ(dialog.choice().atFrame, 0);
+    EXPECT_EQ(dialog.choice().at, VideoAt::AnimationStart);
+    EXPECT_EQ(dialog.choice().startBeat(d.animation()), 0);
+}
+
+// The Pictures row (every picture, every 2nd or 3rd) is gone, and the video's pictures are at full strength at first.
+TEST_F(TimelineUiTest, TheAddVideoDialogHasNoPicturesRowAndAddsAtFullOpacity) {
+    VideoInfo info;
+    info.size = QSize(1920, 1080);
+    info.fps = 24;
+    info.seconds = 2.0;
+    Animation a;
+    AddVideoDialog dialog(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080));
+    for (const char* name : {"videoStep1", "videoStep2", "videoStep3"})
+        EXPECT_FALSE(dialog.findChild<QWidget*>(QString::fromLatin1(name))) << name;
+    for (const QLabel* label : dialog.findChildren<QLabel*>())
+        EXPECT_NE(label->text(), QStringLiteral("Pictures"));
+    EXPECT_EQ(dialog.findChild<QSlider*>(QStringLiteral("videoOpacity"))->value(), 100);
+    EXPECT_EQ(dialog.choice().opacity, 100);
+    EXPECT_EQ(AddVideoChoice{}.opacity, 100);
 }
 
 // Splice: the whole video at first; a part picked counts its frames and what they take, and its start and end can't cross or go
@@ -588,7 +627,7 @@ TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
     info.seconds = 2.0;
     Animation a;
     AddVideoDialog dialog(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080), nullptr, {}, VideoInto::NewCanvas);
-    for (const char* name : {"videoFollow", "videoKeepTiming", "videoAddAt"})
+    for (const char* name : {"videoFollow", "videoKeepTiming", "videoAddAt", "videoAddAtFrame", "videoAddAtOf"})
         EXPECT_TRUE(dialog.findChild<QWidget*>(QString::fromLatin1(name))->isHidden()) << name;
     for (const QLabel* label : dialog.findChildren<QLabel*>())
         EXPECT_TRUE(label->text() != QStringLiteral("Timing") && label->text() != QStringLiteral("Add at")) << label->text().toStdString();
@@ -596,7 +635,7 @@ TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
     EXPECT_FALSE(dialog.findChild<QPushButton*>(QStringLiteral("videoRate24"))->isChecked());
     EXPECT_TRUE(dialog.choice().follow);
     EXPECT_DOUBLE_EQ(dialog.choice().fps, 24.0);
-    EXPECT_EQ(dialog.choice().atFrame, 0);
+    EXPECT_EQ(dialog.choice().at, VideoAt::AnimationStart);
     // Titled by the command that opened it, the window and its heading.
     const auto titled = [](const QDialog& d, const QString& title) {
         const auto labels = d.findChildren<QLabel*>();
@@ -620,7 +659,7 @@ TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
     EXPECT_TRUE(add.findChild<QPushButton*>(QStringLiteral("videoRate12"))->isChecked());
 }
 
-TEST_F(TimelineUiTest, TheAddVideoDialogOffersFewerPicturesAndASmallerSizeWithWhatTheyTake) {
+TEST_F(TimelineUiTest, TheAddVideoDialogOffersASmallerSizeWithWhatItTakes) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 24;
@@ -631,30 +670,25 @@ TEST_F(TimelineUiTest, TheAddVideoDialogOffersFewerPicturesAndASmallerSizeWithWh
     estimate.jpeg = {{2e6, 1e6}, {1e6, 5e5}, {5e5, 2.5e5}};
     estimate.lossless = {{4e6, 2e6}, {2e6, 1e6}, {1e6, 5e5}};
     AddVideoDialog dialog(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080), nullptr, estimate);
-    for (const char* name : {"videoStep1", "videoStep2", "videoStep3", "videoScale100", "videoScale75", "videoScale50"})
+    for (const char* name : {"videoScale100", "videoScale75", "videoScale50"})
         ASSERT_TRUE(dialog.findChild<QPushButton*>(QString::fromLatin1(name))) << name;
     // What each choice does is its tip (the dialog has no room for hints on a small screen).
-    EXPECT_TRUE(dialog.findChild<QPushButton*>(QStringLiteral("videoStep2"))->toolTip().contains(QStringLiteral("held for 2 beats")));
     EXPECT_TRUE(dialog.findChild<QPushButton*>(QStringLiteral("videoScale50"))->toolTip().contains(QStringLiteral("scaled up")));
     dialog.setRate(24);
-    EXPECT_EQ(dialog.choice().step, 1);  // every picture at its size, as before there was a choice
     EXPECT_EQ(dialog.choice().scale, 100);
     EXPECT_EQ(dialog.pictureCount(), 48);
     const auto bytes = [&](double b) { return dialog.locale().formattedDataSize(qint64(b)); };
     EXPECT_TRUE(dialog.summary().contains(bytes(48 * 2e6))) << dialog.summary().toStdString();
-    dialog.findChild<QPushButton*>(QStringLiteral("videoStep3"))->click();
     dialog.findChild<QPushButton*>(QStringLiteral("videoScale50"))->click();
-    EXPECT_EQ(dialog.choice().step, 3);
     EXPECT_EQ(dialog.choice().scale, 50);
     EXPECT_DOUBLE_EQ(dialog.choice().fps, 24.0);  // the timeline keeps its rate
-    EXPECT_EQ(dialog.pictureCount(), 16);
-    EXPECT_TRUE(dialog.summary().contains(QStringLiteral("16 frames")));
-    EXPECT_TRUE(dialog.summary().contains(QStringLiteral("each held for 3 beats")));
-    EXPECT_TRUE(dialog.summary().contains(bytes(16 * 5e5)));
-    EXPECT_TRUE(dialog.summary().contains(bytes(16 * 2.5e5)));
+    EXPECT_EQ(dialog.pictureCount(), 48);
+    EXPECT_TRUE(dialog.summary().contains(QStringLiteral("48 frames")));
+    EXPECT_TRUE(dialog.summary().contains(bytes(48 * 5e5)));
+    EXPECT_TRUE(dialog.summary().contains(bytes(48 * 2.5e5)));
     dialog.findChild<QPushButton*>(QStringLiteral("videoCacheLossless"))->click();
-    EXPECT_TRUE(dialog.summary().contains(bytes(16 * 1e6)));
-    EXPECT_TRUE(dialog.summary().contains(bytes(16 * 5e5)));
+    EXPECT_TRUE(dialog.summary().contains(bytes(48 * 1e6)));
+    EXPECT_TRUE(dialog.summary().contains(bytes(48 * 5e5)));
     AddVideoDialog unestimated(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080));
     EXPECT_FALSE(unestimated.summary().contains(QStringLiteral("About")));
 }
@@ -692,9 +726,9 @@ TEST_F(TimelineUiTest, TheAddVideoDialogOpensAtOnceAndItsEstimateFollows) {
     EXPECT_FALSE(failed.summary().contains(QStringLiteral("Working out")));
 }
 
-// Every 3rd picture at half the size, with its sound: the frames hold 3 beats, so the track covers the beats every picture would,
-// the timeline keeps its rate, and each picture starts on the beat whose picture it is, under the sound at its place.
-TEST_F(TimelineUiTest, AVideoAddedOnThreesAtHalfSizeKeepsItsTimingAndSound) {
+// A video at half the size, with its sound: a picture for each beat at the timeline's rate, each starting on the beat whose
+// picture it is, under the sound at its place.
+TEST_F(TimelineUiTest, AVideoAddedAtHalfSizeKeepsItsTimingAndSound) {
     if (!test::systemFfmpeg())
         GTEST_SKIP() << "no FFmpeg on this machine";
     QTemporaryDir dir;
@@ -704,7 +738,6 @@ TEST_F(TimelineUiTest, AVideoAddedOnThreesAtHalfSizeKeepsItsTimingAndSound) {
     rig.controller.videoFile = *file;
     AddVideoChoice choice;
     choice.fps = 12;
-    choice.step = 3;
     choice.scale = 50;
     choice.opacity = 100;
     choice.keepSound = true;
@@ -715,10 +748,9 @@ TEST_F(TimelineUiTest, AVideoAddedOnThreesAtHalfSizeKeepsItsTimingAndSound) {
     EXPECT_DOUBLE_EQ(a.fps, 12.0);
     const auto video = std::ranges::find_if(a.tracks, [](const AnimationTrack& t) { return t.name == QStringLiteral("pattern"); });
     ASSERT_NE(video, a.tracks.end());
-    ASSERT_EQ(video->frameCount(), 9);  // 25 beats on threes
-    for (int i = 0; i < 9; ++i)
-        EXPECT_EQ(video->startBeat(i), i * 3) << "frame " << i;  // picture i is the video at 3i / 12 s
-    EXPECT_EQ(video->holdOf(8), 1);
+    ASSERT_EQ(video->frameCount(), 25);
+    for (int i = 0; i < 25; ++i)
+        EXPECT_EQ(video->startBeat(i), i) << "frame " << i;  // picture i is the video at i / 12 s
     EXPECT_EQ(video->totalBeats(), 25);
     ASSERT_EQ(a.sounds.size(), 1u);
     EXPECT_EQ(a.sounds.front().startBeat, 0);

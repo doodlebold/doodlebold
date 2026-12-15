@@ -13,6 +13,7 @@
 #include <QDialog>
 #include <QDateTime>
 #include <QKeyEvent>
+#include <QMenuBar>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -132,10 +133,12 @@ bool isPress(QEvent::Type type) {
            type == QEvent::TouchBegin;
 }
 
-// A menu or a dialog belongs to what opened it: a press there doesn't say what was used last.
+// A menu or a dialog belongs to what opened it: a press there doesn't say what was used last. Nor does one on the menu bar, which
+// opens a menu: Edit's Copy and the Frames menu act on the frames chosen.
 bool inMenuOrDialog(const QWidget* w) {
     const QWidget* window = w->window();
-    return window->windowType() == Qt::Popup || qobject_cast<const QDialog*>(window) != nullptr;
+    return window->windowType() == Qt::Popup || qobject_cast<const QDialog*>(window) != nullptr ||
+           qobject_cast<const QMenuBar*>(w) != nullptr;
 }
 
 // The part of `image` that fills `target` keeping its proportions, cut from its middle.

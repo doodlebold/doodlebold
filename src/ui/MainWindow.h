@@ -175,6 +175,27 @@ private:
     // Delete deletes the timeline's selection instead of clearing the layer while the timeline holds it (FrameStrip::selectionActive).
     bool deleteInTimeline();
     bool framesChosenInTimeline() const;
+    // Several frames selected (MainWindowFrames.cpp): more than one of the current track's frames selected in the timeline, and
+    // the timeline used last (FrameStrip::framesChosen). The Layer menu is then Frames, and its commands and Effects' change
+    // every selected frame.
+    bool severalFramesSelected() const;
+    int selectedFrameCount() const;
+    // The menus as the frames make them: Canvas's whole-canvas commands say they change all frames of an animation; with several
+    // frames selected, Layer is named Frames with the commands that make one layer greyed, Frames' and Effects' commands say
+    // they change the selected frames, and Selection is disabled. Run at the end of updateCommandStates.
+    void updateFrameMenus();
+    QMenu* topMenu(const QString& name) const;
+    // Frames › Bulk Change …: one change to many layers of the selected frames.
+    void showBulkChange();
+    // A Frames or Effects command run on the selected frames, after asking; false when `id` isn't one or fewer than two frames are
+    // selected, and the command runs as ever. Clear from the Delete key isn't one: the key deletes the selected frames.
+    bool runOnSelectedFrames(const QString& id);
+    // The question before a Frames command changes the selected `frames`, as approved: "Change 4 selected frames?", which frames
+    // `command` changes, those passed by for lacking the layer named `name`, and that one undo takes it back; Clear's red. True to
+    // go on.
+    bool confirmOnFrames(const QString& command, const std::vector<int>& frames, const std::vector<int>& passedBy, const QString& name,
+                         bool clear);
+    void watchLayerMenu();
     void updateFrameStatus();
     void bind(const QString& id, std::function<void()> run, Enable enable = Enable::Document);
     void bindCheck(const QString& id, bool checked, std::function<void(bool)> toggled, Enable enable = Enable::Always);
@@ -316,6 +337,12 @@ private:
     EffectController* m_effects = nullptr;
     AnimationController* m_animation = nullptr;
     QLabel* m_frameStatus = nullptr;
+    // The entry the Layer menu closed on, until the events of that click are handled: Clear chosen there clears the selected
+    // frames, where the Delete key, the same command, deletes them.
+    QPointer<QAction> m_layerMenuPick;
+    // The counts the menus' notes were last written for (updateFrameMenus): every frame of an animation (0 for a picture) and the
+    // frames selected (0 for one). None after the keys or the plugins' commands were set again.
+    std::optional<std::pair<int, int>> m_menuNotes;
     QPointer<Document> m_replayDoc;
     ColorAssets* m_colorAssets = nullptr;
     ColorAssetsStore* m_colorStore = nullptr;

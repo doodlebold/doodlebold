@@ -1,11 +1,14 @@
 #include "core/document/Document.h"
 #include "core/io/FileLimits.h"
 #include "ui/CanvasSizeDialogs.h"
+#include "ui/FrameProgress.h"
 #include "ScreenshotSupport.h"
 
 #include <QComboBox>
 #include <QLabel>
 #include <QPainter>
+#include <QProgressDialog>
+#include <QWidget>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QToolButton>
@@ -214,4 +217,28 @@ TEST_F(CanvasSizeDialogs, TextLayersMoveWithTheCanvasAndScaleWithTheImage) {
     EXPECT_EQ(doc.layer(id)->text->origin, QPointF(240, 260));
     EXPECT_DOUBLE_EQ(doc.layer(id)->text->runs.front().style.sizePx, 48.0);
     EXPECT_EQ(doc.layer(id)->text->plainText(), QStringLiteral("Hi"));
+}
+
+// The progress of an edit on every frame says what runs on how many frames, and how far it got, in the locale's numbers.
+TEST_F(CanvasSizeDialogs, TheProgressOfAnEditOnEveryFrameSaysWhatRunsAndOnHowManyFrames) {
+    QWidget window;
+    QString label;
+    const EditResult<> done = withFrameProgress(&window, QStringLiteral("Flip Horizontal"), QStringLiteral("Flipping all %1 frames"), 1440,
+                                                [&](const Document::FrameProgress& progress) {
+                                                    EXPECT_TRUE(progress(312, 1439));
+                                                    const auto* dialog =
+                                                        window.findChild<QProgressDialog*>(QStringLiteral("frameProgressDialog"));
+                                                    label = dialog ? dialog->labelText() : QString();
+                                                    return EditResult<>{};
+                                                });
+    EXPECT_TRUE(done);
+    const QLocale locale;
+    EXPECT_EQ(label, QStringLiteral("Flipping all %1 frames\n%2 of %1 frames. Cancel leaves the canvas as it was.")
+                         .arg(locale.toString(1440), locale.toString(312)));
+    // Every drawn track's frames count, a picture's one.
+    Document d(QSize(32, 32), Qt::white);
+    EXPECT_EQ(everyFrameCount(d.animation()), 1);
+    ASSERT_TRUE(d.newFrame());
+    ASSERT_TRUE(d.addTrack());
+    EXPECT_EQ(everyFrameCount(d.animation()), 3);
 }

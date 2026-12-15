@@ -268,6 +268,13 @@ TEST(Theme, BuiltInRolesKeepTheirContrast) {
     }
     for (Token fill : {Token::Accent, Token::AccentHover, Token::AccentPressed, Token::Selected})
         EXPECT_GE(ratio(Token::AccentText, fill), 4.5) << static_cast<int>(fill);
+    // The destructive button's red, as approved: white text 5.26, 4.63 and 6.27 : 1.
+    for (Token fill : {Token::DangerFill, Token::DangerHover, Token::DangerPressed})
+        EXPECT_GE(ratio(Token::DangerText, fill), 4.5) << static_cast<int>(fill);
+    EXPECT_NEAR(ratio(Token::DangerText, Token::DangerFill), 5.26, 0.01);
+    EXPECT_NEAR(ratio(Token::DangerText, Token::DangerHover), 4.63, 0.01);
+    EXPECT_NEAR(ratio(Token::DangerText, Token::DangerPressed), 6.27, 0.01);
+    EXPECT_GE(ratio(Token::AccentText, Token::DangerFill), 3.0) << "its focus ring, AccentText, shows on the red";
     EXPECT_GE(ratio(Token::Hover, Token::Base), 1.1) << "a hovered control can be told from a resting one";
     EXPECT_GT(c(Token::Pressed).lightness(), c(Token::Hover).lightness());
 }

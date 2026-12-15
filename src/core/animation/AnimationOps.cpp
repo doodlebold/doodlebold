@@ -1447,6 +1447,75 @@ EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(Doc
     return op(s);
 }
 
+EditResult<> onFrames(DocumentState& s, std::vector<int> frames, const std::function<EditResult<>(DocumentState&)>& op,
+                      const FrameProgress& progress) {
+    frames = cleaned(s, std::move(frames));
+    if (frames.empty())
+        return Failure::failure(EditError::NoSuchFrame);
+    if (auto locked = unlessLocked(s); !locked)
+        return locked;
+    AnimationTrack& t = currentTrack(s);
+    stashTrack(s, t);  // the frame at the playhead held out of the stack too, as the others are
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    bool changed = false;
+    int done = 0;
+    for (const int f : frames) {
+        FrameHandle& layers = t.frames[static_cast<std::size_t>(f)].layers;
+        const FrameHandle before = layers;
+        if (auto edited = onHeldLayers(s, layers, op); !edited)
+            return edited;
+        changed = changed || layers != before;
+        if (store)
+            store->waitForJobsAtMost(FrameStore::kJobsAhead);
+        if (progress && !progress(++done, static_cast<int>(frames.size())))
+            return Failure::failure(EditError::Cancelled);
+    }
+    install(s);
+    return changed ? Failure{} : Failure::failure(EditError::NoChange);
+}
+
+namespace {
+
+void collectNamed(const LayerNode& n, const QString& name, std::vector<LayerId>& out) {
+    if (n.props.name == name)
+        out.push_back(n.props.id);
+    for (const LayerNode& c : n.children)
+        collectNamed(c, name, out);
+}
+
+}
+
+std::vector<LayerId> layersNamed(const LayerStack& layers, const QString& name) {
+    std::vector<LayerId> out;
+    for (const LayerNode& n : layers.root().children)
+        collectNamed(n, name, out);
+    return out;
+}
+
+std::vector<int> framesWithout(const DocumentState& s, const std::vector<int>& frames, const QString& name) {
+    std::vector<int> out;
+    for (const int f : cleaned(s, frames)) {
+        std::vector<LayerId> found;
+        for (const LayerNode* n : ownOutline(s, f).nodes)
+            collectNamed(*n, name, found);
+        if (found.empty())
+            out.push_back(f);
+    }
+    return out;
+}
+
+EditResult<> clearToOneLayer(DocumentState& frame) {
+    std::vector<LayerNode>& kids = frame.layers.root().children;
+    const bool alreadyOne =
+        kids.size() == 1 && !kids.front().isFolder() && !kids.front().isText() && kids.front().pixels.isEmpty() && !kids.front().mask;
+    if (alreadyOne)
+        return Failure::failure(EditError::NoChange);
+    kids.clear();
+    kids.push_back(frame.layers.makeRaster(LayerStack::layerName(1)));
+    frame.current = kids.back().props.id;
+    return {};
+}
+
 DocumentState stashed(DocumentState s) {
     for (AnimationTrack& t : s.animation.tracks)
         if (t.hasFrames())
@@ -1561,6 +1630,21 @@ OwnLayers ownLayers(const DocumentState& s, int track, int frame) {
 
 OwnLayers ownLayers(const DocumentState& s, int frame) {
     return ownLayers(s, s.animation.currentTrack, frame);
+}
+
+OwnLayers ownOutline(const DocumentState& s, int frame) {
+    const Animation& a = s.animation;
+    const AnimationTrack* t = a.track();
+    if (!t || frame < 0 || frame >= t->frameCount() || frame == t->current)
+        return ownLayers(s, frame);  // a picture's, or the frame at the playhead's: the stack's own
+    OwnLayers out;
+    if (const FrameHandle& handle = t->frames[static_cast<std::size_t>(frame)].layers) {
+        out.held = handle->outline();
+        if (out.held)
+            for (const LayerNode& n : *out.held)
+                out.nodes.push_back(&n);
+    }
+    return out;
 }
 
 std::vector<LayerId> frameLayers(const DocumentState& s) {
