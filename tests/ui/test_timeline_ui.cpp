@@ -3957,3 +3957,32 @@ TEST_F(TimelineUiTest, LeftAndRightStepFramesWhileTheTimelineHasTheKeyboard) {
     press(canvas, Qt::Key_Left);
     EXPECT_EQ(doc->currentFrame(), 1);
 }
+
+// In the window: the headers opened over the lanes leave the rest of the window's wheel alone (Ctrl+wheel over the canvas doesn't
+// zoom the timeline), and widening the timeline while they are open closes them and puts them back beside the lanes.
+TEST_F(TimelineUiTest, TheHeadersOpenOverTheLanesLeaveTheWindowsWheelAlone) {
+    showTimeline();
+    window->resize(test::px(800), window->height());  // a narrow window
+    settle();
+    ASSERT_TRUE(panel()->headersFolded());
+    QAbstractButton* unfold = panel()->button(QStringLiteral("timelineUnfoldHeaders"));
+    unfold->click();
+    ASSERT_TRUE(panel()->headersOpenOverLanes());
+    CanvasView* canvas = window->tabs()->currentCanvas();
+    const int beatWidth = strip()->beatWidth();
+    wheel(canvas, canvas->rect().center(), 120, Qt::ControlModifier);
+    settle();
+    EXPECT_EQ(strip()->beatWidth(), beatWidth);
+
+    unfold->click();
+    unfold->click();
+    ASSERT_TRUE(panel()->headersOpenOverLanes());
+    window->resize(test::px(1400), window->height());
+    settle();
+    EXPECT_FALSE(panel()->headersFolded());
+    EXPECT_FALSE(unfold->isChecked());
+    EXPECT_TRUE(panel()->headers()->isVisible());
+    wheel(canvas, canvas->rect().center(), 120, Qt::ControlModifier);
+    settle();
+    EXPECT_EQ(strip()->beatWidth(), beatWidth);
+}

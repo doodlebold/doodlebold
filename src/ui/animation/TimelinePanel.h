@@ -161,6 +161,7 @@ private:
     TrackHeaders* m_headers;
     FoldedTrackHeaders* m_folded;
     QToolButton* m_unfold = nullptr;  // » over the folded headers
+    QObject* m_headersCloser = nullptr;  // on the application while they are open over the lanes
     QGridLayout* m_lanes = nullptr;
     bool m_headersFolded = false;
     TimeRuler* m_ruler = nullptr;

@@ -39,6 +39,7 @@
 #include <QWidgetAction>
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <optional>
 #include <cmath>
@@ -143,6 +144,19 @@ int compactWidth() {
 }
 // The zoom's − and + buttons: each press this many times narrower or wider, as a notch of Ctrl+wheel.
 constexpr double kZoomPerPress = kZoomPerNotch;
+
+// Watches the whole application for the presses and Esc that close the track headers opened over the lanes; apart from the
+// panel's own filter, which takes the wheel over its parts only.
+class HeadersCloser : public QObject {
+public:
+    HeadersCloser(std::function<bool(QObject*, QEvent*)> closes, QObject* parent) : QObject(parent), m_closes(std::move(closes)) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override { return m_closes(watched, event); }
+
+private:
+    std::function<bool(QObject*, QEvent*)> m_closes;
+};
 
 enum class Glyph {
     First,
@@ -339,6 +353,7 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     components::toolButton(m_unfold);
     m_unfold->setToolButtonStyle(Qt::ToolButtonTextOnly);
     m_unfold->setCheckable(true);
+    m_headersCloser = new HeadersCloser([this](QObject* watched, QEvent* event) { return closesHeadersOverLanes(watched, event); }, this);
     connect(m_unfold, &QToolButton::toggled, this, &TimelinePanel::openHeadersOverLanes);
     lanes->addWidget(m_unfold, 0, 0, Qt::AlignCenter);
     lanes->addWidget(m_folded, 1, 0);
@@ -864,8 +879,6 @@ QWidget* TimelinePanel::makeZoom() {
 bool TimelinePanel::eventFilter(QObject* watched, QEvent* event) {
     if (watched == m_scroll && (event->type() == QEvent::Resize || event->type() == QEvent::Move))
         placeHeadersOverLanes();
-    if (closesHeadersOverLanes(watched, event))
-        return true;
     if (event->type() == QEvent::Wheel) {
         auto* wheel = static_cast<QWheelEvent*>(event);
         if (wheel->modifiers() & Qt::ControlModifier)
@@ -966,8 +979,8 @@ void TimelinePanel::resizeEvent(QResizeEvent* event) {
 void TimelinePanel::foldHeaders(bool folded) {
     if (folded == m_headersFolded)
         return;
+    openHeadersOverLanes(false);  // while still folded, so it closes
     m_headersFolded = folded;
-    m_unfold->setChecked(false);
     if (folded) {
         m_lanes->removeWidget(m_headers);  // over the lanes when » opens it, out of the column
         m_headers->hide();
@@ -997,10 +1010,10 @@ void TimelinePanel::openHeadersOverLanes(bool open) {
         placeHeadersOverLanes();
         m_headers->raise();
         m_headers->show();
-        qApp->installEventFilter(this);
+        qApp->installEventFilter(m_headersCloser);
     } else {
         m_headers->hide();
-        qApp->removeEventFilter(this);
+        qApp->removeEventFilter(m_headersCloser);
     }
 }
 
