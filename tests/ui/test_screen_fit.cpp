@@ -11,6 +11,7 @@
 #include "core/options/AppOptions.h"
 #include "core/tools/ToolBox.h"
 #include "ui/AboutDialog.h"
+#include "ui/BulkChangeDialog.h"
 #include "ui/CanvasSizeDialogs.h"
 #include "ui/CrashReportDialog.h"
 #include "ui/EffectDialog.h"
@@ -356,6 +357,16 @@ TEST(ScreenFit, EveryWindowAndDialog) {
                     std::make_unique<AddVideoDialog>(QStringLiteral("a rather long song's video, as it was (Official).mp4"), info,
                                                      animation, QSize(2000, 1125), nullptr, estimate, VideoInto::NewCanvas));
         checkDialog(report, QStringLiteral("Timeline settings"), std::make_unique<TimelineSettingsDialog>(animation));
+    }
+    {
+        // As it opens, and with its most fields: Transform Layers, with a pattern and its hint.
+        const std::vector<BulkLayer> layers = {{0, QStringLiteral("Lines"), {}},
+                                               {1, QStringLiteral("walk.mp4 · 2"), {QStringLiteral("Video")}}};
+        checkDialog(report, QStringLiteral("Bulk Change"), std::make_unique<BulkChangeDialog>(layers, 2, QColor(Qt::black), false));
+        auto transform = std::make_unique<BulkChangeDialog>(layers, 2, QColor(Qt::black), true);
+        transform->setKind(BulkChangeKind::TransformLayers);
+        transform->setTarget(BulkTarget::LayersInFoldersNamed, QStringLiteral("^Video"));
+        checkDialog(report, QStringLiteral("Bulk Change, Transform Layers"), std::move(transform));
     }
 
     // Timelapse.

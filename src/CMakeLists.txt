@@ -178,6 +178,7 @@ add_library(doodlebold_ui STATIC
   ui/MainWindowKeys.cpp
   ui/MainWindowAnimation.cpp
   ui/MainWindowFrames.cpp
+  ui/BulkChangeDialog.cpp ui/BulkChangeDialog.h
   ui/animation/AnimationController.cpp ui/animation/AnimationController.h
   ui/animation/AnimationDialogs.cpp ui/animation/AnimationDialogs.h
   ui/animation/FrameStrip.cpp ui/animation/FrameStrip.h

@@ -6,6 +6,7 @@
 #include "core/animation/AnimationOps.h"
 #include "core/document/Document.h"
 #include "core/options/AppOptions.h"
+#include "ui/BulkChangeDialog.h"
 #include "ui/DocumentTabs.h"
 #include "ui/EffectController.h"
 #include "ui/EffectDialog.h"
@@ -17,7 +18,12 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QKeyEvent>
+#include <QLineEdit>
+#include <QRadioButton>
+#include <QSpinBox>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
@@ -394,4 +400,135 @@ TEST_F(FramesMenuTest, TheLayersPanelIsGreyedWhileSeveralFramesAreSelected) {
     EXPECT_FALSE(layers->framesSelected());
     EXPECT_TRUE(note->isHidden());
     EXPECT_TRUE(layers->findChild<QWidget*>(QStringLiteral("opacityBar"))->isEnabled());
+}
+
+// Frames › Bulk Change … opens the dialog on the selected frames' layers.
+TEST_F(FramesMenuTest, BulkChangeOpensFromTheFramesMenu) {
+    linesInFrames();
+    select(1, 3);
+    ASSERT_TRUE(command("layer.bulkChange")->isVisible());
+    QString counted;
+    QTimer::singleShot(0, [&counted] {
+        auto* dialog = qobject_cast<BulkChangeDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        counted = dialog->countText();
+        dialog->reject();
+    });
+    command("layer.bulkChange")->trigger();
+    EXPECT_EQ(counted, QStringLiteral("Matches 6 layers in 3 frames.")) << "Layer1 and Lines in each";
+}
+
+namespace {
+
+// Four frames' layers: a drawing's, and from frame 2 a video's picture in a folder "Video", and in frame 3 a sketch.
+std::vector<BulkLayer> someLayers() {
+    return {{0, QStringLiteral("Layer1"), {}},
+            {0, QStringLiteral("Lines"), {}},
+            {1, QStringLiteral("Lines"), {}},
+            {2, QStringLiteral("Lines"), {}},
+            {2, QStringLiteral("walk.mp4 · 3"), {QStringLiteral("Video")}},
+            {3, QStringLiteral("Sketch"), {}},
+            {3, QStringLiteral("walk.mp4 · 4"), {QStringLiteral("Reference"), QStringLiteral("Video 2")}}};
+}
+
+}
+
+// The count follows the target as it is typed: every layer, layers by name, layers by a folder's name; any part of a name, and
+// regular expressions; an invalid pattern says so.
+TEST_F(FramesMenuTest, BulkChangeCountsWhatItWouldChange) {
+    BulkChangeDialog dialog(someLayers(), 4, Qt::red, false);
+    EXPECT_EQ(dialog.change().kind, BulkChangeKind::LayerOpacity) << "it opens on Layer Opacity";
+    EXPECT_EQ(dialog.change().opacity, 100);
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 7 layers in 4 frames."));
+    auto* pattern = dialog.findChild<QLineEdit*>(QStringLiteral("bulkPattern"));
+    EXPECT_TRUE(pattern->isHidden());
+    dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("Lines"));
+    EXPECT_FALSE(pattern->isHidden());
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 3 layers in 3 frames."));
+    dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("Sketch|Lines"));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 4 layers in 4 frames."));
+    dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("mp4"));  // any part of the name
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 2 layers in 2 frames."));
+    dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("^Sketch$"));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 1 layer in 1 frame."));
+    dialog.setTarget(BulkTarget::LayersInFoldersNamed, QStringLiteral("^Video"));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 2 layers in 2 frames.")) << "a folder inside another counts";
+    dialog.setTarget(BulkTarget::LayersInFoldersNamed, QStringLiteral("Lines"));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 0 layers in 0 frames."));
+    dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("(Lines"));
+    EXPECT_FALSE(dialog.matches());
+    EXPECT_TRUE(dialog.countText().startsWith(QStringLiteral("The pattern isn't a regular expression: ")))
+        << dialog.countText().toStdString();
+    dialog.setTarget(BulkTarget::AllLayers, QStringLiteral("(Lines"));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 7 layers in 4 frames.")) << "every layer needs no pattern";
+}
+
+// Each change shows its own fields, which all take values; the button says what it does, red for Delete, and is greyed until
+// the changes are built.
+TEST_F(FramesMenuTest, BulkChangeShowsEachChangesFieldsAndAGreyedButton) {
+    BulkChangeDialog dialog(someLayers(), 4, QColor(10, 20, 30), true);
+    auto* apply = dialog.findChild<QPushButton*>(QStringLiteral("bulkApply"));
+    ASSERT_TRUE(apply);
+    EXPECT_FALSE(apply->isEnabled());
+    EXPECT_TRUE(apply->toolTip().contains(QStringLiteral("Coming soon")));
+    auto* kinds = dialog.findChild<QComboBox*>(QStringLiteral("bulkChangeKind"));
+    QStringList listed;
+    for (int i = 0; i < kinds->count(); ++i)
+        listed << kinds->itemText(i);
+    EXPECT_EQ(listed,
+              (QStringList{"Delete Layers", "Duplicate Layers", "Fill Layers", "Layer Opacity", "Layer Visibility", "Transform Layers"}));
+    auto* targets = dialog.findChild<QComboBox*>(QStringLiteral("bulkTarget"));
+    EXPECT_EQ(targets->itemText(0), QStringLiteral("All layers in the selected frames"));
+    EXPECT_EQ(targets->itemText(1), QStringLiteral("Layers named"));
+    EXPECT_EQ(targets->itemText(2), QStringLiteral("Layers in folders named"));
+    const auto shown = [&](const char* name) { return dialog.findChild<QWidget*>(QString::fromLatin1(name))->isVisibleTo(&dialog); };
+    const auto shot = [&](const QString& name) {
+        dialog.adjustSize();
+        EXPECT_TRUE(test::saveScreenshot(dialog.grab(), name));
+    };
+    EXPECT_TRUE(shown("bulkOpacity"));
+    EXPECT_FALSE(shown("bulkMoveX"));
+    EXPECT_EQ(apply->text(), QStringLiteral("Apply"));
+    shot(QStringLiteral("bulk_change_opacity"));
+
+    dialog.setKind(BulkChangeKind::FillLayers);
+    EXPECT_TRUE(shown("bulkFillColor"));
+    EXPECT_FALSE(shown("bulkOpacity"));
+    EXPECT_EQ(dialog.change().fill, QColor(10, 20, 30)) << "the main colour at first";
+    shot(QStringLiteral("bulk_change_fill"));
+
+    dialog.setKind(BulkChangeKind::LayerVisibility);
+    EXPECT_TRUE(dialog.change().visible);
+    dialog.findChild<QRadioButton*>(QStringLiteral("bulkHidden"))->setChecked(true);
+    EXPECT_FALSE(dialog.change().visible);
+
+    dialog.setKind(BulkChangeKind::TransformLayers);
+    dialog.findChild<QSpinBox*>(QStringLiteral("bulkMoveX"))->setValue(12);
+    dialog.findChild<QSpinBox*>(QStringLiteral("bulkMoveY"))->setValue(-5);
+    dialog.findChild<QDoubleSpinBox*>(QStringLiteral("bulkScale"))->setValue(50);
+    dialog.findChild<QDoubleSpinBox*>(QStringLiteral("bulkRotate"))->setValue(-90);
+    auto* flip = dialog.findChild<QComboBox*>(QStringLiteral("bulkFlip"));
+    flip->setCurrentIndex(flip->findData(int(BulkFlip::Vertical)));
+    const BulkChange transform = dialog.change();
+    EXPECT_EQ(transform.move, QPoint(12, -5));
+    EXPECT_DOUBLE_EQ(transform.scale, 50);
+    EXPECT_DOUBLE_EQ(transform.rotate, -90);
+    EXPECT_EQ(transform.flip, BulkFlip::Vertical);
+    dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("^Video"));
+    shot(QStringLiteral("bulk_change_transform"));
+
+    dialog.setKind(BulkChangeKind::DuplicateLayers);
+    EXPECT_EQ(apply->text(), QStringLiteral("Duplicate"));
+    EXPECT_FALSE(dialog.change().duplicateAtTop);
+    dialog.findChild<QRadioButton*>(QStringLiteral("bulkAtTop"))->setChecked(true);
+    EXPECT_TRUE(dialog.change().duplicateAtTop);
+    EXPECT_NE(apply->property("role").toString(), QStringLiteral("destructive"));
+
+    dialog.setKind(BulkChangeKind::DeleteLayers);
+    EXPECT_EQ(apply->text(), QStringLiteral("Delete"));
+    EXPECT_EQ(apply->property("role").toString(), QStringLiteral("destructive"));
+    EXPECT_FALSE(apply->isEnabled());
+    shot(QStringLiteral("bulk_change_delete"));
+    dialog.setKind(BulkChangeKind::LayerOpacity);
+    EXPECT_NE(apply->property("role").toString(), QStringLiteral("destructive"));
 }

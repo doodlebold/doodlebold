@@ -11,6 +11,8 @@
 #include "core/effects/EffectJob.h"
 #include "core/effects/EffectSettings.h"
 #include "core/effects/PluginFilter.h"
+#include "core/tools/ToolBox.h"
+#include "ui/BulkChangeDialog.h"
 #include "ui/Components.h"
 #include "ui/DocumentTabs.h"
 #include "ui/EffectController.h"
@@ -268,6 +270,14 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
     return true;
 }
 
-void MainWindow::showBulkChange() {}
+void MainWindow::showBulkChange() {
+    Document* d = m_tabs->currentDocument();
+    if (!d || !severalFramesSelected())
+        return;
+    const std::vector<int> frames = m_animation->panel()->selectedFrames();
+    BulkChangeDialog dialog(bulkLayersOf(d->state(), frames), static_cast<int>(frames.size()), m_tools->color(), d->selection().has_value(),
+                            this);
+    dialog.exec();  // its changes are still to come
+}
 
 }
