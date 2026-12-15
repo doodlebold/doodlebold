@@ -187,6 +187,14 @@ private:
     QMenu* topMenu(const QString& name) const;
     // Frames › Bulk Change …: one change to many layers of the selected frames.
     void showBulkChange();
+    // A Frames or Effects command run on the selected frames, after asking; false when `id` isn't one or fewer than two frames are
+    // selected, and the command runs as ever. Clear from the Delete key isn't one: the key deletes the selected frames.
+    bool runOnSelectedFrames(const QString& id);
+    // The question before a Frames command changes the selected frames: `question`, then the frames passed by for lacking the
+    // layer named `name`, if any; the button says `command`, red when `destructive`. True to go on.
+    bool confirmOnFrames(const QString& command, const QString& question, const std::vector<int>& passedBy, const QString& name,
+                         bool destructive);
+    void watchLayerMenu();
     void updateFrameStatus();
     void bind(const QString& id, std::function<void()> run, Enable enable = Enable::Document);
     void bindCheck(const QString& id, bool checked, std::function<void(bool)> toggled, Enable enable = Enable::Always);

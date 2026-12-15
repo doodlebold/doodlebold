@@ -382,12 +382,11 @@ std::optional<Values> cosmic(const QString& configRoot) {
 QString styleSheet(const QString& source, const Values& values) {
     static const QHash<QString, Token> tokens = [] {
         QHash<QString, Token> t;
-        const char* names[kTokenCount] = {"Window",         "Base",    "AlternateBase", "Surface",       "Border",     "BorderStrong",
-                                          "BorderDisabled", "Text",    "TextMuted",     "TextDisabled",  "Accent",     "AccentHover",
-                                          "AccentText",     "Danger",  "Hover",         "Pressed",       "Selected",   "SelectedText",
-                                          "Fill",           "AntDark", "AntLight",      "SelectionTint", "TextAccent", "AccentPressed",
-                                          "FocusRing",      "Success", "Warning",       "Shadow",        "DangerFill", "DangerHover",
-                                          "DangerPressed",  "DangerText"};
+        const char* names[kTokenCount] = {
+            "Window",    "Base",         "AlternateBase", "Surface",     "Border",     "BorderStrong",  "BorderDisabled", "Text",
+            "TextMuted", "TextDisabled", "Accent",        "AccentHover", "AccentText", "Danger",        "Hover",          "Pressed",
+            "Selected",  "SelectedText", "Fill",          "AntDark",     "AntLight",   "SelectionTint", "TextAccent",     "AccentPressed",
+            "FocusRing", "Success",      "Warning",       "Shadow",      "DangerFill", "DangerHover",   "DangerPressed",  "DangerText"};
         for (int i = 0; i < kTokenCount; ++i)
             t.insert(QLatin1String(names[i]), static_cast<Token>(i));
         return t;

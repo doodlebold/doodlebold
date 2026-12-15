@@ -117,7 +117,11 @@ QAction* MainWindow::actionFor(std::string_view id) {
         a->setChecked(it->checkedAtStart);
         connect(a, &QAction::toggled, this, it->toggled);
     } else {
-        connect(a, &QAction::triggered, this, [run = it->run] { run(); });
+        // With several frames selected, the Frames and Effects commands change them instead (MainWindowFrames.cpp).
+        connect(a, &QAction::triggered, this, [this, key, run = it->run] {
+            if (!runOnSelectedFrames(key))
+                run();
+        });
     }
     m_actions.insert(key, a);
     return a;
@@ -153,6 +157,7 @@ void MainWindow::buildMenus() {
     binder.populate = [this](const menu::Entry& e, QMenu* m) { return populate(e, m); };
     binder.keyAction = [this](const menu::KeyCommand& k) { return actionFor(k.id); };
     menu::build(menuBar(), this, binder);
+    watchLayerMenu();
 
     for (QAction* top : menuBar()->actions())
         if (top->objectName() == QLatin1String("View"))

@@ -4,8 +4,15 @@
 
 #include "ui/MainWindow.h"
 
+#include "core/animation/AnimationOps.h"
 #include "core/document/Document.h"
+#include "core/document/LayerOps.h"
+#include "core/document/TransformEdits.h"
+#include "core/effects/EffectJob.h"
+#include "core/effects/EffectSettings.h"
+#include "core/effects/PluginFilter.h"
 #include "ui/DocumentTabs.h"
+#include "ui/EffectController.h"
 #include "ui/FrameProgress.h"
 #include "ui/MenuSpec.h"
 #include "ui/animation/AnimationController.h"
@@ -16,6 +23,9 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QTimer>
 
 #include <algorithm>
 #include <iterator>
@@ -29,12 +39,46 @@ constexpr const char* kCanvasWide[] = {"canvas.size",  "canvas.imageSize", "canv
                                        "canvas.flipV", "canvas.rotateCCW", "canvas.rotateCW"};
 // Frames' commands greyed while several frames are selected: each makes, copies, removes, paints or transforms one layer of the
 // frame on the canvas (decided 2026-12-14).
-constexpr const char* kOneLayerCommands[] = {"layer.newNormal", "layer.newFolder",    "layer.copy",        "layer.delete",
-                                             "layer.fill",      "layer.rasterize",    "layer.transferDown", "layer.transform"};
+constexpr const char* kOneLayerCommands[] = {"layer.newNormal", "layer.newFolder", "layer.copy",         "layer.delete",
+                                             "layer.fill",      "layer.rasterize", "layer.transferDown", "layer.transform"};
 const QString kBulkChange = QStringLiteral("layer.bulkChange");
 
 bool listed(const QString& id, const auto& ids) {
     return std::ranges::any_of(ids, [&id](const char* one) { return id == QLatin1String(one); });
+}
+
+// Frames' commands on each frame's whole set of layers; the others that change frames act on the layers named as the current one.
+constexpr const char* kWholeFrameCommands[] = {"layer.mergeVisible", "layer.flatten"};
+// The Frames commands that turn the layer of the current layer's name in each frame, as Layer's turn the current layer.
+constexpr struct {
+    const char* id;
+    transform::Turn turn;
+} kTurns[] = {
+    {"layer.flipH", transform::Turn::FlipHorizontal},
+    {"layer.flipV", transform::Turn::FlipVertical},
+    {"layer.rotateCCW", transform::Turn::CounterClockwise},
+    {"layer.rotateCW", transform::Turn::Clockwise},
+};
+
+// The command's menu label, as the undo step and the confirmation's button name it: no keys or note, no "…".
+QString commandName(const QAction* a) {
+    QString name = a->text().section(QLatin1Char('\t'), 0, 0);
+    if (name.endsWith(QChar(0x2026)))
+        name.chop(1);
+    return name;
+}
+
+// "Frame 14 has no layer named Lines, so it is left as it is." for the frames passed by, numbered from 1 as the timeline shows them.
+QString passedByText(const std::vector<int>& frames, const QString& name) {
+    if (frames.empty())
+        return {};
+    const QLocale locale;
+    QStringList numbers;
+    for (const int f : frames)
+        numbers << locale.toString(f + 1);
+    if (frames.size() == 1)
+        return MainWindow::tr("Frame %1 has no layer named %2, so it is left as it is.").arg(numbers.front(), name);
+    return MainWindow::tr("Frames %1 have no layer named %2, so they are left as they are.").arg(locale.createSeparatedList(numbers), name);
 }
 
 // What the menu shows where the shortcut goes: `note`, or the command's keys again.
@@ -112,7 +156,114 @@ void MainWindow::updateFrameMenus() {
     }
 }
 
-void MainWindow::showBulkChange() {
+// The Layer menu's entry it closed on, while that click's events are handled: it is the one that entry's command runs from.
+void MainWindow::watchLayerMenu() {
+    QMenu* layer = topMenu(QStringLiteral("Layer"));
+    if (!layer)
+        return;
+    connect(layer, &QMenu::aboutToHide, this, [this, layer] {
+        m_layerMenuPick = layer->activeAction();
+        QTimer::singleShot(0, this, [this] { m_layerMenuPick = nullptr; });
+    });
 }
+
+bool MainWindow::confirmOnFrames(const QString& command, const QString& question, const std::vector<int>& passedBy, const QString& name,
+                                 bool destructive) {
+    QMessageBox box(QMessageBox::Question, command, question, QMessageBox::NoButton, this);
+    box.setObjectName(QStringLiteral("framesConfirm"));
+    QStringList more;
+    if (const QString passed = passedByText(passedBy, name); !passed.isEmpty())
+        more << passed;
+    more << tr("You can undo this in one step.");
+    box.setInformativeText(more.join(QLatin1Char(' ')));
+    QPushButton* go = box.addButton(command, QMessageBox::AcceptRole);
+    go->setObjectName(QStringLiteral("framesConfirmGo"));
+    QPushButton* cancel = box.addButton(QMessageBox::Cancel);
+    if (destructive) {
+        go->setProperty("role", QStringLiteral("destructive"));
+        box.setDefaultButton(cancel);  // Enter doesn't delete
+    } else {
+        box.setDefaultButton(go);
+    }
+    box.exec();
+    return box.clickedButton() == go;
+}
+
+bool MainWindow::runOnSelectedFrames(const QString& id) {
+    Document* d = m_tabs->currentDocument();
+    QAction* action = command(id);
+    if (!d || !action || !severalFramesSelected())
+        return false;
+    const std::vector<int> frames = m_animation->panel()->selectedFrames();
+    const int count = static_cast<int>(frames.size());
+    const QString name = commandName(action);
+    const QString countText = QLocale().toString(count);
+    const QString doing = tr("Changing %1 selected frames");
+    if (id == QLatin1String("layer.erase")) {
+        if (m_layerMenuPick != action)
+            return false;  // the Delete key: it deletes the selected frames, as ever
+        const QString question = tr("Clear %1 selected frames? Every layer in each of them is deleted, leaving one empty layer.");
+        if (confirmOnFrames(name, question.arg(countText), {}, {}, true))
+            report(withFrameProgress(this, name, tr("Clearing %1 selected frames"), count,
+                                     [&](const Document::FrameProgress& p) { return d->clearFramesToOneLayer(frames, p); }));
+        return true;
+    }
+    if (listed(id, kWholeFrameCommands)) {
+        const bool flatten = id == QLatin1String("layer.flatten");
+        const auto whole = [flatten](DocumentState& t) -> EditResult<> {
+            const EditResult<LayerId> merged = flatten ? layer_ops::flatten(t) : layer_ops::mergeVisible(t);
+            return merged ? EditResult<>{} : EditResult<>::failure(merged.error());
+        };
+        if (confirmOnFrames(name, tr("%1 in %2 selected frames?").arg(name, countText), {}, {}, false))
+            report(withFrameProgress(this, name, doing, count,
+                                     [&](const Document::FrameProgress& p) { return d->changeFrames(name, frames, whole, p); }));
+        return true;
+    }
+    // The rest act on the layer of the current layer's name in each frame.
+    std::function<EditResult<>(DocumentState&, LayerId)> op;
+    std::function<void(EffectController::FramesApply)> effect;
+    const auto turn = std::ranges::find_if(kTurns, [&](const auto& k) { return id == QLatin1String(k.id); });
+    const auto spec = std::ranges::find_if(allEffects(), [&](const EffectSpec& e) { return id == QLatin1String(e.id); });
+    const auto filter = std::ranges::find_if(m_plugins.filters, [&](const auto& f) { return filterCommandId(*f) == id; });
+    if (id == QLatin1String("layer.merge")) {
+        op = [](DocumentState& t, LayerId layer) { return layer_ops::mergeDown(t, layer); };
+    } else if (turn != std::end(kTurns)) {
+        op = [turn = turn->turn](DocumentState& t, LayerId layer) { return transform_edits::moveLayerExactly(t, layer, turn); };
+    } else if (spec != allEffects().end()) {
+        effect = [this, d, kind = spec->kind](EffectController::FramesApply apply) { m_effects->runOnFrames(kind, d, std::move(apply)); };
+    } else if (filter != m_plugins.filters.end()) {
+        effect = [this, d, f = *filter](EffectController::FramesApply apply) { m_effects->runFilterOnFrames(f, d, std::move(apply)); };
+    } else {
+        return false;
+    }
+    const LayerNode* current = d->currentLayer();
+    if (!current)
+        return true;
+    const QString layerName = current->props.name;
+    const std::vector<int> passedBy = animation_ops::framesWithout(d->state(), frames, layerName);
+    if (passedBy.size() == frames.size()) {
+        showError(tr("None of the selected frames has a layer named %1.").arg(layerName));
+        return true;
+    }
+    const QString question = tr("%1 the layer named %2 in %3 selected frames?").arg(name, layerName, countText);
+    if (!confirmOnFrames(name, question, passedBy, layerName, false))
+        return true;
+    const auto change = [this, d, frames, count, layerName, doing](const QString& title,
+                                                                   const std::function<EditResult<>(DocumentState&, LayerId)>& edit) {
+        report(withFrameProgress(this, title, doing, count, [&](const Document::FrameProgress& p) {
+            return d->changeNamedLayers(title, frames, layerName, edit, p);
+        }));
+    };
+    if (op) {
+        change(name, op);
+    } else {
+        effect([change](const EffectSettings& settings) {
+            change(effectTitle(settings), [settings](DocumentState& t, LayerId layer) { return applyEffectAtOnce(t, layer, settings); });
+        });
+    }
+    return true;
+}
+
+void MainWindow::showBulkChange() {}
 
 }
