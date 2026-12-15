@@ -701,6 +701,11 @@ EditResult<> Document::changeNamedLayers(const QString& text, const std::vector<
     return changeFrames(text, frames, onNamed, progress);
 }
 
+EditResult<> Document::changeEachTrack(const QString& text, const std::vector<animation_ops::FrameCell>& cells,
+                                       const std::function<EditResult<>(DocumentState&, std::vector<int>)>& op) {
+    return apply(text, [&](DocumentState& s) { return animation_ops::onEachTrack(s, cells, op); });
+}
+
 EditResult<> Document::moveLayer(LayerId id, LayerId parent, int index) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Move Layer"), framed([=](DocumentState& s) { return layer_ops::move(s, id, parent, index); }));

@@ -37,6 +37,7 @@
 #include <QWidgetAction>
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <cmath>
 
@@ -988,14 +989,22 @@ void TimelinePanel::setPlaying(bool playing) {
 
 void TimelinePanel::syncButtons() {
     const Animation* a = m_doc ? &m_doc->animation() : nullptr;
-    const std::vector<int> selected = selectedFrames();
-    m_delete->setEnabled(a && static_cast<int>(selected.size()) < a->frameCount());
+    // Every track's selected frames (decided 2026-12-15): Delete is off when it would leave a track without frames.
+    std::map<int, int> selectedOn;  // track → its frames selected
+    for (const FrameStrip::Cell& c : m_strip->selectedCells())
+        ++selectedOn[c.track];
+    const bool emptiesATrack = std::ranges::any_of(selectedOn, [a](const auto& on) {
+        return a->tracks.empty() ? on.second >= a->frameCount() : on.second >= a->tracks[static_cast<std::size_t>(on.first)].frameCount();
+    });
+    m_delete->setEnabled(a && !emptiesATrack);
     m_duplicate->setEnabled(a != nullptr);
     m_holdFrame->setEnabled(a != nullptr);
     const bool always = holdAlwaysOffered();
     m_holdAlways->setEnabled(always);
     const QSignalBlocker blockAlways(m_holdAlways);
-    m_holdAlways->setChecked(always && a->track()->frames.back().holdAlways);
+    m_holdAlways->setChecked(always && std::ranges::all_of(m_strip->selectedCells(), [a](const FrameStrip::Cell& c) {
+                                 return a->tracks[static_cast<std::size_t>(c.track)].frames.back().holdAlways;
+                             }));
     const QSignalBlocker blockOnion(m_onion), blockLoop(m_loop), blockStrength(m_onionStrength);
     m_onion->setChecked(a && a->view.onionSkin);
     m_loop->setChecked(a && a->loop);
@@ -1115,10 +1124,16 @@ void TimelinePanel::showFrameMenu(int, const QPoint& globalPos) {
 
 namespace doodlebold {
 
-// Hold Always is offered on a track's last frame alone, chosen by itself (AnimationFrame::holdAlways).
+// Hold Always is offered on tracks' last frames alone, chosen by themselves, one a track (AnimationFrame::holdAlways).
 bool TimelinePanel::holdAlwaysOffered() const {
-    const AnimationTrack* t = m_doc ? m_doc->animation().track() : nullptr;
-    return t && selectedFrames() == std::vector<int>{t->frameCount() - 1};
+    if (!m_doc || m_doc->animation().tracks.empty())
+        return false;
+    const Animation& a = m_doc->animation();
+    const std::vector<FrameStrip::Cell> cells = m_strip->selectedCells();
+    return std::ranges::all_of(cells, [&](const FrameStrip::Cell& c) {
+        const AnimationTrack& t = a.tracks[static_cast<std::size_t>(c.track)];
+        return c.frame == t.frameCount() - 1;
+    });
 }
 
 QAction* TimelinePanel::addHoldAlways(QMenu* menu) {

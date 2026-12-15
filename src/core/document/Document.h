@@ -268,6 +268,9 @@ public:
     // passed by (animation_ops::framesWithout says which).
     EditResult<> changeNamedLayers(const QString& text, const std::vector<animation_ops::FrameCell>& frames, const QString& name,
                                    const std::function<EditResult<>(DocumentState&, LayerId)>& op, const FrameProgress& progress = {});
+    // A timeline frame command on the selected frames of every track (animation_ops::onEachTrack), one undo step named `text`.
+    EditResult<> changeEachTrack(const QString& text, const std::vector<animation_ops::FrameCell>& cells,
+                                 const std::function<EditResult<>(DocumentState&, std::vector<int>)>& op);
     EditResult<> moveLayer(LayerId id, LayerId parent, int index);
     EditResult<> moveLayers(const std::vector<LayerId>& ids, LayerId parent, int index);
     EditResult<> moveLayersExactly(const std::vector<LayerId>& ids, const QPoint& offset);

@@ -186,6 +186,13 @@ struct FrameCell {
 // NoSuchFrame with no frames, TrackLocked if any of their tracks is locked, NoChange if no frame changed.
 EditResult<> onFrames(DocumentState& s, std::vector<FrameCell> cells, const std::function<EditResult<>(DocumentState&)>& op,
                       const FrameProgress& progress = {});
+// The timeline's frame commands (Duplicate, Delete, Hold, Hold Always), each written for the current track's frames, on the
+// selected frames of every track (decided 2026-12-15): `op` on each track's `cells` in turn, as if it were the current track,
+// the playhead, current track and current layer put back after each; the current track's last, so its frames move the playhead
+// as the command has always moved it. A track `op` leaves as it was (NoChange) stays so; any other failure stops it all.
+// NoSuchFrame with no cells, NoChange if no track changed.
+EditResult<> onEachTrack(DocumentState& s, std::vector<FrameCell> cells,
+                         const std::function<EditResult<>(DocumentState&, std::vector<int>)>& op);
 // The layers and folders of `layers` named `name` (all of the name, case and all), in the tree's order, inside folders too.
 std::vector<LayerId> layersNamed(const LayerStack& layers, const QString& name);
 // Which of `cells` have no layer or folder named `name`: a Frames command passes them by.

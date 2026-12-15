@@ -44,6 +44,8 @@ public:
 
     // The frames the commands act on: the timeline's selection while it is shown, else the current frame.
     std::vector<int> targetFrames() const;
+    // The same of every track (decided 2026-12-15): what Duplicate, Delete and Hold act on.
+    std::vector<animation_ops::FrameCell> targetCells() const;
     // Whether the current canvas has its timeline open; each canvas keeps its own.
     bool timelineShown() const;
     void setTimelineShown(bool shown);
