@@ -9,6 +9,7 @@
 //   doodlebold_frame_store_bench storage <file|drawn|redrawn> [--old] [--scale <percent>] [--step <n>]
 //   doodlebold_frame_store_bench formats <file|drawn|redrawn>
 //   doodlebold_frame_store_bench estimate <file> <canvas width> <canvas height>
+//   doodlebold_frame_store_bench resave <file>   (a real video, with the FFmpeg on the PATH)
 //
 // Without a budget, no store: every frame stays in memory, as before the store. Drawn frames are line art on a quarter of the
 // tiles (painted values, never 8-bit); video frames are pictures over every tile (8-bit values), as Add Video makes them.
@@ -38,6 +39,9 @@
 // kKeyframeEvery frames. No file format is changed.
 // estimate: how long Add Video's estimate keeps its dialog waiting (estimateFrameCosts at each of the dialog's sizes, as
 // AnimationController::askAddVideo asks), on a canvas of the size given.
+// resave: what a save over its own file costs: a real video's pictures made a track (as Add Video makes them, at its own size and
+// rate), saved, the canvas opened from the file (its frames waiting there, as after opening it), then saved over itself unchanged,
+// and again after a stroke on each of kEditedFrames frames; each save timed, with the file's size.
 // The store's folder is made in the folder the bench runs in, not the system's temporary folder, which may be in RAM (tmpfs).
 
 #include "core/animation/FrameStore.h"
@@ -746,6 +750,65 @@ int timeEstimate(const QString& file, QSize canvas) {
     return 0;
 }
 
+int timeResave(const QString& what) {
+    using Clock = std::chrono::steady_clock;
+    const auto seconds = [](Clock::time_point since) { return std::chrono::duration<double>(Clock::now() - since).count(); };
+    constexpr int kResaveBudgetMB = 512;  // the store's budget, as the storage mode's
+    // Frames drawn on before the last save: a few, as a save after a little drawing has, spread over the video.
+    constexpr int kEditedFrames = 3;
+    const auto tools = FfmpegLocator::locate({}, {}, FfmpegLocator::onPath());
+    const auto info = tools ? probeVideo(tools.value(), what) : Result<VideoInfo, QString>::failure({});
+    if (!info) {
+        std::fprintf(stderr, "can't read %s\n", qPrintable(what));
+        return 1;
+    }
+    QTemporaryDir folder(QDir::currentPath() + QStringLiteral("/frame-store-XXXXXX"));
+    auto store = std::make_shared<FrameStore>(folder.filePath(QStringLiteral("store")));
+    store->setBudget(std::int64_t(kResaveBudgetMB) << 20);
+    FrameStore::setShared(store);
+    VideoReference v;
+    v.path = QFileInfo(what).absoluteFilePath();
+    v.sourceSize = info.value().size;
+    v.sourceFps = info.value().fps;
+    v.seconds = info.value().seconds;
+    v.fps = info.value().fps;
+    const QString path = folder.filePath(QStringLiteral("canvas.doodle"));
+    const auto mb = [&path] { return double(QFileInfo(path).size()) / kBytesPerMB; };
+    {
+        VideoFrames pictures(v, info.value().size, folder.filePath(QStringLiteral("cache")));
+        (void)pictures.extract(tools.value(), {});
+        Document doc(info.value().size, Qt::white);
+        animation_ops::PictureTrack spec;
+        spec.name = spec.pictureName = QFileInfo(what).fileName();
+        spec.pictures = v.pictureCount();
+        (void)doc.addPictureTrack(spec, [&pictures](int i) { return pictures.picture(i); });
+        store->waitForWork();
+        const auto start = Clock::now();
+        (void)DoodleFormat::saveKeepingFrames(doc.content(), path);
+        std::printf("%s, %d frames: first save %.1f s, %.1f MB\n", qPrintable(QFileInfo(what).fileName()), v.pictureCount(),
+                    seconds(start), mb());
+    }
+    store->waitForWork();
+    auto opened = io::loadFile(path);
+    if (!opened)
+        return 1;
+    Document doc(std::move(opened.value().content));
+    auto start = Clock::now();
+    const bool unchanged = bool(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    std::printf("  opened, saved over itself unchanged: %.1f s%s, %.1f MB\n", seconds(start), unchanged ? "" : " (FAILED)", mb());
+    const int frames = doc.frameCount();
+    for (int i = 1; i <= kEditedFrames; ++i) {
+        (void)doc.goToFrame(frames * i / (kEditedFrames + 1));
+        stroke(doc, QColor::fromHsv(i * 90, 255, 255));
+    }
+    (void)doc.goToFrame(0);
+    start = Clock::now();
+    const bool edited = bool(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    std::printf("  %d frames drawn on, saved over itself: %.1f s%s, %.1f MB\n", kEditedFrames, seconds(start),
+                edited ? "" : " (FAILED)", mb());
+    return 0;
+}
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     if (argc < 3) {
@@ -759,6 +822,8 @@ int main(int argc, char** argv) {
     std::optional<int> budgetMB;
     if (counted > 3)
         budgetMB = QString::fromLocal8Bit(argv[3]).toInt();
+    if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("resave"))
+        return timeResave(QString::fromLocal8Bit(argv[2]));
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("estimate") && argc > 4)
         return timeEstimate(QString::fromLocal8Bit(argv[2]), QSize(QString::fromLocal8Bit(argv[3]).toInt(), QString::fromLocal8Bit(argv[4]).toInt()));
     if (QString::fromLocal8Bit(argv[1]) == QStringLiteral("formats"))
