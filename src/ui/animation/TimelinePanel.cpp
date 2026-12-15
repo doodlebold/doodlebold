@@ -349,7 +349,7 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     lanes->addWidget(m_ruler, 0, 1);
     lanes->addWidget(m_headers, 1, 0);
     // The folded headers in the same column, shown in place of the headers and their bar in a narrow timeline (foldHeaders).
-    m_unfold = makeToolButton(QStringLiteral("»"), "timelineUnfoldHeaders", tr("Open the track headers over the lanes"));
+    m_unfold = makeToolButton(QStringLiteral("»"), "timelineUnfoldHeaders", tr("Open or close the track headers over the lanes"));
     components::toolButton(m_unfold);
     m_unfold->setToolButtonStyle(Qt::ToolButtonTextOnly);
     m_unfold->setCheckable(true);
@@ -1006,6 +1006,8 @@ void TimelinePanel::openHeadersOverLanes(bool open) {
         m_unfold->setChecked(open);  // its toggled signal comes back here
         return;
     }
+    m_unfold->setText(open ? QStringLiteral("«") : QStringLiteral("»"));
+    m_headers->setRaised(open);
     if (open) {
         placeHeadersOverLanes();
         m_headers->raise();

@@ -174,6 +174,16 @@ void TrackHeaders::paintEvent(QPaintEvent*) {
         p.setBrush(Qt::NoBrush);
         p.drawRect(QRectF(trackRow(m_dropTrack)).adjusted(1, 1, -1, -1));
     }
+    if (m_raised) {
+        const double x = width() - Theme::kBorder / 2.0;  // inset by half its width, so all of it shows
+        p.setPen(QPen(Theme::color(Token::BorderStrong), Theme::kBorder));
+        p.drawLine(QPointF(x, 0), QPointF(x, height()));
+    }
+}
+
+void TrackHeaders::setRaised(bool raised) {
+    m_raised = raised;
+    update();
 }
 
 QColor TrackHeaders::labelGround(int label, bool current) {

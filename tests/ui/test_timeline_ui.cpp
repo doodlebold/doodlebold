@@ -3875,6 +3875,7 @@ TEST(TimelineFoldedHeaders, ANarrowTimelineFoldsTheHeadersToAStripThatOpensOverT
     click(unfold, unfold->rect().center());
     settle();
     ASSERT_TRUE(panel.headersOpenOverLanes());
+    EXPECT_EQ(unfold->text(), QStringLiteral("«"));
     QScrollArea* lanes = panel.findChild<QScrollArea*>(QStringLiteral("timelineScroll"));
     EXPECT_EQ(panel.headers()->geometry(), QRect(lanes->geometry().topLeft(), QSize(TrackHeaders::kWidth, lanes->height())));
     EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round3_folded_headers_open")));
@@ -3886,6 +3887,7 @@ TEST(TimelineFoldedHeaders, ANarrowTimelineFoldsTheHeadersToAStripThatOpensOverT
     click(unfold, unfold->rect().center());
     settle();
     EXPECT_FALSE(panel.headersOpenOverLanes());
+    EXPECT_EQ(unfold->text(), QStringLiteral("»"));
 
     click(unfold, unfold->rect().center());
     settle();
