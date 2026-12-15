@@ -539,7 +539,7 @@ void AnimationController::putInOlderVideo(Document* doc) {
     } else {
         why = tr("FFmpeg is needed to read it.");
     }
-    (void)withFrameProgress(m_parent, tr("Add Video"), [&](const Document::FrameProgress& progress) {
+    (void)withFrameProgress(m_parent, tr("Add Video"), tr("Adding the video's pictures to %1 frames"), int(older->pictures.size()), [&](const Document::FrameProgress& progress) {
         doc->putOlderPictures(*older, [&pictures](int i) { return pictures ? pictures->picture(i) : QImage(); }, progress);
         return EditResult<>{};
     });
@@ -618,7 +618,7 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file, Video
             spec.sound = clip;
         }
     }
-    const EditResult<> added = withFrameProgress(m_parent, tr("Add Video"), [&](const Document::FrameProgress& progress) {
+    const EditResult<> added = withFrameProgress(m_parent, tr("Add Video"), tr("Adding the video's %1 frames"), spec.pictures, [&](const Document::FrameProgress& progress) {
         const EditResult<int> made = doc->addPictureTrack(spec, [&pictures](int i) { return pictures.picture(i); }, progress);
         return made ? EditResult<>{} : EditResult<>::failure(made.error());
     });

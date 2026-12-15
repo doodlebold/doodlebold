@@ -236,7 +236,8 @@ EditResult<> askCanvasSize(Document& doc, QWidget* parent) {
     CanvasSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), parent);
     if (dialog.exec() != QDialog::Accepted)
         return EditResult<>::failure(EditError::NoChange);
-    return withFrameProgress(parent, CanvasSizeDialog::tr("Canvas Size"),
+    return withFrameProgress(parent, CanvasSizeDialog::tr("Canvas Size"), CanvasSizeDialog::tr("Resizing all %1 frames"),
+                             everyFrameCount(doc.animation()),
                              [&](const Document::FrameProgress& p) { return doc.resizeCanvas(dialog.newSize(), dialog.anchor(), p); });
 }
 
@@ -244,7 +245,8 @@ EditResult<> askImageSize(Document& doc, QWidget* parent) {
     ImageSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), parent);
     if (dialog.exec() != QDialog::Accepted)
         return EditResult<>::failure(EditError::NoChange);
-    return withFrameProgress(parent, ImageSizeDialog::tr("Image Size"),
+    return withFrameProgress(parent, ImageSizeDialog::tr("Image Size"), ImageSizeDialog::tr("Scaling all %1 frames"),
+                             everyFrameCount(doc.animation()),
                              [&](const Document::FrameProgress& p) { return doc.scaleImage(dialog.newSize(), dialog.filter(), p); });
 }
 

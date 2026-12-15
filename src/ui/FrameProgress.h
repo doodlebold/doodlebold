@@ -19,10 +19,15 @@ inline constexpr int kProgressShowsAfterMs = 300;
 inline constexpr int kProgressEventsMs = 30;
 inline constexpr int kProgressPollMs = 15;
 
+// Every frame of every drawn track: what an edit on every frame changes.
+int everyFrameCount(const Animation& animation);
+
 // Runs `edit`, one of Document's edits on every frame (Flip, Rotate, Trim, Canvas Size, Image Size), with a window-modal progress
 // bar and Cancel, shown once it has run kProgressShowsAfterMs: on a long animation it goes through the frames one at a time,
 // some read back from disk (frames-off-memory research, design part 4). Cancel leaves the canvas as it was.
-EditResult<> withFrameProgress(QWidget* parent, const QString& title,
+// The dialog says what runs on how many: `doing` with `frames` for its %1 ("Flipping all 1,440 frames"), then how far it got
+// ("312 of 1,440 frames. Cancel leaves the canvas as it was.").
+EditResult<> withFrameProgress(QWidget* parent, const QString& title, const QString& doing, int frames,
                                const std::function<EditResult<>(const Document::FrameProgress&)>& edit);
 
 }
