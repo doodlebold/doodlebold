@@ -74,6 +74,11 @@ QPushButton:default, QPushButton[role="primary"], QToolButton[role="primary"] { 
 QPushButton:default:hover, QPushButton[role="primary"]:hover, QToolButton[role="primary"]:hover { background: @AccentHover; }
 QPushButton:default:pressed, QPushButton[role="primary"]:pressed, QToolButton[role="primary"]:pressed { background: @AccentPressed; }
 QPushButton:default:disabled, QPushButton[role="primary"]:disabled { background: @Accent~40; color: @TextDisabled; }
+/* Destructive: a button that deletes, given role="destructive", in red; after Primary so it stays red as a dialog's default. */
+QPushButton[role="destructive"] { background: @DangerFill; color: @DangerText; font-weight: 600; }
+QPushButton[role="destructive"]:hover { background: @DangerHover; }
+QPushButton[role="destructive"]:pressed { background: @DangerPressed; }
+QPushButton[role="destructive"]:disabled { background: @DangerFill~40; color: @TextDisabled; }
 
 /* The timeline (TimelinePanel): its text buttons are Secondary buttons, Play the panel's primary, the
    transport in a group of its own, the Timeline menu as the panel's title. */
@@ -241,4 +246,4 @@ QSplitter#optionsSplitter::handle { background: transparent; }
 /* The focus ring last, so a role's own border never hides it. On a selected or accent fill it is the on-accent colour. */
 QToolButton:focus, QPushButton:focus { border-color: @FocusRing; }
 QToolButton:checked:focus, QPushButton:checked:focus, QPushButton:default:focus, QPushButton[role="primary"]:focus,
-QToolButton[role="primary"]:focus { border-color: @AccentText; }
+QToolButton[role="primary"]:focus, QPushButton[role="destructive"]:focus { border-color: @AccentText; }

@@ -304,6 +304,12 @@ Values builtIn() {
     set(Token::Success, QColor(0x3c, 0xc8, 0x78));  // the memory meter's green, 8.4:1 on Window
     set(Token::Warning, QColor(0xe8, 0xb1, 0x4a));
     set(Token::Shadow, QColor(0, 0, 0, 90));  // the value bar thumb's shadow, 35 %
+    // A destructive button's red, approved 2026-12-14: white text reads 5.26:1 on the fill, 4.63 under the pointer and 6.27 held
+    // down (proposed as 6.4; measured 6.27). Danger itself (#f07362) is a mark's red, too light for white text (2.86:1).
+    set(Token::DangerFill, QColor(0xc4, 0x3a, 0x2e));
+    set(Token::DangerHover, QColor(0xcf, 0x44, 0x36));
+    set(Token::DangerPressed, QColor(0xb0, 0x33, 0x27));
+    set(Token::DangerText, QColor(0xff, 0xff, 0xff));
     v.name = QStringLiteral("built-in");
     return v;
 }
@@ -380,7 +386,8 @@ QString styleSheet(const QString& source, const Values& values) {
                                           "BorderDisabled", "Text",    "TextMuted",     "TextDisabled",  "Accent",     "AccentHover",
                                           "AccentText",     "Danger",  "Hover",         "Pressed",       "Selected",   "SelectedText",
                                           "Fill",           "AntDark", "AntLight",      "SelectionTint", "TextAccent", "AccentPressed",
-                                          "FocusRing",      "Success", "Warning",       "Shadow"};
+                                          "FocusRing",      "Success", "Warning",       "Shadow",        "DangerFill", "DangerHover",
+                                          "DangerPressed",  "DangerText"};
         for (int i = 0; i < kTokenCount; ++i)
             t.insert(QLatin1String(names[i]), static_cast<Token>(i));
         return t;
