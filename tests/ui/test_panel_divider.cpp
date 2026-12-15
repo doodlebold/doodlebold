@@ -310,3 +310,62 @@ TEST_F(PanelDividerTest, ACollapsedColumnIsKeptWithTheLayout) {
     open();
     EXPECT_FALSE(card("navigatorDock")->isCollapsed()) << "open after the reset, as it was left";
 }
+
+// The Color and Tools column through a collapse, an open and a restart: every panel comes back exactly where it was, and the
+// colour views and brush preview shown stay shown. While it is collapsed, the gap still sets the navigator column's width.
+TEST_F(PanelDividerTest, TheColourColumnCollapsesAndComesBackExactly) {
+    const char* const names[] = {"navigatorDock", "layersDock", "colorDock", "toolsDock"};
+    const auto geometries = [&] {
+        std::vector<QRect> out;
+        for (const char* n : names)
+            out.push_back(dock(n)->geometry());
+        return out;
+    };
+    const auto shownNow = [&] {
+        std::vector<bool> out;
+        for (const QString& id : {QStringLiteral("brushPreview"), ColorPanel::viewId(ColorView(0)), ColorPanel::viewId(ColorView(1)),
+                                  QStringLiteral("colorPanel"), QStringLiteral("toolPanel")})
+            if (QAction* a = window->command(QStringLiteral("window.show.") + id))
+                out.push_back(a->isChecked());
+        return out;
+    };
+    const std::vector<bool> shown = shownNow();
+    const std::vector<QRect> before = geometries();
+    clickAt(card("colorDock"), card("colorDock")->collapseRect().center());
+    expectCollapsed("colorDock", "toolsDock");
+    EXPECT_EQ(shownNow(), shown);
+    EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("round3_collapsed_colour_column")));
+
+    const int navigator = width("navigatorDock");
+    dragGapBy(50);
+    EXPECT_EQ(width("navigatorDock"), navigator + 50) << "the gap sets the open column's width";
+    dragGapBy(-50);
+    EXPECT_EQ(width("navigatorDock"), navigator);
+
+    window->close();
+    window.reset();
+    open();
+    expectCollapsed("colorDock", "toolsDock");
+    EXPECT_EQ(shownNow(), shown);
+    clickAt(card("toolsDock"), card("toolsDock")->barRect().center());
+    EXPECT_EQ(geometries(), before);
+    EXPECT_EQ(shownNow(), shown);
+    window->close();
+    window.reset();
+    open();
+    EXPECT_EQ(geometries(), before);
+}
+
+// With the colour column on the right, Qt's line between the canvas and it, dragged far right, collapses it.
+TEST_F(PanelDividerTest, DraggingTheLineAtTheCanvasCollapsesAColumnOnTheRight) {
+    window->command(QStringLiteral("window.colorToolRight"))->setChecked(true);
+    settle();
+    const int color = width("colorDock");
+    const QRect tools = dock("toolsDock")->geometry();
+    const QPoint line((window->centralWidget()->geometry().right() + tools.left()) / 2, tools.center().y());
+    ASSERT_EQ(window->childAt(line), nullptr) << "Qt's own line, on the window";
+    drag(line, line + QPoint(color, 0));
+    expectCollapsed("colorDock", "toolsDock");
+    clickAt(card("colorDock"), card("colorDock")->barRect().center());
+    expectOpen("colorDock", "toolsDock", color);
+}

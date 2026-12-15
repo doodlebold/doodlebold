@@ -3904,6 +3904,23 @@ TEST(TimelineFoldedHeaders, ANarrowTimelineFoldsTheHeadersToAStripThatOpensOverT
     settle();
     EXPECT_FALSE(panel.headersOpenOverLanes());
 
+    // At the narrowest timeline (about 190 px in the narrowest window) the headers opened over the lanes fit in them, their
+    // buttons inside the panel.
+    panel.resize(test::px(190), test::px(360));
+    settle();
+    click(unfold, unfold->rect().center());
+    settle();
+    ASSERT_TRUE(panel.headersOpenOverLanes());
+    EXPECT_LE(panel.headers()->geometry().right(), lanes->geometry().right());
+    for (int t = 0; t < doc.animation().trackCount(); ++t) {
+        const QRect row = panel.headers()->trackRow(t);
+        for (const QRect& part : {panel.headers()->eyeRect(row), panel.headers()->lockRect(row), panel.headers()->chevronRect(row)})
+            EXPECT_TRUE(panel.headers()->rect().contains(part)) << t;
+    }
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round3_folded_headers_open_narrowest")));
+    click(unfold, unfold->rect().center());
+    settle();
+
     // Wide enough again: the headers are back beside the lanes.
     panel.resize(narrowest, test::px(360));
     settle();

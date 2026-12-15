@@ -404,13 +404,17 @@ void MainWindow::placeColumnDivider() {
 
 void MainWindow::startColumnDrag() {
     const auto [left, right] = sideBySideColumns();
-    if (!left || columnCollapsed(columnTop(left)) || columnCollapsed(columnTop(right))) {
+    if (!left) {
         m_columnDrag = {};
         return;
     }
     const bool leftAtEdge = dockWidgetArea(left) == Qt::LeftDockWidgetArea;
     QDockWidget* edge = leftAtEdge ? left : right;
     QDockWidget* inner = leftAtEdge ? right : left;
+    if (columnCollapsed(columnTop(edge))) {  // a bar keeps its width: › opens it
+        m_columnDrag = {};
+        return;
+    }
     int least = 0;
     for (QDockWidget* d : {m_navigatorDock, m_layersDock, m_colorDock, m_toolsDock})
         if (d->x() == edge->x() && d->isVisible() && !d->isFloating())

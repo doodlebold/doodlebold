@@ -50,7 +50,8 @@ public:
     // The text and signs on a ground: dark on a light one (a yellow or sea-foam label), the theme's light ink on the others.
     static QColor inkOn(const QColor& ground);
 
-    // Raised over the lanes (a folded timeline's »): a strong line on its right edge parts it from the lanes under it.
+    // Raised over the lanes (a folded timeline's »): a strong line on its right edge parts it from the lanes under it, and it
+    // may be narrower than kWidth.
     void setRaised(bool raised);
 
     QSize sizeHint() const override;

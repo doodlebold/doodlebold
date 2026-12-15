@@ -181,8 +181,13 @@ void TrackHeaders::paintEvent(QPaintEvent*) {
     }
 }
 
+// Raised, as narrow as the lanes leave them (the buttons keep to the right, the name shortens); beside the lanes, their width.
 void TrackHeaders::setRaised(bool raised) {
     m_raised = raised;
+    if (raised)
+        setMinimumWidth(0);
+    else
+        setFixedWidth(kWidth);
     update();
 }
 

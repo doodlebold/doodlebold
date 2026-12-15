@@ -1023,7 +1023,7 @@ void TimelinePanel::placeHeadersOverLanes() {
     if (!m_headersFolded)
         return;
     const QRect lanes = m_scroll->geometry();
-    m_headers->setGeometry(lanes.left(), lanes.top(), TrackHeaders::kWidth, lanes.height());
+    m_headers->setGeometry(lanes.left(), lanes.top(), std::min<int>(TrackHeaders::kWidth, lanes.width()), lanes.height());
 }
 
 bool TimelinePanel::closesHeadersOverLanes(QObject* watched, QEvent* event) {
