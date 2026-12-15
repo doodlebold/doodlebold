@@ -1,5 +1,8 @@
 #include "core/animation/AnimationGif.h"
 
+#include "core/io/FileError.h"
+#include "core/io/FileLimits.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -48,8 +51,11 @@ constexpr int kFfmpegTimeoutMs = 30 * 60 * 1000;
 // ms: how long a cancelled FFmpeg is given to end after it is killed.
 constexpr int kKillWaitMs = 2000;
 
+// Digits of the written pictures' numbers: 99,999 pictures, past the most frames a canvas holds (file_limits::kMaxLayers).
+constexpr int kPictureNameDigits = 5;
+
 QString pictureName(int i) {
-    return QStringLiteral("p%1.png").arg(i, 5, 10, QLatin1Char('0'));
+    return QStringLiteral("p%1.png").arg(i, kPictureNameDigits, 10, QLatin1Char('0'));
 }
 
 QString lastLines(const QByteArray& err) {
@@ -136,6 +142,27 @@ QStringList gifArguments(const QString& list, const QString& palette, const GifE
 
 }
 
+namespace {
+
+// The GIF's logical screen, the whole picture every one is composed into: from its header, as the GIF89a description lays it out
+// (the signature, then width and height, two little-endian bytes each). Qt's reader says the first picture's size, which can be a
+// part of it.
+constexpr qint64 kScreenSizeAt = 6;
+constexpr qint64 kHeaderBytes = 10;
+
+QSize logicalScreen(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray header = file.read(kHeaderBytes);
+    if (header.size() < kHeaderBytes)
+        return {};
+    const auto u16 = [&](qint64 at) { return int(quint8(header[at])) | int(quint8(header[at + 1])) << 8; };
+    return QSize(u16(kScreenSizeAt), u16(kScreenSizeAt + 2));
+}
+
+}
+
 int GifInfo::totalMs() const {
     return std::accumulate(delaysMs.begin(), delaysMs.end(), 0);
 }
@@ -153,7 +180,11 @@ Result<GifInfo, QString> readGifInfo(const QString& path) {
     if (reader.format() != kGifFormat)
         return R::failure(QCoreApplication::translate("AnimationGif", "It isn't a GIF."));
     GifInfo info;
-    info.size = reader.size();
+    info.size = logicalScreen(path);
+    // Refused as a picture beyond the canvas limit is, before a picture is decoded. Not offered scaled down, as a still one is:
+    // every frame would be scaled.
+    if (info.size.width() > kMaxCanvasSide || info.size.height() > kMaxCanvasSide)
+        return R::failure(FileError::canvasTooLarge(info.size, false).describe());
     info.loopCount = reader.loopCount();
     for (QImage picture = reader.read(); !picture.isNull(); picture = reader.read())
         info.delaysMs.push_back(reader.nextImageDelay());
@@ -168,15 +199,20 @@ double gifFrameRate(const GifInfo& info) {
         return Animation::kMaxFps;
     // A rate whose beat isn't whole hundredths comes as two delays a hundredth apart (8 fps: 120 and 130 ms; 24: 40 and 50): its
     // beat is their mean. The last picture's delay is left out where there are others: a writer may set it apart (FFmpeg does).
+    // Only then: a GIF whose delays are all one length (90 ms) keeps the rate they make (11.1 fps).
     const std::size_t counted = info.delaysMs.size() > 1 ? info.delaysMs.size() - 1 : info.delaysMs.size();
     double sum = 0.0;
     int shortOnes = 0;
+    bool alternates = false;
     for (std::size_t i = 0; i < counted; ++i)
         if (const int d = info.delaysMs[i]; d == shortest || d == shortest + kMsPerHundredth) {
             sum += d;
             ++shortOnes;
+            alternates = alternates || d != shortest;
         }
-    double fps = kMsPerSecond / (shortOnes > 0 ? sum / shortOnes : shortest);
+    if (!alternates)
+        return std::clamp(kMsPerSecond / shortest, Animation::kMinFps, Animation::kMaxFps);
+    double fps = kMsPerSecond / (sum / shortOnes);
     if (std::abs(fps - std::round(fps)) < kWholeRateWithinFps)
         fps = std::round(fps);
     return std::clamp(fps, Animation::kMinFps, Animation::kMaxFps);
@@ -242,6 +278,8 @@ GifExportPlan planGifExport(const Animation& animation, const QSize& canvas, con
         const int beat = first + std::min(plan.beats - 1, static_cast<int>(std::floor(k * animation.fps / fps + kBeatSlack)));
         const int picture = beat < static_cast<int>(shown.size()) ? shown[static_cast<std::size_t>(beat)] : beat;
         const int length = hundredthsAt(k + 1) - hundredthsAt(k);
+        if (length == 0)
+            continue;  // a last tick cut to under half a hundredth: no picture of no length (a GIF shows a 0 delay as 1/10 s)
         if (!plan.pictures.empty() && plan.pictures.back().beat == picture)
             plan.pictures.back().hundredths += length;
         else
@@ -272,7 +310,7 @@ AnimationExportResult exportGif(const FfmpegTools& tools, const GifExportPlan& p
     AnimationExportResult result;
     const QDir dir(workFolder);
     const int pictures = static_cast<int>(plan.pictures.size());
-    const int total = pictures + 2;  // then the palette and the GIF
+    const int total = pictures + kGifFfmpegSteps;
     const auto keepGoing = [&](int done) { return !progress || progress(done, total); };
     for (int i = 0; i < pictures; ++i) {
         QImage image = picture(plan.pictures[static_cast<std::size_t>(i)].beat);

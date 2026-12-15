@@ -22,9 +22,10 @@ namespace {
 
 QString progressText(const QString& doing, int done, int frames, FrameCancel cancel) {
     const QLocale locale;
-    const QString count = cancel == FrameCancel::LeavesCanvas
-                              ? QCoreApplication::translate("FrameProgress", "%1 of %2 frames. Cancel leaves the canvas as it was.")
-                              : QCoreApplication::translate("FrameProgress", "%1 of %2 frames.");
+    const QString count =
+        cancel == FrameCancel::LeavesCanvas   ? QCoreApplication::translate("FrameProgress", "%1 of %2 frames. Cancel leaves the canvas as it was.")
+        : cancel == FrameCancel::OpensNothing ? QCoreApplication::translate("FrameProgress", "%1 of %2 frames. Cancel opens nothing.")
+                                              : QCoreApplication::translate("FrameProgress", "%1 of %2 frames.");
     return doing.arg(locale.toString(frames)) + QLatin1Char('\n') + count.arg(locale.toString(done), locale.toString(frames));
 }
 
@@ -32,7 +33,7 @@ QString progressText(const QString& doing, int done, int frames, FrameCancel can
 
 EditResult<> withFrameProgress(QWidget* parent, const QString& title, const QString& doing, int frames,
                                const std::function<EditResult<>(const Document::FrameProgress&)>& edit, FrameCancel cancel) {
-    const QString cancelText = cancel == FrameCancel::LeavesCanvas ? QCoreApplication::translate("FrameProgress", "Cancel") : QString();
+    const QString cancelText = cancel != FrameCancel::Uncancellable ? QCoreApplication::translate("FrameProgress", "Cancel") : QString();
     QProgressDialog progress(progressText(doing, 0, frames, cancel), cancelText, 0, 0, parent);
     progress.setObjectName(QStringLiteral("frameProgressDialog"));
     progress.setWindowTitle(title);

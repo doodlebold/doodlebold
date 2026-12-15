@@ -309,7 +309,8 @@ bool FileController::openGif(const QString& path, const QString& where) {
                 return EditResult<>::failure(read.error());
             content = read.value();
             return EditResult<>{};
-        });
+        },
+        FrameCancel::OpensNothing);
     if (!made) {
         if (made.error() != EditError::Cancelled)
             showError(tr("Open"), tr("“%1” could not be opened.\n\n%2").arg(name, describe(made.error())));

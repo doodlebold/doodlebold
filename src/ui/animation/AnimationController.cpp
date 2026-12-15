@@ -893,7 +893,7 @@ bool AnimationController::exportGif() {
     for (const GifPicture& p : plan.pictures)
         beats.push_back(p.beat);
     std::atomic<int> done{0};
-    std::atomic<int> total{static_cast<int>(plan.pictures.size()) + 2};
+    std::atomic<int> total{static_cast<int>(plan.pictures.size()) + kGifFfmpegSteps};
     std::atomic<bool> cancel{false};
     std::atomic<bool> finished{false};
     AnimationExportResult result;

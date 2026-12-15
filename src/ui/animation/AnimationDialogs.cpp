@@ -572,6 +572,25 @@ QString keepOnlyButtonText(int currentFrame) {
 
 namespace {
 
+// Decimals a GIF dialog's rate takes: a video's 23.976 fps, as the timeline's rate field.
+constexpr int kRateDecimals = 3;
+// Two rates within this, fps, are one: the rate field's last decimal.
+constexpr double kSameRateFps = 1e-3;
+
+// A rate field showing its rate as the timeline's does: "10 fps", "23.976 fps", no zeros after the point.
+class RateField : public QDoubleSpinBox {
+public:
+    RateField(double most, double value, QWidget* parent) : QDoubleSpinBox(parent) {
+        setDecimals(kRateDecimals);
+        setRange(Animation::kMinFps, most);
+        setSuffix(QCoreApplication::translate("AnimationDialogs", " fps"));
+        setValue(value);
+    }
+
+protected:
+    QString textFromValue(double fps) const override { return locale().toString(fps, 'f', QLocale::FloatingPointShortest); }
+};
+
 // A segmented choice: its buttons side by side, closer than separate controls, the first chosen; the group's ids are their order.
 QButtonGroup* segmented(QDialog* dialog, QHBoxLayout* row, const std::vector<std::pair<QString, QString>>& textsAndNames) {
     row->setSpacing(Theme::kSpace1);
@@ -642,12 +661,8 @@ OpenGifDialog::OpenGifDialog(const QString& fileName, const GifInfo& info, QWidg
     m_timingNote->setObjectName(QStringLiteral("gifTimingNote"));
     grid->addWidget(m_timingNote, row + 1, 1);
 
-    m_rate = new QDoubleSpinBox(this);
+    m_rate = new RateField(Animation::kMaxFps, m_gifRate, this);
     m_rate->setObjectName(QStringLiteral("gifRate"));
-    m_rate->setRange(Animation::kMinFps, Animation::kMaxFps);
-    m_rate->setDecimals(3);
-    m_rate->setSuffix(tr(" fps"));
-    m_rate->setValue(m_gifRate);
     m_rateNote = components::mutedLabel(tr("from its shortest delay"), this);
     auto* rateRow = new QHBoxLayout;
     rateRow->setSpacing(Theme::comfortable::kLabelGap);
@@ -696,7 +711,7 @@ void OpenGifDialog::update() {
     m_timingNote->setText(c.timing == GifTiming::OwnDelays
                               ? tr("At %1 fps; a picture shown longer is held for more frames.").arg(rateText(c.fps))
                               : tr("Every picture is one frame at %1 fps; the GIF's delays aren't kept.").arg(rateText(c.fps)));
-    m_rateNote->setVisible(std::abs(c.fps - m_gifRate) < 1e-3);  // the rate field's last decimal
+    m_rateNote->setVisible(std::abs(c.fps - m_gifRate) < kSameRateFps);
     m_summary->setText(tr("<b>%n frames</b> on one track, each a layer of the whole picture.", nullptr, m_info.pictureCount()));
 }
 
@@ -728,12 +743,8 @@ ExportGifDialog::ExportGifDialog(const Animation& animation, const QSize& canvas
     m_rates->button(0)->setProperty("fps", own);
     m_rates->button(1)->setProperty("fps", GifExportSettings::kLighterFps);
     m_customRateButton = static_cast<QPushButton*>(m_rates->button(2));
-    m_customRate = new QDoubleSpinBox(this);
+    m_customRate = new RateField(GifExportSettings::kMostFps, own, this);
     m_customRate->setObjectName(QStringLiteral("gifCustomRate"));
-    m_customRate->setRange(Animation::kMinFps, GifExportSettings::kMostFps);
-    m_customRate->setDecimals(3);
-    m_customRate->setSuffix(tr(" fps"));
-    m_customRate->setValue(own);
     m_customRate->setToolTip(components::tipHtml(
         tr("Custom"), {}, tr("At most %1 fps: a GIF counts its delays in hundredths of a second, and browsers slow shorter ones.")
                               .arg(rateText(GifExportSettings::kMostFps))));

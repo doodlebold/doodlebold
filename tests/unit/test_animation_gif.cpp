@@ -3,6 +3,8 @@
 
 #include "core/animation/AnimationGif.h"
 #include "core/document/Document.h"
+#include "core/io/FileError.h"
+#include "core/io/FileLimits.h"
 
 #include <QImageReader>
 #include <QTemporaryDir>
@@ -104,9 +106,13 @@ TEST(AnimationGif, HoldsEndAtTheBeatNearestThePicturesEnd) {
     EXPECT_EQ(gifHolds(info, GifTiming::OwnDelays, 8.0), std::vector<int>(12, 1));
     info.delaysMs = {40, 40, 50, 40, 40, 300};
     EXPECT_DOUBLE_EQ(gifFrameRate(info), 24.0);
-    // A rate that is truly between whole ones stays so.
+    // Delays all of one length keep the rate they make, whole or not.
     info.delaysMs = {80, 80, 80};
     EXPECT_DOUBLE_EQ(gifFrameRate(info), 12.5);
+    info.delaysMs = {90, 90, 90};
+    EXPECT_DOUBLE_EQ(gifFrameRate(info), 1000.0 / 90.0);
+    info.delaysMs = {110, 110, 110};
+    EXPECT_DOUBLE_EQ(gifFrameRate(info), 1000.0 / 110.0);
     // The rate stays within the timeline's.
     info.delaysMs = {10, 2000};
     EXPECT_DOUBLE_EQ(gifFrameRate(info), Animation::kMaxFps);
@@ -197,8 +203,13 @@ TEST(AnimationGif, AGifWithAClearColourClearsWhatIsDisposedOf) {
     GifTestPicture first = patch(0, 0, 2, 2, Green, 2, White);
     first.indices = {Green, Green, Green, White};
     const QString path = written(dir, QStringLiteral("clear.gif"), fourByFour({first, patch(3, 3, 1, 1, Blue, 1, White)}));
-    const std::vector<QImage> b = beats(opened(path));
+    // The canvas is the whole GIF's, not its first picture's.
+    EXPECT_EQ(readGifInfo(path).value().size, QSize(kSide, kSide));
+    const DocumentContent content = opened(path);
+    EXPECT_EQ(content.size(), QSize(kSide, kSide));
+    const std::vector<QImage> b = beats(content);
     ASSERT_EQ(b.size(), 2u);
+    ASSERT_EQ(b[0].size(), QSize(kSide, kSide));
     EXPECT_EQ(b[0].pixelColor(0, 0), kGreen);
     EXPECT_EQ(qAlpha(b[0].pixel(1, 1)), 0);
     EXPECT_EQ(qAlpha(b[0].pixel(3, 0)), 0);
@@ -282,6 +293,33 @@ TEST(AnimationGif, DelaysThatArentWholeHundredthsAddUpToTheLength) {
         total += p.hundredths;
     }
     EXPECT_EQ(total, 100);
+}
+
+TEST(AnimationGif, ALastTickCutToNothingMakesNoPicture) {
+    Animation a;
+    a.tracks.resize(1);
+    a.tracks[0].frames.resize(100);
+    a.fps = 24.0;
+    GifExportSettings s;
+    s.fps = 12.001;  // 51 ticks, the last starting 0.3 ms before the end
+    const GifExportPlan plan = planGifExport(a, QSize(8, 8), s);
+    int total = 0;
+    for (const GifPicture& p : plan.pictures) {
+        EXPECT_GT(p.hundredths, 0);
+        total += p.hundredths;
+    }
+    EXPECT_EQ(total, static_cast<int>(std::lround(100 / 24.0 * 100)));
+}
+
+TEST(AnimationGif, AGifLargerThanACanvasIsRefusedBeforeItsPicturesAreRead) {
+    QTemporaryDir dir;
+    GifTestFile wide = fourByFour({test::filledPicture(1, 1, Red, 10), test::filledPicture(1, 1, Blue, 10)});
+    wide.width = kMaxCanvasSide + 1;
+    const QString path = written(dir, QStringLiteral("wide.gif"), wide);
+    EXPECT_EQ(gifPictureCount(path), 2);
+    const auto info = readGifInfo(path);
+    ASSERT_FALSE(info);
+    EXPECT_EQ(info.error(), FileError::canvasTooLarge(QSize(kMaxCanvasSide + 1, kSide), false).describe());
 }
 
 TEST(AnimationGif, TheLoopIsWrittenAsRepeatsAfterTheFirstPlay) {

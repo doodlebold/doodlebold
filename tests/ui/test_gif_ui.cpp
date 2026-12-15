@@ -133,6 +133,7 @@ TEST(GifDialogs, OpenGifStartsAtTheGifsOwnTimingRateAndLoop) {
     auto* about = dialog.findChild<QLabel*>(QStringLiteral("gifAbout"));
     ASSERT_TRUE(about);
     EXPECT_EQ(about->text(), QStringLiteral("<b>walk.gif</b> · 8 × 6 · 3 pictures · 0.4 s · loops forever"));
+    EXPECT_EQ(dialog.findChild<QDoubleSpinBox*>(QStringLiteral("gifRate"))->text(), QStringLiteral("10 fps"));
     test::applyTheme();
     dialog.show();
     QApplication::processEvents();

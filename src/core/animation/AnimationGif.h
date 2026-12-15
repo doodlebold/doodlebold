@@ -39,9 +39,9 @@ enum class GifTiming {
     OwnDelays,     // the GIF's own: each picture held for as many beats as its delay lasts
     OneFrameEach,  // every picture one beat
 };
-// The GIF's own rate: a beat as long as its shortest delay, within the timeline's rates. Delays one hundredth longer than the
-// shortest count as the same beat (a rate whose beat isn't whole hundredths alternates them), and a rate within a quarter of a
-// whole one is taken as it.
+// The GIF's own rate: a beat as long as its shortest delay, within the timeline's rates. Where delays one hundredth longer than the
+// shortest come too, they count as the same beat (a rate whose beat isn't whole hundredths alternates them): the beat is their
+// mean, and a rate within a quarter of a whole one is taken as it.
 double gifFrameRate(const GifInfo& info);
 // Each picture's hold in beats at `fps`. With the GIF's own timing a picture ends at the beat nearest its end in the GIF, so the
 // holds' rounding never adds up along the animation; at least one beat each, at most a hand-set hold's longest.
@@ -109,6 +109,8 @@ double estimateGifBytes(const GifExportPlan& plan, const GifExportSettings& sett
 // The NETSCAPE loop count FFmpeg is told (its -loop): 0 forever, -1 none, n repeats after the first play.
 int gifLoopArgument(const GifExportSettings& settings);
 
+// The steps exportGif counts after its pictures: FFmpeg's palette, then its GIF.
+inline constexpr int kGifFfmpegSteps = 2;
 // Blocking: run it on a worker thread. `picture` gives a beat's picture at the canvas's size, premultiplied: on the paper, or over
 // clear for a transparent GIF. `workFolder` holds the PNG files and the palette while it runs. `progress` counts each picture
 // written, then FFmpeg's palette and its GIF as one step each.
