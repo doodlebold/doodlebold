@@ -188,6 +188,38 @@ TEST_F(FrameStoreTest, AFrameIsPackedOnceTheCanvasIsIdleOrWhenSomeoneWaitsForIt)
     EXPECT_GE(std::chrono::steady_clock::now() - since, canvas_idle::kQuietTime);  // after the drag's end and the quiet time
 }
 
+// A canvas busy for long (a value held on a key, edits coming faster than the quiet time) can't keep its frames whole past the
+// budget: once the frames waiting to be packed take more than kWaitingShare of it, the store packs them though the canvas is busy,
+// until what waits is back under the limit.
+TEST_F(FrameStoreTest, FramesWaitingPastTheirShareOfTheBudgetArePackedThoughTheCanvasIsBusy) {
+    constexpr auto kLongerThanQuiet = canvas_idle::kQuietTime * 2;
+    constexpr auto kPackedWithin = std::chrono::seconds(10);
+    const std::int64_t frameBytes =
+        std::int64_t(kCanvas.width() / Tile::kSize) * (kCanvas.height() / Tile::kSize) * std::int64_t(sizeof(Tile));
+    m_store->setBudget(std::int64_t(double(frameBytes) / FrameStore::kWaitingShare));  // one frame may wait, not two
+    const auto previewedSoon = [&](const FrameHandle& frame) {
+        const auto since = std::chrono::steady_clock::now();
+        while (frame->previewImage().isNull() && std::chrono::steady_clock::now() - since < kPackedWithin)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return !frame->previewImage().isNull();
+    };
+    auto busy = std::make_unique<canvas_idle::Hold>();
+    const FrameHandle first = handleOf({paintedLayer(m_stack, 1)});
+    std::this_thread::sleep_for(kLongerThanQuiet);
+    EXPECT_TRUE(first->previewImage().isNull());  // under the limit: it waits
+    EXPECT_EQ(m_store->waitingBytes(), frameBytes);
+
+    const FrameHandle second = handleOf({paintedLayer(m_stack, 2)});
+    EXPECT_TRUE(previewedSoon(first));  // past it: the first is packed, busy or not
+    std::this_thread::sleep_for(kLongerThanQuiet);
+    EXPECT_TRUE(second->previewImage().isNull());  // and then what waits is under the limit again
+    EXPECT_EQ(m_store->waitingBytes(), frameBytes);
+
+    busy.reset();
+    EXPECT_TRUE(previewedSoon(second));
+    EXPECT_EQ(m_store->waitingBytes(), 0);
+}
+
 TEST_F(FrameStoreTest, AStoreLetGoWhileItPacksEnds) {
     constexpr int kRounds = 30;
     for (int round = 0; round < kRounds; ++round) {
