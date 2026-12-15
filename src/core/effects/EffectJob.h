@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/document/DocumentState.h"
+#include "core/document/EditError.h"
 #include "core/effects/EffectRender.h"
 
 #include <QRect>
@@ -70,4 +72,9 @@ private:
     std::shared_ptr<State> m_state = std::make_shared<State>();
 };
 
+// `settings` over the layer `id` of `s` at once, with the job's own threads, waiting for it: the pixels a session's job gives
+// for the same layer and selection (a Frames command's effect, on each frame's layer). Refused where a session is: a folder, a
+// text layer, a locked or hidden layer; FilterFailed when a plugin's filter fails, the layer left as it was; NoChange when no
+// pixel changes.
+EditResult<> applyEffectAtOnce(DocumentState& s, LayerId id, const EffectSettings& settings);
 }

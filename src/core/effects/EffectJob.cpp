@@ -106,4 +106,34 @@ void EffectJob::run(State& state, QRect focus) {
         ++state.done;
     });
 }
+EditResult<> applyEffectAtOnce(DocumentState& s, LayerId id, const EffectSettings& settings) {
+    LayerNode* n = s.layers.find(id);
+    if (!n)
+        return EditResult<>::failure(EditError::NoSuchLayer);
+    if (n->isFolder())
+        return EditResult<>::failure(EditError::NotARasterLayer);
+    if (n->isText())
+        return EditResult<>::failure(EditError::NotForThisLayer);
+    if (n->props.locked)
+        return EditResult<>::failure(EditError::LayerLocked);
+    if (!n->props.visible)
+        return EditResult<>::failure(EditError::LayerHidden);
+    auto source = std::make_shared<EffectSource>();
+    source->pixels = n->pixels;
+    source->selection = s.selection;
+    source->keepAlpha = n->props.preserveOpacity;
+    source->canvas = s.layers.size();
+    EffectJob job(source, settings, QRect());
+    job.wait();
+    if (!job.failure().isEmpty())
+        return EditResult<>::failure(EditError::FilterFailed);
+    bool changed = false;
+    for (const EffectTile& tile : job.take()) {
+        if (!tile.changed)
+            continue;
+        n->pixels.setTile(tile.coord.x, tile.coord.y, tile.pixels);
+        changed = true;
+    }
+    return changed ? EditResult<>{} : EditResult<>::failure(EditError::NoChange);
+}
 }

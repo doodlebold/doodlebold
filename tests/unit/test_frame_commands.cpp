@@ -4,8 +4,12 @@
 #include "core/animation/AnimationOps.h"
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
+#include "core/effects/EffectJob.h"
+#include "core/effects/EffectSession.h"
 
 #include <QUndoStack>
+
+#include <chrono>
 
 #include <gtest/gtest.h>
 
@@ -155,4 +159,29 @@ TEST(FrameCommands, CancellingLeavesTheCanvasAsItWas) {
     EXPECT_EQ(stopped.error(), EditError::Cancelled);
     EXPECT_EQ(doc.undoStack()->count(), steps);
     EXPECT_EQ(namesIn(doc, 1), (QStringList{QStringLiteral("Layer1"), kLines}));
+}
+
+// An effect on each frame's named layer at once gives what the session gives the current layer, and is refused where a session
+// is.
+TEST(FrameCommands, AnEffectAtOnceGivesTheSessionsPixels) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    const EffectSettings invert = EffectSettings::start(EffectKind::Invert, kCanvas);
+    ASSERT_TRUE(doc.changeNamedLayers(QStringLiteral("Invert"), {1, 3}, kLines,
+                                      [&](DocumentState& t, LayerId id) { return applyEffectAtOnce(t, id, invert); }));
+    EXPECT_EQ(colourOf(doc, 1, kLines), QColor(Qt::cyan));
+    EXPECT_EQ(colourOf(doc, 2, kLines), QColor(Qt::green));
+    EXPECT_EQ(colourOf(doc, 3, kLines), QColor(Qt::yellow));
+    // The same through a session, on the current layer.
+    auto session = EffectSession::begin(doc, invert);
+    ASSERT_TRUE(session);
+    session.value()->compute();
+    ASSERT_TRUE(session.value()->waitForResult(std::chrono::seconds(10)));
+    ASSERT_TRUE(session.value()->commit());
+    EXPECT_EQ(colourOf(doc, 2, kLines), QColor(Qt::magenta));
+
+    DocumentState folder = doc.state();
+    const auto made = layer_ops::addFolder(folder);
+    ASSERT_TRUE(made);
+    EXPECT_EQ(applyEffectAtOnce(folder, made.value(), invert).error(), EditError::NotARasterLayer);
 }
