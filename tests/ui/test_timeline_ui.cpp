@@ -24,12 +24,14 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QApplication>
 #include <QDialog>
 #include <QPointingDevice>
 #include <QTabletEvent>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMdiArea>
 #include <QPushButton>
 #include <QRadioButton>
@@ -669,6 +671,15 @@ namespace {
 
 QKeyEvent key(QEvent::Type type, int code, Qt::KeyboardModifiers mods = {}) {
     return QKeyEvent(type, code, mods);
+}
+
+// Space typed as Qt delivers it to the widget with the keyboard: offered to the shortcuts first, then pressed and released, each
+// through the application, which its event filters hear.
+void typeSpace(QWidget* to) {
+    for (const QEvent::Type type : {QEvent::ShortcutOverride, QEvent::KeyPress, QEvent::KeyRelease}) {
+        QKeyEvent e(type, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
+        QCoreApplication::sendEvent(to, &e);
+    }
 }
 
 // A 16-bit mono WAV of `seconds`: silent for its first half, a loud square wave for the rest.
@@ -1368,6 +1379,57 @@ TEST_F(TimelineUiTest, SpacePlaysOrStopsWhileTheTimelineHasTheKeyboard) {
     auto released = key(QEvent::KeyRelease, Qt::Key_Space);
     QCoreApplication::sendEvent(window->tabs()->currentCanvas(), &released);
     EXPECT_FALSE(window->animation()->isPlaying());
+}
+
+// Feedback: Space should play wherever the focus is, a layer picked in the Layers panel too; only the canvas, when it was the
+// last thing used, keeps it for panning. A field being typed in keeps its spaces.
+TEST_F(TimelineUiTest, SpacePlaysOrStopsFromAnywhereButTheCanvas) {
+    showTimeline();
+    frames(3);
+    AnimationController* c = window->animation();
+    auto* tree = window->findChild<QTreeView*>(QStringLiteral("layerTree"));
+    ASSERT_TRUE(tree);
+    const auto layers = static_cast<LayerTreeModel*>(tree->model());
+    click(tree->viewport(), tree->visualRect(layers->index(0, 0)).center());
+    tree->setFocus();
+    settle();
+    ASSERT_EQ(QApplication::focusWidget(), tree) << QApplication::focusWidget()->metaObject()->className();
+    ASSERT_FALSE(tree->selectionModel()->selectedRows().empty());
+    typeSpace(tree);
+    EXPECT_TRUE(c->isPlaying());
+    EXPECT_FALSE(tree->selectionModel()->selectedRows().empty());  // the list didn't take it
+    typeSpace(tree);
+    EXPECT_FALSE(c->isPlaying());
+    // The timeline with the keyboard, as before.
+    click(strip(), strip()->cellRect(0).center());
+    ASSERT_EQ(QApplication::focusWidget(), strip());
+    typeSpace(strip());
+    EXPECT_TRUE(c->isPlaying());
+    typeSpace(strip());
+    EXPECT_FALSE(c->isPlaying());
+    // A field being typed in.
+    auto* field = new QLineEdit(window.get());
+    field->show();
+    field->setFocus();
+    settle();
+    ASSERT_EQ(QApplication::focusWidget(), field);
+    typeSpace(field);
+    EXPECT_FALSE(c->isPlaying());
+    EXPECT_EQ(field->text(), QStringLiteral(" "));
+    delete field;
+    // The canvas, last focused, pans.
+    CanvasView* canvas = window->tabs()->currentCanvas();
+    canvas->setFocus();
+    settle();
+    ASSERT_EQ(QApplication::focusWidget(), canvas);
+    typeSpace(canvas);
+    EXPECT_FALSE(c->isPlaying());
+    // With the timeline closed, Space is the list's again.
+    command("canvas.showTimeline")->trigger();
+    settle();
+    tree->setFocus();
+    typeSpace(tree);
+    EXPECT_FALSE(c->isPlaying());
 }
 
 // Feedback: "i cant seem to select multiple sounds ... These should also be able to be moved in the tracks
