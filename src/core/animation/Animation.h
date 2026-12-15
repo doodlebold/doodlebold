@@ -66,11 +66,19 @@ struct VideoReference {
     double seconds = 0.0;
     bool hasSound = false;
     double fps = 12.0;           // how many of its pictures a second are used: one per beat
+    // Every step-th of those pictures is read, each held `step` beats, so a video can be traced on twos or threes with the
+    // timeline keeping its rate (and the sound its place): Add Video's lower rate, for a smaller canvas on disk.
+    int step = 1;
+    // Percent of the size fitted into the canvas that the pictures are read at, then scaled up to that size on the canvas: Add
+    // Video's smaller size, softer pictures that pack smaller.
+    static constexpr int kFullScale = 100;  // percent: the pictures at the size fitted into the canvas, as before there was a choice
+    int scale = kFullScale;
     int startBeat = 0;           // the beat its first picture is under
     int opacity = 40;            // percent
     bool lossless = false;       // the cache keeps PNG pictures instead of JPEG
 
-    int pictureCount() const;     // pictures at `fps` over its length
+    int beatCount() const;        // beats at `fps` over its length
+    int pictureCount() const;     // pictures read: every step-th of the beats', the last held what is left of them
     // Whether the pictures are those of `o` (the same file read at the same rate), whatever its opacity.
     bool samePictures(const VideoReference& o) const { return path == o.path && fps == o.fps && seconds == o.seconds; }
     bool operator==(const VideoReference&) const = default;

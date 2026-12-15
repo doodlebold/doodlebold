@@ -4,6 +4,7 @@
 #include "core/ffmpeg/Ffmpeg.h"
 #include "core/util/AppIdentity.h"
 
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -61,6 +62,22 @@ inline std::optional<ProbedClip> probeClip(const FfmpegTools& tools, const QStri
         }
     }
     return clip;
+}
+
+// ms: FFmpeg making movingPatternVideo's clip, which takes a fraction of a second.
+inline constexpr int kPatternVideoTimeoutMs = 30 * 1000;
+
+// A 64 × 48 test pattern that changes every picture, 2.1 s at 30 fps, with a tone: 25 beats at 12 a second, the last one a part.
+inline std::optional<QString> movingPatternVideo(const FfmpegTools& tools, const QString& folder) {
+    const QString file = QDir(folder).filePath(QStringLiteral("pattern.mp4"));
+    const ProcessOutput out = runProcess(
+        tools.ffmpeg,
+        {QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y"), QStringLiteral("-f"),
+         QStringLiteral("lavfi"), QStringLiteral("-i"), QStringLiteral("testsrc2=s=64x48:rate=30"), QStringLiteral("-f"),
+         QStringLiteral("lavfi"), QStringLiteral("-i"), QStringLiteral("sine=frequency=440:sample_rate=48000"), QStringLiteral("-t"),
+         QStringLiteral("2.1"), QStringLiteral("-pix_fmt"), QStringLiteral("yuv420p"), file},
+        kPatternVideoTimeoutMs);
+    return out.succeeded() ? std::optional(file) : std::nullopt;
 }
 
 }

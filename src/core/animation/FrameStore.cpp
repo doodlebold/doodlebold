@@ -73,7 +73,7 @@ struct StoredTile {
     std::shared_ptr<FrameStoreBatch> batch;
     std::uint32_t offset = 0;
     std::uint32_t size = 0;
-    bool eightBit = false;  // packed by frame_codec, else by undo_codec
+    bool eightBit = false;  // packed by frame_codec (kStorePrediction), else by undo_codec
     TileSum sum;
     std::mutex mutex;       // guards `live`; never held while taking the store's lock
     // The tile in memory while any frame has it there, only for a tile the store read back itself (unpack): that one has an
@@ -87,6 +87,9 @@ namespace {
 // miniz's level for the store, 1 (fastest) to 10: the writer packs every frame made, so as fast as it goes. Level 6 saves only
 // 1 to 11 % more on video tiles at several times the time (research, "The 8-bit packing").
 constexpr int kStoreLevel = 1;
+// Its 8-bit tiles' high bytes are kept as differences from the ones above (frame_codec::Prediction): 10 to 23 % less of the
+// store's disk than from the left on most video, as fast (animation-storage-2 research). Only the store reads them.
+constexpr frame_codec::Prediction kStorePrediction = frame_codec::Prediction::Above;
 // A batch whose tiles are mostly 8-bit ones is a picture from a video: it goes to disk as soon as it is packed (more than half
 // of its tiles; drawn frames have none).
 constexpr int kHalf = 2;
@@ -133,7 +136,7 @@ std::int64_t tileBytes(std::size_t tiles) {
 }
 
 bool unpackTile(const std::vector<std::uint8_t>& packed, bool eightBit, Tile& into) {
-    return eightBit ? frame_codec::unpackEightBit(packed.data(), packed.size(), into)
+    return eightBit ? frame_codec::unpackEightBit(packed.data(), packed.size(), into, kStorePrediction)
                     : undo_codec::unpack(packed.data(), packed.size(), into);
 }
 
@@ -632,6 +635,12 @@ std::shared_ptr<const PackedFrame> FrameStore::pack(const FrameNodes& nodes) {
     return out;
 }
 
+std::size_t FrameStore::packedTileBytes(const Tile& tile) {
+    thread_local frame_codec::EightBitPacker picture(kStoreLevel, kStorePrediction);  // miniz's compressor, made once a thread
+    thread_local undo_codec::TilePacker painted;
+    return (frame_codec::isEightBit(tile) ? picture.pack(tile) : painted.pack(tile)).size();
+}
+
 // The tiles packed into one batch, on up to kPackThreads threads giving way to strokes. Returns those packed, all of them or
 // none (miniz failed); `stored` gets their stored tiles.
 std::vector<TilePtr> FrameStore::packTiles(const std::vector<TilePtr>& fresh, const std::vector<TileSum>& sums,
@@ -644,7 +653,7 @@ std::vector<TilePtr> FrameStore::packTiles(const std::vector<TilePtr>& fresh, co
         chunks,
         [&](int chunk) {
             undo_codec::TilePacker painted;
-            frame_codec::EightBitPacker picture(kStoreLevel);
+            frame_codec::EightBitPacker picture(kStoreLevel, kStorePrediction);
             for (int i = chunk; i < n; i += chunks) {
                 waitForStrokes();  // a stroke begun since the job did: paused within a tile
                 const Tile& t = *fresh[std::size_t(i)];

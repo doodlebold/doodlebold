@@ -123,17 +123,20 @@ const FrameHandle& frameHandle(const Document& doc, int frame) {
 
 }
 
+// Either way of predicting a byte (a file's, from the left; the store's, from above) brings a tile back to the bit.
 TEST(FrameTileCodec, AnEightBitTileComesBackToTheBit) {
     LayerStack stack(kCanvas);
     const LayerNode n = pictureLayer(stack, 1);
-    frame_codec::EightBitPacker packer(1);
-    for (const auto& [coord, tile] : n.pixels.tiles()) {
-        ASSERT_TRUE(frame_codec::isEightBit(*tile));
-        const std::vector<std::uint8_t>& packed = packer.pack(*tile);
-        ASSERT_FALSE(packed.empty());
-        Tile back(Tile::Unset{});
-        ASSERT_TRUE(frame_codec::unpackEightBit(packed.data(), packed.size(), back));
-        EXPECT_EQ(back.px, tile->px);
+    for (const frame_codec::Prediction prediction : {frame_codec::Prediction::Left, frame_codec::Prediction::Above}) {
+        frame_codec::EightBitPacker packer(1, prediction);
+        for (const auto& [coord, tile] : n.pixels.tiles()) {
+            ASSERT_TRUE(frame_codec::isEightBit(*tile));
+            const std::vector<std::uint8_t>& packed = packer.pack(*tile);
+            ASSERT_FALSE(packed.empty());
+            Tile back(Tile::Unset{});
+            ASSERT_TRUE(frame_codec::unpackEightBit(packed.data(), packed.size(), back, prediction));
+            EXPECT_EQ(back.px, tile->px);
+        }
     }
 }
 
@@ -977,7 +980,9 @@ TEST_F(FrameStoreTest, AfterASaveTheStoreKeepsOnlyFramesChangedSince) {
     ASSERT_GT(allFrames, 0);  // pictures go to disk as soon as they are packed
     ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), m_root.filePath(QStringLiteral("saved.doodle"))));
     m_store->waitForWork();
-    EXPECT_LE(m_store->diskBytes(), allFrames / kPictures);  // the playhead's frame at most
+    // The playhead's frame at most: under two frames' share, as the pictures' flat colours pack to sizes a little apart (from
+    // above, the frame at the playhead took 880 bytes where the six took 850 on average).
+    EXPECT_LT(m_store->diskBytes(), 2 * allFrames / kPictures);
     for (const AnimationFrame& f : doc.animation().tracks.front().frames)
         if (f.layers)
             EXPECT_TRUE(f.layers->inFile());

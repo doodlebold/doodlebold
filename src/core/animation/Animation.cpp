@@ -5,8 +5,12 @@
 
 namespace doodlebold {
 
-int VideoReference::pictureCount() const {
+int VideoReference::beatCount() const {
     return fps > 0.0 ? std::max(1, static_cast<int>(std::floor(seconds * fps + 1e-6))) : 0;
+}
+
+int VideoReference::pictureCount() const {
+    return (beatCount() + step - 1) / step;
 }
 
 int AnimationTrack::holdOf(int frame) const {
