@@ -108,6 +108,7 @@ signals:
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
@@ -139,6 +140,7 @@ private:
     void syncButtons();
     void syncTrackBar();
     void goToTrack(int track);
+    void stepFrame(int step);
     void foldHeaders(bool folded);
     void placeHeadersOverLanes();
     bool closesHeadersOverLanes(QObject* watched, QEvent* event);

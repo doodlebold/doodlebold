@@ -134,6 +134,13 @@ bool isPlay(const QKeyEvent* e) {
     return e->key() == Qt::Key_Space && e->modifiers() == Qt::NoModifier;
 }
 
+// Left or Right alone: a frame back or forward, as , and . (the timeline's own keys; Shift with them moves the selection's edge).
+int frameStep(const QKeyEvent* e) {
+    if ((e->modifiers() & ~Qt::KeypadModifier) != Qt::NoModifier)
+        return 0;
+    return e->key() == Qt::Key_Left ? -1 : e->key() == Qt::Key_Right ? 1 : 0;
+}
+
 bool isPress(QEvent::Type type) {
     return type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick || type == QEvent::TabletPress ||
            type == QEvent::TouchBegin;
@@ -699,6 +706,8 @@ void FrameStrip::keyPressEvent(QKeyEvent* event) {
     } else if (isPlay(event)) {
         if (!event->isAutoRepeat())
             emit playRequested();
+    } else if (const int step = frameStep(event)) {
+        emit stepRequested(step);  // not the lanes' scroll, which the key would reach next
     } else if (!m_selectedSounds.empty() && isDelete(event) && m_selectionActive) {
         emit removeSoundsRequested(selectedSounds());
     } else if (isDelete(event) && m_selectionActive) {

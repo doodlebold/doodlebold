@@ -3911,3 +3911,49 @@ TEST(TimelineFoldedHeaders, ANarrowTimelineFoldsTheHeadersToAStripThatOpensOverT
     EXPECT_FALSE(unfold->isVisible());
     EXPECT_EQ(panel.headers()->geometry().right() + 1, lanes->geometry().left());
 }
+
+// With the timeline holding the keyboard, Left and Right step a frame back and forward, as , and . do; the lanes don't scroll
+// with them. Shift with them still moves the selection's edge, and on the canvas they are its own.
+TEST_F(TimelineUiTest, LeftAndRightStepFramesWhileTheTimelineHasTheKeyboard) {
+    showTimeline();
+    frames(4);
+    click(strip(), strip()->cellRect(1).center());
+    settle();
+    ASSERT_EQ(QApplication::focusWidget(), strip());
+    const auto press = [](QWidget* to, int key, Qt::KeyboardModifiers mods = {}) {
+        for (const QEvent::Type type : {QEvent::ShortcutOverride, QEvent::KeyPress}) {
+            QKeyEvent e(type, key, mods);
+            QCoreApplication::sendEvent(to, &e);
+        }
+        settle();
+    };
+    const int scrolled = panel()->findChild<QScrollArea*>(QStringLiteral("timelineScroll"))->horizontalScrollBar()->value();
+    press(strip(), Qt::Key_Right);
+    EXPECT_EQ(doc->currentFrame(), 2);
+    press(strip(), Qt::Key_Right);
+    EXPECT_EQ(doc->currentFrame(), 3);
+    press(strip(), Qt::Key_Left);
+    EXPECT_EQ(doc->currentFrame(), 2);
+    EXPECT_EQ(panel()->findChild<QScrollArea*>(QStringLiteral("timelineScroll"))->horizontalScrollBar()->value(), scrolled);
+
+    // The track headers' rows, with the keyboard, too.
+    panel()->headers()->setFocus();
+    settle();
+    press(panel()->headers(), Qt::Key_Left);
+    EXPECT_EQ(doc->currentFrame(), 1);
+
+    // Shift+Right grows the selection; the playhead stays.
+    strip()->setFocus();
+    click(strip(), strip()->cellRect(1).center());
+    press(strip(), Qt::Key_Right, Qt::ShiftModifier);
+    EXPECT_EQ(doc->currentFrame(), 1);
+    EXPECT_EQ(strip()->selectedCells().size(), 2u);
+
+    // The canvas's keyboard: Left is the canvas's (it scrolls), not a frame.
+    CanvasView* canvas = window->tabs()->currentCanvas();
+    canvas->setFocus();
+    click(canvas, canvas->rect().center());
+    settle();
+    press(canvas, Qt::Key_Left);
+    EXPECT_EQ(doc->currentFrame(), 1);
+}

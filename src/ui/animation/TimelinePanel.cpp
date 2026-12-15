@@ -365,6 +365,7 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     connect(m_strip, &FrameStrip::soundMenuRequested, this, &TimelinePanel::showSoundMenu);
     connect(m_strip, &FrameStrip::removeSoundsRequested, this, &TimelinePanel::removeSoundsRequested);
     connect(m_strip, &FrameStrip::playRequested, this, &TimelinePanel::playRequested);
+    connect(m_strip, &FrameStrip::stepRequested, this, &TimelinePanel::stepFrame);
     connect(m_scroll->verticalScrollBar(), &QScrollBar::valueChanged, m_headers, &TrackHeaders::setOffset);
     connect(m_scroll->horizontalScrollBar(), &QScrollBar::valueChanged, m_ruler, &TimeRuler::setOffset);
     connect(m_scroll->verticalScrollBar(), &QScrollBar::valueChanged, m_folded, &FoldedTrackHeaders::setOffset);
@@ -1029,6 +1030,23 @@ void TimelinePanel::goToTrack(int track) {
     const Animation* a = m_doc ? &m_doc->animation() : nullptr;
     if (a && track < a->trackCount() && a->tracks[static_cast<std::size_t>(track)].hasFrames())
         report(m_doc->goToCell(track, a->tracks[static_cast<std::size_t>(track)].frameAtBeat(m_doc->beat())));
+}
+
+// Left and Right, alone, step a frame back and forward while the timeline has the keyboard: the track headers' keys come here
+// unused, as the ruler's; the lanes' come from the strip (stepRequested), before their scroll area takes them.
+void TimelinePanel::keyPressEvent(QKeyEvent* event) {
+    if ((event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier && (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right)) {
+        stepFrame(event->key() == Qt::Key_Left ? -1 : 1);
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+void TimelinePanel::stepFrame(int step) {
+    if (step < 0)
+        emit previousRequested();
+    else
+        emit nextRequested();
 }
 
 QAbstractButton* TimelinePanel::button(const QString& objectName) const {

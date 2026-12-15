@@ -174,6 +174,7 @@ signals:
     void soundMenuRequested(int id, const QPoint& globalPos);
     void removeSoundsRequested(const std::vector<int>& ids);
     void playRequested();
+    void stepRequested(int step);  // Left (-1) or Right (1) while the lanes have the keyboard
     void deleteFramesRequested();
     void copyFramesRequested();
     void cutFramesRequested();
