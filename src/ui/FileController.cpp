@@ -10,8 +10,10 @@
 #include "core/io/ImageConvert.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
+#include "ui/FrameProgress.h"
 #include "ui/JpegQualityDialog.h"
 #include "ui/NewCanvasDialog.h"
+#include "ui/animation/AnimationDialogs.h"
 
 #include <QFileDialog>
 #include <QEventLoop>
@@ -243,6 +245,9 @@ bool FileController::openFile(const QString& path) {
             return true;
         }
 
+    if (gifPictureCount(path) > 1)
+        return openGif(path, where);
+
     FileResult<LoadedDocument> loaded = FileResult<LoadedDocument>::failure({});
     {
         WaitCursor wait;
@@ -273,6 +278,49 @@ bool FileController::openFile(const QString& path) {
     emit documentCreated(doc, restoreView);
     if (!file.notes.isEmpty())
         showNotes(tr("Opened “%1”").arg(QFileInfo(path).fileName()), file.notes);
+    return true;
+}
+
+std::optional<GifOpenChoice> FileController::askOpenGif(const QString& fileName, const GifInfo& info) {
+    OpenGifDialog dialog(fileName, info, m_parent);
+    return dialog.exec() == QDialog::Accepted ? std::optional(dialog.choice()) : std::nullopt;
+}
+
+bool FileController::openGif(const QString& path, const QString& where) {
+    const QString name = QFileInfo(path).fileName();
+    Result<GifInfo, QString> info = Result<GifInfo, QString>::failure({});
+    {
+        WaitCursor wait;
+        info = readGifInfo(path);
+    }
+    if (!info) {
+        showError(tr("Open"), tr("“%1” could not be opened.\n\n%2").arg(name, info.error()));
+        return false;
+    }
+    const std::optional<GifOpenChoice> choice = askOpenGif(name, info.value());
+    if (!choice)
+        return false;
+    std::optional<DocumentContent> content;
+    const EditResult<> made = withFrameProgress(
+        m_parent, tr("Open GIF"), tr("Making the GIF's %1 frames"), info.value().pictureCount(),
+        [&](const Document::FrameProgress& progress) {
+            EditResult<DocumentContent> read = gifContent(path, info.value(), *choice, progress);
+            if (!read)
+                return EditResult<>::failure(read.error());
+            content = read.value();
+            return EditResult<>{};
+        },
+        FrameCancel::OpensNothing);
+    if (!made) {
+        if (made.error() != EditError::Cancelled)
+            showError(tr("Open"), tr("“%1” could not be opened.\n\n%2").arg(name, describe(made.error())));
+        return false;
+    }
+    auto* doc = new Document(std::move(*content));
+    doc->setSourceName(name);  // a GIF isn't saved back to: Save asks where the canvas goes
+    setLastDirectory(path);
+    addRecent(where);
+    emit documentCreated(doc, false);
     return true;
 }
 

@@ -570,4 +570,265 @@ QString keepOnlyButtonText(int currentFrame) {
     return QCoreApplication::translate("AnimationDialogs", "Keep Frame %1").arg(frameNumber(currentFrame));
 }
 
+namespace {
+
+// Decimals a GIF dialog's rate takes: a video's 23.976 fps, as the timeline's rate field.
+constexpr int kRateDecimals = 3;
+// Two rates within this, fps, are one: the rate field's last decimal.
+constexpr double kSameRateFps = 1e-3;
+
+// A rate field showing its rate as the timeline's does: "10 fps", "23.976 fps", no zeros after the point.
+class RateField : public QDoubleSpinBox {
+public:
+    RateField(double most, double value, QWidget* parent) : QDoubleSpinBox(parent) {
+        setDecimals(kRateDecimals);
+        setRange(Animation::kMinFps, most);
+        setSuffix(QCoreApplication::translate("AnimationDialogs", " fps"));
+        setValue(value);
+    }
+
+protected:
+    QString textFromValue(double fps) const override { return locale().toString(fps, 'f', QLocale::FloatingPointShortest); }
+};
+
+// A segmented choice: its buttons side by side, closer than separate controls, the first chosen; the group's ids are their order.
+QButtonGroup* segmented(QDialog* dialog, QHBoxLayout* row, const std::vector<std::pair<QString, QString>>& textsAndNames) {
+    row->setSpacing(Theme::kSpace1);
+    auto* group = new QButtonGroup(dialog);
+    int id = 0;
+    for (const auto& [text, name] : textsAndNames) {
+        QPushButton* b = choiceButton(text, name, dialog);
+        group->addButton(b, id++);
+        row->addWidget(b);
+    }
+    group->buttons().constFirst()->setChecked(true);
+    return group;
+}
+
+// A check box with its note beside it, muted, as the mocks show "Dither (smoother gradients, larger file)".
+QHBoxLayout* checkWithNote(QCheckBox* box, const QString& note) {
+    auto* row = new QHBoxLayout;
+    row->setSpacing(Theme::comfortable::kLabelGap);
+    row->addWidget(box);
+    QLabel* muted = components::mutedLabel(note);
+    muted->setWordWrap(false);  // one line beside its box; the dialog is as wide as its widest row
+    row->addWidget(muted);
+    row->addStretch(1);
+    return row;
+}
+
+// The dialog's title over its fields, as Add Video's.
+void addTitle(QDialog* dialog, QVBoxLayout* layout, const QString& name) {
+    auto* title = new QLabel(name, dialog);
+    title->setFont(Theme::font(Theme::TextRole::Title));
+    layout->insertWidget(0, title);
+}
+
+QString secondsText(double seconds) {
+    return QString::number(seconds, 'f', 1);
+}
+
+}
+
+OpenGifDialog::OpenGifDialog(const QString& fileName, const GifInfo& info, QWidget* parent)
+    : QDialog(parent), m_info(info), m_gifRate(gifFrameRate(info)) {
+    setObjectName(QStringLiteral("openGifDialog"));
+    setWindowTitle(tr("Open GIF"));
+    QVBoxLayout* layout = nullptr;
+    QGridLayout* grid = fieldGrid(this, layout);
+    addTitle(this, layout, tr("Open GIF"));
+    const QString loops = info.loopCount < 0   ? tr("loops forever")
+                          : info.loopCount == 0 ? tr("plays once")
+                                                : tr("plays %n times", nullptr, info.loopCount + 1);  // n repeats after the first
+    auto* about = new QLabel(tr("<b>%1</b> · %2 × %3 · %n pictures · %4 s · %5", nullptr, info.pictureCount())
+                                 .arg(fileName.toHtmlEscaped())
+                                 .arg(info.size.width())
+                                 .arg(info.size.height())
+                                 .arg(secondsText(info.totalMs() / kMsPerSecond), loops),
+                             this);
+    about->setObjectName(QStringLiteral("gifAbout"));
+    about->setWordWrap(true);
+    layout->insertWidget(1, about);
+
+    auto* timing = new QHBoxLayout;
+    m_timing = segmented(this, timing, {{tr("The GIF's own"), QStringLiteral("gifTimingOwn")},
+                                        {tr("One frame each"), QStringLiteral("gifTimingEach")}});
+    timing->addStretch(1);
+    int row = grid->rowCount();
+    grid->addWidget(components::mutedLabel(tr("Timing")), row, 0);
+    grid->addLayout(timing, row, 1);
+    m_timingNote = components::mutedLabel({}, this);
+    m_timingNote->setObjectName(QStringLiteral("gifTimingNote"));
+    grid->addWidget(m_timingNote, row + 1, 1);
+
+    m_rate = new RateField(Animation::kMaxFps, m_gifRate, this);
+    m_rate->setObjectName(QStringLiteral("gifRate"));
+    m_rateNote = components::mutedLabel(tr("from its shortest delay"), this);
+    auto* rateRow = new QHBoxLayout;
+    rateRow->setSpacing(Theme::comfortable::kLabelGap);
+    rateRow->addWidget(m_rate);
+    rateRow->addWidget(m_rateNote);
+    rateRow->addStretch(1);
+    row = grid->rowCount();
+    grid->addWidget(components::mutedLabel(tr("Frame rate")), row, 0);
+    grid->addLayout(rateRow, row, 1);
+
+    m_loop = new QCheckBox(info.loops() ? tr("Play in a loop, as the GIF does") : tr("Play in a loop"), this);
+    m_loop->setObjectName(QStringLiteral("gifLoop"));
+    m_loop->setChecked(info.loops());
+    addField(grid, tr("Loop"), m_loop);
+
+    m_summary = new QLabel(this);
+    m_summary->setObjectName(QStringLiteral("gifSummary"));
+    m_summary->setWordWrap(true);
+    layout->addWidget(m_summary);
+    addButtons(this, layout, tr("Open"));
+
+    connect(m_timing, &QButtonGroup::idClicked, this, &OpenGifDialog::update);
+    connect(m_rate, &QDoubleSpinBox::valueChanged, this, &OpenGifDialog::update);
+    update();
+}
+
+GifOpenChoice OpenGifDialog::choice() const {
+    GifOpenChoice c;
+    c.timing = m_timing->checkedId() == 0 ? GifTiming::OwnDelays : GifTiming::OneFrameEach;
+    c.fps = m_rate->value();
+    c.loop = m_loop->isChecked();
+    return c;
+}
+
+void OpenGifDialog::setTiming(GifTiming timing) {
+    m_timing->button(timing == GifTiming::OwnDelays ? 0 : 1)->setChecked(true);
+    update();
+}
+
+QString OpenGifDialog::summary() const {
+    return m_summary->text();
+}
+
+void OpenGifDialog::update() {
+    const GifOpenChoice c = choice();
+    m_timingNote->setText(c.timing == GifTiming::OwnDelays
+                              ? tr("At %1 fps; a picture shown longer is held for more frames.").arg(rateText(c.fps))
+                              : tr("Every picture is one frame at %1 fps; the GIF's delays aren't kept.").arg(rateText(c.fps)));
+    m_rateNote->setVisible(std::abs(c.fps - m_gifRate) < kSameRateFps);
+    m_summary->setText(tr("<b>%n frames</b> on one track, each a layer of the whole picture.", nullptr, m_info.pictureCount()));
+}
+
+ExportGifDialog::ExportGifDialog(const Animation& animation, const QSize& canvas, QWidget* parent)
+    : QDialog(parent), m_animation(animation), m_canvas(canvas) {
+    setObjectName(QStringLiteral("exportGifDialog"));
+    setWindowTitle(tr("Export GIF"));
+    QVBoxLayout* layout = nullptr;
+    QGridLayout* grid = fieldGrid(this, layout);
+    addTitle(this, layout, tr("Export GIF"));
+    const auto addRow = [&](const QString& name, QLayout* content) {
+        const int row = grid->rowCount();
+        grid->addWidget(components::mutedLabel(name), row, 0);
+        grid->addLayout(content, row, 1);
+    };
+
+    auto* frames = new QHBoxLayout;
+    m_frames = segmented(this, frames, {{tr("Whole animation"), QStringLiteral("gifFramesWhole")},
+                                        {tr("Play range"), QStringLiteral("gifFramesRange")}});
+    frames->addStretch(1);
+    addRow(tr("Frames"), frames);
+
+    // The animation's own rate, as a GIF can show it (GifExportSettings::kMostFps).
+    const double own = std::min(animation.fps, GifExportSettings::kMostFps);
+    auto* rates = new QHBoxLayout;
+    m_rates = segmented(this, rates, {{tr("Animation's %1").arg(rateText(own)), QStringLiteral("gifRateAnimation")},
+                                      {rateText(GifExportSettings::kLighterFps), QStringLiteral("gifRateLighter")},
+                                      {tr("Custom"), QStringLiteral("gifRateCustom")}});
+    m_rates->button(0)->setProperty("fps", own);
+    m_rates->button(1)->setProperty("fps", GifExportSettings::kLighterFps);
+    m_customRateButton = static_cast<QPushButton*>(m_rates->button(2));
+    m_customRate = new RateField(GifExportSettings::kMostFps, own, this);
+    m_customRate->setObjectName(QStringLiteral("gifCustomRate"));
+    m_customRate->setToolTip(components::tipHtml(
+        tr("Custom"), {}, tr("At most %1 fps: a GIF counts its delays in hundredths of a second, and browsers slow shorter ones.")
+                              .arg(rateText(GifExportSettings::kMostFps))));
+    rates->addWidget(m_customRate);
+    rates->addStretch(1);
+    addRow(tr("Frame rate"), rates);
+
+    auto* sizes = new QHBoxLayout;
+    std::vector<std::pair<QString, QString>> scaleChoices;
+    for (const int scale : GifExportSettings::kScales)
+        scaleChoices.emplace_back(QStringLiteral("%1%").arg(scale), QStringLiteral("gifScale%1").arg(scale));
+    m_scales = segmented(this, sizes, scaleChoices);
+    sizes->addStretch(1);
+    addRow(tr("Size"), sizes);
+
+    auto* loops = new QHBoxLayout;
+    m_loops = segmented(this, loops, {{tr("Forever"), QStringLiteral("gifLoopForever")},
+                                      {tr("Once"), QStringLiteral("gifLoopOnce")},
+                                      {tr("Times"), QStringLiteral("gifLoopTimes")}});
+    m_times = new QSpinBox(this);
+    m_times->setObjectName(QStringLiteral("gifLoopTimesCount"));
+    m_times->setRange(GifExportSettings::kLeastTimes, GifExportSettings::kMostTimes);
+    m_times->setValue(GifExportSettings::kLeastTimes);
+    m_times->setToolTip(components::tipHtml(tr("Times"), {}, tr("How many times it plays in all.")));
+    loops->addWidget(m_times);
+    loops->addStretch(1);
+    addRow(tr("Loop"), loops);
+
+    m_dither = new QCheckBox(tr("Dither"), this);
+    m_dither->setObjectName(QStringLiteral("gifDither"));
+    m_dither->setChecked(true);
+    addRow(tr("Colors"), checkWithNote(m_dither, tr("(smoother gradients, larger file)")));
+    m_transparent = new QCheckBox(tr("Transparent"), this);
+    m_transparent->setObjectName(QStringLiteral("gifTransparent"));
+    addRow(tr("Background"), checkWithNote(m_transparent, tr("(GIF keeps only fully clear or solid pixels)")));
+
+    m_summary = new QLabel(this);
+    m_summary->setObjectName(QStringLiteral("gifSummary"));
+    m_summary->setWordWrap(true);
+    m_summary->setToolTip(components::tipHtml(
+        tr("About"), {},
+        tr("A rough figure: the first picture's pixels at a fraction of a byte, each later one's at less, as only what changes is "
+           "written; held frames count once. How much changes from picture to picture decides the real size.")));
+    layout->addWidget(m_summary);
+    addButtons(this, layout, tr("Export"));
+
+    for (QButtonGroup* group : {m_frames, m_rates, m_scales, m_loops})
+        connect(group, &QButtonGroup::idClicked, this, &ExportGifDialog::update);
+    connect(m_customRate, &QDoubleSpinBox::valueChanged, this, &ExportGifDialog::update);
+    connect(m_times, &QSpinBox::valueChanged, this, &ExportGifDialog::update);
+    for (QCheckBox* box : {m_dither, m_transparent})
+        connect(box, &QCheckBox::toggled, this, &ExportGifDialog::update);
+    update();
+}
+
+double ExportGifDialog::pickedRate() const {
+    return m_customRateButton->isChecked() ? m_customRate->value() : m_rates->checkedButton()->property("fps").toDouble();
+}
+
+GifExportSettings ExportGifDialog::settings() const {
+    GifExportSettings s;
+    s.playRange = m_frames->checkedId() == 1;
+    s.fps = pickedRate();
+    s.scale = GifExportSettings::kScales[m_scales->checkedId()];
+    s.loop = GifLoop(m_loops->checkedId());
+    s.times = m_times->value();
+    s.dither = m_dither->isChecked();
+    s.transparent = m_transparent->isChecked();
+    return s;
+}
+
+QString ExportGifDialog::summary() const {
+    return m_summary->text();
+}
+
+void ExportGifDialog::update() {
+    m_customRate->setEnabled(m_customRateButton->isChecked());
+    m_times->setEnabled(m_loops->checkedId() == int(GifLoop::Times));
+    const GifExportSettings s = settings();
+    const GifExportPlan plan = planGifExport(m_animation, m_canvas, s);
+    const int frames = std::max(1, static_cast<int>(std::lround(plan.seconds * s.fps)));
+    m_summary->setText(tr("<b>%n frames</b> at %1 fps, %2 s. About %3.", nullptr, frames)
+                           .arg(rateText(s.fps), secondsText(plan.seconds),
+                                locale().formattedDataSize(qint64(estimateGifBytes(plan, s)), 1, QLocale::DataSizeSIFormat)));
+}
+
 }

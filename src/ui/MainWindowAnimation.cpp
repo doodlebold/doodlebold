@@ -105,6 +105,7 @@ void MainWindow::registerAnimationCommands() {
     bind("canvas.keepOnlyFrame", [this] { m_animation->keepOnlyThisFrame(); }, Enable::SeveralFrames);
     bind("file.newFromVideo", [this] { m_animation->newFromVideo(); }, Enable::Always);
     bind("file.exportVideo", [this] { m_animation->exportVideo(); });
+    bind("file.exportGif", [this] { m_animation->exportGif(); });
     bind("animation.previousFrame", [this] { m_animation->previousFrame(); });
     bind("animation.nextFrame", [this] { m_animation->nextFrame(); });
     bind("animation.play", [this] { m_animation->togglePlay(); });

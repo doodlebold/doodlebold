@@ -30,6 +30,7 @@ int everyFrameCount(const Animation& animation);
 // in as it opens) is `Uncancellable`: no Cancel, and no word of one.
 enum class FrameCancel {
     LeavesCanvas,
+    OpensNothing,  // a file being opened (Open GIF): Cancel leaves no canvas
     Uncancellable
 };
 EditResult<> withFrameProgress(QWidget* parent, const QString& title, const QString& doing, int frames,

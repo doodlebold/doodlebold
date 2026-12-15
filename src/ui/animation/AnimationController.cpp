@@ -29,8 +29,10 @@ namespace {
 
 // The export's frames read ahead of the encoder: those of the next FrameReadAhead::kPlayAhead beats it shows, held while they are
 // near, so memory stays bounded however long the animation (frames-off-memory design, part 5). `beats` is the plan's, in order.
-std::function<QImage(int)> readingAhead(const DocumentState& state, const std::vector<int>& beats, FrameReadAhead& ahead) {
-    return [&state, &beats, &ahead, at = std::size_t(0)](int beat) mutable {
+// `clear`: over clear, not on the paper (a transparent GIF).
+std::function<QImage(int)> readingAhead(const DocumentState& state, const std::vector<int>& beats, FrameReadAhead& ahead,
+                                        bool clear = false) {
+    return [&state, &beats, &ahead, clear, at = std::size_t(0)](int beat) mutable {
         while (at < beats.size() && beats[at] < beat)
             ++at;
         std::vector<FrameHandle> wanted;
@@ -44,7 +46,7 @@ std::function<QImage(int)> readingAhead(const DocumentState& state, const std::v
                     wanted.push_back(h);
         }
         ahead.want(wanted);
-        return animation_ops::exportedBeat(state, beat);
+        return clear ? animation_ops::exportedBeatClear(state, beat) : animation_ops::exportedBeat(state, beat);
     };
 }
 
@@ -856,6 +858,88 @@ bool AnimationController::exportVideo() {
     }
     emit message(tr("Exported “%1”").arg(QFileInfo(path).fileName()));
     return true;
+}
+
+bool AnimationController::exportGif() {
+    if (!m_doc)
+        return false;
+    stop();
+    const auto ffmpeg = m_tools(true);
+    if (!ffmpeg)
+        return false;
+    const std::optional<GifExportSettings> settings = askExportGif(*m_doc);
+    if (!settings)
+        return false;
+    const QString base = QFileInfo(m_doc->displayName()).completeBaseName();
+    const QString dir = !m_doc->filePath().isEmpty() ? QFileInfo(m_doc->filePath()).absolutePath()
+                                                     : QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    QString path = askGifPath(QDir(dir.isEmpty() ? QDir::homePath() : dir).filePath(base + QStringLiteral(".gif")));
+    if (path.isEmpty())
+        return false;
+    if (QFileInfo(path).suffix().compare(QLatin1String("gif"), Qt::CaseInsensitive) != 0)
+        path += QStringLiteral(".gif");
+
+    // The pictures are written on disk, in the program's cache folder, not the temporary folder: that can be memory (tmpfs).
+    const QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    QDir().mkpath(cacheRoot);
+    QTemporaryDir work(QDir(cacheRoot).filePath(QStringLiteral("gif-export-XXXXXX")));
+    if (!work.isValid()) {
+        showError(tr("Export GIF"), tr("No folder for the GIF's pictures in %1.").arg(QDir::toNativeSeparators(cacheRoot)));
+        return false;
+    }
+    const DocumentState state = m_doc->state();  // tiles are shared and never change: safe to read on the worker
+    const GifExportPlan plan = planGifExport(state.animation, m_doc->size(), *settings);
+    std::vector<int> beats;
+    for (const GifPicture& p : plan.pictures)
+        beats.push_back(p.beat);
+    std::atomic<int> done{0};
+    std::atomic<int> total{static_cast<int>(plan.pictures.size()) + kGifFfmpegSteps};
+    std::atomic<bool> cancel{false};
+    std::atomic<bool> finished{false};
+    AnimationExportResult result;
+    const FfmpegTools& tools = *ffmpeg;
+    FrameReadAhead ahead;
+    std::thread worker([&] {
+        result = doodlebold::exportGif(tools, plan, *settings, path, work.path(), readingAhead(state, beats, ahead, settings->transparent),
+                           [&](int n, int of) {
+                               done = n;
+                               total = of;
+                               return !cancel.load();
+                           });
+        finished = true;
+    });
+    QProgressDialog progress(tr("Writing the GIF …"), tr("Cancel"), 0, total.load(), m_parent);
+    progress.setWindowTitle(tr("Export GIF"));
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(kProgressShowsAfterMs);
+    while (!finished) {
+        progress.setValue(std::min(done.load(), std::max(0, total.load() - 1)));
+        if (progress.wasCanceled())
+            cancel = true;
+        QApplication::processEvents(QEventLoop::AllEvents, kProgressEventsMs);
+        std::this_thread::sleep_for(std::chrono::milliseconds(kProgressPollMs));
+    }
+    worker.join();
+    progress.reset();
+    if (result.cancelled) {
+        emit message(tr("Export cancelled"));
+        return false;
+    }
+    if (!result.ok) {
+        showError(tr("Export GIF"), tr("The export failed.\n\n%1").arg(result.error));
+        return false;
+    }
+    emit message(tr("Exported “%1”").arg(QFileInfo(path).fileName()));
+    return true;
+}
+
+std::optional<GifExportSettings> AnimationController::askExportGif(const Document& doc) {
+    ExportGifDialog dialog(doc.animation(), doc.size(), m_parent);
+    return dialog.exec() == QDialog::Accepted ? std::optional(dialog.settings()) : std::nullopt;
+}
+
+QString AnimationController::askGifPath(const QString& suggested) {
+    return QFileDialog::getSaveFileName(m_parent, tr("Export GIF"), suggested, tr("GIF animation (*.gif)"));
 }
 
 void AnimationController::showOnionSettings() {

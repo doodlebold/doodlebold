@@ -158,7 +158,7 @@ TEST_F(MenuTest, FileExportHoldsEveryKindOfExport) {
     const QAction* exportEntry = window->findChild<QAction*>(QStringLiteral("file.export"));
     ASSERT_TRUE(exportEntry && exportEntry->menu());
     EXPECT_EQ(labels(exportEntry->menu()), (QStringList{"PNG (.png)…", "JPEG (.jpg)…", "Photoshop (.psd)…", "Large Photoshop (.psb)…",
-                                                        "Bitmap (.bmp)…", "Targa (.tga)…", "Video (.mp4)…", "---", "Timelapse…"}));
+                                                        "Bitmap (.bmp)…", "Targa (.tga)…", "Video (.mp4)…", "GIF (.gif)…", "---", "Timelapse…"}));
 }
 
 TEST_F(MenuTest, EveryLabelIsPlainText) {
