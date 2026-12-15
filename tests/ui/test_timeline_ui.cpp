@@ -161,6 +161,9 @@ public:
     std::optional<VideoInto> videoInto;  // where the dialog was asked to put it
     QString exportPath;
     QStringList errors;
+    std::optional<int> frameCount;           // Add Multiple's answer
+    std::optional<TimelineView> onionView;   // Onion Skin's answer
+    std::optional<TimelineView> onionAsked;  // what it was asked with
 
 protected:
     bool confirmKeepOnly(int, int) override {
@@ -175,6 +178,11 @@ protected:
     }
     QString askExportPath(const QString&) override { return exportPath; }
     void showError(const QString&, const QString& text) override { errors << text; }
+    std::optional<int> askFrameCount() override { return frameCount; }
+    std::optional<TimelineView> askOnionSkin(const TimelineView& now) override {
+        onionAsked = now;
+        return onionView;
+    }
 };
 
 class TimelineUiTest : public testing::Test {
@@ -718,11 +726,16 @@ TEST_F(TimelineUiTest, TheAddVideoDialogOpensAtOnceAndItsEstimateFollows) {
     });
     EXPECT_TRUE(dialog.estimating());
     EXPECT_TRUE(dialog.summary().contains(QStringLiteral("Working out")));
+    EXPECT_FALSE(dialog.summary().contains(QStringLiteral("frame store")));
     const int waiting = dialog.height();
     release = true;
     constexpr int kArrivesWithinMs = 5000;  // ms: the estimates given here return at once, so this is only a busy machine's room
     ASSERT_TRUE(waitFor([&] { return !dialog.estimating(); }, kArrivesWithinMs));
     EXPECT_TRUE(dialog.summary().contains(dialog.locale().formattedDataSize(qint64(48 * 2e6)))) << dialog.summary().toStdString();
+    // Disk space, not the frame store (decided 2026-12-15).
+    EXPECT_TRUE(dialog.summary().contains(QStringLiteral(" of disk space while you work, until the canvas is saved, and at most ")))
+        << dialog.summary().toStdString();
+    EXPECT_FALSE(dialog.summary().contains(QStringLiteral("frame store")));
     EXPECT_EQ(dialog.height(), waiting);  // placed for its height as it opened, it doesn't grow past a small screen
     AddVideoDialog failed(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080));
     failed.estimateWith([] { return std::optional<FrameCosts>(); });
@@ -2073,8 +2086,8 @@ TEST_F(TimelineUiTest, TheBarsFollowTheMock) {
         return b ? b->mapTo(p, QPoint(0, 0)).x() : -1;
     };
     const auto y = [&](const char* name) { return p->button(QString::fromLatin1(name))->mapTo(p, QPoint(0, 0)).y(); };
-    const std::vector<const char*> top = {"timelineMenu",  "timelineUndo",   "timelineRedo",    "timelineFrameMenu", "timelinePlay",
-                                          "timelineSpeed", "timelineExport", "timelineAddMenu", "timelineMore"};
+    const std::vector<const char*> top = {"timelineMenu", "timelineUndo",   "timelineRedo",    "timelineFrameMenu",
+                                          "timelinePlay", "timelineExport", "timelineAddMenu", "timelineMore"};
     for (std::size_t i = 1; i < top.size(); ++i)
         EXPECT_LT(x(top[i - 1]), x(top[i])) << top[i];
     const std::vector<const char*> bottom = {"timelineFirst", "timelinePrevious", "timelinePlayBottom", "timelineNext",
@@ -2082,14 +2095,15 @@ TEST_F(TimelineUiTest, TheBarsFollowTheMock) {
     for (std::size_t i = 1; i < bottom.size(); ++i)
         EXPECT_LT(x(bottom[i - 1]), x(bottom[i])) << bottom[i];
     EXPECT_GT(y("timelineFirst"), y("timelineMenu") + strip()->height() / 2);
-    // The menus hold the rest: the Frame menu ends in Delete, after a separator; Play's holds Loop and Settings.
+    // The menus hold the rest: the Frame menu ends in Delete, after a separator; Play's holds Loop and Play's speed.
     const auto menuOf = [&](const char* name) { return qobject_cast<QToolButton*>(p->button(QString::fromLatin1(name)))->menu(); };
     const QList<QAction*> frame = menuOf("timelineFrameMenu")->actions();
     ASSERT_GE(frame.size(), 5);
     EXPECT_EQ(frame.back()->objectName(), QStringLiteral("timelineDelete"));
     EXPECT_TRUE(frame[frame.size() - 2]->isSeparator());
     EXPECT_TRUE(menuOf("timelinePlay")->actions().contains(p->action(QStringLiteral("timelineLoop"))));
-    EXPECT_TRUE(menuOf("timelinePlay")->actions().contains(p->action(QStringLiteral("timelineSettings"))));
+    EXPECT_FALSE(p->action(QStringLiteral("timelineSettings"))) << "Timeline Settings is gone (decided 2026-12-15)";
+    EXPECT_FALSE(p->button(QStringLiteral("timelineSpeed"))) << "the 1.0x button is gone";
     for (const char* name : {"timelineAddSound", "timelineAddVideo"})
         EXPECT_TRUE(menuOf("timelineAddMenu")->actions().contains(p->action(QString::fromLatin1(name)))) << name;
     EXPECT_FALSE(p->action(QStringLiteral("timelineAddTrack")));  // + Add Track under the rows only
@@ -2176,7 +2190,6 @@ TEST_F(TimelineUiTest, ThePlayRangeAndSpeed) {
     const int steps = doc->undoStack()->count();
     use(panel(), "timelineSpeed50");
     EXPECT_EQ(doc->animation().view.speed, 0.5);
-    EXPECT_EQ(panel()->button(QStringLiteral("timelineSpeed"))->text(), QStringLiteral("0.5x"));
     EXPECT_EQ(doc->undoStack()->count(), steps);
 }
 
@@ -2821,7 +2834,6 @@ TEST_F(TimelineUiTest, ACustomSpeedUpToTenTimes) {
     panel()->askSpeed = [](double) { return std::optional<double>(6.5); };
     use(panel(), "timelineSpeedCustom");
     EXPECT_DOUBLE_EQ(doc->animation().view.speed, 6.5);
-    EXPECT_EQ(panel()->button(QStringLiteral("timelineSpeed"))->text(), QStringLiteral("6.5x"));
     EXPECT_EQ(panel()->action(QStringLiteral("timelineSpeedCustom"))->text(), QStringLiteral("Custom (6.5x) …"));
     panel()->askSpeed = [](double) { return std::optional<double>(25.0); };
     use(panel(), "timelineSpeedCustom");
@@ -2856,7 +2868,7 @@ TEST_F(TimelineUiTest, ScreenshotsForReview) {
     waitFor([] { return false; }, 200);
     EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("list_1280_time")));
     panel()->setShowTime(false);
-    for (const char* name : {"timelineMore", "timelinePlay", "timelineSpeed"}) {
+    for (const char* name : {"timelineMore", "timelinePlay", "timelineFrameMenu"}) {
         QMenu* menu = qobject_cast<QToolButton*>(panel()->button(QString::fromLatin1(name)))->menu();
         menu->adjustSize();
         EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("list_menu_%1").arg(QString::fromLatin1(name).mid(8))));
@@ -2958,12 +2970,16 @@ TEST_F(TimelineUiTest, TheTimelinesDialogsCantBeStretched) {
         if (b->isVisible()) {
             EXPECT_LE(b->mapTo(&video, QPoint(0, b->height())).y(), video.height()) << b->text().toStdString();
         }
-    TimelineSettingsDialog settings(a);
-    settings.show();
+    OnionSkinDialog onion(a.view);
+    onion.show();
+    AddFramesDialog addFrames;
+    addFrames.show();
     settle();
-    EXPECT_EQ(settings.minimumSize(), settings.maximumSize());
+    EXPECT_EQ(onion.minimumSize(), onion.maximumSize());
+    EXPECT_EQ(addFrames.minimumSize(), addFrames.maximumSize());
     EXPECT_TRUE(test::saveScreenshot(video.grab(), QStringLiteral("dialog_add_video")));
-    EXPECT_TRUE(test::saveScreenshot(settings.grab(), QStringLiteral("dialog_timeline_settings")));
+    EXPECT_TRUE(test::saveScreenshot(onion.grab(), QStringLiteral("dialog_onion_skin")));
+    EXPECT_TRUE(test::saveScreenshot(addFrames.grab(), QStringLiteral("dialog_add_frames")));
 }
 
 // Feedback: "if i select a frame and have not clicked anywhere else, i should be able to delete the frame with the DEL key."
@@ -3456,4 +3472,213 @@ TEST_F(TimelineUiTest, ClosingACanvasEmptiesTheFrameStoreOfItsFrames) {
     EXPECT_EQ(store->packedBytes(), 0);
     EXPECT_EQ(store->diskBytes(), 0);
     EXPECT_EQ(store->previewBytes(), 0);
+}
+
+// The bottom bar's Rate field, before Start and End and of their kind, sets the frame rate as Timeline Settings did, one undo
+// step a change; undo puts the field back too.
+TEST_F(TimelineUiTest, TheRateFieldSetsTheFrameRate) {
+    showTimeline();
+    frames(3);
+    auto* rate = panel()->findChild<QDoubleSpinBox*>(QStringLiteral("timelineRate"));
+    ASSERT_TRUE(rate);
+    auto* start = panel()->findChild<QSpinBox*>(QStringLiteral("timelineRangeStart"));
+    EXPECT_LT(rate->mapTo(panel(), QPoint(0, 0)).x(), start->mapTo(panel(), QPoint(0, 0)).x());
+    EXPECT_EQ(rate->mapTo(panel(), QPoint(0, 0)).y(), start->mapTo(panel(), QPoint(0, 0)).y());
+    const double was = doc->animation().fps;
+    EXPECT_EQ(rate->value(), was);
+    EXPECT_EQ(rate->text(), QStringLiteral("Rate: %1 fps").arg(was));
+    const int steps = doc->undoStack()->count();
+    rate->setValue(24);
+    EXPECT_EQ(doc->animation().fps, 24.0);
+    EXPECT_EQ(rate->text(), QStringLiteral("Rate: 24 fps"));
+    EXPECT_EQ(doc->undoStack()->count(), steps + 1);
+    rate->setValue(23.976);
+    EXPECT_DOUBLE_EQ(doc->animation().fps, 23.976);
+    EXPECT_EQ(rate->text(), QStringLiteral("Rate: 23.976 fps"));
+    ASSERT_TRUE(doc->undo());
+    ASSERT_TRUE(doc->undo());
+    settle();
+    EXPECT_EQ(doc->animation().fps, was);
+    EXPECT_EQ(rate->value(), was);
+}
+
+// Play's arrow: Loop, a divider, the Play speed heading, the presets with the chosen one marked, a divider and Custom …
+TEST_F(TimelineUiTest, PlaysMenuHoldsLoopAndPlaySpeed) {
+    showTimeline();
+    QMenu* menu = qobject_cast<QToolButton*>(panel()->button(QStringLiteral("timelinePlay")))->menu();
+    QStringList shape;
+    for (QAction* a : menu->actions())
+        shape << (a->isSeparator() ? QStringLiteral("|") : a->objectName());
+    QStringList expected{QStringLiteral("timelineLoop"), QStringLiteral("|"), QStringLiteral("timelineSpeedHeading")};
+    for (const double speed : TimelineView::kSpeeds)
+        expected << QStringLiteral("timelineSpeed%1").arg(static_cast<int>(std::lround(speed * 100)));
+    expected << QStringLiteral("|") << QStringLiteral("timelineSpeedCustom");
+    EXPECT_EQ(shape, expected);
+    auto* heading = qobject_cast<QWidgetAction*>(panel()->action(QStringLiteral("timelineSpeedHeading")));
+    ASSERT_TRUE(heading);
+    auto* label = heading->defaultWidget()->findChild<QLabel*>();
+    ASSERT_TRUE(label);
+    EXPECT_EQ(label->text(), QStringLiteral("Play speed"));
+    EXPECT_EQ(label->property("role").toString(), QStringLiteral("sectionTitle"));
+    // The chosen speed has the mark; choosing another moves it.
+    // The mark is a dot in the middle of the item's icon; the others' icons are empty.
+    const auto marked = [&](const char* name) {
+        const QImage icon = panel()->action(QString::fromLatin1(name))->icon().pixmap(Theme::kIconMd).toImage();
+        return icon.pixelColor(icon.rect().center()).alpha() > 0;
+    };
+    EXPECT_TRUE(marked("timelineSpeed100"));
+    use(panel(), "timelineSpeed200");
+    EXPECT_EQ(doc->animation().view.speed, 2.0);
+    EXPECT_TRUE(marked("timelineSpeed200"));
+    EXPECT_FALSE(marked("timelineSpeed100"));
+    // ⋯ keeps Onion Skin and Strength and gains Onion Skin Settings ….
+    QMenu* more = qobject_cast<QToolButton*>(panel()->button(QStringLiteral("timelineMore")))->menu();
+    EXPECT_TRUE(more->actions().contains(panel()->action(QStringLiteral("timelineOnionSkin"))));
+    EXPECT_TRUE(more->actions().contains(panel()->action(QStringLiteral("timelineOnionSettings"))));
+    menu->adjustSize();
+    EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("round2_play_menu")));
+    more->adjustSize();
+    EXPECT_TRUE(test::saveScreenshot(more->grab(), QStringLiteral("round2_more_menu")));
+}
+
+// ⋯ › Onion Skin Settings … asks with the canvas's onion skin and sets what the dialog gives; Cancel changes nothing.
+TEST(TimelineRig, OnionSkinSettingsSetTheOnionSkin) {
+    ControllerRig rig;
+    TimelineView wanted = rig.doc.animation().view;
+    wanted.onionBefore = 3;
+    wanted.onionAfter = 0;
+    wanted.onionOpacity = 55;
+    rig.controller.onionView = wanted;
+    use(&rig.panel, "timelineOnionSettings");
+    ASSERT_TRUE(rig.controller.onionAsked);
+    EXPECT_EQ(rig.doc.animation().view.onionBefore, 3);
+    EXPECT_EQ(rig.doc.animation().view.onionAfter, 0);
+    EXPECT_EQ(rig.doc.animation().view.onionOpacity, 55);
+    rig.controller.onionView.reset();  // Cancel
+    use(&rig.panel, "timelineOnionSettings");
+    EXPECT_EQ(rig.doc.animation().view.onionBefore, 3);
+    EXPECT_EQ(rig.controller.onionAsked->onionBefore, 3);
+}
+
+// The Onion Skin dialog shows the onion skin it is given and gives back what its fields say.
+TEST(TimelineRig, TheOnionSkinDialogsFields) {
+    TimelineView view;
+    view.onionBefore = 2;
+    view.onionAfter = 1;
+    view.onionOpacity = 40;
+    OnionSkinDialog dialog(view);
+    EXPECT_EQ(dialog.windowTitle(), QStringLiteral("Onion Skin"));
+    auto* before = dialog.findChild<QSpinBox*>(QStringLiteral("onionBefore"));
+    auto* after = dialog.findChild<QSpinBox*>(QStringLiteral("onionAfter"));
+    auto* strength = dialog.findChild<ValueBar*>(QStringLiteral("onionStrength"));
+    ASSERT_TRUE(before && after && strength);
+    EXPECT_EQ(before->value(), 2);
+    EXPECT_EQ(after->value(), 1);
+    EXPECT_EQ(strength->value(), 40);
+    before->setValue(4);
+    strength->setValue(70);
+    EXPECT_EQ(dialog.view().onionBefore, 4);
+    EXPECT_EQ(dialog.view().onionAfter, 1);
+    EXPECT_EQ(dialog.view().onionOpacity, 70);
+}
+
+// Frame › Add Multiple …, under Add Frame and above a divider, puts the frames asked for after the frame you're on: empty, in one
+// undo step. Cancel adds none.
+TEST(TimelineRig, AddMultipleAddsEmptyFramesAfterTheCurrentOne) {
+    ControllerRig rig;
+    QMenu* menu = qobject_cast<QToolButton*>(rig.panel.button(QStringLiteral("timelineFrameMenu")))->menu();
+    const QList<QAction*> items = menu->actions();
+    ASSERT_GE(items.size(), 3);
+    EXPECT_EQ(items[0]->text(), QStringLiteral("Add Frame\tShift+N"));
+    EXPECT_EQ(items[1]->objectName(), QStringLiteral("timelineAddFrames"));
+    EXPECT_EQ(items[1]->text(), QStringLiteral("Add Multiple …"));
+    EXPECT_TRUE(items[2]->isSeparator());
+    ASSERT_TRUE(rig.doc.newFrame());
+    ASSERT_TRUE(rig.doc.newFrame());
+    ASSERT_TRUE(rig.doc.goToFrame(1));
+    ASSERT_TRUE(rig.doc.fillLayer(rig.doc.currentLayerId(), Qt::red));
+    const int steps = rig.doc.undoStack()->count();
+    rig.controller.frameCount = 4;
+    use(&rig.panel, "timelineAddFrames");
+    EXPECT_EQ(rig.doc.frameCount(), 7);
+    EXPECT_EQ(rig.doc.undoStack()->count(), steps + 1);
+    for (int f = 2; f <= 5; ++f)
+        for (const LayerNode* n : animation_ops::ownLayers(rig.doc.state(), f).nodes)
+            EXPECT_TRUE(n->pixels.isEmpty()) << f;
+    EXPECT_FALSE(animation_ops::ownLayers(rig.doc.state(), 1).nodes.front()->pixels.isEmpty()) << "the frame you were on stays";
+    ASSERT_TRUE(rig.doc.undo());
+    EXPECT_EQ(rig.doc.frameCount(), 3);
+    rig.controller.frameCount.reset();
+    use(&rig.panel, "timelineAddFrames");
+    EXPECT_EQ(rig.doc.frameCount(), 3);
+}
+
+// The Add Multiple Frames dialog starts at 4 and gives back its number.
+TEST(TimelineRig, TheAddMultipleFramesDialog) {
+    AddFramesDialog dialog;
+    EXPECT_EQ(dialog.windowTitle(), QStringLiteral("Add Multiple Frames"));
+    auto* count = dialog.findChild<QSpinBox*>(QStringLiteral("addFramesCount"));
+    ASSERT_TRUE(count);
+    EXPECT_EQ(dialog.count(), AddFramesDialog::kDefaultCount);
+    count->setValue(12);
+    EXPECT_EQ(dialog.count(), 12);
+}
+
+// Item 6: Shift+arrows move the selection's far edge from the frame clicked last, as a spreadsheet's do: the block between
+// grows and shrinks; Up and Down reach the drawn tracks above and below at the edge's beat. The playhead stays. They work while
+// the timeline was used last, though the canvas has the keyboard (decided 2026-12-15).
+TEST_F(TimelineUiTest, ShiftArrowsSelectABlockFromTheFrameClickedLast) {
+    showTimeline();
+    frames(6);
+    const EditResult<int> added = doc->addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    while (doc->animation().tracks[static_cast<std::size_t>(upper)].frameCount() < 6)
+        command("canvas.newFrame")->trigger();
+    settle();
+    using Cells = std::vector<std::pair<int, int>>;
+    const auto selected = [&] {
+        Cells out;
+        for (const FrameStrip::Cell& c : strip()->selectedCells())
+            out.emplace_back(c.track, c.frame);
+        std::ranges::sort(out);
+        return out;
+    };
+    const auto shift = [&](Qt::Key key) {
+        QWidget* focus = QApplication::focusWidget();
+        ASSERT_TRUE(focus);
+        QKeyEvent press(QEvent::KeyPress, key, Qt::ShiftModifier);
+        QCoreApplication::sendEvent(focus, &press);
+        settle();
+    };
+    click(strip(), strip()->cellRect(0, 2).center());
+    settle();
+    ASSERT_EQ(selected(), (Cells{{0, 2}}));
+    shift(Qt::Key_Right);
+    shift(Qt::Key_Right);
+    EXPECT_EQ(selected(), (Cells{{0, 2}, {0, 3}, {0, 4}}));
+    shift(Qt::Key_Left);
+    EXPECT_EQ(selected(), (Cells{{0, 2}, {0, 3}})) << "shrinks back";
+    shift(Qt::Key_Left);
+    shift(Qt::Key_Left);
+    EXPECT_EQ(selected(), (Cells{{0, 1}, {0, 2}})) << "past the anchor, the other way";
+    EXPECT_EQ(doc->animation().currentTrack, 0);
+    EXPECT_EQ(doc->currentFrame(), 2) << "the playhead stays";
+    shift(Qt::Key_Up);
+    EXPECT_EQ(selected(), (Cells{{0, 1}, {0, 2}, {upper, 1}, {upper, 2}}));
+    EXPECT_EQ(window->findChild<QLabel*>(QStringLiteral("frameStatus"))->text(), QStringLiteral("4 frames selected"));
+    shift(Qt::Key_Up);
+    EXPECT_EQ(selected(), (Cells{{0, 1}, {0, 2}, {upper, 1}, {upper, 2}})) << "no drawn track above";
+    shift(Qt::Key_Down);
+    EXPECT_EQ(selected(), (Cells{{0, 1}, {0, 2}}));
+    // The canvas takes the keyboard on hover; the keys are still the frames'.
+    QWidget* canvas = window->tabs()->currentCanvas();
+    canvas->setFocus(Qt::MouseFocusReason);
+    settle();
+    ASSERT_EQ(QApplication::focusWidget(), canvas);
+    shift(Qt::Key_Right);
+    shift(Qt::Key_Right);
+    shift(Qt::Key_Right);
+    EXPECT_EQ(selected(), (Cells{{0, 2}, {0, 3}, {0, 4}})) << "from the anchor, frame 3, to the edge, frame 5";
+    EXPECT_EQ(doc->currentFrame(), 2);
 }

@@ -1,5 +1,6 @@
 // The main window while several frames are selected in the timeline: the Layer menu becomes Frames, and its commands and the
-// Effects menu's change every selected frame; the Selection menu is disabled. Also the Canvas menu's note that its whole-canvas
+// Effects menu's change every selected frame; the Selection menu is hidden and the commands drawn on one frame are off, their keys
+// too. A tool used on the canvas selects the frame it shows alone. Also the Canvas menu's note that its whole-canvas
 // commands change every frame of an animation.
 
 #include "ui/MainWindow.h"
@@ -25,8 +26,10 @@
 #include "ui/panels/LayerPanel.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QCoreApplication>
 #include <QEventLoop>
+#include <QKeyEvent>
 #include <QLocale>
 #include <QMenu>
 #include <QMenuBar>
@@ -35,6 +38,8 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <functional>
+#include <map>
 #include <iterator>
 
 namespace doodlebold {
@@ -49,6 +54,16 @@ constexpr const char* kCanvasWide[] = {"canvas.size",  "canvas.imageSize", "canv
 constexpr const char* kOneLayerCommands[] = {"layer.newNormal", "layer.newFolder", "layer.copy",         "layer.delete",
                                              "layer.fill",      "layer.rasterize", "layer.transferDown", "layer.transform"};
 const QString kBulkChange = QStringLiteral("layer.bulkChange");
+// The frame commands that go to the top of the Frames menu while several frames are selected, in this order, keeping their keys;
+// Show Timeline stays in Canvas (decided 2026-12-15).
+constexpr const char* kFrameCommands[] = {"canvas.newFrame", "canvas.duplicateFrame", "canvas.deleteFrame", "canvas.addVideo",
+                                          "canvas.keepOnlyFrame"};
+// Edit's commands greyed while several frames are selected: each needs the selection drawn on one frame (decided 2026-12-15).
+constexpr const char* kOneFrameEditCommands[] = {"edit.copyBounds", "edit.pasteKeep"};
+// The layer commands that are only keys (Ctrl+[ and the rest, the mask's toggle), off while several frames are selected: they
+// change the current frame's layers, which the greyed Layers panel no longer offers (decided 2026-12-15).
+constexpr const char* kLayerKeyCommands[] = {"layer.forward",       "layer.backward",       "layer.toFront",   "layer.toBack",
+                                             "layer.selectForward", "layer.selectBackward", "layer.selectMask"};
 
 bool listed(const QString& id, const auto& ids) {
     return std::ranges::any_of(ids, [&id](const char* one) { return id == QLatin1String(one); });
@@ -75,6 +90,8 @@ QString commandName(const QAction* a) {
     return name;
 }
 
+using animation_ops::FrameCell;
+
 // "frame 3", "frames 12 to 15", "frames 2, 5 to 7 and 9": the frames, numbered from 1 as the timeline shows them, runs together.
 QString framesText(std::vector<int> frames) {
     std::ranges::sort(frames);
@@ -92,10 +109,39 @@ QString framesText(std::vector<int> frames) {
     return (one ? MainWindow::tr("frame %1") : MainWindow::tr("frames %1")).arg(locale.createSeparatedList(runs));
 }
 
-// "Frame 14 has no layer named Lines, so it is left as it is." for the frames passed by, numbered from 1 as the timeline shows them.
-QString passedByText(const std::vector<int>& frames, const QString& name) {
-    if (frames.empty())
+// Each track's frames, the top track's first as the timeline shows them.
+std::map<int, std::vector<int>, std::greater<>> byTrack(const std::vector<FrameCell>& cells) {
+    std::map<int, std::vector<int>, std::greater<>> out;
+    for (const FrameCell& c : cells)
+        out[c.track].push_back(c.frame);
+    return out;
+}
+
+// The cells' frames as framesText says them; of several tracks, each track's named: "frames 2 to 4 of Body and frame 1 of Face"
+// (decided 2026-12-15: short, the tracks named only when more than one is involved).
+QString framesText(const std::vector<FrameCell>& cells, const Animation& a) {
+    const auto tracks = byTrack(cells);
+    if (tracks.size() == 1)
+        return framesText(tracks.begin()->second);
+    QStringList parts;
+    for (const auto& [track, frames] : tracks)
+        parts << MainWindow::tr("%1 of %2").arg(framesText(frames), a.tracks[static_cast<std::size_t>(track)].name);
+    return QLocale().createSeparatedList(parts);
+}
+
+// "Frame 14 has no layer named Lines, so it is left as it is." for the frames passed by, numbered from 1 as the timeline shows them;
+// of several tracks, named as framesText names them.
+QString passedByText(const std::vector<FrameCell>& cells, const QString& name, const Animation& a) {
+    if (cells.empty())
         return {};
+    if (byTrack(cells).size() > 1) {
+        QString which = framesText(cells, a);
+        which[0] = which[0].toUpper();
+        return MainWindow::tr("%1 have no layer named %2, so they are left as they are.").arg(which, name);
+    }
+    std::vector<int> frames;
+    for (const FrameCell& c : cells)
+        frames.push_back(c.frame);
     const QLocale locale;
     QStringList numbers;
     for (const int f : frames)
@@ -136,8 +182,16 @@ QMenu* MainWindow::topMenu(const QString& name) const {
     return nullptr;
 }
 
+// Every selected frame of every track counts (decided 2026-12-15).
+std::vector<FrameCell> MainWindow::selectedCells() const {
+    std::vector<FrameCell> out;
+    for (const FrameStrip::Cell& c : m_animation->panel()->strip()->selectedCells())
+        out.push_back({c.track, c.frame});
+    return out;
+}
+
 int MainWindow::selectedFrameCount() const {
-    return framesChosenInTimeline() ? static_cast<int>(m_animation->panel()->selectedFrames().size()) : 1;
+    return framesChosenInTimeline() ? static_cast<int>(selectedCells().size()) : 1;
 }
 
 bool MainWindow::severalFramesSelected() const {
@@ -161,13 +215,23 @@ void MainWindow::updateFrameMenus() {
     // Whether there is a layer to merge into is each frame's own, not the current frame's alone.
     if (QAction* merge = command(QStringLiteral("layer.merge")); several && merge)
         merge->setEnabled(true);
-    // Selection disabled as a whole, its keys too: a selection is drawn on one frame. Ctrl+A in the timeline still selects every
+    const auto grey = [this](const auto& ids) {
+        for (const char* id : ids)
+            if (QAction* a = command(QString::fromLatin1(id)))
+                a->setEnabled(false);
+    };
+    if (several) {
+        grey(kOneFrameEditCommands);
+        grey(kLayerKeyCommands);
+    }
+    // Selection gone from the bar, its keys off too: a selection is drawn on one frame. Ctrl+A in the timeline still selects every
     // frame.
     if (selection) {
-        selection->menuAction()->setEnabled(!several);
+        selection->menuAction()->setVisible(!several);
         if (several)
             forEachCommand(selection, [](QAction* a) { a->setEnabled(false); });
     }
+    placeFrameCommands(several);
     // The texts only when the counts change: this runs at every undo step.
     const std::pair<int, int> counts{d && d->animation().isAnimation() ? everyFrameCount(d->animation()) : 0, several ? selected : 0};
     if (m_menuNotes == counts)
@@ -187,12 +251,45 @@ void MainWindow::updateFrameMenus() {
         forEachCommand(layer, [&](QAction* a) {
             if (a->objectName() == kBulkChange)
                 a->setVisible(several);
-            if (!listed(a->objectName(), kOneLayerCommands))
+            if (!listed(a->objectName(), kOneLayerCommands) && !listed(a->objectName(), kFrameCommands))
                 several ? showNote(a, note) : showKeys(a);
         });
     }
     if (QMenu* effects = topMenu(QStringLiteral("Effects")))
         forEachCommand(effects, [&](QAction* a) { several ? showNote(a, note) : showKeys(a); });
+}
+
+// The same actions move, so their keys, checks and states go with them; the Canvas menu's separators collapse round the gap.
+void MainWindow::placeFrameCommands(bool several) {
+    QMenu* canvas = topMenu(QStringLiteral("Canvas"));
+    QMenu* layer = topMenu(QStringLiteral("Layer"));
+    if (!canvas || !layer || several == m_frameCommandsInFrames)
+        return;
+    if (m_canvasOrder.isEmpty())
+        m_canvasOrder = canvas->actions();
+    m_frameCommandsInFrames = several;
+    QList<QAction*> moving;
+    for (const char* id : kFrameCommands)
+        if (QAction* a = command(QString::fromLatin1(id)))
+            moving << a;
+    if (several) {
+        for (QAction* a : moving)
+            canvas->removeAction(a);
+        if (!m_framesDivider) {
+            m_framesDivider = new QAction(layer);
+            m_framesDivider->setSeparator(true);
+        }
+        QAction* first = layer->actions().value(0);
+        layer->insertActions(first, moving);
+        layer->insertAction(first, m_framesDivider);
+    } else {
+        for (QAction* a : moving)
+            layer->removeAction(a);
+        layer->removeAction(m_framesDivider);
+        for (QAction* a : m_canvasOrder)
+            canvas->removeAction(a);
+        canvas->addActions(m_canvasOrder);
+    }
 }
 
 // The Layer menu's entry it closed on, while that click's events are handled: it is the one that entry's command runs from.
@@ -206,16 +303,23 @@ void MainWindow::watchLayerMenu() {
     });
 }
 
-bool MainWindow::confirmOnFrames(const QString& command, const std::vector<int>& frames, const std::vector<int>& passedBy,
+bool MainWindow::confirmOnFrames(const QString& command, const std::vector<FrameCell>& frames, const std::vector<FrameCell>& passedBy,
                                  const QString& name, bool clear) {
+    const Animation& a = m_tabs->currentDocument()->animation();
     const QString count = QLocale().toString(static_cast<int>(frames.size()));
     const QString question = clear ? tr("Clear %1 selected frames?").arg(count) : tr("Change %1 selected frames?").arg(count);
     QStringList more;
+    const auto tracks = byTrack(frames);
+    const int track = tracks.begin()->first;
     if (clear)
-        more << tr("Every layer in %1 is deleted, leaving one empty layer in each.").arg(framesText(frames));
+        more << tr("Every layer in %1 is deleted, leaving one empty layer in each.").arg(framesText(frames, a));
+    else if (tracks.size() > 1)
+        more << tr("%1 will change %2.").arg(command, framesText(frames, a));
+    else if (track == a.currentTrack)
+        more << tr("%1 will change %2 of the current track.").arg(command, framesText(frames, a));
     else
-        more << tr("%1 will change %2 of the current track.").arg(command, framesText(frames));
-    if (const QString passed = passedByText(passedBy, name); !passed.isEmpty())
+        more << tr("%1 will change %2 of %3.").arg(command, framesText(frames, a), a.tracks[static_cast<std::size_t>(track)].name);
+    if (const QString passed = passedByText(passedBy, name, a); !passed.isEmpty())
         more << passed;
     more << tr("You can undo it in one step.");
     QMessageBox box(QMessageBox::Question, command, question, QMessageBox::NoButton, this);
@@ -247,7 +351,7 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
         return false;  // the Delete key: it deletes the selected frames, as ever
     // A transform in progress is kept first, as Layer's flips and turns keep it.
     const auto commitTransform = [this] { withCanvas([](CanvasView* c) { c->commitTransform(); }); };
-    const std::vector<int> frames = m_animation->panel()->selectedFrames();
+    const std::vector<FrameCell> frames = selectedCells();
     const int count = static_cast<int>(frames.size());
     const QString name = commandName(action);
     const QString doing = tr("Changing %1 selected frames");
@@ -296,7 +400,7 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
     if (!current)
         return true;
     const QString layerName = current->props.name;
-    const std::vector<int> passedBy = animation_ops::framesWithout(d->state(), frames, layerName);
+    const std::vector<FrameCell> passedBy = animation_ops::framesWithout(d->state(), frames, layerName);
     if (passedBy.size() == frames.size()) {
         showError(tr("None of the selected frames has a layer named %1.").arg(layerName));
         return true;
@@ -322,12 +426,47 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
     return true;
 }
 
+// Duplicate Layer's key (Shift+D) while several frames are selected, when the command itself is greyed: it duplicates the frames,
+// as with one frame chosen (decided 2026-12-15).
+bool MainWindow::duplicatesFrames(QObject* watched, QEvent* e) {
+    if (e->type() != QEvent::KeyPress || watched != QApplication::focusWidget() || !severalFramesSelected())
+        return false;
+    const auto& key = *static_cast<const QKeyEvent*>(e);
+    QAction* duplicate = command(QStringLiteral("layer.copy"));
+    const QKeySequence pressed(key.keyCombination());
+    if (!duplicate || duplicate->isEnabled() ||
+        !std::ranges::any_of(duplicate->shortcuts(), [&](const QKeySequence& k) { return k == pressed; }))
+        return false;
+    if (!key.isAutoRepeat())
+        m_animation->duplicateFrames();
+    return true;
+}
+
+// Decided 2026-12-15: using a tool on the canvas ends the several frames and keeps the one it shows; a key on the canvas that
+// would change its current layer or selection (Ctrl or Alt with an arrow, an arrow with Move) does nothing while the frames are
+// still selected, as the Layers panel is greyed then.
+bool MainWindow::canvasWithSeveralFrames(QObject* watched, QEvent* e) {
+    const auto* w = qobject_cast<const QWidget*>(watched);
+    const bool onCanvas = w && (qobject_cast<const CanvasView*>(w) || qobject_cast<const CanvasView*>(w->parentWidget()));
+    if (!onCanvas || !m_animation || !m_animation->timelineShown())
+        return false;
+    const QEvent::Type type = e->type();
+    const bool press = type == QEvent::MouseButtonPress || type == QEvent::TabletPress || type == QEvent::TouchBegin;
+    if (press && m_animation->panel()->strip()->selectedCells().size() > 1)
+        m_animation->panel()->strip()->unpickFrames();
+    if (type != QEvent::KeyPress || !severalFramesSelected())
+        return false;
+    const auto* key = static_cast<const QKeyEvent*>(e);
+    const bool arrow = key->key() == Qt::Key_Left || key->key() == Qt::Key_Right || key->key() == Qt::Key_Up || key->key() == Qt::Key_Down;
+    const bool changes = (key->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) || m_tools->fixedTool() == FixedTool::Move;
+    return arrow && changes;
+}
+
 void MainWindow::showBulkChange() {
     Document* d = m_tabs->currentDocument();
     if (!d || !severalFramesSelected())
         return;
-    const std::vector<int> frames = m_animation->panel()->selectedFrames();
-    BulkChangeDialog dialog(bulkLayersOf(d->state(), frames), m_tools->color(), this);
+    BulkChangeDialog dialog(bulkLayersOf(d->state(), selectedCells()), m_tools->color(), this);
     dialog.exec();  // its changes are still to come
 }
 

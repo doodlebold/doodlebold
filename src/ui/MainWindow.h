@@ -35,6 +35,10 @@ class ColumnDivider;
 class ColorAssetsStore;
 class ColorPanel;
 
+namespace animation_ops {
+struct FrameCell;
+}
+
 namespace menu {
 struct Entry;
 struct KeyCommand;
@@ -171,6 +175,11 @@ private:
     // Space plays and stops the timeline wherever the keyboard is, but for the canvas (it pans), a timelapse replay (it pauses)
     // and a field being typed in.
     bool playsOnSpace(QObject* watched, QEvent* e);
+    // The canvas while several frames are selected: a press there selects its frame alone; its keys that change one layer or
+    // the selection do nothing. True: the event is used up.
+    bool canvasWithSeveralFrames(QObject* watched, QEvent* e);
+    // Duplicate Layer's key while several frames are selected and it is greyed: the frames are duplicated. True: used up.
+    bool duplicatesFrames(QObject* watched, QEvent* e);
     void setTimelineShown(bool shown);
     // Delete deletes the timeline's selection instead of clearing the layer while the timeline holds it (FrameStrip::selectionActive).
     bool deleteInTimeline();
@@ -180,10 +189,13 @@ private:
     // every selected frame.
     bool severalFramesSelected() const;
     int selectedFrameCount() const;
+    std::vector<animation_ops::FrameCell> selectedCells() const;  // the timeline's, of every track
     // The menus as the frames make them: Canvas's whole-canvas commands say they change all frames of an animation; with several
     // frames selected, Layer is named Frames with the commands that make one layer greyed, Frames' and Effects' commands say
     // they change the selected frames, and Selection is disabled. Run at the end of updateCommandStates.
     void updateFrameMenus();
+    // The frame commands at the top of the Frames menu while several frames are selected, else in Canvas where the tables put them.
+    void placeFrameCommands(bool several);
     QMenu* topMenu(const QString& name) const;
     // Frames › Bulk Change …: one change to many layers of the selected frames.
     void showBulkChange();
@@ -193,8 +205,8 @@ private:
     // The question before a Frames command changes the selected `frames`, as approved: "Change 4 selected frames?", which frames
     // `command` changes, those passed by for lacking the layer named `name`, and that one undo takes it back; Clear's red. True to
     // go on.
-    bool confirmOnFrames(const QString& command, const std::vector<int>& frames, const std::vector<int>& passedBy, const QString& name,
-                         bool clear);
+    bool confirmOnFrames(const QString& command, const std::vector<animation_ops::FrameCell>& frames,
+                         const std::vector<animation_ops::FrameCell>& passedBy, const QString& name, bool clear);
     void watchLayerMenu();
     void updateFrameStatus();
     void bind(const QString& id, std::function<void()> run, Enable enable = Enable::Document);
@@ -343,6 +355,9 @@ private:
     // The counts the menus' notes were last written for (updateFrameMenus): every frame of an animation (0 for a picture) and the
     // frames selected (0 for one). None after the keys or the plugins' commands were set again.
     std::optional<std::pair<int, int>> m_menuNotes;
+    QList<QAction*> m_canvasOrder;  // the Canvas menu's entries as built, for putting the frame commands back
+    QAction* m_framesDivider = nullptr;  // under the frame commands in the Frames menu
+    bool m_frameCommandsInFrames = false;
     QPointer<Document> m_replayDoc;
     ColorAssets* m_colorAssets = nullptr;
     ColorAssetsStore* m_colorStore = nullptr;

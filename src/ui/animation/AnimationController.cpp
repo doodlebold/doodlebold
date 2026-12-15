@@ -98,7 +98,8 @@ AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools
         if (m_doc && !isPlaying())
             m_sound->prepare(m_doc->animation().sounds);
     });
-    connect(panel, &TimelinePanel::settingsRequested, this, &AnimationController::showSettings);
+    connect(panel, &TimelinePanel::onionSettingsRequested, this, &AnimationController::showOnionSettings);
+    connect(panel, &TimelinePanel::addFramesRequested, this, &AnimationController::addFrames);
     connect(panel, &TimelinePanel::previousRequested, this, &AnimationController::previousFrame);
     connect(panel, &TimelinePanel::nextRequested, this, &AnimationController::nextFrame);
     connect(panel, &TimelinePanel::playRequested, this, &AnimationController::togglePlay);
@@ -210,6 +211,14 @@ void AnimationController::newFrame() {
         return;
     stop();
     report(m_doc->newFrame());
+}
+
+void AnimationController::addFrames() {
+    if (!m_doc)
+        return;
+    stop();
+    if (const std::optional<int> count = askFrameCount(); count && m_doc)
+        report(m_doc->addFrames(*count));
 }
 
 void AnimationController::duplicateFrames(bool selection) {
@@ -819,14 +828,21 @@ bool AnimationController::exportVideo() {
     return true;
 }
 
-void AnimationController::showSettings() {
+void AnimationController::showOnionSettings() {
     if (!m_doc)
         return;
-    TimelineSettingsDialog dialog(m_doc->animation(), m_parent);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-    report(m_doc->setPlayback(dialog.fps(), m_doc->animation().loop));
-    m_doc->setTimelineView(dialog.view());
+    if (const std::optional<TimelineView> view = askOnionSkin(m_doc->animation().view))
+        m_doc->setTimelineView(*view);
+}
+
+std::optional<TimelineView> AnimationController::askOnionSkin(const TimelineView& now) {
+    OnionSkinDialog dialog(now, m_parent);
+    return dialog.exec() == QDialog::Accepted ? std::optional(dialog.view()) : std::nullopt;
+}
+
+std::optional<int> AnimationController::askFrameCount() {
+    AddFramesDialog dialog(m_parent);
+    return dialog.exec() == QDialog::Accepted ? std::optional(dialog.count()) : std::nullopt;
 }
 
 bool AnimationController::confirmKeepOnly(int frameCount, int currentFrame) {

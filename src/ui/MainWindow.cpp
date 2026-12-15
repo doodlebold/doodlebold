@@ -897,7 +897,7 @@ void MainWindow::settleStrokesBefore(QObject* watched, QEvent* e) {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* e) {
     settleStrokesBefore(watched, e);
-    if (playsOnSpace(watched, e))
+    if (playsOnSpace(watched, e) || canvasWithSeveralFrames(watched, e) || duplicatesFrames(watched, e))
         return true;
     if (watched == this && e->type() == QEvent::HoverMove && QApplication::mouseButtons() == Qt::NoButton &&
         isStuckPanelGap(static_cast<QHoverEvent*>(e)->position().toPoint())) {

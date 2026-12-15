@@ -1447,27 +1447,42 @@ EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(Doc
     return op(s);
 }
 
-EditResult<> onFrames(DocumentState& s, std::vector<int> frames, const std::function<EditResult<>(DocumentState&)>& op,
+namespace {
+
+// The cells of drawn tracks' frames, in order, without repeats or ones outside them.
+std::vector<FrameCell> cleanedCells(const DocumentState& s, std::vector<FrameCell> cells) {
+    std::ranges::sort(cells);
+    cells.erase(std::ranges::unique(cells).begin(), cells.end());
+    std::erase_if(cells, [&](const FrameCell& c) {
+        return !isFramesTrack(s, c.track) || c.frame < 0 || c.frame >= s.animation.tracks[static_cast<std::size_t>(c.track)].frameCount();
+    });
+    return cells;
+}
+
+}
+
+EditResult<> onFrames(DocumentState& s, std::vector<FrameCell> cells, const std::function<EditResult<>(DocumentState&)>& op,
                       const FrameProgress& progress) {
-    frames = cleaned(s, std::move(frames));
-    if (frames.empty())
+    cells = cleanedCells(s, std::move(cells));
+    if (cells.empty())
         return Failure::failure(EditError::NoSuchFrame);
-    if (auto locked = unlessLocked(s); !locked)
-        return locked;
-    AnimationTrack& t = currentTrack(s);
-    stashTrack(s, t);  // the frame at the playhead held out of the stack too, as the others are
+    const auto trackOf = [&](const FrameCell& c) -> AnimationTrack& { return s.animation.tracks[static_cast<std::size_t>(c.track)]; };
+    if (std::ranges::any_of(cells, [&](const FrameCell& c) { return trackOf(c).locked; }))
+        return Failure::failure(EditError::TrackLocked);
+    for (const FrameCell& c : cells)
+        stashTrack(s, trackOf(c));  // the frames at the playhead held out of the stack too, as the others are
     const std::shared_ptr<FrameStore> store = FrameStore::shared();
     bool changed = false;
     int done = 0;
-    for (const int f : frames) {
-        FrameHandle& layers = t.frames[static_cast<std::size_t>(f)].layers;
+    for (const FrameCell& c : cells) {
+        FrameHandle& layers = trackOf(c).frames[static_cast<std::size_t>(c.frame)].layers;
         const FrameHandle before = layers;
         if (auto edited = onHeldLayers(s, layers, op); !edited)
             return edited;
         changed = changed || layers != before;
         if (store)
             store->waitForJobsAtMost(FrameStore::kJobsAhead);
-        if (progress && !progress(++done, static_cast<int>(frames.size())))
+        if (progress && !progress(++done, static_cast<int>(cells.size())))
             return Failure::failure(EditError::Cancelled);
     }
     install(s);
@@ -1492,14 +1507,14 @@ std::vector<LayerId> layersNamed(const LayerStack& layers, const QString& name) 
     return out;
 }
 
-std::vector<int> framesWithout(const DocumentState& s, const std::vector<int>& frames, const QString& name) {
-    std::vector<int> out;
-    for (const int f : cleaned(s, frames)) {
+std::vector<FrameCell> framesWithout(const DocumentState& s, const std::vector<FrameCell>& cells, const QString& name) {
+    std::vector<FrameCell> out;
+    for (const FrameCell& c : cleanedCells(s, cells)) {
         std::vector<LayerId> found;
-        for (const LayerNode* n : ownOutline(s, f).nodes)
+        for (const LayerNode* n : ownOutline(s, c.track, c.frame).nodes)
             collectNamed(*n, name, found);
         if (found.empty())
-            out.push_back(f);
+            out.push_back(c);
     }
     return out;
 }
@@ -1633,10 +1648,14 @@ OwnLayers ownLayers(const DocumentState& s, int frame) {
 }
 
 OwnLayers ownOutline(const DocumentState& s, int frame) {
+    return ownOutline(s, s.animation.currentTrack, frame);
+}
+
+OwnLayers ownOutline(const DocumentState& s, int track, int frame) {
     const Animation& a = s.animation;
-    const AnimationTrack* t = a.track();
+    const AnimationTrack* t = validTrack(s, track) ? &a.tracks[static_cast<std::size_t>(track)] : nullptr;
     if (!t || frame < 0 || frame >= t->frameCount() || frame == t->current)
-        return ownLayers(s, frame);  // a picture's, or the frame at the playhead's: the stack's own
+        return ownLayers(s, track, frame);  // a picture's, or the frame at the playhead's: the stack's own
     OwnLayers out;
     if (const FrameHandle& handle = t->frames[static_cast<std::size_t>(frame)].layers) {
         out.held = handle->outline();

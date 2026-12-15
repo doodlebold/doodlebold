@@ -28,7 +28,9 @@ struct SoundPeaks;
 // clips; a video's frames are frames like any other. The playhead's beat is lit across the lanes; past a
 // track's end a faint bar shows that its last frame stays.
 // - Click a frame to go to it (its track becomes the current one); Ctrl+click adds or removes a frame of
-//   any track, Shift+click selects up to it along its track; Ctrl+A selects every frame of the current track.
+//   any track, Shift+click selects up to it along its track; Ctrl+A selects every frame of the current track. Shift+arrows,
+//   while the timeline was used last, select a block of frames from the one clicked last, along the track and across the drawn
+//   tracks above and below.
 // - Drag from anywhere but a frame or clip (the margins, the beat numbers, between the lanes) for a selection box: it picks
 //   every frame and clip it touches, on every track. Drag one of the selected frames or clips to move them all: each track's
 //   frames to the same place along it, the clips by the same beats.
@@ -108,6 +110,9 @@ public:
     std::vector<Cell> selectedCells() const;
     void selectFrames(const std::vector<int>& frames);  // of the current track
     void selectAllFrames();
+    // The current frame alone selected, as it always is, but not picked: the others let go (a click on a clip, a tool used on the
+    // canvas).
+    void unpickFrames();
     // Whether the timeline was used last: a press of the mouse, pen or a finger in `scope` (the timeline), or Ctrl+A there, since
     // the last one anywhere else. Then Delete is the timeline's, even when the canvas has taken the keyboard since. Presses
     // in a menu or dialog leave it as it was: they belong to what opened them. Hiding the timeline or showing another canvas
@@ -215,9 +220,11 @@ private:
     // A track's frames whose cells reach into x0 … x1, as [first, last]; first > last when none do.
     std::pair<int, int> framesBetween(int track, int x0, int x1) const;
     void pruneSelection();
+    std::optional<Cell> cellOfId(int id) const;  // where a frame of a frames track is
+    std::set<int> block(Cell a, Cell b) const;
+    void extendSelection(int key);
     void clickFrame(Cell cell, Qt::KeyboardModifiers mods);
     void pressFrame(Cell cell, Qt::KeyboardModifiers mods);
-    void unpickFrames();
     void makeTrackCurrent(int track);
     SoundPart soundPartAt(int id, const QPoint& pos) const;
     const SoundClip* sound(int id) const;
@@ -277,7 +284,8 @@ private:
     // Whether the frames selected were picked (a click, Ctrl+click or a box), not only the current frame kept selected after a
     // click on a clip: picked ones move with the clips.
     bool m_framesPicked = true;
-    int m_anchor = 0;                        // frame id Shift+click ranges from
+    int m_anchor = 0;                        // frame id Shift+click and Shift+arrows range from
+    int m_edge = 0;                          // frame id of the far edge Shift+arrows move
     std::set<int> m_selectedSounds;
     bool m_selectionActive = false;
     bool m_framesChosen = false;  // framesChosen() as last told

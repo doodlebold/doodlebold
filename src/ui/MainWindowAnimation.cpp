@@ -173,7 +173,7 @@ void MainWindow::updateFrameStatus() {
         m_frameStatus->clear();
         return;
     }
-    const std::size_t selected = shown ? m_animation->panel()->selectedFrames().size() : 1;
+    const std::size_t selected = shown ? m_animation->panel()->strip()->selectedCells().size() : 1;  // of every track
     m_frameStatus->setText(selected > 1 ? tr("%n frames selected", nullptr, static_cast<int>(selected))
                                         : tr("Frame %1 of %2").arg(d->currentFrame() + 1).arg(d->frameCount()));
 }

@@ -356,7 +356,8 @@ TEST(ScreenFit, EveryWindowAndDialog) {
         checkDialog(report, QStringLiteral("New from Video"),
                     std::make_unique<AddVideoDialog>(QStringLiteral("a rather long song's video, as it was (Official).mp4"), info,
                                                      animation, QSize(2000, 1125), nullptr, estimate, VideoInto::NewCanvas));
-        checkDialog(report, QStringLiteral("Timeline settings"), std::make_unique<TimelineSettingsDialog>(animation));
+        checkDialog(report, QStringLiteral("Onion Skin"), std::make_unique<OnionSkinDialog>(animation.view));
+        checkDialog(report, QStringLiteral("Add Multiple Frames"), std::make_unique<AddFramesDialog>());
     }
     {
         // As it opens, and with its most fields: Transform Layers, with a pattern and its hint.
