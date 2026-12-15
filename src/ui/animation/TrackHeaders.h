@@ -44,6 +44,12 @@ public:
     QRect volumeRect(int track) const;
     int trackAt(const QPoint& pos) const;
 
+    // A labelled track's ground (its row's, a folded chip's): the label's colour over the window's, more of it for the current
+    // track; invalid for a track without a label.
+    static QColor labelGround(int label, bool current);
+    // The text and signs on a ground: dark on a light one (a yellow or sea-foam label), the theme's light ink on the others.
+    static QColor inkOn(const QColor& ground);
+
     QSize sizeHint() const override;
     // The selected tracks' indices, bottom first (Ctrl+click and Shift+click add to it).
     std::vector<int> selectedTracks() const;

@@ -176,6 +176,20 @@ void TrackHeaders::paintEvent(QPaintEvent*) {
     }
 }
 
+QColor TrackHeaders::labelGround(int label, bool current) {
+    const QColor over = track_labels::colour(label);
+    if (!over.isValid())
+        return {};
+    const QColor base = Theme::color(Token::Window);
+    const double share = current ? kLabelCurrentShare : kLabelShare;
+    const auto towards = [share](float from, float to) { return static_cast<float>(from + (to - from) * share); };
+    return QColor::fromRgbF(towards(base.redF(), over.redF()), towards(base.greenF(), over.greenF()), towards(base.blueF(), over.blueF()));
+}
+
+QColor TrackHeaders::inkOn(const QColor& ground) {
+    return Theme::color(ground.lightnessF() > kLightRow ? Token::Base : Token::Text);
+}
+
 // A row filling the track's slot, a line between it and the next; the current track's filled with the accent, as the mock's.
 void TrackHeaders::paintRow(QPainter& p, int track) {
     const QRect row = trackRow(track);
@@ -191,13 +205,7 @@ void TrackHeaders::paintRow(QPainter& p, int track) {
     // ground, stronger for the current track, which also has the accent's frame round it; a row without a label is the
     // panel's, or the accent for the current track, as before. A chosen track has the accent faintly over that.
     const QColor label = track_labels::colour(t ? t->label : 0);
-    const auto mixed = [](const QColor& base, const QColor& over, double share) {
-        const auto towards = [share](float from, float to) { return static_cast<float>(from + (to - from) * share); };
-        return QColor::fromRgbF(towards(base.redF(), over.redF()), towards(base.greenF(), over.greenF()),
-                                towards(base.blueF(), over.blueF()));
-    };
-    const QColor ground = label.isValid() ? mixed(Theme::color(Token::Window), label, current ? kLabelCurrentShare : kLabelShare)
-                                          : Theme::color(current ? Token::Accent : Token::Window);
+    const QColor ground = label.isValid() ? labelGround(t->label, current) : Theme::color(current ? Token::Accent : Token::Window);
     p.fillRect(row, ground);
     if (selected && !current) {
         QColor chosen = Theme::color(Token::Accent);

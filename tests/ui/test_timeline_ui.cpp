@@ -18,6 +18,7 @@
 #include "ui/animation/TimelinePanel.h"
 #include "ui/animation/TimelineTitleButtons.h"
 #include "ui/animation/TimeRuler.h"
+#include "ui/animation/FoldedTrackHeaders.h"
 #include "ui/animation/TrackHeaders.h"
 #include "ui/animation/TrackLabels.h"
 #include "core/animation/AnimationOps.h"
@@ -3824,4 +3825,89 @@ TEST_F(TimelineUiTest, DuplicateFrameOnANewCanvasMakesTheSecondFrame) {
     settle();
     EXPECT_EQ(doc->frameCount(), 2);
     EXPECT_TRUE(refusals.isEmpty()) << refusals.join(QLatin1Char('\n')).toStdString();
+}
+
+// A timeline narrower than twice the track headers' width folds them to a strip of each track's colour and initial, instead of
+// hiding them; » opens the full headers over the lanes, and » again, Esc or a press elsewhere closes them. A chip makes its track
+// the current one.
+TEST(TimelineFoldedHeaders, ANarrowTimelineFoldsTheHeadersToAStripThatOpensOverTheLanes) {
+    ControllerRig rig;
+    Document& doc = rig.doc;
+    ASSERT_TRUE(doc.newFrame());
+    const std::vector<std::pair<QString, int>> tracks{
+        {QStringLiteral("Background"), 1}, {QStringLiteral("Body"), 3}, {QStringLiteral("Face"), 5}, {QStringLiteral("Effects"), 7}};
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        if (i > 0)
+            ASSERT_TRUE(doc.addTrack());
+        const int t = doc.animation().currentTrack;
+        ASSERT_TRUE(doc.renameTrack(t, tracks[i].first));
+        ASSERT_TRUE(doc.setTrackLabel(t, tracks[i].second));
+    }
+    TimelinePanel& panel = rig.panel;
+    panel.show();
+    const int narrowest = 2 * TrackHeaders::kWidth;  // the width under which the headers vanished before
+    panel.resize(narrowest, test::px(360));
+    settle();
+    EXPECT_FALSE(panel.headersFolded());
+    EXPECT_TRUE(panel.headers()->isVisible());
+    EXPECT_FALSE(panel.foldedHeaders()->isVisible());
+
+    panel.resize(narrowest - 1, test::px(360));
+    settle();
+    ASSERT_TRUE(panel.headersFolded());
+    EXPECT_FALSE(panel.headers()->isVisible());
+    EXPECT_TRUE(panel.foldedHeaders()->isVisible());
+    EXPECT_EQ(panel.foldedHeaders()->width(), FoldedTrackHeaders::kWidth);
+    QAbstractButton* unfold = panel.button(QStringLiteral("timelineUnfoldHeaders"));
+    ASSERT_TRUE(unfold);
+    EXPECT_TRUE(unfold->isVisible());
+    EXPECT_FALSE(panel.findChild<QWidget*>(QStringLiteral("timelineTrackBar"))->isVisible());
+    for (int t = 0; t < doc.animation().trackCount(); ++t)
+        EXPECT_FALSE(panel.foldedHeaders()->chipRect(t).isEmpty()) << t;
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round3_folded_headers")));
+
+    // A chip makes its track the current one.
+    click(panel.foldedHeaders(), panel.foldedHeaders()->chipRect(1).center());
+    settle();
+    EXPECT_EQ(doc.animation().currentTrack, 1);
+
+    // » opens the full headers over the lanes' left side, as wide as beside them.
+    click(unfold, unfold->rect().center());
+    settle();
+    ASSERT_TRUE(panel.headersOpenOverLanes());
+    QScrollArea* lanes = panel.findChild<QScrollArea*>(QStringLiteral("timelineScroll"));
+    EXPECT_EQ(panel.headers()->geometry(), QRect(lanes->geometry().topLeft(), QSize(TrackHeaders::kWidth, lanes->height())));
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round3_folded_headers_open")));
+    // Its rows are the headers': a click on one makes that track current, and they stay open.
+    click(panel.headers(), panel.headers()->trackRow(2).center());
+    settle();
+    EXPECT_EQ(doc.animation().currentTrack, 2);
+    EXPECT_TRUE(panel.headersOpenOverLanes());
+    click(unfold, unfold->rect().center());
+    settle();
+    EXPECT_FALSE(panel.headersOpenOverLanes());
+
+    click(unfold, unfold->rect().center());
+    settle();
+    ASSERT_TRUE(panel.headersOpenOverLanes());
+    panel.headers()->setFocus();
+    QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QCoreApplication::sendEvent(panel.headers(), &esc);
+    EXPECT_FALSE(panel.headersOpenOverLanes());
+
+    click(unfold, unfold->rect().center());
+    settle();
+    ASSERT_TRUE(panel.headersOpenOverLanes());
+    click(panel.strip(), QPoint(panel.strip()->width() - 2, 2));  // the lanes past the headers
+    settle();
+    EXPECT_FALSE(panel.headersOpenOverLanes());
+
+    // Wide enough again: the headers are back beside the lanes.
+    panel.resize(narrowest, test::px(360));
+    settle();
+    EXPECT_FALSE(panel.headersFolded());
+    EXPECT_TRUE(panel.headers()->isVisible());
+    EXPECT_FALSE(panel.foldedHeaders()->isVisible());
+    EXPECT_FALSE(unfold->isVisible());
+    EXPECT_EQ(panel.headers()->geometry().right() + 1, lanes->geometry().left());
 }

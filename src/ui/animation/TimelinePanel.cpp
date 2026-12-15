@@ -7,6 +7,7 @@
 #include "core/util/AppIdentity.h"
 #include "ui/Theme.h"
 #include "ui/ValueBar.h"
+#include "ui/animation/FoldedTrackHeaders.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimeRuler.h"
 #include "ui/animation/TrackHeaders.h"
@@ -18,6 +19,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QLabel>
 #include <QSettings>
@@ -134,8 +136,8 @@ constexpr double kZoomPerNotch = 1.25;
 // Ctrl+Shift+wheel: each notch changes the tracks' height by this many percent points: the smallest to the full height in
 // seven notches.
 constexpr double kHeightPerNotch = 10.0;  // ui-tokens: allow: percent points of height a wheel notch, not a size
-// Under this width, px, the track column folds away: it would leave the lanes less than its own width. At the narrowest
-// window (745 px here, the side panels taking the rest) the timeline is about 190 px wide.
+// Under this width, px, the track column folds to a strip (FoldedTrackHeaders): it would leave the lanes less than its own
+// width. At the narrowest window (745 px here, the side panels taking the rest) the timeline is about 190 px wide.
 int compactWidth() {
     return 2 * TrackHeaders::kWidth;
 }
@@ -301,7 +303,11 @@ protected:
 }
 
 TimelinePanel::TimelinePanel(QWidget* parent)
-    : QWidget(parent), m_strip(new FrameStrip), m_headers(new TrackHeaders(m_strip, this)), m_scroll(new QScrollArea(this)) {
+    : QWidget(parent),
+      m_strip(new FrameStrip),
+      m_headers(new TrackHeaders(m_strip, this)),
+      m_folded(new FoldedTrackHeaders(m_strip, this)),
+      m_scroll(new QScrollArea(this)) {
     setObjectName(QStringLiteral("timelinePanel"));
 
     m_scroll->setObjectName(QStringLiteral("timelineScroll"));
@@ -321,12 +327,23 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     addTrack->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     m_side = addTrack;
     auto* lanes = new QGridLayout;
+    m_lanes = lanes;
     lanes->setSpacing(0);
     lanes->setVerticalSpacing(kRowGap);
     m_trackBar = makeTrackBar();
     lanes->addWidget(m_trackBar, 0, 0);
     lanes->addWidget(m_ruler, 0, 1);
     lanes->addWidget(m_headers, 1, 0);
+    // The folded headers in the same column, shown in place of the headers and their bar in a narrow timeline (foldHeaders).
+    m_unfold = makeToolButton(QStringLiteral("»"), "timelineUnfoldHeaders", tr("Open the track headers over the lanes"));
+    components::toolButton(m_unfold);
+    m_unfold->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_unfold->setCheckable(true);
+    connect(m_unfold, &QToolButton::toggled, this, &TimelinePanel::openHeadersOverLanes);
+    lanes->addWidget(m_unfold, 0, 0, Qt::AlignCenter);
+    lanes->addWidget(m_folded, 1, 0);
+    m_unfold->hide();
+    m_folded->hide();
     lanes->addWidget(m_scroll, 1, 1);  // as tall as the rows, so the bottom track scrolls into sight above + Add Track
     lanes->addWidget(addTrack, 2, 0);
     lanes->setColumnStretch(1, 1);
@@ -350,11 +367,9 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     connect(m_strip, &FrameStrip::playRequested, this, &TimelinePanel::playRequested);
     connect(m_scroll->verticalScrollBar(), &QScrollBar::valueChanged, m_headers, &TrackHeaders::setOffset);
     connect(m_scroll->horizontalScrollBar(), &QScrollBar::valueChanged, m_ruler, &TimeRuler::setOffset);
-    connect(m_headers, &TrackHeaders::trackClicked, this, [this](int track) {
-        const Animation* a = m_doc ? &m_doc->animation() : nullptr;
-        if (a && track < a->trackCount() && a->tracks[static_cast<std::size_t>(track)].hasFrames())
-            report(m_doc->goToCell(track, a->tracks[static_cast<std::size_t>(track)].frameAtBeat(m_doc->beat())));
-    });
+    connect(m_scroll->verticalScrollBar(), &QScrollBar::valueChanged, m_folded, &FoldedTrackHeaders::setOffset);
+    connect(m_headers, &TrackHeaders::trackClicked, this, &TimelinePanel::goToTrack);
+    connect(m_folded, &FoldedTrackHeaders::trackClicked, this, &TimelinePanel::goToTrack);
     connect(m_headers, &TrackHeaders::trackHiddenToggled, this, &TimelinePanel::trackHiddenRequested);
     connect(m_headers, &TrackHeaders::trackLockToggled, this, &TimelinePanel::trackLockedRequested);
     connect(m_headers, &TrackHeaders::renameTrackRequested, this, &TimelinePanel::askTrackName);
@@ -379,8 +394,9 @@ TimelinePanel::TimelinePanel(QWidget* parent)
             report(m_doc->moveTrack(track, to));
     });
     // The wheel scrolls the lanes from over the track headers and the ruler too, and Shift+wheel sideways; with Ctrl it zooms.
-    for (QWidget* w : std::initializer_list<QWidget*>{m_headers, m_ruler, m_strip, m_scroll->viewport()})
+    for (QWidget* w : std::initializer_list<QWidget*>{m_headers, m_folded, m_ruler, m_strip, m_scroll->viewport()})
         w->installEventFilter(this);
+    m_scroll->installEventFilter(this);  // the headers opened over the lanes follow them (placeHeadersOverLanes)
     // The timeline never asks for more width than the canvases have: its rows of buttons, laid side by side, wanted more than
     // the tiled half of a 2560 px screen, and the main window grew past its tile. In
     // a window that narrow the rows squeeze instead.
@@ -845,6 +861,10 @@ QWidget* TimelinePanel::makeZoom() {
 }
 
 bool TimelinePanel::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == m_scroll && (event->type() == QEvent::Resize || event->type() == QEvent::Move))
+        placeHeadersOverLanes();
+    if (closesHeadersOverLanes(watched, event))
+        return true;
     if (event->type() == QEvent::Wheel) {
         auto* wheel = static_cast<QWheelEvent*>(event);
         if (wheel->modifiers() & Qt::ControlModifier)
@@ -924,7 +944,7 @@ QPushButton* TimelinePanel::makeButton(const QString& text, const char* name, co
     return b;
 }
 
-// In a timeline too narrow for the track column beside the lanes, the column folds away and the lanes keep the room, and
+// In a timeline too narrow for the track column beside the lanes, the column folds to a strip and the lanes keep the room, and
 // the bars keep only Frame, Play (its icon), ⋯ and the transport: the Timeline and + Add menus, undo and redo, the speed,
 // Export, the play range and the zoom go (the canvas's title bar, the Edit, Canvas and File menus and Ctrl+wheel still
 // have them), so what stays can be read.
@@ -932,14 +952,83 @@ void TimelinePanel::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     const bool compact = width() < compactWidth();
     m_side->setVisible(!compact);
-    m_headers->setVisible(!compact);
-    m_trackBar->setVisible(!compact);
+    foldHeaders(compact);
     for (QWidget* w : m_secondary)
         w->setVisible(!compact);
     m_play->setToolButtonStyle(compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
     const int oneRow = m_bottomLeft->sizeHint().width() + m_bottomRight->sizeHint().width();
     m_bottomRows->setDirection(width() < oneRow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     m_strip->relayout();
+}
+
+// The headers and their bar give way to the folded strip and », or come back in its place.
+void TimelinePanel::foldHeaders(bool folded) {
+    if (folded == m_headersFolded)
+        return;
+    m_headersFolded = folded;
+    m_unfold->setChecked(false);
+    if (folded) {
+        m_lanes->removeWidget(m_headers);  // over the lanes when » opens it, out of the column
+        m_headers->hide();
+    } else {
+        m_lanes->addWidget(m_headers, 1, 0);
+        m_headers->show();
+    }
+    m_trackBar->setVisible(!folded);
+    m_unfold->setVisible(folded);
+    m_folded->setVisible(folded);
+}
+
+bool TimelinePanel::headersOpenOverLanes() const {
+    return m_headersFolded && m_headers->isVisible();
+}
+
+// The full headers, as wide as beside the lanes, over the lanes' left side from the strip's edge; » again, Esc or a press
+// elsewhere in the window closes them.
+void TimelinePanel::openHeadersOverLanes(bool open) {
+    if (!m_headersFolded)
+        return;
+    if (m_unfold->isChecked() != open) {
+        m_unfold->setChecked(open);  // its toggled signal comes back here
+        return;
+    }
+    if (open) {
+        placeHeadersOverLanes();
+        m_headers->raise();
+        m_headers->show();
+        qApp->installEventFilter(this);
+    } else {
+        m_headers->hide();
+        qApp->removeEventFilter(this);
+    }
+}
+
+void TimelinePanel::placeHeadersOverLanes() {
+    if (!m_headersFolded)
+        return;
+    const QRect lanes = m_scroll->geometry();
+    m_headers->setGeometry(lanes.left(), lanes.top(), TrackHeaders::kWidth, lanes.height());
+}
+
+bool TimelinePanel::closesHeadersOverLanes(QObject* watched, QEvent* event) {
+    if (!headersOpenOverLanes() || !watched->isWidgetType())
+        return false;
+    auto* w = static_cast<QWidget*>(watched);
+    if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape && w->window() == window()) {
+        openHeadersOverLanes(false);
+        return true;
+    }
+    // A press in the window outside them; not in a menu or dialog the headers opened (a track's menu, Rename).
+    const bool press = event->type() == QEvent::MouseButtonPress || event->type() == QEvent::TabletPress;
+    if (press && w->window() == window() && w != m_unfold && w != m_headers && !m_headers->isAncestorOf(w))
+        openHeadersOverLanes(false);
+    return false;
+}
+
+void TimelinePanel::goToTrack(int track) {
+    const Animation* a = m_doc ? &m_doc->animation() : nullptr;
+    if (a && track < a->trackCount() && a->tracks[static_cast<std::size_t>(track)].hasFrames())
+        report(m_doc->goToCell(track, a->tracks[static_cast<std::size_t>(track)].frameAtBeat(m_doc->beat())));
 }
 
 QAbstractButton* TimelinePanel::button(const QString& objectName) const {
@@ -957,6 +1046,7 @@ void TimelinePanel::setDocument(Document* doc) {
     }
     m_doc = doc;
     m_strip->setDocument(doc);
+    m_folded->setDocument(doc);
     m_strip->setSelectionScope(this);
     m_headers->setDocument(doc);
     m_ruler->setDocument(doc);
