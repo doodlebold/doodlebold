@@ -1,6 +1,7 @@
 #include "ui/DocumentTabs.h"
 
 #include "core/document/Document.h"
+#include "core/paint/StrokeMemory.h"
 #include "core/view/ViewText.h"
 #include "ui/CanvasPicture.h"
 #include "ui/CanvasView.h"
@@ -447,7 +448,10 @@ bool DocumentTabs::requestCloseTab(int index) {
     silenceStateChanges(window);
     view->disconnect(this);
     m_area->removeSubWindow(window);
-    delete window;
+    delete window;  // and with it the canvas, and every frame the frame store kept of it
+    m_closedAny = true;
+    if (!m_closingAll)
+        giveBackAfterClosing();
     if (m_entries.empty())
         m_cascade = QPoint(-1, -1);
     rebuildSelector();
@@ -456,10 +460,23 @@ bool DocumentTabs::requestCloseTab(int index) {
 }
 
 bool DocumentTabs::requestCloseAll() {
-    while (count() > 0)
-        if (!requestCloseTab(0))
-            return false;
-    return true;
+    m_closingAll = true;
+    m_closedAny = false;
+    bool closedAll = true;
+    while (closedAll && count() > 0)
+        closedAll = requestCloseTab(0);
+    m_closingAll = false;
+    if (m_closedAny)
+        giveBackAfterClosing();
+    return closedAll;
+}
+
+// A closed canvas's tiles are freed, but the C library keeps them: after a canvas with a 10 s 1080p video, 2.5 GB of the process's
+// 2.7 GB, where 33 MB was still in use (close_video_memory_probe). Handing them back took 150 ms, on a thread of its own, between
+// strokes.
+void DocumentTabs::giveBackAfterClosing() {
+    m_closedAny = false;
+    stroke_memory::giveBackFreedBetweenStrokes();
 }
 
 void DocumentTabs::selectNextTab() {

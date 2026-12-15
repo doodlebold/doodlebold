@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/util/CanvasIdle.h"
+
 #include <QWidget>
 
 #include <functional>
@@ -85,6 +87,9 @@ private:
     QString m_suffix, m_label;
     std::function<double(double)> m_toPosition, m_fromPosition;
     bool m_dragging = false;
+    // While the handle is dragged the canvas counts as busy, so previews wait for the drag's end (canvas_idle). Let go of if the
+    // bar is hidden, disabled or deleted before the release comes.
+    std::optional<canvas_idle::Hold> m_canvasBusy;
     bool m_wheelSteps = true;
     QLineEdit* m_editor = nullptr;
     std::optional<double> m_limit;

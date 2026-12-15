@@ -8,6 +8,7 @@
 #include "core/io/FileLimits.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/text/TextContent.h"
+#include "core/util/CanvasIdle.h"
 #include "core/util/StrokesPainting.h"
 
 #include <QBuffer>
@@ -163,6 +164,62 @@ TEST_F(FrameStoreTest, AFrameLetGoComesBackTheSame) {
 // test that passed) needs the store's last other owner to let go just while the frame, forgetting itself on the store's thread,
 // holds the store: the store then ended there and its thread joined itself. No test can force that moment; this one runs the
 // let-go-while-packing path many times, and the sanitizers watch it.
+// A frame is packed and previewed once the canvas is idle (canvas_idle): while a value bar is dragged, say, a frame sealed at every
+// step would be packed and previewed each time. Whoever waits for the store's work (loading, Add Video, the tests) has it done at
+// once, busy or not.
+TEST_F(FrameStoreTest, AFrameIsPackedOnceTheCanvasIsIdleOrWhenSomeoneWaitsForIt) {
+    constexpr auto kLongerThanQuiet = canvas_idle::kQuietTime * 2;
+    constexpr auto kPackedWithin = std::chrono::seconds(10);
+    auto busy = std::make_unique<canvas_idle::Hold>();
+    const FrameHandle waitedFor = handleOf({paintedLayer(m_stack, 1)});
+    std::this_thread::sleep_for(kLongerThanQuiet);
+    EXPECT_TRUE(waitedFor->previewImage().isNull());
+    m_store->waitForWork();
+    EXPECT_FALSE(waitedFor->previewImage().isNull());
+
+    const FrameHandle later = handleOf({paintedLayer(m_stack, 2)});
+    std::this_thread::sleep_for(kLongerThanQuiet);
+    EXPECT_TRUE(later->previewImage().isNull());
+    busy.reset();
+    const auto since = std::chrono::steady_clock::now();
+    while (later->previewImage().isNull() && std::chrono::steady_clock::now() - since < kPackedWithin)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    EXPECT_FALSE(later->previewImage().isNull());
+    EXPECT_GE(std::chrono::steady_clock::now() - since, canvas_idle::kQuietTime);  // after the drag's end and the quiet time
+}
+
+// A canvas busy for long (a value held on a key, edits coming faster than the quiet time) can't keep its frames whole past the
+// budget: once the frames waiting to be packed take more than kWaitingShare of it, the store packs them though the canvas is busy,
+// until what waits is back under the limit.
+TEST_F(FrameStoreTest, FramesWaitingPastTheirShareOfTheBudgetArePackedThoughTheCanvasIsBusy) {
+    constexpr auto kLongerThanQuiet = canvas_idle::kQuietTime * 2;
+    constexpr auto kPackedWithin = std::chrono::seconds(10);
+    const std::int64_t frameBytes =
+        std::int64_t(kCanvas.width() / Tile::kSize) * (kCanvas.height() / Tile::kSize) * std::int64_t(sizeof(Tile));
+    m_store->setBudget(std::int64_t(double(frameBytes) / FrameStore::kWaitingShare));  // one frame may wait, not two
+    const auto previewedSoon = [&](const FrameHandle& frame) {
+        const auto since = std::chrono::steady_clock::now();
+        while (frame->previewImage().isNull() && std::chrono::steady_clock::now() - since < kPackedWithin)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return !frame->previewImage().isNull();
+    };
+    auto busy = std::make_unique<canvas_idle::Hold>();
+    const FrameHandle first = handleOf({paintedLayer(m_stack, 1)});
+    std::this_thread::sleep_for(kLongerThanQuiet);
+    EXPECT_TRUE(first->previewImage().isNull());  // under the limit: it waits
+    EXPECT_EQ(m_store->waitingBytes(), frameBytes);
+
+    const FrameHandle second = handleOf({paintedLayer(m_stack, 2)});
+    EXPECT_TRUE(previewedSoon(first));  // past it: the first is packed, busy or not
+    std::this_thread::sleep_for(kLongerThanQuiet);
+    EXPECT_TRUE(second->previewImage().isNull());  // and then what waits is under the limit again
+    EXPECT_EQ(m_store->waitingBytes(), frameBytes);
+
+    busy.reset();
+    EXPECT_TRUE(previewedSoon(second));
+    EXPECT_EQ(m_store->waitingBytes(), 0);
+}
+
 TEST_F(FrameStoreTest, AStoreLetGoWhileItPacksEnds) {
     constexpr int kRounds = 30;
     for (int round = 0; round < kRounds; ++round) {

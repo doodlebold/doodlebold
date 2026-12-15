@@ -71,7 +71,7 @@ struct FramePreview {
 //
 // The store's thread starts no job while a stroke paints, and runs at lowered priority, so painting never waits on it. Strokes
 // are never packed: the frames at the playhead are layers of the stack. An edit of the whole state seals them into a handle
-// (animation_ops::sealStack) for its undo step, and that handle is packed between strokes.
+// (animation_ops::sealStack) for its undo step, and that handle is packed once the canvas is idle (waitForIdleCanvas).
 class FrameStore : public QObject {
     Q_OBJECT
 public:
@@ -109,6 +109,13 @@ public:
     // Bytes of previews kept in RAM; past it the oldest go to the store's folder. A minute of grainy 1080p video's previews take
     // about 100 MB (research), so this keeps some two and a half minutes' at hand.
     static constexpr std::int64_t kPreviewBudget = std::int64_t(256) << 20;
+    // The share of the budget for frames kept whole that frames waiting to be packed may take before the store packs them though
+    // the canvas is busy (waitForIdleCanvas): a frame not packed can't be let go of, so a canvas never quiet for long enough (a
+    // value held on a key, edits on a long animation coming faster than the quiet time) would keep them whole past the budget. A
+    // quarter, as kPackedShare: three quarters stay for the frames near the playhead and the rest. With a 1 GB budget that is
+    // about fifteen whole 1080p frames, more than a drag leaves waiting (one frame for each track it changes), so a drag never
+    // reaches it; less than half was weighed, and would pack during long edits that the wait was made to spare.
+    static constexpr double kWaitingShare = 0.25;
 
     // Opens a run's folder under `root`; without one (it can't be made or locked) packed tiles all stay in RAM.
     explicit FrameStore(const QString& root);
@@ -133,6 +140,7 @@ public:
     std::int64_t packedBytes() const;  // packed tiles kept in RAM
     std::int64_t diskBytes() const;    // packed tiles in the store's files
     std::int64_t previewBytes() const;  // previews kept in RAM
+    std::int64_t waitingBytes() const;  // the tiles of the frames kept whole until they are packed, each counted once
 
     // The store new handles go to (FrameLayers::make); none: every frame stays in memory. The shared store's frames give way to
     // brushes (stroke_memory::setGivesWay): reclaimableBytes() and giveWay().
@@ -197,6 +205,10 @@ private:
     // Lets go of the layers of the handles used least recently, past the budget, among those packed.
     void trim();
     void release(const Resident& r);  // under m_mutex
+    // Marks a resident packed or waiting to be packed, keeping the count of what waits; under m_mutex. Returns whether what waits
+    // has just gone past its limit (kWaitingShare): the writer is to be woken, outside the lock.
+    bool setPacked(Resident& r, bool packed);
+    bool waitingPastLimit() const;  // under m_mutex
     std::vector<FrameHandle> packedResidents() const;
 
     void packLater(std::weak_ptr<const FrameLayers> handle);
@@ -219,6 +231,19 @@ private:
     void send(std::function<void()> job);
     // Returns once no stroke paints, or the store is ending.
     void waitForStrokes();
+    // Returns once the canvas is idle (canvas_idle), the store is ending, or someone waits for its jobs.
+    void waitForIdleCanvas();
+    // Someone waiting for the store's jobs, while it lasts: they run without waiting for the canvas to be idle.
+    class Waiting {
+    public:
+        explicit Waiting(FrameStore& store);
+        ~Waiting();
+        Waiting(const Waiting&) = delete;
+        Waiting& operator=(const Waiting&) = delete;
+
+    private:
+        FrameStore& m_store;
+    };
     void writerLoop();
 
     std::shared_ptr<FrameStoreFolder> m_folder;
@@ -229,6 +254,8 @@ private:
     std::list<Resident> m_lru;   // least recently used first
     std::unordered_map<const FrameLayers*, std::list<Resident>::iterator> m_residentAt;
     std::unordered_map<const Tile*, int> m_tileUses;  // by the resident handles: the budget counts each tile once
+    std::unordered_map<const Tile*, int> m_waitingTileUses;  // by the residents not packed yet, each tile once
+    std::atomic<bool> m_pastWaitingLimit{false};  // waitingPastLimit(), for the writer's wait, which can't take m_mutex
     // Every packed tile by the address of its tile in memory. A freed and reused address is never mistaken for it: the tile's
     // sum, or the stored tile's own weak pointer to a tile it read back, tells (storedOf).
     std::unordered_map<const Tile*, std::weak_ptr<StoredTile>> m_byAddress;
@@ -248,6 +275,7 @@ private:
     std::deque<std::function<void()>> m_jobs;
     bool m_busy = false;
     bool m_stopping = false;
+    int m_waiting = 0;  // callers in waitForWork or waitForJobsAtMost (Waiting)
     // False once the store has ended on its own thread (~FrameStore): the writer then returns from the job it was in without
     // touching the store again. Shared with writerLoop, so it outlives the store.
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);

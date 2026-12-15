@@ -260,6 +260,8 @@ TransformSession::Handle TransformSession::hitTest(const QPointF& doc, double do
 
 void TransformSession::beginDrag(Handle h, const QPointF& start) {
     m_dragging = true;
+    if (!m_dragBusy)
+        m_dragBusy.emplace();
     m_handle = h;
     m_dragStart = start;
     m_dragQuad = m_quad;
@@ -326,6 +328,7 @@ void TransformSession::endDrag() {
     if (!m_dragging)
         return;
     m_dragging = false;
+    m_dragBusy.reset();
     m_handle = Handle::None;
     if (!m_gpuEnabled || m_gpuStale)
         refreshCpu(false);  // back to the Preview quality

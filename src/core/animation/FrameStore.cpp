@@ -7,6 +7,7 @@
 #include "core/layers/Compositor.h"
 #include "core/io/RunFolder.h"
 #include "core/paint/StrokeMemory.h"
+#include "core/util/CanvasIdle.h"
 #include "core/util/ParallelFor.h"
 #include "core/util/StrokesPainting.h"
 #include "core/util/ThreadPriority.h"
@@ -280,6 +281,7 @@ FrameStore::~FrameStore() {
     }
     m_wake.notify_all();
     strokes_painting::wakeWaiting();  // a writer waiting for a stroke's end stops
+    canvas_idle::wakeWaiting();       // and one waiting for the canvas to be idle
     // Let go of on its own thread, where there is no application to post the deletion to (FrameStore::make): a job there held the
     // last reference (a frame it packed, nobody else's, forgetting itself as it ended, while every other owner let go). A thread
     // can't join itself ("Resource deadlock avoided"); it is left to end on its own as it gets back from that job (writerLoop
@@ -301,10 +303,16 @@ QString FrameStore::runFolder() const {
 }
 
 void FrameStore::setBudget(std::int64_t wholeBytes) {
+    bool wake = false;
     {
         const std::scoped_lock lock(m_mutex);
         m_budget = wholeBytes;
+        const bool past = waitingPastLimit();
+        const bool was = m_pastWaitingLimit.exchange(past);
+        wake = past && !was;
     }
+    if (wake)
+        canvas_idle::wakeWaiting();
     trim();
 }
 
@@ -316,6 +324,11 @@ std::int64_t FrameStore::budget() const {
 std::int64_t FrameStore::wholeBytes() const {
     const std::scoped_lock lock(m_mutex);
     return tileBytes(m_tileUses.size());
+}
+
+std::int64_t FrameStore::waitingBytes() const {
+    const std::scoped_lock lock(m_mutex);
+    return tileBytes(m_waitingTileUses.size());
 }
 
 std::int64_t FrameStore::packedBytes() const {
@@ -362,35 +375,61 @@ void FrameStore::removeLeftovers(const QString& root) {
 }
 
 void FrameStore::adopt(const FrameLayers& handle, const FrameNodes& nodes, bool packed) {
+    bool wake = false;
     {
         const std::scoped_lock lock(m_mutex);
         if (const auto it = m_residentAt.find(&handle); it != m_residentAt.end()) {
             m_lru.splice(m_lru.end(), m_lru, it->second);
             return;
         }
-        Resident r{handle.weak_from_this(), tilesOf(nodes), packed};
+        Resident r{handle.weak_from_this(), tilesOf(nodes), true};
         for (const Tile* t : r.tiles)
             ++m_tileUses[t];
         m_lru.push_back(std::move(r));
         m_residentAt[&handle] = std::prev(m_lru.end());
+        wake = setPacked(m_lru.back(), packed);
     }
     if (!packed || !handle.m_preview)
         packLater(handle.weak_from_this());
+    if (wake)
+        canvas_idle::wakeWaiting();
 }
 
 void FrameStore::packAgain(const FrameLayers& handle) {
+    bool wake = false;
     {
         const std::scoped_lock lock(m_mutex);
         if (const auto it = m_residentAt.find(&handle); it != m_residentAt.end())
-            it->second->packed = false;
+            wake = setPacked(*it->second, false);
     }
     packLater(handle.weak_from_this());
+    if (wake)
+        canvas_idle::wakeWaiting();
 }
 
 void FrameStore::letGoFreely(const FrameLayers& handle) {
     const std::scoped_lock lock(m_mutex);
     if (const auto it = m_residentAt.find(&handle); it != m_residentAt.end())
-        it->second->packed = true;
+        setPacked(*it->second, true);
+}
+
+bool FrameStore::setPacked(Resident& r, bool packed) {
+    if (r.packed != packed) {
+        r.packed = packed;
+        for (const Tile* t : r.tiles) {
+            if (!packed)
+                ++m_waitingTileUses[t];
+            else if (const auto it = m_waitingTileUses.find(t); it != m_waitingTileUses.end() && --it->second == 0)
+                m_waitingTileUses.erase(it);
+        }
+    }
+    const bool past = waitingPastLimit();
+    const bool was = m_pastWaitingLimit.exchange(past);
+    return past && !was;
+}
+
+bool FrameStore::waitingPastLimit() const {
+    return m_budget > 0 && double(tileBytes(m_waitingTileUses.size())) > kWaitingShare * double(m_budget);
 }
 
 void FrameStore::touch(const FrameLayers& handle) {
@@ -415,9 +454,15 @@ bool FrameStore::keeps(const FrameLayers* handle) const {
 }
 
 void FrameStore::release(const Resident& r) {
-    for (const Tile* t : r.tiles)
+    for (const Tile* t : r.tiles) {
         if (const auto it = m_tileUses.find(t); it != m_tileUses.end() && --it->second == 0)
             m_tileUses.erase(it);
+        if (r.packed)
+            continue;
+        if (const auto it = m_waitingTileUses.find(t); it != m_waitingTileUses.end() && --it->second == 0)
+            m_waitingTileUses.erase(it);
+    }
+    m_pastWaitingLimit = waitingPastLimit();
 }
 
 // The handles are chosen under the store's lock, and let go of under their own, never both: a handle's lock is always taken
@@ -554,7 +599,7 @@ void FrameStore::packNow(const FrameHandle& handle) {
     {
         const std::scoped_lock lock(m_mutex);
         if (const auto it = m_residentAt.find(handle.get()); it != m_residentAt.end())
-            it->second->packed = true;
+            setPacked(*it->second, true);
     }
     trim();
 }
@@ -916,6 +961,7 @@ void FrameStore::waitForStrokes() {
 }
 
 void FrameStore::waitForWork() {
+    const Waiting waiting(*this);
     std::unique_lock<std::mutex> lock(m_jobsMutex);
     m_idle.wait(lock, [this] { return m_jobs.empty() && !m_busy; });
 }
@@ -924,8 +970,37 @@ void FrameStore::waitForJobsAtMost(std::size_t jobs) {
     // A stroke begins on the thread that ends it, so one that isn't painting here as this starts can't begin while it waits.
     if (strokes_painting::anyHere())
         return;
+    const Waiting waiting(*this);
     std::unique_lock<std::mutex> lock(m_jobsMutex);
     m_idle.wait(lock, [this, jobs] { return m_jobs.size() <= jobs || m_stopping; });
+}
+
+// Counted outside the jobs' lock, then the writer woken: it asks whether anyone waits while holding the idle canvas's lock.
+FrameStore::Waiting::Waiting(FrameStore& store) : m_store(store) {
+    {
+        const std::lock_guard<std::mutex> lock(m_store.m_jobsMutex);
+        ++m_store.m_waiting;
+    }
+    canvas_idle::wakeWaiting();
+}
+
+FrameStore::Waiting::~Waiting() {
+    const std::lock_guard<std::mutex> lock(m_store.m_jobsMutex);
+    --m_store.m_waiting;
+}
+
+// The jobs come from edits (a frame sealed, its preview made from it) and wait for the canvas to be idle, as the previews do: a drag
+// of a layer's opacity sealed a frame at every step, and packing and previewing each took 1.5 cores of the 1.8 the drag cost
+// (opacity_drag_bench). Whoever waits for the jobs (loading, Add Video, the read-ahead, saving) has them run at once: it may be the
+// main thread, which alone can end what makes the canvas busy. So do the jobs once the frames waiting for them take more than
+// kWaitingShare of the budget: a canvas busy for long can't keep its frames whole past it.
+void FrameStore::waitForIdleCanvas() {
+    canvas_idle::waitUntilIdle([this] {
+        if (m_pastWaitingLimit.load())
+            return true;
+        const std::lock_guard<std::mutex> lock(m_jobsMutex);
+        return m_stopping || m_waiting > 0;
+    });
 }
 
 void FrameStore::send(std::function<void()> job) {
@@ -952,6 +1027,7 @@ void FrameStore::writerLoop() {
             return;
         lock.unlock();
         waitForStrokes();
+        waitForIdleCanvas();
         lock.lock();
         if (m_stopping)
             return;

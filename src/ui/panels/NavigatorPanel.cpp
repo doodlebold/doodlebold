@@ -2,6 +2,7 @@
 
 #include "core/document/Document.h"
 #include "core/raster/TiledImage.h"
+#include "core/util/CanvasIdle.h"
 #include "core/view/ViewNavigator.h"
 #include "ui/ButtonTips.h"
 #include "ui/CanvasPicture.h"
@@ -69,8 +70,9 @@ QToolButton* makeButton(const QString& name, const QString& iconPath, const QStr
 
 // The thumbnail owns a cache of the document scaled to fit and remakes only the part an edit touched, from a picture the projection
 // keeps reduced (canvasPicturePart), as a tab's icon is: what a change costs follows its size, and nothing waits for the full-size
-// picture to catch up or is scaled down from it. It does not follow a stroke while it is painted: the area is collected and refreshed
-// once the stroke ends, so painting does no thumbnail work.
+// picture to catch up or is scaled down from it. It waits for the canvas to be idle (canvas_idle): while a stroke paints, a value
+// bar is dragged or a transform is in progress, and until changes stop for a moment, the area is collected and refreshed after,
+// so painting and dragging do no thumbnail work.
 class NavigatorPreview : public QWidget {
     Q_OBJECT
 public:
@@ -97,8 +99,8 @@ public:
         if (canvas && m_doc) {
             m_connections.push_back(connect(canvas, &CanvasView::viewChanged, this, qOverload<>(&QWidget::update)));
             m_connections.push_back(connect(m_doc, &Document::imageChanged, this, &NavigatorPreview::onImageChanged));
-            m_connections.push_back(connect(m_doc, &Document::paintingChanged, this, [this](bool painting) {
-                if (!painting && !m_dirty.isNull())
+            m_connections.push_back(connect(&canvas_idle::notifier(), &canvas_idle::Notifier::becameIdle, this, [this] {
+                if (!m_dirty.isNull())
                     flush();
             }));
         }
@@ -149,6 +151,8 @@ public:
     // Refreshes the thumbnail once the reduced picture behind the change has caught up, a slice at a time.
     void flush() {
         m_timer.stop();
+        if (!canvas_idle::idle())
+            return;  // the canvas going idle flushes again
         if (!m_doc || (m_dirty & m_doc->rect()).isEmpty() || m_cache.isNull() || m_cache.size() != cacheSize()) {
             refresh();
             return;  // nothing to refresh: it drops the area at once
@@ -159,8 +163,8 @@ public:
     }
 
     void catchUpSlice() {
-        if (!m_doc || m_doc->isPainting()) {
-            m_catchUp.stop();  // a stroke comes first; its end starts this again
+        if (!m_doc || !canvas_idle::idle()) {
+            m_catchUp.stop();  // a stroke or a drag comes first; the canvas going idle starts this again
             return;
         }
         const QRect dirty = m_dirty & m_doc->rect();
@@ -264,8 +268,8 @@ protected:
 private slots:
     void onImageChanged(const QRect& rect) {
         m_dirty = m_dirty.isNull() ? rect : m_dirty.united(rect);
-        if (m_doc && m_doc->isPainting())
-            return;
+        if (!canvas_idle::idle())
+            return;  // the canvas going idle flushes it
         if (!m_timer.isActive())
             m_timer.start();
     }

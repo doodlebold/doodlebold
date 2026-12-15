@@ -3,6 +3,7 @@
 #include "core/animation/AnimationOps.h"
 #include "core/animation/AnimationVideo.h"
 #include "core/document/Document.h"
+#include "core/util/CanvasIdle.h"
 #include "ui/Theme.h"
 #include "ui/animation/TimeRuler.h"
 #include "ui/animation/TrackLabels.h"
@@ -168,6 +169,13 @@ FrameStrip::FrameStrip(QWidget* parent) : QWidget(parent) {
     m_thumbTimer.setSingleShot(true);
     m_thumbTimer.setInterval(0);
     connect(&m_thumbTimer, &QTimer::timeout, this, &FrameStrip::makeNextThumbnail);
+    // Thumbnails wait for the canvas to be idle (canvas_idle); then a repaint finds the cells an edit left stale.
+    connect(&canvas_idle::notifier(), &canvas_idle::Notifier::becameIdle, this, [this] {
+        if (!m_doc)
+            return;
+        update();
+        m_thumbTimer.start(0);
+    });
     m_antsTimer.setInterval(kAntStepMs);
     connect(&m_antsTimer, &QTimer::timeout, this, &FrameStrip::moveAnts);
     // While pictures are read, the loading signs turn; it stops when nothing is left to read.
@@ -258,7 +266,7 @@ void FrameStrip::setDocument(Document* doc) {
             }
             update();
         });
-        // The current frame's thumbnail follows the painting, a moment after it.
+        // The current frame's thumbnail follows the painting, a moment after it, once the canvas is idle (makeNextThumbnail).
         connect(doc, &Document::imageChanged, this, [this] {
             if (!m_thumbTimer.isActive()) {
                 m_thumbTimer.setInterval(kThumbDelayMs);
@@ -1518,7 +1526,8 @@ quint64 FrameStrip::contentKey(int track, int frame) const {
 QImage FrameStrip::thumbnail(int track, int frame) {
     const int id = frameIdOf(m_doc->animation(), track, frame);
     const auto it = m_thumbs.find(id);
-    const bool stale = it == m_thumbs.end() || it->second.key != contentKey(track, frame);
+    // A thumbnail an edit left stale keeps showing, without the loading sign, until the canvas is idle: then it is wanted.
+    const bool stale = it == m_thumbs.end() || (it->second.key != contentKey(track, frame) && canvas_idle::idle());
     const auto same = [&](const Cell& c) { return c.track == track && c.frame == frame; };
     if (stale && std::ranges::none_of(m_wanted, same)) {
         m_wanted.push_back({track, frame});
@@ -1527,12 +1536,24 @@ QImage FrameStrip::thumbnail(int track, int frame) {
     return it != m_thumbs.end() ? it->second.image : QImage();
 }
 
-// One frame's thumbnail per turn of the event loop, so a long animation fills in without holding up the window.
+// One frame's thumbnail per turn of the event loop, so a long animation fills in without holding up the window. While the canvas
+// is busy, only frames with no thumbnail yet (a file just opened, frames added, scrolled to) are made; one an edit left stale
+// waits, and the canvas going idle asks for it again.
 void FrameStrip::makeNextThumbnail() {
     if (!m_doc || m_makingThumb)
         return;  // the one being made asks for the next
+    const bool idle = canvas_idle::idle();
+    if (!idle)
+        std::erase_if(m_wanted, [this](const Cell& c) {
+            const int id = frameIdOf(m_doc->animation(), c.track, c.frame);
+            const bool stale = m_thumbs.contains(id);
+            if (stale)
+                m_wantedSet.erase(id);
+            return stale;
+        });
     if (m_wanted.empty()) {
-        update(cellRect(m_doc->currentFrame()));  // a repaint finds whether the current frame changed
+        if (idle)
+            update(cellRect(m_doc->currentFrame()));  // a repaint finds whether the current frame changed
         return;
     }
     const Cell cell = m_wanted.front();

@@ -5,6 +5,8 @@
 #include "core/animation/FrameStore.h"
 #include "core/document/Document.h"
 #include "core/options/AppOptions.h"
+#include "core/raster/TiledImage.h"
+#include "core/util/CanvasIdle.h"
 #include "ui/ValueBar.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
@@ -21,6 +23,7 @@
 #include "core/animation/AnimationOps.h"
 #include "ui/panels/LayerPanel.h"
 #include "ui/panels/LayerTreeModel.h"
+#include "ui/panels/NavigatorPanel.h"
 
 #include <QAbstractButton>
 #include <QAction>
@@ -38,6 +41,8 @@
 #include <QLineEdit>
 #include <QMdiArea>
 #include <QPushButton>
+#include <QPointer>
+#include <QMessageBox>
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -3333,4 +3338,122 @@ TEST_F(TimelineUiTest, ANewFrameAndANewTracksFrameHaveOneLayer) {
     const auto first = animation_ops::ownLayers(doc->state(), doc->currentTrack(), 0);
     ASSERT_EQ(first.size(), 1u);
     EXPECT_EQ(first.front()->props.name, QStringLiteral("Layer1"));
+}
+
+namespace {
+
+// Milliseconds past the canvas's quiet time (canvas_idle::kQuietTime): time enough for previews that wait for it to have come.
+int pastQuietMs(int times = 1) {
+    constexpr int kMarginMs = 150;
+    return int(canvas_idle::kQuietTime.count()) * times + kMarginMs;
+}
+
+void runFor(int ms) {
+    QElapsedTimer clock;
+    clock.start();
+    while (clock.elapsed() < ms)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+}
+
+}
+
+// Previews wait for the canvas to be idle: while the Layers panel's Opacity is dragged, even held still longer than the quiet time,
+// neither the timeline's thumbnail nor the Navigator is made again; once it is let go and the quiet time has passed, each is made
+// once.
+TEST_F(TimelineUiTest, ADraggedOpacityMakesNoPreviewUntilItEndsAndTheCanvasIsQuiet) {
+    showTimeline();
+    frames(2);
+    QImage red(doc->size(), QImage::Format_RGBA8888_Premultiplied);
+    red.fill(Qt::red);
+    TiledImage pixels(doc->size());
+    pixels.writeImage(red, QPoint(0, 0));
+    ASSERT_TRUE(doc->addImageLayer(pixels, QStringLiteral("red")));  // its opacity changes the picture
+    ASSERT_TRUE(waitFor([&] { return !strip()->shownThumbnail(doc->currentTrack()).isNull(); }, 3000));
+    runFor(pastQuietMs(2));
+    auto* bar = window->findChild<LayerPanel*>()->findChild<ValueBar*>(QStringLiteral("opacityBar"));
+    ASSERT_TRUE(bar && bar->isVisible() && bar->isEnabled());
+    auto* navigator = window->findChild<NavigatorPanel*>();
+    ASSERT_TRUE(navigator);
+    int thumbnails = 0;
+    QObject::connect(strip(), &FrameStrip::thumbnailsChanged, strip(), [&] { ++thumbnails; });
+    const int navigatorBefore = navigator->previewPartialUpdates() + navigator->previewRebuilds();
+    const auto navigatorRefreshes = [&] { return navigator->previewPartialUpdates() + navigator->previewRebuilds() - navigatorBefore; };
+    const auto at = [&](double along) { return QPoint(int(along * bar->width()), bar->height() / 2); };
+
+    press(bar, at(0.8));
+    for (const double along : {0.6, 0.4, 0.2}) {
+        move(bar, at(along));
+        runFor(pastQuietMs(2));
+    }
+    EXPECT_EQ(thumbnails, 0);
+    EXPECT_EQ(navigatorRefreshes(), 0);
+    release(bar, at(0.2));
+    QElapsedTimer sinceRelease;
+    sinceRelease.start();
+    runFor(int(canvas_idle::kQuietTime.count()) / 2);
+    if (sinceRelease.elapsed() < canvas_idle::kQuietTime.count()) {  // a stalled machine may have passed it
+        EXPECT_EQ(thumbnails, 0);
+        EXPECT_EQ(navigatorRefreshes(), 0);
+    }
+    EXPECT_TRUE(waitFor([&] { return thumbnails > 0 && navigatorRefreshes() > 0; }, 3000));
+    runFor(pastQuietMs(2));
+    EXPECT_EQ(thumbnails, 1);
+    EXPECT_EQ(navigatorRefreshes(), 1);
+}
+
+TEST_F(TimelineUiTest, OneChangeMakesOneThumbnailAfterTheQuietTime) {
+    showTimeline();
+    frames(2);
+    ASSERT_TRUE(waitFor([&] { return !strip()->shownThumbnail(doc->currentTrack()).isNull(); }, 3000));
+    runFor(pastQuietMs(2));
+    int thumbnails = 0;
+    QObject::connect(strip(), &FrameStrip::thumbnailsChanged, strip(), [&] { ++thumbnails; });
+    LayerProps props = doc->state().layers.find(doc->currentLayerId())->props;
+    props.opacity = 40;
+    ASSERT_TRUE(doc->setLayerProps(doc->currentLayerId(), props));
+    QElapsedTimer sinceChange;
+    sinceChange.start();
+    runFor(int(canvas_idle::kQuietTime.count()) / 2);
+    if (sinceChange.elapsed() < canvas_idle::kQuietTime.count())  // a stalled machine may have passed it
+        EXPECT_EQ(thumbnails, 0);
+    EXPECT_TRUE(waitFor([&] { return thumbnails > 0; }, 3000));
+    runFor(pastQuietMs(2));
+    EXPECT_EQ(thumbnails, 1);
+}
+
+// A canvas closed without saving lets go of its frames: the frame store keeps nothing of them, in memory, packed, on disk or as
+// previews.
+TEST_F(TimelineUiTest, ClosingACanvasEmptiesTheFrameStoreOfItsFrames) {
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    ASSERT_TRUE(store);
+    showTimeline();
+    animation_ops::PictureTrack video;
+    video.name = video.pictureName = QStringLiteral("video");
+    video.pictures = 6;
+    const auto picture = [&](int i) {
+        QImage image(doc->size(), QImage::Format_RGBA8888_Premultiplied);
+        image.fill(QColor::fromHsv(i * 50, 200, 200));
+        return image;
+    };
+    ASSERT_TRUE(doc->addPictureTrack(video, picture));
+    store->waitForWork();
+    EXPECT_GT(store->wholeBytes() + store->packedBytes() + store->diskBytes(), 0);
+    EXPECT_GT(store->previewBytes(), 0);
+
+    const QPointer<Document> closing = doc;
+    QTimer discard;  // Close Canvas asks whether to save: no
+    QObject::connect(&discard, &QTimer::timeout, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::Discard)->click();
+    });
+    discard.start(10);
+    ASSERT_TRUE(window->tabs()->requestCloseTab(window->tabs()->indexOf(window->tabs()->currentCanvas())));
+    discard.stop();
+    settle();
+    EXPECT_TRUE(closing.isNull());
+    store->waitForWork();
+    EXPECT_EQ(store->wholeBytes(), 0);
+    EXPECT_EQ(store->packedBytes(), 0);
+    EXPECT_EQ(store->diskBytes(), 0);
+    EXPECT_EQ(store->previewBytes(), 0);
 }

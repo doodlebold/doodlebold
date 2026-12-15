@@ -12,6 +12,7 @@
 #include "core/layers/Compositor.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/timelapse/TimelapseRecorder.h"
+#include "core/util/CanvasIdle.h"
 #include "core/util/StrokesPainting.h"
 
 #include <QCoreApplication>
@@ -145,8 +146,10 @@ Document::Document(DocumentContent content, QObject* parent)
     connect(&m_undo, &QUndoStack::indexChanged, this, [this](int index) {
         const bool undone = index < m_undoIndex;
         m_undoIndex = index;
-        if (!m_pushing)
+        if (!m_pushing) {
+            canvas_idle::changed();
             recordStep(undone ? TimelapseStep::Kind::Undo : TimelapseStep::Kind::Redo);
+        }
     });
     // A paused recording may end at another size (timelapse_file::read); its next step is whole, at this one.
     if (content.timelapse && !content.timelapse->isEmpty() && (content.timelapse->paused || content.timelapse->finalSize() == size())) {
@@ -160,8 +163,10 @@ Document::~Document() {
     // The undo stack empties itself when it goes (and says so): by then there must be nothing left to record into.
     disconnect(&m_undo, nullptr, this, nullptr);
     m_recorder.reset();
-    if (m_painting)
+    if (m_painting) {
         strokes_painting::ended();  // gone in the middle of a stroke: background work mustn't go on waiting for it
+        canvas_idle::release();
+    }
 }
 
 void Document::startRecording() {
@@ -245,6 +250,7 @@ void Document::recordStep(TimelapseStep::Kind kind) {
 
 // Pushes a finished step on the undo stack and records the picture it left (a merged step too: the picture changed).
 void Document::pushUndo(QUndoCommand* command) {
+    canvas_idle::changed();
     catchUpUndoDisk();
     m_pushing = true;
     m_undo.push(command);
@@ -556,6 +562,7 @@ template <typename Op> auto Document::apply(const QString& text, Op&& op, int me
     if (!result)
         return result;  // `next` may be half-modified; it is dropped
     animation_ops::normalize(next);
+    canvas_idle::changed();  // before the frames it sealed reach the frame store, which waits for quiet
     animation_ops::sealStack(next);
     DocumentState before = m_state;
     installState(next);
@@ -989,10 +996,13 @@ void Document::setPainting(bool painting) {
     if (painting == m_painting)
         return;
     m_painting = painting;
-    if (painting)
+    if (painting) {
         strokes_painting::began();
-    else
+        canvas_idle::hold();
+    } else {
         strokes_painting::ended();
+        canvas_idle::release();  // the previews wait for quiet after the stroke, not only for its end
+    }
     if (painting && m_recorder)
         m_recorder->beginStroke();
     syncFrameTimer();

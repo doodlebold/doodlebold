@@ -69,7 +69,8 @@ struct SoundPlayback::Players {
     };
     QElapsedTimer clock;  // since play()
     QTemporaryDir dir;
-    std::map<const QByteArray*, QString> files;  // a clip's bytes, written once
+    std::map<const QByteArray*, QString> files;  // a clip's bytes, written once, while a player uses them
+    int written = 0;                             // files written so far, for their names
     std::map<int, Clip> clips;                   // by clip id
     std::vector<std::unique_ptr<QTimer>> timers;
     std::vector<QMetaObject::Connection> waiting;  // clips started before their file had loaded
@@ -89,7 +90,7 @@ struct SoundPlayback::Players {
         if (it != files.end())
             return it->second;
         const QString suffix = QFileInfo(clip.name).suffix();
-        QString path = dir.filePath(QStringLiteral("clip%1.%2").arg(files.size()).arg(suffix.isEmpty() ? QStringLiteral("wav") : suffix));
+        QString path = dir.filePath(QStringLiteral("clip%1.%2").arg(written++).arg(suffix.isEmpty() ? QStringLiteral("wav") : suffix));
         QFile f(path);
         if (!f.open(QIODevice::WriteOnly) || f.write(*clip.data) != clip.data->size())
             return {};
@@ -130,6 +131,13 @@ void SoundPlayback::prepare(const std::vector<SoundClip>& clips) {
     std::erase_if(m_players->clips, [&](const auto& kept) {
         return std::none_of(clips.begin(), clips.end(),
                             [&](const SoundClip& c) { return c.id == kept.first && c.data == kept.second.data; });
+    });
+    // A file no player uses goes: its bytes may be freed, and new bytes at the same address would find it.
+    std::erase_if(m_players->files, [&](const auto& file) {
+        const bool used = std::ranges::any_of(m_players->clips, [&](const auto& kept) { return kept.second.data.get() == file.first; });
+        if (!used)
+            QFile::remove(file.second);
+        return !used;
     });
     for (const SoundClip& clip : clips)
         (void)m_players->playerOf(clip, m_playersMade);

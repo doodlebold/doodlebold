@@ -41,6 +41,12 @@ std::int64_t heldBytes();
 void giveBackFreed();
 // The same on a thread of its own, so the caller doesn't wait.
 void giveBackFreedSoon();
+// The same, on a thread of its own at a low priority that first waits until no stroke paints: for what a closed canvas let go of,
+// which can wait. malloc_trim holds each arena's lock while it trims it, so a stroke allocating meanwhile would wait for it. Nothing
+// on Windows or macOS, as giveBackFreed.
+void giveBackFreedBetweenStrokes();
+// How many times giveBackFreedBetweenStrokes has been asked, for tests.
+int givenBackBetweenStrokes();
 
 // In place of usableBytes(), for tests and benches: 0 is the machine's own, below 0 no limit.
 inline std::atomic<std::int64_t>& usableOverride() {

@@ -118,6 +118,8 @@ void ValueBar::setLimit(std::optional<double> limit, const QString& why) {
 }
 
 bool ValueBar::event(QEvent* event) {
+    if (event->type() == QEvent::Hide || (event->type() == QEvent::EnabledChange && !isEnabled()))
+        m_canvasBusy.reset();
     if (event->type() == QEvent::ToolTip && showsLimit()) {
         auto* help = static_cast<QHelpEvent*>(event);
         const int reach = kLockReach;
@@ -254,6 +256,7 @@ void ValueBar::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton)
         return;
     m_dragging = true;
+    m_canvasBusy.emplace();
     emit dragStarted();
     setValue(valueAt(event->position().toPoint().x()));
     event->accept();
@@ -268,6 +271,7 @@ void ValueBar::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton || !m_dragging)
         return;
     m_dragging = false;
+    m_canvasBusy.reset();
     emit dragFinished();
 }
 

@@ -5,9 +5,11 @@
 #include "core/raster/TiledImage.h"
 #include "core/stroke/RebuiltStroke.h"
 #include "core/util/Maths.h"
+#include "core/util/StrokesPainting.h"
 #include "core/util/ThreadPriority.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstdio>
 #include <fstream>
@@ -269,6 +271,29 @@ void giveBackFreedSoon() {
         // No thread to spare: the memory stays kept, as it would have anyway.
     }
 #endif
+}
+
+namespace {
+std::atomic<int> s_givenBackBetweenStrokes{0};
+}
+
+void giveBackFreedBetweenStrokes() {
+    ++s_givenBackBetweenStrokes;
+#ifdef __GLIBC__
+    try {
+        std::thread([] {
+            lowerThisThreadsPriority();
+            strokes_painting::waitWhileAny([] { return false; });
+            malloc_trim(0);
+        }).detach();
+    } catch (const std::system_error&) {
+        // No thread to spare: the memory stays kept, as it would have anyway.
+    }
+#endif
+}
+
+int givenBackBetweenStrokes() {
+    return s_givenBackBetweenStrokes.load();
 }
 
 std::int64_t estimateBytes(const BrushSettings& settings, QSize canvas) {

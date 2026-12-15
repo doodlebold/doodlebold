@@ -48,6 +48,7 @@ add_executable(doodlebold_unit_tests
   unit/test_view_text.cpp
   unit/test_cpu_cores.cpp
   unit/test_strokes_painting.cpp
+  unit/test_canvas_idle.cpp
   unit/test_selection.cpp
   unit/test_area_fill.cpp
   unit/test_document_selection.cpp
@@ -247,6 +248,12 @@ if(DOODLEBOLD_BUILD_BENCHES)
   add_executable(doodlebold_selection_pen_bench ui/selection_pen_bench.cpp)
   target_link_libraries(doodlebold_selection_pen_bench PRIVATE doodlebold_ui)
   doodlebold_set_warnings(doodlebold_selection_pen_bench)
+  add_executable(doodlebold_opacity_drag_bench ui/opacity_drag_bench.cpp)
+  target_link_libraries(doodlebold_opacity_drag_bench PRIVATE doodlebold_ui)
+  doodlebold_set_warnings(doodlebold_opacity_drag_bench)
+  add_executable(doodlebold_close_video_memory_probe ui/close_video_memory_probe.cpp)
+  target_link_libraries(doodlebold_close_video_memory_probe PRIVATE doodlebold_ui)
+  doodlebold_set_warnings(doodlebold_close_video_memory_probe)
 
 
   add_executable(doodlebold_big_canvas_bench unit/big_canvas_bench.cpp)

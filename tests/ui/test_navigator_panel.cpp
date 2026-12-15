@@ -1,5 +1,6 @@
 #include "core/document/Document.h"
 #include "core/input/TabletStats.h"
+#include "core/util/CanvasIdle.h"
 #include "core/view/ViewNavigator.h"
 #include "ui/CanvasView.h"
 #include "ui/Theme.h"
@@ -75,10 +76,14 @@ void paintRect(Document& doc, LayerId id, const QRect& r, const QColor& c) {
     doc.notifyPixelsChanged(id, r);
 }
 
+// How long a wait for the preview gives it, ms: a second, as before previews waited for the canvas to be idle, and that wait on top.
+// A 6000 px catch-up under the thread sanitizer ran past a second with the wait in it.
+constexpr qint64 kPreviewWithinMs = 1000 + canvas_idle::kQuietTime.count();
+
 template <typename F> bool waitUntil(F&& done) {
     QElapsedTimer t;
     t.start();
-    while (!done() && t.elapsed() < 1000) {
+    while (!done() && t.elapsed() < kPreviewWithinMs) {
         QCoreApplication::processEvents();
         QThread::msleep(5);
     }
@@ -452,7 +457,10 @@ TEST(NavigatorPanel, PreviewWaitsForTheStrokeToEnd) {
     r.settle();
     EXPECT_EQ(r.panel.previewPartialUpdates(), partials);
 
-    r.doc.setPainting(false);  // the canvas's composite catches up a slice at a time on the event loop, then the preview follows
+    r.doc.setPainting(false);
+    r.settle();
+    EXPECT_EQ(r.panel.previewPartialUpdates(), partials);  // nor at once at its end: the canvas is idle after the quiet time
+    // Then the canvas's composite catches up a slice at a time on the event loop, and the preview follows.
     // Waited for, as its neighbours wait: one turn of the event loop didn't always finish the catch-up (it failed once under ASan).
     ASSERT_TRUE(waitUntil([&] { return r.panel.previewPartialUpdates() > partials; }));
     EXPECT_EQ(r.panel.previewPartialUpdates(), partials + 1);
