@@ -57,17 +57,15 @@ QTime timeOfMs(int ms) {
     return QTime::fromMSecsSinceStartOfDay(ms);
 }
 
-QString stepText(int step) {
-    switch (step) {
-    case 1:
-        return AddVideoDialog::tr("Every one");
-    case 2:
-        return AddVideoDialog::tr("Every 2nd");
-    default:
-        return AddVideoDialog::tr("Every 3rd");
-    }
 }
 
+int AddVideoChoice::startBeat(const Animation& animation) const {
+    switch (at) {
+    case VideoAt::AnimationStart: return 0;
+    case VideoAt::AnimationEnd: return animation.totalBeats();
+    case VideoAt::Frame: return animation.startBeat(atFrame);
+    }
+    return 0;
 }
 
 AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, const Animation& animation, const QSize& canvas,
@@ -169,30 +167,34 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     rates->addStretch(1);
     addRow(tr("Frame rate"), rates);
 
-    std::vector<Choice> steps;
-    for (const int step : kSteps)
-        steps.push_back({stepText(step), step,
-                         step == 1 ? tr("A picture for every frame at the rate above.")
-                                   : tr("Fewer pictures to trace and to store: each is held for %1 beats, so the timing and the sound "
-                                        "stay the video's.")
-                                         .arg(step)});
-    auto* pictures = new QHBoxLayout;
-    pictures->setSpacing(Theme::kSpace1);  // one segmented choice, as the rates
-    m_steps = choiceRow(QStringLiteral("videoStep"), steps, pictures);
-    pictures->addStretch(1);
-    addRow(tr("Pictures"), pictures);
-
+    // Add at: the animation's start or end, or a frame typed in, the one you're on at first.
     m_addAt = new QComboBox(this);
     m_addAt->setObjectName(QStringLiteral("videoAddAt"));
-    for (int frame = 0; frame < m_frames; ++frame)
-        m_addAt->addItem(frameNumber(frame));
-    m_addAt->setCurrentIndex(std::min(m_currentFrame, m_frames - 1));
-    m_addAt->setToolTip(components::tipHtml(tr("Add at"), {}, tr("The frame the video's first picture goes under.")));
+    m_addAt->addItem(tr("Animation Start"), int(VideoAt::AnimationStart));
+    m_addAt->addItem(tr("Animation End"), int(VideoAt::AnimationEnd));
+    m_addAt->addItem(tr("Frame"), int(VideoAt::Frame));
+    m_addAt->setCurrentIndex(m_addAt->findData(int(VideoAt::Frame)));
+    m_addAt->setToolTip(components::tipHtml(tr("Add at"), {}, tr("Where the video's first picture goes: under the first frame, after "
+                                                                  "the last, or under the frame you pick.")));
+    m_addAtFrame = new QSpinBox(this);
+    m_addAtFrame->setObjectName(QStringLiteral("videoAddAtFrame"));
+    m_addAtFrame->setRange(1, m_frames);
+    m_addAtFrame->setValue(std::clamp(m_currentFrame + 1, 1, m_frames));
+    m_addAtOf = new QLabel(tr("of %1").arg(m_frames), this);
+    m_addAtOf->setObjectName(QStringLiteral("videoAddAtOf"));
     if (newCanvas) {
-        m_addAt->hide();
+        m_addAt->setCurrentIndex(m_addAt->findData(int(VideoAt::AnimationStart)));  // a new canvas has nothing before it
+        for (QWidget* w : {static_cast<QWidget*>(m_addAt), static_cast<QWidget*>(m_addAtFrame), static_cast<QWidget*>(m_addAtOf)})
+            w->hide();
     } else {
         auto* addAtRow = new QHBoxLayout;
+        addAtRow->setSpacing(Theme::comfortable::kControlGap);
         addAtRow->addWidget(m_addAt);
+        auto* frame = new QHBoxLayout;
+        frame->setSpacing(Theme::comfortable::kLabelGap);  // "of N" is the frame field's own label
+        frame->addWidget(m_addAtFrame);
+        frame->addWidget(m_addAtOf);
+        addAtRow->addLayout(frame);
         addAtRow->addStretch(1);
         addRow(tr("Add at"), addAtRow);
     }
@@ -241,7 +243,7 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     m_opacity = new QSlider(Qt::Horizontal, this);
     m_opacity->setObjectName(QStringLiteral("videoOpacity"));
     m_opacity->setRange(0, 100);
-    m_opacity->setValue(40);
+    m_opacity->setValue(AddVideoChoice::kDefaultOpacity);
     constexpr Theme::Px kOpacityWidth{220};  // px (component metric)
     m_opacity->setFixedWidth(kOpacityWidth);
     m_opacityText = new QLabel(this);
@@ -305,6 +307,7 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     connect(m_rates, &QButtonGroup::idClicked, this, &AddVideoDialog::update);
     connect(m_customRate, &QDoubleSpinBox::valueChanged, this, &AddVideoDialog::update);
     connect(m_opacity, &QSlider::valueChanged, this, &AddVideoDialog::update);
+    connect(m_addAt, &QComboBox::currentIndexChanged, this, &AddVideoDialog::update);  // the frame field shows only for Frame
     connect(m_lossless, &QAbstractButton::toggled, this, &AddVideoDialog::update);  // the estimate is for the pictures cached
     update();
     // Not to be stretched (feedback: "it should not be able to be stretched"): its width fixed, its height its contents'
@@ -383,7 +386,8 @@ AddVideoChoice AddVideoDialog::choice() const {
     AddVideoChoice c;
     c.follow = m_follow->isChecked();
     c.fps = c.follow ? pickedRate() : m_fps;
-    c.atFrame = m_addAt->currentIndex();
+    c.at = VideoAt(m_addAt->currentData().toInt());
+    c.atFrame = m_addAtFrame->value() - 1;
     const int startMs = m_spliceStart->time().msecsSinceStartOfDay();
     const int endMs = m_spliceEnd->time().msecsSinceStartOfDay();
     c.spliced = startMs > 0 || endMs < m_lengthMs;
@@ -392,7 +396,6 @@ AddVideoChoice AddVideoDialog::choice() const {
     c.opacity = m_opacity->value();
     c.keepSound = m_sound->isEnabled() && m_sound->isChecked();
     c.lossless = m_lossless->isChecked();
-    c.step = m_steps->checkedId();
     c.scale = m_scales->checkedId();
     return c;
 }
@@ -401,7 +404,6 @@ int AddVideoDialog::pictureCount() const {
     VideoReference v;
     v.seconds = choice().end - choice().start;
     v.fps = choice().fps;
-    v.step = choice().step;
     return v.pictureCount();
 }
 
@@ -456,11 +458,12 @@ void AddVideoDialog::update() {
         b->setEnabled(follow);
     m_customRate->setEnabled(follow && m_custom->isChecked());
     m_opacityText->setText(QStringLiteral("%1%").arg(m_opacity->value()));
-    const int step = choice().step;
-    QString frames = step == 1 ? tr("<b>%n frames</b> at %1 fps.", nullptr, pictureCount()).arg(rateText(choice().fps))
-                               : tr("<b>%n frames</b> at %1 fps, each held for %2 beats.", nullptr, pictureCount())
-                                     .arg(rateText(choice().fps))
-                                     .arg(step);
+    if (!m_addAt->isHidden()) {  // New from Video has no frames to pick
+        const bool atFrame = choice().at == VideoAt::Frame;
+        m_addAtFrame->setVisible(atFrame);
+        m_addAtOf->setVisible(atFrame);
+    }
+    QString frames = tr("<b>%n frames</b> at %1 fps.", nullptr, pictureCount()).arg(rateText(choice().fps));
     if (!follow)
         frames += QLatin1Char(' ') + tr("The video is sampled at your animation's rate.");
     const QString estimate = estimateText();

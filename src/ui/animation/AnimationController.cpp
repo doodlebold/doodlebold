@@ -587,7 +587,6 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file, Video
     }
     v.hasSound = info.value().hasSound;
     v.fps = choice->follow ? choice->fps : doc->animation().fps;
-    v.step = choice->step;
     v.scale = choice->scale;
     v.lossless = choice->lossless;
     // The video's pictures, read into the disk cache at the timeline's rate, become the frames of a drawn track: ordinary raster
@@ -604,7 +603,7 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file, Video
     spec.pictures = v.pictureCount();
     spec.step = v.step;
     spec.beats = v.beatCount();
-    spec.startBeat = doc->animation().startBeat(choice->atFrame);
+    spec.startBeat = choice->startBeat(doc->animation());
     spec.opacity = choice->opacity;
     spec.follow = choice->follow;
     spec.fps = v.fps;
