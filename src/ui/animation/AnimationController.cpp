@@ -558,7 +558,7 @@ bool AnimationController::addVideo() {
     return !file.isEmpty() && addVideoFile(m_doc, file);
 }
 
-bool AnimationController::addVideoFile(Document* doc, const QString& file) {
+bool AnimationController::addVideoFile(Document* doc, const QString& file, VideoInto into) {
     stop();
     const auto tools = m_tools(true);
     if (!tools)
@@ -572,7 +572,7 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file) {
         showError(tr("Add Video"), tr("“%1” could not be used.\n\n%2").arg(QFileInfo(file).fileName(), info.error()));
         return false;
     }
-    const auto choice = askAddVideo(file, info.value(), *tools, *doc);
+    const auto choice = askAddVideo(file, info.value(), *tools, *doc, into);
     if (!choice)
         return false;
     VideoReference v;
@@ -599,7 +599,7 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file) {
     spec.pictures = v.pictureCount();
     spec.step = v.step;
     spec.beats = v.beatCount();
-    spec.startBeat = choice->atCurrentFrame ? doc->animation().startBeat(doc->currentFrame()) : 0;
+    spec.startBeat = doc->animation().startBeat(choice->atFrame);
     spec.opacity = choice->opacity;
     spec.follow = choice->follow;
     spec.fps = v.fps;
@@ -687,7 +687,7 @@ bool AnimationController::newFromVideo() {
     emit documentCreated(doc);
     if (m_doc != doc)
         setDocument(doc);
-    addVideoFile(doc, file);
+    addVideoFile(doc, file, VideoInto::NewCanvas);
     return true;
 }
 
@@ -826,12 +826,12 @@ QString AnimationController::askVideoFile() {
 }
 
 std::optional<AddVideoChoice> AnimationController::askAddVideo(const QString& file, const VideoInfo& info, const FfmpegTools& tools,
-                                                               const Document& doc) {
+                                                               const Document& doc, VideoInto into) {
     VideoReference v;
     v.path = file;
     v.sourceSize = info.size;
     v.seconds = info.seconds;
-    AddVideoDialog dialog(QFileInfo(file).fileName(), info, doc.animation(), doc.size(), m_parent);
+    AddVideoDialog dialog(QFileInfo(file).fileName(), info, doc.animation(), doc.size(), m_parent, {}, into);
     dialog.estimateWith([tools, v, canvas = doc.size()]() -> std::optional<FrameCosts> {
         const std::vector<int> scales(std::begin(AddVideoDialog::kScales), std::end(AddVideoDialog::kScales));
         auto estimated = estimateFrameCosts(tools, v, canvas, scales);

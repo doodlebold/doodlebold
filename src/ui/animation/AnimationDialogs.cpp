@@ -6,6 +6,7 @@
 #include <QButtonGroup>
 #include <QCoreApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -60,7 +61,7 @@ QString stepText(int step) {
 }
 
 AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, const Animation& animation, const QSize& canvas,
-                               QWidget* parent, FrameCosts estimate)
+                               QWidget* parent, FrameCosts estimate, VideoInto into)
     : QDialog(parent), m_info(info), m_estimate(std::move(estimate)), m_frames(animation.frameCount()), m_fps(animation.fps),
       m_currentFrame(animation.currentFrame()) {
     setObjectName(QStringLiteral("addVideoDialog"));
@@ -71,7 +72,7 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     auto* title = new QLabel(tr("Add Video"), this);
     title->setFont(Theme::font(Theme::TextRole::Title));
     const QString sound = info.hasSound ? tr("with sound") : tr("no sound");
-    auto* about = new QLabel(tr("<b>%1</b> · %2 × %3 · %4 s · %5 fps · %6. It plays under your drawings and is never painted on.")
+    auto* about = new QLabel(tr("<b>%1</b> · %2 × %3 · %4 s · %5 fps · %6.")
                                  .arg(fileName.toHtmlEscaped())
                                  .arg(info.size.width())
                                  .arg(info.size.height())
@@ -92,25 +93,34 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
         ++row;
     };
 
-    m_follow = new QRadioButton(tr("Drawings follow the video"), this);
+    const bool newCanvas = into == VideoInto::NewCanvas;
+    m_follow = new QRadioButton(tr("Match my animation to the video"), this);
     m_follow->setObjectName(QStringLiteral("videoFollow"));
-    m_keep = new QRadioButton(tr("Keep my timing"), this);
+    m_keep = new QRadioButton(tr("Fit the video to my animation"), this);
     m_keep->setObjectName(QStringLiteral("videoKeepTiming"));
     // What each choice does is in its tip, so the dialog fits a small screen at a large UI size (1366 × 768 at 150 %).
     m_follow->setToolTip(components::tipHtml(
         m_follow->text(), {},
-        tr("One frame per video frame at the rate below. The timeline grows to the video's length; your %n frames keep their "
-           "places at the start.",
+        tr("Your animation switches to the frame rate below, and the current drawing track grows to the video's length, a frame "
+           "for each of its pictures. Your %n frames keep their places.",
            nullptr, m_frames)));
     m_keep->setToolTip(components::tipHtml(
         m_keep->text(), {},
-        tr("Stays at %1 fps and %n frames. The video plays under them at its own speed, as a reference.", nullptr, m_frames)
+        tr("Your animation keeps its %1 fps and its %n frames. The video is sampled at that rate, so it still plays at its real "
+           "speed.",
+           nullptr, m_frames)
             .arg(rateText(m_fps))));
-    auto* timing = new QVBoxLayout;
-    timing->setSpacing(Theme::comfortable::kRowGap);
-    timing->addWidget(m_follow);
-    timing->addWidget(m_keep);
-    addRow(tr("Timing"), timing);
+    // A new canvas has no timing of its own to keep: it always matches the video.
+    if (newCanvas) {
+        m_follow->hide();
+        m_keep->hide();
+    } else {
+        auto* timing = new QVBoxLayout;
+        timing->setSpacing(Theme::comfortable::kRowGap);
+        timing->addWidget(m_follow);
+        timing->addWidget(m_keep);
+        addRow(tr("Timing"), timing);
+    }
 
     m_rates = new QButtonGroup(this);
     auto* rates = new QHBoxLayout;
@@ -122,10 +132,10 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
         m_rates->addButton(b, id++);
         rates->addWidget(b);
     }
-    auto* source = choiceButton(tr("Source %1").arg(rateText(info.fps)), QStringLiteral("videoRateSource"), this);
-    source->setProperty("fps", info.fps);
-    m_rates->addButton(source, id++);
-    rates->addWidget(source);
+    m_source = choiceButton(tr("Source %1").arg(rateText(info.fps)), QStringLiteral("videoRateSource"), this);
+    m_source->setProperty("fps", info.fps);
+    m_rates->addButton(m_source, id++);
+    rates->addWidget(m_source);
     m_custom = choiceButton(tr("Custom"), QStringLiteral("videoRateCustom"), this);
     m_rates->addButton(m_custom, id++);
     rates->addWidget(m_custom);
@@ -152,17 +162,20 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     pictures->addStretch(1);
     addRow(tr("Pictures"), pictures);
 
-    m_fromFirst = choiceButton(tr("Frame 1"), QStringLiteral("videoStartFirst"), this);
-    m_fromCurrent = choiceButton(tr("This frame (%1)").arg(frameNumber(m_currentFrame)), QStringLiteral("videoStartCurrent"), this);
-    auto* starts = new QButtonGroup(this);
-    starts->addButton(m_fromFirst);
-    starts->addButton(m_fromCurrent);
-    m_fromFirst->setChecked(true);
-    auto* startRow = new QHBoxLayout;
-    startRow->addWidget(m_fromFirst);
-    startRow->addWidget(m_fromCurrent);
-    startRow->addStretch(1);
-    addRow(tr("Starts at"), startRow);
+    m_addAt = new QComboBox(this);
+    m_addAt->setObjectName(QStringLiteral("videoAddAt"));
+    for (int frame = 0; frame < m_frames; ++frame)
+        m_addAt->addItem(frameNumber(frame));
+    m_addAt->setCurrentIndex(std::min(m_currentFrame, m_frames - 1));
+    m_addAt->setToolTip(components::tipHtml(tr("Add at"), {}, tr("The frame the video's first picture goes under.")));
+    if (newCanvas) {
+        m_addAt->hide();
+    } else {
+        auto* addAtRow = new QHBoxLayout;
+        addAtRow->addWidget(m_addAt);
+        addAtRow->addStretch(1);
+        addRow(tr("Add at"), addAtRow);
+    }
 
     const QSize fit = fittedSize(info.size, canvas);
     const QString fitted = fit == info.size ? tr("The video's own size; the canvas keeps its size.")
@@ -229,9 +242,11 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     layout->addWidget(buttons);
 
     m_follow->setChecked(true);
-    setRate(m_fps);
-    for (QAbstractButton* b : {static_cast<QAbstractButton*>(m_follow), static_cast<QAbstractButton*>(m_keep)})
-        connect(b, &QAbstractButton::toggled, this, &AddVideoDialog::update);
+    if (newCanvas)
+        m_source->setChecked(true);  // the video's own rate, even where a button of the same rate comes first
+    else
+        showRate(m_fps);
+    connect(m_keep, &QAbstractButton::toggled, this, &AddVideoDialog::matchOrFit);
     connect(m_rates, &QButtonGroup::idClicked, this, &AddVideoDialog::update);
     connect(m_customRate, &QDoubleSpinBox::valueChanged, this, &AddVideoDialog::update);
     connect(m_opacity, &QSlider::valueChanged, this, &AddVideoDialog::update);
@@ -265,31 +280,48 @@ void AddVideoDialog::fitHeight() {
 
 void AddVideoDialog::setFollow(bool follow) {
     (follow ? m_follow : m_keep)->setChecked(true);
-    update();
 }
 
 void AddVideoDialog::setRate(double fps) {
+    showRate(fps);
+    update();
+}
+
+double AddVideoDialog::pickedRate() const {
+    if (m_custom->isChecked())
+        return m_customRate->value();
+    const QAbstractButton* b = m_rates->checkedButton();
+    return b ? b->property("fps").toDouble() : m_fps;
+}
+
+void AddVideoDialog::showRate(double fps) {
     for (QAbstractButton* b : m_rates->buttons())
         if (b != m_custom && std::abs(b->property("fps").toDouble() - fps) < 1e-6) {
             b->setChecked(true);
-            update();
             return;
         }
     m_custom->setChecked(true);
+    const QSignalBlocker block(m_customRate);  // its valueChanged would update() part way
     m_customRate->setValue(fps);
+}
+
+// Fit shows the animation's own rate in the rate row, greyed out, as the rate the video is sampled at; Match shows the rate picked
+// for it again.
+void AddVideoDialog::matchOrFit(bool fit) {
+    if (fit) {
+        m_matchRate = pickedRate();
+        showRate(m_fps);
+    } else {
+        showRate(m_matchRate);
+    }
     update();
 }
 
 AddVideoChoice AddVideoDialog::choice() const {
     AddVideoChoice c;
     c.follow = m_follow->isChecked();
-    if (!c.follow)
-        c.fps = m_fps;
-    else if (m_custom->isChecked())
-        c.fps = m_customRate->value();
-    else if (QAbstractButton* b = m_rates->checkedButton())
-        c.fps = b->property("fps").toDouble();
-    c.atCurrentFrame = m_fromCurrent->isChecked();
+    c.fps = c.follow ? pickedRate() : m_fps;
+    c.atFrame = m_addAt->currentIndex();
     c.opacity = m_opacity->value();
     c.keepSound = m_sound->isEnabled() && m_sound->isChecked();
     c.lossless = m_lossless->isChecked();
@@ -358,10 +390,12 @@ void AddVideoDialog::update() {
     m_customRate->setEnabled(follow && m_custom->isChecked());
     m_opacityText->setText(QStringLiteral("%1%").arg(m_opacity->value()));
     const int step = choice().step;
-    const QString frames = step == 1 ? tr("<b>%n frames</b> at %1 fps.", nullptr, pictureCount()).arg(rateText(choice().fps))
-                                     : tr("<b>%n frames</b> at %1 fps, each held for %2 beats.", nullptr, pictureCount())
-                                           .arg(rateText(choice().fps))
-                                           .arg(step);
+    QString frames = step == 1 ? tr("<b>%n frames</b> at %1 fps.", nullptr, pictureCount()).arg(rateText(choice().fps))
+                               : tr("<b>%n frames</b> at %1 fps, each held for %2 beats.", nullptr, pictureCount())
+                                     .arg(rateText(choice().fps))
+                                     .arg(step);
+    if (!follow)
+        frames += QLatin1Char(' ') + tr("The video is sampled at your animation's rate.");
     const QString estimate = estimateText();
     m_summary->setText(frames + QLatin1Char(' ') + (estimate.isEmpty() ? QString() : estimate + QLatin1Char(' ')) +
                        tr("The frames are cached on disk and only those near the one you draw on are kept in memory. The video "

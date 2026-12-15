@@ -13,6 +13,7 @@
 
 class QButtonGroup;
 class QCheckBox;
+class QComboBox;
 class QHBoxLayout;
 class QDoubleSpinBox;
 class QLabel;
@@ -25,9 +26,9 @@ namespace doodlebold {
 
 // What Add Video … settles.
 struct AddVideoChoice {
-    bool follow = true;       // Drawings follow the video: frames grow to its length at `fps`
+    bool follow = true;       // Match my animation to the video: the animation takes `fps`, its frames grow to the video's length
     double fps = 12.0;
-    bool atCurrentFrame = false;
+    int atFrame = 0;          // the frame its first picture goes under, from 0
     int opacity = 40;
     bool keepSound = true;
     bool lossless = false;
@@ -35,8 +36,15 @@ struct AddVideoChoice {
     int scale = VideoReference::kFullScale;    // VideoReference::scale, percent
 };
 
+// Where Add Video's dialog puts the video: in the canvas open, or in a new canvas made for it (New from Video), which always
+// matches the video's timing and has no frames to choose from.
+enum class VideoInto {
+    ThisCanvas,
+    NewCanvas
+};
+
 // Add Video …: how the video lines up with the frames, its rate, how many of its pictures are taken and at what size, where it
-// starts, its opacity, whether its sound becomes a sound clip, and how its pictures are cached; with what the frames are
+// goes, its opacity, whether its sound becomes a sound clip, and how its pictures are cached; with what the frames are
 // estimated to take on disk.
 class AddVideoDialog : public QDialog {
     Q_OBJECT
@@ -50,7 +58,7 @@ public:
     static constexpr int kScales[] = {VideoReference::kFullScale, 75, 50};
 
     AddVideoDialog(const QString& fileName, const VideoInfo& info, const Animation& animation, const QSize& canvas,
-                   QWidget* parent = nullptr, FrameCosts estimate = {});
+                   QWidget* parent = nullptr, FrameCosts estimate = {}, VideoInto into = VideoInto::ThisCanvas);
 
     AddVideoChoice choice() const;
     void setFollow(bool follow);
@@ -67,6 +75,9 @@ private:
     static constexpr Theme::Px kAddVideoWidth{600};  // component metric: the dialog's fixed width
     void fitHeight();
     void update();
+    double pickedRate() const;     // the rate the rate row shows
+    void showRate(double fps);     // checks its button, or Custom at it, without update()
+    void matchOrFit(bool fit);
     QString estimateText() const;
     struct Choice {
         QString text;
@@ -81,15 +92,16 @@ private:
     int m_frames;
     double m_fps;
     int m_currentFrame;
+    double m_matchRate = 0.0;  // the rate picked for Match, shown again when Fit is left
     QRadioButton* m_follow;
     QRadioButton* m_keep;
     QButtonGroup* m_rates;
+    QPushButton* m_source;
     QPushButton* m_custom;
     QDoubleSpinBox* m_customRate;
     QButtonGroup* m_steps;
     QButtonGroup* m_scales;
-    QPushButton* m_fromFirst;
-    QPushButton* m_fromCurrent;
+    QComboBox* m_addAt;
     QSlider* m_opacity;
     QLabel* m_opacityText;
     QCheckBox* m_sound;

@@ -24,6 +24,8 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QApplication>
 #include <QDialog>
 #include <QPointingDevice>
@@ -149,6 +151,7 @@ public:
     int keepAsked = 0;
     QString videoFile;
     std::optional<AddVideoChoice> videoChoice;
+    std::optional<VideoInto> videoInto;  // where the dialog was asked to put it
     QString exportPath;
     QStringList errors;
 
@@ -158,7 +161,9 @@ protected:
         return keepAnswer;
     }
     QString askVideoFile() override { return videoFile; }
-    std::optional<AddVideoChoice> askAddVideo(const QString&, const VideoInfo&, const FfmpegTools&, const Document&) override {
+    std::optional<AddVideoChoice> askAddVideo(const QString&, const VideoInfo&, const FfmpegTools&, const Document&,
+                                              VideoInto into) override {
+        videoInto = into;
         return videoChoice;
     }
     QString askExportPath(const QString&) override { return exportPath; }
@@ -428,7 +433,7 @@ TEST_F(TimelineUiTest, TheAddVideoDialogOffersTheTimingsRatesAndCache) {
     Animation a;
     AddVideoDialog dialog(QStringLiteral("walk-cycle.mp4"), info, a, QSize(2000, 1125));
     for (const char* name : {"videoFollow", "videoKeepTiming", "videoRate12", "videoRate15", "videoRate16", "videoRate24",
-                             "videoRateSource", "videoRateCustom", "videoStartFirst", "videoStartCurrent", "videoOpacity", "videoKeepSound",
+                             "videoRateSource", "videoRateCustom", "videoAddAt", "videoOpacity", "videoKeepSound",
                              "videoCacheJpeg", "videoCacheLossless", "addVideoButton"})
         EXPECT_TRUE(dialog.findChild<QWidget*>(QString::fromLatin1(name))) << name;
     dialog.setRate(16);
@@ -439,6 +444,115 @@ TEST_F(TimelineUiTest, TheAddVideoDialogOffersTheTimingsRatesAndCache) {
     EXPECT_TRUE(dialog.choice().keepSound);
     dialog.setFollow(false);
     EXPECT_DOUBLE_EQ(dialog.choice().fps, a.fps);  // keeps the animation's timing
+}
+
+// The owner's names for the two timings, with tips that say what each changes; the stale sentence about a video under the
+// drawings is gone, its pictures being ordinary layers.
+TEST_F(TimelineUiTest, TheAddVideoDialogNamesItsTimingsByWhatTheyChange) {
+    VideoInfo info;
+    info.size = QSize(1920, 1080);
+    info.fps = 30;
+    info.seconds = 9.4;
+    Animation a;
+    AddVideoDialog dialog(QStringLiteral("walk-cycle.mp4"), info, a, QSize(2000, 1125));
+    auto* match = dialog.findChild<QRadioButton*>(QStringLiteral("videoFollow"));
+    auto* fit = dialog.findChild<QRadioButton*>(QStringLiteral("videoKeepTiming"));
+    ASSERT_TRUE(match && fit);
+    EXPECT_EQ(match->text(), QStringLiteral("Match my animation to the video"));
+    EXPECT_EQ(fit->text(), QStringLiteral("Fit the video to my animation"));
+    EXPECT_TRUE(match->toolTip().contains(QStringLiteral("switches to the frame rate below")));
+    EXPECT_TRUE(match->toolTip().contains(QStringLiteral("current drawing track grows to the video's length")));
+    EXPECT_TRUE(fit->toolTip().contains(QStringLiteral("keeps its 12 fps")));
+    EXPECT_TRUE(fit->toolTip().contains(QStringLiteral("sampled at that rate, so it still plays at its real speed")));
+    for (const QLabel* label : dialog.findChildren<QLabel*>())
+        EXPECT_FALSE(label->text().contains(QStringLiteral("never painted on"))) << label->text().toStdString();
+}
+
+// Fit the video to my animation: the rate row shows the animation's rate chosen and greyed out, the rate the video is sampled
+// at, and Match shows the rate picked for it again.
+TEST_F(TimelineUiTest, FittingTheVideoShowsTheAnimationsRateGreyedOut) {
+    VideoInfo info;
+    info.size = QSize(1920, 1080);
+    info.fps = 30;
+    info.seconds = 2.0;
+    Animation a;  // 12 fps
+    AddVideoDialog dialog(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080));
+    const auto rate = [&](const char* name) { return dialog.findChild<QPushButton*>(QString::fromLatin1(name)); };
+    dialog.setRate(16);
+    dialog.setFollow(false);
+    EXPECT_TRUE(rate("videoRate12")->isChecked());
+    for (QPushButton* b : dialog.findChildren<QPushButton*>())
+        if (b->objectName().startsWith(QStringLiteral("videoRate")))
+            EXPECT_FALSE(b->isEnabled()) << b->objectName().toStdString();
+    EXPECT_DOUBLE_EQ(dialog.choice().fps, 12.0);
+    EXPECT_EQ(dialog.pictureCount(), 24);
+    EXPECT_TRUE(dialog.summary().contains(QStringLiteral("24 frames</b> at 12 fps")));
+    EXPECT_TRUE(dialog.summary().contains(QStringLiteral("sampled at your animation's rate")));
+    dialog.setFollow(true);
+    EXPECT_TRUE(rate("videoRate16")->isChecked());
+    EXPECT_TRUE(rate("videoRate16")->isEnabled());
+    EXPECT_DOUBLE_EQ(dialog.choice().fps, 16.0);
+    EXPECT_FALSE(dialog.summary().contains(QStringLiteral("sampled at")));
+    // A rate no button has: Custom, at it, greyed out too.
+    a.fps = 10;
+    AddVideoDialog other(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080));
+    other.setRate(24);
+    other.setFollow(false);
+    auto* custom = other.findChild<QDoubleSpinBox*>(QStringLiteral("videoCustomRate"));
+    EXPECT_TRUE(other.findChild<QPushButton*>(QStringLiteral("videoRateCustom"))->isChecked());
+    EXPECT_DOUBLE_EQ(custom->value(), 10.0);
+    EXPECT_FALSE(custom->isEnabled());
+    other.setFollow(true);
+    EXPECT_TRUE(other.findChild<QPushButton*>(QStringLiteral("videoRate24"))->isChecked());
+}
+
+// Add at: a choice of the animation's frames, the current one chosen.
+TEST_F(TimelineUiTest, TheAddVideoDialogAddsAtAFrameChosenFromTheAnimations) {
+    VideoInfo info;
+    info.size = QSize(1920, 1080);
+    info.fps = 24;
+    info.seconds = 2.0;
+    Document d(QSize(64, 48), Qt::white);
+    for (int i = 0; i < 4; ++i)
+        ASSERT_TRUE(d.newFrame());
+    ASSERT_TRUE(d.goToFrame(2));
+    AddVideoDialog dialog(QStringLiteral("walk.mp4"), info, d.animation(), QSize(64, 48));
+    auto* addAt = dialog.findChild<QComboBox*>(QStringLiteral("videoAddAt"));
+    ASSERT_TRUE(addAt);
+    ASSERT_EQ(addAt->count(), 5);
+    EXPECT_EQ(addAt->itemText(0), QStringLiteral("01"));
+    EXPECT_EQ(addAt->itemText(4), QStringLiteral("05"));
+    EXPECT_EQ(addAt->currentIndex(), 2);
+    EXPECT_EQ(dialog.choice().atFrame, 2);
+    addAt->setCurrentIndex(0);
+    EXPECT_EQ(dialog.choice().atFrame, 0);
+}
+
+// New from Video: the new canvas always matches the video, at its own rate unless another is picked; no timing to choose and no
+// frame to add at.
+TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
+    VideoInfo info;
+    info.size = QSize(1920, 1080);
+    info.fps = 24;  // a rate a button has too: Source is still the one chosen
+    info.seconds = 2.0;
+    Animation a;
+    AddVideoDialog dialog(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080), nullptr, {}, VideoInto::NewCanvas);
+    for (const char* name : {"videoFollow", "videoKeepTiming", "videoAddAt"})
+        EXPECT_TRUE(dialog.findChild<QWidget*>(QString::fromLatin1(name))->isHidden()) << name;
+    for (const QLabel* label : dialog.findChildren<QLabel*>())
+        EXPECT_TRUE(label->text() != QStringLiteral("Timing") && label->text() != QStringLiteral("Add at")) << label->text().toStdString();
+    EXPECT_TRUE(dialog.findChild<QPushButton*>(QStringLiteral("videoRateSource"))->isChecked());
+    EXPECT_FALSE(dialog.findChild<QPushButton*>(QStringLiteral("videoRate24"))->isChecked());
+    EXPECT_TRUE(dialog.choice().follow);
+    EXPECT_DOUBLE_EQ(dialog.choice().fps, 24.0);
+    EXPECT_EQ(dialog.choice().atFrame, 0);
+    dialog.setRate(12);
+    EXPECT_DOUBLE_EQ(dialog.choice().fps, 12.0);
+    // Add Video keeps both, at the animation's rate.
+    AddVideoDialog add(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080));
+    for (const char* name : {"videoFollow", "videoKeepTiming", "videoAddAt"})
+        EXPECT_FALSE(add.findChild<QWidget*>(QString::fromLatin1(name))->isHidden()) << name;
+    EXPECT_TRUE(add.findChild<QPushButton*>(QStringLiteral("videoRate12"))->isChecked());
 }
 
 TEST_F(TimelineUiTest, TheAddVideoDialogOffersFewerPicturesAndASmallerSizeWithWhatTheyTake) {
@@ -457,8 +571,6 @@ TEST_F(TimelineUiTest, TheAddVideoDialogOffersFewerPicturesAndASmallerSizeWithWh
     // What each choice does is its tip (the dialog has no room for hints on a small screen).
     EXPECT_TRUE(dialog.findChild<QPushButton*>(QStringLiteral("videoStep2"))->toolTip().contains(QStringLiteral("held for 2 beats")));
     EXPECT_TRUE(dialog.findChild<QPushButton*>(QStringLiteral("videoScale50"))->toolTip().contains(QStringLiteral("scaled up")));
-    EXPECT_TRUE(dialog.findChild<QRadioButton*>(QStringLiteral("videoFollow"))->toolTip().contains(QStringLiteral("One frame per")));
-    EXPECT_TRUE(dialog.findChild<QRadioButton*>(QStringLiteral("videoKeepTiming"))->toolTip().contains(QStringLiteral("Stays at")));
     dialog.setRate(24);
     EXPECT_EQ(dialog.choice().step, 1);  // every picture at its size, as before there was a choice
     EXPECT_EQ(dialog.choice().scale, 100);
@@ -533,6 +645,7 @@ TEST_F(TimelineUiTest, AVideoAddedOnThreesAtHalfSizeKeepsItsTimingAndSound) {
     choice.keepSound = true;
     rig.controller.videoChoice = choice;
     ASSERT_TRUE(rig.controller.addVideo()) << rig.controller.errors.join(QLatin1Char('\n')).toStdString();
+    EXPECT_EQ(rig.controller.videoInto, VideoInto::ThisCanvas);
     const Animation& a = rig.doc.animation();
     EXPECT_DOUBLE_EQ(a.fps, 12.0);
     const auto video = std::ranges::find_if(a.tracks, [](const AnimationTrack& t) { return t.name == QStringLiteral("pattern"); });
@@ -574,6 +687,7 @@ TEST_F(TimelineUiTest, AVideoGoesUnderTheFramesAndAnAnimationExportsAsAVideo) {
     choice.keepSound = false;
     rig.controller.videoChoice = choice;
     ASSERT_TRUE(rig.controller.newFromVideo());
+    EXPECT_EQ(rig.controller.videoInto, VideoInto::NewCanvas);
     ASSERT_TRUE(made);
     std::unique_ptr<Document> owned(made);
     EXPECT_EQ(made->size(), QSize(64, 48));
