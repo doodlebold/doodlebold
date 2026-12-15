@@ -1,6 +1,7 @@
 #include "CrashStack.h"
 #include "ScreenshotSupport.h"
 #include "core/document/Document.h"
+#include "core/paint/StrokeMemory.h"
 #include "core/input/TabletStats.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
@@ -202,6 +203,32 @@ TEST(DocumentTabs, CloseModifiedTabAsksAndHonoursAnswer) {
     EXPECT_TRUE(tabs.requestCloseTab(0));
     EXPECT_EQ(tabs.asked, 2);
     EXPECT_EQ(tabs.count(), 0);
+}
+
+// A closed canvas's memory is handed back to the system once it is gone: once for a tab closed, once for all of Close All (quitting
+// too), even when it stops at a canvas kept; nothing when nothing closed.
+TEST(DocumentTabs, ClosingGivesTheFreedMemoryBackOnceForEachClose) {
+    TestTabs tabs(nullptr);
+    for (int i = 0; i < 4; ++i)
+        tabs.addDocument(newDoc());
+    const int before = stroke_memory::givenBackBetweenStrokes();
+    EXPECT_TRUE(tabs.requestCloseTab(0));
+    EXPECT_EQ(stroke_memory::givenBackBetweenStrokes(), before + 1);
+
+    makeModified(tabs.canvasAt(2)->document());
+    tabs.answer = false;  // the third is kept: Close All stops there
+    EXPECT_FALSE(tabs.requestCloseAll());
+    EXPECT_EQ(tabs.count(), 1);
+    EXPECT_EQ(stroke_memory::givenBackBetweenStrokes(), before + 2);
+
+    EXPECT_FALSE(tabs.requestCloseTab(0));
+    EXPECT_FALSE(tabs.requestCloseAll());
+    EXPECT_EQ(stroke_memory::givenBackBetweenStrokes(), before + 2);
+
+    tabs.answer = true;
+    EXPECT_TRUE(tabs.requestCloseAll());
+    EXPECT_EQ(tabs.count(), 0);
+    EXPECT_EQ(stroke_memory::givenBackBetweenStrokes(), before + 3);
 }
 
 TEST(DocumentTabs, SaveAnswerSavesThenClosesAndAFailedSaveKeepsTheTab) {

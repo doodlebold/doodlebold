@@ -135,6 +135,7 @@ private:
     void place(QMdiSubWindow* window, const QSize& canvas);
     void keepInside(QMdiSubWindow* window);
     int indexOfWindow(const QMdiSubWindow* window) const;
+    void giveBackAfterClosing();
 
     TabletStats* m_stats;
     QMdiArea* m_area;
@@ -148,6 +149,9 @@ private:
     QWidget* m_timelinePanel = nullptr;
     QSplitter* m_timelineSplitter = nullptr;
     int m_timelineHeight = kDefaultTimelineHeight;
+    // Inside requestCloseAll, which gives the freed memory back once for all the canvases it closed, not once each.
+    bool m_closingAll = false;
+    bool m_closedAny = false;
     bool m_timelineShown = false;
 };
 
