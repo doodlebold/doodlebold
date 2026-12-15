@@ -174,6 +174,35 @@ void TrackHeaders::paintEvent(QPaintEvent*) {
         p.setBrush(Qt::NoBrush);
         p.drawRect(QRectF(trackRow(m_dropTrack)).adjusted(1, 1, -1, -1));
     }
+    if (m_raised) {
+        const double x = width() - Theme::kBorder / 2.0;  // inset by half its width, so all of it shows
+        p.setPen(QPen(Theme::color(Token::BorderStrong), Theme::kBorder));
+        p.drawLine(QPointF(x, 0), QPointF(x, height()));
+    }
+}
+
+// Raised, as narrow as the lanes leave them (the buttons keep to the right, the name shortens); beside the lanes, their width.
+void TrackHeaders::setRaised(bool raised) {
+    m_raised = raised;
+    if (raised)
+        setMinimumWidth(0);
+    else
+        setFixedWidth(kWidth);
+    update();
+}
+
+QColor TrackHeaders::labelGround(int label, bool current) {
+    const QColor over = track_labels::colour(label);
+    if (!over.isValid())
+        return {};
+    const QColor base = Theme::color(Token::Window);
+    const double share = current ? kLabelCurrentShare : kLabelShare;
+    const auto towards = [share](float from, float to) { return static_cast<float>(from + (to - from) * share); };
+    return QColor::fromRgbF(towards(base.redF(), over.redF()), towards(base.greenF(), over.greenF()), towards(base.blueF(), over.blueF()));
+}
+
+QColor TrackHeaders::inkOn(const QColor& ground) {
+    return Theme::color(ground.lightnessF() > kLightRow ? Token::Base : Token::Text);
 }
 
 // A row filling the track's slot, a line between it and the next; the current track's filled with the accent, as the mock's.
@@ -191,13 +220,7 @@ void TrackHeaders::paintRow(QPainter& p, int track) {
     // ground, stronger for the current track, which also has the accent's frame round it; a row without a label is the
     // panel's, or the accent for the current track, as before. A chosen track has the accent faintly over that.
     const QColor label = track_labels::colour(t ? t->label : 0);
-    const auto mixed = [](const QColor& base, const QColor& over, double share) {
-        const auto towards = [share](float from, float to) { return static_cast<float>(from + (to - from) * share); };
-        return QColor::fromRgbF(towards(base.redF(), over.redF()), towards(base.greenF(), over.greenF()),
-                                towards(base.blueF(), over.blueF()));
-    };
-    const QColor ground = label.isValid() ? mixed(Theme::color(Token::Window), label, current ? kLabelCurrentShare : kLabelShare)
-                                          : Theme::color(current ? Token::Accent : Token::Window);
+    const QColor ground = label.isValid() ? labelGround(t->label, current) : Theme::color(current ? Token::Accent : Token::Window);
     p.fillRect(row, ground);
     if (selected && !current) {
         QColor chosen = Theme::color(Token::Accent);

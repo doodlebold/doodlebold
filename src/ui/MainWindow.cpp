@@ -57,6 +57,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QDockWidget>
+#include <QMouseEvent>
 #include <QGraphicsOpacityEffect>
 #include <QFileInfo>
 #include <QOpenGLWidget>
@@ -228,6 +229,13 @@ void MainWindow::startFrameStore() {
     FrameStore::setShared(m_frameStore);
 }
 
+namespace {
+// A panel column dragged narrower than this share of its least width collapses to bars. Under its least width, so a drag that
+// only overshoots the least a little, to make the column as narrow as it goes, leaves it open; half of it, so the pointer
+// clearly asks for less than the column can be.
+constexpr double kCollapseShare = 0.5;
+}
+
 void MainWindow::buildPanels() {
     setDockOptions(QMainWindow::AnimatedDocks);  // without AllowTabbedDocks: panels are never tabbed
     m_navigator = new NavigatorPanel(this);
@@ -243,7 +251,14 @@ void MainWindow::buildPanels() {
     const auto dock = [this](QWidget* panel, const QString& title, const QString& name, const QString& id) {
         auto* d = new QDockWidget(title, this);
         d->setObjectName(name);
-        d->setWidget(new PanelCard(title, panel));
+        auto* card = new PanelCard(title, panel);
+        card->setCollapsible(true);
+        d->setWidget(card);
+        connect(card, &PanelCard::collapseRequested, this, [this, d] {
+            QDockWidget* top = columnTop(d);
+            collapseColumn(top, shownDockOf(top)->width());
+        });
+        connect(card, &PanelCard::openRequested, this, [this, d] { openColumn(columnTop(d)); });
         d->setTitleBarWidget(new QWidget(d));
         // Panels aren't dragged out of their place, tabbed or floated as windows of their own.
         d->setFeatures(QDockWidget::NoDockWidgetFeatures);
@@ -396,6 +411,10 @@ void MainWindow::startColumnDrag() {
     const bool leftAtEdge = dockWidgetArea(left) == Qt::LeftDockWidgetArea;
     QDockWidget* edge = leftAtEdge ? left : right;
     QDockWidget* inner = leftAtEdge ? right : left;
+    if (columnCollapsed(columnTop(edge))) {  // a bar keeps its width: › opens it
+        m_columnDrag = {};
+        return;
+    }
     int least = 0;
     for (QDockWidget* d : {m_navigatorDock, m_layersDock, m_colorDock, m_toolsDock})
         if (d->x() == edge->x() && d->isVisible() && !d->isFloating())
@@ -408,8 +427,119 @@ void MainWindow::dragColumnDivider(int dx) {
     const ColumnDrag& drag = m_columnDrag;
     if (!drag.edge)
         return;
+    if (drag.edgeWidth + drag.direction * dx < drag.least * kCollapseShare) {
+        QDockWidget* top = columnTop(drag.edge);
+        const int open = drag.edgeWidth;
+        m_columnDrag = {};  // the rest of this drag does nothing: › opens it again
+        collapseColumn(top, open);
+        return;
+    }
     resizeDocks({drag.edge, drag.inner}, {std::clamp(drag.edgeWidth + drag.direction * dx, drag.least, drag.most), drag.innerWidth},
                 Qt::Horizontal);
+}
+
+QDockWidget* MainWindow::columnTop(QDockWidget* d) const {
+    return d == m_layersDock ? m_navigatorDock : d == m_toolsDock ? m_colorDock : d;
+}
+
+std::vector<QDockWidget*> MainWindow::columnDocks(QDockWidget* top) const {
+    return top == m_navigatorDock ? std::vector<QDockWidget*>{m_navigatorDock, m_layersDock}
+                                  : std::vector<QDockWidget*>{m_colorDock, m_toolsDock};
+}
+
+// The column's dock that is shown, the top one first; the top one when neither is (its width is still the column's).
+QDockWidget* MainWindow::shownDockOf(QDockWidget* top) const {
+    for (QDockWidget* d : columnDocks(top))
+        if (d->isVisible())
+            return d;
+    return top;
+}
+
+bool MainWindow::columnCollapsed(QDockWidget* top) const {
+    return m_openWidths.contains(top);
+}
+
+int MainWindow::columnLeastWidth(QDockWidget* top) const {
+    int least = 0;
+    for (QDockWidget* d : columnDocks(top))
+        if (d->isVisible())
+            least = std::max(least, d->minimumSizeHint().width());
+    return least;
+}
+
+void MainWindow::collapseColumn(QDockWidget* top, int openWidth) {
+    if (columnCollapsed(top))
+        return;
+    m_openWidths.insert(top, openWidth);
+    for (QDockWidget* d : columnDocks(top))
+        static_cast<PanelCard*>(d->widget())->setCollapsed(true);
+    resizeDocks({shownDockOf(top)}, {PanelCard::collapsedWidth()}, Qt::Horizontal);
+    scheduleCardEdges();
+}
+
+void MainWindow::openColumn(QDockWidget* top) {
+    if (!columnCollapsed(top))
+        return;
+    const int width = m_openWidths.take(top);
+    for (QDockWidget* d : columnDocks(top))
+        static_cast<PanelCard*>(d->widget())->setCollapsed(false);
+    // Once the cards' sizes rule again: before that the dock is still held at the bar's width.
+    for (QDockWidget* d : columnDocks(top))
+        d->widget()->layout()->activate();
+    resizeDocks({shownDockOf(top)}, {width}, Qt::Horizontal);
+    scheduleCardEdges();
+}
+
+void MainWindow::openAllColumns() {
+    for (QDockWidget* top : {m_navigatorDock, m_colorDock})
+        openColumn(top);
+}
+
+// The open column whose edge faces the canvas across the gap at `pos` (Qt's line there), and which way a drag to the right
+// changes its width; none when `pos` isn't between a column and the canvas.
+QDockWidget* MainWindow::columnAtCanvasEdge(const QPoint& pos, int* direction) const {
+    // Qt's lines are the window's own; a press on a panel the panel left unused comes up to the window too.
+    if (childAt(pos))
+        return nullptr;
+    const QRect canvas = centralWidget()->geometry();
+    QDockWidget* found = nullptr;
+    int nearest = 0;
+    for (QDockWidget* top : {m_navigatorDock, m_colorDock}) {
+        QDockWidget* d = shownDockOf(top);
+        if (!d->isVisible() || d->isFloating() || columnCollapsed(top))
+            continue;
+        const QRect r = d->geometry();
+        const bool leftOf = r.right() < canvas.left() && pos.x() > r.right() && pos.x() <= canvas.left();
+        const bool rightOf = r.left() > canvas.right() && pos.x() < r.left() && pos.x() >= canvas.right();
+        if (!leftOf && !rightOf)
+            continue;
+        const int gap = leftOf ? pos.x() - r.right() : r.left() - pos.x();
+        if (!found || gap < nearest) {
+            found = top;
+            nearest = gap;
+            *direction = leftOf ? 1 : -1;
+        }
+    }
+    return found;
+}
+
+void MainWindow::followCanvasEdgeDrag(QEvent* e) {
+    const auto* mouse = static_cast<QMouseEvent*>(e);
+    const QPoint pos = mouse->position().toPoint();
+    if (e->type() == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
+        int direction = 1;
+        QDockWidget* top = columnAtCanvasEdge(pos, &direction);
+        m_canvasEdgeDrag =
+            top ? CanvasEdgeDrag{top, shownDockOf(top)->width(), columnLeastWidth(top), pos.x(), direction} : CanvasEdgeDrag{};
+    } else if (e->type() == QEvent::MouseMove && m_canvasEdgeDrag.top && (mouse->buttons() & Qt::LeftButton)) {
+        const CanvasEdgeDrag drag = m_canvasEdgeDrag;
+        if (drag.width + drag.direction * (pos.x() - drag.pressX) < drag.least * kCollapseShare) {
+            m_canvasEdgeDrag = {};
+            collapseColumn(drag.top, drag.width);
+        }
+    } else if (e->type() == QEvent::MouseButtonRelease) {
+        m_canvasEdgeDrag = {};
+    }
 }
 
 void MainWindow::applyTurn(transform::Turn turn) {
@@ -907,6 +1037,9 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* e) {
     }
     if (watched == this && e->type() == QEvent::MouseButtonPress && isStuckPanelGap(static_cast<QMouseEvent*>(e)->position().toPoint()))
         return true;
+    if (watched == this &&
+        (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseMove || e->type() == QEvent::MouseButtonRelease))
+        followCanvasEdgeDrag(e);
     if (watched == this && e->type() == QEvent::MouseButtonPress)
         m_panelLineHeld = true;
     if (watched == this && e->type() == QEvent::MouseButtonRelease) {
@@ -1029,6 +1162,10 @@ const QString kLayoutMaximizedKey = QStringLiteral("maximized");  // in the layo
 const QString kGeometryKey = QStringLiteral("layout/geometry");      // sizes, kept for each UI size (layoutKey)
 const QString kStateKey = QStringLiteral("layout/state");
 const QString kNavigatorHeightKey = QStringLiteral("layout/navigatorHeight");
+// A collapsed column's width when open, by its top dock's name; none while it is open.
+QString openWidthKey(const QDockWidget* top) {
+    return QStringLiteral("layout/collapsedOpenWidth/") + top->objectName();
+}
 
 bool partOfLayout(const QString& id) {
     return id.startsWith(QLatin1String("window.show.")) || id == QLatin1String("window.colorToolRight") ||
@@ -1058,6 +1195,12 @@ void MainWindow::saveLayout() {
         m_navigatorHeight = m_navigatorDock->height();  // with its card's edge gap, as it is shown
     if (m_navigatorHeight > 0)
         s.setValue(layoutKey(kNavigatorHeightKey), m_navigatorHeight);
+    for (QDockWidget* top : {m_navigatorDock, m_colorDock}) {
+        if (columnCollapsed(top))
+            s.setValue(layoutKey(openWidthKey(top)), m_openWidths.value(top));
+        else
+            s.remove(layoutKey(openWidthKey(top)));
+    }
     s.beginGroup(QStringLiteral("layout"));
     s.setValue(kLayoutMaximizedKey, isMaximized());
     for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it)
@@ -1092,6 +1235,13 @@ void MainWindow::restoreLayout() {
         const bool shown = m_quickBar && !m_quickBar->isHidden();
         if (inToolBarArea)
             removeToolBar(m_quickBar);
+        // The collapsed columns' cards are bars before the sizes come back, or Qt would widen them to the panels' least width.
+        for (QDockWidget* top : {m_navigatorDock, m_colorDock})
+            if (const int open = s.value(layoutKey(openWidthKey(top)), 0).toInt(); open > 0 && !columnCollapsed(top)) {
+                m_openWidths.insert(top, open);
+                for (QDockWidget* d : columnDocks(top))
+                    static_cast<PanelCard*>(d->widget())->setCollapsed(true);
+            }
         if (restoreState(st, kLayoutVersion)) {
             ++m_arrangement;  // the sizes are the user's: arrangeDocks's second pass must not replace them
             // None in a layout saved before there was one: the restored height stands, kept from the next drag or close.

@@ -186,6 +186,7 @@ add_library(doodlebold_ui STATIC
   ui/animation/SoundPlayback.cpp ui/animation/SoundPlayback.h
   ui/animation/TimelinePanel.cpp ui/animation/TimelinePanel.h
   ui/animation/TrackHeaders.cpp ui/animation/TrackHeaders.h
+  ui/animation/FoldedTrackHeaders.cpp ui/animation/FoldedTrackHeaders.h
   ui/animation/TimeRuler.cpp ui/animation/TimeRuler.h
   ui/animation/TrackLabels.h
   ui/animation/TimelineTitleButtons.cpp ui/animation/TimelineTitleButtons.h

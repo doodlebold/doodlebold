@@ -12,6 +12,7 @@
 
 class QAbstractButton;
 class QBoxLayout;
+class QGridLayout;
 class QAction;
 class QLabel;
 class QMenu;
@@ -30,6 +31,7 @@ class Document;
 class FrameStrip;
 class TimeRuler;
 class TrackHeaders;
+class FoldedTrackHeaders;
 
 // The timeline under the canvases: it shows the current canvas's frames.
 // - Top, left to right: the Timeline menu (Hide Timeline, Keep Only This Frame), undo and redo, the Frame menu (Add Frame,
@@ -51,6 +53,11 @@ public:
     Document* document() const { return m_doc.data(); }
     FrameStrip* strip() const { return m_strip; }
     TrackHeaders* headers() const { return m_headers; }
+    FoldedTrackHeaders* foldedHeaders() const { return m_folded; }
+    // In a timeline too narrow for the track headers, they are folded to a strip; » opens them over the lanes.
+    bool headersFolded() const { return m_headersFolded; }
+    bool headersOpenOverLanes() const;
+    void openHeadersOverLanes(bool open);
     TimeRuler* ruler() const { return m_ruler; }
     std::vector<int> selectedFrames() const;
     void setPlaying(bool playing);
@@ -101,6 +108,7 @@ signals:
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
@@ -131,6 +139,11 @@ private:
     QPushButton* makeButton(const QString& text, const char* name, const QString& tip);
     void syncButtons();
     void syncTrackBar();
+    void goToTrack(int track);
+    void stepFrame(int step);
+    void foldHeaders(bool folded);
+    void placeHeadersOverLanes();
+    bool closesHeadersOverLanes(QObject* watched, QEvent* event);
     void syncRange();
     void setPlayRange();
     void showFrameMenu(int frame, const QPoint& globalPos);
@@ -146,6 +159,11 @@ private:
     QPointer<Document> m_doc;
     FrameStrip* m_strip;
     TrackHeaders* m_headers;
+    FoldedTrackHeaders* m_folded;
+    QToolButton* m_unfold = nullptr;  // » over the folded headers
+    QObject* m_headersCloser = nullptr;  // on the application while they are open over the lanes
+    QGridLayout* m_lanes = nullptr;
+    bool m_headersFolded = false;
     TimeRuler* m_ruler = nullptr;
     QScrollArea* m_scroll;
     QToolButton* m_undo = nullptr;

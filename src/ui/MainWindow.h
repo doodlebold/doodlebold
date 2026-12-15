@@ -255,6 +255,25 @@ private:
     void placeColumnDivider();
     void startColumnDrag();
     void dragColumnDivider(int dx);
+    // A panel column dragged below a share of its least width (the gap between the columns, or Qt's line at the canvas) or
+    // whose card's ‹ is clicked collapses whole: each card its own bar (PanelCard::setCollapsed). A bar's › opens the column
+    // at the width it had. A column is named by its top dock, the navigator's or the colour's.
+    QDockWidget* columnTop(QDockWidget* d) const;
+    std::vector<QDockWidget*> columnDocks(QDockWidget* top) const;
+    QDockWidget* shownDockOf(QDockWidget* top) const;
+    bool columnCollapsed(QDockWidget* top) const;
+    int columnLeastWidth(QDockWidget* top) const;
+    void collapseColumn(QDockWidget* top, int openWidth);
+    void openColumn(QDockWidget* top);
+    void openAllColumns();
+    // Qt's line between a column and the canvas: a press on it starts a drag that collapses the column below its share.
+    struct CanvasEdgeDrag {
+        QDockWidget* top = nullptr;
+        int width = 0, least = 0, pressX = 0;
+        int direction = 1;  // what moving right does to the column's width
+    };
+    QDockWidget* columnAtCanvasEdge(const QPoint& pos, int* direction) const;
+    void followCanvasEdgeDrag(QEvent* e);
     // Whether a point is on the gap between two panels of a column that neither panel's height lets move, such as under the
     // Color card with only its circle. Qt gives every gap a resize cursor and a drag; these get neither.
     bool isStuckPanelGap(const QPoint& pos) const;
@@ -336,6 +355,8 @@ private:
     int m_arrangement = 0;  // an arrangement's second pass is dropped once a later one or a restored layout has replaced it
     ColumnDivider* m_columnDivider = nullptr;
     ColumnDrag m_columnDrag;
+    CanvasEdgeDrag m_canvasEdgeDrag;
+    QHash<QDockWidget*, int> m_openWidths;  // a collapsed column's width when open, by its top dock
     int m_navigatorHeight = 0;  // what keepNavigatorHeight gives the navigator; 0 until there is one
     bool m_panelLineHeld = false;  // a press on the window (a line between panels) not released yet: the user is resizing
     QDockWidget* m_toolsDock = nullptr;

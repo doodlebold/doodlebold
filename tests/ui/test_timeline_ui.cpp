@@ -18,6 +18,7 @@
 #include "ui/animation/TimelinePanel.h"
 #include "ui/animation/TimelineTitleButtons.h"
 #include "ui/animation/TimeRuler.h"
+#include "ui/animation/FoldedTrackHeaders.h"
 #include "ui/animation/TrackHeaders.h"
 #include "ui/animation/TrackLabels.h"
 #include "core/animation/AnimationOps.h"
@@ -3777,4 +3778,230 @@ TEST_F(TimelineUiTest, TheFrameCommandsActOnEveryTracksSelectedFrames) {
     EXPECT_EQ(count(upper), 1) << "Clear Track";
     EXPECT_EQ(count(0), 3);
     EXPECT_EQ(doc->undoStack()->count(), before + 1);
+}
+
+// On a new canvas, which has no animation yet, Duplicate Frame makes the second frame, whichever way it comes: Canvas › Duplicate
+// Frame with the timeline hidden and shown, the timeline's Frame › Duplicate and Shift+D with the timeline used last. The last two
+// said "There is no such frame." before: they look for the chosen frames on every track before the first track was made.
+TEST_F(TimelineUiTest, DuplicateFrameOnANewCanvasMakesTheSecondFrame) {
+    QStringList refusals;
+    QObject::connect(window->animation(), &AnimationController::refused, [&](const QString& why) { refusals << why; });
+    const auto newCanvas = [&] {
+        window->newDocument();
+        settle();
+        doc = window->tabs()->currentDocument();
+        ASSERT_TRUE(doc->animation().tracks.empty()) << "no animation until a frame command";
+    };
+    command("canvas.duplicateFrame")->trigger();  // the window's first canvas, the timeline hidden
+    settle();
+    EXPECT_EQ(doc->frameCount(), 2);
+
+    newCanvas();
+    showTimeline();
+    command("canvas.duplicateFrame")->trigger();
+    settle();
+    EXPECT_EQ(doc->frameCount(), 2);
+
+    newCanvas();
+    showTimeline();
+    click(strip(), strip()->cellRect(0).center());  // its one frame chosen, the timeline used last
+    settle();
+    command("canvas.duplicateFrame")->trigger();
+    settle();
+    EXPECT_EQ(doc->frameCount(), 2);
+
+    newCanvas();
+    showTimeline();
+    use(panel(), "timelineDuplicate");
+    settle();
+    EXPECT_EQ(doc->frameCount(), 2);
+    EXPECT_EQ(doc->undoStack()->count(), 1) << "one step";
+
+    newCanvas();
+    showTimeline();
+    click(strip(), strip()->cellRect(0).center());
+    settle();
+    command("layer.copy")->trigger();  // Shift+D, the timeline used last: the frames' Duplicate
+    settle();
+    EXPECT_EQ(doc->frameCount(), 2);
+    EXPECT_TRUE(refusals.isEmpty()) << refusals.join(QLatin1Char('\n')).toStdString();
+}
+
+// A timeline narrower than twice the track headers' width folds them to a strip of each track's colour and initial, instead of
+// hiding them; » opens the full headers over the lanes, and » again, Esc or a press elsewhere closes them. A chip makes its track
+// the current one.
+TEST(TimelineFoldedHeaders, ANarrowTimelineFoldsTheHeadersToAStripThatOpensOverTheLanes) {
+    ControllerRig rig;
+    Document& doc = rig.doc;
+    ASSERT_TRUE(doc.newFrame());
+    const std::vector<std::pair<QString, int>> tracks{
+        {QStringLiteral("Background"), 1}, {QStringLiteral("Body"), 3}, {QStringLiteral("Face"), 5}, {QStringLiteral("Effects"), 7}};
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        if (i > 0)
+            ASSERT_TRUE(doc.addTrack());
+        const int t = doc.animation().currentTrack;
+        ASSERT_TRUE(doc.renameTrack(t, tracks[i].first));
+        ASSERT_TRUE(doc.setTrackLabel(t, tracks[i].second));
+    }
+    TimelinePanel& panel = rig.panel;
+    panel.show();
+    const int narrowest = 2 * TrackHeaders::kWidth;  // the width under which the headers vanished before
+    panel.resize(narrowest, test::px(360));
+    settle();
+    EXPECT_FALSE(panel.headersFolded());
+    EXPECT_TRUE(panel.headers()->isVisible());
+    EXPECT_FALSE(panel.foldedHeaders()->isVisible());
+
+    panel.resize(narrowest - 1, test::px(360));
+    settle();
+    ASSERT_TRUE(panel.headersFolded());
+    EXPECT_FALSE(panel.headers()->isVisible());
+    EXPECT_TRUE(panel.foldedHeaders()->isVisible());
+    EXPECT_EQ(panel.foldedHeaders()->width(), FoldedTrackHeaders::kWidth);
+    QAbstractButton* unfold = panel.button(QStringLiteral("timelineUnfoldHeaders"));
+    ASSERT_TRUE(unfold);
+    EXPECT_TRUE(unfold->isVisible());
+    EXPECT_FALSE(panel.findChild<QWidget*>(QStringLiteral("timelineTrackBar"))->isVisible());
+    for (int t = 0; t < doc.animation().trackCount(); ++t)
+        EXPECT_FALSE(panel.foldedHeaders()->chipRect(t).isEmpty()) << t;
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round3_folded_headers")));
+
+    // A chip makes its track the current one.
+    click(panel.foldedHeaders(), panel.foldedHeaders()->chipRect(1).center());
+    settle();
+    EXPECT_EQ(doc.animation().currentTrack, 1);
+
+    // » opens the full headers over the lanes' left side, as wide as beside them.
+    click(unfold, unfold->rect().center());
+    settle();
+    ASSERT_TRUE(panel.headersOpenOverLanes());
+    EXPECT_EQ(unfold->text(), QStringLiteral("«"));
+    QScrollArea* lanes = panel.findChild<QScrollArea*>(QStringLiteral("timelineScroll"));
+    EXPECT_EQ(panel.headers()->geometry(), QRect(lanes->geometry().topLeft(), QSize(TrackHeaders::kWidth, lanes->height())));
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round3_folded_headers_open")));
+    // Its rows are the headers': a click on one makes that track current, and they stay open.
+    click(panel.headers(), panel.headers()->trackRow(2).center());
+    settle();
+    EXPECT_EQ(doc.animation().currentTrack, 2);
+    EXPECT_TRUE(panel.headersOpenOverLanes());
+    click(unfold, unfold->rect().center());
+    settle();
+    EXPECT_FALSE(panel.headersOpenOverLanes());
+    EXPECT_EQ(unfold->text(), QStringLiteral("»"));
+
+    click(unfold, unfold->rect().center());
+    settle();
+    ASSERT_TRUE(panel.headersOpenOverLanes());
+    panel.headers()->setFocus();
+    QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QCoreApplication::sendEvent(panel.headers(), &esc);
+    EXPECT_FALSE(panel.headersOpenOverLanes());
+
+    click(unfold, unfold->rect().center());
+    settle();
+    ASSERT_TRUE(panel.headersOpenOverLanes());
+    click(panel.strip(), QPoint(panel.strip()->width() - 2, 2));  // the lanes past the headers
+    settle();
+    EXPECT_FALSE(panel.headersOpenOverLanes());
+
+    // At the narrowest timeline (about 190 px in the narrowest window) the headers opened over the lanes fit in them, their
+    // buttons inside the panel.
+    panel.resize(test::px(190), test::px(360));
+    settle();
+    click(unfold, unfold->rect().center());
+    settle();
+    ASSERT_TRUE(panel.headersOpenOverLanes());
+    EXPECT_LE(panel.headers()->geometry().right(), lanes->geometry().right());
+    for (int t = 0; t < doc.animation().trackCount(); ++t) {
+        const QRect row = panel.headers()->trackRow(t);
+        for (const QRect& part : {panel.headers()->eyeRect(row), panel.headers()->lockRect(row), panel.headers()->chevronRect(row)})
+            EXPECT_TRUE(panel.headers()->rect().contains(part)) << t;
+    }
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round3_folded_headers_open_narrowest")));
+    click(unfold, unfold->rect().center());
+    settle();
+
+    // Wide enough again: the headers are back beside the lanes.
+    panel.resize(narrowest, test::px(360));
+    settle();
+    EXPECT_FALSE(panel.headersFolded());
+    EXPECT_TRUE(panel.headers()->isVisible());
+    EXPECT_FALSE(panel.foldedHeaders()->isVisible());
+    EXPECT_FALSE(unfold->isVisible());
+    EXPECT_EQ(panel.headers()->geometry().right() + 1, lanes->geometry().left());
+}
+
+// With the timeline holding the keyboard, Left and Right step a frame back and forward, as , and . do; the lanes don't scroll
+// with them. Shift with them still moves the selection's edge, and on the canvas they are its own.
+TEST_F(TimelineUiTest, LeftAndRightStepFramesWhileTheTimelineHasTheKeyboard) {
+    showTimeline();
+    frames(4);
+    click(strip(), strip()->cellRect(1).center());
+    settle();
+    ASSERT_EQ(QApplication::focusWidget(), strip());
+    const auto press = [](QWidget* to, int key, Qt::KeyboardModifiers mods = {}) {
+        for (const QEvent::Type type : {QEvent::ShortcutOverride, QEvent::KeyPress}) {
+            QKeyEvent e(type, key, mods);
+            QCoreApplication::sendEvent(to, &e);
+        }
+        settle();
+    };
+    const int scrolled = panel()->findChild<QScrollArea*>(QStringLiteral("timelineScroll"))->horizontalScrollBar()->value();
+    press(strip(), Qt::Key_Right);
+    EXPECT_EQ(doc->currentFrame(), 2);
+    press(strip(), Qt::Key_Right);
+    EXPECT_EQ(doc->currentFrame(), 3);
+    press(strip(), Qt::Key_Left);
+    EXPECT_EQ(doc->currentFrame(), 2);
+    EXPECT_EQ(panel()->findChild<QScrollArea*>(QStringLiteral("timelineScroll"))->horizontalScrollBar()->value(), scrolled);
+
+    // The track headers' rows, with the keyboard, too.
+    panel()->headers()->setFocus();
+    settle();
+    press(panel()->headers(), Qt::Key_Left);
+    EXPECT_EQ(doc->currentFrame(), 1);
+
+    // Shift+Right grows the selection; the playhead stays.
+    strip()->setFocus();
+    click(strip(), strip()->cellRect(1).center());
+    press(strip(), Qt::Key_Right, Qt::ShiftModifier);
+    EXPECT_EQ(doc->currentFrame(), 1);
+    EXPECT_EQ(strip()->selectedCells().size(), 2u);
+
+    // The canvas's keyboard: Left is the canvas's (it scrolls), not a frame.
+    CanvasView* canvas = window->tabs()->currentCanvas();
+    canvas->setFocus();
+    click(canvas, canvas->rect().center());
+    settle();
+    press(canvas, Qt::Key_Left);
+    EXPECT_EQ(doc->currentFrame(), 1);
+}
+
+// In the window: the headers opened over the lanes leave the rest of the window's wheel alone (Ctrl+wheel over the canvas doesn't
+// zoom the timeline), and widening the timeline while they are open closes them and puts them back beside the lanes.
+TEST_F(TimelineUiTest, TheHeadersOpenOverTheLanesLeaveTheWindowsWheelAlone) {
+    showTimeline();
+    window->resize(test::px(800), window->height());  // a narrow window
+    settle();
+    ASSERT_TRUE(panel()->headersFolded());
+    QAbstractButton* unfold = panel()->button(QStringLiteral("timelineUnfoldHeaders"));
+    unfold->click();
+    ASSERT_TRUE(panel()->headersOpenOverLanes());
+    CanvasView* canvas = window->tabs()->currentCanvas();
+    const int beatWidth = strip()->beatWidth();
+    wheel(canvas, canvas->rect().center(), 120, Qt::ControlModifier);
+    settle();
+    EXPECT_EQ(strip()->beatWidth(), beatWidth);
+
+    unfold->click();
+    unfold->click();
+    ASSERT_TRUE(panel()->headersOpenOverLanes());
+    window->resize(test::px(1400), window->height());
+    settle();
+    EXPECT_FALSE(panel()->headersFolded());
+    EXPECT_FALSE(unfold->isChecked());
+    EXPECT_TRUE(panel()->headers()->isVisible());
+    wheel(canvas, canvas->rect().center(), 120, Qt::ControlModifier);
+    settle();
+    EXPECT_EQ(strip()->beatWidth(), beatWidth);
 }

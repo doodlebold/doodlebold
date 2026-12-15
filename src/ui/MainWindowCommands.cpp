@@ -618,6 +618,7 @@ void MainWindow::resetPanelLayout() {
     for (const char* id : {"window.show.navigatorPanel", "window.show.colorPanel", "window.show.toolPanel", "window.show.layerPanel"})
         if (QAction* shown = command(QString::fromLatin1(id)))
             shown->setChecked(true);
+    openAllColumns();
     m_docksArranged = false;  // the first sizes, not the ones the panels have now
     arrangeDocks();
 }
