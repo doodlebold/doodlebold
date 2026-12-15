@@ -1,6 +1,7 @@
 #include "ScreenshotSupport.h"
 #include "ui/ColumnDivider.h"
 #include "ui/MainWindow.h"
+#include "ui/PanelCard.h"
 #include "ui/Theme.h"
 #include "ui/panels/ColorPanel.h"
 
@@ -76,6 +77,28 @@ protected:
         EXPECT_EQ(dock("navigatorDock")->width(), dock("layersDock")->width());
         EXPECT_EQ(dock("colorDock")->width(), dock("toolsDock")->width());
     }
+    PanelCard* card(const char* name) const { return static_cast<PanelCard*>(dock(name)->widget()); }
+    void clickAt(QWidget* w, QPoint pos) {
+        for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            const Qt::MouseButtons held = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::MouseButtons(Qt::LeftButton);
+            QMouseEvent e(type, QPointF(pos), QPointF(w->mapToGlobal(pos)), Qt::LeftButton, held, Qt::NoModifier);
+            QApplication::sendEvent(w, &e);
+        }
+        settle();
+    }
+    // Both cards of a column are bars, the column as wide as one.
+    void expectCollapsed(const char* top, const char* bottom) {
+        EXPECT_TRUE(card(top)->isCollapsed());
+        EXPECT_TRUE(card(bottom)->isCollapsed());
+        EXPECT_EQ(width(top), PanelCard::collapsedWidth());
+        EXPECT_EQ(width(bottom), PanelCard::collapsedWidth());
+    }
+    void expectOpen(const char* top, const char* bottom, int columnWidth) {
+        EXPECT_FALSE(card(top)->isCollapsed());
+        EXPECT_FALSE(card(bottom)->isCollapsed());
+        EXPECT_EQ(width(top), columnWidth);
+        EXPECT_EQ(width(bottom), columnWidth);
+    }
     QTemporaryDir settingsDir;
     std::unique_ptr<MainWindow> window;
 };
@@ -97,8 +120,9 @@ TEST_F(PanelDividerTest, DraggingTheGapLeftGivesTheRoomBackAndStopsAtTheColumnsL
     dragGapBy(-50);
     EXPECT_EQ(width("navigatorDock"), navigator + 70);
     EXPECT_EQ(canvasWidth(), canvas - 70);
-    dragGapBy(-500);
     const int least = std::max(dock("navigatorDock")->minimumSizeHint().width(), dock("layersDock")->minimumSizeHint().width());
+    // Past the least width, but not so far that it collapses (DraggingAColumnFarPastItsLeastWidthCollapsesItToBars).
+    dragGapBy(-(width("navigatorDock") - least) - least / 4);
     EXPECT_EQ(width("navigatorDock"), least);
     EXPECT_EQ(width("colorDock"), color);
     expectColumnsDoNotOverlap();
@@ -209,4 +233,80 @@ TEST_F(PanelDividerTest, TheLineBetweenNavigatorAndLayersTradesTheirHeightsAndLe
     EXPECT_EQ(dock("navigatorDock")->height(), navigator.height() + 60);
     EXPECT_EQ(dock("layersDock")->height(), layers.height() - 60);
     EXPECT_EQ(width("navigatorDock"), navigator.width());
+}
+
+// A column dragged by the gap far past its least width (under half of it) collapses whole, each card its own bar; the canvas
+// takes the room. A bar's › opens the column at the width it had.
+TEST_F(PanelDividerTest, DraggingAColumnFarPastItsLeastWidthCollapsesItToBars) {
+    dragGapBy(40);
+    const int navigator = width("navigatorDock"), color = width("colorDock"), canvas = canvasWidth();
+    dragGapBy(-navigator);
+    expectCollapsed("navigatorDock", "layersDock");
+    EXPECT_EQ(width("colorDock"), color);
+    EXPECT_EQ(canvasWidth(), canvas + navigator - PanelCard::collapsedWidth());
+    EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("round3_collapsed_navigator_column")));
+    clickAt(card("layersDock"), card("layersDock")->barRect().center());
+    expectOpen("navigatorDock", "layersDock", navigator);
+    EXPECT_EQ(width("colorDock"), color);
+    EXPECT_EQ(canvasWidth(), canvas);
+}
+
+// Qt's line between the colour column and the canvas, dragged far past the column's least width, collapses that column.
+TEST_F(PanelDividerTest, DraggingTheLineAtTheCanvasFarPastTheLeastWidthCollapsesThatColumn) {
+    const int color = width("colorDock"), navigator = width("navigatorDock");
+    const QRect tools = dock("toolsDock")->geometry();
+    const QPoint line((tools.right() + window->centralWidget()->geometry().left()) / 2 + 1, tools.center().y());
+    ASSERT_EQ(window->childAt(line), nullptr) << "Qt's own line, on the window";
+    drag(line, line - QPoint(color, 0));
+    expectCollapsed("colorDock", "toolsDock");
+    EXPECT_EQ(width("navigatorDock"), navigator);
+    clickAt(card("colorDock"), card("colorDock")->barRect().center());
+    expectOpen("colorDock", "toolsDock", color);
+}
+
+// ‹ on a card's title collapses its column; a bar's › opens it.
+TEST_F(PanelDividerTest, TheChevronOnACardsTitleCollapsesItsColumn) {
+    const int color = width("colorDock");
+    ASSERT_FALSE(card("toolsDock")->collapseRect().isEmpty());
+    clickAt(card("toolsDock"), card("toolsDock")->collapseRect().center());
+    expectCollapsed("colorDock", "toolsDock");
+    EXPECT_TRUE(card("toolsDock")->collapseRect().isEmpty());
+    EXPECT_FALSE(card("navigatorDock")->isCollapsed());
+    clickAt(card("colorDock"), card("colorDock")->barRect().center());
+    expectOpen("colorDock", "toolsDock", color);
+}
+
+// A collapsed column is kept with the layout: it comes back collapsed after a restart and opens at the width it had then; the
+// columns moved to the other side keep it collapsed; Reset Panel Layout opens it.
+TEST_F(PanelDividerTest, ACollapsedColumnIsKeptWithTheLayout) {
+    dragGapBy(30);
+    const int navigator = width("navigatorDock");
+    clickAt(card("navigatorDock"), card("navigatorDock")->collapseRect().center());
+    expectCollapsed("navigatorDock", "layersDock");
+    window->close();
+    window.reset();
+    open();
+    expectCollapsed("navigatorDock", "layersDock");
+    window->command(QStringLiteral("window.navigatorLayerRight"))->setChecked(true);
+    settle();
+    expectCollapsed("navigatorDock", "layersDock");
+    window->command(QStringLiteral("window.navigatorLayerRight"))->setChecked(false);
+    settle();
+    clickAt(card("navigatorDock"), card("navigatorDock")->barRect().center());
+    expectOpen("navigatorDock", "layersDock", navigator);
+
+    clickAt(card("navigatorDock"), card("navigatorDock")->collapseRect().center());
+    window->close();
+    window.reset();
+    open();
+    expectCollapsed("navigatorDock", "layersDock");
+    window->command(QStringLiteral("window.resetPanelLayout"))->trigger();
+    settle();
+    EXPECT_FALSE(card("navigatorDock")->isCollapsed());
+    EXPECT_FALSE(card("layersDock")->isCollapsed());
+    EXPECT_GT(width("navigatorDock"), PanelCard::collapsedWidth());
+    window->close();
+    window.reset();
+    open();
+    EXPECT_FALSE(card("navigatorDock")->isCollapsed()) << "open after the reset, as it was left";
 }
