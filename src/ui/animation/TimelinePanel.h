@@ -150,7 +150,7 @@ private:
     QScrollArea* m_scroll;
     QToolButton* m_undo = nullptr;
     QToolButton* m_redo = nullptr;
-    QToolButton* m_play = nullptr;      // the top bar's Play, with its menu
+    QToolButton* m_play = nullptr;  // the top bar's Play, with its menu
     QToolButton* m_playBottom = nullptr;
     QAction* m_duplicate = nullptr;
     QAction* m_holdFrame = nullptr;
@@ -166,11 +166,11 @@ private:
     QSlider* m_onionStrength = nullptr;
     QSlider* m_laneHeight = nullptr;
     QSlider* m_zoom = nullptr;
-    QWidget* m_side = nullptr;      // + Add Track
+    QWidget* m_side = nullptr;  // + Add Track
     QBoxLayout* m_bottomRows = nullptr;  // the bottom bar: its halves side by side, or one over the other
     QWidget* m_bottomLeft = nullptr;
     QWidget* m_bottomRight = nullptr;
-    QList<QWidget*> m_secondary;    // hidden in a narrow timeline (resizeEvent)
+    QList<QWidget*> m_secondary;  // hidden in a narrow timeline (resizeEvent)
     QWidget* m_trackBar = nullptr;
     QToolButton* m_trackEye = nullptr;
     QToolButton* m_trackLock = nullptr;

@@ -1454,8 +1454,7 @@ std::vector<FrameCell> cleanedCells(const DocumentState& s, std::vector<FrameCel
     std::ranges::sort(cells);
     cells.erase(std::ranges::unique(cells).begin(), cells.end());
     std::erase_if(cells, [&](const FrameCell& c) {
-        return !isFramesTrack(s, c.track) || c.frame < 0 ||
-               c.frame >= s.animation.tracks[static_cast<std::size_t>(c.track)].frameCount();
+        return !isFramesTrack(s, c.track) || c.frame < 0 || c.frame >= s.animation.tracks[static_cast<std::size_t>(c.track)].frameCount();
     });
     return cells;
 }

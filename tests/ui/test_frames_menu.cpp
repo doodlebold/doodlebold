@@ -629,11 +629,11 @@ namespace {
 // Every command off while several frames are selected (decided 2026-12-14 and 2026-12-15): the Frames menu's one-layer
 // commands, Selection's, Edit's two drawn on one frame, and the layer commands that are only keys.
 constexpr const char* kOffWithSeveralFrames[] = {
-    "layer.newNormal",      "layer.newFolder",       "layer.copy",          "layer.delete",        "layer.fill",
-    "layer.rasterize",      "layer.transferDown",    "layer.transform",     "selection.all",       "selection.deselect",
-    "selection.invert",     "selection.dilate",      "selection.erode",     "selection.dilate1",   "selection.erode1",
-    "selection.show",       "edit.copyBounds",       "edit.pasteKeep",      "layer.forward",       "layer.backward",
-    "layer.toFront",        "layer.toBack",          "layer.selectForward", "layer.selectBackward", "layer.selectMask"};
+    "layer.newNormal",  "layer.newFolder",    "layer.copy",          "layer.delete",         "layer.fill",
+    "layer.rasterize",  "layer.transferDown", "layer.transform",     "selection.all",        "selection.deselect",
+    "selection.invert", "selection.dilate",   "selection.erode",     "selection.dilate1",    "selection.erode1",
+    "selection.show",   "edit.copyBounds",    "edit.pasteKeep",      "layer.forward",        "layer.backward",
+    "layer.toFront",    "layer.toBack",       "layer.selectForward", "layer.selectBackward", "layer.selectMask"};
 
 // A key no command has by default, for the commands that have none, so each can be pressed.
 constexpr QKeyCombination kSpareKey{Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier, Qt::Key_F9};
@@ -814,8 +814,9 @@ TEST_F(FramesMenuTest, EverySelectedFrameOfEveryTrackCounts) {
     answer(asked, false);
     command("layer.flatten")->trigger();
     settle();
-    EXPECT_EQ(asked, QStringLiteral("Change 3 selected frames?\nFlatten Image will change frames 2 to 4 of %1. You can undo it in one step.")
-                         .arg(upperName));
+    EXPECT_EQ(asked,
+              QStringLiteral("Change 3 selected frames?\nFlatten Image will change frames 2 to 4 of %1. You can undo it in one step.")
+                  .arg(upperName));
 
     // Frame 2 of the lower track added: both tracks' frames named, the top track's first, and changed in one step.
     click(strip(), strip()->cellRect(0, 1).center(), Qt::ControlModifier);

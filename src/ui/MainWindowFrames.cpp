@@ -57,7 +57,7 @@ const QString kBulkChange = QStringLiteral("layer.bulkChange");
 constexpr const char* kOneFrameEditCommands[] = {"edit.copyBounds", "edit.pasteKeep"};
 // The layer commands that are only keys (Ctrl+[ and the rest, the mask's toggle), off while several frames are selected: they
 // change the current frame's layers, which the greyed Layers panel no longer offers (decided 2026-12-15).
-constexpr const char* kLayerKeyCommands[] = {"layer.forward",       "layer.backward",       "layer.toFront", "layer.toBack",
+constexpr const char* kLayerKeyCommands[] = {"layer.forward",       "layer.backward",       "layer.toFront",   "layer.toBack",
                                              "layer.selectForward", "layer.selectBackward", "layer.selectMask"};
 
 bool listed(const QString& id, const auto& ids) {
