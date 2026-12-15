@@ -51,7 +51,7 @@ constexpr Entry kTimelapse[] = {
 constexpr Entry kFile[] = {
     cmd("file.new", "New…", "Ctrl+N"),
     cmd("file.canvasFromClipboard", "New from Clipboard", "Ctrl+B"),
-    cmd("file.newFromVideo", "New from Video…"),
+    cmd("file.newFromVideo", "New from File…"),
     sep(),
     cmd("file.open", "Open…", "Ctrl+O"),
     {Kind::Submenu, "file.recent", "Open Recent", {}, nullptr, 0},  // filled when it opens: the recent files, 1 … 9, 0

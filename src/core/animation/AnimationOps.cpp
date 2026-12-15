@@ -1364,6 +1364,8 @@ EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, cons
     ensureFrames(s);
     Animation& a = s.animation;
     const int beats = spec.beats > 0 ? spec.beats : spec.pictures * spec.step;
+    if (spec.loop)
+        a.loop = *spec.loop;
     if (spec.follow) {
         a.fps = std::clamp(spec.fps, Animation::kMinFps, Animation::kMaxFps);
         growTrackTo(s, currentTrack(s), spec.startBeat + beats);
@@ -1383,7 +1385,8 @@ EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, cons
     const std::shared_ptr<FrameStore> store = FrameStore::shared();
     for (int i = 0; i < spec.pictures; ++i) {
         t.frames.push_back(pictureFrame(s, picture(i), QStringLiteral("%1 · %2").arg(spec.pictureName).arg(i + 1), spec.opacity));
-        t.frames.back().hold = std::clamp(beats - i * spec.step, 1, spec.step);
+        t.frames.back().hold = i < std::ssize(spec.holds) ? std::clamp(spec.holds[std::size_t(i)], 1, AnimationFrame::kMaxHold)
+                                                          : std::clamp(beats - i * spec.step, 1, spec.step);
         if (store)
             store->waitForJobsAtMost(FrameStore::kJobsAhead);  // into the store as it is made, no faster than it packs
         if (progress && !progress(i + 1, spec.pictures))
@@ -1399,32 +1402,6 @@ EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, cons
         if (auto added = addSound(s, *spec.sound); !added)  // on a sound track of its own, under the video's
             return EditResult<int>::failure(added.error());
     return a.indexOfTrack(trackId);
-}
-
-EditResult<> picturesAsOnlyTrack(DocumentState& s, const QString& name, const QString& pictureName, const std::vector<int>& holds,
-                                 const std::function<QImage(int)>& picture, const FrameProgress& progress) {
-    const int pictures = static_cast<int>(holds.size());
-    if (pictures > file_limits::kMaxLayers)
-        return Failure::failure(EditError::TooManyLayers);
-    Animation& a = s.animation;
-    AnimationTrack t = makeTrack(s);
-    t.name = name;
-    const std::shared_ptr<FrameStore> store = FrameStore::shared();
-    for (int i = 0; i < pictures; ++i) {
-        t.frames.push_back(pictureFrame(s, picture(i), QStringLiteral("%1 · %2").arg(pictureName).arg(i + 1), AnimationTrack::kFullOpacity));
-        t.frames.back().hold = std::clamp(holds[static_cast<std::size_t>(i)], 1, AnimationFrame::kMaxHold);
-        if (store)
-            store->waitForJobsAtMost(FrameStore::kJobsAhead);
-        if (progress && !progress(i + 1, pictures))
-            return Failure::failure(EditError::Cancelled);
-    }
-    if (t.frames.empty())
-        t.frames.push_back(blankFrame(s));
-    a.tracks = {std::move(t)};
-    a.currentTrack = 0;
-    a.beat = 0;
-    install(s);
-    return {};
 }
 
 namespace {

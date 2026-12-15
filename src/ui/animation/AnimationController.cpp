@@ -615,6 +615,13 @@ bool AnimationController::addVideo() {
 
 bool AnimationController::addVideoFile(Document* doc, const QString& file, VideoInto into) {
     stop();
+    if (gifPictureCount(file) > 0) {  // read by Doodlebold's own reader, not FFmpeg
+        const std::optional<GifInfo> info = readGif(file, tr("Add Video"));
+        if (!info)
+            return false;
+        const auto choice = askAddGif(file, *info, doc->animation(), doc->size(), into);
+        return choice && putInGif(doc, file, *info, *choice, into);
+    }
     const auto tools = m_tools(true);
     if (!tools)
         return false;
@@ -726,10 +733,86 @@ bool AnimationController::readVideoPictures(const VideoFrames& pictures, const F
     return true;
 }
 
-bool AnimationController::newFromVideo() {
-    const QString file = askVideoFile();
-    if (file.isEmpty())
+std::optional<GifInfo> AnimationController::readGif(const QString& file, const QString& title) {
+    Result<GifInfo, QString> info = Result<GifInfo, QString>::failure({});
+    {
+        WaitCursor wait;
+        info = readGifInfo(file);
+    }
+    if (!info) {
+        showError(title, tr("“%1” could not be used.\n\n%2").arg(QFileInfo(file).fileName(), info.error()));
+        return std::nullopt;
+    }
+    return info.value();
+}
+
+// A GIF's new canvas is made only once the dialog is answered: Cancel (File › Open on a GIF too) opens nothing.
+bool AnimationController::newFromGif(const QString& file) {
+    stop();
+    const std::optional<GifInfo> info = readGif(file, tr("New from File"));
+    if (!info)
         return false;
+    const auto choice = askAddGif(file, *info, Animation{}, info->size, VideoInto::NewCanvas);
+    if (!choice)
+        return false;
+    auto* doc = new Document(info->size, Qt::white);
+    doc->setSourceName(QFileInfo(file).completeBaseName());
+    emit documentCreated(doc);
+    if (m_doc != doc)
+        setDocument(doc);
+    putInGif(doc, file, *info, *choice, VideoInto::NewCanvas);
+    return true;
+}
+
+bool AnimationController::putInGif(Document* doc, const QString& file, const GifInfo& info, const AddVideoChoice& choice,
+                                   VideoInto into) {
+    const double fps = choice.follow ? choice.fps : doc->animation().fps;
+    const std::vector<GifFrame> frames = gifFrames(info, fps);
+    VideoReference v;
+    v.sourceSize = info.size;
+    v.scale = choice.scale;
+    const QSize readSize = pictureSize(v, doc->size());
+    animation_ops::PictureTrack spec;
+    spec.name = QFileInfo(file).completeBaseName();
+    spec.pictureName = QFileInfo(file).fileName();
+    spec.pictures = static_cast<int>(frames.size());
+    for (const GifFrame& f : frames) {
+        spec.holds.push_back(f.hold);
+        spec.beats += f.hold;
+    }
+    spec.startBeat = choice.startBeat(doc->animation());
+    spec.opacity = choice.opacity;
+    spec.follow = choice.follow;
+    spec.fps = fps;
+    if (into == VideoInto::NewCanvas)
+        spec.loop = choice.loop;
+    GifPictureReader reader(file, info);
+    const auto picture = [&](int frame) {
+        const QImage read = reader.picture(frames[static_cast<std::size_t>(frame)].picture);
+        return read.isNull() ? read
+                             : pictureOnCanvas(read.size() == readSize ? read : read.scaled(readSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation),
+                                               doc->size());
+    };
+    const EditResult<> added = withFrameProgress(
+        m_parent, into == VideoInto::NewCanvas ? tr("New from File") : tr("Add Video"), tr("Adding the GIF's %1 frames"), spec.pictures,
+        [&](const Document::FrameProgress& progress) {
+            const EditResult<int> made = doc->addPictureTrack(spec, picture, progress);
+            return made ? EditResult<>{} : EditResult<>::failure(made.error());
+        });
+    report(added);
+    if (added)
+        setTimelineShown(doc, true);
+    return added.ok();
+}
+
+bool AnimationController::newFromFile() {
+    const QString file = askVideoFile();
+    return !file.isEmpty() && newFromFile(file);
+}
+
+bool AnimationController::newFromFile(const QString& file) {
+    if (gifPictureCount(file) > 0)
+        return newFromGif(file);
     const auto tools = m_tools(true);
     if (!tools)
         return false;
@@ -739,7 +822,7 @@ bool AnimationController::newFromVideo() {
         info = probeVideo(*tools, file);
     }
     if (!info) {
-        showError(tr("New from Video"), tr("“%1” could not be used.\n\n%2").arg(QFileInfo(file).fileName(), info.error()));
+        showError(tr("New from File"), tr("“%1” could not be used.\n\n%2").arg(QFileInfo(file).fileName(), info.error()));
         return false;
     }
     auto* doc = new Document(info.value().size, Qt::white);
@@ -970,8 +1053,25 @@ bool AnimationController::confirmKeepOnly(int frameCount, int currentFrame) {
 }
 
 QString AnimationController::askVideoFile() {
-    return QFileDialog::getOpenFileName(m_parent, tr("Choose a Video"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation),
-                                        tr("Videos (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.gif);;All files (*)"));
+    return QFileDialog::getOpenFileName(m_parent, tr("Choose a Video or GIF"),
+                                        QStandardPaths::writableLocation(QStandardPaths::MoviesLocation),
+                                        tr("Videos and GIFs (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.gif);;All files (*)"));
+}
+
+std::optional<AddVideoChoice> AnimationController::askAddGif(const QString& file, const GifInfo& info, const Animation& animation,
+                                                             const QSize& canvas, VideoInto into) {
+    VideoInfo shown;
+    shown.size = info.size;
+    shown.fps = gifFrameRate(info);
+    shown.seconds = info.seconds();
+    AddVideoDialog dialog(QFileInfo(file).fileName(), shown, animation, canvas, m_parent, {}, into, &info);
+    dialog.estimateWith([file, info, canvas]() -> std::optional<FrameCosts> {
+        const std::vector<int> scales(std::begin(AddVideoDialog::kScales), std::end(AddVideoDialog::kScales));
+        return estimateGifFrameCosts(file, info, canvas, scales);
+    });
+    if (dialog.exec() != QDialog::Accepted)
+        return std::nullopt;
+    return dialog.choice();
 }
 
 std::optional<AddVideoChoice> AnimationController::askAddVideo(const QString& file, const VideoInfo& info, const FfmpegTools& tools,

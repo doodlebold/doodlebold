@@ -1,10 +1,7 @@
 #pragma once
 
 #include "core/animation/Animation.h"
-#include "core/animation/AnimationOps.h"
 #include "core/animation/AnimationVideo.h"
-#include "core/document/DocumentContent.h"
-#include "core/document/EditError.h"
 #include "core/ffmpeg/Ffmpeg.h"
 #include "core/util/Result.h"
 
@@ -13,13 +10,15 @@
 #include <QString>
 
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace doodlebold {
 
-// ---- Opening a GIF (Open GIF): read with Qt's GIF reader, each picture composed by it into a whole one.
+// ---- Opening a GIF (New from File, File › Open, Add Video): its pictures composed whole, as browsers show them, then made frames
+// as a video's pictures are.
 
-// What Open GIF tells before its pictures become frames.
+// What the dialog tells before a GIF's pictures become frames.
 struct GifInfo {
     QSize size;
     std::vector<int> delaysMs;  // each picture's, as Qt reads them (0 and 1/100 s read as 100 ms, as browsers show them)
@@ -27,6 +26,7 @@ struct GifInfo {
 
     int pictureCount() const { return static_cast<int>(delaysMs.size()); }
     int totalMs() const;
+    double seconds() const;
     bool loops() const { return loopCount != 0; }
 };
 
@@ -35,28 +35,43 @@ int gifPictureCount(const QString& path);
 // Every picture read once, for its delay: what the dialog shows.
 Result<GifInfo, QString> readGifInfo(const QString& path);
 
-enum class GifTiming {
-    OwnDelays,     // the GIF's own: each picture held for as many beats as its delay lasts
-    OneFrameEach,  // every picture one beat
-};
 // The GIF's own rate: a beat as long as its shortest delay, within the timeline's rates. Where delays one hundredth longer than the
 // shortest come too, they count as the same beat (a rate whose beat isn't whole hundredths alternates them): the beat is their
 // mean, and a rate within a quarter of a whole one is taken as it.
 double gifFrameRate(const GifInfo& info);
-// Each picture's hold in beats at `fps`. With the GIF's own timing a picture ends at the beat nearest its end in the GIF, so the
-// holds' rounding never adds up along the animation; at least one beat each, at most a hand-set hold's longest.
-std::vector<int> gifHolds(const GifInfo& info, GifTiming timing, double fps);
-
-struct GifOpenChoice {
-    GifTiming timing = GifTiming::OwnDelays;
-    double fps = 12.0;
-    bool loop = true;
+// The GIF at `fps`, as a video is read at a rate: its length kept, as many beats as fit in it (VideoReference::beatCount), each the
+// picture showing at the beat's middle. Below the GIF's own rate pictures are skipped, above it they repeat.
+std::vector<int> gifBeatPictures(const GifInfo& info, double fps);
+// How many of the GIF's pictures no beat shows at `fps`.
+int gifPicturesSkipped(const GifInfo& info, double fps);
+// The frames the GIF makes at `fps`: a picture on several beats in a row (a long delay, or a rate above the GIF's own) is one frame
+// held for them (decided 2026-12-15), split only past a hold's longest (AnimationFrame::kMaxHold).
+struct GifFrame {
+    int picture = 0;
+    int hold = 1;
 };
-// The canvas a GIF opens as: its size, one track named after the file, a frame for each picture holding it as its one raster
-// layer, at `choice`'s rate and loop, the timeline shown. Each picture is read as its frame is made, never all at once. Cancelled
-// if `progress` says stop; TooManyLayers past the file's layer limit.
-EditResult<DocumentContent> gifContent(const QString& path, const GifInfo& info, const GifOpenChoice& choice,
-                                       const animation_ops::FrameProgress& progress = {});
+std::vector<GifFrame> gifFrames(const GifInfo& info, double fps);
+
+// A GIF's pictures, whole: composed as browsers show them (an area cleared to the background, and what a partial first picture
+// leaves, come out clear), or by Qt's reader alone where the file's blocks can't be followed. Read forward only, one at a time.
+class GifPictureReader {
+public:
+    GifPictureReader(const QString& path, const GifInfo& info);
+    ~GifPictureReader();
+    GifPictureReader(const GifPictureReader&) = delete;
+    GifPictureReader& operator=(const GifPictureReader&) = delete;
+    // Picture `index` (from 0), at the GIF's size; null past the last. Indices are asked for in order, a repeat costing nothing.
+    QImage picture(int index);
+
+private:
+    struct Reading;
+    std::unique_ptr<Reading> m_reading;
+};
+
+// What a frame of the GIF's pictures takes on disk, at each of `scales` (percent, VideoReference::scale), fitted into `canvas`: as
+// Add Video's estimate for a video (estimateFrameCosts), from a few of the GIF's own pictures; jpeg and lossless the same, as a
+// GIF's pictures aren't cached. Blocking.
+FrameCosts estimateGifFrameCosts(const QString& path, const GifInfo& info, const QSize& canvas, const std::vector<int>& scales);
 
 // ---- Export GIF: the frames' pictures written as PNG files, a palette made from them, then the GIF, by FFmpeg.
 

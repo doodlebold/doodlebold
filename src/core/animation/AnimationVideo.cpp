@@ -361,6 +361,10 @@ std::vector<FrameCost> sampleCosts(const FfmpegTools& tools, const VideoReferenc
 
 }
 
+FrameCost pictureFrameCost(const QImage& picture, const QSize& canvas) {
+    return frameCostOf(picture, canvas);
+}
+
 Result<FrameCosts, QString> estimateFrameCosts(const FfmpegTools& tools, const VideoReference& video, const QSize& canvas,
                                                const std::vector<int>& scales) {
     using R = Result<FrameCosts, QString>;

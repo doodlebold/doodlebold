@@ -53,12 +53,13 @@ struct AddVideoChoice {
     bool keepSound = true;
     bool lossless = false;
     int scale = VideoReference::kFullScale;    // VideoReference::scale, percent
+    bool loop = true;         // a GIF's new canvas: whether it plays in a loop, at first as the GIF does
 
     // The beat of `animation` the video's first picture goes under.
     int startBeat(const Animation& animation) const;
 };
 
-// Where Add Video's dialog puts the video: in the canvas open, or in a new canvas made for it (New from Video), which always
+// Where Add Video's dialog puts the video: in the canvas open, or in a new canvas made for it (New from File), which always
 // matches the video's timing and has no frames to choose from.
 enum class VideoInto {
     ThisCanvas,
@@ -72,12 +73,17 @@ class AddVideoDialog : public QDialog {
     Q_OBJECT
 public:
     static constexpr double kRates[] = {12.0, 15.0, 16.0, 24.0};
+    // A GIF's, as the approved round 4 mock offers them: 16 left out, so "GIF's own N", longer than "Source N", fits the row.
+    static constexpr double kGifRates[] = {12.0, 15.0, 24.0};
     // Percent of the size fitted into the canvas. At 50 % a picture has a quarter of the pixels, scaled up softer; below that a
     // 1080p video's details go, which tracing needs.
     static constexpr int kScales[] = {VideoReference::kFullScale, 75, 50};
 
+    // `gif`: the file is a GIF, read by Doodlebold's own reader: its rate is "GIF's own", and it has no sound, no splice and no
+    // cache; a new canvas of it has a Loop row and no Opacity.
     AddVideoDialog(const QString& fileName, const VideoInfo& info, const Animation& animation, const QSize& canvas,
-                   QWidget* parent = nullptr, FrameCosts estimate = {}, VideoInto into = VideoInto::ThisCanvas);
+                   QWidget* parent = nullptr, FrameCosts estimate = {}, VideoInto into = VideoInto::ThisCanvas,
+                   const GifInfo* gif = nullptr);
 
     AddVideoChoice choice() const;
     void setFollow(bool follow);
@@ -93,6 +99,9 @@ private:
     // px: its width, as its least width was before it was fixed; room for the video's name and the choices on a line.
     static constexpr Theme::Px kAddVideoWidth{600};  // component metric: the dialog's fixed width
     void fitHeight();
+    void reserveSummaryHeight();
+    QString framesText(int frames, double fps, int skipped, int leastHold, int mostHold, bool fitted) const;
+    QString estimateSentence(const QString& whileWorking, const QString& inFile) const;
     void update();
     double pickedRate() const;     // the rate the rate row shows
     void showRate(double fps);     // checks its button, or Custom at it, without update()
@@ -107,6 +116,8 @@ private:
     QButtonGroup* choiceRow(const QString& name, const std::vector<Choice>& choices, QHBoxLayout* row);
 
     VideoInfo m_info;
+    std::optional<GifInfo> m_gif;
+    bool m_newCanvas;
     FrameCosts m_estimate;  // estimateFrameCosts at each of kScales; empty, no estimate is shown
     QFutureWatcher<FrameCosts>* m_estimating = nullptr;
     int m_frames;
@@ -130,6 +141,7 @@ private:
     QSlider* m_opacity;
     QLabel* m_opacityText;
     QCheckBox* m_sound;
+    QCheckBox* m_loop = nullptr;  // a GIF's new canvas only
     QPushButton* m_jpeg;
     QPushButton* m_lossless;
     QLabel* m_summary;
@@ -166,28 +178,6 @@ public:
 
 private:
     QSpinBox* m_count;
-};
-
-// Open GIF (File › Open on a GIF of more than one picture): its timing, frame rate and loop, before its pictures become frames.
-class OpenGifDialog : public QDialog {
-    Q_OBJECT
-public:
-    OpenGifDialog(const QString& fileName, const GifInfo& info, QWidget* parent = nullptr);
-    GifOpenChoice choice() const;
-    void setTiming(GifTiming timing);
-    QString summary() const;
-
-private:
-    void update();
-
-    GifInfo m_info;
-    double m_gifRate;
-    QButtonGroup* m_timing;
-    QLabel* m_timingNote;
-    QDoubleSpinBox* m_rate;
-    QLabel* m_rateNote;
-    QCheckBox* m_loop;
-    QLabel* m_summary;
 };
 
 // Export GIF (File › Export › GIF (.gif)…): which beats, at what rate and size, how it loops, dithered or not, on its paper or

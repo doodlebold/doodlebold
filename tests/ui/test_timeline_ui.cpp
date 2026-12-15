@@ -632,7 +632,7 @@ TEST_F(TimelineUiTest, TheAddVideoDialogSplicesAPartOfTheVideo) {
     }
 }
 
-// New from Video: the new canvas always matches the video, at its own rate unless another is picked; no timing to choose and no
+// New from File: the new canvas always matches the video, at its own rate unless another is picked; no timing to choose and no
 // frame to add at.
 TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
     VideoInfo info;
@@ -655,7 +655,7 @@ TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
         const auto labels = d.findChildren<QLabel*>();
         return d.windowTitle() == title && std::ranges::any_of(labels, [&](const QLabel* l) { return l->text() == title; });
     };
-    EXPECT_TRUE(titled(dialog, QStringLiteral("New from Video")));
+    EXPECT_TRUE(titled(dialog, QStringLiteral("New from File")));
     EXPECT_FALSE(titled(dialog, QStringLiteral("Add Video")));
     dialog.setRate(12);
     EXPECT_DOUBLE_EQ(dialog.choice().fps, 12.0);
@@ -826,7 +826,7 @@ TEST_F(TimelineUiTest, AVideoGoesUnderTheFramesAndAnAnimationExportsAsAVideo) {
     ASSERT_TRUE(info);
     EXPECT_EQ(info.value().size, QSize(64, 48));
 
-    // New from Video makes a canvas of the video's size, the video's pictures the frames of a track under its drawings: ordinary
+    // New from File makes a canvas of the video's size, the video's pictures the frames of a track under its drawings: ordinary
     // raster layers, the canvas's own.
     Document* made = nullptr;
     QObject::connect(&rig.controller, &AnimationController::documentCreated, [&](Document* d) { made = d; });
@@ -836,7 +836,7 @@ TEST_F(TimelineUiTest, AVideoGoesUnderTheFramesAndAnAnimationExportsAsAVideo) {
     choice.opacity = 100;
     choice.keepSound = false;
     rig.controller.videoChoice = choice;
-    ASSERT_TRUE(rig.controller.newFromVideo());
+    ASSERT_TRUE(rig.controller.newFromFile());
     EXPECT_EQ(rig.controller.videoInto, VideoInto::NewCanvas);
     ASSERT_TRUE(made);
     std::unique_ptr<Document> owned(made);
