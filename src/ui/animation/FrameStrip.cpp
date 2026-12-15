@@ -117,8 +117,9 @@ quint64 hashNode(quint64 h, const LayerNode& n) {
     return h;
 }
 
+// Delete or Backspace alone: with Alt (Fill's Alt+Delete) or Ctrl it is another command's key, not the frames'.
 bool isDelete(const QKeyEvent* e) {
-    return e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace;
+    return (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && (e->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier;
 }
 
 bool isFrameClipboardKey(const QKeyEvent* e) {

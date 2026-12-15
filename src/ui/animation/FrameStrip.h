@@ -108,6 +108,9 @@ public:
     std::vector<Cell> selectedCells() const;
     void selectFrames(const std::vector<int>& frames);  // of the current track
     void selectAllFrames();
+    // The current frame alone selected, as it always is, but not picked: the others let go (a click on a clip, a tool used on the
+    // canvas).
+    void unpickFrames();
     // Whether the timeline was used last: a press of the mouse, pen or a finger in `scope` (the timeline), or Ctrl+A there, since
     // the last one anywhere else. Then Delete is the timeline's, even when the canvas has taken the keyboard since. Presses
     // in a menu or dialog leave it as it was: they belong to what opened them. Hiding the timeline or showing another canvas
@@ -217,7 +220,6 @@ private:
     void pruneSelection();
     void clickFrame(Cell cell, Qt::KeyboardModifiers mods);
     void pressFrame(Cell cell, Qt::KeyboardModifiers mods);
-    void unpickFrames();
     void makeTrackCurrent(int track);
     SoundPart soundPartAt(int id, const QPoint& pos) const;
     const SoundClip* sound(int id) const;

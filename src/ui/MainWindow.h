@@ -171,6 +171,9 @@ private:
     // Space plays and stops the timeline wherever the keyboard is, but for the canvas (it pans), a timelapse replay (it pauses)
     // and a field being typed in.
     bool playsOnSpace(QObject* watched, QEvent* e);
+    // The canvas while several frames are selected: a press there selects its frame alone; its keys that change one layer or
+    // the selection do nothing. True: the event is used up.
+    bool canvasWithSeveralFrames(QObject* watched, QEvent* e);
     void setTimelineShown(bool shown);
     // Delete deletes the timeline's selection instead of clearing the layer while the timeline holds it (FrameStrip::selectionActive).
     bool deleteInTimeline();

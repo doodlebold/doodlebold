@@ -7,6 +7,7 @@
 #include "core/document/Document.h"
 #include "core/options/AppOptions.h"
 #include "ui/BulkChangeDialog.h"
+#include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/EffectController.h"
 #include "ui/EffectDialog.h"
@@ -31,6 +32,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QShortcutEvent>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
@@ -204,7 +206,7 @@ TEST_F(FramesMenuTest, SeveralSelectedFramesMakeTheLayerMenuFrames) {
     EXPECT_EQ(shownAfterTab(command("layer.erase")), QStringLiteral("Delete"));
     EXPECT_EQ(shownAfterTab(command("effects.hueSaturation")), QStringLiteral("Ctrl+U"));
     EXPECT_TRUE(command("layer.newNormal")->isEnabled());
-    EXPECT_TRUE(top("Selection")->isEnabled());
+    EXPECT_TRUE(top("Selection")->isVisible());
     EXPECT_TRUE(command("selection.all")->isEnabled());
 
     select(1, 4);
@@ -222,7 +224,7 @@ TEST_F(FramesMenuTest, SeveralSelectedFramesMakeTheLayerMenuFrames) {
     EXPECT_TRUE(command("layer.merge")->isEnabled()) << "each frame's own layers decide, not the current frame's one";
     EXPECT_TRUE(command("layer.bulkChange")->isVisible());
     EXPECT_TRUE(command("layer.bulkChange")->isEnabled());
-    EXPECT_FALSE(top("Selection")->isEnabled());
+    EXPECT_FALSE(top("Selection")->isVisible()) << "gone from the bar, not greyed";
     for (const char* id : {"selection.all", "selection.deselect", "selection.invert", "selection.dilate", "selection.show"})
         EXPECT_FALSE(command(id)->isEnabled()) << id;
     EXPECT_EQ(window->findChild<QLabel*>(QStringLiteral("frameStatus"))->text(), QStringLiteral("4 frames selected"));
@@ -230,7 +232,7 @@ TEST_F(FramesMenuTest, SeveralSelectedFramesMakeTheLayerMenuFrames) {
     // One frame again: Layer and Selection as ever.
     select(2, 2);
     EXPECT_EQ(top("Layer")->text(), QStringLiteral("Layer"));
-    EXPECT_TRUE(top("Selection")->isEnabled());
+    EXPECT_TRUE(top("Selection")->isVisible());
     EXPECT_TRUE(command("selection.all")->isEnabled());
     EXPECT_TRUE(command("layer.newNormal")->isEnabled());
     EXPECT_EQ(shownAfterTab(command("layer.erase")), QStringLiteral("Delete"));
@@ -245,7 +247,7 @@ TEST_F(FramesMenuTest, SeveralSelectedFramesMakeTheLayerMenuFrames) {
     EXPECT_TRUE(command("layer.newNormal")->isEnabled());
     EXPECT_EQ(shownAfterTab(command("layer.erase")), QStringLiteral("Delete"));
     EXPECT_EQ(shownAfterTab(command("effects.hueSaturation")), QStringLiteral("Ctrl+U"));
-    EXPECT_TRUE(top("Selection")->isEnabled());
+    EXPECT_TRUE(top("Selection")->isVisible());
     EXPECT_TRUE(command("selection.all")->isEnabled());
     EXPECT_FALSE(command("layer.bulkChange")->isVisible());
 }
@@ -620,4 +622,140 @@ TEST_F(FramesMenuTest, TheQuestionNamesTheFramesInRuns) {
     command("effects.invert")->trigger();
     settle();
     EXPECT_TRUE(asked.contains(QStringLiteral("Invert will change frames 2 and 4 to 5 of the current track."))) << asked.toStdString();
+}
+
+namespace {
+
+// Every command off while several frames are selected (decided 2026-12-14 and 2026-12-15): the Frames menu's one-layer
+// commands, Selection's, Edit's two drawn on one frame, and the layer commands that are only keys.
+constexpr const char* kOffWithSeveralFrames[] = {
+    "layer.newNormal",      "layer.newFolder",       "layer.copy",          "layer.delete",        "layer.fill",
+    "layer.rasterize",      "layer.transferDown",    "layer.transform",     "selection.all",       "selection.deselect",
+    "selection.invert",     "selection.dilate",      "selection.erode",     "selection.dilate1",   "selection.erode1",
+    "selection.show",       "edit.copyBounds",       "edit.pasteKeep",      "layer.forward",       "layer.backward",
+    "layer.toFront",        "layer.toBack",          "layer.selectForward", "layer.selectBackward", "layer.selectMask"};
+
+// A key no command has by default, for the commands that have none, so each can be pressed.
+constexpr QKeyCombination kSpareKey{Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier, Qt::Key_F9};
+
+// A key pressed as Qt delivers it: the window's shortcut first, to the command that has it while that command is on (Qt's
+// shortcut map passes over a disabled one); otherwise the key goes to the widget with the keyboard, which may use it itself.
+void pressKey(QAction* command, QWidget* focus, const QKeySequence& key) {
+    if (command->isEnabled()) {
+        QShortcutEvent shortcut(key, false);
+        QCoreApplication::sendEvent(command, &shortcut);
+        return;
+    }
+    const QKeyCombination combination = key[0];
+    QKeyEvent override(QEvent::ShortcutOverride, combination.key(), combination.keyboardModifiers());
+    QCoreApplication::sendEvent(focus, &override);
+    QKeyEvent press(QEvent::KeyPress, combination.key(), combination.keyboardModifiers());
+    QCoreApplication::sendEvent(focus, &press);
+}
+
+}
+
+// With several frames selected, Edit's Copy Selection Rectangle and Paste and Keep Selection are greyed; back with one.
+TEST_F(FramesMenuTest, EditsSelectionRectangleCommandsAreOffWithSeveralFrames) {
+    showTimeline();
+    frames(4);
+    ASSERT_TRUE(doc->selectAll());
+    settle();
+    select(1, 1);
+    EXPECT_TRUE(command("edit.copyBounds")->isEnabled());
+    select(1, 3);
+    EXPECT_FALSE(command("edit.copyBounds")->isEnabled());
+    EXPECT_FALSE(command("edit.pasteKeep")->isEnabled());
+    EXPECT_TRUE(command("edit.copy")->isEnabled()) << "Copy copies the frames";
+    EXPECT_TRUE(test::saveScreenshot(window->menuBar()->grab(), QStringLiteral("frames_menu_bar")));
+    select(1, 1);
+    EXPECT_TRUE(command("edit.copyBounds")->isEnabled());
+}
+
+// While several frames are selected no key of a command that is off does anything, whether the keyboard is the timeline's or
+// the canvas's: the document is as it was, no undo step. With one frame selected the same keys work again.
+TEST_F(FramesMenuTest, KeysOfCommandsOffWithSeveralFramesDoNothing) {
+    linesInFrames();
+    ASSERT_TRUE(doc->selectAll());
+    settle();
+    CanvasView* canvas = window->tabs()->currentCanvas();
+    ASSERT_TRUE(canvas);
+    for (const char* id : kOffWithSeveralFrames) {
+        QAction* a = command(id);
+        ASSERT_TRUE(a) << id;
+        if (a->shortcuts().isEmpty())
+            a->setShortcut(QKeySequence(kSpareKey));
+        int triggered = 0;
+        const QMetaObject::Connection counting = QObject::connect(a, &QAction::triggered, [&triggered] { ++triggered; });
+        for (QWidget* focus : {static_cast<QWidget*>(strip()), static_cast<QWidget*>(canvas)}) {
+            select(1, 3);
+            ASSERT_GT(window->animation()->panel()->selectedFrames().size(), 1u);
+            EXPECT_FALSE(a->isEnabled()) << id;
+            const int steps = doc->undoStack()->index();
+            const bool selected = doc->selection().has_value();
+            const LayerId layer = doc->currentLayerId();
+            pressKey(a, focus, a->shortcut());
+            settle();
+            EXPECT_EQ(triggered, 0) << id;
+            EXPECT_EQ(doc->undoStack()->index(), steps) << id;
+            EXPECT_EQ(doc->selection().has_value(), selected) << id;
+            EXPECT_EQ(doc->currentLayerId(), layer) << id;
+            EXPECT_FALSE(doc->maskTarget()) << id;
+        }
+        // One frame: the command is as it is without frames, its key reaching it when it is on.
+        select(2, 2);
+        const bool asks = id == QLatin1String("selection.dilate") || id == QLatin1String("selection.erode");  // a dialog
+        if (a->isEnabled() && !asks) {
+            pressKey(a, strip(), a->shortcut());
+            settle();
+            EXPECT_EQ(triggered, 1) << id << " works again with one frame";
+        }
+        QObject::disconnect(counting);
+        canvas->commitTransform();  // Transform's, so the next command can edit
+        (void)doc->goToFrame(2);
+        if (!doc->selection()) {
+            ASSERT_TRUE(doc->selectAll());
+        }
+        if (doc->maskTarget())
+            doc->setMaskTarget(false);
+        settle();
+    }
+}
+
+// The canvas's own keys that move the current layer or the selection (Ctrl or Alt with an arrow) do nothing while several
+// frames are selected, though the canvas has the keyboard; with one frame they move it again.
+TEST_F(FramesMenuTest, TheCanvasKeysThatMoveALayerDoNothingWithSeveralFrames) {
+    linesInFrames();
+    CanvasView* canvas = window->tabs()->currentCanvas();
+    ASSERT_TRUE(canvas);
+    const auto press = [&](Qt::KeyboardModifiers mods) {
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_Right, mods);
+        QCoreApplication::sendEvent(canvas, &key);
+        settle();
+    };
+    select(1, 3);
+    const int steps = doc->undoStack()->index();
+    press(Qt::ControlModifier);
+    EXPECT_EQ(doc->undoStack()->index(), steps) << "the layer stays";
+    select(2, 2);
+    press(Qt::ControlModifier);
+    EXPECT_EQ(doc->undoStack()->index(), steps + 1) << "one frame: Ctrl+Right moves the layer";
+}
+
+// A tool used on the canvas while several frames are selected leaves its frame, the one the canvas shows, selected alone.
+TEST_F(FramesMenuTest, AToolUsedOnTheCanvasKeepsItsFrameAlone) {
+    showTimeline();
+    frames(5);
+    select(1, 3);
+    ASSERT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
+    const int shown = doc->currentFrame();
+    CanvasView* canvas = window->tabs()->currentCanvas();
+    ASSERT_TRUE(canvas);
+    click(canvas, canvas->rect().center());
+    settle();
+    EXPECT_EQ(window->animation()->panel()->selectedFrames(), std::vector<int>{shown});
+    EXPECT_EQ(strip()->selectedCells().size(), 1u);
+    EXPECT_EQ(doc->currentFrame(), shown);
+    EXPECT_EQ(top("Layer")->text(), QStringLiteral("Layer"));
+    EXPECT_TRUE(top("Selection")->isVisible());
 }

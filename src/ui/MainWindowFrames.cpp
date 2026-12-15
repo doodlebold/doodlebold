@@ -1,5 +1,6 @@
 // The main window while several frames are selected in the timeline: the Layer menu becomes Frames, and its commands and the
-// Effects menu's change every selected frame; the Selection menu is disabled. Also the Canvas menu's note that its whole-canvas
+// Effects menu's change every selected frame; the Selection menu is hidden and the commands drawn on one frame are off, their keys
+// too. A tool used on the canvas selects the frame it shows alone. Also the Canvas menu's note that its whole-canvas
 // commands change every frame of an animation.
 
 #include "ui/MainWindow.h"
@@ -27,6 +28,7 @@
 #include <QAction>
 #include <QCoreApplication>
 #include <QEventLoop>
+#include <QKeyEvent>
 #include <QLocale>
 #include <QMenu>
 #include <QMenuBar>
@@ -49,6 +51,12 @@ constexpr const char* kCanvasWide[] = {"canvas.size",  "canvas.imageSize", "canv
 constexpr const char* kOneLayerCommands[] = {"layer.newNormal", "layer.newFolder", "layer.copy",         "layer.delete",
                                              "layer.fill",      "layer.rasterize", "layer.transferDown", "layer.transform"};
 const QString kBulkChange = QStringLiteral("layer.bulkChange");
+// Edit's commands greyed while several frames are selected: each needs the selection drawn on one frame (decided 2026-12-15).
+constexpr const char* kOneFrameEditCommands[] = {"edit.copyBounds", "edit.pasteKeep"};
+// The layer commands that are only keys (Ctrl+[ and the rest, the mask's toggle), off while several frames are selected: they
+// change the current frame's layers, which the greyed Layers panel no longer offers (decided 2026-12-15).
+constexpr const char* kLayerKeyCommands[] = {"layer.forward",       "layer.backward",       "layer.toFront", "layer.toBack",
+                                             "layer.selectForward", "layer.selectBackward", "layer.selectMask"};
 
 bool listed(const QString& id, const auto& ids) {
     return std::ranges::any_of(ids, [&id](const char* one) { return id == QLatin1String(one); });
@@ -161,10 +169,19 @@ void MainWindow::updateFrameMenus() {
     // Whether there is a layer to merge into is each frame's own, not the current frame's alone.
     if (QAction* merge = command(QStringLiteral("layer.merge")); several && merge)
         merge->setEnabled(true);
-    // Selection disabled as a whole, its keys too: a selection is drawn on one frame. Ctrl+A in the timeline still selects every
+    const auto grey = [this](const auto& ids) {
+        for (const char* id : ids)
+            if (QAction* a = command(QString::fromLatin1(id)))
+                a->setEnabled(false);
+    };
+    if (several) {
+        grey(kOneFrameEditCommands);
+        grey(kLayerKeyCommands);
+    }
+    // Selection gone from the bar, its keys off too: a selection is drawn on one frame. Ctrl+A in the timeline still selects every
     // frame.
     if (selection) {
-        selection->menuAction()->setEnabled(!several);
+        selection->menuAction()->setVisible(!several);
         if (several)
             forEachCommand(selection, [](QAction* a) { a->setEnabled(false); });
     }
@@ -320,6 +337,26 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
         });
     }
     return true;
+}
+
+// Decided 2026-12-15: using a tool on the canvas ends the several frames and keeps the one it shows; a key on the canvas that
+// would change its current layer or selection (Ctrl or Alt with an arrow, an arrow with Move) does nothing while the frames are
+// still selected, as the Layers panel is greyed then.
+bool MainWindow::canvasWithSeveralFrames(QObject* watched, QEvent* e) {
+    const auto* w = qobject_cast<const QWidget*>(watched);
+    const bool onCanvas = w && (qobject_cast<const CanvasView*>(w) || qobject_cast<const CanvasView*>(w->parentWidget()));
+    if (!onCanvas || !m_animation || !m_animation->timelineShown())
+        return false;
+    const QEvent::Type type = e->type();
+    const bool press = type == QEvent::MouseButtonPress || type == QEvent::TabletPress || type == QEvent::TouchBegin;
+    if (press && m_animation->panel()->selectedFrames().size() > 1)
+        m_animation->panel()->strip()->unpickFrames();
+    if (type != QEvent::KeyPress || !severalFramesSelected())
+        return false;
+    const auto* key = static_cast<const QKeyEvent*>(e);
+    const bool arrow = key->key() == Qt::Key_Left || key->key() == Qt::Key_Right || key->key() == Qt::Key_Up || key->key() == Qt::Key_Down;
+    const bool changes = (key->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) || m_tools->fixedTool() == FixedTool::Move;
+    return arrow && changes;
 }
 
 void MainWindow::showBulkChange() {
