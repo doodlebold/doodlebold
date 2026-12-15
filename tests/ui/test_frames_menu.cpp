@@ -960,3 +960,58 @@ TEST_F(FramesMenuTest, TheFrameCommandsLeadTheFramesMenuWithSeveralFrames) {
         EXPECT_FALSE(layer->actions().contains(command(id))) << id;
     EXPECT_FALSE(layer->actions().front()->isSeparator());
 }
+
+// While several frames are selected, Duplicate Frame and Delete Frame, at the top of the Frames menu, act on the selected frames
+// of every track in one undo step, as the timeline's Duplicate and Delete do; otherwise on the frame at the playhead alone, as
+// before (decided 2026-12-15).
+TEST_F(FramesMenuTest, DuplicateAndDeleteFrameActOnTheSelectedFramesWhenSeveral) {
+    showTimeline();
+    frames(4);
+    const EditResult<int> added = doc->addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    while (doc->animation().tracks[static_cast<std::size_t>(upper)].frameCount() < 3)
+        command("canvas.newFrame")->trigger();
+    settle();
+    const Animation& a = doc->animation();
+    const auto count = [&](int track) { return a.tracks[static_cast<std::size_t>(track)].frameCount(); };
+    const auto pick = [&] {
+        click(strip(), strip()->cellRect(0, 1).center());
+        click(strip(), strip()->cellRect(0, 2).center(), Qt::ControlModifier);
+        click(strip(), strip()->cellRect(upper, 0).center(), Qt::ControlModifier);
+        settle();
+        ASSERT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
+        ASSERT_TRUE(top("Layer")->menu()->actions().contains(command("canvas.duplicateFrame")));
+    };
+    pick();
+    const int steps = doc->undoStack()->count();
+    command("canvas.duplicateFrame")->trigger();
+    settle();
+    EXPECT_EQ(count(0), 6);
+    EXPECT_EQ(count(upper), 4);
+    EXPECT_EQ(doc->undoStack()->count(), steps + 1);
+    ASSERT_TRUE(doc->undo());
+    pick();
+    command("canvas.deleteFrame")->trigger();
+    settle();
+    EXPECT_EQ(count(0), 2);
+    EXPECT_EQ(count(upper), 2);
+    EXPECT_EQ(doc->undoStack()->count(), steps + 1);
+    ASSERT_TRUE(doc->undo());
+    ASSERT_TRUE(doc->undo());
+    ASSERT_EQ(count(0), 4);
+
+    // The frames still selected but the timeline not used last: the frame at the playhead alone, as before.
+    pick();
+    click(window->statusBar(), QPoint(10, 10));
+    settle();
+    ASSERT_FALSE(strip()->framesChosen());
+    const int track = a.currentTrack, before = count(track);
+    command("canvas.duplicateFrame")->trigger();
+    settle();
+    EXPECT_EQ(count(track), before + 1);
+    EXPECT_EQ(count(track == 0 ? upper : 0), track == 0 ? 3 : 4) << "the other track as it was";
+    command("canvas.deleteFrame")->trigger();
+    settle();
+    EXPECT_EQ(count(track), before);
+}
