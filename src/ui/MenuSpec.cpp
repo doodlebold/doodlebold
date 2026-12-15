@@ -116,7 +116,7 @@ constexpr Entry kCanvas[] = {
 constexpr Entry kLayer[] = {
     cmd("layer.newNormal", "New Layer", "Shift+Ctrl+N"),
     cmd("layer.newFolder", "New Folder"),
-    cmd("layer.copy", "Duplicate Layer"),
+    cmd("layer.copy", "Duplicate Layer", "Shift+D"),  // the selected frames' while the timeline was used last
     cmd("layer.delete", "Delete Layer"),
     sep(),
     cmd("layer.fill", "Fill", "Alt+Delete"),

@@ -515,7 +515,8 @@ QWidget* TimelinePanel::makeFrameMenu() {
     QAction* newFrame = makeAction(menu, tr("Add Frame") + QStringLiteral("\tShift+N"), "timelineNewFrame");
     connect(makeAction(menu, tr("Add Multiple …"), "timelineAddFrames"), &QAction::triggered, this, &TimelinePanel::addFramesRequested);
     menu->addSeparator();
-    m_duplicate = makeAction(menu, tr("Duplicate"), "timelineDuplicate");
+    // Shift+D is Layer › Duplicate Layer's, which duplicates the frames while the timeline was used last.
+    m_duplicate = makeAction(menu, tr("Duplicate") + QStringLiteral("\tShift+D"), "timelineDuplicate");
     m_holdFrame = makeAction(menu, tr("Hold …"), "timelineHoldFrame");
     m_holdAlways = addHoldAlways(menu);
     m_holdAlways->setObjectName(QStringLiteral("timelineHoldAlways"));

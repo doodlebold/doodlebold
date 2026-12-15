@@ -683,14 +683,19 @@ TEST_F(FramesMenuTest, KeysOfCommandsOffWithSeveralFramesDoNothing) {
     for (const char* id : kOffWithSeveralFrames) {
         QAction* a = command(id);
         ASSERT_TRUE(a) << id;
-        if (a->shortcuts().isEmpty())
+        const QList<QKeySequence> keys = a->shortcuts();
+        if (keys.isEmpty())
             a->setShortcut(QKeySequence(kSpareKey));
+        // Duplicate Layer's key duplicates the frames while it is greyed (decided 2026-12-15; ShiftDDuplicates…): only greyed here.
+        const bool keyDuplicatesFrames = id == QLatin1String("layer.copy");
         int triggered = 0;
         const QMetaObject::Connection counting = QObject::connect(a, &QAction::triggered, [&triggered] { ++triggered; });
         for (QWidget* focus : {static_cast<QWidget*>(strip()), static_cast<QWidget*>(canvas)}) {
             select(1, 3);
             ASSERT_GT(window->animation()->panel()->selectedFrames().size(), 1u);
             EXPECT_FALSE(a->isEnabled()) << id;
+            if (keyDuplicatesFrames)
+                continue;
             const int steps = doc->undoStack()->index();
             const bool selected = doc->selection().has_value();
             const LayerId layer = doc->currentLayerId();
@@ -711,6 +716,7 @@ TEST_F(FramesMenuTest, KeysOfCommandsOffWithSeveralFramesDoNothing) {
             EXPECT_EQ(triggered, 1) << id << " works again with one frame";
         }
         QObject::disconnect(counting);
+        a->setShortcuts(keys);
         canvas->commitTransform();  // Transform's, so the next command can edit
         (void)doc->goToFrame(2);
         if (!doc->selection()) {
@@ -830,4 +836,77 @@ TEST_F(FramesMenuTest, EverySelectedFrameOfEveryTrackCounts) {
                                     "can undo it in one step.")
                          .arg(upperName, a.tracks[0].name));
     EXPECT_EQ(doc->undoStack()->count(), steps + 1);
+}
+
+namespace {
+
+// A key pressed as Qt delivers one whose command is greyed or none has: to the widget with the keyboard.
+void pressUnbound(const QKeySequence& key) {
+    QWidget* focus = QApplication::focusWidget();
+    ASSERT_TRUE(focus);
+    const QKeyCombination combination = key[0];
+    QKeyEvent override(QEvent::ShortcutOverride, combination.key(), combination.keyboardModifiers());
+    QCoreApplication::sendEvent(focus, &override);
+    QKeyEvent press(QEvent::KeyPress, combination.key(), combination.keyboardModifiers());
+    QCoreApplication::sendEvent(focus, &press);
+    settle();
+}
+
+}
+
+// Item 7: Shift+D is Layer › Duplicate Layer's key. It duplicates the selected frames while the timeline was used last, one
+// frame or several, the keyboard on the timeline or on the canvas; after a press elsewhere, or from the Layer menu, the current
+// layer (decided 2026-12-15).
+TEST_F(FramesMenuTest, ShiftDDuplicatesTheFramesChosenElseTheLayer) {
+    showTimeline();
+    frames(4);
+    QAction* duplicate = command("layer.copy");
+    const QKeySequence shiftD(QStringLiteral("Shift+D"));
+    EXPECT_EQ(duplicate->shortcut(), shiftD);
+    EXPECT_EQ(shownAfterTab(duplicate), QStringLiteral("Shift+D"));
+    EXPECT_EQ(window->animation()->panel()->action(QStringLiteral("timelineDuplicate"))->text(), QStringLiteral("Duplicate\tShift+D"));
+    const auto layers = [&] { return animation_ops::ownLayers(doc->state(), doc->currentFrame()).nodes.size(); };
+
+    // One frame chosen: the key, as Qt's shortcut sends it, duplicates the frame.
+    select(1, 1);
+    QShortcutEvent shortcut(shiftD, false);
+    QCoreApplication::sendEvent(duplicate, &shortcut);
+    settle();
+    EXPECT_EQ(doc->frameCount(), 5);
+    EXPECT_EQ(layers(), 1u);
+
+    // Several frames: the command is greyed, and its key duplicates them, with the keyboard on the timeline and on the canvas.
+    select(1, 2);
+    ASSERT_FALSE(duplicate->isEnabled());
+    strip()->setFocus();
+    settle();
+    pressUnbound(shiftD);
+    EXPECT_EQ(doc->frameCount(), 7);
+    select(1, 2);
+    window->tabs()->currentCanvas()->setFocus(Qt::MouseFocusReason);
+    settle();
+    pressUnbound(shiftD);
+    EXPECT_EQ(doc->frameCount(), 9);
+
+    // From the Layer menu, the layer, the frame chosen or not.
+    select(1, 1);
+    QMenu* layer = top("Layer")->menu();
+    layer->popup(window->mapToGlobal(QPoint(0, 0)));
+    settle();
+    layer->setActiveAction(duplicate);
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QCoreApplication::sendEvent(layer, &enter);
+    settle();
+    EXPECT_EQ(doc->frameCount(), 9);
+    EXPECT_EQ(layers(), 2u);
+
+    // After a press elsewhere the key is the layer's.
+    click(window->statusBar(), QPoint(10, 10));
+    settle();
+    ASSERT_FALSE(strip()->framesChosen());
+    QShortcutEvent again(shiftD, false);
+    QCoreApplication::sendEvent(duplicate, &again);
+    settle();
+    EXPECT_EQ(doc->frameCount(), 9);
+    EXPECT_EQ(layers(), 3u);
 }

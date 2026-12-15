@@ -26,6 +26,7 @@
 #include "ui/panels/LayerPanel.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QKeyEvent>
@@ -384,6 +385,22 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
                    [settings, waiting](DocumentState& t, LayerId layer) { return applyEffectAtOnce(t, layer, settings, waiting); });
         });
     }
+    return true;
+}
+
+// Duplicate Layer's key (Shift+D) while several frames are selected, when the command itself is greyed: it duplicates the frames,
+// as with one frame chosen (decided 2026-12-15).
+bool MainWindow::duplicatesFrames(QObject* watched, QEvent* e) {
+    if (e->type() != QEvent::KeyPress || watched != QApplication::focusWidget() || !severalFramesSelected())
+        return false;
+    const auto& key = *static_cast<const QKeyEvent*>(e);
+    QAction* duplicate = command(QStringLiteral("layer.copy"));
+    const QKeySequence pressed(key.keyCombination());
+    if (!duplicate || duplicate->isEnabled() ||
+        !std::ranges::any_of(duplicate->shortcuts(), [&](const QKeySequence& k) { return k == pressed; }))
+        return false;
+    if (!key.isAutoRepeat())
+        m_animation->duplicateFrames();
     return true;
 }
 
