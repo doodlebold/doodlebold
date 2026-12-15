@@ -675,16 +675,16 @@ EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filt
     });
 }
 
-EditResult<> Document::clearFramesToOneLayer(const std::vector<int>& frames, const FrameProgress& progress) {
+EditResult<> Document::clearFramesToOneLayer(const std::vector<animation_ops::FrameCell>& frames, const FrameProgress& progress) {
     return changeFrames(tr("Clear Frames"), frames, [](DocumentState& t) { return animation_ops::clearToOneLayer(t); }, progress);
 }
 
-EditResult<> Document::changeFrames(const QString& text, const std::vector<int>& frames,
+EditResult<> Document::changeFrames(const QString& text, const std::vector<animation_ops::FrameCell>& frames,
                                     const std::function<EditResult<>(DocumentState&)>& op, const FrameProgress& progress) {
     return apply(text, [&](DocumentState& s) { return animation_ops::onFrames(s, frames, op, progress); });
 }
 
-EditResult<> Document::changeNamedLayers(const QString& text, const std::vector<int>& frames, const QString& name,
+EditResult<> Document::changeNamedLayers(const QString& text, const std::vector<animation_ops::FrameCell>& frames, const QString& name,
                                          const std::function<EditResult<>(DocumentState&, LayerId)>& op, const FrameProgress& progress) {
     const auto onNamed = [&](DocumentState& t) {
         bool changed = false;

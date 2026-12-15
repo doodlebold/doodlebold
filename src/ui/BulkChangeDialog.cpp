@@ -39,14 +39,14 @@ constexpr Theme::Px kFieldColumn{420};  // component metric: Bulk Change's field
 // px: Fill Layers' colour swatch, twice as wide as it is tall (comfortable::kControlSm), as the mock draws it.
 constexpr Theme::Px kSwatchWidth{48};  // component metric: Fill Layers' colour swatch
 
-void collect(const LayerNode& n, int frame, QStringList folders, std::vector<BulkLayer>& out) {
+void collect(const LayerNode& n, animation_ops::FrameCell cell, QStringList folders, std::vector<BulkLayer>& out) {
     if (!n.isFolder()) {
-        out.push_back({frame, n.props.name, folders});
+        out.push_back({cell.frame, n.props.name, folders, cell.track});
         return;
     }
     folders << n.props.name;
     for (const LayerNode& c : n.children)
-        collect(c, frame, folders, out);
+        collect(c, cell, folders, out);
 }
 
 // A segmented choice of `labels`, the first chosen, each a checkable button named `name` and its index; the group's ids are the
@@ -95,11 +95,11 @@ QString counted(int n, const QString& one, const QString& many) {
 
 }
 
-std::vector<BulkLayer> bulkLayersOf(const DocumentState& s, const std::vector<int>& frames) {
+std::vector<BulkLayer> bulkLayersOf(const DocumentState& s, const std::vector<animation_ops::FrameCell>& frames) {
     std::vector<BulkLayer> out;
-    for (const int f : frames)
-        for (const LayerNode* n : animation_ops::ownOutline(s, f).nodes)
-            collect(*n, f, {}, out);
+    for (const animation_ops::FrameCell& c : frames)
+        for (const LayerNode* n : animation_ops::ownOutline(s, c.track, c.frame).nodes)
+            collect(*n, c, {}, out);
     return out;
 }
 
@@ -269,9 +269,9 @@ std::optional<BulkChangeDialog::Matches> BulkChangeDialog::matches() const {
         }
         return false;
     };
-    std::map<int, std::pair<int, int>> frames;  // frame → its layers matched, all its layers
+    std::map<std::pair<int, int>, std::pair<int, int>> frames;  // (track, frame) → its layers matched, all its layers
     for (const BulkLayer& l : m_layers) {
-        auto& [hits, all] = frames[l.frame];
+        auto& [hits, all] = frames[{l.track, l.frame}];
         hits += matched(l) ? 1 : 0;
         ++all;
     }

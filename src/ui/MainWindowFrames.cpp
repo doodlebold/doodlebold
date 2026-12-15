@@ -37,6 +37,8 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <functional>
+#include <map>
 #include <iterator>
 
 namespace doodlebold {
@@ -83,6 +85,8 @@ QString commandName(const QAction* a) {
     return name;
 }
 
+using animation_ops::FrameCell;
+
 // "frame 3", "frames 12 to 15", "frames 2, 5 to 7 and 9": the frames, numbered from 1 as the timeline shows them, runs together.
 QString framesText(std::vector<int> frames) {
     std::ranges::sort(frames);
@@ -100,10 +104,39 @@ QString framesText(std::vector<int> frames) {
     return (one ? MainWindow::tr("frame %1") : MainWindow::tr("frames %1")).arg(locale.createSeparatedList(runs));
 }
 
-// "Frame 14 has no layer named Lines, so it is left as it is." for the frames passed by, numbered from 1 as the timeline shows them.
-QString passedByText(const std::vector<int>& frames, const QString& name) {
-    if (frames.empty())
+// Each track's frames, the top track's first as the timeline shows them.
+std::map<int, std::vector<int>, std::greater<>> byTrack(const std::vector<FrameCell>& cells) {
+    std::map<int, std::vector<int>, std::greater<>> out;
+    for (const FrameCell& c : cells)
+        out[c.track].push_back(c.frame);
+    return out;
+}
+
+// The cells' frames as framesText says them; of several tracks, each track's named: "frames 2 to 4 of Body and frame 1 of Face"
+// (decided 2026-12-15: short, the tracks named only when more than one is involved).
+QString framesText(const std::vector<FrameCell>& cells, const Animation& a) {
+    const auto tracks = byTrack(cells);
+    if (tracks.size() == 1)
+        return framesText(tracks.begin()->second);
+    QStringList parts;
+    for (const auto& [track, frames] : tracks)
+        parts << MainWindow::tr("%1 of %2").arg(framesText(frames), a.tracks[static_cast<std::size_t>(track)].name);
+    return QLocale().createSeparatedList(parts);
+}
+
+// "Frame 14 has no layer named Lines, so it is left as it is." for the frames passed by, numbered from 1 as the timeline shows them;
+// of several tracks, named as framesText names them.
+QString passedByText(const std::vector<FrameCell>& cells, const QString& name, const Animation& a) {
+    if (cells.empty())
         return {};
+    if (byTrack(cells).size() > 1) {
+        QString which = framesText(cells, a);
+        which[0] = which[0].toUpper();
+        return MainWindow::tr("%1 have no layer named %2, so they are left as they are.").arg(which, name);
+    }
+    std::vector<int> frames;
+    for (const FrameCell& c : cells)
+        frames.push_back(c.frame);
     const QLocale locale;
     QStringList numbers;
     for (const int f : frames)
@@ -144,8 +177,16 @@ QMenu* MainWindow::topMenu(const QString& name) const {
     return nullptr;
 }
 
+// Every selected frame of every track counts (decided 2026-12-15).
+std::vector<FrameCell> MainWindow::selectedCells() const {
+    std::vector<FrameCell> out;
+    for (const FrameStrip::Cell& c : m_animation->panel()->strip()->selectedCells())
+        out.push_back({c.track, c.frame});
+    return out;
+}
+
 int MainWindow::selectedFrameCount() const {
-    return framesChosenInTimeline() ? static_cast<int>(m_animation->panel()->selectedFrames().size()) : 1;
+    return framesChosenInTimeline() ? static_cast<int>(selectedCells().size()) : 1;
 }
 
 bool MainWindow::severalFramesSelected() const {
@@ -223,16 +264,23 @@ void MainWindow::watchLayerMenu() {
     });
 }
 
-bool MainWindow::confirmOnFrames(const QString& command, const std::vector<int>& frames, const std::vector<int>& passedBy,
+bool MainWindow::confirmOnFrames(const QString& command, const std::vector<FrameCell>& frames, const std::vector<FrameCell>& passedBy,
                                  const QString& name, bool clear) {
+    const Animation& a = m_tabs->currentDocument()->animation();
     const QString count = QLocale().toString(static_cast<int>(frames.size()));
     const QString question = clear ? tr("Clear %1 selected frames?").arg(count) : tr("Change %1 selected frames?").arg(count);
     QStringList more;
+    const auto tracks = byTrack(frames);
+    const int track = tracks.begin()->first;
     if (clear)
-        more << tr("Every layer in %1 is deleted, leaving one empty layer in each.").arg(framesText(frames));
+        more << tr("Every layer in %1 is deleted, leaving one empty layer in each.").arg(framesText(frames, a));
+    else if (tracks.size() > 1)
+        more << tr("%1 will change %2.").arg(command, framesText(frames, a));
+    else if (track == a.currentTrack)
+        more << tr("%1 will change %2 of the current track.").arg(command, framesText(frames, a));
     else
-        more << tr("%1 will change %2 of the current track.").arg(command, framesText(frames));
-    if (const QString passed = passedByText(passedBy, name); !passed.isEmpty())
+        more << tr("%1 will change %2 of %3.").arg(command, framesText(frames, a), a.tracks[static_cast<std::size_t>(track)].name);
+    if (const QString passed = passedByText(passedBy, name, a); !passed.isEmpty())
         more << passed;
     more << tr("You can undo it in one step.");
     QMessageBox box(QMessageBox::Question, command, question, QMessageBox::NoButton, this);
@@ -264,7 +312,7 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
         return false;  // the Delete key: it deletes the selected frames, as ever
     // A transform in progress is kept first, as Layer's flips and turns keep it.
     const auto commitTransform = [this] { withCanvas([](CanvasView* c) { c->commitTransform(); }); };
-    const std::vector<int> frames = m_animation->panel()->selectedFrames();
+    const std::vector<FrameCell> frames = selectedCells();
     const int count = static_cast<int>(frames.size());
     const QString name = commandName(action);
     const QString doing = tr("Changing %1 selected frames");
@@ -313,7 +361,7 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
     if (!current)
         return true;
     const QString layerName = current->props.name;
-    const std::vector<int> passedBy = animation_ops::framesWithout(d->state(), frames, layerName);
+    const std::vector<FrameCell> passedBy = animation_ops::framesWithout(d->state(), frames, layerName);
     if (passedBy.size() == frames.size()) {
         showError(tr("None of the selected frames has a layer named %1.").arg(layerName));
         return true;
@@ -349,7 +397,7 @@ bool MainWindow::canvasWithSeveralFrames(QObject* watched, QEvent* e) {
         return false;
     const QEvent::Type type = e->type();
     const bool press = type == QEvent::MouseButtonPress || type == QEvent::TabletPress || type == QEvent::TouchBegin;
-    if (press && m_animation->panel()->selectedFrames().size() > 1)
+    if (press && m_animation->panel()->strip()->selectedCells().size() > 1)
         m_animation->panel()->strip()->unpickFrames();
     if (type != QEvent::KeyPress || !severalFramesSelected())
         return false;
@@ -363,8 +411,7 @@ void MainWindow::showBulkChange() {
     Document* d = m_tabs->currentDocument();
     if (!d || !severalFramesSelected())
         return;
-    const std::vector<int> frames = m_animation->panel()->selectedFrames();
-    BulkChangeDialog dialog(bulkLayersOf(d->state(), frames), m_tools->color(), this);
+    BulkChangeDialog dialog(bulkLayersOf(d->state(), selectedCells()), m_tools->color(), this);
     dialog.exec();  // its changes are still to come
 }
 

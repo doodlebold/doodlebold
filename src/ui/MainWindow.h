@@ -35,6 +35,10 @@ class ColumnDivider;
 class ColorAssetsStore;
 class ColorPanel;
 
+namespace animation_ops {
+struct FrameCell;
+}
+
 namespace menu {
 struct Entry;
 struct KeyCommand;
@@ -183,6 +187,7 @@ private:
     // every selected frame.
     bool severalFramesSelected() const;
     int selectedFrameCount() const;
+    std::vector<animation_ops::FrameCell> selectedCells() const;  // the timeline's, of every track
     // The menus as the frames make them: Canvas's whole-canvas commands say they change all frames of an animation; with several
     // frames selected, Layer is named Frames with the commands that make one layer greyed, Frames' and Effects' commands say
     // they change the selected frames, and Selection is disabled. Run at the end of updateCommandStates.
@@ -196,8 +201,8 @@ private:
     // The question before a Frames command changes the selected `frames`, as approved: "Change 4 selected frames?", which frames
     // `command` changes, those passed by for lacking the layer named `name`, and that one undo takes it back; Clear's red. True to
     // go on.
-    bool confirmOnFrames(const QString& command, const std::vector<int>& frames, const std::vector<int>& passedBy, const QString& name,
-                         bool clear);
+    bool confirmOnFrames(const QString& command, const std::vector<animation_ops::FrameCell>& frames,
+                         const std::vector<animation_ops::FrameCell>& passedBy, const QString& name, bool clear);
     void watchLayerMenu();
     void updateFrameStatus();
     void bind(const QString& id, std::function<void()> run, Enable enable = Enable::Document);

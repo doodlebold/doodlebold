@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/animation/AnimationOps.h"
 #include "core/document/DocumentState.h"
 
 #include <QColor>
@@ -29,9 +30,10 @@ struct BulkLayer {
     int frame = 0;
     QString name;
     QStringList folders;  // the names of the folders it is in, the outermost first
+    int track = 0;        // the frame's
 };
-// Every layer, folders left out, of the current track's `frames`.
-std::vector<BulkLayer> bulkLayersOf(const DocumentState& s, const std::vector<int>& frames);
+// Every layer, folders left out, of the selected frames, of any tracks.
+std::vector<BulkLayer> bulkLayersOf(const DocumentState& s, const std::vector<animation_ops::FrameCell>& frames);
 
 // What Bulk Change does, A to Z as the dialog lists them.
 enum class BulkChangeKind {

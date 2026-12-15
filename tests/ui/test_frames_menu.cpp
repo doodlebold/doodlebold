@@ -759,3 +759,74 @@ TEST_F(FramesMenuTest, AToolUsedOnTheCanvasKeepsItsFrameAlone) {
     EXPECT_EQ(top("Layer")->text(), QStringLiteral("Layer"));
     EXPECT_TRUE(top("Selection")->isVisible());
 }
+
+namespace {
+
+// A press, a drag in steps and a release, as the mouse makes them.
+void drag(QWidget* w, QPoint from, QPoint to, Qt::KeyboardModifiers mods = {}) {
+    constexpr int kSteps = 10;
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(from), w->mapToGlobal(QPointF(from)), Qt::LeftButton, Qt::LeftButton, mods);
+    QCoreApplication::sendEvent(w, &press);
+    for (int i = 1; i <= kSteps; ++i) {
+        const QPoint at = from + (to - from) * i / kSteps;
+        QMouseEvent move(QEvent::MouseMove, QPointF(at), w->mapToGlobal(QPointF(at)), Qt::NoButton, Qt::LeftButton, mods);
+        QCoreApplication::sendEvent(w, &move);
+    }
+    QMouseEvent release(QEvent::MouseButtonRelease, QPointF(to), w->mapToGlobal(QPointF(to)), Qt::LeftButton, Qt::NoButton, mods);
+    QCoreApplication::sendEvent(w, &release);
+    settle();
+}
+
+}
+
+// Item 9: a frame of one track selected, then a box drawn over three frames of another track: the window acted on the first
+// frame alone, the current track's. Every selected frame of every track counts now (decided 2026-12-15): the status, the
+// menus' notes and the question; a selection over two tracks names each track's frames, and changes them in one undo step.
+TEST_F(FramesMenuTest, EverySelectedFrameOfEveryTrackCounts) {
+    showTimeline();
+    frames(5);
+    const EditResult<int> added = doc->addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    while (doc->animation().tracks[static_cast<std::size_t>(upper)].frameCount() < 5)
+        command("canvas.newFrame")->trigger();
+    // Two layers in the frames to change, so Flatten Image has something to flatten.
+    for (const auto& [track, frame] : {std::pair{upper, 1}, {upper, 2}, {upper, 3}, {0, 1}}) {
+        (void)doc->goToCell(track, frame);
+        ASSERT_TRUE(doc->addLayer());
+    }
+    settle();
+    const Animation& a = doc->animation();
+    click(strip(), strip()->cellRect(0, 1).center());
+    settle();
+    ASSERT_EQ(a.currentTrack, 0);
+    // From the margin over the lanes, which is no track's, across frames 2 to 4 of the upper track.
+    const QRect first = strip()->cellRect(upper, 1), last = strip()->cellRect(upper, 3);
+    ASSERT_EQ(strip()->trackAtY(1), -1);
+    drag(strip(), QPoint(first.left() - 2, 1), last.center());
+    EXPECT_EQ(a.currentTrack, 0) << "the current track stays";
+    EXPECT_EQ(strip()->selectedCells().size(), 3u);
+    EXPECT_EQ(window->findChild<QLabel*>(QStringLiteral("frameStatus"))->text(), QStringLiteral("3 frames selected"));
+    EXPECT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
+    EXPECT_EQ(shownAfterTab(command("layer.flatten")), QStringLiteral("Changes 3 selected frames"));
+    const QString upperName = a.tracks[static_cast<std::size_t>(upper)].name;
+    QString asked;
+    answer(asked, false);
+    command("layer.flatten")->trigger();
+    settle();
+    EXPECT_EQ(asked, QStringLiteral("Change 3 selected frames?\nFlatten Image will change frames 2 to 4 of %1. You can undo it in one step.")
+                         .arg(upperName));
+
+    // Frame 2 of the lower track added: both tracks' frames named, the top track's first, and changed in one step.
+    click(strip(), strip()->cellRect(0, 1).center(), Qt::ControlModifier);
+    settle();
+    EXPECT_EQ(window->findChild<QLabel*>(QStringLiteral("frameStatus"))->text(), QStringLiteral("4 frames selected"));
+    const int steps = doc->undoStack()->count();
+    answer(asked, true);
+    command("layer.flatten")->trigger();
+    settle();
+    EXPECT_EQ(asked, QStringLiteral("Change 4 selected frames?\nFlatten Image will change frames 2 to 4 of %1 and frame 2 of %2. You "
+                                    "can undo it in one step.")
+                         .arg(upperName, a.tracks[0].name));
+    EXPECT_EQ(doc->undoStack()->count(), steps + 1);
+}
