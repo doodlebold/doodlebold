@@ -1893,7 +1893,7 @@ TEST_F(TimelineUiTest, ThePlayRangeAndSpeed) {
     frames(6);
     auto* start = panel()->findChild<QSpinBox*>(QStringLiteral("timelineRangeStart"));
     auto* end = panel()->findChild<QSpinBox*>(QStringLiteral("timelineRangeEnd"));
-    QAbstractButton* duration = panel()->button(QStringLiteral("timelineDuration"));
+    auto* duration = panel()->findChild<QLabel*>(QStringLiteral("timelineDuration"));
     ASSERT_TRUE(start && end && duration);
     EXPECT_EQ(start->value(), 0);
     EXPECT_EQ(end->value(), 5);
@@ -2357,19 +2357,22 @@ TEST_F(TimelineUiTest, NoTweensAndTheHeightIsBackInTheBottomBar) {
     EXPECT_EQ(strip()->laneScale(), FrameStrip::kMinLaneScale);
 }
 
-// 4: frames or time on the ruler, the frames' labels and the play range; a click on the Duration or ⋯ ▸ Show Time switches,
-// and the choice is kept in the settings.
+// 4: frames or time on the ruler, the frames' labels and the play range; ⋯ ▸ Show Time switches, and the choice is kept in the
+// settings. A click on the Duration doesn't: it is a plain label.
 TEST_F(TimelineUiTest, FramesOrTime) {
     showTimeline();
     frames(6);
-    QAbstractButton* duration = panel()->button(QStringLiteral("timelineDuration"));
+    auto* duration = panel()->findChild<QLabel*>(QStringLiteral("timelineDuration"));
     auto* start = panel()->findChild<QSpinBox*>(QStringLiteral("timelineRangeStart"));
     ASSERT_TRUE(duration && start);
+    EXPECT_FALSE(panel()->button(QStringLiteral("timelineDuration")));
     EXPECT_FALSE(panel()->showsTime());
     EXPECT_EQ(duration->text(), QStringLiteral("Duration: 6f"));
     start->setValue(3);
     EXPECT_EQ(start->text(), QStringLiteral("Start: 3f"));
-    use(panel(), "timelineDuration");
+    click(duration, duration->rect().center());
+    EXPECT_FALSE(panel()->showsTime());
+    use(panel(), "timelineShowTime");
     EXPECT_TRUE(panel()->showsTime());
     EXPECT_EQ(duration->text(), QStringLiteral("Duration: 0.25s"));  // 3 beats at 12 fps
     EXPECT_EQ(start->text(), QStringLiteral("Start: 0.25s"));

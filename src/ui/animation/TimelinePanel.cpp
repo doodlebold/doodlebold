@@ -757,12 +757,10 @@ QWidget* TimelinePanel::makeRange() {
     };
     m_rangeStart = field(tr("Start: "), "timelineRangeStart", tr("The first frame Play plays and loops from"));
     m_rangeEnd = field(tr("End: "), "timelineRangeEnd", tr("The last frame Play plays"));
-    // A click on the Duration switches between frames and time, as ⋯ ▸ Show Time does.
-    m_duration = makeToolButton(QString(), "timelineDuration", tr("Click to show frames or time"));
-    m_duration->setParent(box);
-    m_duration->setProperty("role", "fixedTool");
-    connect(m_duration, &QToolButton::clicked, this, [this] { m_showTime->setChecked(!m_showTime->isChecked()); });
-    row->addWidget(m_duration);  // its own padding sets it apart
+    // A plain label: frames or time are switched in ⋯ ▸ Show Time only, not by a click here.
+    m_duration = new QLabel(box);
+    m_duration->setObjectName(QStringLiteral("timelineDuration"));
+    row->addWidget(m_duration);
     return box;
 }
 
