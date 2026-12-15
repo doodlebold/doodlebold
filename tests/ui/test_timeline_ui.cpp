@@ -3623,3 +3623,62 @@ TEST(TimelineRig, TheAddMultipleFramesDialog) {
     count->setValue(12);
     EXPECT_EQ(dialog.count(), 12);
 }
+
+// Item 6: Shift+arrows move the selection's far edge from the frame clicked last, as a spreadsheet's do: the block between
+// grows and shrinks; Up and Down reach the drawn tracks above and below at the edge's beat. The playhead stays. They work while
+// the timeline was used last, though the canvas has the keyboard (decided 2026-12-15).
+TEST_F(TimelineUiTest, ShiftArrowsSelectABlockFromTheFrameClickedLast) {
+    showTimeline();
+    frames(6);
+    const EditResult<int> added = doc->addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    while (doc->animation().tracks[static_cast<std::size_t>(upper)].frameCount() < 6)
+        command("canvas.newFrame")->trigger();
+    settle();
+    using Cells = std::vector<std::pair<int, int>>;
+    const auto selected = [&] {
+        Cells out;
+        for (const FrameStrip::Cell& c : strip()->selectedCells())
+            out.emplace_back(c.track, c.frame);
+        std::ranges::sort(out);
+        return out;
+    };
+    const auto shift = [&](Qt::Key key) {
+        QWidget* focus = QApplication::focusWidget();
+        ASSERT_TRUE(focus);
+        QKeyEvent press(QEvent::KeyPress, key, Qt::ShiftModifier);
+        QCoreApplication::sendEvent(focus, &press);
+        settle();
+    };
+    click(strip(), strip()->cellRect(0, 2).center());
+    settle();
+    ASSERT_EQ(selected(), (Cells{{0, 2}}));
+    shift(Qt::Key_Right);
+    shift(Qt::Key_Right);
+    EXPECT_EQ(selected(), (Cells{{0, 2}, {0, 3}, {0, 4}}));
+    shift(Qt::Key_Left);
+    EXPECT_EQ(selected(), (Cells{{0, 2}, {0, 3}})) << "shrinks back";
+    shift(Qt::Key_Left);
+    shift(Qt::Key_Left);
+    EXPECT_EQ(selected(), (Cells{{0, 1}, {0, 2}})) << "past the anchor, the other way";
+    EXPECT_EQ(doc->animation().currentTrack, 0);
+    EXPECT_EQ(doc->currentFrame(), 2) << "the playhead stays";
+    shift(Qt::Key_Up);
+    EXPECT_EQ(selected(), (Cells{{0, 1}, {0, 2}, {upper, 1}, {upper, 2}}));
+    EXPECT_EQ(window->findChild<QLabel*>(QStringLiteral("frameStatus"))->text(), QStringLiteral("4 frames selected"));
+    shift(Qt::Key_Up);
+    EXPECT_EQ(selected(), (Cells{{0, 1}, {0, 2}, {upper, 1}, {upper, 2}})) << "no drawn track above";
+    shift(Qt::Key_Down);
+    EXPECT_EQ(selected(), (Cells{{0, 1}, {0, 2}}));
+    // The canvas takes the keyboard on hover; the keys are still the frames'.
+    QWidget* canvas = window->tabs()->currentCanvas();
+    canvas->setFocus(Qt::MouseFocusReason);
+    settle();
+    ASSERT_EQ(QApplication::focusWidget(), canvas);
+    shift(Qt::Key_Right);
+    shift(Qt::Key_Right);
+    shift(Qt::Key_Right);
+    EXPECT_EQ(selected(), (Cells{{0, 2}, {0, 3}, {0, 4}})) << "from the anchor, frame 3, to the edge, frame 5";
+    EXPECT_EQ(doc->currentFrame(), 2);
+}
