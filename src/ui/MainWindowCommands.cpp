@@ -202,6 +202,7 @@ void MainWindow::updateCommandStates() {
         const QSignalBlocker blocker(record);
         record->setChecked(d && d->isRecording() && !d->isRecordingPaused());
     }
+    updateFrameMenus();
 }
 
 void MainWindow::watchDocument(Document* doc) {
@@ -426,6 +427,7 @@ void MainWindow::registerLayerCommands() {
     bind("layer.flipV", [this] { applyTurn(transform::Turn::FlipVertical); });
     bind("layer.rotateCCW", [this] { applyTurn(transform::Turn::CounterClockwise); });
     bind("layer.rotateCW", [this] { applyTurn(transform::Turn::Clockwise); });
+    bind("layer.bulkChange", [this] { showBulkChange(); });
 }
 
 // Effects: each entry changes the current layer, or only the selection when there is one.

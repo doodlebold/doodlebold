@@ -133,6 +133,8 @@ constexpr Entry kLayer[] = {
     cmd("layer.flipV", "Flip Vertical"),
     cmd("layer.rotateCCW", "Rotate 90° Left"),
     cmd("layer.rotateCW", "Rotate 90° Right"),
+    sep(),
+    cmd("layer.bulkChange", "Bulk Change…"),  // shown only while several frames are selected, when this menu is Frames
 };
 
 // The entries and the gaps between groups as Doodlebold's Effects menu has them,

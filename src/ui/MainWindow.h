@@ -175,6 +175,18 @@ private:
     // Delete deletes the timeline's selection instead of clearing the layer while the timeline holds it (FrameStrip::selectionActive).
     bool deleteInTimeline();
     bool framesChosenInTimeline() const;
+    // Several frames selected (MainWindowFrames.cpp): more than one of the current track's frames selected in the timeline, and
+    // the timeline used last (FrameStrip::framesChosen). The Layer menu is then Frames, and its commands and Effects' change
+    // every selected frame.
+    bool severalFramesSelected() const;
+    int selectedFrameCount() const;
+    // The menus as the frames make them: Canvas's whole-canvas commands say they change all frames of an animation; with several
+    // frames selected, Layer is named Frames with the commands that make one layer greyed, Frames' and Effects' commands say
+    // they change the selected frames, and Selection is disabled. Run at the end of updateCommandStates.
+    void updateFrameMenus();
+    QMenu* topMenu(const QString& name) const;
+    // Frames › Bulk Change …: one change to many layers of the selected frames.
+    void showBulkChange();
     void updateFrameStatus();
     void bind(const QString& id, std::function<void()> run, Enable enable = Enable::Document);
     void bindCheck(const QString& id, bool checked, std::function<void(bool)> toggled, Enable enable = Enable::Always);
@@ -316,6 +328,9 @@ private:
     EffectController* m_effects = nullptr;
     AnimationController* m_animation = nullptr;
     QLabel* m_frameStatus = nullptr;
+    // The entry the Layer menu closed on, until the events of that click are handled: Clear chosen there clears the selected
+    // frames, where the Delete key, the same command, deletes them.
+    QPointer<QAction> m_layerMenuPick;
     QPointer<Document> m_replayDoc;
     ColorAssets* m_colorAssets = nullptr;
     ColorAssetsStore* m_colorStore = nullptr;

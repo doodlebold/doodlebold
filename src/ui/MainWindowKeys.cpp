@@ -46,6 +46,7 @@ void MainWindow::applyKeyTable(const KeyTable& table) {
         }
     }
     key_settings::save(table);
+    updateFrameMenus();  // the notes that stand in for keys, put back
 }
 
 void MainWindow::rebuildTrayKeys() {

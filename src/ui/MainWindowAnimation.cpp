@@ -70,6 +70,7 @@ void MainWindow::buildTimeline() {
     connect(m_animation, &AnimationController::documentCreated, this, [this](Document* doc) { addDocument(doc, false); });
     connect(m_animation, &AnimationController::timelineShownChanged, this, &MainWindow::setTimelineShown);
     connect(panel, &TimelinePanel::selectionChanged, this, &MainWindow::updateFrameStatus);
+    connect(panel, &TimelinePanel::selectionChanged, this, &MainWindow::updateCommandStates);  // one frame or several
     // While frames are chosen in the timeline the keys are theirs, so the current layer looks less chosen; Copy, Cut and Paste
     // follow them.
     connect(panel->strip(), &FrameStrip::framesChosenChanged, this, [this](bool chosen) {
