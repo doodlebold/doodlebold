@@ -532,3 +532,20 @@ TEST_F(FramesMenuTest, BulkChangeShowsEachChangesFieldsAndAGreyedButton) {
     dialog.setKind(BulkChangeKind::LayerOpacity);
     EXPECT_NE(apply->property("role").toString(), QStringLiteral("destructive"));
 }
+
+// A press on the menu bar opens a menu: the frames stay selected, so the menu it opens is Frames.
+TEST_F(FramesMenuTest, APressOnTheMenuBarKeepsTheFramesSelected) {
+    showTimeline();
+    frames(4);
+    select(0, 2);
+    ASSERT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
+    QMenuBar* bar = window->menuBar();
+    const QPoint at = bar->actionGeometry(top("Layer")).center();
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(at), bar->mapToGlobal(QPointF(at)), Qt::LeftButton, Qt::LeftButton, {});
+    QCoreApplication::sendEvent(bar, &press);
+    settle();
+    EXPECT_TRUE(strip()->framesChosen());
+    EXPECT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
+    top("Layer")->menu()->hide();
+    settle();
+}
