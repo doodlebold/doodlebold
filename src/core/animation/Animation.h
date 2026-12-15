@@ -63,8 +63,12 @@ struct VideoReference {
     QString path;
     QSize sourceSize;
     double sourceFps = 0.0;
-    double seconds = 0.0;
+    double seconds = 0.0;        // its length, or its spliced part's
     bool hasSound = false;
+    // Add Video's Splice: only the part from `start` seconds into the file, for `seconds`, is read, its sound too. Not spliced, the
+    // whole file is read and FFmpeg is told neither, as before there was a Splice.
+    bool spliced = false;
+    double start = 0.0;
     double fps = 12.0;           // how many of its pictures a second are used: one per beat
     // Every step-th of those pictures is read, each held `step` beats, so a video can be traced on twos or threes with the
     // timeline keeping its rate (and the sound its place): Add Video's lower rate, for a smaller canvas on disk.
@@ -80,7 +84,9 @@ struct VideoReference {
     int beatCount() const;        // beats at `fps` over its length
     int pictureCount() const;     // pictures read: every step-th of the beats', the last held what is left of them
     // Whether the pictures are those of `o` (the same file read at the same rate), whatever its opacity.
-    bool samePictures(const VideoReference& o) const { return path == o.path && fps == o.fps && seconds == o.seconds; }
+    bool samePictures(const VideoReference& o) const {
+        return path == o.path && fps == o.fps && seconds == o.seconds && spliced == o.spliced && start == o.start;
+    }
     bool operator==(const VideoReference&) const = default;
 };
 

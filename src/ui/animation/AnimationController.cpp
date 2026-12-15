@@ -580,6 +580,11 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file, Video
     v.sourceSize = info.value().size;
     v.sourceFps = info.value().fps;
     v.seconds = info.value().seconds;
+    if (choice->spliced) {
+        v.spliced = true;
+        v.start = choice->start;
+        v.seconds = choice->end - choice->start;
+    }
     v.hasSound = info.value().hasSound;
     v.fps = choice->follow ? choice->fps : doc->animation().fps;
     v.step = choice->step;
@@ -605,7 +610,7 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file, Video
     spec.fps = v.fps;
     if (choice->keepSound) {
         WaitCursor wait;
-        if (const auto sound = extractVideoSound(*tools, file)) {
+        if (const auto sound = extractVideoSound(*tools, v)) {
             SoundClip clip;
             clip.name = QFileInfo(file).completeBaseName() + QStringLiteral(".wav");
             clip.data = std::make_shared<const QByteArray>(sound.value());

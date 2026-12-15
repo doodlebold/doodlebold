@@ -26,6 +26,8 @@
 #include <QAction>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QTime>
+#include <QTimeEdit>
 #include <QApplication>
 #include <QDialog>
 #include <QPointingDevice>
@@ -528,6 +530,55 @@ TEST_F(TimelineUiTest, TheAddVideoDialogAddsAtAFrameChosenFromTheAnimations) {
     EXPECT_EQ(dialog.choice().atFrame, 0);
 }
 
+// Splice: the whole video at first; a part picked counts its frames and what they take, and its start and end can't cross or go
+// past the video's length.
+TEST_F(TimelineUiTest, TheAddVideoDialogSplicesAPartOfTheVideo) {
+    VideoInfo info;
+    info.size = QSize(1920, 1080);
+    info.fps = 30;
+    info.seconds = 9.4;
+    Animation a;
+    FrameCosts estimate;
+    estimate.jpeg = {{2e6, 1e6}, {1e6, 5e5}, {5e5, 2.5e5}};
+    estimate.lossless = estimate.jpeg;
+    for (const VideoInto into : {VideoInto::ThisCanvas, VideoInto::NewCanvas}) {
+        AddVideoDialog dialog(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080), nullptr, estimate, into);
+        dialog.setRate(12);
+        auto* start = dialog.findChild<QTimeEdit*>(QStringLiteral("videoSpliceStart"));
+        auto* end = dialog.findChild<QTimeEdit*>(QStringLiteral("videoSpliceEnd"));
+        ASSERT_TRUE(start && end);
+        EXPECT_FALSE(start->isHidden());
+        EXPECT_EQ(start->text(), QStringLiteral("00:00:00:000"));
+        EXPECT_EQ(end->text(), QStringLiteral("00:00:09:400"));
+        EXPECT_FALSE(dialog.choice().spliced);  // the whole video, read as before there was a Splice
+        EXPECT_DOUBLE_EQ(dialog.choice().start, 0.0);
+        EXPECT_DOUBLE_EQ(dialog.choice().end, 9.4);
+        EXPECT_EQ(dialog.pictureCount(), 112);
+        start->setTime(QTime(0, 0, 2, 0));
+        end->setTime(QTime(0, 0, 5, 500));
+        EXPECT_TRUE(dialog.choice().spliced);
+        EXPECT_DOUBLE_EQ(dialog.choice().start, 2.0);
+        EXPECT_DOUBLE_EQ(dialog.choice().end, 5.5);
+        EXPECT_EQ(dialog.pictureCount(), 42);  // 3.5 s at 12 fps
+        EXPECT_TRUE(dialog.summary().contains(QStringLiteral("42 frames")));
+        EXPECT_TRUE(dialog.summary().contains(dialog.locale().formattedDataSize(qint64(42 * 2e6)))) << dialog.summary().toStdString();
+        // Limits: the start stops a picture of the video (34 ms at 30 fps) before the end, the end as far after the start and at
+        // the video's length.
+        start->setTime(QTime(0, 0, 7, 0));
+        EXPECT_EQ(start->text(), QStringLiteral("00:00:05:466"));
+        start->setTime(QTime(0, 0, 2, 0));
+        end->setTime(QTime(0, 0, 1, 0));
+        EXPECT_EQ(end->text(), QStringLiteral("00:00:02:034"));
+        EXPECT_EQ(dialog.pictureCount(), 1);  // the least part: one picture
+        end->setTime(QTime(0, 0, 12, 0));
+        EXPECT_EQ(end->text(), QStringLiteral("00:00:09:400"));
+        EXPECT_DOUBLE_EQ(dialog.choice().end, 9.4);
+        EXPECT_TRUE(dialog.choice().spliced);  // from 2 s
+        start->setTime(QTime(0, 0, 0, 0));
+        EXPECT_FALSE(dialog.choice().spliced);  // the whole video again
+    }
+}
+
 // New from Video: the new canvas always matches the video, at its own rate unless another is picked; no timing to choose and no
 // frame to add at.
 TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
@@ -659,6 +710,40 @@ TEST_F(TimelineUiTest, AVideoAddedOnThreesAtHalfSizeKeepsItsTimingAndSound) {
     EXPECT_EQ(a.sounds.front().startBeat, 0);
     EXPECT_NEAR(a.sounds.front().seconds, 2.1, 0.05);
     EXPECT_EQ(rig.doc.frameCount(), 25);  // the drawings followed it, beat for beat
+    rig.controller.setDocument(nullptr);
+}
+
+// A spliced part added at a chosen frame: its frames are the part's, from that frame's beat, and its sound is cut to the same part.
+TEST_F(TimelineUiTest, ASplicedPartOfAVideoIsAddedWithItsSoundCutToIt) {
+    if (!test::systemFfmpeg())
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const auto file = test::movingPatternVideo(*test::systemFfmpeg(), dir.path());
+    ASSERT_TRUE(file);
+    ControllerRig rig;
+    for (int i = 0; i < 2; ++i)
+        ASSERT_TRUE(rig.doc.newFrame());  // three frames
+    rig.controller.videoFile = *file;
+    AddVideoChoice choice;
+    choice.fps = 12;
+    choice.atFrame = 2;
+    choice.spliced = true;
+    choice.start = 0.5;
+    choice.end = 1.5;
+    choice.opacity = 100;
+    choice.keepSound = true;
+    rig.controller.videoChoice = choice;
+    ASSERT_TRUE(rig.controller.addVideo()) << rig.controller.errors.join(QLatin1Char('\n')).toStdString();
+    const Animation& a = rig.doc.animation();
+    const auto video = std::ranges::find_if(a.tracks, [](const AnimationTrack& t) { return t.name == QStringLiteral("pattern"); });
+    ASSERT_NE(video, a.tracks.end());
+    EXPECT_EQ(video->totalBeats(), 2 + 12);  // from frame 3's beat, a second at 12 fps
+    ASSERT_EQ(a.sounds.size(), 1u);
+    EXPECT_EQ(a.sounds.front().startBeat, 2);
+    EXPECT_DOUBLE_EQ(a.sounds.front().seconds, 1.0);
+    constexpr double kWavBytesASecond = 48000 * 2 * 2;  // extractVideoSound's 48 kHz, 16-bit stereo
+    constexpr double kLengthWithin = 0.03;              // s: AAC's frames, about 21 ms each, round a cut
+    EXPECT_NEAR(a.sounds.front().data->size() / kWavBytesASecond, 1.0, kLengthWithin);
     rig.controller.setDocument(nullptr);
 }
 

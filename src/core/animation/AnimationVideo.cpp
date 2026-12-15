@@ -119,6 +119,8 @@ QString VideoFrames::folder() const {
     hash.addData(QByteArray::number(m_video.step) + '/' + QByteArray::number(m_video.scale));
     hash.addData(QByteArray::number(m_canvas.width()) + 'x' + QByteArray::number(m_canvas.height()));
     hash.addData(m_video.lossless ? "png" : "jpg");
+    if (m_video.spliced)  // another part's pictures are other pictures; the whole file's folder keeps its name
+        hash.addData((number(m_video.start) + QLatin1Char('+') + number(m_video.seconds)).toUtf8());
     return QDir(m_root).filePath(QString::fromLatin1(hash.result().toHex().left(20)));
 }
 
@@ -161,6 +163,15 @@ QString scaleFilter(const QSize& size) {
     return QStringLiteral("scale=%1:%2:flags=bicubic").arg(size.width()).arg(size.height());
 }
 
+// FFmpeg's input options that read only a spliced video's part: seeking to its start (as an input option, FFmpeg decodes from the
+// key picture before and drops what is before the start, so the first picture is the one at the start) and reading its length.
+// Before "-i". None for the whole file.
+QStringList spliceArguments(const VideoReference& video) {
+    if (!video.spliced)
+        return {};
+    return {QStringLiteral("-ss"), number(video.start), QStringLiteral("-t"), number(video.seconds)};
+}
+
 QStringList videoExtractArguments(const VideoReference& video, const QSize& box, const QString& folder) {
     const QSize fit = pictureSize(video, box);
     QStringList args = {QStringLiteral("-hide_banner"),
@@ -169,13 +180,19 @@ QStringList videoExtractArguments(const VideoReference& video, const QSize& box,
                         QStringLiteral("-y"),
                         QStringLiteral("-nostdin"),
                         QStringLiteral("-progress"),
-                        QStringLiteral("pipe:1"),
-                        QStringLiteral("-i"),
+                        QStringLiteral("pipe:1")};
+    args << spliceArguments(video);
+    args << QStringList{QStringLiteral("-i"),
                         mediaUrl(video.path),
                         QStringLiteral("-an"),
                         QStringLiteral("-vf"),
                         QStringLiteral("%1,%2").arg(rateFilter(video), scaleFilter(fit))};
     args << cacheQualityArguments(video);
+    // A part writes the pictures it counts and no more. FFmpeg's rate filter rounds the part's length to a beat in its own way: one
+    // picture more than the whole beats counted for many parts (14 for 1.13 s at 12 fps from 0.37 s; 11 for 0.9 s), and 13 or 14
+    // for one length as its start moves.
+    if (video.spliced)
+        args << QStringLiteral("-frames:v") << QString::number(video.pictureCount());
     args << QStringLiteral("-start_number") << QStringLiteral("1")
          << mediaUrl(QDir(folder).filePath(video.lossless ? QStringLiteral("%06d.png") : QStringLiteral("%06d.jpg")));
     return args;
@@ -376,18 +393,18 @@ Result<FrameCosts, QString> estimateFrameCosts(const FfmpegTools& tools, const V
     return mean;
 }
 
-Result<QByteArray, QString> extractVideoSound(const FfmpegTools& tools, const QString& file) {
+Result<QByteArray, QString> extractVideoSound(const FfmpegTools& tools, const VideoReference& video) {
     using R = Result<QByteArray, QString>;
     QTemporaryDir dir;
     if (!dir.isValid())
         return R::failure(tr("No temporary folder for the video's sound."));
     const QString wav = dir.filePath(QStringLiteral("sound.wav"));
-    const ProcessOutput out =
-        runProcess(tools.ffmpeg,
-                   {QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y"),
-                    QStringLiteral("-i"), mediaUrl(file), QStringLiteral("-vn"), QStringLiteral("-ac"), QStringLiteral("2"),
-                    QStringLiteral("-ar"), QStringLiteral("48000"), QStringLiteral("-c:a"), QStringLiteral("pcm_s16le"), mediaUrl(wav)},
-                   kExtractTimeoutMs);
+    QStringList args = {QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y")};
+    args << spliceArguments(video);
+    args << QStringList{QStringLiteral("-i"),  mediaUrl(video.path),  QStringLiteral("-vn"),        QStringLiteral("-ac"),
+                        QStringLiteral("2"),   QStringLiteral("-ar"), QStringLiteral("48000"),      QStringLiteral("-c:a"),
+                        QStringLiteral("pcm_s16le"), mediaUrl(wav)};
+    const ProcessOutput out = runProcess(tools.ffmpeg, args, kExtractTimeoutMs);
     QFile f(wav);
     if (!out.succeeded() || !f.open(QIODevice::ReadOnly))
         return R::failure(tr("The video's sound could not be read."));

@@ -21,6 +21,7 @@ class QPushButton;
 class QRadioButton;
 class QSlider;
 class QSpinBox;
+class QTimeEdit;
 
 namespace doodlebold {
 
@@ -29,6 +30,10 @@ struct AddVideoChoice {
     bool follow = true;       // Match my animation to the video: the animation takes `fps`, its frames grow to the video's length
     double fps = 12.0;
     int atFrame = 0;          // the frame its first picture goes under, from 0
+    // Splice: the part of the video added, from `start` to `end` seconds into it. Not spliced: the whole video.
+    bool spliced = false;
+    double start = 0.0;
+    double end = 0.0;
     int opacity = 40;
     bool keepSound = true;
     bool lossless = false;
@@ -78,6 +83,7 @@ private:
     double pickedRate() const;     // the rate the rate row shows
     void showRate(double fps);     // checks its button, or Custom at it, without update()
     void matchOrFit(bool fit);
+    void keepSpliceInOrder();
     QString estimateText() const;
     struct Choice {
         QString text;
@@ -102,6 +108,10 @@ private:
     QButtonGroup* m_steps;
     QButtonGroup* m_scales;
     QComboBox* m_addAt;
+    QTimeEdit* m_spliceStart;
+    QTimeEdit* m_spliceEnd;
+    int m_lengthMs;       // the video's length, as the Splice fields count it
+    int m_leastSpliceMs;  // the least part Splice takes
     QSlider* m_opacity;
     QLabel* m_opacityText;
     QCheckBox* m_sound;

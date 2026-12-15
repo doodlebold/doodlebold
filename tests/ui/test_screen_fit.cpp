@@ -347,6 +347,11 @@ TEST(ScreenFit, EveryWindowAndDialog) {
         checkDialog(report, QStringLiteral("Add Video"),
                     std::make_unique<AddVideoDialog>(QStringLiteral("a rather long song's video, as it was (Official).mp4"), info,
                                                      animation, QSize(2000, 1125), nullptr, estimate));
+        // Fit, whose summary has a sentence more.
+        auto fit = std::make_unique<AddVideoDialog>(QStringLiteral("a rather long song's video, as it was (Official).mp4"), info,
+                                                    animation, QSize(2000, 1125), nullptr, estimate);
+        fit->setFollow(false);
+        checkDialog(report, QStringLiteral("Add Video, fitted to the animation"), std::move(fit));
         checkDialog(report, QStringLiteral("New from Video"),
                     std::make_unique<AddVideoDialog>(QStringLiteral("a rather long song's video, as it was (Official).mp4"), info,
                                                      animation, QSize(2000, 1125), nullptr, estimate, VideoInto::NewCanvas));

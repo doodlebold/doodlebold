@@ -19,6 +19,8 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QThreadPool>
+#include <QTime>
+#include <QTimeEdit>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -45,6 +47,14 @@ QString rateText(double fps) {
 
 QString frameNumber(int frame) {
     return QStringLiteral("%1").arg(frame + 1, 2, 10, QLatin1Char('0'));
+}
+
+// The Splice fields' format: hours, minutes, seconds and milliseconds, as video editors show a time.
+const QString kSpliceFormat = QStringLiteral("hh:mm:ss:zzz");
+constexpr double kMsPerSecond = 1000.0;
+
+QTime timeOfMs(int ms) {
+    return QTime::fromMSecsSinceStartOfDay(ms);
 }
 
 QString stepText(int step) {
@@ -115,10 +125,12 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
         m_follow->hide();
         m_keep->hide();
     } else {
-        auto* timing = new QVBoxLayout;
-        timing->setSpacing(Theme::comfortable::kRowGap);
+        // Side by side, not stacked: a row less, for Splice's on a small screen at a large UI size (1280 × 720 at 150 %).
+        auto* timing = new QHBoxLayout;
+        timing->setSpacing(Theme::comfortable::kControlGap);
         timing->addWidget(m_follow);
         timing->addWidget(m_keep);
+        timing->addStretch(1);
         addRow(tr("Timing"), timing);
     }
 
@@ -177,6 +189,30 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
         addRow(tr("Add at"), addAtRow);
     }
 
+    // Splice: the whole video unless a part is picked. The least part is one of the video's own pictures, so FFmpeg has one to
+    // read whatever the rate picked.
+    m_lengthMs = int(std::lround(info.seconds * kMsPerSecond));
+    m_leastSpliceMs = std::min(m_lengthMs, int(std::ceil(kMsPerSecond / std::max(info.fps, Animation::kMinFps))));
+    const auto spliceField = [&](const char* name, int ms, const QString& tip) {
+        auto* field = new QTimeEdit(this);
+        field->setObjectName(QString::fromLatin1(name));
+        field->setDisplayFormat(kSpliceFormat);
+        field->setTimeRange(timeOfMs(0), timeOfMs(m_lengthMs));
+        field->setTime(timeOfMs(ms));
+        field->setToolTip(components::tipHtml(tr("Splice"), {}, tip));
+        return field;
+    };
+    m_spliceStart = spliceField("videoSpliceStart", 0, tr("Where the part of the video to add starts, in hours, minutes, seconds and "
+                                                          "milliseconds. The sound is cut to the same part."));
+    m_spliceEnd = spliceField("videoSpliceEnd", m_lengthMs, tr("Where the part of the video to add ends. At first, the whole video."));
+    keepSpliceInOrder();
+    auto* spliceRow = new QHBoxLayout;
+    spliceRow->addWidget(m_spliceStart);
+    spliceRow->addWidget(new QLabel(tr("to"), this));
+    spliceRow->addWidget(m_spliceEnd);
+    spliceRow->addStretch(1);
+    addRow(tr("Splice"), spliceRow);
+
     const QSize fit = fittedSize(info.size, canvas);
     const QString fitted = fit == info.size ? tr("The video's own size; the canvas keeps its size.")
                                             : tr("Fitted into the canvas (%1 × %2). The canvas keeps its size.").arg(fit.width()).arg(fit.height());
@@ -216,6 +252,11 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
 
     m_jpeg = choiceButton(tr("JPEG"), QStringLiteral("videoCacheJpeg"), this);
     m_lossless = choiceButton(tr("Lossless"), QStringLiteral("videoCacheLossless"), this);
+    // Said in the summary until Splice's row left no room for it on a small screen at a large UI size (1280 × 720 at 150 %).
+    for (QPushButton* b : {m_jpeg, m_lossless})
+        b->setToolTip(components::tipHtml(b->text(), {},
+                                          tr("The frames are cached on disk and only those near the one you draw on are kept in "
+                                             "memory. The video file is not changed.")));
     auto* cache = new QButtonGroup(this);
     cache->addButton(m_jpeg);
     cache->addButton(m_lossless);
@@ -247,6 +288,11 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     else
         showRate(m_fps);
     connect(m_keep, &QAbstractButton::toggled, this, &AddVideoDialog::matchOrFit);
+    for (QTimeEdit* field : {m_spliceStart, m_spliceEnd})
+        connect(field, &QTimeEdit::timeChanged, this, [this] {
+            keepSpliceInOrder();
+            update();
+        });
     connect(m_rates, &QButtonGroup::idClicked, this, &AddVideoDialog::update);
     connect(m_customRate, &QDoubleSpinBox::valueChanged, this, &AddVideoDialog::update);
     connect(m_opacity, &QSlider::valueChanged, this, &AddVideoDialog::update);
@@ -317,11 +363,23 @@ void AddVideoDialog::matchOrFit(bool fit) {
     update();
 }
 
+// The start can't pass the end less the least part, nor the end come before the start and it.
+void AddVideoDialog::keepSpliceInOrder() {
+    const QSignalBlocker blockStart(m_spliceStart), blockEnd(m_spliceEnd);
+    m_spliceStart->setMaximumTime(timeOfMs(m_spliceEnd->time().msecsSinceStartOfDay() - m_leastSpliceMs));
+    m_spliceEnd->setMinimumTime(timeOfMs(m_spliceStart->time().msecsSinceStartOfDay() + m_leastSpliceMs));
+}
+
 AddVideoChoice AddVideoDialog::choice() const {
     AddVideoChoice c;
     c.follow = m_follow->isChecked();
     c.fps = c.follow ? pickedRate() : m_fps;
     c.atFrame = m_addAt->currentIndex();
+    const int startMs = m_spliceStart->time().msecsSinceStartOfDay();
+    const int endMs = m_spliceEnd->time().msecsSinceStartOfDay();
+    c.spliced = startMs > 0 || endMs < m_lengthMs;
+    c.start = startMs / kMsPerSecond;
+    c.end = endMs < m_lengthMs ? endMs / kMsPerSecond : m_info.seconds;  // to its end: the length FFmpeg gave, not rounded
     c.opacity = m_opacity->value();
     c.keepSound = m_sound->isEnabled() && m_sound->isChecked();
     c.lossless = m_lossless->isChecked();
@@ -332,7 +390,7 @@ AddVideoChoice AddVideoDialog::choice() const {
 
 int AddVideoDialog::pictureCount() const {
     VideoReference v;
-    v.seconds = m_info.seconds;
+    v.seconds = choice().end - choice().start;
     v.fps = choice().fps;
     v.step = choice().step;
     return v.pictureCount();
@@ -397,9 +455,7 @@ void AddVideoDialog::update() {
     if (!follow)
         frames += QLatin1Char(' ') + tr("The video is sampled at your animation's rate.");
     const QString estimate = estimateText();
-    m_summary->setText(frames + QLatin1Char(' ') + (estimate.isEmpty() ? QString() : estimate + QLatin1Char(' ')) +
-                       tr("The frames are cached on disk and only those near the one you draw on are kept in memory. The video "
-                          "file is not changed."));
+    m_summary->setText(estimate.isEmpty() ? frames : frames + QLatin1Char(' ') + estimate);
     if (layout())
         fitHeight();
 }
