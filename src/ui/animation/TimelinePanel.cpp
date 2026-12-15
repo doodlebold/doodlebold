@@ -113,11 +113,12 @@ constexpr Theme::Px kMarkRadius = Theme::kRadiusXs;
 constexpr Theme::PxF kMarkInset{2.5};  // component metric: a label mark's square inside its icon
 // The settings key of the frames-or-time choice (feedback: "the choice is saved in settings").
 const QString kShowTimeKey = QStringLiteral("timeline/showTime");
-// The Height slider in the bottom bar, px: master's width for it.
+// The Height slider, px: master's width for it, when it was in the bottom bar; in the ⋯ menu since 2026-12-15, so the bottom
+// bar, with the Rate field, fits one row in a 1280 px window again.
 constexpr Theme::Px kHeightSliderWidth{70};  // component metric, described above
-// The ⋯ menu's slider (the onion skin's strength) and the bottom bar's zoom, px: the mock's zoom slider is about 110 px beside
-// a 1774 px wide panel; 100 fitted the 1280 px window until Height came back beside it. Now master's Height slider's
-// width, 70, for both sliders of the bottom bar, keeping it compact; where it still doesn't fit, its right half wraps.
+// The ⋯ menu's sliders (the onion skin's strength, the tracks' height) and the bottom bar's zoom, px: the mock's zoom slider is
+// about 110 px beside a 1774 px wide panel; 100 fitted the 1280 px window until Height came back beside it. Now master's Height
+// slider's width, 70, for all of them, keeping the bar compact; where it still doesn't fit, its right half wraps.
 constexpr Theme::Px kSliderWidth = kHeightSliderWidth;
 // The drawn icons (transport, maximise), px square, and their lines' width.
 constexpr Theme::Px kGlyphSize = Theme::kIconMd;
@@ -644,6 +645,10 @@ QWidget* TimelinePanel::makeMoreMenu() {
     m_showTime =
         makeSwitch(menu, tr("Show Time"), "timelineShowTime", tr("The ruler, the frames and the play range in seconds instead of frames"));
     connect(m_showTime, &QAction::toggled, this, &TimelinePanel::setShowTime);
+    auto* height = new QWidgetAction(menu);
+    height->setObjectName(QStringLiteral("timelineHeightRow"));
+    height->setDefaultWidget(sliderRow(tr("Height"), makeHeight()));
+    menu->addAction(height);
     menu->addSeparator();
     connect(makeAction(menu, tr("Fit All Frames"), "timelineFit"), &QAction::triggered, this,
             [this] { m_zoom->setValue(m_strip->fitBeatWidth(m_scroll->viewport()->width())); });
@@ -697,8 +702,7 @@ QWidget* TimelinePanel::makeTrackBar() {
 }
 
 // The mock's bottom bar: |◀ ◀ ▶ ▶ ▶| │ Start End Duration ······ − zoom + ⛶
-// The bottom bar's two halves: the transport and the play range on the left; the tracks' Height, the zoom and maximise on the
-// right. In a timeline too narrow for both side by side, the right half goes under the left (resizeEvent), so nothing is
+// The bottom bar's two halves: the transport, the rate and the play range on the left; the zoom and maximise on the right. In a timeline too narrow for both side by side, the right half goes under the left (resizeEvent), so nothing is
 // squeezed past its text.
 QWidget* TimelinePanel::makeBottomBar() {
     auto* bar = new QWidget(this);
@@ -721,12 +725,9 @@ QWidget* TimelinePanel::makeBottomBar() {
     right->setContentsMargins(0, 0, 0, 0);
     right->setSpacing(0);
     right->addStretch(1);
-    QWidget* height = makeHeight();
-    right->addWidget(height);
-    right->addSpacing(kBarGap);
     QWidget* zoom = makeZoom();
     right->addWidget(zoom);
-    m_secondary << range << height << zoom;
+    m_secondary << range << zoom;
     auto* maximize = makeToolButton(QString(), "timelineMaximize", tr("The timeline as tall as the window allows"));
     maximize->setIcon(glyphIcon(Glyph::Maximize));
     maximize->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -800,23 +801,15 @@ QWidget* TimelinePanel::makeRange() {
     return box;
 }
 
-// The tracks' height, as master has it: "Height" and its slider in the bottom bar (asked for back there).
-QWidget* TimelinePanel::makeHeight() {
-    auto* box = new QWidget(this);
-    box->setObjectName(QStringLiteral("timelineHeightGroup"));
-    auto* row = new QHBoxLayout(box);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(kBarGap);
-    row->addWidget(new QLabel(tr("Height"), box));
-    m_laneHeight = new QSlider(Qt::Horizontal, box);
+// The tracks' height: its slider, for the ⋯ menu's Height row (in the bottom bar until 2026-12-15).
+QSlider* TimelinePanel::makeHeight() {
+    m_laneHeight = new QSlider(Qt::Horizontal, this);
     m_laneHeight->setObjectName(QStringLiteral("timelineTrackHeight"));
     m_laneHeight->setRange(FrameStrip::kMinLaneScale, 100);
     m_laneHeight->setValue(m_strip->laneScale());
-    m_laneHeight->setFixedWidth(kHeightSliderWidth);
     m_laneHeight->setToolTip(tr("The tracks' height: smaller shows more tracks (Ctrl+Shift+wheel)"));
     connect(m_laneHeight, &QSlider::valueChanged, m_strip, &FrameStrip::setLaneScale);
-    row->addWidget(m_laneHeight);
-    return box;
+    return m_laneHeight;
 }
 
 QWidget* TimelinePanel::makeZoom() {

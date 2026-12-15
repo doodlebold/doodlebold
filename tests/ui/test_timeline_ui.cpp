@@ -2605,8 +2605,10 @@ TEST_F(TimelineUiTest, ScreenshotsOfTheRedesignedTimeline) {
 
 // The list after trying the timeline build ("Remove keyframes … Keep the UI changes, save for …").
 
-// 1, 2: no tweens, no Auto Key or Keyframe; 3: the tracks' Height back in the bottom bar, as master has it.
-TEST_F(TimelineUiTest, NoTweensAndTheHeightIsBackInTheBottomBar) {
+// 1, 2: no tweens, no Auto Key or Keyframe; 3: the tracks' Height, in the bottom bar as master had it until 2026-12-15, now a
+// row of the ⋯ menu as Strength is, so the bottom bar with the Rate field fits one row in a 1280 px window.
+TEST_F(TimelineUiTest, NoTweensAndTheHeightIsInTheMoreMenu) {
+    window->resize(test::px(1280), test::px(900));
     showTimeline();
     for (const char* name : {"timelineAutoKey", "timelineKeyframe", "timelineShowTweens", "timelineCurveX"}) {
         EXPECT_FALSE(panel()->button(QString::fromLatin1(name))) << name;
@@ -2614,9 +2616,20 @@ TEST_F(TimelineUiTest, NoTweensAndTheHeightIsBackInTheBottomBar) {
     }
     auto* height = panel()->findChild<QSlider*>(QStringLiteral("timelineTrackHeight"));
     ASSERT_TRUE(height);
-    EXPECT_TRUE(height->isVisible());  // in the bar, not in a menu
-    EXPECT_GT(height->mapTo(panel(), QPoint(0, 0)).y(),
-              panel()->button(QStringLiteral("timelineFirst"))->mapTo(panel(), QPoint(0, 0)).y() - 1);
+    QMenu* more = qobject_cast<QToolButton*>(panel()->button(QStringLiteral("timelineMore")))->menu();
+    auto* row = qobject_cast<QWidgetAction*>(panel()->action(QStringLiteral("timelineHeightRow")));
+    ASSERT_TRUE(row);
+    EXPECT_TRUE(more->actions().contains(row));
+    EXPECT_TRUE(row->defaultWidget()->isAncestorOf(height));
+    auto* label = row->defaultWidget()->findChild<QLabel*>();
+    ASSERT_TRUE(label);
+    EXPECT_EQ(label->text(), QStringLiteral("Height"));
+    // One row: the bottom bar's halves side by side.
+    settle();
+    QWidget* left = panel()->findChild<QWidget*>(QStringLiteral("timelineBottomLeft"));
+    QWidget* right = panel()->findChild<QWidget*>(QStringLiteral("timelineBottomRight"));
+    EXPECT_EQ(left->mapTo(panel(), QPoint(0, 0)).y(), right->mapTo(panel(), QPoint(0, 0)).y());
+    EXPECT_GT(right->mapTo(panel(), QPoint(0, 0)).x(), left->mapTo(panel(), QPoint(0, 0)).x());
     height->setValue(FrameStrip::kMinLaneScale);
     EXPECT_EQ(strip()->laneScale(), FrameStrip::kMinLaneScale);
 }
