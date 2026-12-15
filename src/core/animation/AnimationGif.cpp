@@ -1,0 +1,295 @@
+#include "core/animation/AnimationGif.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImageReader>
+#include <QImageWriter>
+#include <QProcess>
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+
+namespace doodlebold {
+
+namespace {
+
+const QByteArray kGifFormat = QByteArrayLiteral("gif");
+constexpr double kMsPerSecond = 1000.0;
+// GIF delays are counted in 1/100 s: the time base the exported pictures' lengths are worked out in.
+constexpr int kHundredthsPerSecond = 100;
+// A tick of the GIF whose beat is worked out landing on a beat's start by arithmetic (24 fps sampled at 12) can come out a hair
+// under it in floating point; this much is added so it isn't put a beat early. A beat lasts at least 1/60 s, far above it.
+constexpr double kBeatSlack = 1e-9;
+
+// Rough bytes a GIF takes per pixel of each picture: the share of a picture's pixels its LZW code takes, with FFmpeg's palette.
+// Dithering scatters the colours and packs worse. Measured on the exports of drawn animations (tests' and the docs' gif.md):
+// the GIF came out within about half and twice the figure, as how much a frame changes from the one before decides it.
+constexpr double kGifBytesPerPixelDithered = 0.5;
+constexpr double kGifBytesPerPixelPlain = 0.3;
+
+// The written pictures' PNG quality, Qt's 0 … 100 (100: least compressed). They are read once by FFmpeg and deleted, so they're
+// written fast: light compression takes a fraction of the time the default's does on a full canvas, for files some 30 % larger.
+constexpr int kPngQuality = 90;
+// FFmpeg's paletteuse: a pixel at least this opaque (0 … 255) is solid in a transparent GIF, below it clear. Half: its default.
+constexpr int kAlphaThreshold = 128;
+// ms: how often a running FFmpeg is looked at for Cancel.
+constexpr int kCancelPollMs = 50;
+// ms: the longest FFmpeg's palette or its GIF may take, as Export Video's encoder finishing (FrameEncoder's).
+constexpr int kFfmpegTimeoutMs = 30 * 60 * 1000;
+// ms: how long a cancelled FFmpeg is given to end after it is killed.
+constexpr int kKillWaitMs = 2000;
+
+QString pictureName(int i) {
+    return QStringLiteral("p%1.png").arg(i, 5, 10, QLatin1Char('0'));
+}
+
+QString lastLines(const QByteArray& err) {
+    const QStringList lines = QString::fromUtf8(err).trimmed().split(QLatin1Char('\n'));
+    return lines.mid(std::max<qsizetype>(0, lines.size() - 3)).join(QLatin1Char('\n'));
+}
+
+enum class Ran {
+    Done,
+    Failed,
+    Cancelled
+};
+
+// FFmpeg to its end, looked at every kCancelPollMs; `keepGoing` false kills it.
+Ran runFfmpeg(const FfmpegTools& tools, const QStringList& arguments, const std::function<bool()>& keepGoing, QString& error) {
+    QProcess process;
+    process.setProgram(tools.ffmpeg);
+    process.setArguments(arguments);
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.start(QIODevice::ReadOnly);
+    if (!process.waitForStarted(FfmpegLocator::kTimeoutMs)) {
+        error = QCoreApplication::translate("AnimationGif", "FFmpeg could not be started.");
+        return Ran::Failed;
+    }
+    for (int waited = 0; !process.waitForFinished(kCancelPollMs); waited += kCancelPollMs) {
+        if (!keepGoing() || waited >= kFfmpegTimeoutMs) {
+            process.kill();
+            process.waitForFinished(kKillWaitMs);
+            if (waited >= kFfmpegTimeoutMs) {
+                error = QCoreApplication::translate("AnimationGif", "FFmpeg did not finish.");
+                return Ran::Failed;
+            }
+            return Ran::Cancelled;
+        }
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        error = lastLines(process.readAllStandardError());
+        return Ran::Failed;
+    }
+    return Ran::Done;
+}
+
+// The concat list FFmpeg reads the pictures through, each lasting its 1/100 s. Each file is read at 100 pictures a second, so
+// its start isn't rounded to the image reader's own 1/25 s.
+QString concatList(const GifExportPlan& plan) {
+    QString list = QStringLiteral("ffconcat version 1.0\n");
+    for (std::size_t i = 0; i < plan.pictures.size(); ++i)
+        list += QStringLiteral("file '%1'\noption framerate %2\nduration %3\n")
+                    .arg(pictureName(static_cast<int>(i)))
+                    .arg(kHundredthsPerSecond)
+                    .arg(QString::number(double(plan.pictures[i].hundredths) / kHundredthsPerSecond, 'f', 2));
+    return list;
+}
+
+// The concat list as FFmpeg's input. Its "option" lines are refused in the demuxer's safe mode, so it is off: the list is the
+// program's own, naming only the numbered files beside it.
+QStringList listInput(const QString& list) {
+    return {QStringLiteral("-f"), QStringLiteral("concat"), QStringLiteral("-safe"), QStringLiteral("0"), QStringLiteral("-i"), mediaUrl(list)};
+}
+
+QStringList paletteArguments(const QString& list, const QString& palette, bool transparent) {
+    return QStringList{QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y")} + listInput(list) +
+           QStringList{QStringLiteral("-vf"),
+                       QStringLiteral("palettegen=reserve_transparent=%1:stats_mode=full").arg(transparent ? 1 : 0), mediaUrl(palette)};
+}
+
+QStringList gifArguments(const QString& list, const QString& palette, const GifExportPlan& plan, const GifExportSettings& settings,
+                         const QString& output) {
+    QStringList args = QStringList{QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y")} +
+                       listInput(list);
+    args << QStringLiteral("-i") << mediaUrl(palette) << QStringLiteral("-lavfi")
+         << QStringLiteral("[0:v][1:v]paletteuse=dither=%1:alpha_threshold=%2")
+                .arg(settings.dither ? QStringLiteral("sierra2_4a") : QStringLiteral("none"))
+                .arg(kAlphaThreshold);
+    // FFmpeg 8.1 crops a transparent picture to what it draws and loses a pixel at the picture's edge doing it; whole pictures
+    // come out right. An opaque GIF's cropping is right and keeps it smaller.
+    if (settings.transparent)
+        args << QStringLiteral("-gifflags") << QStringLiteral("-offsetting");
+    args << QStringLiteral("-loop") << QString::number(gifLoopArgument(settings)) << QStringLiteral("-final_delay")
+         << QString::number(plan.pictures.empty() ? 0 : plan.pictures.back().hundredths) << QStringLiteral("-f") << QStringLiteral("gif")
+         << mediaUrl(output);
+    return args;
+}
+
+}
+
+int GifInfo::totalMs() const {
+    return std::accumulate(delaysMs.begin(), delaysMs.end(), 0);
+}
+
+int gifPictureCount(const QString& path) {
+    QImageReader reader(path);
+    reader.setDecideFormatFromContent(true);
+    return reader.format() == kGifFormat ? std::max(0, reader.imageCount()) : 0;
+}
+
+Result<GifInfo, QString> readGifInfo(const QString& path) {
+    using R = Result<GifInfo, QString>;
+    QImageReader reader(path);
+    reader.setDecideFormatFromContent(true);
+    if (reader.format() != kGifFormat)
+        return R::failure(QCoreApplication::translate("AnimationGif", "It isn't a GIF."));
+    GifInfo info;
+    info.size = reader.size();
+    info.loopCount = reader.loopCount();
+    for (QImage picture = reader.read(); !picture.isNull(); picture = reader.read())
+        info.delaysMs.push_back(reader.nextImageDelay());
+    if (info.delaysMs.empty() || info.size.isEmpty())
+        return R::failure(QCoreApplication::translate("AnimationGif", "Its pictures couldn't be read."));
+    return info;
+}
+
+double gifFrameRate(const GifInfo& info) {
+    const int shortest = info.delaysMs.empty() ? 0 : *std::ranges::min_element(info.delaysMs);
+    if (shortest <= 0)
+        return Animation::kMaxFps;
+    return std::clamp(kMsPerSecond / shortest, Animation::kMinFps, Animation::kMaxFps);
+}
+
+std::vector<int> gifHolds(const GifInfo& info, GifTiming timing, double fps) {
+    std::vector<int> holds;
+    if (timing == GifTiming::OneFrameEach) {
+        holds.assign(info.delaysMs.size(), 1);
+        return holds;
+    }
+    double elapsedMs = 0.0;
+    int endBeat = 0;
+    for (const int delay : info.delaysMs) {
+        elapsedMs += delay;
+        const int end = std::max(endBeat + 1, static_cast<int>(std::lround(elapsedMs * fps / kMsPerSecond)));
+        holds.push_back(std::min(end - endBeat, AnimationFrame::kMaxHold));
+        endBeat = end;
+    }
+    return holds;
+}
+
+EditResult<DocumentContent> gifContent(const QString& path, const GifInfo& info, const GifOpenChoice& choice,
+                                       const animation_ops::FrameProgress& progress) {
+    using R = EditResult<DocumentContent>;
+    DocumentContent content;
+    content.state.layers = LayerStack(info.size);
+    QImageReader reader(path);
+    reader.setDecideFormatFromContent(true);
+    // The pictures are asked for in order, one at a time: each read as its frame is made. One the reader fails on leaves its
+    // frame empty.
+    const auto picture = [&reader](int) { return reader.read(); };
+    const double fps = std::clamp(choice.fps, Animation::kMinFps, Animation::kMaxFps);
+    const QFileInfo file(path);
+    const EditResult<> made = animation_ops::picturesAsOnlyTrack(content.state, file.completeBaseName(), file.fileName(),
+                                                                 gifHolds(info, choice.timing, fps), picture, progress);
+    if (!made)
+        return R::failure(made.error());
+    Animation& a = content.state.animation;
+    a.fps = fps;
+    a.loop = choice.loop;
+    a.view.timelineShown = true;
+    return content;
+}
+
+GifExportPlan planGifExport(const Animation& animation, const QSize& canvas, const GifExportSettings& settings) {
+    GifExportPlan plan;
+    plan.size = QSize(std::max(1, static_cast<int>(std::lround(canvas.width() * settings.scale / double(GifExportSettings::kFullScale)))),
+                      std::max(1, static_cast<int>(std::lround(canvas.height() * settings.scale / double(GifExportSettings::kFullScale)))));
+    const int first = settings.playRange ? animation.playFirst() : 0;
+    const int last = settings.playRange ? animation.playLast() : std::max(0, animation.totalBeats() - 1);
+    plan.beats = last - first + 1;
+    plan.seconds = plan.beats / animation.fps;
+    // The first beat of each run showing the same frames: a run's beats share one picture.
+    const std::vector<int> shown = planAnimationExport(animation, canvas).beats;
+    const double fps = std::clamp(settings.fps, Animation::kMinFps, GifExportSettings::kMostFps);
+    // The last tick may be cut short, ending where the beats end, so the GIF lasts as long as they do.
+    const int ticks = std::max(1, static_cast<int>(std::ceil(plan.seconds * fps - kBeatSlack)));
+    const auto hundredthsAt = [&](int tick) {
+        return static_cast<int>(std::lround(std::min(tick / fps, plan.seconds) * kHundredthsPerSecond));
+    };
+    for (int k = 0; k < ticks; ++k) {
+        const int beat = first + std::min(plan.beats - 1, static_cast<int>(std::floor(k * animation.fps / fps + kBeatSlack)));
+        const int picture = beat < static_cast<int>(shown.size()) ? shown[static_cast<std::size_t>(beat)] : beat;
+        const int length = hundredthsAt(k + 1) - hundredthsAt(k);
+        if (!plan.pictures.empty() && plan.pictures.back().beat == picture)
+            plan.pictures.back().hundredths += length;
+        else
+            plan.pictures.push_back({picture, length});
+    }
+    return plan;
+}
+
+double estimateGifBytes(const GifExportPlan& plan, const GifExportSettings& settings) {
+    const double pixels = double(plan.size.width()) * plan.size.height();
+    return pixels * double(plan.pictures.size()) * (settings.dither ? kGifBytesPerPixelDithered : kGifBytesPerPixelPlain);
+}
+
+int gifLoopArgument(const GifExportSettings& settings) {
+    switch (settings.loop) {
+    case GifLoop::Forever: return 0;
+    case GifLoop::Once: return -1;
+    case GifLoop::Times: break;
+    }
+    return std::clamp(settings.times, GifExportSettings::kLeastTimes, GifExportSettings::kMostTimes) - 1;
+}
+
+AnimationExportResult exportGif(const FfmpegTools& tools, const GifExportPlan& plan, const GifExportSettings& settings,
+                                const QString& output, const QString& workFolder, const std::function<QImage(int beat)>& picture,
+                                const VideoProgress& progress) {
+    AnimationExportResult result;
+    const QDir dir(workFolder);
+    const int pictures = static_cast<int>(plan.pictures.size());
+    const int total = pictures + 2;  // then the palette and the GIF
+    const auto keepGoing = [&](int done) { return !progress || progress(done, total); };
+    for (int i = 0; i < pictures; ++i) {
+        QImage image = picture(plan.pictures[static_cast<std::size_t>(i)].beat);
+        if (image.size() != plan.size)
+            image = image.scaled(plan.size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        QImageWriter writer(dir.filePath(pictureName(i)), "png");
+        writer.setQuality(kPngQuality);
+        if (!writer.write(image.convertToFormat(QImage::Format_RGBA8888))) {
+            result.error = writer.errorString();
+            return result;
+        }
+        if (!keepGoing(i + 1)) {
+            result.cancelled = true;
+            return result;
+        }
+    }
+    const QString list = dir.filePath(QStringLiteral("pictures.ffconcat"));
+    const QString palette = dir.filePath(QStringLiteral("palette.png"));
+    QFile listFile(list);
+    if (!listFile.open(QIODevice::WriteOnly) || listFile.write(concatList(plan).toUtf8()) < 0) {
+        result.error = listFile.errorString();
+        return result;
+    }
+    listFile.close();
+    const auto run = [&](const QStringList& arguments, int step) {
+        const Ran ran = runFfmpeg(tools, arguments, [&] { return keepGoing(pictures + step - 1); }, result.error);
+        result.cancelled = ran == Ran::Cancelled;
+        return ran == Ran::Done;
+    };
+    if (!run(paletteArguments(list, palette, settings.transparent), 1))
+        return result;
+    if (!run(gifArguments(list, palette, plan, settings, output), 2)) {
+        QFile::remove(output);
+        return result;
+    }
+    keepGoing(total);
+    result.ok = true;
+    return result;
+}
+
+}

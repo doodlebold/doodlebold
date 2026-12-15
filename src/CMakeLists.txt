@@ -31,6 +31,7 @@ add_library(doodlebold_core STATIC
   core/animation/FrameStore.cpp core/animation/FrameStore.h
   core/animation/FrameTileCodec.cpp core/animation/FrameTileCodec.h
   core/animation/AnimationVideo.cpp core/animation/AnimationVideo.h
+  core/animation/AnimationGif.cpp core/animation/AnimationGif.h
   core/document/Document.cpp core/document/Document.h
   core/document/DocumentCommands.cpp core/document/DocumentCommands.h
   core/document/UndoDisk.cpp core/document/UndoDisk.h

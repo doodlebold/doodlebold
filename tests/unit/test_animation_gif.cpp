@@ -1,0 +1,435 @@
+#include "FfmpegTestSupport.h"
+#include "GifTestSupport.h"
+
+#include "core/animation/AnimationGif.h"
+#include "core/document/Document.h"
+
+#include <QImageReader>
+#include <QTemporaryDir>
+
+#include <gtest/gtest.h>
+
+using namespace doodlebold;
+using test::GifTestFile;
+using test::GifTestPicture;
+
+namespace {
+
+constexpr int kSide = 4;
+const QColor kRed(255, 0, 0);
+const QColor kGreen(0, 255, 0);
+const QColor kBlue(0, 0, 255);
+const QColor kWhite(255, 255, 255);
+enum : std::uint8_t { Red, Green, Blue, White };
+
+GifTestFile fourByFour(std::vector<GifTestPicture> pictures, std::optional<int> loop = 0) {
+    GifTestFile f;
+    f.width = kSide;
+    f.height = kSide;
+    f.palette = {kRed, kGreen, kBlue, kWhite};
+    f.background = White;
+    f.loop = loop;
+    f.pictures = std::move(pictures);
+    return f;
+}
+
+GifTestPicture patch(int x, int y, int w, int h, std::uint8_t index, int disposal, std::optional<int> transparent = {}) {
+    GifTestPicture p = test::filledPicture(w, h, index, 10);
+    p.x = x;
+    p.y = y;
+    p.disposal = disposal;
+    p.transparent = transparent;
+    return p;
+}
+
+QString written(const QTemporaryDir& dir, const QString& name, const GifTestFile& f) {
+    const QString path = dir.filePath(name);
+    EXPECT_TRUE(test::writeGif(path, f));
+    return path;
+}
+
+// Each beat of an opened GIF's canvas, over clear, straight colours.
+std::vector<QImage> beats(const DocumentContent& content) {
+    std::vector<QImage> out;
+    for (int b = 0; b < content.state.animation.totalBeats(); ++b)
+        out.push_back(animation_ops::exportedBeatClear(content.state, b).convertToFormat(QImage::Format_ARGB32));
+    return out;
+}
+
+DocumentContent opened(const QString& path, GifTiming timing = GifTiming::OneFrameEach) {
+    const auto info = readGifInfo(path);
+    EXPECT_TRUE(info) << info.error().toStdString();
+    GifOpenChoice choice;
+    choice.timing = timing;
+    choice.fps = gifFrameRate(info.value());
+    auto content = gifContent(path, info.value(), choice);
+    EXPECT_TRUE(content);
+    return content.value();
+}
+
+}
+
+TEST(AnimationGif, DelaysLoopAndSizeAreReadFromTheGif) {
+    QTemporaryDir dir;
+    std::vector<GifTestPicture> pictures;
+    for (const int delay : {10, 20, 10, 30})
+        pictures.push_back(test::filledPicture(kSide, kSide, Red, delay));
+    const QString path = written(dir, QStringLiteral("walk.gif"), fourByFour(pictures));
+    EXPECT_EQ(gifPictureCount(path), 4);
+    const auto info = readGifInfo(path);
+    ASSERT_TRUE(info) << info.error().toStdString();
+    EXPECT_EQ(info.value().size, QSize(kSide, kSide));
+    EXPECT_EQ(info.value().delaysMs, (std::vector<int>{100, 200, 100, 300}));
+    EXPECT_EQ(info.value().totalMs(), 700);
+    EXPECT_EQ(info.value().loopCount, -1);
+    EXPECT_TRUE(info.value().loops());
+    // The shortest delay is a beat: a longer picture is held for more of them.
+    EXPECT_DOUBLE_EQ(gifFrameRate(info.value()), 10.0);
+    EXPECT_EQ(gifHolds(info.value(), GifTiming::OwnDelays, 10.0), (std::vector<int>{1, 2, 1, 3}));
+    EXPECT_EQ(gifHolds(info.value(), GifTiming::OneFrameEach, 10.0), (std::vector<int>{1, 1, 1, 1}));
+    // At twice the rate each is held twice as long.
+    EXPECT_EQ(gifHolds(info.value(), GifTiming::OwnDelays, 20.0), (std::vector<int>{2, 4, 2, 6}));
+}
+
+TEST(AnimationGif, HoldsEndAtTheBeatNearestThePicturesEnd) {
+    GifInfo info;
+    info.delaysMs = {100, 170, 100};  // ends at 1, 2.7 and 3.7 beats of 10 fps
+    EXPECT_EQ(gifHolds(info, GifTiming::OwnDelays, 10.0), (std::vector<int>{1, 2, 1}));
+    // A picture shorter than a beat still gets one, and the next ends no earlier than its own end.
+    info.delaysMs = {30, 30, 30, 100};
+    EXPECT_EQ(gifHolds(info, GifTiming::OwnDelays, 10.0), (std::vector<int>{1, 1, 1, 1}));
+    // The rate stays within the timeline's.
+    info.delaysMs = {10, 2000};
+    EXPECT_DOUBLE_EQ(gifFrameRate(info), Animation::kMaxFps);
+    info.delaysMs = {5000};
+    EXPECT_DOUBLE_EQ(gifFrameRate(info), Animation::kMinFps);
+}
+
+TEST(AnimationGif, NoDelayAndAHundredthOfASecondReadAsATenth) {
+    QTemporaryDir dir;
+    const QString path = written(dir, QStringLiteral("fast.gif"),
+                                 fourByFour({test::filledPicture(kSide, kSide, Red, 0), test::filledPicture(kSide, kSide, Blue, 1),
+                                             test::filledPicture(kSide, kSide, Green, 2)}));
+    const auto info = readGifInfo(path);
+    ASSERT_TRUE(info);
+    EXPECT_EQ(info.value().delaysMs, (std::vector<int>{100, 100, 20}));
+}
+
+TEST(AnimationGif, TheLoopCountIsQtsReading) {
+    QTemporaryDir dir;
+    const std::vector<GifTestPicture> two{test::filledPicture(kSide, kSide, Red, 10), test::filledPicture(kSide, kSide, Blue, 10)};
+    const auto loopOf = [&](std::optional<int> loop) {
+        return readGifInfo(written(dir, QStringLiteral("loop.gif"), fourByFour(two, loop))).value().loopCount;
+    };
+    EXPECT_EQ(loopOf(std::nullopt), 0);  // no loop block: played once
+    EXPECT_EQ(loopOf(0), -1);            // forever
+    EXPECT_EQ(loopOf(3), 3);
+}
+
+TEST(AnimationGif, AGifOpensAsOneTrackWithAFrameForEachPicture) {
+    QTemporaryDir dir;
+    std::vector<GifTestPicture> pictures;
+    for (const int delay : {10, 20, 10})
+        pictures.push_back(test::filledPicture(kSide, kSide, Red, delay));
+    const QString path = written(dir, QStringLiteral("walk.gif"), fourByFour(pictures, std::nullopt));
+    const auto info = readGifInfo(path);
+    ASSERT_TRUE(info);
+    GifOpenChoice choice;
+    choice.fps = 10.0;
+    choice.loop = info.value().loops();
+    const auto made = gifContent(path, info.value(), choice);
+    ASSERT_TRUE(made);
+    const Animation& a = made.value().state.animation;
+    ASSERT_EQ(a.trackCount(), 1);
+    EXPECT_EQ(a.tracks[0].name, QStringLiteral("walk"));
+    ASSERT_EQ(a.tracks[0].frameCount(), 3);
+    EXPECT_EQ(a.tracks[0].holdOf(1), 2);
+    EXPECT_EQ(a.totalBeats(), 4);
+    EXPECT_DOUBLE_EQ(a.fps, 10.0);
+    EXPECT_FALSE(a.loop);
+    EXPECT_TRUE(a.view.timelineShown);
+    EXPECT_EQ(made.value().size(), QSize(kSide, kSide));
+
+    // As a canvas: the first frame's one layer, named as Add Video names a picture's.
+    Document doc(made.value());
+    EXPECT_TRUE(doc.animation().isAnimation());
+    ASSERT_EQ(doc.layers().root().children.size(), 1u);
+    EXPECT_EQ(doc.layers().root().children[0].props.name, QStringLiteral("walk.gif · 1"));
+    EXPECT_EQ(doc.currentLayerId(), doc.layers().root().children[0].props.id);
+}
+
+TEST(AnimationGif, PartialPicturesAreComposedAndDisposedOf) {
+    QTemporaryDir dir;
+    // Red; green kept over it in the middle and then restored to the background; blue in a corner, restored to what was before
+    // it; blue in the other corner; and white with a clear pixel that keeps what is under it.
+    GifTestPicture lastPicture = patch(0, 0, 2, 1, White, 1, Red);
+    lastPicture.indices = {White, Red};
+    const QString path = written(dir, QStringLiteral("parts.gif"),
+                                 fourByFour({test::filledPicture(kSide, kSide, Red, 10), patch(1, 1, 2, 2, Green, 2),
+                                             patch(0, 0, 1, 1, Blue, 3), patch(3, 3, 1, 1, Blue, 1), lastPicture}));
+    const std::vector<QImage> b = beats(opened(path));
+    ASSERT_EQ(b.size(), 5u);
+    EXPECT_EQ(b[1].pixelColor(1, 1), kGreen);
+    EXPECT_EQ(b[1].pixelColor(0, 0), kRed);
+    // The green square went back to the background: this GIF has no clear colour, so Qt fills in its background colour.
+    EXPECT_EQ(b[2].pixelColor(1, 1), kWhite);
+    EXPECT_EQ(b[2].pixelColor(0, 0), kBlue);
+    EXPECT_EQ(b[3].pixelColor(0, 0), kRed);  // restored to before the blue
+    EXPECT_EQ(b[3].pixelColor(3, 3), kBlue);
+    EXPECT_EQ(b[4].pixelColor(0, 0), kWhite);
+    EXPECT_EQ(b[4].pixelColor(1, 0), kRed);  // the clear pixel shows what was under it
+    EXPECT_EQ(b[4].pixelColor(3, 3), kBlue);
+}
+
+TEST(AnimationGif, AGifWithAClearColourClearsWhatIsDisposedOf) {
+    QTemporaryDir dir;
+    // A first picture with a clear colour and only part of the canvas: the rest is clear, and so is a picture restored to the
+    // background.
+    GifTestPicture first = patch(0, 0, 2, 2, Green, 2, White);
+    first.indices = {Green, Green, Green, White};
+    const QString path = written(dir, QStringLiteral("clear.gif"), fourByFour({first, patch(3, 3, 1, 1, Blue, 1, White)}));
+    const std::vector<QImage> b = beats(opened(path));
+    ASSERT_EQ(b.size(), 2u);
+    EXPECT_EQ(b[0].pixelColor(0, 0), kGreen);
+    EXPECT_EQ(qAlpha(b[0].pixel(1, 1)), 0);
+    EXPECT_EQ(qAlpha(b[0].pixel(3, 0)), 0);
+    EXPECT_EQ(qAlpha(b[1].pixel(0, 0)), 0);
+    EXPECT_EQ(b[1].pixelColor(3, 3), kBlue);
+}
+
+TEST(AnimationGif, OnePictureIsNoAnimation) {
+    QTemporaryDir dir;
+    const QString path = written(dir, QStringLiteral("still.gif"), fourByFour({test::filledPicture(kSide, kSide, Blue, 10)}));
+    EXPECT_EQ(gifPictureCount(path), 1);
+    // Not a GIF, whatever its name: none.
+    const QString png = dir.filePath(QStringLiteral("named.gif"));
+    QImage(kSide, kSide, QImage::Format_RGB32).save(png, "png");
+    EXPECT_EQ(gifPictureCount(png), 0);
+}
+
+TEST(AnimationGif, TheExportPlanSamplesTheBeatsAndHoldsRunsAsOnePicture) {
+    Animation a;
+    a.tracks.resize(1);
+    a.tracks[0].frames.resize(3);
+    a.tracks[0].frames[0].hold = 2;
+    a.tracks[0].frames[2].hold = 3;
+    a.fps = 10.0;  // whole hundredths a beat
+    GifExportSettings s;
+    s.fps = 10.0;
+    GifExportPlan plan = planGifExport(a, QSize(40, 30), s);
+    ASSERT_EQ(plan.pictures.size(), 3u);
+    EXPECT_EQ(plan.pictures[0].beat, 0);
+    EXPECT_EQ(plan.pictures[0].hundredths, 20);
+    EXPECT_EQ(plan.pictures[1].beat, 2);
+    EXPECT_EQ(plan.pictures[1].hundredths, 10);
+    EXPECT_EQ(plan.pictures[2].beat, 3);
+    EXPECT_EQ(plan.pictures[2].hundredths, 30);
+    EXPECT_EQ(plan.size, QSize(40, 30));
+    EXPECT_DOUBLE_EQ(plan.seconds, 0.6);
+
+    // At 5 fps every other beat, each shown for two of the animation's: the length stays.
+    s.fps = 5.0;
+    plan = planGifExport(a, QSize(40, 30), s);
+    ASSERT_EQ(plan.pictures.size(), 3u);
+    EXPECT_EQ(plan.pictures[0].beat, 0);
+    EXPECT_EQ(plan.pictures[1].beat, 2);
+    EXPECT_EQ(plan.pictures[2].beat, 3);
+    for (const GifPicture& p : plan.pictures)
+        EXPECT_EQ(p.hundredths, 20);
+    // At 2.5 fps, the frame shown at 0.4 s is the last one: the one-beat frame falls out.
+    s.fps = 2.5;
+    plan = planGifExport(a, QSize(40, 30), s);
+    ASSERT_EQ(plan.pictures.size(), 2u);
+    EXPECT_EQ(plan.pictures[0].beat, 0);
+    EXPECT_EQ(plan.pictures[1].beat, 3);
+    EXPECT_EQ(plan.pictures[0].hundredths + plan.pictures[1].hundredths, 60);
+
+    // The play range only, at half the size.
+    a.playStart = 2;
+    a.playEnd = 3;
+    s.fps = 10.0;
+    s.playRange = true;
+    s.scale = 50;
+    plan = planGifExport(a, QSize(40, 30), s);
+    EXPECT_EQ(plan.size, QSize(20, 15));
+    EXPECT_EQ(plan.beats, 2);
+    ASSERT_EQ(plan.pictures.size(), 2u);
+    EXPECT_EQ(plan.pictures[0].beat, 2);
+    EXPECT_EQ(plan.pictures[1].beat, 3);
+}
+
+TEST(AnimationGif, DelaysThatArentWholeHundredthsAddUpToTheLength) {
+    Animation a;
+    a.tracks.resize(1);
+    a.tracks[0].frames.resize(24);
+    a.fps = 24.0;
+    GifExportSettings s;
+    s.fps = 24.0;
+    const GifExportPlan plan = planGifExport(a, QSize(8, 8), s);
+    ASSERT_EQ(plan.pictures.size(), 24u);
+    int total = 0;
+    for (const GifPicture& p : plan.pictures) {
+        EXPECT_NEAR(p.hundredths, 100.0 / 24.0, 1.0);
+        total += p.hundredths;
+    }
+    EXPECT_EQ(total, 100);
+}
+
+TEST(AnimationGif, TheLoopIsWrittenAsRepeatsAfterTheFirstPlay) {
+    GifExportSettings s;
+    EXPECT_EQ(gifLoopArgument(s), 0);
+    s.loop = GifLoop::Once;
+    EXPECT_EQ(gifLoopArgument(s), -1);
+    s.loop = GifLoop::Times;
+    s.times = 3;
+    EXPECT_EQ(gifLoopArgument(s), 2);
+}
+
+namespace {
+
+// Three frames of a 16 × 12 canvas on clear paper: red on the left half, then blue on the right half held three beats, then
+// one green pixel in the corner. Each frame's pixels are clear elsewhere.
+std::unique_ptr<Document> threeFrames() {
+    auto doc = std::make_unique<Document>(QSize(16, 12), QColor(Qt::transparent));
+    const auto fill = [&](const QRect& r, const QColor& c) {
+        EXPECT_TRUE(doc->fillArea(doc->currentLayerId(), c, selection::rectangle(doc->size(), r, false)));
+    };
+    EXPECT_TRUE(doc->setPlayback(10.0, true));
+    fill(QRect(0, 0, 8, 12), kRed);
+    EXPECT_TRUE(doc->newFrame());
+    fill(QRect(8, 0, 8, 12), kBlue);
+    EXPECT_TRUE(doc->changeHold({1}, +2));
+    EXPECT_TRUE(doc->newFrame());
+    fill(QRect(0, 0, 1, 1), kGreen);
+    return doc;
+}
+
+struct ReadBack {
+    GifInfo info;
+    std::vector<QImage> pictures;
+};
+
+ReadBack readBack(const QString& path) {
+    ReadBack out;
+    out.info = readGifInfo(path).value();
+    QImageReader reader(path);
+    for (QImage p = reader.read(); !p.isNull(); p = reader.read())
+        out.pictures.push_back(p.convertToFormat(QImage::Format_ARGB32));
+    return out;
+}
+
+}
+
+TEST(AnimationGif, AnExportedGifReadsBackWithItsPicturesDelaysLoopAndSize) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const auto doc = threeFrames();
+    const DocumentState state = doc->state();
+    GifExportSettings s;
+    s.fps = 10.0;
+    s.loop = GifLoop::Times;
+    s.times = 3;
+    s.dither = false;
+    const GifExportPlan plan = planGifExport(state.animation, doc->size(), s);
+    const QString out = dir.filePath(QStringLiteral("walk.gif"));
+    QTemporaryDir work;
+    int steps = 0;
+    const auto done = exportGif(*tools, plan, s, out, work.path(), [&](int beat) { return animation_ops::exportedBeat(state, beat); },
+                                [&](int n, int total) {
+                                    steps = n;
+                                    EXPECT_EQ(total, 5);
+                                    return true;
+                                });
+    ASSERT_TRUE(done.ok) << done.error.toStdString();
+    EXPECT_EQ(steps, 5);
+    const ReadBack r = readBack(out);
+    EXPECT_EQ(r.info.size, QSize(16, 12));
+    // The held frame is one picture, and the last one keeps its own delay.
+    EXPECT_EQ(r.info.delaysMs, (std::vector<int>{100, 300, 100}));
+    EXPECT_EQ(r.info.loopCount, 2);
+    ASSERT_EQ(r.pictures.size(), 3u);
+    EXPECT_EQ(r.pictures[0].pixelColor(2, 2), kRed);
+    EXPECT_EQ(r.pictures[0].pixelColor(12, 2), QColor(Qt::white));  // on the paper: a clear canvas's light backdrop
+    EXPECT_EQ(r.pictures[1].pixelColor(12, 2), kBlue);
+    EXPECT_EQ(r.pictures[2].pixelColor(0, 0), kGreen);
+
+    // Once, at half the size.
+    s.loop = GifLoop::Once;
+    s.scale = 50;
+    const QString half = dir.filePath(QStringLiteral("half.gif"));
+    QTemporaryDir work2;
+    ASSERT_TRUE(exportGif(*tools, planGifExport(state.animation, doc->size(), s), s, half, work2.path(),
+                          [&](int beat) { return animation_ops::exportedBeat(state, beat); }, {})
+                    .ok);
+    const ReadBack h = readBack(half);
+    EXPECT_EQ(h.info.size, QSize(8, 6));
+    EXPECT_EQ(h.info.loopCount, 0);
+}
+
+TEST(AnimationGif, ATransparentGifKeepsOnlyClearOrSolidPixelsAndLeavesNoTrail) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const auto doc = threeFrames();
+    const DocumentState state = doc->state();
+    GifExportSettings s;
+    s.fps = 10.0;
+    s.transparent = true;
+    const QString out = dir.filePath(QStringLiteral("clear.gif"));
+    QTemporaryDir work;
+    const auto done = exportGif(*tools, planGifExport(state.animation, doc->size(), s), s, out, work.path(),
+                                [&](int beat) { return animation_ops::exportedBeatClear(state, beat); }, {});
+    ASSERT_TRUE(done.ok) << done.error.toStdString();
+    const ReadBack r = readBack(out);
+    EXPECT_EQ(r.info.loopCount, -1);
+    ASSERT_EQ(r.pictures.size(), 3u);
+    EXPECT_EQ(r.pictures[0].pixelColor(2, 2), kRed);
+    EXPECT_EQ(qAlpha(r.pictures[0].pixel(12, 2)), 0);
+    // Red is gone in the second picture, blue in the third, though each was solid just before; the green pixel at the edge shows.
+    EXPECT_EQ(qAlpha(r.pictures[1].pixel(2, 2)), 0);
+    EXPECT_EQ(r.pictures[1].pixelColor(12, 2), kBlue);
+    EXPECT_EQ(qAlpha(r.pictures[2].pixel(12, 2)), 0);
+    EXPECT_EQ(r.pictures[2].pixelColor(0, 0), kGreen);
+}
+
+TEST(AnimationGif, AnExportOpensAgainAsTheSameAnimation) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const auto doc = threeFrames();
+    const DocumentState state = doc->state();
+    GifExportSettings s;
+    s.fps = 10.0;
+    const QString out = dir.filePath(QStringLiteral("round.gif"));
+    QTemporaryDir work;
+    ASSERT_TRUE(exportGif(*tools, planGifExport(state.animation, doc->size(), s), s, out, work.path(),
+                          [&](int beat) { return animation_ops::exportedBeat(state, beat); }, {})
+                    .ok);
+    const DocumentContent back = opened(out, GifTiming::OwnDelays);
+    const Animation& a = back.state.animation;
+    EXPECT_DOUBLE_EQ(a.fps, 10.0);
+    ASSERT_EQ(a.tracks[0].frameCount(), 3);
+    EXPECT_EQ(a.tracks[0].holdOf(1), 3);
+    EXPECT_EQ(a.totalBeats(), state.animation.totalBeats());
+}
+
+TEST(AnimationGif, CancelStopsTheExportAndLeavesNoFile) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const auto doc = threeFrames();
+    const DocumentState state = doc->state();
+    GifExportSettings s;
+    const QString out = dir.filePath(QStringLiteral("stopped.gif"));
+    QTemporaryDir work;
+    const auto done = exportGif(*tools, planGifExport(state.animation, doc->size(), s), s, out, work.path(),
+                                [&](int beat) { return animation_ops::exportedBeat(state, beat); }, [](int n, int) { return n < 2; });
+    EXPECT_FALSE(done.ok);
+    EXPECT_TRUE(done.cancelled);
+    EXPECT_FALSE(QFile::exists(out));
+}

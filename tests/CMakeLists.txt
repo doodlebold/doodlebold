@@ -66,6 +66,7 @@ add_executable(doodlebold_unit_tests
   unit/test_frame_layers.cpp
   unit/test_frame_store.cpp
   unit/test_animation_video.cpp
+  unit/test_animation_gif.cpp
   unit/test_image_formats.cpp
   unit/test_layer_commands.cpp
   unit/test_canvas_size.cpp
@@ -83,6 +84,7 @@ add_executable(doodlebold_unit_tests
   unit/test_recovery_store.cpp
   unit/IoTestSupport.h
   unit/FfmpegTestSupport.h
+  unit/GifTestSupport.h
 )
 target_link_libraries(doodlebold_unit_tests PRIVATE doodlebold_core doodlebold_miniz GTest::gtest_main)
 # Qt's messages to stderr, not journald: StderrLogging.cpp says why.

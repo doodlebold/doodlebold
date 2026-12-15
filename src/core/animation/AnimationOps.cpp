@@ -1401,6 +1401,32 @@ EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, cons
     return a.indexOfTrack(trackId);
 }
 
+EditResult<> picturesAsOnlyTrack(DocumentState& s, const QString& name, const QString& pictureName, const std::vector<int>& holds,
+                                 const std::function<QImage(int)>& picture, const FrameProgress& progress) {
+    const int pictures = static_cast<int>(holds.size());
+    if (pictures > file_limits::kMaxLayers)
+        return Failure::failure(EditError::TooManyLayers);
+    Animation& a = s.animation;
+    AnimationTrack t = makeTrack(s);
+    t.name = name;
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    for (int i = 0; i < pictures; ++i) {
+        t.frames.push_back(pictureFrame(s, picture(i), QStringLiteral("%1 · %2").arg(pictureName).arg(i + 1), AnimationTrack::kFullOpacity));
+        t.frames.back().hold = std::clamp(holds[static_cast<std::size_t>(i)], 1, AnimationFrame::kMaxHold);
+        if (store)
+            store->waitForJobsAtMost(FrameStore::kJobsAhead);
+        if (progress && !progress(i + 1, pictures))
+            return Failure::failure(EditError::Cancelled);
+    }
+    if (t.frames.empty())
+        t.frames.push_back(blankFrame(s));
+    a.tracks = {std::move(t)};
+    a.currentTrack = 0;
+    a.beat = 0;
+    install(s);
+    return {};
+}
+
 namespace {
 
 // `op` on a frame's layers held out of the stack, with the selection and size the stack has. The changed layers become a new
@@ -1786,6 +1812,14 @@ QImage exportedBeat(const DocumentState& s, int beat) {
     QImage out(stack.size(), QImage::Format_RGBA8888_Premultiplied);
     Compositor::renderOpaque(stack, QRect(QPoint(0, 0), stack.size()), s.background.paperColor(), &out);
     return out;
+}
+
+QImage exportedBeatClear(const DocumentState& s, int beat) {
+    const LayerStack stack = beatStack(s, beat);
+    std::vector<const LayerNode*> nodes;
+    for (const LayerNode& n : stack.root().children)
+        nodes.push_back(&n);
+    return Compositor::flatten(nodes, stack.size()).toImage();
 }
 
 std::vector<LayerNode> onionSkins(const DocumentState& s) {
