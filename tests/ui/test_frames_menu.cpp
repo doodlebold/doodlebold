@@ -11,6 +11,7 @@
 #include "ui/EffectController.h"
 #include "ui/EffectDialog.h"
 #include "ui/MainWindow.h"
+#include "ui/ValueBar.h"
 #include "ui/animation/AnimationController.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimelinePanel.h"
@@ -37,6 +38,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 
@@ -80,6 +82,7 @@ void answer(QString& asked, bool go, const QString& shot = {}, std::function<voi
             return;
         }
         asked = box->text() + QLatin1Char('\n') + box->informativeText();
+        QCoreApplication::processEvents();  // what the box itself does once it shows (Clear's no default)
         if (look)
             look(box);
         if (!shot.isEmpty())
@@ -281,8 +284,9 @@ TEST_F(FramesMenuTest, ClearFromTheFramesMenuLeavesEachSelectedFrameOneEmptyLaye
     QString asked;
     answer(asked, false);
     clearFromTheMenu();
-    EXPECT_TRUE(
-        asked.startsWith(QStringLiteral("Clear 3 selected frames? Every layer in each of them is deleted, leaving one empty layer.")))
+    EXPECT_TRUE(asked.startsWith(
+        QStringLiteral("Clear 3 selected frames?\nEvery layer in frames 2 to 4 is deleted, leaving one empty layer in each. You can "
+                       "undo it in one step.")))
         << asked.toStdString();
     EXPECT_EQ(doc->undoStack()->count(), steps);
     EXPECT_EQ(doc->frameCount(), 5);
@@ -292,11 +296,11 @@ TEST_F(FramesMenuTest, ClearFromTheFramesMenuLeavesEachSelectedFrameOneEmptyLaye
     bool red = false;
     answer(asked, true, QStringLiteral("frames_clear_confirm"), [&red](QMessageBox* box) {
         const auto* go = box->findChild<QPushButton*>(QStringLiteral("framesConfirmGo"));
-        red = go->text() == QStringLiteral("Clear") && go->property("role").toString() == QStringLiteral("destructive") &&
-              box->defaultButton() == box->button(QMessageBox::Cancel);
+        red = go->text() == QStringLiteral("Clear 3 Frames") && go->property("role").toString() == QStringLiteral("destructive") &&
+              !go->isDefault() && !qobject_cast<QPushButton*>(box->button(QMessageBox::Cancel))->isDefault();
     });
     clearFromTheMenu();
-    EXPECT_TRUE(red) << "a red Clear, Cancel the default";
+    EXPECT_TRUE(red) << "a red Clear 3 Frames, and neither button the default";
     EXPECT_EQ(doc->undoStack()->count(), steps + 1);
     EXPECT_EQ(doc->frameCount(), 5);
     for (const int f : {1, 2, 3}) {
@@ -339,8 +343,8 @@ TEST_F(FramesMenuTest, AFramesCommandChangesTheLayerOfTheCurrentLayersNameInEach
     answer(asked, false);
     command("layer.flipH")->trigger();
     settle();
-    EXPECT_TRUE(asked.startsWith(QStringLiteral("Flip Horizontal the layer named Lines in 3 selected frames?\n"))) << asked.toStdString();
-    EXPECT_TRUE(asked.contains(QStringLiteral("Frame 1 has no layer named Lines, so it is left as it is."))) << asked.toStdString();
+    EXPECT_EQ(asked, QStringLiteral("Change 3 selected frames?\nFlip Horizontal will change frames 1 to 3 of the current track. Frame 1 "
+                                    "has no layer named Lines, so it is left as it is. You can undo it in one step."));
     EXPECT_EQ(doc->undoStack()->count(), steps);
 
     select(0, 2);
@@ -364,7 +368,8 @@ TEST_F(FramesMenuTest, EffectsChangeTheNamedLayerInEachSelectedFrame) {
     answer(asked, true);
     command("effects.invert")->trigger();
     settle();
-    EXPECT_TRUE(asked.startsWith(QStringLiteral("Invert the layer named Lines in 3 selected frames?"))) << asked.toStdString();
+    EXPECT_EQ(asked, QStringLiteral("Change 3 selected frames?\nInvert will change frames 3 to 5 of the current track. You can undo it in "
+                                    "one step."));
     EXPECT_EQ(linesAt(3), QColor(255 - before3.red(), 255, 255));
     EXPECT_EQ(linesAt(1), before1) << "not selected";
 
@@ -429,7 +434,7 @@ TEST_F(FramesMenuTest, BulkChangeOpensFromTheFramesMenu) {
         dialog->reject();
     });
     command("layer.bulkChange")->trigger();
-    EXPECT_EQ(counted, QStringLiteral("Matches 6 layers in 3 frames.")) << "Layer1 and Lines in each";
+    EXPECT_EQ(counted, QStringLiteral("Changes 6 layers in 3 frames")) << "Layer1 and Lines in each";
 }
 
 namespace {
@@ -450,37 +455,40 @@ std::vector<BulkLayer> someLayers() {
 // The count follows the target as it is typed: every layer, layers by name, layers by a folder's name; any part of a name, and
 // regular expressions; an invalid pattern says so.
 TEST_F(FramesMenuTest, BulkChangeCountsWhatItWouldChange) {
-    BulkChangeDialog dialog(someLayers(), 4, Qt::red, false);
+    BulkChangeDialog dialog(someLayers(), Qt::red);
     EXPECT_EQ(dialog.change().kind, BulkChangeKind::LayerOpacity) << "it opens on Layer Opacity";
     EXPECT_EQ(dialog.change().opacity, 100);
-    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 7 layers in 4 frames."));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Changes 7 layers in 4 frames"));
     auto* pattern = dialog.findChild<QLineEdit*>(QStringLiteral("bulkPattern"));
     EXPECT_TRUE(pattern->isHidden());
     dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("Lines"));
     EXPECT_FALSE(pattern->isHidden());
-    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 3 layers in 3 frames."));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Changes 3 layers in 3 frames"));
     dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("Sketch|Lines"));
-    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 4 layers in 4 frames."));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Changes 4 layers in 4 frames"));
     dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("mp4"));  // any part of the name
-    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 2 layers in 2 frames."));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Changes 2 layers in 2 frames"));
     dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("^Sketch$"));
-    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 1 layer in 1 frame."));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Changes 1 layer in 1 frame"));
     dialog.setTarget(BulkTarget::LayersInFoldersNamed, QStringLiteral("^Video"));
-    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 2 layers in 2 frames.")) << "a folder inside another counts";
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Changes 2 layers in 2 frames")) << "a folder inside another counts";
     dialog.setTarget(BulkTarget::LayersInFoldersNamed, QStringLiteral("Lines"));
-    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 0 layers in 0 frames."));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Changes 0 layers in 0 frames"));
     dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("(Lines"));
     EXPECT_FALSE(dialog.matches());
     EXPECT_TRUE(dialog.countText().startsWith(QStringLiteral("The pattern isn't a regular expression: ")))
         << dialog.countText().toStdString();
+    EXPECT_TRUE(dialog.findChild<QLabel*>(QStringLiteral("bulkCount"))
+                    ->text()
+                    .endsWith(QStringLiteral("Undo takes it back in one step. On long animations, undoing can take a while.")));
     dialog.setTarget(BulkTarget::AllLayers, QStringLiteral("(Lines"));
-    EXPECT_EQ(dialog.countText(), QStringLiteral("Matches 7 layers in 4 frames.")) << "every layer needs no pattern";
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Changes 7 layers in 4 frames")) << "every layer needs no pattern";
 }
 
 // Each change shows its own fields, which all take values; the button says what it does, red for Delete, and is greyed until
 // the changes are built.
 TEST_F(FramesMenuTest, BulkChangeShowsEachChangesFieldsAndAGreyedButton) {
-    BulkChangeDialog dialog(someLayers(), 4, QColor(10, 20, 30), true);
+    BulkChangeDialog dialog(someLayers(), QColor(10, 20, 30));
     auto* apply = dialog.findChild<QPushButton*>(QStringLiteral("bulkApply"));
     ASSERT_TRUE(apply);
     EXPECT_FALSE(apply->isEnabled());
@@ -509,36 +517,52 @@ TEST_F(FramesMenuTest, BulkChangeShowsEachChangesFieldsAndAGreyedButton) {
     EXPECT_TRUE(shown("bulkFillColor"));
     EXPECT_FALSE(shown("bulkOpacity"));
     EXPECT_EQ(dialog.change().fill, QColor(10, 20, 30)) << "the main colour at first";
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Fills 7 layers in 4 frames"));
     shot(QStringLiteral("bulk_change_fill"));
 
     dialog.setKind(BulkChangeKind::LayerVisibility);
     EXPECT_TRUE(dialog.change().visible);
-    dialog.findChild<QRadioButton*>(QStringLiteral("bulkHidden"))->setChecked(true);
+    dialog.findChild<QPushButton*>(QStringLiteral("bulkVisibility1"))->click();  // Hidden
     EXPECT_FALSE(dialog.change().visible);
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Changes 7 layers in 4 frames"));
 
     dialog.setKind(BulkChangeKind::TransformLayers);
-    dialog.findChild<QSpinBox*>(QStringLiteral("bulkMoveX"))->setValue(12);
-    dialog.findChild<QSpinBox*>(QStringLiteral("bulkMoveY"))->setValue(-5);
-    dialog.findChild<QDoubleSpinBox*>(QStringLiteral("bulkScale"))->setValue(50);
-    dialog.findChild<QDoubleSpinBox*>(QStringLiteral("bulkRotate"))->setValue(-90);
-    auto* flip = dialog.findChild<QComboBox*>(QStringLiteral("bulkFlip"));
-    flip->setCurrentIndex(flip->findData(int(BulkFlip::Vertical)));
+    dialog.findChild<ValueBar*>(QStringLiteral("bulkMoveX"))->setValue(12);
+    dialog.findChild<ValueBar*>(QStringLiteral("bulkMoveY"))->setValue(-5);
+    dialog.findChild<ValueBar*>(QStringLiteral("bulkScale"))->setValue(50);
+    dialog.findChild<ValueBar*>(QStringLiteral("bulkRotate"))->setValue(-90);
+    dialog.findChild<QPushButton*>(QStringLiteral("bulkFlip2"))->click();  // Vertical
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Transforms 7 layers in 4 frames"));
     const BulkChange transform = dialog.change();
     EXPECT_EQ(transform.move, QPoint(12, -5));
     EXPECT_DOUBLE_EQ(transform.scale, 50);
     EXPECT_DOUBLE_EQ(transform.rotate, -90);
     EXPECT_EQ(transform.flip, BulkFlip::Vertical);
+    dialog.setTarget(BulkTarget::LayersInFoldersNamed, QStringLiteral("^Video"));
+    const auto labelled = [&](const QString& text) {
+        const auto labels = dialog.findChildren<QLabel*>();
+        return std::ranges::any_of(labels, [&](const QLabel* l) { return l->text() == text && l->isVisibleTo(&dialog); });
+    };
+    EXPECT_TRUE(labelled(QStringLiteral("Folder")));
     dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("^Video"));
+    EXPECT_TRUE(labelled(QStringLiteral("Name")));
     shot(QStringLiteral("bulk_change_transform"));
 
     dialog.setKind(BulkChangeKind::DuplicateLayers);
     EXPECT_EQ(apply->text(), QStringLiteral("Duplicate"));
     EXPECT_FALSE(dialog.change().duplicateAtTop);
-    dialog.findChild<QRadioButton*>(QStringLiteral("bulkAtTop"))->setChecked(true);
+    dialog.findChild<QPushButton*>(QStringLiteral("bulkPlace1"))->click();  // At the top
     EXPECT_TRUE(dialog.change().duplicateAtTop);
     EXPECT_NE(apply->property("role").toString(), QStringLiteral("destructive"));
 
     dialog.setKind(BulkChangeKind::DeleteLayers);
+    dialog.setTarget(BulkTarget::AllLayers);
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Deletes 3 layers in 3 frames, keeping each frame’s bottom layer"));
+    dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("Lines"));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Deletes 2 layers in 2 frames, keeping each frame’s bottom layer"))
+        << "frame 2's only layer stays";
+    dialog.setTarget(BulkTarget::LayersNamed, QStringLiteral("Sketch"));
+    EXPECT_EQ(dialog.countText(), QStringLiteral("Deletes 1 layer in 1 frame"));
     EXPECT_EQ(apply->text(), QStringLiteral("Delete"));
     EXPECT_EQ(apply->property("role").toString(), QStringLiteral("destructive"));
     EXPECT_FALSE(apply->isEnabled());
@@ -582,4 +606,18 @@ TEST_F(FramesMenuTest, ScreenshotsOfTheMenus) {
     shoot("Effects", QStringLiteral("menu_effects_frames"));
     shoot("Selection", QStringLiteral("menu_selection_frames"));
     EXPECT_TRUE(test::saveScreenshot(window->menuBar()->grab(), QStringLiteral("menu_bar_frames")));
+}
+
+// Frames not side by side are named in runs, as the timeline numbers them.
+TEST_F(FramesMenuTest, TheQuestionNamesTheFramesInRuns) {
+    linesInFrames();
+    select(1, 1);
+    strip()->selectFrames({1, 3, 4});
+    settle();
+    ASSERT_TRUE(window->findChild<QLabel*>(QStringLiteral("frameStatus"))->text() == QStringLiteral("3 frames selected"));
+    QString asked;
+    answer(asked, false);
+    command("effects.invert")->trigger();
+    settle();
+    EXPECT_TRUE(asked.contains(QStringLiteral("Invert will change frames 2 and 4 to 5 of the current track."))) << asked.toStdString();
 }

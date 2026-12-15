@@ -75,6 +75,23 @@ QString commandName(const QAction* a) {
     return name;
 }
 
+// "frame 3", "frames 12 to 15", "frames 2, 5 to 7 and 9": the frames, numbered from 1 as the timeline shows them, runs together.
+QString framesText(std::vector<int> frames) {
+    std::ranges::sort(frames);
+    const QLocale locale;
+    QStringList runs;
+    for (std::size_t i = 0; i < frames.size();) {
+        std::size_t last = i;
+        while (last + 1 < frames.size() && frames[last + 1] == frames[last] + 1)
+            ++last;
+        const QString first = locale.toString(frames[i] + 1);
+        runs << (last == i ? first : MainWindow::tr("%1 to %2").arg(first, locale.toString(frames[last] + 1)));
+        i = last + 1;
+    }
+    const bool one = frames.size() == 1;
+    return (one ? MainWindow::tr("frame %1") : MainWindow::tr("frames %1")).arg(locale.createSeparatedList(runs));
+}
+
 // "Frame 14 has no layer named Lines, so it is left as it is." for the frames passed by, numbered from 1 as the timeline shows them.
 QString passedByText(const std::vector<int>& frames, const QString& name) {
     if (frames.empty())
@@ -170,7 +187,7 @@ void MainWindow::updateFrameMenus() {
         forEachCommand(layer, [&](QAction* a) {
             if (a->objectName() == kBulkChange)
                 a->setVisible(several);
-            else if (!listed(a->objectName(), kOneLayerCommands))
+            if (!listed(a->objectName(), kOneLayerCommands))
                 several ? showNote(a, note) : showKeys(a);
         });
     }
@@ -189,21 +206,31 @@ void MainWindow::watchLayerMenu() {
     });
 }
 
-bool MainWindow::confirmOnFrames(const QString& command, const QString& question, const std::vector<int>& passedBy, const QString& name,
-                                 bool destructive) {
-    QMessageBox box(QMessageBox::Question, command, question, QMessageBox::NoButton, this);
-    box.setObjectName(QStringLiteral("framesConfirm"));
+bool MainWindow::confirmOnFrames(const QString& command, const std::vector<int>& frames, const std::vector<int>& passedBy,
+                                 const QString& name, bool clear) {
+    const QString count = QLocale().toString(static_cast<int>(frames.size()));
+    const QString question = clear ? tr("Clear %1 selected frames?").arg(count) : tr("Change %1 selected frames?").arg(count);
     QStringList more;
+    if (clear)
+        more << tr("Every layer in %1 is deleted, leaving one empty layer in each.").arg(framesText(frames));
+    else
+        more << tr("%1 will change %2 of the current track.").arg(command, framesText(frames));
     if (const QString passed = passedByText(passedBy, name); !passed.isEmpty())
         more << passed;
-    more << tr("You can undo this in one step.");
+    more << tr("You can undo it in one step.");
+    QMessageBox box(QMessageBox::Question, command, question, QMessageBox::NoButton, this);
+    box.setObjectName(QStringLiteral("framesConfirm"));
     box.setInformativeText(more.join(QLatin1Char(' ')));
-    QPushButton* go = box.addButton(command, QMessageBox::AcceptRole);
+    QPushButton* go = box.addButton(clear ? tr("Clear %1 Frames").arg(count) : tr("Change %1 Frames").arg(count), QMessageBox::AcceptRole);
     go->setObjectName(QStringLiteral("framesConfirmGo"));
     QPushButton* cancel = box.addButton(QMessageBox::Cancel);
-    if (destructive) {
+    box.setEscapeButton(cancel);
+    if (clear) {
+        // Red, and no button the default: Enter neither deletes nor shows Cancel as the primary beside it. A message box makes its
+        // accept button the default as it shows when none is set, so that is undone once it is showing.
         components::destructiveButton(go);
-        box.setDefaultButton(cancel);  // Enter doesn't delete
+        cancel->setAutoDefault(false);
+        QTimer::singleShot(0, go, [go] { go->setDefault(false); });
     } else {
         box.setDefaultButton(go);
     }
@@ -223,12 +250,10 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
     const std::vector<int> frames = m_animation->panel()->selectedFrames();
     const int count = static_cast<int>(frames.size());
     const QString name = commandName(action);
-    const QString countText = QLocale().toString(count);
     const QString doing = tr("Changing %1 selected frames");
     if (id == QLatin1String("layer.erase")) {
         commitTransform();
-        const QString question = tr("Clear %1 selected frames? Every layer in each of them is deleted, leaving one empty layer.");
-        if (confirmOnFrames(name, question.arg(countText), {}, {}, true))
+        if (confirmOnFrames(name, frames, {}, {}, true))
             report(withFrameProgress(this, name, tr("Clearing %1 selected frames"), count,
                                      [&](const Document::FrameProgress& p) { return d->clearFramesToOneLayer(frames, p); }));
         return true;
@@ -240,7 +265,7 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
             const EditResult<LayerId> merged = flatten ? layer_ops::flatten(t) : layer_ops::mergeVisible(t);
             return merged ? EditResult<>{} : EditResult<>::failure(merged.error());
         };
-        if (confirmOnFrames(name, tr("%1 in %2 selected frames?").arg(name, countText), {}, {}, false))
+        if (confirmOnFrames(name, frames, {}, {}, false))
             report(withFrameProgress(this, name, doing, count,
                                      [&](const Document::FrameProgress& p) { return d->changeFrames(name, frames, whole, p); }));
         return true;
@@ -276,8 +301,7 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
         showError(tr("None of the selected frames has a layer named %1.").arg(layerName));
         return true;
     }
-    const QString question = tr("%1 the layer named %2 in %3 selected frames?").arg(name, layerName, countText);
-    if (!confirmOnFrames(name, question, passedBy, layerName, false))
+    if (!confirmOnFrames(name, frames, passedBy, layerName, false))
         return true;
     const auto change = [this, d, frames, count, layerName, doing](const QString& title,
                                                                    const std::function<EditResult<>(DocumentState&, LayerId)>& edit) {
@@ -303,8 +327,7 @@ void MainWindow::showBulkChange() {
     if (!d || !severalFramesSelected())
         return;
     const std::vector<int> frames = m_animation->panel()->selectedFrames();
-    BulkChangeDialog dialog(bulkLayersOf(d->state(), frames), static_cast<int>(frames.size()), m_tools->color(), d->selection().has_value(),
-                            this);
+    BulkChangeDialog dialog(bulkLayersOf(d->state(), frames), m_tools->color(), this);
     dialog.exec();  // its changes are still to come
 }
 

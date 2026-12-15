@@ -190,10 +190,11 @@ private:
     // A Frames or Effects command run on the selected frames, after asking; false when `id` isn't one or fewer than two frames are
     // selected, and the command runs as ever. Clear from the Delete key isn't one: the key deletes the selected frames.
     bool runOnSelectedFrames(const QString& id);
-    // The question before a Frames command changes the selected frames: `question`, then the frames passed by for lacking the
-    // layer named `name`, if any; the button says `command`, red when `destructive`. True to go on.
-    bool confirmOnFrames(const QString& command, const QString& question, const std::vector<int>& passedBy, const QString& name,
-                         bool destructive);
+    // The question before a Frames command changes the selected `frames`, as approved: "Change 4 selected frames?", which frames
+    // `command` changes, those passed by for lacking the layer named `name`, and that one undo takes it back; Clear's red. True to
+    // go on.
+    bool confirmOnFrames(const QString& command, const std::vector<int>& frames, const std::vector<int>& passedBy, const QString& name,
+                         bool clear);
     void watchLayerMenu();
     void updateFrameStatus();
     void bind(const QString& id, std::function<void()> run, Enable enable = Enable::Document);

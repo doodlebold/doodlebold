@@ -3,6 +3,7 @@
 #include "core/document/Document.h"
 #include "ui/ButtonTips.h"
 #include "ui/Components.h"
+#include "ui/DoodleboldStyle.h"
 #include "ui/Theme.h"
 #include "ui/panels/LayerTreeModel.h"
 #include "ui/tools/CanvasTool.h"
@@ -141,12 +142,15 @@ public:
     void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         const bool folder = index.data(LayerTreeModel::IsFolderRole).toBool();
         const bool chosen = index.data(LayerTreeModel::IsCurrentRole).toBool() || (option.state & QStyle::State_Selected);
-        const bool highlighted = chosen && !m_dimmed;
+        // The list greyed while several frames are selected (LayerPanel::setFramesSelected): no row chosen, its marks faded as a
+        // disabled icon is, its text disabled.
+        const bool enabled = option.state & QStyle::State_Enabled;
+        const bool highlighted = chosen && !m_dimmed && enabled;
         const bool visible = index.data(LayerTreeModel::VisibleRole).toBool();
         const RowRects r = rowRectsFor(option.rect, index);
 
         p->save();
-        if (chosen || (option.state & QStyle::State_MouseOver)) {
+        if (enabled && (chosen || (option.state & QStyle::State_MouseOver))) {
             const double radius = Theme::metric(Theme::Metric::Radius);
             p->setRenderHint(QPainter::Antialiasing);
             p->setPen(Qt::NoPen);
@@ -159,11 +163,13 @@ public:
             p->fillRect(option.rect.left() + 1, option.rect.top() + 1, kClipBarWidth, option.rect.height() - 2,
                         QColor::fromRgba(Theme::kClipBar));
 
+        if (!enabled)
+            p->setOpacity(DoodleboldStyle::kDisabledIconOpacity);
         (visible ? m_visible : m_hidden).paint(p, r.eye);
         const bool maskTarget = index.data(LayerTreeModel::MaskTargetRole).toBool();
         (maskTarget ? m_targetMask : m_targetLayer).paint(p, r.target);
 
-        if (!visible)
+        if (!visible && enabled)
             p->setOpacity(0.5);
         if (folder)
             drawArrow(p, r.arrow, option.state & QStyle::State_Open, highlighted);
@@ -178,7 +184,11 @@ public:
         if (index.data(LayerTreeModel::HasMaskRole).toBool())
             drawMask(p, r, index, maskTarget);
 
+        const double marks = p->opacity();
+        if (!enabled)
+            p->setOpacity(1.0);  // TextDisabled is the faded text's own colour
         drawTexts(p, option, index, r.text, highlighted);
+        p->setOpacity(marks);
         if (index.data(LayerTreeModel::LockedRole).toBool())
             m_lock.paint(p, r.lock);
         p->restore();
@@ -261,7 +271,8 @@ private:
         const QRect nameRect(area.left(), top, area.width(), nameMetrics.height());
         const QRect modeRect(area.left(), nameRect.bottom() + 1, area.width(), modeMetrics.height());
 
-        p->setPen(Theme::color(onSelected ? Token::SelectedText : Token::Text));
+        const bool enabled = option.state & QStyle::State_Enabled;
+        p->setPen(Theme::color(!enabled ? Token::TextDisabled : onSelected ? Token::SelectedText : Token::Text));
         QRect name = nameRect;
         if (index.data(LayerTreeModel::IsTextRole).toBool()) {
             QFont t = option.font;
@@ -276,7 +287,7 @@ private:
         p->setFont(option.font);
         p->drawText(name, Qt::AlignLeft | Qt::AlignVCenter,
                     nameMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, name.width()));
-        const QColor muted = Theme::color(onSelected ? Token::SelectedText : Token::TextMuted);
+        const QColor muted = Theme::color(!enabled ? Token::TextDisabled : onSelected ? Token::SelectedText : Token::TextMuted);
         p->setFont(modeFont);
         p->setPen(muted);
         const QString mode = modeMetrics.elidedText(index.data(LayerTreeModel::ModeTextRole).toString(), Qt::ElideRight, modeRect.width());

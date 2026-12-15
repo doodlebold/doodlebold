@@ -180,7 +180,8 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     m_addAtFrame->setObjectName(QStringLiteral("videoAddAtFrame"));
     m_addAtFrame->setRange(1, m_frames);
     m_addAtFrame->setValue(std::clamp(m_currentFrame + 1, 1, m_frames));
-    m_addAtOf = new QLabel(tr("of %1").arg(m_frames), this);
+    m_addAtOf = components::mutedLabel(tr("of %1").arg(m_frames), this);
+    m_addAtOf->setWordWrap(false);
     m_addAtOf->setObjectName(QStringLiteral("videoAddAtOf"));
     if (newCanvas) {
         m_addAt->setCurrentIndex(m_addAt->findData(int(VideoAt::AnimationStart)));  // a new canvas has nothing before it

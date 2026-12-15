@@ -6,11 +6,11 @@
 #include "ui/Theme.h"
 #include "ui/ValueBar.h"
 
+#include <QAbstractButton>
 #include <QButtonGroup>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QDoubleSpinBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -19,15 +19,14 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
-#include <QRadioButton>
 #include <QRegularExpression>
-#include <QSpinBox>
 #include <QStyle>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
 #include <cmath>
-#include <set>
+#include <map>
 #include <utility>
 
 namespace doodlebold {
@@ -35,8 +34,10 @@ namespace doodlebold {
 namespace {
 
 // px: the fields' column at its least, wide enough that the pattern's hint and the notes stay on one line each, so the dialog
-// with Transform Layers' rows fits a 1280 × 720 screen at 150 % (698 px tall when they wrapped at the fields' own width).
+// with Transform Layers' rows fits a 1280 × 720 screen at 150 % (646 px tall of its 672; over it when they wrapped).
 constexpr Theme::Px kFieldColumn{420};  // component metric: Bulk Change's fields column
+// px: Fill Layers' colour swatch, twice as wide as it is tall (comfortable::kControlSm), as the mock draws it.
+constexpr Theme::Px kSwatchWidth{48};  // component metric: Fill Layers' colour swatch
 
 void collect(const LayerNode& n, int frame, QStringList folders, std::vector<BulkLayer>& out) {
     if (!n.isFolder()) {
@@ -48,25 +49,48 @@ void collect(const LayerNode& n, int frame, QStringList folders, std::vector<Bul
         collect(c, frame, folders, out);
 }
 
-QHBoxLayout* row(std::initializer_list<QWidget*> widgets, int spacing) {
+// A segmented choice of `labels`, the first chosen, each a checkable button named `name` and its index; the group's ids are the
+// indexes.
+QButtonGroup* segmented(const QString& name, const QStringList& labels, QWidget* parent, QHBoxLayout* row) {
+    auto* group = new QButtonGroup(parent);
+    for (int i = 0; i < labels.size(); ++i) {
+        auto* b = new QPushButton(labels[i], parent);
+        b->setObjectName(name + QString::number(i));
+        b->setCheckable(true);
+        b->setAutoDefault(false);
+        group->addButton(b, i);
+        row->addWidget(b);
+    }
+    group->button(0)->setChecked(true);
+    return group;
+}
+
+QHBoxLayout* row(int spacing) {
     auto* layout = new QHBoxLayout;
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(spacing);
-    for (QWidget* w : widgets)
-        layout->addWidget(w);
-    layout->addStretch(1);
     return layout;
+}
+
+QWidget* holding(QHBoxLayout* layout, QWidget* parent) {
+    layout->addStretch(1);
+    auto* w = new QWidget(parent);
+    w->setLayout(layout);
+    return w;
+}
+
+ValueBar* valueBar(const char* name, double least, double most, double start, const QString& suffix, QWidget* parent) {
+    auto* bar = new ValueBar(parent);
+    bar->setObjectName(QString::fromLatin1(name));
+    bar->setRange(least, most);
+    bar->setSuffix(suffix);
+    bar->setValue(start);
+    return bar;
 }
 
 // "1 layer" or "4 layers": no translation is loaded to make %n singular.
 QString counted(int n, const QString& one, const QString& many) {
     return n == 1 ? one : many.arg(QLocale().toString(n));
-}
-
-QWidget* holding(QLayout* layout, QWidget* parent) {
-    auto* w = new QWidget(parent);
-    w->setLayout(layout);
-    return w;
 }
 
 }
@@ -79,15 +103,12 @@ std::vector<BulkLayer> bulkLayersOf(const DocumentState& s, const std::vector<in
     return out;
 }
 
-BulkChangeDialog::BulkChangeDialog(std::vector<BulkLayer> layers, int frameCount, const QColor& mainColor, bool hasSelection,
-                                   QWidget* parent)
-    : QDialog(parent), m_layers(std::move(layers)), m_frameCount(frameCount), m_fill(mainColor) {
+BulkChangeDialog::BulkChangeDialog(std::vector<BulkLayer> layers, const QColor& mainColor, QWidget* parent)
+    : QDialog(parent), m_layers(std::move(layers)), m_mainColor(mainColor), m_fill(mainColor) {
     setObjectName(QStringLiteral("bulkChangeDialog"));
     setWindowTitle(tr("Bulk Change"));
     auto* layout = new QVBoxLayout(this);
     Theme::padDialog(layout);
-    layout->addWidget(components::mutedLabel(
-        tr("One change to many layers of the %n selected frames, the same in every frame.", nullptr, frameCount), this));
 
     m_form = new QGridLayout;
     Theme::spaceFields(m_form);
@@ -101,90 +122,55 @@ BulkChangeDialog::BulkChangeDialog(std::vector<BulkLayer> layers, int frameCount
     m_kind->addItem(tr("Layer Opacity"), int(BulkChangeKind::LayerOpacity));
     m_kind->addItem(tr("Layer Visibility"), int(BulkChangeKind::LayerVisibility));
     m_kind->addItem(tr("Transform Layers"), int(BulkChangeKind::TransformLayers));
-    m_form->addWidget(new QLabel(tr("Change"), this), 0, 0);
+    m_form->addWidget(components::mutedLabel(tr("Change"), this), 0, 0);
     m_form->addWidget(m_kind, 0, 1);
 
-    m_opacity = new ValueBar(this);
-    m_opacity->setObjectName(QStringLiteral("bulkOpacity"));
-    m_opacity->setRange(0, BulkChange::kFullOpacity);
-    m_opacity->setSuffix(QStringLiteral("%"));
-    m_opacity->setValue(BulkChange::kFullOpacity);
+    m_opacity = valueBar("bulkOpacity", 0, BulkChange::kFullOpacity, BulkChange::kFullOpacity, QStringLiteral("%"), this);
     addRow(BulkChangeKind::LayerOpacity, tr("Opacity"), m_opacity);
 
-    m_visible = new QRadioButton(tr("Visible"), this);
-    m_visible->setObjectName(QStringLiteral("bulkVisible"));
-    auto* hidden = new QRadioButton(tr("Hidden"), this);
-    hidden->setObjectName(QStringLiteral("bulkHidden"));
-    m_visible->setChecked(true);
-    auto* visibility = new QButtonGroup(this);
-    visibility->addButton(m_visible);
-    visibility->addButton(hidden);
-    addRow(BulkChangeKind::LayerVisibility, tr("Set to"), holding(row({m_visible, hidden}, Theme::comfortable::kControlGap), this));
+    auto* visibility = row(Theme::kSpace1);  // one segmented choice, closer than separate controls
+    m_visibility = segmented(QStringLiteral("bulkVisibility"), {tr("Visible"), tr("Hidden")}, this, visibility);
+    addRow(BulkChangeKind::LayerVisibility, tr("Set to"), holding(visibility, this));
 
-    m_fillButton = new QPushButton(this);
+    m_fillButton = new QToolButton(this);
     m_fillButton->setObjectName(QStringLiteral("bulkFillColor"));
-    m_fillButton->setAutoDefault(false);
-    connect(m_fillButton, &QPushButton::clicked, this, [this] {
+    m_fillButton->setFixedSize(kSwatchWidth, Theme::comfortable::kControlSm);
+    m_fillButton->setIconSize(m_fillButton->size());
+    m_fillButton->setToolTip(components::tipHtml(tr("Fill Color")));
+    connect(m_fillButton, &QToolButton::clicked, this, [this] {
         const QColor picked = QColorDialog::getColor(m_fill, this, tr("Fill Color"));
         if (!picked.isValid())
             return;
         m_fill = picked;
         showFill();
     });
+    m_fillName = components::mutedLabel({}, this);
+    auto* fill = row(Theme::comfortable::kLabelGap);  // the colour's name is the swatch's label
+    fill->addWidget(m_fillButton);
+    fill->addWidget(m_fillName);
     showFill();
-    addRow(BulkChangeKind::FillLayers, tr("Color"), m_fillButton);
+    addRow(BulkChangeKind::FillLayers, tr("Color"), holding(fill, this));
     addRow(BulkChangeKind::FillLayers, {},
-           components::mutedLabel(hasSelection ? tr("Fills only the selection.") : tr("Fills the whole layer."), this));
+           components::mutedLabel(tr("Fills the whole layer, or only the selection when there is one"), this));
 
-    const auto spin = [this](const char* name, int least, int most, const QString& suffix) {
-        auto* s = new QSpinBox(this);
-        s->setObjectName(QString::fromLatin1(name));
-        s->setRange(least, most);
-        s->setSuffix(suffix);
-        return s;
-    };
-    const auto decimal = [this](const char* name, double least, double most, double start, const QString& suffix) {
-        auto* s = new QDoubleSpinBox(this);
-        s->setObjectName(QString::fromLatin1(name));
-        s->setRange(least, most);
-        s->setDecimals(1);
-        s->setValue(start);
-        s->setSuffix(suffix);
-        return s;
-    };
     // Past the largest canvas a layer moved shows nothing of itself.
-    m_moveX = spin("bulkMoveX", -kMaxCanvasSide, kMaxCanvasSide, tr(" px"));
-    m_moveY = spin("bulkMoveY", -kMaxCanvasSide, kMaxCanvasSide, tr(" px"));
-    m_scale = decimal("bulkScale", kLeastScale, kMostScale, BulkChange::kWholeScale, QStringLiteral(" %"));
-    m_rotate = decimal("bulkRotate", -kHalfTurn, kHalfTurn, 0.0, QStringLiteral("°"));
-    m_flip = new QComboBox(this);
-    m_flip->setObjectName(QStringLiteral("bulkFlip"));
-    m_flip->addItem(tr("None"), int(BulkFlip::None));
-    m_flip->addItem(tr("Horizontal"), int(BulkFlip::Horizontal));
-    m_flip->addItem(tr("Vertical"), int(BulkFlip::Vertical));
-    // Two to a row, each with its own label, so the dialog fits a small screen at a large UI size (1366 × 768 at 150 %).
-    const auto pair = [this](const QString& second, QWidget* a, QWidget* b) {
-        auto* label = new QLabel(second, this);
-        auto* layout = row({a, label, b}, Theme::comfortable::kControlGap);
-        layout->setSpacing(Theme::comfortable::kLabelGap);
-        return holding(layout, this);
-    };
-    addRow(BulkChangeKind::TransformLayers, tr("Move X"), pair(tr("Y"), m_moveX, m_moveY));
-    addRow(BulkChangeKind::TransformLayers, tr("Scale"), pair(tr("Rotate"), m_scale, m_rotate));
-    addRow(BulkChangeKind::TransformLayers, tr("Flip"), m_flip);
-    addRow(BulkChangeKind::TransformLayers, {}, components::mutedLabel(tr("Around the canvas's centre."), this));
+    m_moveX = valueBar("bulkMoveX", -kMaxCanvasSide, kMaxCanvasSide, 0, tr(" px"), this);
+    m_moveY = valueBar("bulkMoveY", -kMaxCanvasSide, kMaxCanvasSide, 0, tr(" px"), this);
+    m_scale = valueBar("bulkScale", kLeastScale, kMostScale, BulkChange::kWholeScale, QStringLiteral("%"), this);
+    m_rotate = valueBar("bulkRotate", -kHalfTurn, kHalfTurn, 0, QStringLiteral("°"), this);
+    addRow(BulkChangeKind::TransformLayers, tr("Move X"), m_moveX);
+    addRow(BulkChangeKind::TransformLayers, tr("Move Y"), m_moveY);
+    addRow(BulkChangeKind::TransformLayers, tr("Scale"), m_scale);
+    addRow(BulkChangeKind::TransformLayers, tr("Rotate"), m_rotate);
+    auto* flip = row(Theme::kSpace1);
+    m_flip = segmented(QStringLiteral("bulkFlip"), {tr("None"), tr("Horizontal"), tr("Vertical")}, this, flip);
+    addRow(BulkChangeKind::TransformLayers, tr("Flip"), holding(flip, this));
+    addRow(BulkChangeKind::TransformLayers, {},
+           components::mutedLabel(tr("Around the centre of the canvas, the same in every frame"), this));
 
-    auto* aboveEach = new QRadioButton(tr("Above each"), this);
-    aboveEach->setObjectName(QStringLiteral("bulkAboveEach"));
-    m_atTop = new QRadioButton(tr("At the top"), this);
-    m_atTop->setObjectName(QStringLiteral("bulkAtTop"));
-    aboveEach->setChecked(true);
-    auto* placing = new QButtonGroup(this);
-    placing->addButton(aboveEach);
-    placing->addButton(m_atTop);
-    addRow(BulkChangeKind::DuplicateLayers, tr("Place"), holding(row({aboveEach, m_atTop}, Theme::comfortable::kControlGap), this));
-
-    addRow(BulkChangeKind::DeleteLayers, {}, components::mutedLabel(tr("Each frame keeps at least one layer."), this));
+    auto* placing = row(Theme::kSpace1);
+    m_placing = segmented(QStringLiteral("bulkPlace"), {tr("Above each"), tr("At the top")}, this, placing);
+    addRow(BulkChangeKind::DuplicateLayers, tr("Place"), holding(placing, this));
 
     m_target = new QComboBox(this);
     m_target->setObjectName(QStringLiteral("bulkTarget"));
@@ -193,19 +179,19 @@ BulkChangeDialog::BulkChangeDialog(std::vector<BulkLayer> layers, int frameCount
     m_target->addItem(tr("Layers in folders named"), int(BulkTarget::LayersInFoldersNamed));
     m_pattern = new QLineEdit(this);
     m_pattern->setObjectName(QStringLiteral("bulkPattern"));
-    m_patternHint = components::mutedLabel(tr("Any part of a name. Regular expressions work: ^Video, Sketch|Lines."), this);
+    m_patternLabel = components::mutedLabel({}, this);
+    m_patternHint = components::mutedLabel(tr("A name or a regular expression, such as ^Video or Sketch|Lines"), this);
     const int targetRow = m_form->rowCount();
-    m_form->addWidget(new QLabel(tr("Target"), this), targetRow, 0);
+    m_form->addWidget(components::mutedLabel(tr("Target"), this), targetRow, 0);
     m_form->addWidget(m_target, targetRow, 1);
+    m_form->addWidget(m_patternLabel, targetRow + 1, 0);
     m_form->addWidget(m_pattern, targetRow + 1, 1);
     m_form->addWidget(m_patternHint, targetRow + 2, 1);
     layout->addLayout(m_form);
 
-    m_count = new QLabel(this);
+    m_count = components::mutedLabel({}, this);
     m_count->setObjectName(QStringLiteral("bulkCount"));
-    m_count->setWordWrap(true);
     layout->addWidget(m_count);
-    layout->addWidget(components::mutedLabel(tr("Undo takes it back in one step. On long animations, undoing can take a while."), this));
 
     auto* buttons = new QDialogButtonBox(this);
     m_apply = buttons->addButton(tr("Apply"), QDialogButtonBox::AcceptRole);
@@ -226,7 +212,7 @@ BulkChangeDialog::BulkChangeDialog(std::vector<BulkLayer> layers, int frameCount
 
 void BulkChangeDialog::addRow(BulkChangeKind kind, const QString& label, QWidget* field) {
     const int at = m_form->rowCount();
-    QLabel* name = label.isEmpty() ? nullptr : new QLabel(label, this);
+    QLabel* name = label.isEmpty() ? nullptr : components::mutedLabel(label, this);
     if (name)
         m_form->addWidget(name, at, 0);
     m_form->addWidget(field, at, 1);
@@ -234,10 +220,14 @@ void BulkChangeDialog::addRow(BulkChangeKind kind, const QString& label, QWidget
 }
 
 void BulkChangeDialog::showFill() {
-    QPixmap swatch(Theme::kIconMd, Theme::kIconMd);  // as large as an icon on a button
-    swatch.fill(m_fill);  // the user's colour, not themed
+    QPixmap swatch(m_fillButton->iconSize());
+    swatch.fill(m_fill);  // the user's colour, not themed; only its edge is
+    QPainter p(&swatch);
+    p.setPen(QPen(Theme::color(Theme::Token::BorderStrong), Theme::kBorder));
+    p.drawRect(QRectF(swatch.rect()).adjusted(Theme::kBorder / 2.0, Theme::kBorder / 2.0, -Theme::kBorder / 2.0, -Theme::kBorder / 2.0));
+    p.end();
     m_fillButton->setIcon(swatch);
-    m_fillButton->setText(m_fill.name(QColor::HexRgb).toUpper());
+    m_fillName->setText(m_fill == m_mainColor ? tr("Main color") : m_fill.name(QColor::HexRgb).toUpper());
 }
 
 BulkChange BulkChangeDialog::change() const {
@@ -247,12 +237,12 @@ BulkChange BulkChangeDialog::change() const {
     c.pattern = c.target == BulkTarget::AllLayers ? QString() : m_pattern->text();
     c.fill = m_fill;
     c.opacity = int(std::lround(m_opacity->value()));
-    c.visible = m_visible->isChecked();
-    c.duplicateAtTop = m_atTop->isChecked();
-    c.move = QPoint(m_moveX->value(), m_moveY->value());
+    c.visible = m_visibility->checkedId() == 0;
+    c.duplicateAtTop = m_placing->checkedId() == 1;
+    c.move = QPoint(int(std::lround(m_moveX->value())), int(std::lround(m_moveY->value())));
     c.scale = m_scale->value();
     c.rotate = m_rotate->value();
-    c.flip = BulkFlip(m_flip->currentData().toInt());
+    c.flip = BulkFlip(m_flip->checkedId());
     return c;
 }
 
@@ -279,19 +269,28 @@ std::optional<BulkChangeDialog::Matches> BulkChangeDialog::matches() const {
         }
         return false;
     };
+    std::map<int, std::pair<int, int>> frames;  // frame → its layers matched, all its layers
+    for (const BulkLayer& l : m_layers) {
+        auto& [hits, all] = frames[l.frame];
+        hits += matched(l) ? 1 : 0;
+        ++all;
+    }
     Matches m;
-    std::set<int> frames;
-    for (const BulkLayer& l : m_layers)
-        if (matched(l)) {
-            ++m.layers;
-            frames.insert(l.frame);
+    for (const auto& [frame, counts] : frames) {
+        int changed = counts.first;
+        // Delete Layers leaves each frame its bottom layer.
+        if (c.kind == BulkChangeKind::DeleteLayers && changed > 0 && changed == counts.second) {
+            --changed;
+            m.keepsBottomLayers = true;
         }
-    m.frames = static_cast<int>(frames.size());
+        m.layers += changed;
+        m.frames += changed > 0 ? 1 : 0;
+    }
     return m;
 }
 
 QString BulkChangeDialog::countText() const {
-    return m_count->text();
+    return m_count->text().section(QLatin1Char('\n'), 0, 0);
 }
 
 void BulkChangeDialog::update() {
@@ -303,13 +302,27 @@ void BulkChangeDialog::update() {
             r.label->setVisible(shown);
     }
     const bool named = c.target != BulkTarget::AllLayers;
-    m_pattern->setVisible(named);
-    m_patternHint->setVisible(named);
-    if (const auto m = matches())
-        m_count->setText(tr("Matches %1 in %2.")
-                             .arg(counted(m->layers, tr("1 layer"), tr("%1 layers")), counted(m->frames, tr("1 frame"), tr("%1 frames"))));
-    else
-        m_count->setText(tr("The pattern isn't a regular expression: %1.").arg(QRegularExpression(c.pattern).errorString()));
+    for (QWidget* w : {static_cast<QWidget*>(m_patternLabel), static_cast<QWidget*>(m_pattern), static_cast<QWidget*>(m_patternHint)})
+        w->setVisible(named);
+    m_patternLabel->setText(c.target == BulkTarget::LayersInFoldersNamed ? tr("Folder") : tr("Name"));
+    QString count;
+    if (const auto m = matches()) {
+        QString verb = tr("Changes %1 in %2");
+        switch (c.kind) {
+        case BulkChangeKind::DeleteLayers:
+            verb = m->keepsBottomLayers ? tr("Deletes %1 in %2, keeping each frame’s bottom layer") : tr("Deletes %1 in %2");
+            break;
+        case BulkChangeKind::DuplicateLayers: verb = tr("Duplicates %1 in %2"); break;
+        case BulkChangeKind::FillLayers: verb = tr("Fills %1 in %2"); break;
+        case BulkChangeKind::TransformLayers: verb = tr("Transforms %1 in %2"); break;
+        case BulkChangeKind::LayerOpacity:
+        case BulkChangeKind::LayerVisibility: break;
+        }
+        count = verb.arg(counted(m->layers, tr("1 layer"), tr("%1 layers")), counted(m->frames, tr("1 frame"), tr("%1 frames")));
+    } else {
+        count = tr("The pattern isn't a regular expression: %1").arg(QRegularExpression(c.pattern).errorString());
+    }
+    m_count->setText(count + QLatin1Char('\n') + tr("Undo takes it back in one step. On long animations, undoing can take a while."));
     const bool deleting = c.kind == BulkChangeKind::DeleteLayers;
     m_apply->setText(deleting ? tr("Delete") : c.kind == BulkChangeKind::DuplicateLayers ? tr("Duplicate") : tr("Apply"));
     // Red only for Delete.

@@ -13,13 +13,11 @@
 
 class QButtonGroup;
 class QComboBox;
-class QDoubleSpinBox;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
-class QRadioButton;
-class QSpinBox;
-class QGridLayout;
+class QToolButton;
 
 namespace doodlebold {
 
@@ -91,16 +89,18 @@ public:
     // Degrees: Rotate from a half turn one way to a half turn the other, every angle once.
     static constexpr double kHalfTurn = 180.0;
 
-    // `mainColor`: Fill Layers' colour at first. `hasSelection`: whether a fill covers only the selection.
-    BulkChangeDialog(std::vector<BulkLayer> layers, int frameCount, const QColor& mainColor, bool hasSelection, QWidget* parent = nullptr);
+    // `mainColor`: Fill Layers' colour at first.
+    BulkChangeDialog(std::vector<BulkLayer> layers, const QColor& mainColor, QWidget* parent = nullptr);
 
     BulkChange change() const;
     void setKind(BulkChangeKind kind);
     void setTarget(BulkTarget target, const QString& pattern = {});
-    // The layers and frames the target matches; none for a pattern that isn't a regular expression.
+    // The layers and frames the change would change: those the target matches, less each frame's bottom layer where Delete Layers
+    // would leave it none; none for a pattern that isn't a regular expression.
     struct Matches {
         int layers = 0;
         int frames = 0;
+        bool keepsBottomLayers = false;  // Delete Layers keeps a frame's bottom layer
     };
     std::optional<Matches> matches() const;
     QString countText() const;
@@ -117,21 +117,23 @@ private:
         QWidget* field;
     };
     std::vector<BulkLayer> m_layers;
-    int m_frameCount;
+    QColor m_mainColor;
     QColor m_fill;
     std::vector<Row> m_rows;
     QGridLayout* m_form;
     QComboBox* m_kind;
     ValueBar* m_opacity;
-    QRadioButton* m_visible;
-    QPushButton* m_fillButton;
-    QSpinBox* m_moveX;
-    QSpinBox* m_moveY;
-    QDoubleSpinBox* m_scale;
-    QDoubleSpinBox* m_rotate;
-    QComboBox* m_flip;
-    QRadioButton* m_atTop;
+    QButtonGroup* m_visibility;  // 0 Visible, 1 Hidden
+    QToolButton* m_fillButton;
+    QLabel* m_fillName;
+    ValueBar* m_moveX;
+    ValueBar* m_moveY;
+    ValueBar* m_scale;
+    ValueBar* m_rotate;
+    QButtonGroup* m_flip;     // BulkFlip's order
+    QButtonGroup* m_placing;  // 0 above each, 1 at the top
     QComboBox* m_target;
+    QLabel* m_patternLabel;   // Name, or Folder
     QLineEdit* m_pattern;
     QLabel* m_patternHint;
     QLabel* m_count;
