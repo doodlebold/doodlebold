@@ -607,6 +607,7 @@ TEST_F(FramesMenuTest, ScreenshotsOfTheMenus) {
     shoot("Layer", QStringLiteral("menu_frames"));
     shoot("Effects", QStringLiteral("menu_effects_frames"));
     shoot("Selection", QStringLiteral("menu_selection_frames"));
+    shoot("Edit", QStringLiteral("menu_edit_frames"));
     EXPECT_TRUE(test::saveScreenshot(window->menuBar()->grab(), QStringLiteral("menu_bar_frames")));
 }
 
@@ -909,4 +910,53 @@ TEST_F(FramesMenuTest, ShiftDDuplicatesTheFramesChosenElseTheLayer) {
     settle();
     EXPECT_EQ(doc->frameCount(), 9);
     EXPECT_EQ(layers(), 3u);
+}
+
+// Item 14: with several frames selected the frame commands lead the Frames menu, a divider under them, and leave Canvas; Show
+// Timeline stays in Canvas. Their keys work wherever they are. With one frame, Canvas is as it was built (decided 2026-12-15).
+TEST_F(FramesMenuTest, TheFrameCommandsLeadTheFramesMenuWithSeveralFrames) {
+    showTimeline();
+    frames(4);
+    QMenu* canvas = top("Canvas")->menu();
+    QMenu* layer = top("Layer")->menu();
+    const QList<QAction*> built = canvas->actions();
+    const std::vector<const char*> moved = {"canvas.newFrame", "canvas.duplicateFrame", "canvas.deleteFrame", "canvas.addVideo",
+                                            "canvas.keepOnlyFrame"};
+    select(1, 1);
+    for (const char* id : moved) {
+        EXPECT_TRUE(canvas->actions().contains(command(id))) << id;
+        EXPECT_FALSE(layer->actions().contains(command(id))) << id;
+    }
+
+    select(1, 2);
+    ASSERT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
+    const QList<QAction*> frames = layer->actions();
+    ASSERT_GT(frames.size(), static_cast<qsizetype>(moved.size()));
+    for (std::size_t i = 0; i < moved.size(); ++i) {
+        EXPECT_EQ(frames[static_cast<qsizetype>(i)], command(moved[i])) << moved[i];
+        EXPECT_FALSE(canvas->actions().contains(command(moved[i]))) << moved[i];
+    }
+    EXPECT_TRUE(frames[static_cast<qsizetype>(moved.size())]->isSeparator());
+    EXPECT_TRUE(canvas->actions().contains(command("canvas.showTimeline")));
+    EXPECT_EQ(shownAfterTab(command("canvas.newFrame")), QStringLiteral("Shift+N")) << "keys, not the frames' note";
+    layer->popup(window->mapToGlobal(QPoint(0, 0)));
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(layer->grab(), QStringLiteral("menu_frames_with_frame_commands")));
+    layer->hide();
+    canvas->popup(window->mapToGlobal(QPoint(0, 0)));
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(canvas->grab(), QStringLiteral("menu_canvas_several_frames")));
+    canvas->hide();
+    settle();
+    // Its key, as Qt's shortcut sends it, from the Frames menu.
+    QShortcutEvent newFrame(QKeySequence(QStringLiteral("Shift+N")), false);
+    QCoreApplication::sendEvent(command("canvas.newFrame"), &newFrame);
+    settle();
+    EXPECT_EQ(doc->frameCount(), 5);
+
+    select(1, 1);
+    EXPECT_EQ(canvas->actions(), built) << "back where the tables put them";
+    for (const char* id : moved)
+        EXPECT_FALSE(layer->actions().contains(command(id))) << id;
+    EXPECT_FALSE(layer->actions().front()->isSeparator());
 }
