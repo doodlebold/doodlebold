@@ -176,7 +176,7 @@ private:
     QToolButton* m_trackDelete = nullptr;
     QSpinBox* m_rangeStart = nullptr;
     QSpinBox* m_rangeEnd = nullptr;
-    QToolButton* m_duration = nullptr;
+    QLabel* m_duration = nullptr;
     int m_volumeKey = 0;  // while a sound track's volume is dragged
 };
 

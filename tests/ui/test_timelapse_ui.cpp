@@ -6,6 +6,7 @@
 #include "core/io/FileIo.h"
 #include "core/timelapse/TimelapseReplay.h"
 #include "core/paint/StrokeController.h"
+#include "ui/animation/AnimationController.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/DoodleboldStyle.h"
@@ -960,6 +961,28 @@ TEST_F(TimelapseUiTest, TimelapseReplayPlaysTheRecordingInTheCanvasWindowAndDone
     EXPECT_EQ(window->tabs()->replayOf(doc)->frameCount(), 1 + 3 * 7 + 5);
     window->endReplay();
     EXPECT_FALSE(window->isReplaying());
+}
+
+// With the timeline open, Space plays and stops it from almost anywhere in the window (MainWindow::playsOnSpace); a replay with
+// the keyboard keeps Space for its own Pause and Play.
+TEST_F(TimelapseUiTest, AReplayKeepsSpaceWhileTheTimelineIsOpen) {
+    Document* doc = paintedCanvas(window.get(), 2);
+    window->command(QStringLiteral("canvas.showTimeline"))->trigger();
+    settle();
+    ASSERT_TRUE(window->animation()->timelineShown());
+    ASSERT_TRUE(window->startReplay(doc));
+    TimelapseReplayView* replay = window->tabs()->replayOf(doc);
+    ASSERT_TRUE(replay);
+    replay->setPosition(0);
+    replay->play(true);
+    replay->setFocus();
+    settle();
+    ASSERT_EQ(QApplication::focusWidget(), replay);
+    QKeyEvent space(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
+    QApplication::sendEvent(replay, &space);
+    EXPECT_FALSE(replay->playing()) << "Space is the replay's Pause";
+    EXPECT_FALSE(window->animation()->isPlaying());
+    window->endReplay();
 }
 
 TEST_F(TimelapseUiTest, EscapeEndsTheReplayAndExportAsksForTheExportDialog) {

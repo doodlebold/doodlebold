@@ -1321,7 +1321,7 @@ EditResult<> removeSounds(DocumentState& s, const std::vector<int>& ids) {
 
 namespace {
 
-// "Drawings follow the video": a track's frames grow, one beat each and blank copies of its last frame's layers, until it lasts
+// "Match my animation to the video": a track's frames grow, one beat each and blank copies of its last frame's layers, until it lasts
 // `beats`. Its layers are out of the stack afterwards (installed again after).
 void growTrackTo(DocumentState& s, AnimationTrack& t, int beats) {
     stashTrack(s, t);

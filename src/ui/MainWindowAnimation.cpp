@@ -5,6 +5,7 @@
 
 #include "core/document/Document.h"
 #include "core/util/AppIdentity.h"
+#include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/PanelCard.h"
 #include "ui/animation/AnimationController.h"
@@ -12,8 +13,16 @@
 #include "ui/animation/TimelinePanel.h"
 #include "ui/panels/LayerPanel.h"
 #include "ui/timelapse/TimelapseController.h"
+#include "ui/timelapse/TimelapseReplayView.h"
 
 #include <QAction>
+#include <QApplication>
+#include <QComboBox>
+#include <QDockWidget>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QTextEdit>
 #include <QLabel>
 #include <QSettings>
 #include <QStatusBar>
@@ -96,6 +105,48 @@ void MainWindow::registerAnimationCommands() {
     bind("animation.previousFrame", [this] { m_animation->previousFrame(); });
     bind("animation.nextFrame", [this] { m_animation->nextFrame(); });
     bind("animation.play", [this] { m_animation->togglePlay(); });
+}
+
+namespace {
+
+// A field that types text: a space is one of its characters.
+bool typesText(const QWidget* w) {
+    const auto* box = qobject_cast<const QComboBox*>(w);
+    return qobject_cast<const QLineEdit*>(w) || qobject_cast<const QTextEdit*>(w) || qobject_cast<const QPlainTextEdit*>(w) ||
+           (box && box->isEditable());
+}
+
+// The canvas pans on Space; a timelapse replay, shown in a canvas's window, pauses and plays on it.
+bool hasItsOwnSpace(const QWidget* w) {
+    for (; w; w = w->parentWidget())
+        if (qobject_cast<const CanvasView*>(w) || qobject_cast<const TimelapseReplayView*>(w))
+            return true;
+    return false;
+}
+
+}
+
+// Before, only the timeline's frames played on Space, while they had the keyboard: a layer picked in the Layers panel kept it, and
+// its list took Space. Now it plays from anywhere in this window and its panels while the timeline is open, but for the canvas
+// and a timelapse replay, which have their own Space. A spin box takes no spaces, so Space plays there too.
+// Seen as the key comes to the widget with the keyboard, before that widget's own use of it.
+bool MainWindow::playsOnSpace(QObject* watched, QEvent* e) {
+    if (e->type() != QEvent::KeyPress)
+        return false;
+    const auto* key = static_cast<QKeyEvent*>(e);
+    if (key->key() != Qt::Key_Space || key->modifiers() != Qt::NoModifier || !m_animation->timelineShown())
+        return false;
+    QWidget* focus = QApplication::focusWidget();
+    // Only as it first comes: a key the focus widget passes on reaches its parents too.
+    if (watched != (focus ? static_cast<QObject*>(focus) : static_cast<QObject*>(this)))
+        return false;
+    const QWidget* window = focus ? focus->window() : this;
+    const bool ours = window == this || (qobject_cast<const QDockWidget*>(window) && window->parentWidget() == this);
+    if (!ours || (focus && (hasItsOwnSpace(focus) || typesText(focus))))
+        return false;
+    if (!key->isAutoRepeat())  // held down, it doesn't stop and start again
+        m_animation->togglePlay();
+    return true;
 }
 
 // For the current canvas only: each canvas keeps its own timeline open or closed (TimelineView::timelineShown).

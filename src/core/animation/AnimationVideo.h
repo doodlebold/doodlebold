@@ -82,10 +82,11 @@ struct FrameCosts {
 Result<FrameCosts, QString> estimateFrameCosts(const FfmpegTools& tools, const VideoReference& video, const QSize& canvas,
                                                const std::vector<int>& scales);
 // The FFmpeg arguments that write a video's pictures at `fps` (every `step`-th of them), at pictureSize in `box`, as numbered
-// files in `folder`.
+// files in `folder`; of its spliced part only, when it is spliced.
 QStringList videoExtractArguments(const VideoReference& video, const QSize& box, const QString& folder);
-// The video's sound as a 48 kHz stereo WAV file's bytes, to keep as a sound clip.
-Result<QByteArray, QString> extractVideoSound(const FfmpegTools& tools, const QString& file);
+// The video's sound as a 48 kHz stereo WAV file's bytes, to keep as a sound clip: of `video.path`, cut to its spliced part when it
+// is spliced.
+Result<QByteArray, QString> extractVideoSound(const FfmpegTools& tools, const VideoReference& video);
 
 // A sound's loudness over time, for the timeline's waveform: the loudest sample of every 1/kPerSecond s, as 0 … 255.
 struct SoundPeaks {

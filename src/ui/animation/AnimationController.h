@@ -82,7 +82,7 @@ public:
     bool addSound();
     bool addSoundFile(const QString& file, const QByteArray& bytes, double seconds);
     bool addVideo();
-    bool addVideoFile(Document* doc, const QString& file);
+    bool addVideoFile(Document* doc, const QString& file, VideoInto into = VideoInto::ThisCanvas);
     bool readVideoPictures(const VideoFrames& pictures, const FfmpegTools& tools, const QString& file);
     void putInOlderVideo(Document* doc);
     bool newFromVideo();
@@ -105,7 +105,7 @@ protected:
     virtual QString askVideoFile();
     // The dialog, with the estimate of what the frames will take on disk read from the video's own pictures (`tools`).
     virtual std::optional<AddVideoChoice> askAddVideo(const QString& file, const VideoInfo& info, const FfmpegTools& tools,
-                                                      const Document& doc);
+                                                      const Document& doc, VideoInto into);
     virtual QString askSoundFile();
     virtual QString askExportPath(const QString& suggested);
     virtual void showError(const QString& title, const QString& text);
