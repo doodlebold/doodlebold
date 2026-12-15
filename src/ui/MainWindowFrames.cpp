@@ -13,6 +13,7 @@
 #include "core/effects/PluginFilter.h"
 #include "core/tools/ToolBox.h"
 #include "ui/BulkChangeDialog.h"
+#include "ui/CanvasView.h"
 #include "ui/Components.h"
 #include "ui/DocumentTabs.h"
 #include "ui/EffectController.h"
@@ -24,6 +25,8 @@
 #include "ui/panels/LayerPanel.h"
 
 #include <QAction>
+#include <QCoreApplication>
+#include <QEventLoop>
 #include <QLocale>
 #include <QMenu>
 #include <QMenuBar>
@@ -126,40 +129,53 @@ bool MainWindow::severalFramesSelected() const {
 
 void MainWindow::updateFrameMenus() {
     const Document* d = m_tabs->currentDocument();
-    const QLocale locale;
-    if (QMenu* canvas = topMenu(QStringLiteral("Canvas"))) {
-        const bool animation = d && d->animation().isAnimation();
-        const QString note = animation ? tr("Changes all %1 frames").arg(locale.toString(everyFrameCount(d->animation()))) : QString();
-        forEachCommand(canvas, [&](QAction* a) {
-            if (listed(a->objectName(), kCanvasWide))
-                animation ? showNote(a, note) : showKeys(a);
-        });
-    }
-    const bool several = severalFramesSelected();
+    const int selected = selectedFrameCount();
+    const bool several = selected > 1;
     if (m_layers)
         m_layers->setFramesSelected(several);
-    const QString note = tr("Changes %1 selected frames").arg(locale.toString(selectedFrameCount()));
-    if (QMenu* layer = topMenu(QStringLiteral("Layer"))) {
-        layer->menuAction()->setText(several ? tr("Frames") : tr("Layer"));
-        forEachCommand(layer, [&](QAction* a) {
-            if (a->objectName() == kBulkChange) {
-                a->setVisible(several);
-            } else if (listed(a->objectName(), kOneLayerCommands)) {
-                if (several)
-                    a->setEnabled(false);
-            } else {
-                several ? showNote(a, note) : showKeys(a);
-            }
+    // What is greyed, every time: updateCommandStates has just set every command's state.
+    QMenu* layer = topMenu(QStringLiteral("Layer"));
+    QMenu* selection = topMenu(QStringLiteral("Selection"));
+    if (several && layer)
+        forEachCommand(layer, [](QAction* a) {
+            if (listed(a->objectName(), kOneLayerCommands))
+                a->setEnabled(false);
         });
-    }
-    if (QMenu* effects = topMenu(QStringLiteral("Effects")))
-        forEachCommand(effects, [&](QAction* a) { several ? showNote(a, note) : showKeys(a); });
-    // Disabled as a whole, its keys too: a selection is drawn on one frame. Ctrl+A in the timeline still selects every frame.
-    if (QMenu* selection = topMenu(QStringLiteral("Selection"))) {
+    // Whether there is a layer to merge into is each frame's own, not the current frame's alone.
+    if (QAction* merge = command(QStringLiteral("layer.merge")); several && merge)
+        merge->setEnabled(true);
+    // Selection disabled as a whole, its keys too: a selection is drawn on one frame. Ctrl+A in the timeline still selects every
+    // frame.
+    if (selection) {
         selection->menuAction()->setEnabled(!several);
         if (several)
             forEachCommand(selection, [](QAction* a) { a->setEnabled(false); });
     }
+    // The texts only when the counts change: this runs at every undo step.
+    const std::pair<int, int> counts{d && d->animation().isAnimation() ? everyFrameCount(d->animation()) : 0, several ? selected : 0};
+    if (m_menuNotes == counts)
+        return;
+    m_menuNotes = counts;
+    const QLocale locale;
+    if (QMenu* canvas = topMenu(QStringLiteral("Canvas"))) {
+        const QString note = tr("Changes all %1 frames").arg(locale.toString(counts.first));
+        forEachCommand(canvas, [&](QAction* a) {
+            if (listed(a->objectName(), kCanvasWide))
+                counts.first > 0 ? showNote(a, note) : showKeys(a);
+        });
+    }
+    const QString note = tr("Changes %1 selected frames").arg(locale.toString(selected));
+    if (layer) {
+        layer->menuAction()->setText(several ? tr("Frames") : tr("Layer"));
+        forEachCommand(layer, [&](QAction* a) {
+            if (a->objectName() == kBulkChange)
+                a->setVisible(several);
+            else if (!listed(a->objectName(), kOneLayerCommands))
+                several ? showNote(a, note) : showKeys(a);
+        });
+    }
+    if (QMenu* effects = topMenu(QStringLiteral("Effects")))
+        forEachCommand(effects, [&](QAction* a) { several ? showNote(a, note) : showKeys(a); });
 }
 
 // The Layer menu's entry it closed on, while that click's events are handled: it is the one that entry's command runs from.
@@ -200,14 +216,17 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
     QAction* action = command(id);
     if (!d || !action || !severalFramesSelected())
         return false;
+    if (id == QLatin1String("layer.erase") && m_layerMenuPick != action)
+        return false;  // the Delete key: it deletes the selected frames, as ever
+    // A transform in progress is kept first, as Layer's flips and turns keep it.
+    const auto commitTransform = [this] { withCanvas([](CanvasView* c) { c->commitTransform(); }); };
     const std::vector<int> frames = m_animation->panel()->selectedFrames();
     const int count = static_cast<int>(frames.size());
     const QString name = commandName(action);
     const QString countText = QLocale().toString(count);
     const QString doing = tr("Changing %1 selected frames");
     if (id == QLatin1String("layer.erase")) {
-        if (m_layerMenuPick != action)
-            return false;  // the Delete key: it deletes the selected frames, as ever
+        commitTransform();
         const QString question = tr("Clear %1 selected frames? Every layer in each of them is deleted, leaving one empty layer.");
         if (confirmOnFrames(name, question.arg(countText), {}, {}, true))
             report(withFrameProgress(this, name, tr("Clearing %1 selected frames"), count,
@@ -215,6 +234,7 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
         return true;
     }
     if (listed(id, kWholeFrameCommands)) {
+        commitTransform();
         const bool flatten = id == QLatin1String("layer.flatten");
         const auto whole = [flatten](DocumentState& t) -> EditResult<> {
             const EditResult<LayerId> merged = flatten ? layer_ops::flatten(t) : layer_ops::mergeVisible(t);
@@ -232,7 +252,11 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
     const auto spec = std::ranges::find_if(allEffects(), [&](const EffectSpec& e) { return id == QLatin1String(e.id); });
     const auto filter = std::ranges::find_if(m_plugins.filters, [&](const auto& f) { return filterCommandId(*f) == id; });
     if (id == QLatin1String("layer.merge")) {
-        op = [](DocumentState& t, LayerId layer) { return layer_ops::mergeDown(t, layer); };
+        op = [](DocumentState& t, LayerId layer) {
+            const EditResult<> merged = layer_ops::mergeDown(t, layer);
+            // The layer at the bottom of its frame has none to merge into: that frame is passed by.
+            return !merged && merged.error() == EditError::NothingBelow ? EditResult<>::failure(EditError::NoChange) : merged;
+        };
     } else if (turn != std::end(kTurns)) {
         op = [turn = turn->turn](DocumentState& t, LayerId layer) { return transform_edits::moveLayerExactly(t, layer, turn); };
     } else if (spec != allEffects().end()) {
@@ -242,6 +266,7 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
     } else {
         return false;
     }
+    commitTransform();
     const LayerNode* current = d->currentLayer();
     if (!current)
         return true;
@@ -264,7 +289,10 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
         change(name, op);
     } else {
         effect([change](const EffectSettings& settings) {
-            change(effectTitle(settings), [settings](DocumentState& t, LayerId layer) { return applyEffectAtOnce(t, layer, settings); });
+            // The window's own events handled meanwhile, not the user's: a plugin's helper may ask the user (applyEffectAtOnce).
+            const auto waiting = [] { QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents); };
+            change(effectTitle(settings),
+                   [settings, waiting](DocumentState& t, LayerId layer) { return applyEffectAtOnce(t, layer, settings, waiting); });
         });
     }
     return true;

@@ -1496,7 +1496,7 @@ std::vector<int> framesWithout(const DocumentState& s, const std::vector<int>& f
     std::vector<int> out;
     for (const int f : cleaned(s, frames)) {
         std::vector<LayerId> found;
-        for (const LayerNode* n : ownLayers(s, f).nodes)
+        for (const LayerNode* n : ownOutline(s, f).nodes)
             collectNamed(*n, name, found);
         if (found.empty())
             out.push_back(f);
@@ -1630,6 +1630,21 @@ OwnLayers ownLayers(const DocumentState& s, int track, int frame) {
 
 OwnLayers ownLayers(const DocumentState& s, int frame) {
     return ownLayers(s, s.animation.currentTrack, frame);
+}
+
+OwnLayers ownOutline(const DocumentState& s, int frame) {
+    const Animation& a = s.animation;
+    const AnimationTrack* t = a.track();
+    if (!t || frame < 0 || frame >= t->frameCount() || frame == t->current)
+        return ownLayers(s, frame);  // a picture's, or the frame at the playhead's: the stack's own
+    OwnLayers out;
+    if (const FrameHandle& handle = t->frames[static_cast<std::size_t>(frame)].layers) {
+        out.held = handle->outline();
+        if (out.held)
+            for (const LayerNode& n : *out.held)
+                out.nodes.push_back(&n);
+    }
+    return out;
 }
 
 std::vector<LayerId> frameLayers(const DocumentState& s) {

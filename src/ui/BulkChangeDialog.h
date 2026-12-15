@@ -60,8 +60,8 @@ enum class BulkFlip {
 
 // The dialog's fields.
 struct BulkChange {
-    // Percent: a layer's opacity at first, as a new layer's.
-    static constexpr int kStartOpacity = 100;
+    // Percent: a layer at full strength: the opacity bar's most, and where it starts, as a new layer's opacity.
+    static constexpr int kFullOpacity = 100;
     // Percent: no scaling, Transform Layers' Scale at first.
     static constexpr double kWholeScale = 100.0;
 
@@ -69,7 +69,7 @@ struct BulkChange {
     BulkTarget target = BulkTarget::AllLayers;
     QString pattern;  // a regular expression, for the two "named" targets
     QColor fill;
-    int opacity = kStartOpacity;
+    int opacity = kFullOpacity;
     bool visible = true;
     bool duplicateAtTop = false;  // Duplicate Layers: the copies at the top of each frame, rather than each above its layer
     QPoint move;                  // px

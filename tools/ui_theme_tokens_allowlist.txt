@@ -34,7 +34,7 @@ src/ui/color/ScratchPadView.cpp :: fillRect\(e->rect\(\), Qt::white\)  # the scr
 src/ui/panels/BrushResourceList.cpp :: fillRect\(.*Qt::white\)  # a tip picture's white ground: the user's picture shows as it paints
 src/ui/animation/TrackLabels.h  # the track label colours: the user's own sorting, kept in every theme
 src/ui/animation/AnimationDialogs.h :: kDefaultOpacity  # the video layers' opacity: the user's picture, not the chrome
-src/ui/BulkChangeDialog.h :: kStartOpacity  # the layers' opacity Bulk Change sets: the user's picture, not the chrome
+src/ui/BulkChangeDialog.h :: kFullOpacity  # the layers' opacity Bulk Change sets: the user's picture, not the chrome
 
 # Overlays that sit on the user's drawings and must read on any picture, so they are not themed.
 src/ui/animation/FrameStrip.cpp :: kChipGround|kChipText|kHoldLineAlpha|QColor\(0, 0, 0,  # dark chips and lines over frame pictures

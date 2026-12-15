@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -75,6 +76,9 @@ private:
 // `settings` over the layer `id` of `s` at once, with the job's own threads, waiting for it: the pixels a session's job gives
 // for the same layer and selection (a Frames command's effect, on each frame's layer). Refused where a session is: a folder, a
 // text layer, a locked or hidden layer; FilterFailed when a plugin's filter fails, the layer left as it was; NoChange when no
-// pixel changes.
-EditResult<> applyEffectAtOnce(DocumentState& s, LayerId id, const EffectSettings& settings);
+// pixel changes. `waiting`, when given, is called every kAtOnceWaitSlice while the job runs: on the window's thread it handles
+// the window's events, as a plugin's helper that has gone quiet asks the user there (PluginHost's hang handler), and the window
+// must never only wait on a plugin's job.
+inline constexpr std::chrono::milliseconds kAtOnceWaitSlice{10};  // under a 60 Hz frame (16.7 ms); nothing else was tried
+EditResult<> applyEffectAtOnce(DocumentState& s, LayerId id, const EffectSettings& settings, const std::function<void()>& waiting = {});
 }

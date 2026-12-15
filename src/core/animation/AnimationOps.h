@@ -216,6 +216,8 @@ struct OwnLayers {
 };
 OwnLayers ownLayers(const DocumentState& s, int track, int frame);
 OwnLayers ownLayers(const DocumentState& s, int frame);  // the current track's
+// The same without needing their pixels (FrameLayers::outline): names and structure, never read back from the store.
+OwnLayers ownOutline(const DocumentState& s, int frame);  // the current track's
 // A copy of the state for an undo step to keep: every track's frame at the playhead put away into its handle (the one it was
 // loaded from when unchanged), so the step holds no layers of its own past the handles every copy shares.
 DocumentState stashed(DocumentState s);

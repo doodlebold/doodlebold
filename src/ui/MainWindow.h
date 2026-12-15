@@ -339,6 +339,9 @@ private:
     // The entry the Layer menu closed on, until the events of that click are handled: Clear chosen there clears the selected
     // frames, where the Delete key, the same command, deletes them.
     QPointer<QAction> m_layerMenuPick;
+    // The counts the menus' notes were last written for (updateFrameMenus): every frame of an animation (0 for a picture) and the
+    // frames selected (0 for one). None after the keys or the plugins' commands were set again.
+    std::optional<std::pair<int, int>> m_menuNotes;
     QPointer<Document> m_replayDoc;
     ColorAssets* m_colorAssets = nullptr;
     ColorAssetsStore* m_colorStore = nullptr;

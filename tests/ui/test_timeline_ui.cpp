@@ -538,6 +538,7 @@ TEST_F(TimelineUiTest, TheAddVideoDialogAddsAtTheStartTheEndOrAFrame) {
     EXPECT_EQ(dialog.choice().at, VideoAt::Frame);
     EXPECT_EQ(dialog.choice().atFrame, 2);
     EXPECT_EQ(dialog.choice().startBeat(d.animation()), 4);
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("dialog_add_video_add_at_frame")));
     frame->setValue(1);
     EXPECT_EQ(dialog.choice().startBeat(d.animation()), 0);
     addAt->setCurrentIndex(1);
@@ -545,6 +546,7 @@ TEST_F(TimelineUiTest, TheAddVideoDialogAddsAtTheStartTheEndOrAFrame) {
     EXPECT_TRUE(of->isHidden());
     EXPECT_EQ(dialog.choice().at, VideoAt::AnimationEnd);
     EXPECT_EQ(dialog.choice().startBeat(d.animation()), 7);
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("dialog_add_video_add_at_end")));
     addAt->setCurrentIndex(0);
     EXPECT_EQ(dialog.choice().at, VideoAt::AnimationStart);
     EXPECT_EQ(dialog.choice().startBeat(d.animation()), 0);

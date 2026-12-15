@@ -34,8 +34,6 @@ namespace doodlebold {
 
 namespace {
 
-// px: the Fill colour's swatch on its button, as large as a medium icon.
-constexpr Theme::Px kSwatchSide{16};  // component metric: Fill Layers' colour swatch
 // px: the fields' column at its least, wide enough that the pattern's hint and the notes stay on one line each, so the dialog
 // with Transform Layers' rows fits a 1280 × 720 screen at 150 % (698 px tall when they wrapped at the fields' own width).
 constexpr Theme::Px kFieldColumn{420};  // component metric: Bulk Change's fields column
@@ -76,7 +74,7 @@ QWidget* holding(QLayout* layout, QWidget* parent) {
 std::vector<BulkLayer> bulkLayersOf(const DocumentState& s, const std::vector<int>& frames) {
     std::vector<BulkLayer> out;
     for (const int f : frames)
-        for (const LayerNode* n : animation_ops::ownLayers(s, f).nodes)
+        for (const LayerNode* n : animation_ops::ownOutline(s, f).nodes)
             collect(*n, f, {}, out);
     return out;
 }
@@ -88,9 +86,8 @@ BulkChangeDialog::BulkChangeDialog(std::vector<BulkLayer> layers, int frameCount
     setWindowTitle(tr("Bulk Change"));
     auto* layout = new QVBoxLayout(this);
     Theme::padDialog(layout);
-    layout->addWidget(components::mutedLabel(tr("One change to many layers of the %n selected frames, the same in every frame.", nullptr,
-                                                frameCount),
-                                             this));
+    layout->addWidget(components::mutedLabel(
+        tr("One change to many layers of the %n selected frames, the same in every frame.", nullptr, frameCount), this));
 
     m_form = new QGridLayout;
     Theme::spaceFields(m_form);
@@ -109,9 +106,9 @@ BulkChangeDialog::BulkChangeDialog(std::vector<BulkLayer> layers, int frameCount
 
     m_opacity = new ValueBar(this);
     m_opacity->setObjectName(QStringLiteral("bulkOpacity"));
-    m_opacity->setRange(0, BulkChange::kStartOpacity);
+    m_opacity->setRange(0, BulkChange::kFullOpacity);
     m_opacity->setSuffix(QStringLiteral("%"));
-    m_opacity->setValue(BulkChange::kStartOpacity);
+    m_opacity->setValue(BulkChange::kFullOpacity);
     addRow(BulkChangeKind::LayerOpacity, tr("Opacity"), m_opacity);
 
     m_visible = new QRadioButton(tr("Visible"), this);
@@ -122,8 +119,7 @@ BulkChangeDialog::BulkChangeDialog(std::vector<BulkLayer> layers, int frameCount
     auto* visibility = new QButtonGroup(this);
     visibility->addButton(m_visible);
     visibility->addButton(hidden);
-    addRow(BulkChangeKind::LayerVisibility, tr("Set to"),
-           holding(row({m_visible, hidden}, Theme::comfortable::kControlGap), this));
+    addRow(BulkChangeKind::LayerVisibility, tr("Set to"), holding(row({m_visible, hidden}, Theme::comfortable::kControlGap), this));
 
     m_fillButton = new QPushButton(this);
     m_fillButton->setObjectName(QStringLiteral("bulkFillColor"));
@@ -238,7 +234,7 @@ void BulkChangeDialog::addRow(BulkChangeKind kind, const QString& label, QWidget
 }
 
 void BulkChangeDialog::showFill() {
-    QPixmap swatch(kSwatchSide, kSwatchSide);
+    QPixmap swatch(Theme::kIconMd, Theme::kIconMd);  // as large as an icon on a button
     swatch.fill(m_fill);  // the user's colour, not themed
     m_fillButton->setIcon(swatch);
     m_fillButton->setText(m_fill.name(QColor::HexRgb).toUpper());
@@ -310,8 +306,8 @@ void BulkChangeDialog::update() {
     m_pattern->setVisible(named);
     m_patternHint->setVisible(named);
     if (const auto m = matches())
-        m_count->setText(tr("Matches %1 in %2.").arg(counted(m->layers, tr("1 layer"), tr("%1 layers")),
-                                                       counted(m->frames, tr("1 frame"), tr("%1 frames"))));
+        m_count->setText(tr("Matches %1 in %2.")
+                             .arg(counted(m->layers, tr("1 layer"), tr("%1 layers")), counted(m->frames, tr("1 frame"), tr("%1 frames"))));
     else
         m_count->setText(tr("The pattern isn't a regular expression: %1.").arg(QRegularExpression(c.pattern).errorString()));
     const bool deleting = c.kind == BulkChangeKind::DeleteLayers;

@@ -519,6 +519,7 @@ void MainWindow::showFilterMenus() {
         m_filterMenus.back()->addAction(action);
         m_filterCommands << id;
     }
+    m_menuNotes.reset();  // the new filters' entries get the notes too
     updateCommandStates();
 }
 

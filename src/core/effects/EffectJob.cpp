@@ -106,7 +106,7 @@ void EffectJob::run(State& state, QRect focus) {
         ++state.done;
     });
 }
-EditResult<> applyEffectAtOnce(DocumentState& s, LayerId id, const EffectSettings& settings) {
+EditResult<> applyEffectAtOnce(DocumentState& s, LayerId id, const EffectSettings& settings, const std::function<void()>& waiting) {
     LayerNode* n = s.layers.find(id);
     if (!n)
         return EditResult<>::failure(EditError::NoSuchLayer);
@@ -124,7 +124,12 @@ EditResult<> applyEffectAtOnce(DocumentState& s, LayerId id, const EffectSetting
     source->keepAlpha = n->props.preserveOpacity;
     source->canvas = s.layers.size();
     EffectJob job(source, settings, QRect());
-    job.wait();
+    if (waiting) {
+        while (!job.wait(kAtOnceWaitSlice))
+            waiting();
+    } else {
+        job.wait();
+    }
     if (!job.failure().isEmpty())
         return EditResult<>::failure(EditError::FilterFailed);
     bool changed = false;

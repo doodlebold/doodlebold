@@ -69,11 +69,14 @@ const QString kLines = QStringLiteral("Lines");
 // Answers the next question asked: what it said goes in `asked` (its text, then its informative text), `look` sees the box, its
 // picture is kept as `shot` when given, and its own button or Cancel is clicked. It waits for the question, which may come after
 // other events, as after a menu closes.
-void answer(QString& asked, bool go, const QString& shot = {}, std::function<void(QMessageBox*)> look = {}) {
-    QTimer::singleShot(0, [&asked, go, shot, look] {
+// Tries enough for a question that comes once a menu has closed; none past that.
+constexpr int kAnswerTries = 1000;
+void answer(QString& asked, bool go, const QString& shot = {}, std::function<void(QMessageBox*)> look = {}, int tries = kAnswerTries) {
+    QTimer::singleShot(0, [&asked, go, shot, look, tries] {
         auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         if (!box) {
-            answer(asked, go, shot, look);
+            if (tries > 0)
+                answer(asked, go, shot, look, tries - 1);
             return;
         }
         asked = box->text() + QLatin1Char('\n') + box->informativeText();
@@ -213,12 +216,23 @@ TEST_F(FramesMenuTest, SeveralSelectedFramesMakeTheLayerMenuFrames) {
         EXPECT_EQ(shownAfterTab(command(id)), QStringLiteral("Changes 4 selected frames")) << id;
     EXPECT_EQ(command("effects.hueSaturation")->shortcut(), QKeySequence(QStringLiteral("Ctrl+U"))) << "keys still work";
     EXPECT_EQ(command("layer.merge")->shortcut(), QKeySequence(QStringLiteral("Ctrl+E")));
+    EXPECT_TRUE(command("layer.merge")->isEnabled()) << "each frame's own layers decide, not the current frame's one";
     EXPECT_TRUE(command("layer.bulkChange")->isVisible());
     EXPECT_TRUE(command("layer.bulkChange")->isEnabled());
     EXPECT_FALSE(top("Selection")->isEnabled());
     for (const char* id : {"selection.all", "selection.deselect", "selection.invert", "selection.dilate", "selection.show"})
         EXPECT_FALSE(command(id)->isEnabled()) << id;
     EXPECT_EQ(window->findChild<QLabel*>(QStringLiteral("frameStatus"))->text(), QStringLiteral("4 frames selected"));
+
+    // One frame again: Layer and Selection as ever.
+    select(2, 2);
+    EXPECT_EQ(top("Layer")->text(), QStringLiteral("Layer"));
+    EXPECT_TRUE(top("Selection")->isEnabled());
+    EXPECT_TRUE(command("selection.all")->isEnabled());
+    EXPECT_TRUE(command("layer.newNormal")->isEnabled());
+    EXPECT_EQ(shownAfterTab(command("layer.erase")), QStringLiteral("Delete"));
+    select(1, 4);
+    ASSERT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
 
     // A press elsewhere, on the status bar as on the canvas: the frames are no longer what the keys act on.
     click(window->statusBar(), QPoint(10, 10));
@@ -548,4 +562,24 @@ TEST_F(FramesMenuTest, APressOnTheMenuBarKeepsTheFramesSelected) {
     EXPECT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
     top("Layer")->menu()->hide();
     settle();
+}
+
+// Pictures of the menus as they show, for looking at (saved only with DOODLEBOLD_SCREENSHOT_DIR).
+TEST_F(FramesMenuTest, ScreenshotsOfTheMenus) {
+    showTimeline();
+    frames(4);
+    const auto shoot = [&](const char* menu, const QString& name) {
+        QMenu* m = top(menu)->menu();
+        m->popup(window->mapToGlobal(QPoint(0, 0)));
+        settle();
+        EXPECT_TRUE(test::saveScreenshot(m->grab(), name));
+        m->hide();
+        settle();
+    };
+    shoot("Canvas", QStringLiteral("menu_canvas_animation"));
+    select(0, 2);
+    shoot("Layer", QStringLiteral("menu_frames"));
+    shoot("Effects", QStringLiteral("menu_effects_frames"));
+    shoot("Selection", QStringLiteral("menu_selection_frames"));
+    EXPECT_TRUE(test::saveScreenshot(window->menuBar()->grab(), QStringLiteral("menu_bar_frames")));
 }
