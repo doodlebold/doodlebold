@@ -250,6 +250,9 @@ if(DOODLEBOLD_BUILD_BENCHES)
   add_executable(doodlebold_opacity_drag_bench ui/opacity_drag_bench.cpp)
   target_link_libraries(doodlebold_opacity_drag_bench PRIVATE doodlebold_ui)
   doodlebold_set_warnings(doodlebold_opacity_drag_bench)
+  add_executable(doodlebold_close_video_memory_probe ui/close_video_memory_probe.cpp)
+  target_link_libraries(doodlebold_close_video_memory_probe PRIVATE doodlebold_ui)
+  doodlebold_set_warnings(doodlebold_close_video_memory_probe)
 
 
   add_executable(doodlebold_big_canvas_bench unit/big_canvas_bench.cpp)

@@ -514,8 +514,15 @@ void AnimationController::waitForPeaks() {
         QApplication::processEvents(QEventLoop::AllEvents, 20);
 }
 
+// What only a closed canvas used goes with it: with no canvas shown, its clips' players (another canvas shown prepares its own
+// in their place); and the waveforms of clips nothing else holds, which kept the clips' sound.
 void AnimationController::forget(Document* doc) {
     m_known.erase(doc);
+    if (!m_doc) {
+        m_sound->stop();
+        m_sound->prepare({});
+    }
+    std::erase_if(m_peaks, [](const auto& measured) { return measured.first.use_count() == 1; });
 }
 
 // A file from before a video's pictures were frames (0.1.4 and earlier), as it first becomes the current canvas: its video's

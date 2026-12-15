@@ -41,6 +41,8 @@
 #include <QLineEdit>
 #include <QMdiArea>
 #include <QPushButton>
+#include <QPointer>
+#include <QMessageBox>
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -3385,4 +3387,41 @@ TEST_F(TimelineUiTest, OneChangeMakesOneThumbnailAfterTheQuietTime) {
     EXPECT_TRUE(waitFor([&] { return thumbnails > 0; }, 3000));
     runFor(pastQuietMs(2));
     EXPECT_EQ(thumbnails, 1);
+}
+
+// A canvas closed without saving lets go of its frames: the frame store keeps nothing of them, in memory, packed, on disk or as
+// previews.
+TEST_F(TimelineUiTest, ClosingACanvasEmptiesTheFrameStoreOfItsFrames) {
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    ASSERT_TRUE(store);
+    showTimeline();
+    animation_ops::PictureTrack video;
+    video.name = video.pictureName = QStringLiteral("video");
+    video.pictures = 6;
+    const auto picture = [&](int i) {
+        QImage image(doc->size(), QImage::Format_RGBA8888_Premultiplied);
+        image.fill(QColor::fromHsv(i * 50, 200, 200));
+        return image;
+    };
+    ASSERT_TRUE(doc->addPictureTrack(video, picture));
+    store->waitForWork();
+    EXPECT_GT(store->wholeBytes() + store->packedBytes() + store->diskBytes(), 0);
+    EXPECT_GT(store->previewBytes(), 0);
+
+    const QPointer<Document> closing = doc;
+    QTimer discard;  // Close Canvas asks whether to save: no
+    QObject::connect(&discard, &QTimer::timeout, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::Discard)->click();
+    });
+    discard.start(10);
+    ASSERT_TRUE(window->tabs()->requestCloseTab(window->tabs()->indexOf(window->tabs()->currentCanvas())));
+    discard.stop();
+    settle();
+    EXPECT_TRUE(closing.isNull());
+    store->waitForWork();
+    EXPECT_EQ(store->wholeBytes(), 0);
+    EXPECT_EQ(store->packedBytes(), 0);
+    EXPECT_EQ(store->diskBytes(), 0);
+    EXPECT_EQ(store->previewBytes(), 0);
 }
