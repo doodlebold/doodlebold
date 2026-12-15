@@ -3778,3 +3778,50 @@ TEST_F(TimelineUiTest, TheFrameCommandsActOnEveryTracksSelectedFrames) {
     EXPECT_EQ(count(0), 3);
     EXPECT_EQ(doc->undoStack()->count(), before + 1);
 }
+
+// On a new canvas, which has no animation yet, Duplicate Frame makes the second frame, whichever way it comes: Canvas › Duplicate
+// Frame with the timeline hidden and shown, the timeline's Frame › Duplicate and Shift+D with the timeline used last. The last two
+// said "There is no such frame." before: they look for the chosen frames on every track before the first track was made.
+TEST_F(TimelineUiTest, DuplicateFrameOnANewCanvasMakesTheSecondFrame) {
+    QStringList refusals;
+    QObject::connect(window->animation(), &AnimationController::refused, [&](const QString& why) { refusals << why; });
+    const auto newCanvas = [&] {
+        window->newDocument();
+        settle();
+        doc = window->tabs()->currentDocument();
+        ASSERT_TRUE(doc->animation().tracks.empty()) << "no animation until a frame command";
+    };
+    command("canvas.duplicateFrame")->trigger();  // the window's first canvas, the timeline hidden
+    settle();
+    EXPECT_EQ(doc->frameCount(), 2);
+
+    newCanvas();
+    showTimeline();
+    command("canvas.duplicateFrame")->trigger();
+    settle();
+    EXPECT_EQ(doc->frameCount(), 2);
+
+    newCanvas();
+    showTimeline();
+    click(strip(), strip()->cellRect(0).center());  // its one frame chosen, the timeline used last
+    settle();
+    command("canvas.duplicateFrame")->trigger();
+    settle();
+    EXPECT_EQ(doc->frameCount(), 2);
+
+    newCanvas();
+    showTimeline();
+    use(panel(), "timelineDuplicate");
+    settle();
+    EXPECT_EQ(doc->frameCount(), 2);
+    EXPECT_EQ(doc->undoStack()->count(), 1) << "one step";
+
+    newCanvas();
+    showTimeline();
+    click(strip(), strip()->cellRect(0).center());
+    settle();
+    command("layer.copy")->trigger();  // Shift+D, the timeline used last: the frames' Duplicate
+    settle();
+    EXPECT_EQ(doc->frameCount(), 2);
+    EXPECT_TRUE(refusals.isEmpty()) << refusals.join(QLatin1Char('\n')).toStdString();
+}

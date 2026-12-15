@@ -1491,6 +1491,8 @@ EditResult<> onFrames(DocumentState& s, std::vector<FrameCell> cells, const std:
 
 EditResult<> onEachTrack(DocumentState& s, std::vector<FrameCell> cells,
                          const std::function<EditResult<>(DocumentState&, std::vector<int>)>& op) {
+    // A new canvas has no track until a frame command makes one: its one frame is the cell the timeline gives.
+    ensureFrames(s);
     cells = cleanedCells(s, std::move(cells));
     if (cells.empty())
         return Failure::failure(EditError::NoSuchFrame);
