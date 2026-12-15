@@ -13,6 +13,7 @@
 #include "ui/animation/TimelinePanel.h"
 #include "ui/panels/LayerPanel.h"
 #include "ui/timelapse/TimelapseController.h"
+#include "ui/timelapse/TimelapseReplayView.h"
 
 #include <QAction>
 #include <QApplication>
@@ -115,9 +116,10 @@ bool typesText(const QWidget* w) {
            (box && box->isEditable());
 }
 
-bool inCanvas(const QWidget* w) {
+// The canvas pans on Space; a timelapse replay, shown in a canvas's window, pauses and plays on it.
+bool hasItsOwnSpace(const QWidget* w) {
     for (; w; w = w->parentWidget())
-        if (qobject_cast<const CanvasView*>(w))
+        if (qobject_cast<const CanvasView*>(w) || qobject_cast<const TimelapseReplayView*>(w))
             return true;
     return false;
 }
@@ -125,7 +127,8 @@ bool inCanvas(const QWidget* w) {
 }
 
 // Before, only the timeline's frames played on Space, while they had the keyboard: a layer picked in the Layers panel kept it, and
-// its list took Space. Now it plays from anywhere in this window and its panels, the canvas aside, while the timeline is open.
+// its list took Space. Now it plays from anywhere in this window and its panels while the timeline is open, but for the canvas
+// and a timelapse replay, which have their own Space. A spin box takes no spaces, so Space plays there too.
 // Seen as the key comes to the widget with the keyboard, before that widget's own use of it.
 bool MainWindow::playsOnSpace(QObject* watched, QEvent* e) {
     if (e->type() != QEvent::KeyPress)
@@ -139,7 +142,7 @@ bool MainWindow::playsOnSpace(QObject* watched, QEvent* e) {
         return false;
     const QWidget* window = focus ? focus->window() : this;
     const bool ours = window == this || (qobject_cast<const QDockWidget*>(window) && window->parentWidget() == this);
-    if (!ours || (focus && (inCanvas(focus) || typesText(focus))))
+    if (!ours || (focus && (hasItsOwnSpace(focus) || typesText(focus))))
         return false;
     if (!key->isAutoRepeat())  // held down, it doesn't stop and start again
         m_animation->togglePlay();

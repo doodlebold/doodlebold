@@ -168,7 +168,8 @@ private:
     // The timeline and the animation commands (MainWindowAnimation.cpp).
     void buildTimeline();
     void registerAnimationCommands();
-    // Space plays and stops the timeline wherever the keyboard is, but for the canvas (it pans) and a field being typed in.
+    // Space plays and stops the timeline wherever the keyboard is, but for the canvas (it pans), a timelapse replay (it pauses)
+    // and a field being typed in.
     bool playsOnSpace(QObject* watched, QEvent* e);
     void setTimelineShown(bool shown);
     // Delete deletes the timeline's selection instead of clearing the layer while the timeline holds it (FrameStrip::selectionActive).

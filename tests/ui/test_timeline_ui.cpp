@@ -434,9 +434,9 @@ TEST_F(TimelineUiTest, TheAddVideoDialogOffersTheTimingsRatesAndCache) {
     info.hasSound = true;
     Animation a;
     AddVideoDialog dialog(QStringLiteral("walk-cycle.mp4"), info, a, QSize(2000, 1125));
-    for (const char* name : {"videoFollow", "videoKeepTiming", "videoRate12", "videoRate15", "videoRate16", "videoRate24",
-                             "videoRateSource", "videoRateCustom", "videoAddAt", "videoOpacity", "videoKeepSound",
-                             "videoCacheJpeg", "videoCacheLossless", "addVideoButton"})
+    for (const char* name :
+         {"videoFollow", "videoKeepTiming", "videoRate12", "videoRate15", "videoRate16", "videoRate24", "videoRateSource",
+          "videoRateCustom", "videoAddAt", "videoOpacity", "videoKeepSound", "videoCacheJpeg", "videoCacheLossless", "addVideoButton"})
         EXPECT_TRUE(dialog.findChild<QWidget*>(QString::fromLatin1(name))) << name;
     dialog.setRate(16);
     EXPECT_EQ(dialog.pictureCount(), 150);
@@ -599,6 +599,12 @@ TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
     EXPECT_EQ(dialog.choice().atFrame, 0);
     dialog.setRate(12);
     EXPECT_DOUBLE_EQ(dialog.choice().fps, 12.0);
+    // A video faster than a timeline plays: Source is the fastest it takes.
+    info.fps = 120;
+    AddVideoDialog fast(QStringLiteral("slow-motion.mp4"), info, a, QSize(1920, 1080), nullptr, {}, VideoInto::NewCanvas);
+    EXPECT_DOUBLE_EQ(fast.choice().fps, Animation::kMaxFps);
+    EXPECT_EQ(fast.findChild<QPushButton*>(QStringLiteral("videoRateSource"))->text(), QStringLiteral("Source 60"));
+    info.fps = 24;
     // Add Video keeps both, at the animation's rate.
     AddVideoDialog add(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080));
     for (const char* name : {"videoFollow", "videoKeepTiming", "videoAddAt"})
@@ -1592,7 +1598,7 @@ TEST_F(TimelineUiTest, SpacePlaysOrStopsFromAnywhereButTheCanvas) {
     click(tree->viewport(), tree->visualRect(layers->index(0, 0)).center());
     tree->setFocus();
     settle();
-    ASSERT_EQ(QApplication::focusWidget(), tree) << QApplication::focusWidget()->metaObject()->className();
+    ASSERT_EQ(QApplication::focusWidget(), tree);
     ASSERT_FALSE(tree->selectionModel()->selectedRows().empty());
     typeSpace(tree);
     EXPECT_TRUE(c->isPlaying());
@@ -2600,9 +2606,9 @@ TEST_F(TimelineUiTest, EndShowsWherePlaybackEndsAsTheDurationDoes) {
         int beats, first, last;  // the range, in beats from 0, both played
         const char *startFrames, *endFrames, *startTime, *endTime, *durationTime;
     };
-    for (const Case& c : {Case{24.0, 30, 0, 24, "0f", "25f", "0.00s", "1.04s", "1.04s"},
-                          Case{12.0, 30, 3, 14, "3f", "15f", "0.25s", "1.25s", "1.00s"},
-                          Case{30.0, 40, 10, 39, "10f", "40f", "0.33s", "1.33s", "1.00s"}}) {
+    for (const Case& c :
+         {Case{24.0, 30, 0, 24, "0f", "25f", "0.00s", "1.04s", "1.04s"}, Case{12.0, 30, 3, 14, "3f", "15f", "0.25s", "1.25s", "1.00s"},
+          Case{30.0, 40, 10, 39, "10f", "40f", "0.33s", "1.33s", "1.00s"}}) {
         ASSERT_TRUE(doc->setPlayback(c.fps, true));
         frames(c.beats);
         ASSERT_TRUE(doc->setPlayRange(c.first, c.last));

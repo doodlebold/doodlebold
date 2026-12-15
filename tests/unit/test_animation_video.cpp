@@ -256,9 +256,8 @@ std::optional<QString> quietThenLoudVideo(const FfmpegTools& tools, const QStrin
         tools.ffmpeg,
         {QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y"), QStringLiteral("-f"),
          QStringLiteral("lavfi"), QStringLiteral("-i"), QStringLiteral("testsrc2=s=64x48:rate=30"), QStringLiteral("-f"),
-         QStringLiteral("lavfi"), QStringLiteral("-i"),
-         QStringLiteral("aevalsrc=exprs='if(lt(t,1),0,0.8*sin(2*PI*440*t))':s=48000"), QStringLiteral("-t"),
-         QStringLiteral("2.1"), QStringLiteral("-pix_fmt"), QStringLiteral("yuv420p"), file},
+         QStringLiteral("lavfi"), QStringLiteral("-i"), QStringLiteral("aevalsrc=exprs='if(lt(t,1),0,0.8*sin(2*PI*440*t))':s=48000"),
+         QStringLiteral("-t"), QStringLiteral("2.1"), QStringLiteral("-pix_fmt"), QStringLiteral("yuv420p"), file},
         kQuietThenLoudTimeoutMs);
     return out.succeeded() ? std::optional(file) : std::nullopt;
 }

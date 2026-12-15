@@ -144,8 +144,15 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
         m_rates->addButton(b, id++);
         rates->addWidget(b);
     }
-    m_source = choiceButton(tr("Source %1").arg(rateText(info.fps)), QStringLiteral("videoRateSource"), this);
-    m_source->setProperty("fps", info.fps);
+    // The video's own rate, within the timeline's: New from Video starts at it, so a 120 fps video's is 60, or its pictures would
+    // be read at 120 a second for a timeline that plays 60, at half speed.
+    const double sourceRate = std::clamp(info.fps, Animation::kMinFps, Animation::kMaxFps);
+    m_source = choiceButton(tr("Source %1").arg(rateText(sourceRate)), QStringLiteral("videoRateSource"), this);
+    m_source->setProperty("fps", sourceRate);
+    if (sourceRate != info.fps)
+        m_source->setToolTip(components::tipHtml(m_source->text(), {},
+                                                 tr("The video's own rate is %1 fps; a timeline plays at most %2.")
+                                                     .arg(rateText(info.fps), rateText(Animation::kMaxFps))));
     m_rates->addButton(m_source, id++);
     rates->addWidget(m_source);
     m_custom = choiceButton(tr("Custom"), QStringLiteral("videoRateCustom"), this);
@@ -425,7 +432,7 @@ bool AddVideoDialog::estimating() const {
 // What the frames are estimated to take on disk at the chosen size and pictures, or nothing without an estimate.
 QString AddVideoDialog::estimateText() const {
     // As long as the estimate it stands for, so the dialog, fitted to its text, keeps its height when the estimate comes (on
-    // 1366 × 768 at 150 % it fits with 2 px to spare).
+    // 1366 × 768 at 150 % it takes 694 px of the 720).
     if (m_estimating)
         return tr("Working out what the frames will take in the frame store until the canvas is saved, and in its saved file …");
     const std::vector<FrameCost>& costs = m_lossless->isChecked() ? m_estimate.lossless : m_estimate.jpeg;
