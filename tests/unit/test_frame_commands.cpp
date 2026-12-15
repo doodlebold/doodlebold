@@ -1,0 +1,158 @@
+// Frames commands: an edit on several selected frames of the current track, each frame's layers changed alone, in one undo step
+// (Document::clearFramesToOneLayer, changeFrames, changeNamedLayers; animation_ops::onFrames).
+
+#include "core/animation/AnimationOps.h"
+#include "core/document/Document.h"
+#include "core/document/LayerOps.h"
+
+#include <QUndoStack>
+
+#include <gtest/gtest.h>
+
+using namespace doodlebold;
+
+namespace {
+
+constexpr QSize kCanvas(32, 32);
+const QString kLines = QStringLiteral("Lines");
+
+// The names of frame `frame`'s own layers, top-level ones, bottom first.
+QStringList namesIn(const Document& doc, int frame) {
+    QStringList out;
+    for (const LayerNode* n : animation_ops::ownLayers(doc.state(), frame).nodes)
+        out << n->props.name;
+    return out;
+}
+
+// The colour at the canvas's middle of frame `frame`'s layer named `name` (the first of them), or none.
+QColor colourOf(const Document& doc, int frame, const QString& name) {
+    for (const LayerNode* n : animation_ops::ownLayers(doc.state(), frame).nodes)
+        if (n->props.name == name)
+            return n->pixels.isEmpty() ? QColor() : QColor::fromRgba(n->pixels.toImage(QRect(QPoint(), kCanvas)).pixel(16, 16));
+    return {};
+}
+
+void rename(Document& doc, const QString& name) {
+    LayerProps props = doc.currentLayer()->props;
+    props.name = name;
+    ASSERT_TRUE(doc.setLayerProps(doc.currentLayerId(), props));
+}
+
+// Four frames. Frames 1, 2 and 3 have a layer "Lines" over the first, filled red, green and blue; frame 0 has none. The
+// playhead on frame 2, "Lines" current.
+void fourFrames(Document& doc) {
+    for (int f = 1; f < 4; ++f) {
+        ASSERT_TRUE(doc.newFrame());
+        ASSERT_TRUE(doc.addLayer());
+        rename(doc, kLines);
+        ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), f == 1 ? Qt::red : f == 2 ? Qt::green : Qt::blue));
+    }
+    ASSERT_TRUE(doc.goToFrame(2));
+    ASSERT_EQ(doc.currentLayer()->props.name, kLines);
+}
+
+}
+
+TEST(FrameCommands, AFrameWithoutTheLayerIsNamedAndPassedBy) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    EXPECT_EQ(animation_ops::framesWithout(doc.state(), {0, 1, 3}, kLines), std::vector<int>{0});
+    EXPECT_TRUE(animation_ops::framesWithout(doc.state(), {1, 2}, kLines).empty());
+}
+
+// The layer of the current layer's name changed in each selected frame, the frame at the playhead too; a frame without one and a
+// frame not selected left as they were; one undo step puts it all back.
+TEST(FrameCommands, ANamedLayerIsChangedInEachSelectedFrameInOneUndoStep) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    const int steps = doc.undoStack()->count();
+    const auto fillYellow = [](DocumentState& t, LayerId id) { return layer_ops::fill(t, id, Qt::yellow); };
+    ASSERT_TRUE(doc.changeNamedLayers(QStringLiteral("Fill"), {0, 2, 3}, kLines, fillYellow));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(colourOf(doc, 1, kLines), QColor(Qt::red)) << "not selected";
+    EXPECT_EQ(colourOf(doc, 2, kLines), QColor(Qt::yellow)) << "at the playhead";
+    EXPECT_EQ(colourOf(doc, 3, kLines), QColor(Qt::yellow));
+    EXPECT_EQ(namesIn(doc, 0), QStringList{QStringLiteral("Layer1")}) << "no Lines: passed by";
+    EXPECT_TRUE(animation_ops::ownLayers(doc.state(), 0).nodes.front()->pixels.isEmpty());
+    EXPECT_EQ(doc.currentFrame(), 2);
+    EXPECT_EQ(doc.currentLayer()->props.name, kLines);
+    EXPECT_EQ(QColor::fromRgba(doc.projection().pixel(16, 16)), QColor(Qt::yellow));
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(colourOf(doc, 2, kLines), QColor(Qt::green));
+    EXPECT_EQ(colourOf(doc, 3, kLines), QColor(Qt::blue));
+}
+
+// Several layers of the name in a frame are all changed.
+TEST(FrameCommands, EveryLayerOfTheNameInAFrameIsChanged) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    ASSERT_TRUE(doc.goToFrame(3));
+    ASSERT_TRUE(doc.duplicateLayer(doc.currentLayerId()));
+    rename(doc, kLines);
+    ASSERT_EQ(namesIn(doc, 3), (QStringList{QStringLiteral("Layer1"), kLines, kLines}));
+    int changed = 0;
+    const auto count = [&changed](DocumentState& t, LayerId id) {
+        ++changed;
+        return layer_ops::fill(t, id, Qt::yellow);
+    };
+    ASSERT_TRUE(doc.changeNamedLayers(QStringLiteral("Fill"), {3}, kLines, count));
+    EXPECT_EQ(changed, 2);
+}
+
+// A frame the command leaves as it was doesn't stop the others; a refusal in any frame stops it all, the canvas as it was.
+TEST(FrameCommands, NoChangeInAFramePassesAndARefusalStopsItAll) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    const int steps = doc.undoStack()->count();
+    const auto onlyFrame3 = [](DocumentState& t, LayerId id) {
+        const bool blue = t.layers.find(id)->pixels.toImage(QRect(QPoint(), kCanvas)).pixel(16, 16) == QColor(Qt::blue).rgba();
+        return blue ? layer_ops::fill(t, id, Qt::yellow) : EditResult<>::failure(EditError::NoChange);
+    };
+    ASSERT_TRUE(doc.changeNamedLayers(QStringLiteral("Fill"), {1, 2, 3}, kLines, onlyFrame3));
+    EXPECT_EQ(colourOf(doc, 3, kLines), QColor(Qt::yellow));
+    const auto refuseFrame2 = [](DocumentState& t, LayerId id) {
+        const bool green = t.layers.find(id)->pixels.toImage(QRect(QPoint(), kCanvas)).pixel(16, 16) == QColor(Qt::green).rgba();
+        return green ? EditResult<>::failure(EditError::LayerLocked) : layer_ops::fill(t, id, Qt::black);
+    };
+    const EditResult<> refused = doc.changeNamedLayers(QStringLiteral("Fill"), {1, 2, 3}, kLines, refuseFrame2);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error(), EditError::LayerLocked);
+    EXPECT_EQ(colourOf(doc, 1, kLines), QColor(Qt::red));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(doc.changeNamedLayers(QStringLiteral("Fill"), {0}, kLines, onlyFrame3).error(), EditError::NoChange);
+}
+
+// Clear: every layer of each selected frame goes, one empty layer left, not by name; one undo step.
+TEST(FrameCommands, ClearLeavesEachSelectedFrameOneEmptyLayer) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    const int steps = doc.undoStack()->count();
+    ASSERT_TRUE(doc.clearFramesToOneLayer({1, 2}));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    for (const int f : {1, 2}) {
+        const auto own = animation_ops::ownLayers(doc.state(), f);
+        ASSERT_EQ(own.nodes.size(), 1u) << f;
+        EXPECT_EQ(own.nodes.front()->props.name, QStringLiteral("Layer1"));
+        EXPECT_TRUE(own.nodes.front()->pixels.isEmpty());
+    }
+    EXPECT_EQ(namesIn(doc, 3), (QStringList{QStringLiteral("Layer1"), kLines}));
+    EXPECT_EQ(colourOf(doc, 3, kLines), QColor(Qt::blue));
+    EXPECT_EQ(QColor::fromRgba(doc.projection().pixel(16, 16)), QColor(Qt::white)) << "the frame at the playhead, cleared";
+    ASSERT_NE(doc.currentLayer(), nullptr);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(namesIn(doc, 1), (QStringList{QStringLiteral("Layer1"), kLines}));
+    EXPECT_EQ(colourOf(doc, 2, kLines), QColor(Qt::green));
+    EXPECT_EQ(QColor::fromRgba(doc.projection().pixel(16, 16)), QColor(Qt::green));
+}
+
+// A Frames command can be stopped partway, the canvas left as it was.
+TEST(FrameCommands, CancellingLeavesTheCanvasAsItWas) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    const int steps = doc.undoStack()->count();
+    const EditResult<> stopped = doc.clearFramesToOneLayer({1, 2, 3}, [](int done, int) { return done < 2; });
+    ASSERT_FALSE(stopped);
+    EXPECT_EQ(stopped.error(), EditError::Cancelled);
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+    EXPECT_EQ(namesIn(doc, 1), (QStringList{QStringLiteral("Layer1"), kLines}));
+}
