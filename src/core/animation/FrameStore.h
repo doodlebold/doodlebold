@@ -58,9 +58,9 @@ struct FramePreview {
 
 // Where the layers of frames away from the playhead go when memory is short (frames-off-memory research, design part 2): one
 // store for the whole program, as UndoDisk is for the undo steps, keeping frames in three tiers.
-//   1. In memory: those used most recently, up to the budget for frames kept whole (Options › Performance › Animation frames),
-//      counted by their tiles, each once however many frames share it. The frames near the playhead are always among them:
-//      the document holds them (Document::keepNearFrames).
+//   1. In memory: those used most recently, up to the budget for frames kept whole (AppOptions::kFrameMemoryShare of the
+//      memory Doodlebold may use), counted by their tiles, each once however many frames share it. The frames near the
+//      playhead are always among them: the document holds them (Document::keepNearFrames).
 //   2. Packed in RAM: every frame is packed once, on the store's own thread, as soon as it is made; past the budget, the frames
 //      used least recently let go of their layers and keep only this. Up to kPackedShare of the budget.
 //   3. On disk: past that, the oldest packed tiles go to files in the store's folder (root/run-…, run_folder), and pictures
@@ -77,9 +77,9 @@ class FrameStore : public QObject {
 public:
     // The share of the budget for frames kept whole that packed tiles may take in RAM before the oldest go to disk. A drawn
     // frame packs to about 5 % of its size and a video frame to 10 to 25 % (research, run 2), so a quarter keeps about five
-    // times as many drawn frames packed as whole: with a quarter of a 16 GB machine's RAM as the budget, 1 GB, some three
-    // minutes of hand-drawn 1080p animation at 24 drawings a second (0.3 GB a minute) without touching the disk. Half was
-    // weighed: it would take as much RAM again as the frames kept whole for a minute or two more.
+    // times as many drawn frames packed as whole: with a 16 GB machine's budget, 3.5 GB (AppOptions::kFrameMemoryShare), about
+    // 0.9 GB, nearly three minutes of hand-drawn 1080p animation at 24 drawings a second (0.3 GB a minute) without touching the
+    // disk. Half was weighed: it would take as much RAM again as the frames kept whole for a minute or two more.
     static constexpr double kPackedShare = 0.25;
     // The frames each side of the playhead that the document keeps in memory on every shown track, at least: a step to the next
     // frame shows at once. Two, or the onion skins' reach where that is more (research, design part 2).
