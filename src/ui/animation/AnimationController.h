@@ -90,6 +90,8 @@ public:
     void putInOlderVideo(Document* doc);
     bool newFromVideo();
     bool exportVideo();
+    // File › Export › GIF (.gif)…: Export GIF's dialog, where to write it, then FFmpeg with a progress bar and Cancel.
+    bool exportGif();
     void showOnionSettings();
 
     // A clip's waveform once FFmpeg has measured it (it starts measuring the first time it is asked); nullptr until then.
@@ -111,6 +113,8 @@ protected:
                                                       const Document& doc, VideoInto into);
     virtual QString askSoundFile();
     virtual QString askExportPath(const QString& suggested);
+    virtual std::optional<GifExportSettings> askExportGif(const Document& doc);
+    virtual QString askGifPath(const QString& suggested);
     virtual void showError(const QString& title, const QString& text);
     virtual std::optional<int> askFrameCount();
     virtual std::optional<TimelineView> askOnionSkin(const TimelineView& now);

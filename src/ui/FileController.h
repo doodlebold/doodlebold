@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/animation/AnimationGif.h"
 #include "core/document/NewCanvas.h"
 #include "core/io/DocumentFormat.h"
 
@@ -67,6 +68,8 @@ signals:
 
 protected:
     virtual std::optional<NewCanvasAnswer> askNewCanvas(const NewCanvasRequest& request);
+    // Open GIF's dialog: how a GIF of more than one picture opens as an animation.
+    virtual std::optional<GifOpenChoice> askOpenGif(const QString& fileName, const GifInfo& info);
     void createShowingProgress(const NewCanvasAnswer& answer, std::function<void()> done);
     virtual QStringList askOpenPaths();
     virtual QString askSavePath(const Document* doc, const DocumentFormat** chosen);
@@ -81,6 +84,8 @@ protected:
     virtual bool askCutLayers(const QString& title, const QString& fileName, const QStringList& layers);
 
 private:
+    // A GIF of more than one picture: Open GIF's dialog, then a canvas with a frame for each picture and its timeline shown.
+    bool openGif(const QString& path, const QString& where);
     void rememberOptions(Document* doc, const ExportOptions& options);
     bool waitForStroke(Document* doc);
     bool write(Document* doc, const QString& path, const DocumentFormat& format, const ExportOptions& options, bool saving);

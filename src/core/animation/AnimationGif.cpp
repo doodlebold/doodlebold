@@ -24,15 +24,17 @@ constexpr int kHundredthsPerSecond = 100;
 // under it in floating point; this much is added so it isn't put a beat early. A beat lasts at least 1/60 s, far above it.
 constexpr double kBeatSlack = 1e-9;
 
-// Rough bytes a GIF takes per pixel of each picture: the share of a picture's pixels its LZW code takes, with FFmpeg's palette.
-// Dithering scatters the colours and packs worse. Measured on the exports of drawn animations (tests' and the docs' gif.md):
-// the GIF came out within about half and twice the figure, as how much a frame changes from the one before decides it.
-constexpr double kGifBytesPerPixelDithered = 0.5;
-constexpr double kGifBytesPerPixelPlain = 0.3;
+// The rough size of a GIF (Export GIF's "About …"), in bytes per pixel of the exported size. FFmpeg writes the first picture whole and
+// each later one as only the part that changed, so the two are counted apart. Fitted to 480 × 360 drawn animations, 24 pictures at
+// 12 fps exported by exportGif: a first picture of flat colours took 0.02 B/px and one with gradients 0.07 (a photograph 0.8); each
+// later picture 0.012 to 0.034. The figures between them put those animations within 0.6 and 1.4 times their real size; an
+// animation that changes little runs under (a ball gone off the canvas: a third), a photograph well over. Dither changed drawn
+// pictures' size by under a tenth, so it isn't counted.
+constexpr double kFirstPictureBytesPerPixel = 0.05;
+constexpr double kLaterPictureBytesPerPixel = 0.02;
+// A transparent GIF's pictures are written whole (gifArguments: no cropping), and took 1.2 to 1.5 times as much.
+constexpr double kTransparentSizeFactor = 1.3;
 
-// The written pictures' PNG quality, Qt's 0 … 100 (100: least compressed). They are read once by FFmpeg and deleted, so they're
-// written fast: light compression takes a fraction of the time the default's does on a full canvas, for files some 30 % larger.
-constexpr int kPngQuality = 90;
 // FFmpeg's paletteuse: a pixel at least this opaque (0 … 255) is solid in a transparent GIF, below it clear. Half: its default.
 constexpr int kAlphaThreshold = 128;
 // ms: how often a running FFmpeg is looked at for Cancel.
@@ -233,7 +235,9 @@ GifExportPlan planGifExport(const Animation& animation, const QSize& canvas, con
 
 double estimateGifBytes(const GifExportPlan& plan, const GifExportSettings& settings) {
     const double pixels = double(plan.size.width()) * plan.size.height();
-    return pixels * double(plan.pictures.size()) * (settings.dither ? kGifBytesPerPixelDithered : kGifBytesPerPixelPlain);
+    const double later = double(std::max<std::size_t>(plan.pictures.size(), 1) - 1);
+    const double bytes = pixels * (kFirstPictureBytesPerPixel + later * kLaterPictureBytesPerPixel);
+    return settings.transparent ? bytes * kTransparentSizeFactor : bytes;
 }
 
 int gifLoopArgument(const GifExportSettings& settings) {
@@ -257,8 +261,9 @@ AnimationExportResult exportGif(const FfmpegTools& tools, const GifExportPlan& p
         QImage image = picture(plan.pictures[static_cast<std::size_t>(i)].beat);
         if (image.size() != plan.size)
             image = image.scaled(plan.size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        // Qt's default compression: on a 1920 × 1080 drawing, lighter compression saved only a third of its 40 ms and wrote 20
+        // times the bytes.
         QImageWriter writer(dir.filePath(pictureName(i)), "png");
-        writer.setQuality(kPngQuality);
         if (!writer.write(image.convertToFormat(QImage::Format_RGBA8888))) {
             result.error = writer.errorString();
             return result;

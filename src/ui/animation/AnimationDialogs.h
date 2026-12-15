@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/animation/Animation.h"
+#include "core/animation/AnimationGif.h"
 #include "core/animation/AnimationVideo.h"
 #include "ui/Theme.h"
 
@@ -165,6 +166,55 @@ public:
 
 private:
     QSpinBox* m_count;
+};
+
+// Open GIF (File › Open on a GIF of more than one picture): its timing, frame rate and loop, before its pictures become frames.
+class OpenGifDialog : public QDialog {
+    Q_OBJECT
+public:
+    OpenGifDialog(const QString& fileName, const GifInfo& info, QWidget* parent = nullptr);
+    GifOpenChoice choice() const;
+    void setTiming(GifTiming timing);
+    QString summary() const;
+
+private:
+    void update();
+
+    GifInfo m_info;
+    double m_gifRate;
+    QButtonGroup* m_timing;
+    QLabel* m_timingNote;
+    QDoubleSpinBox* m_rate;
+    QLabel* m_rateNote;
+    QCheckBox* m_loop;
+    QLabel* m_summary;
+};
+
+// Export GIF (File › Export › GIF (.gif)…): which beats, at what rate and size, how it loops, dithered or not, on its paper or
+// clear; with a rough estimate of the file's size (estimateGifBytes).
+class ExportGifDialog : public QDialog {
+    Q_OBJECT
+public:
+    ExportGifDialog(const Animation& animation, const QSize& canvas, QWidget* parent = nullptr);
+    GifExportSettings settings() const;
+    QString summary() const;
+
+private:
+    void update();
+    double pickedRate() const;
+
+    Animation m_animation;
+    QSize m_canvas;
+    QButtonGroup* m_frames;
+    QButtonGroup* m_rates;
+    QPushButton* m_customRateButton;
+    QDoubleSpinBox* m_customRate;
+    QButtonGroup* m_scales;
+    QButtonGroup* m_loops;
+    QSpinBox* m_times;
+    QCheckBox* m_dither;
+    QCheckBox* m_transparent;
+    QLabel* m_summary;
 };
 
 // "Delete the other 3 frames and keep frame 03 as an ordinary picture?"

@@ -35,7 +35,8 @@ constexpr Entry kExport[] = {
     cmd("file.export.png", "PNG (.png)…"),       cmd("file.export.jpg", "JPEG (.jpg)…"),
     cmd("file.export.psd", "Photoshop (.psd)…"), cmd("file.export.psb", "Large Photoshop (.psb)…"),
     cmd("file.export.bmp", "Bitmap (.bmp)…"),    cmd("file.export.tga", "Targa (.tga)…"),
-    cmd("file.exportVideo", "Video (.mp4)…"),    sep(),
+    cmd("file.exportVideo", "Video (.mp4)…"),    cmd("file.exportGif", "GIF (.gif)…"),
+    sep(),
     cmd("file.exportTimelapse", "Timelapse…"),
 };
 

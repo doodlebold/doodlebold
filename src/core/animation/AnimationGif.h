@@ -101,7 +101,8 @@ struct GifExportPlan {
 // k / fps s, the last tick ending with the beats. Each picture's length in 1/100 s is its rounded end less its rounded start, so
 // the delays add up to the length.
 GifExportPlan planGifExport(const Animation& animation, const QSize& canvas, const GifExportSettings& settings);
-// About how many bytes the GIF takes: a rough figure, see kGifBytesPerPixel in the .cpp.
+// About how many bytes the GIF takes: the first picture's pixels and each later one's at a fitted share of a byte (the .cpp's
+// kFirstPictureBytesPerPixel says how it was fitted), more for a transparent one. Rough: what changes between pictures decides.
 double estimateGifBytes(const GifExportPlan& plan, const GifExportSettings& settings);
 // The NETSCAPE loop count FFmpeg is told (its -loop): 0 forever, -1 none, n repeats after the first play.
 int gifLoopArgument(const GifExportSettings& settings);
