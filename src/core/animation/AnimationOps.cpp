@@ -1489,6 +1489,44 @@ EditResult<> onFrames(DocumentState& s, std::vector<FrameCell> cells, const std:
     return changed ? Failure{} : Failure::failure(EditError::NoChange);
 }
 
+EditResult<> onEachTrack(DocumentState& s, std::vector<FrameCell> cells,
+                         const std::function<EditResult<>(DocumentState&, std::vector<int>)>& op) {
+    cells = cleanedCells(s, std::move(cells));
+    if (cells.empty())
+        return Failure::failure(EditError::NoSuchFrame);
+    std::map<int, std::vector<int>> byTrack;
+    for (const FrameCell& c : cells)
+        byTrack[c.track].push_back(c.frame);
+    Animation& a = s.animation;
+    const int home = a.currentTrack;
+    const int beat = a.beat;
+    const LayerId layer = s.current;
+    bool changed = false;
+    const auto run = [&](int track, std::vector<int> frames) -> EditResult<> {
+        a.currentTrack = track;
+        const EditResult<> done = op(s, std::move(frames));
+        if (!done && done.error() != EditError::NoChange)
+            return done;
+        changed = changed || done;
+        return {};
+    };
+    for (auto& [track, frames] : byTrack) {
+        if (track == home)
+            continue;
+        if (auto done = run(track, std::move(frames)); !done)
+            return done;
+        a.currentTrack = home;
+        a.beat = beat;
+        install(s);
+        s.current = layer;
+        keepCurrentLayer(s);
+    }
+    if (const auto own = byTrack.find(home); own != byTrack.end())
+        if (auto done = run(home, std::move(own->second)); !done)
+            return done;
+    return changed ? Failure{} : Failure::failure(EditError::NoChange);
+}
+
 namespace {
 
 void collectNamed(const LayerNode& n, const QString& name, std::vector<LayerId>& out) {

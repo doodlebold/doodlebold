@@ -2605,8 +2605,10 @@ TEST_F(TimelineUiTest, ScreenshotsOfTheRedesignedTimeline) {
 
 // The list after trying the timeline build ("Remove keyframes … Keep the UI changes, save for …").
 
-// 1, 2: no tweens, no Auto Key or Keyframe; 3: the tracks' Height back in the bottom bar, as master has it.
-TEST_F(TimelineUiTest, NoTweensAndTheHeightIsBackInTheBottomBar) {
+// 1, 2: no tweens, no Auto Key or Keyframe; 3: the tracks' Height, in the bottom bar as master had it until 2026-12-15, now a
+// row of the ⋯ menu as Strength is, so the bottom bar with the Rate field fits one row in a 1280 px window.
+TEST_F(TimelineUiTest, NoTweensAndTheHeightIsInTheMoreMenu) {
+    window->resize(test::px(1280), test::px(900));
     showTimeline();
     for (const char* name : {"timelineAutoKey", "timelineKeyframe", "timelineShowTweens", "timelineCurveX"}) {
         EXPECT_FALSE(panel()->button(QString::fromLatin1(name))) << name;
@@ -2614,9 +2616,20 @@ TEST_F(TimelineUiTest, NoTweensAndTheHeightIsBackInTheBottomBar) {
     }
     auto* height = panel()->findChild<QSlider*>(QStringLiteral("timelineTrackHeight"));
     ASSERT_TRUE(height);
-    EXPECT_TRUE(height->isVisible());  // in the bar, not in a menu
-    EXPECT_GT(height->mapTo(panel(), QPoint(0, 0)).y(),
-              panel()->button(QStringLiteral("timelineFirst"))->mapTo(panel(), QPoint(0, 0)).y() - 1);
+    QMenu* more = qobject_cast<QToolButton*>(panel()->button(QStringLiteral("timelineMore")))->menu();
+    auto* row = qobject_cast<QWidgetAction*>(panel()->action(QStringLiteral("timelineHeightRow")));
+    ASSERT_TRUE(row);
+    EXPECT_TRUE(more->actions().contains(row));
+    EXPECT_TRUE(row->defaultWidget()->isAncestorOf(height));
+    auto* label = row->defaultWidget()->findChild<QLabel*>();
+    ASSERT_TRUE(label);
+    EXPECT_EQ(label->text(), QStringLiteral("Height"));
+    // One row: the bottom bar's halves side by side.
+    settle();
+    QWidget* left = panel()->findChild<QWidget*>(QStringLiteral("timelineBottomLeft"));
+    QWidget* right = panel()->findChild<QWidget*>(QStringLiteral("timelineBottomRight"));
+    EXPECT_EQ(left->mapTo(panel(), QPoint(0, 0)).y(), right->mapTo(panel(), QPoint(0, 0)).y());
+    EXPECT_GT(right->mapTo(panel(), QPoint(0, 0)).x(), left->mapTo(panel(), QPoint(0, 0)).x());
     height->setValue(FrameStrip::kMinLaneScale);
     EXPECT_EQ(strip()->laneScale(), FrameStrip::kMinLaneScale);
 }
@@ -3681,4 +3694,87 @@ TEST_F(TimelineUiTest, ShiftArrowsSelectABlockFromTheFrameClickedLast) {
     shift(Qt::Key_Right);
     EXPECT_EQ(selected(), (Cells{{0, 2}, {0, 3}, {0, 4}})) << "from the anchor, frame 3, to the edge, frame 5";
     EXPECT_EQ(doc->currentFrame(), 2);
+}
+
+// The timeline's own frame commands act on the selected frames of every track, as the menus do (decided 2026-12-15): Frame ›
+// Duplicate, Delete, Hold …, Hold Always on each track's last frame, Shift+D and the Delete key; each in one undo step, the current
+// track and the playhead's frame staying as they were.
+TEST_F(TimelineUiTest, TheFrameCommandsActOnEveryTracksSelectedFrames) {
+    showTimeline();
+    frames(4);
+    const EditResult<int> added = doc->addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    while (doc->animation().tracks[static_cast<std::size_t>(upper)].frameCount() < 3)
+        command("canvas.newFrame")->trigger();
+    settle();
+    const Animation& a = doc->animation();
+    const auto count = [&](int track) { return a.tracks[static_cast<std::size_t>(track)].frameCount(); };
+    const auto pick = [&](std::vector<std::pair<int, int>> cells) {
+        click(strip(), strip()->cellRect(cells.front().first, cells.front().second).center());
+        for (std::size_t i = 1; i < cells.size(); ++i)
+            click(strip(), strip()->cellRect(cells[i].first, cells[i].second).center(), Qt::ControlModifier);
+        settle();
+    };
+    pick({{0, 1}, {0, 2}, {upper, 0}});
+    const int home = a.currentTrack;  // the track clicked last
+    const int steps = doc->undoStack()->count();
+    use(panel(), "timelineDuplicate");
+    EXPECT_EQ(count(0), 6);
+    EXPECT_EQ(count(upper), 4);
+    EXPECT_EQ(doc->undoStack()->count(), steps + 1) << "one step for both tracks";
+    EXPECT_EQ(a.currentTrack, home) << "the current track stays";
+    ASSERT_TRUE(doc->undo());
+    EXPECT_EQ(count(0), 4);
+    EXPECT_EQ(count(upper), 3);
+
+    pick({{0, 1}, {0, 2}, {upper, 0}});
+    window->animation()->setHold(3);
+    EXPECT_EQ(a.tracks[0].holdOf(1), 3);
+    EXPECT_EQ(a.tracks[0].holdOf(2), 3);
+    EXPECT_EQ(a.tracks[static_cast<std::size_t>(upper)].holdOf(0), 3);
+    EXPECT_EQ(a.tracks[0].holdOf(0), 1) << "not selected";
+
+    pick({{0, 1}, {upper, 0}});
+    use(panel(), "timelineDelete");
+    EXPECT_EQ(count(0), 3);
+    EXPECT_EQ(count(upper), 2);
+    ASSERT_TRUE(doc->undo());
+
+    // Shift+D, with the frames chosen, duplicates them on both tracks: Duplicate Layer is greyed with several frames, so the key
+    // comes to the widget with the keyboard, as Qt sends it.
+    pick({{0, 1}, {upper, 1}});
+    strip()->setFocus();
+    settle();
+    for (const QEvent::Type type : {QEvent::ShortcutOverride, QEvent::KeyPress}) {
+        QKeyEvent key(type, Qt::Key_D, Qt::ShiftModifier);
+        QCoreApplication::sendEvent(QApplication::focusWidget(), &key);
+    }
+    settle();
+    EXPECT_EQ(count(0), 5);
+    EXPECT_EQ(count(upper), 4);
+    ASSERT_TRUE(doc->undo());
+
+    // Hold Always on each track's last frame, chosen by themselves; not offered with any other frame.
+    pick({{0, 3}, {upper, 2}});
+    QAction* always = panel()->action(QStringLiteral("timelineHoldAlways"));
+    ASSERT_TRUE(always->isEnabled());
+    always->trigger();
+    settle();
+    EXPECT_TRUE(a.tracks[0].frames.back().holdAlways);
+    EXPECT_TRUE(a.tracks[static_cast<std::size_t>(upper)].frames.back().holdAlways);
+    EXPECT_TRUE(always->isChecked());
+    pick({{0, 2}, {upper, 2}});
+    EXPECT_FALSE(always->isEnabled());
+
+    // Delete is off while it would leave a track without frames; the Delete key clears that track instead (Clear Track: one
+    // empty frame left), and deletes the other's, in one step.
+    pick({{upper, 0}, {upper, 1}, {upper, 2}, {0, 1}});
+    EXPECT_FALSE(panel()->action(QStringLiteral("timelineDelete"))->isEnabled());
+    const int before = doc->undoStack()->count();
+    window->animation()->deleteSelected();
+    settle();
+    EXPECT_EQ(count(upper), 1) << "Clear Track";
+    EXPECT_EQ(count(0), 3);
+    EXPECT_EQ(doc->undoStack()->count(), before + 1);
 }

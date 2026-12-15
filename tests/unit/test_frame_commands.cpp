@@ -231,3 +231,40 @@ TEST(FrameCommands, FramesOfSeveralTracksChangeInOneUndoStep) {
     EXPECT_EQ(doc.changeNamedLayers(QStringLiteral("Fill"), chosen, kLines, fillYellow).error(), EditError::TrackLocked);
     EXPECT_EQ(lines(upper, 0), QColor(Qt::red)) << "nothing changed";
 }
+
+// A timeline frame command on two tracks: each track's frames as if it were current, in one step; the current track, the
+// playhead and the current layer as they were before the current track's own part (decided 2026-12-15).
+TEST(FrameCommands, OnEachTrackRunsATrackCommandOnEveryTrack) {
+    Document doc(kCanvas, Qt::white);
+    fourFrames(doc);
+    const EditResult<int> added = doc.addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.goToCell(0, 2));
+    const LayerId layer = doc.currentLayerId();
+    const int steps = doc.undoStack()->count();
+    const auto hold = [](DocumentState& s, std::vector<int> frames) { return animation_ops::setHolds(s, std::move(frames), 4); };
+    ASSERT_TRUE(doc.changeEachTrack(QStringLiteral("Hold"), {{0, 1}, {upper, 0}, {upper, 1}}, hold));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    const Animation& a = doc.animation();
+    EXPECT_EQ(a.tracks[0].holdOf(1), 4);
+    EXPECT_EQ(a.tracks[static_cast<std::size_t>(upper)].holdOf(0), 4);
+    EXPECT_EQ(a.tracks[static_cast<std::size_t>(upper)].holdOf(1), 4);
+    EXPECT_EQ(a.currentTrack, 0);
+    EXPECT_EQ(doc.currentFrame(), 2);
+    EXPECT_EQ(doc.currentLayerId(), layer);
+    // Only another track's frames: the current track and playhead stay all the same.
+    const auto duplicate = [](DocumentState& s, std::vector<int> frames) -> EditResult<> {
+        const EditResult<int> copied = animation_ops::duplicateFrames(s, std::move(frames));
+        return copied ? EditResult<>{} : EditResult<>::failure(copied.error());
+    };
+    ASSERT_TRUE(doc.changeEachTrack(QStringLiteral("Duplicate"), {{upper, 0}}, duplicate));
+    EXPECT_EQ(a.tracks[static_cast<std::size_t>(upper)].frameCount(), 3);
+    EXPECT_EQ(a.currentTrack, 0);
+    EXPECT_EQ(doc.currentFrame(), 2);
+    EXPECT_EQ(doc.currentLayerId(), layer);
+    ASSERT_TRUE(doc.setTrackLocked(upper, true));
+    EXPECT_EQ(doc.changeEachTrack(QStringLiteral("Hold"), {{0, 0}, {upper, 0}}, hold).error(), EditError::TrackLocked);
+    EXPECT_EQ(a.tracks[0].holdOf(0), 1) << "nothing changed";
+}

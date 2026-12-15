@@ -206,6 +206,17 @@ std::vector<int> AnimationController::targetFrames() const {
     return {m_doc->currentFrame()};
 }
 
+std::vector<animation_ops::FrameCell> AnimationController::targetCells() const {
+    if (!m_doc)
+        return {};
+    if (!timelineShown())
+        return {{m_doc->animation().currentTrack, m_doc->currentFrame()}};
+    std::vector<animation_ops::FrameCell> out;
+    for (const FrameStrip::Cell& c : m_panel->strip()->selectedCells())
+        out.push_back({c.track, c.frame});
+    return out;
+}
+
 void AnimationController::newFrame() {
     if (!m_doc)
         return;
@@ -225,20 +236,32 @@ void AnimationController::duplicateFrames(bool selection) {
     if (!m_doc)
         return;
     stop();
-    const auto copied = m_doc->duplicateFrames(selection ? targetFrames() : std::vector<int>{m_doc->currentFrame()});
-    report(copied);
+    if (!selection) {
+        report(m_doc->duplicateFrames({m_doc->currentFrame()}));
+        return;
+    }
+    report(m_doc->changeEachTrack(tr("Duplicate Frame"), targetCells(), [](DocumentState& s, std::vector<int> frames) -> EditResult<> {
+        const EditResult<int> copied = animation_ops::duplicateFrames(s, std::move(frames));
+        return copied ? EditResult<>{} : EditResult<>::failure(copied.error());
+    }));
 }
 
 void AnimationController::deleteFrames(bool selection) {
     if (!m_doc)
         return;
     stop();
-    report(m_doc->deleteFrames(selection ? targetFrames() : std::vector<int>{m_doc->currentFrame()}));
+    if (!selection) {
+        report(m_doc->deleteFrames({m_doc->currentFrame()}));
+        return;
+    }
+    report(m_doc->changeEachTrack(tr("Delete Frame"), targetCells(), &animation_ops::deleteFrames));
 }
 
 void AnimationController::changeHold(int delta) {
     if (m_doc)
-        report(m_doc->changeHold(targetFrames(), delta));
+        report(m_doc->changeEachTrack(
+            delta > 0 ? tr("Hold More") : tr("Hold Less"), targetCells(),
+            [delta](DocumentState& s, std::vector<int> frames) { return animation_ops::changeHold(s, std::move(frames), delta); }));
 }
 
 void AnimationController::addTrack() {
@@ -272,17 +295,20 @@ void AnimationController::setTrackLocked(int track, bool locked) {
         report(m_doc->setTrackLocked(track, locked));
 }
 
-// Delete for the timeline: the selected clips go, else the selected frames; with every frame of the track selected, a track
-// keeping one, it is Clear Track.
+// Delete for the timeline: the selected clips go, else the selected frames of every track; a track with every frame selected,
+// keeping one, is cleared instead (Clear Track). One undo step.
 void AnimationController::deleteSelected() {
     if (!m_doc)
         return;
-    if (const std::vector<int> clips = m_panel->strip()->selectedSounds(); !clips.empty())
+    if (const std::vector<int> clips = m_panel->strip()->selectedSounds(); !clips.empty()) {
         report(m_doc->removeSounds(clips));
-    else if (static_cast<int>(targetFrames().size()) >= m_doc->frameCount())
-        clearFrames();
-    else
-        deleteFrames();
+        return;
+    }
+    stop();
+    report(m_doc->changeEachTrack(tr("Delete Frame"), targetCells(), [](DocumentState& s, std::vector<int> frames) {
+        return static_cast<int>(frames.size()) >= s.animation.frameCount() ? animation_ops::clearFrames(s, std::move(frames))
+                                                                           : animation_ops::deleteFrames(s, std::move(frames));
+    }));
 }
 
 void AnimationController::copyFrames() {
@@ -323,12 +349,16 @@ void AnimationController::clearFrames() {
 
 void AnimationController::setHold(int hold) {
     if (m_doc)
-        report(m_doc->setFramesHold(targetFrames(), hold));
+        report(m_doc->changeEachTrack(tr("Hold"), targetCells(), [hold](DocumentState& s, std::vector<int> frames) {
+            return animation_ops::setHolds(s, std::move(frames), hold);
+        }));
 }
 
 void AnimationController::setHoldAlways(bool always) {
     if (m_doc)
-        report(m_doc->setHoldAlways(m_doc->animation().track() ? m_doc->animation().track()->frameCount() - 1 : 0, always));
+        report(m_doc->changeEachTrack(tr("Hold Always"), targetCells(), [always](DocumentState& s, std::vector<int> frames) {
+            return animation_ops::setHoldAlways(s, frames.back(), always);
+        }));
 }
 
 void AnimationController::setLoop(bool loop) {

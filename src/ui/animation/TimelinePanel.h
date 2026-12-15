@@ -34,12 +34,12 @@ class TrackHeaders;
 // The timeline under the canvases: it shows the current canvas's frames.
 // - Top, left to right: the Timeline menu (Hide Timeline, Keep Only This Frame), undo and redo, the Frame menu (Add Frame,
 //   Add Multiple, Duplicate, Hold, and Delete apart at its foot), Play (its menu: Loop and Play's speed); on the right Export,
-//   + Add (+ Sound, + Video) and ⋯ (the onion skin, its strength and settings, Show Time, Fit).
+//   + Add (+ Sound, + Video) and ⋯ (the onion skin, its strength and settings, Show Time, the tracks' Height, Fit).
 // - The track headers' bar (eye, lock, duplicate and delete for the current track) beside the ruler (TimeRuler); the track
 //   headers (TrackHeaders) beside the lanes (FrameStrip); + Add Track under the headers.
-// - Bottom: first, previous, play, next and last; the frame rate, the play range's Start and End and its duration (a click on it shows frames
-//   or time); on the right the tracks' Height, the zoom with − and +, and a toggle that makes the timeline as tall as the
-//   window allows. Where the playhead is shows on the ruler's chip.
+// - Bottom: first, previous, play, next and last; the frame rate, the play range's Start and End and its duration (a click on
+//   it shows frames or time); on the right the zoom with − and +, and a toggle that makes the timeline as tall as the window
+//   allows. Where the playhead is shows on the ruler's chip.
 // Ctrl+wheel over the lanes zooms, Ctrl+Shift+wheel changes the tracks' height. The buttons and menu items ask for commands
 // by signal; AnimationController carries them out.
 class TimelinePanel : public QWidget {
@@ -107,7 +107,7 @@ private:
     QToolButton* makeToolButton(const QString& text, const char* name, const QString& tip);
     QAction* makeAction(QMenu* menu, const QString& text, const char* name);
     QAction* makeSwitch(QMenu* menu, const QString& text, const char* name, const QString& tip);
-    QWidget* makeHeight();
+    QSlider* makeHeight();
     void setSpeed(double speed);
     void syncSwitches();
     QWidget* makeTopBar();
