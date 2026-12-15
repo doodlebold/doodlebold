@@ -50,6 +50,7 @@ public:
     void setTimelineShown(Document* doc, bool shown);
 
     void newFrame();
+    void addFrames();  // Add Multiple …: as many empty frames as asked for after the current one, one undo step
     void duplicateFrames(bool selection = true);
     void deleteFrames(bool selection = true);
     void changeHold(int delta);
@@ -87,7 +88,7 @@ public:
     void putInOlderVideo(Document* doc);
     bool newFromVideo();
     bool exportVideo();
-    void showSettings();
+    void showOnionSettings();
 
     // A clip's waveform once FFmpeg has measured it (it starts measuring the first time it is asked); nullptr until then.
     const SoundPeaks* soundPeaks(const SoundClip& clip);
@@ -109,6 +110,8 @@ protected:
     virtual QString askSoundFile();
     virtual QString askExportPath(const QString& suggested);
     virtual void showError(const QString& title, const QString& text);
+    virtual std::optional<int> askFrameCount();
+    virtual std::optional<TimelineView> askOnionSkin(const TimelineView& now);
 
 private:
 

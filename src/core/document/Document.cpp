@@ -1378,6 +1378,16 @@ EditResult<int> Document::newFrame() {
     return apply(tr("New Frame"), [](DocumentState& s) { return animation_ops::newFrame(s); });
 }
 
+EditResult<int> Document::addFrames(int count) {
+    return apply(tr("Add Frames"), [count](DocumentState& s) {
+        EditResult<int> added = EditResult<int>::failure(EditError::NoChange);
+        for (int i = 0; i < count; ++i)
+            if (added = animation_ops::newFrame(s); !added)
+                break;
+        return added;
+    });
+}
+
 EditResult<int> Document::duplicateFrames(const std::vector<int>& frames) {
     return apply(tr("Duplicate Frame"), [&](DocumentState& s) { return animation_ops::duplicateFrames(s, frames); });
 }

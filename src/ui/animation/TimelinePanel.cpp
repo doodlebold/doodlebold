@@ -2,6 +2,7 @@
 
 #include "core/document/Document.h"
 #include "ui/ButtonTips.h"
+#include "ui/Components.h"
 #include "ui/animation/TrackLabels.h"
 #include "core/util/AppIdentity.h"
 #include "ui/Theme.h"
@@ -28,6 +29,7 @@
 #include <QScrollBar>
 #include <QSlider>
 #include <QSpinBox>
+#include <QLocale>
 #include <QToolButton>
 #include <QUndoStack>
 #include <QVBoxLayout>
@@ -283,6 +285,17 @@ private:
     int m_shown;  // beats past its value the text shows: 1 for an end, which shows where its beat ends
 };
 
+// The bottom bar's frame rate, as Start and End show theirs: "Rate: 24 fps", "Rate: 23.976 fps", no zeros after the point.
+class RateSpinBox : public QDoubleSpinBox {
+public:
+    // Decimals the rate can be typed to: a video's 23.976 fps, as Timeline Settings took it.
+    static constexpr int kDecimals = 3;
+    explicit RateSpinBox(QWidget* parent) : QDoubleSpinBox(parent) { setDecimals(kDecimals); }
+
+protected:
+    QString textFromValue(double fps) const override { return locale().toString(fps, 'f', QLocale::FloatingPointShortest); }
+};
+
 }
 
 TimelinePanel::TimelinePanel(QWidget* parent)
@@ -473,11 +486,10 @@ QWidget* TimelinePanel::makeTopBar() {
     row->addWidget(makeFrameMenu());
     row->addWidget(makePlayButton());
     row->addStretch(1);
-    row->addWidget(makeSpeedMenu());
     auto* exportVideo = makeToolButton(tr("Export"), "timelineExport", tr("Export the animation as a video"));
     connect(exportVideo, &QToolButton::clicked, this, &TimelinePanel::exportRequested);
     row->addWidget(exportVideo);
-    m_secondary << m_speed << exportVideo;
+    m_secondary << exportVideo;
     QWidget* add = makeAddMenu();
     row->addWidget(add);
     row->addWidget(makeMoreMenu());
@@ -495,12 +507,14 @@ QWidget* TimelinePanel::makeTimelineMenu() {
     return b;
 }
 
-// The frame commands, Delete apart at the foot so it isn't chosen for + Frame.
+// The frame commands, Delete apart at the foot so it isn't chosen for Add Frame.
 QWidget* TimelinePanel::makeFrameMenu() {
     auto* b = makeToolButton(tr("Frame"), "timelineFrameMenu", tr("New, duplicate, hold or delete frames"));
     QMenu* menu = menuOf(b);
     // The key shown beside it is the Canvas menu's New Frame's; the item itself has none, so no key is taken twice.
-    QAction* newFrame = makeAction(menu, tr("+ Frame") + QStringLiteral("\tShift+N"), "timelineNewFrame");
+    QAction* newFrame = makeAction(menu, tr("Add Frame") + QStringLiteral("\tShift+N"), "timelineNewFrame");
+    connect(makeAction(menu, tr("Add Multiple …"), "timelineAddFrames"), &QAction::triggered, this, &TimelinePanel::addFramesRequested);
+    menu->addSeparator();
     m_duplicate = makeAction(menu, tr("Duplicate"), "timelineDuplicate");
     m_holdFrame = makeAction(menu, tr("Hold …"), "timelineHoldFrame");
     m_holdAlways = addHoldAlways(menu);
@@ -514,7 +528,7 @@ QWidget* TimelinePanel::makeFrameMenu() {
     return b;
 }
 
-// Play, the bar's one prominent button; its arrow opens Loop and Settings.
+// Play, the bar's one prominent button; its arrow opens Loop and Play's speed.
 QWidget* TimelinePanel::makePlayButton() {
     m_play = makeToolButton(tr("Play"), "timelinePlay", tr("Play the animation (Space)"));
     m_play->setProperty("role", "primary");
@@ -524,18 +538,26 @@ QWidget* TimelinePanel::makePlayButton() {
     m_play->setPopupMode(QToolButton::MenuButtonPopup);
     m_loop = makeSwitch(menu, tr("Loop"), "timelineLoop", tr("Play the animation in a loop"));
     menu->addSeparator();
-    QAction* settings = makeAction(menu, tr("Settings …"), "timelineSettings");
+    addSpeeds(menu);
     connect(m_play, &QToolButton::clicked, this, &TimelinePanel::playRequested);
     connect(m_loop, &QAction::toggled, this, &TimelinePanel::loopRequested);
-    connect(settings, &QAction::triggered, this, &TimelinePanel::settingsRequested);
     return m_play;
 }
 
-// Play's speed (TimelineView::speed): playback only, not an undo step; the frames and Export keep the frame rate. The presets,
-// and Custom … for any from TimelineView::kMinSpeed to kMaxSpeed (up to ×10). The chosen one has a mark.
-QWidget* TimelinePanel::makeSpeedMenu() {
-    m_speed = makeToolButton(speedText(1.0), "timelineSpeed", tr("Play's speed"));
-    QMenu* menu = menuOf(m_speed);
+// Play's speed (TimelineView::speed), in Play's menu under its heading: playback only, not an undo step; the frames and Export
+// keep the frame rate. The presets, and Custom … for any from TimelineView::kMinSpeed to kMaxSpeed (up to ×10). The chosen one
+// has a mark.
+void TimelinePanel::addSpeeds(QMenu* menu) {
+    auto* heading = new QWidget(menu);
+    auto* line = new QHBoxLayout(heading);
+    // In from the menu's edges as its items are (the style sheet's QMenu::item padding); the overline's capitals are its font's.
+    line->setContentsMargins(Theme::kSpace3, Theme::kSpace1, Theme::kSpace5, Theme::kSpace1);
+    line->addWidget(components::sectionHeading(tr("Play speed"), heading));
+    auto* headingAction = new QWidgetAction(menu);
+    headingAction->setObjectName(QStringLiteral("timelineSpeedHeading"));
+    headingAction->setDefaultWidget(heading);
+    headingAction->setEnabled(false);  // a heading, not an item to choose
+    menu->addAction(headingAction);
     for (double speed : TimelineView::kSpeeds) {
         QAction* a = menu->addAction(speedText(speed));
         a->setObjectName(QStringLiteral("timelineSpeed%1").arg(static_cast<int>(std::lround(speed * 100))));
@@ -557,7 +579,6 @@ QWidget* TimelinePanel::makeSpeedMenu() {
                                                     TimelineView::kMaxSpeed, 2, &ok);
         return ok ? std::optional<double>(speed) : std::nullopt;
     };
-    return m_speed;
 }
 
 void TimelinePanel::setSpeed(double speed) {
@@ -616,6 +637,8 @@ QWidget* TimelinePanel::makeMoreMenu() {
     auto* strength = new QWidgetAction(menu);
     strength->setDefaultWidget(sliderRow(tr("Strength"), m_onionStrength));
     menu->addAction(strength);
+    connect(makeAction(menu, tr("Onion Skin Settings …"), "timelineOnionSettings"), &QAction::triggered, this,
+            &TimelinePanel::onionSettingsRequested);
     menu->addSeparator();
     m_showTime =
         makeSwitch(menu, tr("Show Time"), "timelineShowTime", tr("The ruler, the frames and the play range in seconds instead of frames"));
@@ -742,7 +765,7 @@ QWidget* TimelinePanel::makeTransport() {
     return box;
 }
 
-// The play range, in beats from 0 as the ruler counts them, and how long it plays.
+// The frame rate; the play range, in beats from 0 as the ruler counts them, and how long it plays.
 QWidget* TimelinePanel::makeRange() {
     auto* box = new QWidget(this);
     auto* row = new QHBoxLayout(box);
@@ -758,6 +781,15 @@ QWidget* TimelinePanel::makeRange() {
         row->addWidget(spin);
         return spin;
     };
+    m_rate = new RateSpinBox(box);
+    m_rate->setObjectName(QStringLiteral("timelineRate"));
+    m_rate->setPrefix(tr("Rate: "));
+    m_rate->setSuffix(tr(" fps"));
+    m_rate->setRange(Animation::kMinFps, Animation::kMaxFps);
+    m_rate->setKeyboardTracking(false);  // one change, one undo step, when typed
+    m_rate->setToolTip(tr("The animation's frame rate: frames a second"));
+    connect(m_rate, &QDoubleSpinBox::valueChanged, this, &TimelinePanel::setRate);
+    row->addWidget(m_rate);
     m_rangeStart = field(tr("Start: "), "timelineRangeStart", tr("The first frame Play plays and loops from"), false);
     m_rangeEnd = field(tr("End: "), "timelineRangeEnd", tr("Where Play ends: the end of the last frame it plays"), true);
     // A plain label: frames or time are switched in ⋯ ▸ Show Time only, not by a click here.
@@ -977,7 +1009,6 @@ void TimelinePanel::syncButtons() {
     m_onionStrength->setEnabled(a && a->view.onionSkin);
     syncSwitches();
     const double speed = a ? a->view.speed : 1.0;
-    m_speed->setText(speedText(speed));
     bool preset = false;
     for (QAction* s : m_speeds) {
         s->setIcon(markIcon(s->data().toDouble() == speed));
@@ -1006,7 +1037,8 @@ void TimelinePanel::syncTrackBar() {
 void TimelinePanel::syncRange() {
     const Animation* a = m_doc ? &m_doc->animation() : nullptr;
     const int last = a ? std::max(0, a->totalBeats() - 1) : 0;
-    const QSignalBlocker blockStart(m_rangeStart), blockEnd(m_rangeEnd);
+    const QSignalBlocker blockStart(m_rangeStart), blockEnd(m_rangeEnd), blockRate(m_rate);
+    m_rate->setValue(a ? a->fps : Animation{}.fps);
     m_rangeStart->setRange(0, last);
     m_rangeEnd->setRange(0, last);
     m_rangeStart->setValue(a ? a->playFirst() : 0);
@@ -1016,6 +1048,13 @@ void TimelinePanel::syncRange() {
         static_cast<BeatSpinBox*>(spin)->setUnits(fps, m_showTime->isChecked());
     const int beats = a ? a->playLast() - a->playFirst() + 1 : 0;
     m_duration->setText(tr("Duration: %1").arg(TimeRuler::beatLabel(beats, fps, m_showTime->isChecked())));
+}
+
+// The frame rate, as Timeline Settings set it: one undo step.
+void TimelinePanel::setRate() {
+    if (m_doc)
+        report(m_doc->setPlayback(m_rate->value(), m_doc->animation().loop));
+    syncRange();
 }
 
 // The End field at the animation's last beat follows the animation as it grows (Animation::playEnd -1).

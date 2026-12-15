@@ -2,6 +2,7 @@
 
 #include "ui/Components.h"
 #include "ui/Theme.h"
+#include "ui/ValueBar.h"
 
 #include <QButtonGroup>
 #include <QCoreApplication>
@@ -9,7 +10,6 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
-#include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -438,14 +438,14 @@ QString AddVideoDialog::estimateText() const {
     // As long as the estimate it stands for, so the dialog, fitted to its text, keeps its height when the estimate comes (on
     // 1366 × 768 at 150 % it takes 694 px of the 720).
     if (m_estimating)
-        return tr("Working out what the frames will take in the frame store until the canvas is saved, and in its saved file …");
+        return tr("Working out the disk space the frames will take while you work, until the canvas is saved, and in its saved file …");
     const std::vector<FrameCost>& costs = m_lossless->isChecked() ? m_estimate.lossless : m_estimate.jpeg;
     const auto at = std::ranges::find(kScales, choice().scale);
     if (costs.size() != std::size(kScales) || at == std::end(kScales))
         return {};
     const FrameCost& cost = costs[std::size_t(at - std::begin(kScales))];
     const auto size = [&](double perFrame) { return locale().formattedDataSize(qint64(perFrame * pictureCount())); };
-    return tr("About %1 in the frame store until the canvas is saved, and at most %2 in its saved file.")
+    return tr("About %1 of disk space while you work, until the canvas is saved, and at most %2 in its saved file.")
         .arg(size(cost.storeBytes), size(cost.fileBytes));
 }
 
@@ -473,51 +473,89 @@ void AddVideoDialog::update() {
         fitHeight();
 }
 
-TimelineSettingsDialog::TimelineSettingsDialog(const Animation& animation, QWidget* parent) : QDialog(parent), m_view(animation.view) {
-    setObjectName(QStringLiteral("timelineSettingsDialog"));
-    setWindowTitle(tr("Timeline Settings"));
-    auto* form = new QFormLayout;
-    m_fps = new QDoubleSpinBox(this);
-    m_fps->setObjectName(QStringLiteral("timelineFps"));
-    m_fps->setRange(Animation::kMinFps, Animation::kMaxFps);
-    m_fps->setDecimals(3);
-    m_fps->setSuffix(tr(" fps"));
-    m_fps->setValue(animation.fps);
-    form->addRow(tr("Frame rate"), m_fps);
-    m_before = new QSpinBox(this);
-    m_before->setObjectName(QStringLiteral("onionBefore"));
-    m_before->setRange(0, 5);
-    m_before->setValue(animation.view.onionBefore);
-    form->addRow(tr("Onion skin: frames before"), m_before);
-    m_after = new QSpinBox(this);
-    m_after->setObjectName(QStringLiteral("onionAfter"));
-    m_after->setRange(0, 5);
-    m_after->setValue(animation.view.onionAfter);
-    form->addRow(tr("Onion skin: frames after"), m_after);
-    m_opacity = new QSlider(Qt::Horizontal, this);
-    m_opacity->setObjectName(QStringLiteral("onionOpacity"));
-    m_opacity->setRange(TimelineView::kMinOnionOpacity, TimelineView::kMaxOnionOpacity);
-    m_opacity->setValue(animation.view.onionOpacity);
-    form->addRow(tr("Onion skin opacity"), m_opacity);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    auto* layout = new QVBoxLayout(this);
-    layout->addLayout(form);
+namespace {
+
+// A dialog's fields as the approved mocks lay them out: a muted name beside each field, comfortable spacing.
+QGridLayout* fieldGrid(QDialog* dialog, QVBoxLayout*& layout) {
+    layout = new QVBoxLayout(dialog);
+    Theme::padDialog(layout);
+    auto* grid = new QGridLayout;
+    Theme::spaceFields(grid);
+    layout->addLayout(grid);
+    return grid;
+}
+
+void addField(QGridLayout* grid, const QString& name, QWidget* field) {
+    const int row = grid->rowCount();
+    grid->addWidget(components::mutedLabel(name), row, 0);
+    grid->addWidget(field, row, 1, Qt::AlignLeft);
+}
+
+// Cancel, then the primary button named `go`, the default.
+void addButtons(QDialog* dialog, QVBoxLayout* layout, const QString& go) {
+    auto* buttons = new QDialogButtonBox(dialog);
+    QPushButton* ok = buttons->addButton(go, QDialogButtonBox::AcceptRole);
+    ok->setDefault(true);
+    buttons->addButton(QDialogButtonBox::Cancel);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     layout->addWidget(buttons);
     layout->setSizeConstraint(QLayout::SetFixedSize);  // as large as its contents, not to be stretched (as Add Video)
 }
 
-double TimelineSettingsDialog::fps() const {
-    return m_fps->value();
 }
 
-TimelineView TimelineSettingsDialog::view() const {
+OnionSkinDialog::OnionSkinDialog(const TimelineView& view, QWidget* parent) : QDialog(parent), m_view(view) {
+    setObjectName(QStringLiteral("onionSkinDialog"));
+    setWindowTitle(tr("Onion Skin"));
+    QVBoxLayout* layout = nullptr;
+    QGridLayout* grid = fieldGrid(this, layout);
+    const auto frames = [this](const char* name, int value) {
+        auto* spin = new QSpinBox(this);
+        spin->setObjectName(QString::fromLatin1(name));
+        spin->setRange(0, kMostFrames);
+        spin->setValue(value);
+        return spin;
+    };
+    m_before = frames("onionBefore", view.onionBefore);
+    m_after = frames("onionAfter", view.onionAfter);
+    m_strength = new ValueBar(this);
+    m_strength->setObjectName(QStringLiteral("onionStrength"));
+    m_strength->setRange(TimelineView::kMinOnionOpacity, TimelineView::kMaxOnionOpacity);
+    m_strength->setSuffix(QStringLiteral("%"));
+    m_strength->setValue(view.onionOpacity);
+    addField(grid, tr("Frames before"), m_before);
+    addField(grid, tr("Frames after"), m_after);
+    const int row = grid->rowCount();
+    grid->addWidget(components::mutedLabel(tr("Strength")), row, 0);
+    grid->addWidget(m_strength, row, 1);  // the bar takes the field column's width
+    addButtons(this, layout, tr("OK"));
+}
+
+TimelineView OnionSkinDialog::view() const {
     TimelineView v = m_view;
     v.onionBefore = m_before->value();
     v.onionAfter = m_after->value();
-    v.onionOpacity = m_opacity->value();
+    v.onionOpacity = static_cast<int>(std::lround(m_strength->value()));
     return v;
+}
+
+AddFramesDialog::AddFramesDialog(QWidget* parent) : QDialog(parent) {
+    setObjectName(QStringLiteral("addFramesDialog"));
+    setWindowTitle(tr("Add Multiple Frames"));
+    QVBoxLayout* layout = nullptr;
+    QGridLayout* grid = fieldGrid(this, layout);
+    m_count = new QSpinBox(this);
+    m_count->setObjectName(QStringLiteral("addFramesCount"));
+    m_count->setRange(1, kMostCount);
+    m_count->setValue(kDefaultCount);
+    addField(grid, tr("Frames to add"), m_count);
+    grid->addWidget(components::mutedLabel(tr("Empty frames, after the frame you're on.")), grid->rowCount(), 0, 1, 2);
+    addButtons(this, layout, tr("Add"));
+}
+
+int AddFramesDialog::count() const {
+    return m_count->value();
 }
 
 QString keepOnlyQuestion(int frameCount, int currentFrame) {

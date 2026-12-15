@@ -172,6 +172,8 @@ public:
     void endScrub();
     int shownBeat() const { return m_scrubBeat >= 0 ? m_scrubBeat : beat(); }  // the beat the canvas shows
     EditResult<int> newFrame();
+    // `count` empty frames after the current one, as many New Frames, in one undo step; the last of them is the current frame.
+    EditResult<int> addFrames(int count);
     EditResult<int> duplicateFrames(const std::vector<int>& frames);
     EditResult<> deleteFrames(const std::vector<int>& frames);
     // Ctrl+C and Ctrl+V in the timeline (animation_ops::copiedFrames, pasteFrames): copying is no undo step, pasting is one.

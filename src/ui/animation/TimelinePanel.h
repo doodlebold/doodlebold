@@ -19,6 +19,7 @@ class QPushButton;
 class QScrollArea;
 class QSlider;
 class QSpinBox;
+class QDoubleSpinBox;
 class QToolButton;
 class QWidgetAction;
 class QWheelEvent;
@@ -31,12 +32,12 @@ class TimeRuler;
 class TrackHeaders;
 
 // The timeline under the canvases: it shows the current canvas's frames.
-// - Top, left to right: the Timeline menu (Hide Timeline, Keep Only This Frame), undo and redo, the Frame menu (+ Frame,
-//   Duplicate, Hold, and Delete apart at its foot), Play (its menu: Loop and Settings); on the right the playback speed,
-//   Export, + Add (+ Track, + Sound, + Video) and ⋯ (the onion skin, its strength, the tracks' height, Fit).
+// - Top, left to right: the Timeline menu (Hide Timeline, Keep Only This Frame), undo and redo, the Frame menu (Add Frame,
+//   Add Multiple, Duplicate, Hold, and Delete apart at its foot), Play (its menu: Loop and Play's speed); on the right Export,
+//   + Add (+ Sound, + Video) and ⋯ (the onion skin, its strength and settings, Show Time, Fit).
 // - The track headers' bar (eye, lock, duplicate and delete for the current track) beside the ruler (TimeRuler); the track
 //   headers (TrackHeaders) beside the lanes (FrameStrip); + Add Track under the headers.
-// - Bottom: first, previous, play, next and last; the play range's Start and End and its duration (a click on it shows frames
+// - Bottom: first, previous, play, next and last; the frame rate, the play range's Start and End and its duration (a click on it shows frames
 //   or time); on the right the tracks' Height, the zoom with − and +, and a toggle that makes the timeline as tall as the
 //   window allows. Where the playhead is shows on the ruler's chip.
 // Ctrl+wheel over the lanes zooms, Ctrl+Shift+wheel changes the tracks' height. The buttons and menu items ask for commands
@@ -64,7 +65,8 @@ public:
     std::function<std::optional<double>(double now)> askSpeed;
 
 signals:
-    void settingsRequested();
+    void onionSettingsRequested();
+    void addFramesRequested();  // Add Multiple …
     void previousRequested();
     void nextRequested();
     void playRequested();
@@ -112,7 +114,8 @@ private:
     QWidget* makeTimelineMenu();
     QWidget* makeFrameMenu();
     QWidget* makePlayButton();
-    QWidget* makeSpeedMenu();
+    void addSpeeds(QMenu* menu);
+    void setRate();
     QWidget* makeAddMenu();
     QWidget* makeMoreMenu();
     QWidget* makeTrackBar();
@@ -149,7 +152,6 @@ private:
     QToolButton* m_redo = nullptr;
     QToolButton* m_play = nullptr;      // the top bar's Play, with its menu
     QToolButton* m_playBottom = nullptr;
-    QToolButton* m_speed = nullptr;
     QAction* m_duplicate = nullptr;
     QAction* m_holdFrame = nullptr;
     QAction* m_holdAlways = nullptr;
@@ -174,6 +176,7 @@ private:
     QToolButton* m_trackLock = nullptr;
     QToolButton* m_trackDuplicate = nullptr;
     QToolButton* m_trackDelete = nullptr;
+    QDoubleSpinBox* m_rate = nullptr;
     QSpinBox* m_rangeStart = nullptr;
     QSpinBox* m_rangeEnd = nullptr;
     QLabel* m_duration = nullptr;

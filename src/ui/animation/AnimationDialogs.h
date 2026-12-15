@@ -25,6 +25,8 @@ class QTimeEdit;
 
 namespace doodlebold {
 
+class ValueBar;
+
 // Where Add Video puts the video's first picture: under the first frame, after the animation's last beat, or under a frame chosen.
 enum class VideoAt {
     AnimationStart,
@@ -132,21 +134,37 @@ private:
     QLabel* m_summary;
 };
 
-// Timeline Settings: frame rate, and the onion skins' frames and opacity. (Loop is on the timeline itself.)
-class TimelineSettingsDialog : public QDialog {
+// Onion Skin (⋯ › Onion Skin Settings …): how many frames before and after the current one show faintly, and how strongly.
+class OnionSkinDialog : public QDialog {
     Q_OBJECT
 public:
-    TimelineSettingsDialog(const Animation& animation, QWidget* parent = nullptr);
+    // The most frames either side an onion skin shows, as Timeline Settings offered.
+    static constexpr int kMostFrames = 5;
 
-    double fps() const;
+    explicit OnionSkinDialog(const TimelineView& view, QWidget* parent = nullptr);
     TimelineView view() const;
 
 private:
-    QDoubleSpinBox* m_fps;
     QSpinBox* m_before;
     QSpinBox* m_after;
-    QSlider* m_opacity;
+    ValueBar* m_strength;
     TimelineView m_view;
+};
+
+// Add Multiple Frames (the Frame menu's Add Multiple …): how many empty frames go after the frame you're on.
+class AddFramesDialog : public QDialog {
+    Q_OBJECT
+public:
+    // Frames the field starts at: the approved mock's 4.
+    static constexpr int kDefaultCount = 4;
+    // The most one Add Multiple adds: three digits, about 40 s at 24 fps, more than a scene's worth of drawings.
+    static constexpr int kMostCount = 999;
+
+    explicit AddFramesDialog(QWidget* parent = nullptr);
+    int count() const;
+
+private:
+    QSpinBox* m_count;
 };
 
 // "Delete the other 3 frames and keep frame 03 as an ordinary picture?"
