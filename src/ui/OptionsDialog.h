@@ -57,7 +57,6 @@ private:
     void buildMemorySection(QVBoxLayout* page);
     void showMemoryAmount();
     void buildFrameSection(QVBoxLayout* page);
-    void showFrameMemoryAmount();
     void showMemoryInUse();
     QWidget* buildKeysPage(const AppOptions::Values& v);
 
@@ -97,10 +96,7 @@ private:
     QCheckBox* m_saveRecoveryCopies = nullptr;
     QSpinBox* m_recoveryMinutes = nullptr;
     QSpinBox* m_recoveryCopiesKept = nullptr;
-    QComboBox* m_frameMemory = nullptr;
-    QDoubleSpinBox* m_frameMemoryGB = nullptr;
-    double m_frameMemoryGBGiven = 0.0;   // as m_memoryGBGiven, for the animation frames' memory
-    double m_frameMemoryGBCustom = 0.0;
+    QLabel* m_frameMemoryHelp = nullptr;
     QLineEdit* m_frameFolder = nullptr;
     QPushButton* m_frameFolderBrowse = nullptr;
     QLineEdit* m_recoveryFolder = nullptr;

@@ -4,6 +4,7 @@
 #include "core/animation/FrameStore.h"
 #include "core/document/UndoDisk.h"
 #include "core/options/AppOptions.h"
+#include "core/paint/StrokeMemory.h"
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
 #include "core/util/CpuCores.h"
@@ -105,6 +106,7 @@ protected:
     void TearDown() override {
         links::setOpener({});
         QFile::remove(ToolBoxStore::defaultPath());
+        stroke_memory::setPolicy({});
     }
 
     OptionsDialog* openOptions() {
@@ -1038,10 +1040,16 @@ TEST_F(OptionsTest, TheHoldTimeIsOffWithQuickShapesAndTheOptionsReachTheCanvas) 
     QCoreApplication::sendEvent(canvas, &up);
 }
 
-// The frames' memory and folder sit with the undo files' (decided 2026-12-13): the memory reaches the frame store at once, the
-// folder is kept for the next start.
-TEST_F(OptionsTest, TheAnimationFramesMemoryAndFolderAreKept) {
-    EXPECT_EQ(window->frameStore()->budget(), AppOptions::frameMemoryBytes(window->options()->values()));
+// The frames keep whole a quarter of the memory Doodlebold may use, Automatic's or the Memory setting's, not the computer's
+// (decided 2026-12-15), and follow a change of it at once; their folder sits with the undo files' and is kept for the next
+// start (decided 2026-12-13).
+TEST_F(OptionsTest, TheAnimationFramesKeepAQuarterOfTheMemoryAndTheirFolderIsKept) {
+    const auto framesShare = [] { return std::int64_t(double(stroke_memory::allowedBytes()) * AppOptions::kFrameMemoryShare); };
+    const auto shownGB = [](double gb) { return QStringLiteral("(%1 GB)").arg(gb * AppOptions::kFrameMemoryShare, 0, 'f', 1); };
+    EXPECT_EQ(stroke_memory::policy().customBytes, 0) << "Automatic";
+    const std::int64_t automatic = window->frameStore()->budget();
+    EXPECT_EQ(automatic, framesShare());
+    EXPECT_LT(automatic, std::int64_t(double(stroke_memory::machineBytes()) * AppOptions::kFrameMemoryShare)) << "not the computer's";
     EXPECT_EQ(window->options()->values().frameFolder, AppOptions::defaultFrameFolder());
     EXPECT_EQ(AppOptions::defaultFrameFolder(), QFileInfo(AppOptions::undoFolder()).path() + QStringLiteral("/frames"));
     EXPECT_EQ(AppOptions::frameStoreRoot(window->options()->values()), AppOptions::defaultFrameFolder());
@@ -1053,20 +1061,45 @@ TEST_F(OptionsTest, TheAnimationFramesMemoryAndFolderAreKept) {
     dlg->resize(960, 640);
     QCoreApplication::processEvents();
     if (auto* scroll = qobject_cast<QScrollArea*>(dlg->findChild<QStackedWidget*>()->currentWidget()))
-        scroll->ensureWidgetVisible(find<QLineEdit>(dlg, "frameFolderEdit"));
+        scroll->ensureWidgetVisible(find<QLabel>(dlg, "frameMemoryHelp"));
     EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_animation_frames")));
-    find<QComboBox>(dlg, "frameMemoryCombo")->setCurrentIndex(1);
-    find<QDoubleSpinBox>(dlg, "frameMemorySpin")->setValue(2.0);
+    EXPECT_EQ(dlg->findChild<QComboBox*>(QStringLiteral("frameMemoryCombo")), nullptr) << "no setting of their own";
+    EXPECT_EQ(dlg->findChild<QDoubleSpinBox*>(QStringLiteral("frameMemorySpin")), nullptr);
+    auto* help = find<QLabel>(dlg, "frameMemoryHelp");
+    EXPECT_TRUE(help->text().contains(shownGB(AppOptions::automaticMemoryGB()))) << help->text().toStdString();
+    find<QComboBox>(dlg, "memoryCombo")->setCurrentIndex(1);
+    find<QDoubleSpinBox>(dlg, "memorySpin")->setValue(2.0);
+    EXPECT_TRUE(help->text().contains(shownGB(2.0))) << "follows the Memory setting above it";
     find<QLineEdit>(dlg, "frameFolderEdit")->setText(QDir::toNativeSeparators(chosen.path()));
     dlg->accept();
     QCoreApplication::processEvents();
     constexpr std::int64_t kTwoGB = std::int64_t(2) << 30;
-    EXPECT_EQ(window->frameStore()->budget(), kTwoGB);
+    EXPECT_EQ(stroke_memory::policy().customBytes, kTwoGB);
+    EXPECT_EQ(window->frameStore()->budget(), framesShare()) << "the custom amount's quarter, at once";
+    EXPECT_LE(window->frameStore()->budget(), std::int64_t(double(kTwoGB) * AppOptions::kFrameMemoryShare));
     const AppOptions::Values saved = AppOptions().values();
-    EXPECT_TRUE(saved.customFrameMemory);
-    EXPECT_DOUBLE_EQ(saved.customFrameMemoryGB, 2.0);
     EXPECT_EQ(saved.frameFolder, chosen.path());
     EXPECT_EQ(AppOptions::frameStoreRoot(saved), chosen.path() + QStringLiteral("/doodlebold-frames"));
+
+    AppOptions::Values v = window->options()->values();
+    v.customMemory = false;
+    window->options()->setValues(v);
+    EXPECT_EQ(window->frameStore()->budget(), automatic) << "back to Automatic's quarter";
+}
+
+// Settings saved while the frames had a memory setting of their own still load, and that setting is ignored.
+TEST_F(OptionsTest, AnOldMemoryForFramesSettingIsIgnored) {
+    // GB: the least the old setting took, and not a quarter of any memory cap tests run under (tools/heavy's 8 GB gives 2).
+    constexpr double kOldFrameMemoryGB = 1.0;
+    {
+        QSettings s = AppOptions::settings();
+        s.setValue(QStringLiteral("options/customFrameMemory"), true);
+        s.setValue(QStringLiteral("options/customFrameMemoryGB"), kOldFrameMemoryGB);
+    }
+    const auto second = std::make_unique<MainWindow>();
+    EXPECT_EQ(second->frameStore()->budget(), std::int64_t(double(stroke_memory::allowedBytes()) * AppOptions::kFrameMemoryShare));
+    EXPECT_NE(second->frameStore()->budget(), std::int64_t(kOldFrameMemoryGB * double(std::int64_t(1) << 30)));
+    EXPECT_EQ(second->options()->values(), window->options()->values());
 }
 
 // The start deletes the frame store's runs a crash left, so the recovery copies are never kept in its folder.

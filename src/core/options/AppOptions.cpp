@@ -44,8 +44,6 @@ constexpr const char* kSaveRecoveryCopies = "options/saveRecoveryCopies";
 constexpr const char* kRecoveryMinutes = "options/recoveryMinutes";
 constexpr const char* kRecoveryCopiesKept = "options/recoveryCopiesKept";
 constexpr const char* kRecoveryFolder = "options/recoveryFolder";
-constexpr const char* kCustomFrameMemory = "options/customFrameMemory";
-constexpr const char* kCustomFrameMemoryGB = "options/customFrameMemoryGB";
 constexpr const char* kFrameFolder = "options/frameFolder";
 // The frame store's own folder inside a chosen one (frameStoreRoot).
 constexpr const char* kFrameStoreFolderName = "doodlebold-frames";
@@ -186,8 +184,6 @@ AppOptions::Values AppOptions::clamped(Values v) {
     const double most = std::max(kLeastMemoryGB, std::floor(machineMemoryGB() / kMemoryStepGB) * kMemoryStepGB);
     if (v.customMemoryGB > 0.0)
         v.customMemoryGB = std::clamp(std::round(v.customMemoryGB / kMemoryStepGB) * kMemoryStepGB, kLeastMemoryGB, most);
-    if (v.customFrameMemoryGB > 0.0)
-        v.customFrameMemoryGB = std::clamp(std::round(v.customFrameMemoryGB / kMemoryStepGB) * kMemoryStepGB, kLeastMemoryGB, most);
     return v;
 }
 
@@ -220,15 +216,6 @@ QString AppOptions::undoFolder() {
 
 std::int64_t AppOptions::undoDiskBytes(const Values& v) {
     return std::int64_t(v.undoDiskGB) * std::int64_t(kBytesPerGB);
-}
-
-double AppOptions::automaticFrameMemoryGB() {
-    return machineMemoryGB() * kFrameMemoryShare;
-}
-
-std::int64_t AppOptions::frameMemoryBytes(const Values& v) {
-    const double gb = v.customFrameMemory && v.customFrameMemoryGB > 0.0 ? v.customFrameMemoryGB : automaticFrameMemoryGB();
-    return std::int64_t(gb * kBytesPerGB);
 }
 
 // Beside the undo folder, on every system (decided 2026-12-13): the temporary folder was asked for first, but on Linux it is
@@ -277,8 +264,6 @@ AppOptions::AppOptions(QObject* parent) : QObject(parent) {
     v.recoveryMinutes = s.value(QLatin1String(kRecoveryMinutes), v.recoveryMinutes).toInt();
     v.recoveryCopiesKept = s.value(QLatin1String(kRecoveryCopiesKept), v.recoveryCopiesKept).toInt();
     v.recoveryFolder = s.value(QLatin1String(kRecoveryFolder)).toString();
-    v.customFrameMemory = s.value(QLatin1String(kCustomFrameMemory), v.customFrameMemory).toBool();
-    v.customFrameMemoryGB = s.value(QLatin1String(kCustomFrameMemoryGB), v.customFrameMemoryGB).toDouble();
     v.frameFolder = s.value(QLatin1String(kFrameFolder)).toString();
     v.held.pan = s.value(QLatin1String(kPanKey), v.held.pan).toInt();
     for (const HeldModifierKey& f : kHeldModifiers)
@@ -325,8 +310,6 @@ void AppOptions::setValues(const Values& values) {
         s.remove(QLatin1String(kRecoveryFolder));  // the default follows the app's data folder wherever that is next time
     else
         s.setValue(QLatin1String(kRecoveryFolder), v.recoveryFolder);
-    s.setValue(QLatin1String(kCustomFrameMemory), v.customFrameMemory);
-    s.setValue(QLatin1String(kCustomFrameMemoryGB), v.customFrameMemoryGB);
     if (v.frameFolder == defaultFrameFolder())
         s.remove(QLatin1String(kFrameFolder));  // the default follows the system's wherever that is next time
     else

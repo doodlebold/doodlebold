@@ -643,7 +643,8 @@ void MainWindow::applyOptions() {
     const std::int64_t allowed = stroke_memory::allowedBytes();
     m_undoDisk->setLimits(AppOptions::undoDiskBytes(v), allowed > 0 ? std::int64_t(double(allowed) * Document::kUndoMemoryShare)
                                                                      : std::numeric_limits<std::int64_t>::max());
-    m_frameStore->setBudget(AppOptions::frameMemoryBytes(v));
+    // The frames' share of the same, following the Memory setting at once; with no amount known (0), no limit, as undo's.
+    m_frameStore->setBudget(std::int64_t(double(allowed) * AppOptions::kFrameMemoryShare));
     m_recovery->apply(v);
     m_toolPanel->parameters()->refreshSizeLimit();
     for (int i = 0; i < m_tabs->count(); ++i)
