@@ -20,18 +20,20 @@ int everyFrameCount(const Animation& animation) {
 
 namespace {
 
-QString progressText(const QString& doing, int done, int frames) {
+QString progressText(const QString& doing, int done, int frames, FrameCancel cancel) {
     const QLocale locale;
-    return doing.arg(locale.toString(frames)) + QLatin1Char('\n') +
-           QCoreApplication::translate("FrameProgress", "%1 of %2 frames. Cancel leaves the canvas as it was.")
-               .arg(locale.toString(done), locale.toString(frames));
+    const QString count = cancel == FrameCancel::LeavesCanvas
+                              ? QCoreApplication::translate("FrameProgress", "%1 of %2 frames. Cancel leaves the canvas as it was.")
+                              : QCoreApplication::translate("FrameProgress", "%1 of %2 frames.");
+    return doing.arg(locale.toString(frames)) + QLatin1Char('\n') + count.arg(locale.toString(done), locale.toString(frames));
 }
 
 }
 
 EditResult<> withFrameProgress(QWidget* parent, const QString& title, const QString& doing, int frames,
-                               const std::function<EditResult<>(const Document::FrameProgress&)>& edit) {
-    QProgressDialog progress(progressText(doing, 0, frames), QCoreApplication::translate("FrameProgress", "Cancel"), 0, 0, parent);
+                               const std::function<EditResult<>(const Document::FrameProgress&)>& edit, FrameCancel cancel) {
+    const QString cancelText = cancel == FrameCancel::LeavesCanvas ? QCoreApplication::translate("FrameProgress", "Cancel") : QString();
+    QProgressDialog progress(progressText(doing, 0, frames, cancel), cancelText, 0, 0, parent);
     progress.setObjectName(QStringLiteral("frameProgressDialog"));
     progress.setWindowTitle(title);
     progress.setWindowModality(Qt::WindowModal);
@@ -42,7 +44,7 @@ EditResult<> withFrameProgress(QWidget* parent, const QString& title, const QStr
     // the bar nearly full.
     const EditResult<> done = edit([&](int frame, int total) {
         const int shown = std::max(frames, total);
-        progress.setLabelText(progressText(doing, frame, shown));
+        progress.setLabelText(progressText(doing, frame, shown, cancel));
         progress.setMaximum(shown);
         progress.setValue(frame);  // window-modal: it handles events, so the bar paints and Cancel can be clicked
         return !progress.wasCanceled();

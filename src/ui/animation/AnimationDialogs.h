@@ -34,8 +34,8 @@ enum class VideoAt {
 
 // What Add Video … settles.
 struct AddVideoChoice {
-    // Percent: the video's pictures at full strength, as an ordinary layer is made, so what is traced over reads as the video
-    // (decided 2026-12-14; 40 before, which left them faint).
+    // Percent: the opacity Add Video starts at, the pictures at full strength as an ordinary layer is made (decided 2026-12-14;
+    // it was 40).
     static constexpr int kDefaultOpacity = 100;
 
     bool follow = true;       // Match my animation to the video: the animation takes `fps`, its frames grow to the video's length

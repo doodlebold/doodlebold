@@ -298,12 +298,14 @@ void MainWindow::registerCanvasCommands() {
     bind("canvas.background.specify", [this] { specifyBackgroundColor(); });
     bind("canvas.flipH", [this] {
         withLayer([this](Document* d, LayerId) {
-            report(withFrameProgress(this, tr("Flip Horizontal"), tr("Flipping all %1 frames"), everyFrameCount(d->animation()), [d](const auto& p) { return d->reverseCanvas(true, p); }));
+            report(withFrameProgress(this, tr("Flip Horizontal"), tr("Flipping all %1 frames"), everyFrameCount(d->animation()),
+                                     [d](const auto& p) { return d->reverseCanvas(true, p); }));
         });
     });
     bind("canvas.flipV", [this] {
         withLayer([this](Document* d, LayerId) {
-            report(withFrameProgress(this, tr("Flip Vertical"), tr("Flipping all %1 frames"), everyFrameCount(d->animation()), [d](const auto& p) { return d->reverseCanvas(false, p); }));
+            report(withFrameProgress(this, tr("Flip Vertical"), tr("Flipping all %1 frames"), everyFrameCount(d->animation()),
+                                     [d](const auto& p) { return d->reverseCanvas(false, p); }));
         });
     });
     bind("canvas.size", [this] { withLayer([this](Document* d, LayerId) { report(askCanvasSize(*d, this)); }); }, Enable::Document);
@@ -312,7 +314,8 @@ void MainWindow::registerCanvasCommands() {
         "canvas.trim",
         [this] {
             withLayer([this](Document* d, LayerId) {
-                report(withFrameProgress(this, tr("Trim to Selection"), tr("Trimming all %1 frames"), everyFrameCount(d->animation()), [d](const auto& p) { return d->trimCanvas(p); }));
+                report(withFrameProgress(this, tr("Trim to Selection"), tr("Trimming all %1 frames"), everyFrameCount(d->animation()),
+                                         [d](const auto& p) { return d->trimCanvas(p); }));
             });
         },
         Enable::Selection);
@@ -320,7 +323,8 @@ void MainWindow::registerCanvasCommands() {
         "canvas.rotateCCW",
         [this] {
             withLayer([this](Document* d, LayerId) {
-                report(withFrameProgress(this, tr("Rotate 90° Left"), tr("Rotating all %1 frames"), everyFrameCount(d->animation()), [d](const auto& p) { return d->rotateCanvas(false, p); }));
+                report(withFrameProgress(this, tr("Rotate 90° Left"), tr("Rotating all %1 frames"), everyFrameCount(d->animation()),
+                                         [d](const auto& p) { return d->rotateCanvas(false, p); }));
             });
         },
         Enable::Document);
@@ -328,7 +332,8 @@ void MainWindow::registerCanvasCommands() {
         "canvas.rotateCW",
         [this] {
             withLayer([this](Document* d, LayerId) {
-                report(withFrameProgress(this, tr("Rotate 90° Right"), tr("Rotating all %1 frames"), everyFrameCount(d->animation()), [d](const auto& p) { return d->rotateCanvas(true, p); }));
+                report(withFrameProgress(this, tr("Rotate 90° Right"), tr("Rotating all %1 frames"), everyFrameCount(d->animation()),
+                                         [d](const auto& p) { return d->rotateCanvas(true, p); }));
             });
         },
         Enable::Document);

@@ -56,7 +56,6 @@ constexpr double kMsPerSecond = 1000.0;
 QTime timeOfMs(int ms) {
     return QTime::fromMSecsSinceStartOfDay(ms);
 }
-
 }
 
 int AddVideoChoice::startBeat(const Animation& animation) const {
@@ -174,8 +173,9 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     m_addAt->addItem(tr("Animation End"), int(VideoAt::AnimationEnd));
     m_addAt->addItem(tr("Frame"), int(VideoAt::Frame));
     m_addAt->setCurrentIndex(m_addAt->findData(int(VideoAt::Frame)));
-    m_addAt->setToolTip(components::tipHtml(tr("Add at"), {}, tr("Where the video's first picture goes: under the first frame, after "
-                                                                  "the last, or under the frame you pick.")));
+    m_addAt->setToolTip(components::tipHtml(tr("Add at"), {},
+                                            tr("Where the video's first picture goes: under the first frame, after "
+                                               "the last, or under the frame you pick.")));
     m_addAtFrame = new QSpinBox(this);
     m_addAtFrame->setObjectName(QStringLiteral("videoAddAtFrame"));
     m_addAtFrame->setRange(1, m_frames);

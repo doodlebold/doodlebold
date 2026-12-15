@@ -226,7 +226,8 @@ TEST_F(CanvasSizeDialogs, TheProgressOfAnEditOnEveryFrameSaysWhatRunsAndOnHowMan
     const EditResult<> done = withFrameProgress(&window, QStringLiteral("Flip Horizontal"), QStringLiteral("Flipping all %1 frames"), 1440,
                                                 [&](const Document::FrameProgress& progress) {
                                                     EXPECT_TRUE(progress(312, 1439));
-                                                    const auto* dialog = window.findChild<QProgressDialog*>(QStringLiteral("frameProgressDialog"));
+                                                    const auto* dialog =
+                                                        window.findChild<QProgressDialog*>(QStringLiteral("frameProgressDialog"));
                                                     label = dialog ? dialog->labelText() : QString();
                                                     return EditResult<>{};
                                                 });
