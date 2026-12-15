@@ -98,6 +98,15 @@ TEST(AnimationGif, HoldsEndAtTheBeatNearestThePicturesEnd) {
     // A picture shorter than a beat still gets one, and the next ends no earlier than its own end.
     info.delaysMs = {30, 30, 30, 100};
     EXPECT_EQ(gifHolds(info, GifTiming::OwnDelays, 10.0), (std::vector<int>{1, 1, 1, 1}));
+    // Delays of 120 and 130 ms are 8 fps rounded to hundredths, and 40 and 50 ms 24 fps; a lone longer last delay is left out.
+    info.delaysMs = {130, 120, 130, 120, 130, 120, 130, 120, 130, 120, 130, 130};
+    EXPECT_DOUBLE_EQ(gifFrameRate(info), 8.0);
+    EXPECT_EQ(gifHolds(info, GifTiming::OwnDelays, 8.0), std::vector<int>(12, 1));
+    info.delaysMs = {40, 40, 50, 40, 40, 300};
+    EXPECT_DOUBLE_EQ(gifFrameRate(info), 24.0);
+    // A rate that is truly between whole ones stays so.
+    info.delaysMs = {80, 80, 80};
+    EXPECT_DOUBLE_EQ(gifFrameRate(info), 12.5);
     // The rate stays within the timeline's.
     info.delaysMs = {10, 2000};
     EXPECT_DOUBLE_EQ(gifFrameRate(info), Animation::kMaxFps);

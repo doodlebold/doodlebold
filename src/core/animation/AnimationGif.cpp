@@ -18,6 +18,10 @@ namespace {
 
 const QByteArray kGifFormat = QByteArrayLiteral("gif");
 constexpr double kMsPerSecond = 1000.0;
+constexpr int kMsPerHundredth = 10;  // a GIF delay's unit
+// fps: a GIF's rate read from its delays this near a whole rate is taken as it. A few delays rounded to hundredths can't say a
+// rate closer: five pictures of a 24 fps GIF (40, 40, 50, 40, 40 ms) read as 23.8.
+constexpr double kWholeRateWithinFps = 0.25;
 // GIF delays are counted in 1/100 s: the time base the exported pictures' lengths are worked out in.
 constexpr int kHundredthsPerSecond = 100;
 // A tick of the GIF whose beat is worked out landing on a beat's start by arithmetic (24 fps sampled at 12) can come out a hair
@@ -162,7 +166,20 @@ double gifFrameRate(const GifInfo& info) {
     const int shortest = info.delaysMs.empty() ? 0 : *std::ranges::min_element(info.delaysMs);
     if (shortest <= 0)
         return Animation::kMaxFps;
-    return std::clamp(kMsPerSecond / shortest, Animation::kMinFps, Animation::kMaxFps);
+    // A rate whose beat isn't whole hundredths comes as two delays a hundredth apart (8 fps: 120 and 130 ms; 24: 40 and 50): its
+    // beat is their mean. The last picture's delay is left out where there are others: a writer may set it apart (FFmpeg does).
+    const std::size_t counted = info.delaysMs.size() > 1 ? info.delaysMs.size() - 1 : info.delaysMs.size();
+    double sum = 0.0;
+    int shortOnes = 0;
+    for (std::size_t i = 0; i < counted; ++i)
+        if (const int d = info.delaysMs[i]; d == shortest || d == shortest + kMsPerHundredth) {
+            sum += d;
+            ++shortOnes;
+        }
+    double fps = kMsPerSecond / (shortOnes > 0 ? sum / shortOnes : shortest);
+    if (std::abs(fps - std::round(fps)) < kWholeRateWithinFps)
+        fps = std::round(fps);
+    return std::clamp(fps, Animation::kMinFps, Animation::kMaxFps);
 }
 
 std::vector<int> gifHolds(const GifInfo& info, GifTiming timing, double fps) {

@@ -39,7 +39,9 @@ enum class GifTiming {
     OwnDelays,     // the GIF's own: each picture held for as many beats as its delay lasts
     OneFrameEach,  // every picture one beat
 };
-// The GIF's own rate: a beat as long as its shortest delay, within the timeline's rates.
+// The GIF's own rate: a beat as long as its shortest delay, within the timeline's rates. Delays one hundredth longer than the
+// shortest count as the same beat (a rate whose beat isn't whole hundredths alternates them), and a rate within a quarter of a
+// whole one is taken as it.
 double gifFrameRate(const GifInfo& info);
 // Each picture's hold in beats at `fps`. With the GIF's own timing a picture ends at the beat nearest its end in the GIF, so the
 // holds' rounding never adds up along the animation; at least one beat each, at most a hand-set hold's longest.
