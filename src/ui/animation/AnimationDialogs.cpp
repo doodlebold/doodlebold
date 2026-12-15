@@ -207,6 +207,7 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     m_spliceEnd = spliceField("videoSpliceEnd", m_lengthMs, tr("Where the part of the video to add ends. At first, the whole video."));
     keepSpliceInOrder();
     auto* spliceRow = new QHBoxLayout;
+    spliceRow->setSpacing(Theme::comfortable::kLabelGap);  // "to" is a label between the times
     spliceRow->addWidget(m_spliceStart);
     spliceRow->addWidget(new QLabel(tr("to"), this));
     spliceRow->addWidget(m_spliceEnd);

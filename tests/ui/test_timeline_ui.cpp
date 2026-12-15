@@ -2841,6 +2841,51 @@ TEST_F(TimelineUiTest, TheTimelineStartsAtItsDefaultZoomAndHeight) {
     EXPECT_EQ(TimeRuler::beatLabelStep(FrameStrip::kDefaultBeatWidth, 12), 2);  // labels every 2 beats, 0.17 s at 12 fps
 }
 
+// For looking at by hand (DOODLEBOLD_SCREENSHOT_DIR): Add Video on a canvas of five frames, as it opens, with Fit chosen and with a
+// part spliced; New from Video; and the timeline's play range in frames and in time.
+TEST_F(TimelineUiTest, ScreenshotsOfTheVideoDialogsAndThePlayRange) {
+    VideoInfo info;
+    info.size = QSize(1920, 1080);
+    info.fps = 30;
+    info.seconds = 221.1;
+    info.hasSound = true;
+    FrameCosts estimate;
+    estimate.jpeg = {{3.7e6, 3.7e6}, {2.4e6, 2.2e6}, {1.8e6, 1.6e6}};
+    estimate.lossless = estimate.jpeg;
+    Document d(QSize(2000, 1125), Qt::white);
+    for (int i = 0; i < 4; ++i)
+        ASSERT_TRUE(d.newFrame());
+    ASSERT_TRUE(d.goToFrame(2));
+    const QString name = QStringLiteral("a rather long song's video, as it was (Official).mp4");
+    const auto shoot = [&](AddVideoDialog& dialog, const char* file) {
+        dialog.show();
+        settle();
+        EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QString::fromLatin1(file)));
+    };
+    AddVideoDialog add(name, info, d.animation(), d.size(), nullptr, estimate);
+    shoot(add, "dialog_add_video");
+    add.setFollow(false);
+    shoot(add, "dialog_add_video_fit");
+    add.setFollow(true);
+    add.findChild<QTimeEdit*>(QStringLiteral("videoSpliceStart"))->setTime(QTime(0, 1, 5, 250));
+    add.findChild<QTimeEdit*>(QStringLiteral("videoSpliceEnd"))->setTime(QTime(0, 1, 32, 0));
+    shoot(add, "dialog_add_video_spliced");
+    AddVideoDialog made(name, info, Animation{}, d.size(), nullptr, estimate, VideoInto::NewCanvas);
+    shoot(made, "dialog_new_from_video");
+
+    showTimeline();
+    ASSERT_TRUE(doc->setPlayback(24, true));
+    frames(30);
+    ASSERT_TRUE(doc->setPlayRange(0, 24));
+    panel()->setShowTime(false);
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("timeline_play_range_frames")));
+    panel()->setShowTime(true);
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("timeline_play_range_time")));
+    panel()->setShowTime(false);
+}
+
 TEST_F(TimelineUiTest, TheTimelinesDialogsCantBeStretched) {
     Animation a;
     VideoInfo info;
