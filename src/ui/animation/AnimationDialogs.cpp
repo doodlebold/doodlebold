@@ -75,11 +75,13 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     : QDialog(parent), m_info(info), m_estimate(std::move(estimate)), m_frames(animation.frameCount()), m_fps(animation.fps),
       m_currentFrame(animation.currentFrame()) {
     setObjectName(QStringLiteral("addVideoDialog"));
-    setWindowTitle(tr("Add Video"));
+    const bool newCanvas = into == VideoInto::NewCanvas;
+    const QString name = newCanvas ? tr("New from Video") : tr("Add Video");  // the command it was opened by
+    setWindowTitle(name);
     auto* layout = new QVBoxLayout(this);
     layout->setSpacing(Theme::comfortable::kSectionGap);
 
-    auto* title = new QLabel(tr("Add Video"), this);
+    auto* title = new QLabel(name, this);
     title->setFont(Theme::font(Theme::TextRole::Title));
     const QString sound = info.hasSound ? tr("with sound") : tr("no sound");
     auto* about = new QLabel(tr("<b>%1</b> · %2 × %3 · %4 s · %5 fps · %6.")
@@ -103,7 +105,6 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
         ++row;
     };
 
-    const bool newCanvas = into == VideoInto::NewCanvas;
     m_follow = new QRadioButton(tr("Match my animation to the video"), this);
     m_follow->setObjectName(QStringLiteral("videoFollow"));
     m_keep = new QRadioButton(tr("Fit the video to my animation"), this);

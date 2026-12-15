@@ -597,6 +597,13 @@ TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
     EXPECT_TRUE(dialog.choice().follow);
     EXPECT_DOUBLE_EQ(dialog.choice().fps, 24.0);
     EXPECT_EQ(dialog.choice().atFrame, 0);
+    // Titled by the command that opened it, the window and its heading.
+    const auto titled = [](const QDialog& d, const QString& title) {
+        const auto labels = d.findChildren<QLabel*>();
+        return d.windowTitle() == title && std::ranges::any_of(labels, [&](const QLabel* l) { return l->text() == title; });
+    };
+    EXPECT_TRUE(titled(dialog, QStringLiteral("New from Video")));
+    EXPECT_FALSE(titled(dialog, QStringLiteral("Add Video")));
     dialog.setRate(12);
     EXPECT_DOUBLE_EQ(dialog.choice().fps, 12.0);
     // A video faster than a timeline plays: Source is the fastest it takes.
@@ -609,6 +616,7 @@ TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
     AddVideoDialog add(QStringLiteral("walk.mp4"), info, a, QSize(1920, 1080));
     for (const char* name : {"videoFollow", "videoKeepTiming", "videoAddAt"})
         EXPECT_FALSE(add.findChild<QWidget*>(QString::fromLatin1(name))->isHidden()) << name;
+    EXPECT_TRUE(titled(add, QStringLiteral("Add Video")));
     EXPECT_TRUE(add.findChild<QPushButton*>(QStringLiteral("videoRate12"))->isChecked());
 }
 
