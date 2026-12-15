@@ -452,7 +452,10 @@ TEST(NavigatorPanel, PreviewWaitsForTheStrokeToEnd) {
     r.settle();
     EXPECT_EQ(r.panel.previewPartialUpdates(), partials);
 
-    r.doc.setPainting(false);  // the canvas's composite catches up a slice at a time on the event loop, then the preview follows
+    r.doc.setPainting(false);
+    r.settle();
+    EXPECT_EQ(r.panel.previewPartialUpdates(), partials);  // nor at once at its end: the canvas is idle after the quiet time
+    // Then the canvas's composite catches up a slice at a time on the event loop, and the preview follows.
     // Waited for, as its neighbours wait: one turn of the event loop didn't always finish the catch-up (it failed once under ASan).
     ASSERT_TRUE(waitUntil([&] { return r.panel.previewPartialUpdates() > partials; }));
     EXPECT_EQ(r.panel.previewPartialUpdates(), partials + 1);

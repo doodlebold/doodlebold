@@ -122,6 +122,7 @@ add_library(doodlebold_core STATIC
   core/util/CpuCores.h
   core/util/Maths.h
   core/util/ParallelFor.h
+  core/util/CanvasIdle.cpp core/util/CanvasIdle.h
   core/util/StrokesPainting.cpp core/util/StrokesPainting.h
   core/util/WorkerPool.cpp core/util/WorkerPool.h
   core/util/Result.h

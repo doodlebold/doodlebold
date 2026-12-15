@@ -71,7 +71,7 @@ struct FramePreview {
 //
 // The store's thread starts no job while a stroke paints, and runs at lowered priority, so painting never waits on it. Strokes
 // are never packed: the frames at the playhead are layers of the stack. An edit of the whole state seals them into a handle
-// (animation_ops::sealStack) for its undo step, and that handle is packed between strokes.
+// (animation_ops::sealStack) for its undo step, and that handle is packed once the canvas is idle (waitForIdleCanvas).
 class FrameStore : public QObject {
     Q_OBJECT
 public:
@@ -219,6 +219,19 @@ private:
     void send(std::function<void()> job);
     // Returns once no stroke paints, or the store is ending.
     void waitForStrokes();
+    // Returns once the canvas is idle (canvas_idle), the store is ending, or someone waits for its jobs.
+    void waitForIdleCanvas();
+    // Someone waiting for the store's jobs, while it lasts: they run without waiting for the canvas to be idle.
+    class Waiting {
+    public:
+        explicit Waiting(FrameStore& store);
+        ~Waiting();
+        Waiting(const Waiting&) = delete;
+        Waiting& operator=(const Waiting&) = delete;
+
+    private:
+        FrameStore& m_store;
+    };
     void writerLoop();
 
     std::shared_ptr<FrameStoreFolder> m_folder;
@@ -248,6 +261,7 @@ private:
     std::deque<std::function<void()>> m_jobs;
     bool m_busy = false;
     bool m_stopping = false;
+    int m_waiting = 0;  // callers in waitForWork or waitForJobsAtMost (Waiting)
     // False once the store has ended on its own thread (~FrameStore): the writer then returns from the job it was in without
     // touching the store again. Shared with writerLoop, so it outlives the store.
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);

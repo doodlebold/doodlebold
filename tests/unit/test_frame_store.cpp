@@ -8,6 +8,7 @@
 #include "core/io/FileLimits.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/text/TextContent.h"
+#include "core/util/CanvasIdle.h"
 #include "core/util/StrokesPainting.h"
 
 #include <QBuffer>
@@ -163,6 +164,30 @@ TEST_F(FrameStoreTest, AFrameLetGoComesBackTheSame) {
 // test that passed) needs the store's last other owner to let go just while the frame, forgetting itself on the store's thread,
 // holds the store: the store then ended there and its thread joined itself. No test can force that moment; this one runs the
 // let-go-while-packing path many times, and the sanitizers watch it.
+// A frame is packed and previewed once the canvas is idle (canvas_idle): while a value bar is dragged, say, a frame sealed at every
+// step would be packed and previewed each time. Whoever waits for the store's work (loading, Add Video, the tests) has it done at
+// once, busy or not.
+TEST_F(FrameStoreTest, AFrameIsPackedOnceTheCanvasIsIdleOrWhenSomeoneWaitsForIt) {
+    constexpr auto kLongerThanQuiet = canvas_idle::kQuietTime * 2;
+    constexpr auto kPackedWithin = std::chrono::seconds(10);
+    auto busy = std::make_unique<canvas_idle::Hold>();
+    const FrameHandle waitedFor = handleOf({paintedLayer(m_stack, 1)});
+    std::this_thread::sleep_for(kLongerThanQuiet);
+    EXPECT_TRUE(waitedFor->previewImage().isNull());
+    m_store->waitForWork();
+    EXPECT_FALSE(waitedFor->previewImage().isNull());
+
+    const FrameHandle later = handleOf({paintedLayer(m_stack, 2)});
+    std::this_thread::sleep_for(kLongerThanQuiet);
+    EXPECT_TRUE(later->previewImage().isNull());
+    busy.reset();
+    const auto since = std::chrono::steady_clock::now();
+    while (later->previewImage().isNull() && std::chrono::steady_clock::now() - since < kPackedWithin)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    EXPECT_FALSE(later->previewImage().isNull());
+    EXPECT_GE(std::chrono::steady_clock::now() - since, canvas_idle::kQuietTime);  // after the drag's end and the quiet time
+}
+
 TEST_F(FrameStoreTest, AStoreLetGoWhileItPacksEnds) {
     constexpr int kRounds = 30;
     for (int round = 0; round < kRounds; ++round) {

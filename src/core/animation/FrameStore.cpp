@@ -7,6 +7,7 @@
 #include "core/layers/Compositor.h"
 #include "core/io/RunFolder.h"
 #include "core/paint/StrokeMemory.h"
+#include "core/util/CanvasIdle.h"
 #include "core/util/ParallelFor.h"
 #include "core/util/StrokesPainting.h"
 #include "core/util/ThreadPriority.h"
@@ -280,6 +281,7 @@ FrameStore::~FrameStore() {
     }
     m_wake.notify_all();
     strokes_painting::wakeWaiting();  // a writer waiting for a stroke's end stops
+    canvas_idle::wakeWaiting();       // and one waiting for the canvas to be idle
     // Let go of on its own thread, where there is no application to post the deletion to (FrameStore::make): a job there held the
     // last reference (a frame it packed, nobody else's, forgetting itself as it ended, while every other owner let go). A thread
     // can't join itself ("Resource deadlock avoided"); it is left to end on its own as it gets back from that job (writerLoop
@@ -916,6 +918,7 @@ void FrameStore::waitForStrokes() {
 }
 
 void FrameStore::waitForWork() {
+    const Waiting waiting(*this);
     std::unique_lock<std::mutex> lock(m_jobsMutex);
     m_idle.wait(lock, [this] { return m_jobs.empty() && !m_busy; });
 }
@@ -924,8 +927,34 @@ void FrameStore::waitForJobsAtMost(std::size_t jobs) {
     // A stroke begins on the thread that ends it, so one that isn't painting here as this starts can't begin while it waits.
     if (strokes_painting::anyHere())
         return;
+    const Waiting waiting(*this);
     std::unique_lock<std::mutex> lock(m_jobsMutex);
     m_idle.wait(lock, [this, jobs] { return m_jobs.size() <= jobs || m_stopping; });
+}
+
+// Counted outside the jobs' lock, then the writer woken: it asks whether anyone waits while holding the idle canvas's lock.
+FrameStore::Waiting::Waiting(FrameStore& store) : m_store(store) {
+    {
+        const std::lock_guard<std::mutex> lock(m_store.m_jobsMutex);
+        ++m_store.m_waiting;
+    }
+    canvas_idle::wakeWaiting();
+}
+
+FrameStore::Waiting::~Waiting() {
+    const std::lock_guard<std::mutex> lock(m_store.m_jobsMutex);
+    --m_store.m_waiting;
+}
+
+// The jobs come from edits (a frame sealed, its preview made from it) and wait for the canvas to be idle, as the previews do: a drag
+// of a layer's opacity sealed a frame at every step, and packing and previewing each took 1.5 cores of the 1.8 the drag cost
+// (opacity_drag_bench). Whoever waits for the jobs (loading, Add Video, the read-ahead, saving) has them run at once: it may be the
+// main thread, which alone can end what makes the canvas busy.
+void FrameStore::waitForIdleCanvas() {
+    canvas_idle::waitUntilIdle([this] {
+        const std::lock_guard<std::mutex> lock(m_jobsMutex);
+        return m_stopping || m_waiting > 0;
+    });
 }
 
 void FrameStore::send(std::function<void()> job) {
@@ -952,6 +981,7 @@ void FrameStore::writerLoop() {
             return;
         lock.unlock();
         waitForStrokes();
+        waitForIdleCanvas();
         lock.lock();
         if (m_stopping)
             return;

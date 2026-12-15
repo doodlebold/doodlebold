@@ -6,6 +6,7 @@
 #include "core/tools/FixedTool.h"
 #include "core/transform/Lift.h"
 #include "core/transform/Resample.h"
+#include "core/util/CanvasIdle.h"
 
 #include <QImage>
 #include <QPointF>
@@ -157,6 +158,9 @@ private:
     std::optional<FloatingPreview> m_floating;
 
     bool m_dragging = false;
+    // While a handle is dragged the canvas counts as busy, so previews wait for the drag's end (canvas_idle). Only the drag: a
+    // session left open would hold back every canvas's previews and the frame store's packing.
+    std::optional<canvas_idle::Hold> m_dragBusy;
     Handle m_handle = Handle::None;
     QPointF m_dragStart;
     transform::Quad m_dragQuad;
