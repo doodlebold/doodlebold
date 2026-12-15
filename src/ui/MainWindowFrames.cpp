@@ -11,6 +11,7 @@
 #include "core/effects/EffectJob.h"
 #include "core/effects/EffectSettings.h"
 #include "core/effects/PluginFilter.h"
+#include "ui/Components.h"
 #include "ui/DocumentTabs.h"
 #include "ui/EffectController.h"
 #include "ui/FrameProgress.h"
@@ -18,6 +19,7 @@
 #include "ui/animation/AnimationController.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimelinePanel.h"
+#include "ui/panels/LayerPanel.h"
 
 #include <QAction>
 #include <QLocale>
@@ -132,6 +134,8 @@ void MainWindow::updateFrameMenus() {
         });
     }
     const bool several = severalFramesSelected();
+    if (m_layers)
+        m_layers->setFramesSelected(several);
     const QString note = tr("Changes %1 selected frames").arg(locale.toString(selectedFrameCount()));
     if (QMenu* layer = topMenu(QStringLiteral("Layer"))) {
         layer->menuAction()->setText(several ? tr("Frames") : tr("Layer"));
@@ -180,7 +184,7 @@ bool MainWindow::confirmOnFrames(const QString& command, const QString& question
     go->setObjectName(QStringLiteral("framesConfirmGo"));
     QPushButton* cancel = box.addButton(QMessageBox::Cancel);
     if (destructive) {
-        go->setProperty("role", QStringLiteral("destructive"));
+        components::destructiveButton(go);
         box.setDefaultButton(cancel);  // Enter doesn't delete
     } else {
         box.setDefaultButton(go);

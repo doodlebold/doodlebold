@@ -13,6 +13,7 @@ class QFrame;
 class QGridLayout;
 class QLabel;
 class QLineEdit;
+class QPushButton;
 class QPainter;
 class QRect;
 class QVBoxLayout;
@@ -50,6 +51,10 @@ std::optional<double> parseNumber(const QString& text);
 
 // The tool button's one size: a compact control square with a medium icon.
 void toolButton(QAbstractButton* button);
+
+// A button that deletes, in the destructive red (role="destructive"): at most one per dialog, and never the default, so Enter
+// doesn't delete.
+void destructiveButton(QPushButton* button);
 
 // A tip: the name in body-strong, then the shortcut in a caption in secondary text, then the explanation; any part may be
 // empty except the name.

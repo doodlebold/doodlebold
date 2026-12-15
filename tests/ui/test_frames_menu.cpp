@@ -13,6 +13,7 @@
 #include "ui/animation/AnimationController.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimelinePanel.h"
+#include "ui/panels/LayerPanel.h"
 
 #include <QAction>
 #include <QApplication>
@@ -366,4 +367,31 @@ TEST_F(FramesMenuTest, EffectsChangeTheNamedLayerInEachSelectedFrame) {
     settle();
     EXPECT_EQ(doc->undoStack()->count(), steps + 3);
     EXPECT_FALSE(window->effects()->isBusy());
+}
+
+// The Layers panel greyed, saying so, while several frames are selected; as it was with one, or after a press elsewhere.
+TEST_F(FramesMenuTest, TheLayersPanelIsGreyedWhileSeveralFramesAreSelected) {
+    linesInFrames();
+    auto* layers = window->findChild<LayerPanel*>();
+    ASSERT_TRUE(layers);
+    auto* note = layers->findChild<QLabel*>(QStringLiteral("multipleFramesNote"));
+    ASSERT_TRUE(note);
+    EXPECT_EQ(note->text(), QStringLiteral("Multiple frames selected"));
+    select(2, 2);
+    EXPECT_FALSE(layers->framesSelected());
+    EXPECT_TRUE(note->isHidden());
+    EXPECT_TRUE(layers->findChild<QWidget*>(QStringLiteral("layerTree"))->isEnabled());
+    select(1, 3);
+    EXPECT_TRUE(layers->framesSelected());
+    EXPECT_FALSE(note->isHidden());
+    for (const char* name : {"layerTree", "opacityBar", "blendModeCombo", "newLayerButton", "deleteButton"})
+        EXPECT_FALSE(layers->findChild<QWidget*>(QString::fromLatin1(name))->isEnabled()) << name;
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(layers->grab(), QStringLiteral("frames_layers_panel")));
+    EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("frames_window")));
+    click(window->statusBar(), QPoint(10, 10));
+    settle();
+    EXPECT_FALSE(layers->framesSelected());
+    EXPECT_TRUE(note->isHidden());
+    EXPECT_TRUE(layers->findChild<QWidget*>(QStringLiteral("opacityBar"))->isEnabled());
 }

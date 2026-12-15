@@ -746,6 +746,10 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     const int pad = Theme::metric(Theme::Metric::Padding);
     layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(pad);
+    m_framesNote = components::mutedLabel(tr("Multiple frames selected"), this);
+    m_framesNote->setObjectName(QStringLiteral("multipleFramesNote"));
+    m_framesNote->hide();
+    layout->addWidget(m_framesNote);
     layout->addWidget(m_controls);
     layout->addWidget(m_buttons);
     layout->addWidget(m_view, 1);
@@ -833,6 +837,14 @@ void LayerPanel::setCurrentDimmed(bool dimmed) {
     m_view->viewport()->update();
 }
 
+void LayerPanel::setFramesSelected(bool several) {
+    if (several == m_framesSelected)
+        return;
+    m_framesSelected = several;
+    m_framesNote->setVisible(several);
+    syncControls();
+}
+
 void LayerPanel::setDocument(Document* doc) {
     if (doc && doc == m_doc.data())
         return;
@@ -905,9 +917,9 @@ void LayerPanel::onTreeRowsSelected() {
 void LayerPanel::syncControls() {
     const LayerNode* layer = m_doc ? m_doc->currentLayer() : nullptr;
     const bool several = m_selected.size() > 1;
-    m_controls->setEnabled(layer != nullptr && !several);
-    m_buttons->setEnabled(layer != nullptr);
-    m_view->setEnabled(m_doc != nullptr);
+    m_controls->setEnabled(layer != nullptr && !several && !m_framesSelected);
+    m_buttons->setEnabled(layer != nullptr && !m_framesSelected);
+    m_view->setEnabled(m_doc != nullptr && !m_framesSelected);
 
     for (QToolButton* button : std::as_const(m_oneLayerButtons))
         button->setEnabled(!several);
