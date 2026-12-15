@@ -1354,6 +1354,165 @@ TEST_F(FrameStoreTest, AHostileSameAsRefusesTheFile) {
     refused(older, "a version without SameAs");
 }
 
+namespace {
+
+QByteArray fileBytes(const QString& path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+void writeFile(const QString& path, const QByteArray& bytes) {
+    QFile f(path);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(bytes);
+}
+
+// The file with a byte of its last layer chunk's payload changed (a frame's: the stack's are written first), its CRC left as it
+// was: damaged.
+QByteArray withLastLayerDamaged(const QByteArray& file) {
+    constexpr qsizetype kHead = 12, kChunkHead = 12;
+    QBuffer in;
+    in.setData(file);
+    in.open(QIODevice::ReadOnly);
+    in.seek(kHead);
+    qint64 lastPayload = -1;
+    for (qint64 at = in.pos(); auto chunk = doodle_file::readChunk(in); at = in.pos()) {
+        if (chunk.value().is("LAYR") && chunk.value().payload.size() > 0)
+            lastPayload = at + kChunkHead;
+        if (chunk.value().is("END "))
+            break;
+    }
+    QByteArray damaged = file;
+    if (lastPayload >= 0)
+        damaged[lastPayload + qsizetype(sizeof(std::uint32_t))] = char(damaged[lastPayload + qsizetype(sizeof(std::uint32_t))] ^ 1);
+    return damaged;
+}
+
+// The pixels of every frame of a document's first track, read whole from a saved file.
+std::vector<FrameNodes> framesIn(const QByteArray& file) {
+    const auto read = readBytes(file);
+    EXPECT_TRUE(read) << (read ? "" : qPrintable(read.error().describe()));
+    std::vector<FrameNodes> out;
+    if (read)
+        for (const AnimationFrame& f : read.value().content.state.animation.tracks.front().frames)
+            out.push_back(f.layers ? *f.layers->read() : FrameNodes{});
+    return out;
+}
+
+}
+
+// Saving over its file copies the frames unchanged since (fast save): those waiting in the file aren't read, nor packed again, and
+// the file reads back as a fresh save of the same canvas does, tile for tile, with frames changed, unchanged, held in memory and
+// duplicated, and SameAs pointing into copied frames and into the stack's layers (the playhead's frame, packed afresh).
+TEST_F(FrameStoreTest, SavingOverItsFileCopiesUnchangedFramesAndReadsBackAsAFreshSave) {
+    Document made(kCanvas, Qt::white);
+    repeatingAnimation(made, m_stack);  // pictures, the first three duplicated after them: their tiles point at the first three's
+    ASSERT_TRUE(made.goToFrame(2));
+    paint(made, QRect(0, 0, 30, 30), Qt::red);  // a painted tile among a picture's
+    ASSERT_TRUE(made.goToFrame(0));
+    const QString path = m_root.filePath(QStringLiteral("fast.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(made.content(), path));
+    auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    Document doc(std::move(loaded.value().content));
+    ASSERT_TRUE(doc.goToFrame(4));
+    paint(doc, QRect(10, 10, 40, 40), Qt::blue);  // changed: a new handle
+    ASSERT_TRUE(doc.goToFrame(0));
+    const std::vector<AnimationFrame>& frames = doc.animation().track()->frames;
+    const FrameLease held = frames[5].layers->read();  // held in memory while it saves
+    std::vector<char> waiting;
+    for (const AnimationFrame& f : frames)
+        waiting.push_back(f.layers && f.layers->inFile() && !f.layers->inMemory());
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    int copied = 0;
+    for (std::size_t i = 0; i < frames.size(); ++i)
+        if (waiting[i]) {
+            EXPECT_FALSE(frames[i].layers->inMemory()) << "frame " << i << " was read to be packed";
+            ++copied;
+        }
+    EXPECT_GE(copied, 4);
+    const QString fresh = m_root.filePath(QStringLiteral("fresh.doodle"));
+    ASSERT_TRUE(io::saveFile(doc.content(), fresh, DoodleFormat()));  // an export: every frame packed
+    const QByteArray saved = fileBytes(path);
+    EXPECT_EQ(versionOf(saved), versionOf(fileBytes(fresh)));
+    const std::vector<FrameNodes> again = framesIn(saved);
+    const std::vector<FrameNodes> packed = framesIn(fileBytes(fresh));
+    const std::vector<FrameNodes> now = framesOf(doc);
+    ASSERT_EQ(again.size(), now.size());
+    ASSERT_EQ(packed.size(), now.size());
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        EXPECT_TRUE(sameFrame(again[i], now[i])) << "frame " << i;
+        EXPECT_TRUE(sameFrame(again[i], packed[i])) << "frame " << i;
+    }
+    EXPECT_FALSE(withSameAs(saved, 0, [](QByteArray&, qint64) {}).isEmpty());  // the duplicates still point, not copied whole
+}
+
+// A file changed on disk since the frames were read from it isn't copied from: its frames, held in memory, are packed as before.
+TEST_F(FrameStoreTest, AFileChangedOnDiskSinceItWasOpenedIsPackedFromNotCopied) {
+    Document made(kCanvas, Qt::white);
+    pictureAnimation(made, 4, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("changed.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(made.content(), path));
+    std::vector<FrameLease> held;
+    for (const AnimationFrame& f : made.animation().track()->frames)
+        if (f.layers)
+            held.push_back(f.layers->read());
+    const std::vector<FrameNodes> before = framesOf(made);
+    {
+        QFile changed(path);
+        ASSERT_TRUE(changed.open(QIODevice::Append));
+        changed.write("after the end");  // the same file, changed in place: its size and time differ
+    }
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(made.content(), path));
+    const std::vector<FrameNodes> again = framesIn(fileBytes(path));
+    ASSERT_EQ(again.size(), before.size());
+    for (std::size_t i = 0; i < before.size(); ++i)
+        EXPECT_TRUE(sameFrame(again[i], before[i])) << "frame " << i;
+}
+
+// A frame neither in memory nor readable from its file (changed in place since) is neither copied nor written blank: the save
+// is refused, naming the frame, and nothing is left at the path.
+TEST_F(FrameStoreTest, AFrameWhoseFileIsUnreadableIsRefusedByName) {
+    Document made(kCanvas, Qt::white);
+    pictureAnimation(made, kFrames, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("unreadable.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(made.content(), path));
+    auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    Document doc(std::move(loaded.value().content));
+    writeFile(path, fileBytes(path) + QByteArray("changed"));
+    const QString elsewhere = m_root.filePath(QStringLiteral("elsewhere.doodle"));
+    const auto saved = DoodleFormat::saveKeepingFrames(doc.content(), elsewhere);
+    ASSERT_FALSE(saved);
+    EXPECT_TRUE(saved.error().detail.contains(QStringLiteral("could not be read back"))) << qPrintable(saved.error().detail);
+    EXPECT_TRUE(saved.error().detail.contains(QStringLiteral("frame "))) << qPrintable(saved.error().detail);
+    EXPECT_FALSE(QFile::exists(elsewhere));
+}
+
+// A damaged old file (a frame's chunk not matching its CRC) or a hostile one (a SameAs out of the file, its CRC made right) never
+// gets copied into the new one: its frames, opened on demand and never read, can't be verified, nor read, so the save is refused.
+TEST_F(FrameStoreTest, ADamagedOrHostileFileIsNeverCopiedFrom) {
+    Document made(kCanvas, Qt::white);
+    repeatingAnimation(made, m_stack);
+    const QByteArray good = savedBytes(made.content());
+    ASSERT_TRUE(readBytes(good));
+    const QByteArray damaged = withLastLayerDamaged(good);
+    const QByteArray hostile = withSameAs(good, 0, [&](QByteArray& b, qint64) { pointAt(b, qint64(good.size()) + 100, lengthOf(b)); });
+    for (const auto& [bytes, what] : {std::pair{damaged, "damaged"}, std::pair{hostile, "hostile"}}) {
+        ASSERT_NE(bytes, good) << what;
+        const QString path = m_root.filePath(QStringLiteral("%1.doodle").arg(QLatin1String(what)));
+        writeFile(path, bytes);
+        auto loaded = io::loadFile(path);  // its frames wait in the file, unread
+        ASSERT_TRUE(loaded) << what << ": " << qPrintable(loaded.error().describe());
+        Document doc(std::move(loaded.value().content));
+        const QString target = m_root.filePath(QStringLiteral("%1-saved.doodle").arg(QLatin1String(what)));
+        EXPECT_FALSE(DoodleFormat::saveKeepingFrames(doc.content(), target)) << what;
+        EXPECT_FALSE(QFile::exists(target)) << what;
+        EXPECT_FALSE(DoodleFormat::saveKeepingFrames(doc.content(), path)) << what << " (over itself)";
+        EXPECT_EQ(fileBytes(path), bytes) << what << ": the file saved over is left as it was";
+    }
+}
+
 // A recovery copy of an animation with repeated tiles restores whole: the frames it points at in the saved file read their
 // SameAs targets from there.
 TEST_F(FrameStoreTest, ARecoveryCopyOfRepeatedTilesRestores) {
