@@ -1897,6 +1897,7 @@ TEST_F(TimelineUiTest, ThePlayRangeAndSpeed) {
     ASSERT_TRUE(start && end && duration);
     EXPECT_EQ(start->value(), 0);
     EXPECT_EQ(end->value(), 5);
+    EXPECT_EQ(end->text(), QStringLiteral("End: 6f"));  // where the 6th beat ends
     EXPECT_EQ(duration->text(), QStringLiteral("Duration: 6f"));  // 6 beats
     start->setValue(2);
     end->setValue(3);
@@ -2384,6 +2385,51 @@ TEST_F(TimelineUiTest, FramesOrTime) {
     use(panel(), "timelineShowTime");
     EXPECT_FALSE(panel()->showsTime());
     EXPECT_EQ(start->text(), QStringLiteral("Start: 3f"));
+}
+
+// Feedback: End read 1.00s for a range that plays 1.04s. End shows where playback ends, the end of its last frame, so End − Start
+// is the Duration in frames and in time; its value stays the last beat, and its steps a frame.
+TEST_F(TimelineUiTest, EndShowsWherePlaybackEndsAsTheDurationDoes) {
+    showTimeline();
+    auto* start = panel()->findChild<QSpinBox*>(QStringLiteral("timelineRangeStart"));
+    auto* end = panel()->findChild<QSpinBox*>(QStringLiteral("timelineRangeEnd"));
+    auto* duration = panel()->findChild<QLabel*>(QStringLiteral("timelineDuration"));
+    ASSERT_TRUE(start && end && duration);
+    const auto shown = [](const QSpinBox* field, const QString& prefix) { return field->text().mid(prefix.size()); };
+    struct Case {
+        double fps;
+        int beats, first, last;  // the range, in beats from 0, both played
+        const char *startFrames, *endFrames, *startTime, *endTime, *durationTime;
+    };
+    for (const Case& c : {Case{24.0, 30, 0, 24, "0f", "25f", "0.00s", "1.04s", "1.04s"},
+                          Case{12.0, 30, 3, 14, "3f", "15f", "0.25s", "1.25s", "1.00s"},
+                          Case{30.0, 40, 10, 39, "10f", "40f", "0.33s", "1.33s", "1.00s"}}) {
+        ASSERT_TRUE(doc->setPlayback(c.fps, true));
+        frames(c.beats);
+        ASSERT_TRUE(doc->setPlayRange(c.first, c.last));
+        panel()->setShowTime(false);
+        EXPECT_EQ(start->value(), c.first);
+        EXPECT_EQ(end->value(), c.last);  // the value is the last beat played
+        EXPECT_EQ(shown(start, QStringLiteral("Start: ")), QString::fromLatin1(c.startFrames));
+        EXPECT_EQ(shown(end, QStringLiteral("End: ")), QString::fromLatin1(c.endFrames));
+        EXPECT_EQ(duration->text(), QStringLiteral("Duration: %1f").arg(c.last - c.first + 1));
+        panel()->setShowTime(true);
+        EXPECT_EQ(shown(start, QStringLiteral("Start: ")), QString::fromLatin1(c.startTime));
+        EXPECT_EQ(shown(end, QStringLiteral("End: ")), QString::fromLatin1(c.endTime)) << c.fps;
+        EXPECT_EQ(duration->text(), QStringLiteral("Duration: %1").arg(QString::fromLatin1(c.durationTime))) << c.fps;
+        // Typed as it reads, it is the same range; a step is a frame.
+        end->findChild<QLineEdit*>()->setText(end->text());
+        end->interpretText();
+        EXPECT_EQ(end->value(), c.last);
+        panel()->setShowTime(false);
+        end->findChild<QLineEdit*>()->setText(QStringLiteral("End: %1").arg(QString::fromLatin1(c.endFrames)));
+        end->interpretText();
+        EXPECT_EQ(end->value(), c.last);
+        end->stepDown();
+        EXPECT_EQ(doc->animation().playLast(), c.last - 1);
+        EXPECT_EQ(shown(end, QStringLiteral("End: ")), QStringLiteral("%1f").arg(c.last));
+    }
+    panel()->setShowTime(false);
 }
 
 // 6: the menus' on/off items are switches drawn alike everywhere, not the platform's tick; the chosen speed has a drawn mark.

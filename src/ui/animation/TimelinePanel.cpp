@@ -249,10 +249,12 @@ QIcon labelIcon(int label) {
     return QIcon(pixmap);
 }
 
-// The play range's fields: beats from 0, shown as frames ("12f") or as time ("0.50s"), as the ruler shows them.
+// The play range's fields: beats from 0, shown as frames ("12f") or as time ("0.50s"), as the ruler shows them. An end field holds
+// its last beat but shows where that beat ends, so End − Start reads as the Duration in both units: a range of 25 beats at 24 fps
+// from the start reads End 25f or 1.04s, as the ruler marks the place.
 class BeatSpinBox : public QSpinBox {
 public:
-    using QSpinBox::QSpinBox;
+    BeatSpinBox(bool showsEnd, QWidget* parent) : QSpinBox(parent), m_shown(showsEnd ? 1 : 0) {}
     void setUnits(double fps, bool asTime) {
         m_fps = fps;
         m_asTime = asTime;
@@ -262,22 +264,23 @@ public:
     }
 
 protected:
-    QString textFromValue(int beat) const override { return TimeRuler::beatLabel(beat, m_fps, m_asTime); }
+    QString textFromValue(int beat) const override { return TimeRuler::beatLabel(beat + m_shown, m_fps, m_asTime); }
     int valueFromText(const QString& text) const override {
         QString t = text;
         t.remove(prefix());
         t = t.trimmed();
         if (t.endsWith(QLatin1Char('s')))
-            return static_cast<int>(std::lround(t.chopped(1).toDouble() * m_fps));
+            return static_cast<int>(std::lround(t.chopped(1).toDouble() * m_fps)) - m_shown;
         if (t.endsWith(QLatin1Char('f')))
             t.chop(1);
-        return t.toInt();
+        return t.toInt() - m_shown;
     }
     QValidator::State validate(QString&, int&) const override { return QValidator::Acceptable; }
 
 private:
     double m_fps = 12.0;
     bool m_asTime = false;
+    int m_shown;  // beats past its value the text shows: 1 for an end, which shows where its beat ends
 };
 
 }
@@ -745,8 +748,8 @@ QWidget* TimelinePanel::makeRange() {
     auto* row = new QHBoxLayout(box);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(kBarGap);
-    const auto field = [&](const QString& prefix, const char* name, const QString& tip) {
-        auto* spin = new BeatSpinBox(box);
+    const auto field = [&](const QString& prefix, const char* name, const QString& tip, bool showsEnd) {
+        auto* spin = new BeatSpinBox(showsEnd, box);
         spin->setObjectName(QString::fromLatin1(name));
         spin->setPrefix(prefix);
         spin->setKeyboardTracking(false);  // one change when typed, not one a key
@@ -755,8 +758,8 @@ QWidget* TimelinePanel::makeRange() {
         row->addWidget(spin);
         return spin;
     };
-    m_rangeStart = field(tr("Start: "), "timelineRangeStart", tr("The first frame Play plays and loops from"));
-    m_rangeEnd = field(tr("End: "), "timelineRangeEnd", tr("The last frame Play plays"));
+    m_rangeStart = field(tr("Start: "), "timelineRangeStart", tr("The first frame Play plays and loops from"), false);
+    m_rangeEnd = field(tr("End: "), "timelineRangeEnd", tr("Where Play ends: the end of the last frame it plays"), true);
     // A plain label: frames or time are switched in ⋯ ▸ Show Time only, not by a click here.
     m_duration = new QLabel(box);
     m_duration->setObjectName(QStringLiteral("timelineDuration"));
