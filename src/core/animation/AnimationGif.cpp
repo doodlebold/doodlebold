@@ -34,6 +34,10 @@ constexpr int kHundredthsPerSecond = 100;
 // A tick of the GIF whose beat is worked out landing on a beat's start by arithmetic (24 fps sampled at 12) can come out a hair
 // under it in floating point; this much is added so it isn't put a beat early. A beat lasts at least 1/60 s, far above it.
 constexpr double kBeatSlack = 1e-9;
+// Where in a beat a GIF's picture is taken from: its middle (gifBeatPictures).
+constexpr double kBeatMiddle = 0.5;
+// Pictures of a GIF its estimate reads, as Add Video's estimate reads of a video (kCostSamples there).
+constexpr int kGifCostSamples = 3;
 
 // The rough size of a GIF (Export GIF's "About …"), in bytes per pixel of the exported size. FFmpeg writes the first picture whole and
 // each later one as only the part that changed, so the two are counted apart. Fitted to 480 × 360 drawn animations, 24 pictures at
@@ -313,6 +317,10 @@ int GifInfo::totalMs() const {
     return std::accumulate(delaysMs.begin(), delaysMs.end(), 0);
 }
 
+double GifInfo::seconds() const {
+    return totalMs() / kMsPerSecond;
+}
+
 int gifPictureCount(const QString& path) {
     QImageReader reader(path);
     reader.setDecideFormatFromContent(true);
@@ -364,51 +372,101 @@ double gifFrameRate(const GifInfo& info) {
     return std::clamp(fps, Animation::kMinFps, Animation::kMaxFps);
 }
 
-std::vector<int> gifHolds(const GifInfo& info, GifTiming timing, double fps) {
-    std::vector<int> holds;
-    if (timing == GifTiming::OneFrameEach) {
-        holds.assign(info.delaysMs.size(), 1);
-        return holds;
+std::vector<int> gifBeatPictures(const GifInfo& info, double fps) {
+    VideoReference length;
+    length.seconds = info.seconds();
+    length.fps = fps;
+    std::vector<int> out;
+    double endMs = info.delaysMs.empty() ? 0.0 : info.delaysMs.front();
+    int shown = 0;
+    for (int beat = 0; beat < length.beatCount(); ++beat) {
+        // The beat's middle, not its start: a GIF's delays are rounded to hundredths (an 8 fps GIF's second picture starts at 130 ms,
+        // after its second beat at 125), and the middle takes the picture showing for most of the beat, as FFmpeg's rate filter
+        // takes a video's nearest.
+        const double middleMs = (beat + kBeatMiddle) * kMsPerSecond / fps;
+        while (shown + 1 < info.pictureCount() && endMs <= middleMs) {
+            ++shown;
+            endMs += info.delaysMs[static_cast<std::size_t>(shown)];
+        }
+        out.push_back(shown);
     }
-    double elapsedMs = 0.0;
-    int endBeat = 0;
-    for (const int delay : info.delaysMs) {
-        elapsedMs += delay;
-        const int end = std::max(endBeat + 1, static_cast<int>(std::lround(elapsedMs * fps / kMsPerSecond)));
-        holds.push_back(std::min(end - endBeat, AnimationFrame::kMaxHold));
-        endBeat = end;
-    }
-    return holds;
+    return out;
 }
 
-EditResult<DocumentContent> gifContent(const QString& path, const GifInfo& info, const GifOpenChoice& choice,
-                                       const animation_ops::FrameProgress& progress) {
-    using R = EditResult<DocumentContent>;
-    DocumentContent content;
-    content.state.layers = LayerStack(info.size);
-    // The pictures are asked for in order, one at a time: each read as its frame is made. One that can't be decoded leaves its frame
-    // empty. Composed as browsers show them; by Qt's reader alone if the file's blocks can't be followed.
+int gifPicturesSkipped(const GifInfo& info, double fps) {
+    std::vector<int> shown = gifBeatPictures(info, fps);
+    shown.erase(std::unique(shown.begin(), shown.end()), shown.end());  // in order, so repeats are neighbours
+    return info.pictureCount() - static_cast<int>(shown.size());
+}
+
+std::vector<GifFrame> gifFrames(const GifInfo& info, double fps) {
+    std::vector<GifFrame> frames;
+    for (const int picture : gifBeatPictures(info, fps)) {
+        if (!frames.empty() && frames.back().picture == picture && frames.back().hold < AnimationFrame::kMaxHold)
+            ++frames.back().hold;
+        else
+            frames.push_back({picture, 1});
+    }
+    return frames;
+}
+
+struct GifPictureReader::Reading {
+    std::optional<BrowserComposer> composer;
+    QImageReader qt;
+    int read = -1;  // the last picture read, kept in `last`
+    QImage last;
+};
+
+GifPictureReader::GifPictureReader(const QString& path, const GifInfo& info) : m_reading(std::make_unique<Reading>()) {
     QFile bytes(path);
     std::optional<GifBlocks> blocks;
     if (bytes.open(QIODevice::ReadOnly))
         blocks = gifBlocks(bytes.readAll());
-    std::optional<BrowserComposer> composer;
     if (blocks && static_cast<int>(blocks->pictures.size()) == info.pictureCount())
-        composer.emplace(std::move(*blocks), info.size);
-    QImageReader reader(path);
-    reader.setDecideFormatFromContent(true);
-    const auto picture = [&](int) { return composer ? composer->next() : reader.read(); };
-    const double fps = std::clamp(choice.fps, Animation::kMinFps, Animation::kMaxFps);
-    const QFileInfo file(path);
-    const EditResult<> made = animation_ops::picturesAsOnlyTrack(content.state, file.completeBaseName(), file.fileName(),
-                                                                 gifHolds(info, choice.timing, fps), picture, progress);
-    if (!made)
-        return R::failure(made.error());
-    Animation& a = content.state.animation;
-    a.fps = fps;
-    a.loop = choice.loop;
-    a.view.timelineShown = true;
-    return content;
+        m_reading->composer.emplace(std::move(*blocks), info.size);
+    m_reading->qt.setFileName(path);
+    m_reading->qt.setDecideFormatFromContent(true);
+}
+
+GifPictureReader::~GifPictureReader() = default;
+
+QImage GifPictureReader::picture(int index) {
+    Reading& r = *m_reading;
+    while (r.read < index) {
+        r.last = r.composer ? r.composer->next() : r.qt.read();
+        ++r.read;
+        if (r.last.isNull())
+            break;
+    }
+    return r.read == index ? r.last : QImage();
+}
+
+FrameCosts estimateGifFrameCosts(const QString& path, const GifInfo& info, const QSize& canvas, const std::vector<int>& scales) {
+    FrameCosts costs;
+    costs.jpeg.resize(scales.size());
+    GifPictureReader reader(path, info);
+    int read = 0;
+    for (int i = 0; i < kGifCostSamples; ++i) {
+        // The middles of equal parts of its pictures, as Add Video samples a video's length.
+        const QImage picture = reader.picture(static_cast<int>((i + 0.5) * info.pictureCount() / kGifCostSamples));
+        if (picture.isNull())
+            continue;
+        ++read;
+        for (std::size_t k = 0; k < scales.size(); ++k) {
+            VideoReference v;
+            v.sourceSize = info.size;
+            v.scale = scales[k];
+            const FrameCost c = pictureFrameCost(picture.scaled(pictureSize(v, canvas), Qt::IgnoreAspectRatio, Qt::SmoothTransformation), canvas);
+            costs.jpeg[k].storeBytes += c.storeBytes;
+            costs.jpeg[k].fileBytes += c.fileBytes;
+        }
+    }
+    for (FrameCost& c : costs.jpeg) {
+        c.storeBytes /= std::max(read, 1);
+        c.fileBytes /= std::max(read, 1);
+    }
+    costs.lossless = costs.jpeg;
+    return costs;
 }
 
 GifExportPlan planGifExport(const Animation& animation, const QSize& canvas, const GifExportSettings& settings) {

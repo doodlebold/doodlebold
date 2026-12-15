@@ -79,6 +79,9 @@ struct FrameCosts {
 // picture's tiles spread over it. How small a picture packs depends on the video (a grainy one's take several times what a clean
 // one's do) and on its size, so no one figure per pixel would do. Blocking, 1.8 s for a 1080p video and 2.7 s on a 4K canvas
 // (FFmpeg reading the pictures, then packing them): Add Video runs it as its dialog opens.
+// One picture's cost as a frame of `canvas`: on the canvas as a frame holds it, a share of its tiles packed as the store and a file
+// pack them. What estimateFrameCosts measures each of a video's sampled pictures with (a GIF's too, estimateGifFrameCosts).
+FrameCost pictureFrameCost(const QImage& picture, const QSize& canvas);
 Result<FrameCosts, QString> estimateFrameCosts(const FfmpegTools& tools, const VideoReference& video, const QSize& canvas,
                                                const std::vector<int>& scales);
 // The FFmpeg arguments that write a video's pictures at `fps` (every `step`-th of them), at pictureSize in `box`, as numbered

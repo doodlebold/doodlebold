@@ -353,9 +353,27 @@ TEST(ScreenFit, EveryWindowAndDialog) {
                                                     animation, QSize(2000, 1125), nullptr, estimate);
         fit->setFollow(false);
         checkDialog(report, QStringLiteral("Add Video, fitted to the animation"), std::move(fit));
-        checkDialog(report, QStringLiteral("New from Video"),
+        checkDialog(report, QStringLiteral("New from File"),
                     std::make_unique<AddVideoDialog>(QStringLiteral("a rather long song's video, as it was (Official).mp4"), info,
                                                      animation, QSize(2000, 1125), nullptr, estimate, VideoInto::NewCanvas));
+        // A GIF of 261 pictures at 30 fps (the approved mock's), a new canvas and added to one: no Sound, Splice or Frame cache, a Loop
+        // for the new canvas.
+        GifInfo gif;
+        gif.size = QSize(480, 852);
+        gif.delaysMs.assign(261, 30);
+        for (std::size_t i = 2; i < gif.delaysMs.size(); i += 3)
+            gif.delaysMs[i] = 40;
+        gif.loopCount = -1;
+        VideoInfo gifShown;
+        gifShown.size = gif.size;
+        gifShown.fps = gifFrameRate(gif);
+        gifShown.seconds = gif.seconds();
+        checkDialog(report, QStringLiteral("New from File, a GIF"),
+                    std::make_unique<AddVideoDialog>(QStringLiteral("a rather long animated reaction, as it was (Official).gif"), gifShown,
+                                                     animation, gif.size, nullptr, estimate, VideoInto::NewCanvas, &gif));
+        checkDialog(report, QStringLiteral("Add Video, a GIF"),
+                    std::make_unique<AddVideoDialog>(QStringLiteral("a rather long animated reaction, as it was (Official).gif"), gifShown,
+                                                     animation, QSize(2000, 1125), nullptr, estimate, VideoInto::ThisCanvas, &gif));
         checkDialog(report, QStringLiteral("Onion Skin"), std::make_unique<OnionSkinDialog>(animation.view));
         checkDialog(report, QStringLiteral("Add Multiple Frames"), std::make_unique<AddFramesDialog>());
     }

@@ -28,8 +28,8 @@ class Document;
 class TimelinePanel;
 
 // Carries out the timeline's and the menus' animation commands on the current canvas: frames, holds, playback, sound clips,
-// Add Video (its pictures read with FFmpeg into a cache on disk, then made frames of their own), New from Video and Export Video. The
-// questions go through protected virtuals, so tests can answer without dialogs.
+// Add Video (a video's pictures read with FFmpeg into a cache on disk, a GIF's by Doodlebold's own reader, then made frames of their
+// own), New from File and Export Video. The questions go through protected virtuals, so tests can answer without dialogs.
 class AnimationController : public QObject {
     Q_OBJECT
 public:
@@ -88,7 +88,11 @@ public:
     bool addVideoFile(Document* doc, const QString& file, VideoInto into = VideoInto::ThisCanvas);
     bool readVideoPictures(const VideoFrames& pictures, const FfmpegTools& tools, const QString& file);
     void putInOlderVideo(Document* doc);
-    bool newFromVideo();
+    // File › New from File…: a video or a GIF chosen, then the Add Video dialog, as a new canvas.
+    bool newFromFile();
+    // New from File on `file`, as File › Open does for a GIF of more than one picture: false if it wasn't opened (cancelled or
+    // unreadable, which is said).
+    bool newFromFile(const QString& file);
     bool exportVideo();
     // File › Export › GIF (.gif)…: Export GIF's dialog, where to write it, then FFmpeg with a progress bar and Cancel.
     bool exportGif();
@@ -109,6 +113,9 @@ protected:
     virtual bool confirmKeepOnly(int frameCount, int currentFrame);
     virtual QString askVideoFile();
     // The dialog, with the estimate of what the frames will take on disk read from the video's own pictures (`tools`).
+    // The same dialog for a GIF, with the estimate read from its own pictures (no FFmpeg).
+    virtual std::optional<AddVideoChoice> askAddGif(const QString& file, const GifInfo& info, const Animation& animation,
+                                                    const QSize& canvas, VideoInto into);
     virtual std::optional<AddVideoChoice> askAddVideo(const QString& file, const VideoInfo& info, const FfmpegTools& tools,
                                                       const Document& doc, VideoInto into);
     virtual QString askSoundFile();
@@ -122,6 +129,10 @@ protected:
 private:
 
     template <typename T> void report(const T& result);
+    std::optional<GifInfo> readGif(const QString& file, const QString& title);
+    bool newFromGif(const QString& file);
+    // A GIF's pictures as the frames of a track of their own, as Add Video makes a video's (Doodlebold's GIF reader, no FFmpeg).
+    bool putInGif(Document* doc, const QString& file, const GifInfo& info, const AddVideoChoice& choice, VideoInto into);
     void playTick();
     void playTo(int beat);
     void syncSound();

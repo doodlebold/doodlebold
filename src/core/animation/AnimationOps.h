@@ -160,14 +160,11 @@ struct PictureTrack {
     bool follow = false;
     double fps = 12.0;
     std::optional<SoundClip> sound;  // the video's sound, added as a clip on a sound track of its own in the same edit
+    std::optional<bool> loop;        // a GIF's: whether the animation plays in a loop, set in the same edit
+    std::vector<int> holds;          // a GIF's: each picture's own hold in beats, in place of `step` (empty: `step` each)
 };
 EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, const std::function<QImage(int)>& picture,
                                 const FrameProgress& progress = {});
-// Open GIF, on a canvas being made (no tracks, no layers): its only track, named `name`, a frame for each of `holds`, frame i
-// holding picture(i) as its one raster layer, named as Add Video names them, for holds[i] beats. Each frame goes to the frame store
-// as it is made, as addPictureTrack's do, and is told to `progress` (Cancelled). TooManyLayers past the file's layer limit.
-EditResult<> picturesAsOnlyTrack(DocumentState& s, const QString& name, const QString& pictureName, const std::vector<int>& holds,
-                                 const std::function<QImage(int)>& picture, const FrameProgress& progress = {});
 // A file from before a video's pictures were frames, opened: each frame of its video's track gets its picture as a raster
 // layer at the bottom, at the video's opacity, named as Add Video names them; `picture(i)` gives picture i canvas-sized (null:
 // none, the frame left as it is). A frame left without layers gets an empty one to draw on, picture or not.

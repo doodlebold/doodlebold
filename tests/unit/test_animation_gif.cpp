@@ -50,23 +50,18 @@ QString written(const QTemporaryDir& dir, const QString& name, const GifTestFile
     return path;
 }
 
-// Each beat of an opened GIF's canvas, over clear, straight colours.
-std::vector<QImage> beats(const DocumentContent& content) {
-    std::vector<QImage> out;
-    for (int b = 0; b < content.state.animation.totalBeats(); ++b)
-        out.push_back(animation_ops::exportedBeatClear(content.state, b).convertToFormat(QImage::Format_ARGB32));
-    return out;
-}
-
-DocumentContent opened(const QString& path, GifTiming timing = GifTiming::OneFrameEach) {
+// Every picture of the GIF at `path` as Doodlebold's reader gives it, whole, straight colours.
+std::vector<QImage> pictures(const QString& path) {
     const auto info = readGifInfo(path);
     EXPECT_TRUE(info) << info.error().toStdString();
-    GifOpenChoice choice;
-    choice.timing = timing;
-    choice.fps = gifFrameRate(info.value());
-    auto content = gifContent(path, info.value(), choice);
-    EXPECT_TRUE(content);
-    return content.value();
+    std::vector<QImage> out;
+    GifPictureReader reader(path, info.value());
+    for (int i = 0; i < info.value().pictureCount(); ++i) {
+        const QImage p = reader.picture(i);
+        EXPECT_EQ(p.size(), info.value().size);
+        out.push_back(p.convertToFormat(QImage::Format_ARGB32));
+    }
+    return out;
 }
 
 }
@@ -85,25 +80,30 @@ TEST(AnimationGif, DelaysLoopAndSizeAreReadFromTheGif) {
     EXPECT_EQ(info.value().totalMs(), 700);
     EXPECT_EQ(info.value().loopCount, -1);
     EXPECT_TRUE(info.value().loops());
-    // The shortest delay is a beat: a longer picture is held for more of them.
+    EXPECT_DOUBLE_EQ(info.value().seconds(), 0.7);
+    // The shortest delay is a beat. At its rate the GIF's 0.7 s are 7 beats, a longer picture on more of them.
     EXPECT_DOUBLE_EQ(gifFrameRate(info.value()), 10.0);
-    EXPECT_EQ(gifHolds(info.value(), GifTiming::OwnDelays, 10.0), (std::vector<int>{1, 2, 1, 3}));
-    EXPECT_EQ(gifHolds(info.value(), GifTiming::OneFrameEach, 10.0), (std::vector<int>{1, 1, 1, 1}));
-    // At twice the rate each is held twice as long.
-    EXPECT_EQ(gifHolds(info.value(), GifTiming::OwnDelays, 20.0), (std::vector<int>{2, 4, 2, 6}));
+    EXPECT_EQ(gifBeatPictures(info.value(), 10.0), (std::vector<int>{0, 1, 1, 2, 3, 3, 3}));
+    EXPECT_EQ(gifPicturesSkipped(info.value(), 10.0), 0);
+    // Above it, the length kept: twice the beats, each picture on twice as many.
+    EXPECT_EQ(gifBeatPictures(info.value(), 20.0), (std::vector<int>{0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 3, 3, 3, 3}));
+    // Below it, as many beats as fit in 0.7 s, each the picture showing at its middle (0.1, 0.3 and 0.5 s): the first is skipped.
+    EXPECT_EQ(gifBeatPictures(info.value(), 5.0), (std::vector<int>{1, 2, 3}));
+    EXPECT_EQ(gifPicturesSkipped(info.value(), 5.0), 1);
 }
 
-TEST(AnimationGif, HoldsEndAtTheBeatNearestThePicturesEnd) {
+TEST(AnimationGif, EachBeatShowsThePictureShowingAtItsMiddle) {
     GifInfo info;
-    info.delaysMs = {100, 170, 100};  // ends at 1, 2.7 and 3.7 beats of 10 fps
-    EXPECT_EQ(gifHolds(info, GifTiming::OwnDelays, 10.0), (std::vector<int>{1, 2, 1}));
-    // A picture shorter than a beat still gets one, and the next ends no earlier than its own end.
-    info.delaysMs = {30, 30, 30, 100};
-    EXPECT_EQ(gifHolds(info, GifTiming::OwnDelays, 10.0), (std::vector<int>{1, 1, 1, 1}));
+    info.delaysMs = {100, 170, 100};  // pictures from 0, 0.1 and 0.27 s; 0.37 s in all: 3 beats of 10 fps, middles 0.05, 0.15, 0.25
+    EXPECT_EQ(gifBeatPictures(info, 10.0), (std::vector<int>{0, 1, 1}));
+    EXPECT_EQ(gifPicturesSkipped(info, 10.0), 1);
+    // Pictures shorter than a beat fall between the beats' middles.
+    info.delaysMs = {30, 30, 30, 100, 100};
+    EXPECT_EQ(gifBeatPictures(info, 10.0), (std::vector<int>{1, 3}));
     // Delays of 120 and 130 ms are 8 fps rounded to hundredths, and 40 and 50 ms 24 fps; a lone longer last delay is left out.
     info.delaysMs = {130, 120, 130, 120, 130, 120, 130, 120, 130, 120, 130, 130};
     EXPECT_DOUBLE_EQ(gifFrameRate(info), 8.0);
-    EXPECT_EQ(gifHolds(info, GifTiming::OwnDelays, 8.0), std::vector<int>(12, 1));
+    EXPECT_EQ(gifBeatPictures(info, 8.0), (std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}));
     info.delaysMs = {40, 40, 50, 40, 40, 300};
     EXPECT_DOUBLE_EQ(gifFrameRate(info), 24.0);
     // Delays all of one length keep the rate they make, whole or not.
@@ -118,6 +118,27 @@ TEST(AnimationGif, HoldsEndAtTheBeatNearestThePicturesEnd) {
     EXPECT_DOUBLE_EQ(gifFrameRate(info), Animation::kMaxFps);
     info.delaysMs = {5000};
     EXPECT_DOUBLE_EQ(gifFrameRate(info), Animation::kMinFps);
+}
+
+TEST(AnimationGif, APictureOnSeveralBeatsIsOneFrameHeldForThem) {
+    GifInfo info;
+    info.delaysMs = {100, 200, 100, 300};
+    const auto framesOf = [&](double fps) {
+        std::vector<std::pair<int, int>> out;  // picture, hold
+        for (const GifFrame& f : gifFrames(info, fps))
+            out.emplace_back(f.picture, f.hold);
+        return out;
+    };
+    // At its own rate the longer pictures are held; above it every picture is; below it one is skipped and none held.
+    EXPECT_EQ(framesOf(10.0), (std::vector<std::pair<int, int>>{{0, 1}, {1, 2}, {2, 1}, {3, 3}}));
+    EXPECT_EQ(framesOf(20.0), (std::vector<std::pair<int, int>>{{0, 2}, {1, 4}, {2, 2}, {3, 6}}));
+    EXPECT_EQ(framesOf(5.0), (std::vector<std::pair<int, int>>{{1, 1}, {2, 1}, {3, 1}}));
+    // A hold no longer than a hand-set one's longest: a picture of 20 s at 60 fps is split.
+    info.delaysMs = {20000};
+    const std::vector<GifFrame> split = gifFrames(info, 60.0);
+    ASSERT_EQ(split.size(), 2u);
+    EXPECT_EQ(split[0].hold, AnimationFrame::kMaxHold);
+    EXPECT_EQ(split[0].hold + split[1].hold, 1200);
 }
 
 TEST(AnimationGif, NoDelayAndAHundredthOfASecondReadAsATenth) {
@@ -141,36 +162,39 @@ TEST(AnimationGif, TheLoopCountIsQtsReading) {
     EXPECT_EQ(loopOf(3), 3);
 }
 
-TEST(AnimationGif, AGifOpensAsOneTrackWithAFrameForEachPicture) {
+TEST(AnimationGif, TheReaderGivesPicturesInOrderARepeatCostingNothing) {
     QTemporaryDir dir;
-    std::vector<GifTestPicture> pictures;
-    for (const int delay : {10, 20, 10})
-        pictures.push_back(test::filledPicture(kSide, kSide, Red, delay));
-    const QString path = written(dir, QStringLiteral("walk.gif"), fourByFour(pictures, std::nullopt));
-    const auto info = readGifInfo(path);
-    ASSERT_TRUE(info);
-    GifOpenChoice choice;
-    choice.fps = 10.0;
-    choice.loop = info.value().loops();
-    const auto made = gifContent(path, info.value(), choice);
-    ASSERT_TRUE(made);
-    const Animation& a = made.value().state.animation;
-    ASSERT_EQ(a.trackCount(), 1);
-    EXPECT_EQ(a.tracks[0].name, QStringLiteral("walk"));
-    ASSERT_EQ(a.tracks[0].frameCount(), 3);
-    EXPECT_EQ(a.tracks[0].holdOf(1), 2);
-    EXPECT_EQ(a.totalBeats(), 4);
-    EXPECT_DOUBLE_EQ(a.fps, 10.0);
-    EXPECT_FALSE(a.loop);
-    EXPECT_TRUE(a.view.timelineShown);
-    EXPECT_EQ(made.value().size(), QSize(kSide, kSide));
+    const QString path = written(dir, QStringLiteral("walk.gif"),
+                                 fourByFour({test::filledPicture(kSide, kSide, Red, 10), test::filledPicture(kSide, kSide, Green, 10),
+                                             test::filledPicture(kSide, kSide, Blue, 10)}));
+    const GifInfo info = readGifInfo(path).value();
+    GifPictureReader reader(path, info);
+    EXPECT_EQ(reader.picture(0).pixelColor(0, 0), kRed);
+    EXPECT_EQ(reader.picture(0).pixelColor(0, 0), kRed);
+    EXPECT_EQ(reader.picture(2).pixelColor(0, 0), kBlue);  // the one between read and passed
+    EXPECT_TRUE(reader.picture(3).isNull());
+}
 
-    // As a canvas: the first frame's one layer, named as Add Video names a picture's.
-    Document doc(made.value());
-    EXPECT_TRUE(doc.animation().isAnimation());
-    ASSERT_EQ(doc.layers().root().children.size(), 1u);
-    EXPECT_EQ(doc.layers().root().children[0].props.name, QStringLiteral("walk.gif · 1"));
-    EXPECT_EQ(doc.currentLayerId(), doc.layers().root().children[0].props.id);
+TEST(AnimationGif, TheEstimateIsReadFromTheGifsOwnPicturesAtEachSize) {
+    QTemporaryDir dir;
+    std::vector<GifTestPicture> noisy;
+    for (int k = 0; k < 4; ++k) {
+        GifTestPicture p = test::filledPicture(512, 256, Red, 10);
+        for (std::size_t i = 0; i < p.indices.size(); ++i)
+            p.indices[i] = std::uint8_t((i * 7 + i / 512 * 3 + std::size_t(k)) % 4);
+        noisy.push_back(p);
+    }
+    GifTestFile f = fourByFour(noisy);
+    f.width = 512;
+    f.height = 256;
+    const QString path = written(dir, QStringLiteral("noisy.gif"), f);
+    const GifInfo info = readGifInfo(path).value();
+    const FrameCosts costs = estimateGifFrameCosts(path, info, QSize(512, 256), {100, 50});
+    ASSERT_EQ(costs.jpeg.size(), 2u);
+    EXPECT_GT(costs.jpeg[0].storeBytes, 0.0);
+    EXPECT_GT(costs.jpeg[0].fileBytes, 0.0);
+    EXPECT_LT(costs.jpeg[1].storeBytes, costs.jpeg[0].storeBytes);  // read at half the size, scaled up: smoother, packs smaller
+    EXPECT_EQ(costs.lossless.size(), costs.jpeg.size());
 }
 
 TEST(AnimationGif, PartialPicturesAreComposedAndDisposedOf) {
@@ -182,7 +206,7 @@ TEST(AnimationGif, PartialPicturesAreComposedAndDisposedOf) {
     const QString path = written(dir, QStringLiteral("parts.gif"),
                                  fourByFour({test::filledPicture(kSide, kSide, Red, 10), patch(1, 1, 2, 2, Green, 2),
                                              patch(0, 0, 1, 1, Blue, 3), patch(3, 3, 1, 1, Blue, 1), lastPicture}));
-    const std::vector<QImage> b = beats(opened(path));
+    const std::vector<QImage> b = pictures(path);
     ASSERT_EQ(b.size(), 5u);
     EXPECT_EQ(b[1].pixelColor(1, 1), kGreen);
     EXPECT_EQ(b[1].pixelColor(0, 0), kRed);
@@ -205,7 +229,7 @@ TEST(AnimationGif, AnOpaqueGifClearsWhatIsDisposedOfAndWhatItsFirstPictureLeaves
     f.pictures[0] = test::filledPicture(8, 8, Red, 50);
     f.pictures[1] = patch(2, 2, 4, 4, Green, 2);
     f.pictures[2] = patch(7, 7, 1, 1, Blue, 1);
-    const std::vector<QImage> b = beats(opened(written(dir, QStringLiteral("disposal-difference.gif"), f)));
+    const std::vector<QImage> b = pictures(written(dir, QStringLiteral("disposal-difference.gif"), f));
     ASSERT_EQ(b.size(), 3u);
     EXPECT_EQ(b[1].pixelColor(4, 4), kGreen);
     EXPECT_EQ(qAlpha(b[2].pixel(4, 4)), 0);
@@ -214,7 +238,7 @@ TEST(AnimationGif, AnOpaqueGifClearsWhatIsDisposedOfAndWhatItsFirstPictureLeaves
 
     // A partial first picture with no clear colour: the rest of the canvas is clear, not the background colour.
     const std::vector<QImage> partial =
-        beats(opened(written(dir, QStringLiteral("partial.gif"), fourByFour({patch(0, 0, 2, 2, Green, 1), patch(3, 3, 1, 1, Blue, 1)}))));
+        pictures(written(dir, QStringLiteral("partial.gif"), fourByFour({patch(0, 0, 2, 2, Green, 1), patch(3, 3, 1, 1, Blue, 1)})));
     ASSERT_EQ(partial.size(), 2u);
     EXPECT_EQ(partial[0].pixelColor(1, 1), kGreen);
     EXPECT_EQ(qAlpha(partial[0].pixel(3, 0)), 0);
@@ -231,9 +255,7 @@ TEST(AnimationGif, AGifWithAClearColourClearsWhatIsDisposedOf) {
     const QString path = written(dir, QStringLiteral("clear.gif"), fourByFour({first, patch(3, 3, 1, 1, Blue, 1, White)}));
     // The canvas is the whole GIF's, not its first picture's.
     EXPECT_EQ(readGifInfo(path).value().size, QSize(kSide, kSide));
-    const DocumentContent content = opened(path);
-    EXPECT_EQ(content.size(), QSize(kSide, kSide));
-    const std::vector<QImage> b = beats(content);
+    const std::vector<QImage> b = pictures(path);
     ASSERT_EQ(b.size(), 2u);
     ASSERT_EQ(b[0].size(), QSize(kSide, kSide));
     EXPECT_EQ(b[0].pixelColor(0, 0), kGreen);
@@ -482,12 +504,11 @@ TEST(AnimationGif, AnExportOpensAgainAsTheSameAnimation) {
     ASSERT_TRUE(exportGif(*tools, planGifExport(state.animation, doc->size(), s), s, out, work.path(),
                           [&](int beat) { return animation_ops::exportedBeat(state, beat); }, {})
                     .ok);
-    const DocumentContent back = opened(out, GifTiming::OwnDelays);
-    const Animation& a = back.state.animation;
-    EXPECT_DOUBLE_EQ(a.fps, 10.0);
-    ASSERT_EQ(a.tracks[0].frameCount(), 3);
-    EXPECT_EQ(a.tracks[0].holdOf(1), 3);
-    EXPECT_EQ(a.totalBeats(), state.animation.totalBeats());
+    // At its own rate, the GIF read back is the animation's beats again: the held frame's picture on its three.
+    const GifInfo back = readGifInfo(out).value();
+    EXPECT_DOUBLE_EQ(gifFrameRate(back), 10.0);
+    EXPECT_EQ(gifBeatPictures(back, 10.0), (std::vector<int>{0, 1, 1, 1, 2}));
+    EXPECT_EQ(static_cast<int>(gifBeatPictures(back, 10.0).size()), state.animation.totalBeats());
 }
 
 TEST(AnimationGif, CancelStopsTheExportAndLeavesNoFile) {

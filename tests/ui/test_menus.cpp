@@ -109,7 +109,7 @@ TEST_F(MenuTest, TheMenuBarHoldsTheseMenus) {
 }
 
 TEST_F(MenuTest, TheMenusHoldExactlyWhatDoodleboldImplements) {
-    EXPECT_EQ(labels(menu("File")), (QStringList{"New…", "New from Clipboard", "New from Video…", "---", "Open…", "Open Recent", "---",
+    EXPECT_EQ(labels(menu("File")), (QStringList{"New…", "New from Clipboard", "New from File…", "---", "Open…", "Open Recent", "---",
                                                  "Save", "Save As…", "Export", "Timelapse", "---", "Close", "Quit"}));
     EXPECT_EQ(labels(menu("Edit")), (QStringList{"Undo", "Redo", "---", "Cut", "Copy", "Paste", "---", "Copy Selection Rectangle",
                                                  "Paste and Keep Selection", "---", "Options…"}));

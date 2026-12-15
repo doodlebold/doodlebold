@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <span>
 #include <utility>
 
 namespace doodlebold {
@@ -56,6 +57,26 @@ constexpr double kMsPerSecond = 1000.0;
 QTime timeOfMs(int ms) {
     return QTime::fromMSecsSinceStartOfDay(ms);
 }
+
+// As long as the estimate it stands for, so the dialog, fitted to its text, keeps its height when the estimate comes (on 1366 × 768
+// at 150 % it takes 694 px of the 720).
+QString workingOutText() {
+    return QCoreApplication::translate("AddVideoDialog", "Working out the disk space the frames will take while you work, until the "
+                                                         "canvas is saved, and in its saved file …");
+}
+
+// Bytes: a size with as many characters as any the estimate shows ("1,023.9 GiB": four digits, a separator and a decimal), for the
+// summary's least height.
+constexpr qint64 kLongestSizeBytes = 1023LL * 1024 * 1024 * 1024 + 900LL * 1024 * 1024 * 1024 / 1000;
+
+// A row's widgets kept (the dialog's choices read them) but not shown: the row isn't added.
+void hideRow(QLayout* row) {
+    for (int i = 0; i < row->count(); ++i)
+        if (QWidget* w = row->itemAt(i)->widget())
+            w->hide();
+    delete row;
+}
+
 }
 
 int AddVideoChoice::startBeat(const Animation& animation) const {
@@ -68,12 +89,12 @@ int AddVideoChoice::startBeat(const Animation& animation) const {
 }
 
 AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, const Animation& animation, const QSize& canvas,
-                               QWidget* parent, FrameCosts estimate, VideoInto into)
-    : QDialog(parent), m_info(info), m_estimate(std::move(estimate)), m_frames(animation.frameCount()), m_fps(animation.fps),
-      m_currentFrame(animation.currentFrame()) {
+                               QWidget* parent, FrameCosts estimate, VideoInto into, const GifInfo* gif)
+    : QDialog(parent), m_info(info), m_gif(gif ? std::optional(*gif) : std::nullopt), m_newCanvas(into == VideoInto::NewCanvas),
+      m_estimate(std::move(estimate)), m_frames(animation.frameCount()), m_fps(animation.fps), m_currentFrame(animation.currentFrame()) {
     setObjectName(QStringLiteral("addVideoDialog"));
-    const bool newCanvas = into == VideoInto::NewCanvas;
-    const QString name = newCanvas ? tr("New from Video") : tr("Add Video");  // the command it was opened by
+    const bool newCanvas = m_newCanvas;
+    const QString name = newCanvas ? tr("New from File") : tr("Add Video");  // the command it was opened by
     setWindowTitle(name);
     auto* layout = new QVBoxLayout(this);
     layout->setSpacing(Theme::comfortable::kSectionGap);
@@ -81,13 +102,24 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     auto* title = new QLabel(name, this);
     title->setFont(Theme::font(Theme::TextRole::Title));
     const QString sound = info.hasSound ? tr("with sound") : tr("no sound");
-    auto* about = new QLabel(tr("<b>%1</b> · %2 × %3 · %4 s · %5 fps · %6.")
-                                 .arg(fileName.toHtmlEscaped())
-                                 .arg(info.size.width())
-                                 .arg(info.size.height())
-                                 .arg(info.seconds, 0, 'f', 1)
-                                 .arg(rateText(info.fps), sound),
+    const QString loops = !gif                  ? QString()
+                          : gif->loopCount < 0  ? tr("loops forever")
+                          : gif->loopCount == 0 ? tr("plays once")
+                                                : tr("plays %n times", nullptr, gif->loopCount + 1);  // n repeats after the first
+    auto* about = new QLabel(gif ? tr("<b>%1</b> · %2 × %3 · %n pictures · %4 s · %5 fps · %6", nullptr, gif->pictureCount())
+                                       .arg(fileName.toHtmlEscaped())
+                                       .arg(info.size.width())
+                                       .arg(info.size.height())
+                                       .arg(info.seconds, 0, 'f', 1)
+                                       .arg(rateText(info.fps), loops)
+                                 : tr("<b>%1</b> · %2 × %3 · %4 s · %5 fps · %6.")
+                                       .arg(fileName.toHtmlEscaped())
+                                       .arg(info.size.width())
+                                       .arg(info.size.height())
+                                       .arg(info.seconds, 0, 'f', 1)
+                                       .arg(rateText(info.fps), sound),
                              this);
+    about->setObjectName(QStringLiteral("videoAbout"));
     about->setWordWrap(true);
     layout->addWidget(title);
     layout->addWidget(about);
@@ -136,7 +168,8 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     auto* rates = new QHBoxLayout;
     rates->setSpacing(Theme::kSpace1);  // the rates are one segmented choice, closer than separate controls
     int id = 0;
-    for (double fps : kRates) {
+    const std::span<const double> offered = gif ? std::span<const double>(kGifRates) : std::span<const double>(kRates);
+    for (double fps : offered) {
         auto* b = choiceButton(rateText(fps), QStringLiteral("videoRate%1").arg(rateText(fps)), this);
         b->setProperty("fps", fps);
         m_rates->addButton(b, id++);
@@ -145,7 +178,8 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     // The video's own rate, within the timeline's: New from Video starts at it, so a 120 fps video's is 60, or its pictures would
     // be read at 120 a second for a timeline that plays 60, at half speed.
     const double sourceRate = std::clamp(info.fps, Animation::kMinFps, Animation::kMaxFps);
-    m_source = choiceButton(tr("Source %1").arg(rateText(sourceRate)), QStringLiteral("videoRateSource"), this);
+    m_source = choiceButton(gif ? tr("GIF's own %1").arg(rateText(sourceRate)) : tr("Source %1").arg(rateText(sourceRate)),
+                            QStringLiteral("videoRateSource"), this);
     m_source->setProperty("fps", sourceRate);
     if (sourceRate != info.fps)
         m_source->setToolTip(components::tipHtml(m_source->text(), {},
@@ -223,7 +257,11 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     spliceRow->addWidget(new QLabel(tr("to"), this));
     spliceRow->addWidget(m_spliceEnd);
     spliceRow->addStretch(1);
-    addRow(tr("Splice"), spliceRow);
+    // A GIF is taken whole (its pictures aren't cut by time): no Splice, no Sound, no Frame cache.
+    if (gif)
+        hideRow(spliceRow);
+    else
+        addRow(tr("Splice"), spliceRow);
 
     const QSize fit = fittedSize(info.size, canvas);
     const QString fitted = fit == info.size ? tr("The video's own size; the canvas keeps its size.")
@@ -252,7 +290,10 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     opacityRow->addWidget(m_opacity);
     opacityRow->addWidget(m_opacityText);
     opacityRow->addStretch(1);
-    addRow(tr("Opacity"), opacityRow);
+    if (gif && newCanvas)
+        hideRow(opacityRow);  // a new canvas of a GIF shows it as it is
+    else
+        addRow(tr("Opacity"), opacityRow);
 
     m_sound = new QCheckBox(tr("Keep the video's sound as a sound lane"), this);
     m_sound->setObjectName(QStringLiteral("videoKeepSound"));
@@ -260,7 +301,18 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     m_sound->setEnabled(info.hasSound);
     auto* soundRow = new QHBoxLayout;
     soundRow->addWidget(m_sound);
-    addRow(tr("Sound"), soundRow);
+    if (gif)
+        hideRow(soundRow);
+    else
+        addRow(tr("Sound"), soundRow);
+    if (gif && newCanvas) {
+        m_loop = new QCheckBox(gif->loops() ? tr("Play in a loop, as the GIF does") : tr("Play in a loop"), this);
+        m_loop->setObjectName(QStringLiteral("videoLoop"));
+        m_loop->setChecked(gif->loops());
+        auto* loopRow = new QHBoxLayout;
+        loopRow->addWidget(m_loop);
+        addRow(tr("Loop"), loopRow);
+    }
 
     m_jpeg = choiceButton(tr("JPEG"), QStringLiteral("videoCacheJpeg"), this);
     m_lossless = choiceButton(tr("Lossless"), QStringLiteral("videoCacheLossless"), this);
@@ -277,7 +329,10 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     cacheRow->addWidget(m_jpeg);
     cacheRow->addWidget(m_lossless);
     cacheRow->addStretch(1);
-    addRow(tr("Frame cache"), cacheRow);
+    if (gif)
+        hideRow(cacheRow);
+    else
+        addRow(tr("Frame cache"), cacheRow);
     layout->addLayout(form);
 
     m_summary = new QLabel(this);
@@ -286,7 +341,7 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     layout->addWidget(m_summary);
 
     auto* buttons = new QDialogButtonBox(this);
-    QPushButton* add = buttons->addButton(tr("Add Video"), QDialogButtonBox::AcceptRole);
+    QPushButton* add = buttons->addButton(newCanvas ? tr("Create") : tr("Add Video"), QDialogButtonBox::AcceptRole);
     add->setObjectName(QStringLiteral("addVideoButton"));
     add->setDefault(true);
     buttons->addButton(QDialogButtonBox::Cancel);
@@ -310,11 +365,11 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
     connect(m_opacity, &QSlider::valueChanged, this, &AddVideoDialog::update);
     connect(m_addAt, &QComboBox::currentIndexChanged, this, &AddVideoDialog::update);  // the frame field shows only for Frame
     connect(m_lossless, &QAbstractButton::toggled, this, &AddVideoDialog::update);  // the estimate is for the pictures cached
-    update();
-    // Not to be stretched (feedback: "it should not be able to be stretched"): its width fixed, its height its contents'
-    // at that width (fitHeight, again whenever the summary's text changes).
+    // Not to be stretched (feedback: "it should not be able to be stretched"): its width fixed, its height its contents' at that
+    // width. The summary keeps the height of its longest text, so the dialog never changes size as choices change (round 4).
     setFixedWidth(kAddVideoWidth);
-    fitHeight();
+    reserveSummaryHeight();
+    update();
 }
 
 // A segmented choice of `choices`, the first chosen, each button named `name` and its value with its explanation as its tip; the
@@ -335,6 +390,47 @@ QButtonGroup* AddVideoDialog::choiceRow(const QString& name, const std::vector<C
 void AddVideoDialog::fitHeight() {
     ensurePolished();  // the style sheet's control heights first, or the height is measured short
     setFixedHeight(layout()->totalHeightForWidth(kAddVideoWidth));
+}
+
+// `frames` at `fps` and how they are read: for a GIF, how long its frames are held where some are held, its length, and the
+// `skipped` pictures no frame shows.
+QString AddVideoDialog::framesText(int frames, double fps, int skipped, int leastHold, int mostHold, bool fitted) const {
+    QString text;
+    if (m_gif) {
+        text = tr("<b>%n frames</b> at %1 fps", nullptr, frames).arg(rateText(fps));
+        if (mostHold > 1)
+            text += leastHold == mostHold ? tr(", held %n beats each", nullptr, mostHold) : tr(", held %1 to %2 beats").arg(leastHold).arg(mostHold);
+        text += tr(", %1 s as the GIF plays").arg(QString::number(m_info.seconds, 'f', 1));
+        text += skipped > 0 ? tr("; %n of its %1 pictures are skipped.", nullptr, skipped).arg(m_gif->pictureCount()) : tr(".");
+    } else {
+        text = tr("<b>%n frames</b> at %1 fps.", nullptr, frames).arg(rateText(fps));
+    }
+    if (fitted)
+        text += QLatin1Char(' ') + (m_gif ? tr("The GIF is sampled at your animation's rate.") : tr("The video is sampled at your animation's rate."));
+    return text;
+}
+
+// The summary's least height: that of the longest text it can show at the dialog's width, with the most frames (the highest
+// rate), pictures skipped, Fit's sentence and the estimate's longest wording, so no choice makes the dialog grow or shrink.
+void AddVideoDialog::reserveSummaryHeight() {
+    ensurePolished();
+    const QMargins margins = layout()->contentsMargins();
+    const int width = kAddVideoWidth - margins.left() - margins.right();
+    VideoReference whole;
+    whole.seconds = m_info.seconds;
+    whole.fps = Animation::kMaxFps;
+    // Most digits: the frames at the highest rate, holds of one to the longest, and all but one picture skipped (a GIF's clauses).
+    const QString longest = framesText(whole.pictureCount(), Animation::kMaxFps, m_gif ? m_gif->pictureCount() - 1 : 0, 1,
+                                       m_gif ? AnimationFrame::kMaxHold : 1, !m_newCanvas);
+    // A size as long as any it shows: four digits and a decimal.
+    const QString largest = locale().formattedDataSize(kLongestSizeBytes);
+    const QString estimates[] = {workingOutText(), estimateSentence(largest, largest)};
+    int height = 0;
+    for (const QString& estimate : estimates) {
+        m_summary->setText(longest + QLatin1Char(' ') + estimate);
+        height = std::max(height, m_summary->heightForWidth(width));
+    }
+    m_summary->setMinimumHeight(height);
 }
 
 void AddVideoDialog::setFollow(bool follow) {
@@ -398,10 +494,13 @@ AddVideoChoice AddVideoDialog::choice() const {
     c.keepSound = m_sound->isEnabled() && m_sound->isChecked();
     c.lossless = m_lossless->isChecked();
     c.scale = m_scales->checkedId();
+    c.loop = m_loop ? m_loop->isChecked() : true;
     return c;
 }
 
 int AddVideoDialog::pictureCount() const {
+    if (m_gif)
+        return static_cast<int>(gifFrames(*m_gif, choice().fps).size());  // a picture held over several beats is one frame
     VideoReference v;
     v.seconds = choice().end - choice().start;
     v.fps = choice().fps;
@@ -435,18 +534,19 @@ bool AddVideoDialog::estimating() const {
 
 // What the frames are estimated to take on disk at the chosen size and pictures, or nothing without an estimate.
 QString AddVideoDialog::estimateText() const {
-    // As long as the estimate it stands for, so the dialog, fitted to its text, keeps its height when the estimate comes (on
-    // 1366 × 768 at 150 % it takes 694 px of the 720).
     if (m_estimating)
-        return tr("Working out the disk space the frames will take while you work, until the canvas is saved, and in its saved file …");
+        return workingOutText();
     const std::vector<FrameCost>& costs = m_lossless->isChecked() ? m_estimate.lossless : m_estimate.jpeg;
     const auto at = std::ranges::find(kScales, choice().scale);
     if (costs.size() != std::size(kScales) || at == std::end(kScales))
         return {};
     const FrameCost& cost = costs[std::size_t(at - std::begin(kScales))];
     const auto size = [&](double perFrame) { return locale().formattedDataSize(qint64(perFrame * pictureCount())); };
-    return tr("About %1 of disk space while you work, until the canvas is saved, and at most %2 in its saved file.")
-        .arg(size(cost.storeBytes), size(cost.fileBytes));
+    return estimateSentence(size(cost.storeBytes), size(cost.fileBytes));
+}
+
+QString AddVideoDialog::estimateSentence(const QString& whileWorking, const QString& inFile) const {
+    return tr("About %1 of disk space while you work, until the canvas is saved, and at most %2 in its saved file.").arg(whileWorking, inFile);
 }
 
 QString AddVideoDialog::summary() const {
@@ -464,9 +564,17 @@ void AddVideoDialog::update() {
         m_addAtFrame->setVisible(atFrame);
         m_addAtOf->setVisible(atFrame);
     }
-    QString frames = tr("<b>%n frames</b> at %1 fps.", nullptr, pictureCount()).arg(rateText(choice().fps));
-    if (!follow)
-        frames += QLatin1Char(' ') + tr("The video is sampled at your animation's rate.");
+    int leastHold = 1, mostHold = 1;
+    if (m_gif) {
+        const std::vector<GifFrame> held = gifFrames(*m_gif, choice().fps);
+        const auto [least, most] = std::ranges::minmax_element(held, {}, &GifFrame::hold);
+        if (least != held.end()) {
+            leastHold = least->hold;
+            mostHold = most->hold;
+        }
+    }
+    const QString frames = framesText(pictureCount(), choice().fps, m_gif ? gifPicturesSkipped(*m_gif, choice().fps) : 0, leastHold,
+                                      mostHold, !follow);
     const QString estimate = estimateText();
     m_summary->setText(estimate.isEmpty() ? frames : frames + QLatin1Char(' ') + estimate);
     if (layout())
@@ -574,8 +682,6 @@ namespace {
 
 // Decimals a GIF dialog's rate takes: a video's 23.976 fps, as the timeline's rate field.
 constexpr int kRateDecimals = 3;
-// Two rates within this, fps, are one: the rate field's last decimal.
-constexpr double kSameRateFps = 1e-3;
 
 // A rate field showing its rate as the timeline's does: "10 fps", "23.976 fps", no zeros after the point.
 class RateField : public QDoubleSpinBox {
@@ -628,91 +734,6 @@ QString secondsText(double seconds) {
     return QString::number(seconds, 'f', 1);
 }
 
-}
-
-OpenGifDialog::OpenGifDialog(const QString& fileName, const GifInfo& info, QWidget* parent)
-    : QDialog(parent), m_info(info), m_gifRate(gifFrameRate(info)) {
-    setObjectName(QStringLiteral("openGifDialog"));
-    setWindowTitle(tr("Open GIF"));
-    QVBoxLayout* layout = nullptr;
-    QGridLayout* grid = fieldGrid(this, layout);
-    addTitle(this, layout, tr("Open GIF"));
-    const QString loops = info.loopCount < 0   ? tr("loops forever")
-                          : info.loopCount == 0 ? tr("plays once")
-                                                : tr("plays %n times", nullptr, info.loopCount + 1);  // n repeats after the first
-    auto* about = new QLabel(tr("<b>%1</b> · %2 × %3 · %n pictures · %4 s · %5", nullptr, info.pictureCount())
-                                 .arg(fileName.toHtmlEscaped())
-                                 .arg(info.size.width())
-                                 .arg(info.size.height())
-                                 .arg(secondsText(info.totalMs() / kMsPerSecond), loops),
-                             this);
-    about->setObjectName(QStringLiteral("gifAbout"));
-    about->setWordWrap(true);
-    layout->insertWidget(1, about);
-
-    auto* timing = new QHBoxLayout;
-    m_timing = segmented(this, timing, {{tr("The GIF's own"), QStringLiteral("gifTimingOwn")},
-                                        {tr("One frame each"), QStringLiteral("gifTimingEach")}});
-    timing->addStretch(1);
-    int row = grid->rowCount();
-    grid->addWidget(components::mutedLabel(tr("Timing")), row, 0);
-    grid->addLayout(timing, row, 1);
-    m_timingNote = components::mutedLabel({}, this);
-    m_timingNote->setObjectName(QStringLiteral("gifTimingNote"));
-    grid->addWidget(m_timingNote, row + 1, 1);
-
-    m_rate = new RateField(Animation::kMaxFps, m_gifRate, this);
-    m_rate->setObjectName(QStringLiteral("gifRate"));
-    m_rateNote = components::mutedLabel(tr("from its shortest delay"), this);
-    auto* rateRow = new QHBoxLayout;
-    rateRow->setSpacing(Theme::comfortable::kLabelGap);
-    rateRow->addWidget(m_rate);
-    rateRow->addWidget(m_rateNote);
-    rateRow->addStretch(1);
-    row = grid->rowCount();
-    grid->addWidget(components::mutedLabel(tr("Frame rate")), row, 0);
-    grid->addLayout(rateRow, row, 1);
-
-    m_loop = new QCheckBox(info.loops() ? tr("Play in a loop, as the GIF does") : tr("Play in a loop"), this);
-    m_loop->setObjectName(QStringLiteral("gifLoop"));
-    m_loop->setChecked(info.loops());
-    addField(grid, tr("Loop"), m_loop);
-
-    m_summary = new QLabel(this);
-    m_summary->setObjectName(QStringLiteral("gifSummary"));
-    m_summary->setWordWrap(true);
-    layout->addWidget(m_summary);
-    addButtons(this, layout, tr("Open"));
-
-    connect(m_timing, &QButtonGroup::idClicked, this, &OpenGifDialog::update);
-    connect(m_rate, &QDoubleSpinBox::valueChanged, this, &OpenGifDialog::update);
-    update();
-}
-
-GifOpenChoice OpenGifDialog::choice() const {
-    GifOpenChoice c;
-    c.timing = m_timing->checkedId() == 0 ? GifTiming::OwnDelays : GifTiming::OneFrameEach;
-    c.fps = m_rate->value();
-    c.loop = m_loop->isChecked();
-    return c;
-}
-
-void OpenGifDialog::setTiming(GifTiming timing) {
-    m_timing->button(timing == GifTiming::OwnDelays ? 0 : 1)->setChecked(true);
-    update();
-}
-
-QString OpenGifDialog::summary() const {
-    return m_summary->text();
-}
-
-void OpenGifDialog::update() {
-    const GifOpenChoice c = choice();
-    m_timingNote->setText(c.timing == GifTiming::OwnDelays
-                              ? tr("At %1 fps; a picture shown longer is held for more frames.").arg(rateText(c.fps))
-                              : tr("Every picture is one frame at %1 fps; the GIF's delays aren't kept.").arg(rateText(c.fps)));
-    m_rateNote->setVisible(std::abs(c.fps - m_gifRate) < kSameRateFps);
-    m_summary->setText(tr("<b>%n frames</b> on one track, each a layer of the whole picture.", nullptr, m_info.pictureCount()));
 }
 
 ExportGifDialog::ExportGifDialog(const Animation& animation, const QSize& canvas, QWidget* parent)
