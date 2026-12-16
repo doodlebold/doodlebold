@@ -33,7 +33,8 @@ protected:
         QStandardPaths::setTestModeEnabled(true);
         test::applyTheme();
         window = std::make_unique<MainWindow>();
-        window->resize(test::px(1400), test::px(900));
+        // The window's opening size (MainWindow's kOpeningWidth): the quick bar on one row with the menus at every UI size.
+        window->resize(test::px(1440), test::px(900));
         window->newDocument();
         window->show();
         for (int i = 0; i < 5; ++i) {
