@@ -72,6 +72,8 @@ EditResult<LayerId> duplicate(DocumentState& s, LayerId id) {
     LayerNode copy = *src;  // shares tiles until either side is painted
     reassignIds(s.layers, copy);
     copy.props.name = src->props.name + tr(" copy");
+    if (const qsizetype over = copy.props.name.size() - kMaxLayerNameLength; over > 0)
+        copy.props.name = src->props.name.left(src->props.name.size() - over).trimmed() + tr(" copy");
     const LayerId parent = s.layers.parentOf(id)->props.id;
     s.current = s.layers.insert(std::move(copy), parent, s.layers.indexOf(id) + 1);
     return s.current;
@@ -561,6 +563,8 @@ EditResult<> setProps(DocumentState& s, LayerId id, const LayerProps& props) {
     LayerProps p = props;
     p.id = id;
     p.kind = n->props.kind;
+    if (p.name != n->props.name)  // a rename; a name saved longer stays while other properties change
+        p.name = p.name.left(kMaxLayerNameLength).trimmed();
     p.opacity = std::clamp(p.opacity, 0, 100);
     if (!n->isFolder() && p.mode == BlendMode::PassThrough)
         p.mode = BlendMode::Normal;

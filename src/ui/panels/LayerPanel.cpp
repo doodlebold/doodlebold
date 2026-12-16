@@ -194,6 +194,13 @@ public:
         p->restore();
     }
 
+    QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        QWidget* editor = QStyledItemDelegate::createEditor(parent, option, index);
+        if (auto* edit = qobject_cast<QLineEdit*>(editor))
+            edit->setMaxLength(kMaxLayerNameLength);
+        return editor;
+    }
+
     void setEditorData(QWidget* editor, const QModelIndex& index) const override {
         QStyledItemDelegate::setEditorData(editor, index);
         if (auto* edit = qobject_cast<QLineEdit*>(editor))
