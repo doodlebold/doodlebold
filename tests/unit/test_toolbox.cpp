@@ -248,11 +248,13 @@ TEST_F(ToolBoxTest, InitializeKeepsTheName) {
 }
 
 TEST_F(ToolBoxTest, MoveToEmptyCellAndSwap) {
+    // The tray's last cell, empty whatever the default tool count; a fixed spare(n) runs past the end when tools are added.
+    const SlotRef empty{0, int(tools.group(0).cells.size()) - 1};
     ASSERT_TRUE(tools.selectSlot(kWater).ok());
-    ASSERT_TRUE(tools.moveSlot(kWater, spare(3)).ok());
+    ASSERT_TRUE(tools.moveSlot(kWater, empty).ok());
     EXPECT_EQ(tools.slot(kWater), nullptr);
-    EXPECT_EQ(tools.slot(spare(3))->type(), ToolType::WaterColor);
-    EXPECT_EQ(tools.currentSlot(), spare(3));
+    EXPECT_EQ(tools.slot(empty)->type(), ToolType::WaterColor);
+    EXPECT_EQ(tools.currentSlot(), empty);
     EXPECT_EQ(tools.settings().tool, ToolType::WaterColor);
 
     ASSERT_TRUE(tools.moveSlot(kPencil, kBrush).ok());
