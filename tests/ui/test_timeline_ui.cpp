@@ -254,6 +254,28 @@ TEST_F(TimelineUiTest, ShowTimelineOpensBelow) {
     EXPECT_FALSE(show->isChecked());
 }
 
+// With no canvas open there is no timeline to show, so Show Timeline is greyed out, Shift+T with it; its check mark still
+// follows the canvas's timeline as canvases close and open.
+TEST_F(TimelineUiTest, ShowTimelineNeedsACanvas) {
+    QAction* show = command("canvas.showTimeline");
+    EXPECT_TRUE(show->isEnabled());
+    showTimeline();
+    ASSERT_TRUE(show->isChecked());
+    ASSERT_TRUE(window->tabs()->requestCloseTab(0));
+    settle();
+    ASSERT_EQ(window->tabs()->currentDocument(), nullptr);
+    EXPECT_FALSE(show->isEnabled());
+    EXPECT_FALSE(show->isChecked()) << "no canvas, no timeline shown";
+    window->newDocument();
+    settle();
+    EXPECT_TRUE(show->isEnabled());
+    EXPECT_FALSE(show->isChecked()) << "a new canvas starts with its timeline closed";
+    show->trigger();
+    settle();
+    EXPECT_TRUE(show->isChecked());
+    EXPECT_TRUE(card()->isVisible());
+}
+
 TEST_F(TimelineUiTest, FrameCommandsHaveKeys) {
     EXPECT_EQ(command("canvas.newFrame")->shortcut(), QKeySequence(QStringLiteral("Shift+N")));
     EXPECT_FALSE(command("canvas.deleteFrame")->isEnabled());
