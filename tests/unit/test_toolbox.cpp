@@ -21,10 +21,10 @@ using doodlebold::test::SignalCounter;
 
 namespace {
 
-// The Bucket sits where the Blur was, and the Blur comes after the Clone Stamp.
-constexpr SlotRef kPencil{0, 0}, kBrush{0, 1}, kWater{0, 2}, kMarker{0, 3}, kEraser{0, 4}, kBucket{0, 5}, kPixelPen{0, 7}, kClone{0, 8},
-    kBlur{0, 9}, kFirstEmpty{0, 10};
-constexpr int kBasicTools = 10;
+// The Bucket sits where the Blur was, and the Blur comes after the Clone Stamp; the Selection Pen and Eraser end the group.
+constexpr SlotRef kPencil{0, 0}, kBrush{0, 1}, kWater{0, 2}, kMarker{0, 3}, kEraser{0, 4}, kBucket{0, 5}, kPixelPen{0, 7},
+    kBlur{0, 9}, kSelectionPen{0, 10}, kSelectionEraser{0, 11}, kFirstEmpty{0, 12};
+constexpr int kBasicTools = 12;
 
 class ToolBoxTest : public testing::Test {
 protected:
@@ -58,8 +58,10 @@ TEST_F(ToolBoxTest, DefaultSetHasBasicAndCustomGroups) {
     EXPECT_EQ(tools.group(0).name, "Basic");
     EXPECT_EQ(tools.group(1).name, "Custom");
     EXPECT_EQ(names(tools, 0), (std::vector<QString>{"Pencil", "Brush", "Water Color", "Marker", "Eraser", "Bucket", "Smudge",
-                                                     "Pixel Art Pen", "Clone Stamp", "Blur"}));
+                                                     "Pixel Art Pen", "Clone Stamp", "Blur", "Selection Pen", "Selection Eraser"}));
     EXPECT_EQ(tools.slot(kBucket)->type(), ToolType::Bucket);
+    EXPECT_EQ(tools.slot(kSelectionPen)->type(), ToolType::SelectionPen);
+    EXPECT_EQ(tools.slot(kSelectionEraser)->type(), ToolType::SelectionEraser);
     EXPECT_TRUE(names(tools, 1).empty());
     EXPECT_EQ(tools.currentSlot(), kPencil);
     EXPECT_EQ(tools.settings(), defaultSettings(ToolType::Pencil));
@@ -176,7 +178,7 @@ TEST_F(ToolBoxTest, DuplicateFillsNextCell) {
     EXPECT_TRUE(tools.slot(copy.value())->reserved.has_value());
     EXPECT_NE(tools.slot(copy.value())->name, tools.slot(kBrush)->name);
     EXPECT_EQ(tools.currentSlot(), kBrush);
-    EXPECT_EQ(tools.duplicateSlot({0, 12}).error(), ToolBoxError::SlotEmpty);
+    EXPECT_EQ(tools.duplicateSlot({0, kFirstEmpty.index + 1}).error(), ToolBoxError::SlotEmpty);
 }
 
 TEST_F(ToolBoxTest, DeleteMovesToNeighbour) {
@@ -188,7 +190,10 @@ TEST_F(ToolBoxTest, DeleteMovesToNeighbour) {
 
     ASSERT_TRUE(tools.selectSlot(kBlur).ok());
     ASSERT_TRUE(tools.deleteSlot(kBlur).ok());
-    EXPECT_EQ(tools.currentSlot(), kClone);
+    EXPECT_EQ(tools.currentSlot(), kSelectionPen);
+    ASSERT_TRUE(tools.selectSlot(kSelectionEraser).ok());
+    ASSERT_TRUE(tools.deleteSlot(kSelectionEraser).ok());
+    EXPECT_EQ(tools.currentSlot(), kSelectionPen) << "the last tool's neighbour before it";
 }
 
 TEST_F(ToolBoxTest, DeletingOtherKeepsCurrent) {

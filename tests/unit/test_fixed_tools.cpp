@@ -59,13 +59,16 @@ TEST(FixedTools, KeyReturnsBeforeCycling) {
 
 TEST(FixedTools, SelectOrCreateAdds) {
     ToolBox tools;
+    ASSERT_TRUE(tools.selectToolOfType(ToolType::SelectionPen));  // one of the default tools: taken out for this
+    ASSERT_TRUE(tools.deleteSlot(tools.currentSlot()).ok());
+    const int count = tools.toolCount();
     EXPECT_FALSE(tools.selectToolOfType(ToolType::SelectionPen));
     tools.selectOrCreateToolOfType(ToolType::SelectionPen);
     EXPECT_EQ(tools.currentTool().type(), ToolType::SelectionPen);
-    EXPECT_EQ(tools.toolCount(), 11);
+    EXPECT_EQ(tools.toolCount(), count + 1);
     tools.selectToolOfType(ToolType::Pencil);
     tools.selectOrCreateToolOfType(ToolType::SelectionPen);
-    EXPECT_EQ(tools.toolCount(), 11);
+    EXPECT_EQ(tools.toolCount(), count + 1);
     EXPECT_EQ(tools.currentTool().type(), ToolType::SelectionPen);
 }
 

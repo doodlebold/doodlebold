@@ -16,6 +16,7 @@
 #include <QAbstractSpinBox>
 #include <QContextMenuEvent>
 #include <QDialog>
+#include <QIcon>
 #include <QDateTime>
 #include <QKeyEvent>
 #include <QMenuBar>
@@ -723,6 +724,12 @@ bool FrameStrip::event(QEvent* event) {
             return true;
         }
     }
+    if (event->type() == QEvent::Show)
+        refreshPencil();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    if (event->type() == QEvent::DevicePixelRatioChange)
+        refreshPencil();  // another display scale, or the window moved to a screen of another
+#endif
     return QWidget::event(event);
 }
 
@@ -1427,6 +1434,8 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
         p.setPen(QColor::fromRgba(kChipText));
         p.drawText(badge, Qt::AlignCenter, text);
     }
+    if (current && r.width() >= kBadgeLeastCell)
+        paintPencilChip(p, r);
     if (current || selected || (shown && trackCount() > 1)) {
         p.setBrush(Qt::NoBrush);
         const QColor ink = Theme::color(current ? Token::AccentHover : selected ? Token::Accent : Token::BorderStrong);
@@ -1435,6 +1444,27 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
         const double in = border / 2;
         p.drawRoundedRect(QRectF(r).adjusted(in, in, -in, -in), Theme::kRadiusXs, Theme::kRadiusXs);
     }
+}
+
+// The frame on the canvas: a pencil on a dark chip in its thumbnail's top-right corner, inside its outline, with one frame
+// selected or several. On a short cell (a small Height) it can cover the ×N chip of a hold; it is drawn over it.
+void FrameStrip::paintPencilChip(QPainter& p, const QRect& r) const {
+    const QRect chip(r.right() - kPencilInset - kPencilChip + 1, r.top() + kPencilInset, kPencilChip, kPencilChip);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor::fromRgba(kChipGround));
+    p.drawRoundedRect(chip, Theme::kRadiusXs, Theme::kRadiusXs);
+    QRect icon(QPoint(0, 0), m_pencil.deviceIndependentSize().toSize());
+    icon.moveCenter(chip.center());
+    p.drawPixmap(icon, m_pencil);
+}
+
+// The pencil chip's icon, made on showing and when the pixel ratio changes, not in a paint; again only when the pixel ratio or
+// the UI size differs from what it was made at.
+void FrameStrip::refreshPencil() {
+    const QSize size(Theme::kIconSm, Theme::kIconSm);
+    if (!m_pencil.isNull() && m_pencil.devicePixelRatio() == devicePixelRatioF() && m_pencil.deviceIndependentSize().toSize() == size)
+        return;
+    m_pencil = QIcon(QStringLiteral(":/icons/tool-pencil.svg")).pixmap(size, devicePixelRatioF());
 }
 
 // Chosen frames' borders as the canvas's marching ants: half of kAntPeriod on, half off, moved on by the phase. Qt measures dashes

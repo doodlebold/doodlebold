@@ -57,9 +57,12 @@ using doodlebold::test::SignalCounter;
 
 namespace {
 
-// The Bucket sits where the Blur was, and the Blur comes after the Clone Stamp; the first empty cell is 10.
+// The Bucket sits where the Blur was, and the Blur comes after the Clone Stamp; the Selection Pen and Eraser end the group, and
+// the first empty cell is kFirstEmpty, after the kBasicTools default tools.
 constexpr SlotRef kPencil{0, 0}, kBrush{0, 1}, kWater{0, 2}, kMarker{0, 3}, kEraser{0, 4}, kBucket{0, 5}, kSmudge{0, 6}, kClone{0, 8},
     kBlur{0, 9};
+constexpr int kBasicTools = 12;
+constexpr int kFirstEmpty = kBasicTools;
 
 class ToolPanelTest : public testing::Test {
 protected:
@@ -274,7 +277,7 @@ TEST_F(ToolPanelTest, ClickingASlotSelectsIt) {
     click(2);
     EXPECT_EQ(tools.currentSlot(), kWater);
     EXPECT_EQ(tools.settings().tool, ToolType::WaterColor);
-    click(10);
+    click(kFirstEmpty);
     EXPECT_EQ(tools.currentSlot(), kWater);
 }
 
@@ -298,13 +301,13 @@ TEST_F(ToolPanelTest, TrayFollowsRenameAndDelete) {
 }
 
 TEST_F(ToolPanelTest, DraggingReordersSlots) {
-    drop(kPencil, 10);
+    drop(kPencil, kFirstEmpty);
     EXPECT_EQ(tools.slot(kPencil), nullptr);
-    EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Pencil);
-    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, 10}));
-    drop({0, 10}, 1);
+    EXPECT_EQ(tools.slot({0, kFirstEmpty})->type(), ToolType::Pencil);
+    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, kFirstEmpty}));
+    drop({0, kFirstEmpty}, 1);
     EXPECT_EQ(tools.slot({0, 1})->type(), ToolType::Pencil);
-    EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Brush);
+    EXPECT_EQ(tools.slot({0, kFirstEmpty})->type(), ToolType::Brush);
 }
 
 TEST_F(ToolPanelTest, SlotMenuOffersOperations) {
@@ -312,54 +315,54 @@ TEST_F(ToolPanelTest, SlotMenuOffersOperations) {
     EXPECT_EQ(texts(*menu), (QStringList{"Duplicate", "Delete", "Initialize Settings", "Rename…"}));
 
     action(*menu, "Duplicate")->trigger();
-    EXPECT_EQ(tools.toolCount(), 11);
-    EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Brush);
-    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, 10}));
+    EXPECT_EQ(tools.toolCount(), kBasicTools + 1);
+    EXPECT_EQ(tools.slot({0, kFirstEmpty})->type(), ToolType::Brush);
+    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, kFirstEmpty}));
 
     BrushSettings s = tools.settings();
     s.size = 4321;
     tools.setSettings(s);
-    std::unique_ptr<QMenu> again(panel->tray()->createContextMenu(10));
+    std::unique_ptr<QMenu> again(panel->tray()->createContextMenu(kFirstEmpty));
     action(*again, "Initialize Settings")->trigger();
     EXPECT_EQ(tools.settings(), defaultSettings(ToolType::Brush));
 
     action(*again, "Delete")->trigger();
-    EXPECT_EQ(tools.toolCount(), 10);
+    EXPECT_EQ(tools.toolCount(), kBasicTools);
 }
 
 TEST_F(ToolPanelTest, DeleteIsDisabledOnTheLastTool) {
-    for (int i = 1; i < 10; ++i)
+    for (int i = 1; i < kBasicTools; ++i)
         ASSERT_TRUE(tools.deleteSlot({0, i}).ok());
     std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(0));
     EXPECT_FALSE(action(*menu, "Delete")->isEnabled());
 }
 
 TEST_F(ToolPanelTest, EmptyCellMenuCreatesEachToolType) {
-    std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(10));
+    std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(kFirstEmpty));
     EXPECT_EQ(texts(*menu), (QStringList{"Create Tool", "Pencil", "Brush", "Water Color", "Marker", "Eraser", "Bucket", "Blur", "Smudge",
                                          "Selection Pen", "Selection Eraser", "Pixel Art Pen", "Clone Stamp"}));
     EXPECT_FALSE(action(*menu, "Create Tool")->isEnabled());
 
     action(*menu, "Smudge")->trigger();
-    ASSERT_NE(tools.slot({0, 10}), nullptr);
-    EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Smudge);
-    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, 10}));
+    ASSERT_NE(tools.slot({0, kFirstEmpty}), nullptr);
+    EXPECT_EQ(tools.slot({0, kFirstEmpty})->type(), ToolType::Smudge);
+    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, kFirstEmpty}));
 
     action(*menu, "Selection Pen")->trigger();
-    EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Smudge);
-    std::unique_ptr<QMenu> next(panel->tray()->createContextMenu(11));
+    EXPECT_EQ(tools.slot({0, kFirstEmpty})->type(), ToolType::Smudge);
+    std::unique_ptr<QMenu> next(panel->tray()->createContextMenu(kFirstEmpty + 1));
     action(*next, "Selection Pen")->trigger();
-    EXPECT_EQ(tools.slot({0, 11})->type(), ToolType::SelectionPen);
-    std::unique_ptr<QMenu> after(panel->tray()->createContextMenu(12));
+    EXPECT_EQ(tools.slot({0, kFirstEmpty + 1})->type(), ToolType::SelectionPen);
+    std::unique_ptr<QMenu> after(panel->tray()->createContextMenu(kFirstEmpty + 2));
     action(*after, "Selection Eraser")->trigger();
-    EXPECT_EQ(tools.slot({0, 12})->type(), ToolType::SelectionEraser);
+    EXPECT_EQ(tools.slot({0, kFirstEmpty + 2})->type(), ToolType::SelectionEraser);
 }
 
 TEST_F(ToolPanelTest, RefusalsAreReported) {
     SignalCounter refused(panel.get(), &ToolPanel::refused);
-    ASSERT_TRUE(tools.createSlot({0, 10}, ToolType::Pencil).ok());
-    std::unique_ptr<QMenu> stale(panel->tray()->createContextMenu(11));
-    ASSERT_TRUE(tools.createSlot({0, 11}, ToolType::Pencil).ok());
+    ASSERT_TRUE(tools.createSlot({0, kFirstEmpty}, ToolType::Pencil).ok());
+    std::unique_ptr<QMenu> stale(panel->tray()->createContextMenu(kFirstEmpty + 1));
+    ASSERT_TRUE(tools.createSlot({0, kFirstEmpty + 1}, ToolType::Pencil).ok());
     action(*stale, "Brush")->trigger();
     EXPECT_EQ(refused.count(), 1);
 }

@@ -19,6 +19,7 @@ public:
     void cancel() override;
     void paintOverlay(QPainter& painter, const QTransform& docToWidget) override;
     Qt::CursorShape cursor(const QPointF& doc) const override;
+    bool hidesSelection() const override;
 
     QRect dragRect() const;
 
@@ -45,6 +46,7 @@ public:
     bool isActive() const override { return m_started; }
     void cancel() override;
     void paintOverlay(QPainter& painter, const QTransform& docToWidget) override;
+    bool hidesSelection() const override;
 
     const QPolygonF& path() const { return m_path; }
 
