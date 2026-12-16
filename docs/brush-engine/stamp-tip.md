@@ -33,10 +33,11 @@ dash and keeps the resting taps as they were; 1.5 is the middle.
 
 ## The Pixel Art Pen's whole-pixel widths
 
-With its size pressure on, the Pixel Art Pen's width is the size times the pressure's share, to the nearest whole pixel, halves up
-(`StampTip::wholePixels`). Min Size and the Size sensitivity come in through that share, as on the other pens, and a width of 0
-lays nothing, not even the pixel under the pen. The Stabilizer smooths the pen's place but leaves its pressure as given
-(`StrokeSmoother::Ends::pressureAsGiven`), so a tap is as wide as the pen pressed. With the button off nothing here applies.
+The Pixel Art Pen's width is the size in whole pixels, never under one, times the pressure's share, to the nearest whole pixel,
+halves up (`StampTip::wholePixels`). With its size pressure off the share is 1, so it is the size in whole pixels at any pressure.
+With it on, Min Size and the Size sensitivity come in through that share, as on the other pens, and a width of 0 lays nothing, not
+even the pixel under the pen. The Stabilizer smooths the pen's place but then leaves its pressure as given
+(`StrokeSmoother::Ends::pressureAsGiven`), so a tap is as wide as the pen pressed.
 
 ### `kToPixelCentre`
 
@@ -57,7 +58,8 @@ pixels, not 9 wide.
 **How it was chosen.** Half a pixel is what puts an even disc on a corner. Right and down is the reference's: on its horizontal ramp
 each odd-to-even step adds a row below, and its even taps' boxes reach a pixel further right and down than up and left. With it, the
 reference's ramp strokes at 1, 3, 8 and 20 px, and 20 px at Min Size 50, step at the same pressures to within 0.002, and its taps at
-8 and 20 px are the same pixels.
+8 and 20 px are the same pixels. With the size pressure off, until 2026-12-16 every disc was centred on the pen with nothing of
+this, so on a line through pixel centres 8 px was 9 wide with dotted outer rows; now it is 8 wide, as the reference's.
 
 ## Skirts
 
