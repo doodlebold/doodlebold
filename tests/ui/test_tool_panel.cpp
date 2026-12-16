@@ -22,6 +22,8 @@
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QFontMetrics>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -57,9 +59,12 @@ using doodlebold::test::SignalCounter;
 
 namespace {
 
-// The Bucket sits where the Blur was, and the Blur comes after the Clone Stamp; the first empty cell is 10.
+// The Bucket sits where the Blur was, and the Blur comes after the Clone; the Selection Pen and Eraser end the group, and
+// the first empty cell is kFirstEmpty, after the kBasicTools default tools.
 constexpr SlotRef kPencil{0, 0}, kBrush{0, 1}, kWater{0, 2}, kMarker{0, 3}, kEraser{0, 4}, kBucket{0, 5}, kSmudge{0, 6}, kClone{0, 8},
     kBlur{0, 9};
+constexpr int kBasicTools = 12;
+constexpr int kFirstEmpty = kBasicTools;
 
 class ToolPanelTest : public testing::Test {
 protected:
@@ -173,12 +178,10 @@ TEST_F(ToolPanelTest, TheWheelNeverChangesABrushSetting) {
     EXPECT_EQ(density->value(), before);
 }
 
-TEST_F(ToolPanelTest, TrayShowsGroupsAndTools) {
-    QTabBar* tabs = panel->tray()->tabBar();
-    ASSERT_EQ(tabs->count(), 2);
-    EXPECT_EQ(tabs->tabText(0), "Basic");
-    EXPECT_EQ(tabs->tabText(1), "Custom");
-    EXPECT_EQ(tabs->currentIndex(), 0);
+// Feedback (round 6): "remove the "Basic" and "Custom" buttons": the tray is one grid, with no tabs over it.
+TEST_F(ToolPanelTest, TrayShowsToolsWithoutTabs) {
+    EXPECT_EQ(panel->tray()->findChild<QTabBar*>(), nullptr);
+    EXPECT_EQ(child<QWidget>("toolGridScroll")->mapTo(panel->tray(), QPoint(0, 0)).y(), 0) << "the grid starts at the top";
     static_assert(ToolBox::kColumns == 3);
     const ToolTray* tray = panel->tray();
     EXPECT_EQ(tray->cellRect(0).top(), tray->cellRect(1).top());
@@ -189,13 +192,27 @@ TEST_F(ToolPanelTest, TrayShowsGroupsAndTools) {
     EXPECT_EQ(tray->cellAt(QPoint(-5, -5)), -1);
 }
 
+// Feedback (round 6, design F): each cell is a small square, the icon centred over a one-line Caption name, cells 4 px apart.
+TEST_F(ToolPanelTest, TrayCellsAreCompact) {
+    ToolTray tray(&tools);
+    tray.resize(test::px(240), tray.sizeHint().height());
+    tray.show();
+    QCoreApplication::processEvents();
+    const int caption = QFontMetrics(Theme::font(Theme::TextRole::Caption)).height();
+    EXPECT_EQ(tray.cellRect(0).height(), test::px(4) + test::px(16) + test::px(2) + caption + test::px(4))
+        << "padding, icon, hairline, one line of the name, padding";
+    EXPECT_EQ(tray.cellRect(1).left() - tray.cellRect(0).right() - 1, test::px(4)) << "across";
+    EXPECT_EQ(tray.cellRect(3).top() - tray.cellRect(0).bottom() - 1, test::px(4)) << "down";
+    EXPECT_EQ(tray.rowPitch(), tray.cellRect(3).top() - tray.cellRect(0).top());
+    EXPECT_TRUE(test::saveScreenshot(tray.findChild<QWidget*>(QStringLiteral("toolGrid"))->grab(), QStringLiteral("tool_tray_basic")));
+}
+
 TEST_F(ToolPanelTest, TheTrayShowsThreeRowsAndScrolls) {
     auto* scroll = child<QScrollArea>("toolGridScroll");
     const int rows = (int(tools.group(0).cells.size()) + ToolBox::kColumns - 1) / ToolBox::kColumns;
     ASSERT_GT(rows, ToolTray::kVisibleRows) << "the default Basic group has more rows than show";
     const int cell = panel->tray()->cellRect(0).height();
-    EXPECT_LT(scroll->height(), ToolTray::kVisibleRows * cell + ToolTray::kVisibleRows * test::px(8));
-    EXPECT_GE(scroll->height(), ToolTray::kVisibleRows * cell);
+    EXPECT_EQ(scroll->height(), ToolTray::kVisibleRows * cell + (ToolTray::kVisibleRows - 1) * test::px(4));
     EXPECT_GT(grid()->height(), scroll->height()) << "the rest scroll";
 }
 
@@ -274,92 +291,119 @@ TEST_F(ToolPanelTest, ClickingASlotSelectsIt) {
     click(2);
     EXPECT_EQ(tools.currentSlot(), kWater);
     EXPECT_EQ(tools.settings().tool, ToolType::WaterColor);
-    click(10);
+    click(kFirstEmpty);
     EXPECT_EQ(tools.currentSlot(), kWater);
-}
-
-TEST_F(ToolPanelTest, TabsFollowTheTool) {
-    QTabBar* tabs = panel->tray()->tabBar();
-    tabs->setCurrentIndex(1);
-    EXPECT_EQ(panel->tray()->group(), 1);
-    EXPECT_EQ(tools.currentSlot(), kPencil);
-    ASSERT_TRUE(tools.selectToolOfType(ToolType::Eraser));
-    EXPECT_EQ(tabs->currentIndex(), 0);
 }
 
 TEST_F(ToolPanelTest, TrayFollowsRenameAndDelete) {
     ASSERT_TRUE(tools.renameSlot(kBrush, "Inker").ok());
     EXPECT_EQ(tools.slot(kBrush)->name, "Inker");
-    ASSERT_TRUE(tools.createSlot({1, 0}, ToolType::Marker).ok());
-    panel->tray()->tabBar()->setCurrentIndex(1);
-    EXPECT_EQ(panel->tray()->group(), 1);
-    ASSERT_TRUE(tools.deleteSlot({1, 0}).ok());
-    EXPECT_EQ(tools.slot({1, 0}), nullptr);
+    const SlotRef spare{0, int(tools.group(0).cells.size()) - 1};  // the tray always ends in an empty cell
+    ASSERT_TRUE(tools.createSlot(spare, ToolType::Marker).ok());
+    EXPECT_GT(grid()->height(), grid()->mapFrom(panel->tray(), panel->tray()->cellRect(spare.index).bottomLeft()).y())
+        << "the grid grew to show it";
+    ASSERT_TRUE(tools.deleteSlot(spare).ok());
+    EXPECT_EQ(tools.slot(spare), nullptr);
 }
 
 TEST_F(ToolPanelTest, DraggingReordersSlots) {
-    drop(kPencil, 10);
+    drop(kPencil, kFirstEmpty);
     EXPECT_EQ(tools.slot(kPencil), nullptr);
-    EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Pencil);
-    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, 10}));
-    drop({0, 10}, 1);
+    EXPECT_EQ(tools.slot({0, kFirstEmpty})->type(), ToolType::Pencil);
+    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, kFirstEmpty}));
+    drop({0, kFirstEmpty}, 1);
     EXPECT_EQ(tools.slot({0, 1})->type(), ToolType::Pencil);
-    EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Brush);
+    EXPECT_EQ(tools.slot({0, kFirstEmpty})->type(), ToolType::Brush);
+}
+
+// Feedback (round 6): "right clicking an tool icon should show a "Key Shortcut" button that open the keys option dialog". The
+// tool's own key shows on the item's right, as text only, and choosing it asks for the tool's row (MainWindow opens Options).
+TEST_F(ToolPanelTest, MenuShowsTheToolsKey) {
+    ASSERT_TRUE(tools.setSlotKey(kBrush, QStringLiteral("Ctrl+K")).ok());
+    std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(kBrush.index));
+    QAction* item = menu->actions().back();
+    EXPECT_EQ(item->text(), QStringLiteral("Key Shortcut…\tCtrl+K"));
+    EXPECT_TRUE(item->shortcut().isEmpty()) << "the key is the tool's own, not a second shortcut";
+    std::vector<SlotRef> asked;
+    QObject::connect(panel->tray(), &ToolTray::keyShortcutRequested, [&](SlotRef ref) { asked.push_back(ref); });
+    item->trigger();
+    EXPECT_EQ(asked, std::vector<SlotRef>{kBrush});
+    menu->adjustSize();
+    EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("tool_menu_key_shortcut")));
+}
+
+// Rename Tool's field stops taking letters at 20 (ToolBox::kMaxNameLength); the dialog is otherwise as it was.
+TEST_F(ToolPanelTest, RenameFieldTakesTwenty) {
+    std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(kBrush.index));
+    int maxLength = 0;
+    QTimer::singleShot(0, [&maxLength] {
+        auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        EXPECT_EQ(dialog->windowTitle(), QStringLiteral("Rename Tool"));
+        auto* field = dialog->findChild<QLineEdit*>();
+        maxLength = field->maxLength();
+        field->selectAll();
+        field->insert(QStringLiteral("My favourite inking pens"));  // as typed or pasted
+        dialog->accept();
+    });
+    action(*menu, "Rename…")->trigger();
+    EXPECT_EQ(maxLength, ToolBox::kMaxNameLength);
+    EXPECT_EQ(tools.slot(kBrush)->name, QStringLiteral("My favourite inking"));
 }
 
 TEST_F(ToolPanelTest, SlotMenuOffersOperations) {
     std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(1));
-    EXPECT_EQ(texts(*menu), (QStringList{"Duplicate", "Delete", "Initialize Settings", "Rename…"}));
+    EXPECT_EQ(texts(*menu), (QStringList{"Duplicate", "Delete", "Initialize Settings", "Rename…", "Key Shortcut…"}));
 
     action(*menu, "Duplicate")->trigger();
-    EXPECT_EQ(tools.toolCount(), 11);
-    EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Brush);
-    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, 10}));
+    EXPECT_EQ(tools.toolCount(), kBasicTools + 1);
+    EXPECT_EQ(tools.slot({0, kFirstEmpty})->type(), ToolType::Brush);
+    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, kFirstEmpty}));
 
     BrushSettings s = tools.settings();
     s.size = 4321;
     tools.setSettings(s);
-    std::unique_ptr<QMenu> again(panel->tray()->createContextMenu(10));
+    std::unique_ptr<QMenu> again(panel->tray()->createContextMenu(kFirstEmpty));
     action(*again, "Initialize Settings")->trigger();
     EXPECT_EQ(tools.settings(), defaultSettings(ToolType::Brush));
 
     action(*again, "Delete")->trigger();
-    EXPECT_EQ(tools.toolCount(), 10);
+    EXPECT_EQ(tools.toolCount(), kBasicTools);
 }
 
 TEST_F(ToolPanelTest, DeleteIsDisabledOnTheLastTool) {
-    for (int i = 1; i < 10; ++i)
+    for (int i = 1; i < kBasicTools; ++i)
         ASSERT_TRUE(tools.deleteSlot({0, i}).ok());
     std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(0));
     EXPECT_FALSE(action(*menu, "Delete")->isEnabled());
 }
 
 TEST_F(ToolPanelTest, EmptyCellMenuCreatesEachToolType) {
-    std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(10));
+    std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(kFirstEmpty));
     EXPECT_EQ(texts(*menu), (QStringList{"Create Tool", "Pencil", "Brush", "Water Color", "Marker", "Eraser", "Bucket", "Blur", "Smudge",
-                                         "Selection Pen", "Selection Eraser", "Pixel Art Pen", "Clone Stamp"}));
+                                         "Selection Pen", "Selection Eraser", "Pixel Pen", "Clone"}));
     EXPECT_FALSE(action(*menu, "Create Tool")->isEnabled());
 
     action(*menu, "Smudge")->trigger();
-    ASSERT_NE(tools.slot({0, 10}), nullptr);
-    EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Smudge);
-    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, 10}));
+    ASSERT_NE(tools.slot({0, kFirstEmpty}), nullptr);
+    EXPECT_EQ(tools.slot({0, kFirstEmpty})->type(), ToolType::Smudge);
+    EXPECT_EQ(tools.currentSlot(), (SlotRef{0, kFirstEmpty}));
 
     action(*menu, "Selection Pen")->trigger();
-    EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Smudge);
-    std::unique_ptr<QMenu> next(panel->tray()->createContextMenu(11));
+    EXPECT_EQ(tools.slot({0, kFirstEmpty})->type(), ToolType::Smudge);
+    std::unique_ptr<QMenu> next(panel->tray()->createContextMenu(kFirstEmpty + 1));
     action(*next, "Selection Pen")->trigger();
-    EXPECT_EQ(tools.slot({0, 11})->type(), ToolType::SelectionPen);
-    std::unique_ptr<QMenu> after(panel->tray()->createContextMenu(12));
+    EXPECT_EQ(tools.slot({0, kFirstEmpty + 1})->type(), ToolType::SelectionPen);
+    std::unique_ptr<QMenu> after(panel->tray()->createContextMenu(kFirstEmpty + 2));
     action(*after, "Selection Eraser")->trigger();
-    EXPECT_EQ(tools.slot({0, 12})->type(), ToolType::SelectionEraser);
+    EXPECT_EQ(tools.slot({0, kFirstEmpty + 2})->type(), ToolType::SelectionEraser);
 }
 
 TEST_F(ToolPanelTest, RefusalsAreReported) {
     SignalCounter refused(panel.get(), &ToolPanel::refused);
-    ASSERT_TRUE(tools.createSlot({0, 10}, ToolType::Pencil).ok());
-    std::unique_ptr<QMenu> stale(panel->tray()->createContextMenu(11));
-    ASSERT_TRUE(tools.createSlot({0, 11}, ToolType::Pencil).ok());
+    ASSERT_TRUE(tools.createSlot({0, kFirstEmpty}, ToolType::Pencil).ok());
+    std::unique_ptr<QMenu> stale(panel->tray()->createContextMenu(kFirstEmpty + 1));
+    ASSERT_TRUE(tools.createSlot({0, kFirstEmpty + 1}, ToolType::Pencil).ok());
     action(*stale, "Brush")->trigger();
     EXPECT_EQ(refused.count(), 1);
 }
@@ -618,7 +662,7 @@ TEST_F(ToolPanelTest, CloneStampHasCloneGroup) {
     EXPECT_TRUE(child<QCheckBox>("cloneAlignedCheck")->isChecked());
     EXPECT_TRUE(child<QRadioButton>("cloneSampleRadio0")->isChecked());
 
-    EXPECT_EQ(tools.slot(kClone)->name, "Clone Stamp");
+    EXPECT_EQ(tools.slot(kClone)->name, "Clone");
     EXPECT_FALSE(toolTypeIcon(ToolType::Clone).isNull());
     EXPECT_FALSE(toolTypeIcon(ToolType::Clone).pixmap(16, 16).isNull());
     EXPECT_TRUE(test::saveScreenshot(panel->grab(), QStringLiteral("clone_stamp_panel")));

@@ -154,7 +154,7 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMoveLayers(
         return R::failure(leaves.error());
     std::shared_ptr<TransformSession> s(new TransformSession(doc, kNoLayer, Kind::Move, options.transformMode, options));
     s->m_selected = reached;
-    s->m_layers = doc.layers();
+    s->copyTree();
     s->m_selection = doc.selection();
     for (const LayerId id : leaves.value()) {
         const LayerNode* n = doc.layer(id);
@@ -167,7 +167,7 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMoveLayers(
     if (s->m_moved.empty())
         return R::failure(EditError::NoChange);
     s->m_quad = Quad::of(QRectF(s->m_box));
-    s->m_projection.assign(doc.projection());
+    s->m_projection.assign(doc.layersDisplayImage());
     s->m_lastArea = s->m_box;
     return R(std::move(s));
 }
@@ -176,11 +176,9 @@ void TransformSession::begin() {
     m_perspective = std::clamp(m_options.perspective / 100.0, 0.0, 1.0);
     m_box = m_doc.transformBounds(m_layer);
     m_quad = Quad::of(QRectF(m_box));
-    m_layers = m_doc.layers();
-    LayerNode* node = m_layers.find(m_layer);
-    m_originalSelection = node->isText() ? std::nullopt : m_doc.selection();  // a text layer moves whole
-    if (m_originalSelection && node->props.maskLinked)
-        bakeMask(*node);  // as the commit does (TransformEdits::apply): only a part moves
+    m_originalSelection = m_doc.layer(m_layer)->isText() ? std::nullopt : m_doc.selection();  // a text layer moves whole
+    copyTree();
+    const LayerNode* node = m_layers.find(m_layer);
     m_original = node->pixels;
     m_originalMask = node->props.maskLinked ? node->mask : std::nullopt;  // an unlinked mask stays where it is
     m_selection = m_originalSelection;
@@ -192,8 +190,28 @@ void TransformSession::begin() {
         m_part = m_original;
         m_rest = TiledImage(m_doc.size());
     }
-    m_projection.assign(m_doc.projection());
+    m_projection.assign(m_doc.layersDisplayImage());
     m_lastArea = m_box;
+}
+
+// The tree as the canvas shows it, with the layer's linked mask baked in when only its selected part moves, as the commit does
+// (TransformEdits::apply).
+void TransformSession::copyTree() {
+    m_layers = m_doc.displayLayers();
+    m_underlayKey = m_doc.underlayKey();
+    if (LayerNode* node = m_layers.find(m_layer); node && m_originalSelection && node->props.maskLinked)
+        bakeMask(*node);
+}
+
+bool TransformSession::followUnderlay() {
+    if (m_doc.underlayKey() == m_underlayKey)
+        return false;
+    copyTree();
+    m_floating.reset();
+    refreshCpu(m_dragging);
+    m_projection.invalidate(m_doc.rect());
+    m_dirty |= m_doc.rect();
+    return true;
 }
 
 void TransformSession::setOptions(const MarqueeOptions& options) {

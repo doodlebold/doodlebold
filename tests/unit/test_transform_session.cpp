@@ -253,3 +253,64 @@ TEST(TransformSession, LargePreviewIsSafe) {
     }
     EXPECT_EQ(doc.projection().pixelColor(1050, 850), QColor(Qt::red));
 }
+
+namespace {
+
+// Two frames: frame 0 a smaller red square under where frame 1's (current) is. The onion skins, on by default, show frame 0
+// under frame 1; once frame 1's square is moved away, where it was.
+const QRect kUnder(100, 60, 20, 20);
+const QPoint kInUnder(110, 70);
+
+void twoFrames(Document& doc) {
+    doc.paintTarget(doc.currentLayerId()).value()->fill(kUnder, Qt::red);
+    doc.notifyPixelsChanged(doc.currentLayerId(), kUnder);
+    ASSERT_TRUE(doc.newFrame());
+    redSquare(doc);
+}
+
+// What the canvas shows at `at` with frame 1's square moved away.
+QRgb onionAt(Document& doc, const QPoint& at) {
+    auto s = TransformSession::beginMove(doc, doc.currentLayerId(), options()).value();
+    drag(*s, H::Inside, {110, 70}, {170, 70});
+    EXPECT_TRUE(s->commit());
+    const QRgb shown = doc.displayImage().pixel(at);
+    EXPECT_TRUE(doc.undo());
+    return shown;
+}
+
+}
+
+// A grabbed selection is previewed in the canvas's own picture: the onion skins stay round it while it is dragged, where it
+// was among them.
+TEST(TransformSession, GrabKeepsOnionSkins) {
+    Document doc(kCanvas, Qt::white);
+    twoFrames(doc);
+    const QRgb onion = onionAt(doc, kInUnder);
+    ASSERT_NE(onion, QColor(Qt::white).rgba()) << "frame 0's onion skin";
+    ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(100, 60), QPoint(139, 99))));
+    auto made = TransformSession::beginMove(doc, doc.currentLayerId(), options());
+    ASSERT_TRUE(made);
+    TransformSession& s = *made.value();
+    drag(s, H::Inside, {110, 70}, {170, 70});
+    EXPECT_EQ(s.image().pixel(kInUnder), onion);
+    EXPECT_EQ(s.image().pixelColor(180, 80), QColor(Qt::red));
+}
+
+// The onion skins turned off while a grab is open: the preview loses them too, and keeps the moved pixels where they are.
+TEST(TransformSession, OnionChangeReachesSession) {
+    Document doc(kCanvas, Qt::white);
+    twoFrames(doc);
+    const QRgb onion = onionAt(doc, kInUnder);
+    auto made = TransformSession::beginMove(doc, doc.currentLayerId(), options());
+    ASSERT_TRUE(made);
+    TransformSession& s = *made.value();
+    drag(s, H::Inside, {110, 70}, {170, 70});
+    EXPECT_FALSE(s.followUnderlay()) << "nothing changed yet";
+    EXPECT_EQ(s.image().pixel(kInUnder), onion);
+    TimelineView view = doc.animation().view;
+    view.onionSkin = false;
+    doc.setTimelineView(view);
+    EXPECT_TRUE(s.followUnderlay());
+    EXPECT_EQ(s.image().pixelColor(kInUnder), QColor(Qt::white));
+    EXPECT_EQ(s.image().pixelColor(180, 80), QColor(Qt::red));
+}

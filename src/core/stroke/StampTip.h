@@ -338,6 +338,10 @@ struct StampTip {
     // A hard disc, the Pixel Art Pen's: each stamp lays the whole of every pixel whose centre is within its radius, and of the
     // pixel its centre is in, and nothing anywhere else, solid, with no outline, rim or ramp, whatever its opacity's solve would say.
     bool hard = false;
+    // A hard disc of whole pixels, the Pixel Art Pen's: its width is the size in whole pixels, never under one, times the pressure's
+    // share (1 with its size pressure off), to the nearest whole pixel, halves up. It is centred on the pixel under the pen, an even
+    // width half a pixel right and down, on its corner (kEvenWidthShift), and a width of 0 lays nothing.
+    bool wholePixels = false;
     // A form: each stamp's outline is the round one's and the picture's, Strength of the way to the picture, and so is its
     // paint, Strength of the way to all of it inside the picture's reach. Not on the grid, and with no skirt: the picture is the outline.
     std::shared_ptr<const StampForm> form{};
@@ -422,6 +426,9 @@ private:
         double opacity = 1.0;
     };
     Walked stampAt(const Place& place);
+    int wholePixelWidth(double share) const;
+    QPointF wholePixelCentre(QPointF pen, int width) const;
+    bool laysNothingAt(const Place& place) const;
     double radiusOf(double share) const;
     struct Outline {
         double blur = 0.0;

@@ -43,6 +43,8 @@ public:
     void showGraphicsChoice(bool fast);
     // Opens on Options › Performance, scrolled to its Memory section (from the notice of a stroke too large).
     void showMemorySection();
+    // Opens on Options › Keys at a row, its Key field listening (a tool's Key Shortcut…). The keys page's table is set first.
+    void showKeysRow(const QString& id);
     // Options › Pen Tablet's Detected Tablet section shows again each time a pen comes near or leaves, and its button opens
     // Tablet Diagnostics on these readings; without them the button is off.
     void followTablet(TabletStats* stats);

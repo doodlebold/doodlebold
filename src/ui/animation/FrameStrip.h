@@ -6,6 +6,7 @@
 #include "ui/Theme.h"
 
 #include <QImage>
+#include <QPixmap>
 #include <QPointer>
 #include <QRect>
 #include <QTimer>
@@ -71,6 +72,11 @@ public:
     // playhead before it jumps onto it. Chosen so that at the narrowest zoom (8 px a beat) it reaches a beat either side;
     // zoomed in, beats are wider than this and a move goes by whole beats as before.
     static constexpr Theme::Px kSnapDistance{10};  // component metric
+    // The chip with a pencil on the thumbnail of the frame on the canvas, px a side, kPencilInset from the cell's top and right:
+    // the mock's, round a kIconSm pencil with 3 px to spare each way. Its dark ground (the ×N chip's) was picked over an Accent
+    // circle of the same size.
+    static constexpr Theme::Px kPencilChip{18};  // component metric: the pencil chip's side
+    static constexpr Theme::Px kPencilInset = Theme::kSpace1;
     static constexpr int kThumbDelayMs = 250;
 
     using PeaksSource = std::function<const SoundPeaks*(const SoundClip& clip)>;
@@ -267,6 +273,8 @@ private:
     void paintCell(QPainter& p, int track, int frame);
     void paintLabels(QPainter& p, int track, const QRect& exposed);
     void paintCollapsedCell(QPainter& p, const QRect& r, bool current, bool selected);
+    void paintPencilChip(QPainter& p, const QRect& r) const;
+    void refreshPencil();
     QPen antPen(const QColor& ink, double width) const;
     void moveAnts();
     void paintHeldEnd(QPainter& p, int track);
@@ -340,6 +348,7 @@ private:
     std::set<int> m_wantedSet;         // their frame ids
     QTimer m_thumbTimer;
     QTimer m_spinTimer;
+    QPixmap m_pencil;  // the pencil chip's icon at the screen's pixel ratio (refreshPencil)
     // A frame's thumbnail is made on a thread of its own, one at a time; one made for a document no longer shown is let go.
     std::thread m_thumbWorker;
     bool m_makingThumb = false;

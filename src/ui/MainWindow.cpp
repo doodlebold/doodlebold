@@ -6,6 +6,7 @@
 #include "core/io/FormatRegistry.h"
 #include "core/io/PluginHost.h"
 #include "core/options/AppOptions.h"
+#include "core/options/KeyTable.h"
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
 #include "ui/AboutDialog.h"
@@ -47,6 +48,7 @@
 #include "ui/panels/LayerPanel.h"
 #include "ui/panels/NavigatorPanel.h"
 #include "ui/panels/ToolPanel.h"
+#include "ui/panels/ToolTray.h"
 #include "ui/panels/ToolParameters.h"
 #include "ui/timelapse/TimelapseController.h"
 #include "ui/timelapse/TimelapseReplayView.h"
@@ -293,6 +295,8 @@ void MainWindow::buildPanels() {
     const auto showRefusal = [this](const QString& why) { showError(why); };
     connect(m_layers, &LayerPanel::editRefused, this, showRefusal);
     connect(m_toolPanel, &ToolPanel::refused, this, showRefusal);
+    connect(m_toolPanel->tray(), &ToolTray::keyShortcutRequested, this,
+            [this](SlotRef ref) { showOptions(OptionsAt::Keys, trayRowId(ref.group, ref.index)); });
 
     FixedToolPanels* fixed = m_toolPanel->fixedPanels();
     connect(fixed, &FixedToolPanels::transformRequested, this,
@@ -335,10 +339,10 @@ void MainWindow::arrangeDocks() {
     splitDockWidget(m_colorDock, m_toolsDock, Qt::Vertical);
     for (std::size_t i = 0; i < docks.size(); ++i)
         docks[i]->setVisible(wasShown[i]);
-    // Doodlebold's 9 pt font needs room: the navigator column's zoom row is 236 px
-    // at the least (a smaller request is made up from the other column), the tool column fits the tool names and value
-    // boxes. Again once the window has its size: before that, Qt shares out the columns' widths afresh. The cards add
-    // their gap and inset (16 px) to that. The navigator starts as short as its preview and zoom row allow, and the layers
+    // Doodlebold's 9 pt font needs room: the navigator column's angle row is 182 px at the least, its Scale and Angle bars
+    // narrowed to fit (a smaller request is made up from the other column), the tool column fits the tool names and value
+    // boxes. Again once the window has its size: before that, Qt shares out the columns' widths afresh. The cards and the
+    // panel's own margins add 32 px to that. The navigator starts as short as its preview and zoom row allow, and the layers
     // take the rest of the column (feedback, 2026-12-12: "Doodlebold's navigator should start at its minimum available
     // size"). Its least height is taken without the cards' edge gaps, as the window first opens: a reset may come once they
     // are set (syncCardEdges sets them again, and Qt then grows the navigator to its least height with its gap).
@@ -347,8 +351,12 @@ void MainWindow::arrangeDocks() {
             for (QDockWidget* d : {m_navigatorDock, m_colorDock, m_toolsDock, m_layersDock})
                 static_cast<PanelCard*>(d->widget())->setEdgeGap(0, 0);
             scheduleCardEdges();
-            constexpr Theme::Px kNavigatorColumn{252};  // component metric: the navigator and layers column's starting width
-            constexpr Theme::Px kColorColumn{260};      // component metric: the colour and tools column's starting width
+            // component metric: the navigator and layers column's starting width, which is also its least width; 90 % of the
+            // 238 it opened at, as asked on 2026-12-16 (it asked for 252, but its least width was 238 and Qt kept to that).
+            constexpr Theme::Px kNavigatorColumn{214};
+            // component metric: the colour and tools column's starting width, which is also its least width; 90 % of the 306
+            // it opened at, as asked on 2026-12-16 (it asked for 260, but its least width was 306 and Qt kept to that).
+            constexpr Theme::Px kColorColumn{275};
             resizeDocks({m_navigatorDock, m_colorDock}, {kNavigatorColumn, kColorColumn}, Qt::Horizontal);
             // The layers are asked for the whole window's height, more than the column holds: Qt takes what doesn't fit from
             // the panels above their least height, so from the layers alone, and the navigator keeps its least height.
@@ -795,7 +803,7 @@ void MainWindow::buildMemoryNotice() {
         QAbstractButton* options = box->findChild<QPushButton*>(QStringLiteral("memoryNoticeOptions"));
         connect(box, &QMessageBox::buttonClicked, this, [this, options](QAbstractButton* clicked) {
             if (clicked == options)
-                showOptions(true);
+                showOptions(OptionsAt::Memory);
         });
         box->open();
     });
@@ -803,15 +811,17 @@ void MainWindow::buildMemoryNotice() {
 
 // Edit > Options…: OK applies and saves, Cancel leaves everything. Not modal: the dialog is a child that deletes
 // itself.
-void MainWindow::showOptions(bool atMemory) {
+void MainWindow::showOptions(OptionsAt at, const QString& keysRow) {
     auto* dlg = new OptionsDialog(m_options->values(), this);
-    if (atMemory)
-        dlg->showMemorySection();
     dlg->addResourcesPage(m_brushResources, m_tools);
     dlg->addPluginsPage(m_plugins.found);
     dlg->followTablet(m_stats);
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->keysPage()->setTable(keyTable());
+    if (at == OptionsAt::Memory)
+        dlg->showMemorySection();
+    else if (at == OptionsAt::Keys)
+        dlg->showKeysRow(keysRow);
     if (CanvasView* canvas = m_tabs->currentCanvas())
         dlg->showGraphicsChoice(canvas->fastZoomedOut());
     connect(dlg, &QDialog::accepted, this, [this, dlg] {

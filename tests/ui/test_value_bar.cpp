@@ -5,6 +5,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QImage>
 #include <QMouseEvent>
 #include <QWheelEvent>
 
@@ -193,4 +194,31 @@ TEST(ValueBar, RightClickOpensNoMenu) {
             }
     }
     EXPECT_TRUE(bar.isEditing());
+}
+
+// A view bar too narrow for its label beside its value (the Navigator's Scale at its least width, 2026-12-16) shows the value
+// alone, never a label cut short.
+TEST(ValueBar, LabelHidesWhenValueNeedsRoom) {
+    ValueBar bar;
+    bar.setLook(ValueBar::Look::Line);
+    bar.setLabel(QStringLiteral("Scale"));
+    bar.setRange(1, 3200);
+    bar.setDecimals(1);
+    bar.setSuffix(QStringLiteral("%"));
+    bar.setValue(100);
+    const int label = bar.fontMetrics().horizontalAdvance(QStringLiteral("Scale"));
+    const auto inkAtLeft = [&bar, label](int width) {
+        bar.resize(width, bar.sizeHint().height());
+        QImage image(bar.size(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        bar.render(&image, QPoint(), QRegion(), QWidget::DrawChildren);  // without the window background
+        for (int y = 0; y < bar.fontMetrics().height(); ++y)
+            for (int x = 0; x < label / 2; ++x)
+                if (qAlpha(image.pixel(x, y)) > 0)
+                    return true;
+        return false;
+    };
+    EXPECT_TRUE(inkAtLeft(bar.minimumSizeHint().width())) << "room for both: the label shows";
+    const int tooNarrow = label + bar.fontMetrics().horizontalAdvance(bar.text());
+    EXPECT_FALSE(inkAtLeft(tooNarrow)) << "no room: the value alone";
 }

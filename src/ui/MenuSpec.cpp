@@ -288,9 +288,9 @@ constexpr KeyCommand kKeyCommands[] = {
     {"animation.nextFrame", "Next Frame", "."},
     {"animation.play", "Play / Stop Animation", ""},
     // Every tool has a command, so a key can reach it once one is bound.
-    {"tool.cloneStamp", "Clone Stamp", ""},  // no key until the user binds one
+    {"tool.cloneStamp", "Clone", ""},  // no key until the user binds one
     {"tool.marker", "Marker", ""},
-    {"tool.pixelArtPen", "Pixel Art Pen", ""},
+    {"tool.pixelArtPen", "Pixel Pen", ""},
     {"tool.bucket", "Bucket", ""},
     {"tool.blur", "Blur", ""},
     {"tool.smudge", "Smudge", ""},

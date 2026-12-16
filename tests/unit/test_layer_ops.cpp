@@ -157,6 +157,31 @@ TEST(LayerOps, SetPropsNormalises) {
     EXPECT_EQ(s.layers.find(s.current)->props.mode, BlendMode::Normal);
 }
 
+// Layer names are at most 25 characters (kMaxLayerNameLength): a rename cuts a longer one, and Duplicate cuts the source's name so
+// "<name> copy" stays within 25. A name saved longer, as from a file, stays while other properties change.
+TEST(LayerOps, LayerNamesKeepToTwentyFive) {
+    DocumentState s = makeState();
+    LayerProps p = s.layers.find(s.current)->props;
+    p.name = QStringLiteral("Background sketch for page twelve");
+    ASSERT_TRUE(layer_ops::setProps(s, s.current, p));
+    EXPECT_EQ(s.layers.find(s.current)->props.name, QStringLiteral("Background sketch for pag"));
+    const LayerId copy = layer_ops::duplicate(s, s.current).value();
+    EXPECT_EQ(s.layers.find(copy)->props.name, QStringLiteral("Background sketch fo copy"));
+
+    p = s.layers.find(s.current)->props;
+    p.name = QStringLiteral("Inks");
+    ASSERT_TRUE(layer_ops::setProps(s, s.current, p));
+    EXPECT_EQ(s.layers.find(layer_ops::duplicate(s, s.current).value())->props.name, QStringLiteral("Inks copy"));
+
+    const QString saved = QStringLiteral("A layer name read from a PSD file");
+    s.layers.find(s.current)->props.name = saved;
+    p = s.layers.find(s.current)->props;
+    p.opacity = 50;
+    ASSERT_TRUE(layer_ops::setProps(s, s.current, p));
+    EXPECT_EQ(s.layers.find(s.current)->props.name, saved);
+    EXPECT_EQ(s.layers.find(layer_ops::duplicate(s, s.current).value())->props.name, QStringLiteral("A layer name read fr copy"));
+}
+
 TEST(LayerOps, FillRespectsPreserveOpacityAndLocks) {
     DocumentState s = makeState();
     LayerNode* n = s.layers.find(s.current);

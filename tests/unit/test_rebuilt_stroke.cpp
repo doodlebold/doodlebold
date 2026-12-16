@@ -1518,6 +1518,178 @@ TEST(PixelArtPen, ATransparentColourErases) {
     EXPECT_EQ(alphaAt(doc, 100, 10), kChannelOne);
 }
 
+// The Pixel Art Pen with its size pressure on: whole-pixel widths.
+namespace {
+
+BrushSettings pixelArtOnPressure(int size, int minSize = 0) {
+    BrushSettings settings = pixelArt(size);
+    settings.pressureSize = true;
+    settings.minSize = minSize;
+    return settings;
+}
+
+// Along y = 40.5 from x = 20 to 180, at one pressure, or rising from `pressure` to `to`.
+void drawPixelArtAt(Document& doc, const BrushSettings& settings, double pressure, std::optional<double> to = {}, int stabilizer = 0) {
+    StrokeController stroke(&doc);
+    ASSERT_TRUE(stroke.begin(pen(20, 40.5, pressure), Qt::black, settings, stabilizer));
+    for (int x = 30; x <= 180; x += 10)
+        stroke.add(pen(x, 40.5, to ? pressure + (*to - pressure) * (x - 20) / 160.0 : pressure));
+    stroke.finish();
+}
+
+int paintedPixels(const Document& doc) {
+    int painted = 0;
+    for (int y = 0; y < doc.size().height(); ++y)
+        for (int x = 0; x < doc.size().width(); ++x)
+            painted += alphaAt(doc, x, y) > 0 ? 1 : 0;
+    return painted;
+}
+
+// A tap, at (100.5, 40.5) unless said: the press, and the lift where it pressed.
+int tapPixels(const BrushSettings& settings, double pressure, int stabilizer = 0, QPointF at = {100.5, 40.5}) {
+    Document doc(QSize(200, 80), Qt::white);
+    StrokeController stroke(&doc);
+    EXPECT_TRUE(stroke.begin(pen(at.x(), at.y(), pressure), Qt::black, settings, stabilizer));
+    stroke.finish();
+    return paintedPixels(doc);
+}
+
+}
+
+// The size times pressure, to the nearest whole pixel, halves up: each width from half a step below it.
+TEST(PixelArtPen, WidthStepsInWholePixels) {
+    const auto width = [](int size, double pressure) {
+        Document doc(QSize(200, 80), Qt::white);
+        drawPixelArtAt(doc, pixelArtOnPressure(size), pressure);
+        return widthAt(doc, 100);
+    };
+    EXPECT_EQ(width(30, 0.2), 1) << "3 px: 0.6";
+    EXPECT_EQ(width(30, 0.5), 2) << "3 px: 1.5";
+    EXPECT_EQ(width(30, 0.9), 3) << "3 px: 2.7";
+    EXPECT_EQ(width(80, 0.07), 1) << "8 px: 0.56";
+    EXPECT_EQ(width(80, 0.3), 2) << "8 px: 2.4";
+    EXPECT_EQ(width(80, 0.6), 5) << "8 px: 4.8";
+    EXPECT_EQ(width(80, 1.0), 8) << "8 px, full: an even width, on pixel corners, not 9";
+    EXPECT_EQ(width(200, 0.52), 10) << "20 px: 10.4";
+    EXPECT_EQ(width(200, 1.0), 20) << "20 px, full";
+}
+
+TEST(PixelArtPen, ALightTouchDrawsNothing) {
+    for (const auto& [size, pressure] : {std::pair{80, 0.06}, std::pair{200, 0.02}, std::pair{10, 0.45}}) {
+        Document doc(QSize(200, 80), Qt::white);
+        drawPixelArtAt(doc, pixelArtOnPressure(size), pressure);
+        EXPECT_EQ(paintedPixels(doc), 0) << size << " at " << pressure << ": under half a pixel, at Min Size 0";
+    }
+}
+
+TEST(PixelArtPen, MinSizeKeepsAWidth) {
+    Document doc(QSize(200, 80), Qt::white);
+    drawPixelArtAt(doc, pixelArtOnPressure(200, 50), 0.04);
+    EXPECT_EQ(widthAt(doc, 100), 10) << "20 px at Min Size 50: 10 px kept at the lightest touch";
+}
+
+TEST(PixelArtPen, SizeSensitivityApplies) {
+    BrushSettings settings = pixelArtOnPressure(80);
+    settings.sensitivitySize = 200;  // a gain of 2: full from half pressure
+    Document doc(QSize(200, 80), Qt::white);
+    drawPixelArtAt(doc, settings, 0.5);
+    EXPECT_EQ(widthAt(doc, 100), 8);
+}
+
+// Every pixel is untouched or the Opacity, at every width along a ramp.
+TEST(PixelArtPen, EdgesStayHardWithPressure) {
+    BrushSettings settings = pixelArtOnPressure(200);
+    settings.opacity = 128;
+    Document doc(QSize(200, 80), Qt::white);
+    drawPixelArtAt(doc, settings, 0.0, 1.0);
+    const int opacity = alphaAt(doc, 170, 40);
+    EXPECT_NEAR(opacity, 128 * 257, 1);
+    for (int y = 0; y < 80; ++y)
+        for (int x = 0; x < 200; ++x) {
+            const int alpha = alphaAt(doc, x, y);
+            ASSERT_TRUE(alpha == 0 || alpha == opacity) << x << ", " << y << ": " << alpha;
+        }
+    EXPECT_LT(widthAt(doc, 40), widthAt(doc, 100)) << "it widens along the ramp";
+    EXPECT_LT(widthAt(doc, 100), widthAt(doc, 170));
+}
+
+// A tap is the pen's whole-pixel tip at the width it pressed: 8 px at 0.6 is the 5 px disc, at full the 8 px one on pixel corners.
+TEST(PixelArtPen, TapsAreItsWholePixelTips) {
+    const BrushSettings settings = pixelArtOnPressure(80);
+    EXPECT_EQ(tapPixels(settings, 0.02), 0);
+    EXPECT_EQ(tapPixels(settings, 0.1), 1);
+    EXPECT_EQ(tapPixels(settings, 0.3), 4) << "2 px: 2 x 2";
+    EXPECT_EQ(tapPixels(settings, 0.6), 21);
+    EXPECT_EQ(tapPixels(settings, 1.0), 52) << "8 x 8 with its corners cut";
+}
+
+// The Stabilizer smooths the pen's place but not its pressure here: a tap keeps its width, and a line its width to its start.
+TEST(PixelArtPen, StabilizerKeepsTheWidth) {
+    constexpr int kStabilizer = 3;
+    EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 1.0, kStabilizer), 52);
+    EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 0.6, kStabilizer), 21);
+    Document doc(QSize(200, 80), Qt::white);
+    drawPixelArtAt(doc, pixelArtOnPressure(80), 0.5, {}, kStabilizer);
+    EXPECT_EQ(widthAt(doc, 22), 4);
+    EXPECT_EQ(widthAt(doc, 100), 4);
+}
+
+// The tip at each width is the same whole pixels wherever in a pixel the pen is: on its corner, or anywhere inside it.
+TEST(PixelArtPen, TipIsTheSameOffTheGrid) {
+    for (const QPointF at : {QPointF(100.0, 40.0), QPointF(100.3, 40.8), QPointF(100.99, 40.01)}) {
+        EXPECT_EQ(tapPixels(pixelArtOnPressure(30), 1.0, 0, at), 9) << at.x() << ", " << at.y() << ": 3 x 3";
+        EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 0.6, 0, at), 21) << at.x() << ", " << at.y();
+        EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 1.0, 0, at), 52) << at.x() << ", " << at.y();
+    }
+    for (const double y : {40.0, 40.3, 40.9}) {
+        Document doc(QSize(200, 80), Qt::white);
+        StrokeController stroke(&doc);
+        ASSERT_TRUE(stroke.begin(pen(20, y, 1.0), Qt::black, pixelArtOnPressure(80)));
+        stroke.add(pen(180, y, 1.0));
+        stroke.finish();
+        EXPECT_EQ(widthAt(doc, 100), 8) << "along y " << y;
+    }
+}
+
+// A mouse has no pressure: it draws the full size, at any Stabilizer level.
+TEST(PixelArtPen, AMouseDrawsTheFullSize) {
+    Document doc(QSize(200, 80), Qt::white);
+    StrokeController stroke(&doc);
+    const auto mouse = [](double x) {
+        InputSample sample = pen(x, 40.5, 0.5);
+        sample.kind = PointerKind::Mouse;
+        return sample;
+    };
+    constexpr int kStabilizer = 3;
+    ASSERT_TRUE(stroke.begin(mouse(20), Qt::black, pixelArtOnPressure(80), kStabilizer));
+    for (int x = 30; x <= 180; x += 10)
+        stroke.add(mouse(x));
+    stroke.finish();
+    EXPECT_EQ(widthAt(doc, 22), 8);
+    EXPECT_EQ(widthAt(doc, 100), 8);
+}
+
+TEST(PixelArtPen, SizePressureStartsOff) {
+    EXPECT_FALSE(defaultSettings(ToolType::PixelArtPen).pressureSize);
+}
+
+// With its size pressure off the pen reads no pressure: a light touch lays what a full one does, to the bit, at the size in whole
+// pixels on the same tip as with it on.
+TEST(PixelArtPen, PressureOffIgnoresPressure) {
+    Document light(QSize(200, 80), Qt::white), full(QSize(200, 80), Qt::white);
+    drawPixelArtAt(light, pixelArt(80), 0.06);
+    drawPixelArtAt(full, pixelArt(80), 1.0);
+    EXPECT_EQ(paintedPixels(light), paintedPixels(full));
+    EXPECT_GT(paintedPixels(light), 0);
+    for (int y = 0; y < 80; ++y)
+        for (int x = 0; x < 200; ++x)
+            ASSERT_EQ(alphaAt(light, x, y), alphaAt(full, x, y)) << x << ", " << y;
+    EXPECT_EQ(tapPixels(pixelArt(80), 0.1), tapPixels(pixelArt(80), 1.0));
+    EXPECT_EQ(widthAt(light, 100), 8) << "8 px is 8 pixels across, not 9";
+    EXPECT_EQ(tapPixels(pixelArt(80), 0.1), 52);
+    EXPECT_EQ(tapPixels(pixelArt(200), 0.1, 0, {100.0, 40.0}), 316) << "20 px, the pen on a pixel's corner";
+}
+
 // A texture's grain.
 namespace {
 

@@ -46,7 +46,7 @@ TEST(FixedTools, FixedUntilTrayPicked) {
 
 TEST(FixedTools, KeyReturnsBeforeCycling) {
     ToolBox tools;
-    ASSERT_TRUE(tools.createSlot({1, 0}, ToolType::Pencil));
+    ASSERT_TRUE(tools.createSlot({0, int(tools.group(0).cells.size()) - 1}, ToolType::Pencil));  // the tray's spare cell
     ASSERT_TRUE(tools.selectToolOfType(ToolType::Pencil));
     const SlotRef current = tools.currentSlot();
     tools.setFixedTool(FixedTool::Hand);
@@ -59,13 +59,16 @@ TEST(FixedTools, KeyReturnsBeforeCycling) {
 
 TEST(FixedTools, SelectOrCreateAdds) {
     ToolBox tools;
+    ASSERT_TRUE(tools.selectToolOfType(ToolType::SelectionPen));  // one of the default tools: taken out for this
+    ASSERT_TRUE(tools.deleteSlot(tools.currentSlot()).ok());
+    const int count = tools.toolCount();
     EXPECT_FALSE(tools.selectToolOfType(ToolType::SelectionPen));
     tools.selectOrCreateToolOfType(ToolType::SelectionPen);
     EXPECT_EQ(tools.currentTool().type(), ToolType::SelectionPen);
-    EXPECT_EQ(tools.toolCount(), 11);
+    EXPECT_EQ(tools.toolCount(), count + 1);
     tools.selectToolOfType(ToolType::Pencil);
     tools.selectOrCreateToolOfType(ToolType::SelectionPen);
-    EXPECT_EQ(tools.toolCount(), 11);
+    EXPECT_EQ(tools.toolCount(), count + 1);
     EXPECT_EQ(tools.currentTool().type(), ToolType::SelectionPen);
 }
 
@@ -150,10 +153,12 @@ TEST(FixedToolsJson, BadValuesKeepDefaults) {
 
 TEST(FixedToolsJson, SelectionToolSlotsRoundTrip) {
     ToolBoxState state = defaultToolBoxState();
-    state.groups[1].cells[0] = ToolSlot{"Sel", defaultSettings(ToolType::SelectionPen), std::nullopt, {}};
-    state.groups[1].cells[1] = ToolSlot{"Ers", defaultSettings(ToolType::SelectionEraser), std::nullopt, {}};
+    auto& cells = state.groups[0].cells;
+    const std::size_t pen = cells.size() - 2, eraser = cells.size() - 1;  // the tray's last two cells
+    cells[pen] = ToolSlot{"Sel", defaultSettings(ToolType::SelectionPen), std::nullopt, {}};
+    cells[eraser] = ToolSlot{"Ers", defaultSettings(ToolType::SelectionEraser), std::nullopt, {}};
     const auto back = toolBoxStateFromJson(toJson(state));
     ASSERT_TRUE(back.ok());
-    EXPECT_EQ(back.value().groups[1].cells[0]->type(), ToolType::SelectionPen);
-    EXPECT_EQ(back.value().groups[1].cells[1]->type(), ToolType::SelectionEraser);
+    EXPECT_EQ(back.value().groups[0].cells[pen]->type(), ToolType::SelectionPen);
+    EXPECT_EQ(back.value().groups[0].cells[eraser]->type(), ToolType::SelectionEraser);
 }

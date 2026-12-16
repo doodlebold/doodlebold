@@ -112,8 +112,9 @@ inline constexpr Px kSpace6{32};    // reserved: nothing uses it yet
 // Corner radius scale, px. Nested corners: an element that fills its container's content box takes the container's radius
 // minus the padding between them, never less than kRadiusXs.
 inline constexpr Px kRadiusXs{4};   // check boxes, key caps, thumbnails, frame cells, badges, chips, slider grooves
-inline constexpr Px kRadiusSm{6};   // fields, spin boxes, menu items, tooltips, list items, tabs in a tab group, tool buttons
-inline constexpr Px kRadiusMd{10};  // buttons, tool tray cells, combo boxes, value bars, layer rows, menus, toasts
+inline constexpr Px kRadiusSm{6};   // fields, spin boxes, menu items, tooltips, list items, tabs in a tab group, tool buttons,
+                                    // tool tray cells
+inline constexpr Px kRadiusMd{10};  // buttons, combo boxes, value bars, layer rows, menus, toasts
 inline constexpr Px kRadiusLg{14};  // cards and panels, canvas window frames, the replay bar
 // Pills, switches, thumbs and meters are fully round: their radius is half their height, worked out where they are drawn.
 

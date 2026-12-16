@@ -704,6 +704,13 @@ void OptionsDialog::showMemorySection() {
     });
 }
 
+void OptionsDialog::showKeysRow(const QString& id) {
+    for (int i = 0; i < m_pages->count(); ++i)
+        if (m_pages->item(i)->text() == tr("Keys"))
+            m_pages->setCurrentRow(i);
+    m_keys->listenAt(id);
+}
+
 void OptionsDialog::buildUiSizeRow(QVBoxLayout* layout) {
     auto* row = new QHBoxLayout;
     row->addWidget(new QLabel(tr("UI size:")));

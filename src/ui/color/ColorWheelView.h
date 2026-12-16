@@ -22,7 +22,8 @@ public:
     explicit ColorWheelView(ColorState* state, QWidget* parent = nullptr);
 
     // The circle is fixed; smaller only when the panel is narrower.
-    static constexpr Theme::Px kSize{180};  // component metric: the colour wheel's size
+    // component metric: the colour wheel's size; 85 % of the 180 it was, as asked on 2026-12-16.
+    static constexpr Theme::Px kSize{153};
 
     QSize sizeHint() const override { return {kSize, kSize}; }
     QSize minimumSizeHint() const override { return {100, 100}; }

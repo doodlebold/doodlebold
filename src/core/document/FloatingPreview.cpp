@@ -8,18 +8,50 @@ namespace doodlebold {
 
 namespace {
 
-// The nodes painted after `id` in paint order (bottom → top): first its later siblings, then those of its parent, and so
-std::vector<const LayerNode*> laterNodes(const LayerStack& tree, LayerId id) {
+// Where `id` is: from the root down, its own index and each folder's above it among their siblings. Walked by place, not by the
+// folders' ids: the canvas's tree (Document::displayLayers) holds folders of its own (the onion skins, a faded track's) without
+// one. Empty when the layer is not in the tree.
+std::vector<std::size_t> placeOf(const LayerNode& folder, LayerId id) {
+    for (std::size_t i = 0; i < folder.children.size(); ++i) {
+        const LayerNode& c = folder.children[i];
+        if (c.props.id == id)
+            return {i};
+        if (std::vector<std::size_t> below = c.isFolder() ? placeOf(c, id) : std::vector<std::size_t>{}; !below.empty()) {
+            below.insert(below.begin(), i);
+            return below;
+        }
+    }
+    return {};
+}
+
+// The folders holding the layer at `place`, from the root (included) down.
+template <typename Node> std::vector<Node*> foldersOn(Node& root, const std::vector<std::size_t>& place) {
+    std::vector<Node*> out{&root};
+    for (std::size_t depth = 0; depth + 1 < place.size(); ++depth)
+        out.push_back(&out.back()->children[place[depth]]);
+    return out;
+}
+
+// The nodes painted after the layer at `place` in paint order (bottom → top): first its later siblings, then those of its
+// folder, and so on up to the top.
+std::vector<const LayerNode*> laterNodes(const LayerNode& root, const std::vector<std::size_t>& place) {
     std::vector<const LayerNode*> out;
-    for (LayerId cur = id; cur != kNoLayer;) {
-        const LayerNode* parent = tree.parentOf(cur);
-        if (!parent)
-            break;
-        for (std::size_t i = std::size_t(tree.indexOf(cur)) + 1; i < parent->children.size(); ++i)
-            out.push_back(&parent->children[i]);
-        cur = parent->props.id;
+    const std::vector<const LayerNode*> folders = foldersOn(root, place);
+    for (std::size_t depth = place.size(); depth-- > 0;) {
+        const LayerNode& folder = *folders[depth];
+        for (std::size_t i = place[depth] + 1; i < folder.children.size(); ++i)
+            out.push_back(&folder.children[i]);
     }
     return out;
+}
+
+// The layer's opacity as shown: its own times its folders' (a faded track's among them); 0 when it or one of them is hidden.
+double shownOpacity(const LayerNode& root, const std::vector<std::size_t>& place, const LayerNode& layer) {
+    double opacity = layer.props.visible ? static_cast<double>(layer.props.opacityFraction()) : 0.0;
+    const std::vector<const LayerNode*> folders = foldersOn(root, place);
+    for (std::size_t depth = 1; depth < folders.size(); ++depth)
+        opacity *= folders[depth]->props.visible ? static_cast<double>(folders[depth]->props.opacityFraction()) : 0.0;
+    return opacity;
 }
 
 }
@@ -31,10 +63,11 @@ FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const
     const LayerNode* layer = layers.find(id);
     if (!layer)
         return out;
-    out.opacity = layer->props.visible ? static_cast<double>(layer->props.opacityFraction()) : 0.0;
+    const std::vector<std::size_t> place = placeOf(layers.root(), id);
+    out.opacity = shownOpacity(layers.root(), place, *layer);
     out.source = part.toImage(box);
 
-    if (const std::vector<const LayerNode*> later = laterNodes(layers, id); !later.empty()) {
+    if (const std::vector<const LayerNode*> later = laterNodes(layers.root(), place); !later.empty()) {
         const TiledImage flat = Compositor::flatten(later, layers.size());
         if (!flat.isEmpty())
             out.above = flat.toImage();
@@ -42,13 +75,8 @@ FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const
 
     // The picture below: a copy of the tree with the layer reduced to `rest` and everything painted after it removed.
     LayerStack tree = layers;
-    for (LayerId cur = id; cur != kNoLayer;) {
-        LayerNode* parent = tree.parentOf(cur);
-        if (!parent)
-            break;
-        parent->children.resize(std::size_t(tree.indexOf(cur)) + 1);
-        cur = parent->props.id;
-    }
+    for (std::size_t depth = 0; LayerNode* folder : foldersOn(tree.root(), place))
+        folder->children.resize(place[depth++] + 1);
     tree.find(id)->pixels = rest;
     out.below = QImage(tree.size(), QImage::Format_RGBA8888_Premultiplied);
     Compositor::renderDisplay(tree, QRect(QPoint(0, 0), tree.size()), background, &out.below);

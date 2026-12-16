@@ -217,6 +217,9 @@ TEST_F(ColorPanelTest, TheDiscShadesWithoutSeams) {
 
     // No seams: a seam is a sudden bend in the shading, a large second difference between pixels 3 apart, across the rows and
     // down the columns. The mocks' disc bends at most 6 levels so; the old disc bent 16 on its diagonals.
+    // Smooth shading bends about (step / radius)², so a smaller disc bends more: going from the 180 px wheel to the 153 px one
+    // took the worst bend at 75 / 100 / 150 % from 7 / 7 / 8 to 8 / 8 / 9. The limit of 9 passes that and still catches a seam.
+    constexpr int kMostBend = 9;
     const int kStep = test::px(3);
     int worst = 0;
     QPoint where;
@@ -234,7 +237,7 @@ TEST_F(ColorPanelTest, TheDiscShadesWithoutSeams) {
                 if (bend > worst)
                     worst = bend, where = p;
             }
-    EXPECT_LE(worst, 8) << "at " << where.x() - c.x() << ", " << where.y() - c.y() << " from the centre";
+    EXPECT_LE(worst, kMostBend) << "at " << where.x() - c.x() << ", " << where.y() - c.y() << " from the centre";
 }
 
 // What the knob shows is what the disc shows under it, and picking there gives that colour.
