@@ -2065,6 +2065,11 @@ void CanvasView::toolChanged() {
         m_overlay.invalidate();
         m_tint.invalidate();
     }
+    if (const bool hiding = m_tool && m_tool->hidesSelection(); hiding != m_hidingSelection) {
+        m_hidingSelection = hiding;
+        m_overlay.invalidate();
+        m_tint.invalidate();
+    }
     syncAnts();
     update();
 }
@@ -2101,6 +2106,8 @@ bool CanvasView::selectionShownAsArea() const {
 const SelectionMask* CanvasView::displayedSelection() const {
     if (m_session && m_session->gpuPreviewActive())
         return nullptr;  // the ants would trail behind the dragged pixels; they come back when the drag settles
+    if (m_tool && m_tool->hidesSelection())
+        return nullptr;
     if (m_tool)
         if (const SelectionMask* live = m_tool->liveSelection())
             return live;

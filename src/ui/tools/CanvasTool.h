@@ -69,6 +69,9 @@ public:
     virtual void cancel() {}
     virtual void paintOverlay(QPainter&, const QTransform& /*docToWidget*/) {}
     virtual const SelectionMask* liveSelection() const { return nullptr; }
+    // The canvas leaves the document's selection out (its ants and tint) while this is true: a new one is being made to replace
+    // it. The document keeps it until the new one is made, so Esc brings it back.
+    virtual bool hidesSelection() const { return false; }
     // nullopt: unknown, the view redraws all of it.
     virtual std::optional<QRect> takeLiveSelectionChange() { return std::nullopt; }
     virtual Qt::CursorShape cursor(const QPointF& /*doc*/) const { return Qt::CrossCursor; }

@@ -717,6 +717,77 @@ TEST_F(CanvasToolsTest, MarqueeCutAndMoveWithoutModifierKey) {
     EXPECT_EQ(r.content(), QRect(80, 40, 40, 40));
 }
 
+// A plain Rectangle drag hides the old selection from its press; the document keeps it until the release, so Esc brings it back,
+// and the new one is one undo step, as before.
+TEST_F(CanvasToolsTest, NewMarqueeHidesTheOld) {
+    r.use(FixedTool::Marquee);
+    r.marquee({20, 20}, {79, 59});
+    ASSERT_TRUE(r.canvas.showsSelection());
+    r.press({120.5, 90.5});
+    EXPECT_FALSE(r.canvas.showsSelection()) << "hidden on the press";
+    EXPECT_TRUE(r.doc.selection()) << "kept by the document while the new one is drawn";
+    r.move({150.5, 120.5});
+    EXPECT_FALSE(r.canvas.showsSelection());
+    r.key(Qt::Key_Escape);
+    EXPECT_TRUE(r.canvas.showsSelection()) << "Esc brings it back";
+    r.release({150.5, 120.5});
+    const int steps = r.steps();
+    r.marquee({120, 90}, {149, 119});
+    EXPECT_TRUE(r.canvas.showsSelection());
+    EXPECT_EQ(r.steps(), steps + 1);
+    EXPECT_EQ(r.selected(), 30 * 30);
+}
+
+// Add, Subtract and Intersect combine with the old selection, so it stays shown while they're drawn; a press inside it with Cut
+// and move on moves it, shown.
+TEST_F(CanvasToolsTest, CombiningKeepsTheOldShown) {
+    r.paint(QRect(20, 20, 60, 40), Qt::red);
+    r.use(FixedTool::Marquee);
+    r.marquee({20, 20}, {79, 59});
+    for (const Qt::KeyboardModifiers mods : {Qt::KeyboardModifiers(Qt::ShiftModifier), Qt::KeyboardModifiers(Qt::AltModifier),
+                                             Qt::ShiftModifier | Qt::AltModifier}) {
+        r.press({120.5, 90.5}, mods);
+        r.move({150.5, 120.5}, mods);
+        EXPECT_TRUE(r.canvas.showsSelection()) << mods.toInt();
+        r.key(Qt::Key_Escape);
+        r.release({150.5, 120.5}, mods);
+    }
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.cutAndMove = true;
+    r.tools.setFixedOptions(o);
+    r.press({40.5, 40.5});
+    EXPECT_TRUE(r.canvas.transformSession()) << "moving";
+    EXPECT_TRUE(r.canvas.showsSelection()) << "shown at the press (the drag's GPU preview hides it while it moves)";
+    r.move({50.5, 40.5});
+    r.release({50.5, 40.5});
+    EXPECT_EQ(r.content(), QRect(30, 20, 60, 40));
+}
+
+// The Lasso hides the old selection from its first press to the path's close (a polygon's clicks between), unless it combines.
+TEST_F(CanvasToolsTest, NewLassoHidesTheOld) {
+    r.use(FixedTool::Marquee);
+    r.marquee({20, 20}, {79, 59});
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.lasso.mode = LassoMode::Polygonal;
+    r.tools.setFixedOptions(o);
+    r.use(FixedTool::Lasso);
+    r.click({100.5, 80.5});
+    EXPECT_FALSE(r.canvas.showsSelection());
+    r.click({180.5, 80.5});
+    EXPECT_FALSE(r.canvas.showsSelection()) << "between the polygon's clicks";
+    r.key(Qt::Key_Escape);
+    EXPECT_TRUE(r.canvas.showsSelection()) << "Esc brings it back";
+    r.click({100.5, 80.5}, Qt::ShiftModifier);
+    EXPECT_TRUE(r.canvas.showsSelection()) << "adding to it";
+    r.key(Qt::Key_Escape);
+    r.click({100.5, 80.5});
+    r.click({180.5, 80.5});
+    r.click({140.5, 140.5});
+    r.key(Qt::Key_Return);
+    EXPECT_TRUE(r.canvas.showsSelection());
+    EXPECT_EQ(r.doc.selection()->at(30, 30), 0) << "replaced";
+}
+
 TEST_F(CanvasToolsTest, CtrlShiftDragMoves) {
     r.paint(QRect(60, 40, 40, 40), Qt::red);
     r.use(FixedTool::Marquee);
