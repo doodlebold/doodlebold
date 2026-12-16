@@ -6,7 +6,8 @@ A free, open-source painting program for Windows and Linux, made to behave simil
 
 ### 🖌️ Paint
 - 🖊️ **Brushes that mix colour**: Pencil, Brush, Water Color, Marker, Eraser, Blur and Smudge.
-- 👾 **Pixel Art Pen**: whole pixels with no soft edge, down to a single pixel.
+- 👾 **Pixel Art Pen**: whole pixels with no soft edge, down to a single pixel, its size following pen pressure a pixel at a time
+  if you turn it on.
 - 🧬 **Clone Stamp**: paints a copy of another part of the canvas; Alt+click picks where from.
 - 🪣 **Bucket**: fills the area you click, the inside of your lines or a colour, and can close small gaps in the lines.
 - 〰️ **Stabilizer**: multiple levels, to stabilize handshake.
@@ -19,7 +20,8 @@ A free, open-source painting program for Windows and Linux, made to behave simil
 - 📚 **Layers** with folders, clipping groups, masks and Preserve Opacity.
 - ✂️ **Selections**, the Magic Wand and a Selection Pen and Eraser included, **free transform** and text.
 - 📐 **Canvas Size, Image Size** and Trim to Selection, and flips and turns of the whole canvas.
-- ⌨️ **Your own keys** for every command and tool, your custom tools too, and for the keys held on the canvas (Options › Keys).
+- ⌨️ **Your own keys** for every command and tool, your custom tools too, and for the keys held on the canvas (Options › Keys, or
+  Key Shortcut… on a tool's right-click menu).
 - 🎛️ **Color panel** with wheel, RGB and HSV/HSL sliders, and swatches.
 - 🪄 **Effects**: Brightness/Contrast, Hue/Saturation/Lightness, Levels, Color Balance, Invert, Desaturate, Posterize, Gaussian,
   Motion and Radial Blur, Sharpen, Add Noise and Chromatic Aberration, with a live preview on the canvas.
