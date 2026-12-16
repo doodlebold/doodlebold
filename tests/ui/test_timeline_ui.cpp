@@ -4263,3 +4263,39 @@ TEST_F(TimelineUiTest, OpenHeadersLeaveWheel) {
     settle();
     EXPECT_EQ(strip()->beatWidth(), beatWidth);
 }
+
+// The frame on the canvas carries a pencil on a dark chip in its thumbnail's top-right corner, with several frames selected as
+// with one; the other frames' thumbnails show there as they are.
+TEST_F(TimelineUiTest, CurrentFrameShowsPencil) {
+    constexpr int kMidGrey = 128;  // lightness between the chip's dark ground and a blank frame's white or tinted thumbnail
+    constexpr int kThumbsWithinMs = 2000;
+    constexpr int kCardThumbsMs = 400;  // the card's own picture's thumbnails fill in, as the other pictures here wait
+    showTimeline();
+    frames(5);
+    ASSERT_TRUE(doc->goToFrame(2));
+    strip()->selectFrames({1, 2, 3});
+    settle();
+    // Inside the chip, left of the pencil drawn in its middle.
+    const auto inChip = [&](int frame) {
+        const QRect r = strip()->cellRect(frame);
+        return QPoint(r.right() - FrameStrip::kPencilInset - FrameStrip::kPencilChip + test::px(2),
+                      r.top() + FrameStrip::kPencilInset + FrameStrip::kPencilChip / 2);
+    };
+    const auto lightness = [&](int frame) { return strip()->grab().toImage().pixelColor(inChip(frame)).lightness(); };
+    // Frame 2's own thumbnail, below its chip.
+    const QPoint belowChip = inChip(2) + QPoint(0, FrameStrip::kPencilChip);
+    ASSERT_TRUE(waitFor(
+        [&] {
+            settle();
+            const bool current = strip()->grab().toImage().pixelColor(belowChip).lightness() > kMidGrey;
+            return current && lightness(0) > kMidGrey && lightness(3) > kMidGrey;  // the thumbnails read, not their loading signs
+        },
+        kThumbsWithinMs));
+    EXPECT_LT(lightness(2), kMidGrey) << "the current frame's chip";
+    waitFor([] { return false; }, kCardThumbsMs);
+    EXPECT_TRUE(test::saveScreenshot(card()->grab(), QStringLiteral("round6_pencil_several_selected")));
+    strip()->selectFrames({2});
+    settle();
+    EXPECT_LT(lightness(2), kMidGrey) << "alone selected";
+    EXPECT_GT(lightness(3), kMidGrey);
+}
