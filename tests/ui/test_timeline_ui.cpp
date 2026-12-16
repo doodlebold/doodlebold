@@ -3697,6 +3697,89 @@ TEST_F(TimelineUiTest, ShiftArrowsSelectABlockFromTheFrameClickedLast) {
     EXPECT_EQ(doc->currentFrame(), 2);
 }
 
+namespace {
+
+using Cells = std::vector<std::pair<int, int>>;
+
+Cells selectedOf(const FrameStrip* strip) {
+    Cells out;
+    for (const FrameStrip::Cell& c : strip->selectedCells())
+        out.emplace_back(c.track, c.frame);
+    std::ranges::sort(out);
+    return out;
+}
+
+// Shift with an arrow, to the widget with the keyboard, through the window's and the timeline's filters.
+void shiftKey(Qt::Key key) {
+    QWidget* focus = QApplication::focusWidget();
+    ASSERT_TRUE(focus);
+    QKeyEvent press(QEvent::KeyPress, key, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(focus, &press);
+    settle();
+}
+
+}
+
+// Round 5, item 1: Shift+Up and Shift+Down add the frames of the drawn track above or below that overlap the block's beats. A
+// track shorter than the block (a new one has a frame) adds none past its end, and the frames already selected stay: the edge
+// keeps its beat as it crosses the tracks, so Shift+Down comes back to where it was. Before, the edge jumped to the short track's
+// last frame and the block widened back to it on every track.
+TEST_F(TimelineUiTest, ShiftUpAndDownSelectTheOverlappingFramesAboveAndBelow) {
+    showTimeline();
+    frames(8);
+    const EditResult<int> added = doc->addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    while (doc->animation().tracks[static_cast<std::size_t>(upper)].frameCount() < 3)
+        command("canvas.newFrame")->trigger();
+    settle();
+    click(strip(), strip()->cellRect(0, 5).center());
+    settle();
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, 5}}));
+    shiftKey(Qt::Key_Up);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 5}})) << "the track above has no frame at beat 5";
+    shiftKey(Qt::Key_Down);
+    shiftKey(Qt::Key_Left);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}, {0, 5}})) << "the edge came back to frame 6";
+    shiftKey(Qt::Key_Up);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}, {0, 5}}));
+    shiftKey(Qt::Key_Left);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}, {0, 4}, {0, 5}, {upper, 2}})) << "from past its end, its last frame";
+    shiftKey(Qt::Key_Left);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 1}, {0, 2}, {0, 3}, {0, 4}, {0, 5}, {upper, 1}, {upper, 2}}));
+    shiftKey(Qt::Key_Down);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 1}, {0, 2}, {0, 3}, {0, 4}, {0, 5}}));
+    EXPECT_EQ(doc->animation().currentTrack, 0);
+    EXPECT_EQ(doc->currentFrame(), 5) << "the playhead stays";
+}
+
+// Round 5, item 1: with the Move tool, an arrow on the canvas moves the layer, and with several frames selected the window
+// stops that key. Shift with an arrow is the frames' then (the timeline was used last), so it reaches them: it was stopped too,
+// from the second frame selected on.
+TEST_F(TimelineUiTest, ShiftArrowsReachTheFramesWithTheMoveToolOnTheCanvas) {
+    showTimeline();
+    frames(6);
+    const EditResult<int> added = doc->addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    while (doc->animation().tracks[static_cast<std::size_t>(upper)].frameCount() < 6)
+        command("canvas.newFrame")->trigger();
+    command("tool.move")->trigger();
+    settle();
+    click(strip(), strip()->cellRect(0, 2).center());
+    QWidget* canvas = window->tabs()->currentCanvas();
+    canvas->setFocus(Qt::MouseFocusReason);
+    settle();
+    ASSERT_EQ(QApplication::focusWidget(), canvas);
+    const int steps = doc->undoStack()->index();
+    shiftKey(Qt::Key_Right);
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}, {0, 4}}));
+    shiftKey(Qt::Key_Up);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}, {0, 4}, {upper, 2}, {upper, 3}, {upper, 4}}));
+    EXPECT_EQ(doc->undoStack()->index(), steps) << "no layer moved";
+}
+
 // The timeline's own frame commands act on the selected frames of every track, as the menus do (decided 2026-12-15): Frame ›
 // Duplicate, Delete, Hold …, Hold Always on each track's last frame, Shift+D and the Delete key; each in one undo step, the current
 // track and the playhead's frame staying as they were.

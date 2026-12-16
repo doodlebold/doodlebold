@@ -459,7 +459,9 @@ bool MainWindow::canvasWithSeveralFrames(QObject* watched, QEvent* e) {
     const auto* key = static_cast<const QKeyEvent*>(e);
     const bool arrow = key->key() == Qt::Key_Left || key->key() == Qt::Key_Right || key->key() == Qt::Key_Up || key->key() == Qt::Key_Down;
     const bool changes = (key->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) || m_tools->fixedTool() == FixedTool::Move;
-    return arrow && changes;
+    // Shift alone with an arrow is the frames' then (FrameStrip::extendSelection), the Move tool's large nudge or not.
+    const bool extendsFrames = (key->modifiers() & ~Qt::KeypadModifier) == Qt::ShiftModifier;
+    return arrow && changes && !extendsFrames;
 }
 
 void MainWindow::showBulkChange() {

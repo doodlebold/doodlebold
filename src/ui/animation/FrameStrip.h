@@ -222,7 +222,9 @@ private:
     std::pair<int, int> framesBetween(int track, int x0, int x1) const;
     void pruneSelection();
     std::optional<Cell> cellOfId(int id) const;  // where a frame of a frames track is
-    std::set<int> block(Cell a, Cell b) const;
+    int trackOfId(int id) const;                 // a track's index by its id; -1 if none
+    std::set<int> block(Cell anchor, int edgeTrack, int edgeBeat) const;
+    void setEdge(Cell cell);  // the far edge on that frame, at its first beat
     void extendSelection(int key);
     void clickFrame(Cell cell, Qt::KeyboardModifiers mods);
     void pressFrame(Cell cell, Qt::KeyboardModifiers mods);
@@ -286,7 +288,10 @@ private:
     // click on a clip: picked ones move with the clips.
     bool m_framesPicked = true;
     int m_anchor = 0;                        // frame id Shift+click and Shift+arrows range from
-    int m_edge = 0;                          // frame id of the far edge Shift+arrows move
+    // The far edge Shift+arrows move: a track's id and a beat on it, not a frame. Up and Down keep the beat as they cross the
+    // tracks, so a track that ends before it (or holds a frame longer) doesn't pull the block back to its own frames.
+    int m_edgeTrack = 0;
+    int m_edgeBeat = 0;
     std::set<int> m_selectedSounds;
     bool m_selectionActive = false;
     bool m_framesChosen = false;  // framesChosen() as last told

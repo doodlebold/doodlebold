@@ -865,7 +865,7 @@ void FrameStrip::clickFrame(Cell cell, Qt::KeyboardModifiers mods) {
     m_framesPicked = true;
     if (!(mods & Qt::ShiftModifier))
         m_anchor = id;
-    m_edge = id;
+    setEdge(cell);
     if (a.tracks.empty()) {
         update();
         emit selectionChanged();
@@ -890,16 +890,37 @@ std::optional<FrameStrip::Cell> FrameStrip::cellOfId(int id) const {
     return std::nullopt;
 }
 
-// The frames of the drawn tracks from `a`'s to `b`'s whose beats reach into the beats from `a`'s and `b`'s frames' first to
-// their last: a block, as a spreadsheet selects one.
-std::set<int> FrameStrip::block(Cell a, Cell b) const {
+int FrameStrip::trackOfId(int id) const {
+    if (!m_doc)
+        return -1;
+    const std::vector<AnimationTrack>& tracks = m_doc->animation().tracks;
+    const auto it = std::ranges::find_if(tracks, [id](const AnimationTrack& t) { return t.id == id; });
+    return it == tracks.end() ? -1 : static_cast<int>(it - tracks.begin());
+}
+
+void FrameStrip::setEdge(Cell cell) {
+    const Animation& a = m_doc->animation();
+    if (cell.track < 0 || cell.track >= a.trackCount())
+        return;
+    m_edgeTrack = a.tracks[static_cast<std::size_t>(cell.track)].id;
+    m_edgeBeat = starts(cell.track)[static_cast<std::size_t>(cell.frame)];
+}
+
+// The frames of the drawn tracks from the anchor's to the edge's whose beats reach into the beats from the anchor's frame to the
+// edge's: a block, as a spreadsheet selects one. The edge reaches to the end of the frame at its beat, or one beat past a track's
+// end, where it has none.
+std::set<int> FrameStrip::block(Cell anchor, int edgeTrack, int edgeBeat) const {
     const Animation& anim = m_doc->animation();
-    const int first = std::min(starts(a.track)[static_cast<std::size_t>(a.frame)], starts(b.track)[static_cast<std::size_t>(b.frame)]);
-    const int end =
-        std::max(starts(a.track)[static_cast<std::size_t>(a.frame) + 1], starts(b.track)[static_cast<std::size_t>(b.frame) + 1]);
+    const AnimationTrack& edge = anim.tracks[static_cast<std::size_t>(edgeTrack)];
+    const int edgeFrame = edge.frameAtBeat(edgeBeat);
+    const bool edgeOnFrame = edge.showsAt(edgeBeat);
+    const int edgeFirst = edgeOnFrame ? starts(edgeTrack)[static_cast<std::size_t>(edgeFrame)] : edgeBeat;
+    const int edgeEnd = edgeOnFrame ? starts(edgeTrack)[static_cast<std::size_t>(edgeFrame) + 1] : edgeBeat + 1;
+    const int first = std::min(starts(anchor.track)[static_cast<std::size_t>(anchor.frame)], edgeFirst);
+    const int end = std::max(starts(anchor.track)[static_cast<std::size_t>(anchor.frame) + 1], edgeEnd);
     std::set<int> out;
-    for (int t = std::min(a.track, b.track); t <= std::max(a.track, b.track); ++t) {
-        if (t != a.track && t != b.track && !anim.tracks[static_cast<std::size_t>(t)].isDrawn())
+    for (int t = std::min(anchor.track, edgeTrack); t <= std::max(anchor.track, edgeTrack); ++t) {
+        if (t != anchor.track && t != edgeTrack && !anim.tracks[static_cast<std::size_t>(t)].isDrawn())
             continue;
         const std::vector<int>& s = starts(t);
         for (std::size_t i = 0; i + 1 < s.size(); ++i)
@@ -909,32 +930,38 @@ std::set<int> FrameStrip::block(Cell a, Cell b) const {
     return out;
 }
 
-// Shift+Left and Right move the far edge to the frame before or after it on its track, Shift+Up and Down to the drawn track above
-// or below, at the edge's beat; the selection is the block from the anchor (the frame clicked last, without Shift) to it. It
-// grows and shrinks as the edge goes; the playhead stays (decided 2026-12-15).
+// Shift+Left and Right move the far edge to the frame before or after it on its track (from past the track's end, Left goes to
+// its last frame), Shift+Up and Down to the drawn track above or below, keeping its beat; the selection is the block from the
+// anchor (the frame clicked last, without Shift) to it. It grows and shrinks as the edge goes; the playhead stays (decided
+// 2026-12-15).
 void FrameStrip::extendSelection(int key) {
     if (!m_doc || m_doc->animation().tracks.empty())
         return;
     const Animation& a = m_doc->animation();
     const Cell here{currentTrack(), m_doc->currentFrame()};
     const Cell anchor = cellOfId(m_anchor).value_or(here);
-    Cell edge = cellOfId(m_edge).value_or(anchor);
-    const AnimationTrack& edgeTrack = a.tracks[static_cast<std::size_t>(edge.track)];
+    int edgeTrack = trackOfId(m_edgeTrack);
+    if (edgeTrack < 0) {
+        setEdge(anchor);
+        edgeTrack = anchor.track;
+    }
+    const AnimationTrack& t = a.tracks[static_cast<std::size_t>(edgeTrack)];
     if (key == Qt::Key_Left || key == Qt::Key_Right) {
-        edge.frame = std::clamp(edge.frame + (key == Qt::Key_Right ? 1 : -1), 0, edgeTrack.frameCount() - 1);
+        const int at = t.showsAt(m_edgeBeat) ? t.frameAtBeat(m_edgeBeat) : t.frameCount();
+        if (const int to = at + (key == Qt::Key_Right ? 1 : -1); to >= 0 && to < t.frameCount())
+            m_edgeBeat = starts(edgeTrack)[static_cast<std::size_t>(to)];
     } else {
-        const int beat = edgeTrack.startBeat(edge.frame);
         // The top track is drawn on top: Up goes to the next track of a higher index.
         const int step = key == Qt::Key_Up ? 1 : -1;
-        for (int t = edge.track + step; t >= 0 && t < a.trackCount(); t += step)
-            if (a.tracks[static_cast<std::size_t>(t)].isDrawn()) {
-                edge = {t, a.tracks[static_cast<std::size_t>(t)].frameAtBeat(beat)};
+        for (int i = edgeTrack + step; i >= 0 && i < a.trackCount(); i += step)
+            if (a.tracks[static_cast<std::size_t>(i)].isDrawn()) {
+                edgeTrack = i;
                 break;
             }
     }
     m_anchor = frameIdOf(a, anchor.track, anchor.frame);
-    m_edge = frameIdOf(a, edge.track, edge.frame);
-    m_selected = block(anchor, edge);
+    m_edgeTrack = a.tracks[static_cast<std::size_t>(edgeTrack)].id;
+    m_selected = block(anchor, edgeTrack, m_edgeBeat);
     m_framesPicked = true;
     update();
     emit selectionChanged();
