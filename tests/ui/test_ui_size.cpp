@@ -184,7 +184,7 @@ TEST(AutomaticUiSize, PicksTheLargestSizeThatFitsUpTo100PercentOnAllButLargeScre
 }
 
 // The rule's table of the main window's least sizes holds: the window never needs more at a listed size.
-TEST(AutomaticUiSize, TheMainWindowNeverNeedsMoreThanTheRuleCountsOn) {
+TEST(AutomaticUiSize, TheMainWindowFitsItsLeastSizes) {
     QStandardPaths::setTestModeEnabled(true);
     QTemporaryDir settings;
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
