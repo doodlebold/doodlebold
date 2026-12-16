@@ -320,9 +320,15 @@ TEST_F(FrameStoreTest, AFrameGoneTakesItsFilesWithIt) {
 }
 
 TEST_F(FrameStoreTest, AFullDiskKeepsTheFrameInMemoryAndSaysSoOnce) {
+    // The store's first files' names taken by folders, so writing them fails as on a full disk. Not by deleting the run folder:
+    // Windows deletes none while the run's lock file in it is open. The two frames' tiles take two files; more are taken in case
+    // they are batched otherwise.
+    constexpr int kBlockedFiles = 16;
     std::atomic<int> told{0};
     QObject::connect(m_store.get(), &FrameStore::diskFull, [&told] { ++told; });
-    ASSERT_TRUE(QDir(m_store->runFolder()).removeRecursively());  // nowhere to write: as a full disk, the writes fail
+    const QDir run(m_store->runFolder());
+    for (int i = 1; i <= kBlockedFiles; ++i)
+        ASSERT_TRUE(run.mkdir(QStringLiteral("frames-%1.pack").arg(i)));
     std::vector<FrameHandle> handles;
     for (unsigned i = 0; i < 2; ++i) {
         std::vector<LayerNode> nodes;
@@ -1087,7 +1093,8 @@ TEST_F(FrameStoreTest, AFewUndoOnlyFramesLetTheReplacedFileGo) {
     const FrameHandle flippedFrom = frameHandle(doc, 3);
     ASSERT_TRUE(doc.redo());
     ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
-    EXPECT_TRUE(flippedFrom->inFile());  // most of the file's frames: the file is kept
+    if constexpr (DoodleFormat::kHoldsSavedFiles)
+        EXPECT_TRUE(flippedFrom->inFile());  // most of the file's frames: the file is kept (elsewhere all are read in first)
 }
 
 // A saved file changed in place by another program: its frames are damaged, and saving refuses them rather than write them blank.

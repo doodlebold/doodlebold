@@ -218,8 +218,9 @@ std::vector<qint64> childrenOf(qint64 parent) {
     HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof entry;
+    // A console program started without a console of its own gets Windows' console host as a child too: not a helper.
     for (BOOL more = Process32FirstW(all, &entry); more; more = Process32NextW(all, &entry))
-        if (entry.th32ParentProcessID == DWORD(parent))
+        if (entry.th32ParentProcessID == DWORD(parent) && _wcsicmp(entry.szExeFile, L"conhost.exe") != 0)
             children.push_back(entry.th32ProcessID);
     CloseHandle(all);
 #else
