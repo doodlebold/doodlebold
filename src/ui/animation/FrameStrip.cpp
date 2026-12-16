@@ -168,6 +168,10 @@ int frameIdOf(const Animation& a, int track, int frame) {
     return frame >= 0 && frame < t.frameCount() ? t.frames[static_cast<std::size_t>(frame)].id : 0;
 }
 
+bool isRelease(QEvent::Type type) {
+    return type == QEvent::MouseButtonRelease || type == QEvent::TabletRelease || type == QEvent::TouchEnd;
+}
+
 // Where on the screen a press (isPress) is.
 QPointF pressPoint(const QEvent* e) {
     const auto* pointer = static_cast<const QPointerEvent*>(e);
@@ -223,6 +227,8 @@ FrameStrip::FrameStrip(QWidget* parent) : QWidget(parent) {
 bool FrameStrip::eventFilter(QObject* watched, QEvent* event) {
     if (isPress(event->type()) && watched->isWidgetType())
         noteUse(static_cast<QWidget*>(watched), pressPoint(event));
+    else if (isRelease(event->type()))
+        m_pressedWidget = nullptr;  // the press is over: a new one at the same place counts
     // Shift+arrows are the frames' while the timeline was used last, wherever the keyboard went (the canvas takes it on hover),
     // as Delete is; seen once, as the key comes to the widget with the keyboard.
     if (event->type() == QEvent::KeyPress && framesChosen() && isExtendKey(static_cast<QKeyEvent*>(event)) &&
@@ -933,12 +939,15 @@ int FrameStrip::trackOfId(int id) const {
     return it == tracks.end() ? -1 : static_cast<int>(it - tracks.begin());
 }
 
+// From the animation itself, not the frames' places: it runs as the current frame changes, which may come before the places are
+// made again for new frames or tracks.
 void FrameStrip::setEdge(Cell cell) {
     const Animation& a = m_doc->animation();
     if (cell.track < 0 || cell.track >= a.trackCount())
         return;
-    m_edgeTrack = a.tracks[static_cast<std::size_t>(cell.track)].id;
-    m_edgeBeat = starts(cell.track)[static_cast<std::size_t>(cell.frame)];
+    const AnimationTrack& t = a.tracks[static_cast<std::size_t>(cell.track)];
+    m_edgeTrack = t.id;
+    m_edgeBeat = t.startBeat(cell.frame);
 }
 
 // The frames of the drawn tracks from the anchor's to the edge's whose beats reach into the beats from the anchor's frame to the
