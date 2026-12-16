@@ -201,6 +201,8 @@ QScrollArea#toolParametersScroll, QScrollArea#colorViewsScroll, QScrollArea#tool
 QScrollArea#toolParametersScroll > QWidget > QWidget, QScrollArea#colorViewsScroll > QWidget > QWidget,
 QScrollArea#toolGridScroll > QWidget > QWidget { background: transparent; }
 QTreeView#layerTree { background: transparent; border: none; }
+/* The layer rows draw their own hover and chosen fills (LayerItemDelegate), so the list's item hover would show round them. */
+QTreeView#layerTree::item:hover { background: transparent; }
 
 /* A recovery copy's picture (Recover Unsaved Work): its frame, empty for a copy without one; the picture is never themed. */
 QLabel#recoveryPicture { background: @AlternateBase; border: @border solid @Border; border-radius: @radiusXs; }
