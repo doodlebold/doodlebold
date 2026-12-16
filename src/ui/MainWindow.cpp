@@ -806,6 +806,7 @@ void MainWindow::showOptions(bool atMemory) {
         dlg->showMemorySection();
     dlg->addResourcesPage(m_brushResources, m_tools);
     dlg->addPluginsPage(m_plugins.found);
+    dlg->followTablet(m_stats);
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->keysPage()->setTable(keyTable());
     if (CanvasView* canvas = m_tabs->currentCanvas())

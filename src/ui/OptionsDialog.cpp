@@ -1,12 +1,15 @@
 #include "ui/OptionsDialog.h"
 #include "ui/UiSize.h"
 
+#include "core/input/TabletStats.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/util/ProjectLinks.h"
 
 #include "ui/KeysPage.h"
 #include "ui/ResourcesPage.h"
 #include "ui/Components.h"
+#include "ui/TabletDiagnosticsDialog.h"
+#include "ui/TabletInput.h"
 #include "ui/Theme.h"
 
 #include <QGuiApplication>
@@ -19,8 +22,10 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDevice>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -373,6 +378,7 @@ void OptionsDialog::addPluginsPage(const std::vector<io::FoundPlugin>& found) {
 
 QWidget* OptionsDialog::penTabletPage() {
     QVBoxLayout* page = newPage();
+    buildDetectedTabletSection(page);
     QVBoxLayout* layout = addSection(page, tr("Pen Pressure"));
     auto* row = new QHBoxLayout;
     row->addWidget(new QLabel(tr("Ignore pressure below:")));
@@ -395,6 +401,64 @@ QWidget* OptionsDialog::penTabletPage() {
     layout->addLayout(row);
     layout->addWidget(help(tr("Pressing this hard or harder gives a tool its full width and density.")));
     return pageOf(page);
+}
+
+// What the user is drawing with, at the top of Options › Pen Tablet (round 5, 2026-12-15, the approved mock 3): the tablet, the
+// pen and what it can do, and the way its input comes in, with Tablet Diagnostics a click away.
+void OptionsDialog::buildDetectedTabletSection(QVBoxLayout* page) {
+    QVBoxLayout* layout = addSection(page, tr("Detected Tablet"));
+    QGridLayout* rows =
+        components::termList({{tr("Tablet"), {}}, {tr("Pen"), {}}, {tr("Connected through"), {}}}, components::Density::Comfortable);
+    rows->setContentsMargins(0, 0, 0, 0);  // the section's own rows, not help under an option, so in line with the button below
+    m_tabletRows = new QWidget;
+    m_tabletRows->setObjectName(QStringLiteral("detectedTabletRows"));
+    m_tabletRows->setLayout(rows);
+    const auto value = [rows](int row, const char* name) {
+        auto* label = qobject_cast<QLabel*>(rows->itemAtPosition(row, 1)->widget());
+        label->setObjectName(QLatin1String(name));
+        return label;
+    };
+    m_tabletName = value(0, "detectedTabletName");
+    m_tabletPen = value(1, "detectedTabletPen");
+    m_tabletConnection = value(2, "detectedTabletConnection");
+    layout->addWidget(m_tabletRows);
+
+    auto* row = new QHBoxLayout;
+    m_tabletDiagnostics = new QPushButton(tr("Tablet Diagnostics…"));
+    m_tabletDiagnostics->setObjectName(QStringLiteral("tabletDiagnosticsButton"));
+    m_tabletDiagnostics->setEnabled(false);  // until followTablet() gives it the readings
+    row->addWidget(m_tabletDiagnostics);
+    m_noTablet = components::mutedLabel(tr("No tablet yet? Bring the pen near it."));
+    m_noTablet->setObjectName(QStringLiteral("noTabletHint"));
+    m_noTablet->setWordWrap(false);  // a line beside a stretch: wrapped, it could break onto two lines
+    row->addWidget(m_noTablet);
+    row->addStretch(1);  // the button keeps its own width when the hint is hidden
+    layout->addLayout(row);
+    connect(m_tabletDiagnostics, &QPushButton::clicked, this, &OptionsDialog::openTabletDiagnostics);
+    showDetectedTablet();
+}
+
+void OptionsDialog::showDetectedTablet() {
+    const TabletInput::DetectedTablet found = TabletInput::detectTablet(QInputDevice::devices(), QGuiApplication::platformName());
+    m_tabletRows->setVisible(!found.tablet.isEmpty());
+    m_noTablet->setVisible(found.tablet.isEmpty());
+    m_tabletName->setText(found.tablet);
+    m_tabletPen->setText(found.pen);
+    m_tabletConnection->setText(found.connection);
+}
+
+void OptionsDialog::followTablet(TabletStats* stats) {
+    m_tabletStats = stats;
+    m_tabletDiagnostics->setEnabled(true);
+    connect(stats, &TabletStats::proximityChanged, this, &OptionsDialog::showDetectedTablet);
+}
+
+// Over Options, not the main window: Options is modal to the main window, which would leave a dialog of the main window's
+// unable to take the pen or the mouse.
+void OptionsDialog::openTabletDiagnostics() {
+    auto* dlg = new TabletDiagnosticsDialog(m_tabletStats, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->show();
 }
 
 // Options > Performance: feedback, "Lets remove the cores option, and add your settings instead". Nothing

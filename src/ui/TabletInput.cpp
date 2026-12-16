@@ -1,5 +1,6 @@
 #include "ui/TabletInput.h"
 
+#include <QCoreApplication>
 #include <QMouseEvent>
 #include <QPointingDevice>
 #include <QTabletEvent>
@@ -45,6 +46,97 @@ QString flagNames(QInputDevice::Capabilities caps) {
         if (caps.testFlag(flag))
             names << QString::fromLatin1(name);
     return names.join(QLatin1Char(' '));
+}
+
+// Some back-ends (e.g. X11's core pointer) report names with trailing control characters.
+QString cleanName(QString name) {
+    name.removeIf([](QChar c) { return c.category() == QChar::Other_Control || c.isNull(); });
+    return name.trimmed();
+}
+
+QString tr(const char* text) {
+    return QCoreApplication::translate("TabletInput", text);
+}
+
+bool isOnATablet(const QInputDevice* dev) {
+    using T = QInputDevice::DeviceType;
+    return dev->type() == T::Stylus || dev->type() == T::Airbrush || dev->type() == T::Puck;
+}
+
+// A pen, airbrush or tablet mouse that has been used or listed. Qt Wayland lists the tablet itself as a stylus too, with nothing
+// but a position, so a pen is one that reads pressure (a tablet mouse reads none).
+bool isAPen(const QPointingDevice* dev) {
+    if (dev->pointerType() == QPointingDevice::PointerType::Eraser)
+        return false;
+    return dev->type() == QInputDevice::DeviceType::Puck || dev->capabilities().testFlag(QInputDevice::Capability::Pressure);
+}
+
+// The names Qt gives a pen where the system names none: Windows Ink's, Wintab's, and Qt Wayland's for a pen when several tablets
+// are connected (macOS's is empty).
+bool isMadeUp(const QString& name) {
+    static const QStringList kMadeUp = {QStringLiteral("wmpointer"), QStringLiteral("wintab"), QStringLiteral("tool")};
+    return name.isEmpty() || kMadeUp.contains(name);
+}
+
+// X11's Wacom driver and Qt Wayland name a pen after its tablet with the pen's end after it: "Wacom Intuos Pro M Pen stylus".
+QString withoutPenEnd(QString name) {
+    for (const QLatin1String end : {QLatin1String(" stylus"), QLatin1String(" eraser"), QLatin1String(" cursor")})
+        if (name.endsWith(end, Qt::CaseInsensitive)) {
+            name.chop(end.size());
+            break;
+        }
+    return name.trimmed();
+}
+
+// The tablet's name: on Wayland the tablet's own (a pen's parent while one tablet is connected), elsewhere the pen's.
+QString tabletName(const QList<const QPointingDevice*>& listed, const QPointingDevice* pen) {
+    QList<const QPointingDevice*> named;
+    if (pen) {
+        if (const auto* tablet = qobject_cast<const QPointingDevice*>(pen->parent()))
+            named << tablet;
+        named << pen;
+    }
+    named << listed;
+    for (const QPointingDevice* dev : named)
+        if (const QString name = withoutPenEnd(cleanName(dev->name())); !isMadeUp(name))
+            return name;
+    return tr("Pen tablet");
+}
+
+QString penKind(const QPointingDevice* pen) {
+    if (pen->type() == QInputDevice::DeviceType::Puck || pen->pointerType() == QPointingDevice::PointerType::Cursor)
+        return tr("Tablet mouse");
+    if (pen->type() == QInputDevice::DeviceType::Airbrush)
+        return tr("Airbrush");
+    return tr("Pen");
+}
+
+// "Pen · pressure, tilt, eraser end": no system says how many buttons a pen has (X11 and Windows always say three, Wayland counts
+// those pressed so far), so they're left out.
+QString penAbilities(const QPointingDevice* pen, bool eraserEnd) {
+    using C = QInputDevice::Capability;
+    QStringList abilities;
+    if (pen->capabilities().testFlag(C::Pressure))
+        abilities << tr("pressure");
+    if (pen->capabilities().testFlag(C::XTilt) || pen->capabilities().testFlag(C::YTilt))
+        abilities << tr("tilt");
+    if (pen->capabilities().testFlag(C::Rotation))
+        abilities << tr("rotation");
+    if (eraserEnd)
+        abilities << tr("eraser end");
+    return abilities.isEmpty() ? penKind(pen) : penKind(pen) + QStringLiteral(" · ") + abilities.join(QStringLiteral(", "));
+}
+
+QString connection(const QString& platformName, const QPointingDevice* pen) {
+    if (platformName.startsWith(QLatin1String("wayland")))
+        return tr("Wayland tablet input");
+    if (platformName == QLatin1String("xcb"))
+        return tr("X11 input (XInput 2)");
+    if (platformName == QLatin1String("windows"))
+        return pen && pen->name() == QLatin1String("wintab") ? tr("Wintab") : tr("Windows Ink");
+    if (platformName == QLatin1String("cocoa"))
+        return tr("macOS tablet input");
+    return platformName;
 }
 
 }
@@ -119,16 +211,36 @@ InputDeviceInfo describe(const QPointingDevice* dev) {
     InputDeviceInfo info;
     if (!dev)
         return info;
-    // Some back-ends (e.g. X11's core pointer) report names with trailing control characters.
-    info.name = dev->name();
-    info.name.removeIf([](QChar c) { return c.category() == QChar::Other_Control || c.isNull(); });
-    info.name = info.name.trimmed();
+    info.name = cleanName(dev->name());
     info.type = deviceTypeName(dev->type());
     info.pointerType = pointerTypeName(dev->pointerType());
     info.capabilities = flagNames(dev->capabilities());
     info.uniqueId = dev->uniqueId().numericId();
     info.buttonCount = dev->buttonCount();
     return info;
+}
+
+DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QString& platformName) {
+    QList<const QPointingDevice*> listed;
+    for (const QInputDevice* dev : devices)
+        if (const auto* pointing = qobject_cast<const QPointingDevice*>(dev); pointing && isOnATablet(dev))
+            listed << pointing;
+    if (listed.isEmpty())
+        return {};
+    const QPointingDevice* pen = nullptr;
+    const QPointingDevice* eraser = nullptr;
+    for (const QPointingDevice* dev : listed) {
+        if (!pen && isAPen(dev))
+            pen = dev;
+        if (!eraser && dev->pointerType() == QPointingDevice::PointerType::Eraser)
+            eraser = dev;
+    }
+    const QPointingDevice* shown = pen ? pen : eraser;  // a pen used only by its eraser end so far
+    DetectedTablet found;
+    found.tablet = tabletName(listed, shown);
+    found.pen = shown ? penAbilities(shown, eraser != nullptr) : tr("Not seen yet: bring it near the tablet");
+    found.connection = connection(platformName, shown);
+    return found;
 }
 
 }

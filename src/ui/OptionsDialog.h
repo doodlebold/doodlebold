@@ -20,6 +20,7 @@ namespace doodlebold {
 
 class BrushResourceLibrary;
 class KeysPage;
+class TabletStats;
 class ToolBox;
 
 class OptionsDialog : public QDialog {
@@ -38,12 +39,18 @@ public:
     void showGraphicsChoice(bool fast);
     // Opens on Options › Performance, scrolled to its Memory section (from the notice of a stroke too large).
     void showMemorySection();
+    // Options › Pen Tablet's Detected Tablet section shows again each time a pen comes near or leaves, and its button opens
+    // Tablet Diagnostics on these readings; without them the button is off.
+    void followTablet(TabletStats* stats);
     // The message after OK changed Options › View › UI size, which waits for the next start.
     static void tellUiSizeWaitsForARestart(QWidget* parent);
 
 private:
     void addPage(const QString& name, QWidget* page);
     QWidget* penTabletPage();
+    void buildDetectedTabletSection(QVBoxLayout* page);
+    void showDetectedTablet();
+    void openTabletDiagnostics();
     QWidget* environmentPage();
     QWidget* preferencePage();
     QWidget* timelapsePage();
@@ -62,6 +69,13 @@ private:
 
     QListWidget* m_pages = nullptr;
     QStackedWidget* m_stack = nullptr;
+    QWidget* m_tabletRows = nullptr;  // Tablet, Pen and Connected through, hidden while no tablet is listed
+    QLabel* m_tabletName = nullptr;
+    QLabel* m_tabletPen = nullptr;
+    QLabel* m_tabletConnection = nullptr;
+    QLabel* m_noTablet = nullptr;
+    QPushButton* m_tabletDiagnostics = nullptr;
+    TabletStats* m_tabletStats = nullptr;
     QSpinBox* m_minimumPressure = nullptr;
     QSpinBox* m_fullPressure = nullptr;
     QCheckBox* m_frostedMenus = nullptr;
