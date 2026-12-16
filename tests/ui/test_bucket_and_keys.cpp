@@ -117,7 +117,7 @@ TEST_F(BucketTest, SitsInTheFirstGroup) {
     ToolBox tools;
     EXPECT_EQ(tools.slot(kBucketSlot)->type(), ToolType::Bucket);
     EXPECT_EQ(tools.slot(kBucketSlot)->name, QStringLiteral("Bucket"));
-    EXPECT_EQ(tools.slot({0, 9})->type(), ToolType::Blur) << "the Blur comes after the Clone Stamp";
+    EXPECT_EQ(tools.slot({0, 9})->type(), ToolType::Blur) << "the Blur comes after the Clone";
 }
 
 TEST_F(BucketTest, PanelEditsTheTool) {

@@ -114,7 +114,7 @@ public:
     // N / V / E: selects the first tool of this type, or the next of its type when the current one already is one (the key
     // cycles). False when there is none.
     bool selectToolOfType(ToolType type);
-    // The same for a key shared by several tool types (C: Water Color and Pixel Art Pen): the tools of all of them, in
+    // The same for a key shared by several tool types (C: Water Color and Pixel Pen): the tools of all of them, in
     bool selectToolOfTypes(std::initializer_list<ToolType> types);
     // Also creates one in the first empty cell of the current group when the tray has none: the default set has no Selection
     // Pen / Eraser, and the A / S keys make them.

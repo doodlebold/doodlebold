@@ -647,9 +647,8 @@ void ToolParameters::buildCloneOptions(Group& group) {
                          "one ended. Off, every stroke starts copying from the source point again."));
     group.grid->addWidget(m_cloneAligned, group.rows++, 1, 1, 2);
     m_cloneSample = addRadioPair(group, tr("Sample"), tr("Current Layer"), tr("All Layers"), "cloneSampleRadio");
-    control_tips::set({m_cloneSample->button(0)}, tr("Current Layer"), tr("The Clone Stamp copies from the current layer only."));
-    control_tips::set({m_cloneSample->button(1)}, tr("All Layers"),
-                      tr("The Clone Stamp copies from all visible layers, as they look together."));
+    control_tips::set({m_cloneSample->button(0)}, tr("Current Layer"), tr("The Clone copies from the current layer only."));
+    control_tips::set({m_cloneSample->button(1)}, tr("All Layers"), tr("The Clone copies from all visible layers, as they look together."));
     connect(m_cloneAligned, &QCheckBox::toggled, this, [this](bool on) { edit([on](BrushSettings& s) { s.cloneAligned = on; }); });
     connect(m_cloneSample, &QButtonGroup::idClicked, this,
             [this](int id) { edit([id](BrushSettings& s) { s.cloneAllLayers = id == 1; }); });

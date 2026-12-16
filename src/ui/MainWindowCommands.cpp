@@ -743,7 +743,7 @@ void MainWindow::registerKeyCommands() {
     };
     toolKey("tool.pencil", ToolType::Pencil);
     toolKey("tool.brush", ToolType::Brush);
-    // C is shared: it cycles through the Water Color and Pixel Art Pen tools.
+    // C is shared: it cycles through the Water Color and Pixel Pen tools.
     bind(
         "tool.waterColor",
         [this] {

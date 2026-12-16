@@ -54,7 +54,7 @@ int gap() {
 }
 
 // The main window's command that selects a tool of this type (the keys N, V, C, E, A, S; C is shared by Water Color and the
-// Pixel Art Pen; the Clone Stamp's has no key until the user binds one; the other tools have no command), or none.
+// Pixel Pen; the Clone's has no key until the user binds one; the other tools have no command), or none.
 QString toolCommand(ToolType type) {
     switch (type) {
     case ToolType::Pencil: return QStringLiteral("tool.pencil");

@@ -281,7 +281,7 @@ TEST_F(SelectionToolsTest, SelectionPensAreTrayTools) {
         names << a->text();
     EXPECT_TRUE(names.contains("Selection Pen"));
     EXPECT_TRUE(names.contains("Selection Eraser"));
-    EXPECT_TRUE(names.contains("Clone Stamp"));
+    EXPECT_TRUE(names.contains("Clone"));
 }
 
 class CanvasToolsTest : public testing::Test {
