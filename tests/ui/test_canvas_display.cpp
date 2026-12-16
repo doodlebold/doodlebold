@@ -124,7 +124,7 @@ TEST(CanvasDisplay, ALargerCanvasIsCutWithinTheLimit) {
 
 // A canvas cut into textures looks as it would in one, magnified, at its pixels, zoomed out with and without mipmaps and
 // turned, right across the cuts.
-TEST(CanvasDisplay, ACutCanvasLooksAsItWouldInOneTexture) {
+TEST(CanvasDisplay, CutCanvasMatchesOneTexture) {
     const QImage picture = pattern(QSize(2048, 1024));
     View whole(picture, 0);
     if (!whole.canvas->isValid() || whole.canvas->grabFramebuffer().isNull())
@@ -149,7 +149,7 @@ TEST(CanvasDisplay, ACutCanvasLooksAsItWouldInOneTexture) {
 // last row and column too, on a canvas whose last blocks are part off it, as 12033 x 12021 is at 16: the reduced picture's last
 // pixels are the average of the canvas pixels in their block, and each of its pixels lies over its own block, not stretched over the
 // canvas. The teal's white right part starts on a block's edge far from the left, where a stretch moves it most.
-TEST(CanvasDisplay, AReducedViewLooksAsTheMipmapsDoToItsEdges) {
+TEST(CanvasDisplay, ReducedViewMatchesMipmaps) {
     constexpr int kBlock = 16;  // the reduced picture's blocks at kZoom
     constexpr double kZoom = 1.0 / kBlock;
     // Levels a channel may differ by. The mipmaps' level-4 pixels are 1601 / 100 canvas pixels across, not 16, so at the white's edge

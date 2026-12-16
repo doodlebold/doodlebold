@@ -127,7 +127,7 @@ TEST(ImageFormats, OpaqueEightBitPngRoundTripsExactly) {
     EXPECT_TRUE(back == original);
 }
 
-TEST(ImageFormats, TransparentEightBitPngKeepsAlphaAndColour) {
+TEST(ImageFormats, Png8KeepsAlpha) {
     QImage img(32, 8, QImage::Format_RGBA8888);
     for (int x = 0; x < 32; ++x)
         for (int y = 0; y < 8; ++y)
@@ -152,7 +152,7 @@ TEST(ImageFormats, TransparentEightBitPngKeepsAlphaAndColour) {
     EXPECT_NEAR(half.red(), 255 - (255 - 200) * 128 / 255, 2);
 }
 
-TEST(ImageFormats, SixteenBitPngImportKeepsTheLayerPrecision) {
+TEST(ImageFormats, Png16KeepsPrecision) {
     QImage img(64, 2, QImage::Format_RGBA64);
     for (int x = 0; x < 64; ++x) {
         auto* p = reinterpret_cast<std::uint16_t*>(img.scanLine(0)) + x * 4;
@@ -182,7 +182,7 @@ TEST(ImageFormats, SixteenBitPngImportKeepsTheLayerPrecision) {
     EXPECT_EQ(qRed(eight.pixel(10, 0)), toUnorm8(p[0]));
 }
 
-TEST(ImageFormats, ExportOverPaperIsTheCanvasWithTheExportRounding) {
+TEST(ImageFormats, ExportOverPaperRounds) {
     Document doc(richContent());
     const QImage& shown = doc.projection();
     const QImage out = io::flattenedPicture(doc.content(), true);
@@ -197,7 +197,7 @@ TEST(ImageFormats, ExportOverPaperIsTheCanvasWithTheExportRounding) {
         }
 }
 
-TEST(ImageFormats, JpegWritesAViewablePictureWithAdjustableQuality) {
+TEST(ImageFormats, JpegQualityAdjusts) {
     Document doc(richContent());
     ExportOptions low, high;
     low.quality = 10;
@@ -303,7 +303,7 @@ const PngChunk* findChunk(const std::vector<PngChunk>& chunks, const char* type)
 
 }
 
-TEST(ImageExports, OpaqueBackgroundsGiveEightBitRgbPngWithTheResolution) {
+TEST(ImageExports, OpaqueGivesRgbPng) {
     for (const BackgroundMode mode : {BackgroundMode::White, BackgroundMode::Black, BackgroundMode::Color}) {
         const auto chunks = pngChunks(exportBytes("png", halfPaintedContent(mode, 300.0)));
         const PngChunk* ihdr = findChunk(chunks, "IHDR");
@@ -324,7 +324,7 @@ TEST(ImageExports, OpaqueBackgroundsGiveEightBitRgbPngWithTheResolution) {
     EXPECT_EQ(r.u32(), 2835u);
 }
 
-TEST(ImageExports, EveryTransparentModeGivesStraightRgbaPngWithZeroRgbWhereTransparent) {
+TEST(ImageExports, ClearGivesStraightRgba) {
     for (int i = int(BackgroundMode::TransparencyBrightChecker); i < kBackgroundModeCount; ++i) {
         const auto mode = static_cast<BackgroundMode>(i);
         const QByteArray png = exportBytes("png", halfPaintedContent(mode, 72.0));
@@ -338,7 +338,7 @@ TEST(ImageExports, EveryTransparentModeGivesStraightRgbaPngWithZeroRgbWhereTrans
     }
 }
 
-TEST(ImageExports, SemiTransparentPixelsKeepStraightColour) {
+TEST(ImageExports, SemiClearKeepsColour) {
     QImage img(4, 1, QImage::Format_RGBA8888);
     img.setPixelColor(0, 0, QColor(255, 0, 0, 128));
     img.setPixelColor(1, 0, QColor(0, 255, 0, 255));
@@ -353,7 +353,7 @@ TEST(ImageExports, SemiTransparentPixelsKeepStraightColour) {
 
 // The flattened picture is written straight into the image's rows from several threads at once: every pixel must land in its place
 // across tiles, and past the padding that ends an RGB row whose width isn't a multiple of 4 bytes.
-TEST(ImageExports, TheFlattenedPictureIsExactAcrossTilesAndPaddedRows) {
+TEST(ImageExports, FlattenIsExact) {
     QImage img(131, 67, QImage::Format_RGBA8888);  // three tiles across, two down; an RGB row of 393 bytes, padded to 396
     for (int y = 0; y < img.height(); ++y)
         for (int x = 0; x < img.width(); ++x)
@@ -378,7 +378,7 @@ TEST(ImageExports, TheFlattenedPictureIsExactAcrossTilesAndPaddedRows) {
         }
 }
 
-TEST(ImageExports, BmpIs24BitWithTheInfoHeaderForOpaqueBackgrounds) {
+TEST(ImageExports, OpaqueBmpIs24Bit) {
     const QByteArray bmp = exportBytes("bmp", halfPaintedContent(BackgroundMode::White, 72.0));
     io::ByteReader r(bmp, io::ByteOrder::Little);
     EXPECT_EQ(r.bytes(2), "BM");
@@ -405,7 +405,7 @@ TEST(ImageExports, BmpRowsArePaddedToFourBytes) {
     EXPECT_TRUE(decode(bmp).convertToFormat(QImage::Format_RGBA8888) == img);
 }
 
-TEST(ImageExports, BmpIs32BitV4WithMasksForTransparentBackgrounds) {
+TEST(ImageExports, ClearBmpIs32BitV4) {
     DocumentContent c = halfPaintedContent(BackgroundMode::TransparencyDarkChecker, 300.0);
     const QByteArray bmp = exportBytes("bmp", c);
     io::ByteReader r(bmp, io::ByteOrder::Little);
@@ -463,7 +463,7 @@ TEST(ImageExports, TgaIs24BitOpaqueAnd32BitWithAlpha) {
     EXPECT_EQ(px[0] + px[1] + px[2] + px[3], 0);
 }
 
-TEST(ImageExports, TgaReaderHandlesTheLayoutsOfTruecolourTga) {
+TEST(ImageExports, TgaReaderHandlesLayouts) {
     QByteArray tga;
     io::ByteWriter w(io::ByteOrder::Little);
     w.u8(0), w.u8(0), w.u8(10);
@@ -520,7 +520,7 @@ TEST(ImageFormats, BadPicturesAreErrorsNotCrashes) {
 
 // The baseline: canvases are at most 16384 × 16384. A flat picture beyond it says how large it is, and opens
 // scaled down to fit when asked.
-TEST(ImageFormats, APictureBeyondTheCanvasLimitSaysSoAndOpensScaledDown) {
+TEST(ImageFormats, HugePictureOpensScaled) {
     static_assert(kMaxCanvasSide == 16384);
     EXPECT_EQ(fittedToCanvasLimit(QSize(30000, 20000)), QSize(16384, 10923));
     EXPECT_EQ(fittedToCanvasLimit(QSize(20000, 40000)), QSize(8192, 16384));
@@ -559,7 +559,7 @@ TEST(ImageFormats, APictureBeyondTheCanvasLimitSaysSoAndOpensScaledDown) {
     }
 }
 
-TEST(ImageFormats, AScaledReadOfAPictureWithinTheLimitKeepsItsSize) {
+TEST(ImageFormats, ScaledReadKeepsSmallSize) {
     QTemporaryDir dir;
     const QString path = dir.filePath(QStringLiteral("small.png"));
     ASSERT_TRUE(io::saveFile(io::contentFromPicture(levelsPicture()), path, format("png")).ok());
@@ -569,7 +569,7 @@ TEST(ImageFormats, AScaledReadOfAPictureWithinTheLimitKeepsItsSize) {
 }
 
 // What a file holds over a rectangle that leaves room round it, or reaches past the canvas, lands at its place.
-TEST(ImageFormats, ALayerReadOverARectangleLandsAtItsPlaceOnTheCanvas) {
+TEST(ImageFormats, RectLayerLandsInPlace) {
     const auto doc = importBytes("png", encode(levelsPicture(), "png"));
     const TiledImage layer = io::mergedLayer(doc.value().content);
     const auto placedAt = [&](const QSize& canvas, const QPoint& topLeft) {
@@ -597,7 +597,7 @@ TEST(ImageFormats, ALayerReadOverARectangleLandsAtItsPlaceOnTheCanvas) {
     EXPECT_EQ(cropped.pixel(99, 1), layer.pixel(199, 2));
 }
 
-TEST(ImageFormats, MergedLayerOfALayeredDocumentIsTheTransparentComposite) {
+TEST(ImageFormats, MergedIsTransparent) {
     Document doc(richContent());
     const TiledImage merged = io::mergedLayer(doc.content());
     EXPECT_EQ(merged.size(), doc.size());

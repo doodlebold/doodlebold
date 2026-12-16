@@ -325,7 +325,7 @@ TEST(PsdFormat, FileLayoutIsPhotoshops) {
     EXPECT_TRUE(merged == shown);
 }
 
-TEST(PsdFormat, DoodleboldRoundTripKeepsEverythingPsdCanHold) {
+TEST(PsdFormat, RoundTripKeepsAll) {
     const DocumentContent original = psdContent();
     const auto loaded = parse(written(original));
     ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
@@ -429,7 +429,7 @@ TEST(PsdFormat, EveryBlendModeComesBackAsItself) {
     }
 }
 
-TEST(PsdFormat, WithoutOurBlockTheNearestModeIsChosen) {
+TEST(PsdFormat, NoBlockPicksNearestMode) {
     QByteArray file = written([] {
         DocumentContent c;
         c.state.layers = LayerStack(QSize(8, 8));
@@ -494,7 +494,7 @@ TEST(PsdFormat, SixteenBitFromAnotherProgram) {
     EXPECT_EQ(blue[3], kChannelOne);
 }
 
-TEST(PsdFormat, ReadsRawZipAndPredictedChannelsAndTheLr16Container) {
+TEST(PsdFormat, ReadsAllChannelKinds) {
     const int w = 6, h = 3;
     for (int bps : {1, 2}) {
         for (bool lr16 : {false, true}) {
@@ -526,7 +526,7 @@ TEST(PsdFormat, ReadsRawZipAndPredictedChannelsAndTheLr16Container) {
     }
 }
 
-TEST(PsdFormat, LayerPartlyOutsideTheCanvasIsKeptWhole) {
+TEST(PsdFormat, OverhangingLayerIsWhole) {
     HandmadeLayer l;
     l.name = QStringLiteral("L");
     l.rect = QRect(-2, -1, 6, 4);
@@ -558,7 +558,7 @@ TEST(PsdFormat, LayerWhollyOutsideTheCanvasIsKept) {
     EXPECT_EQ(px.pixel(-698, 901)[0], fromUnorm8(10 * 2 + 1));
 }
 
-TEST(PsdFormat, UnknownBlendModeBecomesNormalWithANote) {
+TEST(PsdFormat, UnknownModeIsNormal) {
     HandmadeLayer l;
     l.name = QStringLiteral("dissolved");
     l.rect = QRect(0, 0, 2, 2);
@@ -636,7 +636,7 @@ TEST(PsdFormat, UnsupportedFilesAreNamed) {
     EXPECT_FALSE(tooLarge.scalable) << "a layered file isn't scaled down";
 }
 
-TEST(PsdFormat, FoldersNestedDeeperThanTenLevelsAreRefused) {
+TEST(PsdFormat, DeepFoldersRefused) {
     const auto nested = [](int levels) {
         DocumentContent c;
         LayerStack& s = c.state.layers;
@@ -744,7 +744,7 @@ TEST(PsdFormat, WritesPhotoshopsResolutionInfo) {
     EXPECT_EQ(r.u16(), 2);
 }
 
-TEST(PsdFormat, ResolutionAndBackgroundRoundTripForEveryMode) {
+TEST(PsdFormat, ResolutionRoundTrips) {
     for (int i = 0; i < kBackgroundModeCount; ++i) {
         DocumentContent c = psdContent();
         c.state.background = {static_cast<BackgroundMode>(i), QColor(12, 34, 56)};
@@ -756,7 +756,7 @@ TEST(PsdFormat, ResolutionAndBackgroundRoundTripForEveryMode) {
     }
 }
 
-TEST(PsdFormat, MergedImageHasThreeChannelsOrFourWhenTheBackgroundIsTransparent) {
+TEST(PsdFormat, MergedChannelsFollowAlpha) {
     for (int i = 0; i < kBackgroundModeCount; ++i) {
         DocumentContent c = psdContent();
         c.state.background.mode = static_cast<BackgroundMode>(i);
@@ -764,7 +764,7 @@ TEST(PsdFormat, MergedImageHasThreeChannelsOrFourWhenTheBackgroundIsTransparent)
     }
 }
 
-TEST(PsdFormat, ATransparentDocumentReadsBackLayeredAndTransparent) {
+TEST(PsdFormat, ClearDocReadsBack) {
     DocumentContent c = psdContent();
     c.state.background.mode = BackgroundMode::TransparencyBlack;
     const QByteArray file = written(c);
@@ -775,14 +775,14 @@ TEST(PsdFormat, ATransparentDocumentReadsBackLayeredAndTransparent) {
     EXPECT_EQ(back.value().content.state.layers.layerCount(), c.state.layers.layerCount());
 }
 
-TEST(PsdFormat, FilesOfOtherProgramsOpenOnAWhiteBackground) {
+TEST(PsdFormat, ForeignFilesOpenOnWhite) {
     const auto back = io::loadFile(fixture("imagemagick-8bit.psd"));
     ASSERT_TRUE(back.ok());
     EXPECT_EQ(back.value().content.background(), CanvasBackground{});
     EXPECT_GT(back.value().content.resolution, 0.0);
 }
 
-TEST(PsdFormat, ALayerReachingFarPastTheCanvasKeepsItsCanvasPart) {
+TEST(PsdFormat, FarOverhangIsCropped) {
     // px past the canvas: the layer's box is then wider than the PSD reader opens, so only the canvas's part can be written
     constexpr int kFar = 3'000'000;
     DocumentContent original = psdContent();
@@ -798,7 +798,7 @@ TEST(PsdFormat, ALayerReachingFarPastTheCanvasKeepsItsCanvasPart) {
     expectSameImage(canvasPart, loaded.value().content.state.layers.root().children[0].pixels, QStringLiteral("background"));
 }
 
-TEST(PsdFormat, ALayerReachingALittlePastTheCanvasComesBackWhole) {
+TEST(PsdFormat, SmallOverhangIsWhole) {
     constexpr int kNear = 500;  // px past the canvas: well within what a PSD's layer holds
     DocumentContent original = psdContent();
     LayerNode& background = original.state.layers.root().children[0];
@@ -893,7 +893,7 @@ QByteArray layersWrittenAs(const DocumentContent& c, bool large) {
 
 // Written with each layer's planes, masks and rows made on one thread: the files' layers must stay the same to the last byte, on one
 // thread and on all of them.
-TEST(PsdFormat, FilesMatchTheirRecordedChecksumsOnAnyThreadCount) {
+TEST(PsdFormat, FilesMatchChecksums) {
     const DocumentContent many = manyTilesContent();
     const DocumentContent rich = richContent();
     for (const int cores : {1, 0}) {

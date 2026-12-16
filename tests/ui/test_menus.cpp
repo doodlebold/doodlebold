@@ -108,7 +108,7 @@ TEST_F(MenuTest, TheMenuBarHoldsTheseMenus) {
     EXPECT_EQ(titles(), (QStringList{"File", "Edit", "Canvas", "Animation", "Layer", "Effects", "Selection", "View", "Window", "Help"}));
 }
 
-TEST_F(MenuTest, TheMenusHoldExactlyWhatDoodleboldImplements) {
+TEST_F(MenuTest, MenusHoldWhatExists) {
     EXPECT_EQ(labels(menu("File")), (QStringList{"New…", "New from Clipboard", "New from File…", "---", "Open…", "Open Recent", "---",
                                                  "Save", "Save As…", "Export", "Timelapse", "---", "Close", "Quit"}));
     EXPECT_EQ(labels(menu("Edit")), (QStringList{"Undo", "Redo", "---", "Cut", "Copy", "Paste", "---", "Copy Selection Rectangle",
@@ -214,7 +214,7 @@ TEST_F(MenuTest, EntriesKeepTheirKeys) {
 }
 
 // On a small screen, hiding the panels and full screen give the canvas room: the Window menu shows both with their keys.
-TEST_F(MenuTest, TheWindowMenuShowsHidingThePanelsAndFullScreenWithTheirKeys) {
+TEST_F(MenuTest, WindowMenuShowsItsKeys) {
     QMenu* windowMenu = menu(QStringLiteral("Window"));
     ASSERT_TRUE(windowMenu);
     for (const auto& [id, shown] :
@@ -284,7 +284,7 @@ TEST_F(MenuTest, NoTwoCommandsShareAKey) {
         }
 }
 
-TEST_F(MenuTest, WithoutACanvasOnlyNewOpenRecentQuitAndTheWindowAndOtherMenusWork) {
+TEST_F(MenuTest, NoCanvasLeavesFewCommands) {
     for (const char* id : {"file.save", "file.saveAs", "file.close", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste",
                            "selection.all", "selection.deselect", "layer.newNormal", "layer.erase", "layer.fill", "view.zoomIn", "view.fit",
                            "view.resetPosition", "view.flip", "view.close", "canvas.background.white"})
@@ -336,7 +336,7 @@ TEST_F(MenuTest, EnabledStatesFollowTheCurrentTab) {
     EXPECT_TRUE(command("selection.deselect")->isEnabled());
 }
 
-TEST_F(MenuTest, ViewResetsUndoZoomFlipRotationAndScroll) {
+TEST_F(MenuTest, ViewResetsUndoChanges) {
     openCanvas();
     CanvasView* c = canvas();
     const auto messy = [&] {
@@ -402,7 +402,7 @@ TEST_F(MenuTest, ViewZoomRotateAndFlipEntries) {
     EXPECT_DOUBLE_EQ(c->zoom(), 1.0);
 }
 
-TEST_F(MenuTest, ViewListHasOneCheckedEntryPerOpenCanvas) {
+TEST_F(MenuTest, ViewListChecksOnePerCanvas) {
     openCanvas();
     window->newDocument();
     ASSERT_EQ(window->tabs()->count(), 2);
@@ -453,7 +453,7 @@ TEST_F(MenuTest, CloseViewAndCloseAllViewsCloseTabs) {
     EXPECT_FALSE(command("view.close")->isEnabled());
 }
 
-TEST_F(MenuTest, WindowMenuListsThePanelsDoodleboldHas) {
+TEST_F(MenuTest, WindowMenuListsPanels) {
     const QAction* show = window->findChild<QAction*>(QStringLiteral("window.showPanel"));
     ASSERT_TRUE(show && show->menu());
     EXPECT_EQ(labels(show->menu()),
@@ -530,7 +530,7 @@ TEST_F(MenuTest, TheSavedLayoutLeavesTheQuickBarOut) {
     }
 }
 
-TEST_F(MenuTest, TheQuickBarSitsBesideTheMenusWhereItFits) {
+TEST_F(MenuTest, QuickBarBesideMenus) {
     window->show();
     auto* quick = window->findChild<QToolBar*>(QStringLiteral("quickBar"));
     ASSERT_TRUE(quick);
@@ -550,7 +550,7 @@ TEST_F(MenuTest, TheQuickBarSitsBesideTheMenusWhereItFits) {
     EXPECT_FALSE(quick->isVisible()) << "the user hid it";
 }
 
-TEST_F(MenuTest, ShowPanelEntriesHideAndShowThePanels) {
+TEST_F(MenuTest, ShowPanelEntriesToggle) {
     window->show();
     QCoreApplication::processEvents();
     auto* tools = window->findChild<QDockWidget*>(QStringLiteral("toolsDock"));
@@ -581,7 +581,7 @@ TEST_F(MenuTest, ShowPanelEntriesHideAndShowThePanels) {
     EXPECT_FALSE(quick->isVisible());
 }
 
-TEST_F(MenuTest, ClosingAPanelWithItsOwnButtonUnchecksItsEntry) {
+TEST_F(MenuTest, ClosingPanelUnchecksEntry) {
     window->show();
     QCoreApplication::processEvents();
     auto* layers = window->findChild<QDockWidget*>(QStringLiteral("layersDock"));
@@ -613,7 +613,7 @@ TEST_F(MenuTest, RightSideEntriesMoveThePanels) {
     EXPECT_TRUE(tools->isVisible());
 }
 
-TEST_F(MenuTest, FullScreenEntryFollowsTheWindowState) {
+TEST_F(MenuTest, FullScreenFollowsWindow) {
     window->show();
     QCoreApplication::processEvents();
     QAction* full = command("window.fullScreen");
@@ -647,7 +647,7 @@ TEST_F(MenuTest, ScreenshotsOfTheWindowAndItsMenus) {
     }
 }
 
-TEST_F(MenuTest, RotateAndTrimCanvasResizeTheOpenCanvas) {
+TEST_F(MenuTest, RotateAndTrimResize) {
     openCanvas();
     Document* d = window->tabs()->currentDocument();
     ASSERT_TRUE(d);

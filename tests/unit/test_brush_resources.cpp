@@ -42,7 +42,7 @@ TEST(BrushResources, ANewLibraryIsEmpty) {
     EXPECT_EQ(lib.texture(BrushResourceLibrary::kNoTexture), nullptr);
 }
 
-TEST(BrushResources, ImportsAnyImageAsGreyscaleWithAUniqueName) {
+TEST(BrushResources, ImportsAsGreyscale) {
     QTemporaryDir dir;
     BrushResourceLibrary lib(dir.filePath(QStringLiteral("brushes")), BrushResourceLibrary::BuiltIns::Left);
     int changes = 0;
@@ -83,7 +83,7 @@ TEST(BrushResources, ImportsAnyImageAsGreyscaleWithAUniqueName) {
     EXPECT_FALSE(lib.remove(ResourceKind::Texture, QStringLiteral("Not There")));
 }
 
-TEST(BrushResources, BigImportsAreScaledDownAndBrokenFilesRefused) {
+TEST(BrushResources, BigImportsScaledDown) {
     QTemporaryDir dir;
     BrushResourceLibrary lib(dir.filePath(QStringLiteral("brushes")), BrushResourceLibrary::BuiltIns::Left);
     QImage big(5000, 1000, QImage::Format_RGB32);
@@ -106,7 +106,7 @@ TEST(BrushResources, BigImportsAreScaledDownAndBrokenFilesRefused) {
     EXPECT_EQ(refused.error(), ResourceError::Unreadable);
 }
 
-TEST(BrushResources, PaperTexturesHaveTheirOwnListAndNameSpace) {
+TEST(BrushResources, PapersHaveTheirOwnList) {
     QTemporaryDir dir;
     BrushResourceLibrary lib(dir.filePath(QStringLiteral("brushes")), BrushResourceLibrary::BuiltIns::Left);
     int changes = 0;
@@ -160,7 +160,7 @@ TEST(BrushResources, AFileCannotTakeTheNameOfANoneEntry) {
 }
 
 // A real set to paint with, each with its picture.
-TEST(BrushResources, TheBuiltInPicturesAreARealSetOfEveryKind) {
+TEST(BrushResources, BuiltInsCoverEveryKind) {
     QTemporaryDir dir;
     BrushResourceLibrary lib(dir.path());
     for (ResourceKind kind : kResourceKinds) {
@@ -231,7 +231,7 @@ TEST(BrushResources, AShapesSettingsFileComesWithIt) {
 
 // Flat Nib comes with a settings file that makes it a calligraphic nib: held still at its Angle, its stamps close enough that
 // none shows. Choosing it puts those into the tool's.
-TEST(BrushResources, FlatNibIsHeldStillAsACalligraphicNib) {
+TEST(BrushResources, FlatNibIsCalligraphic) {
     QTemporaryDir dir;
     const BrushResourceLibrary lib(dir.path());
     const BrushResource* nib = lib.form(QStringLiteral("Flat Nib"));
@@ -250,7 +250,7 @@ TEST(BrushResources, FlatNibIsHeldStillAsACalligraphicNib) {
 }
 
 // A grain repeats across the canvas: its left and right edges, and its top and bottom, meet as its neighbouring pixels do.
-TEST(BrushResources, BuiltInTexturesAndPapersRepeatWithoutASeam) {
+TEST(BrushResources, BuiltInsTileSeamlessly) {
     QTemporaryDir dir;
     BrushResourceLibrary lib(dir.path());
     std::vector<const BrushResource*> grains = lib.textures();
@@ -269,7 +269,7 @@ TEST(BrushResources, BuiltInTexturesAndPapersRepeatWithoutASeam) {
 
 // Built-ins are shown but can't be removed or renamed, and a file of the same name replaces
 // one.
-TEST(BrushResources, AFileOfABuiltInsNameTakesItsPlaceUntilItIsRemoved) {
+TEST(BrushResources, SameNameFileOverrides) {
     QTemporaryDir dir;
     BrushResourceLibrary lib(dir.path());
     const BrushResource* builtIn = lib.form(QStringLiteral("Blots"));
@@ -303,7 +303,7 @@ TEST(BrushResources, AFileOfABuiltInsNameTakesItsPlaceUntilItIsRemoved) {
 }
 
 // The picture replaced is let go only once the new one is written, so a failed write keeps it; one of another format then goes.
-TEST(BrushResources, ReplacingAPictureOfAnotherFormatLeavesOnlyTheNewOne) {
+TEST(BrushResources, ReplaceLeavesOnlyNew) {
     QTemporaryDir dir, from;
     {
         BrushResourceLibrary first(dir.path());
@@ -323,7 +323,7 @@ TEST(BrushResources, ReplacingAPictureOfAnotherFormatLeavesOnlyTheNewOne) {
     EXPECT_FALSE(QFile::exists(QDir(lib.kindFolder(ResourceKind::BlotMap)).filePath(QStringLiteral("Mine.bmp"))));
 }
 
-TEST(BrushResources, RenamingMovesTheFileAndRefusesATakenName) {
+TEST(BrushResources, RenameRefusesTakenName) {
     QTemporaryDir dir;
     BrushResourceLibrary lib(dir.path());
     ASSERT_TRUE(

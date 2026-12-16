@@ -42,7 +42,7 @@ TEST(ViewNavigator, RotationKeepsCentreAndNormalises) {
     expectNear(nav.docToWidget().map(docAtCentre), nav.centre());
 }
 
-TEST(ViewNavigator, FlipMirrorsOnScreenAndTwiceIsIdentity) {
+TEST(ViewNavigator, FlipTwiceIsIdentity) {
     ViewState v;
     v.rotationDeg = 30.0;
     v.zoom = 0.5;
@@ -88,7 +88,7 @@ TEST(ViewNavigator, CentreOnAndVisibleArea) {
 }
 
 // The reference's zoom-button levels: the buttons visit every one, up from 1/128 and down from 3200 %, and snap from between.
-TEST(ViewNavigator, ZoomButtonsVisitEveryLevelOfTheReferencesLadderAndSnapOntoIt) {
+TEST(ViewNavigator, ZoomVisitsEveryLevel) {
     const std::vector<double> levels = {1.0 / 128, 1.0 / 96, 1.0 / 64, 1.0 / 48, 1.0 / 32, 1.0 / 24, 1.0 / 16, 1.0 / 12, 1.0 / 8, 1.0 / 6,
                                         1.0 / 4,   1.0 / 3,  1.0 / 2,  0.75,     1.0,      1.5,      2.0,      3.0,      4.0,     5.0,
                                         6.0,       8.0,      10.0,     12.0,     16.0,     20.0,     26.0,     32.0};
@@ -112,7 +112,7 @@ TEST(ViewNavigator, ZoomButtonsVisitEveryLevelOfTheReferencesLadderAndSnapOntoIt
 
 // A wheel notch goes to the next level of 2^(k/4): four from 100 % land on exactly 200 %, the levels between are 2^(1/4),
 // 2^(2/4) and 2^(3/4), a zoom between levels snaps onto the next, and the limits hold.
-TEST(ViewNavigator, FourWheelNotchesFromOneHundredPercentLandOnExactlyTwoHundred) {
+TEST(ViewNavigator, FourNotchesDoubleZoom) {
     double z = 1.0;
     const double between[] = {std::exp2(0.25), std::exp2(0.5), std::exp2(0.75)};
     for (int i = 0; i < 3; ++i) {

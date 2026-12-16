@@ -38,7 +38,7 @@ void dragInSteps(TransformSession& s, H handle, QPointF from, QPointF to, int st
 
 }
 
-TEST(TransformSessionGpuPreview, DraggingDoesNotResampleOnTheCpuUntilItPausesOrEnds) {
+TEST(TransformSessionGpuPreview, DragSkipsCpuResample) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     auto s = begin(doc, TransformMode::Freeform);
@@ -81,7 +81,7 @@ TEST(TransformSessionGpuPreview, WithoutTheOptInEveryStepResamples) {
     EXPECT_FALSE(s->gpuPreviewActive());
 }
 
-TEST(TransformSessionGpuPreview, ClickingWithoutMovingDoesNotResample) {
+TEST(TransformSessionGpuPreview, StillClickNoResample) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     auto s = begin(doc, TransformMode::Freeform);
@@ -92,7 +92,7 @@ TEST(TransformSessionGpuPreview, ClickingWithoutMovingDoesNotResample) {
     EXPECT_EQ(s->cpuPreviewCount(), cpu);
 }
 
-TEST(TransformSessionGpuPreview, TheCpuPreviewAfterTheDragIsTheOneWithoutTheGpuPath) {
+TEST(TransformSessionGpuPreview, CpuPreviewMatchesNoGpu) {
     for (TransformMode mode : {TransformMode::Resize, TransformMode::Rotate, TransformMode::Freeform, TransformMode::Deform}) {
         Document a(kCanvas, Qt::white), b(kCanvas, Qt::white);
         redSquare(a);
@@ -109,7 +109,7 @@ TEST(TransformSessionGpuPreview, TheCpuPreviewAfterTheDragIsTheOneWithoutTheGpuP
     }
 }
 
-TEST(TransformSessionGpuPreview, AppliedResultIsTheDocumentsTransformWhateverThePreviewDid) {
+TEST(TransformSessionGpuPreview, ApplyMatchesDocument) {
     const QPointF to(175, 128);
     for (int perspective : {0, 50}) {
         Document ref(kCanvas, Qt::white), viaGpu(kCanvas, Qt::white), viaCpu(kCanvas, Qt::white);
@@ -161,7 +161,7 @@ TEST(TransformSessionGpuPreview, MoveSessionsDragTheBoxToo) {
     EXPECT_EQ(s->image().pixelColor(110, 70), QColor(Qt::white));
 }
 
-TEST(TransformSessionGpuPreview, TheFloatingPictureHasTheLayersBelowAndAboveAroundTheLiftedPixels) {
+TEST(TransformSessionGpuPreview, FloatHasBelowAndAbove) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     const LayerId base = doc.currentLayerId();
@@ -189,7 +189,7 @@ TEST(TransformSessionGpuPreview, TheFloatingPictureHasTheLayersBelowAndAboveArou
     EXPECT_EQ(f.above.pixelColor(110, 70).alpha(), 0);
 }
 
-TEST(TransformSessionGpuPreview, WithASelectionTheBelowPictureKeepsWhatStaysBehind) {
+TEST(TransformSessionGpuPreview, BelowKeepsWhatStays) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(100, 60), QPoint(119, 99))));

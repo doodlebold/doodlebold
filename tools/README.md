@@ -100,7 +100,7 @@ Every system paints the same pixels, so there is one `checksums.txt`, and anyone
 - **The thread count** doesn't change a pixel (`brush-pixels-cores` proves it).
 
 Two checks keep it so. `tools/lint_painting_maths.py` fails on a call to the system's functions in `src/core/brush`, `stroke`, `paint`
-or `raster`. The unit test `Maths.EveryFunctionGivesTheSameBitsOnEverySystem` names the function when one differs.
+or `raster`. The unit test `Maths.SameBitsEverywhere` names the function when one differs.
 
 Measured on 2026-12-04: all 479 cases painted on Windows with GCC 16 (MinGW-w64) match the checksums that Linux had written with
 glibc's functions, so changing the functions moved no pixel.
@@ -172,6 +172,7 @@ first configure of a build folder; to change it, pass `-DDOODLEBOLD_RELEASE_VERS
 | `lint_painting_maths.py` | Flags calls to the system's maths functions in the painting code: they come from `src/core/util/Maths.h`, so every system paints the same pixels. |
 | `screen_fit.py` | Opens every window and dialog (the UI test `ScreenFit.EveryWindowAndDialog`) on common screens, each with a 48 px taskbar, at every listed UI size, offscreen, and writes which sizes fit each screen and every fault inside a window: `tools/screen_fit.py build <output folder>`. About two minutes after a build of the UI tests. |
 | `lint_ui_theme_tokens.py` | Flags raw sizes, spacings, radii, fonts and colours in the UI code: they come from `src/ui/Theme.h` or the shared components. Exceptions, each with its reason, are in `ui_theme_tokens_allowlist.txt`. |
+| `lint_test_names.py` | Flags test names over 35 characters: a test's name is the one thing it checks, as a short claim. Run as the `test_names` test. |
 | `windows-start-and-quit.ps1` | Starts `doodlebold.exe`, closes it, and fails if it crashes, hangs or quits with an unexpected code. |
 | `sanitizer-suppressions/` | The leaks and races that belong to Qt, Mesa or the system, which the sanitizer presets pass on. |
 

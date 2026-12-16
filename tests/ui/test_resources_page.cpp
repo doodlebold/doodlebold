@@ -113,7 +113,7 @@ protected:
 
 }
 
-TEST_F(ResourcesPageTest, ShowsOneKindAtATimeAsAGridOfThumbnails) {
+TEST_F(ResourcesPageTest, ShowsOneKindAsAGrid) {
     auto* kinds = page->findChild<QComboBox*>(QStringLiteral("resourceKindCombo"));
     ASSERT_TRUE(kinds);
     QStringList labels;
@@ -135,7 +135,7 @@ TEST_F(ResourcesPageTest, ShowsOneKindAtATimeAsAGridOfThumbnails) {
     EXPECT_TRUE(test::saveScreenshot(page->grab(), QStringLiteral("options_resources")));
 }
 
-TEST_F(ResourcesPageTest, BuiltInsCanBeSelectedButNotRemovedOrRenamed) {
+TEST_F(ResourcesPageTest, BuiltInsAreReadOnly) {
     page->select(QStringLiteral("Blots"));
     EXPECT_EQ(page->selectedName(), QStringLiteral("Blots"));
     EXPECT_FALSE(button("resourceRemoveButton")->isEnabled());
@@ -170,7 +170,7 @@ TEST_F(ResourcesPageTest, AddRemoveAndRenameTakeEffectAtOnce) {
     EXPECT_FALSE(shown().contains(QStringLiteral("Dots")));
 }
 
-TEST_F(ResourcesPageTest, RemovingAPictureToolsUseNamesThemAndPutsThemBackToTheirDefault) {
+TEST_F(ResourcesPageTest, RemovedPictureResetsTools) {
     constexpr SlotRef kPencil{0, 0}, kBrush{0, 1}, kWater{0, 2};
     page->addFiles({picture(QStringLiteral("Speckles"), 30)});
     paintWith(kPencil, QStringLiteral("Speckles"), BrushResourceLibrary::kNoTexture);
@@ -197,7 +197,7 @@ TEST_F(ResourcesPageTest, RemovingAPictureToolsUseNamesThemAndPutsThemBackToThei
     EXPECT_EQ(page->message(), QStringLiteral("Removed Speckles. 2 tools went back to their default."));
 }
 
-TEST_F(ResourcesPageTest, RemovingATextureToolsUsePutsTheirDefaultTextureBack) {
+TEST_F(ResourcesPageTest, RemovedTextureResetsTools) {
     page->showKind(ResourceKind::Texture);
     page->addFiles({picture(QStringLiteral("Grit"), 90)});
     paintWith({0, 1}, BrushResourceLibrary::kSimpleCircle, QStringLiteral("Grit"));
@@ -231,7 +231,7 @@ TEST_F(ResourcesPageTest, AFileOfABuiltInsNameReplacesIt) {
     EXPECT_TRUE(button("resourceRemoveButton")->isEnabled()) << "the file is the user's";
 }
 
-TEST_F(ResourcesPageTest, DroppedImageFilesAreAddedAndOtherFilesIgnored) {
+TEST_F(ResourcesPageTest, DroppedImagesAreAdded) {
     page->showKind(ResourceKind::PaperTexture);
     const std::size_t builtIn = library->ofKind(ResourceKind::PaperTexture).size();
     QMimeData mime;
@@ -284,7 +284,7 @@ TEST_F(ResourcesPageTest, ImportPackAsksWhatToKeepAndAddsIt) {
     EXPECT_TRUE(page->message().startsWith(QStringLiteral("nothing.zip could not be imported.")));
 }
 
-TEST_F(ResourcesPageTest, ThePackDialogShowsFoldersTicksAndWhatWillBeInstalled) {
+TEST_F(ResourcesPageTest, PackDialogShowsContents) {
     BrushPack pack;
     pack.name = QStringLiteral("Test Pack");
     PackFolder blots = guessFolder(QStringLiteral("blotmap"));
@@ -412,7 +412,7 @@ protected:
 
 // The report: a picture a tool paints with, removed in the manager. Painting
 // with the tool afterwards, undo and redo, and saving and reopening the canvas all go on as before.
-TEST_F(RemovedPictureTest, PaintingUndoAndSavingGoOnAfterThePictureIsRemoved) {
+TEST_F(RemovedPictureTest, WorkGoesOnAfterRemoval) {
     useStripes();
     line(60);
     const QImage striped = doc.projection();
@@ -450,7 +450,7 @@ TEST_F(RemovedPictureTest, PaintingUndoAndSavingGoOnAfterThePictureIsRemoved) {
 
 // A tool can still name a picture that's gone: its file deleted outside Doodlebold, or a saved tray from before. It still paints,
 // with the round tip and no texture, and its strokes undo and save.
-TEST_F(RemovedPictureTest, AToolNamingAMissingPictureStillPaints) {
+TEST_F(RemovedPictureTest, MissingPictureStillPaints) {
     useStripes();
     ASSERT_TRUE(QFile::remove(library->form(QStringLiteral("Stripes"))->file));
     ASSERT_TRUE(QFile::remove(library->texture(QStringLiteral("Stripes"))->file));

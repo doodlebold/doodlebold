@@ -37,7 +37,7 @@ public:
 
 }
 
-TEST(FormatPlugins, AFormatRegisteredThroughTheInterfaceLoadsItsFiles) {
+TEST(FormatPlugins, RegisteredFormatLoads) {
     QTemporaryDir dir;
     const QString path = fileNamed(dir, QStringLiteral("a.testpic"), "12345");
     EXPECT_EQ(loadFile(path).error().kind, FileError::Kind::UnknownFormat) << "not registered in the program";

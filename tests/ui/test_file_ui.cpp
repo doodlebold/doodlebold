@@ -265,7 +265,7 @@ TEST(NewCanvasDialogTest, ShowsItIsWorkingOnlyForALargeCanvas) {
     EXPECT_EQ(smallDialog.result(), QDialog::Accepted);
 }
 
-TEST(NewCanvasDialogTest, ShowsTheValuesItWasGivenAndItsReadouts) {
+TEST(NewCanvasDialogTest, ShowsGivenValues) {
     NewCanvasValues v;
     v.pixels = QSize(128, 96);
     NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), v, defaultCanvasPresets());
@@ -278,7 +278,7 @@ TEST(NewCanvasDialogTest, ShowsTheValuesItWasGivenAndItsReadouts) {
     EXPECT_EQ(dlg.answer().fileName, QStringLiteral("NewCanvas1"));
 }
 
-TEST(NewCanvasDialogTest, ChoosingAPresetFillsTheFieldsAndEditingResetsTheCombo) {
+TEST(NewCanvasDialogTest, PresetFillsFields) {
     NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
     choose(dlg.presetCombo(), 8);
     EXPECT_EQ(dlg.presetCombo()->currentText(), QStringLiteral("A4 - 350ppi"));
@@ -337,7 +337,7 @@ TEST(NewCanvasDialogTest, UnitsAndResolutionConvert) {
     EXPECT_EQ(labelNamed(&dlg, "metricsLabel")->text(), QString::fromUtf8("210mm × 297mm (137.8 pixels/cm)"));
 }
 
-TEST(NewCanvasDialogTest, BackgroundComboAndSwatchSetTheAnswer) {
+TEST(NewCanvasDialogTest, BackgroundComboAndSwatch) {
     NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
     dlg.fields()->backgroundCombo()->setCurrentIndex(8);
     EXPECT_EQ(dlg.answer().values.background.mode, BackgroundMode::TransparencyColor);
@@ -360,7 +360,7 @@ TEST(NewCanvasDialogTest, BackgroundComboAndSwatchSetTheAnswer) {
     EXPECT_EQ(dlg.answer().values.background, (CanvasBackground{BackgroundMode::Black, QColor(255, 128, 0)})) << "Cancel changes nothing";
 }
 
-TEST(NewCanvasDialogTest, AColourPickedOverATransparencyStaysTransparent) {
+TEST(NewCanvasDialogTest, TransparencyStaysTransparent) {
     NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
     dlg.fields()->backgroundCombo()->setCurrentIndex(dlg.fields()->backgroundCombo()->findData(
         static_cast<int>(BackgroundMode::TransparencyBrightChecker)));
@@ -390,7 +390,7 @@ TEST(NewCanvasDialogTest, TheSwatchShowsWhatTheCanvasWillShow) {
     EXPECT_GE(overWhite.size(), 3u) << "the checkerboard beside the white, unlike opaque White";
 }
 
-TEST(NewCanvasDialogTest, PlusRegistersAPresetAndTheGearEditsTheList) {
+TEST(NewCanvasDialogTest, PlusAndGearEditPresets) {
     NewCanvasValues v;
     v.pixels = QSize(1000, 700);
     NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), v, defaultCanvasPresets());
@@ -432,7 +432,7 @@ TEST(NewCanvasDialogTest, PlusRegistersAPresetAndTheGearEditsTheList) {
     EXPECT_EQ(dlg.presetCombo()->itemText(1), QStringLiteral("1024") + kTimes + QStringLiteral("1024 - 72ppi"));
 }
 
-TEST(NewCanvasDialogTest, AnEmptyFileNameFallsBackToTheOffered) {
+TEST(NewCanvasDialogTest, EmptyNameFallsBack) {
     NewCanvasDialog dlg(QStringLiteral("NewCanvas4"), NewCanvasValues{}, defaultCanvasPresets());
     dlg.fileNameEdit()->setText(QStringLiteral("  "));
     EXPECT_EQ(dlg.answer().fileName, QStringLiteral("NewCanvas4"));
@@ -456,7 +456,7 @@ TEST(NewCanvasDialogTest, SizeIsLimitedToWhatDoodleboldOpens) {
     EXPECT_GE(dlg.answer().values.pixels.height(), 1);
 }
 
-TEST(PresetDialogs, RegisterDialogHasNoneAsTheFirstBackgroundAndNeedsAName) {
+TEST(PresetDialogs, RegisterNeedsAName) {
     CanvasPreset start;
     start.width = 210;
     start.height = 297;
@@ -486,7 +486,7 @@ TEST(PresetDialogs, RegisterDialogHasNoneAsTheFirstBackgroundAndNeedsAName) {
     EXPECT_EQ(made.background->mode, BackgroundMode::TransparencyColor);
 }
 
-TEST(PresetDialogs, ConfigureDialogCreatesInsertsModifiesAndDeletes) {
+TEST(PresetDialogs, ConfigureEditsThePresets) {
     NewCanvasValues current;
     current.pixels = QSize(800, 600);
     PresetListDialog dlg(defaultCanvasPresets(), current);
@@ -568,7 +568,7 @@ TEST(JpegQualityDialogTest, StartsWithTheDefaultSettings) {
     EXPECT_EQ(dlg.progress()->maximum(), 1);
 }
 
-TEST(JpegQualityDialogTest, ResultFollowsQualityAndChromaAndMatchesTheFileThatIsWritten) {
+TEST(JpegQualityDialogTest, ResultMatchesTheWrittenFile) {
     const QImage canvas = detailedCanvas();
     JpegQualityDialog dlg(canvas, ExportOptions{}, 72.0);
     dlg.setDebounceMs(0);
@@ -618,7 +618,7 @@ TEST(JpegQualityDialogTest, ScaleAndImageOnlyChangeThePreview) {
     EXPECT_EQ(dlg.compression().fileSize, before.fileSize);
 }
 
-TEST(JpegQualityDialogTest, ZoomButtonsStepThroughTheListAndFitShowsEverything) {
+TEST(JpegQualityDialogTest, ZoomStepsAndFitShowsAll) {
     JpegQualityDialog dlg(detailedCanvas(), ExportOptions{}, 72.0);
     dlg.resize(test::px(640), test::px(492));
     dlg.show();
@@ -655,7 +655,7 @@ void expectWholePictureShown(const JpegPreviewView* view) {
     EXPECT_EQ(view->verticalScrollBar()->maximum(), 0);
 }
 
-TEST(JpegQualityDialogTest, ALargeCanvasOpensWhollyVisibleAndTheZoomStillWorks) {
+TEST(JpegQualityDialogTest, LargeCanvasOpensFitted) {
     JpegQualityDialog dlg(detailedCanvas(QSize(2000, 1500)), ExportOptions{}, 72.0);
     dlg.resize(test::px(640), test::px(492));
     dlg.show();
@@ -682,7 +682,7 @@ TEST(JpegQualityDialogTest, ALargeCanvasOpensWhollyVisibleAndTheZoomStillWorks) 
     EXPECT_EQ(dlg.scaleCombo()->currentText(), opened);
 }
 
-TEST(JpegQualityDialogTest, ASmallCanvasOpensAtHundredPercentNotEnlarged) {
+TEST(JpegQualityDialogTest, SmallCanvasOpensAt100) {
     JpegQualityDialog dlg(detailedCanvas(QSize(64, 64)), ExportOptions{}, 72.0);
     dlg.resize(test::px(640), test::px(492));
     dlg.show();
@@ -699,7 +699,7 @@ QSize wholePreviewPane() {
     return smallDialog.preview()->deviceViewportSize();  // a picture this small needs no scroll bars
 }
 
-TEST(JpegQualityDialogTest, ACanvasAsLargeAsThePaneOpensAtHundredPercent) {
+TEST(JpegQualityDialogTest, PaneSizedCanvasOpensAt100) {
     // A picture this large has scroll bars before it is fitted; the fit must measure the pane without them.
     JpegQualityDialog dlg(detailedCanvas(wholePreviewPane()), ExportOptions{}, 72.0);
     dlg.resize(test::px(640), test::px(492));
@@ -710,7 +710,7 @@ TEST(JpegQualityDialogTest, ACanvasAsLargeAsThePaneOpensAtHundredPercent) {
     waitUntilIdle(dlg);
 }
 
-TEST(JpegQualityDialogTest, FitFromAScrolledZoomInLandsOnTheOpeningStep) {
+TEST(JpegQualityDialogTest, FitReturnsToOpeningStep) {
     JpegQualityDialog dlg(detailedCanvas(wholePreviewPane()), ExportOptions{}, 72.0);
     dlg.resize(test::px(640), test::px(492));
     dlg.show();
@@ -734,7 +734,7 @@ TEST(JpegQualityDialogTest, FitFromAScrolledZoomInLandsOnTheOpeningStep) {
     waitUntilIdle(dlg);
 }
 
-TEST(JpegQualityDialogTest, HundredPercentIsOnePicturePixelPerScreenPixelAtAnyScale) {
+TEST(JpegQualityDialogTest, HundredPercentIsOneToOne) {
     // A picture as wide as fits the pane at 100 %, at any UI size (the pane follows it; the picture's pixels don't).
     const int wide = test::px(300);
     JpegQualityDialog dlg(detailedCanvas(QSize(wide, 40)), ExportOptions{}, 72.0);
@@ -759,7 +759,7 @@ TEST(JpegQualityDialogTest, HundredPercentIsOnePicturePixelPerScreenPixelAtAnySc
 #endif
 }
 
-TEST(JpegQualityDialogTest, QualityBarSetsTheValueFromClicksKeysAndTheWheel) {
+TEST(JpegQualityDialogTest, QualityBarTakesAllInput) {
     QualityBar bar(90);
     bar.resize(200, 20);
     EXPECT_EQ(bar.value(), 90);
@@ -786,7 +786,7 @@ TEST(JpegQualityDialogTest, QualityBarSetsTheValueFromClicksKeysAndTheWheel) {
     EXPECT_EQ(bar.value(), before + 11);
 }
 
-TEST(JpegQualityDialogTest, ManyQuickChangesGiveOneUpToDateResult) {
+TEST(JpegQualityDialogTest, QuickChangesGiveOneResult) {
     const QImage canvas = detailedCanvas();
     JpegQualityDialog dlg(canvas, ExportOptions{}, 72.0);
     dlg.setDebounceMs(20);
@@ -800,7 +800,7 @@ TEST(JpegQualityDialogTest, ManyQuickChangesGiveOneUpToDateResult) {
 }
 
 // Save asked for during a stroke starts when the pen lifts: the stroke paints into the layers' tiles on threads of its own.
-TEST_F(FileUiTest, SavingDuringAStrokeStartsWhenThePenLifts) {
+TEST_F(FileUiTest, SaveWaitsForPenLift) {
     Document* d = paintedDocument();
     files->saveAnswer = path("stroke.doodle");
     files->saveFormat = QStringLiteral("doodle");
@@ -835,7 +835,7 @@ TEST_F(FileUiTest, NewCanvasFromTheDialog) {
     EXPECT_EQ(tabs.count(), 1);
 }
 
-TEST_F(FileUiTest, NewCanvasOffersNewCanvasNumberedAndTheSixPresets) {
+TEST_F(FileUiTest, NewCanvasOffersPresets) {
     files->newAnswer.reset();
     files->newDocument();
     ASSERT_TRUE(files->lastNewRequest);
@@ -854,7 +854,7 @@ TEST_F(FileUiTest, NewCanvasOffersNewCanvasNumberedAndTheSixPresets) {
     EXPECT_EQ(files->lastNewRequest->fileName, QStringLiteral("NewCanvas3"));
 }
 
-TEST_F(FileUiTest, NewCanvasRemembersTheLastValuesAndThePresetList) {
+TEST_F(FileUiTest, NewCanvasRemembersValues) {
     files->newAnswer.reset();
     files->newDocument();
     const NewCanvasValues firstOffer = files->lastNewRequest->values;
@@ -896,7 +896,7 @@ TEST_F(FileUiTest, NewCanvasRemembersTheLastValuesAndThePresetList) {
     EXPECT_EQ(files->lastNewRequest->values, NewCanvasValues{});
 }
 
-TEST_F(FileUiTest, SaveAsThenSaveThenReopenKeepsEverything) {
+TEST_F(FileUiTest, SaveAsSaveReopenKeepsAll) {
     Document* d = paintedDocument();
     (void)d->addLayer();
     (void)d->setLayerProps(d->currentLayerId(), [&] {
@@ -952,7 +952,7 @@ TEST_F(FileUiTest, SaveAsThenSaveThenReopenKeepsEverything) {
     EXPECT_EQ(shadow->props.opacity, 33);
 }
 
-TEST_F(FileUiTest, SavingInAFormatThatLosesDataSetsTheBangMarker) {
+TEST_F(FileUiTest, LossyFormatSetsBangMarker) {
     Document* d = paintedDocument();
     files->saveAnswer = path("flat.psd");
     files->saveFormat = QStringLiteral("psd");
@@ -973,7 +973,7 @@ TEST_F(FileUiTest, SavingInAFormatThatLosesDataSetsTheBangMarker) {
     EXPECT_EQ(d->titleText(), QStringLiteral("flat.doodle"));
 }
 
-TEST_F(FileUiTest, SavingAPsdAsksBeforeItLeavesOutWhatLiesFarPastTheCanvas) {
+TEST_F(FileUiTest, PsdAsksBeforeCropping) {
     constexpr int kFar = 100'000;  // px: past what a PSD's layer holds (60,000 a side)
     Document* d = paintedDocument();
     const QString layer = d->currentLayer()->props.name;
@@ -998,7 +998,7 @@ TEST_F(FileUiTest, SavingAPsdAsksBeforeItLeavesOutWhatLiesFarPastTheCanvas) {
     EXPECT_EQ(files->cutAsked.size(), 3) << "a .doodle file keeps all of it";
 }
 
-TEST_F(FileUiTest, SaveAsPicksTheFormatFromTheExtensionOrTheFilter) {
+TEST_F(FileUiTest, SaveAsPicksTheFormat) {
     const FormatRegistry& r = FormatRegistry::instance();
     EXPECT_EQ(FileController::resolveSaveTarget(r, QStringLiteral("/a/b.PNG"), r.byId(QStringLiteral("doodle"))).second,
               r.byId(QStringLiteral("png")));
@@ -1013,7 +1013,7 @@ TEST_F(FileUiTest, SaveAsPicksTheFormatFromTheExtensionOrTheFilter) {
     EXPECT_TRUE(QFile::exists(path("noext.doodle")));
 }
 
-TEST_F(FileUiTest, SaveAsPictureAsksForItsOptionsOnceAndRemembersThem) {
+TEST_F(FileUiTest, PictureOptionsAskedOnce) {
     Document* d = paintedDocument();
     files->saveAnswer = path("shot.jpg");
     files->saveFormat = QStringLiteral("jpeg");
@@ -1043,7 +1043,7 @@ TEST_F(FileUiTest, SaveAsPictureAsksForItsOptionsOnceAndRemembersThem) {
     EXPECT_EQ(d->filePath(), path("shot.jpg"));
 }
 
-TEST_F(FileUiTest, OpeningAPictureMakesAnUnsavedDocumentNamedAfterIt) {
+TEST_F(FileUiTest, OpenedPictureIsUnsaved) {
     const QImage img = solid(QSize(40, 30), QColor(30, 60, 90));
     ASSERT_TRUE(img.save(path("photo.png")));
     ASSERT_TRUE(files->openFile(path("photo.png")));
@@ -1064,7 +1064,7 @@ TEST_F(FileUiTest, OpeningAPictureMakesAnUnsavedDocumentNamedAfterIt) {
 }
 
 // Canvases are at most 16384 × 16384: a larger picture opens scaled down to fit, if the user wants.
-TEST_F(FileUiTest, OpeningAPictureBeyondTheCanvasLimitOffersToScaleItDown) {
+TEST_F(FileUiTest, HugePictureOffersScaling) {
     const QImage img = solid(QSize(kMaxCanvasSide + 4000, 50), QColor(30, 60, 90));
     ASSERT_TRUE(img.save(path("panorama.png")));
 
@@ -1085,7 +1085,7 @@ TEST_F(FileUiTest, OpeningAPictureBeyondTheCanvasLimitOffersToScaleItDown) {
     EXPECT_EQ(px[0], fromUnorm8(30));
 }
 
-TEST_F(FileUiTest, ALayeredFileBeyondTheCanvasLimitSaysSoPlainly) {
+TEST_F(FileUiTest, HugeLayeredFileSaysSo) {
     Document wide(QSize(kMaxCanvasSide + 1, 8), QColor(240, 230, 220));
     ASSERT_TRUE(io::saveFile(wide.content(), path("wide.doodle"), *FormatRegistry::instance().byId(QStringLiteral("doodle"))).ok());
     EXPECT_FALSE(files->openFile(path("wide.doodle")));
@@ -1096,7 +1096,7 @@ TEST_F(FileUiTest, ALayeredFileBeyondTheCanvasLimitSaysSoPlainly) {
     EXPECT_EQ(tabs.count(), 0);
 }
 
-TEST_F(FileUiTest, NewFromClipboardOffersToScaleDownAPictureBeyondTheCanvasLimit) {
+TEST_F(FileUiTest, HugeClipboardOffersScaling) {
     const QImage tall = solid(QSize(30, kMaxCanvasSide * 2), QColor(200, 100, 0));
     files->scaleDownAnswer = false;
     files->newDocumentFromPicture(tall);
@@ -1114,7 +1114,7 @@ TEST_F(FileUiTest, NewFromClipboardOffersToScaleDownAPictureBeyondTheCanvasLimit
     EXPECT_EQ(doc()->size(), QSize(kMaxCanvasSide, 3));
 }
 
-TEST_F(FileUiTest, ExportWritesACopyAndLeavesTheDocumentAlone) {
+TEST_F(FileUiTest, ExportLeavesDocumentAlone) {
     Document* d = paintedDocument();
     (void)d->addLayer();
     const QString name = d->displayName();
@@ -1152,7 +1152,7 @@ TEST_F(FileUiTest, ExportWritesACopyAndLeavesTheDocumentAlone) {
     EXPECT_FALSE(QFile::exists(path("never.jpg")));
 }
 
-TEST_F(FileUiTest, JpegExportRemembersQualityAndChromaPerDocumentOnlyWhenOkIsPressed) {
+TEST_F(FileUiTest, JpegOptionsKeptOnOk) {
     Document* d = paintedDocument();
     const DocumentFormat& jpeg = *FormatRegistry::instance().byId(QStringLiteral("jpeg"));
     ExportOptions chosen;
@@ -1252,7 +1252,7 @@ TEST_F(FileUiTest, NotesOfAnImportAreShown) {
     EXPECT_EQ(doc()->layers().layerCount(), 2);
 }
 
-TEST_F(FileUiTest, RecentFilesAreKeptNewestFirstAndCapped) {
+TEST_F(FileUiTest, RecentFilesNewestFirst) {
     EXPECT_TRUE(files->recentFiles().isEmpty());
     for (int i = 0; i < FileController::kMaxRecent + 3; ++i) {
         const QString p = path(qPrintable(QStringLiteral("p%1.png").arg(i)));
@@ -1267,7 +1267,7 @@ TEST_F(FileUiTest, RecentFilesAreKeptNewestFirstAndCapped) {
     EXPECT_TRUE(files->recentFiles().isEmpty());
 }
 
-TEST_F(FileUiTest, ClosingAModifiedCanvasCanSaveItFirst) {
+TEST_F(FileUiTest, CloseCanSaveFirst) {
     Document* d = paintedDocument();
     (void)d->addLayer();
     tabs.choice = DocumentTabs::UnsavedChoice::Save;
@@ -1326,7 +1326,7 @@ TEST_F(FileMenuTest, StartsWithoutADocument) {
     EXPECT_EQ(fresh.windowTitle(), QStringLiteral("Doodlebold"));
 }
 
-TEST_F(FileMenuTest, WindowTitleMarksModifiedAndFlattenedFiles) {
+TEST_F(FileMenuTest, TitleMarksModifiedFiles) {
     Document* d = window->tabs()->currentDocument();
     ASSERT_TRUE(d);
     EXPECT_EQ(window->windowTitle(), d->displayName() + QStringLiteral(" — Doodlebold"));
@@ -1397,7 +1397,7 @@ QAction* backgroundAction(QMenu* menu, const QString& label) {
 
 }
 
-TEST_F(FileMenuTest, CanvasMenuSitsBetweenEditAndAnimationWithTheBackgroundEntries) {
+TEST_F(FileMenuTest, CanvasMenuSitsAfterEdit) {
     QStringList tops;
     for (const QAction* a : window->menuBar()->actions())
         tops << a->text().remove('&');
@@ -1420,7 +1420,7 @@ TEST_F(FileMenuTest, CanvasMenuSitsBetweenEditAndAnimationWithTheBackgroundEntri
     }
 }
 
-TEST_F(FileMenuTest, CanvasBackgroundChangesTheCanvasIsCheckedAndUndoable) {
+TEST_F(FileMenuTest, BackgroundIsCheckedUndoable) {
     Document* d = window->tabs()->currentDocument();
     ASSERT_TRUE(d);
     QMenu* menu = canvasBackgroundMenu(*window);
@@ -1496,7 +1496,7 @@ TEST(DialogScreenshots, NewCanvasAndJpegQualityRender) {
     }
 }
 
-TEST(NewCanvasLink, KeepsWidthAndHeightInProportionAndIsRemembered) {
+TEST(NewCanvasLink, KeepsProportionRemembered) {
     QStandardPaths::setTestModeEnabled(true);
     AppOptions::settings().remove(QStringLiteral("newCanvas/linkSize"));
     const NewCanvasValues values;

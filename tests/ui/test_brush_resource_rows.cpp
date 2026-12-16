@@ -95,7 +95,7 @@ protected:
 
 }
 
-TEST_F(BrushResourceRowsTest, ListsShowNoneTheResourcesAndImportEntries) {
+TEST_F(BrushResourceRowsTest, ListsShowNoneItemsAndImport) {
     auto* forms = child<BrushResourceList>("brushFormList");
     auto* textures = child<BrushResourceList>("brushTextureList");
     const QStringList f = entries(forms), t = entries(textures);
@@ -112,7 +112,7 @@ TEST_F(BrushResourceRowsTest, ListsShowNoneTheResourcesAndImportEntries) {
     EXPECT_EQ(forms->currentText(), BrushResourceLibrary::kSimpleCircle) << "a new tool's form";
 }
 
-TEST_F(BrushResourceRowsTest, ChoosingAFormSetsTheToolsFormAndEnablesItsOptions) {
+TEST_F(BrushResourceRowsTest, ChoosingAFormSetsAndEnables) {
     auto* forms = child<BrushResourceList>("brushFormList");
     auto* strength = child<ValueBar>("formStrengthBar");
     EXPECT_FALSE(strength->isEnabled()) << "no form: no strength";
@@ -147,7 +147,7 @@ TEST_F(BrushResourceRowsTest, TheRowsFollowTheCurrentTool) {
     EXPECT_EQ(child<BrushResourceList>("brushFormList")->currentText(), BrushResourceLibrary::kSimpleCircle);
 }
 
-TEST_F(BrushResourceRowsTest, AFormMissingFromTheLibraryIsKeptGreyed) {
+TEST_F(BrushResourceRowsTest, MissingFormStaysGreyed) {
     BrushSettings s = tools.settings();
     s.form = QStringLiteral("Deleted Since");
     tools.setSettings(s);
@@ -156,7 +156,7 @@ TEST_F(BrushResourceRowsTest, AFormMissingFromTheLibraryIsKeptGreyed) {
     EXPECT_EQ(tools.settings().form, QStringLiteral("Deleted Since")) << "not changed by showing it";
 }
 
-TEST_F(BrushResourceRowsTest, ImportingChoosesTheNewEntryAndABadFileIsReported) {
+TEST_F(BrushResourceRowsTest, ImportPicksNewEntryReportsBad) {
     QImage grain(64, 64, QImage::Format_Grayscale8);
     grain.fill(128);
     const QString file = folder.filePath(QStringLiteral("Rough Grain.png"));
@@ -187,7 +187,7 @@ TEST_F(BrushResourceRowsTest, TheScaleRangeIs10To500) {
     }
 }
 
-TEST_F(BrushResourceRowsTest, TheTextureListHasALayerPaperEntryAndItsScaleIsGreyed) {
+TEST_F(BrushResourceRowsTest, TextureListHasLayerPaper) {
     auto* textures = child<BrushResourceList>("brushTextureList");
     const QStringList t = entries(textures);
     ASSERT_GE(t.size(), 3);
@@ -206,7 +206,7 @@ TEST_F(BrushResourceRowsTest, TheTextureListHasALayerPaperEntryAndItsScaleIsGrey
         << "the old caveat is gone";
 }
 
-TEST_F(BrushResourceRowsTest, TheBodyAndTheStrengthFollowTheKindOfForm) {
+TEST_F(BrushResourceRowsTest, BodyAndStrengthFollowFormKind) {
     openTipShape();
     auto* forms = child<BrushResourceList>("brushFormList");
     auto* strength = child<ValueBar>("formStrengthBar");
@@ -257,7 +257,7 @@ TEST_F(BrushResourceRowsTest, ThePixelArtPenHasNoFormOrTexture) {
 }
 
 // The paper switch for erasing, on at the start as the reference's, is every tool's.
-TEST_F(BrushResourceRowsTest, ThePaperSwitchForErasingIsEveryTools) {
+TEST_F(BrushResourceRowsTest, ErasePaperSwitchIsShared) {
     openTipShape();
     tools.selectOrCreateToolOfType(ToolType::Eraser);
     ASSERT_EQ(tools.settings().tool, ToolType::Eraser);
@@ -284,7 +284,7 @@ TEST_F(BrushResourceRowsTest, TheCloneStampHasFormAndTexture) {
     EXPECT_TRUE(test::saveScreenshot(panel->grab(), QStringLiteral("brush_panel_clone_stamp")));
 }
 
-TEST_F(BrushResourceRowsTest, TheSectionIsFoldedToOneLineEachAndOpensToTwoBoxes) {
+TEST_F(BrushResourceRowsTest, SectionFoldsAndOpens) {
     auto* section = child<QWidget>("tipShapeSection");
     EXPECT_TRUE(section->isVisibleTo(panel.get()));
     EXPECT_FALSE(tipShapeOpen()) << "folded at first";
@@ -330,7 +330,7 @@ TEST_F(BrushResourceRowsTest, TheSectionIsFoldedToOneLineEachAndOpensToTwoBoxes)
     EXPECT_LT(child<QWidget>("formSection")->y(), child<QWidget>("textureSection")->y()) << "Tip shape first";
 }
 
-TEST_F(BrushResourceRowsTest, TheFoldStateIsKeptAcrossToolsAndSettingsChanges) {
+TEST_F(BrushResourceRowsTest, FoldStateIsKept) {
     openTipShape();
     ASSERT_TRUE(tools.selectSlot(kPencil).ok());
     EXPECT_TRUE(tipShapeOpen());
@@ -347,7 +347,7 @@ TEST_F(BrushResourceRowsTest, TheFoldStateIsKeptAcrossToolsAndSettingsChanges) {
     EXPECT_FALSE(child<QWidget>("formSection")->isVisibleTo(panel.get()));
 }
 
-TEST_F(BrushResourceRowsTest, TheStrengthIsAFullRowLabelledByWhatItIs) {
+TEST_F(BrushResourceRowsTest, StrengthIsAFullLabelledRow) {
     openTipShape();
     auto* forms = child<BrushResourceList>("brushFormList");
     const auto label = [&](const char* name) { return child<QLabel>(name)->text(); };
@@ -376,7 +376,7 @@ TEST_F(BrushResourceRowsTest, TheStrengthIsAFullRowLabelledByWhatItIs) {
     EXPECT_FALSE(child<QLabel>("formStrengthLabel")->isEnabled());
 }
 
-TEST_F(BrushResourceRowsTest, TheBoxesShowAPercentWhereTheNumberIsAShare) {
+TEST_F(BrushResourceRowsTest, SharesShowAsPercent) {
     for (const char* name :
          {"formStrengthBar", "textureStrengthBar", "formScaleBar", "textureScaleBar", "bristleMinimumBar", "bristleRandomizeBar",
           "shapeAngleJitterBar", "shapeScalingBar", "shapeSizeJitterBar", "shapeSpacingBar", "shapeScatteringBar"})
@@ -487,7 +487,7 @@ TEST_F(BrushResourceRowsTest, TheLabelsAreTheReferences) {
 
 // Not a check: with DOODLEBOLD_PANEL_SHOTS naming a folder, the tool panel drawn offscreen, the Pencil with Paper Grain and
 // the Pastel blot map (DOODLEBOLD_PANEL_BLOTMAP names its picture) and the Marker. Skipped otherwise.
-TEST(PanelShots, ThePencilAndTheMarkerWithTheNewControls) {
+TEST(PanelShots, PencilAndMarkerControls) {
     const QString out = qEnvironmentVariable("DOODLEBOLD_PANEL_SHOTS");
     if (out.isEmpty())
         GTEST_SKIP() << "DOODLEBOLD_PANEL_SHOTS not set";
@@ -582,7 +582,7 @@ TEST_F(BrushResourceRowsTest, EveryTipPictureShowsItsKind) {
 
 // Feedback: "The tip / blotmap scrollbar is unordered. We should order it by grouping it by type and name", and chose A to Z, brush
 // shapes first, then blot maps, then bristles, as the Import items are. An imported picture goes into its kind's group.
-TEST_F(BrushResourceRowsTest, TipPicturesAreGroupedByKindThenNamedAToZ) {
+TEST_F(BrushResourceRowsTest, TipPicturesGroupedThenSorted) {
     QImage picture(64, 64, QImage::Format_Grayscale8);
     picture.fill(128);
     ASSERT_TRUE(library

@@ -57,7 +57,7 @@ TEST(TransformSession, RefusesWhatCannotBeTransformed) {
     EXPECT_EQ(TransformSession::beginTransform(doc, layer, TransformMode::Resize, options()).error(), EditError::LayerLocked);
 }
 
-TEST(TransformSession, StartsAtTheBoxAndTouchesNothingUntilCommit) {
+TEST(TransformSession, StartsUntouched) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     const int steps = doc.undoStack()->count();
@@ -71,7 +71,7 @@ TEST(TransformSession, StartsAtTheBoxAndTouchesNothingUntilCommit) {
     EXPECT_EQ(alphaAt(doc, 170, 130), 0);
 }
 
-TEST(TransformSession, PreviewShowsTheTransformedLayerWithoutChangingTheDocument) {
+TEST(TransformSession, PreviewLeavesDocument) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     auto s = begin(doc, TransformMode::Resize);
@@ -86,7 +86,7 @@ TEST(TransformSession, PreviewShowsTheTransformedLayerWithoutChangingTheDocument
     EXPECT_EQ(s->image().pixelColor(170, 130), QColor(Qt::white));
 }
 
-TEST(TransformSession, CommitIsOneUndoStepAndMatchesTheDocumentTransform) {
+TEST(TransformSession, CommitIsOneStep) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     auto s = begin(doc, TransformMode::Resize);
@@ -100,7 +100,7 @@ TEST(TransformSession, CommitIsOneUndoStepAndMatchesTheDocumentTransform) {
     EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true), QRect(100, 60, 40, 40));
 }
 
-TEST(TransformSession, ResizeKeepsTheOppositeCornerAndShiftKeepsTheRatio) {
+TEST(TransformSession, ResizeKeepsOpposite) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     auto s = begin(doc, TransformMode::Resize);
@@ -124,7 +124,7 @@ TEST(TransformSession, ResizeKeepsTheOppositeCornerAndShiftKeepsTheRatio) {
     EXPECT_NEAR(s->quad().corner[2].x(), 140, 1e-9);
 }
 
-TEST(TransformSession, FreeformMovesOneCornerAndStretchesEdges) {
+TEST(TransformSession, FreeformMovesACorner) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     auto s = begin(doc, TransformMode::Freeform);
@@ -139,7 +139,7 @@ TEST(TransformSession, FreeformMovesOneCornerAndStretchesEdges) {
     EXPECT_NEAR(s->quad().corner[3].y(), 130, 1e-9);
 }
 
-TEST(TransformSession, DeformEdgesMoveTheirTwoCornersTogether) {
+TEST(TransformSession, DeformMovesEdgeCorners) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     auto s = begin(doc, TransformMode::Deform);
@@ -149,7 +149,7 @@ TEST(TransformSession, DeformEdgesMoveTheirTwoCornersTogether) {
     EXPECT_EQ(s->quad().corner[2], QPointF(140, 100));
 }
 
-TEST(TransformSession, RotateTurnsAboutTheCentreAndShiftSnaps) {
+TEST(TransformSession, RotateAboutCentre) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     auto s = begin(doc, TransformMode::Rotate);
@@ -175,7 +175,7 @@ TEST(TransformSession, DraggingInsideMovesInEveryMode) {
     }
 }
 
-TEST(TransformSession, HitTestFindsCornersEdgesInsideAndOutside) {
+TEST(TransformSession, HitTestFindsParts) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     auto s = begin(doc, TransformMode::Resize);
@@ -188,7 +188,7 @@ TEST(TransformSession, HitTestFindsCornersEdgesInsideAndOutside) {
     EXPECT_EQ(s->hitTest({105, 64}, 0.1), H::Inside);
 }
 
-TEST(TransformSession, SelectionTravelsWithTheLayerAndOnlyTheSelectedPartMoves) {
+TEST(TransformSession, SelectionTravels) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(100, 60), QPoint(119, 79))));
@@ -238,7 +238,7 @@ TEST(TransformSession, PerspectiveIsPassedToTheDocument) {
 
 // The preview recomposites many tiles on several threads; its picture must not share pixels with the document's (a
 // shared QImage would be detached by every thread at once).
-TEST(TransformSession, PreviewOfALargeCanvasRecompositesSafely) {
+TEST(TransformSession, LargePreviewIsSafe) {
     Document doc(QSize(1500, 1200), Qt::white);
     doc.paintTarget(doc.currentLayerId()).value()->fill(QRect(100, 100, 1000, 800), Qt::red);
     doc.notifyPixelsChanged(doc.currentLayerId(), QRect(100, 100, 1000, 800));

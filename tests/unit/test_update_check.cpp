@@ -20,7 +20,7 @@ QByteArray reply(const char* tag, const char* page) {
 
 }
 
-TEST(UpdateCheck, ReadsReleaseTagsAndThisBuildsVersions) {
+TEST(UpdateCheck, ReadsReleaseTags) {
     EXPECT_EQ(update_check::parseVersion(QStringLiteral("1.2.3")), (update_check::Version{1, 2, 3}));
     EXPECT_EQ(update_check::parseVersion(QStringLiteral("v1.2.3")), (update_check::Version{1, 2, 3}));
     EXPECT_EQ(update_check::parseVersion(QStringLiteral("0.10.0-dev")), (update_check::Version{0, 10, 0}));
@@ -66,7 +66,7 @@ TEST(UpdateCheck, AMalformedVersionIsNeverNewer) {
     EXPECT_FALSE(newer("", ""));
 }
 
-TEST(UpdateCheck, ReadsTheTagAndPageOfTheLatestRelease) {
+TEST(UpdateCheck, ReadsLatestRelease) {
     const auto release =
         update_check::parseLatestRelease(reply("v0.2.0", "https://github.com/doodlebold/DoodleBold/releases/tag/v0.2.0"));
     ASSERT_TRUE(release);
@@ -77,7 +77,7 @@ TEST(UpdateCheck, ReadsTheTagAndPageOfTheLatestRelease) {
     EXPECT_EQ(untagged->version, QStringLiteral("0.3.1"));
 }
 
-TEST(UpdateCheck, AReplyWithoutAReadableReleaseNamesNone) {
+TEST(UpdateCheck, UnreadableReplyIsNone) {
     EXPECT_FALSE(update_check::parseLatestRelease(QByteArray()));
     EXPECT_FALSE(update_check::parseLatestRelease(QByteArrayLiteral("not json")));
     EXPECT_FALSE(update_check::parseLatestRelease(QByteArrayLiteral("[]")));
@@ -89,7 +89,7 @@ TEST(UpdateCheck, AReplyWithoutAReadableReleaseNamesNone) {
     EXPECT_FALSE(update_check::parseLatestRelease(reply("v0.2.0", "http://github.com/doodlebold/DoodleBold/releases/tag/v0.2.0")));
 }
 
-TEST(UpdateCheck, AsksGitHubForTheRepositorysLatestRelease) {
+TEST(UpdateCheck, AsksGitHubForLatest) {
     const QUrl url = update_check::latestReleaseUrl();
     EXPECT_EQ(url.scheme(), QStringLiteral("https"));
     EXPECT_EQ(url.host(), QStringLiteral("api.github.com"));
@@ -98,7 +98,7 @@ TEST(UpdateCheck, AsksGitHubForTheRepositorysLatestRelease) {
     EXPECT_FALSE(url.hasQuery());
 }
 
-TEST(UpdateCheck, TheUserAgentNamesOnlyTheProgramAndItsVersion) {
+TEST(UpdateCheck, UserAgentIsMinimal) {
     EXPECT_EQ(update_check::userAgent(QStringLiteral("0.1.0-dev")), QByteArrayLiteral("Doodlebold/0.1.0-dev"));
 }
 

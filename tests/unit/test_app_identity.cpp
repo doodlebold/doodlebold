@@ -18,7 +18,7 @@ const QString kOtherInstall = QStringLiteral("/Doodlebold/Doodlebold");
 
 }
 
-TEST(AppIdentity, IsNotTheInstalledProgramsAndEverySettingUsesIt) {
+TEST(AppIdentity, IsSeparateAndUsedEverywhere) {
     EXPECT_STREQ(app_identity::kOrganization, "DoodleboldPaint");
     EXPECT_STREQ(app_identity::kApplication, "Doodlebold");
     EXPECT_STRNE(app_identity::kOrganization, "Doodlebold");

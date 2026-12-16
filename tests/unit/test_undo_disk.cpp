@@ -143,7 +143,7 @@ void undoAndRedoAll(Document& doc, const std::vector<TileMap>& states) {
 
 }
 
-TEST(UndoDisk, PackedTilesComeBackToTheBitWithNullTilesAndSharingKept) {
+TEST(UndoDisk, PackedTilesRoundTrip) {
     QTemporaryDir root;
     UndoDisk store(root.path());
     ASSERT_TRUE(store.isOpen());
@@ -167,7 +167,7 @@ TEST(UndoDisk, PackedTilesComeBackToTheBitWithNullTilesAndSharingKept) {
     EXPECT_LT(store.bytesOnDisk(), std::int64_t(5 * sizeof(Tile))) << "flat tiles pack small and a shared one is written once";
 }
 
-TEST(UndoDisk, RamOnlyLetsTheOldestStepsGoAndWritesNothing) {
+TEST(UndoDisk, RamOnlyWritesNothing) {
     const UndoDiskSet set(AppOptions::UndoPlace::RamOnly);
     const MemorySetTo oneByte(1);
     Document doc(QSize(120, 80), Qt::white);
@@ -181,7 +181,7 @@ TEST(UndoDisk, RamOnlyLetsTheOldestStepsGoAndWritesNothing) {
     EXPECT_EQ(refused.error(), EditError::UndoLetGo);
 }
 
-TEST(UndoDisk, WithoutAStoreEveryPlaceKeepsStepsAsRamOnly) {
+TEST(UndoDisk, NoStoreActsRamOnly) {
     Document::setUndoPlace(AppOptions::UndoPlace::DiskOnly);
     const MemorySetTo oneByte(1);
     Document doc(QSize(120, 80), Qt::white);
@@ -192,7 +192,7 @@ TEST(UndoDisk, WithoutAStoreEveryPlaceKeepsStepsAsRamOnly) {
     Document::setUndoPlace(AppOptions::UndoPlace::RamOnly);
 }
 
-TEST(UndoDisk, DiskOnlyWritesEveryStepButTheNewestAndUndoAndRedoGiveTheSamePixels) {
+TEST(UndoDisk, DiskOnlyWritesAllButNewest) {
     UndoDiskSet set(AppOptions::UndoPlace::DiskOnly);
     Document doc(QSize(120, 80), Qt::white);
     const std::vector<TileMap> states = paintSteps(doc, *set.disk, 5);
@@ -202,7 +202,7 @@ TEST(UndoDisk, DiskOnlyWritesEveryStepButTheNewestAndUndoAndRedoGiveTheSamePixel
     undoAndRedoAll(doc, states);
 }
 
-TEST(UndoDisk, AutomaticWritesOnlyPastTheMemoryBudget) {
+TEST(UndoDisk, AutomaticWritesPastBudget) {
     UndoDiskSet set(AppOptions::UndoPlace::Automatic);
     {
         Document doc(QSize(120, 80), Qt::white);
@@ -234,7 +234,7 @@ TEST(UndoDisk, AStepWrittenFreesTheTilesItHeld) {
     EXPECT_EQ(set.disk->bytesWaiting(), 0);
 }
 
-TEST(UndoDisk, UndoAndRedoOfAStepStillWaitingUseItsTilesInRam) {
+TEST(UndoDisk, WaitingStepUsesRam) {
     UndoDiskSet set(AppOptions::UndoPlace::DiskOnly);
     const UndoDisk::StepId busy = set.occupyWriter();
     Document doc(QSize(120, 80), Qt::white);
@@ -252,7 +252,7 @@ TEST(UndoDisk, UndoAndRedoOfAStepStillWaitingUseItsTilesInRam) {
     set.disk->forget(busy);
 }
 
-TEST(UndoDisk, ACanvasClosedWithWritesWaitingLeavesNoFiles) {
+TEST(UndoDisk, ClosingLeavesNoFiles) {
     UndoDiskSet set(AppOptions::UndoPlace::DiskOnly);
     const UndoDisk::StepId busy = set.occupyWriter();
     auto doc = std::make_unique<Document>(QSize(120, 80), Qt::white);
@@ -266,7 +266,7 @@ TEST(UndoDisk, ACanvasClosedWithWritesWaitingLeavesNoFiles) {
     EXPECT_EQ(set.disk->bytesWaiting(), 0);
 }
 
-TEST(UndoDisk, AClosedCanvasDeletesItsFilesAndTheEndOfTheRunItsFolder) {
+TEST(UndoDisk, CloseDeletesItsFiles) {
     QTemporaryDir root;
     auto disk = std::make_shared<UndoDisk>(root.path());
     const QString run = disk->runFolder();
@@ -284,7 +284,7 @@ TEST(UndoDisk, AClosedCanvasDeletesItsFilesAndTheEndOfTheRunItsFolder) {
     EXPECT_FALSE(QDir(run).exists());
 }
 
-TEST(UndoDisk, ACrashedRunsFolderIsDeletedAtStartAndALiveOneLeft) {
+TEST(UndoDisk, StartDeletesCrashedRuns) {
     QTemporaryDir root;
     UndoDisk live(root.path());
     QString crashed;
@@ -301,7 +301,7 @@ TEST(UndoDisk, ACrashedRunsFolderIsDeletedAtStartAndALiveOneLeft) {
     EXPECT_TRUE(QDir(live.runFolder()).exists());
 }
 
-TEST(UndoDisk, PastTheDiskLimitTheOldestStepsAreLetGoAndUndoStopsThere) {
+TEST(UndoDisk, DiskLimitDropsOldest) {
     UndoDiskSet set(AppOptions::UndoPlace::DiskOnly);
     Document doc(QSize(120, 80), Qt::white);
     paintSteps(doc, *set.disk, 3);
@@ -325,7 +325,7 @@ TEST(UndoDisk, PastTheDiskLimitTheOldestStepsAreLetGoAndUndoStopsThere) {
         EXPECT_TRUE(doc.redo());
 }
 
-TEST(UndoDisk, RedoIsRefusedAtAStepTheDiskLimitLetGoAfterItWasUndone) {
+TEST(UndoDisk, RedoRefusedAfterDrop) {
     UndoDiskSet set(AppOptions::UndoPlace::DiskOnly);
     Document doc(QSize(120, 80), Qt::white);
     const std::vector<TileMap> states = paintSteps(doc, *set.disk, 4);
@@ -341,7 +341,7 @@ TEST(UndoDisk, RedoIsRefusedAtAStepTheDiskLimitLetGoAfterItWasUndone) {
     EXPECT_TRUE(samePixels(layerTiles(doc), states[1])) << "the canvas stays as it was";
 }
 
-TEST(UndoDisk, ALimitOfNothingLetsEveryWrittenStepGo) {
+TEST(UndoDisk, ZeroLimitDropsAll) {
     UndoDiskSet set(AppOptions::UndoPlace::DiskOnly);
     set.disk->setLimits(0, kNoLimit);
     Document doc(QSize(120, 80), Qt::white);
@@ -352,7 +352,7 @@ TEST(UndoDisk, ALimitOfNothingLetsEveryWrittenStepGo) {
     EXPECT_TRUE(samePixels(layerTiles(doc), states[2]));
 }
 
-TEST(UndoDisk, AFailedWriteLetsTheStepGoAndKeepsTheCanvas) {
+TEST(UndoDisk, FailedWriteDropsStep) {
     UndoDiskSet set(AppOptions::UndoPlace::DiskOnly);
     const QString run = set.disk->runFolder();
     const QFile::Permissions was = QFile::permissions(run);
@@ -374,7 +374,7 @@ TEST(UndoDisk, AFailedWriteLetsTheStepGoAndKeepsTheCanvas) {
     EXPECT_TRUE(samePixels(layerTiles(doc), states[2]));
 }
 
-TEST(UndoDisk, StepsTheUndoStackDeletesTakeTheirFilesWithThem) {
+TEST(UndoDisk, DeletedStepsTakeFiles) {
     UndoDiskSet set(AppOptions::UndoPlace::DiskOnly);
     const int steps = Document::undoSteps();
     Document::setUndoSteps(2);
@@ -393,7 +393,7 @@ TEST(UndoDisk, StepsTheUndoStackDeletesTakeTheirFilesWithThem) {
     EXPECT_EQ(stepFiles(*set.disk), 3);
 }
 
-TEST(UndoDisk, PastItsLimitWhatWaitsToBeWrittenIsLetGoOldestFirst) {
+TEST(UndoDisk, QueueDropsOldestFirst) {
     UndoDiskSet set(AppOptions::UndoPlace::DiskOnly);
     std::int64_t stepBytes = 0;
     {
@@ -416,7 +416,7 @@ TEST(UndoDisk, PastItsLimitWhatWaitsToBeWrittenIsLetGoOldestFirst) {
 }
 
 // As the program ends: the window lets go of the store first, and it goes with the last canvas's steps.
-TEST(UndoDisk, TheStoreGoesWithTheLastStepThatHoldsIt) {
+TEST(UndoDisk, StoreGoesWithLastStep) {
     QTemporaryDir root;
     auto disk = std::make_shared<UndoDisk>(root.path());
     const QString run = disk->runFolder();
@@ -437,7 +437,7 @@ TEST(UndoDisk, TheStoreGoesWithTheLastStepThatHoldsIt) {
 
 // The decision: a new place applies from the next step; steps already on disk stay readable, and with RAM only the first
 // step let go takes the older ones on disk with it.
-TEST(UndoDisk, SwitchingToRamOnlyKeepsTheStepsOnDiskReadable) {
+TEST(UndoDisk, RamOnlySwitchKeepsDisk) {
     UndoDiskSet set(AppOptions::UndoPlace::DiskOnly);
     Document doc(QSize(120, 80), Qt::white);
     std::vector<TileMap> states = paintSteps(doc, *set.disk, 4);
@@ -472,7 +472,7 @@ QString recoveryFolderClamped(const QString& folder) {
 }
 
 // The owner's decision: the start deletes the undo runs a crash left, so recovery copies are never kept among them.
-TEST(RecoveryFolder, TheUndoFolderOrOneInsideItGivesTheDefault) {
+TEST(RecoveryFolder, UndoFolderGivesDefault) {
     QStandardPaths::setTestModeEnabled(true);
     const QString undo = AppOptions::undoFolder();
     const QString fallback = AppOptions::defaultRecoveryFolder();
@@ -484,7 +484,7 @@ TEST(RecoveryFolder, TheUndoFolderOrOneInsideItGivesTheDefault) {
     EXPECT_EQ(recoveryFolderClamped(QDir::toNativeSeparators(undo)), fallback);
 }
 
-TEST(RecoveryFolder, ASiblingOrAFolderHoldingTheUndoFolderIsKept) {
+TEST(RecoveryFolder, NearbyFolderIsKept) {
     QStandardPaths::setTestModeEnabled(true);
     const QString undo = AppOptions::undoFolder();
     EXPECT_EQ(recoveryFolderClamped(undo + QStringLiteral("2")), undo + QStringLiteral("2"));

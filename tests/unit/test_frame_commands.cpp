@@ -65,7 +65,7 @@ void fourFrames(Document& doc) {
 
 }
 
-TEST(FrameCommands, AFrameWithoutTheLayerIsNamedAndPassedBy) {
+TEST(FrameCommands, MissingLayerIsSkipped) {
     Document doc(kCanvas, Qt::white);
     fourFrames(doc);
     EXPECT_EQ(animation_ops::framesWithout(doc.state(), cells({0, 1, 3}), kLines), cells({0}));
@@ -74,7 +74,7 @@ TEST(FrameCommands, AFrameWithoutTheLayerIsNamedAndPassedBy) {
 
 // The layer of the current layer's name changed in each selected frame, the frame at the playhead too; a frame without one and a
 // frame not selected left as they were; one undo step puts it all back.
-TEST(FrameCommands, ANamedLayerIsChangedInEachSelectedFrameInOneUndoStep) {
+TEST(FrameCommands, NamedLayerInOneStep) {
     Document doc(kCanvas, Qt::white);
     fourFrames(doc);
     const int steps = doc.undoStack()->count();
@@ -95,7 +95,7 @@ TEST(FrameCommands, ANamedLayerIsChangedInEachSelectedFrameInOneUndoStep) {
 }
 
 // Several layers of the name in a frame are all changed.
-TEST(FrameCommands, EveryLayerOfTheNameInAFrameIsChanged) {
+TEST(FrameCommands, EveryNamedLayerChanges) {
     Document doc(kCanvas, Qt::white);
     fourFrames(doc);
     ASSERT_TRUE(doc.goToFrame(3));
@@ -112,7 +112,7 @@ TEST(FrameCommands, EveryLayerOfTheNameInAFrameIsChanged) {
 }
 
 // A frame the command leaves as it was doesn't stop the others; a refusal in any frame stops it all, the canvas as it was.
-TEST(FrameCommands, NoChangeInAFramePassesAndARefusalStopsItAll) {
+TEST(FrameCommands, RefusalStopsItAll) {
     Document doc(kCanvas, Qt::white);
     fourFrames(doc);
     const int steps = doc.undoStack()->count();
@@ -135,7 +135,7 @@ TEST(FrameCommands, NoChangeInAFramePassesAndARefusalStopsItAll) {
 }
 
 // Clear: every layer of each selected frame goes, one empty layer left, not by name; one undo step.
-TEST(FrameCommands, ClearLeavesEachSelectedFrameOneEmptyLayer) {
+TEST(FrameCommands, ClearLeavesOneEmptyLayer) {
     Document doc(kCanvas, Qt::white);
     fourFrames(doc);
     const int steps = doc.undoStack()->count();
@@ -171,7 +171,7 @@ TEST(FrameCommands, CancellingLeavesTheCanvasAsItWas) {
 
 // An effect on each frame's named layer at once gives what the session gives the current layer, and is refused where a session
 // is.
-TEST(FrameCommands, AnEffectAtOnceGivesTheSessionsPixels) {
+TEST(FrameCommands, EffectMatchesSession) {
     Document doc(kCanvas, Qt::white);
     fourFrames(doc);
     const EffectSettings invert = EffectSettings::start(EffectKind::Invert, kCanvas);
@@ -196,7 +196,7 @@ TEST(FrameCommands, AnEffectAtOnceGivesTheSessionsPixels) {
 
 // Frames of two tracks selected: each track's frames changed in the same undo step, the frames at both playheads too; a locked
 // track among them stops it all (decided 2026-12-15: every selected frame of every track counts).
-TEST(FrameCommands, FramesOfSeveralTracksChangeInOneUndoStep) {
+TEST(FrameCommands, TracksChangeInOneStep) {
     Document doc(kCanvas, Qt::white);
     fourFrames(doc);
     const EditResult<int> added = doc.addTrack();
@@ -234,7 +234,7 @@ TEST(FrameCommands, FramesOfSeveralTracksChangeInOneUndoStep) {
 
 // A timeline frame command on two tracks: each track's frames as if it were current, in one step; the current track, the
 // playhead and the current layer as they were before the current track's own part (decided 2026-12-15).
-TEST(FrameCommands, OnEachTrackRunsATrackCommandOnEveryTrack) {
+TEST(FrameCommands, OnEachTrackCoversAll) {
     Document doc(kCanvas, Qt::white);
     fourFrames(doc);
     const EditResult<int> added = doc.addTrack();

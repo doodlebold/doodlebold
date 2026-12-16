@@ -87,7 +87,7 @@ struct GifRig {
 
 // File › New from File… on a GIF: the dialog for a new canvas, then the GIF's pictures as the frames of a track of their own, at the
 // rate chosen, its length kept: a picture on several beats is one frame held for them. No FFmpeg.
-TEST(GifNewFromFile, AGifBecomesANewCanvasAtTheRateChosenItsLengthKept) {
+TEST(GifNewFromFile, GifKeepsItsLength) {
     QTemporaryDir dir;
     GifRig rig;
     rig.controller.file = threePictureGif(dir);
@@ -120,7 +120,7 @@ TEST(GifNewFromFile, AGifBecomesANewCanvasAtTheRateChosenItsLengthKept) {
     EXPECT_TRUE(rig.controller.errors.isEmpty());
 }
 
-TEST(GifNewFromFile, CancelMakesNoCanvasAndAddVideoTakesAGifWithoutFfmpeg) {
+TEST(GifNewFromFile, CancelMakesNoCanvas) {
     QTemporaryDir dir;
     GifRig rig;
     const QString path = threePictureGif(dir);
@@ -146,7 +146,7 @@ TEST(GifNewFromFile, CancelMakesNoCanvasAndAddVideoTakesAGifWithoutFfmpeg) {
     EXPECT_EQ(doc.layers().root().children.front().props.name, QStringLiteral("walk.gif · 1"));
 }
 
-TEST(GifNewFromFile, FileOpenHandsAGifOfSeveralPicturesToNewFromFileAndOpensOneAsAPicture) {
+TEST(GifNewFromFile, OpenHandsGifToNewFromFile) {
     QTemporaryDir dir, settingsDir;
     QStandardPaths::setTestModeEnabled(true);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
@@ -213,7 +213,7 @@ bool shown(QWidget* parent, const char* name) {
 
 }
 
-TEST(GifDialogs, NewFromFileOnAGifHasItsOwnRateNoSoundOrSpliceAndALoop) {
+TEST(GifDialogs, GifDialogRowsForGif) {
     test::applyTheme();
     const GifInfo info = mockGif();
     auto dialog = gifDialog(info, VideoInto::NewCanvas);
@@ -244,7 +244,7 @@ TEST(GifDialogs, NewFromFileOnAGifHasItsOwnRateNoSoundOrSpliceAndALoop) {
     EXPECT_FALSE(shown(add.get(), "videoKeepSound"));
 }
 
-TEST(GifDialogs, TheSummaryFollowsTheRateAndTheDialogKeepsItsSize) {
+TEST(GifDialogs, SummaryFollowsRate) {
     test::applyTheme();
     for (const VideoInto into : {VideoInto::NewCanvas, VideoInto::ThisCanvas}) {
         auto dialog = gifDialog(mockGif(), into);
@@ -283,7 +283,7 @@ TEST(GifDialogs, TheSummaryFollowsTheRateAndTheDialogKeepsItsSize) {
     }
 }
 
-TEST(GifDialogs, ExportGifSaysTheFramesLengthAndAboutHowLarge) {
+TEST(GifDialogs, ExportSaysFramesAndSize) {
     Animation a;
     a.tracks.resize(1);
     a.tracks[0].frames.resize(48);
@@ -332,7 +332,7 @@ protected:
 
 }
 
-TEST(GifExportUi, ExportGifWritesTheAnimationAndItOpensAgain) {
+TEST(GifExportUi, ExportedGifOpensAgain) {
     if (!test::systemFfmpeg())
         GTEST_SKIP() << "no FFmpeg on this machine";
     QStandardPaths::setTestModeEnabled(true);
@@ -363,7 +363,7 @@ TEST(GifExportUi, ExportGifWritesTheAnimationAndItOpensAgain) {
     controller.setDocument(nullptr);
 }
 
-TEST(GifMainWindow, OpenFilesOnAGifShowsNewFromFilesDialogThenItsTimeline) {
+TEST(GifMainWindow, OpenGifShowsDialogThenTimeline) {
     QStandardPaths::setTestModeEnabled(true);
     test::applyTheme();
     AppOptions::settings().clear();

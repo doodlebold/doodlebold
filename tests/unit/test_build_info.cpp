@@ -6,23 +6,23 @@
 
 using namespace doodlebold;
 
-TEST(BuildInfo, VersionTextNamesTheCommitAfterTheVersion) {
+TEST(BuildInfo, VersionNamesTheCommit) {
     EXPECT_EQ(build_info::versionText(QStringLiteral("1.2.0"), QStringLiteral("abc1234")), QStringLiteral("1.2.0 (abc1234)"));
     EXPECT_EQ(build_info::versionText(QStringLiteral("1.2.0-dev"), QStringLiteral("abc1234")),
               QStringLiteral("1.2.0-dev (abc1234)"));
 }
 
 // A build outside GitHub has no GITHUB_SHA, and "1.2.0 ()" would read as a broken build.
-TEST(BuildInfo, VersionTextWithoutACommitIsTheVersionAlone) {
+TEST(BuildInfo, VersionAloneWithoutCommit) {
     EXPECT_EQ(build_info::versionText(QStringLiteral("1.2.0"), QString()), QStringLiteral("1.2.0"));
 }
 
-TEST(BuildInfo, ThisBuildsVersionIsAReleaseOrADevVersion) {
+TEST(BuildInfo, VersionIsReleaseOrDev) {
     const QRegularExpression form(QStringLiteral("^\\d+\\.\\d+\\.\\d+(-dev)?$"));
     EXPECT_TRUE(form.match(build_info::version()).hasMatch()) << build_info::version().toStdString();
 }
 
-TEST(BuildInfo, ThisBuildsCommitIsAShortHashOrNothing) {
+TEST(BuildInfo, CommitIsShortHash) {
     const QRegularExpression form(QStringLiteral("^([0-9a-f]{7,40})?$"));
     EXPECT_TRUE(form.match(build_info::commit()).hasMatch()) << build_info::commit().toStdString();
     EXPECT_EQ(build_info::versionText(), build_info::versionText(build_info::version(), build_info::commit()));

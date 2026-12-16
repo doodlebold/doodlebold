@@ -31,10 +31,10 @@ How far, as a share of a stamp's cone's reach, `blotSureAt` keeps clear of the t
 - **What it must exceed**: exactly at a line, which side a stamp falls on is decided by rounding: `blotShape`'s square root,
   division and three subtractions against the sure test's two subtractions, an addition, a multiplication and a square, each within
   half a float's step. Over random maps, radii, pixels, windows and Shapes the two lines came at most 1.5e-7 of the reach apart
-  (`BlotMaps.AStampSettledAsSureHasExactlyTheMarkBlotShapeGives`, run at a margin of 0).
+  (`BlotMaps.SureStampMatchesShape`, run at a margin of 0).
 - **Chosen**: 1/4096, about 2.4e-4, some 1,600 times that.
 - **Tried**: at 0 that test fails and the saved case `settings/marker-600px-blots` changes; at −1/500 and −1/50 both saved Marker
-  blot-map cases change and so does every stroke of `FormedDabs.TheMarkersBlotMapShortcutsGiveThePixelsOfEveryStampAsked`.
+  blot-map cases change and so does every stroke of `FormedDabs.MarkerShortcutsMatch`.
 - A larger margin changes no pixel: it only sends more stamps through `blotShapeOver`. No other value was tried.
 
 ### `kBlotDepth`

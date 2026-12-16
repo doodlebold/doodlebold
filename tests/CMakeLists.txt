@@ -299,11 +299,13 @@ foreach(cores 2 4)
   set_tests_properties(brush_pixels_on_${cores}_cores PROPERTIES LABELS brush-pixels-cores PROCESSORS ${cores})
 endforeach()
 
-# The Python tools' own tests (among them the brush pictures no golden case paints) and the lints of the UI's theme tokens and the painting's maths.
+# The Python tools' own tests (among them the brush pictures no golden case paints) and the lints of the UI's theme tokens, the
+# painting's maths and the tests' names.
 find_package(Python3 3.10 COMPONENTS Interpreter)
 if(Python3_FOUND)
   add_test(NAME tool_scripts COMMAND Python3::Interpreter -B -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/tests)
   add_test(NAME ui_theme_tokens COMMAND Python3::Interpreter -B ${CMAKE_SOURCE_DIR}/tools/lint_ui_theme_tokens.py)
   add_test(NAME painting_maths COMMAND Python3::Interpreter -B ${CMAKE_SOURCE_DIR}/tools/lint_painting_maths.py)
-  set_tests_properties(tool_scripts ui_theme_tokens painting_maths PROPERTIES LABELS tool-scripts)
+  add_test(NAME test_names COMMAND Python3::Interpreter -B ${CMAKE_SOURCE_DIR}/tools/lint_test_names.py)
+  set_tests_properties(tool_scripts ui_theme_tokens painting_maths test_names PROPERTIES LABELS tool-scripts)
 endif()

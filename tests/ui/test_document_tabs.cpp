@@ -62,7 +62,7 @@ QString title(const DocumentTabs& tabs, int i) {
 
 }
 
-TEST(DocumentTabs, WindowTitlesAndTabsFollowTheDocument) {
+TEST(DocumentTabs, TitlesAndTabsFollowDocument) {
     TestTabs tabs(nullptr);
     Document* a = newDoc();
     Document* b = newDoc();
@@ -97,7 +97,7 @@ TEST(DocumentTabs, WindowTitlesAndTabsFollowTheDocument) {
 }
 
 // The canvas's size and resolution in another set of brackets, kept up to date when the canvas's size changes.
-TEST(DocumentTabs, AWindowTitleShowsTheCanvasSizeAndResolution) {
+TEST(DocumentTabs, TitleShowsSizeAndResolution) {
     TestTabs tabs(nullptr);
     auto* doc = new Document(QSize(40, 30), CanvasBackground::fromPaper(Qt::white), 350.0);
     tabs.addDocument(doc);
@@ -146,7 +146,7 @@ TEST(DocumentTabs, TabsWrapIntoRowsAndScroll) {
     EXPECT_FALSE(sel.itemRect(0).isEmpty());
 }
 
-TEST(DocumentTabs, WindowCloseButtonAsksForAModifiedCanvas) {
+TEST(DocumentTabs, CloseButtonAsksIfModified) {
     TestTabs tabs(nullptr);
     Document* a = newDoc();
     tabs.addDocument(a);
@@ -163,7 +163,7 @@ TEST(DocumentTabs, WindowCloseButtonAsksForAModifiedCanvas) {
 
 // Qt's accessibility cache forgets a window when the window's destroyed() reaches it. If it never does, a later window made at the
 // same address is handed the dead one's interface, and Qt 6.8's setWindowTitle crashes reading its title.
-TEST(DocumentTabs, AClosedWindowLeavesNoAccessibleInterfaceBehind) {
+TEST(DocumentTabs, ClosedWindowLeavesNoA11y) {
     TestTabs tabs(nullptr);
     tabs.addDocument(newDoc());
     const QAccessible::Id id = QAccessible::uniqueId(QAccessible::queryAccessibleInterface(tabs.windowAt(0)));
@@ -171,7 +171,7 @@ TEST(DocumentTabs, AClosedWindowLeavesNoAccessibleInterfaceBehind) {
     EXPECT_EQ(QAccessible::accessibleInterface(id), nullptr);
 }
 
-TEST(DocumentTabs, TabsGoingAwayLeaveNoAccessibleInterfaceBehind) {
+TEST(DocumentTabs, RemovedTabsLeaveNoA11y) {
     QAccessible::Id id = 0;
     {
         TestTabs tabs(nullptr);
@@ -181,7 +181,7 @@ TEST(DocumentTabs, TabsGoingAwayLeaveNoAccessibleInterfaceBehind) {
     EXPECT_EQ(QAccessible::accessibleInterface(id), nullptr);
 }
 
-TEST(DocumentTabs, CloseModifiedTabAsksAndHonoursAnswer) {
+TEST(DocumentTabs, CloseModifiedTabAsks) {
     TestTabs tabs(nullptr);
     Document* a = newDoc();
     Document* b = newDoc();
@@ -207,7 +207,7 @@ TEST(DocumentTabs, CloseModifiedTabAsksAndHonoursAnswer) {
 
 // A closed canvas's memory is handed back to the system once it is gone: once for a tab closed, once for all of Close All (quitting
 // too), even when it stops at a canvas kept; nothing when nothing closed.
-TEST(DocumentTabs, ClosingGivesTheFreedMemoryBackOnceForEachClose) {
+TEST(DocumentTabs, CloseGivesMemoryBackOnce) {
     TestTabs tabs(nullptr);
     for (int i = 0; i < 4; ++i)
         tabs.addDocument(newDoc());
@@ -231,7 +231,7 @@ TEST(DocumentTabs, ClosingGivesTheFreedMemoryBackOnceForEachClose) {
     EXPECT_EQ(stroke_memory::givenBackBetweenStrokes(), before + 3);
 }
 
-TEST(DocumentTabs, SaveAnswerSavesThenClosesAndAFailedSaveKeepsTheTab) {
+TEST(DocumentTabs, FailedSaveKeepsTheTab) {
     TestTabs tabs(nullptr);
     Document* a = newDoc();
     tabs.addDocument(a);
@@ -298,7 +298,7 @@ TEST(DocumentTabs, NextAndPreviousWrapAround) {
     EXPECT_EQ(tabs.currentIndex(), 1);
 }
 
-TEST(DocumentTabs, CurrentDocumentChangedIncludingNullAtEnd) {
+TEST(DocumentTabs, CurrentChangedEndsWithNull) {
     TestTabs tabs(nullptr);
     std::vector<Document*> seen;
     QObject::connect(&tabs, &DocumentTabs::currentDocumentChanged, &tabs, [&seen](Document* d) { seen.push_back(d); });
@@ -355,7 +355,7 @@ TEST(DocumentTabs, ClickingATabMakesItsCanvasCurrent) {
     EXPECT_EQ(sel->current(), 0);
 }
 
-TEST(DocumentTabs, ClickingAnotherCanvasMakesItCurrentWithoutPainting) {
+TEST(DocumentTabs, ClickSwitchesWithoutPainting) {
     TabletStats stats;
     TestTabs tabs(&stats);
     tabs.resize(800, 600);
@@ -469,7 +469,7 @@ struct LooseWindow {
 
 // Feedback: "I can resize a canvas window very small, and move it behind the color / navigation panel, where i can no
 // longer move or close the window."
-TEST(DocumentTabs, ACanvasWindowKeepsItsTitleAndALittleCanvas) {
+TEST(DocumentTabs, CanvasWindowKeepsTitle) {
     LooseWindow w;
     w.window->resize(10, 10);
     QCoreApplication::processEvents();
@@ -478,7 +478,7 @@ TEST(DocumentTabs, ACanvasWindowKeepsItsTitleAndALittleCanvas) {
     EXPECT_GE(w.window->width(), 2 * DoodleboldStyle::frameMargin() + DocumentTabs::kMinimumTitleWidth + 3 * DoodleboldStyle::kButtonSize);
 }
 
-TEST(DocumentTabs, ACanvasWindowGoesHalfBehindThePanelsButKeepsItsButtonsIn) {
+TEST(DocumentTabs, WindowKeepsButtonsInView) {
     LooseWindow w;
     w.window->move(-600, -600);
     QCoreApplication::processEvents();
@@ -523,7 +523,7 @@ TEST(DocumentTabs, ACanvasWindowGoesHalfBehindThePanelsButKeepsItsButtonsIn) {
     EXPECT_LT(w.titleBar().left(), 0) << "partly behind the panels (how far a drag goes, Qt bounds by the pointer)";
 }
 
-TEST(DocumentTabs, ACanvasWindowMovesBackInWhenTheAreaShrinks) {
+TEST(DocumentTabs, WindowMovesInOnShrink) {
     LooseWindow w;
     w.window->move(w.room().width() - w.window->width(), w.room().height() - 80);
     QCoreApplication::processEvents();
@@ -539,7 +539,7 @@ TEST(DocumentTabs, ACanvasWindowMovesBackInWhenTheAreaShrinks) {
     EXPECT_EQ(w.window->size(), size);
 }
 
-TEST(DocumentTabs, ACanvasWindowWiderThanTheAreaKeepsItsWidthAndItsButtonsIn) {
+TEST(DocumentTabs, WideWindowKeepsItsWidth) {
     LooseWindow w;
     w.window->resize(3000, 300);
     QCoreApplication::processEvents();
@@ -585,7 +585,7 @@ QImage wholeScaled(Document& doc) {
 
 }
 
-TEST(DocumentTabs, ATabsIconIsTheWholePictureScaledDownWithinALevelOrTwo) {
+TEST(DocumentTabs, TabIconIsTheWholePicture) {
     const QImage field(QStringLiteral(DOODLEBOLD_FIXTURE_DIR "/brush-pixels/strokes/field-3k.png"));
     for (const bool noise : {false, true})
         for (const QSize size : {QSize(3000, 3000), QSize(3000, 2000), QSize(1000, 1000), QSize(2001, 999), QSize(100, 40), QSize(15, 9)}) {
@@ -601,7 +601,7 @@ TEST(DocumentTabs, ATabsIconIsTheWholePictureScaledDownWithinALevelOrTwo) {
         }
 }
 
-TEST(DocumentTabs, ATabsIconFollowsAChangeAndIsShownInTheSelector) {
+TEST(DocumentTabs, TabIconFollowsChanges) {
     auto* doc = new Document(QSize(3000, 2000), Qt::white);
     doc->paintTarget(doc->currentLayerId()).value()->writeImage(iconPattern(doc->size()), {0, 0});
     doc->notifyPixelsChanged(doc->currentLayerId(), doc->rect());

@@ -92,7 +92,7 @@ TEST(AnimationGif, DelaysLoopAndSizeAreReadFromTheGif) {
     EXPECT_EQ(gifPicturesSkipped(info.value(), 5.0), 1);
 }
 
-TEST(AnimationGif, EachBeatShowsThePictureShowingAtItsMiddle) {
+TEST(AnimationGif, BeatTakesMiddlePicture) {
     GifInfo info;
     info.delaysMs = {100, 170, 100};  // pictures from 0, 0.1 and 0.27 s; 0.37 s in all: 3 beats of 10 fps, middles 0.05, 0.15, 0.25
     EXPECT_EQ(gifBeatPictures(info, 10.0), (std::vector<int>{0, 1, 1}));
@@ -120,7 +120,7 @@ TEST(AnimationGif, EachBeatShowsThePictureShowingAtItsMiddle) {
     EXPECT_DOUBLE_EQ(gifFrameRate(info), Animation::kMinFps);
 }
 
-TEST(AnimationGif, APictureOnSeveralBeatsIsOneFrameHeldForThem) {
+TEST(AnimationGif, LongPictureIsHeld) {
     GifInfo info;
     info.delaysMs = {100, 200, 100, 300};
     const auto framesOf = [&](double fps) {
@@ -141,7 +141,7 @@ TEST(AnimationGif, APictureOnSeveralBeatsIsOneFrameHeldForThem) {
     EXPECT_EQ(split[0].hold + split[1].hold, 1200);
 }
 
-TEST(AnimationGif, NoDelayAndAHundredthOfASecondReadAsATenth) {
+TEST(AnimationGif, TinyDelaysReadAsTenth) {
     QTemporaryDir dir;
     const QString path = written(dir, QStringLiteral("fast.gif"),
                                  fourByFour({test::filledPicture(kSide, kSide, Red, 0), test::filledPicture(kSide, kSide, Blue, 1),
@@ -162,7 +162,7 @@ TEST(AnimationGif, TheLoopCountIsQtsReading) {
     EXPECT_EQ(loopOf(3), 3);
 }
 
-TEST(AnimationGif, TheReaderGivesPicturesInOrderARepeatCostingNothing) {
+TEST(AnimationGif, ReaderGivesInOrder) {
     QTemporaryDir dir;
     const QString path = written(dir, QStringLiteral("walk.gif"),
                                  fourByFour({test::filledPicture(kSide, kSide, Red, 10), test::filledPicture(kSide, kSide, Green, 10),
@@ -175,7 +175,7 @@ TEST(AnimationGif, TheReaderGivesPicturesInOrderARepeatCostingNothing) {
     EXPECT_TRUE(reader.picture(3).isNull());
 }
 
-TEST(AnimationGif, TheEstimateIsReadFromTheGifsOwnPicturesAtEachSize) {
+TEST(AnimationGif, EstimateUsesItsPictures) {
     QTemporaryDir dir;
     std::vector<GifTestPicture> noisy;
     for (int k = 0; k < 4; ++k) {
@@ -197,7 +197,7 @@ TEST(AnimationGif, TheEstimateIsReadFromTheGifsOwnPicturesAtEachSize) {
     EXPECT_EQ(costs.lossless.size(), costs.jpeg.size());
 }
 
-TEST(AnimationGif, PartialPicturesAreComposedAndDisposedOf) {
+TEST(AnimationGif, PartialPicturesCompose) {
     QTemporaryDir dir;
     // Red; green kept over it in the middle and then restored to the background; blue in a corner, restored to what was before
     // it; blue in the other corner; and white with a clear pixel that keeps what is under it.
@@ -220,7 +220,7 @@ TEST(AnimationGif, PartialPicturesAreComposedAndDisposedOf) {
     EXPECT_EQ(b[4].pixelColor(3, 3), kBlue);
 }
 
-TEST(AnimationGif, AnOpaqueGifClearsWhatIsDisposedOfAndWhatItsFirstPictureLeaves) {
+TEST(AnimationGif, OpaqueGifClearsDisposed) {
     QTemporaryDir dir;
     // gif.md's disposal-difference.gif: an opaque red picture, a green square in the middle restored to the background, then a
     // blue corner pixel. Qt's reader alone fills the square with the background colour (white); browsers clear it.
@@ -246,7 +246,7 @@ TEST(AnimationGif, AnOpaqueGifClearsWhatIsDisposedOfAndWhatItsFirstPictureLeaves
     EXPECT_EQ(partial[1].pixelColor(3, 3), kBlue);
 }
 
-TEST(AnimationGif, AGifWithAClearColourClearsWhatIsDisposedOf) {
+TEST(AnimationGif, ClearColourClears) {
     QTemporaryDir dir;
     // A first picture with a clear colour and only part of the canvas: the rest is clear, and so is a picture restored to the
     // background.
@@ -275,7 +275,7 @@ TEST(AnimationGif, OnePictureIsNoAnimation) {
     EXPECT_EQ(gifPictureCount(png), 0);
 }
 
-TEST(AnimationGif, TheExportPlanSamplesTheBeatsAndHoldsRunsAsOnePicture) {
+TEST(AnimationGif, ExportPlanHoldsRuns) {
     Animation a;
     a.tracks.resize(1);
     a.tracks[0].frames.resize(3);
@@ -326,7 +326,7 @@ TEST(AnimationGif, TheExportPlanSamplesTheBeatsAndHoldsRunsAsOnePicture) {
     EXPECT_EQ(plan.pictures[1].beat, 3);
 }
 
-TEST(AnimationGif, DelaysThatArentWholeHundredthsAddUpToTheLength) {
+TEST(AnimationGif, DelaysAddUpToLength) {
     Animation a;
     a.tracks.resize(1);
     a.tracks[0].frames.resize(24);
@@ -359,7 +359,7 @@ TEST(AnimationGif, ALastTickCutToNothingMakesNoPicture) {
     EXPECT_EQ(total, static_cast<int>(std::lround(100 / 24.0 * 100)));
 }
 
-TEST(AnimationGif, AGifLargerThanACanvasIsRefusedBeforeItsPicturesAreRead) {
+TEST(AnimationGif, HugeGifRefusedEarly) {
     QTemporaryDir dir;
     GifTestFile wide = fourByFour({test::filledPicture(1, 1, Red, 10), test::filledPicture(1, 1, Blue, 10)});
     wide.width = kMaxCanvasSide + 1;
@@ -370,7 +370,7 @@ TEST(AnimationGif, AGifLargerThanACanvasIsRefusedBeforeItsPicturesAreRead) {
     EXPECT_EQ(info.error(), FileError::canvasTooLarge(QSize(kMaxCanvasSide + 1, kSide), false).describe());
 }
 
-TEST(AnimationGif, TheLoopIsWrittenAsRepeatsAfterTheFirstPlay) {
+TEST(AnimationGif, LoopWrittenAsRepeats) {
     GifExportSettings s;
     EXPECT_EQ(gifLoopArgument(s), 0);
     s.loop = GifLoop::Once;
@@ -415,7 +415,7 @@ ReadBack readBack(const QString& path) {
 
 }
 
-TEST(AnimationGif, AnExportedGifReadsBackWithItsPicturesDelaysLoopAndSize) {
+TEST(AnimationGif, ExportReadsBack) {
     const auto& tools = test::systemFfmpeg();
     if (!tools)
         GTEST_SKIP() << "no FFmpeg on this machine";
@@ -463,7 +463,7 @@ TEST(AnimationGif, AnExportedGifReadsBackWithItsPicturesDelaysLoopAndSize) {
     EXPECT_EQ(h.info.loopCount, 0);
 }
 
-TEST(AnimationGif, ATransparentGifKeepsOnlyClearOrSolidPixelsAndLeavesNoTrail) {
+TEST(AnimationGif, TransparentGifHasNoTrail) {
     const auto& tools = test::systemFfmpeg();
     if (!tools)
         GTEST_SKIP() << "no FFmpeg on this machine";
@@ -490,7 +490,7 @@ TEST(AnimationGif, ATransparentGifKeepsOnlyClearOrSolidPixelsAndLeavesNoTrail) {
     EXPECT_EQ(r.pictures[2].pixelColor(0, 0), kGreen);
 }
 
-TEST(AnimationGif, AnExportOpensAgainAsTheSameAnimation) {
+TEST(AnimationGif, ExportRoundTrips) {
     const auto& tools = test::systemFfmpeg();
     if (!tools)
         GTEST_SKIP() << "no FFmpeg on this machine";

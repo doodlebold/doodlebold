@@ -118,7 +118,7 @@ TEST_F(HeldKeysTest, AltIsTheEyedropperOnlyWhileItIsHeld) {
     EXPECT_EQ(doc->undoStack()->count(), steps + 1);
 }
 
-TEST_F(HeldKeysTest, LettingGoOfAltEndsThePickingEvenWithTheButtonDown) {
+TEST_F(HeldKeysTest, AltReleaseEndsPicking) {
     const LayerId layer = doc->currentLayerId();
     ASSERT_TRUE(doc->fillLayer(layer, QColor(200, 30, 30)).ok());
     ToolBox* tools = window->tools();
@@ -157,7 +157,7 @@ TEST_F(HeldKeysTest, CtrlMovesTheLayerOnlyWhileItIsHeld) {
     EXPECT_EQ(window->tools()->fixedTool(), std::nullopt) << "the tool in use has not changed";
 }
 
-TEST_F(HeldKeysTest, LettingGoOfCtrlAppliesTheMoveAndEndsIt) {
+TEST_F(HeldKeysTest, CtrlReleaseAppliesMove) {
     const LayerId layer = doc->currentLayerId();
     ASSERT_TRUE(doc->fillLayer(layer, Qt::red).ok());
     const QRect before = doc->layer(layer)->pixels.contentBounds(true);
@@ -173,7 +173,7 @@ TEST_F(HeldKeysTest, LettingGoOfCtrlAppliesTheMoveAndEndsIt) {
     EXPECT_EQ(doc->layer(layer)->pixels.contentBounds(true), applied) << "the rest of the drag does nothing";
 }
 
-TEST_F(HeldKeysTest, CtrlMovesEverySelectedLayerInOneStep) {
+TEST_F(HeldKeysTest, CtrlMovesAllSelected) {
     const LayerId a = addSpot(QRect(10, 10, 30, 30), Qt::red);
     const LayerId b = addSpot(QRect(100, 60, 20, 20), Qt::blue);
     const LayerId other = addSpot(QRect(50, 90, 10, 10), Qt::green);
@@ -200,7 +200,7 @@ TEST_F(HeldKeysTest, CtrlMovesEverySelectedLayerInOneStep) {
     EXPECT_EQ(doc->layer(b)->pixels.contentBounds(true), boxB);
 }
 
-TEST_F(HeldKeysTest, CtrlMovesWhatIsInsideASelectedFolder) {
+TEST_F(HeldKeysTest, CtrlMovesFolderContents) {
     const LayerId inside = addSpot(QRect(10, 10, 30, 30), Qt::red);
     const LayerId folder = doc->addFolder().value();
     ASSERT_TRUE(doc->moveLayer(inside, folder, 0).ok());
@@ -216,7 +216,7 @@ TEST_F(HeldKeysTest, CtrlMovesWhatIsInsideASelectedFolder) {
     EXPECT_EQ(doc->layer(inside)->pixels.contentBounds(true), box.translated(expectedShift(drag)));
 }
 
-TEST_F(HeldKeysTest, ALockedLayerRefusesTheMoveWithAMessage) {
+TEST_F(HeldKeysTest, LockedLayerRefusesMove) {
     const LayerId a = addSpot(QRect(10, 10, 30, 30), Qt::red);
     const LayerId b = addSpot(QRect(100, 60, 20, 20), Qt::blue);
     LayerProps props = doc->layer(b)->props;
@@ -234,7 +234,7 @@ TEST_F(HeldKeysTest, ALockedLayerRefusesTheMoveWithAMessage) {
     EXPECT_FALSE(window->findChild<ToastStack*>()->toasts().isEmpty());
 }
 
-TEST_F(HeldKeysTest, CtrlDoesNotTakeOverTheTextToolOrARunningTransform) {
+TEST_F(HeldKeysTest, CtrlLeavesTextAndTransform) {
     const LayerId layer = doc->currentLayerId();
     ASSERT_TRUE(doc->fillLayer(layer, Qt::red).ok());
     ASSERT_TRUE(canvas->beginTransform());
@@ -277,7 +277,7 @@ TEST_F(HeldKeysTest, AltSpaceRotatesOnlyWhileBothAreHeld) {
     letGo(Qt::Key_Alt, Qt::AltModifier);
 }
 
-TEST_F(HeldKeysTest, LeavingTheCanvasWhileAKeyIsHeldEndsTheGesture) {
+TEST_F(HeldKeysTest, LeavingCanvasEndsGesture) {
     const LayerId layer = doc->currentLayerId();
     ASSERT_TRUE(doc->fillLayer(layer, Qt::red).ok());
     const QRect before = doc->layer(layer)->pixels.contentBounds(true);

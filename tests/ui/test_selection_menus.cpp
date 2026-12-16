@@ -78,7 +78,7 @@ protected:
 
 }
 
-TEST_F(SelectionMenuTest, ToolKeysSwitchBetweenFixedAndTrayTools) {
+TEST_F(SelectionMenuTest, ToolKeysSwitchTools) {
     ToolBox* tools = window->tools();
     trigger("tool.marquee");
     EXPECT_EQ(tools->fixedTool(), FixedTool::Marquee);
@@ -161,7 +161,7 @@ TEST_F(SelectionMenuTest, GrowDialogsNeedASelection) {
     EXPECT_EQ(window->findChild<SelectionGrowDialog*>(), nullptr);
 }
 
-TEST_F(SelectionMenuTest, ShowHideSelectionAppliesToEveryCanvas) {
+TEST_F(SelectionMenuTest, ShowSelectionIsGlobal) {
     QAction* show = action("selection.show");
     ASSERT_TRUE(show->isCheckable());
     EXPECT_TRUE(show->isChecked());
@@ -176,7 +176,7 @@ TEST_F(SelectionMenuTest, ShowHideSelectionAppliesToEveryCanvas) {
     EXPECT_TRUE(canvas()->selectionVisible());
 }
 
-TEST_F(SelectionMenuTest, CopyAndPasteMakeANewLayerAtTheSamePlace) {
+TEST_F(SelectionMenuTest, PasteMakesLayerInPlace) {
     paint(QRect(100, 60, 40, 40), Qt::red);
     select(QRect(100, 60, 20, 20));
     trigger("edit.copy");
@@ -195,7 +195,7 @@ TEST_F(SelectionMenuTest, CopyAndPasteMakeANewLayerAtTheSamePlace) {
     EXPECT_EQ(doc()->layers().layerCount(), layers);
 }
 
-TEST_F(SelectionMenuTest, CopyGivesOtherProgramsThePictureOverWhite) {
+TEST_F(SelectionMenuTest, CopyIsOverWhiteOutside) {
     paint(QRect(100, 60, 10, 10), Qt::red);
     paint(QRect(130, 60, 10, 10), Qt::red);
     select(QRect(100, 60, 40, 10));
@@ -224,7 +224,7 @@ TEST_F(SelectionMenuTest, CutRemovesTheSelectedPart) {
     EXPECT_EQ(content(), QRect(100, 60, 20, 40));
 }
 
-TEST_F(SelectionMenuTest, CutCopyAndPasteAreDisabledUntilTheyApply) {
+TEST_F(SelectionMenuTest, ClipboardCommandsWait) {
     QGuiApplication::clipboard()->clear();
     EXPECT_FALSE(action("edit.cut")->isEnabled());
     EXPECT_FALSE(action("edit.copy")->isEnabled());
@@ -241,7 +241,7 @@ TEST_F(SelectionMenuTest, CutCopyAndPasteAreDisabledUntilTheyApply) {
     EXPECT_FALSE(action("edit.copy")->isEnabled());
 }
 
-TEST_F(SelectionMenuTest, PasteWithoutDeselectingKeepsTheSelection) {
+TEST_F(SelectionMenuTest, PasteKeepKeepsSelection) {
     paint(QRect(100, 60, 40, 40), Qt::red);
     select(QRect(100, 60, 20, 20));
     trigger("edit.copy");
@@ -252,7 +252,7 @@ TEST_F(SelectionMenuTest, PasteWithoutDeselectingKeepsTheSelection) {
     EXPECT_FALSE(doc()->selection());
 }
 
-TEST_F(SelectionMenuTest, PasteTakesAPictureFromAnotherProgramCentredOnTheCanvas) {
+TEST_F(SelectionMenuTest, ForeignPasteIsCentred) {
     QImage picture(30, 20, QImage::Format_RGBA8888);
     picture.fill(QColor(0, 0, 255));
     QGuiApplication::clipboard()->setImage(picture);
@@ -263,7 +263,7 @@ TEST_F(SelectionMenuTest, PasteTakesAPictureFromAnotherProgramCentredOnTheCanvas
     EXPECT_EQ(content(), QRect((2000 - 30) / 2, (1500 - 20) / 2, 30, 20));
 }
 
-TEST_F(SelectionMenuTest, TransformLayerStartsInTheMarqueePanelAndOkAppliesIt) {
+TEST_F(SelectionMenuTest, TransformStartsInMarquee) {
     paint(QRect(100, 60, 40, 40), Qt::red);
     auto* ok = find<QPushButton>("transformOk");
     auto* cancel = find<QPushButton>("transformCancel");
@@ -306,7 +306,7 @@ TEST_F(SelectionMenuTest, CancelAndModeButtons) {
     EXPECT_EQ(content(), QRect(100, 60, 40, 40));
 }
 
-TEST_F(SelectionMenuTest, ReverseAndRotateButtonsActOnTheSelectedPartExactly) {
+TEST_F(SelectionMenuTest, FlipRotateActOnSelection) {
     paint(QRect(100, 60, 20, 40), Qt::red);
     select(QRect(100, 60, 40, 40));
     window->tools()->setFixedTool(FixedTool::Marquee);
@@ -323,7 +323,7 @@ TEST_F(SelectionMenuTest, ReverseAndRotateButtonsActOnTheSelectedPartExactly) {
     EXPECT_EQ(steps(), base + 4);
 }
 
-TEST_F(SelectionMenuTest, TurnButtonsApplyARunningTransformFirst) {
+TEST_F(SelectionMenuTest, TurnsApplyTransformFirst) {
     paint(QRect(100, 60, 40, 40), Qt::red);
     ASSERT_TRUE(canvas()->beginTransform(TransformMode::Resize));
     canvas()->transformSession()->beginDrag(H::Corner2, {140, 100});
@@ -336,7 +336,7 @@ TEST_F(SelectionMenuTest, TurnButtonsApplyARunningTransformFirst) {
     EXPECT_EQ(content(), QRect(100, 60, 80, 80));
 }
 
-TEST(LayerThumbnailSelection, ModifiersCombineTheLayerWithTheSelection) {
+TEST(LayerThumbnailSelection, ModifiersCombine) {
     Document doc(QSize(300, 200), Qt::white);
     doc.paintTarget(doc.currentLayerId()).value()->fill(QRect(100, 60, 40, 40), Qt::red);
     const LayerId a = doc.currentLayerId();

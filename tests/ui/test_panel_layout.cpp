@@ -120,7 +120,7 @@ TEST_F(PanelLayoutTest, NoDragDocksTabsOrFloatsAPanel) {
 
 // Panels are never tabbed or floated now: a layout saved while they could be, with tabs and a floating panel in it, starts
 // as the normal columns.
-TEST_F(PanelLayoutTest, ALayoutWithTabsOrFloatingPanelsFromBeforeStartsAsTheNormalColumns) {
+TEST_F(PanelLayoutTest, OldLayoutStartsAsColumns) {
     QRect start[std::size(kDocks)];
     for (std::size_t i = 0; i < std::size(kDocks); ++i)
         start[i] = dock(kDocks[i])->geometry();
@@ -188,7 +188,7 @@ TEST_F(PanelLayoutTest, TheNavigatorStartsAtItsLeastHeight) {
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("default_panel_layout")));
 }
 
-TEST_F(PanelLayoutTest, ResetPanelLayoutPutsTheNavigatorBackAtItsLeastHeight) {
+TEST_F(PanelLayoutTest, ResetRestoresNavigator) {
     QDockWidget* navigator = dock("navigatorDock");
     dragLineUnderNavigator(window.get(), kTallerBy);
     ASSERT_GT(navigator->height(), leastHeight(navigator));
@@ -199,7 +199,7 @@ TEST_F(PanelLayoutTest, ResetPanelLayoutPutsTheNavigatorBackAtItsLeastHeight) {
 }
 
 // Feedback: "If the user changes panel sizes, they should be remembered on next start."
-TEST_F(PanelLayoutTest, PanelSizesComeBackAfterClosingAndStartingAgain) {
+TEST_F(PanelLayoutTest, SizesSurviveARestart) {
     QDockWidget* navigator = dock("navigatorDock");
     dragLineUnderNavigator(window.get(), kTallerBy);
     window->resizeDocks({navigator, dock("colorDock")}, {navigator->width() + kWiderBy, dock("colorDock")->width() + kWiderBy},
@@ -219,7 +219,7 @@ TEST_F(PanelLayoutTest, PanelSizesComeBackAfterClosingAndStartingAgain) {
 
 // A navigator left at its least height (as it starts) comes back at exactly that height, each time. Before, it came back
 // 11 px taller: its column is briefly shorter while the window first opens, and Qt shared the regrowth out among the panels.
-TEST_F(PanelLayoutTest, ANavigatorAtItsLeastHeightComesBackAtThatHeight) {
+TEST_F(PanelLayoutTest, LeastNavigatorComesBack) {
     const int left = dock("navigatorDock")->height();
     ASSERT_EQ(left, leastHeight(dock("navigatorDock")));
     for (int restart = 0; restart < 2; ++restart) {
@@ -230,7 +230,7 @@ TEST_F(PanelLayoutTest, ANavigatorAtItsLeastHeightComesBackAtThatHeight) {
     }
 }
 
-TEST_F(PanelLayoutTest, ANavigatorMadeTallerComesBackAtThatHeight) {
+TEST_F(PanelLayoutTest, TallerNavigatorComesBack) {
     QDockWidget* navigator = dock("navigatorDock");
     dragLineUnderNavigator(window.get(), kTallerBy);
     const int left = navigator->height();
@@ -245,7 +245,7 @@ TEST_F(PanelLayoutTest, ANavigatorMadeTallerComesBackAtThatHeight) {
 
 // Panel and window sizes are kept for each UI size: at a size with none of its own (the run's, after a layout was saved at
 // another) the panels start at their defaults, the navigator at its least height, while which panels show stays as it was.
-TEST_F(PanelLayoutTest, AUiSizeWithoutALayoutOfItsOwnStartsAtTheDefaults) {
+TEST_F(PanelLayoutTest, NewUiSizeUsesDefaults) {
     window.reset();  // without closing: the run's size keeps no layout
     restartAt(otherUiSize(runUiSize));
     QDockWidget* navigator = dock("navigatorDock");
@@ -262,7 +262,7 @@ TEST_F(PanelLayoutTest, AUiSizeWithoutALayoutOfItsOwnStartsAtTheDefaults) {
 }
 
 // And the window keeps only whether it was last maximised.
-TEST_F(PanelLayoutTest, AWindowMaximisedAtAnotherUiSizeStartsMaximised) {
+TEST_F(PanelLayoutTest, MaximisedStaysMaximised) {
     window.reset();  // without closing: the run's size keeps no layout
     restartAt(otherUiSize(runUiSize));
     window->showMaximized();
@@ -327,7 +327,7 @@ TEST_F(PanelLayoutTest, EachUiSizeGetsItsOwnPanelSizesBack) {
 
 // Which side each column is on is kept whatever the UI size: moved at another size, it is on that side at a size whose own
 // layout was saved before.
-TEST_F(PanelLayoutTest, AColumnMovedAtAnotherUiSizeIsOnThatSideHere) {
+TEST_F(PanelLayoutTest, MovedColumnStaysMoved) {
     const int other = otherUiSize(runUiSize);
     restartAt(other);
     restartAt(runUiSize);  // the run's size has a layout of its own now, colour and tools on the left
@@ -341,7 +341,7 @@ TEST_F(PanelLayoutTest, AColumnMovedAtAnotherUiSizeIsOnThatSideHere) {
 }
 
 // A layout saved before the navigator's own height was kept: the height Qt restores stands, not the least height.
-TEST_F(PanelLayoutTest, ALayoutSavedWithoutTheNavigatorsHeightKeepsTheOneItRestores) {
+TEST_F(PanelLayoutTest, MissingHeightKeepsRestored) {
     dragLineUnderNavigator(window.get(), kTallerBy);
     const int left = dock("navigatorDock")->height();
     ASSERT_TRUE(window->close());

@@ -84,7 +84,7 @@ QByteArray encode(const QImage& img, const io::JpegSettings& s) {
 
 }
 
-TEST(JpegCodec, SamplingFactorsFollowTheChromaCheckboxes) {
+TEST(JpegCodec, SamplingFollowsChroma) {
     const QImage img = testPicture();
     struct Case {
         bool horizontal, vertical;
@@ -115,7 +115,7 @@ TEST(JpegCodec, SamplingFactorsFollowTheChromaCheckboxes) {
     }
 }
 
-TEST(JpegCodec, WritesJfif102WithTheResolutionAsDotsPerInch) {
+TEST(JpegCodec, WritesJfifWithDpi) {
     const QImage img = testPicture();
     for (const double ppi : {72.0, 300.0, 349.6, 1.0}) {
         io::JpegSettings s;
@@ -129,7 +129,7 @@ TEST(JpegCodec, WritesJfif102WithTheResolutionAsDotsPerInch) {
     }
 }
 
-TEST(JpegCodec, SizeGrowsWithQualityAndEveryQualityDecodes) {
+TEST(JpegCodec, SizeGrowsWithQuality) {
     const QImage img = testPicture();
     qint64 previous = 0;
     for (const int q : {1, 5, 10, 25, 50, 75, 90, 95, 100}) {
@@ -149,7 +149,7 @@ TEST(JpegCodec, SizeGrowsWithQualityAndEveryQualityDecodes) {
     EXPECT_EQ(encode(img, high), encode(img, io::JpegSettings{.quality = 100}));
 }
 
-TEST(JpegCodec, ChromaDownsamplingMakesSmallerFilesAndQualityHundredIsNearLossless) {
+TEST(JpegCodec, ChromaShrinksFiles) {
     const QImage img = testPicture();
     io::JpegSettings none, h, v, hv;
     h.chromaHorizontal = true;
@@ -171,7 +171,7 @@ TEST(JpegCodec, ChromaDownsamplingMakesSmallerFilesAndQualityHundredIsNearLossle
     EXPECT_LT(double(diff) / (img.width() * img.height() * 3), 2.0);
 }
 
-TEST(JpegCodec, TheJpegFormatWritesTheDocumentsResolutionAndOptions) {
+TEST(JpegCodec, FormatWritesResolution) {
     Document doc(QSize(64, 48), CanvasBackground{BackgroundMode::Color, QColor(40, 90, 200)}, 300.0);
     const DocumentFormat* jpeg = FormatRegistry::instance().byId(QStringLiteral("jpeg"));
     ASSERT_NE(jpeg, nullptr);
@@ -192,7 +192,7 @@ TEST(JpegCodec, TheJpegFormatWritesTheDocumentsResolutionAndOptions) {
     EXPECT_NEAR(back.pixelColor(10, 10).blue(), 200, 6);
 }
 
-TEST(JpegCodec, ATransparentCanvasIsFlattenedOverWhite) {
+TEST(JpegCodec, ClearIsFlattenedOverWhite) {
     Document doc(QSize(32, 32), CanvasBackground{BackgroundMode::TransparencyBlack}, 72.0);
     const DocumentFormat* jpeg = FormatRegistry::instance().byId(QStringLiteral("jpeg"));
     QBuffer buffer;
@@ -202,7 +202,7 @@ TEST(JpegCodec, ATransparentCanvasIsFlattenedOverWhite) {
     EXPECT_GE(back.pixelColor(5, 5).red(), 250);
 }
 
-TEST(JpegCodec, EmptyPicturesAreRefusedWithATypedError) {
+TEST(JpegCodec, EmptyPicturesRefused) {
     const auto r = io::encodeJpeg(QImage(), {});
     ASSERT_FALSE(r.ok());
     EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);

@@ -21,7 +21,7 @@ TEST(DocumentSelection, StartsWithoutSelection) {
     EXPECT_FALSE(doc.selection().has_value());
 }
 
-TEST(DocumentSelection, SelectAllDeselectAndInvertAreUndoSteps) {
+TEST(DocumentSelection, SelectCommandsAreUndoable) {
     Document doc(QSize(100, 80), Qt::white);
     ASSERT_TRUE(doc.selectAll());
     ASSERT_TRUE(doc.selection().has_value());
@@ -66,7 +66,7 @@ TEST(DocumentSelection, UndoTextsNameTheOperation) {
     EXPECT_EQ(doc.undoStack()->undoText(), QStringLiteral("Deselect"));
 }
 
-TEST(DocumentSelection, EditsThatChangeNothingAreRefusedWithoutAnUndoStep) {
+TEST(DocumentSelection, NoOpEditsAreRefused) {
     Document doc(QSize(100, 80), Qt::white);
     const int steps = doc.undoStack()->count();
     EXPECT_EQ(doc.deselect().error(), EditError::NoChange);
@@ -79,7 +79,7 @@ TEST(DocumentSelection, EditsThatChangeNothingAreRefusedWithoutAnUndoStep) {
     EXPECT_EQ(doc.undoStack()->count(), steps + 1);
 }
 
-TEST(DocumentSelection, ASelectionThatSelectsNothingDeselects) {
+TEST(DocumentSelection, EmptySelectionDeselects) {
     Document doc(QSize(100, 80), Qt::white);
     ASSERT_TRUE(doc.setSelection(rect(doc, QRect(10, 10, 30, 30))));
     ASSERT_TRUE(doc.setSelection(rect(doc, QRect(50, 50, 10, 10)), CombineMode::Intersect));
@@ -91,7 +91,7 @@ TEST(DocumentSelection, ASelectionThatSelectsNothingDeselects) {
     EXPECT_FALSE(doc.selection().has_value());
 }
 
-TEST(DocumentSelection, CombineModesBuildOnTheCurrentSelection) {
+TEST(DocumentSelection, CombineModesBuildOn) {
     Document doc(QSize(100, 80), Qt::white);
     ASSERT_TRUE(doc.setSelection(rect(doc, QRect(0, 0, 40, 40))));
     ASSERT_TRUE(doc.setSelection(rect(doc, QRect(30, 30, 40, 40)), CombineMode::Add));
@@ -125,7 +125,7 @@ TEST(DocumentSelection, AnEmptyLayerSelectsNothing) {
     EXPECT_EQ(doc.selectionFromLayer(doc.currentLayerId()).error(), EditError::NoChange);
 }
 
-TEST(DocumentSelection, SelectionFromLayerUsesAlphaAndCombines) {
+TEST(DocumentSelection, FromLayerUsesAlpha) {
     Document doc(QSize(100, 80), Qt::white);
     const LayerId a = doc.currentLayerId();
     ASSERT_TRUE(doc.setSelection(rect(doc, QRect(10, 10, 20, 20))));
@@ -167,7 +167,7 @@ TEST(DocumentSelection, MismatchedMaskSizeIsRefused) {
     EXPECT_EQ(r.error(), EditError::SizeMismatch);
 }
 
-TEST(DocumentSelection, SelectionEditsAreRefusedDuringAStroke) {
+TEST(DocumentSelection, RefusedDuringAStroke) {
     Document doc(QSize(100, 80), Qt::white);
     doc.setPainting(true);
     EXPECT_EQ(doc.selectAll().error(), EditError::StrokeInProgress);

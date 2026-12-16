@@ -151,7 +151,7 @@ TEST_F(ButtonTipsTest, ToolTrayToolsShowTheirKeys) {
     EXPECT_FALSE(QToolTip::isVisible());
 }
 
-TEST_F(ButtonTipsTest, FixedToolsShowTheirKeysWhereThereAreSome) {
+TEST_F(ButtonTipsTest, FixedToolsShowTheirKeys) {
     QToolButton* marquee = child<QToolButton>("fixedTool_marquee");
     QToolButton* lasso = child<QToolButton>("fixedTool_lasso");
     QToolButton* wand = child<QToolButton>("fixedTool_wand");
@@ -162,7 +162,7 @@ TEST_F(ButtonTipsTest, FixedToolsShowTheirKeysWhereThereAreSome) {
     EXPECT_TRUE(tipOf(marquee).contains(QStringLiteral("Marquee")));
 }
 
-TEST_F(ButtonTipsTest, LayerButtonsNameThemAndShowKeysWhereThereAreSome) {
+TEST_F(ButtonTipsTest, LayerButtonsShowNamesAndKeys) {
     const QString newLayer = tipOf(child<QToolButton>("newLayerButton"));
     EXPECT_TRUE(newLayer.contains(QStringLiteral("New Layer")));
     EXPECT_TRUE(newLayer.contains(native("Shift+Ctrl+N"))) << newLayer.toStdString();

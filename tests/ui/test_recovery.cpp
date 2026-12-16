@@ -156,7 +156,7 @@ TEST_F(RecoveryTest, TheRecoveryPageHoldsItsDefaults) {
     EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("options_recovery")));
 }
 
-TEST_F(RecoveryTest, TheRecoveryOptionsFollowTheControlsAndAreKept) {
+TEST_F(RecoveryTest, OptionsFollowControls) {
     OptionsDialog dlg(AppOptions::Values{});
     find<QCheckBox>(&dlg, "saveRecoveryCopiesCheck")->setChecked(false);
     find<QSpinBox>(&dlg, "recoveryMinutesSpin")->setValue(12);
@@ -186,7 +186,7 @@ TEST_F(RecoveryTest, TheRecoveryOptionsFollowTheControlsAndAreKept) {
     EXPECT_FALSE(AppOptions::settings().contains(QStringLiteral("options/recoveryFolder"))) << "the default isn't written down";
 }
 
-TEST_F(RecoveryTest, ACanvasWithUnsavedChangesGetsACopyOnceForEachChange) {
+TEST_F(RecoveryTest, OneCopyPerChange) {
     openWindow();
     Document* doc = newCanvas();
     ASSERT_TRUE(doc);
@@ -224,7 +224,7 @@ TEST_F(RecoveryTest, ACopyKeepsAPictureOfTheCanvas) {
     EXPECT_EQ(picture.pixelColor(picture.rect().center()), QColor(Qt::red));
 }
 
-TEST_F(RecoveryTest, ACanvasBeingPaintedIsCopiedWhenItsStrokeEnds) {
+TEST_F(RecoveryTest, CopiedWhenStrokeEnds) {
     openWindow();
     Document* doc = newCanvas();
     ASSERT_TRUE(doc->addLayer());
@@ -239,7 +239,7 @@ TEST_F(RecoveryTest, ACanvasBeingPaintedIsCopiedWhenItsStrokeEnds) {
 
 // A copy begun just before a stroke is written while it paints, on fewer threads (parallelForGivingWay): it must still be whole, and
 // hold the canvas as it was when it began.
-TEST_F(RecoveryTest, ACopyWrittenWhileAStrokePaintsIsWholeAndAsTheCanvasWas) {
+TEST_F(RecoveryTest, CopyDuringStrokeIsWhole) {
     openWindow();
     Document* doc = newCanvas();
     ASSERT_TRUE(doc->addLayer());
@@ -272,7 +272,7 @@ TEST_F(RecoveryTest, ACopyWrittenWhileAStrokePaintsIsWholeAndAsTheCanvasWas) {
     EXPECT_EQ(copy.layer(layer)->pixels.toImage(), before);
 }
 
-TEST_F(RecoveryTest, SavingClosingAndANormalEndDeleteTheCopies) {
+TEST_F(RecoveryTest, SaveAndCloseDeleteCopies) {
     openWindow();
     Document* doc = newCanvas();
     ASSERT_TRUE(doc->addLayer());
@@ -304,7 +304,7 @@ TEST_F(RecoveryTest, SavingClosingAndANormalEndDeleteTheCopies) {
 
 // Options' folder is typed freely, so it can be one that can't be made (a typo, a drive that's gone). The run then went on
 // nowhere: its copies were deleted, and no copy was made for the rest of the session, without a word.
-TEST_F(RecoveryTest, AFolderThatCantBeMadeKeepsTheRunningCopies) {
+TEST_F(RecoveryTest, BadFolderKeepsCopies) {
     openWindow();
     Document* doc = newCanvas();
     ASSERT_TRUE(doc->addLayer());
@@ -346,7 +346,7 @@ TEST_F(RecoveryTest, NothingToRecoverShowsNoDialog) {
     EXPECT_EQ(offer(), nullptr);
 }
 
-TEST_F(RecoveryTest, RestoreOpensTheCanvasAsAnUnsavedOneUnderANewName) {
+TEST_F(RecoveryTest, RestoreOpensUnsaved) {
     leaveACrashedCanvas(root.path(), portrait());
     openWindow();
     RecoveryDialog* dialog = offer();
@@ -377,7 +377,7 @@ TEST_F(RecoveryTest, RestoreOpensTheCanvasAsAnUnsavedOneUnderANewName) {
 }
 
 // Each row shows its newest copy's picture at its left, as it is; a copy from before pictures were kept leaves the frame empty.
-TEST_F(RecoveryTest, EachRowShowsItsCopysPictureOrAnEmptyFrame) {
+TEST_F(RecoveryTest, RowsShowTheirPictures) {
     QImage painted(640, 400, QImage::Format_RGBA8888_Premultiplied);
     {
         QPainter p(&painted);
@@ -411,7 +411,7 @@ TEST_F(RecoveryTest, EachRowShowsItsCopysPictureOrAnEmptyFrame) {
     EXPECT_TRUE(test::saveScreenshot(dialog->grab(), QStringLiteral("recovery_dialog_pictures")));
 }
 
-TEST_F(RecoveryTest, DiscardDeletesTheCopiesAndOpensNothing) {
+TEST_F(RecoveryTest, DiscardDeletesCopies) {
     leaveACrashedCanvas(root.path(), portrait());
     openWindow();
     RecoveryDialog* dialog = offer();
@@ -424,7 +424,7 @@ TEST_F(RecoveryTest, DiscardDeletesTheCopiesAndOpensNothing) {
         << "only the running run is left";
 }
 
-TEST_F(RecoveryTest, ACanvasWhoseCopiesCantBeReadStaysToBeDiscarded) {
+TEST_F(RecoveryTest, UnreadableCopyStays) {
     leaveACrashedCanvas(root.path(), portrait());
     const std::vector<LeftoverCanvas> left = RecoveryStore::leftovers(root.path());
     ASSERT_EQ(left.size(), 1u);
@@ -446,7 +446,7 @@ TEST_F(RecoveryTest, ACanvasWhoseCopiesCantBeReadStaysToBeDiscarded) {
     EXPECT_TRUE(RecoveryStore::leftovers(root.path()).empty());
 }
 
-TEST_F(RecoveryTest, RestoreAllAndDiscardAllSettleEveryCanvas) {
+TEST_F(RecoveryTest, AllButtonsSettleAll) {
     leaveACrashedCanvas(root.path(), portrait());
     leaveACrashedCanvas(root.path(), {QStringLiteral("NewCanvas2"), QString(), QDateTime::currentDateTimeUtc()});
     openWindow();
@@ -474,7 +474,7 @@ TEST_F(RecoveryTest, RestoreAllAndDiscardAllSettleEveryCanvas) {
     EXPECT_TRUE(RecoveryStore::leftovers(root.path()).empty());
 }
 
-TEST_F(RecoveryTest, TheCrashReportComesFirstAndTheRecoveryAfterIt) {
+TEST_F(RecoveryTest, CrashReportComesFirst) {
     leaveACrashedCanvas(root.path(), portrait());
     openWindow();
     window->showStartDialogs(QStringLiteral("Doodlebold crash report\n"));

@@ -78,7 +78,7 @@ TEST(AreaFinding, SimilarColoredAreaStopsAtALine) {
     EXPECT_EQ(fullPixels(m), 30 * 40);
 }
 
-TEST(AreaFinding, ColorThresholdTakesInColoursThatClose) {
+TEST(AreaFinding, ThresholdTakesNearColours) {
     TiledImage img = white();
     img.fill(QRect(5, 5, 1, 1), QColor(245, 245, 245));
     EXPECT_EQ(selection::magicWand(img, {20, 20}, options(WandMode::SimilarColour, 0)).at(5, 5), 0);
@@ -86,7 +86,7 @@ TEST(AreaFinding, ColorThresholdTakesInColoursThatClose) {
     EXPECT_EQ(selection::magicWand(img, {20, 20}, options(WandMode::SimilarColour, 10)).at(5, 5), kOne);
 }
 
-TEST(AreaFinding, AllSimilarColoredPixelsReachAcrossLines) {
+TEST(AreaFinding, SimilarReachesAcrossLines) {
     TiledImage img = white();
     img.fill(QRect(30, 0, 1, 40), Qt::black);
     img.fill(QRect(5, 5, 4, 4), Qt::red);
@@ -98,7 +98,7 @@ TEST(AreaFinding, AllSimilarColoredPixelsReachAcrossLines) {
     EXPECT_EQ(all.at(41, 21), kOne);
 }
 
-TEST(AreaFinding, EnclosedTransparentAreaIsTheInsideOfTheLines) {
+TEST(AreaFinding, EnclosedIsInsideLines) {
     const TiledImage img = ring();
     const SelectionMask inside = selection::magicWand(img, {30, 20}, options(WandMode::EnclosedTransparent));
     EXPECT_EQ(fullPixels(inside), 36 * 16);
@@ -108,7 +108,7 @@ TEST(AreaFinding, EnclosedTransparentAreaIsTheInsideOfTheLines) {
     EXPECT_TRUE(selection::magicWand(img, {10, 10}, options(WandMode::EnclosedTransparent)).isEmpty()) << "a click on the line";
 }
 
-TEST(AreaFinding, EnclosedTransparentAreaReachesUnderTheLinesSoftEdge) {
+TEST(AreaFinding, EnclosedReachesSoftEdge) {
     TiledImage img = ring();
     img.fill(QRect(12, 12, 1, 16), QColor(0, 0, 0, 160));  // the left wall's fringe, more solid nearer the wall
     img.fill(QRect(13, 12, 1, 16), QColor(0, 0, 0, 60));
@@ -120,7 +120,7 @@ TEST(AreaFinding, EnclosedTransparentAreaReachesUnderTheLinesSoftEdge) {
     EXPECT_EQ(similar.at(13, 20), 0) << "Similar Colored Area leaves the fringe";
 }
 
-TEST(AreaFinding, GapToleranceClosesAGapAndStillFillsToTheLines) {
+TEST(AreaFinding, GapToleranceClosesGaps) {
     const TiledImage img = ring(2);
     const SelectionMask leaks = selection::magicWand(img, {30, 20}, options(WandMode::EnclosedTransparent));
     EXPECT_EQ(leaks.at(55, 5), kOne) << "without a tolerance the fill runs out through the gap";
@@ -135,7 +135,7 @@ TEST(AreaFinding, GapToleranceClosesAGapAndStillFillsToTheLines) {
     EXPECT_EQ(wider.at(55, 5), kOne) << "a gap wider than the tolerance stays open";
 }
 
-TEST(AreaFinding, AClickInAPlaceNarrowerThanTheGapStillFillsIt) {
+TEST(AreaFinding, NarrowPlaceStillFills) {
     TiledImage img = transparent();
     img.fill(QRect(0, 10, 60, 1), Qt::black);
     img.fill(QRect(0, 13, 60, 1), Qt::black);  // a channel two pixels high
@@ -229,7 +229,7 @@ std::uint64_t checksumOf(WandMode mode, int gap) {
 
 // Written with the wand as it was before its whole-canvas passes went to the workers and skipped what couldn't change: the masks
 // must stay the same to the last value, on one thread and on all of them.
-TEST(AreaFinding, MasksMatchTheirRecordedChecksumsOnAnyThreadCount) {
+TEST(AreaFinding, MasksMatchChecksums) {
     struct Expected {
         WandMode mode;
         int gap;
@@ -350,7 +350,7 @@ TEST(BucketFill, FillsTheAreaAsOneUndoStep) {
     EXPECT_EQ(doc.layer(layer)->pixels.pixel(30, 20)[3], 0);
 }
 
-TEST(BucketFill, KeepsPreserveOpacityAndRefusesALockedLayerOrNothing) {
+TEST(BucketFill, KeepsOpacityRefusesLocked) {
     Document doc(kSize, Qt::white);
     const LayerId layer = doc.currentLayerId();
     const SelectionMask everywhere = selection::all(kSize);
@@ -415,7 +415,7 @@ std::vector<ToolType> typesIn(const ToolGroup& g) {
 }
 
 // Feedback: "Bucket was not on the tray ... bucket should be there" (where the Blur is).
-TEST(BucketPlacement, AnOldDefaultTrayGetsTheBucketWhereTheBlurWasAndTheBlurAtTheEnd) {
+TEST(BucketPlacement, OldTrayGetsTheBucket) {
     ToolBoxState old = trayOf({{ToolType::Pencil, ToolType::Brush, ToolType::WaterColor, ToolType::Marker, ToolType::Eraser, ToolType::Blur,
                                 ToolType::Smudge, ToolType::PixelArtPen, ToolType::Clone},
                                {}});
@@ -428,7 +428,7 @@ TEST(BucketPlacement, AnOldDefaultTrayGetsTheBucketWhereTheBlurWasAndTheBlurAtTh
     EXPECT_EQ(loaded.value().current, (SlotRef{0, 9})) << "the current tool is still the Blur";
 }
 
-TEST(BucketPlacement, ABucketTheUserMadeSwapsPlacesWithTheBlur) {
+TEST(BucketPlacement, UserBucketSwapsWithBlur) {
     ToolBoxState s = trayOf({{ToolType::Pencil, ToolType::Blur, ToolType::Eraser}, {ToolType::Bucket}});
     s.groups[1].cells[0]->name = QStringLiteral("My Bucket");
     placeBucket(s);
@@ -436,7 +436,7 @@ TEST(BucketPlacement, ABucketTheUserMadeSwapsPlacesWithTheBlur) {
     EXPECT_EQ(s.groups[1].cells[0]->type(), ToolType::Blur);
 }
 
-TEST(BucketPlacement, ATrayWithoutABlurGetsTheBucketInItsFirstEmptyCell) {
+TEST(BucketPlacement, BucketTakesFirstEmpty) {
     ToolBoxState s = trayOf({{ToolType::Pencil, ToolType::Eraser}});
     s.groups[0].cells[1].reset();
     placeBucket(s);
@@ -451,7 +451,7 @@ TEST(BucketPlacement, HappensOnceAFileIsMarked) {
         << "a tray saved with the Bucket placed keeps its own tools, even when the Bucket was deleted";
 }
 
-TEST(TrayKeys, AKeyStaysWithItsToolThroughRenameAndMoveAndIsNotCopied) {
+TEST(TrayKeys, KeyStaysWithItsTool) {
     ToolBox tools;
     ASSERT_TRUE(tools.setSlotKey({0, 3}, QStringLiteral("Ctrl+K")).ok());
     ASSERT_TRUE(tools.renameSlot({0, 3}, QStringLiteral("Inky")).ok());
@@ -479,7 +479,7 @@ KeyTable sampleTable() {
 
 }
 
-TEST(KeyTableTest, AKeyMovesToTheRowItIsGivenAndTheLoserIsNamed) {
+TEST(KeyTableTest, KeyMovesLoserNamed) {
     KeyTable t = sampleTable();
     const std::optional<int> loser = t.assign(1, QKeySequence(QStringLiteral("Ctrl+N")));
     ASSERT_TRUE(loser);
@@ -557,7 +557,7 @@ TEST(HeldKeyChoices, ChoosingAKeyThePartnerHasSwapsThem) {
     EXPECT_EQ(h.move, Qt::AltModifier) << "no clash, no swap";
 }
 
-TEST(HeldKeyChoices, ClampingRepairsAClashAndAKeyThatCantBeHeldAlone) {
+TEST(HeldKeyChoices, ClampingRepairsClashes) {
     AppOptions::Values v;
     v.held.zoom = v.held.rotate = Qt::ShiftModifier;
     v.held.pick = v.held.move = Qt::AltModifier;

@@ -114,7 +114,7 @@ template <typename W> W* child(QObject& panel, const char* name) {
 
 }
 
-TEST(LayerTreeModel, MirrorsTheDocumentTopFirstWithNestedFolders) {
+TEST(LayerTreeModel, MirrorsDocumentTopFirst) {
     Sample s;
     LayerTreeModel model;
     model.setDocument(&s.doc);
@@ -153,7 +153,7 @@ TEST(LayerTreeModel, MirrorsTheDocumentTopFirstWithNestedFolders) {
     EXPECT_FALSE(model.data(model.indexOf(s.bottom), Role::IsCurrentRole).toBool());
 }
 
-TEST(LayerTreeModel, FollowsStructuralChangesAndNullDocument) {
+TEST(LayerTreeModel, FollowsChangesAndNull) {
     Sample s;
     LayerTreeModel model;
     int resets = 0;
@@ -383,7 +383,7 @@ TEST(LayerTreeModel, DropMovesIntoAndOutOfFolders) {
     }
 }
 
-TEST(LayerTreeModel, FolderCannotBeDroppedIntoItselfOrItsDescendants) {
+TEST(LayerTreeModel, NoDropIntoItsOwnFolder) {
     Sample s;
     const LayerId nested = s.doc.addFolder().value();
     Sample::must(s.doc.moveLayer(nested, s.folder, 5));
@@ -424,7 +424,7 @@ TEST(LayerTreeModel, OnlyFoldersAndGapsAcceptDrops) {
     EXPECT_TRUE(model.flags(model.indexOf(s.top)) & Qt::ItemIsDragEnabled);
 }
 
-TEST(LayerPanel, SelectingARowSetsTheCurrentLayerAndViceVersa) {
+TEST(LayerPanel, RowSelectionSetsCurrent) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
@@ -446,7 +446,7 @@ TEST(LayerPanel, SelectingARowSetsTheCurrentLayerAndViceVersa) {
     EXPECT_EQ(view->currentIndex(), model->indexOf(s.doc.currentLayerId()));
 }
 
-TEST(LayerPanel, ClickingTheRowSelectsAndTheEyeToggles) {
+TEST(LayerPanel, RowClickSelectsEyeToggles) {
     Sample s;
     LayerPanel panel;
     panel.resize(test::px(320), test::px(600));
@@ -491,7 +491,7 @@ TEST(LayerPanel, ClickingTheRowSelectsAndTheEyeToggles) {
     EXPECT_EQ(s.doc.layer(s.inner1)->props.name, QStringLiteral("Sketch"));
 }
 
-TEST(LayerPanel, ControlsFollowTheCurrentLayerWithoutMakingUndoSteps) {
+TEST(LayerPanel, ControlsFollowWithoutUndo) {
     Sample s;
     setProps(s.doc, s.inner1, [](LayerProps& p) {
         p.mode = BlendMode::Multiply;
@@ -680,7 +680,7 @@ void selectRows(LayerPanel& panel, const LayerTreeModel& model, std::initializer
 
 }
 
-TEST(LayerPanel, TreeSelectsSeveralLayersAndKeepsTheCurrentOneAmongThem) {
+TEST(LayerPanel, MultiSelectKeepsCurrent) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
@@ -702,7 +702,7 @@ TEST(LayerPanel, TreeSelectsSeveralLayersAndKeepsTheCurrentOneAmongThem) {
     EXPECT_TRUE(view->selectionModel()->isRowSelected(model->indexOf(s.top).row(), {}));
 }
 
-TEST(LayerPanel, CtrlAndShiftClicksOnRowsSelectSeveralLayers) {
+TEST(LayerPanel, CtrlShiftClickSelects) {
     Sample s;
     LayerPanel panel;
     panel.resize(test::px(236), test::px(500));
@@ -750,7 +750,7 @@ TEST(LayerPanel, CtrlAndShiftClicksOnRowsSelectSeveralLayers) {
     EXPECT_EQ(s.doc.currentLayerId(), s.inner1);
 }
 
-TEST(LayerPanel, DraggingSeveralLayersMovesThemTogetherInOneStep) {
+TEST(LayerPanel, DragMovesSeveralInOneStep) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
@@ -843,7 +843,7 @@ struct ListDrag {
 }
 
 // Feedback: "When using the pen, i cant drag the layers up and down."
-TEST(LayerPanel, ThePenDragsLayersUpAndDownAndIntoFolders) {
+TEST(LayerPanel, PenDragsLayers) {
     Sample s;
     LayerPanel panel;
     panel.resize(test::px(320), test::px(600));
@@ -894,7 +894,7 @@ TEST(LayerPanel, ThePenDragsLayersUpAndDownAndIntoFolders) {
 // The pen as the app hands it over: each of its events the list doesn't take followed by the mouse event Qt makes from it. A drag
 // still moves the rows, several together and still chosen after; a tap still chooses a row and switches the eye; and the next click
 // after a drag is a click.
-TEST(LayerPanel, ThePenWithTheMouseEventsQtMakesFromItDragsTapsAndClicks) {
+TEST(LayerPanel, PenWithMouseEventsWorks) {
     Sample s;
     LayerPanel panel;
     panel.resize(test::px(320), test::px(600));
@@ -946,7 +946,7 @@ TEST(LayerPanel, ThePenWithTheMouseEventsQtMakesFromItDragsTapsAndClicks) {
 
 // Round 5, item 3: greyed while several frames are selected, the panel ignores the pen and the mouse: no row moves or is chosen,
 // no eye or lock turns and no setting changes. The pen's moves reached the list's own drag though the list was greyed.
-TEST(LayerPanel, GreyedForSeveralFramesItIgnoresThePenAndTheMouse) {
+TEST(LayerPanel, GreyedIgnoresPenAndMouse) {
     Sample s;
     LayerPanel panel;
     panel.resize(test::px(320), test::px(600));
@@ -982,7 +982,7 @@ TEST(LayerPanel, GreyedForSeveralFramesItIgnoresThePenAndTheMouse) {
 }
 
 // The mouse drags the rows by the same path, inside the list: no window-system drag, the same drop as before.
-TEST(LayerPanel, TheMouseDragsLayersAndEscapePutsThemBack) {
+TEST(LayerPanel, EscapeCancelsMouseDrag) {
     Sample s;
     LayerPanel panel;
     panel.resize(test::px(320), test::px(600));
@@ -1023,7 +1023,7 @@ int differing(const QImage& a, const QImage& b, const QRect& region) {
 }
 
 // Feedback: "Add both back": while rows are dragged, a picture of them follows the pointer, with the pen and the mouse alike.
-TEST(LayerPanel, ThePictureOfTheDraggedRowsFollowsThePointer) {
+TEST(LayerPanel, DragPictureFollowsPointer) {
     for (const bool withPen : {true, false}) {
         Sample s;
         LayerPanel panel;
@@ -1078,7 +1078,7 @@ TEST(LayerPanel, ThePictureOfTheDraggedRowsFollowsThePointer) {
 
 // And the list scrolls while the pointer is held at its top or bottom edge, so a layer goes past the rows it shows. Escape
 // stops it with the rest of the drag.
-TEST(LayerPanel, TheListScrollsWhileADragIsHeldAtItsEdge) {
+TEST(LayerPanel, DragAtEdgeScrolls) {
     Sample s;
     std::vector<LayerId> added;
     s.doc.setCurrentLayer(s.top);
@@ -1154,7 +1154,7 @@ TEST(LayerPanel, TheListScrollsWhileADragIsHeldAtItsEdge) {
     EXPECT_EQ(s.steps(), 2);
 }
 
-TEST(LayerPanel, AClippedLayerShowsARedBarAtTheRowsEdge) {
+TEST(LayerPanel, ClippedLayerShowsRedBar) {
     test::applyTheme();
     Sample s;
     LayerProps props = s.doc.layer(s.top)->props;
@@ -1181,7 +1181,7 @@ TEST(LayerPanel, AClippedLayerShowsARedBarAtTheRowsEdge) {
     EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("layer_panel_clipped")));
 }
 
-TEST(LayerPanel, SeveralSelectedLayersLeaveOnlyDeleteClearAndMerge) {
+TEST(LayerPanel, MultiSelectLeavesThreeButtons) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
@@ -1211,7 +1211,7 @@ TEST(LayerPanel, SeveralSelectedLayersLeaveOnlyDeleteClearAndMerge) {
     EXPECT_TRUE(child<QTreeView>(panel, "layerTree")->dragEnabled());
 }
 
-TEST(LayerPanel, ClearDeleteAndMergeButtonsActOnEverySelectedLayerInOneStep) {
+TEST(LayerPanel, ButtonsActOnAllInOneStep) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
@@ -1267,7 +1267,7 @@ TEST(LayerPanel, ButtonsFitThePanelInTwoRows) {
     EXPECT_LE(panel.minimumSizeHint().width(), test::px(236));
 }
 
-TEST(LayerPanel, SavesAScreenshotWithSeveralLayersSelected) {
+TEST(LayerPanel, ScreenshotWithSeveralLayers) {
     test::applyTheme();
     Sample s;
     LayerPanel panel;
@@ -1338,7 +1338,7 @@ TEST(LayerPanel, MaskButtonsThumbnailsAndSwitches) {
     EXPECT_FALSE(s.doc.layer(s.top)->mask);
 }
 
-TEST(LayerPanel, DeleteButtonIsOffWhileThereIsOnlyOneLayer) {
+TEST(LayerPanel, DeleteOffForOneLayer) {
     Document doc(QSize(32, 32), Qt::white);
     LayerPanel panel;
     panel.setDocument(&doc);
@@ -1366,7 +1366,7 @@ TEST(LayerPanel, DeleteButtonIsOffWhileThereIsOnlyOneLayer) {
     EXPECT_FALSE(remove->isEnabled());
 }
 
-TEST(LayerPanel, RefusedControlEditIsReportedAndRevertedInTheControl) {
+TEST(LayerPanel, RefusedEditIsReverted) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
@@ -1381,7 +1381,7 @@ TEST(LayerPanel, RefusedControlEditIsReportedAndRevertedInTheControl) {
     s.doc.setPainting(false);
 }
 
-TEST(LayerPanel, NoDocumentDisablesTheControlsAndSurvivesDocumentDeletion) {
+TEST(LayerPanel, NoDocumentDisablesControls) {
     auto doc = std::make_unique<Document>(QSize(32, 32), Qt::white);
     LayerPanel panel;
     EXPECT_FALSE(child<QToolButton>(panel, "newLayerButton")->isEnabled());

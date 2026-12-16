@@ -182,7 +182,7 @@ protected:
 
 // "Changes all N frames" in place of the shortcut on the seven whole-canvas commands, the real count of every track's frames;
 // a picture shows no note.
-TEST_F(FramesMenuTest, CanvasWideCommandsSayTheyChangeAllFramesOfAnAnimation) {
+TEST_F(FramesMenuTest, CanvasCommandsSayAllFrames) {
     const char* wide[] = {"canvas.size",  "canvas.imageSize", "canvas.trim",    "canvas.flipH",
                           "canvas.flipV", "canvas.rotateCCW", "canvas.rotateCW"};
     for (const char* id : wide)
@@ -199,7 +199,7 @@ TEST_F(FramesMenuTest, CanvasWideCommandsSayTheyChangeAllFramesOfAnAnimation) {
 // One frame selected: the Layer menu as ever. Several: it is named Frames, the commands that make one layer greyed, the rest
 // and Effects' saying they change the selected frames, with their keys still working; Bulk Change at the bottom. The Selection
 // menu is disabled, keys too, and back with one frame.
-TEST_F(FramesMenuTest, SeveralSelectedFramesMakeTheLayerMenuFrames) {
+TEST_F(FramesMenuTest, LayerMenuBecomesFrames) {
     showTimeline();
     frames(5);
     select(1, 1);
@@ -256,7 +256,7 @@ TEST_F(FramesMenuTest, SeveralSelectedFramesMakeTheLayerMenuFrames) {
 }
 
 // Ctrl+A in the timeline still selects every frame while Selection is disabled.
-TEST_F(FramesMenuTest, CtrlAInTheTimelineStillSelectsEveryFrame) {
+TEST_F(FramesMenuTest, CtrlASelectsEveryFrame) {
     showTimeline();
     frames(4);
     select(0, 1);
@@ -282,7 +282,7 @@ TEST_F(FramesMenuTest, DeleteDeletesTheSelectedFrames) {
 
 // Frames › Clear asks first, with a red button; Cancel changes nothing. Then every layer of each selected frame goes, one empty
 // layer left, the other frames as they were, in one undo step.
-TEST_F(FramesMenuTest, ClearFromTheFramesMenuLeavesEachSelectedFrameOneEmptyLayer) {
+TEST_F(FramesMenuTest, ClearLeavesOneEmptyLayer) {
     linesInFrames();
     select(1, 3);
     const int steps = doc->undoStack()->count();
@@ -319,7 +319,7 @@ TEST_F(FramesMenuTest, ClearFromTheFramesMenuLeavesEachSelectedFrameOneEmptyLaye
 
 // A Frames command acts in each selected frame on the layer named as the current layer; a frame without one is named in the
 // question and left as it was. Cancel changes nothing; one undo step takes it back.
-TEST_F(FramesMenuTest, AFramesCommandChangesTheLayerOfTheCurrentLayersNameInEachFrame) {
+TEST_F(FramesMenuTest, CommandsActOnSameName) {
     linesInFrames();
     // Frame 3's Lines is a band, blue at its left edge and red beyond: a flip turns it about itself, as Layer's Flip turns a layer.
     for (const int f : {1, 2, 3, 4}) {
@@ -365,7 +365,7 @@ TEST_F(FramesMenuTest, AFramesCommandChangesTheLayerOfTheCurrentLayersNameInEach
 }
 
 // The keys still work: Ctrl+U's effect, and an effect without a dialog, change the named layer in each selected frame.
-TEST_F(FramesMenuTest, EffectsChangeTheNamedLayerInEachSelectedFrame) {
+TEST_F(FramesMenuTest, EffectsActOnSameName) {
     linesInFrames();
     select(2, 4);
     const QColor before3 = linesAt(3), before1 = linesAt(1);
@@ -400,7 +400,7 @@ TEST_F(FramesMenuTest, EffectsChangeTheNamedLayerInEachSelectedFrame) {
 }
 
 // The Layers panel greyed, saying so, while several frames are selected; as it was with one, or after a press elsewhere.
-TEST_F(FramesMenuTest, TheLayersPanelIsGreyedWhileSeveralFramesAreSelected) {
+TEST_F(FramesMenuTest, LayersPanelGreysOut) {
     linesInFrames();
     auto* layers = window->findChild<LayerPanel*>();
     ASSERT_TRUE(layers);
@@ -428,7 +428,7 @@ TEST_F(FramesMenuTest, TheLayersPanelIsGreyedWhileSeveralFramesAreSelected) {
 
 // Round 5, item 3: with several frames selected, clicks on the greyed Layers panel do nothing. The press first made the timeline
 // not the last used, which ungreyed the panel, and then reached it: the Lock box turned and the layer's eye too.
-TEST_F(FramesMenuTest, ClicksOnTheGreyedLayersPanelDoNothing) {
+TEST_F(FramesMenuTest, GreyedLayersIgnoreClicks) {
     linesInFrames();
     auto* layers = window->findChild<LayerPanel*>();
     ASSERT_TRUE(layers);
@@ -461,7 +461,7 @@ TEST_F(FramesMenuTest, ClicksOnTheGreyedLayersPanelDoNothing) {
 // Round 5, item 5: with several frames selected, a press on the tools panel, the color panel, a bar or the canvas ends the
 // selection: the frame the canvas shows is left, drawn with the solid outline, and the window's menus are one frame's again. A
 // press on the Navigator, the Layers panel, the menu bar or in the timeline keeps them.
-TEST_F(FramesMenuTest, APressElsewhereEndsSeveralSelectedFrames) {
+TEST_F(FramesMenuTest, PressElsewhereEndsSelection) {
     showTimeline();
     frames(5);
     const auto ended = [&](QWidget* w, const char* where) {
@@ -569,7 +569,7 @@ TEST_F(FramesMenuTest, BulkChangeCountsWhatItWouldChange) {
 
 // Each change shows its own fields, which all take values; the button says what it does, red for Delete, and is greyed until
 // the changes are built.
-TEST_F(FramesMenuTest, BulkChangeShowsEachChangesFieldsAndAGreyedButton) {
+TEST_F(FramesMenuTest, BulkChangeShowsFields) {
     BulkChangeDialog dialog(someLayers(), QColor(10, 20, 30));
     auto* apply = dialog.findChild<QPushButton*>(QStringLiteral("bulkApply"));
     ASSERT_TRUE(apply);
@@ -654,7 +654,7 @@ TEST_F(FramesMenuTest, BulkChangeShowsEachChangesFieldsAndAGreyedButton) {
 }
 
 // A press on the menu bar opens a menu: the frames stay selected, so the menu it opens is Frames.
-TEST_F(FramesMenuTest, APressOnTheMenuBarKeepsTheFramesSelected) {
+TEST_F(FramesMenuTest, MenuBarKeepsSelection) {
     showTimeline();
     frames(4);
     select(0, 2);
@@ -738,7 +738,7 @@ void pressKey(QAction* command, QWidget* focus, const QKeySequence& key) {
 }
 
 // With several frames selected, Edit's Copy Selection Rectangle and Paste and Keep Selection are greyed; back with one.
-TEST_F(FramesMenuTest, EditsSelectionRectangleCommandsAreOffWithSeveralFrames) {
+TEST_F(FramesMenuTest, SelectionRectCommandsOff) {
     showTimeline();
     frames(4);
     ASSERT_TRUE(doc->selectAll());
@@ -756,7 +756,7 @@ TEST_F(FramesMenuTest, EditsSelectionRectangleCommandsAreOffWithSeveralFrames) {
 
 // While several frames are selected no key of a command that is off does anything, whether the keyboard is the timeline's or
 // the canvas's: the document is as it was, no undo step. With one frame selected the same keys work again.
-TEST_F(FramesMenuTest, KeysOfCommandsOffWithSeveralFramesDoNothing) {
+TEST_F(FramesMenuTest, DisabledKeysDoNothing) {
     linesInFrames();
     ASSERT_TRUE(doc->selectAll());
     settle();
@@ -812,7 +812,7 @@ TEST_F(FramesMenuTest, KeysOfCommandsOffWithSeveralFramesDoNothing) {
 
 // The canvas's own keys that move the current layer or the selection (Ctrl or Alt with an arrow) do nothing while several
 // frames are selected, though the canvas has the keyboard; with one frame they move it again.
-TEST_F(FramesMenuTest, TheCanvasKeysThatMoveALayerDoNothingWithSeveralFrames) {
+TEST_F(FramesMenuTest, LayerMoveKeysDoNothing) {
     linesInFrames();
     CanvasView* canvas = window->tabs()->currentCanvas();
     ASSERT_TRUE(canvas);
@@ -831,7 +831,7 @@ TEST_F(FramesMenuTest, TheCanvasKeysThatMoveALayerDoNothingWithSeveralFrames) {
 }
 
 // A tool used on the canvas while several frames are selected leaves its frame, the one the canvas shows, selected alone.
-TEST_F(FramesMenuTest, AToolUsedOnTheCanvasKeepsItsFrameAlone) {
+TEST_F(FramesMenuTest, ToolKeepsItsFrame) {
     showTimeline();
     frames(5);
     select(1, 3);
@@ -870,7 +870,7 @@ void drag(QWidget* w, QPoint from, QPoint to, Qt::KeyboardModifiers mods = {}) {
 // Item 9: a frame of one track selected, then a box drawn over three frames of another track: the window acted on the first
 // frame alone, the current track's. Every selected frame of every track counts now (decided 2026-12-15): the status, the
 // menus' notes and the question; a selection over two tracks names each track's frames, and changes them in one undo step.
-TEST_F(FramesMenuTest, EverySelectedFrameOfEveryTrackCounts) {
+TEST_F(FramesMenuTest, EveryTrackCounts) {
     showTimeline();
     frames(5);
     const EditResult<int> added = doc->addTrack();
@@ -939,7 +939,7 @@ void pressUnbound(const QKeySequence& key) {
 // Item 7: Shift+D is Layer › Duplicate Layer's key. It duplicates the selected frames while the timeline was used last, one
 // frame or several, the keyboard on the timeline or on the canvas; after a press elsewhere, or from the Layer menu, the current
 // layer (decided 2026-12-15).
-TEST_F(FramesMenuTest, ShiftDDuplicatesTheFramesChosenElseTheLayer) {
+TEST_F(FramesMenuTest, ShiftDDuplicates) {
     showTimeline();
     frames(4);
     QAction* duplicate = command("layer.copy");
@@ -996,7 +996,7 @@ TEST_F(FramesMenuTest, ShiftDDuplicatesTheFramesChosenElseTheLayer) {
 // Round 5, item 7 (option B, replacing round 2's item 14): the frame commands are in an Animation menu of their own, beside
 // Canvas and always in the bar, a picture's too: Show Timeline, New Frame, Duplicate Frame, Delete Frame, Add Video …, Keep Only
 // This Frame …. They stay there with several frames selected, showing their keys, and the Frames menu doesn't take them.
-TEST_F(FramesMenuTest, TheFrameCommandsAreInTheAnimationMenu) {
+TEST_F(FramesMenuTest, FrameCommandsInAnimation) {
     const std::vector<const char*> ids = {"canvas.showTimeline", "canvas.newFrame", "canvas.duplicateFrame",
                                           "canvas.deleteFrame",  "canvas.addVideo", "canvas.keepOnlyFrame"};
     QMenu* animation = top("Animation")->menu();
@@ -1035,7 +1035,7 @@ TEST_F(FramesMenuTest, TheFrameCommandsAreInTheAnimationMenu) {
 // While several frames are selected, Duplicate Frame and Delete Frame, in the Animation menu, act on the selected frames
 // of every track in one undo step, as the timeline's Duplicate and Delete do; otherwise on the frame at the playhead alone, as
 // before (decided 2026-12-15).
-TEST_F(FramesMenuTest, DuplicateAndDeleteFrameActOnTheSelectedFramesWhenSeveral) {
+TEST_F(FramesMenuTest, DuplicateDeleteActOnSelection) {
     showTimeline();
     frames(4);
     const EditResult<int> added = doc->addTrack();

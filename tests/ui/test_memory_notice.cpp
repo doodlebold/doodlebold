@@ -87,7 +87,7 @@ MemoryNotice::Event blurEvent(bool stopped) {
 
 }
 
-TEST_F(MemoryNoticeTest, TheNoticeShowsOnceAfterTheStrokeAndNeverAgain) {
+TEST_F(MemoryNoticeTest, NoticeShowsOnce) {
     doc.setPainting(true);
     emit doc.strokeLimited(40000, 21040);
     QCoreApplication::processEvents();
@@ -113,13 +113,13 @@ TEST_F(MemoryNoticeTest, TheNoticeShowsOnceAfterTheStrokeAndNeverAgain) {
     EXPECT_TRUE(notes.isEmpty()) << "after the notice, the limit is silent";
 }
 
-TEST_F(MemoryNoticeTest, AStrokeThatStoppedFirstIsWhatTheNoticeTells) {
+TEST_F(MemoryNoticeTest, NoticeTellsTheFirstStop) {
     stroke(true);
     ASSERT_EQ(notices.size(), 1u);
     EXPECT_TRUE(notices.front().stopped);
 }
 
-TEST_F(MemoryNoticeTest, WithBrushesNotKeptWithinAStoppedStrokeGetsANoteEachTimeAndNoNotice) {
+TEST_F(MemoryNoticeTest, UnkeptBrushesGetNotes) {
     stroke_memory::setPolicy({0, false});
     stroke(true);
     stroke(true);
@@ -129,7 +129,7 @@ TEST_F(MemoryNoticeTest, WithBrushesNotKeptWithinAStoppedStrokeGetsANoteEachTime
     EXPECT_FALSE(MemoryNotice::wasShown());
 }
 
-TEST_F(MemoryNoticeTest, TheNoticeSaysWhatHappenedAndWhereToTurnItOff) {
+TEST_F(MemoryNoticeTest, NoticeSaysWhatAndWhere) {
     const QString stopped = MemoryNotice::body(blurEvent(true));
     EXPECT_TRUE(stopped.startsWith(QStringLiteral("This stroke stopped partway: at 4000 px it needs more memory than there is. "
                                                   "What you painted is kept.")));
@@ -154,7 +154,7 @@ TEST_F(MemoryNoticeTest, TheNoticeSaysWhatHappenedAndWhereToTurnItOff) {
     }
 }
 
-TEST_F(MemoryNoticeTest, TheSizeControlShowsTheLimitOnlyAboveIt) {
+TEST_F(MemoryNoticeTest, SizeShowsLimitAboveIt) {
     ToolPanel panel(&tools);
     panel.resize(320, 760);
     panel.show();
@@ -207,7 +207,7 @@ protected:
     QTemporaryDir settingsDir;
 };
 
-TEST_F(MemoryOptionsTest, TheMemorySectionComesLastOnThePerformancePage) {
+TEST_F(MemoryOptionsTest, MemorySectionComesLast) {
     OptionsDialog dlg(AppOptions::Values{});
     dlg.showMemorySection();
     dlg.resize(960, 640);
@@ -247,7 +247,7 @@ TEST_F(MemoryOptionsTest, TheMemorySectionComesLastOnThePerformancePage) {
     EXPECT_FALSE(v.keepBrushesInMemory);
 }
 
-TEST_F(MemoryOptionsTest, TheMemoryOptionsAreSavedAndReachPainting) {
+TEST_F(MemoryOptionsTest, MemoryOptionsReachPainting) {
     MainWindow window;
     AppOptions::Values v = window.options()->values();
     EXPECT_FALSE(v.customMemory);

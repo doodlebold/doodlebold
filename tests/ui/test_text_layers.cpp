@@ -84,7 +84,7 @@ void key(TextTool& tool, int k, Qt::KeyboardModifiers mods = Qt::NoModifier) {
 
 }
 
-TEST(TextLayout, TheFirstLineStartsAtTheOriginAndGrowsWithTheText) {
+TEST(TextLayout, FirstLineStartsAtOrigin) {
     const TextLayout one(text(QStringLiteral("Hi")));
     const TextLayout more(text(QStringLiteral("Hi there")));
     EXPECT_NEAR(one.frame().left(), 40, 0.5);
@@ -108,7 +108,7 @@ TEST(TextLayout, CaretAndHitTestingAgree) {
     EXPECT_EQ(l.lineAbove(8), 2);
 }
 
-TEST(TextLayout, VerticalTurnsLinesIntoColumnsFromTheRight) {
+TEST(TextLayout, VerticalUsesRightColumns) {
     TextContent t = text(QStringLiteral("Hello\nworld"));
     t.vertical = true;
     const TextLayout l(t);
@@ -171,7 +171,7 @@ TEST(TextLayers, AddEditUndoAndName) {
     EXPECT_EQ(doc.undoStack()->count(), steps);
 }
 
-TEST(TextLayers, PixelEditsAreRefusedAndMovingMovesTheText) {
+TEST(TextLayers, PixelEditsRefused) {
     Document doc(QSize(300, 200), Qt::white);
     const LayerId id = doc.addTextLayer(text(QStringLiteral("Hi"))).value();
     EXPECT_EQ(doc.paintTarget(id).error(), EditError::NotForThisLayer);
@@ -190,7 +190,7 @@ TEST(TextLayers, PixelEditsAreRefusedAndMovingMovesTheText) {
               EditError::NotForThisLayer);
 }
 
-TEST(TextLayers, TextPastTheCanvasShowsWhileItIsDraggedBack) {
+TEST(TextLayers, OffCanvasTextShows) {
     Document doc(QSize(300, 200), Qt::white);
     const LayerId id = doc.addTextLayer(text(QStringLiteral("Hi"), QPointF(-200, 30))).value();
     const QRect ink = inkBounds(doc.layer(id)->pixels);
@@ -270,7 +270,7 @@ TEST(TextTool, ClickTypeAndEdit) {
 
 // Every open canvas's Text tool hears the one ToolBox. Picking a colour or a style for another canvas, or clicking one of its text
 // layers (which shows that layer's style in the panel), restyled the text still selected here, as an undo step out of sight.
-TEST(TextTool, OnlyTheCurrentCanvasTakesTheToolBoxsChanges) {
+TEST(TextTool, OnlyCurrentCanvasChanges) {
     Document doc(QSize(400, 300), Qt::white);
     Host host(&doc);
     TextTool tool(host);
@@ -293,7 +293,7 @@ TEST(TextTool, OnlyTheCurrentCanvasTakesTheToolBoxsChanges) {
     EXPECT_EQ(doc.undoStack()->count(), steps);
 }
 
-TEST(TextTool, ClickIntoAFrameEditsThatLayerAndOutsideStartsAnother) {
+TEST(TextTool, ClickEditsOrStartsLayer) {
     Document doc(QSize(400, 300), Qt::white);
     Host host(&doc);
     TextTool tool(host);

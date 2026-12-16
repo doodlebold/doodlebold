@@ -111,7 +111,7 @@ TEST_F(SmallDisplay, TheWindowFitsTheScreen) {
     EXPECT_LE(window->height(), client.height());
 }
 
-TEST_F(SmallDisplay, EveryBrushSettingUnderToolsCanBeReached) {
+TEST_F(SmallDisplay, BrushSettingsReachable) {
     for (ValueBar* bar : dock("toolsDock")->findChildren<ValueBar*>()) {
         if (bar->isVisibleTo(window.get())) {
             EXPECT_TRUE(reachable(bar)) << bar->objectName().toStdString() << " can't be reached";
@@ -119,7 +119,7 @@ TEST_F(SmallDisplay, EveryBrushSettingUnderToolsCanBeReached) {
     }
 }
 
-TEST_F(SmallDisplay, TheLayerListAndEveryLayerSettingCanBeReached) {
+TEST_F(SmallDisplay, LayerSettingsReachable) {
     for (QWidget* w : dock("layersDock")->findChildren<QWidget*>()) {
         if (!w->objectName().isEmpty() && !w->objectName().startsWith(QLatin1String("qt_")) && w->isVisibleTo(window.get())) {
             EXPECT_TRUE(reachable(w)) << w->objectName().toStdString() << " can't be reached";

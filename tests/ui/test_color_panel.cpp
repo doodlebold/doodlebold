@@ -92,7 +92,7 @@ protected:
 
 }
 
-TEST_F(ColorPanelTest, ViewsStackInOrderAndTheButtonsShowAndHideThem) {
+TEST_F(ColorPanelTest, ViewsStackAndToggle) {
     int lastTop = -1;
     for (int i = 0; i < kColorViewCount; ++i) {
         QWidget* v = panel->view(ColorView(i));
@@ -117,7 +117,7 @@ TEST_F(ColorPanelTest, TheViewsFollowTheToolBoxAndBack) {
     EXPECT_EQ(tools.color(), QColor(Qt::red));
 }
 
-TEST_F(ColorPanelTest, HsvSlidersReadTheExpectedNumbersInEachMode) {
+TEST_F(ColorPanelTest, HsvSlidersReadEachMode) {
     auto* hsv = child<HsvSlidersView>("hsvSliders");
     tools.setColor(QColor(128, 64, 32));
     EXPECT_EQ(hsv->row(0)->number(), 20);
@@ -149,7 +149,7 @@ TEST_F(ColorPanelTest, DraggingASliderSetsTheColour) {
     EXPECT_EQ(tools.color(), QColor(255, 0, 0)) << "back to the same red";
 }
 
-TEST_F(ColorPanelTest, TheWheelsRingTurnsTheHueAndTheDiscSetsSAndValue) {
+TEST_F(ColorPanelTest, WheelRingAndDiscSetColour) {
     auto* wheel = child<ColorWheelView>("colorWheel");
     wheel->resize(test::px(200), test::px(200));
     tools.setColor(Qt::black);
@@ -238,7 +238,7 @@ TEST_F(ColorPanelTest, TheDiscShadesWithoutSeams) {
 }
 
 // What the knob shows is what the disc shows under it, and picking there gives that colour.
-TEST_F(ColorPanelTest, TheKnobSitsWhereTheDiscShowsItsColour) {
+TEST_F(ColorPanelTest, KnobSitsOnItsColour) {
     auto* wheel = child<ColorWheelView>("colorWheel");
     for (const QColor colour : {QColor(206, 54, 37), QColor(40, 90, 200), QColor(250, 240, 200), QColor(60, 20, 10)}) {
         tools.setColor(colour);
@@ -250,7 +250,7 @@ TEST_F(ColorPanelTest, TheKnobSitsWhereTheDiscShowsItsColour) {
     }
 }
 
-TEST_F(ColorPanelTest, TheSecondColourSitsBehindAndExchanges) {
+TEST_F(ColorPanelTest, SecondColourExchanges) {
     auto* first = panel->colorSwatch();
     auto* second = panel->secondarySwatch();
     ASSERT_NE(second, nullptr);
@@ -265,7 +265,7 @@ TEST_F(ColorPanelTest, TheSecondColourSitsBehindAndExchanges) {
     EXPECT_TRUE(first->styleSheet().contains(QStringLiteral("#0000ff")));
 }
 
-TEST_F(ColorPanelTest, TheSmallButtonsExchangeAndSwitchToTheTransparentColour) {
+TEST_F(ColorPanelTest, SmallButtonsSwapAndClear) {
     QToolButton* swap = panel->exchangeButton();
     QToolButton* clear = panel->transparentButton();
     ASSERT_NE(swap, nullptr);
@@ -306,7 +306,7 @@ TEST_F(ColorPanelTest, TheSmallButtonsExchangeAndSwitchToTheTransparentColour) {
     EXPECT_FALSE(clear->isChecked());
 }
 
-TEST_F(ColorPanelTest, TheSmallButtonsSitBesideTheColourBoxes) {
+TEST_F(ColorPanelTest, SmallButtonsBesideBoxes) {
     for (int i = 1; i < kColorViewCount; ++i)
         panel->toggle(ColorView(i))->setChecked(false);
     panel->resize(panel->preferredWidth(), panel->height());
@@ -324,7 +324,7 @@ TEST_F(ColorPanelTest, TheSmallButtonsSitBesideTheColourBoxes) {
     EXPECT_GE(swap.left(), rect(child<ColorWheelView>("colorWheel")).right()) << "right of the circle";
 }
 
-TEST_F(ColorPanelTest, TheCircleAndItsColourBoxesClearTheLineUnderTheButtons) {
+TEST_F(ColorPanelTest, CircleClearsTheButtonLine) {
     const auto lineOf = [&](ColorView v) { return panel->view(v)->findChild<QFrame*>(); };
     const auto fromLine = [&](ColorView v, const QWidget* w) {
         const QWidget* line = lineOf(v);
@@ -340,7 +340,7 @@ TEST_F(ColorPanelTest, TheCircleAndItsColourBoxesClearTheLineUnderTheButtons) {
     EXPECT_LT(fromLine(ColorView::Rgb, rgb), gap);
 }
 
-TEST_F(ColorPanelTest, TheCircleIsNotClippedAtTheSmallestHeight) {
+TEST_F(ColorPanelTest, CircleUnclippedWhenSmall) {
     for (int i = 1; i < kColorViewCount; ++i)
         panel->toggle(ColorView(i))->setChecked(false);
     QCoreApplication::processEvents();
@@ -383,7 +383,7 @@ TEST_F(ColorPanelTest, SwatchesRegisterPickAndDelete) {
     EXPECT_EQ(swatches->grid()->cellSize(), swatchCellPixels(SwatchSize::Small));
 }
 
-TEST(ColorPanelWindow, TogglesAreTheWindowMenuEntriesAndStrokesFillTheHistory) {
+TEST(ColorPanelWindow, TogglesAndHistory) {
     QStandardPaths::setTestModeEnabled(true);
     test::applyTheme();
     MainWindow window;
@@ -415,7 +415,7 @@ TEST(ColorPanelWindow, TogglesAreTheWindowMenuEntriesAndStrokesFillTheHistory) {
     EXPECT_EQ(assets->history().front(), QColor(12, 34, 56));
 }
 
-TEST(ColorPanelWindow, TheMinusKeyTogglesTheTransparentColourAndStrokesEraseWithIt) {
+TEST(ColorPanelWindow, MinusTogglesTransparent) {
     QStandardPaths::setTestModeEnabled(true);
     test::applyTheme();
     MainWindow window;
@@ -521,7 +521,7 @@ protected:
 
 }
 
-TEST_F(ColorCardTest, TheHeaderStaysPutAcrossTogglesAndDockResizes) {
+TEST_F(ColorCardTest, HeaderStaysPut) {
     const CardLayout start = layout();
     const auto expectSame = [&](const char* when) {
         settle();
@@ -580,7 +580,7 @@ protected:
     void expectTogglesGiveBack();
 };
 
-TEST_F(PanelSizesTest, AColorViewOnAndOffAgainLeavesThePanelsAsTheyWere) {
+TEST_F(PanelSizesTest, ViewToggleRestoresPanels) {
     // A window tall enough for every view, as the 1440 px screen gives: a shorter one grows to hold the views that are
     // shown (the card is never smaller than its views) and stays grown once they are hidden again.
     window->resize(test::px(1400), test::px(1350));
@@ -613,7 +613,7 @@ void PanelSizesTest::expectTogglesGiveBack() {
     }
 }
 
-TEST_F(PanelSizesTest, MovingTheColumnsToTheOtherSideKeepsTheirSizes) {
+TEST_F(PanelSizesTest, SwappingSidesKeepsSizes) {
     auto* navigator = window->findChild<QDockWidget*>(QStringLiteral("navigatorDock"));
     auto* layers = window->findChild<QDockWidget*>(QStringLiteral("layersDock"));
     auto* tools = window->findChild<QDockWidget*>(QStringLiteral("toolsDock"));
@@ -662,7 +662,7 @@ TEST_F(PanelSizesTest, TheColorDockIsAsTallAsItsViews) {
 }
 
 // Feedback: "When pressing the color wheel additional color modes, do not show a scrollbar, the panel should grow."
-TEST_F(PanelSizesTest, MoreColorViewsGrowThePanelInsteadOfScrolling) {
+TEST_F(PanelSizesTest, MoreViewsGrowThePanel) {
     auto* views = panel()->findChild<QScrollArea*>(QStringLiteral("colorViewsScroll"));
     auto* tools = window->findChild<QDockWidget*>(QStringLiteral("toolsDock"));
     const auto content = [&] { return panel()->preferredHeight() + static_cast<PanelCard*>(dock()->widget())->chrome().height(); };
@@ -727,7 +727,7 @@ protected:
 
 // Feedback: "When clicking the color wheel's other color options, you can momentarily see a scrollbar that then disappears."
 // The scroll bar isn't shown even for the moment the dock takes to grow; where the column can't hold the views it still shows.
-TEST_F(PanelSizesTest, NoScrollBarFlashesWhileThePanelGrows) {
+TEST_F(PanelSizesTest, NoScrollBarFlash) {
     auto* views = panel()->findChild<QScrollArea*>(QStringLiteral("colorViewsScroll"));
     ShowCounter counter;
     views->verticalScrollBar()->installEventFilter(&counter);
@@ -758,7 +758,7 @@ TEST_F(PanelSizesTest, NoScrollBarFlashesWhileThePanelGrows) {
     settle();
 }
 
-TEST_F(PanelSizesTest, DraggingTheColorDockTallerLeavesItAsTallAsItsViews) {
+TEST_F(PanelSizesTest, ColorDockCapsAtItsViews) {
     const int hugging = dock()->height();
     for (const int h : {hugging + test::px(40), test::px(600), test::px(880)}) {
         window->resizeDocks({dock()}, {h}, Qt::Vertical);
@@ -821,7 +821,7 @@ TEST_F(PanelSizesTest, ATabbedColorPanelShowsAllOfItsWheel) {
 }
 
 // Feedback: "There is currently no way to reset panel views whenever I separate panels."
-TEST_F(PanelSizesTest, ResetPanelLayoutPutsEveryPanelBackAsItStarted) {
+TEST_F(PanelSizesTest, ResetLayoutRestoresPanels) {
     const auto find = [&](const char* name) { return window->findChild<QDockWidget*>(QString::fromLatin1(name)); };
     const std::array<QDockWidget*, 4> docks = {find("navigatorDock"), dock(), find("toolsDock"), find("layersDock")};
     std::array<QRect, 4> start;

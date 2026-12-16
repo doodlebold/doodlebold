@@ -66,7 +66,7 @@ TEST_F(ToolBoxTest, DefaultSetHasBasicAndCustomGroups) {
     EXPECT_EQ(tools.color(), QColor(Qt::black));
 }
 
-TEST_F(ToolBoxTest, TrayAlwaysHasAnEmptyCellAndWholeRows) {
+TEST_F(ToolBoxTest, TrayHasAnEmptyCell) {
     for (int g = 0; g < tools.groupCount(); ++g) {
         EXPECT_EQ(tools.group(g).cells.size() % ToolBox::kColumns, 0u);
         EXPECT_FALSE(tools.group(g).cells.back().has_value());
@@ -89,7 +89,7 @@ TEST_F(ToolBoxTest, SettingsEditsGoToTheCurrentSlotOnly) {
     EXPECT_EQ(changed.count(), 1);
 }
 
-TEST_F(ToolBoxTest, SettingsAreClampedAndKeepTheSlotsType) {
+TEST_F(ToolBoxTest, SettingsClampedTypeKept) {
     BrushSettings s = defaultSettings(ToolType::Smudge);
     s.size = 999999;
     tools.setSettings(s);
@@ -122,7 +122,7 @@ TEST_F(ToolBoxTest, ToolKeyCyclesThroughToolsOfItsType) {
     EXPECT_EQ(tools.currentSlot(), kPencil);
 }
 
-TEST_F(ToolBoxTest, SharedToolKeyCyclesThroughToolsOfEveryTypeInTrayOrder) {
+TEST_F(ToolBoxTest, SharedKeyCyclesInOrder) {
     const SlotRef pixelPen = kPixelPen;
     ASSERT_EQ(tools.slot(pixelPen)->type(), ToolType::PixelArtPen);
     const std::initializer_list<ToolType> c{ToolType::WaterColor, ToolType::PixelArtPen};
@@ -134,7 +134,7 @@ TEST_F(ToolBoxTest, SharedToolKeyCyclesThroughToolsOfEveryTypeInTrayOrder) {
     EXPECT_EQ(tools.currentSlot(), kWater);
 }
 
-TEST_F(ToolBoxTest, ToolKeyWithoutToolOfThatTypeChangesNothing) {
+TEST_F(ToolBoxTest, KeyWithoutToolIsNoOp) {
     ASSERT_TRUE(tools.deleteSlot(kEraser).ok());
     EXPECT_FALSE(tools.selectToolOfType(ToolType::Eraser));
     EXPECT_EQ(tools.currentSlot(), kPencil);
@@ -161,7 +161,7 @@ TEST_F(ToolBoxTest, CreateEveryM3ToolType) {
     }
 }
 
-TEST_F(ToolBoxTest, DuplicateCopiesSettingsIntoTheNextEmptyCell) {
+TEST_F(ToolBoxTest, DuplicateFillsNextCell) {
     ASSERT_TRUE(tools.selectSlot(kBrush).ok());
     BrushSettings s = tools.settings();
     s.size = 123;
@@ -179,7 +179,7 @@ TEST_F(ToolBoxTest, DuplicateCopiesSettingsIntoTheNextEmptyCell) {
     EXPECT_EQ(tools.duplicateSlot({0, 12}).error(), ToolBoxError::SlotEmpty);
 }
 
-TEST_F(ToolBoxTest, DeleteMovesTheCurrentToolToTheNeighbour) {
+TEST_F(ToolBoxTest, DeleteMovesToNeighbour) {
     ASSERT_TRUE(tools.selectSlot(kBrush).ok());
     ASSERT_TRUE(tools.deleteSlot(kBrush).ok());
     EXPECT_EQ(tools.slot(kBrush), nullptr);
@@ -191,7 +191,7 @@ TEST_F(ToolBoxTest, DeleteMovesTheCurrentToolToTheNeighbour) {
     EXPECT_EQ(tools.currentSlot(), kClone);
 }
 
-TEST_F(ToolBoxTest, DeletingAnotherSlotKeepsTheCurrentOne) {
+TEST_F(ToolBoxTest, DeletingOtherKeepsCurrent) {
     ASSERT_TRUE(tools.selectSlot(kMarker).ok());
     SignalCounter slotChanged(&tools, &ToolBox::currentSlotChanged);
     ASSERT_TRUE(tools.deleteSlot(kBlur).ok());
@@ -222,7 +222,7 @@ TEST_F(ToolBoxTest, Rename) {
     EXPECT_EQ(tools.renameSlot(kFirstEmpty, "x").error(), ToolBoxError::SlotEmpty);
 }
 
-TEST_F(ToolBoxTest, InitializeSettingsRestoresDefaultsAndKeepsTheName) {
+TEST_F(ToolBoxTest, InitializeKeepsTheName) {
     ASSERT_TRUE(tools.selectSlot(kBrush).ok());
     BrushSettings s = tools.settings();
     s.size = 5;
@@ -255,7 +255,7 @@ TEST_F(ToolBoxTest, MoveToEmptyCellAndSwap) {
     EXPECT_TRUE(tools.moveSlot(kPencil, kPencil).ok());
 }
 
-TEST_F(ToolBoxTest, MoveFollowsCurrentWhenItIsSwappedAway) {
+TEST_F(ToolBoxTest, MoveFollowsCurrent) {
     ASSERT_TRUE(tools.selectSlot(kBrush).ok());
     ASSERT_TRUE(tools.moveSlot(kPencil, kBrush).ok());
     EXPECT_EQ(tools.currentSlot(), kPencil);
@@ -409,7 +409,7 @@ TEST_F(ToolBoxTest, TheTwoColoursExchange) {
     EXPECT_EQ(old.value().secondaryColor, QColor(Qt::white));
 }
 
-TEST_F(ToolBoxTest, TheTransparentColourPaintsTransparentAndAnyColourLeavesIt) {
+TEST_F(ToolBoxTest, TransparentColourToggles) {
     tools.setColor(QColor(10, 20, 30));
     EXPECT_FALSE(tools.transparent());
     EXPECT_EQ(tools.paintColor(), QColor(10, 20, 30));
@@ -470,7 +470,7 @@ TEST_F(ToolBoxTest, MinBlendingIsNeitherSavedNorRead) {
 
 // Taper, Taper Curve, Start Ramp, Flick and Size Curve are gone: a tool set saved with them still loads, and the
 // keys are ignored.
-TEST_F(ToolBoxTest, TaperStartRampFlickAndSizeCurveAreNeitherSavedNorRead) {
+TEST_F(ToolBoxTest, DroppedFieldsIgnored) {
     const QByteArray saved = QJsonDocument(toJson(tools.state())).toJson();
     for (const char* key : {"\"taper\"", "\"taperCurve\"", "\"startRamp\"", "\"flick\"", "\"sizeCurve\""})
         EXPECT_FALSE(saved.contains(key)) << key;
@@ -487,7 +487,7 @@ TEST_F(ToolBoxTest, TaperStartRampFlickAndSizeCurveAreNeitherSavedNorRead) {
 
 // Direction starts at Auto, as the reference's, the way the engine always laid hairs. A tool saved before it holds the old key at
 // 0, None, the setting never read: that key is left unread, so the tool starts at Auto, once; saved again, None stays None.
-TEST_F(ToolBoxTest, ABristleDirectionSavedBeforeItWasReadStartsAtAuto) {
+TEST_F(ToolBoxTest, OldDirectionStartsAuto) {
     EXPECT_EQ(defaultSettings(ToolType::Brush).bristleDirection, kBristleDirectionAuto);
     const QByteArray old = R"({"version": 10, "groups": [{"name": "G", "cells": [
             {"tool": "brush", "name": "B", "settings": {"size": 77, "bristleDirection": 0}}]}]})";
@@ -510,7 +510,7 @@ TEST_F(ToolBoxTest, ABristleDirectionSavedBeforeItWasReadStartsAtAuto) {
 }
 
 // Hair: a tool saved before kept it as "bristleSize", on a scale whose 100 is the new 50, so its hairs stay as wide as they were.
-TEST_F(ToolBoxTest, AHairSavedBeforeItsNewScaleKeepsItsWidth) {
+TEST_F(ToolBoxTest, OldHairKeepsWidth) {
     const QByteArray old = R"({"version": 10, "groups": [{"name": "G", "cells": [
             {"tool": "brush", "name": "B", "settings": {"bristleSize": 100}},
             {"tool": "pencil", "name": "P", "settings": {"bristleSize": 30, "hair": 80}}]}]})";
@@ -521,7 +521,7 @@ TEST_F(ToolBoxTest, AHairSavedBeforeItsNewScaleKeepsItsWidth) {
     EXPECT_EQ(tools.slot({0, 1})->settings.bristleSize, 80) << "the new key, where there is one";
 }
 
-TEST_F(ToolBoxTest, JsonIgnoresUnknownKeysAndFillsMissingOnes) {
+TEST_F(ToolBoxTest, JsonFillsMissingKeys) {
     const QByteArray text = R"({
         "version": 10, "bucketPlaced": true, "futureThing": [1, 2],
         "groups": [{"name": "G", "extra": true, "cells": [
@@ -541,7 +541,7 @@ TEST_F(ToolBoxTest, JsonIgnoresUnknownKeysAndFillsMissingOnes) {
 }
 
 // A tools.json from before the 4000 px baseline, or edited by hand, opens with every size within it.
-TEST_F(ToolBoxTest, ASavedToolFileHasItsSizesClampedTo4000Px) {
+TEST_F(ToolBoxTest, SavedSizesAreClamped) {
     const QByteArray text = R"({
         "version": 10, "bucketPlaced": true,
         "groups": [{"name": "G", "cells": [
@@ -610,7 +610,7 @@ TEST_F(ToolBoxFileTest, AFreshStartHasStabilizerFour) {
     EXPECT_EQ(fresh.options().stabilizer, StabilizerLevel{4});
 }
 
-TEST_F(ToolBoxFileTest, CorruptFilesKeepTheCurrentToolsAndDoNotCrash) {
+TEST_F(ToolBoxFileTest, CorruptFileKeepsTools) {
     ASSERT_TRUE(QDir().mkpath(dir.filePath("config")));
     ToolBoxStore store(&tools, path());
     for (const QByteArray& junk : {QByteArray("not json at all {{{"), QByteArray(""), QByteArray("[1,2,3]"), QByteArray("{}"),
@@ -622,7 +622,7 @@ TEST_F(ToolBoxFileTest, CorruptFilesKeepTheCurrentToolsAndDoNotCrash) {
     }
 }
 
-TEST_F(ToolBoxFileTest, AFileOfAnotherVersionGivesTheDefaultToolsAndIsKeptAside) {
+TEST_F(ToolBoxFileTest, OtherVersionIsSetAside) {
     ASSERT_TRUE(QDir().mkpath(dir.filePath("config")));
     const QByteArray other = R"({"version":9,"groups":[{"name":"Mine","cells":[{"tool":"pencil","name":"Kept","settings":{"size":7}}]}]})";
     write(path(), other);
@@ -649,7 +649,7 @@ TEST_F(ToolBoxFileTest, GroupsOfGarbageGiveTheDefaultTools) {
     EXPECT_EQ(names(tools, 0).size(), std::size_t(kBasicTools));
 }
 
-TEST_F(ToolBoxFileTest, ChangesAreSavedAfterAPauseAndOnFlush) {
+TEST_F(ToolBoxFileTest, SavesAfterPauseAndFlush) {
     ToolBoxStore store(&tools, path());
     EXPECT_FALSE(store.savePending());
     tools.setColor(Qt::blue);

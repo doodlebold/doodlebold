@@ -115,7 +115,7 @@ colour's blue at x 1000 to 5000, and over grey (128), for the ground's share of 
   curve does the same: at 98 about 2.4 million pixels change, by 1 level at most, and at 99 and 100 none, as in the reference.
 **Below 60: one power, 1.95, held from the first point.** The Marker went through the shared curve up to Blending 50, and its lines
 there were 8 to 16 levels brighter than the reference's. The shared curve was set by the Brush (white at Blending 50 over red lays a
-third of the brush colour, `MixingRules.BlendingFiftyGivesAThirdOfTheBrushColour`), not by a Marker reading. Blending 51 to 59, once
+third of the brush colour, `MixingRules.BlendingFiftyGivesAThird`), not by a Marker reading. Blending 51 to 59, once
 straight from 1.6 to 1.95, is now 1.95 too. The reference's lines at Blending 0, 10, 25, 40 and 50 are the same eight
 as above (full and 0.3, Blending pressure on and off, over black and grey).
 

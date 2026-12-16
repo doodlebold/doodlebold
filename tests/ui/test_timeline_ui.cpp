@@ -233,7 +233,7 @@ struct ControllerRig {
 
 }
 
-TEST_F(TimelineUiTest, ShowTimelineOpensItUnderTheCanvasAndTheTitleBarButtonFollows) {
+TEST_F(TimelineUiTest, ShowTimelineOpensBelow) {
     ASSERT_TRUE(card());
     EXPECT_FALSE(card()->isVisible());
     QAction* show = command("canvas.showTimeline");
@@ -254,7 +254,7 @@ TEST_F(TimelineUiTest, ShowTimelineOpensItUnderTheCanvasAndTheTitleBarButtonFoll
     EXPECT_FALSE(show->isChecked());
 }
 
-TEST_F(TimelineUiTest, TheFrameCommandsAreInTheCanvasMenuWithTheirKeys) {
+TEST_F(TimelineUiTest, FrameCommandsHaveKeys) {
     EXPECT_EQ(command("canvas.newFrame")->shortcut(), QKeySequence(QStringLiteral("Shift+N")));
     EXPECT_FALSE(command("canvas.deleteFrame")->isEnabled());
     EXPECT_FALSE(command("canvas.keepOnlyFrame")->isEnabled());
@@ -276,7 +276,7 @@ TEST_F(TimelineUiTest, TheFrameCommandsAreInTheCanvasMenuWithTheirKeys) {
     EXPECT_EQ(doc->currentFrame(), now);
 }
 
-TEST_F(TimelineUiTest, TheTitleBarShowsTheFrameWhileTheTimelineIsHidden) {
+TEST_F(TimelineUiTest, TitleShowsFrameWhenHidden) {
     frames(3);
     ASSERT_TRUE(titleButtons()->frameChip()->isVisible());
     EXPECT_EQ(titleButtons()->frameText(), QStringLiteral("Frame 03 / 03"));
@@ -307,7 +307,7 @@ TEST_F(TimelineUiTest, TheButtonsAddHoldAndDeleteFrames) {
     EXPECT_EQ(doc->frameCount(), 3);
 }
 
-TEST_F(TimelineUiTest, ClickingAFrameGoesToItAndABoxSelectsSeveral) {
+TEST_F(TimelineUiTest, ClickGoesBoxSelects) {
     showTimeline();
     frames(4);
     settle();
@@ -347,7 +347,7 @@ TEST_F(TimelineUiTest, SelectedFramesMoveAsAGroup) {
     EXPECT_EQ(now, (std::vector<int>{ids[2], ids[3], ids[0], ids[1]}));
 }
 
-TEST_F(TimelineUiTest, DraggingAFramesRightEdgeHoldsItAsOneUndoStep) {
+TEST_F(TimelineUiTest, EdgeDragHoldsInOneStep) {
     showTimeline();
     frames(2);
     const QRect cell = strip()->cellRect(0);
@@ -362,7 +362,7 @@ TEST_F(TimelineUiTest, DraggingAFramesRightEdgeHoldsItAsOneUndoStep) {
     EXPECT_EQ(doc->animation().holdOf(0), 1);
 }
 
-TEST_F(TimelineUiTest, PlaybackRunsThroughTheFramesAndLoops) {
+TEST_F(TimelineUiTest, PlaybackLoops) {
     showTimeline();
     frames(3);
     ASSERT_TRUE(doc->setPlayback(30, true));
@@ -424,7 +424,7 @@ TEST_F(TimelineUiTest, KeepOnlyThisFrameAsksFirst) {
     EXPECT_EQ(keepOnlyButtonText(2), QStringLiteral("Keep Frame 03"));
 }
 
-TEST_F(TimelineUiTest, ASoundClipGoesOnATrackOfItsOwnAtTheBottomAtTheCurrentFrame) {
+TEST_F(TimelineUiTest, SoundGetsItsOwnTrack) {
     ControllerRig rig;
     ASSERT_TRUE(rig.doc.newFrame());
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 0.5));
@@ -440,7 +440,7 @@ TEST_F(TimelineUiTest, ASoundClipGoesOnATrackOfItsOwnAtTheBottomAtTheCurrentFram
     EXPECT_EQ(rig.doc.animation().tracks[0].kind, TrackKind::Sound);
 }
 
-TEST_F(TimelineUiTest, TheAddVideoDialogOffersTheTimingsRatesAndCache) {
+TEST_F(TimelineUiTest, AddVideoOffersChoices) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 30;
@@ -464,7 +464,7 @@ TEST_F(TimelineUiTest, TheAddVideoDialogOffersTheTimingsRatesAndCache) {
 
 // The owner's names for the two timings, with tips that say what each changes; the stale sentence about a video under the
 // drawings is gone, its pictures being ordinary layers.
-TEST_F(TimelineUiTest, TheAddVideoDialogNamesItsTimingsByWhatTheyChange) {
+TEST_F(TimelineUiTest, AddVideoTimingNames) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 30;
@@ -486,7 +486,7 @@ TEST_F(TimelineUiTest, TheAddVideoDialogNamesItsTimingsByWhatTheyChange) {
 
 // Fit the video to my animation: the rate row shows the animation's rate chosen and greyed out, the rate the video is sampled
 // at, and Match shows the rate picked for it again.
-TEST_F(TimelineUiTest, FittingTheVideoShowsTheAnimationsRateGreyedOut) {
+TEST_F(TimelineUiTest, FitShowsRateGreyed) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 30;
@@ -524,7 +524,7 @@ TEST_F(TimelineUiTest, FittingTheVideoShowsTheAnimationsRateGreyedOut) {
 
 // Add at: the animation's start, its end, or a frame, the frame you're on at first, typed in a field with "of N" beside it that
 // shows only for Frame. Each choice's beat is where the video's first picture goes.
-TEST_F(TimelineUiTest, TheAddVideoDialogAddsAtTheStartTheEndOrAFrame) {
+TEST_F(TimelineUiTest, AddVideoAddAtChoices) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 24;
@@ -567,7 +567,7 @@ TEST_F(TimelineUiTest, TheAddVideoDialogAddsAtTheStartTheEndOrAFrame) {
 }
 
 // The Pictures row (every picture, every 2nd or 3rd) is gone, and the video's pictures are at full strength at first.
-TEST_F(TimelineUiTest, TheAddVideoDialogHasNoPicturesRowAndAddsAtFullOpacity) {
+TEST_F(TimelineUiTest, AddVideoFullOpacity) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 24;
@@ -585,7 +585,7 @@ TEST_F(TimelineUiTest, TheAddVideoDialogHasNoPicturesRowAndAddsAtFullOpacity) {
 
 // Splice: the whole video at first; a part picked counts its frames and what they take, and its start and end can't cross or go
 // past the video's length.
-TEST_F(TimelineUiTest, TheAddVideoDialogSplicesAPartOfTheVideo) {
+TEST_F(TimelineUiTest, AddVideoSplices) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 30;
@@ -634,7 +634,7 @@ TEST_F(TimelineUiTest, TheAddVideoDialogSplicesAPartOfTheVideo) {
 
 // New from File: the new canvas always matches the video, at its own rate unless another is picked; no timing to choose and no
 // frame to add at.
-TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
+TEST_F(TimelineUiTest, NewFromVideoUsesItsRate) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 24;  // a rate a button has too: Source is still the one chosen
@@ -673,7 +673,7 @@ TEST_F(TimelineUiTest, NewFromVideosDialogMatchesTheVideoAtItsOwnRate) {
     EXPECT_TRUE(add.findChild<QPushButton*>(QStringLiteral("videoRate12"))->isChecked());
 }
 
-TEST_F(TimelineUiTest, TheAddVideoDialogOffersASmallerSizeWithWhatItTakes) {
+TEST_F(TimelineUiTest, AddVideoOffersSizes) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 24;
@@ -708,7 +708,7 @@ TEST_F(TimelineUiTest, TheAddVideoDialogOffersASmallerSizeWithWhatItTakes) {
 }
 
 // The estimate comes after the dialog opens: it says it is working one out, then shows it; an estimate that fails shows none.
-TEST_F(TimelineUiTest, TheAddVideoDialogOpensAtOnceAndItsEstimateFollows) {
+TEST_F(TimelineUiTest, AddVideoEstimateFollows) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 24;
@@ -747,7 +747,7 @@ TEST_F(TimelineUiTest, TheAddVideoDialogOpensAtOnceAndItsEstimateFollows) {
 
 // A video at half the size, with its sound: a picture for each beat at the timeline's rate, each starting on the beat whose
 // picture it is, under the sound at its place.
-TEST_F(TimelineUiTest, AVideoAddedAtHalfSizeKeepsItsTimingAndSound) {
+TEST_F(TimelineUiTest, HalfSizeVideoKeepsTiming) {
     if (!test::systemFfmpeg())
         GTEST_SKIP() << "no FFmpeg on this machine";
     QTemporaryDir dir;
@@ -779,7 +779,7 @@ TEST_F(TimelineUiTest, AVideoAddedAtHalfSizeKeepsItsTimingAndSound) {
 }
 
 // A spliced part added at a chosen frame: its frames are the part's, from that frame's beat, and its sound is cut to the same part.
-TEST_F(TimelineUiTest, ASplicedPartOfAVideoIsAddedWithItsSoundCutToIt) {
+TEST_F(TimelineUiTest, SpliceCutsTheSound) {
     if (!test::systemFfmpeg())
         GTEST_SKIP() << "no FFmpeg on this machine";
     QTemporaryDir dir;
@@ -812,7 +812,7 @@ TEST_F(TimelineUiTest, ASplicedPartOfAVideoIsAddedWithItsSoundCutToIt) {
     rig.controller.setDocument(nullptr);
 }
 
-TEST_F(TimelineUiTest, AVideoGoesUnderTheFramesAndAnAnimationExportsAsAVideo) {
+TEST_F(TimelineUiTest, VideoUnderFramesExports) {
     if (!test::systemFfmpeg())
         GTEST_SKIP() << "no FFmpeg on this machine";
     QTemporaryDir dir;
@@ -900,7 +900,7 @@ TEST_F(TimelineUiTest, ScreenshotsOfTheTimeline) {
 // The test: a song-length video followed by the drawings (thousands of frames) must not make the timeline slow. Only
 // what is on screen is painted and frames' places are kept, so painting, clicking and dragging a box cost the same as for a
 // few frames (before, each mouse move of a box took over 20 ms here).
-TEST_F(TimelineUiTest, AThousandsOfFramesTimelineStaysQuick) {
+TEST_F(TimelineUiTest, ThousandsOfFramesStayQuick) {
     ControllerRig rig;
     ASSERT_TRUE(rig.doc.addPictureTrack(videoOf(250 * 12, true), noPictures));  // 250 s at 12 a second
     ASSERT_GE(rig.doc.frameCount(), 3000);
@@ -994,7 +994,7 @@ TEST_F(TimelineUiTest, EachCanvasHasItsOwnTimeline) {
     EXPECT_TRUE(command("canvas.showTimeline")->isChecked());
 }
 
-TEST_F(TimelineUiTest, TheTimelineIsMadeTallerOrShorterWithAHandle) {
+TEST_F(TimelineUiTest, HandleSetsTheHeight) {
     showTimeline();
     auto* splitter = window->findChild<QSplitter*>(QStringLiteral("timelineSplitter"));
     ASSERT_TRUE(splitter);
@@ -1009,7 +1009,7 @@ TEST_F(TimelineUiTest, TheTimelineIsMadeTallerOrShorterWithAHandle) {
 }
 
 // Clips always looked selected. Only the clicked one is drawn in the accent colour, and Delete removes it.
-TEST_F(TimelineUiTest, AClickedSoundClipIsSelectedAndDeleteRemovesIt) {
+TEST_F(TimelineUiTest, ClickedClipDeletes) {
     ControllerRig rig;
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 2.0));
     const int id = rig.doc.animation().sounds.front().id;
@@ -1090,7 +1090,7 @@ TEST_F(TimelineUiTest, ASoundClipShowsItsWaveform) {
     EXPECT_NE(shot.pixelColor(r.left() + r.width() * 3 / 4, r.top() + 8), body);
 }
 
-TEST_F(TimelineUiTest, CtrlASelectsEveryFrameAndTheBeatNumbersStartABox) {
+TEST_F(TimelineUiTest, CtrlASelectsAllFrames) {
     showTimeline();
     frames(5);
     panel()->findChild<QSlider*>(QStringLiteral("timelineTrackHeight"))->setValue(100);  // the beats' labels shown
@@ -1112,7 +1112,7 @@ TEST_F(TimelineUiTest, CtrlASelectsEveryFrameAndTheBeatNumbersStartABox) {
     EXPECT_EQ(panel()->selectedFrames(), (std::vector<int>{4}));
 }
 
-TEST_F(TimelineUiTest, HoldFrameTakesAnExactNumberAndLoopIsOnTheTimeline) {
+TEST_F(TimelineUiTest, HoldTakesExactNumber) {
     showTimeline();
     frames(3);
     click(strip(), strip()->cellRect(0).center());
@@ -1164,7 +1164,7 @@ TEST_F(TimelineUiTest, TracksHaveTheirOwnLanesAndHeaders) {
 }
 
 // Tracks, sound and video can be hidden; what is hidden doesn't play or show.
-TEST_F(TimelineUiTest, TheHeadersHideAndLockTracksOfEveryKind) {
+TEST_F(TimelineUiTest, HeadersHideAndLock) {
     ControllerRig rig;
     ASSERT_TRUE(rig.doc.fillLayer(rig.doc.currentLayerId(), QColor(200, 30, 30)));
     ASSERT_TRUE(rig.doc.addTrack());
@@ -1232,7 +1232,7 @@ TEST_F(TimelineUiTest, DraggingATrackRowMovesTheTrack) {
 }
 
 // Dragging a clip upwards made its track vanish while it still played. It stays on a sound track.
-TEST_F(TimelineUiTest, AClipDraggedOverFramesStaysOnItsSoundTrack) {
+TEST_F(TimelineUiTest, ClipStaysOnSoundTrack) {
     ControllerRig rig;
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 1.0));
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/b.wav"), QByteArray("RIFF"), 1.0));
@@ -1286,7 +1286,7 @@ TEST_F(TimelineUiTest, EndAtSetsWhereAClipStops) {
 }
 
 // A slow machine's tick can come after the end is past, and skips the frames between: the last one is still where it stops.
-TEST_F(TimelineUiTest, PlaybackEndsOnTheLastFrameHoweverLateItsTick) {
+TEST_F(TimelineUiTest, PlaybackEndsOnLastFrame) {
     showTimeline();
     frames(3);
     ASSERT_TRUE(doc->setPlayback(30, false));
@@ -1321,7 +1321,7 @@ TEST_F(TimelineUiTest, PlaybackShowsEveryTrackAtEachBeat) {
 
 // Thousands of frames were still slow in the window (canvas, Layers panel, timeline together).
 // Going to a frame, New Frame, a hold and a click cost about the same as with a few frames (before: 28 to 110 ms each here).
-TEST_F(TimelineUiTest, AThousandsOfFramesCanvasStaysQuickInTheWindow) {
+TEST_F(TimelineUiTest, BigCanvasStaysQuick) {
     ASSERT_TRUE(doc->addPictureTrack(videoOf(250 * 12, true), noPictures));  // 250 s at 12 a second
     ASSERT_GE(doc->frameCount(), 3000);
     showTimeline();
@@ -1347,7 +1347,7 @@ TEST_F(TimelineUiTest, AThousandsOfFramesCanvasStaysQuickInTheWindow) {
 
 // Import the same sound twice, drag the lower one up: it vanished (it slid past the other clip,
 // out of sight). Where it doesn't fit it stays on its own track, under the pointer.
-TEST_F(TimelineUiTest, TheSameSoundTwiceDraggedUpStaysInSight) {
+TEST_F(TimelineUiTest, DraggedSoundStaysInSight) {
     ControllerRig rig;
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 2.0));
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 2.0));
@@ -1370,7 +1370,7 @@ TEST_F(TimelineUiTest, TheSameSoundTwiceDraggedUpStaysInSight) {
 }
 
 // A video's sound kept playing when its track was hidden during playback.
-TEST_F(TimelineUiTest, HidingASoundTrackWhilePlayingSilencesItAtOnce) {
+TEST_F(TimelineUiTest, HiddenSoundGoesSilent) {
     ControllerRig rig;
     ASSERT_TRUE(rig.doc.newFrame());
     ASSERT_TRUE(rig.doc.setPlayback(2, true));  // slow: it plays through the test
@@ -1392,7 +1392,7 @@ TEST_F(TimelineUiTest, HidingASoundTrackWhilePlayingSilencesItAtOnce) {
 
 // After a click on the canvas, frames chosen in the timeline and Delete cleared the canvas's
 // layer. Delete deletes the frames chosen in the timeline until the next click elsewhere.
-TEST_F(TimelineUiTest, DeleteDeletesTheFramesChosenInTheTimeline) {
+TEST_F(TimelineUiTest, DeleteRemovesChosenFrames) {
     showTimeline();
     ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::red));
     command("canvas.newFrame")->trigger();
@@ -1416,7 +1416,7 @@ TEST_F(TimelineUiTest, DeleteDeletesTheFramesChosenInTheTimeline) {
 
 // Nothing showed how much time passes. A ruler over the lanes, in beats, labelled ("0f, 6f, 12f"; TheRulerLabelsBeatsAsTheMock),
 // that moves the playhead.
-TEST_F(TimelineUiTest, ATimeRulerShowsTheBeatsAndMovesThePlayhead) {
+TEST_F(TimelineUiTest, RulerMovesThePlayhead) {
     showTimeline();
     frames(40);
     ASSERT_TRUE(doc->goToFrame(0));
@@ -1494,7 +1494,7 @@ const SoundClip& clipOf(const Document& doc, int id) {
 // (COSMIC on Wayland, 2560 x 1440). Its rows of buttons and its hint asked for 1749 px of window, more than a tiled half of
 // the screen, so the window had to grow past its tile. Shown and clicked anywhere, the timeline leaves the window's place,
 // size, least size and state as they were.
-TEST_F(TimelineUiTest, ClickingTheTimelineLeavesTheWindowAsItIs) {
+TEST_F(TimelineUiTest, ClickLeavesWindowAlone) {
     window->resize(test::px(1270), test::px(1380));  // a tiled half of the screen, narrower than the timeline's rows laid side by side
     settle();
     const QRect geometry = window->geometry();
@@ -1621,7 +1621,7 @@ TEST_F(TimelineUiTest, DeleteActsOnWhatWasUsedLast) {
 }
 
 // Feedback: "if the timeline is focused, pressing space should start playing it."
-TEST_F(TimelineUiTest, SpacePlaysOrStopsWhileTheTimelineHasTheKeyboard) {
+TEST_F(TimelineUiTest, SpacePlaysInTimeline) {
     showTimeline();
     frames(3);
     click(strip(), strip()->cellRect(0).center());
@@ -1649,7 +1649,7 @@ TEST_F(TimelineUiTest, SpacePlaysOrStopsWhileTheTimelineHasTheKeyboard) {
 
 // Feedback: Space should play wherever the focus is, a layer picked in the Layers panel too; only the canvas, when it was the
 // last thing used, keeps it for panning. A field being typed in keeps its spaces.
-TEST_F(TimelineUiTest, SpacePlaysOrStopsFromAnywhereButTheCanvas) {
+TEST_F(TimelineUiTest, SpacePlaysOutsideCanvas) {
     showTimeline();
     frames(3);
     AnimationController* c = window->animation();
@@ -1700,7 +1700,7 @@ TEST_F(TimelineUiTest, SpacePlaysOrStopsFromAnywhereButTheCanvas) {
 
 // Feedback: "i cant seem to select multiple sounds ... These should also be able to be moved in the tracks
 // individually, as well as in group when selected."
-TEST_F(TimelineUiTest, SeveralClipsAreChosenAndMovedTogether) {
+TEST_F(TimelineUiTest, ClipsMoveTogether) {
     ControllerRig rig;
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 1.0));  // 12 beats
     ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/b.wav"), QByteArray("RIFF"), 1.0));
@@ -1805,7 +1805,7 @@ std::vector<int> frameIds(const Document& doc, int track) {
 
 // Feedback: "It works in a single track, but I should be able to move them from all tracks."
 // A box picks the frames and clips it touches on every track, and dragging one of them moves them all, as one undo step.
-TEST_F(TimelineUiTest, FramesAndClipsChosenOnSeveralTracksMoveTogether) {
+TEST_F(TimelineUiTest, TracksMoveTogether) {
     ControllerRig rig;
     ASSERT_TRUE(rig.doc.newFrame());
     ASSERT_TRUE(rig.doc.addTrack());
@@ -1860,7 +1860,7 @@ TEST_F(TimelineUiTest, FramesAndClipsChosenOnSeveralTracksMoveTogether) {
     EXPECT_EQ(s->selectedCells().size(), 1u);
 }
 
-TEST_F(TimelineUiTest, TheWheelScrollsTheTracksFromTheHeadersAndShiftScrollsSideways) {
+TEST_F(TimelineUiTest, WheelScrollsTheTracks) {
     ControllerRig rig;
     for (int i = 0; i < 40; ++i)
         ASSERT_TRUE(rig.doc.newFrame());
@@ -1917,7 +1917,7 @@ TEST_F(TimelineUiTest, TheSoundIsReadyBeforeTheFirstPlay) {
 
 // Feedback: "When using the timeline and switching frames, doodlebold should remember what layer i was using when i switch
 // back. It always resets to the first layer."
-TEST_F(TimelineUiTest, EachFrameRemembersItsLayerThroughTheTimeline) {
+TEST_F(TimelineUiTest, FramesRememberTheirLayer) {
     showTimeline();
     ASSERT_TRUE(doc->addLayer());
     ASSERT_TRUE(doc->addLayer());
@@ -2011,7 +2011,7 @@ TEST_F(TimelineUiTest, EachTrackRemembersItsLayer) {
 }
 
 // The own steps: Layer 2 picked in the layers list, painted on with the pen, another frame painted, and back.
-TEST_F(TimelineUiTest, ThePickedLayerStaysSelectedAfterPaintingAndSwitchingFrames) {
+TEST_F(TimelineUiTest, PickedLayerStaysPicked) {
     showTimeline();
     ASSERT_TRUE(doc->addLayer());
     ASSERT_TRUE(doc->addLayer());  // Layer 1, 2 and 3, Layer 3 current
@@ -2208,7 +2208,7 @@ TEST_F(TimelineUiTest, TheRulerLabelsBeatsAsTheMock) {
 
 // Feedback: "Ctrl+mouse wheel on the timeline should zoom in and out. Ctrl+shift+mouse wheel should increase/decrease height
 // of the timeline."
-TEST_F(TimelineUiTest, CtrlWheelZoomsAndCtrlShiftWheelChangesTheHeight) {
+TEST_F(TimelineUiTest, CtrlWheelZooms) {
     showTimeline();
     frames(4);
     auto* zoom = panel()->findChild<QSlider*>(QStringLiteral("timelineZoom"));
@@ -2411,7 +2411,7 @@ TEST_F(TimelineUiTest, ADrawnTracksMenuSetsItsOpacity) {
 
 // The owner's report: Track 2 has three frames, Tracks 1 and 3 one each of one beat. At beat 3 the canvas holds Track 2 alone;
 // a click on Track 3's header, ended there, chooses its frame and moves the playhead back to it.
-TEST_F(TimelineUiTest, AtBeatThreeOnlyTheTrackWithAFrameThereShows) {
+TEST_F(TimelineUiTest, EndedTracksHide) {
     ControllerRig rig;
     rig.panel.resize(test::px(1000), test::px(420));
     ASSERT_TRUE(rig.doc.fillLayer(rig.doc.currentLayerId(), Qt::red));  // Track 1
@@ -2436,7 +2436,7 @@ TEST_F(TimelineUiTest, AtBeatThreeOnlyTheTrackWithAFrameThereShows) {
 // The frame store let go of last on another thread (a frame forgetting itself on a reading or packing thread as every other owner
 // lets go) ends on the main thread, where it lives: a QObject can't be deleted off its own thread while that thread may deliver
 // its signals. Before, it ended on that thread, and on its own one joined itself ("Resource deadlock avoided").
-TEST_F(TimelineUiTest, TheFrameStoreEndsOnTheMainThreadWhereverItIsLetGo) {
+TEST_F(TimelineUiTest, StoreEndsOnMainThread) {
     QTemporaryDir dir;
     std::shared_ptr<FrameStore> store = FrameStore::make(dir.path());
     std::thread::id endedOn;
@@ -2668,7 +2668,7 @@ TEST_F(TimelineUiTest, FramesOrTime) {
 
 // Feedback: End read 1.00s for a range that plays 1.04s. End shows where playback ends, the end of its last frame, so End − Start
 // is the Duration in frames and in time; its value stays the last beat, and its steps a frame.
-TEST_F(TimelineUiTest, EndShowsWherePlaybackEndsAsTheDurationDoes) {
+TEST_F(TimelineUiTest, EndMatchesDuration) {
     showTimeline();
     auto* start = panel()->findChild<QSpinBox*>(QStringLiteral("timelineRangeStart"));
     auto* end = panel()->findChild<QSpinBox*>(QStringLiteral("timelineRangeEnd"));
@@ -2797,7 +2797,7 @@ TEST_F(TimelineUiTest, TracksHaveLabelColours) {
 
 // 10, 11: Ctrl+click and Shift+click choose several tracks; Del with the rows holding the keyboard deletes them in one step;
 // Del on the canvas still empties the layer, the tracks left alone.
-TEST_F(TimelineUiTest, SeveralTracksChosenAndDeletedWithDel) {
+TEST_F(TimelineUiTest, DelRemovesSeveralTracks) {
     showTimeline();
     for (int i = 0; i < 4; ++i)
         use(panel(), "timelineAddTrackButton");
@@ -2908,7 +2908,7 @@ TEST_F(TimelineUiTest, ScreenshotsForReview) {
 
 // The next changes: the timeline starts at the zoom and height of their picture (timeline-default-zoom-height.png:
 // 58 px a beat, the tracks at 65 %, the beats' labels left out), and its dialogs can't be stretched.
-TEST_F(TimelineUiTest, TheTimelineStartsAtItsDefaultZoomAndHeight) {
+TEST_F(TimelineUiTest, StartsAtDefaultZoom) {
     showTimeline();
     frames(3);
     EXPECT_EQ(strip()->beatWidth(), FrameStrip::kDefaultBeatWidth);
@@ -2922,7 +2922,7 @@ TEST_F(TimelineUiTest, TheTimelineStartsAtItsDefaultZoomAndHeight) {
 
 // For looking at by hand (DOODLEBOLD_SCREENSHOT_DIR): Add Video on a canvas of five frames, as it opens, with Fit chosen and with a
 // part spliced; New from Video; and the timeline's play range in frames and in time.
-TEST_F(TimelineUiTest, ScreenshotsOfTheVideoDialogsAndThePlayRange) {
+TEST_F(TimelineUiTest, VideoDialogScreenshots) {
     VideoInfo info;
     info.size = QSize(1920, 1080);
     info.fps = 30;
@@ -3001,7 +3001,7 @@ TEST_F(TimelineUiTest, TheTimelinesDialogsCantBeStretched) {
 // Feedback: "if i select a frame and have not clicked anywhere else, i should be able to delete the frame with the DEL key."
 // Del cleared the frame's drawing and left the frame, so on a blank frame nothing seemed to happen. It removes the selected
 // frames now, however the window delivers it: to the timeline when it has the keyboard, else through Canvas > Clear.
-TEST_F(TimelineUiTest, DelRemovesTheFrameChosenInTheTimeline) {
+TEST_F(TimelineUiTest, DelRemovesChosenFrame) {
     showTimeline();
     QWidget* canvas = window->tabs()->currentCanvas();
     ASSERT_TRUE(canvas);
@@ -3083,7 +3083,7 @@ void pressKey(MainWindow* window, int code, Qt::KeyboardModifiers mods, const ch
 
 // Feedback: frames selected in the timeline, nothing else clicked since, should "gray out" the current layer "slightly to
 // indicate that the frame is selected" and "have some indicator of the frame being selected, perhaps some dotted lines".
-TEST_F(TimelineUiTest, ChosenFramesAreOutlinedAndTheCurrentLayerGreyed) {
+TEST_F(TimelineUiTest, ChosenFramesAreOutlined) {
     showTimeline();
     frames(3);
     const std::array<QColor, 3> colours = {Qt::red, Qt::green, Qt::blue};
@@ -3126,7 +3126,7 @@ TEST_F(TimelineUiTest, ChosenFramesAreOutlinedAndTheCurrentLayerGreyed) {
 
 // Feedback: with a frame selected and nothing else clicked, "copy / paste the frame with CTRL+C and CTRL+V; cut the frame with
 // CTRL + X". Copied frames go after the chosen frame with their drawings; Cut and Paste are one undo step each.
-TEST_F(TimelineUiTest, CtrlCCtrlXAndCtrlVCopyCutAndPasteTheChosenFrames) {
+TEST_F(TimelineUiTest, ClipboardKeysCopyFrames) {
     showTimeline();
     QWidget* canvas = window->tabs()->currentCanvas();
     ASSERT_TRUE(canvas);
@@ -3192,7 +3192,7 @@ TEST_F(TimelineUiTest, CtrlCCtrlXAndCtrlVCopyCutAndPasteTheChosenFrames) {
 // Feedback: "make a new layer inside of a frame. Create a new frame. Going back to the previous frame should have the previously
 // selected layer as active." Through the layers list's New Layer button and rows, Shift+N or + Frame, and a click on the frame:
 // the new layer picked, an older one picked, and a new layer made over a shared layer while on an upper track's frame.
-TEST_F(TimelineUiTest, AFrameKeepsItsPickedLayerAfterANewFrame) {
+TEST_F(TimelineUiTest, NewFrameKeepsPickedLayer) {
     showTimeline();
     auto* tree = window->findChild<QTreeView*>(QStringLiteral("layerTree"));
     auto* model = static_cast<LayerTreeModel*>(tree->model());
@@ -3247,7 +3247,7 @@ TEST_F(TimelineUiTest, AFrameKeepsItsPickedLayerAfterANewFrame) {
 }
 
 // A new track's layer isn't listed while another track's frame is chosen, and New Layer puts its layer in the chosen frame.
-TEST_F(TimelineUiTest, TheLayersPanelListsTheChosenFramesLayersOnly) {
+TEST_F(TimelineUiTest, LayersListChosenFrame) {
     showTimeline();
     auto* tree = window->findChild<QTreeView*>(QStringLiteral("layerTree"));
     auto* model = static_cast<LayerTreeModel*>(tree->model());
@@ -3279,7 +3279,7 @@ TEST_F(TimelineUiTest, TheLayersPanelListsTheChosenFramesLayersOnly) {
 }
 
 // Hold Always is offered on a track's last frame alone; its cell then reaches the timeline's end.
-TEST_F(TimelineUiTest, HoldAlwaysIsOfferedOnALastFrameAndReachesTheEnd) {
+TEST_F(TimelineUiTest, HoldAlwaysOnLastFrame) {
     showTimeline();
     frames(3);
     use(panel(), "timelineAddTrackButton");
@@ -3319,7 +3319,7 @@ std::vector<int> frameIdsOf(const Document* doc, int track) {
 }
 
 // A frame, or several chosen, dragged onto another track's row move there; a track left with none goes.
-TEST_F(TimelineUiTest, FramesDraggedOntoAnotherTracksRowMoveThere) {
+TEST_F(TimelineUiTest, FramesDragToOtherTracks) {
     showTimeline();
     frames(2);
     use(panel(), "timelineAddTrackButton");
@@ -3350,7 +3350,7 @@ TEST_F(TimelineUiTest, FramesDraggedOntoAnotherTracksRowMoveThere) {
 }
 
 // New Frame and + Track give a frame one empty layer, named as a frame's first; Duplicate Frame copies every layer.
-TEST_F(TimelineUiTest, ANewFrameAndANewTracksFrameHaveOneLayer) {
+TEST_F(TimelineUiTest, NewFramesHaveOneLayer) {
     showTimeline();
     ASSERT_TRUE(doc->addLayer());
     ASSERT_TRUE(doc->addLayer());  // three layers in the first frame
@@ -3392,7 +3392,7 @@ void runFor(int ms) {
 // Previews wait for the canvas to be idle: while the Layers panel's Opacity is dragged, even held still longer than the quiet time,
 // neither the timeline's thumbnail nor the Navigator is made again; once it is let go and the quiet time has passed, each is made
 // once.
-TEST_F(TimelineUiTest, ADraggedOpacityMakesNoPreviewUntilItEndsAndTheCanvasIsQuiet) {
+TEST_F(TimelineUiTest, OpacityDragWaitsToPreview) {
     showTimeline();
     frames(2);
     QImage red(doc->size(), QImage::Format_RGBA8888_Premultiplied);
@@ -3433,7 +3433,7 @@ TEST_F(TimelineUiTest, ADraggedOpacityMakesNoPreviewUntilItEndsAndTheCanvasIsQui
     EXPECT_EQ(navigatorRefreshes(), 1);
 }
 
-TEST_F(TimelineUiTest, OneChangeMakesOneThumbnailAfterTheQuietTime) {
+TEST_F(TimelineUiTest, OneChangeOneThumbnail) {
     showTimeline();
     frames(2);
     ASSERT_TRUE(waitFor([&] { return !strip()->shownThumbnail(doc->currentTrack()).isNull(); }, 3000));
@@ -3455,7 +3455,7 @@ TEST_F(TimelineUiTest, OneChangeMakesOneThumbnailAfterTheQuietTime) {
 
 // A canvas closed without saving lets go of its frames: the frame store keeps nothing of them, in memory, packed, on disk or as
 // previews.
-TEST_F(TimelineUiTest, ClosingACanvasEmptiesTheFrameStoreOfItsFrames) {
+TEST_F(TimelineUiTest, CloseEmptiesTheStore) {
     const std::shared_ptr<FrameStore> store = FrameStore::shared();
     ASSERT_TRUE(store);
     showTimeline();
@@ -3600,7 +3600,7 @@ TEST(TimelineRig, TheOnionSkinDialogsFields) {
 
 // Frame › Add Multiple …, under Add Frame and above a divider, puts the frames asked for after the frame you're on: empty, in one
 // undo step. Cancel adds none.
-TEST(TimelineRig, AddMultipleAddsEmptyFramesAfterTheCurrentOne) {
+TEST(TimelineRig, AddMultipleAddsFrames) {
     ControllerRig rig;
     QMenu* menu = qobject_cast<QToolButton*>(rig.panel.button(QStringLiteral("timelineFrameMenu")))->menu();
     const QList<QAction*> items = menu->actions();
@@ -3633,7 +3633,7 @@ TEST(TimelineRig, AddMultipleAddsEmptyFramesAfterTheCurrentOne) {
 // button that shows the rate and the range; its menu holds fields of its own beside their names. It folds at the width of the row
 // with them in it, worked out from its parts, so at every UI size, and they come back once that fits again, however the width
 // jumps. The narrowest timeline keeps them folded, its zoom gone.
-TEST(TimelineRig, ANarrowTimelineFoldsTheRateAndPlayRangeBehindOneButton) {
+TEST(TimelineRig, NarrowBarFolds) {
     test::applyTheme();  // the pictures as the window shows them
     ControllerRig rig;
     ASSERT_TRUE(rig.doc.newFrame());
@@ -3732,7 +3732,7 @@ TEST(TimelineRig, TheAddMultipleFramesDialog) {
 // Item 6: Shift+arrows move the selection's far edge from the frame clicked last, as a spreadsheet's do: the block between
 // grows and shrinks; Up and Down reach the drawn tracks above and below at the edge's beat. The playhead stays. They work while
 // the timeline was used last, though the canvas has the keyboard (decided 2026-12-15).
-TEST_F(TimelineUiTest, ShiftArrowsSelectABlockFromTheFrameClickedLast) {
+TEST_F(TimelineUiTest, ShiftArrowsSelectABlock) {
     showTimeline();
     frames(6);
     const EditResult<int> added = doc->addTrack();
@@ -3815,7 +3815,7 @@ void shiftKey(Qt::Key key) {
 // track shorter than the block (a new one has a frame) adds none past its end, and the frames already selected stay: the edge
 // keeps its beat as it crosses the tracks, so Shift+Down comes back to where it was. Before, the edge jumped to the short track's
 // last frame and the block widened back to it on every track.
-TEST_F(TimelineUiTest, ShiftUpAndDownSelectTheOverlappingFramesAboveAndBelow) {
+TEST_F(TimelineUiTest, ShiftUpDownSelectTracks) {
     showTimeline();
     frames(8);
     const EditResult<int> added = doc->addTrack();
@@ -3848,7 +3848,7 @@ TEST_F(TimelineUiTest, ShiftUpAndDownSelectTheOverlappingFramesAboveAndBelow) {
 // owner's steps (a frame, Shift+arrows, a click on another frame), a Ctrl click, a box, Ctrl+A, the playhead stepped off the
 // selection, an undo and another track made current each start the block again: from the frame clicked last, the box's corners,
 // the first and last frames, or else the frame the canvas shows.
-TEST_F(TimelineUiTest, ShiftArrowsGrowTheSelectionAsItIsNow) {
+TEST_F(TimelineUiTest, ShiftArrowsGrowCurrent) {
     showTimeline();
     frames(8);
     const EditResult<int> added = doc->addTrack();
@@ -3931,7 +3931,7 @@ TEST_F(TimelineUiTest, ShiftArrowsGrowTheSelectionAsItIsNow) {
 // Round 5, item 1: with the Move tool, an arrow on the canvas moves the layer, and with several frames selected the window
 // stops that key. Shift with an arrow is the frames' then (the timeline was used last), so it reaches them: it was stopped too,
 // from the second frame selected on.
-TEST_F(TimelineUiTest, ShiftArrowsReachTheFramesWithTheMoveToolOnTheCanvas) {
+TEST_F(TimelineUiTest, ShiftArrowsWithMoveTool) {
     showTimeline();
     frames(6);
     const EditResult<int> added = doc->addTrack();
@@ -3958,7 +3958,7 @@ TEST_F(TimelineUiTest, ShiftArrowsReachTheFramesWithTheMoveToolOnTheCanvas) {
 // The timeline's own frame commands act on the selected frames of every track, as the menus do (decided 2026-12-15): Frame ›
 // Duplicate, Delete, Hold …, Hold Always on each track's last frame, Shift+D and the Delete key; each in one undo step, the current
 // track and the playhead's frame staying as they were.
-TEST_F(TimelineUiTest, TheFrameCommandsActOnEveryTracksSelectedFrames) {
+TEST_F(TimelineUiTest, CommandsActOnAllTracks) {
     showTimeline();
     frames(4);
     const EditResult<int> added = doc->addTrack();
@@ -4041,7 +4041,7 @@ TEST_F(TimelineUiTest, TheFrameCommandsActOnEveryTracksSelectedFrames) {
 // On a new canvas, which has no animation yet, Duplicate Frame makes the second frame, whichever way it comes: Animation › Duplicate
 // Frame with the timeline hidden and shown, the timeline's Frame › Duplicate and Shift+D with the timeline used last. The last two
 // said "There is no such frame." before: they look for the chosen frames on every track before the first track was made.
-TEST_F(TimelineUiTest, DuplicateFrameOnANewCanvasMakesTheSecondFrame) {
+TEST_F(TimelineUiTest, DuplicateOnNewCanvas) {
     QStringList refusals;
     QObject::connect(window->animation(), &AnimationController::refused, [&](const QString& why) { refusals << why; });
     const auto newCanvas = [&] {
@@ -4088,7 +4088,7 @@ TEST_F(TimelineUiTest, DuplicateFrameOnANewCanvasMakesTheSecondFrame) {
 // A timeline narrower than twice the track headers' width folds them to a strip of each track's colour and initial, instead of
 // hiding them; » opens the full headers over the lanes, and » again, Esc or a press elsewhere closes them. A chip makes its track
 // the current one.
-TEST(TimelineFoldedHeaders, ANarrowTimelineFoldsTheHeadersToAStripThatOpensOverTheLanes) {
+TEST(TimelineFoldedHeaders, NarrowHeadersFold) {
     ControllerRig rig;
     Document& doc = rig.doc;
     ASSERT_TRUE(doc.newFrame());
@@ -4191,7 +4191,7 @@ TEST(TimelineFoldedHeaders, ANarrowTimelineFoldsTheHeadersToAStripThatOpensOverT
 
 // With the timeline holding the keyboard, Left and Right step a frame back and forward, as , and . do; the lanes don't scroll
 // with them. Shift with them still moves the selection's edge, and on the canvas they are its own.
-TEST_F(TimelineUiTest, LeftAndRightStepFramesWhileTheTimelineHasTheKeyboard) {
+TEST_F(TimelineUiTest, LeftRightStepFrames) {
     showTimeline();
     frames(4);
     click(strip(), strip()->cellRect(1).center());
@@ -4237,7 +4237,7 @@ TEST_F(TimelineUiTest, LeftAndRightStepFramesWhileTheTimelineHasTheKeyboard) {
 
 // In the window: the headers opened over the lanes leave the rest of the window's wheel alone (Ctrl+wheel over the canvas doesn't
 // zoom the timeline), and widening the timeline while they are open closes them and puts them back beside the lanes.
-TEST_F(TimelineUiTest, TheHeadersOpenOverTheLanesLeaveTheWindowsWheelAlone) {
+TEST_F(TimelineUiTest, OpenHeadersLeaveWheel) {
     showTimeline();
     window->resize(test::px(800), window->height());  // a narrow window
     settle();

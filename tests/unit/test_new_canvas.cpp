@@ -100,7 +100,7 @@ TEST(NewCanvas, PresetsGiveTheirPixelSizes) {
     }
 }
 
-TEST(NewCanvas, MillimetresRoundToTheNearestPixelNotDown) {
+TEST(NewCanvas, MillimetresRoundNearest) {
     EXPECT_EQ(toPixels(182, SizeUnit::Millimeters, 300), 2150);
     EXPECT_EQ(toPixels(297, SizeUnit::Millimeters, 300), 3508);
     EXPECT_EQ(toPixels(182, SizeUnit::Millimeters, 350), 2508);
@@ -112,7 +112,7 @@ TEST(NewCanvas, MillimetresRoundToTheNearestPixelNotDown) {
     EXPECT_EQ(toPixels(10.4, SizeUnit::Pixels, 300), 10);
 }
 
-TEST(NewCanvas, PixelSizeStaysWithinWhatDoodleboldOpens) {
+TEST(NewCanvas, PixelSizeStaysOpenable) {
     EXPECT_EQ(toPixels(0, SizeUnit::Pixels, 72), 1);
     EXPECT_EQ(toPixels(-5, SizeUnit::Millimeters, 72), 1);
     EXPECT_EQ(toPixels(1e9, SizeUnit::Pixels, 72), kMaxCanvasSide);
@@ -131,7 +131,7 @@ TEST(NewCanvas, PixelSizeStaysWithinWhatDoodleboldOpens) {
     EXPECT_FALSE(m.limited());
 }
 
-TEST(NewCanvas, AResolutionThatTakesAPrintingSizeBeyondTheLimitSaysSo) {
+TEST(NewCanvas, OverLimitResolutionSaysSo) {
     NewCanvasModel m;
     m.setSizeUnit(SizeUnit::Inches);
     m.setWidth(10);
@@ -144,7 +144,7 @@ TEST(NewCanvas, AResolutionThatTakesAPrintingSizeBeyondTheLimitSaysSo) {
     EXPECT_TRUE(m.limited());
 }
 
-TEST(NewCanvas, SwitchingTheResolutionUnitConvertsTheValueAndKeepsThePixels) {
+TEST(NewCanvas, UnitSwitchKeepsPixels) {
     NewCanvasModel m = a4At350();
     const QString pixels = m.pixelsText();
     m.setResolutionUnit(ResolutionUnit::PerCentimeter);
@@ -159,7 +159,7 @@ TEST(NewCanvas, SwitchingTheResolutionUnitConvertsTheValueAndKeepsThePixels) {
     EXPECT_NEAR(m.resolutionPpi(), 254.0, 1e-9);
 }
 
-TEST(NewCanvas, ChangingTheResolutionOfAPhysicalSizeKeepsThePrintingSize) {
+TEST(NewCanvas, ResolutionKeepsPrintSize) {
     NewCanvasModel m = a4At350();
     m.setResolutionValue(300);
     EXPECT_EQ(m.pixelsText(), QStringLiteral("2480 × 3508"));
@@ -196,7 +196,7 @@ TEST(NewCanvas, EditingAnyFieldResetsThePresetCombo) {
     EXPECT_EQ(m.activePreset(), 6);
 }
 
-TEST(NewCanvas, ASelectedPresetLeavesTheBackgroundAloneUnlessItHasOne) {
+TEST(NewCanvas, PresetKeepsBackground) {
     NewCanvasModel m;
     m.setBackground(CanvasBackground{BackgroundMode::TransparencyDarkChecker});
     m.applyPreset(defaultCanvasPresets()[0], 0);
@@ -237,7 +237,7 @@ TEST(NewCanvas, DamagedPresetSettingsAreRefused) {
     EXPECT_TRUE(presetsFromJson(QJsonArray{}).has_value());
 }
 
-TEST(NewCanvas, RememberedValuesRoundTripAndFallBackPerField) {
+TEST(NewCanvas, RememberedValuesRoundTrip) {
     NewCanvasValues v;
     v.pixels = QSize(2150, 3035);
     v.resolution = 300;
@@ -259,7 +259,7 @@ TEST(NewCanvas, RememberedValuesRoundTripAndFallBackPerField) {
     EXPECT_EQ(newCanvasValuesFromJson({}), NewCanvasValues{});
 }
 
-TEST(NewCanvas, UnitAndResolutionLabelsAreTheExpectedOnes) {
+TEST(NewCanvas, LabelsMatch) {
     EXPECT_EQ(sizeUnitLabel(SizeUnit::Pixels), QStringLiteral("pixels"));
     EXPECT_EQ(sizeUnitLabel(SizeUnit::Inches), QStringLiteral("inches"));
     EXPECT_EQ(sizeUnitLabel(SizeUnit::Centimeters), QStringLiteral("cm"));

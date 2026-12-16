@@ -167,7 +167,7 @@ TEST(DoodleFormat, AnEmptyDocumentRoundTrips) {
     EXPECT_FALSE(loaded.value().content.state.selection.has_value());
 }
 
-TEST(DoodleFormat, FoldersNestedDeeperThanTenLevelsAreRefused) {
+TEST(DoodleFormat, DeepFoldersRefused) {
     const auto nested = [](int levels) {
         DocumentContent c;
         LayerStack& s = c.state.layers;
@@ -195,7 +195,7 @@ TEST(DoodleFormat, DocumentSurvivesSaveAndOpen) {
 }
 
 // A layer keeps its pixels past the canvas edge, and Select Layer Region took those too: the file then didn't open.
-TEST(DoodleFormat, ASelectionFromALayerPastTheEdgeSavesAndOpens) {
+TEST(DoodleFormat, EdgeSelectionRoundTrips) {
     Document doc(QSize(200, 100), Qt::white);
     ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::red).ok());
     ASSERT_TRUE(doc.moveLayerExactly(doc.currentLayerId(), transform::Turn::None, QPoint(-150, 0)).ok());
@@ -258,7 +258,7 @@ TEST(DoodleFormat, NotOurFiles) {
     EXPECT_EQ(parse(QByteArray("\x89PNG\r\n\x1a\n", 8)).error().kind, FileError::Kind::NotADoodleFile);
 }
 
-TEST(DoodleFormat, EveryOtherVersionIsRefusedWithThePlainError) {
+TEST(DoodleFormat, OtherVersionsRefused) {
     const QByteArray good = saved(richContent());
     EXPECT_EQ(quint8(good[8]), DoodleFormat::kVersion);
     EXPECT_TRUE(parse(good).ok());
@@ -311,7 +311,7 @@ TEST(DoodleFormat, DataAfterTheEndIsAnError) {
     EXPECT_EQ(r.error().kind, FileError::Kind::Corrupt);
 }
 
-TEST(DoodleFormat, WellFormedButImpossibleContentIsRefused) {
+TEST(DoodleFormat, ImpossibleContentRefused) {
     const QByteArray file = saved(richContent());
     const std::vector<Chunk> good = chunksOf(file);
     ASSERT_GE(good.size(), 5u);
@@ -454,7 +454,7 @@ TEST(DoodleFormat, WellFormedButImpossibleContentIsRefused) {
     }
 }
 
-TEST(DoodleFormat, ChunkLengthBeyondTheFileIsTruncation) {
+TEST(DoodleFormat, LongChunkIsTruncation) {
     QByteArray file = saved(richContent());
     // First chunk's length field (offset 12 + 4) set to nearly 3 GiB: must stop at the end of the file, not allocate.
     file[12 + 4 + 3] = 0x7f;

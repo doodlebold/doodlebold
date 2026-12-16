@@ -258,7 +258,7 @@ TEST(StrokeRecording, ReadsTiltWhenTheLogHasIt) {
     EXPECT_DOUBLE_EQ(strokes[0].samples[1].tiltX, 0.0);
 }
 
-TEST(StrokeRecording, LeavesOutHoverMouseAndUnfinishedStrokes) {
+TEST(StrokeRecording, SkipsHoverAndUnfinished) {
     const auto strokes = parseRecording(R"({"e":"move","t":1,"x":1,"y":2,"p":0,"kind":1}
 {"e":"press","t":2,"x":1,"y":2,"p":1,"kind":0}
 {"e":"release","t":3,"x":1,"y":2,"p":0,"kind":0}
@@ -289,7 +289,7 @@ TEST(StrokeRecording, ResamplingGivesTheAskedForRate) {
     EXPECT_NEAR(result.samples[50].pos.x(), 50.0, 1e-6);
 }
 
-TEST(StrokeRecording, ResamplingCopesWithSamplesAtTheSameTime) {
+TEST(StrokeRecording, ResamplingTakesSameTimes) {
     RecordedStroke stroke;
     InputSample a;
     a.timestampMs = 5;
@@ -361,7 +361,7 @@ TEST(StrokeReplay, AnEmptyTileHashesLikeNoTile) {
     EXPECT_EQ(pixelHash(image), empty);
 }
 
-TEST(PaintTimer, AFrameCountsFromTheOldestEventItShows) {
+TEST(PaintTimer, FrameCountsFromOldest) {
     PaintTimer timer;
     timer.eventReceived(1000);
     timer.pixelsChanged();
@@ -374,7 +374,7 @@ TEST(PaintTimer, AFrameCountsFromTheOldestEventItShows) {
     EXPECT_EQ(summary.worstUs, 5000);
 }
 
-TEST(PaintTimer, AnEventThatChangedNothingDoesNotWait) {
+TEST(PaintTimer, NoChangeDoesNotWait) {
     PaintTimer timer;
     timer.eventReceived(0);
     timer.eventReceived(5000);
@@ -383,7 +383,7 @@ TEST(PaintTimer, AnEventThatChangedNothingDoesNotWait) {
     EXPECT_EQ(timer.takeSummary().worstUs, 1000) << "the pen held still until 5 ms";
 }
 
-TEST(PaintTimer, AnEventWithNoChangeAndNoFrameCountsOnlyAsAnEvent) {
+TEST(PaintTimer, BareEventCountsOnce) {
     PaintTimer timer;
     timer.eventReceived(0);
     timer.frameFinished(1000);
@@ -403,7 +403,7 @@ TEST(PaintTimer, ItTimesDrawingAFrameOnItsOwn) {
     EXPECT_EQ(summary.drawMedianUs, 300);
 }
 
-TEST(PaintTimer, ItTimesHandlingEventsAndSwappingFrames) {
+TEST(PaintTimer, TimesEventsAndSwaps) {
     PaintTimer timer;
     timer.eventHandled(300);
     timer.eventHandled(700);
@@ -415,7 +415,7 @@ TEST(PaintTimer, ItTimesHandlingEventsAndSwappingFrames) {
     EXPECT_EQ(summary.swapWorstUs, 1000);
 }
 
-TEST(PaintTimer, ABacklogIsHowLateAnEventIsAgainstTheStrokesQuickest) {
+TEST(PaintTimer, BacklogIsLateness) {
     PaintTimer timer;
     timer.eventStamped(1000, 5000000);  // the two clocks start apart, which doesn't matter
     timer.eventStamped(1008, 5008000);
@@ -433,7 +433,7 @@ TEST(PaintTimer, ItTracksHowOldTheInkIs) {
     EXPECT_EQ(summary.inkMedianUs, 2000);
 }
 
-TEST(PaintTimer, ItFindsTheLongestStallOfTheMainThread) {
+TEST(PaintTimer, FindsLongestStall) {
     PaintTimer timer;
     timer.mainThreadTick(1000);
     timer.mainThreadTick(6000);
@@ -442,7 +442,7 @@ TEST(PaintTimer, ItFindsTheLongestStallOfTheMainThread) {
     EXPECT_EQ(timer.takeSummary().mainStallWorstUs, 84000);
 }
 
-TEST(PaintTimer, ItKeepsTheLongestStallAfterALiftForTheNextStroke) {
+TEST(PaintTimer, KeepsStallAfterLift) {
     PaintTimer timer;
     timer.mainThreadTick(0);
     timer.mainThreadTick(50000);  // before the lift: not after it

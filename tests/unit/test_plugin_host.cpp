@@ -84,7 +84,7 @@ private:
 }
 
 // A plugin's crash ends its helper, not Doodlebold: the call fails, and the next one starts a helper again.
-TEST(PluginHost, APluginThatCrashesFailsTheCallAndDoodleboldGoesOn) {
+TEST(PluginHost, CrashFailsTheCall) {
     const auto registry = registryWith("crash");
     QTemporaryDir dir;
     const QString path = fileWith(dir, "anything");
@@ -100,7 +100,7 @@ TEST(PluginHost, APluginThatCrashesFailsTheCallAndDoodleboldGoesOn) {
 
 // A Doodlebold just updated starts its own helper while one of the version before still runs: Windows doesn't let a running
 // program's file be replaced.
-TEST(PluginHost, AChangedHelperStartsWhileTheOneBeforeStillRuns) {
+TEST(PluginHost, NewHelperStartsBeside) {
     const auto before = registryWith("hang");  // its helper waits for a call
     const QString helper = io::PluginHost::helperPath();
     QTemporaryDir dir;
@@ -116,7 +116,7 @@ TEST(PluginHost, AChangedHelperStartsWhileTheOneBeforeStillRuns) {
 }
 
 // Nothing is stopped without asking: the user is asked after the hang time, Wait waits as long again, and Stop ends it.
-TEST(PluginHost, AHangingPluginIsStoppedOnlyWhenTheUserSaysSo) {
+TEST(PluginHost, HangStopsWhenAsked) {
     const auto registry = registryWith("hang");
     QTemporaryDir dir;
     const HangAnswers answers({true, false});
@@ -128,7 +128,7 @@ TEST(PluginHost, AHangingPluginIsStoppedOnlyWhenTheUserSaysSo) {
 }
 
 // A plugin can hang as it loads too, where Doodlebold waits for its description.
-TEST(PluginHost, APluginHangingAsItLoadsIsStoppedWhenTheUserSaysSo) {
+TEST(PluginHost, LoadHangStopsWhenAsked) {
     const HangAnswers answers({false});
     FormatRegistry registry;
     const auto report = io::loadFormatPlugins(registry, {pluginFolder("hang_on_load")}, allowAll);
@@ -138,7 +138,7 @@ TEST(PluginHost, APluginHangingAsItLoadsIsStoppedWhenTheUserSaysSo) {
 }
 
 // A file is sent whole before the plugin reads it: a helper that takes none of it is one that sends nothing.
-TEST(PluginHost, AHelperThatDoesntTakeTheFileIsStoppedWhenTheUserSaysSo) {
+TEST(PluginHost, StuckHelperStopsWhenAsked) {
     const HangAnswers answers({false});
     const QDir folder(pluginFolder("hang_on_load"));
     const QStringList files = folder.entryList({QStringLiteral("*.dll"), QStringLiteral("*.so")}, QDir::Files);
@@ -158,7 +158,7 @@ TEST(PluginHost, AHelperThatDoesntTakeTheFileIsStoppedWhenTheUserSaysSo) {
 }
 
 // What breaks the messages is no reason to wait for the helper to end: it may never do so.
-TEST(PluginHost, APluginThatBreaksTheMessagesAndRunsOnFailsTheCall) {
+TEST(PluginHost, BadMessagesFailTheCall) {
     const auto registry = registryWith("babble");
     QTemporaryDir dir;
     const auto loaded = io::loadFile(fileWith(dir, "anything"), *registry);
@@ -190,7 +190,7 @@ TEST(PluginHost, APluginCantOpenTheUsersFiles) {
 
 namespace {
 
-// Set for this program started again as the Doodlebold a helper outlives (AHelperStuckInALoopEndsWithDoodlebold).
+// Set for this program started again as the Doodlebold a helper outlives (LoopingHelperEndsWithUs).
 const char* const kHelperParentVariable = "DOODLEBOLD_TEST_HELPER_PARENT";
 // How long that Doodlebold may take to start its helper and have the plugin in its loop, in ms: generous for the sanitizer builds.
 constexpr int kParentReadyMs = 60000;
@@ -264,7 +264,7 @@ bool goneWithin(qint64 pid, int ms) {
 
 namespace {
 
-// The Doodlebold of AHelperStuckInALoopEndsWithDoodlebold, when this program is started again as it (kHelperParentVariable): a
+// The Doodlebold of LoopingHelperEndsWithUs, when this program is started again as it (kHelperParentVariable): a
 // plugin's read stuck in its loop, then it waits to be ended. Set up before any test, it never lets one run. Not a test of its own,
 // so no other run lists it, skipped.
 class StandInDoodlebold : public testing::Environment {
@@ -287,12 +287,12 @@ public:
 [[maybe_unused]] testing::Environment* const kStandIn = testing::AddGlobalTestEnvironment(new StandInDoodlebold);
 
 // The test the stand-in is started with: gtest sets its environments up only when a test is to run. Any one would do.
-const char* const kStandInFilter = "--gtest_filter=PluginHost.AHelperOutlivesTheThreadThatStartedIt";
+const char* const kStandInFilter = "--gtest_filter=PluginHost.HelperOutlivesItsThread";
 
 }
 
 // A helper stuck in a plugin's loop ends with Doodlebold, even when Doodlebold is killed: it doesn't run on by itself.
-TEST(PluginHost, AHelperStuckInALoopEndsWithDoodlebold) {
+TEST(PluginHost, LoopingHelperEndsWithUs) {
     QProcess doodlebold;
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QString::fromLatin1(kHelperParentVariable), QStringLiteral("1"));
@@ -311,7 +311,7 @@ TEST(PluginHost, AHelperStuckInALoopEndsWithDoodlebold) {
 }
 
 // A helper ends with Doodlebold, not with the thread that started it: the threads that ask for one come and go.
-TEST(PluginHost, AHelperOutlivesTheThreadThatStartedIt) {
+TEST(PluginHost, HelperOutlivesItsThread) {
     const QDir folder(pluginFolder("crash"));
     const QStringList files = folder.entryList({QStringLiteral("*.dll"), QStringLiteral("*.so")}, QDir::Files);
     ASSERT_EQ(files.size(), 1);
