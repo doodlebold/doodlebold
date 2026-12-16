@@ -18,10 +18,13 @@ constexpr std::int64_t kGiveBackFrom = std::int64_t(1) << 30;
 
 // The Pencil's line narrows to a point where the pen lifted as its pressure falls to 0, and every
 // other tool the engine paints ends the same way, its pressure easing out through the smoothing. The Marker's
-// pressure also falls a little slower than it rises.
+// pressure also falls a little slower than it rises. The Pixel Art Pen's width, with its size pressure on, steps in whole pixels at
+// the pen's own pressure (StampTip::wholePixels), with no taper at either end.
 StrokeSmoother::Ends strokeEndsFor(const BrushSettings& settings) {
     if (!RebuiltStroke::canPaint(settings))
         return {};
+    if (settings.tool == ToolType::PixelArtPen && settings.pressureSize)
+        return {false, true};
     return {true};
 }
 

@@ -138,7 +138,9 @@ InputSample StrokeSmoother::smoothed(const InputSample& sample) {
     out.pos = QPointF(m_out.x, m_out.y);
     out.pressure = m_out.pressure;
     ++m_eventsSoFar;
-    if (sensesPressureFrom(sample))
+    if (m_ends.pressureAsGiven)
+        out.pressure = sample.pressure;
+    else if (sensesPressureFrom(sample))
         out.pressure *= startEase();
     return out;
 }

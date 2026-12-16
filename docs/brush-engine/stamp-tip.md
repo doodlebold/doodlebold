@@ -31,6 +31,24 @@ dash and keeps the resting taps as they were; 1.5 is the middle.
 - 0 moves the 1500 px Pencil's last bits when samples go one or nine at a time;
 - 2 paints the same.
 
+## The Pixel Art Pen's whole-pixel widths
+
+With its size pressure on, the Pixel Art Pen's width is the size times the pressure's share, to the nearest whole pixel, halves up
+(`StampTip::wholePixels`). Min Size and the Size sensitivity come in through that share, as on the other pens, and a width of 0
+lays nothing, not even the pixel under the pen. The Stabilizer smooths the pen's place but leaves its pressure as given
+(`StrokeSmoother::Ends::pressureAsGiven`), so a tap is as wide as the pen pressed. With the button off nothing here applies.
+
+### `kEvenWidthShift`
+
+**What it does.** In px: a stamp of an even whole-pixel width sits this far right of the pen and this far down. A pen on a pixel's
+centre then puts the disc on that pixel's corner, so it covers its own width of whole pixels across, as an odd width does centred:
+8 px is 8 × 8 with its corners cut, 52 pixels, not 9 wide.
+
+**How it was chosen.** Half a pixel is what puts an even disc on a corner. Right and down is the reference's: on its horizontal ramp
+each odd-to-even step adds a row below, and its even taps' boxes reach a pixel further right and down than up and left. With it, the
+reference's ramp strokes at 1, 3, 8 and 20 px, and 20 px at Min Size 50, step at the same pressures to within 0.002, and its taps at
+8 and 20 px are the same pixels.
+
 ## Skirts
 
 ### `kSkirtWidth`
