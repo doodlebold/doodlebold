@@ -439,7 +439,10 @@ void OptionsDialog::buildDetectedTabletSection(QVBoxLayout* page) {
 }
 
 void OptionsDialog::showDetectedTablet() {
-    const TabletInput::DetectedTablet found = TabletInput::detectTablet(QInputDevice::devices(), QGuiApplication::platformName());
+    showTablet(TabletInput::detectTablet(QInputDevice::devices(), QGuiApplication::platformName()));
+}
+
+void OptionsDialog::showTablet(const TabletInput::DetectedTablet& found) {
     m_tabletRows->setVisible(!found.tablet.isEmpty());
     m_noTablet->setVisible(found.tablet.isEmpty());
     m_tabletName->setText(found.tablet);

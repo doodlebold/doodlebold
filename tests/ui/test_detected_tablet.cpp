@@ -1,5 +1,7 @@
 #include "ScreenshotSupport.h"
 
+#include "core/input/TabletStats.h"
+#include "core/options/AppOptions.h"
 #include "core/tools/ToolBoxStore.h"
 #include "ui/MainWindow.h"
 #include "ui/OptionsDialog.h"
@@ -57,16 +59,20 @@ TEST(DetectedTablet, NothingIsShownWhileNoTabletIsListed) {
     EXPECT_TRUE(TabletInput::detectTablet(listOf({mouse.get()}), QStringLiteral("xcb")).tablet.isEmpty());
 }
 
-// X11 lists each end of the pen when Doodlebold starts, named by the Wacom driver after the tablet.
+// X11 lists each end of the pen and the tablet mouse when Doodlebold starts, all with pressure, named by the Wacom driver after
+// the tablet.
 TEST(DetectedTablet, X11NamesTheTabletInItsPensNames) {
     const auto stylus = device(QStringLiteral("Wacom Intuos Pro M Pen stylus"), Type::Stylus, Pointer::Pen,
                                Cap::Pressure | Cap::XTilt | Cap::YTilt | Cap::MouseEmulation);
     const auto eraser = device(QStringLiteral("Wacom Intuos Pro M Pen eraser"), Type::Stylus, Pointer::Eraser,
                                Cap::Pressure | Cap::XTilt | Cap::YTilt | Cap::MouseEmulation);
-    const auto found = TabletInput::detectTablet(listOf({eraser.get(), stylus.get()}), QStringLiteral("xcb"));
+    const auto cursor =
+        device(QStringLiteral("Wacom Intuos Pro M Pen cursor"), Type::Stylus, Pointer::Cursor, Cap::Pressure | Cap::MouseEmulation);
+    const auto found = TabletInput::detectTablet(listOf({cursor.get(), eraser.get(), stylus.get()}), QStringLiteral("xcb"));
     EXPECT_EQ(found.tablet, QStringLiteral("Wacom Intuos Pro M Pen"));
-    EXPECT_EQ(found.pen, QStringLiteral("Pen · pressure, tilt, eraser end"));
+    EXPECT_EQ(found.pen, QStringLiteral("Pen · pressure, tilt, eraser end")) << "the pen, not the tablet mouse listed first";
     EXPECT_EQ(found.connection, QStringLiteral("X11 input (XInput 2)"));
+    EXPECT_EQ(TabletInput::detectTablet(listOf({cursor.get()}), QStringLiteral("xcb")).pen, QStringLiteral("Tablet mouse · pressure"));
 }
 
 // Wayland lists the tablet itself at start, with only a position, and each end of the pen once it has been used.
@@ -82,6 +88,12 @@ TEST(DetectedTablet, WaylandNamesTheTabletBeforeItsPenIsSeen) {
     found = TabletInput::detectTablet(listOf({tablet.get(), pen.get()}), QStringLiteral("wayland"));
     EXPECT_EQ(found.tablet, QStringLiteral("Wacom Intuos Pro M Pen"));
     EXPECT_EQ(found.pen, QStringLiteral("Pen · pressure, tilt, rotation"));
+
+    // Until the compositor names the tablet, Qt calls it "unknown", and its pen after it.
+    const auto unnamed = device(QStringLiteral("unknown"), Type::Stylus, Pointer::Pen, {});
+    const auto unnamedPen = device(QStringLiteral("unknown stylus"), Type::Stylus, Pointer::Pen, Cap::Pressure, unnamed.get());
+    EXPECT_EQ(TabletInput::detectTablet(listOf({unnamed.get(), unnamedPen.get()}), QStringLiteral("wayland")).tablet,
+              QStringLiteral("Pen tablet"));
 
     // With two tablets Qt names a pen only "tool": the tablet's own name is still listed.
     const auto tool = device(QStringLiteral("tool"), Type::Airbrush, Pointer::Pen, Cap::Pressure);
@@ -190,14 +202,33 @@ TEST_F(DetectedTabletSection, Screenshot) {
     const auto pen = device(QStringLiteral("Wacom Intuos Pro M Pen stylus"), Type::Stylus, Pointer::Pen,
                             Cap::Pressure | Cap::XTilt | Cap::YTilt, tablet.get());
     const auto eraser = device(QStringLiteral("Wacom Intuos Pro M Pen stylus"), Type::Stylus, Pointer::Eraser, Cap::Pressure, tablet.get());
-    const auto found = TabletInput::detectTablet(listOf({tablet.get(), pen.get(), eraser.get()}), QStringLiteral("wayland"));
     EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_pen_tablet_no_tablet")));
-    child<QLabel>("detectedTabletName")->setText(found.tablet);
-    child<QLabel>("detectedTabletPen")->setText(found.pen);
-    child<QLabel>("detectedTabletConnection")->setText(found.connection);
-    child<QWidget>("detectedTabletRows")->show();
-    child<QLabel>("noTabletHint")->hide();
+    dlg->showTablet(TabletInput::detectTablet(listOf({tablet.get(), pen.get(), eraser.get()}), QStringLiteral("wayland")));
     QCoreApplication::processEvents();
     EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_pen_tablet_wayland")));
     dlg->reject();
+}
+
+// A tablet listed fills the rows and hides the hint; a pen coming near or leaving works it out again from what Qt lists.
+TEST(DetectedTabletRows, ShowWhatIsListedAndFollowThePen) {
+    test::applyTheme();
+    OptionsDialog dlg(AppOptions::Values{});
+    TabletStats stats;
+    dlg.followTablet(&stats);
+    dlg.show();
+    QCoreApplication::processEvents();
+    auto* rows = dlg.findChild<QWidget*>(QStringLiteral("detectedTabletRows"));
+    auto* hint = dlg.findChild<QLabel*>(QStringLiteral("noTabletHint"));
+    ASSERT_TRUE(rows && hint);
+    const auto pen = device(QStringLiteral("wmpointer"), Type::Stylus, Pointer::Pen, Cap::Pressure | Cap::XTilt | Cap::YTilt);
+    dlg.showTablet(TabletInput::detectTablet(listOf({pen.get()}), QStringLiteral("windows")));
+    EXPECT_FALSE(rows->isHidden());  // hidden or not by the section itself: Options opens on another page
+    EXPECT_TRUE(hint->isHidden());
+    EXPECT_EQ(dlg.findChild<QLabel*>(QStringLiteral("detectedTabletName"))->text(), QStringLiteral("Pen tablet"));
+    EXPECT_EQ(dlg.findChild<QLabel*>(QStringLiteral("detectedTabletPen"))->text(), QStringLiteral("Pen · pressure, tilt"));
+    EXPECT_EQ(dlg.findChild<QLabel*>(QStringLiteral("detectedTabletConnection"))->text(), QStringLiteral("Windows Ink"));
+
+    stats.setProximity(true, {});  // the offscreen platform lists no tablet
+    EXPECT_TRUE(rows->isHidden());
+    EXPECT_FALSE(hint->isHidden());
 }

@@ -22,6 +22,9 @@ class BrushResourceLibrary;
 class KeysPage;
 class TabletStats;
 class ToolBox;
+namespace TabletInput {
+struct DetectedTablet;
+}
 
 class OptionsDialog : public QDialog {
     Q_OBJECT
@@ -42,6 +45,8 @@ public:
     // Options › Pen Tablet's Detected Tablet section shows again each time a pen comes near or leaves, and its button opens
     // Tablet Diagnostics on these readings; without them the button is off.
     void followTablet(TabletStats* stats);
+    // What the Detected Tablet section shows: what Qt lists, worked out again as a pen comes near or leaves.
+    void showTablet(const TabletInput::DetectedTablet& found);
     // The message after OK changed Options › View › UI size, which waits for the next start.
     static void tellUiSizeWaitsForARestart(QWidget* parent);
 

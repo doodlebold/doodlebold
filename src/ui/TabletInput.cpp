@@ -63,18 +63,22 @@ bool isOnATablet(const QInputDevice* dev) {
     return dev->type() == T::Stylus || dev->type() == T::Airbrush || dev->type() == T::Puck;
 }
 
-// A pen, airbrush or tablet mouse that has been used or listed. Qt Wayland lists the tablet itself as a stylus too, with nothing
-// but a position, so a pen is one that reads pressure (a tablet mouse reads none).
-bool isAPen(const QPointingDevice* dev) {
-    if (dev->pointerType() == QPointingDevice::PointerType::Eraser)
-        return false;
-    return dev->type() == QInputDevice::DeviceType::Puck || dev->capabilities().testFlag(QInputDevice::Capability::Pressure);
+// A pen's tip end (or an airbrush's) that has been used or listed. Qt Wayland lists the tablet itself as a pen too, with nothing
+// but a position, so a tip is one that reads pressure.
+bool isAPenTip(const QPointingDevice* dev) {
+    return dev->pointerType() == QPointingDevice::PointerType::Pen && dev->capabilities().testFlag(QInputDevice::Capability::Pressure);
 }
 
-// The names Qt gives a pen where the system names none: Windows Ink's, Wintab's, and Qt Wayland's for a pen when several tablets
-// are connected (macOS's is empty).
+// A tablet mouse (a puck or lens). X11 lists one with every Wacom tablet, with pressure too, so it is shown only when no pen is.
+bool isATabletMouse(const QPointingDevice* dev) {
+    return dev->type() == QInputDevice::DeviceType::Puck || dev->pointerType() == QPointingDevice::PointerType::Cursor;
+}
+
+// The names Qt gives where the system names none: Windows Ink's and Wintab's pen, Qt Wayland's pen when several tablets are
+// connected and its tablet until the compositor names it (macOS's pen is unnamed).
 bool isMadeUp(const QString& name) {
-    static const QStringList kMadeUp = {QStringLiteral("wmpointer"), QStringLiteral("wintab"), QStringLiteral("tool")};
+    static const QStringList kMadeUp = {QStringLiteral("wmpointer"), QStringLiteral("wintab"), QStringLiteral("tool"),
+                                        QStringLiteral("unknown")};
     return name.isEmpty() || kMadeUp.contains(name);
 }
 
@@ -229,13 +233,17 @@ DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QSt
         return {};
     const QPointingDevice* pen = nullptr;
     const QPointingDevice* eraser = nullptr;
+    const QPointingDevice* mouse = nullptr;
     for (const QPointingDevice* dev : listed) {
-        if (!pen && isAPen(dev))
+        if (!pen && isAPenTip(dev))
             pen = dev;
         if (!eraser && dev->pointerType() == QPointingDevice::PointerType::Eraser)
             eraser = dev;
+        if (!mouse && isATabletMouse(dev))
+            mouse = dev;
     }
-    const QPointingDevice* shown = pen ? pen : eraser;  // a pen used only by its eraser end so far
+    // The pen, else a pen used only by its eraser end so far, else a tablet mouse.
+    const QPointingDevice* shown = pen ? pen : eraser ? eraser : mouse;
     DetectedTablet found;
     found.tablet = tabletName(listed, shown);
     found.pen = shown ? penAbilities(shown, eraser != nullptr) : tr("Not seen yet: bring it near the tablet");
