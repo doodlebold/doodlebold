@@ -53,6 +53,12 @@ constexpr std::array<std::pair<double, double>, 8> kInsetByRadius{
 constexpr double kLeastSpacing = 0.25;
 // px: a pen that travels less than this has tapped (the Pencil's tip only).
 constexpr double kLongestTap = 1.5;
+// px: a whole-pixel tip (StampTip::wholePixels) is centred on the pixel under the pen, this far in from that pixel's top left
+// corner, so its tip at each width is the same whole pixels wherever in the pixel the pen is.
+constexpr double kToPixelCentre = 0.5;
+// px: an even whole-pixel width sits this far right of that pixel's centre and this far down, on its corner, so it covers its own
+// width of whole pixels across, as an odd width does centred.
+constexpr double kEvenWidthShift = 0.5;
 constexpr float kSolidDensity = 12.0f;  // 1 - exp(-12) rounds to full in 16 bits
 // log1pEight. From this x up, log(1 + x) is worked out from x alone; below it, from 1 + x, which is exact in double there, as a power of
 // 2 times a part from √½ to √2. It is the x where 1 + x is √½, so either way the series' s stays within (√2 - 1) / (√2 + 1) = 0.172.
@@ -576,7 +582,8 @@ struct StampLayer::Job {
 
 // Below the thinnest radius a stamp keeps that width and lays less, so a fine line keeps its mass.
 StampWalk::Walked StampWalk::stampAt(const Place& place) {
-    const double radius = radiusOf(place.shares.size * place.widthShare);
+    const int wholeWidth = m_tip.wholePixels ? wholePixelWidth(place.shares.size * place.widthShare) : 0;
+    const double radius = m_tip.wholePixels ? wholeWidth / 2.0 : radiusOf(place.shares.size * place.widthShare);
     const double drawn = std::max(radius, m_tip.thinnestRadius);
     const Outline outline = outlineOf(drawn);
     const double opacity = opacityAt(place, drawn);
@@ -585,6 +592,8 @@ StampWalk::Walked StampWalk::stampAt(const Place& place) {
                   drawn,
                   opacity};
     walked.stamp.hard = m_tip.hard;
+    if (m_tip.wholePixels)
+        walked.stamp.centre = wholePixelCentre(place.pos, wholeWidth);
     walked.stamp.profile = static_cast<std::int8_t>(m_tip.profile);
     if (m_tip.eachStampAlone) {  // the Marker's share, opacityAt's target before its ceiling takes the pressure's share again
         const double fade = std::clamp(radiusOf(place.shares.size) / m_tip.thinnestRadius, 0.0, 1.0);
@@ -627,6 +636,24 @@ double insetAt(double radius) {
     return kInsetByRadius.back().second;
 }
 
+}
+
+// A whole-pixel tip's width at this share of the size, px (StampTip::wholePixels): the size in whole pixels, never under one so the
+// finest pen marks the pixel under it, times the share, to the nearest whole pixel.
+int StampWalk::wholePixelWidth(double share) const {
+    const int full = std::max(1, static_cast<int>(std::round(2.0 * m_tip.radius)));
+    return static_cast<int>(std::round(full * share));
+}
+
+// Where a whole-pixel tip of this width lies for a pen here: on the centre of the pixel under the pen, or its corner if even.
+QPointF StampWalk::wholePixelCentre(QPointF pen, int width) const {
+    const QPointF centre(std::floor(pen.x()) + kToPixelCentre, std::floor(pen.y()) + kToPixelCentre);
+    return width % 2 == 0 ? centre + QPointF(kEvenWidthShift, kEvenWidthShift) : centre;
+}
+
+// A whole-pixel tip below one pixel lays no stamp at all, not even the pixel under the pen.
+bool StampWalk::laysNothingAt(const Place& place) const {
+    return m_tip.wholePixels && wholePixelWidth(place.shares.size * place.widthShare) <= 0;
 }
 
 // The outline can sit a little inside the radius, more on a wide stamp than a fine one, which keeps a hairline's mass.
@@ -1229,7 +1256,7 @@ std::vector<Stamp> StampWalk::endStamps() {
     if (m_waiting)
         walkTo(*m_waiting, nullptr);
     m_waiting.reset();
-    if (m_travelled <= 0.0 && m_tip.clickShare > 0.0)
+    if (m_travelled <= 0.0 && m_tip.clickShare > 0.0 && !laysNothingAt({m_landing.pos, m_peak, 1.0, m_peakPressure}))
         m_placed.push_back(clickStamp());
     else if (m_travelled < kLongestTap && !m_tip.tapIsWalked)
         return tapStamps();
@@ -1390,6 +1417,10 @@ void StampWalk::walkLine(const Place& from, const Place& to) {
         const double spacing = std::min(stampSpacing(m_tip.softSpacedWide ? walked.radius / (1.0 - m_tip.softInset) : walked.radius,
                                                      m_tip.spacingShare, m_tip.leastSpacing),
                                         m_tip.mostSpacing);
+        if (laysNothingAt(here)) {
+            at += spacing;
+            continue;
+        }
         const std::size_t filledFrom = m_placed.size();
         const int steps = fillIn(here, walked.opacity);
         if (m_tip.bristles)  // the stamps put in between take the hairs too

@@ -96,6 +96,12 @@ public:
     // composite with them in; or a scrub's previews (scrubTo). Only for showing: picking a colour or anything a tool reads uses projection().
     // A valid `area` brings only its tiles up to date (Projection::image).
     const QImage& displayImage(const QRect& area = QRect());
+    // The tree the canvas shows, and its composite, without a scrub's previews: the layers, with the onion skins and the faded
+    // tracks while there are any (animation_ops::displayStack). A Transform or Move session composites its own copy of the tree,
+    // so its preview keeps them (TransformSession). underlayKey() changes whenever the onion skins or a track's opacity do.
+    LayerStack displayLayers() const { return animation_ops::displayStack(m_state, m_onions); }
+    const QImage& layersDisplayImage(const QRect& area = QRect());
+    quint64 underlayKey() const { return m_underlayKey; }
     // The display for a view zoomed out by 2^level, when nothing underlays the layers (Projection::reducedImage).
     const QImage& reducedDisplayImage(int level, const QRect& area = QRect()) {
         return m_projection.reducedImage(m_state.layers, level, area);

@@ -424,7 +424,10 @@ TEST(BucketPlacement, OldTrayGetsTheBucket) {
     json.remove(QStringLiteral("bucketPlaced"));
     const auto loaded = toolBoxStateFromJson(json);
     ASSERT_TRUE(loaded.ok());
-    EXPECT_EQ(typesIn(loaded.value().groups[0]), typesIn(defaultToolBoxState().groups[0]));
+    // Where the default tools have it; a saved tray gets no other tool (the Selection Pen and Eraser are new trays' only).
+    EXPECT_EQ(typesIn(loaded.value().groups[0]),
+              (std::vector<ToolType>{ToolType::Pencil, ToolType::Brush, ToolType::WaterColor, ToolType::Marker, ToolType::Eraser,
+                                     ToolType::Bucket, ToolType::Smudge, ToolType::PixelArtPen, ToolType::Clone, ToolType::Blur}));
     EXPECT_EQ(loaded.value().current, (SlotRef{0, 9})) << "the current tool is still the Blur";
 }
 

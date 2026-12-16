@@ -143,7 +143,7 @@ TEST_F(ButtonTipsTest, ToolTrayToolsShowTheirKeys) {
     EXPECT_TRUE(bucket.contains(QStringLiteral("Bucket"))) << bucket.toStdString();
     EXPECT_FALSE(hasKeysLine(bucket)) << "the Bucket has no key until the user binds one";
     tipAtCell(3);
-    tipAtCell(10);  // the first empty cell
+    tipAtCell(12);  // the first empty cell, after the default tools
     for (int i = 0; i < 60 && QToolTip::isVisible(); ++i) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
         QThread::msleep(10);

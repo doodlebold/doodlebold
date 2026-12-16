@@ -86,6 +86,8 @@ public:
 
     bool selectionVisible() const { return m_selectionVisible; }
     void setSelectionVisible(bool visible);
+    // Whether a selection is drawn now (its ants and tint).
+    bool showsSelection() const { return m_selectionVisible && displayedSelection(); }
     bool beginTransform(std::optional<TransformMode> mode = std::nullopt);
     bool hasTransform() const;
     TransformSession* transformSession() const { return m_session.get(); }
@@ -230,6 +232,7 @@ private:
     bool beginTool(const InputSample& s, Qt::KeyboardModifiers mods, const QPointF& widgetPos);
     ToolPointer pointer(const InputSample& s, const QPointF& widgetPos, Qt::KeyboardModifiers mods) const;
     void endSession();
+    void prepareFloating();
     void pullSessionDirty();
     // The GPU draws a transform's lifted pixels from one texture of its box, so it can while the box fits in one.
     bool canFloat(const TransformSession& session) const;
@@ -366,6 +369,7 @@ private:
     bool m_altPicks = true;   // m_held.pick picks a colour
     bool m_ctrlMoves = true;  // m_held.move moves the selected layers
     bool m_selectionVisible = true;
+    bool m_hidingSelection = false;  // the tool hid the document's selection (CanvasTool::hidesSelection) when last asked
     Qt::KeyboardModifiers m_modifiers;
     bool m_penActive = false;
     bool m_overrideCursor = false;

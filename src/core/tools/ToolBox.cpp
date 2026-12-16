@@ -89,9 +89,11 @@ QString describe(ToolBoxError e) {
 ToolBoxState defaultToolBoxState() {
     ToolBoxState s;
     ToolGroup basic{tr("Basic"), {}};
-    // The Bucket sits where the Blur was, and the Blur comes after the Clone Stamp.
+    // The Bucket sits where the Blur was, and the Blur comes after the Clone Stamp. The Selection Pen and Eraser end the group,
+    // filling its fourth row; a tool box the user already has keeps its own tools.
     for (ToolType t : {ToolType::Pencil, ToolType::Brush, ToolType::WaterColor, ToolType::Marker, ToolType::Eraser, ToolType::Bucket,
-                       ToolType::Smudge, ToolType::PixelArtPen, ToolType::Clone, ToolType::Blur})
+                       ToolType::Smudge, ToolType::PixelArtPen, ToolType::Clone, ToolType::Blur, ToolType::SelectionPen,
+                       ToolType::SelectionEraser})
         basic.cells.emplace_back(makeSlot(t));
     normalizeGroup(basic);
     s.groups = {std::move(basic)};

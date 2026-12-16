@@ -488,12 +488,14 @@ void shapeSmudge(RoundTip& tip, const BrushSettings& settings) {
     tip.tapIsWalked = true;
 }
 
-// The Pixel Art Pen: a hard disc of the Size, every pixel whose centre is inside it laid whole and the pixel under the pen
-// always, so the finest pen marks one pixel. It ignores pressure and Density; its opacity is the Opacity setting times the colour's
-// alpha (paintFrom). Its stamps lay from the pen's first pixel, and a click is its one stamp.
+// The Pixel Art Pen: a hard disc of the Size in whole pixels, on the pixel under the pen (StampTip::wholePixels), every pixel whose
+// centre is inside it laid whole, so the finest pen marks one pixel and 8 px is 8 pixels across. With its size pressure on, its
+// width follows pressure in whole pixels, Min Size and the Size sensitivity as on the other pens, and a light touch at Min Size 0
+// lays nothing. It ignores Density and pressure on its opacity, which is the Opacity setting times the colour's alpha (paintFrom).
+// Its stamps lay from the pen's first pixel, and a click is its one stamp.
 void shapePixelArt(RoundTip& tip) {
     tip.hard = true;
-    tip.followsPressure = false;
+    tip.wholePixels = true;
     tip.densityFollowsPressure = false;
     tip.thinnestRadius = 0.0;  // drawn at its own radius however fine: the pixel under its centre is always laid
     tip.tapIsWalked = true;

@@ -21,7 +21,8 @@ The values have four figures: two put the C at the old S-7, gone now, twice as f
 **What they do.** Over a stroke's first events, until the places are all the pen's and one more, its pressure eases in a little
 more slowly than the average alone gives it: times (events so far / (the level's events + kStartEaseExtra))^kStartEase. So it
 starts at a fine point and widens over two or three events, as the reference's does. Levels 0 and 1 average one event and don't
-ease.
+ease. The Pixel Art Pen with its size pressure on doesn't either, nor average its pressure (`Ends::pressureAsGiven`): its widths
+are whole pixels at the pen's own pressure, and an eased start would shrink a tap at any level past 1.
 
 **How they were chosen.** Fitted to the reference's Pencil and Brush at levels 3 and 4 on the recorded C. Before, it was 0.6 over
 the level's events alone, fitted at levels 7, 11 and 15.

@@ -17,6 +17,9 @@ public:
     struct Ends {
         // The pen's lift is pressure 0 where it last was, and the catch-up averages it in, so the line narrows to a point there.
         bool liftAtZero = false;
+        // Each event keeps the pen's own pressure, neither averaged nor eased in from 0, while its place is still smoothed: the Pixel
+        // Art Pen's whole-pixel widths, so a tap is as wide as the pen pressed at any Stabilizer level.
+        bool pressureAsGiven = false;
     };
 
     explicit StrokeSmoother(int level = 0);
