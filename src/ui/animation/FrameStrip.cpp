@@ -196,6 +196,12 @@ bool trackHidden(const Animation& a, int track) {
     return track >= 0 && track < a.trackCount() && a.tracks[static_cast<std::size_t>(track)].hidden;
 }
 
+// Whether a cell this tall, px, has room for the pencil chip above the ×N chip's room (kBadgeBottom from its bottom), so the two
+// never meet. A shorter cell leaves the pencil out, with a hold or without; the current frame's outline still marks it.
+bool roomForPencil(int cellHeight) {
+    return cellHeight > FrameStrip::kPencilInset + FrameStrip::kPencilChip + kBadgeBottom;
+}
+
 }
 
 FrameStrip::FrameStrip(QWidget* parent) : QWidget(parent) {
@@ -1434,7 +1440,7 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
         p.setPen(QColor::fromRgba(kChipText));
         p.drawText(badge, Qt::AlignCenter, text);
     }
-    if (current && r.width() >= kBadgeLeastCell)
+    if (current && r.width() >= kBadgeLeastCell && roomForPencil(r.height()))
         paintPencilChip(p, r);
     if (current || selected || (shown && trackCount() > 1)) {
         p.setBrush(Qt::NoBrush);
@@ -1447,7 +1453,7 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
 }
 
 // The frame on the canvas: a pencil on a dark chip in its thumbnail's top-right corner, inside its outline, with one frame
-// selected or several. On a short cell (a small Height) it can cover the ×N chip of a hold; it is drawn over it.
+// selected or several, where the cell has room for it (roomForPencil).
 void FrameStrip::paintPencilChip(QPainter& p, const QRect& r) const {
     const QRect chip(r.right() - kPencilInset - kPencilChip + 1, r.top() + kPencilInset, kPencilChip, kPencilChip);
     p.setPen(Qt::NoPen);

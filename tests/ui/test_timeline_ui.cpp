@@ -4299,3 +4299,35 @@ TEST_F(TimelineUiTest, CurrentFrameShowsPencil) {
     EXPECT_LT(lightness(2), kMidGrey) << "alone selected";
     EXPECT_GT(lightness(3), kMidGrey);
 }
+
+// A cell too short for the pencil chip above a hold's ×N chip leaves the pencil out, with a hold or without; a tall one shows it.
+TEST_F(TimelineUiTest, ShortCellLeavesPencilOut) {
+    constexpr int kMidGrey = 128;  // lightness between the chip's dark ground and a blank frame's white thumbnail
+    constexpr int kThumbsWithinMs = 2000;
+    showTimeline();
+    frames(3);
+    ASSERT_TRUE(doc->goToFrame(1));
+    auto* height = panel()->findChild<QSlider*>(QStringLiteral("timelineTrackHeight"));
+    // Where the chip would be, left of its pencil, and frame 1's own thumbnail below that, in whichever cell is shown.
+    const auto lightness = [&](const QPoint& at) { return strip()->grab().toImage().pixelColor(at).lightness(); };
+    const auto inChip = [&] {
+        const QRect r = strip()->cellRect(1);
+        return QPoint(r.right() - FrameStrip::kPencilInset - FrameStrip::kPencilChip + test::px(2),
+                      r.top() + FrameStrip::kPencilInset + FrameStrip::kPencilChip / 2);
+    };
+    const auto thumbnailRead = [&] {
+        return waitFor(
+            [&] {
+                settle();
+                const QRect r = strip()->cellRect(1);
+                return lightness(QPoint(r.left() + r.width() / 4, r.center().y())) > kMidGrey;
+            },
+            kThumbsWithinMs);
+    };
+    height->setValue(height->minimum());
+    ASSERT_TRUE(thumbnailRead());
+    EXPECT_GT(lightness(inChip()), kMidGrey) << "no chip on a cell " << strip()->cellRect(1).height() << " px tall";
+    height->setValue(height->maximum());
+    ASSERT_TRUE(thumbnailRead());
+    EXPECT_LT(lightness(inChip()), kMidGrey) << "the chip on a cell " << strip()->cellRect(1).height() << " px tall";
+}
