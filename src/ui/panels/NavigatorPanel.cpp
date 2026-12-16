@@ -10,6 +10,7 @@
 #include "ui/Components.h"
 #include "ui/Theme.h"
 #include "ui/ValueBar.h"
+#include "ui/panels/ControlTips.h"
 
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
@@ -56,6 +57,10 @@ constexpr std::size_t kCatchUpTiles = 256;
 constexpr qint64 kCatchUpSliceMs = 4;
 constexpr Theme::PxF kViewOutlineWidth = Theme::kGlyphStroke;
 constexpr Theme::Px kLayoutSpacing = Theme::compact::kControlGap;
+// component metric: the Scale and Angle bars' least width. The rows' buttons keep their sizes and the bars give up the width, so
+// the Navigator column can be 214 px (90 % of the 238 it opened at, as asked on 2026-12-16). The Angle bar's own least width is
+// this; the Scale bar's (95) fits its label beside its widest value, and at 70 it shows the value alone, "Scale" in its tip.
+constexpr Theme::Px kViewBarLeast{70};
 
 QToolButton* makeButton(const QString& name, const QString& iconPath, const QString& tip, const QString& commandId, QWidget* parent) {
     auto* b = new QToolButton(parent);
@@ -349,6 +354,8 @@ NavigatorPanel::NavigatorPanel(QWidget* parent) : QWidget(parent) {
     m_zoomBar->setLabel(tr("Scale"));
     m_zoomBar->setRange(ViewNavigator::kMinZoom * 100.0, ViewNavigator::kMaxZoom * 100.0);
     m_zoomBar->setDecimals(1);
+    m_zoomBar->setMinimumWidth(kViewBarLeast);
+    control_tips::set({m_zoomBar}, tr("Scale"), tr("How far the canvas is zoomed in or out."));
     m_zoomBar->setSuffix(QStringLiteral("%"));
     m_zoomBar->setMapping([](double percent) { return zoomToSlider(percent / 100.0) / double(kSliderMax); },
                           [](double p) { return sliderToZoom(int(std::lround(p * kSliderMax))) * 100.0; });
@@ -376,6 +383,7 @@ NavigatorPanel::NavigatorPanel(QWidget* parent) : QWidget(parent) {
     m_angleBar->setLabel(tr("Angle"));
     m_angleBar->setRange(-180, 180);
     m_angleBar->setSuffix(QStringLiteral("°"));
+    m_angleBar->setMinimumWidth(kViewBarLeast);
     auto* angleLayout = new QHBoxLayout(m_angleRow);
     angleLayout->setContentsMargins(0, 0, 0, 0);
     angleLayout->setSpacing(kLayoutSpacing);

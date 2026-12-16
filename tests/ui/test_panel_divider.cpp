@@ -1,17 +1,27 @@
 #include "ScreenshotSupport.h"
+#include "core/brush/BrushSettings.h"
 #include "ui/ColumnDivider.h"
 #include "ui/MainWindow.h"
 #include "ui/PanelCard.h"
 #include "ui/Theme.h"
 #include "ui/panels/ColorPanel.h"
+#include "ui/panels/ToolPanel.h"
+#include "ui/panels/ToolParameters.h"
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QDockWidget>
+#include <QGridLayout>
 #include <QMouseEvent>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QToolButton>
 
 #include <gtest/gtest.h>
 
@@ -103,6 +113,81 @@ protected:
     std::unique_ptr<MainWindow> window;
 };
 
+}
+
+// px: how far a column's least width may come from its asked width at a UI size other than 100 %. Each part of its widest row
+// rounds to whole px on its own: at 75 % the Navigator column's least width comes 2 px over and the tools column's 3; at 100 and
+// 150 % neither does. The column opens at its asked width or its least width, whichever is wider.
+constexpr int kColumnRounding = 3;
+
+// 90 % of the 238 px it opened at, as asked on 2026-12-16: the Navigator and Layers column opens at 214 px, which is also as
+// narrow as it goes. The Scale and Angle bars gave up the width; every Layers control still fits inside the column.
+TEST_F(PanelDividerTest, NavigatorColumnIs214Wide) {
+    constexpr int kColumn = 214;
+    const int least = dock("navigatorDock")->minimumSizeHint().width();
+    EXPECT_NEAR(least, test::px(kColumn), kColumnRounding);
+    EXPECT_EQ(width("navigatorDock"), std::max(test::px(kColumn), least));
+    EXPECT_LE(dock("layersDock")->minimumSizeHint().width(), test::px(kColumn));
+    QDockWidget* layers = dock("layersDock");
+    for (QWidget* w : layers->findChildren<QWidget*>()) {
+        if (!w->isVisibleTo(layers) || !(qobject_cast<QAbstractButton*>(w) || qobject_cast<QComboBox*>(w)))
+            continue;
+        const QRect at(w->mapTo(layers, QPoint(0, 0)), w->size());
+        EXPECT_LE(at.right(), layers->width() - 1) << w->objectName().toStdString();
+    }
+}
+
+// 90 % of the 306 px it opened at, as asked on 2026-12-16 (mock part 9): the colour and tools column opens at 275 px, which is
+// also as narrow as it goes. The Shape buttons are 20 px with a 12 px disc, 2 px apart, still in one row; the label column is 81
+// px, and every label shown for any tool fits it (a wider one would widen the column). Reserve and Recall Settings are stacked,
+// so the Shape row sets the least width. The colour panel needs no scroll bar.
+TEST_F(PanelDividerTest, ToolsColumnIs275Wide) {
+    constexpr int kColumn = 275, kButton = 20, kIcon = 12, kButtonGap = 2, kLabels = 81;
+    const int least = dock("toolsDock")->minimumSizeHint().width();
+    EXPECT_NEAR(least, test::px(kColumn), kColumnRounding);
+    EXPECT_EQ(width("colorDock"), std::max(test::px(kColumn), least));
+
+    const QDockWidget* tools = dock("toolsDock");
+    std::vector<QToolButton*> shapes;
+    for (int i = 0; i < kEdgePresets; ++i)
+        shapes.push_back(tools->findChild<QToolButton*>(QStringLiteral("edgeButton%1").arg(i)));
+    for (std::size_t i = 0; i < shapes.size(); ++i) {
+        ASSERT_TRUE(shapes[i]);
+        EXPECT_EQ(shapes[i]->size(), QSize(test::px(kButton), test::px(kButton))) << i;
+        EXPECT_EQ(shapes[i]->iconSize(), QSize(test::px(kIcon), test::px(kIcon))) << i;
+        if (i > 0) {
+            EXPECT_EQ(shapes[i]->x() - (shapes[i - 1]->geometry().right() + 1), test::px(kButtonGap)) << i;
+            EXPECT_EQ(shapes[i]->y(), shapes[0]->y()) << "one row";
+        }
+    }
+    EXPECT_LE(shapes.back()->mapTo(tools, QPoint(shapes.back()->width(), 0)).x(), tools->width());
+
+    auto* parameters = window->findChild<ToolPanel*>()->parameters();
+    int labelColumns = 0;
+    for (const QGridLayout* grid : parameters->findChildren<QGridLayout*>())
+        for (int column = 0; column < std::min(grid->columnCount(), 2); ++column)
+            if (const int least = grid->columnMinimumWidth(column); least > 0) {
+                EXPECT_EQ(least, test::px(kLabels)) << "a label wider than the column, in column " << column;
+                ++labelColumns;
+            }
+    EXPECT_GT(labelColumns, 0);
+    EXPECT_EQ(parameters->minimumSizeHint().width(),
+              parameters->findChild<QWidget*>(QStringLiteral("edgeGroup"))->minimumSizeHint().width())
+        << "the Shape row sets the least width";
+
+    // Reserve Settings above Recall Settings, each the column's width, the comfortable row gap apart.
+    constexpr int kButtonsGap = 8;
+    const auto* reserve = parameters->findChild<QPushButton*>(QStringLiteral("reserveButton"));
+    const auto* recall = parameters->findChild<QPushButton*>(QStringLiteral("recallButton"));
+    ASSERT_TRUE(reserve && recall);
+    EXPECT_EQ(recall->y() - (reserve->geometry().bottom() + 1), test::px(kButtonsGap));
+    EXPECT_EQ(reserve->width(), parameters->width());
+    EXPECT_EQ(recall->width(), parameters->width());
+
+    for (const QScrollArea* scroll : dock("colorDock")->findChildren<QScrollArea*>()) {
+        EXPECT_FALSE(scroll->verticalScrollBar()->isVisible());
+        EXPECT_FALSE(scroll->horizontalScrollBar()->isVisible());
+    }
 }
 
 TEST_F(PanelDividerTest, DragRightWidensColumn) {

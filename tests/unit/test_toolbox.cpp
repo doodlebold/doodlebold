@@ -21,7 +21,7 @@ using doodlebold::test::SignalCounter;
 
 namespace {
 
-// The Bucket sits where the Blur was, and the Blur comes after the Clone Stamp; the Selection Pen and Eraser end the group.
+// The Bucket sits where the Blur was, and the Blur comes after the Clone; the Selection Pen and Eraser end the group.
 constexpr SlotRef kPencil{0, 0}, kBrush{0, 1}, kWater{0, 2}, kMarker{0, 3}, kEraser{0, 4}, kBucket{0, 5}, kPixelPen{0, 7}, kClone{0, 8},
     kBlur{0, 9}, kSelectionPen{0, 10}, kSelectionEraser{0, 11}, kFirstEmpty{0, 12};
 constexpr int kBasicTools = 12;
@@ -60,8 +60,8 @@ std::vector<QString> names(const ToolBox& t, int group) {
 TEST_F(ToolBoxTest, DefaultSetIsOneBasicGroup) {
     ASSERT_EQ(tools.groupCount(), 1);
     EXPECT_EQ(tools.group(0).name, "Basic");
-    EXPECT_EQ(names(tools, 0), (std::vector<QString>{"Pencil", "Brush", "Water Color", "Marker", "Eraser", "Bucket", "Smudge",
-                                                     "Pixel Art Pen", "Clone Stamp", "Blur", "Selection Pen", "Selection Eraser"}));
+    EXPECT_EQ(names(tools, 0), (std::vector<QString>{"Pencil", "Brush", "Water Color", "Marker", "Eraser", "Bucket", "Smudge", "Pixel Pen",
+                                                     "Clone", "Blur", "Selection Pen", "Selection Eraser"}));
     EXPECT_EQ(tools.slot(kBucket)->type(), ToolType::Bucket);
     EXPECT_EQ(tools.slot(kSelectionPen)->type(), ToolType::SelectionPen);
     EXPECT_EQ(tools.slot(kSelectionEraser)->type(), ToolType::SelectionEraser);
@@ -220,6 +220,28 @@ TEST_F(ToolBoxTest, DeleteFallsBackToAnotherTool) {
     for (int i = 0; i < kBasicTools; ++i)
         ASSERT_TRUE(tools.deleteSlot({0, i}).ok());
     EXPECT_EQ(tools.currentSlot(), spare(0));
+}
+
+// Names are at most 20 characters (ToolBox::kMaxNameLength): a longer one is cut, and Duplicate cuts the source's name so
+// "<name> copy" stays within 20. A name saved longer before stays until it is renamed.
+TEST_F(ToolBoxTest, NamesKeepToTwentyCharacters) {
+    ASSERT_TRUE(tools.renameSlot(kBrush, "My favourite inking pens").ok());
+    EXPECT_EQ(tools.slot(kBrush)->name, "My favourite inking") << "cut to 20, then the space after it";
+    const auto copy = tools.duplicateSlot(kBrush);
+    ASSERT_TRUE(copy.ok());
+    EXPECT_EQ(tools.slot(copy.value())->name, "My favourite in copy");
+    const auto shortCopy = tools.duplicateSlot(kPencil);
+    ASSERT_TRUE(shortCopy.ok());
+    EXPECT_EQ(tools.slot(shortCopy.value())->name, "Pencil copy");
+
+    ToolBoxState s = tools.state();
+    const QString saved = QStringLiteral("A name from before the limit");
+    s.groups[0].cells[std::size_t(kMarker.index)]->name = saved;
+    tools.setState(s);
+    EXPECT_EQ(tools.slot(kMarker)->name, saved);
+    const auto longCopy = tools.duplicateSlot(kMarker);
+    ASSERT_TRUE(longCopy.ok());
+    EXPECT_EQ(tools.slot(longCopy.value())->name, "A name from bef copy");
 }
 
 TEST_F(ToolBoxTest, Rename) {
@@ -392,6 +414,25 @@ TEST_F(ToolBoxTest, LaterGroupsMergeIntoTheFirst) {
     s.current = spare(1);  // an empty cell of the first group, where a moved tool lands
     tools.setState(s);
     EXPECT_EQ(tools.currentSlot(), kPencil) << "an empty current cell falls back to the first tool, not to a moved one";
+}
+
+// Clone Stamp became Clone and Pixel Art Pen became Pixel Pen on 2026-12-16. A saved tool still called by the old default name
+// takes the new one; a name the user chose, or the old name on another tool type, stays.
+TEST_F(ToolBoxTest, OldDefaultNamesAreRenamed) {
+    ToolBoxState s = defaultToolBoxState();
+    auto& cells = s.groups[0].cells;
+    cells[std::size_t(kClone.index)]->name = "Clone Stamp";
+    cells[std::size_t(kPixelPen.index)]->name = "Pixel Art Pen";
+    cells[std::size_t(kFirstEmpty.index)] = ToolSlot{"Clone Stamp", defaultSettings(ToolType::Pencil), std::nullopt, {}};
+    cells[std::size_t(kFirstEmpty.index) + 1] = ToolSlot{"Clone Stamp 2", defaultSettings(ToolType::Clone), std::nullopt, {}};
+    const auto loaded = toolBoxStateFromJson(toJson(s));
+    ASSERT_TRUE(loaded.ok());
+    tools.setState(loaded.value());
+
+    EXPECT_EQ(tools.slot(kClone)->name, "Clone");
+    EXPECT_EQ(tools.slot(kPixelPen)->name, "Pixel Pen");
+    EXPECT_EQ(tools.slot(spare(0))->name, "Clone Stamp") << "a Pencil the user named so";
+    EXPECT_EQ(tools.slot(spare(1))->name, "Clone Stamp 2") << "a name the user chose";
 }
 
 TEST_F(ToolBoxTest, JsonRoundTripKeepsEverything) {

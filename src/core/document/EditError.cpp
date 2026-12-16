@@ -28,7 +28,7 @@ QString describe(EditError e) {
     case EditError::MaskDisabled: return QCoreApplication::translate("EditError", "The layer mask is switched off.");
     case EditError::NoCloneSource: return QCoreApplication::translate("EditError", "Alt+click to set the clone source.");
     case EditError::CloneOnMask:
-        return QCoreApplication::translate("EditError", "The Clone Stamp does not paint layer masks. Select the layer instead.");
+        return QCoreApplication::translate("EditError", "The Clone does not paint layer masks. Select the layer instead.");
     case EditError::LastFrame: return QCoreApplication::translate("EditError", "An animation keeps at least one frame.");
     case EditError::NoSuchFrame: return QCoreApplication::translate("EditError", "There is no such frame.");
     case EditError::LastTrack: return QCoreApplication::translate("EditError", "An animation keeps at least one track.");

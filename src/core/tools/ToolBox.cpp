@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <utility>
 
@@ -89,7 +90,7 @@ QString describe(ToolBoxError e) {
 ToolBoxState defaultToolBoxState() {
     ToolBoxState s;
     ToolGroup basic{tr("Basic"), {}};
-    // The Bucket sits where the Blur was, and the Blur comes after the Clone Stamp. The Selection Pen and Eraser end the group,
+    // The Bucket sits where the Blur was, and the Blur comes after the Clone. The Selection Pen and Eraser end the group,
     // filling its fourth row; a tool box the user already has keeps its own tools.
     for (ToolType t : {ToolType::Pencil, ToolType::Brush, ToolType::WaterColor, ToolType::Marker, ToolType::Eraser, ToolType::Bucket,
                        ToolType::Smudge, ToolType::PixelArtPen, ToolType::Clone, ToolType::Blur, ToolType::SelectionPen,
@@ -146,6 +147,22 @@ void mergeGroups(ToolBoxState& s) {
                 cells.push_back(std::move(cell));
             }
     s.groups.resize(1);
+}
+
+// The names the Clone and the Pixel Pen had by default before 2026-12-16. A tool still called that is given the new name; a name
+// the user chose stays.
+struct OldDefaultName {
+    ToolType type;
+    const char* name;
+};
+constexpr std::array<OldDefaultName, 2> kOldDefaultNames = {{{ToolType::Clone, "Clone Stamp"}, {ToolType::PixelArtPen, "Pixel Art Pen"}}};
+
+void renameOldDefaults(ToolBoxState& s) {
+    for (ToolGroup& group : s.groups)
+        for (auto& cell : group.cells)
+            for (const OldDefaultName& old : kOldDefaultNames)
+                if (cell && cell->type() == old.type && cell->name == QLatin1String(old.name))
+                    cell->name = toolTypeName(old.type);
 }
 
 // Exchanges two cells' tools, and the current tool follows its own.
@@ -355,6 +372,8 @@ ToolResult<SlotRef> ToolBox::duplicateSlot(SlotRef ref) {
                                                                                        : ToolBoxError::NoSuchSlot);
     ToolSlot copy = *source;
     copy.name = tr("%1 copy").arg(source->name);
+    if (const qsizetype over = copy.name.size() - kMaxNameLength; over > 0)
+        copy.name = tr("%1 copy").arg(source->name.left(source->name.size() - over).trimmed());
     copy.key.clear();  // a key picks one tool
     ToolGroup& g = m_state.groups[std::size_t(ref.group)];
     // The tray always ends with an empty row, so an empty cell exists; search from the source, then from the start.
@@ -405,7 +424,7 @@ ToolResult<> ToolBox::renameSlot(SlotRef ref, const QString& name) {
     ToolSlot* s = slotMutable(ref);
     if (!s)
         return ToolResult<>::failure(ref.group >= 0 && ref.group < groupCount() ? ToolBoxError::SlotEmpty : ToolBoxError::NoSuchSlot);
-    const QString trimmed = name.trimmed();
+    const QString trimmed = name.trimmed().left(kMaxNameLength).trimmed();
     if (trimmed.isEmpty())
         return ToolResult<>::failure(ToolBoxError::InvalidName);
     if (trimmed == s->name)
@@ -528,6 +547,7 @@ void ToolBox::stepSize(int direction) {
 
 void ToolBox::setState(ToolBoxState state) {
     mergeGroups(state);
+    renameOldDefaults(state);
     // A state without tools gets the default tool set (into its first group, so custom group names survive).
     if (slotCount(state) == 0) {
         const ToolBoxState defaults = defaultToolBoxState();

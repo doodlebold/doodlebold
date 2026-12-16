@@ -7,9 +7,9 @@ A free, open-source painting program for Windows and Linux, made to behave simil
 ### 🖌️ Paint
 - 🖊️ **Brushes that mix colour**: Pencil, Brush, Water Color, Marker, Eraser, Blur and Smudge.<br>
   <img src="docs/readme/paint-mixing.gif" width="600" alt="The Marker pulled through blue, red and yellow paint, picking the colours up and mixing them along its strokes">
-- 👾 **Pixel Art Pen**: whole pixels with no soft edge, down to a single pixel, its size following pen pressure a pixel at a time
+- 👾 **Pixel Pen**: whole pixels with no soft edge, down to a single pixel, its size following pen pressure a pixel at a time
   if you turn it on.
-- 🧬 **Clone Stamp**: paints a copy of another part of the canvas; Alt+click picks where from.
+- 🧬 **Clone**: paints a copy of another part of the canvas; Alt+click picks where from.
 - 🪣 **Bucket**: fills the area you click, the inside of your lines or a colour, and can close small gaps in the lines.
 - 〰️ **Stabilizer**: multiple levels, to stabilize handshake.<br>
   <img src="docs/readme/stabilizer.gif" width="600" alt="The same shaky line drawn twice, jagged at Stabilizer 0 and smooth at 15, the level changing in the quick bar">

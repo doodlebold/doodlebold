@@ -16,6 +16,7 @@
 #include <QFontMetrics>
 #include <QHelpEvent>
 #include <QInputDialog>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -54,7 +55,7 @@ int gap() {
 }
 
 // The main window's command that selects a tool of this type (the keys N, V, C, E, A, S; C is shared by Water Color and the
-// Pixel Art Pen; the Clone Stamp's has no key until the user binds one; the other tools have no command), or none.
+// Pixel Pen; the Clone's has no key until the user binds one; the other tools have no command), or none.
 QString toolCommand(ToolType type) {
     switch (type) {
     case ToolType::Pencil: return QStringLiteral("tool.pencil");
@@ -343,10 +344,15 @@ void ToolTray::rename(SlotRef ref) {
     const ToolSlot* slot = m_tools->slot(ref);
     if (!slot)
         return;
-    bool accepted = false;
-    const QString name = QInputDialog::getText(this, tr("Rename Tool"), tr("Name:"), QLineEdit::Normal, slot->name, &accepted);
-    if (accepted)
-        report(m_tools->renameSlot(ref, name));
+    // QInputDialog::getText, with the field kept to the longest name a tool takes.
+    QInputDialog dialog(this);
+    dialog.setWindowTitle(tr("Rename Tool"));
+    dialog.setLabelText(tr("Name:"));
+    dialog.setTextValue(slot->name);
+    auto* field = dialog.findChild<QLineEdit*>();
+    field->setMaxLength(ToolBox::kMaxNameLength);
+    if (dialog.exec() == QDialog::Accepted)
+        report(m_tools->renameSlot(ref, field->text()));
 }
 
 // "Key Shortcut…", with the tool's own keys on the right as a menu shows a shortcut. They are only text after a tab, so the item

@@ -23,6 +23,7 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFontMetrics>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -58,7 +59,7 @@ using doodlebold::test::SignalCounter;
 
 namespace {
 
-// The Bucket sits where the Blur was, and the Blur comes after the Clone Stamp; the Selection Pen and Eraser end the group, and
+// The Bucket sits where the Blur was, and the Blur comes after the Clone; the Selection Pen and Eraser end the group, and
 // the first empty cell is kFirstEmpty, after the kBasicTools default tools.
 constexpr SlotRef kPencil{0, 0}, kBrush{0, 1}, kWater{0, 2}, kMarker{0, 3}, kEraser{0, 4}, kBucket{0, 5}, kSmudge{0, 6}, kClone{0, 8},
     kBlur{0, 9};
@@ -331,6 +332,25 @@ TEST_F(ToolPanelTest, MenuShowsTheToolsKey) {
     EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("tool_menu_key_shortcut")));
 }
 
+// Rename Tool's field stops taking letters at 20 (ToolBox::kMaxNameLength); the dialog is otherwise as it was.
+TEST_F(ToolPanelTest, RenameFieldTakesTwenty) {
+    std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(kBrush.index));
+    int maxLength = 0;
+    QTimer::singleShot(0, [&maxLength] {
+        auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        EXPECT_EQ(dialog->windowTitle(), QStringLiteral("Rename Tool"));
+        auto* field = dialog->findChild<QLineEdit*>();
+        maxLength = field->maxLength();
+        field->selectAll();
+        field->insert(QStringLiteral("My favourite inking pens"));  // as typed or pasted
+        dialog->accept();
+    });
+    action(*menu, "Rename…")->trigger();
+    EXPECT_EQ(maxLength, ToolBox::kMaxNameLength);
+    EXPECT_EQ(tools.slot(kBrush)->name, QStringLiteral("My favourite inking"));
+}
+
 TEST_F(ToolPanelTest, SlotMenuOffersOperations) {
     std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(1));
     EXPECT_EQ(texts(*menu), (QStringList{"Duplicate", "Delete", "Initialize Settings", "Rename…", "Key Shortcut…"}));
@@ -361,7 +381,7 @@ TEST_F(ToolPanelTest, DeleteIsDisabledOnTheLastTool) {
 TEST_F(ToolPanelTest, EmptyCellMenuCreatesEachToolType) {
     std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(kFirstEmpty));
     EXPECT_EQ(texts(*menu), (QStringList{"Create Tool", "Pencil", "Brush", "Water Color", "Marker", "Eraser", "Bucket", "Blur", "Smudge",
-                                         "Selection Pen", "Selection Eraser", "Pixel Art Pen", "Clone Stamp"}));
+                                         "Selection Pen", "Selection Eraser", "Pixel Pen", "Clone"}));
     EXPECT_FALSE(action(*menu, "Create Tool")->isEnabled());
 
     action(*menu, "Smudge")->trigger();
@@ -642,7 +662,7 @@ TEST_F(ToolPanelTest, CloneStampHasCloneGroup) {
     EXPECT_TRUE(child<QCheckBox>("cloneAlignedCheck")->isChecked());
     EXPECT_TRUE(child<QRadioButton>("cloneSampleRadio0")->isChecked());
 
-    EXPECT_EQ(tools.slot(kClone)->name, "Clone Stamp");
+    EXPECT_EQ(tools.slot(kClone)->name, "Clone");
     EXPECT_FALSE(toolTypeIcon(ToolType::Clone).isNull());
     EXPECT_FALSE(toolTypeIcon(ToolType::Clone).pixmap(16, 16).isNull());
     EXPECT_TRUE(test::saveScreenshot(panel->grab(), QStringLiteral("clone_stamp_panel")));
