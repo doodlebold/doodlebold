@@ -1,6 +1,7 @@
 #include "ui/panels/ToolTray.h"
 
 #include "core/options/AppOptions.h"
+#include "core/options/KeyTable.h"
 #include "ui/ButtonTips.h"
 #include "ui/Theme.h"
 #include "ui/panels/ToolIcons.h"
@@ -348,6 +349,16 @@ void ToolTray::rename(SlotRef ref) {
         report(m_tools->renameSlot(ref, name));
 }
 
+// "Key Shortcut…", with the tool's own keys on the right as a menu shows a shortcut. They are only text after a tab, so the item
+// doesn't take the key a second time.
+QString ToolTray::keyShortcutText(const QString& key) {
+    QStringList shown;
+    for (const QKeySequence& k : keysFromText(key))
+        shown << k.toString(QKeySequence::NativeText);
+    const QString item = tr("Key Shortcut…");
+    return shown.isEmpty() ? item : item + QLatin1Char('\t') + shown.join(QStringLiteral(", "));
+}
+
 QMenu* ToolTray::createContextMenu(int cell) {
     const SlotRef ref{group(), cell};
     auto* menu = new QMenu(this);
@@ -376,6 +387,7 @@ QMenu* ToolTray::createContextMenu(int cell) {
     menu->addAction(tr("Initialize Settings"), this, [this, ref] { report(m_tools->initializeSlot(ref)); });
     menu->addSeparator();
     menu->addAction(tr("Rename…"), this, [this, ref] { rename(ref); });
+    menu->addAction(keyShortcutText(m_tools->slot(ref)->key), this, [this, ref] { emit keyShortcutRequested(ref); });
     return menu;
 }
 

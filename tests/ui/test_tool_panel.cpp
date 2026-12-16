@@ -312,9 +312,25 @@ TEST_F(ToolPanelTest, DraggingReordersSlots) {
     EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Brush);
 }
 
+// Feedback (round 6): "right clicking an tool icon should show a "Key Shortcut" button that open the keys option dialog". The
+// tool's own key shows on the item's right, as text only, and choosing it asks for the tool's row (MainWindow opens Options).
+TEST_F(ToolPanelTest, MenuShowsTheToolsKey) {
+    ASSERT_TRUE(tools.setSlotKey(kBrush, QStringLiteral("Ctrl+K")).ok());
+    std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(kBrush.index));
+    QAction* item = menu->actions().back();
+    EXPECT_EQ(item->text(), QStringLiteral("Key Shortcut…\tCtrl+K"));
+    EXPECT_TRUE(item->shortcut().isEmpty()) << "the key is the tool's own, not a second shortcut";
+    std::vector<SlotRef> asked;
+    QObject::connect(panel->tray(), &ToolTray::keyShortcutRequested, [&](SlotRef ref) { asked.push_back(ref); });
+    item->trigger();
+    EXPECT_EQ(asked, std::vector<SlotRef>{kBrush});
+    menu->adjustSize();
+    EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("tool_menu_key_shortcut")));
+}
+
 TEST_F(ToolPanelTest, SlotMenuOffersOperations) {
     std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(1));
-    EXPECT_EQ(texts(*menu), (QStringList{"Duplicate", "Delete", "Initialize Settings", "Rename…"}));
+    EXPECT_EQ(texts(*menu), (QStringList{"Duplicate", "Delete", "Initialize Settings", "Rename…", "Key Shortcut…"}));
 
     action(*menu, "Duplicate")->trigger();
     EXPECT_EQ(tools.toolCount(), 11);

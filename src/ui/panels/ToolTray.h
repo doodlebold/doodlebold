@@ -38,12 +38,15 @@ public:
 
 signals:
     void refused(const QString& message);
+    // The tool's right-click menu › Key Shortcut…: Options › Keys at this tool's row.
+    void keyShortcutRequested(SlotRef ref);
 
 private:
     void refreshGrid();
     void showCurrentCell();
     void report(const ToolResult<>& result);
     void rename(SlotRef ref);
+    static QString keyShortcutText(const QString& key);
 
     QPointer<ToolBox> m_tools;
     ToolGrid* m_grid = nullptr;

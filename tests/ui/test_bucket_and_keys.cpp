@@ -14,6 +14,7 @@
 #include "ui/panels/BrushPreviewStrip.h"
 #include "ui/panels/BucketPanel.h"
 #include "ui/panels/ToolPanel.h"
+#include "ui/panels/ToolTray.h"
 #include "ScreenshotSupport.h"
 
 #include <QAbstractButton>
@@ -461,6 +462,39 @@ TEST_F(KeysTest, TrayToolKeySurvivesRename) {
     EXPECT_EQ(again->keysPage()->table().row(row).label, QStringLiteral("Felt Tip"));
     EXPECT_EQ(again->keysPage()->table().row(row).keys, QList<QKeySequence>{QKeySequence(Qt::Key_K)});
     again->reject();
+}
+
+// Feedback (round 6): a tool's right-click "Key Shortcut" opens "the keys option dialog, with the tool selected so the user can
+// decide to set a shortcut for it".
+TEST_F(KeysTest, KeyShortcutOpensKeysAtTool) {
+    ToolBox* tools = window->tools();
+    const SlotRef marker{0, 3};
+    ASSERT_EQ(tools->slot(marker)->type(), ToolType::Marker);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    std::unique_ptr<QMenu> menu(window->findChild<ToolTray*>()->createContextMenu(marker.index));
+    menu->actions().back()->trigger();
+    OptionsDialog* dlg = nullptr;
+    for (OptionsDialog* d : window->findChildren<OptionsDialog*>())
+        if (d->isVisible())
+            dlg = d;
+    ASSERT_NE(dlg, nullptr);
+    dlg->resize(960, 640);
+    QCoreApplication::processEvents();
+
+    EXPECT_EQ(child<QListWidget>(dlg, "optionsPages")->currentItem()->text(), QStringLiteral("Keys"));
+    KeysPage* page = dlg->keysPage();
+    EXPECT_TRUE(child<QLineEdit>(page, "keysSearch")->text().isEmpty());
+    auto* list = child<QListWidget>(page, "keysList");
+    ASSERT_NE(list->currentItem(), nullptr);
+    EXPECT_EQ(list->currentItem()->text(), QStringLiteral("Marker"));
+    EXPECT_TRUE(list->viewport()->rect().intersects(list->visualItemRect(list->currentItem()))) << "scrolled into view";
+    auto* capture = child<KeyCaptureEdit>(page, "keysCapture");
+    EXPECT_TRUE(capture->listening());
+    EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_keys_from_tool")));
+
+    press(capture, Qt::Key_K);
+    dlg->accept();
+    EXPECT_EQ(tools->slot(marker)->key, QStringLiteral("K"));
 }
 
 TEST_F(KeysTest, HeldKeysSwapAndReachTheCanvas) {
