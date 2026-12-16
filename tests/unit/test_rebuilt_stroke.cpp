@@ -1545,11 +1545,11 @@ int paintedPixels(const Document& doc) {
     return painted;
 }
 
-// A tap at (100.5, 40.5): the press, and the lift where it pressed.
-int tapPixels(const BrushSettings& settings, double pressure, int stabilizer = 0) {
+// A tap, at (100.5, 40.5) unless said: the press, and the lift where it pressed.
+int tapPixels(const BrushSettings& settings, double pressure, int stabilizer = 0, QPointF at = {100.5, 40.5}) {
     Document doc(QSize(200, 80), Qt::white);
     StrokeController stroke(&doc);
-    EXPECT_TRUE(stroke.begin(pen(100.5, 40.5, pressure), Qt::black, settings, stabilizer));
+    EXPECT_TRUE(stroke.begin(pen(at.x(), at.y(), pressure), Qt::black, settings, stabilizer));
     stroke.finish();
     return paintedPixels(doc);
 }
@@ -1632,6 +1632,41 @@ TEST(PixelArtPen, StabilizerKeepsTheWidth) {
     drawPixelArtAt(doc, pixelArtOnPressure(80), 0.5, {}, kStabilizer);
     EXPECT_EQ(widthAt(doc, 22), 4);
     EXPECT_EQ(widthAt(doc, 100), 4);
+}
+
+// The tip at each width is the same whole pixels wherever in a pixel the pen is: on its corner, or anywhere inside it.
+TEST(PixelArtPen, TipIsTheSameOffTheGrid) {
+    for (const QPointF at : {QPointF(100.0, 40.0), QPointF(100.3, 40.8), QPointF(100.99, 40.01)}) {
+        EXPECT_EQ(tapPixels(pixelArtOnPressure(30), 1.0, 0, at), 9) << at.x() << ", " << at.y() << ": 3 x 3";
+        EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 0.6, 0, at), 21) << at.x() << ", " << at.y();
+        EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 1.0, 0, at), 52) << at.x() << ", " << at.y();
+    }
+    for (const double y : {40.0, 40.3, 40.9}) {
+        Document doc(QSize(200, 80), Qt::white);
+        StrokeController stroke(&doc);
+        ASSERT_TRUE(stroke.begin(pen(20, y, 1.0), Qt::black, pixelArtOnPressure(80)));
+        stroke.add(pen(180, y, 1.0));
+        stroke.finish();
+        EXPECT_EQ(widthAt(doc, 100), 8) << "along y " << y;
+    }
+}
+
+// A mouse has no pressure: it draws the full size, at any Stabilizer level.
+TEST(PixelArtPen, AMouseDrawsTheFullSize) {
+    Document doc(QSize(200, 80), Qt::white);
+    StrokeController stroke(&doc);
+    const auto mouse = [](double x) {
+        InputSample sample = pen(x, 40.5, 0.5);
+        sample.kind = PointerKind::Mouse;
+        return sample;
+    };
+    constexpr int kStabilizer = 3;
+    ASSERT_TRUE(stroke.begin(mouse(20), Qt::black, pixelArtOnPressure(80), kStabilizer));
+    for (int x = 30; x <= 180; x += 10)
+        stroke.add(mouse(x));
+    stroke.finish();
+    EXPECT_EQ(widthAt(doc, 22), 8);
+    EXPECT_EQ(widthAt(doc, 100), 8);
 }
 
 TEST(PixelArtPen, SizePressureStartsOff) {

@@ -53,8 +53,11 @@ constexpr std::array<std::pair<double, double>, 8> kInsetByRadius{
 constexpr double kLeastSpacing = 0.25;
 // px: a pen that travels less than this has tapped (the Pencil's tip only).
 constexpr double kLongestTap = 1.5;
-// px: an even whole-pixel width (StampTip::wholePixels) sits this far right of the pen and this far down, so on a pen at a pixel's
-// centre it lies on that pixel's corner and covers its own width of whole pixels across, as an odd width does centred.
+// px: a whole-pixel tip (StampTip::wholePixels) is centred on the pixel under the pen, this far in from that pixel's top left
+// corner, so its tip at each width is the same whole pixels wherever in the pixel the pen is.
+constexpr double kToPixelCentre = 0.5;
+// px: an even whole-pixel width sits this far right of that pixel's centre and this far down, on its corner, so it covers its own
+// width of whole pixels across, as an odd width does centred.
 constexpr double kEvenWidthShift = 0.5;
 constexpr float kSolidDensity = 12.0f;  // 1 - exp(-12) rounds to full in 16 bits
 // log1pEight. From this x up, log(1 + x) is worked out from x alone; below it, from 1 + x, which is exact in double there, as a power of
@@ -589,8 +592,8 @@ StampWalk::Walked StampWalk::stampAt(const Place& place) {
                   drawn,
                   opacity};
     walked.stamp.hard = m_tip.hard;
-    if (m_tip.wholePixels && wholeWidth > 0 && wholeWidth % 2 == 0)
-        walked.stamp.centre += QPointF(kEvenWidthShift, kEvenWidthShift);
+    if (m_tip.wholePixels)
+        walked.stamp.centre = wholePixelCentre(place.pos, wholeWidth);
     walked.stamp.profile = static_cast<std::int8_t>(m_tip.profile);
     if (m_tip.eachStampAlone) {  // the Marker's share, opacityAt's target before its ceiling takes the pressure's share again
         const double fade = std::clamp(radiusOf(place.shares.size) / m_tip.thinnestRadius, 0.0, 1.0);
@@ -638,6 +641,12 @@ double insetAt(double radius) {
 // A whole-pixel tip's width at this share of the size, px (StampTip::wholePixels).
 int StampWalk::wholePixelWidth(double share) const {
     return static_cast<int>(std::round(2.0 * m_tip.radius * share));
+}
+
+// Where a whole-pixel tip of this width lies for a pen here: on the centre of the pixel under the pen, or its corner if even.
+QPointF StampWalk::wholePixelCentre(QPointF pen, int width) const {
+    const QPointF centre(std::floor(pen.x()) + kToPixelCentre, std::floor(pen.y()) + kToPixelCentre);
+    return width % 2 == 0 ? centre + QPointF(kEvenWidthShift, kEvenWidthShift) : centre;
 }
 
 // A whole-pixel tip below one pixel lays no stamp at all, not even the pixel under the pen.

@@ -38,11 +38,21 @@ With its size pressure on, the Pixel Art Pen's width is the size times the press
 lays nothing, not even the pixel under the pen. The Stabilizer smooths the pen's place but leaves its pressure as given
 (`StrokeSmoother::Ends::pressureAsGiven`), so a tap is as wide as the pen pressed. With the button off nothing here applies.
 
+### `kToPixelCentre`
+
+**What it does.** In px: each stamp of a whole-pixel width is centred on the pixel under the pen, this far in from its top left
+corner, wherever in that pixel the pen is. So the tip at each width is the same whole pixels anywhere: 3 px is 3 × 3 with the pen on
+a pixel's corner too, where a disc centred on the pen would be 2 × 2.
+
+**How it was chosen.** Half a pixel is a pixel's centre. On the reference's diagonal ramp, the one stroke off the pixel grid, centring
+on the pen left the line thinner than the reference's (at 20 px 52 pixels only ours and 365 only the reference's), centring on the pixel
+under it a little fuller (187 and 76); at 8 px 63 / 268 against 217 / 38. Neither matches it; this one keeps every tip whole.
+
 ### `kEvenWidthShift`
 
-**What it does.** In px: a stamp of an even whole-pixel width sits this far right of the pen and this far down. A pen on a pixel's
-centre then puts the disc on that pixel's corner, so it covers its own width of whole pixels across, as an odd width does centred:
-8 px is 8 × 8 with its corners cut, 52 pixels, not 9 wide.
+**What it does.** In px: a stamp of an even whole-pixel width sits this far right of the pixel's centre and this far down, on its
+corner, so it covers its own width of whole pixels across, as an odd width does centred: 8 px is 8 × 8 with its corners cut, 52
+pixels, not 9 wide.
 
 **How it was chosen.** Half a pixel is what puts an even disc on a corner. Right and down is the reference's: on its horizontal ramp
 each odd-to-even step adds a row below, and its even taps' boxes reach a pixel further right and down than up and left. With it, the

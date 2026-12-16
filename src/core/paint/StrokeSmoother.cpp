@@ -139,7 +139,7 @@ InputSample StrokeSmoother::smoothed(const InputSample& sample) {
     out.pressure = m_out.pressure;
     ++m_eventsSoFar;
     if (m_ends.pressureAsGiven)
-        out.pressure = sample.pressure;
+        out.pressure = atFullPressure(sample.kind) ? 1.0 : sample.pressure;
     else if (sensesPressureFrom(sample))
         out.pressure *= startEase();
     return out;
