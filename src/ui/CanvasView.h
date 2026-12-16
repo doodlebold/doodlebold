@@ -230,6 +230,7 @@ private:
     bool beginTool(const InputSample& s, Qt::KeyboardModifiers mods, const QPointF& widgetPos);
     ToolPointer pointer(const InputSample& s, const QPointF& widgetPos, Qt::KeyboardModifiers mods) const;
     void endSession();
+    void prepareFloating();
     void pullSessionDirty();
     // The GPU draws a transform's lifted pixels from one texture of its box, so it can while the box fits in one.
     bool canFloat(const TransformSession& session) const;

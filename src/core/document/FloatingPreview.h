@@ -19,14 +19,14 @@ namespace doodlebold {
 //   source  the lifted pixels inside the transform box, premultiplied, 8 bits per channel (the box size).
 // The floating pixels are drawn between `below` and `above`. Approximations during the drag (the exact composite is
 // computed on pause / release): the layer's blend mode is Normal (only its opacity applies), `above` is a plain
-// source-over of its layers rather than their blend modes against the real backdrop, and a layer clipped to the
-// transformed one is drawn unclipped.
+// source-over of its layers rather than their blend modes against the real backdrop (and those in the layer's own folders
+// without the folders' opacity), and a layer clipped to the transformed one is drawn unclipped.
 struct FloatingPreview {
     QImage below;
     QImage above;
     QImage source;
     QRect box;           // where `source` sits in the document before the transform
-    double opacity = 1;  // the layer's opacity, 0 when the layer is hidden
+    double opacity = 1;  // the layer's opacity times its folders', 0 when it or one of them is hidden
 };
 
 // `layers` is the session's tree (the layer `id` in it holds the pixels shown; they are replaced here by `rest`).

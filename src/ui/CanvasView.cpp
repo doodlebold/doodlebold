@@ -249,6 +249,15 @@ void CanvasView::connectDocument(Document* doc) {
     };
     connect(doc, &Document::layersChanged, this, structureChanged);
     connect(doc, &Document::currentLayerChanged, this, structureChanged);
+    // The timeline's view (the onion skins, a track's opacity) or the start of play changes what shows round an open session
+    // without ending it; the document marks the whole canvas changed then (Document::rebuildUnderlay).
+    connect(doc, &Document::imageChanged, this, [this] {
+        if (!m_session || m_committing || !m_session->followUnderlay())
+            return;
+        m_unloadFloating = true;
+        prepareFloating();
+        toolChanged();
+    });
 }
 
 CanvasView::~CanvasView() {
@@ -2172,15 +2181,19 @@ void CanvasView::startSession(std::shared_ptr<TransformSession> session) {
     m_session = std::move(session);
     m_sessionTouched = QRect();
     m_session->setGpuPreview(m_glError.isEmpty());  // paintGL falls back to the CPU preview if the shader is missing
-    if (m_glReady && m_session->gpuPreview()) {
-        // Composite the pictures around the layer now, while the user reaches for a handle, not at the first drag step.
-        QTimer::singleShot(0, this, [this, weak = std::weak_ptr<TransformSession>(m_session)] {
-            if (const auto s = weak.lock(); s && s == m_session && s->gpuPreview() && canFloat(*s)) {
-                s->floatingPreview();
-                update();
-            }
-        });
-    }
+    prepareFloating();
+}
+
+void CanvasView::prepareFloating() {
+    if (!m_glReady || !m_session->gpuPreview())
+        return;
+    // Composite the pictures around the layer now, while the user reaches for a handle, not at the first drag step.
+    QTimer::singleShot(0, this, [this, weak = std::weak_ptr<TransformSession>(m_session)] {
+        if (const auto s = weak.lock(); s && s == m_session && s->gpuPreview() && canFloat(*s)) {
+            s->floatingPreview();
+            update();
+        }
+    });
 }
 
 void CanvasView::endSession() {

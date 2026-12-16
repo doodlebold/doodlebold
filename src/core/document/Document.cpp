@@ -1167,9 +1167,13 @@ void Document::restoreTiles(LayerId id, const TileMap& tiles) {
 const QImage& Document::displayImage(const QRect& area) {
     if (!m_scrubPicture.isNull())
         return m_scrubPicture;
-    if (!hasUnderlay())
+    return layersDisplayImage(area);
+}
+
+const QImage& Document::layersDisplayImage(const QRect& area) {
+    if (m_onions.empty() && !m_fadedTracks)
         return m_projection.image(m_state.layers, area);
-    return m_display.image(animation_ops::displayStack(m_state, m_onions), area);
+    return m_display.image(displayLayers(), area);
 }
 
 namespace {
