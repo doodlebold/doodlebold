@@ -90,6 +90,7 @@ AppOptions::Values everythingChanged() {
     v.checkForUpdatesAtStart = false;
     v.automaticUiSize = false;
     v.uiSize = 80;
+    v.tabletInput = AppOptions::TabletInput::Wintab;
     return v;
 }
 

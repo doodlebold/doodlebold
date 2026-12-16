@@ -106,6 +106,12 @@ QString penTabletName(qint64) {
 }
 #endif
 
+#ifndef DOODLEBOLD_WINTAB_SWITCH
+bool turnOnWintab() {
+    return false;
+}
+#endif
+
 QSurfaceFormat defaultSurfaceFormat() {
     QSurfaceFormat fmt;
     fmt.setRenderableType(QSurfaceFormat::OpenGL);

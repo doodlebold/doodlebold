@@ -14,6 +14,7 @@
 #include "ui/Theme.h"
 
 #include <QGuiApplication>
+#include <QButtonGroup>
 #include <QDoubleSpinBox>
 #include <QCheckBox>
 #include <QComboBox>
@@ -273,6 +274,7 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     addPage(tr("Timelapse"), timelapsePage());
     addPage(tr("Recovery"), recoveryPage());
 
+    m_tabletInput->button(int(v.tabletInput))->setChecked(true);
     m_minimumPressure->setValue(v.minimumPressure);
     m_fullPressure->setValue(v.fullPressure);
     m_frostedMenus->setChecked(v.frostedMenus);
@@ -432,7 +434,47 @@ void OptionsDialog::buildDetectedTabletSection(QVBoxLayout* page) {
     row->addStretch(1);  // the button keeps its own width
     layout->addLayout(row);
     connect(m_tabletDiagnostics, &QPushButton::clicked, this, &OptionsDialog::openTabletDiagnostics);
+    buildTabletInputRows(layout);
     showDetectedTablet();
+}
+
+// Windows Ink or Wintab, from the next start (round 5, item 9; the approved mock 3). Built everywhere, so values() keeps the
+// choice, and shown only on Windows, the one system it changes anything on.
+void OptionsDialog::buildTabletInputRows(QVBoxLayout* layout) {
+    m_tabletInputRow = new QWidget;
+    m_tabletInputRow->setObjectName(QStringLiteral("tabletInputRow"));
+    auto* row = new QHBoxLayout(m_tabletInputRow);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->addWidget(new QLabel(tr("Tablet input:")));
+    auto* choice = new QHBoxLayout;
+    choice->setSpacing(Theme::kSpace1);  // one segmented choice, closer than separate controls, as Bulk Change's
+    m_tabletInput = new QButtonGroup(this);
+    struct Input {
+        AppOptions::TabletInput input;
+        QString text;
+        QString name;
+    };
+    const Input inputs[] = {{AppOptions::TabletInput::WindowsInk, tr("Windows Ink"), QStringLiteral("tabletInputWindowsInk")},
+                            {AppOptions::TabletInput::Wintab, tr("Wintab"), QStringLiteral("tabletInputWintab")}};
+    for (const auto& [input, text, name] : inputs) {
+        auto* button = new QPushButton(text);
+        button->setObjectName(name);
+        button->setCheckable(true);
+        button->setAutoDefault(false);
+        m_tabletInput->addButton(button, int(input));
+        choice->addWidget(button);
+    }
+    row->addLayout(choice);
+    row->addStretch(1);
+    layout->addWidget(m_tabletInputRow);
+    // In the section itself, not in the row's widget: a wrapped label nested there was given less height than its lines need.
+    m_tabletInputHelp = help(tr("Windows Ink suits most pens and touch screens. Wintab suits tablets whose driver works better "
+                                "with it, such as older Wacom models. Takes effect after Doodlebold restarts."));
+    m_tabletInputHelp->setObjectName(QStringLiteral("tabletInputHelp"));
+    layout->addWidget(m_tabletInputHelp);
+    const bool onWindows = QGuiApplication::platformName() == QLatin1String("windows");
+    m_tabletInputRow->setVisible(onWindows);
+    m_tabletInputHelp->setVisible(onWindows);
 }
 
 void OptionsDialog::showDetectedTablet() {
@@ -822,6 +864,7 @@ void OptionsDialog::showGraphicsChoice(bool fast) {
 
 AppOptions::Values OptionsDialog::values() const {
     AppOptions::Values v;
+    v.tabletInput = AppOptions::TabletInput(m_tabletInput->checkedId());
     v.minimumPressure = m_minimumPressure->value();
     v.fullPressure = m_fullPressure->value();
     v.frostedMenus = m_frostedMenus->isChecked();

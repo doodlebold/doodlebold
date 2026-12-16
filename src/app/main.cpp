@@ -41,6 +41,9 @@ int main(int argc, char* argv[]) {
 
     doodlebold::platform::routeAltSpaceToWidgets();
     doodlebold::platform::turnOffPenGestures();
+    // Options › Pen Tablet › Tablet input, from this start: Wintab where it was picked and can start, Windows Ink otherwise.
+    if (doodlebold::AppOptions::savedTabletInput() == doodlebold::AppOptions::TabletInput::Wintab)
+        doodlebold::platform::turnOnWintab();
     // Options > Performance > Frosted menus, known before the first menu is made; MainWindow follows its changes.
     doodlebold::GlassPopups::setFrosted(doodlebold::AppOptions().values().frostedMenus);
     // Options › View › UI size: the interface is drawn at it, so it is known before the theme and any widget are made. Automatic

@@ -5,6 +5,7 @@
 
 #include <QDialog>
 
+class QButtonGroup;
 class QDoubleSpinBox;
 class QCheckBox;
 class QComboBox;
@@ -54,6 +55,7 @@ private:
     void addPage(const QString& name, QWidget* page);
     QWidget* penTabletPage();
     void buildDetectedTabletSection(QVBoxLayout* page);
+    void buildTabletInputRows(QVBoxLayout* layout);
     void showDetectedTablet();
     void openTabletDiagnostics();
     QWidget* environmentPage();
@@ -80,6 +82,9 @@ private:
     QLabel* m_tabletConnection = nullptr;
     QPushButton* m_tabletDiagnostics = nullptr;
     TabletStats* m_tabletStats = nullptr;
+    QWidget* m_tabletInputRow = nullptr;  // Windows only
+    QButtonGroup* m_tabletInput = nullptr;  // ids are AppOptions::TabletInput
+    QLabel* m_tabletInputHelp = nullptr;
     QSpinBox* m_minimumPressure = nullptr;
     QSpinBox* m_fullPressure = nullptr;
     QCheckBox* m_frostedMenus = nullptr;

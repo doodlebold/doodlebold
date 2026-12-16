@@ -11,6 +11,7 @@
 
 #include <QAction>
 #include <QFile>
+#include <QGuiApplication>
 #include <QLabel>
 #include <QListWidget>
 #include <QPointingDevice>
@@ -256,6 +257,15 @@ TEST_F(DetectedTabletSection, Screenshot) {
     dlg->showTablet(TabletInput::detectTablet(listOf({tablet.get(), pen.get(), eraser.get()}), QStringLiteral("wayland")));
     QCoreApplication::processEvents();
     EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_pen_tablet_wayland")));
+
+    // As on Windows, where Windows names the tablet and the Tablet input choice shows (shown here by hand: this isn't Windows).
+    const QPointingDevice windowsPen(QStringLiteral("wmpointer"), kNamedTablet, Type::Stylus, Pointer::Pen,
+                                     Cap::Position | Cap::Pressure | Cap::XTilt | Cap::YTilt, 1, 3);
+    dlg->showTablet(TabletInput::detectTablet(listOf({&windowsPen}), QStringLiteral("windows"), {}, windowsTabletName));
+    child<QWidget>("tabletInputRow")->show();
+    child<QLabel>("tabletInputHelp")->show();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_pen_tablet_windows")));
     dlg->reject();
 }
 
@@ -278,4 +288,73 @@ TEST(DetectedTabletRows, ShowWhatIsListedAndFollowThePen) {
 
     stats.setProximity(true, {});  // the offscreen platform lists no tablet
     EXPECT_TRUE(rows->isHidden());
+}
+
+namespace {
+
+class TabletInputSetting : public testing::Test {
+protected:
+    void SetUp() override {
+        QStandardPaths::setTestModeEnabled(true);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+        AppOptions::settings().clear();
+        test::applyTheme();
+    }
+    QTemporaryDir settingsDir;
+};
+
+}
+
+// Round 5, item 9: Windows Ink unless Wintab is picked, saved by name and read back alone at start, as the UI size is.
+TEST_F(TabletInputSetting, IsSavedAndReadBackAtStart) {
+    EXPECT_EQ(AppOptions().values().tabletInput, AppOptions::TabletInput::WindowsInk);
+    EXPECT_EQ(AppOptions::savedTabletInput(), AppOptions::TabletInput::WindowsInk);
+    AppOptions options;
+    AppOptions::Values v = options.values();
+    v.tabletInput = AppOptions::TabletInput::Wintab;
+    options.setValues(v);
+    EXPECT_EQ(AppOptions::settings().value(QStringLiteral("options/tabletInput")).toString(), QStringLiteral("wintab"));
+    EXPECT_EQ(AppOptions::savedTabletInput(), AppOptions::TabletInput::Wintab);
+    EXPECT_EQ(AppOptions().values().tabletInput, AppOptions::TabletInput::Wintab);
+    AppOptions::settings().setValue(QStringLiteral("options/tabletInput"), QStringLiteral("something else"));
+    EXPECT_EQ(AppOptions::savedTabletInput(), AppOptions::TabletInput::WindowsInk) << "a name it doesn't know is the default";
+}
+
+// The choice in Options › Pen Tablet: shown on Windows only (the offscreen platform isn't), kept by values() everywhere.
+TEST_F(TabletInputSetting, OptionsShowsItOnWindowsOnlyAndKeepsIt) {
+    AppOptions::Values given;
+    given.tabletInput = AppOptions::TabletInput::Wintab;
+    OptionsDialog dlg(given);
+    auto* ink = dlg.findChild<QPushButton*>(QStringLiteral("tabletInputWindowsInk"));
+    auto* wintab = dlg.findChild<QPushButton*>(QStringLiteral("tabletInputWintab"));
+    ASSERT_TRUE(ink && wintab);
+    EXPECT_TRUE(wintab->isChecked());
+    EXPECT_FALSE(ink->isChecked());
+    const bool onWindows = QGuiApplication::platformName() == QLatin1String("windows");
+    EXPECT_EQ(!dlg.findChild<QWidget*>(QStringLiteral("tabletInputRow"))->isHidden(), onWindows);
+    EXPECT_EQ(!dlg.findChild<QLabel*>(QStringLiteral("tabletInputHelp"))->isHidden(), onWindows);
+    EXPECT_EQ(dlg.values().tabletInput, AppOptions::TabletInput::Wintab);
+    ink->click();
+    EXPECT_TRUE(ink->isChecked());
+    EXPECT_FALSE(wintab->isChecked());
+    EXPECT_EQ(dlg.values().tabletInput, AppOptions::TabletInput::WindowsInk);
+}
+
+// Where Wintab can't start, Doodlebold stays on Windows Ink without a word: here the offscreen platform, which every test run uses,
+// on Windows too.
+TEST_F(TabletInputSetting, WintabFallsBackToWindowsInkQuietly) {
+    EXPECT_FALSE(platform::turnOnWintab());
+}
+
+// "Connected through" says what is in use: the way the pen that last came near reached Doodlebold. With Wintab picked, Qt lists a
+// Wintab pen once the driver sends through it; one that still comes through Windows Ink says so.
+TEST(DetectedTablet, ConnectedThroughFollowsThePenInUseOnWindows) {
+    const auto ink = device(QStringLiteral("wmpointer"), Type::Stylus, Pointer::Pen, Cap::Pressure);
+    const auto wintab = device(QStringLiteral("wintab"), Type::Stylus, Pointer::Pen, Cap::Pressure | Cap::XTilt | Cap::YTilt);
+    const auto both = listOf({ink.get(), wintab.get()});
+    EXPECT_EQ(TabletInput::detectTablet(both, QStringLiteral("windows"), TabletInput::describe(wintab.get())).connection,
+              QStringLiteral("Wintab"));
+    EXPECT_EQ(TabletInput::detectTablet(both, QStringLiteral("windows"), TabletInput::describe(ink.get())).connection,
+              QStringLiteral("Windows Ink"));
+    EXPECT_EQ(TabletInput::detectTablet(listOf({ink.get()}), QStringLiteral("windows")).connection, QStringLiteral("Windows Ink"));
 }

@@ -45,6 +45,7 @@ constexpr const char* kRecoveryMinutes = "options/recoveryMinutes";
 constexpr const char* kRecoveryCopiesKept = "options/recoveryCopiesKept";
 constexpr const char* kRecoveryFolder = "options/recoveryFolder";
 constexpr const char* kFrameFolder = "options/frameFolder";
+constexpr const char* kTabletInput = "options/tabletInput";
 // The frame store's own folder inside a chosen one (frameStoreRoot).
 constexpr const char* kFrameStoreFolderName = "doodlebold-frames";
 constexpr double kBytesPerGB = 1024.0 * 1024.0 * 1024.0;
@@ -96,6 +97,30 @@ AppOptions::UndoPlace undoPlaceNamed(const QString& name, AppOptions::UndoPlace 
     for (const UndoPlaceName& n : kUndoPlaceNames)
         if (name == QLatin1String(n.name))
             return n.place;
+    return fallback;
+}
+
+// Saved by name, as the undo place is.
+struct TabletInputName {
+    AppOptions::TabletInput input;
+    const char* name;
+};
+constexpr TabletInputName kTabletInputNames[] = {
+    {AppOptions::TabletInput::WindowsInk, "windowsInk"},
+    {AppOptions::TabletInput::Wintab, "wintab"},
+};
+
+QString tabletInputName(AppOptions::TabletInput input) {
+    for (const TabletInputName& n : kTabletInputNames)
+        if (n.input == input)
+            return QLatin1String(n.name);
+    return {};
+}
+
+AppOptions::TabletInput tabletInputNamed(const QString& name, AppOptions::TabletInput fallback) {
+    for (const TabletInputName& n : kTabletInputNames)
+        if (name == QLatin1String(n.name))
+            return n.input;
     return fallback;
 }
 
@@ -178,8 +203,7 @@ AppOptions::Values AppOptions::clamped(Values v) {
     v.recoveryCopiesKept = std::clamp(v.recoveryCopiesKept, kLeastRecoveryCopiesKept, kMostRecoveryCopiesKept);
     if (v.frameFolder.trimmed().isEmpty())
         v.frameFolder = defaultFrameFolder();
-    if (v.recoveryFolder.trimmed().isEmpty() || inFolder(v.recoveryFolder, undoFolder()) ||
-        inFolder(v.recoveryFolder, frameStoreRoot(v)))
+    if (v.recoveryFolder.trimmed().isEmpty() || inFolder(v.recoveryFolder, undoFolder()) || inFolder(v.recoveryFolder, frameStoreRoot(v)))
         v.recoveryFolder = defaultRecoveryFolder();
     const double most = std::max(kLeastMemoryGB, std::floor(machineMemoryGB() / kMemoryStepGB) * kMemoryStepGB);
     if (v.customMemoryGB > 0.0)
@@ -192,6 +216,10 @@ std::optional<int> AppOptions::savedFixedUiSize() {
     if (s.value(QLatin1String(kAutomaticUiSize), Values{}.automaticUiSize).toBool())
         return std::nullopt;
     return std::clamp(s.value(QLatin1String(kUiSize), kDefaultUiSize).toInt(), kLeastUiSize, kMostUiSize);
+}
+
+AppOptions::TabletInput AppOptions::savedTabletInput() {
+    return tabletInputNamed(settings().value(QLatin1String(kTabletInput)).toString(), Values{}.tabletInput);
 }
 
 double AppOptions::machineMemoryGB() {
@@ -265,6 +293,7 @@ AppOptions::AppOptions(QObject* parent) : QObject(parent) {
     v.recoveryCopiesKept = s.value(QLatin1String(kRecoveryCopiesKept), v.recoveryCopiesKept).toInt();
     v.recoveryFolder = s.value(QLatin1String(kRecoveryFolder)).toString();
     v.frameFolder = s.value(QLatin1String(kFrameFolder)).toString();
+    v.tabletInput = tabletInputNamed(s.value(QLatin1String(kTabletInput)).toString(), v.tabletInput);
     v.held.pan = s.value(QLatin1String(kPanKey), v.held.pan).toInt();
     for (const HeldModifierKey& f : kHeldModifiers)
         v.held.*f.member = modifierNamed(s.value(QLatin1String(f.key)).toString(), v.held.*f.member);
@@ -314,6 +343,7 @@ void AppOptions::setValues(const Values& values) {
         s.remove(QLatin1String(kFrameFolder));  // the default follows the system's wherever that is next time
     else
         s.setValue(QLatin1String(kFrameFolder), v.frameFolder);
+    s.setValue(QLatin1String(kTabletInput), tabletInputName(v.tabletInput));
     s.setValue(QLatin1String(kPanKey), v.held.pan);
     for (const HeldModifierKey& f : kHeldModifiers)
         s.setValue(QLatin1String(f.key), modifierName(v.held.*f.member));
