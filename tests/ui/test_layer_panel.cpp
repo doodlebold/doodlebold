@@ -491,6 +491,33 @@ TEST(LayerPanel, RowClickSelectsEyeToggles) {
     EXPECT_EQ(s.doc.layer(s.inner1)->props.name, QStringLiteral("Sketch"));
 }
 
+// The inline name editor stops taking letters at 25 (kMaxLayerNameLength, 2026-12-16).
+TEST(LayerPanel, NameEditorTakesTwentyFive) {
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    const QRect row = view->visualRect(model->indexOf(s.inner1));
+    const QPoint onName(row.left() + test::px(130), row.center().y());
+    QMouseEvent dbl(QEvent::MouseButtonDblClick, QPointF(onName), QPointF(view->viewport()->mapToGlobal(onName)), Qt::LeftButton,
+                    Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(view->viewport(), &dbl);
+    auto* editor = view->viewport()->findChild<QLineEdit*>();
+    ASSERT_NE(editor, nullptr);
+    EXPECT_EQ(editor->maxLength(), kMaxLayerNameLength);
+    editor->selectAll();
+    editor->insert(QStringLiteral("Background sketch for page twelve"));  // as typed or pasted
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QCoreApplication::sendEvent(editor, &enter);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(s.doc.layer(s.inner1)->props.name, QStringLiteral("Background sketch for pag"));
+}
+
 TEST(LayerPanel, ControlsFollowWithoutUndo) {
     Sample s;
     setProps(s.doc, s.inner1, [](LayerProps& p) {
