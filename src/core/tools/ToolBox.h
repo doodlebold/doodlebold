@@ -75,6 +75,9 @@ class ToolBox : public QObject {
     Q_OBJECT
 public:
     static constexpr int kColumns = 3;  // wider cells than four
+    // Characters: the longest name a tool takes (Rename Tool, Duplicate's "<name> copy"), so names stay short enough to read in
+    // the tray, as asked on 2026-12-16. A name saved longer before stays until it is renamed.
+    static constexpr int kMaxNameLength = 20;
 
     explicit ToolBox(QObject* parent = nullptr);
 
@@ -121,9 +124,10 @@ public:
     void selectOrCreateToolOfType(ToolType type);
 
     ToolResult<SlotRef> createSlot(SlotRef at, ToolType type);  // `at` must be an empty cell
-    ToolResult<SlotRef> duplicateSlot(SlotRef ref);             // the copy goes to the next empty cell of the group
+    // The copy goes to the next empty cell of the group, named "<name> copy", the name cut short to stay within kMaxNameLength.
+    ToolResult<SlotRef> duplicateSlot(SlotRef ref);
     ToolResult<> deleteSlot(SlotRef ref);
-    ToolResult<> renameSlot(SlotRef ref, const QString& name);
+    ToolResult<> renameSlot(SlotRef ref, const QString& name);  // a name longer than kMaxNameLength is cut to it
     // The slot's key (portable text; empty removes it). Not checked against other keys: Options › Keys does that.
     ToolResult<> setSlotKey(SlotRef ref, const QString& key);
     ToolResult<> initializeSlot(SlotRef ref);                   // back to defaultSettings, reserved copy dropped

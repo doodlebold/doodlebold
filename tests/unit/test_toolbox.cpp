@@ -222,6 +222,28 @@ TEST_F(ToolBoxTest, DeleteFallsBackToAnotherTool) {
     EXPECT_EQ(tools.currentSlot(), spare(0));
 }
 
+// Names are at most 20 characters (ToolBox::kMaxNameLength): a longer one is cut, and Duplicate cuts the source's name so
+// "<name> copy" stays within 20. A name saved longer before stays until it is renamed.
+TEST_F(ToolBoxTest, NamesKeepToTwentyCharacters) {
+    ASSERT_TRUE(tools.renameSlot(kBrush, "My favourite inking pens").ok());
+    EXPECT_EQ(tools.slot(kBrush)->name, "My favourite inking") << "cut to 20, then the space after it";
+    const auto copy = tools.duplicateSlot(kBrush);
+    ASSERT_TRUE(copy.ok());
+    EXPECT_EQ(tools.slot(copy.value())->name, "My favourite in copy");
+    const auto shortCopy = tools.duplicateSlot(kPencil);
+    ASSERT_TRUE(shortCopy.ok());
+    EXPECT_EQ(tools.slot(shortCopy.value())->name, "Pencil copy");
+
+    ToolBoxState s = tools.state();
+    const QString saved = QStringLiteral("A name from before the limit");
+    s.groups[0].cells[std::size_t(kMarker.index)]->name = saved;
+    tools.setState(s);
+    EXPECT_EQ(tools.slot(kMarker)->name, saved);
+    const auto longCopy = tools.duplicateSlot(kMarker);
+    ASSERT_TRUE(longCopy.ok());
+    EXPECT_EQ(tools.slot(longCopy.value())->name, "A name from bef copy");
+}
+
 TEST_F(ToolBoxTest, Rename) {
     ASSERT_TRUE(tools.renameSlot(kBrush, "  Inker ").ok());
     EXPECT_EQ(tools.slot(kBrush)->name, "Inker");

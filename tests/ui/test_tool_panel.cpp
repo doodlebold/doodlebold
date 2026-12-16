@@ -23,6 +23,7 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFontMetrics>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -329,6 +330,25 @@ TEST_F(ToolPanelTest, MenuShowsTheToolsKey) {
     EXPECT_EQ(asked, std::vector<SlotRef>{kBrush});
     menu->adjustSize();
     EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("tool_menu_key_shortcut")));
+}
+
+// Rename Tool's field stops taking letters at 20 (ToolBox::kMaxNameLength); the dialog is otherwise as it was.
+TEST_F(ToolPanelTest, RenameFieldTakesTwenty) {
+    std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(kBrush.index));
+    int maxLength = 0;
+    QTimer::singleShot(0, [&maxLength] {
+        auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        EXPECT_EQ(dialog->windowTitle(), QStringLiteral("Rename Tool"));
+        auto* field = dialog->findChild<QLineEdit*>();
+        maxLength = field->maxLength();
+        field->selectAll();
+        field->insert(QStringLiteral("My favourite inking pens"));  // as typed or pasted
+        dialog->accept();
+    });
+    action(*menu, "Rename…")->trigger();
+    EXPECT_EQ(maxLength, ToolBox::kMaxNameLength);
+    EXPECT_EQ(tools.slot(kBrush)->name, QStringLiteral("My favourite inking"));
 }
 
 TEST_F(ToolPanelTest, SlotMenuOffersOperations) {
