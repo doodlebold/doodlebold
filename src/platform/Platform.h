@@ -20,5 +20,8 @@ bool canDrawTheCanvas(const QSurfaceFormat& context);
 // Whether this processor has AVX2, which the painting code is built with (src/CMakeLists.txt): without it the first stroke would crash.
 bool processorIsSupported();
 bool padButtonsSupported();
+// The name Windows gives the pen tablet with this Windows handle (a Windows Ink pen's QPointingDevice::systemId()), or nothing
+// where Windows gives none, and on every other system.
+QString penTabletName(qint64 windowsHandle);
 
 }

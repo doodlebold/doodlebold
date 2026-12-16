@@ -91,9 +91,19 @@ void turnOffPenGestures() {
     static PenGestureFilter filter;
     QCoreApplication::instance()->installNativeEventFilter(&filter);
 }
+
+QString penTabletName(qint64 windowsHandle) {
+    POINTER_DEVICE_INFO info{};
+    if (!GetPointerDevice(reinterpret_cast<HANDLE>(static_cast<qintptr>(windowsHandle)), &info))
+        return {};
+    return QString::fromWCharArray(info.productString).trimmed();
+}
 #else
 void routeAltSpaceToWidgets() {}
 void turnOffPenGestures() {}
+QString penTabletName(qint64) {
+    return {};
+}
 #endif
 
 QSurfaceFormat defaultSurfaceFormat() {

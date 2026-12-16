@@ -3,6 +3,7 @@
 #include "core/input/TabletStats.h"
 #include "core/options/AppOptions.h"
 #include "core/tools/ToolBoxStore.h"
+#include "platform/Platform.h"
 #include "ui/MainWindow.h"
 #include "ui/OptionsDialog.h"
 #include "ui/TabletDiagnosticsDialog.h"
@@ -135,6 +136,38 @@ TEST(DetectedTablet, WindowsGivesNoNameSoThePlainOneShows) {
     EXPECT_EQ(found.tablet, QStringLiteral("Pen tablet"));
     EXPECT_EQ(found.pen, QStringLiteral("Tablet mouse"));
     EXPECT_EQ(found.connection, QStringLiteral("Wintab"));
+}
+
+namespace {
+
+// What Windows answers for its tablets' handles, standing in for platform::penTabletName on any system.
+constexpr qint64 kNamedTablet = 42;
+constexpr qint64 kUnnamedTablet = 43;
+QString windowsTabletName(qint64 handle) {
+    return handle == kNamedTablet ? QStringLiteral(" Wacom Intuos Pro M ") : QString();
+}
+
+}
+
+// Windows Ink's pen carries its tablet's Windows handle: the name Windows gives that tablet is shown, "Pen tablet" without one.
+TEST(DetectedTablet, OnWindowsInkTheNameWindowsGivesIsShown) {
+    const auto pen = [](qint64 handle) {
+        return std::make_unique<QPointingDevice>(QStringLiteral("wmpointer"), handle, Type::Stylus, Pointer::Pen,
+                                                 Cap::Position | Cap::Pressure, 1, 3);
+    };
+    const auto named = pen(kNamedTablet);
+    const auto unnamed = pen(kUnnamedTablet);
+    EXPECT_EQ(TabletInput::detectTablet(listOf({named.get()}), QStringLiteral("windows"), {}, windowsTabletName).tablet,
+              QStringLiteral("Wacom Intuos Pro M"));
+    EXPECT_EQ(TabletInput::detectTablet(listOf({unnamed.get()}), QStringLiteral("windows"), {}, windowsTabletName).tablet,
+              QStringLiteral("Pen tablet"));
+    const auto x11 = device(QStringLiteral("Wacom One stylus"), Type::Stylus, Pointer::Pen, Cap::Pressure);
+    EXPECT_EQ(TabletInput::detectTablet(listOf({x11.get()}), QStringLiteral("xcb"), {}, windowsTabletName).tablet,
+              QStringLiteral("Wacom One"))
+        << "asked only for a Windows Ink pen";
+#ifndef Q_OS_WIN
+    EXPECT_TRUE(platform::penTabletName(kNamedTablet).isEmpty()) << "Windows only";
+#endif
 }
 
 namespace {

@@ -92,8 +92,12 @@ QString withoutPenEnd(QString name) {
     return name.trimmed();
 }
 
-// The tablet's name: on Wayland the tablet's own (a pen's parent while one tablet is connected), elsewhere the pen's.
-QString tabletName(const QList<const QPointingDevice*>& listed, const QPointingDevice* pen) {
+// The tablet's name: on Wayland the tablet's own (a pen's parent while one tablet is connected), on Windows Ink the one Windows
+// gives, elsewhere the pen's.
+QString tabletName(const QList<const QPointingDevice*>& listed, const QPointingDevice* pen, QString (*windowsTabletName)(qint64)) {
+    if (pen && windowsTabletName && pen->name() == QLatin1String("wmpointer"))
+        if (const QString name = cleanName(windowsTabletName(pen->systemId())); !name.isEmpty())
+            return name;
     QList<const QPointingDevice*> named;
     if (pen) {
         if (const auto* tablet = qobject_cast<const QPointingDevice*>(pen->parent()))
@@ -233,7 +237,8 @@ InputDeviceInfo describe(const QPointingDevice* dev) {
     return info;
 }
 
-DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QString& platformName, const InputDeviceInfo& lastUsed) {
+DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QString& platformName, const InputDeviceInfo& lastUsed,
+                            QString (*windowsTabletName)(qint64)) {
     QList<const QPointingDevice*> listed;
     for (const QInputDevice* dev : devices)
         if (const auto* pointing = qobject_cast<const QPointingDevice*>(dev); pointing && isOnATablet(dev))
@@ -258,7 +263,7 @@ DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QSt
             (isAPenTip(dev) || isATabletMouse(dev) || dev->pointerType() == QPointingDevice::PointerType::Eraser))
             shown = dev;
     DetectedTablet found;
-    found.tablet = tabletName(listed, shown);
+    found.tablet = tabletName(listed, shown, windowsTabletName);
     found.pen = shown ? penAbilities(shown, eraser != nullptr) : tr("Not seen yet: bring it near the tablet");
     found.connection = connection(platformName, shown);
     return found;

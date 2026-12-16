@@ -31,7 +31,9 @@ struct DetectedTablet {
     QString connection;  // the way its input reaches Doodlebold
 };
 // `lastUsed` is the pen that last came near (TabletStats::lastTablet()): where several tablets are listed, its own is shown, and
-// the first listed otherwise.
-DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QString& platformName, const InputDeviceInfo& lastUsed = {});
+// the first listed otherwise. `windowsTabletName` gives the name Windows has for a Windows Ink pen's tablet, from the handle Qt
+// keeps as its systemId() (platform::penTabletName); Qt itself names the pen only "wmpointer".
+DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QString& platformName, const InputDeviceInfo& lastUsed = {},
+                            QString (*windowsTabletName)(qint64) = nullptr);
 
 }

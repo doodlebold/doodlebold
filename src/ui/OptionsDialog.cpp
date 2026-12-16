@@ -5,6 +5,7 @@
 #include "core/paint/StrokeMemory.h"
 #include "core/util/ProjectLinks.h"
 
+#include "platform/Platform.h"
 #include "ui/KeysPage.h"
 #include "ui/ResourcesPage.h"
 #include "ui/Components.h"
@@ -436,7 +437,7 @@ void OptionsDialog::buildDetectedTabletSection(QVBoxLayout* page) {
 
 void OptionsDialog::showDetectedTablet() {
     showTablet(TabletInput::detectTablet(QInputDevice::devices(), QGuiApplication::platformName(),
-                                         m_tabletStats ? m_tabletStats->lastTablet() : InputDeviceInfo{}));
+                                         m_tabletStats ? m_tabletStats->lastTablet() : InputDeviceInfo{}, platform::penTabletName));
 }
 
 void OptionsDialog::showTablet(const TabletInput::DetectedTablet& found) {
