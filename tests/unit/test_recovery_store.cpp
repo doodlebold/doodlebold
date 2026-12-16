@@ -66,7 +66,7 @@ TEST(RecoveryStore, ADamagedOrMissingManifestIsNone) {
     EXPECT_FALSE(RecoveryStore::readManifest(path)) << "no time";
 }
 
-TEST(RecoveryStore, ACopyIsTheCanvasInTheDoodleFormatWithItsManifest) {
+TEST(RecoveryStore, CopyIsDoodleWithManifest) {
     QTemporaryDir root;
     RecoveryStore store(root.path());
     ASSERT_TRUE(store.isOpen());
@@ -102,7 +102,7 @@ TEST(RecoveryStore, OnlyTheNewestCopiesAreKept) {
 }
 
 // A copy keeps the picture it was given beside it, under its own time, and an older copy's picture goes with it.
-TEST(RecoveryStore, ACopysPictureIsKeptBesideItAndGoesWithIt) {
+TEST(RecoveryStore, PictureGoesWithCopy) {
     QTemporaryDir root;
     RecoveryStore store(root.path());
     QImage picture(96, 72, QImage::Format_RGBA8888_Premultiplied);
@@ -156,7 +156,7 @@ TEST(RecoveryStore, AClosedCanvasLosesItsCopies) {
     EXPECT_TRUE(QDir(store.runFolder() + QStringLiteral("/canvas-2")).exists());
 }
 
-TEST(RecoveryStore, ACrashedRunsCopiesAreLeftoversAndARunningOnesAreNot) {
+TEST(RecoveryStore, CrashedRunsAreLeftovers) {
     QTemporaryDir root;
     RecoveryStore running(root.path());
     ASSERT_TRUE(running.writeCopy(kCanvas, richContent(), manifestAt(9, QStringLiteral("Running.doodle")), 3));
@@ -172,7 +172,7 @@ TEST(RecoveryStore, ACrashedRunsCopiesAreLeftoversAndARunningOnesAreNot) {
     EXPECT_EQ(RecoveryStore::leftovers(root.path()).size(), 1u) << "kept until restored or discarded";
 }
 
-TEST(RecoveryStore, LeftoversComeTheMostRecentlyCopiedFirst) {
+TEST(RecoveryStore, LeftoversNewestFirst) {
     QTemporaryDir root;
     crashedRunWithACopy(root.path(), 1, QStringLiteral("Older.doodle"));
     crashedRunWithACopy(root.path(), 30, QStringLiteral("Newer.doodle"));
@@ -197,7 +197,7 @@ TEST(RecoveryStore, ACrashedRunWithNoCopyIsClearedAway) {
     EXPECT_FALSE(QDir(run).exists());
 }
 
-TEST(RecoveryStore, DiscardDeletesTheCopiesAndTheRunTheyCameFrom) {
+TEST(RecoveryStore, DiscardDeletesTheRun) {
     QTemporaryDir root;
     const QString run = crashedRunWithACopy(root.path(), 1);
     const std::vector<LeftoverCanvas> found = RecoveryStore::leftovers(root.path());
@@ -207,7 +207,7 @@ TEST(RecoveryStore, DiscardDeletesTheCopiesAndTheRunTheyCameFrom) {
     EXPECT_TRUE(RecoveryStore::leftovers(root.path()).empty());
 }
 
-TEST(RecoveryStore, AnAdoptedCanvassCopiesMoveIntoTheRun) {
+TEST(RecoveryStore, AdoptedCopiesMoveIn) {
     QTemporaryDir root;
     const QString crashed = crashedRunWithACopy(root.path(), 1);
     RecoveryStore store(root.path());

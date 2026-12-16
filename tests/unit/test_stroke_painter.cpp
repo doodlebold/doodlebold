@@ -51,7 +51,7 @@ TEST(StrokePainter, EndGivesBackTheTilesAsTheyWere) {
     EXPECT_EQ(image.pixel(50, 50), before);
 }
 
-TEST(StrokePainter, TheSameInputAlwaysPaintsTheSamePixels) {
+TEST(StrokePainter, SameInputSamePixels) {
     for (const ToolType type : {ToolType::Pencil, ToolType::Brush, ToolType::WaterColor, ToolType::Marker}) {
         const TiledImage a = line(type, Qt::darkGreen, 20, TiledImage(QSize(200, 100)));
         const TiledImage b = line(type, Qt::darkGreen, 20, TiledImage(QSize(200, 100)));

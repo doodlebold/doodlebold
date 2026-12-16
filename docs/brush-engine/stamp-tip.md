@@ -132,9 +132,9 @@ given nothing, and the row gives `hairCoverage`'s bits at every pixel.
 **How it was chosen.** It only has to cover a rounding, a thousandth of a pixel at 15,000 px, so one pixel is ample, and it costs
 two box tests a hair a row. A hair covers a pixel only inside its reach from its run, so the pixel at a box's very end gets almost
 nothing, and only where that rounding falls could it get a little. The tests don't find such a pixel:
-`HairCells.ARowsCoverageIsHairCoveragesToTheBit` (the bits against `hairCoverage`, stamps anywhere on a 15000 px canvas) and
-`Bristles.LaidARowAtATimeTheyGiveThePixelsOfOneAtATime` pass with the spare at 0, and both fail with two pixels taken off each
-hair's right end. `Bristles.TheMarkersEventsLaidARowAtATimeGiveThePixelsOfOneAtATime`, for the Marker's events, passes with the spare
+`HairCells.RowCoverageIsExact` (the bits against `hairCoverage`, stamps anywhere on a 15000 px canvas) and
+`Bristles.RowsMatchSingleHairs` pass with the spare at 0, and both fail with two pixels taken off each
+hair's right end. `Bristles.MarkerRowsMatchSingle`, for the Marker's events, passes with the spare
 at 0 too, and fails with three pixels taken off each hair's right end.
 
 ### `kRowLanes`
@@ -144,7 +144,7 @@ register holds (the painting files are built with AVX2 and nothing newer). Each 
 no fused multiply-add, and `std::clamp` and `std::max` kept as their own comparisons, so each gives the bits a pixel at a time gives.
 A hair's last pixels short of a full eight are worked out one at a time.
 
-**How it was chosen.** It is the register's width, not a tuning. `HairCells.ARowsCoverageIsHairCoveragesToTheBit` holds every pixel
+**How it was chosen.** It is the register's width, not a tuning. `HairCells.RowCoverageIsExact` holds every pixel
 to `hairCoverage`'s bits, with hairs' boxes starting and ending anywhere in a group of eight.
 
 ### `kHairBytesBetweenLooks` (`StampTip.h`)
@@ -242,7 +242,7 @@ The lag, which straight lines can't show, is untuned.
 `densityOf` at opacity 1 from it. The Marker laid with a blot map takes them for its partial marks, eight pixels of a row at once.
 Each answer is exactly `maths::log1p`'s float: CORE-MATH's `log1pf`, the float nearest the true logarithm. It is worked out in double
 from a textbook series, rounded, and checked: where the rounding could go either way, `maths::log1p` is asked. The test
-`Log1pEight.GivesMathsLog1psFloatForEveryFloatFromMinusOneToZero` tries all 1,065,353,217 floats it takes, bit for bit: 0.5 s on 16
+`Log1pEight.MatchesLog1pEverywhere` tries all 1,065,353,217 floats it takes, bit for bit: 0.5 s on 16
 cores, 8 s of CPU.
 
 ### `kLog1pFromXAlone`

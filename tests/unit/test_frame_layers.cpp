@@ -47,7 +47,7 @@ void twoFrames(Document& doc) {
 
 }
 
-TEST(FrameLayers, AFrameInTheStackHasNoHandleAndOneAwayHasOne) {
+TEST(FrameLayers, OnlyAwayFramesHaveHandles) {
     Document doc(QSize(64, 64), Qt::white);
     twoFrames(doc);
     EXPECT_FALSE(handleOf(doc, 0));
@@ -56,7 +56,7 @@ TEST(FrameLayers, AFrameInTheStackHasNoHandleAndOneAwayHasOne) {
     EXPECT_TRUE(handleOf(doc, 1)->hasDrawing());
 }
 
-TEST(FrameLayers, LookingAtAFrameAndLeavingItKeepsItsHandle) {
+TEST(FrameLayers, LookingKeepsTheHandle) {
     Document doc(QSize(64, 64), Qt::white);
     twoFrames(doc);
     const FrameHandle away = handleOf(doc, 1);
@@ -66,7 +66,7 @@ TEST(FrameLayers, LookingAtAFrameAndLeavingItKeepsItsHandle) {
     EXPECT_EQ(handleOf(doc, 1), away);  // nothing painted: the same handle, nothing made again
 }
 
-TEST(FrameLayers, PaintingAFrameMakesANewHandleAndLeavesTheOldOneAsItWas) {
+TEST(FrameLayers, PaintingMakesNewHandle) {
     Document doc(QSize(64, 64), Qt::white);
     twoFrames(doc);
     const FrameHandle before = handleOf(doc, 1);
@@ -98,7 +98,7 @@ TEST(FrameLayers, KnowsItsLayersWithoutReadingThem) {
     EXPECT_FALSE(FrameLayers::make({}));  // no layers: no handle
 }
 
-TEST(FrameLayers, UndoAndRedoAcrossFramesBringBackWhatEachFrameHad) {
+TEST(FrameLayers, UndoAcrossFramesRestores) {
     Document doc(QSize(64, 64), Qt::white);
     twoFrames(doc);
     ASSERT_TRUE(doc.goToFrame(1));

@@ -59,7 +59,7 @@ protected:
 
 }
 
-TEST_F(UiSizeSetting, TheSizesListedAreOneListWithinTheLimits) {
+TEST_F(UiSizeSetting, SizesAreOneList) {
     EXPECT_EQ(std::vector<int>(std::begin(AppOptions::kUiSizes), std::end(AppOptions::kUiSizes)),
               (std::vector<int>{50, 75, 90, 100, 125, 150, 200, 300}));
     EXPECT_EQ(AppOptions::kLeastUiSize, 50) << "the smallest listed size";
@@ -93,7 +93,7 @@ TEST_F(UiSizeSetting, ASizeOutsideTheLimitsIsClamped) {
 
 // The canvas is not drawn at the UI size: at 100 % zoom one canvas pixel is one widget pixel at any UI size, so a canvas shown at
 // 100 % is as large on the screen as before.
-TEST_F(UiSizeSetting, TheCanvasKeepsItsFullZoomSizeWhateverTheUiSize) {
+TEST_F(UiSizeSetting, CanvasIgnoresUiSize) {
     TabletStats stats;
     Document doc(QSize(4000, 3000), Qt::white);
     CanvasView canvas(&doc, &stats);
@@ -105,7 +105,7 @@ TEST_F(UiSizeSetting, TheCanvasKeepsItsFullZoomSizeWhateverTheUiSize) {
 
 // A window opens within its screen's work area: at a large UI size on a small screen, a dialog's opening size or a least size set
 // by hand could be larger than the screen (the test screen is 1920 x 1080).
-TEST(WindowFit, AWindowLargerThanTheScreenOpensWithinIt) {
+TEST(WindowFit, BigWindowOpensWithin) {
     const QSize area = QGuiApplication::primaryScreen()->availableGeometry().size();
     QDialog big;
     big.setMinimumSize(area + QSize(100, 100));
@@ -135,7 +135,7 @@ TEST(WindowFit, EveryWindowShownIsFitted) {
 }
 
 // Qt gives a window its least height without its text's wrapping: made as narrow as it goes, wrapped text was cut short.
-TEST(WindowFit, AWindowMadeNarrowGrowsTallerToShowItsWrappedText) {
+TEST(WindowFit, NarrowWindowGrowsTaller) {
     QDialog dialog;
     auto* layout = new QVBoxLayout(&dialog);
     auto* text = new QLabel(QStringLiteral("A paragraph long enough to wrap onto several lines once the window is made narrow, as the "
@@ -167,7 +167,7 @@ TEST(WindowFit, AWindowsContentsKeepTheRoomTheyNeed) {
 
 // Automatic, on the common screens tools/screen_fit.py checks (the logical work area a 48 px taskbar leaves, and the screen): the
 // largest listed size whose main window and title bar fit, and no more than 100 % until a screen is taller than 1440 px.
-TEST(AutomaticUiSize, PicksTheLargestSizeThatFitsUpTo100PercentOnAllButLargeScreens) {
+TEST(AutomaticUiSize, PicksLargestFittingSize) {
     struct Screen {
         QSize work, screen;
         int expected;

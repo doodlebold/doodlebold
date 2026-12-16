@@ -85,7 +85,7 @@ TEST(CloneStampState, NoSourceNoOffset) {
     EXPECT_FALSE(state.crosshair(QPointF(50, 50), true, false));
 }
 
-TEST(CloneStampState, TheFirstStrokeFixesTheOffsetAndAlignedKeepsIt) {
+TEST(CloneStampState, FirstStrokeFixesOffset) {
     CloneStamp state;
     state.setSource(QPointF(20.7, 20.2));
     EXPECT_EQ(state.source(), QPoint(20, 20));
@@ -107,7 +107,7 @@ TEST(CloneStampState, ANewSourceForgetsTheOffset) {
     EXPECT_FALSE(state.hasSource());
 }
 
-TEST(CloneStampState, TheCrosshairRestsAtTheSourceAndFollowsTheOffsetWhenAlignedOrPainting) {
+TEST(CloneStampState, CrosshairFollowsOffset) {
     CloneStamp state;
     state.setSource(QPointF(20.7, 20.2));
     const QPointF pointer(90.5, 70.25);
@@ -154,7 +154,7 @@ TEST(CloneStamp, ItDoesNotPaintLayerMasks) {
     EXPECT_EQ(started.error(), EditError::CloneOnMask);
 }
 
-TEST(CloneStamp, LockedAndHiddenLayersAreRefusedLikeForEveryTool) {
+TEST(CloneStamp, RefusesLockedAndHidden) {
     auto doc = blocksDocument();
     LayerProps props = doc->currentLayer()->props;
     props.locked = true;
@@ -177,7 +177,7 @@ TEST(CloneStamp, EachPixelCopiesThePixelAtTheOffset) {
 }
 
 // Aligned keeps the offset the first stroke fixed; off, each stroke copies from the source point again.
-TEST(CloneStamp, AlignedKeepsTheOffsetAndOffStartsFromTheSourceAgain) {
+TEST(CloneStamp, AlignedKeepsOffset) {
     for (const bool aligned : {true, false}) {
         auto doc = blocksDocument();
         StrokeController sc(doc.get());
@@ -204,7 +204,7 @@ TEST(CloneStamp, AllLayersCopiesTheVisiblePicture) {
 }
 
 // The source is the picture as the stroke started: what the stroke has just laid isn't copied again.
-TEST(CloneStamp, TheSourceIsThePictureAsTheStrokeStarted) {
+TEST(CloneStamp, SourceIsStrokeStart) {
     auto doc = blocksDocument();
     StrokeController sc(doc.get());
     sc.cloneStamp().setSource(QPointF(12, 22));

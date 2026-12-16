@@ -65,7 +65,7 @@ struct Rig {
 
 }
 
-TEST(CanvasBackgroundStroke, StrokesStartedWhileOneIsPaintingComeOutTheSameAndInOrder) {
+TEST(CanvasBackgroundStroke, OverlappingStrokesKeepOrder) {
     Rig waited;
     waited.line(100, Qt::red);
     waited.waitUntilIdle();
@@ -85,7 +85,7 @@ TEST(CanvasBackgroundStroke, StrokesStartedWhileOneIsPaintingComeOutTheSameAndIn
     EXPECT_EQ(rushed.doc.projection(), waited.doc.projection());
 }
 
-TEST(CanvasBackgroundStroke, SettlingFinishesAStrokeStillPainting) {
+TEST(CanvasBackgroundStroke, SettlingFinishesAStroke) {
     Rig rig;
     const int steps = rig.doc.undoStack()->count();
     const QImage before = rig.doc.projection().copy();
@@ -107,7 +107,7 @@ TEST(CanvasBackgroundStroke, SettlingAlsoFinishesHeldStrokes) {
     EXPECT_EQ(rig.doc.undoStack()->count(), steps + 2);
 }
 
-TEST(CanvasBackgroundStroke, ClosingWithAStrokeStillPaintingKeepsIt) {
+TEST(CanvasBackgroundStroke, ClosingKeepsAPaintingStroke) {
     TabletStats stats;
     Document doc(QSize(600, 300), Qt::white);
     const int steps = doc.undoStack()->count();
@@ -138,7 +138,7 @@ TEST(CanvasBackgroundStroke, ClosingWithAStrokeStillPaintingKeepsIt) {
 
 // Closed with the pen still down (Ctrl+W mid-stroke, or a pen-up Windows Ink lost): the stroke is let go while the canvas is
 // still whole. Let go later, by the stroke's own destructor, its pixels being put back reached a canvas half torn down.
-TEST(CanvasBackgroundStroke, ClosingWithThePenStillDownLetsTheStrokeGo) {
+TEST(CanvasBackgroundStroke, ClosingWithPenDownDropsStroke) {
     TabletStats stats;
     Document doc(QSize(600, 300), Qt::white);
     const int steps = doc.undoStack()->count();
@@ -205,7 +205,7 @@ TEST(CanvasBackgroundStroke, ADialogClosingDoesntUpsetTheWindow) {
     SUCCEED();
 }
 
-TEST(CanvasBackgroundStroke, SettlingEveryCanvasFinishesTheStrokeStillPainting) {
+TEST(CanvasBackgroundStroke, SettlingAllFinishesStrokes) {
     Rig rig;
     const int steps = rig.doc.undoStack()->count();
     rig.line(100, Qt::red);
@@ -215,7 +215,7 @@ TEST(CanvasBackgroundStroke, SettlingEveryCanvasFinishesTheStrokeStillPainting) 
 }
 
 // Windows Ink can keep a pen-up for its own gestures (press and hold), so the canvas next hears the pen hovering, nothing pressed.
-TEST(CanvasBackgroundStroke, AMoveWithNothingPressedEndsAStrokeWhoseReleaseWasLost) {
+TEST(CanvasBackgroundStroke, LostReleaseEndsTheStroke) {
     Rig rig;
     const int steps = rig.doc.undoStack()->count();
     const auto hover = [&](const QPointF& docPos) {

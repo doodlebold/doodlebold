@@ -112,14 +112,14 @@ protected:
 
 }
 
-TEST_F(BucketTest, ItSitsInTheFirstGroupWhereTheBlurWas) {
+TEST_F(BucketTest, SitsInTheFirstGroup) {
     ToolBox tools;
     EXPECT_EQ(tools.slot(kBucketSlot)->type(), ToolType::Bucket);
     EXPECT_EQ(tools.slot(kBucketSlot)->name, QStringLiteral("Bucket"));
     EXPECT_EQ(tools.slot({0, 9})->type(), ToolType::Blur) << "the Blur comes after the Clone Stamp";
 }
 
-TEST_F(BucketTest, ThePanelOffersItsChoicesAndEditsTheTool) {
+TEST_F(BucketTest, PanelEditsTheTool) {
     ToolBox tools;
     ToolPanel panel(&tools);
     panel.resize(320, 760);
@@ -160,7 +160,7 @@ TEST_F(BucketTest, ThePanelOffersItsChoicesAndEditsTheTool) {
     EXPECT_TRUE(child<QRadioButton>(panel.bucketPanel(), "bucket_allSimilar")->isChecked()) << "the panel follows the tool";
 }
 
-TEST_F(BucketTest, AClickFillsTheAreaWithTheMainColourAsOneStep) {
+TEST_F(BucketTest, ClickFillsInOneStep) {
     BucketRig r;
     const int steps = r.doc.undoStack()->count();
     r.click({80.5, 60.5});
@@ -173,7 +173,7 @@ TEST_F(BucketTest, AClickFillsTheAreaWithTheMainColourAsOneStep) {
     EXPECT_EQ(r.pixel(80, 60)[3], 0);
 }
 
-TEST_F(BucketTest, ASelectionBoundsTheFillUnlessItIsIgnored) {
+TEST_F(BucketTest, SelectionBoundsTheFill) {
     BucketRig r;
     ASSERT_TRUE(r.doc.setSelection(selection::rectangle(kDoc, QRectF(60, 40, 20, 20), false)).ok());
     r.click({100.5, 80.5});  // inside the outline, outside the selection
@@ -188,7 +188,7 @@ TEST_F(BucketTest, ASelectionBoundsTheFillUnlessItIsIgnored) {
     EXPECT_EQ(r.pixel(70, 50), kRed);
 }
 
-TEST_F(BucketTest, MergedImageFindsTheAreaInWhatShowsAndFillsTheCurrentLayer) {
+TEST_F(BucketTest, MergedImageFindsVisibleArea) {
     BucketRig r;
     const LayerId lines = r.doc.currentLayerId();
     ASSERT_TRUE(r.doc.addLayer().ok());
@@ -283,7 +283,7 @@ const QKeySequence kCtrlN(QStringLiteral("Ctrl+N"));
 
 }
 
-TEST_F(KeysTest, ThePageListsEveryCommandAndTrayToolUnderHeadings) {
+TEST_F(KeysTest, PageListsEveryCommand) {
     OptionsDialog* dlg = openOptions();
     ASSERT_NE(dlg, nullptr);
     KeysPage* page = dlg->keysPage();
@@ -318,7 +318,7 @@ TEST_F(KeysTest, ThePageListsEveryCommandAndTrayToolUnderHeadings) {
     dlg->reject();
 }
 
-TEST_F(KeysTest, AKeyPressedMovesToTheRowAndANoteSaysFromWhere) {
+TEST_F(KeysTest, KeyPressJumpsToItsRow) {
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
     page->selectRow(QStringLiteral("file.open"));
@@ -350,7 +350,7 @@ TEST_F(KeysTest, AKeyPressedMovesToTheRowAndANoteSaysFromWhere) {
     dlg->reject();
 }
 
-TEST_F(KeysTest, OkGivesTheWindowTheKeysAndTheyAreKept) {
+TEST_F(KeysTest, OkAppliesAndKeepsKeys) {
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
     page->selectRow(QStringLiteral("file.open"));
@@ -433,7 +433,7 @@ TEST_F(KeysTest, APluginFiltersKeyIsKeptAndRunsIt) {
     EXPECT_GT(s_filterRuns.load(), 0) << "the key runs the filter";
 }
 
-TEST_F(KeysTest, ATrayToolsKeyPicksItAndStaysThroughARename) {
+TEST_F(KeysTest, TrayToolKeySurvivesRename) {
     ToolBox* tools = window->tools();
     ASSERT_TRUE(tools->createSlot({1, 0}, ToolType::Marker).ok());
     ASSERT_TRUE(tools->renameSlot({1, 0}, QStringLiteral("My Marker")).ok());
@@ -519,7 +519,7 @@ TEST_F(KeysTest, HeldKeysSwapAndReachTheCanvas) {
 }
 
 // A key in use is asked about, "so users cant accidentally change their settings".
-TEST_F(KeysTest, AKeyInUseIsAskedAboutAndRevertLeavesItWhereItWas) {
+TEST_F(KeysTest, KeyInUseAsksAndRevertKeeps) {
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
     page->selectRow(QStringLiteral("file.open"));
@@ -550,7 +550,7 @@ TEST_F(KeysTest, AKeyInUseIsAskedAboutAndRevertLeavesItWhereItWas) {
 }
 
 // The field "should have some indicator that its listening for keys".
-TEST_F(KeysTest, TheKeyFieldShowsItIsListeningBeforeAKeyIsPressed) {
+TEST_F(KeysTest, KeyFieldShowsListening) {
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
     page->selectRow(QStringLiteral("file.open"));
@@ -580,7 +580,7 @@ TEST_F(KeysTest, TheKeyFieldShowsItIsListeningBeforeAKeyIsPressed) {
 
 // Feedback: "escape should not exit the dialogue when its listening. Instead it should stop listening. We should
 // also add a label that says (Esc to stop listening)".
-TEST_F(KeysTest, EscapeStopsListeningAndOnlyThenClosesTheDialog) {
+TEST_F(KeysTest, EscapeStopsListeningFirst) {
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
     showKeysPage(dlg);
@@ -624,7 +624,7 @@ protected:
 }
 
 // Feedback: "i am able to change the select box options by scrolling over them with the mouse wheel".
-TEST_F(KeysTest, TheWheelOverASelectBoxScrollsWhatsUnderItInstead) {
+TEST_F(KeysTest, WheelOverSelectBoxScrolls) {
     WheelCounter parent;
     auto* combo = new QComboBox(&parent);
     combo->addItems({QStringLiteral("One"), QStringLiteral("Two"), QStringLiteral("Three")});

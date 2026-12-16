@@ -71,7 +71,7 @@ TEST(Animation, APictureIsOneFrameOfOneBeat) {
     EXPECT_EQ(doc.animation().totalBeats(), 1);
 }
 
-TEST(Animation, NewFrameIsEmptyWithTheSameLayersAndBecomesCurrent) {
+TEST(Animation, NewFrameIsEmptyAndCurrent) {
     Document doc(QSize(64, 64), Qt::white);
     paint(doc, QRect(0, 0, 10, 10), Qt::red);
     const QString name = doc.currentLayer()->props.name;
@@ -88,7 +88,7 @@ TEST(Animation, NewFrameIsEmptyWithTheSameLayersAndBecomesCurrent) {
     EXPECT_EQ(shown(doc, 5, 5), QColor(Qt::red).rgba());
 }
 
-TEST(Animation, EachFrameKeepsItsOwnPaintingAndUndoGoesBackToItsFrame) {
+TEST(Animation, FramesKeepTheirPainting) {
     Document doc(QSize(64, 64), Qt::white);
     ASSERT_TRUE(doc.newFrame());
     paint(doc, QRect(0, 0, 10, 10), Qt::blue);
@@ -124,7 +124,7 @@ TEST(Animation, HoldsSetTheBeatsOfEachFrame) {
     EXPECT_EQ(doc.animation().track()->frames[1].hold, 1);
 }
 
-TEST(Animation, DuplicateCopiesThePaintingAfterTheFrames) {
+TEST(Animation, DuplicateCopiesPainting) {
     Document doc(QSize(64, 64), Qt::white);
     paint(doc, QRect(0, 0, 10, 10), Qt::red);
     ASSERT_TRUE(doc.changeHold({0}, +2));
@@ -142,7 +142,7 @@ TEST(Animation, DuplicateCopiesThePaintingAfterTheFrames) {
 
 // Ctrl+C and Ctrl+V in the timeline: the copied frames keep their drawings and holds as they were copied, go after the frame
 // named, and are layers of their own. One undo step.
-TEST(Animation, PastedFramesAreCopiesOfTheCopiedOnes) {
+TEST(Animation, PastedFramesAreCopies) {
     Document doc(QSize(64, 64), Qt::white);
     paint(doc, QRect(0, 0, 10, 10), Qt::red);
     ASSERT_TRUE(doc.changeHold({0}, +2));
@@ -184,7 +184,7 @@ TEST(Animation, FramesArePastedOnlyWhereTheyFit) {
     EXPECT_EQ(doc.pasteFrames(copied, 0).error(), EditError::TrackLocked);
 }
 
-TEST(Animation, DeleteKeepsAtLeastOneFrameAndMovesToTheNextOne) {
+TEST(Animation, DeleteKeepsOneFrame) {
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.newFrame());
     ASSERT_TRUE(doc.newFrame());
@@ -198,7 +198,7 @@ TEST(Animation, DeleteKeepsAtLeastOneFrameAndMovesToTheNextOne) {
     EXPECT_EQ(all.error(), EditError::LastFrame);
 }
 
-TEST(Animation, MovingFramesKeepsTheirOrderAndTheCurrentFrame) {
+TEST(Animation, MovingKeepsOrder) {
     Document doc(QSize(32, 32), Qt::white);
     for (int i = 0; i < 4; ++i)
         ASSERT_TRUE(doc.newFrame());
@@ -229,7 +229,7 @@ TEST(Animation, KeepOnlyThisFrameMakesAPictureAgain) {
     EXPECT_EQ(doc.frameCount(), 2);
 }
 
-TEST(Animation, OnionSkinsShowTheNeighboursOnlyOnTheDisplay) {
+TEST(Animation, OnionSkinsAreDisplayOnly) {
     Document doc(QSize(64, 64), Qt::white);
     paint(doc, QRect(0, 0, 10, 10), Qt::black);
     ASSERT_TRUE(doc.newFrame());
@@ -245,7 +245,7 @@ TEST(Animation, OnionSkinsShowTheNeighboursOnlyOnTheDisplay) {
     EXPECT_EQ(doc.displayImage().pixel(5, 5), 0xffffffffu);
 }
 
-TEST(Animation, DrawingsFollowTheVideoGrowsTheFrames) {
+TEST(Animation, FollowVideoGrowsFrames) {
     Document doc(QSize(32, 32), Qt::white);
     animation_ops::PictureTrack spec;
     spec.name = QStringLiteral("walk");
@@ -262,7 +262,7 @@ TEST(Animation, DrawingsFollowTheVideoGrowsTheFrames) {
 
 // Every 3rd picture of 25 beats: 9 frames held 3 beats each, the last 1, so the track covers the beats every picture would; the
 // drawings grow to them, the rate stays, and the sound keeps its place and length.
-TEST(Animation, EveryThirdPictureIsHeldThreeBeatsAndTheTimingStays) {
+TEST(Animation, ThirdsHoldThreeBeats) {
     Document doc(QSize(32, 32), Qt::white);
     animation_ops::PictureTrack spec;
     spec.name = QStringLiteral("walk");
@@ -295,7 +295,7 @@ TEST(Animation, EveryThirdPictureIsHeldThreeBeatsAndTheTimingStays) {
 }
 
 // An imported sound goes on a track of its own, at the bottom, as a video does.
-TEST(Animation, AnImportedSoundGoesOnASoundTrackOfItsOwnAtTheBottom) {
+TEST(Animation, SoundGetsItsOwnTrack) {
     Document doc(QSize(32, 32), Qt::white);
     SoundClip a;
     a.name = QStringLiteral("a.wav");
@@ -342,7 +342,7 @@ const SoundClip& clipOf(const Document& doc, int id) {
 
 // The report: a clip could be dragged over another one, and down and down without end.
 // The reports: a clip could be dragged over another one; dragged upwards its track vanished while it still played.
-TEST(Animation, SoundClipsNeverOverlapAndStayOnSoundTracks) {
+TEST(Animation, SoundClipsNeverOverlap) {
     Document doc(QSize(32, 32), Qt::white);
     const int a = doc.addSound(oneSecond("a.wav")).value();  // beats 0 … 12 at 12 fps
     SoundClip later = oneSecond("b.wav");
@@ -371,7 +371,7 @@ TEST(Animation, SoundClipsNeverOverlapAndStayOnSoundTracks) {
 }
 
 // Several clips chosen at once move together, and never onto another clip.
-TEST(Animation, SeveralClipsMoveTogetherAndNeverOverlap) {
+TEST(Animation, ClipsMoveTogether) {
     Document doc(QSize(32, 32), Qt::white);
     const int a = doc.addSound(oneSecond("a.wav")).value();  // beats 0 … 12 at 12 fps
     SoundClip later = oneSecond("b.wav");
@@ -439,7 +439,7 @@ TEST(Animation, ASoundClipIsTrimmedAtEitherEnd) {
     EXPECT_NE(clipOf(doc, id).track, clipOf(doc, other).track);
 }
 
-TEST(Animation, HoldForSetsTheExactBeatsOfEveryFrame) {
+TEST(Animation, HoldForSetsExactBeats) {
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.newFrame());
     ASSERT_TRUE(doc.newFrame());
@@ -504,7 +504,7 @@ TEST(AnimationFile, FramesAndSoundsSurviveSaving) {
     EXPECT_EQ(back.projection().pixel(34, 34), QColor(Qt::blue).rgba());
 }
 
-TEST(AnimationFile, APictureIsStillWrittenAsTheOldVersion) {
+TEST(AnimationFile, PictureKeepsOldVersion) {
     Document doc(QSize(32, 32), Qt::white);
     paint(doc, QRect(0, 0, 8, 8), Qt::red);
     const QByteArray bytes = saved(doc.content());
@@ -572,7 +572,7 @@ void twoTracks(Document& doc) {
 
 // An upper track draws over a lower one. Past its end a track shows nothing (AnimationTrack::showsAt): the canvas and export at a
 // beat past it hold only the other tracks.
-TEST(AnimationTracks, AnUpperTrackDrawsOverALowerOneAndShowsNothingPastItsEnd) {
+TEST(AnimationTracks, UpperTrackDrawsOver) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     const Animation& a = doc.animation();
@@ -618,7 +618,7 @@ void threeTracks(Document& doc) {
 
 // The owner's report: at beat 3 (the third beat, 2 from 0) only Track 2 has a frame, and only it shows, on the canvas, in export, in
 // a frame picture and in the frames read ahead; Tracks 1 and 3 have ended.
-TEST(AnimationTracks, AtABeatPastTwoTracksEndsOnlyTheThirdShows) {
+TEST(AnimationTracks, EndedTracksShowNothing) {
     Document doc(QSize(32, 32), Qt::white);
     threeTracks(doc);
     ASSERT_EQ(doc.animation().trackCount(), 3);
@@ -653,7 +653,7 @@ TEST(AnimationTracks, AHoldAlwaysFrameShowsToTheEnd) {
 
 // Choosing a track ended at the playhead selects its last frame and moves the playhead to its start; a stroke or New Layer on a
 // current track that has ended does the same (Document::showCurrentTrack). No frame is made.
-TEST(AnimationTracks, ChoosingATrackThatHasEndedGoesToItsLastFrame) {
+TEST(AnimationTracks, EndedTrackGoesToLast) {
     Document doc(QSize(32, 32), Qt::white);
     threeTracks(doc);
     ASSERT_TRUE(doc.goToCell(1, 2));
@@ -698,7 +698,7 @@ QRgb track2Pixel(const Document& doc, int x, int y) {
 
 // No edit reaches another track's layer: on a current track ended at the playhead, a fill, a paste, Clear and a transform each move
 // the playhead back to its last frame and change that frame alone (Document::reachLayer).
-TEST(AnimationTracks, EditsOfAnEndedCurrentTrackGoBackToItsLastFrame) {
+TEST(AnimationTracks, EndedTrackEditsGoBack) {
     {
         Document doc(QSize(32, 32), Qt::white);
         endedCurrentTrack(doc);
@@ -766,7 +766,7 @@ TEST(AnimationTracks, NewTrackAndNewFramePastATracksEnd) {
 
 // Onion skins: none for a current track ended at the playhead. And with the longest track hidden, a beat where no shown track has a
 // frame shows the paper alone.
-TEST(AnimationTracks, NoOnionSkinsOrLayersWhereNothingShows) {
+TEST(AnimationTracks, NothingShownNoOnion) {
     Document doc(QSize(32, 32), Qt::white);
     threeTracks(doc);
     TimelineView view = doc.animation().view;
@@ -784,7 +784,7 @@ TEST(AnimationTracks, NoOnionSkinsOrLayersWhereNothingShows) {
 
 // Saved with the playhead past a track's end, the file keeps that track's last frame in the stack, as 0.1.4 reads it; opened, the
 // track has ended again, its frame whole.
-TEST(AnimationFile, ATrackEndedAtThePlayheadSavesAndOpens) {
+TEST(AnimationFile, EndedTrackRoundTrips) {
     Document doc(QSize(32, 32), Qt::white);
     threeTracks(doc);
     ASSERT_TRUE(doc.goToCell(1, 2));
@@ -799,7 +799,7 @@ TEST(AnimationFile, ATrackEndedAtThePlayheadSavesAndOpens) {
 }
 
 // A hidden track shows and plays nothing.
-TEST(AnimationTracks, AHiddenTrackShowsNothingAndOneTrackStaysShown) {
+TEST(AnimationTracks, OneTrackStaysShown) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     ASSERT_TRUE(doc.setTrackHidden(1, true));
@@ -834,7 +834,7 @@ TEST(AnimationTracks, FrameCommandsActOnTheCurrentTrack) {
     EXPECT_FALSE(doc.deleteFrames({0}));  // a track keeps a frame
 }
 
-TEST(AnimationTracks, ANewLayerJoinsTheTrackOfTheLayerUnderIt) {
+TEST(AnimationTracks, NewLayerJoinsItsTrack) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     const LayerId upper = doc.currentLayerId();
@@ -883,7 +883,7 @@ TEST(AnimationTracks, ClearMoveRenameAndDeleteTracks) {
     EXPECT_EQ(shown(doc, 0, 0), QColor(Qt::blue).rgba());
 }
 
-TEST(AnimationTracks, UndoingAStrokeOnAnotherTrackGoesBackToIt) {
+TEST(AnimationTracks, UndoGoesToItsTrack) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     ASSERT_TRUE(doc.newFrame());  // the blue frame of the second track is set aside
@@ -897,7 +897,7 @@ TEST(AnimationTracks, UndoingAStrokeOnAnotherTrackGoesBackToIt) {
     EXPECT_EQ(shown(doc, 0, 0), QColor(Qt::blue).rgba());
 }
 
-TEST(AnimationFile, TracksSurviveSavingAndAOneRowFileOpensAsOneTrack) {
+TEST(AnimationFile, TracksRoundTrip) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     ASSERT_TRUE(doc.renameTrack(1, QStringLiteral("Ball")));
@@ -1001,7 +1001,7 @@ QByteArray asVersion(const QByteArray& file, int version, const std::function<vo
 }
 
 // Version 21 kept clips in rows of one sound lane and the video in a row of its own; they open as tracks.
-TEST(AnimationFile, AVersion21LaneOfSoundsOpensAsSoundTracks) {
+TEST(AnimationFile, V21SoundLaneOpens) {
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.newFrame());
     ASSERT_TRUE(doc.addSound(oneSecond("a.wav")));
@@ -1055,7 +1055,7 @@ TEST(AnimationTracks, ALockedTrackKeepsItsFramesAndClips) {
 }
 
 // Feedback: "It works in a single track, but I should be able to move them from all tracks."
-TEST(AnimationTracks, FramesOfSeveralTracksMoveTogetherAsOneStep) {
+TEST(AnimationTracks, TracksMoveInOneStep) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);  // the lower track: red, green; the upper: blue
     ASSERT_TRUE(doc.newFrame());
@@ -1113,7 +1113,7 @@ QByteArray olderVideoFile(const Document& doc, bool frameless) {
 
 // Files from 0.1.4 and before with a video under the frames: its track opens as a drawn track keeping its drawings, with a note
 // of which picture each frame showed, and the pictures put in become raster layers at the bottom at the old opacity.
-TEST(AnimationFile, AnOlderFilesVideoTrackOpensAsADrawnTrackAndItsPicturesGoIn) {
+TEST(AnimationFile, OldVideoTrackOpensDrawn) {
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.newFrame());  // the lower track's two frames: the video's
     paint(doc, QRect(0, 0, 8, 8), Qt::red);  // drawn over picture 1
@@ -1147,7 +1147,7 @@ TEST(AnimationFile, AnOlderFilesVideoTrackOpensAsADrawnTrackAndItsPicturesGoIn) 
 }
 
 // Files from before the video's pictures were frames: its track had none, and gets a frame a picture as it opens.
-TEST(AnimationFile, AVideoTrackWithoutFramesGetsThemAsItOpens) {
+TEST(AnimationFile, EmptyVideoTrackGetsFrames) {
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.addTrack());
     auto loaded = parse(olderVideoFile(doc, true));
@@ -1173,7 +1173,7 @@ TEST(AnimationFile, AVideoTrackWithoutFramesGetsThemAsItOpens) {
 
 // The timeline redesign: a sound track's volume is an undo step, kept in the file with the folded tracks; a frames track has
 // none.
-TEST(Animation, ASoundTracksVolumeAndTheFoldedTracksAreSaved) {
+TEST(Animation, VolumeAndFoldsAreSaved) {
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.newFrame());
     SoundClip clip;
@@ -1260,7 +1260,7 @@ TEST(Animation, ThePlayRangeAndSpeedAreSaved) {
 
 // A file saved by the timeline build that had tweens opens: its tracks' keyframes and pivots are let go (feedback: "Remove
 // keyframes"; "dropping the keys is fine").
-TEST(AnimationFile, AFileWithTheTweenBuildsKeyframesOpens) {
+TEST(AnimationFile, TweenFileOpens) {
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.newFrame());
     const QByteArray withKeys = asVersion(saved(doc.content()), DoodleFormat::kAnimationVersion, [](QJsonObject& a) {
@@ -1285,7 +1285,7 @@ TEST(AnimationFile, AFileWithTheTweenBuildsKeyframesOpens) {
 
 // Delete with several tracks chosen is one step, refused whole when any can't go; a track's label colour is an undo step,
 // kept in the file and by Duplicate Track.
-TEST(Animation, SeveralTracksGoInOneStepAndTracksHaveLabelColours) {
+TEST(Animation, TracksGoInOneStep) {
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.newFrame());
     ASSERT_TRUE(doc.addTrack());
@@ -1318,7 +1318,7 @@ TEST(Animation, SeveralTracksGoInOneStepAndTracksHaveLabelColours) {
 
 // Feedback: "make a new layer inside of a frame. Create a new frame. Going back to the previous frame should have the previously
 // selected layer as active." Through the calls the timeline and the layers list make, and each way back to the frame.
-TEST(Animation, AFrameKeepsTheLayerPickedBeforeANewFrame) {
+TEST(Animation, FrameKeepsPickedLayer) {
     for (const std::string back : {"frame", "cell", "beat"}) {
         Document doc(QSize(32, 32), Qt::white);
         ASSERT_TRUE(doc.addLayer());  // the first frame has two layers
@@ -1336,7 +1336,7 @@ TEST(Animation, AFrameKeepsTheLayerPickedBeforeANewFrame) {
 }
 
 // The same with an older layer picked instead of the new one.
-TEST(Animation, AFrameKeepsAnOlderLayerPickedBeforeANewFrame) {
+TEST(Animation, FrameKeepsOlderPick) {
     Document doc(QSize(32, 32), Qt::white);
     const LayerId bottom = doc.currentLayerId();
     ASSERT_TRUE(doc.addLayer());
@@ -1397,7 +1397,7 @@ void changeTrack(QJsonObject& animation, int track, const std::function<void(QJs
 
 // Layers aren't shared any more, so an animation is written as version 22 again, with the empty canvas-wide "shared" list the
 // released 0.1.4 requires: it opens these files.
-TEST(AnimationFile, AnAnimationIsWrittenAsVersion22WithAnEmptySharedList) {
+TEST(AnimationFile, WrittenAsVersion22) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracksWithASky(doc);
     const QByteArray bytes = saved(doc.content());
@@ -1441,7 +1441,7 @@ TEST(AnimationFile, AVersion22CanvasWideSharedListOpens) {
 
 // Version 23, written between releases, kept a track's shared layers apart. They open as their frames' own: a shown track's,
 // in the stack, its frame's at the playhead; a hidden track's, held, its frame's at the playhead too, at the bottom.
-TEST(AnimationFile, AVersion23TracksSharedLayersOpenAsAFramesOwn) {
+TEST(AnimationFile, V23SharedLayersOpen) {
     Document doc(QSize(32, 32), Qt::white);
     const LayerId sky = twoTracksWithASky(doc);
     const std::vector<LayerId> first = ownIds(doc, 0, 0);
@@ -1510,7 +1510,7 @@ TEST(AnimationTracks, OnlyTheChosenFramesLayersAreListed) {
 }
 
 // Merge Down, moving, deleting and merging every layer stop at the chosen frame's layers, never reaching another track's.
-TEST(AnimationTracks, LayerCommandsStayInsideTheChosenFrame) {
+TEST(AnimationTracks, LayerCommandsStayInFrame) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     const LayerId upper = doc.currentLayerId();
@@ -1560,7 +1560,7 @@ const AnimationFrame& frameOf(const Document& doc, int track, int frame) {
 }
 
 // Hold Always: a track's last frame shows until the timeline's end, growing and shrinking with the other tracks.
-TEST(AnimationTracks, AHoldAlwaysFrameHoldsToTheTimelinesEnd) {
+TEST(AnimationTracks, HoldAlwaysReachesEnd) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);  // the lower track: two frames of a beat; the upper one, current: one frame
     ASSERT_TRUE(doc.setHoldAlways(0, true));
@@ -1608,7 +1608,7 @@ TEST(AnimationTracks, AHoldAlwaysFrameHoldsToTheTimelinesEnd) {
 
 // Two Hold Always frames count as a beat each towards the end, so they don't lengthen each other; the end is the longest other
 // track's, or one beat past where they start.
-TEST(AnimationTracks, HoldAlwaysFramesDontLengthenEachOther) {
+TEST(AnimationTracks, HoldAlwaysIsIndependent) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     ASSERT_TRUE(doc.setHoldAlways(0, true));
@@ -1658,7 +1658,7 @@ std::vector<int> frameIds(const Document& doc, int track) {
 
 // Frames dragged onto another track move there with their layers and holds; a track left without frames goes, and one undo
 // brings it back.
-TEST(AnimationTracks, FramesMovedOntoAnotherTrackGoThereAndAnEmptiedTrackGoes) {
+TEST(AnimationTracks, MovedFramesChangeTrack) {
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);  // the lower track: red, green; the upper one: blue in a corner
     const std::vector<int> lower = frameIds(doc, 0), upper = frameIds(doc, 1);
@@ -1697,7 +1697,7 @@ TEST(AnimationTracks, FramesMovedOntoAnotherTrackGoThereAndAnEmptiedTrackGoes) {
 
 // New Frame gives one empty layer named as a frame's first, however many the frame it follows has; + Track's frame the same;
 // Duplicate Frame copies every layer with its name.
-TEST(Animation, ANewFrameHasOneLayerNamedAsAFramesFirst) {
+TEST(Animation, NewFrameHasOneLayer) {
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.addLayer());
     ASSERT_TRUE(doc.addLayer());
@@ -1744,7 +1744,7 @@ constexpr int kHalf = 50;  // percent
 // A track at 50 %: its layers are flattened first (the yellow hides the blue under it), then drawn at half over the tracks below,
 // on the canvas, in export and in the frame's picture alike. A track whose layers each faded would show its blue through the
 // yellow.
-TEST(AnimationTracks, AFadedTracksLayersAreFlattenedThenDrawnAtItsOpacity) {
+TEST(AnimationTracks, FadedTrackIsFlattened) {
     Document doc(QSize(32, 32), Qt::white);
     twoLayersOnTop(doc);
     EXPECT_FALSE(doc.hasUnderlay());  // every track at full opacity: the canvas is its layers as they are
@@ -1769,7 +1769,7 @@ TEST(AnimationTracks, AFadedTracksLayersAreFlattenedThenDrawnAtItsOpacity) {
 }
 
 // While a stroke paints the faded track, the canvas shows what it paints at the track's opacity, as it will be.
-TEST(AnimationTracks, AStrokeOnAFadedTrackShowsAtItsOpacity) {
+TEST(AnimationTracks, FadedTrackStrokeIsFaded) {
     Document doc(QSize(32, 32), Qt::white);
     twoLayersOnTop(doc);
     ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
@@ -1834,7 +1834,7 @@ TEST(AnimationFile, ATracksOpacityIsSavedOnlyBelowFull) {
 }
 
 // A picture file of an animation (PNG, JPEG, the PSD composite) shows a faded track as the canvas does.
-TEST(AnimationTracks, APictureSavedOfAnAnimationShowsItsFadedTracks) {
+TEST(AnimationTracks, FlatSaveShowsFading) {
     Document doc(QSize(32, 32), Qt::white);
     twoLayersOnTop(doc);
     ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));

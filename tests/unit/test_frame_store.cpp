@@ -167,7 +167,7 @@ TEST_F(FrameStoreTest, AFrameLetGoComesBackTheSame) {
 // A frame is packed and previewed once the canvas is idle (canvas_idle): while a value bar is dragged, say, a frame sealed at every
 // step would be packed and previewed each time. Whoever waits for the store's work (loading, Add Video, the tests) has it done at
 // once, busy or not.
-TEST_F(FrameStoreTest, AFrameIsPackedOnceTheCanvasIsIdleOrWhenSomeoneWaitsForIt) {
+TEST_F(FrameStoreTest, PackedWhenIdleOrWaited) {
     constexpr auto kLongerThanQuiet = canvas_idle::kQuietTime * 2;
     constexpr auto kPackedWithin = std::chrono::seconds(10);
     auto busy = std::make_unique<canvas_idle::Hold>();
@@ -191,7 +191,7 @@ TEST_F(FrameStoreTest, AFrameIsPackedOnceTheCanvasIsIdleOrWhenSomeoneWaitsForIt)
 // A canvas busy for long (a value held on a key, edits coming faster than the quiet time) can't keep its frames whole past the
 // budget: once the frames waiting to be packed take more than kWaitingShare of it, the store packs them though the canvas is busy,
 // until what waits is back under the limit.
-TEST_F(FrameStoreTest, FramesWaitingPastTheirShareOfTheBudgetArePackedThoughTheCanvasIsBusy) {
+TEST_F(FrameStoreTest, OverShareIsPackedWhenBusy) {
     constexpr auto kLongerThanQuiet = canvas_idle::kQuietTime * 2;
     constexpr auto kPackedWithin = std::chrono::seconds(10);
     const std::int64_t frameBytes =
@@ -236,7 +236,7 @@ TEST_F(FrameStoreTest, AStoreLetGoWhileItPacksEnds) {
     m_store->waitForWork();
 }
 
-TEST_F(FrameStoreTest, AFrameHeldStaysInMemoryWhenTheStoreLetsGo) {
+TEST_F(FrameStoreTest, HeldFrameStaysInMemory) {
     std::vector<LayerNode> nodes;
     nodes.push_back(paintedLayer(m_stack, 4));
     const FrameHandle handle = handleOf(std::move(nodes));
@@ -267,7 +267,7 @@ TEST_F(FrameStoreTest, ATileSharedByFramesIsPackedOnce) {
     EXPECT_EQ(a->front().pixels.tileShared(1, 1), b->front().pixels.tileShared(1, 1));
 }
 
-TEST_F(FrameStoreTest, TheFramesUsedLeastRecentlyGoPastTheBudget) {
+TEST_F(FrameStoreTest, LeastRecentGoFirst) {
     constexpr int kHandles = 6;
     constexpr int kKept = 2;  // the budget holds two frames' tiles
     m_store->setBudget(static_cast<std::int64_t>(kKept) * 16 * static_cast<std::int64_t>(sizeof(Tile)));
@@ -283,7 +283,7 @@ TEST_F(FrameStoreTest, TheFramesUsedLeastRecentlyGoPastTheBudget) {
     EXPECT_TRUE(handles.back()->inMemory());
 }
 
-TEST_F(FrameStoreTest, PackedTilesPastTheirShareGoToDiskAndComeBack) {
+TEST_F(FrameStoreTest, OverflowGoesToDisk) {
     m_store->setBudget(1);  // nothing kept whole, and no room for packed tiles in RAM
     std::vector<LayerNode> nodes;
     nodes.push_back(paintedLayer(m_stack, 20));
@@ -296,7 +296,7 @@ TEST_F(FrameStoreTest, PackedTilesPastTheirShareGoToDiskAndComeBack) {
     EXPECT_TRUE(sameTiles(handle->read()->front().pixels, original));
 }
 
-TEST_F(FrameStoreTest, PicturesGoToDiskAsSoonAsTheyArePacked) {
+TEST_F(FrameStoreTest, PicturesGoToDiskAtOnce) {
     std::vector<LayerNode> nodes;
     nodes.push_back(pictureLayer(m_stack, 21));
     const TiledImage original = nodes.front().pixels;
@@ -319,7 +319,7 @@ TEST_F(FrameStoreTest, AFrameGoneTakesItsFilesWithIt) {
     EXPECT_TRUE(QDir(m_store->runFolder()).entryList(QDir::Files).filter(QStringLiteral(".pack")).isEmpty());
 }
 
-TEST_F(FrameStoreTest, AFullDiskKeepsTheFrameInMemoryAndSaysSoOnce) {
+TEST_F(FrameStoreTest, FullDiskKeepsInMemory) {
     // The store's first files' names taken by folders, so writing them fails as on a full disk. Not by deleting the run folder:
     // Windows deletes none while the run's lock file in it is open. The two frames' tiles take two files; more are taken in case
     // they are batched otherwise.
@@ -344,7 +344,7 @@ TEST_F(FrameStoreTest, AFullDiskKeepsTheFrameInMemoryAndSaysSoOnce) {
     EXPECT_TRUE(handles.front()->read());
 }
 
-TEST_F(FrameStoreTest, PaintingAFrameReadBackNeverChangesItsHandle) {
+TEST_F(FrameStoreTest, ReadBackKeepsHandle) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     const FrameHandle last = frameHandle(doc, kFrames - 1);
@@ -375,7 +375,7 @@ TEST_F(FrameStoreTest, UndoReachesAFrameTheStoreLetGo) {
     EXPECT_EQ(doc.projection().pixel(5, 5), before);
 }
 
-TEST_F(FrameStoreTest, TheDocumentKeepsTheFramesNearThePlayheadInMemory) {
+TEST_F(FrameStoreTest, NearFramesStayInMemory) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     m_store->setBudget(1);
@@ -407,7 +407,7 @@ TEST_F(FrameStoreTest, AFrameReadBackOnAnotherThreadIsSafe) {
     EXPECT_EQ(read, 16);
 }
 
-TEST_F(FrameStoreTest, AFrameWhoseFilesAreDamagedIsToldOnceAndNeverSaved) {
+TEST_F(FrameStoreTest, DamagedFrameToldOnce) {
     std::atomic<int> told{0};
     QObject::connect(m_store.get(), &FrameStore::readFailed, [&told] { ++told; });
     Document doc(kCanvas, Qt::white);
@@ -474,7 +474,7 @@ std::int64_t estimateAt(int size) {
 // Frames give way to brushes (decided 2026-12-13): the frames kept whole that could go count as room for a brush, so a big brush
 // gets the size it would with no animation open. Checked on the store's own count rather than on what the process holds, which a
 // sanitizer's allocator inflates and never gives back (frame_store_bench shows the memory itself going).
-TEST_F(FrameStoreTest, FramesKeptWholeCountAsRoomForABigBrush) {
+TEST_F(FrameStoreTest, WholeFramesMakeRoom) {
     m_store->setBudget(std::int64_t(4) << 30);  // room to keep them all whole
     Document doc(kVideoCanvas, Qt::white);
     videoAnimation(doc, *m_store);
@@ -492,7 +492,7 @@ TEST_F(FrameStoreTest, FramesKeptWholeCountAsRoomForABigBrush) {
 
 // A stroke that needs the room has the frames that can go let go of before it starts; those near the playhead stay, and the
 // others come back when next used.
-TEST_F(FrameStoreTest, ABigBrushLetsTheFarFramesGoAndTheyComeBack) {
+TEST_F(FrameStoreTest, BigBrushEvictsFarFrames) {
     m_store->setBudget(std::int64_t(4) << 30);
     Document doc(kVideoCanvas, Qt::white);
     videoAnimation(doc, *m_store);
@@ -520,7 +520,7 @@ QColor frameColour(int frame) {
 
 }
 
-TEST_F(FrameStoreTest, APreviewIsHalfTheCanvasCappedOnItsLongSide) {
+TEST_F(FrameStoreTest, PreviewIsHalfAndCapped) {
     std::vector<LayerNode> nodes;
     nodes.push_back(paintedLayer(m_stack, 50));
     const FrameHandle small = handleOf(std::move(nodes));
@@ -537,7 +537,7 @@ TEST_F(FrameStoreTest, APreviewIsHalfTheCanvasCappedOnItsLongSide) {
     EXPECT_GT(m_store->previewBytes(), 0);
 }
 
-TEST_F(FrameStoreTest, APreviewKeepsItsFramesTransparencyAndColours) {
+TEST_F(FrameStoreTest, PreviewKeepsColours) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     m_store->waitForWork();
@@ -547,7 +547,7 @@ TEST_F(FrameStoreTest, APreviewKeepsItsFramesTransparencyAndColours) {
     EXPECT_EQ(preview.pixelColor(100, 100).alpha(), 0);  // its track alone: transparent where nothing is drawn
 }
 
-TEST_F(FrameStoreTest, ACellOfAFrameOutOfMemoryComesFromItsPreview) {
+TEST_F(FrameStoreTest, CellUsesThePreview) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     const FrameHandle last = frameHandle(doc, kFrames - 1);
@@ -559,7 +559,7 @@ TEST_F(FrameStoreTest, ACellOfAFrameOutOfMemoryComesFromItsPreview) {
     EXPECT_TRUE(near(cell.pixelColor(cell.width() - 2, cell.height() - 2), Qt::white));
 }
 
-TEST_F(FrameStoreTest, ScrubbingShowsPreviewsOfFramesOutOfMemoryAndReadsThemAtTheEnd) {
+TEST_F(FrameStoreTest, ScrubShowsPreviews) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     const FrameHandle last = frameHandle(doc, kFrames - 1);
@@ -576,7 +576,7 @@ TEST_F(FrameStoreTest, ScrubbingShowsPreviewsOfFramesOutOfMemoryAndReadsThemAtTh
 
 // A scrub's picture draws a faded track at its opacity over the tracks below, whether the track's frame is in memory (the upper
 // track's, at the playhead) or comes from its preview (the lower track's last frame, let go).
-TEST_F(FrameStoreTest, AScrubsPictureDrawsAFadedTrackAtItsOpacity) {
+TEST_F(FrameStoreTest, ScrubDrawsFadedTrack) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     ASSERT_TRUE(doc.addTrack());  // over the first, one frame at beat 0
@@ -600,7 +600,7 @@ TEST_F(FrameStoreTest, AScrubsPictureDrawsAFadedTrackAtItsOpacity) {
     EXPECT_TRUE(near(picture.pixelColor(100, 100), Qt::white));
 }
 
-TEST_F(FrameStoreTest, ScrubbingOverFramesInMemoryMovesThePlayheadAtOnce) {
+TEST_F(FrameStoreTest, ScrubInMemoryIsInstant) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     ASSERT_TRUE(doc.scrubTo(FrameStore::kNearFrames));
@@ -637,7 +637,7 @@ std::vector<FrameHandle> handlesOf(const Document& doc) {
 
 }
 
-TEST_F(FrameStoreTest, AnEditOnEveryFrameTellsItsProgressFrameByFrame) {
+TEST_F(FrameStoreTest, EveryFrameEditProgress) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     std::vector<std::pair<int, int>> told;
@@ -652,7 +652,7 @@ TEST_F(FrameStoreTest, AnEditOnEveryFrameTellsItsProgressFrameByFrame) {
     EXPECT_EQ(doc.projection().pixelColor(kCanvas.width() - 5, 5).rgba(), frameColour(kFrames - 1).rgba());  // flipped
 }
 
-TEST_F(FrameStoreTest, CancellingAnEditOnEveryFrameLeavesTheCanvasAsItWas) {
+TEST_F(FrameStoreTest, EveryFrameCancelReverts) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     const std::vector<FrameHandle> before = handlesOf(doc);
@@ -666,7 +666,7 @@ TEST_F(FrameStoreTest, CancellingAnEditOnEveryFrameLeavesTheCanvasAsItWas) {
     EXPECT_EQ(doc.projection().pixelColor(5, 5).rgba(), frameColour(0).rgba());
 }
 
-TEST_F(FrameStoreTest, AnEditOnEveryFrameOfALongAnimationStaysWithinTheBudget) {
+TEST_F(FrameStoreTest, EveryFrameStaysInBudget) {
     constexpr int kLongFrames = 40;
     const std::int64_t frameBytes = 16 * std::int64_t(sizeof(Tile));  // kCanvas: 4 × 4 tiles
     const std::int64_t budget = 4 * frameBytes;
@@ -687,7 +687,7 @@ TEST_F(FrameStoreTest, AnEditOnEveryFrameOfALongAnimationStaysWithinTheBudget) {
     EXPECT_LE(m_store->wholeBytes(), budget + slack);
 }
 
-TEST_F(FrameStoreTest, TheReadAheadHoldsWhatIsWantedAndLetsGoOfTheRest) {
+TEST_F(FrameStoreTest, ReadAheadHoldsWanted) {
     std::vector<FrameHandle> handles;
     for (unsigned i = 0; i < 3; ++i) {
         std::vector<LayerNode> nodes;
@@ -708,7 +708,7 @@ TEST_F(FrameStoreTest, TheReadAheadHoldsWhatIsWantedAndLetsGoOfTheRest) {
     EXPECT_TRUE(handles[2]->inMemory());
 }
 
-TEST_F(FrameStoreTest, PlayingReadsTheBeatsAheadOfThePlayheadAndLetsGoAfter) {
+TEST_F(FrameStoreTest, PlayReadsAhead) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     m_store->setBudget(1);
@@ -725,7 +725,7 @@ TEST_F(FrameStoreTest, PlayingReadsTheBeatsAheadOfThePlayheadAndLetsGoAfter) {
     EXPECT_TRUE(frameHandle(doc, 1)->inMemory());
 }
 
-TEST_F(FrameStoreTest, ABeatShownFromPreviewsGetsItsFramesAsTheyArrive) {
+TEST_F(FrameStoreTest, PreviewBeatGetsFrames) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     m_store->setBudget(1);
@@ -783,7 +783,7 @@ TiledImage framePixels(const DocumentContent& content, int frame) {
 
 }
 
-TEST_F(FrameStoreTest, AnAnimationOfPicturesSavesInTheSmallerCodecAndComesBackTheSame) {
+TEST_F(FrameStoreTest, PicturesUseSmallCodec) {
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, 3, m_stack);
     const QByteArray file = savedBytes(doc.content());
@@ -793,7 +793,7 @@ TEST_F(FrameStoreTest, AnAnimationOfPicturesSavesInTheSmallerCodecAndComesBackTh
         EXPECT_TRUE(sameTiles(framePixels(back, f), framePixels(doc.content(), f))) << f;
 }
 
-TEST_F(FrameStoreTest, OnlyAnAnimationWithPicturesTakesTheNewVersion) {
+TEST_F(FrameStoreTest, OnlyPicturesTakeNewVersion) {
     Document drawn(kCanvas, Qt::white);
     grainyAnimation(drawn, 3);
     EXPECT_EQ(versionOf(savedBytes(drawn.content())), DoodleFormat::kAnimationVersion);
@@ -802,7 +802,7 @@ TEST_F(FrameStoreTest, OnlyAnAnimationWithPicturesTakesTheNewVersion) {
     EXPECT_EQ(versionOf(savedBytes(picture.content())), DoodleFormat::kVersion);
 }
 
-TEST_F(FrameStoreTest, AFileOpensWithItsAwayFramesReadOnlyWhenNeeded) {
+TEST_F(FrameStoreTest, AwayFramesReadOnDemand) {
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, 4, m_stack);
     const QString path = m_root.filePath(QStringLiteral("a.doodle"));
@@ -818,7 +818,7 @@ TEST_F(FrameStoreTest, AFileOpensWithItsAwayFramesReadOnlyWhenNeeded) {
     EXPECT_FALSE(away->damaged());
 }
 
-TEST_F(FrameStoreTest, SavingOverTheOpenFileKeepsEveryFrameTheUndoStepsHoldToo) {
+TEST_F(FrameStoreTest, SaveOverKeepsUndoFrames) {
     Document original(kCanvas, Qt::white);
     pictureAnimation(original, 4, m_stack);
     const QString path = m_root.filePath(QStringLiteral("b.doodle"));
@@ -837,7 +837,7 @@ TEST_F(FrameStoreTest, SavingOverTheOpenFileKeepsEveryFrameTheUndoStepsHoldToo) 
 
 // The same, with the file opened by a name in other letter case: on Windows that is the same file, so the save over it must still
 // read in the frames only the undo steps hold before replacing it.
-TEST_F(FrameStoreTest, SavingOverTheOpenFileOpenedByAnotherCaseKeepsTheUndoStepsFrames) {
+TEST_F(FrameStoreTest, SaveOverOtherCaseKeepsUndo) {
     Document original(kCanvas, Qt::white);
     pictureAnimation(original, 4, m_stack);
     const QString path = m_root.filePath(QStringLiteral("case.doodle"));
@@ -859,7 +859,7 @@ TEST_F(FrameStoreTest, SavingOverTheOpenFileOpenedByAnotherCaseKeepsTheUndoSteps
 
 // A Save while a stroke paints reads the frames waiting in the file, on the thread that will end the stroke: it mustn't wait for
 // the store's writer, which waits for that stroke's end.
-TEST_F(FrameStoreTest, SavingDuringAStrokeNeverWaitsForItsEnd) {
+TEST_F(FrameStoreTest, SaveNeverWaitsForStroke) {
     constexpr auto kHangsAfter = std::chrono::seconds(20);  // a save of these few small frames takes milliseconds
     Document original(kCanvas, Qt::white);
     pictureAnimation(original, kFrames, m_stack);  // more frames waiting than FrameStore::kJobsAhead
@@ -885,7 +885,7 @@ TEST_F(FrameStoreTest, SavingDuringAStrokeNeverWaitsForItsEnd) {
     EXPECT_TRUE(result.get());
 }
 
-TEST_F(FrameStoreTest, AFrameWhoseFileChangedSinceOpeningIsDamaged) {
+TEST_F(FrameStoreTest, ChangedFileDamagesFrame) {
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, 4, m_stack);
     const QString path = m_root.filePath(QStringLiteral("c.doodle"));
@@ -923,7 +923,7 @@ animation_ops::PictureTrack pictureTrack() {
 
 }
 
-TEST_F(FrameStoreTest, AddVideoMakesADrawnTrackOfPlainRasterFrames) {
+TEST_F(FrameStoreTest, AddVideoMakesRasterFrames) {
     Document doc(kCanvas, Qt::white);
     paint(doc, QRect(0, 0, 10, 10), Qt::red);
     const auto added = doc.addPictureTrack(pictureTrack(), videoPicture);
@@ -949,7 +949,7 @@ TEST_F(FrameStoreTest, AddVideoMakesADrawnTrackOfPlainRasterFrames) {
     EXPECT_TRUE(doc.animation().tracks.empty());  // a picture again, as before
 }
 
-TEST_F(FrameStoreTest, AddVideoTakesItsSoundAndCanBeCancelled) {
+TEST_F(FrameStoreTest, AddVideoSoundAndCancel) {
     Document doc(kCanvas, Qt::white);
     animation_ops::PictureTrack spec = pictureTrack();
     SoundClip clip;
@@ -973,7 +973,7 @@ TEST_F(FrameStoreTest, AddVideoTakesItsSoundAndCanBeCancelled) {
 // A frame's file moved away while the frame waits in it, then deleted. Where the file is held open (DoodleFormat::kHoldsSavedFiles)
 // the frame reads whole all the same. Where it isn't (Windows) the frame shows without its pixels meanwhile, and comes whole once
 // the file is there again (the failed read isn't kept).
-TEST_F(FrameStoreTest, AFrameWhoseFileIsMovedOrDeletedReadsWhereTheFileIsHeld) {
+TEST_F(FrameStoreTest, MovedFileStillReads) {
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, 4, m_stack);
     const QString path = m_root.filePath(QStringLiteral("d.doodle"));
@@ -1025,7 +1025,7 @@ std::vector<FrameNodes> framesOf(const Document& doc) {
 
 // Saving makes the file each frame's copy (storage item 1): let go of, a frame comes back from the file exactly as it was, with
 // a layer mask, a masked folder, a text layer and an empty layer.
-TEST_F(FrameStoreTest, ASavedFrameComesBackFromItsFileExactly) {
+TEST_F(FrameStoreTest, SavedFrameReadsExactly) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     constexpr int kRich = kFrames - 1;  // past the frames the document keeps in memory near the playhead
@@ -1057,7 +1057,7 @@ TEST_F(FrameStoreTest, ASavedFrameComesBackFromItsFileExactly) {
 
 // After a save the store keeps none of the frames saved but the one at the playhead, written from the stack, whose handle keeps its
 // packed copy until the playhead moves on and the canvas is saved again.
-TEST_F(FrameStoreTest, AfterASaveTheStoreKeepsOnlyFramesChangedSince) {
+TEST_F(FrameStoreTest, SaveKeepsOnlyChanged) {
     Document doc(kCanvas, Qt::white);
     ASSERT_TRUE(doc.addPictureTrack(pictureTrack(), videoPicture));  // its frames made in one undo step
     m_store->waitForWork();
@@ -1078,7 +1078,7 @@ TEST_F(FrameStoreTest, AfterASaveTheStoreKeepsOnlyFramesChangedSince) {
 }
 
 // Saved twice over the same file, a frame only an undo step holds (deleted between the saves) still comes back whole.
-TEST_F(FrameStoreTest, AFrameOnlyAnUndoStepHoldsSurvivesSavingOverItsFile) {
+TEST_F(FrameStoreTest, UndoOnlyFrameSurvives) {
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, 4, m_stack);
     const TiledImage original = framePixels(doc.content(), 3);
@@ -1097,7 +1097,7 @@ TEST_F(FrameStoreTest, AFrameOnlyAnUndoStepHoldsSurvivesSavingOverItsFile) {
 
 // After a save over its file, a frame only an undo step holds, one of a few, is read into the store, so the replaced file can go;
 // most of a file's frames keep it (kCopyOutShare), as an edit of every frame's undo step does.
-TEST_F(FrameStoreTest, AFewUndoOnlyFramesLetTheReplacedFileGo) {
+TEST_F(FrameStoreTest, FewUndoFramesFreeOldFile) {
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, kFrames, m_stack);
     const int last = kFrames - 1;
@@ -1120,7 +1120,7 @@ TEST_F(FrameStoreTest, AFewUndoOnlyFramesLetTheReplacedFileGo) {
 }
 
 // A saved file changed in place by another program: its frames are damaged, and saving refuses them rather than write them blank.
-TEST_F(FrameStoreTest, ASavedFileChangedInPlaceDamagesItsFramesAndSavingRefusesThem) {
+TEST_F(FrameStoreTest, EditedFileRefusesSave) {
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, 4, m_stack);
     const QString path = m_root.filePath(QStringLiteral("changed.doodle"));
@@ -1141,7 +1141,7 @@ TEST_F(FrameStoreTest, ASavedFileChangedInPlaceDamagesItsFramesAndSavingRefusesT
 }
 
 // An export or a recovery copy (io::saveFile) isn't the canvas's file: its frames don't take it as their copy.
-TEST_F(FrameStoreTest, OnlySavingTheCanvasMakesTheFileItsFramesCopy) {
+TEST_F(FrameStoreTest, OnlySavingSetsTheSource) {
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, 4, m_stack);
     ASSERT_TRUE(io::saveFile(doc.content(), m_root.filePath(QStringLiteral("copy.doodle")), DoodleFormat()));
@@ -1175,7 +1175,7 @@ void saveThenChange(Document& doc, LayerStack& stack, const QTemporaryDir& root,
 
 // A recovery copy holds only the frames changed since the save (storage item 2): the others are references into the saved file,
 // and come back from it exactly.
-TEST_F(FrameStoreTest, ARecoveryCopyPointsIntoTheSavedFileForFramesUnchangedSince) {
+TEST_F(FrameStoreTest, RecoveryPointsIntoSave) {
     Document doc(kCanvas, Qt::white);
     SavedThenChanged files;
     saveThenChange(doc, m_stack, m_root, files);
@@ -1195,7 +1195,7 @@ TEST_F(FrameStoreTest, ARecoveryCopyPointsIntoTheSavedFileForFramesUnchangedSinc
 
 // A recovery copy whose saved file is gone since: the frames it pointed at come back blank, the notes name the file and how many,
 // and the restored canvas saves.
-TEST_F(FrameStoreTest, ARecoveryCopyWhoseSavedFileIsGoneSaysSoAndLeavesThoseFramesBlank) {
+TEST_F(FrameStoreTest, RecoveryWithoutSaveIsBlank) {
     Document doc(kCanvas, Qt::white);
     SavedThenChanged files;
     saveThenChange(doc, m_stack, m_root, files);
@@ -1214,7 +1214,7 @@ TEST_F(FrameStoreTest, ARecoveryCopyWhoseSavedFileIsGoneSaysSoAndLeavesThoseFram
 }
 
 // Only a recovery copy may point into other files: opened as an ordinary file, one with references is refused.
-TEST_F(FrameStoreTest, AnOrdinaryOpenRefusesAFileWithFrameReferences) {
+TEST_F(FrameStoreTest, OpenRefusesReferences) {
     Document doc(kCanvas, Qt::white);
     SavedThenChanged files;
     saveThenChange(doc, m_stack, m_root, files);
@@ -1245,7 +1245,7 @@ void expectWholeCopy(Document& doc, const QString& copy) {
 
 // The held file isn't the one at its path any more: saved over (an undone frame points into the old version), moved, or deleted.
 // A recovery copy then writes those frames whole.
-TEST_F(FrameStoreTest, ARecoveryCopyWritesFramesWholeWhoseSavedFileIsntAtItsPath) {
+TEST_F(FrameStoreTest, RecoveryWritesMovedWhole) {
     const QString copy = m_root.filePath(QStringLiteral("whole.doodle"));
     {  // saved, a frame changed, saved over, the change undone: that frame points into the replaced file
         Document doc(kCanvas, Qt::white);
@@ -1358,7 +1358,7 @@ qint64 targetOf(const QByteArray& blob) {
 
 // Storage item 3: an animation's repeated tiles are written once (version 25), and read back the same whether the file is read
 // whole or its frames on demand.
-TEST_F(FrameStoreTest, RepeatedTilesAreStoredOnceAndReadBackTheSameWholeOrOnDemand) {
+TEST_F(FrameStoreTest, RepeatedTilesStoredOnce) {
     Document doc(kCanvas, Qt::white);
     repeatingAnimation(doc, m_stack);
     const std::vector<FrameNodes> before = framesOf(doc);
@@ -1385,7 +1385,7 @@ TEST_F(FrameStoreTest, RepeatedTilesAreStoredOnceAndReadBackTheSameWholeOrOnDema
 
 // A canvas without a repeated tile keeps the version it had: 0.1.4 opens it. So does one whose only repeats are flat fills (a
 // background on every frame), which pack too small to be worth a SameAs (kLeastSharedSaving).
-TEST_F(FrameStoreTest, AnAnimationWithoutRepeatedTilesKeepsItsVersion) {
+TEST_F(FrameStoreTest, NoRepeatsKeepsVersion) {
     Document doc(kCanvas, Qt::white);
     animation(doc);
     EXPECT_EQ(std::uint8_t(savedBytes(doc.content())[8]), DoodleFormat::kAnimationVersion);
@@ -1490,7 +1490,7 @@ std::vector<FrameNodes> framesIn(const QByteArray& file) {
 // Saving over its file copies the frames unchanged since (fast save): those waiting in the file aren't read, nor packed again, and
 // the file reads back as a fresh save of the same canvas does, tile for tile, with frames changed, unchanged, held in memory and
 // duplicated, and SameAs pointing into copied frames and into the stack's layers (the playhead's frame, packed afresh).
-TEST_F(FrameStoreTest, SavingOverItsFileCopiesUnchangedFramesAndReadsBackAsAFreshSave) {
+TEST_F(FrameStoreTest, FastSaveMatchesFresh) {
     Document made(kCanvas, Qt::white);
     repeatingAnimation(made, m_stack);  // pictures, the first three duplicated after them: their tiles point at the first three's
     ASSERT_TRUE(made.goToFrame(2));
@@ -1534,7 +1534,7 @@ TEST_F(FrameStoreTest, SavingOverItsFileCopiesUnchangedFramesAndReadsBackAsAFres
 }
 
 // A file changed on disk since the frames were read from it isn't copied from: its frames, held in memory, are packed as before.
-TEST_F(FrameStoreTest, AFileChangedOnDiskSinceItWasOpenedIsPackedFromNotCopied) {
+TEST_F(FrameStoreTest, ChangedFileIsRepacked) {
     Document made(kCanvas, Qt::white);
     pictureAnimation(made, 4, m_stack);
     const QString path = m_root.filePath(QStringLiteral("changed.doodle"));
@@ -1558,7 +1558,7 @@ TEST_F(FrameStoreTest, AFileChangedOnDiskSinceItWasOpenedIsPackedFromNotCopied) 
 
 // A frame neither in memory nor readable from its file (changed in place since) is neither copied nor written blank: the save
 // is refused, naming the frame, and nothing is left at the path.
-TEST_F(FrameStoreTest, AFrameWhoseFileIsUnreadableIsRefusedByName) {
+TEST_F(FrameStoreTest, UnreadableFrameNamed) {
     Document made(kCanvas, Qt::white);
     pictureAnimation(made, kFrames, m_stack);
     const QString path = m_root.filePath(QStringLiteral("unreadable.doodle"));
@@ -1577,7 +1577,7 @@ TEST_F(FrameStoreTest, AFrameWhoseFileIsUnreadableIsRefusedByName) {
 
 // A damaged old file (a frame's chunk not matching its CRC) or a hostile one (a SameAs out of the file, its CRC made right) never
 // gets copied into the new one: its frames, opened on demand and never read, can't be verified, nor read, so the save is refused.
-TEST_F(FrameStoreTest, ADamagedOrHostileFileIsNeverCopiedFrom) {
+TEST_F(FrameStoreTest, BadFileNeverCopied) {
     Document made(kCanvas, Qt::white);
     repeatingAnimation(made, m_stack);
     const QByteArray good = savedBytes(made.content());
@@ -1601,7 +1601,7 @@ TEST_F(FrameStoreTest, ADamagedOrHostileFileIsNeverCopiedFrom) {
 
 // A recovery copy of an animation with repeated tiles restores whole: the frames it points at in the saved file read their
 // SameAs targets from there.
-TEST_F(FrameStoreTest, ARecoveryCopyOfRepeatedTilesRestores) {
+TEST_F(FrameStoreTest, RecoveryOfRepeatsRestores) {
     Document doc(kCanvas, Qt::white);
     repeatingAnimation(doc, m_stack);
     const QString saved = m_root.filePath(QStringLiteral("repeated.doodle"));
@@ -1612,7 +1612,7 @@ TEST_F(FrameStoreTest, ARecoveryCopyOfRepeatedTilesRestores) {
     expectWholeCopy(doc, m_root.filePath(QStringLiteral("copy.doodle")));
 }
 
-TEST_F(FrameStoreTest, AddVideoPastTheFilesLayerLimitIsRefused) {
+TEST_F(FrameStoreTest, AddVideoPastLimitFails) {
     Document doc(kCanvas, Qt::white);
     animation_ops::PictureTrack spec = pictureTrack();
     spec.pictures = file_limits::kMaxLayers;  // a layer a picture, with the canvas's own: past the limit

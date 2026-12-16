@@ -66,7 +66,7 @@ template <class Real, class Function> std::uint64_t over(double low, double high
 }
 
 // A brush-pixel case that differs on one system says only that something did. These say which function.
-TEST(Maths, EveryFunctionGivesTheSameBitsOnEverySystem) {
+TEST(Maths, SameBitsEverywhere) {
     EXPECT_EQ((over<double>(0, 1, -4, 9, GIVES(maths::pow))), 0x60a21d58c149b539u);
     EXPECT_EQ((over<float>(0, 1, -4, 9, GIVES(maths::pow))), 0x6a503faf6f2f2165u);
     EXPECT_EQ((over<double>(-40, 4, GIVES(maths::exp))), 0x012ca5f99f653248u);

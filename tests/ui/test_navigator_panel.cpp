@@ -92,7 +92,7 @@ template <typename F> bool waitUntil(F&& done) {
 
 }
 
-TEST(NavigatorPanel, ZoomSliderMappingRoundTripsAndIsMonotonic) {
+TEST(NavigatorPanel, ZoomSliderRoundTrips) {
     EXPECT_EQ(NavigatorPanel::zoomToSlider(ViewNavigator::kMinZoom), 0);
     EXPECT_EQ(NavigatorPanel::zoomToSlider(ViewNavigator::kMaxZoom), 1000);
     EXPECT_NEAR(NavigatorPanel::sliderToZoom(0), ViewNavigator::kMinZoom, 1e-12);
@@ -169,7 +169,7 @@ TEST(NavigatorPanel, ControlsDriveTheCanvas) {
     EXPECT_TRUE(zoomSpin->isEditing());
 }
 
-TEST(NavigatorPanel, ControlsFollowTheCanvasWithoutFeedingBack) {
+TEST(NavigatorPanel, ControlsFollowWithoutLoop) {
     Rig r;
     int changes = 0;
     QObject::connect(&r.canvas, &CanvasView::viewChanged, &r.canvas, [&changes] { ++changes; });
@@ -205,7 +205,7 @@ TEST(NavigatorPanel, ControlsFollowTheCanvasWithoutFeedingBack) {
     EXPECT_EQ(changes, 7);
 }
 
-TEST(NavigatorPanel, PreviewMappingKeepsAspectRatioAndCentres) {
+TEST(NavigatorPanel, PreviewKeepsAspect) {
     Rig r(QSize(1200, 600));
     const QWidget* preview = r.find<QWidget>("navigatorPreview");
     ASSERT_NE(preview, nullptr);
@@ -226,7 +226,7 @@ TEST(NavigatorPanel, PreviewMappingKeepsAspectRatioAndCentres) {
     EXPECT_NEAR(back.y(), p.y(), 1e-6);
 }
 
-TEST(NavigatorPanel, PressInPreviewCentresTheCanvasOnThatPoint) {
+TEST(NavigatorPanel, PressCentresTheCanvas) {
     Rig r;
     r.canvas.setZoom(2.5, QPointF(400, 300));
     r.canvas.setRotation(30.0);
@@ -256,7 +256,7 @@ TEST(NavigatorPanel, WheelOverPreviewZoomsInSteps) {
     EXPECT_NEAR(r.canvas.zoom(), std::exp2(-0.25), 1e-9);
 }
 
-TEST(NavigatorPanel, SurvivesNoCanvasAndSwitchingCanvases) {
+TEST(NavigatorPanel, SurvivesCanvasSwitches) {
     TabletStats stats;
     Document docA(QSize(800, 600), Qt::white);
     Document docB(QSize(500, 500), Qt::white);
@@ -322,7 +322,7 @@ TEST(NavigatorPanel, SurvivesNoCanvasAndSwitchingCanvases) {
     EXPECT_TRUE(panel.previewImage().isNull());
 }
 
-TEST(NavigatorPanel, PreviewRescalesOnlyWhatChangedAndCoalescesUpdates) {
+TEST(NavigatorPanel, PreviewRescalesChanges) {
     Rig r(QSize(2000, 2000));
     const LayerId layer = addPaintLayer(r.doc);
     const QImage& before = r.panel.previewImage();
@@ -373,7 +373,7 @@ TEST(NavigatorPanel, PreviewRescalesOnlyWhatChangedAndCoalescesUpdates) {
 
 // A part made again after a change is what a new thumbnail gives: at a level of its own (2000 px), and from a reduced picture (6000 px)
 // whose blocks the change's edges fall inside, which reach the thumbnail pixels beside the change.
-TEST(NavigatorPanel, APartialUpdateIsWhatANewThumbnailGives) {
+TEST(NavigatorPanel, PartialUpdateMatchesNew) {
     for (const int side : {2000, 6000}) {
         Rig r(QSize(side, side));
         const LayerId layer = addPaintLayer(r.doc);
@@ -399,7 +399,7 @@ TEST(NavigatorPanel, APartialUpdateIsWhatANewThumbnailGives) {
 
 // The thumbnail, made from a reduced picture, is the whole picture scaled down within a level or two, over painted strokes: the
 // reduced picture rounds each block on its way, and a block across two thumbnail pixels counts its average for both.
-TEST(NavigatorPanel, TheThumbnailIsTheWholePictureScaledDownWithinALevelOrTwo) {
+TEST(NavigatorPanel, ThumbnailIsWholePicture) {
     constexpr int kLevelsApart = 2;
     const QImage field(QStringLiteral(DOODLEBOLD_FIXTURE_DIR "/brush-pixels/strokes/field-3k.png"));
     for (const QSize size : {QSize(3000, 3000), QSize(3000, 2000), QSize(2001, 999)}) {
@@ -420,7 +420,7 @@ TEST(NavigatorPanel, TheThumbnailIsTheWholePictureScaledDownWithinALevelOrTwo) {
 
 // After a change over all of a big canvas, the reduced picture behind it catches up on the event loop a band at a time, after a stroke
 // that came first, and the thumbnail ends on the newest picture.
-TEST(NavigatorPanel, ABigChangeCatchesUpOnTheEventLoopAndEndsOnTheNewestPicture) {
+TEST(NavigatorPanel, BigChangeCatchesUp) {
     Rig r(QSize(6000, 6000));
     const LayerId layer = addPaintLayer(r.doc);
     ASSERT_FALSE(r.panel.previewImage().isNull());

@@ -105,7 +105,7 @@ protected:
 
 }
 
-TEST_F(PanelDividerTest, DraggingTheGapRightWidensTheNavigatorColumnFromTheCanvas) {
+TEST_F(PanelDividerTest, DragRightWidensColumn) {
     const int navigator = width("navigatorDock"), color = width("colorDock"), canvas = canvasWidth();
     dragGapBy(80);
     EXPECT_EQ(width("navigatorDock"), navigator + 80);
@@ -114,21 +114,21 @@ TEST_F(PanelDividerTest, DraggingTheGapRightWidensTheNavigatorColumnFromTheCanva
     expectColumnsDoNotOverlap();
 }
 
-TEST_F(PanelDividerTest, DraggingTheGapLeftGivesTheRoomBackAndStopsAtTheColumnsLeastWidth) {
+TEST_F(PanelDividerTest, DragLeftStopsAtLeast) {
     const int navigator = width("navigatorDock"), color = width("colorDock"), canvas = canvasWidth();
     dragGapBy(120);
     dragGapBy(-50);
     EXPECT_EQ(width("navigatorDock"), navigator + 70);
     EXPECT_EQ(canvasWidth(), canvas - 70);
     const int least = std::max(dock("navigatorDock")->minimumSizeHint().width(), dock("layersDock")->minimumSizeHint().width());
-    // Past the least width, but not so far that it collapses (DraggingAColumnFarPastItsLeastWidthCollapsesItToBars).
+    // Past the least width, but not so far that it collapses (FarDragCollapsesColumn).
     dragGapBy(-(width("navigatorDock") - least) - least / 4);
     EXPECT_EQ(width("navigatorDock"), least);
     EXPECT_EQ(width("colorDock"), color);
     expectColumnsDoNotOverlap();
 }
 
-TEST_F(PanelDividerTest, TheCanvasKeepsItsLeastWidthAndTheColourColumnItsWidth) {
+TEST_F(PanelDividerTest, CanvasKeepsItsLeastWidth) {
     const int color = width("colorDock");
     dragGapBy(3000);
     EXPECT_EQ(width("colorDock"), color);
@@ -137,7 +137,7 @@ TEST_F(PanelDividerTest, TheCanvasKeepsItsLeastWidthAndTheColourColumnItsWidth) 
     expectColumnsDoNotOverlap();
 }
 
-TEST_F(PanelDividerTest, AllOfTheGapTakesThePointerAndShowsTheResizeCursor) {
+TEST_F(PanelDividerTest, GapShowsResizeCursor) {
     const QPoint centre = gapCentre();
     const int cardGap = Theme::metric(Theme::Metric::CardGap);
     const int from = dock("navigatorDock")->geometry().right() + 1 - cardGap;
@@ -155,7 +155,7 @@ TEST_F(PanelDividerTest, AllOfTheGapTakesThePointerAndShowsTheResizeCursor) {
     EXPECT_NE(qobject_cast<ColumnDivider*>(window->childAt(gapCentre())), nullptr) << "the divider follows the gap";
 }
 
-TEST_F(PanelDividerTest, TheDividerStaysOnTopWhenQtLaysTheWindowOutAgain) {
+TEST_F(PanelDividerTest, DividerStaysOnTop) {
     window->command(QStringLiteral("window.show.layerPanel"))->setChecked(false);
     settle();
     window->command(QStringLiteral("window.show.layerPanel"))->setChecked(true);
@@ -164,7 +164,7 @@ TEST_F(PanelDividerTest, TheDividerStaysOnTopWhenQtLaysTheWindowOutAgain) {
     EXPECT_NE(qobject_cast<ColumnDivider*>(window->childAt(gapCentre())), nullptr);
 }
 
-TEST_F(PanelDividerTest, WithBothColumnsOnTheRightTheGapSetsTheColourColumnsWidth) {
+TEST_F(PanelDividerTest, RightSideGapSetsWidth) {
     window->command(QStringLiteral("window.navigatorLayerRight"))->setChecked(true);
     window->command(QStringLiteral("window.colorToolRight"))->setChecked(true);
     settle();
@@ -205,7 +205,7 @@ TEST_F(PanelDividerTest, TheWidthSurvivesARestart) {
     expectColumnsDoNotOverlap();
 }
 
-TEST_F(PanelDividerTest, AColourViewShownAgainKeepsTheWidthDraggedSince) {
+TEST_F(PanelDividerTest, ShownViewKeepsDragWidth) {
     const QString view = QStringLiteral("window.show.") + ColorPanel::viewId(ColorView(1));
     QAction* toggle = window->command(view);
     ASSERT_NE(toggle, nullptr);
@@ -225,7 +225,7 @@ TEST_F(PanelDividerTest, AColourViewShownAgainKeepsTheWidthDraggedSince) {
     EXPECT_EQ(width("navigatorDock"), navigator);
 }
 
-TEST_F(PanelDividerTest, TheLineBetweenNavigatorAndLayersTradesTheirHeightsAndLeavesTheWidth) {
+TEST_F(PanelDividerTest, LineTradesHeights) {
     const QRect navigator = dock("navigatorDock")->geometry();
     const QRect layers = dock("layersDock")->geometry();
     const QPoint line(navigator.center().x(), (navigator.bottom() + layers.top()) / 2 + 1);
@@ -237,7 +237,7 @@ TEST_F(PanelDividerTest, TheLineBetweenNavigatorAndLayersTradesTheirHeightsAndLe
 
 // A column dragged by the gap far past its least width (under half of it) collapses whole, each card its own bar; the canvas
 // takes the room. A bar's › opens the column at the width it had.
-TEST_F(PanelDividerTest, DraggingAColumnFarPastItsLeastWidthCollapsesItToBars) {
+TEST_F(PanelDividerTest, FarDragCollapsesColumn) {
     dragGapBy(40);
     const int navigator = width("navigatorDock"), color = width("colorDock"), canvas = canvasWidth();
     dragGapBy(-navigator);
@@ -252,7 +252,7 @@ TEST_F(PanelDividerTest, DraggingAColumnFarPastItsLeastWidthCollapsesItToBars) {
 }
 
 // Qt's line between the colour column and the canvas, dragged far past the column's least width, collapses that column.
-TEST_F(PanelDividerTest, DraggingTheLineAtTheCanvasFarPastTheLeastWidthCollapsesThatColumn) {
+TEST_F(PanelDividerTest, CanvasLineDragCollapses) {
     const int color = width("colorDock"), navigator = width("navigatorDock");
     const QRect tools = dock("toolsDock")->geometry();
     const QPoint line((tools.right() + window->centralWidget()->geometry().left()) / 2 + 1, tools.center().y());
@@ -265,7 +265,7 @@ TEST_F(PanelDividerTest, DraggingTheLineAtTheCanvasFarPastTheLeastWidthCollapses
 }
 
 // ‹ on a card's title collapses its column; a bar's › opens it.
-TEST_F(PanelDividerTest, TheChevronOnACardsTitleCollapsesItsColumn) {
+TEST_F(PanelDividerTest, ChevronCollapsesColumn) {
     const int color = width("colorDock");
     ASSERT_FALSE(card("toolsDock")->collapseRect().isEmpty());
     clickAt(card("toolsDock"), card("toolsDock")->collapseRect().center());
@@ -313,7 +313,7 @@ TEST_F(PanelDividerTest, ACollapsedColumnIsKeptWithTheLayout) {
 
 // The Color and Tools column through a collapse, an open and a restart: every panel comes back exactly where it was, and the
 // colour views and brush preview shown stay shown. While it is collapsed, the gap still sets the navigator column's width.
-TEST_F(PanelDividerTest, TheColourColumnCollapsesAndComesBackExactly) {
+TEST_F(PanelDividerTest, ColourColumnRestoresExactly) {
     const char* const names[] = {"navigatorDock", "layersDock", "colorDock", "toolsDock"};
     const auto geometries = [&] {
         std::vector<QRect> out;
@@ -357,7 +357,7 @@ TEST_F(PanelDividerTest, TheColourColumnCollapsesAndComesBackExactly) {
 }
 
 // With the colour column on the right, Qt's line between the canvas and it, dragged far right, collapses it.
-TEST_F(PanelDividerTest, DraggingTheLineAtTheCanvasCollapsesAColumnOnTheRight) {
+TEST_F(PanelDividerTest, CanvasLineCollapsesRight) {
     window->command(QStringLiteral("window.colorToolRight"))->setChecked(true);
     settle();
     const int color = width("colorDock");

@@ -5,7 +5,7 @@
 
 using namespace doodlebold;
 
-TEST(Platform, DefaultSurfaceFormatRequestsDesktopGlCore) {
+TEST(Platform, SurfaceRequestsGlCore) {
     const QSurfaceFormat fmt = platform::defaultSurfaceFormat();
     EXPECT_EQ(fmt.renderableType(), QSurfaceFormat::OpenGL);
     EXPECT_EQ(fmt.profile(), QSurfaceFormat::CoreProfile);

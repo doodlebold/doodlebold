@@ -68,7 +68,7 @@ TEST(AnimationVideo, FractionalRatesBecomeFractions) {
     EXPECT_EQ(frameRateOf(23.976), (FrameRate{2997, 125}));
 }
 
-TEST(AnimationVideo, SoundClipsAreDelayedToTheirBeatsAndMixed) {
+TEST(AnimationVideo, SoundsMixAtTheirBeats) {
     QTemporaryDir dir;
     SoundClip a;
     a.id = 1;
@@ -109,7 +109,7 @@ TEST(AnimationVideo, PicturesAreFittedIntoTheCanvas) {
 
 // Add Video's smaller size and lower rate: the pictures read at a share of the size fitted into the canvas, and every 2nd or 3rd
 // of the pictures at the timeline's rate, counted so the last covers the beats that are left.
-TEST(AnimationVideo, ASmallerSizeAndEveryNthPictureAreWhatIsRead) {
+TEST(AnimationVideo, ReadsAtSizeAndStep) {
     VideoReference v;
     v.path = QStringLiteral("/v/walk.mp4");
     v.sourceSize = QSize(1920, 1080);
@@ -150,7 +150,7 @@ VideoReference patternAt12(const QString& file, int step, int scale) {
 
 }
 
-TEST(AnimationVideo, EveryThirdPictureIsThePictureAtItsBeatAndHalfSizeIsScaledUp) {
+TEST(AnimationVideo, ThirdsAndHalfSize) {
     const auto& tools = test::systemFfmpeg();
     if (!tools)
         GTEST_SKIP() << "no FFmpeg on this machine";
@@ -178,7 +178,7 @@ TEST(AnimationVideo, EveryThirdPictureIsThePictureAtItsBeatAndHalfSizeIsScaledUp
 }
 
 // Splice: FFmpeg reads only the part, seeking to its start and reading its length; the whole file is read as before, with neither.
-TEST(AnimationVideo, ASplicedPartIsReadFromItsStartForItsLength) {
+TEST(AnimationVideo, SpliceReadsItsPart) {
     VideoReference v = patternAt12(QStringLiteral("/v/walk.mp4"), 1, VideoReference::kFullScale);
     const QString cache = QStringLiteral("/cache");
     const QStringList whole = videoExtractArguments(v, QSize(64, 48), cache);
@@ -313,7 +313,7 @@ TEST(AnimationVideo, ASplicedVideosSoundIsCutToThePart) {
     EXPECT_GT(peaksOf(loud, kStereoRate).loudest(0.0, 0.05), kLoud);
 }
 
-TEST(AnimationVideo, TheEstimateOfWhatFramesTakeComesFromTheVideosPictures) {
+TEST(AnimationVideo, EstimateUsesItsPictures) {
     const auto& tools = test::systemFfmpeg();
     if (!tools)
         GTEST_SKIP() << "no FFmpeg on this machine";
@@ -336,7 +336,7 @@ TEST(AnimationVideo, TheEstimateOfWhatFramesTakeComesFromTheVideosPictures) {
     EXPECT_FALSE(estimateFrameCosts(*tools, patternAt12(dir.filePath(QStringLiteral("none.mp4")), 1, 100), QSize(64, 48), {100}));
 }
 
-TEST(AnimationVideo, AnExportedAnimationComesBackAsAVideoUnderTheFrames) {
+TEST(AnimationVideo, ExportComesBackAsVideo) {
     const auto& tools = test::systemFfmpeg();
     if (!tools)
         GTEST_SKIP() << "no FFmpeg on this machine";
@@ -388,7 +388,7 @@ TEST(AnimationVideo, AnExportedAnimationComesBackAsAVideoUnderTheFrames) {
     EXPECT_TRUE(sound.value().startsWith("RIFF"));
 }
 
-TEST(AnimationVideo, AWaveformIsTheLoudestSampleOfEachHundredthOfASecond) {
+TEST(AnimationVideo, WaveformTakesPeaks) {
     // A quiet tenth of a second, then a loud one, at 8 kHz.
     QByteArray samples;
     for (int i = 0; i < 1600; ++i) {

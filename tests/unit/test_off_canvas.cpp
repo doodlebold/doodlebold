@@ -59,7 +59,7 @@ constexpr int kShift = 150;
 
 }
 
-TEST(OffCanvas, AStrokeLeavingTheCanvasStopsAtItsEdge) {
+TEST(OffCanvas, StrokeStopsAtEdge) {
     Document doc(kCanvas, Qt::white);
     const LayerId layer = doc.currentLayerId();
     stroke(doc, ToolType::Pencil, QPointF(100, 75), QPointF(-120, 75));
@@ -98,7 +98,7 @@ TEST(OffCanvas, AWideStampKeepsNoRecordPastTheEdge) {
     }
 }
 
-TEST(OffCanvas, EveryToolPaintsPastAllFourEdgesWithoutHarm) {
+TEST(OffCanvas, EveryToolPaintsPastEdges) {
     for (const ToolType tool : {ToolType::Pencil, ToolType::Eraser, ToolType::Brush, ToolType::WaterColor, ToolType::Marker,
                                 ToolType::PixelArtPen, ToolType::Blur, ToolType::Smudge}) {
         Document doc(kCanvas, Qt::white);
@@ -162,7 +162,7 @@ TEST(OffCanvas, ASelectionKeepsTheStrokeInsideIt) {
     EXPECT_TRUE(hasInk(doc.layer(layer)->pixels, QRect(20, 70, 20, 10)));
 }
 
-TEST(OffCanvas, PaintingAMaskPastTheCanvasIsHarmless) {
+TEST(OffCanvas, MaskPastEdgeIsHarmless) {
     Document doc(kCanvas, Qt::white);
     const LayerId layer = doc.currentLayerId();
     ASSERT_TRUE(doc.addLayerMask(layer).ok());

@@ -270,7 +270,7 @@
       },
       "environment": {
         "LIBGL_ALWAYS_SOFTWARE": "1",
-        "GTEST_FILTER": "CanvasDisplay.ACutCanvasLooksAsItWouldInOneTexture:CanvasDisplay.AReducedViewLooksAsTheMipmapsDoToItsEdges:OptionsTest.ZoomedOutIsLeftToTheGraphicsUntilTheUserPicks:TimelapseUiTest.APenStrokeOnTheCanvasRecordsItselfBeingDrawnAtAnyZoom"
+        "GTEST_FILTER": "CanvasDisplay.CutCanvasMatchesOneTexture:CanvasDisplay.ReducedViewMatchesMipmaps:OptionsTest.ZoomedOutLeftToGraphics:TimelapseUiTest.PenStrokeRecordsAtAnyZoom"
       }
     },
     {
@@ -294,7 +294,7 @@
         "ASAN_OPTIONS": "detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1",
         "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1:suppressions=${sourceDir}/tools/sanitizer-suppressions/ubsan.supp",
         "LSAN_OPTIONS": "suppressions=${sourceDir}/tools/sanitizer-suppressions/lsan.supp:print_suppressions=0",
-        "GTEST_FILTER": "-TimelineUiTest.AThousandsOfFramesTimelineStaysQuick:TimelineUiTest.AThousandsOfFramesCanvasStaysQuickInTheWindow:EffectsUiTest.ALargeLayerAppliesWithoutBlockingTheWindow"
+        "GTEST_FILTER": "-TimelineUiTest.ThousandsOfFramesStayQuick:TimelineUiTest.BigCanvasStaysQuick:EffectsUiTest.LargeLayerDoesNotBlock"
       }
     },
     {

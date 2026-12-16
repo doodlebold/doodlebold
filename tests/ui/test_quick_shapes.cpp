@@ -109,7 +109,7 @@ QImage plainCirclePicture() {
 
 }
 
-TEST(QuickShapesHold, HoldingStillForTheWholeHoldSnapsTheStroke) {
+TEST(QuickShapesHold, HoldingStillSnaps) {
     Rig r;
     r.drawCircle();
     const QImage drawn = r.picture();
@@ -132,7 +132,7 @@ TEST(QuickShapesHold, HoldingStillForTheWholeHoldSnapsTheStroke) {
     EXPECT_EQ(r.steps(), 0);
 }
 
-TEST(QuickShapesHold, MovingAwayStartsTheHoldAgainButTremblingDoesNot) {
+TEST(QuickShapesHold, MovingRestartsTheHold) {
     Rig r;
     r.drawCircle();
     wait(CanvasView::kShapeHoldMs - 300);
@@ -150,7 +150,7 @@ TEST(QuickShapesHold, MovingAwayStartsTheHoldAgainButTremblingDoesNot) {
     EXPECT_NE(tremble.canvas.shapeTool(), nullptr);
 }
 
-TEST(QuickShapesHold, ReleasingBeforeTheHoldEndsLeavesAPlainStroke) {
+TEST(QuickShapesHold, EarlyReleaseIsPlain) {
     Rig r;
     r.drawCircle();
     r.release(r.circleEnd());
@@ -206,7 +206,7 @@ TEST(QuickShapesSnap, LineToolsSnapWithTheirOwnBrush) {
     }
 }
 
-TEST(QuickShapesSnap, MovingBeforeReleaseResizesAndTurnsThePictureFollows) {
+TEST(QuickShapesSnap, MovingResizesAndTurns) {
     Rig r;
     r.snapCircle();
     const double width = r.shape().width;
@@ -284,7 +284,7 @@ TEST(QuickShapesAdjust, EscapeGivesBackTheStrokeAsDrawn) {
     EXPECT_EQ(r.steps(), 1);
 }
 
-TEST(QuickShapesAdjust, TheCrossAndUndoAlsoGoBackToTheStroke) {
+TEST(QuickShapesAdjust, CrossAndUndoGoBack) {
     const QImage plain = plainCirclePicture();
     Rig cross;
     cross.adjustCircle();
@@ -299,7 +299,7 @@ TEST(QuickShapesAdjust, TheCrossAndUndoAlsoGoBackToTheStroke) {
     EXPECT_EQ(undo.steps(), 1);
 }
 
-TEST(QuickShapesAdjust, EscapeWhileStillHoldingGoesBackAndEndsTheStroke) {
+TEST(QuickShapesAdjust, EscapeGoesBackAndEnds) {
     const QImage plain = plainCirclePicture();
     Rig r;
     r.snapCircle();
@@ -327,7 +327,7 @@ TEST(QuickShapesAdjust, EnterKeepsTheShapeAsOneUndoStep) {
     EXPECT_EQ(r.picture(), empty);
 }
 
-TEST(QuickShapesAdjust, APressFarFromTheShapeKeepsItAndStartsTheNextStroke) {
+TEST(QuickShapesAdjust, FarPressKeepsTheShape) {
     Rig r;
     r.adjustCircle();
     const QImage shape = r.picture();
@@ -361,7 +361,7 @@ TEST(QuickShapesAdjust, ClickingThePillDoesNotEndTheShape) {
     EXPECT_NE(r.canvas.shapeTool(), nullptr);
 }
 
-TEST(QuickShapesAdjust, ThePillSitsCentredAtTheTopAndNarrowsOnASmallCanvas) {
+TEST(QuickShapesAdjust, PillSitsCentredOnTop) {
     Rig r;
     r.adjustCircle();
     // The canvas with the room it has at 100 % for the pill, which follows the UI size (the canvas's own pixels don't).
@@ -385,7 +385,7 @@ TEST(QuickShapesAdjust, ThePillSitsCentredAtTheTopAndNarrowsOnASmallCanvas) {
     EXPECT_NEAR(r.pill()->geometry().center().x(), narrow.width() / 2, 1);
 }
 
-TEST(QuickShapesPen, APenSnapsWithItsPressureAndThePillIsLeftToTheMouse) {
+TEST(QuickShapesPen, PenSnapsWithPressure) {
     Rig r;
     const auto pen = [&](QEvent::Type type, const QPointF& doc, double pressure) {
         const QPointF at = doc + kOffset;
@@ -438,7 +438,7 @@ TEST(QuickShapesPen, APenSnapsWithItsPressureAndThePillIsLeftToTheMouse) {
     even.release(even.circleEnd());
 }
 
-TEST(QuickShapesAdjust, ColourGoesInTheHistoryOnceTheShapeEnds) {
+TEST(QuickShapesAdjust, ColourAddedWhenShapeEnds) {
     Rig r;
     test::SignalCounter painted(&r.canvas, &CanvasView::strokePainted);
     r.adjustCircle();
@@ -447,7 +447,7 @@ TEST(QuickShapesAdjust, ColourGoesInTheHistoryOnceTheShapeEnds) {
     EXPECT_EQ(painted.count(), 1);
 }
 
-TEST(QuickShapesHold, TurnedOffAStrokeHeldStillStaysAStroke) {
+TEST(QuickShapesHold, TurnedOffStaysAStroke) {
     Rig r;
     r.canvas.setQuickShapes(false, 1000);
     r.drawCircle();
@@ -465,7 +465,7 @@ TEST(QuickShapesHold, TheHoldTimeComesFromTheOption) {
     ASSERT_NE(r.canvas.shapeTool(), nullptr);
 }
 
-TEST(QuickShapesPreview, ASlowShapeIsAPlainLineWhileItChangesAndPaintedWhenItRests) {
+TEST(QuickShapesPreview, SlowShapePreviewsPlain) {
     Rig r;
     r.canvas.setShapeLiveRepaintLimit(-1);  // as with a shape too big to repaint in a frame
     r.adjustCircle();
@@ -504,7 +504,7 @@ TEST(QuickShapesPreview, ASlowShapeIsAPlainLineWhileItChangesAndPaintedWhenItRes
     EXPECT_TRUE(blank) << "one step takes all of it";
 }
 
-TEST(QuickShapesPreview, CancellingDuringThePlainLineBringsTheStrokeBack) {
+TEST(QuickShapesPreview, CancelRestoresTheStroke) {
     Rig r;
     const QImage drawn = plainCirclePicture();
     r.canvas.setShapeLiveRepaintLimit(-1);

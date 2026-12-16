@@ -5,7 +5,7 @@
 using namespace doodlebold;
 using namespace doodlebold::io;
 
-TEST(JpegPreview, CompressionResultFormatsForTheDialog) {
+TEST(JpegPreview, ResultFormatsForDialog) {
     struct Case {
         qint64 bytes;
         const char* size;
@@ -23,7 +23,7 @@ TEST(JpegPreview, CompressionResultFormatsForTheDialog) {
     }
 }
 
-TEST(JpegPreview, SmallFilesAreShownInBytesAndHugeOnesInMegabytes) {
+TEST(JpegPreview, SizesPickTheirUnit) {
     CompressionResult r;
     r.pixels = QSize(10, 10);
     r.fileSize = 767;
@@ -47,7 +47,7 @@ TEST(JpegPreview, ScaleListHasThirteenEntries) {
         EXPECT_DOUBLE_EQ(previewScales()[static_cast<std::size_t>(i)] / previewScales()[static_cast<std::size_t>(i - 1)], 2.0);
 }
 
-TEST(JpegPreview, FitPicksTheLargestScaleThatShowsEverything) {
+TEST(JpegPreview, FitPicksLargestScale) {
     EXPECT_EQ(fitScaleIndex(QSize(256, 256), QSize(400, 400)), kPreviewScale100);
     EXPECT_EQ(fitScaleIndex(QSize(256, 256), QSize(600, 400)), kPreviewScale100);
     EXPECT_EQ(fitScaleIndex(QSize(256, 256), QSize(520, 520)), kPreviewScale100 + 1);

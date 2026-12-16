@@ -116,7 +116,7 @@ TEST(Theme, NoCosmicThemeMeansNone) {
     EXPECT_FALSE(Theme::cosmic(root.path())) << "no usable colours";
 }
 
-TEST(Theme, BuiltInIsNeutralWithABlueCurrentItem) {
+TEST(Theme, BuiltInIsNeutralBlue) {
     const Theme::Values v = Theme::builtIn();
     const auto c = [&](Token t) { return v.colors[static_cast<int>(t)]; };
     for (Token t : {Token::Window, Token::Surface, Token::Base, Token::Border, Token::Fill})
@@ -155,7 +155,7 @@ TEST(Theme, StyleSheetPlaceholders) {
 // The owner's request: a name-and-description list spaced by its density, not by its own gaps, so the next list is spaced alike.
 // Every length is its 100 % value × the UI size, rounded half up, and never under 1 px unless it is 0 (option C of the UI
 // size: the chrome is drawn at the size, with no scale factor of Qt's).
-TEST(UiSize, LengthsAreRoundedHalfUpAndNeverUnderOnePixel) {
+TEST(UiSize, LengthsRoundHalfUp) {
     {
         const AtUiSize size(Theme::kDesignUiSize);
         EXPECT_EQ(int(Theme::kBorder), 1);
@@ -201,7 +201,7 @@ TEST(UiSize, FusionsOwnSizesAreScaledOnce) {
 
 // A value made of several lengths is worked out from the rounded lengths, so it agrees with the parts it is made of: at 75 % a
 // compact control's inside is 18 − 2 × 1, not 22 × 0.75 rounded.
-TEST(UiSize, StyleSheetSizesAreMadeFromTheRoundedLengths) {
+TEST(UiSize, StyleSheetUsesRounded) {
     const AtUiSize size(75);
     EXPECT_EQ(Theme::styleSheet(QStringLiteral("c { padding: @space1; min-height: @compactInnerMd; margin: -@sliderThumbOverhang; }"),
                                 Theme::builtIn()),
@@ -225,7 +225,7 @@ TEST(UiSize, FontsFollowTheUiSize) {
     EXPECT_DOUBLE_EQ(Theme::font(Theme::TextRole::Body).pointSizeF(), body);
 }
 
-TEST(Components, TermListRowsAreTheDensitysRowGapApart) {
+TEST(Components, TermListUsesRowGap) {
     const QList<std::pair<QString, QString>> terms = {{QStringLiteral("One"), QStringLiteral("The first.")},
                                                       {QStringLiteral("Two"), QStringLiteral("The second.")}};
     const struct {
@@ -279,7 +279,7 @@ TEST(Theme, BuiltInRolesKeepTheirContrast) {
     EXPECT_GT(c(Token::Pressed).lightness(), c(Token::Hover).lightness());
 }
 
-TEST(Theme, ShippedStyleSheetHasNoUnfilledPlaceholder) {
+TEST(Theme, StyleSheetIsFilled) {
     QFile f(QStringLiteral(":/theme/doodlebold-dark.qss"));
     ASSERT_TRUE(f.open(QIODevice::ReadOnly | QIODevice::Text));
     QString sheet = Theme::styleSheet(QString::fromUtf8(f.readAll()), Theme::builtIn());

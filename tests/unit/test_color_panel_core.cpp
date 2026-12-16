@@ -70,7 +70,7 @@ TEST(ColorModels, SlidersRoundTripInEveryMode) {
         }
 }
 
-TEST(ColorAssets, HistoryPutsTheNewestFirstWithoutRepeats) {
+TEST(ColorAssets, HistoryIsNewestFirst) {
     ColorAssets a;
     SignalCounter changed(&a, &ColorAssets::historyChanged);
     a.addToHistory(Qt::red);

@@ -99,7 +99,7 @@ TEST(StrokeSmoother, OnlyTheFirstPointCanBeDropped) {
     EXPECT_EQ(smoother.feed(at(2.0, 0.0, 0.01, 16)).size(), 1u) << "a very light line still draws";
 }
 
-TEST(StrokeSmoother, APenThatNeverMovesOnStillPaintsItsPoint) {
+TEST(StrokeSmoother, StillPenPaintsItsPoint) {
     StrokeSmoother smoother(3);
     EXPECT_TRUE(smoother.feed(at(50.0, 60.0, 0.01, 0)).empty());
     const std::vector<InputSample> rest = smoother.finish();
@@ -120,14 +120,14 @@ TEST(StrokeSmoother, HigherLevelsTakeOutMoreShake) {
 }
 
 // A running average of n events trails a steady pen by (n - 1) / 2 events, and level L averages L events.
-TEST(StrokeSmoother, TheLineTrailsByHalfTheEventsItAverages) {
+TEST(StrokeSmoother, TrailsByHalfItsEvents) {
     EXPECT_NEAR(trailOnAStraightRun(0), 0.0, 1e-9);
     EXPECT_NEAR(trailOnAStraightRun(1), 0.0, 1e-9) << "one event is the pen itself";
     EXPECT_NEAR(trailOnAStraightRun(3), 8.0, 1e-9);
     EXPECT_NEAR(trailOnAStraightRun(15), 56.0, 1e-9);
 }
 
-TEST(StrokeSmoother, EveryLevelFromTwoTrailsMoreThanTheOneBefore) {
+TEST(StrokeSmoother, LevelsTrailIncreasingly) {
     for (int level = 2; level <= StabilizerLevel::kMax; ++level)
         EXPECT_GT(trailOnAStraightRun(level), trailOnAStraightRun(level - 1)) << level;
 }
@@ -135,7 +135,7 @@ TEST(StrokeSmoother, EveryLevelFromTwoTrailsMoreThanTheOneBefore) {
 // Levels 16 to 20, the reference's S-1 to S-5, add a second stage that moves a share f of the way each event, so on a steady run the line
 // trails level 15's by (1 - f) / f events more. The shares are fitted to Doodlebold's sweep, the recorded C above all: 16
 // trails one event more. The reference's S-6 and S-7 are left out.
-TEST(StrokeSmoother, TheStrongLevelsTrailByTheirFittedShares) {
+TEST(StrokeSmoother, StrongLevelsTrailFitted) {
     const double step = 8.0;
     const double fifteen = trailOnAStraightRun(15, step);
     const double shares[] = {0.5, 0.2343, 0.1326, 0.0849, 0.0578};
@@ -182,7 +182,7 @@ double eased(int k, int n) {
 
 }
 
-TEST(StrokeSmoother, APensPressureRisesFromZeroOverTheFirstEvents) {
+TEST(StrokeSmoother, PressureRisesFromZero) {
     StrokeSmoother smoother(3);
     std::vector<double> pressures;
     pressures.reserve(6);
@@ -196,7 +196,7 @@ TEST(StrokeSmoother, APensPressureRisesFromZeroOverTheFirstEvents) {
 }
 
 // At levels 0 and 1 the quick line reaches 90 % of its width 33 px in, as the pen's own pressure does.
-TEST(StrokeSmoother, AtLevelsZeroAndOnePressureFollowsThePen) {
+TEST(StrokeSmoother, LowLevelsFollowPressure) {
     for (const int level : {0, 1}) {
         StrokeSmoother smoother(level);
         EXPECT_NEAR(smoother.feed(at(0.0, 0.0, 0.8, 0)).back().pressure, 0.8, 1e-9) << level;
@@ -218,7 +218,7 @@ TEST(StrokeSmoother, PressureFallsAsFastAsItRises) {
     EXPECT_NEAR(pressure, (0.8 * 2.0 + 0.2) / 3.0, 1e-9) << "three events as it falls, as it rises";
 }
 
-TEST(StrokeSmoother, HigherLevelsTaperTheStartOverMoreEvents) {
+TEST(StrokeSmoother, HigherLevelsTaperLonger) {
     StrokeSmoother smoother(10);
     double pressure = 0.0;
     for (int i = 0; i < 6; ++i)
@@ -234,7 +234,7 @@ TEST(StrokeSmoother, AMouseStartsAtFullPressure) {
 
 // The C at level 11 bent where the places, grown from the landing alone, stopped growing. Full of the landing from the
 // start, the line leaves it smoothly.
-TEST(StrokeSmoother, TheLineLeavesWhereThePenLandedSmoothly) {
+TEST(StrokeSmoother, LineLeavesLandingSmoothly) {
     StrokeSmoother smoother(10);
     const InputSample first = smoother.feed(at(100.0, 50.0, 0.5, 0)).back();
     EXPECT_EQ(first.pos, QPointF(100.0, 50.0));
@@ -271,7 +271,7 @@ TEST(StrokeSmoother, OnLiftTheLineCatchesUpToThePen) {
 }
 
 // The Pencil's lift: pressure 0 where the pen lifted, averaged in as the line catches up, so it narrows to a point there.
-TEST(StrokeSmoother, AnEndThatLiftsAtZeroNarrowsToAPointWhereThePenLifted) {
+TEST(StrokeSmoother, LiftNarrowsToAPoint) {
     StrokeSmoother::Ends lift;
     lift.liftAtZero = true;
     StrokeSmoother smoother(3, lift);
@@ -335,7 +335,7 @@ TEST_F(StrokeControllerSmoothing, AQuickTapWithOnlyOnePointStillMarks) {
     EXPECT_GT(alphaAt(100, 100), 0);
 }
 
-TEST_F(StrokeControllerSmoothing, TheStabilizedLineReachesThePenOnLift) {
+TEST_F(StrokeControllerSmoothing, LineReachesPenOnLift) {
     StrokeController stroke(doc.get());
     ASSERT_TRUE(stroke.begin(at(20.5, 150.5, 1.0, 0), Qt::black, settings, 10));
     for (int i = 1; i <= 25; ++i)

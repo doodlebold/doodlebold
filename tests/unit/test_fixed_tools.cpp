@@ -26,7 +26,7 @@ TEST(FixedTools, SelectionPenAndEraserAreToolTypes) {
     EXPECT_EQ(defaultSettings(ToolType::SelectionEraser).tool, ToolType::SelectionEraser);
 }
 
-TEST(FixedTools, ActiveToolIsFixedUntilATrayToolIsPicked) {
+TEST(FixedTools, FixedUntilTrayPicked) {
     ToolBox tools;
     int changes = 0;
     QObject::connect(&tools, &ToolBox::activeToolChanged, [&changes] { ++changes; });
@@ -44,7 +44,7 @@ TEST(FixedTools, ActiveToolIsFixedUntilATrayToolIsPicked) {
     EXPECT_FALSE(tools.fixedTool());
 }
 
-TEST(FixedTools, ToolKeyReturnsToTheCurrentToolBeforeCycling) {
+TEST(FixedTools, KeyReturnsBeforeCycling) {
     ToolBox tools;
     ASSERT_TRUE(tools.createSlot({1, 0}, ToolType::Pencil));
     ASSERT_TRUE(tools.selectToolOfType(ToolType::Pencil));
@@ -57,7 +57,7 @@ TEST(FixedTools, ToolKeyReturnsToTheCurrentToolBeforeCycling) {
     EXPECT_NE(tools.currentSlot(), current);
 }
 
-TEST(FixedTools, SelectOrCreateAddsTheToolWhenTheTrayHasNone) {
+TEST(FixedTools, SelectOrCreateAdds) {
     ToolBox tools;
     EXPECT_FALSE(tools.selectToolOfType(ToolType::SelectionPen));
     tools.selectOrCreateToolOfType(ToolType::SelectionPen);
@@ -122,7 +122,7 @@ TEST(FixedToolsJson, OptionsRoundTrip) {
     EXPECT_EQ(tools.fixedOptions(), state.fixed);
 }
 
-TEST(FixedToolsJson, FilesWithoutTheOptionsTakeTheDefaults) {
+TEST(FixedToolsJson, MissingOptionsDefault) {
     QJsonObject json = toJson(defaultToolBoxState());
     json.remove("fixedTools");
     const auto back = toolBoxStateFromJson(json);
@@ -130,7 +130,7 @@ TEST(FixedToolsJson, FilesWithoutTheOptionsTakeTheDefaults) {
     EXPECT_EQ(back.value().fixed, FixedToolOptions{});
 }
 
-TEST(FixedToolsJson, WrongTypesAndUnknownValuesKeepDefaults) {
+TEST(FixedToolsJson, BadValuesKeepDefaults) {
     QJsonObject json = toJson(defaultToolBoxState());
     json["fixedTools"] =
         QJsonObject{{"marquee", QJsonObject{{"transformMode", "spin"}, {"final", "cubist"}, {"cutAndMove", "yes"}, {"perspective", 900}}},

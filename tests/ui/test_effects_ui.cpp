@@ -136,7 +136,7 @@ TEST_F(EffectsUiTest, EveryEntryWithDotsOpensItsDialog) {
     }
 }
 
-TEST_F(EffectsUiTest, TheDialogsOfferTheScreenshotsSliders) {
+TEST_F(EffectsUiTest, DialogsOfferTheSliders) {
     trigger("effects.hueSaturation");
     EXPECT_EQ(formLabels(dialog()), (QStringList{"Hue :", "Saturation :", "Lightness :"}));
     EXPECT_EQ(dialog()->optionBox()->text(), QStringLiteral("Colorize"));
@@ -153,7 +153,7 @@ TEST_F(EffectsUiTest, TheDialogsOfferTheScreenshotsSliders) {
 
 // The reference's dialog: Mode first, Linear to start; Angle only for Linear, the Center only for Radial, in canvas
 // pixels from 0 to the canvas's width and height, starting at its centre. Each change shows on the layer.
-TEST_F(EffectsUiTest, ChromaticAberrationOffersLinearAndRadialWithTheirOwnControls) {
+TEST_F(EffectsUiTest, AberrationLinearAndRadial) {
     trigger("effects.chromaticAberration");
     EXPECT_EQ(formLabels(dialog()), (QStringList{"Mode :", "Amount :", "Angle :", "Center X :", "Center Y :"}));
     QComboBox* mode = dialog()->modeBox();
@@ -190,7 +190,7 @@ TEST_F(EffectsUiTest, ChromaticAberrationOffersLinearAndRadialWithTheirOwnContro
     EXPECT_EQ(pixels().toImage(), expected(want));
 }
 
-TEST_F(EffectsUiTest, TheSlidersShowOnTheLayerAndCancelPutsItBack) {
+TEST_F(EffectsUiTest, SlidersPreviewCancelReverts) {
     const QImage before = pixels().toImage();
     const int start = steps();
     trigger("effects.hueSaturation");
@@ -279,7 +279,7 @@ QMenu* effectsMenu(MainWindow* window) {
 
 // Each plugin with filters has a submenu under its name at the end of Effects, after a separator, its entries following the canvas's
 // state as the menu's own do; loading again doesn't add them twice.
-TEST_F(EffectsUiTest, APluginsFiltersAreASubmenuUnderItsNameAtTheEndOfEffects) {
+TEST_F(EffectsUiTest, PluginFiltersGetASubmenu) {
     io::PluginLoadReport plugins;
     plugins.filters = {localFilter(QStringLiteral("Local & test"), QStringLiteral("Turn & over"), {}, turnOver),
                        localFilter(QStringLiteral("Local & test"), QStringLiteral("Tone"), threeSettings(), turnOver),
@@ -331,7 +331,7 @@ TEST_F(EffectsUiTest, PluginsOfOneNameHaveASubmenuEach) {
     EXPECT_EQ(second->actions()[0]->text(), QStringLiteral("Sharpen"));
 }
 
-TEST_F(EffectsUiTest, AFilterWithoutSettingsAppliesAtOnceAsOneUndoStep) {
+TEST_F(EffectsUiTest, PlainFilterAppliesAtOnce) {
     io::PluginLoadReport plugins;
     plugins.filters = {localFilter(QStringLiteral("Local"), QStringLiteral("Turn over"), {}, turnOver)};
     window->setPlugins(plugins, false);
@@ -347,7 +347,7 @@ TEST_F(EffectsUiTest, AFilterWithoutSettingsAppliesAtOnceAsOneUndoStep) {
 
 // A filter's dialog: a slider, check box or choice for each setting, in its order, with its texts as plain text, and the values
 // the filter gets are the ones chosen.
-TEST_F(EffectsUiTest, AFiltersDialogOffersItsSettingsAsPlainText) {
+TEST_F(EffectsUiTest, FilterDialogShowsSettings) {
     std::vector<double> got;
     io::PluginLoadReport plugins;
     plugins.filters = {localFilter(
@@ -391,7 +391,7 @@ TEST_F(EffectsUiTest, AFiltersDialogOffersItsSettingsAsPlainText) {
 }
 
 // A filter that fails stops, says why, and leaves the layer and its undo steps as they were.
-TEST_F(EffectsUiTest, AFilterThatFailsSaysWhyAndLeavesTheLayer) {
+TEST_F(EffectsUiTest, FailedFilterSaysWhy) {
     io::PluginLoadReport plugins;
     plugins.filters = {localFilter(QStringLiteral("Local"), QStringLiteral("Broken"), {},
                                    [](const io::PluginHost::FilterCall&, std::vector<std::uint16_t>&, QString& why) {
@@ -484,7 +484,7 @@ public:
 }
 
 // The slider moves on while the filter's job runs: its newest value waits for that job, and OK still applies the newest.
-TEST_F(EffectsUiTest, AFiltersNewestValueWaitsForTheRunningJobAndOkAppliesIt) {
+TEST_F(EffectsUiTest, NewestValueWaitsForTheJob) {
     // A tenth of the fixture's canvas each way: 12 tiles a job instead of 768, so the filter's calls, made one at a time and
     // handed between threads, are few even on a busy machine.
     constexpr QSize kCanvas{200, 150};
@@ -519,7 +519,7 @@ TEST_F(EffectsUiTest, AFiltersNewestValueWaitsForTheRunningJobAndOkAppliesIt) {
 }
 
 // The same, and Cancel: the layer goes back, and the jobs still stopping leave it so.
-TEST_F(EffectsUiTest, CancelPutsTheLayerBackThoughAFiltersValueWaits) {
+TEST_F(EffectsUiTest, CancelRevertsWhileWaiting) {
     const WholeWithin young(std::chrono::hours(1));
     io::PluginLoadReport plugins;
     plugins.filters = {greyFilter()};
@@ -577,7 +577,7 @@ TEST_F(EffectsUiTest, ALockedLayerIsRefusedWithoutADialog) {
 
 // OK on a large layer (the whole 2000 × 1500 canvas): the click returns at once, the window keeps handling events while the blur is worked out, the dialog
 // shows how far it is, and the result is one undo step.
-TEST_F(EffectsUiTest, ALargeLayerAppliesWithoutBlockingTheWindow) {
+TEST_F(EffectsUiTest, LargeLayerDoesNotBlock) {
     trigger("effects.motionBlur");
     dialog()->previewBox()->setChecked(false);
     dialog()->setValue(1, 200);  // every pixel the mean of 201 along a line: seconds of work on the whole canvas

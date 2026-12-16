@@ -117,7 +117,7 @@ protected:
 // Round 5 (2026-12-15): "The mouse wheel over a setting in a dialog changes it while scrolling the dialog (seen in Options)". Qt
 // gives a spin box under the pointer the keyboard's focus with the wheel itself, so the guard took it for one the user had
 // clicked into and let it take the wheel.
-TEST_F(DialogWheel, TheWheelOverASettingScrollsThePageAndLeavesTheSettingAndTheFocus) {
+TEST_F(DialogWheel, WheelScrollsPageNotSetting) {
     const std::size_t count = SettingsPage(true).settings().size();
     for (std::size_t i = 0; i < count; ++i) {
         SettingsPage dialog(true);
@@ -132,7 +132,7 @@ TEST_F(DialogWheel, TheWheelOverASettingScrollsThePageAndLeavesTheSettingAndTheF
 }
 
 // The wheel over a spin box's arrows lands on the spin box itself, not on its text.
-TEST_F(DialogWheel, TheWheelOverASpinBoxsArrowsScrollsThePage) {
+TEST_F(DialogWheel, WheelOverArrowsScrolls) {
     SettingsPage dialog(true);
     dialog.bringUp(dialog.spin);
     QStyleOptionSpinBox option;
@@ -160,7 +160,7 @@ TEST_F(DialogWheel, AFocusedSettingPassesTheWheelOnToo) {
 }
 
 // A touchpad's scroll comes in phases, and Qt sends a gesture's later steps to the widget that took its first.
-TEST_F(DialogWheel, ATouchpadScrollThatStartsOverASettingScrollsThePage) {
+TEST_F(DialogWheel, TouchpadScrollsThePage) {
     SettingsPage dialog(true);
     QWidget* page = dialog.scroll->widget();
     const auto besideTheSpinBox = [&] { return QPoint(1, dialog.spin->mapTo(page, dialog.spin->rect().center()).y()); };
@@ -189,7 +189,7 @@ TEST_F(DialogWheel, ATouchpadScrollThatStartsOverASettingScrollsThePage) {
 
 // Outside dialogs too the wheel gives a setting no focus, so one it only passes over lets the panel scroll (round 5: the guard's
 // rule of 2026-11-22 had been undone by the focus Qt gives).
-TEST_F(DialogWheel, OutsideADialogTheWheelOverASettingScrollsThePanelAndGivesNoFocus) {
+TEST_F(DialogWheel, PanelWheelScrollsNoFocus) {
     const std::size_t count = SettingsPage(false).settings().size();
     for (std::size_t i = 0; i < count; ++i) {
         SettingsPage window(false);
@@ -204,7 +204,7 @@ TEST_F(DialogWheel, OutsideADialogTheWheelOverASettingScrollsThePanelAndGivesNoF
 }
 
 // Outside dialogs the rule of 2026-11-22 stands: a spin box the user clicked into takes the wheel.
-TEST_F(DialogWheel, OutsideADialogAFocusedSpinBoxStillTakesTheWheel) {
+TEST_F(DialogWheel, FocusedSpinBoxTakesWheel) {
     SettingsPage window(false);
     window.bringUp(window.spin);
     window.spin->setFocus(Qt::MouseFocusReason);
@@ -241,7 +241,7 @@ protected:
 }
 
 // The Text tool's Size box, in the tools panel.
-TEST_F(DockWheel, TheWheelOverTheTextToolsSizeLeavesIt) {
+TEST_F(DockWheel, WheelLeavesTextSize) {
     window->tools()->setFixedTool(FixedTool::Text);
     QCoreApplication::processEvents();
     auto* size = window->findChild<QDoubleSpinBox*>(QStringLiteral("textSize"));
@@ -253,7 +253,7 @@ TEST_F(DockWheel, TheWheelOverTheTextToolsSizeLeavesIt) {
 }
 
 // The timeline's Rate field, in its bottom bar.
-TEST_F(DockWheel, TheWheelOverTheTimelinesRateLeavesIt) {
+TEST_F(DockWheel, WheelLeavesTimelineRate) {
     window->command(QStringLiteral("canvas.showTimeline"))->trigger();
     QCoreApplication::processEvents();
     auto* rate = window->findChild<QDoubleSpinBox*>(QStringLiteral("timelineRate"));

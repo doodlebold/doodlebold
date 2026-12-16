@@ -27,14 +27,14 @@ void waitPastQuiet() {
 
 }
 
-TEST(CanvasIdle, IsIdleOnceNothingHasChangedForTheQuietTime) {
+TEST(CanvasIdle, IdleAfterQuietTime) {
     canvas_idle::changed();
     EXPECT_FALSE(canvas_idle::idle());
     waitPastQuiet();
     EXPECT_TRUE(canvas_idle::idle());
 }
 
-TEST(CanvasIdle, AHoldKeepsItBusyAndItsEndStartsTheWaitForQuiet) {
+TEST(CanvasIdle, HoldKeepsItBusy) {
     {
         const canvas_idle::Hold dragging;
         waitPastQuiet();
@@ -45,7 +45,7 @@ TEST(CanvasIdle, AHoldKeepsItBusyAndItsEndStartsTheWaitForQuiet) {
     EXPECT_TRUE(canvas_idle::idle());
 }
 
-TEST(CanvasIdle, AStrokeKeepsItBusyAndItsEndStartsTheWaitForQuiet) {
+TEST(CanvasIdle, StrokeKeepsItBusy) {
     Document doc(QSize(64, 64), Qt::white);
     waitPastQuiet();
     doc.setPainting(true);
@@ -72,7 +72,7 @@ TEST(CanvasIdle, AnEditStartsTheWaitAgain) {
     EXPECT_FALSE(canvas_idle::idle());
 }
 
-TEST(CanvasIdle, AWaiterReturnsOnceTheCanvasIsIdleOrItIsStopped) {
+TEST(CanvasIdle, WaiterReturnsWhenIdle) {
     std::atomic<bool> stop{false};
     auto hold = std::make_unique<canvas_idle::Hold>();
     auto waiter = std::async(std::launch::async, [] {

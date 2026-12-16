@@ -127,7 +127,7 @@ protected:
     void SetUp() override { test::applyTheme(); }
 };
 
-TEST_F(SelectionToolsTest, FixedToolsRowSwitchesBetweenFixedAndTrayTools) {
+TEST_F(SelectionToolsTest, FixedRowSwitchesTools) {
     ToolBox tools;
     ToolPanel panel(&tools);
     panel.resize(320, 760);
@@ -162,7 +162,7 @@ TEST_F(SelectionToolsTest, FixedToolsRowSwitchesBetweenFixedAndTrayTools) {
 
 // The Text tool's font list holds every family the system has, and each row shown is in its own font; a row out of view gets its
 // font only as it scrolls in (loading every family's font at once cost each window about 0.57 s).
-TEST_F(SelectionToolsTest, TheFontListShowsEachFamilyInItsFontAsItsRowShows) {
+TEST_F(SelectionToolsTest, FontRowsShowTheirFont) {
     ToolBox tools;
     ToolPanel panel(&tools);
     panel.resize(320, 760);
@@ -271,7 +271,7 @@ TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
     EXPECT_EQ(merged->y() - (current->y() + current->height()), Theme::kPanelRowGap);
 }
 
-TEST_F(SelectionToolsTest, SelectionPenAndEraserAreCreatableTrayTools) {
+TEST_F(SelectionToolsTest, SelectionPensAreTrayTools) {
     ToolBox tools;
     ToolPanel panel(&tools);
     panel.show();
@@ -290,7 +290,7 @@ protected:
     Rig r;
 };
 
-TEST_F(CanvasToolsTest, MarqueeSelectsTheInclusivePixelRectangle) {
+TEST_F(CanvasToolsTest, MarqueeIsInclusive) {
     r.use(FixedTool::Marquee);
     const int before = r.steps();
     r.marquee({20, 20}, {79, 59});
@@ -303,7 +303,7 @@ TEST_F(CanvasToolsTest, MarqueeSelectsTheInclusivePixelRectangle) {
     EXPECT_EQ(r.doc.undoStack()->undoText(), QStringLiteral("Select"));
 }
 
-TEST_F(CanvasToolsTest, MarqueeModifiersAddSubtractAndIntersect) {
+TEST_F(CanvasToolsTest, MarqueeModifiers) {
     r.use(FixedTool::Marquee);
     const QPoint a0(20, 20), a1(79, 59), b0(50, 40), b1(109, 89);
     const std::array<std::tuple<Qt::KeyboardModifiers, int>, 4> cases = {
@@ -316,7 +316,7 @@ TEST_F(CanvasToolsTest, MarqueeModifiersAddSubtractAndIntersect) {
     }
 }
 
-TEST_F(CanvasToolsTest, AltSubtractsWithASelectionToolAndPicksColourWithout) {
+TEST_F(CanvasToolsTest, AltSubtractsOrPicks) {
     r.paint(QRect(0, 0, 200, 150), QColor(10, 200, 30));
     r.tools.setColor(Qt::black);
     r.use(FixedTool::Marquee);
@@ -330,7 +330,7 @@ TEST_F(CanvasToolsTest, AltSubtractsWithASelectionToolAndPicksColourWithout) {
     EXPECT_EQ(r.tools.color(), QColor(10, 200, 30));
 }
 
-TEST_F(CanvasToolsTest, AltClickSetsTheCloneSourceOnlyWhileTheCloneStampIsActive) {
+TEST_F(CanvasToolsTest, AltClickSetsCloneSource) {
     r.paint(QRect(10, 10, 30, 30), QColor(10, 200, 30));
     r.tools.setColor(Qt::black);
     ASSERT_TRUE(r.tools.selectToolOfType(ToolType::Pencil));
@@ -349,7 +349,7 @@ TEST_F(CanvasToolsTest, AltClickSetsTheCloneSourceOnlyWhileTheCloneStampIsActive
     EXPECT_EQ(r.canvas.cloneStamp().source(), QPoint(30, 30));
 }
 
-TEST_F(CanvasToolsTest, TheCloneStampPaintsAfterASourceIsSetAndRefusesWithoutOne) {
+TEST_F(CanvasToolsTest, CloneStampNeedsASource) {
     SignalCounter refused(&r.canvas, &CanvasView::paintRefused);
     QString why;
     QObject::connect(&r.canvas, &CanvasView::paintRefused, [&why](const QString& text) { why = text; });
@@ -413,7 +413,7 @@ TEST_F(CanvasToolsTest, FreeformLassoClosesOnRelease) {
     EXPECT_EQ(r.doc.undoStack()->undoText(), QStringLiteral("Select"));
 }
 
-TEST_F(CanvasToolsTest, PolygonalLassoTakesClicksAndClosesOnDoubleClickOrEnter) {
+TEST_F(CanvasToolsTest, PolygonLassoClosesOnEnter) {
     FixedToolOptions o = r.tools.fixedOptions();
     o.lasso.mode = LassoMode::Polygonal;
     r.tools.setFixedOptions(o);
@@ -445,7 +445,7 @@ TEST_F(CanvasToolsTest, PolygonalLassoTakesClicksAndClosesOnDoubleClickOrEnter) 
     EXPECT_FALSE(r.doc.selection());
 }
 
-TEST_F(CanvasToolsTest, PolygonalFreeformDrawsFreehandAndClicksAddVertices) {
+TEST_F(CanvasToolsTest, FreeformMixesDrawAndClick) {
     FixedToolOptions o = r.tools.fixedOptions();
     o.lasso.mode = LassoMode::PolygonalFreeform;
     r.tools.setFixedOptions(o);
@@ -502,7 +502,7 @@ TEST_F(CanvasToolsTest, WandOnAFolderIsRefused) {
     EXPECT_EQ(messages.count(), 1);
 }
 
-TEST_F(CanvasToolsTest, SelectionPenPaintsIntoTheSelectionAndEraserRemoves) {
+TEST_F(CanvasToolsTest, SelectionPenAndEraser) {
     r.tools.selectOrCreateToolOfType(ToolType::SelectionPen);
     BrushSettings s = r.tools.settings();
     s.size = 200;
@@ -676,7 +676,7 @@ TEST_F(CanvasToolsTest, EscapeDropsAMarqueeMoveDrag) {
 }
 
 // Copy, cut, paste and the layer turns commit the open move before they run, which can be while the move is still being dragged.
-TEST_F(CanvasToolsTest, AMoveDragOutlivesItsSessionBeingCommitted) {
+TEST_F(CanvasToolsTest, MoveDragOutlivesCommit) {
     r.paint(QRect(60, 40, 40, 40), Qt::red);
     r.use(FixedTool::Move);
     r.press({70.5, 50.5});
@@ -688,7 +688,7 @@ TEST_F(CanvasToolsTest, AMoveDragOutlivesItsSessionBeingCommitted) {
     EXPECT_EQ(r.canvas.transformSession(), nullptr);
 }
 
-TEST_F(CanvasToolsTest, AMarqueeMoveDragOutlivesItsSessionBeingCommitted) {
+TEST_F(CanvasToolsTest, MarqueeDragOutlivesCommit) {
     r.paint(QRect(60, 40, 40, 40), Qt::red);
     r.use(FixedTool::Marquee);
     r.press({70.5, 50.5}, Qt::ControlModifier | Qt::ShiftModifier);
@@ -717,7 +717,7 @@ TEST_F(CanvasToolsTest, MarqueeCutAndMoveWithoutModifierKey) {
     EXPECT_EQ(r.content(), QRect(80, 40, 40, 40));
 }
 
-TEST_F(CanvasToolsTest, CtrlShiftDragMovesWhenCutAndMoveIsOff) {
+TEST_F(CanvasToolsTest, CtrlShiftDragMoves) {
     r.paint(QRect(60, 40, 40, 40), Qt::red);
     r.use(FixedTool::Marquee);
     r.drag({70.5, 50.5}, {80.5, 60.5}, Qt::ControlModifier | Qt::ShiftModifier);
@@ -745,7 +745,7 @@ TEST_F(CanvasToolsTest, ArrowKeysNudge) {
     EXPECT_EQ(r.doc.undoStack()->undoText(), QStringLiteral("Nudge Selection"));
 }
 
-TEST_F(CanvasToolsTest, PlainArrowsNudgeWithTheMoveToolAndScrollOtherwise) {
+TEST_F(CanvasToolsTest, ArrowsNudgeOrScroll) {
     r.paint(QRect(60, 40, 40, 40), Qt::red);
     const QPointF pan = r.doc.view().pan;
     r.key(Qt::Key_Right);
@@ -758,7 +758,7 @@ TEST_F(CanvasToolsTest, PlainArrowsNudgeWithTheMoveToolAndScrollOtherwise) {
     EXPECT_EQ(r.content(), QRect(61, 30, 40, 40));
 }
 
-TEST_F(CanvasToolsTest, TransformWithHandlesAppliesAsOneUndoStepOnEnter) {
+TEST_F(CanvasToolsTest, TransformAppliesOnEnter) {
     r.paint(QRect(100, 60, 40, 40), Qt::red);
     SignalCounter changes(&r.canvas, &CanvasView::transformChanged);
     ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Resize));
@@ -794,7 +794,7 @@ TEST_F(CanvasToolsTest, EscapeAndCancelRestoreTheLayer) {
     EXPECT_EQ(r.steps(), before);
 }
 
-TEST_F(CanvasToolsTest, TransformModesAndPerspectiveFollowTheToolOptions) {
+TEST_F(CanvasToolsTest, TransformFollowsOptions) {
     r.paint(QRect(100, 60, 40, 40), Qt::red);
     ASSERT_TRUE(r.canvas.beginTransform());
     EXPECT_EQ(r.canvas.transformSession()->mode(), TransformMode::Resize);
@@ -808,7 +808,7 @@ TEST_F(CanvasToolsTest, TransformModesAndPerspectiveFollowTheToolOptions) {
     EXPECT_EQ(r.canvas.transformSession()->options().final, transform::Interpolation::Lanczos2);
 }
 
-TEST_F(CanvasToolsTest, TransformIsRefusedForEmptyOrLockedLayersAndFolders) {
+TEST_F(CanvasToolsTest, TransformRefusesEmptyOrLocked) {
     SignalCounter messages(&r.canvas, &CanvasView::message);
     EXPECT_FALSE(r.canvas.beginTransform());
     EXPECT_EQ(messages.count(), 1);
@@ -820,7 +820,7 @@ TEST_F(CanvasToolsTest, TransformIsRefusedForEmptyOrLockedLayersAndFolders) {
     EXPECT_EQ(messages.count(), 2);
 }
 
-TEST_F(CanvasToolsTest, ADocumentChangeDropsTheFloatingTransform) {
+TEST_F(CanvasToolsTest, DocChangeDropsTransform) {
     r.paint(QRect(100, 60, 40, 40), Qt::red);
     ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Resize));
     ASSERT_TRUE(r.doc.addLayer());
@@ -838,7 +838,7 @@ TEST_F(CanvasToolsTest, TransformMovesTheSelectionToo) {
     EXPECT_EQ(r.doc.currentLayer()->pixels.pixel(160, 70)[3], kOne);
 }
 
-TEST_F(CanvasToolsTest, DraggingAHandleMovesTheGpuPreviewWithoutResamplingOnTheCpu) {
+TEST_F(CanvasToolsTest, HandleDragUsesGpuPreview) {
     r.paint(QRect(100, 60, 40, 40), Qt::red);
     ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Freeform));
     TransformSession* s = r.canvas.transformSession();
@@ -864,7 +864,7 @@ TEST_F(CanvasToolsTest, DraggingAHandleMovesTheGpuPreviewWithoutResamplingOnTheC
     EXPECT_EQ(r.content(), QRect(100, 60, 80, 72));
 }
 
-TEST_F(CanvasToolsTest, ADragThatPausesGetsItsCpuPreviewWhileTheButtonIsStillDown) {
+TEST_F(CanvasToolsTest, PausedDragGetsCpuPreview) {
     r.paint(QRect(100, 60, 40, 40), Qt::red);
     ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Freeform));
     TransformSession* s = r.canvas.transformSession();
@@ -882,7 +882,7 @@ TEST_F(CanvasToolsTest, ADragThatPausesGetsItsCpuPreviewWhileTheButtonIsStillDow
     r.release({160, 120});
 }
 
-TEST_F(CanvasToolsTest, NavigationToolsMakeTheLeftButtonPanZoomRotateAndPick) {
+TEST_F(CanvasToolsTest, NavigationToolsUseLeftButton) {
     r.paint(QRect(0, 0, 200, 150), QColor(30, 60, 90));
     r.use(FixedTool::Hand);
     const QPointF pan = r.doc.view().pan;
@@ -905,7 +905,7 @@ TEST_F(CanvasToolsTest, NavigationToolsMakeTheLeftButtonPanZoomRotateAndPick) {
     EXPECT_EQ(r.tools.color(), QColor(30, 60, 90));
 }
 
-TEST(SelectionOverlayTest, DrawsAntsOnTheOutlineWithAnEightPixelPeriod) {
+TEST(SelectionOverlayTest, AntsHaveEightPixelPeriod) {
     const SelectionMask rect = selection::marquee(QSize(100, 60), QPoint(10, 10), QPoint(49, 29));
     SelectionOverlay overlay;
     QImage img(100, 60, QImage::Format_ARGB32);
@@ -956,7 +956,7 @@ TEST(SelectionOverlayTest, FollowsTheViewTransformAndMarches) {
     EXPECT_FALSE(columnHasInk(zoomed, 15));
 }
 
-TEST(SelectionOverlayTest, RebuildsOnlyWhenInvalidatedAndHidesWithoutAMask) {
+TEST(SelectionOverlayTest, RebuildsOnlyWhenInvalid) {
     const SelectionMask a = selection::marquee(QSize(100, 60), QPoint(10, 10), QPoint(19, 19));
     const SelectionMask b = selection::marquee(QSize(100, 60), QPoint(40, 30), QPoint(59, 49));
     SelectionOverlay overlay;
@@ -981,7 +981,7 @@ TEST_F(CanvasToolsTest, SelectionVisibilityIsPerCanvas) {
     EXPECT_TRUE(r.canvas.selectionVisible());
 }
 
-TEST_F(CanvasToolsTest, SpaceShowsTheHandUnlessCtrlOrAltIsHeldPerTheKeyEvents) {
+TEST_F(CanvasToolsTest, SpaceShowsTheHand) {
     r.use(FixedTool::Lasso);
     const auto key = [&](QEvent::Type type, int k, Qt::KeyboardModifiers mods) {
         QKeyEvent e(type, k, mods);
@@ -1013,7 +1013,7 @@ void penHover(CanvasView& canvas, const QPointF& at) {
 
 // Moving the pen from a panel onto the canvas without touching the tablet hides the system cursor the moment it crosses the
 // canvas's edge, and brings it back the moment it leaves; it had waited for a tap.
-TEST_F(CanvasToolsTest, HoveringOntoTheCanvasHidesTheCursorWithoutATap) {
+TEST_F(CanvasToolsTest, HoverHidesTheCursor) {
     r.stats.setProximity(true, InputDeviceInfo{});
     penHover(r.canvas, {-20.0, -20.0});
     EXPECT_EQ(QGuiApplication::overrideCursor(), nullptr);
@@ -1029,7 +1029,7 @@ TEST_F(CanvasToolsTest, HoveringOntoTheCanvasHidesTheCursorWithoutATap) {
 // Feedback: "Im still seeing the cursor when using the mouse". On a desktop where the pen and the mouse share one pointer, the
 // pen's own cursor showed as an arrow on top of the mouse's brush circle and hand: it was set back to an arrow whenever the mouse
 // moved. It now stays hidden while the pen is over the canvas, whichever was used last.
-TEST_F(CanvasToolsTest, TheMouseOverTheCanvasLeavesThePensCursorHidden) {
+TEST_F(CanvasToolsTest, MouseLeavesPenCursorHidden) {
     r.stats.setProximity(true, InputDeviceInfo{});
     const QPointF at = Rig::w({50.5, 50.5});
     penHover(r.canvas, at);
@@ -1045,7 +1045,7 @@ TEST_F(CanvasToolsTest, TheMouseOverTheCanvasLeavesThePensCursorHidden) {
 }
 
 // A pen already in range when the program started sends no proximity event: its first event says it's there.
-TEST_F(CanvasToolsTest, APenAlreadyInRangeIsKnownByItsFirstEvent) {
+TEST_F(CanvasToolsTest, PenInRangeKnownAtOnce) {
     ASSERT_FALSE(r.stats.inProximity());
     r.use(FixedTool::Lasso);
     penHover(r.canvas, Rig::w({50.5, 50.5}));
@@ -1056,7 +1056,7 @@ TEST_F(CanvasToolsTest, APenAlreadyInRangeIsKnownByItsFirstEvent) {
 }
 
 // A canvas opened while the pen is hovering knows the pen is there.
-TEST_F(CanvasToolsTest, ACanvasOpenedWithThePenInRangeKnowsIt) {
+TEST_F(CanvasToolsTest, NewCanvasKnowsThePen) {
     r.use(FixedTool::Lasso);
     r.stats.setProximity(true, InputDeviceInfo{});
     Document doc(kDoc, Qt::white);
@@ -1071,7 +1071,7 @@ TEST_F(CanvasToolsTest, ACanvasOpenedWithThePenInRangeKnowsIt) {
     EXPECT_EQ(QGuiApplication::overrideCursor(), nullptr);
 }
 
-TEST_F(CanvasToolsTest, WithThePenTheCanvasDrawsTheCursorAndBlanksTheSystemOne) {
+TEST_F(CanvasToolsTest, PenCursorIsDrawnByCanvas) {
     // Qt on Wayland can set the pen's cursor only while the mouse pointer is over the window (CanvasCursor.h): the
     // canvas draws the cursor and a blank override hides the pen's system cursor where Qt can reach it.
     r.use(FixedTool::Lasso);
@@ -1100,7 +1100,7 @@ TEST_F(CanvasToolsTest, WithThePenTheCanvasDrawsTheCursorAndBlanksTheSystemOne) 
 
 // "On Windows, when selecting something the cursor seems to disappear." The selection pens ask for no cursor, as the brush
 // outline stands in for it; with the outline turned off nothing showed at all, with the mouse or the pen.
-TEST_F(CanvasToolsTest, TheSelectionPensShowTheCrossWithTheBrushOutlineOff) {
+TEST_F(CanvasToolsTest, SelectionPensShowCross) {
     for (const ToolType type : {ToolType::SelectionPen, ToolType::SelectionEraser}) {
         r.tools.selectOrCreateToolOfType(type);
         r.canvas.setBrushOutline(true);
@@ -1125,7 +1125,7 @@ TEST_F(CanvasToolsTest, TheSelectionPensShowTheCrossWithTheBrushOutlineOff) {
 
 // The pen's blank cursor over the canvas is the whole program's. A pen that left the canvas by a leave event, before any other
 // widget had a tablet event (off the window, or onto another one), kept it: no cursor anywhere until the pen went out of range.
-TEST_F(CanvasToolsTest, LeavingTheCanvasGivesTheProgramItsCursorBack) {
+TEST_F(CanvasToolsTest, LeavingRestoresCursor) {
     r.use(FixedTool::Lasso);
     r.stats.setProximity(true, InputDeviceInfo{});
     const QPointF at = Rig::w({50.5, 50.5});
@@ -1149,7 +1149,7 @@ TEST_F(CanvasToolsTest, LeavingTheCanvasGivesTheProgramItsCursorBack) {
 // The recording of "when selecting something the cursor seems to disappear" (Windows, the pen): over a selection's transform box
 // the cursor went whenever the pen crossed out of the box. Outside it the tool asks for the arrow, which has no drawn glyph,
 // and with the pen the system's cursor was blanked, so nothing showed. The pen now has the system's arrow there.
-TEST_F(CanvasToolsTest, ThePenOutsideATransformBoxShowsTheArrow) {
+TEST_F(CanvasToolsTest, PenOutsideBoxShowsArrow) {
     r.paint(QRect(100, 60, 40, 40), Qt::red);
     r.use(FixedTool::Marquee);
     r.marquee({100, 60}, {139, 99});

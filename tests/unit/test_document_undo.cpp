@@ -25,7 +25,7 @@ void paintLine(Document& doc, double y = 40) {
 
 }
 
-TEST(Document, NewDocumentHasOneEmptyLayerOverPaper) {
+TEST(Document, NewHasOneEmptyLayer) {
     Document doc(QSize(120, 80), Qt::white);
     EXPECT_EQ(doc.layers().layerCount(), 1);
     ASSERT_NE(doc.currentLayer(), nullptr);
@@ -35,7 +35,7 @@ TEST(Document, NewDocumentHasOneEmptyLayerOverPaper) {
     EXPECT_FALSE(doc.isModified());
 }
 
-TEST(Document, StrokeUndoRedoRestoresPixelsAndModifiedFlag) {
+TEST(Document, UndoRedoRestoresStroke) {
     Document doc(QSize(120, 80), Qt::white);
     const QImage pristine = doc.projection().copy();
     paintLine(doc);
@@ -51,7 +51,7 @@ TEST(Document, StrokeUndoRedoRestoresPixelsAndModifiedFlag) {
     EXPECT_EQ(doc.projection(), painted);
 }
 
-TEST(Document, EditsAndUndoAreRefusedWhileAStrokeRuns) {
+TEST(Document, RefusedDuringAStroke) {
     Document doc(QSize(64, 64), Qt::white);
     StrokeController stroke(&doc);
     ASSERT_TRUE(stroke.begin(at(5, 5), Qt::black, defaultSettings(ToolType::Pencil)));
@@ -130,7 +130,7 @@ TEST(Document, PaintTargetExplainsRefusals) {
     EXPECT_EQ(doc.paintTarget(doc.addFolder().value()).error(), EditError::NotARasterLayer);
 }
 
-TEST(Document, DocumentsHaveIndependentHistoryAndView) {
+TEST(Document, IndependentHistories) {
     Document a(QSize(10, 10), Qt::white), b(QSize(10, 10), Qt::white);
     a.view().zoom = 2.0;
     EXPECT_DOUBLE_EQ(b.view().zoom, 1.0);
@@ -177,7 +177,7 @@ struct MemorySetTo {
 
 }
 
-TEST(Document, PastItsShareOfMemoryUndoLetsGoOfTheOldestStepsPixels) {
+TEST(Document, UndoLetsGoOfOldest) {
     const MemorySetTo oneByte(1);  // no step's pixels fit, so only the newest step's are kept
     Document doc(QSize(120, 80), Qt::white);
     for (int i = 0; i < 3; ++i)
@@ -189,7 +189,7 @@ TEST(Document, PastItsShareOfMemoryUndoLetsGoOfTheOldestStepsPixels) {
     EXPECT_TRUE(doc.redo());
 }
 
-TEST(Document, WithinItsShareOfMemoryEveryStepIsKept) {
+TEST(Document, UndoKeepsWithinShare) {
     Document doc(QSize(120, 80), Qt::white);
     for (int i = 0; i < 3; ++i)
         paintLine(doc);
@@ -198,7 +198,7 @@ TEST(Document, WithinItsShareOfMemoryEveryStepIsKept) {
     EXPECT_TRUE(doc.currentLayer()->pixels.isEmpty());
 }
 
-TEST(Document, ACanvasKeeps25UndoStepsUnlessTheOptionsSayOtherwise) {
+TEST(Document, Keeps25UndoSteps) {
     EXPECT_EQ(AppOptions::Values{}.undoSteps, 25);
     Document doc(QSize(64, 64), Qt::white);
     EXPECT_EQ(doc.undoStack()->undoLimit(), 25);

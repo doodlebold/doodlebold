@@ -102,7 +102,7 @@ TEST_F(QuickBarTest, ControlsAreInTheirOrder) {
                                     "globalStabilizer"}));
 }
 
-TEST_F(QuickBarTest, ListsHaveTheExpectedEntriesAndAreNotEditable) {
+TEST_F(QuickBarTest, ListsAreFixed) {
     EXPECT_FALSE(bar->zoomCombo()->isEditable());
     EXPECT_FALSE(bar->angleCombo()->isEditable());
     EXPECT_EQ(itemTexts(bar->zoomCombo()),
@@ -115,7 +115,7 @@ TEST_F(QuickBarTest, ListsHaveTheExpectedEntriesAndAreNotEditable) {
     EXPECT_FALSE(bar->stabilizerCombo()->isEditable());
 }
 
-TEST_F(QuickBarTest, ControlsAreDisabledWithoutACanvasAndFollowTheCurrentOne) {
+TEST_F(QuickBarTest, ControlsFollowTheCanvas) {
     EXPECT_FALSE(bar->zoomCombo()->isEnabled());
     EXPECT_FALSE(bar->angleCombo()->isEnabled());
     EXPECT_FALSE(command("edit.undo")->isEnabled());
@@ -158,7 +158,7 @@ TEST_F(QuickBarTest, ListsShowTheActualZoomAndAngle) {
     EXPECT_EQ(bar->angleReadout(), QStringLiteral("180.0°"));
 }
 
-TEST_F(QuickBarTest, PickingFromTheListsSetsTheViewAboutItsCentre) {
+TEST_F(QuickBarTest, PickSetsViewAboutCentre) {
     openCanvas();
     CanvasView* c = canvas();
     c->setZoom(1.0, c->viewCentre());
@@ -241,7 +241,7 @@ TEST_F(QuickBarTest, StabilizerComboSetsTheGlobalLevel) {
     EXPECT_EQ(combo->currentText(), QStringLiteral("6"));
 }
 
-TEST_F(QuickBarTest, StabilizerComboIsWideEnoughForItsLongestLevel) {
+TEST_F(QuickBarTest, StabilizerComboIsWide) {
     StabilizerCombo* combo = bar->stabilizerCombo();
     int widest = 0;
     for (int i = 0; i < combo->count(); ++i)
@@ -263,7 +263,7 @@ TEST_F(QuickBarTest, TooltipsAreDoodleboldsOwnWords) {
     EXPECT_TRUE(command("view.zoomOut")->toolTip().toLower().contains(QStringLiteral("out")));
 }
 
-TEST_F(QuickBarTest, TheColorSwatchLivesInTheColorPanelNotInTheBar) {
+TEST_F(QuickBarTest, SwatchIsInColorPanel) {
     for (const QToolButton* b : bar->findChildren<QToolButton*>())
         EXPECT_NE(b->objectName(), QStringLiteral("colorSwatch"));
     EXPECT_NE(window->findChild<QToolButton*>(QStringLiteral("colorSwatch")), nullptr);

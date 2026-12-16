@@ -93,7 +93,7 @@ protected:
 
 }
 
-TEST_F(WindowMarginsTest, TheFirstCardsTopGapEqualsTheLastCardsBottomGapAndTheCardGap) {
+TEST_F(WindowMarginsTest, EdgeGapsMatchCardGap) {
     expectOuterGapsEqual();
     const int gap = window->outerGap();
     EXPECT_EQ(cardOf("layersDock").top() - (cardOf("navigatorDock").bottom() + 1), gap) << "two cards in a column";
@@ -101,14 +101,14 @@ TEST_F(WindowMarginsTest, TheFirstCardsTopGapEqualsTheLastCardsBottomGapAndTheCa
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("main_window")));
 }
 
-TEST_F(WindowMarginsTest, TheCanvasCardLinesUpWithThePanelCards) {
+TEST_F(WindowMarginsTest, CanvasCardLinesUp) {
     window->command(QStringLiteral("window.show.viewSelector"))->setChecked(false);
     settle();
     EXPECT_EQ(canvasCard().top(), cardOf("navigatorDock").top());
     EXPECT_EQ(canvasCard().bottom(), cardOf("layersDock").bottom());
 }
 
-TEST_F(WindowMarginsTest, TheGapsHoldAfterTheColumnsMoveAndAPanelIsHidden) {
+TEST_F(WindowMarginsTest, GapsHoldAfterChanges) {
     window->command(QStringLiteral("window.colorToolRight"))->setChecked(true);
     settle();
     expectOuterGapsEqual();
@@ -122,7 +122,7 @@ TEST_F(WindowMarginsTest, TheGapsHoldAfterTheColumnsMoveAndAPanelIsHidden) {
     expectOuterGapsEqual();
 }
 
-TEST_F(WindowMarginsTest, TheGapUnderTheColorCirclesFixedHeightGivesNoCueAndNoDrag) {
+TEST_F(WindowMarginsTest, FixedGapGivesNoDrag) {
     settle();
     const QPoint gap = gapBetween("colorDock", "toolsDock");
     const int colorHeight = dock("colorDock")->height();
@@ -158,7 +158,7 @@ TEST_F(WindowMarginsTest, AGapThatCanMoveKeepsItsCueAndDrag) {
     EXPECT_EQ(dock("colorDock")->height(), colorHeight);
 }
 
-TEST(MainWindowSurface, TheFirstCanvasDoesNotMakeTheWindowAgain) {
+TEST(MainWindowSurface, FirstCanvasKeepsWindow) {
     QStandardPaths::setTestModeEnabled(true);
     test::applyTheme();
     MainWindow window;
@@ -176,7 +176,7 @@ TEST(MainWindowSurface, TheFirstCanvasDoesNotMakeTheWindowAgain) {
     EXPECT_EQ(window.winId(), id);
 }
 
-TEST(MenuBarItems, SitInTheMiddleOfABarOfOneHeightWhereverTheQuickBarIs) {
+TEST(MenuBarItems, SitCentredInOneHeight) {
     QStandardPaths::setTestModeEnabled(true);
     test::applyTheme();
     int height = 0;

@@ -134,7 +134,7 @@ protected:
 
 // Feedback: "The pen shapes 1-5 should be circles ranging from soft to hard." Each Shape button is a disc, solid in its middle, its rim
 // softer the lower the Shape: the 1st's fades over the most pixels, the 5th's over the fewest.
-TEST_F(ToolPanelTest, TheShapeButtonsAreDiscsFromSoftToHard) {
+TEST_F(ToolPanelTest, ShapeButtonsAreDiscs) {
     ASSERT_TRUE(tools.selectSlot(kBrush).ok());
     QCoreApplication::processEvents();
     std::vector<int> fading;
@@ -201,7 +201,7 @@ TEST_F(ToolPanelTest, TheTrayShowsThreeRowsAndScrolls) {
 
 // Feedback: "Add a small, thick separator between the brush preview and the selectable tools, so i can adjust the size of it
 // vertically to show more / less of the tools."
-TEST_F(ToolPanelTest, TheHandleUnderTheTrayShowsMoreOrFewerRowsAndIsRemembered) {
+TEST_F(ToolPanelTest, TrayHandleSetsRows) {
     panel->resize(320, 1100);
     QCoreApplication::processEvents();
     auto* scroll = child<QScrollArea>("toolGridScroll");
@@ -249,7 +249,7 @@ TEST_F(ToolPanelTest, TheHandleUnderTheTrayShowsMoreOrFewerRowsAndIsRemembered) 
     EXPECT_EQ(again.tray()->shownRows(), 2) << "remembered";
 }
 
-TEST_F(ToolPanelTest, TheTrayTakesNoMoreThanTheParametersCanGiveUp) {
+TEST_F(ToolPanelTest, TrayLeavesRoomForParameters) {
     panel->resize(320, 520);
     QCoreApplication::processEvents();
     auto* handle = child<QWidget>("toolTrayHandle");
@@ -278,7 +278,7 @@ TEST_F(ToolPanelTest, ClickingASlotSelectsIt) {
     EXPECT_EQ(tools.currentSlot(), kWater);
 }
 
-TEST_F(ToolPanelTest, TabsSwitchGroupsAndFollowTheCurrentTool) {
+TEST_F(ToolPanelTest, TabsFollowTheTool) {
     QTabBar* tabs = panel->tray()->tabBar();
     tabs->setCurrentIndex(1);
     EXPECT_EQ(panel->tray()->group(), 1);
@@ -307,7 +307,7 @@ TEST_F(ToolPanelTest, DraggingReordersSlots) {
     EXPECT_EQ(tools.slot({0, 10})->type(), ToolType::Brush);
 }
 
-TEST_F(ToolPanelTest, SlotContextMenuOffersTheSlotOperations) {
+TEST_F(ToolPanelTest, SlotMenuOffersOperations) {
     std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(1));
     EXPECT_EQ(texts(*menu), (QStringList{"Duplicate", "Delete", "Initialize Settings", "Rename…"}));
 
@@ -382,7 +382,7 @@ TEST_F(ToolPanelTest, ControlsEditTheCurrentToolsSettings) {
     EXPECT_EQ(tools.slot(kWater)->settings, defaultSettings(ToolType::WaterColor));
 }
 
-TEST_F(ToolPanelTest, SizeBarIsLogarithmicOverTheWholeRange) {
+TEST_F(ToolPanelTest, SizeBarIsLogarithmic) {
     ValueBar* bar = child<ValueBar>("sizeBar");
     bar->setValue(bar->minimum());
     EXPECT_EQ(tools.settings().size, 1);
@@ -398,7 +398,7 @@ TEST_F(ToolPanelTest, SizeBarIsLogarithmicOverTheWholeRange) {
     EXPECT_LT(tools.settings().size, 400);
 }
 
-TEST_F(ToolPanelTest, ControlsFollowSettingsChangedElsewhere) {
+TEST_F(ToolPanelTest, ControlsFollowSettings) {
     BrushSettings s = tools.settings();
     s.size = 333;
     s.density = 40;
@@ -428,7 +428,7 @@ TEST_F(ToolPanelTest, PixelArtPenHasItsOwnControls) {
     EXPECT_EQ(tools.settings().opacity, 128);
 }
 
-TEST_F(ToolPanelTest, OnlyTheParametersOfTheToolsTypeAreShown) {
+TEST_F(ToolPanelTest, ShowsOnlyItsToolsParameters) {
     EXPECT_TRUE(shown("sizeBar"));
     EXPECT_TRUE(shown("densityBar"));
     EXPECT_TRUE(shown("sharpnessBar"));
@@ -464,7 +464,7 @@ TEST_F(ToolPanelTest, StartAndTrailAreGone) {
 
 // The Marker's lighter touch mixes in more of what's under it (its Blending pressure since 4b), the Brush's and Water Color's less, so
 // the Blending pressure button tells each its own way round.
-TEST_F(ToolPanelTest, TheBlendingPressureTipSaysWhichWayALighterTouchGoes) {
+TEST_F(ToolPanelTest, BlendingTipSaysDirection) {
     const auto tipFor = [this](ToolType tool) {
         EXPECT_TRUE(tools.selectToolOfType(tool));
         QCoreApplication::processEvents();
@@ -478,7 +478,7 @@ TEST_F(ToolPanelTest, TheBlendingPressureTipSaysWhichWayALighterTouchGoes) {
     EXPECT_TRUE(tipFor(ToolType::Marker).contains(QStringLiteral("mixes in more"))) << "and back again";
 }
 
-TEST_F(ToolPanelTest, MixingShowsOnThePaintingToolsAndEditsThem) {
+TEST_F(ToolPanelTest, MixingEditsPaintingTools) {
     ASSERT_TRUE(tools.selectToolOfType(ToolType::Brush));
     QCoreApplication::processEvents();
     EXPECT_EQ(panel->findChild<QWidget*>("widthCurve"), nullptr) << "there's no curve to drag";
@@ -528,7 +528,7 @@ TEST_F(ToolPanelTest, ControlsThatPaintNothingAreGone) {
         EXPECT_EQ(panel->findChild<QWidget*>(QString::fromLatin1(name)), nullptr) << name;
 }
 
-TEST_F(ToolPanelTest, TheParametersAreGroupedAndAGroupShowsOnlyWhenTheToolHasARow) {
+TEST_F(ToolPanelTest, GroupsShowOnlyWithRows) {
     const std::vector<const char*> order = {"sizeGroup", "densityGroup", "blurGroup", "edgeGroup", "cloneGroup"};
     struct Case {
         SlotRef slot;
@@ -582,7 +582,7 @@ TEST_F(ToolPanelTest, TheBlurHasABlurWidthSlider) {
     EXPECT_FALSE(shown("blurGroup"));
 }
 
-TEST_F(ToolPanelTest, TheCloneStampHasACloneGroupWithAlignedAndSample) {
+TEST_F(ToolPanelTest, CloneStampHasCloneGroup) {
     ASSERT_TRUE(tools.selectSlot(kClone).ok());
     ASSERT_EQ(tools.settings().tool, ToolType::Clone);
     for (const char* row : {"cloneAlignedCheck", "cloneSampleRadio0", "cloneSampleRadio1"}) {
@@ -639,7 +639,7 @@ TEST_F(ToolPanelTest, RowsSitInTheirGroupsInOrder) {
         EXPECT_EQ(left(bar), left("sizeBar")) << bar;
 }
 
-TEST_F(ToolPanelTest, HeadingsAreSmallCapitalsAndTheSectionsAreNamed) {
+TEST_F(ToolPanelTest, HeadingsAreSmallCaps) {
     for (const char* group : {"sizeGroup", "edgeGroup"}) {
         const auto labels = child<QWidget>(group)->findChildren<QLabel*>();
         ASSERT_FALSE(labels.isEmpty());
@@ -677,7 +677,7 @@ TEST_F(ToolPanelTest, SlidersOfSharesShowAPercent) {
     EXPECT_EQ(child<ValueBar>("opacityBar")->maximum(), 255);
 }
 
-TEST_F(ToolPanelTest, TypingAValueTakesItWithOrWithoutThePercentSign) {
+TEST_F(ToolPanelTest, TypedValueTakesPercent) {
     ASSERT_TRUE(tools.selectSlot(kBrush).ok());
     type("sharpnessBar", QStringLiteral("43"));
     EXPECT_EQ(tools.settings().sharpness, 43);
@@ -691,7 +691,7 @@ TEST_F(ToolPanelTest, TypingAValueTakesItWithOrWithoutThePercentSign) {
     EXPECT_EQ(tools.settings().size, 125);
 }
 
-TEST_F(ToolPanelTest, PressureSensitivitiesAreFoldedAwayUntilOpened) {
+TEST_F(ToolPanelTest, PressureRowsAreFolded) {
     QWidget* section = child<QWidget>("pressureSection");
     EXPECT_FALSE(shown("sensitivitySizeBar"));
     section->findChild<QToolButton*>("sectionHeader")->click();
@@ -733,7 +733,7 @@ TEST_F(ToolPanelTest, ReserveAndRecallButtons) {
     EXPECT_EQ(child<ValueBar>("minSizeBar")->value(), 20);
 }
 
-TEST_F(ToolPanelTest, PanelIsNeverNarrowerThanItsParameters) {
+TEST_F(ToolPanelTest, PanelFitsItsParameters) {
     const int needed = panel->parameters()->minimumSizeHint().width();
     EXPECT_GE(panel->minimumSizeHint().width(), needed);
     panel->resize(panel->minimumSizeHint().width(), 700);
@@ -758,7 +758,7 @@ TEST_F(ToolPanelTest, PreviewSitsBetweenTrayAndParameters) {
     EXPECT_LE(preview->height(), test::px(70));
 }
 
-TEST_F(ToolPanelTest, PreviewRedrawsWhenSettingsOrColourChange) {
+TEST_F(ToolPanelTest, PreviewFollowsChanges) {
     BrushPreviewStrip* preview = panel->preview();
     const QImage before = preview->image();
     ASSERT_FALSE(before.isNull());
@@ -843,7 +843,7 @@ TEST(BrushPreview, ThePencilsEndsAreMirrorImages) {
 // Feedback: "center the stroke preview", and "take a picture of how it looks like in doodlebold".
 // Both of the stroke's tips are on the middle and the sides meet them there, as in the mocks'
 // program's; the Brush's faint start picks up the left side's colour and lays it thinned, not its own.
-TEST(BrushPreview, TheStrokeIsCentredAndStartsOnTheFirstColour) {
+TEST(BrushPreview, StrokeIsCentred) {
     const QImage image = previewOf(ToolType::Pencil, kStrokeRed);
     const auto tipRows = [&](int x0, int x1) {
         int top = image.height(), bottom = -1;
@@ -883,7 +883,7 @@ TEST(BrushPreview, TheStabilizerLevelDoesNotChangeIt) {
     }
 }
 
-TEST(BrushPreview, ThePencilShowsOnlyItsStrokeInTheChosenColour) {
+TEST(BrushPreview, PencilShowsOnlyItsStroke) {
     const QImage image = previewOf(ToolType::Pencil, kStrokeRed);
     EXPECT_EQ(image.pixelColor(2, 2), QColor(Qt::black));
     EXPECT_EQ(image.pixelColor(237, 61), QColor(64, 64, 64));
@@ -894,7 +894,7 @@ TEST(BrushPreview, ThePencilShowsOnlyItsStrokeInTheChosenColour) {
 
 // The Pencil's ground is black on the left and grey on the right whatever the colour, as the reference's is, so a black stroke
 // shows on the grey half and a white one on both.
-TEST(BrushPreview, ThePencilsGroundIsTheSameWhateverTheColour) {
+TEST(BrushPreview, PencilGroundIsFixed) {
     for (const QColor& c : {QColor(Qt::black), QColor(Qt::white), kStrokeRed, QColor(250, 235, 150)}) {
         const QImage image = previewOf(ToolType::Pencil, c);
         EXPECT_EQ(image.pixelColor(2, 2), QColor(Qt::black)) << c.name().toStdString();
@@ -925,7 +925,7 @@ const QColor kEraserGrey(138, 143, 152), kLightStripe(216, 221, 230), kDarkStrip
 
 // Feedback: "The eraser stroke itself should be a transparent stroke, where you can see the tiled square background that other
 // transparent previews see." One plain grey layer, and the transparency checker where it erases, whatever the colour.
-TEST(BrushPreview, TheEraserShowsTheCheckerWhereItErases) {
+TEST(BrushPreview, EraserShowsTheChecker) {
     const QImage image = previewOf(ToolType::Eraser, QColor(200, 30, 30));
     EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(image), QStringLiteral("preview_eraser")));
     EXPECT_EQ(image.pixelColor(2, 2), kEraserGrey) << "no coloured halves";
@@ -985,7 +985,7 @@ TEST(BrushPreview, TheBlurShowsHowItBlursStripes) {
 
 // Feedback: "Smudge should also have the same background as clone or blur." and "Pixel art pen should have the same background
 // as Pencil."
-TEST(BrushPreview, TheSmudgeHasStripesAndThePixelArtPenTheHalves) {
+TEST(BrushPreview, SmudgeAndPixelGrounds) {
     const QImage smudge = previewOf(ToolType::Smudge, QColor(200, 30, 30));
     EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(smudge), QStringLiteral("preview_smudge")));
     EXPECT_EQ(smudge.pixelColor(5, 2), kLightStripe);
@@ -1013,7 +1013,7 @@ TEST(BrushPreview, TheCloneStampSwapsTheStripes) {
 
 // Feedback: "The brush preview looks strange for a few frames when first selecting the bucket tool, then water color, or any other
 // one." Every frame shown after a switch is already the new tool's finished preview.
-TEST_F(ToolPanelTest, PreviewShowsTheNewToolsPictureFromTheFirstFrame) {
+TEST_F(ToolPanelTest, PreviewSwitchesAtOnce) {
     for (const SlotRef next : {kWater, kPencil, kBrush, kMarker, kEraser, kSmudge, kClone, kBlur}) {
         ASSERT_TRUE(tools.selectSlot(kBucket).ok());
         QCoreApplication::processEvents();
@@ -1033,7 +1033,7 @@ TEST_F(ToolPanelTest, PreviewShowsTheNewToolsPictureFromTheFirstFrame) {
     }
 }
 
-TEST_F(ToolPanelTest, PreviewRedrawsOnTheTimerAndMergesBursts) {
+TEST_F(ToolPanelTest, PreviewMergesBursts) {
     BrushPreviewStrip* preview = panel->preview();
     preview->image();
     const int renders = preview->renderCount();
@@ -1087,7 +1087,7 @@ TEST_F(ToolPanelTest, PreviewShowsAWhiteBrush) {
 
 // The lower half's two sides are the pure colours that complete a triad with the hue, 120° back on the left and on on the right;
 // the upper half is empty, over the transparency checker.
-TEST_F(ToolPanelTest, PreviewHasTwoColouredSidesFromTheChosenColour) {
+TEST_F(ToolPanelTest, PreviewHasTwoSides) {
     ASSERT_TRUE(tools.selectSlot(kBrush).ok());
     tools.setColor(QColor::fromHsv(0, 220, 220));
     const QImage img = panel->preview()->image();
@@ -1105,7 +1105,7 @@ TEST_F(ToolPanelTest, PreviewHasTwoColouredSidesFromTheChosenColour) {
 
 // Where the Eraser takes the grey away, the transparency checker shows, as asked (it
 // had shown black).
-TEST_F(ToolPanelTest, PreviewEraserShowsTheCheckerWhereItErases) {
+TEST_F(ToolPanelTest, PreviewEraserShowsChecker) {
     ASSERT_TRUE(tools.selectSlot(kEraser).ok());
     const QImage img = panel->preview()->image();
     const QColor erased = img.pixelColor(img.width() / 2, img.height() / 2);
@@ -1153,7 +1153,7 @@ TEST_F(ToolPanelTest, PreviewSidesFollowOnlyTheWheelsHue) {
     EXPECT_NE(sides(), vivid) << "turning the hue does change them";
 }
 
-TEST_F(ToolPanelTest, ARunOfColourChangesIsRenderedAtMostOncePerDelay) {
+TEST_F(ToolPanelTest, ColourRunRendersOnce) {
     BrushPreviewStrip* preview = panel->preview();
     preview->image();
     const int renders = preview->renderCount();
@@ -1364,7 +1364,7 @@ TEST_F(ToolWindowTest, DockedPanelsHaveNoTitleBars) {
 // Feedback: "The tip options for tools shows off view. Verify that this is also fixed for texture." Every row of the tip shape's and the
 // texture's options lies inside the panel's view, at the width the Tools panel usually has beside the Colour panel and at its narrowest,
 // for each kind of picture (a shape, a bristle, a blot map) and a texture, on the Pencil and the Brush.
-TEST(ToolPanelFit, TheTipShapeAndTextureOptionsFitThePanel) {
+TEST(ToolPanelFit, TipOptionsFit) {
     QStandardPaths::setTestModeEnabled(true);
     QTemporaryDir settingsDir;
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
@@ -1516,7 +1516,7 @@ TEST(TipReset, CancelChangesNothing) {
 
 // Confirmed, the Tip shape box's Reset puts back the tool's starting tip shape settings in one change, and the box shows them; the
 // texture, size, Shape and Sharpness stay.
-TEST(TipReset, TheTipShapesResetPutsBackOnlyTheTipShape) {
+TEST(TipReset, ShapeResetIsShapeOnly) {
     TipResetPanel p;
     p.tools.selectOrCreateToolOfType(ToolType::Brush);
     p.tools.setSettings(p.changed());
@@ -1536,7 +1536,7 @@ TEST(TipReset, TheTipShapesResetPutsBackOnlyTheTipShape) {
 }
 
 // Confirmed, the Texture box's Reset puts back the tool's starting texture settings in one change; the tip shape stays.
-TEST(TipReset, TheTexturesResetPutsBackOnlyTheTexture) {
+TEST(TipReset, TextureResetIsTextureOnly) {
     TipResetPanel p;
     p.tools.selectOrCreateToolOfType(ToolType::Brush);
     p.tools.setSettings(p.changed());
@@ -1557,7 +1557,7 @@ TEST(TipReset, TheTexturesResetPutsBackOnlyTheTexture) {
 // Choosing Flat Nib in the panel brings its settings file: a tool that already holds Flat Nib with the old starting settings
 // (Auto, Spacing 25) gets them by choosing another tip first, since choosing the tip it has changes nothing; and after the Tip shape
 // box's Reset, choosing Flat Nib gives None, -45 and 1 again.
-TEST(TipReset, ChoosingFlatNibBringsItsCalligraphicSettings) {
+TEST(TipReset, FlatNibBringsItsSettings) {
     TipResetPanel p;
     p.tools.selectOrCreateToolOfType(ToolType::Brush);
     BrushSettings old = p.tools.settings();

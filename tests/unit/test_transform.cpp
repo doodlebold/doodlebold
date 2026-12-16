@@ -63,13 +63,13 @@ TEST(Transform, InteractiveQualityNeverExceedsFinal) {
     EXPECT_EQ(interactiveQuality(I::Lanczos3, I::Lanczos3, I::Bicubic, false), I::Lanczos3);
 }
 
-TEST(Transform, IdentityQuadReproducesTheSourceExactlyInEveryMode) {
+TEST(Transform, IdentityIsExact) {
     const TiledImage src = pattern();
     for (const Interpolation m : kAllModes)
         EXPECT_TRUE(same(resample(src, kPatternBox, Quad::of(kPatternBox), m), src)) << int(m);
 }
 
-TEST(Transform, WholePixelMoveWithoutScalingIsExactInEveryMode) {
+TEST(Transform, WholePixelMoveIsExact) {
     const TiledImage src = pattern();
     const QPoint by(37, 41);
     for (const Interpolation m : kAllModes) {
@@ -89,7 +89,7 @@ TEST(Transform, NearestEnlargementRepeatsEachPixel) {
     EXPECT_EQ(big.pixel(190, 50)[3], 0);
 }
 
-TEST(Transform, UniformColourStaysUniformUnderEveryFilterAndScale) {
+TEST(Transform, FlatColourStaysFlat) {
     const TiledImage src = solid(QRect(20, 20, 60, 40), QColor(200, 100, 50));
     const auto want = src.pixel(30, 30);
     const QRectF targets[] = {QRectF(20, 20, 107, 71), QRectF(30, 30, 20, 13), QRectF(20, 20, 60, 41)};
@@ -118,7 +118,7 @@ TEST(Transform, ADeformedQuadFollowsTheBilinearMap) {
     EXPECT_NEAR(double(alphaSum(out)) / kOne, 4800.0, 40.0);
 }
 
-TEST(Transform, PerspectiveAtZeroIsTheBilinearMapAndDiffersOtherwise) {
+TEST(Transform, ZeroPerspectiveIsBilinear) {
     TiledImage src(kCanvas);
     for (int y = 20; y < 60; ++y)
         src.fill(QRect(20, y, 40, 1), QColor(y * 4 % 256, 80, 200));
@@ -139,7 +139,7 @@ TEST(Transform, DegenerateQuadGivesAnEmptyResult) {
     EXPECT_TRUE(resample(src, kPatternBox, q, Interpolation::Bilinear).isEmpty());
 }
 
-TEST(Transform, SelectionMasksGoThroughTheSameResampler) {
+TEST(Transform, MasksShareTheResampler) {
     SelectionMask m = selection::marquee(kCanvas, QPoint(30, 20), QPoint(69, 59));
     const SelectionMask big = resample(m, QRect(30, 20, 40, 40), Quad::of(QRectF(10, 10, 80, 80)), Interpolation::Bicubic);
     EXPECT_EQ(big.bounds(true), QRect(10, 10, 80, 80));
@@ -159,7 +159,7 @@ TEST(Transform, MovedAreaTurnsAboutTheCentre) {
     EXPECT_EQ(movedArea(QRect(0, 0, 5, 2), Turn::Clockwise), QRect(1, -2, 2, 5));
 }
 
-TEST(Transform, FlipsAndQuarterTurnsMovePixelsExactly) {
+TEST(Transform, FlipsAndTurnsAreExact) {
     const TiledImage src = pattern();
     const QRect a = kPatternBox;
     const TiledImage h = moveExactly(src, a, Turn::FlipHorizontal);
@@ -197,7 +197,7 @@ TEST(Transform, FlipsAndTurnsUndoEachOtherExactly) {
     EXPECT_TRUE(same(moveExactly(src, a, Turn::Rotate180), moveExactly(moveExactly(src, a, Turn::FlipHorizontal), a, Turn::FlipVertical)));
 }
 
-TEST(Transform, OffsetMovesAreExactAndKeepWhatLandsPastTheCanvas) {
+TEST(Transform, OffsetMovesAreExact) {
     const TiledImage src = pattern();
     const TiledImage moved = moveExactly(src, kPatternBox, Turn::None, QPoint(100, 60));
     EXPECT_EQ(moved.pixel(130, 80), src.pixel(30, 20));
@@ -218,7 +218,7 @@ TEST(Transform, SelectionsStillEndAtTheCanvas) {
     EXPECT_TRUE(moveExactly(m, QRect(30, 20, 50, 30), Turn::None, QPoint(-500, 0)).isEmpty());
 }
 
-TEST(Transform, AResampleKeepsWhatLandsPastTheCanvas) {
+TEST(Transform, ResampleKeepsOverhang) {
     const TiledImage src = pattern();
     const QRect box = kPatternBox;
     const TiledImage out = resample(src, box, Quad::of(QRectF(box).translated(-200, -100)), Interpolation::Nearest, 0);
@@ -227,7 +227,7 @@ TEST(Transform, AResampleKeepsWhatLandsPastTheCanvas) {
     EXPECT_EQ(out.contentBounds(true).topLeft(), box.topLeft() + QPoint(-200, -100));
 }
 
-TEST(Transform, ExactMovesIgnorePixelsOutsideTheArea) {
+TEST(Transform, ExactMovesIgnoreOutside) {
     TiledImage src = pattern();
     src.fill(QRect(150, 100, 10, 10), Qt::red);
     const TiledImage out = moveExactly(src, kPatternBox, Turn::FlipHorizontal);
@@ -241,7 +241,7 @@ TEST(Transform, SelectionMasksMoveExactlyToo) {
     EXPECT_EQ(turned.at(45, 12), SelectionMask::kOne);
 }
 
-TEST(Lift, SplitsALayerBySelectionCoverageAndRecombinesExactly) {
+TEST(Lift, SplitsAndRecombines) {
     const TiledImage layer = pattern();
     SelectionMask sel(kCanvas);
     std::vector<std::uint16_t> row(50);
@@ -265,7 +265,7 @@ TEST(Lift, SplitsALayerBySelectionCoverageAndRecombinesExactly) {
     EXPECT_EQ(whole.part.tileShared(1, 0), layer.tileShared(1, 0));
 }
 
-TEST(Lift, ComposeOverIsSourceOverAndLeavesOpaqueTilesAlone) {
+TEST(Lift, ComposeOverIsSourceOver) {
     TiledImage base = solid(QRect(0, 0, 64, 64), Qt::blue);
     TiledImage top = solid(QRect(10, 10, 20, 20), Qt::red);
     top.fill(QRect(40, 10, 10, 10), QColor(255, 0, 0, 128));
@@ -319,7 +319,7 @@ constexpr int kFar = 3'000'000;
 
 }
 
-TEST(Transform, VisitingOnlyTheTilesContentLandsOnGivesTheSamePixels) {
+TEST(Transform, TargetedTilesMatch) {
     const TiledImage src = patternTwice();
     const QRect area = src.contentBounds(true);
     const QPoint offsets[] = {{0, 0}, {37, -91}, {-3000, 2500}};
@@ -359,7 +359,7 @@ TEST(Transform, VisitingOnlyTheTilesContentLandsOnGivesTheSamePixels) {
     EXPECT_EQ(resample(m, QRect(30, 20, 50, 30), receding, Interpolation::Nearest, 0.5), everyMaskResample);
 }
 
-TEST(Transform, ContentGoesAnyDistanceOffTheCanvasAndComesBackWhole) {
+TEST(Transform, FarContentComesBack) {
     const TiledImage src = pattern();
     const TiledImage away = moveExactly(src, kPatternBox, Turn::None, QPoint(kFar, -kFar));
     EXPECT_EQ(away.contentBounds(true), kPatternBox.translated(kFar, -kFar));

@@ -95,7 +95,7 @@ TiledImage blueAcrossCyan(double step, double waver = 0.1, int edge = -1) {
 
 }
 
-TEST(WaterColorChecks, AStrokeIsAContinuousWashWithNoBumpsOneDabApart) {
+TEST(WaterColorChecks, StrokeIsASmoothWash) {
     for (const double step : {4.0, 12.0, 24.0}) {
         const TiledImage layer = blueAcrossCyan(step);
         double worst = 0.0;
@@ -111,7 +111,7 @@ TEST(WaterColorChecks, AStrokeIsAContinuousWashWithNoBumpsOneDabApart) {
 // At steady pressure Water Color's edge is crisp, so wavering pressure shows in the
 // outline as it should. Arcs from its dabs would show at steady pressure too. On the 4th Shape: the 5th lays whole stamps, whose outline
 // scallops by a pixel as the reference's does.
-TEST(WaterColorChecks, ItsOutlineIsASmoothCurveNotARowOfArcs) {
+TEST(WaterColorChecks, OutlineIsSmooth) {
     constexpr int kSmoothShape = kEdgePresets - 2;
     for (const double step : {4.0, 12.0, 24.0}) {
         const TiledImage layer = blueAcrossCyan(step, 0.0, kSmoothShape);
@@ -162,7 +162,7 @@ TEST(WaterColorChecks, AColourOverItselfLeavesNoTrace) {
 // of radius 80 px at (150, 150), a pen tap at (230.5, 150.5) at pressure 0.6. On row 150 it leaves x 200 to 210 as they were, and
 // x 214 / 218 / 222 / 226 at alpha 253.7 / 252.2 / 249.3 / 238.0 of 255, its colour unchanged throughout: its wet blur softens the
 // opaque rim a little toward the bare paper. Ours must do the same, its alphas within kTapAlphaLevels of the reference's.
-TEST(WaterColorChecks, ATapAtTheEdgeOfTheSameColourSoftensItAsTheReferences) {
+TEST(WaterColorChecks, EdgeTapSoftens) {
     // Of 255. Ours at x 214 / 218 / 222 / 226: 252.7 / 252.6 / 249.9 / 239.0, all within a level of the reference's.
     constexpr double kTapAlphaLevels = 1.5;
     const QColor colour(0, 200, 220);

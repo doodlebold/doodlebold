@@ -78,7 +78,7 @@ TEST(DetectedTablet, X11NamesTheTabletInItsPensNames) {
 }
 
 // Wayland lists the tablet itself at start, with only a position, and each end of the pen once it has been used.
-TEST(DetectedTablet, WaylandNamesTheTabletBeforeItsPenIsSeen) {
+TEST(DetectedTablet, WaylandNamesTabletEarly) {
     const auto tablet = device(QStringLiteral("Wacom Intuos Pro M Pen"), Type::Stylus, Pointer::Pen, {});
     auto found = TabletInput::detectTablet(listOf({tablet.get()}), QStringLiteral("wayland"));
     EXPECT_EQ(found.tablet, QStringLiteral("Wacom Intuos Pro M Pen"));
@@ -105,7 +105,7 @@ TEST(DetectedTablet, WaylandNamesTheTabletBeforeItsPenIsSeen) {
 }
 
 // Two tablets: the one whose pen last came near is shown, the first listed until a pen has.
-TEST(DetectedTablet, OfSeveralTabletsTheOneUsedLastIsShown) {
+TEST(DetectedTablet, ShowsTheLastUsedTablet) {
     const auto first = device(QStringLiteral("Wacom One"), Type::Stylus, Pointer::Pen, Cap::Pressure);
     const auto second = device(QStringLiteral("Wacom Intuos Pro M Pen stylus"), Type::Stylus, Pointer::Pen, Cap::Pressure | Cap::XTilt);
     const auto devices = listOf({first.get(), second.get()});
@@ -120,7 +120,7 @@ TEST(DetectedTablet, OfSeveralTabletsTheOneUsedLastIsShown) {
 }
 
 // Windows names neither the tablet nor the pen, and lists a pen once it has come near.
-TEST(DetectedTablet, WindowsGivesNoNameSoThePlainOneShows) {
+TEST(DetectedTablet, WindowsShowsThePlainName) {
     const auto pen = device(QStringLiteral("wmpointer"), Type::Stylus, Pointer::Pen,
                             Cap::Pressure | Cap::XTilt | Cap::YTilt | Cap::Rotation | Cap::MouseEmulation);
     auto found = TabletInput::detectTablet(listOf({pen.get()}), QStringLiteral("windows"));
@@ -151,7 +151,7 @@ QString windowsTabletName(qint64 handle) {
 }
 
 // Windows Ink's pen carries its tablet's Windows handle: the name Windows gives that tablet is shown, "Pen tablet" without one.
-TEST(DetectedTablet, OnWindowsInkTheNameWindowsGivesIsShown) {
+TEST(DetectedTablet, WindowsInkShowsItsName) {
     const auto pen = [](qint64 handle) {
         return std::make_unique<QPointingDevice>(QStringLiteral("wmpointer"), handle, Type::Stylus, Pointer::Pen,
                                                  Cap::Position | Cap::Pressure, 1, 3);
@@ -216,7 +216,7 @@ void click(QWidget* widget) {
 
 // Round 5 (2026-12-15), mock 3: Detected Tablet first on the page, above Pen Pressure. The offscreen platform lists no tablet, so
 // only the Tablet Diagnostics button shows (the owner's change: no line asking for the pen).
-TEST_F(DetectedTabletSection, OpensThePenTabletPageWithOnlyTheButtonWhileNoTabletIsListed) {
+TEST_F(DetectedTabletSection, NoTabletShowsOnlyTheButton) {
     auto* page = qobject_cast<QScrollArea*>(dlg->findChild<QStackedWidget*>()->currentWidget())->widget();
     QStringList headings;
     for (const QLabel* label : page->findChildren<QLabel*>())
@@ -231,7 +231,7 @@ TEST_F(DetectedTabletSection, OpensThePenTabletPageWithOnlyTheButtonWhileNoTable
 }
 
 // Options is modal to the main window, so Tablet Diagnostics opens over Options, where it takes the mouse.
-TEST_F(DetectedTabletSection, TheButtonOpensTabletDiagnosticsThatTakesClicks) {
+TEST_F(DetectedTabletSection, ButtonOpensDiagnostics) {
     click(child<QPushButton>("tabletDiagnosticsButton"));
     auto* diagnostics = dlg->findChild<TabletDiagnosticsDialog*>();
     ASSERT_TRUE(diagnostics);
@@ -321,7 +321,7 @@ TEST_F(TabletInputSetting, IsSavedAndReadBackAtStart) {
 }
 
 // The choice in Options › Pen Tablet: shown on Windows only (the offscreen platform isn't), kept by values() everywhere.
-TEST_F(TabletInputSetting, OptionsShowsItOnWindowsOnlyAndKeepsIt) {
+TEST_F(TabletInputSetting, ShownOnWindowsAndKept) {
     AppOptions::Values given;
     given.tabletInput = AppOptions::TabletInput::Wintab;
     OptionsDialog dlg(given);
@@ -348,7 +348,7 @@ TEST_F(TabletInputSetting, WintabFallsBackToWindowsInkQuietly) {
 
 // "Connected through" says what is in use: the way the pen that last came near reached Doodlebold. With Wintab picked, Qt lists a
 // Wintab pen once the driver sends through it; one that still comes through Windows Ink says so.
-TEST(DetectedTablet, ConnectedThroughFollowsThePenInUseOnWindows) {
+TEST(DetectedTablet, ConnectionFollowsPenOnWindows) {
     const auto ink = device(QStringLiteral("wmpointer"), Type::Stylus, Pointer::Pen, Cap::Pressure);
     const auto wintab = device(QStringLiteral("wintab"), Type::Stylus, Pointer::Pen, Cap::Pressure | Cap::XTilt | Cap::YTilt);
     const auto both = listOf({ink.get(), wintab.get()});

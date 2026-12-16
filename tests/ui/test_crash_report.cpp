@@ -71,7 +71,7 @@ TEST_F(CrashReport, CrashingChild) {
     crash_report::crashForTest();
 }
 
-TEST_F(CrashReport, ABadPointerLeavesAReportForTheNextStart) {
+TEST_F(CrashReport, BadPointerLeavesAReport) {
     const QString report = crashAChild(kBadPointer);
     EXPECT_TRUE(report.startsWith(QStringLiteral("Doodlebold crash report\nVersion: "))) << report.toStdString();
     EXPECT_TRUE(report.contains(QStringLiteral("\nSystem: ")));
@@ -90,14 +90,14 @@ TEST_F(CrashReport, ABadPointerLeavesAReportForTheNextStart) {
 }
 
 #ifdef Q_OS_WIN
-TEST_F(CrashReport, HeapCorruptionIsReportedThoughItSkipsTheUnhandledFilter) {
+TEST_F(CrashReport, HeapCorruptionIsReported) {
     const QString report = crashAChild(kHeapCorruption);
     EXPECT_TRUE(report.contains(QStringLiteral("Crash: heap corruption 0xC0000374\n"))) << report.toStdString();
     EXPECT_TRUE(report.contains(QStringLiteral("Stack:\n  #0 "))) << report.toStdString();
 }
 #endif
 
-TEST(CrashReportDialog, CopyPutsTheWholeReportOnTheClipboard) {
+TEST(CrashReportDialog, CopyTakesTheWholeReport) {
     const QString report = QStringLiteral("Doodlebold crash report\nCrash: access violation\n");
     CrashReportDialog dialog(report, true);
     EXPECT_EQ(dialog.windowTitle(), QStringLiteral("Doodlebold closed unexpectedly"));

@@ -47,7 +47,7 @@ TEST(ValueBar, DraggingSetsTheValueAtThePointer) {
     EXPECT_EQ(finished, 1);
 }
 
-TEST(ValueBar, TheWheelCanBeSwitchedOffAndThenPassesOn) {
+TEST(ValueBar, WheelCanBeSwitchedOff) {
     ValueBar bar;
     bar.setRange(0, 100);
     bar.setValue(50);
@@ -116,7 +116,7 @@ TEST(ValueBar, RightClickTypesAnExactValue) {
     EXPECT_DOUBLE_EQ(bar.value(), 5000) << "clamped to the range";
 }
 
-TEST(ValueBar, ASuffixShowsAfterTheNumberAndTypingAcceptsItOrNot) {
+TEST(ValueBar, SuffixShowsAndIsOptional) {
     ValueBar bar;
     bar.setRange(0, 100);
     bar.setSuffix(QStringLiteral("%"));
@@ -153,7 +153,7 @@ TEST(ValueBar, MappingPlacesNonLinearValues) {
     EXPECT_GT(bar.value(), 100) << "keys step along the field";
 }
 
-TEST(ValueBar, SnapKeepsValuesOnAGridFromTheMinimum) {
+TEST(ValueBar, SnapKeepsAGrid) {
     ValueBar bar;
     bar.setRange(10, 500);
     bar.setSnap(5);
