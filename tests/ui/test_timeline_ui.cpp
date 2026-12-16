@@ -3753,6 +3753,90 @@ TEST_F(TimelineUiTest, ShiftUpAndDownSelectTheOverlappingFramesAboveAndBelow) {
     EXPECT_EQ(doc->currentFrame(), 5) << "the playhead stays";
 }
 
+// Round 5, item 2: Shift+arrows grow the selection as it is now, never from an anchor or edge an earlier selection left. The
+// owner's steps (a frame, Shift+arrows, a click on another frame), a Ctrl click, a box, Ctrl+A, the playhead stepped off the
+// selection, an undo and another track made current each start the block again: from the frame clicked last, the box's corners,
+// the first and last frames, or else the frame the canvas shows.
+TEST_F(TimelineUiTest, ShiftArrowsGrowTheSelectionAsItIsNow) {
+    showTimeline();
+    frames(8);
+    const EditResult<int> added = doc->addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    while (doc->animation().tracks[static_cast<std::size_t>(upper)].frameCount() < 8)
+        command("canvas.newFrame")->trigger();
+    panel()->findChild<QSlider*>(QStringLiteral("timelineTrackHeight"))->setValue(100);  // the beats' labels shown, for the box
+    settle();
+    const auto pick = [&](int frame, Qt::KeyboardModifiers mods = {}) {
+        click(strip(), strip()->cellRect(0, frame).center(), mods);
+        settle();
+    };
+    pick(2);
+    shiftKey(Qt::Key_Right);
+    shiftKey(Qt::Key_Right);
+    shiftKey(Qt::Key_Right);
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}, {0, 4}, {0, 5}}));
+    pick(4);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}})) << "a click on a frame of the block";
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}, {0, 5}}));
+    pick(7);
+    shiftKey(Qt::Key_Left);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 6}, {0, 7}})) << "a click on a frame past it";
+
+    pick(1);
+    pick(4, Qt::ControlModifier);
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, 1}, {0, 4}}));
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}, {0, 5}})) << "from the frame Ctrl clicked";
+
+    pick(0);
+    press(strip(), strip()->labelRect(0, 2).center());
+    move(strip(), strip()->cellRect(0, 3).center());
+    release(strip(), strip()->cellRect(0, 3).center());
+    settle();
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}}));
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}, {0, 4}})) << "from where the box started to where it ended";
+
+    QKeyEvent selectAll = key(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
+    QCoreApplication::sendEvent(strip(), &selectAll);
+    settle();
+    ASSERT_EQ(selectedOf(strip()).size(), 8u);
+    shiftKey(Qt::Key_Left);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 0}, {0, 1}, {0, 2}, {0, 3}, {0, 4}, {0, 5}, {0, 6}})) << "Ctrl+A: first to last";
+
+    pick(2);
+    shiftKey(Qt::Key_Right);
+    command("animation.nextFrame")->trigger();
+    command("animation.nextFrame")->trigger();
+    settle();
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, 4}}));
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}, {0, 5}})) << "the playhead stepped off the block";
+
+    pick(2);
+    shiftKey(Qt::Key_Right);
+    command("canvas.deleteFrame")->trigger();
+    settle();
+    ASSERT_EQ(doc->animation().tracks[0].frameCount(), 6);
+    ASSERT_TRUE(doc->undo());
+    settle();
+    const int shown = doc->currentFrame();
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, shown}}));
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, shown}, {0, shown + 1}})) << "after an undo";
+
+    pick(2);
+    shiftKey(Qt::Key_Right);
+    click(panel()->headers(), panel()->headers()->trackRow(upper).center());
+    settle();
+    ASSERT_EQ(doc->animation().currentTrack, upper);
+    ASSERT_EQ(selectedOf(strip()), (Cells{{upper, 2}}));
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{upper, 2}, {upper, 3}})) << "another track made current";
+}
+
 // Round 5, item 1: with the Move tool, an arrow on the canvas moves the layer, and with several frames selected the window
 // stops that key. Shift with an arrow is the frames' then (the timeline was used last), so it reaches them: it was stopped too,
 // from the second frame selected on.

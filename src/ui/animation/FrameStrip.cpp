@@ -379,12 +379,15 @@ std::vector<FrameStrip::Cell> FrameStrip::selectedCells() const {
     return out;
 }
 
+// Shift+arrows then grow or shrink them from the first to the last (Ctrl+A: the whole track).
 void FrameStrip::selectFrames(const std::vector<int>& frames) {
     m_framesPicked = true;
     m_selected.clear();
     if (m_doc)
         for (int f : frames)
             m_selected.insert(m_doc->animation().frameId(f));
+    if (m_doc && !frames.empty() && !m_doc->animation().tracks.empty())
+        setRange({currentTrack(), frames.front()}, {currentTrack(), frames.back()});
     update();
     emit selectionChanged();
 }
@@ -415,7 +418,8 @@ void FrameStrip::selectSounds(std::set<int> ids) {
     emit soundSelectionChanged();
 }
 
-// Frames that are gone are let go; with none left, the current frame is selected.
+// Frames that are gone are let go; with none left, the current frame is selected. The current frame kept selected, not picked,
+// follows the playhead (an undo puts the frames back with the playhead elsewhere among them).
 void FrameStrip::pruneSelection() {
     if (!m_doc)
         return;
@@ -425,7 +429,7 @@ void FrameStrip::pruneSelection() {
         for (const AnimationFrame& f : t.frames)
             alive.insert(f.id);
     std::erase_if(m_selected, [&](int id) { return !alive.contains(id); });
-    if (m_selected.empty() || !a.isAnimation()) {
+    if (m_selected.empty() || !a.isAnimation() || !m_framesPicked) {
         m_selected = {a.frameId(a.currentFrame())};
         m_framesPicked = false;
     }
@@ -838,11 +842,12 @@ void FrameStrip::makeTrackCurrent(int track) {
 }
 
 // A plain click on a frame selects it alone, unless it is selected already (a drag may follow); Ctrl+click adds or removes a
-// frame of any track; Shift+click selects the frames from the last one clicked up to it, along their track (another track's:
-// it is added). The frame's track becomes the current one and the playhead goes to it.
+// frame of any track; Shift+click selects the frames from the last one clicked (rangeAnchor) up to it, along their track
+// (another track's: it is added). The frame's track becomes the current one and the playhead goes to it.
 void FrameStrip::clickFrame(Cell cell, Qt::KeyboardModifiers mods) {
     const Animation& a = m_doc->animation();
     const int id = frameIdOf(a, cell.track, cell.frame);
+    const Cell anchor = mods & Qt::ShiftModifier ? rangeAnchor() : cell;
     if (!m_framesPicked && (mods & (Qt::ControlModifier | Qt::ShiftModifier)))
         m_selected.clear();  // the current frame was selected, not picked
     if (mods & Qt::ControlModifier) {
@@ -851,21 +856,17 @@ void FrameStrip::clickFrame(Cell cell, Qt::KeyboardModifiers mods) {
         else
             m_selected.insert(id);
     } else if (mods & Qt::ShiftModifier) {
-        const int from = a.tracks.empty() ? -1 : a.tracks[static_cast<std::size_t>(cell.track)].indexOfFrame(m_anchor);
-        if (from < 0) {
+        if (anchor.track != cell.track) {
             m_selected.insert(id);
         } else {
             m_selected.clear();
-            for (int i = std::min(from, cell.frame); i <= std::max(from, cell.frame); ++i)
+            for (int i = std::min(anchor.frame, cell.frame); i <= std::max(anchor.frame, cell.frame); ++i)
                 m_selected.insert(frameIdOf(a, cell.track, i));
         }
     } else if (!m_selected.contains(id)) {
         m_selected = {id};
     }
     m_framesPicked = true;
-    if (!(mods & Qt::ShiftModifier))
-        m_anchor = id;
-    setEdge(cell);
     if (a.tracks.empty()) {
         update();
         emit selectionChanged();
@@ -876,8 +877,25 @@ void FrameStrip::clickFrame(Cell cell, Qt::KeyboardModifiers mods) {
         emit refused(describe(went.error()));
     m_selected = chosen;  // going to the frame may have pruned it to the frame alone
     m_framesPicked = true;
+    setRange(anchor, cell);
     update();
     emit selectionChanged();
+}
+
+void FrameStrip::setRange(Cell anchor, Cell edge) {
+    m_anchor = frameIdOf(m_doc->animation(), anchor.track, anchor.frame);
+    setEdge(edge);
+    m_rangeSelection = m_selected;
+}
+
+// Whether the anchor and edge are still for the selection as it is: nothing else has changed it since they were set.
+bool FrameStrip::rangeHolds() const {
+    return cellOfId(m_anchor) && trackOfId(m_edgeTrack) >= 0 && m_selected == m_rangeSelection;
+}
+
+// The anchor while it holds; else the frame the canvas shows.
+FrameStrip::Cell FrameStrip::rangeAnchor() const {
+    return rangeHolds() ? *cellOfId(m_anchor) : Cell{currentTrack(), m_doc->currentFrame()};
 }
 
 std::optional<FrameStrip::Cell> FrameStrip::cellOfId(int id) const {
@@ -938,13 +956,12 @@ void FrameStrip::extendSelection(int key) {
     if (!m_doc || m_doc->animation().tracks.empty())
         return;
     const Animation& a = m_doc->animation();
-    const Cell here{currentTrack(), m_doc->currentFrame()};
-    const Cell anchor = cellOfId(m_anchor).value_or(here);
-    int edgeTrack = trackOfId(m_edgeTrack);
-    if (edgeTrack < 0) {
-        setEdge(anchor);
-        edgeTrack = anchor.track;
+    if (!rangeHolds()) {
+        const Cell here = rangeAnchor();
+        setRange(here, here);
     }
+    const Cell anchor = rangeAnchor();
+    int edgeTrack = trackOfId(m_edgeTrack);
     const AnimationTrack& t = a.tracks[static_cast<std::size_t>(edgeTrack)];
     if (key == Qt::Key_Left || key == Qt::Key_Right) {
         const int at = t.showsAt(m_edgeBeat) ? t.frameAtBeat(m_edgeBeat) : t.frameCount();
@@ -959,9 +976,9 @@ void FrameStrip::extendSelection(int key) {
                 break;
             }
     }
-    m_anchor = frameIdOf(a, anchor.track, anchor.frame);
     m_edgeTrack = a.tracks[static_cast<std::size_t>(edgeTrack)].id;
     m_selected = block(anchor, edgeTrack, m_edgeBeat);
+    m_rangeSelection = m_selected;
     m_framesPicked = true;
     update();
     emit selectionChanged();
@@ -1018,6 +1035,7 @@ void FrameStrip::mouseReleaseEvent(QMouseEvent* event) {
         m_selected = {frameIdOf(m_doc->animation(), m_dragCell.track, m_dragCell.frame)};
         if (m_doc->animation().tracks.empty())
             m_selected = {0};
+        m_rangeSelection = m_selected;  // the anchor and edge are on it (clickFrame)
         selectSound(0);
         emit selectionChanged();
     } else if (drag == Drag::Move) {
@@ -1223,15 +1241,9 @@ void FrameStrip::updateBox(const QPoint& pos) {
             clips.insert(c.id);
     selectSounds(std::move(clips));
     std::set<int> picked = m_boxBase;
-    for (int t = 0; t < trackCount(); ++t) {
-        const QRect lane(0, cellRect(t, 0).top(), width(), cellHeightOf(t));
-        if (!hasCells(t) || !box.intersects(lane))
-            continue;
-        const auto [first, last] = framesBetween(t, box.left(), box.right());
-        for (int i = first; i <= last; ++i)
-            if (cellRect(t, i).intersects(box))
-                picked.insert(frameIdOf(a, t, i));
-    }
+    const std::vector<Cell> boxed = cellsIn(box);
+    for (const Cell& c : boxed)
+        picked.insert(frameIdOf(a, c.track, c.frame));
     if (a.tracks.empty() && !picked.empty())
         picked = {0};
     m_framesPicked = !picked.empty();
@@ -1241,7 +1253,28 @@ void FrameStrip::updateBox(const QPoint& pos) {
         m_selected = std::move(picked);
         emit selectionChanged();
     }
+    // Shift+arrows then go on from the box: from the frame nearest where it started to the one nearest the pointer.
+    const auto nearest = [&](const QPoint& to) {
+        return *std::ranges::min_element(boxed, {},
+                                         [&](const Cell& c) { return (cellRect(c.track, c.frame).center() - to).manhattanLength(); });
+    };
+    if (!boxed.empty() && !a.tracks.empty())
+        setRange(nearest(m_pressPos), nearest(pos));
     update();
+}
+
+std::vector<FrameStrip::Cell> FrameStrip::cellsIn(const QRect& box) const {
+    std::vector<Cell> out;
+    for (int t = 0; t < trackCount(); ++t) {
+        const QRect lane(0, cellRect(t, 0).top(), width(), cellHeightOf(t));
+        if (!hasCells(t) || !box.intersects(lane))
+            continue;
+        const auto [first, last] = framesBetween(t, box.left(), box.right());
+        for (int i = first; i <= last; ++i)
+            if (cellRect(t, i).intersects(box))
+                out.push_back({t, i});
+    }
+    return out;
 }
 
 void FrameStrip::paintEvent(QPaintEvent* event) {
