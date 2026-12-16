@@ -354,7 +354,9 @@ void MainWindow::arrangeDocks() {
             // component metric: the navigator and layers column's starting width, which is also its least width; 90 % of the
             // 238 it opened at, as asked on 2026-12-16 (it asked for 252, but its least width was 238 and Qt kept to that).
             constexpr Theme::Px kNavigatorColumn{214};
-            constexpr Theme::Px kColorColumn{260};      // component metric: the colour and tools column's starting width
+            // component metric: the colour and tools column's starting width, which is also its least width; 90 % of the 306
+            // it opened at, as asked on 2026-12-16 (it asked for 260, but its least width was 306 and Qt kept to that).
+            constexpr Theme::Px kColorColumn{275};
             resizeDocks({m_navigatorDock, m_colorDock}, {kNavigatorColumn, kColorColumn}, Qt::Horizontal);
             // The layers are asked for the whole window's height, more than the column holds: Qt takes what doesn't fit from
             // the panels above their least height, so from the layers alone, and the navigator keeps its least height.
