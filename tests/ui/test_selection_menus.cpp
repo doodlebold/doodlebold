@@ -91,6 +91,10 @@ TEST_F(SelectionMenuTest, ToolKeysSwitchTools) {
     EXPECT_FALSE(tools->fixedTool());
     EXPECT_EQ(tools->settings().tool, ToolType::Pencil);
 
+    for (const ToolType pen : {ToolType::SelectionPen, ToolType::SelectionEraser}) {  // default tools: taken out, to be made again
+        ASSERT_TRUE(tools->selectToolOfType(pen));
+        ASSERT_TRUE(tools->deleteSlot(tools->currentSlot()).ok());
+    }
     const int count = tools->toolCount();
     trigger("tool.selectionPen");
     EXPECT_EQ(tools->settings().tool, ToolType::SelectionPen);

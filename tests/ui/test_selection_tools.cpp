@@ -275,7 +275,7 @@ TEST_F(SelectionToolsTest, SelectionPensAreTrayTools) {
     ToolBox tools;
     ToolPanel panel(&tools);
     panel.show();
-    std::unique_ptr<QMenu> menu(panel.tray()->createContextMenu(10));  // the first empty cell
+    std::unique_ptr<QMenu> menu(panel.tray()->createContextMenu(12));  // the first empty cell
     QStringList names;
     for (const QAction* a : menu->actions())
         names << a->text();
