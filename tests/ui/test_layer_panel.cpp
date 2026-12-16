@@ -1529,3 +1529,44 @@ TEST(LayerPanelEffect, ALayerWithPaperKeepsItAndShowsPap) {
     EXPECT_FALSE(model.data(model.indexOf(s.top), Role::PaperRole).toBool());
     EXPECT_EQ(s.doc.layer(s.bottom)->props.paper.texture, QStringLiteral("Weave"));
 }
+
+namespace {
+
+void hoverAt(QWidget* viewport, const QPoint& at) {
+    QHoverEvent hover(QEvent::HoverMove, QPointF(at), QPointF(viewport->mapToGlobal(at)), QPointF(-1, -1));
+    QCoreApplication::sendEvent(viewport, &hover);
+    QCoreApplication::processEvents();
+}
+
+}
+
+// Feedback (2026-12-16): "a subtle gray border when hovering over a layer that is bigger than the selected blue". The chosen row
+// looks the same hovered or not; another row still shows its hover.
+TEST(LayerPanel, HoverKeepsChosenRowShape) {
+    test::applyTheme();  // the style sheet's row hover, as in the app
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    s.doc.setCurrentLayer(s.top);
+    QCoreApplication::processEvents();
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    QWidget* viewport = view->viewport();
+    const auto wholeRow = [&](LayerId id) {
+        const QRect r = view->visualRect(model->indexOf(id));
+        return QRect(0, r.top(), viewport->width(), r.height());
+    };
+    hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));  // below the rows: nothing hovered
+    const QImage still = viewport->grab().toImage();
+
+    hoverAt(viewport, wholeRow(s.top).center());
+    const QImage chosen = viewport->grab().toImage();
+    EXPECT_EQ(differing(still, chosen, wholeRow(s.top)), 0) << "the chosen row, hovered";
+    EXPECT_TRUE(test::saveScreenshot(viewport->grab(), QStringLiteral("layer_hover_chosen")));
+
+    hoverAt(viewport, wholeRow(s.bottom).center());
+    EXPECT_GT(differing(still, viewport->grab().toImage(), wholeRow(s.bottom)), 0) << "another row shows its hover";
+}
