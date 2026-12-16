@@ -22,6 +22,7 @@
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QFontMetrics>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -189,13 +190,27 @@ TEST_F(ToolPanelTest, TrayShowsGroupsAndTools) {
     EXPECT_EQ(tray->cellAt(QPoint(-5, -5)), -1);
 }
 
+// Feedback (round 6, design F): each cell is a small square, the icon centred over a one-line Caption name, cells 4 px apart.
+TEST_F(ToolPanelTest, TrayCellsAreCompact) {
+    ToolTray tray(&tools);
+    tray.resize(test::px(240), tray.sizeHint().height());
+    tray.show();
+    QCoreApplication::processEvents();
+    const int caption = QFontMetrics(Theme::font(Theme::TextRole::Caption)).height();
+    EXPECT_EQ(tray.cellRect(0).height(), test::px(4) + test::px(16) + test::px(2) + caption + test::px(4))
+        << "padding, icon, hairline, one line of the name, padding";
+    EXPECT_EQ(tray.cellRect(1).left() - tray.cellRect(0).right() - 1, test::px(4)) << "across";
+    EXPECT_EQ(tray.cellRect(3).top() - tray.cellRect(0).bottom() - 1, test::px(4)) << "down";
+    EXPECT_EQ(tray.rowPitch(), tray.cellRect(3).top() - tray.cellRect(0).top());
+    EXPECT_TRUE(test::saveScreenshot(tray.findChild<QWidget*>(QStringLiteral("toolGrid"))->grab(), QStringLiteral("tool_tray_basic")));
+}
+
 TEST_F(ToolPanelTest, TheTrayShowsThreeRowsAndScrolls) {
     auto* scroll = child<QScrollArea>("toolGridScroll");
     const int rows = (int(tools.group(0).cells.size()) + ToolBox::kColumns - 1) / ToolBox::kColumns;
     ASSERT_GT(rows, ToolTray::kVisibleRows) << "the default Basic group has more rows than show";
     const int cell = panel->tray()->cellRect(0).height();
-    EXPECT_LT(scroll->height(), ToolTray::kVisibleRows * cell + ToolTray::kVisibleRows * test::px(8));
-    EXPECT_GE(scroll->height(), ToolTray::kVisibleRows * cell);
+    EXPECT_EQ(scroll->height(), ToolTray::kVisibleRows * cell + (ToolTray::kVisibleRows - 1) * test::px(4));
     EXPECT_GT(grid()->height(), scroll->height()) << "the rest scroll";
 }
 

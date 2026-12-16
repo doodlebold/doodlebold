@@ -41,10 +41,12 @@ constexpr ToolType kCreatable[] = {ToolType::Pencil,       ToolType::Brush,     
                                    ToolType::Eraser,       ToolType::Bucket,          ToolType::Blur,        ToolType::Smudge,
                                    ToolType::SelectionPen, ToolType::SelectionEraser, ToolType::PixelArtPen, ToolType::Clone};
 
-constexpr Theme::Px kCellGap = Theme::kSpace2;
+constexpr Theme::Px kCellGap = Theme::kSpace1;
 constexpr Theme::Px kSectionGap = Theme::compact::kSectionGap;
-constexpr Theme::Px kPadY = Theme::kSpace2;  // a cell's padding round its name and icon
-constexpr Theme::Px kPadX = Theme::kSpace2;
+constexpr Theme::Px kPadY = Theme::kSpace1;        // a cell's padding over its icon and under its name
+constexpr Theme::Px kPadX = Theme::kSpace1;        // between a cell's sides and its name
+constexpr Theme::Px kIconGap = Theme::kSpaceHair;  // between the icon and the name under it
+constexpr Theme::TextRole kNameRole = Theme::TextRole::Caption;  // the name, small so most fit a third of the tray
 constexpr int kMostVisibleRows = 30;
 const QString kVisibleRowsKey = QStringLiteral("layout/toolTrayRows");
 
@@ -130,9 +132,10 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const double radius = Theme::metric(Metric::Radius);
+        const double radius = Theme::metric(Metric::RadiusSmall);
         const SlotRef current = m_tools->currentSlot();
         const double half = Theme::kBorder / 2.0;  // a cell's edge is crisp with its middle half its width inside
+        p.setFont(Theme::font(kNameRole));
         for (int i = 0; i < cellCount(); ++i) {
             const QRectF r = QRectF(cellRect(i)).adjusted(half, half, -half, -half);
             const ToolSlot* slot = m_tools->slot({m_tray->group(), i});
@@ -228,32 +231,16 @@ protected:
 
 private:
     int cellCount() const { return int(m_tools->group(m_tray->group()).cells.size()); }
-    // Each cell has the name at the top-left and the icon at the bottom-right, overlapping rows.
-    // Room for a name of two lines ("Water / Color"); the icon sits beside the second line.
-    int cellHeight() const { return 2 * fontMetrics().height() + 2 * kPadY; }
+    // Each cell has the icon centred over its name, on one line: a name too long for it is cut short, and the tip has it whole.
+    static int nameHeight() { return QFontMetrics(Theme::font(kNameRole)).height(); }
+    static int cellHeight() { return kPadY + kIconSize + kIconGap + nameHeight() + kPadY; }
 
     void drawContent(QPainter& p, const QRect& cell, const ToolSlot& slot, bool isCurrent) const {
-        const QRect icon(cell.right() - kPadX - kIconSize + 1, cell.bottom() - kPadY - kIconSize + 1, kIconSize, kIconSize);
+        const QRect icon(cell.left() + (cell.width() - kIconSize) / 2, cell.top() + kPadY, kIconSize, kIconSize);
         toolTypeIcon(slot.type()).paint(&p, icon);
-        const QRect text(cell.left() + kPadX, cell.top() + kPadY, cell.width() - 2 * kPadX, 2 * fontMetrics().height());
+        const QRect name(cell.left() + kPadX, icon.bottom() + 1 + kIconGap, cell.width() - 2 * kPadX, nameHeight());
         p.setPen(Theme::color(isCurrent ? Token::SelectedText : Token::Text));
-        if (fontMetrics().horizontalAdvance(slot.name) <= text.width()) {
-            p.drawText(text, Qt::AlignLeft | Qt::AlignTop, slot.name);
-        } else {
-            // Too long for one line: the words wrap onto a second; the second line keeps clear of the icon.
-            // As many words on the first line as fit, the rest on the second.
-            const QStringList words = slot.name.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-            QString first = words.value(0);
-            qsizetype used = 1;
-            while (used < words.size() && fontMetrics().horizontalAdvance(first + QLatin1Char(' ') + words[used]) <= text.width())
-                first += QLatin1Char(' ') + words[used++];
-            const QString second = words.mid(used).join(QLatin1Char(' '));
-            const int h = fontMetrics().height();
-            p.drawText(QRect(text.left(), text.top(), text.width(), h), Qt::AlignLeft | Qt::AlignTop,
-                       fontMetrics().elidedText(first, Qt::ElideRight, text.width()));
-            p.drawText(QRect(text.left(), text.top() + h, text.width() - kIconSize - gap(), h), Qt::AlignLeft | Qt::AlignTop,
-                       fontMetrics().elidedText(second, Qt::ElideRight, text.width() - kIconSize - gap()));
-        }
+        p.drawText(name, Qt::AlignHCenter | Qt::AlignTop, p.fontMetrics().elidedText(slot.name, Qt::ElideRight, name.width()));
     }
 
     void startDrag() {
