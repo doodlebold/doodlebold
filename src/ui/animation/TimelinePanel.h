@@ -4,6 +4,7 @@
 #include <QWidget>
 
 #include <QList>
+#include <QStringList>
 
 #include <functional>
 #include <optional>
@@ -40,8 +41,8 @@ class FoldedTrackHeaders;
 // - The track headers' bar (eye, lock, duplicate and delete for the current track) beside the ruler (TimeRuler); the track
 //   headers (TrackHeaders) beside the lanes (FrameStrip); + Add Track under the headers.
 // - Bottom: first, previous, play, next and last; the frame rate, the play range's Start and End and its duration (a click on
-//   it shows frames or time); on the right the zoom with − and +, and a toggle that makes the timeline as tall as the window
-//   allows. Where the playhead is shows on the ruler's chip.
+//   it shows frames or time), folded behind one button in a timeline too narrow for them; on the right the zoom with − and +,
+//   and a toggle that makes the timeline as tall as the window allows. Where the playhead is shows on the ruler's chip.
 // Ctrl+wheel over the lanes zooms, Ctrl+Shift+wheel changes the tracks' height. The buttons and menu items ask for commands
 // by signal; AnimationController carries them out.
 class TimelinePanel : public QWidget {
@@ -123,13 +124,24 @@ private:
     QWidget* makeFrameMenu();
     QWidget* makePlayButton();
     void addSpeeds(QMenu* menu);
-    void setRate();
+    void setRate(double fps);
     QWidget* makeAddMenu();
     QWidget* makeMoreMenu();
     QWidget* makeTrackBar();
     QWidget* makeBottomBar();
     QWidget* makeTransport();
     QWidget* makeRange();
+    // The rate's field, Start's, End's and the Duration, as one set: the bar's, or the folded button's menu's.
+    struct RangeFields {
+        QDoubleSpinBox* rate = nullptr;
+        QSpinBox* start = nullptr;
+        QSpinBox* end = nullptr;
+        QLabel* duration = nullptr;
+    };
+    RangeFields makeRangeFields(QWidget* parent, const QStringList& names);
+    void fillRangeFields(const RangeFields& fields, bool inBar);
+    void foldRange(bool folded);
+    void fitBottomBar(bool compact);
     QWidget* makeZoom();
     QWidget* sliderRow(const QString& label, QSlider* slider);
     static double wheelNotches(const QWheelEvent* event);
@@ -145,7 +157,7 @@ private:
     void placeHeadersOverLanes();
     bool closesHeadersOverLanes(QObject* watched, QEvent* event);
     void syncRange();
-    void setPlayRange();
+    void setPlayRange(int start, int end);
     void showFrameMenu(int frame, const QPoint& globalPos);
     void showSoundMenu(int id, const QPoint& globalPos);
     void showTrackMenu(int track, const QPoint& globalPos);
@@ -194,10 +206,21 @@ private:
     QToolButton* m_trackLock = nullptr;
     QToolButton* m_trackDuplicate = nullptr;
     QToolButton* m_trackDelete = nullptr;
-    QDoubleSpinBox* m_rate = nullptr;
+    QDoubleSpinBox* m_rate = nullptr;  // the bar's fields (m_barRange's)
     QSpinBox* m_rangeStart = nullptr;
     QSpinBox* m_rangeEnd = nullptr;
     QLabel* m_duration = nullptr;
+    // In a timeline too narrow for the bottom bar's one row, the rate and the play range fold behind one button that shows them
+    // (mock 1). Its menu has fields of its own, beside their names: the bar keeps its fields, hidden, so the row with them in it
+    // can always be measured.
+    RangeFields m_barRange;
+    RangeFields m_menuRange;
+    QWidget* m_rangeBox = nullptr;  // the bar's fields
+    QToolButton* m_rangeButton = nullptr;
+    bool m_rangeFolded = false;
+    QWidget* m_transport = nullptr;  // the bottom bar's other parts, for its width (fitBottomBar)
+    QWidget* m_zoomBox = nullptr;
+    QWidget* m_maximize = nullptr;
     int m_volumeKey = 0;  // while a sound track's volume is dragged
 };
 

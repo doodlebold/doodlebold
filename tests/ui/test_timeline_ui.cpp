@@ -3629,6 +3629,95 @@ TEST(TimelineRig, AddMultipleAddsEmptyFramesAfterTheCurrentOne) {
     EXPECT_EQ(rig.doc.frameCount(), 3);
 }
 
+// Round 5, item 4 (mock 1): in a timeline too narrow for the bottom bar's row, the rate, Start, End and Duration fold behind one
+// button that shows the rate and the range; its menu holds fields of its own beside their names. It folds at the width of the row
+// with them in it, worked out from its parts, so at every UI size, and they come back once that fits again, however the width
+// jumps. The narrowest timeline keeps them folded, its zoom gone.
+TEST(TimelineRig, ANarrowTimelineFoldsTheRateAndPlayRangeBehindOneButton) {
+    test::applyTheme();  // the pictures as the window shows them
+    ControllerRig rig;
+    ASSERT_TRUE(rig.doc.newFrame());
+    TimelinePanel& panel = rig.panel;
+    panel.show();
+    auto* rate = panel.findChild<QDoubleSpinBox*>(QStringLiteral("timelineRate"));
+    auto* duration = panel.findChild<QLabel*>(QStringLiteral("timelineDuration"));
+    QAbstractButton* button = panel.button(QStringLiteral("timelineRangeButton"));
+    auto* fields = qobject_cast<QWidgetAction*>(panel.action(QStringLiteral("timelineRangeFields")));
+    QWidget* left = panel.findChild<QWidget*>(QStringLiteral("timelineBottomLeft"));
+    QWidget* right = panel.findChild<QWidget*>(QStringLiteral("timelineBottomRight"));
+    ASSERT_TRUE(rate && duration && button && fields && left && right);
+    auto* menuRate = fields->defaultWidget()->findChild<QDoubleSpinBox*>(QStringLiteral("timelineFoldedRate"));
+    auto* menuStart = fields->defaultWidget()->findChild<QSpinBox*>(QStringLiteral("timelineFoldedStart"));
+    auto* menuDuration = fields->defaultWidget()->findChild<QLabel*>(QStringLiteral("timelineFoldedDuration"));
+    ASSERT_TRUE(menuRate && menuStart && menuDuration);
+    const auto widthTo = [&](int w) {
+        panel.resize(w, panel.height());
+        settle();
+    };
+    const auto oneRow = [&] { return left->mapTo(&panel, QPoint(0, 0)).y() == right->mapTo(&panel, QPoint(0, 0)).y(); };
+    widthTo(test::px(1200));
+    ASSERT_FALSE(button->isVisible());
+    EXPECT_TRUE(rate->isVisible());
+    EXPECT_EQ(rate->text(), QStringLiteral("Rate: 12 fps"));
+    EXPECT_EQ(duration->text(), QStringLiteral("Duration: 2f"));
+    const int folds = left->sizeHint().width() + right->sizeHint().width();
+    std::fprintf(stderr, "The bottom bar folds under %d px of timeline (UI size %d %%).\n", folds, Theme::uiSize());
+
+    widthTo(folds);
+    EXPECT_FALSE(button->isVisible()) << "it fits";
+    EXPECT_TRUE(oneRow());
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round5_bar_at_fold_width")));
+    widthTo(folds - 1);
+    ASSERT_TRUE(button->isVisible());
+    EXPECT_FALSE(rate->isVisible());
+    EXPECT_TRUE(oneRow());
+    EXPECT_TRUE(right->isVisible()) << "the zoom stays";
+    EXPECT_EQ(button->text(), QStringLiteral("12 fps · 0f–2f"));
+    QStringList names;
+    for (const QLabel* l : fields->defaultWidget()->findChildren<QLabel*>())
+        if (l != menuDuration)
+            names << l->text();
+    EXPECT_EQ(names, (QStringList{"Rate", "Start", "End", "Duration"}));
+    EXPECT_EQ(menuRate->text(), QStringLiteral("12 fps"));
+    EXPECT_EQ(menuStart->text(), QStringLiteral("0f"));
+    EXPECT_EQ(menuDuration->text(), QStringLiteral("2f"));
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round5_bar_folded")));
+    QMenu* menu = qobject_cast<QToolButton*>(button)->menu();
+    menu->popup(panel.mapToGlobal(button->geometry().bottomLeft()));
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("round5_bar_folded_menu")));
+    menu->hide();
+    settle();
+
+    // The menu's fields set the animation too, and the bar's and the button follow.
+    menuRate->setValue(24.0);
+    settle();
+    EXPECT_EQ(rig.doc.animation().fps, 24.0);
+    EXPECT_EQ(button->text(), QStringLiteral("24 fps · 0f–2f"));
+    EXPECT_EQ(rate->text(), QStringLiteral("Rate: 24 fps"));
+
+    widthTo(test::px(1200));
+    EXPECT_FALSE(button->isVisible());
+    EXPECT_TRUE(rate->isVisible());
+    EXPECT_EQ(duration->text(), QStringLiteral("Duration: 2f"));
+    EXPECT_TRUE(oneRow());
+
+    widthTo(2 * TrackHeaders::kWidth - 1);  // the narrowest: the headers folded too
+    EXPECT_TRUE(button->isVisible());
+    EXPECT_FALSE(panel.findChild<QSlider*>(QStringLiteral("timelineZoom"))->isVisible());
+    EXPECT_TRUE(oneRow());
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round5_bar_folded_narrowest")));
+    // From the narrowest straight to a width between it and the fold's: still folded, the zoom back, one row.
+    widthTo((2 * TrackHeaders::kWidth + folds) / 2);
+    EXPECT_TRUE(button->isVisible());
+    EXPECT_FALSE(rate->isVisible());
+    EXPECT_TRUE(panel.findChild<QSlider*>(QStringLiteral("timelineZoom"))->isVisible());
+    EXPECT_TRUE(oneRow());
+    widthTo(test::px(1200));
+    EXPECT_FALSE(button->isVisible());
+    EXPECT_TRUE(oneRow());
+}
+
 // The Add Multiple Frames dialog starts at 4 and gives back its number.
 TEST(TimelineRig, TheAddMultipleFramesDialog) {
     AddFramesDialog dialog;

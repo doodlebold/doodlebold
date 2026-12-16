@@ -747,7 +747,8 @@ QWidget* TimelinePanel::makeBottomBar() {
     auto* left = new QHBoxLayout(m_bottomLeft);
     left->setContentsMargins(0, 0, 0, 0);
     left->setSpacing(0);
-    left->addWidget(makeTransport());
+    m_transport = makeTransport();
+    left->addWidget(m_transport);
     left->addSpacing(kBarGap);
     QWidget* range = makeRange();
     left->addWidget(range);
@@ -758,9 +759,9 @@ QWidget* TimelinePanel::makeBottomBar() {
     right->setContentsMargins(0, 0, 0, 0);
     right->setSpacing(0);
     right->addStretch(1);
-    QWidget* zoom = makeZoom();
-    right->addWidget(zoom);
-    m_secondary << range << zoom;
+    m_zoomBox = makeZoom();
+    right->addWidget(m_zoomBox);
+    m_secondary << m_zoomBox;
     auto* maximize = makeToolButton(QString(), "timelineMaximize", tr("The timeline as tall as the window allows"));
     maximize->setIcon(glyphIcon(Glyph::Maximize));
     maximize->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -768,6 +769,7 @@ QWidget* TimelinePanel::makeBottomBar() {
     connect(maximize, &QToolButton::toggled, this, &TimelinePanel::maximizeToggled);
     right->addSpacing(kBarGap);
     right->addWidget(maximize);
+    m_maximize = maximize;
     m_bottomRows->addWidget(m_bottomLeft, 1);
     m_bottomRows->addWidget(m_bottomRight, 1);
     return bar;
@@ -800,38 +802,101 @@ QWidget* TimelinePanel::makeTransport() {
     return box;
 }
 
-// The frame rate; the play range, in beats from 0 as the ruler counts them, and how long it plays.
+// The frame rate; the play range, in beats from 0 as the ruler counts them, and how long it plays. In a timeline too narrow for
+// them they fold behind a button showing them (foldRange), whose menu holds fields of their own beside their names.
 QWidget* TimelinePanel::makeRange() {
-    auto* box = new QWidget(this);
-    auto* row = new QHBoxLayout(box);
+    auto* group = new QWidget(this);
+    auto* both = new QHBoxLayout(group);
+    both->setContentsMargins(0, 0, 0, 0);
+    both->setSpacing(0);
+    m_rangeBox = new QWidget(group);
+    auto* row = new QHBoxLayout(m_rangeBox);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(kBarGap);
-    const auto field = [&](const QString& prefix, const char* name, const QString& tip, bool showsEnd) {
-        auto* spin = new BeatSpinBox(showsEnd, box);
-        spin->setObjectName(QString::fromLatin1(name));
-        spin->setPrefix(prefix);
+    m_barRange = makeRangeFields(m_rangeBox, {"timelineRate", "timelineRangeStart", "timelineRangeEnd", "timelineDuration"});
+    for (QWidget* field : std::initializer_list<QWidget*>{m_barRange.rate, m_barRange.start, m_barRange.end, m_barRange.duration})
+        row->addWidget(field);
+    m_rate = m_barRange.rate;
+    m_rangeStart = m_barRange.start;
+    m_rangeEnd = m_barRange.end;
+    m_duration = m_barRange.duration;
+    // The bar's fields say what they are ("Rate: 24 fps"); the menu's have their names beside them.
+    m_rate->setPrefix(tr("Rate: "));
+    m_rangeStart->setPrefix(tr("Start: "));
+    m_rangeEnd->setPrefix(tr("End: "));
+    both->addWidget(m_rangeBox);
+
+    m_rangeButton = makeToolButton(QString(), "timelineRangeButton", tr("The frame rate and the play range"));
+    m_rangeButton->setParent(group);
+    m_rangeButton->hide();
+    QMenu* menu = menuOf(m_rangeButton);
+    auto* fields = new QWidget(menu);
+    auto* grid = new QGridLayout(fields);
+    // In from the menu's edges as the ⋯ menu's rows are (sliderRow); the names a label's gap from their fields.
+    grid->setContentsMargins(Theme::kPanelSectionGap, Theme::kPanelRowGap / 2, Theme::kPanelSectionGap, Theme::kPanelRowGap / 2);
+    grid->setHorizontalSpacing(Theme::compact::kLabelGap);
+    grid->setVerticalSpacing(Theme::compact::kRowGap);
+    m_menuRange = makeRangeFields(fields, {"timelineFoldedRate", "timelineFoldedStart", "timelineFoldedEnd", "timelineFoldedDuration"});
+    const std::pair<QString, QWidget*> rows[] = {{tr("Rate"), m_menuRange.rate},
+                                                 {tr("Start"), m_menuRange.start},
+                                                 {tr("End"), m_menuRange.end},
+                                                 {tr("Duration"), m_menuRange.duration}};
+    for (int i = 0; i < static_cast<int>(std::size(rows)); ++i) {
+        grid->addWidget(components::mutedLabel(rows[i].first, fields), i, 0);
+        grid->addWidget(rows[i].second, i, 1);
+    }
+    auto* action = new QWidgetAction(menu);
+    action->setObjectName(QStringLiteral("timelineRangeFields"));
+    action->setDefaultWidget(fields);
+    menu->addAction(action);
+    both->addWidget(m_rangeButton);
+    return group;
+}
+
+// One set of the fields, named `names` (rate, start, end, duration). Either set changes the animation; syncRange fills both.
+TimelinePanel::RangeFields TimelinePanel::makeRangeFields(QWidget* parent, const QStringList& names) {
+    RangeFields f;
+    f.rate = new RateSpinBox(parent);
+    f.rate->setObjectName(names[0]);
+    f.rate->setSuffix(tr(" fps"));
+    f.rate->setRange(Animation::kMinFps, Animation::kMaxFps);
+    f.rate->setKeyboardTracking(false);  // one change, one undo step, when typed
+    f.rate->setToolTip(tr("The animation's frame rate: frames a second"));
+    connect(f.rate, &QDoubleSpinBox::valueChanged, this, &TimelinePanel::setRate);
+    const auto beats = [&](const QString& name, const QString& tip, bool showsEnd) {
+        auto* spin = new BeatSpinBox(showsEnd, parent);
+        spin->setObjectName(name);
         spin->setKeyboardTracking(false);  // one change when typed, not one a key
         spin->setToolTip(tip);
-        connect(spin, &QSpinBox::valueChanged, this, &TimelinePanel::setPlayRange);
-        row->addWidget(spin);
         return spin;
     };
-    m_rate = new RateSpinBox(box);
-    m_rate->setObjectName(QStringLiteral("timelineRate"));
-    m_rate->setPrefix(tr("Rate: "));
-    m_rate->setSuffix(tr(" fps"));
-    m_rate->setRange(Animation::kMinFps, Animation::kMaxFps);
-    m_rate->setKeyboardTracking(false);  // one change, one undo step, when typed
-    m_rate->setToolTip(tr("The animation's frame rate: frames a second"));
-    connect(m_rate, &QDoubleSpinBox::valueChanged, this, &TimelinePanel::setRate);
-    row->addWidget(m_rate);
-    m_rangeStart = field(tr("Start: "), "timelineRangeStart", tr("The first frame Play plays and loops from"), false);
-    m_rangeEnd = field(tr("End: "), "timelineRangeEnd", tr("Where Play ends: the end of the last frame it plays"), true);
+    f.start = beats(names[1], tr("The first frame Play plays and loops from"), false);
+    f.end = beats(names[2], tr("Where Play ends: the end of the last frame it plays"), true);
+    for (QSpinBox* spin : {f.start, f.end})
+        connect(spin, &QSpinBox::valueChanged, this, [this, f] { setPlayRange(f.start->value(), f.end->value()); });
     // A plain label: frames or time are switched in ⋯ ▸ Show Time only, not by a click here.
-    m_duration = new QLabel(box);
-    m_duration->setObjectName(QStringLiteral("timelineDuration"));
-    row->addWidget(m_duration);
-    return box;
+    f.duration = new QLabel(parent);
+    f.duration->setObjectName(names[3]);
+    return f;
+}
+
+void TimelinePanel::foldRange(bool folded) {
+    m_rangeFolded = folded;
+    m_rangeBox->setVisible(!folded);
+    m_rangeButton->setVisible(folded);
+}
+
+// One row: the rate and the play range fold behind their button where the row with the bar's fields in it is wider than the
+// timeline, and come back as soon as it fits. The width is worked out from the parts' own, which don't change with what is shown:
+// at every UI size and whatever the fields say. The narrowest timeline (`compact`, the zoom gone) keeps them folded; if even its
+// folded row doesn't fit, the right half goes under the left.
+void TimelinePanel::fitBottomBar(bool compact) {
+    const int sides = m_transport->sizeHint().width() + kBarGap + (compact ? 0 : m_zoomBox->sizeHint().width()) + kBarGap +
+                      m_maximize->sizeHint().width();
+    const bool folded = compact || width() < sides + m_rangeBox->sizeHint().width();
+    foldRange(folded);
+    const int row = sides + (folded ? m_rangeButton : m_rangeBox)->sizeHint().width();
+    m_bottomRows->setDirection(width() < row ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
 }
 
 // The tracks' height: its slider, for the ⋯ menu's Height row (in the bottom bar until 2026-12-15).
@@ -959,9 +1024,10 @@ QPushButton* TimelinePanel::makeButton(const QString& text, const char* name, co
 }
 
 // In a timeline too narrow for the track column beside the lanes, the column folds to a strip and the lanes keep the room, and
-// the bars keep only Frame, Play (its icon), ⋯ and the transport: the Timeline and + Add menus, undo and redo, the speed,
-// Export, the play range and the zoom go (the canvas's title bar, the Edit, Animation and File menus and Ctrl+wheel still
-// have them), so what stays can be read.
+// the bars keep only Frame, Play (its icon), ⋯, the transport and the rate and play range folded behind their button: the
+// Timeline and + Add menus, undo and redo, the speed, Export and the zoom go (the canvas's title bar, the Edit, Animation and File
+// menus and Ctrl+wheel still have them), so what stays can be read. Wider, the rate and play range fold while the bottom bar's
+// row doesn't fit (fitBottomBar).
 void TimelinePanel::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     const bool compact = width() < compactWidth();
@@ -970,8 +1036,7 @@ void TimelinePanel::resizeEvent(QResizeEvent* event) {
     for (QWidget* w : m_secondary)
         w->setVisible(!compact);
     m_play->setToolButtonStyle(compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
-    const int oneRow = m_bottomLeft->sizeHint().width() + m_bottomRight->sizeHint().width();
-    m_bottomRows->setDirection(width() < oneRow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    fitBottomBar(compact);
     m_strip->relayout();
 }
 
@@ -1161,35 +1226,43 @@ void TimelinePanel::syncTrackBar() {
 
 // The play range's fields, in beats from 0 as the ruler counts them, and its length.
 void TimelinePanel::syncRange() {
+    fillRangeFields(m_barRange, true);
+    fillRangeFields(m_menuRange, false);
+    // "24 fps · 0f–8f": the rate, and the play range as Start and End show it.
+    m_rangeButton->setText(
+        tr("%1 · %2–%3").arg(m_rate->cleanText() + m_rate->suffix(), m_rangeStart->cleanText(), m_rangeEnd->cleanText()));
+}
+
+void TimelinePanel::fillRangeFields(const RangeFields& f, bool inBar) {
     const Animation* a = m_doc ? &m_doc->animation() : nullptr;
     const int last = a ? std::max(0, a->totalBeats() - 1) : 0;
-    const QSignalBlocker blockStart(m_rangeStart), blockEnd(m_rangeEnd), blockRate(m_rate);
-    m_rate->setValue(a ? a->fps : Animation{}.fps);
-    m_rangeStart->setRange(0, last);
-    m_rangeEnd->setRange(0, last);
-    m_rangeStart->setValue(a ? a->playFirst() : 0);
-    m_rangeEnd->setValue(a ? a->playLast() : 0);
+    const QSignalBlocker blockStart(f.start), blockEnd(f.end), blockRate(f.rate);
+    f.rate->setValue(a ? a->fps : Animation{}.fps);
+    f.start->setRange(0, last);
+    f.end->setRange(0, last);
+    f.start->setValue(a ? a->playFirst() : 0);
+    f.end->setValue(a ? a->playLast() : 0);
     const double fps = a ? a->fps : Animation{}.fps;
-    for (QSpinBox* spin : {m_rangeStart, m_rangeEnd})
+    for (QSpinBox* spin : {f.start, f.end})
         static_cast<BeatSpinBox*>(spin)->setUnits(fps, m_showTime->isChecked());
     const int beats = a ? a->playLast() - a->playFirst() + 1 : 0;
-    m_duration->setText(tr("Duration: %1").arg(TimeRuler::beatLabel(beats, fps, m_showTime->isChecked())));
+    const QString duration = TimeRuler::beatLabel(beats, fps, m_showTime->isChecked());
+    f.duration->setText(inBar ? tr("Duration: %1").arg(duration) : duration);
 }
 
 // The frame rate, as Timeline Settings set it: one undo step.
-void TimelinePanel::setRate() {
+void TimelinePanel::setRate(double fps) {
     if (m_doc)
-        report(m_doc->setPlayback(m_rate->value(), m_doc->animation().loop));
+        report(m_doc->setPlayback(fps, m_doc->animation().loop));
     syncRange();
 }
 
 // The End field at the animation's last beat follows the animation as it grows (Animation::playEnd -1).
-void TimelinePanel::setPlayRange() {
+void TimelinePanel::setPlayRange(int start, int end) {
     if (!m_doc)
         return;
     const int last = std::max(0, m_doc->animation().totalBeats() - 1);
-    const int start = m_rangeStart->value();
-    const int end = std::max(start, m_rangeEnd->value());
+    end = std::max(start, end);
     report(m_doc->setPlayRange(start, end >= last ? -1 : end));
     syncRange();
 }
