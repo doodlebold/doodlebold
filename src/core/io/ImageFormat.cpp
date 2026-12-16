@@ -62,8 +62,10 @@ FileError readerError(const QImageReader& reader) {
 
 // Truecolour TGA (uncompressed or run-length encoded, 24 or 32 bits, any origin) read here: Qt's TGA plugin refuses files
 // without the TGA 2.0 footer. A null image means "not a file this reader handles": the caller falls
-// back to Qt. `tooLarge` is set to the picture's size when it is beyond `largestSide`.
-QImage readTruecolourTga(const QByteArray& data, QSize* tooLarge, int largestSide = kMaxCanvasSide) {
+// back to Qt. `tooLarge` is set to the picture's size when it is beyond `largestSide`. `truncated` is set when the header is a
+// truecolour TGA's but the pixels it promises aren't all there: such a file is refused, not handed to Qt, whose TGA plugin
+// since 6.11 opens it with the missing pixels made up.
+QImage readTruecolourTga(const QByteArray& data, QSize* tooLarge, bool* truncated, int largestSide = kMaxCanvasSide) {
     io::ByteReader r(data, io::ByteOrder::Little);
     const int idLength = r.u8(), colourMapType = r.u8(), imageType = r.u8();
     r.skip(5);
@@ -84,8 +86,10 @@ QImage readTruecolourTga(const QByteArray& data, QSize* tooLarge, int largestSid
     // run-length packet is a header byte and one pixel at least, for up to kTgaPacketPixels pixels.
     const std::size_t least = imageType == 2 ? pixels * static_cast<std::size_t>(bytes)
                                              : (pixels + kTgaPacketPixels - 1) / kTgaPacketPixels * (1 + static_cast<std::size_t>(bytes));
-    if (!r.ok() || r.remaining() < least)
+    if (!r.ok() || r.remaining() < least) {
+        *truncated = true;
         return {};
+    }
     QImage out(width, height, alpha ? QImage::Format_RGBA8888 : QImage::Format_RGB888);
     if (out.isNull())
         return {};
@@ -107,26 +111,34 @@ QImage readTruecolourTga(const QByteArray& data, QSize* tooLarge, int largestSid
     std::size_t done = 0;
     if (imageType == 2) {
         const std::uint8_t* raw = r.span(pixels * static_cast<std::size_t>(bytes));
-        if (!raw)
+        if (!raw) {
+            *truncated = true;
             return {};
+        }
         for (; done < pixels; ++done)
             store(done, raw + done * static_cast<std::size_t>(bytes));
     } else {
         while (done < pixels) {
             const int header = r.u8();
             const std::size_t count = static_cast<std::size_t>(header & 0x7F) + 1;
-            if (!r.ok() || done + count > pixels)
+            if (!r.ok() || done + count > pixels) {
+                *truncated = true;
                 return {};
+            }
             if (header & 0x80) {
                 const std::uint8_t* p = r.span(static_cast<std::size_t>(bytes));
-                if (!p)
+                if (!p) {
+                    *truncated = true;
                     return {};
+                }
                 for (std::size_t i = 0; i < count; ++i)
                     store(done++, p);
             } else {
                 const std::uint8_t* p = r.span(count * static_cast<std::size_t>(bytes));
-                if (!p)
+                if (!p) {
+                    *truncated = true;
                     return {};
+                }
                 for (std::size_t i = 0; i < count; ++i)
                     store(done++, p + i * static_cast<std::size_t>(bytes));
             }
@@ -146,9 +158,12 @@ FileResult<LoadedDocument> ImageFormat::read(QIODevice& device) const {
     raiseAllocationLimit();
     if (m_spec.encoder == Encoder::Tga) {
         QSize tooLarge;
-        const QImage tga = readTruecolourTga(device.readAll(), &tooLarge);
+        bool truncated = false;
+        const QImage tga = readTruecolourTga(device.readAll(), &tooLarge, &truncated);
         if (tooLarge.isValid())
             return R::failure(FileError::canvasTooLarge(tooLarge, true));
+        if (truncated)
+            return R::failure({FileError::Kind::Truncated, QStringLiteral("TGA pixels")});
         if (!tga.isNull())
             return LoadedDocument{io::contentFromPicture(tga), {}};
         if (!device.reset())
@@ -183,7 +198,10 @@ FileResult<LoadedDocument> ImageFormat::readScaledToFit(QIODevice& device) const
     };
     if (m_spec.encoder == Encoder::Tga) {
         QSize tooLarge;
-        const QImage tga = readTruecolourTga(device.readAll(), &tooLarge, 65535);
+        bool truncated = false;
+        const QImage tga = readTruecolourTga(device.readAll(), &tooLarge, &truncated, 65535);
+        if (truncated)
+            return R::failure({FileError::Kind::Truncated, QStringLiteral("TGA pixels")});
         if (!tga.isNull() && std::int64_t(tga.width()) * tga.height() > kLargestScaledSourcePixels)
             return tooLargeToScale(tga.size());
         if (!tga.isNull())
