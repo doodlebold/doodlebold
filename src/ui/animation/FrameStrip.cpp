@@ -168,6 +168,12 @@ int frameIdOf(const Animation& a, int track, int frame) {
     return frame >= 0 && frame < t.frameCount() ? t.frames[static_cast<std::size_t>(frame)].id : 0;
 }
 
+// Where on the screen a press (isPress) is.
+QPointF pressPoint(const QEvent* e) {
+    const auto* pointer = static_cast<const QPointerEvent*>(e);
+    return pointer->points().isEmpty() ? QPointF() : pointer->points().first().globalPosition();
+}
+
 // Shift with an arrow, nothing else held: the keys that move the selection's far edge (FrameStrip::extendSelection).
 bool isExtendKey(const QKeyEvent* e) {
     const int key = e->key();
@@ -216,7 +222,7 @@ FrameStrip::FrameStrip(QWidget* parent) : QWidget(parent) {
 
 bool FrameStrip::eventFilter(QObject* watched, QEvent* event) {
     if (isPress(event->type()) && watched->isWidgetType())
-        noteUse(static_cast<QWidget*>(watched));
+        noteUse(static_cast<QWidget*>(watched), pressPoint(event));
     // Shift+arrows are the frames' while the timeline was used last, wherever the keyboard went (the canvas takes it on hover),
     // as Delete is; seen once, as the key comes to the widget with the keyboard.
     if (event->type() == QEvent::KeyPress && framesChosen() && isExtendKey(static_cast<QKeyEvent*>(event)) &&
@@ -231,10 +237,16 @@ bool FrameStrip::eventFilter(QObject* watched, QEvent* event) {
 // Which was used last, the timeline or the rest of the window, follows every press: the mouse's, and the pen's and a finger's,
 // which reach the canvas without a mouse press (with only the mouse's, a pen's stroke on the canvas left Delete with the
 // timeline). A press anywhere in the timeline gives it the keyboard too, for Space and Delete,
-// as its buttons don't take it.
-void FrameStrip::noteUse(QWidget* w) {
+// as its buttons don't take it. A press counts where it lands: one a widget doesn't take (a greyed one, a label) is handed on to
+// its parents, out to the window, and those don't count again.
+void FrameStrip::noteUse(QWidget* w, QPointF at) {
+    const bool handedOn = m_pressedWidget && at == m_pressedAt && w->isAncestorOf(m_pressedWidget);
+    m_pressedWidget = w;
+    m_pressedAt = at;
     QWidget* scope = m_scope ? m_scope.data() : this;
-    if (!isVisible() || inMenuOrDialog(w))
+    const bool kept = framesChosen() && m_selected.size() > 1 &&
+                      std::ranges::any_of(m_keepers, [w](const QPointer<QWidget>& k) { return k && (k == w || k->isAncestorOf(w)); });
+    if (handedOn || !isVisible() || inMenuOrDialog(w) || kept)
         return;
     setSelectionActive(w == scope || scope->isAncestorOf(w));
     // A part of the timeline that takes the keyboard itself (the track rows, for Del on their tracks) keeps it.

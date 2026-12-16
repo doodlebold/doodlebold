@@ -40,6 +40,7 @@ const QString kTimelineHeightKey = QStringLiteral("timeline/height");
 
 void MainWindow::buildTimeline() {
     auto* panel = new TimelinePanel;
+    panel->strip()->keepSeveralFramesOn(m_layersDock);
     auto* card = new PanelCard(tr("Timeline"), panel);
     card->setObjectName(QStringLiteral("timelineCard"));
     constexpr Theme::Px kCardLeastHeight{170};  // component metric: the timeline card's least height

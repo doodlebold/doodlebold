@@ -123,6 +123,9 @@ public:
     // marching ants, and the Layers panel's current layer greyed (framesChosenChanged).
     bool framesChosen() const { return m_selectionActive && m_selectedSounds.empty(); }
     void setSelectionScope(QWidget* scope) { m_scope = scope; }
+    // A press in `w` leaves several chosen frames as they are, as a press in a menu does: the Layers panel, greyed then, so that
+    // its press doesn't ungrey it on the way (decided 2026-12-15). With one frame chosen it counts as anywhere else.
+    void keepSeveralFramesOn(QWidget* w) { m_keepers << w; }
     // The selected sound clips' ids, in the order of the clips; empty for none.
     std::vector<int> selectedSounds() const;
     void selectSounds(std::set<int> ids);
@@ -236,7 +239,7 @@ private:
     SoundPart soundPartAt(int id, const QPoint& pos) const;
     const SoundClip* sound(int id) const;
     void pressSound(int id, SoundPart part, Qt::KeyboardModifiers mods);
-    void noteUse(QWidget* w);
+    void noteUse(QWidget* w, QPointF at);
     void setSelectionActive(bool active);
     void noteFramesChosen();  // repaints and tells when framesChosen() changes
     std::vector<int> soundTrackIds() const;  // bottom first
@@ -305,6 +308,9 @@ private:
     QTimer m_antsTimer;           // moves the chosen frames' dashes while they are chosen
     int m_antPhase = 0;           // px along kAntPeriod
     QPointer<QWidget> m_scope;
+    QList<QPointer<QWidget>> m_keepers;  // keepSeveralFramesOn
+    QPointer<QWidget> m_pressedWidget;   // where the last press noted landed (noteUse)
+    QPointF m_pressedAt;                 // and where on the screen
 
     Drag m_drag = Drag::None;
     QPoint m_pressPos;

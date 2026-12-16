@@ -20,6 +20,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QKeyEvent>
@@ -36,6 +37,7 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
+#include <QTreeView>
 #include <QUndoStack>
 
 #include <gtest/gtest.h>
@@ -421,6 +423,38 @@ TEST_F(FramesMenuTest, TheLayersPanelIsGreyedWhileSeveralFramesAreSelected) {
     EXPECT_FALSE(layers->framesSelected());
     EXPECT_TRUE(note->isHidden());
     EXPECT_TRUE(layers->findChild<QWidget*>(QStringLiteral("opacityBar"))->isEnabled());
+}
+
+// Round 5, item 3: with several frames selected, clicks on the greyed Layers panel do nothing. The press first made the timeline
+// not the last used, which ungreyed the panel, and then reached it: the Lock box turned and the layer's eye too.
+TEST_F(FramesMenuTest, ClicksOnTheGreyedLayersPanelDoNothing) {
+    linesInFrames();
+    auto* layers = window->findChild<LayerPanel*>();
+    ASSERT_TRUE(layers);
+    select(1, 3);
+    ASSERT_TRUE(layers->framesSelected());
+    const LayerId current = doc->currentLayerId();
+    const int steps = doc->undoStack()->count();
+    click(layers->findChild<QCheckBox*>(QStringLiteral("lockCheck")), QPoint(4, 4));
+    settle();
+    auto* tree = layers->findChild<QTreeView*>(QStringLiteral("layerTree"));
+    const QRect row = tree->visualRect(tree->currentIndex());
+    click(tree->viewport(), QPoint(row.left() + test::px(4) + test::px(9), row.center().y() - test::px(9)));  // its eye
+    settle();
+    EXPECT_FALSE(doc->currentLayer()->props.locked);
+    EXPECT_TRUE(doc->currentLayer()->props.visible);
+    EXPECT_EQ(doc->currentLayerId(), current);
+    EXPECT_EQ(doc->undoStack()->count(), steps);
+    EXPECT_TRUE(layers->framesSelected()) << "still greyed";
+    EXPECT_TRUE(strip()->framesChosen());
+    EXPECT_EQ(strip()->selectedCells().size(), 3u);
+    EXPECT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
+    // With one frame chosen the panel isn't greyed, and a press there hands the keys back to the layers, Delete included.
+    select(2, 2);
+    ASSERT_TRUE(strip()->framesChosen());
+    click(tree->viewport(), tree->visualRect(tree->currentIndex()).center());
+    settle();
+    EXPECT_FALSE(strip()->framesChosen());
 }
 
 // Frames › Bulk Change … opens the dialog on the selected frames' layers.
