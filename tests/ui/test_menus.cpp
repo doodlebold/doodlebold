@@ -105,7 +105,7 @@ protected:
 }
 
 TEST_F(MenuTest, TheMenuBarHoldsTheseMenus) {
-    EXPECT_EQ(titles(), (QStringList{"File", "Edit", "Canvas", "Layer", "Effects", "Selection", "View", "Window", "Help"}));
+    EXPECT_EQ(titles(), (QStringList{"File", "Edit", "Canvas", "Animation", "Layer", "Effects", "Selection", "View", "Window", "Help"}));
 }
 
 TEST_F(MenuTest, TheMenusHoldExactlyWhatDoodleboldImplements) {
@@ -113,10 +113,10 @@ TEST_F(MenuTest, TheMenusHoldExactlyWhatDoodleboldImplements) {
                                                  "Save", "Save As…", "Export", "Timelapse", "---", "Close", "Quit"}));
     EXPECT_EQ(labels(menu("Edit")), (QStringList{"Undo", "Redo", "---", "Cut", "Copy", "Paste", "---", "Copy Selection Rectangle",
                                                  "Paste and Keep Selection", "---", "Options…"}));
-    EXPECT_EQ(labels(menu("Canvas")),
-              (QStringList{"Background", "---", "Canvas Size…", "Image Size…", "Trim to Selection", "---", "Flip Horizontal",
-                           "Flip Vertical", "Rotate 90° Left", "Rotate 90° Right", "---", "Show Timeline", "New Frame", "Duplicate Frame",
-                           "Delete Frame", "---", "Add Video…", "---", "Keep Only This Frame…"}));
+    EXPECT_EQ(labels(menu("Canvas")), (QStringList{"Background", "---", "Canvas Size…", "Image Size…", "Trim to Selection", "---",
+                                                   "Flip Horizontal", "Flip Vertical", "Rotate 90° Left", "Rotate 90° Right"}));
+    EXPECT_EQ(labels(menu("Animation")), (QStringList{"Show Timeline", "---", "New Frame", "Duplicate Frame", "Delete Frame", "---",
+                                                      "Add Video…", "---", "Keep Only This Frame…"}));
     EXPECT_EQ(labels(menu("Layer")), (QStringList{"New Layer",
                                                   "New Folder",
                                                   "Duplicate Layer",

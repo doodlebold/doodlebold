@@ -1588,17 +1588,19 @@ TEST_F(TimelineUiTest, DeleteActsOnWhatWasUsedLast) {
     paintFrames();
 
     // A press on the timeline's buttons, which don't take the keyboard, is using it: it has the keyboard again, and keeps
-    // Delete when the canvas takes the keyboard as the pointer passes over it.
+    // Delete when the canvas takes the keyboard as the pointer passes over it. The press elsewhere before it ended the two frames
+    // (round 5): the one the canvas shows is left, and goes.
     chooseFrames01();
     click(window->statusBar(), QPoint(10, 10));
     EXPECT_FALSE(strip()->selectionActive());
+    EXPECT_EQ(strip()->selectedFrames(), std::vector<int>{1});
     canvas->setFocus();
     use(panel(), "timelineZoomIn");
     EXPECT_TRUE(strip()->selectionActive());
     EXPECT_EQ(window->focusWidget(), strip());
     canvas->setFocus();
     del();
-    EXPECT_EQ(doc->frameCount(), 1);
+    EXPECT_EQ(doc->frameCount(), 2);
     ASSERT_TRUE(doc->undo());
 
     // A dialog belongs to what opened it: a press there leaves Delete where it was.
@@ -3627,6 +3629,95 @@ TEST(TimelineRig, AddMultipleAddsEmptyFramesAfterTheCurrentOne) {
     EXPECT_EQ(rig.doc.frameCount(), 3);
 }
 
+// Round 5, item 4 (mock 1): in a timeline too narrow for the bottom bar's row, the rate, Start, End and Duration fold behind one
+// button that shows the rate and the range; its menu holds fields of its own beside their names. It folds at the width of the row
+// with them in it, worked out from its parts, so at every UI size, and they come back once that fits again, however the width
+// jumps. The narrowest timeline keeps them folded, its zoom gone.
+TEST(TimelineRig, ANarrowTimelineFoldsTheRateAndPlayRangeBehindOneButton) {
+    test::applyTheme();  // the pictures as the window shows them
+    ControllerRig rig;
+    ASSERT_TRUE(rig.doc.newFrame());
+    TimelinePanel& panel = rig.panel;
+    panel.show();
+    auto* rate = panel.findChild<QDoubleSpinBox*>(QStringLiteral("timelineRate"));
+    auto* duration = panel.findChild<QLabel*>(QStringLiteral("timelineDuration"));
+    QAbstractButton* button = panel.button(QStringLiteral("timelineRangeButton"));
+    auto* fields = qobject_cast<QWidgetAction*>(panel.action(QStringLiteral("timelineRangeFields")));
+    QWidget* left = panel.findChild<QWidget*>(QStringLiteral("timelineBottomLeft"));
+    QWidget* right = panel.findChild<QWidget*>(QStringLiteral("timelineBottomRight"));
+    ASSERT_TRUE(rate && duration && button && fields && left && right);
+    auto* menuRate = fields->defaultWidget()->findChild<QDoubleSpinBox*>(QStringLiteral("timelineFoldedRate"));
+    auto* menuStart = fields->defaultWidget()->findChild<QSpinBox*>(QStringLiteral("timelineFoldedStart"));
+    auto* menuDuration = fields->defaultWidget()->findChild<QLabel*>(QStringLiteral("timelineFoldedDuration"));
+    ASSERT_TRUE(menuRate && menuStart && menuDuration);
+    const auto widthTo = [&](int w) {
+        panel.resize(w, panel.height());
+        settle();
+    };
+    const auto oneRow = [&] { return left->mapTo(&panel, QPoint(0, 0)).y() == right->mapTo(&panel, QPoint(0, 0)).y(); };
+    widthTo(test::px(1200));
+    ASSERT_FALSE(button->isVisible());
+    EXPECT_TRUE(rate->isVisible());
+    EXPECT_EQ(rate->text(), QStringLiteral("Rate: 12 fps"));
+    EXPECT_EQ(duration->text(), QStringLiteral("Duration: 2f"));
+    const int folds = left->sizeHint().width() + right->sizeHint().width();
+    std::fprintf(stderr, "The bottom bar folds under %d px of timeline (UI size %d %%).\n", folds, Theme::uiSize());
+
+    widthTo(folds);
+    EXPECT_FALSE(button->isVisible()) << "it fits";
+    EXPECT_TRUE(oneRow());
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round5_bar_at_fold_width")));
+    widthTo(folds - 1);
+    ASSERT_TRUE(button->isVisible());
+    EXPECT_FALSE(rate->isVisible());
+    EXPECT_TRUE(oneRow());
+    EXPECT_TRUE(right->isVisible()) << "the zoom stays";
+    EXPECT_EQ(button->text(), QStringLiteral("12 fps · 0f–2f"));
+    QStringList names;
+    for (const QLabel* l : fields->defaultWidget()->findChildren<QLabel*>())
+        if (l != menuDuration)
+            names << l->text();
+    EXPECT_EQ(names, (QStringList{"Rate", "Start", "End", "Duration"}));
+    EXPECT_EQ(menuRate->text(), QStringLiteral("12 fps"));
+    EXPECT_EQ(menuStart->text(), QStringLiteral("0f"));
+    EXPECT_EQ(menuDuration->text(), QStringLiteral("2f"));
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round5_bar_folded")));
+    QMenu* menu = qobject_cast<QToolButton*>(button)->menu();
+    menu->popup(panel.mapToGlobal(button->geometry().bottomLeft()));
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("round5_bar_folded_menu")));
+    menu->hide();
+    settle();
+
+    // The menu's fields set the animation too, and the bar's and the button follow.
+    menuRate->setValue(24.0);
+    settle();
+    EXPECT_EQ(rig.doc.animation().fps, 24.0);
+    EXPECT_EQ(button->text(), QStringLiteral("24 fps · 0f–2f"));
+    EXPECT_EQ(rate->text(), QStringLiteral("Rate: 24 fps"));
+
+    widthTo(test::px(1200));
+    EXPECT_FALSE(button->isVisible());
+    EXPECT_TRUE(rate->isVisible());
+    EXPECT_EQ(duration->text(), QStringLiteral("Duration: 2f"));
+    EXPECT_TRUE(oneRow());
+
+    widthTo(2 * TrackHeaders::kWidth - 1);  // the narrowest: the headers folded too
+    EXPECT_TRUE(button->isVisible());
+    EXPECT_FALSE(panel.findChild<QSlider*>(QStringLiteral("timelineZoom"))->isVisible());
+    EXPECT_TRUE(oneRow());
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("round5_bar_folded_narrowest")));
+    // From the narrowest straight to a width between it and the fold's: still folded, the zoom back, one row.
+    widthTo((2 * TrackHeaders::kWidth + folds) / 2);
+    EXPECT_TRUE(button->isVisible());
+    EXPECT_FALSE(rate->isVisible());
+    EXPECT_TRUE(panel.findChild<QSlider*>(QStringLiteral("timelineZoom"))->isVisible());
+    EXPECT_TRUE(oneRow());
+    widthTo(test::px(1200));
+    EXPECT_FALSE(button->isVisible());
+    EXPECT_TRUE(oneRow());
+}
+
 // The Add Multiple Frames dialog starts at 4 and gives back its number.
 TEST(TimelineRig, TheAddMultipleFramesDialog) {
     AddFramesDialog dialog;
@@ -3695,6 +3786,173 @@ TEST_F(TimelineUiTest, ShiftArrowsSelectABlockFromTheFrameClickedLast) {
     shift(Qt::Key_Right);
     EXPECT_EQ(selected(), (Cells{{0, 2}, {0, 3}, {0, 4}})) << "from the anchor, frame 3, to the edge, frame 5";
     EXPECT_EQ(doc->currentFrame(), 2);
+}
+
+namespace {
+
+using Cells = std::vector<std::pair<int, int>>;
+
+Cells selectedOf(const FrameStrip* strip) {
+    Cells out;
+    for (const FrameStrip::Cell& c : strip->selectedCells())
+        out.emplace_back(c.track, c.frame);
+    std::ranges::sort(out);
+    return out;
+}
+
+// Shift with an arrow, to the widget with the keyboard, through the window's and the timeline's filters.
+void shiftKey(Qt::Key key) {
+    QWidget* focus = QApplication::focusWidget();
+    ASSERT_TRUE(focus);
+    QKeyEvent press(QEvent::KeyPress, key, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(focus, &press);
+    settle();
+}
+
+}
+
+// Round 5, item 1: Shift+Up and Shift+Down add the frames of the drawn track above or below that overlap the block's beats. A
+// track shorter than the block (a new one has a frame) adds none past its end, and the frames already selected stay: the edge
+// keeps its beat as it crosses the tracks, so Shift+Down comes back to where it was. Before, the edge jumped to the short track's
+// last frame and the block widened back to it on every track.
+TEST_F(TimelineUiTest, ShiftUpAndDownSelectTheOverlappingFramesAboveAndBelow) {
+    showTimeline();
+    frames(8);
+    const EditResult<int> added = doc->addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    while (doc->animation().tracks[static_cast<std::size_t>(upper)].frameCount() < 3)
+        command("canvas.newFrame")->trigger();
+    settle();
+    click(strip(), strip()->cellRect(0, 5).center());
+    settle();
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, 5}}));
+    shiftKey(Qt::Key_Up);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 5}})) << "the track above has no frame at beat 5";
+    shiftKey(Qt::Key_Down);
+    shiftKey(Qt::Key_Left);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}, {0, 5}})) << "the edge came back to frame 6";
+    shiftKey(Qt::Key_Up);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}, {0, 5}}));
+    shiftKey(Qt::Key_Left);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}, {0, 4}, {0, 5}, {upper, 2}})) << "from past its end, its last frame";
+    shiftKey(Qt::Key_Left);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 1}, {0, 2}, {0, 3}, {0, 4}, {0, 5}, {upper, 1}, {upper, 2}}));
+    shiftKey(Qt::Key_Down);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 1}, {0, 2}, {0, 3}, {0, 4}, {0, 5}}));
+    EXPECT_EQ(doc->animation().currentTrack, 0);
+    EXPECT_EQ(doc->currentFrame(), 5) << "the playhead stays";
+}
+
+// Round 5, item 2: Shift+arrows grow the selection as it is now, never from an anchor or edge an earlier selection left. The
+// owner's steps (a frame, Shift+arrows, a click on another frame), a Ctrl click, a box, Ctrl+A, the playhead stepped off the
+// selection, an undo and another track made current each start the block again: from the frame clicked last, the box's corners,
+// the first and last frames, or else the frame the canvas shows.
+TEST_F(TimelineUiTest, ShiftArrowsGrowTheSelectionAsItIsNow) {
+    showTimeline();
+    frames(8);
+    const EditResult<int> added = doc->addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    while (doc->animation().tracks[static_cast<std::size_t>(upper)].frameCount() < 8)
+        command("canvas.newFrame")->trigger();
+    panel()->findChild<QSlider*>(QStringLiteral("timelineTrackHeight"))->setValue(100);  // the beats' labels shown, for the box
+    settle();
+    const auto pick = [&](int frame, Qt::KeyboardModifiers mods = {}) {
+        click(strip(), strip()->cellRect(0, frame).center(), mods);
+        settle();
+    };
+    pick(2);
+    shiftKey(Qt::Key_Right);
+    shiftKey(Qt::Key_Right);
+    shiftKey(Qt::Key_Right);
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}, {0, 4}, {0, 5}}));
+    pick(4);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}})) << "a click on a frame of the block";
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}, {0, 5}}));
+    pick(7);
+    shiftKey(Qt::Key_Left);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 6}, {0, 7}})) << "a click on a frame past it";
+
+    pick(1);
+    pick(4, Qt::ControlModifier);
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, 1}, {0, 4}}));
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}, {0, 5}})) << "from the frame Ctrl clicked";
+
+    pick(0);
+    press(strip(), strip()->labelRect(0, 2).center());
+    move(strip(), strip()->cellRect(0, 3).center());
+    release(strip(), strip()->cellRect(0, 3).center());
+    settle();
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}}));
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}, {0, 4}})) << "from where the box started to where it ended";
+
+    QKeyEvent selectAll = key(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
+    QCoreApplication::sendEvent(strip(), &selectAll);
+    settle();
+    ASSERT_EQ(selectedOf(strip()).size(), 8u);
+    shiftKey(Qt::Key_Left);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 0}, {0, 1}, {0, 2}, {0, 3}, {0, 4}, {0, 5}, {0, 6}})) << "Ctrl+A: first to last";
+
+    pick(2);
+    shiftKey(Qt::Key_Right);
+    command("animation.nextFrame")->trigger();
+    command("animation.nextFrame")->trigger();
+    settle();
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, 4}}));
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 4}, {0, 5}})) << "the playhead stepped off the block";
+
+    pick(2);
+    shiftKey(Qt::Key_Right);
+    command("canvas.deleteFrame")->trigger();
+    settle();
+    ASSERT_EQ(doc->animation().tracks[0].frameCount(), 6);
+    ASSERT_TRUE(doc->undo());
+    settle();
+    const int shown = doc->currentFrame();
+    ASSERT_EQ(selectedOf(strip()), (Cells{{0, shown}}));
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, shown}, {0, shown + 1}})) << "after an undo";
+
+    pick(2);
+    shiftKey(Qt::Key_Right);
+    click(panel()->headers(), panel()->headers()->trackRow(upper).center());
+    settle();
+    ASSERT_EQ(doc->animation().currentTrack, upper);
+    ASSERT_EQ(selectedOf(strip()), (Cells{{upper, 2}}));
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{upper, 2}, {upper, 3}})) << "another track made current";
+}
+
+// Round 5, item 1: with the Move tool, an arrow on the canvas moves the layer, and with several frames selected the window
+// stops that key. Shift with an arrow is the frames' then (the timeline was used last), so it reaches them: it was stopped too,
+// from the second frame selected on.
+TEST_F(TimelineUiTest, ShiftArrowsReachTheFramesWithTheMoveToolOnTheCanvas) {
+    showTimeline();
+    frames(6);
+    const EditResult<int> added = doc->addTrack();
+    ASSERT_TRUE(added);
+    const int upper = added.value();
+    while (doc->animation().tracks[static_cast<std::size_t>(upper)].frameCount() < 6)
+        command("canvas.newFrame")->trigger();
+    command("tool.move")->trigger();
+    settle();
+    click(strip(), strip()->cellRect(0, 2).center());
+    QWidget* canvas = window->tabs()->currentCanvas();
+    canvas->setFocus(Qt::MouseFocusReason);
+    settle();
+    ASSERT_EQ(QApplication::focusWidget(), canvas);
+    const int steps = doc->undoStack()->index();
+    shiftKey(Qt::Key_Right);
+    shiftKey(Qt::Key_Right);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}, {0, 4}}));
+    shiftKey(Qt::Key_Up);
+    EXPECT_EQ(selectedOf(strip()), (Cells{{0, 2}, {0, 3}, {0, 4}, {upper, 2}, {upper, 3}, {upper, 4}}));
+    EXPECT_EQ(doc->undoStack()->index(), steps) << "no layer moved";
 }
 
 // The timeline's own frame commands act on the selected frames of every track, as the menus do (decided 2026-12-15): Frame ›
@@ -3780,7 +4038,7 @@ TEST_F(TimelineUiTest, TheFrameCommandsActOnEveryTracksSelectedFrames) {
     EXPECT_EQ(doc->undoStack()->count(), before + 1);
 }
 
-// On a new canvas, which has no animation yet, Duplicate Frame makes the second frame, whichever way it comes: Canvas › Duplicate
+// On a new canvas, which has no animation yet, Duplicate Frame makes the second frame, whichever way it comes: Animation › Duplicate
 // Frame with the timeline hidden and shown, the timeline's Frame › Duplicate and Shift+D with the timeline used last. The last two
 // said "There is no such frame." before: they look for the chosen frames on every track before the first track was made.
 TEST_F(TimelineUiTest, DuplicateFrameOnANewCanvasMakesTheSecondFrame) {

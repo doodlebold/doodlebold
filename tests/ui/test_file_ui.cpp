@@ -1397,14 +1397,14 @@ QAction* backgroundAction(QMenu* menu, const QString& label) {
 
 }
 
-TEST_F(FileMenuTest, CanvasMenuSitsBetweenEditAndLayerWithTheBackgroundEntries) {
+TEST_F(FileMenuTest, CanvasMenuSitsBetweenEditAndAnimationWithTheBackgroundEntries) {
     QStringList tops;
     for (const QAction* a : window->menuBar()->actions())
         tops << a->text().remove('&');
     const int canvas = int(tops.indexOf(QStringLiteral("Canvas")));
     ASSERT_GE(canvas, 0);
     EXPECT_EQ(tops.at(canvas - 1), QStringLiteral("Edit"));
-    EXPECT_EQ(tops.at(canvas + 1), QStringLiteral("Layer"));
+    EXPECT_EQ(tops.at(canvas + 1), QStringLiteral("Animation"));
 
     QMenu* menu = canvasBackgroundMenu(*window);
     ASSERT_TRUE(menu);

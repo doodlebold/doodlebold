@@ -944,6 +944,43 @@ TEST(LayerPanel, ThePenWithTheMouseEventsQtMakesFromItDragsTapsAndClicks) {
     EXPECT_EQ(s.steps(), before + 2);
 }
 
+// Round 5, item 3: greyed while several frames are selected, the panel ignores the pen and the mouse: no row moves or is chosen,
+// no eye or lock turns and no setting changes. The pen's moves reached the list's own drag though the list was greyed.
+TEST(LayerPanel, GreyedForSeveralFramesItIgnoresThePenAndTheMouse) {
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    list.asTheAppDoes = true;
+    s.doc.setCurrentLayer(s.top);
+    panel.setFramesSelected(true);
+    const Ids order = s.children(kNoLayer);
+    list.drag(list.onRow(s.bottom), list.topEdgeOf(s.top), true);
+    list.drag(list.onRow(s.bottom), list.topEdgeOf(s.top), false);
+    const QRect topRow = list.view->visualRect(list.model->indexOf(s.top));
+    const QPoint eye(topRow.left() + test::px(4) + test::px(9), topRow.center().y() - test::px(9));
+    list.drag(eye, eye, true);
+    list.drag(eye, eye, false);
+    auto* lock = child<QCheckBox>(panel, "lockCheck");
+    ASSERT_TRUE(lock);
+    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+        const QPointF at = QRectF(lock->rect()).center();
+        QMouseEvent e(type, at, lock->mapToGlobal(at), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                      Qt::NoModifier);
+        QCoreApplication::sendEvent(lock, &e);
+    }
+    QCoreApplication::processEvents();
+    EXPECT_EQ(s.children(kNoLayer), order) << "no row moved";
+    EXPECT_TRUE(s.doc.layer(s.top)->props.visible);
+    EXPECT_FALSE(s.doc.layer(s.top)->props.locked);
+    EXPECT_EQ(s.doc.currentLayerId(), s.top);
+    EXPECT_EQ(s.steps(), 0);
+}
+
 // The mouse drags the rows by the same path, inside the list: no window-system drag, the same drop as before.
 TEST(LayerPanel, TheMouseDragsLayersAndEscapePutsThemBack) {
     Sample s;

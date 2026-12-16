@@ -179,7 +179,10 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_tabs, &DocumentTabs::documentTitleChanged, this, &MainWindow::updateTitle);
 
     qApp->installEventFilter(this);  // TabletEnterProximity / LeaveProximity are delivered to the application
-    constexpr Theme::Px kOpeningWidth{1400};  // component metric: the window's size before a saved one is restored
+    // The window's size before a saved one is restored (component metrics). The width keeps the ten menus and the quick bar on one
+    // row at every UI size: with the Animation menu (2026-12-15) the quick bar needs 1070 px beside them at 75 % and 1274 at
+    // 90 %, more than 1400 gave (1050 and 1260), so it took a row of its own; 1440 gives 1080 and 1296.
+    constexpr Theme::Px kOpeningWidth{1440};  // component metric, described above
     constexpr Theme::Px kOpeningHeight{900};  // component metric, as the width
     resize(kOpeningWidth, kOpeningHeight);
     restoreLayout();

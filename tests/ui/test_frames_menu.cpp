@@ -20,6 +20,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QKeyEvent>
@@ -36,6 +37,8 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
+#include <QToolBar>
+#include <QTreeView>
 #include <QUndoStack>
 
 #include <gtest/gtest.h>
@@ -423,6 +426,83 @@ TEST_F(FramesMenuTest, TheLayersPanelIsGreyedWhileSeveralFramesAreSelected) {
     EXPECT_TRUE(layers->findChild<QWidget*>(QStringLiteral("opacityBar"))->isEnabled());
 }
 
+// Round 5, item 3: with several frames selected, clicks on the greyed Layers panel do nothing. The press first made the timeline
+// not the last used, which ungreyed the panel, and then reached it: the Lock box turned and the layer's eye too.
+TEST_F(FramesMenuTest, ClicksOnTheGreyedLayersPanelDoNothing) {
+    linesInFrames();
+    auto* layers = window->findChild<LayerPanel*>();
+    ASSERT_TRUE(layers);
+    select(1, 3);
+    ASSERT_TRUE(layers->framesSelected());
+    const LayerId current = doc->currentLayerId();
+    const int steps = doc->undoStack()->count();
+    click(layers->findChild<QCheckBox*>(QStringLiteral("lockCheck")), QPoint(4, 4));
+    settle();
+    auto* tree = layers->findChild<QTreeView*>(QStringLiteral("layerTree"));
+    const QRect row = tree->visualRect(tree->currentIndex());
+    click(tree->viewport(), QPoint(row.left() + test::px(4) + test::px(9), row.center().y() - test::px(9)));  // its eye
+    settle();
+    EXPECT_FALSE(doc->currentLayer()->props.locked);
+    EXPECT_TRUE(doc->currentLayer()->props.visible);
+    EXPECT_EQ(doc->currentLayerId(), current);
+    EXPECT_EQ(doc->undoStack()->count(), steps);
+    EXPECT_TRUE(layers->framesSelected()) << "still greyed";
+    EXPECT_TRUE(strip()->framesChosen());
+    EXPECT_EQ(strip()->selectedCells().size(), 3u);
+    EXPECT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
+    // With one frame chosen the panel isn't greyed, and a press there hands the keys back to the layers, Delete included.
+    select(2, 2);
+    ASSERT_TRUE(strip()->framesChosen());
+    click(tree->viewport(), tree->visualRect(tree->currentIndex()).center());
+    settle();
+    EXPECT_FALSE(strip()->framesChosen());
+}
+
+// Round 5, item 5: with several frames selected, a press on the tools panel, the color panel, a bar or the canvas ends the
+// selection: the frame the canvas shows is left, drawn with the solid outline, and the window's menus are one frame's again. A
+// press on the Navigator, the Layers panel, the menu bar or in the timeline keeps them.
+TEST_F(FramesMenuTest, APressElsewhereEndsSeveralSelectedFrames) {
+    showTimeline();
+    frames(5);
+    const auto ended = [&](QWidget* w, const char* where) {
+        select(1, 3);
+        ASSERT_EQ(strip()->selectedCells().size(), 3u) << where;
+        const int shown = doc->currentFrame();
+        click(w, QPoint(test::px(4), test::px(4)));
+        settle();
+        EXPECT_EQ(window->animation()->panel()->selectedFrames(), std::vector<int>{shown}) << where;
+        EXPECT_EQ(strip()->selectedCells().size(), 1u) << where;
+        EXPECT_FALSE(strip()->framesChosen()) << where;
+        EXPECT_EQ(top("Layer")->text(), QStringLiteral("Layer")) << where;
+        EXPECT_EQ(doc->currentFrame(), shown) << where;
+    };
+    const auto kept = [&](QWidget* w, QPoint at, const char* where) {
+        select(1, 3);
+        click(w, at);
+        settle();
+        EXPECT_EQ(strip()->selectedCells().size(), 3u) << where;
+        EXPECT_TRUE(strip()->framesChosen()) << where;
+        EXPECT_EQ(top("Layer")->text(), QStringLiteral("Frames")) << where;
+    };
+    ended(window->findChild<QWidget*>(QStringLiteral("toolsDock")), "the tools panel");
+    ended(window->findChild<QWidget*>(QStringLiteral("colorDock")), "the color panel");
+    ended(window->statusBar(), "the status bar");
+    ended(window->findChild<QToolBar*>(), "the quick bar");
+    ended(window->tabs()->currentCanvas(), "the canvas");
+    QWidget* navigator = window->findChild<QWidget*>(QStringLiteral("navigatorDock"));
+    kept(navigator, navigator->rect().center(), "the Navigator");
+    QWidget* layers = window->findChild<QWidget*>(QStringLiteral("layersDock"));
+    kept(layers, layers->rect().center(), "the Layers panel");
+    auto* duration = window->animation()->panel()->findChild<QLabel*>(QStringLiteral("timelineDuration"));
+    kept(duration, duration->rect().center(), "a label in the timeline");
+    select(1, 3);
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(window->animation()->panel()->grab(), QStringLiteral("round5_frames_chosen")));
+    click(window->statusBar(), QPoint(test::px(4), test::px(4)));
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(window->animation()->panel()->grab(), QStringLiteral("round5_frames_ended")));
+}
+
 // Frames › Bulk Change … opens the dialog on the selected frames' layers.
 TEST_F(FramesMenuTest, BulkChangeOpensFromTheFramesMenu) {
     linesInFrames();
@@ -603,6 +683,7 @@ TEST_F(FramesMenuTest, ScreenshotsOfTheMenus) {
         settle();
     };
     shoot("Canvas", QStringLiteral("menu_canvas_animation"));
+    shoot("Animation", QStringLiteral("menu_animation"));
     select(0, 2);
     shoot("Layer", QStringLiteral("menu_frames"));
     shoot("Effects", QStringLiteral("menu_effects_frames"));
@@ -912,56 +993,46 @@ TEST_F(FramesMenuTest, ShiftDDuplicatesTheFramesChosenElseTheLayer) {
     EXPECT_EQ(layers(), 3u);
 }
 
-// Item 14: with several frames selected the frame commands lead the Frames menu, a divider under them, and leave Canvas; Show
-// Timeline stays in Canvas. Their keys work wherever they are. With one frame, Canvas is as it was built (decided 2026-12-15).
-TEST_F(FramesMenuTest, TheFrameCommandsLeadTheFramesMenuWithSeveralFrames) {
-    showTimeline();
-    frames(4);
+// Round 5, item 7 (option B, replacing round 2's item 14): the frame commands are in an Animation menu of their own, beside
+// Canvas and always in the bar, a picture's too: Show Timeline, New Frame, Duplicate Frame, Delete Frame, Add Video …, Keep Only
+// This Frame …. They stay there with several frames selected, showing their keys, and the Frames menu doesn't take them.
+TEST_F(FramesMenuTest, TheFrameCommandsAreInTheAnimationMenu) {
+    const std::vector<const char*> ids = {"canvas.showTimeline", "canvas.newFrame", "canvas.duplicateFrame",
+                                          "canvas.deleteFrame",  "canvas.addVideo", "canvas.keepOnlyFrame"};
+    QMenu* animation = top("Animation")->menu();
     QMenu* canvas = top("Canvas")->menu();
     QMenu* layer = top("Layer")->menu();
-    const QList<QAction*> built = canvas->actions();
-    const std::vector<const char*> moved = {"canvas.newFrame", "canvas.duplicateFrame", "canvas.deleteFrame", "canvas.addVideo",
-                                            "canvas.keepOnlyFrame"};
-    select(1, 1);
-    for (const char* id : moved) {
-        EXPECT_TRUE(canvas->actions().contains(command(id))) << id;
-        EXPECT_FALSE(layer->actions().contains(command(id))) << id;
-    }
-
+    const QList<QAction*> built = animation->actions();
+    const auto holdsThem = [&](const char* when) {
+        EXPECT_EQ(animation->actions(), built) << when;
+        for (const char* id : ids) {
+            EXPECT_TRUE(animation->actions().contains(command(id))) << id << ' ' << when;
+            EXPECT_FALSE(canvas->actions().contains(command(id))) << id << ' ' << when;
+            EXPECT_FALSE(layer->actions().contains(command(id))) << id << ' ' << when;
+        }
+    };
+    ASSERT_FALSE(doc->animation().isAnimation());
+    EXPECT_TRUE(top("Animation")->isVisible());
+    holdsThem("a picture");
+    showTimeline();
+    frames(4);
     select(1, 2);
     ASSERT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
-    const QList<QAction*> frames = layer->actions();
-    ASSERT_GT(frames.size(), static_cast<qsizetype>(moved.size()));
-    for (std::size_t i = 0; i < moved.size(); ++i) {
-        EXPECT_EQ(frames[static_cast<qsizetype>(i)], command(moved[i])) << moved[i];
-        EXPECT_FALSE(canvas->actions().contains(command(moved[i]))) << moved[i];
-    }
-    EXPECT_TRUE(frames[static_cast<qsizetype>(moved.size())]->isSeparator());
-    EXPECT_TRUE(canvas->actions().contains(command("canvas.showTimeline")));
+    holdsThem("several frames");
+    EXPECT_FALSE(layer->actions().front()->isSeparator());
     EXPECT_EQ(shownAfterTab(command("canvas.newFrame")), QStringLiteral("Shift+N")) << "keys, not the frames' note";
-    layer->popup(window->mapToGlobal(QPoint(0, 0)));
+    animation->popup(window->mapToGlobal(QPoint(0, 0)));
     settle();
-    EXPECT_TRUE(test::saveScreenshot(layer->grab(), QStringLiteral("menu_frames_with_frame_commands")));
-    layer->hide();
-    canvas->popup(window->mapToGlobal(QPoint(0, 0)));
+    EXPECT_TRUE(test::saveScreenshot(animation->grab(), QStringLiteral("menu_animation_several_frames")));
+    animation->hide();
     settle();
-    EXPECT_TRUE(test::saveScreenshot(canvas->grab(), QStringLiteral("menu_canvas_several_frames")));
-    canvas->hide();
-    settle();
-    // Its key, as Qt's shortcut sends it, from the Frames menu.
     QShortcutEvent newFrame(QKeySequence(QStringLiteral("Shift+N")), false);
     QCoreApplication::sendEvent(command("canvas.newFrame"), &newFrame);
     settle();
     EXPECT_EQ(doc->frameCount(), 5);
-
-    select(1, 1);
-    EXPECT_EQ(canvas->actions(), built) << "back where the tables put them";
-    for (const char* id : moved)
-        EXPECT_FALSE(layer->actions().contains(command(id))) << id;
-    EXPECT_FALSE(layer->actions().front()->isSeparator());
 }
 
-// While several frames are selected, Duplicate Frame and Delete Frame, at the top of the Frames menu, act on the selected frames
+// While several frames are selected, Duplicate Frame and Delete Frame, in the Animation menu, act on the selected frames
 // of every track in one undo step, as the timeline's Duplicate and Delete do; otherwise on the frame at the playhead alone, as
 // before (decided 2026-12-15).
 TEST_F(FramesMenuTest, DuplicateAndDeleteFrameActOnTheSelectedFramesWhenSeveral) {
@@ -981,7 +1052,7 @@ TEST_F(FramesMenuTest, DuplicateAndDeleteFrameActOnTheSelectedFramesWhenSeveral)
         click(strip(), strip()->cellRect(upper, 0).center(), Qt::ControlModifier);
         settle();
         ASSERT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
-        ASSERT_TRUE(top("Layer")->menu()->actions().contains(command("canvas.duplicateFrame")));
+        ASSERT_TRUE(top("Animation")->menu()->actions().contains(command("canvas.duplicateFrame")));
     };
     pick();
     const int steps = doc->undoStack()->count();
@@ -1001,7 +1072,7 @@ TEST_F(FramesMenuTest, DuplicateAndDeleteFrameActOnTheSelectedFramesWhenSeveral)
     ASSERT_TRUE(doc->undo());
     ASSERT_EQ(count(0), 4);
 
-    // The frames still selected but the timeline not used last: the frame at the playhead alone, as before.
+    // After a press elsewhere, which ends the several frames (round 5): the frame at the playhead alone, as before.
     pick();
     click(window->statusBar(), QPoint(10, 10));
     settle();

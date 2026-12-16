@@ -383,7 +383,8 @@ protected:
         case QEvent::TabletPress:
         case QEvent::TabletMove:
         case QEvent::TabletRelease:
-            if (penMove(static_cast<QTabletEvent*>(event)))
+            // Greyed (several frames selected), the pen moves nothing: its events reach here though the list is off.
+            if (isEnabled() && penMove(static_cast<QTabletEvent*>(event)))
                 return true;
             break;
         default: break;

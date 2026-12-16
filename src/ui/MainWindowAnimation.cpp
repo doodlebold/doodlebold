@@ -40,6 +40,8 @@ const QString kTimelineHeightKey = QStringLiteral("timeline/height");
 
 void MainWindow::buildTimeline() {
     auto* panel = new TimelinePanel;
+    panel->strip()->keepSeveralFramesOn(m_navigatorDock);
+    panel->strip()->keepSeveralFramesOn(m_layersDock);
     auto* card = new PanelCard(tr("Timeline"), panel);
     card->setObjectName(QStringLiteral("timelineCard"));
     constexpr Theme::Px kCardLeastHeight{170};  // component metric: the timeline card's least height
@@ -99,8 +101,8 @@ void MainWindow::buildTimeline() {
 void MainWindow::registerAnimationCommands() {
     bindCheck("canvas.showTimeline", false, [this](bool on) { setTimelineShown(on); });
     bind("canvas.newFrame", [this] { m_animation->newFrame(); });
-    // The frame at the playhead; while several frames are selected, when they lead the Frames menu, the selected frames of every
-    // track, as the timeline's Duplicate and Delete (decided 2026-12-15).
+    // The frame at the playhead; while several frames are selected, the selected frames of every track, as the timeline's
+    // Duplicate and Delete (decided 2026-12-15).
     bind("canvas.duplicateFrame", [this] { m_animation->duplicateFrames(severalFramesSelected()); });
     bind("canvas.deleteFrame", [this] { m_animation->deleteFrames(severalFramesSelected()); }, Enable::SeveralFrames);
     bind("canvas.addVideo", [this] { m_animation->addVideo(); });

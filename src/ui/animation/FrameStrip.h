@@ -110,19 +110,23 @@ public:
     std::vector<Cell> selectedCells() const;
     void selectFrames(const std::vector<int>& frames);  // of the current track
     void selectAllFrames();
-    // The current frame alone selected, as it always is, but not picked: the others let go (a click on a clip, a tool used on the
-    // canvas).
+    // The current frame alone selected, as it always is, but not picked: the others let go (a click on a clip, a press anywhere
+    // but the timeline).
     void unpickFrames();
     // Whether the timeline was used last: a press of the mouse, pen or a finger in `scope` (the timeline), or Ctrl+A there, since
     // the last one anywhere else. Then Delete is the timeline's, even when the canvas has taken the keyboard since. Presses
     // in a menu or dialog leave it as it was: they belong to what opened them. Hiding the timeline or showing another canvas
-    // ends it.
+    // ends it. A press anywhere else also ends several selected frames, but in keepSeveralFramesOn's widgets.
     bool selectionActive() const { return m_selectionActive; }
     // Frames chosen for the keys: the timeline was used last and no clip is selected. Then Ctrl+C, Ctrl+X and Ctrl+V copy, cut
     // and paste the selected frames (Del deletes them), and they show it: their borders dashed and moving, as the canvas's
     // marching ants, and the Layers panel's current layer greyed (framesChosenChanged).
     bool framesChosen() const { return m_selectionActive && m_selectedSounds.empty(); }
     void setSelectionScope(QWidget* scope) { m_scope = scope; }
+    // A press in `w` leaves several chosen frames as they are, as a press in a menu does: the Navigator, and the Layers panel,
+    // greyed then, so that its press doesn't ungrey it on the way (decided 2026-12-15). With one frame chosen it counts as
+    // anywhere else.
+    void keepSeveralFramesOn(QWidget* w) { m_keepers << w; }
     // The selected sound clips' ids, in the order of the clips; empty for none.
     std::vector<int> selectedSounds() const;
     void selectSounds(std::set<int> ids);
@@ -222,15 +226,21 @@ private:
     std::pair<int, int> framesBetween(int track, int x0, int x1) const;
     void pruneSelection();
     std::optional<Cell> cellOfId(int id) const;  // where a frame of a frames track is
-    std::set<int> block(Cell a, Cell b) const;
+    int trackOfId(int id) const;                 // a track's index by its id; -1 if none
+    std::set<int> block(Cell anchor, int edgeTrack, int edgeBeat) const;
+    void setEdge(Cell cell);  // the far edge on that frame, at its first beat
+    void setRange(Cell anchor, Cell edge);  // and the anchor, for the selection as it is now
+    bool rangeHolds() const;
+    Cell rangeAnchor() const;
     void extendSelection(int key);
+    std::vector<Cell> cellsIn(const QRect& box) const;  // the frames a selection box touches, of every track
     void clickFrame(Cell cell, Qt::KeyboardModifiers mods);
     void pressFrame(Cell cell, Qt::KeyboardModifiers mods);
     void makeTrackCurrent(int track);
     SoundPart soundPartAt(int id, const QPoint& pos) const;
     const SoundClip* sound(int id) const;
     void pressSound(int id, SoundPart part, Qt::KeyboardModifiers mods);
-    void noteUse(QWidget* w);
+    void noteUse(QWidget* w, QPointF at);
     void setSelectionActive(bool active);
     void noteFramesChosen();  // repaints and tells when framesChosen() changes
     std::vector<int> soundTrackIds() const;  // bottom first
@@ -286,13 +296,22 @@ private:
     // click on a clip: picked ones move with the clips.
     bool m_framesPicked = true;
     int m_anchor = 0;                        // frame id Shift+click and Shift+arrows range from
-    int m_edge = 0;                          // frame id of the far edge Shift+arrows move
+    // The far edge Shift+arrows move: a track's id and a beat on it, not a frame. Up and Down keep the beat as they cross the
+    // tracks, so a track that ends before it (or holds a frame longer) doesn't pull the block back to its own frames.
+    int m_edgeTrack = 0;
+    int m_edgeBeat = 0;
+    // The selection the anchor and edge were set for. Once anything else has changed it (the playhead, an undo, a clip, the
+    // canvas), they are stale: Shift+arrows start again from the frame the canvas shows.
+    std::set<int> m_rangeSelection;
     std::set<int> m_selectedSounds;
     bool m_selectionActive = false;
     bool m_framesChosen = false;  // framesChosen() as last told
     QTimer m_antsTimer;           // moves the chosen frames' dashes while they are chosen
     int m_antPhase = 0;           // px along kAntPeriod
     QPointer<QWidget> m_scope;
+    QList<QPointer<QWidget>> m_keepers;  // keepSeveralFramesOn
+    QPointer<QWidget> m_pressedWidget;   // where the last press noted landed (noteUse)
+    QPointF m_pressedAt;                 // and where on the screen
 
     Drag m_drag = Drag::None;
     QPoint m_pressPos;
