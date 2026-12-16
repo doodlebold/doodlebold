@@ -13,6 +13,7 @@ namespace doodlebold {
 // in its own wheel handler.
 // In a dialog the wheel scrolls the page and never changes a setting under the pointer, focused or not (round 5, 2026-12-15:
 // scrolling Options changed a setting that passed under the pointer, as Qt gives a spin box the focus with the wheel itself).
+// Anywhere, the wheel never gives a setting the keyboard's focus, so only one the user clicked into is a focused one.
 class HoverWheelGuard : public QObject {
     Q_OBJECT
 public:

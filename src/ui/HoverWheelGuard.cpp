@@ -45,14 +45,14 @@ QWidget* widgetOf(const QWindow* window) {
 }
 
 // Qt gives a spin box or select box under the pointer the keyboard's focus with the wheel itself, before it hands the wheel on
-// (their focus policy is Qt::WheelFocus), and a focused setting outside a dialog takes the wheel. In a dialog the wheel is never
-// for a setting, so a setting under the pointer there stops taking the focus from it, as the wheel reaches the dialog's window:
-// otherwise the wheel scrolling past would leave the keyboard in it. Clicks and Tab still give it the focus.
+// (their focus policy is Qt::WheelFocus), so a setting the wheel only passed over looked like one the user had clicked into, and
+// took the wheel. A setting under the pointer stops taking the focus from the wheel as the wheel reaches its window; clicks and
+// Tab still give it the focus.
 void keepTheWheelFromGivingFocus(const QWindow* window, const QWheelEvent& wheel) {
-    auto* dialog = qobject_cast<QDialog*>(widgetOf(window));
-    if (!dialog)
+    QWidget* top = widgetOf(window);
+    if (!top)
         return;
-    for (QWidget* w = dialog->childAt(wheel.position().toPoint()); w && w != dialog; w = w->parentWidget())
+    for (QWidget* w = top->childAt(wheel.position().toPoint()); w && w != top; w = w->parentWidget())
         if (isASetting(w) && w->focusPolicy() == Qt::WheelFocus)
             w->setFocusPolicy(Qt::StrongFocus);
 }

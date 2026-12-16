@@ -1,19 +1,28 @@
 #include "RealWheel.h"
 #include "ScreenshotSupport.h"
 
+#include "core/tools/FixedTool.h"
+#include "core/tools/ToolBox.h"
+#include "core/tools/ToolBoxStore.h"
 #include "ui/JpegQualityDialog.h"
+#include "ui/MainWindow.h"
 #include "ui/ValueBar.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
+#include <QFile>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QStyle>
 #include <QStyleOptionSpinBox>
+#include <QTemporaryDir>
 #include <QVBoxLayout>
 
 #include <gtest/gtest.h>
@@ -178,6 +187,22 @@ TEST_F(DialogWheel, ATouchpadScrollThatStartsOverASettingScrollsThePage) {
     EXPECT_TRUE(dialog.unchanged());
 }
 
+// Outside dialogs too the wheel gives a setting no focus, so one it only passes over lets the panel scroll (round 5: the guard's
+// rule of 2026-11-22 had been undone by the focus Qt gives).
+TEST_F(DialogWheel, OutsideADialogTheWheelOverASettingScrollsThePanelAndGivesNoFocus) {
+    const std::size_t count = SettingsPage(false).settings().size();
+    for (std::size_t i = 0; i < count; ++i) {
+        SettingsPage window(false);
+        QWidget* setting = window.settings()[i];
+        window.bringUp(setting);
+        const int was = window.scrolled();
+        test::turnWheel(setting);
+        EXPECT_TRUE(window.unchanged()) << nameOf(setting);
+        EXPECT_GT(window.scrolled(), was) << nameOf(setting);
+        EXPECT_FALSE(setting->hasFocus()) << nameOf(setting);
+    }
+}
+
 // Outside dialogs the rule of 2026-11-22 stands: a spin box the user clicked into takes the wheel.
 TEST_F(DialogWheel, OutsideADialogAFocusedSpinBoxStillTakesTheWheel) {
     SettingsPage window(false);
@@ -185,4 +210,56 @@ TEST_F(DialogWheel, OutsideADialogAFocusedSpinBoxStillTakesTheWheel) {
     window.spin->setFocus(Qt::MouseFocusReason);
     test::turnWheel(window.spin);
     EXPECT_EQ(window.spin->value(), SettingsPage::kStart - 1);
+}
+
+namespace {
+
+class DockWheel : public testing::Test {
+protected:
+    void SetUp() override {
+        if (!test::kCanTurnTheWheel)
+            GTEST_SKIP() << "Qt before 6.8 has no way in for a wheel from the window system";
+        QStandardPaths::setTestModeEnabled(true);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+        test::applyTheme();
+        QFile::remove(ToolBoxStore::defaultPath());
+        window = std::make_unique<MainWindow>();
+        window->resize(test::px(kWindowWidth), test::px(kWindowHeight));
+        window->newDocument();  // before show(): the offscreen platform cannot paint a canvas added to a visible window
+        window->show();
+        QCoreApplication::processEvents();
+    }
+    void TearDown() override { QFile::remove(ToolBoxStore::defaultPath()); }
+
+    // Wide enough that the timeline's bar shows its Rate field rather than folding it.
+    static constexpr int kWindowWidth = 1400;
+    static constexpr int kWindowHeight = 900;
+    QTemporaryDir settingsDir;
+    std::unique_ptr<MainWindow> window;
+};
+
+}
+
+// The Text tool's Size box, in the tools panel.
+TEST_F(DockWheel, TheWheelOverTheTextToolsSizeLeavesIt) {
+    window->tools()->setFixedTool(FixedTool::Text);
+    QCoreApplication::processEvents();
+    auto* size = window->findChild<QDoubleSpinBox*>(QStringLiteral("textSize"));
+    ASSERT_TRUE(size && size->isVisible());
+    const double was = size->value();
+    test::turnWheel(size);
+    EXPECT_EQ(size->value(), was);
+    EXPECT_FALSE(size->hasFocus());
+}
+
+// The timeline's Rate field, in its bottom bar.
+TEST_F(DockWheel, TheWheelOverTheTimelinesRateLeavesIt) {
+    window->command(QStringLiteral("canvas.showTimeline"))->trigger();
+    QCoreApplication::processEvents();
+    auto* rate = window->findChild<QDoubleSpinBox*>(QStringLiteral("timelineRate"));
+    ASSERT_TRUE(rate && rate->isVisible());
+    const double was = rate->value();
+    test::turnWheel(rate);
+    EXPECT_EQ(rate->value(), was);
+    EXPECT_FALSE(rate->hasFocus());
 }
