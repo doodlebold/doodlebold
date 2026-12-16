@@ -1570,3 +1570,42 @@ TEST(LayerPanel, HoverKeepsChosenRowShape) {
     hoverAt(viewport, wholeRow(s.bottom).center());
     EXPECT_GT(differing(still, viewport->grab().toImage(), wholeRow(s.bottom)), 0) << "another row shows its hover";
 }
+
+// Feedback (2026-12-16): "i can see this white border when dragging a layer". Dragged below the rows, the list draws no frame round
+// itself; the layer goes under the last row.
+TEST(LayerPanel, DragBelowRowsDrawsNoFrame) {
+    test::applyTheme();
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    s.doc.setCurrentLayer(s.top);
+    QCoreApplication::processEvents();
+    QWidget* viewport = list.view->viewport();
+    hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));
+    const QImage still = viewport->grab().toImage();
+    const int rowsEnd = list.view->visualRect(list.model->indexOf(s.bottom)).bottom();
+    const QPoint below(list.onRow(s.top).x(), rowsEnd + test::px(40));
+
+    list.mouse(QEvent::MouseButtonPress, list.onRow(s.top));
+    for (int i = 1; i <= 12; ++i)
+        list.mouse(QEvent::MouseMove, list.onRow(s.top) + (below - list.onRow(s.top)) * i / 12);
+    QCoreApplication::processEvents();
+    const QImage dragging = viewport->grab().toImage();
+    EXPECT_TRUE(test::saveScreenshot(viewport->grab(), QStringLiteral("layer_drag_below_rows")));
+    // The list's edges, clear of the rows and of the picture following the pointer.
+    const int clear = below.y() + test::px(80);
+    const int w = viewport->width(), h = viewport->height();
+    EXPECT_EQ(differing(still, dragging, QRect(0, h - 2, w, 2)), 0) << "the bottom edge";
+    EXPECT_EQ(differing(still, dragging, QRect(0, clear, 2, h - clear)), 0) << "the left edge";
+    EXPECT_EQ(differing(still, dragging, QRect(w - 2, clear, 2, h - clear)), 0) << "the right edge";
+    EXPECT_GT(differing(still, dragging, QRect(2, rowsEnd + 1, w - 4, 1)), 0) << "a line under the last row, where the layer goes";
+
+    list.mouse(QEvent::MouseButtonRelease, below);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(s.children(kNoLayer).front(), s.top) << "dropped under the last row, the lowest layer";
+}

@@ -450,7 +450,7 @@ private:
     struct Drop {
         int row = -1;  // among the parent's rows; -1 onto the parent itself
         QModelIndex parent;
-        QRect indicator;  // in the viewport: a line between rows, or the folder's row
+        QRect indicator;  // in the viewport: a line between rows or under the last, or the folder's row
         bool allowed = false;
     };
     struct Move {
@@ -462,11 +462,20 @@ private:
         bool tracked = false;  // the pointer has moved since the drag began
     };
 
+    // The lowest row the list shows of `index` and what is open inside it.
+    QModelIndex lastShown(QModelIndex index) const {
+        while (isExpanded(index) && model()->rowCount(index) > 0)
+            index = model()->index(model()->rowCount(index) - 1, 0, index);
+        return index;
+    }
+
     Drop dropAt(const QPoint& pos) const {
         Drop drop;
         const QModelIndex index = indexAt(pos);
-        if (!index.isValid()) {  // below the rows: the bottom of the top level
-            drop.indicator = viewport()->rect();
+        if (!index.isValid()) {  // below the rows: the bottom of the top level, a line under the last row
+            const QModelIndex lastTop = model()->index(model()->rowCount() - 1, 0);
+            const QRect top = visualRect(lastTop);
+            drop.indicator = QRect(top.left(), visualRect(lastShown(lastTop)).bottom() + 1, top.width(), 0);
         } else {
             const QRect rect = visualRect(index);
             const int edge = std::clamp<int>(static_cast<int>(std::lround(rect.height() / kDropEdgeShare)), kDropEdgeLeast, kDropEdgeMost);
