@@ -225,7 +225,12 @@ void ValueBar::paintEvent(QPaintEvent*) {
     }
     const QRect line(0, 0, width(), height() - kTrackHeight);
     p.setPen(Theme::color(enabled ? Token::TextMuted : Token::TextDisabled));
-    p.drawText(line.adjusted(kTextInset / 2, 0, -kTextInset / 2, 0), Qt::AlignLeft | Qt::AlignVCenter, m_label);
+    // A bar too narrow for its label beside its value (the Navigator's Scale at its least width) shows the value alone, never a
+    // label cut short; the label is in the bar's tip.
+    const QRect labelArea = line.adjusted(kTextInset / 2, 0, -kTextInset / 2, 0);
+    const int labelRoom = labelArea.width() - p.fontMetrics().horizontalAdvance(ValueBar::text()) - kTextInset;
+    if (p.fontMetrics().horizontalAdvance(m_label) <= labelRoom)
+        p.drawText(labelArea, Qt::AlignLeft | Qt::AlignVCenter, m_label);
     paintText(p, textArea(), text);
     const double y = t.top() + t.height() / 2.0;
     const double x = t.left() + (t.width() - Theme::kBorder) * position();

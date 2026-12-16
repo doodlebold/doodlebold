@@ -5,7 +5,9 @@
 #include "ui/Theme.h"
 #include "ui/panels/ColorPanel.h"
 
+#include <QAbstractButton>
 #include <QAction>
+#include <QComboBox>
 #include <QApplication>
 #include <QDockWidget>
 #include <QMouseEvent>
@@ -103,6 +105,28 @@ protected:
     std::unique_ptr<MainWindow> window;
 };
 
+}
+
+// px: how far a column's least width may come from its asked width at a UI size other than 100 %. Each part of its widest row
+// rounds to whole px on its own: at 75 % the Navigator column's least width comes 2 px over and the tools column's 3; at 100 and
+// 150 % neither does. The column opens at its asked width or its least width, whichever is wider.
+constexpr int kColumnRounding = 3;
+
+// 90 % of the 238 px it opened at, as asked on 2026-12-16: the Navigator and Layers column opens at 214 px, which is also as
+// narrow as it goes. The Scale and Angle bars gave up the width; every Layers control still fits inside the column.
+TEST_F(PanelDividerTest, NavigatorColumnIs214Wide) {
+    constexpr int kColumn = 214;
+    const int least = dock("navigatorDock")->minimumSizeHint().width();
+    EXPECT_NEAR(least, test::px(kColumn), kColumnRounding);
+    EXPECT_EQ(width("navigatorDock"), std::max(test::px(kColumn), least));
+    EXPECT_LE(dock("layersDock")->minimumSizeHint().width(), test::px(kColumn));
+    QDockWidget* layers = dock("layersDock");
+    for (QWidget* w : layers->findChildren<QWidget*>()) {
+        if (!w->isVisibleTo(layers) || !(qobject_cast<QAbstractButton*>(w) || qobject_cast<QComboBox*>(w)))
+            continue;
+        const QRect at(w->mapTo(layers, QPoint(0, 0)), w->size());
+        EXPECT_LE(at.right(), layers->width() - 1) << w->objectName().toStdString();
+    }
 }
 
 TEST_F(PanelDividerTest, DragRightWidensColumn) {
