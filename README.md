@@ -5,15 +5,18 @@ A free, open-source painting program for Windows and Linux, made to behave simil
 ## ✨ What you can do
 
 ### 🖌️ Paint
-- 🖊️ **Brushes that mix colour**: Pencil, Brush, Water Color, Marker, Eraser, Blur and Smudge.
+- 🖊️ **Brushes that mix colour**: Pencil, Brush, Water Color, Marker, Eraser, Blur and Smudge.<br>
+  <img src="docs/readme/paint-mixing.gif" width="600" alt="The Marker pulled through blue, red and yellow paint, picking the colours up and mixing them along its strokes">
 - 👾 **Pixel Art Pen**: whole pixels with no soft edge, down to a single pixel, its size following pen pressure a pixel at a time
   if you turn it on.
 - 🧬 **Clone Stamp**: paints a copy of another part of the canvas; Alt+click picks where from.
 - 🪣 **Bucket**: fills the area you click, the inside of your lines or a colour, and can close small gaps in the lines.
-- 〰️ **Stabilizer**: multiple levels, to stabilize handshake.
+- 〰️ **Stabilizer**: multiple levels, to stabilize handshake.<br>
+  <img src="docs/readme/stabilizer.gif" width="600" alt="The same shaky line drawn twice, jagged at Stabilizer 0 and smooth at 15, the level changing in the quick bar">
 - ✍️ **Pen pressure, tilt and barrel buttons**.
 - 🔷 **Quick Shape**: draw a triangle, square, rectangle, circle, oval or polygon and hold the pen still at the end, and it turns
-  into a clean shape you can adjust before going on.
+  into a clean shape you can adjust before going on.<br>
+  <img src="docs/readme/quick-shape.gif" width="600" alt="A hand-drawn loop, triangle and square, each held still at the end and snapping into a clean shape, the square pulled bigger">
 - 🪶 **Brush pictures**: custom tip shapes, blots, bristle tips, and brush textures.
 
 ### 🗂️ Layers and editing
@@ -24,17 +27,20 @@ A free, open-source painting program for Windows and Linux, made to behave simil
   Key Shortcut… on a tool's right-click menu).
 - 🎛️ **Color panel** with wheel, RGB and HSV/HSL sliders, and swatches.
 - 🪄 **Effects**: Brightness/Contrast, Hue/Saturation/Lightness, Levels, Color Balance, Invert, Desaturate, Posterize, Gaussian,
-  Motion and Radial Blur, Sharpen, Add Noise and Chromatic Aberration, with a live preview on the canvas.
+  Motion and Radial Blur, Sharpen, Add Noise and Chromatic Aberration, with a live preview on the canvas.<br>
+  <img src="docs/readme/effects-preview.gif" width="600" alt="The Hue slider of Hue/Saturation/Lightness swept round while the painting on the canvas changes colour with it">
 
 ### 🎬 Animation and timelapse
 - 🎞️ **Basic Animation**: a timeline under each canvas (Animation › Show Timeline), tracks that draw over each other (each with
   its own opacity, and can be hidden), frames with their own layers held for several beats, onion skins, playback with a loop,
-  and sound clips you can trim, with their waveform.
+  and sound clips you can trim, with their waveform.<br>
+  <img src="docs/readme/animation.gif" width="600" alt="A ball falling over six frames, played in a loop in the timeline under the canvas">
 - 🗃️ **Several frames at once**: select frames in the timeline to copy, cut, paste, duplicate or delete them, or to run the
   Layer menu's commands (it becomes Frames) and the Effects on each of them in one undo step.
 - 📹 **Video**: draw over a video frame by frame, start a canvas from a video, and export your animation as an MP4.
 - 🌀 **GIF**: open a GIF as an animation (Open, or File › New from File…), and export your animation as a GIF.
-- ⏺️ **Timelapse**: record your drawings, replay it, and export the whole thing or a 30-second cut.
+- ⏺️ **Timelapse**: record your drawings, replay it, and export the whole thing or a 30-second cut.<br>
+  <img src="docs/readme/timelapse.gif" width="600" alt="A timelapse replay of a quick painting, its strokes coming back one by one">
 
 ### 💾 Files
 - 📂 Opens and saves `.doodle`, PSD / PSB, PNG, JPEG, BMP and TGA, and opens GIF.
