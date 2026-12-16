@@ -16,6 +16,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QStyledItemDelegate>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -137,6 +138,11 @@ KeyCaptureEdit::KeyCaptureEdit(QWidget* parent, bool plainOnly) : QLineEdit(pare
 
 void KeyCaptureEdit::focusInEvent(QFocusEvent* e) {
     QLineEdit::focusInEvent(e);
+    setListening(true);
+}
+
+void KeyCaptureEdit::listen() {
+    setFocus(Qt::OtherFocusReason);
     setListening(true);
 }
 
@@ -374,6 +380,17 @@ void KeysPage::selectRow(const QString& id) {
     for (int i = 0; i < m_list->count(); ++i)
         if (m_list->item(i)->data(kRowRole).toInt() == row && row >= 0)
             m_list->setCurrentRow(i);
+}
+
+void KeysPage::listenAt(const QString& id) {
+    m_search->clear();
+    selectRow(id);
+    m_capture->listen();
+    // Once the list is laid out, which it isn't until the dialog shows.
+    QTimer::singleShot(0, this, [this] {
+        if (QListWidgetItem* item = m_list->currentItem())
+            m_list->scrollToItem(item);
+    });
 }
 
 QString KeysPage::note() const {

@@ -18,8 +18,8 @@ void MainWindow::bindKeys() {
     rebuildTrayKeys();
 }
 
-// Every command the window has, then the plugins' filters, each plugin's under its own heading, then every tray tool, each group of
-// the tray under its own heading.
+// Every command the window has, then the plugins' filters, each plugin's under its own heading, then every tray tool under Tray
+// (the tray has one group).
 KeyTable MainWindow::keyTable() const {
     std::vector<KeyRow> rows;
     for (const menu::CommandInfo& c : menu::allCommands())
@@ -32,7 +32,7 @@ KeyTable MainWindow::keyTable() const {
         const ToolGroup& group = m_tools->group(g);
         for (int i = 0; i < int(group.cells.size()); ++i)
             if (const auto& cell = group.cells[std::size_t(i)])
-                rows.push_back({trayRowId(g, i), tr("Tray: %1").arg(group.name), cell->name, {}, keysFromText(cell->key)});
+                rows.push_back({trayRowId(g, i), tr("Tray"), cell->name, {}, keysFromText(cell->key)});
     }
     return KeyTable(std::move(rows));
 }

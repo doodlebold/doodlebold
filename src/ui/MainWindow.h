@@ -224,8 +224,13 @@ private:
     void updateBackgroundMenu();
     void specifyBackgroundColor();
     void applyOptions();
-    // Edit › Options…; `atMemory` opens it on Options › Performance › Memory.
-    void showOptions(bool atMemory = false);
+    // Where Edit › Options… opens: its first page, Performance › Memory, or Keys at the row `keysRow` with its Key field listening.
+    enum class OptionsAt {
+        Start,
+        Memory,
+        Keys
+    };
+    void showOptions(OptionsAt at = OptionsAt::Start, const QString& keysRow = {});
     void startFrameStore();
     void buildMemoryNotice();
     void applyPanelVisibility();

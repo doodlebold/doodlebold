@@ -6,6 +6,7 @@
 #include "core/io/FormatRegistry.h"
 #include "core/io/PluginHost.h"
 #include "core/options/AppOptions.h"
+#include "core/options/KeyTable.h"
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
 #include "ui/AboutDialog.h"
@@ -47,6 +48,7 @@
 #include "ui/panels/LayerPanel.h"
 #include "ui/panels/NavigatorPanel.h"
 #include "ui/panels/ToolPanel.h"
+#include "ui/panels/ToolTray.h"
 #include "ui/panels/ToolParameters.h"
 #include "ui/timelapse/TimelapseController.h"
 #include "ui/timelapse/TimelapseReplayView.h"
@@ -293,6 +295,8 @@ void MainWindow::buildPanels() {
     const auto showRefusal = [this](const QString& why) { showError(why); };
     connect(m_layers, &LayerPanel::editRefused, this, showRefusal);
     connect(m_toolPanel, &ToolPanel::refused, this, showRefusal);
+    connect(m_toolPanel->tray(), &ToolTray::keyShortcutRequested, this,
+            [this](SlotRef ref) { showOptions(OptionsAt::Keys, trayRowId(ref.group, ref.index)); });
 
     FixedToolPanels* fixed = m_toolPanel->fixedPanels();
     connect(fixed, &FixedToolPanels::transformRequested, this,
@@ -795,7 +799,7 @@ void MainWindow::buildMemoryNotice() {
         QAbstractButton* options = box->findChild<QPushButton*>(QStringLiteral("memoryNoticeOptions"));
         connect(box, &QMessageBox::buttonClicked, this, [this, options](QAbstractButton* clicked) {
             if (clicked == options)
-                showOptions(true);
+                showOptions(OptionsAt::Memory);
         });
         box->open();
     });
@@ -803,15 +807,17 @@ void MainWindow::buildMemoryNotice() {
 
 // Edit > Options…: OK applies and saves, Cancel leaves everything. Not modal: the dialog is a child that deletes
 // itself.
-void MainWindow::showOptions(bool atMemory) {
+void MainWindow::showOptions(OptionsAt at, const QString& keysRow) {
     auto* dlg = new OptionsDialog(m_options->values(), this);
-    if (atMemory)
-        dlg->showMemorySection();
     dlg->addResourcesPage(m_brushResources, m_tools);
     dlg->addPluginsPage(m_plugins.found);
     dlg->followTablet(m_stats);
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->keysPage()->setTable(keyTable());
+    if (at == OptionsAt::Memory)
+        dlg->showMemorySection();
+    else if (at == OptionsAt::Keys)
+        dlg->showKeysRow(keysRow);
     if (CanvasView* canvas = m_tabs->currentCanvas())
         dlg->showGraphicsChoice(canvas->fastZoomedOut());
     connect(dlg, &QDialog::accepted, this, [this, dlg] {

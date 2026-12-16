@@ -22,6 +22,7 @@
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QFontMetrics>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -176,12 +177,10 @@ TEST_F(ToolPanelTest, TheWheelNeverChangesABrushSetting) {
     EXPECT_EQ(density->value(), before);
 }
 
-TEST_F(ToolPanelTest, TrayShowsGroupsAndTools) {
-    QTabBar* tabs = panel->tray()->tabBar();
-    ASSERT_EQ(tabs->count(), 2);
-    EXPECT_EQ(tabs->tabText(0), "Basic");
-    EXPECT_EQ(tabs->tabText(1), "Custom");
-    EXPECT_EQ(tabs->currentIndex(), 0);
+// Feedback (round 6): "remove the "Basic" and "Custom" buttons": the tray is one grid, with no tabs over it.
+TEST_F(ToolPanelTest, TrayShowsToolsWithoutTabs) {
+    EXPECT_EQ(panel->tray()->findChild<QTabBar*>(), nullptr);
+    EXPECT_EQ(child<QWidget>("toolGridScroll")->mapTo(panel->tray(), QPoint(0, 0)).y(), 0) << "the grid starts at the top";
     static_assert(ToolBox::kColumns == 3);
     const ToolTray* tray = panel->tray();
     EXPECT_EQ(tray->cellRect(0).top(), tray->cellRect(1).top());
@@ -192,13 +191,27 @@ TEST_F(ToolPanelTest, TrayShowsGroupsAndTools) {
     EXPECT_EQ(tray->cellAt(QPoint(-5, -5)), -1);
 }
 
+// Feedback (round 6, design F): each cell is a small square, the icon centred over a one-line Caption name, cells 4 px apart.
+TEST_F(ToolPanelTest, TrayCellsAreCompact) {
+    ToolTray tray(&tools);
+    tray.resize(test::px(240), tray.sizeHint().height());
+    tray.show();
+    QCoreApplication::processEvents();
+    const int caption = QFontMetrics(Theme::font(Theme::TextRole::Caption)).height();
+    EXPECT_EQ(tray.cellRect(0).height(), test::px(4) + test::px(16) + test::px(2) + caption + test::px(4))
+        << "padding, icon, hairline, one line of the name, padding";
+    EXPECT_EQ(tray.cellRect(1).left() - tray.cellRect(0).right() - 1, test::px(4)) << "across";
+    EXPECT_EQ(tray.cellRect(3).top() - tray.cellRect(0).bottom() - 1, test::px(4)) << "down";
+    EXPECT_EQ(tray.rowPitch(), tray.cellRect(3).top() - tray.cellRect(0).top());
+    EXPECT_TRUE(test::saveScreenshot(tray.findChild<QWidget*>(QStringLiteral("toolGrid"))->grab(), QStringLiteral("tool_tray_basic")));
+}
+
 TEST_F(ToolPanelTest, TheTrayShowsThreeRowsAndScrolls) {
     auto* scroll = child<QScrollArea>("toolGridScroll");
     const int rows = (int(tools.group(0).cells.size()) + ToolBox::kColumns - 1) / ToolBox::kColumns;
     ASSERT_GT(rows, ToolTray::kVisibleRows) << "the default Basic group has more rows than show";
     const int cell = panel->tray()->cellRect(0).height();
-    EXPECT_LT(scroll->height(), ToolTray::kVisibleRows * cell + ToolTray::kVisibleRows * test::px(8));
-    EXPECT_GE(scroll->height(), ToolTray::kVisibleRows * cell);
+    EXPECT_EQ(scroll->height(), ToolTray::kVisibleRows * cell + (ToolTray::kVisibleRows - 1) * test::px(4));
     EXPECT_GT(grid()->height(), scroll->height()) << "the rest scroll";
 }
 
@@ -281,23 +294,15 @@ TEST_F(ToolPanelTest, ClickingASlotSelectsIt) {
     EXPECT_EQ(tools.currentSlot(), kWater);
 }
 
-TEST_F(ToolPanelTest, TabsFollowTheTool) {
-    QTabBar* tabs = panel->tray()->tabBar();
-    tabs->setCurrentIndex(1);
-    EXPECT_EQ(panel->tray()->group(), 1);
-    EXPECT_EQ(tools.currentSlot(), kPencil);
-    ASSERT_TRUE(tools.selectToolOfType(ToolType::Eraser));
-    EXPECT_EQ(tabs->currentIndex(), 0);
-}
-
 TEST_F(ToolPanelTest, TrayFollowsRenameAndDelete) {
     ASSERT_TRUE(tools.renameSlot(kBrush, "Inker").ok());
     EXPECT_EQ(tools.slot(kBrush)->name, "Inker");
-    ASSERT_TRUE(tools.createSlot({1, 0}, ToolType::Marker).ok());
-    panel->tray()->tabBar()->setCurrentIndex(1);
-    EXPECT_EQ(panel->tray()->group(), 1);
-    ASSERT_TRUE(tools.deleteSlot({1, 0}).ok());
-    EXPECT_EQ(tools.slot({1, 0}), nullptr);
+    const SlotRef spare{0, int(tools.group(0).cells.size()) - 1};  // the tray always ends in an empty cell
+    ASSERT_TRUE(tools.createSlot(spare, ToolType::Marker).ok());
+    EXPECT_GT(grid()->height(), grid()->mapFrom(panel->tray(), panel->tray()->cellRect(spare.index).bottomLeft()).y())
+        << "the grid grew to show it";
+    ASSERT_TRUE(tools.deleteSlot(spare).ok());
+    EXPECT_EQ(tools.slot(spare), nullptr);
 }
 
 TEST_F(ToolPanelTest, DraggingReordersSlots) {
@@ -310,9 +315,25 @@ TEST_F(ToolPanelTest, DraggingReordersSlots) {
     EXPECT_EQ(tools.slot({0, kFirstEmpty})->type(), ToolType::Brush);
 }
 
+// Feedback (round 6): "right clicking an tool icon should show a "Key Shortcut" button that open the keys option dialog". The
+// tool's own key shows on the item's right, as text only, and choosing it asks for the tool's row (MainWindow opens Options).
+TEST_F(ToolPanelTest, MenuShowsTheToolsKey) {
+    ASSERT_TRUE(tools.setSlotKey(kBrush, QStringLiteral("Ctrl+K")).ok());
+    std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(kBrush.index));
+    QAction* item = menu->actions().back();
+    EXPECT_EQ(item->text(), QStringLiteral("Key Shortcut…\tCtrl+K"));
+    EXPECT_TRUE(item->shortcut().isEmpty()) << "the key is the tool's own, not a second shortcut";
+    std::vector<SlotRef> asked;
+    QObject::connect(panel->tray(), &ToolTray::keyShortcutRequested, [&](SlotRef ref) { asked.push_back(ref); });
+    item->trigger();
+    EXPECT_EQ(asked, std::vector<SlotRef>{kBrush});
+    menu->adjustSize();
+    EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("tool_menu_key_shortcut")));
+}
+
 TEST_F(ToolPanelTest, SlotMenuOffersOperations) {
     std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(1));
-    EXPECT_EQ(texts(*menu), (QStringList{"Duplicate", "Delete", "Initialize Settings", "Rename…"}));
+    EXPECT_EQ(texts(*menu), (QStringList{"Duplicate", "Delete", "Initialize Settings", "Rename…", "Key Shortcut…"}));
 
     action(*menu, "Duplicate")->trigger();
     EXPECT_EQ(tools.toolCount(), kBasicTools + 1);
