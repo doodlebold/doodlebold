@@ -115,12 +115,12 @@ TEST(WindowFit, AWindowLargerThanTheScreenOpensWithinIt) {
     EXPECT_LE(big.height(), area.height());
     EXPECT_EQ(big.minimumSize(), area) << "a least size set by hand, lowered to the work area";
 
-    QDialog small;
-    small.setMinimumSize(200, 100);
-    small.resize(400, 300);
-    WindowFit::fit(&small);
-    EXPECT_EQ(small.size(), QSize(400, 300)) << "a window that fits is left as it is";
-    EXPECT_EQ(small.minimumSize(), QSize(200, 100));
+    QDialog smallDialog;
+    smallDialog.setMinimumSize(200, 100);
+    smallDialog.resize(400, 300);
+    WindowFit::fit(&smallDialog);
+    EXPECT_EQ(smallDialog.size(), QSize(400, 300)) << "a window that fits is left as it is";
+    EXPECT_EQ(smallDialog.minimumSize(), QSize(200, 100));
 }
 
 TEST(WindowFit, EveryWindowShownIsFitted) {
@@ -184,7 +184,7 @@ TEST(AutomaticUiSize, PicksTheLargestSizeThatFitsUpTo100PercentOnAllButLargeScre
 }
 
 // The rule's table of the main window's least sizes holds: the window never needs more at a listed size.
-TEST(AutomaticUiSize, TheMainWindowNeverNeedsMoreThanTheRuleCountsOn) {
+TEST(AutomaticUiSize, TheMainWindowFitsItsLeastSizes) {
     QStandardPaths::setTestModeEnabled(true);
     QTemporaryDir settings;
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());

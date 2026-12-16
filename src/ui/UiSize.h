@@ -13,9 +13,10 @@ class QScreen;
 namespace doodlebold::ui_size {
 
 // The main window's least size at each listed UI size (AppOptions::kUiSizes, in order), px: the largest tools/screen_fit.py
-// measured on its screens (on a narrow screen the quick bar no longer fits beside the menus and takes a row of its own, so the
-// window is tallest there). A test checks the window never needs more.
-inline constexpr QSize kMainWindowLeast[] = {{381, 441},  {570, 621},   {693, 748},   {754, 849},
+// measured on its screens, on Linux and on Windows (on a narrow screen the quick bar no longer fits beside the menus and takes a row
+// of its own, so the window is tallest there). Windows' fonts make the window up to 3 px wider, and at 90 % on a 1280 px wide screen
+// they move the quick bar to its own row: 776 px tall, where Linux needs 748. A test checks the window never needs more.
+inline constexpr QSize kMainWindowLeast[] = {{382, 441},  {573, 621},   {693, 776},   {757, 849},
                                              {944, 1065}, {1132, 1259}, {1508, 1679}, {2259, 2515}};
 static_assert(std::size(kMainWindowLeast) == std::size(AppOptions::kUiSizes));
 

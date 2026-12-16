@@ -1559,13 +1559,23 @@ std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>&
 // The frames whose copy is each file (opened from it, or saved to it), by its absolute path, for a save over it to read first where
 // files aren't held open: those of every canvas, the undo steps' too.
 std::mutex s_waitingMutex;
-std::map<QString, std::vector<std::weak_ptr<const FrameLayers>>> s_waiting;  // under s_waitingMutex
+std::map<QString, std::vector<std::weak_ptr<const FrameLayers>>> s_waiting;  // under s_waitingMutex, by waitingKey
+
+// Windows names a file the same in any letter case, so there a file opened as C:\Art\WALK.doodle and saved over as
+// C:\Art\walk.doodle must find the same frames: the list goes by the name in one case.
+QString waitingKey(const QString& path) {
+#ifdef Q_OS_WIN
+    return path.toCaseFolded();
+#else
+    return path;
+#endif
+}
 
 void noteWaiting(const QString& path, const FrameHandle& handle) {
     if (const std::shared_ptr<const FrameFileRef> ref = handle->fileRef())
         ref->file->addFrame();
     const std::scoped_lock lock(s_waitingMutex);
-    std::vector<std::weak_ptr<const FrameLayers>>& list = s_waiting[path];
+    std::vector<std::weak_ptr<const FrameLayers>>& list = s_waiting[waitingKey(path)];
     std::erase_if(list, [](const auto& h) { return h.expired(); });
     list.push_back(handle);
 }
@@ -1578,7 +1588,7 @@ void readWaitingFrames(const QString& path, const std::unordered_set<const Frame
     std::vector<FrameHandle> handles;
     {
         const std::scoped_lock lock(s_waitingMutex);
-        const auto found = s_waiting.find(path);
+        const auto found = s_waiting.find(waitingKey(path));
         if (found == s_waiting.end())
             return;
         std::vector<std::weak_ptr<const FrameLayers>> kept;
@@ -1617,7 +1627,7 @@ void releaseReplaced(const QString& path, const std::shared_ptr<SavedFile>& curr
     std::map<const SavedFile*, std::vector<FrameHandle>> pinning;
     {
         const std::scoped_lock lock(s_waitingMutex);
-        const auto found = s_waiting.find(path);
+        const auto found = s_waiting.find(waitingKey(path));
         if (found == s_waiting.end())
             return;
         std::erase_if(found->second, [](const auto& h) { return h.expired(); });
