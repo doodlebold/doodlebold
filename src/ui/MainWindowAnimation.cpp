@@ -99,7 +99,8 @@ void MainWindow::buildTimeline() {
 }
 
 void MainWindow::registerAnimationCommands() {
-    bindCheck("canvas.showTimeline", false, [this](bool on) { setTimelineShown(on); });
+    // Greyed out with no canvas open: there is no timeline to show (decided 2026-12-16).
+    bindCheck("canvas.showTimeline", false, [this](bool on) { setTimelineShown(on); }, Enable::Document);
     bind("canvas.newFrame", [this] { m_animation->newFrame(); });
     // The frame at the playhead; while several frames are selected, the selected frames of every track, as the timeline's
     // Duplicate and Delete (decided 2026-12-15).
