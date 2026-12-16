@@ -1673,7 +1673,8 @@ TEST(PixelArtPen, SizePressureStartsOff) {
     EXPECT_FALSE(defaultSettings(ToolType::PixelArtPen).pressureSize);
 }
 
-// With its size pressure off the pen reads no pressure: a light touch lays what a full one does, to the bit.
+// With its size pressure off the pen reads no pressure: a light touch lays what a full one does, to the bit, at the size in whole
+// pixels on the same tip as with it on.
 TEST(PixelArtPen, PressureOffIgnoresPressure) {
     Document light(QSize(200, 80), Qt::white), full(QSize(200, 80), Qt::white);
     drawPixelArtAt(light, pixelArt(80), 0.06);
@@ -1684,6 +1685,9 @@ TEST(PixelArtPen, PressureOffIgnoresPressure) {
         for (int x = 0; x < 200; ++x)
             ASSERT_EQ(alphaAt(light, x, y), alphaAt(full, x, y)) << x << ", " << y;
     EXPECT_EQ(tapPixels(pixelArt(80), 0.1), tapPixels(pixelArt(80), 1.0));
+    EXPECT_EQ(widthAt(light, 100), 8) << "8 px is 8 pixels across, not 9";
+    EXPECT_EQ(tapPixels(pixelArt(80), 0.1), 52);
+    EXPECT_EQ(tapPixels(pixelArt(200), 0.1, 0, {100.0, 40.0}), 316) << "20 px, the pen on a pixel's corner";
 }
 
 // A texture's grain.

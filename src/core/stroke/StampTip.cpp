@@ -638,9 +638,11 @@ double insetAt(double radius) {
 
 }
 
-// A whole-pixel tip's width at this share of the size, px (StampTip::wholePixels).
+// A whole-pixel tip's width at this share of the size, px (StampTip::wholePixels): the size in whole pixels, never under one so the
+// finest pen marks the pixel under it, times the share, to the nearest whole pixel.
 int StampWalk::wholePixelWidth(double share) const {
-    return static_cast<int>(std::round(2.0 * m_tip.radius * share));
+    const int full = std::max(1, static_cast<int>(std::round(2.0 * m_tip.radius)));
+    return static_cast<int>(std::round(full * share));
 }
 
 // Where a whole-pixel tip of this width lies for a pen here: on the centre of the pixel under the pen, or its corner if even.
