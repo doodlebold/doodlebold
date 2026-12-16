@@ -3949,7 +3949,7 @@ TEST_F(TimelineUiTest, TheFrameCommandsActOnEveryTracksSelectedFrames) {
     EXPECT_EQ(doc->undoStack()->count(), before + 1);
 }
 
-// On a new canvas, which has no animation yet, Duplicate Frame makes the second frame, whichever way it comes: Canvas › Duplicate
+// On a new canvas, which has no animation yet, Duplicate Frame makes the second frame, whichever way it comes: Animation › Duplicate
 // Frame with the timeline hidden and shown, the timeline's Frame › Duplicate and Shift+D with the timeline used last. The last two
 // said "There is no such frame." before: they look for the chosen frames on every track before the first track was made.
 TEST_F(TimelineUiTest, DuplicateFrameOnANewCanvasMakesTheSecondFrame) {

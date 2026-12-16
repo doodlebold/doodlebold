@@ -101,8 +101,8 @@ void MainWindow::buildTimeline() {
 void MainWindow::registerAnimationCommands() {
     bindCheck("canvas.showTimeline", false, [this](bool on) { setTimelineShown(on); });
     bind("canvas.newFrame", [this] { m_animation->newFrame(); });
-    // The frame at the playhead; while several frames are selected, when they lead the Frames menu, the selected frames of every
-    // track, as the timeline's Duplicate and Delete (decided 2026-12-15).
+    // The frame at the playhead; while several frames are selected, the selected frames of every track, as the timeline's
+    // Duplicate and Delete (decided 2026-12-15).
     bind("canvas.duplicateFrame", [this] { m_animation->duplicateFrames(severalFramesSelected()); });
     bind("canvas.deleteFrame", [this] { m_animation->deleteFrames(severalFramesSelected()); }, Enable::SeveralFrames);
     bind("canvas.addVideo", [this] { m_animation->addVideo(); });

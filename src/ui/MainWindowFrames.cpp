@@ -54,10 +54,6 @@ constexpr const char* kCanvasWide[] = {"canvas.size",  "canvas.imageSize", "canv
 constexpr const char* kOneLayerCommands[] = {"layer.newNormal", "layer.newFolder", "layer.copy",         "layer.delete",
                                              "layer.fill",      "layer.rasterize", "layer.transferDown", "layer.transform"};
 const QString kBulkChange = QStringLiteral("layer.bulkChange");
-// The frame commands that go to the top of the Frames menu while several frames are selected, in this order, keeping their keys;
-// Show Timeline stays in Canvas (decided 2026-12-15).
-constexpr const char* kFrameCommands[] = {"canvas.newFrame", "canvas.duplicateFrame", "canvas.deleteFrame", "canvas.addVideo",
-                                          "canvas.keepOnlyFrame"};
 // Edit's commands greyed while several frames are selected: each needs the selection drawn on one frame (decided 2026-12-15).
 constexpr const char* kOneFrameEditCommands[] = {"edit.copyBounds", "edit.pasteKeep"};
 // The layer commands that are only keys (Ctrl+[ and the rest, the mask's toggle), off while several frames are selected: they
@@ -231,7 +227,6 @@ void MainWindow::updateFrameMenus() {
         if (several)
             forEachCommand(selection, [](QAction* a) { a->setEnabled(false); });
     }
-    placeFrameCommands(several);
     // The texts only when the counts change: this runs at every undo step.
     const std::pair<int, int> counts{d && d->animation().isAnimation() ? everyFrameCount(d->animation()) : 0, several ? selected : 0};
     if (m_menuNotes == counts)
@@ -251,45 +246,12 @@ void MainWindow::updateFrameMenus() {
         forEachCommand(layer, [&](QAction* a) {
             if (a->objectName() == kBulkChange)
                 a->setVisible(several);
-            if (!listed(a->objectName(), kOneLayerCommands) && !listed(a->objectName(), kFrameCommands))
+            if (!listed(a->objectName(), kOneLayerCommands))
                 several ? showNote(a, note) : showKeys(a);
         });
     }
     if (QMenu* effects = topMenu(QStringLiteral("Effects")))
         forEachCommand(effects, [&](QAction* a) { several ? showNote(a, note) : showKeys(a); });
-}
-
-// The same actions move, so their keys, checks and states go with them; the Canvas menu's separators collapse round the gap.
-void MainWindow::placeFrameCommands(bool several) {
-    QMenu* canvas = topMenu(QStringLiteral("Canvas"));
-    QMenu* layer = topMenu(QStringLiteral("Layer"));
-    if (!canvas || !layer || several == m_frameCommandsInFrames)
-        return;
-    if (m_canvasOrder.isEmpty())
-        m_canvasOrder = canvas->actions();
-    m_frameCommandsInFrames = several;
-    QList<QAction*> moving;
-    for (const char* id : kFrameCommands)
-        if (QAction* a = command(QString::fromLatin1(id)))
-            moving << a;
-    if (several) {
-        for (QAction* a : moving)
-            canvas->removeAction(a);
-        if (!m_framesDivider) {
-            m_framesDivider = new QAction(layer);
-            m_framesDivider->setSeparator(true);
-        }
-        QAction* first = layer->actions().value(0);
-        layer->insertActions(first, moving);
-        layer->insertAction(first, m_framesDivider);
-    } else {
-        for (QAction* a : moving)
-            layer->removeAction(a);
-        layer->removeAction(m_framesDivider);
-        for (QAction* a : m_canvasOrder)
-            canvas->removeAction(a);
-        canvas->addActions(m_canvasOrder);
-    }
 }
 
 // The Layer menu's entry it closed on, while that click's events are handled: it is the one that entry's command runs from.

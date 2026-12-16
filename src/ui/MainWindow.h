@@ -194,8 +194,6 @@ private:
     // frames selected, Layer is named Frames with the commands that make one layer greyed, Frames' and Effects' commands say
     // they change the selected frames, and Selection is disabled. Run at the end of updateCommandStates.
     void updateFrameMenus();
-    // The frame commands at the top of the Frames menu while several frames are selected, else in Canvas where the tables put them.
-    void placeFrameCommands(bool several);
     QMenu* topMenu(const QString& name) const;
     // Frames › Bulk Change …: one change to many layers of the selected frames.
     void showBulkChange();
@@ -376,9 +374,6 @@ private:
     // The counts the menus' notes were last written for (updateFrameMenus): every frame of an animation (0 for a picture) and the
     // frames selected (0 for one). None after the keys or the plugins' commands were set again.
     std::optional<std::pair<int, int>> m_menuNotes;
-    QList<QAction*> m_canvasOrder;  // the Canvas menu's entries as built, for putting the frame commands back
-    QAction* m_framesDivider = nullptr;  // under the frame commands in the Frames menu
-    bool m_frameCommandsInFrames = false;
     QPointer<Document> m_replayDoc;
     ColorAssets* m_colorAssets = nullptr;
     ColorAssetsStore* m_colorStore = nullptr;

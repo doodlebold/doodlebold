@@ -545,7 +545,7 @@ QWidget* TimelinePanel::makeTimelineMenu() {
 QWidget* TimelinePanel::makeFrameMenu() {
     auto* b = makeToolButton(tr("Frame"), "timelineFrameMenu", tr("New, duplicate, hold or delete frames"));
     QMenu* menu = menuOf(b);
-    // The key shown beside it is the Canvas menu's New Frame's; the item itself has none, so no key is taken twice.
+    // The key shown beside it is the Animation menu's New Frame's; the item itself has none, so no key is taken twice.
     QAction* newFrame = makeAction(menu, tr("Add Frame") + QStringLiteral("\tShift+N"), "timelineNewFrame");
     connect(makeAction(menu, tr("Add Multiple …"), "timelineAddFrames"), &QAction::triggered, this, &TimelinePanel::addFramesRequested);
     menu->addSeparator();
@@ -960,7 +960,7 @@ QPushButton* TimelinePanel::makeButton(const QString& text, const char* name, co
 
 // In a timeline too narrow for the track column beside the lanes, the column folds to a strip and the lanes keep the room, and
 // the bars keep only Frame, Play (its icon), ⋯ and the transport: the Timeline and + Add menus, undo and redo, the speed,
-// Export, the play range and the zoom go (the canvas's title bar, the Edit, Canvas and File menus and Ctrl+wheel still
+// Export, the play range and the zoom go (the canvas's title bar, the Edit, Animation and File menus and Ctrl+wheel still
 // have them), so what stays can be read.
 void TimelinePanel::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);

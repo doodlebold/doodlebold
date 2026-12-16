@@ -103,8 +103,13 @@ constexpr Entry kCanvas[] = {
     cmd("canvas.flipV", "Flip Vertical"),
     cmd("canvas.rotateCCW", "Rotate 90° Left"),
     cmd("canvas.rotateCW", "Rotate 90° Right"),
-    sep(),
+};
+
+// A menu of its own beside Canvas, always in the bar, so it can grow; Show Timeline and New Frame start an animation from a
+// picture (decided 2026-12-15). The commands keep their "canvas." ids, which saved keys use.
+constexpr Entry kAnimation[] = {
     check("canvas.showTimeline", "Show Timeline", "Shift+T"),
+    sep(),
     cmd("canvas.newFrame", "New Frame", "Shift+N"),
     cmd("canvas.duplicateFrame", "Duplicate Frame"),
     cmd("canvas.deleteFrame", "Delete Frame"),
@@ -239,8 +244,8 @@ constexpr Entry kHelp[] = {
 };
 
 constexpr Menu kMenus[] = {
-    {"File", kFile},           {"Edit", kEdit}, {"Canvas", kCanvas}, {"Layer", kLayer}, {"Effects", kEffects},
-    {"Selection", kSelection}, {"View", kView}, {"Window", kWindow}, {"Help", kHelp},
+    {"File", kFile},       {"Edit", kEdit},           {"Canvas", kCanvas}, {"Animation", kAnimation}, {"Layer", kLayer},
+    {"Effects", kEffects}, {"Selection", kSelection}, {"View", kView},     {"Window", kWindow},       {"Help", kHelp},
 };
 
 // Commands with a key that are in no menu.
