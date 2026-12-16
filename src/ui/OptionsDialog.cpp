@@ -428,23 +428,19 @@ void OptionsDialog::buildDetectedTabletSection(QVBoxLayout* page) {
     m_tabletDiagnostics->setObjectName(QStringLiteral("tabletDiagnosticsButton"));
     m_tabletDiagnostics->setEnabled(false);  // until followTablet() gives it the readings
     row->addWidget(m_tabletDiagnostics);
-    m_noTablet = components::mutedLabel(tr("No tablet yet? Bring the pen near it."));
-    m_noTablet->setObjectName(QStringLiteral("noTabletHint"));
-    m_noTablet->setWordWrap(false);  // a line beside a stretch: wrapped, it could break onto two lines
-    row->addWidget(m_noTablet);
-    row->addStretch(1);  // the button keeps its own width when the hint is hidden
+    row->addStretch(1);  // the button keeps its own width
     layout->addLayout(row);
     connect(m_tabletDiagnostics, &QPushButton::clicked, this, &OptionsDialog::openTabletDiagnostics);
     showDetectedTablet();
 }
 
 void OptionsDialog::showDetectedTablet() {
-    showTablet(TabletInput::detectTablet(QInputDevice::devices(), QGuiApplication::platformName()));
+    showTablet(TabletInput::detectTablet(QInputDevice::devices(), QGuiApplication::platformName(),
+                                         m_tabletStats ? m_tabletStats->lastTablet() : InputDeviceInfo{}));
 }
 
 void OptionsDialog::showTablet(const TabletInput::DetectedTablet& found) {
-    m_tabletRows->setVisible(!found.tablet.isEmpty());
-    m_noTablet->setVisible(found.tablet.isEmpty());
+    m_tabletRows->setVisible(!found.tablet.isEmpty());  // with no tablet listed, only the button shows
     m_tabletName->setText(found.tablet);
     m_tabletPen->setText(found.pen);
     m_tabletConnection->setText(found.connection);
@@ -454,6 +450,7 @@ void OptionsDialog::followTablet(TabletStats* stats) {
     m_tabletStats = stats;
     m_tabletDiagnostics->setEnabled(true);
     connect(stats, &TabletStats::proximityChanged, this, &OptionsDialog::showDetectedTablet);
+    showDetectedTablet();  // the pen that last came near, now that it's known
 }
 
 // Over Options, not the main window: Options is modal to the main window, which would leave a dialog of the main window's

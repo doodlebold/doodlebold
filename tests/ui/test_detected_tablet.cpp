@@ -71,7 +71,7 @@ TEST(DetectedTablet, X11NamesTheTabletInItsPensNames) {
     const auto found = TabletInput::detectTablet(listOf({cursor.get(), eraser.get(), stylus.get()}), QStringLiteral("xcb"));
     EXPECT_EQ(found.tablet, QStringLiteral("Wacom Intuos Pro M Pen"));
     EXPECT_EQ(found.pen, QStringLiteral("Pen · pressure, tilt, eraser end")) << "the pen, not the tablet mouse listed first";
-    EXPECT_EQ(found.connection, QStringLiteral("X11 input (XInput 2)"));
+    EXPECT_EQ(found.connection, QStringLiteral("X11 XInput"));
     EXPECT_EQ(TabletInput::detectTablet(listOf({cursor.get()}), QStringLiteral("xcb")).pen, QStringLiteral("Tablet mouse · pressure"));
 }
 
@@ -100,6 +100,21 @@ TEST(DetectedTablet, WaylandNamesTheTabletBeforeItsPenIsSeen) {
     found = TabletInput::detectTablet(listOf({tool.get(), tablet.get()}), QStringLiteral("wayland"));
     EXPECT_EQ(found.tablet, QStringLiteral("Wacom Intuos Pro M Pen"));
     EXPECT_EQ(found.pen, QStringLiteral("Airbrush · pressure"));
+}
+
+// Two tablets: the one whose pen last came near is shown, the first listed until a pen has.
+TEST(DetectedTablet, OfSeveralTabletsTheOneUsedLastIsShown) {
+    const auto first = device(QStringLiteral("Wacom One"), Type::Stylus, Pointer::Pen, Cap::Pressure);
+    const auto second = device(QStringLiteral("Wacom Intuos Pro M Pen stylus"), Type::Stylus, Pointer::Pen, Cap::Pressure | Cap::XTilt);
+    const auto devices = listOf({first.get(), second.get()});
+    EXPECT_EQ(TabletInput::detectTablet(devices, QStringLiteral("xcb")).tablet, QStringLiteral("Wacom One"));
+    const auto found = TabletInput::detectTablet(devices, QStringLiteral("xcb"), TabletInput::describe(second.get()));
+    EXPECT_EQ(found.tablet, QStringLiteral("Wacom Intuos Pro M Pen"));
+    EXPECT_EQ(found.pen, QStringLiteral("Pen · pressure, tilt"));
+    InputDeviceInfo mouse;
+    mouse.name = QStringLiteral("core pointer");
+    mouse.type = QStringLiteral("Mouse");
+    EXPECT_EQ(TabletInput::detectTablet(devices, QStringLiteral("xcb"), mouse).tablet, QStringLiteral("Wacom One")) << "not a listed pen";
 }
 
 // Windows names neither the tablet nor the pen, and lists a pen once it has come near.
@@ -165,8 +180,9 @@ void click(QWidget* widget) {
 
 }
 
-// Round 5 (2026-12-15), mock 3: Detected Tablet first on the page, above Pen Pressure. The offscreen platform lists no tablet.
-TEST_F(DetectedTabletSection, OpensThePenTabletPageAndAsksForThePenWhileNoTabletIsListed) {
+// Round 5 (2026-12-15), mock 3: Detected Tablet first on the page, above Pen Pressure. The offscreen platform lists no tablet, so
+// only the Tablet Diagnostics button shows (the owner's change: no line asking for the pen).
+TEST_F(DetectedTabletSection, OpensThePenTabletPageWithOnlyTheButtonWhileNoTabletIsListed) {
     auto* page = qobject_cast<QScrollArea*>(dlg->findChild<QStackedWidget*>()->currentWidget())->widget();
     QStringList headings;
     for (const QLabel* label : page->findChildren<QLabel*>())
@@ -174,9 +190,10 @@ TEST_F(DetectedTabletSection, OpensThePenTabletPageAndAsksForThePenWhileNoTablet
             headings << label->text();
     EXPECT_EQ(headings, (QStringList{"Detected Tablet", "Pen Pressure"}));
     EXPECT_FALSE(child<QWidget>("detectedTabletRows")->isVisible());
-    EXPECT_TRUE(child<QLabel>("noTabletHint")->isVisible());
-    EXPECT_EQ(child<QLabel>("noTabletHint")->text(), QStringLiteral("No tablet yet? Bring the pen near it."));
+    EXPECT_TRUE(child<QPushButton>("tabletDiagnosticsButton")->isVisible());
     EXPECT_TRUE(child<QPushButton>("tabletDiagnosticsButton")->isEnabled());
+    for (const QLabel* label : page->findChildren<QLabel*>())
+        EXPECT_FALSE(label->isVisible() && label->text().contains(QLatin1String("Bring the pen"))) << "no line asking for the pen";
 }
 
 // Options is modal to the main window, so Tablet Diagnostics opens over Options, where it takes the mouse.
@@ -209,7 +226,7 @@ TEST_F(DetectedTabletSection, Screenshot) {
     dlg->reject();
 }
 
-// A tablet listed fills the rows and hides the hint; a pen coming near or leaving works it out again from what Qt lists.
+// A tablet listed fills the rows; a pen coming near or leaving works it out again from what Qt lists.
 TEST(DetectedTabletRows, ShowWhatIsListedAndFollowThePen) {
     test::applyTheme();
     OptionsDialog dlg(AppOptions::Values{});
@@ -218,17 +235,14 @@ TEST(DetectedTabletRows, ShowWhatIsListedAndFollowThePen) {
     dlg.show();
     QCoreApplication::processEvents();
     auto* rows = dlg.findChild<QWidget*>(QStringLiteral("detectedTabletRows"));
-    auto* hint = dlg.findChild<QLabel*>(QStringLiteral("noTabletHint"));
-    ASSERT_TRUE(rows && hint);
+    ASSERT_TRUE(rows);
     const auto pen = device(QStringLiteral("wmpointer"), Type::Stylus, Pointer::Pen, Cap::Pressure | Cap::XTilt | Cap::YTilt);
     dlg.showTablet(TabletInput::detectTablet(listOf({pen.get()}), QStringLiteral("windows")));
     EXPECT_FALSE(rows->isHidden());  // hidden or not by the section itself: Options opens on another page
-    EXPECT_TRUE(hint->isHidden());
     EXPECT_EQ(dlg.findChild<QLabel*>(QStringLiteral("detectedTabletName"))->text(), QStringLiteral("Pen tablet"));
     EXPECT_EQ(dlg.findChild<QLabel*>(QStringLiteral("detectedTabletPen"))->text(), QStringLiteral("Pen · pressure, tilt"));
     EXPECT_EQ(dlg.findChild<QLabel*>(QStringLiteral("detectedTabletConnection"))->text(), QStringLiteral("Windows Ink"));
 
     stats.setProximity(true, {});  // the offscreen platform lists no tablet
     EXPECT_TRUE(rows->isHidden());
-    EXPECT_FALSE(hint->isHidden());
 }

@@ -20,6 +20,8 @@ void TabletStats::record(const InputSample& sample, const InputDeviceInfo& devic
 
 void TabletStats::setProximity(bool inProximity, const InputDeviceInfo& device) {
     m_device = device;
+    if (inProximity)
+        m_tablet = device;
     if (m_inProximity == inProximity)
         return;
     m_inProximity = inProximity;

@@ -30,6 +30,8 @@ struct DetectedTablet {
     QString pen;         // the pen and what it can do, or that it hasn't been seen yet
     QString connection;  // the way its input reaches Doodlebold
 };
-DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QString& platformName);
+// `lastUsed` is the pen that last came near (TabletStats::lastTablet()): where several tablets are listed, its own is shown, and
+// the first listed otherwise.
+DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QString& platformName, const InputDeviceInfo& lastUsed = {});
 
 }

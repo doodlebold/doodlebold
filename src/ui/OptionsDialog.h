@@ -78,7 +78,6 @@ private:
     QLabel* m_tabletName = nullptr;
     QLabel* m_tabletPen = nullptr;
     QLabel* m_tabletConnection = nullptr;
-    QLabel* m_noTablet = nullptr;
     QPushButton* m_tabletDiagnostics = nullptr;
     TabletStats* m_tabletStats = nullptr;
     QSpinBox* m_minimumPressure = nullptr;

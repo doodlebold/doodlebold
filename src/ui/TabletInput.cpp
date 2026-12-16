@@ -107,6 +107,15 @@ QString tabletName(const QList<const QPointingDevice*>& listed, const QPointingD
     return tr("Pen tablet");
 }
 
+// Whether `dev` is the device TabletStats described: its name, kind and serial alike (a default description is none).
+bool isTheOne(const QPointingDevice* dev, const InputDeviceInfo& info) {
+    if (info.type.isEmpty())
+        return false;
+    const InputDeviceInfo listed = describe(dev);
+    return listed.name == info.name && listed.type == info.type && listed.pointerType == info.pointerType &&
+           listed.uniqueId == info.uniqueId;
+}
+
 QString penKind(const QPointingDevice* pen) {
     if (pen->type() == QInputDevice::DeviceType::Puck || pen->pointerType() == QPointingDevice::PointerType::Cursor)
         return tr("Tablet mouse");
@@ -135,7 +144,7 @@ QString connection(const QString& platformName, const QPointingDevice* pen) {
     if (platformName.startsWith(QLatin1String("wayland")))
         return tr("Wayland tablet input");
     if (platformName == QLatin1String("xcb"))
-        return tr("X11 input (XInput 2)");
+        return tr("X11 XInput");
     if (platformName == QLatin1String("windows"))
         return pen && pen->name() == QLatin1String("wintab") ? tr("Wintab") : tr("Windows Ink");
     if (platformName == QLatin1String("cocoa"))
@@ -224,7 +233,7 @@ InputDeviceInfo describe(const QPointingDevice* dev) {
     return info;
 }
 
-DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QString& platformName) {
+DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QString& platformName, const InputDeviceInfo& lastUsed) {
     QList<const QPointingDevice*> listed;
     for (const QInputDevice* dev : devices)
         if (const auto* pointing = qobject_cast<const QPointingDevice*>(dev); pointing && isOnATablet(dev))
@@ -242,8 +251,12 @@ DetectedTablet detectTablet(const QList<const QInputDevice*>& devices, const QSt
         if (!mouse && isATabletMouse(dev))
             mouse = dev;
     }
-    // The pen, else a pen used only by its eraser end so far, else a tablet mouse.
+    // The pen that last came near, else the pen, else a pen used only by its eraser end so far, else a tablet mouse.
     const QPointingDevice* shown = pen ? pen : eraser ? eraser : mouse;
+    for (const QPointingDevice* dev : listed)
+        if (isTheOne(dev, lastUsed) &&
+            (isAPenTip(dev) || isATabletMouse(dev) || dev->pointerType() == QPointingDevice::PointerType::Eraser))
+            shown = dev;
     DetectedTablet found;
     found.tablet = tabletName(listed, shown);
     found.pen = shown ? penAbilities(shown, eraser != nullptr) : tr("Not seen yet: bring it near the tablet");
