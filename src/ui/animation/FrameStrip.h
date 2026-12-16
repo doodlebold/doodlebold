@@ -110,21 +110,22 @@ public:
     std::vector<Cell> selectedCells() const;
     void selectFrames(const std::vector<int>& frames);  // of the current track
     void selectAllFrames();
-    // The current frame alone selected, as it always is, but not picked: the others let go (a click on a clip, a tool used on the
-    // canvas).
+    // The current frame alone selected, as it always is, but not picked: the others let go (a click on a clip, a press anywhere
+    // but the timeline).
     void unpickFrames();
     // Whether the timeline was used last: a press of the mouse, pen or a finger in `scope` (the timeline), or Ctrl+A there, since
     // the last one anywhere else. Then Delete is the timeline's, even when the canvas has taken the keyboard since. Presses
     // in a menu or dialog leave it as it was: they belong to what opened them. Hiding the timeline or showing another canvas
-    // ends it.
+    // ends it. A press anywhere else also ends several selected frames, but in keepSeveralFramesOn's widgets.
     bool selectionActive() const { return m_selectionActive; }
     // Frames chosen for the keys: the timeline was used last and no clip is selected. Then Ctrl+C, Ctrl+X and Ctrl+V copy, cut
     // and paste the selected frames (Del deletes them), and they show it: their borders dashed and moving, as the canvas's
     // marching ants, and the Layers panel's current layer greyed (framesChosenChanged).
     bool framesChosen() const { return m_selectionActive && m_selectedSounds.empty(); }
     void setSelectionScope(QWidget* scope) { m_scope = scope; }
-    // A press in `w` leaves several chosen frames as they are, as a press in a menu does: the Layers panel, greyed then, so that
-    // its press doesn't ungrey it on the way (decided 2026-12-15). With one frame chosen it counts as anywhere else.
+    // A press in `w` leaves several chosen frames as they are, as a press in a menu does: the Navigator, and the Layers panel,
+    // greyed then, so that its press doesn't ungrey it on the way (decided 2026-12-15). With one frame chosen it counts as
+    // anywhere else.
     void keepSeveralFramesOn(QWidget* w) { m_keepers << w; }
     // The selected sound clips' ids, in the order of the clips; empty for none.
     std::vector<int> selectedSounds() const;

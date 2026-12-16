@@ -1588,17 +1588,19 @@ TEST_F(TimelineUiTest, DeleteActsOnWhatWasUsedLast) {
     paintFrames();
 
     // A press on the timeline's buttons, which don't take the keyboard, is using it: it has the keyboard again, and keeps
-    // Delete when the canvas takes the keyboard as the pointer passes over it.
+    // Delete when the canvas takes the keyboard as the pointer passes over it. The press elsewhere before it ended the two frames
+    // (round 5): the one the canvas shows is left, and goes.
     chooseFrames01();
     click(window->statusBar(), QPoint(10, 10));
     EXPECT_FALSE(strip()->selectionActive());
+    EXPECT_EQ(strip()->selectedFrames(), std::vector<int>{1});
     canvas->setFocus();
     use(panel(), "timelineZoomIn");
     EXPECT_TRUE(strip()->selectionActive());
     EXPECT_EQ(window->focusWidget(), strip());
     canvas->setFocus();
     del();
-    EXPECT_EQ(doc->frameCount(), 1);
+    EXPECT_EQ(doc->frameCount(), 2);
     ASSERT_TRUE(doc->undo());
 
     // A dialog belongs to what opened it: a press there leaves Delete where it was.

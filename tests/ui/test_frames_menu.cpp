@@ -37,6 +37,7 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
+#include <QToolBar>
 #include <QTreeView>
 #include <QUndoStack>
 
@@ -455,6 +456,51 @@ TEST_F(FramesMenuTest, ClicksOnTheGreyedLayersPanelDoNothing) {
     click(tree->viewport(), tree->visualRect(tree->currentIndex()).center());
     settle();
     EXPECT_FALSE(strip()->framesChosen());
+}
+
+// Round 5, item 5: with several frames selected, a press on the tools panel, the color panel, a bar or the canvas ends the
+// selection: the frame the canvas shows is left, drawn with the solid outline, and the window's menus are one frame's again. A
+// press on the Navigator, the Layers panel, the menu bar or in the timeline keeps them.
+TEST_F(FramesMenuTest, APressElsewhereEndsSeveralSelectedFrames) {
+    showTimeline();
+    frames(5);
+    const auto ended = [&](QWidget* w, const char* where) {
+        select(1, 3);
+        ASSERT_EQ(strip()->selectedCells().size(), 3u) << where;
+        const int shown = doc->currentFrame();
+        click(w, QPoint(test::px(4), test::px(4)));
+        settle();
+        EXPECT_EQ(window->animation()->panel()->selectedFrames(), std::vector<int>{shown}) << where;
+        EXPECT_EQ(strip()->selectedCells().size(), 1u) << where;
+        EXPECT_FALSE(strip()->framesChosen()) << where;
+        EXPECT_EQ(top("Layer")->text(), QStringLiteral("Layer")) << where;
+        EXPECT_EQ(doc->currentFrame(), shown) << where;
+    };
+    const auto kept = [&](QWidget* w, QPoint at, const char* where) {
+        select(1, 3);
+        click(w, at);
+        settle();
+        EXPECT_EQ(strip()->selectedCells().size(), 3u) << where;
+        EXPECT_TRUE(strip()->framesChosen()) << where;
+        EXPECT_EQ(top("Layer")->text(), QStringLiteral("Frames")) << where;
+    };
+    ended(window->findChild<QWidget*>(QStringLiteral("toolsDock")), "the tools panel");
+    ended(window->findChild<QWidget*>(QStringLiteral("colorDock")), "the color panel");
+    ended(window->statusBar(), "the status bar");
+    ended(window->findChild<QToolBar*>(), "the quick bar");
+    ended(window->tabs()->currentCanvas(), "the canvas");
+    QWidget* navigator = window->findChild<QWidget*>(QStringLiteral("navigatorDock"));
+    kept(navigator, navigator->rect().center(), "the Navigator");
+    QWidget* layers = window->findChild<QWidget*>(QStringLiteral("layersDock"));
+    kept(layers, layers->rect().center(), "the Layers panel");
+    auto* duration = window->animation()->panel()->findChild<QLabel*>(QStringLiteral("timelineDuration"));
+    kept(duration, duration->rect().center(), "a label in the timeline");
+    select(1, 3);
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(window->animation()->panel()->grab(), QStringLiteral("round5_frames_chosen")));
+    click(window->statusBar(), QPoint(test::px(4), test::px(4)));
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(window->animation()->panel()->grab(), QStringLiteral("round5_frames_ended")));
 }
 
 // Frames › Bulk Change … opens the dialog on the selected frames' layers.
@@ -1035,7 +1081,7 @@ TEST_F(FramesMenuTest, DuplicateAndDeleteFrameActOnTheSelectedFramesWhenSeveral)
     ASSERT_TRUE(doc->undo());
     ASSERT_EQ(count(0), 4);
 
-    // The frames still selected but the timeline not used last: the frame at the playhead alone, as before.
+    // After a press elsewhere, which ends the several frames (round 5): the frame at the playhead alone, as before.
     pick();
     click(window->statusBar(), QPoint(10, 10));
     settle();

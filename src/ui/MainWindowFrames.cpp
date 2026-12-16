@@ -442,19 +442,15 @@ bool MainWindow::duplicatesFrames(QObject* watched, QEvent* e) {
     return true;
 }
 
-// Decided 2026-12-15: using a tool on the canvas ends the several frames and keeps the one it shows; a key on the canvas that
-// would change its current layer or selection (Ctrl or Alt with an arrow, an arrow with Move) does nothing while the frames are
-// still selected, as the Layers panel is greyed then.
+// Decided 2026-12-15: a key on the canvas that would change its current layer or selection (Ctrl or Alt with an arrow, an arrow
+// with Move) does nothing while several frames are selected, as the Layers panel is greyed then. (Using a tool on the canvas ends
+// the several frames, as a press anywhere but the timeline does: FrameStrip::noteUse.)
 bool MainWindow::canvasWithSeveralFrames(QObject* watched, QEvent* e) {
     const auto* w = qobject_cast<const QWidget*>(watched);
     const bool onCanvas = w && (qobject_cast<const CanvasView*>(w) || qobject_cast<const CanvasView*>(w->parentWidget()));
     if (!onCanvas || !m_animation || !m_animation->timelineShown())
         return false;
-    const QEvent::Type type = e->type();
-    const bool press = type == QEvent::MouseButtonPress || type == QEvent::TabletPress || type == QEvent::TouchBegin;
-    if (press && m_animation->panel()->strip()->selectedCells().size() > 1)
-        m_animation->panel()->strip()->unpickFrames();
-    if (type != QEvent::KeyPress || !severalFramesSelected())
+    if (e->type() != QEvent::KeyPress || !severalFramesSelected())
         return false;
     const auto* key = static_cast<const QKeyEvent*>(e);
     const bool arrow = key->key() == Qt::Key_Left || key->key() == Qt::Key_Right || key->key() == Qt::Key_Up || key->key() == Qt::Key_Down;

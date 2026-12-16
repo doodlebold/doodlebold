@@ -239,6 +239,8 @@ bool FrameStrip::eventFilter(QObject* watched, QEvent* event) {
 // timeline). A press anywhere in the timeline gives it the keyboard too, for Space and Delete,
 // as its buttons don't take it. A press counts where it lands: one a widget doesn't take (a greyed one, a label) is handed on to
 // its parents, out to the window, and those don't count again.
+// Several frames selected end with a press anywhere else (the tools, the canvas, a bar): the frame the canvas shows is left, its
+// outline solid (decided 2026-12-15).
 void FrameStrip::noteUse(QWidget* w, QPointF at) {
     const bool handedOn = m_pressedWidget && at == m_pressedAt && w->isAncestorOf(m_pressedWidget);
     m_pressedWidget = w;
@@ -248,7 +250,10 @@ void FrameStrip::noteUse(QWidget* w, QPointF at) {
                       std::ranges::any_of(m_keepers, [w](const QPointer<QWidget>& k) { return k && (k == w || k->isAncestorOf(w)); });
     if (handedOn || !isVisible() || inMenuOrDialog(w) || kept)
         return;
-    setSelectionActive(w == scope || scope->isAncestorOf(w));
+    const bool inTimeline = w == scope || scope->isAncestorOf(w);
+    if (!inTimeline && m_selected.size() > 1)
+        unpickFrames();
+    setSelectionActive(inTimeline);
     // A part of the timeline that takes the keyboard itself (the track rows, for Del on their tracks) keeps it.
     const bool takesKeys = w != this && (w->focusPolicy() & Qt::ClickFocus);
     if (m_selectionActive && !takesKeys && QApplication::focusWidget() != this && !scope->isAncestorOf(QApplication::focusWidget()))
