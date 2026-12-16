@@ -34,7 +34,8 @@ bool passesTheWheelOn(const QWidget* widget) {
         return false;
     if (inADialog(widget) || qobject_cast<const QComboBox*>(widget))
         return true;
-    return !widget->hasFocus();
+    // A value bar keeps this rule outside dialogs in its own wheel handler, which leaves the wheel ignored for what's around it.
+    return !qobject_cast<const ValueBar*>(widget) && !widget->hasFocus();
 }
 
 QWidget* widgetOf(const QWindow* window) {
