@@ -835,6 +835,28 @@ TEST_F(FrameStoreTest, SavingOverTheOpenFileKeepsEveryFrameTheUndoStepsHoldToo) 
     EXPECT_FALSE(back->damaged());
 }
 
+// The same, with the file opened by a name in other letter case: on Windows that is the same file, so the save over it must still
+// read in the frames only the undo steps hold before replacing it.
+TEST_F(FrameStoreTest, SavingOverTheOpenFileOpenedByAnotherCaseKeepsTheUndoStepsFrames) {
+    Document original(kCanvas, Qt::white);
+    pictureAnimation(original, 4, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("case.doodle"));
+    const QString otherCase = m_root.filePath(QStringLiteral("CASE.DOODLE"));
+    ASSERT_TRUE(io::saveFile(original.content(), path, DoodleFormat()));
+    if (!QFileInfo::exists(otherCase))
+        GTEST_SKIP() << "file names differ by letter case here";
+    auto loaded = io::loadFile(otherCase);
+    ASSERT_TRUE(loaded);
+    Document doc(std::move(loaded.value().content));
+    ASSERT_TRUE(doc.deleteFrames({3}));  // only the undo step holds it now, never read
+    ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));  // over the file it waits in, by its other name
+    ASSERT_TRUE(doc.undo());
+    const FrameHandle& back = doc.animation().track()->frames[3].layers;
+    ASSERT_TRUE(back);
+    EXPECT_TRUE(sameTiles(back->read()->front().pixels, framePixels(original.content(), 3)));
+    EXPECT_FALSE(back->damaged());
+}
+
 // A Save while a stroke paints reads the frames waiting in the file, on the thread that will end the stroke: it mustn't wait for
 // the store's writer, which waits for that stroke's end.
 TEST_F(FrameStoreTest, SavingDuringAStrokeNeverWaitsForItsEnd) {
