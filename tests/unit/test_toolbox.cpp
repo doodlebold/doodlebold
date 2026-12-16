@@ -25,6 +25,10 @@ namespace {
 constexpr SlotRef kPencil{0, 0}, kBrush{0, 1}, kWater{0, 2}, kMarker{0, 3}, kEraser{0, 4}, kBucket{0, 5}, kPixelPen{0, 7}, kClone{0, 8},
     kBlur{0, 9}, kFirstEmpty{0, 10};
 constexpr int kBasicTools = 10;
+// The nth empty cell after the default tools.
+constexpr SlotRef spare(int n) {
+    return {0, kFirstEmpty.index + n};
+}
 
 class ToolBoxTest : public testing::Test {
 protected:
@@ -53,14 +57,12 @@ std::vector<QString> names(const ToolBox& t, int group) {
 
 }
 
-TEST_F(ToolBoxTest, DefaultSetHasBasicAndCustomGroups) {
-    ASSERT_EQ(tools.groupCount(), 2);
+TEST_F(ToolBoxTest, DefaultSetIsOneBasicGroup) {
+    ASSERT_EQ(tools.groupCount(), 1);
     EXPECT_EQ(tools.group(0).name, "Basic");
-    EXPECT_EQ(tools.group(1).name, "Custom");
     EXPECT_EQ(names(tools, 0), (std::vector<QString>{"Pencil", "Brush", "Water Color", "Marker", "Eraser", "Bucket", "Smudge",
                                                      "Pixel Art Pen", "Clone Stamp", "Blur"}));
     EXPECT_EQ(tools.slot(kBucket)->type(), ToolType::Bucket);
-    EXPECT_TRUE(names(tools, 1).empty());
     EXPECT_EQ(tools.currentSlot(), kPencil);
     EXPECT_EQ(tools.settings(), defaultSettings(ToolType::Pencil));
     EXPECT_EQ(tools.color(), QColor(Qt::black));
@@ -72,9 +74,9 @@ TEST_F(ToolBoxTest, TrayHasAnEmptyCell) {
         EXPECT_FALSE(tools.group(g).cells.back().has_value());
     }
     for (int i = 0; i < 8; ++i)
-        ASSERT_TRUE(tools.createSlot({1, i}, ToolType::Pencil).ok());
-    EXPECT_GE(tools.group(1).cells.size(), 12u);
-    EXPECT_FALSE(tools.group(1).cells.back().has_value());
+        ASSERT_TRUE(tools.createSlot(spare(i), ToolType::Pencil).ok());
+    EXPECT_GE(tools.group(0).cells.size(), std::size_t(spare(8).index));
+    EXPECT_FALSE(tools.group(0).cells.back().has_value());
 }
 
 TEST_F(ToolBoxTest, SettingsEditsGoToTheCurrentSlotOnly) {
@@ -111,13 +113,13 @@ TEST_F(ToolBoxTest, SelectingASlotSwitchesTheSettings) {
 }
 
 TEST_F(ToolBoxTest, ToolKeyCyclesThroughToolsOfItsType) {
-    ASSERT_TRUE(tools.createSlot({1, 0}, ToolType::Pencil).ok());
+    ASSERT_TRUE(tools.createSlot(spare(0), ToolType::Pencil).ok());
     EXPECT_TRUE(tools.selectToolOfType(ToolType::Eraser));
     EXPECT_EQ(tools.currentSlot(), kEraser);
     EXPECT_TRUE(tools.selectToolOfType(ToolType::Pencil));
     EXPECT_EQ(tools.currentSlot(), kPencil);
     EXPECT_TRUE(tools.selectToolOfType(ToolType::Pencil));
-    EXPECT_EQ(tools.currentSlot(), (SlotRef{1, 0}));
+    EXPECT_EQ(tools.currentSlot(), spare(0));
     EXPECT_TRUE(tools.selectToolOfType(ToolType::Pencil));
     EXPECT_EQ(tools.currentSlot(), kPencil);
 }
@@ -141,13 +143,14 @@ TEST_F(ToolBoxTest, KeyWithoutToolIsNoOp) {
 }
 
 TEST_F(ToolBoxTest, CreateFillsOnlyEmptyCells) {
-    const auto made = tools.createSlot({1, 2}, ToolType::Marker);
+    const auto made = tools.createSlot(spare(2), ToolType::Marker);
     ASSERT_TRUE(made.ok());
-    EXPECT_EQ(made.value(), (SlotRef{1, 2}));
-    EXPECT_EQ(tools.slot({1, 2})->name, "Marker");
-    EXPECT_EQ(tools.slot({1, 2})->settings, defaultSettings(ToolType::Marker));
-    EXPECT_EQ(tools.createSlot({1, 2}, ToolType::Pencil).error(), ToolBoxError::SlotOccupied);
-    EXPECT_EQ(tools.createSlot({1, 99}, ToolType::Pencil).error(), ToolBoxError::NoSuchSlot);
+    EXPECT_EQ(made.value(), spare(2));
+    EXPECT_EQ(tools.slot(spare(2))->name, "Marker");
+    EXPECT_EQ(tools.slot(spare(2))->settings, defaultSettings(ToolType::Marker));
+    EXPECT_EQ(tools.createSlot(spare(2), ToolType::Pencil).error(), ToolBoxError::SlotOccupied);
+    EXPECT_EQ(tools.createSlot({0, 99}, ToolType::Pencil).error(), ToolBoxError::NoSuchSlot);
+    EXPECT_EQ(tools.createSlot({1, 0}, ToolType::Pencil).error(), ToolBoxError::NoSuchSlot);
     EXPECT_EQ(tools.createSlot({-1, 0}, ToolType::Pencil).error(), ToolBoxError::NoSuchSlot);
 }
 
@@ -155,7 +158,7 @@ TEST_F(ToolBoxTest, CreateEveryM3ToolType) {
     int cell = 0;
     for (ToolType t : {ToolType::Pencil, ToolType::Eraser, ToolType::Brush, ToolType::WaterColor, ToolType::Marker, ToolType::Blur,
                        ToolType::Smudge, ToolType::PixelArtPen}) {
-        const auto made = tools.createSlot({1, cell++}, t);
+        const auto made = tools.createSlot(spare(cell++), t);
         ASSERT_TRUE(made.ok());
         EXPECT_EQ(tools.slot(made.value())->type(), t);
     }
@@ -207,11 +210,11 @@ TEST_F(ToolBoxTest, TheLastToolCannotBeDeleted) {
     EXPECT_EQ(tools.deleteSlot({0, 3}).error(), ToolBoxError::SlotEmpty);
 }
 
-TEST_F(ToolBoxTest, DeleteFallsBackToAnotherGroup) {
-    ASSERT_TRUE(tools.createSlot({1, 0}, ToolType::Smudge).ok());
+TEST_F(ToolBoxTest, DeleteFallsBackToAnotherTool) {
+    ASSERT_TRUE(tools.createSlot(spare(0), ToolType::Smudge).ok());
     for (int i = 0; i < kBasicTools; ++i)
         ASSERT_TRUE(tools.deleteSlot({0, i}).ok());
-    EXPECT_EQ(tools.currentSlot(), (SlotRef{1, 0}));
+    EXPECT_EQ(tools.currentSlot(), spare(0));
 }
 
 TEST_F(ToolBoxTest, Rename) {
@@ -241,10 +244,10 @@ TEST_F(ToolBoxTest, InitializeKeepsTheName) {
 
 TEST_F(ToolBoxTest, MoveToEmptyCellAndSwap) {
     ASSERT_TRUE(tools.selectSlot(kWater).ok());
-    ASSERT_TRUE(tools.moveSlot(kWater, {1, 3}).ok());
+    ASSERT_TRUE(tools.moveSlot(kWater, spare(3)).ok());
     EXPECT_EQ(tools.slot(kWater), nullptr);
-    EXPECT_EQ(tools.slot({1, 3})->type(), ToolType::WaterColor);
-    EXPECT_EQ(tools.currentSlot(), (SlotRef{1, 3}));
+    EXPECT_EQ(tools.slot(spare(3))->type(), ToolType::WaterColor);
+    EXPECT_EQ(tools.currentSlot(), spare(3));
     EXPECT_EQ(tools.settings().tool, ToolType::WaterColor);
 
     ASSERT_TRUE(tools.moveSlot(kPencil, kBrush).ok());
@@ -331,26 +334,62 @@ TEST_F(ToolBoxTest, ModifiedFollowsEveryChange) {
 TEST_F(ToolBoxTest, SetStateRepairsWhatIsWrong) {
     ToolBoxState bad;
     tools.setState(bad);
-    EXPECT_EQ(tools.groupCount(), 2);
+    EXPECT_EQ(tools.groupCount(), 1);
     EXPECT_EQ(names(tools, 0).size(), std::size_t(kBasicTools));
 
     ToolBoxState s = defaultToolBoxState();
     s.current = kFirstEmpty;
+    s.groups[0].name = "";
     s.groups[0].cells[1]->settings.size = 999999;
     s.groups[0].cells[2]->name = "  ";
-    s.groups[1].name = "";
-    s.groups[1].cells.clear();
+    s.groups[0].cells.resize(std::size_t(kBasicTools));
     tools.setState(s);
     EXPECT_EQ(tools.currentSlot(), kPencil);
     EXPECT_EQ(tools.slot(kBrush)->settings.size, BrushSettings::kMaxSize);
     EXPECT_EQ(tools.slot(kWater)->name, "Water Color");
-    EXPECT_FALSE(tools.group(1).name.isEmpty());
-    EXPECT_GE(tools.group(1).cells.size(), std::size_t(2 * ToolBox::kColumns));
+    EXPECT_FALSE(tools.group(0).name.isEmpty());
+    EXPECT_FALSE(tools.group(0).cells.back().has_value()) << "a spare cell after the tools";
+}
+
+// Feedback (round 6): "Any existing Custom tools, move them to the end of the Basic tools". A tray saved with two groups opens as
+// one: the later group's tools after the first's last tool, in order, keeping their settings, names and keys.
+TEST_F(ToolBoxTest, LaterGroupsMergeIntoTheFirst) {
+    ToolBoxState s = defaultToolBoxState();
+    ToolGroup custom{"Custom", std::vector<std::optional<ToolSlot>>(std::size_t(2 * ToolBox::kColumns))};
+    BrushSettings inks = defaultSettings(ToolType::Marker);
+    inks.size = 42;
+    custom.cells[1] = ToolSlot{"Inks", inks, defaultSettings(ToolType::Marker), "K"};
+    custom.cells[4] = ToolSlot{"Sketch", defaultSettings(ToolType::Pencil), std::nullopt, {}};
+    s.groups.push_back(custom);
+    s.current = {1, 4};
+    tools.setState(s);
+
+    ASSERT_EQ(tools.groupCount(), 1);
+    EXPECT_EQ(tools.group(0).name, "Basic");
+    const ToolBoxState defaults = defaultToolBoxState();
+    std::vector<QString> expected;
+    for (const auto& cell : defaults.groups[0].cells)
+        if (cell)
+            expected.push_back(cell->name);
+    expected.insert(expected.end(), {"Inks", "Sketch"});
+    EXPECT_EQ(names(tools, 0), expected);
+    EXPECT_EQ(tools.slot(spare(0))->settings.size, 42);
+    EXPECT_TRUE(tools.slot(spare(0))->reserved.has_value());
+    EXPECT_EQ(tools.slot(spare(0))->key, "K");
+    EXPECT_EQ(tools.currentSlot(), spare(1)) << "the current tool follows its own";
+    EXPECT_FALSE(tools.group(0).cells.back().has_value()) << "a spare cell after the tools";
+    const auto saved = toolBoxStateFromJson(toJson(tools.state()));
+    ASSERT_TRUE(saved.ok());
+    EXPECT_EQ(saved.value().groups.size(), 1u) << "saved as one group";
+
+    s.current = spare(1);  // an empty cell of the first group, where a moved tool lands
+    tools.setState(s);
+    EXPECT_EQ(tools.currentSlot(), kPencil) << "an empty current cell falls back to the first tool, not to a moved one";
 }
 
 TEST_F(ToolBoxTest, JsonRoundTripKeepsEverything) {
-    ASSERT_TRUE(tools.createSlot({1, 1}, ToolType::Marker).ok());
-    ASSERT_TRUE(tools.renameSlot({1, 1}, "Inks").ok());
+    ASSERT_TRUE(tools.createSlot(spare(1), ToolType::Marker).ok());
+    ASSERT_TRUE(tools.renameSlot(spare(1), "Inks").ok());
     ASSERT_TRUE(tools.selectSlot(kBrush).ok());
     BrushSettings s = tools.settings();
     s.size = 4321, s.minSize = 12, s.pressureDensity = true;

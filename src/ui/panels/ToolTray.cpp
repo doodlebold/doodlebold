@@ -20,7 +20,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollArea>
-#include <QTabBar>
 #include <QToolTip>
 #include <QVBoxLayout>
 
@@ -42,7 +41,6 @@ constexpr ToolType kCreatable[] = {ToolType::Pencil,       ToolType::Brush,     
                                    ToolType::SelectionPen, ToolType::SelectionEraser, ToolType::PixelArtPen, ToolType::Clone};
 
 constexpr Theme::Px kCellGap = Theme::kSpace1;
-constexpr Theme::Px kSectionGap = Theme::compact::kSectionGap;
 constexpr Theme::Px kPadY = Theme::kSpace1;        // a cell's padding over its icon and under its name
 constexpr Theme::Px kPadX = Theme::kSpace1;        // between a cell's sides and its name
 constexpr Theme::Px kIconGap = Theme::kSpaceHair;  // between the icon and the name under it
@@ -265,11 +263,6 @@ private:
 };
 
 ToolTray::ToolTray(ToolBox* tools, QWidget* parent) : QWidget(parent), m_tools(tools) {
-    m_tabs = new QTabBar(this);
-    m_tabs->setObjectName(QStringLiteral("toolGroupTabs"));
-    m_tabs->setExpanding(true);
-    m_tabs->setDrawBase(false);
-    m_tabs->setAttribute(Qt::WA_StyledBackground);
     m_grid = new ToolGrid(tools, this);
     m_scroll = new QScrollArea(this);
     m_scroll->setObjectName(QStringLiteral("toolGridScroll"));
@@ -280,40 +273,18 @@ ToolTray::ToolTray(ToolBox* tools, QWidget* parent) : QWidget(parent), m_tools(t
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(kSectionGap);
-    layout->addWidget(m_tabs);
     layout->addWidget(m_scroll);
 
     m_visibleRows = std::clamp(AppOptions::settings().value(kVisibleRowsKey, kVisibleRows).toInt(), 1, kMostVisibleRows);
-    m_group = std::clamp(tools->currentSlot().group, 0, tools->groupCount() - 1);
-    syncTabs();
     refreshGrid();
 
-    connect(m_tabs, &QTabBar::currentChanged, this, [this](int g) {
-        if (!m_syncing)
-            setGroup(g);
-    });
-    connect(tools, &ToolBox::layoutChanged, this, [this] {
-        m_group = std::clamp(m_group, 0, m_tools->groupCount() - 1);
-        syncTabs();
-        refreshGrid();
-    });
+    connect(tools, &ToolBox::layoutChanged, this, &ToolTray::refreshGrid);
     connect(tools, &ToolBox::currentSlotChanged, this, [this] {
-        setGroup(m_tools->currentSlot().group);
         m_grid->update();
         showCurrentCell();
     });
     // The current tool is not highlighted while a fixed tool is active.
     connect(tools, &ToolBox::activeToolChanged, m_grid, qOverload<>(&QWidget::update));
-}
-
-void ToolTray::setGroup(int group) {
-    group = std::clamp(group, 0, m_tools->groupCount() - 1);
-    if (group == m_group)
-        return;
-    m_group = group;
-    syncTabs();
-    refreshGrid();
 }
 
 void ToolTray::setVisibleRows(int rows) {
@@ -344,23 +315,10 @@ void ToolTray::refreshGrid() {
 
 void ToolTray::showCurrentCell() {
     const SlotRef current = m_tools->currentSlot();
-    if (current.group != m_group)
+    if (current.group != group())
         return;
     const QRect cell = m_grid->cellRect(current.index);
     m_scroll->ensureVisible(cell.center().x(), cell.center().y(), 0, cell.height() / 2);
-}
-
-void ToolTray::syncTabs() {
-    m_syncing = true;
-    const int n = m_tools->groupCount();
-    while (m_tabs->count() > n)
-        m_tabs->removeTab(m_tabs->count() - 1);
-    while (m_tabs->count() < n)
-        m_tabs->addTab(QString());
-    for (int g = 0; g < n; ++g)
-        m_tabs->setTabText(g, m_tools->group(g).name);
-    m_tabs->setCurrentIndex(m_group);
-    m_syncing = false;
 }
 
 QRect ToolTray::cellRect(int index) const {
@@ -372,7 +330,7 @@ int ToolTray::cellAt(const QPoint& pos) const {
 }
 
 void ToolTray::moveSlotTo(SlotRef from, int cell) {
-    report(m_tools->moveSlot(from, {m_group, cell}));
+    report(m_tools->moveSlot(from, {group(), cell}));
 }
 
 void ToolTray::report(const ToolResult<>& result) {
@@ -391,7 +349,7 @@ void ToolTray::rename(SlotRef ref) {
 }
 
 QMenu* ToolTray::createContextMenu(int cell) {
-    const SlotRef ref{m_group, cell};
+    const SlotRef ref{group(), cell};
     auto* menu = new QMenu(this);
     if (!m_tools->slot(ref)) {
         menu->addAction(tr("Create Tool"))->setEnabled(false);

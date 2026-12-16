@@ -7,7 +7,6 @@
 
 class QMenu;
 class QScrollArea;
-class QTabBar;
 
 namespace doodlebold {
 
@@ -18,8 +17,8 @@ class ToolTray : public QWidget {
 public:
     explicit ToolTray(ToolBox* tools, QWidget* parent = nullptr);
 
-    int group() const { return m_group; }
-    void setGroup(int group);
+    // The tool box's one group (the tray had a tab for each before 2026-12-16; ToolBox::setState merges a saved tray's groups).
+    int group() const { return 0; }
 
     QRect cellRect(int index) const;
     int cellAt(const QPoint& pos) const;
@@ -28,7 +27,6 @@ public:
 
     QMenu* createContextMenu(int cell);
 
-    QTabBar* tabBar() const { return m_tabs; }
     // How many rows of tools show at once; the rest scroll. The user sets it with the handle under the tray, and it is
     // remembered. A group with fewer rows shows them all.
     static constexpr int kVisibleRows = 3;
@@ -42,19 +40,15 @@ signals:
     void refused(const QString& message);
 
 private:
-    void syncTabs();
     void refreshGrid();
     void showCurrentCell();
     void report(const ToolResult<>& result);
     void rename(SlotRef ref);
 
     QPointer<ToolBox> m_tools;
-    QTabBar* m_tabs = nullptr;
     ToolGrid* m_grid = nullptr;
     QScrollArea* m_scroll = nullptr;
-    int m_group = 0;
     int m_visibleRows = kVisibleRows;
-    bool m_syncing = false;
 
     friend class ToolGrid;
 };

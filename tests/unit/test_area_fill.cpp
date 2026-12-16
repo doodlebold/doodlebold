@@ -455,9 +455,10 @@ TEST(TrayKeys, KeyStaysWithItsTool) {
     ToolBox tools;
     ASSERT_TRUE(tools.setSlotKey({0, 3}, QStringLiteral("Ctrl+K")).ok());
     ASSERT_TRUE(tools.renameSlot({0, 3}, QStringLiteral("Inky")).ok());
-    ASSERT_TRUE(tools.moveSlot({0, 3}, {1, 0}).ok());
-    EXPECT_EQ(tools.slot({1, 0})->key, QStringLiteral("Ctrl+K"));
-    const auto copy = tools.duplicateSlot({1, 0});
+    const SlotRef spare{0, int(tools.group(0).cells.size()) - 1};  // the tray always ends in an empty cell
+    ASSERT_TRUE(tools.moveSlot({0, 3}, spare).ok());
+    EXPECT_EQ(tools.slot(spare)->key, QStringLiteral("Ctrl+K"));
+    const auto copy = tools.duplicateSlot(spare);
     ASSERT_TRUE(copy.ok());
     EXPECT_TRUE(tools.slot(copy.value())->key.isEmpty()) << "a key picks one tool";
     EXPECT_EQ(tools.setSlotKey({0, 3}, QStringLiteral("K")).error(), ToolBoxError::SlotEmpty);
@@ -474,7 +475,7 @@ KeyTable sampleTable() {
                       QStringLiteral("Full Screen"),
                       {k("F11"), k("Shift+Tab")},
                       {k("F11"), k("Shift+Tab")}},
-                     {trayRowId(0, 2), QStringLiteral("Tray: Basic"), QStringLiteral("Water Color"), {}, {}}});
+                     {trayRowId(0, 2), QStringLiteral("Tray"), QStringLiteral("Water Color"), {}, {}}});
 }
 
 }

@@ -94,9 +94,7 @@ ToolBoxState defaultToolBoxState() {
                        ToolType::Smudge, ToolType::PixelArtPen, ToolType::Clone, ToolType::Blur})
         basic.cells.emplace_back(makeSlot(t));
     normalizeGroup(basic);
-    ToolGroup custom{tr("Custom"), {}};
-    normalizeGroup(custom);
-    s.groups = {std::move(basic), std::move(custom)};
+    s.groups = {std::move(basic)};
     s.current = {0, 0};
     return s;
 }
@@ -126,6 +124,26 @@ SlotRef cellAfterLastTool(ToolBoxState& s, int group) {
     if (last + 1 >= int(cells.size()))
         cells.resize(std::size_t(last + 2));
     return {group, last + 1};
+}
+
+// The tray has one group: every later group's tools go after the first group's last tool, in order, with their settings, names
+// and keys, and the current tool follows its own. Normalizing leaves the spare cells after them.
+void mergeGroups(ToolBoxState& s) {
+    if (s.groups.size() < 2)
+        return;
+    auto& cells = s.groups.front().cells;
+    const auto last = std::ranges::find_if(cells.rbegin(), cells.rend(), [](const auto& cell) { return cell.has_value(); });
+    cells.erase(last.base(), cells.end());
+    if (s.current.group == 0 && s.current.index >= int(cells.size()))
+        s.current = {-1, -1};  // an empty cell, where a moved tool will go: setState picks the first tool, as for any empty cell
+    for (int g = 1; g < int(s.groups.size()); ++g)
+        for (int i = 0; i < int(s.groups[std::size_t(g)].cells.size()); ++i)
+            if (auto& cell = s.groups[std::size_t(g)].cells[std::size_t(i)]) {
+                if (s.current == SlotRef{g, i})
+                    s.current = {0, int(cells.size())};
+                cells.push_back(std::move(cell));
+            }
+    s.groups.resize(1);
 }
 
 // Exchanges two cells' tools, and the current tool follows its own.
@@ -507,6 +525,7 @@ void ToolBox::stepSize(int direction) {
 }
 
 void ToolBox::setState(ToolBoxState state) {
+    mergeGroups(state);
     // A state without tools gets the default tool set (into its first group, so custom group names survive).
     if (slotCount(state) == 0) {
         const ToolBoxState defaults = defaultToolBoxState();

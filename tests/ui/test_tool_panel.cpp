@@ -174,12 +174,10 @@ TEST_F(ToolPanelTest, TheWheelNeverChangesABrushSetting) {
     EXPECT_EQ(density->value(), before);
 }
 
-TEST_F(ToolPanelTest, TrayShowsGroupsAndTools) {
-    QTabBar* tabs = panel->tray()->tabBar();
-    ASSERT_EQ(tabs->count(), 2);
-    EXPECT_EQ(tabs->tabText(0), "Basic");
-    EXPECT_EQ(tabs->tabText(1), "Custom");
-    EXPECT_EQ(tabs->currentIndex(), 0);
+// Feedback (round 6): "remove the "Basic" and "Custom" buttons": the tray is one grid, with no tabs over it.
+TEST_F(ToolPanelTest, TrayShowsToolsWithoutTabs) {
+    EXPECT_EQ(panel->tray()->findChild<QTabBar*>(), nullptr);
+    EXPECT_EQ(child<QWidget>("toolGridScroll")->mapTo(panel->tray(), QPoint(0, 0)).y(), 0) << "the grid starts at the top";
     static_assert(ToolBox::kColumns == 3);
     const ToolTray* tray = panel->tray();
     EXPECT_EQ(tray->cellRect(0).top(), tray->cellRect(1).top());
@@ -293,23 +291,15 @@ TEST_F(ToolPanelTest, ClickingASlotSelectsIt) {
     EXPECT_EQ(tools.currentSlot(), kWater);
 }
 
-TEST_F(ToolPanelTest, TabsFollowTheTool) {
-    QTabBar* tabs = panel->tray()->tabBar();
-    tabs->setCurrentIndex(1);
-    EXPECT_EQ(panel->tray()->group(), 1);
-    EXPECT_EQ(tools.currentSlot(), kPencil);
-    ASSERT_TRUE(tools.selectToolOfType(ToolType::Eraser));
-    EXPECT_EQ(tabs->currentIndex(), 0);
-}
-
 TEST_F(ToolPanelTest, TrayFollowsRenameAndDelete) {
     ASSERT_TRUE(tools.renameSlot(kBrush, "Inker").ok());
     EXPECT_EQ(tools.slot(kBrush)->name, "Inker");
-    ASSERT_TRUE(tools.createSlot({1, 0}, ToolType::Marker).ok());
-    panel->tray()->tabBar()->setCurrentIndex(1);
-    EXPECT_EQ(panel->tray()->group(), 1);
-    ASSERT_TRUE(tools.deleteSlot({1, 0}).ok());
-    EXPECT_EQ(tools.slot({1, 0}), nullptr);
+    const SlotRef spare{0, int(tools.group(0).cells.size()) - 1};  // the tray always ends in an empty cell
+    ASSERT_TRUE(tools.createSlot(spare, ToolType::Marker).ok());
+    EXPECT_GT(grid()->height(), grid()->mapFrom(panel->tray(), panel->tray()->cellRect(spare.index).bottomLeft()).y())
+        << "the grid grew to show it";
+    ASSERT_TRUE(tools.deleteSlot(spare).ok());
+    EXPECT_EQ(tools.slot(spare), nullptr);
 }
 
 TEST_F(ToolPanelTest, DraggingReordersSlots) {

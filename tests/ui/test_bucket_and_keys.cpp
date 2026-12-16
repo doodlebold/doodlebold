@@ -288,7 +288,7 @@ TEST_F(KeysTest, PageListsEveryCommand) {
     ASSERT_NE(dlg, nullptr);
     KeysPage* page = dlg->keysPage();
     const QStringList texts = rowTexts(page);
-    for (const char* text : {"File", "New", "Open", "Save As", "Edit", "Undo", "Layer", "Tools", "Tray: Basic"})
+    for (const char* text : {"File", "New", "Open", "Save As", "Edit", "Undo", "Layer", "Tools", "Tray"})
         EXPECT_TRUE(texts.contains(QString::fromLatin1(text))) << text;
     EXPECT_LT(texts.indexOf(QStringLiteral("File")), texts.indexOf(QStringLiteral("New")));
     EXPECT_EQ(keysOf(page, "file.new"), QList<QKeySequence>{kCtrlN});
@@ -435,28 +435,29 @@ TEST_F(KeysTest, APluginFiltersKeyIsKeptAndRunsIt) {
 
 TEST_F(KeysTest, TrayToolKeySurvivesRename) {
     ToolBox* tools = window->tools();
-    ASSERT_TRUE(tools->createSlot({1, 0}, ToolType::Marker).ok());
-    ASSERT_TRUE(tools->renameSlot({1, 0}, QStringLiteral("My Marker")).ok());
+    const SlotRef spare{0, int(tools->group(0).cells.size()) - 1};  // the tray always ends in an empty cell
+    ASSERT_TRUE(tools->createSlot(spare, ToolType::Marker).ok());
+    ASSERT_TRUE(tools->renameSlot(spare, QStringLiteral("My Marker")).ok());
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
-    ASSERT_GE(page->table().find(trayRowId(1, 0)), 0);
-    EXPECT_EQ(page->table().row(page->table().find(trayRowId(1, 0))).group, QStringLiteral("Tray: Custom"));
-    page->selectRow(trayRowId(1, 0));
+    ASSERT_GE(page->table().find(trayRowId(spare.group, spare.index)), 0);
+    EXPECT_EQ(page->table().row(page->table().find(trayRowId(spare.group, spare.index))).group, QStringLiteral("Tray"));
+    page->selectRow(trayRowId(spare.group, spare.index));
     press(child<KeyCaptureEdit>(page, "keysCapture"), Qt::Key_K);
     dlg->accept();
 
-    EXPECT_EQ(tools->slot({1, 0})->key, QStringLiteral("K"));
-    ASSERT_TRUE(tools->renameSlot({1, 0}, QStringLiteral("Felt Tip")).ok());
-    EXPECT_EQ(tools->slot({1, 0})->key, QStringLiteral("K"));
-    auto* key = window->findChild<QAction*>(trayRowId(1, 0));
+    EXPECT_EQ(tools->slot(spare)->key, QStringLiteral("K"));
+    ASSERT_TRUE(tools->renameSlot(spare, QStringLiteral("Felt Tip")).ok());
+    EXPECT_EQ(tools->slot(spare)->key, QStringLiteral("K"));
+    auto* key = window->findChild<QAction*>(trayRowId(spare.group, spare.index));
     ASSERT_NE(key, nullptr);
     EXPECT_EQ(key->shortcut(), QKeySequence(Qt::Key_K));
     ASSERT_TRUE(tools->selectSlot({0, 0}).ok());
     key->trigger();
-    EXPECT_EQ(tools->currentSlot(), (SlotRef{1, 0}));
+    EXPECT_EQ(tools->currentSlot(), spare);
 
     OptionsDialog* again = openOptions();
-    const int row = again->keysPage()->table().find(trayRowId(1, 0));
+    const int row = again->keysPage()->table().find(trayRowId(spare.group, spare.index));
     EXPECT_EQ(again->keysPage()->table().row(row).label, QStringLiteral("Felt Tip"));
     EXPECT_EQ(again->keysPage()->table().row(row).keys, QList<QKeySequence>{QKeySequence(Qt::Key_K)});
     again->reject();
