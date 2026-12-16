@@ -334,6 +334,22 @@ if(TARGET Qt6::Multimedia)
 else()
   message(STATUS "Animation sound playback: off (Qt Multimedia not found)")
 endif()
+# Options › Pen Tablet › Tablet input's Wintab (platform/WintabSwitch): Qt turns its Wintab support on only through its private
+# API, so that file needs Qt's private headers, on Windows only. The official Qt (install-qt-action, the Qt installer) has them;
+# a Qt without them builds without the file, and Doodlebold then stays on Windows Ink.
+if(WIN32)
+  if(NOT TARGET Qt6::GuiPrivate)
+    find_package(Qt6 QUIET COMPONENTS GuiPrivate)  # a package of its own from Qt 6.9; part of Gui's before
+  endif()
+  if(TARGET Qt6::GuiPrivate)
+    target_sources(doodlebold_ui PRIVATE platform/WintabSwitch.cpp)
+    target_link_libraries(doodlebold_ui PRIVATE Qt6::GuiPrivate)
+    target_compile_definitions(doodlebold_ui PRIVATE DOODLEBOLD_WINTAB_SWITCH=1)
+    message(STATUS "Wintab tablet input: on")
+  else()
+    message(STATUS "Wintab tablet input: off (Qt's private headers not found)")
+  endif()
+endif()
 if(WIN32)
   target_link_libraries(doodlebold_ui PRIVATE psapi)  # GetProcessMemoryInfo (platform/SystemUsage)
   target_link_libraries(doodlebold_ui PRIVATE dwmapi)  # the acrylic backdrop (platform/BackgroundBlur)

@@ -1,3 +1,4 @@
+#include "RealWheel.h"
 #include "ScreenshotSupport.h"
 
 #include "core/document/Document.h"
@@ -33,6 +34,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QRadioButton>
 #include "core/util/AppIdentity.h"
 #include <QSettings>
@@ -88,6 +90,7 @@ AppOptions::Values everythingChanged() {
     v.checkForUpdatesAtStart = false;
     v.automaticUiSize = false;
     v.uiSize = 80;
+    v.tabletInput = AppOptions::TabletInput::Wintab;
     return v;
 }
 
@@ -143,6 +146,32 @@ TEST_F(OptionsTest, DialogHasPagesAndButtonsForWhatDoodleboldHonours) {
     for (const QRadioButton* r : dlg.findChildren<QRadioButton*>())
         EXPECT_FALSE(r->text().contains(QLatin1String("API"))) << r->text().toStdString();
     EXPECT_EQ(find<QSpinBox>(&dlg, "minimumPressureSpin")->value(), 0);
+}
+
+// Round 5 (2026-12-15): scrolling Options changed a setting that passed under the pointer. The wheel turned over the Performance
+// page's settings scrolls the page and leaves them as they were.
+TEST_F(OptionsTest, TheWheelOverASettingScrollsThePageAndLeavesTheSetting) {
+    if (!test::kCanTurnTheWheel)
+        GTEST_SKIP() << "Qt before 6.8 has no way in for a wheel from the window system";
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    dlg->resize(dlg->minimumSize());  // the page taller than its room, so it scrolls
+    auto* pages = find<QListWidget>(dlg, "optionsPages");
+    pages->setCurrentItem(pages->findItems(QStringLiteral("Performance"), Qt::MatchExactly).constFirst());
+    QCoreApplication::processEvents();
+    auto* scroll = qobject_cast<QScrollArea*>(dlg->findChild<QStackedWidget*>()->currentWidget());
+    ASSERT_TRUE(scroll);
+    for (QWidget* setting : std::initializer_list<QWidget*>{find<QSpinBox>(dlg, "undoStepsSpin"), find<QComboBox>(dlg, "memoryCombo")}) {
+        scroll->verticalScrollBar()->setValue(setting->mapTo(scroll->widget(), QPoint()).y() - setting->height());
+        QCoreApplication::processEvents();
+        const AppOptions::Values before = dlg->values();
+        const int was = scroll->verticalScrollBar()->value();
+        test::turnWheel(setting);
+        EXPECT_EQ(dlg->values(), before) << setting->objectName().toStdString();
+        EXPECT_GT(scroll->verticalScrollBar()->value(), was) << setting->objectName().toStdString();
+        EXPECT_FALSE(setting->hasFocus()) << setting->objectName().toStdString();
+    }
+    dlg->reject();
 }
 
 // It had opened at its smallest, about 830 by 400, and couldn't be resized.

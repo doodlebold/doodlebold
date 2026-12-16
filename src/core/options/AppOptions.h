@@ -49,6 +49,14 @@ public:
         DiskOnly
     };
 
+    // How a pen reaches Doodlebold on Windows (Options › Pen Tablet › Tablet input), from the next start: Windows Ink, the system's
+    // own and Qt's default, or Wintab, the tablet driver's, which some tablets work better with (older Wacom models). Elsewhere
+    // it is kept and does nothing.
+    enum class TabletInput {
+        WindowsInk,
+        Wintab
+    };
+
     struct Values {
         int minimumPressure = 0;  // %, 0 … 100: pen pressure below it is ignored
         // %, 1 … 100: pen pressure at it and above counts as full. It starts at 100, a straight response, as the reference's pen does:
@@ -92,6 +100,7 @@ public:
         int recoveryCopiesKept = kDefaultRecoveryCopiesKept;  // of each canvas, kLeastRecoveryCopiesKept … kMostRecoveryCopiesKept
         // Empty until clamped, which gives defaultRecoveryFolder(); so does the undo folder or a folder inside it.
         QString recoveryFolder;
+        TabletInput tabletInput = TabletInput::WindowsInk;
         bool operator==(const Values&) const = default;
     };
 
@@ -153,6 +162,8 @@ public:
     // The saved interface size alone, read at start before the theme is applied and any widget is made: none when it is
     // Automatic.
     static std::optional<int> savedFixedUiSize();
+    // The saved tablet input alone, read at start before the pen's events are set up.
+    static TabletInput savedTabletInput();
     // The machine's memory and what Automatic allows, in GB (of 2^30 bytes), and the amount `values` lets painting use, in bytes.
     static double machineMemoryGB();
     static double automaticMemoryGB();

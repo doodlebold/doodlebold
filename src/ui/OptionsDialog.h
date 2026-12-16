@@ -5,6 +5,7 @@
 
 #include <QDialog>
 
+class QButtonGroup;
 class QDoubleSpinBox;
 class QCheckBox;
 class QComboBox;
@@ -20,7 +21,11 @@ namespace doodlebold {
 
 class BrushResourceLibrary;
 class KeysPage;
+class TabletStats;
 class ToolBox;
+namespace TabletInput {
+struct DetectedTablet;
+}
 
 class OptionsDialog : public QDialog {
     Q_OBJECT
@@ -38,12 +43,21 @@ public:
     void showGraphicsChoice(bool fast);
     // Opens on Options › Performance, scrolled to its Memory section (from the notice of a stroke too large).
     void showMemorySection();
+    // Options › Pen Tablet's Detected Tablet section shows again each time a pen comes near or leaves, and its button opens
+    // Tablet Diagnostics on these readings; without them the button is off.
+    void followTablet(TabletStats* stats);
+    // What the Detected Tablet section shows: what Qt lists, worked out again as a pen comes near or leaves.
+    void showTablet(const TabletInput::DetectedTablet& found);
     // The message after OK changed Options › View › UI size, which waits for the next start.
     static void tellUiSizeWaitsForARestart(QWidget* parent);
 
 private:
     void addPage(const QString& name, QWidget* page);
     QWidget* penTabletPage();
+    void buildDetectedTabletSection(QVBoxLayout* page);
+    void buildTabletInputRows(QVBoxLayout* layout);
+    void showDetectedTablet();
+    void openTabletDiagnostics();
     QWidget* environmentPage();
     QWidget* preferencePage();
     QWidget* timelapsePage();
@@ -62,6 +76,15 @@ private:
 
     QListWidget* m_pages = nullptr;
     QStackedWidget* m_stack = nullptr;
+    QWidget* m_tabletRows = nullptr;  // Tablet, Pen and Connected through, hidden while no tablet is listed
+    QLabel* m_tabletName = nullptr;
+    QLabel* m_tabletPen = nullptr;
+    QLabel* m_tabletConnection = nullptr;
+    QPushButton* m_tabletDiagnostics = nullptr;
+    TabletStats* m_tabletStats = nullptr;
+    QWidget* m_tabletInputRow = nullptr;  // Windows only
+    QButtonGroup* m_tabletInput = nullptr;  // ids are AppOptions::TabletInput
+    QLabel* m_tabletInputHelp = nullptr;
     QSpinBox* m_minimumPressure = nullptr;
     QSpinBox* m_fullPressure = nullptr;
     QCheckBox* m_frostedMenus = nullptr;

@@ -19,7 +19,6 @@
 #include <QScrollBar>
 #include <QTransform>
 #include <QVBoxLayout>
-#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -94,15 +93,6 @@ void QualityBar::keyPressEvent(QKeyEvent* e) {
     case Qt::Key_End: setValue(kMax); break;
     default: QWidget::keyPressEvent(e); return;
     }
-}
-
-void QualityBar::wheelEvent(QWheelEvent* e) {
-    if (!hasFocus()) {  // as the value bars: the wheel over an unfocused bar is not for it
-        e->ignore();
-        return;
-    }
-    setValue(m_value + (e->angleDelta().y() > 0 ? 1 : -1));
-    e->accept();
 }
 
 JpegPreviewView::JpegPreviewView(QWidget* parent) : QAbstractScrollArea(parent) {

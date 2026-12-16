@@ -1,15 +1,20 @@
 #include "ui/OptionsDialog.h"
 #include "ui/UiSize.h"
 
+#include "core/input/TabletStats.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/util/ProjectLinks.h"
 
+#include "platform/Platform.h"
 #include "ui/KeysPage.h"
 #include "ui/ResourcesPage.h"
 #include "ui/Components.h"
+#include "ui/TabletDiagnosticsDialog.h"
+#include "ui/TabletInput.h"
 #include "ui/Theme.h"
 
 #include <QGuiApplication>
+#include <QButtonGroup>
 #include <QDoubleSpinBox>
 #include <QCheckBox>
 #include <QComboBox>
@@ -19,8 +24,10 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDevice>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -267,6 +274,7 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     addPage(tr("Timelapse"), timelapsePage());
     addPage(tr("Recovery"), recoveryPage());
 
+    m_tabletInput->button(int(v.tabletInput))->setChecked(true);
     m_minimumPressure->setValue(v.minimumPressure);
     m_fullPressure->setValue(v.fullPressure);
     m_frostedMenus->setChecked(v.frostedMenus);
@@ -373,6 +381,7 @@ void OptionsDialog::addPluginsPage(const std::vector<io::FoundPlugin>& found) {
 
 QWidget* OptionsDialog::penTabletPage() {
     QVBoxLayout* page = newPage();
+    buildDetectedTabletSection(page);
     QVBoxLayout* layout = addSection(page, tr("Pen Pressure"));
     auto* row = new QHBoxLayout;
     row->addWidget(new QLabel(tr("Ignore pressure below:")));
@@ -395,6 +404,104 @@ QWidget* OptionsDialog::penTabletPage() {
     layout->addLayout(row);
     layout->addWidget(help(tr("Pressing this hard or harder gives a tool its full width and density.")));
     return pageOf(page);
+}
+
+// What the user is drawing with, at the top of Options › Pen Tablet (round 5, 2026-12-15, the approved mock 3): the tablet, the
+// pen and what it can do, and the way its input comes in, with Tablet Diagnostics a click away.
+void OptionsDialog::buildDetectedTabletSection(QVBoxLayout* page) {
+    QVBoxLayout* layout = addSection(page, tr("Detected Tablet"));
+    QGridLayout* rows =
+        components::termList({{tr("Tablet"), {}}, {tr("Pen"), {}}, {tr("Connected through"), {}}}, components::Density::Comfortable);
+    rows->setContentsMargins(0, 0, 0, 0);  // the section's own rows, not help under an option, so in line with the button below
+    m_tabletRows = new QWidget;
+    m_tabletRows->setObjectName(QStringLiteral("detectedTabletRows"));
+    m_tabletRows->setLayout(rows);
+    const auto value = [rows](int row, const char* name) {
+        auto* label = qobject_cast<QLabel*>(rows->itemAtPosition(row, 1)->widget());
+        label->setObjectName(QLatin1String(name));
+        return label;
+    };
+    m_tabletName = value(0, "detectedTabletName");
+    m_tabletPen = value(1, "detectedTabletPen");
+    m_tabletConnection = value(2, "detectedTabletConnection");
+    layout->addWidget(m_tabletRows);
+
+    auto* row = new QHBoxLayout;
+    m_tabletDiagnostics = new QPushButton(tr("Tablet Diagnostics…"));
+    m_tabletDiagnostics->setObjectName(QStringLiteral("tabletDiagnosticsButton"));
+    m_tabletDiagnostics->setEnabled(false);  // until followTablet() gives it the readings
+    row->addWidget(m_tabletDiagnostics);
+    row->addStretch(1);  // the button keeps its own width
+    layout->addLayout(row);
+    connect(m_tabletDiagnostics, &QPushButton::clicked, this, &OptionsDialog::openTabletDiagnostics);
+    buildTabletInputRows(layout);
+    showDetectedTablet();
+}
+
+// Windows Ink or Wintab, from the next start (round 5, item 9; the approved mock 3). Built everywhere, so values() keeps the
+// choice, and shown only on Windows, the one system it changes anything on.
+void OptionsDialog::buildTabletInputRows(QVBoxLayout* layout) {
+    m_tabletInputRow = new QWidget;
+    m_tabletInputRow->setObjectName(QStringLiteral("tabletInputRow"));
+    auto* row = new QHBoxLayout(m_tabletInputRow);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->addWidget(new QLabel(tr("Tablet input:")));
+    auto* choice = new QHBoxLayout;
+    choice->setSpacing(Theme::kSpace1);  // one segmented choice, closer than separate controls, as Bulk Change's
+    m_tabletInput = new QButtonGroup(this);
+    struct Input {
+        AppOptions::TabletInput input;
+        QString text;
+        QString name;
+    };
+    const Input inputs[] = {{AppOptions::TabletInput::WindowsInk, tr("Windows Ink"), QStringLiteral("tabletInputWindowsInk")},
+                            {AppOptions::TabletInput::Wintab, tr("Wintab"), QStringLiteral("tabletInputWintab")}};
+    for (const auto& [input, text, name] : inputs) {
+        auto* button = new QPushButton(text);
+        button->setObjectName(name);
+        button->setCheckable(true);
+        button->setAutoDefault(false);
+        m_tabletInput->addButton(button, int(input));
+        choice->addWidget(button);
+    }
+    row->addLayout(choice);
+    row->addStretch(1);
+    layout->addWidget(m_tabletInputRow);
+    // In the section itself, not in the row's widget: a wrapped label nested there was given less height than its lines need.
+    m_tabletInputHelp = help(tr("Windows Ink suits most pens and touch screens. Wintab suits tablets whose driver works better "
+                                "with it, such as older Wacom models. Takes effect after Doodlebold restarts."));
+    m_tabletInputHelp->setObjectName(QStringLiteral("tabletInputHelp"));
+    layout->addWidget(m_tabletInputHelp);
+    const bool onWindows = QGuiApplication::platformName() == QLatin1String("windows");
+    m_tabletInputRow->setVisible(onWindows);
+    m_tabletInputHelp->setVisible(onWindows);
+}
+
+void OptionsDialog::showDetectedTablet() {
+    showTablet(TabletInput::detectTablet(QInputDevice::devices(), QGuiApplication::platformName(),
+                                         m_tabletStats ? m_tabletStats->lastTablet() : InputDeviceInfo{}, platform::penTabletName));
+}
+
+void OptionsDialog::showTablet(const TabletInput::DetectedTablet& found) {
+    m_tabletRows->setVisible(!found.tablet.isEmpty());  // with no tablet listed, only the button shows
+    m_tabletName->setText(found.tablet);
+    m_tabletPen->setText(found.pen);
+    m_tabletConnection->setText(found.connection);
+}
+
+void OptionsDialog::followTablet(TabletStats* stats) {
+    m_tabletStats = stats;
+    m_tabletDiagnostics->setEnabled(true);
+    connect(stats, &TabletStats::proximityChanged, this, &OptionsDialog::showDetectedTablet);
+    showDetectedTablet();  // the pen that last came near, now that it's known
+}
+
+// Over Options, not the main window: Options is modal to the main window, which would leave a dialog of the main window's
+// unable to take the pen or the mouse.
+void OptionsDialog::openTabletDiagnostics() {
+    auto* dlg = new TabletDiagnosticsDialog(m_tabletStats, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->show();
 }
 
 // Options > Performance: feedback, "Lets remove the cores option, and add your settings instead". Nothing
@@ -757,6 +864,7 @@ void OptionsDialog::showGraphicsChoice(bool fast) {
 
 AppOptions::Values OptionsDialog::values() const {
     AppOptions::Values v;
+    v.tabletInput = AppOptions::TabletInput(m_tabletInput->checkedId());
     v.minimumPressure = m_minimumPressure->value();
     v.fullPressure = m_fullPressure->value();
     v.frostedMenus = m_frostedMenus->isChecked();
