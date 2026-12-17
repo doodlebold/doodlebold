@@ -440,7 +440,7 @@ TEST_F(FramesMenuTest, GreyedLayersIgnoreClicks) {
     settle();
     auto* tree = layers->findChild<QTreeView*>(QStringLiteral("layerTree"));
     const QRect row = tree->visualRect(tree->currentIndex());
-    click(tree->viewport(), QPoint(row.left() + test::px(4) + test::px(9), row.center().y() - test::px(9)));  // its eye
+    click(tree->viewport(), QPoint(row.left() + test::px(4) + test::px(9), row.center().y() - test::px(9)));  // its visibility box
     settle();
     EXPECT_FALSE(doc->currentLayer()->props.locked);
     EXPECT_TRUE(doc->currentLayer()->props.visible);

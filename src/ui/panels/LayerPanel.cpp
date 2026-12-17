@@ -17,6 +17,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHoverEvent>
 #include <QIcon>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
@@ -52,14 +53,23 @@ using Theme::Token;
 // A layer row's geometry (component metrics where not a token): its height, room for a 40 px thumbnail.
 constexpr Theme::Px kRowHeight{44};  // component metric, described above
 constexpr Theme::Px kMargin = Theme::kSpace1;
-constexpr Theme::Px kEyeSize = Theme::kIconMd;
-constexpr Theme::Px kLockSize = Theme::kIconSm;
+// The column the visibility and lock check boxes stand in, one above the other: as wide as the eye that stood there before them, so
+// the thumbnails and names stay where they were.
+constexpr Theme::Px kCheckColumn = Theme::kIconMd;
+constexpr Theme::Px kCheckSize = DoodleboldStyle::kIndicatorSize;  // Doodlebold's own check box
+// Between the two boxes: 14 + 2 + 14 px centres the pair in the 44 px row, with the gap the approved mock showed.
+constexpr Theme::Px kCheckGap = Theme::kSpaceHair;
+// A ticked box's eye or lock, inside its frame on each side: a 10 px glyph in the 14 px box at 100 %.
+constexpr Theme::Px kGlyphInset = Theme::kSpaceHair;
+// A hidden layer's thumbnail, mask and name are drawn at this opacity; its check boxes stay whole so it can be shown again. Chosen
+// on the mock from 50 % (before), 42.5 % and 35 %, asked for as "15% lower" than the 50 % before. The same number as
+// DoodleboldStyle::kDisabledIconOpacity, but not the same meaning: one is hidden, the other greyed.
+constexpr double kHiddenRowOpacity = 0.35;
 constexpr Theme::Px kClipBarWidth{3};  // px, fits in kMargin (component metric)
 constexpr Theme::Px kArrowWidth = Theme::kIconSm;
 constexpr Theme::Px kDepthIndent = Theme::kSpace3;
 constexpr Theme::Px kTextGap = Theme::kSpace2;
 constexpr Theme::Px kChecker{5};  // px: a thumbnail checkerboard's square (component metric)
-constexpr Theme::Px kTargetSize = Theme::kIconSm;
 constexpr Theme::Px kMaskSwitch = Theme::kIconSm;
 constexpr Theme::Px kMaskGap = Theme::kSpace1;
 // A folder's open or folded arrow, px at 100 % (component metrics): half its base and its depth to the tip.
@@ -69,24 +79,31 @@ constexpr Theme::Px kArrowTip{3};        // component metric, described above
 constexpr Theme::Px kFolderIcon{26};  // px: a folder in the thumbnail's place (component metric)
 
 struct RowRects {
-    QRect eye;
-    QRect target;
+    QRect visibleBox;  // the visibility check box, on top
+    QRect lockBox;     // the lock check box, under it
     QRect arrow;
     QRect thumb;
     QRect maskSwitch;
     QRect maskLink;
     QRect mask;
     QRect text;
-    QRect lock;
+};
+
+// Which of a row's check boxes the pointer is over, for its hover frame.
+enum class RowBox {
+    None,
+    Visible,
+    Lock
 };
 
 RowRects rowRects(const QRect& row, int depth, bool hasMask) {
     RowRects r;
     const int cy = row.top() + row.height() / 2;
     int x = row.left() + kMargin;
-    r.eye = QRect(x, cy - kEyeSize, kEyeSize, kEyeSize);
-    r.target = QRect(x + (kEyeSize - kTargetSize) / 2, cy + 2, kTargetSize, kTargetSize);
-    x = r.eye.right() + 1 + kTextGap + depth * kDepthIndent;
+    const int boxesTop = cy - (2 * kCheckSize + kCheckGap) / 2;
+    r.visibleBox = QRect(x + (kCheckColumn - kCheckSize) / 2, boxesTop, kCheckSize, kCheckSize);
+    r.lockBox = r.visibleBox.translated(0, kCheckSize + kCheckGap);
+    x += kCheckColumn + kTextGap + depth * kDepthIndent;
     r.arrow = QRect(x, row.top(), kArrowWidth, row.height());
     x += kArrowWidth;
     r.thumb = QRect(x, cy - LayerTreeModel::kThumbSize / 2, LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize);
@@ -101,9 +118,16 @@ RowRects rowRects(const QRect& row, int depth, bool hasMask) {
     }
     x += kTextGap;
     const int right = row.right() - kMargin;
-    r.lock = QRect(right - kLockSize + 1, cy - kLockSize / 2, kLockSize, kLockSize);
-    r.text = QRect(x, row.top(), std::max(0, r.lock.left() - kTextGap - x), row.height());
+    r.text = QRect(x, row.top(), std::max(0, right - x + 1), row.height());
     return r;
+}
+
+RowBox boxAt(const RowRects& r, const QPoint& pos) {
+    if (r.visibleBox.contains(pos))
+        return RowBox::Visible;
+    if (r.lockBox.contains(pos))
+        return RowBox::Lock;
+    return RowBox::None;
 }
 
 int depthOf(const QModelIndex& index) {
@@ -128,17 +152,22 @@ public:
     explicit LayerItemDelegate(QObject* parent = nullptr)
         : QStyledItemDelegate(parent),
           m_visible(QStringLiteral(":/icons/visible.svg")),
-          m_hidden(QStringLiteral(":/icons/hidden.svg")),
           m_lock(QStringLiteral(":/icons/lock.svg")),
           m_folder(QStringLiteral(":/icons/folder.svg")),
           m_folderOpen(QStringLiteral(":/icons/folder-open.svg")),
-          m_targetLayer(QStringLiteral(":/icons/tool-pencil.svg")),
-          m_targetMask(QStringLiteral(":/icons/target-mask.svg")),
           m_maskOn(QStringLiteral(":/icons/mask-on.svg")),
           m_maskLink(QStringLiteral(":/icons/mask-link.svg")) {}
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return {160, kRowHeight}; }
     void setDimmed(bool dimmed) { m_dimmed = dimmed; }
+
+    // The check box under the pointer (LayerTreeView::trackHover), drawn with the style's hover frame.
+    struct BoxHover {
+        QPersistentModelIndex row;
+        RowBox box = RowBox::None;
+    };
+    const BoxHover& hover() const { return m_hover; }
+    void setHover(const BoxHover& hover) { m_hover = hover; }
 
     void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         const bool folder = index.data(LayerTreeModel::IsFolderRole).toBool();
@@ -164,14 +193,18 @@ public:
             p->fillRect(option.rect.left() + 1, option.rect.top() + 1, kClipBarWidth, option.rect.height() - 2,
                         QColor::fromRgba(Theme::kClipBar));
 
+        const RowBox hovered = m_hover.row == index ? m_hover.box : RowBox::None;
+        drawCheckBox(p, option, r.visibleBox, enabled && hovered == RowBox::Visible);
+        drawCheckBox(p, option, r.lockBox, enabled && hovered == RowBox::Lock);
         if (!enabled)
             p->setOpacity(DoodleboldStyle::kDisabledIconOpacity);
-        (visible ? m_visible : m_hidden).paint(p, r.eye);
-        const bool maskTarget = index.data(LayerTreeModel::MaskTargetRole).toBool();
-        (maskTarget ? m_targetMask : m_targetLayer).paint(p, r.target);
+        if (visible)
+            m_visible.paint(p, glyphIn(r.visibleBox));
+        if (index.data(LayerTreeModel::LockedRole).toBool())
+            m_lock.paint(p, glyphIn(r.lockBox));
 
         if (!visible && enabled)
-            p->setOpacity(0.5);
+            p->setOpacity(kHiddenRowOpacity);
         if (folder)
             drawArrow(p, r.arrow, option.state & QStyle::State_Open, highlighted);
 
@@ -183,15 +216,11 @@ public:
             drawThumbnail(p, r.thumb, qvariant_cast<QImage>(index.data(Qt::DecorationRole)));
         }
         if (index.data(LayerTreeModel::HasMaskRole).toBool())
-            drawMask(p, r, index, maskTarget);
+            drawMask(p, r, index, index.data(LayerTreeModel::MaskTargetRole).toBool());
 
-        const double marks = p->opacity();
         if (!enabled)
             p->setOpacity(1.0);  // TextDisabled is the faded text's own colour
         drawTexts(p, option, index, r.text, highlighted);
-        p->setOpacity(marks);
-        if (index.data(LayerTreeModel::LockedRole).toBool())
-            m_lock.paint(p, r.lock);
         p->restore();
     }
 
@@ -215,6 +244,22 @@ public:
     }
 
 private:
+    // An empty box as the style draws a check box, never ticked: a ticked one's accent fill would vanish on the chosen row's own
+    // blue, so a ticked box shows its glyph (glyphIn) instead.
+    static void drawCheckBox(QPainter* p, const QStyleOptionViewItem& option, const QRect& box, bool hovered) {
+        QStyleOption check;
+        check.rect = box;
+        check.state = QStyle::State_Off;
+        if (option.state & QStyle::State_Enabled)
+            check.state |= QStyle::State_Enabled;
+        if (hovered)
+            check.state |= QStyle::State_MouseOver;
+        const QStyle* style = option.widget ? option.widget->style() : QApplication::style();
+        style->drawPrimitive(QStyle::PE_IndicatorCheckBox, &check, p, option.widget);
+    }
+
+    static QRect glyphIn(const QRect& box) { return box.adjusted(kGlyphInset, kGlyphInset, -kGlyphInset, -kGlyphInset); }
+
     static void drawArrow(QPainter* p, const QRect& area, bool open, bool onSelected) {
         const QPoint c = area.center();
         p->setRenderHint(QPainter::Antialiasing);
@@ -305,8 +350,9 @@ private:
         }
     }
 
-    QIcon m_visible, m_hidden, m_lock, m_folder, m_folderOpen, m_targetLayer, m_targetMask, m_maskOn, m_maskLink;
+    QIcon m_visible, m_lock, m_folder, m_folderOpen, m_maskOn, m_maskLink;
     bool m_dimmed = false;  // LayerPanel::setCurrentDimmed: the chosen rows drawn with the hover fill
+    BoxHover m_hover;
 };
 
 // Where a row dragged in the layer list lands, as Qt's item views place a drop: within this many px of a row's top or bottom edge, its
@@ -381,7 +427,7 @@ protected:
         QTreeView::keyPressEvent(event);
     }
 
-    // The pen: its press and release go on to make the mouse's (selecting the row, the eye's switch), but once it has moved the drag
+    // The pen: its press and release go on to make the mouse's (selecting the row, the check boxes), but once it has moved the drag
     // distance on a row, its moves are the list's own, so no mouse move is made from them and nothing starts Qt's drag.
     bool viewportEvent(QEvent* event) override {
         switch (event->type()) {
@@ -392,6 +438,9 @@ protected:
             if (isEnabled() && penMove(static_cast<QTabletEvent*>(event)))
                 return true;
             break;
+        case QEvent::HoverEnter:
+        case QEvent::HoverMove: trackHover(static_cast<QHoverEvent*>(event)->position().toPoint()); break;
+        case QEvent::HoverLeave: trackHover(QPoint(-1, -1)); break;  // outside every row
         default: break;
         }
         return QTreeView::viewportEvent(event);
@@ -606,7 +655,7 @@ private:
     QPoint m_penPressed;
     QPersistentModelIndex m_penRow;
     bool m_penMoved = false;  // the pen's move landed; the mouse release made from its release is the move's, not a click
-    bool m_pressTaken = false;  // a switch in the row (the eye, the mask's) took the press: no drag comes of it
+    bool m_pressTaken = false;  // a switch in the row (a check box, the mask's) took the press: no drag comes of it
 
     // Every row shown from the last row clicked without Shift to `index`. Qt's own Shift+click selected only the clicked row
     // when the range went into a folder here.
@@ -630,6 +679,21 @@ private:
 
     QPersistentModelIndex m_rangeStart;
 
+    // Qt repaints a row when the pointer comes onto it or leaves it, not as it moves within it: the rows whose hovered check box
+    // changed are repainted here.
+    void trackHover(const QPoint& pos) {
+        auto* delegate = static_cast<LayerItemDelegate*>(itemDelegate());
+        const QModelIndex index = indexAt(pos);
+        const RowBox box = index.isValid() ? boxAt(rowRectsFor(visualRect(index), index), pos) : RowBox::None;
+        const QModelIndex row = box == RowBox::None ? QModelIndex() : index;
+        const QModelIndex was = delegate->hover().row;
+        if (was == row && delegate->hover().box == box)
+            return;
+        delegate->setHover({row, box});
+        update(was);
+        update(row);
+    }
+
     bool toggleAt(QMouseEvent* event) {
         const QPoint pos = event->position().toPoint();
         const QModelIndex index = indexAt(pos);
@@ -648,8 +712,10 @@ private:
                    event->type() == QEvent::MouseButtonPress) {
             chooseTarget(id, onMask);
             return false;  // the stock press still selects the row (and may start a drag)
-        } else if (r.eye.contains(pos)) {
+        } else if (r.visibleBox.contains(pos)) {
             model()->setData(index, !index.data(LayerTreeModel::VisibleRole).toBool(), LayerTreeModel::VisibleRole);
+        } else if (r.lockBox.contains(pos)) {
+            model()->setData(index, !index.data(LayerTreeModel::LockedRole).toBool(), LayerTreeModel::LockedRole);
         } else if (index.data(LayerTreeModel::IsFolderRole).toBool() && r.arrow.contains(pos)) {
             setExpanded(index, !isExpanded(index));
         } else {

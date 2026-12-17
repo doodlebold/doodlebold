@@ -220,6 +220,8 @@ bool LayerTreeModel::setData(const QModelIndex& index, const QVariant& value, in
         props.name = name;
     } else if (role == VisibleRole) {
         props.visible = value.toBool();
+    } else if (role == LockedRole) {
+        props.locked = value.toBool();
     } else if (role == MaskEnabledRole && node->mask) {
         props.maskEnabled = value.toBool();
     } else if (role == MaskLinkedRole && node->mask) {
