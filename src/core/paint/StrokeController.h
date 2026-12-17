@@ -33,8 +33,10 @@ public:
     void showPaint();
     std::int64_t shownStampUs() const { return m_engine.shownStampUs(); }
     void waitUntilCaughtUp() { m_engine.waitUntilCaughtUp(); }
-    // The scale the view shows the stroke at, 2^level zoomed out (0: every pixel), so its frames come at that scale.
-    void setViewLevel(int level) { m_engine.setViewLevel(level); }
+    // The scale the view shows the stroke at, 2^level zoomed out (0: every pixel), so its frames come at that scale. A stroke on a
+    // layer mask always comes in whole tiles: its blocks would be the mask's own grey picture, shown in the layer's place, while the
+    // mask itself waited for the stroke's end. Whole tiles reach the mask as they're shown (Document::notifyMaskPainted).
+    void setViewLevel(int level) { m_engine.setViewLevel(m_onMask ? 0 : level); }
     bool isInBackground() const { return m_engine.isInBackground(); }
     // Ends the stroke as finish() does, except that a stroke in the background is left to finish painting. Until finish() is called
     // it's still active and it's still the document's running stroke. finish() then waits if it has to, and keeps the undo step.
