@@ -2,6 +2,8 @@
 
 #include <QWidget>
 
+class QPainter;
+
 namespace doodlebold {
 
 // A small, thick grip across a panel, dragged up and down to make the part above it taller or shorter (the tool tray).
@@ -14,6 +16,9 @@ public:
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return sizeHint(); }
+    // The grip, in the middle of `area`: in the accent colour while `active` (hovered or dragged). Also the timeline's handle, so
+    // the two handles that resize a part look alike.
+    static void paintGrip(QPainter& painter, const QRectF& area, bool active);
 
 signals:
     void dragStarted();

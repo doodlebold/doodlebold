@@ -10,7 +10,6 @@
 tools/README.md explains the modes.
 """
 import argparse
-import fcntl
 import functools
 import os
 import re
@@ -151,6 +150,7 @@ def busy_cores() -> float:
 @contextmanager
 def build_lock() -> Iterator[None]:
     """Holds a lock of its own, so that two comparisons never time against each other."""
+    import fcntl  # Unix only: imported here so the rest of the module, and its tests, load on Windows too
     with open(LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield

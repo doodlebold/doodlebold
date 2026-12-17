@@ -458,12 +458,15 @@ void apply(QApplication& app, Source source) {
         designAppFont() = font;
     }
     const QFont font = atUiSize(*designAppFont());
-    QApplication::setFont(font);
     fonts() = makeFonts(font);
 
     QFile sheet(QStringLiteral(":/theme/doodlebold-dark.qss"));
     if (sheet.open(QIODevice::ReadOnly | QIODevice::Text))
         app.setStyleSheet(styleSheet(QString::fromUtf8(sheet.readAll()), values));
+    // After the style sheet: the first one sets a new style, and a new style takes the platform's fonts for the menu bar, menus,
+    // tips and a few other kinds of widget again (Segoe UI at the system's size on Windows). The app font clears those, so the
+    // menu bar's items stand no taller than the quick bar beside them.
+    QApplication::setFont(font);
     GlassPopups::install(app);
     HoverWheelGuard::install(app);
     WindowFit::install(app);

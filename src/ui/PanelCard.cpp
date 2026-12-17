@@ -51,18 +51,16 @@ PanelCard::PanelCard(const QString& title, QWidget* content, QWidget* parent)
 
 QRect PanelCard::cardRect() const {
     const int gap = Theme::metric(Theme::Metric::CardGap);
-    return rect().adjusted(gap, gap + m_edgeTop, -gap, -(gap + m_edgeBottom));
+    return rect().adjusted(gap + m_edge.left(), gap + m_edge.top(), -(gap + m_edge.right()), -(gap + m_edge.bottom()));
 }
 
-void PanelCard::setEdgeGap(int top, int bottom) {
-    top = std::max(0, top);
-    bottom = std::max(0, bottom);
-    if (top == m_edgeTop && bottom == m_edgeBottom)
+void PanelCard::setEdgeGap(const QMargins& gap) {
+    const QMargins edgeGap(std::max(0, gap.left()), std::max(0, gap.top()), std::max(0, gap.right()), std::max(0, gap.bottom()));
+    if (edgeGap == m_edge)
         return;
-    m_edgeTop = top;
-    m_edgeBottom = bottom;
+    m_edge = edgeGap;
     const int edge = Theme::metric(Theme::Metric::CardGap) + inset();
-    layout()->setContentsMargins(edge, edge + top, edge, edge + bottom);
+    layout()->setContentsMargins(QMargins(edge, edge, edge, edge) + m_edge);
     update();
 }
 

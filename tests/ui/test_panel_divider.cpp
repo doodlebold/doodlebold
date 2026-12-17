@@ -1,6 +1,7 @@
 #include "ScreenshotSupport.h"
 #include "core/brush/BrushSettings.h"
 #include "ui/ColumnDivider.h"
+#include "ui/DoodleboldStyle.h"
 #include "ui/MainWindow.h"
 #include "ui/PanelCard.h"
 #include "ui/Theme.h"
@@ -14,6 +15,7 @@
 #include <QComboBox>
 #include <QDockWidget>
 #include <QGridLayout>
+#include <QMdiSubWindow>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollArea>
@@ -115,19 +117,19 @@ protected:
 
 }
 
-// px: how far a column's least width may come from its asked width at a UI size other than 100 %. Each part of its widest row
-// rounds to whole px on its own: at 75 % the Navigator column's least width comes 2 px over and the tools column's 3; at 100 and
-// 150 % neither does. The column opens at its asked width or its least width, whichever is wider.
+// px: how far a card's least width may come from its asked width at a UI size other than 100 %. Each part of its widest row
+// rounds to whole px on its own: at 75 % the Navigator card's least width comes 2 px over and the tools card's 3; at 100 and
+// 150 % neither does. The card opens at its asked width or its least width, whichever is wider.
 constexpr int kColumnRounding = 3;
 
-// 90 % of the 238 px it opened at, as asked on 2026-12-16: the Navigator and Layers column opens at 214 px, which is also as
-// narrow as it goes. The Scale and Angle bars gave up the width; every Layers control still fits inside the column.
-TEST_F(PanelDividerTest, NavigatorColumnIs214Wide) {
-    constexpr int kColumn = 214;
-    const int least = dock("navigatorDock")->minimumSizeHint().width();
-    EXPECT_NEAR(least, test::px(kColumn), kColumnRounding);
-    EXPECT_EQ(width("navigatorDock"), std::max(test::px(kColumn), least));
-    EXPECT_LE(dock("layersDock")->minimumSizeHint().width(), test::px(kColumn));
+// 90 % of the 238 px it opened at, as asked on 2026-12-16: the Navigator and Layers card opens 206 px wide (the 214 px column
+// less its 4 px card gaps then), which is also as narrow as it goes. The Scale and Angle bars gave up the width; every Layers
+// control still fits inside the column.
+TEST_F(PanelDividerTest, NavigatorCardIs206Wide) {
+    constexpr int kCard = 206;
+    EXPECT_NEAR(card("navigatorDock")->cardRect().width(), test::px(kCard), kColumnRounding);
+    EXPECT_EQ(width("navigatorDock"), dock("navigatorDock")->minimumSizeHint().width()) << "as narrow as it goes";
+    EXPECT_LE(dock("layersDock")->minimumSizeHint().width(), width("navigatorDock"));
     QDockWidget* layers = dock("layersDock");
     for (QWidget* w : layers->findChildren<QWidget*>()) {
         if (!w->isVisibleTo(layers) || !(qobject_cast<QAbstractButton*>(w) || qobject_cast<QComboBox*>(w)))
@@ -137,15 +139,37 @@ TEST_F(PanelDividerTest, NavigatorColumnIs214Wide) {
     }
 }
 
-// 90 % of the 306 px it opened at, as asked on 2026-12-16 (mock part 9): the colour and tools column opens at 275 px, which is
-// also as narrow as it goes. The Shape buttons are 20 px with a 12 px disc, 2 px apart, still in one row; the label column is 81
+// The workspace had 4 px at the window's left edge, 9 at its right, 14 between two cards and 19 between them and the canvas. One
+// gap now, Theme::kWorkspaceGap, everywhere: the panels' cards and the canvas card (drawn frameMargin() inside its window).
+TEST_F(PanelDividerTest, WorkspaceGapsAreEven) {
+    const auto inWindow = [this](const PanelCard* c) {
+        return QRect(c->mapTo(window.get(), c->cardRect().topLeft()), c->cardRect().size());
+    };
+    const QRect nav = inWindow(card("navigatorDock")), layers = inWindow(card("layersDock"));
+    const QRect color = inWindow(card("colorDock")), tools = inWindow(card("toolsDock"));
+    auto* canvasWindow = window->findChild<QMdiSubWindow*>();
+    ASSERT_TRUE(canvasWindow);
+    const int frame = DoodleboldStyle::frameMargin();
+    const QRect canvas(canvasWindow->mapTo(window.get(), QPoint(frame, frame)), canvasWindow->size() - QSize(2 * frame, 2 * frame));
+    const int gap = Theme::kWorkspaceGap;
+    EXPECT_EQ(nav.left(), gap) << "the window's left edge";
+    EXPECT_EQ(color.left() - nav.right() - 1, gap) << "between two columns";
+    EXPECT_EQ(layers.top() - nav.bottom() - 1, gap) << "between two cards of a column";
+    EXPECT_EQ(tools.top() - color.bottom() - 1, gap) << "between two cards of a column";
+    EXPECT_EQ(nav.top() - window->centralWidget()->y(), gap) << "the bars above";
+    EXPECT_EQ(canvas.left() - color.right() - 1, gap) << "the canvas";
+    EXPECT_EQ(window->width() - canvas.right() - 1, gap) << "the window's right edge";
+    EXPECT_EQ(canvas.top(), nav.top());
+}
+
+// 90 % of the 306 px it opened at, as asked on 2026-12-16 (mock part 9): the colour and tools card opens 267 px wide (the 275 px
+// column less its 4 px card gaps then), which is also as narrow as it goes. The Shape buttons are 20 px with a 12 px disc, 2 px apart, still in one row; the label column is 81
 // px, and every label shown for any tool fits it (a wider one would widen the column). Reserve and Recall Settings are stacked,
 // so the Shape row sets the least width. The colour panel needs no scroll bar.
-TEST_F(PanelDividerTest, ToolsColumnIs275Wide) {
-    constexpr int kColumn = 275, kButton = 20, kIcon = 12, kButtonGap = 2, kLabels = 81;
-    const int least = dock("toolsDock")->minimumSizeHint().width();
-    EXPECT_NEAR(least, test::px(kColumn), kColumnRounding);
-    EXPECT_EQ(width("colorDock"), std::max(test::px(kColumn), least));
+TEST_F(PanelDividerTest, ToolsCardIs267Wide) {
+    constexpr int kCard = 267, kButton = 20, kIcon = 12, kButtonGap = 2, kLabels = 81;
+    EXPECT_NEAR(card("toolsDock")->cardRect().width(), test::px(kCard), kColumnRounding);
+    EXPECT_EQ(width("colorDock"), dock("toolsDock")->minimumSizeHint().width()) << "as narrow as it goes";
 
     const QDockWidget* tools = dock("toolsDock");
     std::vector<QToolButton*> shapes;
