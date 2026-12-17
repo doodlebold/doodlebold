@@ -72,7 +72,9 @@ constexpr Theme::Px kGlyphInset = Theme::kSpaceHair;
 constexpr double kHiddenRowOpacity = 0.15;
 constexpr Theme::Px kClipBarWidth{3};  // px, fits in kMargin (component metric)
 constexpr Theme::Px kArrowWidth = Theme::kIconSm;
-constexpr Theme::Px kDepthIndent = Theme::kSpace3;
+// Each folder a row is inside moves the whole row in by this much: its check boxes, arrow, thumbnail, name and fill. Asked for as "16 px
+// a level" on the approved mock, over 12 px; before, only the thumbnail and name moved in, 12 px a level.
+constexpr Theme::Px kNestIndent = Theme::kSpace4;
 constexpr Theme::Px kTextGap = Theme::kSpace2;
 constexpr Theme::Px kChecker{5};  // px: a thumbnail checkerboard's square (component metric)
 constexpr Theme::Px kMaskSwitch = Theme::kIconSm;
@@ -101,14 +103,15 @@ enum class RowBox {
     Lock
 };
 
-RowRects rowRects(const QRect& row, int depth, bool hasMask) {
+// `row` is the row's own box (rowBox), already moved in for its depth.
+RowRects rowRects(const QRect& row, bool hasMask) {
     RowRects r;
     const int cy = row.top() + row.height() / 2;
     int x = row.left() + kMargin;
     const int boxesTop = cy - (2 * kCheckSize + kCheckGap) / 2;
     r.visibleBox = QRect(x + (kCheckColumn - kCheckSize) / 2 + kCheckShift, boxesTop, kCheckSize, kCheckSize);
     r.lockBox = r.visibleBox.translated(0, kCheckSize + kCheckGap);
-    x += kCheckColumn + kTextGap + depth * kDepthIndent;
+    x += kCheckColumn + kTextGap;
     r.arrow = QRect(x, row.top(), kArrowWidth, row.height());
     x += kArrowWidth;
     r.thumb = QRect(x, cy - LayerTreeModel::kThumbSize / 2, LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize);
@@ -142,8 +145,13 @@ int depthOf(const QModelIndex& index) {
     return depth;
 }
 
+// A row's own box: the list's row (the view's full width), moved in by kNestIndent for each folder it is inside.
+QRect rowBox(const QRect& row, const QModelIndex& index) {
+    return row.adjusted(depthOf(index) * kNestIndent, 0, 0, 0);
+}
+
 RowRects rowRectsFor(const QRect& row, const QModelIndex& index) {
-    return rowRects(row, depthOf(index), index.data(LayerTreeModel::HasMaskRole).toBool());
+    return rowRects(rowBox(row, index), index.data(LayerTreeModel::HasMaskRole).toBool());
 }
 
 void drawChecker(QPainter* p, const QRect& r) {
@@ -182,6 +190,7 @@ public:
         const bool enabled = option.state & QStyle::State_Enabled;
         const bool highlighted = chosen && !m_dimmed && enabled;
         const bool visible = index.data(LayerTreeModel::VisibleRole).toBool();
+        const QRect box = rowBox(option.rect, index);
         const RowRects r = rowRectsFor(option.rect, index);
 
         p->save();
@@ -190,13 +199,12 @@ public:
             p->setRenderHint(QPainter::Antialiasing);
             p->setPen(Qt::NoPen);
             p->setBrush(Theme::color(highlighted ? Token::Selected : Token::Hover));
-            p->drawRoundedRect(QRectF(option.rect).adjusted(1, 1, -1, -1), radius, radius);
+            p->drawRoundedRect(QRectF(box).adjusted(1, 1, -1, -1), radius, radius);
             p->setRenderHint(QPainter::Antialiasing, false);
         }
 
         if (index.data(LayerTreeModel::ClippingRole).toBool())
-            p->fillRect(option.rect.left() + 1, option.rect.top() + 1, kClipBarWidth, option.rect.height() - 2,
-                        QColor::fromRgba(Theme::kClipBar));
+            p->fillRect(box.left() + 1, box.top() + 1, kClipBarWidth, box.height() - 2, QColor::fromRgba(Theme::kClipBar));
 
         const RowBox hovered = m_hover.row == index ? m_hover.box : RowBox::None;
         drawCheckBox(p, option, r.visibleBox, enabled && hovered == RowBox::Visible);
@@ -535,13 +543,15 @@ private:
             const bool folder = model()->flags(index) & Qt::ItemIsDropEnabled;
             const bool above = pos.y() - rect.top() < edge || (!folder && pos.y() < rect.center().y());
             const bool below = !above && (rect.bottom() - pos.y() < edge || !folder);
+            // The line and the folder's frame start where the row's own box does, so they show which folder the layers land in.
+            const QRect box = rowBox(rect, index);
             if (above || below) {
                 drop.row = index.row() + (below ? 1 : 0);
                 drop.parent = index.parent();
-                drop.indicator = QRect(rect.left(), below ? rect.bottom() + 1 : rect.top(), rect.width(), 0);
+                drop.indicator = QRect(box.left(), below ? box.bottom() + 1 : box.top(), box.width(), 0);
             } else {
                 drop.parent = index;
-                drop.indicator = rect;
+                drop.indicator = box;
             }
         }
         drop.allowed = model()->canDropMimeData(m_move->layers.get(), Qt::MoveAction, drop.row, 0, drop.parent);
@@ -563,11 +573,13 @@ private:
         pictureOf(rows, pressed);
     }
 
-    // The rows shown in the viewport, grabbed as drawn, in one picture as tall as from the first to the last of them.
+    // The rows shown in the viewport, grabbed as drawn from where each row's own box starts, in one picture as tall as from the first to
+    // the last of them.
     void pictureOf(const QModelIndexList& rows, const QPoint& pressed) {
+        const auto shownBox = [this](const QModelIndex& row) { return rowBox(visualRect(row), row) & viewport()->rect(); };
         QRect around;
         for (const QModelIndex& row : rows)
-            around |= visualRect(row) & viewport()->rect();
+            around |= shownBox(row);
         if (around.isEmpty())
             return;
         const qreal ratio = viewport()->devicePixelRatioF();
@@ -576,7 +588,7 @@ private:
         picture.fill(Qt::transparent);
         QPainter painter(&picture);
         for (const QModelIndex& row : rows)
-            if (const QRect r = visualRect(row) & viewport()->rect(); !r.isEmpty())
+            if (const QRect r = shownBox(row); !r.isEmpty())
                 painter.drawPixmap(r.topLeft() - around.topLeft(), viewport()->grab(r));
         painter.end();
         m_move->picture = picture;
