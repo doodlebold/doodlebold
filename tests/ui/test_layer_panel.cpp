@@ -1692,6 +1692,62 @@ TEST(LayerPanel, ThumbnailHasNoOutline) {
     checkRow(s.bottom, otherPaint, "not chosen");
 }
 
+// A mask's thumbnail has no Border frame either, as the layer's: Base round the picture in its square. The red frame stays on the
+// mask being painted, the one sign of it in the row.
+TEST(LayerPanel, MaskThumbHasNoOutline) {
+    test::applyTheme();
+    Sample s;
+    const QColor maskGrey(77, 77, 77);  // a mask value no theme colour has, so the picture is found by it
+    for (const LayerId id : {s.bottom, s.top}) {
+        s.doc.setCurrentLayer(id);
+        Sample::must(s.doc.addLayerMask(id));
+        Sample::must(s.doc.fillLayer(id, maskGrey));  // on the mask, its target
+    }
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    ASSERT_TRUE(s.doc.maskTarget());
+    QWidget* viewport = view->viewport();
+    hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));  // below the rows: nothing hovered
+    const QImage shot = viewport->grab().toImage();
+    EXPECT_TRUE(test::saveScreenshot(viewport->grab(), QStringLiteral("layer_mask_thumbnail_no_outline")));
+
+    const QColor frame = QColor::fromRgba(Theme::kMaskFrame), border = Theme::color(Theme::Token::Border),
+                 base = Theme::color(Theme::Token::Base);
+    const auto checkRow = [&](LayerId id, const char* which) {
+        const QRect row = view->visualRect(model->indexOf(id));
+        QRect mask;
+        int framePixels = 0;
+        for (int y = row.top(); y <= row.bottom(); ++y)
+            for (int x = row.left(); x <= row.right(); ++x) {
+                mask |= shot.pixelColor(x, y) == maskGrey ? QRect(x, y, 1, 1) : QRect();
+                framePixels += shot.pixelColor(x, y) == frame;
+            }
+        if (mask.isEmpty()) {
+            ADD_FAILURE() << which << ": no mask thumbnail found";
+            return framePixels;
+        }
+        const QPoint c = mask.center();
+        const QPoint around[] = {{mask.left() - 1, c.y()}, {mask.right() + 1, c.y()}, {c.x(), mask.top() - 1}, {c.x(), mask.bottom() + 1}};
+        for (const QPoint& at : around)
+            EXPECT_NE(shot.pixelColor(at), border) << which << " at " << at.x() << "," << at.y();
+        if (framePixels == 0) {
+            // Unframed, a 64 × 48 document's whole mask shows, as wide as the square, with Base above and below it.
+            EXPECT_EQ(mask.width(), static_cast<int>(LayerTreeModel::kThumbSize)) << which;
+            EXPECT_EQ(shot.pixelColor(c.x(), mask.top() - 1), base) << which << ": above the mask";
+            EXPECT_EQ(shot.pixelColor(c.x(), mask.bottom() + 1), base) << which << ": below the mask";
+        }
+        return framePixels;
+    };
+    EXPECT_GT(checkRow(s.top, "painted"), 0) << "the mask being painted keeps its red frame";
+    EXPECT_EQ(checkRow(s.bottom, "not painted"), 0);
+}
+
 // The row's check boxes (2026-12-17), in the eye's and the pencil's place: the top one shows and hides the layer, the bottom one
 // locks and unlocks it, each click one undo step, and neither chooses the row. The lock box and the "Lock" check box above the list
 // show the current layer's lock, whichever of them turned it.
