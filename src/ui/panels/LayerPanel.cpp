@@ -61,10 +61,10 @@ constexpr Theme::Px kCheckSize = DoodleboldStyle::kIndicatorSize;  // Doodlebold
 constexpr Theme::Px kCheckGap = Theme::kSpaceHair;
 // A ticked box's eye or lock, inside its frame on each side: a 10 px glyph in the 14 px box at 100 %.
 constexpr Theme::Px kGlyphInset = Theme::kSpaceHair;
-// A hidden layer's thumbnail, mask and name are drawn at this opacity; its check boxes stay whole so it can be shown again. Chosen
-// on the mock from 50 % (before), 42.5 % and 35 %, asked for as "15% lower" than the 50 % before. The same number as
-// DoodleboldStyle::kDisabledIconOpacity, but not the same meaning: one is hidden, the other greyed.
-constexpr double kHiddenRowOpacity = 0.35;
+// A hidden layer's thumbnail, mask and name are drawn at this opacity; its check boxes stay whole so it can be shown again. First 35 %,
+// chosen on the mock from 50 % (before), 42.5 % and 35 % when asked for "15% lower" than 50 %; tried in a build at 35 %, it was
+// asked for 15 % lower again ("Lower the opacity by 15% more"), so 20 %.
+constexpr double kHiddenRowOpacity = 0.20;
 constexpr Theme::Px kClipBarWidth{3};  // px, fits in kMargin (component metric)
 constexpr Theme::Px kArrowWidth = Theme::kIconSm;
 constexpr Theme::Px kDepthIndent = Theme::kSpace3;
