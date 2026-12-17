@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace doodlebold::layer_ops {
 
@@ -729,7 +730,7 @@ EditResult<> addMask(DocumentState& s, LayerId id) {
         return Failure::failure(EditError::NoSuchLayer);
     if (n->mask)
         return Failure::failure(EditError::HasLayerMask);
-    n->mask = selection::all(s.layers.size());
+    n->mask = s.selection ? *std::exchange(s.selection, std::nullopt) : selection::all(s.layers.size());
     n->props.maskEnabled = true;
     n->props.maskLinked = true;
     s.current = id;

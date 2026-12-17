@@ -336,3 +336,28 @@ TEST(LayerMasks, MaskStrokeNeverShowsItsGrey) {
     const QPoint onStroke = QPoint(150, int(kStrokeY)) / 2;
     EXPECT_EQ(midway.pixel(onStroke), after.pixel(onStroke)) << "half the red, midway as after";
 }
+
+// With a selection, New Layer Mask shows what is selected, soft edges as they are, hides the rest, and deselects: one undo step.
+TEST(LayerMasks, NewMaskFromSelection) {
+    auto doc = std::make_unique<Document>(QSize(120, 80), Qt::white);
+    const LayerId id = doc->currentLayerId();
+    ASSERT_TRUE(doc->fillLayer(id, Qt::black));
+    const SelectionMask soft = selection::rectangle(doc->size(), QRectF(10.5, 10, 30, 30), true);
+    ASSERT_GT(soft.at(10, 20), 0);
+    ASSERT_LT(soft.at(10, 20), SelectionMask::kOne) << "the left edge is half covered";
+    ASSERT_TRUE(doc->setSelection(soft));
+    const int steps = doc->undoStack()->count();
+    ASSERT_TRUE(doc->addLayerMask(id));
+    const LayerNode* layer = doc->currentLayer();
+    ASSERT_TRUE(layer->mask);
+    EXPECT_EQ(*layer->mask, soft) << "the selection, soft edge and all, is what shows";
+    EXPECT_FALSE(doc->selection()) << "and it is deselected";
+    EXPECT_TRUE(doc->maskTarget());
+    EXPECT_EQ(doc->projection().pixel(60, 60), 0xffffffffu) << "outside the selection the layer is hidden";
+    EXPECT_EQ(doc->projection().pixel(20, 20), 0xff000000u);
+    EXPECT_EQ(doc->undoStack()->count(), steps + 1) << "one undo step";
+    ASSERT_TRUE(doc->undo());
+    EXPECT_FALSE(doc->currentLayer()->mask);
+    ASSERT_TRUE(doc->selection()) << "undo brings the selection back";
+    EXPECT_EQ(*doc->selection(), soft);
+}
