@@ -1770,11 +1770,11 @@ TEST(LayerPanel, NewLayerIsVisibleUnlocked) {
     }
 }
 
-// Feedback (2026-12-17): "Hidden layers should have 15% lower opacity", 35 % from 50 %, then "Lower the opacity by 15% more", 20 %.
-// A hidden row's thumbnail is drawn at 20 %: its checkerboard over the row's fill, then its picture over that, each at 20 %. Its check
-// boxes are drawn whole.
-TEST(LayerPanel, HiddenRowFadesTo20) {
-    constexpr double kHiddenOpacity = 0.20;  // LayerPanel.cpp's kHiddenRowOpacity, as asked for
+// Feedback (2026-12-17): "Hidden layers should have 15% lower opacity", 35 % from 50 %; tried at 35 %, 45 % was chosen. A hidden
+// row's thumbnail is drawn at 45 %: its checkerboard over the row's fill, then its picture over that, each at 45 %. Its check boxes
+// are drawn whole.
+TEST(LayerPanel, HiddenRowFadesTo45) {
+    constexpr double kHiddenOpacity = 0.45;  // LayerPanel.cpp's kHiddenRowOpacity, as asked for
     constexpr int kTolerance = 3;            // per channel: the painter's 8-bit opacity and blending round
     test::applyTheme();
     Sample s;
