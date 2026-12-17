@@ -11,7 +11,10 @@
 
 #include <gtest/gtest.h>
 
+#include <QFileInfo>
 #include <QImage>
+#include <QSettings>
+#include <QTemporaryDir>
 
 #include <cstdint>
 #include <cstdlib>
@@ -481,9 +484,40 @@ KeyTable sampleTable() {
                      {trayRowId(0, 2), QStringLiteral("Tray"), QStringLiteral("Water Color"), {}, {}}});
 }
 
+// The folder QSettings keeps IniFormat user settings in: the settings file is <folder>/<organization>/<application>.ini.
+QString iniUserFolder() {
+    const QSettings probe(QSettings::IniFormat, QSettings::UserScope, QString::fromLatin1(app_identity::kOrganization),
+                          QString::fromLatin1(app_identity::kApplication));
+    return QFileInfo(QFileInfo(probe.fileName()).path()).path();
 }
 
-TEST(KeyTableTest, KeyMovesLoserNamed) {
+// Saved keys go to the one settings file every unit test process shares, which outlives the run. Tests running side by side
+// wrote keys into each other's checks, and since a save keeps the keys of commands not in its table, those keys stayed there for
+// the next run. So each key test saves to an empty settings file of its own.
+class KeyTableTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        ASSERT_TRUE(folder_.isValid());
+        previousFormat_ = QSettings::defaultFormat();
+        previousFolder_ = iniUserFolder();
+        QSettings::setDefaultFormat(QSettings::IniFormat);  // Windows's native format is the registry, which setPath can't move
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, folder_.path());
+        ASSERT_TRUE(app_identity::settings().fileName().startsWith(folder_.path())) << app_identity::settings().fileName().toStdString();
+    }
+
+    void TearDown() override {
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, previousFolder_);
+        QSettings::setDefaultFormat(previousFormat_);
+    }
+
+private:
+    QTemporaryDir folder_;
+    QSettings::Format previousFormat_ = QSettings::NativeFormat;
+    QString previousFolder_;
+};
+}
+
+TEST_F(KeyTableTest, KeyMovesLoserNamed) {
     KeyTable t = sampleTable();
     const std::optional<int> loser = t.assign(1, QKeySequence(QStringLiteral("Ctrl+N")));
     ASSERT_TRUE(loser);
@@ -507,7 +541,7 @@ TEST(KeyTableTest, KeyMovesLoserNamed) {
     EXPECT_TRUE(t.row(3).keys.isEmpty()) << "a tray tool starts with no key";
 }
 
-TEST(KeyTableTest, TrayRowsAndKeyTextRoundTrip) {
+TEST_F(KeyTableTest, TrayRowsAndKeyTextRoundTrip) {
     EXPECT_EQ(trayPlace(trayRowId(1, 7)), (std::optional<std::pair<int, int>>{{1, 7}}));
     EXPECT_FALSE(trayPlace(QStringLiteral("file.new")));
     EXPECT_FALSE(trayPlace(QStringLiteral("tray:x:1")));
@@ -516,7 +550,7 @@ TEST(KeyTableTest, TrayRowsAndKeyTextRoundTrip) {
     EXPECT_TRUE(keysFromText(QString()).isEmpty());
 }
 
-TEST(KeyTableTest, OnlyChangedCommandsAreSaved) {
+TEST_F(KeyTableTest, OnlyChangedCommandsAreSaved) {
     KeyTable t = sampleTable();
     key_settings::save(t);
     EXPECT_TRUE(key_settings::load().isEmpty());
@@ -534,7 +568,7 @@ TEST(KeyTableTest, OnlyChangedCommandsAreSaved) {
 
 // A command not in the table this run (a plugin's filter, with Doodlebold started without plugins) keeps its saved key, unless a
 // command in the table has taken it since.
-TEST(KeyTableTest, ACommandNotHereKeepsItsSavedKey) {
+TEST_F(KeyTableTest, ACommandNotHereKeepsItsSavedKey) {
     KeyTable t = sampleTable();
     key_settings::save(KeyTable({{QStringLiteral("effects.plugin.Absent.one"), QString(), QStringLiteral("One"), {},
                                   {QKeySequence(QStringLiteral("Ctrl+Alt+1"))}},
@@ -545,7 +579,6 @@ TEST(KeyTableTest, ACommandNotHereKeepsItsSavedKey) {
     const auto saved = key_settings::load();
     EXPECT_EQ(saved.value(QStringLiteral("effects.plugin.Absent.one")), (QList<QKeySequence>{QKeySequence(QStringLiteral("Ctrl+Alt+1"))}));
     EXPECT_FALSE(saved.contains(QStringLiteral("effects.plugin.Absent.two"))) << "its key is Open's now";
-    app_identity::settings().remove(QStringLiteral("keys"));  // as the other tests expect to find them
 }
 
 TEST(HeldKeyChoices, ChoosingAKeyThePartnerHasSwapsThem) {
