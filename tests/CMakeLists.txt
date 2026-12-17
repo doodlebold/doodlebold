@@ -1,7 +1,7 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
-# Labels pick what a test preset runs (CMakePresets.json): unit, ui, tool-scripts, brush-pixels-subset, brush-pixels-all,
+# Labels pick what a test preset runs (CMakePresets.json): unit, threads, ui, tool-scripts, brush-pixels-subset, brush-pixels-all,
 # brush-pixels-cores and speed-budget. tools/README.md says which preset runs which.
 # The benches and hand-run probes are timing tools, not tests: built only when asked for, as tools/compare_brush_speed.py does.
 option(DOODLEBOLD_BUILD_BENCHES "Build the benches and hand-run probes, and their speed-budget tests" OFF)
@@ -142,6 +142,23 @@ set(unit_home "${CMAKE_CURRENT_BINARY_DIR}/unit-home")
 file(MAKE_DIRECTORY "${unit_home}")
 gtest_discover_tests(doodlebold_unit_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 60 PROPERTIES LABELS unit ENVIRONMENT
   "HOME=${unit_home};XDG_CONFIG_HOME=${unit_home}/config;XDG_DATA_HOME=${unit_home}/data;XDG_CACHE_HOME=${unit_home}/cache")
+# The thread sanitizer runs the unit suites labelled threads too: every suite but these, which reach no second thread. Run alone,
+# each started none, and nothing their test files include, followed all the way down, starts one or takes a lock. A new suite is in
+# until it is named here.
+set(single_thread_suites BrushPack BrushSettingsClamped BrushSettingsReset BuildInfo Channel Characters ColorAssets ColorAssetsStore
+    ColorModels DefaultSettings EventBacklog LayerStack Maths ProjectLinks StabilizerLevel StabilizerLevelLabel TabletStats
+    TextContent TiledImage ToolType UpdateCheck ViewNavigator ViewNavigatorHome ViewText)
+list(JOIN single_thread_suites "|" single_thread_suites_regex)
+# The tests are found when ctest starts (PRE_TEST), so the label is given then too, by a script run after the discovery's own.
+set(threads_label_script "${CMAKE_CURRENT_BINARY_DIR}/label_thread_suites.cmake")
+file(WRITE "${threads_label_script}" "
+foreach(test IN LISTS doodlebold_unit_tests_TESTS)
+  if(NOT test MATCHES \"^(${single_thread_suites_regex})\\\\.\")
+    set_tests_properties(\"\${test}\" PROPERTIES LABELS \"unit;threads\")
+  endif()
+endforeach()
+")
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${threads_label_script}")
 
 # UI tests: need QApplication (offscreen platform), so they live in their own executable.
 add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel.cpp ui/test_text_layers.cpp ui/test_platform.cpp ui/test_theme.cpp ui/test_value_bar.cpp ui/test_glass_popups.cpp ui/test_dialog_glass.cpp ui/test_brush_resource_rows.cpp ui/test_timelapse_ui.cpp ui/test_timeline_ui.cpp ui/test_frames_menu.cpp ui/test_layer_panel.cpp

@@ -13,7 +13,7 @@ workflows in `.github/workflows/` and every operating system run the same comman
 | Only build | `cmake --preset linux-develop` once, then `cmake --build --preset linux-develop` | Seconds to 2 minutes |
 | Run some tests by name | `ctest --test-dir build -R 'BrushEngine'` | |
 | Look for memory errors (the plugin helper and the plugins are left out: the helper's own limits leave the sanitizer no room) | `cmake --workflow --preset linux-address-sanitizer` | 16 minutes |
-| Look for data races (by hand only) | `cmake --workflow --preset linux-thread-sanitizer` | |
+| Look for data races (by hand only; builds only the unit tests, and runs the `threads` label) | `cmake --workflow --preset linux-thread-sanitizer` | |
 | Build an RPM and install it | `cmake --workflow --preset fedora-rpm`, then `sudo dnf install build-linux-release/*.rpm` | |
 | Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set) | |
 | Build and test on Windows without Visual Studio | `cmake --workflow --preset windows-mingw` (an MSYS2 MINGW64 shell with its gcc, cmake, ninja, qt6-base, qt6-svg, gtest and libjpeg-turbo packages) | |
@@ -48,6 +48,7 @@ The test presets pick tests by their CTest label.
 | Label | What | In |
 |---|---|---|
 | `unit` | About 1,300 unit tests, the plugin loader's included | before commit, before merge |
+| `threads` | The unit suites that reach more than one thread: all but the few `tests/CMakeLists.txt` names, so a new suite is in | the thread sanitizer |
 | `ui` | The UI tests, in 8 shards | before commit, before merge |
 | `tool-scripts` | The Python tools' tests (`tools/tests/`), the UI theme-token lint and the painting-maths lint | before commit, before merge |
 | `brush-pixels-subset` | 112 of the brush-pixel cases | before commit |
