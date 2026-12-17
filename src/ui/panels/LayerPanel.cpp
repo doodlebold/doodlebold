@@ -154,6 +154,14 @@ RowRects rowRectsFor(const QRect& row, const QModelIndex& index) {
     return rowRects(rowBox(row, index), index.data(LayerTreeModel::HasMaskRole).toBool());
 }
 
+// A folder the row is inside is hidden, so the row isn't shown on the canvas whatever its own box says.
+bool insideHiddenFolder(const QModelIndex& index) {
+    for (QModelIndex p = index.parent(); p.isValid(); p = p.parent())
+        if (!p.data(LayerTreeModel::VisibleRole).toBool())
+            return true;
+    return false;
+}
+
 void drawChecker(QPainter* p, const QRect& r) {
     components::paintChecker(*p, r, kChecker, Theme::kCheckerLight, Theme::kCheckerDark);
 }
@@ -216,7 +224,9 @@ public:
         if (index.data(LayerTreeModel::LockedRole).toBool())
             m_lock.paint(p, glyphIn(r.lockBox));
 
-        if (!visible && enabled)
+        // Hidden itself or inside a hidden folder, at any depth: either way it isn't shown on the canvas. Its boxes, drawn above, keep
+        // its own visibility.
+        if ((!visible || insideHiddenFolder(index)) && enabled)
             p->setOpacity(kHiddenRowOpacity);
         if (folder)
             drawArrow(p, r.arrow, option.state & QStyle::State_Open, highlighted);

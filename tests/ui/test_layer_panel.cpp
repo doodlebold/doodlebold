@@ -2167,3 +2167,36 @@ TEST(LayerPanel, NestedRowBoxesTakeClicks) {
     click(QPoint(box.left() + test::px(4) + test::px(16) + test::px(8) + test::px(6), box.center().y()));
     EXPECT_FALSE(list.view->isExpanded(list.model->indexOf(folder))) << "the arrow folds the folder";
 }
+
+// "If a parent folder is hidden, children dont show as faded on the tree": every row inside a hidden folder, at any depth, draws at
+// 15 % as a hidden row does, while its own check boxes stay whole and show its own visibility.
+TEST(LayerPanel, HiddenFolderFadesItsRows) {
+    test::applyTheme();
+    Nested n(2);
+    const QColor paint(200, 0, 0);
+    const LayerId layer = n.rows.back(), inner = n.rows[1];
+    paintRect(n.doc, layer, QRect(0, 0, 64, 48), paint);
+    NestedPanel list(n.doc, test::px(320));
+    ASSERT_TRUE(list.view && list.model);
+    n.doc.setCurrentLayer(n.bottom);
+    QCoreApplication::processEvents();
+    const QImage shown = list.shot();
+    const QRect thumb = pixelsOf(shown, list.box(layer), paint);
+    ASSERT_FALSE(thumb.isEmpty());
+
+    setProps(n.doc, n.rows.front(), [](LayerProps& p) { p.visible = false; });
+    QCoreApplication::processEvents();
+    const QImage hidden = list.shot();
+    EXPECT_TRUE(test::saveScreenshot(list.panel.grab(), QStringLiteral("layer_hidden_folder")));
+    EXPECT_TRUE(fadedTo15(hidden, list.box(layer), thumb.center(), paint)) << "the layer two folders in";
+    // The inner folder's name is faded too: no pixel of its row's text area keeps the full Text colour.
+    const QRect innerBox = list.box(inner);
+    const QRect innerName(innerBox.left() + test::px(88), innerBox.top(), innerBox.width() - test::px(88), innerBox.height());
+    EXPECT_EQ(pixelsOf(hidden, innerName, Theme::color(Theme::Token::Text)), QRect()) << "the folder inside, its name faded";
+    EXPECT_FALSE(pixelsOf(shown, innerName, Theme::color(Theme::Token::Text)).isEmpty()) << "its name shown whole before";
+    for (const LayerId id : {inner, layer})
+        for (const bool lock : {false, true}) {
+            const QPoint box = checkBoxOf(*list.view, *list.model, id, lock);
+            EXPECT_EQ(differing(shown, hidden, checkBoxAround(box)), 0) << (lock ? "the lock box" : "the ticked visibility box");
+        }
+}
