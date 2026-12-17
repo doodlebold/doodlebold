@@ -75,8 +75,9 @@ class ToolBox : public QObject {
     Q_OBJECT
 public:
     static constexpr int kColumns = 3;  // wider cells than four
-    // Characters: the longest name a tool takes (Rename Tool, Duplicate's "<name> copy"), so names stay short enough to read in
-    // the tray, as asked on 2026-12-16. A name saved longer before stays until it is renamed.
+    // Characters, as the eye sees them (text::characterCount): the longest name a tool takes (Rename Tool, Duplicate's "<name>
+    // copy"), so names stay short enough to read in the tray, as asked on 2026-12-16. A name saved longer before stays until it is
+    // renamed.
     static constexpr int kMaxNameLength = 20;
 
     explicit ToolBox(QObject* parent = nullptr);

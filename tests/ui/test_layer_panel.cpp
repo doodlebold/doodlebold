@@ -491,7 +491,8 @@ TEST(LayerPanel, RowClickSelectsEyeToggles) {
     EXPECT_EQ(s.doc.layer(s.inner1)->props.name, QStringLiteral("Sketch"));
 }
 
-// The inline name editor stops taking letters at 25 (kMaxLayerNameLength, 2026-12-16).
+// The inline name editor stops taking letters at 25 (kMaxLayerNameLength, 2026-12-16), counted as the eye sees them: an emoji is
+// one, a paste is cut without leaving half of one, and a key past the limit does nothing, the cursor staying where it was.
 TEST(LayerPanel, NameEditorTakesTwentyFive) {
     Sample s;
     LayerPanel panel;
@@ -509,7 +510,15 @@ TEST(LayerPanel, NameEditorTakesTwentyFive) {
     QCoreApplication::sendEvent(view->viewport(), &dbl);
     auto* editor = view->viewport()->findChild<QLineEdit*>();
     ASSERT_NE(editor, nullptr);
-    EXPECT_EQ(editor->maxLength(), kMaxLayerNameLength);
+    const QString smile = QStringLiteral("\U0001F600");
+    editor->selectAll();
+    editor->insert(smile.repeated(2 * kMaxLayerNameLength));
+    EXPECT_EQ(editor->text(), smile.repeated(kMaxLayerNameLength));
+    const int afterFirst = int(smile.size());
+    editor->setCursorPosition(afterFirst);
+    editor->insert(QStringLiteral("x"));
+    EXPECT_EQ(editor->text(), smile.repeated(kMaxLayerNameLength));
+    EXPECT_EQ(editor->cursorPosition(), afterFirst);
     editor->selectAll();
     editor->insert(QStringLiteral("Background sketch for page twelve"));  // as typed or pasted
     QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);

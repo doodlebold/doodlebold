@@ -2,6 +2,7 @@
 
 #include "core/document/Document.h"
 #include "ui/ButtonTips.h"
+#include "ui/CharacterLimit.h"
 #include "ui/Components.h"
 #include "ui/DoodleboldStyle.h"
 #include "ui/Theme.h"
@@ -197,7 +198,7 @@ public:
     QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         QWidget* editor = QStyledItemDelegate::createEditor(parent, option, index);
         if (auto* edit = qobject_cast<QLineEdit*>(editor))
-            edit->setMaxLength(kMaxLayerNameLength);
+            limitCharacters(edit, kMaxLayerNameLength);
         return editor;
     }
 

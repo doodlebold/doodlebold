@@ -332,23 +332,46 @@ TEST_F(ToolPanelTest, MenuShowsTheToolsKey) {
     EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("tool_menu_key_shortcut")));
 }
 
-// Rename Tool's field stops taking letters at 20 (ToolBox::kMaxNameLength); the dialog is otherwise as it was.
+// Rename Tool's field stops taking letters at 20 (ToolBox::kMaxNameLength), counted as the eye sees them: an emoji is one, a
+// paste is cut without leaving half of one, and a key past the limit does nothing. The dialog is otherwise as it was.
 TEST_F(ToolPanelTest, RenameFieldTakesTwenty) {
     std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(kBrush.index));
-    int maxLength = 0;
-    QTimer::singleShot(0, [&maxLength] {
+    const QString smile = QStringLiteral("\U0001F600");
+    QString emojiName;
+    QTimer::singleShot(0, [&smile, &emojiName] {
         auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
         ASSERT_TRUE(dialog);
         EXPECT_EQ(dialog->windowTitle(), QStringLiteral("Rename Tool"));
         auto* field = dialog->findChild<QLineEdit*>();
-        maxLength = field->maxLength();
+        field->selectAll();
+        field->insert(smile.repeated(2 * ToolBox::kMaxNameLength));
+        field->insert(QStringLiteral("x"));
+        emojiName = field->text();
         field->selectAll();
         field->insert(QStringLiteral("My favourite inking pens"));  // as typed or pasted
         dialog->accept();
     });
     action(*menu, "Rename…")->trigger();
-    EXPECT_EQ(maxLength, ToolBox::kMaxNameLength);
+    EXPECT_EQ(emojiName, smile.repeated(ToolBox::kMaxNameLength));
     EXPECT_EQ(tools.slot(kBrush)->name, QStringLiteral("My favourite inking"));
+}
+
+// A name saved longer before the limit opens in Rename Tool cut to 20 characters, as setMaxLength cut it, never half an emoji.
+TEST_F(ToolPanelTest, RenameCutsALongerSavedName) {
+    const QString smile = QStringLiteral("\U0001F600");
+    ToolBoxState s = tools.state();
+    s.groups[0].cells[std::size_t(kBrush.index)]->name = smile.repeated(2 * ToolBox::kMaxNameLength);
+    tools.setState(s);
+    std::unique_ptr<QMenu> menu(panel->tray()->createContextMenu(kBrush.index));
+    QString shown;
+    QTimer::singleShot(0, [&shown] {
+        auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        shown = dialog->findChild<QLineEdit*>()->text();
+        dialog->reject();
+    });
+    action(*menu, "Rename…")->trigger();
+    EXPECT_EQ(shown, smile.repeated(ToolBox::kMaxNameLength));
 }
 
 TEST_F(ToolPanelTest, SlotMenuOffersOperations) {

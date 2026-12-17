@@ -25,8 +25,9 @@ enum class LayerKind : std::uint8_t {
     Text
 };
 
-// Characters: the longest name a layer takes when it is renamed (the Layers panel's editor) or duplicated ("<name> copy"), as
-// asked on 2026-12-16. Names already longer, and names read from files, stay until they are renamed.
+// Characters, as the eye sees them (text::characterCount): the longest name a layer takes when it is renamed (the Layers panel's
+// editor) or duplicated ("<name> copy"), as asked on 2026-12-16. Names already longer, and names read from files, stay until they
+// are renamed.
 inline constexpr int kMaxLayerNameLength = 25;
 
 struct LayerProps {

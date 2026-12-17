@@ -3,6 +3,7 @@
 #include "core/options/AppOptions.h"
 #include "core/options/KeyTable.h"
 #include "ui/ButtonTips.h"
+#include "ui/CharacterLimit.h"
 #include "ui/Theme.h"
 #include "ui/panels/ToolIcons.h"
 
@@ -350,7 +351,7 @@ void ToolTray::rename(SlotRef ref) {
     dialog.setLabelText(tr("Name:"));
     dialog.setTextValue(slot->name);
     auto* field = dialog.findChild<QLineEdit*>();
-    field->setMaxLength(ToolBox::kMaxNameLength);
+    limitCharacters(field, ToolBox::kMaxNameLength);
     if (dialog.exec() == QDialog::Accepted)
         report(m_tools->renameSlot(ref, field->text()));
 }

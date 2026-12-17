@@ -353,3 +353,17 @@ TEST_F(PanelLayoutTest, MissingHeightKeepsRestored) {
     open();
     EXPECT_NEAR(dock("navigatorDock")->height(), left, kSizeSlack);
 }
+
+// Found on Windows (2026-12-16): at the window's least size, the tool tray got a pixel less than its scroll area asks for, as each
+// dock's least height was a pixel short of its panel's. At that size every panel now gets its whole least height.
+TEST_F(PanelLayoutTest, LeastWindowKeepsTheTrayWhole) {
+    window->resize(window->minimumSizeHint().expandedTo(window->minimumSize()));
+    settle();
+    const auto* scroll = window->findChild<QWidget*>(QStringLiteral("toolGridScroll"));
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_GE(scroll->parentWidget()->height(), scroll->height()) << "the tray holds its scroll area";
+    for (const char* name : kDocks) {
+        const QWidget* card = dock(name)->widget();
+        EXPECT_GE(card->height(), card->minimumSizeHint().height()) << name;
+    }
+}

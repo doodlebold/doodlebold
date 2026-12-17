@@ -244,6 +244,20 @@ TEST_F(ToolBoxTest, NamesKeepToTwentyCharacters) {
     EXPECT_EQ(tools.slot(longCopy.value())->name, "A name from bef copy");
 }
 
+// The limit counts characters as the eye sees them: an emoji is one, and a cut never leaves half of one.
+TEST_F(ToolBoxTest, EmojiNamesCountByCharacter) {
+    const QString smile = QStringLiteral("\U0001F600");
+    const QString suffix = QStringLiteral(" copy");
+    ASSERT_TRUE(tools.renameSlot(kBrush, smile.repeated(2 * ToolBox::kMaxNameLength)).ok());
+    EXPECT_EQ(tools.slot(kBrush)->name, smile.repeated(ToolBox::kMaxNameLength));
+    const auto copy = tools.duplicateSlot(kBrush);
+    ASSERT_TRUE(copy.ok());
+    EXPECT_EQ(tools.slot(copy.value())->name, smile.repeated(ToolBox::kMaxNameLength - int(suffix.size())) + suffix);
+
+    ASSERT_TRUE(tools.renameSlot(kPencil, QStringLiteral("x").repeated(ToolBox::kMaxNameLength - 1) + smile + smile).ok());
+    EXPECT_EQ(tools.slot(kPencil)->name, QStringLiteral("x").repeated(ToolBox::kMaxNameLength - 1) + smile);
+}
+
 TEST_F(ToolBoxTest, Rename) {
     ASSERT_TRUE(tools.renameSlot(kBrush, "  Inker ").ok());
     EXPECT_EQ(tools.slot(kBrush)->name, "Inker");
