@@ -1,6 +1,12 @@
-# 🎨 Doodlebold
+<p align="center">
+  <img src="docs/readme/icon.png" width="160" alt="Doodlebold's icon: a little dragon carrying a big pencil">
+</p>
 
-A free, open-source painting program for Windows and Linux, made to behave similar to Paint Tool SAI.
+<h1 align="center">Doodlebold</h1>
+
+<p align="center"><b>A free, open-source painting program for Windows and Linux, made to behave similar to Paint Tool SAI.</b></p>
+
+<p align="center">Brushes that mix colour, layers, selections, animation and timelapse, in a native program built with C++ and Qt.</p>
 
 ## ✨ What you can do
 
