@@ -250,3 +250,89 @@ TEST(LayerMasks, FolderMasksRoundTrip) {
     ASSERT_TRUE(layer && layer->mask);
     EXPECT_FALSE(layer->props.maskLinked);
 }
+
+namespace {
+
+// Zoomed out by half (view level 1), a stroke's frames come as the view's reduced blocks, as on a canvas shown at 28.8 %, where the
+// mask painting was seen to go wrong.
+constexpr int kZoomedOut = 1;
+// A red layer over its left half only, on blue paper, with a mask that hides it all but a revealed patch: any grey or white
+// that shows is the mask's own paint, as a mix of the red and the blue has no green.
+const QRect kRedHalf(0, 0, 320, 256);
+const QRect kRevealed(100, 70, 30, 20);  // in the tiles the stroke crosses, outside its line
+constexpr double kStrokeY = 128;
+
+std::unique_ptr<Document> hiddenRedDocument() {
+    auto doc = std::make_unique<Document>(QSize(640, 256), Qt::blue);
+    const LayerId id = doc->currentLayerId();
+    doc->paintTarget(id).value()->fill(kRedHalf, Qt::red);
+    EXPECT_TRUE(doc->addLayerMask(id));
+    EXPECT_TRUE(doc->clearLayer(id));  // the mask hides everything
+    EXPECT_TRUE(doc->setSelection(selection::rectangle(doc->size(), QRectF(kRevealed), false)));
+    EXPECT_TRUE(doc->fillLayer(id, Qt::white));
+    EXPECT_TRUE(doc->deselect());
+    return doc;
+}
+
+// Paints across the canvas on the stroke's own thread, as the canvas does, its frames taken at `level`, and stops before the pen
+// lifts. The caller finishes it.
+void paintMidway(StrokeController& stroke, const QColor& colour, int level) {
+    stroke.paintInBackground([] {}, [&] { stroke.showPaint(); });
+    BrushSettings st = defaultSettings(ToolType::Pencil);
+    st.size = 400;  // 40 px
+    ASSERT_TRUE(stroke.begin(at(20, kStrokeY), colour, st));
+    stroke.setViewLevel(level);
+    constexpr int kSegments = 6;
+    for (int i = 1; i <= kSegments; ++i) {
+        stroke.add(at(20 + i * 600.0 / kSegments, kStrokeY));
+        stroke.waitUntilCaughtUp();
+        stroke.showPaint();
+    }
+}
+
+void finishPainting(StrokeController& stroke) {
+    stroke.finishInBackground();
+    while (stroke.isFinishing() && !stroke.isPainted())
+        stroke.showPaint();
+    stroke.finish();
+}
+
+}
+
+// Painting a mask zoomed out showed, until the pen lifted, the mask's own stroke on the canvas in the layer's place: the tiles it
+// crossed came as grey or white paint, and the red the mask revealed came only in whole tiles, in steps. Midway, the zoomed-out
+// canvas must be what a view at full size shows of the same stroke, which is what the stroke leaves.
+TEST(LayerMasks, ZoomedOutMaskStrokeMatchesEnd) {
+    auto zoomed = hiddenRedDocument();
+    auto full = hiddenRedDocument();
+    StrokeController zoomedStroke(zoomed.get()), fullStroke(full.get());
+    paintMidway(zoomedStroke, Qt::white, kZoomedOut);
+    paintMidway(fullStroke, Qt::white, 0);
+    const QImage midway = zoomed->reducedDisplayImage(kZoomedOut).copy();
+    EXPECT_EQ(midway, full->reducedDisplayImage(kZoomedOut)) << "midway, zoomed out, as at full size";
+    EXPECT_EQ(midway.pixel(kRevealed.center() / 2), qRgb(255, 0, 0)) << "a patch the mask revealed before stays red";
+    EXPECT_EQ(midway.pixel(QPoint(150, int(kStrokeY)) / 2), qRgb(255, 0, 0)) << "the stroke reveals the red as it goes";
+    finishPainting(zoomedStroke);
+    finishPainting(fullStroke);
+    EXPECT_EQ(zoomed->reducedDisplayImage(kZoomedOut), full->reducedDisplayImage(kZoomedOut)) << "and after";
+}
+
+// Mid-stroke, a mask's paint only reveals or hides the layer: no grey of it shows, over the layer or where the layer is empty.
+TEST(LayerMasks, MaskStrokeNeverShowsItsGrey) {
+    auto doc = hiddenRedDocument();
+    StrokeController stroke(doc.get());
+    paintMidway(stroke, QColor(128, 128, 128), kZoomedOut);
+    const QImage midway = doc->reducedDisplayImage(kZoomedOut).copy();
+    finishPainting(stroke);
+    const QImage after = doc->reducedDisplayImage(kZoomedOut);
+    int greyPixels = 0, paperChanged = 0;
+    for (int y = 0; y < midway.height(); ++y)
+        for (int x = 0; x < midway.width(); ++x) {
+            greyPixels += qGreen(midway.pixel(x, y)) > 0;
+            paperChanged += x * 2 >= kRedHalf.right() + 1 && midway.pixel(x, y) != qRgb(0, 0, 255);
+        }
+    EXPECT_EQ(greyPixels, 0) << "the red, the blue and their mixes have no green";
+    EXPECT_EQ(paperChanged, 0) << "where the layer is empty, the paper shows";
+    const QPoint onStroke = QPoint(150, int(kStrokeY)) / 2;
+    EXPECT_EQ(midway.pixel(onStroke), after.pixel(onStroke)) << "half the red, midway as after";
+}

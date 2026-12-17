@@ -312,12 +312,9 @@ private:
         QRect img(QPoint(), image.size());
         img.moveCenter(r.mask.center());
         p->drawImage(img.topLeft(), image);
-        p->setBrush(Qt::NoBrush);
-        if (target) {
+        if (target) {  // no frame otherwise, as the layer's thumbnail has none
+            p->setBrush(Qt::NoBrush);
             p->setPen(QPen(QColor::fromRgba(Theme::kMaskFrame), Theme::kBorderStrong));
-            p->drawRect(img.adjusted(-1, -1, 0, 0));
-        } else {
-            p->setPen(Theme::color(Token::Border));
             p->drawRect(img.adjusted(-1, -1, 0, 0));
         }
     }
