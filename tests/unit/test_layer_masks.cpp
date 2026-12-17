@@ -337,6 +337,66 @@ TEST(LayerMasks, MaskStrokeNeverShowsItsGrey) {
     EXPECT_EQ(midway.pixel(onStroke), after.pixel(onStroke)) << "half the red, midway as after";
 }
 
+namespace {
+
+// A folder whose mask hides its left half, holding a red layer and a folder with a green layer of its own, over white paper.
+constexpr QSize kFolderCanvas(256, 128);
+const QRect kHiddenHalf(0, 0, 128, 128);
+const QPoint kHiddenRed(40, 30), kHiddenGreen(40, 90), kShownRed(200, 30), kShownGreen(200, 90);
+
+struct MaskedFolder {
+    std::unique_ptr<Document> doc;
+    LayerId outer, inner;
+};
+
+MaskedFolder maskedFolderOverNesting(BlendMode outerMode) {
+    MaskedFolder m{std::make_unique<Document>(kFolderCanvas, Qt::white), kNoLayer, kNoLayer};
+    Document& doc = *m.doc;
+    m.outer = doc.addFolder().value();
+    const LayerId red = doc.addLayer().value();
+    EXPECT_TRUE(doc.moveLayer(red, m.outer, 0));
+    m.inner = doc.addFolder().value();  // above the red layer, in the outer folder
+    EXPECT_EQ(doc.layers().parentOf(m.inner)->props.id, m.outer);
+    const LayerId green = doc.addLayer().value();
+    EXPECT_TRUE(doc.moveLayer(green, m.inner, 0));
+    doc.paintTarget(red).value()->fill(QRect(QPoint(0, 0), QSize(kFolderCanvas.width(), kFolderCanvas.height() / 2)), Qt::red);
+    doc.paintTarget(green).value()->fill(QRect(0, kFolderCanvas.height() / 2, kFolderCanvas.width(), kFolderCanvas.height() / 2),
+                                         Qt::green);
+    LayerProps p = doc.layers().find(m.outer)->props;
+    if (p.mode != outerMode) {
+        p.mode = outerMode;
+        EXPECT_TRUE(doc.setLayerProps(m.outer, p));
+    }
+    EXPECT_TRUE(doc.addLayerMask(m.outer));
+    EXPECT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(kHiddenHalf), false)));
+    EXPECT_TRUE(doc.clearLayer(m.outer));
+    EXPECT_TRUE(doc.deselect());
+    return m;
+}
+
+void expectFolderMaskHides(Document& doc, const char* mode) {
+    SCOPED_TRACE(mode);
+    const QImage& full = doc.projection();
+    EXPECT_EQ(full.pixel(kHiddenRed), qRgb(255, 255, 255)) << "the folder's own layer is hidden";
+    EXPECT_EQ(full.pixel(kHiddenGreen), qRgb(255, 255, 255)) << "the layer in the folder inside is hidden too";
+    EXPECT_EQ(full.pixel(kShownRed), qRgb(255, 0, 0));
+    EXPECT_EQ(full.pixel(kShownGreen), qRgb(0, 255, 0));
+    const QImage& half = doc.reducedDisplayImage(kZoomedOut);
+    EXPECT_EQ(half.pixel(kHiddenRed / 2), qRgb(255, 255, 255)) << "zoomed out";
+    EXPECT_EQ(half.pixel(kHiddenGreen / 2), qRgb(255, 255, 255)) << "zoomed out, inside the folder inside";
+    EXPECT_EQ(half.pixel(kShownGreen / 2), qRgb(0, 255, 0)) << "zoomed out";
+}
+
+}
+
+// A folder's mask hides what is inside it at every depth, whether the folder is Normal or Pass Through.
+TEST(LayerMasks, FolderMaskHidesNestedLayers) {
+    for (const auto& [mode, name] : {std::pair{BlendMode::Normal, "Normal"}, std::pair{BlendMode::PassThrough, "Pass Through"}}) {
+        MaskedFolder m = maskedFolderOverNesting(mode);
+        expectFolderMaskHides(*m.doc, name);
+    }
+}
+
 // With a selection, New Layer Mask shows what is selected, soft edges as they are, hides the rest, and deselects: one undo step.
 TEST(LayerMasks, NewMaskFromSelection) {
     auto doc = std::make_unique<Document>(QSize(120, 80), Qt::white);
@@ -461,4 +521,44 @@ TEST(LayerMasks, PasteMaskFromOtherCanvasSize) {
     EXPECT_EQ(cropped.at(20, 20), 0);
     EXPECT_EQ(cropped.at(100, 60), 0) << "the big canvas's second hole, kept where it lands";
     EXPECT_EQ(cropped.at(115, 75), SelectionMask::kOne);
+}
+
+// The green layer hidden over white paper: red and blue within a level of white. The pencil leaves the mask a hair above 0 at
+// the stroke's middle, so the white comes out a level short; where green shows, they are 0.
+constexpr int kOneLevel = 1;
+bool greenHidden(QRgb p) {
+    return qRed(p) >= 255 - kOneLevel && qBlue(p) >= 255 - kOneLevel;
+}
+
+// A brush stroke on a folder's mask hides the folder's layers as it goes and after, zoomed out as at full size. Zoomed out, the
+// stroke's frames came as reduced blocks in the folder's place, which a folder's composite never reads, and the mask waited for
+// the pen to lift (fixed by 58640d9: a stroke on a mask always comes in whole tiles).
+TEST(LayerMasks, FolderMaskStrokeHidesLayers) {
+    const QPoint onStroke(200, 90);  // the green layer, in the folder inside
+    for (const int level : {0, kZoomedOut}) {
+        SCOPED_TRACE(level);
+        MaskedFolder m = maskedFolderOverNesting(BlendMode::Normal);
+        Document& doc = *m.doc;
+        doc.setCurrentLayer(m.outer);
+        doc.setMaskTarget(true);
+        ASSERT_TRUE(doc.maskTarget());
+        StrokeController stroke(&doc);
+        stroke.paintInBackground([] {}, [&] { stroke.showPaint(); });
+        BrushSettings st = defaultSettings(ToolType::Pencil);
+        st.size = 200;  // 20 px
+        ASSERT_TRUE(stroke.begin(at(140, onStroke.y()), Qt::black, st));
+        stroke.setViewLevel(level);
+        constexpr int kSegments = 6;
+        for (int i = 1; i <= kSegments; ++i) {
+            stroke.add(at(140 + i * 100.0 / kSegments, onStroke.y()));
+            stroke.waitUntilCaughtUp();
+            stroke.showPaint();
+        }
+        EXPECT_TRUE(greenHidden(doc.reducedDisplayImage(level).pixel(onStroke / (1 << level)))) << "midway";
+        stroke.finishInBackground();
+        while (stroke.isFinishing() && !stroke.isPainted())
+            stroke.showPaint();
+        stroke.finish();
+        EXPECT_TRUE(greenHidden(doc.reducedDisplayImage(level).pixel(onStroke / (1 << level)))) << "after";
+    }
 }

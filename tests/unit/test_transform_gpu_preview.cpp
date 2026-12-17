@@ -242,3 +242,35 @@ TEST(TransformSessionGpuPreview, FadedTrackFloatsFaded) {
     EXPECT_EQ(f.above.pixelColor(210, 30), QColor(Qt::blue));
     EXPECT_EQ(f.below.pixelColor(210, 30), QColor(Qt::white));
 }
+
+// The GPU draws the lifted pixels, and what lies above them, without the masks of the folders they are in. So a layer moved in a
+// folder whose mask is on drags on the CPU's preview, which keeps the folder's mask on it, at every depth.
+TEST(TransformSessionGpuPreview, MaskedFolderDragsOnCpu) {
+    Document doc(kCanvas, Qt::white);
+    const LayerId folder = doc.addFolder().value();
+    const LayerId inner = doc.addFolder().value();
+    ASSERT_TRUE(doc.moveLayer(inner, folder, 0));
+    const LayerId layer = doc.addLayer().value();
+    ASSERT_TRUE(doc.moveLayer(layer, inner, 0));
+    redSquare(doc);
+    ASSERT_TRUE(doc.addLayerMask(folder));
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(0, 0, 150, 200), false)));
+    ASSERT_TRUE(doc.clearLayer(folder));  // hides the left half, the square's first place among it
+    ASSERT_TRUE(doc.deselect());
+    doc.setCurrentLayer(layer);
+
+    auto s = TransformSession::beginMove(doc, layer, MarqueeOptions{}).value();
+    s->setGpuPreview(true);
+    EXPECT_FALSE(s->gpuPreview()) << "the folder's mask is on";
+    dragInSteps(*s, H::Inside, {120, 80}, {170, 80}, 5);
+    EXPECT_EQ(s->image().pixelColor(125, 80), QColor(Qt::white)) << "moved, still under the folder's mask";
+    EXPECT_EQ(s->image().pixelColor(165, 80), QColor(Qt::red)) << "past the mask's edge";
+    s->endDrag();
+
+    LayerProps p = doc.layer(folder)->props;
+    p.maskEnabled = false;
+    ASSERT_TRUE(doc.setLayerProps(folder, p));
+    auto off = TransformSession::beginMove(doc, layer, MarqueeOptions{}).value();
+    off->setGpuPreview(true);
+    EXPECT_TRUE(off->gpuPreview()) << "with the mask off, the GPU's preview is exact";
+}

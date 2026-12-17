@@ -13,6 +13,14 @@ namespace doodlebold {
 
 namespace {
 
+// Whether a folder holding the layer, at any depth, has its mask on.
+bool inMaskedFolder(const LayerStack& layers, LayerId id) {
+    for (const LayerNode* folder = layers.parentOf(id); folder && folder != &layers.root(); folder = layers.parentOf(folder->props.id))
+        if (folder->activeMask())
+            return true;
+    return false;
+}
+
 using transform::Quad;
 
 constexpr double kSnapDegrees = 15.0;  // Shift while rotating
@@ -353,7 +361,7 @@ void TransformSession::endDrag() {
 }
 
 void TransformSession::setGpuPreview(bool on) {
-    on = on && m_moved.empty();
+    on = on && m_moved.empty() && !inMaskedFolder(m_layers, m_layer);
     if (on == m_gpuEnabled)
         return;
     m_gpuEnabled = on;
