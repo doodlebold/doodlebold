@@ -8,6 +8,7 @@
 #include "ui/DoodleboldStyle.h"
 #include "ui/Theme.h"
 #include "ui/ViewSelector.h"
+#include "ui/PanelCard.h"
 #include "ui/animation/TimelineTitleButtons.h"
 #include "ui/panels/RowHandle.h"
 
@@ -97,6 +98,13 @@ private:
     bool m_dragging = false;
 };
 
+// The canvas area, whose viewport may reach past its sides (setOuterGap).
+class CanvasArea : public QMdiArea {
+public:
+    using QMdiArea::QMdiArea;
+    using QMdiArea::setViewportMargins;
+};
+
 class GripSplitter : public QSplitter {
 public:
     using QSplitter::QSplitter;
@@ -113,7 +121,7 @@ QSize DocumentTabs::minimumWindowSize() {
 }
 
 DocumentTabs::DocumentTabs(TabletStats* stats, QWidget* parent)
-    : QWidget(parent), m_stats(stats), m_area(new QMdiArea(this)), m_selector(new ViewSelector(this)) {
+    : QWidget(parent), m_stats(stats), m_area(new CanvasArea(this)), m_selector(new ViewSelector(this)) {
     m_area->setObjectName(QStringLiteral("canvasArea"));
     m_area->setBackground(Theme::color(Theme::Token::Window));
     m_area->setActivationOrder(QMdiArea::CreationOrder);
@@ -142,9 +150,15 @@ DocumentTabs::DocumentTabs(TabletStats* stats, QWidget* parent)
     connect(&m_iconTimer, &QTimer::timeout, this, &DocumentTabs::refreshIcons);
 }
 
-void DocumentTabs::setOuterGap(int gap) {
-    const int margin = std::max(0, gap - DoodleboldStyle::frameMargin());
-    layout()->setContentsMargins(0, margin, 0, margin);
+void DocumentTabs::setOuterGap(const QMargins& gap) {
+    const int frame = DoodleboldStyle::frameMargin();
+    layout()->setContentsMargins(0, std::max(0, gap.top() - frame), 0, std::max(0, gap.bottom() - frame));
+    // The sides through the viewport alone, which may reach past the area (clipped there): the tabs below keep their place.
+    static_cast<CanvasArea*>(m_area)->setViewportMargins(gap.left() - frame, 0, gap.right() - frame, 0);
+    if (auto* card = qobject_cast<PanelCard*>(m_timelinePanel)) {
+        const int cardGap = Theme::metric(Theme::Metric::CardGap);
+        card->setEdgeGap(QMargins(gap.left() - cardGap, 0, gap.right() - cardGap, 0));
+    }
 }
 
 DocumentTabs::~DocumentTabs() {

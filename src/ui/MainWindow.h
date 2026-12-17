@@ -240,9 +240,8 @@ private:
     void arrangeDocks();
     // Window > Reset Panel Layout: the four panels shown and docked as Doodlebold first starts, at their first sizes.
     void resetPanelLayout();
-    // The cards at the top and the bottom of a column get an extra edge gap, so that the panel area's gap to the menu
-    // bar and the status bar equals the gap between two cards (outerGap()); the canvas area gets the same through its
-    // margins.
+    // The cards at the window's edges, the menu bar and the status bar get an extra edge gap, so that the gap there equals
+    // the gap between two cards (outerGap()); the canvas area gets the same through its margins.
     void scheduleCardEdges();
     void syncCardEdges();
     // Two panel columns side by side leave a gap that sets the width of the column at the window's edge: the other one
