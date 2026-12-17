@@ -1675,10 +1675,17 @@ TEST(LayerPanel, ThumbnailHasNoOutline) {
         EXPECT_EQ(shot.pixelColor(c.x(), thumb.bottom() + 1), Theme::color(Theme::Token::Base)) << which << ": below the canvas";
         const QPoint outside[] = {
             {square.left() - 1, c.y()}, {square.right() + 1, c.y()}, {c.x(), square.top() - 1}, {c.x(), square.bottom() + 1}};
+        // The row's fill stops 1 px inside the row (LayerItemDelegate::paint). At 75 % the square is 1 px from the row's top, so the
+        // pixel above it is the row's own edge and not its fill; at 100 % and 150 % all four are in the fill.
+        const QRect filled = row.adjusted(0, 1, 0, -1);
         for (const QPoint& at : outside) {
-            EXPECT_EQ(shot.pixelColor(at), fill) << which << " at " << at.x() << "," << at.y();
+            if (filled.contains(at))
+                EXPECT_EQ(shot.pixelColor(at), fill) << which << " at " << at.x() << "," << at.y();
             EXPECT_NE(shot.pixelColor(at), border) << which << " at " << at.x() << "," << at.y();
         }
+        if (Theme::scaledF(1.0) >= 1.0)
+            EXPECT_TRUE(std::ranges::all_of(outside, [&](const QPoint& at) { return filled.contains(at); }))
+                << which << ": all four checked";
         return fill;
     };
     EXPECT_EQ(checkRow(s.top, chosenPaint, "chosen"), Theme::color(Theme::Token::Selected));
@@ -1784,7 +1791,7 @@ TEST(LayerPanel, NewLayerIsVisibleUnlocked) {
 // 15 %. Its check boxes are drawn whole.
 TEST(LayerPanel, HiddenRowFadesTo15) {
     constexpr double kHiddenOpacity = 0.15;  // LayerPanel.cpp's kHiddenRowOpacity, as asked for
-    constexpr int kTolerance = 3;            // per channel: the painter's 8-bit opacity and blending round
+    constexpr int kTolerance = 3;  // per channel: the painter's 8-bit opacity and blending round
     test::applyTheme();
     Sample s;
     const QColor paint(200, 0, 0);
