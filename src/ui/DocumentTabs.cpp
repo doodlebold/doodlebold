@@ -151,14 +151,22 @@ DocumentTabs::DocumentTabs(TabletStats* stats, QWidget* parent)
 }
 
 void DocumentTabs::setOuterGap(const QMargins& gap) {
+    m_outerGap = gap;
     const int frame = DoodleboldStyle::frameMargin();
     layout()->setContentsMargins(0, std::max(0, gap.top() - frame), 0, std::max(0, gap.bottom() - frame));
-    // The sides through the viewport alone, which may reach past the area (clipped there): the tabs below keep their place.
-    static_cast<CanvasArea*>(m_area)->setViewportMargins(gap.left() - frame, 0, gap.right() - frame, 0);
+    placeCanvasArea();
     if (auto* card = qobject_cast<PanelCard*>(m_timelinePanel)) {
         const int cardGap = Theme::metric(Theme::Metric::CardGap);
         card->setEdgeGap(QMargins(gap.left() - cardGap, 0, gap.right() - cardGap, 0));
     }
+}
+
+// Through the viewport alone, which may reach past the area (clipped there): the tabs below keep their place. Over the timeline the
+// handle and the timeline card's own margin are the whole gap, so the canvas window's bottom margin goes under the area's edge.
+void DocumentTabs::placeCanvasArea() {
+    const int frame = DoodleboldStyle::frameMargin();
+    const int bottom = m_timelinePanel && m_timelineShown ? -frame : 0;
+    static_cast<CanvasArea*>(m_area)->setViewportMargins(m_outerGap.left() - frame, 0, m_outerGap.right() - frame, bottom);
 }
 
 DocumentTabs::~DocumentTabs() {
@@ -378,7 +386,8 @@ void DocumentTabs::setTimelinePanel(QWidget* panel) {
     m_timelineSplitter = new GripSplitter(Qt::Vertical, this);
     m_timelineSplitter->setObjectName(QStringLiteral("timelineSplitter"));
     m_timelineSplitter->setChildrenCollapsible(false);
-    m_timelineSplitter->setHandleWidth(8);
+    // The workspace gap less the timeline card's own margin under it: the canvas card's bottom margin is tucked away there.
+    m_timelineSplitter->setHandleWidth(Theme::kWorkspaceGap - Theme::metric(Theme::Metric::CardGap));
     box->removeWidget(m_area);
     m_timelineSplitter->addWidget(m_area);
     m_timelineSplitter->addWidget(panel);
@@ -397,6 +406,7 @@ void DocumentTabs::setTimelineShown(bool shown) {
     if (!m_timelinePanel)
         return;
     m_timelinePanel->setVisible(shown);
+    placeCanvasArea();
     if (shown)
         setTimelineHeight(m_timelineHeight);
 }
