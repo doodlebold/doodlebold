@@ -112,11 +112,16 @@ template <typename W> W* child(QObject& panel, const char* name) {
     return w;
 }
 
-// The middle of a row's visibility check box (on top) or lock check box (under it), from the row's 100 % design: the boxes are 14 px
-// with 2 px between them, centred in the 16 px column 4 px in from the row's left.
+// The middle of a row's visibility check box (on top) or lock check box (under it), from the row's 100 % design: the boxes are 16 px
+// with 2 px between them, 4 + 5 px in from the row's left.
 QPoint checkBoxOf(const QTreeView& view, const LayerTreeModel& model, LayerId id, bool lock) {
     const QRect r = view.visualRect(model.indexOf(id));
-    return {r.left() + test::px(12), r.center().y() + (lock ? test::px(8) : -test::px(8))};
+    return {r.left() + test::px(17), r.center().y() + (lock ? test::px(9) : -test::px(9))};
+}
+
+// A check box's square around its middle (checkBoxOf), 16 px at 100 %.
+QRect checkBoxAround(const QPoint& middle) {
+    return {middle - QPoint(test::px(8), test::px(8)), QSize(test::px(16), test::px(16))};
 }
 
 }
@@ -1626,8 +1631,8 @@ TEST(LayerPanel, DragBelowRowsDrawsNoFrame) {
     EXPECT_EQ(s.children(kNoLayer).front(), s.top) << "dropped under the last row, the lowest layer";
 }
 
-// Feedback (2026-12-16): "a black outline in the layer preview". The pixels just outside a layer's thumbnail are its row's own fill,
-// whether the row is chosen or not.
+// Feedback (2026-12-16): "a black outline in the layer preview". The pixels just outside a layer's thumbnail square are its row's
+// own fill, whether the row is chosen or not. Inside the square, past the 64 × 48 canvas's top and bottom edges, is Base.
 TEST(LayerPanel, ThumbnailHasNoOutline) {
     test::applyTheme();
     Sample s;
@@ -1663,9 +1668,13 @@ TEST(LayerPanel, ThumbnailHasNoOutline) {
         EXPECT_EQ(thumb.width(), static_cast<int>(LayerTreeModel::kThumbSize)) << which;
         const QColor fill = shot.pixelColor(row.left() + test::px(2), row.center().y());
         const QColor border = Theme::color(Theme::Token::Border);
+        const QRect square(thumb.left(), row.top() + (row.height() - LayerTreeModel::kThumbSize) / 2, LayerTreeModel::kThumbSize,
+                           LayerTreeModel::kThumbSize);
         const QPoint c = thumb.center();
+        EXPECT_EQ(shot.pixelColor(c.x(), thumb.top() - 1), Theme::color(Theme::Token::Base)) << which << ": above the canvas";
+        EXPECT_EQ(shot.pixelColor(c.x(), thumb.bottom() + 1), Theme::color(Theme::Token::Base)) << which << ": below the canvas";
         const QPoint outside[] = {
-            {thumb.left() - 1, c.y()}, {thumb.right() + 1, c.y()}, {c.x(), thumb.top() - 1}, {c.x(), thumb.bottom() + 1}};
+            {square.left() - 1, c.y()}, {square.right() + 1, c.y()}, {c.x(), square.top() - 1}, {c.x(), square.bottom() + 1}};
         for (const QPoint& at : outside) {
             EXPECT_EQ(shot.pixelColor(at), fill) << which << " at " << at.x() << "," << at.y();
             EXPECT_NE(shot.pixelColor(at), border) << which << " at " << at.x() << "," << at.y();
@@ -1770,11 +1779,11 @@ TEST(LayerPanel, NewLayerIsVisibleUnlocked) {
     }
 }
 
-// Feedback (2026-12-17): "Hidden layers should have 15% lower opacity", 35 % from 50 %; tried at 35 %, 45 % was chosen. A hidden
-// row's thumbnail is drawn at 45 %: its checkerboard over the row's fill, then its picture over that, each at 45 %. Its check boxes
-// are drawn whole.
-TEST(LayerPanel, HiddenRowFadesTo45) {
-    constexpr double kHiddenOpacity = 0.45;  // LayerPanel.cpp's kHiddenRowOpacity, as asked for
+// Feedback (2026-12-17): tried at 35 % and 45 %, "I want the hidden layers to have 15% opacity instead, they are too light". A hidden
+// row's thumbnail is drawn at 15 %: its square's Base over the row's fill, its checkerboard over that, then its picture, each at
+// 15 %. Its check boxes are drawn whole.
+TEST(LayerPanel, HiddenRowFadesTo15) {
+    constexpr double kHiddenOpacity = 0.15;  // LayerPanel.cpp's kHiddenRowOpacity, as asked for
     constexpr int kTolerance = 3;            // per channel: the painter's 8-bit opacity and blending round
     test::applyTheme();
     Sample s;
@@ -1818,13 +1827,13 @@ TEST(LayerPanel, HiddenRowFadesTo45) {
                std::abs(qBlue(a) - qBlue(b)) <= kTolerance && std::abs(qAlpha(a) - qAlpha(b)) <= kTolerance;
     };
     const QRgb at = premultiplied.pixel(thumb.center());
-    const QRgb onLight = over(over(fill, Theme::kCheckerLight, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
-    const QRgb onDark = over(over(fill, Theme::kCheckerDark, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
+    const QRgb square = over(fill, Theme::color(Theme::Token::Base).rgb(), kHiddenOpacity);  // the thumbnail's square, under the canvas
+    const QRgb onLight = over(over(square, Theme::kCheckerLight, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
+    const QRgb onDark = over(over(square, Theme::kCheckerDark, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
     EXPECT_TRUE(near(at, onLight) || near(at, onDark)) << std::hex << at << " is neither " << onLight << " nor " << onDark;
 
     const QPoint lock = checkBoxOf(*view, *model, s.bottom, true);
-    const QRect lockBox(lock - QPoint(test::px(7), test::px(7)), QSize(test::px(14), test::px(14)));
-    EXPECT_EQ(differing(shown, hidden, lockBox), 0) << "the unticked lock box, drawn the same hidden or shown";
+    EXPECT_EQ(differing(shown, hidden, checkBoxAround(lock)), 0) << "the unticked lock box, drawn the same hidden or shown";
 }
 
 // A check box shows the style's hover frame while the pointer is on it, and only that box does.
@@ -1842,7 +1851,7 @@ TEST(LayerPanel, BoxHoverFramesOnlyThatBox) {
     ASSERT_TRUE(view && model);
     QWidget* viewport = view->viewport();
     const QPoint eye = checkBoxOf(*view, *model, s.bottom, false), lock = checkBoxOf(*view, *model, s.bottom, true);
-    const auto around = [](const QPoint& c) { return QRect(c - QPoint(test::px(7), test::px(7)), QSize(test::px(14), test::px(14))); };
+    const auto around = checkBoxAround;
     const QRect row = view->visualRect(model->indexOf(s.bottom));
 
     hoverAt(viewport, QPoint(row.left() + test::px(120), row.center().y()));  // on the row's name: the row hovered, no box
@@ -1857,4 +1866,85 @@ TEST(LayerPanel, BoxHoverFramesOnlyThatBox) {
     EXPECT_EQ(differing(onRow, onLock, around(eye)), 0) << "the visibility box, while the lock box is hovered";
     EXPECT_GT(differing(onRow, onEye, around(eye)), 0) << "the visibility box, hovered";
     EXPECT_EQ(differing(onRow, onEye, around(lock)), 0) << "the lock box, while the visibility box is hovered";
+}
+
+// "Make the lock and visibility buttons a little bit bigger, and shift them to the right by 5px": each box is 16 px square at 100 %,
+// its frame crisp in BorderStrong, its left edge 4 + 5 px in from the row's.
+TEST(LayerPanel, CheckBoxesBiggerAndShifted) {
+    test::applyTheme();
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    s.doc.setCurrentLayer(s.top);
+    QCoreApplication::processEvents();
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    QWidget* viewport = view->viewport();
+    hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));  // below the rows: nothing hovered
+    const QImage shot = viewport->grab().toImage();
+    const QColor frame = Theme::color(Theme::Token::BorderStrong);
+    const QRect row = view->visualRect(model->indexOf(s.bottom));
+    const QPoint middle = checkBoxOf(*view, *model, s.bottom, true);  // the lock box, unticked: nothing drawn inside it
+    // The frame's outer pixel, going one way from the box's middle: past the inside, then across the frame (2 px wide at 150 %).
+    const auto edge = [&](QPoint step) {
+        QPoint at = middle;
+        while (shot.rect().contains(at) && shot.pixelColor(at) != frame)
+            at += step;
+        while (shot.rect().contains(at + step) && shot.pixelColor(at + step) == frame)
+            at += step;
+        return at;
+    };
+    const int left = edge({-1, 0}).x(), right = edge({1, 0}).x(), top = edge({0, -1}).y(), bottom = edge({0, 1}).y();
+    EXPECT_EQ(left, row.left() + test::px(4) + test::px(5)) << "its left edge";
+    EXPECT_EQ(right - left + 1, test::px(16)) << "its width";
+    EXPECT_EQ(bottom - top + 1, test::px(16)) << "its height";
+    const int gap = test::px(2);  // between the visibility box's frame and the lock box's
+    EXPECT_NE(shot.pixelColor(middle.x(), top - 1), frame) << "the gap above the lock box";
+    EXPECT_NE(shot.pixelColor(middle.x(), top - gap), frame) << "the gap above the lock box";
+    EXPECT_EQ(shot.pixelColor(middle.x(), top - gap - 1), frame) << "the visibility box's frame, 2 px above";
+}
+
+// "layer previews should always have the same amount of background regardless of the canvas size": a tall or a wide canvas's empty
+// layer fills its whole thumbnail square, the canvas's checkerboard in the middle and Base past the canvas's edges.
+TEST(LayerPanel, ThumbnailFillsItsSquare) {
+    test::applyTheme();
+    for (const bool tall : {true, false}) {
+        Document doc(tall ? QSize(20, 80) : QSize(80, 20), Qt::white);
+        const LayerId background = doc.currentLayerId();
+        const LayerId empty = doc.addLayer().value();
+        LayerPanel panel;
+        panel.resize(test::px(320), test::px(600));
+        panel.setDocument(&doc);
+        panel.show();
+        doc.setCurrentLayer(background);
+        QCoreApplication::processEvents();
+        auto* view = child<QTreeView>(panel, "layerTree");
+        auto* model = panel.findChild<LayerTreeModel*>();
+        ASSERT_TRUE(view && model);
+        QWidget* viewport = view->viewport();
+        hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));  // below the rows: nothing hovered
+        const QImage shot = viewport->grab().toImage();
+        EXPECT_TRUE(test::saveScreenshot(panel.grab(), tall ? QStringLiteral("layer_thumb_tall") : QStringLiteral("layer_thumb_wide")));
+
+        // The square: every Base pixel in the row past the check boxes.
+        const QColor base = Theme::color(Theme::Token::Base);
+        const QRect row = view->visualRect(model->indexOf(empty));
+        QRect square;
+        for (int y = row.top(); y <= row.bottom(); ++y)
+            for (int x = row.left() + test::px(30); x <= row.right(); ++x)
+                if (shot.pixelColor(x, y) == base)
+                    square |= QRect(x, y, 1, 1);
+        const char* which = tall ? "tall" : "wide";
+        EXPECT_EQ(square.size(), QSize(LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize)) << which;
+        const QPoint c = square.center();
+        const QPoint edges[] = {tall ? QPoint(square.left(), c.y()) : QPoint(c.x(), square.top()),
+                                tall ? QPoint(square.right(), c.y()) : QPoint(c.x(), square.bottom())};
+        for (const QPoint& at : edges)
+            EXPECT_EQ(shot.pixelColor(at), base) << which << " at " << at.x() << "," << at.y();
+        const QRgb middle = shot.pixel(c);
+        EXPECT_TRUE(middle == Theme::kCheckerLight || middle == Theme::kCheckerDark) << which << ": the checkerboard in the middle";
+    }
 }

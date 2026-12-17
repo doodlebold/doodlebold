@@ -56,15 +56,20 @@ constexpr Theme::Px kMargin = Theme::kSpace1;
 // The column the visibility and lock check boxes stand in, one above the other: as wide as the eye that stood there before them, so
 // the thumbnails and names stay where they were.
 constexpr Theme::Px kCheckColumn = Theme::kIconMd;
-constexpr Theme::Px kCheckSize = DoodleboldStyle::kIndicatorSize;  // Doodlebold's own check box
-// Between the two boxes: 14 + 2 + 14 px centres the pair in the 44 px row, with the gap the approved mock showed.
+// Each box: first Doodlebold's own 14 px check box (DoodleboldStyle::kIndicatorSize), then asked for "a little bit bigger", so as
+// wide as the column.
+constexpr Theme::Px kCheckSize = Theme::kIconMd;
+// The boxes stand this far right of the column, asked for as "shift them to the right by 5px": their middle 5 px right of the 14 px
+// boxes' middle. Into the gap before the folder arrow and thumbnail (kTextGap), which don't move.
+constexpr Theme::Px kCheckShift{5};  // component metric, described above
+// Between the two boxes: 16 + 2 + 16 px centres the pair in the 44 px row, with the gap the approved mock showed.
 constexpr Theme::Px kCheckGap = Theme::kSpaceHair;
-// A ticked box's eye or lock, inside its frame on each side: a 10 px glyph in the 14 px box at 100 %.
+// A ticked box's eye or lock, inside its frame on each side: a 12 px glyph in the 16 px box at 100 %.
 constexpr Theme::Px kGlyphInset = Theme::kSpaceHair;
-// A hidden layer's thumbnail, mask and name are drawn at this opacity; its check boxes stay whole so it can be shown again. First 35 %,
-// chosen on the mock from 50 % (before), 42.5 % and 35 % when asked for "15% lower" than 50 %; tried in a build at 35 %, 45 % was
-// chosen instead ("strengthen the opacity by 15%. So it should be 45%").
-constexpr double kHiddenRowOpacity = 0.45;
+// A hidden layer's thumbnail, mask and name are drawn at this opacity; its check boxes stay whole so it can be shown again. Chosen by
+// trying builds: 35 % first (from 50 % before, on the mock), then 45 %, then 15 %, asked for as "I want the hidden layers to have 15%
+// opacity instead, they are too light".
+constexpr double kHiddenRowOpacity = 0.15;
 constexpr Theme::Px kClipBarWidth{3};  // px, fits in kMargin (component metric)
 constexpr Theme::Px kArrowWidth = Theme::kIconSm;
 constexpr Theme::Px kDepthIndent = Theme::kSpace3;
@@ -101,7 +106,7 @@ RowRects rowRects(const QRect& row, int depth, bool hasMask) {
     const int cy = row.top() + row.height() / 2;
     int x = row.left() + kMargin;
     const int boxesTop = cy - (2 * kCheckSize + kCheckGap) / 2;
-    r.visibleBox = QRect(x + (kCheckColumn - kCheckSize) / 2, boxesTop, kCheckSize, kCheckSize);
+    r.visibleBox = QRect(x + (kCheckColumn - kCheckSize) / 2 + kCheckShift, boxesTop, kCheckSize, kCheckSize);
     r.lockBox = r.visibleBox.translated(0, kCheckSize + kCheckGap);
     x += kCheckColumn + kTextGap + depth * kDepthIndent;
     r.arrow = QRect(x, row.top(), kArrowWidth, row.height());
@@ -274,9 +279,12 @@ private:
         p->setRenderHint(QPainter::Antialiasing, false);
     }
 
+    // The canvas fitted and centred in the square, which is Base past its edge, so every thumbnail is the same size whatever the
+    // canvas's shape: asked for as "the same amount of background regardless of the canvas size".
     static void drawThumbnail(QPainter* p, const QRect& box, const QImage& image) {
         if (image.isNull())
             return;
+        p->fillRect(box, Theme::color(Token::Base));
         QRect img(QPoint(), image.size());
         img.moveCenter(box.center());
         drawChecker(p, img);
@@ -300,6 +308,7 @@ private:
         const QImage image = qvariant_cast<QImage>(index.data(LayerTreeModel::MaskThumbRole));
         if (image.isNull())
             return;
+        p->fillRect(r.mask, Theme::color(Token::Base));  // as the layer's thumbnail (drawThumbnail)
         QRect img(QPoint(), image.size());
         img.moveCenter(r.mask.center());
         p->drawImage(img.topLeft(), image);
