@@ -36,6 +36,7 @@ add_executable(doodlebold_unit_tests
   unit/test_brush_pack.cpp
   unit/test_layer_stack.cpp
   unit/test_compositor.cpp
+  unit/test_blend_ops.cpp
   unit/test_layer_paper.cpp
   unit/test_format_plugins.cpp
   unit/test_plugin_host.cpp
@@ -140,8 +141,17 @@ target_compile_definitions(doodlebold_unit_tests PRIVATE DOODLEBOLD_TEST_PLUGIN_
 # A home of their own, as the UI tests have: the tests never see the real settings or files of this computer.
 set(unit_home "${CMAKE_CURRENT_BINARY_DIR}/unit-home")
 file(MAKE_DIRECTORY "${unit_home}")
-gtest_discover_tests(doodlebold_unit_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 60 PROPERTIES LABELS unit ENVIRONMENT
-  "HOME=${unit_home};XDG_CONFIG_HOME=${unit_home}/config;XDG_DATA_HOME=${unit_home}/data;XDG_CACHE_HOME=${unit_home}/cache")
+gtest_discover_tests(doodlebold_unit_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 60 PROPERTIES LABELS unit)
+# The home is given by a script run after the discovery, as the threads label below is: gtest_discover_tests splits a PROPERTIES value
+# at its semicolons, which kept HOME alone and left the XDG folders, where the settings and files go, at this computer's own.
+set(unit_environment_script "${CMAKE_CURRENT_BINARY_DIR}/unit_tests_environment.cmake")
+file(WRITE "${unit_environment_script}" "
+foreach(test IN LISTS doodlebold_unit_tests_TESTS)
+  set_tests_properties(\"\${test}\" PROPERTIES ENVIRONMENT
+    \"HOME=${unit_home};XDG_CONFIG_HOME=${unit_home}/config;XDG_DATA_HOME=${unit_home}/data;XDG_CACHE_HOME=${unit_home}/cache\")
+endforeach()
+")
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${unit_environment_script}")
 # The thread sanitizer runs the unit suites labelled threads too: every suite but these, which reach no second thread. Run alone,
 # each started none, and nothing their test files include, followed all the way down, starts one or takes a lock. A new suite is in
 # until it is named here.

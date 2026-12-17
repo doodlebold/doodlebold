@@ -112,6 +112,18 @@ template <typename W> W* child(QObject& panel, const char* name) {
     return w;
 }
 
+// The middle of a row's visibility check box (on top) or lock check box (under it), from the row's 100 % design: the boxes are 16 px
+// with 2 px between them, 4 + 5 px in from the row's left.
+QPoint checkBoxOf(const QTreeView& view, const LayerTreeModel& model, LayerId id, bool lock) {
+    const QRect r = view.visualRect(model.indexOf(id));
+    return {r.left() + test::px(17), r.center().y() + (lock ? test::px(9) : -test::px(9))};
+}
+
+// A check box's square around its middle (checkBoxOf), 16 px at 100 %.
+QRect checkBoxAround(const QPoint& middle) {
+    return {middle - QPoint(test::px(8), test::px(8)), QSize(test::px(16), test::px(16))};
+}
+
 }
 
 TEST(LayerTreeModel, MirrorsDocumentTopFirst) {
@@ -470,11 +482,10 @@ TEST(LayerPanel, RowClickSelectsEyeToggles) {
     click(QPoint(bottomRow.left() + test::px(120), bottomRow.center().y()));
     EXPECT_EQ(s.doc.currentLayerId(), s.bottom);
 
-    const QRect topRow = view->visualRect(model->indexOf(s.top));
-    click(QPoint(topRow.left() + test::px(4) + test::px(9), topRow.center().y() - test::px(9)));
+    click(checkBoxOf(*view, *model, s.top, false));
     EXPECT_FALSE(s.doc.layer(s.top)->props.visible);
     EXPECT_EQ(s.doc.currentLayerId(), s.bottom);
-    click(QPoint(view->visualRect(model->indexOf(s.top)).left() + test::px(4) + test::px(9), topRow.center().y() - test::px(9)));
+    click(checkBoxOf(*view, *model, s.top, false));
     EXPECT_TRUE(s.doc.layer(s.top)->props.visible);
 
     const QRect innerRow = view->visualRect(model->indexOf(s.inner1));
@@ -841,7 +852,7 @@ struct ListDrag {
 
     QPoint onRow(LayerId id, int dy = 0) const {
         const QRect r = view->visualRect(model->indexOf(id));
-        return {r.left() + test::px(120), r.center().y() + dy};  // on the name, clear of the eye and the thumbnails
+        return {r.left() + test::px(120), r.center().y() + dy};  // on the name, clear of the check boxes and the thumbnails
     }
     QPoint topEdgeOf(LayerId id) const { return view->visualRect(model->indexOf(id)).topLeft() + QPoint(test::px(120), 1); }
 
@@ -928,7 +939,8 @@ TEST(LayerPanel, PenDragsLayers) {
 }
 
 // The pen as the app hands it over: each of its events the list doesn't take followed by the mouse event Qt makes from it. A drag
-// still moves the rows, several together and still chosen after; a tap still chooses a row and switches the eye; and the next click
+// still moves the rows, several together and still chosen after; a tap still chooses a row and ticks its visibility box; and the
+// next click
 // after a drag is a click.
 TEST(LayerPanel, PenWithMouseEventsWorks) {
     Sample s;
@@ -941,17 +953,16 @@ TEST(LayerPanel, PenWithMouseEventsWorks) {
     ASSERT_TRUE(list.view && list.model);
     list.asTheAppDoes = true;
 
-    // A tap on a row's name chooses it; a tap on its eye hides it and leaves the choice.
+    // A tap on a row's name chooses it; a tap on its visibility box hides it and leaves the choice.
     list.drag(list.onRow(s.bottom), list.onRow(s.bottom), true);
     EXPECT_EQ(s.doc.currentLayerId(), s.bottom);
-    const QRect topRow = list.view->visualRect(list.model->indexOf(s.top));
-    const QPoint eye(topRow.left() + test::px(4) + test::px(9), topRow.center().y() - test::px(9));
+    const QPoint eye = checkBoxOf(*list.view, *list.model, s.top, false);
     list.drag(eye, eye, true);
     EXPECT_FALSE(s.doc.layer(s.top)->props.visible);
     EXPECT_EQ(s.doc.currentLayerId(), s.bottom);
     list.drag(eye, eye, true);
     EXPECT_TRUE(s.doc.layer(s.top)->props.visible);
-    EXPECT_EQ(s.children(kNoLayer), (Ids{s.bottom, s.folder, s.top})) << "a tap that wobbles on the eye moves nothing";
+    EXPECT_EQ(s.children(kNoLayer), (Ids{s.bottom, s.folder, s.top})) << "a tap that wobbles on the box moves nothing";
     const int before = s.steps();
 
     // Two chosen rows, dragged by one of them onto the folder: both go in, in one step, and stay chosen.
@@ -981,7 +992,7 @@ TEST(LayerPanel, PenWithMouseEventsWorks) {
 }
 
 // Round 5, item 3: greyed while several frames are selected, the panel ignores the pen and the mouse: no row moves or is chosen,
-// no eye or lock turns and no setting changes. The pen's moves reached the list's own drag though the list was greyed.
+// no visibility or lock box turns and no setting changes. The pen's moves reached the list's own drag though the list was greyed.
 TEST(LayerPanel, GreyedIgnoresPenAndMouse) {
     Sample s;
     LayerPanel panel;
@@ -997,10 +1008,11 @@ TEST(LayerPanel, GreyedIgnoresPenAndMouse) {
     const Ids order = s.children(kNoLayer);
     list.drag(list.onRow(s.bottom), list.topEdgeOf(s.top), true);
     list.drag(list.onRow(s.bottom), list.topEdgeOf(s.top), false);
-    const QRect topRow = list.view->visualRect(list.model->indexOf(s.top));
-    const QPoint eye(topRow.left() + test::px(4) + test::px(9), topRow.center().y() - test::px(9));
-    list.drag(eye, eye, true);
-    list.drag(eye, eye, false);
+    for (const bool lockBox : {false, true}) {
+        const QPoint box = checkBoxOf(*list.view, *list.model, s.top, lockBox);
+        list.drag(box, box, true);
+        list.drag(box, box, false);
+    }
     auto* lock = child<QCheckBox>(panel, "lockCheck");
     ASSERT_TRUE(lock);
     for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
@@ -1452,7 +1464,7 @@ TEST(LayerPanel, SwitchingDocumentsRebindsEverything) {
 TEST(LayerPanel, IconsLoad) {
     for (const char* name :
          {"layer-new", "folder-new", "layer-duplicate", "layer-delete", "layer-merge-down", "visible", "hidden", "lock", "folder",
-          "folder-open", "layer-merge", "layer-clear", "mask-new", "mask-apply", "mask-on", "mask-link", "target-mask", "tool-pencil"}) {
+          "folder-open", "layer-merge", "layer-clear", "mask-new", "mask-apply", "mask-on", "mask-link", "tool-pencil"}) {
         const QIcon icon(QStringLiteral(":/icons/%1.svg").arg(QString::fromLatin1(name)));
         EXPECT_FALSE(icon.isNull()) << name;
         EXPECT_FALSE(icon.pixmap(24, 24).isNull()) << name;
@@ -1619,8 +1631,8 @@ TEST(LayerPanel, DragBelowRowsDrawsNoFrame) {
     EXPECT_EQ(s.children(kNoLayer).front(), s.top) << "dropped under the last row, the lowest layer";
 }
 
-// Feedback (2026-12-16): "a black outline in the layer preview". The pixels just outside a layer's thumbnail are its row's own fill,
-// whether the row is chosen or not.
+// Feedback (2026-12-16): "a black outline in the layer preview". The pixels just outside a layer's thumbnail square are its row's
+// own fill, whether the row is chosen or not. Inside the square, past the 64 × 48 canvas's top and bottom edges, is Base.
 TEST(LayerPanel, ThumbnailHasNoOutline) {
     test::applyTheme();
     Sample s;
@@ -1656,15 +1668,346 @@ TEST(LayerPanel, ThumbnailHasNoOutline) {
         EXPECT_EQ(thumb.width(), static_cast<int>(LayerTreeModel::kThumbSize)) << which;
         const QColor fill = shot.pixelColor(row.left() + test::px(2), row.center().y());
         const QColor border = Theme::color(Theme::Token::Border);
+        const QRect square(thumb.left(), row.top() + (row.height() - LayerTreeModel::kThumbSize) / 2, LayerTreeModel::kThumbSize,
+                           LayerTreeModel::kThumbSize);
         const QPoint c = thumb.center();
+        EXPECT_EQ(shot.pixelColor(c.x(), thumb.top() - 1), Theme::color(Theme::Token::Base)) << which << ": above the canvas";
+        EXPECT_EQ(shot.pixelColor(c.x(), thumb.bottom() + 1), Theme::color(Theme::Token::Base)) << which << ": below the canvas";
         const QPoint outside[] = {
-            {thumb.left() - 1, c.y()}, {thumb.right() + 1, c.y()}, {c.x(), thumb.top() - 1}, {c.x(), thumb.bottom() + 1}};
+            {square.left() - 1, c.y()}, {square.right() + 1, c.y()}, {c.x(), square.top() - 1}, {c.x(), square.bottom() + 1}};
+        // The row's fill stops 1 px inside the row (LayerItemDelegate::paint). At 75 % the square is 1 px from the row's top, so the
+        // pixel above it is the row's own edge and not its fill; at 100 % and 150 % all four are in the fill.
+        const QRect filled = row.adjusted(0, 1, 0, -1);
         for (const QPoint& at : outside) {
-            EXPECT_EQ(shot.pixelColor(at), fill) << which << " at " << at.x() << "," << at.y();
+            if (filled.contains(at))
+                EXPECT_EQ(shot.pixelColor(at), fill) << which << " at " << at.x() << "," << at.y();
             EXPECT_NE(shot.pixelColor(at), border) << which << " at " << at.x() << "," << at.y();
         }
+        if (Theme::scaledF(1.0) >= 1.0)
+            EXPECT_TRUE(std::ranges::all_of(outside, [&](const QPoint& at) { return filled.contains(at); }))
+                << which << ": all four checked";
         return fill;
     };
     EXPECT_EQ(checkRow(s.top, chosenPaint, "chosen"), Theme::color(Theme::Token::Selected));
     checkRow(s.bottom, otherPaint, "not chosen");
+}
+
+// A mask's thumbnail has no Border frame either, as the layer's: Base round the picture in its square. The red frame stays on the
+// mask being painted, the one sign of it in the row.
+TEST(LayerPanel, MaskThumbHasNoOutline) {
+    test::applyTheme();
+    Sample s;
+    const QColor maskGrey(77, 77, 77);  // a mask value no theme colour has, so the picture is found by it
+    for (const LayerId id : {s.bottom, s.top}) {
+        s.doc.setCurrentLayer(id);
+        Sample::must(s.doc.addLayerMask(id));
+        Sample::must(s.doc.fillLayer(id, maskGrey));  // on the mask, its target
+    }
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    ASSERT_TRUE(s.doc.maskTarget());
+    QWidget* viewport = view->viewport();
+    hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));  // below the rows: nothing hovered
+    const QImage shot = viewport->grab().toImage();
+    EXPECT_TRUE(test::saveScreenshot(viewport->grab(), QStringLiteral("layer_mask_thumbnail_no_outline")));
+
+    const QColor frame = QColor::fromRgba(Theme::kMaskFrame), border = Theme::color(Theme::Token::Border),
+                 base = Theme::color(Theme::Token::Base);
+    const auto checkRow = [&](LayerId id, const char* which) {
+        const QRect row = view->visualRect(model->indexOf(id));
+        QRect mask;
+        int framePixels = 0;
+        for (int y = row.top(); y <= row.bottom(); ++y)
+            for (int x = row.left(); x <= row.right(); ++x) {
+                mask |= shot.pixelColor(x, y) == maskGrey ? QRect(x, y, 1, 1) : QRect();
+                framePixels += shot.pixelColor(x, y) == frame;
+            }
+        if (mask.isEmpty()) {
+            ADD_FAILURE() << which << ": no mask thumbnail found";
+            return framePixels;
+        }
+        const QPoint c = mask.center();
+        const QPoint around[] = {{mask.left() - 1, c.y()}, {mask.right() + 1, c.y()}, {c.x(), mask.top() - 1}, {c.x(), mask.bottom() + 1}};
+        for (const QPoint& at : around)
+            EXPECT_NE(shot.pixelColor(at), border) << which << " at " << at.x() << "," << at.y();
+        if (framePixels == 0) {
+            // Unframed, a 64 × 48 document's whole mask shows, as wide as the square, with Base above and below it.
+            EXPECT_EQ(mask.width(), static_cast<int>(LayerTreeModel::kThumbSize)) << which;
+            EXPECT_EQ(shot.pixelColor(c.x(), mask.top() - 1), base) << which << ": above the mask";
+            EXPECT_EQ(shot.pixelColor(c.x(), mask.bottom() + 1), base) << which << ": below the mask";
+        }
+        return framePixels;
+    };
+    EXPECT_GT(checkRow(s.top, "painted"), 0) << "the mask being painted keeps its red frame";
+    EXPECT_EQ(checkRow(s.bottom, "not painted"), 0);
+}
+
+// The row's check boxes (2026-12-17), in the eye's and the pencil's place: the top one shows and hides the layer, the bottom one
+// locks and unlocks it, each click one undo step, and neither chooses the row. The lock box and the "Lock" check box above the list
+// show the current layer's lock, whichever of them turned it.
+TEST(LayerPanel, RowBoxesHideAndLock) {
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    auto* lockCheck = child<QCheckBox>(panel, "lockCheck");
+    ASSERT_TRUE(list.view && list.model && lockCheck);
+    s.doc.setCurrentLayer(s.top);
+    QCoreApplication::processEvents();
+    const auto click = [&list](const QPoint& at) {
+        list.mouse(QEvent::MouseButtonPress, at);
+        list.mouse(QEvent::MouseButtonRelease, at);
+        QCoreApplication::processEvents();
+    };
+    const auto box = [&list](LayerId id, bool lock) { return checkBoxOf(*list.view, *list.model, id, lock); };
+
+    click(box(s.bottom, false));
+    EXPECT_FALSE(s.doc.layer(s.bottom)->props.visible);
+    EXPECT_EQ(s.steps(), 1);
+    click(box(s.bottom, false));
+    EXPECT_TRUE(s.doc.layer(s.bottom)->props.visible);
+    EXPECT_EQ(s.steps(), 2);
+
+    click(box(s.top, true));
+    EXPECT_TRUE(s.doc.layer(s.top)->props.locked);
+    EXPECT_EQ(s.steps(), 3) << "one undo step";
+    EXPECT_TRUE(lockCheck->isChecked()) << "the Lock check box follows the row's box";
+    s.doc.undoStack()->undo();
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(s.doc.layer(s.top)->props.locked) << "undone in one step";
+    EXPECT_FALSE(lockCheck->isChecked());
+
+    lockCheck->setChecked(true);
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(list.model->data(list.model->indexOf(s.top), Role::LockedRole).toBool()) << "the row's box follows the Lock check box";
+    click(box(s.top, true));
+    EXPECT_FALSE(s.doc.layer(s.top)->props.locked);
+    EXPECT_FALSE(lockCheck->isChecked());
+
+    click(box(s.bottom, true));
+    EXPECT_TRUE(s.doc.layer(s.bottom)->props.locked) << "another row's box locks that layer";
+    EXPECT_FALSE(lockCheck->isChecked()) << "the Lock check box still shows the current layer's lock";
+    click(box(s.folder, true));
+    EXPECT_TRUE(s.doc.layer(s.folder)->props.locked) << "a folder locks as the Lock check box locks it";
+    EXPECT_EQ(s.doc.currentLayerId(), s.top) << "no click on a box chose its row";
+    EXPECT_EQ(panel.selectedLayers().size(), 1u);
+}
+
+// A press on a check box takes it: dragged from there over another row, with the mouse or the pen, no row moves and none is chosen,
+// though the press was on the chosen row, which a drag would move.
+TEST(LayerPanel, BoxPressStartsNoDrag) {
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    list.asTheAppDoes = true;
+    s.doc.setCurrentLayer(s.top);
+    QCoreApplication::processEvents();
+    const Ids order = s.children(kNoLayer);
+    for (const bool lock : {false, true}) {
+        for (const bool withPen : {false, true}) {
+            list.drag(checkBoxOf(*list.view, *list.model, s.top, lock), list.onRow(s.bottom), withPen);
+            EXPECT_EQ(s.children(kNoLayer), order) << (lock ? "lock" : "visibility") << (withPen ? ", pen" : ", mouse");
+            EXPECT_EQ(s.doc.currentLayerId(), s.top) << (lock ? "lock" : "visibility") << (withPen ? ", pen" : ", mouse");
+        }
+    }
+    EXPECT_TRUE(s.doc.layer(s.top)->props.visible) << "turned twice";
+    EXPECT_FALSE(s.doc.layer(s.top)->props.locked) << "turned twice";
+    EXPECT_EQ(s.steps(), 4) << "a step for each press, none for the moves";
+}
+
+// A new layer or folder is shown and unlocked: its visibility box ticked, its lock box not.
+TEST(LayerPanel, NewLayerIsVisibleUnlocked) {
+    Sample s;
+    LayerPanel panel;
+    panel.setDocument(&s.doc);
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(model);
+    for (const LayerId id : {s.doc.addLayer().value(), s.doc.addFolder().value()}) {
+        EXPECT_TRUE(model->data(model->indexOf(id), Role::VisibleRole).toBool());
+        EXPECT_FALSE(model->data(model->indexOf(id), Role::LockedRole).toBool());
+    }
+}
+
+// Feedback (2026-12-17): tried at 35 % and 45 %, "I want the hidden layers to have 15% opacity instead, they are too light". A hidden
+// row's thumbnail is drawn at 15 %: its square's Base over the row's fill, its checkerboard over that, then its picture, each at
+// 15 %. Its check boxes are drawn whole.
+TEST(LayerPanel, HiddenRowFadesTo15) {
+    constexpr double kHiddenOpacity = 0.15;  // LayerPanel.cpp's kHiddenRowOpacity, as asked for
+    constexpr int kTolerance = 3;  // per channel: the painter's 8-bit opacity and blending round
+    test::applyTheme();
+    Sample s;
+    const QColor paint(200, 0, 0);
+    paintRect(s.doc, s.bottom, QRect(0, 0, 64, 48), paint);
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    s.doc.setCurrentLayer(s.top);
+    QCoreApplication::processEvents();
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    QWidget* viewport = view->viewport();
+    hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));  // below the rows: nothing hovered
+    const QRect row = view->visualRect(model->indexOf(s.bottom));
+    const QImage shown = viewport->grab().toImage();
+    QRect thumb;
+    for (int y = row.top(); y <= row.bottom(); ++y)
+        for (int x = row.left(); x <= row.right(); ++x)
+            if (shown.pixelColor(x, y) == paint)
+                thumb |= QRect(x, y, 1, 1);
+    ASSERT_FALSE(thumb.isEmpty());
+
+    setProps(s.doc, s.bottom, [](LayerProps& p) { p.visible = false; });
+    QCoreApplication::processEvents();
+    const QImage hidden = viewport->grab().toImage();
+    EXPECT_TRUE(test::saveScreenshot(viewport->grab(), QStringLiteral("layer_hidden_row")));
+
+    // In premultiplied colour, alpha too: the list's own background is see-through in a grab, the panel's showing through in the app.
+    const QImage premultiplied = hidden.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QRgb fill = premultiplied.pixel(row.left() + test::px(2), row.center().y());
+    const auto over = [](QRgb under, QRgb opaque, double a) {
+        const auto channel = [a](int u, int t) { return static_cast<int>(std::lround(u + (t - u) * a)); };
+        return qRgba(channel(qRed(under), qRed(opaque)), channel(qGreen(under), qGreen(opaque)), channel(qBlue(under), qBlue(opaque)),
+                     channel(qAlpha(under), qAlpha(opaque)));
+    };
+    const auto near = [](QRgb a, QRgb b) {
+        return std::abs(qRed(a) - qRed(b)) <= kTolerance && std::abs(qGreen(a) - qGreen(b)) <= kTolerance &&
+               std::abs(qBlue(a) - qBlue(b)) <= kTolerance && std::abs(qAlpha(a) - qAlpha(b)) <= kTolerance;
+    };
+    const QRgb at = premultiplied.pixel(thumb.center());
+    const QRgb square = over(fill, Theme::color(Theme::Token::Base).rgb(), kHiddenOpacity);  // the thumbnail's square, under the canvas
+    const QRgb onLight = over(over(square, Theme::kCheckerLight, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
+    const QRgb onDark = over(over(square, Theme::kCheckerDark, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
+    EXPECT_TRUE(near(at, onLight) || near(at, onDark)) << std::hex << at << " is neither " << onLight << " nor " << onDark;
+
+    const QPoint lock = checkBoxOf(*view, *model, s.bottom, true);
+    EXPECT_EQ(differing(shown, hidden, checkBoxAround(lock)), 0) << "the unticked lock box, drawn the same hidden or shown";
+}
+
+// A check box shows the style's hover frame while the pointer is on it, and only that box does.
+TEST(LayerPanel, BoxHoverFramesOnlyThatBox) {
+    test::applyTheme();
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    s.doc.setCurrentLayer(s.top);
+    QCoreApplication::processEvents();
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    QWidget* viewport = view->viewport();
+    const QPoint eye = checkBoxOf(*view, *model, s.bottom, false), lock = checkBoxOf(*view, *model, s.bottom, true);
+    const auto around = checkBoxAround;
+    const QRect row = view->visualRect(model->indexOf(s.bottom));
+
+    hoverAt(viewport, QPoint(row.left() + test::px(120), row.center().y()));  // on the row's name: the row hovered, no box
+    const QImage onRow = viewport->grab().toImage();
+    hoverAt(viewport, lock);
+    const QImage onLock = viewport->grab().toImage();
+    EXPECT_TRUE(test::saveScreenshot(viewport->grab(), QStringLiteral("layer_lock_box_hovered")));
+    hoverAt(viewport, eye);
+    const QImage onEye = viewport->grab().toImage();
+
+    EXPECT_GT(differing(onRow, onLock, around(lock)), 0) << "the lock box, hovered";
+    EXPECT_EQ(differing(onRow, onLock, around(eye)), 0) << "the visibility box, while the lock box is hovered";
+    EXPECT_GT(differing(onRow, onEye, around(eye)), 0) << "the visibility box, hovered";
+    EXPECT_EQ(differing(onRow, onEye, around(lock)), 0) << "the lock box, while the visibility box is hovered";
+}
+
+// "Make the lock and visibility buttons a little bit bigger, and shift them to the right by 5px": each box is 16 px square at 100 %,
+// its frame crisp in BorderStrong, its left edge 4 + 5 px in from the row's.
+TEST(LayerPanel, CheckBoxesBiggerAndShifted) {
+    test::applyTheme();
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    s.doc.setCurrentLayer(s.top);
+    QCoreApplication::processEvents();
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    QWidget* viewport = view->viewport();
+    hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));  // below the rows: nothing hovered
+    const QImage shot = viewport->grab().toImage();
+    const QColor frame = Theme::color(Theme::Token::BorderStrong);
+    const QRect row = view->visualRect(model->indexOf(s.bottom));
+    const QPoint middle = checkBoxOf(*view, *model, s.bottom, true);  // the lock box, unticked: nothing drawn inside it
+    // The frame's outer pixel, going one way from the box's middle: past the inside, then across the frame (2 px wide at 150 %).
+    const auto edge = [&](QPoint step) {
+        QPoint at = middle;
+        while (shot.rect().contains(at) && shot.pixelColor(at) != frame)
+            at += step;
+        while (shot.rect().contains(at + step) && shot.pixelColor(at + step) == frame)
+            at += step;
+        return at;
+    };
+    const int left = edge({-1, 0}).x(), right = edge({1, 0}).x(), top = edge({0, -1}).y(), bottom = edge({0, 1}).y();
+    EXPECT_EQ(left, row.left() + test::px(4) + test::px(5)) << "its left edge";
+    EXPECT_EQ(right - left + 1, test::px(16)) << "its width";
+    EXPECT_EQ(bottom - top + 1, test::px(16)) << "its height";
+    const int gap = test::px(2);  // between the visibility box's frame and the lock box's
+    EXPECT_NE(shot.pixelColor(middle.x(), top - 1), frame) << "the gap above the lock box";
+    EXPECT_NE(shot.pixelColor(middle.x(), top - gap), frame) << "the gap above the lock box";
+    EXPECT_EQ(shot.pixelColor(middle.x(), top - gap - 1), frame) << "the visibility box's frame, 2 px above";
+}
+
+// "layer previews should always have the same amount of background regardless of the canvas size": a tall or a wide canvas's empty
+// layer fills its whole thumbnail square, the canvas's checkerboard in the middle and Base past the canvas's edges.
+TEST(LayerPanel, ThumbnailFillsItsSquare) {
+    test::applyTheme();
+    for (const bool tall : {true, false}) {
+        Document doc(tall ? QSize(20, 80) : QSize(80, 20), Qt::white);
+        const LayerId background = doc.currentLayerId();
+        const LayerId empty = doc.addLayer().value();
+        LayerPanel panel;
+        panel.resize(test::px(320), test::px(600));
+        panel.setDocument(&doc);
+        panel.show();
+        doc.setCurrentLayer(background);
+        QCoreApplication::processEvents();
+        auto* view = child<QTreeView>(panel, "layerTree");
+        auto* model = panel.findChild<LayerTreeModel*>();
+        ASSERT_TRUE(view && model);
+        QWidget* viewport = view->viewport();
+        hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));  // below the rows: nothing hovered
+        const QImage shot = viewport->grab().toImage();
+        EXPECT_TRUE(test::saveScreenshot(panel.grab(), tall ? QStringLiteral("layer_thumb_tall") : QStringLiteral("layer_thumb_wide")));
+
+        // The square: every Base pixel in the row past the check boxes.
+        const QColor base = Theme::color(Theme::Token::Base);
+        const QRect row = view->visualRect(model->indexOf(empty));
+        QRect square;
+        for (int y = row.top(); y <= row.bottom(); ++y)
+            for (int x = row.left() + test::px(30); x <= row.right(); ++x)
+                if (shot.pixelColor(x, y) == base)
+                    square |= QRect(x, y, 1, 1);
+        const char* which = tall ? "tall" : "wide";
+        EXPECT_EQ(square.size(), QSize(LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize)) << which;
+        const QPoint c = square.center();
+        const QPoint edges[] = {tall ? QPoint(square.left(), c.y()) : QPoint(c.x(), square.top()),
+                                tall ? QPoint(square.right(), c.y()) : QPoint(c.x(), square.bottom())};
+        for (const QPoint& at : edges)
+            EXPECT_EQ(shot.pixelColor(at), base) << which << " at " << at.x() << "," << at.y();
+        const QRgb middle = shot.pixel(c);
+        EXPECT_TRUE(middle == Theme::kCheckerLight || middle == Theme::kCheckerDark) << which << ": the checkerboard in the middle";
+    }
 }

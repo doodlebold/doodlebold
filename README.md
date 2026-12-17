@@ -77,7 +77,7 @@
 
 Not built yet:
 
-- 🗂️ **Layers**: blend modes, paper texture, linework, shape and ruler layers.
+- 🗂️ **Layers**: paper texture, linework, shape and ruler layers.
 - ✂️ **Selections**: soft selection edges.
 - 🎞️ **Animation**: Frames › Bulk Change… shows what it would change across the selected frames, but can't apply it yet.
 
