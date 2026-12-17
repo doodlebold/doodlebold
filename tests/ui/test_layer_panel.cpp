@@ -1618,3 +1618,53 @@ TEST(LayerPanel, DragBelowRowsDrawsNoFrame) {
     QCoreApplication::processEvents();
     EXPECT_EQ(s.children(kNoLayer).front(), s.top) << "dropped under the last row, the lowest layer";
 }
+
+// Feedback (2026-12-16): "a black outline in the layer preview". The pixels just outside a layer's thumbnail are its row's own fill,
+// whether the row is chosen or not.
+TEST(LayerPanel, ThumbnailHasNoOutline) {
+    test::applyTheme();
+    Sample s;
+    const QColor chosenPaint(0, 200, 0), otherPaint(200, 0, 0);
+    paintRect(s.doc, s.top, QRect(0, 0, 64, 48), chosenPaint);
+    paintRect(s.doc, s.bottom, QRect(0, 0, 64, 48), otherPaint);
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    s.doc.setCurrentLayer(s.top);
+    QCoreApplication::processEvents();
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    QWidget* viewport = view->viewport();
+    hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));  // below the rows: nothing hovered
+    const QImage shot = viewport->grab().toImage();
+    EXPECT_TRUE(test::saveScreenshot(viewport->grab(), QStringLiteral("layer_thumbnail_no_outline")));
+
+    const auto checkRow = [&](LayerId id, const QColor& paint, const char* which) {
+        const QRect row = view->visualRect(model->indexOf(id));
+        QRect thumb;
+        for (int y = row.top(); y <= row.bottom(); ++y)
+            for (int x = row.left(); x <= row.right(); ++x)
+                if (shot.pixelColor(x, y) == paint)
+                    thumb |= QRect(x, y, 1, 1);
+        if (thumb.isEmpty()) {
+            ADD_FAILURE() << which << ": no thumbnail found";
+            return QColor();
+        }
+        // The whole picture was found, not an inset of it: a 64 × 48 document's thumbnail is as wide as the thumbnail box.
+        EXPECT_EQ(thumb.width(), static_cast<int>(LayerTreeModel::kThumbSize)) << which;
+        const QColor fill = shot.pixelColor(row.left() + test::px(2), row.center().y());
+        const QColor border = Theme::color(Theme::Token::Border);
+        const QPoint c = thumb.center();
+        const QPoint outside[] = {
+            {thumb.left() - 1, c.y()}, {thumb.right() + 1, c.y()}, {c.x(), thumb.top() - 1}, {c.x(), thumb.bottom() + 1}};
+        for (const QPoint& at : outside) {
+            EXPECT_EQ(shot.pixelColor(at), fill) << which << " at " << at.x() << "," << at.y();
+            EXPECT_NE(shot.pixelColor(at), border) << which << " at " << at.x() << "," << at.y();
+        }
+        return fill;
+    };
+    EXPECT_EQ(checkRow(s.top, chosenPaint, "chosen"), Theme::color(Theme::Token::Selected));
+    checkRow(s.bottom, otherPaint, "not chosen");
+}

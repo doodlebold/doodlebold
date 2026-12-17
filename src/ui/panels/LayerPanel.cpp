@@ -236,9 +236,6 @@ private:
         img.moveCenter(box.center());
         drawChecker(p, img);
         p->drawImage(img.topLeft(), image);
-        p->setPen(Theme::color(Token::Border));
-        p->setBrush(Qt::NoBrush);
-        p->drawRect(img.adjusted(-1, -1, 0, 0));
     }
 
     void drawMask(QPainter* p, const RowRects& r, const QModelIndex& index, bool target) const {
