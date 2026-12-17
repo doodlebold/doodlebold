@@ -13,9 +13,10 @@
 namespace doodlebold {
 
 // Flattens a layer tree on the CPU, float per channel, one 64×64 tile at a time, tiles in parallel. Siblings go bottom → top; a
-// folder in Pass Through mode composites its children straight onto the backdrop (then cross-fades by its opacity), any other
-// folder is composited in isolation and blended as one layer. Clipping layers are composited onto their base (the nearest
-// non-clipping sibling below) with source-atop, and the group is then blended with the base's mode and opacity.
+// folder in Pass Through mode composites its children straight onto the backdrop (then cross-fades by its opacity and mask), any
+// other folder is composited in isolation and blended as one layer. Clipping layers are composited onto their base (the nearest
+// non-clipping sibling below), each in its own mode over the base's colour and within the base's alpha, and the group is then
+// blended with the base's mode and opacity. A mask acts with the layer's mode as blend::coverageActsAsAlpha says.
 // A layer's paper texture is applied to its own colour when its content is read, before clipping,
 // opacity, mode and mask: the layer's pixels stay plain.
 class Compositor {

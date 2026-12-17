@@ -8,49 +8,48 @@
 
 namespace doodlebold {
 
-// The modes a layer can have. Files store blendModeInfo().key, so the numbers are only seen by this program. All of them composite
-// as Normal for now (BlendOps).
+// The modes a layer can have. Files store blendModeInfo().key, so the numbers are only seen by this program. BlendOps draws them.
 enum class BlendMode : std::uint8_t {
-    PassThrough,      // TODO(reimplement): folders only; the folder's layers blend directly with what lies below the folder
+    PassThrough,      // folders only; the folder's layers blend directly with what lies below the folder
     Normal,           // the layer's colours cover what lies below
     // Darkening
-    Multiply,         // TODO(reimplement): darkens, like laying coloured glass over the picture
-    Darken,           // TODO(reimplement): keeps the darker of the two colours, channel by channel
-    DarkerColor,      // TODO(reimplement): keeps whichever whole colour is darker
-    Deepen,           // TODO(reimplement): darkens strongly, more where the layer is more solid
-    Burn,             // TODO(reimplement): darkens with more contrast, more where the layer is more solid
-    LinearBurn,       // TODO(reimplement): darkens strongly by an even amount
-    ColorBurn,        // TODO(reimplement): darkens with more contrast
+    Multiply,         // darkens, like laying coloured glass over the picture
+    Darken,           // keeps the darker of the two colours, channel by channel
+    DarkerColor,      // keeps whichever whole colour is darker
+    Deepen,           // darkens strongly, more where the layer is more solid
+    Burn,             // darkens with more contrast, more where the layer is more solid
+    LinearBurn,       // darkens strongly by an even amount
+    ColorBurn,        // darkens with more contrast
     // Lightening
-    Screen,           // TODO(reimplement): lightens, like projecting two pictures onto one wall
-    Lighten,          // TODO(reimplement): keeps the lighter of the two colours, channel by channel
-    LighterColor,     // TODO(reimplement): keeps whichever whole colour is lighter
-    Brighten,         // TODO(reimplement): lightens strongly, more where the layer is more solid
-    Dodge,            // TODO(reimplement): lightens with a glow, more where the layer is more solid
-    LinearDodge,      // TODO(reimplement): lightens strongly by an even amount
-    ColorDodge,       // TODO(reimplement): lightens with a glow
+    Screen,           // lightens, like projecting two pictures onto one wall
+    Lighten,          // keeps the lighter of the two colours, channel by channel
+    LighterColor,     // keeps whichever whole colour is lighter
+    Brighten,         // lightens strongly, more where the layer is more solid
+    Dodge,            // lightens with a glow, more where the layer is more solid
+    LinearDodge,      // lightens strongly by an even amount
+    ColorDodge,       // lightens with a glow
     // Contrast
-    Overlay,          // TODO(reimplement): adds contrast, following the picture below
-    SoftLight,        // TODO(reimplement): adds gentle contrast, like a soft spotlight
-    HardLight,        // TODO(reimplement): adds strong contrast, following the layer
-    PinLight,         // TODO(reimplement): replaces only colours much lighter or darker than the layer
-    DeepenBrighten,   // TODO(reimplement): dark colours deepen and light colours brighten, more where the layer is more solid
-    BurnDodge,        // TODO(reimplement): dark colours burn and light colours dodge, more where the layer is more solid
-    HardMix,          // TODO(reimplement): reduces the result to flat, poster-like colours, more where the layer is more solid
-    LinearLight,      // TODO(reimplement): dark colours deepen and light colours brighten, by an even amount
-    VividLight,       // TODO(reimplement): dark colours burn and light colours dodge
-    HardMixShape,     // TODO(reimplement): reduces the result to flat, poster-like colours
+    Overlay,          // adds contrast, following the picture below
+    SoftLight,        // adds gentle contrast, like a soft spotlight
+    HardLight,        // adds strong contrast, following the layer
+    PinLight,         // replaces only colours much lighter or darker than the layer
+    DeepenBrighten,   // dark colours deepen and light colours brighten, more where the layer is more solid
+    BurnDodge,        // dark colours burn and light colours dodge, more where the layer is more solid
+    HardMix,          // reduces the result to flat, poster-like colours, more where the layer is more solid
+    LinearLight,      // dark colours deepen and light colours brighten, by an even amount
+    VividLight,       // dark colours burn and light colours dodge
+    HardMixShape,     // reduces the result to flat, poster-like colours
     // Comparison
-    Difference,       // TODO(reimplement): shows how far apart the colours are, more where the layer is more solid
-    DifferenceShape,  // TODO(reimplement): shows how far apart the colours are
-    Exclude,          // TODO(reimplement): like Difference, with less contrast
-    Subtract,         // TODO(reimplement): takes the layer's colour away from the picture below
-    Divide,           // TODO(reimplement): divides the picture below by the layer's colour
+    Difference,       // shows how far apart the colours are, more where the layer is more solid
+    DifferenceShape,  // shows how far apart the colours are
+    Exclude,          // like Difference, with less contrast
+    Subtract,         // takes the layer's colour away from the picture below
+    Divide,           // divides the picture below by the layer's colour
     // Colour
-    Hue,              // TODO(reimplement): takes the layer's hue and keeps the rest from below
-    Saturation,       // TODO(reimplement): takes the layer's saturation and keeps the rest from below
-    Color,            // TODO(reimplement): takes the layer's hue and saturation and keeps the brightness from below
-    Luminosity,       // TODO(reimplement): takes the layer's brightness and keeps the colour from below
+    Hue,              // takes the layer's hue and keeps the rest from below
+    Saturation,       // takes the layer's saturation and keeps the rest from below
+    Color,            // takes the layer's hue and saturation and keeps the brightness from below
+    Luminosity,       // takes the layer's brightness and keeps the colour from below
 };
 
 constexpr int kBlendModeCount = 35;

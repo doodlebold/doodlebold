@@ -31,19 +31,37 @@ bool isZero(const Buffer& b) {
     return true;
 }
 
-// A layer mask multiplies the layer's opacity, pixel by pixel.
-// TODO(reimplement): a mask should keep working with every blend mode once those exist.
-void applyMask(const SelectionMask& mask, int tx, int ty, Buffer& content) {
+// A layer mask's coverage of each pixel of the tile, 0 to 1.
+void maskCoverage(const SelectionMask& mask, int tx, int ty, Buffer& coverage) {
     std::array<std::uint16_t, kT> row{};
     for (int y = 0; y < kT; ++y) {
         mask.row(ty * kT + y, tx * kT, kT, row.data());
-        for (int x = 0; x < kT; ++x) {
-            const float k = static_cast<float>(row[static_cast<std::size_t>(x)]) / SelectionMask::kOne;
-            const std::size_t i = static_cast<std::size_t>((y * kT + x) * 4);
-            for (std::size_t c = 0; c < 4; ++c)
-                content[i + c] *= k;
-        }
+        for (int x = 0; x < kT; ++x)
+            coverage[static_cast<std::size_t>(y * kT + x)] = static_cast<float>(row[static_cast<std::size_t>(x)]) / SelectionMask::kOne;
     }
+}
+
+void scaleByCoverage(const Buffer& coverage, int pixels, Buffer& content) {
+    for (int p = 0; p < pixels; ++p) {
+        const float k = coverage[static_cast<std::size_t>(p)];
+        const std::size_t i = static_cast<std::size_t>(p) * 4;
+        for (std::size_t c = 0; c < 4; ++c)
+            content[i + c] *= k;
+    }
+}
+
+// A layer mask as the layer's mode takes it (blend::coverageActsAsAlpha): multiplied into the content, or, for the modes that push
+// less where the layer is less solid, the coverage their finished result is mixed with the backdrop by. Null: nothing left to mix.
+const float* applyMask(const LayerNode& n, int tx, int ty, Buffer& content, Buffer& coverage) {
+    const SelectionMask* mask = n.activeMask();
+    if (!mask)
+        return nullptr;
+    coverage.resize(static_cast<std::size_t>(kT * kT));
+    maskCoverage(*mask, tx, ty, coverage);
+    if (!blend::coverageActsAsAlpha(n.props.mode))
+        return coverage.data();
+    scaleByCoverage(coverage, kT * kT, content);
+    return nullptr;
 }
 
 void compositeChildren(const std::vector<LayerNode>& kids, int tx, int ty, Buffer& acc);
@@ -63,20 +81,50 @@ bool nodeContent(const LayerNode& n, int tx, int ty, Buffer& out) {
     return true;
 }
 
-// A clipped layer shows only where its base is: source-atop, and the base keeps its alpha.
-void clipOnto(const LayerNode& c, const Buffer& src, Buffer& base) {
+// A clipped layer shows only where its base is: source-atop, and the base keeps its alpha. The three channels are written out: as a
+// loop, GCC stopped unrolling them once compositeChildren grew with the blend modes, and the frame took 2 % more instructions.
+void clipOnto(const LayerNode& c, const Buffer& src, Buffer& base, int pixels) {
     const float opacity = c.props.opacityFraction();
-    for (int i = 0; i < kT * kT; ++i) {
+    for (int i = 0; i < pixels; ++i) {
         float* b = base.data() + i * 4;
         const float* s = src.data() + i * 4;
         const float through = 1.0f - s[3] * opacity;
-        for (int ch = 0; ch < 3; ++ch)
-            b[ch] = s[ch] * opacity * b[3] + b[ch] * through;
+        b[0] = s[0] * opacity * b[3] + b[0] * through;
+        b[1] = s[1] * opacity * b[3] + b[1] * through;
+        b[2] = s[2] * opacity * b[3] + b[2] * through;
     }
 }
 
+// Whether a clipped layer is laid by plain source-atop (clipOnto), not in a mode of its own (blend::clipSpan).
+bool clipsAsNormal(const LayerNode& c, const float* coverage) {
+    return !coverage && (c.props.mode == BlendMode::Normal || c.props.mode == BlendMode::PassThrough);
+}
+
+bool isPassThrough(const LayerNode& n) {
+    return n.isFolder() && n.props.mode == BlendMode::PassThrough;
+}
+
+// A Pass Through folder's layers blend straight onto what lies below the folder; its opacity and mask then fade from that backdrop
+// to the result.
+void compositePassThrough(const LayerNode& folder, int tx, int ty, Buffer& acc) {
+    const SelectionMask* mask = folder.activeMask();
+    const float opacity = folder.props.opacityFraction();
+    if (!mask && opacity >= 1.0f) {
+        compositeChildren(folder.children, tx, ty, acc);
+        return;
+    }
+    const Buffer before = acc;
+    compositeChildren(folder.children, tx, ty, acc);
+    Buffer coverage;
+    if (mask) {
+        coverage.resize(static_cast<std::size_t>(kT * kT));
+        maskCoverage(*mask, tx, ty, coverage);
+    }
+    blend::crossFade(before.data(), mask ? coverage.data() : nullptr, opacity, acc.data(), kT * kT);
+}
+
 void compositeChildren(const std::vector<LayerNode>& kids, int tx, int ty, Buffer& acc) {
-    Buffer content(kFloats), clipped(kFloats);
+    Buffer content(kFloats), clipped(kFloats), coverage;  // coverage: sized by the first mask
     const std::size_t n = kids.size();
     for (std::size_t i = 0; i < n; ++i) {
         const LayerNode& node = kids[i];
@@ -89,19 +137,27 @@ void compositeChildren(const std::vector<LayerNode>& kids, int tx, int ty, Buffe
             ++j;
         if (!node.props.visible || node.props.opacity <= 0)
             continue;
+        // A Pass Through folder with clipped layers on it is the base they clip to, so it is composited on its own, as Normal.
+        if (isPassThrough(node) && j == i + 1) {
+            compositePassThrough(node, tx, ty, acc);
+            continue;
+        }
         if (!nodeContent(node, tx, ty, content))
             continue;
         for (std::size_t c = i + 1; c < j; ++c) {
             const LayerNode& cl = kids[c];
             if (!cl.props.visible || cl.props.opacity <= 0 || !nodeContent(cl, tx, ty, clipped))
                 continue;
-            if (const SelectionMask* clippedMask = cl.activeMask())
-                applyMask(*clippedMask, tx, ty, clipped);
-            clipOnto(cl, clipped, content);
+            const float* clippedCoverage = applyMask(cl, tx, ty, clipped, coverage);
+            if (clipsAsNormal(cl, clippedCoverage))
+                clipOnto(cl, clipped, content, kT * kT);
+            else
+                blend::clipSpan(cl.props.mode, clipped.data(), cl.props.opacityFraction(), clippedCoverage, content.data(), kT * kT);
         }
-        if (const SelectionMask* mask = node.activeMask())
-            applyMask(*mask, tx, ty, content);
-        blend::blendSpan(node.props.mode, content.data(), node.props.opacityFraction(), acc.data(), kT * kT);
+        if (const float* covered = applyMask(node, tx, ty, content, coverage))
+            blend::blendSpanCovered(node.props.mode, content.data(), node.props.opacityFraction(), covered, acc.data(), kT * kT);
+        else
+            blend::blendSpan(node.props.mode, content.data(), node.props.opacityFraction(), acc.data(), kT * kT);
     }
 }
 
@@ -235,7 +291,7 @@ bool nodeContentReduced(const LayerNode& n, int tx, int ty, int level, Buffer& o
 
 // A mask is 0 off the canvas, so a block part off it is divided by its pixels on it alone (one at least for a block wholly off it,
 // which is never shown).
-void applyMaskReduced(const SelectionMask& mask, int tx, int ty, int level, Buffer& content) {
+void maskCoverageReduced(const SelectionMask& mask, int tx, int ty, int level, Buffer& coverage) {
     const int side = kT >> level, block = 1 << level;
     const QSize onCanvas = Compositor::tileOnCanvas(TileCoord{tx, ty}, mask.size());
     std::array<std::uint16_t, kT> row{};
@@ -247,30 +303,51 @@ void applyMaskReduced(const SelectionMask& mask, int tx, int ty, int level, Buff
             for (int x = 0; x < kT; ++x)
                 k[static_cast<std::size_t>(x / block)] += static_cast<float>(row[static_cast<std::size_t>(x)]);
         }
-        for (int x = 0; x < side; ++x) {
-            const float m = k[static_cast<std::size_t>(x)] /
-                            (static_cast<float>(std::max(1, Compositor::blockPixelsOnCanvas(onCanvas, level, x, y))) * SelectionMask::kOne);
-            for (std::size_t c = 0; c < 4; ++c)
-                content[static_cast<std::size_t>((y * side + x) * 4) + c] *= m;
-        }
+        for (int x = 0; x < side; ++x)
+            coverage[static_cast<std::size_t>(y * side + x)] =
+                k[static_cast<std::size_t>(x)] /
+                (static_cast<float>(std::max(1, Compositor::blockPixelsOnCanvas(onCanvas, level, x, y))) * SelectionMask::kOne);
     }
 }
 
-void clipOntoReduced(const LayerNode& c, const Buffer& src, Buffer& base, int pixels) {
-    const float opacity = c.props.opacityFraction();
-    for (int i = 0; i < pixels; ++i) {
-        float* b = base.data() + i * 4;
-        const float* s = src.data() + i * 4;
-        const float through = 1.0f - s[3] * opacity;
-        for (int ch = 0; ch < 3; ++ch)
-            b[ch] = s[ch] * opacity * b[3] + b[ch] * through;
+// applyMask for a reduced tile.
+const float* applyMaskReduced(const LayerNode& n, int tx, int ty, int level, Buffer& content, Buffer& coverage) {
+    const SelectionMask* mask = n.activeMask();
+    if (!mask)
+        return nullptr;
+    const int side = kT >> level;
+    coverage.resize(static_cast<std::size_t>(side * side));
+    maskCoverageReduced(*mask, tx, ty, level, coverage);
+    if (!blend::coverageActsAsAlpha(n.props.mode))
+        return coverage.data();
+    scaleByCoverage(coverage, side * side, content);
+    return nullptr;
+}
+
+// compositePassThrough for a reduced tile.
+void compositePassThroughReduced(const LayerNode& folder, int tx, int ty, int level, Buffer& acc,
+                                 const Compositor::ReducedOverride* override) {
+    const SelectionMask* mask = folder.activeMask();
+    const float opacity = folder.props.opacityFraction();
+    if (!mask && opacity >= 1.0f) {
+        compositeChildrenReduced(folder.children, tx, ty, level, acc, override);
+        return;
     }
+    const int side = kT >> level;
+    const Buffer before = acc;
+    compositeChildrenReduced(folder.children, tx, ty, level, acc, override);
+    Buffer coverage;
+    if (mask) {
+        coverage.resize(static_cast<std::size_t>(side * side));
+        maskCoverageReduced(*mask, tx, ty, level, coverage);
+    }
+    blend::crossFade(before.data(), mask ? coverage.data() : nullptr, opacity, acc.data(), side * side);
 }
 
 void compositeChildrenReduced(const std::vector<LayerNode>& kids, int tx, int ty, int level, Buffer& acc,
                               const Compositor::ReducedOverride* override) {
     const int side = kT >> level;
-    Buffer content(static_cast<std::size_t>(side * side * 4)), clipped(static_cast<std::size_t>(side * side * 4));
+    Buffer content(static_cast<std::size_t>(side * side * 4)), clipped(static_cast<std::size_t>(side * side * 4)), coverage;
     const std::size_t n = kids.size();
     for (std::size_t i = 0; i < n; ++i) {
         const LayerNode& node = kids[i];
@@ -281,19 +358,26 @@ void compositeChildrenReduced(const std::vector<LayerNode>& kids, int tx, int ty
             ++j;
         if (!node.props.visible || node.props.opacity <= 0)
             continue;
+        if (isPassThrough(node) && j == i + 1) {
+            compositePassThroughReduced(node, tx, ty, level, acc, override);
+            continue;
+        }
         if (!nodeContentReduced(node, tx, ty, level, content, override))
             continue;
         for (std::size_t c = i + 1; c < j; ++c) {
             const LayerNode& cl = kids[c];
             if (!cl.props.visible || cl.props.opacity <= 0 || !nodeContentReduced(cl, tx, ty, level, clipped, override))
                 continue;
-            if (const SelectionMask* clippedMask = cl.activeMask())
-                applyMaskReduced(*clippedMask, tx, ty, level, clipped);
-            clipOntoReduced(cl, clipped, content, side * side);
+            const float* clippedCoverage = applyMaskReduced(cl, tx, ty, level, clipped, coverage);
+            if (clipsAsNormal(cl, clippedCoverage))
+                clipOnto(cl, clipped, content, side * side);
+            else
+                blend::clipSpan(cl.props.mode, clipped.data(), cl.props.opacityFraction(), clippedCoverage, content.data(), side * side);
         }
-        if (const SelectionMask* mask = node.activeMask())
-            applyMaskReduced(*mask, tx, ty, level, content);
-        blend::blendSpan(node.props.mode, content.data(), node.props.opacityFraction(), acc.data(), side * side);
+        if (const float* covered = applyMaskReduced(node, tx, ty, level, content, coverage))
+            blend::blendSpanCovered(node.props.mode, content.data(), node.props.opacityFraction(), covered, acc.data(), side * side);
+        else
+            blend::blendSpan(node.props.mode, content.data(), node.props.opacityFraction(), acc.data(), side * side);
     }
 }
 

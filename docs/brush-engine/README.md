@@ -46,6 +46,7 @@ Painting stops at the canvas's edge, though a layer keeps what was moved past it
 | [paper-grain.md](paper-grain.md) | `src/core/stroke/PaperGrain.cpp` |
 | [stroke-merge.md](stroke-merge.md) | `src/core/stroke/StrokeMerge.cpp`, `StrokeMerge.h` |
 | [stroke-worker.md](stroke-worker.md) | `src/core/stroke/StrokeWorker.cpp` |
+| [blend-ops.md](blend-ops.md) | `src/core/layers/BlendOps.cpp`: the layer blend modes, which the compositor uses |
 
 ## Terms
 
