@@ -8,7 +8,9 @@
 #include "ui/DoodleboldStyle.h"
 #include "ui/Theme.h"
 #include "ui/ViewSelector.h"
+#include "ui/PanelCard.h"
 #include "ui/animation/TimelineTitleButtons.h"
+#include "ui/panels/RowHandle.h"
 
 #include <QCloseEvent>
 #include <QLabel>
@@ -17,6 +19,8 @@
 #include <QMdiSubWindow>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QPixmap>
 #include <QSplitter>
 #include <QVBoxLayout>
@@ -57,6 +61,58 @@ int offsetAcross(int from, int length, int room) {
     return std::min(std::max(from, -length / 2), room - length) - from;
 }
 
+// The handle between the canvases and the timeline: the tool tray's grip in the gap. The style sheet's handle, a band of border
+// colour as wide as the gap, read as a grey bar across the window.
+class GripHandle : public QSplitterHandle {
+public:
+    using QSplitterHandle::QSplitterHandle;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        RowHandle::paintGrip(painter, rect(), m_hover || m_dragging);
+    }
+    void enterEvent(QEnterEvent* event) override {
+        QSplitterHandle::enterEvent(event);
+        m_hover = true;
+        update();
+    }
+    void leaveEvent(QEvent* event) override {
+        QSplitterHandle::leaveEvent(event);
+        m_hover = false;
+        update();
+    }
+    void mousePressEvent(QMouseEvent* event) override {
+        QSplitterHandle::mousePressEvent(event);
+        m_dragging = event->button() == Qt::LeftButton;
+        update();
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        QSplitterHandle::mouseReleaseEvent(event);
+        m_dragging = false;
+        update();
+    }
+
+private:
+    bool m_hover = false;
+    bool m_dragging = false;
+};
+
+// The canvas area, whose viewport may reach past its sides (setOuterGap).
+class CanvasArea : public QMdiArea {
+public:
+    using QMdiArea::QMdiArea;
+    using QMdiArea::setViewportMargins;
+};
+
+class GripSplitter : public QSplitter {
+public:
+    using QSplitter::QSplitter;
+
+protected:
+    QSplitterHandle* createHandle() override { return new GripHandle(orientation(), this); }
+};
+
 }
 
 QSize DocumentTabs::minimumWindowSize() {
@@ -65,7 +121,7 @@ QSize DocumentTabs::minimumWindowSize() {
 }
 
 DocumentTabs::DocumentTabs(TabletStats* stats, QWidget* parent)
-    : QWidget(parent), m_stats(stats), m_area(new QMdiArea(this)), m_selector(new ViewSelector(this)) {
+    : QWidget(parent), m_stats(stats), m_area(new CanvasArea(this)), m_selector(new ViewSelector(this)) {
     m_area->setObjectName(QStringLiteral("canvasArea"));
     m_area->setBackground(Theme::color(Theme::Token::Window));
     m_area->setActivationOrder(QMdiArea::CreationOrder);
@@ -94,9 +150,23 @@ DocumentTabs::DocumentTabs(TabletStats* stats, QWidget* parent)
     connect(&m_iconTimer, &QTimer::timeout, this, &DocumentTabs::refreshIcons);
 }
 
-void DocumentTabs::setOuterGap(int gap) {
-    const int margin = std::max(0, gap - DoodleboldStyle::frameMargin());
-    layout()->setContentsMargins(0, margin, 0, margin);
+void DocumentTabs::setOuterGap(const QMargins& gap) {
+    m_outerGap = gap;
+    const int frame = DoodleboldStyle::frameMargin();
+    layout()->setContentsMargins(0, std::max(0, gap.top() - frame), 0, std::max(0, gap.bottom() - frame));
+    placeCanvasArea();
+    if (auto* card = qobject_cast<PanelCard*>(m_timelinePanel)) {
+        const int cardGap = Theme::metric(Theme::Metric::CardGap);
+        card->setEdgeGap(QMargins(gap.left() - cardGap, 0, gap.right() - cardGap, 0));
+    }
+}
+
+// Through the viewport alone, which may reach past the area (clipped there): the tabs below keep their place. Over the timeline the
+// handle and the timeline card's own margin are the whole gap, so the canvas window's bottom margin goes under the area's edge.
+void DocumentTabs::placeCanvasArea() {
+    const int frame = DoodleboldStyle::frameMargin();
+    const int bottom = m_timelinePanel && m_timelineShown ? -frame : 0;
+    static_cast<CanvasArea*>(m_area)->setViewportMargins(m_outerGap.left() - frame, 0, m_outerGap.right() - frame, bottom);
 }
 
 DocumentTabs::~DocumentTabs() {
@@ -313,10 +383,11 @@ void DocumentTabs::setTimelinePanel(QWidget* panel) {
     m_timelinePanel = panel;
     auto* box = static_cast<QVBoxLayout*>(layout());
     const int at = box->indexOf(m_area);
-    m_timelineSplitter = new QSplitter(Qt::Vertical, this);
+    m_timelineSplitter = new GripSplitter(Qt::Vertical, this);
     m_timelineSplitter->setObjectName(QStringLiteral("timelineSplitter"));
     m_timelineSplitter->setChildrenCollapsible(false);
-    m_timelineSplitter->setHandleWidth(8);
+    // The workspace gap less the timeline card's own margin under it: the canvas card's bottom margin is tucked away there.
+    m_timelineSplitter->setHandleWidth(Theme::kWorkspaceGap - Theme::metric(Theme::Metric::CardGap));
     box->removeWidget(m_area);
     m_timelineSplitter->addWidget(m_area);
     m_timelineSplitter->addWidget(panel);
@@ -335,6 +406,7 @@ void DocumentTabs::setTimelineShown(bool shown) {
     if (!m_timelinePanel)
         return;
     m_timelinePanel->setVisible(shown);
+    placeCanvasArea();
     if (shown)
         setTimelineHeight(m_timelineHeight);
 }

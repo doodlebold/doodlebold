@@ -134,6 +134,9 @@ int DoodleboldStyle::pixelMetric(PixelMetric metric, const QStyleOption* option,
         if (qobject_cast<const QDialog*>(widget))
             return Theme::metric(Theme::Metric::DialogPadding);
         return fusionMetric(this, metric, option, widget);
+    case PM_DockWidgetSeparatorExtent:
+        // What two cards' own margins leave of the workspace gap, so the gap between two panels is kWorkspaceGap.
+        return Theme::kWorkspaceGap - 2 * Theme::metric(Theme::Metric::CardGap);
     case PM_IndicatorWidth:
     case PM_IndicatorHeight:
     case PM_ExclusiveIndicatorWidth:

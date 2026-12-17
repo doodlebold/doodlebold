@@ -438,8 +438,8 @@ void OptionsDialog::buildDetectedTabletSection(QVBoxLayout* page) {
     showDetectedTablet();
 }
 
-// Windows Ink or Wintab, from the next start (round 5, item 9; the approved mock 3). Built everywhere, so values() keeps the
-// choice, and shown only on Windows, the one system it changes anything on.
+// Wintab or Windows Ink, from the next start (round 5, item 9; the approved mock 3), Wintab first as the default. Built everywhere,
+// so values() keeps the choice, and shown only on Windows, the one system it changes anything on.
 void OptionsDialog::buildTabletInputRows(QVBoxLayout* layout) {
     m_tabletInputRow = new QWidget;
     m_tabletInputRow->setObjectName(QStringLiteral("tabletInputRow"));
@@ -454,8 +454,8 @@ void OptionsDialog::buildTabletInputRows(QVBoxLayout* layout) {
         QString text;
         QString name;
     };
-    const Input inputs[] = {{AppOptions::TabletInput::WindowsInk, tr("Windows Ink"), QStringLiteral("tabletInputWindowsInk")},
-                            {AppOptions::TabletInput::Wintab, tr("Wintab"), QStringLiteral("tabletInputWintab")}};
+    const Input inputs[] = {{AppOptions::TabletInput::Wintab, tr("Wintab"), QStringLiteral("tabletInputWintab")},
+                            {AppOptions::TabletInput::WindowsInk, tr("Windows Ink"), QStringLiteral("tabletInputWindowsInk")}};
     for (const auto& [input, text, name] : inputs) {
         auto* button = new QPushButton(text);
         button->setObjectName(name);
@@ -468,8 +468,9 @@ void OptionsDialog::buildTabletInputRows(QVBoxLayout* layout) {
     row->addStretch(1);
     layout->addWidget(m_tabletInputRow);
     // In the section itself, not in the row's widget: a wrapped label nested there was given less height than its lines need.
-    m_tabletInputHelp = help(tr("Windows Ink suits most pens and touch screens. Wintab suits tablets whose driver works better "
-                                "with it, such as older Wacom models. Takes effect after Doodlebold restarts."));
+    m_tabletInputHelp = help(tr("Wintab reads the pen through your tablet's driver, as most painting programs do. Windows Ink suits "
+                                "built-in pens, touch screens and tablets that work better with it. Where Wintab can't start, "
+                                "Doodlebold uses Windows Ink. Takes effect after Doodlebold restarts."));
     m_tabletInputHelp->setObjectName(QStringLiteral("tabletInputHelp"));
     layout->addWidget(m_tabletInputHelp);
     const bool onWindows = QGuiApplication::platformName() == QLatin1String("windows");

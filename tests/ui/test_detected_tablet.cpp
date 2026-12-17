@@ -305,19 +305,20 @@ protected:
 
 }
 
-// Round 5, item 9: Windows Ink unless Wintab is picked, saved by name and read back alone at start, as the UI size is.
+// Round 5, item 9: saved by name and read back alone at start, as the UI size is. Wintab unless Windows Ink is picked, since
+// Wintab became the default; a Windows Ink saved before stays.
 TEST_F(TabletInputSetting, IsSavedAndReadBackAtStart) {
-    EXPECT_EQ(AppOptions().values().tabletInput, AppOptions::TabletInput::WindowsInk);
-    EXPECT_EQ(AppOptions::savedTabletInput(), AppOptions::TabletInput::WindowsInk);
+    EXPECT_EQ(AppOptions().values().tabletInput, AppOptions::TabletInput::Wintab);
+    EXPECT_EQ(AppOptions::savedTabletInput(), AppOptions::TabletInput::Wintab);
     AppOptions options;
     AppOptions::Values v = options.values();
-    v.tabletInput = AppOptions::TabletInput::Wintab;
+    v.tabletInput = AppOptions::TabletInput::WindowsInk;
     options.setValues(v);
-    EXPECT_EQ(AppOptions::settings().value(QStringLiteral("options/tabletInput")).toString(), QStringLiteral("wintab"));
-    EXPECT_EQ(AppOptions::savedTabletInput(), AppOptions::TabletInput::Wintab);
-    EXPECT_EQ(AppOptions().values().tabletInput, AppOptions::TabletInput::Wintab);
+    EXPECT_EQ(AppOptions::settings().value(QStringLiteral("options/tabletInput")).toString(), QStringLiteral("windowsInk"));
+    EXPECT_EQ(AppOptions::savedTabletInput(), AppOptions::TabletInput::WindowsInk);
+    EXPECT_EQ(AppOptions().values().tabletInput, AppOptions::TabletInput::WindowsInk);
     AppOptions::settings().setValue(QStringLiteral("options/tabletInput"), QStringLiteral("something else"));
-    EXPECT_EQ(AppOptions::savedTabletInput(), AppOptions::TabletInput::WindowsInk) << "a name it doesn't know is the default";
+    EXPECT_EQ(AppOptions::savedTabletInput(), AppOptions::TabletInput::Wintab) << "a name it doesn't know is the default";
 }
 
 // The choice in Options › Pen Tablet: shown on Windows only (the offscreen platform isn't), kept by values() everywhere.

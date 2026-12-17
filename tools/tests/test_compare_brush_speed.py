@@ -121,7 +121,7 @@ class DefaultBaseTest(unittest.TestCase):
 
 class RunsTest(unittest.TestCase):
     def side_by_side(self, sizes: list[int], cores: int) -> int:
-        with mock.patch("os.sched_getaffinity", return_value=set(range(cores))):
+        with mock.patch("os.sched_getaffinity", return_value=set(range(cores)), create=True):
             return speed.runs_side_by_side(sizes)
 
     def test_follows_sizes_and_cores(self) -> None:

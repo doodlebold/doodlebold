@@ -163,7 +163,7 @@ MainWindow::MainWindow(QWidget* parent)
     m_updateNotice = new UpdateNotice(this);
     buildPanels();
     buildTimeline();
-    m_tabs->setOuterGap(outerGap());
+    m_tabs->setOuterGap(QMargins(outerGap(), outerGap(), outerGap(), outerGap()));
     m_quickBar = new QuickBar(m_tools, this);
     addToolBar(m_quickBar);
     m_panels.push_back({QStringLiteral("quickBar"), m_quickBar});
@@ -349,15 +349,17 @@ void MainWindow::arrangeDocks() {
     const auto restore = [this, sizes] {
         if (sizes.empty()) {
             for (QDockWidget* d : {m_navigatorDock, m_colorDock, m_toolsDock, m_layersDock})
-                static_cast<PanelCard*>(d->widget())->setEdgeGap(0, 0);
+                static_cast<PanelCard*>(d->widget())->setEdgeGap({});
             scheduleCardEdges();
-            // component metric: the navigator and layers column's starting width, which is also its least width; 90 % of the
-            // 238 it opened at, as asked on 2026-12-16 (it asked for 252, but its least width was 238 and Qt kept to that).
-            constexpr Theme::Px kNavigatorColumn{214};
-            // component metric: the colour and tools column's starting width, which is also its least width; 90 % of the 306
-            // it opened at, as asked on 2026-12-16 (it asked for 260, but its least width was 306 and Qt kept to that).
-            constexpr Theme::Px kColorColumn{275};
-            resizeDocks({m_navigatorDock, m_colorDock}, {kNavigatorColumn, kColorColumn}, Qt::Horizontal);
+            // component metric: the navigator and layers card's starting width, which is also its least width: the 214 px column
+            // (90 % of the 238 it opened at, as asked on 2026-12-16) less the two 4 px card gaps it had then. Its column is the
+            // card and the gaps beside it, so the card keeps its width whatever the gaps are.
+            constexpr Theme::Px kNavigatorCard{206};
+            // component metric: the colour and tools card's starting width, which is also its least width: the 275 px column (90 %
+            // of the 306 it opened at, as asked on 2026-12-16) less the two 4 px card gaps it had then.
+            constexpr Theme::Px kColorCard{267};
+            const int gaps = 2 * Theme::metric(Theme::Metric::CardGap);  // a card's own margins, either side of it
+            resizeDocks({m_navigatorDock, m_colorDock}, {kNavigatorCard + gaps, kColorCard + gaps}, Qt::Horizontal);
             // The layers are asked for the whole window's height, more than the column holds: Qt takes what doesn't fit from
             // the panels above their least height, so from the layers alone, and the navigator keeps its least height.
             m_navigatorHeight = m_navigatorDock->minimumSizeHint().height();
@@ -1136,7 +1138,8 @@ void MainWindow::syncCardEdges() {
     m_cardEdgesPending = false;
     if (!centralWidget())
         return;
-    const int extra = outerGap() - Theme::metric(Theme::Metric::CardGap);
+    const int cardGap = Theme::metric(Theme::Metric::CardGap);
+    const int extra = outerGap() - cardGap;
     const QRect area = centralWidget()->geometry();
     for (QDockWidget* d : {m_navigatorDock, m_colorDock, m_toolsDock, m_layersDock}) {
         auto* card = d ? qobject_cast<PanelCard*>(d->widget()) : nullptr;
@@ -1144,8 +1147,14 @@ void MainWindow::syncCardEdges() {
             continue;
         const bool docked = !d->isFloating() && d->isVisible();
         const QRect r = d->geometry();
-        card->setEdgeGap(docked && r.top() <= area.top() + 1 ? extra : 0, docked && r.bottom() >= area.bottom() - 1 ? extra : 0);
+        card->setEdgeGap(QMargins(docked && r.left() <= 0 ? extra : 0, docked && r.top() <= area.top() + 1 ? extra : 0,
+                                  docked && r.right() >= width() - 1 ? extra : 0, docked && r.bottom() >= area.bottom() - 1 ? extra : 0));
     }
+    // The canvas area's sides: the window's edge wants the whole gap; a side by the panels has a card's margin and the
+    // separator already, so only a card's margin is wanted there.
+    const int left = area.left() <= 0 ? outerGap() : cardGap;
+    const int right = area.right() >= width() - 1 ? outerGap() : cardGap;
+    m_tabs->setOuterGap(QMargins(left, outerGap(), right, outerGap()));
     keepNavigatorHeight();  // after the edge gaps: they set the navigator's least height
     placeColumnDivider();
 }

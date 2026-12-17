@@ -39,9 +39,11 @@ public:
     DocumentTabs(TabletStats* stats, QWidget* parent = nullptr);
     ~DocumentTabs() override;
 
-    // The gap between the top and the bottom of the area and a canvas card (the frame's invisible margin counts: the
-    // card is drawn `frameMargin()` px inside its window), so that the card lines up with the panels' cards.
-    void setOuterGap(int gap);
+    // The gap between each side of the area and a canvas card (the frame's invisible margin counts: the card is drawn
+    // `frameMargin()` px inside its window), so that the card lines up with the panels' cards. A side gap narrower than that
+    // margin tucks the rest of it under the area's edge. The timeline's card keeps the same sides as the canvas card, and over it
+    // the canvas card's bottom margin is tucked away, so the two cards are one workspace gap apart with the handle's grip in it.
+    void setOuterGap(const QMargins& gap);
 
     CanvasView* addDocument(Document* doc);
 
@@ -111,6 +113,8 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    void placeCanvasArea();
+
     struct Entry {
         CanvasView* view = nullptr;
         QMdiSubWindow* window = nullptr;
@@ -153,6 +157,7 @@ private:
     bool m_closingAll = false;
     bool m_closedAny = false;
     bool m_timelineShown = false;
+    QMargins m_outerGap;
 };
 
 }

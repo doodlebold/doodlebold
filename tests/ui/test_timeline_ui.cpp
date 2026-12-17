@@ -10,7 +10,10 @@
 #include "ui/ValueBar.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
+#include "ui/DoodleboldStyle.h"
 #include "ui/MainWindow.h"
+#include "ui/PanelCard.h"
+#include "ui/Theme.h"
 #include "ui/animation/AnimationController.h"
 #include "ui/animation/AnimationDialogs.h"
 #include "ui/animation/FrameStrip.h"
@@ -41,6 +44,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMdiArea>
+#include <QMdiSubWindow>
 #include <QPushButton>
 #include <QPointer>
 #include <QMessageBox>
@@ -64,6 +68,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QMouseEvent>
+#include <QEnterEvent>
 #include <QToolButton>
 #include <QTreeView>
 
@@ -1028,6 +1033,39 @@ TEST_F(TimelineUiTest, HandleSetsTheHeight) {
     settle();
     EXPECT_NEAR(card()->height(), test::px(190), 2);
     EXPECT_GT(strip()->parentWidget()->height(), 0);
+}
+
+// The handle between the canvas and the timeline was a band of border colour across the window. It is the tool tray's grip now,
+// in a gap that shows what is behind it, in the accent colour while the pointer is on it.
+TEST_F(TimelineUiTest, HandleIsTheTrayGrip) {
+    showTimeline();
+    auto* splitter = window->findChild<QSplitter*>(QStringLiteral("timelineSplitter"));
+    ASSERT_TRUE(splitter);
+    QSplitterHandle* handle = splitter->handle(1);
+    const auto shot = [&] { return window->grab(QRect(handle->mapTo(window.get(), QPoint(0, 0)), handle->size())).toImage(); };
+    const QPoint middle(handle->width() / 2, handle->height() / 2);
+    const QPoint end(1, handle->height() / 2);
+    // The grab has the screen's device pixels, more than the handle's own on a scaled screen.
+    const auto at = [](const QImage& image, QPoint p) { return image.pixelColor((QPointF(p) * image.devicePixelRatio()).toPoint()); };
+    QImage before = shot();
+    EXPECT_NE(at(before, end), Theme::color(Theme::Token::Border)) << "no band across the gap";
+    EXPECT_EQ(at(before, middle), Theme::color(Theme::Token::BorderStrong)) << "the grip";
+    QEnterEvent enter(QPointF(middle), QPointF(middle), handle->mapToGlobal(QPointF(middle)));
+    QCoreApplication::sendEvent(handle, &enter);
+    EXPECT_EQ(at(shot(), middle), Theme::color(Theme::Token::Accent)) << "hovered";
+}
+
+// The canvas card and the timeline card were 19 px apart, the canvas window's resize band and the handle's 8 px between them; the
+// gap is the workspace's one gap now, with the grip in it.
+TEST_F(TimelineUiTest, TimelineGapIsTheWorkspaceGap) {
+    showTimeline();
+    auto* canvasWindow = window->findChild<QMdiSubWindow*>();
+    ASSERT_TRUE(canvasWindow);
+    const int frame = DoodleboldStyle::frameMargin();
+    const int canvasBottom = canvasWindow->mapTo(window.get(), QPoint(0, canvasWindow->height() - frame)).y();
+    auto* timeline = static_cast<PanelCard*>(card());
+    const QRect lanes(timeline->mapTo(window.get(), timeline->cardRect().topLeft()), timeline->cardRect().size());
+    EXPECT_EQ(lanes.top() - canvasBottom, Theme::kWorkspaceGap);
 }
 
 // Clips always looked selected. Only the clicked one is drawn in the accent colour, and Delete removes it.

@@ -175,6 +175,10 @@ inline constexpr Px kCardPadding = comfortable::kPadding;
 inline constexpr Px kCardTitleLift = kSpace1;
 inline constexpr Px kCardRowGap = kSpace3;
 inline constexpr Px kCardGap = kSpace3;
+// The workspace's one gap: between two panel cards, between a card and the canvas, and between either and the window's edges, the
+// menu bar and the status bar. 10, between kSpace2 and kSpace3, picked by eye on a 175 % screen: the 14 and 19 px between the cards
+// before, and 4 at the window's left edge against 9 at its right, read as uneven and too roomy.
+inline constexpr Px kWorkspaceGap{10};
 
 // Type roles. Sizes are relative to the app font (the system size, at least 9 pt), so the chrome follows the system's
 // text size; at 9 pt they are: caption and overline 8 pt, body, label and body-strong 9 pt, title 11 pt, heading 14 pt. The app
@@ -211,7 +215,7 @@ enum class Metric {
     Gap,            // kSpace1: between neighbouring controls or cells
     Padding,        // kSpace1: between a panel's edge and its content
     CardRadius,     // kRadiusLg
-    CardGap,        // kSpace1: half the gap between two cards, and between a card and the window's edge
+    CardGap,        // kSpaceHair: a panel card's own margin in its dock; two of them and the separator make kWorkspaceGap
     DialogPadding,  // a dialog's outer margins and the space between its sections
     FieldSpacing,   // between the rows of a dialog's fields
     FieldGap,       // between a field's label and the field, and between the controls of one row
@@ -230,7 +234,7 @@ struct Values {
     Px radius = kRadiusMd;
     Px radiusSmall = kRadiusSm;
     Px cardRadius = kRadiusLg;
-    Px cardGap = kSpace1;
+    Px cardGap = kSpaceHair;
     Px gap = kSpace1;
     Px padding = kSpace1;
     Px dialogPadding = comfortable::kPadding;

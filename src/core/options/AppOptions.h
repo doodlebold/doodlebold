@@ -49,9 +49,10 @@ public:
         DiskOnly
     };
 
-    // How a pen reaches Doodlebold on Windows (Options › Pen Tablet › Tablet input), from the next start: Windows Ink, the system's
-    // own and Qt's default, or Wintab, the tablet driver's, which some tablets work better with (older Wacom models). Elsewhere
-    // it is kept and does nothing.
+    // How a pen reaches Doodlebold on Windows (Options › Pen Tablet › Tablet input), from the next start: Wintab, the tablet
+    // driver's own and the usual way for painting programs, or Windows Ink, the system's and Qt's default. Wintab is the default:
+    // where it can't start (no driver's wintab32.dll, as with most built-in pens), Doodlebold stays on Windows Ink by itself
+    // (platform::turnOnWintab). A choice already saved is kept. Elsewhere it is kept and does nothing.
     enum class TabletInput {
         WindowsInk,
         Wintab
@@ -100,7 +101,7 @@ public:
         int recoveryCopiesKept = kDefaultRecoveryCopiesKept;  // of each canvas, kLeastRecoveryCopiesKept … kMostRecoveryCopiesKept
         // Empty until clamped, which gives defaultRecoveryFolder(); so does the undo folder or a folder inside it.
         QString recoveryFolder;
-        TabletInput tabletInput = TabletInput::WindowsInk;
+        TabletInput tabletInput = TabletInput::Wintab;
         bool operator==(const Values&) const = default;
     };
 
