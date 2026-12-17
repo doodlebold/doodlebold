@@ -239,6 +239,15 @@ namespace {
 // only overshoots the least a little, to make the column as narrow as it goes, leaves it open; half of it, so the pointer
 // clearly asks for less than the column can be.
 constexpr double kCollapseShare = 0.5;
+
+// A dock's title bar that takes no room. A plain QWidget's size hint is invalid (-1 tall), and QDockWidget adds the title bar's
+// hint to its panel's least height: with one, each dock's least height was a pixel short of its panel's, and at the window's least
+// size the panel lost its bottom pixel (the tool tray's last row).
+class NoTitleBar : public QWidget {
+public:
+    using QWidget::QWidget;
+    QSize sizeHint() const override { return {0, 0}; }
+};
 }
 
 void MainWindow::buildPanels() {
@@ -264,7 +273,7 @@ void MainWindow::buildPanels() {
             collapseColumn(top, shownDockOf(top)->width());
         });
         connect(card, &PanelCard::openRequested, this, [this, d] { openColumn(columnTop(d)); });
-        d->setTitleBarWidget(new QWidget(d));
+        d->setTitleBarWidget(new NoTitleBar(d));
         // Panels aren't dragged out of their place, tabbed or floated as windows of their own.
         d->setFeatures(QDockWidget::NoDockWidgetFeatures);
         d->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
