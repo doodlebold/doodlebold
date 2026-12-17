@@ -24,6 +24,7 @@ add_executable(doodlebold_unit_tests
   unit/test_water_color_checks.cpp
   unit/test_stroke_replay.cpp
   unit/test_color_panel_core.cpp
+  unit/test_characters.cpp
   unit/test_text_content.cpp
   unit/test_document_undo.cpp
   unit/test_undo_disk.cpp

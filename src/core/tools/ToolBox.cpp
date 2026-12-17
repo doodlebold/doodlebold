@@ -1,5 +1,6 @@
 #include "core/tools/ToolBox.h"
 
+#include "core/text/Characters.h"
 #include "core/tools/SizeList.h"
 
 #include <QCoreApplication>
@@ -372,8 +373,8 @@ ToolResult<SlotRef> ToolBox::duplicateSlot(SlotRef ref) {
                                                                                        : ToolBoxError::NoSuchSlot);
     ToolSlot copy = *source;
     copy.name = tr("%1 copy").arg(source->name);
-    if (const qsizetype over = copy.name.size() - kMaxNameLength; over > 0)
-        copy.name = tr("%1 copy").arg(source->name.left(source->name.size() - over).trimmed());
+    if (const int over = text::characterCount(copy.name) - kMaxNameLength; over > 0)
+        copy.name = tr("%1 copy").arg(text::cutToCharacters(source->name, text::characterCount(source->name) - over).trimmed());
     copy.key.clear();  // a key picks one tool
     ToolGroup& g = m_state.groups[std::size_t(ref.group)];
     // The tray always ends with an empty row, so an empty cell exists; search from the source, then from the start.
@@ -424,7 +425,7 @@ ToolResult<> ToolBox::renameSlot(SlotRef ref, const QString& name) {
     ToolSlot* s = slotMutable(ref);
     if (!s)
         return ToolResult<>::failure(ref.group >= 0 && ref.group < groupCount() ? ToolBoxError::SlotEmpty : ToolBoxError::NoSuchSlot);
-    const QString trimmed = name.trimmed().left(kMaxNameLength).trimmed();
+    const QString trimmed = text::cutToCharacters(name.trimmed(), kMaxNameLength).trimmed();
     if (trimmed.isEmpty())
         return ToolResult<>::failure(ToolBoxError::InvalidName);
     if (trimmed == s->name)

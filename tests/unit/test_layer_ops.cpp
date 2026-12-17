@@ -182,6 +182,24 @@ TEST(LayerOps, LayerNamesKeepToTwentyFive) {
     EXPECT_EQ(s.layers.find(layer_ops::duplicate(s, s.current).value())->props.name, QStringLiteral("A layer name read fr copy"));
 }
 
+// The limit counts characters as the eye sees them: an emoji is one, and a cut never leaves half of one.
+TEST(LayerOps, EmojiNamesCountByCharacter) {
+    const QString smile = QStringLiteral("\U0001F600");
+    const QString suffix = QStringLiteral(" copy");
+    DocumentState s = makeState();
+    LayerProps p = s.layers.find(s.current)->props;
+    p.name = smile.repeated(2 * kMaxLayerNameLength);
+    ASSERT_TRUE(layer_ops::setProps(s, s.current, p));
+    EXPECT_EQ(s.layers.find(s.current)->props.name, smile.repeated(kMaxLayerNameLength));
+    const LayerId copy = layer_ops::duplicate(s, s.current).value();
+    EXPECT_EQ(s.layers.find(copy)->props.name, smile.repeated(kMaxLayerNameLength - int(suffix.size())) + suffix);
+
+    p = s.layers.find(s.current)->props;
+    p.name = QStringLiteral("x").repeated(kMaxLayerNameLength - 1) + smile + smile;
+    ASSERT_TRUE(layer_ops::setProps(s, s.current, p));
+    EXPECT_EQ(s.layers.find(s.current)->props.name, QStringLiteral("x").repeated(kMaxLayerNameLength - 1) + smile);
+}
+
 TEST(LayerOps, FillRespectsPreserveOpacityAndLocks) {
     DocumentState s = makeState();
     LayerNode* n = s.layers.find(s.current);

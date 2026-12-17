@@ -19,6 +19,7 @@ add_library(doodlebold_core STATIC
   ${CMAKE_SOURCE_DIR}/resources/brushes/brushes.qrc
   core/brush/BrushSettings.cpp core/brush/BrushSettings.h
   core/color/ColorModels.cpp core/color/ColorModels.h
+  core/text/Characters.cpp core/text/Characters.h
   core/text/TextContent.cpp core/text/TextContent.h
   core/text/TextLayout.cpp core/text/TextLayout.h
   core/color/ColorState.cpp core/color/ColorState.h
@@ -181,6 +182,7 @@ add_library(doodlebold_ui STATIC
   ui/MainWindowAnimation.cpp
   ui/MainWindowFrames.cpp
   ui/BulkChangeDialog.cpp ui/BulkChangeDialog.h
+  ui/CharacterLimit.cpp ui/CharacterLimit.h
   ui/animation/AnimationController.cpp ui/animation/AnimationController.h
   ui/animation/AnimationDialogs.cpp ui/animation/AnimationDialogs.h
   ui/animation/FrameStrip.cpp ui/animation/FrameStrip.h
