@@ -35,7 +35,8 @@ constexpr Entry kExport[] = {
     cmd("file.export.png", "PNG (.png)…"),       cmd("file.export.jpg", "JPEG (.jpg)…"),
     cmd("file.export.psd", "Photoshop (.psd)…"), cmd("file.export.psb", "Large Photoshop (.psb)…"),
     cmd("file.export.bmp", "Bitmap (.bmp)…"),    cmd("file.export.tga", "Targa (.tga)…"),
-    cmd("file.exportVideo", "Video (.mp4)…"),    sep(),
+    cmd("file.exportVideo", "Video (.mp4)…"),    cmd("file.exportGif", "GIF (.gif)…"),
+    sep(),
     cmd("file.exportTimelapse", "Timelapse…"),
 };
 
@@ -50,7 +51,7 @@ constexpr Entry kTimelapse[] = {
 constexpr Entry kFile[] = {
     cmd("file.new", "New…", "Ctrl+N"),
     cmd("file.canvasFromClipboard", "New from Clipboard", "Ctrl+B"),
-    cmd("file.newFromVideo", "New from Video…"),
+    cmd("file.newFromVideo", "New from File…"),
     sep(),
     cmd("file.open", "Open…", "Ctrl+O"),
     {Kind::Submenu, "file.recent", "Open Recent", {}, nullptr, 0},  // filled when it opens: the recent files, 1 … 9, 0
@@ -102,14 +103,18 @@ constexpr Entry kCanvas[] = {
     cmd("canvas.flipV", "Flip Vertical"),
     cmd("canvas.rotateCCW", "Rotate 90° Left"),
     cmd("canvas.rotateCW", "Rotate 90° Right"),
-    sep(),
+};
+
+// A menu of its own beside Canvas, always in the bar, so it can grow; Show Timeline and New Frame start an animation from a
+// picture (decided 2026-12-15). The commands keep their "canvas." ids, which saved keys use.
+constexpr Entry kAnimation[] = {
     check("canvas.showTimeline", "Show Timeline", "Shift+T"),
+    sep(),
     cmd("canvas.newFrame", "New Frame", "Shift+N"),
     cmd("canvas.duplicateFrame", "Duplicate Frame"),
     cmd("canvas.deleteFrame", "Delete Frame"),
     sep(),
     cmd("canvas.addVideo", "Add Video…"),
-    cmd("canvas.removeVideo", "Remove Video"),
     sep(),
     cmd("canvas.keepOnlyFrame", "Keep Only This Frame…"),
 };
@@ -117,7 +122,7 @@ constexpr Entry kCanvas[] = {
 constexpr Entry kLayer[] = {
     cmd("layer.newNormal", "New Layer", "Shift+Ctrl+N"),
     cmd("layer.newFolder", "New Folder"),
-    cmd("layer.copy", "Duplicate Layer"),
+    cmd("layer.copy", "Duplicate Layer", "Shift+D"),  // the selected frames' while the timeline was used last
     cmd("layer.delete", "Delete Layer"),
     sep(),
     cmd("layer.fill", "Fill", "Alt+Delete"),
@@ -134,6 +139,8 @@ constexpr Entry kLayer[] = {
     cmd("layer.flipV", "Flip Vertical"),
     cmd("layer.rotateCCW", "Rotate 90° Left"),
     cmd("layer.rotateCW", "Rotate 90° Right"),
+    sep(),
+    cmd("layer.bulkChange", "Bulk Change…"),  // shown only while several frames are selected, when this menu is Frames
 };
 
 // The entries and the gaps between groups as Doodlebold's Effects menu has them,
@@ -237,8 +244,8 @@ constexpr Entry kHelp[] = {
 };
 
 constexpr Menu kMenus[] = {
-    {"File", kFile},           {"Edit", kEdit}, {"Canvas", kCanvas}, {"Layer", kLayer}, {"Effects", kEffects},
-    {"Selection", kSelection}, {"View", kView}, {"Window", kWindow}, {"Help", kHelp},
+    {"File", kFile},       {"Edit", kEdit},           {"Canvas", kCanvas}, {"Animation", kAnimation}, {"Layer", kLayer},
+    {"Effects", kEffects}, {"Selection", kSelection}, {"View", kView},     {"Window", kWindow},       {"Help", kHelp},
 };
 
 // Commands with a key that are in no menu.
@@ -281,9 +288,9 @@ constexpr KeyCommand kKeyCommands[] = {
     {"animation.nextFrame", "Next Frame", "."},
     {"animation.play", "Play / Stop Animation", ""},
     // Every tool has a command, so a key can reach it once one is bound.
-    {"tool.cloneStamp", "Clone Stamp", ""},  // no key until the user binds one
+    {"tool.cloneStamp", "Clone", ""},  // no key until the user binds one
     {"tool.marker", "Marker", ""},
-    {"tool.pixelArtPen", "Pixel Art Pen", ""},
+    {"tool.pixelArtPen", "Pixel Pen", ""},
     {"tool.bucket", "Bucket", ""},
     {"tool.blur", "Blur", ""},
     {"tool.smudge", "Smudge", ""},

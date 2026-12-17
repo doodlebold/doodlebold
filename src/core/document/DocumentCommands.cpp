@@ -7,13 +7,13 @@ namespace doodlebold {
 StateCommand::StateCommand(Document* doc, DocumentState before, DocumentState after, const QString& text, int mergeKey, LayerId mergeLayer)
     : QUndoCommand(text),
       m_doc(doc),
-      m_before(std::move(before)),
-      m_after(std::move(after)),
+      m_before(animation_ops::stashed(std::move(before))),
+      m_after(animation_ops::stashed(std::move(after))),
       m_mergeKey(mergeKey),
       m_mergeLayer(mergeLayer) {}
 
 void StateCommand::undo() {
-    m_doc->restoreState(m_before);
+    m_doc->restoreState(animation_ops::unstashed(m_before));
 }
 
 void StateCommand::redo() {
@@ -21,7 +21,7 @@ void StateCommand::redo() {
         m_firstRedo = false;
         return;
     }
-    m_doc->restoreState(m_after);
+    m_doc->restoreState(animation_ops::unstashed(m_after));
 }
 
 bool StateCommand::mergeWith(const QUndoCommand* other) {

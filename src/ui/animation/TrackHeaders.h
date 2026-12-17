@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/animation/Animation.h"
+#include "ui/Theme.h"
 
 #include <QIcon>
 #include <QPointer>
@@ -25,7 +26,7 @@ class TrackHeaders : public QWidget {
 public:
     // px: room for the chevron, kind, a name of about a dozen letters, a volume bar and three buttons in one row. The old 156
     // held only the eye, lock and name.
-    static constexpr int kWidth = 210;  // component metric: the track column's width
+    static constexpr Theme::Px kWidth{210};  // component metric: the track column's width
 
     TrackHeaders(FrameStrip* strip, QWidget* parent = nullptr);
 
@@ -42,6 +43,16 @@ public:
     // A sound track's volume bar; empty for other tracks.
     QRect volumeRect(int track) const;
     int trackAt(const QPoint& pos) const;
+
+    // A labelled track's ground (its row's, a folded chip's): the label's colour over the window's, more of it for the current
+    // track; invalid for a track without a label.
+    static QColor labelGround(int label, bool current);
+    // The text and signs on a ground: dark on a light one (a yellow or sea-foam label), the theme's light ink on the others.
+    static QColor inkOn(const QColor& ground);
+
+    // Raised over the lanes (a folded timeline's »): a strong line on its right edge parts it from the lanes under it, and it
+    // may be narrower than kWidth.
+    void setRaised(bool raised);
 
     QSize sizeHint() const override;
     // The selected tracks' indices, bottom first (Ctrl+click and Shift+click add to it).
@@ -88,6 +99,7 @@ private:
     FrameStrip* m_strip;
     QPointer<Document> m_doc;
     int m_offset = 0;
+    bool m_raised = false;
     int m_pressTrack = -1;
     QPoint m_pressPos;
     bool m_dragging = false;

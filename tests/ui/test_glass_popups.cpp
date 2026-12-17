@@ -53,7 +53,7 @@ TEST(GlassPopupsKinds, MenusToolTipsAndDialogsOnly) {
     EXPECT_FALSE(GlassPopups::isGlassKind(nullptr));
 }
 
-TEST(GlassPopupsShape, RoundedCornersLeaveTheCornerPixelsOut) {
+TEST(GlassPopupsShape, RoundedCornersAreCut) {
     const QRegion r = GlassPopups::shape(QSize(100, 40), 8);
     EXPECT_FALSE(r.contains(QPoint(0, 0)));
     EXPECT_FALSE(r.contains(QPoint(99, 39)));
@@ -63,7 +63,7 @@ TEST(GlassPopupsShape, RoundedCornersLeaveTheCornerPixelsOut) {
     EXPECT_EQ(GlassPopups::shape(QSize(100, 40), 0).boundingRect(), QRect(0, 0, 100, 40));
 }
 
-TEST_F(GlassPopupsTest, AMenuTurnsTranslucentWhenPolishedAndAsksForBlurWhenShown) {
+TEST_F(GlassPopupsTest, MenuTurnsTranslucent) {
     QMenu menu;
     menu.addAction(QStringLiteral("Open"));
     menu.addAction(QStringLiteral("Save"));
@@ -92,7 +92,7 @@ TEST_F(GlassPopupsTest, OtherWidgetsAreLeftAlone) {
     EXPECT_TRUE(requests.empty());
 }
 
-TEST_F(GlassPopupsTest, TheStyleSheetMakesGlassMenusTranslucent) {
+TEST_F(GlassPopupsTest, StyleSheetMakesGlassMenus) {
     Theme::apply(*qobject_cast<QApplication*>(QCoreApplication::instance()), Theme::Source::BuiltIn);
     QMenu glassMenu;
     glassMenu.addAction(QStringLiteral("Open"));
@@ -110,7 +110,7 @@ TEST_F(GlassPopupsTest, TheStyleSheetMakesGlassMenusTranslucent) {
 }
 
 // Options > Performance > Frosted menus: off, a menu not on screen turns plain at once, one on screen once it closes.
-TEST_F(GlassPopupsTest, FrostedMenusOffMakesMenusPlainAndOnMakesThemGlassAgain) {
+TEST_F(GlassPopupsTest, FrostedMenusToggle) {
     QMenu shut;
     shut.addAction(QStringLiteral("Open"));
     shut.ensurePolished();

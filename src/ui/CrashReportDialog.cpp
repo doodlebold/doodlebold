@@ -21,7 +21,7 @@ namespace {
 // How long Copy says "Copied", as Tablet Diagnostics' Copy report does.
 constexpr int kCopiedMs = 1500;
 constexpr int kTextColumns = 90;  // the report's width in characters, so its frames fit on one line (component metric)
-constexpr int kTextHeight = 360;  // px: the report box's height, about twenty lines (component metric)
+constexpr Theme::Px kTextHeight{360};  // px: the report box's height, about twenty lines (component metric)
 
 }
 

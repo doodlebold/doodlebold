@@ -57,7 +57,7 @@ protected:
 
 }
 
-TEST_F(AboutTest, DialogShowsVersionAuthorLicenceAndQt) {
+TEST_F(AboutTest, ShowsVersionAuthorLicenceAndQt) {
     AboutDialog dialog;
     const QStringList text = texts(dialog);
     EXPECT_TRUE(text.contains(QStringLiteral("Doodlebold")));
@@ -68,7 +68,7 @@ TEST_F(AboutTest, DialogShowsVersionAuthorLicenceAndQt) {
     EXPECT_TRUE(text.contains(QStringLiteral("A free, open-source digital-painting program.")));
 }
 
-TEST_F(AboutTest, ThirdPartyLicencesButtonShowsTheNotices) {
+TEST_F(AboutTest, ThirdPartyButtonShowsNotices) {
     AboutDialog dialog;
     auto* button = dialog.findChild<QPushButton*>(QStringLiteral("aboutLicences"));
     ASSERT_TRUE(button);
@@ -107,16 +107,16 @@ TEST_F(AboutTest, DialogShowsTheProgramIcon) {
 }
 
 // Feedback: "Lets make the doodlebold icon 45% bigger in the about dialogue, and center it vertically in the same column it is."
-TEST_F(AboutTest, TheIconIsLargerAndCentredBesideTheText) {
+TEST_F(AboutTest, IconIsLargeAndCentred) {
     AboutDialog dialog;
     dialog.show();
     QCoreApplication::processEvents();
     const auto* icon = dialog.findChild<QLabel*>(QStringLiteral("aboutIcon"));
     const auto* version = dialog.findChild<QLabel*>(QStringLiteral("aboutVersion"));
     ASSERT_TRUE(icon && version);
-    EXPECT_EQ(icon->pixmap().deviceIndependentSize().toSize(), QSize(93, 93));
+    EXPECT_EQ(icon->pixmap().deviceIndependentSize().toSize(), QSize(test::px(93), test::px(93)));
     EXPECT_TRUE(icon->alignment() & Qt::AlignVCenter);
-    EXPECT_GE(icon->height(), 93);
+    EXPECT_GE(icon->height(), test::px(93));
     EXPECT_LE(icon->geometry().top(), version->geometry().top()) << "the column runs from the top of the text";
 }
 
@@ -159,7 +159,7 @@ TEST_F(AboutTest, ScreenshotOfTheDialog) {
     EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("about-dialog")));
 }
 
-TEST_F(AboutTest, MenuEntriesOpenTheDialogAndTheBugReport) {
+TEST_F(AboutTest, MenuOpensDialogAndBugReport) {
     MainWindow window;
     QAction* about = window.command(QStringLiteral("other.aboutDoodlebold"));
     QAction* report = window.command(QStringLiteral("other.reportBug"));

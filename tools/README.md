@@ -13,7 +13,7 @@ workflows in `.github/workflows/` and every operating system run the same comman
 | Only build | `cmake --preset linux-develop` once, then `cmake --build --preset linux-develop` | Seconds to 2 minutes |
 | Run some tests by name | `ctest --test-dir build -R 'BrushEngine'` | |
 | Look for memory errors (the plugin helper and the plugins are left out: the helper's own limits leave the sanitizer no room) | `cmake --workflow --preset linux-address-sanitizer` | 16 minutes |
-| Look for data races (by hand only) | `cmake --workflow --preset linux-thread-sanitizer` | |
+| Look for data races (by hand only; builds only the unit tests, and runs the `threads` label) | `cmake --workflow --preset linux-thread-sanitizer` | |
 | Build an RPM and install it | `cmake --workflow --preset fedora-rpm`, then `sudo dnf install build-linux-release/*.rpm` | |
 | Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set) | |
 | Build and test on Windows without Visual Studio | `cmake --workflow --preset windows-mingw` (an MSYS2 MINGW64 shell with its gcc, cmake, ninja, qt6-base, qt6-svg, gtest and libjpeg-turbo packages) | |
@@ -47,12 +47,13 @@ The test presets pick tests by their CTest label.
 
 | Label | What | In |
 |---|---|---|
-| `unit` | About 1,050 unit tests, the plugin loader's included | before commit, before merge |
+| `unit` | About 1,300 unit tests, the plugin loader's included | before commit, before merge |
+| `threads` | The unit suites that reach more than one thread: all but the few `tests/CMakeLists.txt` names, so a new suite is in | the thread sanitizer |
 | `ui` | The UI tests, in 8 shards | before commit, before merge |
 | `tool-scripts` | The Python tools' tests (`tools/tests/`), the UI theme-token lint and the painting-maths lint | before commit, before merge |
 | `brush-pixels-subset` | 112 of the brush-pixel cases | before commit |
-| `brush-pixels-all` | All 542 brush-pixel cases, in 16 parts | before merge |
-| `brush-pixels-cores` | All 542 again on 2 and on 4 threads | `test-thread-counts`, and ci.yml |
+| `brush-pixels-all` | All 546 brush-pixel cases, in 16 parts | before merge |
+| `brush-pixels-cores` | All 546 again on 2 and on 4 threads | `test-thread-counts`, and ci.yml |
 | `speed-budget` | Speed checks, built only with `-DDOODLEBOLD_BUILD_BENCHES=ON` | Never a gate |
 
 Two unit tests that check wall-clock time are left out of the gates by name, and so is `LargeTips.SavingWork…` (90 s) before a
@@ -61,7 +62,7 @@ commit. The presets say which.
 ## Brush pixels
 
 The brush pixels are Doodlebold's golden results for its brushes: a saved record of the correct output, used to notice when it
-changes by accident. `tests/fixtures/brush-pixels/` holds 542 cases. Each is a stroke painted with a certain tool and settings,
+changes by accident. `tests/fixtures/brush-pixels/` holds 546 cases. Each is a stroke painted with a certain tool and settings,
 kept as a SHA-256 of the layer's 16-bit pixels, and for some cases a picture.
 
 `build/tests/doodlebold_brush_pixels` paints every case again and compares it with its checksum. If even one pixel is different,
@@ -69,7 +70,7 @@ the case fails, and its new picture is saved in `build/tests/brush-pixels-differ
 A change to brush code that isn't meant to change how brushes look must leave every case as it was.
 
 The subset before a commit covers every tool at 200 px and at 1500 px over paint, two stabilizer sweeps, and every bristle tool's
-Round Bristle at 200 px. All 542 run before a merge and on every merge to main.
+Round Bristle at 200 px. All 546 run before a merge and on every merge to main.
 
 The `bristles/` cases hold a bristle map's hairs, which are laid a pixel at a time, to their pixels. Each tool a bristle map shapes
 and that works on a painted layer (the Pencil, Brush, Water Color, Marker, Blur and Smudge) paints Round Bristle at 50, 200 and
@@ -100,7 +101,7 @@ Every system paints the same pixels, so there is one `checksums.txt`, and anyone
 - **The thread count** doesn't change a pixel (`brush-pixels-cores` proves it).
 
 Two checks keep it so. `tools/lint_painting_maths.py` fails on a call to the system's functions in `src/core/brush`, `stroke`, `paint`
-or `raster`. The unit test `Maths.EveryFunctionGivesTheSameBitsOnEverySystem` names the function when one differs.
+or `raster`. The unit test `Maths.SameBitsEverywhere` names the function when one differs.
 
 Measured on 2026-12-04: all 479 cases painted on Windows with GCC 16 (MinGW-w64) match the checksums that Linux had written with
 glibc's functions, so changing the functions moved no pixel.
@@ -113,7 +114,7 @@ rounds twice and misses the right answer about once in 4,000 times. Every other 
 Every platform is checked against the same `checksums.txt`. If one differs, find out where with a dump from a platform that matches:
 
 ```bash
-# where the cases match; all 542 come to more than 20 GB, so pick some
+# where the cases match; all 546 come to more than 20 GB, so pick some
 doodlebold_brush_pixels --check tests/fixtures/brush-pixels --only grid/pencil- --dump dumps
 # where they don't, with dumps copied over: how many pixels moved and how far, and pictures of them
 doodlebold_brush_pixels --compare dumps --only grid/pencil- --pictures pictures
@@ -170,7 +171,9 @@ first configure of a build folder; to change it, pass `-DDOODLEBOLD_RELEASE_VERS
 | `compare_brush_speed.py` | Measures how much faster or slower this checkout paints than another commit, which it builds itself with the benches on. Linux only: CPU counters through `perf` (`perf_event_paranoid` at 2 or lower); `--time` needs `taskset`, `--screen` needs `xvfb-run` and Mesa. `--help` for its options. Speed is judged on 2 and 4 cores and software OpenGL, as typical machines have, never on one fast machine alone. |
 | `generate_brush_pictures.py` | Draws the built-in brush pictures in `resources/brushes/` again. The output is the same every time. |
 | `lint_painting_maths.py` | Flags calls to the system's maths functions in the painting code: they come from `src/core/util/Maths.h`, so every system paints the same pixels. |
+| `screen_fit.py` | Opens every window and dialog (the UI test `ScreenFit.EveryWindowAndDialog`) on common screens, each with a 48 px taskbar, at every listed UI size, offscreen, and writes which sizes fit each screen and every fault inside a window: `tools/screen_fit.py build <output folder>`. About two minutes after a build of the UI tests. |
 | `lint_ui_theme_tokens.py` | Flags raw sizes, spacings, radii, fonts and colours in the UI code: they come from `src/ui/Theme.h` or the shared components. Exceptions, each with its reason, are in `ui_theme_tokens_allowlist.txt`. |
+| `lint_test_names.py` | Flags test names over 35 characters: a test's name is the one thing it checks, as a short claim. Run as the `test_names` test. |
 | `windows-start-and-quit.ps1` | Starts `doodlebold.exe`, closes it, and fails if it crashes, hangs or quits with an unexpected code. |
 | `sanitizer-suppressions/` | The leaks and races that belong to Qt, Mesa or the system, which the sanitizer presets pass on. |
 

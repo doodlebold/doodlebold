@@ -2,9 +2,12 @@
 
 #include "core/document/Document.h"
 #include "ui/ButtonTips.h"
+#include "ui/Components.h"
 #include "ui/animation/TrackLabels.h"
 #include "core/util/AppIdentity.h"
 #include "ui/Theme.h"
+#include "ui/ValueBar.h"
+#include "ui/animation/FoldedTrackHeaders.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimeRuler.h"
 #include "ui/animation/TrackHeaders.h"
@@ -16,6 +19,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QLabel>
 #include <QSettings>
@@ -27,6 +31,7 @@
 #include <QScrollBar>
 #include <QSlider>
 #include <QSpinBox>
+#include <QLocale>
 #include <QToolButton>
 #include <QUndoStack>
 #include <QVBoxLayout>
@@ -34,6 +39,8 @@
 #include <QWidgetAction>
 
 #include <algorithm>
+#include <functional>
+#include <map>
 #include <optional>
 #include <cmath>
 
@@ -94,32 +101,34 @@ int nextOpacityKey() {
 // The bars' spacing, px: kBarGap between the controls of the top and bottom bars, kBarGroupGap between the mock's groups
 // (the Timeline menu and undo / redo; Frame and Play; the right-hand buttons). They were 6 and 14, as the mock spaces them;
 // feedback found "alot of empty space, compact it a little more".
-constexpr int kBarGap = Theme::compact::kControlGap;
-constexpr int kBarGroupGap = Theme::kSpace2;
+constexpr Theme::Px kBarGap = Theme::compact::kControlGap;
+constexpr Theme::Px kBarGroupGap = Theme::kSpace2;
 // The rows of the panel (bars, video bar, lanes), px apart: the panels' row gap (7) left the "empty space".
-constexpr int kRowGap = Theme::compact::kStackGap;
+constexpr Theme::Px kRowGap = Theme::compact::kStackGap;
 // The switches in the menus (Onion Skin, Loop, Show Time) in place of the platform's tick, which feedback found strange
 // ("Change it to something else that looks good cross-platform"): a rounded track twice as wide as tall with a knob
 // kSwitchInset px in, as the mock's Keyframe switch, drawn so it looks the same everywhere.
-constexpr int kSwitchWidth = 32;  // component metric: the menu switch
-constexpr int kSwitchHeight = 18;  // component metric: the menu switch
-constexpr double kSwitchInset = Theme::kSpaceHair;
+constexpr Theme::Px kSwitchWidth{32};  // component metric: the menu switch
+constexpr Theme::Px kSwitchHeight{18};  // component metric: the menu switch
+constexpr Theme::Px kSwitchInset = Theme::kSpaceHair;
 // The mark beside the chosen speed in its menu, px square: a drawn dot in the accent, again in place of the platform's tick.
-constexpr int kMarkSize = Theme::kIconMd;
-constexpr double kMarkRadius = Theme::kRadiusXs;
+constexpr Theme::Px kMarkSize = Theme::kIconMd;
+constexpr Theme::Px kMarkRadius = Theme::kRadiusXs;
+constexpr Theme::PxF kMarkInset{2.5};  // component metric: a label mark's square inside its icon
 // The settings key of the frames-or-time choice (feedback: "the choice is saved in settings").
 const QString kShowTimeKey = QStringLiteral("timeline/showTime");
-// The Height slider in the bottom bar, px: master's width for it.
-constexpr int kHeightSliderWidth = 70;  // component metric, described above
-// The ⋯ menu's slider (the onion skin's strength) and the bottom bar's zoom, px: the mock's zoom slider is about 110 px beside
-// a 1774 px wide panel; 100 fitted the 1280 px window until Height came back beside it. Now master's Height slider's
-// width, 70, for both sliders of the bottom bar, keeping it compact; where it still doesn't fit, its right half wraps.
-constexpr int kSliderWidth = kHeightSliderWidth;
+// The Height slider, px: master's width for it, when it was in the bottom bar; in the ⋯ menu since 2026-12-15, so the bottom
+// bar, with the Rate field, fits one row in a 1280 px window again.
+constexpr Theme::Px kHeightSliderWidth{70};  // component metric, described above
+// The ⋯ menu's sliders (the onion skin's strength, the tracks' height) and the bottom bar's zoom, px: the mock's zoom slider is
+// about 110 px beside a 1774 px wide panel; 100 fitted the 1280 px window until Height came back beside it. Now master's Height
+// slider's width, 70, for all of them, keeping the bar compact; where it still doesn't fit, its right half wraps.
+constexpr Theme::Px kSliderWidth = kHeightSliderWidth;
 // The drawn icons (transport, maximise), px square, and their lines' width.
-constexpr int kGlyphSize = Theme::kIconMd;
-constexpr double kGlyphPen = Theme::kGlyphStroke;
+constexpr Theme::Px kGlyphSize = Theme::kIconMd;
+constexpr Theme::PxF kGlyphPen = Theme::kGlyphStroke;
 // The track headers' bar's icon buttons, px square: the mock's eye, lock, duplicate and delete, the size of the layers panel's.
-constexpr int kTrackBarButton = Theme::compact::kControlMd;  // 26 before the compacting
+constexpr Theme::Px kTrackBarButton = Theme::compact::kControlMd;  // 26 before the compacting
 // A wheel's notch in Qt's angle units (1/8 degree; 15 degrees a notch).
 constexpr double kWheelNotch = 120.0;
 // Ctrl+wheel: each notch makes the frames this many times wider (or narrower): the narrowest to the widest in about a dozen
@@ -128,11 +137,26 @@ constexpr double kZoomPerNotch = 1.25;
 // Ctrl+Shift+wheel: each notch changes the tracks' height by this many percent points: the smallest to the full height in
 // seven notches.
 constexpr double kHeightPerNotch = 10.0;  // ui-tokens: allow: percent points of height a wheel notch, not a size
-// Under this width, px, the track column folds away: it would leave the lanes less than its own width. At the narrowest
-// window (745 px here, the side panels taking the rest) the timeline is about 190 px wide.
-constexpr int kCompactWidth = 2 * TrackHeaders::kWidth;
+// Under this width, px, the track column folds to a strip (FoldedTrackHeaders): it would leave the lanes less than its own
+// width. At the narrowest window (745 px here, the side panels taking the rest) the timeline is about 190 px wide.
+int compactWidth() {
+    return 2 * TrackHeaders::kWidth;
+}
 // The zoom's − and + buttons: each press this many times narrower or wider, as a notch of Ctrl+wheel.
 constexpr double kZoomPerPress = kZoomPerNotch;
+
+// Watches the whole application for the presses and Esc that close the track headers opened over the lanes; apart from the
+// panel's own filter, which takes the wheel over its parts only.
+class HeadersCloser : public QObject {
+public:
+    HeadersCloser(std::function<bool(QObject*, QEvent*)> closes, QObject* parent) : QObject(parent), m_closes(std::move(closes)) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override { return m_closes(watched, event); }
+
+private:
+    std::function<bool(QObject*, QEvent*)> m_closes;
+};
 
 enum class Glyph {
     First,
@@ -240,14 +264,17 @@ QIcon labelIcon(int label) {
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(QPen(Theme::color(Theme::Token::BorderStrong), Theme::kBorder));
     p.setBrush(label ? QBrush(track_labels::colour(label)) : QBrush(Qt::NoBrush));
-    p.drawRoundedRect(QRectF(2.5, 2.5, kMarkSize - 5, kMarkSize - 5), Theme::kRadiusXs, Theme::kRadiusXs);
+    const double inset = kMarkInset;
+    p.drawRoundedRect(QRectF(inset, inset, kMarkSize - 2 * inset, kMarkSize - 2 * inset), Theme::kRadiusXs, Theme::kRadiusXs);
     return QIcon(pixmap);
 }
 
-// The play range's fields: beats from 0, shown as frames ("12f") or as time ("0.50s"), as the ruler shows them.
+// The play range's fields: beats from 0, shown as frames ("12f") or as time ("0.50s"), as the ruler shows them. An end field holds
+// its last beat but shows where that beat ends, so End − Start reads as the Duration in both units: a range of 25 beats at 24 fps
+// from the start reads End 25f or 1.04s, as the ruler marks the place.
 class BeatSpinBox : public QSpinBox {
 public:
-    using QSpinBox::QSpinBox;
+    BeatSpinBox(bool showsEnd, QWidget* parent) : QSpinBox(parent), m_shown(showsEnd ? 1 : 0) {}
     void setUnits(double fps, bool asTime) {
         m_fps = fps;
         m_asTime = asTime;
@@ -257,52 +284,52 @@ public:
     }
 
 protected:
-    QString textFromValue(int beat) const override { return TimeRuler::beatLabel(beat, m_fps, m_asTime); }
+    QString textFromValue(int beat) const override { return TimeRuler::beatLabel(beat + m_shown, m_fps, m_asTime); }
     int valueFromText(const QString& text) const override {
         QString t = text;
         t.remove(prefix());
         t = t.trimmed();
         if (t.endsWith(QLatin1Char('s')))
-            return static_cast<int>(std::lround(t.chopped(1).toDouble() * m_fps));
+            return static_cast<int>(std::lround(t.chopped(1).toDouble() * m_fps)) - m_shown;
         if (t.endsWith(QLatin1Char('f')))
             t.chop(1);
-        return t.toInt();
+        return t.toInt() - m_shown;
     }
     QValidator::State validate(QString&, int&) const override { return QValidator::Acceptable; }
 
 private:
     double m_fps = 12.0;
     bool m_asTime = false;
+    int m_shown;  // beats past its value the text shows: 1 for an end, which shows where its beat ends
+};
+
+// The bottom bar's frame rate, as Start and End show theirs: "Rate: 24 fps", "Rate: 23.976 fps", no zeros after the point.
+class RateSpinBox : public QDoubleSpinBox {
+public:
+    // Decimals the rate can be typed to: a video's 23.976 fps, as Timeline Settings took it.
+    static constexpr int kDecimals = 3;
+    explicit RateSpinBox(QWidget* parent) : QDoubleSpinBox(parent) { setDecimals(kDecimals); }
+
+protected:
+    QString textFromValue(double fps) const override { return locale().toString(fps, 'f', QLocale::FloatingPointShortest); }
 };
 
 }
 
 TimelinePanel::TimelinePanel(QWidget* parent)
-    : QWidget(parent), m_strip(new FrameStrip), m_headers(new TrackHeaders(m_strip, this)), m_scroll(new QScrollArea(this)) {
+    : QWidget(parent),
+      m_strip(new FrameStrip),
+      m_headers(new TrackHeaders(m_strip, this)),
+      m_folded(new FoldedTrackHeaders(m_strip, this)),
+      m_scroll(new QScrollArea(this)) {
     setObjectName(QStringLiteral("timelinePanel"));
-    m_videoBar = new QWidget(this);
-    m_videoText = new QLabel(m_videoBar);
-    m_videoText->setObjectName(QStringLiteral("timelineVideoText"));
-    m_videoStatus = new QLabel(m_videoBar);
-    m_videoStatus->setProperty("role", "hint");
-    // The video's name and how far its pictures are read can be long: they are cut short rather than widen the window.
-    m_videoText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    m_videoStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto* videoRow = new QHBoxLayout(m_videoBar);
-    videoRow->setContentsMargins(0, 0, 0, 0);
-    videoRow->addWidget(m_videoText);
-    videoRow->addWidget(m_videoStatus);
-    videoRow->addStretch(1);
-    m_videoGroup = makeVideoGroup();
-    m_videoGroup->setParent(m_videoBar);
-    videoRow->addWidget(m_videoGroup);
 
     m_scroll->setObjectName(QStringLiteral("timelineScroll"));
     m_scroll->setWidget(m_strip);
     m_scroll->setWidgetResizable(false);
     m_scroll->setFrameShape(QFrame::NoFrame);
-    m_scroll->setMinimumHeight(FrameStrip::kCellHeight + FrameStrip::kLabelHeight + 4 * FrameStrip::kMargin +
-                               20);  // component metric: the lanes' least room
+    constexpr Theme::Px kLanesRoom{20};  // component metric: the lanes' least room past a frame row and its margins
+    m_scroll->setMinimumHeight(FrameStrip::kCellHeight + FrameStrip::kLabelHeight + 4 * FrameStrip::kMargin + kLanesRoom);
     m_scroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
     m_ruler = new TimeRuler(m_strip, this);
@@ -314,12 +341,24 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     addTrack->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     m_side = addTrack;
     auto* lanes = new QGridLayout;
+    m_lanes = lanes;
     lanes->setSpacing(0);
     lanes->setVerticalSpacing(kRowGap);
     m_trackBar = makeTrackBar();
     lanes->addWidget(m_trackBar, 0, 0);
     lanes->addWidget(m_ruler, 0, 1);
     lanes->addWidget(m_headers, 1, 0);
+    // The folded headers in the same column, shown in place of the headers and their bar in a narrow timeline (foldHeaders).
+    m_unfold = makeToolButton(QStringLiteral("»"), "timelineUnfoldHeaders", tr("Open or close the track headers over the lanes"));
+    components::toolButton(m_unfold);
+    m_unfold->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_unfold->setCheckable(true);
+    m_headersCloser = new HeadersCloser([this](QObject* watched, QEvent* event) { return closesHeadersOverLanes(watched, event); }, this);
+    connect(m_unfold, &QToolButton::toggled, this, &TimelinePanel::openHeadersOverLanes);
+    lanes->addWidget(m_unfold, 0, 0, Qt::AlignCenter);
+    lanes->addWidget(m_folded, 1, 0);
+    m_unfold->hide();
+    m_folded->hide();
     lanes->addWidget(m_scroll, 1, 1);  // as tall as the rows, so the bottom track scrolls into sight above + Add Track
     lanes->addWidget(addTrack, 2, 0);
     lanes->setColumnStretch(1, 1);
@@ -329,7 +368,6 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(kRowGap);
     layout->addWidget(makeTopBar());
-    layout->addWidget(m_videoBar);
     layout->addLayout(lanes, 1);
     layout->addWidget(makeBottomBar());
 
@@ -342,13 +380,12 @@ TimelinePanel::TimelinePanel(QWidget* parent)
     connect(m_strip, &FrameStrip::soundMenuRequested, this, &TimelinePanel::showSoundMenu);
     connect(m_strip, &FrameStrip::removeSoundsRequested, this, &TimelinePanel::removeSoundsRequested);
     connect(m_strip, &FrameStrip::playRequested, this, &TimelinePanel::playRequested);
+    connect(m_strip, &FrameStrip::stepRequested, this, &TimelinePanel::stepFrame);
     connect(m_scroll->verticalScrollBar(), &QScrollBar::valueChanged, m_headers, &TrackHeaders::setOffset);
     connect(m_scroll->horizontalScrollBar(), &QScrollBar::valueChanged, m_ruler, &TimeRuler::setOffset);
-    connect(m_headers, &TrackHeaders::trackClicked, this, [this](int track) {
-        const Animation* a = m_doc ? &m_doc->animation() : nullptr;
-        if (a && track < a->trackCount() && a->tracks[static_cast<std::size_t>(track)].hasFrames())
-            report(m_doc->goToCell(track, a->tracks[static_cast<std::size_t>(track)].frameAtBeat(m_doc->beat())));
-    });
+    connect(m_scroll->verticalScrollBar(), &QScrollBar::valueChanged, m_folded, &FoldedTrackHeaders::setOffset);
+    connect(m_headers, &TrackHeaders::trackClicked, this, &TimelinePanel::goToTrack);
+    connect(m_folded, &FoldedTrackHeaders::trackClicked, this, &TimelinePanel::goToTrack);
     connect(m_headers, &TrackHeaders::trackHiddenToggled, this, &TimelinePanel::trackHiddenRequested);
     connect(m_headers, &TrackHeaders::trackLockToggled, this, &TimelinePanel::trackLockedRequested);
     connect(m_headers, &TrackHeaders::renameTrackRequested, this, &TimelinePanel::askTrackName);
@@ -373,8 +410,9 @@ TimelinePanel::TimelinePanel(QWidget* parent)
             report(m_doc->moveTrack(track, to));
     });
     // The wheel scrolls the lanes from over the track headers and the ruler too, and Shift+wheel sideways; with Ctrl it zooms.
-    for (QWidget* w : std::initializer_list<QWidget*>{m_headers, m_ruler, m_strip, m_scroll->viewport()})
+    for (QWidget* w : std::initializer_list<QWidget*>{m_headers, m_folded, m_ruler, m_strip, m_scroll->viewport()})
         w->installEventFilter(this);
+    m_scroll->installEventFilter(this);  // the headers opened over the lanes follow them (placeHeadersOverLanes)
     // The timeline never asks for more width than the canvases have: its rows of buttons, laid side by side, wanted more than
     // the tiled half of a 2560 px screen, and the main window grew past its tile. In
     // a window that narrow the rows squeeze instead.
@@ -482,11 +520,10 @@ QWidget* TimelinePanel::makeTopBar() {
     row->addWidget(makeFrameMenu());
     row->addWidget(makePlayButton());
     row->addStretch(1);
-    row->addWidget(makeSpeedMenu());
     auto* exportVideo = makeToolButton(tr("Export"), "timelineExport", tr("Export the animation as a video"));
     connect(exportVideo, &QToolButton::clicked, this, &TimelinePanel::exportRequested);
     row->addWidget(exportVideo);
-    m_secondary << m_speed << exportVideo;
+    m_secondary << exportVideo;
     QWidget* add = makeAddMenu();
     row->addWidget(add);
     row->addWidget(makeMoreMenu());
@@ -504,14 +541,19 @@ QWidget* TimelinePanel::makeTimelineMenu() {
     return b;
 }
 
-// The frame commands, Delete apart at the foot so it isn't chosen for + Frame.
+// The frame commands, Delete apart at the foot so it isn't chosen for Add Frame.
 QWidget* TimelinePanel::makeFrameMenu() {
     auto* b = makeToolButton(tr("Frame"), "timelineFrameMenu", tr("New, duplicate, hold or delete frames"));
     QMenu* menu = menuOf(b);
-    // The key shown beside it is the Canvas menu's New Frame's; the item itself has none, so no key is taken twice.
-    QAction* newFrame = makeAction(menu, tr("+ Frame") + QStringLiteral("\tShift+N"), "timelineNewFrame");
-    m_duplicate = makeAction(menu, tr("Duplicate"), "timelineDuplicate");
+    // The key shown beside it is the Animation menu's New Frame's; the item itself has none, so no key is taken twice.
+    QAction* newFrame = makeAction(menu, tr("Add Frame") + QStringLiteral("\tShift+N"), "timelineNewFrame");
+    connect(makeAction(menu, tr("Add Multiple …"), "timelineAddFrames"), &QAction::triggered, this, &TimelinePanel::addFramesRequested);
+    menu->addSeparator();
+    // Shift+D is Layer › Duplicate Layer's, which duplicates the frames while the timeline was used last.
+    m_duplicate = makeAction(menu, tr("Duplicate") + QStringLiteral("\tShift+D"), "timelineDuplicate");
     m_holdFrame = makeAction(menu, tr("Hold …"), "timelineHoldFrame");
+    m_holdAlways = addHoldAlways(menu);
+    m_holdAlways->setObjectName(QStringLiteral("timelineHoldAlways"));
     menu->addSeparator();
     m_delete = makeAction(menu, tr("Delete"), "timelineDelete");
     connect(newFrame, &QAction::triggered, this, &TimelinePanel::newFrameRequested);
@@ -521,7 +563,7 @@ QWidget* TimelinePanel::makeFrameMenu() {
     return b;
 }
 
-// Play, the bar's one prominent button; its arrow opens Loop and Settings.
+// Play, the bar's one prominent button; its arrow opens Loop and Play's speed.
 QWidget* TimelinePanel::makePlayButton() {
     m_play = makeToolButton(tr("Play"), "timelinePlay", tr("Play the animation (Space)"));
     m_play->setProperty("role", "primary");
@@ -531,18 +573,26 @@ QWidget* TimelinePanel::makePlayButton() {
     m_play->setPopupMode(QToolButton::MenuButtonPopup);
     m_loop = makeSwitch(menu, tr("Loop"), "timelineLoop", tr("Play the animation in a loop"));
     menu->addSeparator();
-    QAction* settings = makeAction(menu, tr("Settings …"), "timelineSettings");
+    addSpeeds(menu);
     connect(m_play, &QToolButton::clicked, this, &TimelinePanel::playRequested);
     connect(m_loop, &QAction::toggled, this, &TimelinePanel::loopRequested);
-    connect(settings, &QAction::triggered, this, &TimelinePanel::settingsRequested);
     return m_play;
 }
 
-// Play's speed (TimelineView::speed): playback only, not an undo step; the frames and Export keep the frame rate. The presets,
-// and Custom … for any from TimelineView::kMinSpeed to kMaxSpeed (up to ×10). The chosen one has a mark.
-QWidget* TimelinePanel::makeSpeedMenu() {
-    m_speed = makeToolButton(speedText(1.0), "timelineSpeed", tr("Play's speed"));
-    QMenu* menu = menuOf(m_speed);
+// Play's speed (TimelineView::speed), in Play's menu under its heading: playback only, not an undo step; the frames and Export
+// keep the frame rate. The presets, and Custom … for any from TimelineView::kMinSpeed to kMaxSpeed (up to ×10). The chosen one
+// has a mark.
+void TimelinePanel::addSpeeds(QMenu* menu) {
+    auto* heading = new QWidget(menu);
+    auto* line = new QHBoxLayout(heading);
+    // In from the menu's edges as its items are (the style sheet's QMenu::item padding); the overline's capitals are its font's.
+    line->setContentsMargins(Theme::kSpace3, Theme::kSpace1, Theme::kSpace5, Theme::kSpace1);
+    line->addWidget(components::sectionHeading(tr("Play speed"), heading));
+    auto* headingAction = new QWidgetAction(menu);
+    headingAction->setObjectName(QStringLiteral("timelineSpeedHeading"));
+    headingAction->setDefaultWidget(heading);
+    headingAction->setEnabled(false);  // a heading, not an item to choose
+    menu->addAction(headingAction);
     for (double speed : TimelineView::kSpeeds) {
         QAction* a = menu->addAction(speedText(speed));
         a->setObjectName(QStringLiteral("timelineSpeed%1").arg(static_cast<int>(std::lround(speed * 100))));
@@ -564,7 +614,6 @@ QWidget* TimelinePanel::makeSpeedMenu() {
                                                     TimelineView::kMaxSpeed, 2, &ok);
         return ok ? std::optional<double>(speed) : std::nullopt;
     };
-    return m_speed;
 }
 
 void TimelinePanel::setSpeed(double speed) {
@@ -623,10 +672,16 @@ QWidget* TimelinePanel::makeMoreMenu() {
     auto* strength = new QWidgetAction(menu);
     strength->setDefaultWidget(sliderRow(tr("Strength"), m_onionStrength));
     menu->addAction(strength);
+    connect(makeAction(menu, tr("Onion Skin Settings …"), "timelineOnionSettings"), &QAction::triggered, this,
+            &TimelinePanel::onionSettingsRequested);
     menu->addSeparator();
     m_showTime =
         makeSwitch(menu, tr("Show Time"), "timelineShowTime", tr("The ruler, the frames and the play range in seconds instead of frames"));
     connect(m_showTime, &QAction::toggled, this, &TimelinePanel::setShowTime);
+    auto* height = new QWidgetAction(menu);
+    height->setObjectName(QStringLiteral("timelineHeightRow"));
+    height->setDefaultWidget(sliderRow(tr("Height"), makeHeight()));
+    menu->addAction(height);
     menu->addSeparator();
     connect(makeAction(menu, tr("Fit All Frames"), "timelineFit"), &QAction::triggered, this,
             [this] { m_zoom->setValue(m_strip->fitBeatWidth(m_scroll->viewport()->width())); });
@@ -680,8 +735,7 @@ QWidget* TimelinePanel::makeTrackBar() {
 }
 
 // The mock's bottom bar: |◀ ◀ ▶ ▶ ▶| │ Start End Duration ······ − zoom + ⛶
-// The bottom bar's two halves: the transport and the play range on the left; the tracks' Height, the zoom and maximise on the
-// right. In a timeline too narrow for both side by side, the right half goes under the left (resizeEvent), so nothing is
+// The bottom bar's two halves: the transport, the rate and the play range on the left; the zoom and maximise on the right. In a timeline too narrow for both side by side, the right half goes under the left (resizeEvent), so nothing is
 // squeezed past its text.
 QWidget* TimelinePanel::makeBottomBar() {
     auto* bar = new QWidget(this);
@@ -693,7 +747,8 @@ QWidget* TimelinePanel::makeBottomBar() {
     auto* left = new QHBoxLayout(m_bottomLeft);
     left->setContentsMargins(0, 0, 0, 0);
     left->setSpacing(0);
-    left->addWidget(makeTransport());
+    m_transport = makeTransport();
+    left->addWidget(m_transport);
     left->addSpacing(kBarGap);
     QWidget* range = makeRange();
     left->addWidget(range);
@@ -704,12 +759,9 @@ QWidget* TimelinePanel::makeBottomBar() {
     right->setContentsMargins(0, 0, 0, 0);
     right->setSpacing(0);
     right->addStretch(1);
-    QWidget* height = makeHeight();
-    right->addWidget(height);
-    right->addSpacing(kBarGap);
-    QWidget* zoom = makeZoom();
-    right->addWidget(zoom);
-    m_secondary << range << height << zoom;
+    m_zoomBox = makeZoom();
+    right->addWidget(m_zoomBox);
+    m_secondary << m_zoomBox;
     auto* maximize = makeToolButton(QString(), "timelineMaximize", tr("The timeline as tall as the window allows"));
     maximize->setIcon(glyphIcon(Glyph::Maximize));
     maximize->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -717,6 +769,7 @@ QWidget* TimelinePanel::makeBottomBar() {
     connect(maximize, &QToolButton::toggled, this, &TimelinePanel::maximizeToggled);
     right->addSpacing(kBarGap);
     right->addWidget(maximize);
+    m_maximize = maximize;
     m_bottomRows->addWidget(m_bottomLeft, 1);
     m_bottomRows->addWidget(m_bottomRight, 1);
     return bar;
@@ -749,50 +802,112 @@ QWidget* TimelinePanel::makeTransport() {
     return box;
 }
 
-// The play range, in beats from 0 as the ruler counts them, and how long it plays.
+// The frame rate; the play range, in beats from 0 as the ruler counts them, and how long it plays. In a timeline too narrow for
+// them they fold behind a button showing them (foldRange), whose menu holds fields of their own beside their names.
 QWidget* TimelinePanel::makeRange() {
-    auto* box = new QWidget(this);
-    auto* row = new QHBoxLayout(box);
+    auto* group = new QWidget(this);
+    auto* both = new QHBoxLayout(group);
+    both->setContentsMargins(0, 0, 0, 0);
+    both->setSpacing(0);
+    m_rangeBox = new QWidget(group);
+    auto* row = new QHBoxLayout(m_rangeBox);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(kBarGap);
-    const auto field = [&](const QString& prefix, const char* name, const QString& tip) {
-        auto* spin = new BeatSpinBox(box);
-        spin->setObjectName(QString::fromLatin1(name));
-        spin->setPrefix(prefix);
-        spin->setKeyboardTracking(false);  // one change when typed, not one a key
-        spin->setToolTip(tip);
-        connect(spin, &QSpinBox::valueChanged, this, &TimelinePanel::setPlayRange);
-        row->addWidget(spin);
-        return spin;
-    };
-    m_rangeStart = field(tr("Start: "), "timelineRangeStart", tr("The first frame Play plays and loops from"));
-    m_rangeEnd = field(tr("End: "), "timelineRangeEnd", tr("The last frame Play plays"));
-    // A click on the Duration switches between frames and time, as ⋯ ▸ Show Time does.
-    m_duration = makeToolButton(QString(), "timelineDuration", tr("Click to show frames or time"));
-    m_duration->setParent(box);
-    m_duration->setProperty("role", "fixedTool");
-    connect(m_duration, &QToolButton::clicked, this, [this] { m_showTime->setChecked(!m_showTime->isChecked()); });
-    row->addWidget(m_duration);  // its own padding sets it apart
-    return box;
+    m_barRange = makeRangeFields(m_rangeBox, {"timelineRate", "timelineRangeStart", "timelineRangeEnd", "timelineDuration"});
+    for (QWidget* field : std::initializer_list<QWidget*>{m_barRange.rate, m_barRange.start, m_barRange.end, m_barRange.duration})
+        row->addWidget(field);
+    m_rate = m_barRange.rate;
+    m_rangeStart = m_barRange.start;
+    m_rangeEnd = m_barRange.end;
+    m_duration = m_barRange.duration;
+    // The bar's fields say what they are ("Rate: 24 fps"); the menu's have their names beside them.
+    m_rate->setPrefix(tr("Rate: "));
+    m_rangeStart->setPrefix(tr("Start: "));
+    m_rangeEnd->setPrefix(tr("End: "));
+    both->addWidget(m_rangeBox);
+
+    m_rangeButton = makeToolButton(QString(), "timelineRangeButton", tr("The frame rate and the play range"));
+    m_rangeButton->setParent(group);
+    m_rangeButton->hide();
+    QMenu* menu = menuOf(m_rangeButton);
+    auto* fields = new QWidget(menu);
+    auto* grid = new QGridLayout(fields);
+    // In from the menu's edges as the ⋯ menu's rows are (sliderRow); the names a label's gap from their fields.
+    grid->setContentsMargins(Theme::kPanelSectionGap, Theme::kPanelRowGap / 2, Theme::kPanelSectionGap, Theme::kPanelRowGap / 2);
+    grid->setHorizontalSpacing(Theme::compact::kLabelGap);
+    grid->setVerticalSpacing(Theme::compact::kRowGap);
+    m_menuRange = makeRangeFields(fields, {"timelineFoldedRate", "timelineFoldedStart", "timelineFoldedEnd", "timelineFoldedDuration"});
+    const std::pair<QString, QWidget*> rows[] = {{tr("Rate"), m_menuRange.rate},
+                                                 {tr("Start"), m_menuRange.start},
+                                                 {tr("End"), m_menuRange.end},
+                                                 {tr("Duration"), m_menuRange.duration}};
+    for (int i = 0; i < static_cast<int>(std::size(rows)); ++i) {
+        grid->addWidget(components::mutedLabel(rows[i].first, fields), i, 0);
+        grid->addWidget(rows[i].second, i, 1);
+    }
+    auto* action = new QWidgetAction(menu);
+    action->setObjectName(QStringLiteral("timelineRangeFields"));
+    action->setDefaultWidget(fields);
+    menu->addAction(action);
+    both->addWidget(m_rangeButton);
+    return group;
 }
 
-// The tracks' height, as master has it: "Height" and its slider in the bottom bar (asked for back there).
-QWidget* TimelinePanel::makeHeight() {
-    auto* box = new QWidget(this);
-    box->setObjectName(QStringLiteral("timelineHeightGroup"));
-    auto* row = new QHBoxLayout(box);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(kBarGap);
-    row->addWidget(new QLabel(tr("Height"), box));
-    m_laneHeight = new QSlider(Qt::Horizontal, box);
+// One set of the fields, named `names` (rate, start, end, duration). Either set changes the animation; syncRange fills both.
+TimelinePanel::RangeFields TimelinePanel::makeRangeFields(QWidget* parent, const QStringList& names) {
+    RangeFields f;
+    f.rate = new RateSpinBox(parent);
+    f.rate->setObjectName(names[0]);
+    f.rate->setSuffix(tr(" fps"));
+    f.rate->setRange(Animation::kMinFps, Animation::kMaxFps);
+    f.rate->setKeyboardTracking(false);  // one change, one undo step, when typed
+    f.rate->setToolTip(tr("The animation's frame rate: frames a second"));
+    connect(f.rate, &QDoubleSpinBox::valueChanged, this, &TimelinePanel::setRate);
+    const auto beats = [&](const QString& name, const QString& tip, bool showsEnd) {
+        auto* spin = new BeatSpinBox(showsEnd, parent);
+        spin->setObjectName(name);
+        spin->setKeyboardTracking(false);  // one change when typed, not one a key
+        spin->setToolTip(tip);
+        return spin;
+    };
+    f.start = beats(names[1], tr("The first frame Play plays and loops from"), false);
+    f.end = beats(names[2], tr("Where Play ends: the end of the last frame it plays"), true);
+    for (QSpinBox* spin : {f.start, f.end})
+        connect(spin, &QSpinBox::valueChanged, this, [this, f] { setPlayRange(f.start->value(), f.end->value()); });
+    // A plain label: frames or time are switched in ⋯ ▸ Show Time only, not by a click here.
+    f.duration = new QLabel(parent);
+    f.duration->setObjectName(names[3]);
+    return f;
+}
+
+void TimelinePanel::foldRange(bool folded) {
+    m_rangeFolded = folded;
+    m_rangeBox->setVisible(!folded);
+    m_rangeButton->setVisible(folded);
+}
+
+// One row: the rate and the play range fold behind their button where the row with the bar's fields in it is wider than the
+// timeline, and come back as soon as it fits. The width is worked out from the parts' own, which don't change with what is shown:
+// at every UI size and whatever the fields say. The narrowest timeline (`compact`, the zoom gone) keeps them folded; if even its
+// folded row doesn't fit, the right half goes under the left.
+void TimelinePanel::fitBottomBar(bool compact) {
+    const int sides = m_transport->sizeHint().width() + kBarGap + (compact ? 0 : m_zoomBox->sizeHint().width()) + kBarGap +
+                      m_maximize->sizeHint().width();
+    const bool folded = compact || width() < sides + m_rangeBox->sizeHint().width();
+    foldRange(folded);
+    const int row = sides + (folded ? m_rangeButton : m_rangeBox)->sizeHint().width();
+    m_bottomRows->setDirection(width() < row ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+}
+
+// The tracks' height: its slider, for the ⋯ menu's Height row (in the bottom bar until 2026-12-15).
+QSlider* TimelinePanel::makeHeight() {
+    m_laneHeight = new QSlider(Qt::Horizontal, this);
     m_laneHeight->setObjectName(QStringLiteral("timelineTrackHeight"));
     m_laneHeight->setRange(FrameStrip::kMinLaneScale, 100);
     m_laneHeight->setValue(m_strip->laneScale());
-    m_laneHeight->setFixedWidth(kHeightSliderWidth);
     m_laneHeight->setToolTip(tr("The tracks' height: smaller shows more tracks (Ctrl+Shift+wheel)"));
     connect(m_laneHeight, &QSlider::valueChanged, m_strip, &FrameStrip::setLaneScale);
-    row->addWidget(m_laneHeight);
-    return box;
+    return m_laneHeight;
 }
 
 QWidget* TimelinePanel::makeZoom() {
@@ -826,28 +941,9 @@ QWidget* TimelinePanel::makeZoom() {
     return box;
 }
 
-QWidget* TimelinePanel::makeVideoGroup() {
-    auto* box = new QWidget(this);
-    box->setObjectName(QStringLiteral("timelineVideoGroup"));
-    auto* row = new QHBoxLayout(box);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(kBarGap);
-    row->addWidget(new QLabel(tr("Opacity"), box));
-    m_videoOpacity = new QSlider(Qt::Horizontal, box);
-    m_videoOpacity->setObjectName(QStringLiteral("timelineVideoOpacity"));
-    m_videoOpacity->setRange(0, 100);
-    m_videoOpacity->setFixedWidth(kSliderWidth);
-    m_videoOpacity->setToolTip(tr("The video's opacity under the frames"));
-    connect(m_videoOpacity, &QSlider::sliderPressed, this, [this] { m_opacityKey = nextOpacityKey(); });
-    connect(m_videoOpacity, &QSlider::valueChanged, this, [this](int value) {
-        if (m_doc && m_doc->animation().video && m_doc->animation().video->opacity != value)
-            (void)m_doc->setVideoOpacity(value, m_videoOpacity->isSliderDown() ? m_opacityKey : 0);
-    });
-    row->addWidget(m_videoOpacity);
-    return box;
-}
-
 bool TimelinePanel::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == m_scroll && (event->type() == QEvent::Resize || event->type() == QEvent::Move))
+        placeHeadersOverLanes();
     if (event->type() == QEvent::Wheel) {
         auto* wheel = static_cast<QWheelEvent*>(event);
         if (wheel->modifiers() & Qt::ControlModifier)
@@ -927,22 +1023,110 @@ QPushButton* TimelinePanel::makeButton(const QString& text, const char* name, co
     return b;
 }
 
-// In a timeline too narrow for the track column beside the lanes, the column folds away and the lanes keep the room, and
-// the bars keep only Frame, Play (its icon), ⋯ and the transport: the Timeline and + Add menus, undo and redo, the speed,
-// Export, the play range and the zoom go (the canvas's title bar, the Edit, Canvas and File menus and Ctrl+wheel still
-// have them), so what stays can be read.
+// In a timeline too narrow for the track column beside the lanes, the column folds to a strip and the lanes keep the room, and
+// the bars keep only Frame, Play (its icon), ⋯, the transport and the rate and play range folded behind their button: the
+// Timeline and + Add menus, undo and redo, the speed, Export and the zoom go (the canvas's title bar, the Edit, Animation and File
+// menus and Ctrl+wheel still have them), so what stays can be read. Wider, the rate and play range fold while the bottom bar's
+// row doesn't fit (fitBottomBar).
 void TimelinePanel::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    const bool compact = width() < kCompactWidth;
+    const bool compact = width() < compactWidth();
     m_side->setVisible(!compact);
-    m_headers->setVisible(!compact);
-    m_trackBar->setVisible(!compact);
+    foldHeaders(compact);
     for (QWidget* w : m_secondary)
         w->setVisible(!compact);
     m_play->setToolButtonStyle(compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
-    const int oneRow = m_bottomLeft->sizeHint().width() + m_bottomRight->sizeHint().width();
-    m_bottomRows->setDirection(width() < oneRow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    fitBottomBar(compact);
     m_strip->relayout();
+}
+
+// The headers and their bar give way to the folded strip and », or come back in its place.
+void TimelinePanel::foldHeaders(bool folded) {
+    if (folded == m_headersFolded)
+        return;
+    openHeadersOverLanes(false);  // while still folded, so it closes
+    m_headersFolded = folded;
+    if (folded) {
+        m_lanes->removeWidget(m_headers);  // over the lanes when » opens it, out of the column
+        m_headers->hide();
+    } else {
+        m_lanes->addWidget(m_headers, 1, 0);
+        m_headers->show();
+    }
+    m_trackBar->setVisible(!folded);
+    m_unfold->setVisible(folded);
+    m_folded->setVisible(folded);
+}
+
+bool TimelinePanel::headersOpenOverLanes() const {
+    return m_headersFolded && m_headers->isVisible();
+}
+
+// The full headers, as wide as beside the lanes, over the lanes' left side from the strip's edge; » again, Esc or a press
+// elsewhere in the window closes them.
+void TimelinePanel::openHeadersOverLanes(bool open) {
+    if (!m_headersFolded)
+        return;
+    if (m_unfold->isChecked() != open) {
+        m_unfold->setChecked(open);  // its toggled signal comes back here
+        return;
+    }
+    m_unfold->setText(open ? QStringLiteral("«") : QStringLiteral("»"));
+    m_headers->setRaised(open);
+    if (open) {
+        placeHeadersOverLanes();
+        m_headers->raise();
+        m_headers->show();
+        qApp->installEventFilter(m_headersCloser);
+    } else {
+        m_headers->hide();
+        qApp->removeEventFilter(m_headersCloser);
+    }
+}
+
+void TimelinePanel::placeHeadersOverLanes() {
+    if (!m_headersFolded)
+        return;
+    const QRect lanes = m_scroll->geometry();
+    m_headers->setGeometry(lanes.left(), lanes.top(), std::min<int>(TrackHeaders::kWidth, lanes.width()), lanes.height());
+}
+
+bool TimelinePanel::closesHeadersOverLanes(QObject* watched, QEvent* event) {
+    if (!headersOpenOverLanes() || !watched->isWidgetType())
+        return false;
+    auto* w = static_cast<QWidget*>(watched);
+    if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape && w->window() == window()) {
+        openHeadersOverLanes(false);
+        return true;
+    }
+    // A press in the window outside them; not in a menu or dialog the headers opened (a track's menu, Rename).
+    const bool press = event->type() == QEvent::MouseButtonPress || event->type() == QEvent::TabletPress;
+    if (press && w->window() == window() && w != m_unfold && w != m_headers && !m_headers->isAncestorOf(w))
+        openHeadersOverLanes(false);
+    return false;
+}
+
+void TimelinePanel::goToTrack(int track) {
+    const Animation* a = m_doc ? &m_doc->animation() : nullptr;
+    if (a && track < a->trackCount() && a->tracks[static_cast<std::size_t>(track)].hasFrames())
+        report(m_doc->goToCell(track, a->tracks[static_cast<std::size_t>(track)].frameAtBeat(m_doc->beat())));
+}
+
+// Left and Right, alone, step a frame back and forward while the timeline has the keyboard: the track headers' keys come here
+// unused, as the ruler's; the lanes' come from the strip (stepRequested), before their scroll area takes them.
+void TimelinePanel::keyPressEvent(QKeyEvent* event) {
+    if ((event->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier && (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right)) {
+        stepFrame(event->key() == Qt::Key_Left ? -1 : 1);
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+void TimelinePanel::stepFrame(int step) {
+    if (step < 0)
+        emit previousRequested();
+    else
+        emit nextRequested();
 }
 
 QAbstractButton* TimelinePanel::button(const QString& objectName) const {
@@ -960,14 +1144,12 @@ void TimelinePanel::setDocument(Document* doc) {
     }
     m_doc = doc;
     m_strip->setDocument(doc);
+    m_folded->setDocument(doc);
     m_strip->setSelectionScope(this);
     m_headers->setDocument(doc);
     m_ruler->setDocument(doc);
     if (doc) {
-        connect(doc, &Document::animationChanged, this, [this] {
-            syncButtons();
-            syncVideoBar();
-        });
+        connect(doc, &Document::animationChanged, this, &TimelinePanel::syncButtons);
         connect(doc, &Document::currentFrameChanged, this, [this] {
             syncButtons();
             // The playhead's beat stays in sight (a long-held frame's cell may be wider than the lanes).
@@ -981,7 +1163,6 @@ void TimelinePanel::setDocument(Document* doc) {
     m_undo->setEnabled(doc && doc->undoStack()->canUndo());
     m_redo->setEnabled(doc && doc->undoStack()->canRedo());
     syncButtons();
-    syncVideoBar();
 }
 
 std::vector<int> TimelinePanel::selectedFrames() const {
@@ -994,17 +1175,24 @@ void TimelinePanel::setPlaying(bool playing) {
     m_playBottom->setIcon(glyphIcon(playing ? Glyph::Stop : Glyph::Play));
 }
 
-void TimelinePanel::setVideoStatus(const QString& text) {
-    m_videoStatus->setText(text);
-    m_strip->update();
-}
-
 void TimelinePanel::syncButtons() {
     const Animation* a = m_doc ? &m_doc->animation() : nullptr;
-    const std::vector<int> selected = selectedFrames();
-    m_delete->setEnabled(a && static_cast<int>(selected.size()) < a->frameCount());
+    // Every track's selected frames (decided 2026-12-15): Delete is off when it would leave a track without frames.
+    std::map<int, int> selectedOn;  // track → its frames selected
+    for (const FrameStrip::Cell& c : m_strip->selectedCells())
+        ++selectedOn[c.track];
+    const bool emptiesATrack = std::ranges::any_of(selectedOn, [a](const auto& on) {
+        return a->tracks.empty() ? on.second >= a->frameCount() : on.second >= a->tracks[static_cast<std::size_t>(on.first)].frameCount();
+    });
+    m_delete->setEnabled(a && !emptiesATrack);
     m_duplicate->setEnabled(a != nullptr);
     m_holdFrame->setEnabled(a != nullptr);
+    const bool always = holdAlwaysOffered();
+    m_holdAlways->setEnabled(always);
+    const QSignalBlocker blockAlways(m_holdAlways);
+    m_holdAlways->setChecked(always && std::ranges::all_of(m_strip->selectedCells(), [a](const FrameStrip::Cell& c) {
+                                 return a->tracks[static_cast<std::size_t>(c.track)].frames.back().holdAlways;
+                             }));
     const QSignalBlocker blockOnion(m_onion), blockLoop(m_loop), blockStrength(m_onionStrength);
     m_onion->setChecked(a && a->view.onionSkin);
     m_loop->setChecked(a && a->loop);
@@ -1012,7 +1200,6 @@ void TimelinePanel::syncButtons() {
     m_onionStrength->setEnabled(a && a->view.onionSkin);
     syncSwitches();
     const double speed = a ? a->view.speed : 1.0;
-    m_speed->setText(speedText(speed));
     bool preset = false;
     for (QAction* s : m_speeds) {
         s->setIcon(markIcon(s->data().toDouble() == speed));
@@ -1039,27 +1226,43 @@ void TimelinePanel::syncTrackBar() {
 
 // The play range's fields, in beats from 0 as the ruler counts them, and its length.
 void TimelinePanel::syncRange() {
+    fillRangeFields(m_barRange, true);
+    fillRangeFields(m_menuRange, false);
+    // "24 fps · 0f–8f": the rate, and the play range as Start and End show it.
+    m_rangeButton->setText(
+        tr("%1 · %2–%3").arg(m_rate->cleanText() + m_rate->suffix(), m_rangeStart->cleanText(), m_rangeEnd->cleanText()));
+}
+
+void TimelinePanel::fillRangeFields(const RangeFields& f, bool inBar) {
     const Animation* a = m_doc ? &m_doc->animation() : nullptr;
     const int last = a ? std::max(0, a->totalBeats() - 1) : 0;
-    const QSignalBlocker blockStart(m_rangeStart), blockEnd(m_rangeEnd);
-    m_rangeStart->setRange(0, last);
-    m_rangeEnd->setRange(0, last);
-    m_rangeStart->setValue(a ? a->playFirst() : 0);
-    m_rangeEnd->setValue(a ? a->playLast() : 0);
+    const QSignalBlocker blockStart(f.start), blockEnd(f.end), blockRate(f.rate);
+    f.rate->setValue(a ? a->fps : Animation{}.fps);
+    f.start->setRange(0, last);
+    f.end->setRange(0, last);
+    f.start->setValue(a ? a->playFirst() : 0);
+    f.end->setValue(a ? a->playLast() : 0);
     const double fps = a ? a->fps : Animation{}.fps;
-    for (QSpinBox* spin : {m_rangeStart, m_rangeEnd})
+    for (QSpinBox* spin : {f.start, f.end})
         static_cast<BeatSpinBox*>(spin)->setUnits(fps, m_showTime->isChecked());
     const int beats = a ? a->playLast() - a->playFirst() + 1 : 0;
-    m_duration->setText(tr("Duration: %1").arg(TimeRuler::beatLabel(beats, fps, m_showTime->isChecked())));
+    const QString duration = TimeRuler::beatLabel(beats, fps, m_showTime->isChecked());
+    f.duration->setText(inBar ? tr("Duration: %1").arg(duration) : duration);
+}
+
+// The frame rate, as Timeline Settings set it: one undo step.
+void TimelinePanel::setRate(double fps) {
+    if (m_doc)
+        report(m_doc->setPlayback(fps, m_doc->animation().loop));
+    syncRange();
 }
 
 // The End field at the animation's last beat follows the animation as it grows (Animation::playEnd -1).
-void TimelinePanel::setPlayRange() {
+void TimelinePanel::setPlayRange(int start, int end) {
     if (!m_doc)
         return;
     const int last = std::max(0, m_doc->animation().totalBeats() - 1);
-    const int start = m_rangeStart->value();
-    const int end = std::max(start, m_rangeEnd->value());
+    end = std::max(start, end);
     report(m_doc->setPlayRange(start, end >= last ? -1 : end));
     syncRange();
 }
@@ -1090,24 +1293,14 @@ bool TimelinePanel::showsTime() const {
     return m_showTime->isChecked();
 }
 
-void TimelinePanel::syncVideoBar() {
-    const bool video = m_doc && m_doc->animation().video;
-    m_videoBar->setVisible(video);
-    m_addVideo->setVisible(!video);
-    m_videoGroup->setVisible(video);
-    if (!video)
-        return;
-    const VideoReference& v = *m_doc->animation().video;
-    m_videoText->setText(tr("<b>%1</b> Video · %2% · %3 fps").arg(QFileInfo(v.path).fileName().toHtmlEscaped()).arg(v.opacity).arg(v.fps));
-    const QSignalBlocker block(m_videoOpacity);
-    m_videoOpacity->setValue(v.opacity);
-}
-
 void TimelinePanel::showFrameMenu(int, const QPoint& globalPos) {
     QMenu menu(this);
     menu.setObjectName(QStringLiteral("frameMenu"));
     QAction* duplicate = menu.addAction(tr("Duplicate Frame"));
     QAction* hold = menu.addAction(tr("Hold …"));
+    QAction* always = addHoldAlways(&menu);
+    always->setEnabled(m_holdAlways->isEnabled());
+    always->setChecked(m_holdAlways->isChecked());
     QAction* clear = menu.addAction(tr("Clear Frame"));
     menu.addSeparator();
     QAction* remove = menu.addAction(tr("Delete Frame"));
@@ -1126,6 +1319,26 @@ void TimelinePanel::showFrameMenu(int, const QPoint& globalPos) {
 }
 
 namespace doodlebold {
+
+// Hold Always is offered on tracks' last frames alone, chosen by themselves, one a track (AnimationFrame::holdAlways).
+bool TimelinePanel::holdAlwaysOffered() const {
+    if (!m_doc || m_doc->animation().tracks.empty())
+        return false;
+    const Animation& a = m_doc->animation();
+    const std::vector<FrameStrip::Cell> cells = m_strip->selectedCells();
+    return std::ranges::all_of(cells, [&](const FrameStrip::Cell& c) {
+        const AnimationTrack& t = a.tracks[static_cast<std::size_t>(c.track)];
+        return c.frame == t.frameCount() - 1;
+    });
+}
+
+QAction* TimelinePanel::addHoldAlways(QMenu* menu) {
+    QAction* always = menu->addAction(tr("Hold Always"));
+    always->setCheckable(true);
+    always->setToolTip(tr("Show this frame until the timeline's end, however long the other tracks grow"));
+    connect(always, &QAction::triggered, this, &TimelinePanel::holdAlwaysRequested);
+    return always;
+}
 
 void TimelinePanel::askHold() {
     if (!m_doc)
@@ -1200,6 +1413,33 @@ void TimelinePanel::askTrackName(int track) {
         report(m_doc->renameTrack(track, name));
 }
 
+// A drawn track's opacity in its menu, as a layer's is in the layers panel: a drag is one undo step, a typed or stepped value one
+// each. A locked track's is shown but can't be changed.
+QWidgetAction* TimelinePanel::trackOpacityRow(QMenu* menu, int track) {
+    const AnimationTrack& t = m_doc->animation().tracks[static_cast<std::size_t>(track)];
+    auto* row = new QWidget(menu);
+    auto* line = new QHBoxLayout(row);
+    line->setContentsMargins(Theme::kPanelSectionGap, Theme::kPanelRowGap / 2, Theme::kPanelSectionGap, Theme::kPanelRowGap / 2);
+    auto* bar = new ValueBar(row);
+    bar->setObjectName(QStringLiteral("trackOpacityBar"));
+    bar->setLabel(tr("Opacity"));
+    bar->setRange(0, AnimationTrack::kFullOpacity);
+    bar->setSuffix(QStringLiteral("%"));
+    bar->setValue(t.opacity);
+    bar->setEnabled(!t.locked);
+    line->addWidget(bar);
+    auto dragKey = std::make_shared<int>(0);  // while the bar is dragged
+    connect(bar, &ValueBar::dragStarted, row, [dragKey] { *dragKey = nextOpacityKey(); });
+    connect(bar, &ValueBar::dragFinished, row, [dragKey] { *dragKey = 0; });
+    connect(bar, &ValueBar::valueChanged, row, [this, track, dragKey](double value) {
+        if (m_doc)
+            report(m_doc->setTrackOpacity(track, static_cast<int>(std::lround(value)), *dragKey));
+    });
+    auto* action = new QWidgetAction(menu);
+    action->setDefaultWidget(row);
+    return action;
+}
+
 void TimelinePanel::showTrackMenu(int track, const QPoint& globalPos) {
     if (!m_doc || track < 0 || track >= m_doc->animation().trackCount())
         return;
@@ -1230,8 +1470,10 @@ void TimelinePanel::showTrackMenu(int track, const QPoint& globalPos) {
             c->setText(c->text() + QStringLiteral("  ✓"));
         labels[c] = label;
     }
+    if (t.isDrawn())
+        menu.addAction(trackOpacityRow(&menu, track));
     menu.addSeparator();
-    QAction* clear = t.kind == TrackKind::Video ? nullptr : menu.addAction(tr("Clear Track"));
+    QAction* clear = menu.addAction(tr("Clear Track"));
     QAction* remove = menu.addAction(tr("Delete Track"));
     const auto framesTracks = std::count_if(a.tracks.begin(), a.tracks.end(), [](const AnimationTrack& o) { return o.isDrawn(); });
     remove->setEnabled(!(t.isDrawn() && framesTracks < 2) && !t.locked);

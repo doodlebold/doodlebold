@@ -249,6 +249,15 @@ void CanvasView::connectDocument(Document* doc) {
     };
     connect(doc, &Document::layersChanged, this, structureChanged);
     connect(doc, &Document::currentLayerChanged, this, structureChanged);
+    // The timeline's view (the onion skins, a track's opacity) or the start of play changes what shows round an open session
+    // without ending it; the document marks the whole canvas changed then (Document::rebuildUnderlay).
+    connect(doc, &Document::imageChanged, this, [this] {
+        if (!m_session || m_committing || !m_session->followUnderlay())
+            return;
+        m_unloadFloating = true;
+        prepareFloating();
+        toolChanged();
+    });
 }
 
 CanvasView::~CanvasView() {
@@ -960,6 +969,7 @@ void CanvasView::beginStroke(const InputSample& s) {
         m_mode = Mode::Painting;
         return;
     }
+    m_doc->showCurrentTrack();  // a stroke on a track ended at the playhead paints its last frame, shown
     if (const auto started = m_stroke.begin(s, m_tools->paintColor(), m_tools->settings(), m_tools->stabilizerLevel()); !started) {
         emit paintRefused(describe(started.error()));
         return;
@@ -1209,7 +1219,7 @@ void CanvasView::syncShapePill() {
 void CanvasView::placeShapePill() {
     if (!m_shapePill)
         return;
-    constexpr int kTop = 12;
+    constexpr Theme::Px kTop{12};  // the quick-shape pill's own room from the canvas's top and sides (component metric)
     m_shapePill->setCompact(false);
     if (m_shapePill->sizeHint().width() > width() - 2 * kTop)
         m_shapePill->setCompact(true);
@@ -2055,6 +2065,11 @@ void CanvasView::toolChanged() {
         m_overlay.invalidate();
         m_tint.invalidate();
     }
+    if (const bool hiding = m_tool && m_tool->hidesSelection(); hiding != m_hidingSelection) {
+        m_hidingSelection = hiding;
+        m_overlay.invalidate();
+        m_tint.invalidate();
+    }
     syncAnts();
     update();
 }
@@ -2091,6 +2106,8 @@ bool CanvasView::selectionShownAsArea() const {
 const SelectionMask* CanvasView::displayedSelection() const {
     if (m_session && m_session->gpuPreviewActive())
         return nullptr;  // the ants would trail behind the dragged pixels; they come back when the drag settles
+    if (m_tool && m_tool->hidesSelection())
+        return nullptr;
     if (m_tool)
         if (const SelectionMask* live = m_tool->liveSelection())
             return live;
@@ -2171,15 +2188,19 @@ void CanvasView::startSession(std::shared_ptr<TransformSession> session) {
     m_session = std::move(session);
     m_sessionTouched = QRect();
     m_session->setGpuPreview(m_glError.isEmpty());  // paintGL falls back to the CPU preview if the shader is missing
-    if (m_glReady && m_session->gpuPreview()) {
-        // Composite the pictures around the layer now, while the user reaches for a handle, not at the first drag step.
-        QTimer::singleShot(0, this, [this, weak = std::weak_ptr<TransformSession>(m_session)] {
-            if (const auto s = weak.lock(); s && s == m_session && s->gpuPreview() && canFloat(*s)) {
-                s->floatingPreview();
-                update();
-            }
-        });
-    }
+    prepareFloating();
+}
+
+void CanvasView::prepareFloating() {
+    if (!m_glReady || !m_session->gpuPreview())
+        return;
+    // Composite the pictures around the layer now, while the user reaches for a handle, not at the first drag step.
+    QTimer::singleShot(0, this, [this, weak = std::weak_ptr<TransformSession>(m_session)] {
+        if (const auto s = weak.lock(); s && s == m_session && s->gpuPreview() && canFloat(*s)) {
+            s->floatingPreview();
+            update();
+        }
+    });
 }
 
 void CanvasView::endSession() {

@@ -41,8 +41,8 @@ struct Host {
 
     Host() {
         test::applyTheme();
-        window.resize(800, 600);
-        anchor->setGeometry(100, 50, 500, 400);
+        window.resize(test::px(800), test::px(600));
+        anchor->setGeometry(test::px(100), test::px(50), test::px(500), test::px(400));
         window.show();
         QCoreApplication::processEvents();
     }
@@ -50,7 +50,7 @@ struct Host {
 
 }
 
-TEST(Toast, ComesFromTheTopRightAndRestsThereLettingThePenThrough) {
+TEST(Toast, RestsTopRightPenPasses) {
     Host h;
     EXPECT_TRUE(h.stack->toasts().isEmpty());
     h.stack->showMessage(QStringLiteral("The layer is locked."));
@@ -71,7 +71,7 @@ TEST(Toast, ComesFromTheTopRightAndRestsThereLettingThePenThrough) {
     EXPECT_GT(toast->geometry().left(), h.anchor->geometry().center().x()) << "at the right, not centred";
 }
 
-TEST(Toast, TextStartsAtTheLeftInsideTheDialogPadding) {
+TEST(Toast, TextStartsInsidePadding) {
     Host h;
     h.stack->showMessage(QStringLiteral("A rather long explanation of why this edit could not be done on this layer, in two lines."));
     pump(kSettled);
@@ -82,10 +82,13 @@ TEST(Toast, TextStartsAtTheLeftInsideTheDialogPadding) {
 
     // Both lines start at the same place, one padding in; a centred text would start each line by its own length.
     const QImage shot = toast->grab().toImage();
+    // Ink: lighter than halfway from the toast's ground to its text. A thin stroke of small text (at a smaller UI size) is
+    // spread over two or three pixels and never reaches the text's own lightness. Past the danger stripe at the left edge.
+    const int ink = (Theme::color(Theme::Token::Surface).lightness() + Theme::color(Theme::Token::Text).lightness()) / 2;
     const auto firstInk = [&](int top, int bottom) {
-        for (int x = 6; x < shot.width(); ++x)
+        for (int x = test::px(6); x < shot.width(); ++x)
             for (int y = top; y < bottom; ++y)
-                if (shot.pixelColor(x, y).lightness() > 150)
+                if (shot.pixelColor(x, y).lightness() > ink)
                     return x;
         return -1;
     };
@@ -93,7 +96,7 @@ TEST(Toast, TextStartsAtTheLeftInsideTheDialogPadding) {
     EXPECT_LE(std::abs(firstInk(padding + metrics.lineSpacing(), padding + 2 * metrics.lineSpacing()) - padding), 2);
 }
 
-TEST(Toast, TheSameMessageShakesTheOneShowingAndStartsItsTimeAgain) {
+TEST(Toast, RepeatShakesAndRestarts) {
     Host h;
     h.stack->setHoldTime(800);
     h.stack->showMessage(QStringLiteral("Locked"));
@@ -118,7 +121,7 @@ TEST(Toast, TheSameMessageShakesTheOneShowingAndStartsItsTimeAgain) {
     EXPECT_FALSE(toast->isLeaving()) << "the shake began its time again: 350 + 360 + 200 ms is past the first 800";
 }
 
-TEST(Toast, ARepeatBringsBackAMessageThatWasFading) {
+TEST(Toast, RepeatRevivesFading) {
     Host h;
     h.stack->setHoldTime(10);
     h.stack->showMessage(QStringLiteral("Locked"));
@@ -134,7 +137,7 @@ TEST(Toast, ARepeatBringsBackAMessageThatWasFading) {
     EXPECT_EQ(h.stack->toasts().first(), toast);
 }
 
-TEST(Toast, DifferentMessagesStackAndCloseUpAsTheyLeave) {
+TEST(Toast, MessagesStack) {
     Host h;
     h.stack->setHoldTime(1000);
     h.stack->showMessage(QStringLiteral("First"));
@@ -161,7 +164,7 @@ TEST(Toast, DifferentMessagesStackAndCloseUpAsTheyLeave) {
     EXPECT_EQ(third->y(), second->geometry().bottom() + 1 + gap);
 }
 
-TEST(Toast, TheOldestMakesWayWhenTooManyAreShowing) {
+TEST(Toast, OldestMakesWay) {
     Host h;
     h.stack->setHoldTime(5000);
     for (int i = 1; i <= 5; ++i)
@@ -176,7 +179,7 @@ TEST(Toast, TheOldestMakesWayWhenTooManyAreShowing) {
     EXPECT_TRUE(h.anchor->geometry().contains(h.stack->toasts().last()->geometry()));
 }
 
-TEST(Toast, ALongTextWrapsInsideANarrowAnchorAndFollowsItsPlace) {
+TEST(Toast, LongTextWraps) {
     Host h;
     h.anchor->setGeometry(100, 50, 220, 400);
     h.stack->showMessage(QStringLiteral("A rather long explanation of why this edit could not be done on this layer."));
@@ -199,7 +202,7 @@ TEST(Toast, SavesAScreenshotOfAStack) {
     EXPECT_TRUE(test::saveScreenshot(h.window.grab(), QStringLiteral("toast")));
 }
 
-TEST(Toast, ARefusedEditInTheMainWindowShowsThereNotInTheStatusBar) {
+TEST(Toast, RefusalShowsAsToast) {
     QStandardPaths::setTestModeEnabled(true);
     test::applyTheme();
     MainWindow window;

@@ -83,7 +83,7 @@ protected:
 }
 
 // Feedback: "we should add a tooltip that appears that explains every single field in every tool."
-TEST_F(ToolTipsTest, EveryControlOnTheToolsPanelsHasATipThatExplainsIt) {
+TEST_F(ToolTipsTest, EveryControlHasATip) {
     QWidget* top = settings();
     ASSERT_NE(top, nullptr);
     int controls = 0;
@@ -100,7 +100,7 @@ TEST_F(ToolTipsTest, EveryControlOnTheToolsPanelsHasATipThatExplainsIt) {
     EXPECT_GT(controls, 80) << "every tool's controls were looked at, the hidden ones too";
 }
 
-TEST_F(ToolTipsTest, ARowsLabelShowsTheSameTipAsItsControl) {
+TEST_F(ToolTipsTest, LabelSharesItsTip) {
     for (const char* bar : {"sizeBar", "densityBar", "blendingBar", "sensitivitySizeBar", "bucketThresholdBar", "thresholdBar"}) {
         auto* control = settings()->findChild<QWidget*>(QString::fromLatin1(bar));
         ASSERT_NE(control, nullptr) << bar;
@@ -115,7 +115,7 @@ TEST_F(ToolTipsTest, ARowsLabelShowsTheSameTipAsItsControl) {
 }
 
 // The picture's strength bar is Mess., Hair or Dens. by the picture's kind, and its tip follows.
-TEST_F(ToolTipsTest, TheTipShapesStrengthTipFollowsThePicturesKind) {
+TEST_F(ToolTipsTest, StrengthTipFollowsKind) {
     ASSERT_TRUE(tools.selectSlot({0, 1}).ok());  // the Brush
     auto* forms = settings()->findChild<BrushResourceList*>(QStringLiteral("brushFormList"));
     auto* strength = settings()->findChild<ValueBar*>(QStringLiteral("formStrengthBar"));

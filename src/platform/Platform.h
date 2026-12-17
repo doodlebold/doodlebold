@@ -20,5 +20,12 @@ bool canDrawTheCanvas(const QSurfaceFormat& context);
 // Whether this processor has AVX2, which the painting code is built with (src/CMakeLists.txt): without it the first stroke would crash.
 bool processorIsSupported();
 bool padButtonsSupported();
+// The name Windows gives the pen tablet with this Windows handle (a Windows Ink pen's QPointingDevice::systemId()), or nothing
+// where Windows gives none, and on every other system.
+QString penTabletName(qint64 windowsHandle);
+// Options › Pen Tablet › Tablet input: Qt reads the pen through Wintab, the tablet driver's way, instead of Windows Ink from now
+// on. False, and Windows Ink stays, where Wintab can't start (no driver's wintab32.dll), off Windows, and in a Windows build without
+// Qt's private headers (platform/WintabSwitch.cpp).
+bool turnOnWintab();
 
 }

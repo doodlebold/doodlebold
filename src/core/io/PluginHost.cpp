@@ -10,13 +10,17 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QThread>
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <deque>
+#include <future>
 #include <string>
+#include <thread>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -35,6 +39,7 @@
 #include <csignal>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -268,6 +273,26 @@ private:
 
 #ifdef _WIN32
 
+namespace {
+
+// The job every helper is put in. Windows closes Doodlebold's handle to it when Doodlebold ends, however it ends, and then ends
+// every helper in it: one stuck in a plugin's loop would otherwise run on. Null when it can't be made.
+HANDLE helperJob() {
+    static const HANDLE job = [] {
+        HANDLE made = CreateJobObjectW(nullptr, nullptr);  // not inherited: the helpers get no handle to it
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (made && !SetInformationJobObject(made, JobObjectExtendedLimitInformation, &limits, sizeof limits)) {
+            CloseHandle(made);
+            made = nullptr;
+        }
+        return made;
+    }();
+    return job;
+}
+
+}
+
 std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& plugin, QString* why) {
     const Container& c = container();
     if (!c.why.isEmpty()) {
@@ -341,8 +366,9 @@ std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& p
     environment += L'\0';
     PROCESS_INFORMATION started{};
     const DWORD listError = listed ? 0 : GetLastError();
+    // Started suspended, so it runs none of the plugin's code before it is in the job that ends it with Doodlebold.
     const bool ok = listed && CreateProcessW(QDir::toNativeSeparators(helper).toStdWString().c_str(), command.data(), nullptr, nullptr,
-                                             TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                                             TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
                                              environment.data(), workingFolder.c_str(), &start.StartupInfo, &started);
     const DWORD error = ok ? 0 : listed ? GetLastError() : listError;
     if (listed)
@@ -358,6 +384,16 @@ std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& p
                       : tr("the plugin helper's AppContainer can't be set up for it (error %1)").arg(error);
         return nullptr;
     }
+    if (!helperJob() || !AssignProcessToJobObject(helperJob(), started.hProcess)) {
+        const DWORD jobError = GetLastError();
+        TerminateProcess(started.hProcess, 1);
+        WaitForSingleObject(started.hProcess, INFINITE);
+        for (HANDLE h : {started.hThread, started.hProcess, toChild, fromChild})
+            CloseHandle(h);
+        *why = tr("the plugin helper can't be made to end with Doodlebold (error %1)").arg(jobError);
+        return nullptr;
+    }
+    ResumeThread(started.hThread);
     CloseHandle(started.hThread);
     auto p = std::unique_ptr<Process>(new Process);
     p->m_process = started.hProcess;
@@ -440,6 +476,43 @@ QString PluginHost::Process::endReason() {
 
 #else
 
+namespace {
+
+// Runs `forkHere` on the one thread every helper is forked from, which lives as long as Doodlebold. A helper is ended when the
+// thread that forked it ends (PR_SET_PDEATHSIG follows that thread, not the process), and the threads that ask for a helper come
+// and go: a pool's idle thread ends while its helper still has work.
+pid_t onTheForkingThread(const std::function<pid_t()>& forkHere) {
+    struct Queue {
+        std::mutex mutex;
+        std::condition_variable added;
+        std::deque<std::packaged_task<pid_t()>> tasks;
+    };
+    static Queue* const queue = [] {
+        auto* q = new Queue;  // never freed: its thread waits on it until the process ends, past static destruction
+        std::thread([q] {
+            for (;;) {
+                std::unique_lock lock(q->mutex);
+                q->added.wait(lock, [q] { return !q->tasks.empty(); });
+                std::packaged_task<pid_t()> task = std::move(q->tasks.front());
+                q->tasks.pop_front();
+                lock.unlock();
+                task();
+            }
+        }).detach();
+        return q;
+    }();
+    std::packaged_task<pid_t()> task(forkHere);
+    std::future<pid_t> forked = task.get_future();
+    {
+        const std::scoped_lock lock(queue->mutex);
+        queue->tasks.push_back(std::move(task));
+    }
+    queue->added.notify_one();
+    return forked.get();
+}
+
+}
+
 std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& plugin, QString* why) {
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) != 0) {
@@ -453,8 +526,16 @@ std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& p
     char* const argv[] = {const_cast<char*>(helper.constData()), const_cast<char*>(pluginArg.constData()), const_cast<char*>(memory.constData()),
                           nullptr};
     const long openMax = sysconf(_SC_OPEN_MAX);
-    const pid_t pid = fork();
-    if (pid == 0) {
+    const pid_t doodlebold = getpid();
+    const pid_t pid = onTheForkingThread([&] {
+        const pid_t forked = fork();
+        if (forked != 0)
+            return forked;
+        // Ended with Doodlebold, however it ends: a helper stuck in a plugin's loop would otherwise run on. A Doodlebold already gone
+        // by now would never end it.
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (getppid() != doodlebold)
+            _exit(127);
         dup2(pair[1], 0);
         dup2(pair[1], 1);
         const int null = open("/dev/null", O_WRONLY);
@@ -464,7 +545,7 @@ std::unique_ptr<PluginHost::Process> PluginHost::Process::start(const QString& p
             close(static_cast<int>(fd));
         execv(argv[0], argv);
         _exit(127);
-    }
+    });
     close(pair[1]);
     if (pid < 0) {
         close(pair[0]);
@@ -611,7 +692,9 @@ PluginHost::Wait PluginHost::moveAll(std::size_t size, Some some) {
                 const std::scoped_lock lock(configMutex());
                 keepWaiting = hangHandler();
             }
-            if (!keepWaiting(m_label)) {
+            // Cancelled, nobody waits for the answer: the user has said it isn't wanted, and isn't asked again.
+            const bool cancelled = m_cancelled && m_cancelled->load();
+            if (cancelled || !keepWaiting(m_label)) {
                 m_process->kill();
                 m_process->stoppedByUser = true;
                 return Wait::Stopped;
@@ -1022,6 +1105,8 @@ static void setWhy(void* why, const char* text) {
 
 int PluginHost::filter(std::uint32_t filter, const FilterCall& call, std::vector<std::uint16_t>& out, QString& why) {
     const std::scoped_lock lock(m_mutex);
+    m_cancelled = call.cancelled;
+    const auto callMade = qScopeGuard([this] { m_cancelled = nullptr; });
     QString cantRun;
     if (!ensureRunning(&cantRun))
         return stopped(&why, setWhy, tr("the plugin %1 can't run: %2").arg(m_label, cantRun));

@@ -1,11 +1,20 @@
 #include "core/io/DoodleFormat.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/FrameStore.h"
+#include "core/animation/FrameTileCodec.h"
 #include "core/io/ByteIO.h"
+#include "core/raster/TileSum.h"
 #include "core/timelapse/TimelapseFile.h"
 #include "core/util/BuildInfo.h"
 #include "core/util/ParallelFor.h"
 
+#include <QBuffer>
+#include <QSaveFile>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -15,6 +24,9 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <limits>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -46,12 +58,53 @@ constexpr char kMaskChunk[] = "LMSK";  // a layer mask, right after its layer's 
                                        // chunks, in list order
 constexpr char kSoundChunk[] = "SOND";  // a sound clip's file: its id, then the bytes
 constexpr char kEndChunk[] = "END ";
+// Only in recovery copies (DoodleFormat::writeRecoveryCopy): in place of a frame's pixel chunks, where they are in a saved file the
+// manifest lists ("referencedFiles"): its index there, the range, whether the frame has a drawing, and the chunks' CRCs.
+constexpr char kFrameRefChunk[] = "FREF";
 
-// A tile blob is one codec byte and a qCompress stream of the values.
+// A tile blob is one codec byte and a qCompress stream of the values; or, for EightBitPlanes, the codec byte and a raw deflate
+// stream.
 enum class Codec : std::uint8_t {
-    Raw = 0,          // the values as little-endian 16-bit words
-    PlanesDelta = 1,  // per channel: horizontal difference within the row, then low bytes, then high bytes
+    Raw = 0,             // the values as little-endian 16-bit words
+    PlanesDelta = 1,     // per channel: horizontal difference within the row, then low bytes, then high bytes
+    EightBitPlanes = 2,  // a tile of 8-bit values (v × 257), as frame_codec packs it: its high bytes per channel, as differences
+                         // from the left; written only in animations (kEightBitVersion)
+    SameAs = 3,          // the same pixels as a tile written earlier in the file: that blob's place (u64, from the file's start)
+                         // and length (u32), never itself a SameAs; written only in animations (kSharedTilesVersion)
 };
+constexpr qsizetype kSameAsBytes = 1 + 8 + 4;  // a SameAs blob: its codec byte, the place and the length
+
+// Where a reading's SameAs tiles come from (Codec::SameAs): the tiles it has decoded, by where their blobs are in the file, and
+// how to read a blob it hasn't (a frame read on demand points into other frames' chunks). Every SameAs is untrusted: its target
+// must lie inside the file and end before it, be a blob of the tile's own pixels, and decode in exactly the length given.
+struct TileSource {
+    bool allowed = false;  // the file's version has SameAs (kSharedTilesVersion)
+    qint64 base = 0;       // where in the file the device being read starts (a frame read on demand reads only its own range)
+    qint64 fileSize = 0;
+    std::map<qint64, std::pair<std::uint32_t, TilePtr>> decoded;  // a blob's place → its length and tile (null: transparent)
+    std::function<std::optional<QByteArray>(qint64 at, qint64 length)> fetch;  // none: only blobs decoded here can be pointed at
+};
+
+// miniz's level for EightBitPlanes in a file: written once and kept, so the level that packs smallest for its time. On 1080p video
+// frames level 6 packs 1 to 11 % smaller than level 1 at several times the time (frames-off-memory research); the store packs at 1.
+constexpr int kFileEightBitLevel = 6;
+// Bytes a tile's blob must be the smaller in EightBitPlanes than in today's codecs for that one to be taken: so a picture's tiles
+// (a 1080p video's save some 1.3 to 5 KB each) take it and the file is kEightBitVersion, while an animation whose only 8-bit
+// tiles are flat fills (a background, a bucket's colour), which today's codecs pack to a few hundred bytes, stays version 22,
+// which 0.1.4 opens.
+constexpr qsizetype kLeastEightBitSaving = 1024;
+// Where the header's version is: after the magic.
+constexpr qint64 kVersionOffset = 8;
+// A chunk's type and length (4 + 8 bytes) before its payload, and its CRC-32 (4 bytes) after (writeChunk).
+constexpr qint64 kChunkHeadBytes = 12;
+constexpr qint64 kChunkCrcBytes = 4;
+// Bytes a repeated tile's blob must be longer than a SameAs for the SameAs to be written: the 8-bit codec's floor, for its reason.
+// A flat fill's tiles (a background, a bucket's colour) pack to a few hundred bytes and are written whole, so an animation whose
+// only repeats are fills keeps the version it had; repeated drawing and pictures, a few KB a tile, are shared.
+constexpr qsizetype kLeastSharedSaving = kLeastEightBitSaving;
+// The longest a tile's blob can be: its values raw (Codec::Raw, sizeof(Tile)), or zlib's stream of them, which grows by under
+// 0.1 % and a few bytes on what it can't shrink. A SameAs pointing at a longer target is refused without reading it.
+constexpr qint64 kLongestBlob = 2 * qint64(sizeof(Tile));
 
 FileError corrupt(const QString& detail) {
     return {FileError::Kind::Corrupt, detail};
@@ -109,6 +162,8 @@ QByteArray encodeValues(const std::uint16_t* v, int channels) {
 
 bool decodeValues(const std::uint8_t* blob, std::size_t size, int channels, std::uint16_t* v) {
     const std::size_t bytes = static_cast<std::size_t>(kTileValues) * static_cast<std::size_t>(channels) * 2;
+    if (size >= 1 && static_cast<Codec>(blob[0]) == Codec::EightBitPlanes)
+        return channels == 4 && frame_codec::unpackEightBit(blob + 1, size - 1, v);
     if (size < 1 + 4)
         return false;
     // qCompress prefixes the unpacked size (big endian); check it before qUncompress allocates anything.
@@ -138,6 +193,8 @@ bool decodeValues(const std::uint8_t* blob, std::size_t size, int channels, std:
             }
         }
         return true;
+    case Codec::EightBitPlanes:  // read above, without qUncompress
+        break;
     }
     return false;
 }
@@ -286,7 +343,7 @@ int layersIn(const DocumentContent& content) {
     int count = nodesIn(content.state.layers.root().children);
     for (const AnimationTrack& track : content.state.animation.tracks)
         for (const AnimationFrame& frame : track.frames)
-            count += nodesIn(frame.layers);
+            count += frame.layers ? frame.layers->nodeCount() : 0;
     return count;
 }
 
@@ -304,16 +361,65 @@ std::vector<const LayerNode*> maskedFolders(const LayerNode& n) {
     return out;
 }
 
-QByteArray layerPayload(const LayerNode& layer) {
+// A tile's blob: the smaller of the two codecs every version has; or EightBitPlanes for an 8-bit tile where that codec is allowed
+// (an animation) and saves kLeastEightBitSaving, saying so in `usedEightBit`.
+QByteArray tileBlob(const Tile& tile, bool eightBitAllowed, std::atomic<bool>& usedEightBit) {
+    QByteArray blob = encodeValues(tile.px.data(), 4);
+    if (!eightBitAllowed || !frame_codec::isEightBit(tile))
+        return blob;
+    thread_local frame_codec::EightBitPacker packer(kFileEightBitLevel);  // miniz's compressor, made once a thread
+    const std::vector<std::uint8_t>& packed = packer.pack(tile);
+    const qsizetype eightBitSize = 1 + qsizetype(packed.size());  // with its codec byte
+    if (packed.empty() || blob.size() - eightBitSize < kLeastEightBitSaving)
+        return blob;
+    usedEightBit = true;
+    blob = QByteArray(1, static_cast<char>(Codec::EightBitPlanes));
+    blob.append(reinterpret_cast<const char*>(packed.data()), qsizetype(packed.size()));
+    return blob;
+}
+
+// The tiles a file has written so far, by their pixels' sum: where each blob is (from the file's start) and how long it is, for a
+// tile with the same pixels to point at (Codec::SameAs). Only blobs of the tiles' own pixels are listed, never a SameAs.
+struct WrittenTiles {
+    struct Blob {
+        qint64 at = 0;
+        std::uint32_t length = 0;
+    };
+    std::unordered_map<TileSum, Blob, TileSumHash> bySum;
+    bool used = false;  // a SameAs was written
+};
+
+QByteArray sameAsBlob(const WrittenTiles::Blob& target) {
+    ByteWriter w(ByteOrder::Little);
+    w.u8(static_cast<std::uint32_t>(Codec::SameAs));
+    w.u64(static_cast<std::uint64_t>(target.at));
+    w.u32(target.length);
+    return w.take();
+}
+
+// A layer's LAYR payload. With `shared` (an animation's, kSharedTilesVersion), a tile whose pixels the file has written before
+// points there instead; `payloadAt` is where the payload goes in the file.
+QByteArray layerPayload(const LayerNode& layer, bool eightBitAllowed, std::atomic<bool>& usedEightBit, WrittenTiles* shared = nullptr,
+                        qint64 payloadAt = 0) {
     std::vector<TileEntry> tiles;
     for (const auto& [coord, ptr] : layer.pixels.tiles())
         if (ptr && !isAllZero(*ptr))
             tiles.push_back({coord.x, coord.y, ptr.get()});
     std::ranges::sort(tiles, [](const TileEntry& a, const TileEntry& b) { return a.ty != b.ty ? a.ty < b.ty : a.tx < b.tx; });
+    std::vector<TileSum> sums(shared ? tiles.size() : 0);
+    parallelForGivingWay(static_cast<int>(sums.size()), [&](int i) { sums[std::size_t(i)] = sumOf(*tiles[std::size_t(i)].tile); });
+    // Which tiles are written whole: those whose pixels the file hasn't had yet, the first of each in this layer.
+    std::vector<char> whole(tiles.size(), 1);
+    if (shared) {
+        std::unordered_set<TileSum, TileSumHash> here;
+        for (std::size_t i = 0; i < tiles.size(); ++i)
+            whole[i] = !shared->bySum.contains(sums[i]) && here.insert(sums[i]).second;
+    }
     std::vector<QByteArray> blobs(tiles.size());
     // A recovery copy is written while the painter goes on painting: it leaves a stroke the cores.
     parallelForGivingWay(static_cast<int>(tiles.size()), [&](int i) {
-        blobs[static_cast<std::size_t>(i)] = encodeValues(tiles[static_cast<std::size_t>(i)].tile->px.data(), 4);
+        if (whole[std::size_t(i)])
+            blobs[static_cast<std::size_t>(i)] = tileBlob(*tiles[static_cast<std::size_t>(i)].tile, eightBitAllowed, usedEightBit);
     });
     ByteWriter w(ByteOrder::Little);
     w.u32(layer.props.id.value());
@@ -321,7 +427,18 @@ QByteArray layerPayload(const LayerNode& layer) {
     for (std::size_t i = 0; i < tiles.size(); ++i) {
         w.i32(tiles[i].tx);
         w.i32(tiles[i].ty);
+        if (!whole[i]) {
+            const WrittenTiles::Blob& first = shared->bySum.at(sums[i]);
+            if (qsizetype(first.length) - kSameAsBytes >= kLeastSharedSaving) {
+                blobs[i] = sameAsBlob(first);
+                shared->used = true;
+            } else {
+                blobs[i] = tileBlob(*tiles[i].tile, eightBitAllowed, usedEightBit);  // small (a fill): written whole again
+            }
+        }
         w.u32(static_cast<std::uint32_t>(blobs[i].size()));
+        if (shared && whole[i])
+            shared->bySum.emplace(sums[i], WrittenTiles::Blob{payloadAt + qint64(w.size()), std::uint32_t(blobs[i].size())});
         w.bytes(blobs[i]);
     }
     return w.take();
@@ -358,19 +475,21 @@ QByteArray coveragePayload(const SelectionMask& mask, std::optional<LayerId> lay
 }
 
 bool hasAnimation(const Animation& a) {
-    return !a.tracks.empty() || !a.sounds.empty() || a.video.has_value();
+    return !a.tracks.empty() || !a.sounds.empty();
 }
 
 QJsonObject frameToJson(const AnimationFrame& f) {
     QJsonObject fo;
     fo[QLatin1String("id")] = f.id;
-    fo[QLatin1String("hold")] = f.hold;
+    // A Hold Always frame's hold is worked out again as the file opens; the written one stays in the range every reader takes.
+    fo[QLatin1String("hold")] = std::min(f.hold, AnimationFrame::kMaxHold);
+    if (f.holdAlways)
+        fo[QLatin1String("holdAlways")] = true;  // older readers, 0.1.4's among them, leave it out: a plain hold
     fo[QLatin1String("currentLayer")] = static_cast<qint64>(f.current.value());
-    if (f.picture >= 0)
-        fo[QLatin1String("picture")] = f.picture;
     QJsonArray own;
-    for (const LayerNode& n : f.layers)
-        own.append(nodeToJson(n));
+    if (f.layers)
+        for (const LayerNode& n : *f.layers->outline())  // no pixels needed: never read back from the store or file for this
+            own.append(nodeToJson(n));
     fo[QLatin1String("layers")] = own;
     return fo;
 }
@@ -378,7 +497,6 @@ QJsonObject frameToJson(const AnimationFrame& f) {
 QString trackKindKey(TrackKind kind) {
     switch (kind) {
     case TrackKind::Sound: return QStringLiteral("sound");
-    case TrackKind::Video: return QStringLiteral("video");
     case TrackKind::Frames: break;
     }
     return QStringLiteral("frames");
@@ -393,6 +511,10 @@ QJsonObject trackToJson(const AnimationTrack& t) {
     to[QLatin1String("locked")] = t.locked;
     if (t.kind == TrackKind::Sound)
         to[QLatin1String("volume")] = t.volume;
+    // Only below full: a file without it opens in 0.1.4 as it always did, and 0.1.4 reads past it in a file that has it (it
+    // reads the track keys it knows), showing the track at full opacity and saving the file again without it.
+    if (t.faded())
+        to[QLatin1String("opacity")] = t.opacity;
     if (t.label != 0)
         to[QLatin1String("label")] = t.label;
     to[QLatin1String("current")] = t.current;
@@ -416,10 +538,7 @@ QJsonObject animationToJson(const Animation& a) {
     o[QLatin1String("currentTrack")] = a.currentTrack;
     o[QLatin1String("beat")] = a.beat;
     o[QLatin1String("nextTrackId")] = a.nextTrackId;
-    QJsonArray shared;
-    for (LayerId id : a.shared)
-        shared.append(static_cast<qint64>(id.value()));
-    o[QLatin1String("shared")] = shared;
+    o[QLatin1String("shared")] = QJsonArray();  // no layer is shared; 0.1.4 requires the list
     o[QLatin1String("fps")] = a.fps;
     o[QLatin1String("loop")] = a.loop;
     o[QLatin1String("playStart")] = a.playStart;
@@ -452,27 +571,15 @@ QJsonObject animationToJson(const Animation& a) {
         sounds.append(so);
     }
     o[QLatin1String("sounds")] = sounds;
-    if (a.video) {
-        const VideoReference& v = *a.video;
-        QJsonObject vo;
-        vo[QLatin1String("path")] = v.path;
-        vo[QLatin1String("width")] = v.sourceSize.width();
-        vo[QLatin1String("height")] = v.sourceSize.height();
-        vo[QLatin1String("sourceFps")] = v.sourceFps;
-        vo[QLatin1String("seconds")] = v.seconds;
-        vo[QLatin1String("hasSound")] = v.hasSound;
-        vo[QLatin1String("fps")] = v.fps;
-        vo[QLatin1String("startBeat")] = v.startBeat;
-        vo[QLatin1String("opacity")] = v.opacity;
-        vo[QLatin1String("lossless")] = v.lossless;
-        o[QLatin1String("video")] = vo;
-    }
     return o;
 }
 
-QByteArray manifest(const DocumentContent& c) {
+// `referencedFiles`: a recovery copy's saved files its frame references point into (kFrameRefChunk); none in a saved file.
+QByteArray manifest(const DocumentContent& c, const QJsonArray& referencedFiles = {}) {
     const DocumentState& s = c.state;
     QJsonObject root;
+    if (!referencedFiles.isEmpty())
+        root[QLatin1String("referencedFiles")] = referencedFiles;
     root[QLatin1String("application")] = QStringLiteral("Doodlebold %1").arg(build_info::version());
     root[QLatin1String("width")] = s.layers.size().width();
     root[QLatin1String("height")] = s.layers.size().height();
@@ -525,7 +632,7 @@ FileResult<QByteArray> readExact(QIODevice& device, std::uint64_t n) {
 using Chunk = doodle_file::Chunk;
 
 FileResult<Chunk> readChunk(QIODevice& device) {
-    auto head = readExact(device, 12);
+    auto head = readExact(device, std::uint64_t(kChunkHeadBytes));
     if (!head)
         return FileResult<Chunk>::failure(head.error());
     ByteReader h(head.value(), ByteOrder::Little);
@@ -671,43 +778,83 @@ struct TreeBuilder {
 
 constexpr int kMaxFrames = 100000;
 
-bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationFrame& f) {
+// What a file from before a video's pictures were frames of their own (0.1.4 and earlier) says of its video track, gathered as
+// the manifest is read into the note the program puts the pictures in from (OlderVideo).
+struct OlderParts {
+    int track = 0;                       // the id of the track that showed the video; 0: none
+    bool framed = false;                 // whether that track listed frames of its own (else they are made for its pictures)
+    std::vector<std::pair<int, int>> pictures;  // frame id, the video's picture it showed
+};
+
+bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationFrame& f,
+                OlderParts* older) {
     f.id = static_cast<int>(m.integer(fo, "id", 1, kMaxFrames * 100));
     f.hold = static_cast<int>(m.integer(fo, "hold", 1, AnimationFrame::kMaxHold));
     f.current = LayerId(static_cast<std::uint32_t>(m.integer(fo, "currentLayer", 0, 0xFFFFFFFFLL)));
-    if (fo.contains(QLatin1String("picture")))
-        f.picture = static_cast<int>(m.integer(fo, "picture", 0, 0x7FFFFFFF));
+    if (older && fo.contains(QLatin1String("picture")))  // a frame of an older file's video track
+        older->pictures.emplace_back(f.id, static_cast<int>(m.integer(fo, "picture", -1, 0x7FFFFFFF)));
+    if (fo.contains(QLatin1String("holdAlways")))  // none in files from before Hold Always
+        f.holdAlways = m.boolean(fo, "holdAlways");
     if (frameIds.contains(f.id) || !fo.value(QLatin1String("layers")).isArray() || frameIds.size() >= kMaxFrames)
         m.fail(QStringLiteral("(animation frames)"));
     frameIds.insert(f.id);
-    return m.ok && builder.buildNodes(fo.value(QLatin1String("layers")).toArray(), 0, f.layers);
+    FrameNodes nodes;  // without pixels yet: DoodleFormat::read gives the frame a handle with them once they are read
+    if (!m.ok || !builder.buildNodes(fo.value(QLatin1String("layers")).toArray(), 0, nodes))
+        return false;
+    f.layers = FrameLayers::make(std::move(nodes));
+    return true;
 }
 
-bool parseFrames(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationTrack& t) {
+bool parseFrames(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationTrack& t,
+                 OlderParts* older = nullptr) {
     if (!value.isArray() || value.toArray().isEmpty()) {
         m.fail(QStringLiteral("(animation frames)"));
         return false;
     }
     for (const auto& fv : value.toArray()) {
         AnimationFrame f;
-        if (!parseFrame(fv.toObject(), builder, m, frameIds, f))
+        if (!parseFrame(fv.toObject(), builder, m, frameIds, f, older))
             return false;
         t.frames.push_back(std::move(f));
     }
     return true;
 }
 
-// A track's frame whose layers are in the stack holds none of its own; a hidden track's are all held. A video track from
-// before its pictures were frames has none (they are made when the file is read).
+// A track's frame whose layers are in the stack holds none of its own; a hidden track's are all held.
 bool trackIsWhole(const AnimationTrack& t) {
-    if (!t.hasFrames() || (t.kind == TrackKind::Video && t.frames.empty()))
+    if (!t.hasFrames())
         return t.layers.empty() && t.frames.empty();
     if (t.hidden)
         return t.current == -1 && t.layers.empty();
-    return t.current >= 0 && t.current < t.frameCount() && t.frames[static_cast<std::size_t>(t.current)].layers.empty();
+    return t.current >= 0 && t.current < t.frameCount() && !t.frames[static_cast<std::size_t>(t.current)].layers;
 }
 
-void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds) {
+// A version 23 track's shared layers (none in other versions). A shown track's are in the stack: they join the layers of its
+// frame there. A hidden track's held ones go into `held`, read after its frames' pixels (DoodleFormat::read keepHeldShared).
+void parseShared(const QJsonObject& to, const Animation& a, TreeBuilder& builder, ManifestReader& m, AnimationTrack& t,
+                 std::vector<LayerNode>& held) {
+    if (to.contains(QLatin1String("sharedLayers")) && !builder.buildNodes(to.value(QLatin1String("sharedLayers")).toArray(), 0, held))
+        return;
+    std::vector<LayerId> ids;
+    for (const auto& id : to.value(QLatin1String("shared")).toArray()) {
+        if (!id.isDouble() || !builder.ids.contains(static_cast<std::uint32_t>(id.toDouble())))
+            m.fail(QStringLiteral("(shared layers)"));
+        const LayerId shared(static_cast<std::uint32_t>(id.toDouble()));
+        const auto taken = [&](const AnimationTrack& other) { return other.owns(shared); };
+        if (t.owns(shared) || std::ranges::find(ids, shared) != ids.end() || std::ranges::any_of(a.tracks, taken))
+            m.fail(QStringLiteral("(shared layers)"));
+        ids.push_back(shared);
+    }
+    // A hidden track held its shared layers, every one listed; a shown one held none.
+    const auto listed = [&](const LayerNode& n) { return std::ranges::find(ids, n.props.id) != ids.end(); };
+    if (t.hidden ? held.size() != ids.size() || !std::ranges::all_of(held, listed) : !held.empty())
+        m.fail(QStringLiteral("(shared layers)"));
+    if (!t.hidden)
+        t.layers.insert(t.layers.begin(), ids.begin(), ids.end());
+}
+
+void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds,
+                 std::vector<std::vector<LayerNode>>& held, OlderParts& older) {
     a.nextTrackId = static_cast<int>(m.integer(o, "nextTrackId", 1, 0x7FFFFFFF));
     QSet<int> trackIds;
     for (const auto& tv : o.value(QLatin1String("tracks")).toArray()) {
@@ -716,15 +863,19 @@ void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, Manif
         t.id = static_cast<int>(m.integer(to, "id", 1, 0x7FFFFFFF));
         t.name = to.value(QLatin1String("name")).toString();
         const QString kind = to.value(QLatin1String("kind")).toString(QStringLiteral("frames"));  // version 21: frames only
-        if (kind != trackKindKey(TrackKind::Frames))
-            t.kind = kind == trackKindKey(TrackKind::Sound) ? TrackKind::Sound : TrackKind::Video;
-        if (kind != trackKindKey(t.kind))
+        // A video track (0.1.4 and earlier) is read as a drawn track; its pictures go into the note (OlderParts).
+        const bool video = kind == QLatin1String("video");
+        if (kind == trackKindKey(TrackKind::Sound))
+            t.kind = TrackKind::Sound;
+        else if (kind != trackKindKey(TrackKind::Frames) && !video)
             m.fail(QStringLiteral("(track kind)"));
         t.hidden = m.boolean(to, "hidden");
         if (to.contains(QLatin1String("locked")))
             t.locked = m.boolean(to, "locked");
         if (to.contains(QLatin1String("volume")))  // files from before the tracks' volume: as loud as their files
             t.volume = static_cast<int>(m.integer(to, "volume", 0, AnimationTrack::kFullVolume));
+        if (to.contains(QLatin1String("opacity")))  // written only below full opacity
+            t.opacity = static_cast<int>(m.integer(to, "opacity", 0, AnimationTrack::kFullOpacity));
         if (to.contains(QLatin1String("label")))  // files from before label colours: none
             t.label = static_cast<int>(m.integer(to, "label", 0, AnimationTrack::kLabels));
         // "keys" and "pivot", from the timeline build that had tweens, aren't read: those files open as still tracks.
@@ -734,15 +885,24 @@ void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, Manif
                 m.fail(QStringLiteral("(track layers)"));
             t.layers.emplace_back(static_cast<std::uint32_t>(id.toDouble()));
         }
+        held.emplace_back();
+        parseShared(to, a, builder, m, t, held.back());
+        if (!m.ok)
+            return;
         if (trackIds.contains(t.id) || t.id >= a.nextTrackId || !to.value(QLatin1String("layers")).isArray())
             m.fail(QStringLiteral("(animation tracks)"));
         trackIds.insert(t.id);
-        const bool oldVideo = t.kind == TrackKind::Video && to.value(QLatin1String("frames")).toArray().isEmpty();
-        if (t.hasFrames() && !oldVideo && !parseFrames(to.value(QLatin1String("frames")), builder, m, frameIds, t))
+        const bool frameless = video && to.value(QLatin1String("frames")).toArray().isEmpty();  // its frames made later
+        if (video) {
+            older.track = t.id;
+            older.framed = !frameless;
+        }
+        if (t.hasFrames() && !frameless &&
+            !parseFrames(to.value(QLatin1String("frames")), builder, m, frameIds, t, video ? &older : nullptr))
             return;
-        if (!t.hasFrames() || oldVideo)
+        if (!t.hasFrames() || frameless)
             t.current = -1;
-        if (!trackIsWhole(t))
+        if (!frameless && !trackIsWhole(t))
             m.fail(QStringLiteral("(animation track %1)").arg(t.name));
         a.tracks.push_back(std::move(t));
     }
@@ -769,7 +929,7 @@ void parseOneTrack(const QJsonObject& o, Animation& a, TreeBuilder& builder, Man
 
 // Version 21's sound lane and video row become tracks: one sound track per row of clips, over the frames tracks, and the
 // video's track at the bottom, hidden as the lane and row were.
-void moveToSoundTracks(Animation& a, bool soundsHidden, bool videoHidden) {
+void moveToSoundTracks(Animation& a, bool soundsHidden, bool videoHidden, bool hasVideo, OlderParts& older) {
     std::map<int, int> trackOfRow;
     for (SoundClip& c : a.sounds) {
         if (c.track > 0)
@@ -787,19 +947,52 @@ void moveToSoundTracks(Animation& a, bool soundsHidden, bool videoHidden) {
         }
         c.track = it->second;
     }
-    if (a.video && a.videoTrack() < 0 && !a.tracks.empty()) {
+    if (hasVideo && older.track == 0 && !a.tracks.empty()) {
         AnimationTrack t;
         t.id = a.nextTrackId++;
-        t.kind = TrackKind::Video;
         t.name = QStringLiteral("Video");
         t.hidden = videoHidden;
         t.current = -1;
+        older.track = t.id;
         a.tracks.insert(a.tracks.begin(), std::move(t));
         ++a.currentTrack;
     }
 }
 
-Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m) {
+// The track that showed an older file's video, a drawn track now: given a frame for each picture from the start beat where it
+// had none (a version 20 or 21 file, or a track from before its frames were listed), and the note of which frame shows which
+// picture, at the video's opacity.
+std::optional<OlderVideo> olderVideoOf(Animation& a, OlderParts& older, const VideoReference& v) {
+    const int at = a.indexOfTrack(older.track);
+    if (at < 0)
+        return std::nullopt;
+    AnimationTrack& t = a.tracks[static_cast<std::size_t>(at)];
+    if (!older.framed) {
+        for (int lead = v.startBeat; lead > 0; lead -= AnimationFrame::kMaxHold) {
+            AnimationFrame f;
+            f.id = a.nextFrameId++;
+            f.hold = std::min(lead, AnimationFrame::kMaxHold);
+            t.frames.push_back(std::move(f));
+        }
+        for (int i = 0; i < v.pictureCount(); ++i) {
+            AnimationFrame f;
+            f.id = a.nextFrameId++;
+            older.pictures.emplace_back(f.id, i);
+            t.frames.push_back(std::move(f));
+        }
+        if (t.frames.empty()) {
+            AnimationFrame f;
+            f.id = a.nextFrameId++;
+            t.frames.push_back(std::move(f));
+        }
+    }
+    std::erase_if(older.pictures, [](const auto& p) { return p.second < 0; });
+    return OlderVideo{v, t.id, older.pictures};
+}
+
+Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, std::vector<std::vector<LayerNode>>& held,
+                         std::optional<OlderVideo>& olderVideo) {
+    OlderParts older;
     Animation a;
     if (!value.isObject()) {
         m.fail(QStringLiteral("(animation)"));
@@ -807,23 +1000,18 @@ Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, Manifest
     }
     const QJsonObject o = value.toObject();
     const bool tracks = o.value(QLatin1String("tracks")).isArray();
-    if ((!tracks && !o.value(QLatin1String("frames")).isArray()) || !o.value(QLatin1String("shared")).isArray() ||
-        !o.value(QLatin1String("sounds")).isArray()) {
+    if ((!tracks && !o.value(QLatin1String("frames")).isArray()) || !o.value(QLatin1String("sounds")).isArray()) {
         m.fail(QStringLiteral("(animation)"));
         return a;
     }
     QSet<int> frameIds;
     if (tracks)
-        parseTracks(o, a, builder, m, frameIds);
+        parseTracks(o, a, builder, m, frameIds, held, older);
     else
         parseOneTrack(o, a, builder, m, frameIds);
     if (!m.ok)
         return a;
-    for (const auto& id : o.value(QLatin1String("shared")).toArray()) {
-        if (!id.isDouble() || !builder.ids.contains(static_cast<std::uint32_t>(id.toDouble())))
-            m.fail(QStringLiteral("(shared layers)"));
-        a.shared.emplace_back(static_cast<std::uint32_t>(id.toDouble()));
-    }
+    // Version 22's canvas-wide "shared" list: not read, so those layers join their tracks as their own (normalize).
     a.fps = m.real(o, "fps");
     if (!(a.fps >= Animation::kMinFps && a.fps <= Animation::kMaxFps))
         m.fail(QStringLiteral("(animation fps)"));
@@ -892,16 +1080,38 @@ Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, Manifest
         v.lossless = m.boolean(vo, "lossless");
         if (v.path.isEmpty() || !(v.fps > 0.0) || v.seconds < 0.0)
             m.fail(QStringLiteral("(video)"));
-        a.video = v;
+        moveToSoundTracks(a, soundsHidden, videoHidden, true, older);
+        olderVideo = olderVideoOf(a, older, v);
+        return a;
     }
-    moveToSoundTracks(a, soundsHidden, videoHidden);
+    moveToSoundTracks(a, soundsHidden, videoHidden, false, older);
     return a;
 }
 
 struct Manifest {
     DocumentContent content;
     bool hasSelection = false;
+    // A recovery copy's saved files its frame references point into (kFrameRefChunk), as they were when it was written.
+    struct ReferencedFile {
+        QString path;
+        qint64 size = 0;
+        qint64 modified = 0;  // ms since the epoch
+    };
+    std::vector<ReferencedFile> referencedFiles;
+    std::vector<std::vector<LayerNode>> heldShared;  // by track: a version 23 hidden track's shared layers (parseShared)
 };
+
+// A version 23 hidden track's shared layers, their pixels read, become the own layers of its frame at the playhead, at the
+// bottom: showing the track again shows the same picture there.
+void keepHeldShared(AnimationTrack& t, int beat, std::vector<LayerNode>& held) {
+    if (held.empty() || t.frames.empty())
+        return;
+    FrameHandle& frame = t.frames[static_cast<std::size_t>(t.frameAtBeat(beat))].layers;
+    FrameNodes own = frame ? *frame->read() : FrameNodes{};
+    own.insert(own.begin(), std::make_move_iterator(held.begin()), std::make_move_iterator(held.end()));
+    held.clear();
+    frame = FrameLayers::make(std::move(own));
+}
 
 FileResult<Manifest> parseManifest(const QByteArray& compressed) {
     using R = FileResult<Manifest>;
@@ -929,6 +1139,11 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed) {
 
     Manifest out;
     out.content.state.layers = LayerStack(QSize(width, height));
+    for (const QJsonValue& f : root.value(QLatin1String("referencedFiles")).toArray()) {
+        const QJsonObject o = f.toObject();
+        out.referencedFiles.push_back({o.value(QLatin1String("path")).toString(), static_cast<qint64>(o.value(QLatin1String("size")).toDouble()),
+                                       static_cast<qint64>(o.value(QLatin1String("modified")).toDouble())});
+    }
     const QJsonObject b = root.value(QLatin1String("background")).toObject();
     const auto mode = backgroundModeFromKey(b.value(QLatin1String("mode")).toString());
     const QColor color(b.value(QLatin1String("color")).toString());
@@ -963,7 +1178,8 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed) {
     if (m.ok && out.content.state.layers.root().children.empty())
         m.fail(QStringLiteral("(no layers)"));
     if (m.ok && root.contains(QLatin1String("animation")))
-        out.content.state.animation = parseAnimation(root.value(QLatin1String("animation")), builder, m);
+        out.content.state.animation =
+            parseAnimation(root.value(QLatin1String("animation")), builder, m, out.heldShared, out.content.olderVideo);
     if (m.ok && (nextId <= builder.maxId || !builder.ids.contains(current)))
         m.fail(QStringLiteral("(layer ids)"));
     if (!m.ok)
@@ -973,7 +1189,8 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed) {
     return out;
 }
 
-FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::DecodeBudget& budget) {
+FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::DecodeBudget& budget, TileSource* source = nullptr,
+                            qint64 payloadAt = 0) {
     ByteReader r(chunk.payload, ByteOrder::Little);
     const std::uint32_t id = r.u32();
     const std::uint32_t count = r.u32();
@@ -992,9 +1209,17 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
         int tx, ty;
         const std::uint8_t* blob;
         std::size_t size;
+        qint64 at;  // the blob's place in the file
+    };
+    struct Pointing {
+        int tx, ty;
+        qint64 target;
+        std::uint32_t length;
     };
     std::vector<Pending> pending;
+    std::vector<Pointing> pointing;
     pending.reserve(count);
+    const auto damaged = [&layer] { return FileResult<>::failure(corrupt(QStringLiteral("(tile data of layer \"%1\")").arg(layer.props.name))); };
     std::unordered_set<TileCoord, TileCoordHash> seen;
     for (std::uint32_t i = 0; i < count; ++i) {
         const int tx = r.i32(), ty = r.i32();
@@ -1004,7 +1229,21 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
             return FileResult<>::failure(corrupt(QStringLiteral("(tile list of layer \"%1\")").arg(layer.props.name)));
         if (!tileArea.contains(tx, ty) || !seen.insert({tx, ty}).second)
             return FileResult<>::failure(corrupt(QStringLiteral("(tile position in layer \"%1\")").arg(layer.props.name)));
-        pending.push_back({tx, ty, blob, length});
+        const qint64 at = payloadAt + qint64(blob - reinterpret_cast<const std::uint8_t*>(chunk.payload.constData()));
+        if (length >= 1 && static_cast<Codec>(blob[0]) == Codec::SameAs) {
+            if (!source || !source->allowed || length != std::uint32_t(kSameAsBytes))
+                return damaged();
+            ByteReader target(blob + 1, std::size_t(kSameAsBytes - 1), ByteOrder::Little);
+            const auto targetAt = static_cast<qint64>(target.u64());
+            const std::uint32_t targetLength = target.u32();
+            // Inside the file and wholly before this blob: never itself, never ahead, so never a loop.
+            if (targetLength < 1 || qint64(targetLength) > kLongestBlob || targetAt < qint64(sizeof(std::uint32_t)) ||
+                targetAt > at - qint64(targetLength) || targetAt + qint64(targetLength) > source->fileSize)
+                return damaged();
+            pointing.push_back({tx, ty, targetAt, targetLength});
+            continue;
+        }
+        pending.push_back({tx, ty, blob, length, at});
     }
     if (!r.atEnd())
         return FileResult<>::failure(corrupt(QStringLiteral("(extra data in layer \"%1\")").arg(layer.props.name)));
@@ -1024,10 +1263,63 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
             tiles[static_cast<std::size_t>(i)] = budget.kept(std::move(tile));
     });
     if (bad)
-        return FileResult<>::failure(corrupt(QStringLiteral("(tile data of layer \"%1\")").arg(layer.props.name)));
+        return damaged();
+    if (source)
+        for (std::size_t i = 0; i < pending.size(); ++i)
+            source->decoded[pending[i].at] = {std::uint32_t(pending[i].size), tiles[i]};
     for (std::size_t i = 0; i < pending.size(); ++i)
         if (tiles[i])
             layer.pixels.setTile(pending[i].tx, pending[i].ty, std::move(tiles[i]));
+    // A SameAs takes the tile its target decoded to: one read here, or read from the file now.
+    // Targets this reading hasn't decoded (in other frames' chunks, for a frame read on demand) are read from the file: each must be
+    // a blob, its length written just before it as the tile list writes it, not a SameAs, and decode in exactly that length.
+    // Decoded on several threads, as a chunk's own tiles are.
+    std::vector<std::pair<qint64, std::uint32_t>> fetch;
+    for (const Pointing& p : pointing)
+        if (!source->decoded.contains(p.target) &&
+            std::ranges::find(fetch, std::make_pair(p.target, p.length)) == fetch.end())
+            fetch.emplace_back(p.target, p.length);
+    std::vector<QByteArray> fetched(fetch.size());
+    for (std::size_t i = 0; i < fetch.size(); ++i) {
+        const auto [target, length] = fetch[i];
+        constexpr qint64 kLengthBytes = sizeof(std::uint32_t);
+        std::optional<QByteArray> bytes = source->fetch ? source->fetch(target - kLengthBytes, qint64(length) + kLengthBytes) : std::nullopt;
+        if (!bytes || bytes->size() != qsizetype(length) + kLengthBytes ||
+            ByteReader(*bytes, ByteOrder::Little).u32() != length || static_cast<Codec>(std::uint8_t(bytes->at(kLengthBytes))) == Codec::SameAs)
+            return damaged();
+        fetched[i] = bytes->mid(kLengthBytes);
+    }
+    std::vector<std::shared_ptr<Tile>> fresh(fetch.size());
+    parallelFor(static_cast<int>(fetch.size()), [&](int i) {
+        if (bad.load(std::memory_order_relaxed))
+            return;
+        auto tile = std::make_shared<Tile>();
+        const QByteArray& bytes = fetched[std::size_t(i)];
+        if (decodeValues(reinterpret_cast<const std::uint8_t*>(bytes.constData()), std::size_t(bytes.size()), 4, tile->px.data()))
+            fresh[std::size_t(i)] = std::move(tile);
+        else
+            bad = true;
+    });
+    if (bad)
+        return damaged();
+    // Each SameAs took sizeof(Tile) of the budget: kept for a tile decoded now (DecodeBudget::kept), given back for the rest.
+    std::int64_t kept = 0;
+    for (std::size_t i = 0; i < fetch.size(); ++i) {
+        TilePtr tile;
+        if (!isAllZero(*fresh[i])) {
+            tile = budget.kept(std::move(fresh[i]));
+            ++kept;
+        }
+        source->decoded.emplace(fetch[i].first, std::make_pair(fetch[i].second, std::move(tile)));
+    }
+    budget.giveBack(std::int64_t(sizeof(Tile)) * (std::int64_t(pointing.size()) - kept));
+    for (const Pointing& p : pointing) {
+        const auto found = source->decoded.find(p.target);
+        if (found->second.first != p.length)
+            return damaged();
+        if (found->second.second)
+            layer.pixels.setTile(p.tx, p.ty, found->second.second);
+    }
     return {};
 }
 
@@ -1134,30 +1426,662 @@ FileResult<Chunk> readChunk(QIODevice& device) {
 
 }
 
+// A .doodle file frames are read from later: the one a canvas was opened from (opening on demand), or saved to
+// (saveKeepingFrames), as it was then. Held open where DoodleFormat::kHoldsSavedFiles says, so it stays readable however its path
+// changes. A read checks the file is still as it was (its size and modification time, of the held file itself where held).
+class SavedFile {
+public:
+    static std::shared_ptr<SavedFile> open(const QString& path) {
+        auto file = std::make_shared<SavedFile>();
+        file->m_path = path;
+        QFile perRead(path);
+        QFile* in = &perRead;
+        if constexpr (DoodleFormat::kHoldsSavedFiles) {
+            file->m_held = std::make_unique<QFile>(path);
+            in = file->m_held.get();
+        }
+        if (!in->open(QIODevice::ReadOnly))
+            return nullptr;
+        file->m_size = in->size();
+        file->m_modified = in->fileTime(QFileDevice::FileModificationTime);
+        // Its version, from the header: whether its tiles may point at each other (Codec::SameAs).
+        constexpr qint64 kVersionBytes = 4;
+        if (!in->seek(kVersionOffset))
+            return nullptr;
+        const QByteArray version = in->read(kVersionBytes);
+        if (version.size() != kVersionBytes)
+            return nullptr;
+        file->m_version = ByteReader(version, ByteOrder::Little).u32();
+        return file;
+    }
+
+    // The bytes from `at` to `end`; nothing if the file has changed or gone since it was opened.
+    std::optional<QByteArray> read(qint64 at, qint64 end) {
+        const std::scoped_lock lock(m_mutex);  // one seek and read at a time on the held file
+        QFile perRead(m_path);
+        QFile* in = opened(perRead);
+        if (!in || !in->seek(at))
+            return std::nullopt;
+        QByteArray bytes = in->read(end - at);
+        if (bytes.size() != end - at)
+            return std::nullopt;
+        return bytes;
+    }
+
+    // The CRCs of the chunks from `at` to `end`, read from their trailers; nothing if the file has changed or gone, or the range
+    // isn't whole chunks.
+    std::optional<std::vector<std::uint32_t>> chunkCrcs(qint64 at, qint64 end) {
+        const std::scoped_lock lock(m_mutex);
+        QFile perRead(m_path);
+        QFile* in = opened(perRead);
+        if (!in)
+            return std::nullopt;
+        std::vector<std::uint32_t> crcs;
+        for (qint64 pos = at; pos < end;) {
+            if (!in->seek(pos))
+                return std::nullopt;
+            const QByteArray head = in->read(qint64(kChunkHeadBytes));
+            if (head.size() != qint64(kChunkHeadBytes))
+                return std::nullopt;
+            ByteReader h(head, ByteOrder::Little);
+            h.span(4);
+            const std::uint64_t length = h.u64();
+            if (length > kMaxChunk || !in->seek(pos + qint64(kChunkHeadBytes) + qint64(length)))
+                return std::nullopt;
+            const QByteArray crc = in->read(qint64(kChunkCrcBytes));
+            if (crc.size() != qint64(kChunkCrcBytes))
+                return std::nullopt;
+            crcs.push_back(ByteReader(crc, ByteOrder::Little).u32());
+            pos += qint64(kChunkHeadBytes) + qint64(length) + qint64(kChunkCrcBytes);
+        }
+        return crcs;
+    }
+
+    qint64 size() const { return m_size; }
+    const QDateTime& modified() const { return m_modified; }
+    std::uint32_t version() const { return m_version; }
+    // How many frames were given it as their copy (opened from it, saved to it, or pointed into by a restored recovery copy).
+    void addFrame() { ++m_frames; }
+    int frames() const { return m_frames.load(); }
+
+    const QString& path() const { return m_path; }
+
+private:
+    // The file to read, if it is still as it was: the held one, or `perRead` opened now. Under m_mutex.
+    QFile* opened(QFile& perRead) {
+        if (QFile* held = m_held.get())
+            return held->size() == m_size && held->fileTime(QFileDevice::FileModificationTime) == m_modified ? held : nullptr;
+        const QFileInfo now(m_path);
+        // Opened for each read and closed after: saving over it, on Windows too, finds it free.
+        if (now.size() != m_size || now.lastModified() != m_modified || !perRead.open(QIODevice::ReadOnly))
+            return nullptr;
+        return &perRead;
+    }
+
+    QString m_path;
+    qint64 m_size = 0;
+    QDateTime m_modified;
+    std::uint32_t m_version = 0;
+    std::mutex m_mutex;
+    std::unique_ptr<QFile> m_held;
+    std::atomic<int> m_frames{0};
+};
+
+// Where a frame's pixels are in a saved file: its chunks from `at` to `end`, and their CRCs, so a recovery copy can point there
+// (kFrameRefChunk) and a restore can tell the file is still the one pointed at.
+struct FrameFileRef {
+    std::shared_ptr<SavedFile> file;
+    qint64 at = 0;
+    qint64 end = 0;
+    std::vector<std::uint32_t> crcs;
+};
+
+namespace {
+
+// The file a canvas is being read from, to read its frames from later: none for anything but a file on disk (read whole).
+std::shared_ptr<SavedFile> savedFileOf(QIODevice& device) {
+    const auto* file = qobject_cast<const QFile*>(&device);
+    if (!file || file->fileName().isEmpty() || device.isSequential())
+        return nullptr;
+    return SavedFile::open(QFileInfo(file->fileName()).absoluteFilePath());
+}
+
+// A frame written by writeCanvas: its handle, and where its pixels' chunks are in the file.
+struct WrittenFrame {
+    FrameHandle handle;
+    qint64 at = 0;
+    qint64 end = 0;
+};
+
+std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>& nodes, QSize canvas, file_limits::DecodeBudget& budget,
+                                      TileSource* source = nullptr);
+
+// The frames whose copy is each file (opened from it, or saved to it), by its absolute path, for a save over it to read first where
+// files aren't held open: those of every canvas, the undo steps' too.
+std::mutex s_waitingMutex;
+std::map<QString, std::vector<std::weak_ptr<const FrameLayers>>> s_waiting;  // under s_waitingMutex, by waitingKey
+
+// Windows names a file the same in any letter case, so there a file opened as C:\Art\WALK.doodle and saved over as
+// C:\Art\walk.doodle must find the same frames: the list goes by the name in one case.
+QString waitingKey(const QString& path) {
+#ifdef Q_OS_WIN
+    return path.toCaseFolded();
+#else
+    return path;
+#endif
+}
+
+void noteWaiting(const QString& path, const FrameHandle& handle) {
+    if (const std::shared_ptr<const FrameFileRef> ref = handle->fileRef())
+        ref->file->addFrame();
+    const std::scoped_lock lock(s_waitingMutex);
+    std::vector<std::weak_ptr<const FrameLayers>>& list = s_waiting[waitingKey(path)];
+    std::erase_if(list, [](const auto& h) { return h.expired(); });
+    list.push_back(handle);
+}
+
+// Every frame whose copy is `path` read into the frame store, no faster than it packs, so the file can be written over, moved or
+// deleted (where it isn't held open). Saving the canvas over it then makes the new file their copy again. Those in `written`, which
+// a save over the file is about to write (copied or packed, while the old file is still there: QSaveFile replaces it only once the
+// new one is whole), are left as they are, waiting still, so a save that fails leaves them reading from the old file.
+void readWaitingFrames(const QString& path, const std::unordered_set<const FrameLayers*>& written = {}) {
+    std::vector<FrameHandle> handles;
+    {
+        const std::scoped_lock lock(s_waitingMutex);
+        const auto found = s_waiting.find(waitingKey(path));
+        if (found == s_waiting.end())
+            return;
+        std::vector<std::weak_ptr<const FrameLayers>> kept;
+        for (const auto& weak : found->second)
+            if (FrameHandle handle = weak.lock()) {
+                if (written.contains(handle.get()))
+                    kept.push_back(weak);
+                else
+                    handles.push_back(std::move(handle));
+            }
+        if (kept.empty())
+            s_waiting.erase(found);
+        else
+            found->second = std::move(kept);
+    }
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    for (const FrameHandle& handle : handles) {
+        const FrameLease held = handle->read();
+        handle->dropFile();  // packed into the store now, while held in memory
+        if (store)
+            store->waitForJobsAtMost(FrameStore::kJobsAhead);
+    }
+}
+
+// The share of a replaced file's frames, at most, that are read into the frame store after a save over it (releaseReplaced): a
+// quarter. Below it, the few frames only undo steps hold cost their own size in the store instead of the whole old file on disk
+// (an edit of one frame of a minute of 1080p video and a save kept about 4.5 GB, deleted but held open: storage bench, round
+// after round). Above it, as for the undo of an edit of every frame, the old file is kept: it is the most compact copy there is,
+// and reading most of it into the store would make the save take about as long again.
+constexpr double kCopyOutShare = 0.25;
+
+// After a save over `path` where files are held open: the frames that still read from a version it replaced (an undo step's
+// only) keep that whole file on disk, deleted from its folder. When they are a small share of it they are read into the store,
+// and the old file goes with the last of them.
+void releaseReplaced(const QString& path, const std::shared_ptr<SavedFile>& current) {
+    std::map<const SavedFile*, std::vector<FrameHandle>> pinning;
+    {
+        const std::scoped_lock lock(s_waitingMutex);
+        const auto found = s_waiting.find(waitingKey(path));
+        if (found == s_waiting.end())
+            return;
+        std::erase_if(found->second, [](const auto& h) { return h.expired(); });
+        for (const auto& weak : found->second)
+            if (FrameHandle handle = weak.lock())
+                if (const std::shared_ptr<const FrameFileRef> ref = handle->fileRef(); ref && ref->file != current)
+                    pinning[ref->file.get()].push_back(std::move(handle));
+    }
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    for (const auto& [file, handles] : pinning) {
+        if (double(handles.size()) > kCopyOutShare * double(file->frames()))
+            continue;
+        for (const FrameHandle& handle : handles) {
+            const FrameLease held = handle->read();
+            handle->dropFile();  // packed into the store while held: the old file no longer its copy
+            if (store)
+                store->waitForJobsAtMost(FrameStore::kJobsAhead);
+        }
+    }
+}
+
+// Reads a frame from the file that is its copy: its chunks from `at` to `end`, decoded once read. Nothing if the file has changed
+// since, or is gone where it isn't held (the frame shows what it can, and is never saved as if whole: FrameLayers::damaged).
+FrameLayers::Loader loaderOf(const std::shared_ptr<SavedFile>& file, qint64 at, qint64 end, QSize canvas) {
+    return [file, at, end, canvas](const FrameNodes& outline) -> std::optional<FrameNodes> {
+        const auto unreadable = [&file]() -> std::optional<FrameNodes> {
+            if (const std::shared_ptr<FrameStore> store = FrameStore::shared())
+                store->tellFileUnreadable(file->path());
+            return std::nullopt;
+        };
+        std::optional<QByteArray> bytes = file->read(at, end);
+        if (!bytes)
+            return unreadable();
+        QBuffer in(&*bytes);
+        if (!in.open(QIODevice::ReadOnly))
+            return unreadable();
+        FrameNodes nodes = outline;
+        file_limits::DecodeBudget budget;
+        TileSource source;
+        source.allowed = file->version() >= DoodleFormat::kSharedTilesVersion;
+        source.base = at;
+        source.fileSize = file->size();
+        source.fetch = [&file](qint64 target, qint64 length) { return file->read(target, target + length); };
+        if (readPixelsOf(in, nodes, canvas, budget, &source))
+            return unreadable();
+        return nodes;
+    };
+}
+
+// The pixels of a list of layers: LAYR (and LMSK) per raster layer in list order, then the folders' masks.
+std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>& nodes, QSize canvas, file_limits::DecodeBudget& budget,
+                                      TileSource* source) {
+    std::unordered_map<LayerId, LayerNode*> byId;
+    std::vector<LayerNode*> rasters;
+    const auto walk = [&](auto&& self, std::vector<LayerNode>& list) -> void {
+        for (LayerNode& n : list) {
+            byId[n.props.id] = &n;
+            if (n.isFolder()) {
+                self(self, n.children);
+            } else {
+                n.pixels = TiledImage(canvas);
+                rasters.push_back(&n);
+            }
+        }
+    };
+    walk(walk, nodes);
+    for (LayerNode* layer : rasters) {
+        const qint64 payloadAt = (source ? source->base : 0) + device.pos() + kChunkHeadBytes;
+        auto chunk = readChunk(device);
+        if (!chunk)
+            return chunk.error();
+        if (!chunk.value().is(kLayerChunk))
+            return corrupt(QStringLiteral("(layer \"%1\" has no pixel data)").arg(layer->props.name));
+        if (auto done = readLayerChunk(chunk.value(), *layer, budget, source, payloadAt); !done)
+            return done.error();
+        if (layer->mask) {
+            auto maskChunk = readChunk(device);
+            if (!maskChunk)
+                return maskChunk.error();
+            if (!maskChunk.value().is(kMaskChunk))
+                return corrupt(QStringLiteral("(the mask of layer \"%1\" is missing)").arg(layer->props.name));
+            if (auto done = readMaskChunk(maskChunk.value(), *layer, canvas, budget); !done)
+                return done.error();
+        }
+    }
+    LayerNode holder;
+    holder.children = nodes;  // only to list the masked folders, in order
+    for (const LayerNode* f : maskedFolders(holder)) {
+        LayerNode& folder = *byId.at(f->props.id);
+        auto maskChunk = readChunk(device);
+        if (!maskChunk)
+            return maskChunk.error();
+        if (!maskChunk.value().is(kMaskChunk))
+            return corrupt(QStringLiteral("(the mask of folder \"%1\" is missing)").arg(folder.props.name));
+        if (auto done = readMaskChunk(maskChunk.value(), folder, canvas, budget); !done)
+            return done.error();
+    }
+    return std::nullopt;
+}
+
+// How many chunks a list of layers' pixels take (readPixelsOf): one LAYR a raster layer, one LMSK for each with a mask, one for
+// each masked folder.
+int pixelChunksOf(const std::vector<LayerNode>& nodes) {
+    int count = 0;
+    const auto walk = [&count](const auto& self, const std::vector<LayerNode>& list) -> void {
+        for (const LayerNode& n : list) {
+            count += n.isFolder() ? (n.mask ? 1 : 0) : (n.mask ? 2 : 1);
+            if (n.isFolder())
+                self(self, n.children);
+        }
+    };
+    walk(walk, nodes);
+    return count;
+}
+
+// A frame's pixel chunks stepped over (skipChunks): whether a LAYR among them lists any tile, and their CRCs.
+struct SkippedChunks {
+    bool drawn = false;
+    std::vector<std::uint32_t> crcs;
+};
+
+// Steps over `count` chunks without reading their payloads (a frame opened on demand), reading only their heads and CRCs.
+FileResult<SkippedChunks> skipChunks(QIODevice& device, int count) {
+    constexpr std::uint64_t kEmptyLayerPayload = 8;  // id and tile count, both 32-bit
+    SkippedChunks out;
+    for (int i = 0; i < count; ++i) {
+        auto head = readExact(device, std::uint64_t(kChunkHeadBytes));
+        if (!head)
+            return FileResult<SkippedChunks>::failure(head.error());
+        ByteReader h(head.value(), ByteOrder::Little);
+        const char* type = reinterpret_cast<const char*>(h.span(4));
+        const std::uint64_t length = h.u64();
+        if (length > kMaxChunk || !device.seek(device.pos() + qint64(length)))
+            return FileResult<SkippedChunks>::failure(corrupt(QStringLiteral("(chunk length)")));
+        auto crc = readExact(device, std::uint64_t(kChunkCrcBytes));
+        if (!crc)
+            return FileResult<SkippedChunks>::failure(crc.error());
+        out.crcs.push_back(ByteReader(crc.value(), ByteOrder::Little).u32());
+        out.drawn = out.drawn || (std::memcmp(type, kLayerChunk, 4) == 0 && length > kEmptyLayerPayload);
+    }
+    return out;
+}
+
+}
+
+namespace {
+
+// The header's version made `to` (kEightBitVersion, kSharedTilesVersion), the device left at its end.
+bool markVersion(QIODevice& device, std::uint32_t to) {
+    const qint64 end = device.pos();
+    ByteWriter version(ByteOrder::Little);
+    version.u32(to);
+    return device.seek(kVersionOffset) && writeAll(device, version.data().constData(), version.data().size()) && device.seek(end);
+}
+
+}
+
+void DoodleFormat::readFramesWaitingIn(const QString& path) {
+    readWaitingFrames(QFileInfo(path).absoluteFilePath());
+}
+
 bool DoodleFormat::recognizes(QIODevice& device) const {
     const QByteArray head = device.read(static_cast<qint64>(kMagic.size()));
     return head.size() == static_cast<qint64>(kMagic.size()) && isOurMagic(head.constData());
 }
 
-FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& device, const ExportOptions&) const {
+namespace {
+
+// Save and Save As of a frame unchanged since the file it was opened from or last saved to (storage item 1's reference): its pixel
+// chunks are copied from there, its tiles' blobs byte for byte, instead of read and packed again. Packing is most of a save's time
+// (a minute of 1080p video took about 90 s, every save). Nothing is copied that couldn't be verified: the file must still be as it
+// was (size and time, and every chunk whole with the CRC its reference recorded), of a version whose chunks this build writes, and
+// the frame must decode from those bytes as reading it would. Then its layer chunks are made as a fresh save makes them (a tile the
+// file has had points there, Codec::SameAs; the others keep their blob, or one packed again where the old one pointed at a tile this
+// file hasn't had), and its masks' as they were. Anything in doubt: the frame is packed as before.
+class FrameCopier {
+public:
+    FrameCopier(QSize canvas, WrittenTiles& shared, std::atomic<bool>& usedEightBit)
+        : m_canvas(canvas), m_shared(shared), m_usedEightBit(usedEightBit) {}
+
+    // The frame's chunks written at the device's place, copied; false with nothing written when anything is in doubt, or with
+    // `failed` set when the device couldn't be written.
+    bool copy(const FrameLayers& frame, QIODevice& device, bool& failed) {
+        const std::shared_ptr<const FrameFileRef> ref = frame.fileRef();
+        if (!ref || frame.damaged() || !copiable(ref->file->version()))
+            return false;
+        const std::optional<QByteArray> bytes = ref->file->read(ref->at, ref->end);  // nothing if the file has changed
+        if (!bytes)
+            return false;
+        const std::optional<std::vector<RawChunk>> chunks = verifiedChunks(*ref, *bytes);
+        if (!chunks)
+            return false;
+        std::optional<FrameNodes> nodes = decoded(frame, *ref, *bytes);
+        if (!nodes)
+            return false;
+        std::optional<std::vector<QByteArray>> payloads = remade(*chunks, *nodes, device.pos());
+        if (!payloads)
+            return false;
+        for (std::size_t i = 0; i < chunks->size(); ++i)
+            if (!writeChunk(device, (*chunks)[i].type.data(), (*payloads)[i])) {
+                failed = true;
+                return false;
+            }
+        for (const auto& [sum, blob] : m_pending)
+            m_shared.bySum.emplace(sum, blob);
+        m_shared.used = m_shared.used || m_pendingShared;
+        if (m_pendingEightBit)
+            m_usedEightBit = true;
+        return true;
+    }
+
+private:
+    struct RawChunk {
+        std::array<char, 5> type{};  // with its terminating zero, for writeChunk
+        QByteArray payload;
+    };
+
+    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the two after it.
+    static bool copiable(std::uint32_t version) {
+        return version == DoodleFormat::kAnimationVersion || version == DoodleFormat::kEightBitVersion ||
+               version == DoodleFormat::kSharedTilesVersion;
+    }
+
+    // The frame's chunks from its bytes: each whole, a layer's or a mask's, its CRC right and the one its reference recorded.
+    static std::optional<std::vector<RawChunk>> verifiedChunks(const FrameFileRef& ref, const QByteArray& bytes) {
+        std::vector<RawChunk> chunks;
+        ByteReader r(bytes, ByteOrder::Little);
+        while (!r.atEnd()) {
+            if (chunks.size() >= ref.crcs.size() || r.remaining() < std::size_t(kChunkHeadBytes + kChunkCrcBytes))
+                return std::nullopt;
+            RawChunk chunk;
+            std::memcpy(chunk.type.data(), r.span(4), 4);
+            const std::uint64_t length = r.u64();
+            if (length > kMaxChunk || length + std::uint64_t(kChunkCrcBytes) > r.remaining())
+                return std::nullopt;
+            chunk.payload = QByteArray(reinterpret_cast<const char*>(r.span(std::size_t(length))), qsizetype(length));
+            const std::uint32_t crc = r.u32();
+            const bool known = std::memcmp(chunk.type.data(), kLayerChunk, 4) == 0 || std::memcmp(chunk.type.data(), kMaskChunk, 4) == 0;
+            if (!r.ok() || !known || crc != chunkCrc(chunk.type.data(), chunk.payload) || crc != ref.crcs[chunks.size()])
+                return std::nullopt;
+            chunks.push_back(std::move(chunk));
+        }
+        if (chunks.size() != ref.crcs.size())
+            return std::nullopt;
+        return chunks;
+    }
+
+    // The frame's layers decoded from its bytes as reading it from the file would (loaderOf), every byte used.
+    std::optional<FrameNodes> decoded(const FrameLayers& frame, const FrameFileRef& ref, const QByteArray& bytes) const {
+        QByteArray copy = bytes;
+        QBuffer in(&copy);
+        const FrameLease outline = frame.outline();
+        if (!outline || !in.open(QIODevice::ReadOnly))
+            return std::nullopt;
+        FrameNodes nodes = *outline;
+        file_limits::DecodeBudget budget;
+        TileSource source;
+        source.allowed = ref.file->version() >= DoodleFormat::kSharedTilesVersion;
+        source.base = ref.at;
+        source.fileSize = ref.file->size();
+        const std::shared_ptr<SavedFile> file = ref.file;
+        source.fetch = [file](qint64 target, qint64 length) { return file->read(target, target + length); };
+        if (readPixelsOf(in, nodes, m_canvas, budget, &source) || !in.atEnd())
+            return std::nullopt;
+        return nodes;
+    }
+
+    // The chunks' payloads for the new file, the first at `at`: a layer's remade from its decoded tiles, a mask's as it was.
+    std::optional<std::vector<QByteArray>> remade(const std::vector<RawChunk>& chunks, const FrameNodes& nodes, qint64 at) {
+        std::unordered_map<LayerId, const LayerNode*> byId;
+        const auto walk = [&byId](const auto& self, const std::vector<LayerNode>& list) -> void {
+            for (const LayerNode& n : list) {
+                byId[n.props.id] = &n;
+                self(self, n.children);
+            }
+        };
+        walk(walk, nodes);
+        m_pending.clear();
+        m_pendingShared = false;
+        m_pendingEightBit = false;
+        std::vector<QByteArray> payloads;
+        for (const RawChunk& chunk : chunks) {
+            const qint64 payloadAt = at + kChunkHeadBytes;
+            if (std::memcmp(chunk.type.data(), kLayerChunk, 4) == 0) {
+                std::optional<QByteArray> payload = remadeLayer(chunk.payload, byId, payloadAt);
+                if (!payload)
+                    return std::nullopt;
+                payloads.push_back(std::move(*payload));
+            } else {
+                payloads.push_back(chunk.payload);
+            }
+            at = payloadAt + qint64(payloads.back().size()) + kChunkCrcBytes;
+        }
+        return payloads;
+    }
+
+    // A LAYR payload as layerPayload would make it of the decoded layer, its whole blobs taken from the old payload.
+    std::optional<QByteArray> remadeLayer(const QByteArray& old, const std::unordered_map<LayerId, const LayerNode*>& byId,
+                                          qint64 payloadAt) {
+        ByteReader r(old, ByteOrder::Little);
+        const LayerId id(r.u32());
+        const std::uint32_t count = r.u32();
+        const auto layer = byId.find(id);
+        if (!r.ok() || layer == byId.end())
+            return std::nullopt;
+        struct Record {
+            int tx, ty;
+            const Tile* tile;
+            QByteArray blob;
+        };
+        std::vector<Record> records;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const int tx = r.i32();
+            const int ty = r.i32();
+            const std::uint32_t length = r.u32();
+            const std::uint8_t* blob = r.span(length);
+            if (!r.ok())
+                return std::nullopt;
+            if (const Tile* tile = layer->second->pixels.tile(tx, ty))  // an all-zero tile is left out, as a fresh save leaves it
+                records.push_back({tx, ty, tile, QByteArray(reinterpret_cast<const char*>(blob), qsizetype(length))});
+        }
+        std::vector<TileSum> sums(records.size());
+        parallelForGivingWay(int(records.size()), [&](int i) { sums[std::size_t(i)] = sumOf(*records[std::size_t(i)].tile); });
+        ByteWriter w(ByteOrder::Little);
+        w.u32(id.value());
+        w.u32(std::uint32_t(records.size()));
+        for (std::size_t i = 0; i < records.size(); ++i) {
+            QByteArray& blob = records[i].blob;
+            if (blob.isEmpty())
+                return std::nullopt;
+            const bool pointed = static_cast<Codec>(blob[0]) == Codec::SameAs;
+            const WrittenTiles::Blob* first = had(sums[i]);
+            if (first && qsizetype(first->length) - kSameAsBytes >= kLeastSharedSaving) {
+                blob = sameAsBlob(*first);
+                m_pendingShared = true;
+            } else if (pointed) {  // its target isn't in this file: its pixels packed alone, as a fresh save would
+                std::atomic<bool> eightBit{false};
+                blob = tileBlob(*records[i].tile, true, eightBit);
+                m_pendingEightBit = m_pendingEightBit || eightBit;
+            }
+            m_pendingEightBit = m_pendingEightBit || static_cast<Codec>(blob[0]) == Codec::EightBitPlanes;
+            w.i32(records[i].tx);
+            w.i32(records[i].ty);
+            w.u32(std::uint32_t(blob.size()));
+            if (!first)
+                m_pending.emplace(sums[i], WrittenTiles::Blob{payloadAt + qint64(w.size()), std::uint32_t(blob.size())});
+            w.bytes(blob);
+        }
+        return w.take();
+    }
+
+    // Where the new file holds a tile with these pixels, if it does: written before, or earlier in this frame.
+    const WrittenTiles::Blob* had(const TileSum& sum) const {
+        if (const auto found = m_shared.bySum.find(sum); found != m_shared.bySum.end())
+            return &found->second;
+        const auto pending = m_pending.find(sum);
+        return pending != m_pending.end() ? &pending->second : nullptr;
+    }
+
+    QSize m_canvas;
+    WrittenTiles& m_shared;
+    std::atomic<bool>& m_usedEightBit;
+    std::unordered_map<TileSum, WrittenTiles::Blob, TileSumHash> m_pending;  // this frame's whole blobs, until it is written
+    bool m_pendingShared = false;
+    bool m_pendingEightBit = false;
+};
+
+// `references`: a recovery copy, whose frames that are in a saved file still as it was are written as references into it
+// (kFrameRefChunk), not as their pixels.
+FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::vector<WrittenFrame>* written, bool references) {
+    // A track ended at the playhead is written with its last frame in the stack, as files always have had them.
+    std::optional<DocumentContent> loaded;
+    if (animation_ops::hasEndedTracks(given.state)) {
+        loaded = given;
+        loaded->state = animation_ops::withEndedTracksLoaded(given.state);
+    }
+    const DocumentContent& content = loaded ? *loaded : given;
     const FileError failed{FileError::Kind::CannotWrite, device.errorString()};
+    // Saving over a file frames are read from: where it isn't held open (Windows), they are read first, as it is replaced
+    // (QSaveFile names its target), but for those Save and Save As write now. A held file stays readable after it is replaced.
+    if (const auto* target = qobject_cast<const QFileDevice*>(&device);
+        !DoodleFormat::kHoldsSavedFiles && target && !target->fileName().isEmpty()) {
+        std::unordered_set<const FrameLayers*> writing;
+        if (written)
+            for (const AnimationTrack& track : content.state.animation.tracks)
+                for (const AnimationFrame& frame : track.frames)
+                    if (frame.layers)
+                        writing.insert(frame.layers.get());
+        readWaitingFrames(QFileInfo(target->fileName()).absoluteFilePath(), writing);
+    }
     ByteWriter head(ByteOrder::Little);
     head.bytes(reinterpret_cast<const char*>(kMagic.data()), kMagic.size());
     const Animation& animation = content.state.animation;
-    head.u32(hasAnimation(animation) ? kAnimationVersion : kVersion);
+    head.u32(hasAnimation(animation) ? DoodleFormat::kAnimationVersion : DoodleFormat::kVersion);
     const bool recording = content.timelapse && !content.timelapse->isEmpty();
     // Nothing is written that the reader would refuse: the file would save, then not open.
     if (const int layers = layersIn(content); layers > kMaxLayers)
         return FileResult<>::failure(
             {FileError::Kind::TooLarge, QStringLiteral("(%1 layers and folders; a file holds at most %2)").arg(layers).arg(kMaxLayers)});
-    if (!writeAll(device, head.data().constData(), head.data().size()) || !writeChunk(device, kManifestChunk, manifest(content)))
+    // A recovery copy's frame references, and the files they point into, listed in its manifest.
+    std::map<const FrameLayers*, std::pair<int, std::shared_ptr<const FrameFileRef>>> refs;
+    QJsonArray referencedFiles;
+    if (references) {
+        std::map<const SavedFile*, int> fileIndex;
+        // Each file as a restore will find it, by its path: a held file may have been moved, deleted or saved over since (its old
+        // version kept readable for the frames still pointing into it), and then a reference would bring nothing back.
+        std::map<const SavedFile*, std::shared_ptr<SavedFile>> byPath;
+        const auto atItsPath = [&byPath](const SavedFile& held) {
+            const auto [it, added] = byPath.emplace(&held, nullptr);
+            if (added) {
+                std::shared_ptr<SavedFile> now = SavedFile::open(held.path());
+                it->second = now && now->size() == held.size() && now->modified() == held.modified() ? now : nullptr;
+            }
+            return it->second;
+        };
+        for (const AnimationTrack& track : animation.tracks)
+            for (const AnimationFrame& frame : track.frames) {
+                std::shared_ptr<const FrameFileRef> ref = frame.layers ? frame.layers->fileRef() : nullptr;
+                if (!ref || frame.layers->damaged())
+                    continue;  // its pixels are written: no file to point at
+                const std::shared_ptr<SavedFile> found = atItsPath(*ref->file);
+                if (!found || found->chunkCrcs(ref->at, ref->end) != ref->crcs)
+                    continue;  // nor if the file at its path isn't the one the frame is in
+                const auto [it, added] = fileIndex.emplace(ref->file.get(), int(fileIndex.size()));
+                if (added) {
+                    QJsonObject f;
+                    f[QLatin1String("path")] = ref->file->path();
+                    f[QLatin1String("size")] = static_cast<qint64>(ref->file->size());
+                    f[QLatin1String("modified")] = ref->file->modified().toMSecsSinceEpoch();
+                    referencedFiles.append(f);
+                }
+                refs[frame.layers.get()] = {it->second, std::move(ref)};
+            }
+    }
+    if (!writeAll(device, head.data().constData(), head.data().size()) ||
+        !writeChunk(device, kManifestChunk, manifest(content, referencedFiles)))
         return FileResult<>::failure(failed);
     std::optional<FileError> refused;
+    // An animation's 8-bit tiles take the smaller codec, and the header says kEightBitVersion once any did: written over at the
+    // end, so a device that can't go back (a pipe) writes them as before.
+    const bool eightBitAllowed = hasAnimation(animation) && !device.isSequential();
+    std::atomic<bool> usedEightBit{false};
+    // And a tile whose pixels were written before points there (Codec::SameAs), under the same conditions: kSharedTilesVersion.
+    WrittenTiles sharedTiles;
+    WrittenTiles* const shared = eightBitAllowed ? &sharedTiles : nullptr;
+    // Save and Save As copy unchanged frames from their file (FrameCopier); exports and recovery copies pack every frame, as before.
+    std::optional<FrameCopier> copier;
+    if (written && shared)
+        copier.emplace(content.size(), sharedTiles, usedEightBit);
     const auto writePixels = [&](const LayerNode& root) {
         std::vector<const LayerNode*> rasters;
         collectRastersPreorder(root, rasters);
         for (const LayerNode* layer : rasters) {
-            const QByteArray payload = layerPayload(*layer);
+            const QByteArray payload = layerPayload(*layer, eightBitAllowed, usedEightBit, shared, device.pos() + kChunkHeadBytes);
             if (std::uint64_t(payload.size()) > kMaxChunk) {
                 refused = FileError{FileError::Kind::TooLarge, QStringLiteral("(layer \"%1\")").arg(layer->props.name)};
                 return false;
@@ -1174,14 +2098,54 @@ FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& devi
     };
     if (!writePixels(content.state.layers.root()))
         return FileResult<>::failure(refused.value_or(failed));
-    for (const AnimationTrack& track : animation.tracks) {
-        for (const AnimationFrame& frame : track.frames) {
-            LayerNode holder;
-            holder.children = frame.layers;
-            if (!writePixels(holder))
+    const auto writeHeld = [&](const std::vector<LayerNode>& layers) {
+        LayerNode holder;
+        holder.children = layers;
+        return writePixels(holder);
+    };
+    for (const AnimationTrack& track : animation.tracks)
+        for (std::size_t f = 0; f < track.frames.size(); ++f) {
+            const FrameHandle& held = track.frames[f].layers;
+            if (!held)
+                continue;
+            if (const auto ref = refs.find(held.get()); ref != refs.end()) {
+                const FrameFileRef& r = *ref->second.second;
+                ByteWriter w(ByteOrder::Little);
+                w.u32(static_cast<std::uint32_t>(ref->second.first));
+                w.u64(static_cast<std::uint64_t>(r.at));
+                w.u64(static_cast<std::uint64_t>(r.end));
+                w.u8(held->hasDrawing() ? 1 : 0);
+                w.u32(static_cast<std::uint32_t>(r.crcs.size()));
+                for (const std::uint32_t crc : r.crcs)
+                    w.u32(crc);
+                if (!writeChunk(device, kFrameRefChunk, w.take()))
+                    return FileResult<>::failure(failed);
+                continue;
+            }
+            if (copier) {
+                const qint64 at = device.pos();
+                bool writeFailed = false;
+                if (copier->copy(*held, device, writeFailed)) {
+                    written->push_back({held, at, device.pos()});
+                    continue;
+                }
+                if (writeFailed)
+                    return FileResult<>::failure(failed);
+            }
+            const FrameLease nodes = held->read();  // one frame's layers in memory at a time
+            if (const std::shared_ptr<FrameStore> store = FrameStore::shared())
+                store->waitForJobsAtMost(FrameStore::kJobsAhead);  // read no faster than the store packs
+            // Never written as if its lost tiles were blank: the file being saved over keeps what it had (QSaveFile).
+            if (held->damaged())
+                return FileResult<>::failure(
+                    {FileError::Kind::CannotWrite,
+                     QStringLiteral("(frame %1 of track \"%2\" could not be read back from the animation frames' files)").arg(f + 1).arg(track.name)});
+            const qint64 at = device.pos();
+            if (!writeHeld(*nodes))
                 return FileResult<>::failure(refused.value_or(failed));
+            if (written)
+                written->push_back({held, at, device.pos()});
         }
-    }
     if (content.state.selection && !writeChunk(device, kSelectionChunk, coveragePayload(*content.state.selection)))
         return FileResult<>::failure(failed);
     for (const SoundClip& clip : animation.sounds) {
@@ -1196,10 +2160,129 @@ FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& devi
         return FileResult<>::failure(failed);
     if (!writeChunk(device, kEndChunk, {}))
         return FileResult<>::failure(failed);
+    if (sharedTiles.used ? !markVersion(device, DoodleFormat::kSharedTilesVersion)
+                         : usedEightBit && !markVersion(device, DoodleFormat::kEightBitVersion))
+        return FileResult<>::failure(failed);
     return {};
 }
 
+}
+
+FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& device, const ExportOptions&) const {
+    return writeCanvas(content, device, nullptr, false);
+}
+
+FileResult<> DoodleFormat::writeRecoveryCopy(const DocumentContent& content, const QString& path) {
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
+    if (auto done = writeCanvas(content, file, nullptr, true); !done) {
+        file.cancelWriting();
+        return done;
+    }
+    if (!file.commit())
+        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
+    return {};
+}
+
+std::size_t DoodleFormat::animationTileBytes(const Tile& tile) {
+    std::atomic<bool> usedEightBit{false};
+    return std::size_t(tileBlob(tile, true, usedEightBit).size());
+}
+
+FileResult<> DoodleFormat::saveKeepingFrames(const DocumentContent& content, const QString& path) {
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
+    std::vector<WrittenFrame> written;
+    if (auto done = writeCanvas(content, file, &written, false); !done) {
+        file.cancelWriting();
+        return done;
+    }
+    if (!file.commit())
+        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
+    if (written.empty() || !FrameStore::shared())
+        return {};
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+    const std::shared_ptr<SavedFile> saved = SavedFile::open(absolute);
+    if (!saved)
+        return {};  // saved, but not readable again: the frames keep the copies they have
+    for (const WrittenFrame& w : written) {
+        std::optional<std::vector<std::uint32_t>> crcs = saved->chunkCrcs(w.at, w.end);
+        auto ref = crcs ? std::make_shared<FrameFileRef>(FrameFileRef{saved, w.at, w.end, std::move(*crcs)}) : nullptr;
+        w.handle->keepIn(loaderOf(saved, w.at, w.end, content.size()), std::move(ref));
+        noteWaiting(absolute, w.handle);
+    }
+    if constexpr (kHoldsSavedFiles)
+        releaseReplaced(absolute, saved);
+    return {};
+}
+
+
+namespace {
+
+// A recovery copy's frame reference (kFrameRefChunk): where in which listed file, and whether the file is still the one pointed at.
+struct PointedFrame {
+    int fileIndex = 0;
+    bool drawn = false;
+    std::optional<FrameFileRef> ref;  // none: the file is gone, or not as it was
+};
+
+FileResult<PointedFrame> readFrameRef(const Chunk& chunk, const std::vector<Manifest::ReferencedFile>& files,
+                                      std::vector<std::optional<std::shared_ptr<SavedFile>>>& opened) {
+    using R = FileResult<PointedFrame>;
+    constexpr qsizetype kFixedBytes = 4 + 8 + 8 + 1 + 4;  // index, at, end, drawn, CRC count
+    constexpr qsizetype kCrcBytes = 4;
+    const QByteArray& payload = chunk.payload;
+    if (payload.size() < kFixedBytes)
+        return R::failure(corrupt(QStringLiteral("(frame reference)")));
+    ByteReader r(payload, ByteOrder::Little);
+    PointedFrame out;
+    const std::uint32_t index = r.u32();
+    const auto at = static_cast<qint64>(r.u64());
+    const auto end = static_cast<qint64>(r.u64());
+    out.drawn = r.u8() != 0;
+    const std::uint32_t count = r.u32();
+    if (index >= files.size() || at < 0 || end < at || payload.size() != kFixedBytes + qsizetype(count) * kCrcBytes)
+        return R::failure(corrupt(QStringLiteral("(frame reference)")));
+    out.fileIndex = int(index);
+    std::vector<std::uint32_t> crcs(count);
+    for (std::uint32_t& crc : crcs)
+        crc = r.u32();
+    std::optional<std::shared_ptr<SavedFile>>& file = opened[index];
+    if (!file) {
+        const Manifest::ReferencedFile& listed = files[index];
+        std::shared_ptr<SavedFile> now = SavedFile::open(listed.path);
+        file = now && now->size() == listed.size && now->modified().toMSecsSinceEpoch() == listed.modified ? now : nullptr;
+    }
+    if (*file && (*file)->chunkCrcs(at, end) == crcs)
+        out.ref = FrameFileRef{*file, at, end, std::move(crcs)};
+    return out;
+}
+
+// Each raster layer's pixels made empty at the canvas's size, as a frame with nothing drawn has them.
+void blankPixels(std::vector<LayerNode>& nodes, QSize canvas) {
+    for (LayerNode& n : nodes) {
+        if (!n.isFolder())
+            n.pixels = TiledImage(canvas);
+        blankPixels(n.children, canvas);
+    }
+}
+
+}
+
 FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
+    return readCanvas(device, false);
+}
+
+FileResult<LoadedDocument> DoodleFormat::loadRecoveryCopy(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return FileResult<LoadedDocument>::failure({FileError::Kind::CannotOpen, file.errorString()});
+    return DoodleFormat().readCanvas(file, true);
+}
+
+FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool references) const {
     using R = FileResult<LoadedDocument>;
     auto head = readExact(device, kHeaderSize);
     if (!head) {
@@ -1210,7 +2293,8 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
     if (!isOurMagic(reinterpret_cast<const char*>(h.span(kMagic.size()))))
         return R::failure(FileError{FileError::Kind::NotADoodleFile, {}});
     const std::uint32_t version = h.u32();
-    if (version != kVersion && version != kAnimationVersion && version != kOneTrackVersion && version != kFramesTracksVersion)
+    if (version != kVersion && version != kAnimationVersion && version != kTrackSharedVersion && version != kOneTrackVersion &&
+        version != kFramesTracksVersion && version != kEightBitVersion && version != kSharedTilesVersion)
         return R::failure(FileError{FileError::Kind::UnsupportedVersion, QStringLiteral("(file version %1)").arg(version)});
 
     auto first = readChunk(device);
@@ -1225,60 +2309,83 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
     DocumentContent& content = description.content;
 
     file_limits::DecodeBudget budget;  // every layer's pixels and mask, the canvas's and the frames', and the selection together
-    // The pixels of a list of layers: LAYR (and LMSK) per raster layer in list order, then the folders' masks.
-    const auto readPixels = [&](std::vector<LayerNode>& nodes) -> std::optional<FileError> {
-        std::unordered_map<LayerId, LayerNode*> byId;
-        std::vector<LayerNode*> rasters;
-        const auto walk = [&](auto&& self, std::vector<LayerNode>& list) -> void {
-            for (LayerNode& n : list) {
-                byId[n.props.id] = &n;
-                if (n.isFolder()) {
-                    self(self, n.children);
-                } else {
-                    n.pixels = TiledImage(content.size());
-                    rasters.push_back(&n);
-                }
-            }
+    TileSource tiles;
+    tiles.allowed = version >= kSharedTilesVersion;
+    tiles.fileSize = device.isSequential() ? std::numeric_limits<qint64>::max() : device.size();
+    if (!device.isSequential())  // a blob in a frame left in the file (opened on demand) is read from there
+        tiles.fetch = [&device](qint64 at, qint64 length) -> std::optional<QByteArray> {
+            const qint64 back = device.pos();
+            const bool sought = device.seek(at);
+            QByteArray bytes = sought ? device.read(length) : QByteArray();
+            if (!device.seek(back) || !sought)
+                return std::nullopt;
+            return bytes;
         };
-        walk(walk, nodes);
-        for (LayerNode* layer : rasters) {
-            auto chunk = readChunk(device);
-            if (!chunk)
-                return chunk.error();
-            if (!chunk.value().is(kLayerChunk))
-                return corrupt(QStringLiteral("(layer \"%1\" has no pixel data)").arg(layer->props.name));
-            if (auto done = readLayerChunk(chunk.value(), *layer, budget); !done)
-                return done.error();
-            if (layer->mask) {
-                auto maskChunk = readChunk(device);
-                if (!maskChunk)
-                    return maskChunk.error();
-                if (!maskChunk.value().is(kMaskChunk))
-                    return corrupt(QStringLiteral("(the mask of layer \"%1\" is missing)").arg(layer->props.name));
-                if (auto done = readMaskChunk(maskChunk.value(), *layer, content.size(), budget); !done)
-                    return done.error();
-            }
-        }
-        LayerNode holder;
-        holder.children = nodes;  // only to list the masked folders, in order
-        for (const LayerNode* f : maskedFolders(holder)) {
-            LayerNode& folder = *byId.at(f->props.id);
-            auto maskChunk = readChunk(device);
-            if (!maskChunk)
-                return maskChunk.error();
-            if (!maskChunk.value().is(kMaskChunk))
-                return corrupt(QStringLiteral("(the mask of folder \"%1\" is missing)").arg(folder.props.name));
-            if (auto done = readMaskChunk(maskChunk.value(), folder, content.size(), budget); !done)
-                return done.error();
-        }
-        return std::nullopt;
-    };
+    const auto readPixels = [&](std::vector<LayerNode>& nodes) { return readPixelsOf(device, nodes, content.size(), budget, &tiles); };
     if (auto failed = readPixels(content.state.layers.root().children))
         return R::failure(*failed);
-    for (AnimationTrack& track : content.state.animation.tracks)
-        for (AnimationFrame& frame : track.frames)
-            if (auto failed = readPixels(frame.layers))
+    Animation& animation = content.state.animation;
+    const std::shared_ptr<FrameStore> store = FrameStore::shared();
+    const std::shared_ptr<SavedFile> file = store ? savedFileOf(device) : nullptr;
+    // A recovery copy's referenced files, opened when first pointed into (null: not as they were); and the frames each can't give.
+    std::vector<std::optional<std::shared_ptr<SavedFile>>> referenced(description.referencedFiles.size());
+    std::vector<int> unrecovered(description.referencedFiles.size(), 0);
+    for (std::size_t i = 0; i < animation.tracks.size(); ++i) {
+        AnimationTrack& track = animation.tracks[i];
+        for (AnimationFrame& frame : track.frames) {
+            if (!frame.layers)
+                continue;
+            FrameNodes nodes = *frame.layers->read();
+            if (device.peek(4) == QByteArray(kFrameRefChunk, 4)) {
+                // Only a recovery copy may point into other files: an ordinary file doing it is refused, never followed.
+                if (!references)
+                    return R::failure(corrupt(QStringLiteral("(a frame reference outside a recovery copy)")));
+                auto chunk = readChunk(device);
+                if (!chunk)
+                    return R::failure(chunk.error());
+                auto read = readFrameRef(chunk.value(), description.referencedFiles, referenced);
+                if (!read)
+                    return R::failure(read.error());
+                PointedFrame pointed = read.value();
+                if (pointed.ref) {
+                    const std::shared_ptr<SavedFile> from = pointed.ref->file;
+                    const qint64 at = pointed.ref->at, end = pointed.ref->end;
+                    frame.layers = FrameLayers::fromFile(std::move(nodes), pointed.drawn, loaderOf(from, at, end, content.size()),
+                                                         std::make_shared<FrameFileRef>(std::move(*pointed.ref)));
+                    noteWaiting(from->path(), frame.layers);
+                } else {
+                    // Its file isn't as it was: the frame comes back blank, so the canvas can still be saved; the notes say so.
+                    ++unrecovered[pointed.fileIndex];
+                    blankPixels(nodes, content.size());
+                    frame.layers = FrameLayers::make(std::move(nodes));
+                }
+                continue;
+            }
+            if (file) {
+                // Opened on demand: its pixels stay in the file until first needed (frames-off-memory design, part 6).
+                const qint64 at = device.pos();
+                FileResult<SkippedChunks> skipped = skipChunks(device, pixelChunksOf(nodes));
+                if (!skipped)
+                    return R::failure(skipped.error());
+                const qint64 end = device.pos();
+                auto ref = std::make_shared<FrameFileRef>(FrameFileRef{file, at, end, std::move(skipped.value().crcs)});
+                frame.layers = FrameLayers::fromFile(std::move(nodes), skipped.value().drawn, loaderOf(file, at, end, content.size()),
+                                                     std::move(ref));
+                noteWaiting(file->path(), frame.layers);
+                continue;
+            }
+            if (auto failed = readPixels(nodes))
                 return R::failure(*failed);
+            frame.layers = FrameLayers::make(std::move(nodes));
+            if (store)
+                store->waitForJobsAtMost(FrameStore::kJobsAhead);  // read no faster than the store packs
+        }
+        if (i < description.heldShared.size()) {
+            if (auto failed = readPixels(description.heldShared[i]))
+                return R::failure(*failed);
+            keepHeldShared(track, animation.beat, description.heldShared[i]);
+        }
+    }
     if (description.hasSelection) {
         auto chunk = readChunk(device);
         if (!chunk)
@@ -1321,6 +2428,13 @@ FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
     char extra;
     if (device.read(&extra, 1) > 0)
         return R::failure(corrupt(QStringLiteral("(data after the end of the file)")));
+    for (std::size_t f = 0; f < unrecovered.size(); ++f)
+        if (unrecovered[f] > 0)
+            notes << QCoreApplication::translate("DoodleFormat",
+                                                 "%n frame(s) couldn't be recovered from “%1”: it was moved, changed or deleted since. "
+                                                 "They are left blank.",
+                                                 nullptr, unrecovered[f])
+                         .arg(QDir::toNativeSeparators(description.referencedFiles[f].path));
     animation_ops::normalize(content.state);  // a version 20 file's layers join its only track
     return LoadedDocument{std::move(content), notes};
 }

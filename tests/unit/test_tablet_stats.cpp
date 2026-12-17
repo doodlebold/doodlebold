@@ -43,3 +43,19 @@ TEST(TabletStats, ProximitySignalOnlyOnChange) {
     EXPECT_EQ(changes, 2);
     EXPECT_FALSE(stats.inProximity());
 }
+
+// The pen that last came near is kept when it leaves and when the mouse moves: Options › Pen Tablet shows its tablet.
+TEST(TabletStats, LastTabletIsThePenThatLastCameNear) {
+    TabletStats stats;
+    EXPECT_TRUE(stats.lastTablet().name.isEmpty());
+    InputDeviceInfo pen;
+    pen.name = QStringLiteral("Test Pen");
+    pen.type = QStringLiteral("Stylus");
+    stats.setProximity(true, pen);
+    stats.setProximity(false, {});
+    InputDeviceInfo mouse;
+    mouse.name = QStringLiteral("core pointer");
+    stats.record({}, mouse);
+    EXPECT_EQ(stats.lastTablet().name, QStringLiteral("Test Pen"));
+    EXPECT_EQ(stats.lastDevice().name, QStringLiteral("core pointer"));
+}

@@ -44,7 +44,7 @@ TEST(SelectionOutline, EmptyMaskHasNoOutline) {
     EXPECT_TRUE(outline(SelectionMask(kCanvas)).isEmpty());
 }
 
-TEST(SelectionOutline, RectangleIsFourLinesOnTheOutermostPixelRing) {
+TEST(SelectionOutline, RectIsFourLines) {
     const SelectionMask m = marquee(kCanvas, QPoint(10, 20), QPoint(29, 39));
     const std::vector<QLine> l = lines(outline(m));
     ASSERT_EQ(l.size(), 4u);

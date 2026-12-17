@@ -16,7 +16,7 @@ links::SystemFacts facts() {
 
 }
 
-TEST(ProjectLinks, BugReportOpensANewIssueOnTheBugTemplate) {
+TEST(ProjectLinks, BugReportUsesTemplate) {
     const QUrl url = links::bugReportUrl(facts());
     EXPECT_EQ(url.scheme(), QStringLiteral("https"));
     EXPECT_EQ(url.host(), QStringLiteral("github.com"));
@@ -25,7 +25,7 @@ TEST(ProjectLinks, BugReportOpensANewIssueOnTheBugTemplate) {
     EXPECT_TRUE(url.toString().startsWith(links::issuesUrl().toString() + QStringLiteral("/new?")));
 }
 
-TEST(ProjectLinks, BugReportFillsTheTemplatesFieldsByTheirIds) {
+TEST(ProjectLinks, BugReportFillsFields) {
     const QUrlQuery query(links::bugReportUrl(facts()));
     EXPECT_EQ(query.queryItemValue(QStringLiteral("version")), QStringLiteral("1.2.3"));
     EXPECT_EQ(query.queryItemValue(QStringLiteral("system"), QUrl::FullyDecoded),
@@ -49,7 +49,7 @@ TEST(ProjectLinks, BugReportLeavesOutWhatIsUnknown) {
     EXPECT_FALSE(url.contains(QStringLiteral("tablet=")));
 }
 
-TEST(ProjectLinks, SystemFactsNameTheVersionTheSystemAndQt) {
+TEST(ProjectLinks, SystemFactsNameVersions) {
     const links::SystemFacts f = links::systemFacts();
     EXPECT_EQ(f.version, QCoreApplication::applicationVersion());
     EXPECT_TRUE(f.system.contains(QStringLiteral("Qt ") + QString::fromLatin1(qVersion())));

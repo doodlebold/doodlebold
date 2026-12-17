@@ -23,6 +23,8 @@ public:
     explicit KeyCaptureEdit(QWidget* parent = nullptr, bool plainOnly = false);
 
     bool listening() const { return m_listening; }
+    // Takes the focus and listens at once, as a click into it does.
+    void listen();
 
 signals:
     void captured(const QKeySequence& key);
@@ -58,6 +60,8 @@ public:
 
     // Choose a row by id, as a click does (tests and the dialog's first look).
     void selectRow(const QString& id);
+    // A tool's Key Shortcut…: the search cleared, the row chosen and scrolled to, and the Key field listening.
+    void listenAt(const QString& id);
     QString note() const;
 
 private:

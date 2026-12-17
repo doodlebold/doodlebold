@@ -44,12 +44,17 @@ public:
     void newDocumentFromPicture(QImage picture);
     void open();
     bool openFile(const QString& path);
+    // Each, asked for during a stroke, starts when the pen lifts (waitForStroke).
     bool save(Document* doc);
     bool saveAs(Document* doc);
     bool exportAs(Document* doc, const DocumentFormat& format);
 
     static CanvasPresetList savedPresets();
     static void savePresets(const CanvasPresetList& presets);
+
+    // What opens a GIF of more than one picture as an animation (New from File on it); false if it didn't. Unset, it opens as a
+    // picture.
+    void setAnimationOpener(std::function<bool(const QString& path)> open) { m_openAnimation = std::move(open); }
 
     QStringList recentFiles() const;
     void clearRecent();
@@ -81,6 +86,7 @@ protected:
 
 private:
     void rememberOptions(Document* doc, const ExportOptions& options);
+    bool waitForStroke(Document* doc);
     bool write(Document* doc, const QString& path, const DocumentFormat& format, const ExportOptions& options, bool saving);
     void addRecent(const QString& path);
     QString lastDirectory() const;
@@ -91,6 +97,7 @@ private:
     QWidget* m_parent;
     QHash<const Document*, ExportOptions> m_options;
     int m_newCanvasCounter = 1;
+    std::function<bool(const QString&)> m_openAnimation;
 };
 
 }

@@ -3,16 +3,23 @@
 #include "core/animation/AnimationOps.h"
 #include "core/animation/AnimationVideo.h"
 #include "core/document/Document.h"
+#include "core/util/CanvasIdle.h"
 #include "ui/Theme.h"
 #include "ui/animation/TimeRuler.h"
 #include "ui/animation/TrackLabels.h"
 #include "ui/tools/SelectionOverlay.h"
 
 #include <QApplication>
+#include <QPlainTextEdit>
+#include <QTextEdit>
+#include <QLineEdit>
+#include <QAbstractSpinBox>
 #include <QContextMenuEvent>
 #include <QDialog>
+#include <QIcon>
 #include <QDateTime>
 #include <QKeyEvent>
+#include <QMenuBar>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -27,25 +34,24 @@ namespace {
 
 using Theme::Token;
 
-constexpr int kVideoPicturesPerTurn = 4;
 constexpr double kHiddenOpacity = 0.35;
 // The frames' outlines, px: the current frame's, a selected frame's, and a frame its track shows at the playhead. The
 // redesign asked for stronger selection borders: they were 2, 1 and 1, and a selected frame looked like any other.
-constexpr double kCurrentBorder = 3.0;  // kept at 3's request above, a step past Theme::kBorderStrong (component metric)
-constexpr double kSelectedBorder = Theme::kBorderStrong;
-constexpr double kShownBorder = Theme::kBorder;
+constexpr Theme::Px kCurrentBorder{3};  // kept at 3's request above, a step past Theme::kBorderStrong (component metric)
+constexpr Theme::Px kSelectedBorder = Theme::kBorderStrong;
+constexpr Theme::Px kShownBorder = Theme::kBorder;
 // The playhead's line across the lanes, px, and its band's alpha over the playhead's beat (0-255) with several tracks. With
 // one track no line was drawn, and a more visible playhead was asked for; the band's 36 is as it was.
-constexpr double kPlayheadWidth = Theme::kBorderStrong;
+constexpr Theme::Px kPlayheadWidth = Theme::kBorderStrong;
 constexpr int kPlayheadBandAlpha = 36;  // component metric, described above
 // A sound lane's own ground, alpha over the timeline's (0-255), so the lane reads as one even where it has no clip.
 constexpr int kSoundLaneAlpha = 60;  // component metric, described above
 // A clip shorter than this, px (a folded lane's), shows only its body: no waveform, name or trim handles.
-constexpr int kClipDetailHeight = 18;  // component metric, described above
+constexpr Theme::Px kClipDetailHeight{18};  // component metric, described above
 // A folded lane's frames and clips, px: kFoldedInset from the lane's top and bottom (kClipInset's 3 would leave a hairline of
 // kCollapsedLaneHeight), with corners of kFoldedRadius, a thin bar's.
-constexpr int kFoldedInset = 1;
-constexpr double kFoldedRadius = Theme::kRadiusXs;
+constexpr Theme::Px kFoldedInset{1};  // component metric
+constexpr Theme::Px kFoldedRadius = Theme::kRadiusXs;
 // A labelled track's lane tint, alpha 0-255: enough to tell the colour, faint enough not to colour the drawings' white. By
 // eye: 34 read as a coloured lane rather than a hint of one; 18 was faint beside a row that is its colour whole (feedback:
 // "color the entire block"), so 26, to match it.
@@ -58,6 +64,40 @@ constexpr int kHoldLineAlpha = 40;
 // A clip's name chip over its waveform: black at these alphas, selected and not (component metrics).
 constexpr int kClipChipAlpha = 90;  // component metric, described above
 constexpr int kClipChipAlphaIdle = 60;  // component metric, described above
+
+// The strip's drawn details, px at 100 % (component metrics), each read at the UI size.
+// From this beat width cells are kGap apart; narrower ones are a pixel apart. At 34 a frame's own beat numbers fit.
+constexpr Theme::Px kGapLeastBeat{24};        // component metric, described above
+constexpr Theme::Px kPerFrameLeastBeat{34};   // component metric, described above
+constexpr Theme::Px kLabelEvery{30};          // component metric: the least room between two beat numbers of narrow cells
+constexpr Theme::Px kLeastCellWidth{2};       // component metric: a cell is never narrower
+constexpr Theme::Px kLeastClipWidth{10};      // component metric: nor a clip, which ends kClipGap short of the next beat
+constexpr Theme::Px kClipGap{2};              // component metric, described above
+constexpr Theme::Px kLeastMediaHeight{22};    // component metric: a sound lane at the smallest lane scale
+constexpr Theme::Px kDragStart{6};            // component metric: how far a pressed frame moves before it is dragged
+constexpr Theme::Px kClickSlop{4};            // component metric: a release this near the press is a click
+constexpr Theme::Px kHoldLineInset{4};        // component metric: a hold's line between pictures, short of the cell's ends
+constexpr Theme::Px kBadgeLeastCell{30};      // component metric: a cell this wide shows its hold's ×N chip
+constexpr Theme::Px kBadgeRight{12};          // component metric: the chip's right edge plus its padding from the cell's
+constexpr Theme::Px kBadgeBottom{17};         // component metric: the chip's top from the cell's bottom
+constexpr Theme::Px kBadgePad{8};             // component metric: the chip's padding round its text, across
+constexpr Theme::Px kBadgeHeight{14};         // component metric: the chip's height
+constexpr Theme::Px kLoadingMost{18};         // component metric: the loading arc's largest side
+constexpr Theme::Px kLoadingInset{4};         // component metric: its room inside the cell
+constexpr Theme::Px kLoadingLeast{6};         // component metric: below this side it isn't drawn
+constexpr Theme::Px kHeldEndHeight{6};        // component metric: the bar past a shorter track's last frame
+constexpr Theme::Px kLabelTop{2};             // component metric: the beat numbers below the cells
+constexpr Theme::PxF kLabelDot{2.5};          // component metric: a drawn frame's dot beside its number, radius
+constexpr Theme::Px kWaveInset{3};            // component metric: a clip's waveform inside the clip, up and down
+constexpr Theme::Px kTrimX{4};                // component metric: a trim handle's line from the clip's end
+constexpr Theme::Px kTrimY{7};                // component metric: and from its top and bottom
+constexpr Theme::Px kTrimLeastClip{30};       // component metric: a clip this wide shows its right trim handle
+constexpr Theme::Px kNameInsetX{12};          // component metric: a clip's name chip from the clip's ends
+constexpr Theme::Px kNameInsetY{4};           // component metric: and from its top
+constexpr Theme::Px kChipPadX{8};             // component metric: the name chip's padding round its text, across
+constexpr Theme::Px kChipPadY{2};             // component metric: and up and down
+constexpr Theme::Px kDropMarkReach{2};        // component metric: the drop mark past the cells, above and below
+constexpr Theme::Px kRepaintReach{2};         // component metric: a new thumbnail's repaint past its cell (the outlines)
 
 int nextMergeKey() {
     static int key = 0x4e1d0000;
@@ -82,8 +122,9 @@ quint64 hashNode(quint64 h, const LayerNode& n) {
     return h;
 }
 
+// Delete or Backspace alone: with Alt (Fill's Alt+Delete) or Ctrl it is another command's key, not the frames'.
 bool isDelete(const QKeyEvent* e) {
-    return e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace;
+    return (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && (e->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier;
 }
 
 bool isFrameClipboardKey(const QKeyEvent* e) {
@@ -94,15 +135,24 @@ bool isPlay(const QKeyEvent* e) {
     return e->key() == Qt::Key_Space && e->modifiers() == Qt::NoModifier;
 }
 
+// Left or Right alone: a frame back or forward, as , and . (the timeline's own keys; Shift with them moves the selection's edge).
+int frameStep(const QKeyEvent* e) {
+    if ((e->modifiers() & ~Qt::KeypadModifier) != Qt::NoModifier)
+        return 0;
+    return e->key() == Qt::Key_Left ? -1 : e->key() == Qt::Key_Right ? 1 : 0;
+}
+
 bool isPress(QEvent::Type type) {
     return type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick || type == QEvent::TabletPress ||
            type == QEvent::TouchBegin;
 }
 
-// A menu or a dialog belongs to what opened it: a press there doesn't say what was used last.
+// A menu or a dialog belongs to what opened it: a press there doesn't say what was used last. Nor does one on the menu bar, which
+// opens a menu: Edit's Copy and the Frames menu act on the frames chosen.
 bool inMenuOrDialog(const QWidget* w) {
     const QWidget* window = w->window();
-    return window->windowType() == Qt::Popup || qobject_cast<const QDialog*>(window) != nullptr;
+    return window->windowType() == Qt::Popup || qobject_cast<const QDialog*>(window) != nullptr ||
+           qobject_cast<const QMenuBar*>(w) != nullptr;
 }
 
 // The part of `image` that fills `target` keeping its proportions, cut from its middle.
@@ -119,8 +169,37 @@ int frameIdOf(const Animation& a, int track, int frame) {
     return frame >= 0 && frame < t.frameCount() ? t.frames[static_cast<std::size_t>(frame)].id : 0;
 }
 
+bool isRelease(QEvent::Type type) {
+    return type == QEvent::MouseButtonRelease || type == QEvent::TabletRelease || type == QEvent::TouchEnd;
+}
+
+// Where on the screen a press (isPress) is.
+QPointF pressPoint(const QEvent* e) {
+    const auto* pointer = static_cast<const QPointerEvent*>(e);
+    return pointer->points().isEmpty() ? QPointF() : pointer->points().first().globalPosition();
+}
+
+// Shift with an arrow, nothing else held: the keys that move the selection's far edge (FrameStrip::extendSelection).
+bool isExtendKey(const QKeyEvent* e) {
+    const int key = e->key();
+    const bool arrow = key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down;
+    return arrow && (e->modifiers() & ~Qt::KeypadModifier) == Qt::ShiftModifier;
+}
+
+// A widget the user types into, whose arrows are its own.
+bool takesArrows(const QWidget* w) {
+    return qobject_cast<const QLineEdit*>(w) || qobject_cast<const QAbstractSpinBox*>(w) || qobject_cast<const QTextEdit*>(w) ||
+           qobject_cast<const QPlainTextEdit*>(w);
+}
+
 bool trackHidden(const Animation& a, int track) {
     return track >= 0 && track < a.trackCount() && a.tracks[static_cast<std::size_t>(track)].hidden;
+}
+
+// Whether a cell this tall, px, has room for the pencil chip above the ×N chip's room (kBadgeBottom from its bottom), so the two
+// never meet. A shorter cell leaves the pencil out, with a hold or without; the current frame's outline still marks it.
+bool roomForPencil(int cellHeight) {
+    return cellHeight > FrameStrip::kPencilInset + FrameStrip::kPencilChip + kBadgeBottom;
 }
 
 }
@@ -132,12 +211,19 @@ FrameStrip::FrameStrip(QWidget* parent) : QWidget(parent) {
     m_thumbTimer.setSingleShot(true);
     m_thumbTimer.setInterval(0);
     connect(&m_thumbTimer, &QTimer::timeout, this, &FrameStrip::makeNextThumbnail);
+    // Thumbnails wait for the canvas to be idle (canvas_idle); then a repaint finds the cells an edit left stale.
+    connect(&canvas_idle::notifier(), &canvas_idle::Notifier::becameIdle, this, [this] {
+        if (!m_doc)
+            return;
+        update();
+        m_thumbTimer.start(0);
+    });
     m_antsTimer.setInterval(kAntStepMs);
     connect(&m_antsTimer, &QTimer::timeout, this, &FrameStrip::moveAnts);
     // While pictures are read, the loading signs turn; it stops when nothing is left to read.
     m_spinTimer.setInterval(60);
     connect(&m_spinTimer, &QTimer::timeout, this, [this] {
-        if (m_wanted.empty() && m_wantedVideo.empty())
+        if (m_wanted.empty())
             m_spinTimer.stop();
         update();
     });
@@ -147,19 +233,40 @@ FrameStrip::FrameStrip(QWidget* parent) : QWidget(parent) {
 
 bool FrameStrip::eventFilter(QObject* watched, QEvent* event) {
     if (isPress(event->type()) && watched->isWidgetType())
-        noteUse(static_cast<QWidget*>(watched));
+        noteUse(static_cast<QWidget*>(watched), pressPoint(event));
+    else if (isRelease(event->type()))
+        m_pressedWidget = nullptr;  // the press is over: a new one at the same place counts
+    // Shift+arrows are the frames' while the timeline was used last, wherever the keyboard went (the canvas takes it on hover),
+    // as Delete is; seen once, as the key comes to the widget with the keyboard.
+    if (event->type() == QEvent::KeyPress && framesChosen() && isExtendKey(static_cast<QKeyEvent*>(event)) &&
+        watched == QApplication::focusWidget() && !takesArrows(static_cast<QWidget*>(watched)) &&
+        !inMenuOrDialog(static_cast<QWidget*>(watched))) {
+        extendSelection(static_cast<QKeyEvent*>(event)->key());
+        return true;
+    }
     return QWidget::eventFilter(watched, event);
 }
 
 // Which was used last, the timeline or the rest of the window, follows every press: the mouse's, and the pen's and a finger's,
 // which reach the canvas without a mouse press (with only the mouse's, a pen's stroke on the canvas left Delete with the
 // timeline). A press anywhere in the timeline gives it the keyboard too, for Space and Delete,
-// as its buttons don't take it.
-void FrameStrip::noteUse(QWidget* w) {
+// as its buttons don't take it. A press counts where it lands: one a widget doesn't take (a greyed one, a label) is handed on to
+// its parents, out to the window, and those don't count again.
+// Several frames selected end with a press anywhere else (the tools, the canvas, a bar): the frame the canvas shows is left, its
+// outline solid (decided 2026-12-15).
+void FrameStrip::noteUse(QWidget* w, QPointF at) {
+    const bool handedOn = m_pressedWidget && at == m_pressedAt && w->isAncestorOf(m_pressedWidget);
+    m_pressedWidget = w;
+    m_pressedAt = at;
     QWidget* scope = m_scope ? m_scope.data() : this;
-    if (!isVisible() || inMenuOrDialog(w))
+    const bool kept = framesChosen() && m_selected.size() > 1 &&
+                      std::ranges::any_of(m_keepers, [w](const QPointer<QWidget>& k) { return k && (k == w || k->isAncestorOf(w)); });
+    if (handedOn || !isVisible() || inMenuOrDialog(w) || kept)
         return;
-    setSelectionActive(w == scope || scope->isAncestorOf(w));
+    const bool inTimeline = w == scope || scope->isAncestorOf(w);
+    if (!inTimeline && m_selected.size() > 1)
+        unpickFrames();
+    setSelectionActive(inTimeline);
     // A part of the timeline that takes the keyboard itself (the track rows, for Del on their tracks) keeps it.
     const bool takesKeys = w != this && (w->focusPolicy() & Qt::ClickFocus);
     if (m_selectionActive && !takesKeys && QApplication::focusWidget() != this && !scope->isAncestorOf(QApplication::focusWidget()))
@@ -201,21 +308,18 @@ void FrameStrip::setDocument(Document* doc) {
     m_doc = doc;
     ++m_thumbGeneration;
     m_thumbs.clear();
-    m_videoThumbs.clear();
-    m_thumbsVideo = doc ? doc->animation().video : std::nullopt;
     m_selected.clear();
     m_selectedSounds.clear();
     setSelectionActive(false);  // the timeline now shows another canvas
     m_wanted.clear();
     m_wantedSet.clear();
-    m_wantedVideo.clear();
     if (doc) {
         connect(doc, &Document::animationChanged, this, [this] {
             placeFrames();
             pruneSelection();
             relayout();
-            videoPicturesChanged();
         });
+        connect(doc, &Document::shownBeatChanged, this, qOverload<>(&QWidget::update));  // a scrub showing previews
         connect(doc, &Document::currentFrameChanged, this, [this] {
             pruneSelection();
             const int id = m_doc->animation().frameId(m_doc->currentFrame());
@@ -225,7 +329,7 @@ void FrameStrip::setDocument(Document* doc) {
             }
             update();
         });
-        // The current frame's thumbnail follows the painting, a moment after it.
+        // The current frame's thumbnail follows the painting, a moment after it, once the canvas is idle (makeNextThumbnail).
         connect(doc, &Document::imageChanged, this, [this] {
             if (!m_thumbTimer.isActive()) {
                 m_thumbTimer.setInterval(kThumbDelayMs);
@@ -236,22 +340,6 @@ void FrameStrip::setDocument(Document* doc) {
     placeFrames();
     pruneSelection();
     relayout();
-}
-
-void FrameStrip::setVideoPictures(std::function<QImage(int index)> pictures) {
-    m_videoPictures = std::move(pictures);
-    m_videoThumbs.clear();
-    m_wantedVideo.clear();
-    update();
-}
-
-void FrameStrip::videoPicturesChanged() {
-    const auto& video = m_doc ? m_doc->animation().video : std::optional<VideoReference>{};
-    if (video != m_thumbsVideo) {
-        m_videoThumbs.clear();
-        m_thumbsVideo = video;
-    }
-    update(videoLaneRect());
 }
 
 void FrameStrip::setSoundPeaks(PeaksSource peaks) {
@@ -278,11 +366,11 @@ int FrameStrip::labelHeight() const {
 }
 
 int FrameStrip::mediaHeight() const {
-    return std::max(22, kVideoLaneHeight * m_laneScale / 100);
+    return std::max<int>(kLeastMediaHeight, kSoundLaneHeight * m_laneScale / 100);
 }
 
 void FrameStrip::setBeatWidth(int px) {
-    px = std::clamp(px, kMinBeatWidth, kMaxBeatWidth);
+    px = std::clamp<int>(px, kMinBeatWidth, kMaxBeatWidth);
     if (px == m_beatWidth)
         return;
     m_beatWidth = px;
@@ -291,7 +379,7 @@ void FrameStrip::setBeatWidth(int px) {
 
 int FrameStrip::fitBeatWidth(int width) const {
     const int beats = m_doc ? m_doc->animation().totalBeats() : 1;
-    return std::clamp((width - 2 * kMargin) / std::max(1, beats), kMinBeatWidth, kMaxBeatWidth);
+    return std::clamp<int>((width - 2 * kMargin) / std::max(1, beats), kMinBeatWidth, kMaxBeatWidth);
 }
 
 std::vector<int> FrameStrip::selectedFrames() const {
@@ -321,12 +409,15 @@ std::vector<FrameStrip::Cell> FrameStrip::selectedCells() const {
     return out;
 }
 
+// Shift+arrows then grow or shrink them from the first to the last (Ctrl+A: the whole track).
 void FrameStrip::selectFrames(const std::vector<int>& frames) {
     m_framesPicked = true;
     m_selected.clear();
     if (m_doc)
         for (int f : frames)
             m_selected.insert(m_doc->animation().frameId(f));
+    if (m_doc && !frames.empty() && !m_doc->animation().tracks.empty())
+        setRange({currentTrack(), frames.front()}, {currentTrack(), frames.back()});
     update();
     emit selectionChanged();
 }
@@ -357,7 +448,8 @@ void FrameStrip::selectSounds(std::set<int> ids) {
     emit soundSelectionChanged();
 }
 
-// Frames that are gone are let go; with none left, the current frame is selected.
+// Frames that are gone are let go; with none left, the current frame is selected. The current frame kept selected, not picked,
+// follows the playhead (an undo puts the frames back with the playhead elsewhere among them).
 void FrameStrip::pruneSelection() {
     if (!m_doc)
         return;
@@ -367,7 +459,7 @@ void FrameStrip::pruneSelection() {
         for (const AnimationFrame& f : t.frames)
             alive.insert(f.id);
     std::erase_if(m_selected, [&](int id) { return !alive.contains(id); });
-    if (m_selected.empty() || !a.isAnimation()) {
+    if (m_selected.empty() || !a.isAnimation() || !m_framesPicked) {
         m_selected = {a.frameId(a.currentFrame())};
         m_framesPicked = false;
     }
@@ -526,7 +618,7 @@ void FrameStrip::relayout() {
 int FrameStrip::cellHeightOf(int track) const {
     if (collapsed(track))
         return kCollapsedLaneHeight;
-    return kindOf(track) == TrackKind::Video ? mediaHeight() - 2 * kClipInset : cellHeight();
+    return cellHeight();
 }
 
 QRect FrameStrip::cellRect(int track, int frame) const {
@@ -534,10 +626,9 @@ QRect FrameStrip::cellRect(int track, int frame) const {
     if (!m_doc || frame < 0 || frame + 1 >= static_cast<int>(s.size()))
         return {};
     const auto f = static_cast<std::size_t>(frame);
-    const int gap = m_beatWidth >= 24 ? kGap : 1;
+    const int gap = m_beatWidth >= kGapLeastBeat ? kGap : 1;
     const int width = (s[f + 1] - s[f]) * m_beatWidth - gap;
-    const int top = laneTop(track) + (kindOf(track) == TrackKind::Video && !collapsed(track) ? kClipInset : 0);
-    return QRect(xOfBeat(s[f]), top, std::max(2, width), cellHeightOf(track));
+    return QRect(xOfBeat(s[f]), laneTop(track), std::max<int>(kLeastCellWidth, width), cellHeightOf(track));
 }
 
 QRect FrameStrip::cellRect(int frame) const {
@@ -551,13 +642,6 @@ QRect FrameStrip::labelRect(int track, int frame) const {
 
 QRect FrameStrip::labelRect(int frame) const {
     return labelRect(currentTrack(), frame);
-}
-
-QRect FrameStrip::videoLaneRect() const {
-    const int track = m_doc ? m_doc->animation().videoTrack() : -1;
-    if (track < 0)
-        return {};
-    return QRect(kMargin, laneTop(track), std::max(0, width() - 2 * kMargin), laneHeight(track));
 }
 
 const SoundClip* FrameStrip::sound(int id) const {
@@ -575,7 +659,7 @@ QRect FrameStrip::soundRect(int id) const {
         return {};
     const Animation& a = m_doc->animation();
     const int track = a.indexOfTrack(c->track);
-    const int w = std::max(10, static_cast<int>(std::lround(c->playedSeconds() * a.fps * m_beatWidth)) - 2);
+    const int w = std::max<int>(kLeastClipWidth, static_cast<int>(std::lround(c->playedSeconds() * a.fps * m_beatWidth)) - kClipGap);
     const int inset = collapsed(track) ? kFoldedInset : kClipInset;
     return QRect(xOfBeat(c->startBeat), laneTop(track) + inset, w, laneHeight(track) - 2 * inset);
 }
@@ -646,6 +730,12 @@ bool FrameStrip::event(QEvent* event) {
             return true;
         }
     }
+    if (event->type() == QEvent::Show)
+        refreshPencil();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    if (event->type() == QEvent::DevicePixelRatioChange)
+        refreshPencil();  // another display scale, or the window moved to a screen of another
+#endif
     return QWidget::event(event);
 }
 
@@ -656,6 +746,8 @@ void FrameStrip::keyPressEvent(QKeyEvent* event) {
     } else if (isPlay(event)) {
         if (!event->isAutoRepeat())
             emit playRequested();
+    } else if (const int step = frameStep(event)) {
+        emit stepRequested(step);  // not the lanes' scroll, which the key would reach next
     } else if (!m_selectedSounds.empty() && isDelete(event) && m_selectionActive) {
         emit removeSoundsRequested(selectedSounds());
     } else if (isDelete(event) && m_selectionActive) {
@@ -786,11 +878,12 @@ void FrameStrip::makeTrackCurrent(int track) {
 }
 
 // A plain click on a frame selects it alone, unless it is selected already (a drag may follow); Ctrl+click adds or removes a
-// frame of any track; Shift+click selects the frames from the last one clicked up to it, along their track (another track's:
-// it is added). The frame's track becomes the current one and the playhead goes to it.
+// frame of any track; Shift+click selects the frames from the last one clicked (rangeAnchor) up to it, along their track
+// (another track's: it is added). The frame's track becomes the current one and the playhead goes to it.
 void FrameStrip::clickFrame(Cell cell, Qt::KeyboardModifiers mods) {
     const Animation& a = m_doc->animation();
     const int id = frameIdOf(a, cell.track, cell.frame);
+    const Cell anchor = mods & Qt::ShiftModifier ? rangeAnchor() : cell;
     if (!m_framesPicked && (mods & (Qt::ControlModifier | Qt::ShiftModifier)))
         m_selected.clear();  // the current frame was selected, not picked
     if (mods & Qt::ControlModifier) {
@@ -799,20 +892,17 @@ void FrameStrip::clickFrame(Cell cell, Qt::KeyboardModifiers mods) {
         else
             m_selected.insert(id);
     } else if (mods & Qt::ShiftModifier) {
-        const int from = a.tracks.empty() ? -1 : a.tracks[static_cast<std::size_t>(cell.track)].indexOfFrame(m_anchor);
-        if (from < 0) {
+        if (anchor.track != cell.track) {
             m_selected.insert(id);
         } else {
             m_selected.clear();
-            for (int i = std::min(from, cell.frame); i <= std::max(from, cell.frame); ++i)
+            for (int i = std::min(anchor.frame, cell.frame); i <= std::max(anchor.frame, cell.frame); ++i)
                 m_selected.insert(frameIdOf(a, cell.track, i));
         }
     } else if (!m_selected.contains(id)) {
         m_selected = {id};
     }
     m_framesPicked = true;
-    if (!(mods & Qt::ShiftModifier))
-        m_anchor = id;
     if (a.tracks.empty()) {
         update();
         emit selectionChanged();
@@ -822,6 +912,112 @@ void FrameStrip::clickFrame(Cell cell, Qt::KeyboardModifiers mods) {
     if (const auto went = m_doc->goToCell(cell.track, cell.frame); !went && went.error() != EditError::NoChange)
         emit refused(describe(went.error()));
     m_selected = chosen;  // going to the frame may have pruned it to the frame alone
+    m_framesPicked = true;
+    setRange(anchor, cell);
+    update();
+    emit selectionChanged();
+}
+
+void FrameStrip::setRange(Cell anchor, Cell edge) {
+    m_anchor = frameIdOf(m_doc->animation(), anchor.track, anchor.frame);
+    setEdge(edge);
+    m_rangeSelection = m_selected;
+}
+
+// Whether the anchor and edge are still for the selection as it is: nothing else has changed it since they were set.
+bool FrameStrip::rangeHolds() const {
+    return cellOfId(m_anchor) && trackOfId(m_edgeTrack) >= 0 && m_selected == m_rangeSelection;
+}
+
+// The anchor while it holds; else the frame the canvas shows.
+FrameStrip::Cell FrameStrip::rangeAnchor() const {
+    return rangeHolds() ? *cellOfId(m_anchor) : Cell{currentTrack(), m_doc->currentFrame()};
+}
+
+std::optional<FrameStrip::Cell> FrameStrip::cellOfId(int id) const {
+    if (!m_doc)
+        return std::nullopt;
+    const Animation& a = m_doc->animation();
+    for (int t = 0; t < a.trackCount(); ++t)
+        if (const int i = a.tracks[static_cast<std::size_t>(t)].indexOfFrame(id); i >= 0 && hasCells(t))
+            return Cell{t, i};
+    return std::nullopt;
+}
+
+int FrameStrip::trackOfId(int id) const {
+    if (!m_doc)
+        return -1;
+    const std::vector<AnimationTrack>& tracks = m_doc->animation().tracks;
+    const auto it = std::ranges::find_if(tracks, [id](const AnimationTrack& t) { return t.id == id; });
+    return it == tracks.end() ? -1 : static_cast<int>(it - tracks.begin());
+}
+
+// From the animation itself, not the frames' places: it runs as the current frame changes, which may come before the places are
+// made again for new frames or tracks.
+void FrameStrip::setEdge(Cell cell) {
+    const Animation& a = m_doc->animation();
+    if (cell.track < 0 || cell.track >= a.trackCount())
+        return;
+    const AnimationTrack& t = a.tracks[static_cast<std::size_t>(cell.track)];
+    m_edgeTrack = t.id;
+    m_edgeBeat = t.startBeat(cell.frame);
+}
+
+// The frames of the drawn tracks from the anchor's to the edge's whose beats reach into the beats from the anchor's frame to the
+// edge's: a block, as a spreadsheet selects one. The edge reaches to the end of the frame at its beat, or one beat past a track's
+// end, where it has none.
+std::set<int> FrameStrip::block(Cell anchor, int edgeTrack, int edgeBeat) const {
+    const Animation& anim = m_doc->animation();
+    const AnimationTrack& edge = anim.tracks[static_cast<std::size_t>(edgeTrack)];
+    const int edgeFrame = edge.frameAtBeat(edgeBeat);
+    const bool edgeOnFrame = edge.showsAt(edgeBeat);
+    const int edgeFirst = edgeOnFrame ? starts(edgeTrack)[static_cast<std::size_t>(edgeFrame)] : edgeBeat;
+    const int edgeEnd = edgeOnFrame ? starts(edgeTrack)[static_cast<std::size_t>(edgeFrame) + 1] : edgeBeat + 1;
+    const int first = std::min(starts(anchor.track)[static_cast<std::size_t>(anchor.frame)], edgeFirst);
+    const int end = std::max(starts(anchor.track)[static_cast<std::size_t>(anchor.frame) + 1], edgeEnd);
+    std::set<int> out;
+    for (int t = std::min(anchor.track, edgeTrack); t <= std::max(anchor.track, edgeTrack); ++t) {
+        if (t != anchor.track && t != edgeTrack && !anim.tracks[static_cast<std::size_t>(t)].isDrawn())
+            continue;
+        const std::vector<int>& s = starts(t);
+        for (std::size_t i = 0; i + 1 < s.size(); ++i)
+            if (s[i] < end && s[i + 1] > first)
+                out.insert(frameIdOf(anim, t, static_cast<int>(i)));
+    }
+    return out;
+}
+
+// Shift+Left and Right move the far edge to the frame before or after it on its track (from past the track's end, Left goes to
+// its last frame), Shift+Up and Down to the drawn track above or below, keeping its beat; the selection is the block from the
+// anchor (the frame clicked last, without Shift) to it. It grows and shrinks as the edge goes; the playhead stays (decided
+// 2026-12-15).
+void FrameStrip::extendSelection(int key) {
+    if (!m_doc || m_doc->animation().tracks.empty())
+        return;
+    const Animation& a = m_doc->animation();
+    if (!rangeHolds()) {
+        const Cell here = rangeAnchor();
+        setRange(here, here);
+    }
+    const Cell anchor = rangeAnchor();
+    int edgeTrack = trackOfId(m_edgeTrack);
+    const AnimationTrack& t = a.tracks[static_cast<std::size_t>(edgeTrack)];
+    if (key == Qt::Key_Left || key == Qt::Key_Right) {
+        const int at = t.showsAt(m_edgeBeat) ? t.frameAtBeat(m_edgeBeat) : t.frameCount();
+        if (const int to = at + (key == Qt::Key_Right ? 1 : -1); to >= 0 && to < t.frameCount())
+            m_edgeBeat = starts(edgeTrack)[static_cast<std::size_t>(to)];
+    } else {
+        // The top track is drawn on top: Up goes to the next track of a higher index.
+        const int step = key == Qt::Key_Up ? 1 : -1;
+        for (int i = edgeTrack + step; i >= 0 && i < a.trackCount(); i += step)
+            if (a.tracks[static_cast<std::size_t>(i)].isDrawn()) {
+                edgeTrack = i;
+                break;
+            }
+    }
+    m_edgeTrack = a.tracks[static_cast<std::size_t>(edgeTrack)].id;
+    m_selected = block(anchor, edgeTrack, m_edgeBeat);
+    m_rangeSelection = m_selected;
     m_framesPicked = true;
     update();
     emit selectionChanged();
@@ -836,7 +1032,7 @@ void FrameStrip::mouseMoveEvent(QMouseEvent* event) {
     m_dragPos = pos;
     switch (m_drag) {
     case Drag::Pending:
-        if ((pos - m_pressPos).manhattanLength() >= 6)
+        if ((pos - m_pressPos).manhattanLength() >= kDragStart)
             m_drag = Drag::Move;
         update();
         break;
@@ -878,16 +1074,17 @@ void FrameStrip::mouseReleaseEvent(QMouseEvent* event) {
         m_selected = {frameIdOf(m_doc->animation(), m_dragCell.track, m_dragCell.frame)};
         if (m_doc->animation().tracks.empty())
             m_selected = {0};
+        m_rangeSelection = m_selected;  // the anchor and edge are on it (clickFrame)
         selectSound(0);
         emit selectionChanged();
-    } else if (drag == Drag::Move) {  // NOLINT(bugprone-branch-clone): see the Sounds branch below
-        finishMove(pos);
-    } else if (drag == Drag::Sounds && (pos - m_pressPos).manhattanLength() < 4) {
+    } else if (drag == Drag::Move) {
+        finishMove(pos, true);
+    } else if (drag == Drag::Sounds && (pos - m_pressPos).manhattanLength() < kClickSlop) {
         selectSound(m_dragSound);  // a click on one of several selected clips leaves it alone selected
         unpickFrames();
-    } else if (drag == Drag::Sounds && m_dragFrames) {  // after the click above, so not merged with Move
-        finishMove(pos);
-    } else if (drag == Drag::Box && (pos - m_pressPos).manhattanLength() < 4) {
+    } else if (drag == Drag::Sounds && m_dragFrames) {
+        finishMove(pos, false);  // a grabbed clip leads: the frames stay on their tracks
+    } else if (drag == Drag::Box && (pos - m_pressPos).manhattanLength() < kClickSlop) {
         // A click on a beat number is a click on its frame.
         const int track = trackAtY(pos.y());
         const auto [first, last] = track >= 0 ? framesBetween(track, pos.x(), pos.x()) : std::pair{0, -1};
@@ -930,9 +1127,34 @@ std::vector<animation_ops::FrameMove> FrameStrip::frameMoves(int dx) const {
     return out;
 }
 
+// The drawn track a drag of frames is over when it isn't the grabbed frame's own: the frames go onto it. -1: none.
+int FrameStrip::dropTrack(const QPoint& pos) const {
+    const int over = trackAtY(pos.y());
+    const bool drawn = over >= 0 && kindOf(over) == TrackKind::Frames && kindOf(m_dragCell.track) == TrackKind::Frames;
+    return drawn && over != m_dragCell.track ? over : -1;
+}
+
+// Where the frames dragged onto dropTrack() go: among its frames that stay, where the pointer is.
+animation_ops::FrameMove FrameStrip::trackDrop(const QPoint& pos) const {
+    animation_ops::FrameMove drop{dropTrack(pos), {}, 0};
+    for (const Cell& c : selectedCells())
+        if (c.track == drop.track)
+            drop.frames.push_back(c.frame);
+    drop.to = dropIndex(drop.track, pos.x(), drop.frames);
+    return drop;
+}
+
 // One undo step with the clips the drag moved (the same merge key).
-void FrameStrip::finishMove(const QPoint& pos) {
-    const auto moved = m_doc->moveFrameGroups(frameMoves(pos.x() - m_pressPos.x()), m_mergeKey);
+void FrameStrip::finishMove(const QPoint& pos, bool acrossTracks) {
+    std::map<int, std::vector<int>> byTrack;
+    for (const Cell& c : selectedCells())
+        byTrack[c.track].push_back(c.frame);
+    std::vector<animation_ops::FrameMove> from;
+    for (auto& [track, frames] : byTrack)
+        from.push_back({track, std::move(frames), 0});
+    const animation_ops::FrameMove drop = trackDrop(pos);
+    const auto moved = acrossTracks && drop.track >= 0 ? m_doc->moveFramesToTrack(from, drop.track, drop.to, m_mergeKey)
+                                                       : m_doc->moveFrameGroups(frameMoves(pos.x() - m_pressPos.x()), m_mergeKey);
     if (!moved && moved.error() != EditError::NoChange)
         emit refused(describe(moved.error()));
 }
@@ -1058,15 +1280,9 @@ void FrameStrip::updateBox(const QPoint& pos) {
             clips.insert(c.id);
     selectSounds(std::move(clips));
     std::set<int> picked = m_boxBase;
-    for (int t = 0; t < trackCount(); ++t) {
-        const QRect lane(0, cellRect(t, 0).top(), width(), cellHeightOf(t));
-        if (!hasCells(t) || !box.intersects(lane))
-            continue;
-        const auto [first, last] = framesBetween(t, box.left(), box.right());
-        for (int i = first; i <= last; ++i)
-            if (cellRect(t, i).intersects(box))
-                picked.insert(frameIdOf(a, t, i));
-    }
+    const std::vector<Cell> boxed = cellsIn(box);
+    for (const Cell& c : boxed)
+        picked.insert(frameIdOf(a, c.track, c.frame));
     if (a.tracks.empty() && !picked.empty())
         picked = {0};
     m_framesPicked = !picked.empty();
@@ -1076,7 +1292,28 @@ void FrameStrip::updateBox(const QPoint& pos) {
         m_selected = std::move(picked);
         emit selectionChanged();
     }
+    // Shift+arrows then go on from the box: from the frame nearest where it started to the one nearest the pointer.
+    const auto nearest = [&](const QPoint& to) {
+        return *std::ranges::min_element(boxed, {},
+                                         [&](const Cell& c) { return (cellRect(c.track, c.frame).center() - to).manhattanLength(); });
+    };
+    if (!boxed.empty() && !a.tracks.empty())
+        setRange(nearest(m_pressPos), nearest(pos));
     update();
+}
+
+std::vector<FrameStrip::Cell> FrameStrip::cellsIn(const QRect& box) const {
+    std::vector<Cell> out;
+    for (int t = 0; t < trackCount(); ++t) {
+        const QRect lane(0, cellRect(t, 0).top(), width(), cellHeightOf(t));
+        if (!hasCells(t) || !box.intersects(lane))
+            continue;
+        const auto [first, last] = framesBetween(t, box.left(), box.right());
+        for (int i = first; i <= last; ++i)
+            if (cellRect(t, i).intersects(box))
+                out.push_back({t, i});
+    }
+    return out;
 }
 
 void FrameStrip::paintEvent(QPaintEvent* event) {
@@ -1088,8 +1325,7 @@ void FrameStrip::paintEvent(QPaintEvent* event) {
         return;
     for (int t = 0; t < trackCount(); ++t) {
         switch (kindOf(t)) {
-        case TrackKind::Frames:
-        case TrackKind::Video: paintLane(p, t, exposed); break;
+        case TrackKind::Frames: paintLane(p, t, exposed); break;
         case TrackKind::Sound: paintSoundLane(p, t, exposed); break;
         }
     }
@@ -1100,15 +1336,16 @@ void FrameStrip::paintEvent(QPaintEvent* event) {
         const QRect box = QRect(m_pressPos, m_dragPos).normalized();
         QColor fill = Theme::color(Token::Accent);
         fill.setAlpha(60);
+        const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
         p.setPen(QPen(Theme::color(Token::Accent), Theme::kBorder));
         p.setBrush(fill);
-        p.drawRect(QRectF(box).adjusted(0.5, 0.5, -0.5, -0.5));
+        p.drawRect(QRectF(box).adjusted(half, half, -half, -half));
     }
-    if ((!m_wanted.empty() || !m_wantedVideo.empty()) && !m_thumbTimer.isActive()) {
+    if (!m_wanted.empty() && !m_thumbTimer.isActive()) {
         m_thumbTimer.setInterval(0);
         m_thumbTimer.start();
     }
-    if ((!m_wanted.empty() || !m_wantedVideo.empty()) && !m_spinTimer.isActive())
+    if (!m_wanted.empty() && !m_spinTimer.isActive())
         m_spinTimer.start();
 }
 
@@ -1141,7 +1378,8 @@ void FrameStrip::paintLane(QPainter& p, int track, const QRect& exposed) {
     const AnimationTrack* t = m_doc->animation().tracks.empty() ? nullptr : &m_doc->animation().tracks[static_cast<std::size_t>(track)];
     for (int i = first; i <= last; ++i) {
         if (folded)
-            paintCollapsedCell(p, cellRect(track, i), track == currentTrack() && t && t->frameAtBeat(m_doc->beat()) == i,
+            paintCollapsedCell(p, cellRect(track, i),
+                               track == currentTrack() && t && t->showsAt(m_doc->beat()) && t->frameAtBeat(m_doc->beat()) == i,
                                m_selected.contains(frameIdOf(m_doc->animation(), track, i)));
         else
             paintCell(p, track, i);
@@ -1157,17 +1395,14 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
     const Animation& a = m_doc->animation();
     const bool isCurrentTrack = track == currentTrack();
     const AnimationTrack* t = a.tracks.empty() ? nullptr : &a.tracks[static_cast<std::size_t>(track)];
-    const bool shown = t ? t->frameAtBeat(a.beat) == frame : true;  // its track shows it at the playhead
+    const bool shown = t ? t->showsAt(a.beat) && t->frameAtBeat(a.beat) == frame : true;  // its track shows it at the playhead
     const bool current = isCurrentTrack && shown;
     const bool selected = m_selected.contains(t ? frameIdOf(a, track, frame) : 0);
-    // A video frame shows its picture (none: an empty frame); a drawn frame its thumbnail.
-    const bool video = t && t->kind == TrackKind::Video;
-    const int picture = video ? t->frames[static_cast<std::size_t>(frame)].picture : -1;
-    const QImage thumb = video ? (picture >= 0 ? videoThumbnail(picture) : QImage()) : thumbnail(track, frame);
-    const bool loading =
-        video ? picture >= 0 && thumb.isNull() && m_videoPictures : thumb.isNull() || m_wantedSet.contains(frameIdOf(a, track, frame));
+    const QImage thumb = thumbnail(track, frame);
+    const bool loading = thumb.isNull() || m_wantedSet.contains(frameIdOf(a, track, frame));
+    const double half = Theme::kBorder / 2.0;  // the hold lines are crisp with their middle half their width in
     QPainterPath shape;
-    shape.addRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), Theme::kRadiusXs, Theme::kRadiusXs);
+    shape.addRoundedRect(QRectF(r).adjusted(half, half, -half, -half), Theme::kRadiusXs, Theme::kRadiusXs);
     p.save();
     p.setClipPath(shape);
     p.fillRect(r, Theme::color(Token::Window));
@@ -1179,7 +1414,8 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
         p.drawImage(QRectF(cell), thumb, coverSource(thumb, cell));
         if (b > 0) {
             p.setPen(QPen(QColor(0, 0, 0, kHoldLineAlpha), Theme::kBorder));
-            p.drawLine(QPointF(cell.left() + 0.5, cell.top() + 4), QPointF(cell.left() + 0.5, cell.bottom() - 4));
+            p.drawLine(QPointF(cell.left() + half, cell.top() + kHoldLineInset),
+                       QPointF(cell.left() + half, cell.bottom() - kHoldLineInset));
         }
     }
     if (selected && a.isAnimation() && (m_selected.size() > 1 || (m_framesPicked && !m_selectedSounds.empty()))) {
@@ -1190,24 +1426,22 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
     p.restore();
     if (thumb.isNull() && loading)
         paintLoading(p, r);
-    if (video && r.width() >= 8 && animation_ops::frameHasDrawing(m_doc->state(), track, frame)) {
-        // Drawn on: a dot in its corner, as a drawn frame's beat number has.
-        p.setPen(QPen(Theme::color(Token::Base), Theme::kBorder));
-        p.setBrush(Theme::color(Token::Accent));
-        p.drawEllipse(QPointF(r.right() - 5.5, r.top() + 5.5), 3, 3);
-    }
-    if (hold > 1 && r.width() >= 30) {
-        const QString text = QStringLiteral("×%1").arg(hold);
+    // Hold Always: the cell reaches the timeline's end, and its chip says so instead of counting the beats.
+    const bool always = t && t->frames[static_cast<std::size_t>(frame)].holdAlways;
+    if ((hold > 1 || always) && r.width() >= kBadgeLeastCell) {
+        const QString text = always ? QStringLiteral("∞") : QStringLiteral("×%1").arg(hold);
         const QFont f = Theme::font(Theme::TextRole::Caption);
         p.setFont(f);
         const int w = QFontMetrics(f).horizontalAdvance(text);
-        const QRect badge(r.right() - w - 12, r.bottom() - 17, w + 8, 14);
+        const QRect badge(r.right() - w - kBadgeRight, r.bottom() - kBadgeBottom, w + kBadgePad, kBadgeHeight);
         p.setPen(Qt::NoPen);
         p.setBrush(QColor::fromRgba(kChipGround));
         p.drawRoundedRect(badge, Theme::kRadiusSm, Theme::kRadiusSm);
         p.setPen(QColor::fromRgba(kChipText));
         p.drawText(badge, Qt::AlignCenter, text);
     }
+    if (current && r.width() >= kBadgeLeastCell && roomForPencil(r.height()))
+        paintPencilChip(p, r);
     if (current || selected || (shown && trackCount() > 1)) {
         p.setBrush(Qt::NoBrush);
         const QColor ink = Theme::color(current ? Token::AccentHover : selected ? Token::Accent : Token::BorderStrong);
@@ -1216,6 +1450,27 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame) {
         const double in = border / 2;
         p.drawRoundedRect(QRectF(r).adjusted(in, in, -in, -in), Theme::kRadiusXs, Theme::kRadiusXs);
     }
+}
+
+// The frame on the canvas: a pencil on a dark chip in its thumbnail's top-right corner, inside its outline, with one frame
+// selected or several, where the cell has room for it (roomForPencil).
+void FrameStrip::paintPencilChip(QPainter& p, const QRect& r) const {
+    const QRect chip(r.right() - kPencilInset - kPencilChip + 1, r.top() + kPencilInset, kPencilChip, kPencilChip);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor::fromRgba(kChipGround));
+    p.drawRoundedRect(chip, Theme::kRadiusXs, Theme::kRadiusXs);
+    QRect icon(QPoint(0, 0), m_pencil.deviceIndependentSize().toSize());
+    icon.moveCenter(chip.center());
+    p.drawPixmap(icon, m_pencil);
+}
+
+// The pencil chip's icon, made on showing and when the pixel ratio changes, not in a paint; again only when the pixel ratio or
+// the UI size differs from what it was made at.
+void FrameStrip::refreshPencil() {
+    const QSize size(Theme::kIconSm, Theme::kIconSm);
+    if (!m_pencil.isNull() && m_pencil.devicePixelRatio() == devicePixelRatioF() && m_pencil.deviceIndependentSize().toSize() == size)
+        return;
+    m_pencil = QIcon(QStringLiteral(":/icons/tool-pencil.svg")).pixmap(size, devicePixelRatioF());
 }
 
 // Chosen frames' borders as the canvas's marching ants: half of kAntPeriod on, half off, moved on by the phase. Qt measures dashes
@@ -1247,15 +1502,17 @@ void FrameStrip::paintCollapsedCell(QPainter& p, const QRect& r, bool current, b
     const QColor ring = Theme::color(Token::AccentHover);  // on the Accent fill of a selected one, as the current one has
     p.setPen(selected && m_framesChosen ? antPen(ring, kSelectedBorder) : current ? QPen(ring, kSelectedBorder) : QPen(Qt::NoPen));
     p.setBrush(Theme::color(current || selected ? Token::Accent : Token::BorderStrong));
-    p.drawRoundedRect(QRectF(r).adjusted(0.5, kFoldedInset + 0.5, -0.5, -kFoldedInset - 0.5), kFoldedRadius, kFoldedRadius);
+    const double half = Theme::kBorder / 2.0;  // as it was drawn at 100 %, scaled
+    p.drawRoundedRect(QRectF(r).adjusted(half, kFoldedInset + half, -half, -kFoldedInset - half), kFoldedRadius, kFoldedRadius);
 }
 
 // A frame or video picture still being read: a turning arc, so it doesn't just look blank.
 void FrameStrip::paintLoading(QPainter& p, const QRect& r) {
-    const int side = std::min({18, r.width() - 4, r.height() - 4});
-    if (side < 6)
+    const int side = std::min({int(kLoadingMost), r.width() - kLoadingInset, r.height() - kLoadingInset});
+    if (side < kLoadingLeast)
         return;
-    const QRectF ring(r.center().x() - side / 2.0 + 0.5, r.center().y() - side / 2.0 + 0.5, side, side);
+    const double half = Theme::kBorder / 2.0;  // as it was drawn at 100 %, scaled
+    const QRectF ring(r.center().x() - side / 2.0 + half, r.center().y() - side / 2.0 + half, side, side);
     const int turn = static_cast<int>((QDateTime::currentMSecsSinceEpoch() / 3) % 360);
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
@@ -1273,7 +1530,7 @@ void FrameStrip::paintHeldEnd(QPainter& p, int track) {
     const int total = m_doc->animation().totalBeats();
     if (end >= total)
         return;
-    const QRect bar(xOfBeat(end), cellRect(track, 0).center().y() - 3, (total - end) * m_beatWidth - kGap, 6);
+    const QRect bar(xOfBeat(end), cellRect(track, 0).center().y() - kHeldEndHeight / 2, (total - end) * m_beatWidth - kGap, kHeldEndHeight);
     QColor fill = Theme::color(Token::BorderStrong);
     fill.setAlpha(120);
     p.setPen(Qt::NoPen);
@@ -1282,16 +1539,16 @@ void FrameStrip::paintHeldEnd(QPainter& p, int track) {
 }
 
 void FrameStrip::paintLabels(QPainter& p, int track, const QRect& exposed) {
-    const int top = laneTop(track) + cellHeight() + 2;
-    if (labelHeight() == 0 || exposed.bottom() < top - 2 || exposed.top() > top + labelHeight())
+    const int top = laneTop(track) + cellHeight() + kLabelTop;
+    if (labelHeight() == 0 || exposed.bottom() < top - kLabelTop || exposed.top() > top + labelHeight())
         return;
     QFont f = Theme::font(Theme::TextRole::Caption);
     p.setFont(f);
     const QFontMetrics fm(f);
-    const bool perFrame = m_beatWidth >= 34;
+    const bool perFrame = m_beatWidth >= kPerFrameLeastBeat;
     const std::vector<int>& s = starts(track);
-    const int shownFrame =
-        m_doc->animation().tracks.empty() ? 0 : m_doc->animation().tracks[static_cast<std::size_t>(track)].frameAtBeat(m_doc->beat());
+    const AnimationTrack* shownIn = m_doc->animation().tracks.empty() ? nullptr : &m_doc->animation().tracks[static_cast<std::size_t>(track)];
+    const int shownFrame = !shownIn ? 0 : shownIn->showsAt(m_doc->beat()) ? shownIn->frameAtBeat(m_doc->beat()) : -1;  // -1: ended
     const auto [first, last] = framesBetween(track, exposed.left() - 40, exposed.right() + 40);
     for (int i = first; i <= last; ++i) {
         const QRect r = cellRect(track, i);
@@ -1315,12 +1572,12 @@ void FrameStrip::paintLabels(QPainter& p, int track, const QRect& exposed) {
         if (drawn) {
             p.setPen(Qt::NoPen);
             p.setBrush(Theme::color(Token::Accent));
-            p.drawEllipse(QPointF(x + w - 2.5, top + fm.height() / 2.0), 2.5, 2.5);
+            p.drawEllipse(QPointF(x + w - kLabelDot, top + fm.height() / 2.0), double(kLabelDot), double(kLabelDot));
         }
     }
     if (perFrame)
         return;
-    const int every = std::max(1, static_cast<int>(std::ceil(30.0 / m_beatWidth)));
+    const int every = std::max(1, static_cast<int>(std::ceil(double(kLabelEvery) / m_beatWidth)));
     const int step = every <= 2 ? 2 : every <= 5 ? 5 : ((every + 9) / 10) * 10;
     const int from = std::max(0, ((exposed.left() - kMargin) / m_beatWidth) / step * step);
     const int to = std::min(s.back() - 1, (exposed.right() - kMargin) / m_beatWidth + step);
@@ -1328,7 +1585,8 @@ void FrameStrip::paintLabels(QPainter& p, int track, const QRect& exposed) {
     for (int beat = from; beat <= to; beat += step) {
         const int x = xOfBeat(beat) + m_beatWidth / 2;
         const QString text = TimeRuler::beatLabel(beat, m_doc->animation().fps, m_showTime);
-        p.drawText(QRect(x - fm.horizontalAdvance(text), top + 2, 2 * fm.horizontalAdvance(text), fm.height()), Qt::AlignCenter, text);
+        p.drawText(QRect(x - fm.horizontalAdvance(text), top + kLabelTop, 2 * fm.horizontalAdvance(text), fm.height()), Qt::AlignCenter,
+                   text);
     }
 }
 
@@ -1336,13 +1594,14 @@ void FrameStrip::paintLabels(QPainter& p, int track, const QRect& exposed) {
 // redesign asked for a more visible playhead), and with several tracks its beat lit faintly across them, to see which frame
 // of each is shown. With one, the current frame's outline says so, and a band would dim the drawing being worked on.
 void FrameStrip::paintPlayhead(QPainter& p) {
-    const int x = xOfBeat(m_doc->beat());
+    const int x = xOfBeat(m_doc->shownBeat());
     const int top = 0;
     const int bottom = std::max(slotRect(0).bottom(), height());
     if (trackCount() > 1) {
         QColor fill = Theme::color(Token::Accent);
         fill.setAlpha(kPlayheadBandAlpha);
-        p.fillRect(QRect(x, top, std::max(2, m_beatWidth - (m_beatWidth >= 24 ? kGap : 1)), bottom - top), fill);
+        p.fillRect(QRect(x, top, std::max<int>(kLeastCellWidth, m_beatWidth - (m_beatWidth >= kGapLeastBeat ? kGap : 1)), bottom - top),
+                   fill);
     }
     p.setPen(QPen(Theme::color(Token::AccentHover), kPlayheadWidth));
     p.drawLine(QPointF(x, top), QPointF(x, bottom));
@@ -1362,7 +1621,8 @@ void FrameStrip::paintSoundLane(QPainter& p, int track, const QRect& exposed) {
     const QRect lane(0, laneTop(track), width(), laneHeight(track));
     p.fillRect(lane, ground);
     p.setPen(QPen(Theme::color(Token::Border), Theme::kBorder));
-    p.drawLine(QPointF(lane.left(), lane.center().y() + 0.5), QPointF(lane.right(), lane.center().y() + 0.5));
+    const double half = Theme::kBorder / 2.0;  // the line is crisp with its middle half its width below the lane's middle
+    p.drawLine(QPointF(lane.left(), lane.center().y() + half), QPointF(lane.right(), lane.center().y() + half));
     if (t.hidden)
         p.setOpacity(kHiddenOpacity);
     for (const SoundClip& c : m_doc->animation().sounds)
@@ -1390,19 +1650,19 @@ void FrameStrip::paintSound(QPainter& p, const SoundClip& clip, const QRect& exp
         p.setOpacity(opacity);
         return;
     }
-    paintWaveform(p, clip, r.adjusted(kEdgeGrip, 3, -kEdgeGrip, -3), exposed, ink);
+    paintWaveform(p, clip, r.adjusted(kEdgeGrip, kWaveInset, -kEdgeGrip, -kWaveInset), exposed, ink);
     // The ends, which trim the clip when dragged.
     p.setPen(QPen(selected ? Theme::color(Token::AccentText) : Theme::color(Token::TextMuted), Theme::kBorderStrong, Qt::SolidLine,
                   Qt::RoundCap));
-    p.drawLine(QPoint(r.left() + 4, r.top() + 7), QPoint(r.left() + 4, r.bottom() - 7));
-    if (r.width() > 30)
-        p.drawLine(QPoint(r.right() - 4, r.top() + 7), QPoint(r.right() - 4, r.bottom() - 7));
+    p.drawLine(QPoint(r.left() + kTrimX, r.top() + kTrimY), QPoint(r.left() + kTrimX, r.bottom() - kTrimY));
+    if (r.width() > kTrimLeastClip)
+        p.drawLine(QPoint(r.right() - kTrimX, r.top() + kTrimY), QPoint(r.right() - kTrimX, r.bottom() - kTrimY));
     const QFontMetrics fm(p.font());
-    const QRect name = r.adjusted(12, 4, -12, 0);
+    const QRect name = r.adjusted(kNameInsetX, kNameInsetY, -kNameInsetX, 0);
     const QString label = clip.muted ? tr("%1 · muted").arg(clip.name) : clip.name;
-    const QString text = fm.elidedText(label, Qt::ElideRight, name.width() - 8);
+    const QString text = fm.elidedText(label, Qt::ElideRight, name.width() - kChipPadX);
     if (!text.isEmpty()) {
-        const QRect chip(name.left(), name.top(), fm.horizontalAdvance(text) + 8, fm.height() + 2);
+        const QRect chip(name.left(), name.top(), fm.horizontalAdvance(text) + kChipPadX, fm.height() + kChipPadY);
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(0, 0, 0, selected ? kClipChipAlpha : kClipChipAlphaIdle));
         p.drawRoundedRect(chip, Theme::kRadiusXs, Theme::kRadiusXs);
@@ -1421,14 +1681,15 @@ void FrameStrip::paintWaveform(QPainter& p, const SoundClip& clip, const QRect& 
     const double clipLeft = xOfBeat(clip.startBeat);
     const int x0 = std::max(body.left(), exposed.left());
     const int x1 = std::min(body.right(), exposed.right());
-    const double middle = body.center().y() + 0.5;
+    const double line = Theme::kBorder / 2.0;  // each column's line is crisp with its middle half its width in
+    const double middle = body.center().y() + line;
     const double half = body.height() / 2.0;
     QVector<QLineF> lines;
     lines.reserve(std::max(0, x1 - x0 + 1));
     for (int x = x0; x <= x1; ++x) {
         const double t = clip.trimStart + (x - clipLeft) / pxPerSecond;
         const double h = std::max(0.5, half * peaks->loudest(t, t + 1.0 / pxPerSecond) / 255.0);
-        lines.append(QLineF(x + 0.5, middle - h, x + 0.5, middle + h));
+        lines.append(QLineF(x + line, middle - h, x + line, middle + h));
     }
     p.setPen(QPen(ink, Theme::kBorder));
     p.drawLines(lines);
@@ -1437,7 +1698,10 @@ void FrameStrip::paintWaveform(QPainter& p, const SoundClip& clip, const QRect& 
 // Where each track's dragged frames would go.
 void FrameStrip::paintDropMark(QPainter& p) {
     p.setPen(QPen(Theme::color(Token::AccentHover), kCurrentBorder, Qt::SolidLine, Qt::RoundCap));
-    for (const animation_ops::FrameMove& m : frameMoves(m_dragPos.x() - m_pressPos.x())) {
+    const bool acrossTracks = m_drag == Drag::Move && dropTrack(m_dragPos) >= 0;
+    const std::vector<animation_ops::FrameMove> marks =
+        acrossTracks ? std::vector{trackDrop(m_dragPos)} : frameMoves(m_dragPos.x() - m_pressPos.x());
+    for (const animation_ops::FrameMove& m : marks) {
         int x = kMargin - kGap / 2;
         int index = 0;
         for (int i = 0; i + 1 < static_cast<int>(starts(m.track).size()); ++i) {
@@ -1449,7 +1713,7 @@ void FrameStrip::paintDropMark(QPainter& p) {
             ++index;
         }
         const QRect cells = cellRect(m.track, 0);
-        p.drawLine(QPoint(x, cells.top() - 2), QPoint(x, cells.bottom() + 2));
+        p.drawLine(QPoint(x, cells.top() - kDropMarkReach), QPoint(x, cells.bottom() + kDropMarkReach));
     }
 }
 
@@ -1457,25 +1721,21 @@ QImage FrameStrip::shownThumbnail(int track) const {
     if (!m_doc || track < 0 || track >= m_doc->animation().trackCount())
         return {};
     const AnimationTrack& t = m_doc->animation().tracks[static_cast<std::size_t>(track)];
-    if (!t.hasFrames())
-        return {};
+    if (!t.hasFrames() || !t.showsAt(m_doc->beat()))
+        return {};  // ended at the playhead: it shows nothing there
     const AnimationFrame& f = t.frames[static_cast<std::size_t>(t.frameAtBeat(m_doc->beat()))];
-    if (t.kind == TrackKind::Video) {
-        const auto it = m_videoThumbs.find(f.picture);
-        return it != m_videoThumbs.end() ? it->second : QImage();
-    }
     const auto it = m_thumbs.find(f.id);
     return it != m_thumbs.end() ? it->second.image : QImage();
 }
 
+// A frame away from the playhead by its handle, which never changes, so drawing the timeline never reads frames back from the
+// frame store; the frame at the playhead by its layers.
 quint64 FrameStrip::contentKey(int track, int frame) const {
     const DocumentState& s = m_doc->state();
     quint64 h = 0xcbf29ce484222325ULL;
     h = mix(h, quint64(s.background.mode) << 32 | s.background.color.rgb());
-    if (track == 0)
-        for (const LayerNode& n : s.layers.root().children)
-            if (s.animation.isShared(n.props.id))
-                h = hashNode(h, n);
+    if (const FrameHandle away = awayHandle(track, frame))
+        return mix(h, reinterpret_cast<quintptr>(away.get()));
     for (const LayerNode* n : animation_ops::ownLayers(s, track, frame))
         h = hashNode(h, *n);
     return h;
@@ -1484,7 +1744,8 @@ quint64 FrameStrip::contentKey(int track, int frame) const {
 QImage FrameStrip::thumbnail(int track, int frame) {
     const int id = frameIdOf(m_doc->animation(), track, frame);
     const auto it = m_thumbs.find(id);
-    const bool stale = it == m_thumbs.end() || it->second.key != contentKey(track, frame);
+    // A thumbnail an edit left stale keeps showing, without the loading sign, until the canvas is idle: then it is wanted.
+    const bool stale = it == m_thumbs.end() || (it->second.key != contentKey(track, frame) && canvas_idle::idle());
     const auto same = [&](const Cell& c) { return c.track == track && c.frame == frame; };
     if (stale && std::ranges::none_of(m_wanted, same)) {
         m_wanted.push_back({track, frame});
@@ -1493,33 +1754,23 @@ QImage FrameStrip::thumbnail(int track, int frame) {
     return it != m_thumbs.end() ? it->second.image : QImage();
 }
 
-// The video's pictures are read from the disk cache a few at a time after painting, so scrolling never waits for them.
-QImage FrameStrip::videoThumbnail(int index) {
-    const auto it = m_videoThumbs.find(index);
-    if (it != m_videoThumbs.end())
-        return it->second;
-    if (m_videoPictures && std::ranges::find(m_wantedVideo, index) == m_wantedVideo.end())
-        m_wantedVideo.push_back(index);
-    return {};
-}
-
-// One frame's thumbnail per turn of the event loop, so a long animation fills in without holding up the window.
+// One frame's thumbnail per turn of the event loop, so a long animation fills in without holding up the window. While the canvas
+// is busy, only frames with no thumbnail yet (a file just opened, frames added, scrolled to) are made; one an edit left stale
+// waits, and the canvas going idle asks for it again.
 void FrameStrip::makeNextThumbnail() {
     if (!m_doc || m_makingThumb)
         return;  // the one being made asks for the next
-    for (int n = 0; n < kVideoPicturesPerTurn && !m_wantedVideo.empty(); ++n) {
-        const int index = m_wantedVideo.front();
-        m_wantedVideo.erase(m_wantedVideo.begin());
-        const QImage small = m_videoPictures ? m_videoPictures(index) : QImage();
-        if (small.isNull())
-            continue;  // not read yet: asked again when the lane is painted after the video is read
-        m_videoThumbs[index] = small;
-        update(videoLaneRect());
-    }
+    const bool idle = canvas_idle::idle();
+    if (!idle)
+        std::erase_if(m_wanted, [this](const Cell& c) {
+            const int id = frameIdOf(m_doc->animation(), c.track, c.frame);
+            const bool stale = m_thumbs.contains(id);
+            if (stale)
+                m_wantedSet.erase(id);
+            return stale;
+        });
     if (m_wanted.empty()) {
-        if (!m_wantedVideo.empty())
-            m_thumbTimer.start(0);
-        else
+        if (idle)
             update(cellRect(m_doc->currentFrame()));  // a repaint finds whether the current frame changed
         return;
     }
@@ -1533,7 +1784,7 @@ void FrameStrip::makeNextThumbnail() {
         makeThumbnailAway(id, cell);
         return;
     }
-    if (!m_wanted.empty() || !m_wantedVideo.empty())
+    if (!m_wanted.empty())
         m_thumbTimer.start(0);
 }
 
@@ -1544,22 +1795,33 @@ void FrameStrip::makeThumbnailAway(int id, Cell cell) {
         m_thumbWorker.join();  // the last one is made: it said so before it ended
     m_makingThumb = true;
     m_thumbWorker = std::thread([this, id, cell, key = contentKey(cell.track, cell.frame), generation = m_thumbGeneration,
+                                 handle = std::weak_ptr<const FrameLayers>(awayHandle(cell.track, cell.frame)),
                                  make = m_doc->cellThumbnailMaker(cell.track, cell.frame, kCellHeight * 2)] {
         const QImage image = make();
         // Run on the window's thread; the strip waits for this thread before it goes, so it's still here.
         QMetaObject::invokeMethod(
-            this, [this, id, cell, key, image, generation] { thumbnailMade(id, cell, key, image, generation); }, Qt::QueuedConnection);
+            this, [this, id, cell, key, image, generation, handle] { thumbnailMade(id, cell, key, image, generation, handle); },
+            Qt::QueuedConnection);
     });
 }
 
-void FrameStrip::thumbnailMade(int id, Cell cell, quint64 key, const QImage& image, int generation) {
+FrameHandle FrameStrip::awayHandle(int track, int frame) const {
+    const Animation& a = m_doc->animation();
+    if (track < 0 || track >= a.trackCount())
+        return nullptr;
+    const AnimationTrack& t = a.tracks[static_cast<std::size_t>(track)];
+    return frame >= 0 && frame < t.frameCount() && frame != t.current ? t.frames[static_cast<std::size_t>(frame)].layers : nullptr;
+}
+
+void FrameStrip::thumbnailMade(int id, Cell cell, quint64 key, const QImage& image, int generation,
+                               const std::weak_ptr<const FrameLayers>& handle) {
     m_makingThumb = false;
     if (generation == m_thumbGeneration) {
-        m_thumbs[id] = Thumb{key, image};
-        update(cellRect(cell.track, cell.frame).adjusted(-2, -2, 2, 2));
+        m_thumbs[id] = Thumb{key, image, handle};
+        update(cellRect(cell.track, cell.frame).adjusted(-kRepaintReach, -kRepaintReach, kRepaintReach, kRepaintReach));
         emit thumbnailsChanged();
     }
-    if (m_doc && (!m_wanted.empty() || !m_wantedVideo.empty()))
+    if (m_doc && !m_wanted.empty())
         m_thumbTimer.start(0);
 }
 

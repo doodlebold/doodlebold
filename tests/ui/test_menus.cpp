@@ -32,6 +32,7 @@
 #include <functional>
 #include <memory>
 #include <string_view>
+#include <utility>
 
 using namespace doodlebold;
 
@@ -104,22 +105,39 @@ protected:
 }
 
 TEST_F(MenuTest, TheMenuBarHoldsTheseMenus) {
-    EXPECT_EQ(titles(), (QStringList{"File", "Edit", "Canvas", "Layer", "Effects", "Selection", "View", "Window", "Help"}));
+    EXPECT_EQ(titles(), (QStringList{"File", "Edit", "Canvas", "Animation", "Layer", "Effects", "Selection", "View", "Window", "Help"}));
 }
 
-TEST_F(MenuTest, TheMenusHoldExactlyWhatDoodleboldImplements) {
-    EXPECT_EQ(labels(menu("File")), (QStringList{"New…", "New from Clipboard", "New from Video…", "---", "Open…", "Open Recent", "---",
+TEST_F(MenuTest, MenusHoldWhatExists) {
+    EXPECT_EQ(labels(menu("File")), (QStringList{"New…", "New from Clipboard", "New from File…", "---", "Open…", "Open Recent", "---",
                                                  "Save", "Save As…", "Export", "Timelapse", "---", "Close", "Quit"}));
     EXPECT_EQ(labels(menu("Edit")), (QStringList{"Undo", "Redo", "---", "Cut", "Copy", "Paste", "---", "Copy Selection Rectangle",
                                                  "Paste and Keep Selection", "---", "Options…"}));
-    EXPECT_EQ(labels(menu("Canvas")),
-              (QStringList{"Background", "---", "Canvas Size…", "Image Size…", "Trim to Selection", "---", "Flip Horizontal",
-                           "Flip Vertical", "Rotate 90° Left", "Rotate 90° Right", "---", "Show Timeline", "New Frame", "Duplicate Frame",
-                           "Delete Frame", "---", "Add Video…", "Remove Video", "---", "Keep Only This Frame…"}));
-    EXPECT_EQ(labels(menu("Layer")),
-              (QStringList{"New Layer", "New Folder", "Duplicate Layer", "Delete Layer", "---", "Fill", "Clear", "Rasterize", "---",
-                           "Move Painting to Layer Below", "Merge Layers", "Merge Visible Layers", "Flatten Image", "---", "Transform",
-                           "Flip Horizontal", "Flip Vertical", "Rotate 90° Left", "Rotate 90° Right"}));
+    EXPECT_EQ(labels(menu("Canvas")), (QStringList{"Background", "---", "Canvas Size…", "Image Size…", "Trim to Selection", "---",
+                                                   "Flip Horizontal", "Flip Vertical", "Rotate 90° Left", "Rotate 90° Right"}));
+    EXPECT_EQ(labels(menu("Animation")), (QStringList{"Show Timeline", "---", "New Frame", "Duplicate Frame", "Delete Frame", "---",
+                                                      "Add Video…", "---", "Keep Only This Frame…"}));
+    EXPECT_EQ(labels(menu("Layer")), (QStringList{"New Layer",
+                                                  "New Folder",
+                                                  "Duplicate Layer",
+                                                  "Delete Layer",
+                                                  "---",
+                                                  "Fill",
+                                                  "Clear",
+                                                  "Rasterize",
+                                                  "---",
+                                                  "Move Painting to Layer Below",
+                                                  "Merge Layers",
+                                                  "Merge Visible Layers",
+                                                  "Flatten Image",
+                                                  "---",
+                                                  "Transform",
+                                                  "Flip Horizontal",
+                                                  "Flip Vertical",
+                                                  "Rotate 90° Left",
+                                                  "Rotate 90° Right",
+                                                  "---",
+                                                  "Bulk Change…"}));
     EXPECT_EQ(labels(menu("Effects")),
               (QStringList{"Brightness/Contrast…", "Hue/Saturation/Lightness…", "Levels…", "Color Balance…", "Invert", "Desaturate",
                            "Posterize…", "---", "Gaussian Blur…", "Motion Blur…", "Radial Blur…", "---", "Sharpen/Unsharp Mask…",
@@ -140,7 +158,7 @@ TEST_F(MenuTest, FileExportHoldsEveryKindOfExport) {
     const QAction* exportEntry = window->findChild<QAction*>(QStringLiteral("file.export"));
     ASSERT_TRUE(exportEntry && exportEntry->menu());
     EXPECT_EQ(labels(exportEntry->menu()), (QStringList{"PNG (.png)…", "JPEG (.jpg)…", "Photoshop (.psd)…", "Large Photoshop (.psb)…",
-                                                        "Bitmap (.bmp)…", "Targa (.tga)…", "Video (.mp4)…", "---", "Timelapse…"}));
+                                                        "Bitmap (.bmp)…", "Targa (.tga)…", "Video (.mp4)…", "GIF (.gif)…", "---", "Timelapse…"}));
 }
 
 TEST_F(MenuTest, EveryLabelIsPlainText) {
@@ -193,6 +211,19 @@ TEST_F(MenuTest, EntriesKeepTheirKeys) {
     };
     for (const auto& [id, key] : keys)
         EXPECT_EQ(command(id)->shortcuts(), keysOf(key)) << id;
+}
+
+// On a small screen, hiding the panels and full screen give the canvas room: the Window menu shows both with their keys.
+TEST_F(MenuTest, WindowMenuShowsItsKeys) {
+    QMenu* windowMenu = menu(QStringLiteral("Window"));
+    ASSERT_TRUE(windowMenu);
+    for (const auto& [id, shown] :
+         {std::pair{"window.showAll", "Show All Panels\tTab"}, std::pair{"window.fullScreen", "Full Screen\tF11, Shift+Tab"}}) {
+        QAction* a = command(id);
+        EXPECT_TRUE(windowMenu->actions().contains(a)) << id;
+        EXPECT_EQ(a->text(), QString::fromLatin1(shown)) << id;
+        EXPECT_TRUE(a->isVisible()) << id;
+    }
 }
 
 TEST_F(MenuTest, NoImportEntries) {
@@ -253,7 +284,7 @@ TEST_F(MenuTest, NoTwoCommandsShareAKey) {
         }
 }
 
-TEST_F(MenuTest, WithoutACanvasOnlyNewOpenRecentQuitAndTheWindowAndOtherMenusWork) {
+TEST_F(MenuTest, NoCanvasLeavesFewCommands) {
     for (const char* id : {"file.save", "file.saveAs", "file.close", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste",
                            "selection.all", "selection.deselect", "layer.newNormal", "layer.erase", "layer.fill", "view.zoomIn", "view.fit",
                            "view.resetPosition", "view.flip", "view.close", "canvas.background.white"})
@@ -305,7 +336,7 @@ TEST_F(MenuTest, EnabledStatesFollowTheCurrentTab) {
     EXPECT_TRUE(command("selection.deselect")->isEnabled());
 }
 
-TEST_F(MenuTest, ViewResetsUndoZoomFlipRotationAndScroll) {
+TEST_F(MenuTest, ViewResetsUndoChanges) {
     openCanvas();
     CanvasView* c = canvas();
     const auto messy = [&] {
@@ -371,7 +402,7 @@ TEST_F(MenuTest, ViewZoomRotateAndFlipEntries) {
     EXPECT_DOUBLE_EQ(c->zoom(), 1.0);
 }
 
-TEST_F(MenuTest, ViewListHasOneCheckedEntryPerOpenCanvas) {
+TEST_F(MenuTest, ViewListChecksOnePerCanvas) {
     openCanvas();
     window->newDocument();
     ASSERT_EQ(window->tabs()->count(), 2);
@@ -422,7 +453,7 @@ TEST_F(MenuTest, CloseViewAndCloseAllViewsCloseTabs) {
     EXPECT_FALSE(command("view.close")->isEnabled());
 }
 
-TEST_F(MenuTest, WindowMenuListsThePanelsDoodleboldHas) {
+TEST_F(MenuTest, WindowMenuListsPanels) {
     const QAction* show = window->findChild<QAction*>(QStringLiteral("window.showPanel"));
     ASSERT_TRUE(show && show->menu());
     EXPECT_EQ(labels(show->menu()),
@@ -488,7 +519,7 @@ TEST_F(MenuTest, TheSavedLayoutLeavesTheQuickBarOut) {
         window->resize(width, 900);
         QCoreApplication::processEvents();
         ASSERT_TRUE(window->close());
-        const QByteArray state = AppOptions::settings().value(QStringLiteral("layout/state")).toByteArray();
+        const QByteArray state = AppOptions::settings().value(MainWindow::layoutKey(QStringLiteral("layout/state"))).toByteArray();
         EXPECT_FALSE(state.isEmpty());
         EXPECT_FALSE(state.contains(name)) << "width " << width;
         window = std::make_unique<MainWindow>();
@@ -499,7 +530,7 @@ TEST_F(MenuTest, TheSavedLayoutLeavesTheQuickBarOut) {
     }
 }
 
-TEST_F(MenuTest, TheQuickBarSitsBesideTheMenusWhereItFits) {
+TEST_F(MenuTest, QuickBarBesideMenus) {
     window->show();
     auto* quick = window->findChild<QToolBar*>(QStringLiteral("quickBar"));
     ASSERT_TRUE(quick);
@@ -519,7 +550,7 @@ TEST_F(MenuTest, TheQuickBarSitsBesideTheMenusWhereItFits) {
     EXPECT_FALSE(quick->isVisible()) << "the user hid it";
 }
 
-TEST_F(MenuTest, ShowPanelEntriesHideAndShowThePanels) {
+TEST_F(MenuTest, ShowPanelEntriesToggle) {
     window->show();
     QCoreApplication::processEvents();
     auto* tools = window->findChild<QDockWidget*>(QStringLiteral("toolsDock"));
@@ -550,7 +581,7 @@ TEST_F(MenuTest, ShowPanelEntriesHideAndShowThePanels) {
     EXPECT_FALSE(quick->isVisible());
 }
 
-TEST_F(MenuTest, ClosingAPanelWithItsOwnButtonUnchecksItsEntry) {
+TEST_F(MenuTest, ClosingPanelUnchecksEntry) {
     window->show();
     QCoreApplication::processEvents();
     auto* layers = window->findChild<QDockWidget*>(QStringLiteral("layersDock"));
@@ -582,7 +613,7 @@ TEST_F(MenuTest, RightSideEntriesMoveThePanels) {
     EXPECT_TRUE(tools->isVisible());
 }
 
-TEST_F(MenuTest, FullScreenEntryFollowsTheWindowState) {
+TEST_F(MenuTest, FullScreenFollowsWindow) {
     window->show();
     QCoreApplication::processEvents();
     QAction* full = command("window.fullScreen");
@@ -616,7 +647,7 @@ TEST_F(MenuTest, ScreenshotsOfTheWindowAndItsMenus) {
     }
 }
 
-TEST_F(MenuTest, RotateAndTrimCanvasResizeTheOpenCanvas) {
+TEST_F(MenuTest, RotateAndTrimResize) {
     openCanvas();
     Document* d = window->tabs()->currentDocument();
     ASSERT_TRUE(d);

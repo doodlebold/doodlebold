@@ -137,13 +137,13 @@ TEST_F(ButtonTipsTest, ToolTrayToolsShowTheirKeys) {
     EXPECT_TRUE(marker.contains(QStringLiteral("Marker")));
     EXPECT_FALSE(hasKeysLine(marker)) << "the Marker has no key";
     const QString stamp = tipAtCell(8);
-    EXPECT_TRUE(stamp.contains(QStringLiteral("Clone Stamp"))) << stamp.toStdString();
-    EXPECT_FALSE(hasKeysLine(stamp)) << "the Clone Stamp has no key until the user binds one";
+    EXPECT_TRUE(stamp.contains(QStringLiteral("Clone"))) << stamp.toStdString();
+    EXPECT_FALSE(hasKeysLine(stamp)) << "the Clone has no key until the user binds one";
     const QString bucket = tipAtCell(5);
     EXPECT_TRUE(bucket.contains(QStringLiteral("Bucket"))) << bucket.toStdString();
     EXPECT_FALSE(hasKeysLine(bucket)) << "the Bucket has no key until the user binds one";
     tipAtCell(3);
-    tipAtCell(10);  // the first empty cell
+    tipAtCell(12);  // the first empty cell, after the default tools
     for (int i = 0; i < 60 && QToolTip::isVisible(); ++i) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
         QThread::msleep(10);
@@ -151,7 +151,7 @@ TEST_F(ButtonTipsTest, ToolTrayToolsShowTheirKeys) {
     EXPECT_FALSE(QToolTip::isVisible());
 }
 
-TEST_F(ButtonTipsTest, FixedToolsShowTheirKeysWhereThereAreSome) {
+TEST_F(ButtonTipsTest, FixedToolsShowTheirKeys) {
     QToolButton* marquee = child<QToolButton>("fixedTool_marquee");
     QToolButton* lasso = child<QToolButton>("fixedTool_lasso");
     QToolButton* wand = child<QToolButton>("fixedTool_wand");
@@ -162,7 +162,7 @@ TEST_F(ButtonTipsTest, FixedToolsShowTheirKeysWhereThereAreSome) {
     EXPECT_TRUE(tipOf(marquee).contains(QStringLiteral("Marquee")));
 }
 
-TEST_F(ButtonTipsTest, LayerButtonsNameThemAndShowKeysWhereThereAreSome) {
+TEST_F(ButtonTipsTest, LayerButtonsShowNamesAndKeys) {
     const QString newLayer = tipOf(child<QToolButton>("newLayerButton"));
     EXPECT_TRUE(newLayer.contains(QStringLiteral("New Layer")));
     EXPECT_TRUE(newLayer.contains(native("Shift+Ctrl+N"))) << newLayer.toStdString();

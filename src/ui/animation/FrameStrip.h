@@ -6,6 +6,7 @@
 #include "ui/Theme.h"
 
 #include <QImage>
+#include <QPixmap>
 #include <QPointer>
 #include <QRect>
 #include <QTimer>
@@ -25,10 +26,12 @@ struct SoundPeaks;
 
 // The timeline's lanes, drawn in one widget inside a scroll area: one lane per track, the top track on top. A frames track's
 // frames are cells as wide as their beats, with a thumbnail and their beat numbers under them; a sound track's lane holds its
-// clips; the video track's frames are cells showing their video pictures. The playhead's beat is lit across the lanes; past a
+// clips; a video's frames are frames like any other. The playhead's beat is lit across the lanes; past a
 // track's end a faint bar shows that its last frame stays.
-// - Click a frame (a video frame too) to go to it (its track becomes the current one); Ctrl+click adds or removes a frame of
-//   any track, Shift+click selects up to it along its track; Ctrl+A selects every frame of the current track.
+// - Click a frame to go to it (its track becomes the current one); Ctrl+click adds or removes a frame of
+//   any track, Shift+click selects up to it along its track; Ctrl+A selects every frame of the current track. Shift+arrows,
+//   while the timeline was used last, select a block of frames from the one clicked last, along the track and across the drawn
+//   tracks above and below.
 // - Drag from anywhere but a frame or clip (the margins, the beat numbers, between the lanes) for a selection box: it picks
 //   every frame and clip it touches, on every track. Drag one of the selected frames or clips to move them all: each track's
 //   frames to the same place along it, the clips by the same beats.
@@ -40,35 +43,40 @@ struct SoundPeaks;
 class FrameStrip : public QWidget {
     Q_OBJECT
 public:
-    static constexpr int kMargin = Theme::kSpace3;
-    static constexpr int kGap = Theme::kSpace2;
-    static constexpr int kLaneGap = Theme::kSpace4;
-    static constexpr int kTrackGap = Theme::kSpace2;
+    static constexpr Theme::Px kMargin = Theme::kSpace3;
+    static constexpr Theme::Px kGap = Theme::kSpace2;
+    static constexpr Theme::Px kLaneGap = Theme::kSpace4;
+    static constexpr Theme::Px kTrackGap = Theme::kSpace2;
     // A frame's cell at full height, px. The redesign asked for larger previews: 76, about a third larger than the
     // 58 it was, then 64 after feedback found "alot of empty space"; still larger than before. The Height slider makes it
     // smaller.
-    static constexpr int kCellHeight = 64;  // component metric: a frame's cell at full height
-    static constexpr int kLabelHeight = 16;  // px, the beats' labels under the frames (20 before the compacting) (component metric)
-    static constexpr int kVideoLaneHeight = 44;  // a sound or video track's lane (component metric)
-    static constexpr int kClipInset = Theme::kSpace1;  // a clip's or video picture's space from its lane's edges
-    static constexpr int kEdgeGrip = 7;  // component metric: the trim handle's width
-    static constexpr int kMinBeatWidth = 8;  // component metric: the narrowest zoom
+    static constexpr Theme::Px kCellHeight{64};  // component metric: a frame's cell at full height
+    static constexpr Theme::Px kLabelHeight{16};  // px, the beats' labels under the frames (20 before the compacting) (component metric)
+    static constexpr Theme::Px kSoundLaneHeight{44};  // a sound track's lane (component metric)
+    static constexpr Theme::Px kClipInset = Theme::kSpace1;  // a clip's space from its lane's edges
+    static constexpr Theme::Px kEdgeGrip{7};  // component metric: the trim handle's width
+    static constexpr Theme::Px kMinBeatWidth{8};  // component metric: the narrowest zoom
     // Where the zoom and the tracks' height start, at every start of Doodlebold (they aren't kept): a design choice,
     // timeline-default-zoom-height.png, read at its 125 % display scale: cells 73 device px apart (58 px a beat, labels
     // every 2 beats, 0.17 s at 12 fps) and about 52 tall (41.6 px: 65 % of kCellHeight, short enough that the beats' labels
     // under the frames are left out, as in the picture); its sliders' handles agree, Zoom about half way, Height near 65.
-    static constexpr int kDefaultBeatWidth = 58;  // component metric: the starting zoom
+    static constexpr Theme::Px kDefaultBeatWidth{58};  // component metric: the starting zoom
     static constexpr int kDefaultLaneScale = 65;
     // The widest a beat's cell gets when zoomed in, px: about as wide as a full-height cell (kCellHeight) shows a 4:3 canvas
     // whole. It was 82 for the 58 px cells.
-    static constexpr int kMaxBeatWidth = 104;  // component metric: the widest zoom
+    static constexpr Theme::Px kMaxBeatWidth{104};  // component metric: the widest zoom
     // A folded track's lane, px (TimelineView::collapsed): its frames and clips as thin bars, still clickable, so many
     // tracks fit. Chosen by eye: a quarter of a full frames lane, as tall as a line of the headers' smaller signs (14).
-    static constexpr int kCollapsedLaneHeight = 14;  // component metric: a folded lane
+    static constexpr Theme::Px kCollapsedLaneHeight{14};  // component metric: a folded lane
     // How near, px, a dragged clip's edge, a trimmed end or a held frame's end comes to a frame's start, a clip's edge or the
     // playhead before it jumps onto it. Chosen so that at the narrowest zoom (8 px a beat) it reaches a beat either side;
     // zoomed in, beats are wider than this and a move goes by whole beats as before.
-    static constexpr int kSnapDistance = 10;
+    static constexpr Theme::Px kSnapDistance{10};  // component metric
+    // The chip with a pencil on the thumbnail of the frame on the canvas, px a side, kPencilInset from the cell's top and right:
+    // the mock's, round a kIconSm pencil with 3 px to spare each way. Its dark ground (the ×N chip's) was picked over an Accent
+    // circle of the same size.
+    static constexpr Theme::Px kPencilChip{18};  // component metric: the pencil chip's side
+    static constexpr Theme::Px kPencilInset = Theme::kSpace1;
     static constexpr int kThumbDelayMs = 250;
 
     using PeaksSource = std::function<const SoundPeaks*(const SoundClip& clip)>;
@@ -85,13 +93,8 @@ public:
 
     void setDocument(Document* doc);
     Document* document() const { return m_doc.data(); }
-    // A video picture for the video track's cells, from the timeline's cache, kVideoLaneHeight * 2 high (a null image: none, or
-    // not read yet).
-    void setVideoPictures(std::function<QImage(int index)> pictures);
     // A clip's waveform, when it has been measured (nullptr: not yet, or it can't be).
     void setSoundPeaks(PeaksSource peaks);
-    // The video's pictures have been read (or the video changed): the lane asks for them again.
-    void videoPicturesChanged();
 
     int beatWidth() const { return m_beatWidth; }
     // The lanes' heights in percent of their full size (kMinLaneScale … 100): smaller shows more tracks.
@@ -113,16 +116,23 @@ public:
     std::vector<Cell> selectedCells() const;
     void selectFrames(const std::vector<int>& frames);  // of the current track
     void selectAllFrames();
+    // The current frame alone selected, as it always is, but not picked: the others let go (a click on a clip, a press anywhere
+    // but the timeline).
+    void unpickFrames();
     // Whether the timeline was used last: a press of the mouse, pen or a finger in `scope` (the timeline), or Ctrl+A there, since
     // the last one anywhere else. Then Delete is the timeline's, even when the canvas has taken the keyboard since. Presses
     // in a menu or dialog leave it as it was: they belong to what opened them. Hiding the timeline or showing another canvas
-    // ends it.
+    // ends it. A press anywhere else also ends several selected frames, but in keepSeveralFramesOn's widgets.
     bool selectionActive() const { return m_selectionActive; }
     // Frames chosen for the keys: the timeline was used last and no clip is selected. Then Ctrl+C, Ctrl+X and Ctrl+V copy, cut
     // and paste the selected frames (Del deletes them), and they show it: their borders dashed and moving, as the canvas's
     // marching ants, and the Layers panel's current layer greyed (framesChosenChanged).
     bool framesChosen() const { return m_selectionActive && m_selectedSounds.empty(); }
     void setSelectionScope(QWidget* scope) { m_scope = scope; }
+    // A press in `w` leaves several chosen frames as they are, as a press in a menu does: the Navigator, and the Layers panel,
+    // greyed then, so that its press doesn't ungrey it on the way (decided 2026-12-15). With one frame chosen it counts as
+    // anywhere else.
+    void keepSeveralFramesOn(QWidget* w) { m_keepers << w; }
     // The selected sound clips' ids, in the order of the clips; empty for none.
     std::vector<int> selectedSounds() const;
     void selectSounds(std::set<int> ids);
@@ -141,18 +151,17 @@ public:
     QRect slotRect(int track) const;
     int trackAtY(int y) const;  // the track whose slot is at y; -1 if none
     QRect cellRect(int track, int frame) const;
-    int cellHeightOf(int track) const;  // a frames track's cells are taller than the video's
+    int cellHeightOf(int track) const;
     bool collapsed(int track) const;    // folded to a thin lane (TimelineView::collapsed)
     // The beats' labels under the frames as frames ("12f") or time ("0.50s").
     void setShowTime(bool asTime);
-    // The thumbnail already made of what a track shows at the playhead (its frame's, or the video's picture); a null image
+    // The thumbnail already made of what a track shows at the playhead (its frame's); a null image
     // when there is none yet. For the track headers' rows.
     QImage shownThumbnail(int track) const;
     QRect cellRect(int frame) const;  // the current track's
     QRect labelRect(int track, int frame) const;
     QRect labelRect(int frame) const;
     QRect soundRect(int id) const;
-    QRect videoLaneRect() const;  // the video track's lane; empty without a video
     Cell cellAt(const QPoint& pos) const;
     int frameAt(const QPoint& pos) const { return cellAt(pos).frame; }
     bool onRightEdge(int track, int frame, const QPoint& pos) const;
@@ -175,6 +184,7 @@ signals:
     void soundMenuRequested(int id, const QPoint& globalPos);
     void removeSoundsRequested(const std::vector<int>& ids);
     void playRequested();
+    void stepRequested(int step);  // Left (-1) or Right (1) while the lanes have the keyboard
     void deleteFramesRequested();
     void copyFramesRequested();
     void cutFramesRequested();
@@ -214,21 +224,29 @@ private:
 
     int trackCount() const;
     int currentTrack() const;
-    bool hasCells(int track) const;  // a frames track or the video's
+    bool hasCells(int track) const;  // a frames track
     const std::vector<int>& starts(int track) const;
     TrackKind kindOf(int track) const;
     void placeFrames();
     // A track's frames whose cells reach into x0 … x1, as [first, last]; first > last when none do.
     std::pair<int, int> framesBetween(int track, int x0, int x1) const;
     void pruneSelection();
+    std::optional<Cell> cellOfId(int id) const;  // where a frame of a frames track is
+    int trackOfId(int id) const;                 // a track's index by its id; -1 if none
+    std::set<int> block(Cell anchor, int edgeTrack, int edgeBeat) const;
+    void setEdge(Cell cell);  // the far edge on that frame, at its first beat
+    void setRange(Cell anchor, Cell edge);  // and the anchor, for the selection as it is now
+    bool rangeHolds() const;
+    Cell rangeAnchor() const;
+    void extendSelection(int key);
+    std::vector<Cell> cellsIn(const QRect& box) const;  // the frames a selection box touches, of every track
     void clickFrame(Cell cell, Qt::KeyboardModifiers mods);
     void pressFrame(Cell cell, Qt::KeyboardModifiers mods);
-    void unpickFrames();
     void makeTrackCurrent(int track);
     SoundPart soundPartAt(int id, const QPoint& pos) const;
     const SoundClip* sound(int id) const;
     void pressSound(int id, SoundPart part, Qt::KeyboardModifiers mods);
-    void noteUse(QWidget* w);
+    void noteUse(QWidget* w, QPointF at);
     void setSelectionActive(bool active);
     void noteFramesChosen();  // repaints and tells when framesChosen() changes
     std::vector<int> soundTrackIds() const;  // bottom first
@@ -238,7 +256,9 @@ private:
     void startClipGroup();
     // Where each track's selected frames go when the drag has gone `dx` from where it started.
     std::vector<animation_ops::FrameMove> frameMoves(int dx) const;
-    void finishMove(const QPoint& pos);
+    int dropTrack(const QPoint& pos) const;
+    animation_ops::FrameMove trackDrop(const QPoint& pos) const;
+    void finishMove(const QPoint& pos, bool acrossTracks);
     void updateHold(const QPoint& pos);
     int snapClipStart(const SoundClip& clip, int start, const std::set<int>& moving) const;
     void updateSound(const QPoint& pos);
@@ -253,6 +273,8 @@ private:
     void paintCell(QPainter& p, int track, int frame);
     void paintLabels(QPainter& p, int track, const QRect& exposed);
     void paintCollapsedCell(QPainter& p, const QRect& r, bool current, bool selected);
+    void paintPencilChip(QPainter& p, const QRect& r) const;
+    void refreshPencil();
     QPen antPen(const QColor& ink, double width) const;
     void moveAnts();
     void paintHeldEnd(QPainter& p, int track);
@@ -262,14 +284,15 @@ private:
     void paintDropMark(QPainter& p);
     void paintLoading(QPainter& p, const QRect& r);
     QImage thumbnail(int track, int frame);
-    QImage videoThumbnail(int index);
     void makeNextThumbnail();
     void makeThumbnailAway(int id, Cell cell);
-    void thumbnailMade(int id, Cell cell, quint64 key, const QImage& image, int generation);
+    void thumbnailMade(int id, Cell cell, quint64 key, const QImage& image, int generation,
+                       const std::weak_ptr<const FrameLayers>& handle);
     quint64 contentKey(int track, int frame) const;
+    // A track's frame's handle when the frame is away from the playhead; null at the playhead or without layers.
+    FrameHandle awayHandle(int track, int frame) const;
 
     QPointer<Document> m_doc;
-    std::function<QImage(int)> m_videoPictures;
     PeaksSource m_peaks;
     int m_beatWidth = kDefaultBeatWidth;
     int m_laneScale = kDefaultLaneScale;
@@ -280,13 +303,23 @@ private:
     // Whether the frames selected were picked (a click, Ctrl+click or a box), not only the current frame kept selected after a
     // click on a clip: picked ones move with the clips.
     bool m_framesPicked = true;
-    int m_anchor = 0;                        // frame id Shift+click ranges from
+    int m_anchor = 0;                        // frame id Shift+click and Shift+arrows range from
+    // The far edge Shift+arrows move: a track's id and a beat on it, not a frame. Up and Down keep the beat as they cross the
+    // tracks, so a track that ends before it (or holds a frame longer) doesn't pull the block back to its own frames.
+    int m_edgeTrack = 0;
+    int m_edgeBeat = 0;
+    // The selection the anchor and edge were set for. Once anything else has changed it (the playhead, an undo, a clip, the
+    // canvas), they are stale: Shift+arrows start again from the frame the canvas shows.
+    std::set<int> m_rangeSelection;
     std::set<int> m_selectedSounds;
     bool m_selectionActive = false;
     bool m_framesChosen = false;  // framesChosen() as last told
     QTimer m_antsTimer;           // moves the chosen frames' dashes while they are chosen
     int m_antPhase = 0;           // px along kAntPeriod
     QPointer<QWidget> m_scope;
+    QList<QPointer<QWidget>> m_keepers;  // keepSeveralFramesOn
+    QPointer<QWidget> m_pressedWidget;   // where the last press noted landed (noteUse)
+    QPointF m_pressedAt;                 // and where on the screen
 
     Drag m_drag = Drag::None;
     QPoint m_pressPos;
@@ -306,15 +339,16 @@ private:
     struct Thumb {
         quint64 key = 0;
         QImage image;
+        // The handle of the away frame it was made of (contentKey keys it by its address): held weakly, it keeps the address
+        // from being used again by another handle while the thumbnail is kept.
+        std::weak_ptr<const FrameLayers> handle;
     };
     std::map<int, Thumb> m_thumbs;     // by frame id
     std::vector<Cell> m_wanted;        // cells whose thumbnail is out of date, painted last
-    std::map<int, QImage> m_videoThumbs;          // by picture, the lane's height
-    std::optional<VideoReference> m_thumbsVideo;  // the video they are of
-    std::vector<int> m_wantedVideo;    // pictures not read yet
     std::set<int> m_wantedSet;         // their frame ids
     QTimer m_thumbTimer;
     QTimer m_spinTimer;
+    QPixmap m_pencil;  // the pencil chip's icon at the screen's pixel ratio (refreshPencil)
     // A frame's thumbnail is made on a thread of its own, one at a time; one made for a document no longer shown is let go.
     std::thread m_thumbWorker;
     bool m_makingThumb = false;

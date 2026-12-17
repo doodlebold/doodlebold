@@ -22,13 +22,18 @@ namespace {
 
 using Theme::Token;
 
-constexpr int kBarHeight = Theme::compact::kControlMd;
+constexpr Theme::Px kBarHeight = Theme::compact::kControlMd;
 // The view slider (Look::Line), as the style sheet's QSlider: a 4 px track and a 12 px round thumb (component metrics).
-constexpr int kTrackHeight = 12;  // component metric, described above
-constexpr double kTrackLine = 4;
-constexpr int kTextInset = Theme::kSpace1;
-constexpr int kLockSize = Theme::kIconSm;
-constexpr int kLimitGap = Theme::kSpace1;  // between the value struck through, the limit and the lock
+constexpr Theme::Px kTrackHeight{12};  // component metric, described above
+constexpr Theme::Px kTrackLine{4};  // component metric
+constexpr Theme::Px kTextInset = Theme::kSpace1;
+constexpr Theme::Px kLockSize = Theme::kIconSm;
+constexpr Theme::Px kLimitGap = Theme::kSpace1;  // between the value struck through, the limit and the lock
+constexpr Theme::Px kLockReach{3};   // component metric: the lock's tip answers this far round the lock
+// The size each look asks for, px at 100 % (component metrics): a bar's width; a line's width and its room under the thumb.
+constexpr Theme::Px kBarWidth{90};   // component metric, described above
+constexpr Theme::Px kLineWidth{120};  // component metric, described above
+constexpr Theme::Px kLineSpare{2};    // component metric, described above
 
 }
 
@@ -113,9 +118,12 @@ void ValueBar::setLimit(std::optional<double> limit, const QString& why) {
 }
 
 bool ValueBar::event(QEvent* event) {
+    if (event->type() == QEvent::Hide || (event->type() == QEvent::EnabledChange && !isEnabled()))
+        m_canvasBusy.reset();
     if (event->type() == QEvent::ToolTip && showsLimit()) {
         auto* help = static_cast<QHelpEvent*>(event);
-        if (lockArea().adjusted(-3, -3, 3, 3).contains(help->pos())) {
+        const int reach = kLockReach;
+        if (lockArea().adjusted(-reach, -reach, reach, reach).contains(help->pos())) {
             QToolTip::showText(help->globalPos(), m_limitWhy, this, lockArea());
             return true;
         }
@@ -159,7 +167,7 @@ bool ValueBar::isEditing() const {
 }
 
 QSize ValueBar::sizeHint() const {
-    return m_look == Look::Bar ? QSize(90, kBarHeight) : QSize(120, fontMetrics().height() + kTrackHeight + 2);
+    return m_look == Look::Bar ? QSize(kBarWidth, kBarHeight) : QSize(kLineWidth, fontMetrics().height() + kTrackHeight + kLineSpare);
 }
 
 QSize ValueBar::minimumSizeHint() const {
@@ -197,7 +205,8 @@ void ValueBar::paintEvent(QPaintEvent*) {
     const QRect t = track();
     if (m_look == Look::Bar) {
         const double radius = std::min<double>(Theme::metric(Theme::Metric::Radius), height() / 2.0);
-        const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        const double half = Theme::kBorder / 2.0;  // the focus ring is crisp with its middle half its width inside
+        const QRectF frame = QRectF(rect()).adjusted(half, half, -half, -half);
         QPainterPath clip;
         clip.addRoundedRect(frame, radius, radius);
         p.fillPath(clip, Theme::color(Token::Base));
@@ -216,10 +225,15 @@ void ValueBar::paintEvent(QPaintEvent*) {
     }
     const QRect line(0, 0, width(), height() - kTrackHeight);
     p.setPen(Theme::color(enabled ? Token::TextMuted : Token::TextDisabled));
-    p.drawText(line.adjusted(kTextInset / 2, 0, -kTextInset / 2, 0), Qt::AlignLeft | Qt::AlignVCenter, m_label);
+    // A bar too narrow for its label beside its value (the Navigator's Scale at its least width) shows the value alone, never a
+    // label cut short; the label is in the bar's tip.
+    const QRect labelArea = line.adjusted(kTextInset / 2, 0, -kTextInset / 2, 0);
+    const int labelRoom = labelArea.width() - p.fontMetrics().horizontalAdvance(ValueBar::text()) - kTextInset;
+    if (p.fontMetrics().horizontalAdvance(m_label) <= labelRoom)
+        p.drawText(labelArea, Qt::AlignLeft | Qt::AlignVCenter, m_label);
     paintText(p, textArea(), text);
     const double y = t.top() + t.height() / 2.0;
-    const double x = t.left() + (t.width() - 1) * position();
+    const double x = t.left() + (t.width() - Theme::kBorder) * position();
     QPen groove(Theme::color(Token::Border), kTrackLine, Qt::SolidLine, Qt::RoundCap);
     p.setPen(groove);
     p.drawLine(QPointF(t.left(), y), QPointF(t.right(), y));
@@ -227,10 +241,11 @@ void ValueBar::paintEvent(QPaintEvent*) {
     p.setPen(groove);
     if (x > t.left())
         p.drawLine(QPointF(t.left(), y), QPointF(x, y));
-    const double r = kTrackHeight / 2.0 - 0.5;
+    const double half = Theme::kBorder / 2.0;  // the thumb's ring is crisp with its middle half its width inside
+    const double r = kTrackHeight / 2.0 - half;
     p.setPen(Qt::NoPen);
     p.setBrush(Theme::color(Token::Shadow));
-    p.drawEllipse(QPointF(x, y + Theme::kBorder), r + 0.5, r + 0.5);
+    p.drawEllipse(QPointF(x, y + Theme::kBorder), r + half, r + half);
     p.setBrush(Theme::color(enabled ? (m_dragging ? Token::AccentHover : Token::Accent) : Token::BorderStrong));
     if (hasFocus())
         p.setPen(QPen(Theme::color(Token::FocusRing), Theme::kBorder));
@@ -246,6 +261,7 @@ void ValueBar::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton)
         return;
     m_dragging = true;
+    m_canvasBusy.emplace();
     emit dragStarted();
     setValue(valueAt(event->position().toPoint().x()));
     event->accept();
@@ -260,6 +276,7 @@ void ValueBar::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton || !m_dragging)
         return;
     m_dragging = false;
+    m_canvasBusy.reset();
     emit dragFinished();
 }
 

@@ -12,6 +12,7 @@
 #include <vector>
 
 class QCheckBox;
+class QLabel;
 class QComboBox;
 class QMenu;
 class QModelIndex;
@@ -44,6 +45,10 @@ public:
     // place of the selection's: the keys act on the frames. It stays the layer painted on.
     void setCurrentDimmed(bool dimmed);
     bool currentDimmed() const { return m_currentDimmed; }
+    // While several frames are selected (MainWindow::severalFramesSelected) the panel is greyed, saying so: its layers are one
+    // frame's, and the Frames menu changes the selected frames.
+    void setFramesSelected(bool several);
+    bool framesSelected() const { return m_framesSelected; }
 
 signals:
     void editRefused(const QString& message);
@@ -69,6 +74,8 @@ private:
     LayerTreeView* m_view = nullptr;
     LayerItemDelegate* m_delegate = nullptr;
     bool m_currentDimmed = false;
+    bool m_framesSelected = false;
+    QLabel* m_framesNote = nullptr;  // "Multiple frames selected", shown with m_framesSelected
     QWidget* m_controls = nullptr;
     QToolButton* m_effectExpander = nullptr;
     QComboBox* m_modeCombo = nullptr;

@@ -110,7 +110,7 @@ TEST(BrushPack, FolderNamesSayWhatTheirPicturesAre) {
     EXPECT_EQ(picturesPerFile(PackUse::Skip), 0);
 }
 
-TEST(BrushPack, AFolderPackIsReadAndItsTickedFoldersInstalled) {
+TEST(BrushPack, FolderPackInstalls) {
     QTemporaryDir dir;
     const QString root = dir.filePath(QStringLiteral("Test Pack"));
     writeFolder(root);

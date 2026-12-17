@@ -47,7 +47,7 @@ TEST(CpuCores, NoLimitMeansEveryCore) {
     EXPECT_GE(cpu_cores::available(), 1);
 }
 
-TEST(CpuCores, AvailableNeverExceedsTheMachinesCores) {
+TEST(CpuCores, AvailableWithinMachine) {
     EXPECT_LE(cpu_cores::available(), static_cast<int>(std::max(1u, std::thread::hardware_concurrency())));
 }
 
@@ -81,13 +81,13 @@ TEST(CpuCores, LimitIsClampedIntoTheAvailableCores) {
     EXPECT_EQ(cpu_cores::used(), cpu_cores::available());
 }
 
-TEST(CpuCores, ParallelForRunsOnASingleThreadWhenLimitedToOne) {
+TEST(CpuCores, LimitOfOneRunsSerially) {
     LimitGuard guard;
     cpu_cores::setLimit(1);
     EXPECT_EQ(threadsUsed(), 1u);
 }
 
-TEST(CpuCores, ParallelForNeverUsesMoreThreadsThanTheLimit) {
+TEST(CpuCores, ParallelForKeepsTheLimit) {
     LimitGuard guard;
     cpu_cores::setLimit(2);
     EXPECT_LE(threadsUsed(), 2u);
@@ -101,7 +101,7 @@ TEST(CpuCores, WorkerPoolSizeFollowsTheLimit) {
     EXPECT_EQ(WorkerPool().size(), cpu_cores::available());
 }
 
-TEST(CpuCores, AStrokeLeavesTheInterfaceACoreFromThreeCoresUp) {
+TEST(CpuCores, StrokeLeavesACore) {
     EXPECT_EQ(cpu_cores::forStrokes(16, 16), 15);
     EXPECT_EQ(cpu_cores::forStrokes(4, 4), 3);
     EXPECT_EQ(cpu_cores::forStrokes(3, 3), 2);
@@ -115,7 +115,7 @@ TEST(CpuCores, AStrokeKeepsToALowerLimit) {
     EXPECT_EQ(cpu_cores::forStrokes(2, 1), 1);
 }
 
-TEST(WorkerPool, TheStrokesPoolLeavesTheInterfaceACore) {
+TEST(WorkerPool, StrokePoolLeavesACore) {
     LimitGuard guard;
     cpu_cores::setLimit(0);  // before the pool is made: it's made once, with the limit of the moment
     EXPECT_EQ(WorkerPool::forStrokes().size(), std::max(1, cpu_cores::forStrokes(cpu_cores::available(), cpu_cores::available())));
@@ -230,7 +230,7 @@ TEST(WorkerPool, ThousandsOfSmallRunsRunEachJobOnce) {
 
 // A worker that wakes for a run and is held up (the processor given to another program) until that run has ended and the next has
 // begun must take none of the ended run's jobs, and may help with the new run's.
-TEST(WorkerPool, AWorkerHeldPastARunsEndTakesNoJobOfTheNext) {
+TEST(WorkerPool, LateWorkerSkipsNextRun) {
     HeldWorker held;
     WorkerPool pool(kLeastPoolJobs);  // the caller and one worker, so the worker held is the only one
     const ReleaseOnExit releaseOnExit{held};
@@ -264,7 +264,7 @@ TEST(WorkerPool, AWorkerHeldPastARunsEndTakesNoJobOfTheNext) {
     EXPECT_NE(secondJobRanOn.load(), caller) << "the held worker didn't take the new run's job, so the test didn't test it";
 }
 
-TEST(WorkerPool, NestedAndConcurrentRunsRunEachJobOnce) {
+TEST(WorkerPool, EachJobRunsOnce) {
     WorkerPool pool(kTestPoolThreads);
     std::deque<CountedRun> outer, inner, other;
     std::mutex innerMutex;  // inner runs are made from inside the outer runs' jobs, on several threads

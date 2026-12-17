@@ -29,7 +29,7 @@ QColor shown(Document& doc, int x, int y) {
 
 }
 
-TEST(CanvasBackground, ModesHaveTheirOrderNamesAndStableKeys) {
+TEST(CanvasBackground, ModesHaveStableKeys) {
     EXPECT_EQ(kBackgroundModeCount, 8);
     const char* labels[] = {"White",
                             "Black",
@@ -73,7 +73,7 @@ TEST(CanvasBackground, PaperColorsFollowTheMode) {
     EXPECT_EQ(cream.color, QColor(250, 245, 230));
 }
 
-TEST(CanvasBackground, CheckerboardAlternatesAndAnchorsAtTheCorner) {
+TEST(CanvasBackground, CheckerAnchorsAtCorner) {
     CanvasBackground b;
     b.mode = BackgroundMode::TransparencyBrightChecker;
     const Backdrop bright = b.backdrop(QSize(40, 40));
@@ -101,7 +101,7 @@ TEST(CanvasBackground, CheckerboardAlternatesAndAnchorsAtTheCorner) {
     EXPECT_EQ(flat.at(77, 13), QColor(Qt::black).rgb());
 }
 
-TEST(CanvasDisplay, OpaqueModesShowTheirColourAndBlendOverIt) {
+TEST(CanvasDisplay, OpaqueModesShowColour) {
     for (const auto& [mode, color] :
          {std::pair{BackgroundMode::White, QColor(Qt::white)}, std::pair{BackgroundMode::Black, QColor(Qt::black)}}) {
         Document doc(QSize(40, 40), CanvasBackground{mode}, 72.0);
@@ -121,7 +121,7 @@ TEST(CanvasDisplay, OpaqueModesShowTheirColourAndBlendOverIt) {
     EXPECT_EQ(shown(doc, 39, 39), QColor(10, 200, 30));
 }
 
-TEST(CanvasDisplay, TransparencyWhiteShowsFlatWhiteButTheDocumentIsTransparent) {
+TEST(CanvasDisplay, TransparentWhiteShowsWhite) {
     Document doc(QSize(40, 40), CanvasBackground{BackgroundMode::TransparencyWhite}, 72.0);
     addProbeLayer(doc);
     EXPECT_EQ(shown(doc, 0, 0), QColor(Qt::white));
@@ -132,7 +132,7 @@ TEST(CanvasDisplay, TransparencyWhiteShowsFlatWhiteButTheDocumentIsTransparent) 
     EXPECT_EQ(doc.layers().layerCount(), 2);
 }
 
-TEST(CanvasDisplay, CheckerboardsShowThroughTransparentPixels) {
+TEST(CanvasDisplay, CheckerShowsThrough) {
     for (const BackgroundMode mode : {BackgroundMode::TransparencyBrightChecker, BackgroundMode::TransparencyDarkChecker}) {
         CanvasBackground b{mode};
         const Backdrop pattern = b.backdrop(QSize(40, 40));
@@ -148,7 +148,7 @@ TEST(CanvasDisplay, CheckerboardsShowThroughTransparentPixels) {
     }
 }
 
-TEST(CanvasDisplay, BlendModesSeeTransparencyNotPaperOnATransparentCanvas) {
+TEST(CanvasDisplay, BlendSeesTransparency) {
     for (const BackgroundMode mode : {BackgroundMode::White, BackgroundMode::TransparencyWhite}) {
         Document doc(QSize(8, 8), CanvasBackground{mode}, 72.0);
         TiledImage layer(doc.size());
@@ -163,7 +163,7 @@ TEST(CanvasDisplay, BlendModesSeeTransparencyNotPaperOnATransparentCanvas) {
     }
 }
 
-TEST(CanvasDisplay, ChangingTheBackgroundRecompositesEverythingAndIsUndoable) {
+TEST(CanvasDisplay, BackgroundChangeIsUndoable) {
     Document doc(QSize(40, 40), CanvasBackground{}, 72.0);
     addProbeLayer(doc);
     ASSERT_EQ(shown(doc, 0, 0), QColor(Qt::white));
@@ -195,7 +195,7 @@ TEST(CanvasDisplay, ChangingTheBackgroundRecompositesEverythingAndIsUndoable) {
     EXPECT_EQ(doc.projection().pixel(0, 0), dark.backdrop(doc.size()).a);
 }
 
-TEST(CanvasDisplay, SwitchingBetweenOpaqueModesChangesThePaper) {
+TEST(CanvasDisplay, OpaqueSwitchChangesPaper) {
     Document doc(QSize(40, 40), CanvasBackground{}, 72.0);
     addProbeLayer(doc);
     CanvasBackground color{BackgroundMode::Color, QColor(10, 20, 30)};
@@ -206,7 +206,7 @@ TEST(CanvasDisplay, SwitchingBetweenOpaqueModesChangesThePaper) {
     EXPECT_EQ(shown(doc, 0, 0), QColor(11, 20, 30));
 }
 
-TEST(DocumentResolution, DefaultsTo72AndTravelsWithTheContent) {
+TEST(DocumentResolution, DefaultsTo72) {
     Document plain(QSize(10, 10), Qt::white);
     EXPECT_DOUBLE_EQ(plain.resolution(), 72.0);
     EXPECT_EQ(plain.background(), CanvasBackground{});
@@ -221,7 +221,7 @@ TEST(DocumentResolution, DefaultsTo72AndTravelsWithTheContent) {
     EXPECT_EQ(copy.projection().pixelColor(0, 0), QColor(Qt::black));
 }
 
-TEST(CanvasBackground, CheckerSquaresGrowWithTheCanvasLongerSide) {
+TEST(CanvasBackground, CheckerGrowsWithCanvas) {
     const CanvasBackground b{BackgroundMode::TransparencyBrightChecker};
     const auto square = [&](int w, int h) { return b.backdrop(QSize(w, h)).square; };
     EXPECT_EQ(square(40, 40), 10) << "a small canvas keeps the smallest square";
@@ -235,7 +235,7 @@ TEST(CanvasBackground, CheckerSquaresGrowWithTheCanvasLongerSide) {
     EXPECT_EQ(CanvasBackground{BackgroundMode::TransparencyWhite}.backdrop(QSize(15000, 15000)).square, 0) << "flat stays flat";
 }
 
-TEST(CanvasDisplay, CheckerSquaresFollowCanvasSizeImageSizeAndUndo) {
+TEST(CanvasDisplay, CheckerFollowsSize) {
     Document doc(QSize(1000, 1000), CanvasBackground{BackgroundMode::TransparencyBrightChecker}, 72.0);
     const Backdrop small = doc.background().backdrop(doc.size());
     ASSERT_EQ(small.square, 10);
@@ -259,7 +259,7 @@ TEST(CanvasDisplay, CheckerSquaresFollowCanvasSizeImageSizeAndUndo) {
     EXPECT_TRUE(squareShown(20)) << "undoing Image Size";
 }
 
-TEST(CanvasDisplay, ZoomedOutPictureShowsTheGrownSquares) {
+TEST(CanvasDisplay, ZoomedOutShowsGrownChecker) {
     Document doc(QSize(4000, 4000), CanvasBackground{BackgroundMode::TransparencyDarkChecker}, 72.0);
     const Backdrop pattern = doc.background().backdrop(doc.size());
     ASSERT_EQ(pattern.square, 40);

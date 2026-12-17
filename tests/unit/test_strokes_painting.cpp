@@ -59,7 +59,7 @@ struct Ran {
 
 }
 
-TEST(StrokesPainting, WhileAStrokePaintsBackgroundWorkRunsOnItsCallerAloneAndEnds) {
+TEST(StrokesPainting, WorkRunsAloneDuringStroke) {
     const PaintingStroke stroke;
     Ran ran;
     ran.run();
@@ -67,7 +67,7 @@ TEST(StrokesPainting, WhileAStrokePaintsBackgroundWorkRunsOnItsCallerAloneAndEnd
     EXPECT_EQ(ran.offTheCaller.load(), 0);
 }
 
-TEST(StrokesPainting, WithNoStrokeBackgroundWorkTakesEveryCore) {
+TEST(StrokesPainting, WorkTakesAllCoresIdle) {
     if (cpu_cores::used() < 2)
         GTEST_SKIP() << "one core";
     Ran ran;
@@ -76,7 +76,7 @@ TEST(StrokesPainting, WithNoStrokeBackgroundWorkTakesEveryCore) {
     EXPECT_GT(ran.offTheCaller.load(), 0);
 }
 
-TEST(StrokesPainting, TheHelpersTakeUpTheWorkWhenTheStrokeEnds) {
+TEST(StrokesPainting, HelpersResumeAfterStroke) {
     if (cpu_cores::used() < 2)
         GTEST_SKIP() << "one core";
     PaintingStroke stroke;
@@ -86,7 +86,7 @@ TEST(StrokesPainting, TheHelpersTakeUpTheWorkWhenTheStrokeEnds) {
     EXPECT_GT(ran.offTheCaller.load(), 0);
 }
 
-TEST(StrokesPainting, ACanvasCountsItsStrokeUntilItEndsOrTheCanvasGoes) {
+TEST(StrokesPainting, StrokeCountedUntilEnd) {
     ASSERT_FALSE(strokes_painting::any());
     {
         Document doc(QSize(64, 48), Qt::white);

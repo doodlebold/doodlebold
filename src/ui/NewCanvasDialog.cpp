@@ -36,6 +36,7 @@ using Theme::Token;
 namespace {
 
 constexpr int kSeparatorRole = Qt::UserRole + 1;
+constexpr Theme::Px kSeparatorHeight{10};  // component metric: the preset list's separator row
 
 using components::numberEdit;
 using components::parseNumber;
@@ -49,14 +50,14 @@ public:
             QStyledItemDelegate::paint(p, option, index);
             return;
         }
-        p->setPen(Theme::color(Token::Border));
+        p->setPen(QPen(Theme::color(Token::Border), Theme::kBorder));
         const int y = option.rect.center().y();
-        p->drawLine(option.rect.left() + 2, y, option.rect.right() - 2, y);
+        p->drawLine(option.rect.left() + Theme::kSpaceHair, y, option.rect.right() - Theme::kSpaceHair, y);
     }
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         QSize s = QStyledItemDelegate::sizeHint(option, index);
         if (index.data(kSeparatorRole).toBool())
-            s.setHeight(10);
+            s.setHeight(kSeparatorHeight);
         return s;
     }
 };
@@ -65,8 +66,8 @@ QString presetLabel(const CanvasPreset& p) {
     return p.separator ? QString() : p.name;
 }
 
-constexpr int kSwatchWidth = 40;  // px: the background swatch's width beside its select box (component metric)
-constexpr int kSwatchChecker = 5;  // px: a square of the swatch's checkerboard, so a 40 × 28 swatch shows a few (component metric)
+constexpr Theme::Px kSwatchWidth{40};  // px: the background swatch's width beside its select box (component metric)
+constexpr Theme::Px kSwatchChecker{5};  // px: a square of the swatch's checkerboard, so a 40 × 28 swatch shows a few (component metric)
 
 // What the canvas shows behind its layers. A transparent mode over a flat colour shows that colour on its left half and
 // checkerboard on its right, so it doesn't look like the opaque mode of the same colour. Drawn in the screen's own pixels: one made at
@@ -339,15 +340,16 @@ void CanvasFieldsEditor::refreshSwatch() {
     // The user's colours as an icon; the edge and corners are the theme's.
     m_swatch->setIcon(QIcon(backgroundPreview(m_model.background(), m_swatch->iconSize(), m_swatch->devicePixelRatioF())));
     m_swatch->setStyleSheet(QStringLiteral("background:transparent; padding:0px; border:%1px solid %2; border-radius:%3px;")
-                                .arg(Theme::kBorder)
+                                .arg(int(Theme::kBorder))
                                 .arg(Theme::color(Token::Border).name())
-                                .arg(Theme::kRadiusXs));
+                                .arg(int(Theme::kRadiusXs)));
 }
 
 NewCanvasDialog::NewCanvasDialog(const QString& fileName, const NewCanvasValues& values, CanvasPresetList presets, QWidget* parent)
     : QDialog(parent), m_defaultName(fileName), m_presets(std::move(presets)), m_fields(new CanvasFieldsEditor(values, false, this)) {
     setWindowTitle(tr("New Canvas"));
-    setMinimumWidth(480);  // component metric: the dialog's least width
+    constexpr Theme::Px kLeastWidth{480};  // component metric: the dialog's least width
+    setMinimumWidth(kLeastWidth);
     registerPreset = [this](const CanvasPreset& initial) -> std::optional<CanvasPreset> {
         PresetEditDialog dlg(initial, this);
         if (dlg.exec() != QDialog::Accepted)
@@ -528,7 +530,8 @@ void NewCanvasDialog::openConfigureDialog() {
 PresetEditDialog::PresetEditDialog(const CanvasPreset& initial, QWidget* parent)
     : QDialog(parent), m_fields(new CanvasFieldsEditor(NewCanvasValues{}, true, this)) {
     setWindowTitle(tr("Register New Canvas Preset"));
-    setMinimumWidth(440);  // component metric: the preset dialog's least width
+    constexpr Theme::Px kLeastWidth{440};  // component metric: the preset dialog's least width
+    setMinimumWidth(kLeastWidth);
     auto* grid = new QGridLayout;
     grid->setColumnStretch(1, 1);
     m_name = new QLineEdit(initial.name, this);
@@ -574,7 +577,8 @@ CanvasPreset PresetEditDialog::preset() const {
 PresetListDialog::PresetListDialog(const CanvasPresetList& presets, const NewCanvasValues& current, QWidget* parent)
     : QDialog(parent), m_current(current), m_list(new QListWidget(this)) {
     setWindowTitle(tr("Configure Canvas Presets"));
-    resize(400, 400);
+    constexpr Theme::Px kOpeningSide{400};  // component metric: the dialog's width and height when it opens
+    resize(kOpeningSide, kOpeningSide);
     editPreset = [this](const CanvasPreset& initial) -> std::optional<CanvasPreset> {
         PresetEditDialog dlg(initial, this);
         if (dlg.exec() != QDialog::Accepted)

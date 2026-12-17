@@ -26,7 +26,7 @@ TEST(FixedTools, SelectionPenAndEraserAreToolTypes) {
     EXPECT_EQ(defaultSettings(ToolType::SelectionEraser).tool, ToolType::SelectionEraser);
 }
 
-TEST(FixedTools, ActiveToolIsFixedUntilATrayToolIsPicked) {
+TEST(FixedTools, FixedUntilTrayPicked) {
     ToolBox tools;
     int changes = 0;
     QObject::connect(&tools, &ToolBox::activeToolChanged, [&changes] { ++changes; });
@@ -44,9 +44,9 @@ TEST(FixedTools, ActiveToolIsFixedUntilATrayToolIsPicked) {
     EXPECT_FALSE(tools.fixedTool());
 }
 
-TEST(FixedTools, ToolKeyReturnsToTheCurrentToolBeforeCycling) {
+TEST(FixedTools, KeyReturnsBeforeCycling) {
     ToolBox tools;
-    ASSERT_TRUE(tools.createSlot({1, 0}, ToolType::Pencil));
+    ASSERT_TRUE(tools.createSlot({0, int(tools.group(0).cells.size()) - 1}, ToolType::Pencil));  // the tray's spare cell
     ASSERT_TRUE(tools.selectToolOfType(ToolType::Pencil));
     const SlotRef current = tools.currentSlot();
     tools.setFixedTool(FixedTool::Hand);
@@ -57,15 +57,18 @@ TEST(FixedTools, ToolKeyReturnsToTheCurrentToolBeforeCycling) {
     EXPECT_NE(tools.currentSlot(), current);
 }
 
-TEST(FixedTools, SelectOrCreateAddsTheToolWhenTheTrayHasNone) {
+TEST(FixedTools, SelectOrCreateAdds) {
     ToolBox tools;
+    ASSERT_TRUE(tools.selectToolOfType(ToolType::SelectionPen));  // one of the default tools: taken out for this
+    ASSERT_TRUE(tools.deleteSlot(tools.currentSlot()).ok());
+    const int count = tools.toolCount();
     EXPECT_FALSE(tools.selectToolOfType(ToolType::SelectionPen));
     tools.selectOrCreateToolOfType(ToolType::SelectionPen);
     EXPECT_EQ(tools.currentTool().type(), ToolType::SelectionPen);
-    EXPECT_EQ(tools.toolCount(), 11);
+    EXPECT_EQ(tools.toolCount(), count + 1);
     tools.selectToolOfType(ToolType::Pencil);
     tools.selectOrCreateToolOfType(ToolType::SelectionPen);
-    EXPECT_EQ(tools.toolCount(), 11);
+    EXPECT_EQ(tools.toolCount(), count + 1);
     EXPECT_EQ(tools.currentTool().type(), ToolType::SelectionPen);
 }
 
@@ -122,7 +125,7 @@ TEST(FixedToolsJson, OptionsRoundTrip) {
     EXPECT_EQ(tools.fixedOptions(), state.fixed);
 }
 
-TEST(FixedToolsJson, FilesWithoutTheOptionsTakeTheDefaults) {
+TEST(FixedToolsJson, MissingOptionsDefault) {
     QJsonObject json = toJson(defaultToolBoxState());
     json.remove("fixedTools");
     const auto back = toolBoxStateFromJson(json);
@@ -130,7 +133,7 @@ TEST(FixedToolsJson, FilesWithoutTheOptionsTakeTheDefaults) {
     EXPECT_EQ(back.value().fixed, FixedToolOptions{});
 }
 
-TEST(FixedToolsJson, WrongTypesAndUnknownValuesKeepDefaults) {
+TEST(FixedToolsJson, BadValuesKeepDefaults) {
     QJsonObject json = toJson(defaultToolBoxState());
     json["fixedTools"] =
         QJsonObject{{"marquee", QJsonObject{{"transformMode", "spin"}, {"final", "cubist"}, {"cutAndMove", "yes"}, {"perspective", 900}}},
@@ -150,10 +153,12 @@ TEST(FixedToolsJson, WrongTypesAndUnknownValuesKeepDefaults) {
 
 TEST(FixedToolsJson, SelectionToolSlotsRoundTrip) {
     ToolBoxState state = defaultToolBoxState();
-    state.groups[1].cells[0] = ToolSlot{"Sel", defaultSettings(ToolType::SelectionPen), std::nullopt, {}};
-    state.groups[1].cells[1] = ToolSlot{"Ers", defaultSettings(ToolType::SelectionEraser), std::nullopt, {}};
+    auto& cells = state.groups[0].cells;
+    const std::size_t pen = cells.size() - 2, eraser = cells.size() - 1;  // the tray's last two cells
+    cells[pen] = ToolSlot{"Sel", defaultSettings(ToolType::SelectionPen), std::nullopt, {}};
+    cells[eraser] = ToolSlot{"Ers", defaultSettings(ToolType::SelectionEraser), std::nullopt, {}};
     const auto back = toolBoxStateFromJson(toJson(state));
     ASSERT_TRUE(back.ok());
-    EXPECT_EQ(back.value().groups[1].cells[0]->type(), ToolType::SelectionPen);
-    EXPECT_EQ(back.value().groups[1].cells[1]->type(), ToolType::SelectionEraser);
+    EXPECT_EQ(back.value().groups[0].cells[pen]->type(), ToolType::SelectionPen);
+    EXPECT_EQ(back.value().groups[0].cells[eraser]->type(), ToolType::SelectionEraser);
 }

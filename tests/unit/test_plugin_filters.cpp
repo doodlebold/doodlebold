@@ -84,7 +84,7 @@ bool samePixels(const TiledImage& a, const TiledImage& b, const QSize& size) {
 }
 
 // A plugin may add only filters: it loads, says what it adds, and its settings come as it wrote them.
-TEST(PluginFilters, AFilterOnlyPluginLoadsItsFiltersAndTheirSettings) {
+TEST(PluginFilters, FilterOnlyPluginLoads) {
     const io::PluginLoadReport report = loadFrom("filter_filters");
     EXPECT_TRUE(report.notes.isEmpty()) << qPrintable(report.notes.join(QLatin1Char('\n')));
     EXPECT_EQ(report.loaded, QStringList{QStringLiteral("Filter test")});
@@ -133,7 +133,7 @@ TEST(PluginFilters, APluginBuiltBeforeFiltersHasNone) {
 }
 
 // The same plugin in two folders adds its filters once, as its formats.
-TEST(PluginFilters, ThePluginInTwoFoldersAddsItsFiltersOnce) {
+TEST(PluginFilters, TwoFoldersAddOnce) {
     FormatRegistry registry;
     const QString folder = QDir(QStringLiteral(DOODLEBOLD_TEST_PLUGIN_DIR)).filePath(QStringLiteral("example_sepia"));
     const io::PluginLoadReport report = io::loadFormatPlugins(registry, {folder, folder}, allowAll);
@@ -143,7 +143,7 @@ TEST(PluginFilters, ThePluginInTwoFoldersAddsItsFiltersOnce) {
 }
 
 // A plugin built against a later header, whose filters are larger: the helper steps through them by their own size.
-TEST(PluginFilters, FiltersOfALaterHeadersSizeAreReadByTheirOwnSize) {
+TEST(PluginFilters, LaterHeaderSizeIsRead) {
     const io::PluginLoadReport report = loadFrom("filter_later_size");
     EXPECT_TRUE(report.notes.isEmpty()) << qPrintable(report.notes.join(QLatin1Char('\n')));
     EXPECT_EQ(namesOf(report), (QStringList{"Copy", "Shift"}));
@@ -151,7 +151,7 @@ TEST(PluginFilters, FiltersOfALaterHeadersSizeAreReadByTheirOwnSize) {
 }
 
 // Through the helper and back: the settings' values, the seed and the rectangle arrive as the program sent them.
-TEST(PluginFilters, ARectangleGoesThroughTheHelperAndBack) {
+TEST(PluginFilters, RectRoundTrips) {
     const io::PluginLoadReport report = loadFrom("filter_filters");
     const auto filter = filterNamed(report, QStringLiteral("Settings <b>shown</b>"));
     ASSERT_TRUE(filter);
@@ -174,7 +174,7 @@ TEST(PluginFilters, ARectangleGoesThroughTheHelperAndBack) {
 }
 
 // A filter that gives back what it got leaves every pixel exactly as it was, faint ones too: nothing is committed.
-TEST(PluginFilters, AFilterThatChangesNothingChangesNothing) {
+TEST(PluginFilters, NoOpFilterChangesNothing) {
     const io::PluginLoadReport report = loadFrom("filter_filters");
     const EffectSource source = noiseSource(QSize(150, 90));
     const TiledImage out = renderEffect(source, EffectSettings::start(filterNamed(report, QStringLiteral("Copy"))));
@@ -191,7 +191,7 @@ TEST(PluginFilters, AFilterThatChangesNothingChangesNothing) {
 
 // At the farthest reach a filter may have, the rectangle and its margin still go through the helper, the rectangle where the filter
 // finds it.
-TEST(PluginFilters, AFilterAtTheFullReachGetsItsRectangleInItsMargin) {
+TEST(PluginFilters, FullReachGetsMargin) {
     const io::PluginLoadReport report = loadFrom("filter_filters");
     const EffectSource source = noiseSource(QSize(150, 90));
     const TiledImage out = renderEffect(source, EffectSettings::start(filterNamed(report, QStringLiteral("Far copy"))));
@@ -199,7 +199,7 @@ TEST(PluginFilters, AFilterAtTheFullReachGetsItsRectangleInItsMargin) {
 }
 
 // A filter with a reach gets its neighbours, the canvas's edge carried on beyond it, and changes only the selection.
-TEST(PluginFilters, AFilterWithAReachReadsRoundEachPixelAndKeepsToTheSelection) {
+TEST(PluginFilters, ReachKeepsToSelection) {
     const io::PluginLoadReport report = loadFrom("filter_filters");
     const auto shift = filterNamed(report, QStringLiteral("Shift"));
     EffectSource source;
@@ -239,11 +239,11 @@ TEST(PluginFilters, PreserveOpacityKeepsEachPixelsAlpha) {
 
 // While the preview's values change, the calls of the jobs they leave behind aren't made, though they were already waiting for
 // their turn: only those of the newest job whenever the helper is free.
-TEST(PluginFilters, ChangingTheValuesDropsTheCallsOfTheJobsLeftBehind) {
+TEST(PluginFilters, NewValuesDropOldCalls) {
     static std::atomic<int> calls{0};
     calls = 0;
     FilterSetting amount{FilterSetting::Kind::Slider, QStringLiteral("Amount"), 0, 100, 0, 0, {}, {}};
-    const auto slow = std::make_shared<PluginFilter>(QStringLiteral("Local"), QStringLiteral("slow"), QStringLiteral("Slow"), QString(), 1,
+    const auto slow = std::make_shared<PluginFilter>(QStringLiteral("Local"), QStringLiteral("local.so"), QStringLiteral("slow"), QStringLiteral("Slow"), QString(), 1,
                                                      std::vector<FilterSetting>{amount},
                                                      [](const io::PluginHost::FilterCall& rect, std::vector<std::uint16_t>& out, QString&) {
                                                          ++calls;
@@ -269,7 +269,7 @@ TEST(PluginFilters, ChangingTheValuesDropsTheCallsOfTheJobsLeftBehind) {
 }
 
 // A filter that fails stops the job at once, with the plugin's reason, and its result can't be committed.
-TEST(PluginFilters, AFilterThatFailsStopsAndKeepsNothing) {
+TEST(PluginFilters, FailedFilterKeepsNothing) {
     const io::PluginLoadReport report = loadFrom("filter_filters");
     Document doc(QSize(200, 200), Qt::white);
     doc.paintTarget(doc.currentLayerId()).value()->fill(QRect(0, 0, 200, 200), Qt::green);
@@ -297,7 +297,7 @@ std::atomic<bool> s_answered{false};
 
 // Cancelling never waits for a plugin's call: one that hangs, with the user being asked about it, doesn't hold the window, which is
 // where the question is asked.
-TEST(PluginFilters, DroppingAJobDoesntWaitForAFilterThatHangs) {
+TEST(PluginFilters, DropSkipsHungFilter) {
     const io::PluginLoadReport report = loadFrom("filter_hang");
     io::PluginHost::hangSeconds() = 1;
     io::PluginHost::setHangHandler([](const QString&) {
@@ -323,6 +323,39 @@ TEST(PluginFilters, DroppingAJobDoesntWaitForAFilterThatHangs) {
     EXPECT_LT(dropping.elapsed(), 1000) << "dropped without waiting for the question's answer";
     s_answered = true;
     std::this_thread::sleep_for(200ms);  // the job's thread leaves the question and stops the helper
+    io::PluginHost::hangSeconds() = 15;
+    io::PluginHost::setHangHandler([](const QString&) { return true; });
+}
+
+namespace {
+
+std::atomic<int> s_askedAfterCancel{0};  // static, as above: a job's thread may ask after its test has gone
+// How long the job is given to be in the plugin's call before it is cancelled, in ms: well under the hang time of 1 s.
+constexpr int kIntoTheCallMs = 300;
+// How long the test waits for a question after the cancel, in ms: past the hang time of 1 s, with room for a busy machine.
+constexpr int kQuestionWouldComeMs = 2500;
+
+}
+
+// Cancel ends a hanging filter's question too: the call's job is cancelled before the plugin has been silent for the hang time, and
+// at the hang time its helper is stopped without asking whether to wait for it.
+TEST(PluginFilters, CancelledHangAsksNothing) {
+    const io::PluginLoadReport report = loadFrom("filter_hang");
+    io::PluginHost::hangSeconds() = 1;
+    io::PluginHost::setHangHandler([](const QString&) {
+        ++s_askedAfterCancel;
+        return false;
+    });
+    EffectSource source;
+    source.canvas = QSize(64, 64);
+    source.pixels = TiledImage(source.canvas);
+    source.pixels.fill(QRect(0, 0, 64, 64), Qt::green);
+    auto job = std::make_unique<EffectJob>(std::make_shared<const EffectSource>(source),
+                                           EffectSettings::start(filterNamed(report, QStringLiteral("Hang"))), QRect());
+    std::this_thread::sleep_for(std::chrono::milliseconds(kIntoTheCallMs));
+    job.reset();  // cancels it
+    std::this_thread::sleep_for(std::chrono::milliseconds(kQuestionWouldComeMs));
+    EXPECT_EQ(s_askedAfterCancel.load(), 0);
     io::PluginHost::hangSeconds() = 15;
     io::PluginHost::setHangHandler([](const QString&) { return true; });
 }

@@ -52,7 +52,7 @@ TEST(CanvasSize, EachAnchorKeepsItsSideOrCorner) {
     EXPECT_EQ(layer_ops::canvasOffset(to, from, Qt::AlignRight | Qt::AlignBottom), QPoint(-5, -10));
 }
 
-TEST(CanvasSize, GrowingAddsEmptyRoomAndKeepsThePictureAtTheAnchor) {
+TEST(CanvasSize, GrowingKeepsTheAnchor) {
     Document doc(QSize(200, 150), Qt::white);
     must(doc.fillLayer(doc.currentLayerId(), Qt::red));
     QSize resized;
@@ -68,7 +68,7 @@ TEST(CanvasSize, GrowingAddsEmptyRoomAndKeepsThePictureAtTheAnchor) {
     EXPECT_EQ(doc.projection().pixel(0, 0), QColor(Qt::white).rgba()) << "where the background shows";
 }
 
-TEST(CanvasSize, ShrinkingCutsOffWhatFallsPastTheNewEdges) {
+TEST(CanvasSize, ShrinkingCutsEdges) {
     Document doc(QSize(200, 150), Qt::white);
     paint(doc, QRect(5, 5, 1, 1), Qt::red);
     paint(doc, QRect(150, 100, 1, 1), Qt::blue);
@@ -80,7 +80,7 @@ TEST(CanvasSize, ShrinkingCutsOffWhatFallsPastTheNewEdges) {
     EXPECT_EQ(at(doc, 150, 100), kNone);
 }
 
-TEST(CanvasSize, TheSelectionMovesWithTheAnchorOrGoesWhenCutOff) {
+TEST(CanvasSize, SelectionFollowsAnchor) {
     Document doc(QSize(200, 150), Qt::white);
     must(doc.setSelection(selection::rectangle(doc.size(), QRectF(10, 10, 20, 20), false)));
     must(doc.resizeCanvas(QSize(300, 250), Qt::AlignCenter));
@@ -105,7 +105,7 @@ TEST(CanvasSize, ALayerMaskShowsTheRoomAdded) {
     EXPECT_EQ(mask.at(0, 0), SelectionMask::kOne) << "the room added shows, as a new mask does";
 }
 
-TEST(CanvasSize, IsRefusedPastTheLimitsAndForNoChange) {
+TEST(CanvasSize, RefusesLimitsAndNoChange) {
     Document doc(QSize(64, 64), Qt::white);
     const int steps = doc.undoStack()->count();
     EXPECT_EQ(doc.resizeCanvas(QSize(0, 64), Qt::AlignCenter).error(), EditError::CanvasSizeOutOfRange);
@@ -157,7 +157,7 @@ TEST(ImageSize, NearestKeepsEveryValueWhole) {
     EXPECT_EQ(at(doc, 1, 0), kNone);
 }
 
-TEST(ImageSize, SmoothFiltersKeepAFlatColourFlatToTheEdges) {
+TEST(ImageSize, SmoothKeepsFlatEdges) {
     for (const ScaleFilter filter : {ScaleFilter::Bilinear, ScaleFilter::Bicubic}) {
         Document doc(QSize(200, 150), Qt::white);
         must(doc.fillLayer(doc.currentLayerId(), Qt::red));
@@ -194,7 +194,7 @@ TEST(ImageSize, ShrinkingSmoothlyCountsEveryPixel) {
     EXPECT_GT(doc.currentLayer()->pixels.pixel(4, 2)[3], 0) << "a smooth filter keeps some of it";
 }
 
-TEST(ImageSize, ScalesTheSelectionMasksAndEveryFrameAsOneStep) {
+TEST(ImageSize, ScalesAllInOneStep) {
     Document doc(QSize(40, 20), Qt::white);
     const LayerId id = doc.currentLayerId();
     paint(doc, QRect(0, 0, 4, 4), Qt::red);
@@ -219,7 +219,7 @@ TEST(ImageSize, ScalesTheSelectionMasksAndEveryFrameAsOneStep) {
     EXPECT_EQ(doc.size(), QSize(80, 60));
 }
 
-TEST(ImageSize, TextKeepsItsTextScaledByTheMeanFactor) {
+TEST(ImageSize, TextScalesByMeanFactor) {
     DocumentState s;
     s.layers = LayerStack(QSize(100, 100));
     LayerNode text = s.layers.makeRaster(QStringLiteral("Text"));

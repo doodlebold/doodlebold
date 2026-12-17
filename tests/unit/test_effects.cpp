@@ -69,7 +69,7 @@ void must(const EditResult<>& r) {
 
 }
 
-TEST(Effects, EveryEntryIsInTheMenusOrderWithItsSliders) {
+TEST(Effects, EntriesInMenuOrder) {
     const auto all = allEffects();
     ASSERT_EQ(all.size(), 13u);
     for (std::size_t i = 0; i < all.size(); ++i) {
@@ -84,7 +84,7 @@ TEST(Effects, EveryEntryIsInTheMenusOrderWithItsSliders) {
     EXPECT_EQ(effectSpec(EffectKind::Levels).sliders.size(), 5u);
 }
 
-TEST(Effects, TheStartingValuesOfTheAdjustmentsChangeNothing) {
+TEST(Effects, StartValuesChangeNothing) {
     for (const EffectKind k : {EffectKind::BrightnessContrast, EffectKind::HueSaturation, EffectKind::Levels, EffectKind::ColorBalance})
         EXPECT_TRUE(isIdentity(EffectSettings::start(k))) << effectSpec(k).title;
     EXPECT_FALSE(isIdentity(EffectSettings::start(EffectKind::GaussianBlur)));
@@ -100,7 +100,7 @@ TEST(ColorEffects, DesaturateKeepsTheLuma) {
     expectRgb(apply(settings(EffectKind::Desaturate), {0, 0, 1}), {0.114f, 0.114f, 0.114f});
 }
 
-TEST(ColorEffects, BrightnessReachesWhiteAndBlackAtItsEnds) {
+TEST(ColorEffects, BrightnessReachesEnds) {
     expectRgb(apply(settings(EffectKind::BrightnessContrast, {100, 0}), {0.2f, 0.5f, 0.9f}), {1, 1, 1});
     expectRgb(apply(settings(EffectKind::BrightnessContrast, {-100, 0}), {0.2f, 0.5f, 0.9f}), {0, 0, 0});
     const Rgb lighter = apply(settings(EffectKind::BrightnessContrast, {50, 0}), {0.2f, 0.5f, 0.9f});
@@ -123,14 +123,14 @@ TEST(ColorEffects, HueTurnsTheColourWheel) {
     expectRgb(apply(settings(EffectKind::HueSaturation, {180, 0, 0}), {1, 0.5f, 0}), {0, 0.5f, 1});
 }
 
-TEST(ColorEffects, SaturationAndLightnessReachGreyWhiteAndBlack) {
+TEST(ColorEffects, SaturationReachesGrey) {
     expectRgb(apply(settings(EffectKind::HueSaturation, {0, -100, 0}), {1, 0, 0}), {0.5f, 0.5f, 0.5f});
     expectRgb(apply(settings(EffectKind::HueSaturation, {0, 100, 0}), {0.6f, 0.4f, 0.4f}), {1, 0, 0});
     expectRgb(apply(settings(EffectKind::HueSaturation, {0, 0, 100}), {0.3f, 0.6f, 0.2f}), {1, 1, 1});
     expectRgb(apply(settings(EffectKind::HueSaturation, {0, 0, -100}), {0.3f, 0.6f, 0.2f}), {0, 0, 0});
 }
 
-TEST(ColorEffects, ColorizeGivesEveryPixelTheHueAndKeepsItsLuma) {
+TEST(ColorEffects, ColorizeKeepsLuma) {
     const EffectSettings blue = settings(EffectKind::HueSaturation, {-120, 0, 0}, true);  // 240°
     const Rgb a = apply(blue, {1, 0, 0}), b = apply(blue, {0.2f, 0.8f, 0.2f});
     EXPECT_NEAR(toHsl(a).h, 240, 0.5f);
@@ -152,7 +152,7 @@ TEST(ColorEffects, LevelsMapsInputToOutput) {
     expectRgb(apply(settings(EffectKind::Levels, {0, 255, 1, 51, 204}), {0, 0.5f, 1}), {0.2f, 0.5f, 0.8f});
 }
 
-TEST(ColorEffects, ColorBalanceBendsTheMiddleAndKeepsBlackAndWhite) {
+TEST(ColorEffects, BalanceKeepsEnds) {
     const EffectSettings red = settings(EffectKind::ColorBalance, {100, 0, 0}, false);
     expectRgb(apply(red, {0.5f, 0.5f, 0.5f}), {std::sqrt(0.5f), 0.5f, 0.5f});
     expectRgb(apply(red, {0, 0, 0}), {0, 0, 0});
@@ -187,7 +187,7 @@ TEST(ColorEffects, NoiseIsGrainOfTheAmountsStrength) {
     EXPECT_EQ(mono.g, mono.b);
 }
 
-TEST(EffectRender, ColourEffectsKeepAlphaAndLeaveTransparencyAlone) {
+TEST(EffectRender, ColourEffectsKeepAlpha) {
     EffectSource s = source(QSize(200, 100));
     s.pixels.fill(QRect(10, 10, 50, 50), QColor(255, 0, 0, 128));
     const TiledImage out = renderEffect(s, settings(EffectKind::Invert));
@@ -199,7 +199,7 @@ TEST(EffectRender, ColourEffectsKeepAlphaAndLeaveTransparencyAlone) {
     EXPECT_EQ(out.tileCount(), s.pixels.tileCount()) << "no tile added where nothing was";
 }
 
-TEST(EffectRender, OnlyTheSelectionChangesByItsCoverage) {
+TEST(EffectRender, SelectionChangesByCoverage) {
     EffectSource s = source(QSize(200, 200));
     s.pixels.fill(QColor(200, 40, 40));
     s.selection = selection::rectangle(s.canvas, QRectF(50, 50, 100.5, 100), true);
@@ -229,7 +229,7 @@ TEST(EffectRender, PreserveOpacityKeepsEveryAlpha) {
     EXPECT_NEAR(px(out, 64, 50)[0], 0.5f, 0.1f) << "the colours mix";
 }
 
-TEST(EffectRender, AGaussianBlurSpreadsADotEvenlyAndKeepsItsInk) {
+TEST(EffectRender, GaussianKeepsItsInk) {
     for (const double radius : {1.5, 6.0}) {
         EffectSource s = source(QSize(256, 256));
         dot(s.pixels, 128, 128);
@@ -263,7 +263,7 @@ TEST(EffectRender, AWideBlurFollowsTheGaussiansEdge) {
 
 // The canvas's border carries on outwards for the effects that read their neighbours, so a painted edge doesn't fade; what the
 // layer holds off the canvas stays as it is.
-TEST(EffectRender, ABlurKeepsAPaintedEdgeAndLeavesWhatIsOffTheCanvas) {
+TEST(EffectRender, BlurKeepsPaintedEdge) {
     EffectSource s = source(QSize(200, 100));
     s.pixels.fill(QRect(0, 0, 200, 100), QColor(20, 120, 220));
     s.pixels.fill(QRect(-40, 0, 40, 100), Qt::red);  // off the canvas, to the left
@@ -367,7 +367,7 @@ std::uint64_t motionChecksum(const EffectSource& s, std::initializer_list<int> a
 
 // Recorded with the code that looked up each sample's tile in the layer: reading each tile's neighbourhood once must give the
 // same pixels, tile for tile.
-TEST(EffectRender, MotionBlurMatchesItsRecordedChecksums) {
+TEST(EffectRender, MotionBlurMatchesChecksums) {
     EffectSource s;
     s.pixels = streakGround();
     s.canvas = kStreakCanvas;
@@ -392,7 +392,7 @@ TEST(EffectRender, RadialBlurStreaksTowardsTheCentre) {
         << "the centre barely moves";
 }
 
-TEST(EffectRender, UnsharpMaskSharpensEdgesAndLeavesFlatAreas) {
+TEST(EffectRender, UnsharpLeavesFlatAreas) {
     EffectSource s = source(QSize(128, 64));
     s.pixels.fill(QRect(0, 0, 64, 64), QColor(100, 100, 100));
     s.pixels.fill(QRect(64, 0, 64, 64), QColor(150, 150, 150));
@@ -405,7 +405,7 @@ TEST(EffectRender, UnsharpMaskSharpensEdgesAndLeavesFlatAreas) {
     EXPECT_EQ(held.pixel(63, 32), s.pixels.pixel(63, 32)) << "differences under the threshold are left";
 }
 
-TEST(EffectRender, AddNoiseLeavesTransparencyAndRepeatsWithItsSeed) {
+TEST(EffectRender, NoiseRepeatsWithSeed) {
     EffectSource s = source(QSize(128, 128));
     s.pixels.fill(QRect(0, 0, 64, 128), QColor(128, 128, 128));
     EffectSettings noise = settings(EffectKind::AddNoise, {30});
@@ -477,7 +477,7 @@ void expectReadings(const EffectSettings& e, std::initializer_list<Reading> read
 
 }
 
-TEST(ChromaticAberration, StartsLinearAtFourPixelsWithTheCentreInTheMiddleOfTheCanvas) {
+TEST(ChromaticAberration, StartsLinearCentred) {
     const EffectSettings s = EffectSettings::start(EffectKind::ChromaticAberration, kChart);
     EXPECT_EQ(s.mode, chromatic::kLinear);
     EXPECT_EQ(s.value(chromatic::kAmount), 4);
@@ -496,7 +496,7 @@ TEST(ChromaticAberration, StartsLinearAtFourPixelsWithTheCentreInTheMiddleOfTheC
     EXPECT_TRUE(EffectRenderer(lightChart(), aberration(chromatic::kRadial, 0)).tiles().empty()) << "Amount 0 changes nothing";
 }
 
-TEST(ChromaticAberration, LinearMovesRedAmountAlongTheAngleAndBlueTheOtherWay) {
+TEST(ChromaticAberration, LinearSplitsAlongAngle) {
     expectReadings(aberration(chromatic::kLinear, 20, 0),
                    {{600, true, 619.5, 599.5, 579.5}, {100, true, 119.5, 99.5, 79.5}, {300, false, 299.5, 299.5, 299.5}});
     expectReadings(aberration(chromatic::kLinear, 4, 90), {{300, false, 295.5, 299.5, 303.5},  // red moves up the screen
@@ -506,7 +506,7 @@ TEST(ChromaticAberration, LinearMovesRedAmountAlongTheAngleAndBlueTheOtherWay) {
     expectReadings(aberration(chromatic::kLinear, 4, 45), {{600, true, 602.3, 599.5, 596.7}, {300, false, 296.7, 299.5, 302.3}});
 }
 
-TEST(ChromaticAberration, RadialMovesRedOutAndBlueInByTheDistanceFromTheCentre) {
+TEST(ChromaticAberration, RadialSplitsByDistance) {
     expectReadings(aberration(chromatic::kRadial, 20), {{600, true, 599.5, 599.5, 599.5},
                                                         {100, true, 85.8, 99.5, 112.5},
                                                         {1100, true, 1113.2, 1099.5, 1086.5},
@@ -523,7 +523,7 @@ TEST(ChromaticAberration, RadialMovesRedOutAndBlueInByTheDistanceFromTheCentre) 
 // A channel read from off the canvas is missing: over white, a cyan band where red would come from beyond the left border and
 // a yellow one where blue would come from beyond the right, each Amount wide; the layer stays opaque. (Against the reference's
 // 16 layers, pixel by pixel, the largest difference is half a step of 8 bits.)
-TEST(ChromaticAberration, AChannelFromOffTheCanvasIsMissingAlongTheBorder) {
+TEST(ChromaticAberration, OffCanvasChannelMissing) {
     EffectSource s = source(QSize(200, 100));
     s.pixels.fill(Qt::white);
     s.pixels.fill(QRect(-40, 0, 40, 100), Qt::red);  // off the canvas: neither read nor changed
@@ -548,7 +548,7 @@ TEST(ChromaticAberration, AChannelFromOffTheCanvasIsMissingAlongTheBorder) {
 }
 
 // On a transparent layer each channel's copy carries its own coverage: a shape shows three times, and its painted area grows.
-TEST(ChromaticAberration, OnATransparentLayerEachChannelKeepsItsOwnCoverage) {
+TEST(ChromaticAberration, ChannelsKeepCoverage) {
     EffectSource s = source(QSize(400, 300));
     s.pixels.fill(QRect(190, 140, 20, 20), QColor(20, 20, 20));
     const TiledImage out = renderEffect(s, aberration(chromatic::kLinear, 30));
@@ -565,7 +565,7 @@ TEST(ChromaticAberration, OnATransparentLayerEachChannelKeepsItsOwnCoverage) {
     EXPECT_EQ(alpha(out, 200, 130), 0) << "nothing above: the shift is sideways";
 }
 
-TEST(EffectRender, AnEffectThatChangesNothingTouchesNoTile) {
+TEST(EffectRender, NoOpTouchesNoTile) {
     EffectSource s = source(QSize(128, 128));
     s.pixels.fill(Qt::red);
     EXPECT_TRUE(EffectRenderer(s, EffectSettings::start(EffectKind::Levels)).tiles().empty());
@@ -582,7 +582,7 @@ TEST(EffectRender, APreviewFillsTheTilesOnScreenFirst) {
 
 // The session on a document.
 
-TEST(EffectSession, PreviewShowsOnTheLayerAndCancelPutsItBack) {
+TEST(EffectSession, PreviewCancelReverts) {
     Document doc(QSize(300, 200), Qt::white);
     const LayerId id = doc.currentLayerId();
     must(doc.fillLayer(id, QColor(200, 50, 50)));
@@ -627,7 +627,7 @@ TEST(EffectSession, OkIsOneUndoStepOfTheLastSettings) {
     EXPECT_NE(doc.layer(id)->pixels.toImage(), before);
 }
 
-TEST(EffectSession, OkWorksWithPreviewOffAndSkipsAnEffectThatChangesNothing) {
+TEST(EffectSession, OkWorksWithPreviewOff) {
     Document doc(QSize(100, 100), Qt::white);
     const LayerId id = doc.currentLayerId();
     must(doc.fillLayer(id, Qt::red));
@@ -784,7 +784,7 @@ bool tilesGoUpAsTheyFinish(EffectSession& session, const Document& doc, double v
 
 // A young job runs on while the slider moves, and the newest value waits for it: the layer only ever shows one value's whole
 // result, never one value's tiles over another's, and ends on the newest value.
-TEST(EffectSession, ValuesChangingWhileAJobRunsShowOnlyWholeResultsAndEndOnTheNewest) {
+TEST(EffectSession, NewestValueWins) {
     const WholeWithin young(std::chrono::hours(1));
     Document doc(kDragLayer, Qt::white);
     fillDragLayer(doc);
@@ -801,7 +801,7 @@ TEST(EffectSession, ValuesChangingWhileAJobRunsShowOnlyWholeResultsAndEndOnTheNe
 
 // Past the limit a job is as before: a new value stops it, and its tiles go up as they finish. (A value meeting a job that has
 // finished but isn't shown yet waits for the next update, which shows it and starts the value's job.)
-TEST(EffectSession, PastTheLimitANewValueStopsTheJobAndItsTilesGoUpAsTheyFinish) {
+TEST(EffectSession, NewValueStopsLongJob) {
     const WholeWithin none(0ms);
     Document doc(kDragLayer, Qt::white);
     fillDragLayer(doc);
@@ -818,7 +818,7 @@ TEST(EffectSession, PastTheLimitANewValueStopsTheJobAndItsTilesGoUpAsTheyFinish)
 
 // A job over more tiles than the limit is as before, however young: a new value stops it and nothing waits, and its tiles go up
 // as they finish.
-TEST(EffectSession, AJobOverMoreTilesThanTheLimitIsAsBeforeHoweverYoung) {
+TEST(EffectSession, BigJobRunsAsBefore) {
     const WholeWithin young(std::chrono::hours(1));
     constexpr int kFewTiles = 16;  // the drag layer has 1,024
     EffectSession::setWholeMostTilesForTesting(kFewTiles);
@@ -840,7 +840,7 @@ TEST(EffectSession, AJobOverMoreTilesThanTheLimitIsAsBeforeHoweverYoung) {
 
 // A value waiting for a job that runs on past the limit doesn't wait for it to finish: the job stops, as a new value stops a job
 // past the limit, and the value's own starts.
-TEST(EffectSession, AValueWaitingForAJobThatRunsPastTheLimitStopsIt) {
+TEST(EffectSession, WaitingValueStopsJob) {
     std::optional<WholeWithin> limit(std::in_place, std::chrono::hours(1));
     Document doc(kDragLayer, Qt::white);
     fillDragLayer(doc);
@@ -858,7 +858,7 @@ TEST(EffectSession, AValueWaitingForAJobThatRunsPastTheLimitStopsIt) {
 }
 
 // OK keeps the newest value though it was still waiting; Cancel puts the layer back though a value was.
-TEST(EffectSession, OkAppliesAWaitingValueAndCancelPutsTheLayerBack) {
+TEST(EffectSession, OkAppliesWaitingValue) {
     const WholeWithin young(std::chrono::hours(1));
     Document doc(kDragLayer, Qt::white);
     const LayerId id = doc.currentLayerId();

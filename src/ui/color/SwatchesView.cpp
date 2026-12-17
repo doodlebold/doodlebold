@@ -24,7 +24,8 @@ namespace doodlebold {
 namespace {
 
 constexpr int kGridRows = 6;
-constexpr int kHistoryCell = 15;  // px: a recent colour's square (component metric)
+constexpr Theme::Px kHistoryCell{15};  // px: a recent colour's square (component metric)
+constexpr Theme::Px kLeastCell{4};  // component metric: a swatch cell is never smaller
 // An empty cell's checkerboard: lighter than the panels' own (question 5 of the design system keeps each as it was).
 constexpr QRgb kEmptyLight = 0xfff0f0f0;
 constexpr QRgb kEmptyDark = 0xffe0e0e0;
@@ -46,7 +47,7 @@ void ColorCells::setCells(std::vector<std::optional<QColor>> cells) {
 }
 
 void ColorCells::setCellSize(int px) {
-    m_cell = std::max(4, px);
+    m_cell = std::max<int>(kLeastCell, px);
     updateGeometry();
     update();
 }

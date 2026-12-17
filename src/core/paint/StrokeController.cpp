@@ -18,10 +18,13 @@ constexpr std::int64_t kGiveBackFrom = std::int64_t(1) << 30;
 
 // The Pencil's line narrows to a point where the pen lifted as its pressure falls to 0, and every
 // other tool the engine paints ends the same way, its pressure easing out through the smoothing. The Marker's
-// pressure also falls a little slower than it rises.
+// pressure also falls a little slower than it rises. The Pixel Art Pen's width, with its size pressure on, steps in whole pixels at
+// the pen's own pressure (StampTip::wholePixels), with no taper at either end.
 StrokeSmoother::Ends strokeEndsFor(const BrushSettings& settings) {
     if (!RebuiltStroke::canPaint(settings))
         return {};
+    if (settings.tool == ToolType::PixelArtPen && settings.pressureSize)
+        return {false, true};
     return {true};
 }
 
@@ -69,6 +72,7 @@ EditResult<> StrokeController::begin(const InputSample& first, const QColor& col
 void StrokeController::fitToMemory() {
     m_stopped = false;
     m_engine.waitUntilRetired();  // the last stroke's records are freed before this one counts what it may use
+    stroke_memory::makeRoomFor(m_settings, m_target->size());  // animation frames give way, before the stroke and never in it
     if (const std::optional<int> size = stroke_memory::sizeLimit(m_settings, m_target->size())) {
         emit m_doc->strokeLimited(m_settings.size, *size);
         m_settings.size = *size;

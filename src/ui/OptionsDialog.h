@@ -5,6 +5,7 @@
 
 #include <QDialog>
 
+class QButtonGroup;
 class QDoubleSpinBox;
 class QCheckBox;
 class QComboBox;
@@ -20,7 +21,11 @@ namespace doodlebold {
 
 class BrushResourceLibrary;
 class KeysPage;
+class TabletStats;
 class ToolBox;
+namespace TabletInput {
+struct DetectedTablet;
+}
 
 class OptionsDialog : public QDialog {
     Q_OBJECT
@@ -38,10 +43,23 @@ public:
     void showGraphicsChoice(bool fast);
     // Opens on Options › Performance, scrolled to its Memory section (from the notice of a stroke too large).
     void showMemorySection();
+    // Opens on Options › Keys at a row, its Key field listening (a tool's Key Shortcut…). The keys page's table is set first.
+    void showKeysRow(const QString& id);
+    // Options › Pen Tablet's Detected Tablet section shows again each time a pen comes near or leaves, and its button opens
+    // Tablet Diagnostics on these readings; without them the button is off.
+    void followTablet(TabletStats* stats);
+    // What the Detected Tablet section shows: what Qt lists, worked out again as a pen comes near or leaves.
+    void showTablet(const TabletInput::DetectedTablet& found);
+    // The message after OK changed Options › View › UI size, which waits for the next start.
+    static void tellUiSizeWaitsForARestart(QWidget* parent);
 
 private:
     void addPage(const QString& name, QWidget* page);
     QWidget* penTabletPage();
+    void buildDetectedTabletSection(QVBoxLayout* page);
+    void buildTabletInputRows(QVBoxLayout* layout);
+    void showDetectedTablet();
+    void openTabletDiagnostics();
     QWidget* environmentPage();
     QWidget* preferencePage();
     QWidget* timelapsePage();
@@ -50,13 +68,25 @@ private:
     void enableRecoveryControls(bool on);
     void buildUndoPlaceRows(QVBoxLayout* layout);
     void showUndoDiskLimit();
+    void buildUiSizeRow(QVBoxLayout* layout);
+    void showUiSize();
     void buildMemorySection(QVBoxLayout* page);
     void showMemoryAmount();
+    void buildFrameSection(QVBoxLayout* page);
     void showMemoryInUse();
     QWidget* buildKeysPage(const AppOptions::Values& v);
 
     QListWidget* m_pages = nullptr;
     QStackedWidget* m_stack = nullptr;
+    QWidget* m_tabletRows = nullptr;  // Tablet, Pen and Connected through, hidden while no tablet is listed
+    QLabel* m_tabletName = nullptr;
+    QLabel* m_tabletPen = nullptr;
+    QLabel* m_tabletConnection = nullptr;
+    QPushButton* m_tabletDiagnostics = nullptr;
+    TabletStats* m_tabletStats = nullptr;
+    QWidget* m_tabletInputRow = nullptr;  // Windows only
+    QButtonGroup* m_tabletInput = nullptr;  // ids are AppOptions::TabletInput
+    QLabel* m_tabletInputHelp = nullptr;
     QSpinBox* m_minimumPressure = nullptr;
     QSpinBox* m_fullPressure = nullptr;
     QCheckBox* m_frostedMenus = nullptr;
@@ -82,12 +112,18 @@ private:
     QCheckBox* m_swapWheel = nullptr;
     QCheckBox* m_wheelAtCentre = nullptr;
     QCheckBox* m_checkForUpdates = nullptr;
+    QComboBox* m_uiSize = nullptr;  // Automatic, the sizes listed, then Custom
+    int m_automaticUiSize = 0;      // %, what Automatic is on this screen
+    QSpinBox* m_uiSizeCustom = nullptr;  // %, typed only with Custom; it shows the listed size otherwise
     QCheckBox* m_recordNewCanvases = nullptr;
     QCheckBox* m_quickShapes = nullptr;
     QDoubleSpinBox* m_quickShapeHold = nullptr;
     QCheckBox* m_saveRecoveryCopies = nullptr;
     QSpinBox* m_recoveryMinutes = nullptr;
     QSpinBox* m_recoveryCopiesKept = nullptr;
+    QLabel* m_frameMemoryHelp = nullptr;
+    QLineEdit* m_frameFolder = nullptr;
+    QPushButton* m_frameFolderBrowse = nullptr;
     QLineEdit* m_recoveryFolder = nullptr;
     QPushButton* m_recoveryBrowse = nullptr;
     KeysPage* m_keys = nullptr;

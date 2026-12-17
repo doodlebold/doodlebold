@@ -1,5 +1,7 @@
 // The Bucket on the canvas and in the tool panel, and Options › Keys.
 #include "core/document/Document.h"
+#include "core/effects/PluginFilter.h"
+#include "core/io/PluginLoader.h"
 #include "core/input/TabletStats.h"
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
@@ -12,6 +14,7 @@
 #include "ui/panels/BrushPreviewStrip.h"
 #include "ui/panels/BucketPanel.h"
 #include "ui/panels/ToolPanel.h"
+#include "ui/panels/ToolTray.h"
 #include "ScreenshotSupport.h"
 
 #include <QAbstractButton>
@@ -31,8 +34,11 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QElapsedTimer>
+#include <QMenu>
 #include <QRadioButton>
 #include <QSettings>
+#include <QShortcutEvent>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -41,6 +47,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <memory>
 
 using namespace doodlebold;
@@ -106,14 +113,14 @@ protected:
 
 }
 
-TEST_F(BucketTest, ItSitsInTheFirstGroupWhereTheBlurWas) {
+TEST_F(BucketTest, SitsInTheFirstGroup) {
     ToolBox tools;
     EXPECT_EQ(tools.slot(kBucketSlot)->type(), ToolType::Bucket);
     EXPECT_EQ(tools.slot(kBucketSlot)->name, QStringLiteral("Bucket"));
-    EXPECT_EQ(tools.slot({0, 9})->type(), ToolType::Blur) << "the Blur comes after the Clone Stamp";
+    EXPECT_EQ(tools.slot({0, 9})->type(), ToolType::Blur) << "the Blur comes after the Clone";
 }
 
-TEST_F(BucketTest, ThePanelOffersItsChoicesAndEditsTheTool) {
+TEST_F(BucketTest, PanelEditsTheTool) {
     ToolBox tools;
     ToolPanel panel(&tools);
     panel.resize(320, 760);
@@ -154,7 +161,7 @@ TEST_F(BucketTest, ThePanelOffersItsChoicesAndEditsTheTool) {
     EXPECT_TRUE(child<QRadioButton>(panel.bucketPanel(), "bucket_allSimilar")->isChecked()) << "the panel follows the tool";
 }
 
-TEST_F(BucketTest, AClickFillsTheAreaWithTheMainColourAsOneStep) {
+TEST_F(BucketTest, ClickFillsInOneStep) {
     BucketRig r;
     const int steps = r.doc.undoStack()->count();
     r.click({80.5, 60.5});
@@ -167,7 +174,7 @@ TEST_F(BucketTest, AClickFillsTheAreaWithTheMainColourAsOneStep) {
     EXPECT_EQ(r.pixel(80, 60)[3], 0);
 }
 
-TEST_F(BucketTest, ASelectionBoundsTheFillUnlessItIsIgnored) {
+TEST_F(BucketTest, SelectionBoundsTheFill) {
     BucketRig r;
     ASSERT_TRUE(r.doc.setSelection(selection::rectangle(kDoc, QRectF(60, 40, 20, 20), false)).ok());
     r.click({100.5, 80.5});  // inside the outline, outside the selection
@@ -182,7 +189,7 @@ TEST_F(BucketTest, ASelectionBoundsTheFillUnlessItIsIgnored) {
     EXPECT_EQ(r.pixel(70, 50), kRed);
 }
 
-TEST_F(BucketTest, MergedImageFindsTheAreaInWhatShowsAndFillsTheCurrentLayer) {
+TEST_F(BucketTest, MergedImageFindsVisibleArea) {
     BucketRig r;
     const LayerId lines = r.doc.currentLayerId();
     ASSERT_TRUE(r.doc.addLayer().ok());
@@ -277,12 +284,12 @@ const QKeySequence kCtrlN(QStringLiteral("Ctrl+N"));
 
 }
 
-TEST_F(KeysTest, ThePageListsEveryCommandAndTrayToolUnderHeadings) {
+TEST_F(KeysTest, PageListsEveryCommand) {
     OptionsDialog* dlg = openOptions();
     ASSERT_NE(dlg, nullptr);
     KeysPage* page = dlg->keysPage();
     const QStringList texts = rowTexts(page);
-    for (const char* text : {"File", "New", "Open", "Save As", "Edit", "Undo", "Layer", "Tools", "Tray: Basic"})
+    for (const char* text : {"File", "New", "Open", "Save As", "Edit", "Undo", "Layer", "Tools", "Tray"})
         EXPECT_TRUE(texts.contains(QString::fromLatin1(text))) << text;
     EXPECT_LT(texts.indexOf(QStringLiteral("File")), texts.indexOf(QStringLiteral("New")));
     EXPECT_EQ(keysOf(page, "file.new"), QList<QKeySequence>{kCtrlN});
@@ -312,7 +319,7 @@ TEST_F(KeysTest, ThePageListsEveryCommandAndTrayToolUnderHeadings) {
     dlg->reject();
 }
 
-TEST_F(KeysTest, AKeyPressedMovesToTheRowAndANoteSaysFromWhere) {
+TEST_F(KeysTest, KeyPressJumpsToItsRow) {
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
     page->selectRow(QStringLiteral("file.open"));
@@ -344,7 +351,7 @@ TEST_F(KeysTest, AKeyPressedMovesToTheRowAndANoteSaysFromWhere) {
     dlg->reject();
 }
 
-TEST_F(KeysTest, OkGivesTheWindowTheKeysAndTheyAreKept) {
+TEST_F(KeysTest, OkAppliesAndKeepsKeys) {
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
     page->selectRow(QStringLiteral("file.open"));
@@ -372,33 +379,122 @@ TEST_F(KeysTest, OkGivesTheWindowTheKeysAndTheyAreKept) {
     EXPECT_EQ(window->command(QStringLiteral("edit.undo"))->shortcuts(), QList<QKeySequence>{QKeySequence(QStringLiteral("Ctrl+Z"))});
 }
 
-TEST_F(KeysTest, ATrayToolsKeyPicksItAndStaysThroughARename) {
-    ToolBox* tools = window->tools();
-    ASSERT_TRUE(tools->createSlot({1, 0}, ToolType::Marker).ok());
-    ASSERT_TRUE(tools->renameSlot({1, 0}, QStringLiteral("My Marker")).ok());
+namespace {
+
+std::atomic<int> s_filterRuns{0};  // static: the effect's job may still be running as the test ends
+// How long the test waits for the filter's job to run, in ms: it is one small layer's tiles.
+constexpr int kFilterRunsWithinMs = 10000;
+
+}
+
+// A plugin's filter is a row of Options › Keys under its plugin's heading; the key given it is kept for the next start, and runs it.
+TEST_F(KeysTest, APluginFiltersKeyIsKeptAndRunsIt) {
+    io::PluginLoadReport plugins;
+    plugins.filters = {std::make_shared<PluginFilter>(
+        QStringLiteral("Local"), QStringLiteral("local.so"), QStringLiteral("turn"), QStringLiteral("Turn Over"), QString(), 0,
+        std::vector<FilterSetting>{}, [](const io::PluginHost::FilterCall& rect, std::vector<std::uint16_t>& out, QString&) {
+            ++s_filterRuns;
+            out.assign(rect.pixels, rect.pixels + std::size_t(rect.width) * std::size_t(rect.height) * 4);
+            return int(DOODLEBOLD_OK);
+        })};
+    const QString id = MainWindow::filterCommandId(*plugins.filters[0]);
+    window->setPlugins(plugins, false);
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
-    ASSERT_GE(page->table().find(trayRowId(1, 0)), 0);
-    EXPECT_EQ(page->table().row(page->table().find(trayRowId(1, 0))).group, QStringLiteral("Tray: Custom"));
-    page->selectRow(trayRowId(1, 0));
+    const int row = page->table().find(id);
+    ASSERT_GE(row, 0);
+    EXPECT_EQ(page->table().row(row).group, QStringLiteral("Effects: Local"));
+    EXPECT_EQ(page->table().row(row).label, QStringLiteral("Turn Over"));
+    page->selectRow(id);
+    answerTaken("keysOverwrite");
+    press(child<KeyCaptureEdit>(page, "keysCapture"), Qt::Key_F9, Qt::ControlModifier | Qt::AltModifier);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    const QList<QKeySequence> key{QKeySequence(QStringLiteral("Ctrl+Alt+F9"))};
+    EXPECT_EQ(window->command(id)->shortcuts(), key);
+
+    window.reset();
+    window = std::make_unique<MainWindow>();
+    window->newDocument();
+    window->show();
+    window->setPlugins(plugins, false);
+    QAction* filter = window->command(id);
+    ASSERT_NE(filter, nullptr);
+    EXPECT_EQ(filter->shortcuts(), key) << "kept for the next start";
+    ASSERT_FALSE(filter->associatedObjects().isEmpty()) << "in the Effects menu, where the window's keys reach it";
+    Document* doc = window->tabs()->currentDocument();
+    ASSERT_TRUE(doc->fillLayer(doc->currentLayerId(), Qt::red).ok());  // pixels for the filter to run on
+    s_filterRuns = 0;
+    QShortcutEvent pressed(key.front());  // as Qt sends it once the key is pressed in the window
+    QCoreApplication::sendEvent(filter, &pressed);
+    QElapsedTimer waited;
+    waited.start();
+    while (s_filterRuns.load() == 0 && waited.elapsed() < kFilterRunsWithinMs)
+        QCoreApplication::processEvents();
+    EXPECT_GT(s_filterRuns.load(), 0) << "the key runs the filter";
+}
+
+TEST_F(KeysTest, TrayToolKeySurvivesRename) {
+    ToolBox* tools = window->tools();
+    const SlotRef spare{0, int(tools->group(0).cells.size()) - 1};  // the tray always ends in an empty cell
+    ASSERT_TRUE(tools->createSlot(spare, ToolType::Marker).ok());
+    ASSERT_TRUE(tools->renameSlot(spare, QStringLiteral("My Marker")).ok());
+    OptionsDialog* dlg = openOptions();
+    KeysPage* page = dlg->keysPage();
+    ASSERT_GE(page->table().find(trayRowId(spare.group, spare.index)), 0);
+    EXPECT_EQ(page->table().row(page->table().find(trayRowId(spare.group, spare.index))).group, QStringLiteral("Tray"));
+    page->selectRow(trayRowId(spare.group, spare.index));
     press(child<KeyCaptureEdit>(page, "keysCapture"), Qt::Key_K);
     dlg->accept();
 
-    EXPECT_EQ(tools->slot({1, 0})->key, QStringLiteral("K"));
-    ASSERT_TRUE(tools->renameSlot({1, 0}, QStringLiteral("Felt Tip")).ok());
-    EXPECT_EQ(tools->slot({1, 0})->key, QStringLiteral("K"));
-    auto* key = window->findChild<QAction*>(trayRowId(1, 0));
+    EXPECT_EQ(tools->slot(spare)->key, QStringLiteral("K"));
+    ASSERT_TRUE(tools->renameSlot(spare, QStringLiteral("Felt Tip")).ok());
+    EXPECT_EQ(tools->slot(spare)->key, QStringLiteral("K"));
+    auto* key = window->findChild<QAction*>(trayRowId(spare.group, spare.index));
     ASSERT_NE(key, nullptr);
     EXPECT_EQ(key->shortcut(), QKeySequence(Qt::Key_K));
     ASSERT_TRUE(tools->selectSlot({0, 0}).ok());
     key->trigger();
-    EXPECT_EQ(tools->currentSlot(), (SlotRef{1, 0}));
+    EXPECT_EQ(tools->currentSlot(), spare);
 
     OptionsDialog* again = openOptions();
-    const int row = again->keysPage()->table().find(trayRowId(1, 0));
+    const int row = again->keysPage()->table().find(trayRowId(spare.group, spare.index));
     EXPECT_EQ(again->keysPage()->table().row(row).label, QStringLiteral("Felt Tip"));
     EXPECT_EQ(again->keysPage()->table().row(row).keys, QList<QKeySequence>{QKeySequence(Qt::Key_K)});
     again->reject();
+}
+
+// Feedback (round 6): a tool's right-click "Key Shortcut" opens "the keys option dialog, with the tool selected so the user can
+// decide to set a shortcut for it".
+TEST_F(KeysTest, KeyShortcutOpensKeysAtTool) {
+    ToolBox* tools = window->tools();
+    const SlotRef marker{0, 3};
+    ASSERT_EQ(tools->slot(marker)->type(), ToolType::Marker);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    std::unique_ptr<QMenu> menu(window->findChild<ToolTray*>()->createContextMenu(marker.index));
+    menu->actions().back()->trigger();
+    OptionsDialog* dlg = nullptr;
+    for (OptionsDialog* d : window->findChildren<OptionsDialog*>())
+        if (d->isVisible())
+            dlg = d;
+    ASSERT_NE(dlg, nullptr);
+    dlg->resize(960, 640);
+    QCoreApplication::processEvents();
+
+    EXPECT_EQ(child<QListWidget>(dlg, "optionsPages")->currentItem()->text(), QStringLiteral("Keys"));
+    KeysPage* page = dlg->keysPage();
+    EXPECT_TRUE(child<QLineEdit>(page, "keysSearch")->text().isEmpty());
+    auto* list = child<QListWidget>(page, "keysList");
+    ASSERT_NE(list->currentItem(), nullptr);
+    EXPECT_EQ(list->currentItem()->text(), QStringLiteral("Marker"));
+    EXPECT_TRUE(list->viewport()->rect().intersects(list->visualItemRect(list->currentItem()))) << "scrolled into view";
+    auto* capture = child<KeyCaptureEdit>(page, "keysCapture");
+    EXPECT_TRUE(capture->listening());
+    EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_keys_from_tool")));
+
+    press(capture, Qt::Key_K);
+    dlg->accept();
+    EXPECT_EQ(tools->slot(marker)->key, QStringLiteral("K"));
 }
 
 TEST_F(KeysTest, HeldKeysSwapAndReachTheCanvas) {
@@ -458,7 +554,7 @@ TEST_F(KeysTest, HeldKeysSwapAndReachTheCanvas) {
 }
 
 // A key in use is asked about, "so users cant accidentally change their settings".
-TEST_F(KeysTest, AKeyInUseIsAskedAboutAndRevertLeavesItWhereItWas) {
+TEST_F(KeysTest, KeyInUseAsksAndRevertKeeps) {
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
     page->selectRow(QStringLiteral("file.open"));
@@ -489,7 +585,7 @@ TEST_F(KeysTest, AKeyInUseIsAskedAboutAndRevertLeavesItWhereItWas) {
 }
 
 // The field "should have some indicator that its listening for keys".
-TEST_F(KeysTest, TheKeyFieldShowsItIsListeningBeforeAKeyIsPressed) {
+TEST_F(KeysTest, KeyFieldShowsListening) {
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
     page->selectRow(QStringLiteral("file.open"));
@@ -519,7 +615,7 @@ TEST_F(KeysTest, TheKeyFieldShowsItIsListeningBeforeAKeyIsPressed) {
 
 // Feedback: "escape should not exit the dialogue when its listening. Instead it should stop listening. We should
 // also add a label that says (Esc to stop listening)".
-TEST_F(KeysTest, EscapeStopsListeningAndOnlyThenClosesTheDialog) {
+TEST_F(KeysTest, EscapeStopsListeningFirst) {
     OptionsDialog* dlg = openOptions();
     KeysPage* page = dlg->keysPage();
     showKeysPage(dlg);
@@ -563,7 +659,7 @@ protected:
 }
 
 // Feedback: "i am able to change the select box options by scrolling over them with the mouse wheel".
-TEST_F(KeysTest, TheWheelOverASelectBoxScrollsWhatsUnderItInstead) {
+TEST_F(KeysTest, WheelOverSelectBoxScrolls) {
     WheelCounter parent;
     auto* combo = new QComboBox(&parent);
     combo->addItems({QStringLiteral("One"), QStringLiteral("Two"), QStringLiteral("Three")});

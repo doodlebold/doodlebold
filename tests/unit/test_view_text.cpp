@@ -27,7 +27,7 @@ TEST(ViewText, AngleHasOneDecimal) {
     EXPECT_EQ(angleText(-0.0), QStringLiteral("0.0°"));
 }
 
-TEST(ViewText, AngleListEntriesArePaddedToThreeDigits) {
+TEST(ViewText, AnglesPadToThreeDigits) {
     EXPECT_EQ(angleListText(-180), QStringLiteral("-180°"));
     EXPECT_EQ(angleListText(-90), QStringLiteral("-90°"));
     EXPECT_EQ(angleListText(-45), QStringLiteral("-45°"));
@@ -51,7 +51,7 @@ TEST(ViewNavigatorHome, ResetsPositionZoomAngleAndFlip) {
     EXPECT_TRUE(v.pan.isNull());
 }
 
-TEST(ViewNavigatorHome, FitsToTheWindowWhenThePreferenceIsOn) {
+TEST(ViewNavigatorHome, FitsWhenPreferred) {
     ViewState v;
     v.zoom = 3.0;
     v.rotationDeg = 90.0;

@@ -13,7 +13,7 @@
 
 using namespace doodlebold;
 
-TEST(TiledImage, StartsTransparentAndAllocatesOnWrite) {
+TEST(TiledImage, StartsClearAllocatesLate) {
     TiledImage img(QSize(200, 130));
     EXPECT_EQ(img.tilesX(), 4);
     EXPECT_EQ(img.tilesY(), 3);
@@ -24,6 +24,28 @@ TEST(TiledImage, StartsTransparentAndAllocatesOnWrite) {
     EXPECT_EQ(toUnorm8(img.pixel(71, 71))[0], 255);
     EXPECT_EQ(toUnorm8(img.pixel(71, 71))[3], 255);
     EXPECT_EQ(img.contentBounds(true), QRect(70, 70, 4, 4));
+}
+
+// A picture written over a whole tile that leaves it transparent drops the tile, as every write does: no empty tile is kept (no
+// test noticed when that was taken out). Written over part of a drawn tile, the tile stays.
+TEST(TiledImage, WriteDropsClearTiles) {
+    constexpr int kSide = Tile::kSize;
+    TiledImage image(QSize(2 * kSide, kSide));
+    QImage opaque(kSide, kSide, QImage::Format_RGBA8888_Premultiplied);
+    opaque.fill(Qt::red);
+    QImage clear(kSide, kSide, QImage::Format_RGBA8888_Premultiplied);
+    clear.fill(Qt::transparent);
+    image.writeImage(opaque, QPoint(0, 0));
+    image.writeImage(opaque, QPoint(kSide, 0));
+    ASSERT_EQ(image.tileCount(), 2);
+    image.writeImage(clear, QPoint(0, 0));  // the first tile, all of it
+    EXPECT_EQ(image.tileCount(), 1);
+    EXPECT_EQ(image.tile(0, 0), nullptr);
+    image.writeImage(clear.copy(0, 0, kSide / 2, kSide), QPoint(kSide, 0));  // half the second
+    EXPECT_EQ(image.tileCount(), 1);
+    EXPECT_NE(image.tile(1, 0), nullptr);
+    image.writeImage(clear, QPoint(0, 0));  // over a tile that was never there
+    EXPECT_EQ(image.tileCount(), 1);
 }
 
 TEST(TiledImage, CopiesShareTilesUntilWritten) {
@@ -58,7 +80,7 @@ TiledImage paintedForCopies() {
 
 }
 
-TEST(TiledImage, ACopySharesTheListUntilOneOfThemIsWritten) {
+TEST(TiledImage, CopySharesUntilWritten) {
     TiledImage a = paintedForCopies();
     TiledImage b = a;
     EXPECT_EQ(&a.tiles(), &b.tiles());
@@ -105,7 +127,7 @@ TEST(TiledImage, EveryWriterLeavesACopyAsItWas) {
     }
 }
 
-TEST(TiledImage, AnImageMovedFromIsEmptyAndCanBeWritten) {
+TEST(TiledImage, MovedFromIsEmpty) {
     TiledImage from = paintedForCopies();
     const TiledImage to = std::move(from);
     EXPECT_FALSE(to.isEmpty());
@@ -130,7 +152,7 @@ TEST(TiledImage, ImageRoundTripAndPartialEdges) {
     EXPECT_EQ(img.contentBounds(true), QRect(80, 60, 30, 20));
 }
 
-TEST(TiledImage, KeepsPixelsAtNegativeCoordinatesAndStopsAtThePaintArea) {
+TEST(TiledImage, KeepsNegativePixels) {
     EXPECT_EQ(TiledImage::tileOf(0), 0);
     EXPECT_EQ(TiledImage::tileOf(Tile::kSize - 1), 0);
     EXPECT_EQ(TiledImage::tileOf(Tile::kSize), 1);
@@ -166,7 +188,7 @@ TEST(TiledImage, ClearingDropsTiles) {
     EXPECT_TRUE(img.isEmpty());
 }
 
-TEST(TiledImage, ThumbnailKeepsAspectAndAveragesColour) {
+TEST(TiledImage, ThumbnailKeepsAspect) {
     TiledImage img(QSize(400, 200));
     img.fill(QRect(0, 0, 200, 200), Qt::white);
     const QImage t = img.thumbnail(100);
@@ -226,7 +248,7 @@ TEST(Channel, EightBitValuesSurviveTheRoundTrip) {
     EXPECT_EQ(fromUnit(-0.5), 0);
 }
 
-TEST(Channel, EveryEightBitValueSurvivesTheRoundTrip) {
+TEST(Channel, EightBitRoundTrips) {
     for (int c = 0; c <= 255; ++c)
         ASSERT_EQ(toUnorm8(fromUnorm8(c)), c);
     EXPECT_EQ(fromUnorm8(150), 150 * 257);
@@ -240,7 +262,7 @@ TEST(Channel, ProductsDoNotOverflow) {
     EXPECT_EQ(lerpChannel(kChannelOne, 0, kChannelOne), 0);
 }
 
-TEST(TiledImage, PremultipliedFillKeepsColourWithinAlpha) {
+TEST(TiledImage, FillKeepsColourInAlpha) {
     TiledImage img(QSize(4, 4));
     img.fill(QColor(255, 128, 3, 77));
     const auto p = img.pixel(0, 0);
@@ -254,7 +276,7 @@ TEST(TiledImage, PremultipliedFillKeepsColourWithinAlpha) {
 
 // A fill puts one tile at every place it covers whole; the canvas's edge tiles, covered in part, are their own. Every pixel is what a
 // fill a pixel at a time gives: the colour on the canvas, nothing past its edge.
-TEST(TiledImage, AFillSharesOneTileWhereItCoversTilesWhole) {
+TEST(TiledImage, FillSharesWholeTiles) {
     TiledImage img(QSize(200, 130));  // 3 × 2 whole tiles; the right column and the bottom row in part
     const QColor colour(40, 90, 200, 128);
     img.fill(colour);
@@ -271,7 +293,7 @@ TEST(TiledImage, AFillSharesOneTileWhereItCoversTilesWhole) {
 }
 
 // The tile a fill shares is never written in place: each way of making a tile writable gives that place its own.
-TEST(TiledImage, WritingAFilledTileChangesOnlyThatPlace) {
+TEST(TiledImage, FilledTileWriteIsLocal) {
     TiledImage img(QSize(256, 128));
     img.fill(Qt::blue);
     const TilePtr shared = img.tileShared(0, 0);

@@ -18,13 +18,13 @@ using Theme::Token;
 
 // The ticks' lengths, px, from the ruler's bottom: a labelled second's runs up to the labels, another second's is the middle
 // length, a beat's the shortest. Three lengths tell a second from a beat without reading the labels.
-constexpr int kSecondTick = 11;
-constexpr int kBeatTick = 5;
-constexpr int kLabelTop = Theme::kSpaceHair;  // from the top to the labels (the labels and the chip are captions)
+constexpr Theme::Px kSecondTick{11};  // component metric
+constexpr Theme::Px kBeatTick{5};  // component metric
+constexpr Theme::Px kLabelTop = Theme::kSpaceHair;  // from the top to the labels (the labels and the chip are captions)
 // The playhead's chip, px: kChipHeight tall, kChipPadding either side of its number.
-constexpr int kChipHeight = 16;  // component metric, described above
-constexpr int kChipPadding = Theme::kSpace1;
-constexpr double kPlayheadWidth = Theme::kBorderStrong;  // as the line through the lanes (FrameStrip)
+constexpr Theme::Px kChipHeight{16};  // component metric, described above
+constexpr Theme::Px kChipPadding = Theme::kSpace1;
+constexpr Theme::Px kPlayheadWidth = Theme::kBorderStrong;  // as the line through the lanes (FrameStrip)
 
 }
 
@@ -42,6 +42,7 @@ void TimeRuler::setDocument(Document* doc) {
     if (doc) {
         connect(doc, &Document::animationChanged, this, qOverload<>(&QWidget::update));
         connect(doc, &Document::currentFrameChanged, this, qOverload<>(&QWidget::update));
+        connect(doc, &Document::shownBeatChanged, this, qOverload<>(&QWidget::update));
     }
     update();
 }
@@ -129,13 +130,13 @@ void TimeRuler::paintEvent(QPaintEvent*) {
 QRect TimeRuler::chipRect() const {
     QFont f = Theme::font(Theme::TextRole::Caption);
     f.setWeight(QFont::DemiBold);
-    const int x = xOfBeat(m_doc->beat());
-    const int w = QFontMetrics(f).horizontalAdvance(label(m_doc->beat())) + 2 * kChipPadding;
+    const int x = xOfBeat(m_doc->shownBeat());
+    const int w = QFontMetrics(f).horizontalAdvance(label(m_doc->shownBeat())) + 2 * kChipPadding;
     return QRect(std::clamp(x - w / 2, 0, std::max(0, width() - w)), kLabelTop, w, kChipHeight);
 }
 
 void TimeRuler::paintPlayhead(QPainter& p) {
-    const int x = xOfBeat(m_doc->beat());
+    const int x = xOfBeat(m_doc->shownBeat());
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(QPen(Theme::color(Token::AccentHover), kPlayheadWidth));
     p.drawLine(QPointF(x, kLabelTop + kChipHeight), QPointF(x, kHeight));
@@ -147,7 +148,7 @@ void TimeRuler::paintPlayhead(QPainter& p) {
     p.setBrush(Theme::color(Token::AccentHover));
     p.drawRoundedRect(chip, Theme::kRadiusXs, Theme::kRadiusXs);
     p.setPen(Theme::color(Token::AccentText));
-    p.drawText(chip, Qt::AlignCenter, label(m_doc->beat()));
+    p.drawText(chip, Qt::AlignCenter, label(m_doc->shownBeat()));
 }
 
 void TimeRuler::mousePressEvent(QMouseEvent* event) {
@@ -160,9 +161,15 @@ void TimeRuler::mouseMoveEvent(QMouseEvent* event) {
         scrub(event->position().toPoint().x());
 }
 
+// The frames the drag showed from their previews are read once it ends (Document::scrubTo).
+void TimeRuler::mouseReleaseEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && m_doc)
+        m_doc->endScrub();
+}
+
 void TimeRuler::scrub(int x) {
     if (m_doc && !m_doc->animation().tracks.empty())
-        (void)m_doc->goToBeat(beatAt(x));
+        (void)m_doc->scrubTo(beatAt(x));
 }
 
 }

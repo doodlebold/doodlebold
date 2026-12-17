@@ -136,6 +136,38 @@ int manyFolders(const doodlebold_read_host* host) {
     return DOODLEBOLD_OK;
 }
 
+// A plugin's reader adding layers and folders, some named by the file and some not, folders inside folders, and names a new layer
+// would otherwise start with: the names given where the file has none stay as LayerStack gives them.
+int mixedLayers(const doodlebold_read_host* host) {
+    const std::uint8_t white[4] = {255, 255, 255, 255};
+    host->set_canvas(host->context, 10, 10, 0.0, white);
+    const std::uint16_t pixel[4] = {0xFFFF, 0, 0, 0xFFFF};
+    const auto add = [host, &pixel](std::int32_t kind, std::int32_t parent, const char* name) {
+        doodlebold_layer l{};
+        l.struct_size = sizeof(doodlebold_layer);
+        l.kind = kind;
+        l.parent = parent;
+        l.name = name;
+        l.opacity = 100;
+        l.visible = 1;
+        if (kind == DOODLEBOLD_LAYER_PIXELS) {
+            l.width = l.height = 1;
+            l.pixels = pixel;
+            l.stride = sizeof(pixel);
+        }
+        return host->add_layer(host->context, &l);
+    };
+    const std::int32_t outer = add(DOODLEBOLD_LAYER_FOLDER, -1, nullptr);  // Folder1
+    add(DOODLEBOLD_LAYER_PIXELS, -1, "Layer2");
+    add(DOODLEBOLD_LAYER_PIXELS, outer, nullptr);                            // Layer1
+    add(DOODLEBOLD_LAYER_PIXELS, outer, nullptr);                            // Layer3: Layer2 is the file's
+    const std::int32_t inner = add(DOODLEBOLD_LAYER_FOLDER, outer, nullptr);  // Folder2
+    add(DOODLEBOLD_LAYER_PIXELS, -1, "Folder3");
+    add(DOODLEBOLD_LAYER_FOLDER, -1, nullptr);                               // Folder4: Folder3 is the file's
+    add(DOODLEBOLD_LAYER_PIXELS, inner, nullptr);                            // Layer4
+    return DOODLEBOLD_OK;
+}
+
 // A plugin's reader that adds one 100 × 100 layer.
 int oneLayer(const doodlebold_read_host* host) {
     constexpr int kSide = 100;
@@ -192,14 +224,32 @@ PluginFormat pluginReadingWith(int (*read)(const doodlebold_read_host*)) {
 }
 
 // A plugin reads files Doodlebold doesn't know, so what it hands over is held to the limits every reader keeps, whatever it returns.
-TEST(FileLimits, APluginsLayersAreHeldToTheLayerLimit) {
+TEST(FileLimits, PluginLayersAreLimited) {
     const PluginFormat plugin = pluginReadingWith(manyFolders);
     const auto r = readBack(plugin, "anything");
     ASSERT_FALSE(r.ok());
     EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
 }
 
-TEST(FileLimits, APluginsPixelsAreHeldToTheDecodeBudget) {
+// The plugin reader names layers without reading every layer for each one (the layer-limit test above took 62 s), and the names
+// come out as LayerStack::nextLayerName and nextFolderName give them.
+TEST(FileLimits, PluginLayersGetNames) {
+    const PluginFormat plugin = pluginReadingWith(mixedLayers);
+    const auto r = readBack(plugin, "anything");
+    ASSERT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    const auto namesIn = [](const std::vector<LayerNode>& nodes) {
+        QStringList out;
+        for (const LayerNode& n : nodes)
+            out << n.props.name;
+        return out;
+    };
+    const std::vector<LayerNode>& top = r.value().content.state.layers.root().children;
+    ASSERT_EQ(namesIn(top), (QStringList{"Folder1", "Layer2", "Folder3", "Folder4"}));
+    ASSERT_EQ(namesIn(top[0].children), (QStringList{"Layer1", "Layer3", "Folder2"}));
+    EXPECT_EQ(namesIn(top[0].children[2].children), QStringList{"Layer4"});
+}
+
+TEST(FileLimits, PluginPixelsAreBudgeted) {
     const PluginFormat plugin = pluginReadingWith(oneLayer);
     EXPECT_TRUE(readBack(plugin, "anything").ok()) << "within the machine's budget";
     const BudgetOf small(kLessThanATile);
@@ -209,7 +259,7 @@ TEST(FileLimits, APluginsPixelsAreHeldToTheDecodeBudget) {
 }
 
 // Checked before the layer's tiles are decoded: a file's lengths say what its pictures will take.
-TEST(FileLimits, ADoodleFilesPixelsAreHeldToTheDecodeBudget) {
+TEST(FileLimits, DoodlePixelsAreBudgeted) {
     const QByteArray file = written(DoodleFormat(), painted());
     EXPECT_TRUE(readBack(DoodleFormat(), file).ok());
     const BudgetOf small(kLessThanATile);
@@ -218,7 +268,7 @@ TEST(FileLimits, ADoodleFilesPixelsAreHeldToTheDecodeBudget) {
     EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
 }
 
-TEST(FileLimits, APsdFilesPixelsAreHeldToTheDecodeBudget) {
+TEST(FileLimits, PsdPixelsAreBudgeted) {
     const QByteArray file = written(PsdFormat(), painted());
     EXPECT_TRUE(readBack(PsdFormat(), file).ok());
     const BudgetOf small(kLessThanATile);
@@ -228,7 +278,7 @@ TEST(FileLimits, APsdFilesPixelsAreHeldToTheDecodeBudget) {
 }
 
 // A layer reaching over the canvas with paint in two corners keeps two tiles, so that is what it counts for.
-TEST(FileLimits, MostlyEmptyLayersCountForThePaintTheyHold) {
+TEST(FileLimits, EmptyLayersCountPaint) {
     const QByteArray psd = written(PsdFormat(), manyLayers(Paint::Corners));
     const BudgetOf budget(kFourPaintedLayers);
     const auto r = readBack(PsdFormat(), psd);
@@ -239,7 +289,7 @@ TEST(FileLimits, MostlyEmptyLayersCountForThePaintTheyHold) {
     EXPECT_EQ(fromPlugin.value().content.state.layers.layerCount(), kManyLayers);
 }
 
-TEST(FileLimits, LayersPaintedAllOverAreRefusedPastTheBudget) {
+TEST(FileLimits, FullLayersPastBudgetFail) {
     const DocumentContent content = manyLayers(Paint::Everywhere);
     const QByteArray psd = written(PsdFormat(), content), doodle = written(DoodleFormat(), content);
     const BudgetOf budget(kFourPaintedLayers);
@@ -249,7 +299,7 @@ TEST(FileLimits, LayersPaintedAllOverAreRefusedPastTheBudget) {
 }
 
 // A file lists a copied layer's pixels in full, however little the copy took when it was saved: opened, it takes no more again.
-TEST(FileLimits, CopiedLayersCountOnceAndShareTheirTiles) {
+TEST(FileLimits, CopiesCountOnce) {
     const DocumentContent content = manyLayers(Paint::Copies);
     const QByteArray psd = written(PsdFormat(), content), doodle = written(DoodleFormat(), content);
     const BudgetOf budget(kFourPaintedLayers);
@@ -270,7 +320,7 @@ TEST(FileLimits, CopiedAnimationFramesCountOnce) {
 }
 
 // The layers share only what is equal: painting on one gives it tiles of its own.
-TEST(FileLimits, PaintingOnACopiedLayerLeavesTheOthersAsTheyWere) {
+TEST(FileLimits, PaintingACopyIsolates) {
     auto opened = readBack(DoodleFormat(), written(DoodleFormat(), manyLayers(Paint::Copies)));
     ASSERT_TRUE(opened.ok()) << qPrintable(opened.error().describe());
     Document doc(std::move(opened.value().content));
@@ -281,7 +331,7 @@ TEST(FileLimits, PaintingOnACopiedLayerLeavesTheOthersAsTheyWere) {
 }
 
 // A layer is decoded whole before its empty tiles are left out, so one too large to decode is refused however little it keeps.
-TEST(FileLimits, ALayerTooLargeToDecodeIsRefusedHoweverEmptyItIs) {
+TEST(FileLimits, HugeLayerIsRefused) {
     const QByteArray psd = written(PsdFormat(), manyLayers(Paint::Corners));
     const BudgetOf budget(std::int64_t{kWideSide} * kWideSide);  // a byte a pixel, where a PSD's decoded layer takes four at least
     expectTooLarge(readBack(PsdFormat(), psd));
@@ -299,7 +349,7 @@ TEST(FileLimits, MasksAreHeldToTheDecodeBudget) {
 }
 
 // Each writer refuses what its reader would: the file would save, then not open again.
-TEST(FileLimits, ADoodleFileWithMoreLayersThanItHoldsIsntWritten) {
+TEST(FileLimits, TooManyLayersNotWritten) {
     DocumentContent content = painted();
     LayerStack& layers = content.state.layers;
     while (layers.layerCount() <= file_limits::kMaxLayers)
@@ -313,7 +363,7 @@ TEST(FileLimits, ADoodleFileWithMoreLayersThanItHoldsIsntWritten) {
 }
 
 // An 18-byte TGA header may claim 16384 × 16384 pixels it doesn't hold: refused before 2 GB are allocated for them.
-TEST(FileLimits, ATgaHeaderClaimingPixelsItDoesntHoldIsRefused) {
+TEST(FileLimits, TgaHeaderLieIsRefused) {
     QByteArray tga(18, '\0');
     tga[2] = 2;                                         // truecolour, uncompressed
     tga[12] = char(0x00), tga[13] = char(0x40);         // width 16384

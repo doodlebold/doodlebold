@@ -106,7 +106,8 @@ private:
 
     bool ensureRunning(QString* why);
     // Moves `size` bytes to or from the helper with `some`, given how many are done: it returns how many more it moved, or -1 once
-    // the helper has ended. Asks the user whether to wait on whenever the helper moves none for the hang time, and stops it if not.
+    // the helper has ended. Asks the user whether to wait on whenever the helper moves none for the hang time, and stops it if not;
+    // a filter call whose job was cancelled (m_cancelled) is stopped then without asking.
     template <typename Some>
     Wait moveAll(std::size_t size, Some some);
     // False when the helper has ended, or the user stopped it; a receive() after that says which.
@@ -124,6 +125,7 @@ private:
     std::mutex m_mutex;
     std::unique_ptr<Process> m_process;
     QString m_lastEnd;  // why the helper last ended, for the error
+    const std::atomic<bool>* m_cancelled = nullptr;  // the filter call's FilterCall::cancelled, while it is made
 };
 
 }

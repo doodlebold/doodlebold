@@ -18,7 +18,7 @@ DocumentState makeState(int layers = 1) {
 
 }
 
-TEST(LayerOps, AddLayerGoesAboveCurrentInSameFolder) {
+TEST(LayerOps, AddGoesAboveCurrent) {
     DocumentState s = makeState();
     const LayerId f = layer_ops::addFolder(s).value();
     const LayerId inner = s.layers.insert(s.layers.makeRaster(QStringLiteral("inner")), f, -1);
@@ -46,7 +46,7 @@ TEST(LayerOps, FoldersNestTenLevelsDeep) {
     EXPECT_TRUE(layer_ops::addLayer(s).ok()) << "layers still go into the tenth folder";
 }
 
-TEST(LayerOps, MovingAFolderCountsTheFoldersInsideIt) {
+TEST(LayerOps, MoveCountsInnerFolders) {
     DocumentState s = makeState();
     LayerId deep = kNoLayer;
     for (int i = 0; i < 8; ++i)
@@ -67,7 +67,7 @@ TEST(LayerOps, MovingAFolderCountsTheFoldersInsideIt) {
 }
 
 // The layer panel's drag and drop moves through moveLayers: folders nested past ten levels make a file that won't open.
-TEST(LayerOps, MovingSeveralLayersCountsTheFoldersInsideThem) {
+TEST(LayerOps, MoveSeveralCountsFolders) {
     DocumentState s = makeState();
     LayerId deep = kNoLayer;
     for (int i = 0; i < 9; ++i)
@@ -84,7 +84,7 @@ TEST(LayerOps, MovingSeveralLayersCountsTheFoldersInsideThem) {
     EXPECT_TRUE(layer_ops::moveLayers(s, {inner, loose}, deep, 0).ok()) << "one folder still fits as the tenth level";
 }
 
-TEST(LayerOps, DuplicateSharesPixelsAndGetsFreshIds) {
+TEST(LayerOps, DuplicateSharesPixels) {
     DocumentState s = makeState();
     const LayerId f = layer_ops::addFolder(s).value();
     const LayerId child = s.layers.insert(s.layers.makeRaster(QStringLiteral("c")), f, -1);
@@ -117,7 +117,7 @@ TEST(LayerOps, MergeDownErrors) {
     EXPECT_EQ(layer_ops::mergeDown(s, top).error(), EditError::LayerLocked);
 }
 
-TEST(LayerOps, MergeDownKeepsLowerPropsAndClippedResult) {
+TEST(LayerOps, MergeDownKeepsLower) {
     DocumentState s = makeState(1);
     const LayerId bottom = s.current;
     s.layers.find(bottom)->pixels.fill(QRect(0, 0, 32, 64), QColor(0, 0, 255));
@@ -144,7 +144,7 @@ TEST(LayerOps, MovesAndOrderHelpers) {
     EXPECT_EQ(layer_ops::move(s, f, f, 0).error(), EditError::InvalidMove);
 }
 
-TEST(LayerOps, SetPropsNormalisesAndDetectsNoChange) {
+TEST(LayerOps, SetPropsNormalises) {
     DocumentState s = makeState();
     LayerProps p = s.layers.find(s.current)->props;
     EXPECT_EQ(layer_ops::setProps(s, s.current, p).error(), EditError::NoChange);
@@ -155,6 +155,49 @@ TEST(LayerOps, SetPropsNormalisesAndDetectsNoChange) {
     ASSERT_TRUE(layer_ops::setProps(s, s.current, p));
     EXPECT_EQ(s.layers.find(s.current)->props.opacity, 0);
     EXPECT_EQ(s.layers.find(s.current)->props.mode, BlendMode::Normal);
+}
+
+// Layer names are at most 25 characters (kMaxLayerNameLength): a rename cuts a longer one, and Duplicate cuts the source's name so
+// "<name> copy" stays within 25. A name saved longer, as from a file, stays while other properties change.
+TEST(LayerOps, LayerNamesKeepToTwentyFive) {
+    DocumentState s = makeState();
+    LayerProps p = s.layers.find(s.current)->props;
+    p.name = QStringLiteral("Background sketch for page twelve");
+    ASSERT_TRUE(layer_ops::setProps(s, s.current, p));
+    EXPECT_EQ(s.layers.find(s.current)->props.name, QStringLiteral("Background sketch for pag"));
+    const LayerId copy = layer_ops::duplicate(s, s.current).value();
+    EXPECT_EQ(s.layers.find(copy)->props.name, QStringLiteral("Background sketch fo copy"));
+
+    p = s.layers.find(s.current)->props;
+    p.name = QStringLiteral("Inks");
+    ASSERT_TRUE(layer_ops::setProps(s, s.current, p));
+    EXPECT_EQ(s.layers.find(layer_ops::duplicate(s, s.current).value())->props.name, QStringLiteral("Inks copy"));
+
+    const QString saved = QStringLiteral("A layer name read from a PSD file");
+    s.layers.find(s.current)->props.name = saved;
+    p = s.layers.find(s.current)->props;
+    p.opacity = 50;
+    ASSERT_TRUE(layer_ops::setProps(s, s.current, p));
+    EXPECT_EQ(s.layers.find(s.current)->props.name, saved);
+    EXPECT_EQ(s.layers.find(layer_ops::duplicate(s, s.current).value())->props.name, QStringLiteral("A layer name read fr copy"));
+}
+
+// The limit counts characters as the eye sees them: an emoji is one, and a cut never leaves half of one.
+TEST(LayerOps, EmojiNamesCountByCharacter) {
+    const QString smile = QStringLiteral("\U0001F600");
+    const QString suffix = QStringLiteral(" copy");
+    DocumentState s = makeState();
+    LayerProps p = s.layers.find(s.current)->props;
+    p.name = smile.repeated(2 * kMaxLayerNameLength);
+    ASSERT_TRUE(layer_ops::setProps(s, s.current, p));
+    EXPECT_EQ(s.layers.find(s.current)->props.name, smile.repeated(kMaxLayerNameLength));
+    const LayerId copy = layer_ops::duplicate(s, s.current).value();
+    EXPECT_EQ(s.layers.find(copy)->props.name, smile.repeated(kMaxLayerNameLength - int(suffix.size())) + suffix);
+
+    p = s.layers.find(s.current)->props;
+    p.name = QStringLiteral("x").repeated(kMaxLayerNameLength - 1) + smile + smile;
+    ASSERT_TRUE(layer_ops::setProps(s, s.current, p));
+    EXPECT_EQ(s.layers.find(s.current)->props.name, QStringLiteral("x").repeated(kMaxLayerNameLength - 1) + smile);
 }
 
 TEST(LayerOps, FillRespectsPreserveOpacityAndLocks) {
@@ -171,7 +214,7 @@ TEST(LayerOps, FillRespectsPreserveOpacityAndLocks) {
     EXPECT_EQ(layer_ops::clear(s, s.current).error(), EditError::LayerLocked);
 }
 
-TEST(LayerOpsSeveralLayers, MergeGoesIntoTheLowestAndMatchesRepeatedMergeDown) {
+TEST(LayerOpsSeveralLayers, MergeMatchesMergeDown) {
     Document doc(QSize(32, 32), Qt::white);
     const LayerId low = doc.currentLayerId();
     const LayerId mid = doc.addLayer().value();
@@ -223,7 +266,7 @@ TEST(LayerOpsSeveralLayers, MergeGoesIntoTheLowestAndMatchesRepeatedMergeDown) {
     EXPECT_EQ(doc.layers().layerCount(), 3);
 }
 
-TEST(LayerOpsSeveralLayers, MergeTakesAFolderWithItsLayersAndHiddenLayersGoIn) {
+TEST(LayerOpsSeveralLayers, MergeTakesFolders) {
     Document doc(QSize(32, 32), Qt::white);
     const LayerId low = doc.currentLayerId();
     const LayerId folder = doc.addFolder().value();
@@ -277,7 +320,7 @@ TEST(LayerOpsSeveralLayers, DeleteIsOneStepAndKeepsALayer) {
     EXPECT_EQ(doc.layers().layerCount(), 3);
 }
 
-TEST(LayerOpsSeveralLayers, ClearDoesWhatItCanAndRefusesOnlyIfNothingCould) {
+TEST(LayerOpsSeveralLayers, ClearDoesWhatItCan) {
     Document doc(QSize(32, 32), Qt::white);
     const LayerId open = doc.currentLayerId();
     const LayerId locked = doc.addLayer().value();
@@ -295,7 +338,7 @@ TEST(LayerOpsSeveralLayers, ClearDoesWhatItCanAndRefusesOnlyIfNothingCould) {
     EXPECT_EQ(doc.clearLayers({open}).error(), EditError::NoChange);
 }
 
-TEST(LayerOps, ANewFolderIsNormalAndCanBePassThrough) {
+TEST(LayerOps, NewFolderIsNormal) {
     DocumentState s = makeState();
     const LayerId folder = layer_ops::addFolder(s).value();
     EXPECT_EQ(s.layers.find(folder)->props.mode, BlendMode::Normal);
@@ -305,7 +348,7 @@ TEST(LayerOps, ANewFolderIsNormalAndCanBePassThrough) {
     EXPECT_EQ(s.layers.find(folder)->props.mode, BlendMode::PassThrough);
 }
 
-TEST(LayerOps, DeletingTheLastLayerIsRefusedEvenWithFoldersLeft) {
+TEST(LayerOps, LastLayerIsKept) {
     DocumentState s = makeState();
     const LayerId layer = s.current;
     layer_ops::addFolder(s).value();
@@ -335,7 +378,7 @@ TEST(LayerOpsSeveralLayers, DeleteRefusesToLeaveOnlyFolders) {
 
 // A fill through a selection lays the same pixels as the plain fill of the selected rectangle, over paint and over nothing: where a
 // tile is wholly selected the colour itself goes in, as one tile shared by every such place.
-TEST(LayerOps, AFillThroughASelectionIsThePlainFillOfItsArea) {
+TEST(LayerOps, SelectionFillIsPlain) {
     const QSize canvas(300, 200);
     const QColor colour(40, 90, 200, 160);
     for (const QRect area : {QRect(QPoint(0, 0), canvas), QRect(10, 10, 250, 150)}) {

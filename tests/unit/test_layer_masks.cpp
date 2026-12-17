@@ -51,7 +51,7 @@ TEST(LayerMasks, MaskValueIsTheColoursLuma) {
     EXPECT_EQ(layer_ops::maskValueOf(QColor(40, 120, 200)), 105);
 }
 
-TEST(LayerMasks, NewMaskShowsEverythingAndBecomesTheTarget) {
+TEST(LayerMasks, NewMaskShowsAll) {
     auto doc = maskedDocument();
     const LayerNode* layer = doc->currentLayer();
     ASSERT_TRUE(layer->mask);
@@ -84,7 +84,7 @@ TEST(LayerMasks, PaintingTheMaskHidesAndUndoRestores) {
     EXPECT_LE(doc->currentLayer()->mask->at(60, 40), kHalfLevel);
 }
 
-TEST(LayerMasks, ColourPaintsItsLumaAndTheEraserHides) {
+TEST(LayerMasks, ColourPaintsLuma) {
     auto doc = maskedDocument();
     stroke(*doc, ToolType::Pencil, QColor(255, 0, 0), 20);
     stroke(*doc, ToolType::Eraser, Qt::black, 60);
@@ -93,7 +93,7 @@ TEST(LayerMasks, ColourPaintsItsLumaAndTheEraserHides) {
     EXPECT_LE(mask.at(60, 60), kHalfLevel) << "the Eraser hides, as black paint does";
 }
 
-TEST(LayerMasks, SwitchedOffHiddenOrLockedMasksAreNotPainted) {
+TEST(LayerMasks, InactiveMasksUnpainted) {
     auto doc = maskedDocument();
     LayerProps p = doc->currentLayer()->props;
     p.maskEnabled = false;
@@ -105,7 +105,7 @@ TEST(LayerMasks, SwitchedOffHiddenOrLockedMasksAreNotPainted) {
     EXPECT_EQ(refused.error(), EditError::MaskDisabled);
 }
 
-TEST(LayerMasks, TargetFollowsTheLastChoiceButNotIntoFolders) {
+TEST(LayerMasks, TargetSkipsFolders) {
     auto doc = maskedDocument();
     const LayerId first = doc->currentLayerId();
     ASSERT_TRUE(doc->addLayer());
@@ -157,7 +157,7 @@ TEST(LayerMasks, EraseOnTheMaskFollowsTheSelection) {
     EXPECT_EQ(doc->currentLayer()->mask->at(100, 10), SelectionMask::kOne);
 }
 
-TEST(LayerMasks, ApplyKeepsWhatASwitchedOffMaskShowed) {
+TEST(LayerMasks, ApplyKeepsOffMaskLook) {
     auto doc = maskedDocument();
     const LayerId id = doc->currentLayerId();
     ASSERT_TRUE(doc->clearLayer(id));
@@ -192,7 +192,7 @@ TEST(LayerMasks, OnlyALinkedMaskMovesWithTheLayer) {
 
 // A linked mask goes with the painting, and away from it stays as it was: moved over the painting's box alone, it came out
 // hidden everywhere else, so anything painted there later didn't show.
-TEST(LayerMasks, MovingALayerLeavesItsMaskAwayFromThePaintingAsItWas) {
+TEST(LayerMasks, UnlinkedMaskStays) {
     Document doc(QSize(120, 80), Qt::white);
     const LayerId id = doc.currentLayerId();
     doc.paintTarget(id).value()->fill(QRect(10, 10, 20, 20), Qt::black);
@@ -221,7 +221,7 @@ TEST(LayerMasks, MovingALayerLeavesItsMaskAwayFromThePaintingAsItWas) {
     expectTheMaskAsItWas("moved with others");
 }
 
-TEST(LayerMasks, FolderMasksAndTheLinkSurviveDoodleboldFiles) {
+TEST(LayerMasks, FolderMasksRoundTrip) {
     auto doc = maskedDocument();
     LayerProps p = doc->currentLayer()->props;
     p.maskLinked = false;

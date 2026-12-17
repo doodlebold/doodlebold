@@ -30,7 +30,9 @@ namespace doodlebold {
 
 namespace {
 
-constexpr QSize kPreviewBox{ExportTimelapseDialog::kPreviewWidth, ExportTimelapseDialog::kPreviewHeight};
+QSize previewBox() {
+    return {ExportTimelapseDialog::kPreviewWidth, ExportTimelapseDialog::kPreviewHeight};
+}
 constexpr int kShortId = 1;
 
 QString sizeText(const QSize& s) {
@@ -64,6 +66,9 @@ QColor mixed(const QColor& a, const QColor& b, double t) {
                   int(a.blue() + (b.blue() - a.blue()) * t));
 }
 
+// A length card's least width, px at 100 % (component metric).
+constexpr Theme::Px kCardLeastWidth{200};  // component metric, described above
+
 class LengthCard : public QPushButton {
 public:
     LengthCard(const QString& title, const QString& text, const QString& name, QWidget* parent) : QPushButton(parent) {
@@ -89,7 +94,7 @@ public:
     }
     QLabel* textLabel() const { return m_text; }
     QSize minimumSizeHint() const override { return sizeHint(); }
-    QSize sizeHint() const override { return {200, layout()->totalHeightForWidth(std::max(200, width()))}; }
+    QSize sizeHint() const override { return {kCardLeastWidth, layout()->totalHeightForWidth(std::max<int>(kCardLeastWidth, width()))}; }
     int heightForWidth(int w) const override { return layout()->totalHeightForWidth(w); }
 
 protected:
@@ -127,7 +132,7 @@ public:
     QSize sizeHint() const override {
         const QFontMetrics fm(font());
         return {kChevron + Theme::kSpace2 + fm.horizontalAdvance(text()) + Theme::kSpace1,
-                std::max(fm.height() + Theme::kSpace2, Theme::comfortable::kControlSm)};
+                std::max<int>(fm.height() + Theme::kSpace2, Theme::comfortable::kControlSm)};
     }
     QSize minimumSizeHint() const override { return sizeHint(); }
 
@@ -141,7 +146,8 @@ protected:
         p.translate(kChevron / 2.0, height() / 2.0);
         if (isChecked())
             p.rotate(90);
-        p.drawPolyline(QPolygonF{QPointF(-2, -4), QPointF(2, 0), QPointF(-2, 4)});
+        const double s = Theme::uiScale();  // the chevron is drawn in 100 % px about its middle
+        p.drawPolyline(QPolygonF{s * QPointF(-2, -4), s * QPointF(2, 0), s * QPointF(-2, 4)});
         p.restore();
         p.drawText(QRect(kChevron + Theme::kSpace2, 0, width() - kChevron - Theme::kSpace2, height()), Qt::AlignVCenter | Qt::AlignLeft,
                    text());
@@ -150,7 +156,7 @@ protected:
     void leaveEvent(QEvent*) override { update(); }
 
 private:
-    static constexpr int kChevron = 10;  // px: the chevron's box (component metric)
+    static constexpr Theme::Px kChevron{10};  // px: the chevron's box (component metric)
 };
 
 class SettingsPanel : public QWidget {
@@ -179,7 +185,8 @@ ExportTimelapseDialog::ExportTimelapseDialog(std::shared_ptr<const Timelapse> re
     : QDialog(parent), m_recording(std::move(recording)), m_replay(*m_recording), m_encoderNote(std::move(encoderNote)) {
     setObjectName(QStringLiteral("exportTimelapseDialog"));
     setWindowTitle(tr("Export Timelapse"));
-    setMinimumWidth(1120);  // px: the preview and the settings side by side (component metric)
+    constexpr Theme::Px kLeastWidth{1120};  // px: the preview and the settings side by side (component metric)
+    setMinimumWidth(kLeastWidth);
     auto* root = new QVBoxLayout(this);
     Theme::padDialog(root);
 
@@ -208,14 +215,15 @@ ExportTimelapseDialog::ExportTimelapseDialog(std::shared_ptr<const Timelapse> re
     left->setSpacing(Theme::kSpace2);
     m_preview = new QLabel(this);
     m_preview->setObjectName(QStringLiteral("timelapsePreview"));
-    m_preview->setFixedSize(kPreviewBox);
+    m_preview->setFixedSize(previewBox());
     m_preview->setAlignment(Qt::AlignCenter);
     left->addWidget(m_preview);
     auto* playRow = new QHBoxLayout;
     playRow->setSpacing(Theme::comfortable::kControlGap);
     m_play = new QPushButton(tr("Play"), this);
     m_play->setObjectName(QStringLiteral("timelapsePlay"));
-    m_play->setMinimumSize(76, Theme::comfortable::kControlLg);  // 76 px: "Pause" fits (component metric)
+    constexpr Theme::Px kPlayWidth{76};  // px: "Pause" fits (component metric)
+    m_play->setMinimumSize(kPlayWidth, Theme::comfortable::kControlLg);
     playRow->addWidget(m_play);
     m_scrubber = new QSlider(Qt::Horizontal, this);
     m_scrubber->setObjectName(QStringLiteral("timelapseScrubber"));
@@ -460,7 +468,7 @@ void ExportTimelapseDialog::showPicture() {
     const int frame = std::clamp(m_scrubber->value(), 0, int(m_plan.frames.size()) - 1);
     const QImage& picture = m_replay.seek(m_plan.frames[std::size_t(frame)]);
     m_preview->setPixmap(QPixmap::fromImage(
-        picture.scaled(kPreviewBox, Qt::KeepAspectRatio, isPlaying() ? Qt::FastTransformation : Qt::SmoothTransformation)));
+        picture.scaled(previewBox(), Qt::KeepAspectRatio, isPlaying() ? Qt::FastTransformation : Qt::SmoothTransformation)));
     showTime(frame);
 }
 
@@ -505,7 +513,7 @@ void ExportTimelapseDialog::playTick() {
     const int step = m_plan.frames[std::size_t(frame)];
     if (m_playShownStep != step) {
         m_playShownStep = step;
-        m_preview->setPixmap(QPixmap::fromImage(m_replay.seek(step).scaled(kPreviewBox, Qt::KeepAspectRatio, Qt::FastTransformation)));
+        m_preview->setPixmap(QPixmap::fromImage(m_replay.seek(step).scaled(previewBox(), Qt::KeepAspectRatio, Qt::FastTransformation)));
     }
     m_scrubber->blockSignals(true);
     m_scrubber->setValue(frame);

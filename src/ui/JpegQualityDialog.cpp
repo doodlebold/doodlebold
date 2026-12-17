@@ -19,7 +19,6 @@
 #include <QScrollBar>
 #include <QTransform>
 #include <QVBoxLayout>
-#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -47,7 +46,8 @@ void QualityBar::paintEvent(QPaintEvent*) {
     QPainter p(this);
     // The value bar's look (ValueBar, Look::Bar): the raised ground, the filled part, the value at the right, the focus ring.
     p.setRenderHint(QPainter::Antialiasing);
-    const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
+    const QRectF frame = QRectF(rect()).adjusted(half, half, -half, -half);
     const double radius = std::min<double>(Theme::kRadiusMd, height() / 2.0);
     QPainterPath clip;
     clip.addRoundedRect(frame, radius, radius);
@@ -93,15 +93,6 @@ void QualityBar::keyPressEvent(QKeyEvent* e) {
     case Qt::Key_End: setValue(kMax); break;
     default: QWidget::keyPressEvent(e); return;
     }
-}
-
-void QualityBar::wheelEvent(QWheelEvent* e) {
-    if (!hasFocus()) {  // as the value bars: the wheel over an unfocused bar is not for it
-        e->ignore();
-        return;
-    }
-    setValue(m_value + (e->angleDelta().y() > 0 ? 1 : -1));
-    e->accept();
 }
 
 JpegPreviewView::JpegPreviewView(QWidget* parent) : QAbstractScrollArea(parent) {
@@ -214,7 +205,9 @@ JpegQualityDialog::JpegQualityDialog(const QImage& canvas, const ExportOptions& 
     : QDialog(parent), m_canvas(canvas), m_resolution(resolution) {
     setWindowTitle(tr("JPEG Quality"));
     setSizeGripEnabled(true);
-    resize(640, 492);
+    constexpr Theme::Px kOpeningWidth{640};   // component metric: the dialog's size when it opens
+    constexpr Theme::Px kOpeningHeight{492};  // component metric, as the width
+    resize(kOpeningWidth, kOpeningHeight);
 
     m_view = new JpegPreviewView(this);
     m_view->setObjectName(QStringLiteral("jpegPreview"));
@@ -310,7 +303,8 @@ JpegQualityDialog::JpegQualityDialog(const QImage& canvas, const ExportOptions& 
     side->addStretch(1);
     auto* sideWidget = new QWidget(this);
     sideWidget->setLayout(side);
-    sideWidget->setFixedWidth(212);  // px: the settings column (component metric)
+    constexpr Theme::Px kSideWidth{212};  // px: the settings column (component metric)
+    sideWidget->setFixedWidth(kSideWidth);
     side->setContentsMargins(0, 0, 0, 0);
 
     m_progress = new QProgressBar(this);

@@ -50,7 +50,7 @@ TEST(SelectionMask, EmptyMaskStoresNothingAndReadsZero) {
     EXPECT_TRUE(m.bounds().isNull());
 }
 
-TEST(SelectionMask, SelectAllSharesOneFullTileAndKeepsEdgeTilesInsideTheCanvas) {
+TEST(SelectionMask, SelectAllSharesFullTile) {
     const SelectionMask m = all(kCanvas);
     EXPECT_EQ(m.at(0, 0), kOne);
     EXPECT_EQ(m.at(149, 99), kOne);
@@ -63,7 +63,7 @@ TEST(SelectionMask, SelectAllSharesOneFullTileAndKeepsEdgeTilesInsideTheCanvas) 
     EXPECT_EQ(sum(m), 150ll * 100 * kOne);
 }
 
-TEST(SelectionMask, WritingToASharedTileLeavesTheCopyAlone) {
+TEST(SelectionMask, WriteLeavesCopyAlone) {
     const SelectionMask a = all(kCanvas);
     SelectionMask b = a;
     b.writableTile(0, 0)->row(3)[4] = 100;
@@ -97,7 +97,7 @@ SelectionMask maskForCopies() {
 
 }
 
-TEST(SelectionMask, ACopySharesTheListUntilOneOfThemIsWritten) {
+TEST(SelectionMask, CopySharesUntilWritten) {
     SelectionMask a = maskForCopies();
     SelectionMask b = a;
     EXPECT_EQ(&a.tiles(), &b.tiles());
@@ -112,7 +112,7 @@ TEST(SelectionMask, ACopySharesTheListUntilOneOfThemIsWritten) {
     EXPECT_EQ(a.differingArea(&b), QRect(64, 64, 64, 64));
 }
 
-TEST(SelectionMask, SqueezeLeavesASharedListSharedWhenNothingChanges) {
+TEST(SelectionMask, SqueezeKeepsSharing) {
     SelectionMask a = all(QSize(200, 130));
     SelectionMask b = a;
     b.squeeze();
@@ -147,7 +147,7 @@ TEST(SelectionMask, EveryWriterLeavesACopyAsItWas) {
     }
 }
 
-TEST(SelectionMask, SqueezeDropsZeroTilesAndSharesFullOnes) {
+TEST(SelectionMask, SqueezeDropsZeroTiles) {
     SelectionMask m(kCanvas);
     m.writableTile(0, 0);
     SelectionTile* t = m.writableTile(1, 0);
@@ -178,7 +178,7 @@ TEST(SelectionMask, ToImageIsAnAlpha8Rendering) {
     EXPECT_EQ(img.constScanLine(0)[0], 0);
 }
 
-TEST(SelectionOps, InvertIsTheComplementAndItsOwnInverse) {
+TEST(SelectionOps, InvertIsSelfInverse) {
     const SelectionMask m = block(QRect(10, 10, 100, 50), 12000);
     const SelectionMask inv = invert(m);
     EXPECT_EQ(inv.at(0, 0), kOne);
@@ -190,7 +190,7 @@ TEST(SelectionOps, InvertIsTheComplementAndItsOwnInverse) {
     EXPECT_TRUE(invert(SelectionMask(kCanvas)) == all(kCanvas));
 }
 
-TEST(SelectionOps, RectangleWithoutAntialiasSelectsPixelsWhoseCentresAreInside) {
+TEST(SelectionOps, HardRectUsesCentres) {
     const SelectionMask m = rectangle(kCanvas, QRectF(10.4, 20.6, 30, 10), false);
     EXPECT_EQ(m.bounds(true), QRect(10, 21, 30, 10));
     EXPECT_EQ(sum(m), 30ll * 10 * kOne);
@@ -198,7 +198,7 @@ TEST(SelectionOps, RectangleWithoutAntialiasSelectsPixelsWhoseCentresAreInside) 
     EXPECT_EQ(m.at(9, 21), 0);
 }
 
-TEST(SelectionOps, RectangleAntialiasCoversExactAreaWithPartialEdges) {
+TEST(SelectionOps, SoftRectCoversExactArea) {
     const SelectionMask m = rectangle(kCanvas, QRectF(10.25, 20.5, 30.5, 10.0), true);
     EXPECT_EQ(m.at(10, 25), kOne * 3 / 4);
     EXPECT_EQ(m.at(40, 25), kOne * 3 / 4);
@@ -209,7 +209,7 @@ TEST(SelectionOps, RectangleAntialiasCoversExactAreaWithPartialEdges) {
     EXPECT_NEAR(double(sum(m)) / kOne, 30.5 * 10.0, 0.05);
 }
 
-TEST(SelectionOps, RectangleIsClippedToTheCanvasAndCanCoverIt) {
+TEST(SelectionOps, RectIsClipped) {
     const SelectionMask m = rectangle(kCanvas, QRectF(-50, -50, 1000, 1000), true);
     EXPECT_TRUE(m == all(kCanvas));
     EXPECT_TRUE(rectangle(kCanvas, QRectF(200, 10, 20, 20), true).isEmpty());
@@ -217,7 +217,7 @@ TEST(SelectionOps, RectangleIsClippedToTheCanvasAndCanCoverIt) {
     EXPECT_EQ(rectangle(kCanvas, QRectF(40, 30, -20, -10), false).bounds(true), QRect(20, 20, 20, 10));
 }
 
-TEST(SelectionOps, LassoIsHardEdgedAndSelectsWhatItMostlyCovers) {
+TEST(SelectionOps, LassoIsHardEdged) {
     QPolygonF tri;
     tri << QPointF(10, 10) << QPointF(90, 10) << QPointF(10, 70);
     const SelectionMask hard = polygon(kCanvas, tri);
@@ -234,7 +234,7 @@ TEST(SelectionOps, LassoIsHardEdgedAndSelectsWhatItMostlyCovers) {
     EXPECT_EQ(band.at(15, 11), kOne) << "three quarters of the pixel";
 }
 
-TEST(SelectionOps, MarqueeSelectsTheInclusivePixelRectangle) {
+TEST(SelectionOps, MarqueeIsInclusive) {
     const SelectionMask m = marquee(kCanvas, QPoint(10, 20), QPoint(40, 30));
     EXPECT_EQ(m.bounds(true), QRect(10, 20, 31, 11));
     EXPECT_EQ(sum(m), 31ll * 11 * kOne);
@@ -242,7 +242,7 @@ TEST(SelectionOps, MarqueeSelectsTheInclusivePixelRectangle) {
     EXPECT_EQ(sum(marquee(kCanvas, QPoint(5, 5), QPoint(5, 5))), kOne);
 }
 
-TEST(SelectionOps, PolygonAlignedSquareIsExactAndMatchesRectangle) {
+TEST(SelectionOps, AlignedPolygonIsExact) {
     QPolygonF sq;
     sq << QPointF(20, 30) << QPointF(80, 30) << QPointF(80, 70) << QPointF(20, 70);
     const SelectionMask p = polygon(kCanvas, sq);
@@ -250,7 +250,7 @@ TEST(SelectionOps, PolygonAlignedSquareIsExactAndMatchesRectangle) {
     EXPECT_EQ(p.bounds(true), QRect(20, 30, 60, 40));
 }
 
-TEST(SelectionOps, PolygonFillRulesDifferOnASelfOverlap) {
+TEST(SelectionOps, FillRulesDifferOnOverlap) {
     QPolygonF star;
     for (int i = 0; i < 5; ++i) {
         const double a = -std::numbers::pi / 2 + i * 4 * std::numbers::pi / 5;
@@ -263,7 +263,7 @@ TEST(SelectionOps, PolygonFillRulesDifferOnASelfOverlap) {
     EXPECT_LT(sum(evenOdd), sum(winding));
 }
 
-TEST(SelectionOps, PolygonOutsideTheCanvasIsClippedAndDegenerateIsEmpty) {
+TEST(SelectionOps, PolygonIsClipped) {
     QPolygonF big;
     big << QPointF(-100, -100) << QPointF(500, -100) << QPointF(500, 500) << QPointF(-100, 500);
     EXPECT_TRUE(polygon(kCanvas, big) == all(kCanvas));
@@ -273,7 +273,7 @@ TEST(SelectionOps, PolygonOutsideTheCanvasIsClippedAndDegenerateIsEmpty) {
     EXPECT_TRUE(polygon(kCanvas, QPolygonF()).isEmpty());
 }
 
-TEST(SelectionOps, FromLayerAlphaUsesTheAlphaChannelAsCoverage) {
+TEST(SelectionOps, FromLayerUsesAlpha) {
     TiledImage layer(kCanvas);
     layer.fill(QRect(10, 10, 40, 40), QColor(255, 0, 0, 255));
     layer.fill(QRect(60, 10, 10, 10), QColor(0, 0, 255, 128));
@@ -292,7 +292,7 @@ TEST(SelectionOps, CombineReplaceTakesTheShape) {
     EXPECT_TRUE(combine(std::nullopt, b, CombineMode::Replace) == b);
 }
 
-TEST(SelectionOps, CombineModesOnHardMasksAreSetOperations) {
+TEST(SelectionOps, HardCombinesAreSetOps) {
     const SelectionMask a = block(QRect(0, 0, 50, 50)), b = block(QRect(25, 25, 50, 50));
     const SelectionMask u = combine(a, b, CombineMode::Add);
     const SelectionMask d = combine(a, b, CombineMode::Subtract);
@@ -307,7 +307,7 @@ TEST(SelectionOps, CombineModesOnHardMasksAreSetOperations) {
     EXPECT_EQ(i.at(10, 10), 0);
 }
 
-TEST(SelectionOps, CombineModesOnSoftMasksAddSubtractAndTakeTheSmaller) {
+TEST(SelectionOps, SoftCombinesAreArithmetic) {
     const SelectionMask a = block(QRect(0, 0, 10, 10), 12000), b = block(QRect(0, 0, 10, 10), 4000);
     EXPECT_EQ(combine(a, b, CombineMode::Add).at(5, 5), 16000);
     EXPECT_EQ(combine(b, a, CombineMode::Add).at(5, 5), 16000);
@@ -321,14 +321,14 @@ TEST(SelectionOps, CombineModesOnSoftMasksAddSubtractAndTakeTheSmaller) {
     EXPECT_EQ(combine(h, g, CombineMode::Intersect).at(2, 2), 0);
 }
 
-TEST(SelectionOps, CombiningWithNoSelectionTreatsItAsNothingSelected) {
+TEST(SelectionOps, NoSelectionIsEmpty) {
     const SelectionMask b = block(QRect(25, 25, 50, 50));
     EXPECT_TRUE(combine(std::nullopt, b, CombineMode::Add) == b);
     EXPECT_TRUE(combine(std::nullopt, b, CombineMode::Subtract).isEmpty());
     EXPECT_TRUE(combine(std::nullopt, b, CombineMode::Intersect).isEmpty());
 }
 
-TEST(SelectionOps, SubtractingEverythingLeavesAnEmptyMaskEvenInEdgeTiles) {
+TEST(SelectionOps, SubtractAllIsEmpty) {
     EXPECT_TRUE(combine(all(kCanvas), all(kCanvas), CombineMode::Subtract).isEmpty());
     EXPECT_TRUE(combine(all(kCanvas), invert(SelectionMask(kCanvas)), CombineMode::Subtract).isEmpty());
 }
@@ -373,7 +373,7 @@ TEST(SelectionOps, MorphologyOnSoftMasksTakesMaxAndMin) {
     EXPECT_EQ(d.at(53, 50), 4000);
 }
 
-TEST(SelectionOps, ErosionDoesNotEatIntoTheCanvasBorder) {
+TEST(SelectionOps, ErosionKeepsTheBorder) {
     const SelectionMask e = erode(all(kCanvas), 4);
     EXPECT_TRUE(e == all(kCanvas));
     const SelectionMask half = erode(rectangle(kCanvas, QRectF(0, 0, 80, 100), false), 4);
@@ -446,7 +446,7 @@ std::uint64_t checksumOf(bool grow) {
 
 // Recorded with the code that worked the disc out over the whole of the mask's bounds: working it out only where something can
 // change must give the same masks, tile for tile.
-TEST(SelectionOps, GrowAndShrinkMatchTheirRecordedChecksumsOnAnyThreadCount) {
+TEST(SelectionOps, GrowShrinkMatchChecksums) {
     for (const int cores : {1, 0}) {
         cpu_cores::setLimit(cores);
         EXPECT_EQ(checksumOf(true), 0xa5b6b2934013cc61ull) << "cores " << cores;

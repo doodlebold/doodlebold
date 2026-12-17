@@ -112,16 +112,25 @@ QMap<QString, QList<QKeySequence>> load() {
 }
 
 void save(const KeyTable& table) {
+    const auto texts = [](const QList<QKeySequence>& keys) {
+        QStringList out;
+        for (const QKeySequence& k : keys)
+            out << k.toString(QKeySequence::PortableText);
+        return out;
+    };
+    const QMap<QString, QList<QKeySequence>> before = load();
     QSettings s = app_identity::settings();
     s.remove(QLatin1String(kGroup));
     s.beginGroup(QLatin1String(kGroup));
-    for (const KeyRow& r : table.rows()) {
-        if (trayPlace(r.id) || r.keys == r.defaults)
-            continue;
-        QStringList texts;
-        for (const QKeySequence& k : r.keys)
-            texts << k.toString(QKeySequence::PortableText);
-        s.setValue(r.id, texts);  // an empty list: the user took the key away
+    for (const KeyRow& r : table.rows())
+        if (!trayPlace(r.id) && r.keys != r.defaults)
+            s.setValue(r.id, texts(r.keys));  // an empty list: the user took the key away
+    // A command not here this run keeps its keys, such as a plugin's filter when Doodlebold started without plugins; unless a
+    // command here now has one of them, as a key reaches one command only.
+    for (auto it = before.cbegin(); it != before.cend(); ++it) {
+        const bool takenHere = std::ranges::any_of(it.value(), [&](const QKeySequence& k) { return table.rowWithKey(k) >= 0; });
+        if (table.find(it.key()) < 0 && !takenHere)
+            s.setValue(it.key(), texts(it.value()));
     }
 }
 

@@ -6,6 +6,7 @@
 #include "core/io/FormatRegistry.h"
 #include "core/io/PluginHost.h"
 #include "core/options/AppOptions.h"
+#include "core/options/KeyTable.h"
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
 #include "ui/AboutDialog.h"
@@ -17,6 +18,7 @@
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimelinePanel.h"
 #include "ui/Toast.h"
+#include "ui/UiSize.h"
 #include "ui/UsageMeters.h"
 #include "ui/ViewSelector.h"
 #include "ui/FileController.h"
@@ -24,6 +26,7 @@
 #include "ui/KeysPage.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/document/UndoDisk.h"
+#include "core/animation/FrameStore.h"
 #include "ui/MemoryNotice.h"
 #include "ui/OptionsDialog.h"
 #include "ui/QuickBar.h"
@@ -45,6 +48,7 @@
 #include "ui/panels/LayerPanel.h"
 #include "ui/panels/NavigatorPanel.h"
 #include "ui/panels/ToolPanel.h"
+#include "ui/panels/ToolTray.h"
 #include "ui/panels/ToolParameters.h"
 #include "ui/timelapse/TimelapseController.h"
 #include "ui/timelapse/TimelapseReplayView.h"
@@ -53,7 +57,9 @@
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QDebug>
+#include <QDir>
 #include <QDockWidget>
+#include <QMouseEvent>
 #include <QGraphicsOpacityEffect>
 #include <QFileInfo>
 #include <QOpenGLWidget>
@@ -85,7 +91,7 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kMenuItemPadding = Theme::kSpace2;  // a menu-bar item's side padding, as the style sheet has it
+constexpr Theme::Px kMenuItemPadding = Theme::kSpace2;  // a menu-bar item's side padding, as the style sheet has it
 
 // The panels while a timelapse replays: dimmed to say they wait, as a disabled control's icon is (component metric).
 constexpr double kReplayDimOpacity = 0.45;
@@ -146,15 +152,18 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_options, &AppOptions::changed, this, &MainWindow::applyOptions);
     m_recovery = new RecoveryController(this);
     connect(m_recovery, &RecoveryController::documentRestored, this, &MainWindow::addDocument);
+    connect(m_recovery, &RecoveryController::restoredWithNotes, this,
+            [this](const QStringList& notes) { showError(notes.join(QLatin1Char('\n'))); });
     m_undoDisk = std::make_shared<UndoDisk>(AppOptions::undoFolder());
     if (!m_undoDisk->isOpen())
         qWarning().noquote() << "Undo steps stay in RAM: their folder can't be made or locked:" << AppOptions::undoFolder();
     Document::setUndoDisk(m_undoDisk);
+    startFrameStore();
     buildMemoryNotice();
     m_updateNotice = new UpdateNotice(this);
     buildPanels();
     buildTimeline();
-    m_tabs->setOuterGap(outerGap());
+    m_tabs->setOuterGap(QMargins(outerGap(), outerGap(), outerGap(), outerGap()));
     m_quickBar = new QuickBar(m_tools, this);
     addToolBar(m_quickBar);
     m_panels.push_back({QStringLiteral("quickBar"), m_quickBar});
@@ -172,7 +181,12 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_tabs, &DocumentTabs::documentTitleChanged, this, &MainWindow::updateTitle);
 
     qApp->installEventFilter(this);  // TabletEnterProximity / LeaveProximity are delivered to the application
-    resize(1400, 900);
+    // The window's size before a saved one is restored (component metrics). The width keeps the ten menus and the quick bar on one
+    // row at every UI size: with the Animation menu (2026-12-15) the quick bar needs 1070 px beside them at 75 % and 1274 at
+    // 90 %, more than 1400 gave (1050 and 1260), so it took a row of its own; 1440 gives 1080 and 1296.
+    constexpr Theme::Px kOpeningWidth{1440};  // component metric, described above
+    constexpr Theme::Px kOpeningHeight{900};  // component metric, as the width
+    resize(kOpeningWidth, kOpeningHeight);
     restoreLayout();
     applyPanelVisibility();
     applyOptions();
@@ -189,6 +203,51 @@ MainWindow::~MainWindow() {
     // The canvases' steps keep the store until they go with the tabs; no canvas made later is to use it.
     if (Document::undoDisk() == m_undoDisk)
         Document::setUndoDisk(nullptr);
+    if (FrameStore::shared() == m_frameStore)
+        FrameStore::setShared(nullptr);
+}
+
+// Runs left by a crash are deleted first: their files are scratch, never a recovery copy. A full disk keeps frames in memory,
+// and says so once.
+void MainWindow::startFrameStore() {
+    const QString root = AppOptions::frameStoreRoot(m_options->values());
+    FrameStore::removeLeftovers(root);
+    m_frameStore = FrameStore::make(root);  // ends on the main thread, however it is let go of
+    if (!m_frameStore->isOpen()) {
+        qWarning().noquote() << "Animation frames stay in RAM: their folder can't be made or locked:" << root;
+        showError(tr("The folder for animation frames can't be used, so they are kept in memory. Choose another folder for them in "
+                     "Options › Performance."));
+    }
+    connect(m_frameStore.get(), &FrameStore::diskFull, this, [this] {
+        showError(tr("The disk is full, so animation frames are kept in memory. Free some space, or choose another folder for "
+                     "them in Options › Performance."));
+    });
+    connect(m_frameStore.get(), &FrameStore::readFailed, this, [this] {
+        showError(tr("Some animation frames could not be read back from their files, and parts of them show as transparent. "
+                     "Saving those frames is refused, so the saved file keeps what it had."));
+    });
+    connect(m_frameStore.get(), &FrameStore::savedFileUnreadable, this, [this](const QString& path) {
+        showError(tr("Animation frames can't be read from “%1”: it was moved, deleted or changed since it was opened or saved. They "
+                     "show without their pixels and can't be saved until the file is back where it was.")
+                      .arg(QDir::toNativeSeparators(path)));
+    });
+    FrameStore::setShared(m_frameStore);
+}
+
+namespace {
+// A panel column dragged narrower than this share of its least width collapses to bars. Under its least width, so a drag that
+// only overshoots the least a little, to make the column as narrow as it goes, leaves it open; half of it, so the pointer
+// clearly asks for less than the column can be.
+constexpr double kCollapseShare = 0.5;
+
+// A dock's title bar that takes no room. A plain QWidget's size hint is invalid (-1 tall), and QDockWidget adds the title bar's
+// hint to its panel's least height: with one, each dock's least height was a pixel short of its panel's, and at the window's least
+// size the panel lost its bottom pixel (the tool tray's last row).
+class NoTitleBar : public QWidget {
+public:
+    using QWidget::QWidget;
+    QSize sizeHint() const override { return {0, 0}; }
+};
 }
 
 void MainWindow::buildPanels() {
@@ -206,8 +265,15 @@ void MainWindow::buildPanels() {
     const auto dock = [this](QWidget* panel, const QString& title, const QString& name, const QString& id) {
         auto* d = new QDockWidget(title, this);
         d->setObjectName(name);
-        d->setWidget(new PanelCard(title, panel));
-        d->setTitleBarWidget(new QWidget(d));
+        auto* card = new PanelCard(title, panel);
+        card->setCollapsible(true);
+        d->setWidget(card);
+        connect(card, &PanelCard::collapseRequested, this, [this, d] {
+            QDockWidget* top = columnTop(d);
+            collapseColumn(top, shownDockOf(top)->width());
+        });
+        connect(card, &PanelCard::openRequested, this, [this, d] { openColumn(columnTop(d)); });
+        d->setTitleBarWidget(new NoTitleBar(d));
         // Panels aren't dragged out of their place, tabbed or floated as windows of their own.
         d->setFeatures(QDockWidget::NoDockWidgetFeatures);
         d->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
@@ -238,6 +304,8 @@ void MainWindow::buildPanels() {
     const auto showRefusal = [this](const QString& why) { showError(why); };
     connect(m_layers, &LayerPanel::editRefused, this, showRefusal);
     connect(m_toolPanel, &ToolPanel::refused, this, showRefusal);
+    connect(m_toolPanel->tray(), &ToolTray::keyShortcutRequested, this,
+            [this](SlotRef ref) { showOptions(OptionsAt::Keys, trayRowId(ref.group, ref.index)); });
 
     FixedToolPanels* fixed = m_toolPanel->fixedPanels();
     connect(fixed, &FixedToolPanels::transformRequested, this,
@@ -280,19 +348,27 @@ void MainWindow::arrangeDocks() {
     splitDockWidget(m_colorDock, m_toolsDock, Qt::Vertical);
     for (std::size_t i = 0; i < docks.size(); ++i)
         docks[i]->setVisible(wasShown[i]);
-    // Doodlebold's 9 pt font needs room: the navigator column's zoom row is 236 px
-    // at the least (a smaller request is made up from the other column), the tool column fits the tool names and value
-    // boxes. Again once the window has its size: before that, Qt shares out the columns' widths afresh. The cards add
-    // their gap and inset (16 px) to that. The navigator starts as short as its preview and zoom row allow, and the layers
+    // Doodlebold's 9 pt font needs room: the navigator column's angle row is 182 px at the least, its Scale and Angle bars
+    // narrowed to fit (a smaller request is made up from the other column), the tool column fits the tool names and value
+    // boxes. Again once the window has its size: before that, Qt shares out the columns' widths afresh. The cards and the
+    // panel's own margins add 32 px to that. The navigator starts as short as its preview and zoom row allow, and the layers
     // take the rest of the column (feedback, 2026-12-12: "Doodlebold's navigator should start at its minimum available
     // size"). Its least height is taken without the cards' edge gaps, as the window first opens: a reset may come once they
     // are set (syncCardEdges sets them again, and Qt then grows the navigator to its least height with its gap).
     const auto restore = [this, sizes] {
         if (sizes.empty()) {
             for (QDockWidget* d : {m_navigatorDock, m_colorDock, m_toolsDock, m_layersDock})
-                static_cast<PanelCard*>(d->widget())->setEdgeGap(0, 0);
+                static_cast<PanelCard*>(d->widget())->setEdgeGap({});
             scheduleCardEdges();
-            resizeDocks({m_navigatorDock, m_colorDock}, {252, 260}, Qt::Horizontal);
+            // component metric: the navigator and layers card's starting width, which is also its least width: the 214 px column
+            // (90 % of the 238 it opened at, as asked on 2026-12-16) less the two 4 px card gaps it had then. Its column is the
+            // card and the gaps beside it, so the card keeps its width whatever the gaps are.
+            constexpr Theme::Px kNavigatorCard{206};
+            // component metric: the colour and tools card's starting width, which is also its least width: the 275 px column (90 %
+            // of the 306 it opened at, as asked on 2026-12-16) less the two 4 px card gaps it had then.
+            constexpr Theme::Px kColorCard{267};
+            const int gaps = 2 * Theme::metric(Theme::Metric::CardGap);  // a card's own margins, either side of it
+            resizeDocks({m_navigatorDock, m_colorDock}, {kNavigatorCard + gaps, kColorCard + gaps}, Qt::Horizontal);
             // The layers are asked for the whole window's height, more than the column holds: Qt takes what doesn't fit from
             // the panels above their least height, so from the layers alone, and the navigator keeps its least height.
             m_navigatorHeight = m_navigatorDock->minimumSizeHint().height();
@@ -357,6 +433,10 @@ void MainWindow::startColumnDrag() {
     const bool leftAtEdge = dockWidgetArea(left) == Qt::LeftDockWidgetArea;
     QDockWidget* edge = leftAtEdge ? left : right;
     QDockWidget* inner = leftAtEdge ? right : left;
+    if (columnCollapsed(columnTop(edge))) {  // a bar keeps its width: › opens it
+        m_columnDrag = {};
+        return;
+    }
     int least = 0;
     for (QDockWidget* d : {m_navigatorDock, m_layersDock, m_colorDock, m_toolsDock})
         if (d->x() == edge->x() && d->isVisible() && !d->isFloating())
@@ -369,8 +449,119 @@ void MainWindow::dragColumnDivider(int dx) {
     const ColumnDrag& drag = m_columnDrag;
     if (!drag.edge)
         return;
+    if (drag.edgeWidth + drag.direction * dx < drag.least * kCollapseShare) {
+        QDockWidget* top = columnTop(drag.edge);
+        const int open = drag.edgeWidth;
+        m_columnDrag = {};  // the rest of this drag does nothing: › opens it again
+        collapseColumn(top, open);
+        return;
+    }
     resizeDocks({drag.edge, drag.inner}, {std::clamp(drag.edgeWidth + drag.direction * dx, drag.least, drag.most), drag.innerWidth},
                 Qt::Horizontal);
+}
+
+QDockWidget* MainWindow::columnTop(QDockWidget* d) const {
+    return d == m_layersDock ? m_navigatorDock : d == m_toolsDock ? m_colorDock : d;
+}
+
+std::vector<QDockWidget*> MainWindow::columnDocks(QDockWidget* top) const {
+    return top == m_navigatorDock ? std::vector<QDockWidget*>{m_navigatorDock, m_layersDock}
+                                  : std::vector<QDockWidget*>{m_colorDock, m_toolsDock};
+}
+
+// The column's dock that is shown, the top one first; the top one when neither is (its width is still the column's).
+QDockWidget* MainWindow::shownDockOf(QDockWidget* top) const {
+    for (QDockWidget* d : columnDocks(top))
+        if (d->isVisible())
+            return d;
+    return top;
+}
+
+bool MainWindow::columnCollapsed(QDockWidget* top) const {
+    return m_openWidths.contains(top);
+}
+
+int MainWindow::columnLeastWidth(QDockWidget* top) const {
+    int least = 0;
+    for (QDockWidget* d : columnDocks(top))
+        if (d->isVisible())
+            least = std::max(least, d->minimumSizeHint().width());
+    return least;
+}
+
+void MainWindow::collapseColumn(QDockWidget* top, int openWidth) {
+    if (columnCollapsed(top))
+        return;
+    m_openWidths.insert(top, openWidth);
+    for (QDockWidget* d : columnDocks(top))
+        static_cast<PanelCard*>(d->widget())->setCollapsed(true);
+    resizeDocks({shownDockOf(top)}, {PanelCard::collapsedWidth()}, Qt::Horizontal);
+    scheduleCardEdges();
+}
+
+void MainWindow::openColumn(QDockWidget* top) {
+    if (!columnCollapsed(top))
+        return;
+    const int width = m_openWidths.take(top);
+    for (QDockWidget* d : columnDocks(top))
+        static_cast<PanelCard*>(d->widget())->setCollapsed(false);
+    // Once the cards' sizes rule again: before that the dock is still held at the bar's width.
+    for (QDockWidget* d : columnDocks(top))
+        d->widget()->layout()->activate();
+    resizeDocks({shownDockOf(top)}, {width}, Qt::Horizontal);
+    scheduleCardEdges();
+}
+
+void MainWindow::openAllColumns() {
+    for (QDockWidget* top : {m_navigatorDock, m_colorDock})
+        openColumn(top);
+}
+
+// The open column whose edge faces the canvas across the gap at `pos` (Qt's line there), and which way a drag to the right
+// changes its width; none when `pos` isn't between a column and the canvas.
+QDockWidget* MainWindow::columnAtCanvasEdge(const QPoint& pos, int* direction) const {
+    // Qt's lines are the window's own; a press on a panel the panel left unused comes up to the window too.
+    if (childAt(pos))
+        return nullptr;
+    const QRect canvas = centralWidget()->geometry();
+    QDockWidget* found = nullptr;
+    int nearest = 0;
+    for (QDockWidget* top : {m_navigatorDock, m_colorDock}) {
+        QDockWidget* d = shownDockOf(top);
+        if (!d->isVisible() || d->isFloating() || columnCollapsed(top))
+            continue;
+        const QRect r = d->geometry();
+        const bool leftOf = r.right() < canvas.left() && pos.x() > r.right() && pos.x() <= canvas.left();
+        const bool rightOf = r.left() > canvas.right() && pos.x() < r.left() && pos.x() >= canvas.right();
+        if (!leftOf && !rightOf)
+            continue;
+        const int gap = leftOf ? pos.x() - r.right() : r.left() - pos.x();
+        if (!found || gap < nearest) {
+            found = top;
+            nearest = gap;
+            *direction = leftOf ? 1 : -1;
+        }
+    }
+    return found;
+}
+
+void MainWindow::followCanvasEdgeDrag(QEvent* e) {
+    const auto* mouse = static_cast<QMouseEvent*>(e);
+    const QPoint pos = mouse->position().toPoint();
+    if (e->type() == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
+        int direction = 1;
+        QDockWidget* top = columnAtCanvasEdge(pos, &direction);
+        m_canvasEdgeDrag =
+            top ? CanvasEdgeDrag{top, shownDockOf(top)->width(), columnLeastWidth(top), pos.x(), direction} : CanvasEdgeDrag{};
+    } else if (e->type() == QEvent::MouseMove && m_canvasEdgeDrag.top && (mouse->buttons() & Qt::LeftButton)) {
+        const CanvasEdgeDrag drag = m_canvasEdgeDrag;
+        if (drag.width + drag.direction * (pos.x() - drag.pressX) < drag.least * kCollapseShare) {
+            m_canvasEdgeDrag = {};
+            collapseColumn(drag.top, drag.width);
+        }
+    } else if (e->type() == QEvent::MouseButtonRelease) {
+        m_canvasEdgeDrag = {};
+    }
 }
 
 void MainWindow::applyTurn(transform::Turn turn) {
@@ -604,6 +795,8 @@ void MainWindow::applyOptions() {
     const std::int64_t allowed = stroke_memory::allowedBytes();
     m_undoDisk->setLimits(AppOptions::undoDiskBytes(v), allowed > 0 ? std::int64_t(double(allowed) * Document::kUndoMemoryShare)
                                                                      : std::numeric_limits<std::int64_t>::max());
+    // The frames' share of the same, following the Memory setting at once; with no amount known (0), no limit, as undo's.
+    m_frameStore->setBudget(std::int64_t(double(allowed) * AppOptions::kFrameMemoryShare));
     m_recovery->apply(v);
     m_toolPanel->parameters()->refreshSizeLimit();
     for (int i = 0; i < m_tabs->count(); ++i)
@@ -621,7 +814,7 @@ void MainWindow::buildMemoryNotice() {
         QAbstractButton* options = box->findChild<QPushButton*>(QStringLiteral("memoryNoticeOptions"));
         connect(box, &QMessageBox::buttonClicked, this, [this, options](QAbstractButton* clicked) {
             if (clicked == options)
-                showOptions(true);
+                showOptions(OptionsAt::Memory);
         });
         box->open();
     });
@@ -629,18 +822,30 @@ void MainWindow::buildMemoryNotice() {
 
 // Edit > Options…: OK applies and saves, Cancel leaves everything. Not modal: the dialog is a child that deletes
 // itself.
-void MainWindow::showOptions(bool atMemory) {
+void MainWindow::showOptions(OptionsAt at, const QString& keysRow) {
     auto* dlg = new OptionsDialog(m_options->values(), this);
-    if (atMemory)
-        dlg->showMemorySection();
     dlg->addResourcesPage(m_brushResources, m_tools);
     dlg->addPluginsPage(m_plugins.found);
+    dlg->followTablet(m_stats);
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->keysPage()->setTable(keyTable());
+    if (at == OptionsAt::Memory)
+        dlg->showMemorySection();
+    else if (at == OptionsAt::Keys)
+        dlg->showKeysRow(keysRow);
     if (CanvasView* canvas = m_tabs->currentCanvas())
         dlg->showGraphicsChoice(canvas->fastZoomedOut());
     connect(dlg, &QDialog::accepted, this, [this, dlg] {
+        // The size a choice draws at: Automatic's is the primary screen's, as at start.
+        const auto drawnAt = [](const AppOptions::Values& v) {
+            return v.automaticUiSize ? ui_size::automatic(QGuiApplication::primaryScreen()) : v.uiSize;
+        };
+        const int before = drawnAt(m_options->values());
         m_options->setValues(dlg->values());
+        // Changed, and not back to the size this run is drawn at, which needs no restart.
+        const int now = drawnAt(m_options->values());
+        if (now != before && now != Theme::uiSize())
+            OptionsDialog::tellUiSizeWaitsForARestart(this);
         applyKeyTable(dlg->keysPage()->table());
     });
     dlg->open();
@@ -847,6 +1052,8 @@ void MainWindow::settleStrokesBefore(QObject* watched, QEvent* e) {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* e) {
     settleStrokesBefore(watched, e);
+    if (playsOnSpace(watched, e) || canvasWithSeveralFrames(watched, e) || duplicatesFrames(watched, e))
+        return true;
     if (watched == this && e->type() == QEvent::HoverMove && QApplication::mouseButtons() == Qt::NoButton &&
         isStuckPanelGap(static_cast<QHoverEvent*>(e)->position().toPoint())) {
         QHoverEvent leave(QEvent::HoverLeave, QPointF(), QPointF(), QPointF());
@@ -855,6 +1062,9 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* e) {
     }
     if (watched == this && e->type() == QEvent::MouseButtonPress && isStuckPanelGap(static_cast<QMouseEvent*>(e)->position().toPoint()))
         return true;
+    if (watched == this &&
+        (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseMove || e->type() == QEvent::MouseButtonRelease))
+        followCanvasEdgeDrag(e);
     if (watched == this && e->type() == QEvent::MouseButtonPress)
         m_panelLineHeld = true;
     if (watched == this && e->type() == QEvent::MouseButtonRelease) {
@@ -937,7 +1147,8 @@ void MainWindow::syncCardEdges() {
     m_cardEdgesPending = false;
     if (!centralWidget())
         return;
-    const int extra = outerGap() - Theme::metric(Theme::Metric::CardGap);
+    const int cardGap = Theme::metric(Theme::Metric::CardGap);
+    const int extra = outerGap() - cardGap;
     const QRect area = centralWidget()->geometry();
     for (QDockWidget* d : {m_navigatorDock, m_colorDock, m_toolsDock, m_layersDock}) {
         auto* card = d ? qobject_cast<PanelCard*>(d->widget()) : nullptr;
@@ -945,8 +1156,14 @@ void MainWindow::syncCardEdges() {
             continue;
         const bool docked = !d->isFloating() && d->isVisible();
         const QRect r = d->geometry();
-        card->setEdgeGap(docked && r.top() <= area.top() + 1 ? extra : 0, docked && r.bottom() >= area.bottom() - 1 ? extra : 0);
+        card->setEdgeGap(QMargins(docked && r.left() <= 0 ? extra : 0, docked && r.top() <= area.top() + 1 ? extra : 0,
+                                  docked && r.right() >= width() - 1 ? extra : 0, docked && r.bottom() >= area.bottom() - 1 ? extra : 0));
     }
+    // The canvas area's sides: the window's edge wants the whole gap; a side by the panels has a card's margin and the
+    // separator already, so only a card's margin is wanted there.
+    const int left = area.left() <= 0 ? outerGap() : cardGap;
+    const int right = area.right() >= width() - 1 ? outerGap() : cardGap;
+    m_tabs->setOuterGap(QMargins(left, outerGap(), right, outerGap()));
     keepNavigatorHeight();  // after the edge gaps: they set the navigator's least height
     placeColumnDivider();
 }
@@ -973,38 +1190,61 @@ namespace {
 // layout of version 1, which may hold tabs or floating windows, starts afresh.
 constexpr int kLayoutVersion = 2;
 
+const QString kLayoutMaximizedKey = QStringLiteral("maximized");  // in the layout group: whether the window was last maximised
+const QString kGeometryKey = QStringLiteral("layout/geometry");      // sizes, kept for each UI size (layoutKey)
+const QString kStateKey = QStringLiteral("layout/state");
+const QString kNavigatorHeightKey = QStringLiteral("layout/navigatorHeight");
+// A collapsed column's width when open, by its top dock's name; none while it is open.
+QString openWidthKey(const QDockWidget* top) {
+    return QStringLiteral("layout/collapsedOpenWidth/") + top->objectName();
+}
+
 bool partOfLayout(const QString& id) {
     return id.startsWith(QLatin1String("window.show.")) || id == QLatin1String("window.colorToolRight") ||
            id == QLatin1String("window.navigatorLayerRight");
 }
 }
 
+QString MainWindow::layoutKey(const QString& key) {
+    return Theme::uiSize() == Theme::kDesignUiSize ? key : QStringLiteral("uiSize%1/").arg(Theme::uiSize()) + key;
+}
+
 void MainWindow::saveLayout() {
     QSettings s = AppOptions::settings();
-    s.beginGroup(QStringLiteral("layout"));
-    s.setValue(QStringLiteral("geometry"), saveGeometry());
+    s.setValue(layoutKey(kGeometryKey), saveGeometry());
     // Without the quick bar: placeQuickBar moves it between the toolbar area and the menu bar, and a restored layout that
     // puts it back in the toolbar area while the menu bar holds it leaves Qt's toolbar layout with a dangling item.
     const bool inToolBarArea = m_quickBar && toolBarArea(m_quickBar) != Qt::NoToolBarArea;
     const bool shown = m_quickBar && !m_quickBar->isHidden();
     if (inToolBarArea)
         removeToolBar(m_quickBar);
-    s.setValue(QStringLiteral("state"), saveState(kLayoutVersion));
+    s.setValue(layoutKey(kStateKey), saveState(kLayoutVersion));
     if (inToolBarArea) {
         addToolBar(m_quickBar);
         m_quickBar->setVisible(shown);
     }
-    for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it)
-        if (it.value()->isCheckable() && partOfLayout(it.key()))
-            s.setValue(QStringLiteral("check/") + it.key(), it.value()->isChecked());
     if (navigatorAboveLayers())
         m_navigatorHeight = m_navigatorDock->height();  // with its card's edge gap, as it is shown
     if (m_navigatorHeight > 0)
-        s.setValue(QStringLiteral("navigatorHeight"), m_navigatorHeight);
+        s.setValue(layoutKey(kNavigatorHeightKey), m_navigatorHeight);
+    for (QDockWidget* top : {m_navigatorDock, m_colorDock}) {
+        if (columnCollapsed(top))
+            s.setValue(layoutKey(openWidthKey(top)), m_openWidths.value(top));
+        else
+            s.remove(layoutKey(openWidthKey(top)));
+    }
+    s.beginGroup(QStringLiteral("layout"));
+    s.setValue(kLayoutMaximizedKey, isMaximized());
+    for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it)
+        if (it.value()->isCheckable() && partOfLayout(it.key()))
+            s.setValue(QStringLiteral("check/") + it.key(), it.value()->isChecked());
     s.endGroup();
 }
 
 void MainWindow::restoreLayout() {
+    // Which panels show and on which side are kept whatever the UI size; their sizes and the window's for each UI size
+    // (layoutKey). At a size with none of its own the panels start at their defaults (the navigator at its least height) and the
+    // window keeps only whether it was last maximised.
     QSettings s = AppOptions::settings();
     s.beginGroup(QStringLiteral("layout"));
     for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it) {
@@ -1015,18 +1255,37 @@ void MainWindow::restoreLayout() {
                 it.value()->trigger();
         }
     }
-    if (const QByteArray g = s.value(QStringLiteral("geometry")).toByteArray(); !g.isEmpty())
+    const bool maximized = s.value(kLayoutMaximizedKey, false).toBool();
+    s.endGroup();
+    if (const QByteArray g = s.value(layoutKey(kGeometryKey)).toByteArray(); !g.isEmpty())
         restoreGeometry(g);
-    if (const QByteArray st = s.value(QStringLiteral("state")).toByteArray(); !st.isEmpty()) {
+    else if (maximized)
+        setWindowState(windowState() | Qt::WindowMaximized);
+    if (const QByteArray st = s.value(layoutKey(kStateKey)).toByteArray(); !st.isEmpty()) {
         // The quick bar stays out of it (see saveLayout), wherever placeQuickBar has put it.
         const bool inToolBarArea = m_quickBar && toolBarArea(m_quickBar) != Qt::NoToolBarArea;
         const bool shown = m_quickBar && !m_quickBar->isHidden();
         if (inToolBarArea)
             removeToolBar(m_quickBar);
+        // The collapsed columns' cards are bars before the sizes come back, or Qt would widen them to the panels' least width.
+        for (QDockWidget* top : {m_navigatorDock, m_colorDock})
+            if (const int open = s.value(layoutKey(openWidthKey(top)), 0).toInt(); open > 0 && !columnCollapsed(top)) {
+                m_openWidths.insert(top, open);
+                for (QDockWidget* d : columnDocks(top))
+                    static_cast<PanelCard*>(d->widget())->setCollapsed(true);
+            }
         if (restoreState(st, kLayoutVersion)) {
             ++m_arrangement;  // the sizes are the user's: arrangeDocks's second pass must not replace them
             // None in a layout saved before there was one: the restored height stands, kept from the next drag or close.
-            m_navigatorHeight = s.value(QStringLiteral("navigatorHeight"), 0).toInt();
+            m_navigatorHeight = s.value(layoutKey(kNavigatorHeightKey), 0).toInt();
+            // The columns' sides are kept whatever the UI size: a layout saved at this size before they were changed at another
+            // has them where they were, so they are moved, keeping the sizes.
+            const auto onItsSide = [this](QDockWidget* dock, const char* rightId) {
+                const QAction* right = command(QString::fromLatin1(rightId));
+                return dockWidgetArea(dock) == (right && right->isChecked() ? Qt::RightDockWidgetArea : Qt::LeftDockWidgetArea);
+            };
+            if (!onItsSide(m_navigatorDock, "window.navigatorLayerRight") || !onItsSide(m_colorDock, "window.colorToolRight"))
+                arrangeDocks();
         }
         if (inToolBarArea) {
             addToolBar(m_quickBar);
@@ -1034,7 +1293,6 @@ void MainWindow::restoreLayout() {
         }
     }
     m_colorLayouts.clear();
-    s.endGroup();
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {

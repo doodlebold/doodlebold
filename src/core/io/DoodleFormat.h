@@ -10,6 +10,8 @@
 
 namespace doodlebold {
 
+struct Tile;
+
 // Doodlebold's own format, ".doodle": lossless, versioned, chunked and checksummed.
 class DoodleFormat : public DocumentFormat {
 public:
@@ -18,16 +20,57 @@ public:
     // pixel scale (Channel.h), LMSK for masks, SELM for the selection, the timelapse recording if there is one (TLPS, TLST), END.
     static constexpr std::uint32_t kVersion = 10;
     // A canvas with frames, sound clips or a video is written as this version, which adds to the manifest an "animation" object
-    // (the frames with their own layers, the shared layers, the sound clips and the video's path), after the stack's layers the
+    // (the frames with their own layers, the sound clips and the video's path), after the stack's layers the
     // LAYR and LMSK chunks of the other frames' layers, frame by frame, and after SELM one SOND chunk per sound clip. Both
     // versions are read. Not 11: earlier builds wrote their canvases with frames as 11, in a layout this version doesn't read,
     // so those stay refused as another version's files.
     // Version 21 has tracks: the "animation" object lists them, each with its frames, and the pixel chunks of the frames' own
     // layers follow track by track. Version 22 adds sound and video tracks (a track's "kind", a clip's "track") and locks.
-    // Versions 20 (one row of frames, before tracks) and 21 (clips in rows of a sound lane) are still read.
+    // Version 22 is written again since layers stopped being shared, with an empty canvas-wide "shared" list, so the release
+    // that wrote it (0.1.4) opens these files. Versions 20 (one row of frames, before tracks) and 21 (clips in rows of a sound
+    // lane) are still read, and so is 23, which a build between releases wrote: a track listed its "shared" layers, and a
+    // hidden track held them ("sharedLayers", their pixel chunks after its frames'). Shared layers, a version 22 file's
+    // canvas-wide ones or a version 23 file's, become the own layers of the frame at the playhead.
+    // A frame on Hold Always carries "holdAlways", which older readers leave out, reading it as its plain "hold".
     static constexpr std::uint32_t kAnimationVersion = 22;
+    // An animation some of whose tiles are 8-bit ones (a picture from a video) is written as this version, as 22 but with those
+    // tiles in a smaller codec (DoodleFormat.cpp's Codec::EightBitPlanes): about 40 % smaller for video. 0.1.4 can't open it.
+    // An ordinary picture never uses it, and keeps version 10 and the codecs it has (decided 2026-12-13).
+    static constexpr std::uint32_t kEightBitVersion = 24;
+    // An animation some of whose tiles are written once and pointed at from every other place with the same pixels (storage item
+    // 3, DoodleFormat.cpp's Codec::SameAs): 94 % smaller for frames duplicated and partly redrawn, 63 % for a still camera's
+    // footage without grain (bench formats). 0.1.4 can't open it; an animation without a repeated tile keeps 22 or 24
+    // (decided 2026-12-13).
+    static constexpr std::uint32_t kSharedTilesVersion = 25;
+    static constexpr std::uint32_t kTrackSharedVersion = 23;
     static constexpr std::uint32_t kFramesTracksVersion = 21;
     static constexpr std::uint32_t kOneTrackVersion = 20;
+
+    // With a frame store, an animation's frames away from the playhead are read from the file when needed (opening on demand),
+    // and after Save or Save As (saveKeepingFrames) every frame written has the new file as its copy (storage item 1).
+    // Elsewhere than Windows the file is held open, so the frames survive it being moved, deleted, or saved over by rename (the
+    // old file stays readable while frames refer to it). On Windows it is opened for each read: a held file could stop a save
+    // over it by rename, so moving or deleting it there damages the frames that are only in it.
+#ifdef Q_OS_WIN
+    static constexpr bool kHoldsSavedFiles = false;
+#else
+    static constexpr bool kHoldsSavedFiles = true;
+#endif
+    // Reads into the store every frame whose copy is the file at `path`, so it can be moved, deleted or written over: a restored
+    // recovery copy, which is moved and later deleted. Saving over a file does it itself where files aren't held open.
+    static void readFramesWaitingIn(const QString& path);
+    // Save and Save As of a canvas: written as write() writes it, committed, then every frame written has the new file as its
+    // copy, and the store keeps only the frames changed since. Not for exports or recovery copies, whose files don't last.
+    static FileResult<> saveKeepingFrames(const DocumentContent& content, const QString& path);
+    // A recovery copy (RecoveryStore): frames that are in a saved file still as it was are written as references into it, not as
+    // their pixels (storage item 2), so a copy holds only the frames changed since the last save. Restoring checks each file is
+    // still the one pointed at (its size, time and the frames' chunk CRCs); frames from one that isn't come back blank, and the
+    // loaded file's notes name it and say how many. Only recovery copies have references.
+    static FileResult<> writeRecoveryCopy(const DocumentContent& content, const QString& path);
+    // Reads a recovery copy, following its references (writeRecoveryCopy). Any other reading refuses a file that has them.
+    static FileResult<LoadedDocument> loadRecoveryCopy(const QString& path);
+    // The bytes a tile of an animation's frame takes in its file, as it is written there: for Add Video's estimate.
+    static std::size_t animationTileBytes(const Tile& tile);
 
     QString id() const override { return QStringLiteral("doodle"); }
     QString name() const override { return QCoreApplication::translate("DoodleFormat", "Doodlebold canvas"); }
@@ -40,6 +83,9 @@ public:
 
     FileResult<LoadedDocument> read(QIODevice& device) const override;
     FileResult<> write(const DocumentContent& content, QIODevice& device, const ExportOptions& options) const override;
+
+private:
+    FileResult<LoadedDocument> readCanvas(QIODevice& device, bool references) const;
 };
 
 // The chunks of .doodle files, checksummed: type, 64-bit length, payload, CRC-32. They follow a 12-byte header (magic, version).

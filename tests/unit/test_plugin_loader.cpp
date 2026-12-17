@@ -1,5 +1,6 @@
 #include "IoTestSupport.h"
 
+#include "core/document/Document.h"
 #include "core/io/FileIo.h"
 #include "core/io/FormatRegistry.h"
 #include "core/io/PluginHost.h"
@@ -157,7 +158,7 @@ TEST(PluginLoader, TheExamplePluginJoinsOpenAndSave) {
     EXPECT_TRUE(registry->readableExtensions().contains(QStringLiteral("ff")));
 }
 
-TEST(PluginLoader, AFarbfeldRoundTripKeepsTheCanvasAt16Bits) {
+TEST(PluginLoader, FarbfeldKeeps16Bits) {
     auto registry = builtInRegistry();
     io::loadFormatPlugins(*registry, {exampleFolder()}, allowAll);
     DocumentContent content = layeredContent();
@@ -176,7 +177,7 @@ TEST(PluginLoader, AFarbfeldRoundTripKeepsTheCanvasAt16Bits) {
     expectSameOnCanvas(loaded.content.state.layers.root().children[0].pixels, flattenedOverTransparency(content));
 }
 
-TEST(PluginLoader, AnOpaqueCanvasIsSavedOverItsBackground) {
+TEST(PluginLoader, OpaqueSavesOverBackground) {
     auto registry = builtInRegistry();
     io::loadFormatPlugins(*registry, {exampleFolder()}, allowAll);
     const DocumentContent content = layeredContent();
@@ -185,6 +186,27 @@ TEST(PluginLoader, AnOpaqueCanvasIsSavedOverItsBackground) {
     ASSERT_EQ(loaded.content.state.layers.root().children.size(), 1u);
     const TiledImage expected = Compositor::flattenOverPaper(content.state.layers, content.background().paperColor());
     expectSameOnCanvas(loaded.content.state.layers.root().children[0].pixels, expected);
+}
+
+// A plugin's composite of an animation shows a faded track as the canvas does (track opacity), as the built-in formats' do.
+TEST(PluginLoader, CompositeFadesTracks) {
+    auto registry = builtInRegistry();
+    io::loadFormatPlugins(*registry, {exampleFolder()}, allowAll);
+    Document doc(QSize(16, 16), Qt::white);
+    ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::green));
+    ASSERT_TRUE(doc.addTrack());
+    ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::yellow));
+    constexpr int kHalf = 50;  // percent
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    QTemporaryDir dir;
+    const LoadedDocument loaded = roundTrip(*registry, doc.content(), dir.filePath(QStringLiteral("animation.ff")));
+    ASSERT_EQ(loaded.content.state.layers.root().children.size(), 1u);
+    const std::array<Channel, 4> p = loaded.content.state.layers.root().children[0].pixels.pixel(4, 4);
+    const QColor got = QColor::fromRgba64(p[0], p[1], p[2], p[3]);
+    constexpr int kRounding = 2;  // 8-bit steps
+    EXPECT_NEAR(got.red(), 128, kRounding);  // yellow at half over green
+    EXPECT_NEAR(got.green(), 255, kRounding);
+    EXPECT_NEAR(got.blue(), 0, kRounding);
 }
 
 TEST(PluginLoader, APluginFileIsRecognisedByItsContent) {
@@ -200,7 +222,7 @@ TEST(PluginLoader, APluginFileIsRecognisedByItsContent) {
     EXPECT_EQ(loaded.value().content.size(), QSize(150, 100));
 }
 
-TEST(PluginLoader, EveryLayerFieldSurvivesARoundTripThroughThePlugin) {
+TEST(PluginLoader, LayerFieldsRoundTrip) {
     auto registry = builtInRegistry();
     const auto report = io::loadFormatPlugins(*registry, {testPluginFolder("layer_dump")}, allowAll);
     ASSERT_EQ(report.loaded, QStringList{QStringLiteral("Layer dump")});
@@ -220,7 +242,7 @@ TEST(PluginLoader, EveryLayerFieldSurvivesARoundTripThroughThePlugin) {
     EXPECT_EQ(loaded.content.state.current, loaded.content.state.layers.displayOrder().front()->props.id) << "the top layer";
 }
 
-TEST(PluginLoader, AnUnknownBlendModeOpensAsNormalWithANote) {
+TEST(PluginLoader, UnknownModeIsNormal) {
     auto registry = builtInRegistry();
     io::loadFormatPlugins(*registry, {testPluginFolder("layer_dump")}, allowAll);
     QTemporaryDir dir;
@@ -252,7 +274,7 @@ TEST(PluginLoader, ADamagedFileIsAnErrorNotACrash) {
     }
 }
 
-TEST(PluginLoader, BrokenAndIncompatiblePluginsAreSkippedWithANote) {
+TEST(PluginLoader, BrokenPluginsSkipped) {
     for (const char* name : {"no_entry", "future_version", "declines", "broken_formats"}) {
         SCOPED_TRACE(name);
         auto registry = builtInRegistry();
@@ -270,7 +292,7 @@ TEST(PluginLoader, BrokenAndIncompatiblePluginsAreSkippedWithANote) {
     EXPECT_EQ(broken.notes.size(), 2) << qPrintable(broken.notes.join(QLatin1Char('\n')));
 }
 
-TEST(PluginLoader, AFileThatIsNotAPluginIsSkippedWithANote) {
+TEST(PluginLoader, NonPluginSkipped) {
     QTemporaryDir dir;
 #ifdef Q_OS_WIN
     const QString name = QStringLiteral("fake.dll");
@@ -291,7 +313,7 @@ TEST(PluginLoader, AFileThatIsNotAPluginIsSkippedWithANote) {
     EXPECT_EQ(summaries(*registry).size(), before.size() + 1);
 }
 
-TEST(PluginLoader, BuiltInFormatsAreUnchangedAndKeepTheirExtensions) {
+TEST(PluginLoader, BuiltInsKeepExtensions) {
     auto registry = builtInRegistry();
     const auto before = summaries(*registry);
     const QString png = registry->forPath(QStringLiteral("a.png"), false)->id();
@@ -342,7 +364,7 @@ TEST(PluginLoader, OnlyAllowedPluginsAreLoaded) {
 
 // A library left loaded can't be opened for writing on Windows, and a file that is no library at all is listed as readily: the files
 // are only read.
-TEST(PluginLoader, FindingPluginsListsThemWithTheirChoicesAndLoadsNone) {
+TEST(PluginLoader, FindingLoadsNone) {
     QTemporaryDir dir;
     const QString farbfeld = QDir(exampleFolder()).entryInfoList(QDir::Files).value(0).absoluteFilePath();
     const QString copy = dir.filePath(QFileInfo(farbfeld).fileName());
@@ -411,7 +433,7 @@ std::optional<io::PluginSummary> summaryOfLoaded(const QString& folder, io::Plug
 
 // What a plugin said of itself is kept by its hash beside the user's choice, and forgotten with it. A made-up hash: no other test
 // writes it.
-TEST(PluginLoader, ASummaryIsKeptByHashAndForgottenWithTheChoice) {
+TEST(PluginLoader, SummaryKeptByHash) {
     const QString hash = QStringLiteral("summary-round-trip-test");
     const io::PluginSummary summary{QStringLiteral("Kept"),
                                     QStringLiteral("Kept by its hash."),
@@ -426,7 +448,7 @@ TEST(PluginLoader, ASummaryIsKeptByHashAndForgottenWithTheChoice) {
 }
 
 // Options › Plugins shows what a plugin is while it is off: what it said of itself the last time it loaded is kept by its hash.
-TEST(PluginLoader, ALoadedPluginsDescriptionIsKeptByItsHash) {
+TEST(PluginLoader, DescriptionKeptByHash) {
     const auto summary = summaryOfLoaded(exampleFolder());
     ASSERT_TRUE(summary);
     EXPECT_EQ(summary->name, QStringLiteral("Farbfeld"));
@@ -447,7 +469,7 @@ TEST(PluginLoader, APluginsOwnTextsArriveAsItGaveThem) {
 }
 
 // The SAI plugin and every other built before the description fields keep loading: what lies past their struct isn't read.
-TEST(PluginLoader, APluginBuiltBeforeTheDescriptionLoadsWithoutOne) {
+TEST(PluginLoader, OldPluginLoadsBare) {
     io::PluginLoadReport report;
     const auto summary = summaryOfLoaded(testPluginFolder("old_size"), &report);
     EXPECT_EQ(report.loaded, QStringList{QStringLiteral("Described & test")});

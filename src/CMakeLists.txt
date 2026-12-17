@@ -19,6 +19,7 @@ add_library(doodlebold_core STATIC
   ${CMAKE_SOURCE_DIR}/resources/brushes/brushes.qrc
   core/brush/BrushSettings.cpp core/brush/BrushSettings.h
   core/color/ColorModels.cpp core/color/ColorModels.h
+  core/text/Characters.cpp core/text/Characters.h
   core/text/TextContent.cpp core/text/TextContent.h
   core/text/TextLayout.cpp core/text/TextLayout.h
   core/color/ColorState.cpp core/color/ColorState.h
@@ -26,8 +27,12 @@ add_library(doodlebold_core STATIC
   core/color/ColorAssetsStore.cpp core/color/ColorAssetsStore.h
   core/animation/Animation.cpp core/animation/Animation.h
   core/animation/AnimationOps.cpp core/animation/AnimationOps.h
+  core/animation/FrameLayers.cpp core/animation/FrameLayers.h
+  core/animation/FrameReadAhead.cpp core/animation/FrameReadAhead.h
+  core/animation/FrameStore.cpp core/animation/FrameStore.h
+  core/animation/FrameTileCodec.cpp core/animation/FrameTileCodec.h
   core/animation/AnimationVideo.cpp core/animation/AnimationVideo.h
-  core/animation/VideoPictureLoader.cpp core/animation/VideoPictureLoader.h
+  core/animation/AnimationGif.cpp core/animation/AnimationGif.h
   core/document/Document.cpp core/document/Document.h
   core/document/DocumentCommands.cpp core/document/DocumentCommands.h
   core/document/UndoDisk.cpp core/document/UndoDisk.h
@@ -80,7 +85,7 @@ add_library(doodlebold_core STATIC
   core/paint/StrokeSmoother.cpp core/paint/StrokeSmoother.h
   core/paint/CloneStamp.cpp core/paint/CloneStamp.h
   core/paint/QuickShape.cpp core/paint/QuickShape.h
-  core/raster/Channel.h core/raster/TiledImage.cpp core/raster/TiledImage.h
+  core/raster/Channel.h core/raster/TiledImage.cpp core/raster/TiledImage.h core/raster/TileSum.h
   core/stroke/EventBacklog.cpp core/stroke/EventBacklog.h
   core/stroke/PaintTimer.cpp core/stroke/PaintTimer.h
   core/stroke/StrokeWorker.cpp core/stroke/StrokeWorker.h
@@ -119,6 +124,7 @@ add_library(doodlebold_core STATIC
   core/util/CpuCores.h
   core/util/Maths.h
   core/util/ParallelFor.h
+  core/util/CanvasIdle.cpp core/util/CanvasIdle.h
   core/util/StrokesPainting.cpp core/util/StrokesPainting.h
   core/util/WorkerPool.cpp core/util/WorkerPool.h
   core/util/Result.h
@@ -174,12 +180,16 @@ add_library(doodlebold_ui STATIC
   ui/EffectDialog.cpp ui/EffectDialog.h
   ui/MainWindowKeys.cpp
   ui/MainWindowAnimation.cpp
+  ui/MainWindowFrames.cpp
+  ui/BulkChangeDialog.cpp ui/BulkChangeDialog.h
+  ui/CharacterLimit.cpp ui/CharacterLimit.h
   ui/animation/AnimationController.cpp ui/animation/AnimationController.h
   ui/animation/AnimationDialogs.cpp ui/animation/AnimationDialogs.h
   ui/animation/FrameStrip.cpp ui/animation/FrameStrip.h
   ui/animation/SoundPlayback.cpp ui/animation/SoundPlayback.h
   ui/animation/TimelinePanel.cpp ui/animation/TimelinePanel.h
   ui/animation/TrackHeaders.cpp ui/animation/TrackHeaders.h
+  ui/animation/FoldedTrackHeaders.cpp ui/animation/FoldedTrackHeaders.h
   ui/animation/TimeRuler.cpp ui/animation/TimeRuler.h
   ui/animation/TrackLabels.h
   ui/animation/TimelineTitleButtons.cpp ui/animation/TimelineTitleButtons.h
@@ -189,6 +199,7 @@ add_library(doodlebold_ui STATIC
   ui/JpegQualityDialog.cpp ui/JpegQualityDialog.h
   ui/NewCanvasDialog.cpp ui/NewCanvasDialog.h
   ui/CanvasSizeDialogs.cpp ui/CanvasSizeDialogs.h
+  ui/FrameProgress.cpp ui/FrameProgress.h
   ui/MemoryNotice.cpp ui/MemoryNotice.h
   ui/UpdateNotice.cpp ui/UpdateNotice.h
   ui/OptionsDialog.cpp ui/OptionsDialog.h ui/PluginQuestions.cpp ui/PluginQuestions.h
@@ -197,6 +208,8 @@ add_library(doodlebold_ui STATIC
   ui/StrokeTimingReadout.cpp ui/StrokeTimingReadout.h
   ui/KeysPage.cpp ui/KeysPage.h
   ui/HoverWheelGuard.cpp ui/HoverWheelGuard.h
+  ui/WindowFit.cpp ui/WindowFit.h
+  ui/UiSize.cpp ui/UiSize.h
   ui/Components.cpp ui/Components.h
   ui/ButtonTips.cpp ui/ButtonTips.h
   ui/QuickBar.cpp ui/QuickBar.h
@@ -322,6 +335,22 @@ if(TARGET Qt6::Multimedia)
   message(STATUS "Animation sound playback: on (Qt Multimedia)")
 else()
   message(STATUS "Animation sound playback: off (Qt Multimedia not found)")
+endif()
+# Options › Pen Tablet › Tablet input's Wintab (platform/WintabSwitch): Qt turns its Wintab support on only through its private
+# API, so that file needs Qt's private headers, on Windows only. The official Qt (install-qt-action, the Qt installer) has them;
+# a Qt without them builds without the file, and Doodlebold then stays on Windows Ink.
+if(WIN32)
+  if(NOT TARGET Qt6::GuiPrivate)
+    find_package(Qt6 QUIET COMPONENTS GuiPrivate)  # a package of its own from Qt 6.9; part of Gui's before
+  endif()
+  if(TARGET Qt6::GuiPrivate)
+    target_sources(doodlebold_ui PRIVATE platform/WintabSwitch.cpp)
+    target_link_libraries(doodlebold_ui PRIVATE Qt6::GuiPrivate)
+    target_compile_definitions(doodlebold_ui PRIVATE DOODLEBOLD_WINTAB_SWITCH=1)
+    message(STATUS "Wintab tablet input: on")
+  else()
+    message(STATUS "Wintab tablet input: off (Qt's private headers not found)")
+  endif()
 endif()
 if(WIN32)
   target_link_libraries(doodlebold_ui PRIVATE psapi)  # GetProcessMemoryInfo (platform/SystemUsage)

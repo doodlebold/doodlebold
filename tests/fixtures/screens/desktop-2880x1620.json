@@ -1,0 +1,14 @@
+{
+    "screens": [
+        {
+            "name": "desktop-2880x1620",
+            "x": 0,
+            "y": 0,
+            "width": 2880,
+            "height": 1620,
+            "logicalDpi": 96,
+            "logicalBaseDpi": 96,
+            "dpr": 1.0
+        }
+    ]
+}

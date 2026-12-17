@@ -1,10 +1,12 @@
 #include "core/io/PluginFormat.h"
 
+#include "core/animation/AnimationOps.h"
 #include "core/io/ImageConvert.h"
 #include "core/layers/Compositor.h"
 
 #include <QCoreApplication>
 #include <QLibrary>
+#include <QSet>
 
 #include <algorithm>
 #include <deque>
@@ -112,14 +114,41 @@ std::optional<SelectionMask> maskFromCoverage(const doodlebold_layer& l, const Q
 struct ReadSession {
     LoadedDocument out;
     bool canvasSet = false;
-    std::vector<LayerId> added;  // add_layer()'s numbers
+    // add_layer()'s numbers, each with what adding under it needs: so adding a layer never searches every layer (a file of n
+    // layers took about n² steps: 62 s for the layer-limit test's 30,001).
+    struct Added {
+        LayerId id;
+        bool folder = false;
+        int depth = 0;  // LayerStack::depthOf: 0 at the top level
+    };
+    std::vector<Added> added;
     QStringList unknownModes;
     QString error;
     QSize tooLarge;  // a canvas set_canvas refused for being beyond kMaxCanvasSide
     // What the plugin hands over is held to the limits every reader keeps (FileLimits.h): it reads files Doodlebold doesn't know.
     file_limits::DecodeBudget budget;
     QString beyondLimits;  // why a layer was refused for its size or number, which fails the read whatever the plugin returns
+    // Every name the stack's layers have, and the first folder and layer numbers no name is known to hold: a new layer's name as
+    // LayerStack::nextFolderName and nextLayerName give it, without reading every layer. Layers are only added while a file is
+    // read, so the first free number never falls.
+    QSet<QString> names;
+    bool namesKnown = false;
+    int nextFolder = 1;
+    int nextLayer = 1;
 };
+
+// The name a new folder or layer starts with: LayerStack::nextFolderName's or nextLayerName's for the stack the session builds.
+QString startingName(ReadSession& s, bool folder) {
+    if (!s.namesKnown) {
+        s.out.content.state.layers.forEach([&s](const LayerNode& n) { s.names.insert(n.props.name); });
+        s.namesKnown = true;
+    }
+    for (int& next = folder ? s.nextFolder : s.nextLayer;; ++next) {
+        const QString name = folder ? QStringLiteral("Folder%1").arg(next) : LayerStack::layerName(next);
+        if (!s.names.contains(name))
+            return name;
+    }
+}
 
 ReadSession& sessionOf(void* context) {
     return *static_cast<ReadSession*>(context);
@@ -153,14 +182,16 @@ bool layerFits(const doodlebold_layer& l) {
     return !l.has_mask || pixelsFit(l.mask_width, l.mask_height, l.mask, l.mask_stride, 2);
 }
 
-// The folder `parent` names, kNoLayer for the top level; nullopt when it isn't a folder added before.
-std::optional<LayerId> parentFolder(const ReadSession& s, std::int32_t parent) {
+// The folder `parent` names, kNoLayer for the top level, with its depth (-1 at the top level, as LayerStack::depthOf of no layer);
+// nullopt when it isn't a folder added before.
+std::optional<std::pair<LayerId, int>> parentFolder(const ReadSession& s, std::int32_t parent) {
+    constexpr int kTopLevelDepth = -1;
     if (parent == -1)
-        return kNoLayer;
+        return std::pair(kNoLayer, kTopLevelDepth);
     if (parent < 0 || std::size_t(parent) >= s.added.size())
         return std::nullopt;
-    const LayerNode* node = s.out.content.state.layers.find(s.added[std::size_t(parent)]);
-    return node && node->isFolder() ? std::optional(node->props.id) : std::nullopt;
+    const ReadSession::Added& a = s.added[std::size_t(parent)];
+    return a.folder ? std::optional(std::pair(a.id, a.depth)) : std::nullopt;
 }
 
 BlendMode modeFor(ReadSession& s, const doodlebold_layer& l) {
@@ -206,19 +237,22 @@ std::int32_t addLayerUnguarded(ReadSession& s, const doodlebold_layer& l) {
         s.beyondLimits = QStringLiteral("(more than %1 layers and folders)").arg(file_limits::kMaxLayers);
         return -1;
     }
-    const std::optional<LayerId> parent = parentFolder(s, l.parent);
+    const auto parent = parentFolder(s, l.parent);
     if (!parent)
         return -1;
+    const auto [parentId, parentDepth] = *parent;
     LayerStack& stack = s.out.content.state.layers;
     const bool folder = l.kind == DOODLEBOLD_LAYER_FOLDER;
-    if (folder ? !stack.hasRoomForFolders(*parent) : stack.depthOf(*parent) + 1 > LayerStack::kMaxFolderLevels)
+    // As LayerStack::hasRoomForFolders for a folder: its own level and the one inside it fit.
+    if (parentDepth + 1 + (folder ? 1 : 0) > LayerStack::kMaxFolderLevels)
         return -1;
-    LayerNode node = folder ? stack.makeFolder(stack.nextFolderName()) : stack.makeRaster(stack.nextLayerName());
+    LayerNode node = folder ? stack.makeFolder(startingName(s, true)) : stack.makeRaster(startingName(s, false));
     if (!applyLayer(s, l, node)) {
         s.beyondLimits = QStringLiteral("(layer %1)").arg(s.added.size() + 1);
         return -1;
     }
-    s.added.push_back(stack.insert(std::move(node), *parent, -1));
+    s.names.insert(node.props.name);
+    s.added.push_back({stack.insert(std::move(node), parentId, -1), folder, parentDepth + 1});
     return static_cast<std::int32_t>(s.added.size() - 1);
 }
 
@@ -335,7 +369,8 @@ int getMask(void* context, std::uint32_t layer, std::uint16_t* out, std::size_t 
 }
 
 TiledImage composite(const DocumentContent& content) {
-    const LayerStack& stack = content.state.layers;
+    // An animation's beat as the canvas shows it, a faded track faded (as io::flattenedPicture does for the built-in formats).
+    const LayerStack stack = animation_ops::beatStack(content.state, content.state.animation.beat);
     if (!content.background().isTransparent())
         return Compositor::flattenOverPaper(stack, content.background().paperColor());
     std::vector<const LayerNode*> nodes;

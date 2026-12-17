@@ -1,8 +1,8 @@
 /* Doodlebold's style sheet. Theme::apply fills in the placeholders: @Name is the colour of Theme::Token::Name, @Name~A the
    same colour with alpha A (0-255), @space1, @radiusMd, @compactInnerMd and the other size tokens their px values, and
    @captionSize / @titleSize / @overlineSpacing the type roles' (Theme.h lists them all). The values come from Doodlebold's
-   built-in theme, or from the desktop's COSMIC theme when asked for. No number or colour is written here directly, except a
-   component's own geometry, marked "component metric" with what it is. */
+   built-in theme, or from the desktop's COSMIC theme when asked for. No number or colour is written here directly: every size,
+   a component's own geometry included (@scrollBarWidth, @sliderTrack, …), is filled in at the UI size. */
 
 QMainWindow, QDialog { background: @Window; }
 QWidget { color: @Text; }
@@ -33,7 +33,7 @@ QStatusBar::item { border: none; }
 
 QTabWidget::pane { border: none; border-top: @border solid @Border; background: @Window; }
 QTabBar { background: @Window; qproperty-drawBase: 0; }
-QTabBar::tab { background: transparent; color: @TextMuted; min-width: 120px; /* component metric: a canvas tab's least width */
+QTabBar::tab { background: transparent; color: @TextMuted; min-width: @tabLeastWidth;
                padding: @spaceHair @space2; margin: @space1 @border @space1 0; border: @border solid transparent;
                border-radius: @radiusMd; }
 QTabBar::tab:hover { background: @Hover; color: @Text; }
@@ -74,6 +74,11 @@ QPushButton:default, QPushButton[role="primary"], QToolButton[role="primary"] { 
 QPushButton:default:hover, QPushButton[role="primary"]:hover, QToolButton[role="primary"]:hover { background: @AccentHover; }
 QPushButton:default:pressed, QPushButton[role="primary"]:pressed, QToolButton[role="primary"]:pressed { background: @AccentPressed; }
 QPushButton:default:disabled, QPushButton[role="primary"]:disabled { background: @Accent~40; color: @TextDisabled; }
+/* Destructive: a button that deletes, given role="destructive", in red; after Primary so it stays red as a dialog's default. */
+QPushButton[role="destructive"] { background: @DangerFill; color: @DangerText; font-weight: 600; }
+QPushButton[role="destructive"]:hover { background: @DangerHover; }
+QPushButton[role="destructive"]:pressed { background: @DangerPressed; }
+QPushButton[role="destructive"]:disabled { background: @DangerFill~40; color: @TextDisabled; }
 
 /* The timeline (TimelinePanel): its text buttons are Secondary buttons, Play the panel's primary, the
    transport in a group of its own, the Timeline menu as the panel's title. */
@@ -118,15 +123,15 @@ QComboBox QLineEdit, QAbstractSpinBox QLineEdit { border: none; background: tran
 /* A value bar's type-in field takes the bar's own height. */
 QLineEdit#valueEditor { min-height: 0; }
 
-QScrollBar:vertical { background: transparent; width: 14px; /* component metric: the scroll bar's width */ margin: @space1 @spaceHair;
+QScrollBar:vertical { background: transparent; width: @scrollBarWidth; margin: @space1 @spaceHair;
     border-radius: @radiusXs; }
-QScrollBar:horizontal { background: transparent; height: 14px; /* component metric: the scroll bar's width */
+QScrollBar:horizontal { background: transparent; height: @scrollBarWidth;
     margin: @spaceHair @space1; border-radius: @radiusXs; }
 QScrollBar:hover { background: @Hover~120; }
-QScrollBar::handle:vertical { background: @BorderStrong; border-radius: @radiusXs; min-height: 36px; /* component metric: the
-    handle's least length */ margin: @border; }
-QScrollBar::handle:horizontal { background: @BorderStrong; border-radius: @radiusXs; min-width: 36px; /* component metric: the
-    handle's least length */ margin: @border; }
+QScrollBar::handle:vertical { background: @BorderStrong; border-radius: @radiusXs; min-height: @scrollHandleLeast;
+    margin: @border; }
+QScrollBar::handle:horizontal { background: @BorderStrong; border-radius: @radiusXs; min-width: @scrollHandleLeast;
+    margin: @border; }
 QScrollBar::handle:hover { background: @TextMuted; }
 QScrollBar::handle:pressed { background: @Text~200; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
@@ -157,16 +162,14 @@ QTableWidget#pluginTable QHeaderView, QTableWidget#pluginTable QHeaderView::sect
 
 /* The view slider (timeline, navigator-like scrubbers): a thin track, the filled part in secondary text, an accent thumb. The
    setting slider is the ValueBar. */
-QSlider::groove:horizontal { height: 4px; /* component metric: the track's thickness */ background: @Border; border: none;
-    border-radius: 2px; /* component metric: half the track */ }
-QSlider::groove:vertical { width: 4px; /* component metric: the track's thickness */ background: @Border; border: none;
-    border-radius: 2px; /* component metric: half the track */ }
-QSlider::sub-page:horizontal { background: @TextMuted; border-radius: 2px; /* component metric: half the track */ }
-/* The thumb: 12 px round (10 + its 1 px border) over the 4 px track (component metrics, on the lines below). */
-QSlider::handle:horizontal { background: @Accent; border: @border solid @Accent; width: 10px; height: 10px; margin: -4px 0; /* component metric */
-    border-radius: 6px; /* component metric */ }
-QSlider::handle:vertical { background: @Accent; border: @border solid @Accent; width: 10px; height: 10px; margin: 0 -4px; /* component metric */
-    border-radius: 6px; /* component metric: as the horizontal thumb */ }
+QSlider::groove:horizontal { height: @sliderTrack; background: @Border; border: none; border-radius: @sliderTrackRadius; }
+QSlider::groove:vertical { width: @sliderTrack; background: @Border; border: none; border-radius: @sliderTrackRadius; }
+QSlider::sub-page:horizontal { background: @TextMuted; border-radius: @sliderTrackRadius; }
+/* The thumb: round (@sliderThumb inside its border) over the track, reaching @sliderThumbOverhang past it on each side. */
+QSlider::handle:horizontal { background: @Accent; border: @border solid @Accent; width: @sliderThumb; height: @sliderThumb;
+    margin: -@sliderThumbOverhang 0; border-radius: @sliderThumbRadius; }
+QSlider::handle:vertical { background: @Accent; border: @border solid @Accent; width: @sliderThumb; height: @sliderThumb;
+    margin: 0 -@sliderThumbOverhang; border-radius: @sliderThumbRadius; }
 QSlider::handle:hover { background: @AccentHover; border-color: @AccentHover; }
 QSlider::handle:focus { border-color: @FocusRing; }
 QSlider::handle:disabled { background: @BorderStrong; border-color: @BorderStrong; }
@@ -198,15 +201,12 @@ QScrollArea#toolParametersScroll, QScrollArea#colorViewsScroll, QScrollArea#tool
 QScrollArea#toolParametersScroll > QWidget > QWidget, QScrollArea#colorViewsScroll > QWidget > QWidget,
 QScrollArea#toolGridScroll > QWidget > QWidget { background: transparent; }
 QTreeView#layerTree { background: transparent; border: none; }
+/* The layer rows draw their own hover and chosen fills (LayerItemDelegate), so the list's item hover would show round them. */
+QTreeView#layerTree::item:hover { background: transparent; }
 
 /* A recovery copy's picture (Recover Unsaved Work): its frame, empty for a copy without one; the picture is never themed. */
 QLabel#recoveryPicture { background: @AlternateBase; border: @border solid @Border; border-radius: @radiusXs; }
 
-QTabBar#toolGroupTabs { background: @Window; border-radius: @radiusMd; }
-QTabBar#toolGroupTabs::tab { min-width: 0; padding: @space1 @space3; margin: @spaceHair; background: transparent;
-    color: @TextMuted; border: none; border-radius: @radiusSm; }
-QTabBar#toolGroupTabs::tab:hover { color: @Text; }
-QTabBar#toolGroupTabs::tab:selected { background: @Selected; color: @SelectedText; font-weight: 600; }
 QToolButton[role="pressure"], QToolButton[role="fixedTool"] { padding: 0; }
 QToolButton[role="fold"], QToolButton[role="fold"]:checked { border: none; background: transparent; padding: 0; }
 QToolButton[role="fold"]:hover { background: @Hover; }
@@ -243,4 +243,4 @@ QSplitter#optionsSplitter::handle { background: transparent; }
 /* The focus ring last, so a role's own border never hides it. On a selected or accent fill it is the on-accent colour. */
 QToolButton:focus, QPushButton:focus { border-color: @FocusRing; }
 QToolButton:checked:focus, QPushButton:checked:focus, QPushButton:default:focus, QPushButton[role="primary"]:focus,
-QToolButton[role="primary"]:focus { border-color: @AccentText; }
+QToolButton[role="primary"]:focus, QPushButton[role="destructive"]:focus { border-color: @AccentText; }

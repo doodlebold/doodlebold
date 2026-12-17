@@ -24,20 +24,20 @@ using Theme::Token;
 
 // A row's controls, px: the eye and lock are kIcon square, kInset from the row's edges and kButtonGap apart; the chevron is
 // smaller, kSign square. 18 is the icons' size in the layers panel, so an eye reads the same in both.
-constexpr int kIcon = Theme::kIconMd;
-constexpr int kSign = Theme::kIconSm;
-constexpr int kInset = Theme::kSpace2;
-constexpr int kButtonGap = Theme::kSpaceHair;
-constexpr int kDragDistance = 5;
+constexpr Theme::Px kIcon = Theme::kIconMd;
+constexpr Theme::Px kSign = Theme::kIconSm;
+constexpr Theme::Px kInset = Theme::kSpace2;
+constexpr Theme::Px kButtonGap = Theme::kSpaceHair;
+constexpr Theme::Px kDragDistance{5};  // component metric
 // The tile of what the track shows, px: as tall as the row allows up to kThumbMax (the mock's tiles are about two thirds of
 // its rows' height), with corners of kThumbRadius.
-constexpr int kThumbMax = 44;  // 52 before the compacting
-constexpr double kThumbRadius = Theme::kRadiusSm;
+constexpr Theme::Px kThumbMax{44};  // 52 before the compacting (component metric)
+constexpr Theme::Px kThumbRadius = Theme::kRadiusSm;
 // The volume bar, px: kVolumeHeight tall (its knob kVolumeKnob across), kInlineVolumeWidth wide beside the speaker. Chosen by
 // eye: a knob a little smaller than the sliders' handles (12), as the row is smaller than a toolbar.
-constexpr int kVolumeHeight = 4;  // component metric, described above
-constexpr int kVolumeKnob = 10;
-constexpr int kInlineVolumeWidth = 44;  // component metric, described above
+constexpr Theme::Px kVolumeHeight{4};  // component metric, described above
+constexpr Theme::Px kVolumeKnob{10};  // component metric
+constexpr Theme::Px kInlineVolumeWidth{44};  // component metric, described above
 // A chosen (selected) track's row, the accent at this alpha (0-255) over the panel: told apart from the current track's full
 // accent at a glance. By eye.
 constexpr int kChosenAlpha = 70;  // component metric, described above
@@ -46,14 +46,22 @@ constexpr int kChosenAlpha = 70;  // component metric, described above
 // with the accent's kCurrentFrame px frame round it, stands out from the others in any colour.
 constexpr double kLabelShare = 0.5;
 constexpr double kLabelCurrentShare = 0.7;
-constexpr double kCurrentFrame = Theme::kBorderStrong;
+constexpr Theme::Px kCurrentFrame = Theme::kBorderStrong;
 // Above this lightness (0 … 1) a row's ground takes dark text: the light labels at the current row's share.
 constexpr double kLightRow = 0.62;
 // How faint a button that is off (an unlocked lock) is drawn: there, but not asking to be pressed.
 constexpr double kOffOpacity = 0.3;
 // The drawn signs (chevron, kind, speaker), px: one line width for all, as the layers panel's icons' strokes look at 18 px.
 // Chosen by eye on the redesign's screenshots. The signs' own shapes are drawn in fractions of their box.
-constexpr double kSignPen = Theme::kGlyphStroke;
+constexpr Theme::PxF kSignPen = Theme::kGlyphStroke;
+// How far each sign sits inside its box, px at 100 % (component metrics): the lock, the chevron, the kind (across and up and
+// down) and the speaker (the same).
+constexpr Theme::Px kLockInset{2};        // component metric, described above
+constexpr Theme::Px kChevronInset{3};     // component metric, described above
+constexpr Theme::Px kKindInsetX{1};       // component metric, described above
+constexpr Theme::Px kKindInsetY{2};       // component metric, described above
+constexpr Theme::Px kSpeakerInsetX{2};    // component metric, described above
+constexpr Theme::Px kSpeakerInsetY{3};    // component metric, described above
 
 }
 
@@ -110,7 +118,7 @@ int TrackHeaders::controlsTop(const QRect& row) const {
 }
 
 QRect TrackHeaders::thumbRect(const QRect& row) const {
-    const int side = std::clamp(row.height() - 2 * kInset, 0, kThumbMax);
+    const int side = std::clamp<int>(row.height() - 2 * kInset, 0, kThumbMax);
     return QRect(row.left() + kInset, row.center().y() - side / 2, side, side);
 }
 
@@ -166,6 +174,35 @@ void TrackHeaders::paintEvent(QPaintEvent*) {
         p.setBrush(Qt::NoBrush);
         p.drawRect(QRectF(trackRow(m_dropTrack)).adjusted(1, 1, -1, -1));
     }
+    if (m_raised) {
+        const double x = width() - Theme::kBorder / 2.0;  // inset by half its width, so all of it shows
+        p.setPen(QPen(Theme::color(Token::BorderStrong), Theme::kBorder));
+        p.drawLine(QPointF(x, 0), QPointF(x, height()));
+    }
+}
+
+// Raised, as narrow as the lanes leave them (the buttons keep to the right, the name shortens); beside the lanes, their width.
+void TrackHeaders::setRaised(bool raised) {
+    m_raised = raised;
+    if (raised)
+        setMinimumWidth(0);
+    else
+        setFixedWidth(kWidth);
+    update();
+}
+
+QColor TrackHeaders::labelGround(int label, bool current) {
+    const QColor over = track_labels::colour(label);
+    if (!over.isValid())
+        return {};
+    const QColor base = Theme::color(Token::Window);
+    const double share = current ? kLabelCurrentShare : kLabelShare;
+    const auto towards = [share](float from, float to) { return static_cast<float>(from + (to - from) * share); };
+    return QColor::fromRgbF(towards(base.redF(), over.redF()), towards(base.greenF(), over.greenF()), towards(base.blueF(), over.blueF()));
+}
+
+QColor TrackHeaders::inkOn(const QColor& ground) {
+    return Theme::color(ground.lightnessF() > kLightRow ? Token::Base : Token::Text);
 }
 
 // A row filling the track's slot, a line between it and the next; the current track's filled with the accent, as the mock's.
@@ -183,13 +220,7 @@ void TrackHeaders::paintRow(QPainter& p, int track) {
     // ground, stronger for the current track, which also has the accent's frame round it; a row without a label is the
     // panel's, or the accent for the current track, as before. A chosen track has the accent faintly over that.
     const QColor label = track_labels::colour(t ? t->label : 0);
-    const auto mixed = [](const QColor& base, const QColor& over, double share) {
-        const auto towards = [share](float from, float to) { return static_cast<float>(from + (to - from) * share); };
-        return QColor::fromRgbF(towards(base.redF(), over.redF()), towards(base.greenF(), over.greenF()),
-                                towards(base.blueF(), over.blueF()));
-    };
-    const QColor ground = label.isValid() ? mixed(Theme::color(Token::Window), label, current ? kLabelCurrentShare : kLabelShare)
-                                          : Theme::color(current ? Token::Accent : Token::Window);
+    const QColor ground = label.isValid() ? labelGround(t->label, current) : Theme::color(current ? Token::Accent : Token::Window);
     p.fillRect(row, ground);
     if (selected && !current) {
         QColor chosen = Theme::color(Token::Accent);
@@ -216,7 +247,7 @@ void TrackHeaders::paintRow(QPainter& p, int track) {
         (hidden ? m_hidden : m_visible).paint(&p, eyeRect(row));
     p.save();
     p.setOpacity(t && t->locked ? 1.0 : kOffOpacity);
-    m_lock.paint(&p, lockRect(row).adjusted(2, 2, -2, -2));
+    m_lock.paint(&p, lockRect(row).adjusted(kLockInset, kLockInset, -kLockInset, -kLockInset));
     p.restore();
     const QRect volume = volumeRect(track);
     if (!volume.isEmpty())
@@ -234,7 +265,7 @@ void TrackHeaders::paintRow(QPainter& p, int track) {
 
 // › open, ⌄ folded: the mock's chevron points along the row.
 void TrackHeaders::paintChevron(QPainter& p, const QRect& r, bool collapsed, const QColor& ink) const {
-    const QRectF box = QRectF(r).adjusted(3, 3, -3, -3);
+    const QRectF box = QRectF(r).adjusted(kChevronInset, kChevronInset, -kChevronInset, -kChevronInset);
     QPainterPath path;
     if (!collapsed) {
         path.moveTo(box.left() + box.width() * 0.3, box.top());
@@ -266,18 +297,19 @@ void TrackHeaders::paintThumb(QPainter& p, const QRect& r, int track, TrackKind 
         const QSizeF size(r.width() / scale, r.height() / scale);
         p.drawImage(QRectF(r), image, QRectF(QPointF((image.width() - size.width()) / 2, (image.height() - size.height()) / 2), size));
     } else {
-        const int side = std::min(r.width(), kIcon);
+        const int side = std::min<int>(r.width(), kIcon);
         paintKind(p, QRect(r.center().x() - side / 2, r.center().y() - side / 2, side, side), kind);
     }
     p.restore();
     p.setPen(QPen(Theme::color(Token::BorderStrong), Theme::kBorder));
     p.setBrush(Qt::NoBrush);
-    p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), kThumbRadius, kThumbRadius);
+    const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
+    p.drawRoundedRect(QRectF(r).adjusted(half, half, -half, -half), kThumbRadius, kThumbRadius);
 }
 
-// The track's kind, drawn: a frame (a picture's outline with a hill), a sound (bars of a waveform), the video (a play sign).
+// The track's kind, drawn: a frame (a picture's outline with a hill), a sound (bars of a waveform).
 void TrackHeaders::paintKind(QPainter& p, const QRect& r, TrackKind kind) const {
-    const QRectF box = QRectF(r).adjusted(1, 2, -1, -2);
+    const QRectF box = QRectF(r).adjusted(kKindInsetX, kKindInsetY, -kKindInsetX, -kKindInsetY);
     p.setPen(QPen(Theme::color(Token::TextMuted), kSignPen, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.setBrush(Qt::NoBrush);
     switch (kind) {
@@ -299,23 +331,12 @@ void TrackHeaders::paintKind(QPainter& p, const QRect& r, TrackKind kind) const 
         }
         break;
     }
-    case TrackKind::Video: {
-        p.drawRoundedRect(box, Theme::kRadiusXs, Theme::kRadiusXs);
-        QPainterPath play;
-        play.moveTo(box.center().x() - 2, box.center().y() - 3);
-        play.lineTo(box.center().x() + 3, box.center().y());
-        play.lineTo(box.center().x() - 2, box.center().y() + 3);
-        play.closeSubpath();
-        p.setBrush(Theme::color(Token::TextMuted));
-        p.drawPath(play);
-        break;
-    }
     }
 }
 
 // A speaker; crossed out when the track is muted (hidden).
 void TrackHeaders::paintSpeaker(QPainter& p, const QRect& r, bool muted, const QColor& ink) const {
-    const QRectF box = QRectF(r).adjusted(2, 3, -2, -3);
+    const QRectF box = QRectF(r).adjusted(kSpeakerInsetX, kSpeakerInsetY, -kSpeakerInsetX, -kSpeakerInsetY);
     const double w = box.width(), h = box.height();
     QPainterPath cone;
     cone.moveTo(box.left(), box.top() + h * 0.35);

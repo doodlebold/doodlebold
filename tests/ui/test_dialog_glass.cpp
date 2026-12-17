@@ -113,7 +113,7 @@ TEST_F(DialogGlassTest, EveryDialogIsAGlassKind) {
         }
 }
 
-TEST_F(DialogGlassTest, DialogsAreTranslucentAndAskForBlurWhereTheDesktopBlurs) {
+TEST_F(DialogGlassTest, TranslucentWhereBlurWorks) {
     std::vector<Request> requests;
     GlassPopups glass([&](QWindow* w, const QRegion& r) {
         requests.push_back({w, r});
@@ -149,7 +149,7 @@ TEST_F(DialogGlassTest, DialogsAreTranslucentAndAskForBlurWhereTheDesktopBlurs) 
 
 // A dialog whose window exists before it is polished (on Wayland the New Canvas dialog's did) is made again with an alpha
 // channel: a window made without one paints opaque over the blur.
-TEST_F(DialogGlassTest, AWindowMadeBeforeThePolishIsMadeAgainWithAlpha) {
+TEST_F(DialogGlassTest, EarlyWindowIsRemadeWithAlpha) {
     GlassPopups glass([](QWindow*, const QRegion&) { return true; });
     qApp->installEventFilter(&glass);
     for (const auto& list : {dialogs(), qtDialogs()})
@@ -199,7 +199,7 @@ private:
 }
 
 // Destroying a window Qt is still making crashed it, as when picking the canvas's background colour.
-TEST_F(DialogGlassTest, APolishWhileTheWindowIsMadeLeavesTheWindowAlone) {
+TEST_F(DialogGlassTest, PolishLeavesNewWindowAlone) {
     GlassPopups glass([](QWindow*, const QRegion&) { return true; });
     qApp->installEventFilter(&glass);
     QColorDialog dialog;
@@ -220,7 +220,7 @@ TEST_F(DialogGlassTest, APolishWhileTheWindowIsMadeLeavesTheWindowAlone) {
     qApp->removeEventFilter(&glass);
 }
 
-TEST_F(DialogGlassTest, DialogsStayOpaqueWhereTheDesktopCannotBlur) {
+TEST_F(DialogGlassTest, OpaqueWhereBlurIsMissing) {
     for (const auto& list : {dialogs(), qtDialogs()})
         for (const Named& d : list) {
             std::unique_ptr<QDialog> dialog(d.make());
@@ -232,7 +232,7 @@ TEST_F(DialogGlassTest, DialogsStayOpaqueWhereTheDesktopCannotBlur) {
         }
 }
 
-TEST_F(DialogGlassTest, TheStyleSheetMakesGlassDialogsTranslucent) {
+TEST_F(DialogGlassTest, StyleSheetMakesGlass) {
     SelectionGrowDialog plain(true);
     plain.resize(240, 120);
     const QColor opaque = plain.grab().toImage().pixelColor(2, 2);
@@ -249,9 +249,9 @@ TEST_F(DialogGlassTest, TheStyleSheetMakesGlassDialogsTranslucent) {
     qApp->removeEventFilter(&glass);
 }
 
-TEST_F(DialogGlassTest, EveryDialogKeepsTheMenusPaddingRoundItsContent) {
+TEST_F(DialogGlassTest, DialogsKeepMenuPadding) {
     const int pad = Theme::metric(Theme::Metric::DialogPadding);
-    EXPECT_EQ(pad, 16) << "the menu's padding (4) and its items' left padding (12)";
+    EXPECT_EQ(pad, test::px(4) + test::px(12)) << "the menu's padding (4) and its items' left padding (12)";
     for (const Named& d : dialogs()) {
         std::unique_ptr<QDialog> dialog(d.make());
         ASSERT_NE(dialog->layout(), nullptr) << d.name;
@@ -270,7 +270,7 @@ TEST_F(DialogGlassTest, EveryDialogKeepsTheMenusPaddingRoundItsContent) {
     }
 }
 
-TEST_F(DialogGlassTest, DialogsCannotBeStretchedAndSpaceTheirFieldsAlike) {
+TEST_F(DialogGlassTest, DialogsFixedAndEvenlySpaced) {
     // Options resizes since its pages may hold long lists.
     const QStringList resizable{QStringLiteral("PresetList"), QStringLiteral("JpegQuality"), QStringLiteral("TabletDiagnostics"),
                                 QStringLiteral("Options")};

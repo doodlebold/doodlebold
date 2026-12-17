@@ -3,6 +3,7 @@
 #include "core/timelapse/Timelapse.h"
 #include "core/timelapse/TimelapseExport.h"
 #include "core/timelapse/TimelapseReplay.h"
+#include "ui/Theme.h"
 
 #include <QElapsedTimer>
 #include <QImage>
@@ -22,8 +23,8 @@ namespace doodlebold {
 class TimelapseReplayView : public QWidget {
     Q_OBJECT
 public:
-    static constexpr int kBarWidth = 640;  // component metric: the replay bar's width
-    static constexpr int kBarBottom = 18;
+    static constexpr Theme::Px kBarWidth{640};  // component metric: the replay bar's width
+    static constexpr Theme::Px kBarBottom{18};  // component metric
 
     TimelapseReplayView(std::shared_ptr<const Timelapse> recording, QWidget* parent);
 

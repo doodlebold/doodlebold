@@ -39,13 +39,13 @@ namespace {
 
 using Theme::Metric;
 
-constexpr int kButtonSize = Theme::compact::kControlMd;  // the pressure buttons' column: one tool button
+constexpr Theme::Px kButtonSize = Theme::compact::kControlMd;  // the pressure buttons' column: one tool button
 constexpr int kMaxSize = BrushSettings::kMaxSize;  // 0.1 px units, as BrushSettings::size
 
-constexpr int kColumnGap = kParameterColumnGap;
-constexpr int kRowGap = kParameterRowGap;
-constexpr int kGroupGap = Theme::kPanelSectionGap;
-constexpr int kBoxGap = Theme::kSpace2;
+constexpr Theme::Px kColumnGap = kParameterColumnGap;
+constexpr Theme::Px kRowGap = kParameterRowGap;
+constexpr Theme::Px kGroupGap = Theme::kPanelSectionGap;
+constexpr Theme::Px kBoxGap = Theme::kSpace2;
 
 int gap() {
     return Theme::metric(Metric::Gap);
@@ -156,7 +156,7 @@ protected:
     }
 
 private:
-    static constexpr int kArrow = Theme::kIconSm;
+    static constexpr Theme::Px kArrow = Theme::kIconSm;
 };
 
 class CollapsibleSection : public QWidget {
@@ -432,8 +432,9 @@ ToolParameters::ToolParameters(ToolBox* tools, BrushResourceLibrary* resources, 
     for (ValueBar* bar : findChildren<ValueBar*>())
         bar->setWheelSteps(false);
 
-    auto* buttons = new QHBoxLayout;
-    buttons->setSpacing(kColumnGap);
+    // One above the other, each the column's width: side by side they needed more than the 275 px tool column (2026-12-16).
+    auto* buttons = new QVBoxLayout;
+    buttons->setSpacing(Theme::comfortable::kRowGap);
     m_reserve = new QPushButton(tr("Reserve Settings"), this);
     m_reserve->setObjectName(QStringLiteral("reserveButton"));
     control_tips::set({m_reserve}, tr("Reserve Settings"),
@@ -562,7 +563,11 @@ QButtonGroup* ToolParameters::addRadioPair(Group& group, const QString& label, c
 
 namespace {
 
-constexpr int kEdgeIcon = Theme::kIconMd;
+// The Shape row's buttons are smaller than the one tool button size (24 px, a 16 px icon, 4 px apart): an exception asked for on
+// 2026-12-16 so the five fit their row in the 275 px tool column (mock part 9).
+constexpr Theme::Px kEdgeButton = Theme::compact::kControlSm;
+constexpr Theme::Px kEdgeIcon = Theme::kIconSm;
+constexpr Theme::Px kEdgeButtonGap = Theme::kSpaceHair;
 constexpr int kEdgeIconDetail =
     2;  // the Shape icons' pixels per icon pixel, so they stay sharp on screens at twice the scale (component metric)
 
@@ -570,22 +575,26 @@ constexpr int kEdgeIconDetail =
 // middle, to the 5th's, crisp (feedback: "The pen shapes 1-5 should be circles ranging from soft to hard"). The stamp's own rim
 // profiles were tried first: at 16 px the soft Shapes read as smaller, fainter dots rather than softer ones, and the 1st and 2nd out of
 // order.
-// In drawn pixels, kEdgeIconDetail to an icon pixel (32 across): the disc's outer edge, half a pixel inside the icon's, and the softest
+// In drawn pixels, kEdgeIconDetail to an icon pixel (24 across): the disc's outer edge, half a pixel inside the icon's, and the softest
 // and crispest rims, the softest leaving a solid middle about a quarter of the disc across, the crispest one pixel, an antialiased edge.
-constexpr double kEdgeDiscOuter = kEdgeIcon - 0.5;
-constexpr double kSoftestRim = kEdgeIcon * 0.75;
+double edgeDiscOuter() {
+    return kEdgeIcon - 0.5;
+}
+double softestRim() {
+    return kEdgeIcon * 0.75;
+}
 constexpr double kCrispestRim = 1.0;
 
 QIcon edgeIcon(int edge, const QColor& colour) {
     const int side = kEdgeIcon * kEdgeIconDetail;
     QImage picture(side, side, QImage::Format_ARGB32_Premultiplied);
     picture.fill(Qt::transparent);
-    const double rim = kSoftestRim + (kCrispestRim - kSoftestRim) * edge / (kEdgePresets - 1);
+    const double rim = softestRim() + (kCrispestRim - softestRim()) * edge / (kEdgePresets - 1);
     const double middle = side / 2.0;
     for (int y = 0; y < side; ++y)
         for (int x = 0; x < side; ++x) {
             const double distance = std::hypot(x + 0.5 - middle, y + 0.5 - middle);
-            const double t = std::clamp((kEdgeDiscOuter - distance) / rim, 0.0, 1.0);  // 0 at the outer edge, 1 inside the rim
+            const double t = std::clamp((edgeDiscOuter() - distance) / rim, 0.0, 1.0);  // 0 at the outer edge, 1 inside the rim
             QColor c = colour;
             c.setAlphaF(static_cast<float>(colour.alphaF() * t * t * (3.0 - 2.0 * t)));  // a smooth step, so the rim has no hard inner edge
             picture.setPixelColor(x, y, c);
@@ -610,7 +619,7 @@ void ToolParameters::buildEdgeRow(Group& group) {
     auto* buttons = new QWidget(this);
     auto* layout = new QHBoxLayout(buttons);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(gap());
+    layout->setSpacing(kEdgeButtonGap);
     m_edgeGroup = new QButtonGroup(buttons);
     m_edgeGroup->setExclusive(true);
     for (int i = 0; i < kEdgePresets; ++i) {
@@ -618,7 +627,8 @@ void ToolParameters::buildEdgeRow(Group& group) {
         b->setObjectName(QStringLiteral("edgeButton%1").arg(i));
         b->setCheckable(true);
         b->setIcon(edgeIcon(i, palette().color(QPalette::Text)));
-        components::toolButton(b);
+        b->setFixedSize(kEdgeButton, kEdgeButton);  // not components::toolButton: see kEdgeButton
+        b->setIconSize(QSize(kEdgeIcon, kEdgeIcon));
         const QString name = i == 0                  ? tr("Edge Shape 1, the softest edge")
                              : i == kEdgePresets - 1 ? tr("Edge Shape %1, the firmest edge").arg(i + 1)
                                                      : tr("Edge Shape %1").arg(i + 1);
@@ -643,9 +653,8 @@ void ToolParameters::buildCloneOptions(Group& group) {
                          "one ended. Off, every stroke starts copying from the source point again."));
     group.grid->addWidget(m_cloneAligned, group.rows++, 1, 1, 2);
     m_cloneSample = addRadioPair(group, tr("Sample"), tr("Current Layer"), tr("All Layers"), "cloneSampleRadio");
-    control_tips::set({m_cloneSample->button(0)}, tr("Current Layer"), tr("The Clone Stamp copies from the current layer only."));
-    control_tips::set({m_cloneSample->button(1)}, tr("All Layers"),
-                      tr("The Clone Stamp copies from all visible layers, as they look together."));
+    control_tips::set({m_cloneSample->button(0)}, tr("Current Layer"), tr("The Clone copies from the current layer only."));
+    control_tips::set({m_cloneSample->button(1)}, tr("All Layers"), tr("The Clone copies from all visible layers, as they look together."));
     connect(m_cloneAligned, &QCheckBox::toggled, this, [this](bool on) { edit([on](BrushSettings& s) { s.cloneAligned = on; }); });
     connect(m_cloneSample, &QButtonGroup::idClicked, this,
             [this](int id) { edit([id](BrushSettings& s) { s.cloneAllLayers = id == 1; }); });

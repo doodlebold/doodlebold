@@ -111,7 +111,7 @@ TEST(Stamps, EveryToolButTheMixingBrushLaysThem) {
 
 // From fullCoverageFrom on, coverageOf's min(1, ...) is 1, for every density past it, so skipping expm1 there gives the same coverage:
 // every float up to where expm1 is -1 is checked, for the Pencil's, the Eraser's and two soft tools' fullAt (A1, A2).
-TEST(Stamps, CoverageIsFullFromWhereItSaysForEveryDensityPast) {
+TEST(Stamps, CoverageIsFullWhereSaid) {
     const float pencil = static_cast<float>(-maths::expm1(-12.0));
     const float eraser = static_cast<float>(-maths::expm1(-1.5 * std::pow(8.0, 0.8)) * 0.99);
     for (const float fullAt : {pencil, eraser, static_cast<float>(-maths::expm1(-1.5)), 0.9f}) {
@@ -136,7 +136,7 @@ TEST(Stamps, CoverageIsFullFromWhereItSaysForEveryDensityPast) {
 
 // The merge's inline rounding gives std::lround's integer for every float the merge's channels can be, |x| up to 2^17: all of them
 // are checked, each sign (A2).
-TEST(Stamps, TheMergesRoundingIsLroundsForEveryFloatItCanMeet) {
+TEST(Stamps, MergeRoundingIsLround) {
     const std::uint32_t last = std::bit_cast<std::uint32_t>(131072.0f);
     std::int64_t differ = 0;
     for (std::uint32_t bits = 0; bits <= last; ++bits) {
@@ -152,7 +152,7 @@ TEST(Stamps, TheMergesRoundingIsLroundsForEveryFloatItCanMeet) {
 
 // The merge lays a pixel's four channels at once where it has SSE2: the same pixels as channel by channel, over and erasing, for
 // coverages all through 0 to 1 over pixels from empty to solid and paint from clear to opaque.
-TEST(Stamps, TheMergesFourChannelsAtOnceGiveThePixelsOfOneAtATime) {
+TEST(Stamps, FourChannelMergeMatches) {
     constexpr std::uint32_t kCoverageStride = 251;  // float bits between the coverages tried: about 4 million of them from 0 to 1
     const std::uint32_t last = std::bit_cast<std::uint32_t>(1.0f);
     const std::array<std::array<Channel, 4>, 5> belows{
@@ -178,7 +178,7 @@ TEST(Stamps, TheMergesFourChannelsAtOnceGiveThePixelsOfOneAtATime) {
     EXPECT_EQ(differ, 0);
 }
 
-TEST(Stamps, SpacingIsAShareOfEachStampsOwnDiameter) {
+TEST(Stamps, SpacingSharesDiameter) {
     EXPECT_DOUBLE_EQ(stampSpacing(50.0), 5.0);
     EXPECT_DOUBLE_EQ(stampSpacing(20.0), 2.0);
     EXPECT_DOUBLE_EQ(stampSpacing(1.0), 0.25) << "never closer than a quarter of a pixel";
@@ -204,7 +204,7 @@ TEST(Stamps, AFirmerEdgeHoldsOnLonger) {
         EXPECT_GT(stampCoverage(stamp, edge, 30.0), stampCoverage(stamp, edge - 1, 30.0)) << edge;
 }
 
-TEST(Stamps, AHardStampsEdgeIsOneAntialiasedPixel) {
+TEST(Stamps, HardEdgeIsOnePixel) {
     const Stamp stamp{QPointF(), 20.0, 1.0, 1.0};
     EXPECT_DOUBLE_EQ(stampCoverage(stamp, 0, 19.5), 1.0);
     EXPECT_DOUBLE_EQ(stampCoverage(stamp, 0, 20.0), 0.5);
@@ -214,7 +214,7 @@ TEST(Stamps, AHardStampsEdgeIsOneAntialiasedPixel) {
 // The Pencil: Curve Interpolation is on. With the Stabilizer on, halfway between two samples the arc is 3.4 px outside their
 // chord; at Stabilizer 0 the stamps go straight from sample to sample, as the reference's Pencil does there. Checked between the
 // fourth and fifth samples, away from the ends, where there's no sample on one side.
-TEST(Stamps, ThePencilFollowsACurveThroughItsSamples) {
+TEST(Stamps, PencilFollowsACurve) {
     const double arc = 100.0, chord = 100.0 * std::cos(std::numbers::pi / 12.0);
     const auto at = [](const TiledImage& image, double radius) {
         const double angle = 7.0 * std::numbers::pi / 12.0;
@@ -254,7 +254,7 @@ int pencilEdgeFade(int edge, int sharpness = 50) {
 
 // The Pencil's Shape and Sharpness: the five Shape buttons go from very soft to hard, and Sharpness barely
 // changes a soft one.
-TEST(Stamps, ThePencilsShapeButtonsGoFromSoftToHard) {
+TEST(Stamps, PencilShapesSoftToHard) {
     int softer = 1000;
     for (int edge = 0; edge < kEdgePresets; ++edge) {
         const int fade = pencilEdgeFade(edge);
@@ -295,7 +295,7 @@ TEST(Stamps, HowOftenThePenReportsChangesLittle) {
         EXPECT_NEAR(alphaAt(often, 300, y), alphaAt(seldom, 300, y), 0.01) << y;
 }
 
-TEST(Stamps, ASoftStampThatSticksOutIsLimitedByItsNeighbours) {
+TEST(Stamps, SoftStampIsLimited) {
     BrushSettings settings = stamped(300, 100);
     settings.sharpness = 0;
     settings.pressureSize = true;
@@ -324,7 +324,7 @@ TEST(Stamps, AnEvenSoftLineHasNoBands) {
 }
 
 // Stage 4: Density is what a whole line looks like, not a stamp's opacity.
-TEST(StampDensity, ALongLineReachesDensityAlongItsCentre) {
+TEST(StampDensity, LongLineReachesDensity) {
     for (const int size : {30, 200, 1200}) {
         for (const int sharpness : {0, 50, 100}) {
             for (const int density : {20, 50, 80, 100}) {
@@ -375,7 +375,7 @@ TEST(StampDensity, StampsOverlappingInOneStrokeBuildUp) {
 }
 
 // As the end closes after a lift, its stamps only narrow, so its point fades instead of piling up into a bright nub.
-TEST(StampEnds, TheClosingEndNeverGetsDenserTowardItsPoint) {
+TEST(StampEnds, EndNeverGetsDenser) {
     BrushSettings settings = defaultSettings(ToolType::Brush);
     settings.size = 470;
     settings.minSize = 100;
@@ -406,7 +406,7 @@ TEST(StampEnds, TheClosingEndNeverGetsDenserTowardItsPoint) {
 // 16 px wide, turned so is the map with its rows swapped, as it stands; turned about black every part of it would be lighter than 128.
 // With a blot map the Marker's four soft Shapes each take the blot through their own window, from the 1st's widest to firmer ones, so
 // they no longer paint one Shape, as the reference's don't: its soft edge is 138 / 78 / 61 / 57 px wide on the 1st to 4th.
-TEST(BlotMaps, TheMarkersSoftShapesEachHaveTheirOwnWindow) {
+TEST(BlotMaps, SoftShapesOwnWindows) {
     using Window = StampForm::BlotWindow;
     constexpr int kSoftShapes = 4;
     float widest = 0.0f;
@@ -422,7 +422,7 @@ TEST(BlotMaps, TheMarkersSoftShapesEachHaveTheirOwnWindow) {
         << "the 1st Shape's soft edge is the widest";
 }
 
-TEST(BlotMaps, ErasingTurnsAMapOverAboutItsTopAndBottom) {
+TEST(BlotMaps, ErasingFlipsTheMap) {
     QImage map(16, 2, QImage::Format_Grayscale8);
     QImage swapped(16, 2, QImage::Format_Grayscale8);
     for (int x = 0; x < 16; ++x) {
@@ -475,7 +475,7 @@ float lastWhere(float farthest, const std::function<bool(float)>& holds) {
 // A stamp that blotSureAt settles, as laying nothing or as whole, has exactly that mark from blotShape: for random maps, Strengths,
 // radii, pixels and distances, and above all at the squared distances within a few hundred floats either side of where blotShape
 // leaves 0 and reaches 1, and of where the sure test's own lines lie, every window on every Shape.
-TEST(BlotMaps, AStampSettledAsSureHasExactlyTheMarkBlotShapeGives) {
+TEST(BlotMaps, SureStampMatchesShape) {
     constexpr int kTrials = 400;
     constexpr int kFloatsEachSide = 300;  // squared distances tried either side of each line, a float apart
     constexpr int kRandomDistances = 64;
@@ -573,7 +573,7 @@ TEST(BlotMaps, ARowsSureNumbersAreEachPixelsOwn) {
 // formedMark reads a blot map at floor(the stamp's centre + PixelFrame::dx(x)), which the Marker takes to be pixel x itself, so it can
 // read the map once a pixel for all its stamps: so it is for centres all over the largest canvas and past it, its far corner too, and
 // every pixel the largest stamp's cone reaches.
-TEST(BlotMaps, AFormedMarksPixelIsThePixelAskedAbout) {
+TEST(BlotMaps, FormedPixelIsAsked) {
     constexpr int kCentres = 2000;
     constexpr double kLargestCanvas = kMaxCanvasSide;
     constexpr int kFarthestReach = 3100;  // px: the largest tip's cone, 4000 px across at 1.5 radii, and some
@@ -599,7 +599,7 @@ TEST(BlotMaps, AFormedMarksPixelIsThePixelAskedAbout) {
 
 // A paper turned for erasing: its top is the lowest of the lightest greys of its columns taken 8 apart, so one such set held at
 // 160 tops the paper at 160 (rows held low don't); its bottom is its darkest grey when its width is a whole number of 8, else black.
-TEST(PaperGrain, ErasingTurnsAPaperAboutItsTopAndBottom) {
+TEST(PaperGrain, ErasingFlipsAPaper) {
     QImage capped(16, 16, QImage::Format_Grayscale8);
     for (int y = 0; y < 16; ++y)
         for (int x = 0; x < 16; ++x) {
@@ -692,7 +692,7 @@ void expectTheSameCoverage(const Stamp& plain, const Stamp& indexed, const std::
 }
 
 // The hair cells only leave out hairs whose box test would fail: every place gives the same float as testing every hair.
-TEST(HairCells, CoverTheSameAsTestingEveryHairToTheBit) {
+TEST(HairCells, MatchEveryHairTest) {
     std::mt19937 random(7);
     for (const float hairRadius : {0.02f, 0.3f, 1.0f, 3.5f, 12.0f, 40.0f}) {
         for (const std::size_t count : {std::size_t(1), std::size_t(5), std::size_t(70), std::size_t(600)}) {
@@ -747,7 +747,7 @@ TEST(HairCells, FileMoreHairsThanSixteenBitsHold) {
 
 // The cells keep each hair once as hairCoverage tests it, the box and run worked out from the hair by today's very expressions, so the
 // same bits; and each cell holds its hairs' places in the hairs' own order.
-TEST(HairCells, KeepEachHairsOwnNumbersInTheHairsOrder) {
+TEST(HairCells, KeepHairNumbersInOrder) {
     for (const float hairRadius : {0.02f, 1.0f, 12.0f}) {
         const Stamp stamp = bristleStamp(randomHairs(600, 90.0f, 30.0f, 5), hairRadius);
         const std::shared_ptr<const Stamp::HairCells> cells = hairCellsOf(*stamp.hairs, hairRadius);
@@ -788,7 +788,7 @@ TEST(HairCells, NoHairsNoCells) {
 // A row's coverage worked out a hair at a time gives hairCoverage's bits at every pixel, wherever on a large canvas the stamp's centre
 // falls (its place from a pixel rounded to a float there), for thin and thick hairs, few and many, still and running, over the whole
 // reach and over a part that starts and ends inside it; rows past every hair are 0 throughout.
-TEST(HairCells, ARowsCoverageIsHairCoveragesToTheBit) {
+TEST(HairCells, RowCoverageIsExact) {
     constexpr int kSpare = 3;  // px: rows and pixels looked at past the hairs' reach, where nothing may be covered
     std::mt19937 random(13);
     std::uniform_real_distribution<double> onCanvas(0.0, 15000.0);
@@ -887,7 +887,7 @@ void expectWholeWhereItSays(const Stamp& stamp, int edge, float distance, float 
 }
 
 // At every pixel of each stamp, as formedMark asks: the distance and heading's cosine worked out from the pixel's place.
-TEST(StampMarkWhole, IsWholeOnlyWhereStampMarkIsAtEveryPixel) {
+TEST(StampMarkWhole, WholeMatchesEveryPixel) {
     int whole = 0;
     for (const Stamp& stamp : outlinesToTest()) {
         const int reach = static_cast<int>(std::ceil(outerOf(stamp))) + 1;
@@ -906,7 +906,7 @@ TEST(StampMarkWhole, IsWholeOnlyWhereStampMarkIsAtEveryPixel) {
 
 // A float either side of each place stampMark's own tests turn: the ramp's width, the band and the paint ramp in from the outer end,
 // at cosines from 0 to a float past 1, which headingCosine's rounding can give.
-TEST(StampMarkWhole, IsWholeOnlyWhereStampMarkIsAtItsTurningPlaces) {
+TEST(StampMarkWhole, WholeMatchesTurningPoints) {
     int whole = 0;
     for (const Stamp& stamp : outlinesToTest()) {
         const float outer = outerOf(stamp);
@@ -945,7 +945,7 @@ TEST(StampMarkWhole, FindsTheWholePartOfABrushStamp) {
 
 // Every float log1pEight takes, -0 and +0 among them: each must come out as maths::log1p's own float, bit for bit. About 1.07 billion,
 // on every core.
-TEST(Log1pEight, GivesMathsLog1psFloatForEveryFloatFromMinusOneToZero) {
+TEST(Log1pEight, MatchesLog1pEverywhere) {
     // -0 up to the largest negative float above -1, by their bits; +0 asked with them
     constexpr std::uint32_t first = 0x80000000u, end = 0xbf800000u;
     constexpr int kJobs = 1024;  // pieces handed to the cores, small enough to balance

@@ -121,7 +121,7 @@ TEST(MipmapChain, TheWholeBaseGivesTheWholeReduction) {
 }
 
 // Changes anywhere, of any size, none aligned to a level's pixels: the levels stay what reducing the whole base again gives.
-TEST(MipmapChain, ChangedAreasGiveWhatTheWholeWouldGive) {
+TEST(MipmapChain, ChangedAreasMatchWhole) {
     QRandomGenerator random(11);
     for (const QSize& size : kSizes) {
         QImage base = noise(size, 3);
@@ -145,7 +145,7 @@ TEST(MipmapChain, ChangedAreasGiveWhatTheWholeWouldGive) {
 }
 
 // Single pixels at the edges and in the last row and column, where an odd side's pixels are spread over 2 + 1 / n below.
-TEST(MipmapChain, APixelAtAnOddEdgeReachesTheLastLevelPixel) {
+TEST(MipmapChain, OddEdgeReachesLastLevel) {
     for (const QSize size : {QSize(129, 513), QSize(15, 1), QSize(3, 3)}) {
         QImage base = noise(size, 5);
         Texture texture(size);
@@ -160,7 +160,7 @@ TEST(MipmapChain, APixelAtAnOddEdgeReachesTheLastLevelPixel) {
 }
 
 // Large enough that the levels below the kept one are worked out in more than one stripe.
-TEST(MipmapChain, ALargeBaseInStripesGivesTheWholeReduction) {
+TEST(MipmapChain, StripesMatchWhole) {
     for (const QSize size : {QSize(2200, 2200), QSize(2201, 2203)}) {
         const QImage base = noise(size, 9);
         Texture texture(size);

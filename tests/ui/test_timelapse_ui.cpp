@@ -6,6 +6,7 @@
 #include "core/io/FileIo.h"
 #include "core/timelapse/TimelapseReplay.h"
 #include "core/paint/StrokeController.h"
+#include "ui/animation/AnimationController.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/DoodleboldStyle.h"
@@ -93,7 +94,7 @@ protected:
             return v;
         }());
         window = std::make_unique<MainWindow>();
-        window->resize(1400, 900);
+        window->resize(test::px(1400), test::px(900));
         window->show();
         settle();
     }
@@ -140,7 +141,7 @@ protected:
 
 }
 
-TEST_F(TimelapseUiTest, ANewCanvasRecordsAndItsHeaderShowsHowManySteps) {
+TEST_F(TimelapseUiTest, HeaderCountsSteps) {
     Document* doc = newCanvas();
     ASSERT_TRUE(doc);
     EXPECT_TRUE(doc->isRecording()) << "on by default for every new canvas";
@@ -158,7 +159,7 @@ TEST_F(TimelapseUiTest, ANewCanvasRecordsAndItsHeaderShowsHowManySteps) {
     EXPECT_EQ(RecordingPill::groupedNumber(1234567), QString::fromUtf8("1 234 567"));
 }
 
-TEST_F(TimelapseUiTest, ANarrowCanvasWindowHidesHeaderItemsRatherThanCuttingThemOff) {
+TEST_F(TimelapseUiTest, NarrowHeaderHidesItems) {
     Document* doc = newCanvas();
     RecordingPill* mark = pill(doc);
     ASSERT_TRUE(mark);
@@ -168,8 +169,8 @@ TEST_F(TimelapseUiTest, ANarrowCanvasWindowHidesHeaderItemsRatherThanCuttingThem
     const auto check = [&](QWidget* item, int width) {
         if (!item->isVisibleTo(sub))
             return;
-        EXPECT_GE(item->x(), DoodleboldStyle::kFrameMargin) << "cut off at the left at width " << width;
-        EXPECT_LT(item->geometry().right(), sub->width() - DoodleboldStyle::kFrameMargin - buttons)
+        EXPECT_GE(item->x(), DoodleboldStyle::frameMargin()) << "cut off at the left at width " << width;
+        EXPECT_LT(item->geometry().right(), sub->width() - DoodleboldStyle::frameMargin() - buttons)
             << "under the buttons at width " << width;
     };
     bool sawTheMark = false, sawItGone = false;
@@ -186,18 +187,18 @@ TEST_F(TimelapseUiTest, ANarrowCanvasWindowHidesHeaderItemsRatherThanCuttingThem
     EXPECT_TRUE(sawTheMark);
     EXPECT_TRUE(sawItGone);
 
-    sub->resize(700, 300);
+    sub->resize(test::px(700), test::px(300));
     settle();
     EXPECT_TRUE(mark->isVisibleTo(sub)) << "it comes back with the room";
 }
 
-TEST_F(TimelapseUiTest, TheMarkSitsAtTheRightEndOfTheHeaderJustLeftOfTheWindowButtons) {
+TEST_F(TimelapseUiTest, MarkSitsAtHeaderEnd) {
     Document* doc = newCanvas();
     RecordingPill* mark = pill(doc);
     ASSERT_TRUE(mark);
     const QMdiSubWindow* sub = window->tabs()->windowAt(0);
     EXPECT_EQ(mark->parentWidget(), sub);
-    const int margin = DoodleboldStyle::kFrameMargin;
+    const int margin = DoodleboldStyle::frameMargin();
     EXPECT_GE(mark->y(), margin);
     EXPECT_LE(mark->geometry().bottom(), DoodleboldStyle::kTitleBarHeight) << "inside the header, not over the canvas";
     const int headerRight = sub->width() - margin;
@@ -209,7 +210,7 @@ TEST_F(TimelapseUiTest, TheMarkSitsAtTheRightEndOfTheHeaderJustLeftOfTheWindowBu
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("timelapse_rec_mark")));
     QMdiSubWindow* restored = window->tabs()->windowAt(0);
     restored->showNormal();
-    restored->resize(700, 500);
+    restored->resize(test::px(700), test::px(500));
     settle();
     const int rightEnd = restored->width() - margin - (6 + 3 * (DoodleboldStyle::kButtonSize + DoodleboldStyle::kButtonGap));
     EXPECT_LT(mark->geometry().right(), rightEnd);
@@ -217,7 +218,7 @@ TEST_F(TimelapseUiTest, TheMarkSitsAtTheRightEndOfTheHeaderJustLeftOfTheWindowBu
     EXPECT_TRUE(mark->isVisible());
 }
 
-TEST_F(TimelapseUiTest, PausingShowsPausedWithoutRedAndResumingGoesOn) {
+TEST_F(TimelapseUiTest, PauseAndResume) {
     Document* doc = newCanvas();
     paintLine(*doc, 40);
     RecordingPill* mark = pill(doc);
@@ -243,7 +244,7 @@ TEST_F(TimelapseUiTest, PausingShowsPausedWithoutRedAndResumingGoesOn) {
     EXPECT_TRUE(menuAction("file.recordTimelapse")->isChecked());
 }
 
-TEST_F(TimelapseUiTest, ThePillsMenuHasTheHeadingBlockThenPauseReplayExportRestartDeleteAndTheOptionsCheckBox) {
+TEST_F(TimelapseUiTest, PillMenuHasItsEntries) {
     Document* doc = newCanvas();
     paintLine(*doc, 40);
     QMenu* menu = pill(doc)->buildMenu(window.get());
@@ -281,7 +282,7 @@ TEST_F(TimelapseUiTest, ThePillsMenuHasNoOptionsCheckBox) {
         EXPECT_FALSE(a->text().contains(QStringLiteral("Record new canvases")));
 }
 
-TEST_F(TimelapseUiTest, TheHeadingLineSaysWhichStepsSinceWhenHowLongAndHowBig) {
+TEST_F(TimelapseUiTest, HeadingSaysStepsAndSize) {
     const qint64 oct29 = QDateTime(QDate(2026, 10, 29), QTime(12, 0)).toMSecsSinceEpoch();
     EXPECT_EQ(RecordingPill::infoText(1204, oct29, (2 * 60 + 41) * 60000ll, 38'000'000),
               QString::fromUtf8("1\u2009204 steps since 29 Oct · 2 h 41 min of painting · 38 MB in the file"));
@@ -291,7 +292,7 @@ TEST_F(TimelapseUiTest, TheHeadingLineSaysWhichStepsSinceWhenHowLongAndHowBig) {
         << "a recording without a start date leaves out the \"since\"";
 }
 
-TEST_F(TimelapseUiTest, ACanvasWithoutARecordingShowsAGreyRecThatStartsOneAgain) {
+TEST_F(TimelapseUiTest, GreyRecStartsRecording) {
     EXPECT_FALSE(menuAction("file.exportTimelapse")->isEnabled()) << "no canvas";
     EXPECT_FALSE(menuAction("file.timelapseReplay")->isEnabled());
     EXPECT_FALSE(menuAction("file.recordTimelapse")->isEnabled());
@@ -323,7 +324,7 @@ TEST_F(TimelapseUiTest, ACanvasWithoutARecordingShowsAGreyRecThatStartsOneAgain)
     EXPECT_TRUE(menuAction("file.recordTimelapse")->isChecked());
 }
 
-TEST_F(TimelapseUiTest, RecordNewCanvasesOffStartsNoRecording) {
+TEST_F(TimelapseUiTest, OptionOffRecordsNothing) {
     AppOptions::Values v = window->options()->values();
     v.recordNewCanvases = false;
     window->options()->setValues(v);
@@ -337,7 +338,7 @@ TEST_F(TimelapseUiTest, RecordNewCanvasesOffStartsNoRecording) {
     EXPECT_TRUE(newCanvas()->isRecording());
 }
 
-TEST(TimelapseDefaults, NewCanvasesDoNotRecordUnlessTheOptionIsOn) {
+TEST(TimelapseDefaults, NoRecordingByDefault) {
     QStandardPaths::setTestModeEnabled(true);
     AppOptions::settings().clear();
     EXPECT_FALSE(AppOptions::Values{}.recordNewCanvases);
@@ -347,7 +348,7 @@ TEST(TimelapseDefaults, NewCanvasesDoNotRecordUnlessTheOptionIsOn) {
     EXPECT_FALSE(window.tabs()->currentDocument()->isRecording());
 }
 
-TEST_F(TimelapseUiTest, RecordTimelapseIsCheckedWhileRecordingPausesWhenUncheckedAndStartsARecordingWhenThereIsNone) {
+TEST_F(TimelapseUiTest, RecordEntryFollowsState) {
     QAction* record = menuAction("file.recordTimelapse");
     ASSERT_TRUE(record->isCheckable());
     EXPECT_EQ(record->text(), QStringLiteral("Record Timelapse"));
@@ -382,7 +383,7 @@ TEST_F(TimelapseUiTest, RecordTimelapseIsCheckedWhileRecordingPausesWhenUnchecke
     EXPECT_TRUE(record->isChecked());
 }
 
-TEST(RecordingPill, ItsMenuAsksForReplayExportAndDeleteWithoutDoingThem) {
+TEST(RecordingPill, MenuOnlyAsks) {
     Document doc(QSize(64, 64), Qt::white);
     doc.startRecording();
     RecordingPill mark(&doc);
@@ -401,7 +402,7 @@ TEST(RecordingPill, ItsMenuAsksForReplayExportAndDeleteWithoutDoingThem) {
     EXPECT_FALSE(doc.isRecordingPaused());
 }
 
-TEST_F(TimelapseUiTest, AFileOpenedWithoutARecordingStartsOneFromThePictureAsOpened) {
+TEST_F(TimelapseUiTest, OpenedFileStartsRecording) {
     QTemporaryDir dir;
     Document source(QSize(100, 80), Qt::white);
     paintLine(source, 30);
@@ -422,7 +423,7 @@ TEST_F(TimelapseUiTest, AFileOpenedWithoutARecordingStartsOneFromThePictureAsOpe
         << "the first picture is the one that was opened";
 }
 
-TEST_F(TimelapseUiTest, ARecordingSavedInTheFileComesBackAndGoesOnEvenWhenNewCanvasesAreNotRecorded) {
+TEST_F(TimelapseUiTest, SavedRecordingGoesOn) {
     QTemporaryDir dir;
     Document source(QSize(100, 80), Qt::white);
     source.startRecording();
@@ -447,7 +448,7 @@ TEST_F(TimelapseUiTest, ARecordingSavedInTheFileComesBackAndGoesOnEvenWhenNewCan
     EXPECT_EQ(pill(doc)->text(), QStringLiteral("REC · 3 steps"));
 }
 
-TEST_F(TimelapseUiTest, AStrokeIsFramedByTheTimerWhileItRunsAndOnlyThen) {
+TEST_F(TimelapseUiTest, StrokeFramedWhileRunning) {
     Document* doc = newCanvas();
     const auto frames = [&] { return doc->timelapse()->frameCount(); };
     ASSERT_EQ(frames(), 1);
@@ -507,7 +508,7 @@ protected:
 
 const QString kName = QStringLiteral("sky.doodle");
 
-void paintFramed(Document& doc, double y, int frames, const QColor& colour, int size) {
+void paintFramed(Document& doc, double y, int frames, const QColor& colour, int size, bool leadIn = false) {
     StrokeController stroke(&doc);
     BrushSettings st = defaultSettings(ToolType::Pencil);
     st.size = size;
@@ -516,6 +517,12 @@ void paintFramed(Document& doc, double y, int frames, const QColor& colour, int 
     // paint.
     stroke.add(at(7.5, y));
     stroke.add(at(10, y));
+    // With a lead-in, two more samples before the first frame: the held-back ones are laid by then, so every frame from the
+    // first adds a stretch of stroke rather than the first two showing only its starting dot.
+    if (leadIn) {
+        stroke.add(at(10 + 1900.0 / frames / 3, y));
+        stroke.add(at(10 + 2 * 1900.0 / frames / 3, y));
+    }
     for (int i = 1; i <= frames; ++i) {
         stroke.add(at(10 + i * 1900.0 / frames, y));
         doc.captureStrokeFrame();
@@ -523,11 +530,11 @@ void paintFramed(Document& doc, double y, int frames, const QColor& colour, int 
     stroke.finish();
 }
 
-std::shared_ptr<const Timelapse> framedRecording(int strokes, int frames, bool undoOne = false) {
+std::shared_ptr<const Timelapse> framedRecording(int strokes, int frames, bool undoOne = false, bool leadIn = false) {
     Document doc(QSize(2000, 1000), Qt::white);
     doc.startRecording();
     for (int i = 0; i < strokes; ++i)
-        paintFramed(doc, 60 + 120.0 * (i % 7), frames, QColor::fromHsv((i * 53) % 360, 230, 235), 70);
+        paintFramed(doc, 60 + 120.0 * (i % 7), frames, QColor::fromHsv((i * 53) % 360, 230, 235), 70, leadIn);
     if (undoOne) {
         EXPECT_TRUE(doc.undo());
     }
@@ -536,7 +543,7 @@ std::shared_ptr<const Timelapse> framedRecording(int strokes, int frames, bool u
 
 }
 
-TEST_F(ExportTimelapseDialogTest, StartsWithFullLengthAHoldOfThreeAndMoreSettingsClosed) {
+TEST_F(ExportTimelapseDialogTest, StartsWithDefaults) {
     ExportTimelapseDialog dialog(sampleRecording(), kName, QStringLiteral("H.264 High profile"));
     const TimelapseExportChoice c = dialog.choice();
     EXPECT_EQ(c.options.length, TimelapseLength::Full);
@@ -580,7 +587,7 @@ TEST_F(ExportTimelapseDialogTest, StartsWithFullLengthAHoldOfThreeAndMoreSetting
     EXPECT_EQ(summary->toolTip(), QStringLiteral("H.264 High profile"));
 }
 
-TEST_F(ExportTimelapseDialogTest, MoreSettingsOpensAndClosesTheSettings) {
+TEST_F(ExportTimelapseDialogTest, MoreSettingsToggles) {
     ExportTimelapseDialog dialog(sampleRecording(), kName, QString());
     dialog.show();
     settle();
@@ -608,12 +615,12 @@ TEST_F(ExportTimelapseDialogTest, MoreSettingsOpensAndClosesTheSettings) {
     EXPECT_EQ(dialog.width(), closedWidth);
 }
 
-TEST_F(ExportTimelapseDialogTest, HasTwoColumnsAndExportIsTheRightmostDefaultButton) {
+TEST_F(ExportTimelapseDialogTest, ExportIsTheDefault) {
     ExportTimelapseDialog dialog(framedRecording(3, 8), kName, QString());
     dialog.show();
     settle();
     auto* preview = child<QLabel>(&dialog, "timelapsePreview");
-    EXPECT_EQ(preview->size(), QSize(560, 400));
+    EXPECT_EQ(preview->size(), QSize(test::px(560), test::px(400)));
     auto* cards = child<QWidget>(&dialog, "timelapseLength");
     EXPECT_GT(cards->mapTo(&dialog, QPoint(0, 0)).x(), preview->geometry().right()) << "the length is in the right column";
     auto* full = child<QAbstractButton>(&dialog, "timelapseFullLength");
@@ -642,7 +649,7 @@ TEST_F(ExportTimelapseDialogTest, HasTwoColumnsAndExportIsTheRightmostDefaultBut
     EXPECT_LT(summary->x(), cancel->mapTo(&dialog, QPoint(0, 0)).x()) << "the line about the file at the left";
 }
 
-TEST_F(ExportTimelapseDialogTest, TheTwoLengthsAreFullAndThirtySeconds) {
+TEST_F(ExportTimelapseDialogTest, LengthsAreFullAndThirty) {
     ExportTimelapseDialog dialog(framedRecording(3, 8), kName, QString());
     auto* full = child<QAbstractButton>(&dialog, "timelapseFullLength");
     auto* thirty = child<QAbstractButton>(&dialog, "timelapse30Seconds");
@@ -668,7 +675,7 @@ TEST_F(ExportTimelapseDialogTest, TheTwoLengthsAreFullAndThirtySeconds) {
     EXPECT_EQ(dialog.findChild<QWidget*>(QStringLiteral("timelapseCustomRate")), nullptr);
 }
 
-TEST_F(ExportTimelapseDialogTest, TheFullLengthCardSaysHowLongTheCanvasTakes) {
+TEST_F(ExportTimelapseDialogTest, FullCardSaysTheLength) {
     ExportTimelapseDialog dialog(framedRecording(20, 15), kName, QString());
     EXPECT_EQ(child<QAbstractButton>(&dialog, "timelapseFullLength")->findChildren<QLabel*>().at(1)->text(),
               QStringLiteral("Every recorded frame: each stroke drawn in as you drew it. 0:10 for this canvas."));
@@ -676,7 +683,7 @@ TEST_F(ExportTimelapseDialogTest, TheFullLengthCardSaysHowLongTheCanvasTakes) {
     EXPECT_EQ(child<QLabel>(&dialog, "timelapseSubtitle")->text(), QStringLiteral("sky.doodle · 20 strokes · 321 frames recorded"));
 }
 
-TEST_F(ExportTimelapseDialogTest, TheUndoneStrokesAndTheHoldChangeThePlanAndTheScrubber) {
+TEST_F(ExportTimelapseDialogTest, OptionsChangeThePlan) {
     ExportTimelapseDialog dialog(framedRecording(4, 5, true), kName, QString());
     auto* scrubber = child<QSlider>(&dialog, "timelapseScrubber");
     const int kept = 1 + 3 * 6;
@@ -731,7 +738,8 @@ TEST_F(ExportTimelapseDialogTest, PlayShowsTheVideoInThePreview) {
 }
 
 TEST_F(ExportTimelapseDialogTest, StrokesDrawInFrameByFrame) {
-    ExportTimelapseDialog dialog(framedRecording(1, 8), kName, QString());
+    // Led in, so its second frame adds a stretch the preview shows at any UI size (without, it added one pixel at 100 %).
+    ExportTimelapseDialog dialog(framedRecording(1, 8, false, true), kName, QString());
     child<QSpinBox>(&dialog, "timelapseHoldSeconds")->setValue(0);
     auto* preview = child<QLabel>(&dialog, "timelapsePreview");
     const auto redPixels = [&] {
@@ -755,7 +763,7 @@ TEST_F(ExportTimelapseDialogTest, StrokesDrawInFrameByFrame) {
     EXPECT_GT(before, 0);
 }
 
-TEST_F(ExportTimelapseDialogTest, TheScrubberShowsThePictureAtThatStep) {
+TEST_F(ExportTimelapseDialogTest, ScrubberShowsTheStep) {
     ExportTimelapseDialog dialog(sampleRecording(2, false), kName, QString());
     auto* preview = child<QLabel>(&dialog, "timelapsePreview");
     child<QSpinBox>(&dialog, "timelapseHoldSeconds")->setValue(0);
@@ -766,8 +774,8 @@ TEST_F(ExportTimelapseDialogTest, TheScrubberShowsThePictureAtThatStep) {
     const QImage finished = preview->pixmap().toImage();
     EXPECT_NE(empty, finished);
     EXPECT_EQ(dialog.previewedSize(), QSize(2000, 1000));
-    EXPECT_LE(finished.width(), 560);
-    EXPECT_LE(finished.height(), 400);
+    EXPECT_LE(finished.width(), test::px(560));
+    EXPECT_LE(finished.height(), test::px(400));
     const auto hasRed = [](const QImage& image) {
         for (int y = 0; y < image.height(); ++y) {
             for (int x = 0; x < image.width(); ++x) {
@@ -842,7 +850,7 @@ QDockWidget* dockNamed(MainWindow* window, const char* name) {
 
 }
 
-TEST_F(TimelapseUiTest, TimelapseReplayPlaysTheRecordingInTheCanvasWindowAndDoneGivesTheCanvasBack) {
+TEST_F(TimelapseUiTest, ReplayPlaysInTheWindow) {
     Document* doc = paintedCanvas(window.get(), 3);
     const QImage finished = doc->projection().copy();
     const int undoIndex = doc->undoStack()->index();
@@ -867,9 +875,9 @@ TEST_F(TimelapseUiTest, TimelapseReplayPlaysTheRecordingInTheCanvasWindowAndDone
     EXPECT_LE(badge->geometry().bottom(), DoodleboldStyle::kTitleBarHeight) << "in the header, not over the canvas";
     auto* bar = replay->findChild<QWidget*>(QStringLiteral("replayBar"));
     ASSERT_TRUE(bar);
-    EXPECT_EQ(bar->width(), 640);
+    EXPECT_EQ(bar->width(), test::px(640));
     EXPECT_NEAR(bar->geometry().center().x(), replay->width() / 2, 1);
-    EXPECT_EQ(replay->height() - bar->geometry().bottom() - 1, 18);
+    EXPECT_EQ(replay->height() - bar->geometry().bottom() - 1, test::px(18));
     auto* play = replay->findChild<QPushButton*>(QStringLiteral("replayPlay"));
     auto* scrubber = replay->findChild<QSlider*>(QStringLiteral("replayScrubber"));
     auto* clock = replay->findChild<QLabel*>(QStringLiteral("replayClock"));
@@ -955,7 +963,29 @@ TEST_F(TimelapseUiTest, TimelapseReplayPlaysTheRecordingInTheCanvasWindowAndDone
     EXPECT_FALSE(window->isReplaying());
 }
 
-TEST_F(TimelapseUiTest, EscapeEndsTheReplayAndExportAsksForTheExportDialog) {
+// With the timeline open, Space plays and stops it from almost anywhere in the window (MainWindow::playsOnSpace); a replay with
+// the keyboard keeps Space for its own Pause and Play.
+TEST_F(TimelapseUiTest, ReplayKeepsSpace) {
+    Document* doc = paintedCanvas(window.get(), 2);
+    window->command(QStringLiteral("canvas.showTimeline"))->trigger();
+    settle();
+    ASSERT_TRUE(window->animation()->timelineShown());
+    ASSERT_TRUE(window->startReplay(doc));
+    TimelapseReplayView* replay = window->tabs()->replayOf(doc);
+    ASSERT_TRUE(replay);
+    replay->setPosition(0);
+    replay->play(true);
+    replay->setFocus();
+    settle();
+    ASSERT_EQ(QApplication::focusWidget(), replay);
+    QKeyEvent space(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
+    QApplication::sendEvent(replay, &space);
+    EXPECT_FALSE(replay->playing()) << "Space is the replay's Pause";
+    EXPECT_FALSE(window->animation()->isPlaying());
+    window->endReplay();
+}
+
+TEST_F(TimelapseUiTest, EscapeEndsReplay) {
     Document* doc = paintedCanvas(window.get(), 2);
     ASSERT_TRUE(window->startReplay(doc));
     EXPECT_FALSE(window->startReplay(doc)) << "one replay at a time";
@@ -981,7 +1011,7 @@ TEST_F(TimelapseUiTest, EscapeEndsTheReplayAndExportAsksForTheExportDialog) {
     EXPECT_EQ(exportAsked, 0);
 }
 
-TEST_F(TimelapseUiTest, TheReplayFollowsItsWindowAndEndsWhenAnotherCanvasComesToTheFront) {
+TEST_F(TimelapseUiTest, ReplayEndsOnCanvasSwitch) {
     Document* first = paintedCanvas(window.get(), 2);
     Document* second = paintedCanvas(window.get(), 1);
     window->tabs()->setCurrentIndex(0);
@@ -990,13 +1020,13 @@ TEST_F(TimelapseUiTest, TheReplayFollowsItsWindowAndEndsWhenAnotherCanvasComesTo
     ASSERT_TRUE(window->startReplay(first));
     QMdiSubWindow* sub = window->tabs()->windowAt(0);
     sub->showNormal();
-    sub->resize(700, 520);
+    sub->resize(test::px(700), test::px(520));
     settle();
     TimelapseReplayView* replay = window->tabs()->replayOf(first);
     ASSERT_TRUE(replay);
     EXPECT_EQ(replay->geometry(), window->tabs()->canvasAt(0)->geometry()) << "covers the canvas wherever the window puts it";
     auto* bar = replay->findChild<QWidget*>(QStringLiteral("replayBar"));
-    EXPECT_LE(bar->width(), 640);
+    EXPECT_LE(bar->width(), test::px(640));
     EXPECT_GE(bar->geometry().left(), 0);
     EXPECT_LE(bar->geometry().right(), replay->width());
     window->tabs()->setCurrentIndex(1);
@@ -1009,7 +1039,7 @@ TEST_F(TimelapseUiTest, TheReplayFollowsItsWindowAndEndsWhenAnotherCanvasComesTo
     EXPECT_FALSE(window->startReplay(second));
 }
 
-TEST_F(TimelapseUiTest, DeletingTheRecordingAsksFirstAndSaysItCannotBeUndone) {
+TEST_F(TimelapseUiTest, DeleteAsksFirst) {
     Document* doc = newCanvas();
     paintLine(*doc, 40);
     ScriptedTimelapse timelapse(window.get());
@@ -1030,7 +1060,7 @@ TEST_F(TimelapseUiTest, DeletingTheRecordingAsksFirstAndSaysItCannotBeUndone) {
     EXPECT_TRUE(question.contains(QStringLiteral("sky.doodle")));
 }
 
-TEST_F(TimelapseUiTest, RestartingAsksThenStartsAgainFromThePictureAsItIs) {
+TEST_F(TimelapseUiTest, RestartAsksThenRestarts) {
     Document* doc = newCanvas();
     paintLine(*doc, 40);
     paintLine(*doc, 90, Qt::blue);
@@ -1059,6 +1089,7 @@ TEST_F(TimelapseUiTest, ExportingWritesAnMp4ThroughFfmpeg) {
     const auto& tools = test::systemFfmpeg();
     if (!tools)
         GTEST_SKIP() << "no FFmpeg on this machine";
+    test::approvePathFfmpegForTheProgram();
     QTemporaryDir dir;
     Document* doc = newCanvas();
     paintLine(*doc, 40);
@@ -1082,13 +1113,14 @@ TEST_F(TimelapseUiTest, ExportingWritesAnMp4ThroughFfmpeg) {
     EXPECT_FALSE(QFileInfo::exists(timelapse.exportPath));
 }
 
-TEST_F(TimelapseUiTest, ExportingARecordingWithoutStepsSaysSo) {
+TEST_F(TimelapseUiTest, EmptyExportSaysSo) {
     Document* doc = newCanvas();
     ScriptedTimelapse timelapse(window.get());
     timelapse.choice = TimelapseExportChoice{};
     timelapse.exportPath = QStringLiteral("/nonexistent/never.mp4");
     if (!test::systemFfmpeg())
         GTEST_SKIP() << "no FFmpeg on this machine";
+    test::approvePathFfmpegForTheProgram();
     EXPECT_FALSE(timelapse.exportTimelapse(doc));
     ASSERT_EQ(timelapse.errors.size(), 1);
     EXPECT_TRUE(timelapse.errors[0].contains(QStringLiteral("Nothing has been recorded")));
@@ -1098,7 +1130,7 @@ TEST_F(TimelapseUiTest, ExportingARecordingWithoutStepsSaysSo) {
 // reduced blocks and its layer waits for the pen to lift, and the frames are those blocks enlarged. About 0.8 s of drawing,
 // events every 8 ms with the event loop running between, as under a hand. Offscreen the canvas never paints, so no frames come
 // at all: this runs under a display (QT_QPA_PLATFORM=xcb, LIBGL_ALWAYS_SOFTWARE=1, xvfb-run).
-TEST_F(TimelapseUiTest, APenStrokeOnTheCanvasRecordsItselfBeingDrawnAtAnyZoom) {
+TEST_F(TimelapseUiTest, PenStrokeRecordsAtAnyZoom) {
     if (QGuiApplication::platformName() == QLatin1String("offscreen"))
         GTEST_SKIP() << "the canvas paints only on a display";
     for (const double zoom : {0.41, 1.0}) {

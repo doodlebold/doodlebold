@@ -66,7 +66,7 @@ TEST_P(SelectionPainting, ChangesOnlySelectedPixels) {
     EXPECT_GT(inside, 100);
 }
 
-TEST_P(SelectionPainting, ASelectionAroundTheWholeStrokeChangesNothing) {
+TEST_P(SelectionPainting, SurroundingChangesNothing) {
     Document reference(kCanvas, Qt::white);
     stroke(reference, GetParam(), 70, 90);
     Document doc(kCanvas, Qt::white);
@@ -90,7 +90,7 @@ TEST_P(SelectionPainting, UndoRemovesTheClippedStroke) {
     EXPECT_EQ(alphaAt(doc, 20, 60), 0);
 }
 
-TEST_P(SelectionPainting, AStrokeFullyOutsideTheSelectionDoesNothing) {
+TEST_P(SelectionPainting, OutsideStrokeDoesNothing) {
     Document doc(kCanvas, Qt::white);
     ASSERT_TRUE(doc.setSelection(rect(QRect(120, 0, 30, 30))));
     const int steps = doc.undoStack()->count();
@@ -149,7 +149,7 @@ TEST(SelectionPaintingSoft, EraserErasesOnlyInsideTheSelection) {
     EXPECT_EQ(alphaAt(doc, 80, 10), kOne);
 }
 
-TEST(SelectionPaintingSoft, PreserveOpacityStillKeepsAlphaInsideTheSelection) {
+TEST(SelectionPaintingSoft, PreserveOpacityKeepsAlpha) {
     Document doc(kCanvas, Qt::white);
     ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), QColor(0, 0, 255, 128)));
     LayerProps p = doc.currentLayer()->props;
@@ -210,7 +210,7 @@ TEST(SelectionPaintingBlurSmudge, SmudgeOnlyChangesSelectedPixels) {
     expectToolStaysInBand(ToolType::Smudge, 40, 120, 30);
 }
 
-TEST(SelectionPaintingBlurSmudge, BlurStillSeesPixelsOutsideTheSelection) {
+TEST(SelectionPaintingBlurSmudge, BlurSeesOutside) {
     Document doc(kCanvas, Qt::white);
     paintEdge(doc);
     ASSERT_TRUE(doc.setSelection(rect(QRect(0, 0, 80, 120))));
@@ -232,7 +232,7 @@ TEST(SelectionFillClear, FillColoursOnlyTheSelectedPart) {
     EXPECT_TRUE(doc.currentLayer()->pixels.isEmpty());
 }
 
-TEST(SelectionFillClear, FillByCoverageBlendsTowardsTheColour) {
+TEST(SelectionFillClear, FillBlendsByCoverage) {
     Document doc(kCanvas, Qt::white);
     ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), QColor(255, 0, 0)));
     ASSERT_TRUE(doc.setSelection(soft(QRect(0, 0, 80, 120), kOne / 4)));
@@ -286,7 +286,7 @@ TEST(SelectionFillClear, ClearByCoverageFades) {
     EXPECT_NEAR(p[1], kOne / 2, 1);
 }
 
-TEST(SelectionFillClear, ClearOutsideLayerContentChangesNothing) {
+TEST(SelectionFillClear, ClearOutsideIsNoOp) {
     Document doc(kCanvas, Qt::white);
     ASSERT_TRUE(doc.setSelection(rect(QRect(0, 0, 50, 50))));
     ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), QColor(0, 255, 0)));
@@ -294,7 +294,7 @@ TEST(SelectionFillClear, ClearOutsideLayerContentChangesNothing) {
     EXPECT_EQ(doc.clearLayer(doc.currentLayerId()).error(), EditError::NoChange);
 }
 
-TEST(SelectionFillClear, WholeCanvasSelectionMatchesNoSelection) {
+TEST(SelectionFillClear, WholeMatchesNoSelection) {
     Document a(kCanvas, Qt::white), b(kCanvas, Qt::white);
     ASSERT_TRUE(a.fillLayer(a.currentLayerId(), QColor(10, 200, 90)));
     ASSERT_TRUE(b.selectAll());
@@ -390,7 +390,7 @@ TEST(SelectionPen, ExtendsAnExistingSelection) {
     EXPECT_GT(doc.selection()->at(75, 60), kOne * 99 / 100);
 }
 
-TEST(SelectionEraser, RemovesSelectionAndDeselectsWhenNothingIsLeft) {
+TEST(SelectionEraser, DeselectsWhenEmpty) {
     Document doc(kCanvas, Qt::white);
     ASSERT_TRUE(doc.setSelection(rect(QRect(0, 40, 160, 40))));
     selectionStroke(doc, SelectionBrush::Eraser, 30, 120, 60, 200);
@@ -406,7 +406,7 @@ TEST(SelectionEraser, RemovesSelectionAndDeselectsWhenNothingIsLeft) {
     EXPECT_FALSE(small.selection().has_value());
 }
 
-TEST(SelectionPen, CancelLeavesTheSelectionAndBlocksEditsWhileRunning) {
+TEST(SelectionPen, CancelKeepsSelection) {
     Document doc(kCanvas, Qt::white);
     SelectionStrokeController sc(&doc);
     BrushSettings big = defaultSettings(ToolType::Pencil);
@@ -442,7 +442,7 @@ void strokeAcross(Document& doc, ToolType tool, bool inBackground) {
 }
 
 // Painting stops at the canvas's edge, for every tool and on either thread; what was moved past the edge stays as it was.
-TEST_P(CanvasEdgePainting, AStrokeOverTheEdgeLeavesWhatLiesPastItAlone) {
+TEST_P(CanvasEdgePainting, EdgeStrokeKeepsOutside) {
     for (const bool inBackground : {false, true}) {
         Document doc(kCanvas, Qt::white);
         const LayerId id = doc.currentLayerId();

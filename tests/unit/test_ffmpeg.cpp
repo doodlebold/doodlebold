@@ -69,7 +69,7 @@ TEST(FfmpegLocator, MediaUrlsAreAbsoluteFileUrls) {
 }
 
 #ifndef Q_OS_WIN
-TEST(FfmpegLocator, FindsTheConfiguredProgramAndItsProbe) {
+TEST(FfmpegLocator, FindsConfiguredProgram) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     writeScript(dir.filePath(QStringLiteral("ffmpeg")), "ffmpeg version 9.9-test Copyright");
@@ -95,7 +95,7 @@ TEST(FfmpegLocator, TheToolsFolderComesBeforeThePath) {
     EXPECT_EQ(found.value().version, QStringLiteral("1.0-tools")) << "an FFmpeg kept for Doodlebold wins over the system's";
 }
 
-TEST(FfmpegLocator, ABrokenConfiguredProgramIsReportedNotSkipped) {
+TEST(FfmpegLocator, BrokenProgramIsReported) {
     QTemporaryDir dir;
     writeScript(dir.filePath(QStringLiteral("ffmpeg")), "not ffmpeg at all", 1);
     const auto found = FfmpegLocator::locate(dir.path(), {});

@@ -1,5 +1,6 @@
 #include "ScreenshotSupport.h"
 #include "core/options/AppOptions.h"
+#include "ui/DocumentTabs.h"
 #include "ui/MainWindow.h"
 #include "ui/PanelCard.h"
 
@@ -7,6 +8,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QSettings>
+#include <QSplitter>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThread>
@@ -58,9 +60,28 @@ protected:
         test::applyTheme();
         open();
     }
+    void TearDown() override {
+        window.reset();
+        if (Theme::uiSize() != runUiSize) {
+            Theme::setUiSize(runUiSize);
+            test::applyTheme();
+        }
+    }
+    // Closed, which saves the layout, and opened again at `percent` as the program opens it, as a restart at that UI size.
+    void restartAt(int percent) {
+        if (window) {
+            ASSERT_TRUE(window->close());
+            window.reset();
+        }
+        Theme::setUiSize(percent);
+        test::applyTheme();
+        window = std::make_unique<MainWindow>();
+        window->show();
+        settle();
+    }
     void open() {
         window = std::make_unique<MainWindow>();
-        window->resize(1400, 900);
+        window->resize(test::px(1400), test::px(900));
         window->show();
         settle();
     }
@@ -68,6 +89,7 @@ protected:
 
     QTemporaryDir settingsDir;
     std::unique_ptr<MainWindow> window;
+    const int runUiSize = Theme::uiSize();
 };
 
 }
@@ -98,7 +120,7 @@ TEST_F(PanelLayoutTest, NoDragDocksTabsOrFloatsAPanel) {
 
 // Panels are never tabbed or floated now: a layout saved while they could be, with tabs and a floating panel in it, starts
 // as the normal columns.
-TEST_F(PanelLayoutTest, ALayoutWithTabsOrFloatingPanelsFromBeforeStartsAsTheNormalColumns) {
+TEST_F(PanelLayoutTest, OldLayoutStartsAsColumns) {
     QRect start[std::size(kDocks)];
     for (std::size_t i = 0; i < std::size(kDocks); ++i)
         start[i] = dock(kDocks[i])->geometry();
@@ -109,7 +131,7 @@ TEST_F(PanelLayoutTest, ALayoutWithTabsOrFloatingPanelsFromBeforeStartsAsTheNorm
     window.reset();  // without closing: closing saves the layout
     {
         QSettings s = AppOptions::settings();
-        s.setValue(QStringLiteral("layout/state"), old);
+        s.setValue(MainWindow::layoutKey(QStringLiteral("layout/state")), old);
     }
     open();
     for (std::size_t i = 0; i < std::size(kDocks); ++i) {
@@ -126,6 +148,16 @@ namespace {
 constexpr int kSizeSlack = 2;      // px: how far Qt's sharing out of a column may put a remembered line from where it was left
 constexpr int kTallerBy = 60;      // px: a navigator dragged this much taller than it started
 constexpr int kWiderBy = 40;       // px: each column made this much wider than it started
+constexpr int kTimelineTallerBy = 40;  // px at 100 %: a timeline dragged this much taller than it started
+constexpr int kSmallerUiSize = 75;     // %: the UI size the per-size tests keep a layout at besides 100 %
+// px at 100 %: a window resized to this, unlike the 1400 x 900 it opens at, and within the tests' 1920 x 1080 screen at 75 %
+constexpr int kResizedWidth = 1500;
+constexpr int kResizedHeight = 1000;
+
+// A UI size that isn't `size`, for a layout kept at another size.
+int otherUiSize(int size) {
+    return size == Theme::kDesignUiSize ? kSmallerUiSize : Theme::kDesignUiSize;
+}
 
 int leastHeight(const QDockWidget* d) {
     return d->minimumSizeHint().height();
@@ -156,7 +188,7 @@ TEST_F(PanelLayoutTest, TheNavigatorStartsAtItsLeastHeight) {
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("default_panel_layout")));
 }
 
-TEST_F(PanelLayoutTest, ResetPanelLayoutPutsTheNavigatorBackAtItsLeastHeight) {
+TEST_F(PanelLayoutTest, ResetRestoresNavigator) {
     QDockWidget* navigator = dock("navigatorDock");
     dragLineUnderNavigator(window.get(), kTallerBy);
     ASSERT_GT(navigator->height(), leastHeight(navigator));
@@ -167,7 +199,7 @@ TEST_F(PanelLayoutTest, ResetPanelLayoutPutsTheNavigatorBackAtItsLeastHeight) {
 }
 
 // Feedback: "If the user changes panel sizes, they should be remembered on next start."
-TEST_F(PanelLayoutTest, PanelSizesComeBackAfterClosingAndStartingAgain) {
+TEST_F(PanelLayoutTest, SizesSurviveARestart) {
     QDockWidget* navigator = dock("navigatorDock");
     dragLineUnderNavigator(window.get(), kTallerBy);
     window->resizeDocks({navigator, dock("colorDock")}, {navigator->width() + kWiderBy, dock("colorDock")->width() + kWiderBy},
@@ -187,7 +219,7 @@ TEST_F(PanelLayoutTest, PanelSizesComeBackAfterClosingAndStartingAgain) {
 
 // A navigator left at its least height (as it starts) comes back at exactly that height, each time. Before, it came back
 // 11 px taller: its column is briefly shorter while the window first opens, and Qt shared the regrowth out among the panels.
-TEST_F(PanelLayoutTest, ANavigatorAtItsLeastHeightComesBackAtThatHeight) {
+TEST_F(PanelLayoutTest, LeastNavigatorComesBack) {
     const int left = dock("navigatorDock")->height();
     ASSERT_EQ(left, leastHeight(dock("navigatorDock")));
     for (int restart = 0; restart < 2; ++restart) {
@@ -198,7 +230,7 @@ TEST_F(PanelLayoutTest, ANavigatorAtItsLeastHeightComesBackAtThatHeight) {
     }
 }
 
-TEST_F(PanelLayoutTest, ANavigatorMadeTallerComesBackAtThatHeight) {
+TEST_F(PanelLayoutTest, TallerNavigatorComesBack) {
     QDockWidget* navigator = dock("navigatorDock");
     dragLineUnderNavigator(window.get(), kTallerBy);
     const int left = navigator->height();
@@ -211,16 +243,127 @@ TEST_F(PanelLayoutTest, ANavigatorMadeTallerComesBackAtThatHeight) {
     }
 }
 
+// Panel and window sizes are kept for each UI size: at a size with none of its own (the run's, after a layout was saved at
+// another) the panels start at their defaults, the navigator at its least height, while which panels show stays as it was.
+TEST_F(PanelLayoutTest, NewUiSizeUsesDefaults) {
+    window.reset();  // without closing: the run's size keeps no layout
+    restartAt(otherUiSize(runUiSize));
+    QDockWidget* navigator = dock("navigatorDock");
+    dragLineUnderNavigator(window.get(), test::px(kTallerBy));
+    ASSERT_GT(navigator->height(), leastHeight(navigator) + kSizeSlack);
+    window->command(QStringLiteral("window.show.colorPanel"))->trigger();
+    settle();
+    ASSERT_FALSE(window->command(QStringLiteral("window.show.colorPanel"))->isChecked());
+    restartAt(runUiSize);
+    ASSERT_FALSE(AppOptions::settings().contains(MainWindow::layoutKey(QStringLiteral("layout/state"))));
+    EXPECT_EQ(dock("navigatorDock")->height(), leastHeight(dock("navigatorDock"))) << "the default, not the size left";
+    EXPECT_FALSE(window->command(QStringLiteral("window.show.colorPanel"))->isChecked()) << "the panel stays hidden";
+    EXPECT_FALSE(window->isMaximized());
+}
+
+// And the window keeps only whether it was last maximised.
+TEST_F(PanelLayoutTest, MaximisedStaysMaximised) {
+    window.reset();  // without closing: the run's size keeps no layout
+    restartAt(otherUiSize(runUiSize));
+    window->showMaximized();
+    settle();
+    restartAt(runUiSize);
+    EXPECT_TRUE(window->windowState() & Qt::WindowMaximized);
+}
+
+// Each UI size keeps a layout of its own: the panel and window sizes left at 75 % come back at 75 % after a run at 100 %
+// with other sizes, and the 100 % ones at 100 %.
+TEST_F(PanelLayoutTest, EachUiSizeGetsItsOwnPanelSizesBack) {
+    struct Layout {
+        QRect window;
+        std::vector<QRect> docks;
+        int navigator = 0;
+        int timeline = 0;
+    };
+    const auto leave = [this](int tallerBy, int timelineTallerBy) {
+        window->newDocument();
+        window->command(QStringLiteral("canvas.showTimeline"))->trigger();
+        settle();
+        dragLineUnderNavigator(window.get(), test::px(tallerBy));
+        auto* splitter = window->findChild<QSplitter*>(QStringLiteral("timelineSplitter"));
+        const int timeline = window->tabs()->timelineHeight() + test::px(timelineTallerBy);
+        splitter->setSizes({splitter->height() - timeline, timeline});
+        emit splitter->splitterMoved(splitter->height() - timeline, 1);  // as a drag of its line ends
+        settle();
+    };
+    const auto now = [this] {
+        Layout l{window->geometry(), {}, dock("navigatorDock")->height(), 0};
+        for (const char* name : kDocks)
+            l.docks.push_back(dock(name)->geometry());
+        if (!window->command(QStringLiteral("canvas.showTimeline"))->isChecked()) {
+            window->newDocument();
+            window->command(QStringLiteral("canvas.showTimeline"))->trigger();
+            settle();
+        }
+        l.timeline = window->tabs()->timelineHeight();
+        return l;
+    };
+    restartAt(kSmallerUiSize);
+    window->resize(test::px(kResizedWidth), test::px(kResizedHeight));
+    settle();
+    leave(kTallerBy, kTimelineTallerBy);
+    const Layout atSmaller = now();
+    restartAt(Theme::kDesignUiSize);
+    leave(2 * kTallerBy, 2 * kTimelineTallerBy);
+    const Layout atDesign = now();
+    ASSERT_NE(atDesign.navigator, atSmaller.navigator);
+    restartAt(kSmallerUiSize);
+    const Layout back = now();
+    EXPECT_EQ(back.window.size(), atSmaller.window.size());
+    for (std::size_t i = 0; i < std::size(kDocks); ++i)
+        EXPECT_EQ(back.docks[i].size(), atSmaller.docks[i].size()) << kDocks[i];
+    EXPECT_EQ(back.navigator, atSmaller.navigator);
+    EXPECT_EQ(back.timeline, atSmaller.timeline);
+    restartAt(Theme::kDesignUiSize);
+    const Layout designBack = now();
+    EXPECT_EQ(designBack.navigator, atDesign.navigator);
+    EXPECT_EQ(designBack.timeline, atDesign.timeline);
+}
+
+// Which side each column is on is kept whatever the UI size: moved at another size, it is on that side at a size whose own
+// layout was saved before.
+TEST_F(PanelLayoutTest, MovedColumnStaysMoved) {
+    const int other = otherUiSize(runUiSize);
+    restartAt(other);
+    restartAt(runUiSize);  // the run's size has a layout of its own now, colour and tools on the left
+    ASSERT_EQ(window->dockWidgetArea(dock("colorDock")), Qt::LeftDockWidgetArea);
+    restartAt(other);
+    window->command(QStringLiteral("window.colorToolRight"))->trigger();
+    settle();
+    restartAt(runUiSize);
+    EXPECT_EQ(window->dockWidgetArea(dock("colorDock")), Qt::RightDockWidgetArea);
+    EXPECT_EQ(window->dockWidgetArea(dock("toolsDock")), Qt::RightDockWidgetArea);
+}
+
 // A layout saved before the navigator's own height was kept: the height Qt restores stands, not the least height.
-TEST_F(PanelLayoutTest, ALayoutSavedWithoutTheNavigatorsHeightKeepsTheOneItRestores) {
+TEST_F(PanelLayoutTest, MissingHeightKeepsRestored) {
     dragLineUnderNavigator(window.get(), kTallerBy);
     const int left = dock("navigatorDock")->height();
     ASSERT_TRUE(window->close());
     window.reset();
     {
         QSettings s = AppOptions::settings();
-        s.remove(QStringLiteral("layout/navigatorHeight"));
+        s.remove(MainWindow::layoutKey(QStringLiteral("layout/navigatorHeight")));
     }
     open();
     EXPECT_NEAR(dock("navigatorDock")->height(), left, kSizeSlack);
+}
+
+// Found on Windows (2026-12-16): at the window's least size, the tool tray got a pixel less than its scroll area asks for, as each
+// dock's least height was a pixel short of its panel's. At that size every panel now gets its whole least height.
+TEST_F(PanelLayoutTest, LeastWindowKeepsTheTrayWhole) {
+    window->resize(window->minimumSizeHint().expandedTo(window->minimumSize()));
+    settle();
+    const auto* scroll = window->findChild<QWidget*>(QStringLiteral("toolGridScroll"));
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_GE(scroll->parentWidget()->height(), scroll->height()) << "the tray holds its scroll area";
+    for (const char* name : kDocks) {
+        const QWidget* card = dock(name)->widget();
+        EXPECT_GE(card->height(), card->minimumSizeHint().height()) << name;
+    }
 }

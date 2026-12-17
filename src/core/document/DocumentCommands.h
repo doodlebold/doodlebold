@@ -12,7 +12,9 @@
 namespace doodlebold {
 
 // Undo step for structural and property edits: the whole document state before and after (tiles are shared, so this costs
-// pointers). The first redo() is a no-op because the edit was already applied when it was pushed.
+// pointers), each with its frames at the playhead put away into their handles (animation_ops::stashed), so a step never keeps a
+// frame's layers in memory after the frame has left it. The first redo() is a no-op because the edit was already applied when
+// it was pushed.
 class StateCommand : public QUndoCommand {
 public:
     StateCommand(Document* doc, DocumentState before, DocumentState after, const QString& text, int mergeKey, LayerId mergeLayer);

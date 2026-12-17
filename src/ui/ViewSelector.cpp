@@ -15,6 +15,18 @@ namespace doodlebold {
 
 using Theme::Token;
 
+namespace {
+
+// A tab's own drawing, px at 100 % (component metrics): the gap between tabs, the current tab's pill inside its tab, and the
+// scroll arrows' half width and depth.
+constexpr Theme::Px kTabGap{2};         // component metric, described above
+constexpr Theme::PxF kPillInsetX{1.5};  // component metric, described above
+constexpr Theme::PxF kPillInsetY{2.5};  // component metric, described above
+constexpr Theme::PxF kArrowHalf{4};     // component metric, described above
+constexpr Theme::PxF kArrowDepth{3};    // component metric, described above
+
+}
+
 ViewSelector::ViewSelector(QWidget* parent) : QWidget(parent) {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setMouseTracking(false);
@@ -59,7 +71,7 @@ QRect ViewSelector::itemRect(int index) const {
     const int row = index / tabsPerRow() - m_firstRow;
     if (row < 0 || row >= visibleRows())
         return {};
-    return QRect((index % tabsPerRow()) * kTabWidth, 1 + row * kRowHeight, kTabWidth - 2, kRowHeight - 2);
+    return QRect((index % tabsPerRow()) * kTabWidth, 1 + row * kRowHeight, kTabWidth - kTabGap, kRowHeight - kTabGap);
 }
 
 int ViewSelector::itemAt(const QPoint& pos) const {
@@ -125,7 +137,7 @@ void ViewSelector::paintEvent(QPaintEvent*) {
             continue;
         const Item& it = m_items[static_cast<std::size_t>(i)];
         const bool current = i == m_current;
-        const QRectF pill = QRectF(r).adjusted(1.5, 2.5, -1.5, -2.5);
+        const QRectF pill = QRectF(r).adjusted(kPillInsetX, kPillInsetY, -kPillInsetX, -kPillInsetY);
         if (current) {
             p.setPen(Qt::NoPen);
             p.setBrush(Theme::color(Token::Selected));
@@ -140,7 +152,7 @@ void ViewSelector::paintEvent(QPaintEvent*) {
             p.drawImage(icon, it.icon);
             p.restore();
         }
-        const int zoomWidth = fm.horizontalAdvance(QStringLiteral("3200%")) + 4;
+        const int zoomWidth = fm.horizontalAdvance(QStringLiteral("3200%")) + Theme::kSpace1;
         const QRect zoom(r.right() - zoomWidth - Theme::kSpace3, r.top(), zoomWidth, r.height());
         p.setPen(Theme::color(current ? Token::SelectedText : Token::TextMuted));  // on the selection, on-selection
         p.drawText(zoom, Qt::AlignRight | Qt::AlignVCenter, it.zoom);
@@ -155,9 +167,9 @@ void ViewSelector::paintEvent(QPaintEvent*) {
             const QRect half = up ? column.adjusted(0, 0, 0, -column.height() / 2) : column.adjusted(0, column.height() / 2, 0, 0);
             const QPointF c = QRectF(half).center();
             QPainterPath path;
-            const double d = up ? -3.0 : 3.0;
-            path.moveTo(c.x() - 4, c.y() - d / 2);
-            path.lineTo(c.x() + 4, c.y() - d / 2);
+            const double d = up ? -kArrowDepth : double(kArrowDepth);
+            path.moveTo(c.x() - kArrowHalf, c.y() - d / 2);
+            path.lineTo(c.x() + kArrowHalf, c.y() - d / 2);
             path.lineTo(c.x(), c.y() + d);
             path.closeSubpath();
             p.setBrush(enabled ? Theme::color(Token::Text) : Theme::color(Token::TextMuted));

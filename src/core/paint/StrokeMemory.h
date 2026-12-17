@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 // How much memory a stroke may hold, so a stroke too large for the machine is limited instead of the app being killed mid-stroke
@@ -40,6 +41,12 @@ std::int64_t heldBytes();
 void giveBackFreed();
 // The same on a thread of its own, so the caller doesn't wait.
 void giveBackFreedSoon();
+// The same, on a thread of its own at a low priority that first waits until no stroke paints: for what a closed canvas let go of,
+// which can wait. malloc_trim holds each arena's lock while it trims it, so a stroke allocating meanwhile would wait for it. Nothing
+// on Windows or macOS, as giveBackFreed.
+void giveBackFreedBetweenStrokes();
+// How many times giveBackFreedBetweenStrokes has been asked, for tests.
+int givenBackBetweenStrokes();
 
 // In place of usableBytes(), for tests and benches: 0 is the machine's own, below 0 no limit.
 inline std::atomic<std::int64_t>& usableOverride() {
@@ -62,5 +69,18 @@ int largestSizeWithin(const BrushSettings& settings, QSize canvas, std::int64_t 
 // strokes before it left.
 std::optional<int> sizeLimit(const BrushSettings& settings, QSize canvas);
 void strokeEnded();
+
+// Memory the process holds that is let go of when a stroke needs it (the decision of 2026-12-13: animation frames give way to
+// brushes; FrameStore sets it): how much could go now, and letting go of it. A brush's limit counts it as free (sizeLimit).
+// None by default.
+struct GivesWay {
+    std::function<std::int64_t()> bytes;
+    std::function<void()> letGo;
+};
+void setGivesWay(GivesWay givesWay);
+std::int64_t givesWayBytes();
+// Before a stroke, on the thread that starts it, never during one: if `settings` doesn't fit in what is free, what gives way lets
+// go of its memory and that is handed back to the system, so the stroke has all the room its limit counted on.
+void makeRoomFor(const BrushSettings& settings, QSize canvas);
 
 }

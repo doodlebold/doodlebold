@@ -6,6 +6,7 @@
 #include "core/tools/FixedTool.h"
 #include "core/transform/Lift.h"
 #include "core/transform/Resample.h"
+#include "core/util/CanvasIdle.h"
 
 #include <QImage>
 #include <QPointF>
@@ -23,6 +24,7 @@ namespace doodlebold {
 // Cancel. The document is untouched until commit(), which applies the result as ONE undo step through Document::transformLayer
 // / moveLayerExactly. The session keeps its own copy of the layer tree with the transformed pixels in place of the layer and
 // composites that for the display, so the preview shows blend modes, opacity and the layers above exactly as the result will.
+// That copy is of the tree the canvas shows (Document::displayLayers), so the onion skins and faded tracks stay in the preview.
 // The geometry is four corner points (Quad). What dragging a handle does depends on the mode (the handle rules):
 //   Freeform  a corner moves alone; an edge handle stretches the box perpendicular to that edge
 //   Resize    scales in the box's own frame about the opposite corner/edge (Shift on a corner keeps the ratio)
@@ -107,6 +109,9 @@ public:
     std::uint64_t gpuPreviewSteps() const { return m_gpuSteps; }
     std::uint64_t cpuPreviewCount() const { return m_cpuPreviews; }
     void settlePreview();
+    // The onion skins or a track's opacity changed under the open session (the timeline's view, play): the tree is copied
+    // again with them and the shape put back. False, and nothing done, when they are as the session last copied them.
+    bool followUnderlay();
 
     // Applies the result with the Final quality as one undo step; the session is spent afterwards. NoChange when nothing moved.
     EditResult<> commit();
@@ -114,6 +119,7 @@ public:
 private:
     TransformSession(Document& doc, LayerId id, Kind kind, TransformMode mode, const MarqueeOptions& options);
     void begin();
+    void copyTree();
     void changed();
     void refreshCpu(bool dragQuality);
     QPointF centre() const;
@@ -146,6 +152,7 @@ private:
     std::optional<SelectionMask> m_selection;
 
     LayerStack m_layers;
+    quint64 m_underlayKey = 0;  // the Document::underlayKey() m_layers was copied with
     Projection m_projection;
     QRect m_dirty;
     QRect m_lastArea;
@@ -157,6 +164,9 @@ private:
     std::optional<FloatingPreview> m_floating;
 
     bool m_dragging = false;
+    // While a handle is dragged the canvas counts as busy, so previews wait for the drag's end (canvas_idle). Only the drag: a
+    // session left open would hold back every canvas's previews and the frame store's packing.
+    std::optional<canvas_idle::Hold> m_dragBusy;
     Handle m_handle = Handle::None;
     QPointF m_dragStart;
     transform::Quad m_dragQuad;

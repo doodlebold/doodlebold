@@ -56,7 +56,7 @@ TEST(LayerCommands, TransferEmptiesTheLayerButKeepsIt) {
     EXPECT_EQ(p.doc.transferDown(p.l2).error(), EditError::NoChange) << "nothing left to transfer";
 }
 
-TEST(LayerCommands, MergeVisibleMakesANewTopLayerAndKeepsHiddenOnes) {
+TEST(LayerCommands, MergeVisibleKeepsHidden) {
     Probe p;
     const QImage before = p.doc.projection().copy();
     const auto merged = p.doc.mergeVisible();
@@ -75,7 +75,7 @@ TEST(LayerCommands, FlattenLeavesOneLayer) {
     EXPECT_EQ(p.doc.projection(), before);
 }
 
-TEST(LayerCommands, ReverseCanvasMirrorsLayersMasksAndSelection) {
+TEST(LayerCommands, ReverseMirrorsAll) {
     Probe p;
     must(p.doc.addLayerMask(p.l1));
     must(p.doc.setSelection(selection::rectangle(p.doc.size(), QRectF(0, 0, 30, 150), false)));
@@ -92,7 +92,7 @@ TEST(LayerCommands, ReverseCanvasMirrorsLayersMasksAndSelection) {
     EXPECT_EQ(p.doc.layer(p.l2)->pixels.contentBounds(true), QRect(20, 65, 160, 20).translated(0, 150 - 65 - 20 - 65));
 }
 
-TEST(LayerCommands, CopyBySelectionBoundsTakesTheWholeRectangle) {
+TEST(LayerCommands, BoundsCopyTakesRect) {
     Document doc(QSize(100, 100), Qt::white);
     must(doc.fillLayer(doc.currentLayerId(), Qt::red));
     QPolygonF circle;
@@ -109,7 +109,7 @@ TEST(LayerCommands, CopyBySelectionBoundsTakesTheWholeRectangle) {
     EXPECT_FALSE(doc.copyBounds(doc.currentLayerId())) << "needs a selection";
 }
 
-TEST(LayerCommands, TrimCanvasCropsToTheSelectionAndKeepsIt) {
+TEST(LayerCommands, TrimCropsToSelection) {
     Probe p;
     const auto colourAt = [&](int x, int y) { return p.doc.layer(p.l2)->pixels.pixel(x, y); };
     const auto before = colourAt(60, 70);
@@ -131,7 +131,7 @@ TEST(LayerCommands, TrimCanvasCropsToTheSelectionAndKeepsIt) {
     EXPECT_FALSE(p.doc.trimCanvas()) << "needs a selection";
 }
 
-TEST(LayerCommands, RotateCanvasTurnsEverythingAndSwapsTheSides) {
+TEST(LayerCommands, RotateSwapsSides) {
     Probe p;
     const QImage before = p.doc.projection().copy();
     must(p.doc.rotateCanvas(true));

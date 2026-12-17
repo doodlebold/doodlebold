@@ -10,6 +10,8 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QPainter>
+#include <QPushButton>
+#include <QStyle>
 #include <QVBoxLayout>
 
 namespace doodlebold::components {
@@ -86,6 +88,14 @@ std::optional<double> parseNumber(const QString& text) {
 void toolButton(QAbstractButton* button) {
     button->setFixedSize(Theme::compact::kControlMd, Theme::compact::kControlMd);
     button->setIconSize(QSize(Theme::kIconMd, Theme::kIconMd));
+}
+
+void destructiveButton(QPushButton* button) {
+    button->setProperty("role", QStringLiteral("destructive"));
+    button->setAutoDefault(false);
+    button->setDefault(false);
+    button->style()->unpolish(button);  // the style sheet's rule for the role, though the button was styled before it had it
+    button->style()->polish(button);
 }
 
 QString tipHtml(const QString& name, const QString& keys, const QString& explanation) {

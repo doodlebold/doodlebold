@@ -65,7 +65,7 @@ constexpr float kLeastBlotConeReach = 1e-3f;
 // Exactly there, which side a stamp falls on is decided by rounding: blotShape's square root, division and three subtractions (the
 // cone, the picture's eat, the window's foot) against the sure test's two subtractions, an addition, a multiplication and a square,
 // each within half a float's step. Over random maps, radii, pixels, windows and Shapes the two lines came at most 1.5e-7 of the reach
-// apart (BlotMaps.AStampSettledAsSureHasExactlyTheMarkBlotShapeGives, at margin 0). The margin must be well over that, or a stamp
+// apart (BlotMaps.SureStampMatchesShape, at margin 0). The margin must be well over that, or a stamp
 // within rounding of a line is settled on the wrong side of it: at 0 that test fails and the saved case settings/marker-600px-blots
 // changes; at -1/500 and -1/50 both saved Marker blot-map cases do. 1/4096, about 2.4e-4, is some 1,600 times the rounding found. A
 // larger margin changes no pixel, only sends more stamps through blotShape; no other value was tried.

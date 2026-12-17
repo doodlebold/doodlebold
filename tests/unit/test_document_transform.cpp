@@ -24,7 +24,7 @@ int alphaAt(const Document& doc, int x, int y) {
 
 }
 
-TEST(DocumentTransform, TransformBoundsAreTheSelectionOrTheContent) {
+TEST(DocumentTransform, BoundsAreSelectionOrContent) {
     Document doc(kCanvas, Qt::white);
     EXPECT_TRUE(doc.transformBounds(doc.currentLayerId()).isEmpty());
     redSquare(doc);
@@ -50,7 +50,7 @@ TEST(DocumentTransform, WholeLayerResizeIsOneUndoStep) {
     EXPECT_EQ(alphaAt(doc, 140, 90), kOne);
 }
 
-TEST(DocumentTransform, IdentityAndDegenerateTransformsAreRefused) {
+TEST(DocumentTransform, DegenerateIsRefused) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     const LayerId id = doc.currentLayerId();
@@ -64,7 +64,7 @@ TEST(DocumentTransform, IdentityAndDegenerateTransformsAreRefused) {
     EXPECT_FALSE(doc.currentLayer()->pixels.isEmpty());
 }
 
-TEST(DocumentTransform, EmptyFoldersAndLockedLayersAreRefused) {
+TEST(DocumentTransform, EmptyAndLockedRefused) {
     Document doc(kCanvas, Qt::white);
     const LayerId empty = doc.currentLayerId();
     EXPECT_EQ(doc.moveLayerExactly(empty, Turn::FlipHorizontal).error(), EditError::NoChange);
@@ -77,7 +77,7 @@ TEST(DocumentTransform, EmptyFoldersAndLockedLayersAreRefused) {
     EXPECT_EQ(doc.moveLayerExactly(LayerId(999), Turn::FlipHorizontal).error(), EditError::NoSuchLayer);
 }
 
-TEST(DocumentTransform, FlipOfTheWholeLayerIsExactAndUndoable) {
+TEST(DocumentTransform, FlipIsExactAndUndoable) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     doc.paintTarget(doc.currentLayerId()).value()->fill(QRect(20, 20, 10, 10), Qt::blue);
@@ -92,7 +92,7 @@ TEST(DocumentTransform, FlipOfTheWholeLayerIsExactAndUndoable) {
     EXPECT_EQ(doc.currentLayer()->pixels.pixel(22, 22), TiledImage::premultiplied(Qt::blue));
 }
 
-TEST(DocumentTransform, WithASelectionOnlyTheSelectedPartMovesAndTheSelectionFollows) {
+TEST(DocumentTransform, SelectedPartMoves) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(30, 30), QPoint(49, 49))));
@@ -109,7 +109,7 @@ TEST(DocumentTransform, WithASelectionOnlyTheSelectedPartMovesAndTheSelectionFol
     EXPECT_EQ(doc.selection()->bounds(true), QRect(30, 30, 20, 20));
 }
 
-TEST(DocumentTransform, ResizingASelectionResizesItsPixelsAndItsMask) {
+TEST(DocumentTransform, ResizeScalesPixelsAndMask) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(30, 30), QPoint(49, 49))));
@@ -120,7 +120,7 @@ TEST(DocumentTransform, ResizingASelectionResizesItsPixelsAndItsMask) {
     EXPECT_EQ(alphaAt(doc, 40, 40), 0);
 }
 
-TEST(DocumentTransform, MovingAnOutOfCanvasSelectionDeselects) {
+TEST(DocumentTransform, OffCanvasMoveDeselects) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(30, 30), QPoint(49, 49))));
@@ -129,7 +129,7 @@ TEST(DocumentTransform, MovingAnOutOfCanvasSelectionDeselects) {
     EXPECT_EQ(alphaAt(doc, 40, 40), 0);
 }
 
-TEST(DocumentClipboard, CopyGivesAStraightPictureWithItsPosition) {
+TEST(DocumentClipboard, CopyIsStraightWithPosition) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     doc.paintTarget(doc.currentLayerId()).value()->fill(QRect(60, 20, 10, 10), QColor(0, 0, 255, 128));
@@ -161,7 +161,7 @@ TEST(DocumentClipboard, CopyAlsoGivesThePictureOverWhite) {
     EXPECT_EQ(half.blue(), 255);
 }
 
-TEST(DocumentClipboard, CopyTakesOnlyTheSelectedPartWeightedByCoverage) {
+TEST(DocumentClipboard, CopyWeighsByCoverage) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(30, 30), QPoint(49, 39))));
@@ -173,7 +173,7 @@ TEST(DocumentClipboard, CopyTakesOnlyTheSelectedPartWeightedByCoverage) {
     EXPECT_EQ(doc.copy(doc.currentLayerId()).error(), EditError::NoChange);
 }
 
-TEST(DocumentClipboard, CutThenPasteRoundTripsOpaquePixelsAtTheSamePlace) {
+TEST(DocumentClipboard, CutPasteRoundTrips) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     const TiledImage before = doc.currentLayer()->pixels;
@@ -209,7 +209,7 @@ TEST(DocumentClipboard, CutThenPasteRoundTripsOpaquePixelsAtTheSamePlace) {
     EXPECT_EQ(alphaAt(doc, 40, 40), kOne);
 }
 
-TEST(DocumentClipboard, PasteWithoutDeselectingKeepsTheSelection) {
+TEST(DocumentClipboard, PasteKeepKeepsSelection) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(30, 30), QPoint(49, 49))));
@@ -219,7 +219,7 @@ TEST(DocumentClipboard, PasteWithoutDeselectingKeepsTheSelection) {
     EXPECT_TRUE(doc.selection().has_value());
 }
 
-TEST(DocumentClipboard, ExternalPicturesAreCentredAndClippedToTheCanvas) {
+TEST(DocumentClipboard, ForeignPictureIsCentred) {
     Document doc(kCanvas, Qt::white);
     QImage picture(60, 40, QImage::Format_ARGB32);
     picture.fill(QColor(10, 200, 30, 255));
@@ -236,7 +236,7 @@ TEST(DocumentClipboard, ExternalPicturesAreCentredAndClippedToTheCanvas) {
     EXPECT_EQ(doc.paste(ClipboardImage{}).error(), EditError::NoChange);
 }
 
-TEST(DocumentClipboard, SemiTransparentPixelsSurviveTheEightBitBoundaryWithinOneLevel) {
+TEST(DocumentClipboard, SemiClearSurvives8Bit) {
     Document doc(kCanvas, Qt::white);
     doc.paintTarget(doc.currentLayerId()).value()->fill(QRect(10, 10, 20, 20), QColor(120, 200, 40, 90));
     const TiledImage before = doc.currentLayer()->pixels;
@@ -248,7 +248,7 @@ TEST(DocumentClipboard, SemiTransparentPixelsSurviveTheEightBitBoundaryWithinOne
         EXPECT_NEAR(a[c], b[c], kOne / 255) << c;
 }
 
-TEST(DocumentClipboard, CutFromALockedLayerIsRefusedAndKeepsThePixels) {
+TEST(DocumentClipboard, LockedCutIsRefused) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     LayerProps p = doc.currentLayer()->props;

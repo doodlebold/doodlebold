@@ -130,7 +130,7 @@ void expectSameRecording(const Timelapse& a, const Timelapse& b) {
 
 }
 
-TEST(TimelapseCodec, TilesOfAnySizeRoundTripAndOneColourCostsThreeBytes) {
+TEST(TimelapseCodec, TilesRoundTrip) {
     std::mt19937 rng(7);
     for (const QSize s : {QSize(64, 64), QSize(64, 5), QSize(3, 64), QSize(1, 1), QSize(37, 11)}) {
         QImage img(s, QImage::Format_RGBA8888_Premultiplied);
@@ -177,7 +177,7 @@ TEST(TimelapsePlan, FrameCountsOfTheTwoLengths) {
     EXPECT_EQ(kTimelapseFps, 30);
 }
 
-TEST(TimelapsePlan, SizeIsFittedWithin1920By1080NeverUpscaledAndEven) {
+TEST(TimelapsePlan, SizeFitsWithin1080p) {
     EXPECT_EQ(fitTimelapseSize(QSize(2000, 2000)), QSize(1080, 1080));
     EXPECT_EQ(fitTimelapseSize(QSize(3000, 2000)), QSize(1620, 1080));
     EXPECT_EQ(fitTimelapseSize(QSize(4000, 1000)), QSize(1920, 480));
@@ -188,7 +188,7 @@ TEST(TimelapsePlan, SizeIsFittedWithin1920By1080NeverUpscaledAndEven) {
     EXPECT_EQ(fitTimelapseSize(QSize(600, 600), QSize(300, 300)), QSize(300, 300));
 }
 
-TEST(TimelapsePlan, ResamplingKeepsTheEndsAndHoldsStepsEvenly) {
+TEST(TimelapsePlan, ResamplingKeepsEnds) {
     const std::vector<int> path = {0, 4, 7, 9};
     const auto frames = resampleTimelapse(path, 12);
     ASSERT_EQ(frames.size(), 12u);
@@ -248,7 +248,7 @@ TEST(TimelapsePlan, ThePlanOfAnExportFollowsTheChoices) {
     EXPECT_TRUE(planTimelapse(Timelapse{}, options).frames.empty());
 }
 
-TEST(TimelapsePlan, FramesAreFittedAndOtherShapesAreCentredOnBlack) {
+TEST(TimelapsePlan, OtherShapesCentredOnBlack) {
     QImage picture(400, 200, QImage::Format_RGBA8888);
     picture.fill(Qt::red);
     EXPECT_EQ(timelapseFrame(picture, QSize(200, 100)).size(), QSize(200, 100));
@@ -338,7 +338,7 @@ TEST(TimelapsePath, ADeepUndoThenAnEditDropsWholeBranch) {
     EXPECT_EQ(t.path(true), (std::vector<int>{0, 1, 2, 7}));
 }
 
-TEST(TimelapsePath, AfterTheFileWasOpenedAgainEarlierStepsAreFinal) {
+TEST(TimelapsePath, ReopenedStepsAreFinal) {
     const Timelapse t = sequence({Kind::First, Kind::Edit, Kind::Edit, Kind::Undo, Kind::Edit, Kind::Edit, Kind::Undo}, {4});
     EXPECT_EQ(t.path(true), (std::vector<int>{0, 1, 4}));
 }
@@ -348,7 +348,7 @@ TEST(TimelapsePath, AFirstPictureAloneIsOneState) {
     EXPECT_TRUE(Timelapse{}.path(true).empty());
 }
 
-TEST(TimelapsePath, AStrokesFramesComeWithItsStepAndGoWithIt) {
+TEST(TimelapsePath, FramesFollowTheirStep) {
     const Timelapse t = sequence({Kind::First, Kind::Partial, Kind::Partial, Kind::Edit, Kind::Partial, Kind::Partial, Kind::Partial,
                                   Kind::Edit, Kind::Undo, Kind::Partial, Kind::Partial, Kind::Edit},
                                  {}, {1, 4, 9});
@@ -359,12 +359,12 @@ TEST(TimelapsePath, AStrokesFramesComeWithItsStepAndGoWithIt) {
     EXPECT_EQ(t.frameCount(), 12);
 }
 
-TEST(TimelapsePath, AStrokeUndoneAndRedoneKeepsAllItsFramesOnce) {
+TEST(TimelapsePath, RedoKeepsFramesOnce) {
     const Timelapse t = sequence({Kind::First, Kind::Partial, Kind::Partial, Kind::Edit, Kind::Undo, Kind::Redo}, {}, {1});
     EXPECT_EQ(t.path(true), (std::vector<int>{0, 1, 2, 3}));
 }
 
-TEST(TimelapsePath, FramesOfAStrokeThatNeverBecameAStepAreNotShown) {
+TEST(TimelapsePath, StepLessFramesHidden) {
     const Timelapse t =
         sequence({Kind::First, Kind::Partial, Kind::Partial, Kind::Partial, Kind::Partial, Kind::Edit, Kind::Partial}, {}, {1, 3, 6});
     EXPECT_EQ(t.path(true), (std::vector<int>{0, 3, 4, 5}));
@@ -392,7 +392,7 @@ TEST(TimelapseRecording, AStrokeIsRecordedAsFramesAndItsStep) {
     EXPECT_EQ(recording->path(true), (std::vector<int>{0, 1, 2, 3, 4, 5}));
 }
 
-TEST(TimelapseRecording, TheStepAtPenLiftStoresWhatTheLastFrameMissed) {
+TEST(TimelapseRecording, LiftStepFillsTheGap) {
     Document doc(QSize(200, 150), Qt::white);
     doc.startRecording();
     {
@@ -419,7 +419,7 @@ TEST(TimelapseRecording, TheStepAtPenLiftStoresWhatTheLastFrameMissed) {
 // Zoomed out (at about 41 %, view level 1), a stroke shows as the view's reduced blocks and its layer's tiles
 // wait for the stroke's end. Its frames are those blocks enlarged: the stroke grows frame by frame, a little soft, and the
 // step at pen lift stores it exactly (before, the frames found nothing changed and the stroke appeared whole).
-TEST(TimelapseRecording, ZoomedOutAStrokesFramesAreTheViewsPictureEnlarged) {
+TEST(TimelapseRecording, ZoomedOutFramesEnlarged) {
     for (const int level : {1, 2}) {
         Document doc(QSize(640, 256), Qt::white);
         doc.startRecording();
@@ -474,7 +474,7 @@ TEST(TimelapseRecording, ZoomedOutAStrokesFramesAreTheViewsPictureEnlarged) {
     }
 }
 
-TEST(TimelapseRecording, UndoingAStrokeLeavesOutAllItsFramesAndRedoBringsThemBack) {
+TEST(TimelapseRecording, UndoDropsStrokeFrames) {
     Document doc(QSize(200, 150), Qt::white);
     doc.startRecording();
     paintFramed(doc, 30, 3, nullptr);                // frames 1 2 3, step 4
@@ -495,7 +495,7 @@ TEST(TimelapseRecording, UndoingAStrokeLeavesOutAllItsFramesAndRedoBringsThemBac
     EXPECT_EQ(recording->stepCount(), 6);
 }
 
-TEST(TimelapseRecording, ACancelledStrokeKeepsNoFramesAndTheNextStepRestoresItsTiles) {
+TEST(TimelapseRecording, CancelledStrokeKeepsNone) {
     Document doc(QSize(200, 150), Qt::white);
     doc.startRecording();
     paintFramed(doc, 30, 2, nullptr);  // frames 1 2, step 3
@@ -518,7 +518,7 @@ TEST(TimelapseRecording, ACancelledStrokeKeepsNoFramesAndTheNextStepRestoresItsT
     EXPECT_EQ(doc.timelapse()->frameCount(), 7);
 }
 
-TEST(TimelapseRecording, NothingIsFramedWhilePausedOrWithoutARecording) {
+TEST(TimelapseRecording, PausedFramesNothing) {
     Document plain(QSize(100, 100), Qt::white);
     paintFramed(plain, 30, 2, nullptr);
     EXPECT_EQ(plain.timelapse(), nullptr);
@@ -561,7 +561,7 @@ TEST(TimelapseRecording, AStrokeUndoAndRedoAreSteps) {
     EXPECT_EQ(recording->path(true), (std::vector<int>{0, 1, 4}));
 }
 
-TEST(TimelapseRecording, OnlyActionsThatChangeThePictureMakeSteps) {
+TEST(TimelapseRecording, OnlyChangesMakeSteps) {
     Document doc(QSize(100, 100), Qt::white);
     doc.startRecording();
     ASSERT_TRUE(doc.selectAll());
@@ -578,7 +578,7 @@ TEST(TimelapseRecording, OnlyActionsThatChangeThePictureMakeSteps) {
     EXPECT_EQ(kindsOf(*recording), (std::vector<Kind>{Kind::First, Kind::Edit, Kind::Undo}));
 }
 
-TEST(TimelapseRecording, ACancelledStrokeAndAnUnchangedPictureMakeNoStep) {
+TEST(TimelapseRecording, NoOpMakesNoStep) {
     Document doc(QSize(100, 100), Qt::white);
     doc.startRecording();
     {
@@ -598,7 +598,7 @@ TEST(TimelapseRecording, ACancelledStrokeAndAnUnchangedPictureMakeNoStep) {
     EXPECT_EQ(doc.timelapse()->steps[2]->tiles.size(), 1u);
 }
 
-TEST(TimelapseRecording, ChangingTheCanvasSizeStoresTheWholeNewPicture) {
+TEST(TimelapseRecording, ResizeStoresWholePicture) {
     Document doc(QSize(130, 70), Qt::white);
     doc.startRecording();
     paintLine(doc, 30, Qt::red, 5, 100, 10);
@@ -623,7 +623,7 @@ TEST(TimelapseRecording, ChangingTheCanvasSizeStoresTheWholeNewPicture) {
     EXPECT_EQ(replay.sizeAt(2), QSize(70, 130));
 }
 
-TEST(TimelapseRecording, PausingStopsStepsAndResumingStoresWhatChangedMeanwhile) {
+TEST(TimelapseRecording, ResumeStoresTheGap) {
     Document doc(QSize(200, 100), Qt::white);
     doc.startRecording();
     paintLine(doc, 20);
@@ -641,7 +641,7 @@ TEST(TimelapseRecording, PausingStopsStepsAndResumingStoresWhatChangedMeanwhile)
     EXPECT_NE(shownAt(replay, 1), doc.projection());
 }
 
-TEST(TimelapseRecording, DeletingDropsItAndANewCanvasWithoutOneHasNoTimelapse) {
+TEST(TimelapseRecording, DeletingDropsIt) {
     Document doc(QSize(100, 100), Qt::white);
     EXPECT_FALSE(doc.isRecording());
     EXPECT_EQ(doc.timelapse(), nullptr);
@@ -658,7 +658,7 @@ TEST(TimelapseRecording, DeletingDropsItAndANewCanvasWithoutOneHasNoTimelapse) {
     EXPECT_EQ(doc.recordedSteps(), 0);
 }
 
-TEST(TimelapseRecording, PaintingTimeIsCountedBetweenStepsWithLongPausesCutShort) {
+TEST(TimelapseRecording, PaintingTimeCapsPauses) {
     LayerStack layers(QSize(64, 64));
     layers.insert(layers.makeRaster(QStringLiteral("L")), kNoLayer, -1);
     TimelapseRecorder recorder(layers, CanvasBackground::fromPaper(Qt::white));
@@ -679,7 +679,7 @@ TEST(TimelapseRecording, PaintingTimeIsCountedBetweenStepsWithLongPausesCutShort
     EXPECT_EQ(recorder.snapshot().paintedMs(), 4000 + TimelapseRecorder::kIdleCapMs);
 }
 
-TEST(TimelapseRecording, TheSizeGrowsWithWhatIsPaintedAndIsKnownWithoutWaiting) {
+TEST(TimelapseRecording, SizeGrowsAndIsKnown) {
     Document doc(QSize(256, 256), Qt::white);
     doc.startRecording();
     for (int i = 0; i < 5; ++i)
@@ -714,7 +714,7 @@ TEST(TimelapseFile, ARecordingRoundTrips) {
 // Paused, a canvas resize (Trim, or a turn of a canvas that isn't square) stores no step of the new size: pause records nothing.
 // A recording whose last step isn't the canvas's size was then taken for another picture's and lost as the file opened. A paused
 // one is kept, and its first step on resuming holds the whole picture at the new size.
-TEST(TimelapseFile, ARecordingPausedAcrossACanvasResizeIsKept) {
+TEST(TimelapseFile, PausedResizeIsKept) {
     Document doc(QSize(200, 150), Qt::white);
     doc.startRecording();
     paintLine(doc, 40);
@@ -760,7 +760,7 @@ TEST(TimelapseFile, FramesOfStrokesRoundTrip) {
     EXPECT_EQ(again.timelapse()->path(true).size(), 5u + 3u);
 }
 
-TEST(TimelapseFile, AStrokeStartOnAStepThatIsNotAFrameIsDamage) {
+TEST(TimelapseFile, BadStrokeStartIsDamage) {
     Document doc(QSize(100, 100), Qt::white);
     doc.startRecording();
     paintLine(doc, 40);
@@ -773,7 +773,7 @@ TEST(TimelapseFile, AStrokeStartOnAStepThatIsNotAFrameIsDamage) {
     EXPECT_FALSE(parse(saved(c)).ok());
 }
 
-TEST(TimelapseFile, FilesWithoutARecordingOpenWithoutOne) {
+TEST(TimelapseFile, NoRecordingOpensWithout) {
     Document doc(QSize(100, 100), Qt::white);
     paintLine(doc, 40);
     const QByteArray file = saved(doc.content());
@@ -784,7 +784,7 @@ TEST(TimelapseFile, FilesWithoutARecordingOpenWithoutOne) {
     EXPECT_FALSE(reopened.isRecording());
 }
 
-TEST(TimelapseFile, AReopenedFileKeepsRecordingAndAppends) {
+TEST(TimelapseFile, ReopenedFileAppends) {
     QByteArray file;
     std::vector<QImage> pictures;
     {
@@ -819,7 +819,7 @@ TEST(TimelapseFile, AReopenedFileKeepsRecordingAndAppends) {
     expectSameRecording(*recording, *again.value().content.timelapse);
 }
 
-TEST(TimelapseFile, ARecordingOfAnotherPictureIsLeftOutWithANote) {
+TEST(TimelapseFile, ForeignRecordingSkipped) {
     Document doc(QSize(100, 100), Qt::white);
     doc.startRecording();
     paintLine(doc, 40);
@@ -834,7 +834,7 @@ TEST(TimelapseFile, ARecordingOfAnotherPictureIsLeftOutWithANote) {
     EXPECT_FALSE(loaded.value().notes.isEmpty());
 }
 
-TEST(TimelapseFile, TruncatedAndDamagedRecordingsAreErrorsNotCrashes) {
+TEST(TimelapseFile, DamagedRecordingIsError) {
     Document doc(QSize(100, 100), Qt::white);
     doc.startRecording();
     paintLine(doc, 40);

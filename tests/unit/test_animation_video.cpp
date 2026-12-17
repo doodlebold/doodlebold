@@ -6,8 +6,11 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QtEndian>
 
 #include <gtest/gtest.h>
+
+#include <optional>
 
 using namespace doodlebold;
 
@@ -65,7 +68,7 @@ TEST(AnimationVideo, FractionalRatesBecomeFractions) {
     EXPECT_EQ(frameRateOf(23.976), (FrameRate{2997, 125}));
 }
 
-TEST(AnimationVideo, SoundClipsAreDelayedToTheirBeatsAndMixed) {
+TEST(AnimationVideo, SoundsMixAtTheirBeats) {
     QTemporaryDir dir;
     SoundClip a;
     a.id = 1;
@@ -104,7 +107,236 @@ TEST(AnimationVideo, PicturesAreFittedIntoTheCanvas) {
     EXPECT_TRUE(videoExtractArguments(v, QSize(2000, 1125), QStringLiteral("/cache/x")).last().endsWith(QStringLiteral("%06d.png")));
 }
 
-TEST(AnimationVideo, AnExportedAnimationComesBackAsAVideoUnderTheFrames) {
+// Add Video's smaller size and lower rate: the pictures read at a share of the size fitted into the canvas, and every 2nd or 3rd
+// of the pictures at the timeline's rate, counted so the last covers the beats that are left.
+TEST(AnimationVideo, ReadsAtSizeAndStep) {
+    VideoReference v;
+    v.path = QStringLiteral("/v/walk.mp4");
+    v.sourceSize = QSize(1920, 1080);
+    const QSize canvas(2000, 1125);
+    EXPECT_EQ(pictureSize(v, canvas), QSize(2000, 1125));
+    v.scale = 75;
+    EXPECT_EQ(pictureSize(v, canvas), QSize(1500, 844));
+    v.scale = 50;
+    EXPECT_EQ(pictureSize(v, canvas), QSize(1000, 563));
+    v.seconds = 2.1;
+    v.fps = 12;
+    EXPECT_EQ(v.beatCount(), 25);
+    EXPECT_EQ(v.pictureCount(), 25);
+    v.step = 2;
+    EXPECT_EQ(v.pictureCount(), 13);
+    v.step = 3;
+    EXPECT_EQ(v.pictureCount(), 9);
+    EXPECT_EQ(v.beatCount(), 25);  // the timeline keeps its beats
+    EXPECT_TRUE(videoExtractArguments(v, canvas, QStringLiteral("/cache/x"))
+                    .contains(QStringLiteral("fps=12.000000,select='not(mod(n\\,3))',setpts=N/(12.000000/3*TB),fps=12.000000/3,"
+                                             "scale=1000:563:flags=bicubic")));
+}
+
+namespace {
+
+VideoReference patternAt12(const QString& file, int step, int scale) {
+    VideoReference v;
+    v.path = file;
+    v.sourceSize = QSize(64, 48);
+    v.sourceFps = 30;
+    v.seconds = 2.1;
+    v.fps = 12;
+    v.step = step;
+    v.scale = scale;
+    v.lossless = true;  // PNG, so pictures can be compared to the bit
+    return v;
+}
+
+}
+
+TEST(AnimationVideo, ThirdsAndHalfSize) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const auto file = test::movingPatternVideo(*tools, dir.path());
+    ASSERT_TRUE(file);
+    const QString cache = dir.filePath(QStringLiteral("cache"));
+    VideoFrames every(patternAt12(*file, 1, VideoReference::kFullScale), QSize(64, 48), cache);
+    VideoFrames third(patternAt12(*file, 3, VideoReference::kFullScale), QSize(64, 48), cache);
+    VideoFrames half(patternAt12(*file, 1, 50), QSize(64, 48), cache);
+    EXPECT_NE(every.folder(), third.folder());
+    EXPECT_NE(every.folder(), half.folder());
+    for (VideoFrames* frames : {&every, &third, &half})
+        ASSERT_TRUE(frames->extract(*tools, {}));
+    // FFmpeg wrote as many as are counted: the ninth covers beat 24, the one left after eight of 3.
+    EXPECT_TRUE(QFile::exists(every.picturePath(24)));
+    EXPECT_FALSE(QFile::exists(every.picturePath(25)));
+    EXPECT_TRUE(QFile::exists(third.picturePath(8)));
+    EXPECT_FALSE(QFile::exists(third.picturePath(9)));
+    for (int i = 0; i < 9; ++i)
+        EXPECT_EQ(third.picture(i), every.picture(i * 3)) << "picture " << i;
+    // At half the size: a 32 × 24 picture, scaled up to fill the canvas.
+    EXPECT_EQ(QImage(half.picturePath(0)).size(), QSize(32, 24));
+    EXPECT_EQ(half.picture(0).size(), QSize(64, 48));
+}
+
+// Splice: FFmpeg reads only the part, seeking to its start and reading its length; the whole file is read as before, with neither.
+TEST(AnimationVideo, SpliceReadsItsPart) {
+    VideoReference v = patternAt12(QStringLiteral("/v/walk.mp4"), 1, VideoReference::kFullScale);
+    const QString cache = QStringLiteral("/cache");
+    const QStringList whole = videoExtractArguments(v, QSize(64, 48), cache);
+    EXPECT_FALSE(whole.contains(QStringLiteral("-ss")));
+    EXPECT_FALSE(whole.contains(QStringLiteral("-t")));
+    EXPECT_FALSE(whole.contains(QStringLiteral("-frames:v")));
+    const QString wholeFolder = VideoFrames(v, QSize(64, 48), cache).folder();
+    v.spliced = true;
+    v.start = 0.5;
+    v.seconds = 1.25;
+    const QStringList part = videoExtractArguments(v, QSize(64, 48), cache);
+    const auto at = [&](const QString& arg) { return part.indexOf(arg); };
+    ASSERT_GE(at(QStringLiteral("-ss")), 0);
+    EXPECT_EQ(part[at(QStringLiteral("-ss")) + 1], QStringLiteral("0.500000"));
+    EXPECT_EQ(part[at(QStringLiteral("-t")) + 1], QStringLiteral("1.250000"));  // 15 beats at 12 fps, whole
+    EXPECT_LT(at(QStringLiteral("-t")), at(QStringLiteral("-i")));  // input options: only the part is decoded
+    EXPECT_EQ(v.beatCount(), 15);
+    EXPECT_EQ(part[at(QStringLiteral("-frames:v")) + 1], QStringLiteral("15"));  // the pictures it counts, and no more
+    // Another part's pictures are cached apart; the whole file's folder is as it was.
+    const QString partFolder = VideoFrames(v, QSize(64, 48), cache).folder();
+    EXPECT_NE(partFolder, wholeFolder);
+    v.start = 0.75;
+    EXPECT_NE(VideoFrames(v, QSize(64, 48), cache).folder(), partFolder);
+    EXPECT_FALSE(v.samePictures(patternAt12(QStringLiteral("/v/walk.mp4"), 1, VideoReference::kFullScale)));
+}
+
+// FFmpeg writes as many pictures as a spliced part counts, starts and lengths off the beats and the video's own pictures, every
+// picture and on twos and threes, down to the least part Splice takes (one of the video's pictures); and the part's first picture
+// is the video's at its start.
+TEST(AnimationVideo, ASplicedPartHasThePicturesItCounts) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const auto file = test::movingPatternVideo(*tools, dir.path());
+    ASSERT_TRUE(file);
+    const QString cache = dir.filePath(QStringLiteral("cache"));
+    VideoFrames whole(patternAt12(*file, 1, VideoReference::kFullScale), QSize(64, 48), cache);
+    ASSERT_TRUE(whole.extract(*tools, {}));
+    struct Part {
+        double start, seconds;
+        int step, pictures;
+    };
+    for (const Part& p : {Part{0.5, 1.0, 1, 12}, Part{0.37, 1.13, 1, 13}, Part{0.37, 1.13, 2, 7}, Part{0.71, 0.9, 3, 4},
+                          Part{1.9, 0.2, 1, 2}, Part{1.0, 0.034, 1, 1}, Part{0.0, 1.6, 1, 19}, Part{0.25, 1.85, 1, 22}}) {
+        VideoReference v = patternAt12(*file, p.step, VideoReference::kFullScale);
+        v.spliced = true;
+        v.start = p.start;
+        v.seconds = p.seconds;
+        ASSERT_EQ(v.pictureCount(), p.pictures) << p.start << " + " << p.seconds;
+        VideoFrames part(v, QSize(64, 48), cache);
+        ASSERT_TRUE(part.extract(*tools, {})) << p.start << " + " << p.seconds;
+        EXPECT_TRUE(QFile::exists(part.picturePath(p.pictures - 1))) << p.start << " + " << p.seconds << " / " << p.step;
+        EXPECT_FALSE(QFile::exists(part.picturePath(p.pictures))) << p.start << " + " << p.seconds << " / " << p.step;
+    }
+    // From 0.5 s, beat 6 at 12 a second: the part's pictures are the whole video's from there.
+    VideoReference v = patternAt12(*file, 1, VideoReference::kFullScale);
+    v.spliced = true;
+    v.start = 0.5;
+    v.seconds = 1.0;
+    VideoFrames part(v, QSize(64, 48), cache);
+    for (int i = 0; i < 12; ++i)
+        EXPECT_EQ(part.picture(i), whole.picture(6 + i)) << "picture " << i;
+}
+
+namespace {
+
+// ms: FFmpeg making quietThenLoudVideo's clip, a fraction of a second, as movingPatternVideo's.
+constexpr int kQuietThenLoudTimeoutMs = test::kPatternVideoTimeoutMs;
+
+// A 64 × 48 test pattern, 2.1 s at 30 fps, silent for its first second and a tone after: where its sound starts can be heard.
+std::optional<QString> quietThenLoudVideo(const FfmpegTools& tools, const QString& folder) {
+    const QString file = QDir(folder).filePath(QStringLiteral("quiet-then-loud.mp4"));
+    const ProcessOutput out = runProcess(
+        tools.ffmpeg,
+        {QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y"), QStringLiteral("-f"),
+         QStringLiteral("lavfi"), QStringLiteral("-i"), QStringLiteral("testsrc2=s=64x48:rate=30"), QStringLiteral("-f"),
+         QStringLiteral("lavfi"), QStringLiteral("-i"), QStringLiteral("aevalsrc=exprs='if(lt(t,1),0,0.8*sin(2*PI*440*t))':s=48000"),
+         QStringLiteral("-t"), QStringLiteral("2.1"), QStringLiteral("-pix_fmt"), QStringLiteral("yuv420p"), file},
+        kQuietThenLoudTimeoutMs);
+    return out.succeeded() ? std::optional(file) : std::nullopt;
+}
+
+// A WAV file's samples: the bytes of its "data" chunk.
+QByteArray wavSamples(const QByteArray& wav) {
+    const qsizetype at = wav.indexOf("data");
+    if (at < 0)
+        return {};
+    const quint32 size = qFromLittleEndian<quint32>(wav.constData() + at + 4);
+    return wav.mid(at + 8, size);
+}
+
+}
+
+// The sound kept from a spliced video is cut to the same part: its length, starting where the part does.
+TEST(AnimationVideo, ASplicedVideosSoundIsCutToThePart) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const auto file = quietThenLoudVideo(*tools, dir.path());
+    ASSERT_TRUE(file);
+    constexpr int kStereoRate = 48000 * 2;  // samples a second, both channels: extractVideoSound's 48 kHz stereo
+    constexpr double kLengthWithin = 0.03;  // s: AAC's frames of 1024 samples, about 21 ms, round a cut length
+    // Peaks, of 255: the silence's are 0, the tone's 0.8 of full scale 204, read back from AAC at 144 to 210.
+    constexpr int kQuiet = 10;
+    constexpr int kLoud = 100;
+    const auto soundOf = [&](bool spliced, double start, double seconds) {
+        VideoReference v;
+        v.path = *file;
+        v.spliced = spliced;
+        v.start = start;
+        v.seconds = seconds;
+        const auto sound = extractVideoSound(*tools, v);
+        return sound ? wavSamples(sound.value()) : QByteArray();
+    };
+    const auto lengthOf = [&](const QByteArray& samples) { return double(samples.size()) / 2 / kStereoRate; };
+    const QByteArray whole = soundOf(false, 0, 0);
+    EXPECT_NEAR(lengthOf(whole), 2.1, kLengthWithin);
+    const SoundPeaks wholePeaks = peaksOf(whole, kStereoRate);
+    EXPECT_LT(wholePeaks.loudest(0.0, 0.9), kQuiet);
+    EXPECT_GT(wholePeaks.loudest(1.1, 2.0), kLoud);
+    // From 0.5 s for 1 s: quiet for its first half, loud for its second.
+    const QByteArray part = soundOf(true, 0.5, 1.0);
+    EXPECT_NEAR(lengthOf(part), 1.0, kLengthWithin);
+    const SoundPeaks partPeaks = peaksOf(part, kStereoRate);
+    EXPECT_LT(partPeaks.loudest(0.0, 0.4), kQuiet);
+    EXPECT_GT(partPeaks.loudest(0.6, 0.95), kLoud);
+    // From 1.2 s: loud from its start.
+    const QByteArray loud = soundOf(true, 1.2, 0.5);
+    EXPECT_NEAR(lengthOf(loud), 0.5, kLengthWithin);
+    EXPECT_GT(peaksOf(loud, kStereoRate).loudest(0.0, 0.05), kLoud);
+}
+
+TEST(AnimationVideo, EstimateUsesItsPictures) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const auto file = test::movingPatternVideo(*tools, dir.path());
+    ASSERT_TRUE(file);
+    const auto costs = estimateFrameCosts(*tools, patternAt12(*file, 1, VideoReference::kFullScale), QSize(64, 48), {100, 50});
+    ASSERT_TRUE(costs) << costs.error().toStdString();
+    for (const std::vector<FrameCost>* cache : {&costs.value().jpeg, &costs.value().lossless}) {
+        ASSERT_EQ(cache->size(), 2u);
+        for (const FrameCost& c : *cache) {
+            EXPECT_GT(c.storeBytes, 0);
+            EXPECT_GT(c.fileBytes, 0);
+        }
+        // Each scale packs its own picture. (Whether the half-size one is the smaller isn't asked here: on a 64 × 48 test
+        // pattern, one tile, it needn't be; on 1080p video it is, by 21 to 58 % in the file.)
+        EXPECT_NE((*cache)[1].fileBytes, (*cache)[0].fileBytes);
+    }
+    EXPECT_NE(costs.value().jpeg[0].fileBytes, costs.value().lossless[0].fileBytes);  // the JPEG's and the PNG's pictures
+    EXPECT_FALSE(estimateFrameCosts(*tools, patternAt12(dir.filePath(QStringLiteral("none.mp4")), 1, 100), QSize(64, 48), {100}));
+}
+
+TEST(AnimationVideo, ExportComesBackAsVideo) {
     const auto& tools = test::systemFfmpeg();
     if (!tools)
         GTEST_SKIP() << "no FFmpeg on this machine";
@@ -151,12 +383,12 @@ TEST(AnimationVideo, AnExportedAnimationComesBackAsAVideoUnderTheFrames) {
     EXPECT_GT(qBlue(last.pixel(64, 48)), 150);
     EXPECT_TRUE(frames.picture(50).isNull());
 
-    const auto sound = extractVideoSound(*tools, settings.output);
+    const auto sound = extractVideoSound(*tools, v);
     ASSERT_TRUE(sound) << sound.error().toStdString();
     EXPECT_TRUE(sound.value().startsWith("RIFF"));
 }
 
-TEST(AnimationVideo, AWaveformIsTheLoudestSampleOfEachHundredthOfASecond) {
+TEST(AnimationVideo, WaveformTakesPeaks) {
     // A quiet tenth of a second, then a loud one, at 8 kHz.
     QByteArray samples;
     for (int i = 0; i < 1600; ++i) {

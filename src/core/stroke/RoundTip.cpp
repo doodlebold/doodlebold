@@ -111,6 +111,7 @@ StampTip stampTipOf(const RoundTip& tip) {
     stamps.onGrid = tip.mixing.onGrid && tip.mixing.kind == TipMixing::Kind::None;
     stamps.fullAt = tip.fullAt;
     stamps.hard = tip.hard;
+    stamps.wholePixels = tip.wholePixels;
     stamps.form = tip.form;
     stamps.paperPerStamp = tip.paperPerStamp;
     stamps.bristles = tip.bristles;

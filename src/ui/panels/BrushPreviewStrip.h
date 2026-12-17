@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/brush/BrushSettings.h"
+#include "ui/Theme.h"
 
 #include <QColor>
 #include <QImage>
@@ -12,8 +13,15 @@ namespace doodlebold {
 class BrushPreviewStrip : public QWidget {
     Q_OBJECT
 public:
-    static constexpr int kHeight = 64;
+    // The strip's box, px at 100 % (component metrics, at the UI size): its height, and its width asked for and at the least. The
+    // engine paints the stroke for the box it has.
+    static constexpr Theme::Px kHeight{64};          // component metric, described above
+    static constexpr Theme::Px kPreferredWidth{240};  // component metric, described above
+    static constexpr Theme::Px kLeastWidth{60};       // component metric, described above
     static constexpr int kRedrawDelayMs = 30;
+    // The largest a tip shows, as a share of the strip's height, on a strip too low for the largest tip (a 50 px brush on the
+    // strip at a small UI size).
+    static constexpr double kLargestShare = 0.8;
 
     explicit BrushPreviewStrip(QWidget* parent = nullptr);
 
@@ -24,8 +32,8 @@ public:
     int renderCount() const { return m_renderCount; }
     bool redrawPending() const { return m_dirty; }
 
-    QSize sizeHint() const override { return QSize(240, kHeight); }
-    QSize minimumSizeHint() const override { return QSize(60, kHeight); }
+    QSize sizeHint() const override { return QSize(kPreferredWidth, kHeight); }
+    QSize minimumSizeHint() const override { return QSize(kLeastWidth, kHeight); }
 
 protected:
     void paintEvent(QPaintEvent*) override;

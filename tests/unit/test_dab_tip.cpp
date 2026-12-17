@@ -102,7 +102,7 @@ void stroke(TiledImage& layer, const BrushSettings& settings, const QColor& colo
 
 // Shared by all three
 
-TEST(MixingRules, BlendingZeroOnOpaquePaintPaintsPlainBrushColour) {
+TEST(MixingRules, BlendingZeroIsPlain) {
     for (const ToolType type : {ToolType::Brush, ToolType::WaterColor, ToolType::Marker}) {
         TiledImage layer = redBlueField();
         stroke(layer, tool(type, 0, 0, 50), kWhite, 100.0, 800.0);
@@ -138,7 +138,7 @@ TEST(MixingRules, NearlyTransparentPixelsCountAsEmpty) {
 }
 
 // White at Blending 50 and Persistence 100 across opaque red gives a pink a third of the way from red to white, the same on both sides.
-TEST(MixingRules, BlendingFiftyGivesAThirdOfTheBrushColour) {
+TEST(MixingRules, BlendingFiftyGivesAThird) {
     TiledImage layer = redBlueField();
     stroke(layer, tool(ToolType::Brush, 50, 0, 100), kWhite, 100.0, 800.0);
     for (const int x : {300, 650}) {
@@ -148,20 +148,20 @@ TEST(MixingRules, BlendingFiftyGivesAThirdOfTheBrushColour) {
     }
 }
 
-TEST(MixingRules, PersistenceHundredDragsRedWellIntoTheBlue) {
+TEST(MixingRules, Persistence100DragsFar) {
     TiledImage layer = redBlueField();
     stroke(layer, tool(ToolType::Brush, 100, 0, 100), kWhite, 200.0, 850.0);
     EXPECT_GT(straight(layer, 750, 0), 0.8);
     EXPECT_LT(straight(layer, 750, 2), 0.2);
 }
 
-TEST(MixingRules, PersistenceZeroFollowsWhatsUnderAlmostAtOnce) {
+TEST(MixingRules, Persistence0FollowsAtOnce) {
     TiledImage layer = redBlueField();
     stroke(layer, tool(ToolType::Brush, 100, 0, 0), kWhite, 200.0, 850.0);
     EXPECT_GT(straight(layer, kBoundary + 60, 2), 0.8) << "60 px into the blue it's blue";
 }
 
-TEST(MixingRules, DilutionChangesNothingOverOpaquePaint) {
+TEST(MixingRules, DilutionIdleOverOpaque) {
     for (const ToolType type : {ToolType::Brush, ToolType::WaterColor}) {
         TiledImage none = redBlueField();
         stroke(none, tool(type, 50, 0, 50), Qt::green, 100.0, 800.0);
@@ -173,7 +173,7 @@ TEST(MixingRules, DilutionChangesNothingOverOpaquePaint) {
     }
 }
 
-TEST(MixingRules, OverPartlyTransparentPaintDilutionKeepsItsTransparency) {
+TEST(MixingRules, DilutionKeepsTransparency) {
     const auto alphaWith = [](int dilution) {
         TiledImage layer(kArea);
         layer.fill(QColor(255, 0, 0, 128));
@@ -184,14 +184,14 @@ TEST(MixingRules, OverPartlyTransparentPaintDilutionKeepsItsTransparency) {
     EXPECT_NEAR(alphaWith(100), 0.5, 0.05) << "at 100 % it keeps the layer's transparency";
 }
 
-TEST(MixingRules, BelowBlurPressureALightTouchLeavesRedUntouched) {
+TEST(MixingRules, LightTouchLeavesRed) {
     TiledImage layer = redBlueField();
     stroke(layer, tool(ToolType::Brush, 50, 0, 50, 50), kWhite, 100.0, 400.0, 0.3, PointerKind::Pen);
     EXPECT_NEAR(straight(layer, 250, 0), 1.0, 0.01);
     EXPECT_LT(straight(layer, 250, 1), 0.01);
 }
 
-TEST(MixingRules, AboveBlurPressureColourFadesInWithPressure) {
+TEST(MixingRules, ColourFadesInWithPressure) {
     const auto whiteAt = [](double pressure) {
         TiledImage layer = redBlueField();
         stroke(layer, tool(ToolType::Brush, 50, 0, 100, 50), kWhite, 100.0, 400.0, pressure, PointerKind::Pen);
@@ -201,7 +201,7 @@ TEST(MixingRules, AboveBlurPressureColourFadesInWithPressure) {
     EXPECT_LT(whiteAt(0.8), whiteAt(1.0) - 0.03);
 }
 
-TEST(MixingRules, ATransparentColourBlendsTowardTransparentByDilution) {
+TEST(MixingRules, ClearColourBlendsToClear) {
     const auto alphaWith = [](ToolType type, int blending, int dilution) {
         TiledImage layer = redBlueField();
         stroke(layer, tool(type, blending, dilution, 0), QColor(0, 0, 0, 0), 100.0, 400.0);
@@ -214,7 +214,7 @@ TEST(MixingRules, ATransparentColourBlendsTowardTransparentByDilution) {
     EXPECT_GT(alphaWith(ToolType::Marker, 100, 0), 0.95);
 }
 
-TEST(MixingRules, APressureButtonThatsOffLeavesItsSettingAtFullStrength) {
+TEST(MixingRules, OffPressureIsFullStrength) {
     const auto redWith = [](bool follows, double pressure) {
         BrushSettings settings = tool(ToolType::Brush, 100, 0, 0);
         settings.pressureBlending = follows;
@@ -257,7 +257,7 @@ TEST(MixingRules, TheSameStrokeGivesTheSamePixels) {
 
 // The Brush
 
-TEST(BrushRules, ItStartsWithTheRulesValuesAndFullDensityAtAboutSixtyPercentPressure) {
+TEST(BrushRules, StartsWithRuleValues) {
     const BrushSettings brush = defaultSettings(ToolType::Brush);
     EXPECT_EQ(brush.blending, 50);
     EXPECT_EQ(brush.dilution, 0);
@@ -271,7 +271,7 @@ TEST(BrushRules, ItStartsWithTheRulesValuesAndFullDensityAtAboutSixtyPercentPres
 // The Brush: a tap on an empty layer leaves next to nothing, and light pressure lays pale paint, as dense as Density
 // says. Over paint, below Blur Pressure, it only moves what's there. The tap is dots.jsonl's firm one, which wobbles a little, played as
 // the app plays it, at the starting Stabilizer.
-TEST(BrushSpec, ATapOnAnEmptyLayerLeavesNextToNothing) {
+TEST(BrushSpec, TapLeavesNextToNothing) {
     struct Event {
         double dx, dy, pressure;  // px from where it landed
     };
@@ -298,7 +298,7 @@ TEST(BrushSpec, ATapOnAnEmptyLayerLeavesNextToNothing) {
 // A click that never moves leaves one faint, flat stamp, as the reference's does.
 // At 1000 px, Min Size 50 % and pressure on size, density and blending, the mouse's is 74 of 255 across the full size, and a pen's
 // at 0.5 is 18 across that pressure's size.
-TEST(BrushSpec, AClickThatNeverMovesLeavesOneFaintStamp) {
+TEST(BrushSpec, StillClickIsOneStamp) {
     constexpr double kCentre = 600.0;
     constexpr int kSide = 1200;
     BrushSettings settings = defaultSettings(ToolType::Brush);
@@ -326,7 +326,7 @@ TEST(BrushSpec, AClickThatNeverMovesLeavesOneFaintStamp) {
 
 // And the Pencil's, Water Color's and the Marker's, as the reference's (section 5b): the mouse's 74, 58 and 255 across the full size,
 // a pen's at 0.5 8, nothing (at Water Color's Blur Pressure) and 32 across that pressure's size.
-TEST(ClickStamp, ThePencilWaterColorAndMarkerLeaveTheReferencesStamp) {
+TEST(ClickStamp, ToolsMatchReferenceStamp) {
     constexpr double kCentre = 600.0;
     constexpr int kSide = 1200;
     struct Click {
@@ -392,7 +392,7 @@ TEST(ClickStamp, TheEraserTakesAwayWhatThePencilLays) {
 
 // A soft Shape's outline adds up along the path, so where a stroke comes back beside itself its two soft edges add up as
 // overlapping paint does, 1 - (1 - a)^2 for an edge of a alone, where keeping the most gave a and left a crease between them.
-TEST(BrushSpec, ASoftStrokeComingBackBesideItselfAddsUpItsEdges) {
+TEST(BrushSpec, SoftEdgesAddUp) {
     constexpr double kFrom = 200.0, kTo = 1400.0, kTop = 300.0, kApart = 300.0;  // px
     constexpr double kStep = 6.0;  // px between pointer events
     constexpr int kMiddle = 800;
@@ -420,7 +420,7 @@ TEST(BrushSpec, ASoftStrokeComingBackBesideItselfAddsUpItsEdges) {
     EXPECT_GT(paint(true), alone + alone * (1.0 - alone) / 2.0) << "the two edges add up, at least halfway from the most to 1 - (1 - a)^2";
 }
 
-TEST(BrushSpec, LightPressureOnAnEmptyLayerLaysPalePaint) {
+TEST(BrushSpec, LightPressureIsPale) {
     TiledImage layer(kArea);
     stroke(layer, defaultSettings(ToolType::Brush), Qt::blue, 100.0, 800.0, 0.2, PointerKind::Pen);
     EXPECT_NEAR(alphaAt(layer, 450), 0.32, 0.05) << "Density's share at pressure 0.2 and sensitivity 160 %";
@@ -457,20 +457,20 @@ TEST(WaterColorRules, ItSoftensWhatsAlreadyThere) {
     EXPECT_GT(straight(layer, kBoundary + 3, 0), 0.05) << "red has spread across the boundary";
 }
 
-TEST(WaterColorRules, BelowBlurPressureALightTouchOnlyBlurs) {
+TEST(WaterColorRules, LightTouchOnlyBlurs) {
     TiledImage layer = redBlueField();
     stroke(layer, tool(ToolType::WaterColor, 50, 30, 50, 50), kWhite, 380.0, 520.0, 0.3, PointerKind::Pen);
     EXPECT_GT(straight(layer, kBoundary + 3, 0), 0.05) << "blurred";
     EXPECT_LT(straight(layer, kBoundary + 3, 1), 0.01) << "and no white";
 }
 
-TEST(WaterColorRules, OnAnEmptyLayerALightTouchPaintsNothing) {
+TEST(WaterColorRules, LightTouchOnEmptyIsNothing) {
     TiledImage layer(kArea);
     stroke(layer, tool(ToolType::WaterColor, 30, 30, 50, 50), Qt::blue, 100.0, 600.0, 0.3, PointerKind::Pen);
     EXPECT_LT(alphaAt(layer, 350), 0.01);
 }
 
-TEST(WaterColorRules, AtDilutionZeroAStrokeStartingOnEmptyDoesntGoPale) {
+TEST(WaterColorRules, DilutionZeroStaysStrong) {
     TiledImage layer(kArea);
     stroke(layer, tool(ToolType::WaterColor, 30, 0, 50), Qt::blue, 100.0, 600.0);
     EXPECT_GT(alphaAt(layer, 400), 0.95);
@@ -487,7 +487,7 @@ TEST(WaterColorRules, ItStartsAtTheRulesValues) {
 
 // The Marker
 
-TEST(MarkerRules, ItDoesntDarkenWhereAStrokeCrossesItself) {
+TEST(MarkerRules, NoDarkeningAtCrossings) {
     BrushSettings settings = tool(ToolType::Marker, 0, 0, 80);
     settings.density = 50;
     TiledImage layer(kArea);
@@ -521,7 +521,7 @@ TEST(MarkerRules, ItNeverLightensItsOwnPaint) {
     EXPECT_NEAR(alphaAfter(true), alphaAfter(false), 0.005);
 }
 
-TEST(MarkerRules, OnATransparentLayerAStrokeApproachesDensityFromBelow) {
+TEST(MarkerRules, ApproachesDensityFromBelow) {
     for (const int density : {25, 50, 75}) {
         BrushSettings settings = tool(ToolType::Marker, 0, 0, 80);
         settings.density = density;
@@ -545,7 +545,7 @@ TEST(MarkerRules, TheCeilingIsOnOpacityNotColour) {
     EXPECT_NEAR(alphaAt(layer, 250), 1.0, 1e-3);
 }
 
-TEST(MarkerRules, WithDensityPressureALightTouchKeepsTheWholeStrokeLight) {
+TEST(MarkerRules, LightTouchKeepsStrokeLight) {
     BrushSettings settings = tool(ToolType::Marker, 0, 0, 80);
     settings.pressureDensity = true;
     TiledImage layer(kArea);
@@ -553,7 +553,7 @@ TEST(MarkerRules, WithDensityPressureALightTouchKeepsTheWholeStrokeLight) {
     EXPECT_LT(alphaAt(layer, 400), 0.35);
 }
 
-TEST(MarkerRules, ItsStampsAreDenserThanThePencilsAndSparserWhenSoftAndLookContinuous) {
+TEST(MarkerRules, StampSpacingLooksSmooth) {
     for (int edge = 0; edge < kEdgePresets; ++edge)
         EXPECT_LT(markerSpacingShare(edge), stampSpacing(20.0) / 40.0) << "denser than the Pencil at edge " << edge;
     EXPECT_GT(markerSpacingShare(0), markerSpacingShare(4)) << "the softer, the sparser";
@@ -574,7 +574,7 @@ TEST(MarkerRules, ItsStampsAreDenserThanThePencilsAndSparserWhenSoftAndLookConti
 
 // Feedback, at Stabilizer 12: "I am still seeing some very visible stamps." Where pressure falls, stamps go in between until each
 // changes the strength by little, so the fade has no rings.
-TEST(MarkerRules, AFadingEndChangesSmoothlyWithNoRings) {
+TEST(MarkerRules, FadingEndHasNoRings) {
     BrushSettings settings = defaultSettings(ToolType::Marker);
     settings.size = 1174;
     settings.minSize = 100;
@@ -596,7 +596,7 @@ TEST(MarkerRules, AFadingEndChangesSmoothlyWithNoRings) {
 // outlines, its largest step kReferenceLargestStep, and it holds half its alpha or more out to x kReferenceHalfTo. So the end is held to
 // the reference's: a fade at least as long, and no step larger than its own while it's half or more. Laid in groups with the
 // reference's stamps it holds to x 1322 with its largest step 0.054.
-TEST(MarkerRules, AWideMarkersEndFadesWithNoRingsWhenThePenSlowsAsItLifts) {
+TEST(MarkerRules, WideEndFadesWithoutRings) {
     constexpr double kReferenceLargestStep = 0.056;  // of alpha, between neighbouring pixels along row 350, the reference's largest
     constexpr int kReferenceHalfTo = 1308;  // px along row 350: the last the reference's alpha is 0.5 or more
     BrushSettings settings = defaultSettings(ToolType::Marker);
@@ -624,7 +624,7 @@ TEST(MarkerRules, AWideMarkersEndFadesWithNoRingsWhenThePenSlowsAsItLifts) {
 
 // Feedback: the Marker, "when drawing over the red and blue dot blurs on a dab". Its last light stamps change the colour the body
 // laid only by their share of the firmest, so the end keeps the body's colour.
-TEST(MarkerRules, AFadingEndOverPaintKeepsTheBodysColour) {
+TEST(MarkerRules, FadingEndKeepsColour) {
     BrushSettings settings = defaultSettings(ToolType::Marker);
     settings.size = 600;
     settings.minSize = 100;
@@ -667,7 +667,7 @@ TEST(PressureResponse, BelowItALightTouchBarelyRegisters) {
     EXPECT_DOUBLE_EQ(pressureResponse(1.0, 0), 1.0);
 }
 
-TEST(PressureResponse, AboveItReachesFullEarlyAndStaysThere) {
+TEST(PressureResponse, AboveReachesFullEarly) {
     EXPECT_DOUBLE_EQ(pressureResponse(0.25, 200), 0.5);
     EXPECT_DOUBLE_EQ(pressureResponse(0.5, 200), 1.0);
     EXPECT_DOUBLE_EQ(pressureResponse(0.8, 200), 1.0);
@@ -729,7 +729,7 @@ TEST(SizeSensitivity, NoToolStartsCurved) {
 
 // A pixel the stroke already covers fully still takes on new paint, and one nearly covered isn't swapped for it whole, so going back
 // over a stroke leaves no marks where the two would meet.
-TEST(Dabs, GoingBackOverItsOwnStrokeLeavesNoMarksDownTheMiddle) {
+TEST(Dabs, OverpaintLeavesNoMarks) {
     BrushSettings settings = defaultSettings(ToolType::Brush);
     settings.size = 1482;
     TiledImage layer(kArea);
@@ -757,7 +757,7 @@ namespace {}
 // which win.
 // The case B3 had white start to show at about two-thirds pressure. The Brush now has colour
 // come in from about half pressure and more and more above it.
-TEST(RecordedCases, B3TheBrushLaysNoColourUnderHalfPressureAndMoreAboveIt) {
+TEST(RecordedCases, B3BrushNeedsHalfPressure) {
     BrushSettings settings = defaultSettings(ToolType::Brush);
     settings.size = 300;
     settings.blending = 50;
@@ -804,7 +804,7 @@ TEST(RecordedCases, M2AStrokeApproachesDensityFromBelow) {
 
 // The M4 had a second stroke crossing the first darken it. The Marker now has strokes of one colour at
 // one pressure never darken each other.
-TEST(RecordedCases, M4TwoSeparateStrokesOfOneColourCrossingAreNoDarker) {
+TEST(RecordedCases, M4CrossingIsNoDarker) {
     BrushSettings settings = tool(ToolType::Marker, 0, 0, 0);
     settings.density = 50;
     TiledImage layer(kArea);
@@ -824,7 +824,7 @@ TEST(RecordedCases, M6TheMarkersSpacingBySoftness) {
         EXPECT_NEAR(markerSpacingShare(edge) * 40.0, expected[static_cast<std::size_t>(edge)], 0.01) << edge;
 }
 
-TEST(RecordedCases, M8WithDensityPressureALightTouchKeepsTheWholeStrokeUnderItsSquare) {
+TEST(RecordedCases, M8LightTouchStaysUnder) {
     BrushSettings settings = tool(ToolType::Marker, 0, 0, 0);
     settings.pressureDensity = true;
     TiledImage layer(kArea);
@@ -894,7 +894,7 @@ TEST(BlurTool, BlurWidthSetsHowFarItBlurs) {
 // A light Brush landing half on a colour and half on an empty part lays that colour thinned, not its own: the empty part counts as
 // the colour it carries, as in the reference's preview. On an empty layer that's its
 // own colour, so a light stroke there still lays pale paint.
-TEST(MixingRules, ALightStartOverAColourAndEmptyLaysThatColourThinned) {
+TEST(MixingRules, LightStartLaysThinColour) {
     TiledImage layer(QSize(200, 100));
     layer.fill(QRect(0, 50, 200, 50), Qt::green);
     BrushSettings settings = defaultSettings(ToolType::Brush);
@@ -923,7 +923,7 @@ TEST(MixingRules, ALightStartOverAColourAndEmptyLaysThatColourThinned) {
 // Feedback: "Blur width and density seem to do the same thing." In the reference Blur Width sets how soft the stripes go, and
 // Density how much of the blur is laid over them, so they keep their edges and lose contrast. A box
 // blur as wide as the stripes' repeat had flattened them whole at any width.
-TEST(BlurTool, WidthSoftensTheEdgesAndDensityKeepsThem) {
+TEST(BlurTool, WidthSoftensDensityKeeps) {
     struct Stripes {
         int contrast;
         int steepest;  // the largest step from one pixel to the next
@@ -1076,7 +1076,7 @@ std::map<std::pair<int, int>, std::vector<Channel>> paintedWide(TipMixing::Kind 
 
 // Laying a wide dab in bands of rows on the workers, reading the blur's rows there, keeping the blur's blocks from one dab to the
 // next, and smudging a wide stamp's rows on the workers change no pixel: each is as one thread lays it.
-TEST(DabPainterThreads, WideDabsOnTheWorkersGiveExactlyThePixelsOfOneThread) {
+TEST(DabPainterThreads, WideDabsMatchOneThread) {
     for (const auto kind :
          {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor, TipMixing::Kind::Marker, TipMixing::Kind::Blur, TipMixing::Kind::Smudge}) {
         const auto workers = paintedWide(kind, 280.0, true);
@@ -1088,7 +1088,7 @@ TEST(DabPainterThreads, WideDabsOnTheWorkersGiveExactlyThePixelsOfOneThread) {
 
 // Below kGridTwoFrom the Brush's and Water Color's grid is a pixel apart, and paints exactly what the per-pixel model does. Water
 // Color's paint carries no detail of what's under, as the tool has it (shapeWater): the grid lays none.
-TEST(DabPainterGrid, APixelApartItGivesThePerPixelModelsPixels) {
+TEST(DabPainterGrid, MatchesPerPixelModel) {
     constexpr double kBelowTwoApart = 230.0;  // px radius: a 460 px tip, under kGridTwoFrom
     constexpr int kSamples = 20;
     for (const auto kind : {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor})
@@ -1158,7 +1158,7 @@ double skirtedGridAgainstPerPixel(double radius, bool overField) {
 // them at the stroke's side: on an empty layer within a level and a half of the per-pixel model, two, four and eight px apart, as inside
 // the stroke the grid's cut is a ramp where the per-pixel model's is a step; over paint the grid's mixing keeps to the margin
 // the Brush is held to, its faint-edge flecks (about 10 levels here, 7.5 for the same tip without the skirt).
-TEST(DabPainterGrid, ASkirtedStampOnTheGridKeepsCloseToThePerPixelModel) {
+TEST(DabPainterGrid, SkirtedStampStaysClose) {
     constexpr double kTwoApart = 300.0, kFourApart = 600.0,
                      kEightApart = 1600.0;  // px radii, past kGridTwoFrom, kGridFourFrom and kGridEightFrom
     // 8-bit levels: the margin over paint; on an empty layer one level, and half a level more for the skirt's ramp, 1.41 here
@@ -1171,7 +1171,7 @@ TEST(DabPainterGrid, ASkirtedStampOnTheGridKeepsCloseToThePerPixelModel) {
 
 // The grid's read-back four and eight pixels at once, with SSE2 and AVX2 where the processor has them, gives exactly the pixels of
 // one at a time: four apart from kGridFourFrom and eight apart from kGridEightFrom, over paint and on an empty layer.
-TEST(DabPainterGrid, ItsReadBackSeveralPixelsAtOnceGivesThePixelsOfOneAtATime) {
+TEST(DabPainterGrid, BatchReadMatchesSingle) {
     constexpr double kFourApart = 520.0, kEightApart = 1520.0;  // px radii: tips past kGridFourFrom and kGridEightFrom
     constexpr int kSamples = 6;
     for (const auto kind : {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor, TipMixing::Kind::Marker})
@@ -1191,7 +1191,7 @@ TEST(DabPainterGrid, ItsReadBackSeveralPixelsAtOnceGivesThePixelsOfOneAtATime) {
 
 // A skirted stamp's marked pixels, which take their exact marks four at once where all four are reached, give exactly the pixels of one
 // at a time, four and eight apart, over paint and on an empty layer.
-TEST(DabPainterGrid, ASkirtedStampsReadBackSeveralPixelsAtOnceGivesThePixelsOfOneAtATime) {
+TEST(DabPainterGrid, SkirtedBatchReadMatches) {
     constexpr double kFourApart = 600.0, kEightApart = 1600.0;  // px radii, past kGridFourFrom and kGridEightFrom
     for (const double radius : {kFourApart, kEightApart})
         for (const bool overField : {true, false}) {
@@ -1205,7 +1205,7 @@ TEST(DabPainterGrid, ASkirtedStampsReadBackSeveralPixelsAtOnceGivesThePixelsOfOn
 }
 
 // Under memory pressure the record of tiles a stroke has left is compressed and unpacked when it comes back over them: no pixel moves.
-TEST(DabPainterThreads, PackingWhatAStrokeHasLeftMovesNoPixel) {
+TEST(DabPainterThreads, PackingMovesNoPixel) {
     for (const auto kind : {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor, TipMixing::Kind::Marker, TipMixing::Kind::Blur}) {
         const auto packed = paintedWide(kind, 60.0, true, true, 76);
         const auto kept = paintedWide(kind, 60.0, true, false, 76);
@@ -1254,7 +1254,7 @@ std::pair<int, int> brushLineCover(double radius, int edge, double rimShare) {
 // fringe is 0.55 px wide along its outline; the earlier edge left 0.07 here), longer toward Sharpness 0; on the 4th the dab's edge blur
 // widens the fringe toward 0 too (the earlier edge left it the same at any Sharpness). At a small size, where the reference's
 // edges differ most.
-TEST(DabPainterGroups, TheBrushsEdgeMovesWithSharpnessAsTheReferences) {
+TEST(DabPainterGroups, EdgeFollowsSharpness) {
     constexpr double kRadius = 17.5;  // a 35 px Brush
     constexpr double kSides = 2.0 * 400.0;  // px of the line's two sides
     constexpr double kLeastFringe = 0.3;  // px wide
@@ -1279,7 +1279,7 @@ TEST(DabPainterThreads, APackedTileStillGivesItsOutline) {
 
 // The Marker lays a whole mark without working it out inside solidReach, so there limitedMark must give exactly paint 1 and
 // shape 1, for every edge, with and without a rim, and with neighbours of other sizes.
-TEST(DabPainterThreads, InsideItsSolidReachAStampsMarkIsWhole) {
+TEST(DabPainterThreads, SolidReachIsWhole) {
     std::deque<Stamp> stamps;
     const double radii[] = {500.0, 480.0, 510.0, 40.0, 3.0, 500.0, 200.0};
     const double bands[] = {12.0, 1.0, 40.0, 6.0, 1.0, 300.0, 2.5};
@@ -1319,7 +1319,7 @@ TEST(DabPainterThreads, InsideItsSolidReachAStampsMarkIsWhole) {
 
 // The Pencil and the Eraser lay a stamp's mark without working it out inside its deepReach: there limitedMark gives exactly
 // the mark deepReach says, for every edge, with blurred outlines and ramps, rims and neighbours of other sizes.
-TEST(DabPainterThreads, InsideItsDeepReachAStampsMarkIsTheSame) {
+TEST(DabPainterThreads, DeepReachIsTheSame) {
     std::deque<Stamp> stamps;
     const double radii[] = {500.0, 480.0, 40.0, 3.0, 500.0, 200.0, 120.0};
     const double bands[] = {12.0, 1.0, 6.0, 1.0, 300.0, 2.5, 30.0};
@@ -1506,7 +1506,7 @@ std::uint64_t checksumOf(const MeltedMarker& m) {
 // it began to show what's under a pixel it covers in part (showMarkerPixel), the soft Shape's again when the soft Shapes took their own
 // blot windows (kMarkerSoftBlotFoot); the code before that, which melted, laid the same pixels as the code after it, without the melt. A blot map on the 5th Shape and a soft one, and a brush shape; and with its shortcuts (a blot
 // map's rows laid eight pixels at a time) every channel of every tile has the same bits as with none.
-TEST(DabPainterMarker, LaidPixelByPixelItNeverSoftensWhatIsUnderIt) {
+TEST(DabPainterMarker, NeverSoftensUnderneath) {
     constexpr int kSoft = 1, kFifth = 4;
     constexpr double kMapScale = 1.8, kMapStrength = 0.55;
     constexpr double kNothingCarried = 1.0, kOpaque = 0.0, kHalfDiluted = 0.5;  // Dilution
@@ -1588,7 +1588,7 @@ TiledImage levelBlueMarker(int edge, double pressure, bool overRed) {
 // reference's does: there its opacity is the opacity a wholly covered pixel climbs to, its share 1. At a light pressure the opacity
 // climbs slowly and stops short of the dab's top, which a share over that top let part of the ground through. A pixel it covers in
 // part still shows some of the ground.
-TEST(DabPainterMarker, OverPaintAPixelItCoversWhollyTakesItsWholeColourAtAnyPressure) {
+TEST(DabPainterMarker, CoveredPixelTakesColour) {
     constexpr int kSoft = 1, kFifth = 4;
     constexpr double kPartlyFrom = 0.05, kPartlyTo = 0.95;  // of the body's alpha on the empty layer: covered in part
     for (const int edge : {kSoft, kFifth})

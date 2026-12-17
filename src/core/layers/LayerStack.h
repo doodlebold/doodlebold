@@ -25,6 +25,11 @@ enum class LayerKind : std::uint8_t {
     Text
 };
 
+// Characters, as the eye sees them (text::characterCount): the longest name a layer takes when it is renamed (the Layers panel's
+// editor) or duplicated ("<name> copy"), as asked on 2026-12-16. Names already longer, and names read from files, stay until they
+// are renamed.
+inline constexpr int kMaxLayerNameLength = 25;
+
 struct LayerProps {
     LayerId id = kNoLayer;
     LayerKind kind = LayerKind::Raster;
@@ -113,6 +118,7 @@ public:
     void forEach(const std::function<void(const LayerNode&)>& f) const;
     int layerCount() const;
     QString nextLayerName() const;
+    static QString layerName(int number);  // the default name of the layer numbered so: "Layer1", "Layer2" …
     QString nextFolderName() const;
     QString nextTextName() const;
 

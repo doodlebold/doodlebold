@@ -167,7 +167,11 @@
     },
     {
       "name": "linux-thread-sanitizer",
-      "configurePreset": "linux-thread-sanitizer"
+      "displayName": "Only the unit tests and what they need: the thread sanitizer runs nothing else",
+      "configurePreset": "linux-thread-sanitizer",
+      "targets": [
+        "doodlebold_unit_tests"
+      ]
     },
     {
       "name": "linux-release",
@@ -210,7 +214,7 @@
     },
     {
       "name": "test-before-commit",
-      "displayName": "Before a commit: unit and UI tests, tool scripts, 102 brush-pixel cases (about a minute)",
+      "displayName": "Before a commit: unit and UI tests, tool scripts, 112 brush-pixel cases (about a minute)",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -224,7 +228,7 @@
     },
     {
       "name": "test-before-merge",
-      "displayName": "Before a merge: every test and all 542 brush-pixel cases",
+      "displayName": "Before a merge: every test and all 546 brush-pixel cases",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -238,7 +242,7 @@
     },
     {
       "name": "test-thread-counts",
-      "displayName": "All 542 brush-pixel cases again on 2 and on 4 threads (after a change to threading)",
+      "displayName": "All 546 brush-pixel cases again on 2 and on 4 threads (after a change to threading)",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -257,7 +261,7 @@
     },
     {
       "name": "linux-ui-gl",
-      "displayName": "The 3 UI tests that need OpenGL, which skip offscreen, on X11 with software OpenGL: run under xvfb-run. Only those: on llvmpipe the playback tests miss their wall-clock beats",
+      "displayName": "The 4 UI tests that need OpenGL, which skip offscreen, on X11 with software OpenGL: run under xvfb-run. Only those: on llvmpipe the playback tests miss their wall-clock beats",
       "inherits": "gate",
       "configurePreset": "linux-ui-gl",
       "filter": {
@@ -270,7 +274,7 @@
       },
       "environment": {
         "LIBGL_ALWAYS_SOFTWARE": "1",
-        "GTEST_FILTER": "CanvasDisplay.ACutCanvasLooksAsItWouldInOneTexture:OptionsTest.ZoomedOutIsLeftToTheGraphicsUntilTheUserPicks:TimelapseUiTest.APenStrokeOnTheCanvasRecordsItselfBeingDrawnAtAnyZoom"
+        "GTEST_FILTER": "CanvasDisplay.CutCanvasMatchesOneTexture:CanvasDisplay.ReducedViewMatchesMipmaps:OptionsTest.ZoomedOutLeftToGraphics:TimelapseUiTest.PenStrokeRecordsAtAnyZoom"
       }
     },
     {
@@ -294,21 +298,22 @@
         "ASAN_OPTIONS": "detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1",
         "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1:suppressions=${sourceDir}/tools/sanitizer-suppressions/ubsan.supp",
         "LSAN_OPTIONS": "suppressions=${sourceDir}/tools/sanitizer-suppressions/lsan.supp:print_suppressions=0",
-        "GTEST_FILTER": "-TimelineUiTest.AThousandsOfFramesTimelineStaysQuick:TimelineUiTest.AThousandsOfFramesCanvasStaysQuickInTheWindow:EffectsUiTest.ALargeLayerAppliesWithoutBlockingTheWindow"
+        "GTEST_FILTER": "-TimelineUiTest.ThousandsOfFramesStayQuick:TimelineUiTest.BigCanvasStaysQuick:EffectsUiTest.LargeLayerDoesNotBlock"
       }
     },
     {
       "name": "linux-thread-sanitizer",
-      "displayName": "Unit tests under TSan, by hand",
+      "displayName": "Under TSan, the unit suites that reach more than one thread (label threads), by hand",
       "inherits": "gate",
       "configurePreset": "linux-thread-sanitizer",
       "execution": {
-        "jobs": 2,
-        "timeout": 3600
+        "jobs": 4,
+        "timeout": 3600,
+        "noTestsAction": "error"
       },
       "filter": {
         "include": {
-          "label": "^unit$"
+          "label": "^threads$"
         },
         "exclude": {
           "name": "TimelapseCost|EffectSession\\.ALargeLayerDoesNotHoldUpTheCaller"
@@ -334,7 +339,7 @@
     },
     {
       "name": "windows-msvc-brush-pixels",
-      "displayName": "Windows: all 542 brush-pixel cases against Windows' own checksum file",
+      "displayName": "Windows: all 546 brush-pixel cases against Windows' own checksum file",
       "inherits": "gate",
       "configurePreset": "windows-msvc",
       "filter": {
@@ -397,7 +402,7 @@
     },
     {
       "name": "test-before-merge",
-      "displayName": "Build, then every test and all 542 brush-pixel cases",
+      "displayName": "Build, then every test and all 546 brush-pixel cases",
       "steps": [
         {
           "type": "configure",

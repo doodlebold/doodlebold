@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QString>
 
+#include <algorithm>
 #include <optional>
 
 class QApplication;
@@ -46,43 +47,93 @@ enum class Token {
     Success,
     Warning,
     Shadow,         // the one shadow colour (alpha included): a slider thumb's, an overlay's
+    DangerFill,     // a destructive button's fill (role="destructive"): an action that deletes, at most one per dialog
+    DangerHover,    // a destructive button under the pointer
+    DangerPressed,  // a destructive button held down
+    DangerText,     // text on DangerFill, DangerHover or DangerPressed
 };
-inline constexpr int kTokenCount = static_cast<int>(Token::Shadow) + 1;
+inline constexpr int kTokenCount = static_cast<int>(Token::DangerText) + 1;
+
+// The UI size (Options › View › UI size), percent: the whole chrome is drawn at it, with no scale factor of Qt's. Every px
+// value in this file and every component metric is written as it is at kDesignUiSize; Px and PxF give it at the UI size this
+// run draws at. setUiSize sets that once at start, before the theme is applied and before any widget is made.
+inline constexpr int kDesignUiSize = 100;
+void setUiSize(int percent);
+int uiSize();
+namespace detail {
+inline int uiSizePercent = kDesignUiSize;  // written only by setUiSize; read inline, as painters read sizes
+}
+
+// A whole-px length at the UI size: `design` × the UI size, rounded half up, never under 1 px unless it is 0 (a negative
+// length, such as an overhang, the same in the other direction). Worked out in integers, so every machine rounds the same.
+// At kDesignUiSize it is `design` itself.
+inline int scaled(int design) {
+    const int percent = detail::uiSizePercent;
+    if (percent == kDesignUiSize || design == 0)
+        return design;
+    const int magnitude = std::max(1, ((design < 0 ? -design : design) * percent + kDesignUiSize / 2) / kDesignUiSize);
+    return design < 0 ? -magnitude : magnitude;
+}
+// A fractional length (a stroke's width, letter spacing) at the UI size: not rounded, as it is drawn antialiased.
+inline double scaledF(double design) {
+    const int percent = detail::uiSizePercent;
+    return percent == kDesignUiSize ? design : design * percent / kDesignUiSize;
+}
+
+// The UI size as a factor of kDesignUiSize, for a drawing made in 100 % coordinates as a whole (a glyph's path, scaled once
+// when it is made).
+inline double uiScale() {
+    return scaledF(1.0);
+}
+
+// A size token or component metric: its value at kDesignUiSize, read as an int at the UI size. It is a constant, but reading
+// it is not, so the compiler refuses to freeze it at its design value in another constant: a value made from several lengths
+// is a function of the rounded lengths (`int height() { return kInner + 2 * Theme::kSpace1; }`), never a length of its own.
+struct Px {
+    int design;
+    operator int() const { return scaled(design); }
+};
+// The same for a fractional length, read as a double.
+struct PxF {
+    double design;
+    operator double() const { return scaledF(design); }
+};
 
 // Spacing scale, px: a 4 px grid, with a 2 px hairline for space inside one control. Built from the values the chrome used
 // most (4 ×33, 6 ×28, 2 ×24, 10 ×17, 8 ×16 sites at 8fde570); the strays snapped to the nearest step (approved).
-inline constexpr int kSpaceHair = 2;  // inside a control: a card's title to its content, between chip parts
-inline constexpr int kSpace1 = 4;     // between neighbouring controls in a bar; between stacked bars
-inline constexpr int kSpace2 = 8;     // label to control in a panel; rows of settings; dialog field rows
-inline constexpr int kSpace3 = 12;    // a panel's padding; label to field in a dialog; between option cards
-inline constexpr int kSpace4 = 16;    // a dialog's padding and sections
-inline constexpr int kSpace5 = 24;    // columns in a dialog; help text indented under its check box
-inline constexpr int kSpace6 = 32;    // reserved: nothing uses it yet
+inline constexpr Px kSpaceHair{2};  // inside a control: a card's title to its content, between chip parts
+inline constexpr Px kSpace1{4};     // between neighbouring controls in a bar; between stacked bars
+inline constexpr Px kSpace2{8};     // label to control in a panel; rows of settings; dialog field rows
+inline constexpr Px kSpace3{12};    // a panel's padding; label to field in a dialog; between option cards
+inline constexpr Px kSpace4{16};    // a dialog's padding and sections
+inline constexpr Px kSpace5{24};    // columns in a dialog; help text indented under its check box
+inline constexpr Px kSpace6{32};    // reserved: nothing uses it yet
 
 // Corner radius scale, px. Nested corners: an element that fills its container's content box takes the container's radius
 // minus the padding between them, never less than kRadiusXs.
-inline constexpr int kRadiusXs = 4;   // check boxes, key caps, thumbnails, frame cells, badges, chips, slider grooves
-inline constexpr int kRadiusSm = 6;   // fields, spin boxes, menu items, tooltips, list items, tabs in a tab group, tool buttons
-inline constexpr int kRadiusMd = 10;  // buttons, tool tray cells, combo boxes, value bars, layer rows, menus, toasts
-inline constexpr int kRadiusLg = 14;  // cards and panels, canvas window frames, the replay bar
+inline constexpr Px kRadiusXs{4};   // check boxes, key caps, thumbnails, frame cells, badges, chips, slider grooves
+inline constexpr Px kRadiusSm{6};   // fields, spin boxes, menu items, tooltips, list items, tabs in a tab group, tool buttons,
+                                    // tool tray cells
+inline constexpr Px kRadiusMd{10};  // buttons, combo boxes, value bars, layer rows, menus, toasts
+inline constexpr Px kRadiusLg{14};  // cards and panels, canvas window frames, the replay bar
 // Pills, switches, thumbs and meters are fully round: their radius is half their height, worked out where they are drawn.
 
 // Icon sizes, px.
-inline constexpr int kIconSm = 12;  // inline marks: lock, link, share, signs
-inline constexpr int kIconMd = 16;  // every icon on a button
-inline constexpr int kIconLg = 20;  // reserved
+inline constexpr Px kIconSm{12};  // inline marks: lock, link, share, signs
+inline constexpr Px kIconMd{16};  // every icon on a button
+inline constexpr Px kIconLg{20};  // reserved
 
 // Border widths, px.
-inline constexpr int kBorder = 1;        // edges and the focus ring
-inline constexpr int kBorderStrong = 2;  // a selected ring, a drop target, the mask target, a colour swatch's ring
-inline constexpr double kGlyphStroke = 1.5;  // the line width of icons drawn in code (1.3 to 1.6 before)
+inline constexpr Px kBorder{1};        // edges and the focus ring
+inline constexpr Px kBorderStrong{2};  // a selected ring, a drop target, the mask target, a colour swatch's ring
+inline constexpr PxF kGlyphStroke{1.5};  // the line width of icons drawn in code (1.3 to 1.6 before)
 
 // The fill of a floating surface over the canvas (toasts, the replay bar), alpha 0-255: the canvas barely shows through.
 inline constexpr int kFloatingAlpha = 245;
 
 // The overlay elevation's shadow (the replay bar over the canvas): blur and downward offset in px, black at this alpha (50 %).
-inline constexpr int kOverlayShadowBlur = kSpace6;
-inline constexpr int kOverlayShadowOffset = kSpace3;
+inline constexpr Px kOverlayShadowBlur = kSpace6;
+inline constexpr Px kOverlayShadowOffset = kSpace3;
 inline constexpr int kOverlayShadowAlpha = 128;
 
 // Motion, ms. The toast's own durations, the only animation in the chrome, became the scale.
@@ -93,40 +144,45 @@ inline constexpr int kMotionSlow = 360;  // an emphasis (a toast's shake)
 // The two densities. Compact: the menu and quick bars, the status bar, every dock card (timeline included), the canvas
 // windows' headers, floating pills, menus, tooltips and toasts. Comfortable: every dialog. No panel picks its own values.
 namespace compact {
-inline constexpr int kPadding = kSpace3;     // a card's edge to its content
-inline constexpr int kControlGap = kSpace1;  // between the controls of one row or bar
-inline constexpr int kLabelGap = kSpace2;    // a label to its control
-inline constexpr int kRowGap = kSpace2;      // between rows of settings
-inline constexpr int kStackGap = kSpace1;    // between stacked bars (the timeline's)
-inline constexpr int kSectionGap = kSpace3;  // between one section and the next, its heading included
-inline constexpr int kControlSm = 20;        // small controls: inline toggles, chips (px tall)
-inline constexpr int kControlMd = 24;        // buttons, tool buttons, value bars, fields, combo boxes
-inline constexpr int kControlLg = 32;        // the floating bars' buttons (quick-shape pill, replay bar)
+inline constexpr Px kPadding = kSpace3;     // a card's edge to its content
+inline constexpr Px kControlGap = kSpace1;  // between the controls of one row or bar
+inline constexpr Px kLabelGap = kSpace2;    // a label to its control
+inline constexpr Px kRowGap = kSpace2;      // between rows of settings
+inline constexpr Px kStackGap = kSpace1;    // between stacked bars (the timeline's)
+inline constexpr Px kSectionGap = kSpace3;  // between one section and the next, its heading included
+inline constexpr Px kControlSm{20};        // small controls: inline toggles, chips (px tall)
+inline constexpr Px kControlMd{24};        // buttons, tool buttons, value bars, fields, combo boxes
+inline constexpr Px kControlLg{32};        // the floating bars' buttons (quick-shape pill, replay bar)
 }
 namespace comfortable {
-inline constexpr int kPadding = kSpace4;
-inline constexpr int kControlGap = kSpace3;
-inline constexpr int kLabelGap = kSpace3;
-inline constexpr int kRowGap = kSpace2;
-inline constexpr int kSectionGap = kSpace4;
-inline constexpr int kControlSm = 24;
-inline constexpr int kControlMd = 28;
-inline constexpr int kControlLg = 32;
+inline constexpr Px kPadding = kSpace4;
+inline constexpr Px kControlGap = kSpace3;
+inline constexpr Px kLabelGap = kSpace3;
+inline constexpr Px kRowGap = kSpace2;
+inline constexpr Px kSectionGap = kSpace4;
+inline constexpr Px kControlSm{24};
+inline constexpr Px kControlMd{28};
+inline constexpr Px kControlLg{32};
 }
 
 // The names the panels used before the scale; kept so the panels read as before.
-inline constexpr int kPanelRowGap = compact::kRowGap;
-inline constexpr int kPanelColumnGap = compact::kLabelGap;
-inline constexpr int kPanelSectionGap = compact::kSectionGap;
+inline constexpr Px kPanelRowGap = compact::kRowGap;
+inline constexpr Px kPanelColumnGap = compact::kLabelGap;
+inline constexpr Px kPanelSectionGap = compact::kSectionGap;
 // Options' pages: each section a card with kCardPadding inside it, kCardTitleLift less above its title, its rows kCardRowGap
 // apart, and the cards kCardGap apart.
-inline constexpr int kCardPadding = comfortable::kPadding;
-inline constexpr int kCardTitleLift = kSpace1;
-inline constexpr int kCardRowGap = kSpace3;
-inline constexpr int kCardGap = kSpace3;
+inline constexpr Px kCardPadding = comfortable::kPadding;
+inline constexpr Px kCardTitleLift = kSpace1;
+inline constexpr Px kCardRowGap = kSpace3;
+inline constexpr Px kCardGap = kSpace3;
+// The workspace's one gap: between two panel cards, between a card and the canvas, and between either and the window's edges, the
+// menu bar and the status bar. 10, between kSpace2 and kSpace3, picked by eye on a 175 % screen: the 14 and 19 px between the cards
+// before, and 4 at the window's left edge against 9 at its right, read as uneven and too roomy.
+inline constexpr Px kWorkspaceGap{10};
 
 // Type roles. Sizes are relative to the app font (the system size, at least 9 pt), so the chrome follows the system's
-// text size; at 9 pt they are: caption and overline 8 pt, body, label and body-strong 9 pt, title 11 pt, heading 14 pt.
+// text size; at 9 pt they are: caption and overline 8 pt, body, label and body-strong 9 pt, title 11 pt, heading 14 pt. The app
+// font and the steps between the roles are then × the UI size (not rounded), as every length is.
 enum class TextRole {
     Caption,     // small secondary text: a tip's shortcut, a layer's blend mode, ruler labels, badges
     Overline,    // section and card titles: small capitals, letter-spaced
@@ -137,10 +193,10 @@ enum class TextRole {
     Heading,     // the About box's name
     Mono,        // diagnostics and licence text
 };
-inline constexpr double kCaptionDelta = -1.0;    // pt from the app font
+inline constexpr double kCaptionDelta = -1.0;    // pt from the app font, at kDesignUiSize
 inline constexpr double kTitleDelta = 2.0;       // pt
 inline constexpr double kHeadingDelta = 5.0;     // pt
-inline constexpr double kOverlineSpacing = 0.6;  // px of letter spacing in small capitals
+inline constexpr PxF kOverlineSpacing{0.6};  // px of letter spacing in small capitals
 // The fonts of the roles, made from the app font when the theme is applied: a painter reads one, it never builds it.
 const QFont& font(TextRole role);
 
@@ -159,7 +215,7 @@ enum class Metric {
     Gap,            // kSpace1: between neighbouring controls or cells
     Padding,        // kSpace1: between a panel's edge and its content
     CardRadius,     // kRadiusLg
-    CardGap,        // kSpace1: half the gap between two cards, and between a card and the window's edge
+    CardGap,        // kSpaceHair: a panel card's own margin in its dock; two of them and the separator make kWorkspaceGap
     DialogPadding,  // a dialog's outer margins and the space between its sections
     FieldSpacing,   // between the rows of a dialog's fields
     FieldGap,       // between a field's label and the field, and between the controls of one row
@@ -174,16 +230,16 @@ enum class Source {
 
 struct Values {
     QColor colors[kTokenCount];
-    // Corners and spacing are Doodlebold's own in every theme (mixed radii looked strange).
-    int radius = kRadiusMd;
-    int radiusSmall = kRadiusSm;
-    int cardRadius = kRadiusLg;
-    int cardGap = kSpace1;
-    int gap = kSpace1;
-    int padding = kSpace1;
-    int dialogPadding = comfortable::kPadding;
-    int fieldSpacing = comfortable::kRowGap;
-    int fieldGap = comfortable::kLabelGap;
+    // Corners and spacing are Doodlebold's own in every theme (mixed radii looked strange). Kept as lengths, read at the UI size.
+    Px radius = kRadiusMd;
+    Px radiusSmall = kRadiusSm;
+    Px cardRadius = kRadiusLg;
+    Px cardGap = kSpaceHair;
+    Px gap = kSpace1;
+    Px padding = kSpace1;
+    Px dialogPadding = comfortable::kPadding;
+    Px fieldSpacing = comfortable::kRowGap;
+    Px fieldGap = comfortable::kLabelGap;
     QString name;
 };
 

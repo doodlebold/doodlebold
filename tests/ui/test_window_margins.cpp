@@ -33,7 +33,8 @@ protected:
         QStandardPaths::setTestModeEnabled(true);
         test::applyTheme();
         window = std::make_unique<MainWindow>();
-        window->resize(1400, 900);
+        // The window's opening size (MainWindow's kOpeningWidth): the quick bar on one row with the menus at every UI size.
+        window->resize(test::px(1440), test::px(900));
         window->newDocument();
         window->show();
         for (int i = 0; i < 5; ++i) {
@@ -54,8 +55,8 @@ protected:
     }
     QRect canvasCard() const {
         const QMdiSubWindow* sub = window->tabs()->findChild<QMdiSubWindow*>();
-        return inWindow(sub).adjusted(DoodleboldStyle::kFrameMargin, DoodleboldStyle::kFrameMargin, -DoodleboldStyle::kFrameMargin,
-                                      -DoodleboldStyle::kFrameMargin);
+        return inWindow(sub).adjusted(DoodleboldStyle::frameMargin(), DoodleboldStyle::frameMargin(), -DoodleboldStyle::frameMargin(),
+                                      -DoodleboldStyle::frameMargin());
     }
     void expectOuterGapsEqual() {
         const int top = window->menuBar()->geometry().bottom() + 1;
@@ -92,7 +93,7 @@ protected:
 
 }
 
-TEST_F(WindowMarginsTest, TheFirstCardsTopGapEqualsTheLastCardsBottomGapAndTheCardGap) {
+TEST_F(WindowMarginsTest, EdgeGapsMatchCardGap) {
     expectOuterGapsEqual();
     const int gap = window->outerGap();
     EXPECT_EQ(cardOf("layersDock").top() - (cardOf("navigatorDock").bottom() + 1), gap) << "two cards in a column";
@@ -100,14 +101,14 @@ TEST_F(WindowMarginsTest, TheFirstCardsTopGapEqualsTheLastCardsBottomGapAndTheCa
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("main_window")));
 }
 
-TEST_F(WindowMarginsTest, TheCanvasCardLinesUpWithThePanelCards) {
+TEST_F(WindowMarginsTest, CanvasCardLinesUp) {
     window->command(QStringLiteral("window.show.viewSelector"))->setChecked(false);
     settle();
     EXPECT_EQ(canvasCard().top(), cardOf("navigatorDock").top());
     EXPECT_EQ(canvasCard().bottom(), cardOf("layersDock").bottom());
 }
 
-TEST_F(WindowMarginsTest, TheGapsHoldAfterTheColumnsMoveAndAPanelIsHidden) {
+TEST_F(WindowMarginsTest, GapsHoldAfterChanges) {
     window->command(QStringLiteral("window.colorToolRight"))->setChecked(true);
     settle();
     expectOuterGapsEqual();
@@ -121,7 +122,7 @@ TEST_F(WindowMarginsTest, TheGapsHoldAfterTheColumnsMoveAndAPanelIsHidden) {
     expectOuterGapsEqual();
 }
 
-TEST_F(WindowMarginsTest, TheGapUnderTheColorCirclesFixedHeightGivesNoCueAndNoDrag) {
+TEST_F(WindowMarginsTest, FixedGapGivesNoDrag) {
     settle();
     const QPoint gap = gapBetween("colorDock", "toolsDock");
     const int colorHeight = dock("colorDock")->height();
@@ -157,7 +158,7 @@ TEST_F(WindowMarginsTest, AGapThatCanMoveKeepsItsCueAndDrag) {
     EXPECT_EQ(dock("colorDock")->height(), colorHeight);
 }
 
-TEST(MainWindowSurface, TheFirstCanvasDoesNotMakeTheWindowAgain) {
+TEST(MainWindowSurface, FirstCanvasKeepsWindow) {
     QStandardPaths::setTestModeEnabled(true);
     test::applyTheme();
     MainWindow window;
@@ -175,11 +176,11 @@ TEST(MainWindowSurface, TheFirstCanvasDoesNotMakeTheWindowAgain) {
     EXPECT_EQ(window.winId(), id);
 }
 
-TEST(MenuBarItems, SitInTheMiddleOfABarOfOneHeightWhereverTheQuickBarIs) {
+TEST(MenuBarItems, SitCentredInOneHeight) {
     QStandardPaths::setTestModeEnabled(true);
     test::applyTheme();
     int height = 0;
-    for (const int width : {1500, 900}) {
+    for (const int width : {test::px(1500), test::px(900)}) {
         MainWindow window;
         window.resize(width, 700);
         window.show();

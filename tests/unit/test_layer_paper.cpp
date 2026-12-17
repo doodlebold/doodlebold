@@ -23,7 +23,7 @@ struct TwoLayers {
 
 }
 
-TEST(LayerPaper, SettingsAreClampedToWhatTheControlsHold) {
+TEST(LayerPaper, SettingsAreClamped) {
     EXPECT_EQ(LayerPaper::clampIntensity(-3), LayerPaper::kMinIntensity);
     EXPECT_EQ(LayerPaper::clampIntensity(400), LayerPaper::kMaxIntensity);
     EXPECT_EQ(LayerPaper::clampScale(1), LayerPaper::kMinScale);

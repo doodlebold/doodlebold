@@ -2,8 +2,10 @@
 
 #include "core/util/AppIdentity.h"
 
+#include "core/animation/AnimationGif.h"
 #include "core/document/Clipboard.h"
 #include "core/document/Document.h"
+#include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
 #include "core/io/FormatRegistry.h"
 #include "core/io/ImageConvert.h"
@@ -13,6 +15,7 @@
 #include "ui/NewCanvasDialog.h"
 
 #include <QFileDialog>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -241,6 +244,15 @@ bool FileController::openFile(const QString& path) {
             return true;
         }
 
+    // A GIF of more than one picture opens as an animation, through New from File's dialog; one picture opens as a picture.
+    if (m_openAnimation && gifPictureCount(path) > 1) {
+        if (!m_openAnimation(path))
+            return false;
+        setLastDirectory(path);
+        addRecent(where);
+        return true;
+    }
+
     FileResult<LoadedDocument> loaded = FileResult<LoadedDocument>::failure({});
     {
         WaitCursor wait;
@@ -297,7 +309,10 @@ bool FileController::write(Document* doc, const QString& path, const DocumentFor
     FileResult<> result;
     {
         WaitCursor wait;
-        result = io::saveFile(content, path, format, options);
+        // Saving a canvas as a .doodle: its frames then have the file as their copy (DoodleFormat::saveKeepingFrames). An export
+        // isn't the canvas's file, and keeps nothing.
+        result = saving && dynamic_cast<const DoodleFormat*>(&format) ? DoodleFormat::saveKeepingFrames(content, path)
+                                                                     : io::saveFile(content, path, format, options);
     }
     if (!result) {
         showError(saving ? tr("Save") : tr("Export"),
@@ -308,8 +323,25 @@ bool FileController::write(Document* doc, const QString& path, const DocumentFor
     return true;
 }
 
+// A stroke paints into the layers' tiles on threads of its own, and the frame store waits for its end before packing, so a save
+// can't take the canvas in the middle of one: asked for during a stroke, it starts when the pen lifts, as a recovery copy waits.
+// False if the canvas was closed meanwhile.
+bool FileController::waitForStroke(Document* doc) {
+    const QPointer<Document> canvas(doc);
+    if (!canvas || !canvas->isPainting())
+        return bool(canvas);
+    QEventLoop untilLifted;
+    connect(canvas, &Document::paintingChanged, &untilLifted, [&untilLifted](bool painting) {
+        if (!painting)
+            untilLifted.quit();
+    });
+    connect(canvas, &QObject::destroyed, &untilLifted, &QEventLoop::quit);
+    untilLifted.exec();
+    return canvas && !canvas->isPainting();
+}
+
 bool FileController::save(Document* doc) {
-    if (!doc)
+    if (!waitForStroke(doc))
         return false;
     const DocumentFormat* format = doc->filePath().isEmpty() ? nullptr : m_registry.forPath(doc->filePath(), true);
     if (!format)
@@ -322,7 +354,7 @@ bool FileController::save(Document* doc) {
 }
 
 bool FileController::saveAs(Document* doc) {
-    if (!doc)
+    if (!waitForStroke(doc))
         return false;
     const DocumentFormat* chosen = nullptr;
     const QString asked = askSavePath(doc, &chosen);
@@ -350,7 +382,7 @@ bool FileController::saveAs(Document* doc) {
 }
 
 bool FileController::exportAs(Document* doc, const DocumentFormat& format) {
-    if (!doc)
+    if (!waitForStroke(doc))
         return false;
     const QString base = QFileInfo(doc->displayName()).completeBaseName();
     const QString dir = doc->filePath().isEmpty() ? lastDirectory() : QFileInfo(doc->filePath()).absolutePath();

@@ -7,7 +7,7 @@
 using namespace doodlebold;
 
 // The baseline: no tool's size goes beyond 4000 px.
-TEST(BrushSettingsClamped, SizeIsClampedToOneTenthTo4000PxForEveryTool) {
+TEST(BrushSettingsClamped, SizeIsClamped) {
     static_assert(BrushSettings::kMaxSize == 40000);
     for (int i = 0; i <= int(ToolType::Bucket); ++i) {
         BrushSettings s = defaultSettings(ToolType(i));
@@ -26,7 +26,7 @@ TEST(BrushSettingsClamped, SizeIsClampedToOneTenthTo4000PxForEveryTool) {
     }
 }
 
-TEST(BrushSettingsClamped, PercentagesAreClampedToZeroToHundred) {
+TEST(BrushSettingsClamped, PercentagesAreClamped) {
     BrushSettings s = defaultSettings(ToolType::Brush);
     s.minSize = 150, s.density = 150, s.minDensity = 150, s.sharpness = 150;
     BrushSettings c = s.clamped();
@@ -150,7 +150,7 @@ TEST(DefaultSettings, EveryToolHasTheSameNeutralSet) {
     }
 }
 
-TEST(DefaultSettings, ThePencilChangesWidthWithPressureOnly) {
+TEST(DefaultSettings, PencilWidthFollowsPressure) {
     const BrushSettings pencil = defaultSettings(ToolType::Pencil);
     EXPECT_TRUE(pencil.pressureSize);
     EXPECT_FALSE(pencil.pressureDensity);
@@ -179,7 +179,7 @@ TEST(DefaultSettings, TheBrushHasItsOwnStartingValues) {
     EXPECT_EQ(brush.blurPressure, 50);
 }
 
-TEST(BrushSettingsClamped, TheMixingSettingsAreClampedToZeroToHundred) {
+TEST(BrushSettingsClamped, MixingIsClamped) {
     BrushSettings s = defaultSettings(ToolType::Brush);
     s.dilution = 101, s.blending = -3, s.persistence = 300;
     EXPECT_EQ(s.clamped().dilution, 100);
@@ -208,7 +208,7 @@ BrushSettings everythingOffItsStart(ToolType tool) {
 
 }
 
-TEST(BrushSettingsReset, TheTipShapesResetPutsBackItsOwnSettingsAndNothingElse) {
+TEST(BrushSettingsReset, ShapeResetIsItsOwn) {
     for (const ToolType tool : {ToolType::Brush, ToolType::WaterColor, ToolType::Pencil}) {
         BrushSettings s = everythingOffItsStart(tool);
         const BrushSettings before = s;
@@ -239,7 +239,7 @@ TEST(BrushSettingsReset, TheTipShapesResetPutsBackItsOwnSettingsAndNothingElse) 
     EXPECT_EQ(brush.formStrength, 50) << "the Brush's own start";
 }
 
-TEST(BrushSettingsReset, TheTexturesResetPutsBackItsOwnSettingsAndNothingElse) {
+TEST(BrushSettingsReset, TextureResetIsItsOwn) {
     for (const ToolType tool : {ToolType::Brush, ToolType::WaterColor, ToolType::Pencil}) {
         BrushSettings s = everythingOffItsStart(tool);
         const BrushSettings before = s;

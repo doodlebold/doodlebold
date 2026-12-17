@@ -31,8 +31,9 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kThumbnail = 72;  // px: a picture in the grid (component metric, the user's pictures)
-constexpr QSize kCell(112, 108);  // px: a picture and its name (component metric)
+constexpr Theme::Px kThumbnail{72};  // px: a picture in the grid (component metric, the user's pictures)
+constexpr Theme::Px kCellWidth{112};   // px: a picture and its name (component metric)
+constexpr Theme::Px kCellHeight{108};  // component metric, as the width
 constexpr int kNameRole = Qt::UserRole + 1;
 
 QString kindLabel(ResourceKind kind) {
@@ -90,7 +91,7 @@ ResourcesPage::ResourcesPage(BrushResourceLibrary* library, ToolBox* tools, QWid
     m_grid->setWrapping(true);
     m_grid->setUniformItemSizes(true);
     m_grid->setIconSize(QSize(kThumbnail, kThumbnail));
-    m_grid->setGridSize(kCell);
+    m_grid->setGridSize(QSize(kCellWidth, kCellHeight));
     m_grid->setWordWrap(true);
     m_grid->setSelectionMode(QAbstractItemView::SingleSelection);
     m_grid->setDragDropMode(QAbstractItemView::NoDragDrop);  // a drop on the grid goes on to the page, which adds the files

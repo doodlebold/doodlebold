@@ -89,7 +89,7 @@ TEST(QuickShapeRecognition, ARoundStrokeIsACircle) {
     EXPECT_NEAR(shape->centre.y(), 160, 3);
 }
 
-TEST(QuickShapeRecognition, ALongRoundStrokeIsAnOvalUprightWhenNearlyUpright) {
+TEST(QuickShapeRecognition, RoundStrokeIsAnOval) {
     const auto shape = recognizeShape(ovalStroke({160, 160}, 110, 60, 5));
     ASSERT_TRUE(shape);
     EXPECT_EQ(shape->kind, Kind::Oval);
@@ -98,7 +98,7 @@ TEST(QuickShapeRecognition, ALongRoundStrokeIsAnOvalUprightWhenNearlyUpright) {
     EXPECT_EQ(shape->angle, 0.0);
 }
 
-TEST(QuickShapeRecognition, ATallOvalKeepsItsSidesWhenMadeUpright) {
+TEST(QuickShapeRecognition, TallOvalKeepsSides) {
     const auto shape = recognizeShape(ovalStroke({160, 160}, 60, 110));
     ASSERT_TRUE(shape);
     EXPECT_EQ(shape->kind, Kind::Oval);
@@ -113,7 +113,7 @@ TEST(QuickShapeRecognition, ATurnedOvalKeepsItsTurn) {
     EXPECT_NEAR(shape->angle * 180.0 / kPi, 30, 6);
 }
 
-TEST(QuickShapeRecognition, ThreeCornersAreATriangleAtThoseCorners) {
+TEST(QuickShapeRecognition, ThreeCornersAreATriangle) {
     const std::vector<QPointF> corners{{160, 40}, {280, 260}, {50, 240}};
     const auto shape = recognizeShape(cornerStroke(corners));
     ASSERT_TRUE(shape);
@@ -131,7 +131,7 @@ TEST(QuickShapeRecognition, EqualSidesAreASquare) {
     EXPECT_EQ(kindOf(cornerStroke(turnedBox({160, 160}, 180, 174, 0))), Kind::Square);
 }
 
-TEST(QuickShapeRecognition, UnequalSidesAreARectangleAtTheirTurn) {
+TEST(QuickShapeRecognition, UnequalSidesAreARectangle) {
     const auto shape = recognizeShape(cornerStroke(turnedBox({160, 160}, 220, 110, 25)));
     ASSERT_TRUE(shape);
     EXPECT_EQ(shape->kind, Kind::Rectangle);
@@ -140,7 +140,7 @@ TEST(QuickShapeRecognition, UnequalSidesAreARectangleAtTheirTurn) {
     EXPECT_NEAR(std::min(shape->width, shape->height), 110, 8);
 }
 
-TEST(QuickShapeRecognition, FiveToEightCornersAreAPolygonWithThoseCorners) {
+TEST(QuickShapeRecognition, ManyCornersAreAPolygon) {
     for (const int count : {5, 6, 7, 8}) {
         const auto shape = recognizeShape(cornerStroke(regularCorners(count, {160, 160}, 120), 0.5));
         ASSERT_TRUE(shape) << count;
@@ -149,7 +149,7 @@ TEST(QuickShapeRecognition, FiveToEightCornersAreAPolygonWithThoseCorners) {
     }
 }
 
-TEST(QuickShapeRecognition, FourCornersWithoutRightAnglesAreAPolygon) {
+TEST(QuickShapeRecognition, SkewedQuadIsAPolygon) {
     const auto shape = recognizeShape(cornerStroke({{110, 60}, {210, 60}, {290, 250}, {30, 250}}));
     ASSERT_TRUE(shape);
     EXPECT_EQ(shape->kind, Kind::Polygon);
@@ -162,7 +162,7 @@ TEST(QuickShapeRecognition, AnOvershootOrASmallGapStillCloses) {
     EXPECT_EQ(kindOf(cornerStroke(turnedBox({160, 160}, 220, 110, 0), 0.7, 0.03)), Kind::Rectangle);
 }
 
-TEST(QuickShapeRecognition, AnyStartAndEitherDirectionGiveTheSameKind) {
+TEST(QuickShapeRecognition, StartAndDirectionIgnored) {
     for (const double start : {0.0, 1.0, 2.5, 4.0})
         for (const double direction : {1.0, -1.0})
             EXPECT_EQ(kindOf(ovalStroke({160, 160}, 110, 60, 0, 0.8, 2.0 * kPi, direction, start)), Kind::Oval);
@@ -233,7 +233,7 @@ TEST(QuickShapeOutline, RunsTheWayTheStrokeRan) {
     EXPECT_LT(QLineF(line[line.size() / 3], corners[1]).length(), 12.0);
 }
 
-TEST(QuickShapeSamples, CarryThePressureOfTheSamePartOfTheStroke) {
+TEST(QuickShapeSamples, CarryTheStrokesPressure) {
     std::vector<InputSample> stroke;
     const std::vector<QPointF> line = ovalStroke({160, 160}, 110, 60);
     for (std::size_t i = 0; i < line.size(); ++i) {
@@ -261,7 +261,7 @@ TEST(QuickShapeSamples, CarryThePressureOfTheSamePartOfTheStroke) {
         EXPECT_GE(samples[i].pressure, samples[i - 1].pressure - 1e-9);
 }
 
-TEST(QuickShapeSamples, AHeldStrokeWithoutMovementStillGivesAFullLine) {
+TEST(QuickShapeSamples, StillStrokeGivesALine) {
     std::vector<InputSample> stroke(5);
     for (InputSample& s : stroke)
         s.pos = QPointF(10, 10);
@@ -306,7 +306,7 @@ TEST(QuickShapeEdit, ChangingKindKeepsTheBox) {
     EXPECT_EQ(edit.shape().width, edit.shape().height);
 }
 
-TEST(QuickShapeEdit, HitTestFindsHandlesInsideAndTheTurnRing) {
+TEST(QuickShapeEdit, HitTestFindsHandles) {
     using Grip = QuickShapeEdit::Grip;
     const QuickShapeEdit edit(box(Kind::Rectangle));
     EXPECT_EQ(edit.hitTest({110, 130}, kOnePixel).grip, Grip::BoxCorner);
@@ -321,7 +321,7 @@ TEST(QuickShapeEdit, HitTestFindsHandlesInsideAndTheTurnRing) {
     EXPECT_EQ(edit.hitTest({230, 150}, 0.25).grip, Grip::None);
 }
 
-TEST(QuickShapeEdit, DraggingInsideMovesAndTheOutsideTurns) {
+TEST(QuickShapeEdit, InsideMovesOutsideTurns) {
     QuickShapeEdit edit(box(Kind::Rectangle));
     edit.beginDrag({QuickShapeEdit::Grip::Inside, 0}, {160, 160});
     edit.dragTo({180, 150}, false);
@@ -346,7 +346,7 @@ TEST(QuickShapeEdit, ACornerResizesAboutTheOppositeOne) {
     EXPECT_LT(QLineF(edit.boxHandle(QuickShapeEdit::Grip::BoxCorner, 0), anchor).length(), 1e-9);
 }
 
-TEST(QuickShapeEdit, AnEdgeStretchesOneWayAndATurnedBoxResizesInItsOwnFrame) {
+TEST(QuickShapeEdit, EdgeStretchesOneWay) {
     QuickShapeEdit edit(box(Kind::Rectangle));
     edit.beginDrag({QuickShapeEdit::Grip::BoxEdge, 1}, {210, 160});
     edit.dragTo({240, 170}, false);
@@ -365,7 +365,7 @@ TEST(QuickShapeEdit, AnEdgeStretchesOneWayAndATurnedBoxResizesInItsOwnFrame) {
     EXPECT_LT(QLineF(turned.boxHandle(QuickShapeEdit::Grip::BoxCorner, 0), anchor).length(), 1e-9);
 }
 
-TEST(QuickShapeEdit, SquareAndCircleKeepTheirRatioAndShiftKeepsAnyRatio) {
+TEST(QuickShapeEdit, ShiftKeepsTheRatio) {
     for (const Kind kind : {Kind::Square, Kind::Circle}) {
         QuickShapeEdit edit(box(kind, 80, 80));
         edit.beginDrag({QuickShapeEdit::Grip::BoxCorner, 2}, edit.boxHandle(QuickShapeEdit::Grip::BoxCorner, 2));
@@ -396,7 +396,7 @@ TEST(QuickShapeEdit, ACornerDotMovesOnlyThatCorner) {
     EXPECT_LT(QLineF(s.toDocument(s.corners[2]), other2).length(), 1e-6);
 }
 
-TEST(QuickShapeEdit, HoldingAndMovingResizesAndTurnsAboutTheCentre) {
+TEST(QuickShapeEdit, HoldResizesAboutCentre) {
     QuickShapeEdit edit(box(Kind::Rectangle));
     edit.beginHold({210, 160});
     edit.holdTo({160, 260});
@@ -458,7 +458,7 @@ const std::vector<QPointF> kCircle = ovalStroke({160, 160}, 90, 88);
 
 class QuickShapeRepaint : public ::testing::TestWithParam<ToolType> {};
 
-TEST_P(QuickShapeRepaint, TheShapeIsExactlyAStrokeOfTheSameBrushAlongItsLine) {
+TEST_P(QuickShapeRepaint, ShapeIsTheSameBrush) {
     const std::vector<InputSample> drawn = samplesOf(kCircle);
     const auto shape = recognizeShape(kCircle);
     ASSERT_TRUE(shape);
@@ -485,7 +485,7 @@ TEST_P(QuickShapeRepaint, TheShapeIsExactlyAStrokeOfTheSameBrushAlongItsLine) {
     EXPECT_EQ(snapped.undoStack()->count(), 1);
 }
 
-TEST_P(QuickShapeRepaint, CancellingGivesBackTheStrokeAsDrawnInOneStep) {
+TEST_P(QuickShapeRepaint, CancelRestoresTheStroke) {
     const std::vector<InputSample> drawn = samplesOf(kCircle);
     Document plain(kCanvas, Qt::white);
     {
@@ -538,7 +538,7 @@ TEST(QuickShapeStroke, TheWholeResultIsOneUndoStep) {
     EXPECT_EQ(picture(doc), done);
 }
 
-TEST(QuickShapeStroke, AnAbandonedRepaintedStrokeLeavesNothing) {
+TEST(QuickShapeStroke, AbandonedLeavesNothing) {
     Document doc(kCanvas, Qt::white);
     const QImage empty = picture(doc);
     const std::vector<InputSample> drawn = samplesOf(kCircle);
@@ -550,7 +550,7 @@ TEST(QuickShapeStroke, AnAbandonedRepaintedStrokeLeavesNothing) {
     EXPECT_EQ(doc.undoStack()->count(), 0);
 }
 
-TEST(QuickShapeStroke, RepaintsOverExistingPaintDoNotPileUp) {
+TEST(QuickShapeStroke, RepaintsDoNotPileUp) {
     const std::vector<InputSample> drawn = samplesOf(kCircle);
     const std::vector<InputSample> path = shapeSamples(*recognizeShape(kCircle), drawn);
     BrushSettings straight = brushOf(ToolType::Brush);
@@ -615,7 +615,7 @@ TEST(QuickShapeStroke, TheEraserAndAMaskRepaintToo) {
     EXPECT_TRUE(*masked.layer(id)->mask == before);
 }
 
-TEST(QuickShapeStroke, FinishingAsDrawnOnAMaskPutsBackTheStroke) {
+TEST(QuickShapeStroke, MaskFinishRestoresStroke) {
     const std::vector<InputSample> drawn = samplesOf(kCircle);
     const auto paint = [&](Document& doc, bool repaint) {
         const LayerId id = doc.currentLayerId();

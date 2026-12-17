@@ -93,7 +93,7 @@ protected:
 
 }
 
-TEST_F(UpdateNoticeTest, TheMenuEntryTellsOfANewerReleaseAndOpensItsPage) {
+TEST_F(UpdateNoticeTest, MenuTellsOfNewerRelease) {
     answerWith(QStringLiteral("v999.0.0"));
     checkNow();
     EXPECT_EQ(asked, (QList<QUrl>{update_check::latestReleaseUrl()}));
@@ -109,7 +109,7 @@ TEST_F(UpdateNoticeTest, TheMenuEntryTellsOfANewerReleaseAndOpensItsPage) {
     EXPECT_EQ(opened, (QList<QUrl>{kNewerPage}));
 }
 
-TEST_F(UpdateNoticeTest, TheMenuEntrySaysWhenThisIsTheLatestRelease) {
+TEST_F(UpdateNoticeTest, MenuSaysWhenLatest) {
     answerWith(QStringLiteral("v") + thisRelease());
     checkNow();
     QMessageBox* box = notice();
@@ -134,7 +134,7 @@ TEST_F(UpdateNoticeTest, TheMenuEntrySaysWhenItCouldNotCheck) {
     EXPECT_TRUE(opened.isEmpty());
 }
 
-TEST_F(UpdateNoticeTest, TheCheckAtStartTellsOfANewerReleaseWithoutBlockingTheWindow) {
+TEST_F(UpdateNoticeTest, StartCheckDoesNotBlock) {
     answerWith(QStringLiteral("v999.0.0"));
     checkAtStart();
     QMessageBox* box = notice();
@@ -146,7 +146,7 @@ TEST_F(UpdateNoticeTest, TheCheckAtStartTellsOfANewerReleaseWithoutBlockingTheWi
     EXPECT_EQ(opened, (QList<QUrl>{kNewerPage}));
 }
 
-TEST_F(UpdateNoticeTest, TheCheckAtStartIsSilentUnlessANewerReleaseExists) {
+TEST_F(UpdateNoticeTest, StartCheckIsQuiet) {
     answerWith(QStringLiteral("v") + thisRelease());
     checkAtStart();
     EXPECT_EQ(asked.size(), 1);
@@ -184,7 +184,7 @@ TEST_F(UpdateNoticeTest, TheCheckAtStartAsksAtMostOnceADay) {
     EXPECT_EQ(asked.size(), 4) << "the menu entry asks every time";
 }
 
-TEST_F(UpdateNoticeTest, TheCheckAtStartIsOnByDefaultAndTheOptionTurnsItOff) {
+TEST_F(UpdateNoticeTest, StartCheckOnByDefault) {
     EXPECT_TRUE(window->options()->values().checkForUpdatesAtStart);
     AppOptions::Values v = window->options()->values();
     v.checkForUpdatesAtStart = false;

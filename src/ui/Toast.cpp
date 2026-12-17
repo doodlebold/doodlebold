@@ -20,14 +20,19 @@ namespace {
 constexpr int kFadeMs = Theme::kMotionBase;
 constexpr int kMoveMs = Theme::kMotionFast;
 constexpr int kShakeMs = Theme::kMotionSlow;
-constexpr int kShakeWidth = 6;    // px to each side, dying away (component metric)
+constexpr Theme::Px kShakeWidth{6};    // px to each side, dying away (component metric)
 constexpr int kShakes = 3;
-constexpr QPoint kEnterFrom(Theme::kSpace5, -Theme::kSpace3);  // it comes from the top right
+// Where it comes from: the top right.
+QPoint enterFrom() {
+    return QPoint(Theme::kSpace5, -Theme::kSpace3);
+}
 // One card gap and one padding below a canvas window's title bar.
-constexpr int kFromTop = DoodleboldStyle::kTitleBarHeight + Theme::kSpace1 + Theme::kSpace4;
-constexpr int kMaxWidth = 420;    // px: about 60 characters a line (component metric)
+int fromTop() {
+    return DoodleboldStyle::kTitleBarHeight + Theme::kSpace1 + Theme::kSpace4;
+}
+constexpr Theme::Px kMaxWidth{420};    // px: about 60 characters a line (component metric)
 constexpr int kMaxShown = 5;      // an older one leaves for a sixth
-constexpr int kAccentWidth = 5;   // px: the danger stripe at its left edge (component metric)
+constexpr Theme::Px kAccentWidth{5};   // px: the danger stripe at its left edge (component metric)
 constexpr int kAlpha = Theme::kFloatingAlpha;
 
 int padding() {
@@ -74,7 +79,7 @@ Toast::Toast(QWidget* window, QString text) : QWidget(window), m_text(std::move(
 }
 
 void Toast::setMaxWidth(int width) {
-    const int inner = std::max(1, std::min(kMaxWidth, width) - 2 * padding());
+    const int inner = std::max(1, std::min<int>(kMaxWidth, width) - 2 * padding());
     const QRect box = QFontMetrics(font()).boundingRect(QRect(0, 0, inner, 10000), Qt::TextWordWrap | Qt::AlignLeft, m_text);
     resize(box.width() + 2 * padding(), box.height() + 2 * padding());
 }
@@ -122,7 +127,7 @@ void Toast::fadeTo(double opacity) {
 }
 
 void Toast::applyPosition() {
-    move(m_rest + kEnterFrom * (1 - m_opacity) + QPoint(m_shakeOffset, 0));
+    move(m_rest + enterFrom() * (1 - m_opacity) + QPoint(m_shakeOffset, 0));
 }
 
 void Toast::paintEvent(QPaintEvent*) {
@@ -130,8 +135,9 @@ void Toast::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::Antialiasing);
     p.setOpacity(m_opacity);
     const double radius = Theme::metric(Theme::Metric::Radius);
+    const double half = Theme::kBorder / 2.0;  // the edge is crisp with its middle half its width inside
     QPainterPath shape;
-    shape.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+    shape.addRoundedRect(QRectF(rect()).adjusted(half, half, -half, -half), radius, radius);
     QColor fill = Theme::color(Theme::Token::Surface);
     fill.setAlpha(kAlpha);
     p.fillPath(shape, fill);
@@ -184,7 +190,7 @@ void ToastStack::showMessage(const QString& text) {
 QPoint ToastStack::restOf(int index) const {
     // The canvas card sits one CardGap inside the anchor. Right edges line up.
     const int right = m_anchor->width() - Theme::metric(Theme::Metric::CardGap) - padding();
-    const QPoint corner = m_anchor->mapTo(m_window, QPoint(right, kFromTop));
+    const QPoint corner = m_anchor->mapTo(m_window, QPoint(right, fromTop()));
     int y = corner.y();
     for (int i = 0; i < index; ++i)
         y += m_toasts.at(i)->height() + Theme::metric(Theme::Metric::FieldSpacing);

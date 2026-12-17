@@ -10,6 +10,8 @@
 #include <QRandomGenerator>
 #include <QWidget>
 
+#include <utility>
+
 namespace doodlebold {
 
 EffectController::EffectController(QWidget* window, std::function<QRect()> focus, QObject* parent)
@@ -44,6 +46,34 @@ void EffectController::runFilter(std::shared_ptr<const PluginFilter> filter, Doc
         applyAtOnce();
     else
         openDialog(new EffectDialog(filter, m_window));
+}
+
+void EffectController::runOnFrames(EffectKind kind, Document* doc, FramesApply apply) {
+    if (!doc || isBusy())
+        return;
+    if (effectSpec(kind).sliders.empty()) {
+        apply(EffectSettings::start(kind, doc->size()));
+        return;
+    }
+    m_onFrames = std::move(apply);
+    run(kind, doc);
+    if (!m_dialog)
+        m_onFrames = {};  // refused before its dialog opened
+}
+
+void EffectController::runFilterOnFrames(std::shared_ptr<const PluginFilter> filter, Document* doc, FramesApply apply) {
+    if (!doc || isBusy())
+        return;
+    if (filter->settings().empty()) {
+        EffectSettings start = EffectSettings::start(filter);
+        start.seed = QRandomGenerator::global()->generate();  // as runFilter gives it
+        apply(start);
+        return;
+    }
+    m_onFrames = std::move(apply);
+    runFilter(std::move(filter), doc);
+    if (!m_dialog)
+        m_onFrames = {};
 }
 
 bool EffectController::begin(const EffectSettings& start, Document* doc) {
@@ -104,6 +134,13 @@ void EffectController::applyAtOnce() {
 void EffectController::requestOk() {
     if (!m_session)
         return;
+    if (m_onFrames) {  // a Frames command: the values go to the selected frames, the current layer as it was first
+        const EffectSettings settings = m_dialog ? m_dialog->settings() : m_session->settings();
+        const FramesApply apply = std::exchange(m_onFrames, {});
+        abort();
+        apply(settings);
+        return;
+    }
     m_applying = true;
     m_session->compute();
     tick();
@@ -194,6 +231,7 @@ void EffectController::finish() {
 void EffectController::abort() {
     m_timer.stop();
     m_applying = false;
+    m_onFrames = {};
     if (m_session) {
         if (m_doc)
             m_session->cancel();

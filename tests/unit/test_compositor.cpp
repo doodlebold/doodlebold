@@ -73,7 +73,7 @@ TEST(Compositor, FlattenOfOneNormalLayerIsTheLayer) {
     EXPECT_EQ(flat.pixel(69, 69), s.find(a)->pixels.pixel(69, 69));
 }
 
-TEST(BlendOps, ZeroAlphaSourceLeavesBackdropForEveryMode) {
+TEST(BlendOps, ClearSourceKeepsBackdrop) {
     for (int m = 1; m < kBlendModeCount; ++m) {
         float dst[4] = {0.3f, 0.2f, 0.1f, 0.6f};
         const float src[4] = {0, 0, 0, 0};
@@ -83,7 +83,7 @@ TEST(BlendOps, ZeroAlphaSourceLeavesBackdropForEveryMode) {
     }
 }
 
-TEST(BlendOps, OpaqueSourceOverTransparentShowsSourceForEveryMode) {
+TEST(BlendOps, OpaqueOverClearShowsSource) {
     for (int m = 1; m < kBlendModeCount; ++m) {
         float dst[4] = {0, 0, 0, 0};
         const float src[4] = {0.25f, 0.5f, 0.75f, 1.0f};
@@ -104,7 +104,7 @@ SelectionMask uniformMask(const QSize& size, int value) {
 }
 }
 
-TEST(Compositor, LayerMaskOnANormalLayerActsLikeAlpha) {
+TEST(Compositor, MaskActsLikeAlpha) {
     LayerStack s(QSize(8, 8));
     addFilled(s, QColor(0, 0, 255));
     const LayerId top = addFilled(s, QColor(255, 0, 0));
@@ -144,7 +144,7 @@ TEST(Projection, AnAreaBringsOnlyItsTilesUpToDate) {
 
 // A projection keeps each zoomed-out level it was asked for: coming back to one, or bringing it up to date a band at a time, it shows
 // what a fresh one does.
-TEST(Projection, AReducedLevelComingBackShowsWhatAFreshOneDoes) {
+TEST(Projection, ReturningLevelMatchesFresh) {
     const QSize size(300, 200);
     const CanvasBackground paper = CanvasBackground::fromPaper(Qt::white);
     LayerStack s(size);
@@ -185,7 +185,7 @@ std::string pixelsOtherThan(const QImage& reduced, QRgb want) {
 
 // A layer filled flat shows flat at every zoomed-out level, its last row and column too, where a block is part off the canvas:
 // that block is the average of the canvas pixels in it, not of the whole block with the paper filling what lies past the edge.
-TEST(Projection, AReducedLevelsLastRowAndColumnAreTheCanvasPixelsAverage) {
+TEST(Projection, EdgeRowAveragesCanvas) {
     for (const QSize& size : kEdgeSizes) {
         LayerStack s(size);
         addFilled(s, QColor(0, 68, 71));
@@ -199,7 +199,7 @@ TEST(Projection, AReducedLevelsLastRowAndColumnAreTheCanvasPixelsAverage) {
 }
 
 // What a layer keeps past the canvas's edge is left out of the last blocks: they show the canvas's own pixels.
-TEST(Projection, AReducedLevelLeavesOutWhatLiesPastTheCanvasEdge) {
+TEST(Projection, LevelSkipsPastTheEdge) {
     for (const QSize& size : kEdgeSizes) {
         LayerStack s(size);
         const LayerId layer = addFilled(s, QColor(0, 68, 71));
@@ -217,7 +217,7 @@ TEST(Projection, AReducedLevelLeavesOutWhatLiesPastTheCanvasEdge) {
 }
 
 // A mask is 0 past the canvas's edge: over all of the canvas, it leaves the last blocks as covered as the rest.
-TEST(Projection, AReducedLevelsMaskCoversTheLastBlocksWhole) {
+TEST(Projection, LevelMaskCoversLastBlocks) {
     for (const QSize& size : kEdgeSizes) {
         LayerStack s(size);
         const LayerId layer = addFilled(s, QColor(0, 68, 71));
@@ -255,7 +255,7 @@ QRect boundsOf(const LayerStack& s, LayerId id) {
 
 }
 
-TEST(ChangedArea, AnEmptyLayerPutInOrTakenOutBelowOthersChangesNothing) {
+TEST(ChangedArea, EmptyLayerChangesNothing) {
     LayerStack before(kChangedCanvas);
     addPatch(before, kPatchA);
     addPatch(before, kPatchB);
@@ -265,7 +265,7 @@ TEST(ChangedArea, AnEmptyLayerPutInOrTakenOutBelowOthersChangesNothing) {
     EXPECT_TRUE(changedArea(after, before).isEmpty());
 }
 
-TEST(ChangedArea, APaintedLayerPutInOrTakenOutBelowOthersChangesOnlyItsOwnBounds) {
+TEST(ChangedArea, PaintedLayerChangesItsBounds) {
     LayerStack before(kChangedCanvas);
     addPatch(before, kPatchA);
     addPatch(before, kPatchB);
@@ -275,7 +275,7 @@ TEST(ChangedArea, APaintedLayerPutInOrTakenOutBelowOthersChangesOnlyItsOwnBounds
     EXPECT_EQ(changedArea(after, before), boundsOf(after, added));
 }
 
-TEST(ChangedArea, TwoLayersThatSwapChangeTheirBoundsAndNoOthers) {
+TEST(ChangedArea, SwapChangesOnlyBoth) {
     LayerStack before(kChangedCanvas);
     const LayerId a = addPatch(before, kPatchA);
     const LayerId b = addPatch(before, kPatchB);
@@ -285,7 +285,7 @@ TEST(ChangedArea, TwoLayersThatSwapChangeTheirBoundsAndNoOthers) {
     EXPECT_EQ(changedArea(before, after), boundsOf(before, a) | boundsOf(before, b));
 }
 
-TEST(ChangedArea, ALayerMovedIntoAFolderChangesOnlyItsBounds) {
+TEST(ChangedArea, MoveIntoFolderChangesBounds) {
     LayerStack before(kChangedCanvas);
     const LayerId folder = before.insert(before.makeFolder(QStringLiteral("F")), kNoLayer, -1);
     addPatch(before, kPatchC, folder);
@@ -296,7 +296,7 @@ TEST(ChangedArea, ALayerMovedIntoAFolderChangesOnlyItsBounds) {
     EXPECT_EQ(changedArea(before, after), boundsOf(before, moved));
 }
 
-TEST(ChangedArea, AReorderInsideAFolderChangesOnlyTheLayersThatSwapped) {
+TEST(ChangedArea, FolderReorderChangesSwapped) {
     LayerStack before(kChangedCanvas);
     addPatch(before, kPatchA);
     const LayerId folder = before.insert(before.makeFolder(QStringLiteral("F")), kNoLayer, -1);
@@ -308,7 +308,7 @@ TEST(ChangedArea, AReorderInsideAFolderChangesOnlyTheLayersThatSwapped) {
 }
 
 // The clipped layer vanishes: it now clips onto an empty layer, though no layer it was drawn with moved.
-TEST(ChangedArea, AnEmptyLayerPutBetweenABaseAndItsClippedLayerChangesTheClippedLayer) {
+TEST(ChangedArea, EmptyBetweenClipChangesIt) {
     LayerStack before(kChangedCanvas);
     addPatch(before, kPatchA);
     const LayerId clipped = addPatch(before, kPatchB);
@@ -320,7 +320,7 @@ TEST(ChangedArea, AnEmptyLayerPutBetweenABaseAndItsClippedLayerChangesTheClipped
 }
 
 // The first layer of a folder is drawn as an ordinary layer though it clips; with a layer under it, it clips onto that.
-TEST(ChangedArea, AnEmptyLayerPutUnderAClippingLayerAtTheBottomChangesIt) {
+TEST(ChangedArea, EmptyUnderClipChangesIt) {
     LayerStack before(kChangedCanvas);
     const LayerId clipping = addPatch(before, kPatchB);
     before.find(clipping)->props.clipping = true;
@@ -329,7 +329,7 @@ TEST(ChangedArea, AnEmptyLayerPutUnderAClippingLayerAtTheBottomChangesIt) {
     EXPECT_EQ(changedArea(before, after), boundsOf(before, clipping));
 }
 
-TEST(ChangedArea, DeletingABaseChangesTheLayersClippedToIt) {
+TEST(ChangedArea, DeletingBaseChangesClipped) {
     LayerStack before(kChangedCanvas);
     addPatch(before, QRect(QPoint(0, 0), kChangedCanvas));
     const LayerId base = addPatch(before, kPatchA);
@@ -341,7 +341,7 @@ TEST(ChangedArea, DeletingABaseChangesTheLayersClippedToIt) {
 }
 
 // The layers clipped above the one that stops clipping clip onto it now, not onto the run's base, which reaches further.
-TEST(ChangedArea, ALayerOfAClippingRunThatStopsClippingChangesTheLayersAboveIt) {
+TEST(ChangedArea, UnclippingChangesAbove) {
     LayerStack before(kChangedCanvas);
     addPatch(before, QRect(0, 0, 200, 200));
     const LayerId middle = addPatch(before, QRect(0, 0, 30, 30));
@@ -355,7 +355,7 @@ TEST(ChangedArea, ALayerOfAClippingRunThatStopsClippingChangesTheLayersAboveIt) 
 
 // After any layer edit, its undo and its redo, the document's picture is the one composited from scratch: what changedArea leaves
 // out really didn't change. The picture is brought up to date before each edit, so only the edit's own area is composited again.
-TEST(ChangedArea, TheDocumentsPictureAfterLayerEditsIsOneMadeFromScratch) {
+TEST(ChangedArea, PictureMatchesFromScratch) {
     constexpr std::uint32_t kSeed = 20261210;  // any fixed seed: the edits are the same on every run
     constexpr int kEdits = 300;                // enough for every kind of edit to meet clipping runs and folders many times
     const QSize canvas(320, 256);

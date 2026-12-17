@@ -165,7 +165,7 @@ int liftedWidth(const BrushSettings& settings, int x, double pressure = 0.8) {
 
 }
 
-TEST(RebuiltStroke, CanPaintPlainRoundToolsThatLayColourOrErase) {
+TEST(RebuiltStroke, PaintsPlainRoundTools) {
     EXPECT_TRUE(RebuiltStroke::canPaint(defaultSettings(ToolType::Pencil)));
     EXPECT_TRUE(RebuiltStroke::canPaint(defaultSettings(ToolType::Brush)));
     EXPECT_TRUE(RebuiltStroke::canPaint(defaultSettings(ToolType::Eraser)));
@@ -196,7 +196,7 @@ TEST(RebuiltStroke, StaysInsideASelection) {
     EXPECT_EQ(alphaAt(doc, 130, 40), 0);
 }
 
-TEST(RebuiltStroke, ErasingRemovesPaintAndLeavesNoEmptyTiles) {
+TEST(RebuiltStroke, EraseLeavesNoEmptyTiles) {
     Document doc(QSize(200, 80), Qt::white);
     StrokeController stroke(&doc);
     drawLine(stroke, pencil(400));
@@ -222,7 +222,7 @@ TEST(RebuiltStroke, ErasingRemovesPaintAndLeavesNoEmptyTiles) {
     EXPECT_TRUE(clean.currentLayer()->pixels.isEmpty());
 }
 
-TEST(RebuiltStroke, PreservingOpacityOnlyRecoloursWhatsThere) {
+TEST(RebuiltStroke, PreserveOpacityRecolours) {
     TiledImage image(QSize(200, 80));
     image.fill(QRect(0, 0, 200, 40), QColor(255, 0, 0, 128));
     const int alphaBefore = image.pixel(100, 30)[3];
@@ -253,7 +253,7 @@ TEST(RebuiltStroke, PaintsOnALayerMask) {
     EXPECT_EQ(mask.pixel(100, 39)[3], kChannelOne);
 }
 
-TEST(StrokePainter, PaintsTheSameAsTheRebuiltEngineWhereItCan) {
+TEST(StrokePainter, MatchesRebuiltEngine) {
     TiledImage a(QSize(200, 80));
     TiledImage b(QSize(200, 80));
     StrokePainter painter;
@@ -270,7 +270,7 @@ TEST(StrokePainter, PaintsTheSameAsTheRebuiltEngineWhereItCan) {
 }
 
 // Every tool that paints strokes paints through RebuiltStroke; the Bucket, which paints none, lays nothing.
-TEST(StrokePainter, EveryStrokeToolPaintsOnTheRebuiltEngine) {
+TEST(StrokePainter, EveryToolUsesRebuilt) {
     for (int i = 0; i <= static_cast<int>(ToolType::Bucket); ++i) {
         const auto tool = static_cast<ToolType>(i);
         EXPECT_EQ(RebuiltStroke::canPaint(defaultSettings(tool)), tool != ToolType::Bucket) << toolTypeKey(tool).toStdString();
@@ -327,7 +327,7 @@ TEST(RebuiltStroke, CancelPutsThePixelsBack) {
     EXPECT_EQ(doc.undoStack()->count(), steps);
 }
 
-TEST(RebuiltStroke, PaintsOverWhatsThereWithoutBuildingUpBetweenEvents) {
+TEST(RebuiltStroke, NoBuildUpBetweenEvents) {
     Document doc(QSize(200, 80), Qt::white);
     BrushSettings half = pencil(400);
     half.density = 50;
@@ -370,7 +370,7 @@ TEST(RebuiltStroke, WidthFollowsPressureWhenAskedTo) {
 }
 
 // The Pencil: width follows pressure in a nearly straight line, and full pressure is a touch under the Size.
-TEST(RebuiltStroke, TheDefaultPencilsWidthFollowsPressureInAStraightLine) {
+TEST(RebuiltStroke, PencilWidthIsLinear) {
     BrushSettings settings = defaultSettings(ToolType::Pencil);
     settings.size = 400;
     EXPECT_NEAR(liftedWidth(settings, 100, 0.25), 9, 1);
@@ -378,7 +378,7 @@ TEST(RebuiltStroke, TheDefaultPencilsWidthFollowsPressureInAStraightLine) {
     EXPECT_NEAR(liftedWidth(settings, 100, 1.0), 39, 1);
 }
 
-TEST(RebuiltStroke, LowerSensitivityKeepsALightTouchThinner) {
+TEST(RebuiltStroke, LowSensitivityIsThinner) {
     BrushSettings settings = pencil(400);
     const int straight = liftedWidth(settings, 100, 0.5);
     settings.sensitivitySize = 50;
@@ -416,24 +416,24 @@ TEST(RebuiltStroke, DensityMeansTheSameAtAnySharpness) {
 }
 
 // Both start at Sharpness 50 %.
-TEST(RebuiltStroke, ThePencilAndTheBrushStartAtHalfSharpness) {
+TEST(RebuiltStroke, StartAtHalfSharpness) {
     EXPECT_EQ(defaultSettings(ToolType::Pencil).sharpness, 50);
     EXPECT_EQ(defaultSettings(ToolType::Brush).sharpness, 50);
 }
 
-TEST(RebuiltStroke, PressureSetsHowMuchPaintTheCentreGets) {
+TEST(RebuiltStroke, PressureSetsCentrePaint) {
     EXPECT_NEAR(pressedCoverage(1.0), 1.0, 0.01);
     EXPECT_NEAR(pressedCoverage(0.5), 0.5, 0.02);
     EXPECT_NEAR(pressedCoverage(0.25), 0.25, 0.02);
     EXPECT_NEAR(pressedCoverage(0.0), 0.0, 1e-6);
 }
 
-TEST(RebuiltStroke, DensityPressureFollowsTheDensitySetting) {
+TEST(RebuiltStroke, DensityPressureFollows) {
     EXPECT_NEAR(pressedCoverage(1.0, 60), 0.6, 0.02);
     EXPECT_NEAR(pressedCoverage(0.5, 60), 0.3, 0.02);
 }
 
-TEST(RebuiltStroke, PressureLeavesDensityAloneUnlessAsked) {
+TEST(RebuiltStroke, PressureLeavesDensity) {
     EXPECT_NEAR(pressedCoverage(0.5, 100, 100, false), 1.0, 0.01);
 }
 
@@ -506,7 +506,7 @@ TEST(RebuiltStroke, EraserPressureErasesLess) {
 }
 
 // Density is what a line reaches, so a click, which is one stamp, is much lighter than a line at the same pressure.
-TEST(RebuiltStroke, ADotUsesTheMostPressureAndIsLighterThanALine) {
+TEST(RebuiltStroke, DotUsesMostPressure) {
     const auto dotAt = [](double first, double then) {
         TiledImage image(QSize(100, 100));
         BrushSettings settings = pencil(400);
@@ -524,7 +524,7 @@ TEST(RebuiltStroke, ADotUsesTheMostPressureAndIsLighterThanALine) {
 }
 
 // The rules give the Brush density following pressure, reaching full at about 60 %.
-TEST(RebuiltStroke, TheBrushStartsWithDensityPressureAndThePencilWithout) {
+TEST(RebuiltStroke, BrushHasDensityPressure) {
     EXPECT_TRUE(defaultSettings(ToolType::Brush).pressureDensity);
     EXPECT_FALSE(defaultSettings(ToolType::Pencil).pressureDensity);
 }
@@ -635,14 +635,14 @@ TEST(PressureRange, AMouseIgnoresIt) {
     EXPECT_FALSE(image.isEmpty());
 }
 
-TEST(ShapedTips, WithNoStabilizerNothingIsLeftAtTheLift) {
+TEST(ShapedTips, NoStabilizerNoTail) {
     StrokeSmoother plain(0);
     EXPECT_EQ(plain.feed(timed(10, 0.5, 0)).size(), 1u);
     EXPECT_EQ(plain.feed(timed(20, 0.5, 8)).size(), 1u);
     EXPECT_TRUE(plain.finish().empty());
 }
 
-TEST(ShapedTips, ASuddenDropAtTheEndDoesntNarrowTheBody) {
+TEST(ShapedTips, SuddenDropKeepsBody) {
     BrushSettings settings = pencil(400);
     Document doc(QSize(460, 80), Qt::white);
     StrokeController stroke(&doc);
@@ -653,7 +653,7 @@ TEST(ShapedTips, ASuddenDropAtTheEndDoesntNarrowTheBody) {
     EXPECT_GE(widthAt(doc, 330), 30) << "most of the body holds until the end starts to close";
 }
 
-TEST(ShapedTips, PressureDipsMidStrokeShowWhereTheyHappened) {
+TEST(ShapedTips, DipsShowInPlace) {
     BrushSettings settings = pencil(400);
     Document doc(QSize(420, 80), Qt::white);
     StrokeController stroke(&doc);
@@ -665,7 +665,7 @@ TEST(ShapedTips, PressureDipsMidStrokeShowWhereTheyHappened) {
     EXPECT_GE(widthAt(doc, 200), 36);
 }
 
-TEST(ShapedTips, AStabilizedStrokeHasALongTipWithoutPassingThePen) {
+TEST(ShapedTips, StabilizedTipStaysBehind) {
     BrushSettings settings = pencil(400);
     Document doc(QSize(320, 80), Qt::white);
     StrokeController stroke(&doc);
@@ -720,7 +720,7 @@ TEST(RebuiltStroke, ALiftNarrowsThePenToNothingAtItsEnd) {
 
 // A pen's lift is pressure 0 where it last was, but a place keeps the firmer of its two samples: a sudden lift reaches the last sample
 // with its own width and ends round there, as the reference's does.
-TEST(RebuiltStroke, ASuddenLiftReachesTheLastSampleWithItsWidth) {
+TEST(RebuiltStroke, SuddenLiftKeepsWidth) {
     BrushSettings settings = pencil(400);
     settings.pressureSize = true;
     Document lifted(QSize(220, 80), Qt::white);
@@ -788,7 +788,7 @@ TEST(RebuiltStroke, AQuickShapeStaysAsItsShown) {
     EXPECT_EQ(pixelHash(doc.currentLayer()->pixels), shown);
 }
 
-TEST(RebuiltStroke, ClearingTheStrokeLeavesTheLayerAsItWas) {
+TEST(RebuiltStroke, ClearingRestoresLayer) {
     Document doc(QSize(200, 80), Qt::white);
     StrokeController stroke(&doc);
     drawLine(stroke, pencil());
@@ -830,7 +830,7 @@ void expectTheSameInBackground(const BrushSettings& settings, const QColor& colo
 
 }
 
-TEST(Background, TheFinalPixelsAreTheSameAsOnOneThread) {
+TEST(Background, MatchesOneThread) {
     BrushSettings settings = pencil(400);
     settings.sharpness = 40;
     expectTheSameInBackground(settings);
@@ -853,7 +853,7 @@ TEST(Background, TheMixingToolsGiveTheSamePixels) {
     }
 }
 
-TEST(Background, AMixingStrokeInASelectionGivesTheSamePixels) {
+TEST(Background, MixingInSelectionMatches) {
     const SelectionMask selection = selection::rectangle(QSize(460, 120), QRectF(60, 0, 200, 120), false);
     BrushSettings settings = defaultSettings(ToolType::Brush);
     settings.size = 300;
@@ -913,7 +913,7 @@ QImage strokeShownCaughtUp(const BrushSettings& settings) {
 
 // From kStampGridTwoFrom the Pencil and Eraser lay their stamps on a grid. A frame merges only the cells changed since the last one,
 // over the tile as last merged: the same pixels as working each tile out again whole, and as one thread.
-TEST(Background, APlainGridMergingOnlyChangedCellsGivesTheSamePixels) {
+TEST(Background, ChangedCellMergeMatches) {
     constexpr int kOnGrid = 10000;  // tenths of a px: a 1000 px tip, past kStampGridTwoFrom
     for (const ToolType tool : {ToolType::Pencil, ToolType::Eraser}) {
         BrushSettings settings = pencil(kOnGrid);
@@ -928,7 +928,7 @@ TEST(Background, APlainGridMergingOnlyChangedCellsGivesTheSamePixels) {
 
 // Zoomed out, the frames are blocks at the view's scale and the whole tiles wait for the stroke's end: the finished pixels are the same.
 // A Brush this wide that falls behind would lay what's waiting in fewer dabs, by the clock, so that's decided here: never.
-TEST(Background, FramesForAZoomedOutViewLeaveTheSamePixels) {
+TEST(Background, ZoomedOutFramesMatch) {
     constexpr int kZoomedOut = 4;  // the view is 2^this out, as the whole of a 16000 px canvas in a window
     constexpr int kOnGrid = 10000;  // tenths of a px: a 1000 px tip, past kStampGridTwoFrom
     StrokeWorker::setBacklogForTests(StrokeWorker::Backlog::Never);
@@ -947,7 +947,7 @@ TEST(Background, FramesForAZoomedOutViewLeaveTheSamePixels) {
 // whatever the layer keeps past the edge.
 // Both ways a stroke makes its blocks: a plain grid's from its points (the Pencil this wide, short of full opacity, which it would
 // lay straight onto the layer), and the rest from merged tiles.
-TEST(Background, ZoomedOutBlocksPartOffTheCanvasAreAsCoveredAsTheRest) {
+TEST(Background, EdgeBlocksFullyCovered) {
     constexpr int kZoomedOut = 4;  // blocks of 16 px: 460 x 120 leaves 12 columns and 8 rows of the last ones on the canvas
     constexpr int kOnGrid = 10000;  // tenths of a px: a 1000 px tip, past kStampGridTwoFrom, over all of the canvas
     constexpr int kOnGridOpacity = 200;  // of 255: short of full, so the Pencil lays on its grid
@@ -1005,7 +1005,7 @@ TEST(Background, ASelectionLimitsItTheSameWay) {
     expectTheSameInBackground(pencil(400), Qt::black, &selection);
 }
 
-TEST(Background, NothingReachesTheCanvasUntilItsAskedFor) {
+TEST(Background, NothingLandsUntilAsked) {
     Document doc(QSize(460, 120), Qt::white);
     StrokeController stroke(&doc);
     stroke.paintInBackground({}, {});
@@ -1071,7 +1071,7 @@ TEST(Background, UndoPutsThePictureBack) {
     EXPECT_EQ(doc.projection(), painted);
 }
 
-TEST(Background, StrokesOneAfterAnotherEachStartFromTheLast) {
+TEST(Background, StrokesChainInOrder) {
     const auto paintTwo = [](bool background) {
         Document doc(QSize(460, 120), Qt::white);
         StrokeController stroke(&doc);
@@ -1093,7 +1093,7 @@ TEST(Background, StrokesOneAfterAnotherEachStartFromTheLast) {
     EXPECT_EQ(paintTwo(true), paintTwo(false));
 }
 
-TEST(Background, AQuickShapeRepaintGivesTheSamePixels) {
+TEST(Background, QuickShapeRepaintMatches) {
     const auto repainted = [](bool background) {
         Document doc(QSize(460, 120), Qt::white);
         StrokeController stroke(&doc);
@@ -1114,7 +1114,7 @@ TEST(Background, AQuickShapeRepaintGivesTheSamePixels) {
 
 // The Pixel Art Pen paints on a thread of its own too: nothing reaches the canvas until a frame is shown,
 // and the finished pixels are those of one thread.
-TEST(Background, ThePixelArtPenPaintsOnAThreadOfItsOwn) {
+TEST(Background, PixelPenHasItsOwnThread) {
     Document doc(QSize(460, 120), Qt::white);
     StrokeController stroke(&doc);
     stroke.paintInBackground({}, {});
@@ -1131,7 +1131,7 @@ TEST(Background, ThePixelArtPenPaintsOnAThreadOfItsOwn) {
     stroke.finish();
 }
 
-TEST(Background, TheToolsOnceOnTheFirstEngineGiveTheSamePixels) {
+TEST(Background, FormerFirstEngineMatches) {
     constexpr int kWide = 3000;  // tenths of a px: a 300 px tip
     BrushSettings pixelArt = pencil(kWide);
     pixelArt.tool = ToolType::PixelArtPen;
@@ -1154,7 +1154,7 @@ void addLine(StrokeController& stroke, int events = 30) {
 
 }
 
-TEST(BackgroundLift, ItLeavesTheStrokeRunningUntilItsFinished) {
+TEST(BackgroundLift, StrokeRunsToTheEnd) {
     Document doc(QSize(460, 120), Qt::white);
     StrokeController stroke(&doc);
     stroke.paintInBackground({}, {});
@@ -1204,7 +1204,7 @@ TEST(BackgroundLift, ItSaysOnceMoreWhenPaintingIsDone) {
     EXPECT_TRUE(doneWhenTold.load());
 }
 
-TEST(BackgroundLift, CancellingAStrokeStillPaintingDoesntWaitForItAndLeavesNothing) {
+TEST(BackgroundLift, CancelDoesNotWait) {
     Document doc(QSize(2000, 1500), Qt::white);
     const QImage before = doc.projection().copy();
     StrokeController stroke(&doc);
@@ -1232,7 +1232,7 @@ int givesWayBy() {
 
 }
 
-TEST(ThreadPriority, AWorkerGivesWayToTheInterfaceExceptOnWindows) {
+TEST(ThreadPriority, WorkerGivesWay) {
     int worker = 0;
     std::thread([&worker] {
         lowerThisThreadsPriority();
@@ -1245,7 +1245,7 @@ TEST(ThreadPriority, AWorkerGivesWayToTheInterfaceExceptOnWindows) {
 #endif
 }
 
-TEST(ThreadPriority, AStrokeGivesWayToTheInterfaceExceptOnWindows) {
+TEST(ThreadPriority, StrokeGivesWay) {
     Document doc(QSize(200, 80), Qt::white);
     StrokeController stroke(&doc);
     std::atomic<bool> told{false};
@@ -1310,7 +1310,7 @@ QImage paintedLine(const BrushSettings& settings, QStringList* messages = nullpt
 
 }
 
-TEST(StrokeMemory, TheEstimateGrowsWithTheSizeAndTheCanvas) {
+TEST(StrokeMemory, EstimateGrowsWithSize) {
     const std::int64_t small = stroke_memory::estimateBytes(marker(6000), QSize(3000, 3000));
     const std::int64_t wide = stroke_memory::estimateBytes(marker(40000), QSize(3000, 3000));
     const std::int64_t huge = stroke_memory::estimateBytes(marker(40000), QSize(16384, 16384));
@@ -1344,7 +1344,7 @@ TEST(StrokeMemory, ABrushWiderThanASmallCanvasFits) {
     }
 }
 
-TEST(StrokeMemory, AStrokeThatFitsPaintsExactlyAsWithNoLimit) {
+TEST(StrokeMemory, FittingStrokeIsUnchanged) {
     QImage unlimited;
     {
         UsableGuard none(-1);
@@ -1372,7 +1372,7 @@ TEST(StrokeMemory, AStrokeTooLargeIsLimitedAndSaysSo) {
 }
 
 // Options › Performance › Memory: a custom amount is used in place of the machine's, and a lower cgroup limit still wins.
-TEST(StrokeMemory, ACustomAmountIsUsedInPlaceOfAutomatic) {
+TEST(StrokeMemory, CustomAmountIsUsed) {
     UsableGuard reset(0);
     const std::int64_t automatic = stroke_memory::allowedBytes();
     constexpr std::int64_t kGiB = std::int64_t(1) << 30;
@@ -1387,7 +1387,7 @@ TEST(StrokeMemory, ACustomAmountIsUsedInPlaceOfAutomatic) {
 }
 
 // With "Keep brushes within this memory" off, a brush is never limited as it starts, but a stroke that runs out still stops.
-TEST(StrokeMemory, WithBrushesNotKeptWithinAStrokeIsntLimitedButStillStops) {
+TEST(StrokeMemory, UnkeptStrokeStillStops) {
     // Less than any process holds, so the stroke has run out from its first look. One on so small a canvas takes too little itself to
     // be sure of running out of a margin over what the process holds, however wide its brush.
     constexpr std::int64_t kLessThanHeld = 1;
@@ -1402,7 +1402,7 @@ TEST(StrokeMemory, WithBrushesNotKeptWithinAStrokeIsntLimitedButStillStops) {
     EXPECT_TRUE(messages.contains(QStringLiteral("stopped")));
 }
 
-TEST(StrokeMemory, InTheBackgroundNoSampleIsLaidOnceItDoesntFit) {
+TEST(StrokeMemory, BackgroundStopsWhenFull) {
     const auto paint = [](bool fits) {
         TiledImage image(QSize(300, 80));
         RebuiltStroke stroke;
@@ -1427,7 +1427,7 @@ TEST(StrokeMemory, InTheBackgroundNoSampleIsLaidOnceItDoesntFit) {
 // ones, which no dab may write again. A dab coming back over such a tile wrote its 1 again, and the stroke crashed where a tile
 // fills inside the stroke while the grid's points are a pixel apart: a straight line on the 1st Shape from 300 px, the 2nd from 150 px
 // and the 3rd from 100 px, each up to 500 px, and a loop back over itself on the 3rd from 110 px.
-TEST(RebuiltStroke, TheBrushsSoftShapesPaintOnOverTilesTheyHaveFilled) {
+TEST(RebuiltStroke, SoftShapesPaintOnFull) {
     const auto alphaAfter = [](int edge, double sizePx, const std::vector<QPointF>& path, QPoint at) {
         TiledImage image(QSize(900, 500));
         BrushSettings brush = defaultSettings(ToolType::Brush);
@@ -1518,6 +1518,178 @@ TEST(PixelArtPen, ATransparentColourErases) {
     EXPECT_EQ(alphaAt(doc, 100, 10), kChannelOne);
 }
 
+// The Pixel Art Pen with its size pressure on: whole-pixel widths.
+namespace {
+
+BrushSettings pixelArtOnPressure(int size, int minSize = 0) {
+    BrushSettings settings = pixelArt(size);
+    settings.pressureSize = true;
+    settings.minSize = minSize;
+    return settings;
+}
+
+// Along y = 40.5 from x = 20 to 180, at one pressure, or rising from `pressure` to `to`.
+void drawPixelArtAt(Document& doc, const BrushSettings& settings, double pressure, std::optional<double> to = {}, int stabilizer = 0) {
+    StrokeController stroke(&doc);
+    ASSERT_TRUE(stroke.begin(pen(20, 40.5, pressure), Qt::black, settings, stabilizer));
+    for (int x = 30; x <= 180; x += 10)
+        stroke.add(pen(x, 40.5, to ? pressure + (*to - pressure) * (x - 20) / 160.0 : pressure));
+    stroke.finish();
+}
+
+int paintedPixels(const Document& doc) {
+    int painted = 0;
+    for (int y = 0; y < doc.size().height(); ++y)
+        for (int x = 0; x < doc.size().width(); ++x)
+            painted += alphaAt(doc, x, y) > 0 ? 1 : 0;
+    return painted;
+}
+
+// A tap, at (100.5, 40.5) unless said: the press, and the lift where it pressed.
+int tapPixels(const BrushSettings& settings, double pressure, int stabilizer = 0, QPointF at = {100.5, 40.5}) {
+    Document doc(QSize(200, 80), Qt::white);
+    StrokeController stroke(&doc);
+    EXPECT_TRUE(stroke.begin(pen(at.x(), at.y(), pressure), Qt::black, settings, stabilizer));
+    stroke.finish();
+    return paintedPixels(doc);
+}
+
+}
+
+// The size times pressure, to the nearest whole pixel, halves up: each width from half a step below it.
+TEST(PixelArtPen, WidthStepsInWholePixels) {
+    const auto width = [](int size, double pressure) {
+        Document doc(QSize(200, 80), Qt::white);
+        drawPixelArtAt(doc, pixelArtOnPressure(size), pressure);
+        return widthAt(doc, 100);
+    };
+    EXPECT_EQ(width(30, 0.2), 1) << "3 px: 0.6";
+    EXPECT_EQ(width(30, 0.5), 2) << "3 px: 1.5";
+    EXPECT_EQ(width(30, 0.9), 3) << "3 px: 2.7";
+    EXPECT_EQ(width(80, 0.07), 1) << "8 px: 0.56";
+    EXPECT_EQ(width(80, 0.3), 2) << "8 px: 2.4";
+    EXPECT_EQ(width(80, 0.6), 5) << "8 px: 4.8";
+    EXPECT_EQ(width(80, 1.0), 8) << "8 px, full: an even width, on pixel corners, not 9";
+    EXPECT_EQ(width(200, 0.52), 10) << "20 px: 10.4";
+    EXPECT_EQ(width(200, 1.0), 20) << "20 px, full";
+}
+
+TEST(PixelArtPen, ALightTouchDrawsNothing) {
+    for (const auto& [size, pressure] : {std::pair{80, 0.06}, std::pair{200, 0.02}, std::pair{10, 0.45}}) {
+        Document doc(QSize(200, 80), Qt::white);
+        drawPixelArtAt(doc, pixelArtOnPressure(size), pressure);
+        EXPECT_EQ(paintedPixels(doc), 0) << size << " at " << pressure << ": under half a pixel, at Min Size 0";
+    }
+}
+
+TEST(PixelArtPen, MinSizeKeepsAWidth) {
+    Document doc(QSize(200, 80), Qt::white);
+    drawPixelArtAt(doc, pixelArtOnPressure(200, 50), 0.04);
+    EXPECT_EQ(widthAt(doc, 100), 10) << "20 px at Min Size 50: 10 px kept at the lightest touch";
+}
+
+TEST(PixelArtPen, SizeSensitivityApplies) {
+    BrushSettings settings = pixelArtOnPressure(80);
+    settings.sensitivitySize = 200;  // a gain of 2: full from half pressure
+    Document doc(QSize(200, 80), Qt::white);
+    drawPixelArtAt(doc, settings, 0.5);
+    EXPECT_EQ(widthAt(doc, 100), 8);
+}
+
+// Every pixel is untouched or the Opacity, at every width along a ramp.
+TEST(PixelArtPen, EdgesStayHardWithPressure) {
+    BrushSettings settings = pixelArtOnPressure(200);
+    settings.opacity = 128;
+    Document doc(QSize(200, 80), Qt::white);
+    drawPixelArtAt(doc, settings, 0.0, 1.0);
+    const int opacity = alphaAt(doc, 170, 40);
+    EXPECT_NEAR(opacity, 128 * 257, 1);
+    for (int y = 0; y < 80; ++y)
+        for (int x = 0; x < 200; ++x) {
+            const int alpha = alphaAt(doc, x, y);
+            ASSERT_TRUE(alpha == 0 || alpha == opacity) << x << ", " << y << ": " << alpha;
+        }
+    EXPECT_LT(widthAt(doc, 40), widthAt(doc, 100)) << "it widens along the ramp";
+    EXPECT_LT(widthAt(doc, 100), widthAt(doc, 170));
+}
+
+// A tap is the pen's whole-pixel tip at the width it pressed: 8 px at 0.6 is the 5 px disc, at full the 8 px one on pixel corners.
+TEST(PixelArtPen, TapsAreItsWholePixelTips) {
+    const BrushSettings settings = pixelArtOnPressure(80);
+    EXPECT_EQ(tapPixels(settings, 0.02), 0);
+    EXPECT_EQ(tapPixels(settings, 0.1), 1);
+    EXPECT_EQ(tapPixels(settings, 0.3), 4) << "2 px: 2 x 2";
+    EXPECT_EQ(tapPixels(settings, 0.6), 21);
+    EXPECT_EQ(tapPixels(settings, 1.0), 52) << "8 x 8 with its corners cut";
+}
+
+// The Stabilizer smooths the pen's place but not its pressure here: a tap keeps its width, and a line its width to its start.
+TEST(PixelArtPen, StabilizerKeepsTheWidth) {
+    constexpr int kStabilizer = 3;
+    EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 1.0, kStabilizer), 52);
+    EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 0.6, kStabilizer), 21);
+    Document doc(QSize(200, 80), Qt::white);
+    drawPixelArtAt(doc, pixelArtOnPressure(80), 0.5, {}, kStabilizer);
+    EXPECT_EQ(widthAt(doc, 22), 4);
+    EXPECT_EQ(widthAt(doc, 100), 4);
+}
+
+// The tip at each width is the same whole pixels wherever in a pixel the pen is: on its corner, or anywhere inside it.
+TEST(PixelArtPen, TipIsTheSameOffTheGrid) {
+    for (const QPointF at : {QPointF(100.0, 40.0), QPointF(100.3, 40.8), QPointF(100.99, 40.01)}) {
+        EXPECT_EQ(tapPixels(pixelArtOnPressure(30), 1.0, 0, at), 9) << at.x() << ", " << at.y() << ": 3 x 3";
+        EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 0.6, 0, at), 21) << at.x() << ", " << at.y();
+        EXPECT_EQ(tapPixels(pixelArtOnPressure(80), 1.0, 0, at), 52) << at.x() << ", " << at.y();
+    }
+    for (const double y : {40.0, 40.3, 40.9}) {
+        Document doc(QSize(200, 80), Qt::white);
+        StrokeController stroke(&doc);
+        ASSERT_TRUE(stroke.begin(pen(20, y, 1.0), Qt::black, pixelArtOnPressure(80)));
+        stroke.add(pen(180, y, 1.0));
+        stroke.finish();
+        EXPECT_EQ(widthAt(doc, 100), 8) << "along y " << y;
+    }
+}
+
+// A mouse has no pressure: it draws the full size, at any Stabilizer level.
+TEST(PixelArtPen, AMouseDrawsTheFullSize) {
+    Document doc(QSize(200, 80), Qt::white);
+    StrokeController stroke(&doc);
+    const auto mouse = [](double x) {
+        InputSample sample = pen(x, 40.5, 0.5);
+        sample.kind = PointerKind::Mouse;
+        return sample;
+    };
+    constexpr int kStabilizer = 3;
+    ASSERT_TRUE(stroke.begin(mouse(20), Qt::black, pixelArtOnPressure(80), kStabilizer));
+    for (int x = 30; x <= 180; x += 10)
+        stroke.add(mouse(x));
+    stroke.finish();
+    EXPECT_EQ(widthAt(doc, 22), 8);
+    EXPECT_EQ(widthAt(doc, 100), 8);
+}
+
+TEST(PixelArtPen, SizePressureStartsOff) {
+    EXPECT_FALSE(defaultSettings(ToolType::PixelArtPen).pressureSize);
+}
+
+// With its size pressure off the pen reads no pressure: a light touch lays what a full one does, to the bit, at the size in whole
+// pixels on the same tip as with it on.
+TEST(PixelArtPen, PressureOffIgnoresPressure) {
+    Document light(QSize(200, 80), Qt::white), full(QSize(200, 80), Qt::white);
+    drawPixelArtAt(light, pixelArt(80), 0.06);
+    drawPixelArtAt(full, pixelArt(80), 1.0);
+    EXPECT_EQ(paintedPixels(light), paintedPixels(full));
+    EXPECT_GT(paintedPixels(light), 0);
+    for (int y = 0; y < 80; ++y)
+        for (int x = 0; x < 200; ++x)
+            ASSERT_EQ(alphaAt(light, x, y), alphaAt(full, x, y)) << x << ", " << y;
+    EXPECT_EQ(tapPixels(pixelArt(80), 0.1), tapPixels(pixelArt(80), 1.0));
+    EXPECT_EQ(widthAt(light, 100), 8) << "8 px is 8 pixels across, not 9";
+    EXPECT_EQ(tapPixels(pixelArt(80), 0.1), 52);
+    EXPECT_EQ(tapPixels(pixelArt(200), 0.1, 0, {100.0, 40.0}), 316) << "20 px, the pen on a pixel's corner";
+}
+
 // A texture's grain.
 namespace {
 
@@ -1531,7 +1703,7 @@ QImage greyPicture(int width, int height, int level) {
 
 // Light is where paint goes, as the reference reads a paper; inverted, dark is. The tests below build their papers inverted,
 // dark where paint goes.
-TEST(PaperGrain, LightIsWherePaintGoesAndIntensityScalesIt) {
+TEST(PaperGrain, LightTakesPaint) {
     EXPECT_FLOAT_EQ(PaperGrain(greyPicture(4, 4, 255), 1.0, 1.0, false).shareAt(10, 10), 1.0f) << "white: all of the stroke";
     EXPECT_FLOAT_EQ(PaperGrain(greyPicture(4, 4, 0), 1.0, 1.0, false).shareAt(10, 10), 0.0f) << "black: none";
     EXPECT_FLOAT_EQ(PaperGrain(greyPicture(4, 4, 0), 1.0, 0.5, false).shareAt(10, 10), std::pow(0.5f, 1.2f))
@@ -1539,7 +1711,7 @@ TEST(PaperGrain, LightIsWherePaintGoesAndIntensityScalesIt) {
     EXPECT_FLOAT_EQ(PaperGrain(greyPicture(4, 4, 0), 1.0, 1.0, true).shareAt(10, 10), 1.0f) << "inverted";
 }
 
-TEST(PaperGrain, AtScale100APicturePixelIsACanvasPixel) {
+TEST(PaperGrain, Scale100IsOneToOne) {
     QImage picture = greyPicture(8, 8, 255);
     picture.setPixel(3, 5, qRgb(0, 0, 0));
     const PaperGrain grain(picture, 1.0, 1.0, true);
@@ -1558,7 +1730,7 @@ TEST(PaperGrain, RepeatsAcrossTheCanvasAtItsScale) {
     EXPECT_EQ(grain.shareAt(0, 0), 0.0f);
 }
 
-TEST(StrokeMerge, AGrainThinsAFullCoatAndASelectionScalesIt) {
+TEST(StrokeMerge, GrainThinsFullCoat) {
     DensityTile density;
     density.value[0] = 20.0f;  // past full
     density.shape[0] = 1.0f;
@@ -1659,7 +1831,7 @@ TEST(StrokeMerge, AHardEdgeBreaksIntoThePapersTopsToo) {
 }
 
 // A firmer soft Shape goes its share of the way from a hard edge's thinning to the softest's tops.
-TEST(StrokeMerge, AFirmerSoftShapeIsBetweenTheHardAndTheSoftest) {
+TEST(StrokeMerge, FirmerShapeIsBetween) {
     DensityTile density;
     density.value[0] = 20.0f * 0.8f;
     density.shape[0] = 0.8f;
@@ -1678,7 +1850,7 @@ TEST(StrokeMerge, AFirmerSoftShapeIsBetweenTheHardAndTheSoftest) {
 
 // Below the soft bar a firmer soft Shape's hard part fades out too, so the paper's low places on a faint rim get nothing: no haze is
 // left past its clumps.
-TEST(StrokeMerge, AFirmerSoftShapeLeavesNoHazeBelowItsBar) {
+TEST(StrokeMerge, FirmerShapeHasNoHaze) {
     DensityTile density;
     density.value[0] = 20.0f * 0.2f;
     density.shape[0] = 0.2f;  // a faint rim: its bar is whole
@@ -1691,7 +1863,7 @@ TEST(StrokeMerge, AFirmerSoftShapeLeavesNoHazeBelowItsBar) {
 }
 
 // At Intensity 0 the paper has no depth: a soft edge is laid as without a texture, its faintest rim and all.
-TEST(StrokeMerge, ASoftEdgeOnAPaperOfNoDepthIsItsPlainSelf) {
+TEST(StrokeMerge, FlatPaperKeepsSoftEdge) {
     for (const float outline : {1.0f, 0.6f, 0.2f, 0.02f}) {
         DensityTile density;
         density.value[0] = 20.0f * outline;
@@ -1711,7 +1883,7 @@ TEST(StrokeMerge, ASoftEdgeOnAPaperOfNoDepthIsItsPlainSelf) {
 
 // A mixing tool's painted tile is thinned by the paper as a stamp tool's coat is, its coverage read from how far its alpha went toward
 // whole; where the alpha can't say, over paint already whole, it goes the paper's share of its way.
-TEST(StrokeMerge, AMixingToolsPaintedTileTakesTheGrain) {
+TEST(StrokeMerge, MixingTileTakesGrain) {
     const double share = std::pow(0.75, 1.2);  // a paper that lets 0.75^1.2 of a coat through
     const auto laid = [](Channel beforeAlpha, Channel paintedAlpha, bool thinsCoat = true, bool beforeTile = true) {
         auto painted = std::make_shared<Tile>();
@@ -1740,7 +1912,7 @@ TEST(StrokeMerge, AMixingToolsPaintedTileTakesTheGrain) {
 
 // The Marker's and Water Color's strokes are whole coats through the paper: each pixel's share is a whole coat's, and the painted tile
 // goes that times its top, from the one over clear paper to the one over a whole layer by the alpha before.
-TEST(StrokeMerge, AWholeCoatGoesTheGrainsWholeShareTimesItsTop) {
+TEST(StrokeMerge, WholeCoatTakesGrainShare) {
     const double share = std::pow(64.0 / 255.0, 1.2);  // grey 191, inverted: a paper that lets (64/255)^1.2 of a coat through
     const double whole = 1.0 - std::exp(-16.0 * share);
     EXPECT_NEAR(wholeCoatThroughPaper(PaperGrain(greyPicture(4, 4, 191), 1.0, 1.0, true).shareAt(3, 3), 16.0f), whole, 1e-5);
@@ -1789,7 +1961,7 @@ TEST(StrokeMerge, TheBrushsWayThroughThePaper) {
 }
 
 // A mixing tool's coat through the paper is worked out by a near log and exponential, within 1e-5 of the formula.
-TEST(StrokeMerge, AMixingToolsCoatShareIsNearTheFormula) {
+TEST(StrokeMerge, MixingCoatNearFormula) {
     double worst = 0.0;
     for (const int before : {0, 1, 300, 20000, 50000, 65400})
         for (int after = before + 7; after <= kChannelOne; after += 37)
@@ -1805,7 +1977,7 @@ TEST(StrokeMerge, AMixingToolsCoatShareIsNearTheFormula) {
 
 // A mixing tool's painted tile laid back toward the tile before by a selection's share and the grain's gives each channel
 // floor(before + (painted - before) · share + 1/2), the four channels at once or one at a time.
-TEST(StrokeMerge, APaintedTileGoesItsShareOfTheWayChannelByChannel) {
+TEST(StrokeMerge, TileMovesItsShare) {
     auto painted = std::make_shared<Tile>();
     auto before = std::make_shared<Tile>();
     SelectionTile selection;
@@ -1844,7 +2016,7 @@ TEST(StrokeMerge, APaintedTileGoesItsShareOfTheWayChannelByChannel) {
 }
 
 // A form's picture as a stamp's outline.
-TEST(StampForm, IsThePicturesDarknessCentredOnTheStamp) {
+TEST(StampForm, IsCentredDarkness) {
     QImage picture = greyPicture(10, 10, 255);
     for (int y = 0; y < 5; ++y)
         for (int x = 0; x < 5; ++x)
@@ -1882,7 +2054,7 @@ TiledImage formedPencil(const QString& form, int strength) {
 
 // A blot map at Mess. 0 plays no part: whichever picture it is, the stroke is the bare cone through its Shape's window, as the
 // reference paints it.
-TEST(FormedStamps, AtStrengthZeroABlotMapsPicturePlaysNoPart) {
+TEST(FormedStamps, StrengthZeroIgnoresMap) {
     const TiledImage blots = formedPencil(QStringLiteral("Blots"), 0);
     const TiledImage fine = formedPencil(QStringLiteral("Fine Blots"), 0);
     for (int y = 0; y < 80; ++y)
@@ -1909,7 +2081,7 @@ TEST(StampForm, ABlotMapIsFixedToTheCanvas) {
 // Doodlebold's own blot maps leave their white ground empty, so no band runs along a stroke's middle (feedback: "I dont like the
 // line"): from Mess. 25 up, nothing at the cone's middle where the picture is white, on every Shape and window; at Mess. 0 the
 // plain round stamp still; where the picture is dark, the rule as it was.
-TEST(StampForm, DoodleboldsOwnBlotMapsLeaveTheirWhiteGroundEmpty) {
+TEST(StampForm, OwnMapsLeaveGroundEmpty) {
     const QImage white = greyPicture(8, 8, 255), black = greyPicture(8, 8, 0);
     using Window = StampForm::BlotWindow;
     for (const Window window : {Window::Stamp, Window::Mixing, Window::BrushFifth, Window::MarkerSoft})
@@ -1932,7 +2104,7 @@ TEST(StampForm, DoodleboldsOwnBlotMapsLeaveTheirWhiteGroundEmpty) {
 }
 
 // Only the pictures that come with Doodlebold: a user's own blot map, even one that takes a built-in's name, paints by the rule alone.
-TEST(StampForm, OnlyTheBuiltInBlotMapsLeaveTheirGroundEmpty) {
+TEST(StampForm, OnlyBuiltInsLeaveGround) {
     QTemporaryDir folder;
     BrushResourceLibrary library(folder.path());
     for (const char* name : {"Blots", "Fine Blots", "Mottled Blots"})
@@ -2010,7 +2182,7 @@ TEST(FormedDabs, AFormShapesEachMixingTool) {
 // Erasing turns the paper over with the switch on, as the reference's does, the Eraser and any tool painting the transparent colour
 // alike: with the picture read dark as paint (Invert), they take most where it's light. Off, they take most where it's dark, as
 // painting lays paint.
-TEST(PaperGrain, ErasingTurnsThePaperOverWithItsSwitch) {
+TEST(PaperGrain, ErasingFlipsPaper) {
     static QTemporaryDir folder;
     static const BrushResourceLibrary library(folder.path());
     RebuiltStroke::setResources(&library);
@@ -2077,7 +2249,7 @@ TEST(PaperGrain, TheSmudgeIgnoresIt) {
 
 // The Marker's soft Shapes lay their edge where the reference's does. On its C at 35 px, ours laid the 2nd Shape's edge 0.85 px out
 // at half the line's top on either side; read further in (kMarkerEdgeShiftSmall), with its blur, this line is 1.3 px narrower there.
-TEST(MarkerEdges, TheSecondShapesEdgeSitsWhereTheReferencesDoes) {
+TEST(MarkerEdges, SecondShapeEdgeMatches) {
     Document doc(QSize(200, 80), Qt::white);
     BrushSettings settings = defaultSettings(ToolType::Marker);
     settings.size = 350;
@@ -2189,7 +2361,7 @@ int alphaOf(const TiledImage& image, int x, int y) {
 // The reference stamps a brush shape's picture whole: a click lays the picture itself, its lightness the alpha, bilinear between its
 // pixels, centred and as wide as the size, on the Pencil and the Brush alike (the two tools' clicks the same
 // to the pixel). Any picture: Soft Edge and Chalk, each at its own size, where no halved copy is read.
-TEST(BrushShapes, AClickLaysItsPictureWholeOnEveryTool) {
+TEST(BrushShapes, ClickLaysWholePicture) {
     QTemporaryDir folder;
     const BrushResourceLibrary library(folder.path());
     RebuiltStroke::setResources(&library);
@@ -2394,7 +2566,7 @@ TEST(BrushShapes, TheEraserTakesTheShapeAway) {
 // On a soft Shape a mixing tool takes the paper dab by dab, as the Pencil does: each stamp's dab less the paper's darkness times
 // Intensity, down to nothing. So with a texture its faint fringe keeps only the paper's tops, as the reference's: at Shape 1 its
 // textured Brush, Marker and Water Color lay about 0.4 of their plain lines' pixels, where taking the paper afterwards kept all of them.
-TEST(PaperGrain, AMixingToolsSoftShapeTakesThePaperDabByDab) {
+TEST(PaperGrain, MixingShapeTakesPaper) {
     static QTemporaryDir folder;
     static const BrushResourceLibrary library(folder.path());
     RebuiltStroke::setResources(&library);
@@ -2429,7 +2601,7 @@ TEST(PaperGrain, AMixingToolsSoftShapeTakesThePaperDabByDab) {
 // On the softer Shapes a blot map eats into the stamp tools' stamps less deep, through a wider window, as the reference's: the
 // Pencil with Blots at Strength 50 lays nearly all of its plain line's pixels at Shape 1, where the 5th Shape's depth left 12 % fewer
 // than the reference's.
-TEST(FormedDabs, AtTheSoftestShapeABlotMapEatsLessDeep) {
+TEST(FormedDabs, SoftestMapEatsLess) {
     QTemporaryDir folder;
     const BrushResourceLibrary library(folder.path());
     RebuiltStroke::setResources(&library);
@@ -2489,7 +2661,7 @@ TiledImage bristleLine(const QString& form, int bristleSize) {
 // Each dark pixel of a bristle map is a hair of its own, a line along the stroke at its place across the map, the map's right to the
 // stroke's right, the map's longest side kHairSpreadShare of the size: two hairs at either side of the map leave two lines,
 // nothing between them. Each is kHairWidthShare of the size wide, times Bristle Size.
-TEST(Bristles, EachHairIsALineOfItsOwnAtItsPlaceAcross) {
+TEST(Bristles, EachHairIsALine) {
     QTemporaryDir folder;
     writeBristleMap(folder.path(), QStringLiteral("Two Hairs"), {QPoint(10, 31), QPoint(52, 31)});
     const BrushResourceLibrary library(folder.path());
@@ -2624,7 +2796,7 @@ TEST(Bristles, AStampHoldsMoreForMoreHairs) {
 
 // Once the stroke's memory says the next stamp's hairs don't fit, that stamp and every later one take none, so they lay nothing: the
 // stroke stops there. It's asked with what the stamp before held.
-TEST(Bristles, AStrokeTakesNoMoreHairsOnceTheyDontFit) {
+TEST(Bristles, StopsAddingHairsWhenFull) {
     std::vector<std::int64_t> asked;
     const std::vector<Stamp> stamps = bristleWalk(2000, 20.0, 4000.0, [&](std::int64_t bytes) {
         asked.push_back(bytes);
@@ -2644,7 +2816,7 @@ TEST(Bristles, AStrokeTakesNoMoreHairsOnceTheyDontFit) {
 
 // Between two looks the stamps make no more than kHairBytesBetweenLooks and one stamp's hairs: a lot of stamps can't run far past
 // what the stroke may hold before it's looked at.
-TEST(Bristles, AStrokeLooksAtItsHairsBeforeTheyRunFarPastALook) {
+TEST(Bristles, HairsCheckedEarly) {
     int looks = 0;
     const std::vector<Stamp> stamps = bristleWalk(2000, 20.0, 4000.0, [&](std::int64_t) {
         ++looks;
@@ -2661,7 +2833,7 @@ TEST(Bristles, AStrokeLooksAtItsHairsBeforeTheyRunFarPastALook) {
 
 // Hair Min: with Size on pressure a hair's width follows the size's pressure response, from Hair Min's share of its full width at
 // no pressure to all of it at full; at Hair Min 100 %, or with Size off pressure, it keeps its full width.
-TEST(Bristles, HairMinIsTheThinnestAHairGetsUnderALightTouch) {
+TEST(Bristles, HairMinIsLightestWidth) {
     const auto hairRadiusAt = [](double pressure, double least, bool follows) {
         StampTip tip{20.0, 1.0, kEdgePresets - 1, 0.0};
         auto bristles = std::make_shared<Bristles>();
@@ -2690,7 +2862,7 @@ TEST(Bristles, HairMinIsTheThinnestAHairGetsUnderALightTouch) {
 
 // Direction: Auto turns the bristle map with the stroke, its right to the stroke's right; None keeps it as for a stroke going
 // right, whichever way the stroke goes. A hair at the map's right, on a stroke going down the canvas.
-TEST(Bristles, DirectionNoneKeepsTheMapAsForAStrokeGoingRight) {
+TEST(Bristles, DirectionNoneFacesRight) {
     const auto hairAt = [](bool turns) {
         StampTip tip{20.0, 1.0, kEdgePresets - 1, 0.0};
         auto bristles = std::make_shared<Bristles>();
@@ -2748,7 +2920,7 @@ InputSample plainSample(QPointF at, std::size_t) {
 
 // Pen Direction: the map's top points the way the pen leans, whichever way the stroke goes; a pen with no lean, or a mouse, lays
 // it as None. A hair at the map's right, on a stroke going right, the pen leaning down the canvas.
-TEST(Bristles, PenDirectionPointsTheMapTheWayThePenLeans) {
+TEST(Bristles, PenDirectionFollowsLean) {
     std::vector<QPointF> points;
     for (double x = 0.0; x <= 60.0; x += 10.0)
         points.emplace_back(x, 0.0);
@@ -2774,7 +2946,7 @@ TEST(Bristles, PenDirectionPointsTheMapTheWayThePenLeans) {
 // Auto on a tight turn: a hair's run from its last place is split into pieces that turn the map kHairMostTurnStep at the most,
 // so the turn's hairs stay smooth; with Detect Turn a corner far sharper than the stroke has been turning starts them afresh instead,
 // no run from before.
-TEST(Bristles, AtACornerTheHairsSwingRoundOrWithDetectTurnStartAfresh) {
+TEST(Bristles, CornersSwingOrRestart) {
     std::vector<QPointF> points;
     for (double x = 0.0; x <= 100.0; x += 10.0)
         points.emplace_back(x, 0.0);
@@ -2820,7 +2992,7 @@ TEST(Bristles, OnAHairpinDetectTurnCutsTheHairsOff) {
 
 // Randomize: each hair wanders about its place, the map's middle most and its edge not at all; the wander is new each stroke,
 // set by where and when it lands, so a stroke replays the same.
-TEST(Bristles, RandomizeWandersTheMiddleHairsAndIsNewEachStroke) {
+TEST(Bristles, RandomizeIsPerStroke) {
     std::vector<QPointF> points;
     for (double x = 0.0; x <= 400.0; x += 10.0)
         points.emplace_back(x, 0.0);
@@ -3048,7 +3220,7 @@ constexpr std::array<BristleTip, 3> kRowBristleTips = {{{9.5, 100}, {60.0, 1}, {
 // A bristle map's dab laid a row at a time, each pixel with only the stamps whose hairs cover it, gives every channel of
 // every tile the same bits as laid a pixel at a time with every stamp: on the Brush, Water Color and the Marker's transparent colour,
 // which lays through the same rows, with each map, thin and wide stamps, thin and thick hairs, over paint and off the canvas's edges.
-TEST(Bristles, LaidARowAtATimeTheyGiveThePixelsOfOneAtATime) {
+TEST(Bristles, RowsMatchSingleHairs) {
     static QTemporaryDir folder;
     static const BrushResourceLibrary library(folder.path());
     RebuiltStroke::setResources(&library);
@@ -3073,7 +3245,7 @@ TEST(Bristles, LaidARowAtATimeTheyGiveThePixelsOfOneAtATime) {
 // stamps whose hairs cover it: every channel of every tile has the same bits as with each stamp asking hairCoverage at every pixel it
 // reaches. With the event's eight pixels at once and a pixel at a time (setGridOnePixelAtATime), each map, thin and wide stamps, thin
 // and thick hairs, over paint and off the canvas's edges.
-TEST(Bristles, TheMarkersEventsLaidARowAtATimeGiveThePixelsOfOneAtATime) {
+TEST(Bristles, MarkerRowsMatchSingle) {
     static QTemporaryDir folder;
     static const BrushResourceLibrary library(folder.path());
     RebuiltStroke::setResources(&library);
@@ -3190,7 +3362,7 @@ TilePixels wanderingBlotMarker(const BlotMarker& marker, std::uint32_t seed) {
 // numbers; asking formedMark for every stamp at every pixel instead gives every channel of every tile the same bits. With maps of a
 // painter's own, sharp and soft, and one of Doodlebold's own; every Shape at 200 px (the 1st and 2nd lay a stamp a dab, the 3rd and
 // 4th up to 8 and 10), the 5th and the 2nd at 500 and 1000 px; on an empty layer and over paint.
-TEST(FormedDabs, TheMarkersBlotMapShortcutsGiveThePixelsOfEveryStampAsked) {
+TEST(FormedDabs, MarkerShortcutsMatch) {
     static QTemporaryDir folder;
     static BrushResourceLibrary library(folder.path());
     ASSERT_TRUE(
@@ -3291,7 +3463,7 @@ private:
 // nominal radius, and the blot's cone reaches half as far again past it. A map that eats nothing leaves the cone, whose Marker window
 // (from 0.05 of it) lays to 0.95 of its reach, 1.5 nominal radii. The Brush keeps its hold: with the map it lays no farther than its
 // round stamp does without one.
-TEST(FormedDabs, TheMarkersBlotMapOnASoftShapeReachesPastItsRoundStamp) {
+TEST(FormedDabs, MarkerMapReachesPast) {
     const BlotLibrary library;
     constexpr int kSecondShape = 1;
     constexpr double kNominal = 50.0;  // px: the tip's radius
@@ -3323,7 +3495,7 @@ TEST(FormedDabs, TheMarkersBlotMapOnASoftShapeReachesPastItsRoundStamp) {
 // covers it: as far as the same stroke's alpha on an empty layer goes toward its body's. At full pressure a pixel it covers wholly
 // takes its colour, and on an empty layer every pixel it lays is its colour straight, as before. At Blending 0 and full pressure it
 // carries its own blue over the paint and the empty layer alike.
-TEST(FormedDabs, TheMarkersBlotMapShowsWhatIsUnderAPixelItCoversInPart) {
+TEST(FormedDabs, MarkerMapShowsUnder) {
     const BlotLibrary library;
     constexpr int kSecondShape = 1;
     constexpr double kNominal = 50.0;  // px: the tip's radius
@@ -3432,7 +3604,7 @@ int markerBlueOverBlack(double pressure, bool blendingPressure, int blending, in
 
 // With Blending pressure the Marker's light touch keeps more of what's under it, as the reference's does: a lighter touch counts as a
 // higher Blending. Its Blending once followed pressure, so a light line carried more of its own colour than a full one.
-TEST(MarkerPressure, ALightLineCarriesLessOfItsOwnColourWithBlendingPressure) {
+TEST(MarkerPressure, LightLineCarriesLess) {
     constexpr double kLight = 0.3;
     constexpr int kBlending = 75;  // above 50, where the old way turned over: a light line carried more of its own colour than a full one
     // Levels in 255: the light line's blue at least this much under the full one's: 12 against 38, and 15 against 11 when the
@@ -3445,7 +3617,7 @@ TEST(MarkerPressure, ALightLineCarriesLessOfItsOwnColourWithBlendingPressure) {
 
 // Blending sensitivity sets how light the Marker's touch counts, for its colour alone, as the reference's: a light line carries far more
 // of its own colour at 200 than at 0, and a full line hardly changes.
-TEST(MarkerPressure, BlendingSensitivityMovesALightLinesColour) {
+TEST(MarkerPressure, SensitivityMovesColour) {
     constexpr double kLight = 0.3;
     constexpr int kBlending = 75;
     constexpr int kLeast = 0, kMost = 200;  // %: Blending sensitivity's ends
@@ -3463,7 +3635,7 @@ TEST(MarkerPressure, BlendingSensitivityMovesALightLinesColour) {
 
 // With Density pressure off the light Marker still keeps more of what's under it, as the reference's does: its colour follows the
 // pressure, not the dabs' ceiling, which Density pressure off makes whole.
-TEST(MarkerPressure, WithoutDensityPressureALightLineStillKeepsMoreOfWhatsUnder) {
+TEST(MarkerPressure, LightLineKeepsUnderneath) {
     constexpr double kLight = 0.3;
     constexpr int kBlending = 75;
     const int full = markerBlueOverBlack(1.0, true, kBlending, kStartingSensitivity, false);
@@ -3476,7 +3648,7 @@ TEST(MarkerPressure, WithoutDensityPressureALightLineStillKeepsMoreOfWhatsUnder)
 }
 
 // Without Blending pressure, pressure leaves the Marker's colour alone, as the reference's: a light line ends as the full one does.
-TEST(MarkerPressure, WithoutBlendingPressureTheColourDoesNotFollowPressure) {
+TEST(MarkerPressure, ColourIgnoresPressure) {
     constexpr double kLight = 0.3;
     constexpr int kBlending = 75;  // where the share once followed the ceiling without Blending pressure too
     // Levels in 255: the reference's light and full lines end within 1; here 40 against 38, and 1 against 11 when the Marker's
@@ -3512,7 +3684,7 @@ int markerTransparentAlpha(double pressure, int along) {
 
 // The Marker painting the transparent colour clears more as the stroke goes on, as its colour builds up, and a light touch clears far
 // less, as the reference's does. It once cleared one amount from its first dab, and a light touch more.
-TEST(MarkerPressure, ItsTransparentColourClearsMoreAlongTheStrokeAndLessLightly) {
+TEST(MarkerPressure, ClearColourTracksPressure) {
     constexpr int kEarly = 150, kLate = 1000;  // px into the line
     constexpr double kLight = 0.3;
     const int early = markerTransparentAlpha(1.0, kEarly), late = markerTransparentAlpha(1.0, kLate);
@@ -3528,7 +3700,7 @@ TEST(MarkerPressure, ItsTransparentColourClearsMoreAlongTheStrokeAndLessLightly)
 
 // At its starting Blending the Marker keeps more of what's under it than the shared curve gives, as the reference's does: its own
 // curve's power, held from Blending 0 to 60, is fitted on the reference's lines there (kMarkerBlendingCurve).
-TEST(MarkerPressure, AtItsStartingBlendingAFullLineKeepsSomeOfWhatsUnder) {
+TEST(MarkerPressure, FullLineKeepsSomeUnder) {
     // Levels in 255: the full line's blue with the Marker's own curve, at its starting Persistence 80, whose carry builds the brush
     // colour slowly as the reference's does (kMarkerLetGo; 120 when Persistence counted as a plain power, 96 before the curve was
     // refitted on top of it). Through the shared curve (kBlendingCurve) it was 144, and the lines it was fitted on were 8 to 16 levels
@@ -3576,7 +3748,7 @@ TEST(Background, AStrokeLeavesACopyOfItsLayerAsItWas) {
 
 // A filled layer's tiles are one tile shared; a stroke over part of it, through each of the ways the workers write, in the
 // background and not, changes only the tiles it paints, and its undo gives the fill back.
-TEST(Background, AStrokeOverAFillChangesOnlyTheTilesItPaints) {
+TEST(Background, StrokeChangesOnlyItsTiles) {
     BrushSettings brush = defaultSettings(ToolType::Brush);
     brush.size = 30;
     const std::vector<std::pair<const char*, BrushSettings>> tools = {{"Pencil", pencil(30)}, {"Marker", marker(30)}, {"Brush", brush}};

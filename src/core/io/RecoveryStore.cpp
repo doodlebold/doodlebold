@@ -1,7 +1,6 @@
 #include "core/io/RecoveryStore.h"
 
 #include "core/io/DoodleFormat.h"
-#include "core/io/FileIo.h"
 #include "core/io/RunFolder.h"
 
 #include <QDir>
@@ -73,7 +72,8 @@ FileResult<> RecoveryStore::writeCopy(const QString& canvas, const DocumentConte
     if (!isOpen() || !QDir().mkpath(folder))
         return FileResult<>::failure({FileError::Kind::CannotWrite, folder});
     const QString copy = folder + QLatin1Char('/') + manifest.savedAt.toUTC().toString(kStampFormat) + kCopySuffix;
-    if (FileResult<> written = io::saveFile(content, copy, DoodleFormat()); !written)
+    // Frames unchanged since the canvas was saved are written as references into its saved file (storage item 2).
+    if (FileResult<> written = DoodleFormat::writeRecoveryCopy(content, copy); !written)
         return written;
     if (!picture.isNull()) {
         QSaveFile file(pictureOf(copy));

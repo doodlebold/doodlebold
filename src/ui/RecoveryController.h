@@ -41,6 +41,8 @@ public:
 
 signals:
     void documentRestored(doodlebold::Document* doc, bool restoreView);
+    // A restored canvas's copy said something on reading (a saved file its frames pointed into is gone, say).
+    void restoredWithNotes(const QStringList& notes);
 
 private:
     struct Canvas {

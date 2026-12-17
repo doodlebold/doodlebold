@@ -1,13 +1,16 @@
 #include "ui/DocumentTabs.h"
 
 #include "core/document/Document.h"
+#include "core/paint/StrokeMemory.h"
 #include "core/view/ViewText.h"
 #include "ui/CanvasPicture.h"
 #include "ui/CanvasView.h"
 #include "ui/DoodleboldStyle.h"
 #include "ui/Theme.h"
 #include "ui/ViewSelector.h"
+#include "ui/PanelCard.h"
 #include "ui/animation/TimelineTitleButtons.h"
+#include "ui/panels/RowHandle.h"
 
 #include <QCloseEvent>
 #include <QLabel>
@@ -16,6 +19,8 @@
 #include <QMdiSubWindow>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QPixmap>
 #include <QSplitter>
 #include <QVBoxLayout>
@@ -28,7 +33,9 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kTitleButtonsWidth = DoodleboldStyle::kButtonGap + 3 * (DoodleboldStyle::kButtonSize + DoodleboldStyle::kButtonGap);
+int titleButtonsWidth() {
+    return DoodleboldStyle::kButtonGap + 3 * (DoodleboldStyle::kButtonSize + DoodleboldStyle::kButtonGap);
+}
 
 // Some Qt versions emit windowStateChanged from ~QMdiSubWindow while its children are going, so nothing may hear it then. Only
 // that signal: a blanket disconnect() would also cut destroyed() from Qt's accessibility cache, which then keeps the dead window's
@@ -39,7 +46,7 @@ void silenceStateChanges(QMdiSubWindow* window) {
 
 // The title bar as it shows, inside the window's invisible margin, in the window's own coordinates.
 QRect visibleTitleBar(const QMdiSubWindow* window) {
-    const int margin = DoodleboldStyle::kFrameMargin;
+    const int margin = DoodleboldStyle::frameMargin();
     return {margin, margin, window->width() - 2 * margin, DoodleboldStyle::kTitleBarHeight - margin};
 }
 
@@ -54,15 +61,67 @@ int offsetAcross(int from, int length, int room) {
     return std::min(std::max(from, -length / 2), room - length) - from;
 }
 
+// The handle between the canvases and the timeline: the tool tray's grip in the gap. The style sheet's handle, a band of border
+// colour as wide as the gap, read as a grey bar across the window.
+class GripHandle : public QSplitterHandle {
+public:
+    using QSplitterHandle::QSplitterHandle;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        RowHandle::paintGrip(painter, rect(), m_hover || m_dragging);
+    }
+    void enterEvent(QEnterEvent* event) override {
+        QSplitterHandle::enterEvent(event);
+        m_hover = true;
+        update();
+    }
+    void leaveEvent(QEvent* event) override {
+        QSplitterHandle::leaveEvent(event);
+        m_hover = false;
+        update();
+    }
+    void mousePressEvent(QMouseEvent* event) override {
+        QSplitterHandle::mousePressEvent(event);
+        m_dragging = event->button() == Qt::LeftButton;
+        update();
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        QSplitterHandle::mouseReleaseEvent(event);
+        m_dragging = false;
+        update();
+    }
+
+private:
+    bool m_hover = false;
+    bool m_dragging = false;
+};
+
+// The canvas area, whose viewport may reach past its sides (setOuterGap).
+class CanvasArea : public QMdiArea {
+public:
+    using QMdiArea::QMdiArea;
+    using QMdiArea::setViewportMargins;
+};
+
+class GripSplitter : public QSplitter {
+public:
+    using QSplitter::QSplitter;
+
+protected:
+    QSplitterHandle* createHandle() override { return new GripHandle(orientation(), this); }
+};
+
 }
 
 QSize DocumentTabs::minimumWindowSize() {
-    const int margin = DoodleboldStyle::kFrameMargin;
-    return {2 * margin + kMinimumTitleWidth + kTitleButtonsWidth, DoodleboldStyle::kTitleBarHeight + kMinimumCanvasHeight + margin};
+    const int margin = DoodleboldStyle::frameMargin();
+    return {2 * margin + kMinimumTitleWidth + titleButtonsWidth(), DoodleboldStyle::kTitleBarHeight + kMinimumCanvasHeight + margin};
 }
 
 DocumentTabs::DocumentTabs(TabletStats* stats, QWidget* parent)
-    : QWidget(parent), m_stats(stats), m_area(new QMdiArea(this)), m_selector(new ViewSelector(this)) {
+    : QWidget(parent), m_stats(stats), m_area(new CanvasArea(this)), m_selector(new ViewSelector(this)) {
     m_area->setObjectName(QStringLiteral("canvasArea"));
     m_area->setBackground(Theme::color(Theme::Token::Window));
     m_area->setActivationOrder(QMdiArea::CreationOrder);
@@ -91,9 +150,23 @@ DocumentTabs::DocumentTabs(TabletStats* stats, QWidget* parent)
     connect(&m_iconTimer, &QTimer::timeout, this, &DocumentTabs::refreshIcons);
 }
 
-void DocumentTabs::setOuterGap(int gap) {
-    const int margin = std::max(0, gap - DoodleboldStyle::kFrameMargin);
-    layout()->setContentsMargins(0, margin, 0, margin);
+void DocumentTabs::setOuterGap(const QMargins& gap) {
+    m_outerGap = gap;
+    const int frame = DoodleboldStyle::frameMargin();
+    layout()->setContentsMargins(0, std::max(0, gap.top() - frame), 0, std::max(0, gap.bottom() - frame));
+    placeCanvasArea();
+    if (auto* card = qobject_cast<PanelCard*>(m_timelinePanel)) {
+        const int cardGap = Theme::metric(Theme::Metric::CardGap);
+        card->setEdgeGap(QMargins(gap.left() - cardGap, 0, gap.right() - cardGap, 0));
+    }
+}
+
+// Through the viewport alone, which may reach past the area (clipped there): the tabs below keep their place. Over the timeline the
+// handle and the timeline card's own margin are the whole gap, so the canvas window's bottom margin goes under the area's edge.
+void DocumentTabs::placeCanvasArea() {
+    const int frame = DoodleboldStyle::frameMargin();
+    const int bottom = m_timelinePanel && m_timelineShown ? -frame : 0;
+    static_cast<CanvasArea*>(m_area)->setViewportMargins(m_outerGap.left() - frame, 0, m_outerGap.right() - frame, bottom);
 }
 
 DocumentTabs::~DocumentTabs() {
@@ -207,13 +280,13 @@ void DocumentTabs::placePill(const Entry& entry) {
     RecordingPill* pill = entry.pill;
     if (!pill)
         return;
-    constexpr int kGapToButtons = Theme::kSpace2;
-    constexpr int kGapBetween = Theme::kSpace2;
-    constexpr int kGapToEdge = Theme::kSpace2;
-    const int margin = DoodleboldStyle::kFrameMargin;
+    constexpr Theme::Px kGapToButtons = Theme::kSpace2;
+    constexpr Theme::Px kGapBetween = Theme::kSpace2;
+    constexpr Theme::Px kGapToEdge = Theme::kSpace2;
+    const int margin = DoodleboldStyle::frameMargin();
     const int header = DoodleboldStyle::kTitleBarHeight - margin;
     QWidget* mark = entry.badge ? static_cast<QWidget*>(entry.badge) : static_cast<QWidget*>(pill);
-    const int buttons = kTitleButtonsWidth;
+    const int buttons = titleButtonsWidth();
     const bool minimized = entry.window->isMinimized();
     const bool shown = !minimized && (entry.badge || !pill->text().isEmpty());
     if (entry.badge)
@@ -310,10 +383,11 @@ void DocumentTabs::setTimelinePanel(QWidget* panel) {
     m_timelinePanel = panel;
     auto* box = static_cast<QVBoxLayout*>(layout());
     const int at = box->indexOf(m_area);
-    m_timelineSplitter = new QSplitter(Qt::Vertical, this);
+    m_timelineSplitter = new GripSplitter(Qt::Vertical, this);
     m_timelineSplitter->setObjectName(QStringLiteral("timelineSplitter"));
     m_timelineSplitter->setChildrenCollapsible(false);
-    m_timelineSplitter->setHandleWidth(8);
+    // The workspace gap less the timeline card's own margin under it: the canvas card's bottom margin is tucked away there.
+    m_timelineSplitter->setHandleWidth(Theme::kWorkspaceGap - Theme::metric(Theme::Metric::CardGap));
     box->removeWidget(m_area);
     m_timelineSplitter->addWidget(m_area);
     m_timelineSplitter->addWidget(panel);
@@ -332,6 +406,7 @@ void DocumentTabs::setTimelineShown(bool shown) {
     if (!m_timelinePanel)
         return;
     m_timelinePanel->setVisible(shown);
+    placeCanvasArea();
     if (shown)
         setTimelineHeight(m_timelineHeight);
 }
@@ -344,7 +419,8 @@ void DocumentTabs::setTimelineHeight(int height) {
     m_timelineHeight = std::max(height, m_timelinePanel ? m_timelinePanel->minimumHeight() : 0);
     if (!m_timelineSplitter || !m_timelineShown)
         return;
-    const int total = std::max(m_timelineSplitter->height(), m_timelineHeight + 200);
+    constexpr Theme::Px kCanvasRoom{200};  // component metric: the canvas's least share above a timeline being made taller
+    const int total = std::max(m_timelineSplitter->height(), m_timelineHeight + kCanvasRoom);
     m_timelineSplitter->setSizes({total - m_timelineHeight, m_timelineHeight});
 }
 
@@ -360,7 +436,9 @@ RecordingPill* DocumentTabs::pillOf(const Document* doc) const {
 void DocumentTabs::place(QMdiSubWindow* window, const QSize& canvas) {
     const QSize area = m_area->contentsRect().size();
     const QSize frame = window->size() - window->widget()->size();
-    QSize size = (canvas + frame).boundedTo(area * 3 / 4).expandedTo(QSize(240, 180));
+    constexpr Theme::Px kLeastWidth{240};  // component metric: a new canvas window's least size
+    constexpr Theme::Px kLeastHeight{180};  // component metric, as the width
+    QSize size = (canvas + frame).boundedTo(area * 3 / 4).expandedTo(QSize(kLeastWidth, kLeastHeight));
     QPoint at = m_cascade.x() < 0 ? QPoint(0, 0) : m_cascade + QPoint(kCascadeStep, kCascadeStep);
     if (!area.isEmpty() && (at.x() + size.width() > area.width() || at.y() + size.height() > area.height()))
         at = QPoint(0, 0);
@@ -442,7 +520,10 @@ bool DocumentTabs::requestCloseTab(int index) {
     silenceStateChanges(window);
     view->disconnect(this);
     m_area->removeSubWindow(window);
-    delete window;
+    delete window;  // and with it the canvas, and every frame the frame store kept of it
+    m_closedAny = true;
+    if (!m_closingAll)
+        giveBackAfterClosing();
     if (m_entries.empty())
         m_cascade = QPoint(-1, -1);
     rebuildSelector();
@@ -451,10 +532,23 @@ bool DocumentTabs::requestCloseTab(int index) {
 }
 
 bool DocumentTabs::requestCloseAll() {
-    while (count() > 0)
-        if (!requestCloseTab(0))
-            return false;
-    return true;
+    m_closingAll = true;
+    m_closedAny = false;
+    bool closedAll = true;
+    while (closedAll && count() > 0)
+        closedAll = requestCloseTab(0);
+    m_closingAll = false;
+    if (m_closedAny)
+        giveBackAfterClosing();
+    return closedAll;
+}
+
+// A closed canvas's tiles are freed, but the C library keeps them: after a canvas with a 10 s 1080p video, 2.5 GB of the process's
+// 2.7 GB, where 33 MB was still in use (close_video_memory_probe). Handing them back took 150 ms, on a thread of its own, between
+// strokes.
+void DocumentTabs::giveBackAfterClosing() {
+    m_closedAny = false;
+    stroke_memory::giveBackFreedBetweenStrokes();
 }
 
 void DocumentTabs::selectNextTab() {

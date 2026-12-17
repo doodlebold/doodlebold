@@ -11,8 +11,8 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kGripWidth = 36;     // px: the grip's length (component metric)
-constexpr int kGripThickness = 4;  // px: the grip's thickness (component metric)
+constexpr Theme::Px kGripWidth{36};     // px: the grip's length (component metric)
+constexpr Theme::Px kGripThickness{4};  // px: the grip's thickness (component metric)
 
 }
 
@@ -25,13 +25,17 @@ QSize RowHandle::sizeHint() const {
     return {kGripWidth, Theme::kPanelSectionGap};
 }
 
+void RowHandle::paintGrip(QPainter& painter, const QRectF& area, bool active) {
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Theme::color(active ? Theme::Token::Accent : Theme::Token::BorderStrong));
+    const QRectF grip(area.center().x() - kGripWidth / 2.0, area.center().y() - kGripThickness / 2.0, kGripWidth, kGripThickness);
+    painter.drawRoundedRect(grip, kGripThickness / 2.0, kGripThickness / 2.0);
+}
+
 void RowHandle::paintEvent(QPaintEvent*) {
     QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
-    p.setBrush(Theme::color(m_hover || m_dragging ? Theme::Token::Accent : Theme::Token::BorderStrong));
-    const QRectF grip((width() - kGripWidth) / 2.0, (height() - kGripThickness) / 2.0, kGripWidth, kGripThickness);
-    p.drawRoundedRect(grip, kGripThickness / 2.0, kGripThickness / 2.0);
+    paintGrip(p, rect(), m_hover || m_dragging);
 }
 
 void RowHandle::enterEvent(QEnterEvent*) {

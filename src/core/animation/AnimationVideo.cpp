@@ -1,6 +1,10 @@
 #include "core/animation/AnimationVideo.h"
 
+#include "core/animation/FrameStore.h"
 #include "core/ffmpeg/ExternalProcess.h"
+#include "core/io/DoodleFormat.h"
+#include "core/raster/Channel.h"
+#include "core/raster/TiledImage.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -8,7 +12,6 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -19,7 +22,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <numeric>
+#include <optional>
 
 namespace doodlebold {
 
@@ -41,6 +46,17 @@ QString number(double v) {
 }
 
 constexpr int kExtractTimeoutMs = 30 * 60 * 1000;
+// Pictures Add Video's estimate packs, spread over the video. One can be a fade or a title and pack far smaller than the rest;
+// three, each on a thread of its own, take about the time of one.
+constexpr int kCostSamples = 3;
+// Tiles of each picture the estimate packs, spread over it: enough that three pictures' estimate came within 1.1 % of the real
+// import on the research's 1080p clips, and few enough that the time doesn't grow much with the canvas (1.8 s at 1080p, 2.7 s on
+// a 4K canvas).
+constexpr int kCostTiles = 128;
+// Bytes a pixel of an 8-bit RGBA picture takes.
+constexpr int kRgbaBytes = 4;
+// ms: FFmpeg seeking to one picture and writing it, in a 1080p video well under a second.
+constexpr int kSampleTimeoutMs = 30 * 1000;
 
 }
 
@@ -100,8 +116,11 @@ QString VideoFrames::folder() const {
     hash.addData(QByteArray::number(file.lastModified().toMSecsSinceEpoch()));
     hash.addData(QByteArray::number(file.size()));
     hash.addData(number(m_video.fps).toUtf8());
+    hash.addData(QByteArray::number(m_video.step) + '/' + QByteArray::number(m_video.scale));
     hash.addData(QByteArray::number(m_canvas.width()) + 'x' + QByteArray::number(m_canvas.height()));
     hash.addData(m_video.lossless ? "png" : "jpg");
+    if (m_video.spliced)  // another part's pictures are other pictures; the whole file's folder keeps its name
+        hash.addData((number(m_video.start) + QLatin1Char('+') + number(m_video.seconds)).toUtf8());
     return QDir(m_root).filePath(QString::fromLatin1(hash.result().toHex().left(20)));
 }
 
@@ -115,22 +134,65 @@ bool VideoFrames::isCached() const {
     return QFileInfo::exists(QDir(folder()).filePath(QStringLiteral("complete")));
 }
 
+QSize pictureSize(const VideoReference& video, const QSize& canvas) {
+    const QSize fit = fittedSize(video.sourceSize, canvas);
+    if (video.scale == VideoReference::kFullScale)
+        return fit;
+    const auto scaled = [&](int side) {
+        return std::max(1, int(std::lround(double(side) * video.scale / VideoReference::kFullScale)));
+    };
+    return QSize(scaled(fit.width()), scaled(fit.height()));
+}
+
+// FFmpeg's filter that reads the pictures at `fps`, or every step-th of them. FFmpeg's own fps filter at fps / step would drop the
+// last picture at some lengths (8 of 2.1 s at 12 / 3, where 25 beats need 9), so every step-th of the pictures at `fps` is taken
+// and timed again at fps / step, which the image files are written at with none repeated.
+QString rateFilter(const VideoReference& video) {
+    if (video.step == 1)
+        return QStringLiteral("fps=%1").arg(number(video.fps));
+    const QString picked = QStringLiteral("%1/%2").arg(number(video.fps)).arg(video.step);
+    return QStringLiteral("fps=%1,select='not(mod(n\\,%2))',setpts=N/(%3*TB),fps=%3").arg(number(video.fps)).arg(video.step).arg(picked);
+}
+
+// How the cache keeps pictures: JPEG at FFmpeg's quality 3, or PNG for "Lossless" (no arguments).
+QStringList cacheQualityArguments(const VideoReference& video) {
+    return video.lossless ? QStringList() : QStringList{QStringLiteral("-q:v"), QStringLiteral("3")};
+}
+
+QString scaleFilter(const QSize& size) {
+    return QStringLiteral("scale=%1:%2:flags=bicubic").arg(size.width()).arg(size.height());
+}
+
+// FFmpeg's input options that read only a spliced video's part: seeking to its start (as an input option, FFmpeg decodes from the
+// key picture before and drops what is before the start, so the first picture is the one at the start) and reading its length.
+// Before "-i". None for the whole file.
+QStringList spliceArguments(const VideoReference& video) {
+    if (!video.spliced)
+        return {};
+    return {QStringLiteral("-ss"), number(video.start), QStringLiteral("-t"), number(video.seconds)};
+}
+
 QStringList videoExtractArguments(const VideoReference& video, const QSize& box, const QString& folder) {
-    const QSize fit = fittedSize(video.sourceSize, box);
+    const QSize fit = pictureSize(video, box);
     QStringList args = {QStringLiteral("-hide_banner"),
                         QStringLiteral("-v"),
                         QStringLiteral("error"),
                         QStringLiteral("-y"),
                         QStringLiteral("-nostdin"),
                         QStringLiteral("-progress"),
-                        QStringLiteral("pipe:1"),
-                        QStringLiteral("-i"),
+                        QStringLiteral("pipe:1")};
+    args << spliceArguments(video);
+    args << QStringList{QStringLiteral("-i"),
                         mediaUrl(video.path),
                         QStringLiteral("-an"),
                         QStringLiteral("-vf"),
-                        QStringLiteral("fps=%1,scale=%2:%3:flags=bicubic").arg(number(video.fps)).arg(fit.width()).arg(fit.height())};
-    if (!video.lossless)
-        args << QStringLiteral("-q:v") << QStringLiteral("3");
+                        QStringLiteral("%1,%2").arg(rateFilter(video), scaleFilter(fit))};
+    args << cacheQualityArguments(video);
+    // A part writes the pictures it counts and no more. FFmpeg's rate filter rounds the part's length to a beat in its own way: one
+    // picture more than the whole beats counted for many parts (14 for 1.13 s at 12 fps from 0.37 s; 11 for 0.9 s), and 13 or 14
+    // for one length as its start moves.
+    if (video.spliced)
+        args << QStringLiteral("-frames:v") << QString::number(video.pictureCount());
     args << QStringLiteral("-start_number") << QStringLiteral("1")
          << mediaUrl(QDir(folder).filePath(video.lossless ? QStringLiteral("%06d.png") : QStringLiteral("%06d.jpg")));
     return args;
@@ -192,43 +254,161 @@ QImage VideoFrames::picture(int index) {
     QImage fitted(picturePath(index));
     if (fitted.isNull())
         return {};
-    QImage out(m_canvas, QImage::Format_RGBA8888_Premultiplied);
-    out.fill(Qt::transparent);
-    {
-        QPainter p(&out);
-        p.setRenderHint(QPainter::SmoothPixmapTransform);
-        const QSize fit = fittedSize(fitted.size(), m_canvas);
-        p.drawImage(QRect(QPoint((m_canvas.width() - fit.width()) / 2, (m_canvas.height() - fit.height()) / 2), fit), fitted);
-    }
+    const QImage out = pictureOnCanvas(fitted, m_canvas);
     m_recent.emplace_front(index, out);
     if (m_recent.size() > std::size_t(kMemoryPictures))
         m_recent.pop_back();
     return out;
 }
 
-QImage VideoFrames::smallPicture(int index, int height) const {
-    if (index < 0)
-        return {};
-    QImageReader reader(picturePath(index));
-    const QSize full = reader.size();
-    if (full.isEmpty())
-        return reader.read();
-    reader.setScaledSize(QSize(std::max(1, full.width() * height / full.height()), height));
-    return reader.read();
+QImage pictureOnCanvas(const QImage& picture, const QSize& canvas) {
+    QImage out(canvas, QImage::Format_RGBA8888_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QSize fit = fittedSize(picture.size(), canvas);
+    p.drawImage(QRect(QPoint((canvas.width() - fit.width()) / 2, (canvas.height() - fit.height()) / 2), fit), picture);
+    return out;
 }
 
-Result<QByteArray, QString> extractVideoSound(const FfmpegTools& tools, const QString& file) {
+namespace {
+
+// The video's picture `seconds` in at each of `scales`, as Add Video's cache would hold it: at pictureSize, as JPEG (".jpg") and
+// as PNG (".png"), in `folder`, named by the scale; one FFmpeg call, as each seeks and decodes. The cache's own pictures are what
+// the frames are made of, and at a smaller size the JPEG's smoothing takes most of a grainy video's grain, so a picture read any
+// other way packs differently (shrunk by Qt from a lossless full-size picture, the camera clip's at 50 % packed to nearly twice
+// what its frames took). False if FFmpeg failed.
+bool writeCachedPictures(const FfmpegTools& tools, const VideoReference& video, double seconds, const QSize& canvas,
+                         const std::vector<int>& scales, const QString& folder) {
+    QStringList graph;
+    QStringList outputs;
+    const int split = int(scales.size()) * 2;  // each scale as JPEG and as PNG
+    graph << QStringLiteral("[0:v]split=%1").arg(split);
+    for (int i = 0; i < split; ++i)
+        graph.last() += QStringLiteral("[s%1]").arg(i);
+    for (std::size_t k = 0; k < scales.size(); ++k) {
+        VideoReference v = video;
+        v.scale = scales[k];
+        for (const bool lossless : {false, true}) {
+            const int i = int(k) * 2 + (lossless ? 1 : 0);
+            graph << QStringLiteral("[s%1]%2[o%1]").arg(i).arg(scaleFilter(pictureSize(v, canvas)));
+            v.lossless = lossless;
+            outputs << QStringLiteral("-map") << QStringLiteral("[o%1]").arg(i) << QStringLiteral("-frames:v") << QStringLiteral("1");
+            outputs << cacheQualityArguments(v)
+                    << mediaUrl(QDir(folder).filePath(QStringLiteral("%1.%2").arg(scales[k]).arg(lossless ? QLatin1String("png") : QLatin1String("jpg"))));
+        }
+    }
+    QStringList args = {QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y"),
+                        QStringLiteral("-nostdin"),     QStringLiteral("-ss"), number(seconds),       QStringLiteral("-i"),
+                        mediaUrl(video.path),           QStringLiteral("-an"), QStringLiteral("-filter_complex"),
+                        graph.join(QLatin1Char(';'))};
+    return runProcess(tools.ffmpeg, args + outputs, kSampleTimeoutMs).succeeded();
+}
+
+// The canvas's tile (tx, ty) as writeImage makes it of `canvas` (8-bit premultiplied RGBA), 0 past its edges.
+Tile tileOf(const QImage& canvas, int tx, int ty) {
+    Tile tile;
+    tile.px.fill(0);
+    const QRect area = QRect(tx * Tile::kSize, ty * Tile::kSize, Tile::kSize, Tile::kSize).intersected(canvas.rect());
+    for (int y = area.top(); y <= area.bottom(); ++y) {
+        const uchar* in = canvas.constScanLine(y) + std::size_t(area.left()) * kRgbaBytes;
+        Channel* out = tile.at(area.left() - tx * Tile::kSize, y - ty * Tile::kSize);
+        for (int i = 0; i < area.width() * kRgbaBytes; ++i)
+            out[i] = fromUnorm8(in[i]);
+    }
+    return tile;
+}
+
+// One picture's cost as a frame: on the canvas as the frame holds it, kCostTiles of its tiles spread over it packed as the store
+// and a file pack them, and the sum scaled to all of them. A transparent tile (the bands round a picture of another shape) is
+// left out of the layer, so it costs nothing.
+FrameCost frameCostOf(const QImage& picture, const QSize& size) {
+    const QImage canvas = pictureOnCanvas(picture, size);
+    const int columns = (size.width() + Tile::kSize - 1) / Tile::kSize;
+    const int tiles = columns * ((size.height() + Tile::kSize - 1) / Tile::kSize);
+    const int packed = std::min(tiles, kCostTiles);
+    FrameCost cost;
+    for (int k = 0; k < packed; ++k) {
+        const int t = int((k + 0.5) * tiles / packed);  // the middles of equal runs of the tiles, row by row
+        const Tile tile = tileOf(canvas, t % columns, t / columns);
+        if (std::ranges::all_of(tile.px, [](Channel v) { return v == 0; }))
+            continue;
+        cost.storeBytes += double(FrameStore::packedTileBytes(tile));
+        cost.fileBytes += double(DoodleFormat::animationTileBytes(tile));
+    }
+    cost.storeBytes *= double(tiles) / packed;
+    cost.fileBytes *= double(tiles) / packed;
+    return cost;
+}
+
+// The costs of one sample, at each scale, JPEG and PNG (scale by scale, as writeCachedPictures names them); empty if it couldn't
+// be read.
+std::vector<FrameCost> sampleCosts(const FfmpegTools& tools, const VideoReference& video, double seconds, const QSize& canvas,
+                                   const std::vector<int>& scales) {
+    const QTemporaryDir folder;
+    if (!folder.isValid() || !writeCachedPictures(tools, video, seconds, canvas, scales, folder.path()))
+        return {};
+    std::vector<FrameCost> costs;
+    for (const int scale : scales)
+        for (const char* suffix : {"jpg", "png"}) {
+            const QImage picture(folder.filePath(QStringLiteral("%1.%2").arg(scale).arg(QLatin1String(suffix))));
+            if (picture.isNull())
+                return {};
+            costs.push_back(frameCostOf(picture, canvas));
+        }
+    return costs;
+}
+
+}
+
+FrameCost pictureFrameCost(const QImage& picture, const QSize& canvas) {
+    return frameCostOf(picture, canvas);
+}
+
+Result<FrameCosts, QString> estimateFrameCosts(const FfmpegTools& tools, const VideoReference& video, const QSize& canvas,
+                                               const std::vector<int>& scales) {
+    using R = Result<FrameCosts, QString>;
+    std::vector<std::future<std::vector<FrameCost>>> samples;  // each on a thread of its own
+    for (int i = 0; i < kCostSamples; ++i) {
+        const double seconds = video.seconds * (i + 0.5) / kCostSamples;  // the middles of equal parts of its length
+        samples.push_back(std::async(std::launch::async, [&tools, &video, &canvas, &scales, seconds] {
+            return sampleCosts(tools, video, seconds, canvas, scales);
+        }));
+    }
+    std::vector<FrameCost> sum(scales.size() * 2);
+    int read = 0;
+    for (auto& sample : samples) {
+        const std::vector<FrameCost> costs = sample.get();
+        if (costs.empty())
+            continue;
+        ++read;
+        for (std::size_t i = 0; i < costs.size(); ++i) {
+            sum[i].storeBytes += costs[i].storeBytes;
+            sum[i].fileBytes += costs[i].fileBytes;
+        }
+    }
+    if (read == 0)
+        return R::failure(tr("No picture of the video could be read."));
+    FrameCosts mean;
+    for (std::size_t i = 0; i < sum.size(); ++i) {
+        const FrameCost c{sum[i].storeBytes / read, sum[i].fileBytes / read};
+        (i % 2 == 0 ? mean.jpeg : mean.lossless).push_back(c);
+    }
+    return mean;
+}
+
+Result<QByteArray, QString> extractVideoSound(const FfmpegTools& tools, const VideoReference& video) {
     using R = Result<QByteArray, QString>;
     QTemporaryDir dir;
     if (!dir.isValid())
         return R::failure(tr("No temporary folder for the video's sound."));
     const QString wav = dir.filePath(QStringLiteral("sound.wav"));
-    const ProcessOutput out =
-        runProcess(tools.ffmpeg,
-                   {QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y"),
-                    QStringLiteral("-i"), mediaUrl(file), QStringLiteral("-vn"), QStringLiteral("-ac"), QStringLiteral("2"),
-                    QStringLiteral("-ar"), QStringLiteral("48000"), QStringLiteral("-c:a"), QStringLiteral("pcm_s16le"), mediaUrl(wav)},
-                   kExtractTimeoutMs);
+    QStringList args = {QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y")};
+    args << spliceArguments(video);
+    args << QStringList{QStringLiteral("-i"),  mediaUrl(video.path),  QStringLiteral("-vn"),        QStringLiteral("-ac"),
+                        QStringLiteral("2"),   QStringLiteral("-ar"), QStringLiteral("48000"),      QStringLiteral("-c:a"),
+                        QStringLiteral("pcm_s16le"), mediaUrl(wav)};
+    const ProcessOutput out = runProcess(tools.ffmpeg, args, kExtractTimeoutMs);
     QFile f(wav);
     if (!out.succeeded() || !f.open(QIODevice::ReadOnly))
         return R::failure(tr("The video's sound could not be read."));
@@ -300,7 +480,7 @@ AnimationExportPlan planAnimationExport(const Animation& animation, const QSize&
     for (int beat = 0; beat < animation.totalBeats(); ++beat) {
         shown.clear();
         for (const AnimationTrack& t : animation.tracks)
-            shown.push_back(t.hidden ? -1 : t.frameAtBeat(beat));
+            shown.push_back(t.hidden || !t.showsAt(beat) ? -1 : t.frameAtBeat(beat));
         plan.beats.push_back(beat > 0 && shown == before ? plan.beats.back() : beat);
         std::swap(shown, before);
     }

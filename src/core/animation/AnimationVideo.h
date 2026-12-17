@@ -43,9 +43,6 @@ public:
     Result<int, QString> extract(const FfmpegTools& tools, const VideoProgress& progress) const;
     // Picture `index` on a transparent canvas-sized image, or a null image when there is none (-1, or past the end).
     QImage picture(int index);
-    // The picture as it is in the cache (not fitted into the canvas), decoded straight at `height` pixels high: much quicker
-    // than the whole picture, for the timeline's video lane. Not kept in memory.
-    QImage smallPicture(int index, int height) const;
     QString picturePath(int index) const;
     const VideoReference& video() const { return m_video; }
     QSize canvas() const { return m_canvas; }
@@ -59,10 +56,40 @@ private:
     std::list<std::pair<int, QImage>> m_recent;  // most recently used first
 };
 
-// The FFmpeg arguments that write a video's pictures at `fps`, fitted into `box`, as numbered files in `folder`.
+// The size a video's pictures are read at: fitted into the canvas, at the video's `scale`.
+QSize pictureSize(const VideoReference& video, const QSize& canvas);
+// A picture as a frame holds it: on a transparent canvas-sized image, fitted into it and centred (scaled up, if it was read
+// smaller).
+QImage pictureOnCanvas(const QImage& picture, const QSize& canvas);
+
+// What a frame of an imported video takes on disk, in bytes: packed in the frame store while the canvas is open, and in its
+// saved file.
+// The file's is at most that: tiles repeated from frame to frame (a still camera's background) are stored once (SameAs).
+struct FrameCost {
+    double storeBytes = 0;
+    double fileBytes = 0;
+};
+// A frame's cost at each of the scales asked for, for each way the cache keeps the pictures.
+struct FrameCosts {
+    std::vector<FrameCost> jpeg;
+    std::vector<FrameCost> lossless;
+};
+// Add Video's estimate, at each of `scales` (percent, VideoReference::scale): the mean over a few of the video's own pictures,
+// spread over its length, read as its cache would hold them and packed as the store and a file pack them, a share of each
+// picture's tiles spread over it. How small a picture packs depends on the video (a grainy one's take several times what a clean
+// one's do) and on its size, so no one figure per pixel would do. Blocking, 1.8 s for a 1080p video and 2.7 s on a 4K canvas
+// (FFmpeg reading the pictures, then packing them): Add Video runs it as its dialog opens.
+// One picture's cost as a frame of `canvas`: on the canvas as a frame holds it, a share of its tiles packed as the store and a file
+// pack them. What estimateFrameCosts measures each of a video's sampled pictures with (a GIF's too, estimateGifFrameCosts).
+FrameCost pictureFrameCost(const QImage& picture, const QSize& canvas);
+Result<FrameCosts, QString> estimateFrameCosts(const FfmpegTools& tools, const VideoReference& video, const QSize& canvas,
+                                               const std::vector<int>& scales);
+// The FFmpeg arguments that write a video's pictures at `fps` (every `step`-th of them), at pictureSize in `box`, as numbered
+// files in `folder`; of its spliced part only, when it is spliced.
 QStringList videoExtractArguments(const VideoReference& video, const QSize& box, const QString& folder);
-// The video's sound as a 48 kHz stereo WAV file's bytes, to keep as a sound clip.
-Result<QByteArray, QString> extractVideoSound(const FfmpegTools& tools, const QString& file);
+// The video's sound as a 48 kHz stereo WAV file's bytes, to keep as a sound clip: of `video.path`, cut to its spliced part when it
+// is spliced.
+Result<QByteArray, QString> extractVideoSound(const FfmpegTools& tools, const VideoReference& video);
 
 // A sound's loudness over time, for the timeline's waveform: the loudest sample of every 1/kPerSecond s, as 0 … 255.
 struct SoundPeaks {

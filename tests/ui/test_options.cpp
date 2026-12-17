@@ -1,8 +1,11 @@
+#include "RealWheel.h"
 #include "ScreenshotSupport.h"
 
 #include "core/document/Document.h"
+#include "core/animation/FrameStore.h"
 #include "core/document/UndoDisk.h"
 #include "core/options/AppOptions.h"
+#include "core/paint/StrokeMemory.h"
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
 #include "core/util/CpuCores.h"
@@ -12,6 +15,8 @@
 #include "ui/MainWindow.h"
 #include "ui/GlassPopups.h"
 #include "ui/OptionsDialog.h"
+#include "ui/Toast.h"
+#include "ui/UiSize.h"
 #include "ui/panels/LayerPanel.h"
 
 #include <QAction>
@@ -19,14 +24,17 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QComboBox>
+#include <QGuiApplication>
 #include <QDialogButtonBox>
 #include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QRadioButton>
 #include "core/util/AppIdentity.h"
 #include <QSettings>
@@ -80,6 +88,9 @@ AppOptions::Values everythingChanged() {
     v.altPicksColour = false;
     v.ctrlMovesLayers = false;
     v.checkForUpdatesAtStart = false;
+    v.automaticUiSize = false;
+    v.uiSize = 80;
+    v.tabletInput = AppOptions::TabletInput::Wintab;
     return v;
 }
 
@@ -98,6 +109,7 @@ protected:
     void TearDown() override {
         links::setOpener({});
         QFile::remove(ToolBoxStore::defaultPath());
+        stroke_memory::setPolicy({});
     }
 
     OptionsDialog* openOptions() {
@@ -112,7 +124,7 @@ protected:
 
 }
 
-TEST_F(OptionsTest, DialogHasPagesAndButtonsForWhatDoodleboldHonours) {
+TEST_F(OptionsTest, DialogHasItsPages) {
     OptionsDialog dlg(AppOptions::Values{});
     EXPECT_EQ(dlg.windowTitle(), QStringLiteral("Options"));
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
@@ -136,18 +148,44 @@ TEST_F(OptionsTest, DialogHasPagesAndButtonsForWhatDoodleboldHonours) {
     EXPECT_EQ(find<QSpinBox>(&dlg, "minimumPressureSpin")->value(), 0);
 }
 
+// Round 5 (2026-12-15): scrolling Options changed a setting that passed under the pointer. The wheel turned over the Performance
+// page's settings scrolls the page and leaves them as they were.
+TEST_F(OptionsTest, WheelScrollsPageOnly) {
+    if (!test::kCanTurnTheWheel)
+        GTEST_SKIP() << "Qt before 6.8 has no way in for a wheel from the window system";
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    dlg->resize(dlg->minimumSize());  // the page taller than its room, so it scrolls
+    auto* pages = find<QListWidget>(dlg, "optionsPages");
+    pages->setCurrentItem(pages->findItems(QStringLiteral("Performance"), Qt::MatchExactly).constFirst());
+    QCoreApplication::processEvents();
+    auto* scroll = qobject_cast<QScrollArea*>(dlg->findChild<QStackedWidget*>()->currentWidget());
+    ASSERT_TRUE(scroll);
+    for (QWidget* setting : std::initializer_list<QWidget*>{find<QSpinBox>(dlg, "undoStepsSpin"), find<QComboBox>(dlg, "memoryCombo")}) {
+        scroll->verticalScrollBar()->setValue(setting->mapTo(scroll->widget(), QPoint()).y() - setting->height());
+        QCoreApplication::processEvents();
+        const AppOptions::Values before = dlg->values();
+        const int was = scroll->verticalScrollBar()->value();
+        test::turnWheel(setting);
+        EXPECT_EQ(dlg->values(), before) << setting->objectName().toStdString();
+        EXPECT_GT(scroll->verticalScrollBar()->value(), was) << setting->objectName().toStdString();
+        EXPECT_FALSE(setting->hasFocus()) << setting->objectName().toStdString();
+    }
+    dlg->reject();
+}
+
 // It had opened at its smallest, about 830 by 400, and couldn't be resized.
 TEST_F(OptionsTest, TheDialogOpensRoomyAndResizes) {
     OptionsDialog dlg(AppOptions::Values{});
     dlg.show();
-    EXPECT_GE(dlg.width(), 900);
-    EXPECT_GE(dlg.height(), 600);
+    EXPECT_GE(dlg.width(), test::px(900));
+    EXPECT_GE(dlg.height(), test::px(600));
     EXPECT_NE(dlg.minimumSize(), dlg.maximumSize());
-    dlg.resize(1100, 760);
-    EXPECT_EQ(dlg.size(), QSize(1100, 760));
+    dlg.resize(test::px(1100), test::px(760));
+    EXPECT_EQ(dlg.size(), QSize(test::px(1100), test::px(760)));
 }
 
-TEST_F(OptionsTest, RecordNewCanvasesIsOffByDefaultAndLivesInTheTimelapsePage) {
+TEST_F(OptionsTest, RecordNewCanvasesOffByDefault) {
     OptionsDialog dlg(AppOptions::Values{});
     auto* box = find<QCheckBox>(&dlg, "recordNewCanvasesCheck");
     ASSERT_TRUE(box);
@@ -158,7 +196,7 @@ TEST_F(OptionsTest, RecordNewCanvasesIsOffByDefaultAndLivesInTheTimelapsePage) {
     EXPECT_TRUE(dlg.values().recordNewCanvases);
 }
 
-TEST_F(OptionsTest, CheckForUpdatesAtStartIsOnByDefaultAndLivesInTheViewPage) {
+TEST_F(OptionsTest, UpdateCheckOnByDefault) {
     OptionsDialog dlg(AppOptions::Values{});
     auto* box = find<QCheckBox>(&dlg, "checkForUpdatesCheck");
     ASSERT_TRUE(box);
@@ -174,7 +212,106 @@ TEST_F(OptionsTest, CheckForUpdatesAtStartIsOnByDefaultAndLivesInTheViewPage) {
     EXPECT_FALSE(dlg.values().checkForUpdatesAtStart);
 }
 
-TEST_F(OptionsTest, TheTimelapsePageHoldsOnlyRecordNewCanvases) {
+// Feedback: on a laptop's small screen the window ran off the bottom, the brush settings with it; then "allow sizes down to 25 %
+// and up to 300 %, plus Custom". Automatic, first, picks the size from the screen at each start until a size is chosen.
+TEST_F(OptionsTest, UiSizeKeptForNextStart) {
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    auto* combo = find<QComboBox>(dlg, "uiSizeCombo");
+    auto* spin = find<QSpinBox>(dlg, "uiSizeSpin");
+    ASSERT_TRUE(combo && spin);
+    const int automatic = ui_size::automatic(QGuiApplication::primaryScreen());
+    QStringList shown;
+    for (int i = 0; i < combo->count(); ++i)
+        shown << combo->itemText(i);
+    EXPECT_EQ(shown, (QStringList{QStringLiteral("Automatic (%1%)").arg(automatic), "50%", "75%", "90%", "100%", "125%", "150%", "200%",
+                                  "300%", "Custom"}));
+    EXPECT_EQ(combo->currentIndex(), 0) << "Automatic until a size is chosen";
+    EXPECT_TRUE(dlg->values().automaticUiSize);
+    EXPECT_TRUE(spin->isHidden()) << "shown only with Custom";
+    EXPECT_EQ(spin->value(), automatic);
+    EXPECT_EQ(spin->minimum(), 50) << "no smaller than the smallest listed size";
+    EXPECT_EQ(spin->maximum(), 300);
+    auto* pages = find<QListWidget>(dlg, "optionsPages");
+    pages->setCurrentItem(pages->findItems(QStringLiteral("View"), Qt::MatchExactly).value(0));
+    EXPECT_TRUE(dlg->findChild<QStackedWidget*>()->currentWidget()->isAncestorOf(combo));
+    QStringList texts;
+    for (const QLabel* l : dlg->findChildren<QLabel*>())
+        texts << l->text();
+    EXPECT_TRUE(texts.join(QLatin1Char('\n')).contains(QLatin1String("Takes effect after Doodlebold restarts.")));
+
+    combo->setCurrentIndex(combo->findText(QStringLiteral("75%")));
+    EXPECT_EQ(spin->value(), 75);
+    EXPECT_EQ(dlg->values().uiSize, 75);
+    EXPECT_TRUE(spin->isHidden());
+    combo->setCurrentIndex(combo->findText(QStringLiteral("Custom")));
+    EXPECT_FALSE(spin->isHidden());
+    EXPECT_EQ(spin->value(), 75) << "Custom starts from the size picked before";
+    spin->setValue(10);
+    EXPECT_EQ(spin->value(), 50) << "nothing below the smallest listed size";
+    spin->setValue(63);
+    EXPECT_EQ(dlg->values().uiSize, 63);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(window->options()->values().uiSize, 63);
+    EXPECT_FALSE(window->options()->values().automaticUiSize);
+    EXPECT_EQ(AppOptions::savedFixedUiSize(), 63) << "where the next start reads it";
+
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    EXPECT_EQ(find<QComboBox>(dlg, "uiSizeCombo")->currentText(), QStringLiteral("Custom")) << "a size not listed is Custom";
+    EXPECT_FALSE(find<QSpinBox>(dlg, "uiSizeSpin")->isHidden());
+    EXPECT_EQ(find<QSpinBox>(dlg, "uiSizeSpin")->value(), 63);
+    find<QComboBox>(dlg, "uiSizeCombo")->setCurrentIndex(0);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(AppOptions::savedFixedUiSize(), std::nullopt) << "back to Automatic: the next start picks the size again";
+}
+
+// The new size waits for the next start, so OK says so; OK with the size as it was, or back to the size this run is drawn at, says
+// nothing.
+TEST_F(OptionsTest, RestartNoteOnlyForUiSize) {
+    const auto notices = [this] { return window->findChildren<QMessageBox*>(QStringLiteral("uiSizeRestartNotice")).size(); };
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    find<QCheckBox>(dlg, "swapWheelCheck")->setChecked(true);
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(notices(), 0) << "the size didn't change";
+
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    auto* combo = find<QComboBox>(dlg, "uiSizeCombo");
+    combo->setCurrentIndex(combo->findText(QStringLiteral("150%")));
+    combo->setCurrentIndex(combo->findText(QStringLiteral("100%")));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(notices(), 0) << "changed and changed back";
+
+    // 200 % is neither the saved size nor one the tests run at.
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    combo = find<QComboBox>(dlg, "uiSizeCombo");
+    combo->setCurrentIndex(combo->findText(QStringLiteral("200%")));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(notices(), 1);
+    auto* box = window->findChild<QMessageBox*>(QStringLiteral("uiSizeRestartNotice"));
+    EXPECT_EQ(box->text(), QStringLiteral("Restart Doodlebold for the new UI size to take effect."));
+    EXPECT_TRUE(box->isVisible());
+    box->accept();
+    QCoreApplication::processEvents();
+
+    dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    combo = find<QComboBox>(dlg, "uiSizeCombo");
+    combo->setCurrentIndex(combo->findText(QStringLiteral("%1%").arg(Theme::uiSize())));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(notices(), 0) << "back to the size this run is drawn at: nothing waits for a restart";
+}
+
+TEST_F(OptionsTest, TimelapsePageHoldsOneOption) {
     OptionsDialog dlg(AppOptions::Values{});
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
     ASSERT_TRUE(pages);
@@ -200,12 +337,12 @@ TEST_F(OptionsTest, TheTimelapsePageHoldsOnlyRecordNewCanvases) {
     EXPECT_FALSE(all.contains(QStringLiteral("Frame rate")));
     for (const char* name : {"timelapseLengthCombo", "timelapseSecondsSpin", "timelapseFpsSpin", "timelapseHoldSpin"})
         EXPECT_EQ(dlg.findChild<QWidget*>(QString::fromLatin1(name)), nullptr) << name;
-    dlg.resize(960, 640);
+    dlg.resize(test::px(960), test::px(640));
     EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("options_timelapse")));
 }
 
 // Each plugin found at start has a switch, which keeps the user's say at once, by the file's contents, for the next start.
-TEST_F(OptionsTest, ThePluginsPageSwitchesEachPluginFoundForTheNextStart) {
+TEST_F(OptionsTest, PluginsSwitchForNextStart) {
     const io::FoundPlugin allowed{QStringLiteral("/plugins/libone.so"), QStringLiteral("aa11"), io::PluginChoice::Allowed};
     const io::FoundPlugin unasked{QStringLiteral("/plugins/libtwo.so"), QStringLiteral("bb22"), io::PluginChoice::Unasked};
     OptionsDialog dlg(AppOptions::Values{});
@@ -226,7 +363,7 @@ TEST_F(OptionsTest, ThePluginsPageSwitchesEachPluginFoundForTheNextStart) {
 }
 
 // A plugin that has loaded stays in the running program, so turning one off tells the user to restart; turning one on asks nothing.
-TEST_F(OptionsTest, TurningAPluginOffSaysItTakesEffectAfterARestart) {
+TEST_F(OptionsTest, PluginOffNeedsRestart) {
     const io::FoundPlugin allowed{QStringLiteral("/plugins/libone.so"), QStringLiteral("mm33"), io::PluginChoice::Allowed};
     const io::FoundPlugin refused{QStringLiteral("/plugins/libtwo.so"), QStringLiteral("nn44"), io::PluginChoice::Refused};
     OptionsDialog dlg(AppOptions::Values{});
@@ -252,7 +389,7 @@ TEST_F(OptionsTest, TurningAPluginOffSaysItTakesEffectAfterARestart) {
 
 // One table, a plugin a row, with what it said of itself the last time it loaded; one never loaded shows its file name. A plugin's
 // texts are plain text, and only an https address is a link, written out in full.
-TEST_F(OptionsTest, ThePluginsPageListsPluginsInATableInTheirOwnWords) {
+TEST_F(OptionsTest, PluginsListedInATable) {
     io::FoundPlugin described{QStringLiteral("/plugins/libone.so"), QStringLiteral("ee55"), io::PluginChoice::Refused};
     described.summary = io::PluginSummary{QStringLiteral("One & Only"),
                                           QStringLiteral("Reads <b>one</b> format."),
@@ -305,7 +442,7 @@ TEST_F(OptionsTest, ThePluginsPageListsPluginsInATableInTheirOwnWords) {
     EXPECT_EQ(io::savedPluginChoice(QStringLiteral("ee55")), io::PluginChoice::Allowed);
     for (const char* hash : {"ee55", "ff66", "gg77", "jj00"})
         io::savePluginChoice(QString::fromLatin1(hash), QString(), io::PluginChoice::Unasked);
-    dlg.resize(960, 640);
+    dlg.resize(test::px(960), test::px(640));
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
     ASSERT_TRUE(pages);
     pages->setCurrentRow(4);
@@ -313,7 +450,7 @@ TEST_F(OptionsTest, ThePluginsPageListsPluginsInATableInTheirOwnWords) {
 }
 
 // A plugin's Type says what it adds, a format, filters or both, with each one in the tip.
-TEST_F(OptionsTest, ThePluginsTypeNamesItsFormatsAndFilters) {
+TEST_F(OptionsTest, PluginTypeNamesFormats) {
     io::FoundPlugin both{QStringLiteral("/plugins/libboth.so"), QStringLiteral("kk11"), io::PluginChoice::Allowed};
     both.summary = io::PluginSummary{
         QStringLiteral("Both"), QString(), QString(), {QStringLiteral("One picture (.one)")}, {QStringLiteral("Sepia Tone")}};
@@ -332,7 +469,7 @@ TEST_F(OptionsTest, ThePluginsTypeNamesItsFormatsAndFilters) {
 
 // A plugin's texts can be as long as the helper takes (4 KiB): the name is cut, and nothing widens the page. An address with a
 // user name before the host can't pass for another site, nor a host in other letters.
-TEST_F(OptionsTest, ThePluginsPageKeepsAPluginsLongOrTrickyTextsInBounds) {
+TEST_F(OptionsTest, PluginTextsStayInBounds) {
     io::FoundPlugin plugin{QStringLiteral("/plugins/liblong.so"), QStringLiteral("hh88"), io::PluginChoice::Allowed};
     plugin.summary = io::PluginSummary{
         QString(4096, QLatin1Char('N')), QString(4096, QLatin1Char('d')), QStringLiteral("https://github.com@evil.example/"), {}};
@@ -347,7 +484,7 @@ TEST_F(OptionsTest, ThePluginsPageKeepsAPluginsLongOrTrickyTextsInBounds) {
     EXPECT_EQ(table->item(0, kNameColumn)->text().size(), 32);
     EXPECT_TRUE(table->item(0, kNameColumn)->toolTip().contains(QString(4096, QLatin1Char('N')))) << "the whole name in the tip";
     EXPECT_TRUE(table->item(0, kDescColumn)->toolTip().contains(QString(4096, QLatin1Char('d')))) << "the whole description too";
-    dlg.resize(960, 640);
+    dlg.resize(test::px(960), test::px(640));
     auto* pages = find<QListWidget>(&dlg, "optionsPages");
     ASSERT_TRUE(pages);
     pages->setCurrentRow(4);
@@ -356,7 +493,7 @@ TEST_F(OptionsTest, ThePluginsPageKeepsAPluginsLongOrTrickyTextsInBounds) {
         if (area->isVisibleTo(&dlg))
             scroll = area;
     ASSERT_TRUE(scroll);
-    EXPECT_LE(scroll->widget()->minimumSizeHint().width(), 960);
+    EXPECT_LE(scroll->widget()->minimumSizeHint().width(), test::px(960));
     dlg.grab();  // lays the table out at the dialog's size
     QHeaderView* header = table->horizontalHeader();
     EXPECT_LE(header->length(), table->viewport()->width()) << "the long texts are cut in their cells, with no scrolling sideways";
@@ -374,7 +511,7 @@ TEST_F(OptionsTest, ThePluginsPageKeepsAPluginsLongOrTrickyTextsInBounds) {
 }
 
 // The button opens the user's own plugin folder, made first when a new user has none yet, without a real file manager here.
-TEST_F(OptionsTest, ThePluginsPageOpensTheUsersPluginFolderMakingItWhenMissing) {
+TEST_F(OptionsTest, PluginFolderOpensOrIsMade) {
     const QString folder = io::pluginFolders().constFirst();
     QDir().rmdir(folder);
     ASSERT_FALSE(QDir(folder).exists());
@@ -401,7 +538,7 @@ TEST_F(OptionsTest, ThePluginsPageOpensTheUsersPluginFolderMakingItWhenMissing) 
 
 // Starting without plugins is how one that keeps Doodlebold from starting is turned off, so Options still lists them, and nothing
 // that start asks or does could load one.
-TEST_F(OptionsTest, AStartWithoutPluginsListsThemAndAsksAboutNone) {
+TEST_F(OptionsTest, NoPluginsAsksNothing) {
     const io::FoundPlugin allowed{QStringLiteral("/plugins/libone.so"), QStringLiteral("cc33"), io::PluginChoice::Allowed};
     const io::FoundPlugin unasked{QStringLiteral("/plugins/libtwo.so"), QStringLiteral("dd44"), io::PluginChoice::Unasked};
     io::PluginLoadReport plugins;
@@ -427,7 +564,7 @@ TEST_F(OptionsTest, AStartWithoutPluginsListsThemAndAsksAboutNone) {
     EXPECT_EQ(table->item(1, kEnabledColumn)->checkState(), Qt::Unchecked);
 }
 
-TEST_F(OptionsTest, OnlyRecordNewCanvasesIsSavedOfTheTimelapseOptions) {
+TEST_F(OptionsTest, OnlyRecordOptionIsSaved) {
     AppOptions::Values v;
     v.recordNewCanvases = true;
     AppOptions options;
@@ -439,7 +576,7 @@ TEST_F(OptionsTest, OnlyRecordNewCanvasesIsSavedOfTheTimelapseOptions) {
     EXPECT_TRUE(AppOptions().values().recordNewCanvases) << "Record new canvases is kept";
 }
 
-TEST_F(OptionsTest, DialogTextsOfTheKeptOptionsAreTheExpectedOnes) {
+TEST_F(OptionsTest, KeptOptionTextsMatch) {
     OptionsDialog dlg(AppOptions::Values{});
     QStringList texts;
     for (const QLabel* l : dlg.findChildren<QLabel*>())
@@ -478,6 +615,8 @@ TEST_F(OptionsTest, ValuesFollowTheControls) {
     EXPECT_FALSE(v.altPicksColour);
     EXPECT_FALSE(v.ctrlMovesLayers);
     EXPECT_FALSE(v.checkForUpdatesAtStart);
+    EXPECT_FALSE(v.automaticUiSize);
+    EXPECT_EQ(v.uiSize, 80);
 
     find<QComboBox>(&dlg, "zoomedOutCombo")->setCurrentIndex(0);
     EXPECT_EQ(dlg.values().zoomedOut, AppOptions::ZoomedOut::Smooth);
@@ -552,7 +691,7 @@ TEST_F(OptionsTest, OptionsAreKeptInQSettingsAndClamped) {
 
 // The owner's request: where undo steps keep their pixels, Automatic unless chosen, and a limit to the disk space their files
 // take, shown only where steps go to disk.
-TEST_F(OptionsTest, UndoStepsAreKeptAutomaticallyWithADiskLimitShownOnlyWhereTheyGoToDisk) {
+TEST_F(OptionsTest, UndoDiskLimitShownIfDisk) {
     EXPECT_EQ(AppOptions::Values{}.undoPlace, AppOptions::UndoPlace::Automatic);
     EXPECT_EQ(AppOptions::Values{}.undoDiskGB, AppOptions::kDefaultUndoDiskGB);
     OptionsDialog* dlg = openOptions();
@@ -609,7 +748,7 @@ TEST_F(OptionsTest, UndoStepsAreKeptAutomaticallyWithADiskLimitShownOnlyWhereThe
 
 // The owner's request: the disk limit's help goes with the disk row, hidden where nothing goes to disk, also in a dialog opened
 // with Memory only already chosen.
-TEST_F(OptionsTest, UndoDiskHelpShowsOnlyWhereStepsGoToDisk) {
+TEST_F(OptionsTest, UndoDiskHelpShownIfDisk) {
     OptionsDialog* dlg = openOptions();
     ASSERT_TRUE(dlg);
     auto* pages = find<QListWidget>(dlg, "optionsPages");
@@ -645,7 +784,7 @@ TEST_F(OptionsTest, UndoDiskHelpShowsOnlyWhereStepsGoToDisk) {
 
 // A run that crashed leaves its undo folder: the next start deletes it, beside offering the recovery copies, and leaves alone a
 // run still going (another copy of Doodlebold) and the recovery copies' own folder.
-TEST_F(OptionsTest, AStartDeletesTheUndoFilesACrashedRunLeft) {
+TEST_F(OptionsTest, StartDeletesStaleUndo) {
     const QString crashed = AppOptions::undoFolder() + QStringLiteral("/run-1-2-3");
     ASSERT_TRUE(QDir().mkpath(crashed));
     QFile(crashed + QStringLiteral("/step-1.undo")).open(QIODevice::WriteOnly);
@@ -657,7 +796,7 @@ TEST_F(OptionsTest, AStartDeletesTheUndoFilesACrashedRunLeft) {
 }
 
 // The start deletes the undo runs a crash left, so the recovery copies are never kept in the undo folder.
-TEST_F(OptionsTest, TheUndoFolderAsRecoveryFolderGivesTheDefaultBack) {
+TEST_F(OptionsTest, UndoFolderNotRecovery) {
     OptionsDialog* dlg = openOptions();
     ASSERT_TRUE(dlg);
     find<QLineEdit>(dlg, "recoveryFolderEdit")->setText(QDir::toNativeSeparators(AppOptions::undoFolder()));
@@ -667,7 +806,7 @@ TEST_F(OptionsTest, TheUndoFolderAsRecoveryFolderGivesTheDefaultBack) {
     EXPECT_EQ(AppOptions().values().recoveryFolder, AppOptions::defaultRecoveryFolder());
 }
 
-TEST_F(OptionsTest, MinimumPressureReachesTheBrushOptions) {
+TEST_F(OptionsTest, MinPressureReachesBrush) {
     AppOptions::Values v = window->options()->values();
     v.minimumPressure = 30;
     window->options()->setValues(v);
@@ -716,7 +855,7 @@ TEST_F(OptionsTest, WheelZoomFollowsTheViewOptions) {
     EXPECT_LT(std::abs(window->tabs()->currentDocument()->view().pan.x()), 1e-6);
 }
 
-TEST_F(OptionsTest, ResetPositionOfViewFitsTheWindowOnlyWhenAsked) {
+TEST_F(OptionsTest, ResetViewFitsWhenAsked) {
     CanvasView* c = canvas();
     c->setZoom(3.0, c->viewCentre());
     window->command(QStringLiteral("view.resetPosition"))->trigger();
@@ -732,7 +871,7 @@ TEST_F(OptionsTest, ResetPositionOfViewFitsTheWindowOnlyWhenAsked) {
     EXPECT_DOUBLE_EQ(c->rotation(), 0.0);
 }
 
-TEST_F(OptionsTest, TheEightSpecialBlendModesAreAlwaysInTheModeComboOnce) {
+TEST_F(OptionsTest, SpecialModesListedOnce) {
     auto* combo = window->findChild<QComboBox*>(QStringLiteral("blendModeCombo"));
     ASSERT_TRUE(combo);
     EXPECT_GE(combo->findData(static_cast<int>(BlendMode::Deepen)), 0);
@@ -745,13 +884,13 @@ TEST_F(OptionsTest, TheEightSpecialBlendModesAreAlwaysInTheModeComboOnce) {
     }
 }
 
-TEST_F(OptionsTest, TheOptionsDialogHasNoSettingForTheSpecialBlendModes) {
+TEST_F(OptionsTest, NoSpecialModesSetting) {
     OptionsDialog dlg(AppOptions::Values{}, window.get());
     EXPECT_EQ(dlg.findChild<QCheckBox*>(QStringLiteral("specialBlendModesCheck")), nullptr);
 }
 
 // The words: "Lets remove the cores option, and add your settings instead". Parallel work uses every core.
-TEST_F(OptionsTest, TheCoresOptionIsGoneWithItsSavedValue) {
+TEST_F(OptionsTest, CoresOptionIsGone) {
     {
         QSettings s = AppOptions::settings();
         s.setValue(QStringLiteral("options/limitCpuCores"), true);
@@ -769,7 +908,7 @@ TEST_F(OptionsTest, TheCoresOptionIsGoneWithItsSavedValue) {
         EXPECT_FALSE(l->text().contains(QLatin1String("cores"), Qt::CaseInsensitive)) << l->text().toStdString();
 }
 
-TEST_F(OptionsTest, ThePerformancePageHoldsTheNewSettingsAndTheyReachTheCanvasAtOnce) {
+TEST_F(OptionsTest, PerformanceReachesCanvas) {
     OptionsDialog* dlg = openOptions();
     ASSERT_TRUE(dlg);
     auto* pages = find<QListWidget>(dlg, "optionsPages");
@@ -780,7 +919,7 @@ TEST_F(OptionsTest, ThePerformancePageHoldsTheNewSettingsAndTheyReachTheCanvasAt
         EXPECT_NE(page->findChild<QWidget*>(QString::fromLatin1(name)), nullptr) << name;
     EXPECT_EQ(find<QComboBox>(dlg, "zoomedOutCombo")->itemText(0), QStringLiteral("Smooth"));
     EXPECT_EQ(find<QComboBox>(dlg, "zoomedOutCombo")->itemText(1), QStringLiteral("Fast"));
-    // The sections top to bottom: Display, then Memory, then Undo and Stroke Timing.
+    // The sections top to bottom: Display, then Memory, then Undo, Animation Frames and Stroke Timing.
     QStringList titles;
     for (QLabel* title : page->findChildren<QLabel*>())
         if (title->property("role").toString() == QLatin1String("sectionTitle"))
@@ -794,7 +933,7 @@ TEST_F(OptionsTest, ThePerformancePageHoldsTheNewSettingsAndTheyReachTheCanvasAt
         };
         return top(a) < top(b);
     });
-    EXPECT_EQ(titles, (QStringList{"Display", "Memory", "Undo", "Stroke Timing"}));
+    EXPECT_EQ(titles, (QStringList{"Display", "Memory", "Undo", "Animation Frames", "Stroke Timing"}));
     dlg->resize(960, 640);
     EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_performance")));
 
@@ -820,7 +959,7 @@ TEST_F(OptionsTest, ThePerformancePageHoldsTheNewSettingsAndTheyReachTheCanvasAt
 
     const AppOptions reread;
     EXPECT_FALSE(reread.values().frostedMenus);
-    // Where the graphics chose Fast already, it is left to them (ZoomedOutIsLeftToTheGraphicsUntilTheUserPicks).
+    // Where the graphics chose Fast already, it is left to them (ZoomedOutLeftToGraphics).
     EXPECT_EQ(reread.values().zoomedOut, graphicsChoseFast ? AppOptions::ZoomedOut::ByGraphics : AppOptions::ZoomedOut::Fast);
     EXPECT_EQ(reread.values().undoSteps, 30);
     EXPECT_FALSE(reread.values().brushOutline);
@@ -832,7 +971,7 @@ TEST_F(OptionsTest, ThePerformancePageHoldsTheNewSettingsAndTheyReachTheCanvasAt
 
 // The decision: with software graphics only, a large canvas starts Fast zoomed out and a smaller one Smooth; a
 // graphics card always starts Smooth; a pick of the user's stays.
-TEST_F(OptionsTest, ZoomedOutIsLeftToTheGraphicsUntilTheUserPicks) {
+TEST_F(OptionsTest, ZoomedOutLeftToGraphics) {
     for (const char* renderer : {"llvmpipe (LLVM 22.1.8, 256 bits)", "softpipe", "zink Vulkan 1.3(llvmpipe (LLVM 17.0.6, 256 bits))",
                                  "Google SwiftShader", "Apple Software Renderer", "Microsoft Basic Render Driver", "GDI Generic"})
         EXPECT_TRUE(CanvasView::isSoftwareRenderer(QString::fromLatin1(renderer))) << renderer;
@@ -887,7 +1026,7 @@ TEST_F(OptionsTest, ZoomedOutIsLeftToTheGraphicsUntilTheUserPicks) {
     EXPECT_EQ(canvas()->fastZoomedOut(), chose) << "back to the graphics' choice";
 }
 
-TEST_F(OptionsTest, QuickShapesAndHeldKeysAreOnByDefaultAndStayAsSet) {
+TEST_F(OptionsTest, QuickShapesOnByDefault) {
     AppOptions options;
     EXPECT_TRUE(options.values().quickShapes);
     EXPECT_EQ(options.values().quickShapeHoldMs, 1000);
@@ -906,7 +1045,7 @@ TEST_F(OptionsTest, QuickShapesAndHeldKeysAreOnByDefaultAndStayAsSet) {
     EXPECT_TRUE(again.values().ctrlMovesLayers);
 }
 
-TEST_F(OptionsTest, TheHoldTimeIsOffWithQuickShapesAndTheOptionsReachTheCanvas) {
+TEST_F(OptionsTest, HoldTimeFollowsQuickShapes) {
     OptionsDialog dlg(AppOptions::Values{}, window.get());
     auto* quick = dlg.findChild<QCheckBox*>(QStringLiteral("quickShapesCheck"));
     auto* hold = dlg.findChild<QDoubleSpinBox*>(QStringLiteral("quickShapeHoldSpin"));
@@ -928,4 +1067,88 @@ TEST_F(OptionsTest, TheHoldTimeIsOffWithQuickShapesAndTheOptionsReachTheCanvas) 
     EXPECT_EQ(canvas->cursor().shape(), before) << "Ctrl is off";
     QKeyEvent up(QEvent::KeyRelease, Qt::Key_Control, Qt::ControlModifier);
     QCoreApplication::sendEvent(canvas, &up);
+}
+
+// The frames keep whole a quarter of the memory Doodlebold may use, Automatic's or the Memory setting's, not the computer's
+// (decided 2026-12-15), and follow a change of it at once; their folder sits with the undo files' and is kept for the next
+// start (decided 2026-12-13).
+TEST_F(OptionsTest, FramesKeepAQuarter) {
+    const auto framesShare = [] { return std::int64_t(double(stroke_memory::allowedBytes()) * AppOptions::kFrameMemoryShare); };
+    const auto shownGB = [](double gb) { return QStringLiteral("(%1 GB)").arg(gb * AppOptions::kFrameMemoryShare, 0, 'f', 1); };
+    EXPECT_EQ(stroke_memory::policy().customBytes, 0) << "Automatic";
+    const std::int64_t automatic = window->frameStore()->budget();
+    EXPECT_EQ(automatic, framesShare());
+    EXPECT_LT(automatic, std::int64_t(double(stroke_memory::machineBytes()) * AppOptions::kFrameMemoryShare)) << "not the computer's";
+    EXPECT_EQ(window->options()->values().frameFolder, AppOptions::defaultFrameFolder());
+    EXPECT_EQ(AppOptions::defaultFrameFolder(), QFileInfo(AppOptions::undoFolder()).path() + QStringLiteral("/frames"));
+    EXPECT_EQ(AppOptions::frameStoreRoot(window->options()->values()), AppOptions::defaultFrameFolder());
+    QTemporaryDir chosen;
+    OptionsDialog* dlg = openOptions();
+    ASSERT_TRUE(dlg);
+    auto* pages = find<QListWidget>(dlg, "optionsPages");
+    pages->setCurrentItem(pages->findItems(QStringLiteral("Performance"), Qt::MatchExactly).value(0));
+    dlg->resize(960, 640);
+    QCoreApplication::processEvents();
+    if (auto* scroll = qobject_cast<QScrollArea*>(dlg->findChild<QStackedWidget*>()->currentWidget()))
+        scroll->ensureWidgetVisible(find<QLabel>(dlg, "frameMemoryHelp"));
+    EXPECT_TRUE(test::saveScreenshot(dlg->grab(), QStringLiteral("options_animation_frames")));
+    EXPECT_EQ(dlg->findChild<QComboBox*>(QStringLiteral("frameMemoryCombo")), nullptr) << "no setting of their own";
+    EXPECT_EQ(dlg->findChild<QDoubleSpinBox*>(QStringLiteral("frameMemorySpin")), nullptr);
+    auto* help = find<QLabel>(dlg, "frameMemoryHelp");
+    EXPECT_TRUE(help->text().contains(shownGB(AppOptions::automaticMemoryGB()))) << help->text().toStdString();
+    find<QComboBox>(dlg, "memoryCombo")->setCurrentIndex(1);
+    find<QDoubleSpinBox>(dlg, "memorySpin")->setValue(2.0);
+    EXPECT_TRUE(help->text().contains(shownGB(2.0))) << "follows the Memory setting above it";
+    find<QLineEdit>(dlg, "frameFolderEdit")->setText(QDir::toNativeSeparators(chosen.path()));
+    dlg->accept();
+    QCoreApplication::processEvents();
+    constexpr std::int64_t kTwoGB = std::int64_t(2) << 30;
+    EXPECT_EQ(stroke_memory::policy().customBytes, kTwoGB);
+    EXPECT_EQ(window->frameStore()->budget(), framesShare()) << "the custom amount's quarter, at once";
+    EXPECT_LE(window->frameStore()->budget(), std::int64_t(double(kTwoGB) * AppOptions::kFrameMemoryShare));
+    const AppOptions::Values saved = AppOptions().values();
+    EXPECT_EQ(saved.frameFolder, chosen.path());
+    EXPECT_EQ(AppOptions::frameStoreRoot(saved), chosen.path() + QStringLiteral("/doodlebold-frames"));
+
+    AppOptions::Values v = window->options()->values();
+    v.customMemory = false;
+    window->options()->setValues(v);
+    EXPECT_EQ(window->frameStore()->budget(), automatic) << "back to Automatic's quarter";
+}
+
+// Settings saved while the frames had a memory setting of their own still load, and that setting is ignored.
+TEST_F(OptionsTest, OldFrameMemoryIgnored) {
+    // GB: the least the old setting took, and not a quarter of any memory cap tests run under (tools/heavy's 8 GB gives 2).
+    constexpr double kOldFrameMemoryGB = 1.0;
+    {
+        QSettings s = AppOptions::settings();
+        s.setValue(QStringLiteral("options/customFrameMemory"), true);
+        s.setValue(QStringLiteral("options/customFrameMemoryGB"), kOldFrameMemoryGB);
+    }
+    const auto second = std::make_unique<MainWindow>();
+    EXPECT_EQ(second->frameStore()->budget(), std::int64_t(double(stroke_memory::allowedBytes()) * AppOptions::kFrameMemoryShare));
+    EXPECT_NE(second->frameStore()->budget(), std::int64_t(kOldFrameMemoryGB * double(std::int64_t(1) << 30)));
+    EXPECT_EQ(second->options()->values(), window->options()->values());
+}
+
+// The start deletes the frame store's runs a crash left, so the recovery copies are never kept in its folder.
+TEST_F(OptionsTest, FrameFolderNotRecovery) {
+    AppOptions::Values v = window->options()->values();
+    v.recoveryFolder = AppOptions::defaultFrameFolder();
+    window->options()->setValues(v);
+    EXPECT_EQ(window->options()->values().recoveryFolder, AppOptions::defaultRecoveryFolder());
+}
+
+// A frame folder that can't be made keeps the frames in memory, and says so at the start.
+TEST_F(OptionsTest, BadFrameFolderIsTold) {
+    QTemporaryDir home;
+    const QString file = home.filePath(QStringLiteral("a-file"));
+    QFile(file).open(QIODevice::WriteOnly);
+    AppOptions::Values v = window->options()->values();
+    v.frameFolder = file + QStringLiteral("/frames");  // inside a file: can't be made
+    window->options()->setValues(v);
+    const auto second = std::make_unique<MainWindow>();
+    EXPECT_FALSE(second->frameStore()->isOpen());
+    const QList<Toast*>& toasts = second->findChild<ToastStack*>()->toasts();
+    EXPECT_TRUE(std::ranges::any_of(toasts, [](const Toast* t) { return t->text().contains(QStringLiteral("animation frames")); }));
 }

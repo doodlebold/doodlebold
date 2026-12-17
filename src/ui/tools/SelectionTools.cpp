@@ -126,6 +126,12 @@ void MarqueeTool::cancel() {
     host().toolChanged();
 }
 
+// A new selection in Replace mode takes the old one's place from the press; Add, Subtract and Intersect combine with it, so
+// it stays shown.
+bool MarqueeTool::hidesSelection() const {
+    return m_state == State::Selecting && combineModeFor(m_mods) == selection::CombineMode::Replace;
+}
+
 QRect MarqueeTool::dragRect() const {
     return QRect(QPoint(std::min(m_anchor.x(), m_current.x()), std::min(m_anchor.y(), m_current.y())),
                  QPoint(std::max(m_anchor.x(), m_current.x()), std::max(m_anchor.y(), m_current.y())));
@@ -241,6 +247,11 @@ void LassoTool::close() {
         report(host(), doc->deselect());
     }
     host().toolChanged();
+}
+
+// As the Marquee's (MarqueeTool::hidesSelection), from the first press to the path's close.
+bool LassoTool::hidesSelection() const {
+    return m_started && combineModeFor(m_mods) == selection::CombineMode::Replace;
 }
 
 void LassoTool::paintOverlay(QPainter& painter, const QTransform& docToWidget) {

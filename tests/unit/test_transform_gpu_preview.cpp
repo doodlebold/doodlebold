@@ -38,7 +38,7 @@ void dragInSteps(TransformSession& s, H handle, QPointF from, QPointF to, int st
 
 }
 
-TEST(TransformSessionGpuPreview, DraggingDoesNotResampleOnTheCpuUntilItPausesOrEnds) {
+TEST(TransformSessionGpuPreview, DragSkipsCpuResample) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     auto s = begin(doc, TransformMode::Freeform);
@@ -81,7 +81,7 @@ TEST(TransformSessionGpuPreview, WithoutTheOptInEveryStepResamples) {
     EXPECT_FALSE(s->gpuPreviewActive());
 }
 
-TEST(TransformSessionGpuPreview, ClickingWithoutMovingDoesNotResample) {
+TEST(TransformSessionGpuPreview, StillClickNoResample) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     auto s = begin(doc, TransformMode::Freeform);
@@ -92,7 +92,7 @@ TEST(TransformSessionGpuPreview, ClickingWithoutMovingDoesNotResample) {
     EXPECT_EQ(s->cpuPreviewCount(), cpu);
 }
 
-TEST(TransformSessionGpuPreview, TheCpuPreviewAfterTheDragIsTheOneWithoutTheGpuPath) {
+TEST(TransformSessionGpuPreview, CpuPreviewMatchesNoGpu) {
     for (TransformMode mode : {TransformMode::Resize, TransformMode::Rotate, TransformMode::Freeform, TransformMode::Deform}) {
         Document a(kCanvas, Qt::white), b(kCanvas, Qt::white);
         redSquare(a);
@@ -109,7 +109,7 @@ TEST(TransformSessionGpuPreview, TheCpuPreviewAfterTheDragIsTheOneWithoutTheGpuP
     }
 }
 
-TEST(TransformSessionGpuPreview, AppliedResultIsTheDocumentsTransformWhateverThePreviewDid) {
+TEST(TransformSessionGpuPreview, ApplyMatchesDocument) {
     const QPointF to(175, 128);
     for (int perspective : {0, 50}) {
         Document ref(kCanvas, Qt::white), viaGpu(kCanvas, Qt::white), viaCpu(kCanvas, Qt::white);
@@ -161,7 +161,7 @@ TEST(TransformSessionGpuPreview, MoveSessionsDragTheBoxToo) {
     EXPECT_EQ(s->image().pixelColor(110, 70), QColor(Qt::white));
 }
 
-TEST(TransformSessionGpuPreview, TheFloatingPictureHasTheLayersBelowAndAboveAroundTheLiftedPixels) {
+TEST(TransformSessionGpuPreview, FloatHasBelowAndAbove) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     const LayerId base = doc.currentLayerId();
@@ -189,7 +189,7 @@ TEST(TransformSessionGpuPreview, TheFloatingPictureHasTheLayersBelowAndAboveArou
     EXPECT_EQ(f.above.pixelColor(110, 70).alpha(), 0);
 }
 
-TEST(TransformSessionGpuPreview, WithASelectionTheBelowPictureKeepsWhatStaysBehind) {
+TEST(TransformSessionGpuPreview, BelowKeepsWhatStays) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
     ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(100, 60), QPoint(119, 99))));
@@ -199,4 +199,46 @@ TEST(TransformSessionGpuPreview, WithASelectionTheBelowPictureKeepsWhatStaysBehi
     EXPECT_EQ(f.below.pixelColor(110, 70), QColor(Qt::white));
     EXPECT_EQ(f.below.pixelColor(130, 70), QColor(Qt::red));
     EXPECT_EQ(f.above.isNull(), true);
+}
+
+namespace {
+
+// Two frames: frame 0 red in the top-left corner, frame 1 (current) the red square; the onion skins (on by default) show
+// frame 0 under it.
+void twoFrames(Document& doc) {
+    doc.paintTarget(doc.currentLayerId()).value()->fill(QRect(10, 10, 30, 30), Qt::red);
+    doc.notifyPixelsChanged(doc.currentLayerId(), QRect(10, 10, 30, 30));
+    ASSERT_TRUE(doc.newFrame());
+    redSquare(doc);
+}
+
+}
+
+TEST(TransformSessionGpuPreview, BelowHasOnionSkins) {
+    Document doc(kCanvas, Qt::white);
+    twoFrames(doc);
+    const QRgb onion = doc.displayImage().pixel(20, 20);
+    ASSERT_NE(onion, QColor(Qt::white).rgba());
+    auto s = begin(doc, TransformMode::Resize);
+    EXPECT_EQ(s->floatingPreview().below.pixel(20, 20), onion);
+}
+
+// The layer's track at half opacity, under a track with a blue frame: the floating pixels are drawn at the track's opacity, and
+// the track above is over them, not under. The faded track's folder has no id of its own.
+TEST(TransformSessionGpuPreview, FadedTrackFloatsFaded) {
+    constexpr int kHalf = 50;  // percent
+    Document doc(kCanvas, Qt::white);
+    twoFrames(doc);
+    ASSERT_TRUE(doc.addTrack());
+    doc.paintTarget(doc.currentLayerId()).value()->fill(QRect(200, 20, 20, 20), Qt::blue);
+    doc.notifyPixelsChanged(doc.currentLayerId(), QRect(200, 20, 20, 20));
+    ASSERT_TRUE(doc.setFrameHold(0, 2));  // shown over both of the lower track's frames
+    ASSERT_TRUE(doc.goToCell(0, 1));
+    ASSERT_TRUE(doc.setTrackOpacity(0, kHalf));
+    auto s = begin(doc, TransformMode::Resize);
+    const FloatingPreview& f = s->floatingPreview();
+    EXPECT_NEAR(f.opacity, double(kHalf) / AnimationTrack::kFullOpacity, 1e-9);
+    ASSERT_FALSE(f.above.isNull());
+    EXPECT_EQ(f.above.pixelColor(210, 30), QColor(Qt::blue));
+    EXPECT_EQ(f.below.pixelColor(210, 30), QColor(Qt::white));
 }

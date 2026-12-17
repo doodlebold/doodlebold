@@ -2,7 +2,9 @@
 
 #include "core/document/Document.h"
 #include "ui/ButtonTips.h"
+#include "ui/CharacterLimit.h"
 #include "ui/Components.h"
+#include "ui/DoodleboldStyle.h"
 #include "ui/Theme.h"
 #include "ui/panels/LayerTreeModel.h"
 #include "ui/tools/CanvasTool.h"
@@ -11,12 +13,10 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QContextMenuEvent>
-#include <QMenu>
 #include <QComboBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QHelpEvent>
 #include <QIcon>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
@@ -35,7 +35,6 @@
 #include <QTabletEvent>
 #include <QTimer>
 #include <QToolButton>
-#include <QToolTip>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -51,20 +50,23 @@ namespace {
 using Theme::Token;
 
 // A layer row's geometry (component metrics where not a token): its height, room for a 40 px thumbnail.
-constexpr int kRowHeight = 44;  // component metric, described above
-constexpr int kMargin = Theme::kSpace1;
-constexpr int kEyeSize = Theme::kIconMd;
-constexpr int kLockSize = Theme::kIconSm;
-constexpr int kClipBarWidth = 3;  // px, fits in kMargin (component metric)
-constexpr int kArrowWidth = Theme::kIconSm;
-constexpr int kDepthIndent = Theme::kSpace3;
-constexpr int kTextGap = Theme::kSpace2;
-constexpr int kChecker = 5;  // px: a thumbnail checkerboard's square (component metric)
-constexpr int kTargetSize = Theme::kIconSm;
-constexpr int kMaskSwitch = Theme::kIconSm;
-constexpr int kMaskGap = Theme::kSpace1;
-constexpr int kShareSize = Theme::kIconMd;
-constexpr int kFolderIcon = 26;  // px: a folder in the thumbnail's place (component metric)
+constexpr Theme::Px kRowHeight{44};  // component metric, described above
+constexpr Theme::Px kMargin = Theme::kSpace1;
+constexpr Theme::Px kEyeSize = Theme::kIconMd;
+constexpr Theme::Px kLockSize = Theme::kIconSm;
+constexpr Theme::Px kClipBarWidth{3};  // px, fits in kMargin (component metric)
+constexpr Theme::Px kArrowWidth = Theme::kIconSm;
+constexpr Theme::Px kDepthIndent = Theme::kSpace3;
+constexpr Theme::Px kTextGap = Theme::kSpace2;
+constexpr Theme::Px kChecker{5};  // px: a thumbnail checkerboard's square (component metric)
+constexpr Theme::Px kTargetSize = Theme::kIconSm;
+constexpr Theme::Px kMaskSwitch = Theme::kIconSm;
+constexpr Theme::Px kMaskGap = Theme::kSpace1;
+// A folder's open or folded arrow, px at 100 % (component metrics): half its base and its depth to the tip.
+constexpr Theme::Px kArrowHalfBase{4};   // component metric, described above
+constexpr Theme::Px kArrowBack{2};       // component metric, described above
+constexpr Theme::Px kArrowTip{3};        // component metric, described above
+constexpr Theme::Px kFolderIcon{26};  // px: a folder in the thumbnail's place (component metric)
 
 struct RowRects {
     QRect eye;
@@ -76,10 +78,9 @@ struct RowRects {
     QRect mask;
     QRect text;
     QRect lock;
-    QRect share;  // the shared / per-frame mark of an animation's top-level layers
 };
 
-RowRects rowRects(const QRect& row, int depth, bool hasMask, bool shareable = false) {
+RowRects rowRects(const QRect& row, int depth, bool hasMask) {
     RowRects r;
     const int cy = row.top() + row.height() / 2;
     int x = row.left() + kMargin;
@@ -101,12 +102,7 @@ RowRects rowRects(const QRect& row, int depth, bool hasMask, bool shareable = fa
     x += kTextGap;
     const int right = row.right() - kMargin;
     r.lock = QRect(right - kLockSize + 1, cy - kLockSize / 2, kLockSize, kLockSize);
-    int textRight = r.lock.left();
-    if (shareable) {
-        r.share = QRect(r.lock.left() - kTextGap / 2 - kShareSize, cy - kShareSize / 2, kShareSize, kShareSize);
-        textRight = r.share.left();
-    }
-    r.text = QRect(x, row.top(), std::max(0, textRight - kTextGap - x), row.height());
+    r.text = QRect(x, row.top(), std::max(0, r.lock.left() - kTextGap - x), row.height());
     return r;
 }
 
@@ -118,8 +114,7 @@ int depthOf(const QModelIndex& index) {
 }
 
 RowRects rowRectsFor(const QRect& row, const QModelIndex& index) {
-    return rowRects(row, depthOf(index), index.data(LayerTreeModel::HasMaskRole).toBool(),
-                    index.data(LayerTreeModel::ShareableRole).toBool());
+    return rowRects(row, depthOf(index), index.data(LayerTreeModel::HasMaskRole).toBool());
 }
 
 void drawChecker(QPainter* p, const QRect& r) {
@@ -140,8 +135,7 @@ public:
           m_targetLayer(QStringLiteral(":/icons/tool-pencil.svg")),
           m_targetMask(QStringLiteral(":/icons/target-mask.svg")),
           m_maskOn(QStringLiteral(":/icons/mask-on.svg")),
-          m_maskLink(QStringLiteral(":/icons/mask-link.svg")),
-          m_linkOff(QStringLiteral(":/icons/link-off.svg")) {}
+          m_maskLink(QStringLiteral(":/icons/mask-link.svg")) {}
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return {160, kRowHeight}; }
     void setDimmed(bool dimmed) { m_dimmed = dimmed; }
@@ -149,12 +143,15 @@ public:
     void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         const bool folder = index.data(LayerTreeModel::IsFolderRole).toBool();
         const bool chosen = index.data(LayerTreeModel::IsCurrentRole).toBool() || (option.state & QStyle::State_Selected);
-        const bool highlighted = chosen && !m_dimmed;
+        // The list greyed while several frames are selected (LayerPanel::setFramesSelected): no row chosen, its marks faded as a
+        // disabled icon is, its text disabled.
+        const bool enabled = option.state & QStyle::State_Enabled;
+        const bool highlighted = chosen && !m_dimmed && enabled;
         const bool visible = index.data(LayerTreeModel::VisibleRole).toBool();
         const RowRects r = rowRectsFor(option.rect, index);
 
         p->save();
-        if (chosen || (option.state & QStyle::State_MouseOver)) {
+        if (enabled && (chosen || (option.state & QStyle::State_MouseOver))) {
             const double radius = Theme::metric(Theme::Metric::Radius);
             p->setRenderHint(QPainter::Antialiasing);
             p->setPen(Qt::NoPen);
@@ -167,11 +164,13 @@ public:
             p->fillRect(option.rect.left() + 1, option.rect.top() + 1, kClipBarWidth, option.rect.height() - 2,
                         QColor::fromRgba(Theme::kClipBar));
 
+        if (!enabled)
+            p->setOpacity(DoodleboldStyle::kDisabledIconOpacity);
         (visible ? m_visible : m_hidden).paint(p, r.eye);
         const bool maskTarget = index.data(LayerTreeModel::MaskTargetRole).toBool();
         (maskTarget ? m_targetMask : m_targetLayer).paint(p, r.target);
 
-        if (!visible)
+        if (!visible && enabled)
             p->setOpacity(0.5);
         if (folder)
             drawArrow(p, r.arrow, option.state & QStyle::State_Open, highlighted);
@@ -183,29 +182,24 @@ public:
         } else {
             drawThumbnail(p, r.thumb, qvariant_cast<QImage>(index.data(Qt::DecorationRole)));
         }
-        if (index.data(LayerTreeModel::SharedRole).toBool())
-            drawSharedBadge(p, r.thumb);
         if (index.data(LayerTreeModel::HasMaskRole).toBool())
             drawMask(p, r, index, maskTarget);
 
+        const double marks = p->opacity();
+        if (!enabled)
+            p->setOpacity(1.0);  // TextDisabled is the faded text's own colour
         drawTexts(p, option, index, r.text, highlighted);
+        p->setOpacity(marks);
         if (index.data(LayerTreeModel::LockedRole).toBool())
             m_lock.paint(p, r.lock);
-        if (!r.share.isEmpty())
-            drawShareMark(p, r.share, index.data(LayerTreeModel::SharedRole).toBool());
         p->restore();
     }
 
-    bool helpEvent(QHelpEvent* event, QAbstractItemView* view, const QStyleOptionViewItem& option, const QModelIndex& index) override {
-        const RowRects r = rowRectsFor(option.rect, index);
-        if (event->type() != QEvent::ToolTip || r.share.isEmpty() || !r.share.contains(event->pos()))
-            return QStyledItemDelegate::helpEvent(event, view, option, index);
-        const bool shared = index.data(LayerTreeModel::SharedRole).toBool();
-        QToolTip::showText(event->globalPos(),
-                           shared ? LayerPanel::tr("Shared with every frame. Click to make it this frame's own again.")
-                                  : LayerPanel::tr("This frame's own layer. Click to share it with every frame."),
-                           view, r.share);
-        return true;
+    QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        QWidget* editor = QStyledItemDelegate::createEditor(parent, option, index);
+        if (auto* edit = qobject_cast<QLineEdit*>(editor))
+            limitCharacters(edit, kMaxLayerNameLength);
+        return editor;
     }
 
     void setEditorData(QWidget* editor, const QModelIndex& index) const override {
@@ -221,43 +215,17 @@ public:
     }
 
 private:
-    // The share button: a chain on an accent-coloured button for a layer shared by every frame; a broken chain for a layer of
-    // this frame only.
-    void drawShareMark(QPainter* p, const QRect& box, bool shared) const {
-        p->save();
-        p->setOpacity(1.0);
-        p->setRenderHint(QPainter::Antialiasing);
-        if (shared) {
-            p->setPen(Qt::NoPen);
-            p->setBrush(Theme::color(Token::Accent));
-            p->drawRoundedRect(QRectF(box).adjusted(-1, -1, 1, 1), Theme::kRadiusXs, Theme::kRadiusXs);
-        }
-        (shared ? m_maskLink : m_linkOff).paint(p, box.adjusted(2, 2, -2, -2));
-        p->restore();
-    }
-
-    // A shared layer's thumbnail carries a small chain in its corner.
-    void drawSharedBadge(QPainter* p, const QRect& thumb) const {
-        p->save();
-        p->setOpacity(1.0);
-        p->setRenderHint(QPainter::Antialiasing);
-        const QRect badge(thumb.right() - 11, thumb.bottom() - 11, 14, 14);
-        p->setPen(QPen(Theme::color(Token::Base), Theme::kGlyphStroke));
-        p->setBrush(Theme::color(Token::Accent));
-        p->drawEllipse(QRectF(badge));
-        m_maskLink.paint(p, badge.adjusted(2, 2, -2, -2));
-        p->restore();
-    }
-
     static void drawArrow(QPainter* p, const QRect& area, bool open, bool onSelected) {
         const QPoint c = area.center();
         p->setRenderHint(QPainter::Antialiasing);
         p->setPen(Qt::NoPen);
         p->setBrush(Theme::color(onSelected ? Token::SelectedText : Token::TextMuted));
         if (open)
-            p->drawPolygon(QPolygon({c + QPoint(-4, -2), c + QPoint(4, -2), c + QPoint(0, 3)}));
+            p->drawPolygon(
+                QPolygon({c + QPoint(-kArrowHalfBase, -kArrowBack), c + QPoint(kArrowHalfBase, -kArrowBack), c + QPoint(0, kArrowTip)}));
         else
-            p->drawPolygon(QPolygon({c + QPoint(-2, -4), c + QPoint(-2, 4), c + QPoint(3, 0)}));
+            p->drawPolygon(
+                QPolygon({c + QPoint(-kArrowBack, -kArrowHalfBase), c + QPoint(-kArrowBack, kArrowHalfBase), c + QPoint(kArrowTip, 0)}));
         p->setRenderHint(QPainter::Antialiasing, false);
     }
 
@@ -268,9 +236,6 @@ private:
         img.moveCenter(box.center());
         drawChecker(p, img);
         p->drawImage(img.topLeft(), image);
-        p->setPen(Theme::color(Token::Border));
-        p->setBrush(Qt::NoBrush);
-        p->drawRect(img.adjusted(-1, -1, 0, 0));
     }
 
     void drawMask(QPainter* p, const RowRects& r, const QModelIndex& index, bool target) const {
@@ -311,7 +276,8 @@ private:
         const QRect nameRect(area.left(), top, area.width(), nameMetrics.height());
         const QRect modeRect(area.left(), nameRect.bottom() + 1, area.width(), modeMetrics.height());
 
-        p->setPen(Theme::color(onSelected ? Token::SelectedText : Token::Text));
+        const bool enabled = option.state & QStyle::State_Enabled;
+        p->setPen(Theme::color(!enabled ? Token::TextDisabled : onSelected ? Token::SelectedText : Token::Text));
         QRect name = nameRect;
         if (index.data(LayerTreeModel::IsTextRole).toBool()) {
             QFont t = option.font;
@@ -326,7 +292,7 @@ private:
         p->setFont(option.font);
         p->drawText(name, Qt::AlignLeft | Qt::AlignVCenter,
                     nameMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, name.width()));
-        const QColor muted = Theme::color(onSelected ? Token::SelectedText : Token::TextMuted);
+        const QColor muted = Theme::color(!enabled ? Token::TextDisabled : onSelected ? Token::SelectedText : Token::TextMuted);
         p->setFont(modeFont);
         p->setPen(muted);
         const QString mode = modeMetrics.elidedText(index.data(LayerTreeModel::ModeTextRole).toString(), Qt::ElideRight, modeRect.width());
@@ -339,7 +305,7 @@ private:
         }
     }
 
-    QIcon m_visible, m_hidden, m_lock, m_folder, m_folderOpen, m_targetLayer, m_targetMask, m_maskOn, m_maskLink, m_linkOff;
+    QIcon m_visible, m_hidden, m_lock, m_folder, m_folderOpen, m_targetLayer, m_targetMask, m_maskOn, m_maskLink;
     bool m_dimmed = false;  // LayerPanel::setCurrentDimmed: the chosen rows drawn with the hover fill
 };
 
@@ -347,8 +313,8 @@ private:
 // height divided by kDropEdgeShare and held between kDropEdgeLeast and kDropEdgeMost, above or below it; between, onto it when it is a
 // folder. The same numbers as Qt's, so the layers land where the mouse's drag put them before it moved into the list.
 constexpr double kDropEdgeShare = 5.5;
-constexpr int kDropEdgeLeast = 2;  // px
-constexpr int kDropEdgeMost = 12;  // px
+constexpr Theme::Px kDropEdgeLeast{2};  // px (component metric)
+constexpr Theme::Px kDropEdgeMost{12};  // px (component metric)
 // While rows are dragged, a picture of them follows the pointer, and the list scrolls when the pointer is within its autoScrollMargin of
 // the top or bottom edge, as Qt's drag did (feedback: "Add both back"). The picture is drawn at this opacity so the rows and the
 // drop line under it show through while its own name still reads: chosen by eye on the test's screenshot; no other value was compared.
@@ -422,7 +388,8 @@ protected:
         case QEvent::TabletPress:
         case QEvent::TabletMove:
         case QEvent::TabletRelease:
-            if (penMove(static_cast<QTabletEvent*>(event)))
+            // Greyed (several frames selected), the pen moves nothing: its events reach here though the list is off.
+            if (isEnabled() && penMove(static_cast<QTabletEvent*>(event)))
                 return true;
             break;
         default: break;
@@ -481,7 +448,7 @@ private:
     struct Drop {
         int row = -1;  // among the parent's rows; -1 onto the parent itself
         QModelIndex parent;
-        QRect indicator;  // in the viewport: a line between rows, or the folder's row
+        QRect indicator;  // in the viewport: a line between rows or under the last, or the folder's row
         bool allowed = false;
     };
     struct Move {
@@ -493,14 +460,23 @@ private:
         bool tracked = false;  // the pointer has moved since the drag began
     };
 
+    // The lowest row the list shows of `index` and what is open inside it.
+    QModelIndex lastShown(QModelIndex index) const {
+        while (isExpanded(index) && model()->rowCount(index) > 0)
+            index = model()->index(model()->rowCount(index) - 1, 0, index);
+        return index;
+    }
+
     Drop dropAt(const QPoint& pos) const {
         Drop drop;
         const QModelIndex index = indexAt(pos);
-        if (!index.isValid()) {  // below the rows: the bottom of the top level
-            drop.indicator = viewport()->rect();
+        if (!index.isValid()) {  // below the rows: the bottom of the top level, a line under the last row
+            const QModelIndex lastTop = model()->index(model()->rowCount() - 1, 0);
+            const QRect top = visualRect(lastTop);
+            drop.indicator = QRect(top.left(), visualRect(lastShown(lastTop)).bottom() + 1, top.width(), 0);
         } else {
             const QRect rect = visualRect(index);
-            const int edge = std::clamp(static_cast<int>(std::lround(rect.height() / kDropEdgeShare)), kDropEdgeLeast, kDropEdgeMost);
+            const int edge = std::clamp<int>(static_cast<int>(std::lround(rect.height() / kDropEdgeShare)), kDropEdgeLeast, kDropEdgeMost);
             const bool folder = model()->flags(index) & Qt::ItemIsDropEnabled;
             const bool above = pos.y() - rect.top() < edge || (!folder && pos.y() < rect.center().y());
             const bool below = !above && (rect.bottom() - pos.y() < edge || !folder);
@@ -672,8 +648,6 @@ private:
                    event->type() == QEvent::MouseButtonPress) {
             chooseTarget(id, onMask);
             return false;  // the stock press still selects the row (and may start a drag)
-        } else if (r.share.contains(pos)) {
-            model()->setData(index, !index.data(LayerTreeModel::SharedRole).toBool(), LayerTreeModel::SharedRole);
         } else if (r.eye.contains(pos)) {
             model()->setData(index, !index.data(LayerTreeModel::VisibleRole).toBool(), LayerTreeModel::VisibleRole);
         } else if (index.data(LayerTreeModel::IsFolderRole).toBool() && r.arrow.contains(pos)) {
@@ -786,19 +760,6 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
         m_doc->setMaskTarget(mask);
     };
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    // In an animation a top-level layer's menu shares it with every frame or makes it the current frame's own again.
-    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_view, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
-        const QModelIndex index = m_view->indexAt(pos);
-        if (!m_doc || !index.isValid() || !index.data(LayerTreeModel::ShareableRole).toBool())
-            return;
-        const bool shared = index.data(LayerTreeModel::SharedRole).toBool();
-        QMenu menu(m_view);
-        QAction* toggle = menu.addAction(shared ? tr("Make Per-Frame") : tr("Share With Every Frame"));
-        toggle->setObjectName(QStringLiteral("layerShareAction"));
-        if (menu.exec(m_view->viewport()->mapToGlobal(pos)) == toggle)
-            m_model->setData(index, !shared, LayerTreeModel::SharedRole);
-    });
     m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_view->setMouseTracking(true);
     m_view->setDragEnabled(true);
@@ -811,6 +772,10 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     const int pad = Theme::metric(Theme::Metric::Padding);
     layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(pad);
+    m_framesNote = components::mutedLabel(tr("Multiple frames selected"), this);
+    m_framesNote->setObjectName(QStringLiteral("multipleFramesNote"));
+    m_framesNote->hide();
+    layout->addWidget(m_framesNote);
     layout->addWidget(m_controls);
     layout->addWidget(m_buttons);
     layout->addWidget(m_view, 1);
@@ -898,6 +863,14 @@ void LayerPanel::setCurrentDimmed(bool dimmed) {
     m_view->viewport()->update();
 }
 
+void LayerPanel::setFramesSelected(bool several) {
+    if (several == m_framesSelected)
+        return;
+    m_framesSelected = several;
+    m_framesNote->setVisible(several);
+    syncControls();
+}
+
 void LayerPanel::setDocument(Document* doc) {
     if (doc && doc == m_doc.data())
         return;
@@ -970,14 +943,14 @@ void LayerPanel::onTreeRowsSelected() {
 void LayerPanel::syncControls() {
     const LayerNode* layer = m_doc ? m_doc->currentLayer() : nullptr;
     const bool several = m_selected.size() > 1;
-    m_controls->setEnabled(layer != nullptr && !several);
-    m_buttons->setEnabled(layer != nullptr);
-    m_view->setEnabled(m_doc != nullptr);
+    m_controls->setEnabled(layer != nullptr && !several && !m_framesSelected);
+    m_buttons->setEnabled(layer != nullptr && !m_framesSelected);
+    m_view->setEnabled(m_doc != nullptr && !m_framesSelected);
 
     for (QToolButton* button : std::as_const(m_oneLayerButtons))
         button->setEnabled(!several);
     m_mergeButton->setEnabled(several);
-    m_deleteButton->setEnabled(m_doc && (m_doc->layers().layerCount() > 1 || m_doc->maskTarget()));  // the mask goes, not the layer
+    m_deleteButton->setEnabled(m_doc && (m_doc->frameLayerCount() > 1 || m_doc->maskTarget()));  // the mask goes, not the layer
     m_newMaskButton->setEnabled(layer && !several && !layer->mask);
     m_applyMaskButton->setEnabled(layer && !several && layer->mask && !layer->isFolder() && !layer->isText());
 

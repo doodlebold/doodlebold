@@ -14,10 +14,10 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kBarWidth = 90;   // px: a meter's length (component metric)
-constexpr int kBarHeight = 6;   // px: a meter's thickness (component metric)
-constexpr int kGap = Theme::kSpace2;
-constexpr int kMeterGap = Theme::kSpace5;
+constexpr Theme::Px kBarWidth{90};   // px: a meter's length (component metric)
+constexpr Theme::Px kBarHeight{6};   // px: a meter's thickness (component metric)
+constexpr Theme::Px kGap = Theme::kSpace2;
+constexpr Theme::Px kMeterGap = Theme::kSpace5;
 
 }
 

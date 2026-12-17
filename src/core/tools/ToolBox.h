@@ -75,6 +75,10 @@ class ToolBox : public QObject {
     Q_OBJECT
 public:
     static constexpr int kColumns = 3;  // wider cells than four
+    // Characters, as the eye sees them (text::characterCount): the longest name a tool takes (Rename Tool, Duplicate's "<name>
+    // copy"), so names stay short enough to read in the tray, as asked on 2026-12-16. A name saved longer before stays until it is
+    // renamed.
+    static constexpr int kMaxNameLength = 20;
 
     explicit ToolBox(QObject* parent = nullptr);
 
@@ -114,16 +118,17 @@ public:
     // N / V / E: selects the first tool of this type, or the next of its type when the current one already is one (the key
     // cycles). False when there is none.
     bool selectToolOfType(ToolType type);
-    // The same for a key shared by several tool types (C: Water Color and Pixel Art Pen): the tools of all of them, in
+    // The same for a key shared by several tool types (C: Water Color and Pixel Pen): the tools of all of them, in
     bool selectToolOfTypes(std::initializer_list<ToolType> types);
     // Also creates one in the first empty cell of the current group when the tray has none: the default set has no Selection
     // Pen / Eraser, and the A / S keys make them.
     void selectOrCreateToolOfType(ToolType type);
 
     ToolResult<SlotRef> createSlot(SlotRef at, ToolType type);  // `at` must be an empty cell
-    ToolResult<SlotRef> duplicateSlot(SlotRef ref);             // the copy goes to the next empty cell of the group
+    // The copy goes to the next empty cell of the group, named "<name> copy", the name cut short to stay within kMaxNameLength.
+    ToolResult<SlotRef> duplicateSlot(SlotRef ref);
     ToolResult<> deleteSlot(SlotRef ref);
-    ToolResult<> renameSlot(SlotRef ref, const QString& name);
+    ToolResult<> renameSlot(SlotRef ref, const QString& name);  // a name longer than kMaxNameLength is cut to it
     // The slot's key (portable text; empty removes it). Not checked against other keys: Options › Keys does that.
     ToolResult<> setSlotKey(SlotRef ref, const QString& key);
     ToolResult<> initializeSlot(SlotRef ref);                   // back to defaultSettings, reserved copy dropped

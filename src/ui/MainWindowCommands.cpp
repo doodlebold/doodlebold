@@ -11,6 +11,7 @@
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/FileController.h"
+#include "ui/FrameProgress.h"
 #include "ui/MenuSpec.h"
 #include "ui/EffectController.h"
 #include "core/effects/EffectSettings.h"
@@ -42,7 +43,9 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QUndoStack>
+#include <QUrl>
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -114,7 +117,11 @@ QAction* MainWindow::actionFor(std::string_view id) {
         a->setChecked(it->checkedAtStart);
         connect(a, &QAction::toggled, this, it->toggled);
     } else {
-        connect(a, &QAction::triggered, this, [run = it->run] { run(); });
+        // With several frames selected, the Frames and Effects commands change them instead (MainWindowFrames.cpp).
+        connect(a, &QAction::triggered, this, [this, key, run = it->run] {
+            if (!runOnSelectedFrames(key))
+                run();
+        });
     }
     m_actions.insert(key, a);
     return a;
@@ -150,6 +157,7 @@ void MainWindow::buildMenus() {
     binder.populate = [this](const menu::Entry& e, QMenu* m) { return populate(e, m); };
     binder.keyAction = [this](const menu::KeyCommand& k) { return actionFor(k.id); };
     menu::build(menuBar(), this, binder);
+    watchLayerMenu();
 
     for (QAction* top : menuBar()->actions())
         if (top->objectName() == QLatin1String("View"))
@@ -174,11 +182,10 @@ bool MainWindow::isEnabled(Enable e) const {
     case Enable::SelectionOrFrames: return d && (d->selection().has_value() || framesChosenInTimeline());
     case Enable::PasteOrFrames: return d && (m_clip.has_value() || m_clipboardHasImage || framesChosenInTimeline());
     case Enable::Clipboard: return m_clip.has_value() || m_clipboardHasImage;
-    case Enable::SeveralLayers: return d && d->layers().layerCount() > 1;
+    case Enable::SeveralLayers: return d && d->frameLayerCount() > 1;
     case Enable::Recording: return d && d->isRecording();
     case Enable::SeveralFrames: return d && d->animation().isAnimation();
-    case Enable::Video: return d && d->animation().video.has_value();
-    case Enable::Deletable: return d && (d->layers().layerCount() > 1 || d->maskTarget());  // the mask goes, not the layer
+    case Enable::Deletable: return d && (d->frameLayerCount() > 1 || d->maskTarget());  // the mask goes, not the layer
     }
     return false;
 }
@@ -200,6 +207,7 @@ void MainWindow::updateCommandStates() {
         const QSignalBlocker blocker(record);
         record->setChecked(d && d->isRecording() && !d->isRecordingPaused());
     }
+    updateFrameMenus();
 }
 
 void MainWindow::watchDocument(Document* doc) {
@@ -294,13 +302,47 @@ void MainWindow::registerEditCommands() {
 
 void MainWindow::registerCanvasCommands() {
     bind("canvas.background.specify", [this] { specifyBackgroundColor(); });
-    bind("canvas.flipH", [this] { withLayer([this](Document* d, LayerId) { report(d->reverseCanvas(true)); }); });
-    bind("canvas.flipV", [this] { withLayer([this](Document* d, LayerId) { report(d->reverseCanvas(false)); }); });
+    bind("canvas.flipH", [this] {
+        withLayer([this](Document* d, LayerId) {
+            report(withFrameProgress(this, tr("Flip Horizontal"), tr("Flipping all %1 frames"), everyFrameCount(d->animation()),
+                                     [d](const auto& p) { return d->reverseCanvas(true, p); }));
+        });
+    });
+    bind("canvas.flipV", [this] {
+        withLayer([this](Document* d, LayerId) {
+            report(withFrameProgress(this, tr("Flip Vertical"), tr("Flipping all %1 frames"), everyFrameCount(d->animation()),
+                                     [d](const auto& p) { return d->reverseCanvas(false, p); }));
+        });
+    });
     bind("canvas.size", [this] { withLayer([this](Document* d, LayerId) { report(askCanvasSize(*d, this)); }); }, Enable::Document);
     bind("canvas.imageSize", [this] { withLayer([this](Document* d, LayerId) { report(askImageSize(*d, this)); }); }, Enable::Document);
-    bind("canvas.trim", [this] { withLayer([this](Document* d, LayerId) { report(d->trimCanvas()); }); }, Enable::Selection);
-    bind("canvas.rotateCCW", [this] { withLayer([this](Document* d, LayerId) { report(d->rotateCanvas(false)); }); }, Enable::Document);
-    bind("canvas.rotateCW", [this] { withLayer([this](Document* d, LayerId) { report(d->rotateCanvas(true)); }); }, Enable::Document);
+    bind(
+        "canvas.trim",
+        [this] {
+            withLayer([this](Document* d, LayerId) {
+                report(withFrameProgress(this, tr("Trim to Selection"), tr("Trimming all %1 frames"), everyFrameCount(d->animation()),
+                                         [d](const auto& p) { return d->trimCanvas(p); }));
+            });
+        },
+        Enable::Selection);
+    bind(
+        "canvas.rotateCCW",
+        [this] {
+            withLayer([this](Document* d, LayerId) {
+                report(withFrameProgress(this, tr("Rotate 90° Left"), tr("Rotating all %1 frames"), everyFrameCount(d->animation()),
+                                         [d](const auto& p) { return d->rotateCanvas(false, p); }));
+            });
+        },
+        Enable::Document);
+    bind(
+        "canvas.rotateCW",
+        [this] {
+            withLayer([this](Document* d, LayerId) {
+                report(withFrameProgress(this, tr("Rotate 90° Right"), tr("Rotating all %1 frames"), everyFrameCount(d->animation()),
+                                         [d](const auto& p) { return d->rotateCanvas(true, p); }));
+            });
+        },
+        Enable::Document);
     for (const auto& entry : kBackgrounds)
         bind(entry.id, [this, mode = entry.mode] { setCanvasBackground(mode); });
 }
@@ -338,7 +380,14 @@ void MainWindow::specifyBackgroundColor() {
 void MainWindow::registerLayerCommands() {
     bind("layer.newNormal", [this] { withLayer([this](Document* d, LayerId) { report(d->addLayer()); }); });
     bind("layer.newFolder", [this] { withLayer([this](Document* d, LayerId) { report(d->addFolder()); }); });
-    bind("layer.copy", [this] { withLayer([this](Document* d, LayerId id) { report(d->duplicateLayer(id)); }); });
+    // Its key duplicates the frames chosen in the timeline instead; the menu's entry, the layer (decided 2026-12-15).
+    bind("layer.copy", [this] {
+        if (framesChosenInTimeline() && m_layerMenuPick != command(QStringLiteral("layer.copy"))) {
+            m_animation->duplicateFrames();
+            return;
+        }
+        withLayer([this](Document* d, LayerId id) { report(d->duplicateLayer(id)); });
+    });
     bind(
         "layer.delete",
         [this] {
@@ -390,6 +439,7 @@ void MainWindow::registerLayerCommands() {
     bind("layer.flipV", [this] { applyTurn(transform::Turn::FlipVertical); });
     bind("layer.rotateCCW", [this] { applyTurn(transform::Turn::CounterClockwise); });
     bind("layer.rotateCW", [this] { applyTurn(transform::Turn::Clockwise); });
+    bind("layer.bulkChange", [this] { showBulkChange(); });
 }
 
 // Effects: each entry changes the current layer, or only the selection when there is one.
@@ -417,9 +467,23 @@ QString menuText(QString text) {
 
 }
 
-// The loaded plugins' filters at the bottom of Effects, after a separator: a submenu under each plugin's name with an entry for each
-// of its filters, "…" where it opens a dialog. They are commands as the menu's own are ("effects.plugin.<n>"), so they follow the
-// canvas's state; a filter is in no table of keys.
+// The plugin's name, and its file's in brackets when another plugin loaded has that name too: each has a submenu of its own.
+QString MainWindow::filterMenuTitle(const PluginFilter& filter) const {
+    const auto namesake = [&](const std::shared_ptr<const PluginFilter>& other) {
+        return other->plugin() == filter.plugin() && other->pluginFile() != filter.pluginFile();
+    };
+    return std::ranges::any_of(m_plugins.filters, namesake) ? tr("%1 (%2)").arg(filter.plugin(), filter.pluginFile()) : filter.plugin();
+}
+
+QString MainWindow::filterCommandId(const PluginFilter& filter) {
+    // Dots too, so the two parts can't run into each other; nor can a slash, which a settings key takes as a group.
+    const auto part = [](const QString& text) { return QString::fromLatin1(QUrl::toPercentEncoding(text, {}, ".")); };
+    return QStringLiteral("effects.plugin.%1.%2").arg(part(filter.plugin()), part(filter.id()));
+}
+
+// The loaded plugins' filters at the bottom of Effects, after a separator: a submenu for each plugin with an entry for each of its
+// filters, "…" where it opens a dialog. They are commands as the menu's own are (filterCommandId), so they follow the canvas's
+// state, and take the keys the user gave them in Options › Keys.
 void MainWindow::showFilterMenus() {
     QMenu* effects = nullptr;
     for (QAction* top : menuBar()->actions())
@@ -440,24 +504,29 @@ void MainWindow::showFilterMenus() {
     if (m_plugins.filters.empty())
         return;
     m_filterSeparator = effects->addSeparator();
-    QString plugin;
+    const QMap<QString, QList<QKeySequence>> savedKeys = key_settings::load();
+    QString plugin, file;  // the submenu being filled: one for each plugin, told apart by file as well as name
     for (std::size_t i = 0; i < m_plugins.filters.size(); ++i) {
         const std::shared_ptr<const PluginFilter> filter = m_plugins.filters[i];
-        if (m_filterMenus.empty() || filter->plugin() != plugin) {
+        if (m_filterMenus.empty() || filter->plugin() != plugin || filter->pluginFile() != file) {
             plugin = filter->plugin();
-            auto* menu = new QMenu(menuText(plugin), effects);
+            file = filter->pluginFile();
+            auto* menu = new QMenu(menuText(filterMenuTitle(*filter)), effects);
             menu->setObjectName(QStringLiteral("effectsPluginMenu"));
             effects->addMenu(menu);
             m_filterMenus.push_back(menu);
         }
-        const QString id = QStringLiteral("effects.plugin.%1").arg(i);
+        const QString id = filterCommandId(*filter);
         bind(id, [this, filter] { withLayer([this, filter](Document* d, LayerId) { m_effects->runFilter(filter, d); }); });
         const QByteArray name = id.toUtf8();
         QAction* action = actionFor(std::string_view(name.constData(), std::size_t(name.size())));
         action->setText(menuText(filter->name()) + (filter->settings().empty() ? QString() : QStringLiteral("…")));
+        if (const auto keys = savedKeys.constFind(id); keys != savedKeys.cend())
+            menu::setKeys(action, id, *keys);
         m_filterMenus.back()->addAction(action);
         m_filterCommands << id;
     }
+    m_menuNotes.reset();  // the new filters' entries get the notes too
     updateCommandStates();
 }
 
@@ -549,6 +618,7 @@ void MainWindow::resetPanelLayout() {
     for (const char* id : {"window.show.navigatorPanel", "window.show.colorPanel", "window.show.toolPanel", "window.show.layerPanel"})
         if (QAction* shown = command(QString::fromLatin1(id)))
             shown->setChecked(true);
+    openAllColumns();
     m_docksArranged = false;  // the first sizes, not the ones the panels have now
     arrangeDocks();
 }
@@ -673,7 +743,7 @@ void MainWindow::registerKeyCommands() {
     };
     toolKey("tool.pencil", ToolType::Pencil);
     toolKey("tool.brush", ToolType::Brush);
-    // C is shared: it cycles through the Water Color and Pixel Art Pen tools.
+    // C is shared: it cycles through the Water Color and Pixel Pen tools.
     bind(
         "tool.waterColor",
         [this] {
@@ -720,8 +790,15 @@ void MainWindow::registerKeyCommands() {
     bind("layer.backward", [this] { withLayer([this](Document* d, LayerId id) { report(d->lowerLayer(id)); }); });
     bind("layer.toFront", [this] { withLayer([this](Document* d, LayerId id) { report(d->layerToFront(id)); }); });
     bind("layer.toBack", [this] { withLayer([this](Document* d, LayerId id) { report(d->layerToBack(id)); }); });
-    bind("layer.selectForward", [this] { withLayer([](Document* d, LayerId id) { d->setCurrentLayer(d->layers().above(id)); }); });
-    bind("layer.selectBackward", [this] { withLayer([](Document* d, LayerId id) { d->setCurrentLayer(d->layers().below(id)); }); });
+    // Within the chosen frame's layers, as the Layers panel lists them: past its top or bottom is another track's.
+    const auto selectInFrame = [](Document* d, LayerId next) {
+        if (d->inChosenFrame(next))
+            d->setCurrentLayer(next);
+    };
+    bind("layer.selectForward",
+         [this, selectInFrame] { withLayer([&](Document* d, LayerId id) { selectInFrame(d, d->layers().above(id)); }); });
+    bind("layer.selectBackward",
+         [this, selectInFrame] { withLayer([&](Document* d, LayerId id) { selectInFrame(d, d->layers().below(id)); }); });
     bind("layer.selectMask", [this] { withLayer([](Document* d, LayerId) { d->setMaskTarget(!d->maskTarget()); }); });
 }
 

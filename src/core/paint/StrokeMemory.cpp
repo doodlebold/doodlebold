@@ -5,12 +5,15 @@
 #include "core/raster/TiledImage.h"
 #include "core/stroke/RebuiltStroke.h"
 #include "core/util/Maths.h"
+#include "core/util/StrokesPainting.h"
 #include "core/util/ThreadPriority.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstdio>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -270,6 +273,29 @@ void giveBackFreedSoon() {
 #endif
 }
 
+namespace {
+std::atomic<int> s_givenBackBetweenStrokes{0};
+}
+
+void giveBackFreedBetweenStrokes() {
+    ++s_givenBackBetweenStrokes;
+#ifdef __GLIBC__
+    try {
+        std::thread([] {
+            lowerThisThreadsPriority();
+            strokes_painting::waitWhileAny([] { return false; });
+            malloc_trim(0);
+        }).detach();
+    } catch (const std::system_error&) {
+        // No thread to spare: the memory stays kept, as it would have anyway.
+    }
+#endif
+}
+
+int givenBackBetweenStrokes() {
+    return s_givenBackBetweenStrokes.load();
+}
+
 std::int64_t estimateBytes(const BrushSettings& settings, QSize canvas) {
     const double tileBytes = footprintOf(settings).perTile * tilesOfCrossing(settings.size / 10.0, canvas);
     return static_cast<std::int64_t>(tileBytes + smudgeSquareBytes(settings)) + dabBytes(settings, canvas);
@@ -283,12 +309,54 @@ std::optional<int> sizeLimit(const BrushSettings& settings, QSize canvas) {
     const std::int64_t usable = usableOrOverride();
     if (usable <= 0 || !keepBrushesWithin().load())
         return std::nullopt;
-    int size = largestSizeWithin(settings, canvas, usable - heldBytes());
+    const std::int64_t givesWay = givesWayBytes();
+    int size = largestSizeWithin(settings, canvas, usable - heldBytes() + givesWay);
     if (size < settings.size && freedSinceGivenBack().exchange(false)) {
         giveBackFreed();
-        size = largestSizeWithin(settings, canvas, usable - heldBytes());
+        size = largestSizeWithin(settings, canvas, usable - heldBytes() + givesWay);
     }
     return size < settings.size ? std::optional(size) : std::nullopt;
+}
+
+namespace {
+
+std::mutex& givesWayMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+GivesWay& givesWayHook() {
+    static GivesWay hook;  // under givesWayMutex
+    return hook;
+}
+
+GivesWay currentGivesWay() {
+    const std::scoped_lock lock(givesWayMutex());
+    return givesWayHook();
+}
+
+}
+
+void setGivesWay(GivesWay givesWay) {
+    const std::scoped_lock lock(givesWayMutex());
+    givesWayHook() = std::move(givesWay);
+}
+
+std::int64_t givesWayBytes() {
+    const GivesWay hook = currentGivesWay();
+    return hook.bytes ? hook.bytes() : 0;
+}
+
+void makeRoomFor(const BrushSettings& settings, QSize canvas) {
+    const std::int64_t usable = usableOrOverride();
+    if (usable <= 0 || estimateBytes(settings, canvas) <= usable - heldBytes())
+        return;
+    const GivesWay hook = currentGivesWay();
+    if (!hook.letGo)
+        return;
+    hook.letGo();
+    giveBackFreed();  // what was let go counts as held until it is
+    freedSinceGivenBack() = false;
 }
 
 void strokeEnded() {

@@ -21,10 +21,11 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kHeight = Theme::compact::kControlSm;
-constexpr int kDot = 8;  // px: the recording dot (component metric)
-constexpr int kPadding = Theme::kSpace2;
-constexpr int kGap = Theme::kSpace2;
+constexpr Theme::Px kHeight = Theme::compact::kControlSm;
+constexpr Theme::Px kTextSpare{4};  // component metric: the text may reach this far into the right padding
+constexpr Theme::Px kDot{8};  // px: the recording dot (component metric)
+constexpr Theme::Px kPadding = Theme::kSpace2;
+constexpr Theme::Px kGap = Theme::kSpace2;
 
 QFont pillFont(const QWidget*) {
     return Theme::font(Theme::TextRole::Caption);
@@ -113,8 +114,8 @@ void RecordingPill::paintEvent(QPaintEvent*) {
     p.drawEllipse(QRectF(kPadding, (kHeight - kDot) / 2.0, kDot, kDot));
     p.setFont(pillFont(this));
     p.setPen(Theme::color(off ? Token::TextDisabled : paused ? Token::TextMuted : Token::Text));
-    p.drawText(QRect(kPadding + kDot + kGap, 0, width() - kPadding - kDot - kGap - kPadding + 4, kHeight), Qt::AlignVCenter | Qt::AlignLeft,
-               text());
+    p.drawText(QRect(kPadding + kDot + kGap, 0, width() - kPadding - kDot - kGap - kPadding + kTextSpare, kHeight),
+               Qt::AlignVCenter | Qt::AlignLeft, text());
 }
 
 QMenu* RecordingPill::buildMenu(QWidget* parent) {
@@ -180,7 +181,7 @@ void RecordingPill::mousePressEvent(QMouseEvent* e) {
     }
     QMenu* menu = buildMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    menu->popup(mapToGlobal(QPoint(0, height() + 4)));
+    menu->popup(mapToGlobal(QPoint(0, height() + Theme::kSpace1)));
 }
 
 void RecordingPill::enterEvent(QEnterEvent*) {

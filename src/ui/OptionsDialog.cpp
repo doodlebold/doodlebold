@@ -1,13 +1,20 @@
 #include "ui/OptionsDialog.h"
+#include "ui/UiSize.h"
 
+#include "core/input/TabletStats.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/util/ProjectLinks.h"
 
+#include "platform/Platform.h"
 #include "ui/KeysPage.h"
 #include "ui/ResourcesPage.h"
 #include "ui/Components.h"
+#include "ui/TabletDiagnosticsDialog.h"
+#include "ui/TabletInput.h"
 #include "ui/Theme.h"
 
+#include <QGuiApplication>
+#include <QButtonGroup>
 #include <QDoubleSpinBox>
 #include <QCheckBox>
 #include <QComboBox>
@@ -17,8 +24,10 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDevice>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -40,11 +49,17 @@ namespace doodlebold {
 
 namespace {
 
-constexpr QSize kOpeningSize(960, 640);  // big enough that a page's buttons show without scrolling
-constexpr QSize kLeastSize(640, 420);
+// The UI size list's Automatic entry: its item data, a size no listed entry has.
+constexpr int kAutomaticUiSizeItem = 0;
+
+// Big enough that a page's buttons show without scrolling (component metrics).
+constexpr Theme::Px kOpeningWidth{960};   // component metric, described above
+constexpr Theme::Px kOpeningHeight{640};  // component metric, described above
+constexpr Theme::Px kLeastWidth{640};     // component metric: the least room for a page
+constexpr Theme::Px kLeastHeight{420};    // component metric, as the width
 constexpr int kMemoryInUseMs = 1000;  // how often "In use now" is read again while the dialog is open
 constexpr double kMemoryStepGB = 0.5;
-constexpr int kPageRowHeight = 34;  // component metric: a page list row, px (the style sheet's padding alone keeps it short)
+constexpr Theme::Px kPageRowHeight{34};  // component metric: a page list row, px (the style sheet's padding alone keeps it short)
 
 QString gb(double value) {
     return QString::number(value, 'f', 1);
@@ -73,7 +88,6 @@ QVBoxLayout* newPage() {
     auto* layout = new QVBoxLayout;
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(Theme::kCardGap);
-    layout->setAlignment(Qt::AlignTop);
     return layout;
 }
 
@@ -173,16 +187,20 @@ void addPluginRow(QTableWidget* table, int row, const io::FoundPlugin& plugin) {
         table->setCellWidget(row, LinkColumn, link);
 }
 
-// Turning a plugin off is kept at once, but a plugin that has loaded can't be taken out of the running program, so the user is told
-// it stays until the next start. Not waited for: the switch has already been saved.
-void tellToRestart(QWidget* parent) {
-    auto* box = new QMessageBox(QMessageBox::Information, tr("Plugins"),
-                                tr("Restart Doodlebold for this to take effect: a plugin that has loaded stays until Doodlebold "
-                                   "starts again."),
-                                QMessageBox::Ok, parent);
-    box->setObjectName(QStringLiteral("pluginRestartNotice"));
+// A change kept at once that takes effect only at the next start. Not waited for: it has already been saved.
+void tellToRestart(QWidget* parent, const QString& title, const QString& text, const char* name) {
+    auto* box = new QMessageBox(QMessageBox::Information, title, text, QMessageBox::Ok, parent);
+    box->setObjectName(QLatin1String(name));
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->open();
+}
+
+// Turning a plugin off is kept at once, but a plugin that has loaded can't be taken out of the running program, so the user is told
+// it stays until the next start.
+void tellPluginWaitsForARestart(QWidget* parent) {
+    tellToRestart(parent, tr("Plugins"),
+                  tr("Restart Doodlebold for this to take effect: a plugin that has loaded stays until Doodlebold starts again."),
+                  "pluginRestartNotice");
 }
 
 // Every plugin found at start, one a row. A switch's change is kept at once, by the file's contents (io::savePluginChoice).
@@ -211,12 +229,20 @@ QTableWidget* pluginTable(const std::vector<io::FoundPlugin>& found) {
         const bool on = item->checkState() == Qt::Checked;
         io::savePluginChoice(plugin.hash, plugin.path, on ? io::PluginChoice::Allowed : io::PluginChoice::Refused);
         if (!on)
-            tellToRestart(item->tableWidget()->window());
+            tellPluginWaitsForARestart(item->tableWidget()->window());
     });
     return table;
 }
 
-QWidget* pageOf(QLayout* layout) {
+// The page's cards at its top, unless one stretches to fill the page (a list). A stretch under them rather than the layout aligned
+// to the top: Qt caps an aligned layout at its size hint, so a card with wrapped text in a page narrower than the text's own width
+// was given less than its wrapped height.
+QWidget* pageOf(QVBoxLayout* layout) {
+    bool fills = false;
+    for (int i = 0; i < layout->count(); ++i)
+        fills = fills || layout->stretch(i) > 0;
+    if (!fills)
+        layout->addStretch(1);
     auto* page = new QWidget;
     page->setObjectName(QStringLiteral("optionsPage"));
     page->setLayout(layout);
@@ -248,6 +274,7 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     addPage(tr("Timelapse"), timelapsePage());
     addPage(tr("Recovery"), recoveryPage());
 
+    m_tabletInput->button(int(v.tabletInput))->setChecked(true);
     m_minimumPressure->setValue(v.minimumPressure);
     m_fullPressure->setValue(v.fullPressure);
     m_frostedMenus->setChecked(v.frostedMenus);
@@ -266,10 +293,15 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     m_memory->setCurrentIndex(v.customMemory ? 1 : 0);
     showMemoryAmount();
     m_keepBrushesInMemory->setChecked(v.keepBrushesInMemory);
+    m_frameFolder->setText(QDir::toNativeSeparators(v.frameFolder));
     m_fitOnReset->setChecked(v.fitOnResetPosition);
     m_swapWheel->setChecked(v.swapWheelZoom);
     m_wheelAtCentre->setChecked(v.wheelZoomAtCentre);
     m_checkForUpdates->setChecked(v.checkForUpdatesAtStart);
+    m_uiSizeCustom->setValue(v.uiSize);
+    const int listed = m_uiSize->findData(v.automaticUiSize ? kAutomaticUiSizeItem : v.uiSize);
+    m_uiSize->setCurrentIndex(listed >= 0 ? listed : m_uiSize->count() - 1);
+    showUiSize();
     m_recordNewCanvases->setChecked(v.recordNewCanvases);
     m_quickShapes->setChecked(v.quickShapes);
     m_quickShapeHold->setValue(v.quickShapeHoldMs / 1000.0);
@@ -296,8 +328,8 @@ OptionsDialog::OptionsDialog(const AppOptions::Values& initial, QWidget* parent)
     Theme::padDialog(layout, true);  // resizable: a page with a list wants room
     layout->addWidget(splitter, 1);
     layout->addWidget(buttons);
-    setMinimumSize(kLeastSize);
-    resize(kOpeningSize);
+    setMinimumSize(kLeastWidth, kLeastHeight);
+    resize(kOpeningWidth, kOpeningHeight);
 
     connect(m_pages, &QListWidget::currentRowChanged, m_stack, &QStackedWidget::setCurrentIndex);
     m_pages->setCurrentRow(0);
@@ -343,11 +375,13 @@ void OptionsDialog::addPluginsPage(const std::vector<io::FoundPlugin>& found) {
     });
     footer->addWidget(openFolder, 0, Qt::AlignTop);
     body->addLayout(footer);
+    page->setStretch(0, 1);  // the list fills the page
     addPage(tr("Plugins"), pageOf(page));
 }
 
 QWidget* OptionsDialog::penTabletPage() {
     QVBoxLayout* page = newPage();
+    buildDetectedTabletSection(page);
     QVBoxLayout* layout = addSection(page, tr("Pen Pressure"));
     auto* row = new QHBoxLayout;
     row->addWidget(new QLabel(tr("Ignore pressure below:")));
@@ -370,6 +404,105 @@ QWidget* OptionsDialog::penTabletPage() {
     layout->addLayout(row);
     layout->addWidget(help(tr("Pressing this hard or harder gives a tool its full width and density.")));
     return pageOf(page);
+}
+
+// What the user is drawing with, at the top of Options › Pen Tablet (round 5, 2026-12-15, the approved mock 3): the tablet, the
+// pen and what it can do, and the way its input comes in, with Tablet Diagnostics a click away.
+void OptionsDialog::buildDetectedTabletSection(QVBoxLayout* page) {
+    QVBoxLayout* layout = addSection(page, tr("Detected Tablet"));
+    QGridLayout* rows =
+        components::termList({{tr("Tablet"), {}}, {tr("Pen"), {}}, {tr("Connected through"), {}}}, components::Density::Comfortable);
+    rows->setContentsMargins(0, 0, 0, 0);  // the section's own rows, not help under an option, so in line with the button below
+    m_tabletRows = new QWidget;
+    m_tabletRows->setObjectName(QStringLiteral("detectedTabletRows"));
+    m_tabletRows->setLayout(rows);
+    const auto value = [rows](int row, const char* name) {
+        auto* label = qobject_cast<QLabel*>(rows->itemAtPosition(row, 1)->widget());
+        label->setObjectName(QLatin1String(name));
+        return label;
+    };
+    m_tabletName = value(0, "detectedTabletName");
+    m_tabletPen = value(1, "detectedTabletPen");
+    m_tabletConnection = value(2, "detectedTabletConnection");
+    layout->addWidget(m_tabletRows);
+
+    auto* row = new QHBoxLayout;
+    m_tabletDiagnostics = new QPushButton(tr("Tablet Diagnostics…"));
+    m_tabletDiagnostics->setObjectName(QStringLiteral("tabletDiagnosticsButton"));
+    m_tabletDiagnostics->setEnabled(false);  // until followTablet() gives it the readings
+    row->addWidget(m_tabletDiagnostics);
+    row->addStretch(1);  // the button keeps its own width
+    layout->addLayout(row);
+    connect(m_tabletDiagnostics, &QPushButton::clicked, this, &OptionsDialog::openTabletDiagnostics);
+    buildTabletInputRows(layout);
+    showDetectedTablet();
+}
+
+// Wintab or Windows Ink, from the next start (round 5, item 9; the approved mock 3), Wintab first as the default. Built everywhere,
+// so values() keeps the choice, and shown only on Windows, the one system it changes anything on.
+void OptionsDialog::buildTabletInputRows(QVBoxLayout* layout) {
+    m_tabletInputRow = new QWidget;
+    m_tabletInputRow->setObjectName(QStringLiteral("tabletInputRow"));
+    auto* row = new QHBoxLayout(m_tabletInputRow);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->addWidget(new QLabel(tr("Tablet input:")));
+    auto* choice = new QHBoxLayout;
+    choice->setSpacing(Theme::kSpace1);  // one segmented choice, closer than separate controls, as Bulk Change's
+    m_tabletInput = new QButtonGroup(this);
+    struct Input {
+        AppOptions::TabletInput input;
+        QString text;
+        QString name;
+    };
+    const Input inputs[] = {{AppOptions::TabletInput::Wintab, tr("Wintab"), QStringLiteral("tabletInputWintab")},
+                            {AppOptions::TabletInput::WindowsInk, tr("Windows Ink"), QStringLiteral("tabletInputWindowsInk")}};
+    for (const auto& [input, text, name] : inputs) {
+        auto* button = new QPushButton(text);
+        button->setObjectName(name);
+        button->setCheckable(true);
+        button->setAutoDefault(false);
+        m_tabletInput->addButton(button, int(input));
+        choice->addWidget(button);
+    }
+    row->addLayout(choice);
+    row->addStretch(1);
+    layout->addWidget(m_tabletInputRow);
+    // In the section itself, not in the row's widget: a wrapped label nested there was given less height than its lines need.
+    m_tabletInputHelp = help(tr("Wintab reads the pen through your tablet's driver, as most painting programs do. Windows Ink suits "
+                                "built-in pens, touch screens and tablets that work better with it. Where Wintab can't start, "
+                                "Doodlebold uses Windows Ink. Takes effect after Doodlebold restarts."));
+    m_tabletInputHelp->setObjectName(QStringLiteral("tabletInputHelp"));
+    layout->addWidget(m_tabletInputHelp);
+    const bool onWindows = QGuiApplication::platformName() == QLatin1String("windows");
+    m_tabletInputRow->setVisible(onWindows);
+    m_tabletInputHelp->setVisible(onWindows);
+}
+
+void OptionsDialog::showDetectedTablet() {
+    showTablet(TabletInput::detectTablet(QInputDevice::devices(), QGuiApplication::platformName(),
+                                         m_tabletStats ? m_tabletStats->lastTablet() : InputDeviceInfo{}, platform::penTabletName));
+}
+
+void OptionsDialog::showTablet(const TabletInput::DetectedTablet& found) {
+    m_tabletRows->setVisible(!found.tablet.isEmpty());  // with no tablet listed, only the button shows
+    m_tabletName->setText(found.tablet);
+    m_tabletPen->setText(found.pen);
+    m_tabletConnection->setText(found.connection);
+}
+
+void OptionsDialog::followTablet(TabletStats* stats) {
+    m_tabletStats = stats;
+    m_tabletDiagnostics->setEnabled(true);
+    connect(stats, &TabletStats::proximityChanged, this, &OptionsDialog::showDetectedTablet);
+    showDetectedTablet();  // the pen that last came near, now that it's known
+}
+
+// Over Options, not the main window: Options is modal to the main window, which would leave a dialog of the main window's
+// unable to take the pen or the mouse.
+void OptionsDialog::openTabletDiagnostics() {
+    auto* dlg = new TabletDiagnosticsDialog(m_tabletStats, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->show();
 }
 
 // Options > Performance: feedback, "Lets remove the cores option, and add your settings instead". Nothing
@@ -413,6 +546,7 @@ QWidget* OptionsDialog::environmentPage() {
     layout->addWidget(help(tr("Canvases made or opened from now on keep this many; an open canvas keeps the number it was opened "
                               "with.")));
     buildUndoPlaceRows(layout);
+    buildFrameSection(page);  // next to the undo files' place, as its own folder is
 
     layout = addSection(page, tr("Stroke Timing"));
     m_strokeTiming = option(tr("Show stroke timing"), "strokeTimingCheck", false);
@@ -518,6 +652,29 @@ void OptionsDialog::buildMemorySection(QVBoxLayout* page) {
     timer->start(kMemoryInUseMs);
 }
 
+// The folder the files of animation frames go to past their memory, a share of the Memory section's (decided 2026-12-15; it
+// had its own setting until then): the recovery folder's row, for these (decided 2026-12-13).
+void OptionsDialog::buildFrameSection(QVBoxLayout* page) {
+    QVBoxLayout* layout = addSection(page, tr("Animation Frames"));
+    auto* row = new QHBoxLayout;
+    row->addWidget(new QLabel(tr("Folder for frames:")));
+    m_frameFolder = new QLineEdit;
+    m_frameFolder->setObjectName(QStringLiteral("frameFolderEdit"));
+    row->addWidget(m_frameFolder, 1);
+    m_frameFolderBrowse = new QPushButton(tr("Browse…"));
+    m_frameFolderBrowse->setObjectName(QStringLiteral("frameFolderBrowse"));
+    row->addWidget(m_frameFolderBrowse);
+    layout->addLayout(row);
+    m_frameMemoryHelp = help(QString());  // its amount follows the Memory section's (showMemoryInUse)
+    m_frameMemoryHelp->setObjectName(QStringLiteral("frameMemoryHelp"));
+    layout->addWidget(m_frameMemoryHelp);
+    connect(m_frameFolderBrowse, &QPushButton::clicked, this, [this] {
+        const QString folder = QFileDialog::getExistingDirectory(this, tr("Folder for Frames"), m_frameFolder->text());
+        if (!folder.isEmpty())
+            m_frameFolder->setText(QDir::toNativeSeparators(folder));
+    });
+}
+
 // Automatic shows its own amount, greyed; Custom the user's, or Automatic's rounded down to a step to start from.
 void OptionsDialog::showMemoryAmount() {
     const bool custom = m_memory->currentIndex() == 1;
@@ -531,6 +688,10 @@ void OptionsDialog::showMemoryInUse() {
     const double allowed = m_memory->currentIndex() == 1 ? m_memoryGB->value() : AppOptions::automaticMemoryGB();
     m_memoryInUse->setText(
         tr("In use now: %1 GB of %2 GB").arg(gb(static_cast<double>(stroke_memory::heldBytes()) / kBytesPerGB), gb(allowed)));
+    m_frameMemoryHelp->setText(tr("Frames away from the one you're on are kept in memory, up to a quarter of the memory "
+                                  "Doodlebold may use (%1 GB). Past that, they go to this folder while Doodlebold runs, and are "
+                                  "deleted when it closes. Takes effect after Doodlebold restarts.")
+                                   .arg(gb(allowed * AppOptions::kFrameMemoryShare)));
 }
 
 void OptionsDialog::showMemorySection() {
@@ -544,9 +705,59 @@ void OptionsDialog::showMemorySection() {
     });
 }
 
+void OptionsDialog::showKeysRow(const QString& id) {
+    for (int i = 0; i < m_pages->count(); ++i)
+        if (m_pages->item(i)->text() == tr("Keys"))
+            m_pages->setCurrentRow(i);
+    m_keys->listenAt(id);
+}
+
+void OptionsDialog::buildUiSizeRow(QVBoxLayout* layout) {
+    auto* row = new QHBoxLayout;
+    row->addWidget(new QLabel(tr("UI size:")));
+    m_uiSize = new QComboBox;
+    m_uiSize->setObjectName(QStringLiteral("uiSizeCombo"));
+    m_automaticUiSize = ui_size::automatic(QGuiApplication::primaryScreen());
+    m_uiSize->addItem(tr("Automatic (%1%)").arg(m_automaticUiSize), kAutomaticUiSizeItem);
+    for (const int percent : AppOptions::kUiSizes)
+        m_uiSize->addItem(QStringLiteral("%1%").arg(percent), percent);
+    m_uiSize->addItem(tr("Custom"));
+    row->addWidget(m_uiSize);
+    m_uiSizeCustom = new QSpinBox;
+    m_uiSizeCustom->setObjectName(QStringLiteral("uiSizeSpin"));
+    m_uiSizeCustom->setRange(AppOptions::kLeastUiSize, AppOptions::kMostUiSize);
+    m_uiSizeCustom->setSuffix(QStringLiteral("%"));
+    row->addWidget(m_uiSizeCustom);
+    row->addStretch(1);
+    layout->addLayout(row);
+    layout->addWidget(help(tr("Automatic picks the size from the screen at each start: the largest that fits the window on it. "
+                              "Smaller sizes fit the panels on a small screen and leave the canvas more room; larger ones suit a "
+                              "screen the desktop doesn't scale up enough. Custom takes any size from %1% to %2%. Takes effect "
+                              "after Doodlebold restarts. The canvas's 100% stays the same size.")
+                               .arg(AppOptions::kLeastUiSize)
+                               .arg(AppOptions::kMostUiSize)));
+    connect(m_uiSize, &QComboBox::currentIndexChanged, this, &OptionsDialog::showUiSize);
+}
+
+// The box shows only for Custom (feedback, 2026-12-12); it holds a listed size, and Automatic's, too, so Custom starts from the
+// size picked before.
+void OptionsDialog::showUiSize() {
+    const QVariant listed = m_uiSize->currentData();
+    m_uiSizeCustom->setVisible(!listed.isValid());
+    if (listed.isValid())
+        m_uiSizeCustom->setValue(listed.toInt() == kAutomaticUiSizeItem ? m_automaticUiSize : listed.toInt());
+}
+
+void OptionsDialog::tellUiSizeWaitsForARestart(QWidget* parent) {
+    tellToRestart(parent, tr("UI Size"), tr("Restart Doodlebold for the new UI size to take effect."), "uiSizeRestartNotice");
+}
+
 QWidget* OptionsDialog::preferencePage() {
     QVBoxLayout* page = newPage();
-    QVBoxLayout* layout = addSection(page, tr("View"));
+    // Feedback: on a laptop's small screen the window ran off the bottom, and the brush settings with it.
+    QVBoxLayout* layout = addSection(page, tr("Interface"));
+    buildUiSizeRow(layout);
+    layout = addSection(page, tr("View"));
     m_fitOnReset = option(tr("Fit the canvas to the window when resetting the view"), "fitOnResetCheck", false);
     m_swapWheel = option(tr("Reverse the mouse wheel's zoom direction"), "swapWheelCheck", false);
     m_wheelAtCentre = option(tr("Mouse wheel always zooms at the center of the view"), "wheelAtCentreCheck", false);
@@ -587,7 +798,7 @@ QWidget* OptionsDialog::drawingPage() {
 QWidget* OptionsDialog::buildKeysPage(const AppOptions::Values& v) {
     QVBoxLayout* page = newPage();
     m_keys = new KeysPage(v);
-    page->addWidget(m_keys);
+    page->addWidget(m_keys, 1);  // the list fills the page
     return pageOf(page);
 }
 
@@ -661,6 +872,7 @@ void OptionsDialog::showGraphicsChoice(bool fast) {
 
 AppOptions::Values OptionsDialog::values() const {
     AppOptions::Values v;
+    v.tabletInput = AppOptions::TabletInput(m_tabletInput->checkedId());
     v.minimumPressure = m_minimumPressure->value();
     v.fullPressure = m_fullPressure->value();
     v.frostedMenus = m_frostedMenus->isChecked();
@@ -676,10 +888,13 @@ AppOptions::Values OptionsDialog::values() const {
     v.customMemory = m_memory->currentIndex() == 1;
     v.customMemoryGB = v.customMemory ? m_memoryGB->value() : m_memoryGBGiven;
     v.keepBrushesInMemory = m_keepBrushesInMemory->isChecked();
+    v.frameFolder = QDir::fromNativeSeparators(m_frameFolder->text().trimmed());  // left empty: the default, once clamped
     v.fitOnResetPosition = m_fitOnReset->isChecked();
     v.swapWheelZoom = m_swapWheel->isChecked();
     v.wheelZoomAtCentre = m_wheelAtCentre->isChecked();
     v.checkForUpdatesAtStart = m_checkForUpdates->isChecked();
+    v.automaticUiSize = m_uiSize->currentData() == QVariant(kAutomaticUiSizeItem);
+    v.uiSize = m_uiSizeCustom->value();
     v.recordNewCanvases = m_recordNewCanvases->isChecked();
     v.quickShapes = m_quickShapes->isChecked();
     v.quickShapeHoldMs = int(std::lround(m_quickShapeHold->value() * 1000.0));

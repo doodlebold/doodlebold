@@ -9,17 +9,25 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QTransform>
 
 namespace doodlebold {
 
 namespace {
 
-constexpr int kInner = Theme::compact::kControlLg;     // a button's height
-constexpr int kHeight = kInner + 2 * Theme::kSpace1;   // the pill round its buttons
-constexpr int kStepper = Theme::compact::kControlLg;
-constexpr int kMargin = Theme::kSpace2;
-constexpr int kIcon = Theme::kIconMd;
-constexpr int kIconGap = Theme::kSpace2;
+constexpr Theme::Px kInner = Theme::compact::kControlLg;     // a button's height
+constexpr Theme::Px kStepper = Theme::compact::kControlLg;
+constexpr Theme::Px kMargin = Theme::kSpace2;
+constexpr Theme::Px kIcon = Theme::kIconMd;
+constexpr Theme::Px kIconGap = Theme::kSpace2;
+// A labelled button's room before its icon and after its label (component metrics).
+constexpr Theme::Px kLabelLead{9};    // component metric, described above
+constexpr Theme::Px kLabelTrail{12};  // component metric, described above
+
+// The pill's height round its buttons.
+int pillHeight() {
+    return kInner + 2 * Theme::kSpace1;
+}
 
 QFont pillFont(const QWidget*) {
     return Theme::font(Theme::TextRole::Body);
@@ -55,7 +63,9 @@ QString shapeName(QuickShapeKind kind) {
 // A round-ended button of the pill: an icon, with a label when there is room. Filled when checked or `primary`.
 class PillButton : public QAbstractButton {
 public:
-    PillButton(QPainterPath icon, const QString& name, QWidget* parent) : QAbstractButton(parent), m_icon(std::move(icon)) {
+    // `icon` is drawn in a kIcon box at 100 %; it is scaled to the UI size here, once.
+    PillButton(const QPainterPath& icon, const QString& name, QWidget* parent)
+        : QAbstractButton(parent), m_icon(QTransform::fromScale(Theme::uiScale(), Theme::uiScale()).map(icon)) {
         setText(name);
         setAccessibleName(name);
         setFocusPolicy(Qt::NoFocus);
@@ -78,7 +88,7 @@ public:
         if (!m_label)
             return {m_side, m_side};
         const QFontMetrics fm(pillFont(this));
-        return {9 + kIcon + kIconGap + fm.horizontalAdvance(text()) + 12, m_side};
+        return {kLabelLead + kIcon + kIconGap + fm.horizontalAdvance(text()) + kLabelTrail, m_side};
     }
 
 protected:
@@ -134,7 +144,7 @@ QuickShapePill::QuickShapePill(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("quickShapePill"));
     setFocusPolicy(Qt::NoFocus);
     setCursor(Qt::ArrowCursor);
-    setFixedHeight(kHeight);
+    setFixedHeight(pillHeight());
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(kMargin, 0, kMargin, 0);
     row->setSpacing(Theme::kSpaceHair);
@@ -168,7 +178,8 @@ QuickShapePill::QuickShapePill(QWidget* parent) : QWidget(parent) {
     m_more->setToolTip(m_more->text());
     m_count = new QLabel(m_stepper);
     m_count->setAlignment(Qt::AlignCenter);
-    m_count->setFixedWidth(22);  // px: two digits (component metric)
+    constexpr Theme::Px kCountWidth{22};  // px: two digits (component metric)
+    m_count->setFixedWidth(kCountWidth);
     m_count->setFont(pillFont(this));
     stepper->addWidget(m_fewer);
     stepper->addWidget(m_count);
@@ -179,7 +190,8 @@ QuickShapePill::QuickShapePill(QWidget* parent) : QWidget(parent) {
 
     auto* divider = new QWidget(this);
     divider->setObjectName(QStringLiteral("quickShapeDivider"));
-    divider->setFixedSize(13, Theme::compact::kControlMd);  // 13 px wide: the line and its room (component metric)
+    constexpr Theme::Px kDividerWidth{13};  // px: the line and its room (component metric)
+    divider->setFixedSize(kDividerWidth, Theme::compact::kControlMd);
     row->addWidget(divider);
 
     QPainterPath cross, tick;
@@ -242,13 +254,15 @@ void QuickShapePill::paintEvent(QPaintEvent*) {
     using Token = Theme::Token;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
+    // The edge is crisp with its middle half its width inside the pill.
+    const double half = Theme::kBorder / 2.0;
     p.setPen(QPen(Theme::color(Token::BorderStrong), Theme::kBorder));
     p.setBrush(Theme::color(Token::Surface));
-    p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), height() / 2.0 - 0.5, height() / 2.0 - 0.5);
+    p.drawRoundedRect(QRectF(rect()).adjusted(half, half, -half, -half), height() / 2.0 - half, height() / 2.0 - half);
     if (const auto* divider = findChild<QWidget*>(QStringLiteral("quickShapeDivider"))) {
         const QRect r = divider->geometry();
         p.setPen(QPen(Theme::color(Token::BorderStrong), Theme::kBorder));
-        p.drawLine(QPointF(r.center().x() + 0.5, r.top()), QPointF(r.center().x() + 0.5, r.bottom()));
+        p.drawLine(QPointF(r.center().x() + half, r.top()), QPointF(r.center().x() + half, r.bottom()));
     }
 }
 

@@ -2,6 +2,7 @@
 
 #include "core/document/Document.h"
 #include "core/raster/TiledImage.h"
+#include "core/util/CanvasIdle.h"
 #include "core/view/ViewNavigator.h"
 #include "ui/ButtonTips.h"
 #include "ui/CanvasPicture.h"
@@ -9,6 +10,7 @@
 #include "ui/Components.h"
 #include "ui/Theme.h"
 #include "ui/ValueBar.h"
+#include "ui/panels/ControlTips.h"
 
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
@@ -36,8 +38,10 @@ namespace {
 using Theme::Token;
 
 constexpr int kSliderMax = 1000;
-constexpr int kPreviewMinHeight = 140;  // px: the preview's least height (component metric)
-constexpr int kPreviewMargin = Theme::kSpace2;
+constexpr Theme::Px kPreviewWidth{220};  // component metric: the preview's width asked for
+constexpr Theme::Px kPreviewSpare{40};   // component metric: the height it asks for past its least
+constexpr Theme::Px kPreviewMinHeight{140};  // px: the preview's least height (component metric)
+constexpr Theme::Px kPreviewMargin = Theme::kSpace2;
 constexpr int kRefreshDelayMs = 120;
 // The thumbnail is made from the most reduced picture the projection keeps that still has this many of its pixels for each of the
 // thumbnail's, along the longer side (canvasPictureLevel). Against the whole picture scaled down, a 284 px thumbnail over painted
@@ -51,8 +55,12 @@ constexpr int kSamplesPerPreviewPixel = 4;
 // stroke across an 8000 x 6000 canvas the slices, the last with the thumbnail's refresh, took 4 to 6 ms, well within a frame.
 constexpr std::size_t kCatchUpTiles = 256;
 constexpr qint64 kCatchUpSliceMs = 4;
-constexpr double kViewOutlineWidth = Theme::kGlyphStroke;
-constexpr int kLayoutSpacing = Theme::compact::kControlGap;
+constexpr Theme::PxF kViewOutlineWidth = Theme::kGlyphStroke;
+constexpr Theme::Px kLayoutSpacing = Theme::compact::kControlGap;
+// component metric: the Scale and Angle bars' least width. The rows' buttons keep their sizes and the bars give up the width, so
+// the Navigator column can be 214 px (90 % of the 238 it opened at, as asked on 2026-12-16). The Angle bar's own least width is
+// this; the Scale bar's (95) fits its label beside its widest value, and at 70 it shows the value alone, "Scale" in its tip.
+constexpr Theme::Px kViewBarLeast{70};
 
 QToolButton* makeButton(const QString& name, const QString& iconPath, const QString& tip, const QString& commandId, QWidget* parent) {
     auto* b = new QToolButton(parent);
@@ -67,8 +75,9 @@ QToolButton* makeButton(const QString& name, const QString& iconPath, const QStr
 
 // The thumbnail owns a cache of the document scaled to fit and remakes only the part an edit touched, from a picture the projection
 // keeps reduced (canvasPicturePart), as a tab's icon is: what a change costs follows its size, and nothing waits for the full-size
-// picture to catch up or is scaled down from it. It does not follow a stroke while it is painted: the area is collected and refreshed
-// once the stroke ends, so painting does no thumbnail work.
+// picture to catch up or is scaled down from it. It waits for the canvas to be idle (canvas_idle): while a stroke paints, a value
+// bar is dragged or a transform is in progress, and until changes stop for a moment, the area is collected and refreshed after,
+// so painting and dragging do no thumbnail work.
 class NavigatorPreview : public QWidget {
     Q_OBJECT
 public:
@@ -95,15 +104,15 @@ public:
         if (canvas && m_doc) {
             m_connections.push_back(connect(canvas, &CanvasView::viewChanged, this, qOverload<>(&QWidget::update)));
             m_connections.push_back(connect(m_doc, &Document::imageChanged, this, &NavigatorPreview::onImageChanged));
-            m_connections.push_back(connect(m_doc, &Document::paintingChanged, this, [this](bool painting) {
-                if (!painting && !m_dirty.isNull())
+            m_connections.push_back(connect(&canvas_idle::notifier(), &canvas_idle::Notifier::becameIdle, this, [this] {
+                if (!m_dirty.isNull())
                     flush();
             }));
         }
         update();
     }
 
-    QSize sizeHint() const override { return QSize(220, kPreviewMinHeight + 40); }
+    QSize sizeHint() const override { return QSize(kPreviewWidth, kPreviewMinHeight + kPreviewSpare); }
 
     QRect imageRect() const {
         if (!m_doc || m_doc->size().isEmpty())
@@ -147,6 +156,8 @@ public:
     // Refreshes the thumbnail once the reduced picture behind the change has caught up, a slice at a time.
     void flush() {
         m_timer.stop();
+        if (!canvas_idle::idle())
+            return;  // the canvas going idle flushes again
         if (!m_doc || (m_dirty & m_doc->rect()).isEmpty() || m_cache.isNull() || m_cache.size() != cacheSize()) {
             refresh();
             return;  // nothing to refresh: it drops the area at once
@@ -157,8 +168,8 @@ public:
     }
 
     void catchUpSlice() {
-        if (!m_doc || m_doc->isPainting()) {
-            m_catchUp.stop();  // a stroke comes first; its end starts this again
+        if (!m_doc || !canvas_idle::idle()) {
+            m_catchUp.stop();  // a stroke or a drag comes first; the canvas going idle starts this again
             return;
         }
         const QRect dirty = m_dirty & m_doc->rect();
@@ -262,8 +273,8 @@ protected:
 private slots:
     void onImageChanged(const QRect& rect) {
         m_dirty = m_dirty.isNull() ? rect : m_dirty.united(rect);
-        if (m_doc && m_doc->isPainting())
-            return;
+        if (!canvas_idle::idle())
+            return;  // the canvas going idle flushes it
         if (!m_timer.isActive())
             m_timer.start();
     }
@@ -343,6 +354,8 @@ NavigatorPanel::NavigatorPanel(QWidget* parent) : QWidget(parent) {
     m_zoomBar->setLabel(tr("Scale"));
     m_zoomBar->setRange(ViewNavigator::kMinZoom * 100.0, ViewNavigator::kMaxZoom * 100.0);
     m_zoomBar->setDecimals(1);
+    m_zoomBar->setMinimumWidth(kViewBarLeast);
+    control_tips::set({m_zoomBar}, tr("Scale"), tr("How far the canvas is zoomed in or out."));
     m_zoomBar->setSuffix(QStringLiteral("%"));
     m_zoomBar->setMapping([](double percent) { return zoomToSlider(percent / 100.0) / double(kSliderMax); },
                           [](double p) { return sliderToZoom(int(std::lround(p * kSliderMax))) * 100.0; });
@@ -370,6 +383,7 @@ NavigatorPanel::NavigatorPanel(QWidget* parent) : QWidget(parent) {
     m_angleBar->setLabel(tr("Angle"));
     m_angleBar->setRange(-180, 180);
     m_angleBar->setSuffix(QStringLiteral("°"));
+    m_angleBar->setMinimumWidth(kViewBarLeast);
     auto* angleLayout = new QHBoxLayout(m_angleRow);
     angleLayout->setContentsMargins(0, 0, 0, 0);
     angleLayout->setSpacing(kLayoutSpacing);

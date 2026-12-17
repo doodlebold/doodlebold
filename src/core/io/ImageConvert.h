@@ -31,7 +31,8 @@ std::optional<TiledImage> layerWithin(file_limits::DecodeBudget& budget, const Q
 
 // The whole document as one 8-bit picture, ready for a picture file, rounded. With `keepAlpha` and
 // a transparent background the layers are flattened over transparency (RGBA8888, straight, RGB 0 where alpha is 0); otherwise
-// they are composited over the background colour as the canvas shows them (RGB888). A transparent background in a format
+// they are composited over the background colour as the canvas shows them (RGB888). An animation's faded tracks are faded, as on
+// the canvas (AnimationTrack::kFullOpacity). A transparent background in a format
 // without alpha is composited over white. The picture carries the document's
 // resolution as its dots per metre.
 QImage flattenedPicture(const DocumentContent& content, bool keepAlpha);

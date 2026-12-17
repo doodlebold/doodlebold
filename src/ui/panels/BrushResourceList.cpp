@@ -20,7 +20,7 @@ namespace doodlebold {
 
 namespace {
 
-constexpr int kThumbnail = 28;  // px: a tip or texture picture in the list (component metric, the user's pictures)
+constexpr Theme::Px kThumbnail{28};  // px: a tip or texture picture in the list (component metric, the user's pictures)
 constexpr int kNameRole = Qt::UserRole + 1;    // the entry's resource name ("none" names included)
 constexpr int kImportRole = Qt::UserRole + 2;  // an import entry: its ResourceKind
 

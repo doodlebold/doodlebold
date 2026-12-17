@@ -7,8 +7,8 @@
 //                          [--set "Name=value"]... [--variant name] [--pressure-range low,high] [--clone-source X,Y] [--pointer mouse]
 //
 // Settings start at the tool's starting values. Names: Size (px), Size pressure (on/off), Min Size, Density, Density pressure,
-// Min Density, Edge (button 1 to 5), Sharpness, Size sensitivity, Density sensitivity, Blending, Blending pressure,
-// Blending sensitivity, Dilution, Persistence, Blur Pressure, Blur Width, Aligned (on/off), Sample (Current Layer or All Layers),
+// Min Density, Opacity (0 to 255, the Pixel Art Pen's), Edge (button 1 to 5), Sharpness, Size sensitivity, Density sensitivity,
+// Blending, Blending pressure, Blending sensitivity, Dilution, Persistence, Blur Pressure, Blur Width, Aligned (on/off), Sample (Current Layer or All Layers),
 // Stabilizer (Global or a level), Tip Shape and Texture (a built-in picture's name), Tip Shape Strength / Scale / Invert, Texture Strength / Scale
 // (%), Texture Invert and Texture Invert for Transparency, Curve Interpolation
 // (on/off), Bristle Size, Hair Min, Direction (None, Auto or Pen Direction), Detect Turn (on/off), Randomize, a brush shape's Shape Density, Angle Control (0 to 2), Angle, Angle Jitter, Scaling, Size Jitter, Spacing,
@@ -115,6 +115,7 @@ void apply(Case& c, const QString& name, const QString& value) {
         {"density", [&] { s.density = number(value); }},
         {"density pressure", [&] { s.pressureDensity = onOff(value); }},
         {"min density", [&] { s.minDensity = number(value); }},
+        {"opacity", [&] { s.opacity = number(value); }},
         {"edge", [&] { s.edge = number(value) - 1; }},
         {"sharpness", [&] { s.sharpness = number(value); }},
         {"size sensitivity", [&] { s.sensitivitySize = number(value); }},

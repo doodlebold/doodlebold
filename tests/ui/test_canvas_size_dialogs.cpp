@@ -1,11 +1,14 @@
 #include "core/document/Document.h"
 #include "core/io/FileLimits.h"
 #include "ui/CanvasSizeDialogs.h"
+#include "ui/FrameProgress.h"
 #include "ScreenshotSupport.h"
 
 #include <QComboBox>
 #include <QLabel>
 #include <QPainter>
+#include <QProgressDialog>
+#include <QWidget>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QToolButton>
@@ -52,7 +55,7 @@ protected:
 
 }
 
-TEST_F(CanvasSizeDialogs, CanvasSizeStartsAtTheCurrentSizeAnchoredInTheCentre) {
+TEST_F(CanvasSizeDialogs, CanvasSizeStartsCentred) {
     CanvasSizeDialog dialog(QSize(200, 150), canvasPicture(painting(QSize(200, 150)), white()));
     EXPECT_EQ(dialog.findChild<QLabel*>(QStringLiteral("currentSizeLabel"))->text(), QStringLiteral("200 × 150 pixels"));
     EXPECT_EQ(dialog.newSize(), QSize(200, 150));
@@ -82,7 +85,7 @@ TEST_F(CanvasSizeDialogs, EveryAnchorCellLooksLikeAButton) {
     EXPECT_EQ(dialog.anchorButton(8)->text(), QString()) << "two cells away: no arrow, but the cell's fill";
 }
 
-TEST_F(CanvasSizeDialogs, TheCanvasSizePreviewFollowsTheFieldsAndTheAnchor) {
+TEST_F(CanvasSizeDialogs, CanvasSizePreviewFollows) {
     CanvasSizeDialog dialog(QSize(200, 150), canvasPicture(painting(QSize(200, 150)), white()));
     const QImage centred = shown(dialog.preview());
     type(dialog.widthEdit(), QStringLiteral("400"));
@@ -94,16 +97,17 @@ TEST_F(CanvasSizeDialogs, TheCanvasSizePreviewFollowsTheFieldsAndTheAnchor) {
     EXPECT_EQ(shown(dialog.preview()), centred) << "a size no canvas can have shows the canvas as it is";
 }
 
-TEST_F(CanvasSizeDialogs, ThePictureIsMadeSmallOnceWithItsMiddleKeptWhole) {
+TEST_F(CanvasSizeDialogs, PreviewKeepsItsMiddleWhole) {
     const CanvasPicture picture = canvasPicture(painting(QSize(3000, 1000)), white());
-    EXPECT_EQ(picture.thumbnail.width(), 320);
-    EXPECT_NEAR(picture.thumbnail.height(), 1000 * 320 / 3000, 1) << "in proportion";
+    const int thumbnail = 2 * test::px(160);  // the preview box's side, drawn at twice the screen's pixels
+    EXPECT_EQ(picture.thumbnail.width(), thumbnail);
+    EXPECT_NEAR(picture.thumbnail.height(), 1000 * thumbnail / 3000, 1) << "in proportion";
     EXPECT_EQ(picture.centre.size(), QSize(512, 512));
     const CanvasPicture small = canvasPicture(painting(QSize(40, 30)), white());
     EXPECT_EQ(small.centre.size(), QSize(40, 30));
 }
 
-TEST_F(CanvasSizeDialogs, CanvasSizeKeepsProportionOnlyWithTheLink) {
+TEST_F(CanvasSizeDialogs, CanvasSizeLinkKeepsProportion) {
     CanvasSizeDialog dialog(QSize(200, 100));
     type(dialog.widthEdit(), QStringLiteral("300"));
     EXPECT_EQ(dialog.newSize(), QSize(300, 100));
@@ -114,7 +118,7 @@ TEST_F(CanvasSizeDialogs, CanvasSizeKeepsProportionOnlyWithTheLink) {
     EXPECT_EQ(dialog.newSize(), QSize(50, 25));
 }
 
-TEST_F(CanvasSizeDialogs, TheAnchorShowsWhichWayTheCanvasGrows) {
+TEST_F(CanvasSizeDialogs, AnchorShowsGrowthDirection) {
     CanvasSizeDialog dialog(QSize(200, 150));
     dialog.anchorButton(8)->click();
     EXPECT_EQ(dialog.anchor(), Qt::AlignRight | Qt::AlignBottom);
@@ -142,7 +146,7 @@ TEST_F(CanvasSizeDialogs, CanvasSizeRefusesWhatNoCanvasCanBe) {
     EXPECT_TRUE(dialog.limitLabel()->isHidden());
 }
 
-TEST_F(CanvasSizeDialogs, ImageSizeKeepsProportionAndOffersTheResamplings) {
+TEST_F(CanvasSizeDialogs, ImageSizeKeepsProportion) {
     ImageSizeDialog dialog(QSize(200, 150), canvasPicture(painting(QSize(200, 150)), white()));
     EXPECT_TRUE(dialog.linkButton()->isChecked());
     EXPECT_EQ(dialog.filter(), ScaleFilter::Bicubic);
@@ -159,7 +163,7 @@ TEST_F(CanvasSizeDialogs, ImageSizeKeepsProportionAndOffersTheResamplings) {
     EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("image-size-dialog-nearest")));
 }
 
-TEST_F(CanvasSizeDialogs, TheImageSizePreviewsFollowTheSizeAndTheResampling) {
+TEST_F(CanvasSizeDialogs, ImageSizePreviewFollows) {
     ImageSizeDialog dialog(QSize(200, 150), canvasPicture(painting(QSize(200, 150)), white()));
     const QImage whole = shown(dialog.preview());
     dialog.linkButton()->setChecked(false);
@@ -196,7 +200,7 @@ TEST_F(CanvasSizeDialogs, ImageSizeTakesPercent) {
 }
 
 // Fonts draw here, unlike in the unit tests: a text layer moves with the picture and keeps its text.
-TEST_F(CanvasSizeDialogs, TextLayersMoveWithTheCanvasAndScaleWithTheImage) {
+TEST_F(CanvasSizeDialogs, TextLayersMoveAndScale) {
     Document doc(QSize(200, 150), Qt::white);
     TextContent content;
     content.origin = QPointF(20, 30);
@@ -213,4 +217,28 @@ TEST_F(CanvasSizeDialogs, TextLayersMoveWithTheCanvasAndScaleWithTheImage) {
     EXPECT_EQ(doc.layer(id)->text->origin, QPointF(240, 260));
     EXPECT_DOUBLE_EQ(doc.layer(id)->text->runs.front().style.sizePx, 48.0);
     EXPECT_EQ(doc.layer(id)->text->plainText(), QStringLiteral("Hi"));
+}
+
+// The progress of an edit on every frame says what runs on how many frames, and how far it got, in the locale's numbers.
+TEST_F(CanvasSizeDialogs, EveryFrameProgressSaysWhat) {
+    QWidget window;
+    QString label;
+    const EditResult<> done = withFrameProgress(&window, QStringLiteral("Flip Horizontal"), QStringLiteral("Flipping all %1 frames"), 1440,
+                                                [&](const Document::FrameProgress& progress) {
+                                                    EXPECT_TRUE(progress(312, 1439));
+                                                    const auto* dialog =
+                                                        window.findChild<QProgressDialog*>(QStringLiteral("frameProgressDialog"));
+                                                    label = dialog ? dialog->labelText() : QString();
+                                                    return EditResult<>{};
+                                                });
+    EXPECT_TRUE(done);
+    const QLocale locale;
+    EXPECT_EQ(label, QStringLiteral("Flipping all %1 frames\n%2 of %1 frames. Cancel leaves the canvas as it was.")
+                         .arg(locale.toString(1440), locale.toString(312)));
+    // Every drawn track's frames count, a picture's one.
+    Document d(QSize(32, 32), Qt::white);
+    EXPECT_EQ(everyFrameCount(d.animation()), 1);
+    ASSERT_TRUE(d.newFrame());
+    ASSERT_TRUE(d.addTrack());
+    EXPECT_EQ(everyFrameCount(d.animation()), 3);
 }

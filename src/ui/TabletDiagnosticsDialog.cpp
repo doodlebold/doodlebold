@@ -44,10 +44,28 @@ QString penCursorText() {
 
 using Theme::Token;
 
-constexpr int kSpacing = Theme::comfortable::kRowGap;
+constexpr Theme::Px kSpacing = Theme::comfortable::kRowGap;
 constexpr int kRefreshIntervalMs = 17;
 constexpr qint64 kHistoryMs = 3000;
 constexpr double kMaxTilt = 60.0;
+// The readings' own drawing, px at 100 % (component metrics).
+constexpr Theme::PxF kDialInset{2.5};      // component metric: the tilt dial's circle inside its square
+constexpr Theme::PxF kTiltDot{3.5};        // component metric: the radius of the dot where the pen leans
+constexpr Theme::Px kIndicatorPadX{14};    // component metric: a lit indicator's room round its text, across
+constexpr Theme::Px kIndicatorPadY{8};     // component metric: and up and down
+constexpr Theme::Px kPlotMargin{6};        // component metric: the pressure graph inside its box
+constexpr Theme::Px kAxisGap{4};           // component metric: an axis label's room from the graph
+constexpr Theme::Px kClipReachX{1};        // component metric: the graph's line may reach this far past its box, across
+constexpr Theme::Px kClipReachY{2};        // component metric: and up and down (its width)
+constexpr Theme::PxF kHoverRing{5.0};      // component metric: the radius of the ring under a hovering pen
+constexpr Theme::PxF kInkThinnest{1.0};    // component metric: the test pad's line at no pressure
+constexpr Theme::PxF kInkPressureGain{13.0};  // component metric: what full pressure adds to it
+
+// A line of `width` px is crisp with its middle half its width inside the edge it outlines.
+QRectF insideLine(const QRect& r, double width) {
+    const double half = width / 2.0;
+    return QRectF(r).adjusted(half, half, -half, -half);
+}
 
 QString number(double v, int precision, int width = 0, bool withSign = false) {
     QString s = QString::number(v, 'f', precision);
@@ -88,7 +106,9 @@ QString buttonsText(std::uint8_t buttons) {
 class DiagBar : public QWidget {
 public:
     explicit DiagBar(QWidget* parent = nullptr) : QWidget(parent) {
-        setMinimumSize(80, 16);  // component metric: a pressure bar
+        constexpr Theme::Px kLeastWidth{80};   // component metric: a pressure bar
+        constexpr Theme::Px kLeastHeight{16};  // component metric: a pressure bar
+        setMinimumSize(kLeastWidth, kLeastHeight);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
 
@@ -103,16 +123,16 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        const QRectF r = insideLine(rect(), Theme::kBorder);
         p.fillRect(r, Theme::color(Token::Base));
         const double w = r.width() * std::clamp(m_value, 0.0, 1.0);
         p.fillRect(QRectF(r.left(), r.top(), w, r.height()), Theme::color(Token::Accent));
         if (m_peak > 0.0) {
-            const double x = r.left() + (r.width() - 1.0) * std::clamp(m_peak, 0.0, 1.0);
+            const double x = r.left() + (r.width() - Theme::kBorder) * std::clamp(m_peak, 0.0, 1.0);
             p.setPen(QPen(Theme::color(Token::Text), Theme::kBorder));
-            p.drawLine(QPointF(x + 0.5, r.top()), QPointF(x + 0.5, r.bottom()));
+            p.drawLine(QPointF(x + Theme::kBorder / 2.0, r.top()), QPointF(x + Theme::kBorder / 2.0, r.bottom()));
         }
-        p.setPen(Theme::color(Token::Border));
+        p.setPen(QPen(Theme::color(Token::Border), Theme::kBorder));
         p.drawRect(r);
     }
 
@@ -124,7 +144,10 @@ private:
 // Small circular indicator: the dot sits where the pen leans (centre = upright, edge = 60 degrees).
 class DiagTilt : public QWidget {
 public:
-    explicit DiagTilt(QWidget* parent = nullptr) : QWidget(parent) { setFixedSize(56, 56); }  // component metric: the tilt dial
+    explicit DiagTilt(QWidget* parent = nullptr) : QWidget(parent) {
+        constexpr Theme::Px kSide{56};  // component metric: the tilt dial
+        setFixedSize(kSide, kSide);
+    }
 
     void setTilt(double x, double y) {
         if (x == m_x && y == m_y)
@@ -138,11 +161,12 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const QRectF r = QRectF(rect()).adjusted(2.5, 2.5, -2.5, -2.5);
+        const double inset = kDialInset;
+        const QRectF r = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
         const QPointF c = r.center();
         const double radius = r.width() / 2.0;
         p.setBrush(Theme::color(Token::Base));
-        p.setPen(Theme::color(Token::Border));
+        p.setPen(QPen(Theme::color(Token::Border), Theme::kBorder));
         p.drawEllipse(r);
         p.drawLine(QPointF(r.left(), c.y()), QPointF(r.right(), c.y()));
         p.drawLine(QPointF(c.x(), r.top()), QPointF(c.x(), r.bottom()));
@@ -155,7 +179,7 @@ protected:
         p.drawLine(c, tip);
         p.setPen(Qt::NoPen);
         p.setBrush(Theme::color(Token::Accent));
-        p.drawEllipse(tip, 3.5, 3.5);
+        p.drawEllipse(tip, double(kTiltDot), double(kTiltDot));
     }
 
 private:
@@ -178,16 +202,16 @@ public:
 
     QSize sizeHint() const override {
         const QFontMetrics fm(font());
-        return {fm.horizontalAdvance(m_text) + 14, fm.height() + 8};
+        return {fm.horizontalAdvance(m_text) + kIndicatorPadX, fm.height() + kIndicatorPadY};
     }
 
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        const QRectF r = insideLine(rect(), Theme::kBorder);
         p.setBrush(Theme::color(m_lit ? Token::Accent : Token::Surface));
-        p.setPen(Theme::color(m_lit ? Token::Accent : Token::Border));
+        p.setPen(QPen(Theme::color(m_lit ? Token::Accent : Token::Border), Theme::kBorder));
         p.drawRoundedRect(r, Theme::kRadiusXs, Theme::kRadiusXs);
         p.setPen(Theme::color(m_lit ? Token::AccentText : Token::TextMuted));
         p.drawText(r, Qt::AlignCenter, m_text);
@@ -201,7 +225,8 @@ private:
 class DiagHistory : public QWidget {
 public:
     explicit DiagHistory(QWidget* parent = nullptr) : QWidget(parent) {
-        setMinimumHeight(90);  // component metric: the pressure history graph
+        constexpr Theme::Px kLeastHeight{90};  // component metric: the pressure history graph
+        setMinimumHeight(kLeastHeight);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
@@ -230,18 +255,18 @@ protected:
         p.fillRect(rect(), Theme::color(Token::Base));
 
         const QFontMetrics fm(font());
-        const int left = fm.horizontalAdvance(QStringLiteral("0.00")) + 8;
-        const QRectF plot(left, 6, width() - left - 6, height() - 12);
+        const int left = fm.horizontalAdvance(QStringLiteral("0.00")) + Theme::kSpace2;
+        const QRectF plot(left, kPlotMargin, width() - left - kPlotMargin, height() - 2 * kPlotMargin);
         if (plot.width() <= 0 || plot.height() <= 0)
             return;
 
         p.setFont(font());
         for (int i = 0; i <= 4; ++i) {
             const double y = plot.bottom() - plot.height() * i / 4.0;
-            p.setPen(Theme::color(Token::Border));
+            p.setPen(QPen(Theme::color(Token::Border), Theme::kBorder));
             p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
             p.setPen(Theme::color(Token::TextMuted));
-            p.drawText(QRectF(0, y - fm.height() / 2.0, left - 4, fm.height()), Qt::AlignRight | Qt::AlignVCenter,
+            p.drawText(QRectF(0, y - fm.height() / 2.0, left - kAxisGap, fm.height()), Qt::AlignRight | Qt::AlignVCenter,
                        QString::number(i * 0.25, 'f', 2));
         }
 
@@ -258,7 +283,7 @@ protected:
                 path.lineTo(x, y);
             first = false;
         }
-        p.setClipRect(plot.adjusted(-1, -2, 1, 2));
+        p.setClipRect(plot.adjusted(-kClipReachX, -kClipReachY, kClipReachX, kClipReachY));
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(QPen(Theme::color(Token::Accent), Theme::kGlyphStroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPath(path);
@@ -284,7 +309,9 @@ public:
     explicit DiagTestPad(TabletStats* stats, QWidget* parent = nullptr) : QWidget(parent), m_stats(stats) {
         setAttribute(Qt::WA_TabletTracking);
         setMouseTracking(true);
-        setMinimumSize(240, 160);  // component metric: the test pad
+        constexpr Theme::Px kLeastWidth{240};   // component metric: the test pad
+        constexpr Theme::Px kLeastHeight{160};  // component metric: the test pad
+        setMinimumSize(kLeastWidth, kLeastHeight);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
@@ -384,7 +411,7 @@ protected:
         if (m_hasHover && !m_down) {
             p.setPen(QPen(Theme::color(Token::TextMuted), Theme::kBorder));
             p.setBrush(Qt::NoBrush);
-            p.drawEllipse(m_hover, 5.0, 5.0);
+            p.drawEllipse(m_hover, double(kHoverRing), double(kHoverRing));
         }
     }
 
@@ -396,7 +423,7 @@ private:
 
     static constexpr std::size_t kMaxPoints = 20000;
 
-    static double widthFor(double pressure) { return 1.0 + 13.0 * std::clamp(pressure, 0.0, 1.0); }
+    static double widthFor(double pressure) { return kInkThinnest + kInkPressureGain * std::clamp(pressure, 0.0, 1.0); }
 
     void addPoint(const QPointF& pos, double pressure) {
         if (m_stroke.size() >= kMaxPoints)
@@ -414,7 +441,9 @@ private:
 TabletDiagnosticsDialog::TabletDiagnosticsDialog(TabletStats* stats, QWidget* parent) : QDialog(parent), m_stats(stats) {
     setWindowTitle(tr("Tablet Diagnostics"));
     setModal(false);
-    resize(900, 600);
+    constexpr Theme::Px kOpeningWidth{900};   // component metric: the dialog's size when it opens
+    constexpr Theme::Px kOpeningHeight{600};  // component metric, as the width
+    resize(kOpeningWidth, kOpeningHeight);
     m_clock.start();
 
     m_refreshTimer = new QTimer(this);
@@ -547,7 +576,8 @@ void TabletDiagnosticsDialog::buildUi() {
     m_deviceList->setFont(mono);
     m_deviceList->setLineWrapMode(QPlainTextEdit::NoWrap);
     m_deviceList->setPlainText(platform::inputDeviceReport().join(QLatin1Char('\n')));
-    m_deviceList->setFixedHeight(QFontMetrics(mono).lineSpacing() * 5 + 12);  // component metric: five lines and the list's padding
+    constexpr Theme::Px kListPadding{12};  // component metric: the device list's padding, above and below its five lines
+    m_deviceList->setFixedHeight(QFontMetrics(mono).lineSpacing() * 5 + kListPadding);
     systemForm->addRow(tr("Session"), session);
     systemForm->addRow(tr("Qt version"), qtVersion);
     systemForm->addRow(tr("Theme"), theme);
@@ -572,7 +602,8 @@ void TabletDiagnosticsDialog::buildUi() {
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setWidget(leftContent);
-    scroll->setMinimumWidth(460);  // component metric: the readings column
+    constexpr Theme::Px kReadingsWidth{460};  // component metric: the readings column
+    scroll->setMinimumWidth(kReadingsWidth);
 
     m_pad = new DiagTestPad(m_stats, this);
     m_history = new DiagHistory(this);
