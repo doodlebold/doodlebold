@@ -167,7 +167,11 @@
     },
     {
       "name": "linux-thread-sanitizer",
-      "configurePreset": "linux-thread-sanitizer"
+      "displayName": "Only the unit tests and what they need: the thread sanitizer runs nothing else",
+      "configurePreset": "linux-thread-sanitizer",
+      "targets": [
+        "doodlebold_unit_tests"
+      ]
     },
     {
       "name": "linux-release",
@@ -299,16 +303,17 @@
     },
     {
       "name": "linux-thread-sanitizer",
-      "displayName": "Unit tests under TSan, by hand",
+      "displayName": "Under TSan, the unit suites that reach more than one thread (label threads), by hand",
       "inherits": "gate",
       "configurePreset": "linux-thread-sanitizer",
       "execution": {
         "jobs": 4,
-        "timeout": 3600
+        "timeout": 3600,
+        "noTestsAction": "error"
       },
       "filter": {
         "include": {
-          "label": "^unit$"
+          "label": "^threads$"
         },
         "exclude": {
           "name": "TimelapseCost|EffectSession\\.ALargeLayerDoesNotHoldUpTheCaller"
