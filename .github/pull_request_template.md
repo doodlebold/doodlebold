@@ -40,9 +40,7 @@
 
 ## Checklist
 - [ ] The title and every commit start with `[Feature]`, `[Fix]` or `[Change]` and end in `[skip ci]`.
-- [ ] No magic numbers: each value that tunes behaviour is a named constant with a comment saying what it is and why.
 - [ ] Interface values come from the Theme tokens, and `tools/lint_ui_theme_tokens.py` passes.
-- [ ] Test names are at most 35 characters (`tools/lint_test_names.py`).
 - [ ] I have added tests that prove the fix works or the feature does what it says.
 - [ ] Files saved by earlier builds still open, and `docs/brush-engine/` is updated for any brush-engine value.
 - [ ] No code, tables or data copied from another painting program.
