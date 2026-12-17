@@ -9,6 +9,7 @@
 #include "ui/Theme.h"
 #include "ui/ViewSelector.h"
 #include "ui/animation/TimelineTitleButtons.h"
+#include "ui/panels/RowHandle.h"
 
 #include <QCloseEvent>
 #include <QLabel>
@@ -17,6 +18,8 @@
 #include <QMdiSubWindow>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QPixmap>
 #include <QSplitter>
 #include <QVBoxLayout>
@@ -56,6 +59,51 @@ int offsetInto(int from, int length, int room) {
 int offsetAcross(int from, int length, int room) {
     return std::min(std::max(from, -length / 2), room - length) - from;
 }
+
+// The handle between the canvases and the timeline: the tool tray's grip in the gap. The style sheet's handle, a band of border
+// colour as wide as the gap, read as a grey bar across the window.
+class GripHandle : public QSplitterHandle {
+public:
+    using QSplitterHandle::QSplitterHandle;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        RowHandle::paintGrip(painter, rect(), m_hover || m_dragging);
+    }
+    void enterEvent(QEnterEvent* event) override {
+        QSplitterHandle::enterEvent(event);
+        m_hover = true;
+        update();
+    }
+    void leaveEvent(QEvent* event) override {
+        QSplitterHandle::leaveEvent(event);
+        m_hover = false;
+        update();
+    }
+    void mousePressEvent(QMouseEvent* event) override {
+        QSplitterHandle::mousePressEvent(event);
+        m_dragging = event->button() == Qt::LeftButton;
+        update();
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        QSplitterHandle::mouseReleaseEvent(event);
+        m_dragging = false;
+        update();
+    }
+
+private:
+    bool m_hover = false;
+    bool m_dragging = false;
+};
+
+class GripSplitter : public QSplitter {
+public:
+    using QSplitter::QSplitter;
+
+protected:
+    QSplitterHandle* createHandle() override { return new GripHandle(orientation(), this); }
+};
 
 }
 
@@ -313,7 +361,7 @@ void DocumentTabs::setTimelinePanel(QWidget* panel) {
     m_timelinePanel = panel;
     auto* box = static_cast<QVBoxLayout*>(layout());
     const int at = box->indexOf(m_area);
-    m_timelineSplitter = new QSplitter(Qt::Vertical, this);
+    m_timelineSplitter = new GripSplitter(Qt::Vertical, this);
     m_timelineSplitter->setObjectName(QStringLiteral("timelineSplitter"));
     m_timelineSplitter->setChildrenCollapsible(false);
     m_timelineSplitter->setHandleWidth(8);

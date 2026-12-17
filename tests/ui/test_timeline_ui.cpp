@@ -11,6 +11,7 @@
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/MainWindow.h"
+#include "ui/Theme.h"
 #include "ui/animation/AnimationController.h"
 #include "ui/animation/AnimationDialogs.h"
 #include "ui/animation/FrameStrip.h"
@@ -64,6 +65,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QMouseEvent>
+#include <QEnterEvent>
 #include <QToolButton>
 #include <QTreeView>
 
@@ -1028,6 +1030,24 @@ TEST_F(TimelineUiTest, HandleSetsTheHeight) {
     settle();
     EXPECT_NEAR(card()->height(), test::px(190), 2);
     EXPECT_GT(strip()->parentWidget()->height(), 0);
+}
+
+// The handle between the canvas and the timeline was a band of border colour across the window. It is the tool tray's grip now,
+// in a gap that shows what is behind it, in the accent colour while the pointer is on it.
+TEST_F(TimelineUiTest, HandleIsTheTrayGrip) {
+    showTimeline();
+    auto* splitter = window->findChild<QSplitter*>(QStringLiteral("timelineSplitter"));
+    ASSERT_TRUE(splitter);
+    QSplitterHandle* handle = splitter->handle(1);
+    const auto shot = [&] { return window->grab(QRect(handle->mapTo(window.get(), QPoint(0, 0)), handle->size())).toImage(); };
+    const QPoint middle(handle->width() / 2, handle->height() / 2);
+    const QPoint end(1, handle->height() / 2);
+    QImage before = shot();
+    EXPECT_NE(before.pixelColor(end), Theme::color(Theme::Token::Border)) << "no band across the gap";
+    EXPECT_EQ(before.pixelColor(middle), Theme::color(Theme::Token::BorderStrong)) << "the grip";
+    QEnterEvent enter(QPointF(middle), QPointF(middle), handle->mapToGlobal(QPointF(middle)));
+    QCoreApplication::sendEvent(handle, &enter);
+    EXPECT_EQ(shot().pixelColor(middle), Theme::color(Theme::Token::Accent)) << "hovered";
 }
 
 // Clips always looked selected. Only the clicked one is drawn in the accent colour, and Delete removes it.
