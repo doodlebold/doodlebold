@@ -78,6 +78,11 @@ EditResult<> addMask(DocumentState& s, LayerId id);
 EditResult<> applyMask(DocumentState& s, LayerId id);
 // Deletes the mask; the layer becomes the editing target.
 EditResult<> removeMask(DocumentState& s, LayerId id);
+// Paste Layer Mask: `mask` replaces the layer's or folder's mask, or becomes its new one (linked), switched on and the editing
+// target, as New Layer Mask's is. A mask from a canvas of another size is laid from the top-left and cropped, and the room past
+// its edges shows, as Canvas Size leaves every mask in the room it adds. NoChange if the mask there is the same and on;
+// LayerLocked on a locked layer.
+EditResult<> pasteMask(DocumentState& s, LayerId id, const SelectionMask& mask);
 // Erase / Fill on the mask: Erase hides (0), Fill sets the colour's luma (maskValueOf). With a selection, each pixel moves
 // toward the value by its coverage.
 EditResult<> clearMask(DocumentState& s, LayerId id);

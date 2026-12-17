@@ -766,6 +766,37 @@ EditResult<> removeMask(DocumentState& s, LayerId id) {
     return {};
 }
 
+namespace {
+
+SelectionMask maskOnCanvas(const SelectionMask& mask, const QSize& canvas) {
+    if (mask.size() == canvas)
+        return mask;
+    const QRect kept = mask.rect() & QRect(QPoint(0, 0), canvas);
+    const SelectionMask laid = transform::moveExactly(mask, kept, transform::Turn::None, {}, canvas);
+    const SelectionMask past = selection::invert(selection::marquee(canvas, kept.topLeft(), kept.bottomRight()));
+    return selection::combine(laid, past, selection::CombineMode::Add);
+}
+
+}
+
+EditResult<> pasteMask(DocumentState& s, LayerId id, const SelectionMask& mask) {
+    LayerNode* n = s.layers.find(id);
+    if (!n)
+        return Failure::failure(EditError::NoSuchLayer);
+    if (n->props.locked)
+        return Failure::failure(EditError::LayerLocked);  // as Fill and Clear on a mask
+    SelectionMask laid = maskOnCanvas(mask, s.layers.size());
+    if (n->mask && n->props.maskEnabled && *n->mask == laid)
+        return Failure::failure(EditError::NoChange);
+    if (!n->mask)
+        n->props.maskLinked = true;
+    n->mask = std::move(laid);
+    n->props.maskEnabled = true;
+    s.current = id;
+    s.maskTarget = true;
+    return {};
+}
+
 EditResult<> clearMask(DocumentState& s, LayerId id) {
     return setMaskValue(s, id, 0);
 }

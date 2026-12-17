@@ -23,6 +23,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -921,6 +922,10 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this,
             [this](const QModelIndex& current) { onTreeSelectionChanged(current); });
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] { onTreeRowsSelected(); });
+    m_rowMenu = new QMenu(this);
+    m_rowMenu->setObjectName(QStringLiteral("layerRowMenu"));
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_view, &QWidget::customContextMenuRequested, this, &LayerPanel::showRowMenu);
     connect(m_view, &QTreeView::expanded, this, [this](const QModelIndex& i) { rememberExpanded(i, true); });
     connect(m_view, &QTreeView::collapsed, this, [this](const QModelIndex& i) { rememberExpanded(i, false); });
     connect(m_model, &QAbstractItemModel::modelReset, this, &LayerPanel::onModelReset);
@@ -933,6 +938,19 @@ void LayerPanel::setCurrentDimmed(bool dimmed) {
     m_currentDimmed = dimmed;
     m_delegate->setDimmed(dimmed);
     m_view->viewport()->update();
+}
+
+void LayerPanel::setRowCommands(const QList<QAction*>& commands) {
+    m_rowMenu->clear();
+    m_rowMenu->addActions(commands);
+}
+
+void LayerPanel::showRowMenu(const QPoint& pos) {
+    const QModelIndex index = m_view->indexAt(pos);
+    if (!index.isValid() || m_rowMenu->isEmpty())
+        return;
+    m_view->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    m_rowMenu->popup(m_view->viewport()->mapToGlobal(pos));
 }
 
 void LayerPanel::setFramesSelected(bool several) {

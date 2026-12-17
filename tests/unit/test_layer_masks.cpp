@@ -361,3 +361,104 @@ TEST(LayerMasks, NewMaskFromSelection) {
     ASSERT_TRUE(doc->selection()) << "undo brings the selection back";
     EXPECT_EQ(*doc->selection(), soft);
 }
+
+namespace {
+
+// A layer whose mask hides a square, and a second layer above it.
+struct TwoLayers {
+    std::unique_ptr<Document> doc;
+    LayerId masked, other;
+};
+
+const QRect kMaskHole(10, 10, 20, 20);
+
+TwoLayers twoLayers(const QSize& size = QSize(120, 80)) {
+    TwoLayers t{std::make_unique<Document>(size, Qt::white), kNoLayer, kNoLayer};
+    t.masked = t.doc->currentLayerId();
+    EXPECT_TRUE(t.doc->addLayerMask(t.masked));
+    EXPECT_TRUE(t.doc->setSelection(selection::rectangle(t.doc->size(), QRectF(kMaskHole), false)));
+    EXPECT_TRUE(t.doc->clearLayer(t.masked));
+    EXPECT_TRUE(t.doc->deselect());
+    t.other = t.doc->addLayer().value();
+    return t;
+}
+
+}
+
+// Copy Layer Mask keeps the whole mask; Paste Layer Mask gives it to another layer as one undo step, or replaces its mask.
+TEST(LayerMasks, PasteMaskOntoAnotherLayer) {
+    TwoLayers t = twoLayers();
+    Document& doc = *t.doc;
+    const auto none = doc.layerMask(t.other);
+    ASSERT_FALSE(none);
+    EXPECT_EQ(none.error(), EditError::NoLayerMask);
+    const auto copied = doc.layerMask(t.masked);
+    ASSERT_TRUE(copied);
+    const int steps = doc.undoStack()->count();
+    ASSERT_TRUE(doc.pasteLayerMask(t.other, copied.value()));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(doc.undoStack()->undoText(), QStringLiteral("Paste Layer Mask"));
+    const LayerNode* other = doc.layer(t.other);
+    ASSERT_TRUE(other->mask);
+    EXPECT_EQ(*other->mask, copied.value());
+    EXPECT_TRUE(other->props.maskEnabled);
+    EXPECT_TRUE(other->props.maskLinked);
+    EXPECT_EQ(doc.currentLayerId(), t.other);
+    EXPECT_TRUE(doc.maskTarget()) << "the pasted mask is the target, as a new one is";
+    const auto again = doc.pasteLayerMask(t.other, copied.value());
+    ASSERT_FALSE(again);
+    EXPECT_EQ(again.error(), EditError::NoChange);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_FALSE(doc.layer(t.other)->mask);
+
+    ASSERT_TRUE(doc.addLayerMask(t.other));  // shows everything
+    ASSERT_TRUE(doc.pasteLayerMask(t.other, copied.value()));
+    EXPECT_EQ(doc.layer(t.other)->mask->at(kMaskHole.center().x(), kMaskHole.center().y()), 0) << "the mask there is replaced";
+
+    LayerProps p = doc.layer(t.masked)->props;
+    p.locked = true;
+    ASSERT_TRUE(doc.setLayerProps(t.masked, p));
+    const auto locked = doc.pasteLayerMask(t.masked, selection::all(doc.size()));
+    ASSERT_FALSE(locked);
+    EXPECT_EQ(locked.error(), EditError::LayerLocked) << "as Fill and Clear on a mask";
+}
+
+// A folder's mask is copied and pasted as a layer's is.
+TEST(LayerMasks, PasteMaskOntoAFolder) {
+    TwoLayers t = twoLayers();
+    Document& doc = *t.doc;
+    const LayerId folder = doc.addFolder().value();
+    ASSERT_TRUE(doc.pasteLayerMask(folder, doc.layerMask(t.masked).value()));
+    ASSERT_TRUE(doc.layer(folder)->mask);
+    EXPECT_EQ(doc.layerMask(folder).value(), doc.layerMask(t.masked).value());
+}
+
+// A mask from a canvas of another size is laid from the top-left: cropped, and the room past its edges shows, as Canvas Size
+// leaves a mask in the room it adds.
+TEST(LayerMasks, PasteMaskFromOtherCanvasSize) {
+    TwoLayers small = twoLayers(QSize(60, 40));
+    TwoLayers big = twoLayers(QSize(200, 100));
+    const QRect bigOnlyHole(90, 50, 20, 20);  // on the smaller canvas too
+    big.doc->setCurrentLayer(big.masked);
+    big.doc->setMaskTarget(true);
+    ASSERT_TRUE(big.doc->setSelection(selection::rectangle(big.doc->size(), QRectF(bigOnlyHole), false)));
+    ASSERT_TRUE(big.doc->clearLayer(big.masked));
+    const SelectionMask fromSmall = small.doc->layerMask(small.masked).value();
+    const SelectionMask fromBig = big.doc->layerMask(big.masked).value();
+
+    TwoLayers t = twoLayers();
+    Document& doc = *t.doc;
+    ASSERT_TRUE(doc.pasteLayerMask(t.other, fromSmall));
+    const SelectionMask& padded = *doc.layer(t.other)->mask;
+    EXPECT_EQ(padded.size(), doc.size());
+    EXPECT_EQ(padded.at(20, 20), 0) << "the hole, where it was";
+    EXPECT_EQ(padded.at(50, 30), SelectionMask::kOne) << "inside the small canvas";
+    EXPECT_EQ(padded.at(100, 70), SelectionMask::kOne) << "past the small canvas's edge, shown";
+
+    ASSERT_TRUE(doc.pasteLayerMask(t.other, fromBig));
+    const SelectionMask& cropped = *doc.layer(t.other)->mask;
+    EXPECT_EQ(cropped.size(), doc.size());
+    EXPECT_EQ(cropped.at(20, 20), 0);
+    EXPECT_EQ(cropped.at(100, 60), 0) << "the big canvas's second hole, kept where it lands";
+    EXPECT_EQ(cropped.at(115, 75), SelectionMask::kOne);
+}

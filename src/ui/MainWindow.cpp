@@ -98,6 +98,9 @@ constexpr double kReplayDimOpacity = 0.45;
 
 // Our own copy on the system clipboard, beside the picture other programs read (its value is MainWindow::m_clipTag).
 constexpr const char* kOwnCopyMime = "application/x-doodlebold-copy";
+// A layer mask copied here, on the system clipboard alone (its value is MainWindow::m_maskClipTag): no picture goes with it, so
+// another program's copy, or a picture copied here, replaces it as the latest copy.
+constexpr const char* kOwnMaskMime = "application/x-doodlebold-mask";
 }
 
 MainWindow::MainWindow(QWidget* parent)
@@ -657,6 +660,38 @@ void MainWindow::copyOrCut(bool cut, bool bounds) {
         mime->setData(QString::fromLatin1(kOwnCopyMime), m_clipTag);
         QGuiApplication::clipboard()->setMimeData(mime);
     });
+}
+
+void MainWindow::copyLayerMask() {
+    withCanvas([this](CanvasView* c) {
+        c->commitTransform();  // a linked mask moves with a Transform: the copy is of where it ends
+        Document* d = c->document();
+        const auto mask = d->layerMask(d->currentLayerId());
+        if (!mask) {
+            report(mask);
+            return;
+        }
+        m_maskClip = mask.value();
+        static int serial = 0;
+        m_maskClipTag = QByteArray::number(QCoreApplication::applicationPid()) + ":mask:" + QByteArray::number(++serial);
+        auto* mime = new QMimeData;
+        mime->setData(QString::fromLatin1(kOwnMaskMime), m_maskClipTag);
+        QGuiApplication::clipboard()->setMimeData(mime);
+        updateCommandStates();
+    });
+}
+
+void MainWindow::pasteLayerMask() {
+    withCanvas([this](CanvasView* c) {
+        c->commitTransform();
+        if (m_maskClip)
+            report(c->document()->pasteLayerMask(c->document()->currentLayerId(), *m_maskClip));
+    });
+}
+
+bool MainWindow::maskCopiedLast() const {
+    const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
+    return m_maskClip && mime && mime->data(QString::fromLatin1(kOwnMaskMime)) == m_maskClipTag;
 }
 
 void MainWindow::canvasFromClipboard() {

@@ -303,6 +303,10 @@ public:
     EditResult<> addLayerMask(LayerId id);
     EditResult<> applyLayerMask(LayerId id);
     EditResult<> deleteLayerMask(LayerId id);
+    // Copy Layer Mask: the layer's or folder's whole mask. NoLayerMask without one.
+    EditResult<SelectionMask> layerMask(LayerId id) const;
+    // Paste Layer Mask: `mask` becomes the layer's or folder's mask, as one undo step (layer_ops::pasteMask).
+    EditResult<> pasteLayerMask(LayerId id, const SelectionMask& mask);
 
     // No value = nothing selected: the whole canvas can be edited. Painting, fill, erase, cut and transform act on the selected
     // part only, weighted by its coverage. An edit that would change nothing fails with EditError::NoChange.
