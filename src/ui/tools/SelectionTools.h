@@ -31,7 +31,8 @@ private:
     };
     State m_state = State::Idle;
     QPoint m_anchor, m_current;
-    bool m_dragged = false;
+    QPointF m_pressWidget;
+    bool m_dragged = false;  // past the drag distance (pastDragDistance); till then the press is a tap
     Qt::KeyboardModifiers m_mods;
 };
 
@@ -62,7 +63,9 @@ private:
     QPointF m_cursor;
     bool m_started = false;
     bool m_down = false;
-    bool m_dragged = false;
+    QPointF m_pressWidget;
+    qsizetype m_pathAtPress = 0;  // the path's points at the press, all a tap keeps
+    bool m_dragged = false;       // as the Marquee's
     Qt::KeyboardModifiers m_mods;
 };
 

@@ -6,6 +6,7 @@
 #include "core/tools/ToolBox.h"
 #include "ui/tools/SelectionOverlay.h"
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QKeyEvent>
 #include <QPainter>
@@ -32,6 +33,14 @@ void report(ToolHost& host, const EditResult<>& r) {
 
 bool isMoveGesture(Qt::KeyboardModifiers mods) {
     return (mods & Qt::ControlModifier) && (mods & Qt::ShiftModifier) && !(mods & Qt::AltModifier);
+}
+
+// A press of the Rectangle or the Lasso is a drag, which selects, once the pointer has gone Qt's start-drag distance from it on
+// screen; short of that it's a tap, which never selects. A pen's tap wanders a few pixels before it lifts, and a mouse's can too.
+// Qt's distance is the platform's (and the user's) own line between a click and a drag, which the Layers panel and the tool tray
+// already use; measured on screen, so a tap is a tap at any zoom.
+bool pastDragDistance(const QPointF& pressWidget, const QPointF& widget) {
+    return QLineF(pressWidget, widget).length() >= QApplication::startDragDistance();
 }
 
 }
@@ -66,6 +75,7 @@ void MarqueeTool::press(const ToolPointer& p) {
     }
     m_state = State::Selecting;
     m_anchor = m_current = p.pixel();
+    m_pressWidget = p.widget;
     m_dragged = false;
     host().toolChanged();
 }
@@ -73,7 +83,7 @@ void MarqueeTool::press(const ToolPointer& p) {
 void MarqueeTool::move(const ToolPointer& p) {
     if (m_state == State::Selecting) {
         m_current = p.pixel();
-        m_dragged = m_dragged || m_current != m_anchor;
+        m_dragged = m_dragged || pastDragDistance(m_pressWidget, p.widget);
     } else if (m_state == State::Moving) {
         // The session can go under a drag (copy, cut, paste and the layer turns commit it first); the move then just ends.
         if (TransformSession* s = host().session())
@@ -95,9 +105,10 @@ void MarqueeTool::release(const ToolPointer& p) {
     if (state != State::Selecting)
         return;
     m_current = p.pixel();
+    m_dragged = m_dragged || pastDragDistance(m_pressWidget, p.widget);
     Document* doc = host().toolDocument();
     const selection::CombineMode mode = combineModeFor(m_mods);
-    if (!m_dragged && m_current == m_anchor) {
+    if (!m_dragged) {
         if (mode == selection::CombineMode::Replace)
             report(host(), doc->deselect());
     } else {
@@ -138,7 +149,7 @@ QRect MarqueeTool::dragRect() const {
 }
 
 void MarqueeTool::paintOverlay(QPainter& painter, const QTransform& docToWidget) {
-    if (m_state != State::Selecting)
+    if (m_state != State::Selecting || !m_dragged)  // a tap shows no rectangle: it won't select one
         return;
     const QRect r = dragRect();
     QPainterPath path;
@@ -172,8 +183,10 @@ void LassoTool::press(const ToolPointer& p) {
     m_dragged = false;
     m_kind = p.sample.kind;
     m_cursor = pixelCentre(p.pixel());
+    m_pressWidget = p.widget;
     if (m_path.isEmpty())
         addPoint(p.doc, m_kind);
+    m_pathAtPress = m_path.size();
     m_freehand = host().toolBox()->fixedOptions().lasso.mode != LassoMode::Polygonal;
     host().toolChanged();
 }
@@ -181,8 +194,7 @@ void LassoTool::press(const ToolPointer& p) {
 void LassoTool::move(const ToolPointer& p) {
     m_cursor = pixelCentre(p.pixel());
     if (m_started && m_down && m_freehand) {
-        if (!m_dragged && QLineF(p.doc, m_path.last()).length() >= 0.5)
-            m_dragged = true;
+        m_dragged = m_dragged || pastDragDistance(m_pressWidget, p.widget);
         addPoint(p.doc, p.sample.kind);
     }
     host().toolChanged();
@@ -193,7 +205,11 @@ void LassoTool::release(const ToolPointer& p) {
         return;
     m_down = false;
     if (m_freehand) {
-        addPoint(p.doc, p.sample.kind);
+        m_dragged = m_dragged || pastDragDistance(m_pressWidget, p.widget);
+        if (m_dragged)
+            addPoint(p.doc, p.sample.kind);
+        else
+            m_path.resize(m_pathAtPress);  // a tap: its wobble is no stretch of the path
         m_freehand = false;
     }
     const LassoMode mode = host().toolBox()->fixedOptions().lasso.mode;
