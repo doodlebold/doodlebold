@@ -122,6 +122,69 @@ TEST(Compositor, MaskActsLikeAlpha) {
     EXPECT_NEAR(qBlue(half), qBlue(byOpacity), 1);
 }
 
+// A Normal folder blends its layers with nothing inside it, so a Screen layer in it lands on the backdrop as a Normal one would.
+TEST(Compositor, NormalFolderIsolatesModes) {
+    LayerStack folded(QSize(8, 8)), plain(QSize(8, 8));
+    addFilled(folded, QColor(30, 160, 90));
+    const LayerId f = folded.insert(folded.makeFolder(QStringLiteral("F")), kNoLayer, -1);
+    folded.find(addFilled(folded, QColor(220, 40, 10), f))->props.mode = BlendMode::Screen;
+    addFilled(plain, QColor(30, 160, 90));
+    addFilled(plain, QColor(220, 40, 10));
+    EXPECT_EQ(render(folded).pixel(1, 1), render(plain).pixel(1, 1));
+}
+
+// A Pass Through folder at half opacity fades from what lies below it to what its layers make of it.
+TEST(Compositor, PassThroughOpacityCrossFades) {
+    LayerStack s(QSize(8, 8));
+    addFilled(s, QColor(0, 0, 0));
+    const LayerId f = s.insert(s.makeFolder(QStringLiteral("F")), kNoLayer, -1);
+    s.find(f)->props.mode = BlendMode::PassThrough;
+    s.find(addFilled(s, QColor(200, 100, 50), f))->props.mode = BlendMode::Screen;
+    s.find(f)->props.opacity = 50;
+    EXPECT_EQ(render(s).pixel(1, 1), qRgb(100, 50, 25));
+}
+
+// A mask mixes Brighten's finished result with the backdrop: half the mask gives halfway to the full result, where half the
+// layer's alpha would add half the lightness and clip at white (255).
+TEST(Compositor, MaskMixesBrightenResult) {
+    LayerStack s(QSize(8, 8));
+    addFilled(s, QColor(192, 192, 192));
+    const LayerId top = addFilled(s, QColor(128, 128, 128));
+    s.find(top)->props.mode = BlendMode::Brighten;
+    s.find(top)->mask = uniformMask(s.size(), SelectionMask::kOne / 2);
+    EXPECT_NEAR(qRed(render(s).pixel(2, 2)), 224, 1);
+}
+
+// A clipped Overlay layer works on its base's own colour, within the base's alpha, whatever lies below the base.
+TEST(Compositor, ClippedLayerKeepsItsMode) {
+    LayerStack s(QSize(8, 8));
+    addFilled(s, QColor(192, 192, 192, 128));
+    s.find(addFilled(s, QColor(64, 64, 64)))->props.clipping = true;
+    s.find(s.root().children.back().props.id)->props.mode = BlendMode::Overlay;
+    // Overlay of 64 on 192 is 161, laid at half alpha over the white paper.
+    EXPECT_NEAR(qRed(render(s).pixel(2, 2)), (161 + 255 + 1) / 2, 1);
+}
+
+// The zoomed-out composite at level 0 is the full-size one: modes, masks, clipping and Pass Through go the same way in both.
+TEST(Compositor, ReducedMatchesFullAtLevelZero) {
+    LayerStack s(QSize(64, 64));
+    addFilled(s, QColor(90, 140, 200));
+    const LayerId f = s.insert(s.makeFolder(QStringLiteral("F")), kNoLayer, -1);
+    s.find(f)->props.mode = BlendMode::PassThrough;
+    s.find(f)->props.opacity = 70;
+    const LayerId shine = addFilled(s, QColor(120, 60, 30, 180), f);
+    s.find(shine)->props.mode = BlendMode::Brighten;
+    s.find(shine)->mask = uniformMask(s.size(), SelectionMask::kOne / 3);
+    const LayerId clip = addFilled(s, QColor(250, 10, 90, 200), f);
+    s.find(clip)->props.clipping = true;
+    s.find(clip)->props.mode = BlendMode::Overlay;
+    const CanvasBackground paper;
+    QImage full(s.size(), QImage::Format_RGBA8888_Premultiplied), reduced(full);
+    Compositor::renderDisplayTiles(s, {QPoint(0, 0)}, paper, &full);
+    Compositor::renderDisplayTilesReduced(s, {QPoint(0, 0)}, paper, 0, &reduced);
+    EXPECT_EQ(full, reduced);
+}
+
 // An area brings only its tiles of the full-size image up to date, so the canvas's catch-up can go a band at a time; the rest come
 // with the next call, and the image ends as a fresh one does.
 TEST(Projection, AnAreaBringsOnlyItsTilesUpToDate) {
