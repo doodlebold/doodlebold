@@ -225,6 +225,8 @@ bool applyLayer(ReadSession& s, const doodlebold_layer& l, LayerNode& node) {
     }
     if (l.has_mask) {
         node.mask = maskFromCoverage(l, canvas, s.budget);
+        if (node.mask)
+            node.mask->keepOffCanvas();  // a layer's mask from here on
         p.maskEnabled = l.mask_enabled != 0;
     }
     return !l.has_mask || node.mask.has_value();
@@ -285,6 +287,15 @@ FileResult<LoadedDocument> finishRead(ReadSession& s) {
     if (!s.canvasSet || s.out.content.state.layers.isEmpty())
         return R::failure({FileError::Kind::Corrupt, tr("(the plugin gave no layers)")});
     s.out.content.state.current = s.out.content.state.layers.displayOrder().front()->props.id;
+    // Each mask shows the paint the plugin gave its layer past the canvas, a folder's its layers': the folders came first.
+    const auto show = [](const auto& self, std::vector<LayerNode>& nodes) -> void {
+        for (LayerNode& n : nodes) {
+            self(self, n.children);
+            if (n.mask)
+                showPaintPastCanvas(*n.mask, n);
+        }
+    };
+    show(show, s.out.content.state.layers.root().children);
     for (const QString& key : s.unknownModes)
         s.out.notes << tr("Blend mode \"%1\" is not available in Doodlebold; Normal is used.").arg(key);
     return std::move(s.out);

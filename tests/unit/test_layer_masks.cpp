@@ -717,3 +717,202 @@ TEST(LayerMasks, FolderMaskTransforms) {
     ASSERT_FALSE(folder);
     EXPECT_EQ(folder.error(), EditError::NotARasterLayer) << "the folder itself still cannot";
 }
+
+namespace {
+
+// The canvas saved as a .doodle file and opened again.
+std::unique_ptr<Document> reopened(const Document& doc) {
+    QByteArray bytes;
+    QBuffer out(&bytes);
+    out.open(QIODevice::WriteOnly);
+    EXPECT_TRUE(DoodleFormat().write(doc.content(), out, {}));
+    QBuffer in(&bytes);
+    in.open(QIODevice::ReadOnly);
+    auto loaded = DoodleFormat().read(in);
+    EXPECT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    return std::make_unique<Document>(std::move(loaded.value().content));
+}
+
+// To each edge, partly past it, wholly past it, and back.
+const std::vector<QPoint> kEdgeSteps = {{10, 0}, {50, 0}, {60, 0}, {-60, 0}, {0, -40}, {0, 40}, {60, 40}, {200, 0}, {0, -200}};
+
+// Moved by step and back, each move one undo step as each drag of the Move tool is, in memory and with the canvas saved and
+// opened between, by both of moveExactly's ways: the mask, the layer's pixels and the canvas at full size and zoomed out are as
+// they started, the mask to the last byte.
+void expectRoundTripsExact(bool maskTarget) {
+    for (const bool landing : {false, true})
+        for (const bool reopen : {false, true})
+            for (const QPoint step : kEdgeSteps) {
+                SCOPED_TRACE(testing::Message() << (maskTarget ? "mask" : "layer") << " moved by " << step.x() << "," << step.y()
+                                                << (reopen ? ", saved and opened between" : "") << (landing ? ", landing tiles" : ""));
+                const bool was = transform::visitOnlyLandingTiles().exchange(landing);
+                auto doc = squareShown();
+                doc->setMaskTarget(maskTarget);
+                const LayerId id = doc->currentLayerId();
+                const SelectionMask mask = *doc->currentLayer()->mask;
+                const TiledImage pixels = doc->currentLayer()->pixels;
+                const QImage full = doc->projection(), half = doc->reducedDisplayImage(kZoomedOut);
+                ASSERT_TRUE(doc->moveLayerExactly(id, transform::Turn::None, step));
+                if (reopen) {
+                    doc = reopened(*doc);
+                    doc->setCurrentLayer(id);
+                    doc->setMaskTarget(maskTarget);
+                }
+                ASSERT_TRUE(doc->moveLayerExactly(id, transform::Turn::None, -step));
+                transform::visitOnlyLandingTiles() = was;
+                const LayerNode* layer = doc->layers().find(id);
+                ASSERT_TRUE(layer->mask);
+                EXPECT_TRUE(layer->mask->keepsOffCanvas());
+                EXPECT_EQ(*layer->mask, mask);
+                EXPECT_EQ(layer->pixels.contentBounds(true), pixels.contentBounds(true));
+                EXPECT_EQ(doc->projection(), full);
+                EXPECT_EQ(doc->reducedDisplayImage(kZoomedOut), half) << "zoomed out";
+            }
+}
+
+}
+
+// Moved alone to each edge, past it and back, a mask is as it started: what went past the canvas was kept, as a layer's pixels are.
+TEST(LayerMasks, MaskAloneOffEdgeAndBack) {
+    expectRoundTripsExact(true);
+}
+
+// The same for a linked mask moved with its layer.
+TEST(LayerMasks, LinkedMaskOffEdgeAndBack) {
+    expectRoundTripsExact(false);
+}
+
+namespace {
+
+// squareShown() with its mask moved alone 60 px right: a third of the square lies past the canvas's right edge.
+std::unique_ptr<Document> squarePartlyPast() {
+    auto doc = squareShown();
+    EXPECT_TRUE(doc->moveLayerExactly(doc->currentLayerId(), transform::Turn::None, QPoint(60, 0)));
+    EXPECT_TRUE(doc->currentLayer()->mask->holdsOffCanvas());
+    return doc;
+}
+
+}
+
+// Canvas Size, Trim, and the canvas's turns and flips leave out what a mask holds past the canvas, as they leave out the layer's
+// pixels there; the room Canvas Size adds shows, as before.
+TEST(LayerMasks, CanvasEditsDropOffCanvasMask) {
+    const QPoint pastEdge(125, 35);  // the square's part past the canvas, in the room a wider canvas adds
+    auto doc = squarePartlyPast();
+    ASSERT_TRUE(doc->resizeCanvas(QSize(160, 80), Qt::AlignLeft | Qt::AlignTop));
+    EXPECT_EQ(doc->currentLayer()->mask->at(pastEdge.x(), pastEdge.y()), SelectionMask::kOne) << "the room added shows";
+    EXPECT_EQ(doc->currentLayer()->mask->at(150, 75), SelectionMask::kOne);
+    EXPECT_FALSE(doc->currentLayer()->mask->holdsOffCanvas());
+    EXPECT_TRUE(doc->currentLayer()->mask->keepsOffCanvas());
+    for (const auto& [edit, name] : std::vector<std::pair<std::function<EditResult<>(Document&)>, const char*>>{
+             {[](Document& d) { return d.trimCanvas(); }, "Trim"},
+             {[](Document& d) { return d.rotateCanvas(true); }, "Rotate"},
+             {[](Document& d) { return d.reverseCanvas(true); }, "Flip"}}) {
+        SCOPED_TRACE(name);
+        doc = squarePartlyPast();
+        ASSERT_TRUE(doc->setSelection(selection::rectangle(doc->size(), QRectF(0, 0, 119, 80), false)));
+        ASSERT_TRUE(edit(*doc));
+        EXPECT_FALSE(doc->currentLayer()->mask->holdsOffCanvas());
+        EXPECT_TRUE(doc->currentLayer()->mask->keepsOffCanvas()) << "and keeps what is moved past it later";
+    }
+}
+
+// Undo and redo bring back what a mask held past the canvas.
+TEST(LayerMasks, UndoKeepsOffCanvasMask) {
+    auto doc = squarePartlyPast();
+    const SelectionMask moved = *doc->currentLayer()->mask;
+    ASSERT_TRUE(doc->moveLayerExactly(doc->currentLayerId(), transform::Turn::None, QPoint(-60, 0)));
+    ASSERT_TRUE(doc->undo());
+    EXPECT_EQ(*doc->currentLayer()->mask, moved);
+    ASSERT_TRUE(doc->undo());
+    ASSERT_TRUE(doc->redo());
+    EXPECT_EQ(*doc->currentLayer()->mask, moved);
+}
+
+// Clear empties a mask past the canvas too, as it empties a layer; Fill fills the canvas and keeps what lies past it, as on a layer.
+TEST(LayerMasks, ClearForgetsOffCanvasMask) {
+    auto doc = squarePartlyPast();
+    const LayerId id = doc->currentLayerId();
+    ASSERT_TRUE(doc->fillLayer(id, QColor(128, 128, 128)));
+    EXPECT_TRUE(doc->currentLayer()->mask->holdsOffCanvas()) << "Fill";
+    EXPECT_EQ(doc->currentLayer()->mask->at(5, 5), fromUnorm8(128));
+    ASSERT_TRUE(doc->clearLayer(id));
+    EXPECT_FALSE(doc->currentLayer()->mask->holdsOffCanvas()) << "Clear";
+    EXPECT_TRUE(doc->currentLayer()->mask->keepsOffCanvas());
+    const auto back = doc->moveLayerExactly(id, transform::Turn::None, QPoint(-60, 0));
+    ASSERT_FALSE(back);
+    EXPECT_EQ(back.error(), EditError::NoChange) << "nothing is left to bring back";
+}
+
+// A selection made from a mask ends at the canvas, and so does a selection moved past it and back, as before.
+TEST(LayerMasks, SelectionsEndAtTheCanvas) {
+    auto doc = squarePartlyPast();
+    ASSERT_TRUE(doc->selectionFromMask(doc->currentLayerId()));
+    ASSERT_TRUE(doc->selection());
+    EXPECT_FALSE(doc->selection()->keepsOffCanvas());
+    EXPECT_FALSE(doc->selection()->holdsOffCanvas());
+    EXPECT_EQ(*doc->selection(), doc->currentLayer()->mask->onCanvas());
+
+    doc = squareShown();
+    doc->setMaskTarget(false);
+    ASSERT_TRUE(doc->setSelection(selection::rectangle(doc->size(), kShownSquare, false)));
+    const LayerId id = doc->currentLayerId();
+    ASSERT_TRUE(doc->moveLayerExactly(id, transform::Turn::None, QPoint(60, 0)));
+    ASSERT_TRUE(doc->moveLayerExactly(id, transform::Turn::None, QPoint(-60, 0)));
+    ASSERT_TRUE(doc->selection());
+    EXPECT_EQ(doc->selection()->bounds(true), QRect(50, 30, 10, 20)) << "the part that went past the canvas is gone";
+}
+
+// A mask moved alone wholly past the canvas can be taken up again with the Move tool and brought back.
+TEST(LayerMasks, MaskWhollyPastCanBeMoved) {
+    auto doc = squareShown();
+    const SelectionMask start = *doc->currentLayer()->mask;
+    const QPoint away(200, 0);
+    ASSERT_TRUE(doc->moveLayerExactly(doc->currentLayerId(), transform::Turn::None, away));
+    EXPECT_EQ(doc->currentLayer()->mask->bounds(), QRect()) << "nothing shows";
+    auto made = TransformSession::beginMove(*doc, doc->currentLayerId(), MarqueeOptions{});
+    ASSERT_TRUE(made) << "there is still something to move";
+    TransformSession& s = *made.value();
+    s.beginDrag(TransformSession::Handle::Inside, QPointF(0, 0));
+    s.dragTo(QPointF(-away), {});
+    s.endDrag();
+    ASSERT_TRUE(s.commit());
+    EXPECT_EQ(*doc->currentLayer()->mask, start);
+}
+
+// Apply Layer Mask multiplies a layer's pixels past the canvas by the mask there: 0 where the mask has never been, as before.
+TEST(LayerMasks, ApplyUsesMaskPastCanvas) {
+    LayerStack stack(QSize(120, 80));
+    LayerNode layer = stack.makeRaster({});
+    const int left = -Tile::kSize;  // a tile wholly past the canvas's left edge
+    for (const int ty : {0, 1})
+        std::ranges::fill(layer.pixels.writableTile(-1, ty)->px, kChannelOne);
+    SelectionMask mask = selection::all(stack.size());
+    mask.keepOffCanvas();
+    mask.setUniform(-1, 0, SelectionMask::kOne);  // shown past the edge in the first row of tiles only
+    layer.mask = mask;
+    layer.props.maskEnabled = true;
+    bakeMask(layer);
+    EXPECT_EQ(layer.pixels.pixel(left, 10)[3], kChannelOne) << "shown past the canvas";
+    EXPECT_EQ(layer.pixels.pixel(left, Tile::kSize + 10)[3], 0) << "where the mask has never been";
+}
+
+// The Move tool's session previews a linked mask carried past the canvas and back as the commit leaves it.
+TEST(LayerMasks, LinkedPreviewMatchesCommit) {
+    for (const QPoint step : {QPoint(60, 0), QPoint(-60, 0), QPoint(0, 40)}) {
+        SCOPED_TRACE(testing::Message() << step.x() << "," << step.y());
+        auto doc = squareShown();
+        doc->setMaskTarget(false);
+        for (const QPoint move : {step, -step}) {
+            auto made = TransformSession::beginMove(*doc, doc->currentLayerId(), MarqueeOptions{});
+            ASSERT_TRUE(made);
+            TransformSession& s = *made.value();
+            s.beginDrag(TransformSession::Handle::Inside, QPointF(kInSquare));
+            s.dragTo(QPointF(kInSquare + move), {});
+            s.endDrag();
+            const QImage preview = s.image();
+            ASSERT_TRUE(s.commit());
+            EXPECT_EQ(doc->projection(), preview);
+        }
+    }
+}

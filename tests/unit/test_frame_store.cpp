@@ -1533,6 +1533,45 @@ TEST_F(FrameStoreTest, FastSaveMatchesFresh) {
     EXPECT_FALSE(withSameAs(saved, 0, [](QByteArray&, qint64) {}).isEmpty());  // the duplicates still point, not copied whole
 }
 
+// A frame left in a file from before masks kept their part past the canvas is copied at a save with its masks as they were
+// read, showing their layer's paint past the canvas: the new file is kOffCanvasMaskVersion, and opened again they are the same.
+TEST_F(FrameStoreTest, OlderMaskFrameCopiedAsRead) {
+    Document made(kCanvas, Qt::white);
+    animation(made);
+    constexpr int kMasked = kFrames - 1;  // past the frames the document keeps near the playhead: copied, not read
+    ASSERT_TRUE(made.goToFrame(kMasked));
+    const LayerId id = made.currentLayerId();
+    const int pastLeft = -1;  // the tile column just past the canvas's left edge
+    std::ranges::fill(made.paintTarget(id).value()->writableTile(pastLeft, 0)->px, kChannelOne);
+    made.notifyPixelsChanged(id, TiledImage::tileRect(pastLeft, 0));
+    ASSERT_TRUE(made.addLayerMask(id));
+    ASSERT_TRUE(made.clearLayer(id));  // the mask holding nothing past the canvas, as an earlier build's
+    ASSERT_TRUE(made.fillLayer(id, Qt::white));
+    ASSERT_TRUE(made.goToFrame(0));
+    QByteArray older = savedBytes(made.content());
+    const std::uint32_t version = qToLittleEndian(DoodleFormat::kAnimationVersion);
+    std::memcpy(older.data() + 8, &version, sizeof version);  // as an earlier build wrote it
+    const std::vector<FrameNodes> asRead = framesIn(older);
+    ASSERT_EQ(asRead[kMasked].front().mask->at(0, 0), SelectionMask::kOne);
+    EXPECT_TRUE(asRead[kMasked].front().mask->holdsOffCanvas()) << "read as showing the paint past the canvas";
+
+    const QString path = m_root.filePath(QStringLiteral("older.doodle"));
+    writeFile(path, older);
+    auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    Document doc(std::move(loaded.value().content));
+    const FrameHandle& masked = frameHandle(doc, kMasked);
+    ASSERT_TRUE(masked && masked->inFile() && !masked->inMemory());
+    const QString saved = m_root.filePath(QStringLiteral("saved.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), saved));
+    EXPECT_FALSE(masked->inMemory()) << "copied from the file, not read and packed";
+    const QByteArray bytes = fileBytes(saved);
+    EXPECT_EQ(versionOf(bytes), DoodleFormat::kOffCanvasMaskVersion);
+    const std::vector<FrameNodes> again = framesIn(bytes);
+    ASSERT_EQ(again.size(), asRead.size());
+    EXPECT_TRUE(sameFrame(again[kMasked], asRead[kMasked]));
+}
+
 // A file changed on disk since the frames were read from it isn't copied from: its frames, held in memory, are packed as before.
 TEST_F(FrameStoreTest, ChangedFileIsRepacked) {
     Document made(kCanvas, Qt::white);

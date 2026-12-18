@@ -202,6 +202,7 @@ void TransformSession::begin() {
         } else {
             m_maskPart = m_maskOriginal;
             m_maskRest = SelectionMask(m_doc.size());
+            m_maskRest.keepOffCanvas();
         }
     } else if (m_original = node->pixels; m_originalSelection) {
         transform::Lifted lifted = transform::liftSelection(m_original, *m_originalSelection);
@@ -424,9 +425,12 @@ void TransformSession::refreshCpu(bool dragQuality) {
         LayerNode* layer = m_layers.find(moved.id);
         layer->pixels = transform::moveExactly(moved.pixels, moved.box, transform::Turn::None, m_offset);
         if (moved.mask)
-            layer->mask = transform::carryMask(*moved.mask, [&](const SelectionMask& m) {
-                return transform::moveExactly(m, moved.box, transform::Turn::None, m_offset);
-            });
+            layer->mask = transform::carryMask(
+                *moved.mask, moved.box,
+                [&](const SelectionMask& m) { return transform::moveExactly(m, moved.box, transform::Turn::None, m_offset); },
+                [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
+                    return transform::landingOf(like, moved.box, transform::Turn::None, m_offset, tiles);
+                });
     }
     LayerNode* node = m_layers.find(m_layer);
     if (!m_moved.empty()) {
@@ -446,7 +450,11 @@ void TransformSession::refreshCpu(bool dragQuality) {
             node->pixels = transform::composeOver(m_rest, transform::moveExactly(m_part, m_box, transform::Turn::None, m_offset));
         if (m_originalMask)
             node->mask = transform::carryMask(
-                *m_originalMask, [&](const SelectionMask& m) { return transform::moveExactly(m, m_box, transform::Turn::None, m_offset); });
+                *m_originalMask, m_box,
+                [&](const SelectionMask& m) { return transform::moveExactly(m, m_box, transform::Turn::None, m_offset); },
+                [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
+                    return transform::landingOf(like, m_box, transform::Turn::None, m_offset, tiles);
+                });
         if (m_originalSelection) {
             SelectionMask moved = transform::moveExactly(*m_originalSelection, m_box, transform::Turn::None, m_offset);
             m_selection = moved.isEmpty() ? std::nullopt : std::optional<SelectionMask>(std::move(moved));
@@ -460,7 +468,10 @@ void TransformSession::refreshCpu(bool dragQuality) {
             node->pixels = transform::composeOver(m_rest, transform::resample(m_part, m_box, m_quad, q, m_perspective));
         if (m_originalMask)
             node->mask = transform::carryMask(
-                *m_originalMask, [&](const SelectionMask& m) { return transform::resample(m, m_box, m_quad, q, m_perspective); });
+                *m_originalMask, m_box, [&](const SelectionMask& m) { return transform::resample(m, m_box, m_quad, q, m_perspective); },
+                [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
+                    return transform::landingOf(like, m_box, m_quad, m_perspective, tiles);
+                });
         if (m_originalSelection) {
             SelectionMask moved = transform::resample(*m_originalSelection, m_box, m_quad, q, m_perspective);
             m_selection = moved.isEmpty() ? std::nullopt : std::optional<SelectionMask>(std::move(moved));

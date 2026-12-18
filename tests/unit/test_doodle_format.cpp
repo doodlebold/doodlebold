@@ -4,6 +4,7 @@
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
 #include "core/io/ByteIO.h"
+#include "core/selection/SelectionOps.h"
 #include "core/transform/Lift.h"
 #include "core/transform/Resample.h"
 
@@ -263,8 +264,8 @@ TEST(DoodleFormat, OtherVersionsRefused) {
     EXPECT_EQ(quint8(good[8]), DoodleFormat::kVersion);
     EXPECT_TRUE(parse(good).ok());
     QTemporaryDir dir;
-    // earlier builds' 1 … 9, 11 (a canvas with frames), and 26, past the newest (25, kSharedTilesVersion)
-    for (const int version : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 19, 26}) {
+    // earlier builds' 1 … 9, 11 (a canvas with frames), and 27, past the newest (26, kOffCanvasMaskVersion)
+    for (const int version : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 19, 27}) {
         QByteArray file = good;
         file[8] = static_cast<char>(version);
         const auto r = parse(file);
@@ -589,4 +590,140 @@ TEST(DoodleFormat, ContentFarPastTheCanvasIsKept) {
     EXPECT_EQ(back.contentBounds(true), px.contentBounds(true));
     for (const QPoint& at : {QPoint(kFar, -kFar), QPoint(kFar + 69, -kFar + 39), QPoint(-kFar + 33, kFar + 21)})
         EXPECT_EQ(back.pixel(at.x(), at.y()), px.pixel(at.x(), at.y())) << at.x() << "," << at.y();
+}
+
+namespace {
+
+// A canvas whose first layer's mask holds `past` past the canvas (tile coordinates, a corner of each tile set) and, at the right
+// edge, a column just past it inside the canvas's own edge tile, as moving a mask past the edge leaves it.
+DocumentContent offCanvasMaskContent(const std::vector<TileCoord>& past, bool edgeColumn) {
+    DocumentContent c = richContent();
+    LayerNode* layer = &c.state.layers.root().children.front();
+    while (layer->isFolder())
+        layer = &layer->children.front();
+    SelectionMask mask = selection::rectangle(c.size(), QRectF(4, 4, 10, 10), false);
+    mask.keepOffCanvas();
+    for (const TileCoord t : past)
+        mask.writableTile(t.x, t.y)->v[0] = SelectionMask::kOne;
+    if (edgeColumn) {
+        const int x = c.size().width();  // just past the canvas, in its edge tile when the width isn't a multiple of 64
+        const int tx = TiledImage::tileOf(x);
+        if (tx * Tile::kSize < x) {
+            SelectionTile* t = mask.writableTile(tx, 0);
+            t->row(1)[x - tx * Tile::kSize] = SelectionMask::kOne / 2;
+        }
+    }
+    mask.squeeze();
+    layer->mask = mask;
+    return c;
+}
+
+const LayerNode& firstRaster(const LayerStack& layers) {
+    const LayerNode* n = &layers.root().children.front();
+    while (n->isFolder())
+        n = &n->children.front();
+    return *n;
+}
+
+}
+
+// A mask holding something past the canvas is written as kOffCanvasMaskVersion, and opens with it all, to the last byte.
+TEST(DoodleFormat, OffCanvasMaskRoundTrips) {
+    const DocumentContent c = offCanvasMaskContent({{-2, 0}, {0, -1}, {5, 5}, {-1000, 3}}, false);
+    ASSERT_TRUE(firstRaster(c.state.layers).mask->holdsOffCanvas());
+    const QByteArray file = saved(c);
+    EXPECT_EQ(quint8(file[8]), DoodleFormat::kOffCanvasMaskVersion);
+    const auto loaded = parse(file);
+    ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    const SelectionMask& mask = *firstRaster(loaded.value().content.state.layers).mask;
+    EXPECT_TRUE(mask.keepsOffCanvas());
+    EXPECT_EQ(mask, *firstRaster(c.state.layers).mask);
+    EXPECT_EQ(mask.tile(-1000, 3)->v[0], SelectionMask::kOne);
+}
+
+// Past the canvas inside its own edge tile counts too: an older reader would set it to 0.
+TEST(DoodleFormat, EdgeTileOffCanvasMaskKept) {
+    const DocumentContent c = offCanvasMaskContent({}, true);
+    ASSERT_NE(c.size().width() % Tile::kSize, 0) << "the canvas's right edge must fall inside a tile";
+    ASSERT_TRUE(firstRaster(c.state.layers).mask->holdsOffCanvas());
+    const QByteArray file = saved(c);
+    EXPECT_EQ(quint8(file[8]), DoodleFormat::kOffCanvasMaskVersion);
+    const auto loaded = parse(file);
+    ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    EXPECT_EQ(*firstRaster(loaded.value().content.state.layers).mask, *firstRaster(c.state.layers).mask);
+}
+
+// A mask that ends at the canvas keeps the file at the version it was, which earlier builds open, and opens as before: a layer's mask
+// that keeps what is moved past the canvas from then on.
+TEST(DoodleFormat, OnCanvasMaskKeepsOldVersion) {
+    const DocumentContent c = offCanvasMaskContent({}, false);
+    const QByteArray file = saved(c);
+    EXPECT_EQ(quint8(file[8]), DoodleFormat::kVersion);
+    const auto loaded = parse(file);
+    ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    expectSameContent(c, loaded.value().content);
+    EXPECT_TRUE(firstRaster(loaded.value().content.state.layers).mask->keepsOffCanvas());
+}
+
+// Before kOffCanvasMaskVersion a mask's tile past the canvas is damage, as it always was; a selection's is in every version.
+TEST(DoodleFormat, OffCanvasTilesNeedTheVersion) {
+    QByteArray file = saved(offCanvasMaskContent({{-2, 0}}, false));
+    file[8] = static_cast<char>(DoodleFormat::kVersion);
+    const auto old = parse(file);
+    ASSERT_FALSE(old.ok());
+    EXPECT_EQ(old.error().kind, FileError::Kind::Corrupt);
+
+    DocumentContent c = richContent();
+    SelectionMask past = selection::rectangle(c.size(), QRectF(4, 4, 10, 10), false);
+    past.keepOffCanvas();
+    past.writableTile(-1, 0)->v[0] = SelectionMask::kOne;
+    c.state.selection = past;  // a selection never holds this; written as if it did
+    QByteArray withSelection = saved(c);
+    withSelection[8] = static_cast<char>(DoodleFormat::kOffCanvasMaskVersion);
+    const auto refused = parse(withSelection);
+    ASSERT_FALSE(refused.ok());
+    EXPECT_EQ(refused.error().kind, FileError::Kind::Corrupt);
+}
+
+// A mask's tile past the farthest a layer keeps is damage even in kOffCanvasMaskVersion.
+TEST(DoodleFormat, MaskTileTooFarRefused) {
+    const int beyond = TiledImage::tileOf(TiledImage::kOffCanvas) + 2;
+    const auto parsed = parse(saved(offCanvasMaskContent({{-beyond, 0}}, false)));
+    ASSERT_FALSE(parsed.ok());
+    EXPECT_EQ(parsed.error().kind, FileError::Kind::Corrupt);
+}
+
+namespace {
+
+// A device that can't go back, as a pipe is: the version can't be marked once the masks are written.
+class Pipe : public QIODevice {
+public:
+    explicit Pipe(QByteArray& bytes) : m_bytes(bytes) { open(QIODevice::WriteOnly); }
+    bool isSequential() const override { return true; }
+
+protected:
+    qint64 readData(char*, qint64) override { return -1; }
+    qint64 writeData(const char* data, qint64 n) override {
+        m_bytes.append(data, n);
+        return n;
+    }
+
+private:
+    QByteArray& m_bytes;
+};
+
+}
+
+// Written where the version can't be marked after, a mask keeps the canvas's part alone, so the file opens as the version it says.
+TEST(DoodleFormat, PipeGetsCanvasPartOfMask) {
+    const DocumentContent c = offCanvasMaskContent({{-2, 0}}, true);
+    QByteArray bytes;
+    Pipe out(bytes);
+    ASSERT_TRUE(DoodleFormat().write(c, out, {}).ok());
+    EXPECT_EQ(quint8(bytes[8]), DoodleFormat::kVersion);
+    const auto loaded = parse(bytes);
+    ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    const SelectionMask& mask = *firstRaster(loaded.value().content.state.layers).mask;
+    EXPECT_FALSE(mask.holdsOffCanvas());
+    EXPECT_EQ(mask, firstRaster(c.state.layers).mask->onCanvas());
 }

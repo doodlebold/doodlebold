@@ -79,6 +79,7 @@ constexpr qsizetype kSameAsBytes = 1 + 8 + 4;  // a SameAs blob: its codec byte,
 // must lie inside the file and end before it, be a blob of the tile's own pixels, and decode in exactly the length given.
 struct TileSource {
     bool allowed = false;  // the file's version has SameAs (kSharedTilesVersion)
+    bool offCanvasMasks = false;  // its layer masks may hold tiles past the canvas (kOffCanvasMaskVersion)
     qint64 base = 0;       // where in the file the device being read starts (a frame read on demand reads only its own range)
     qint64 fileSize = 0;
     std::map<qint64, std::pair<std::uint32_t, TilePtr>> decoded;  // a blob's place → its length and tile (null: transparent)
@@ -1323,12 +1324,25 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
     return {};
 }
 
-FileResult<SelectionMask> readCoverage(ByteReader& r, const QSize& size, file_limits::DecodeBudget& budget, const QString& what) {
+// The bytes a tile's entry takes at least: its place (two i32) and its kind (u8).
+constexpr std::size_t kLeastCoverageEntry = 2 * sizeof(std::int32_t) + sizeof(std::uint8_t);
+// The bytes, about, a shared full tile's entry in a mask's list of tiles takes (its place, its pointer, the map's own node):
+// charged to the decode budget for each past the canvas, where a file holds as many as the painting's reach, not the canvas's.
+constexpr std::int64_t kTileEntryBytes = 64;
+
+// A selection's or a layer mask's tiles. With offCanvas (a layer mask in a kOffCanvasMaskVersion file) they may lie past the
+// canvas, as far as a layer mask keeps them; otherwise what lies past it is 0.
+FileResult<SelectionMask> readCoverage(ByteReader& r, const QSize& size, file_limits::DecodeBudget& budget, const QString& what,
+                                       bool offCanvas = false) {
     using R = FileResult<SelectionMask>;
     SelectionMask mask(size);
+    if (offCanvas)
+        mask.keepOffCanvas();
     const std::uint32_t count = r.u32();
-    if (!r.ok() || count > std::size_t(mask.tilesX()) * std::size_t(mask.tilesY()))
+    const std::size_t most = offCanvas ? r.remaining() / kLeastCoverageEntry : std::size_t(mask.tilesX()) * std::size_t(mask.tilesY());
+    if (!r.ok() || count > most)
         return R::failure(corrupt(QStringLiteral("(%1 tile count)").arg(what)));
+    const QRect places = mask.tileRange(mask.area());
     struct Pending {
         int tx, ty;
         const std::uint8_t* blob;  // null: fully selected
@@ -1349,10 +1363,12 @@ FileResult<SelectionMask> readCoverage(ByteReader& r, const QSize& size, file_li
         }
         if (!r.ok())
             return R::failure(corrupt(QStringLiteral("(%1 tile list)").arg(what)));
-        if (tx < 0 || ty < 0 || tx >= mask.tilesX() || ty >= mask.tilesY() || !seen.insert({tx, ty}).second)
+        if (!places.contains(tx, ty) || !seen.insert({tx, ty}).second)
             return R::failure(corrupt(QStringLiteral("(%1 tile position)").arg(what)));
-        // A full tile is the one they all share, except on the canvas's edge.
-        if ((blob || mask.isEdgeTile(tx, ty)) && !budget.take(sizeof(SelectionTile)))
+        // A full tile is the one they all share, except on the edge of its area; past the canvas its entry in the list counts.
+        const bool pastCanvas = !mask.rect().intersects(SelectionMask::tileRect(tx, ty));
+        const std::int64_t takes = blob || mask.isEdgeTile(tx, ty) ? std::int64_t{sizeof(SelectionTile)} : pastCanvas ? kTileEntryBytes : 0;
+        if (takes > 0 && !budget.take(takes))
             return R::failure({FileError::Kind::TooLarge, QStringLiteral("(%1)").arg(what)});
         pending.push_back({tx, ty, blob, length});
     }
@@ -1370,8 +1386,8 @@ FileResult<SelectionMask> readCoverage(ByteReader& r, const QSize& size, file_li
             bad = true;
             return;
         }
-        // Coverage outside the canvas is always 0.
-        const QRect inside = TileCoord{p.tx, p.ty}.pixelRect().intersected(QRect(QPoint(0, 0), size));
+        // Coverage outside its area is always 0.
+        const QRect inside = TileCoord{p.tx, p.ty}.pixelRect().intersected(mask.area());
         for (int y = 0; y < SelectionTile::kSize; ++y)
             for (int x = 0; x < SelectionTile::kSize; ++x) {
                 const bool in = inside.contains(p.tx * SelectionTile::kSize + x, p.ty * SelectionTile::kSize + y);
@@ -1401,17 +1417,19 @@ FileResult<SelectionMask> readSelectionChunk(const Chunk& chunk, const QSize& si
 }
 
 // A layer mask: the layer's id, then its tiles. Unlike a selection it may be empty (it hides the whole layer).
-FileResult<> readMaskChunk(const Chunk& chunk, LayerNode& layer, const QSize& size, file_limits::DecodeBudget& budget) {
+FileResult<> readMaskChunk(const Chunk& chunk, LayerNode& layer, const QSize& size, file_limits::DecodeBudget& budget, bool offCanvas) {
     ByteReader r(chunk.payload, ByteOrder::Little);
     if (r.u32() != layer.props.id.value() || !r.ok())
         return FileResult<>::failure(corrupt(QStringLiteral("(mask chunk does not match the layer list)")));
-    auto mask = readCoverage(r, size, budget, QStringLiteral("the mask of layer \"%1\"").arg(layer.props.name));
+    auto mask = readCoverage(r, size, budget, QStringLiteral("the mask of layer \"%1\"").arg(layer.props.name), offCanvas);
     if (!mask)
         return FileResult<>::failure(mask.error());
     layer.mask = mask.value();
+    layer.mask->keepOffCanvas();  // from here on, whatever the file's version
+    if (!offCanvas)
+        showPaintPastCanvas(*layer.mask, layer);  // written when masks ended at the canvas: its paint past it showed, and still does
     return {};
 }
-
 }
 
 namespace doodle_file {
@@ -1668,6 +1686,7 @@ FrameLayers::Loader loaderOf(const std::shared_ptr<SavedFile>& file, qint64 at, 
         file_limits::DecodeBudget budget;
         TileSource source;
         source.allowed = file->version() >= DoodleFormat::kSharedTilesVersion;
+        source.offCanvasMasks = file->version() >= DoodleFormat::kOffCanvasMaskVersion;
         source.base = at;
         source.fileSize = file->size();
         source.fetch = [&file](qint64 target, qint64 length) { return file->read(target, target + length); };
@@ -1709,7 +1728,7 @@ std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>&
                 return maskChunk.error();
             if (!maskChunk.value().is(kMaskChunk))
                 return corrupt(QStringLiteral("(the mask of layer \"%1\" is missing)").arg(layer->props.name));
-            if (auto done = readMaskChunk(maskChunk.value(), *layer, canvas, budget); !done)
+            if (auto done = readMaskChunk(maskChunk.value(), *layer, canvas, budget, source && source->offCanvasMasks); !done)
                 return done.error();
         }
     }
@@ -1722,7 +1741,7 @@ std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>&
             return maskChunk.error();
         if (!maskChunk.value().is(kMaskChunk))
             return corrupt(QStringLiteral("(the mask of folder \"%1\" is missing)").arg(folder.props.name));
-        if (auto done = readMaskChunk(maskChunk.value(), folder, canvas, budget); !done)
+        if (auto done = readMaskChunk(maskChunk.value(), folder, canvas, budget, source && source->offCanvasMasks); !done)
             return done.error();
     }
     return std::nullopt;
@@ -1796,6 +1815,18 @@ bool DoodleFormat::recognizes(QIODevice& device) const {
 
 namespace {
 
+// Whether a layer's mask needs kOffCanvasMaskVersion: it holds something past the canvas, or its layer paints there, where a
+// reader of an earlier version would make it show.
+bool maskNeedsOffCanvas(const LayerNode& n, const QSize& canvas) {
+    return n.mask && (n.mask->holdsOffCanvas() || !paintPastCanvas(n, canvas).isEmpty());
+}
+
+bool masksNeedOffCanvas(const std::vector<LayerNode>& nodes, const QSize& canvas) {
+    return std::ranges::any_of(nodes, [&](const LayerNode& n) {
+        return maskNeedsOffCanvas(n, canvas) || (n.isFolder() && masksNeedOffCanvas(n.children, canvas));
+    });
+}
+
 // Save and Save As of a frame unchanged since the file it was opened from or last saved to (storage item 1's reference): its pixel
 // chunks are copied from there, its tiles' blobs byte for byte, instead of read and packed again. Packing is most of a save's time
 // (a minute of 1080p video took about 90 s, every save). Nothing is copied that couldn't be verified: the file must still be as it
@@ -1805,8 +1836,8 @@ namespace {
 // file hasn't had), and its masks' as they were. Anything in doubt: the frame is packed as before.
 class FrameCopier {
 public:
-    FrameCopier(QSize canvas, WrittenTiles& shared, std::atomic<bool>& usedEightBit)
-        : m_canvas(canvas), m_shared(shared), m_usedEightBit(usedEightBit) {}
+    FrameCopier(QSize canvas, WrittenTiles& shared, std::atomic<bool>& usedEightBit, bool& usedOffCanvas)
+        : m_canvas(canvas), m_shared(shared), m_usedEightBit(usedEightBit), m_usedOffCanvas(usedOffCanvas) {}
 
     // The frame's chunks written at the device's place, copied; false with nothing written when anything is in doubt, or with
     // `failed` set when the device couldn't be written.
@@ -1823,7 +1854,9 @@ public:
         std::optional<FrameNodes> nodes = decoded(frame, *ref, *bytes);
         if (!nodes)
             return false;
-        std::optional<std::vector<QByteArray>> payloads = remade(*chunks, *nodes, device.pos());
+        // A mask from before kOffCanvasMaskVersion is written as it was read (showing its layer's paint past the canvas).
+        const bool remakeMasks = ref->file->version() < DoodleFormat::kOffCanvasMaskVersion;
+        std::optional<std::vector<QByteArray>> payloads = remade(*chunks, *nodes, device.pos(), remakeMasks);
         if (!payloads)
             return false;
         for (std::size_t i = 0; i < chunks->size(); ++i)
@@ -1836,6 +1869,8 @@ public:
         m_shared.used = m_shared.used || m_pendingShared;
         if (m_pendingEightBit)
             m_usedEightBit = true;
+        if (masksNeedOffCanvas(*nodes, m_canvas))  // its masks are copied, past the canvas too
+            m_usedOffCanvas = true;
         return true;
     }
 
@@ -1845,10 +1880,10 @@ private:
         QByteArray payload;
     };
 
-    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the two after it.
+    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the three after it.
     static bool copiable(std::uint32_t version) {
         return version == DoodleFormat::kAnimationVersion || version == DoodleFormat::kEightBitVersion ||
-               version == DoodleFormat::kSharedTilesVersion;
+               version == DoodleFormat::kSharedTilesVersion || version == DoodleFormat::kOffCanvasMaskVersion;
     }
 
     // The frame's chunks from its bytes: each whole, a layer's or a mask's, its CRC right and the one its reference recorded.
@@ -1886,6 +1921,7 @@ private:
         file_limits::DecodeBudget budget;
         TileSource source;
         source.allowed = ref.file->version() >= DoodleFormat::kSharedTilesVersion;
+        source.offCanvasMasks = ref.file->version() >= DoodleFormat::kOffCanvasMaskVersion;
         source.base = ref.at;
         source.fileSize = ref.file->size();
         const std::shared_ptr<SavedFile> file = ref.file;
@@ -1896,7 +1932,8 @@ private:
     }
 
     // The chunks' payloads for the new file, the first at `at`: a layer's remade from its decoded tiles, a mask's as it was.
-    std::optional<std::vector<QByteArray>> remade(const std::vector<RawChunk>& chunks, const FrameNodes& nodes, qint64 at) {
+    std::optional<std::vector<QByteArray>> remade(const std::vector<RawChunk>& chunks, const FrameNodes& nodes, qint64 at,
+                                                  bool remakeMasks) {
         std::unordered_map<LayerId, const LayerNode*> byId;
         const auto walk = [&byId](const auto& self, const std::vector<LayerNode>& list) -> void {
             for (const LayerNode& n : list) {
@@ -1916,6 +1953,12 @@ private:
                 if (!payload)
                     return std::nullopt;
                 payloads.push_back(std::move(*payload));
+            } else if (remakeMasks && std::memcmp(chunk.type.data(), kMaskChunk, 4) == 0) {
+                ByteReader r(chunk.payload, ByteOrder::Little);
+                const auto layer = byId.find(LayerId(r.u32()));
+                if (!r.ok() || layer == byId.end() || !layer->second->mask)
+                    return std::nullopt;
+                payloads.push_back(coveragePayload(*layer->second->mask, layer->second->props.id));
             } else {
                 payloads.push_back(chunk.payload);
             }
@@ -1990,6 +2033,7 @@ private:
     QSize m_canvas;
     WrittenTiles& m_shared;
     std::atomic<bool>& m_usedEightBit;
+    bool& m_usedOffCanvas;
     std::unordered_map<TileSum, WrittenTiles::Blob, TileSumHash> m_pending;  // this frame's whole blobs, until it is written
     bool m_pendingShared = false;
     bool m_pendingEightBit = false;
@@ -2073,10 +2117,22 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
     // And a tile whose pixels were written before points there (Codec::SameAs), under the same conditions: kSharedTilesVersion.
     WrittenTiles sharedTiles;
     WrittenTiles* const shared = eightBitAllowed ? &sharedTiles : nullptr;
+    // A layer mask's part past the canvas, or a masked layer's paint there, makes the header kOffCanvasMaskVersion, written over
+    // at the end as the others are; a device that can't go back gets the canvas's part alone, read as an earlier version's.
+    const bool offCanvasAllowed = !device.isSequential();
+    bool usedOffCanvas = false;
+    const auto maskPayload = [&](const LayerNode& node) {
+        if (!maskNeedsOffCanvas(node, content.size()))
+            return coveragePayload(*node.mask, node.props.id);
+        if (!offCanvasAllowed)
+            return coveragePayload(node.mask->onCanvas(), node.props.id);
+        usedOffCanvas = true;
+        return coveragePayload(*node.mask, node.props.id);
+    };
     // Save and Save As copy unchanged frames from their file (FrameCopier); exports and recovery copies pack every frame, as before.
     std::optional<FrameCopier> copier;
     if (written && shared)
-        copier.emplace(content.size(), sharedTiles, usedEightBit);
+        copier.emplace(content.size(), sharedTiles, usedEightBit, usedOffCanvas);
     const auto writePixels = [&](const LayerNode& root) {
         std::vector<const LayerNode*> rasters;
         collectRastersPreorder(root, rasters);
@@ -2088,11 +2144,11 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
             }
             if (!writeChunk(device, kLayerChunk, payload))
                 return false;
-            if (layer->mask && !writeChunk(device, kMaskChunk, coveragePayload(*layer->mask, layer->props.id)))
+            if (layer->mask && !writeChunk(device, kMaskChunk, maskPayload(*layer)))
                 return false;
         }
         for (const LayerNode* folder : maskedFolders(root))
-            if (!writeChunk(device, kMaskChunk, coveragePayload(*folder->mask, folder->props.id)))
+            if (!writeChunk(device, kMaskChunk, maskPayload(*folder)))
                 return false;
         return true;
     };
@@ -2160,8 +2216,10 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
         return FileResult<>::failure(failed);
     if (!writeChunk(device, kEndChunk, {}))
         return FileResult<>::failure(failed);
-    if (sharedTiles.used ? !markVersion(device, DoodleFormat::kSharedTilesVersion)
-                         : usedEightBit && !markVersion(device, DoodleFormat::kEightBitVersion))
+    // The highest version the file needs: each holds what those before it may.
+    if (usedOffCanvas      ? !markVersion(device, DoodleFormat::kOffCanvasMaskVersion)
+        : sharedTiles.used ? !markVersion(device, DoodleFormat::kSharedTilesVersion)
+                           : usedEightBit && !markVersion(device, DoodleFormat::kEightBitVersion))
         return FileResult<>::failure(failed);
     return {};
 }
@@ -2294,7 +2352,8 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
         return R::failure(FileError{FileError::Kind::NotADoodleFile, {}});
     const std::uint32_t version = h.u32();
     if (version != kVersion && version != kAnimationVersion && version != kTrackSharedVersion && version != kOneTrackVersion &&
-        version != kFramesTracksVersion && version != kEightBitVersion && version != kSharedTilesVersion)
+        version != kFramesTracksVersion && version != kEightBitVersion && version != kSharedTilesVersion &&
+        version != kOffCanvasMaskVersion)
         return R::failure(FileError{FileError::Kind::UnsupportedVersion, QStringLiteral("(file version %1)").arg(version)});
 
     auto first = readChunk(device);
@@ -2311,6 +2370,7 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
     file_limits::DecodeBudget budget;  // every layer's pixels and mask, the canvas's and the frames', and the selection together
     TileSource tiles;
     tiles.allowed = version >= kSharedTilesVersion;
+    tiles.offCanvasMasks = version >= kOffCanvasMaskVersion;
     tiles.fileSize = device.isSequential() ? std::numeric_limits<qint64>::max() : device.size();
     if (!device.isSequential())  // a blob in a frame left in the file (opened on demand) is read from there
         tiles.fetch = [&device](qint64 at, qint64 length) -> std::optional<QByteArray> {

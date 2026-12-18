@@ -3,6 +3,7 @@
 #include "core/selection/SelectionOps.h"
 
 #include <algorithm>
+#include <unordered_set>
 #include <vector>
 
 namespace doodlebold::transform {
@@ -38,6 +39,10 @@ Lifted liftSelection(const TiledImage& layer, const SelectionMask& selection) {
 
 LiftedMask liftSelection(const SelectionMask& mask, const SelectionMask& selection) {
     LiftedMask out{SelectionMask(mask.size()), SelectionMask(mask.size())};
+    if (mask.keepsOffCanvas()) {
+        out.part.keepOffCanvas();
+        out.rest.keepOffCanvas();
+    }
     for (const auto& [c, tile] : mask.tiles()) {
         if (!tile)
             continue;
@@ -104,27 +109,55 @@ TiledImage composeOver(const TiledImage& base, const TiledImage& top) {
     return out;
 }
 
-SelectionMask carryMask(const SelectionMask& mask, const std::function<SelectionMask(const SelectionMask&)>& move) {
+SelectionMask carryMask(const SelectionMask& mask, const QRect& box, const std::function<SelectionMask(const SelectionMask&)>& move,
+                        const Landing& landing) {
     const SelectionMask moved = move(mask);
-    // How much of each pixel the moved part covers: the whole canvas moved the same way.
-    const SelectionMask landed = move(selection::rectangle(mask.size(), QRectF(mask.rect()), false));
     SelectionMask out = mask;
-    const QRect area = landed.bounds();
-    if (area.isEmpty())
-        return out;
-    const int width = area.width();
-    std::vector<std::uint16_t> old(static_cast<std::size_t>(width)), part(old.size()), covered(old.size()), carried(old.size());
-    for (int y = area.top(); y <= area.bottom(); ++y) {
-        mask.row(y, area.left(), width, old.data());
-        moved.row(y, area.left(), width, part.data());
-        landed.row(y, area.left(), width, covered.data());
-        for (std::size_t i = 0; i < carried.size(); ++i)
-            carried[i] = static_cast<std::uint16_t>(
-                std::min(SelectionMask::kOne, part[i] + mulChannel(old[i], SelectionMask::kOne - covered[i])));
-        out.writeRow(y, area.left(), width, carried.data());
+    // Past the canvas a mask is there for its layer's paint alone: in the box, it went with the paint.
+    const QRect canvas = mask.rect();
+    std::vector<TileCoord> past;
+    for (const auto& [c, t] : mask.tiles())
+        if (t && c.pixelRect().intersects(box) && !canvas.contains(c.pixelRect()))
+            past.push_back(c);
+    for (const TileCoord c : past) {
+        const QRect part = c.pixelRect() & box;
+        if (part == c.pixelRect() && !part.intersects(canvas)) {
+            out.setTile(c.x, c.y, nullptr);
+            continue;
+        }
+        SelectionTile* o = out.writableTile(c.x, c.y);
+        for (int y = part.top(); y <= part.bottom(); ++y)
+            for (int x = part.left(); x <= part.right(); ++x)
+                if (!canvas.contains(x, y))
+                    o->row(y - c.y * SelectionTile::kSize)[x - c.x * SelectionTile::kSize] = 0;
     }
+    // Where the part lands the mask is the part's, and elsewhere what it was: where the mask held nothing, the part alone.
+    std::vector<TileCoord> held;
+    for (const auto& [c, t] : out.tiles())
+        if (t)
+            held.push_back(c);
+    const std::unordered_set<TileCoord, TileCoordHash> heldSet(held.begin(), held.end());
+    const SelectionMask landed = landing(mask, held);
+    for (const TileCoord c : held) {
+        const SelectionTile* covered = landed.tile(c.x, c.y);
+        if (!covered)
+            continue;  // nothing lands here, the part neither
+        if (SelectionMask::isFull(covered)) {
+            out.setTile(c.x, c.y, moved.tileShared(c.x, c.y));
+            continue;
+        }
+        const SelectionTile* part = moved.tile(c.x, c.y);
+        const SelectionTile* old = out.tile(c.x, c.y);
+        auto carried = std::make_shared<SelectionTile>();
+        for (std::size_t i = 0; i < std::size_t(SelectionTile::kValues); ++i)
+            carried->v[i] = static_cast<std::uint16_t>(
+                std::min(SelectionMask::kOne, (part ? part->v[i] : 0) + mulChannel(old->v[i], SelectionMask::kOne - covered->v[i])));
+        out.setTile(c.x, c.y, std::move(carried));
+    }
+    for (const auto& [c, t] : moved.tiles())
+        if (t && !heldSet.contains(c))
+            out.setTile(c.x, c.y, t);
     out.squeeze();
     return out;
 }
-
 }

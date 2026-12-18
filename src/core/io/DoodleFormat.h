@@ -42,6 +42,13 @@ public:
     // footage without grain (bench formats). 0.1.4 can't open it; an animation without a repeated tile keeps 22 or 24
     // (decided 2026-12-13).
     static constexpr std::uint32_t kSharedTilesVersion = 25;
+    // A canvas, a still picture or an animation, any of whose layer masks holds something past the canvas's edge (moved there,
+    // as a layer's pixels are kept: SelectionMask::keepOffCanvas), or whose masked layers paint there, is written as this
+    // version: as the version it would otherwise be, with those masks' tiles past the canvas too, as they are. In an earlier
+    // version a mask ends at the canvas, and is read as showing its layer's paint past it (showPaintPastCanvas), as that paint
+    // showed then; a canvas that needs nothing of this keeps that version, so earlier builds open it. 0.1.51 can't open this
+    // one (2026-12-17).
+    static constexpr std::uint32_t kOffCanvasMaskVersion = 26;
     static constexpr std::uint32_t kTrackSharedVersion = 23;
     static constexpr std::uint32_t kFramesTracksVersion = 21;
     static constexpr std::uint32_t kOneTrackVersion = 20;

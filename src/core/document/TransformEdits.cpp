@@ -48,8 +48,8 @@ Image moveWithin(DocumentState& s, const Image& image, const std::function<Image
 // A mask that is the target moves alone, as a layer's pixels do: where it moves from is hidden, as a layer is left transparent.
 // A linked layer mask goes with the layer's painting and stays as it was everywhere else (carryMask); when only a selected
 // part moves, an active linked mask is first multiplied into the pixels. An unlinked mask stays.
-EditResult<> apply(DocumentState& s, LayerId id, const std::function<TiledImage(const TiledImage&)>& movePixels,
-                   const std::function<SelectionMask(const SelectionMask&)>& moveMask) {
+EditResult<> apply(DocumentState& s, LayerId id, const QRect& box, const std::function<TiledImage(const TiledImage&)>& movePixels,
+                   const std::function<SelectionMask(const SelectionMask&)>& moveMask, const transform::Landing& landing) {
     LayerNode* n = s.layers.find(id);
     if (onMask(s, id)) {
         n->mask = moveWithin(s, *n->mask, moveMask, moveMask);
@@ -58,7 +58,7 @@ EditResult<> apply(DocumentState& s, LayerId id, const std::function<TiledImage(
     if (!s.selection) {
         n->pixels = movePixels(n->pixels);
         if (n->mask && n->props.maskLinked)
-            n->mask = transform::carryMask(*n->mask, moveMask);
+            n->mask = transform::carryMask(*n->mask, box, moveMask, landing);
         return {};
     }
     if (n->props.maskLinked)
@@ -86,7 +86,7 @@ bool onMask(const DocumentState& s, LayerId id) {
 QRect transformBounds(const DocumentState& s, LayerId id) {
     const LayerNode* n = s.layers.find(id);
     if (n && onMask(s, id))
-        return s.selection ? s.selection->bounds(true) : n->mask->bounds(true);
+        return s.selection ? s.selection->bounds(true) : n->mask->storedBounds(true);  // what it keeps past the canvas moves too
     if (!n || n->isFolder())
         return {};
     return s.selection && !n->isText() ? s.selection->bounds(true) : n->pixels.contentBounds(true);
@@ -123,8 +123,11 @@ EditResult<> transformLayer(DocumentState& s, LayerId id, const transform::Quad&
     if (area(destination) < 0.5)
         return Failure::failure(EditError::InvalidTransform);
     return apply(
-        s, id, [&](const TiledImage& p) { return transform::resample(p, box, destination, interpolation, perspective); },
-        [&](const SelectionMask& m) { return transform::resample(m, box, destination, interpolation, perspective); });
+        s, id, box, [&](const TiledImage& p) { return transform::resample(p, box, destination, interpolation, perspective); },
+        [&](const SelectionMask& m) { return transform::resample(m, box, destination, interpolation, perspective); },
+        [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
+            return transform::landingOf(like, box, destination, perspective, tiles);
+        });
 }
 
 namespace {
@@ -177,7 +180,10 @@ EditResult<> moveLayersExactly(DocumentState& s, const std::vector<LayerId>& sel
         n->pixels = transform::moveExactly(n->pixels, box, transform::Turn::None, offset);
         if (n->mask && n->props.maskLinked)
             n->mask = transform::carryMask(
-                *n->mask, [&](const SelectionMask& m) { return transform::moveExactly(m, box, transform::Turn::None, offset); });
+                *n->mask, box, [&](const SelectionMask& m) { return transform::moveExactly(m, box, transform::Turn::None, offset); },
+                [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
+                    return transform::landingOf(like, box, transform::Turn::None, offset, tiles);
+                });
     }
     return moved ? EditResult<>{} : Failure::failure(EditError::NoChange);
 }
@@ -193,8 +199,11 @@ EditResult<> moveLayerExactly(DocumentState& s, LayerId id, transform::Turn turn
     if (s.layers.find(id)->isText() && !onMask(s, id))
         return turn == transform::Turn::None ? moveText(s, id, QPointF(offset)) : Failure::failure(EditError::NotForThisLayer);
     return apply(
-        s, id, [&](const TiledImage& p) { return transform::moveExactly(p, box, turn, offset); },
-        [&](const SelectionMask& m) { return transform::moveExactly(m, box, turn, offset); });
+        s, id, box, [&](const TiledImage& p) { return transform::moveExactly(p, box, turn, offset); },
+        [&](const SelectionMask& m) { return transform::moveExactly(m, box, turn, offset); },
+        [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
+            return transform::landingOf(like, box, turn, offset, tiles);
+        });
 }
 
 }
