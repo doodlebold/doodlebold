@@ -13,6 +13,7 @@
 #include "ui/tools/SelectionOverlay.h"
 #include "ui/tools/SelectionPenTool.h"
 #include "ui/tools/SelectionTools.h"
+#include "ui/tools/TransformTools.h"
 #include "ScreenshotSupport.h"
 #include "../SignalCounter.h"
 
@@ -33,6 +34,8 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <functional>
+#include <memory>
 #include <tuple>
 #include <vector>
 
@@ -810,6 +813,125 @@ private:
     Document* m_doc;
     ToolBox* m_tools;
 };
+
+// A host with a transform open on its document, for the transform box's drawing.
+class SessionHost : public BareHost {
+public:
+    SessionHost(Document* doc, ToolBox* tools, std::shared_ptr<TransformSession> session)
+        : BareHost(doc, tools), m_session(std::move(session)) {}
+    TransformSession* session() override { return m_session.get(); }
+
+private:
+    std::shared_ptr<TransformSession> m_session;
+};
+
+// The transform box of a 40 × 40 square at (60, 40), drawn 4× larger than the document (handles and all) on grey, so the handles'
+// shapes can be told apart by a pixel.
+constexpr double kBoxScale = 4.0;
+const QRect kBoxSquare(60, 40, 40, 40);
+
+struct DrawnBox {
+    QImage image;
+    std::shared_ptr<TransformSession> session;
+};
+
+DrawnBox drawnBox(TransformMode mode, const std::function<void(TransformSession&)>& shape = {}) {
+    test::applyTheme();
+    Document doc(kDoc, Qt::white);
+    doc.paintTarget(doc.currentLayerId()).value()->fill(kBoxSquare, Qt::red);
+    ToolBox tools;
+    auto session = TransformSession::beginTransform(doc, doc.currentLayerId(), mode, MarqueeOptions{}).value();
+    if (shape)
+        shape(*session);
+    SessionHost host(&doc, &tools, session);
+    TransformTool tool(host);
+    QImage img(QSize(kDoc.width(), kDoc.height()) * int(kBoxScale), QImage::Format_ARGB32);
+    img.fill(Qt::gray);
+    {
+        QPainter p(&img);
+        p.scale(kBoxScale, kBoxScale);
+        tool.paintOverlay(p, QTransform());
+    }
+    return {img, session};
+}
+
+// The pixel at document point d, offset by `screen` screen pixels as the overlay measures them (before the 4× scale).
+QRgb boxPixel(const QImage& img, const QPointF& d, const QPointF& screen = {}) {
+    const QPointF at = (d + screen) * kBoxScale;
+    return img.pixel(int(at.x()), int(at.y()));
+}
+
+bool isHandleFill(QRgb c) {
+    return c == Theme::color(Theme::Token::AccentText).rgb();
+}
+
+// Accent, part see-through over the grey: much bluer than red.
+bool isWarpLine(QRgb c) {
+    constexpr int kBluer = 30;  // how much bluer than red a warp line's pixel is at least, of 255; the grey has none
+    return qBlue(c) - qRed(c) > kBluer;
+}
+
+// "For each selection option, the bounding box should look different so the user knows what it is." Each mode's handles are
+// drawn where only that mode's shape reaches.
+TEST(TransformBoxTest, EachModeHasItsHandles) {
+    const QPointF corner(60, 40), topMiddle(80, 40), centre(80, 60);
+    const QPointF squareOnly(3.0, 3.0);  // in a corner's square, outside or on the edge of the circles and the diamond
+    const QPointF alongBar(5.0, -1.5);  // in the top edge's bar, outside its square and circle
+    const QPointF inKnob(0.0, -22.0 - 4.5);  // in the turn handle, off its arc, above the top edge's middle
+    const QPointF onWarpLine(70, 60);  // a quarter of the way across, half way down
+    const struct {
+        TransformMode mode;
+        bool square, bar, knob, warp;
+    } expected[] = {{TransformMode::Resize, true, false, false, false},
+                    {TransformMode::Freeform, false, false, false, false},
+                    {TransformMode::Deform, false, true, false, true},
+                    {TransformMode::Rotate, false, false, true, false}};
+    for (const auto& e : expected) {
+        SCOPED_TRACE(transformModeKey(e.mode).toStdString());
+        const QImage img = drawnBox(e.mode).image;
+        EXPECT_EQ(isHandleFill(boxPixel(img, corner, squareOnly)), e.square);
+        EXPECT_EQ(isHandleFill(boxPixel(img, topMiddle, alongBar)), e.bar);
+        EXPECT_EQ(isHandleFill(boxPixel(img, topMiddle, inKnob)), e.knob);
+        const QRgb warp = boxPixel(img, onWarpLine);
+        EXPECT_EQ(isWarpLine(warp) || isWarpLine(boxPixel(img, onWarpLine, QPointF(-1.0 / kBoxScale, 0))), e.warp);
+        if (e.mode == TransformMode::Freeform) {
+            EXPECT_TRUE(isHandleFill(boxPixel(img, topMiddle, QPointF(0, -2)))) << "the edge's small circle";
+        }
+        if (e.mode == TransformMode::Rotate) {
+            EXPECT_TRUE(isHandleFill(boxPixel(img, centre, QPointF(3, 0)))) << "the cross at the centre";
+        }
+        EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(img), QStringLiteral("transform_box_%1").arg(transformModeKey(e.mode))));
+    }
+}
+
+// The warp lines follow the picture's mapping: with the box narrowed at the top, its middle crossing is where the picture's
+// middle lands, at Perspective 0 and 100, which put it apart.
+TEST(TransformBoxTest, WarpLinesFollowThePicture) {
+    const QPointF middle(80, 60);
+    QPointF landed[2];
+    for (const int i : {0, 1}) {
+        const double perspective = i;
+        const DrawnBox drawn = drawnBox(TransformMode::Deform, [perspective](TransformSession& s) {
+            for (const auto& [handle, from, to] :
+                 {std::tuple{H::Corner0, QPointF(60, 40), QPointF(75, 40)}, std::tuple{H::Corner1, QPointF(100, 40), QPointF(85, 40)}}) {
+                s.beginDrag(handle, from);
+                s.dragTo(to, {});
+                s.endDrag();
+            }
+            s.setPerspective(perspective);
+        });
+        landed[i] = transform::pointLanding(drawn.session->sourceBounds(), drawn.session->quad(), perspective)(middle);
+        bool near = false;  // the crossing, within a screen pixel
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                near = near || isWarpLine(boxPixel(drawn.image, landed[i], QPointF(dx, dy)));
+        EXPECT_TRUE(near) << perspective;
+        EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(drawn.image), QStringLiteral("transform_box_deform_%1").arg(i)));
+    }
+    // The least distance between the two crossings, in document pixels, for the test to tell the two mappings apart.
+    constexpr double kApart = 2.0;
+    EXPECT_GT(QLineF(landed[0], landed[1]).length(), kApart);
+}
 
 // The ants follow a Shift key pressed or let go with the pointer still: the dragged rectangle squares at once.
 TEST(MarqueeToolTest, ShiftKeySquaresTheAnts) {
