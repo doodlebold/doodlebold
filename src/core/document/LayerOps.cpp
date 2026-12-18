@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace doodlebold::layer_ops {
 
@@ -230,11 +231,15 @@ EditResult<> moveLayers(DocumentState& s, const std::vector<LayerId>& ids, Layer
     for (const LayerId id : parts)
         if (!s.layers.hasRoomForFolders(parent, LayerStack::folderLevels(*s.layers.find(id))))
             return Failure::failure(EditError::FoldersTooDeep);
-    const std::vector<const LayerNode*> before = s.layers.displayOrder();
-    std::vector<LayerId> orderBefore;
-    orderBefore.reserve(before.size());
-    for (const LayerNode* node : before)
-        orderBefore.push_back(node->props.id);
+    // Each row and the folder it is in, top to bottom. The order alone isn't enough: a layer moved into the empty folder just above it
+    // keeps its place in the order and changes only its folder (feedback: "I cannot drag layers into folders").
+    const auto rows = [&s] {
+        std::vector<std::pair<LayerId, LayerId>> out;
+        for (const LayerNode* node : s.layers.displayOrder())
+            out.emplace_back(node->props.id, s.layers.parentOf(node->props.id)->props.id);
+        return out;
+    };
+    const std::vector<std::pair<LayerId, LayerId>> rowsBefore = rows();
 
     std::vector<LayerNode> moved;
     moved.reserve(parts.size());
@@ -243,10 +248,7 @@ EditResult<> moveLayers(DocumentState& s, const std::vector<LayerId>& ids, Layer
     for (std::size_t i = 0; i < moved.size(); ++i)
         s.layers.insert(std::move(moved[i]), parent, index + static_cast<int>(i));
 
-    std::vector<LayerId> orderAfter;
-    for (const LayerNode* node : s.layers.displayOrder())
-        orderAfter.push_back(node->props.id);
-    if (orderAfter == orderBefore)
+    if (rows() == rowsBefore)
         return Failure::failure(EditError::NoChange);
     return {};
 }

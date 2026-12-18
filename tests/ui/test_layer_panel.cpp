@@ -2385,6 +2385,7 @@ TEST(LayerPanel, DragsIntoFolders) {
     };
     const Case cases[] = {
         {"a layer into an empty folder", &Folders::top, &Folders::empty},
+        {"a layer into the empty folder just above it", &Folders::bottom, &Folders::empty},
         {"a layer into a folder with layers", &Folders::bottom, &Folders::full},
         {"a layer into a nested folder", &Folders::top, &Folders::nested},
         {"a folder into a folder", &Folders::empty, &Folders::full},

@@ -392,6 +392,26 @@ TEST(LayerOps, LoneFolderDeleteKeepsLayer) {
     EXPECT_EQ(doc.layers().root().children.front().props.id, layer);
 }
 
+// "I cannot drag layers into folders": a layer, or a folder, moved into the empty folder just above it keeps its place in the rows from
+// top to bottom, and changes only its folder. That is a move, one undo step, not "Nothing to change".
+TEST(LayerOps, MoveIntoFolderAboveIt) {
+    Document doc(QSize(32, 32), Qt::white);
+    const LayerId layer = doc.currentLayerId();
+    const LayerId folder = doc.addFolder().value();  // above the layer
+    const int steps = doc.undoStack()->count();
+    ASSERT_TRUE(doc.moveLayers({layer}, folder, 0)) << "a layer into the folder above it";
+    EXPECT_EQ(doc.layers().parentOf(layer)->props.id, folder);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    doc.undoStack()->undo();
+    EXPECT_EQ(doc.layers().parentOf(layer), &doc.layers().root()) << "undone";
+
+    doc.setCurrentLayer(folder);
+    const LayerId upper = doc.addFolder().value();  // above the first folder
+    ASSERT_TRUE(doc.moveLayers({folder}, upper, 0)) << "a folder into the folder above it";
+    EXPECT_EQ(doc.layers().parentOf(folder)->props.id, upper);
+    EXPECT_EQ(doc.moveLayers({folder}, upper, 0).error(), EditError::NoChange) << "already there";
+}
+
 // Every other folder delete stays as it was: a folder with something beside it goes with what it holds, and a lone folder holding
 // two layers, or a folder, is still refused for leaving no layer.
 TEST(LayerOps, OtherFolderDeletesUnchanged) {
