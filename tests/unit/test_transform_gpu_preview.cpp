@@ -242,6 +242,24 @@ TEST(TransformSessionGpuPreview, FadedTrackFloatsFaded) {
     EXPECT_EQ(f.above.pixelColor(210, 30), QColor(Qt::blue));
     EXPECT_EQ(f.below.pixelColor(210, 30), QColor(Qt::white));
 }
+// A Move dragged on the GPU and dropped never writes the canvas picture it took at the start, so it never copies it, and at the
+// drop the document recomposites its own picture in place.
+TEST(TransformSessionGpuPreview, DropRecompositesInPlace) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const uchar* pixels = doc.layersDisplayImage().constBits();
+    auto s = TransformSession::beginMove(doc, doc.currentLayerId(), MarqueeOptions{}).value();
+    EXPECT_EQ(s->image().constBits(), pixels) << "the session shares the document's picture";
+    s->setGpuPreview(true);
+    dragInSteps(*s, H::Inside, {120, 80}, {150, 95}, 5);
+    s->endDrag();
+    ASSERT_TRUE(s->commit());
+    const QImage& after = doc.layersDisplayImage();
+    EXPECT_EQ(after.constBits(), pixels);
+    EXPECT_EQ(after.pixelColor(145, 90), QColor(Qt::red)) << "moved";
+    EXPECT_EQ(after.pixelColor(110, 70), QColor(Qt::white));
+}
+
 
 // The GPU draws the lifted pixels, and what lies above them, without the masks of the folders they are in. So a layer moved in a
 // folder whose mask is on drags on the CPU's preview, which keeps the folder's mask on it, at every depth.

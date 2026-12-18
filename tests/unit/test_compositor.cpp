@@ -205,6 +205,30 @@ TEST(Projection, AnAreaBringsOnlyItsTilesUpToDate) {
     EXPECT_EQ(kept.image(s), fresh.image(s));
 }
 
+// A picture assigned stays shared until one side writes. The projection's first recomposite then copies it, and leaves the picture it
+// was given as it was; what it shows is what a fresh projection shows.
+TEST(Projection, AssignSharesUntilWritten) {
+    const QSize size(300, 200);
+    const CanvasBackground paper = CanvasBackground::fromPaper(Qt::white);
+    LayerStack s(size);
+    const LayerId layer = addFilled(s, QColor(0, 0, 255));
+    Projection given(size, paper);
+    const QImage picture = given.image(s);
+    const QImage before = picture.copy();
+    Projection kept(size, paper);
+    kept.assign(picture);
+    EXPECT_EQ(kept.image(s).constBits(), picture.constBits()) << "shared, not copied";
+    QImage red(50, 40, QImage::Format_ARGB32);
+    red.fill(QColor(255, 0, 0));
+    const QPoint at(100, 70);
+    s.find(layer)->pixels.writeImage(red, at);
+    kept.invalidate(QRect(at, red.size()));
+    EXPECT_NE(kept.image(s).constBits(), picture.constBits()) << "copied when written";
+    EXPECT_EQ(picture, before);
+    Projection fresh(size, paper);
+    EXPECT_EQ(kept.image(s), fresh.image(s));
+}
+
 // A projection keeps each zoomed-out level it was asked for: coming back to one, or bringing it up to date a band at a time, it shows
 // what a fresh one does.
 TEST(Projection, ReturningLevelMatchesFresh) {
