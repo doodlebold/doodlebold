@@ -908,6 +908,10 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     m_view->setRootIsDecorated(false);
     m_view->setIndentation(0);
     m_view->setUniformRowHeights(true);
+    // Folders open and close at once ("No fold animation"). Qt animates them from the style's hint, and after every change to the layers
+    // the list opens its folders again (restoreExpansion): a mouse press while that ran was taken as a selection drag, so the layer
+    // dragged from it went nowhere.
+    m_view->setAnimated(false);
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_view->selectFromLayer = [this](LayerId id, Qt::KeyboardModifiers mods, bool mask) { selectionFromLayer(id, mods, mask); };

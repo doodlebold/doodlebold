@@ -2421,11 +2421,16 @@ TEST(LayerPanel, DragsIntoFolders) {
             }
 }
 
+namespace {
+
+// ms: longer than Qt's folding animation (the style's SH_Widget_Animation_Duration, 100 ms), as a hand's next press would be.
+constexpr int kFoldSettleMs = 300;
+
+}
+
 // The line under an open folder's row is also the line over its top layer: a row dropped there lands inside the folder, at its top,
 // with the mouse and the pen, at the top level and nested. Under a folded folder's row, it lands below the folder, as the line shows.
 TEST(LayerPanel, DropUnderOpenFolderGoesIn) {
-    // ms: longer than the list's folding animation (the style's SH_Widget_Animation_Duration, 100 ms), as a hand's next press would be.
-    constexpr int kFoldSettleMs = 300;
     for (const bool withPen : {false, true})
         for (const bool folded : {false, true})
             for (const LayerId Folders::* into : {&Folders::full, &Folders::nested}) {
@@ -2476,4 +2481,52 @@ TEST(LayerPanel, DropUnderOpenFolderGoesIn) {
     EXPECT_EQ(refusals, 0);
     EXPECT_EQ(f.parentOf(f.full), kNoLayer);
     EXPECT_EQ(f.doc.layer(f.full)->children.size(), 2u);
+}
+
+// After any change to the layers the list opens its folders again; animated, a mouse press while they opened was taken as a selection
+// drag, and the layer dragged from it went nowhere. Folders now open and close at once ("No fold animation"), so a drag straight after
+// a change, or straight after folding a folder, lands.
+TEST(LayerPanel, DragRightAfterAChangeLands) {
+    for (const bool withFold : {false, true}) {
+        Folders f;
+        LayerPanel panel;
+        panel.resize(test::px(320), test::px(600));
+        panel.setDocument(&f.doc);
+        panel.show();
+        QCoreApplication::processEvents();
+        ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+        ASSERT_TRUE(list.view && list.model);
+        const char* first = withFold ? "into a folded folder" : "into an open folder";
+        if (withFold) {
+            list.view->collapse(list.model->indexOf(f.full));
+            wait(kFoldSettleMs);
+        }
+        f.doc.setCurrentLayer(f.top);
+        QCoreApplication::processEvents();
+        list.drag(list.onRow(f.top), list.onRow(f.full), false);
+        ASSERT_EQ(f.parentOf(f.top), f.full) << first << ": the first drag, a change to the layers";
+
+        f.doc.setCurrentLayer(f.bottom);
+        list.drag(list.onRow(f.bottom), list.onRow(f.full), false);
+        EXPECT_EQ(f.parentOf(f.bottom), f.full) << "dragged straight after a drop " << first;
+    }
+
+    // Straight after folding a folder by its arrow.
+    Folders f;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&f.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    f.doc.setCurrentLayer(f.top);
+    QCoreApplication::processEvents();
+    const QRect box = list.view->visualRect(list.model->indexOf(f.nested)).adjusted(test::px(16), 0, 0, 0);
+    const QPoint arrow(box.left() + test::px(4) + test::px(16) + test::px(8) + test::px(6), box.center().y());
+    list.mouse(QEvent::MouseButtonPress, arrow);
+    list.mouse(QEvent::MouseButtonRelease, arrow);
+    ASSERT_FALSE(list.view->isExpanded(list.model->indexOf(f.nested)));
+    list.drag(list.onRow(f.top), list.onRow(f.empty), false);
+    EXPECT_EQ(f.parentOf(f.top), f.empty) << "dragged straight after folding a folder";
 }
