@@ -2192,6 +2192,55 @@ TEST(LayerPanel, NestedRowBoxesTakeClicks) {
     EXPECT_FALSE(list.view->isExpanded(list.model->indexOf(folder))) << "the arrow folds the folder";
 }
 
+// "Clicking a mask creates a red bounding box which is fine, but its popping out of the layer border. It should instead stay inside of
+// it." The red frame round the mask being painted is drawn inside the mask's square, its outer edge on the square's edge and as thick
+// as kBorderStrong, so it never passes the row's chosen fill, at the top level, two folders deep or deeper (the list scrolled
+// sideways). A square document's mask fills its square, so the frame would otherwise stand past the fill's top and bottom.
+TEST(LayerPanel, MaskFrameStaysInItsSquare) {
+    test::applyTheme();
+    const QColor maskGrey(77, 77, 77);  // a mask value no theme colour has, so the square is found by it
+    for (const int levels : {0, 2, 3}) {  // the top level, the deepest that fits the list, and one that scrolls it
+        SCOPED_TRACE(levels);
+        Document doc{QSize(64, 64), Qt::white};
+        LayerId layer = kNoLayer;
+        for (int d = 0; d <= levels; ++d) {  // a folder in a folder, `levels` deep, with the layer in the deepest
+            const LayerId id = d < levels ? doc.addFolder().value() : doc.addLayer().value();
+            if (layer)
+                Sample::must(doc.moveLayer(id, layer, 0));
+            layer = id;
+        }
+        doc.setCurrentLayer(layer);
+        Sample::must(doc.addLayerMask(layer));
+        Sample::must(doc.fillLayer(layer, maskGrey));  // on the mask, its target
+        NestedPanel list(doc);
+        ASSERT_TRUE(list.view && list.model);
+        ASSERT_EQ(depthOf(*list.model, layer), levels);
+        ASSERT_TRUE(doc.maskTarget());
+        const QImage framed = list.shot();
+        EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(framed), QStringLiteral("layer_mask_frame_%1_deep").arg(levels)));
+        doc.setMaskTarget(false);
+        QCoreApplication::processEvents();
+        const QImage unframed = list.shot();
+
+        const QRect row = list.view->visualRect(list.model->indexOf(layer)) & unframed.rect();
+        QRect square, frame;
+        for (int y = row.top(); y <= row.bottom(); ++y)
+            for (int x = row.left(); x <= row.right(); ++x) {
+                square |= unframed.pixelColor(x, y) == maskGrey ? QRect(x, y, 1, 1) : QRect();
+                frame |= framed.pixel(x, y) != unframed.pixel(x, y) ? QRect(x, y, 1, 1) : QRect();
+            }
+        ASSERT_EQ(square.size(), QSize(LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize)) << "the mask fills its square";
+        EXPECT_EQ(frame, square) << "the frame's outer edge lies on the square's edge, never past it";
+        const QRect fill = list.box(layer).adjusted(1, 1, -1, -1);  // the chosen fill, inset as it is drawn
+        EXPECT_TRUE(fill.contains(frame)) << "the frame stays inside the row's box";
+        const int width = Theme::kBorderStrong, middle = square.center().y();
+        EXPECT_NE(framed.pixel(square.left() + width - 1, middle), unframed.pixel(square.left() + width - 1, middle))
+            << "the frame is kBorderStrong thick";
+        EXPECT_EQ(framed.pixel(square.left() + width, middle), unframed.pixel(square.left() + width, middle))
+            << "and no thicker";
+    }
+}
+
 // "If a parent folder is hidden, children dont show as faded on the tree": every row inside a hidden folder, at any depth, draws at
 // 15 % as a hidden row does, while its own check boxes stay whole and show its own visibility.
 TEST(LayerPanel, HiddenFolderFadesItsRows) {

@@ -346,9 +346,14 @@ private:
         img.moveCenter(r.mask.center());
         p->drawImage(img.topLeft(), image);
         if (target) {  // no frame otherwise, as the layer's thumbnail has none
+            // Inside the square, its outer edge on the square's edge, so it never stands past the row's fill: asked for as "its popping
+            // out of the layer border. It should instead stay inside of it".
+            const double half = Theme::kBorderStrong / 2.0;  // the frame is crisp with its middle half its width inside
+            p->setRenderHint(QPainter::Antialiasing);
             p->setBrush(Qt::NoBrush);
             p->setPen(QPen(QColor::fromRgba(Theme::kMaskFrame), Theme::kBorderStrong));
-            p->drawRect(img.adjusted(-1, -1, 0, 0));
+            p->drawRect(QRectF(r.mask).adjusted(half, half, -half, -half));
+            p->setRenderHint(QPainter::Antialiasing, false);
         }
     }
 
