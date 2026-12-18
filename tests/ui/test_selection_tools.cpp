@@ -23,7 +23,9 @@
 #include <QElapsedTimer>
 #include <QMenu>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLayout>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointingDevice>
@@ -242,6 +244,157 @@ TEST_F(SelectionToolsTest, FontRowsShowTheirFont) {
         QCoreApplication::processEvents();
         EXPECT_TRUE(hasItsFont(last));
     }
+}
+
+namespace {
+
+// The Text tool's page shown, with its font list and the field that searches it.
+struct FontsPage {
+    ToolBox tools;
+    ToolPanel panel{&tools};
+    QListWidget* fonts = nullptr;
+    QLineEdit* search = nullptr;
+    QWidget* noMatch = nullptr;
+
+    FontsPage() {
+        panel.resize(320, 760);
+        panel.show();
+        tools.setFixedTool(FixedTool::Text);
+        QCoreApplication::processEvents();
+        fonts = panel.fixedPanels()->findChild<QListWidget*>(QStringLiteral("textFonts"));
+        search = panel.fixedPanels()->findChild<QLineEdit*>(QStringLiteral("textFontSearch"));
+        noMatch = panel.fixedPanels()->findChild<QWidget*>(QStringLiteral("textFontsNoMatch"));
+    }
+    void type(const QString& text) {
+        search->setText(text);
+        QCoreApplication::processEvents();
+    }
+    bool hasItsFont(int row) const {
+        const QVariant font = fonts->item(row)->data(Qt::FontRole);
+        return !font.isNull() && font.value<QFont>().family() == fonts->item(row)->text();
+    }
+    // The last font's name in the other case, so it matches only by ignoring case: a font out of view as the page opens.
+    QString lastNameOtherCase() const {
+        const QString name = fonts->item(fonts->count() - 1)->text();
+        return name.toUpper() != name ? name.toUpper() : name.toLower();
+    }
+};
+
+}
+
+// Typing in the search field keeps only the fonts whose names hold the text, ignoring case. The rows that come into view get their
+// fonts, as they do scrolling; the rows hidden keep theirs waiting.
+TEST_F(SelectionToolsTest, FontSearchKeepsMatches) {
+    FontsPage page;
+    ASSERT_TRUE(page.fonts && page.search);
+    EXPECT_EQ(page.search->placeholderText(), QStringLiteral("Search fonts"));
+    EXPECT_TRUE(page.search->isClearButtonEnabled());
+    const int last = page.fonts->count() - 1;
+    const QModelIndex inView = page.fonts->indexAt(page.fonts->viewport()->rect().bottomLeft());
+    if (!inView.isValid() || inView.row() + 1 >= last)
+        GTEST_SKIP() << "too few fonts to fill the list";
+    std::vector<int> waiting;  // the rows not yet in their fonts
+    for (int row = 0; row < page.fonts->count(); ++row)
+        if (!page.hasItsFont(row))
+            waiting.push_back(row);
+    ASSERT_FALSE(page.hasItsFont(last));
+    const QString wanted = page.lastNameOtherCase();
+    page.type(wanted);
+    int shown = 0;
+    for (int row = 0; row < page.fonts->count(); ++row) {
+        const bool matches = page.fonts->item(row)->text().contains(wanted, Qt::CaseInsensitive);
+        EXPECT_EQ(page.fonts->item(row)->isHidden(), !matches) << page.fonts->item(row)->text().toStdString();
+        shown += matches;
+    }
+    EXPECT_GE(shown, 1);
+    EXPECT_TRUE(page.hasItsFont(last)) << "the matching row, now in view, in its own font";
+    for (const int row : waiting)
+        if (page.fonts->item(row)->isHidden()) {
+            EXPECT_FALSE(page.hasItsFont(row)) << "a hidden row's font still waits: " << page.fonts->item(row)->text().toStdString();
+        }
+    EXPECT_FALSE(page.noMatch->isVisibleTo(page.fonts));
+}
+
+// With more matches than the list shows, so it keeps its scroll bar and its size: the rows that slide up into view still get their
+// fonts.
+TEST_F(SelectionToolsTest, SearchedRowsInViewGetFonts) {
+    FontsPage page;
+    ASSERT_TRUE(page.fonts && page.search);
+    const QModelIndex inView = page.fonts->indexAt(page.fonts->viewport()->rect().bottomLeft());
+    if (!inView.isValid())
+        GTEST_SKIP() << "too few fonts to fill the list";
+    // A letter that hides a row in view and still matches more fonts than the list shows twice over.
+    const auto matching = [&](QChar letter) {
+        int count = 0;
+        bool hidesOneInView = false;
+        for (int row = 0; row < page.fonts->count(); ++row) {
+            const bool matches = page.fonts->item(row)->text().contains(letter, Qt::CaseInsensitive);
+            count += matches;
+            hidesOneInView = hidesOneInView || (!matches && row <= inView.row());
+        }
+        return hidesOneInView ? count : 0;
+    };
+    QString letter;
+    for (char c = 'a'; c <= 'z' && letter.isEmpty(); ++c)
+        if (matching(QChar::fromLatin1(c)) > 2 * (inView.row() + 1))
+            letter = QChar::fromLatin1(c);
+    if (letter.isEmpty())
+        GTEST_SKIP() << "no letter matches enough fonts here";
+    page.type(letter);
+    int shown = 0;
+    for (int row = 0; row < page.fonts->count(); ++row) {
+        const QRect at = page.fonts->visualItemRect(page.fonts->item(row));
+        if (page.fonts->item(row)->isHidden() || !at.intersects(page.fonts->viewport()->rect()))
+            continue;
+        ++shown;
+        EXPECT_TRUE(page.hasItsFont(row)) << page.fonts->item(row)->text().toStdString();
+    }
+    EXPECT_GT(shown, 0);
+}
+
+// With no font's name holding the text, the list says so in muted text.
+TEST_F(SelectionToolsTest, FontSearchSaysNoneMatch) {
+    FontsPage page;
+    ASSERT_TRUE(page.fonts && page.search && page.noMatch);
+    EXPECT_FALSE(page.noMatch->isVisibleTo(page.fonts));
+    page.type(QStringLiteral("no font is called this"));
+    for (int row = 0; row < page.fonts->count(); ++row)
+        EXPECT_TRUE(page.fonts->item(row)->isHidden()) << page.fonts->item(row)->text().toStdString();
+    EXPECT_TRUE(page.noMatch->isVisibleTo(page.fonts));
+    auto* label = qobject_cast<QLabel*>(page.noMatch);
+    ASSERT_TRUE(label);
+    EXPECT_EQ(label->text(), QStringLiteral("No fonts match"));
+    EXPECT_EQ(label->palette().color(label->foregroundRole()), Theme::color(Theme::Token::TextMuted));
+}
+
+// Clearing the field shows every font again, and the "No fonts match" line goes.
+TEST_F(SelectionToolsTest, ClearingFontSearchShowsAll) {
+    FontsPage page;
+    ASSERT_TRUE(page.fonts && page.search && page.noMatch);
+    page.type(QStringLiteral("no font is called this"));
+    page.type(QString());
+    for (int row = 0; row < page.fonts->count(); ++row)
+        EXPECT_FALSE(page.fonts->item(row)->isHidden()) << page.fonts->item(row)->text().toStdString();
+    EXPECT_FALSE(page.noMatch->isVisibleTo(page.fonts));
+}
+
+// The chosen font stays chosen while the search hides it, and after: searching chooses nothing.
+TEST_F(SelectionToolsTest, FontSearchKeepsChosenFont) {
+    FontsPage page;
+    ASSERT_TRUE(page.fonts && page.search);
+    if (page.fonts->count() < 2)
+        GTEST_SKIP() << "needs two fonts";
+    QListWidgetItem* item = page.fonts->item(1);  // not the first, which the list starts on
+    page.fonts->setCurrentItem(item);
+    const QString chosen = item->text();
+    ASSERT_EQ(page.tools.fixedOptions().text.font, chosen);
+    page.type(page.lastNameOtherCase());
+    EXPECT_TRUE(item->isHidden() || chosen.contains(page.search->text(), Qt::CaseInsensitive));
+    EXPECT_EQ(page.fonts->currentItem(), item);
+    EXPECT_EQ(page.tools.fixedOptions().text.font, chosen);
+    page.type(QString());
+    EXPECT_EQ(page.fonts->currentItem(), item);
+    EXPECT_EQ(page.tools.fixedOptions().text.font, chosen);
 }
 
 TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
