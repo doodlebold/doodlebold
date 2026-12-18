@@ -933,7 +933,9 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
         m_doc->setMaskTarget(mask);
     };
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // Shown only while there is a sideways range, more than kFittedDepth folders deep (LayerTreeView::updateGeometries): asked for as
+    // "no horizontal scrollbar at the bottom of the layer panel" when there are more than 2 nested layers.
+    m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_view->setMouseTracking(true);
     m_view->setDragEnabled(true);
     m_view->setAcceptDrops(true);

@@ -2646,3 +2646,30 @@ TEST(LayerPanel, PenDragSelectsOnlyItsRow) {
         EXPECT_EQ(f.doc.undoStack()->count(), 1) << how << ": one move";
       }
 }
+
+// "When theres more than 2 nested layers, no horizontal scrollbar at the bottom of the layer panel": the list shows its sideways scroll
+// bar at its bottom while it has a sideways range, more than two folders deep, and none otherwise. Shift and the wheel still scroll it.
+TEST(LayerPanel, SidewaysBarOnlyWhenDeep) {
+    test::applyTheme();
+    {
+        Nested n(2);
+        NestedPanel panel(n.doc);
+        ASSERT_TRUE(panel.view && panel.model);
+        EXPECT_FALSE(panel.view->horizontalScrollBar()->isVisible()) << "two folders deep";
+    }
+    Nested n(4);
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    ASSERT_TRUE(sideways->isVisible()) << "four folders deep";
+    const QRect bar(sideways->mapTo(panel.view, QPoint()), sideways->size());
+    EXPECT_GE(bar.top(), panel.viewport()->geometry().bottom()) << "under the rows";
+    EXPECT_EQ(sideways->width(), panel.viewport()->width()) << "across the list";
+    EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_sideways_bar")));
+    wheelDown(panel.viewport(), panel.viewport()->rect().center(), Qt::ShiftModifier);
+    EXPECT_GT(sideways->value(), 0) << "Shift and the wheel";
+
+    panel.view->collapse(panel.model->indexOf(n.rows[1]));
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(sideways->isVisible()) << "folded to two deep";
+}
