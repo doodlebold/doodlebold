@@ -349,20 +349,36 @@ private:
         const QImage image = qvariant_cast<QImage>(index.data(LayerTreeModel::MaskThumbRole));
         if (image.isNull())
             return;
-        p->fillRect(r.mask, Theme::color(Token::Base));  // as the layer's thumbnail (drawThumbnail)
+        const QRectF square = onWholeDevicePixels(*p, r.mask);
+        p->fillRect(square, Theme::color(Token::Base));  // as the layer's thumbnail (drawThumbnail)
         QRect img(QPoint(), image.size());
         img.moveCenter(r.mask.center());
+        p->save();
+        p->setClipRect(square, Qt::IntersectClip);
         p->drawImage(img.topLeft(), image);
+        p->restore();
         if (index.data(LayerTreeModel::MaskTargetRole).toBool()) {  // no frame otherwise, as the layer's thumbnail has none
             // Inside the square, its outer edge on the square's edge, so it never stands past the row's fill: asked for as "its popping
-            // out of the layer border. It should instead stay inside of it".
+            // out of the layer border. It should instead stay inside of it". Mitred, so its corners are whole: the default bevel left
+            // each outer corner pixel half the mask's.
             const double half = Theme::kBorderStrong / 2.0;  // the frame is crisp with its middle half its width inside
             p->setRenderHint(QPainter::Antialiasing);
             p->setBrush(Qt::NoBrush);
-            p->setPen(QPen(QColor::fromRgba(Theme::kMaskFrame), Theme::kBorderStrong));
-            p->drawRect(QRectF(r.mask).adjusted(half, half, -half, -half));
+            p->setPen(QPen(QColor::fromRgba(Theme::kMaskFrame), Theme::kBorderStrong, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+            p->drawRect(square.adjusted(half, half, -half, -half));
             p->setRenderHint(QPainter::Antialiasing, false);
         }
+    }
+
+    // The part of `square` on whole device pixels. On a screen scaled part way (125 %) the square's edges fall inside device pixels,
+    // which the fill and the picture cover whole and the smoothed frame only in part, so the mask showed past the frame: "some white
+    // bleeding through the mask on the preview". The fill, the picture and the frame's outer edge all keep to this.
+    static QRectF onWholeDevicePixels(const QPainter& p, const QRect& square) {
+        const QTransform& toDevice = p.deviceTransform();
+        const QRectF device = toDevice.mapRect(QRectF(square));
+        const QRectF whole(QPointF(std::ceil(device.left()), std::ceil(device.top())),
+                           QPointF(std::floor(device.right()), std::floor(device.bottom())));
+        return toDevice.inverted().mapRect(whole);
     }
 
     static void drawTexts(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index, const QRect& area, bool onSelected) {
