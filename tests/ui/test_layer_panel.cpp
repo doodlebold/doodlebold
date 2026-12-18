@@ -26,6 +26,7 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QUndoStack>
+#include <QWindow>
 
 #include <functional>
 #include <memory>
@@ -2092,12 +2093,13 @@ struct NestedPanel {
         model = panel.findChild<LayerTreeModel*>();
     }
     QWidget* viewport() const { return view->viewport(); }
-    // The row's box: the list's row, moved in by 16 px for each folder it is inside, as wide as the list less 16 px a level, two
-    // levels at most: deeper rows keep a two-deep row's width.
+    // The row's box: the list's row, moved in by 16 px for each folder it is inside. Up to two folders deep shown, as wide as the list
+    // less that; deeper, while the list scrolls sideways, every row as wide as the list.
     QRect box(LayerId id) const {
         const int depth = depthOf(*model, id);
         const QRect row = view->visualRect(model->indexOf(id));
-        return {row.left() + depth * test::px(16), row.top(), viewport()->width() - std::min(depth, 2) * test::px(16), row.height()};
+        const bool scrolls = view->horizontalScrollBar()->maximum() > 0;
+        return {row.left() + depth * test::px(16), row.top(), viewport()->width() - (scrolls ? 0 : depth * test::px(16)), row.height()};
     }
     QImage shot() const {
         hoverAt(viewport(), QPoint(viewport()->width() / 2, viewport()->height() - 1));  // below the rows: nothing hovered
@@ -2256,19 +2258,31 @@ TEST(LayerPanel, NoSidewaysRangeAtDepthTwo) {
     EXPECT_EQ(sideways->value(), 0);
 }
 
-// "The layer view can be scrolled to the right and left if there are more than 2 nested folders on the tree": a row deeper than two
-// folders keeps a two-deep row's width and moves on in past the list's edge, and the list scrolls sideways as far as the deepest row
-// shown needs. Folding the deep rows away takes the range back and returns the list to its left.
+// "The layer view can be scrolled to the right and left if there are more than 2 nested folders on the tree", and then "the layer
+// cards can have their normal width, no need to squeeze them": while a row more than two folders deep is shown, every row is as wide
+// as the list, moved in 16 px a level, and the list scrolls sideways as far as the deepest row shown needs. Folding the deep rows
+// away takes the range back, the rows fit the list again, and the list returns to its left.
 TEST(LayerPanel, DeepRowsWidenTheList) {
     Nested n(4);
     NestedPanel panel(n.doc);
     ASSERT_TRUE(panel.view && panel.model);
     QScrollBar* sideways = panel.view->horizontalScrollBar();
-    EXPECT_EQ(sideways->maximum(), 2 * test::px(16)) << "two levels past the second";
-    const int width = panel.box(n.rows[2]).width();
-    EXPECT_EQ(width, panel.viewport()->width() - 2 * test::px(16));
-    for (int d = 3; d < static_cast<int>(n.rows.size()); ++d)
-        EXPECT_EQ(panel.box(n.rows[d]).width(), width) << "depth " << d << " is as wide as depth 2";
+    EXPECT_EQ(sideways->maximum(), 4 * test::px(16)) << "the deepest row's indent";
+    // Each row's right edge, read off the chosen row's fill: as wide as the list, wherever it starts.
+    const QColor selected = Theme::color(Theme::Token::Selected);
+    for (int d = 0; d < static_cast<int>(n.rows.size()); ++d) {
+        n.doc.setCurrentLayer(n.rows[d]);
+        sideways->setValue(d * test::px(16));  // the row's left edge at the list's
+        QCoreApplication::processEvents();
+        const QImage shot = panel.shot();
+        const QRect row = panel.view->visualRect(panel.model->indexOf(n.rows[d]));
+        ASSERT_EQ(row.left() + d * test::px(16), 0) << "depth " << d;
+        EXPECT_EQ(shot.pixelColor(panel.viewport()->width() - 2, row.center().y()), selected) << "depth " << d << ", to the list's edge";
+        EXPECT_EQ(shot.pixelColor(1, row.center().y()), selected) << "depth " << d << ", from its own left";
+    }
+    sideways->setValue(0);
+    n.doc.setCurrentLayer(n.bottom);
+    QCoreApplication::processEvents();
     EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_deep_at_left")));
 
     sideways->setValue(sideways->maximum());
@@ -2276,12 +2290,13 @@ TEST(LayerPanel, DeepRowsWidenTheList) {
     EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_deep_scrolled")));
     panel.view->collapse(panel.model->indexOf(n.rows[3]));
     QCoreApplication::processEvents();
-    EXPECT_EQ(sideways->maximum(), test::px(16)) << "three deep shown at most";
+    EXPECT_EQ(sideways->maximum(), 3 * test::px(16)) << "three deep shown at most";
     panel.view->collapse(panel.model->indexOf(n.rows[1]));
     QCoreApplication::processEvents();
     EXPECT_EQ(sideways->maximum(), 0) << "folded to two deep";
     EXPECT_EQ(sideways->value(), 0) << "back at the left";
     EXPECT_EQ(panel.view->visualRect(panel.model->indexOf(n.rows[0])).left(), 0);
+    EXPECT_EQ(panel.box(n.rows[1]).right(), panel.viewport()->width() - 1) << "the rows fit the list again";
 }
 
 // "Its a feature that must be implemented via shift and wheel": Shift and the wheel scroll the list sideways, the wheel alone scrolls
@@ -2530,4 +2545,145 @@ TEST(LayerPanel, DragRightAfterAChangeLands) {
     ASSERT_FALSE(list.view->isExpanded(list.model->indexOf(f.nested)));
     list.drag(list.onRow(f.top), list.onRow(f.empty), false);
     EXPECT_EQ(f.parentOf(f.top), f.empty) << "dragged straight after folding a folder";
+}
+
+namespace {
+
+// The pen as the window system hands it to the app: each tablet event goes to the panel's window, which finds the widget under it (and
+// keeps it for the stroke). Its mouse events come one of two ways:
+// - Qt's own: made from a tablet event no widget accepted (QGuiApplication, when the platform says it makes none itself);
+// - the platform's: one for every tablet event, whatever the app did with it, `lag` events behind (Qt's default is that the platform
+//   makes them, and the pen clicks widgets on Wayland).
+// Points are in the list's viewport.
+struct WindowPen {
+    static constexpr int kQtMakesMouse = -1;
+    QTreeView* view;
+    int lag = kQtMakesMouse;
+    QPointingDevice stylus{QStringLiteral("window test pen"),
+                           2,
+                           QInputDevice::DeviceType::Stylus,
+                           QPointingDevice::PointerType::Pen,
+                           QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                           1,
+                           3};
+    std::vector<std::pair<QEvent::Type, QPoint>> waiting;  // the platform's mouse events not yet sent
+
+    void mouse(QEvent::Type type, const QPoint& at) {
+        const QPointF local = view->viewport()->mapTo(view->window(), QPointF(at));
+        const QPointF global = view->viewport()->mapToGlobal(QPointF(at));
+        const bool up = type == QEvent::MouseButtonRelease;
+        QMouseEvent event(type, local, local, global, Qt::LeftButton, up ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier,
+                          Qt::MouseEventSynthesizedByQt, &stylus);
+        QCoreApplication::sendEvent(view->window()->windowHandle(), &event);
+    }
+    static QEvent::Type mouseTypeOf(QEvent::Type tablet) {
+        return tablet == QEvent::TabletPress ? QEvent::MouseButtonPress : tablet == QEvent::TabletRelease ? QEvent::MouseButtonRelease
+                                                                                                           : QEvent::MouseMove;
+    }
+    void send(QEvent::Type type, const QPoint& at) {
+        const QPointF local = view->viewport()->mapTo(view->window(), QPointF(at));
+        const QPointF global = view->viewport()->mapToGlobal(QPointF(at));
+        const bool up = type == QEvent::TabletRelease;
+        QTabletEvent tablet(type, &stylus, local, global, up ? 0.0 : 0.6, 0, 0, 0, 0, 0, Qt::NoModifier, Qt::LeftButton,
+                            up ? Qt::NoButton : Qt::LeftButton);
+        tablet.setAccepted(false);
+        QCoreApplication::sendEvent(view->window()->windowHandle(), &tablet);
+        if (lag == kQtMakesMouse) {
+            if (!tablet.isAccepted())
+                mouse(mouseTypeOf(type), at);
+            return;
+        }
+        waiting.emplace_back(mouseTypeOf(type), at);
+        while (static_cast<int>(waiting.size()) > lag) {
+            mouse(waiting.front().first, waiting.front().second);
+            waiting.erase(waiting.begin());
+        }
+    }
+    // From one point to another in small steps, as a hand moves, calling `during` after each step.
+    void drag(const QPoint& from, const QPoint& to, const std::function<void()>& during = {}) {
+        const int steps = 16;
+        send(QEvent::TabletPress, from);
+        for (int i = 1; i <= steps; ++i) {
+            send(QEvent::TabletMove, from + (to - from) * i / steps);
+            if (during)
+                during();
+        }
+        send(QEvent::TabletRelease, to);
+        for (const auto& [type, at] : waiting) {  // the platform's late mouse events, after the pen has left the tablet
+            mouse(type, at);
+            if (during)
+                during();
+        }
+        waiting.clear();
+        QCoreApplication::processEvents();
+    }
+};
+
+}
+
+// "When dragging a layer over other layers with the pen, it selects them. Same with folders": a pen drag moves its row as the mouse's
+// does, the rows it passes over never joining the selection, for a layer, a folder and a nested row.
+TEST(LayerPanel, PenDragSelectsOnlyItsRow) {
+    struct Case {
+        const char* what;
+        LayerId Folders::* moved;
+        bool down;  // dragged down past the bottom row, or up past the top one
+    };
+    const Case cases[] = {{"a layer", &Folders::top, true}, {"a folder", &Folders::empty, false}, {"a nested layer", &Folders::deep, false}};
+    for (const Case& c : cases)
+      for (const int lag : {WindowPen::kQtMakesMouse, 0, 1, 3, 8}) {
+        Folders f;
+        LayerPanel panel;
+        panel.resize(test::px(320), test::px(600));
+        panel.setDocument(&f.doc);
+        panel.show();
+        QCoreApplication::processEvents();
+        auto* view = child<QTreeView>(panel, "layerTree");
+        auto* model = panel.findChild<LayerTreeModel*>();
+        ASSERT_TRUE(view && model);
+        const LayerId moved = f.*c.moved;
+        f.doc.setCurrentLayer(moved);
+        QCoreApplication::processEvents();
+        ListDrag rows{view, model};
+        const QPoint from = rows.onRow(moved);
+        const QPoint to = c.down ? QPoint(from.x(), view->visualRect(model->indexOf(f.bottom)).bottom() - 1) : rows.topEdgeOf(f.top);
+        int widest = 0;
+        WindowPen pen{view, lag};
+        pen.drag(from, to, [&] { widest = std::max(widest, static_cast<int>(view->selectionModel()->selectedRows().size())); });
+        const std::string how = std::string(c.what) + (lag == WindowPen::kQtMakesMouse ? ", Qt's mouse" : ", the platform's mouse " +
+                                                                                                      std::to_string(lag) + " behind");
+        EXPECT_EQ(widest, 1) << how << ": rows joined the selection while dragged over";
+        EXPECT_EQ(panel.selectedLayers(), std::vector<LayerId>{moved}) << how;
+        EXPECT_EQ(f.parentOf(moved), kNoLayer) << how << ": landed at the top level";
+        const auto& top = f.doc.layers().root().children;
+        EXPECT_EQ((c.down ? top.front() : top.back()).props.id, moved) << how << (c.down ? ": at the bottom" : ": at the top");
+        EXPECT_EQ(f.doc.undoStack()->count(), 1) << how << ": one move";
+      }
+}
+
+// "When theres more than 2 nested layers, no horizontal scrollbar at the bottom of the layer panel": the list shows its sideways scroll
+// bar at its bottom while it has a sideways range, more than two folders deep, and none otherwise. Shift and the wheel still scroll it.
+TEST(LayerPanel, SidewaysBarOnlyWhenDeep) {
+    test::applyTheme();
+    {
+        Nested n(2);
+        NestedPanel panel(n.doc);
+        ASSERT_TRUE(panel.view && panel.model);
+        EXPECT_FALSE(panel.view->horizontalScrollBar()->isVisible()) << "two folders deep";
+    }
+    Nested n(4);
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    ASSERT_TRUE(sideways->isVisible()) << "four folders deep";
+    const QRect bar(sideways->mapTo(panel.view, QPoint()), sideways->size());
+    EXPECT_GE(bar.top(), panel.viewport()->geometry().bottom()) << "under the rows";
+    EXPECT_EQ(sideways->width(), panel.viewport()->width()) << "across the list";
+    EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_sideways_bar")));
+    wheelDown(panel.viewport(), panel.viewport()->rect().center(), Qt::ShiftModifier);
+    EXPECT_GT(sideways->value(), 0) << "Shift and the wheel";
+
+    panel.view->collapse(panel.model->indexOf(n.rows[1]));
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(sideways->isVisible()) << "folded to two deep";
 }
