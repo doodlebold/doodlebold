@@ -502,6 +502,9 @@ QRect TransformSession::takeDirty() {
 EditResult<> TransformSession::commit() {
     if (isIdentity())
         return EditResult<>::failure(EditError::NoChange);
+    // The session is spent after this, so its picture goes first: the document's own, which it may still share, then has no sharer
+    // left and is recomposited in place, without a copy.
+    m_projection.release();
     if (!m_moved.empty())
         return m_doc.moveLayersExactly(m_selected, m_offset);
     if (m_kind == Kind::Move)

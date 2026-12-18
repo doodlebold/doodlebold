@@ -33,13 +33,20 @@ public:
 
     GLuint belowTexture() const { return m_below; }
     GLuint aboveTexture() const { return m_above; }
+    GLuint sourceTexture() const { return m_source; }
+    // Whether textures get all their levels' room up front (glTexStorage2D), which this context has.
+    bool usesTexStorage() const { return m_texStorage; }
+    // Renderers initialized after this make their textures without glTexStorage2D unless `allowed`, as a context without it does.
+    static void setTexStorageForTesting(bool allowed);
 
     void drawFloating(const QMatrix4x4& docToClip, const transform::Quad& quad, double perspective, transform::Interpolation quality);
 
 private:
-    static GLuint upload(QOpenGLFunctions& gl, const QImage& image);
+    // A texture `size` in size with all its levels, holding `image` at `at` and nothing (transparent) round it.
+    static GLuint upload(QOpenGLFunctions& gl, const QImage& image, bool storage, const QSize& size, const QPoint& at);
 
     bool m_ready = false;
+    bool m_texStorage = false;
     QString m_log;
     std::unique_ptr<QOpenGLShaderProgram> m_program;
     QOpenGLVertexArrayObject m_vao;

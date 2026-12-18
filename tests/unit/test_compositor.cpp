@@ -53,6 +53,25 @@ TEST(Compositor, ClippingLayerOnlyShowsOverItsBase) {
     EXPECT_EQ(out.pixel(50, 10), qRgb(255, 255, 255));
 }
 
+// In a folder, a layer clipped to a base that has no tile somewhere shows nothing there, and where the base has paint shows over
+// it, past an empty layer of the folder and an empty tile of the clipped layer: the buffers made only when a layer has a tile.
+TEST(Compositor, FolderClipsAcrossEmptyTiles) {
+    LayerStack s(QSize(3 * Tile::kSize, Tile::kSize));
+    const LayerId folder = s.insert(s.makeFolder(QStringLiteral("F")), kNoLayer, -1);
+    s.insert(s.makeRaster(QStringLiteral("empty")), folder, -1);
+    LayerNode base = s.makeRaster(QStringLiteral("base"));
+    base.pixels.fill(QRect(0, 0, 2 * Tile::kSize, Tile::kSize), QColor(0, 0, 255));
+    s.insert(std::move(base), folder, -1);
+    LayerNode clip = s.makeRaster(QStringLiteral("clip"));
+    clip.pixels.fill(QRect(Tile::kSize, 0, 2 * Tile::kSize, Tile::kSize), QColor(255, 0, 0));
+    clip.props.clipping = true;
+    s.insert(std::move(clip), folder, -1);
+    const QImage out = render(s);
+    EXPECT_EQ(out.pixel(10, 10), qRgb(0, 0, 255)) << "the base, where the clipped layer has no tile";
+    EXPECT_EQ(out.pixel(Tile::kSize + 10, 10), qRgb(255, 0, 0)) << "the clipped layer over its base";
+    EXPECT_EQ(out.pixel(2 * Tile::kSize + 10, 10), qRgb(255, 255, 255)) << "no base: nothing of the clipped layer";
+}
+
 TEST(Compositor, PassThroughFolderMatchesFlatLayers) {
     LayerStack flat(QSize(8, 8)), folded(QSize(8, 8));
     addFilled(flat, QColor(30, 160, 90));
@@ -201,6 +220,30 @@ TEST(Projection, AnAreaBringsOnlyItsTilesUpToDate) {
     const QRect band(0, 0, size.width(), 64);
     EXPECT_EQ(kept.image(s, band).pixel(10, 10), qRgb(255, 0, 0));
     EXPECT_EQ(kept.image(s, band).pixel(10, 150), blue) << "a tile outside the band waits";
+    Projection fresh(size, paper);
+    EXPECT_EQ(kept.image(s), fresh.image(s));
+}
+
+// A picture assigned stays shared until one side writes. The projection's first recomposite then copies it, and leaves the picture it
+// was given as it was; what it shows is what a fresh projection shows.
+TEST(Projection, AssignSharesUntilWritten) {
+    const QSize size(300, 200);
+    const CanvasBackground paper = CanvasBackground::fromPaper(Qt::white);
+    LayerStack s(size);
+    const LayerId layer = addFilled(s, QColor(0, 0, 255));
+    Projection given(size, paper);
+    const QImage picture = given.image(s);
+    const QImage before = picture.copy();
+    Projection kept(size, paper);
+    kept.assign(picture);
+    EXPECT_EQ(kept.image(s).constBits(), picture.constBits()) << "shared, not copied";
+    QImage red(50, 40, QImage::Format_ARGB32);
+    red.fill(QColor(255, 0, 0));
+    const QPoint at(100, 70);
+    s.find(layer)->pixels.writeImage(red, at);
+    kept.invalidate(QRect(at, red.size()));
+    EXPECT_NE(kept.image(s).constBits(), picture.constBits()) << "copied when written";
+    EXPECT_EQ(picture, before);
     Projection fresh(size, paper);
     EXPECT_EQ(kept.image(s), fresh.image(s));
 }

@@ -24,7 +24,7 @@ public:
     void setBackground(const CanvasBackground& background);
     void invalidate(const QRect& rect);
     // Takes image (the composite of the tree this projection will be asked about) as up to date, so only what is invalidated
-    // afterwards is recomposited.
+    // afterwards is recomposited. The pixels are shared with `image` until either is written.
     void assign(const QImage& image);
     // The image is made on first use, so a projection that is never shown costs no pixels. layers must be the tree the
     // invalidations described. A valid `area` brings only its tiles up to date, so a catch-up can be spread out; the rest wait.

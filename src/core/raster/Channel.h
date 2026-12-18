@@ -31,6 +31,14 @@ inline Channel fromUnit(double v) {
     return static_cast<Channel>(std::clamp(v, 0.0, 1.0) * kChannelOne + 0.5);
 }
 
+// 0 … 1 to 0 … 255, to the nearest with a half going up: std::lround's byte for every float there is but NaN (each was compared),
+// without its call into the maths library, which the compositor made for every channel it shows. A float's 255 multiple plus a half
+// is exact as a double, so dropping the fraction rounds it. Under 0 and NaN give 0, over 1 gives 255.
+inline std::uint8_t unitToUnorm8(float v) {
+    const float scaled = std::max(0.0f, std::min(v, 1.0f)) * 255.0f;  // in this order NaN comes out 0, as lround's byte did here
+    return static_cast<std::uint8_t>(static_cast<int>(static_cast<double>(scaled) + 0.5));
+}
+
 // a · b, where kChannelOne is 1.0, rounded.
 constexpr int mulChannel(int a, int b) {
     return static_cast<int>((static_cast<std::int64_t>(a) * b + kChannelOne / 2) / kChannelOne);

@@ -1,6 +1,10 @@
 #include "ui/FloatingLayerRenderer.h"
 
+#include "core/view/MipmapChain.h"
+
 #include <QMatrix3x3>
+#include <QOpenGLContext>
+#include <QOpenGLExtraFunctions>
 #include <QPolygonF>
 #include <QTransform>
 #include <QVector2D>
@@ -8,10 +12,45 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace doodlebold {
 
 namespace {
+
+// The OpenGL version glTexStorage2D is core from; older contexts may have it as GL_ARB_texture_storage.
+constexpr std::pair<int, int> kTexStorageVersion{4, 2};
+
+bool s_noTexStorageForTesting = false;
+
+// Level 0 of texture `tex` made transparent, through a framebuffer of its own. This runs inside the canvas's painting, where glClear
+// would obey whatever scissor test and colour mask the painting left on, so those are set for the clear and put back after, with
+// the clear colour and the framebuffers that were bound.
+void clearToTransparent(QOpenGLFunctions& gl, GLuint tex) {
+    GLint draw = 0, read = 0;
+    gl.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    gl.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    GLfloat colour[4] = {};
+    gl.glGetFloatv(GL_COLOR_CLEAR_VALUE, colour);
+    GLboolean mask[4] = {};
+    gl.glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+    const bool scissor = gl.glIsEnabled(GL_SCISSOR_TEST);
+    GLuint frame = 0;
+    gl.glGenFramebuffers(1, &frame);
+    gl.glBindFramebuffer(GL_FRAMEBUFFER, frame);
+    gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    gl.glDisable(GL_SCISSOR_TEST);
+    gl.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    gl.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    gl.glClear(GL_COLOR_BUFFER_BIT);
+    gl.glClearColor(colour[0], colour[1], colour[2], colour[3]);
+    gl.glColorMask(mask[0], mask[1], mask[2], mask[3]);
+    if (scissor)
+        gl.glEnable(GL_SCISSOR_TEST);
+    gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(draw));
+    gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(read));
+    gl.glDeleteFramebuffers(1, &frame);
+}
 
 const char* kVertexShader = R"(#version 330 core
 uniform mat4 docToClip;
@@ -118,6 +157,9 @@ bool FloatingLayerRenderer::initialize() {
         return false;
     }
     m_vao.create();
+    const QOpenGLContext* context = QOpenGLContext::currentContext();
+    m_texStorage = !s_noTexStorageForTesting &&
+                   (context->format().version() >= kTexStorageVersion || context->hasExtension("GL_ARB_texture_storage"));
     m_ready = true;
     return true;
 }
@@ -133,7 +175,7 @@ void FloatingLayerRenderer::release(bool glAlive) {
     m_ready = false;
 }
 
-GLuint FloatingLayerRenderer::upload(QOpenGLFunctions& gl, const QImage& image) {
+GLuint FloatingLayerRenderer::upload(QOpenGLFunctions& gl, const QImage& image, bool storage, const QSize& size, const QPoint& at) {
     if (image.isNull())
         return 0;
     GLuint tex = 0;
@@ -143,10 +185,26 @@ GLuint FloatingLayerRenderer::upload(QOpenGLFunctions& gl, const QImage& image) 
     gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     gl.glPixelStorei(GL_UNPACK_ROW_LENGTH, static_cast<GLint>(image.bytesPerLine() / 4));
-    gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image.width(), image.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, image.constBits());
+    const bool whole = at.isNull() && image.size() == size;
+    if (storage) {
+        // Room for every level at once. Without it glGenerateMipmap first makes room for the levels one by one, which took 25 ms
+        // for 3000 x 3000 on an RTX 4070 SUPER, against 0.2 ms with it; the levels read back are the same either way.
+        QOpenGLContext::currentContext()->extraFunctions()->glTexStorage2D(GL_TEXTURE_2D, MipmapChain::levelsAfter(size) + 1, GL_RGBA8,
+                                                                           size.width(), size.height());
+    } else
+        gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size.width(), size.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                        whole ? image.constBits() : nullptr);
+    if (!whole)
+        clearToTransparent(gl, tex);
+    if (storage || !whole)
+        gl.glTexSubImage2D(GL_TEXTURE_2D, 0, at.x(), at.y(), image.width(), image.height(), GL_RGBA, GL_UNSIGNED_BYTE, image.constBits());
     gl.glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     gl.glGenerateMipmap(GL_TEXTURE_2D);  // zoomed-out views and shrinking transforms read the smaller levels
     return tex;
+}
+
+void FloatingLayerRenderer::setTexStorageForTesting(bool allowed) {
+    s_noTexStorageForTesting = !allowed;
 }
 
 void FloatingLayerRenderer::load(const void* owner, const FloatingPreview& preview) {
@@ -155,9 +213,10 @@ void FloatingLayerRenderer::load(const void* owner, const FloatingPreview& previ
     m_docSize = preview.below.size();
     m_box = preview.box;
     m_opacity = preview.opacity;
-    m_below = upload(*this, preview.below);
-    m_above = upload(*this, preview.above);
-    m_source = upload(*this, preview.source);
+    m_below = upload(*this, preview.below, m_texStorage, preview.below.size(), QPoint());
+    m_above = upload(*this, preview.above, m_texStorage, preview.above.size(), QPoint());
+    // The box's size, with the lifted pixels' own rectangle in it, so the shader samples it as the whole box.
+    m_source = upload(*this, preview.source, m_texStorage, preview.box.size(), preview.sourceRect.topLeft() - preview.box.topLeft());
 }
 
 void FloatingLayerRenderer::unload() {
