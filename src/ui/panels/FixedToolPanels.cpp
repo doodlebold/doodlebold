@@ -214,9 +214,19 @@ void FixedToolPanels::edit(const std::function<void(FixedToolOptions&)>& change)
     m_tools->setFixedOptions(o);
 }
 
-void FixedToolPanels::setTransformActive(bool active) {
-    m_ok->setEnabled(active);
-    m_cancel->setEnabled(active);
+void FixedToolPanels::showTransform(std::optional<TransformMode> mode) {
+    m_transformMode = mode;
+    m_ok->setEnabled(mode.has_value());
+    m_cancel->setEnabled(mode.has_value());
+    checkTransformMode();
+}
+
+// No mode is checked until a transform is open: an exclusive group keeps one checked, so it lets go while all are unchecked.
+void FixedToolPanels::checkTransformMode() {
+    m_modes->setExclusive(false);
+    for (QAbstractButton* b : m_modes->buttons())
+        b->setChecked(m_transformMode && m_modes->id(b) == int(*m_transformMode));
+    m_modes->setExclusive(true);
 }
 
 QWidget* FixedToolPanels::buildMarquee() {
@@ -256,7 +266,7 @@ QWidget* FixedToolPanels::buildMarquee() {
     okRow->addWidget(m_ok);
     okRow->addWidget(m_cancel);
     root->addLayout(okRow);
-    setTransformActive(false);
+    showTransform(std::nullopt);
 
     const BarRow perspective =
         barRow(page, tr("Perspective"), "perspective", 100,
@@ -325,6 +335,7 @@ QWidget* FixedToolPanels::buildMarquee() {
         const TransformMode mode = TransformMode(id);
         edit([mode](FixedToolOptions& o) { o.marquee.transformMode = mode; });
         emit transformRequested(mode);
+        checkTransformMode();  // a refused request (nothing to transform) leaves the click's check behind
     });
     connect(m_ok, &QPushButton::clicked, this, &FixedToolPanels::transformApplied);
     connect(m_cancel, &QPushButton::clicked, this, &FixedToolPanels::transformCancelled);
@@ -539,8 +550,6 @@ void FixedToolPanels::sync() {
     const FixedToolOptions& o = m_tools->fixedOptions();
     m_cutAndMove->setChecked(o.marquee.cutAndMove);
     m_moveOutlineOnly->setChecked(o.marquee.moveOutlineOnly);
-    if (QAbstractButton* b = m_modes->button(int(o.marquee.transformMode)))
-        b->setChecked(true);
     m_perspectiveBar->setValue(o.marquee.perspective);
     const Interpolation qualities[3] = {o.marquee.dragging, o.marquee.preview, o.marquee.final};
     for (int i = 0; i < 3; ++i)

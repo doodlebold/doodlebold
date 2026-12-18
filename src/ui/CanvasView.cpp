@@ -2186,6 +2186,10 @@ bool CanvasView::hasTransform() const {
     return m_session && m_session->kind() == TransformSession::Kind::Transform;
 }
 
+std::optional<TransformMode> CanvasView::transformMode() const {
+    return hasTransform() ? std::optional<TransformMode>(m_session->mode()) : std::nullopt;
+}
+
 bool CanvasView::startMoveSession() {
     if (m_session)
         return false;

@@ -273,7 +273,7 @@ TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
     EXPECT_EQ(tools.fixedOptions().marquee.perspective, 40);
     EXPECT_FALSE(find("transformOk")->isEnabled());
     EXPECT_FALSE(find("transformCancel")->isEnabled());
-    fp->setTransformActive(true);
+    fp->showTransform(TransformMode::Rotate);
     EXPECT_TRUE(find("transformOk")->isEnabled());
 
     tools.setFixedTool(FixedTool::Lasso);

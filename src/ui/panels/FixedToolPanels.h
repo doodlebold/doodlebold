@@ -3,6 +3,8 @@
 #include "core/tools/ToolBox.h"
 
 #include <QPointer>
+
+#include <optional>
 #include <QStackedWidget>
 
 class QButtonGroup;
@@ -26,7 +28,8 @@ class FixedToolPanels : public QStackedWidget {
 public:
     explicit FixedToolPanels(ToolBox* tools, QWidget* parent = nullptr);
 
-    void setTransformActive(bool active);
+    // The open transform's mode, or none: OK and Cancel are on and that mode's button is checked only while one is open.
+    void showTransform(std::optional<TransformMode> mode);
 
 signals:
     void transformRequested(doodlebold::TransformMode mode);
@@ -45,6 +48,7 @@ private:
     void sync();
     void edit(const std::function<void(FixedToolOptions&)>& change);
     void showPageFor();
+    void checkTransformMode();
 
     QPointer<ToolBox> m_tools;
     bool m_syncing = false;
@@ -53,6 +57,7 @@ private:
     QCheckBox* m_cutAndMove = nullptr;
     QCheckBox* m_moveOutlineOnly = nullptr;
     QButtonGroup* m_modes = nullptr;
+    std::optional<TransformMode> m_transformMode;  // the open transform's (showTransform)
     QPushButton* m_ok = nullptr;
     QPushButton* m_cancel = nullptr;
     ValueBar* m_perspectiveBar = nullptr;

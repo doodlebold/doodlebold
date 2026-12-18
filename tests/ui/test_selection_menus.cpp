@@ -24,11 +24,13 @@
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QKeyEvent>
 #include <QThread>
 #include <QTreeView>
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <memory>
 
 using namespace doodlebold;
@@ -311,6 +313,55 @@ TEST_F(SelectionMenuTest, CancelAndModeButtons) {
     EXPECT_FALSE(canvas()->hasTransform());
     EXPECT_EQ(steps(), base);
     EXPECT_EQ(content(), QRect(100, 60, 40, 40));
+}
+
+// "The freeform, resize, deform and rotate options should be deselected by default ... If the user cancels or stops the
+// selection, deselect whatever option was selected." A mode button is checked while its transform is open, and only then.
+TEST_F(SelectionMenuTest, ModesCheckedOnlyWhileOpen) {
+    const auto key = [this](int k) {
+        QKeyEvent e(QEvent::KeyPress, k, Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas(), &e);
+    };
+    const auto checked = [this]() -> QString {
+        for (const char* name : {"mode_freeform", "mode_resize", "mode_deform", "mode_rotate"})
+            if (find<QAbstractButton>(name)->isChecked())
+                return QString::fromLatin1(name);
+        return {};
+    };
+    window->tools()->setFixedTool(FixedTool::Marquee);
+    EXPECT_EQ(checked(), QString()) << "none at the start";
+    find<QAbstractButton>("mode_deform")->click();
+    EXPECT_EQ(checked(), QString()) << "nothing to transform: the click is refused and unchecks again";
+    EXPECT_FALSE(canvas()->hasTransform());
+
+    paint(QRect(100, 60, 40, 40), Qt::red);
+    const struct {
+        const char* mode;
+        std::function<void()> stop;
+        const char* how;
+    } ends[] = {{"mode_deform", [this] { find<QPushButton>("transformOk")->click(); }, "OK"},
+                {"mode_rotate", [this] { find<QPushButton>("transformCancel")->click(); }, "Cancel"},
+                {"mode_freeform", [&key] { key(Qt::Key_Escape); }, "Escape"},
+                {"mode_resize", [&key] { key(Qt::Key_Return); }, "Enter"},
+                {"mode_deform", [this] { trigger("selection.deselect"); }, "deselecting"}};
+    for (const auto& end : ends) {
+        SCOPED_TRACE(end.how);
+        if (!doc()->selection())
+            select(QRect(100, 60, 20, 20));  // deselecting needs one to take away
+        find<QAbstractButton>(end.mode)->click();
+        ASSERT_TRUE(canvas()->hasTransform());
+        EXPECT_EQ(checked(), QString::fromLatin1(end.mode));
+        end.stop();
+        EXPECT_FALSE(canvas()->hasTransform());
+        EXPECT_EQ(checked(), QString());
+    }
+
+    trigger("layer.transform");  // Ctrl+T: the saved mode, the one last clicked
+    ASSERT_TRUE(canvas()->hasTransform());
+    EXPECT_EQ(checked(), QStringLiteral("mode_deform"));
+    find<QAbstractButton>("mode_rotate")->click();
+    EXPECT_EQ(checked(), QStringLiteral("mode_rotate")) << "another mode, the same transform";
+    EXPECT_EQ(canvas()->transformSession()->mode(), TransformMode::Rotate);
 }
 
 TEST_F(SelectionMenuTest, FlipRotateActOnSelection) {

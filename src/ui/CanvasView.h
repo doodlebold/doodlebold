@@ -92,6 +92,7 @@ public:
     void paintSelectionOutline(QPainter& painter);
     bool beginTransform(std::optional<TransformMode> mode = std::nullopt);
     bool hasTransform() const;
+    std::optional<TransformMode> transformMode() const;  // the open transform's, none while no transform is open
     TransformSession* transformSession() const { return m_session.get(); }
     void commitTransform();
     void cancelTransform();
