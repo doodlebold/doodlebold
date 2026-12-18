@@ -761,6 +761,35 @@ TEST_F(CanvasToolsTest, MoveToolMovesOnlyTheSelectedPart) {
     EXPECT_EQ(r.doc.selection()->bounds(true), QRect(110, 40, 20, 20));
 }
 
+// A folder's mask chosen as the target: the Move tool moves that mask alone, not the layers in the folder.
+TEST_F(CanvasToolsTest, MoveToolMovesFolderMask) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    const LayerId layer = r.doc.currentLayerId();
+    const LayerId folder = r.doc.addFolder().value();
+    ASSERT_TRUE(r.doc.moveLayer(layer, folder, 0));
+    const QRect shown(60, 40, 20, 20);
+    ASSERT_TRUE(r.doc.setSelection(selection::rectangle(r.doc.size(), QRectF(shown), false)));
+    ASSERT_TRUE(r.doc.addLayerMask(folder));
+    ASSERT_TRUE(r.doc.maskTarget());
+    r.use(FixedTool::Move);
+    const QPoint step(30, 10);
+    r.drag({70.5, 50.5}, QPointF(70.5, 50.5) + QPointF(step));
+    EXPECT_EQ(r.doc.layer(layer)->pixels.contentBounds(true), QRect(60, 40, 40, 40)) << "the layer stays";
+    EXPECT_EQ(r.doc.layer(folder)->mask->bounds(true), shown.translated(step)) << "the folder's mask moved";
+}
+
+// A transform begun on the mask would preview the mask moving and commit to the pixels if the layer were chosen meanwhile: choosing
+// the other one cancels it, as choosing another layer does.
+TEST_F(CanvasToolsTest, TargetSwitchCancelsTransform) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    ASSERT_TRUE(r.doc.addLayerMask(r.doc.currentLayerId()));
+    ASSERT_TRUE(r.doc.maskTarget());
+    ASSERT_TRUE(r.canvas.beginTransform());
+    ASSERT_NE(r.canvas.transformSession(), nullptr);
+    r.doc.setMaskTarget(false);
+    EXPECT_EQ(r.canvas.transformSession(), nullptr);
+}
+
 TEST_F(CanvasToolsTest, EscapeDropsAMoveDrag) {
     r.paint(QRect(60, 40, 40, 40), Qt::red);
     r.use(FixedTool::Move);

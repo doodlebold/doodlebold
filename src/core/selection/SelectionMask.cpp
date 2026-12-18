@@ -45,10 +45,11 @@ void SelectionMask::dropTile(TileCoord c) {
 }
 
 QRect SelectionMask::tileRange(const QRect& r) const {
-    const QRect c = r.intersected(rect());
+    const QRect c = r.intersected(area());
     if (c.isEmpty())
         return {};
-    return QRect(QPoint(c.left() / kTile, c.top() / kTile), QPoint(c.right() / kTile, c.bottom() / kTile));
+    return QRect(QPoint(TiledImage::tileOf(c.left()), TiledImage::tileOf(c.top())),
+                 QPoint(TiledImage::tileOf(c.right()), TiledImage::tileOf(c.bottom())));
 }
 
 bool SelectionMask::isFull(const SelectionTile* t) {
@@ -82,7 +83,7 @@ void SelectionMask::setTile(int tx, int ty, SelectionTilePtr t) {
 }
 
 bool SelectionMask::isEdgeTile(int tx, int ty) const {
-    return (tx + 1) * kTile > m_size.width() || (ty + 1) * kTile > m_size.height();
+    return !area().contains(tileRect(tx, ty));
 }
 
 void SelectionMask::setUniform(int tx, int ty, int value) {
@@ -92,7 +93,7 @@ void SelectionMask::setUniform(int tx, int ty, int value) {
         ownTiles()[TileCoord{tx, ty}] = fullTile();
     } else {
         SelectionTile* t = writableTile(tx, ty);
-        const QRect in = tileRect(tx, ty).intersected(rect());
+        const QRect in = tileRect(tx, ty).intersected(area());
         t->v.fill(0);
         for (int y = in.top(); y <= in.bottom(); ++y)
             std::fill_n(t->row(y - ty * kTile), in.width(), static_cast<std::uint16_t>(std::min(value, kOne)));
@@ -112,6 +113,25 @@ void SelectionMask::writeRow(int y, int x0, int n, const std::uint16_t* values) 
             std::memcpy(writableTile(tx, ty)->row(y % kTile) + (x - tx * kTile), src, count * sizeof(std::uint16_t));
         x = end;
     }
+}
+
+void SelectionMask::fillRect(const QRect& r, int value) {
+    const QRect in = r.intersected(area());
+    const QRect range = tileRange(in);
+    const std::uint16_t v = static_cast<std::uint16_t>(std::clamp(value, 0, int(kOne)));
+    for (int ty = range.top(); ty <= range.bottom(); ++ty)
+        for (int tx = range.left(); tx <= range.right(); ++tx) {
+            const QRect part = tileRect(tx, ty).intersected(in);
+            if (part == tileRect(tx, ty)) {
+                setUniform(tx, ty, v);
+                continue;
+            }
+            if (v == 0 && !tile(tx, ty))
+                continue;
+            SelectionTile* t = writableTile(tx, ty);
+            for (int y = part.top(); y <= part.bottom(); ++y)
+                std::fill_n(t->row(y - ty * kTile) + (part.left() - tx * kTile), part.width(), v);
+        }
 }
 
 // Looks first and writes only if there is something to change, so a list shared with a copy stays shared when nothing does.
@@ -147,23 +167,77 @@ int SelectionMask::at(int x, int y) const {
 }
 
 void SelectionMask::row(int y, int x0, int n, std::uint16_t* out) const {
+    rowWithin(rect(), y, x0, n, out);
+}
+
+void SelectionMask::storedRow(int y, int x0, int n, std::uint16_t* out) const {
+    rowWithin(area(), y, x0, n, out);
+}
+
+void SelectionMask::rowWithin(const QRect& clip, int y, int x0, int n, std::uint16_t* out) const {
     std::fill(out, out + n, std::uint16_t{0});
-    if (y < 0 || y >= m_size.height())
+    if (y < clip.top() || y > clip.bottom())
         return;
-    const int xa = std::max(x0, 0), xb = std::min(x0 + n, m_size.width());
+    const int ty = TiledImage::tileOf(y);
+    const int xa = std::max(x0, clip.left()), xb = std::min(x0 + n, clip.right() + 1);
     for (int x = xa; x < xb;) {
-        const int tx = x / kTile;
+        const int tx = TiledImage::tileOf(x);
         const int end = std::min(xb, (tx + 1) * kTile);
-        if (const SelectionTile* t = tile(tx, y / kTile))
-            std::memcpy(out + (x - x0), t->row(y % kTile) + (x - tx * kTile), static_cast<std::size_t>(end - x) * sizeof(std::uint16_t));
+        if (const SelectionTile* t = tile(tx, ty))
+            std::memcpy(out + (x - x0), t->row(y - ty * kTile) + (x - tx * kTile),
+                        static_cast<std::size_t>(end - x) * sizeof(std::uint16_t));
         x = end;
     }
 }
 
 QRect SelectionMask::bounds(bool exact) const {
+    return boundsWithin(rect(), exact);
+}
+
+QRect SelectionMask::storedBounds(bool exact) const {
+    return boundsWithin(area(), exact);
+}
+
+bool SelectionMask::holdsOffCanvas() const {
+    for (const auto& [coord, t] : tiles()) {
+        const QRect tr = coord.pixelRect();
+        if (!t || rect().contains(tr))
+            continue;
+        for (int y = 0; y < kTile; ++y)
+            for (int x = 0; x < kTile; ++x)
+                if (t->row(y)[x] && !rect().contains(tr.left() + x, tr.top() + y))
+                    return true;
+    }
+    return false;
+}
+
+SelectionMask SelectionMask::onCanvas() const {
+    if (!m_offCanvas)
+        return *this;
+    SelectionMask out(m_size);
+    std::array<std::uint16_t, kTile> values{};
+    for (const auto& [coord, t] : tiles()) {
+        const QRect tr = coord.pixelRect();
+        if (!t || !tr.intersects(rect()))
+            continue;
+        if (rect().contains(tr)) {
+            out.setTile(coord.x, coord.y, t);
+            continue;
+        }
+        const QRect in = tr.intersected(rect());
+        for (int y = in.top(); y <= in.bottom(); ++y) {
+            row(y, in.left(), in.width(), values.data());
+            out.writeRow(y, in.left(), in.width(), values.data());
+        }
+    }
+    out.squeeze();
+    return out;
+}
+
+QRect SelectionMask::boundsWithin(const QRect& clip, bool exact) const {
     QRect b;
     for (const auto& [coord, t] : tiles()) {
-        const QRect tr = coord.pixelRect().intersected(rect());
+        const QRect tr = coord.pixelRect().intersected(clip);
         if (!exact || isFull(t.get())) {
             b |= tr;
             continue;
@@ -181,7 +255,7 @@ QRect SelectionMask::bounds(bool exact) const {
         }
         if (x1 >= 0)
             b |= QRect(QPoint(coord.x * kTile + x0, coord.y * kTile + y0), QPoint(coord.x * kTile + x1, coord.y * kTile + y1))
-                     .intersected(rect());
+                     .intersected(clip);
     }
     return b;
 }

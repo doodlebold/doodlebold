@@ -713,6 +713,7 @@ FileResult<LoadedDocument> readImpl(QIODevice& device) {
             if (!m)
                 return R::failure(m.error());
             mask = m.value();
+            mask->keepOffCanvas();  // a layer's mask from here on
         }
         if (l.sectionType == 1 || l.sectionType == 2) {
             if (frames.size() < 2)
@@ -722,6 +723,8 @@ FileResult<LoadedDocument> readImpl(QIODevice& device) {
             frames.pop_back();
             applyProps(folder.props, l, true, out.notes, unknownModes);
             folder.mask = std::move(mask);
+            if (folder.mask)  // the paint a PSD keeps past the canvas shows, as a PSD's mask ends at the canvas
+                showPaintPastCanvas(*folder.mask, folder);
             frames.back().push_back(std::move(folder));
             continue;
         }
@@ -732,6 +735,8 @@ FileResult<LoadedDocument> readImpl(QIODevice& device) {
             return R::failure(pixels.error());
         layer.pixels = pixels.value();
         layer.mask = std::move(mask);
+        if (layer.mask)  // the paint a PSD keeps past the canvas shows, as a PSD's mask ends at the canvas
+            showPaintPastCanvas(*layer.mask, layer);
         frames.back().push_back(std::move(layer));
     }
     if (frames.size() != 1)
@@ -963,7 +968,7 @@ OutRecord makeRecord(const LayerProps& p, const Planes* planes, bool marker, con
             rec.channels.push_back(rleChannel(plane, rect.width(), rect.height(), large));
     MaskPlane maskPlane;
     if (mask && !marker) {
-        maskPlane = extractMask(*mask);
+        maskPlane = extractMask(mask->onCanvas());  // what a mask keeps past the canvas is Doodlebold's own
         rec.channels.push_back(maskPlane.rect.isEmpty()
                                    ? emptyChannel()
                                    : rleChannel(maskPlane.plane, maskPlane.rect.width(), maskPlane.rect.height(), large));

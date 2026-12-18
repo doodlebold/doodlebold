@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <vector>
 
 // Transform Layer (Resize, Rotate, Freeform, Deform), Flip Horizontal / Vertical and Rotate 90°: pure functions on
 // rasters; the layer and its selection go through the same resampler. Pixel (i, j) has its centre at (i + 0.5, j + 0.5).
@@ -40,7 +41,8 @@ struct Quad {
 };
 
 // Each destination pixel whose centre lies inside the quad takes the source pixel at that place (nearest neighbour). `perspective`
-// blends the mapping towards a projective one. An identity quad reproduces the source exactly.
+// blends the mapping towards a projective one. An identity quad reproduces the source exactly. A selection ends at the canvas; a
+// layer's mask (SelectionMask::keepsOffCanvas), as a layer's pixels, keeps what lands past it, here and in moveExactly.
 TiledImage resample(const TiledImage& src, const QRect& sourceRect, const Quad& dest, Interpolation interpolation,
                     double perspective = 0.0);
 SelectionMask resample(const SelectionMask& src, const QRect& sourceRect, const Quad& dest, Interpolation interpolation,
@@ -61,6 +63,13 @@ TiledImage moveExactly(const TiledImage& src, const QRect& area, Turn turn, cons
 SelectionMask moveExactly(const SelectionMask& src, const QRect& area, Turn turn, const QPoint& offset = {});
 TiledImage moveExactly(const TiledImage& src, const QRect& area, Turn turn, const QPoint& offset, const QSize& target);
 SelectionMask moveExactly(const SelectionMask& src, const QRect& area, Turn turn, const QPoint& offset, const QSize& target);
+
+// Where moveExactly or resample of a mask full over `box` would hold coverage, in the listed tiles alone, of a mask like `like`
+// (its size and reach): what carryMask needs to know of the box's landing, in the tiles a layer's mask holds, however far the
+// box reaches.
+SelectionMask landingOf(const SelectionMask& like, const QRect& box, Turn turn, const QPoint& offset, const std::vector<TileCoord>& tiles);
+SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Quad& dest, double perspective,
+                        const std::vector<TileCoord>& tiles);
 
 // Image Size: the canvas's pixels scaled to a canvas of `target`, each axis on its own. Nearest keeps every pixel's value whole
 // (pixel art); Bilinear and Bicubic blend the pixels round each one, widened when shrinking so that every source pixel counts.

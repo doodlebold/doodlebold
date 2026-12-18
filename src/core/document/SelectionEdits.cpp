@@ -74,7 +74,7 @@ EditResult<> fromMask(DocumentState& s, LayerId id, selection::CombineMode mode)
         return Failure::failure(EditError::NoSuchLayer);
     if (!n->mask)
         return Failure::failure(EditError::NoLayerMask);
-    return set(s, *n->mask, mode);
+    return set(s, n->mask->onCanvas(), mode);  // a selection ends at the canvas
 }
 
 }

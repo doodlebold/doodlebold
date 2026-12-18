@@ -455,8 +455,10 @@ EditResult<> resizeCanvas(DocumentState& s, const QSize& size, const QPoint& off
     const SelectionMask added =
         landed.isEmpty() ? selection::all(size) : selection::invert(selection::marquee(size, landed.topLeft(), landed.bottomRight()));
     forEachNode(s.layers.root(), [&](LayerNode& n) {
-        if (n.mask)
+        if (n.mask) {
             n.mask = selection::combine(n.mask, added, selection::CombineMode::Add);
+            n.mask->keepOffCanvas();
+        }
     });
     return {};
 }
@@ -722,10 +724,26 @@ EditResult<> setMaskValue(DocumentState& s, LayerId id, int value) {
         return Failure::failure(target.error());
     SelectionMask& mask = *target.value()->mask;
     const SelectionMask before = mask;
-    if (!s.selection) {
+    if (!s.selection && value == 0) {  // hides all, and forgets what lay past the canvas, as Clear empties a layer
+        const bool keeps = mask.keepsOffCanvas();
+        mask = SelectionMask(mask.size());
+        if (keeps)
+            mask.keepOffCanvas();
+    } else if (!s.selection) {
+        // The canvas alone, as Fill fills a layer: a tile on its edge keeps what it holds past it.
+        std::vector<std::uint16_t> row(std::size_t(SelectionTile::kSize), std::uint16_t(value));
         for (int ty = 0; ty < mask.tilesY(); ++ty)
-            for (int tx = 0; tx < mask.tilesX(); ++tx)
-                mask.setUniform(tx, ty, value);
+            for (int tx = 0; tx < mask.tilesX(); ++tx) {
+                const QRect tile = SelectionMask::tileRect(tx, ty);
+                if (mask.rect().contains(tile)) {
+                    mask.setUniform(tx, ty, value);
+                    continue;
+                }
+                const QRect in = tile.intersected(mask.rect());
+                for (int y = in.top(); y <= in.bottom(); ++y)
+                    mask.writeRow(y, in.left(), in.width(), row.data());
+            }
+        mask.squeeze();
     } else {
         std::array<std::uint16_t, SelectionTile::kSize> sel{}, row{};
         for (const auto& [coord, selTile] : s.selection->tiles()) {
@@ -757,7 +775,11 @@ EditResult<> addMask(DocumentState& s, LayerId id) {
         return Failure::failure(EditError::NoSuchLayer);
     if (n->mask)
         return Failure::failure(EditError::HasLayerMask);
-    n->mask = s.selection ? *std::exchange(s.selection, std::nullopt) : selection::all(s.layers.size());
+    const bool fromSelection = s.selection.has_value();
+    n->mask = fromSelection ? *std::exchange(s.selection, std::nullopt) : selection::all(s.layers.size());
+    n->mask->keepOffCanvas();
+    if (!fromSelection)
+        showPaintPastCanvas(*n->mask, *n);  // shows all the layer's paint; a selection ends at the canvas, so past it hides
     n->props.maskEnabled = true;
     n->props.maskLinked = true;
     s.current = id;
@@ -795,13 +817,16 @@ EditResult<> removeMask(DocumentState& s, LayerId id) {
 
 namespace {
 
+// From a canvas of another size, the copied canvas alone is laid, and what lay past it is left out, as Canvas Size leaves it.
 SelectionMask maskOnCanvas(const SelectionMask& mask, const QSize& canvas) {
     if (mask.size() == canvas)
         return mask;
     const QRect kept = mask.rect() & QRect(QPoint(0, 0), canvas);
     const SelectionMask laid = transform::moveExactly(mask, kept, transform::Turn::None, {}, canvas);
     const SelectionMask past = selection::invert(selection::marquee(canvas, kept.topLeft(), kept.bottomRight()));
-    return selection::combine(laid, past, selection::CombineMode::Add);
+    SelectionMask out = selection::combine(laid, past, selection::CombineMode::Add);
+    out.keepOffCanvas();
+    return out;
 }
 
 }
@@ -813,6 +838,9 @@ EditResult<> pasteMask(DocumentState& s, LayerId id, const SelectionMask& mask) 
     if (n->props.locked)
         return Failure::failure(EditError::LayerLocked);  // as Fill and Clear on a mask
     SelectionMask laid = maskOnCanvas(mask, s.layers.size());
+    laid.keepOffCanvas();
+    if (!laid.holdsOffCanvas())
+        showPaintPastCanvas(laid, *n);  // the layer's paint past the canvas shows, unless the mask brings its own values there
     if (n->mask && n->props.maskEnabled && *n->mask == laid)
         return Failure::failure(EditError::NoChange);
     if (!n->mask)

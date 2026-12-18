@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <type_traits>
 #include <vector>
 
 namespace doodlebold::transform {
@@ -102,6 +103,57 @@ Plane<1> planeOf(const SelectionMask& m, const QRect& clip) {
     for (int y = p.rect.top(); y <= p.rect.bottom(); ++y)
         m.row(y, p.rect.left(), p.rect.width(), p.at(p.rect.left(), y));
     return p;
+}
+
+// A layer mask's coverage read in its tiles where they are, past the canvas too: as ImageSource, a mask moved far from the
+// canvas isn't copied whole with the room between.
+struct MaskSource {
+    const SelectionMask* mask = nullptr;
+    QRect rect;
+
+    bool empty() const { return rect.isEmpty(); }
+    bool contains(int x, int y) const { return rect.contains(x, y); }
+
+    struct Cursor {
+        const SelectionMask* mask;
+        int tx = std::numeric_limits<int>::min(), ty = std::numeric_limits<int>::min();
+        const SelectionTile* tile = nullptr;
+        const std::uint16_t* at(int x, int y) {
+            static constexpr std::uint16_t kNothing = 0;
+            const int cx = floorDiv(x, kTile), cy = floorDiv(y, kTile);
+            if (cx != tx || cy != ty) {
+                tx = cx, ty = cy;
+                tile = mask->tile(cx, cy);
+            }
+            return tile ? tile->row(y - cy * kTile) + (x - cx * kTile) : &kNothing;
+        }
+    };
+    Cursor cursor() const { return {mask}; }
+    template <typename Visit> void forEachTile(Visit&& visit) const {
+        for (const auto& [c, t] : mask->tiles())
+            if (const QRect part = c.pixelRect().intersected(rect); t && !part.isEmpty())
+                visit(part);
+    }
+    // Whether every tile under r is the shared full one.
+    bool fullOver(const QRect& r) const {
+        if (!rect.contains(r))
+            return false;
+        for (int ty = floorDiv(r.top(), kTile); ty <= floorDiv(r.bottom(), kTile); ++ty)
+            for (int tx = floorDiv(r.left(), kTile); tx <= floorDiv(r.right(), kTile); ++tx)
+                if (!SelectionMask::isFull(mask->tile(tx, ty)))
+                    return false;
+        return true;
+    }
+};
+
+MaskSource storedPlaneOf(const SelectionMask& m, const QRect& clip) {
+    return {&m, m.storedBounds().intersected(clip)};
+}
+
+// Where a layer mask of a canvas this size is moved whole tile by tile (TiledImage::nearArea's reach).
+QRect nearAreaOf(const QSize& canvas) {
+    return QRect(QPoint(0, 0), canvas)
+        .adjusted(-TiledImage::kNearCanvas, -TiledImage::kNearCanvas, TiledImage::kNearCanvas, TiledImage::kNearCanvas);
 }
 
 double cross(const QPointF& a, const QPointF& b) {
@@ -303,6 +355,14 @@ void moveExactlyPlane(const Source& source, const QRect& area, Turn turn, const 
         tiles,
         [&](int tx, int ty, std::uint16_t* values) {
             const QRect part = TiledImage::tileRect(tx, ty).intersected(target);
+            if constexpr (std::is_same_v<Source, MaskSource>) {
+                // A tile landing wholly from full ones is full: a large shown mask moves without reading its pixels.
+                const QRect from = part.translated(-offset);
+                if (turn == Turn::None && part == TiledImage::tileRect(tx, ty) && area.contains(from) && source.fullOver(from)) {
+                    std::fill_n(values, std::size_t(kTile) * kTile, SelectionMask::kOne);
+                    return true;
+                }
+            }
             auto read = source.cursor();
             bool any = false;
             for (int y = part.top(); y <= part.bottom(); ++y)
@@ -335,6 +395,12 @@ struct ImageSink {
 struct MaskSink {
     explicit MaskSink(const QSize& size) : out(size) {}
     void operator()(int tx, int ty, const std::vector<std::uint16_t>& values) {
+        // A tile wholly covered takes the one they all share as it lands, so a large shown mask moves in its list's entries.
+        if (!out.isEdgeTile(tx, ty) && std::ranges::all_of(values, [](std::uint16_t v) { return v == SelectionMask::kOne; })) {
+            const std::scoped_lock guard(lock);
+            out.setUniform(tx, ty, SelectionMask::kOne);
+            return;
+        }
         auto tile = std::make_shared<SelectionTile>();
         std::ranges::copy(values, tile->v.begin());
         const std::scoped_lock guard(lock);
@@ -524,6 +590,15 @@ TiledImage resample(const TiledImage& src, const QRect& sourceRect, const Quad& 
 
 SelectionMask resample(const SelectionMask& src, const QRect& sourceRect, const Quad& dest, Interpolation, double perspective) {
     MaskSink sink(src.size());
+    if (src.keepsOffCanvas()) {  // a layer's mask: what lands past the canvas is kept, as the layer's pixels are
+        sink.out.keepOffCanvas();
+        const QRect landing = QPolygonF({dest.corner[0], dest.corner[1], dest.corner[2], dest.corner[3]}).boundingRect().toAlignedRect();
+        const QPoint corner(floorDiv(landing.left(), kTile) * kTile, floorDiv(landing.top(), kTile) * kTile);
+        const QRect reach = (src.rect() | QRect(corner, landing.bottomRight())).intersected(src.area());
+        resamplePlane<1>(storedPlaneOf(src, sourceRect), sourceRect, dest, perspective, reach, tilesIn(nearAreaOf(src.size())), sink);
+        sink.out.squeeze();
+        return std::move(sink.out);
+    }
     resamplePlane<1>(planeOf(src, sourceRect), sourceRect, dest, perspective, src.rect(), tilesIn(src.rect()), sink);
     sink.out.squeeze();
     return std::move(sink.out);
@@ -555,10 +630,63 @@ TiledImage moveExactly(const TiledImage& src, const QRect& area, Turn turn, cons
 
 SelectionMask moveExactly(const SelectionMask& src, const QRect& area, Turn turn, const QPoint& offset, const QSize& target) {
     MaskSink sink(target);
+    if (src.keepsOffCanvas()) {  // a layer's mask: what lands past the canvas is kept, as the layer's pixels are
+        sink.out.keepOffCanvas();
+        moveExactlyPlane<1>(storedPlaneOf(src, area), area, turn, offset, sink.out.area(), tilesIn(nearAreaOf(target)), sink);
+        sink.out.squeeze();
+        return std::move(sink.out);
+    }
     const QRect canvas(QPoint(0, 0), target);
     moveExactlyPlane<1>(planeOf(src, area), area, turn, offset, canvas, tilesIn(canvas), sink);
     sink.out.squeeze();
     return std::move(sink.out);
+}
+
+namespace {
+
+// Coverage full where `lands` says, in the tiles listed alone, of a mask like `like` (its size, and how far it reaches). With
+// `whole`, every pixel within lands, and a tile wholly within takes the shared full one.
+template <typename Lands>
+SelectionMask coverageIn(const SelectionMask& like, const std::vector<TileCoord>& tiles, const QRect& within, bool whole, Lands&& lands) {
+    SelectionMask out(like.size());
+    if (like.keepsOffCanvas())
+        out.keepOffCanvas();
+    const QRect limit = within.intersected(out.area());
+    for (const TileCoord c : tiles) {
+        const QRect part = TiledImage::tileRect(c.x, c.y).intersected(limit);
+        if (part.isEmpty())
+            continue;
+        if (whole && part == TiledImage::tileRect(c.x, c.y)) {
+            out.setUniform(c.x, c.y, SelectionMask::kOne);
+            continue;
+        }
+        SelectionTile* t = out.writableTile(c.x, c.y);
+        for (int y = part.top(); y <= part.bottom(); ++y)
+            for (int x = part.left(); x <= part.right(); ++x)
+                if (lands(x, y))
+                    t->row(y - c.y * kTile)[x - c.x * kTile] = SelectionMask::kOne;
+    }
+    out.squeeze();
+    return out;
+}
+
+}
+
+SelectionMask landingOf(const SelectionMask& like, const QRect& box, Turn turn, const QPoint& offset, const std::vector<TileCoord>& tiles) {
+    return coverageIn(like, tiles, movedArea(box, turn, offset), true, [](int, int) { return true; });  // every pixel of the box lands
+}
+
+SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Quad& dest, double perspective,
+                        const std::vector<TileCoord>& tiles) {
+    if (box.isEmpty())
+        return coverageIn(like, {}, {}, false, [](int, int) { return false; });
+    const QuadMap map(dest, perspective);
+    const QRect landing = QPolygonF({dest.corner[0], dest.corner[1], dest.corner[2], dest.corner[3]}).boundingRect().toAlignedRect();
+    // As resample: a pixel takes what is under its centre, when that falls in the box.
+    return coverageIn(like, tiles, landing, false, [&map](int x, int y) {
+        double u, v;
+        return map.inverse(x + 0.5, y + 0.5, u, v) && u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0;
+    });
 }
 
 TiledImage scaleCanvas(const TiledImage& src, const QSize& target, ScaleFilter filter) {
@@ -570,6 +698,8 @@ TiledImage scaleCanvas(const TiledImage& src, const QSize& target, ScaleFilter f
 
 SelectionMask scaleCanvas(const SelectionMask& src, const QSize& target, ScaleFilter filter) {
     MaskSink sink(target);
+    if (src.keepsOffCanvas())
+        sink.out.keepOffCanvas();  // still a layer's mask; what lay past the canvas is left out, as the layer's pixels' is
     scalePlane<1>(planeOf(src, src.rect()), src.size(), target, filter, sink);
     sink.out.squeeze();
     return std::move(sink.out);
