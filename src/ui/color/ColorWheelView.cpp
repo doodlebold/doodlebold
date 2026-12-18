@@ -44,6 +44,43 @@ QPointF discToSquare(double u, double v) {
     return {std::clamp(squareCoordinate(u, v), -1.0, 1.0), std::clamp(squareCoordinate(v, u), -1.0, 1.0)};
 }
 
+// The wheel's pictures are dithered so that slow shading shows no bands of single 8-bit levels: before rounding, each channel
+// gets a fixed threshold from an ordered (Bayer) matrix tiled over the device pixels. Ordered rather than random, so the picture
+// is the same on every repaint and never flickers while the hue moves.
+// The matrix's side, pixels (as bits): 8 × 8, the textbook size, gives 64 thresholds, so even a gentle slope breaks up finely;
+// a larger matrix shows its own pattern sooner than it helps.
+constexpr int kDitherBits = 3;
+constexpr int kDitherSize = 1 << kDitherBits;
+// How far the threshold reaches, in 8-bit levels: one level in all (±½ round the value), the least that hides a step between two
+// levels; more would only add noise. The thresholds stay strictly inside ±½, so exact levels (0, 255, a pure hue) never move.
+constexpr double kDitherSpan = 1.0;
+
+// The Bayer matrix's rank (0 … 63) at a pixel: the bits of x ^ y and of y, interleaved and reversed (the standard construction).
+constexpr int bayerRank(int x, int y) {
+    int rank = 0;
+    for (int bit = 0; bit < kDitherBits; ++bit) {
+        const int diagonal = ((x ^ y) >> bit) & 1, row = (y >> bit) & 1;
+        rank |= ((diagonal << 1) | row) << (2 * (kDitherBits - 1 - bit));
+    }
+    return rank;
+}
+static_assert(bayerRank(0, 0) == 0 && bayerRank(1, 0) == 32 && bayerRank(2, 0) == 8 && bayerRank(0, 1) == 48 && bayerRank(1, 1) == 16 &&
+                  bayerRank(7, 7) == 21,
+              "the textbook 8 × 8 matrix's corners");
+
+double ditherThreshold(int x, int y) {
+    constexpr int ranks = kDitherSize * kDitherSize;
+    return ((bayerRank(x % kDitherSize, y % kDitherSize) + 0.5) / ranks - 0.5) * kDitherSpan;
+}
+
+// One premultiplied pixel from unrounded levels, dithered at device pixel (x, y), with `cover` (0 … 1) of it inside the shape.
+QRgb ditheredPixel(const color::HsvLevels& levels, int x, int y, double cover) {
+    const double threshold = ditherThreshold(x, y);
+    const auto level = [threshold](double v) { return std::clamp(int(std::floor(v + 0.5 + threshold)), 0, 255); };
+    const int a = int(std::lround(cover * 255));
+    return qRgba(level(levels[0]) * a / 255, level(levels[1]) * a / 255, level(levels[2]) * a / 255, a);
+}
+
 double hueAt(double angle) {
     return std::fmod(std::fmod(150.0 - angle, 360.0) + 360.0, 360.0);
 }
@@ -116,27 +153,26 @@ void ColorWheelView::resizeEvent(QResizeEvent* e) {
     QWidget::resizeEvent(e);
 }
 
-QImage ColorWheelView::discImage() const {
-    // At the screen's resolution: drawn at 1x it would be scaled up, blocky at 125 % (COSMIC's default here).
-    const qreal dpr = devicePixelRatioF();
-    const double radius = discRadius() * dpr;
-    const int side = int(std::ceil(2.0 * radius)) + 2;
-    QImage img(side, side, QImage::Format_ARGB32_Premultiplied);
+QImage ColorWheelView::discImage(double hue, QSize size, QPointF centre, double radius, qreal dpr) {
+    QImage img(size, QImage::Format_ARGB32_Premultiplied);
     img.setDevicePixelRatio(dpr);
     img.fill(Qt::transparent);
-    const double hue = m_state ? m_state->hue() : 0.0;
-    const double mid = side / 2.0;
-    for (int y = 0; y < side; ++y) {
+    // Only the disc's square: the rest of the image stays clear.
+    const int left = std::max(0, int(std::floor(centre.x() - radius - 1.0)));
+    const int right = std::min(img.width(), int(std::ceil(centre.x() + radius + 1.0)));
+    const int top = std::max(0, int(std::floor(centre.y() - radius - 1.0)));
+    const int bottom = std::min(img.height(), int(std::ceil(centre.y() + radius + 1.0)));
+    for (int y = top; y < bottom; ++y) {
         auto* line = reinterpret_cast<QRgb*>(img.scanLine(y));
-        for (int x = 0; x < side; ++x) {
-            const double dx = x + 0.5 - mid, dy = y + 0.5 - mid;
+        for (int x = left; x < right; ++x) {
+            const double dx = x + 0.5 - centre.x(), dy = y + 0.5 - centre.y();
             const double cover = std::clamp(radius - std::hypot(dx, dy) + 0.5, 0.0, 1.0);
             if (cover <= 0.0)
                 continue;
             const QPointF sq = discToSquare(dx / radius, dy / radius);
-            const QColor c = discColor(hue, (sq.x() + 1.0) / 2.0, (1.0 - sq.y()) / 2.0);
-            const int a = int(std::lround(cover * 255));
-            line[x] = qRgba(c.red() * a / 255, c.green() * a / 255, c.blue() * a / 255, a);
+            const double chroma = (sq.x() + 1.0) / 2.0, value = (1.0 - sq.y()) / 2.0;
+            const double saturation = value > 0.0 ? std::min(1.0, chroma / value) : 0.0;  // as discColor
+            line[x] = ditheredPixel(color::hsvLevels(hue, saturation, value), x, y, cover);
         }
     }
     return img;
@@ -165,19 +201,21 @@ void ColorWheelView::paintEvent(QPaintEvent*) {
                 if (cover <= 0.0)
                     continue;
                 const double angle = std::atan2(-dy, dx) * 180.0 / std::numbers::pi;
-                const QColor hue = color::fromHsv(hueAt(angle), 1.0, 1.0);
-                const int a = int(std::lround(cover * 255));
-                line[x] = qRgba(hue.red() * a / 255, hue.green() * a / 255, hue.blue() * a / 255, a);
+                line[x] = ditheredPixel(color::hsvLevels(hueAt(angle), 1.0, 1.0), x, y, cover);
             }
         }
     }
     p.drawImage(QPointF(0, 0), m_ring);
 
-    const QImage disc = discImage();
-    const QSizeF discSize = QSizeF(disc.size()) / dpr;
-    p.drawImage(QRectF(c - QPointF(discSize.width(), discSize.height()) / 2.0, discSize), disc);
-
+    // Laid out as the ring, whole device pixels from the widget's corner: drawn at a fractional place it would be resampled,
+    // which blurs the dither away.
     const double hue = m_state ? m_state->hue() : 0.0;
+    if (const std::tuple key(hue, discRadius(), dpr); m_disc.size() != m_ring.size() || m_discFor != key) {
+        m_discFor = key;
+        m_disc = discImage(hue, m_ring.size(), c * dpr, discRadius() * dpr, dpr);
+    }
+    p.drawImage(QPointF(0, 0), m_disc);
+
     // The knobs sit on the user's colours, so they are black and white in every theme (as the canvas's marching ants are).
     const auto knob = [&p](const QPointF& at, double radius, const QColor& fill) {
         p.setPen(QPen(QColor(0, 0, 0, 120), kKnobOutline));

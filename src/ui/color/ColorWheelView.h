@@ -7,6 +7,7 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
 
 namespace doodlebold {
@@ -40,6 +41,9 @@ public:
     std::pair<double, double> chromaValueAt(const QPointF& pos) const;
     // The colour the disc shows for a chroma and value.
     static QColor discColor(double hue, double chroma, double value);
+    // The disc's picture, dithered (only what is shown; picking keeps discColor): an image of `size` device pixels with the
+    // disc's centre and radius in device pixels, as the ring is laid out.
+    static QImage discImage(double hue, QSize size, QPointF centre, double radius, qreal dpr);
 
 protected:
     void paintEvent(QPaintEvent* e) override;
@@ -56,7 +60,6 @@ private:
     };
     void pick(const QPointF& pos);
     void syncFromState();
-    QImage discImage() const;
 
     QPointer<ColorState> m_state;
     Drag m_drag = Drag::None;
@@ -65,6 +68,9 @@ private:
     QColor m_shown;
     QImage m_ring;
     std::pair<double, double> m_ringFor{0.0, 0.0};
+    // The disc is drawn again only when its hue, size or device pixel ratio changes, not on every paint.
+    QImage m_disc;
+    std::tuple<double, double, qreal> m_discFor{0.0, 0.0, 0.0};
 };
 
 }
