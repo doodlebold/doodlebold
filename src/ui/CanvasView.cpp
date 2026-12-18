@@ -1691,12 +1691,19 @@ Qt::KeyboardModifiers CanvasView::heldModifiers() const {
     return m_held.modifiers();
 }
 
+// The held-modifier branches of the key handlers repaint, so what the tool changed shows at once.
+void CanvasView::toolHearsModifiers(int key) {
+    if (CanvasTool* tool = activeTool(); tool && isHeldModifierKey(key))
+        tool->modifiersChanged(m_modifiers);
+}
+
 bool CanvasView::isHeldModifierKey(int key) {
     return key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_Shift;
 }
 
 void CanvasView::keyPressEvent(QKeyEvent* e) {
     trackModifiers(e->modifiers(), e->key(), true);
+    toolHearsModifiers(e->key());
     if (m_shapeTool) {
         if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
             acceptShape();
@@ -1754,6 +1761,7 @@ void CanvasView::keyPressEvent(QKeyEvent* e) {
 
 void CanvasView::keyReleaseEvent(QKeyEvent* e) {
     trackModifiers(e->modifiers(), e->key(), false);
+    toolHearsModifiers(e->key());
     if (!e->isAutoRepeat())
         endHeldGesture(e->key());
     if (e->key() == m_held.pan && !e->isAutoRepeat()) {

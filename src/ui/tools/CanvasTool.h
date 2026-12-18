@@ -63,6 +63,9 @@ public:
     virtual void release(const ToolPointer& p) = 0;
     virtual void doubleClick(const ToolPointer&) {}
     virtual bool keyPress(QKeyEvent*) { return false; }
+    // A modifier key went down or up (the keyboard's modifiers now are given), between the pointer's events, which may not know of it
+    // (a pen's): for a tool that follows the keys during a drag, as the Marquee's Shift square does.
+    virtual void modifiersChanged(Qt::KeyboardModifiers) {}
     // The tool takes this key before the window's shortcuts and the canvas's own keys (the Text tool while typing).
     virtual bool wantsKey(const QKeyEvent*) const { return false; }
     virtual bool isActive() const = 0;
