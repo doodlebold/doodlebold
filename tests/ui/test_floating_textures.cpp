@@ -2,8 +2,11 @@
 #include "core/view/MipmapChain.h"
 #include "platform/Platform.h"
 #include "ui/FloatingLayerRenderer.h"
+#include "core/transform/Resample.h"
 
 #include <QImage>
+#include <QMatrix4x4>
+#include <QPainter>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
@@ -169,4 +172,127 @@ TEST(FloatingTextures, CutSourceKeepsTheLevels) {
         expectSameLevels(levels(f, renderer.sourceTexture(), preview.box.size()), wanted, storage ? "with storage" : "without");
         renderer.release();
     }
+}
+
+namespace {
+
+// A picture with smooth shading and hard edges, partly see-through, premultiplied.
+QImage shadedAndHard(const QSize& size) {
+    QImage img(size, QImage::Format_RGBA8888_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    QRadialGradient shade(QPointF(size.width() * 0.3, size.height() * 0.4), size.width() * 0.8);
+    shade.setColorAt(0, QColor(250, 210, 120));
+    shade.setColorAt(0.5, QColor(40, 120, 200, 200));
+    shade.setColorAt(1, QColor(20, 30, 60));
+    p.fillRect(img.rect(), shade);
+    p.fillRect(QRect(size.width() / 2, size.height() / 4, size.width() / 5, size.height() / 2), Qt::black);
+    p.fillRect(QRect(size.width() / 8, size.height() * 2 / 3, size.width() / 3, 3), Qt::white);
+    return img;
+}
+
+// What drawFloating draws over transparency for `quad`, read back as a picture of the canvas shown `zoom` times its size.
+QImage drawn(QOpenGLFunctions& f, FloatingLayerRenderer& renderer, const QSize& canvas, const transform::Quad& quad,
+             transform::Interpolation quality, int zoom = 1) {
+    const QSize screen = canvas * zoom;
+    GLuint target = 0, frame = 0;
+    f.glGenTextures(1, &target);
+    f.glBindTexture(GL_TEXTURE_2D, target);
+    f.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, screen.width(), screen.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    f.glGenFramebuffers(1, &frame);
+    f.glBindFramebuffer(GL_FRAMEBUFFER, frame);
+    f.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
+    f.glViewport(0, 0, screen.width(), screen.height());
+    f.glClearColor(0, 0, 0, 0);
+    f.glClear(GL_COLOR_BUFFER_BIT);
+    QMatrix4x4 docToClip;
+    docToClip.ortho(0, float(canvas.width()), 0, float(canvas.height()), -1, 1);  // the canvas's row 0 first, as read back
+    renderer.drawFloating(docToClip, quad, 0.0, quality);
+    QImage out(screen, QImage::Format_RGBA8888_Premultiplied);
+    f.glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    f.glReadPixels(0, 0, screen.width(), screen.height(), GL_RGBA, GL_UNSIGNED_BYTE, out.bits());
+    f.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    f.glDeleteFramebuffers(1, &frame);
+    f.glDeleteTextures(1, &target);
+    return out;
+}
+}
+
+// The GPU preview while dragging draws close to what resample gives in the same quality, as the canvas shows it (magnified, each
+// pixel a block): on a picture with smooth shading and hard edges, enlarged, shrunk, squashed along one axis, turned, and turned
+// at 300 %. Measured on Mesa's software renderer, in 8-bit levels of a channel:
+// - the kernel qualities within 1 enlarged or turned, Bilinear within 4 (GL's filtering places a sample to a 256th of a texel);
+// - shrunk, within 32 at hard edges, 0.06 on average: a mipmap level stands in for part of the kernel's widening;
+// - squashed to a quarter one way, within 94 with a kernel and 108 with Bilinear, 0.21 on average, at hard edges: the level is
+//   chosen by the larger shrink, so the other axis is read from a level blurred along it too;
+// - Nearest's edge is all or nothing in the result but anti-aliased over a screen pixel in the preview (up to 160, 0.4 on
+//   average), as before the qualities were made real.
+TEST(FloatingTextures, PreviewIsCloseToTheResult) {
+    // The most a channel may differ, enlarged or turned: with a kernel, and with GL's bilinear filtering, each with room over what
+    // Mesa gave for another renderer's rounding.
+    constexpr int kKernelLevels = 3;
+    constexpr int kLinearLevels = 8;
+    constexpr int kShrunkLevels = 40;          // shrunk evenly
+    constexpr int kSquashedLevels = 128;       // shrunk along one axis
+    constexpr double kMeanLevels = 0.1;        // on average, every channel of the canvas
+    constexpr double kSquashedMeanLevels = 0.4;
+    constexpr double kNearestMeanLevels = 0.5;  // Nearest, on average
+    Gl gl;
+    if (!gl.ok)
+        GTEST_SKIP() << "no OpenGL on this platform";
+    const QSize canvas(320, 260);
+    FloatingPreview preview;
+    preview.below = QImage(canvas, QImage::Format_RGBA8888_Premultiplied);
+    preview.below.fill(Qt::transparent);
+    preview.box = preview.sourceRect = QRect(60, 50, 120, 90);
+    preview.source = shadedAndHard(preview.box.size());
+    TiledImage layer(canvas);
+    layer.writeImage(preview.source, preview.box.topLeft());
+    FloatingLayerRenderer renderer;
+    ASSERT_TRUE(renderer.initialize()) << renderer.log().toStdString();
+    renderer.load(&preview, preview);
+    const QPointF centre = QRectF(preview.box).center();
+    const auto about = [&](const QTransform& t) {  // t about the box's centre: Qt's products apply their left side first
+        return QTransform::fromTranslate(-centre.x(), -centre.y()) * t * QTransform::fromTranslate(centre.x(), centre.y());
+    };
+    struct Case {
+        const char* name;
+        QTransform move;
+        int zoom;
+        int most;  // for the smooth qualities, with the kernel; Bilinear's is at least kLinearLevels
+        double mean;
+    };
+    const Case cases[] = {{"enlarged", about(QTransform::fromScale(1.7, 1.7)), 1, kKernelLevels, kMeanLevels},
+                          {"shrunk", about(QTransform::fromScale(0.5, 0.5)), 1, kShrunkLevels, kMeanLevels},
+                          {"squashed", about(QTransform::fromScale(1.0, 0.25)), 1, kSquashedLevels, kSquashedMeanLevels},
+                          {"turned", about(QTransform().rotate(30)), 1, kKernelLevels, kMeanLevels},
+                          {"turned at 300 %", about(QTransform().rotate(30)), 3, kKernelLevels, kMeanLevels}};
+    for (const transform::Interpolation q :
+         {transform::Interpolation::Nearest, transform::Interpolation::Bilinear, transform::Interpolation::Bicubic,
+          transform::Interpolation::Lanczos2, transform::Interpolation::Lanczos3})
+        for (const Case& k : cases) {
+            const transform::Quad quad = transform::Quad::of(QRectF(preview.box)).transformed(k.move);
+            const QImage gpu = drawn(gl.f(), renderer, canvas, quad, q, k.zoom);
+            const QImage cpu = transform::resample(layer, preview.box, quad, q)
+                                   .toImage(QRect(QPoint(0, 0), canvas))
+                                   .convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+            int most = 0;
+            double sum = 0;
+            for (int y = 0; y < gpu.height(); ++y)
+                for (int x = 0; x < gpu.width(); ++x)
+                    for (int c = 0; c < 4; ++c) {
+                        const int d =
+                            std::abs(int(gpu.constScanLine(y)[x * 4 + c]) - int(cpu.constScanLine(y / k.zoom)[x / k.zoom * 4 + c]));
+                        most = std::max(most, d);
+                        sum += d;
+                    }
+            const double mean = sum / (gpu.width() * gpu.height() * 4);
+            if (q == transform::Interpolation::Nearest) {
+                EXPECT_LE(mean, kNearestMeanLevels) << k.name;
+                continue;
+            }
+            EXPECT_LE(most, q == transform::Interpolation::Bilinear ? std::max(k.most, kLinearLevels) : k.most) << int(q) << " " << k.name;
+            EXPECT_LE(mean, k.mean) << int(q) << " " << k.name;
+        }
+    renderer.release();
 }

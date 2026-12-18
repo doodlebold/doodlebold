@@ -114,6 +114,9 @@ public:
     const FloatingPreview& floatingPreview();
     bool floatingPreviewReady() const { return m_floating.has_value(); }
     transform::Quad floatingQuad() const;
+    // The quality the owner draws floatingQuad() in: the Dragging one, never above Preview and Final; Nearest for a Move session,
+    // which moves by whole pixels and never resamples.
+    transform::Interpolation floatingQuality() const;
     // Bumped by every drag step that only moved the GPU preview; and how many times the CPU resampled the layer for the
     std::uint64_t gpuPreviewSteps() const { return m_gpuSteps; }
     std::uint64_t cpuPreviewCount() const { return m_cpuPreviews; }

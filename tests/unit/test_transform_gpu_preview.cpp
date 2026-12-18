@@ -165,6 +165,27 @@ TEST(TransformSessionGpuPreview, MoveSessionsDragTheBoxToo) {
     EXPECT_EQ(s->image().pixelColor(110, 70), QColor(Qt::white));
 }
 
+// A Move only shifts by whole pixels and never resamples, so its float is drawn in Nearest whatever the Dragging quality; a
+// transform's in the Dragging quality, never above Preview and Final.
+TEST(TransformSessionGpuPreview, MovesFloatInNearest) {
+    MarqueeOptions o;
+    o.dragging = transform::Interpolation::Lanczos3;
+    o.preview = transform::Interpolation::Bicubic;
+    {
+        Document doc(kCanvas, Qt::white);
+        redSquare(doc);
+        auto moving = TransformSession::beginMove(doc, doc.currentLayerId(), o);
+        ASSERT_TRUE(moving.ok());
+        EXPECT_EQ(moving.value()->floatingQuality(), transform::Interpolation::Nearest);
+    }
+    for (const auto& [options, want] :
+         {std::pair{o, transform::Interpolation::Bicubic}, std::pair{MarqueeOptions{}, MarqueeOptions{}.dragging}}) {
+        Document doc(kCanvas, Qt::white);
+        redSquare(doc);
+        EXPECT_EQ(begin(doc, TransformMode::Resize, options)->floatingQuality(), want);
+    }
+}
+
 TEST(TransformSessionGpuPreview, FloatHasBelowAndAbove) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);

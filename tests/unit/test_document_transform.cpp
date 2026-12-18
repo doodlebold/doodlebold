@@ -41,7 +41,9 @@ TEST(DocumentTransform, WholeLayerResizeIsOneUndoStep) {
     ASSERT_TRUE(doc.transformLayer(doc.currentLayerId(), Quad::of(QRectF(100, 50, 80, 80)), Interpolation::Bicubic));
     EXPECT_EQ(doc.undoStack()->count(), steps + 1);
     EXPECT_EQ(doc.undoStack()->undoText(), QStringLiteral("Transform Layer"));
-    EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true), QRect(100, 50, 80, 80));
+    // Bicubic's soft edge reaches a pixel past the quad along its sides, and where its negative lobes meet at the corners they
+    // leave a trace under 1 % three pixels out.
+    EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true), QRect(100, 50, 80, 80).adjusted(-3, -3, 3, 3));
     EXPECT_EQ(alphaAt(doc, 140, 90), kOne);
     EXPECT_EQ(alphaAt(doc, 30, 30), 0);
     ASSERT_TRUE(doc.undo());
@@ -114,8 +116,9 @@ TEST(DocumentTransform, ResizeScalesPixelsAndMask) {
     redSquare(doc);
     ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(30, 30), QPoint(49, 49))));
     ASSERT_TRUE(doc.transformLayer(doc.currentLayerId(), Quad::of(QRectF(100, 60, 40, 40)), Interpolation::Bicubic));
-    EXPECT_EQ(doc.selection()->bounds(true), QRect(100, 60, 40, 40));
-    EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true).united(QRect(20, 20, 40, 40)), QRect(20, 20, 120, 80));
+    EXPECT_EQ(doc.selection()->bounds(true), QRect(100, 60, 40, 40).adjusted(-3, -3, 3, 3)) << "with the pixels' soft edge";
+    // The part moved, with Bicubic's soft edge past it (WholeLayerResizeIsOneUndoStep), and what stayed.
+    EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true).united(QRect(20, 20, 40, 40)), QRect(20, 20, 120, 80).adjusted(0, 0, 3, 3));
     EXPECT_EQ(alphaAt(doc, 120, 80), kOne);
     EXPECT_EQ(alphaAt(doc, 40, 40), 0);
 }

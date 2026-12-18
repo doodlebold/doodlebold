@@ -270,7 +270,8 @@ QPointF TransformSession::centre() const {
 QRect TransformSession::coveredArea() const {
     if (m_kind == Kind::Move)
         return m_box | m_box.translated(m_offset);
-    return m_box | boundsOf(m_quad);
+    // The Final quality's soft edge reaches farthest past the quad; the Preview and Dragging ones, never smoother, no farther.
+    return m_box | boundsOf(m_quad) | transform::landingBounds(m_box, m_quad, m_options.final, m_perspective);
 }
 
 QPointF TransformSession::handlePosition(Handle h) const {
@@ -324,7 +325,8 @@ void TransformSession::dragTo(const QPointF& pos, Qt::KeyboardModifiers mods) {
         return;
     }
     if (h == Handle::Inside) {
-        q = translated(m_dragQuad, delta);
+        // By whole pixels, as a Move: the smooth qualities would soften a layer only slid by a fraction of one.
+        q = translated(m_dragQuad, QPointF(std::round(delta.x()), std::round(delta.y())));
     } else if (m_mode == TransformMode::Rotate) {
         const QPointF c = meanOf(m_dragQuad);
         const QPointF a = m_dragStart - c, b = pos - c;
@@ -409,6 +411,12 @@ transform::Quad TransformSession::floatingQuad() const {
     return m_quad;
 }
 
+transform::Interpolation TransformSession::floatingQuality() const {
+    if (m_kind == Kind::Move)
+        return transform::Interpolation::Nearest;
+    return transform::interactiveQuality(m_options.final, m_options.preview, m_options.dragging, true);
+}
+
 void TransformSession::settlePreview() {
     if (m_gpuStale)
         refreshCpu(false);
@@ -474,9 +482,10 @@ void TransformSession::refreshCpu(bool dragQuality) {
             node->pixels = transform::composeOver(m_rest, transform::resample(m_part, m_box, m_quad, q, m_perspective));
         if (m_originalMask)
             node->mask = transform::carryMask(
-                *m_originalMask, m_box, [&](const SelectionMask& m) { return transform::resample(m, m_box, m_quad, q, m_perspective); },
+                *m_originalMask, m_box,
+                [&](const SelectionMask& m) { return transform::resampleCarried(m, m_box, m_quad, q, m_perspective); },
                 [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
-                    return transform::landingOf(like, m_box, m_quad, m_perspective, tiles);
+                    return transform::landingOf(like, m_box, m_quad, q, m_perspective, tiles);
                 });
         if (m_originalSelection) {
             SelectionMask moved = transform::resample(*m_originalSelection, m_box, m_quad, q, m_perspective);

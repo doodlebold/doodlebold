@@ -293,7 +293,7 @@ TEST_F(SelectionMenuTest, TransformStartsInMarquee) {
     EXPECT_FALSE(ok->isEnabled());
     EXPECT_EQ(steps(), base + 1);
     EXPECT_EQ(doc()->undoStack()->undoText(), QStringLiteral("Transform Layer"));
-    EXPECT_EQ(content(), QRect(100, 60, 80, 80));
+    EXPECT_EQ(content(), QRect(100, 60, 80, 80).adjusted(-3, -3, 3, 3)) << "with the default Final quality's soft edge (Bicubic)";
 }
 
 TEST_F(SelectionMenuTest, CancelAndModeButtons) {
@@ -391,7 +391,7 @@ TEST_F(SelectionMenuTest, TurnsApplyTransformFirst) {
     find<QPushButton>("reverseHorizontal")->click();
     EXPECT_FALSE(canvas()->hasTransform());
     EXPECT_EQ(steps(), base + 2);
-    EXPECT_EQ(content(), QRect(100, 60, 80, 80));
+    EXPECT_EQ(content(), QRect(100, 60, 80, 80).adjusted(-3, -3, 3, 3)) << "with the default Final quality's soft edge (Bicubic)";
 }
 
 TEST(LayerThumbnailSelection, ModifiersCombine) {

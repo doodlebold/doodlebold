@@ -907,10 +907,8 @@ void CanvasView::paintGL() {
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     if (dragPreview) {
-        const MarqueeOptions& o = m_session->options();
         drawPicture(m_floating.belowTexture(), docToClip, Mipmaps::Prebuilt);
-        m_floating.drawFloating(docToClip, m_session->floatingQuad(), m_session->perspective(),
-                                transform::interactiveQuality(o.final, o.preview, o.dragging, true));
+        m_floating.drawFloating(docToClip, m_session->floatingQuad(), m_session->perspective(), m_session->floatingQuality());
         if (m_floating.aboveTexture())
             drawPicture(m_floating.aboveTexture(), docToClip, Mipmaps::Prebuilt);
     } else {
