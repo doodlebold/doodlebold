@@ -35,6 +35,7 @@
 #include <QStyledItemDelegate>
 #include <QTabletEvent>
 #include <QTimer>
+#include <QToolTip>
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -531,6 +532,10 @@ protected:
         case QEvent::HoverEnter:
         case QEvent::HoverMove: trackHover(static_cast<QHoverEvent*>(event)->position().toPoint()); break;
         case QEvent::HoverLeave: trackHover(QPoint(-1, -1)); break;  // outside every row
+        case QEvent::ToolTip:
+            if (showBoxTip(*static_cast<QHelpEvent*>(event)))
+                return true;
+            break;
         default: break;
         }
         return QTreeView::viewportEvent(event);
@@ -605,6 +610,39 @@ private:
 
     QRect boxOf(const QModelIndex& index) const { return rowBox(visualRect(index), index, viewport()->width()); }
     RowRects rectsOf(const QModelIndex& index) const { return rowRectsFor(visualRect(index), index, viewport()->width()); }
+
+    // A row's check box under the pointer says what it does: asked for as "add tooltips when hovering over them so users know what
+    // they are". Elsewhere the list shows the tip it always has.
+    bool showBoxTip(const QHelpEvent& help) {
+        const QModelIndex index = indexAt(help.pos());
+        if (!index.isValid())
+            return false;
+        const RowRects r = rectsOf(index);
+        const bool folder = index.data(LayerTreeModel::IsFolderRole).toBool();
+        QString text;
+        QRect area;
+        switch (boxAt(r, help.pos())) {
+        case RowBox::Visible:
+            text = folder ? tr("Show or hide this folder") : tr("Show or hide this layer");
+            area = r.visibleBox;
+            break;
+        case RowBox::Lock:
+            text = folder ? tr("Lock this folder so it can't be changed") : tr("Lock this layer so it can't be changed");
+            area = r.lockBox;
+            break;
+        case RowBox::MaskOn:
+            text = tr("Turn the layer mask on or off");
+            area = r.maskSwitch;
+            break;
+        case RowBox::MaskLink:
+            text = tr("Link the mask to the layer, so moving the layer moves the mask");
+            area = r.maskLink;
+            break;
+        case RowBox::None: return false;
+        }
+        QToolTip::showText(help.globalPos(), components::tipHtml(text), viewport(), area);
+        return true;
+    }
 
     // How many folders deep the deepest row shown under `parent` is, its rows being `depth` deep: rows in folded folders aren't shown.
     int deepestShown(const QModelIndex& parent, int depth) const {

@@ -1,6 +1,7 @@
 #include "core/brush/BrushResources.h"
 #include "core/document/Document.h"
 #include "core/selection/SelectionOps.h"
+#include "ui/Components.h"
 #include "ui/Theme.h"
 #include "ui/panels/LayerPanel.h"
 #include "ui/panels/LayerTreeModel.h"
@@ -24,6 +25,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTreeView>
 #include <QUndoStack>
 #include <QWindow>
@@ -1932,6 +1934,54 @@ TEST(LayerPanel, MaskSwitchesAreCheckBoxes) {
     EXPECT_FALSE(s.doc.layer(s.top)->props.maskEnabled);
     EXPECT_FALSE(s.doc.layer(s.top)->props.maskLinked);
     EXPECT_EQ(s.steps(), 4) << "a step for each press, none for the moves";
+}
+
+// "To the new buttons, add tooltips when hovering over them so users know what they are": each of a row's four check boxes shows a tip
+// in the app's tip style while the pointer is over it, saying "folder" on a folder's row; off the boxes the row shows none, as before.
+constexpr int kTipFadeMs = 2000;  // ms: longest a hidden tip is waited for to go, well past Qt's moment
+constexpr int kTipPollMs = 20;    // ms: how often it is looked at meanwhile
+
+TEST(LayerPanel, RowBoxesShowTips) {
+    Sample s;
+    s.doc.setCurrentLayer(s.top);
+    Sample::must(s.doc.addLayerMask(s.top));
+    s.doc.undoStack()->clear();
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    QWidget* viewport = list.view->viewport();
+    const auto tipAt = [viewport](const QPoint& at) {
+        QToolTip::showText(QPoint(), QString());
+        QHelpEvent help(QEvent::ToolTip, at, viewport->mapToGlobal(at));
+        QCoreApplication::sendEvent(viewport, &help);
+        return QToolTip::isVisible() ? QToolTip::text() : QString();
+    };
+    const auto tip = [](const QString& text) { return components::tipHtml(text); };
+    const QPoint visible = checkBoxOf(*list.view, *list.model, s.top, false), lock = checkBoxOf(*list.view, *list.model, s.top, true);
+    // The mask's boxes, beside the layer's thumbnail (MaskSwitchesAreCheckBoxes).
+    const int boxes = list.view->visualRect(list.model->indexOf(s.top)).left() + test::px(4) + test::px(16) + test::px(8) + test::px(12) -
+                      test::px(4) + LayerTreeModel::kThumbSize + test::px(4) + test::px(8);
+    // Off the boxes first: a tip shown stays up a moment after it is hidden, so these start with none up.
+    QElapsedTimer fading;
+    fading.start();
+    while (QToolTip::isVisible() && fading.elapsed() < kTipFadeMs)
+        wait(kTipPollMs);
+    ASSERT_FALSE(QToolTip::isVisible()) << "a tip from before";
+    for (const QPoint& off : {list.onRow(s.top), list.onRow(s.folder), QPoint(boxes, list.onRow(s.top).y())})
+        EXPECT_EQ(tipAt(off), QString()) << "off the boxes, at " << off.x() << "," << off.y();
+    EXPECT_EQ(tipAt(QPoint(viewport->width() / 2, viewport->height() - 1)), QString()) << "below the rows";
+
+    EXPECT_EQ(tipAt(visible), tip(QStringLiteral("Show or hide this layer")));
+    EXPECT_EQ(tipAt(lock), tip(QStringLiteral("Lock this layer so it can't be changed")));
+    EXPECT_EQ(tipAt({boxes, visible.y()}), tip(QStringLiteral("Turn the layer mask on or off")));
+    EXPECT_EQ(tipAt({boxes, lock.y()}), tip(QStringLiteral("Link the mask to the layer, so moving the layer moves the mask")));
+    EXPECT_EQ(tipAt(checkBoxOf(*list.view, *list.model, s.folder, false)), tip(QStringLiteral("Show or hide this folder")));
+    EXPECT_EQ(tipAt(checkBoxOf(*list.view, *list.model, s.folder, true)), tip(QStringLiteral("Lock this folder so it can't be changed")));
+    QToolTip::showText(QPoint(), QString());
 }
 
 // A new layer or folder is shown and unlocked: its visibility box ticked, its lock box not.
