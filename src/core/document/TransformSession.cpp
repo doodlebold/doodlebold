@@ -270,7 +270,8 @@ QPointF TransformSession::centre() const {
 QRect TransformSession::coveredArea() const {
     if (m_kind == Kind::Move)
         return m_box | m_box.translated(m_offset);
-    return m_box | boundsOf(m_quad);
+    // The Final quality's soft edge reaches farthest past the quad; the Preview and Dragging ones, never smoother, no farther.
+    return m_box | boundsOf(m_quad) | transform::landingBounds(m_box, m_quad, m_options.final, m_perspective);
 }
 
 QPointF TransformSession::handlePosition(Handle h) const {
@@ -324,7 +325,8 @@ void TransformSession::dragTo(const QPointF& pos, Qt::KeyboardModifiers mods) {
         return;
     }
     if (h == Handle::Inside) {
-        q = translated(m_dragQuad, delta);
+        // By whole pixels, as a Move: the smooth qualities would soften a layer only slid by a fraction of one.
+        q = translated(m_dragQuad, QPointF(std::round(delta.x()), std::round(delta.y())));
     } else if (m_mode == TransformMode::Rotate) {
         const QPointF c = meanOf(m_dragQuad);
         const QPointF a = m_dragStart - c, b = pos - c;

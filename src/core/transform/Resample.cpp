@@ -1,5 +1,6 @@
 #include "core/transform/Resample.h"
 
+#include "core/util/Maths.h"
 #include "core/util/ParallelFor.h"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <numbers>
 #include <type_traits>
 #include <vector>
 
@@ -33,6 +35,7 @@ template <int N> struct Plane {
     struct Cursor {
         const Plane* plane;
         const std::uint16_t* at(int x, int y) { return plane->at(x, y); }
+        const std::uint16_t* run(int x, int y) { return plane->at(x, y); }
     };
     Cursor cursor() const { return {this}; }
     // The parts of its rect, a tile at a time (a mask's plane is the canvas's size at most).
@@ -64,6 +67,11 @@ struct ImageSource {
                 tile = image->tile(cx, cy);
             }
             return tile ? tile->at(x - cx * kTile, y - cy * kTile) : kNothing.data();
+        }
+        // The pixels from (x, y) to the end of its tile's row, or null where there is no tile.
+        const std::uint16_t* run(int x, int y) {
+            const std::uint16_t* p = at(x, y);
+            return tile ? p : nullptr;
         }
     };
     Cursor cursor() const { return {image}; }
@@ -126,6 +134,10 @@ struct MaskSource {
                 tile = mask->tile(cx, cy);
             }
             return tile ? tile->row(y - cy * kTile) + (x - cx * kTile) : &kNothing;
+        }
+        const std::uint16_t* run(int x, int y) {
+            const std::uint16_t* p = at(x, y);
+            return tile ? p : nullptr;
         }
     };
     Cursor cursor() const { return {mask}; }
@@ -200,6 +212,14 @@ struct QuadMap {
     }
 
     bool inverse(double x, double y, double& u, double& v) const {
+        if (!inverseBilinear(x, y, u, v))
+            return false;
+        blend(x, y, u, v);
+        return true;
+    }
+
+    // Where the bilinear mapping alone takes (x, y) from, before the Perspective blend.
+    bool inverseBilinear(double x, double y, double& u, double& v) const {
         const QPointF h(x - a.x(), y - a.y());
         const double k2 = cross(g, f), k1 = cross(e, f) + cross(h, g), k0 = cross(h, e);
         const double scale = std::max(1e-12, std::hypot(e.x(), e.y()) * std::hypot(f.x(), f.y()));
@@ -231,15 +251,65 @@ struct QuadMap {
                 v = vv;
             }
         }
-        if (best == 1e300)
-            return false;
+        return best != 1e300;
+    }
+
+    // (u, v), from where the bilinear mapping takes (x, y), blended towards where the projective one does.
+    void blend(double x, double y, double& u, double& v) const {
         if (hasProjective) {
             const QPointF p = projective.map(QPointF(x, y));
             u += (p.x() - u) * perspective;
             v += (p.y() - v) * perspective;
         }
-        return true;
     }
+
+    // How far the place read moves in the source, in source pixels along each of its axes, when (x, y) moves by one destination pixel
+    // in any direction: the length of each row of the mapping's derivative, the source being `w` × `h`. (u, v) is where the
+    // bilinear mapping alone takes (x, y). A rotation keeps both at 1, shrinking by s makes them 1 / s; infinite where the mapping
+    // folds over.
+    QPointF sourceStep(double x, double y, double u, double v, double w, double h) const {
+        // The bilinear mapping's derivative, the inverse of the forward one's at (u, v).
+        const QPointF alongU = e + g * v, alongV = f + g * u;
+        const double det = alongU.x() * alongV.y() - alongV.x() * alongU.y();
+        if (det == 0.0)
+            return {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+        double ux = alongV.y() / det, uy = -alongV.x() / det, vx = -alongU.y() / det, vy = alongU.x() / det;
+        if (hasProjective) {
+            // The projective one's: of (X / W, Y / W) for (X, Y, W) = the matrix times (x, y, 1).
+            const double W = projective.m13() * x + projective.m23() * y + projective.m33();
+            const QPointF p = projective.map(QPointF(x, y));
+            const double pux = (projective.m11() - p.x() * projective.m13()) / W, puy = (projective.m21() - p.x() * projective.m23()) / W;
+            const double pvx = (projective.m12() - p.y() * projective.m13()) / W, pvy = (projective.m22() - p.y() * projective.m23()) / W;
+            ux += (pux - ux) * perspective, uy += (puy - uy) * perspective;
+            vx += (pvx - vx) * perspective, vy += (pvy - vy) * perspective;
+        }
+        return {std::sqrt(ux * ux + uy * uy) * w, std::sqrt(vx * vx + vy * vy) * h};
+    }
+
+    // The most destination pixels one source pixel spans at the quad's corners, where the bilinear and projective mappings
+    // stretch most, for a source `w` × `h`.
+    double magnification(double w, double h) const {
+        double most = 0.0;
+        for (const double u : {0.0, 1.0})
+            for (const double v : {0.0, 1.0}) {
+                const QPointF alongU = e + g * v, alongV = f + g * u;
+                most = std::max({most, std::sqrt(alongU.x() * alongU.x() + alongU.y() * alongU.y()) / w,
+                                 std::sqrt(alongV.x() * alongV.x() + alongV.y() * alongV.y()) / h});
+                if (hasProjective) {
+                    // The projective mapping's step along u and v, measured over a small part of the square.
+                    const QPointF at = toQuad.map(QPointF(u, v));
+                    const double du = u == 0.0 ? kCornerProbe : -kCornerProbe, dv = v == 0.0 ? kCornerProbe : -kCornerProbe;
+                    const QPointF byU = (toQuad.map(QPointF(u + du, v)) - at) / du, byV = (toQuad.map(QPointF(u, v + dv)) - at) / dv;
+                    most = std::max(
+                        {most, std::sqrt(byU.x() * byU.x() + byU.y() * byU.y()) / w, std::sqrt(byV.x() * byV.x() + byV.y() * byV.y()) / h});
+                }
+            }
+        return most;
+    }
+
+    // How far into the unit square magnification() looks from each corner for the projective mapping's step: a hundredth of it,
+    // close enough to the corner for the step there and far enough that rounding doesn't swamp it.
+    static constexpr double kCornerProbe = 0.01;
 };
 
 template <int N, typename Fill, typename Emit> void renderTiles(const std::vector<TileCoord>& tiles, Fill&& fill, Emit&& deliver) {
@@ -557,6 +627,267 @@ void scalePlane(const Source& source, const QSize& from, const QSize& to, ScaleF
         deliver);
 }
 
+// The Transform tool's smooth qualities, as kernels over the distance between a source pixel's centre and the place a destination
+// pixel reads, in source pixels (stretched by the shrink when shrinking). Bilinear and Bicubic are Image Size's (above). Lanczos n
+// is sinc(t) · sinc(t / n), reaching n pixels each way: the textbooks' windowed ideal low-pass filter. 2 is the softer; 3 keeps
+// more fine detail and rings a little more beside hard edges.
+constexpr double kLanczos2Radius = 2.0;
+constexpr double kLanczos3Radius = 3.0;
+// Each kernel is read from a table, as the transform weighs every tap of every pixel: samples per pixel of distance, with straight
+// lines between. At 1024 the lines stay within 5e-7 of the kernel, a thirtieth of a 16-bit channel's step (Bilinear's are its own
+// line), in 24 kB for Lanczos 3. Samples fall on the whole distances, where every kernel is exactly 0 (and 1 at 0), so an identity
+// transform still reads one pixel alone. Weighing the taps took 29 % of the time with Bicubic's polynomial worked out at each one,
+// and 13 % from the tables (with the taps also kept in arrays, not growing vectors), on a 3000 px layer on one thread.
+constexpr int kKernelSamplesPerPixel = 1024;
+// The most a shrink widens a kernel, as a factor: a result 16 times smaller or more reads as if 16 times smaller, so that a pixel
+// where the mapping folds over (a Deform's crossed corners), whose widening has no bound, costs at most (2 × 3 × 16)² taps in
+// Lanczos 3. Chosen to bound that cost, not fitted: past a sixteenth, a shrink reads fewer pixels than it covers and can sparkle
+// again; each doubling of the limit would make a fold's pixels four times as costly.
+constexpr double kMostWidening = 16.0;
+// The most taps a kernel reads along one axis: Lanczos 3's reach both ways at the most widening, and its two ends.
+constexpr int kMostTaps = static_cast<int>(2.0 * kLanczos3Radius * kMostWidening) + 2;
+
+double lanczos(int lobes, double t) {
+    constexpr double pi = std::numbers::pi;
+    return lobes * maths::sin(pi * t) * maths::sin(pi * t / lobes) / (pi * pi * t * t);
+}
+
+// A kernel's samples for the table, every kKernelSamplesPerPixel-th one on a whole distance.
+std::vector<double> kernelTable(Interpolation quality, double radius) {
+    const int samples = static_cast<int>(radius) * kKernelSamplesPerPixel;
+    std::vector<double> table(static_cast<std::size_t>(samples) + 2, 0.0);  // one past the end, for the line to it
+    table[0] = 1.0;
+    for (int i = 1; i < samples; ++i) {
+        if (i % kKernelSamplesPerPixel == 0)
+            continue;  // a whole distance: exactly 0
+        const double t = double(i) / kKernelSamplesPerPixel;
+        table[static_cast<std::size_t>(i)] = quality == Interpolation::Bilinear  ? kernel(ScaleFilter::Bilinear, t)
+                                             : quality == Interpolation::Bicubic ? kernel(ScaleFilter::Bicubic, t)
+                                                                                 : lanczos(static_cast<int>(radius), t);
+    }
+    return table;
+}
+
+struct Filter {
+    double radius;
+    const std::vector<double>* table;
+
+    double at(double t) const {
+        t = std::abs(t);
+        if (t >= radius)
+            return 0.0;
+        const double place = t * kKernelSamplesPerPixel;
+        const auto i = static_cast<std::size_t>(place);
+        const double a = (*table)[i], b = (*table)[i + 1];
+        return a + (b - a) * (place - double(i));
+    }
+};
+
+Filter filterOf(Interpolation quality) {
+    static const std::vector<double> bilinear = kernelTable(Interpolation::Bilinear, kBilinearRadius),
+                                     bicubic = kernelTable(Interpolation::Bicubic, kBicubicRadius),
+                                     lanczos2 = kernelTable(Interpolation::Lanczos2, kLanczos2Radius),
+                                     lanczos3 = kernelTable(Interpolation::Lanczos3, kLanczos3Radius);
+    switch (quality) {
+    case Interpolation::Bicubic: return {kBicubicRadius, &bicubic};
+    case Interpolation::Lanczos2: return {kLanczos2Radius, &lanczos2};
+    case Interpolation::Lanczos3: return {kLanczos3Radius, &lanczos3};
+    case Interpolation::Nearest:
+    case Interpolation::Bilinear: break;
+    }
+    return {kBilinearRadius, &bilinear};
+}
+
+// What lies past the source box: for pixels and selections nothing, so a transformed edge fades out over the kernel's reach
+// (Fades); for a layer's mask carried with its paint, the mask as it is at the box's edge, so the faded paint isn't faded twice
+// (Holds: the weights are shared out over the pixels in the box alone).
+enum class Edge {
+    Fades,
+    Holds
+};
+
+// The taps of one axis for one destination pixel: source pixels first … last (those of the box the kernel reaches), their
+// weights, and the weights' sums over every pixel the kernel reaches and over those in the box.
+struct Taps {
+    int first = 0, last = -1;
+    double all = 0.0, in = 0.0;
+    std::array<double, kMostTaps> weight;
+    bool empty() const { return last < first; }
+};
+
+// The kernel centred at `centre` (in pixel numbers: pixel i's centre is i), widened by `step` when that is over 1, along an axis
+// whose box holds pixels lo … hi.
+void tapsOf(const Filter& filter, double centre, double step, int lo, int hi, Taps& taps) {
+    const double widen = step < kMostWidening ? std::max(step, 1.0) : kMostWidening;  // and where the mapping folds over (infinite)
+    const double reach = filter.radius * widen;
+    taps.all = taps.in = 0.0;
+    if (centre + reach < lo || centre - reach > hi) {  // reaches no pixel of the box; and may lie past an int's range
+        taps.first = 0, taps.last = -1;
+        return;
+    }
+    const int from = static_cast<int>(std::ceil(centre - reach)), to = static_cast<int>(std::floor(centre + reach));
+    taps.first = std::max(from, lo);
+    taps.last = std::min(to, hi);
+    for (int i = from; i <= to; ++i) {
+        const double k = filter.at((i - centre) / widen);
+        taps.all += k;
+        if (i >= taps.first && i <= taps.last) {
+            taps.weight[static_cast<std::size_t>(i - taps.first)] = k;
+            taps.in += k;
+        }
+    }
+}
+
+// Pixels x0 … x1 of row y, weighted, added to `sum`: a tile's row at a time.
+template <int N, typename Cursor> void addRow(Cursor& read, int y, int x0, int x1, const double* weights, std::array<double, N>& sum) {
+    for (int x = x0; x <= x1;) {
+        const int run = std::min(x1, (floorDiv(x, kTile) + 1) * kTile - 1) - x + 1;
+        if (const std::uint16_t* q = read.run(x, y))
+            for (int k = 0; k < run; ++k)
+                for (int c = 0; c < N; ++c)
+                    sum[static_cast<std::size_t>(c)] += weights[x - x0 + k] * q[k * N + c];
+        x += run;
+    }
+}
+
+// One destination pixel from its taps across and down, into `out`; whether it holds anything. Only pixels `held` has are read.
+template <int N, typename Cursor>
+bool weighPixel(Cursor& read, const QRect& held, const Taps& xs, const Taps& ys, Edge edge, std::uint16_t* out) {
+    const double total = edge == Edge::Fades ? xs.all * ys.all : xs.in * ys.in;
+    const int x0 = std::max(xs.first, held.left()), x1 = std::min(xs.last, held.right());
+    const int y0 = std::max(ys.first, held.top()), y1 = std::min(ys.last, held.bottom());
+    if (xs.empty() || ys.empty() || !(total > 0.0) || x0 > x1 || y0 > y1)
+        return false;
+    std::array<double, N> sum{};
+    for (int sy = y0; sy <= y1; ++sy) {
+        std::array<double, N> row{};
+        addRow<N>(read, sy, x0, x1, &xs.weight[static_cast<std::size_t>(x0 - xs.first)], row);
+        const double wk = ys.weight[static_cast<std::size_t>(sy - ys.first)];
+        for (int c = 0; c < N; ++c)
+            sum[static_cast<std::size_t>(c)] += wk * row[static_cast<std::size_t>(c)];
+    }
+    const long alpha = std::clamp(std::lround(sum[N - 1] / total), 0L, long{kChannelOne});
+    for (int c = 0; c < N - 1; ++c)
+        out[c] = static_cast<std::uint16_t>(std::clamp(std::lround(sum[static_cast<std::size_t>(c)] / total), 0L, alpha));
+    out[N - 1] = static_cast<std::uint16_t>(alpha);
+    return alpha != 0;
+}
+
+QRect quadBounds(const Quad& dest) {
+    return QPolygonF({dest.corner[0], dest.corner[1], dest.corner[2], dest.corner[3]}).boundingRect().toAlignedRect();
+}
+
+// How many destination pixels past the quad's bounding box a smooth quality's result reaches: the kernel's reach in the source,
+// widened as much as the corners shrink, at the corners' largest magnification, and a pixel for rounding.
+int spillOf(const QuadMap& map, const Quad& dest, const Filter& filter, double w, double h) {
+    constexpr std::array<QPointF, 4> kUnitCorners{QPointF(0, 0), QPointF(1, 0), QPointF(1, 1), QPointF(0, 1)};
+    double widen = 1.0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        const QPointF step = map.sourceStep(dest.corner[i].x(), dest.corner[i].y(), kUnitCorners[i].x(), kUnitCorners[i].y(), w, h);
+        widen = std::max(widen, std::min(std::max(step.x(), step.y()), kMostWidening));
+    }
+    const double reach = filter.radius * widen + 1.0;  // and the half pixel from a pixel's edge to its centre, rounded up
+    // An affine mapping spreads a source pixel over at most the quad's size, so the kernel reaches at most its radius times that.
+    // Perspective on a quad bent inwards puts the projective mapping's horizon through it, where the magnification has no bound;
+    // the same limit holds the margin there to what any affine one could need.
+    const QRect bounds = quadBounds(dest);
+    const double farthest = filter.radius * std::max(bounds.width(), bounds.height());
+    const double spill = reach * map.magnification(w, h);
+    return static_cast<int>(std::ceil(spill < farthest ? spill : farthest)) + 1;
+}
+
+// resamplePlane's smooth qualities: each destination pixel weighs the source pixels round the place it reads, by `filter` along
+// each of the source's axes, the kernel widened along an axis by how much the mapping shrinks it there. A pixel's channels are
+// premultiplied (Channel.h), so colours stay at most the alpha, which the kernels' negative lobes could otherwise push past. Only
+// pixels of `box` that `source` holds are read.
+template <int N, typename Source, typename Emit>
+void resampleSmooth(const Source& source, const QRect& box, const Quad& dest, double perspective, const QRect& limit,
+                    std::int64_t denseTiles, Interpolation quality, Edge edge, Emit& deliver) {
+    if (source.empty() || box.isEmpty())
+        return;
+    const QuadMap map(dest, perspective);
+    const Filter filter = filterOf(quality);
+    const double w = box.width(), h = box.height();
+    const int spill = spillOf(map, dest, filter, w, h);
+    const QRect landing = quadBounds(dest).adjusted(-spill, -spill, spill, spill) & limit;
+    if (landing.isEmpty())
+        return;
+    std::vector<TileCoord> tiles;
+    if (!visitOnlyLandingTiles() && tilesIn(landing) <= denseTiles) {
+        addTilesOf(landing, tiles);
+    } else {
+        source.forEachTile([&](const QRect& part) {
+            const QRectF lands = map.lands((part.left() - box.left()) / w, (part.top() - box.top()) / h,
+                                           (part.right() + 1 - box.left()) / w, (part.bottom() + 1 - box.top()) / h);
+            if (const QRect r = lands.toAlignedRect().adjusted(-spill, -spill, spill, spill) & landing; !r.isEmpty())
+                addTilesOf(r, tiles);
+        });
+        sortUnique(tiles);
+    }
+    // An affine mapping (Resize, Rotate, Freeform's parallelograms) shrinks the same everywhere, and one that keeps the axes
+    // (Resize) reads the same place along a column or a row: its taps are worked out once a column and once a row, the same as for
+    // each pixel, since that place comes out of the same sums either way.
+    const bool affine = map.g.x() == 0.0 && map.g.y() == 0.0 && !map.hasProjective;
+    const bool keepsAxes = affine && map.e.y() == 0.0 && map.f.x() == 0.0;
+    const QPointF affineStep = map.sourceStep(dest.corner[0].x(), dest.corner[0].y(), 0.0, 0.0, w, h);
+    renderTiles<N>(
+        tiles,
+        [&](int tx, int ty, std::uint16_t* values) {
+            const QRect part = TiledImage::tileRect(tx, ty) & landing;
+            auto read = source.cursor();
+            // Where each pixel reads, in pixel numbers (pixel i's centre is at i + ½); false where it reads from nowhere.
+            const auto place = [&](int x, int y, double& sx, double& sy, QPointF& step) {
+                const double px = x + 0.5, py = y + 0.5;
+                double u, v;
+                if (!map.inverseBilinear(px, py, u, v))
+                    return false;
+                step = affine ? affineStep : map.sourceStep(px, py, u, v, w, h);
+                map.blend(px, py, u, v);
+                sx = box.left() + u * w - 0.5, sy = box.top() + v * h - 0.5;
+                return std::isfinite(sx) && std::isfinite(sy);  // past the projective mapping's horizon, in the soft edge's margin
+            };
+            std::vector<Taps> columns;
+            if (keepsAxes) {
+                columns.resize(static_cast<std::size_t>(part.width()));
+                for (int x = part.left(); x <= part.right(); ++x) {
+                    double sx, sy;
+                    QPointF step;
+                    Taps& taps = columns[static_cast<std::size_t>(x - part.left())];
+                    if (place(x, part.top(), sx, sy, step))
+                        tapsOf(filter, sx, step.x(), box.left(), box.right(), taps);
+                }
+            }
+            Taps xs, ys;
+            bool any = false;
+            for (int y = part.top(); y <= part.bottom(); ++y) {
+                if (keepsAxes) {
+                    double sx, sy;
+                    QPointF step;
+                    ys = Taps{};
+                    if (place(part.left(), y, sx, sy, step))
+                        tapsOf(filter, sy, step.y(), box.top(), box.bottom(), ys);
+                }
+                for (int x = part.left(); x <= part.right(); ++x) {
+                    const Taps* across = &xs;
+                    if (keepsAxes) {
+                        across = &columns[static_cast<std::size_t>(x - part.left())];
+                    } else {
+                        double sx, sy;
+                        QPointF step;
+                        if (!place(x, y, sx, sy, step))
+                            continue;
+                        tapsOf(filter, sx, step.x(), box.left(), box.right(), xs);
+                        tapsOf(filter, sy, step.y(), box.top(), box.bottom(), ys);
+                    }
+                    std::uint16_t* out = values + (static_cast<std::size_t>(y - ty * kTile) * kTile + (x - tx * kTile)) * N;
+                    any = weighPixel<N>(read, source.rect, *across, ys, edge, out) || any;
+                }
+            }
+            return any;
+        },
+        deliver);
+}
+
 }
 
 std::atomic<bool>& visitOnlyLandingTiles() {
@@ -577,13 +908,17 @@ Quad Quad::transformed(const QTransform& t) const {
     return {{t.map(corner[0]), t.map(corner[1]), t.map(corner[2]), t.map(corner[3])}};
 }
 
-TiledImage resample(const TiledImage& src, const QRect& sourceRect, const Quad& dest, Interpolation, double perspective) {
+TiledImage resample(const TiledImage& src, const QRect& sourceRect, const Quad& dest, Interpolation interpolation, double perspective) {
     ImageSink sink(src.size());
     // The canvas, and what lands past its edge, kept as paint is. The corner stays on a tile's edge.
-    const QRect landing = QPolygonF({dest.corner[0], dest.corner[1], dest.corner[2], dest.corner[3]}).boundingRect().toAlignedRect();
+    const QRect landing = landingBounds(sourceRect, dest, interpolation, perspective);
     const QPoint corner(floorDiv(landing.left(), kTile) * kTile, floorDiv(landing.top(), kTile) * kTile);
     const QRect reach = (src.rect() | QRect(corner, landing.bottomRight())).intersected(src.paintArea());
-    resamplePlane<4>(planeOf(src, sourceRect), sourceRect, dest, perspective, reach, tilesIn(src.nearArea()), sink);
+    if (interpolation == Interpolation::Nearest)
+        resamplePlane<4>(planeOf(src, sourceRect), sourceRect, dest, perspective, reach, tilesIn(src.nearArea()), sink);
+    else
+        resampleSmooth<4>(planeOf(src, sourceRect), sourceRect, dest, perspective, reach, tilesIn(src.nearArea()), interpolation,
+                          Edge::Fades, sink);
     sink.out.squeeze();
     return std::move(sink.out);
 }
@@ -602,6 +937,13 @@ SelectionMask resample(const SelectionMask& src, const QRect& sourceRect, const 
     resamplePlane<1>(planeOf(src, sourceRect), sourceRect, dest, perspective, src.rect(), tilesIn(src.rect()), sink);
     sink.out.squeeze();
     return std::move(sink.out);
+}
+
+QRect landingBounds(const QRect& sourceRect, const Quad& dest, Interpolation interpolation, double perspective) {
+    if (interpolation == Interpolation::Nearest || sourceRect.isEmpty())
+        return quadBounds(dest);
+    const int spill = spillOf(QuadMap(dest, perspective), dest, filterOf(interpolation), sourceRect.width(), sourceRect.height());
+    return quadBounds(dest).adjusted(-spill, -spill, spill, spill);
 }
 
 QRect movedArea(const QRect& area, Turn turn, const QPoint& offset) {

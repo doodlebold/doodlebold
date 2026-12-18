@@ -1563,7 +1563,8 @@ TEST_F(CanvasToolsTest, TransformAppliesOnEnter) {
     EXPECT_FALSE(r.canvas.hasTransform());
     EXPECT_EQ(changes.count(), 2);
     EXPECT_EQ(r.steps(), before + 1);
-    EXPECT_EQ(r.content(), QRect(100, 60, 80, 80));
+    // With the default Final quality's soft edge (Bicubic), which reaches past the box at twice the size.
+    EXPECT_EQ(r.content(), QRect(100, 60, 80, 80).adjusted(-3, -3, 3, 3));
     ASSERT_TRUE(r.doc.undo());
     EXPECT_EQ(r.content(), QRect(100, 60, 40, 40));
 }
@@ -1652,7 +1653,7 @@ TEST_F(CanvasToolsTest, HandleDragUsesGpuPreview) {
     const int before = r.steps();
     r.key(Qt::Key_Return);
     EXPECT_EQ(r.steps(), before + 1);
-    EXPECT_EQ(r.content(), QRect(100, 60, 80, 72));
+    EXPECT_EQ(r.content(), QRect(100, 60, 80, 72).adjusted(-3, -3, 4, 3)) << "with Bicubic's soft edge";
 }
 
 TEST_F(CanvasToolsTest, PausedDragGetsCpuPreview) {
