@@ -91,6 +91,7 @@ uniform int kernelRow;
 uniform float kernelRadius;
 uniform float kernelSamples;
 uniform int topLevel;
+uniform float outlineBand;  // transform::outlineBand: how far past the box's outline the picture may reach
 uniform vec2 a;
 uniform vec2 e;
 uniform vec2 f;
@@ -197,6 +198,22 @@ vec4 weighed(vec2 uv, vec2 step) {
     return c;
 }
 
+// How far p lies outside the box's outline, its corners a, a + e, a + e + f + g, a + f; less than 0 inside. Inside by the
+// crossing number, so a box that isn't convex is followed too.
+float outsideOutline(vec2 p) {
+    vec2 corner[4] = vec2[4](a, a + e, a + e + f + g, a + f);
+    bool inside = false;
+    float least = 1e30;
+    for (int i = 0; i < 4; ++i) {
+        vec2 from = corner[i], to = corner[(i + 1) % 4], side = to - from;
+        if ((from.y > p.y) != (to.y > p.y) && p.x < from.x + (p.y - from.y) * side.x / side.y)
+            inside = !inside;
+        float t = clamp(dot(p - from, side) / max(dot(side, side), 1e-12), 0.0, 1.0);
+        least = min(least, length(p - from - side * t));
+    }
+    return inside ? -least : least;
+}
+
 // Document pixels per screen pixel at or below which the view shows the canvas magnified, each document pixel a block: 1, and a
 // thousandth over for the rounding of the derivatives at 100 %.
 const float kMagnified = 1.001;
@@ -214,6 +231,7 @@ void main() {
     float docPerScreen = max(length(dFdx(docPos)), length(dFdy(docPos)));
     if (docPos.x < 0.0 || docPos.y < 0.0 || docPos.x > docSize.x || docPos.y > docSize.y)
         cov = 0.0;  // results are clipped to the canvas
+    cov *= clamp((outlineBand - outsideOutline(docPos)) / max(docPerScreen, 1e-6) + 0.5, 0.0, 1.0);  // and to the box, over a screen pixel
     vec4 c;
     if (quality == kReadsNearest) {
         vec2 edge = clamp(min(uv, 1.0 - uv) / fw + 0.5, 0.0, 1.0);  // anti-aliased border of the quad
@@ -408,6 +426,7 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
     m_program->setUniformValue("kernelRadius", float(row.radius));
     m_program->setUniformValue("kernelSamples", float(row.perSourcePixel));
     m_program->setUniformValue("topLevel", MipmapChain::levelsAfter(m_box.size()));
+    m_program->setUniformValue("outlineBand", float(transform::outlineBand(m_box, quad, quality)));
     m_program->setUniformValue("a", QVector2D(float(a.x()), float(a.y())));
     m_program->setUniformValue("e", QVector2D(float(e.x()), float(e.y())));
     m_program->setUniformValue("f", QVector2D(float(f.x()), float(f.y())));

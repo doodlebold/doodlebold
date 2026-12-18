@@ -312,6 +312,49 @@ struct QuadMap {
     static constexpr double kCornerProbe = 0.01;
 };
 
+// The box's outline, which every result is clipped to: a pixel whose centre lies farther outside it than `band` takes nothing. A
+// box that isn't convex folds under the bilinear mapping, and one with a corner nearly on the diagonal is magnified without bound
+// near it under Perspective; either way the picture reached far past the outline (outlineBand).
+struct Outline {
+    std::array<QPointF, 4> corner;
+    double band;
+    bool on;
+
+    bool convex;
+
+    Outline(const Quad& q, double b) : corner(q.corner), band(b), on(clipToTheBox()), convex(isConvex(q)) {}
+
+    bool keeps(double x, double y) const { return !on || inside(x, y) || distance(x, y) <= band; }
+    // Whether every pixel centre of r is kept without asking each: r's corners all inside a convex outline.
+    bool keepsAll(const QRect& r) const {
+        if (!on)
+            return true;
+        const double x0 = r.left() + 0.5, y0 = r.top() + 0.5, x1 = r.right() + 0.5, y1 = r.bottom() + 0.5;
+        return convex && inside(x0, y0) && inside(x1, y0) && inside(x1, y1) && inside(x0, y1);
+    }
+    // By the crossing number: a ray from (x, y) crosses the outline an odd number of times from inside.
+    bool inside(double x, double y) const {
+        bool odd = false;
+        for (std::size_t i = 0; i < 4; ++i) {
+            const QPointF a = corner[i], b = corner[(i + 1) % 4];
+            if ((a.y() > y) != (b.y() > y) && x < a.x() + (y - a.y()) * (b.x() - a.x()) / (b.y() - a.y()))
+                odd = !odd;
+        }
+        return odd;
+    }
+    double distance(double x, double y) const {
+        double least = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < 4; ++i) {
+            const QPointF a = corner[i], ab = corner[(i + 1) % 4] - a, ap = QPointF(x, y) - a;
+            const double length = ab.x() * ab.x() + ab.y() * ab.y();
+            const double t = length > 0.0 ? std::clamp((ap.x() * ab.x() + ap.y() * ab.y()) / length, 0.0, 1.0) : 0.0;
+            const QPointF off = ap - ab * t;
+            least = std::min(least, off.x() * off.x() + off.y() * off.y());
+        }
+        return std::sqrt(least);
+    }
+};
+
 template <int N, typename Fill, typename Emit> void renderTiles(const std::vector<TileCoord>& tiles, Fill&& fill, Emit&& deliver) {
     parallelFor(static_cast<int>(tiles.size()), [&](int index) {
         const TileCoord c = tiles[static_cast<std::size_t>(index)];
@@ -331,6 +374,7 @@ void resamplePlane(const Source& source, const QRect& box, const Quad& dest, dou
     if (landing.isEmpty())
         return;
     const QuadMap map(dest, perspective);
+    const Outline outline(dest, outlineBand(box, dest, Interpolation::Nearest));
     std::vector<TileCoord> tiles;
     if (!visitOnlyLandingTiles() && tilesIn(landing) <= denseTiles) {
         addTilesOf(landing, tiles);
@@ -350,11 +394,13 @@ void resamplePlane(const Source& source, const QRect& box, const Quad& dest, dou
         [&](int tx, int ty, std::uint16_t* values) {
             const QRect part = TiledImage::tileRect(tx, ty) & landing;
             auto read = source.cursor();
+            const bool whole = outline.keepsAll(part);
             bool any = false;
             for (int y = part.top(); y <= part.bottom(); ++y)
                 for (int x = part.left(); x <= part.right(); ++x) {
                     double u, v;
-                    if (!map.inverse(x + 0.5, y + 0.5, u, v) || u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0)
+                    if (!(whole || outline.keeps(x + 0.5, y + 0.5)) || !map.inverse(x + 0.5, y + 0.5, u, v) || u < 0.0 || u > 1.0 ||
+                        v < 0.0 || v > 1.0)
                         continue;
                     const int sx = std::min(box.left() + int(std::floor(u * box.width())), box.right());
                     const int sy = std::min(box.top() + int(std::floor(v * box.height())), box.bottom());
@@ -851,6 +897,7 @@ void resampleSmooth(const Source& source, const QRect& box, const Quad& dest, do
         return;
     const QuadMap map(dest, perspective);
     const Sampling sampling(map, dest, quality, box);
+    const Outline outline(dest, outlineBand(box, dest, quality));
     const double w = box.width(), h = box.height();
     const int spill = spillOf(map, dest, sampling.filter, w, h);
     const QRect landing = quadBounds(dest).adjusted(-spill, -spill, spill, spill) & limit;
@@ -883,6 +930,7 @@ void resampleSmooth(const Source& source, const QRect& box, const Quad& dest, do
                         sampling.across(sx, step, columns[static_cast<std::size_t>(x - part.left())]);
             }
             Taps xs, ys;
+            const bool whole = outline.keepsAll(part);
             bool any = false;
             for (int y = part.top(); y <= part.bottom(); ++y) {
                 if (sampling.keepsAxes) {
@@ -891,6 +939,8 @@ void resampleSmooth(const Source& source, const QRect& box, const Quad& dest, do
                         sampling.down(sy, step, ys);
                 }
                 for (int x = part.left(); x <= part.right(); ++x) {
+                    if (!whole && !outline.keeps(x + 0.5, y + 0.5))
+                        continue;
                     const Taps* across = &xs;
                     if (sampling.keepsAxes)
                         across = &columns[static_cast<std::size_t>(x - part.left())];
@@ -905,6 +955,28 @@ void resampleSmooth(const Source& source, const QRect& box, const Quad& dest, do
         deliver);
 }
 
+}
+
+// A pixel past the soft edge's reach: a pixel's centre lies half a pixel in from its edge, and the kernel's last tap half a pixel
+// past the source's.
+constexpr double kOutlineSlack = 1.0;
+
+double outlineBand(const QRect& sourceRect, const Quad& dest, Interpolation interpolation) {
+    if (!isConvex(dest) || sourceRect.isEmpty())
+        return 0.0;
+    const double radius = interpolation == Interpolation::Nearest ? 0.0 : filterOf(interpolation).radius;
+    double scale = 1.0;  // the most destination pixels a source pixel spans along the box's sides
+    for (std::size_t i = 0; i < 4; ++i) {
+        const QPointF side = dest.corner[(i + 1) % 4] - dest.corner[i];
+        scale =
+            std::max(scale, std::sqrt(side.x() * side.x() + side.y() * side.y()) / (i % 2 == 0 ? sourceRect.width() : sourceRect.height()));
+    }
+    return radius * scale + kOutlineSlack;
+}
+
+std::atomic<bool>& clipToTheBox() {
+    static std::atomic<bool> on{true};
+    return on;
 }
 
 bool isConvex(const Quad& q) {
@@ -1086,18 +1158,19 @@ SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Quad&
         return coverageIn(like, {}, {}, false, [](int, int) { return false; });
     const QuadMap map(dest, perspective);
     const QRect landing = landingBounds(box, dest, interpolation, perspective);
+    const Outline outline(dest, outlineBand(box, dest, interpolation));
     if (interpolation == Interpolation::Nearest) {
         // As resample: a pixel takes what is under its centre, when that falls in the box.
-        return coverageIn(like, tiles, landing, false, [&map](int x, int y) {
+        return coverageIn(like, tiles, landing, false, [&map, &outline](int x, int y) {
             double u, v;
-            return map.inverse(x + 0.5, y + 0.5, u, v) && u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0;
+            return outline.keeps(x + 0.5, y + 0.5) && map.inverse(x + 0.5, y + 0.5, u, v) && u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0;
         });
     }
     // As resampleCarried: a pixel whose kernel weighs the box's pixels at more than nothing.
     const Sampling sampling(map, dest, interpolation, box);
-    return coverageIn(like, tiles, landing, false, [&sampling](int x, int y) {
+    return coverageIn(like, tiles, landing, false, [&sampling, &outline](int x, int y) {
         Taps xs, ys;
-        return sampling.tapsAt(x, y, xs, ys) && !xs.empty() && !ys.empty() && xs.in * ys.in > 0.0;
+        return outline.keeps(x + 0.5, y + 0.5) && sampling.tapsAt(x, y, xs, ys) && !xs.empty() && !ys.empty() && xs.in * ys.in > 0.0;
     });
 }
 

@@ -1141,6 +1141,51 @@ TEST(TransformBoxTest, WarpLinesFollowThePicture) {
     EXPECT_GT(QLineF(landed[0], landed[1]).length(), kApart);
 }
 
+// A Deform corner pulled past the diagonal folds the box, and its warp lines, carried by the mapping, had run past the outline:
+// they are clipped to it, at Perspective 0 and 100.
+TEST(TransformBoxTest, WarpLinesStayInTheBox) {
+    for (const double perspective : {0.0, 1.0}) {
+        const DrawnBox drawn = drawnBox(TransformMode::Deform, [perspective](TransformSession& s) {
+            // Pulled out wide, then the bottom-left corner in past the diagonal from the top-left to the bottom-right: a dart large
+            // enough for its fold to carry the lines well past the outline.
+            for (const auto& [handle, from, to] :
+                 {std::tuple{H::Corner0, QPointF(60, 40), QPointF(10, 10)}, std::tuple{H::Corner1, QPointF(100, 40), QPointF(190, 10)},
+                  std::tuple{H::Corner2, QPointF(100, 80), QPointF(190, 140)}, std::tuple{H::Corner3, QPointF(60, 80), QPointF(130, 60)}}) {
+                s.beginDrag(handle, from);
+                s.dragTo(to, {});
+                s.endDrag();
+            }
+            s.setPerspective(perspective);
+        });
+        const transform::Quad q = drawn.session->quad();
+        ASSERT_FALSE(transform::isConvex(q));
+        const QPolygonF outline =
+            QTransform::fromScale(kBoxScale, kBoxScale).map(QPolygonF({q.corner[0], q.corner[1], q.corner[2], q.corner[3]}));
+        // Screen pixels round the outline its own line covers (its dark under-line is 3 wide), and round each corner and edge
+        // middle the handles cover (Deform's diamonds and bars, 5.5 and 7 from their centres, and the line round them).
+        constexpr double kLineReach = 2.0 * kBoxScale, kHandleReach = 8.0 * kBoxScale;
+        QPolygonF handles;
+        for (int k = 0; k < 4; ++k)
+            handles << outline[k] << (outline[k] + outline[(k + 1) % 4]) / 2.0;
+        int warp = 0;
+        for (int y = 0; y < drawn.image.height(); ++y)
+            for (int x = 0; x < drawn.image.width(); ++x) {
+                const QPointF c(x + 0.5, y + 0.5);
+                if (!isWarpLine(drawn.image.pixel(x, y)) || outline.containsPoint(c, Qt::OddEvenFill) ||
+                    std::ranges::any_of(handles, [&](const QPointF& h) { return QLineF(c, h).length() <= kHandleReach; }))
+                    continue;
+                double least = 1e30;
+                for (int k = 0; k < 4; ++k) {
+                    const QPointF a = outline[k], ab = outline[(k + 1) % 4] - a;
+                    const double t = std::clamp(QPointF::dotProduct(c - a, ab) / QPointF::dotProduct(ab, ab), 0.0, 1.0);
+                    least = std::min(least, QLineF(c, a + ab * t).length());
+                }
+                warp += least > kLineReach ? 1 : 0;
+            }
+        EXPECT_EQ(warp, 0) << perspective;
+    }
+}
+
 // The ants follow a Shift key pressed or let go with the pointer still: the dragged rectangle squares at once.
 TEST(MarqueeToolTest, ShiftKeySquaresTheAnts) {
     Document doc(kDoc, Qt::white);
@@ -1906,6 +1951,43 @@ TEST_F(CanvasToolsTest, OutlineStaysWhileMoving) {
     r.release({100.5, 100.5});
     EXPECT_TRUE(r.canvas.showsSelection());
     EXPECT_TRUE(antsAcross(antsOf(r.canvas), 315, 395, 425)) << "and after";
+}
+
+// The selection's outline, carried with a Deform box while a corner is dragged, stays within the box's outline (and a line's width
+// round it) when the corner is pulled past the diagonal and the box folds: its inner edges had been carried past it.
+TEST_F(CanvasToolsTest, CarriedOutlineStaysInTheBox) {
+    r.paint(QRect(10, 10, 180, 130), Qt::red);
+    // Notched at the bottom-left, so the outline also runs inside the box next to the corner pulled in, where the fold carries it.
+    const SelectionMask top = selection::marquee(kDoc, QPoint(10, 10), QPoint(189, 119));
+    ASSERT_TRUE(r.doc.setSelection(
+        selection::combine(top, selection::marquee(kDoc, QPoint(30, 120), QPoint(189, 139)), selection::CombineMode::Add)));
+    ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Deform));
+    TransformSession* s = r.canvas.transformSession();
+    r.press({10, 140});
+    r.move({70, 100});
+    r.move({130, 60});  // the bottom-left corner past the diagonal from the top-left to the bottom-right
+    ASSERT_TRUE(s->gpuPreviewActive());
+    ASSERT_FALSE(transform::isConvex(s->floatingQuad()));
+    const QImage ants = antsOf(r.canvas);
+    const transform::Quad q = s->floatingQuad();
+    const QPolygonF outline({Rig::w(q.corner[0]), Rig::w(q.corner[1]), Rig::w(q.corner[2]), Rig::w(q.corner[3])});
+    constexpr double kAllowed = 3.0;  // screen pixels: the clip's 2 round the outline, and the ants' own pixel
+    int past = 0;
+    for (int y = 0; y < ants.height(); ++y)
+        for (int x = 0; x < ants.width(); ++x) {
+            const QPointF c(x + 0.5, y + 0.5);
+            if (qAlpha(ants.pixel(x, y)) == 0 || outline.containsPoint(c, Qt::OddEvenFill))
+                continue;
+            double least = 1e30;
+            for (int k = 0; k < 4; ++k) {
+                const QPointF a = outline[k], ab = outline[(k + 1) % 4] - a;
+                const double t = std::clamp(QPointF::dotProduct(c - a, ab) / QPointF::dotProduct(ab, ab), 0.0, 1.0);
+                least = std::min(least, QLineF(c, a + ab * t).length());
+            }
+            past += least > kAllowed ? 1 : 0;
+        }
+    EXPECT_EQ(past, 0);
+    r.release({130, 60});
 }
 
 // The same for a Lasso's move and a transform's handles; the selection is the Magic Wand's.

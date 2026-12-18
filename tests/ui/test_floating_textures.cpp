@@ -16,6 +16,7 @@
 
 #include <cstring>
 #include <memory>
+#include <numbers>
 #include <vector>
 
 using namespace doodlebold;
@@ -316,5 +317,55 @@ TEST(FloatingTextures, DartPreviewTakesNoPerspective) {
     for (const transform::Interpolation q :
          {transform::Interpolation::Nearest, transform::Interpolation::Bilinear, transform::Interpolation::Lanczos3})
         EXPECT_EQ(drawn(gl.f(), renderer, canvas, dart, q, 1, 1.0), drawn(gl.f(), renderer, canvas, dart, q, 1, 0.0)) << int(q);
+    renderer.release();
+}
+
+// The GPU preview keeps within the box's outline, beyond the soft edge the quality allows (transform::outlineBand) and a screen
+// pixel over which the clip is anti-aliased: at Perspective 0 to 100, for a convex box, one with a corner a pixel from the diagonal,
+// a dart, and one pulled well in, as in a recording where the picture had spilled past the outline.
+TEST(FloatingTextures, PreviewStaysInTheOutline) {
+    Gl gl;
+    if (!gl.ok)
+        GTEST_SKIP() << "no OpenGL on this platform";
+    const QSize canvas(240, 240);
+    FloatingPreview preview;
+    preview.below = QImage(canvas, QImage::Format_RGBA8888_Premultiplied);
+    preview.below.fill(Qt::transparent);
+    preview.box = preview.sourceRect = QRect(40, 40, 160, 160);
+    preview.source = shadedAndHard(preview.box.size());
+    FloatingLayerRenderer renderer;
+    ASSERT_TRUE(renderer.initialize()) << renderer.log().toStdString();
+    renderer.load(&preview, preview);
+    const auto pulled = [&](QPointF to) {
+        transform::Quad q = transform::Quad::of(QRectF(preview.box));
+        q.corner[0] = to;
+        return q;
+    };
+    const double offDiagonal = 240.0 - std::numbers::sqrt2;  // x + y on the diagonal is 240; this lies a pixel from it
+    const transform::Quad boxes[] = {pulled({80, 70}), pulled({offDiagonal / 2 - 0.5, offDiagonal / 2 + 0.5}), pulled({150, 140}),
+                                     pulled({136, 181})};
+    constexpr double kScreenPixel = 1.0;  // the clip's own anti-aliasing, at 100 %
+    for (const transform::Quad& q : boxes)
+        for (const int perspective : {0, 25, 37, 50, 75, 100})
+            for (const transform::Interpolation i : {transform::Interpolation::Nearest, transform::Interpolation::Bilinear,
+                                                     transform::Interpolation::Bicubic, transform::Interpolation::Lanczos3}) {
+                const QImage gpu = drawn(gl.f(), renderer, canvas, q, i, 1, perspective / 100.0);
+                const QPolygonF outline({q.corner[0], q.corner[1], q.corner[2], q.corner[3]});
+                const double band = transform::outlineBand(preview.box, q, i) + kScreenPixel;
+                for (int y = 0; y < canvas.height(); ++y)
+                    for (int x = 0; x < canvas.width(); ++x) {
+                        const QPointF c(x + 0.5, y + 0.5);
+                        if (gpu.constScanLine(y)[x * 4 + 3] == 0 || outline.containsPoint(c, Qt::OddEvenFill))
+                            continue;
+                        double least = 1e30;
+                        for (int k = 0; k < 4; ++k) {
+                            const QPointF a = outline[k], ab = outline[(k + 1) % 4] - a;
+                            const double t = std::clamp(QPointF::dotProduct(c - a, ab) / QPointF::dotProduct(ab, ab), 0.0, 1.0);
+                            least = std::min(least, QLineF(c, a + ab * t).length());
+                        }
+                        ASSERT_LE(least, band) << "Perspective " << perspective << ", quality " << int(i) << ", corner " << q.corner[0].x()
+                                               << "," << q.corner[0].y() << " at " << x << "," << y;
+                    }
+            }
     renderer.release();
 }
