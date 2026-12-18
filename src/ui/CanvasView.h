@@ -88,6 +88,8 @@ public:
     void setSelectionVisible(bool visible);
     // Whether a selection is drawn now (its ants and tint).
     bool showsSelection() const { return m_selectionVisible && displayedSelection(); }
+    // The selection's ants, as the canvas draws them over its picture.
+    void paintSelectionOutline(QPainter& painter);
     bool beginTransform(std::optional<TransformMode> mode = std::nullopt);
     bool hasTransform() const;
     TransformSession* transformSession() const { return m_session.get(); }
@@ -237,6 +239,10 @@ private:
     // The GPU draws a transform's lifted pixels from one texture of its box, so it can while the box fits in one.
     bool canFloat(const TransformSession& session) const;
     const SelectionMask* displayedSelection() const;
+    // While a dragged box's pixels are drawn by the GPU, the session's selection waits for the drag to settle; the ants are the
+    // selection it started with, carried to the box as it is now.
+    bool carriesAnts() const;
+    SelectionOverlay::Carry antsCarry() const;
     bool selectionShownAsArea() const;
     void takeKeyboardFocus();
     // In the workspace a canvas window is made current only by clicking it: hovering one that is not current
@@ -354,6 +360,7 @@ private:
     QTimer m_settleTimer;
     bool m_unloadFloating = false;
     SelectionOverlay m_overlay;
+    bool m_antsCarried = false;  // the overlay was last built from a carried selection (carriesAnts)
     SelectionTint m_tint;
     std::unique_ptr<QuickShapeTool> m_shapeTool;
     QuickShapePill* m_shapePill = nullptr;

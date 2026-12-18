@@ -1373,6 +1373,83 @@ TEST_F(CanvasToolsTest, PausedDragGetsCpuPreview) {
     r.release({160, 120});
 }
 
+namespace {
+
+// Whether the ants are drawn within a pixel of row y, between columns x0 and x1, on the canvas's widget.
+bool antsAcross(const QImage& img, int y, int x0, int x1) {
+    for (int x = x0; x <= x1; ++x)
+        for (int dy = -1; dy <= 1; ++dy)
+            if (qAlpha(img.pixel(x, y + dy)) > 0)
+                return true;
+    return false;
+}
+
+QImage antsOf(CanvasView& canvas) {
+    QImage img(canvas.size(), QImage::Format_ARGB32);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    canvas.paintSelectionOutline(p);
+    return img;
+}
+
+}
+
+// "When I'm dragging a selection, the selection outline should not disappear": while the GPU draws the dragged pixels, the
+// outline is drawn where they are, the whole drag.
+TEST_F(CanvasToolsTest, OutlineStaysWhileMoving) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    r.use(FixedTool::Marquee);
+    r.marquee({60, 40}, {99, 79});
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.cutAndMove = true;
+    r.tools.setFixedOptions(o);
+    r.press({70.5, 50.5});
+    r.move({85.5, 70.5});
+    r.move({100.5, 100.5});
+    ASSERT_NE(r.canvas.transformSession(), nullptr);
+    ASSERT_TRUE(r.canvas.transformSession()->gpuPreviewActive());
+    EXPECT_TRUE(r.canvas.showsSelection());
+    const QImage moved = antsOf(r.canvas);
+    // The top edge, from y = 40 to 90 and x 60–99 to 90–129: widget row 315, columns 390–429 (Rig::w).
+    EXPECT_TRUE(antsAcross(moved, 315, 395, 425)) << "drawn where the pixels are";
+    EXPECT_FALSE(antsAcross(moved, 265, 365, 395)) << "not where they were";
+    r.release({100.5, 100.5});
+    EXPECT_TRUE(r.canvas.showsSelection());
+    EXPECT_TRUE(antsAcross(antsOf(r.canvas), 315, 395, 425)) << "and after";
+}
+
+// The same for a Lasso's move and a transform's handles; the selection is the Magic Wand's.
+TEST_F(CanvasToolsTest, OutlineStaysForEveryDrag) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    r.use(FixedTool::MagicWand);
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.wand.mode = selection::WandMode::SimilarColour;
+    r.tools.setFixedOptions(o);
+    r.click({70.5, 50.5});
+    ASSERT_TRUE(r.doc.selection());
+    r.use(FixedTool::Lasso);
+    r.press({70.5, 50.5});
+    for (int i = 1; i <= 4; ++i)
+        r.move(QPointF(70.5, 50.5) + QPointF(10, 0) * i);
+    ASSERT_NE(r.canvas.transformSession(), nullptr);
+    ASSERT_TRUE(r.canvas.transformSession()->gpuPreviewActive());
+    EXPECT_TRUE(r.canvas.showsSelection());
+    EXPECT_TRUE(antsAcross(antsOf(r.canvas), 265, 405, 435)) << "the top edge, 40 px right";
+    r.release({110.5, 50.5});
+
+    ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Freeform));
+    r.press({140, 80});  // the bottom right corner, now at (140, 80)
+    r.move({160, 100});
+    ASSERT_TRUE(r.canvas.transformSession()->gpuPreviewActive());
+    EXPECT_TRUE(r.canvas.showsSelection());
+    const QImage dragged = antsOf(r.canvas);
+    EXPECT_TRUE(antsAcross(dragged, 265, 405, 435)) << "the top edge stays";
+    // The bottom edge now runs from (100, 80) to (160, 100): at x 120–135 it is 7–12 px lower, and at x 130 it is at y 90.
+    EXPECT_FALSE(antsAcross(dragged, 305, 420, 435)) << "the bottom edge went with its corner";
+    EXPECT_TRUE(antsAcross(dragged, 315, 429, 431)) << "to here";
+    r.release({160, 100});
+}
+
 TEST_F(CanvasToolsTest, NavigationToolsUseLeftButton) {
     r.paint(QRect(0, 0, 200, 150), QColor(30, 60, 90));
     r.use(FixedTool::Hand);
@@ -1445,6 +1522,26 @@ TEST(SelectionOverlayTest, FollowsTheViewTransformAndMarches) {
     EXPECT_FALSE(columnHasInk(plain, 30));
     EXPECT_TRUE(columnHasInk(zoomed, 30));
     EXPECT_FALSE(columnHasInk(zoomed, 15));
+}
+
+// A carried outline is drawn where the carry puts it, from the outline already built.
+TEST(SelectionOverlayTest, DrawsTheOutlineCarried) {
+    const SelectionMask rect = selection::marquee(QSize(100, 60), QPoint(10, 10), QPoint(19, 19));
+    SelectionOverlay overlay;
+    QImage img(100, 60, QImage::Format_ARGB32);
+    img.fill(Qt::gray);
+    {
+        QPainter p(&img);
+        overlay.paint(p, QTransform(), 0, &rect, [](const QPointF& d) { return d + QPointF(40, 20); });
+    }
+    const auto inkNear = [&img](int x, int y) {
+        for (int dy = -1; dy <= 1; ++dy)
+            if (img.pixel(x, y + dy) != QColor(Qt::gray).rgb())
+                return true;
+        return false;
+    };
+    EXPECT_TRUE(inkNear(55, 30)) << "the top edge, carried";
+    EXPECT_FALSE(inkNear(15, 10)) << "not where it was";
 }
 
 TEST(SelectionOverlayTest, RebuildsOnlyWhenInvalid) {

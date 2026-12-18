@@ -93,6 +93,8 @@ public:
     const QImage& image();
     QRect takeDirty();
     const std::optional<SelectionMask>& selection() const { return m_selection; }
+    // The selection as the session found it, which selection() is carried from sourceBounds() to the quad.
+    const std::optional<SelectionMask>& originalSelection() const { return m_originalSelection; }
     QRect coveredArea() const;
 
     // GPU drag preview (opt-in; the owner of a GL canvas turns it on). While a handle is dragged the CPU does not resample:
