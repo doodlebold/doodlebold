@@ -5,6 +5,8 @@
 #include <QPoint>
 #include <QPolygonF>
 
+#include <optional>
+
 namespace doodlebold {
 
 // A press inside the selection moves the selected pixels instead (with the option on, or Ctrl+Shift at any time).
@@ -31,10 +33,13 @@ private:
     };
     State m_state = State::Idle;
     QPoint m_anchor, m_current;
-    bool m_dragged = false;
+    QPointF m_pressWidget;
+    bool m_dragged = false;  // past the drag distance (pastDragDistance); till then the press is a tap
     Qt::KeyboardModifiers m_mods;
 };
 
+// A plain press inside the selection that is then dragged moves the selected pixels, always (Ctrl+Shift from anywhere), as the
+// Marquee's "Drag to Move the Selection" does.
 class LassoTool : public CanvasTool {
 public:
     using CanvasTool::CanvasTool;
@@ -43,10 +48,11 @@ public:
     void release(const ToolPointer& p) override;
     void doubleClick(const ToolPointer& p) override;
     bool keyPress(QKeyEvent* e) override;
-    bool isActive() const override { return m_started; }
+    bool isActive() const override { return m_started || m_movePress || m_moving; }
     void cancel() override;
     void paintOverlay(QPainter& painter, const QTransform& docToWidget) override;
     bool hidesSelection() const override;
+    Qt::CursorShape cursor(const QPointF& doc) const override;
 
     const QPolygonF& path() const { return m_path; }
 
@@ -54,6 +60,8 @@ private:
     // Mouse positions snap to the pixel centre (the lasso vertices); pen positions keep
     // their sub-pixel precision.
     void addPoint(const QPointF& docPos, PointerKind kind);
+    void pressPath(const ToolPointer& p);
+    void startMove(const QPointF& from);
     void close();
 
     QPolygonF m_path;
@@ -62,8 +70,12 @@ private:
     QPointF m_cursor;
     bool m_started = false;
     bool m_down = false;
-    bool m_dragged = false;
+    QPointF m_pressWidget;
+    qsizetype m_pathAtPress = 0;  // the path's points at the press, all a tap keeps
+    bool m_dragged = false;       // as the Marquee's
     Qt::KeyboardModifiers m_mods;
+    std::optional<ToolPointer> m_movePress;  // a plain press inside the selection, not yet a drag
+    bool m_moving = false;
 };
 
 class WandTool : public CanvasTool {

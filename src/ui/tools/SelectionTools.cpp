@@ -6,12 +6,14 @@
 #include "core/tools/ToolBox.h"
 #include "ui/tools/SelectionOverlay.h"
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QKeyEvent>
 #include <QPainter>
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace doodlebold {
 
@@ -32,6 +34,23 @@ void report(ToolHost& host, const EditResult<>& r) {
 
 bool isMoveGesture(Qt::KeyboardModifiers mods) {
     return (mods & Qt::ControlModifier) && (mods & Qt::ShiftModifier) && !(mods & Qt::AltModifier);
+}
+
+// A press with none of the keys that combine selections (or, with Ctrl+Shift, move from anywhere): inside the selection, it moves it.
+bool isPlain(Qt::KeyboardModifiers mods) {
+    return !(mods & (Qt::ShiftModifier | Qt::AltModifier | Qt::ControlModifier));
+}
+
+bool selectedAt(const Document& doc, const QPointF& docPos) {
+    return doc.selection() && doc.selection()->at(int(std::floor(docPos.x())), int(std::floor(docPos.y()))) > 0;
+}
+
+// A press of the Rectangle or the Lasso is a drag, which selects, once the pointer has gone Qt's start-drag distance from it on
+// screen; short of that it's a tap, which never selects. A pen's tap wanders a few pixels before it lifts, and a mouse's can too.
+// Qt's distance is the platform's (and the user's) own line between a click and a drag, which the Layers panel and the tool tray
+// already use; measured on screen, so a tap is a tap at any zoom.
+bool pastDragDistance(const QPointF& pressWidget, const QPointF& widget) {
+    return QLineF(pressWidget, widget).length() >= QApplication::startDragDistance();
 }
 
 }
@@ -55,9 +74,7 @@ void MarqueeTool::press(const ToolPointer& p) {
     m_mods = p.modifiers;
     Document* doc = host().toolDocument();
     const MarqueeOptions& options = host().toolBox()->fixedOptions().marquee;
-    const bool inside = doc->selection() && doc->selection()->at(p.pixel().x(), p.pixel().y()) > 0;
-    const bool plain = !(p.modifiers & (Qt::ShiftModifier | Qt::AltModifier | Qt::ControlModifier));
-    if (isMoveGesture(p.modifiers) || (options.cutAndMove && plain && inside)) {
+    if (isMoveGesture(p.modifiers) || (options.cutAndMove && isPlain(p.modifiers) && selectedAt(*doc, p.doc))) {
         if (host().startMoveSession()) {
             host().session()->beginDrag(TransformSession::Handle::Inside, p.doc);
             m_state = State::Moving;
@@ -66,6 +83,7 @@ void MarqueeTool::press(const ToolPointer& p) {
     }
     m_state = State::Selecting;
     m_anchor = m_current = p.pixel();
+    m_pressWidget = p.widget;
     m_dragged = false;
     host().toolChanged();
 }
@@ -73,7 +91,7 @@ void MarqueeTool::press(const ToolPointer& p) {
 void MarqueeTool::move(const ToolPointer& p) {
     if (m_state == State::Selecting) {
         m_current = p.pixel();
-        m_dragged = m_dragged || m_current != m_anchor;
+        m_dragged = m_dragged || pastDragDistance(m_pressWidget, p.widget);
     } else if (m_state == State::Moving) {
         // The session can go under a drag (copy, cut, paste and the layer turns commit it first); the move then just ends.
         if (TransformSession* s = host().session())
@@ -95,9 +113,10 @@ void MarqueeTool::release(const ToolPointer& p) {
     if (state != State::Selecting)
         return;
     m_current = p.pixel();
+    m_dragged = m_dragged || pastDragDistance(m_pressWidget, p.widget);
     Document* doc = host().toolDocument();
     const selection::CombineMode mode = combineModeFor(m_mods);
-    if (!m_dragged && m_current == m_anchor) {
+    if (!m_dragged) {
         if (mode == selection::CombineMode::Replace)
             report(host(), doc->deselect());
     } else {
@@ -138,7 +157,7 @@ QRect MarqueeTool::dragRect() const {
 }
 
 void MarqueeTool::paintOverlay(QPainter& painter, const QTransform& docToWidget) {
-    if (m_state != State::Selecting)
+    if (m_state != State::Selecting || !m_dragged)  // a tap shows no rectangle: it won't select one
         return;
     const QRect r = dragRect();
     QPainterPath path;
@@ -150,7 +169,7 @@ void MarqueeTool::paintOverlay(QPainter& painter, const QTransform& docToWidget)
 Qt::CursorShape MarqueeTool::cursor(const QPointF& doc) const {
     Document* d = host().toolDocument();
     const MarqueeOptions& options = host().toolBox()->fixedOptions().marquee;
-    if (options.cutAndMove && d->selection() && d->selection()->at(int(std::floor(doc.x())), int(std::floor(doc.y()))) > 0)
+    if (options.cutAndMove && selectedAt(*d, doc))
         return Qt::SizeAllCursor;
     return Qt::CrossCursor;
 }
@@ -163,6 +182,31 @@ void LassoTool::addPoint(const QPointF& docPos, PointerKind kind) {
 }
 
 void LassoTool::press(const ToolPointer& p) {
+    // A move whose release never came (another tool took over under the drag) leaves nothing behind, as the Marquee's state.
+    m_moving = false;
+    m_movePress.reset();
+    if (!m_started && isMoveGesture(p.modifiers)) {
+        startMove(p.doc);
+        return;
+    }
+    if (!m_started && isPlain(p.modifiers) && selectedAt(*host().toolDocument(), p.doc)) {
+        m_movePress = p;
+        host().toolChanged();
+        return;
+    }
+    pressPath(p);
+}
+
+// A move starts only once a press inside the selection is a drag: a click there begins a Polygonal outline, and a tap selects
+// nothing, as anywhere else.
+void LassoTool::startMove(const QPointF& from) {
+    if (host().startMoveSession()) {
+        host().session()->beginDrag(TransformSession::Handle::Inside, from);
+        m_moving = true;
+    }
+}
+
+void LassoTool::pressPath(const ToolPointer& p) {
     if (!m_started) {
         m_started = true;
         m_mods = p.modifiers;
@@ -172,28 +216,52 @@ void LassoTool::press(const ToolPointer& p) {
     m_dragged = false;
     m_kind = p.sample.kind;
     m_cursor = pixelCentre(p.pixel());
+    m_pressWidget = p.widget;
     if (m_path.isEmpty())
         addPoint(p.doc, m_kind);
+    m_pathAtPress = m_path.size();
     m_freehand = host().toolBox()->fixedOptions().lasso.mode != LassoMode::Polygonal;
     host().toolChanged();
 }
 
 void LassoTool::move(const ToolPointer& p) {
     m_cursor = pixelCentre(p.pixel());
-    if (m_started && m_down && m_freehand) {
-        if (!m_dragged && QLineF(p.doc, m_path.last()).length() >= 0.5)
-            m_dragged = true;
+    if (m_movePress && pastDragDistance(m_movePress->widget, p.widget)) {
+        const QPointF from = m_movePress->doc;
+        m_movePress.reset();
+        startMove(from);
+    }
+    if (m_moving) {
+        // As the Marquee's: the session can go under a drag, and the move then just ends.
+        if (TransformSession* s = host().session())
+            s->dragTo(p.doc, p.modifiers);
+    } else if (m_started && m_down && m_freehand) {
+        m_dragged = m_dragged || pastDragDistance(m_pressWidget, p.widget);
         addPoint(p.doc, p.sample.kind);
     }
     host().toolChanged();
 }
 
 void LassoTool::release(const ToolPointer& p) {
+    if (m_moving) {
+        m_moving = false;
+        if (TransformSession* s = host().session()) {
+            s->endDrag();
+            host().finishSession(true);
+        }
+        return;
+    }
+    if (const std::optional<ToolPointer> click = std::exchange(m_movePress, std::nullopt))
+        pressPath(*click);  // inside the selection but no drag: a click, as anywhere else
     if (!m_started || !m_down)
         return;
     m_down = false;
     if (m_freehand) {
-        addPoint(p.doc, p.sample.kind);
+        m_dragged = m_dragged || pastDragDistance(m_pressWidget, p.widget);
+        if (m_dragged)
+            addPoint(p.doc, p.sample.kind);
+        else
+            m_path.resize(m_pathAtPress);  // a tap: its wobble is no stretch of the path
         m_freehand = false;
     }
     const LassoMode mode = host().toolBox()->fixedOptions().lasso.mode;
@@ -213,23 +281,35 @@ void LassoTool::doubleClick(const ToolPointer&) {
 }
 
 bool LassoTool::keyPress(QKeyEvent* e) {
-    if (!m_started)
-        return false;
-    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
-        close();
+    if (e->key() == Qt::Key_Escape && isActive()) {
+        cancel();
         return true;
     }
-    if (e->key() == Qt::Key_Escape) {
-        cancel();
+    if (m_started && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)) {
+        close();
         return true;
     }
     return false;
 }
 
 void LassoTool::cancel() {
+    // Idle before the session ends, as the Marquee's: ending it cancels the active tool, this one again.
+    const bool moving = std::exchange(m_moving, false);
+    m_movePress.reset();
     m_started = m_down = m_freehand = false;
     m_path.clear();
+    if (moving) {
+        if (TransformSession* s = host().session())
+            s->endDrag();
+        host().finishSession(false);
+    }
     host().toolChanged();
+}
+
+Qt::CursorShape LassoTool::cursor(const QPointF& doc) const {
+    if (!m_started && selectedAt(*host().toolDocument(), doc))
+        return Qt::SizeAllCursor;
+    return Qt::CrossCursor;
 }
 
 void LassoTool::close() {

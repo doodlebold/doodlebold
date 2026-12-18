@@ -25,12 +25,15 @@
 #include <QLayout>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointingDevice>
+#include <QTabletEvent>
 #include <QToolButton>
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <tuple>
+#include <vector>
 
 using namespace doodlebold;
 using H = TransformSession::Handle;
@@ -94,6 +97,23 @@ struct Rig {
         QKeyEvent e(QEvent::KeyPress, k, m);
         QCoreApplication::sendEvent(&canvas, &e);
     }
+    void pen(QEvent::Type type, const QPointF& at) {
+        const bool up = type == QEvent::TabletRelease;
+        const QPointF widget = w(at);
+        QTabletEvent e(type, &stylus, widget, widget, up ? 0.0 : kPenPressure, 0, 0, 0, 0, 0, Qt::NoModifier, Qt::LeftButton,
+                       up ? Qt::NoButton : Qt::LeftButton);
+        QCoreApplication::sendEvent(&canvas, &e);
+    }
+    // A press, moves through `wobble` (offsets from the press) and a release at the last of them, with the mouse or the pen.
+    void tap(const QPointF& at, const std::vector<QPointF>& wobble, bool withPen, Qt::KeyboardModifiers m = {}) {
+        withPen ? pen(QEvent::TabletPress, at) : press(at, m);
+        for (const QPointF& d : wobble)
+            withPen ? pen(QEvent::TabletMove, at + d) : move(at + d, m);
+        const QPointF last = at + (wobble.empty() ? QPointF() : wobble.back());
+        withPen ? pen(QEvent::TabletRelease, last) : release(last, m);
+        if (withPen)
+            stats.setProximity(false, InputDeviceInfo{});
+    }
 
     void marquee(QPoint a, QPoint b, Qt::KeyboardModifiers m = {}) { drag(QPointF(a) + QPointF(.5, .5), QPointF(b) + QPointF(.5, .5), m); }
 
@@ -114,11 +134,36 @@ struct Rig {
     int steps() { return doc.undoStack()->count(); }
     QRect content() const { return doc.currentLayer()->pixels.contentBounds(true); }
 
+    // A pen's pressure while it's down: any; the selection tools don't use it.
+    static constexpr double kPenPressure = 0.6;
+
     TabletStats stats;
     Document doc;
     ToolBox tools;
     CanvasView canvas;
+    QPointingDevice stylus{QStringLiteral("test pen"),
+                           1,
+                           QInputDevice::DeviceType::Stylus,
+                           QPointingDevice::PointerType::Pen,
+                           QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                           1,
+                           3};
 };
+
+// The shortest drag on screen that selects, in widget pixels (the canvas is at 100 %, so in document pixels too).
+double dragDistance() {
+    return QApplication::startDragDistance();
+}
+
+// A tap's wobble: how a hand's tap wanders before the release, as offsets from the press, all short of a drag. Some are sub-pixel,
+// as the pen's are; the last is where it lifts.
+std::vector<QPointF> tapWobble() {
+    // The farthest the wobble goes, as a share of the drag distance: well inside it.
+    constexpr double kReachShare = 0.7;
+    const double reach = dragDistance() * kReachShare;
+    return {QPointF(0.3, 0.2), QPointF(reach, 0.0), QPointF(reach * 0.5, reach * 0.5), QPointF(0.0, reach),
+            QPointF(reach * 0.6, reach * 0.4)};
+}
 
 }
 
@@ -390,6 +435,73 @@ TEST_F(CanvasToolsTest, AClickWithoutDraggingDeselects) {
     r.marquee({20, 20}, {79, 59});
     r.click({150.5, 100.5}, Qt::ShiftModifier);
     EXPECT_TRUE(r.doc.selection());
+}
+
+// "A tap should not create a selection. It should only happen when the mouse is dragged, and on release." A tap that wanders a
+// little before it lifts (the pen's always does) made a small selection with the Rectangle and the Lasso; it now selects
+// nothing, and in Replace mode still takes the old selection away.
+TEST_F(CanvasToolsTest, TapsMakeNoSelection) {
+    const QRect old(20, 20, 60, 40);
+    for (const FixedTool tool : {FixedTool::Marquee, FixedTool::Lasso}) {
+        r.use(tool);
+        for (const bool withPen : {false, true}) {
+            const char* how = withPen ? "pen" : "mouse";
+            r.doc.deselect().ok();
+            r.tap({120.5, 90.5}, tapWobble(), withPen);
+            EXPECT_FALSE(r.doc.selection()) << int(tool) << how;
+
+            ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), old.topLeft(), old.bottomRight())));
+            r.tap({120.5, 90.5}, tapWobble(), withPen);
+            EXPECT_FALSE(r.doc.selection()) << int(tool) << how << ": a tap in Replace mode deselects";
+        }
+        ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), old.topLeft(), old.bottomRight())));
+        r.tap({120.5, 90.5}, tapWobble(), false, Qt::ShiftModifier);
+        EXPECT_EQ(r.selected(), old.width() * old.height()) << int(tool) << ": a Shift tap adds nothing";
+    }
+}
+
+// Past the drag distance it selects, though it ends back near where it began (a Lasso loop closes on its start).
+TEST_F(CanvasToolsTest, DragPastThresholdSelects) {
+    const double reach = dragDistance() + 1;
+    const QPointF from(120.5, 90.5);
+    r.use(FixedTool::Marquee);
+    r.drag(from, from + QPointF(reach, 0));
+    EXPECT_GT(r.selected(), 0);
+
+    r.use(FixedTool::Lasso);
+    for (const bool withPen : {false, true}) {
+        r.doc.deselect().ok();
+        r.tap(from, {QPointF(reach, 0), QPointF(reach, reach), QPointF(0, reach), QPointF()}, withPen);
+        EXPECT_GT(r.selected(), 0) << (withPen ? "pen" : "mouse");
+    }
+}
+
+// Polygonal + Freeform: a click that wobbles is one vertex where it lifts, as a Polygonal click is, not a freehand stretch.
+TEST_F(CanvasToolsTest, WobblyClickIsOneVertex) {
+    const QPointF a(20.5, 20.5), b(140.5, 30.5), c(60.5, 120.5);
+    const QPointF lifted = b + tapWobble().back();
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.lasso.mode = LassoMode::Polygonal;
+    r.tools.setFixedOptions(o);
+    r.use(FixedTool::Lasso);
+    r.click(a);
+    r.click(lifted);
+    r.click(c);
+    r.key(Qt::Key_Return);
+    ASSERT_TRUE(r.doc.selection());
+    const int expected = r.selected();
+    const QRect bounds = r.doc.selection()->bounds();
+
+    r.doc.deselect().ok();
+    o.lasso.mode = LassoMode::PolygonalFreeform;
+    r.tools.setFixedOptions(o);
+    r.click(a);
+    r.tap(b, tapWobble(), false);
+    r.click(c);
+    r.key(Qt::Key_Return);
+    ASSERT_TRUE(r.doc.selection());
+    EXPECT_EQ(r.selected(), expected);
+    EXPECT_EQ(r.doc.selection()->bounds(), bounds);
 }
 
 TEST_F(CanvasToolsTest, EscapeCancelsAMarqueeDrag) {
@@ -786,6 +898,160 @@ TEST_F(CanvasToolsTest, NewLassoHidesTheOld) {
     r.key(Qt::Key_Return);
     EXPECT_TRUE(r.canvas.showsSelection());
     EXPECT_EQ(r.doc.selection()->at(30, 30), 0) << "replaced";
+}
+
+// "If the lasso tool is chosen, and a tap happens inside an existing selection, it should move whatever is inside, similar to
+// the behavior of the rectangular tool." It always moves, with no option for it; a drag from outside the selection selects.
+TEST_F(CanvasToolsTest, LassoDragInsideMoves) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), QPoint(60, 40), QPoint(99, 79))));
+    r.use(FixedTool::Lasso);
+    const int steps = r.steps();
+    r.drag({70.5, 50.5}, {90.5, 50.5});
+    EXPECT_EQ(r.content(), QRect(80, 40, 40, 40));
+    EXPECT_EQ(r.steps(), steps + 1);
+    EXPECT_FALSE(r.canvas.transformSession()) << "the move ends with the drag";
+
+    r.tap({150.5, 100.5}, {QPointF(30, 0), QPointF(30, 30), QPointF(0, 30)}, false);
+    EXPECT_EQ(r.content(), QRect(80, 40, 40, 40)) << "from outside it selects";
+    ASSERT_TRUE(r.doc.selection());
+    EXPECT_GT(r.doc.selection()->at(175, 110), 0);
+    EXPECT_EQ(r.doc.selection()->at(90, 50), 0);
+}
+
+// A tap inside the selection moves nothing, and starts no move.
+TEST_F(CanvasToolsTest, LassoTapInsideMovesNothing) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    r.use(FixedTool::Lasso);
+    for (const bool withPen : {false, true}) {
+        ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), QPoint(60, 40), QPoint(99, 79))));
+        r.tap({70.5, 50.5}, tapWobble(), withPen);
+        EXPECT_EQ(r.content(), QRect(60, 40, 40, 40)) << (withPen ? "pen" : "mouse");
+        EXPECT_FALSE(r.canvas.transformSession());
+    }
+}
+
+// Polygonal, with no outline started: a drag from inside the selection moves it, and a click there starts the outline as before.
+// A click inside it once the outline has begun is a corner.
+TEST_F(CanvasToolsTest, PolygonLassoDragInsideMoves) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), QPoint(60, 40), QPoint(99, 79))));
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.lasso.mode = LassoMode::Polygonal;
+    r.tools.setFixedOptions(o);
+    r.use(FixedTool::Lasso);
+    r.drag({70.5, 50.5}, {90.5, 50.5});
+    EXPECT_EQ(r.content(), QRect(80, 40, 40, 40));
+
+    r.click({90.5, 50.5});
+    r.click({180.5, 50.5});
+    r.click({180.5, 140.5});
+    r.key(Qt::Key_Return);
+    EXPECT_EQ(r.content(), QRect(80, 40, 40, 40));
+    ASSERT_TRUE(r.doc.selection());
+    EXPECT_GT(r.doc.selection()->at(170, 60), 0) << "the click inside began the outline";
+    EXPECT_EQ(r.doc.selection()->at(85, 70), 0) << "replaced";
+
+    r.click({10.5, 10.5});
+    r.click({170.5, 70.5});  // inside the new selection: a corner
+    r.click({10.5, 140.5});
+    r.key(Qt::Key_Return);
+    EXPECT_EQ(r.content(), QRect(80, 40, 40, 40));
+    EXPECT_GT(r.doc.selection()->at(30, 70), 0);
+}
+
+// Shift or Alt at a press inside the selection still adds or subtracts.
+TEST_F(CanvasToolsTest, LassoShiftInsideAdds) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    const QRect old(60, 40, 40, 40);
+    r.use(FixedTool::Lasso);
+    for (const Qt::KeyboardModifier key : {Qt::ShiftModifier, Qt::AltModifier}) {
+        ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), old.topLeft(), old.bottomRight())));
+        r.tap({70.5, 50.5}, {QPointF(100, 0), QPointF(100, 60), QPointF(0, 60)}, false, key);
+        EXPECT_EQ(r.content(), old) << int(key);
+        if (key == Qt::ShiftModifier)
+            EXPECT_GT(r.selected(), old.width() * old.height());
+        else
+            EXPECT_LT(r.selected(), old.width() * old.height());
+    }
+}
+
+// Esc during a Lasso move drops it, as during the Rectangle's (EscapeDropsAMarqueeMoveDrag).
+TEST_F(CanvasToolsTest, EscapeDropsALassoMoveDrag) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), QPoint(60, 40), QPoint(99, 79))));
+    r.use(FixedTool::Lasso);
+    const int before = r.steps();
+    r.press({70.5, 50.5});
+    r.move({90.5, 70.5});
+    ASSERT_TRUE(r.canvas.transformSession()) << "moving";
+    r.key(Qt::Key_Escape);
+    r.release({90.5, 70.5});
+    EXPECT_EQ(r.steps(), before);
+    EXPECT_EQ(r.content(), QRect(60, 40, 40, 40));
+    EXPECT_EQ(r.canvas.transformSession(), nullptr);
+    EXPECT_FALSE(r.doc.selection()->isEmpty()) << "the selection stays";
+}
+
+// As MarqueeDragOutlivesCommit: the move committed under the Lasso's drag just ends, and the next drag draws an outline.
+TEST_F(CanvasToolsTest, LassoDragOutlivesCommit) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), QPoint(60, 40), QPoint(99, 79))));
+    r.use(FixedTool::Lasso);
+    r.press({70.5, 50.5});
+    r.move({80.5, 50.5});
+    ASSERT_TRUE(r.canvas.transformSession());
+    r.canvas.commitTransform();
+    r.move({90.5, 50.5});
+    r.release({90.5, 50.5});
+    EXPECT_EQ(r.content(), QRect(70, 40, 40, 40));
+    EXPECT_EQ(r.canvas.transformSession(), nullptr);
+
+    r.tap({150.5, 100.5}, {QPointF(30, 0), QPointF(30, 30), QPointF(0, 30)}, false);
+    ASSERT_TRUE(r.doc.selection());
+    EXPECT_GT(r.doc.selection()->at(175, 110), 0) << "a new outline";
+}
+
+// A drag from inside the selection on a locked layer is a refused move: it says why, nothing changes, and the Lasso carries on.
+TEST_F(CanvasToolsTest, LassoMoveOnLockedIsRefused) {
+    SignalCounter messages(&r.canvas, &CanvasView::message);
+    const QRect old(60, 40, 40, 40);
+    r.paint(old, Qt::red);
+    LayerProps props = r.doc.currentLayer()->props;
+    props.locked = true;
+    ASSERT_TRUE(r.doc.setLayerProps(r.doc.currentLayerId(), props));
+    ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), old.topLeft(), old.bottomRight())));
+    r.use(FixedTool::Lasso);
+    const int steps = r.steps();
+    r.drag({70.5, 50.5}, {90.5, 50.5});
+    EXPECT_EQ(messages.count(), 1);
+    EXPECT_EQ(r.steps(), steps);
+    EXPECT_EQ(r.content(), old);
+    EXPECT_EQ(r.selected(), old.width() * old.height());
+    EXPECT_EQ(r.canvas.transformSession(), nullptr);
+
+    r.tap({150.5, 100.5}, {QPointF(30, 0), QPointF(30, 30), QPointF(0, 30)}, false);
+    ASSERT_TRUE(r.doc.selection());
+    EXPECT_GT(r.doc.selection()->at(175, 110), 0) << "a drag from outside still selects";
+}
+
+// Ctrl+Shift moves from anywhere, as with the Rectangle.
+TEST_F(CanvasToolsTest, LassoCtrlShiftDragMoves) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    r.use(FixedTool::Lasso);
+    r.drag({20.5, 20.5}, {30.5, 30.5}, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(r.content(), QRect(70, 50, 40, 40));
+    EXPECT_FALSE(r.doc.selection());
+}
+
+// Over the selection the Lasso shows the move cursor, as the Rectangle does.
+TEST_F(CanvasToolsTest, LassoShowsMoveCursorInside) {
+    ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), QPoint(60, 40), QPoint(99, 79))));
+    r.use(FixedTool::Lasso);
+    r.move({70.5, 50.5});
+    EXPECT_EQ(r.canvas.cursor().shape(), Qt::SizeAllCursor);
+    r.move({150.5, 100.5});
+    EXPECT_EQ(r.canvas.cursor().shape(), Qt::CrossCursor);
 }
 
 TEST_F(CanvasToolsTest, CtrlShiftDragMoves) {
