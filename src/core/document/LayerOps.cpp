@@ -81,9 +81,35 @@ EditResult<LayerId> duplicate(DocumentState& s, LayerId id) {
     return s.current;
 }
 
+namespace {
+
+// The canvas's one row is this folder, and it holds one layer and nothing else.
+bool loneFolderOfOneLayer(const DocumentState& s, LayerId id) {
+    const LayerNode& root = s.layers.root();
+    const LayerNode* folder = s.layers.find(id);
+    return root.children.size() == 1 && &root.children.front() == folder && folder->isFolder() && folder->children.size() == 1 &&
+           !folder->children.front().isFolder();
+}
+
+// Deleting that folder would leave the canvas without a layer, so its layer stays, moved up to the top level and chosen: asked for as
+// "it should just move the layer up by one if it is the only folder and layer in the canvas". The folder's own mode, opacity and mask
+// go with it.
+EditResult<> removeKeepingItsLayer(DocumentState& s, LayerId folder) {
+    const LayerId layer = s.layers.find(folder)->children.front().props.id;
+    if (!s.layers.move(layer, kNoLayer, 0))
+        return Failure::failure(EditError::InvalidMove);
+    s.layers.take(folder);
+    s.current = layer;
+    return {};
+}
+
+}
+
 EditResult<> remove(DocumentState& s, LayerId id) {
     if (!s.layers.find(id))
         return Failure::failure(EditError::NoSuchLayer);
+    if (loneFolderOfOneLayer(s, id))
+        return removeKeepingItsLayer(s, id);
     // Prefer the layer below as the next current one, unless that is inside the folder being removed.
     LayerId next = s.layers.below(id);
     if (!next || s.layers.isAncestor(id, next))
@@ -205,11 +231,15 @@ EditResult<> moveLayers(DocumentState& s, const std::vector<LayerId>& ids, Layer
     for (const LayerId id : parts)
         if (!s.layers.hasRoomForFolders(parent, LayerStack::folderLevels(*s.layers.find(id))))
             return Failure::failure(EditError::FoldersTooDeep);
-    const std::vector<const LayerNode*> before = s.layers.displayOrder();
-    std::vector<LayerId> orderBefore;
-    orderBefore.reserve(before.size());
-    for (const LayerNode* node : before)
-        orderBefore.push_back(node->props.id);
+    // Each row and the folder it is in, top to bottom. The order alone isn't enough: a layer moved into the empty folder just above it
+    // keeps its place in the order and changes only its folder (feedback: "I cannot drag layers into folders").
+    const auto rows = [&s] {
+        std::vector<std::pair<LayerId, LayerId>> out;
+        for (const LayerNode* node : s.layers.displayOrder())
+            out.emplace_back(node->props.id, s.layers.parentOf(node->props.id)->props.id);
+        return out;
+    };
+    const std::vector<std::pair<LayerId, LayerId>> rowsBefore = rows();
 
     std::vector<LayerNode> moved;
     moved.reserve(parts.size());
@@ -218,10 +248,7 @@ EditResult<> moveLayers(DocumentState& s, const std::vector<LayerId>& ids, Layer
     for (std::size_t i = 0; i < moved.size(); ++i)
         s.layers.insert(std::move(moved[i]), parent, index + static_cast<int>(i));
 
-    std::vector<LayerId> orderAfter;
-    for (const LayerNode* node : s.layers.displayOrder())
-        orderAfter.push_back(node->props.id);
-    if (orderAfter == orderBefore)
+    if (rows() == rowsBefore)
         return Failure::failure(EditError::NoChange);
     return {};
 }

@@ -1878,14 +1878,28 @@ bool fadedTo15(const QImage& shot, const QRect& row, const QPoint& at, const QCo
     return faded;
 }
 
-// The pixels of a row painted `paint`: its thumbnail's picture.
+// The pixels of a row painted `paint`: its thumbnail's picture. Only the part of the row in the picture is read: a row more than two
+// folders deep runs on past the list's right edge.
 QRect pixelsOf(const QImage& shot, const QRect& row, const QColor& paint) {
+    const QRect area = row & shot.rect();
     QRect found;
-    for (int y = row.top(); y <= row.bottom(); ++y)
-        for (int x = row.left(); x <= row.right(); ++x)
+    for (int y = area.top(); y <= area.bottom(); ++y)
+        for (int x = area.left(); x <= area.right(); ++x)
             if (shot.pixelColor(x, y) == paint)
                 found |= QRect(x, y, 1, 1);
     return found;
+}
+
+// The most opaque pixel of an area of the list's grab, whose own background is see-through: for text, its most covered pixel at full
+// strength, or at the opacity it is drawn at.
+int strongestAlpha(const QImage& shot, const QRect& area) {
+    const QImage premultiplied = shot.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QRect inside = area & premultiplied.rect();
+    int strongest = 0;
+    for (int y = inside.top(); y <= inside.bottom(); ++y)
+        for (int x = inside.left(); x <= inside.right(); ++x)
+            strongest = std::max(strongest, qAlpha(premultiplied.pixel(x, y)));
+    return strongest;
 }
 
 }
@@ -2197,11 +2211,19 @@ TEST(LayerPanel, HiddenFolderFadesItsRows) {
     const QImage hidden = list.shot();
     EXPECT_TRUE(test::saveScreenshot(list.panel.grab(), QStringLiteral("layer_hidden_folder")));
     EXPECT_TRUE(fadedTo15(hidden, list.box(layer), thumb.center(), paint)) << "the layer two folders in";
-    // The inner folder's name is faded too: no pixel of its row's text area keeps the full Text colour.
+    // The inner folder's name is faded too: its most covered pixel at 15 % of its strength shown, whatever the text's size, and no
+    // pixel of the full Text colour left. At 100 % and over, the name shown has such pixels; at 75 % its small strokes may not.
+    constexpr int kTolerance = 3;  // alpha: the painter's 8-bit opacity rounds
+    // alpha: shown, the name's most covered pixel is at least this: measured 247 at 75 %, 255 at 100 % and 150 %.
+    constexpr int kWholeTextLeast = 200;
     const QRect innerBox = list.box(inner);
     const QRect innerName(innerBox.left() + test::px(88), innerBox.top(), innerBox.width() - test::px(88), innerBox.height());
+    const int whole = strongestAlpha(shown, innerName), faded = strongestAlpha(hidden, innerName);
+    EXPECT_GE(whole, kWholeTextLeast) << "its name shown whole before";
+    EXPECT_NEAR(faded, whole * kHiddenOpacity, kTolerance) << "the folder inside, its name faded to 15 % (shown at " << whole << ")";
     EXPECT_EQ(pixelsOf(hidden, innerName, Theme::color(Theme::Token::Text)), QRect()) << "the folder inside, its name faded";
-    EXPECT_FALSE(pixelsOf(shown, innerName, Theme::color(Theme::Token::Text)).isEmpty()) << "its name shown whole before";
+    if (Theme::scaledF(1.0) >= 1.0)
+        EXPECT_FALSE(pixelsOf(shown, innerName, Theme::color(Theme::Token::Text)).isEmpty()) << "its name shown whole before";
     for (const LayerId id : {inner, layer})
         for (const bool lock : {false, true}) {
             const QPoint box = checkBoxOf(*list.view, *list.model, id, lock);
@@ -2315,4 +2337,197 @@ TEST(LayerPanel, ClicksLandWhileScrolled) {
     click(list.onRow(layer));
     EXPECT_EQ(n.doc.currentLayerId(), layer) << "a click on its name chooses the row";
     EXPECT_EQ(sideways->value(), scrolled) << "and leaves the list where it was scrolled";
+}
+
+namespace {
+
+// root (bottom → top): bottom, `empty` folder, `full` folder [inside, `nested` folder [deep]], top.
+struct Folders {
+    Document doc{QSize(64, 48), Qt::white};
+    LayerId bottom, empty, full, inside, nested, deep, top;
+
+    Folders() {
+        bottom = doc.currentLayerId();
+        empty = doc.addFolder().value();
+        full = doc.addFolder().value();
+        inside = doc.addLayer().value();
+        place(inside, full, 0);
+        nested = doc.addFolder().value();
+        place(nested, full, 1);
+        deep = doc.addLayer().value();
+        place(deep, nested, 0);
+        doc.setCurrentLayer(full);
+        top = doc.addLayer().value();
+        place(top, kNoLayer, 3);
+        doc.undoStack()->clear();
+    }
+    // A move that may already be in place: a new layer lands above the current one, which can be where it is wanted.
+    void place(LayerId id, LayerId parent, int index) {
+        const auto r = doc.moveLayer(id, parent, index);
+        ASSERT_TRUE(r.ok() || r.error() == EditError::NoChange) << describe(r.error()).toStdString();
+    }
+    LayerId parentOf(LayerId id) const {
+        const LayerNode* parent = doc.layers().parentOf(id);
+        return parent && parent != &doc.layers().root() ? parent->props.id : kNoLayer;
+    }
+};
+
+}
+
+// "I cannot drag layers into folders using the mouse or pen, or folders into folders": a row dropped on the middle of a folder's row,
+// on its name or its icon, lands inside that folder, with the mouse and with the pen as the app hands it over, at the top level and
+// nested.
+TEST(LayerPanel, DragsIntoFolders) {
+    struct Case {
+        const char* what;
+        LayerId Folders::* moved;
+        LayerId Folders::* into;
+    };
+    const Case cases[] = {
+        {"a layer into an empty folder", &Folders::top, &Folders::empty},
+        {"a layer into the empty folder just above it", &Folders::bottom, &Folders::empty},
+        {"a layer into a folder with layers", &Folders::bottom, &Folders::full},
+        {"a layer into a nested folder", &Folders::top, &Folders::nested},
+        {"a folder into a folder", &Folders::empty, &Folders::full},
+        {"a folder into a nested folder", &Folders::empty, &Folders::nested},
+        {"a nested folder into a top folder", &Folders::nested, &Folders::empty},
+    };
+    for (const Case& c : cases)
+        for (const bool withPen : {false, true})
+            for (const bool onIcon : {false, true}) {
+                Folders f;
+                ASSERT_EQ(f.parentOf(f.inside), f.full);
+                ASSERT_EQ(f.parentOf(f.nested), f.full);
+                ASSERT_EQ(f.parentOf(f.deep), f.nested);
+                ASSERT_EQ(f.parentOf(f.top), kNoLayer);
+                LayerPanel panel;
+                panel.resize(test::px(320), test::px(600));
+                panel.setDocument(&f.doc);
+                panel.show();
+                QCoreApplication::processEvents();
+                ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+                ASSERT_TRUE(list.view && list.model);
+                list.asTheAppDoes = true;
+                const LayerId moved = f.*c.moved, into = f.*c.into;
+                f.doc.setCurrentLayer(moved);
+                QCoreApplication::processEvents();
+                const QRect target = list.view->visualRect(list.model->indexOf(into));
+                // The folder's icon stands where a layer's thumbnail does: 4 + 16 + 8 + 12 px in, 20 px to its middle, and 16 px a level.
+                const QPoint onFolder = onIcon ? QPoint(target.left() + depthOf(*list.model, into) * test::px(16) + test::px(60),
+                                                        target.center().y())
+                                               : list.onRow(into);
+                list.drag(list.onRow(moved), onFolder, withPen);
+                EXPECT_EQ(f.parentOf(moved), into) << c.what << (withPen ? ", pen" : ", mouse") << (onIcon ? ", on the icon" : ", on the name");
+                EXPECT_EQ(f.doc.undoStack()->count(), 1) << c.what << (withPen ? ", pen" : ", mouse");
+            }
+}
+
+namespace {
+
+// ms: longer than Qt's folding animation (the style's SH_Widget_Animation_Duration, 100 ms), as a hand's next press would be.
+constexpr int kFoldSettleMs = 300;
+
+}
+
+// The line under an open folder's row is also the line over its top layer: a row dropped there lands inside the folder, at its top,
+// with the mouse and the pen, at the top level and nested. Under a folded folder's row, it lands below the folder, as the line shows.
+TEST(LayerPanel, DropUnderOpenFolderGoesIn) {
+    for (const bool withPen : {false, true})
+        for (const bool folded : {false, true})
+            for (const LayerId Folders::* into : {&Folders::full, &Folders::nested}) {
+                Folders f;
+                LayerPanel panel;
+                panel.resize(test::px(320), test::px(600));
+                panel.setDocument(&f.doc);
+                panel.show();
+                QCoreApplication::processEvents();
+                ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+                ASSERT_TRUE(list.view && list.model);
+                list.asTheAppDoes = true;
+                const LayerId folder = f.*into;
+                if (folded) {
+                    list.view->collapse(list.model->indexOf(folder));
+                    wait(kFoldSettleMs);
+                }
+                f.doc.setCurrentLayer(f.top);
+                QCoreApplication::processEvents();
+                const LayerId parentBefore = f.parentOf(folder);
+                const QRect row = list.view->visualRect(list.model->indexOf(folder));
+                list.drag(list.onRow(f.top), QPoint(list.onRow(folder).x(), row.bottom() - test::px(2)), withPen);
+                const char* how = withPen ? "pen" : "mouse";
+                if (folded) {
+                    EXPECT_EQ(f.parentOf(f.top), parentBefore) << how << ": beside the folded folder, not in it";
+                } else {
+                    EXPECT_EQ(f.parentOf(f.top), folder) << how << (folder == f.full ? ", top folder" : ", nested folder");
+                    EXPECT_EQ(f.doc.layer(folder)->children.back().props.id, f.top) << how << ": at the folder's top";
+                }
+                EXPECT_EQ(f.doc.undoStack()->count(), 1) << how;
+            }
+
+    // An open folder dragged to under its own row stays where it is, with no refusal of a folder inside itself.
+    Folders f;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&f.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    int refusals = 0;
+    QObject::connect(&panel, &LayerPanel::editRefused, [&refusals] { ++refusals; });
+    f.doc.setCurrentLayer(f.full);
+    QCoreApplication::processEvents();
+    const QRect row = list.view->visualRect(list.model->indexOf(f.full));
+    list.drag(list.onRow(f.full), QPoint(list.onRow(f.full).x(), row.bottom() - test::px(2)), false);
+    EXPECT_EQ(refusals, 0);
+    EXPECT_EQ(f.parentOf(f.full), kNoLayer);
+    EXPECT_EQ(f.doc.layer(f.full)->children.size(), 2u);
+}
+
+// After any change to the layers the list opens its folders again; animated, a mouse press while they opened was taken as a selection
+// drag, and the layer dragged from it went nowhere. Folders now open and close at once ("No fold animation"), so a drag straight after
+// a change, or straight after folding a folder, lands.
+TEST(LayerPanel, DragRightAfterAChangeLands) {
+    for (const bool withFold : {false, true}) {
+        Folders f;
+        LayerPanel panel;
+        panel.resize(test::px(320), test::px(600));
+        panel.setDocument(&f.doc);
+        panel.show();
+        QCoreApplication::processEvents();
+        ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+        ASSERT_TRUE(list.view && list.model);
+        const char* first = withFold ? "into a folded folder" : "into an open folder";
+        if (withFold) {
+            list.view->collapse(list.model->indexOf(f.full));
+            wait(kFoldSettleMs);
+        }
+        f.doc.setCurrentLayer(f.top);
+        QCoreApplication::processEvents();
+        list.drag(list.onRow(f.top), list.onRow(f.full), false);
+        ASSERT_EQ(f.parentOf(f.top), f.full) << first << ": the first drag, a change to the layers";
+
+        f.doc.setCurrentLayer(f.bottom);
+        list.drag(list.onRow(f.bottom), list.onRow(f.full), false);
+        EXPECT_EQ(f.parentOf(f.bottom), f.full) << "dragged straight after a drop " << first;
+    }
+
+    // Straight after folding a folder by its arrow.
+    Folders f;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&f.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    f.doc.setCurrentLayer(f.top);
+    QCoreApplication::processEvents();
+    const QRect box = list.view->visualRect(list.model->indexOf(f.nested)).adjusted(test::px(16), 0, 0, 0);
+    const QPoint arrow(box.left() + test::px(4) + test::px(16) + test::px(8) + test::px(6), box.center().y());
+    list.mouse(QEvent::MouseButtonPress, arrow);
+    list.mouse(QEvent::MouseButtonRelease, arrow);
+    ASSERT_FALSE(list.view->isExpanded(list.model->indexOf(f.nested)));
+    list.drag(list.onRow(f.top), list.onRow(f.empty), false);
+    EXPECT_EQ(f.parentOf(f.top), f.empty) << "dragged straight after folding a folder";
 }
