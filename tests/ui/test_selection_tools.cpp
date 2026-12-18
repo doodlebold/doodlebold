@@ -1129,11 +1129,11 @@ TEST(TransformBoxTest, WarpLinesFollowThePicture) {
             s.setPerspective(perspective);
         });
         landed[i] = transform::pointLanding(drawn.session->sourceBounds(), drawn.session->quad(), perspective)(middle);
-        bool near = false;  // the crossing, within a screen pixel
+        bool nearby = false;  // the crossing, within a screen pixel
         for (int dy = -1; dy <= 1; ++dy)
             for (int dx = -1; dx <= 1; ++dx)
-                near = near || isWarpLine(boxPixel(drawn.image, landed[i], QPointF(dx, dy)));
-        EXPECT_TRUE(near) << perspective;
+                nearby = nearby || isWarpLine(boxPixel(drawn.image, landed[i], QPointF(dx, dy)));
+        EXPECT_TRUE(nearby) << perspective;
         EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(drawn.image), QStringLiteral("transform_box_deform_%1").arg(i)));
     }
     // The least distance between the two crossings, in document pixels, for the test to tell the two mappings apart.
