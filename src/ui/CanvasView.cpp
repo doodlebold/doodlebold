@@ -2058,7 +2058,7 @@ bool CanvasView::beginTool(const InputSample& s, Qt::KeyboardModifiers mods, con
 
 void CanvasView::toolChanged() {
     pullSessionDirty();
-    if (m_session && m_session->gpuPreviewActive())
+    if (m_session && m_session->previewUnsettled())
         m_settleTimer.start();
     else
         m_settleTimer.stop();
@@ -2094,7 +2094,7 @@ void CanvasView::pullSessionDirty() {
 }
 
 void CanvasView::settleSessionPreview() {
-    if (!m_session || !m_session->gpuPreviewActive())
+    if (!m_session || !m_session->previewUnsettled())
         return;
     m_session->settlePreview();
     pullSessionDirty();
