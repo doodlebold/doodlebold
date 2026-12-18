@@ -223,6 +223,15 @@ foreach(size_screen "75;desktop-1920x1080" "150;desktop-2880x1620")
   set_tests_properties(doodlebold_ui_at_${size} PROPERTIES LABELS ui ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;DOODLEBOLD_TEST_SCREEN=${screen}.json;DOODLEBOLD_TEST_UI_SIZE=${size};DOODLEBOLD_UI_SHARD=at-${size};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
 endforeach()
+# On Windows the offscreen platform looks for fonts only in Qt's own lib/fonts, which Qt no longer ships, so the Text tool's font
+# list held almost nothing and its tests skipped or failed: the UI tests read the system's fonts instead, as fontconfig gives them on
+# Linux.
+if(WIN32)
+  file(TO_CMAKE_PATH "$ENV{WINDIR}/Fonts" windows_fonts)
+  get_property(ui_tests DIRECTORY PROPERTY TESTS)
+  list(FILTER ui_tests INCLUDE REGEX "^doodlebold_ui_")
+  set_property(TEST ${ui_tests} APPEND PROPERTY ENVIRONMENT "QT_QPA_FONTDIR=${windows_fonts}")
+endif()
 
 if(DOODLEBOLD_BUILD_BENCHES)
   add_executable(doodlebold_transform_bench ui/transform_bench.cpp)
