@@ -3,6 +3,7 @@
 #include "core/layers/Compositor.h"
 #include "core/util/WorkerPool.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -54,6 +55,23 @@ double shownOpacity(const LayerNode& root, const std::vector<std::size_t>& place
     for (std::size_t depth = 1; depth < folders.size(); ++depth)
         opacity *= folders[depth]->props.visible ? static_cast<double>(folders[depth]->props.opacityFraction()) : 0.0;
     return opacity;
+}
+
+// Rows of a new picture written at a time when it is first written on the shared workers: one row of tiles. The compositor writes a
+// picture a tile at a time, 16 tiles to each 4 KB memory page across, so its workers wait on each other for the same new pages:
+// compositing an empty 3000 x 3000 canvas took 14 to 16 ms into a new picture, and 3.9 ms after 2.3 ms of first writes in bands of
+// this height. No other height was tried.
+constexpr int kFirstWriteBandRows = Tile::kSize;
+
+// `img`'s new memory written once, a band of rows to a worker, before the compositor writes it a tile at a time.
+void writeFirstInBands(QImage& img) {
+    std::uint8_t* const bits = img.bits();  // taken here, once: from several threads at once a detach would race
+    const qsizetype stride = img.bytesPerLine();
+    const int height = img.height();
+    WorkerPool::shared().run((height + kFirstWriteBandRows - 1) / kFirstWriteBandRows, [&](int band) {
+        const int from = band * kFirstWriteBandRows, rows = std::min(kFirstWriteBandRows, height - from);
+        std::memset(bits + qsizetype(from) * stride, 0, std::size_t(rows) * std::size_t(stride));
+    });
 }
 
 // TiledImage::toImage's picture of `r`, each row of tiles made on a shared worker, and only the room no tile covers cleared (toImage
@@ -120,6 +138,7 @@ FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const
         folder->children.resize(place[depth++] + 1);
     tree.find(id)->pixels = rest;
     out.below = QImage(tree.size(), QImage::Format_RGBA8888_Premultiplied);
+    writeFirstInBands(out.below);
     Compositor::renderDisplay(tree, QRect(QPoint(0, 0), tree.size()), background, &out.below);
     return out;
 }

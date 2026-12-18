@@ -244,6 +244,29 @@ TEST(TransformSessionGpuPreview, PicturesMatchToImage) {
     }
 }
 
+// The picture below is the composite of the tree with the layer holding only what stays, over paper and over transparency, as a
+// picture made and composited in one go.
+TEST(TransformSessionGpuPreview, BelowMatchesComposite) {
+    LayerStack layers(kCanvas);
+    LayerNode under = layers.makeRaster(layers.nextLayerName());
+    under.pixels.writeImage(noise(QSize(250, 170), 6), QPoint(20, 10));
+    layers.insert(std::move(under), kNoLayer, -1);
+    const LayerId id = layers.insert(layers.makeRaster(layers.nextLayerName()), kNoLayer, -1);
+    TiledImage rest(kCanvas);
+    rest.writeImage(noise(QSize(120, 90), 7), QPoint(150, 100));
+    const TiledImage part(kCanvas);
+    CanvasBackground transparent;
+    transparent.mode = BackgroundMode::TransparencyBrightChecker;
+    for (const CanvasBackground& background : {CanvasBackground::fromPaper(Qt::white), transparent}) {
+        LayerStack tree = layers;
+        tree.find(id)->pixels = rest;
+        QImage wanted(kCanvas, QImage::Format_RGBA8888_Premultiplied);
+        Compositor::renderDisplay(tree, QRect(QPoint(0, 0), kCanvas), background, &wanted);
+        EXPECT_EQ(buildFloatingPreview(layers, id, rest, part, QRect(0, 0, 10, 10), background).below, wanted)
+            << (background.isTransparent() ? "over transparency" : "over paper");
+    }
+}
+
 // Under a mask that shows a square of a layer filled all over, the lifted pixels' picture is only the tiles round the square.
 TEST(TransformSessionGpuPreview, SourceIsCutToItsTiles) {
     const QSize canvas(640, 480);
