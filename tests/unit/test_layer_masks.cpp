@@ -706,6 +706,52 @@ TEST(LayerMasks, MaskMoveSessionMatchesCommit) {
     EXPECT_EQ(doc->projection(), preview) << "the preview was the result";
 }
 
+// Feedback (2026-12-17): "Moving a mask layer with the link button ticked off causes a visual bug on the canvas, showing the
+// entire layer when moving it". The GPU draws a moving layer's pixels with a linked mask multiplied in; a mask that stays where
+// it is it can't draw, so it showed the layer unmasked until the drop. The session draws such a move itself, as it ends.
+TEST(LayerMasks, UnlinkedMovePreviewIsResult) {
+    auto doc = squareShown();
+    const LayerId id = doc->currentLayerId();
+    LayerProps p = doc->currentLayer()->props;
+    p.maskLinked = false;
+    ASSERT_TRUE(doc->setLayerProps(id, p));
+    doc->setMaskTarget(false);  // the layer moves, its mask stays
+    auto made = TransformSession::beginMove(*doc, id, MarqueeOptions{});
+    ASSERT_TRUE(made);
+    TransformSession& s = *made.value();
+    s.setGpuPreview(true);
+    EXPECT_FALSE(s.gpuPreview()) << "the GPU would draw the layer moving without its mask";
+    s.beginDrag(TransformSession::Handle::Inside, QPointF(kInSquare));
+    s.dragTo(QPointF(kInSquare + kSquareStep), {});
+    const QImage preview = s.image();
+    EXPECT_EQ(preview.pixel(kInSquare), kBlack) << "the mask stays, over the layer moved";
+    EXPECT_EQ(preview.pixel(kInSquare - kSquareStep), kPaper) << "outside the mask";
+    s.endDrag();
+    ASSERT_TRUE(s.commit());
+    EXPECT_EQ(doc->projection(), preview) << "the preview was the result";
+}
+
+// A layer dragged with its linked mask keeps the GPU preview: each drag step only moves what the GPU draws, and the session
+// composites nothing until the drag ends, as before the mask moved with it (the per-step cost the owner would feel as lag).
+TEST(LayerMasks, LinkedDragStaysOnGpu) {
+    constexpr int kSteps = 8;
+    auto doc = squareShown();
+    doc->setMaskTarget(false);  // the layer moves, its linked mask with it
+    auto made = TransformSession::beginMove(*doc, doc->currentLayerId(), MarqueeOptions{});
+    ASSERT_TRUE(made);
+    TransformSession& s = *made.value();
+    s.setGpuPreview(true);
+    ASSERT_TRUE(s.gpuPreview());
+    const std::uint64_t composited = s.cpuPreviewCount();
+    s.beginDrag(TransformSession::Handle::Inside, QPointF(kInSquare));
+    for (int i = 1; i <= kSteps; ++i)
+        s.dragTo(QPointF(kInSquare + kSquareStep * i / kSteps), {});
+    EXPECT_EQ(s.gpuPreviewSteps(), std::uint64_t(kSteps));
+    EXPECT_EQ(s.cpuPreviewCount(), composited) << "no step composited the layer";
+    s.endDrag();
+    ASSERT_TRUE(s.commit());
+}
+
 // Transform Layer starts on a folder's mask, which has no pixels of its own to transform.
 TEST(LayerMasks, FolderMaskTransforms) {
     MaskedFolder m = maskedFolderOverNesting(BlendMode::Normal);
@@ -949,6 +995,39 @@ TEST(LayerMasks, ApplyUsesMaskPastCanvas) {
     bakeMask(layer);
     EXPECT_EQ(layer.pixels.pixel(left, 10)[3], kChannelOne) << "shown past the canvas";
     EXPECT_EQ(layer.pixels.pixel(left, Tile::kSize + 10)[3], 0) << "where the mask has never been";
+}
+
+// Feedback (2026-12-17): "Moving a layer with its mask now generates a lag", at "Drag start". The Move tool's GPU preview
+// multiplies a linked mask into the layer's pixels when the drag starts, and that rebuilt every tile of the layer. Under a
+// wholly shown mask tile a tile stays as it is, and under a wholly hidden one it goes: only the tiles under the mask's edge are
+// worked out again, with the same result.
+TEST(LayerMasks, BakeRebuildsOnlyEdgeTiles) {
+    Document doc(QSize(1000, 700), Qt::white);
+    const LayerId id = doc.currentLayerId();
+    ASSERT_TRUE(doc.fillLayer(id, Qt::red));
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(100, 90, 500, 400), false)));  // edges off the tiles
+    ASSERT_TRUE(doc.addLayerMask(id));
+    const LayerNode& source = *doc.currentLayer();
+    LayerNode baked = source;
+    bakeMask(baked);
+    int edges = 0, rebuilt = 0;
+    for (const auto& [c, t] : source.pixels.tiles()) {
+        const SelectionTile* m = source.mask->tile(c.x, c.y);
+        const bool edge = m && !SelectionMask::isFull(m);
+        edges += edge;
+        const Tile* now = baked.pixels.tile(c.x, c.y);
+        rebuilt += now && now != t.get();
+        if (!edge)
+            EXPECT_EQ(now, m ? t.get() : nullptr) << "tile " << c.x << "," << c.y << ": kept whole, or gone";
+    }
+    EXPECT_GT(edges, 0);
+    EXPECT_EQ(rebuilt, edges) << "only the tiles under the mask's edge are worked out";
+    for (int y = 0; y < doc.size().height(); ++y)
+        for (int x = 0; x < doc.size().width(); ++x) {
+            const auto was = source.pixels.pixel(x, y), now = baked.pixels.pixel(x, y);
+            for (std::size_t c = 0; c < 4; ++c)
+                ASSERT_EQ(now[c], mulChannel(was[c], source.mask->at(x, y))) << x << "," << y;
+        }
 }
 
 // The Move tool's session previews a linked mask carried past the canvas and back as the commit leaves it.

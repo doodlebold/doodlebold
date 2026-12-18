@@ -374,8 +374,14 @@ void TransformSession::endDrag() {
         refreshCpu(false);  // back to the Preview quality
 }
 
+// The layer moves under its own mask, which is on and stays where it is (setGpuPreview).
+bool TransformSession::underStillMask() const {
+    const LayerNode* node = m_layers.find(m_layer);
+    return node && node->activeMask() && !node->props.maskLinked;
+}
+
 void TransformSession::setGpuPreview(bool on) {
-    on = on && m_moved.empty() && !m_onMask && !inMaskedFolder(m_layers, m_layer);
+    on = on && m_moved.empty() && !m_onMask && !inMaskedFolder(m_layers, m_layer) && !underStillMask();
     if (on == m_gpuEnabled)
         return;
     m_gpuEnabled = on;

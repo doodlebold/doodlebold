@@ -14,10 +14,22 @@ void bakeMask(LayerNode& node) {
     if (!mask || node.isFolder())
         return;
     const TileMap tiles = node.pixels.tiles();  // copy: writableTile() changes the map
+    const QRect area = mask->area();
     std::array<std::uint16_t, Tile::kSize> row{};
     for (const auto& [coord, tile] : tiles) {
         if (!tile)
             continue;
+        // Under a mask tile wholly shown the pixels stay as they are (a channel times kOne is itself), and under none, wholly
+        // hidden, they go: only the tiles under the mask's edge are worked out, which the Move tool's drag start waits for.
+        if (area.contains(coord.pixelRect())) {
+            const SelectionTile* covering = mask->tile(coord.x, coord.y);
+            if (!covering) {
+                node.pixels.setTile(coord.x, coord.y, nullptr);
+                continue;
+            }
+            if (SelectionMask::isFull(covering))
+                continue;
+        }
         Tile* t = node.pixels.writableTile(coord.x, coord.y);
         for (int y = 0; y < Tile::kSize; ++y) {
             mask->storedRow(coord.y * Tile::kSize + y, coord.x * Tile::kSize, Tile::kSize, row.data());  // past the canvas too

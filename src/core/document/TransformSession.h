@@ -99,7 +99,9 @@ public:
     // dragTo() only moves the quad and the owner draws the lifted pixels itself through floatingQuad() over floatingPreview().
     // The CPU preview is brought up to date, at Preview quality, when the drag pauses (settlePreview()) or ends. Not for a layer
     // in a folder whose mask is on: the GPU draws the lifted pixels, and what lies above them, without the folder's mask. Nor
-    // for a mask moved alone: the GPU would draw the layer's pixels moving.
+    // for a mask moved alone: the GPU would draw the layer's pixels moving. Nor for a layer whose mask is on and stays where it is
+    // (not linked): the GPU draws the lifted pixels with a mask that moves with them multiplied in, and has no way to show one
+    // that stays, so it showed the layer moving unmasked.
     void setGpuPreview(bool on);
     bool gpuPreview() const { return m_gpuEnabled; }
     // True from the first drag step that changed the shape until the CPU preview catches up: image() is stale then.
@@ -125,6 +127,7 @@ private:
     void copyTree();
     void changed();
     void refreshCpu(bool dragQuality);
+    bool underStillMask() const;
     QPointF centre() const;
 
     Document& m_doc;
