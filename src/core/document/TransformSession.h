@@ -110,6 +110,9 @@ public:
     bool gpuPreview() const { return m_gpuEnabled; }
     // True from the first drag step that changed the shape until the CPU preview catches up: image() is stale then.
     bool gpuPreviewActive() const { return m_gpuEnabled && m_gpuStale; }
+    // Whether settlePreview() has a Preview-quality picture still to make: after GPU drag steps, or after the Perspective slider
+    // moved with the CPU showing the Dragging quality.
+    bool previewUnsettled() const { return gpuPreviewActive() || m_draftPreview; }
     // Built on first use (compositing the document once), then kept for the session.
     const FloatingPreview& floatingPreview();
     bool floatingPreviewReady() const { return m_floating.has_value(); }
@@ -133,6 +136,7 @@ private:
     void begin();
     void copyTree();
     void changed();
+    void perspectiveStep();
     void refreshCpu(bool dragQuality);
     bool underStillMask() const;
     QPointF centre() const;
@@ -177,6 +181,7 @@ private:
 
     bool m_gpuEnabled = false;
     bool m_gpuStale = false;
+    bool m_draftPreview = false;  // image() is in the Dragging quality outside a drag (perspectiveStep)
     std::uint64_t m_gpuSteps = 0;
     std::uint64_t m_cpuPreviews = 0;
     std::optional<FloatingPreview> m_floating;

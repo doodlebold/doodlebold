@@ -406,3 +406,66 @@ TEST(TransformSessionGpuPreview, MaskedFolderDragsOnCpu) {
     off->setGpuPreview(true);
     EXPECT_TRUE(off->gpuPreview()) << "with the mask off, the GPU's preview is exact";
 }
+
+namespace {
+
+// A Deform session with its top-left corner pulled in, the Perspective slider at `perspective` %.
+std::shared_ptr<TransformSession> deformed(Document& doc, bool gpu, int perspective = 0) {
+    redSquare(doc);
+    MarqueeOptions o;
+    o.perspective = perspective;
+    auto s = begin(doc, TransformMode::Deform, o);
+    s->setGpuPreview(gpu);
+    dragInSteps(*s, H::Corner0, {100, 60}, {112, 70});
+    s->endDrag();
+    return s;
+}
+
+}
+
+// Moved after a Deform, the Perspective slider reshapes the picture a step at a time as a handle drag does: with the GPU preview on,
+// each step only redraws the quad, and the Preview quality is resampled once it settles, giving the pixels a session begun at that
+// Perspective gives. It had resampled in the Preview quality at every step, on the interface's thread.
+TEST(TransformSessionGpuPreview, PerspectiveSlidesAsADrag) {
+    Document doc(kCanvas, Qt::white);
+    auto s = deformed(doc, true);
+    const std::uint64_t cpu = s->cpuPreviewCount();
+    MarqueeOptions o = s->options();
+    for (const int p : {10, 20, 30, 40}) {
+        o.perspective = p;
+        s->setOptions(o);
+    }
+    EXPECT_EQ(s->cpuPreviewCount(), cpu);
+    EXPECT_TRUE(s->gpuPreviewActive());
+    s->settlePreview();
+    EXPECT_EQ(s->cpuPreviewCount(), cpu + 1);
+    EXPECT_FALSE(s->previewUnsettled());
+    Document same(kCanvas, Qt::white);
+    EXPECT_EQ(s->image(), deformed(same, true, 40)->image());
+}
+
+// Without the GPU preview the slider's steps are resampled in the Dragging quality, and the Preview quality once it settles.
+TEST(TransformSessionGpuPreview, PerspectiveDraftsOnTheCpu) {
+    Document doc(kCanvas, Qt::white);
+    auto s = deformed(doc, false);
+    MarqueeOptions o = s->options();
+    o.perspective = 40;
+    s->setOptions(o);
+    EXPECT_TRUE(s->previewUnsettled());
+    Document draft(kCanvas, Qt::white);
+    MarqueeOptions dragged;
+    dragged.preview = dragged.dragging;
+    redSquare(draft);
+    dragged.perspective = 40;
+    auto d = begin(draft, TransformMode::Deform, dragged);
+    dragInSteps(*d, H::Corner0, {100, 60}, {112, 70});
+    d->endDrag();
+    EXPECT_EQ(s->image(), d->image()) << "in the Dragging quality while it moves";
+    s->settlePreview();
+    EXPECT_FALSE(s->previewUnsettled());
+    Document same(kCanvas, Qt::white);
+    EXPECT_EQ(s->image(), deformed(same, false, 40)->image());
+    o.preview = transform::Interpolation::Nearest;  // any other option still applies at once
+    s->setOptions(o);
+    EXPECT_FALSE(s->previewUnsettled());
+}

@@ -1858,6 +1858,32 @@ TEST_F(CanvasToolsTest, PausedDragGetsCpuPreview) {
     r.release({160, 120});
 }
 
+// The Perspective slider moved after a Deform draws its steps as a drag does, and the Preview quality comes once it rests, through
+// the canvas's settle timer.
+TEST_F(CanvasToolsTest, PerspectiveSettlesAfterSliding) {
+    r.paint(QRect(100, 60, 40, 40), Qt::red);
+    ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Deform));
+    TransformSession* s = r.canvas.transformSession();
+    r.drag({100, 60}, {112, 70});  // the top-left corner pulled in
+    ASSERT_FALSE(s->isIdentity());
+    const std::uint64_t cpu = s->cpuPreviewCount();
+    FixedToolOptions o = r.tools.fixedOptions();
+    constexpr int kSteps = 3;
+    for (int i = 1; i <= kSteps; ++i) {
+        o.marquee.perspective = 10 * i;
+        r.tools.setFixedOptions(o);
+    }
+    EXPECT_TRUE(s->previewUnsettled());
+    const std::uint64_t stepped = s->gpuPreview() ? 0 : kSteps;  // without the GPU, each step in the Dragging quality
+    EXPECT_EQ(s->cpuPreviewCount(), cpu + stepped);
+    QElapsedTimer waited;
+    waited.start();
+    while (s->previewUnsettled() && waited.elapsed() < 3000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    EXPECT_FALSE(s->previewUnsettled());
+    EXPECT_EQ(s->cpuPreviewCount(), cpu + stepped + 1);
+}
+
 // "When I'm dragging a selection, the selection outline should not disappear": while the GPU draws the dragged pixels, the
 // outline is drawn where they are, the whole drag.
 TEST_F(CanvasToolsTest, OutlineStaysWhileMoving) {
