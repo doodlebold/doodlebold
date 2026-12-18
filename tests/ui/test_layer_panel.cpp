@@ -2011,3 +2011,49 @@ TEST(LayerPanel, ThumbnailFillsItsSquare) {
         EXPECT_TRUE(middle == Theme::kCheckerLight || middle == Theme::kCheckerDark) << which << ": the checkerboard in the middle";
     }
 }
+
+namespace {
+
+// The mask's thumbnail for a layer filled red whose mask is `mask`, on a canvas many times the thumbnail's size, as it was when
+// "the mask layer seems to be anti-aliased" (2026-12-17).
+QImage maskThumbnailOf(const std::function<SelectionMask(const QSize&)>& mask) {
+    Document doc(QSize(1920, 1080), Qt::white);
+    const LayerId id = doc.currentLayerId();
+    EXPECT_TRUE(doc.fillLayer(id, Qt::red));
+    EXPECT_TRUE(doc.addLayerMask(id));
+    EXPECT_TRUE(doc.pasteLayerMask(id, mask(doc.size())));
+    LayerTreeModel model;
+    model.setDocument(&doc);
+    return qvariant_cast<QImage>(model.data(model.indexOf(id), LayerTreeModel::MaskThumbRole));
+}
+
+}
+
+// A hard square's edges fall part way across thumbnail pixels; they were averaged into a grey rim one pixel wide, which looked
+// like a soft mask. Each thumbnail pixel shows the mask's own value where it lies.
+TEST(LayerTreeModel, MaskThumbnailHasHardEdges) {
+    const QImage thumb = maskThumbnailOf([](const QSize& canvas) {
+        return selection::rectangle(canvas, QRectF(713, 176, 600, 400), false);  // edges off the thumbnail's grid
+    });
+    ASSERT_FALSE(thumb.isNull());
+    int white = 0;
+    for (int y = 0; y < thumb.height(); ++y)
+        for (int x = 0; x < thumb.width(); ++x) {
+            const int v = qGray(thumb.pixel(x, y));
+            EXPECT_TRUE(v == 0 || v == 255) << "grey " << v << " at " << x << "," << y;
+            white += v == 255;
+        }
+    EXPECT_GT(white, 0) << "the square shows";
+}
+
+// A mask that is itself part way, as a soft brush leaves it, still shows grey.
+TEST(LayerTreeModel, MaskThumbnailKeepsItsGreys) {
+    const QImage thumb = maskThumbnailOf([](const QSize& canvas) {
+        SelectionMask half(canvas);
+        half.fillRect(QRect(QPoint(0, 0), canvas), SelectionMask::kOne / 2);
+        return half;
+    });
+    ASSERT_FALSE(thumb.isNull());
+    const int v = qGray(thumb.pixel(thumb.width() / 2, thumb.height() / 2));
+    EXPECT_NEAR(v, 255 / 2, 1);
+}
