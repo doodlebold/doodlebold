@@ -359,6 +359,40 @@ TEST(Transform, TargetedTilesMatch) {
     EXPECT_EQ(resample(m, QRect(30, 20, 50, 30), receding, Interpolation::Nearest, 0.5), everyMaskResample);
 }
 
+// pointLanding puts a point where resample carries the pixel there, with the perspective off and full, on a box narrow at the top
+// and wide at the bottom, where the bilinear and projective mappings put it farthest apart.
+TEST(Transform, PointLandingMatchesResample) {
+    const QRect box(40, 30, 60, 40);
+    const QRect marker(54, 39, 3, 3);  // a quarter of the way into the box each way
+    TiledImage src(kCanvas);
+    src.fill(marker, Qt::red);
+    const Quad receding{{QPointF(85, 10), QPointF(115, 10), QPointF(195, 145), QPointF(5, 145)}};
+    // How far the marker's centre may land from where pointLanding says, in pixels: nearest neighbour moves a pixel by up to
+    // half a destination pixel each way, and the marker spreads over a few.
+    constexpr double kNearPx = 1.5;
+    // The least distance between the two mappings' landings for this test to tell them apart, pixels.
+    constexpr double kApartPx = 5.0;
+    QPointF landed[2];
+    for (const int i : {0, 1}) {
+        const double perspective = i;
+        const TiledImage out = resample(src, box, receding, Interpolation::Nearest, perspective);
+        QPointF sum;
+        int count = 0;
+        for (int y = 0; y < kCanvas.height(); ++y)
+            for (int x = 0; x < kCanvas.width(); ++x)
+                if (out.pixel(x, y)[3] > 0) {
+                    sum += QPointF(x + 0.5, y + 0.5);
+                    ++count;
+                }
+        ASSERT_GT(count, 0) << perspective;
+        landed[i] = pointLanding(box, receding, perspective)(QRectF(marker).center());
+        const QPointF centre = sum / count;
+        EXPECT_NEAR(landed[i].x(), centre.x(), kNearPx) << perspective;
+        EXPECT_NEAR(landed[i].y(), centre.y(), kNearPx) << perspective;
+    }
+    EXPECT_GT(QLineF(landed[0], landed[1]).length(), kApartPx) << "the test tells the two mappings apart";
+}
+
 TEST(Transform, FarContentComesBack) {
     const TiledImage src = pattern();
     const TiledImage away = moveExactly(src, kPatternBox, Turn::None, QPoint(kFar, -kFar));

@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <vector>
 
 // Transform Layer (Resize, Rotate, Freeform, Deform), Flip Horizontal / Vertical and Rotate 90°: pure functions on
@@ -47,6 +48,12 @@ TiledImage resample(const TiledImage& src, const QRect& sourceRect, const Quad& 
                     double perspective = 0.0);
 SelectionMask resample(const SelectionMask& src, const QRect& sourceRect, const Quad& dest, Interpolation interpolation,
                        double perspective = 0.0);
+
+// Where points of sourceRect land on dest, by the mapping resample and the GPU preview carry pixels with: bilinear, blended
+// towards the projective one by `perspective`. They blend the place each pixel reads from, this the place a point lands: the
+// two agree at 0 and 1, and for a parallelogram at any blend, and differ a little between. For drawing over the picture (the
+// selection's outline while a box is dragged, the transform box's warp lines), not for pixels.
+std::function<QPointF(const QPointF&)> pointLanding(const QRect& sourceRect, const Quad& dest, double perspective);
 
 // Flipped or turned by 90° about the area's centre (a quarter turn keeps the centre, rounded down for an odd side difference),
 // then shifted by offset. Turn::None with an offset is Cut & Nudge.

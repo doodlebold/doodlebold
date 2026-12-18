@@ -819,7 +819,7 @@ void CanvasView::scissorTo(const QRect& docRect, const QMatrix4x4& docToClip, co
 }
 
 void CanvasView::drawSelectionTint(const QMatrix4x4& docToClip) {
-    const SelectionMask* mask = displayedSelection();
+    const SelectionMask* mask = carriesSessionAnts() ? nullptr : displayedSelection();  // the tint isn't carried: it waits for the settle
     if (m_tintTexture.empty()) {
         if (!mask)
             return;
@@ -921,8 +921,8 @@ void CanvasView::paintGL() {
         drawSelectionTint(docToClip);
     painter.endNativePainting();
 
-    if (m_selectionVisible && !tint)
-        m_overlay.paint(painter, docToWidget(), m_antPhase, displayedSelection());
+    if (!tint)
+        paintSelectionOutline(painter);
     if (m_shapePreviewing && m_shapeTool)
         paintShapePreview(painter);
     if (CanvasTool* tool = activeTool())
@@ -2071,7 +2071,8 @@ void CanvasView::toolChanged() {
             m_tint.invalidate(*brushed);
         }
     } else if (m_session || (m_tool && m_tool->liveSelection())) {
-        m_overlay.invalidate();
+        if (!(m_antsCarried && carriesAnts()))  // a dragged box's outline is built once, then carried (paintSelectionOutline)
+            m_overlay.invalidate();
         m_tint.invalidate();
     }
     if (const bool hiding = m_tool && m_tool->hidesSelection(); hiding != m_hidingSelection) {
@@ -2113,8 +2114,10 @@ bool CanvasView::selectionShownAsArea() const {
 }
 
 const SelectionMask* CanvasView::displayedSelection() const {
-    if (m_session && m_session->gpuPreviewActive())
-        return nullptr;  // the ants would trail behind the dragged pixels; they come back when the drag settles
+    if (carriesSessionAnts()) {
+        const std::optional<SelectionMask>& start = m_session->originalSelection();
+        return start ? &*start : nullptr;
+    }
     if (m_tool && m_tool->hidesSelection())
         return nullptr;
     if (m_tool)
@@ -2126,6 +2129,41 @@ const SelectionMask* CanvasView::displayedSelection() const {
     }
     const std::optional<SelectionMask>& s = m_doc->selection();
     return s ? &*s : nullptr;
+}
+
+bool CanvasView::carriesSessionAnts() const {
+    return m_session && m_session->gpuPreviewActive();
+}
+
+bool CanvasView::carriesAnts() const {
+    const CanvasTool* tool = activeTool();
+    return carriesSessionAnts() || (tool && !tool->outlineShift().isNull());
+}
+
+// A move only shifts the outline: that goes into the view's transform, with no pass over the outline's points.
+QPoint CanvasView::antsShift() const {
+    if (carriesSessionAnts())
+        return m_session->kind() == TransformSession::Kind::Move ? m_session->offset() : QPoint();
+    const CanvasTool* tool = activeTool();
+    return tool ? tool->outlineShift() : QPoint();
+}
+
+SelectionOverlay::Carry CanvasView::antsCarry() const {
+    if (carriesSessionAnts() && m_session->kind() == TransformSession::Kind::Transform)
+        return transform::pointLanding(m_session->sourceBounds(), m_session->floatingQuad(), m_session->perspective());
+    return {};
+}
+
+void CanvasView::paintSelectionOutline(QPainter& painter) {
+    if (!m_selectionVisible)
+        return;
+    if (const bool carried = carriesAnts(); carried != m_antsCarried) {  // drawn from another mask now: built again
+        m_antsCarried = carried;
+        m_overlay.invalidate();
+    }
+    const QPoint shift = antsShift();
+    m_overlay.paint(painter, QTransform::fromTranslate(shift.x(), shift.y()) * docToWidget(), m_antPhase, displayedSelection(),
+                    antsCarry());
 }
 
 void CanvasView::syncAnts() {
@@ -2148,6 +2186,10 @@ bool CanvasView::hasTransform() const {
     return m_session && m_session->kind() == TransformSession::Kind::Transform;
 }
 
+std::optional<TransformMode> CanvasView::transformMode() const {
+    return hasTransform() ? std::optional<TransformMode>(m_session->mode()) : std::nullopt;
+}
+
 bool CanvasView::startMoveSession() {
     if (m_session)
         return false;
@@ -2161,6 +2203,10 @@ bool CanvasView::startMoveSession() {
             : TransformSession::beginMove(*m_doc, m_doc->currentLayerId(), m_tools->fixedOptions().marquee);
     if (!made) {
         emit message(made.error() == EditError::NoChange ? tr("There is nothing to move on this layer.") : describe(made.error()));
+        return false;
+    }
+    if (made.value()->liftsNoPixels()) {
+        emit message(tr("There are no pixels in the selection to move"));
         return false;
     }
     startSession(made.value());

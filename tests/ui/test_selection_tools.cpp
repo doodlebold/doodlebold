@@ -13,6 +13,7 @@
 #include "ui/tools/SelectionOverlay.h"
 #include "ui/tools/SelectionPenTool.h"
 #include "ui/tools/SelectionTools.h"
+#include "ui/tools/TransformTools.h"
 #include "ScreenshotSupport.h"
 #include "../SignalCounter.h"
 
@@ -33,6 +34,8 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <functional>
+#include <memory>
 #include <tuple>
 #include <vector>
 
@@ -255,20 +258,25 @@ TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
     tools.setFixedTool(FixedTool::Marquee);
     static_cast<QAbstractButton*>(find("cutAndMoveCheck"))->click();
     EXPECT_FALSE(tools.fixedOptions().marquee.cutAndMove);
+    auto* outlineOnly = static_cast<QAbstractButton*>(find("moveOutlineOnlyCheck"));
+    EXPECT_FALSE(outlineOnly->isChecked()) << "off by default";
+    EXPECT_GT(outlineOnly->y(), find("cutAndMoveCheck")->y()) << "below the first check box";
+    outlineOnly->click();
+    EXPECT_TRUE(tools.fixedOptions().marquee.moveOutlineOnly);
     static_cast<QAbstractButton*>(find("mode_rotate"))->click();
     EXPECT_EQ(tools.fixedOptions().marquee.transformMode, TransformMode::Rotate);
     auto* final = static_cast<QComboBox*>(find("finalCombo"));
-    EXPECT_EQ(final->currentText(), QStringLiteral("Blocky"));
-    EXPECT_EQ(static_cast<QComboBox*>(find("draggingCombo"))->currentText(), QStringLiteral("Blocky"));
-    EXPECT_EQ(static_cast<QComboBox*>(find("previewCombo"))->currentText(), QStringLiteral("Blocky"));
-    final->setCurrentIndex(final->findText("Sharper"));
+    EXPECT_EQ(final->currentText(), QStringLiteral("Bicubic · Smooth, mid quality"));
+    EXPECT_EQ(static_cast<QComboBox*>(find("draggingCombo"))->currentText(), QStringLiteral("Bilinear · Smooth, low quality"));
+    EXPECT_EQ(static_cast<QComboBox*>(find("previewCombo"))->currentText(), QStringLiteral("Bicubic · Smooth, mid quality"));
+    final->setCurrentIndex(final->findText(QStringLiteral("Lanczos 3 · Sharper, highest quality")));
     emit final->activated(final->currentIndex());
     EXPECT_EQ(tools.fixedOptions().marquee.final, transform::Interpolation::Lanczos3);
     static_cast<ValueBar*>(find("perspectiveBar"))->setValue(40);
     EXPECT_EQ(tools.fixedOptions().marquee.perspective, 40);
     EXPECT_FALSE(find("transformOk")->isEnabled());
     EXPECT_FALSE(find("transformCancel")->isEnabled());
-    fp->setTransformActive(true);
+    fp->showTransform(TransformMode::Rotate);
     EXPECT_TRUE(find("transformOk")->isEnabled());
 
     tools.setFixedTool(FixedTool::Lasso);
@@ -319,6 +327,51 @@ TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
     const QWidget* merged = find("source_merged");
     const QWidget* current = find("source_current");
     EXPECT_EQ(merged->y() - (current->y() + current->height()), Theme::kPanelRowGap);
+}
+
+// Each quality names its method, then how it looks: "Rename the quality options ... include what algorithm was used and what
+// quality it is". The same five in each of the three lists, in the order of their cost.
+TEST_F(SelectionToolsTest, QualitiesNameTheirMethod) {
+    ToolBox tools;
+    ToolPanel panel(&tools);
+    tools.setFixedTool(FixedTool::Marquee);
+    const QStringList expected = {QStringLiteral("Nearest Neighbor · Blocky, fastest"), QStringLiteral("Bilinear · Smooth, low quality"),
+                                  QStringLiteral("Bicubic · Smooth, mid quality"), QStringLiteral("Lanczos 2 · Sharp, high quality"),
+                                  QStringLiteral("Lanczos 3 · Sharper, highest quality")};
+    for (const char* name : {"draggingCombo", "previewCombo", "finalCombo"}) {
+        const auto* combo = panel.fixedPanels()->findChild<QComboBox*>(QString::fromLatin1(name));
+        ASSERT_NE(combo, nullptr) << name;
+        QStringList shown;
+        for (int i = 0; i < combo->count(); ++i)
+            shown << combo->itemText(i);
+        EXPECT_EQ(shown, expected) << name;
+        // The longest name is wider than the 275 px tool column leaves a list: the list mustn't ask for it, or the column grows.
+        EXPECT_LT(combo->minimumSizeHint().width(), combo->fontMetrics().horizontalAdvance(expected.back())) << name;
+    }
+}
+
+// "Move the Outline Only" is one setting on both the Rectangle's and the Lasso's pages: ticked on either, it's ticked on both.
+TEST_F(SelectionToolsTest, OutlineOnlyBoxesStayInStep) {
+    ToolBox tools;
+    ToolPanel panel(&tools);
+    panel.resize(320, 760);
+    panel.show();
+    FixedToolPanels* fp = panel.fixedPanels();
+    const auto box = [fp](const char* name) { return fp->findChild<QAbstractButton*>(QString::fromLatin1(name)); };
+    QAbstractButton* rectangle = box("moveOutlineOnlyCheck");
+    QAbstractButton* lasso = box("lassoMoveOutlineOnlyCheck");
+    ASSERT_NE(lasso, nullptr);
+    tools.setFixedTool(FixedTool::Lasso);
+    EXPECT_FALSE(lasso->isChecked()) << "off by default";
+    EXPECT_GT(lasso->y(), box("lassoAntialiasCheck")->y()) << "under the Lasso's first check box";
+    tools.setFixedTool(FixedTool::Marquee);
+    rectangle->click();
+    EXPECT_TRUE(tools.fixedOptions().marquee.moveOutlineOnly);
+    EXPECT_TRUE(lasso->isChecked());
+    tools.setFixedTool(FixedTool::Lasso);
+    lasso->click();
+    EXPECT_FALSE(tools.fixedOptions().marquee.moveOutlineOnly);
+    EXPECT_FALSE(rectangle->isChecked());
 }
 
 TEST_F(SelectionToolsTest, SelectionPensAreTrayTools) {
@@ -785,6 +838,125 @@ private:
     ToolBox* m_tools;
 };
 
+// A host with a transform open on its document, for the transform box's drawing.
+class SessionHost : public BareHost {
+public:
+    SessionHost(Document* doc, ToolBox* tools, std::shared_ptr<TransformSession> session)
+        : BareHost(doc, tools), m_session(std::move(session)) {}
+    TransformSession* session() override { return m_session.get(); }
+
+private:
+    std::shared_ptr<TransformSession> m_session;
+};
+
+// The transform box of a 40 × 40 square at (60, 40), drawn 4× larger than the document (handles and all) on grey, so the handles'
+// shapes can be told apart by a pixel.
+constexpr double kBoxScale = 4.0;
+const QRect kBoxSquare(60, 40, 40, 40);
+
+struct DrawnBox {
+    QImage image;
+    std::shared_ptr<TransformSession> session;
+};
+
+DrawnBox drawnBox(TransformMode mode, const std::function<void(TransformSession&)>& shape = {}) {
+    test::applyTheme();
+    Document doc(kDoc, Qt::white);
+    doc.paintTarget(doc.currentLayerId()).value()->fill(kBoxSquare, Qt::red);
+    ToolBox tools;
+    auto session = TransformSession::beginTransform(doc, doc.currentLayerId(), mode, MarqueeOptions{}).value();
+    if (shape)
+        shape(*session);
+    SessionHost host(&doc, &tools, session);
+    TransformTool tool(host);
+    QImage img(QSize(kDoc.width(), kDoc.height()) * int(kBoxScale), QImage::Format_ARGB32);
+    img.fill(Qt::gray);
+    {
+        QPainter p(&img);
+        p.scale(kBoxScale, kBoxScale);
+        tool.paintOverlay(p, QTransform());
+    }
+    return {img, session};
+}
+
+// The pixel at document point d, offset by `screen` screen pixels as the overlay measures them (before the 4× scale).
+QRgb boxPixel(const QImage& img, const QPointF& d, const QPointF& screen = {}) {
+    const QPointF at = (d + screen) * kBoxScale;
+    return img.pixel(int(at.x()), int(at.y()));
+}
+
+bool isHandleFill(QRgb c) {
+    return c == Theme::color(Theme::Token::AccentText).rgb();
+}
+
+// Accent, part see-through over the grey: much bluer than red.
+bool isWarpLine(QRgb c) {
+    constexpr int kBluer = 30;  // how much bluer than red a warp line's pixel is at least, of 255; the grey has none
+    return qBlue(c) - qRed(c) > kBluer;
+}
+
+// "For each selection option, the bounding box should look different so the user knows what it is." Each mode's handles are
+// drawn where only that mode's shape reaches.
+TEST(TransformBoxTest, EachModeHasItsHandles) {
+    const QPointF corner(60, 40), topMiddle(80, 40), centre(80, 60);
+    const QPointF squareOnly(3.0, 3.0);  // in a corner's square, outside or on the edge of the circles and the diamond
+    const QPointF alongBar(5.0, -1.5);  // in the top edge's bar, outside its square and circle
+    const QPointF inKnob(0.0, -22.0 - 4.5);  // in the turn handle, off its arc, above the top edge's middle
+    const QPointF onWarpLine(70, 60);  // a quarter of the way across, half way down
+    const struct {
+        TransformMode mode;
+        bool square, bar, knob, warp;
+    } expected[] = {{TransformMode::Resize, true, false, false, false},
+                    {TransformMode::Freeform, false, false, false, false},
+                    {TransformMode::Deform, false, true, false, true},
+                    {TransformMode::Rotate, false, false, true, false}};
+    for (const auto& e : expected) {
+        SCOPED_TRACE(transformModeKey(e.mode).toStdString());
+        const QImage img = drawnBox(e.mode).image;
+        EXPECT_EQ(isHandleFill(boxPixel(img, corner, squareOnly)), e.square);
+        EXPECT_EQ(isHandleFill(boxPixel(img, topMiddle, alongBar)), e.bar);
+        EXPECT_EQ(isHandleFill(boxPixel(img, topMiddle, inKnob)), e.knob);
+        const QRgb warp = boxPixel(img, onWarpLine);
+        EXPECT_EQ(isWarpLine(warp) || isWarpLine(boxPixel(img, onWarpLine, QPointF(-1.0 / kBoxScale, 0))), e.warp);
+        if (e.mode == TransformMode::Freeform) {
+            EXPECT_TRUE(isHandleFill(boxPixel(img, topMiddle, QPointF(0, -2)))) << "the edge's small circle";
+        }
+        if (e.mode == TransformMode::Rotate) {
+            EXPECT_TRUE(isHandleFill(boxPixel(img, centre, QPointF(3, 0)))) << "the cross at the centre";
+        }
+        EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(img), QStringLiteral("transform_box_%1").arg(transformModeKey(e.mode))));
+    }
+}
+
+// The warp lines follow the picture's mapping: with the box narrowed at the top, its middle crossing is where the picture's
+// middle lands, at Perspective 0 and 100, which put it apart.
+TEST(TransformBoxTest, WarpLinesFollowThePicture) {
+    const QPointF middle(80, 60);
+    QPointF landed[2];
+    for (const int i : {0, 1}) {
+        const double perspective = i;
+        const DrawnBox drawn = drawnBox(TransformMode::Deform, [perspective](TransformSession& s) {
+            for (const auto& [handle, from, to] :
+                 {std::tuple{H::Corner0, QPointF(60, 40), QPointF(75, 40)}, std::tuple{H::Corner1, QPointF(100, 40), QPointF(85, 40)}}) {
+                s.beginDrag(handle, from);
+                s.dragTo(to, {});
+                s.endDrag();
+            }
+            s.setPerspective(perspective);
+        });
+        landed[i] = transform::pointLanding(drawn.session->sourceBounds(), drawn.session->quad(), perspective)(middle);
+        bool near = false;  // the crossing, within a screen pixel
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                near = near || isWarpLine(boxPixel(drawn.image, landed[i], QPointF(dx, dy)));
+        EXPECT_TRUE(near) << perspective;
+        EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(drawn.image), QStringLiteral("transform_box_deform_%1").arg(i)));
+    }
+    // The least distance between the two crossings, in document pixels, for the test to tell the two mappings apart.
+    constexpr double kApart = 2.0;
+    EXPECT_GT(QLineF(landed[0], landed[1]).length(), kApart);
+}
+
 // The ants follow a Shift key pressed or let go with the pointer still: the dragged rectangle squares at once.
 TEST(MarqueeToolTest, ShiftKeySquaresTheAnts) {
     Document doc(kDoc, Qt::white);
@@ -960,6 +1132,155 @@ TEST_F(CanvasToolsTest, MarqueeCutAndMoveWithoutModifierKey) {
     r.marquee({100, 100}, {110, 110});
     r.drag({105.5, 105.5}, {150.5, 105.5}, Qt::ShiftModifier);
     EXPECT_EQ(r.content(), QRect(80, 40, 40, 40));
+}
+
+namespace {
+
+// Whether the ants are drawn within a pixel of row y, between columns x0 and x1, on the canvas's widget.
+bool antsAcross(const QImage& img, int y, int x0, int x1) {
+    for (int x = x0; x <= x1; ++x)
+        for (int dy = -1; dy <= 1; ++dy)
+            if (qAlpha(img.pixel(x, y + dy)) > 0)
+                return true;
+    return false;
+}
+
+QImage antsOf(CanvasView& canvas) {
+    QImage img(canvas.size(), QImage::Format_ARGB32);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    canvas.paintSelectionOutline(p);
+    return img;
+}
+
+}
+
+// "Move the Outline Only": a drag inside the selection moves the outline, shown the whole drag, as one undo step; the pixels stay.
+TEST_F(CanvasToolsTest, OutlineOnlyMovesTheOutline) {
+    const QRect old(60, 40, 40, 40);
+    r.paint(old, Qt::red);
+    r.use(FixedTool::Marquee);
+    r.marquee({60, 40}, {99, 79});
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.cutAndMove = true;
+    o.marquee.moveOutlineOnly = true;
+    r.tools.setFixedOptions(o);
+    const int steps = r.steps();
+    r.press({70.5, 50.5});
+    r.move({85.5, 60.5});
+    r.move({100.5, 70.5});
+    EXPECT_EQ(r.canvas.transformSession(), nullptr) << "no pixels lifted";
+    EXPECT_TRUE(r.canvas.showsSelection());
+    const QImage ants = antsOf(r.canvas);
+    // The top edge, from y = 40 to 60 and x 60–99 to 90–129: widget row 285, columns 390–429 (Rig::w).
+    EXPECT_TRUE(antsAcross(ants, 285, 400, 425)) << "drawn where it's dragged";
+    EXPECT_FALSE(antsAcross(ants, 265, 365, 385)) << "not where it was";
+    EXPECT_EQ(r.steps(), steps) << "nothing done till the release";
+    r.release({100.5, 70.5});
+    EXPECT_EQ(r.steps(), steps + 1);
+    ASSERT_TRUE(r.doc.selection());
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(30, 20));
+    EXPECT_EQ(r.content(), old) << "the pixels stay";
+    ASSERT_TRUE(r.doc.undo());
+    EXPECT_EQ(r.doc.selection()->bounds(true), old);
+}
+
+// The Lasso shares the option: its drag inside the selection moves the outline alone, shown the whole drag; Esc drops a drag,
+// and Ctrl+Shift moves the outline from anywhere.
+TEST_F(CanvasToolsTest, LassoOutlineOnlyMovesTheOutline) {
+    const QRect old(60, 40, 40, 40);
+    r.paint(old, Qt::red);
+    ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), old.topLeft(), old.bottomRight())));
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.moveOutlineOnly = true;
+    r.tools.setFixedOptions(o);
+    r.use(FixedTool::Lasso);
+    const int steps = r.steps();
+    r.press({70.5, 50.5});
+    r.move({85.5, 60.5});
+    r.move({100.5, 70.5});
+    EXPECT_EQ(r.canvas.transformSession(), nullptr) << "no pixels lifted";
+    EXPECT_TRUE(r.canvas.showsSelection());
+    const QImage ants = antsOf(r.canvas);
+    EXPECT_TRUE(antsAcross(ants, 285, 400, 425)) << "drawn where it's dragged";
+    EXPECT_FALSE(antsAcross(ants, 265, 365, 385)) << "not where it was";
+    r.release({100.5, 70.5});
+    EXPECT_EQ(r.steps(), steps + 1);
+    ASSERT_TRUE(r.doc.selection());
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(30, 20));
+    EXPECT_EQ(r.content(), old) << "the pixels stay";
+
+    r.press({105.5, 65.5});
+    r.move({125.5, 65.5});
+    r.key(Qt::Key_Escape);
+    r.release({125.5, 65.5});
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(30, 20)) << "Esc drops it";
+
+    r.drag({20.5, 130.5}, {10.5, 125.5}, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(20, 15));
+    EXPECT_EQ(r.content(), old);
+}
+
+// Ctrl+Shift moves the outline too, from anywhere; Esc drops the drag.
+TEST_F(CanvasToolsTest, OutlineOnlyCtrlShiftAndEsc) {
+    const QRect old(60, 40, 40, 40);
+    r.paint(old, Qt::red);
+    r.use(FixedTool::Marquee);
+    r.marquee({60, 40}, {99, 79});
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.moveOutlineOnly = true;  // "Drag to Move" off: a plain drag inside selects
+    r.tools.setFixedOptions(o);
+    const Qt::KeyboardModifiers moves = Qt::ControlModifier | Qt::ShiftModifier;
+    r.drag({150.5, 120.5}, {160.5, 125.5}, moves);
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(10, 5));
+    EXPECT_EQ(r.content(), old);
+    const int steps = r.steps();
+    r.press({75.5, 50.5}, moves);
+    r.move({95.5, 50.5}, moves);
+    r.key(Qt::Key_Escape);
+    r.release({95.5, 50.5}, moves);
+    EXPECT_EQ(r.steps(), steps);
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(10, 5));
+}
+
+// "There should be a message saying 'There are no pixels in the selection to move'": a selection over none of the layer's pixels
+// moves nothing, with the Rectangle, the Lasso and the Move tool alike. The selection is in the same tile as the paint, so only
+// the pixels themselves tell. With "Move the Outline Only" on, the outline moves as usual, with no message.
+TEST_F(CanvasToolsTest, NoPixelsToMoveSaysSo) {
+    const QRect paint(60, 40, 30, 30);
+    r.paint(paint, Qt::red);
+    const QRect empty(100, 40, 20, 20);
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.cutAndMove = true;
+    r.tools.setFixedOptions(o);
+    for (const FixedTool tool : {FixedTool::Marquee, FixedTool::Lasso, FixedTool::Move}) {
+        SCOPED_TRACE(fixedToolKey(tool).toStdString());
+        (void)r.doc.setSelection(selection::marquee(r.doc.size(), empty.topLeft(), empty.bottomRight()));  // NoChange after the first
+        ASSERT_EQ(r.doc.selection()->bounds(true), empty);
+        r.use(tool);
+        QStringList said;
+        const QMetaObject::Connection heard =
+            QObject::connect(&r.canvas, &CanvasView::message, [&said](const QString& text) { said << text; });
+        const int steps = r.steps();
+        r.press({105.5, 45.5});
+        for (int i = 1; i <= 4; ++i)
+            r.move(QPointF(105.5, 45.5) + QPointF(5, 5) * i);
+        EXPECT_EQ(r.canvas.transformSession(), nullptr);
+        r.release({125.5, 65.5});
+        QObject::disconnect(heard);
+        EXPECT_EQ(said, QStringList{QStringLiteral("There are no pixels in the selection to move")});
+        EXPECT_EQ(r.steps(), steps);
+        EXPECT_EQ(r.doc.selection()->bounds(true), empty) << "the selection stays";
+        EXPECT_EQ(r.content(), paint);
+    }
+
+    o.marquee.moveOutlineOnly = true;
+    r.tools.setFixedOptions(o);
+    r.use(FixedTool::Marquee);
+    SignalCounter messages(&r.canvas, &CanvasView::message);
+    r.drag({105.5, 45.5}, {125.5, 65.5});
+    EXPECT_EQ(messages.count(), 0);
+    EXPECT_EQ(r.doc.selection()->bounds(true), empty.translated(20, 20));
 }
 
 // A plain Rectangle drag hides the old selection from its press; the document keeps it until the release, so Esc brings it back,
@@ -1352,6 +1673,62 @@ TEST_F(CanvasToolsTest, PausedDragGetsCpuPreview) {
     r.release({160, 120});
 }
 
+// "When I'm dragging a selection, the selection outline should not disappear": while the GPU draws the dragged pixels, the
+// outline is drawn where they are, the whole drag.
+TEST_F(CanvasToolsTest, OutlineStaysWhileMoving) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    r.use(FixedTool::Marquee);
+    r.marquee({60, 40}, {99, 79});
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.cutAndMove = true;
+    r.tools.setFixedOptions(o);
+    r.press({70.5, 50.5});
+    r.move({85.5, 70.5});
+    r.move({100.5, 100.5});
+    ASSERT_NE(r.canvas.transformSession(), nullptr);
+    ASSERT_TRUE(r.canvas.transformSession()->gpuPreviewActive());
+    EXPECT_TRUE(r.canvas.showsSelection());
+    const QImage moved = antsOf(r.canvas);
+    // The top edge, from y = 40 to 90 and x 60–99 to 90–129: widget row 315, columns 390–429 (Rig::w).
+    EXPECT_TRUE(antsAcross(moved, 315, 395, 425)) << "drawn where the pixels are";
+    EXPECT_FALSE(antsAcross(moved, 265, 365, 395)) << "not where they were";
+    r.release({100.5, 100.5});
+    EXPECT_TRUE(r.canvas.showsSelection());
+    EXPECT_TRUE(antsAcross(antsOf(r.canvas), 315, 395, 425)) << "and after";
+}
+
+// The same for a Lasso's move and a transform's handles; the selection is the Magic Wand's.
+TEST_F(CanvasToolsTest, OutlineStaysForEveryDrag) {
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    r.use(FixedTool::MagicWand);
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.wand.mode = selection::WandMode::SimilarColour;
+    r.tools.setFixedOptions(o);
+    r.click({70.5, 50.5});
+    ASSERT_TRUE(r.doc.selection());
+    r.use(FixedTool::Lasso);
+    r.press({70.5, 50.5});
+    for (int i = 1; i <= 4; ++i)
+        r.move(QPointF(70.5, 50.5) + QPointF(10, 0) * i);
+    ASSERT_NE(r.canvas.transformSession(), nullptr);
+    ASSERT_TRUE(r.canvas.transformSession()->gpuPreviewActive());
+    EXPECT_TRUE(r.canvas.showsSelection());
+    EXPECT_TRUE(antsAcross(antsOf(r.canvas), 265, 405, 435)) << "the top edge, 40 px right";
+    r.release({110.5, 50.5});
+
+    ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Freeform));
+    r.press({140, 80});  // the bottom right corner, now at (140, 80)
+    r.move({160, 100});
+    ASSERT_TRUE(r.canvas.transformSession()->gpuPreviewActive());
+    EXPECT_TRUE(r.canvas.showsSelection());
+    const QImage dragged = antsOf(r.canvas);
+    EXPECT_TRUE(antsAcross(dragged, 265, 405, 435)) << "the top edge stays";
+    // The bottom edge now runs from (100, 80) to (160, 100): at x 120–135 it is 7–12 px lower, and at x 130 it is at y 90.
+    EXPECT_FALSE(antsAcross(dragged, 305, 420, 435)) << "the bottom edge went with its corner";
+    EXPECT_TRUE(antsAcross(dragged, 315, 429, 431)) << "to here";
+    r.release({160, 100});
+}
+
 TEST_F(CanvasToolsTest, NavigationToolsUseLeftButton) {
     r.paint(QRect(0, 0, 200, 150), QColor(30, 60, 90));
     r.use(FixedTool::Hand);
@@ -1424,6 +1801,26 @@ TEST(SelectionOverlayTest, FollowsTheViewTransformAndMarches) {
     EXPECT_FALSE(columnHasInk(plain, 30));
     EXPECT_TRUE(columnHasInk(zoomed, 30));
     EXPECT_FALSE(columnHasInk(zoomed, 15));
+}
+
+// A carried outline is drawn where the carry puts it, from the outline already built.
+TEST(SelectionOverlayTest, DrawsTheOutlineCarried) {
+    const SelectionMask rect = selection::marquee(QSize(100, 60), QPoint(10, 10), QPoint(19, 19));
+    SelectionOverlay overlay;
+    QImage img(100, 60, QImage::Format_ARGB32);
+    img.fill(Qt::gray);
+    {
+        QPainter p(&img);
+        overlay.paint(p, QTransform(), 0, &rect, [](const QPointF& d) { return d + QPointF(40, 20); });
+    }
+    const auto inkNear = [&img](int x, int y) {
+        for (int dy = -1; dy <= 1; ++dy)
+            if (img.pixel(x, y + dy) != QColor(Qt::gray).rgb())
+                return true;
+        return false;
+    };
+    EXPECT_TRUE(inkNear(55, 30)) << "the top edge, carried";
+    EXPECT_FALSE(inkNear(15, 10)) << "not where it was";
 }
 
 TEST(SelectionOverlayTest, RebuildsOnlyWhenInvalid) {

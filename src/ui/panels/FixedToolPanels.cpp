@@ -21,6 +21,7 @@
 #include <QScrollBar>
 #include <QEvent>
 #include <QSpinBox>
+#include <QStylePainter>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -142,15 +143,40 @@ QString smoothEdgeTip() {
 constexpr std::array<Interpolation, 5> kQualities = {Interpolation::Nearest, Interpolation::Bilinear, Interpolation::Bicubic,
                                                      Interpolation::Lanczos2, Interpolation::Lanczos3};
 
+// A quality list whose closed box ends its entry with "…" where the column is too narrow for it, as QComboBox's own painting would
+// but for the elision: the full names ("Lanczos 3 · Sharper, highest quality") are wider than the 275 px tool column leaves the
+// list, and clipped they ended mid-word. The open list shows them whole.
+class QualityCombo : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QStylePainter painter(this);
+        QStyleOptionComboBox option;
+        initStyleOption(&option);
+        painter.drawComplexControl(QStyle::CC_ComboBox, option);
+        const QRect text = style()->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, this);
+        option.currentText = fontMetrics().elidedText(option.currentText, Qt::ElideRight, text.width());
+        painter.drawControl(QStyle::CE_ComboBoxLabel, option);
+    }
+};
+
 QComboBox* qualityCombo(QWidget* parent, const char* name) {
-    auto* c = new QComboBox(parent);
+    // How many characters a quality list asks room for, whatever its entries: it takes the column's width, never widens it. 8, as
+    // the brush form list's, keeps a name's start readable in the narrowest column.
+    constexpr int kQualityShownChars = 8;
+    auto* c = new QualityCombo(parent);
     c->setObjectName(QString::fromLatin1(name));
+    c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    c->setMinimumContentsLength(kQualityShownChars);
     for (Interpolation q : kQualities) {
-        const char* text = q == Interpolation::Nearest    ? QT_TR_NOOP("Blocky")
-                           : q == Interpolation::Bilinear ? QT_TR_NOOP("Smooth")
-                           : q == Interpolation::Bicubic  ? QT_TR_NOOP("Smoother")
-                           : q == Interpolation::Lanczos2 ? QT_TR_NOOP("Sharp")
-                                                          : QT_TR_NOOP("Sharper");
+        // The method, then how it looks and how fast it is.
+        const char* text = q == Interpolation::Nearest    ? QT_TR_NOOP("Nearest Neighbor · Blocky, fastest")
+                           : q == Interpolation::Bilinear ? QT_TR_NOOP("Bilinear · Smooth, low quality")
+                           : q == Interpolation::Bicubic  ? QT_TR_NOOP("Bicubic · Smooth, mid quality")
+                           : q == Interpolation::Lanczos2 ? QT_TR_NOOP("Lanczos 2 · Sharp, high quality")
+                                                          : QT_TR_NOOP("Lanczos 3 · Sharper, highest quality");
         c->addItem(QCoreApplication::translate("FixedToolPanels", text), int(q));
     }
     return c;
@@ -188,9 +214,19 @@ void FixedToolPanels::edit(const std::function<void(FixedToolOptions&)>& change)
     m_tools->setFixedOptions(o);
 }
 
-void FixedToolPanels::setTransformActive(bool active) {
-    m_ok->setEnabled(active);
-    m_cancel->setEnabled(active);
+void FixedToolPanels::showTransform(std::optional<TransformMode> mode) {
+    m_transformMode = mode;
+    m_ok->setEnabled(mode.has_value());
+    m_cancel->setEnabled(mode.has_value());
+    checkTransformMode();
+}
+
+// No mode is checked until a transform is open: an exclusive group keeps one checked, so it lets go while all are unchecked.
+void FixedToolPanels::checkTransformMode() {
+    m_modes->setExclusive(false);
+    for (QAbstractButton* b : m_modes->buttons())
+        b->setChecked(m_transformMode && m_modes->id(b) == int(*m_transformMode));
+    m_modes->setExclusive(true);
 }
 
 QWidget* FixedToolPanels::buildMarquee() {
@@ -203,6 +239,11 @@ QWidget* FixedToolPanels::buildMarquee() {
     control_tips::set({m_cutAndMove}, m_cutAndMove->text(),
                       tr("Dragging inside the selection moves what's selected. Off, Ctrl+Shift+drag moves it."));
     root->addWidget(m_cutAndMove);
+    m_moveOutlineOnly = new QCheckBox(tr("Move the Outline Only"), page);
+    m_moveOutlineOnly->setObjectName(QStringLiteral("moveOutlineOnlyCheck"));
+    control_tips::set({m_moveOutlineOnly}, m_moveOutlineOnly->text(),
+                      tr("Dragging inside the selection moves its outline; the pixels stay where they are."));
+    root->addWidget(m_moveOutlineOnly);
 
     m_modes = new QButtonGroup(page);
     const std::array<TransformMode, 4> modes = {TransformMode::Freeform, TransformMode::Resize, TransformMode::Deform,
@@ -225,7 +266,7 @@ QWidget* FixedToolPanels::buildMarquee() {
     okRow->addWidget(m_ok);
     okRow->addWidget(m_cancel);
     root->addLayout(okRow);
-    setTransformActive(false);
+    showTransform(std::nullopt);
 
     const BarRow perspective =
         barRow(page, tr("Perspective"), "perspective", 100,
@@ -269,11 +310,11 @@ QWidget* FixedToolPanels::buildMarquee() {
     combos->setSpacing(Theme::kPanelRowGap);
     const char* kNames[3] = {"draggingCombo", "previewCombo", "finalCombo"};
     const QString kTitles[3] = {tr("Dragging"), tr("Preview"), tr("Final")};
-    const QString kTips[3] = {tr("How the picture is redrawn while you drag a handle. Blocky is the quickest; Sharper keeps the "
-                                 "finest detail."),
+    const QString kTips[3] = {tr("How the picture is redrawn while you drag a handle. Nearest Neighbor is the quickest; Lanczos 3 "
+                                 "keeps the finest detail."),
                               tr("How the picture is redrawn between drags, while the transform waits for OK."),
-                              tr("How the picture is redrawn when the transform is applied. Blocky keeps hard pixel edges; "
-                                 "the others smooth them.")};
+                              tr("How the picture is redrawn when the transform is applied. Nearest Neighbor keeps hard pixel "
+                                 "edges; the others smooth them.")};
     for (int i = 0; i < 3; ++i) {
         m_resample[i] = qualityCombo(page, kNames[i]);
         auto* l = new QLabel(kTitles[i], page);
@@ -288,10 +329,13 @@ QWidget* FixedToolPanels::buildMarquee() {
     root->addStretch(1);
 
     connect(m_cutAndMove, &QCheckBox::toggled, this, [this](bool on) { edit([on](FixedToolOptions& o) { o.marquee.cutAndMove = on; }); });
+    connect(m_moveOutlineOnly, &QCheckBox::toggled, this,
+            [this](bool on) { edit([on](FixedToolOptions& o) { o.marquee.moveOutlineOnly = on; }); });
     connect(m_modes, &QButtonGroup::idClicked, this, [this](int id) {
         const TransformMode mode = TransformMode(id);
         edit([mode](FixedToolOptions& o) { o.marquee.transformMode = mode; });
         emit transformRequested(mode);
+        checkTransformMode();  // a refused request (nothing to transform) leaves the click's check behind
     });
     connect(m_ok, &QPushButton::clicked, this, &FixedToolPanels::transformApplied);
     connect(m_cancel, &QPushButton::clicked, this, &FixedToolPanels::transformCancelled);
@@ -320,11 +364,19 @@ QWidget* FixedToolPanels::buildLasso() {
     m_lassoAa->setObjectName(QStringLiteral("lassoAntialiasCheck"));
     control_tips::set({m_lassoAa}, m_lassoAa->text(), smoothEdgeTip());
     root->addWidget(m_lassoAa);
+    // The Rectangle's option, shared: ticked on either page, it's ticked on both.
+    m_lassoOutlineOnly = new QCheckBox(tr("Move the Outline Only"), page);
+    m_lassoOutlineOnly->setObjectName(QStringLiteral("lassoMoveOutlineOnlyCheck"));
+    control_tips::set({m_lassoOutlineOnly}, m_lassoOutlineOnly->text(),
+                      tr("Dragging inside the selection moves its outline; the pixels stay where they are."));
+    root->addWidget(m_lassoOutlineOnly);
     root->addStretch(1);
 
     connect(m_lassoModes, &QButtonGroup::idClicked, this,
             [this](int id) { edit([id](FixedToolOptions& o) { o.lasso.mode = LassoMode(id); }); });
     connect(m_lassoAa, &QCheckBox::toggled, this, [this](bool on) { edit([on](FixedToolOptions& o) { o.lasso.antialias = on; }); });
+    connect(m_lassoOutlineOnly, &QCheckBox::toggled, this,
+            [this](bool on) { edit([on](FixedToolOptions& o) { o.marquee.moveOutlineOnly = on; }); });
     return page;
 }
 
@@ -505,8 +557,7 @@ void FixedToolPanels::sync() {
     m_syncing = true;
     const FixedToolOptions& o = m_tools->fixedOptions();
     m_cutAndMove->setChecked(o.marquee.cutAndMove);
-    if (QAbstractButton* b = m_modes->button(int(o.marquee.transformMode)))
-        b->setChecked(true);
+    m_moveOutlineOnly->setChecked(o.marquee.moveOutlineOnly);
     m_perspectiveBar->setValue(o.marquee.perspective);
     const Interpolation qualities[3] = {o.marquee.dragging, o.marquee.preview, o.marquee.final};
     for (int i = 0; i < 3; ++i)
@@ -515,6 +566,7 @@ void FixedToolPanels::sync() {
     if (QAbstractButton* b = m_lassoModes->button(int(o.lasso.mode)))
         b->setChecked(true);
     m_lassoAa->setChecked(o.lasso.antialias);
+    m_lassoOutlineOnly->setChecked(o.marquee.moveOutlineOnly);
 
     if (QAbstractButton* b = m_wandModes->button(int(o.wand.mode)))
         b->setChecked(true);

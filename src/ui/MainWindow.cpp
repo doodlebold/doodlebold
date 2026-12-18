@@ -771,7 +771,7 @@ void MainWindow::setUpView(CanvasView* view, bool restoreView) {
     connect(view, &CanvasView::message, this, [this](const QString& text) { showError(text); });
     connect(view, &CanvasView::transformChanged, this, [this, view] {
         if (view == m_tabs->currentCanvas())
-            m_toolPanel->fixedPanels()->setTransformActive(view->hasTransform());
+            m_toolPanel->fixedPanels()->showTransform(view->transformMode());
     });
     connect(view, &CanvasView::viewChanged, this, &MainWindow::syncViewChecks);
     connect(view, &CanvasView::paintRefused, this, [this](const QString& why) { showError(why); });
@@ -1028,7 +1028,7 @@ void MainWindow::onCurrentDocumentChanged() {
     updateFrameStatus();
     m_navigator->setCanvas(m_tabs->currentCanvas());
     if (CanvasView* c = m_tabs->currentCanvas())
-        m_toolPanel->fixedPanels()->setTransformActive(c->hasTransform());
+        m_toolPanel->fixedPanels()->showTransform(c->transformMode());
     m_quickBar->setCanvas(m_tabs->currentCanvas());
     m_toolPanel->parameters()->setCanvasSize(d ? d->size() : QSize());
     watchDocument(d);

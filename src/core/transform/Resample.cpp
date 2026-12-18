@@ -689,6 +689,15 @@ SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Quad&
     });
 }
 
+std::function<QPointF(const QPointF&)> pointLanding(const QRect& sourceRect, const Quad& dest, double perspective) {
+    return [map = QuadMap(dest, perspective), origin = QPointF(sourceRect.topLeft()), w = double(sourceRect.width()),
+            h = double(sourceRect.height())](const QPointF& p) {
+        const double u = (p.x() - origin.x()) / w, v = (p.y() - origin.y()) / h;
+        const QPointF flat = map.bilinear(u, v);
+        return map.hasProjective ? flat + (map.toQuad.map(QPointF(u, v)) - flat) * map.perspective : flat;
+    };
+}
+
 TiledImage scaleCanvas(const TiledImage& src, const QSize& target, ScaleFilter filter) {
     ImageSink sink(target);
     scalePlane<4>(planeOf(src, src.rect()), src.size(), target, filter, sink);

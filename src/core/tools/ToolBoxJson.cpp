@@ -237,6 +237,7 @@ QJsonObject fixedToJson(const FixedToolOptions& f) {
     const MarqueeOptions& m = f.marquee;
     const WandToolOptions& w = f.wand;
     return {{"marquee", QJsonObject{{"cutAndMove", m.cutAndMove},
+                                    {"moveOutlineOnly", m.moveOutlineOnly},
                                     {"transformMode", transformModeKey(m.transformMode)},
                                     {"perspective", m.perspective},
                                     {"dragging", interpolationKey(m.dragging)},
@@ -263,6 +264,8 @@ FixedToolOptions fixedFromJson(const QJsonObject& o) {
     const QJsonObject m = o.value("marquee").toObject();
     if (m.value("cutAndMove").isBool())
         f.marquee.cutAndMove = m.value("cutAndMove").toBool();
+    if (m.value("moveOutlineOnly").isBool())
+        f.marquee.moveOutlineOnly = m.value("moveOutlineOnly").toBool();
     if (const auto mode = transformModeFromKey(m.value("transformMode").toString()))
         f.marquee.transformMode = *mode;
     if (m.value("perspective").isDouble())
