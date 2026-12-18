@@ -50,6 +50,15 @@ bool isConvex(const Quad& q);
 // carries. resample, pointLanding, landingOf, landingBounds and the GPU preview all go through it, so they agree.
 double perspectiveFor(const Quad& q, double perspective);
 
+// How far outside the quad's outline, in destination pixels, a result may reach: a smooth quality's soft edge, its kernel's
+// radius at the quad's scale along its sides, and a pixel; nothing for a quad that isn't convex, whose fold would show there.
+// resample, landingOf and the GPU preview clip what lies farther out, and the warp lines and the carried outline are clipped to
+// the outline itself. A quad with a corner nearly on the diagonal had spread its soft edge, magnified there by Perspective,
+// over a hundred pixels out.
+double outlineBand(const QRect& sourceRect, const Quad& dest, Interpolation interpolation);
+// Tests only: off, results aren't clipped to the outline, as before the clip, so a test can compare the two.
+std::atomic<bool>& clipToTheBox();
+
 // The pixels of sourceRect carried onto the quad. With Nearest, each destination pixel whose centre lies inside the quad takes the
 // source pixel at that place; the smooth qualities weigh the pixels round that place, and what lies outside sourceRect counts as
 // transparent, so the result's edge is soft and reaches a little past the quad (landingBounds). `perspective` blends the mapping

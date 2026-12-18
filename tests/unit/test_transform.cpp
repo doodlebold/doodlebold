@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
+#include <numbers>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -671,6 +674,7 @@ std::vector<Quad> convexBoxes() {
 // every quality (the checksums were taken from that code, on 2026-12-18): the layer and a selection, three boxes, Perspective 30
 // and 100.
 TEST(Transform, ConvexBoxesAsBefore) {
+    clipToTheBox() = false;  // the clip to the outline takes faint traces off these (ConvexClipTakesOnlyTraces)
     const std::uint64_t want[] = {
         11991748729693340146ULL, 6087358377316800286ULL,  9056916382836560351ULL,  3080137214729797659ULL,  8402083433129830239ULL,
         2534642753595082263ULL,  5534487967772091315ULL,  17164736464104676718ULL, 1240877507907266177ULL,  11325358600509381637ULL,
@@ -695,6 +699,7 @@ TEST(Transform, ConvexBoxesAsBefore) {
                 EXPECT_EQ(checksum(resample(src, kPatternBox, q, quality, p)), want[i++]);
                 EXPECT_EQ(checksum(resample(m, kPatternBox, q, quality, p)), want[i++]);
             }
+    clipToTheBox() = true;
 }
 
 namespace {
@@ -754,5 +759,164 @@ TEST(Transform, DartLinesStayInTheBox) {
             const QPointF p = land(QPointF(kPatternBox.left() + kPatternBox.width() * double(i) / kSamples,
                                            kPatternBox.top() + kPatternBox.height() * double(j) / kSamples));
             ASSERT_TRUE(bounds.adjusted(-1e-6, -1e-6, 1e-6, 1e-6).contains(p)) << i << "," << j << ": " << p.x() << "," << p.y();
+        }
+}
+
+namespace {
+
+// How far p lies outside the quad's outline; 0 inside.
+double outsideBy(const Quad& q, const QPointF& p) {
+    const QPolygonF outline({q.corner[0], q.corner[1], q.corner[2], q.corner[3]});
+    if (outline.containsPoint(p, Qt::OddEvenFill))
+        return 0.0;
+    double least = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < 4; ++i) {
+        const QPointF a = q.corner[i], ab = q.corner[(i + 1) % 4] - a;
+        const double t = std::clamp(QPointF::dotProduct(p - a, ab) / QPointF::dotProduct(ab, ab), 0.0, 1.0);
+        least = std::min(least, QLineF(p, a + ab * t).length());
+    }
+    return least;
+}
+
+// The farthest outside the outline a raster holds more than `above`, in pixels.
+template <typename Value> double reach(const Quad& q, const QSize& size, Value&& value, int above = 0) {
+    double far = 0.0;
+    for (int y = 0; y < size.height(); ++y)
+        for (int x = 0; x < size.width(); ++x)
+            if (value(x, y) > above)
+                far = std::max(far, outsideBy(q, QPointF(x + 0.5, y + 0.5)));
+    return far;
+}
+
+const QSize kClipCanvas(240, 240);
+const QRect kClipBox(40, 40, 160, 160);
+
+// The boxes of the recording, the top-left corner pulled towards the bottom-right: convex; a pixel short of the diagonal from the
+// top-right to the bottom-left; past it (a dart); and pulled down near the bottom edge, as the recording ends.
+std::vector<std::pair<const char*, Quad>> clipBoxes() {
+    const auto pulled = [](QPointF to) {
+        Quad q = Quad::of(QRectF(kClipBox));
+        q.corner[0] = to;
+        return q;
+    };
+    const double offDiagonal = 240.0 - std::numbers::sqrt2;  // x + y on the diagonal is 240; this lies a pixel from it
+    return {{"convex", pulled({80, 70})},
+            {"a pixel from the diagonal", pulled({offDiagonal / 2 - 0.5, offDiagonal / 2 + 0.5})},
+            {"dart", pulled({150, 140})},
+            {"pulled well in", pulled({136, 181})}};
+}
+
+struct Clipped {
+    Clipped() { clipToTheBox() = false; }
+    ~Clipped() { clipToTheBox() = true; }
+    Clipped(const Clipped&) = delete;
+    Clipped& operator=(const Clipped&) = delete;
+};
+
+}
+
+// The three artifacts of the recording (a 3000 px canvas at Perspective 37, here at a twelfth of its size), and the clip to the
+// box's outline taking each away:
+// (a) a dart folds under the bilinear mapping, and the fold reaches far past its edge, opaque;
+// (c) a box with a corner a pixel from the diagonal is magnified without bound near it by Perspective, and Bicubic's soft edge,
+//     magnified with it, bulges far out;
+// (b) the selection carried with it holds faint coverage out there too, which its ants then trace: a faint line in the white.
+TEST(Transform, RecordingArtifactsAreClipped) {
+    TiledImage green(kClipCanvas);
+    green.fill(kClipBox, QColor(40, 150, 0));
+    const SelectionMask m = selection::marquee(kClipCanvas, kClipBox.topLeft(), kClipBox.bottomRight());
+    const auto boxes = clipBoxes();
+    const Quad& nearly = boxes[1].second;
+    const Quad& dart = boxes[2].second;
+    // What the artifacts are at least, past the outline: opaque fold, pixels (a); a strong bulge (c); faint coverage (b).
+    constexpr double kFoldPx = 5.0, kBulgePx = 5.0, kFaintPx = 5.0;
+    constexpr int kStrong = kOne / 10, kFaint = 0;
+    const auto alpha = [](const TiledImage& img) { return [&img](int x, int y) { return int(img.pixel(x, y)[3]); }; };
+    const auto cover = [](const SelectionMask& sel) { return [&sel](int x, int y) { return sel.at(x, y); }; };
+    for (const bool clip : {false, true}) {
+        std::optional<Clipped> before;
+        if (!clip)
+            before.emplace();
+        const TiledImage folded = resample(green, kClipBox, dart, Interpolation::Bilinear, 0.37);
+        const TiledImage bulged = resample(green, kClipBox, nearly, Interpolation::Bicubic, 1.0);
+        const SelectionMask traced = resample(m, kClipBox, nearly, Interpolation::Bicubic, 0.75);
+        const double a = reach(dart, kClipCanvas, alpha(folded), kOne / 2);
+        const double c = reach(nearly, kClipCanvas, alpha(bulged), kStrong);
+        const double b = reach(nearly, kClipCanvas, cover(traced), kFaint);
+        if (!clip) {
+            EXPECT_GT(a, kFoldPx) << "(a) reproduced";
+            EXPECT_GT(c, kBulgePx) << "(c) reproduced";
+            EXPECT_GT(b, kFaintPx) << "(b) reproduced";
+        } else {
+            EXPECT_EQ(a, 0.0) << "(a) clipped: a dart keeps nothing outside";
+            EXPECT_LE(c, outlineBand(kClipBox, nearly, Interpolation::Bicubic)) << "(c) clipped";
+            EXPECT_LE(b, outlineBand(kClipBox, nearly, Interpolation::Bicubic)) << "(b) clipped";
+        }
+    }
+}
+
+// At Perspective 0, 25, 37, 50, 75 and 100, in every quality, for each box of the recording: nothing of the pixels, a selection
+// or where a mask lands lies farther outside the box's outline than the soft edge the quality allows (outlineBand; nothing at all
+// for a box that isn't convex).
+TEST(Transform, NothingLandsPastTheOutline) {
+    TiledImage green(kClipCanvas);
+    green.fill(kClipBox, QColor(40, 150, 0));
+    const SelectionMask m = selection::marquee(kClipCanvas, kClipBox.topLeft(), kClipBox.bottomRight());
+    std::vector<TileCoord> every;
+    for (int ty = 0; ty * Tile::kSize < kClipCanvas.height(); ++ty)
+        for (int tx = 0; tx * Tile::kSize < kClipCanvas.width(); ++tx)
+            every.push_back({tx, ty});
+    constexpr double kOnTheLine = 1e-9;  // a centre on the outline itself, in pixels, for rounding
+    for (const auto& [name, q] : clipBoxes())
+        for (const int perspective : {0, 25, 37, 50, 75, 100})
+            for (const Interpolation i : kAllModes) {
+                SCOPED_TRACE(::testing::Message() << name << ", Perspective " << perspective << ", quality " << int(i));
+                const double p = perspective / 100.0, band = outlineBand(kClipBox, q, i) + kOnTheLine;
+                const TiledImage out = resample(green, kClipBox, q, i, p);
+                const SelectionMask sel = resample(m, kClipBox, q, i, p);
+                const SelectionMask landed = landingOf(m, kClipBox, q, i, p, every);
+                EXPECT_LE(reach(q, kClipCanvas, [&](int x, int y) { return int(out.pixel(x, y)[3]); }), band);
+                EXPECT_LE(reach(q, kClipCanvas, [&](int x, int y) { return sel.at(x, y); }), band);
+                EXPECT_LE(reach(q, kClipCanvas, [&](int x, int y) { return landed.at(x, y); }), band);
+            }
+}
+
+// The clip takes nothing from a box the transform keeps a parallelogram (Resize, Rotate, Freeform's own), nor from any convex box
+// in Nearest. From a convex box Deform made, it takes only the faint traces a smooth kernel's negative lobes left past its corners,
+// beyond the soft edge: under 1 % of full.
+TEST(Transform, ConvexClipTakesOnlyTraces) {
+    const TiledImage src = pattern();
+    const QPointF centre = QRectF(kPatternBox).center();
+    const std::vector<Quad> kept{
+        Quad::of(QRectF(10, 10, 200, 125)), Quad::of(QRectF(40, 30, 24, 15)),
+        Quad::of(QRectF(kPatternBox))
+            .transformed(QTransform().translate(centre.x(), centre.y()).rotate(30).scale(1.7, 1.2).translate(-centre.x(), -centre.y()))};
+    constexpr int kTrace = kOne / 100;
+    const auto compare = [&](const Quad& q, double p, Interpolation i, bool same) {
+        TiledImage before;
+        {
+            const Clipped off;
+            before = resample(src, kPatternBox, q, i, p);
+        }
+        const TiledImage after = resample(src, kPatternBox, q, i, p);
+        if (same) {
+            EXPECT_TRUE(::same(before, after));
+            return;
+        }
+        for (int y = 0; y < kCanvas.height(); ++y)
+            for (int x = 0; x < kCanvas.width(); ++x)
+                if (before.pixel(x, y) != after.pixel(x, y)) {
+                    ASSERT_GT(outsideBy(q, QPointF(x + 0.5, y + 0.5)), outlineBand(kPatternBox, q, i)) << x << "," << y;
+                    ASSERT_LE(before.pixel(x, y)[3], kTrace) << x << "," << y;
+                    ASSERT_EQ(after.pixel(x, y)[3], 0);
+                }
+    };
+    for (const double p : {0.0, 0.3, 1.0})
+        for (const Interpolation i : kAllModes) {
+            SCOPED_TRACE(::testing::Message() << "Perspective " << p << ", quality " << int(i));
+            for (const Quad& q : kept)
+                compare(q, p, i, true);
+            for (const Quad& q : convexBoxes())
+                compare(q, p, i, i == Interpolation::Nearest);
         }
 }

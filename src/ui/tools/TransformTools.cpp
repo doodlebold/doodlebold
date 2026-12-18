@@ -5,6 +5,7 @@
 
 #include <QKeyEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPen>
 
 #include <cmath>
@@ -222,6 +223,12 @@ void warpLines(QPainter& painter, const TransformSession& s, const QTransform& d
     colour.setAlphaF(kWarpOpacity);
     painter.setPen(QPen(colour, kLineWidth));
     painter.setBrush(Qt::NoBrush);
+    // Within the box's outline: where the box folds (a corner pulled past the diagonal) the mapping carries them past it.
+    const transform::Quad q = s.quad();
+    QPainterPath outline;
+    outline.addPolygon(docToWidget.map(QPolygonF({q.corner[0], q.corner[1], q.corner[2], q.corner[3]})));
+    painter.save();
+    painter.setClipPath(outline, Qt::IntersectClip);
     for (int part = 1; part < kWarpParts; ++part) {
         const double t = double(part) / kWarpParts;
         QPolygonF across, down;
@@ -233,6 +240,7 @@ void warpLines(QPainter& painter, const TransformSession& s, const QTransform& d
         painter.drawPolyline(across);
         painter.drawPolyline(down);
     }
+    painter.restore();
 }
 
 }

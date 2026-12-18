@@ -63,6 +63,9 @@ constexpr int kCatchUpNextMs = 10;
 // band was 14 to 15 ms at 512 rows, 10 ms at 256, 5 to 8 ms at 128 and 3.5 ms at 64, the stalls over 2 ms in the second after the
 // lift 430, 360, 250 and 180 ms. 64 was left for its twice as many bands, which make a texture take that much longer to catch up.
 constexpr int kCatchUpRows = 128;
+// How far past a transform box's outline, in screen pixels, the selection outline carried with it still shows while it is dragged:
+// twice the ants' 1 px line, so the ants lying along the box's own edge aren't cut.
+constexpr double kCarriedOutlineMargin = 2.0;
 // A texture of w x h, with room for all its mipmaps if `mipmapped`: a driver otherwise makes room for them when they're first built,
 // copying the whole texture.
 void allocateTexture(int width, int height, bool mipmapped) {
@@ -2160,8 +2163,20 @@ void CanvasView::paintSelectionOutline(QPainter& painter) {
         m_overlay.invalidate();
     }
     const QPoint shift = antsShift();
-    m_overlay.paint(painter, QTransform::fromTranslate(shift.x(), shift.y()) * docToWidget(), m_antPhase, displayedSelection(),
-                    antsCarry());
+    const SelectionOverlay::Carry carry = antsCarry();
+    painter.save();
+    if (carry) {
+        // Within the box's outline, and a line's width round it so the ants along its edge stay whole: where the box folds (a corner
+        // pulled past the diagonal) the mapping carries the outline past it.
+        const transform::Quad q = m_session->floatingQuad();
+        QPainterPath box;
+        box.addPolygon(docToWidget().map(QPolygonF({q.corner[0], q.corner[1], q.corner[2], q.corner[3]})));
+        QPainterPathStroker edge;
+        edge.setWidth(2.0 * kCarriedOutlineMargin);
+        painter.setClipPath(box.united(edge.createStroke(box)), Qt::IntersectClip);
+    }
+    m_overlay.paint(painter, QTransform::fromTranslate(shift.x(), shift.y()) * docToWidget(), m_antPhase, displayedSelection(), carry);
+    painter.restore();
 }
 
 void CanvasView::syncAnts() {
