@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -176,6 +177,41 @@ TEST(TiledImage, KeepsNegativePixels) {
     img.clear();
     img.writeImage(src, QPoint(-TiledImage::kOffCanvas - 5, 0));
     EXPECT_EQ(img.contentBounds(true), QRect(-TiledImage::kOffCanvas, 0, 5, 10));
+}
+
+namespace {
+
+// contentBounds(true) as it was worked out before tiles inside the bounds found so far were skipped: every pixel of every tile.
+QRect boundsOfEveryPixel(const TiledImage& img) {
+    QRect bounds;
+    for (const auto& [coord, t] : img.tiles())
+        if (t)
+            for (int y = 0; y < Tile::kSize; ++y)
+                for (int x = 0; x < Tile::kSize; ++x)
+                    if (t->at(x, y)[3])
+                        bounds |= QRect(coord.x * Tile::kSize + x, coord.y * Tile::kSize + y, 1, 1);
+    return bounds;
+}
+
+}
+
+// The exact bounds are those of every pixel's alpha, whichever order the tiles come in: filled rectangles of every size, single
+// pixels on tiles' edges, a tile that is there but clear, and paint off the canvas.
+TEST(TiledImage, ExactBoundsMatchEveryPixel) {
+    constexpr int kLayouts = 40;
+    constexpr int kMostShapes = 12;
+    const QSize size(600, 400);
+    for (int layout = 0; layout < kLayouts; ++layout) {
+        std::mt19937 random(static_cast<unsigned>(layout));
+        TiledImage img(size);
+        const int shapes = std::uniform_int_distribution<int>(1, kMostShapes)(random);
+        std::uniform_int_distribution<int> x(-Tile::kSize, size.width()), y(-Tile::kSize, size.height());
+        std::uniform_int_distribution<int> side(1, size.width() / 2);
+        for (int i = 0; i < shapes; ++i)
+            img.fill(QRect(x(random), y(random), i % 3 == 0 ? 1 : side(random), i % 3 == 0 ? 1 : side(random)), QColor(200, 10, 10, 128));
+        img.setTile(TiledImage::tileOf(x(random)), TiledImage::tileOf(y(random)), TiledImage::uniformTile({0, 0, 0, 0}));
+        EXPECT_EQ(img.contentBounds(true), boundsOfEveryPixel(img)) << "layout " << layout;
+    }
 }
 
 TEST(TiledImage, ClearingDropsTiles) {
