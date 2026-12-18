@@ -12,6 +12,7 @@
 #include "ui/panels/ToolTray.h"
 #include "ui/tools/SelectionOverlay.h"
 #include "ui/tools/SelectionPenTool.h"
+#include "ui/tools/SelectionTools.h"
 #include "ScreenshotSupport.h"
 #include "../SignalCounter.h"
 
@@ -95,6 +96,10 @@ struct Rig {
     }
     void key(int k, Qt::KeyboardModifiers m = {}) {
         QKeyEvent e(QEvent::KeyPress, k, m);
+        QCoreApplication::sendEvent(&canvas, &e);
+    }
+    void keyUp(int k, Qt::KeyboardModifiers m = {}) {
+        QKeyEvent e(QEvent::KeyRelease, k, m);
         QCoreApplication::sendEvent(&canvas, &e);
     }
     void pen(QEvent::Type type, const QPointF& at) {
@@ -504,6 +509,85 @@ TEST_F(CanvasToolsTest, WobblyClickIsOneVertex) {
     EXPECT_EQ(r.doc.selection()->bounds(), bounds);
 }
 
+// "If shift is pressed while dragging is happening, it transforms the selection into a perfect square": from the anchor towards
+// the pointer, the longer side, in the pointer's quadrant; the square is what's selected.
+TEST_F(CanvasToolsTest, ShiftMidDragMakesASquare) {
+    const QPoint anchor(100, 75);
+    const int side = 30, other = 10;
+    r.use(FixedTool::Marquee);
+    for (const QPoint to : {QPoint(side, other), QPoint(-side, other), QPoint(other, -side), QPoint(-other, -side)}) {
+        r.doc.deselect().ok();
+        const QPointF from = QPointF(anchor) + QPointF(0.5, 0.5), at = from + QPointF(to);
+        r.press(from);
+        r.move(at);
+        r.key(Qt::Key_Shift, Qt::ShiftModifier);
+        r.move(at, Qt::ShiftModifier);
+        r.release(at, Qt::ShiftModifier);
+        r.keyUp(Qt::Key_Shift);
+        const QPoint corner = anchor + QPoint(to.x() < 0 ? -side : side, to.y() < 0 ? -side : side);
+        ASSERT_TRUE(r.doc.selection());
+        EXPECT_EQ(r.selected(), (side + 1) * (side + 1)) << to.x() << "," << to.y();
+        EXPECT_EQ(r.doc.selection()->at(corner.x(), corner.y()), kOne) << to.x() << "," << to.y() << ": in the pointer's quadrant";
+    }
+}
+
+// Letting go of Shift during the drag makes it a rectangle again.
+TEST_F(CanvasToolsTest, ShiftLetGoRevertsTheSquare) {
+    const QPointF from(100.5, 75.5), at = from + QPointF(30, 10);
+    r.use(FixedTool::Marquee);
+    r.press(from);
+    r.move(at);
+    r.key(Qt::Key_Shift, Qt::ShiftModifier);
+    r.move(at, Qt::ShiftModifier);
+    r.keyUp(Qt::Key_Shift);
+    r.move(at);
+    r.release(at);
+    EXPECT_EQ(r.selected(), 31 * 11);
+}
+
+// Shift at the press still adds: that drag is a rectangle, until Shift is let go and pressed again during it.
+TEST_F(CanvasToolsTest, ShiftAtPressStillAdds) {
+    const QRect old(10, 10, 20, 20);
+    const QPointF from(100.5, 75.5), at = from + QPointF(30, 10);
+    r.use(FixedTool::Marquee);
+    ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), old.topLeft(), old.bottomRight())));
+    r.drag(from, at, Qt::ShiftModifier);
+    EXPECT_EQ(r.selected(), old.width() * old.height() + 31 * 11) << "added, a rectangle";
+
+    ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), old.topLeft(), old.bottomRight())));
+    r.press(from, Qt::ShiftModifier);
+    r.move(at, Qt::ShiftModifier);
+    r.keyUp(Qt::Key_Shift);
+    r.move(at);
+    r.key(Qt::Key_Shift, Qt::ShiftModifier);
+    r.move(at, Qt::ShiftModifier);
+    r.release(at, Qt::ShiftModifier);
+    r.keyUp(Qt::Key_Shift);
+    EXPECT_EQ(r.selected(), old.width() * old.height() + 31 * 31) << "Shift again mid-drag: added, a square";
+}
+
+// A pen's events may not know of Shift held on the keyboard: the key's own events square the drag, and let it go.
+TEST_F(CanvasToolsTest, PenShiftKeyMakesASquare) {
+    const QPointF from(100.5, 75.5), at = from + QPointF(30, 10);
+    r.use(FixedTool::Marquee);
+    r.pen(QEvent::TabletPress, from);
+    r.pen(QEvent::TabletMove, at);
+    r.key(Qt::Key_Shift, Qt::ShiftModifier);
+    r.pen(QEvent::TabletMove, at);
+    r.pen(QEvent::TabletRelease, at);
+    r.keyUp(Qt::Key_Shift);
+    EXPECT_EQ(r.selected(), 31 * 31);
+
+    r.doc.deselect().ok();
+    r.pen(QEvent::TabletPress, from);
+    r.pen(QEvent::TabletMove, at);
+    r.key(Qt::Key_Shift, Qt::ShiftModifier);
+    r.keyUp(Qt::Key_Shift);
+    r.pen(QEvent::TabletRelease, at);
+    EXPECT_EQ(r.selected(), 31 * 11);
+    r.stats.setProximity(false, InputDeviceInfo{});
+}
+
 TEST_F(CanvasToolsTest, EscapeCancelsAMarqueeDrag) {
     r.use(FixedTool::Marquee);
     r.press({20.5, 20.5});
@@ -700,6 +784,26 @@ private:
     Document* m_doc;
     ToolBox* m_tools;
 };
+
+// The ants follow a Shift key pressed or let go with the pointer still: the dragged rectangle squares at once.
+TEST(MarqueeToolTest, ShiftKeySquaresTheAnts) {
+    Document doc(kDoc, Qt::white);
+    ToolBox tools;
+    BareHost host(&doc, &tools);
+    MarqueeTool tool(host);
+    ToolPointer p;
+    p.sample.kind = PointerKind::Mouse;
+    p.doc = p.widget = QPointF(100.5, 75.5);
+    tool.press(p);
+    p.doc = p.widget = QPointF(130.5, 85.5);
+    tool.move(p);
+    EXPECT_EQ(tool.dragRect(), QRect(QPoint(100, 75), QPoint(130, 85)));
+    tool.modifiersChanged(Qt::ShiftModifier);
+    EXPECT_EQ(tool.dragRect(), QRect(QPoint(100, 75), QPoint(130, 105)));
+    tool.modifiersChanged(Qt::NoModifier);
+    EXPECT_EQ(tool.dragRect(), QRect(QPoint(100, 75), QPoint(130, 85)));
+    tool.cancel();
+}
 
 TEST(SelectionPenToolTest, ReportsWhereItPainted) {
     Document doc(kDoc, Qt::white);

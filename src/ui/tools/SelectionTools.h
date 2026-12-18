@@ -9,7 +9,8 @@
 
 namespace doodlebold {
 
-// A press inside the selection moves the selected pixels instead (with the option on, or Ctrl+Shift at any time).
+// A press inside the selection moves the selected pixels instead (with the option on, or Ctrl+Shift at any time). Shift pressed
+// during the drag makes it a square; Shift at the press adds to the selection.
 class MarqueeTool : public CanvasTool {
 public:
     using CanvasTool::CanvasTool;
@@ -22,6 +23,7 @@ public:
     void paintOverlay(QPainter& painter, const QTransform& docToWidget) override;
     Qt::CursorShape cursor(const QPointF& doc) const override;
     bool hidesSelection() const override;
+    void modifiersChanged(Qt::KeyboardModifiers mods) override;
 
     QRect dragRect() const;
 
@@ -32,10 +34,16 @@ private:
         Moving
     };
     State m_state = State::Idle;
+    void followShift(bool held);
+    void followPointerShift(const ToolPointer& p);
+    QPoint corner() const;
+
     QPoint m_anchor, m_current;
     QPointF m_pressWidget;
     bool m_dragged = false;  // past the drag distance (pastDragDistance); till then the press is a tap
     Qt::KeyboardModifiers m_mods;
+    bool m_shiftHeld = false;
+    bool m_squareArmed = false;  // Shift has been up since the press: held now, it squares the drag
 };
 
 // A plain press inside the selection that is then dragged moves the selected pixels, always (Ctrl+Shift from anywhere), as the

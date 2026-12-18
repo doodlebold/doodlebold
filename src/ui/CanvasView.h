@@ -244,6 +244,7 @@ private:
     bool isCurrentView() const;
     void makeCurrentView();
     void trackModifiers(Qt::KeyboardModifiers mods, int key, bool pressed);
+    void toolHearsModifiers(int key);
     void showCursor(const QCursor& system, CanvasGlyph glyph);
     void setPenOverride(bool on, Qt::CursorShape shape);
     void setPenActive(bool pen);

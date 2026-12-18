@@ -85,6 +85,8 @@ void MarqueeTool::press(const ToolPointer& p) {
     m_anchor = m_current = p.pixel();
     m_pressWidget = p.widget;
     m_dragged = false;
+    m_shiftHeld = p.modifiers & Qt::ShiftModifier;
+    m_squareArmed = !m_shiftHeld;  // Shift at the press is Add; it squares only once let go and pressed again
     host().toolChanged();
 }
 
@@ -92,6 +94,7 @@ void MarqueeTool::move(const ToolPointer& p) {
     if (m_state == State::Selecting) {
         m_current = p.pixel();
         m_dragged = m_dragged || pastDragDistance(m_pressWidget, p.widget);
+        followPointerShift(p);
     } else if (m_state == State::Moving) {
         // The session can go under a drag (copy, cut, paste and the layer turns commit it first); the move then just ends.
         if (TransformSession* s = host().session())
@@ -114,13 +117,14 @@ void MarqueeTool::release(const ToolPointer& p) {
         return;
     m_current = p.pixel();
     m_dragged = m_dragged || pastDragDistance(m_pressWidget, p.widget);
+    followPointerShift(p);
     Document* doc = host().toolDocument();
     const selection::CombineMode mode = combineModeFor(m_mods);
     if (!m_dragged) {
         if (mode == selection::CombineMode::Replace)
             report(host(), doc->deselect());
     } else {
-        report(host(), doc->setSelection(selection::marquee(doc->size(), m_anchor, m_current), mode));
+        report(host(), doc->setSelection(selection::marquee(doc->size(), m_anchor, corner()), mode));
     }
     host().toolChanged();
 }
@@ -151,9 +155,39 @@ bool MarqueeTool::hidesSelection() const {
     return m_state == State::Selecting && combineModeFor(m_mods) == selection::CombineMode::Replace;
 }
 
+void MarqueeTool::modifiersChanged(Qt::KeyboardModifiers mods) {
+    if (m_state == State::Selecting)
+        followShift(mods & Qt::ShiftModifier);
+}
+
+void MarqueeTool::followShift(bool held) {
+    m_shiftHeld = held;
+    if (!held)
+        m_squareArmed = true;
+}
+
+// The mouse's events carry the keys. A pen's may not know of Shift held on the keyboard, so for the pen only a Shift it reports
+// counts, and the key's own events (modifiersChanged) say when it's let go.
+void MarqueeTool::followPointerShift(const ToolPointer& p) {
+    const bool shift = p.modifiers & Qt::ShiftModifier;
+    if (shift || p.sample.kind == PointerKind::Mouse)
+        followShift(shift);
+}
+
+// The dragged corner: the pointer's pixel, or with Shift pressed during the drag a square's, from the anchor towards the pointer,
+// its side the longer of the two, in the pointer's quadrant. selection::marquee clamps it to the canvas, as it does the rectangle.
+QPoint MarqueeTool::corner() const {
+    if (!m_shiftHeld || !m_squareArmed)
+        return m_current;
+    const QPoint d = m_current - m_anchor;
+    const int side = std::max(std::abs(d.x()), std::abs(d.y()));
+    return m_anchor + QPoint(d.x() < 0 ? -side : side, d.y() < 0 ? -side : side);
+}
+
 QRect MarqueeTool::dragRect() const {
-    return QRect(QPoint(std::min(m_anchor.x(), m_current.x()), std::min(m_anchor.y(), m_current.y())),
-                 QPoint(std::max(m_anchor.x(), m_current.x()), std::max(m_anchor.y(), m_current.y())));
+    const QPoint c = corner();
+    return QRect(QPoint(std::min(m_anchor.x(), c.x()), std::min(m_anchor.y(), c.y())),
+                 QPoint(std::max(m_anchor.x(), c.x()), std::max(m_anchor.y(), c.y())));
 }
 
 void MarqueeTool::paintOverlay(QPainter& painter, const QTransform& docToWidget) {
