@@ -25,6 +25,14 @@ namespace doodlebold {
 
 class TimelapseRecorder;
 class Document;
+
+// What an undo step changes: anything (an edit), the selection alone (Select, Grow, Nudge Selection…), or the selection away
+// (Deselect), which undo and redo pass over to reach the edit next to it (Document::undo).
+enum class StepChanges {
+    Any,
+    Selection,
+    Deselect
+};
 class TileEditCommand;
 class UndoDisk;
 class FrameReadAhead;
@@ -116,7 +124,11 @@ public:
     bool hasUnderlay() const { return !m_onions.empty() || !m_scrubPicture.isNull() || m_fadedTracks; }
 
     QUndoStack* undoStack() { return &m_undo; }
-    // Undo/redo, refused while a stroke runs (the brush is painting into the current tree).
+    // Undo/redo, refused while a stroke runs (the brush is painting into the current tree). Undo passes over the Deselects
+    // straight above an edit and undoes them with it, so select, paint, deselect, undo leaves the selection and no paint (decided
+    // 2026-12-18: Deselect alone is passed over). A Deselect over a selection change, over nothing, or over an edit whose pixels
+    // were let go is undone alone; every other selection change is too. Redo is the mirror: an edit and the Deselects straight
+    // after it.
     EditResult<> undo();
     EditResult<> redo();
     ViewState& view() { return m_view; }
@@ -346,7 +358,7 @@ public:
     void commitPixelEdit(LayerId id, const TileMap& before, const QString& text);
     void restoreTiles(LayerId id, const TileMap& tiles);
     // Lets go of the pixels of `step`, an undo step of this canvas, and of every older one: steps are let go from the oldest, so
-    // undo stops at the first one let go (undoLetGo).
+    // undo stops at the first one let go (undoTarget).
     void letUndoGoThrough(const QUndoCommand* step);
     // Painting the target mask: the brush paints a grey picture of it (each pixel's mask value in all four channels); grey g
     // moves a value toward g and the Eraser toward 0 by the brush's coverage. Full areas share one tile. Every
@@ -387,7 +399,10 @@ private:
     // handle with them. False if no hidden track's frame has the layer.
     bool restoreHidden(LayerId id, const TileMap& tiles);
     // Runs `op` on a copy of the state; on success installs the copy and pushes one undo step.
-    template <typename Op> auto apply(const QString& text, Op&& op, int mergeKey = 0, LayerId mergeLayer = kNoLayer);
+    template <typename Op>
+    auto apply(const QString& text, Op&& op, int mergeKey = 0, LayerId mergeLayer = kNoLayer, StepChanges changes = StepChanges::Any);
+    // apply for an edit of the selection alone.
+    template <typename Op> EditResult<> applySelection(const QString& text, Op&& op, StepChanges changes = StepChanges::Selection);
     void installState(DocumentState s);
     void readAhead();
     void framesArrived();
@@ -396,9 +411,12 @@ private:
     void invalidate(const QRect& rect);
     void pushUndo(QUndoCommand* command);
     void keepUndoWithinMemory();
-    bool undoLetGo() const;
-    // The undo step at `index` of the stack, if it is a painting one.
+    // The undo stack's index after one undo or redo (undo, redo).
+    int undoTarget() const;
+    int redoTarget() const;
+    // The undo step at `index` of the stack, if it is a painting one; and what it changes (Any for a painting one).
     TileEditCommand* tileStep(int index) const;
+    StepChanges stepChanges(int index) const;
     // UndoDisk::catchUp, where there's a store.
     static void catchUpUndoDisk();
     void syncFrameTimer();
