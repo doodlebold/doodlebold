@@ -125,6 +125,9 @@ constexpr Entry kLayer[] = {
     cmd("layer.copy", "Duplicate Layer", "Shift+D"),  // the selected frames' while the timeline was used last
     cmd("layer.delete", "Delete Layer"),
     sep(),
+    cmd("layer.copyMask", "Copy Layer Mask"),
+    cmd("layer.pasteMask", "Paste Layer Mask"),
+    sep(),
     cmd("layer.fill", "Fill", "Alt+Delete"),
     cmd("layer.erase", "Clear", "Delete"),
     cmd("layer.rasterize", "Rasterize"),

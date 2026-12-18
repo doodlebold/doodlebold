@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace doodlebold::layer_ops {
 
@@ -729,7 +730,7 @@ EditResult<> addMask(DocumentState& s, LayerId id) {
         return Failure::failure(EditError::NoSuchLayer);
     if (n->mask)
         return Failure::failure(EditError::HasLayerMask);
-    n->mask = selection::all(s.layers.size());
+    n->mask = s.selection ? *std::exchange(s.selection, std::nullopt) : selection::all(s.layers.size());
     n->props.maskEnabled = true;
     n->props.maskLinked = true;
     s.current = id;
@@ -762,6 +763,37 @@ EditResult<> removeMask(DocumentState& s, LayerId id) {
     n->mask.reset();
     if (s.current == id)
         s.maskTarget = false;
+    return {};
+}
+
+namespace {
+
+SelectionMask maskOnCanvas(const SelectionMask& mask, const QSize& canvas) {
+    if (mask.size() == canvas)
+        return mask;
+    const QRect kept = mask.rect() & QRect(QPoint(0, 0), canvas);
+    const SelectionMask laid = transform::moveExactly(mask, kept, transform::Turn::None, {}, canvas);
+    const SelectionMask past = selection::invert(selection::marquee(canvas, kept.topLeft(), kept.bottomRight()));
+    return selection::combine(laid, past, selection::CombineMode::Add);
+}
+
+}
+
+EditResult<> pasteMask(DocumentState& s, LayerId id, const SelectionMask& mask) {
+    LayerNode* n = s.layers.find(id);
+    if (!n)
+        return Failure::failure(EditError::NoSuchLayer);
+    if (n->props.locked)
+        return Failure::failure(EditError::LayerLocked);  // as Fill and Clear on a mask
+    SelectionMask laid = maskOnCanvas(mask, s.layers.size());
+    if (n->mask && n->props.maskEnabled && *n->mask == laid)
+        return Failure::failure(EditError::NoChange);
+    if (!n->mask)
+        n->props.maskLinked = true;
+    n->mask = std::move(laid);
+    n->props.maskEnabled = true;
+    s.current = id;
+    s.maskTarget = true;
     return {};
 }
 

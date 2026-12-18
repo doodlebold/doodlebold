@@ -336,3 +336,229 @@ TEST(LayerMasks, MaskStrokeNeverShowsItsGrey) {
     const QPoint onStroke = QPoint(150, int(kStrokeY)) / 2;
     EXPECT_EQ(midway.pixel(onStroke), after.pixel(onStroke)) << "half the red, midway as after";
 }
+
+namespace {
+
+// A folder whose mask hides its left half, holding a red layer and a folder with a green layer of its own, over white paper.
+constexpr QSize kFolderCanvas(256, 128);
+const QRect kHiddenHalf(0, 0, 128, 128);
+const QPoint kHiddenRed(40, 30), kHiddenGreen(40, 90), kShownRed(200, 30), kShownGreen(200, 90);
+
+struct MaskedFolder {
+    std::unique_ptr<Document> doc;
+    LayerId outer, inner;
+};
+
+MaskedFolder maskedFolderOverNesting(BlendMode outerMode) {
+    MaskedFolder m{std::make_unique<Document>(kFolderCanvas, Qt::white), kNoLayer, kNoLayer};
+    Document& doc = *m.doc;
+    m.outer = doc.addFolder().value();
+    const LayerId red = doc.addLayer().value();
+    EXPECT_TRUE(doc.moveLayer(red, m.outer, 0));
+    m.inner = doc.addFolder().value();  // above the red layer, in the outer folder
+    EXPECT_EQ(doc.layers().parentOf(m.inner)->props.id, m.outer);
+    const LayerId green = doc.addLayer().value();
+    EXPECT_TRUE(doc.moveLayer(green, m.inner, 0));
+    doc.paintTarget(red).value()->fill(QRect(QPoint(0, 0), QSize(kFolderCanvas.width(), kFolderCanvas.height() / 2)), Qt::red);
+    doc.paintTarget(green).value()->fill(QRect(0, kFolderCanvas.height() / 2, kFolderCanvas.width(), kFolderCanvas.height() / 2),
+                                         Qt::green);
+    LayerProps p = doc.layers().find(m.outer)->props;
+    if (p.mode != outerMode) {
+        p.mode = outerMode;
+        EXPECT_TRUE(doc.setLayerProps(m.outer, p));
+    }
+    EXPECT_TRUE(doc.addLayerMask(m.outer));
+    EXPECT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(kHiddenHalf), false)));
+    EXPECT_TRUE(doc.clearLayer(m.outer));
+    EXPECT_TRUE(doc.deselect());
+    return m;
+}
+
+void expectFolderMaskHides(Document& doc, const char* mode) {
+    SCOPED_TRACE(mode);
+    const QImage& full = doc.projection();
+    EXPECT_EQ(full.pixel(kHiddenRed), qRgb(255, 255, 255)) << "the folder's own layer is hidden";
+    EXPECT_EQ(full.pixel(kHiddenGreen), qRgb(255, 255, 255)) << "the layer in the folder inside is hidden too";
+    EXPECT_EQ(full.pixel(kShownRed), qRgb(255, 0, 0));
+    EXPECT_EQ(full.pixel(kShownGreen), qRgb(0, 255, 0));
+    const QImage& half = doc.reducedDisplayImage(kZoomedOut);
+    EXPECT_EQ(half.pixel(kHiddenRed / 2), qRgb(255, 255, 255)) << "zoomed out";
+    EXPECT_EQ(half.pixel(kHiddenGreen / 2), qRgb(255, 255, 255)) << "zoomed out, inside the folder inside";
+    EXPECT_EQ(half.pixel(kShownGreen / 2), qRgb(0, 255, 0)) << "zoomed out";
+}
+
+}
+
+// A folder's mask hides what is inside it at every depth, whether the folder is Normal or Pass Through.
+TEST(LayerMasks, FolderMaskHidesNestedLayers) {
+    for (const auto& [mode, name] : {std::pair{BlendMode::Normal, "Normal"}, std::pair{BlendMode::PassThrough, "Pass Through"}}) {
+        MaskedFolder m = maskedFolderOverNesting(mode);
+        expectFolderMaskHides(*m.doc, name);
+    }
+}
+
+// With a selection, New Layer Mask shows what is selected, soft edges as they are, hides the rest, and deselects: one undo step.
+TEST(LayerMasks, NewMaskFromSelection) {
+    auto doc = std::make_unique<Document>(QSize(120, 80), Qt::white);
+    const LayerId id = doc->currentLayerId();
+    ASSERT_TRUE(doc->fillLayer(id, Qt::black));
+    const SelectionMask soft = selection::rectangle(doc->size(), QRectF(10.5, 10, 30, 30), true);
+    ASSERT_GT(soft.at(10, 20), 0);
+    ASSERT_LT(soft.at(10, 20), SelectionMask::kOne) << "the left edge is half covered";
+    ASSERT_TRUE(doc->setSelection(soft));
+    const int steps = doc->undoStack()->count();
+    ASSERT_TRUE(doc->addLayerMask(id));
+    const LayerNode* layer = doc->currentLayer();
+    ASSERT_TRUE(layer->mask);
+    EXPECT_EQ(*layer->mask, soft) << "the selection, soft edge and all, is what shows";
+    EXPECT_FALSE(doc->selection()) << "and it is deselected";
+    EXPECT_TRUE(doc->maskTarget());
+    EXPECT_EQ(doc->projection().pixel(60, 60), 0xffffffffu) << "outside the selection the layer is hidden";
+    EXPECT_EQ(doc->projection().pixel(20, 20), 0xff000000u);
+    EXPECT_EQ(doc->undoStack()->count(), steps + 1) << "one undo step";
+    ASSERT_TRUE(doc->undo());
+    EXPECT_FALSE(doc->currentLayer()->mask);
+    ASSERT_TRUE(doc->selection()) << "undo brings the selection back";
+    EXPECT_EQ(*doc->selection(), soft);
+}
+
+namespace {
+
+// A layer whose mask hides a square, and a second layer above it.
+struct TwoLayers {
+    std::unique_ptr<Document> doc;
+    LayerId masked, other;
+};
+
+const QRect kMaskHole(10, 10, 20, 20);
+
+TwoLayers twoLayers(const QSize& size = QSize(120, 80)) {
+    TwoLayers t{std::make_unique<Document>(size, Qt::white), kNoLayer, kNoLayer};
+    t.masked = t.doc->currentLayerId();
+    EXPECT_TRUE(t.doc->addLayerMask(t.masked));
+    EXPECT_TRUE(t.doc->setSelection(selection::rectangle(t.doc->size(), QRectF(kMaskHole), false)));
+    EXPECT_TRUE(t.doc->clearLayer(t.masked));
+    EXPECT_TRUE(t.doc->deselect());
+    t.other = t.doc->addLayer().value();
+    return t;
+}
+
+}
+
+// Copy Layer Mask keeps the whole mask; Paste Layer Mask gives it to another layer as one undo step, or replaces its mask.
+TEST(LayerMasks, PasteMaskOntoAnotherLayer) {
+    TwoLayers t = twoLayers();
+    Document& doc = *t.doc;
+    const auto none = doc.layerMask(t.other);
+    ASSERT_FALSE(none);
+    EXPECT_EQ(none.error(), EditError::NoLayerMask);
+    const auto copied = doc.layerMask(t.masked);
+    ASSERT_TRUE(copied);
+    const int steps = doc.undoStack()->count();
+    ASSERT_TRUE(doc.pasteLayerMask(t.other, copied.value()));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(doc.undoStack()->undoText(), QStringLiteral("Paste Layer Mask"));
+    const LayerNode* other = doc.layer(t.other);
+    ASSERT_TRUE(other->mask);
+    EXPECT_EQ(*other->mask, copied.value());
+    EXPECT_TRUE(other->props.maskEnabled);
+    EXPECT_TRUE(other->props.maskLinked);
+    EXPECT_EQ(doc.currentLayerId(), t.other);
+    EXPECT_TRUE(doc.maskTarget()) << "the pasted mask is the target, as a new one is";
+    const auto again = doc.pasteLayerMask(t.other, copied.value());
+    ASSERT_FALSE(again);
+    EXPECT_EQ(again.error(), EditError::NoChange);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_FALSE(doc.layer(t.other)->mask);
+
+    ASSERT_TRUE(doc.addLayerMask(t.other));  // shows everything
+    ASSERT_TRUE(doc.pasteLayerMask(t.other, copied.value()));
+    EXPECT_EQ(doc.layer(t.other)->mask->at(kMaskHole.center().x(), kMaskHole.center().y()), 0) << "the mask there is replaced";
+
+    LayerProps p = doc.layer(t.masked)->props;
+    p.locked = true;
+    ASSERT_TRUE(doc.setLayerProps(t.masked, p));
+    const auto locked = doc.pasteLayerMask(t.masked, selection::all(doc.size()));
+    ASSERT_FALSE(locked);
+    EXPECT_EQ(locked.error(), EditError::LayerLocked) << "as Fill and Clear on a mask";
+}
+
+// A folder's mask is copied and pasted as a layer's is.
+TEST(LayerMasks, PasteMaskOntoAFolder) {
+    TwoLayers t = twoLayers();
+    Document& doc = *t.doc;
+    const LayerId folder = doc.addFolder().value();
+    ASSERT_TRUE(doc.pasteLayerMask(folder, doc.layerMask(t.masked).value()));
+    ASSERT_TRUE(doc.layer(folder)->mask);
+    EXPECT_EQ(doc.layerMask(folder).value(), doc.layerMask(t.masked).value());
+}
+
+// A mask from a canvas of another size is laid from the top-left: cropped, and the room past its edges shows, as Canvas Size
+// leaves a mask in the room it adds.
+TEST(LayerMasks, PasteMaskFromOtherCanvasSize) {
+    TwoLayers small = twoLayers(QSize(60, 40));
+    TwoLayers big = twoLayers(QSize(200, 100));
+    const QRect bigOnlyHole(90, 50, 20, 20);  // on the smaller canvas too
+    big.doc->setCurrentLayer(big.masked);
+    big.doc->setMaskTarget(true);
+    ASSERT_TRUE(big.doc->setSelection(selection::rectangle(big.doc->size(), QRectF(bigOnlyHole), false)));
+    ASSERT_TRUE(big.doc->clearLayer(big.masked));
+    const SelectionMask fromSmall = small.doc->layerMask(small.masked).value();
+    const SelectionMask fromBig = big.doc->layerMask(big.masked).value();
+
+    TwoLayers t = twoLayers();
+    Document& doc = *t.doc;
+    ASSERT_TRUE(doc.pasteLayerMask(t.other, fromSmall));
+    const SelectionMask& padded = *doc.layer(t.other)->mask;
+    EXPECT_EQ(padded.size(), doc.size());
+    EXPECT_EQ(padded.at(20, 20), 0) << "the hole, where it was";
+    EXPECT_EQ(padded.at(50, 30), SelectionMask::kOne) << "inside the small canvas";
+    EXPECT_EQ(padded.at(100, 70), SelectionMask::kOne) << "past the small canvas's edge, shown";
+
+    ASSERT_TRUE(doc.pasteLayerMask(t.other, fromBig));
+    const SelectionMask& cropped = *doc.layer(t.other)->mask;
+    EXPECT_EQ(cropped.size(), doc.size());
+    EXPECT_EQ(cropped.at(20, 20), 0);
+    EXPECT_EQ(cropped.at(100, 60), 0) << "the big canvas's second hole, kept where it lands";
+    EXPECT_EQ(cropped.at(115, 75), SelectionMask::kOne);
+}
+
+// The green layer hidden over white paper: red and blue within a level of white. The pencil leaves the mask a hair above 0 at
+// the stroke's middle, so the white comes out a level short; where green shows, they are 0.
+constexpr int kOneLevel = 1;
+bool greenHidden(QRgb p) {
+    return qRed(p) >= 255 - kOneLevel && qBlue(p) >= 255 - kOneLevel;
+}
+
+// A brush stroke on a folder's mask hides the folder's layers as it goes and after, zoomed out as at full size. Zoomed out, the
+// stroke's frames came as reduced blocks in the folder's place, which a folder's composite never reads, and the mask waited for
+// the pen to lift (fixed by 58640d9: a stroke on a mask always comes in whole tiles).
+TEST(LayerMasks, FolderMaskStrokeHidesLayers) {
+    const QPoint onStroke(200, 90);  // the green layer, in the folder inside
+    for (const int level : {0, kZoomedOut}) {
+        SCOPED_TRACE(level);
+        MaskedFolder m = maskedFolderOverNesting(BlendMode::Normal);
+        Document& doc = *m.doc;
+        doc.setCurrentLayer(m.outer);
+        doc.setMaskTarget(true);
+        ASSERT_TRUE(doc.maskTarget());
+        StrokeController stroke(&doc);
+        stroke.paintInBackground([] {}, [&] { stroke.showPaint(); });
+        BrushSettings st = defaultSettings(ToolType::Pencil);
+        st.size = 200;  // 20 px
+        ASSERT_TRUE(stroke.begin(at(140, onStroke.y()), Qt::black, st));
+        stroke.setViewLevel(level);
+        constexpr int kSegments = 6;
+        for (int i = 1; i <= kSegments; ++i) {
+            stroke.add(at(140 + i * 100.0 / kSegments, onStroke.y()));
+            stroke.waitUntilCaughtUp();
+            stroke.showPaint();
+        }
+        EXPECT_TRUE(greenHidden(doc.reducedDisplayImage(level).pixel(onStroke / (1 << level)))) << "midway";
+        stroke.finishInBackground();
+        while (stroke.isFinishing() && !stroke.isPainted())
+            stroke.showPaint();
+        stroke.finish();
+        EXPECT_TRUE(greenHidden(doc.reducedDisplayImage(level).pixel(onStroke / (1 << level)))) << "after";
+    }
+}

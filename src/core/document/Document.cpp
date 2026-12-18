@@ -797,6 +797,20 @@ EditResult<> Document::deleteLayerMask(LayerId id) {
     return apply(tr("Delete Layer Mask"), [id](DocumentState& s) { return layer_ops::removeMask(s, id); });
 }
 
+EditResult<SelectionMask> Document::layerMask(LayerId id) const {
+    const LayerNode* n = m_state.layers.find(id);
+    if (!n)
+        return EditResult<SelectionMask>::failure(EditError::NoSuchLayer);
+    if (!n->mask)
+        return EditResult<SelectionMask>::failure(EditError::NoLayerMask);
+    return *n->mask;
+}
+
+EditResult<> Document::pasteLayerMask(LayerId id, const SelectionMask& mask) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
+    return apply(tr("Paste Layer Mask"), [&](DocumentState& s) { return layer_ops::pasteMask(s, id, mask); });
+}
+
 namespace {
 
 QString selectionText(selection::CombineMode mode) {

@@ -69,14 +69,20 @@ EditResult<> setProps(DocumentState& s, LayerId id, const LayerProps& props);
 EditResult<> clear(DocumentState& s, LayerId id);
 EditResult<> fill(DocumentState& s, LayerId id, const QColor& color);
 
-// A mask is coverage per pixel: 1.0 shows the layer, 0 hides it. New Layer Mask shows everything, is switched on and linked,
-// and becomes the editing target; folders and text layers take masks too.
+// A mask is coverage per pixel: 1.0 shows the layer, 0 hides it. New Layer Mask shows everything, or with a selection shows what
+// is selected (its soft edges too) and deselects; it is switched on and linked, and becomes the editing target; folders and text
+// layers take masks too.
 EditResult<> addMask(DocumentState& s, LayerId id);
 // Apply Layer Mask: a switched-on mask is multiplied into the pixels, then the mask is removed (a switched-off one is removed
 // without changing them). Raster layers only.
 EditResult<> applyMask(DocumentState& s, LayerId id);
 // Deletes the mask; the layer becomes the editing target.
 EditResult<> removeMask(DocumentState& s, LayerId id);
+// Paste Layer Mask: `mask` replaces the layer's or folder's mask, or becomes its new one (linked), switched on and the editing
+// target, as New Layer Mask's is. A mask from a canvas of another size is laid from the top-left and cropped, and the room past
+// its edges shows, as Canvas Size leaves every mask in the room it adds. NoChange if the mask there is the same and on;
+// LayerLocked on a locked layer.
+EditResult<> pasteMask(DocumentState& s, LayerId id, const SelectionMask& mask);
 // Erase / Fill on the mask: Erase hides (0), Fill sets the colour's luma (maskValueOf). With a selection, each pixel moves
 // toward the value by its coverage.
 EditResult<> clearMask(DocumentState& s, LayerId id);
