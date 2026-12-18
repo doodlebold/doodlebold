@@ -2039,14 +2039,14 @@ TEST(LayerPanel, ThumbnailFillsItsSquare) {
 
 namespace {
 
-// root (bottom → top): bottom, then a folder in a folder, `levels` deep, with a layer in the deepest. rows[d] is the row `d` folders
-// deep: the folders, then the layer.
+// root (bottom → top): bottom, then a folder in a folder, `levels` deep, with a layer in the deepest, then `more` layers at the top
+// level (to make the list taller than the panel). rows[d] is the row `d` folders deep: the folders, then the layer.
 struct Nested {
     Document doc{QSize(64, 48), Qt::white};
     LayerId bottom;
     std::vector<LayerId> rows;
 
-    explicit Nested(int levels) {
+    explicit Nested(int levels, int more = 0) {
         bottom = doc.currentLayerId();
         LayerId parent = kNoLayer;
         for (int d = 0; d <= levels; ++d) {
@@ -2056,6 +2056,9 @@ struct Nested {
             rows.push_back(id);
             parent = id;
         }
+        doc.setCurrentLayer(bottom);
+        for (int i = 0; i < more; ++i)
+            EXPECT_TRUE(doc.addLayer().ok());
         doc.undoStack()->clear();
     }
 };
@@ -2075,8 +2078,13 @@ struct NestedPanel {
         model = panel.findChild<LayerTreeModel*>();
     }
     QWidget* viewport() const { return view->viewport(); }
-    // The row's box: the list's row, moved in by 16 px for each folder it is inside.
-    QRect box(LayerId id) const { return view->visualRect(model->indexOf(id)).adjusted(depthOf(*model, id) * test::px(16), 0, 0, 0); }
+    // The row's box: the list's row, moved in by 16 px for each folder it is inside, as wide as the list less 16 px a level, two
+    // levels at most: deeper rows keep a two-deep row's width.
+    QRect box(LayerId id) const {
+        const int depth = depthOf(*model, id);
+        const QRect row = view->visualRect(model->indexOf(id));
+        return {row.left() + depth * test::px(16), row.top(), viewport()->width() - std::min(depth, 2) * test::px(16), row.height()};
+    }
     QImage shot() const {
         hoverAt(viewport(), QPoint(viewport()->width() / 2, viewport()->height() - 1));  // below the rows: nothing hovered
         return viewport()->grab().toImage();
@@ -2199,4 +2207,112 @@ TEST(LayerPanel, HiddenFolderFadesItsRows) {
             const QPoint box = checkBoxOf(*list.view, *list.model, id, lock);
             EXPECT_EQ(differing(shown, hidden, checkBoxAround(box)), 0) << (lock ? "the lock box" : "the ticked visibility box");
         }
+}
+
+namespace {
+
+// One notch of a mouse wheel turned towards the user (scrolling down), on the list at `at`.
+void wheelDown(QWidget* viewport, const QPoint& at, Qt::KeyboardModifiers mods) {
+    const QPoint notch(0, -120);  // QWheelEvent's angle delta for one notch, in eighths of a degree
+    QWheelEvent wheel(QPointF(at), QPointF(viewport->mapToGlobal(at)), QPoint(), notch, Qt::NoButton, mods, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(viewport, &wheel);
+    QCoreApplication::processEvents();
+}
+
+}
+
+// Rows two folders deep or less fit the list, their names shortened with "…": the list has no sideways range, and Shift and the wheel
+// leave it where it is.
+TEST(LayerPanel, NoSidewaysRangeAtDepthTwo) {
+    Nested n(2);
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    EXPECT_EQ(sideways->maximum(), 0);
+    EXPECT_EQ(panel.box(n.rows.back()).right(), panel.viewport()->width() - 1) << "the deepest row ends at the list's edge";
+    wheelDown(panel.viewport(), panel.box(n.rows.back()).center(), Qt::ShiftModifier);
+    EXPECT_EQ(sideways->value(), 0);
+}
+
+// "The layer view can be scrolled to the right and left if there are more than 2 nested folders on the tree": a row deeper than two
+// folders keeps a two-deep row's width and moves on in past the list's edge, and the list scrolls sideways as far as the deepest row
+// shown needs. Folding the deep rows away takes the range back and returns the list to its left.
+TEST(LayerPanel, DeepRowsWidenTheList) {
+    Nested n(4);
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    EXPECT_EQ(sideways->maximum(), 2 * test::px(16)) << "two levels past the second";
+    const int width = panel.box(n.rows[2]).width();
+    EXPECT_EQ(width, panel.viewport()->width() - 2 * test::px(16));
+    for (int d = 3; d < static_cast<int>(n.rows.size()); ++d)
+        EXPECT_EQ(panel.box(n.rows[d]).width(), width) << "depth " << d << " is as wide as depth 2";
+    EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_deep_at_left")));
+
+    sideways->setValue(sideways->maximum());
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_deep_scrolled")));
+    panel.view->collapse(panel.model->indexOf(n.rows[3]));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(sideways->maximum(), test::px(16)) << "three deep shown at most";
+    panel.view->collapse(panel.model->indexOf(n.rows[1]));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(sideways->maximum(), 0) << "folded to two deep";
+    EXPECT_EQ(sideways->value(), 0) << "back at the left";
+    EXPECT_EQ(panel.view->visualRect(panel.model->indexOf(n.rows[0])).left(), 0);
+}
+
+// "Its a feature that must be implemented via shift and wheel": Shift and the wheel scroll the list sideways, the wheel alone scrolls
+// it up and down as before.
+TEST(LayerPanel, ShiftWheelScrollsSideways) {
+    Nested n(4, 12);
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    QScrollBar* upDown = panel.view->verticalScrollBar();
+    ASSERT_GT(upDown->maximum(), 0) << "the list is taller than the panel";
+    ASSERT_GT(sideways->maximum(), 0);
+    const QPoint on(panel.viewport()->width() / 2, panel.viewport()->height() / 2);
+
+    wheelDown(panel.viewport(), on, Qt::NoModifier);
+    EXPECT_EQ(sideways->value(), 0) << "the wheel alone";
+    EXPECT_GT(upDown->value(), 0) << "the wheel alone scrolls down";
+    const int down = upDown->value();
+    wheelDown(panel.viewport(), on, Qt::ShiftModifier);
+    EXPECT_GT(sideways->value(), 0) << "Shift and the wheel scroll right";
+    EXPECT_EQ(upDown->value(), down) << "and not down";
+}
+
+// Scrolled sideways, a deep row's check boxes and its folder's arrow take clicks where they are drawn.
+TEST(LayerPanel, ClicksLandWhileScrolled) {
+    Nested n(4);
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    ListDrag list{panel.view, panel.model};
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    sideways->setValue(sideways->maximum());
+    QCoreApplication::processEvents();
+    ASSERT_GT(sideways->value(), 0);
+    const auto click = [&list](const QPoint& at) {
+        list.mouse(QEvent::MouseButtonPress, at);
+        list.mouse(QEvent::MouseButtonRelease, at);
+        QCoreApplication::processEvents();
+    };
+    n.doc.setCurrentLayer(n.bottom);
+    QCoreApplication::processEvents();
+    const LayerId layer = n.rows.back(), folder = n.rows[n.rows.size() - 2];
+    click(checkBoxOf(*list.view, *list.model, layer, false));
+    EXPECT_FALSE(n.doc.layer(layer)->props.visible);
+    click(checkBoxOf(*list.view, *list.model, layer, true));
+    EXPECT_TRUE(n.doc.layer(layer)->props.locked);
+    EXPECT_EQ(n.doc.currentLayerId(), n.bottom) << "no click on a box chose its row";
+    const QRect box = panel.box(folder);
+    click(QPoint(box.left() + test::px(4) + test::px(16) + test::px(8) + test::px(6), box.center().y()));
+    EXPECT_FALSE(list.view->isExpanded(list.model->indexOf(folder))) << "the arrow folds the folder";
+    list.view->expand(list.model->indexOf(folder));
+    QCoreApplication::processEvents();
+    const int scrolled = sideways->value();
+    click(list.onRow(layer));
+    EXPECT_EQ(n.doc.currentLayerId(), layer) << "a click on its name chooses the row";
+    EXPECT_EQ(sideways->value(), scrolled) << "and leaves the list where it was scrolled";
 }
