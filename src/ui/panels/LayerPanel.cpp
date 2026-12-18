@@ -467,6 +467,13 @@ protected:
             event->accept();
             return;
         }
+        // The pen's move has landed, and its mouse moves still come, made by the platform behind its tablet events. Qt's view, its
+        // drag begun and ended, would take them as a selection drag over every row from the press (feedback: "When dragging a layer
+        // over other layers with the pen, it selects them"). They end with the mouse release.
+        if (m_penMoved) {
+            event->accept();
+            return;
+        }
         QTreeView::mouseMoveEvent(event);
     }
 
@@ -531,6 +538,10 @@ protected:
     }
 
     void mousePressEvent(QMouseEvent* event) override {
+        if (m_move) {  // the pen's drag under way: the platform's mouse press for it, made behind its tablet events
+            event->accept();
+            return;
+        }
         m_mousePressed = event->position().toPoint();
         m_penMoved = false;
         m_pressTaken = toggleAt(event);
@@ -746,7 +757,7 @@ private:
     bool m_penDown = false;
     QPoint m_penPressed;
     QPersistentModelIndex m_penRow;
-    bool m_penMoved = false;  // the pen's move landed; the mouse release made from its release is the move's, not a click
+    bool m_penMoved = false;  // the pen's move landed; the mouse events made from it until the release are the move's, not a click
     bool m_pressTaken = false;  // a switch in the row (a check box, the mask's) took the press: no drag comes of it
 
     // Every row shown from the last row clicked without Shift to `index`. Qt's own Shift+click selected only the clicked row

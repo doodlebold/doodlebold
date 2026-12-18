@@ -26,6 +26,7 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QUndoStack>
+#include <QWindow>
 
 #include <functional>
 #include <memory>
@@ -2530,4 +2531,118 @@ TEST(LayerPanel, DragRightAfterAChangeLands) {
     ASSERT_FALSE(list.view->isExpanded(list.model->indexOf(f.nested)));
     list.drag(list.onRow(f.top), list.onRow(f.empty), false);
     EXPECT_EQ(f.parentOf(f.top), f.empty) << "dragged straight after folding a folder";
+}
+
+namespace {
+
+// The pen as the window system hands it to the app: each tablet event goes to the panel's window, which finds the widget under it (and
+// keeps it for the stroke). Its mouse events come one of two ways:
+// - Qt's own: made from a tablet event no widget accepted (QGuiApplication, when the platform says it makes none itself);
+// - the platform's: one for every tablet event, whatever the app did with it, `lag` events behind (Qt's default is that the platform
+//   makes them, and the pen clicks widgets on Wayland).
+// Points are in the list's viewport.
+struct WindowPen {
+    static constexpr int kQtMakesMouse = -1;
+    QTreeView* view;
+    int lag = kQtMakesMouse;
+    QPointingDevice stylus{QStringLiteral("window test pen"),
+                           2,
+                           QInputDevice::DeviceType::Stylus,
+                           QPointingDevice::PointerType::Pen,
+                           QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                           1,
+                           3};
+    std::vector<std::pair<QEvent::Type, QPoint>> waiting;  // the platform's mouse events not yet sent
+
+    void mouse(QEvent::Type type, const QPoint& at) {
+        const QPointF local = view->viewport()->mapTo(view->window(), QPointF(at));
+        const QPointF global = view->viewport()->mapToGlobal(QPointF(at));
+        const bool up = type == QEvent::MouseButtonRelease;
+        QMouseEvent event(type, local, local, global, Qt::LeftButton, up ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier,
+                          Qt::MouseEventSynthesizedByQt, &stylus);
+        QCoreApplication::sendEvent(view->window()->windowHandle(), &event);
+    }
+    static QEvent::Type mouseTypeOf(QEvent::Type tablet) {
+        return tablet == QEvent::TabletPress ? QEvent::MouseButtonPress : tablet == QEvent::TabletRelease ? QEvent::MouseButtonRelease
+                                                                                                           : QEvent::MouseMove;
+    }
+    void send(QEvent::Type type, const QPoint& at) {
+        const QPointF local = view->viewport()->mapTo(view->window(), QPointF(at));
+        const QPointF global = view->viewport()->mapToGlobal(QPointF(at));
+        const bool up = type == QEvent::TabletRelease;
+        QTabletEvent tablet(type, &stylus, local, global, up ? 0.0 : 0.6, 0, 0, 0, 0, 0, Qt::NoModifier, Qt::LeftButton,
+                            up ? Qt::NoButton : Qt::LeftButton);
+        tablet.setAccepted(false);
+        QCoreApplication::sendEvent(view->window()->windowHandle(), &tablet);
+        if (lag == kQtMakesMouse) {
+            if (!tablet.isAccepted())
+                mouse(mouseTypeOf(type), at);
+            return;
+        }
+        waiting.emplace_back(mouseTypeOf(type), at);
+        while (static_cast<int>(waiting.size()) > lag) {
+            mouse(waiting.front().first, waiting.front().second);
+            waiting.erase(waiting.begin());
+        }
+    }
+    // From one point to another in small steps, as a hand moves, calling `during` after each step.
+    void drag(const QPoint& from, const QPoint& to, const std::function<void()>& during = {}) {
+        const int steps = 16;
+        send(QEvent::TabletPress, from);
+        for (int i = 1; i <= steps; ++i) {
+            send(QEvent::TabletMove, from + (to - from) * i / steps);
+            if (during)
+                during();
+        }
+        send(QEvent::TabletRelease, to);
+        for (const auto& [type, at] : waiting) {  // the platform's late mouse events, after the pen has left the tablet
+            mouse(type, at);
+            if (during)
+                during();
+        }
+        waiting.clear();
+        QCoreApplication::processEvents();
+    }
+};
+
+}
+
+// "When dragging a layer over other layers with the pen, it selects them. Same with folders": a pen drag moves its row as the mouse's
+// does, the rows it passes over never joining the selection, for a layer, a folder and a nested row.
+TEST(LayerPanel, PenDragSelectsOnlyItsRow) {
+    struct Case {
+        const char* what;
+        LayerId Folders::* moved;
+        bool down;  // dragged down past the bottom row, or up past the top one
+    };
+    const Case cases[] = {{"a layer", &Folders::top, true}, {"a folder", &Folders::empty, false}, {"a nested layer", &Folders::deep, false}};
+    for (const Case& c : cases)
+      for (const int lag : {WindowPen::kQtMakesMouse, 0, 1, 3, 8}) {
+        Folders f;
+        LayerPanel panel;
+        panel.resize(test::px(320), test::px(600));
+        panel.setDocument(&f.doc);
+        panel.show();
+        QCoreApplication::processEvents();
+        auto* view = child<QTreeView>(panel, "layerTree");
+        auto* model = panel.findChild<LayerTreeModel*>();
+        ASSERT_TRUE(view && model);
+        const LayerId moved = f.*c.moved;
+        f.doc.setCurrentLayer(moved);
+        QCoreApplication::processEvents();
+        ListDrag rows{view, model};
+        const QPoint from = rows.onRow(moved);
+        const QPoint to = c.down ? QPoint(from.x(), view->visualRect(model->indexOf(f.bottom)).bottom() - 1) : rows.topEdgeOf(f.top);
+        int widest = 0;
+        WindowPen pen{view, lag};
+        pen.drag(from, to, [&] { widest = std::max(widest, static_cast<int>(view->selectionModel()->selectedRows().size())); });
+        const std::string how = std::string(c.what) + (lag == WindowPen::kQtMakesMouse ? ", Qt's mouse" : ", the platform's mouse " +
+                                                                                                      std::to_string(lag) + " behind");
+        EXPECT_EQ(widest, 1) << how << ": rows joined the selection while dragged over";
+        EXPECT_EQ(panel.selectedLayers(), std::vector<LayerId>{moved}) << how;
+        EXPECT_EQ(f.parentOf(moved), kNoLayer) << how << ": landed at the top level";
+        const auto& top = f.doc.layers().root().children;
+        EXPECT_EQ((c.down ? top.front() : top.back()).props.id, moved) << how << (c.down ? ": at the bottom" : ": at the top");
+        EXPECT_EQ(f.doc.undoStack()->count(), 1) << how << ": one move";
+      }
 }
