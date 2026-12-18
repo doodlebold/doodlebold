@@ -1878,14 +1878,28 @@ bool fadedTo15(const QImage& shot, const QRect& row, const QPoint& at, const QCo
     return faded;
 }
 
-// The pixels of a row painted `paint`: its thumbnail's picture.
+// The pixels of a row painted `paint`: its thumbnail's picture. Only the part of the row in the picture is read: a row more than two
+// folders deep runs on past the list's right edge.
 QRect pixelsOf(const QImage& shot, const QRect& row, const QColor& paint) {
+    const QRect area = row & shot.rect();
     QRect found;
-    for (int y = row.top(); y <= row.bottom(); ++y)
-        for (int x = row.left(); x <= row.right(); ++x)
+    for (int y = area.top(); y <= area.bottom(); ++y)
+        for (int x = area.left(); x <= area.right(); ++x)
             if (shot.pixelColor(x, y) == paint)
                 found |= QRect(x, y, 1, 1);
     return found;
+}
+
+// The most opaque pixel of an area of the list's grab, whose own background is see-through: for text, its most covered pixel at full
+// strength, or at the opacity it is drawn at.
+int strongestAlpha(const QImage& shot, const QRect& area) {
+    const QImage premultiplied = shot.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QRect inside = area & premultiplied.rect();
+    int strongest = 0;
+    for (int y = inside.top(); y <= inside.bottom(); ++y)
+        for (int x = inside.left(); x <= inside.right(); ++x)
+            strongest = std::max(strongest, qAlpha(premultiplied.pixel(x, y)));
+    return strongest;
 }
 
 }
@@ -2197,11 +2211,19 @@ TEST(LayerPanel, HiddenFolderFadesItsRows) {
     const QImage hidden = list.shot();
     EXPECT_TRUE(test::saveScreenshot(list.panel.grab(), QStringLiteral("layer_hidden_folder")));
     EXPECT_TRUE(fadedTo15(hidden, list.box(layer), thumb.center(), paint)) << "the layer two folders in";
-    // The inner folder's name is faded too: no pixel of its row's text area keeps the full Text colour.
+    // The inner folder's name is faded too: its most covered pixel at 15 % of its strength shown, whatever the text's size, and no
+    // pixel of the full Text colour left. At 100 % and over, the name shown has such pixels; at 75 % its small strokes may not.
+    constexpr int kTolerance = 3;  // alpha: the painter's 8-bit opacity rounds
+    // alpha: shown, the name's most covered pixel is at least this: measured 247 at 75 %, 255 at 100 % and 150 %.
+    constexpr int kWholeTextLeast = 200;
     const QRect innerBox = list.box(inner);
     const QRect innerName(innerBox.left() + test::px(88), innerBox.top(), innerBox.width() - test::px(88), innerBox.height());
+    const int whole = strongestAlpha(shown, innerName), faded = strongestAlpha(hidden, innerName);
+    EXPECT_GE(whole, kWholeTextLeast) << "its name shown whole before";
+    EXPECT_NEAR(faded, whole * kHiddenOpacity, kTolerance) << "the folder inside, its name faded to 15 % (shown at " << whole << ")";
     EXPECT_EQ(pixelsOf(hidden, innerName, Theme::color(Theme::Token::Text)), QRect()) << "the folder inside, its name faded";
-    EXPECT_FALSE(pixelsOf(shown, innerName, Theme::color(Theme::Token::Text)).isEmpty()) << "its name shown whole before";
+    if (Theme::scaledF(1.0) >= 1.0)
+        EXPECT_FALSE(pixelsOf(shown, innerName, Theme::color(Theme::Token::Text)).isEmpty()) << "its name shown whole before";
     for (const LayerId id : {inner, layer})
         for (const bool lock : {false, true}) {
             const QPoint box = checkBoxOf(*list.view, *list.model, id, lock);
