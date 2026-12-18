@@ -353,7 +353,7 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
     using transform::Quad;
     const QPointF a = quad.corner[0], e = quad.corner[1] - quad.corner[0], f = quad.corner[3] - quad.corner[0];
     const QPointF g = quad.corner[0] - quad.corner[1] + quad.corner[2] - quad.corner[3];
-    perspective = std::clamp(perspective, 0.0, 1.0);
+    perspective = transform::perspectiveFor(quad, perspective);  // 0 for a box that isn't convex, as on the CPU
     QTransform projective;
     if (perspective > 0.0 &&
         !QTransform::quadToSquare(QPolygonF({quad.corner[0], quad.corner[1], quad.corner[2], quad.corner[3]}), projective))

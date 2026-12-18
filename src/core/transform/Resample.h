@@ -42,6 +42,14 @@ struct Quad {
     bool operator==(const Quad&) const = default;
 };
 
+// Whether each corner of the quad turns the same way, none lying on the line through its neighbours. Only then does the
+// projective mapping keep its horizon (where it runs off to infinity) off the box: a corner pulled in past the diagonal (a dart)
+// or a crossed box (a bow-tie) put it through the picture, which broke into slivers and drew the warp lines off the canvas.
+bool isConvex(const Quad& q);
+// The Perspective a quad is carried with: `perspective` for a convex quad, 0 for any other, which the bilinear mapping alone
+// carries. resample, pointLanding, landingOf, landingBounds and the GPU preview all go through it, so they agree.
+double perspectiveFor(const Quad& q, double perspective);
+
 // The pixels of sourceRect carried onto the quad. With Nearest, each destination pixel whose centre lies inside the quad takes the
 // source pixel at that place; the smooth qualities weigh the pixels round that place, and what lies outside sourceRect counts as
 // transparent, so the result's edge is soft and reaches a little past the quad (landingBounds). `perspective` blends the mapping

@@ -179,7 +179,7 @@ struct QuadMap {
     bool hasProjective = false;
     double perspective = 0.0;
 
-    QuadMap(const Quad& q, double persp) : perspective(std::clamp(persp, 0.0, 1.0)) {
+    QuadMap(const Quad& q, double persp) : perspective(perspectiveFor(q, persp)) {
         a = q.corner[0];
         e = q.corner[1] - q.corner[0];
         f = q.corner[3] - q.corner[0];
@@ -905,6 +905,21 @@ void resampleSmooth(const Source& source, const QRect& box, const Quad& dest, do
         deliver);
 }
 
+}
+
+bool isConvex(const Quad& q) {
+    int left = 0, right = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        const QPointF a = q.corner[(i + 1) % 4] - q.corner[i], b = q.corner[(i + 2) % 4] - q.corner[(i + 1) % 4];
+        const double turn = cross(a, b);
+        left += turn > 0.0 ? 1 : 0;
+        right += turn < 0.0 ? 1 : 0;
+    }
+    return left == 4 || right == 4;
+}
+
+double perspectiveFor(const Quad& q, double perspective) {
+    return isConvex(q) ? std::clamp(perspective, 0.0, 1.0) : 0.0;
 }
 
 std::atomic<bool>& visitOnlyLandingTiles() {

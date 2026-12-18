@@ -352,3 +352,23 @@ TEST(TransformSession, InsideDragMovesWholePixels) {
         for (int x = 0; x < kCanvas.width(); ++x)
             ASSERT_EQ(doc.currentLayer()->pixels.pixel(x, y), moved.pixel(x, y)) << x << "," << y;
 }
+
+// A Deform corner pulled past the diagonal: the box is a dart, carried without Perspective, so the session's picture and the area it
+// reports changed are those at Perspective 0.
+TEST(TransformSession, DartTakesNoPerspective) {
+    QImage shown[2];
+    QRect covered[2];
+    for (const int i : {0, 1}) {
+        Document doc(kCanvas, Qt::white);
+        redSquare(doc);
+        MarqueeOptions o = options();
+        o.perspective = 100 * i;
+        auto s = TransformSession::beginTransform(doc, doc.currentLayerId(), TransformMode::Deform, o).value();
+        drag(*s, H::Corner3, {100, 100}, {130, 70});  // the bottom-left corner past the top-left to bottom-right diagonal
+        ASSERT_FALSE(transform::isConvex(s->quad()));
+        shown[i] = s->image();
+        covered[i] = s->coveredArea();
+    }
+    EXPECT_EQ(shown[1], shown[0]);
+    EXPECT_EQ(covered[1], covered[0]);
+}
