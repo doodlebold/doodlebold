@@ -2919,3 +2919,72 @@ TEST(LayerPanel, SidewaysBarOnlyWhenDeep) {
     QCoreApplication::processEvents();
     EXPECT_FALSE(sideways->isVisible()) << "folded to two deep";
 }
+
+namespace {
+
+// The mask's thumbnail for a layer filled red whose mask is `mask`, on a canvas many times the thumbnail's size, as it was when
+// "the mask layer seems to be anti-aliased" (2026-12-17).
+QImage maskThumbnailOf(const std::function<SelectionMask(const QSize&)>& mask) {
+    Document doc(QSize(1920, 1080), Qt::white);
+    const LayerId id = doc.currentLayerId();
+    EXPECT_TRUE(doc.fillLayer(id, Qt::red));
+    EXPECT_TRUE(doc.addLayerMask(id));
+    EXPECT_TRUE(doc.pasteLayerMask(id, mask(doc.size())));
+    LayerTreeModel model;
+    model.setDocument(&doc);
+    return qvariant_cast<QImage>(model.data(model.indexOf(id), LayerTreeModel::MaskThumbRole));
+}
+
+}
+
+// A hard square's edges fall part way across thumbnail pixels; they were averaged into a grey rim one pixel wide, which looked
+// like a soft mask. Each thumbnail pixel shows the mask's own value where it lies.
+TEST(LayerTreeModel, MaskThumbnailHasHardEdges) {
+    const QImage thumb = maskThumbnailOf([](const QSize& canvas) {
+        return selection::rectangle(canvas, QRectF(713, 176, 600, 400), false);  // edges off the thumbnail's grid
+    });
+    ASSERT_FALSE(thumb.isNull());
+    int white = 0;
+    for (int y = 0; y < thumb.height(); ++y)
+        for (int x = 0; x < thumb.width(); ++x) {
+            const int v = qGray(thumb.pixel(x, y));
+            EXPECT_TRUE(v == 0 || v == 255) << "grey " << v << " at " << x << "," << y;
+            white += v == 255;
+        }
+    EXPECT_GT(white, 0) << "the square shows";
+}
+
+// A mask that is itself part way, as a soft brush leaves it, still shows grey.
+TEST(LayerTreeModel, MaskThumbnailKeepsItsGreys) {
+    const QImage thumb = maskThumbnailOf([](const QSize& canvas) {
+        SelectionMask half(canvas);
+        half.fillRect(QRect(QPoint(0, 0), canvas), SelectionMask::kOne / 2);
+        return half;
+    });
+    ASSERT_FALSE(thumb.isNull());
+    const int v = qGray(thumb.pixel(thumb.width() / 2, thumb.height() / 2));
+    EXPECT_NEAR(v, 255 / 2, 1);
+}
+
+// Feedback (2026-12-17): "Moving the layer seems to change the mask when moving the layer to the corners and back". A layer filled
+// over the canvas, its linked square mask moved with it past the top left and back onto the canvas elsewhere: its thumbnail shows
+// the square moved alone. What the mask kept where the painting left showed as a white L at the thumbnail's top left.
+TEST(LayerTreeModel, MaskThumbnailFollowsLinkedMove) {
+    const QRect square(300, 200, 900, 600);
+    const QPoint past(-500, -400), back(560, 470);
+    Document doc(QSize(1920, 1080), Qt::white);
+    const LayerId id = doc.currentLayerId();
+    ASSERT_TRUE(doc.fillLayer(id, Qt::red));
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(square), false)));
+    ASSERT_TRUE(doc.addLayerMask(id));
+    doc.setMaskTarget(false);  // the layer moves, its linked mask with it
+    ASSERT_TRUE(doc.moveLayerExactly(id, transform::Turn::None, past));
+    ASSERT_TRUE(doc.moveLayerExactly(id, transform::Turn::None, back));
+    LayerTreeModel model;
+    model.setDocument(&doc);
+    const QImage thumb = qvariant_cast<QImage>(model.data(model.indexOf(id), LayerTreeModel::MaskThumbRole));
+    const QImage squareAlone =
+        maskThumbnailOf([&](const QSize& canvas) { return selection::rectangle(canvas, QRectF(square.translated(past + back)), false); });
+    ASSERT_FALSE(thumb.isNull());
+    EXPECT_EQ(thumb, squareAlone);
+}
