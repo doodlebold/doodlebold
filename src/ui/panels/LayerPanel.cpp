@@ -611,7 +611,15 @@ private:
             const bool below = !above && (rect.bottom() - pos.y() < edge || !folder);
             // The line and the folder's frame start where the row's own box does, so they show which folder the layers land in.
             const QRect box = boxOf(index);
-            if (above || below) {
+            if (below && isExpanded(index) && model()->rowCount(index) > 0 && !selectionModel()->isSelected(index)) {
+                // Under an open folder's row is over its top layer, and the line there reads as inside it: the rows go in, at its top
+                // (feedback: "I cannot drag layers into folders"). Before, they landed below everything the folder holds. A folder
+                // being dragged itself (the dragged rows are the selected ones) keeps the old place, so it isn't refused inside itself.
+                drop.row = 0;
+                drop.parent = index;
+                const QRect first = boxOf(model()->index(0, 0, index));
+                drop.indicator = QRect(first.left(), box.bottom() + 1, first.width(), 0);
+            } else if (above || below) {
                 drop.row = index.row() + (below ? 1 : 0);
                 drop.parent = index.parent();
                 drop.indicator = QRect(box.left(), below ? box.bottom() + 1 : box.top(), box.width(), 0);
