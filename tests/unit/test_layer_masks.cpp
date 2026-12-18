@@ -997,6 +997,39 @@ TEST(LayerMasks, ApplyUsesMaskPastCanvas) {
     EXPECT_EQ(layer.pixels.pixel(left, Tile::kSize + 10)[3], 0) << "where the mask has never been";
 }
 
+// Feedback (2026-12-17): "Moving a layer with its mask now generates a lag", at "Drag start". The Move tool's GPU preview
+// multiplies a linked mask into the layer's pixels when the drag starts, and that rebuilt every tile of the layer. Under a
+// wholly shown mask tile a tile stays as it is, and under a wholly hidden one it goes: only the tiles under the mask's edge are
+// worked out again, with the same result.
+TEST(LayerMasks, BakeRebuildsOnlyEdgeTiles) {
+    Document doc(QSize(1000, 700), Qt::white);
+    const LayerId id = doc.currentLayerId();
+    ASSERT_TRUE(doc.fillLayer(id, Qt::red));
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(100, 90, 500, 400), false)));  // edges off the tiles
+    ASSERT_TRUE(doc.addLayerMask(id));
+    const LayerNode& source = *doc.currentLayer();
+    LayerNode baked = source;
+    bakeMask(baked);
+    int edges = 0, rebuilt = 0;
+    for (const auto& [c, t] : source.pixels.tiles()) {
+        const SelectionTile* m = source.mask->tile(c.x, c.y);
+        const bool edge = m && !SelectionMask::isFull(m);
+        edges += edge;
+        const Tile* now = baked.pixels.tile(c.x, c.y);
+        rebuilt += now && now != t.get();
+        if (!edge)
+            EXPECT_EQ(now, m ? t.get() : nullptr) << "tile " << c.x << "," << c.y << ": kept whole, or gone";
+    }
+    EXPECT_GT(edges, 0);
+    EXPECT_EQ(rebuilt, edges) << "only the tiles under the mask's edge are worked out";
+    for (int y = 0; y < doc.size().height(); ++y)
+        for (int x = 0; x < doc.size().width(); ++x) {
+            const auto was = source.pixels.pixel(x, y), now = baked.pixels.pixel(x, y);
+            for (std::size_t c = 0; c < 4; ++c)
+                ASSERT_EQ(now[c], mulChannel(was[c], source.mask->at(x, y))) << x << "," << y;
+        }
+}
+
 // The Move tool's session previews a linked mask carried past the canvas and back as the commit leaves it.
 TEST(LayerMasks, LinkedPreviewMatchesCommit) {
     for (const QPoint step : {QPoint(60, 0), QPoint(-60, 0), QPoint(0, 40)}) {
