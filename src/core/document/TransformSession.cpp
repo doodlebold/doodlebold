@@ -411,6 +411,12 @@ transform::Quad TransformSession::floatingQuad() const {
     return m_quad;
 }
 
+transform::Interpolation TransformSession::floatingQuality() const {
+    if (m_kind == Kind::Move)
+        return transform::Interpolation::Nearest;
+    return transform::interactiveQuality(m_options.final, m_options.preview, m_options.dragging, true);
+}
+
 void TransformSession::settlePreview() {
     if (m_gpuStale)
         refreshCpu(false);

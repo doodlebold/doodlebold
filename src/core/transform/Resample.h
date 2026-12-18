@@ -62,6 +62,15 @@ SelectionMask resampleCarried(const SelectionMask& src, const QRect& sourceRect,
 // past it.
 QRect landingBounds(const QRect& sourceRect, const Quad& dest, Interpolation interpolation, double perspective);
 
+// A smooth quality's kernel as resample weighs with it, for the GPU preview to weigh with the same: its value at a distance d (in
+// source pixels, 0 ≤ d < radius) lies on the straight line between samples ⌊d · perSourcePixel⌋ and the one after.
+struct KernelSamples {
+    double radius;
+    int perSourcePixel;
+    const std::vector<double>* samples;
+};
+KernelSamples kernelSamples(Interpolation smooth);
+
 // Where points of sourceRect land on dest, by the mapping resample and the GPU preview carry pixels with: bilinear, blended
 // towards the projective one by `perspective`. They blend the place each pixel reads from, this the place a point lands: the
 // two agree at 0 and 1, and for a parallelogram at any blend, and differ a little between. For drawing over the picture (the

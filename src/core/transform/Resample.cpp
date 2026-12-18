@@ -653,7 +653,7 @@ double lanczos(int lobes, double t) {
 }
 
 // A kernel's samples for the table, every kKernelSamplesPerPixel-th one on a whole distance.
-std::vector<double> kernelTable(Interpolation quality, double radius) {
+std::vector<double> sampleKernel(Interpolation quality, double radius) {
     const int samples = static_cast<int>(radius) * kKernelSamplesPerPixel;
     std::vector<double> table(static_cast<std::size_t>(samples) + 2, 0.0);  // one past the end, for the line to it
     table[0] = 1.0;
@@ -684,10 +684,10 @@ struct Filter {
 };
 
 Filter filterOf(Interpolation quality) {
-    static const std::vector<double> bilinear = kernelTable(Interpolation::Bilinear, kBilinearRadius),
-                                     bicubic = kernelTable(Interpolation::Bicubic, kBicubicRadius),
-                                     lanczos2 = kernelTable(Interpolation::Lanczos2, kLanczos2Radius),
-                                     lanczos3 = kernelTable(Interpolation::Lanczos3, kLanczos3Radius);
+    static const std::vector<double> bilinear = sampleKernel(Interpolation::Bilinear, kBilinearRadius),
+                                     bicubic = sampleKernel(Interpolation::Bicubic, kBicubicRadius),
+                                     lanczos2 = sampleKernel(Interpolation::Lanczos2, kLanczos2Radius),
+                                     lanczos3 = sampleKernel(Interpolation::Lanczos3, kLanczos3Radius);
     switch (quality) {
     case Interpolation::Bicubic: return {kBicubicRadius, &bicubic};
     case Interpolation::Lanczos2: return {kLanczos2Radius, &lanczos2};
@@ -979,6 +979,11 @@ SelectionMask resample(const SelectionMask& src, const QRect& sourceRect, const 
 SelectionMask resampleCarried(const SelectionMask& src, const QRect& sourceRect, const Quad& dest, Interpolation interpolation,
                               double perspective) {
     return resampleMask(src, sourceRect, dest, interpolation, perspective, Edge::Holds);
+}
+
+KernelSamples kernelSamples(Interpolation smooth) {
+    const Filter filter = filterOf(smooth);
+    return {filter.radius, kKernelSamplesPerPixel, filter.table};
 }
 
 QRect landingBounds(const QRect& sourceRect, const Quad& dest, Interpolation interpolation, double perspective) {

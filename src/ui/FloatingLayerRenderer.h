@@ -14,8 +14,10 @@
 namespace doodlebold {
 
 // The fragment shader inverts the same bilinear map as the CPU resampler (core/transform/Resample.cpp,
-// QuadMap::inverse) and samples with GL filtering; the quad's edge is anti-aliased over one screen pixel. The layer's
-// blend mode is approximated as Normal. All functions need the canvas' GL context to be current.
+// QuadMap::inverse) and reads the source in the Dragging quality: Nearest as the texel under each place, the quad's edge
+// anti-aliased over one screen pixel; Bilinear through GL's own filtering; Bicubic and Lanczos weighed with the CPU's own kernel
+// tables, the shrink taken partly by the mipmap levels. The layer's blend mode is approximated as Normal. All functions need the
+// canvas' GL context to be current.
 class FloatingLayerRenderer : protected QOpenGLFunctions {
 public:
     FloatingLayerRenderer() = default;
@@ -42,6 +44,14 @@ public:
     void drawFloating(const QMatrix4x4& docToClip, const transform::Quad& quad, double perspective, transform::Interpolation quality);
 
 private:
+    // Where the shader finds a quality's kernel: its row in m_kernels, its radius and samples per source pixel.
+    struct KernelRow {
+        int row = 0;
+        double radius = 0.0;
+        int perSourcePixel = 0;
+    };
+    static KernelRow kernelRow(transform::Interpolation quality);
+    void uploadKernels();
     // A texture `size` in size with all its levels, holding `image` at `at` and nothing (transparent) round it.
     static GLuint upload(QOpenGLFunctions& gl, const QImage& image, bool storage, const QSize& size, const QPoint& at);
 
@@ -54,6 +64,7 @@ private:
     GLuint m_below = 0;
     GLuint m_above = 0;
     GLuint m_source = 0;
+    GLuint m_kernels = 0;  // the smooth qualities' kernels, one row each (R32F)
     QSize m_docSize;
     QRect m_box;
     double m_opacity = 1.0;
