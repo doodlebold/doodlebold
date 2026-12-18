@@ -2422,7 +2422,8 @@ QRect differing(const QImage& a, const QImage& b) {
 
 // "There is a small visual artifact on the right side of the square, you can see some white bleeding through the mask on the
 // preview": on a screen scaled part way (125 %), the mask's picture reached a device pixel the red frame only partly covers. The mask
-// shows only inside the frame's whole width, at any scale and wherever the row falls on the device pixels, corners too.
+// shows only inside the frame, at any scale and wherever the row falls on the device pixels, corners too. The frame is a whole number
+// of device pixels wide (2 px rounded half up: 3 at 125 %), every one of them wholly red, with no part-covered pixel inside it.
 TEST(LayerPanel, MaskShowsOnlyInsideItsFrame) {
     test::applyTheme();
     Document doc{QSize(64, 64), Qt::white};
@@ -2454,10 +2455,20 @@ TEST(LayerPanel, MaskShowsOnlyInsideItsFrame) {
             const QRect frame = differing(white[i], unframed[i]), shown = differing(white[i], black[i]);
             ASSERT_FALSE(frame.isEmpty());
             ASSERT_FALSE(shown.isEmpty());
-            const int whole = static_cast<int>(std::floor(Theme::kBorderStrong * scale));  // the frame's whole device pixels
-            EXPECT_TRUE(frame.adjusted(whole, whole, -whole, -whole).contains(shown))
+            const int width = static_cast<int>(std::round(Theme::kBorderStrong * scale));  // the frame, in device pixels
+            const QRect inside = frame.adjusted(width, width, -width, -width);
+            EXPECT_TRUE(inside.contains(shown))
                 << "the mask shows at " << shown.x() << "," << shown.y() << " " << shown.width() << " x " << shown.height()
                 << ", the frame covers " << frame.x() << "," << frame.y() << " " << frame.width() << " x " << frame.height();
+            int partFrame = 0, ringNotFrame = 0;
+            for (int y = frame.top(); y <= frame.bottom(); ++y)
+                for (int x = frame.left(); x <= frame.right(); ++x) {
+                    const bool onFrame = white[i].pixel(x, y) != unframed[i].pixel(x, y);
+                    partFrame += inside.contains(x, y) && onFrame;
+                    ringNotFrame += !inside.contains(x, y) && white[i].pixel(x, y) != Theme::kMaskFrame;
+                }
+            EXPECT_EQ(partFrame, 0) << "pixels inside the frame that it partly covers";
+            EXPECT_EQ(ringNotFrame, 0) << "pixels of the frame's " << width << " device px that aren't wholly its red";
         }
 }
 

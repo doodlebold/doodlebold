@@ -361,10 +361,11 @@ private:
             // Inside the square, its outer edge on the square's edge, so it never stands past the row's fill: asked for as "its popping
             // out of the layer border. It should instead stay inside of it". Mitred, so its corners are whole: the default bevel left
             // each outer corner pixel half the mask's.
-            const double half = Theme::kBorderStrong / 2.0;  // the frame is crisp with its middle half its width inside
+            const double width = onWholeDevicePixels(*p, Theme::kBorderStrong);
+            const double half = width / 2.0;  // the frame is crisp with its middle half its width inside
             p->setRenderHint(QPainter::Antialiasing);
             p->setBrush(Qt::NoBrush);
-            p->setPen(QPen(QColor::fromRgba(Theme::kMaskFrame), Theme::kBorderStrong, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+            p->setPen(QPen(QColor::fromRgba(Theme::kMaskFrame), width, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
             p->drawRect(square.adjusted(half, half, -half, -half));
             p->setRenderHint(QPainter::Antialiasing, false);
         }
@@ -379,6 +380,13 @@ private:
         const QRectF whole(QPointF(std::ceil(device.left()), std::ceil(device.top())),
                            QPointF(std::floor(device.right()), std::floor(device.bottom())));
         return toDevice.inverted().mapRect(whole);
+    }
+
+    // `width` rounded to whole device pixels, half up as the UI size rounds, and never under one: on a screen scaled part way the
+    // frame's 2 px would be 2.5 device px at 125 %, leaving a part-covered pixel inside the frame. Asked for as "Yes, whole pixels".
+    static double onWholeDevicePixels(const QPainter& p, double width) {
+        const double scale = p.deviceTransform().m11();
+        return std::max(1.0, std::round(width * scale)) / scale;
     }
 
     static void drawTexts(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index, const QRect& area, bool onSelected) {
