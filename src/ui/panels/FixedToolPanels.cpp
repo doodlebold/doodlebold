@@ -6,6 +6,7 @@
 #include "ui/ValueBar.h"
 #include "ui/panels/ControlTips.h"
 
+#include <QAction>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -15,6 +16,7 @@
 #include <QFontDatabase>
 #include <QGridLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QRadioButton>
@@ -58,17 +60,42 @@ void giveRowsInViewTheirFonts(QListWidget* list) {
     const int from = first.isValid() ? first.row() : 0;
     const int to = last.isValid() ? last.row() : list->count() - 1;  // the list ends above the view's bottom
     for (int row = from; row <= to; ++row)
-        if (QListWidgetItem* item = list->item(row); item->data(Qt::FontRole).isNull())
+        if (QListWidgetItem* item = list->item(row); !item->isHidden() && item->data(Qt::FontRole).isNull())
             item->setFont(previewFont(item->text()));
 }
 
-// Calls giveRowsInViewTheirFonts as the list's view is shown or resized.
+// Shows only the fonts whose names hold `text`, ignoring case, and every font for no text. Says whether any is shown.
+bool showFontsMatching(QListWidget* list, const QString& text) {
+    const QString wanted = text.trimmed();
+    bool any = false;
+    for (int row = 0; row < list->count(); ++row) {
+        QListWidgetItem* item = list->item(row);
+        const bool shown = item->text().contains(wanted, Qt::CaseInsensitive);
+        item->setHidden(!shown);
+        any = any || shown;
+    }
+    return any;
+}
+
+// Every row as tall as the first in its own font. Qt sizes uniform rows by the last row, which grew them all once the last family
+// got its font, scrolled to or found by a search (19 to 24 px here): asked for as "every row stays the first row's height". The last
+// row is given the first's size, which it keeps whatever font it gets. Once the list is shown, so the style sheet's row padding counts.
+void keepRowsAsTallAsTheFirst(QListWidget* list) {
+    if (list->count() == 0)
+        return;
+    if (QListWidgetItem* last = list->item(list->count() - 1); !last->sizeHint().isValid())
+        last->setSizeHint(list->sizeHintForIndex(list->model()->index(0, 0)));
+}
+
+// Calls giveRowsInViewTheirFonts as the list's view is shown or resized, and keepRowsAsTallAsTheFirst as it shows.
 class FontsAsRowsShow : public QObject {
 public:
     explicit FontsAsRowsShow(QListWidget* list) : QObject(list), m_list(list) { list->viewport()->installEventFilter(this); }
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Show)
+            keepRowsAsTallAsTheFirst(m_list);
         if (event->type() == QEvent::Show || event->type() == QEvent::Resize)
             giveRowsInViewTheirFonts(m_list);
         return QObject::eventFilter(watched, event);
@@ -518,17 +545,45 @@ QWidget* FixedToolPanels::buildText() {
     for (const QString& family : QFontDatabase::families())
         if (!QFontDatabase::isPrivateFamily(family))
             new QListWidgetItem(family, m_fonts);
-    // Every row as tall as the first, which has its font at once: the rows given theirs as they show don't move the list.
+    // Every row as tall as the first, which has its font at once (keepRowsAsTallAsTheFirst): the rows given theirs as they show don't
+    // move the list.
     m_fonts->setUniformItemSizes(true);
     if (m_fonts->count() > 0)
         m_fonts->item(0)->setFont(previewFont(m_fonts->item(0)->text()));
     new FontsAsRowsShow(m_fonts);
     connect(m_fonts->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { giveRowsInViewTheirFonts(m_fonts); });
 
+    // The field to search the fonts, as the Keys page's search.
+    auto* fontSearch = new QLineEdit(page);
+    fontSearch->setObjectName(QStringLiteral("textFontSearch"));
+    fontSearch->setPlaceholderText(tr("Search fonts"));
+    fontSearch->setClearButtonEnabled(true);
+    control_tips::set({fontSearch}, tr("Search fonts"),
+                      tr("Shows only the fonts whose names contain what you type. Clear it to see every font again."));
+    // The clear button takes its tip from Qt's clear action, which the button sets again each time the field fills or empties.
+    if (auto* clear = fontSearch->findChild<QAction*>(QStringLiteral("_q_qlineeditclearaction")))
+        clear->setToolTip(control_tips::html(tr("Clear"), tr("Empties the search, so every font shows again.")));
+    // In the list, where its first row's text would stand (the style sheet's row padding), while no font's name matches.
+    QLabel* noFontMatches = components::mutedLabel(tr("No fonts match"), m_fonts->viewport());
+    noFontMatches->setObjectName(QStringLiteral("textFontsNoMatch"));
+    noFontMatches->hide();
+    auto* inFonts = new QVBoxLayout(m_fonts->viewport());
+    inFonts->setContentsMargins(Theme::kSpace1, Theme::kSpaceHair, Theme::kSpace1, Theme::kSpaceHair);
+    inFonts->addWidget(noFontMatches, 0, Qt::AlignTop);
+    connect(fontSearch, &QLineEdit::textChanged, this, [this, noFontMatches](const QString& text) {
+        noFontMatches->setVisible(!showFontsMatching(m_fonts, text));
+        m_fonts->doItemsLayout();  // now, not at the next turn of the event loop, so the rows in view are known
+        giveRowsInViewTheirFonts(m_fonts);
+    });
+
+    auto* fonts = new QVBoxLayout;
+    fonts->setSpacing(Theme::kPanelRowGap);
+    fonts->addWidget(fontSearch);
+    fonts->addWidget(m_fonts, 1);
     auto* column = new QVBoxLayout(page);
     column->setContentsMargins(0, 0, 0, 0);
     column->addLayout(grid);
-    column->addWidget(m_fonts, 1);
+    column->addLayout(fonts, 1);
 
     connect(m_textVertical, &QCheckBox::toggled, this, [this](bool on) { edit([on](FixedToolOptions& o) { o.text.vertical = on; }); });
     connect(m_textFit, &QCheckBox::toggled, this, [this](bool on) { edit([on](FixedToolOptions& o) { o.text.fitToPixelGrid = on; }); });
