@@ -362,9 +362,58 @@ TEST(LayerOps, LastLayerIsKept) {
     const LayerId inner = inFolder.layers.insert(inFolder.layers.makeRaster(QStringLiteral("inner")), holder, -1);
     const LayerId outer = inFolder.layers.root().children.front().props.id;
     ASSERT_TRUE(layer_ops::remove(inFolder, outer)) << "the layer inside the folder still counts";
-    DocumentState copy = inFolder;  // a refused edit leaves its state half changed
-    EXPECT_EQ(layer_ops::remove(copy, holder).error(), EditError::LastLayer);
+    DocumentState copy = inFolder;
+    EXPECT_TRUE(layer_ops::remove(copy, holder)) << "the canvas's one folder goes, keeping its one layer (LoneFolderDeleteKeepsLayer)";
     EXPECT_EQ(layer_ops::remove(inFolder, inner).error(), EditError::LastLayer);
+}
+
+// "if i delete a folder and there is only one layer inside, it should just move the layer up by one if it is the only folder and
+// layer in the canvas": the folder goes and its layer stays, at the top level and chosen, in one undo step that undoes whole.
+TEST(LayerOps, LoneFolderDeleteKeepsLayer) {
+    Document doc(QSize(32, 32), Qt::white);
+    const LayerId layer = doc.currentLayerId();
+    const LayerId folder = doc.addFolder().value();
+    ASSERT_TRUE(doc.moveLayer(layer, folder, 0));
+    ASSERT_EQ(doc.layers().root().children.size(), 1u);
+    const int steps = doc.undoStack()->count();
+
+    ASSERT_TRUE(doc.deleteLayer(folder)) << "not refused for leaving the canvas without a layer";
+    EXPECT_EQ(doc.layer(folder), nullptr);
+    ASSERT_EQ(doc.layers().root().children.size(), 1u);
+    EXPECT_EQ(doc.layers().root().children.front().props.id, layer) << "the layer, up at the top level";
+    EXPECT_EQ(doc.currentLayerId(), layer);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1) << "one undo step";
+
+    doc.undoStack()->undo();
+    ASSERT_NE(doc.layer(folder), nullptr);
+    EXPECT_EQ(doc.layers().parentOf(layer)->props.id, folder) << "undone: the layer back in its folder";
+    doc.undoStack()->redo();
+    EXPECT_EQ(doc.layer(folder), nullptr);
+    EXPECT_EQ(doc.layers().root().children.front().props.id, layer);
+}
+
+// Every other folder delete stays as it was: a folder with something beside it goes with what it holds, and a lone folder holding
+// two layers, or a folder, is still refused for leaving no layer.
+TEST(LayerOps, OtherFolderDeletesUnchanged) {
+    DocumentState beside = makeState();
+    const LayerId other = beside.current;
+    const LayerId folder = layer_ops::addFolder(beside).value();
+    const LayerId inside = beside.layers.insert(beside.layers.makeRaster(QStringLiteral("inside")), folder, -1);
+    ASSERT_TRUE(layer_ops::remove(beside, folder));
+    EXPECT_EQ(beside.layers.find(inside), nullptr) << "its layer went with it";
+    EXPECT_NE(beside.layers.find(other), nullptr);
+
+    DocumentState two = makeState();
+    const LayerId holder = layer_ops::addFolder(two).value();
+    ASSERT_TRUE(two.layers.move(two.layers.root().children.front().props.id, holder, 0));
+    two.layers.insert(two.layers.makeRaster(QStringLiteral("second")), holder, -1);
+    EXPECT_EQ(layer_ops::remove(two, holder).error(), EditError::LastLayer) << "two layers in the lone folder";
+
+    DocumentState nested = makeState();
+    const LayerId outer = layer_ops::addFolder(nested).value();
+    const LayerId inner = nested.layers.insert(nested.layers.makeFolder(QStringLiteral("inner")), outer, -1);
+    ASSERT_TRUE(nested.layers.move(nested.layers.root().children.front().props.id, inner, 0));
+    EXPECT_EQ(layer_ops::remove(nested, outer).error(), EditError::LastLayer) << "a folder in the lone folder";
 }
 
 TEST(LayerOpsSeveralLayers, DeleteRefusesToLeaveOnlyFolders) {

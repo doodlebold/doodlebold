@@ -80,9 +80,35 @@ EditResult<LayerId> duplicate(DocumentState& s, LayerId id) {
     return s.current;
 }
 
+namespace {
+
+// The canvas's one row is this folder, and it holds one layer and nothing else.
+bool loneFolderOfOneLayer(const DocumentState& s, LayerId id) {
+    const LayerNode& root = s.layers.root();
+    const LayerNode* folder = s.layers.find(id);
+    return root.children.size() == 1 && &root.children.front() == folder && folder->isFolder() && folder->children.size() == 1 &&
+           !folder->children.front().isFolder();
+}
+
+// Deleting that folder would leave the canvas without a layer, so its layer stays, moved up to the top level and chosen: asked for as
+// "it should just move the layer up by one if it is the only folder and layer in the canvas". The folder's own mode, opacity and mask
+// go with it.
+EditResult<> removeKeepingItsLayer(DocumentState& s, LayerId folder) {
+    const LayerId layer = s.layers.find(folder)->children.front().props.id;
+    if (!s.layers.move(layer, kNoLayer, 0))
+        return Failure::failure(EditError::InvalidMove);
+    s.layers.take(folder);
+    s.current = layer;
+    return {};
+}
+
+}
+
 EditResult<> remove(DocumentState& s, LayerId id) {
     if (!s.layers.find(id))
         return Failure::failure(EditError::NoSuchLayer);
+    if (loneFolderOfOneLayer(s, id))
+        return removeKeepingItsLayer(s, id);
     // Prefer the layer below as the next current one, unless that is inside the folder being removed.
     LayerId next = s.layers.below(id);
     if (!next || s.layers.isAncestor(id, next))
