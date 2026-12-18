@@ -731,7 +731,7 @@ EditResult<> setMaskValue(DocumentState& s, LayerId id, int value) {
             mask.keepOffCanvas();
     } else if (!s.selection) {
         // The canvas alone, as Fill fills a layer: a tile on its edge keeps what it holds past it.
-        std::vector<std::uint16_t> row(std::size_t(SelectionTile::kSize), std::uint16_t(value));
+        std::vector<std::uint16_t> row(static_cast<std::size_t>(SelectionTile::kSize), std::uint16_t(value));
         for (int ty = 0; ty < mask.tilesY(); ++ty)
             for (int tx = 0; tx < mask.tilesX(); ++tx) {
                 const QRect tile = SelectionMask::tileRect(tx, ty);
