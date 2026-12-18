@@ -650,3 +650,109 @@ TEST(Transform, RotationDoesNotWiden) {
     EXPECT_GE(soft, 1);
     EXPECT_LE(soft, kSoftPixels);
 }
+
+namespace {
+
+// Convex boxes, as Deform and Freeform make them: a trapezoid narrow at the top, a kite, and one corner pulled in short of the
+// diagonal.
+std::vector<Quad> convexBoxes() {
+    const QRectF box(kPatternBox);
+    const QPointF centre = box.center();
+    return {Quad{{QPointF(centre.x() - 30, box.top()), QPointF(centre.x() + 30, box.top()), box.bottomRight() + QPointF(60, 50),
+                  box.bottomLeft() + QPointF(-60, 50)}},
+            Quad{{box.topLeft() + QPointF(-20, 15), box.topRight() + QPointF(35, -10), box.bottomRight() + QPointF(10, 40),
+                  box.bottomLeft() + QPointF(-5, 5)}},
+            Quad{{box.topLeft() + QPointF(30, 18), box.topRight(), box.bottomRight(), box.bottomLeft()}}};
+}
+
+}
+
+// A convex box gives the pixels it gave before Perspective was switched off for boxes that aren't convex, at any Perspective and in
+// every quality (the checksums were taken from that code, on 2026-12-18): the layer and a selection, three boxes, Perspective 30
+// and 100.
+TEST(Transform, ConvexBoxesAsBefore) {
+    const std::uint64_t want[] = {
+        11991748729693340146ULL, 6087358377316800286ULL,  9056916382836560351ULL,  3080137214729797659ULL,  8402083433129830239ULL,
+        2534642753595082263ULL,  5534487967772091315ULL,  17164736464104676718ULL, 1240877507907266177ULL,  11325358600509381637ULL,
+        3406700181125056695ULL,  6087358377316800286ULL,  10921984619758113052ULL, 12453618832273167809ULL, 13895396065432973233ULL,
+        11321195270332721806ULL, 17923941072568386117ULL, 14265427429461395523ULL, 7555112820211164090ULL,  12955460275309638012ULL,
+        7910579317990216658ULL,  604268188494128416ULL,   8048321628681216804ULL,  15640242679087096730ULL, 11094065392282107489ULL,
+        1323675174353261761ULL,  13818866508771232974ULL, 13119831859917564826ULL, 15919775999586500461ULL, 8024647523216580089ULL,
+        15196297968310080302ULL, 604268188494128416ULL,   11722192472837360693ULL, 7423904583824989277ULL,  1992844229931207001ULL,
+        13826218956372739537ULL, 12278984072973542304ULL, 603970524912461681ULL,   1632234682679556399ULL,  4835326176247008761ULL,
+        122344917714814055ULL,   5686645623271151895ULL,  3111442549583152781ULL,  1942095938653460661ULL,  11118981122588006262ULL,
+        13775355304347803029ULL, 6631517584099551678ULL,  2210632278435537499ULL,  13677669588010846963ULL, 4259919400628919095ULL,
+        12172694878694755136ULL, 5686645623271151895ULL,  9668056558343570937ULL,  15123892323746685271ULL, 14282871189302995855ULL,
+        11200429316791453370ULL, 12887134624986555797ULL, 16009850421357674176ULL, 14197840504236771395ULL, 1647916360218862470ULL,
+    };
+    const TiledImage src = pattern();
+    const SelectionMask m = selection::marquee(kCanvas, QPoint(30, 20), QPoint(109, 69));
+    std::size_t i = 0;
+    for (const Quad& q : convexBoxes())
+        for (const double p : {0.3, 1.0})
+            for (const Interpolation quality : kAllModes) {
+                SCOPED_TRACE(::testing::Message() << "box " << i / 20 << ", Perspective " << p << ", quality " << int(quality));
+                EXPECT_EQ(checksum(resample(src, kPatternBox, q, quality, p)), want[i++]);
+                EXPECT_EQ(checksum(resample(m, kPatternBox, q, quality, p)), want[i++]);
+            }
+}
+
+namespace {
+
+// The owner's case: the bottom-left corner pulled in past the diagonal from the top-left to the bottom-right, a dart.
+Quad dart() {
+    const QRectF box(kPatternBox);
+    return Quad{{box.topLeft(), box.topRight(), box.bottomRight(), box.topLeft() + QPointF(55, 20)}};
+}
+
+// The left and right edges crossed, a bow-tie.
+Quad bowTie() {
+    const QRectF box(kPatternBox);
+    return Quad{{box.topLeft(), box.topRight(), box.bottomLeft(), box.bottomRight()}};
+}
+
+}
+
+TEST(Transform, OnlyConvexBoxesAreConvex) {
+    for (const Quad& q : convexBoxes())
+        EXPECT_TRUE(isConvex(q));
+    EXPECT_TRUE(isConvex(Quad::of(QRectF(kPatternBox))));
+    EXPECT_FALSE(isConvex(dart()));
+    EXPECT_FALSE(isConvex(bowTie()));
+    EXPECT_EQ(perspectiveFor(dart(), 1.0), 0.0);
+    EXPECT_EQ(perspectiveFor(convexBoxes()[0], 0.7), 0.7);
+}
+
+// A box that isn't convex is carried by the bilinear mapping alone whatever the Perspective: its pixels, a selection, where it
+// lands, and how far it reaches are those at Perspective 0. The projective mapping's horizon had crossed it, and the picture broke
+// into slivers.
+TEST(Transform, DartIgnoresPerspective) {
+    const TiledImage src = pattern();
+    const SelectionMask m = selection::marquee(kCanvas, QPoint(30, 20), QPoint(109, 69));
+    std::vector<TileCoord> every;
+    for (int ty = 0; ty < (kCanvas.height() + Tile::kSize - 1) / Tile::kSize; ++ty)
+        for (int tx = 0; tx < (kCanvas.width() + Tile::kSize - 1) / Tile::kSize; ++tx)
+            every.push_back({tx, ty});
+    for (const Quad& q : {dart(), bowTie()})
+        for (const Interpolation i : kAllModes) {
+            SCOPED_TRACE(::testing::Message() << "quality " << int(i));
+            EXPECT_TRUE(same(resample(src, kPatternBox, q, i, 1.0), resample(src, kPatternBox, q, i, 0.0)));
+            EXPECT_EQ(resample(m, kPatternBox, q, i, 1.0), resample(m, kPatternBox, q, i, 0.0));
+            EXPECT_EQ(landingOf(m, kPatternBox, q, i, 1.0, every), landingOf(m, kPatternBox, q, i, 0.0, every));
+            EXPECT_EQ(landingBounds(kPatternBox, q, i, 1.0), landingBounds(kPatternBox, q, i, 0.0));
+        }
+}
+
+// The warp lines and the carried outline (pointLanding) stay within the corners' bounds for a dart at full Perspective, where they
+// had run off the canvas.
+TEST(Transform, DartLinesStayInTheBox) {
+    const QRectF bounds = QPolygonF({dart().corner[0], dart().corner[1], dart().corner[2], dart().corner[3]}).boundingRect();
+    const auto land = pointLanding(kPatternBox, dart(), 1.0);
+    constexpr int kSamples = 16;  // along each side of the box, as the warp lines sample it
+    for (int j = 0; j <= kSamples; ++j)
+        for (int i = 0; i <= kSamples; ++i) {
+            const QPointF p = land(QPointF(kPatternBox.left() + kPatternBox.width() * double(i) / kSamples,
+                                           kPatternBox.top() + kPatternBox.height() * double(j) / kSamples));
+            ASSERT_TRUE(bounds.adjusted(-1e-6, -1e-6, 1e-6, 1e-6).contains(p)) << i << "," << j << ": " << p.x() << "," << p.y();
+        }
+}

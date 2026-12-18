@@ -193,7 +193,7 @@ QImage shadedAndHard(const QSize& size) {
 
 // What drawFloating draws over transparency for `quad`, read back as a picture of the canvas shown `zoom` times its size.
 QImage drawn(QOpenGLFunctions& f, FloatingLayerRenderer& renderer, const QSize& canvas, const transform::Quad& quad,
-             transform::Interpolation quality, int zoom = 1) {
+             transform::Interpolation quality, int zoom = 1, double perspective = 0.0) {
     const QSize screen = canvas * zoom;
     GLuint target = 0, frame = 0;
     f.glGenTextures(1, &target);
@@ -207,7 +207,7 @@ QImage drawn(QOpenGLFunctions& f, FloatingLayerRenderer& renderer, const QSize& 
     f.glClear(GL_COLOR_BUFFER_BIT);
     QMatrix4x4 docToClip;
     docToClip.ortho(0, float(canvas.width()), 0, float(canvas.height()), -1, 1);  // the canvas's row 0 first, as read back
-    renderer.drawFloating(docToClip, quad, 0.0, quality);
+    renderer.drawFloating(docToClip, quad, perspective, quality);
     QImage out(screen, QImage::Format_RGBA8888_Premultiplied);
     f.glPixelStorei(GL_PACK_ALIGNMENT, 4);
     f.glReadPixels(0, 0, screen.width(), screen.height(), GL_RGBA, GL_UNSIGNED_BYTE, out.bits());
@@ -294,5 +294,27 @@ TEST(FloatingTextures, PreviewIsCloseToTheResult) {
             EXPECT_LE(most, q == transform::Interpolation::Bilinear ? std::max(k.most, kLinearLevels) : k.most) << int(q) << " " << k.name;
             EXPECT_LE(mean, k.mean) << int(q) << " " << k.name;
         }
+    renderer.release();
+}
+
+// A dart (a corner pulled in past the diagonal) is drawn without Perspective, as resample carries it: the same at 100 as at 0.
+TEST(FloatingTextures, DartPreviewTakesNoPerspective) {
+    Gl gl;
+    if (!gl.ok)
+        GTEST_SKIP() << "no OpenGL on this platform";
+    const QSize canvas(320, 260);
+    FloatingPreview preview;
+    preview.below = QImage(canvas, QImage::Format_RGBA8888_Premultiplied);
+    preview.below.fill(Qt::transparent);
+    preview.box = preview.sourceRect = QRect(60, 50, 120, 90);
+    preview.source = shadedAndHard(preview.box.size());
+    FloatingLayerRenderer renderer;
+    ASSERT_TRUE(renderer.initialize()) << renderer.log().toStdString();
+    renderer.load(&preview, preview);
+    const QRectF box(preview.box);
+    const transform::Quad dart{{box.topLeft(), box.topRight(), box.bottomRight(), box.topLeft() + QPointF(80, 30)}};
+    for (const transform::Interpolation q :
+         {transform::Interpolation::Nearest, transform::Interpolation::Bilinear, transform::Interpolation::Lanczos3})
+        EXPECT_EQ(drawn(gl.f(), renderer, canvas, dart, q, 1, 1.0), drawn(gl.f(), renderer, canvas, dart, q, 1, 0.0)) << int(q);
     renderer.release();
 }
