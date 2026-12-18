@@ -53,6 +53,25 @@ TEST(Compositor, ClippingLayerOnlyShowsOverItsBase) {
     EXPECT_EQ(out.pixel(50, 10), qRgb(255, 255, 255));
 }
 
+// In a folder, a layer clipped to a base that has no tile somewhere shows nothing there, and where the base has paint shows over
+// it, past an empty layer of the folder and an empty tile of the clipped layer: the buffers made only when a layer has a tile.
+TEST(Compositor, FolderClipsAcrossEmptyTiles) {
+    LayerStack s(QSize(3 * Tile::kSize, Tile::kSize));
+    const LayerId folder = s.insert(s.makeFolder(QStringLiteral("F")), kNoLayer, -1);
+    s.insert(s.makeRaster(QStringLiteral("empty")), folder, -1);
+    LayerNode base = s.makeRaster(QStringLiteral("base"));
+    base.pixels.fill(QRect(0, 0, 2 * Tile::kSize, Tile::kSize), QColor(0, 0, 255));
+    s.insert(std::move(base), folder, -1);
+    LayerNode clip = s.makeRaster(QStringLiteral("clip"));
+    clip.pixels.fill(QRect(Tile::kSize, 0, 2 * Tile::kSize, Tile::kSize), QColor(255, 0, 0));
+    clip.props.clipping = true;
+    s.insert(std::move(clip), folder, -1);
+    const QImage out = render(s);
+    EXPECT_EQ(out.pixel(10, 10), qRgb(0, 0, 255)) << "the base, where the clipped layer has no tile";
+    EXPECT_EQ(out.pixel(Tile::kSize + 10, 10), qRgb(255, 0, 0)) << "the clipped layer over its base";
+    EXPECT_EQ(out.pixel(2 * Tile::kSize + 10, 10), qRgb(255, 255, 255)) << "no base: nothing of the clipped layer";
+}
+
 TEST(Compositor, PassThroughFolderMatchesFlatLayers) {
     LayerStack flat(QSize(8, 8)), folded(QSize(8, 8));
     addFilled(flat, QColor(30, 160, 90));
