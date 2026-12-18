@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstring>
 
 using namespace doodlebold;
 using H = TransformSession::Handle;
@@ -206,10 +207,21 @@ QImage noise(const QSize& size, quint32 seed) {
     return img;
 }
 
+// The preview's `source` where it sits in its box, transparent round it.
+QImage inBox(const FloatingPreview& f) {
+    QImage img(f.box.size(), QImage::Format_RGBA8888_Premultiplied);
+    img.fill(Qt::transparent);
+    const QPoint at = f.sourceRect.topLeft() - f.box.topLeft();
+    for (int y = 0; y < f.source.height(); ++y)
+        std::memcpy(img.scanLine(at.y() + y) + qsizetype(at.x()) * 4, f.source.constScanLine(y), std::size_t(f.source.width()) * 4);
+    return img;
 }
 
-// The lifted pixels' picture and the picture above them are TiledImage::toImage's to the byte, wherever the box falls: across
-// tiles and past missing ones, left of and above the canvas, and past the room a layer keeps off it.
+}
+
+// The lifted pixels' picture, put back in the box it was cut from, and the picture above them are TiledImage::toImage's to the
+// byte, wherever the box falls: across tiles and past missing ones, left of and above the canvas, and past the room a layer keeps
+// off it. The box is cut to the tiles the lifted pixels have.
 TEST(TransformSessionGpuPreview, PicturesMatchToImage) {
     LayerStack layers(kCanvas);
     const LayerId id = layers.insert(layers.makeRaster(layers.nextLayerName()), kNoLayer, -1);
@@ -226,9 +238,25 @@ TEST(TransformSessionGpuPreview, PicturesMatchToImage) {
     for (const QRect& box : {QRect(-50, -30, 300, 160), QRect(13, 7, 5, 3), QRect(64, 64, 64, 64), QRect(250, 150, 80, 90),
                              QRect(-TiledImage::kOffCanvas - 10, 0, 40, 30)}) {
         const FloatingPreview f = buildFloatingPreview(layers, id, rest, part, box, CanvasBackground::fromPaper(Qt::white));
-        EXPECT_EQ(f.source, part.toImage(box)) << box.x() << "," << box.y() << " " << box.width() << "x" << box.height();
+        EXPECT_TRUE(box.contains(f.sourceRect));
+        EXPECT_EQ(inBox(f), part.toImage(box)) << box.x() << "," << box.y() << " " << box.width() << "x" << box.height();
         EXPECT_EQ(f.above, wantedAbove);
     }
+}
+
+// Under a mask that shows a square of a layer filled all over, the lifted pixels' picture is only the tiles round the square.
+TEST(TransformSessionGpuPreview, SourceIsCutToItsTiles) {
+    const QSize canvas(640, 480);
+    Document doc(canvas, Qt::white);
+    ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::red));
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(canvas, QRectF(200, 150, 100, 70), false)));
+    ASSERT_TRUE(doc.addLayerMask(doc.currentLayerId()));  // from the selection
+    doc.setMaskTarget(false);  // the layer's own thumbnail chosen: the layer moves, its linked mask with it
+    auto s = TransformSession::beginMove(doc, doc.currentLayerId(), MarqueeOptions{}).value();
+    const FloatingPreview& f = s->floatingPreview();
+    EXPECT_EQ(f.box, QRect(QPoint(0, 0), canvas));
+    EXPECT_EQ(f.sourceRect, QRect(QPoint(3 * Tile::kSize, 2 * Tile::kSize), QPoint(5 * Tile::kSize - 1, 4 * Tile::kSize - 1)));
+    EXPECT_EQ(f.source.pixelColor(QPoint(250, 180) - f.sourceRect.topLeft()), QColor(Qt::red));
 }
 
 TEST(TransformSessionGpuPreview, BelowKeepsWhatStays) {

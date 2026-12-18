@@ -102,7 +102,11 @@ FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const
         return out;
     const std::vector<std::size_t> place = placeOf(layers.root(), id);
     out.opacity = shownOpacity(layers.root(), place, *layer);
-    out.source = pictureByTileRows(part, box);
+    // Only the rectangle round the tiles the lifted pixels have is made into a picture, and uploaded: under a mask that shows a
+    // 1200 px square of a 3000 px layer, a sixth of the box.
+    const QRect tiles = part.contentBounds(false).intersected(box);
+    out.sourceRect = tiles.isEmpty() ? box : tiles;
+    out.source = pictureByTileRows(part, out.sourceRect);
 
     if (const std::vector<const LayerNode*> later = laterNodes(layers.root(), place); !later.empty()) {
         const TiledImage flat = Compositor::flatten(later, layers.size());
