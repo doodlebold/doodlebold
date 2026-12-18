@@ -53,6 +53,26 @@ bool pastDragDistance(const QPointF& pressWidget, const QPointF& widget) {
     return QLineF(pressWidget, widget).length() >= QApplication::startDragDistance();
 }
 
+// "Move the Outline Only", shared by the Rectangle and the Lasso: on, a drag that would move the selected pixels moves only the
+// selection's outline, while there is a selection to move.
+bool movesOutlineOnly(ToolHost& host) {
+    return host.toolBox()->fixedOptions().marquee.moveOutlineOnly && host.toolDocument()->selection();
+}
+
+// How far a drag of the outline alone has gone, in whole pixels, as the pixels' own move.
+QPoint outlineShiftOf(const QPointF& from, const QPointF& to) {
+    const QPointF d = to - from;
+    return QPoint(int(std::lround(d.x())), int(std::lround(d.y())));
+}
+
+// The selection moved by `shift`, one undo step; the pixels stay.
+void commitOutlineMove(ToolHost& host, const QPoint& shift) {
+    Document* doc = host.toolDocument();
+    if (!shift.isNull() && doc->selection())
+        report(host, doc->setSelection(transform::moveExactly(*doc->selection(), doc->rect(), transform::Turn::None, shift),
+                                       selection::CombineMode::Replace, tr("Move Selection")));
+    host.toolChanged();
+}
 }
 
 QPoint ToolPointer::pixel() const {
@@ -75,7 +95,7 @@ void MarqueeTool::press(const ToolPointer& p) {
     Document* doc = host().toolDocument();
     const MarqueeOptions& options = host().toolBox()->fixedOptions().marquee;
     if (isMoveGesture(p.modifiers) || (options.cutAndMove && isPlain(p.modifiers) && selectedAt(*doc, p.doc))) {
-        if (options.moveOutlineOnly && doc->selection()) {
+        if (movesOutlineOnly(host())) {
             m_state = State::MovingOutline;
             m_outlineFrom = p.doc;
             m_outlineShift = QPoint();
@@ -106,8 +126,7 @@ void MarqueeTool::move(const ToolPointer& p) {
         if (TransformSession* s = host().session())
             s->dragTo(p.doc, p.modifiers);
     } else if (m_state == State::MovingOutline) {
-        const QPointF d = p.doc - m_outlineFrom;  // whole pixels, as the pixels' own move
-        m_outlineShift = QPoint(int(std::lround(d.x())), int(std::lround(d.y())));
+        m_outlineShift = outlineShiftOf(m_outlineFrom, p.doc);
     }
     host().toolChanged();
 }
@@ -123,7 +142,7 @@ void MarqueeTool::release(const ToolPointer& p) {
         return;
     }
     if (state == State::MovingOutline) {
-        moveOutline(std::exchange(m_outlineShift, QPoint()));
+        commitOutlineMove(host(), std::exchange(m_outlineShift, QPoint()));
         return;
     }
     if (state != State::Selecting)
@@ -139,15 +158,6 @@ void MarqueeTool::release(const ToolPointer& p) {
     } else {
         report(host(), doc->setSelection(selection::marquee(doc->size(), m_anchor, corner()), mode));
     }
-    host().toolChanged();
-}
-
-// The selection moved by `shift`, one undo step; the pixels stay.
-void MarqueeTool::moveOutline(const QPoint& shift) {
-    Document* doc = host().toolDocument();
-    if (!shift.isNull() && doc->selection())
-        report(host(), doc->setSelection(transform::moveExactly(*doc->selection(), doc->rect(), transform::Turn::None, shift),
-                                         selection::CombineMode::Replace, tr("Move Selection")));
     host().toolChanged();
 }
 
@@ -240,7 +250,7 @@ void LassoTool::addPoint(const QPointF& docPos, PointerKind kind) {
 
 void LassoTool::press(const ToolPointer& p) {
     // A move whose release never came (another tool took over under the drag) leaves nothing behind, as the Marquee's state.
-    m_moving = false;
+    m_moving = m_movingOutline = false;
     m_movePress.reset();
     if (!m_started && isMoveGesture(p.modifiers)) {
         startMove(p.doc);
@@ -257,6 +267,12 @@ void LassoTool::press(const ToolPointer& p) {
 // A move starts only once a press inside the selection is a drag: a click there begins a Polygonal outline, and a tap selects
 // nothing, as anywhere else.
 void LassoTool::startMove(const QPointF& from) {
+    if (movesOutlineOnly(host())) {
+        m_movingOutline = true;
+        m_outlineFrom = from;
+        m_outlineShift = QPoint();
+        return;
+    }
     if (host().startMoveSession()) {
         host().session()->beginDrag(TransformSession::Handle::Inside, from);
         m_moving = true;
@@ -292,6 +308,8 @@ void LassoTool::move(const ToolPointer& p) {
         // As the Marquee's: the session can go under a drag, and the move then just ends.
         if (TransformSession* s = host().session())
             s->dragTo(p.doc, p.modifiers);
+    } else if (m_movingOutline) {
+        m_outlineShift = outlineShiftOf(m_outlineFrom, p.doc);
     } else if (m_started && m_down && m_freehand) {
         m_dragged = m_dragged || pastDragDistance(m_pressWidget, p.widget);
         addPoint(p.doc, p.sample.kind);
@@ -300,6 +318,11 @@ void LassoTool::move(const ToolPointer& p) {
 }
 
 void LassoTool::release(const ToolPointer& p) {
+    if (m_movingOutline) {
+        m_movingOutline = false;
+        commitOutlineMove(host(), std::exchange(m_outlineShift, QPoint()));
+        return;
+    }
     if (m_moving) {
         m_moving = false;
         if (TransformSession* s = host().session()) {
@@ -352,6 +375,8 @@ bool LassoTool::keyPress(QKeyEvent* e) {
 void LassoTool::cancel() {
     // Idle before the session ends, as the Marquee's: ending it cancels the active tool, this one again.
     const bool moving = std::exchange(m_moving, false);
+    m_movingOutline = false;
+    m_outlineShift = QPoint();
     m_movePress.reset();
     m_started = m_down = m_freehand = false;
     m_path.clear();

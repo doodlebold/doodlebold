@@ -40,7 +40,6 @@ private:
     void followShift(bool held);
     void followPointerShift(const ToolPointer& p);
     QPoint corner() const;
-    void moveOutline(const QPoint& shift);
 
     QPoint m_anchor, m_current;
     QPointF m_pressWidget;
@@ -53,7 +52,7 @@ private:
 };
 
 // A plain press inside the selection that is then dragged moves the selected pixels, always (Ctrl+Shift from anywhere), as the
-// Marquee's "Drag to Move the Selection" does.
+// Marquee's "Drag to Move the Selection" does; with "Move the Outline Only" on (shared with the Marquee) only the outline.
 class LassoTool : public CanvasTool {
 public:
     using CanvasTool::CanvasTool;
@@ -62,10 +61,11 @@ public:
     void release(const ToolPointer& p) override;
     void doubleClick(const ToolPointer& p) override;
     bool keyPress(QKeyEvent* e) override;
-    bool isActive() const override { return m_started || m_movePress || m_moving; }
+    bool isActive() const override { return m_started || m_movePress || m_moving || m_movingOutline; }
     void cancel() override;
     void paintOverlay(QPainter& painter, const QTransform& docToWidget) override;
     bool hidesSelection() const override;
+    QPoint outlineShift() const override { return m_movingOutline ? m_outlineShift : QPoint(); }
     Qt::CursorShape cursor(const QPointF& doc) const override;
 
     const QPolygonF& path() const { return m_path; }
@@ -90,6 +90,9 @@ private:
     Qt::KeyboardModifiers m_mods;
     std::optional<ToolPointer> m_movePress;  // a plain press inside the selection, not yet a drag
     bool m_moving = false;
+    bool m_movingOutline = false;  // a move of the outline alone ("Move the Outline Only")
+    QPointF m_outlineFrom;
+    QPoint m_outlineShift;
 };
 
 class WandTool : public CanvasTool {

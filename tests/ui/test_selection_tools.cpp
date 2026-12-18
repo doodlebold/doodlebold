@@ -350,6 +350,30 @@ TEST_F(SelectionToolsTest, QualitiesNameTheirMethod) {
     }
 }
 
+// "Move the Outline Only" is one setting on both the Rectangle's and the Lasso's pages: ticked on either, it's ticked on both.
+TEST_F(SelectionToolsTest, OutlineOnlyBoxesStayInStep) {
+    ToolBox tools;
+    ToolPanel panel(&tools);
+    panel.resize(320, 760);
+    panel.show();
+    FixedToolPanels* fp = panel.fixedPanels();
+    const auto box = [fp](const char* name) { return fp->findChild<QAbstractButton*>(QString::fromLatin1(name)); };
+    QAbstractButton* rectangle = box("moveOutlineOnlyCheck");
+    QAbstractButton* lasso = box("lassoMoveOutlineOnlyCheck");
+    ASSERT_NE(lasso, nullptr);
+    tools.setFixedTool(FixedTool::Lasso);
+    EXPECT_FALSE(lasso->isChecked()) << "off by default";
+    EXPECT_GT(lasso->y(), box("lassoAntialiasCheck")->y()) << "under the Lasso's first check box";
+    tools.setFixedTool(FixedTool::Marquee);
+    rectangle->click();
+    EXPECT_TRUE(tools.fixedOptions().marquee.moveOutlineOnly);
+    EXPECT_TRUE(lasso->isChecked());
+    tools.setFixedTool(FixedTool::Lasso);
+    lasso->click();
+    EXPECT_FALSE(tools.fixedOptions().marquee.moveOutlineOnly);
+    EXPECT_FALSE(rectangle->isChecked());
+}
+
 TEST_F(SelectionToolsTest, SelectionPensAreTrayTools) {
     ToolBox tools;
     ToolPanel panel(&tools);
@@ -1159,6 +1183,42 @@ TEST_F(CanvasToolsTest, OutlineOnlyMovesTheOutline) {
     EXPECT_EQ(r.content(), old) << "the pixels stay";
     ASSERT_TRUE(r.doc.undo());
     EXPECT_EQ(r.doc.selection()->bounds(true), old);
+}
+
+// The Lasso shares the option: its drag inside the selection moves the outline alone, shown the whole drag; Esc drops a drag,
+// and Ctrl+Shift moves the outline from anywhere.
+TEST_F(CanvasToolsTest, LassoOutlineOnlyMovesTheOutline) {
+    const QRect old(60, 40, 40, 40);
+    r.paint(old, Qt::red);
+    ASSERT_TRUE(r.doc.setSelection(selection::marquee(r.doc.size(), old.topLeft(), old.bottomRight())));
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.moveOutlineOnly = true;
+    r.tools.setFixedOptions(o);
+    r.use(FixedTool::Lasso);
+    const int steps = r.steps();
+    r.press({70.5, 50.5});
+    r.move({85.5, 60.5});
+    r.move({100.5, 70.5});
+    EXPECT_EQ(r.canvas.transformSession(), nullptr) << "no pixels lifted";
+    EXPECT_TRUE(r.canvas.showsSelection());
+    const QImage ants = antsOf(r.canvas);
+    EXPECT_TRUE(antsAcross(ants, 285, 400, 425)) << "drawn where it's dragged";
+    EXPECT_FALSE(antsAcross(ants, 265, 365, 385)) << "not where it was";
+    r.release({100.5, 70.5});
+    EXPECT_EQ(r.steps(), steps + 1);
+    ASSERT_TRUE(r.doc.selection());
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(30, 20));
+    EXPECT_EQ(r.content(), old) << "the pixels stay";
+
+    r.press({105.5, 65.5});
+    r.move({125.5, 65.5});
+    r.key(Qt::Key_Escape);
+    r.release({125.5, 65.5});
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(30, 20)) << "Esc drops it";
+
+    r.drag({20.5, 130.5}, {10.5, 125.5}, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(20, 15));
+    EXPECT_EQ(r.content(), old);
 }
 
 // Ctrl+Shift moves the outline too, from anywhere; Esc drops the drag.

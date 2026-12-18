@@ -64,6 +64,7 @@ private:
     QComboBox* m_resample[3] = {nullptr, nullptr, nullptr};
     QButtonGroup* m_lassoModes = nullptr;
     QCheckBox* m_lassoAa = nullptr;
+    QCheckBox* m_lassoOutlineOnly = nullptr;
     QButtonGroup* m_wandModes = nullptr;
     QWidget* m_transparencyRow = nullptr;
     QWidget* m_thresholdRow = nullptr;

@@ -364,11 +364,19 @@ QWidget* FixedToolPanels::buildLasso() {
     m_lassoAa->setObjectName(QStringLiteral("lassoAntialiasCheck"));
     control_tips::set({m_lassoAa}, m_lassoAa->text(), smoothEdgeTip());
     root->addWidget(m_lassoAa);
+    // The Rectangle's option, shared: ticked on either page, it's ticked on both.
+    m_lassoOutlineOnly = new QCheckBox(tr("Move the Outline Only"), page);
+    m_lassoOutlineOnly->setObjectName(QStringLiteral("lassoMoveOutlineOnlyCheck"));
+    control_tips::set({m_lassoOutlineOnly}, m_lassoOutlineOnly->text(),
+                      tr("Dragging inside the selection moves its outline; the pixels stay where they are."));
+    root->addWidget(m_lassoOutlineOnly);
     root->addStretch(1);
 
     connect(m_lassoModes, &QButtonGroup::idClicked, this,
             [this](int id) { edit([id](FixedToolOptions& o) { o.lasso.mode = LassoMode(id); }); });
     connect(m_lassoAa, &QCheckBox::toggled, this, [this](bool on) { edit([on](FixedToolOptions& o) { o.lasso.antialias = on; }); });
+    connect(m_lassoOutlineOnly, &QCheckBox::toggled, this,
+            [this](bool on) { edit([on](FixedToolOptions& o) { o.marquee.moveOutlineOnly = on; }); });
     return page;
 }
 
@@ -558,6 +566,7 @@ void FixedToolPanels::sync() {
     if (QAbstractButton* b = m_lassoModes->button(int(o.lasso.mode)))
         b->setChecked(true);
     m_lassoAa->setChecked(o.lasso.antialias);
+    m_lassoOutlineOnly->setChecked(o.marquee.moveOutlineOnly);
 
     if (QAbstractButton* b = m_wandModes->button(int(o.wand.mode)))
         b->setChecked(true);
