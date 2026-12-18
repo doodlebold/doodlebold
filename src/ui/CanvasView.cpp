@@ -2201,6 +2201,10 @@ bool CanvasView::startMoveSession() {
         emit message(made.error() == EditError::NoChange ? tr("There is nothing to move on this layer.") : describe(made.error()));
         return false;
     }
+    if (made.value()->liftsNoPixels()) {
+        emit message(tr("There are no pixels in the selection to move"));
+        return false;
+    }
     startSession(made.value());
     toolChanged();
     return true;

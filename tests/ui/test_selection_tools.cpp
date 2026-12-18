@@ -1061,6 +1061,46 @@ TEST_F(CanvasToolsTest, OutlineOnlyCtrlShiftAndEsc) {
     EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(10, 5));
 }
 
+// "There should be a message saying 'There are no pixels in the selection to move'": a selection over none of the layer's pixels
+// moves nothing, with the Rectangle, the Lasso and the Move tool alike. The selection is in the same tile as the paint, so only
+// the pixels themselves tell. With "Move the Outline Only" on, the outline moves as usual, with no message.
+TEST_F(CanvasToolsTest, NoPixelsToMoveSaysSo) {
+    const QRect paint(60, 40, 30, 30);
+    r.paint(paint, Qt::red);
+    const QRect empty(100, 40, 20, 20);
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.cutAndMove = true;
+    r.tools.setFixedOptions(o);
+    for (const FixedTool tool : {FixedTool::Marquee, FixedTool::Lasso, FixedTool::Move}) {
+        SCOPED_TRACE(fixedToolKey(tool).toStdString());
+        (void)r.doc.setSelection(selection::marquee(r.doc.size(), empty.topLeft(), empty.bottomRight()));  // NoChange after the first
+        ASSERT_EQ(r.doc.selection()->bounds(true), empty);
+        r.use(tool);
+        QStringList said;
+        const QMetaObject::Connection heard =
+            QObject::connect(&r.canvas, &CanvasView::message, [&said](const QString& text) { said << text; });
+        const int steps = r.steps();
+        r.press({105.5, 45.5});
+        for (int i = 1; i <= 4; ++i)
+            r.move(QPointF(105.5, 45.5) + QPointF(5, 5) * i);
+        EXPECT_EQ(r.canvas.transformSession(), nullptr);
+        r.release({125.5, 65.5});
+        QObject::disconnect(heard);
+        EXPECT_EQ(said, QStringList{QStringLiteral("There are no pixels in the selection to move")});
+        EXPECT_EQ(r.steps(), steps);
+        EXPECT_EQ(r.doc.selection()->bounds(true), empty) << "the selection stays";
+        EXPECT_EQ(r.content(), paint);
+    }
+
+    o.marquee.moveOutlineOnly = true;
+    r.tools.setFixedOptions(o);
+    r.use(FixedTool::Marquee);
+    SignalCounter messages(&r.canvas, &CanvasView::message);
+    r.drag({105.5, 45.5}, {125.5, 65.5});
+    EXPECT_EQ(messages.count(), 0);
+    EXPECT_EQ(r.doc.selection()->bounds(true), empty.translated(20, 20));
+}
+
 // A plain Rectangle drag hides the old selection from its press; the document keeps it until the release, so Esc brings it back,
 // and the new one is one undo step, as before.
 TEST_F(CanvasToolsTest, NewMarqueeHidesTheOld) {
