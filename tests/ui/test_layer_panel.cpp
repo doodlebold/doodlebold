@@ -10,6 +10,7 @@
 #include "ScreenshotSupport.h"
 
 #include <algorithm>
+#include <cmath>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -2388,6 +2389,87 @@ TEST(LayerPanel, MaskFrameStaysInItsSquare) {
         EXPECT_EQ(framed.pixel(square.left() + width, middle), unframed.pixel(square.left() + width, middle))
             << "and no thicker";
     }
+}
+
+namespace {
+
+// Screen scales that put a row's squares part way across device pixels, as a desktop at 125 % does, and 1 for whole ones.
+constexpr qreal kScreenScales[] = {1.0, 1.25, 1.5, 1.75};
+// How far the list is drawn from the picture's corner, in logical px: 0 to 3 moves the squares through every part-pixel phase the
+// scales above have.
+constexpr int kLastPhaseOffset = 3;
+
+// The view drawn as a screen at `scale` would draw it, `offset` logical px in from the picture's corner.
+QImage shotAtScale(QWidget* viewport, qreal scale, int offset) {
+    const QSize logical = viewport->size() + QSize(offset, offset);
+    QImage shot((QSizeF(logical) * scale).toSize(), QImage::Format_ARGB32_Premultiplied);
+    shot.setDevicePixelRatio(scale);
+    shot.fill(Qt::transparent);
+    viewport->render(&shot, QPoint(offset, offset));
+    return shot;
+}
+
+// The device pixels that differ between two pictures of the same size.
+QRect differing(const QImage& a, const QImage& b) {
+    QRect out;
+    for (int y = 0; y < a.height(); ++y)
+        for (int x = 0; x < a.width(); ++x)
+            out |= a.pixel(x, y) != b.pixel(x, y) ? QRect(x, y, 1, 1) : QRect();
+    return out;
+}
+
+}
+
+// "There is a small visual artifact on the right side of the square, you can see some white bleeding through the mask on the
+// preview": on a screen scaled part way (125 %), the mask's picture reached a device pixel the red frame only partly covers. The mask
+// shows only inside the frame, at any scale and wherever the row falls on the device pixels, corners too. The frame is a whole number
+// of device pixels wide (2 px rounded half up: 3 at 125 %), every one of them wholly red, with no part-covered pixel inside it.
+TEST(LayerPanel, MaskShowsOnlyInsideItsFrame) {
+    test::applyTheme();
+    Document doc{QSize(64, 64), Qt::white};
+    const LayerId layer = doc.addLayer().value();
+    Sample::must(doc.addLayerMask(layer));
+    ASSERT_TRUE(doc.maskTarget());
+    NestedPanel list(doc);
+    ASSERT_TRUE(list.view && list.model);
+    list.shot();  // nothing hovered
+    QWidget* viewport = list.viewport();
+    const auto shots = [&] {
+        wait(LayerTreeModel::kThumbDelayMs * 3);  // the thumbnail redrawn
+        std::vector<QImage> out;
+        for (const qreal scale : kScreenScales)
+            for (int offset = 0; offset <= kLastPhaseOffset; ++offset)
+                out.push_back(shotAtScale(viewport, scale, offset));
+        return out;
+    };
+    Sample::must(doc.fillLayer(layer, Qt::black));  // on the mask, its target
+    const std::vector<QImage> black = shots();
+    Sample::must(doc.fillLayer(layer, Qt::white));
+    const std::vector<QImage> white = shots();
+    doc.setMaskTarget(false);
+    const std::vector<QImage> unframed = shots();
+    std::size_t i = 0;
+    for (const qreal scale : kScreenScales)
+        for (int offset = 0; offset <= kLastPhaseOffset; ++offset, ++i) {
+            SCOPED_TRACE(testing::Message() << "scale " << scale << ", offset " << offset);
+            const QRect frame = differing(white[i], unframed[i]), shown = differing(white[i], black[i]);
+            ASSERT_FALSE(frame.isEmpty());
+            ASSERT_FALSE(shown.isEmpty());
+            const int width = static_cast<int>(std::round(Theme::kBorderStrong * scale));  // the frame, in device pixels
+            const QRect inside = frame.adjusted(width, width, -width, -width);
+            EXPECT_TRUE(inside.contains(shown))
+                << "the mask shows at " << shown.x() << "," << shown.y() << " " << shown.width() << " x " << shown.height()
+                << ", the frame covers " << frame.x() << "," << frame.y() << " " << frame.width() << " x " << frame.height();
+            int partFrame = 0, ringNotFrame = 0;
+            for (int y = frame.top(); y <= frame.bottom(); ++y)
+                for (int x = frame.left(); x <= frame.right(); ++x) {
+                    const bool onFrame = white[i].pixel(x, y) != unframed[i].pixel(x, y);
+                    partFrame += inside.contains(x, y) && onFrame;
+                    ringNotFrame += !inside.contains(x, y) && white[i].pixel(x, y) != Theme::kMaskFrame;
+                }
+            EXPECT_EQ(partFrame, 0) << "pixels inside the frame that it partly covers";
+            EXPECT_EQ(ringNotFrame, 0) << "pixels of the frame's " << width << " device px that aren't wholly its red";
+        }
 }
 
 // With the thumbnail 4 px further left (MaskSwitchesAreCheckBoxes), a folder's arrow still stands clear of its check boxes and of its
