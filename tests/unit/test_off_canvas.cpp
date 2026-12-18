@@ -10,6 +10,9 @@
 
 #include <QBuffer>
 
+#include <algorithm>
+#include <string_view>
+
 #include <gtest/gtest.h>
 
 using namespace doodlebold;
@@ -209,4 +212,196 @@ TEST(OffCanvas, ADoodleFileAndAPsdKeepIt) {
     const auto opened = PsdFormat().read(psd);
     ASSERT_TRUE(opened.ok()) << qPrintable(opened.error().describe());
     EXPECT_EQ(opened.value().content.state.layers.root().children.front().pixels.contentBounds(true), bounds);
+}
+
+// A layer mask's part past the canvas stays in a .doodle file; a PSD gets the canvas's part, which is what it reads back.
+TEST(OffCanvas, PsdGetsMaskOnCanvas) {
+    Document doc(kCanvas, Qt::white);
+    const LayerId layer = doc.currentLayerId();
+    ASSERT_TRUE(doc.fillLayer(layer, kInk).ok());
+    ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(0, 0), QPoint(49, 49))).ok());
+    ASSERT_TRUE(doc.addLayerMask(layer).ok());
+    ASSERT_TRUE(doc.moveLayerExactly(layer, transform::Turn::None, QPoint(-30, 0)).ok());  // the mask alone, its target
+    const SelectionMask mask = *doc.layer(layer)->mask;
+    ASSERT_TRUE(mask.holdsOffCanvas());
+
+    QBuffer psd;
+    psd.open(QIODevice::ReadWrite);
+    ASSERT_TRUE(PsdFormat().write(doc.content(), psd, {}).ok());
+    psd.seek(0);
+    const auto opened = PsdFormat().read(psd);
+    ASSERT_TRUE(opened.ok()) << qPrintable(opened.error().describe());
+    const LayerNode& back = opened.value().content.state.layers.root().children.front();
+    ASSERT_TRUE(back.mask);
+    EXPECT_EQ(*back.mask, mask.onCanvas());
+}
+
+namespace {
+
+// A stroke moved past the canvas's left edge with no mask, and what the canvas shows when it is brought back without one.
+struct PaintPast {
+    Document doc{kCanvas, Qt::white};
+    LayerId layer = kNoLayer;
+    QImage back;  // the canvas with the stroke brought back, no mask
+
+    PaintPast() {
+        layer = doc.currentLayerId();
+        paintAndMoveLeft(doc, layer, 75, kShift);
+        EXPECT_TRUE(doc.moveLayerExactly(layer, transform::Turn::None, QPoint(kShift, 0)).ok());
+        back = doc.projection();
+        EXPECT_TRUE(doc.undo());
+    }
+    void bringBack() { EXPECT_TRUE(doc.moveLayerExactly(layer, transform::Turn::None, QPoint(kShift, 0)).ok()); }
+};
+
+constexpr QPoint kOnceOffCanvas(40, 75);  // on the stroke, which lay past the canvas before it was brought back
+
+}
+
+// New Layer Mask shows all the layer's paint, past the canvas too; made from a selection, which ends at the canvas, it hides there.
+TEST(OffCanvas, NewMaskShowsPaintPast) {
+    PaintPast all;
+    ASSERT_TRUE(all.doc.addLayerMask(all.layer).ok());
+    all.doc.setMaskTarget(false);
+    all.bringBack();
+    EXPECT_EQ(all.doc.projection(), all.back) << "the paint past the canvas shows when brought back";
+
+    PaintPast selected;
+    ASSERT_TRUE(selected.doc.setSelection(selection::all(kCanvas)).ok());
+    ASSERT_TRUE(selected.doc.addLayerMask(selected.layer).ok());
+    selected.doc.setMaskTarget(false);
+    selected.bringBack();
+    EXPECT_EQ(selected.doc.projection().pixelColor(kOnceOffCanvas), QColor(Qt::white)) << "past the selection it hides";
+}
+
+// A pasted mask shows the layer's paint past the canvas, unless it brings values of its own there.
+TEST(OffCanvas, PastedMaskShowsPaintPast) {
+    PaintPast p;
+    const SelectionMask onCanvasOnly = [] {
+        SelectionMask m = selection::all(kCanvas);
+        m.keepOffCanvas();
+        return m;
+    }();
+    ASSERT_TRUE(p.doc.pasteLayerMask(p.layer, onCanvasOnly).ok());
+    p.doc.setMaskTarget(false);
+    p.bringBack();
+    EXPECT_EQ(p.doc.projection(), p.back);
+
+    PaintPast own;
+    SelectionMask hidesPast = onCanvasOnly;
+    hidesPast.fillRect(QRect(-1000, 0, 1, 1), SelectionMask::kOne);  // a value of its own past the canvas, far from the paint
+    hidesPast.squeeze();
+    ASSERT_TRUE(hidesPast.holdsOffCanvas());
+    ASSERT_TRUE(own.doc.pasteLayerMask(own.layer, hidesPast).ok());
+    own.doc.setMaskTarget(false);
+    own.bringBack();
+    EXPECT_EQ(own.doc.projection().pixelColor(kOnceOffCanvas), QColor(Qt::white)) << "the pasted mask's own values say hidden";
+}
+
+// A file from before masks kept their part past the canvas: each mask shows its layer's paint there, as it showed then.
+TEST(OffCanvas, OlderFileMaskShowsPaintPast) {
+    PaintPast p;
+    ASSERT_TRUE(p.doc.addLayerMask(p.layer).ok());
+    ASSERT_TRUE(p.doc.clearLayer(p.layer).ok());  // the mask forgets what it showed past the canvas
+    ASSERT_TRUE(p.doc.fillLayer(p.layer, Qt::white).ok());  // and shows all the canvas: as an earlier build wrote it
+    ASSERT_FALSE(p.doc.layer(p.layer)->mask->holdsOffCanvas());
+
+    QBuffer file;
+    file.open(QIODevice::ReadWrite);
+    ASSERT_TRUE(DoodleFormat().write(p.doc.content(), file, {}).ok());
+    QByteArray bytes = file.data();
+    EXPECT_EQ(quint8(bytes[8]), DoodleFormat::kOffCanvasMaskVersion) << "the layer paints past the canvas";
+    bytes[8] = static_cast<char>(DoodleFormat::kVersion);  // the same canvas as an earlier build wrote it
+    QBuffer older(&bytes);
+    older.open(QIODevice::ReadOnly);
+    auto loaded = DoodleFormat().read(older);
+    ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    Document opened(std::move(loaded.value().content));
+    ASSERT_TRUE(opened.moveLayerExactly(p.layer, transform::Turn::None, QPoint(kShift, 0)).ok());
+    EXPECT_EQ(opened.projection(), p.back) << "as an earlier build showed it";
+
+    file.seek(0);
+    auto asWritten = DoodleFormat().read(file);
+    ASSERT_TRUE(asWritten.ok());
+    Document kept(std::move(asWritten.value().content));
+    ASSERT_TRUE(kept.moveLayerExactly(p.layer, transform::Turn::None, QPoint(kShift, 0)).ok());
+    EXPECT_EQ(kept.projection().pixelColor(kOnceOffCanvas), QColor(Qt::white)) << "in this version the mask hides past the canvas";
+}
+
+namespace {
+
+const QRect kTallBlob(20, 10, 40, 130);  // on the canvas, from near its top to near its bottom
+constexpr int kPastLeft = -1;            // the tile column just past the canvas's left edge
+constexpr int kPatchRow = 1;             // a short patch there, a tile high, beside the blob's middle
+
+// A layer painting a tall blob on the canvas and a short patch past its left edge.
+LayerId blobAndPatch(Document& doc) {
+    const LayerId id = doc.currentLayerId();
+    TiledImage* pixels = doc.paintTarget(id).value();
+    pixels->fill(kTallBlob, kInk);
+    std::ranges::fill(pixels->writableTile(kPastLeft, kPatchRow)->px, kChannelOne);
+    doc.notifyPixelsChanged(id, kTallBlob | TiledImage::tileRect(kPastLeft, kPatchRow));
+    return id;
+}
+
+// The canvas saved as an earlier build would have written it (version 10, no mask past the canvas), and opened.
+std::unique_ptr<Document> asOlderFile(const Document& doc) {
+    QBuffer file;
+    file.open(QIODevice::ReadWrite);
+    EXPECT_TRUE(DoodleFormat().write(doc.content(), file, {}).ok());
+    QByteArray bytes = file.data();
+    bytes[8] = static_cast<char>(DoodleFormat::kVersion);
+    QBuffer older(&bytes);
+    older.open(QIODevice::ReadOnly);
+    auto loaded = DoodleFormat().read(older);
+    EXPECT_TRUE(loaded.ok());
+    return std::make_unique<Document>(std::move(loaded.value().content));
+}
+
+}
+
+// However a mask comes into being, it shows past the canvas over all the layer's painted box: moved with the layer, the box's
+// strips above and below the patch past the edge come onto the canvas shown, as the mask beside them on the canvas is.
+TEST(OffCanvas, PaintedBoxShowsPastCanvas) {
+    for (const char* origin : {"New Layer Mask", "Paste Layer Mask", "an older file"}) {
+        SCOPED_TRACE(origin);
+        auto doc = std::make_unique<Document>(kCanvas, Qt::white);
+        const LayerId id = blobAndPatch(*doc);
+        if (origin == std::string_view("Paste Layer Mask")) {
+            SelectionMask shown = selection::all(kCanvas);
+            shown.keepOffCanvas();
+            ASSERT_TRUE(doc->pasteLayerMask(id, shown).ok());
+        } else {
+            ASSERT_TRUE(doc->addLayerMask(id).ok());
+        }
+        if (origin == std::string_view("an older file")) {
+            ASSERT_TRUE(doc->clearLayer(id).ok());  // nothing past the canvas
+            ASSERT_TRUE(doc->fillLayer(id, Qt::white).ok());
+            doc = asOlderFile(*doc);
+        }
+        doc->setMaskTarget(false);
+        ASSERT_TRUE(doc->moveLayerExactly(id, transform::Turn::None, QPoint(Tile::kSize, 0)).ok());
+        const SelectionMask& mask = *doc->layer(id)->mask;
+        EXPECT_EQ(mask.at(10, kTallBlob.top() + 5), SelectionMask::kOne) << "above the patch";
+        EXPECT_EQ(mask.at(10, Tile::kSize + 5), SelectionMask::kOne) << "the patch";
+        EXPECT_EQ(mask.onCanvas(), selection::all(kCanvas)) << "the whole canvas shows";
+    }
+}
+
+// Paint added on the canvas after a mask was made widens the layer's box; past the canvas the mask never reached that far, so the
+// part of the box there comes onto the canvas hidden. (Before masks kept their part past the canvas, the mask there stayed shown.)
+TEST(OffCanvas, PaintAddedLaterMovesHiddenIn) {
+    Document doc(kCanvas, Qt::white);
+    const LayerId id = doc.currentLayerId();
+    TiledImage* pixels = doc.paintTarget(id).value();
+    std::ranges::fill(pixels->writableTile(kPastLeft, kPatchRow)->px, kChannelOne);
+    doc.notifyPixelsChanged(id, TiledImage::tileRect(kPastLeft, kPatchRow));
+    ASSERT_TRUE(doc.addLayerMask(id).ok());
+    doc.setMaskTarget(false);
+    const QRect later(100, 0, 10, 10);  // above the patch's rows
+    doc.paintTarget(id).value()->fill(later, kInk);
+    doc.notifyPixelsChanged(id, later);
+    ASSERT_TRUE(doc.moveLayerExactly(id, transform::Turn::None, QPoint(Tile::kSize, 0)).ok());
+    EXPECT_EQ(doc.layer(id)->mask->at(10, 5), 0) << "the strip past the canvas the mask never covered";
+    EXPECT_EQ(doc.layer(id)->mask->at(10, Tile::kSize + 5), SelectionMask::kOne) << "the patch it did";
 }

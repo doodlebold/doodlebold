@@ -31,15 +31,21 @@ void paintAnts(QPainter& painter, const QPainterPath& path, int phase) {
     painter.restore();
 }
 
-void SelectionOverlay::paint(QPainter& painter, const QTransform& docToWidget, int phase, const SelectionMask* mask) {
+void SelectionOverlay::paint(QPainter& painter, const QTransform& docToWidget, int phase, const SelectionMask* mask, const Carry& carry) {
     if (m_dirty) {
         m_outline = mask ? selection::outline(*mask) : QPainterPath();
         m_dirty = false;
     }
     if (!mask)
         return;
+    QPainterPath shown = m_outline;
+    if (carry)
+        for (int i = 0; i < shown.elementCount(); ++i) {
+            const QPointF to = carry(shown.elementAt(i));
+            shown.setElementPositionAt(i, to.x(), to.y());
+        }
     // Cosmetic pens stay one pixel wide under the view transform; the path is mapped so dashes are measured on screen.
-    paintAnts(painter, docToWidget.map(m_outline), phase);
+    paintAnts(painter, docToWidget.map(shown), phase);
 }
 
 void SelectionTint::reset(const QRect& document) {

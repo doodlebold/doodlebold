@@ -8,24 +8,29 @@
 #include "ui/SelectionGrowDialog.h"
 #include "ui/panels/FixedToolPanels.h"
 #include "ui/panels/LayerPanel.h"
+#include "ui/panels/LayerTreeModel.h"
 #include "ui/panels/ToolPanel.h"
 #include "ScreenshotSupport.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QFile>
 #include <QGuiApplication>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QKeyEvent>
 #include <QThread>
 #include <QTreeView>
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <memory>
 
 using namespace doodlebold;
@@ -288,7 +293,7 @@ TEST_F(SelectionMenuTest, TransformStartsInMarquee) {
     EXPECT_FALSE(ok->isEnabled());
     EXPECT_EQ(steps(), base + 1);
     EXPECT_EQ(doc()->undoStack()->undoText(), QStringLiteral("Transform Layer"));
-    EXPECT_EQ(content(), QRect(100, 60, 80, 80));
+    EXPECT_EQ(content(), QRect(100, 60, 80, 80).adjusted(-3, -3, 3, 3)) << "with the default Final quality's soft edge (Bicubic)";
 }
 
 TEST_F(SelectionMenuTest, CancelAndModeButtons) {
@@ -308,6 +313,55 @@ TEST_F(SelectionMenuTest, CancelAndModeButtons) {
     EXPECT_FALSE(canvas()->hasTransform());
     EXPECT_EQ(steps(), base);
     EXPECT_EQ(content(), QRect(100, 60, 40, 40));
+}
+
+// "The freeform, resize, deform and rotate options should be deselected by default ... If the user cancels or stops the
+// selection, deselect whatever option was selected." A mode button is checked while its transform is open, and only then.
+TEST_F(SelectionMenuTest, ModesCheckedOnlyWhileOpen) {
+    const auto key = [this](int k) {
+        QKeyEvent e(QEvent::KeyPress, k, Qt::NoModifier);
+        QCoreApplication::sendEvent(canvas(), &e);
+    };
+    const auto checked = [this]() -> QString {
+        for (const char* name : {"mode_freeform", "mode_resize", "mode_deform", "mode_rotate"})
+            if (find<QAbstractButton>(name)->isChecked())
+                return QString::fromLatin1(name);
+        return {};
+    };
+    window->tools()->setFixedTool(FixedTool::Marquee);
+    EXPECT_EQ(checked(), QString()) << "none at the start";
+    find<QAbstractButton>("mode_deform")->click();
+    EXPECT_EQ(checked(), QString()) << "nothing to transform: the click is refused and unchecks again";
+    EXPECT_FALSE(canvas()->hasTransform());
+
+    paint(QRect(100, 60, 40, 40), Qt::red);
+    const struct {
+        const char* mode;
+        std::function<void()> stop;
+        const char* how;
+    } ends[] = {{"mode_deform", [this] { find<QPushButton>("transformOk")->click(); }, "OK"},
+                {"mode_rotate", [this] { find<QPushButton>("transformCancel")->click(); }, "Cancel"},
+                {"mode_freeform", [&key] { key(Qt::Key_Escape); }, "Escape"},
+                {"mode_resize", [&key] { key(Qt::Key_Return); }, "Enter"},
+                {"mode_deform", [this] { trigger("selection.deselect"); }, "deselecting"}};
+    for (const auto& end : ends) {
+        SCOPED_TRACE(end.how);
+        if (!doc()->selection())
+            select(QRect(100, 60, 20, 20));  // deselecting needs one to take away
+        find<QAbstractButton>(end.mode)->click();
+        ASSERT_TRUE(canvas()->hasTransform());
+        EXPECT_EQ(checked(), QString::fromLatin1(end.mode));
+        end.stop();
+        EXPECT_FALSE(canvas()->hasTransform());
+        EXPECT_EQ(checked(), QString());
+    }
+
+    trigger("layer.transform");  // Ctrl+T: the saved mode, the one last clicked
+    ASSERT_TRUE(canvas()->hasTransform());
+    EXPECT_EQ(checked(), QStringLiteral("mode_deform"));
+    find<QAbstractButton>("mode_rotate")->click();
+    EXPECT_EQ(checked(), QStringLiteral("mode_rotate")) << "another mode, the same transform";
+    EXPECT_EQ(canvas()->transformSession()->mode(), TransformMode::Rotate);
 }
 
 TEST_F(SelectionMenuTest, FlipRotateActOnSelection) {
@@ -337,7 +391,7 @@ TEST_F(SelectionMenuTest, TurnsApplyTransformFirst) {
     find<QPushButton>("reverseHorizontal")->click();
     EXPECT_FALSE(canvas()->hasTransform());
     EXPECT_EQ(steps(), base + 2);
-    EXPECT_EQ(content(), QRect(100, 60, 80, 80));
+    EXPECT_EQ(content(), QRect(100, 60, 80, 80).adjusted(-3, -3, 3, 3)) << "with the default Final quality's soft edge (Bicubic)";
 }
 
 TEST(LayerThumbnailSelection, ModifiersCombine) {
@@ -445,4 +499,108 @@ TEST_F(SelectionMenuTest, ScreenshotOfTheWindowWithASelection) {
     settle();
     EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(canvas()->grabFramebuffer()), QStringLiteral("canvas_transform_handles")));
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("main_window_transform")));
+}
+
+namespace {
+
+// Gives the layer a mask that hides a square, the mask left as the editing target.
+void maskWithHole(Document& doc, LayerId id) {
+    ASSERT_TRUE(doc.addLayerMask(id));
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(10, 10, 20, 20), false)));
+    ASSERT_TRUE(doc.clearLayer(id));
+    ASSERT_TRUE(doc.deselect());
+}
+
+}
+
+// Copy Layer Mask is greyed on a layer without a mask, Paste Layer Mask until a mask has been copied, which is then kept.
+TEST_F(SelectionMenuTest, MaskEntriesGreyedUntilUsable) {
+    EXPECT_FALSE(action("layer.copyMask")->isEnabled());
+    EXPECT_FALSE(action("layer.pasteMask")->isEnabled());
+    ASSERT_TRUE(doc()->addLayerMask(doc()->currentLayerId()));
+    EXPECT_TRUE(action("layer.copyMask")->isEnabled());
+    EXPECT_FALSE(action("layer.pasteMask")->isEnabled());
+    trigger("layer.copyMask");
+    EXPECT_TRUE(action("layer.pasteMask")->isEnabled());
+    ASSERT_TRUE(doc()->addLayer());
+    EXPECT_FALSE(action("layer.copyMask")->isEnabled()) << "the new layer has no mask";
+    EXPECT_TRUE(action("layer.pasteMask")->isEnabled()) << "the copied mask is kept";
+}
+
+// Paste Layer Mask gives the copied mask to the current layer, replacing its own, as one undo step.
+TEST_F(SelectionMenuTest, PasteMaskReplacesMask) {
+    const LayerId first = doc()->currentLayerId();
+    maskWithHole(*doc(), first);
+    trigger("layer.copyMask");
+    const LayerId second = doc()->addLayer().value();
+    ASSERT_TRUE(doc()->addLayerMask(second));
+    const int layers = doc()->layers().layerCount(), base = steps();
+    trigger("layer.pasteMask");
+    EXPECT_EQ(steps(), base + 1);
+    EXPECT_EQ(doc()->layers().layerCount(), layers);
+    EXPECT_EQ(*doc()->layer(second)->mask, *doc()->layer(first)->mask);
+}
+
+// With a mask as the target, Edit › Copy copies the whole mask without a selection, and Edit › Paste then pastes it onto the
+// current layer: no new layer is made.
+TEST_F(SelectionMenuTest, CopyOnMaskTargetCopiesMask) {
+    const LayerId first = doc()->currentLayerId();
+    maskWithHole(*doc(), first);
+    ASSERT_TRUE(doc()->maskTarget());
+    EXPECT_TRUE(action("edit.copy")->isEnabled()) << "the whole mask, so no selection is needed";
+    trigger("edit.copy");
+    EXPECT_TRUE(action("layer.pasteMask")->isEnabled());
+    const LayerId second = doc()->addLayer().value();
+    const int layers = doc()->layers().layerCount();
+    EXPECT_TRUE(action("edit.paste")->isEnabled());
+    trigger("edit.paste");
+    EXPECT_EQ(doc()->layers().layerCount(), layers) << "a mask, not a new layer";
+    ASSERT_TRUE(doc()->layer(second)->mask);
+    EXPECT_EQ(*doc()->layer(second)->mask, *doc()->layer(first)->mask);
+}
+
+// The latest copy decides what Edit › Paste pastes: pixels copied after a mask, here or in another program, paste as pixels.
+TEST_F(SelectionMenuTest, PixelsCopiedAfterMaskPaste) {
+    maskWithHole(*doc(), doc()->currentLayerId());
+    trigger("edit.copy");
+    const LayerId pixels = doc()->addLayer().value();
+    paint(QRect(100, 60, 20, 20), Qt::red);
+    select(QRect(100, 60, 20, 20));
+    trigger("edit.copy");
+    int layers = doc()->layers().layerCount();
+    trigger("edit.paste");
+    EXPECT_EQ(doc()->layers().layerCount(), layers + 1) << "the pixels, as a new layer";
+    EXPECT_FALSE(doc()->layer(pixels)->mask);
+    EXPECT_TRUE(action("layer.pasteMask")->isEnabled()) << "Paste Layer Mask keeps the mask";
+
+    doc()->setCurrentLayer(doc()->layers().root().children.front().props.id);
+    doc()->setMaskTarget(true);
+    trigger("edit.copy");
+    QImage outside(8, 8, QImage::Format_RGB32);
+    outside.fill(Qt::blue);
+    QGuiApplication::clipboard()->setImage(outside);
+    layers = doc()->layers().layerCount();
+    trigger("edit.paste");
+    EXPECT_EQ(doc()->layers().layerCount(), layers + 1) << "another program's picture, copied last";
+}
+
+// The layer list's right-click menu holds the two mask entries, and makes the row clicked current first, as a left click does.
+TEST_F(SelectionMenuTest, RowMenuChoosesRowFirst) {
+    const LayerId first = doc()->currentLayerId();
+    maskWithHole(*doc(), first);
+    ASSERT_TRUE(doc()->addLayer());
+    auto* view = find<QTreeView>("layerTree");
+    ASSERT_TRUE(view);
+    const QModelIndex row = view->model()->index(1, 0);  // the bottom layer: the list shows the top layer first
+    ASSERT_EQ(LayerId(row.data(LayerTreeModel::LayerIdRole).toUInt()), first);
+    const QPoint at = view->visualRect(row).center();
+    QContextMenuEvent click(QContextMenuEvent::Mouse, at, view->viewport()->mapToGlobal(at));
+    QCoreApplication::sendEvent(view->viewport(), &click);
+    EXPECT_EQ(doc()->currentLayerId(), first);
+    auto* menu = find<QMenu>("layerRowMenu");
+    ASSERT_TRUE(menu);
+    EXPECT_TRUE(menu->isVisible());
+    EXPECT_EQ(menu->actions(), (QList<QAction*>{action("layer.copyMask"), action("layer.pasteMask")}));
+    EXPECT_TRUE(action("layer.copyMask")->isEnabled()) << "the row's layer has a mask";
+    menu->close();
 }

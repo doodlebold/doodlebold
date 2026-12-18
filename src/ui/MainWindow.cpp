@@ -98,6 +98,9 @@ constexpr double kReplayDimOpacity = 0.45;
 
 // Our own copy on the system clipboard, beside the picture other programs read (its value is MainWindow::m_clipTag).
 constexpr const char* kOwnCopyMime = "application/x-doodlebold-copy";
+// A layer mask copied here, on the system clipboard alone (its value is MainWindow::m_maskClipTag): no picture goes with it, so
+// another program's copy, or a picture copied here, replaces it as the latest copy.
+constexpr const char* kOwnMaskMime = "application/x-doodlebold-mask";
 }
 
 MainWindow::MainWindow(QWidget* parent)
@@ -659,6 +662,38 @@ void MainWindow::copyOrCut(bool cut, bool bounds) {
     });
 }
 
+void MainWindow::copyLayerMask() {
+    withCanvas([this](CanvasView* c) {
+        c->commitTransform();  // a linked mask moves with a Transform: the copy is of where it ends
+        Document* d = c->document();
+        const auto mask = d->layerMask(d->currentLayerId());
+        if (!mask) {
+            report(mask);
+            return;
+        }
+        m_maskClip = mask.value();
+        static int serial = 0;
+        m_maskClipTag = QByteArray::number(QCoreApplication::applicationPid()) + ":mask:" + QByteArray::number(++serial);
+        auto* mime = new QMimeData;
+        mime->setData(QString::fromLatin1(kOwnMaskMime), m_maskClipTag);
+        QGuiApplication::clipboard()->setMimeData(mime);
+        updateCommandStates();
+    });
+}
+
+void MainWindow::pasteLayerMask() {
+    withCanvas([this](CanvasView* c) {
+        c->commitTransform();
+        if (m_maskClip)
+            report(c->document()->pasteLayerMask(c->document()->currentLayerId(), *m_maskClip));
+    });
+}
+
+bool MainWindow::maskCopiedLast() const {
+    const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
+    return m_maskClip && mime && mime->data(QString::fromLatin1(kOwnMaskMime)) == m_maskClipTag;
+}
+
 void MainWindow::canvasFromClipboard() {
     const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
     QImage picture = mime && mime->hasImage() ? qvariant_cast<QImage>(mime->imageData()) : QImage();
@@ -736,7 +771,7 @@ void MainWindow::setUpView(CanvasView* view, bool restoreView) {
     connect(view, &CanvasView::message, this, [this](const QString& text) { showError(text); });
     connect(view, &CanvasView::transformChanged, this, [this, view] {
         if (view == m_tabs->currentCanvas())
-            m_toolPanel->fixedPanels()->setTransformActive(view->hasTransform());
+            m_toolPanel->fixedPanels()->showTransform(view->transformMode());
     });
     connect(view, &CanvasView::viewChanged, this, &MainWindow::syncViewChecks);
     connect(view, &CanvasView::paintRefused, this, [this](const QString& why) { showError(why); });
@@ -993,7 +1028,7 @@ void MainWindow::onCurrentDocumentChanged() {
     updateFrameStatus();
     m_navigator->setCanvas(m_tabs->currentCanvas());
     if (CanvasView* c = m_tabs->currentCanvas())
-        m_toolPanel->fixedPanels()->setTransformActive(c->hasTransform());
+        m_toolPanel->fixedPanels()->showTransform(c->transformMode());
     m_quickBar->setCanvas(m_tabs->currentCanvas());
     m_toolPanel->parameters()->setCanvasSize(d ? d->size() : QSize());
     watchDocument(d);

@@ -23,6 +23,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -35,9 +36,11 @@
 #include <QStyledItemDelegate>
 #include <QTabletEvent>
 #include <QTimer>
+#include <QToolTip>
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -72,11 +75,21 @@ constexpr Theme::Px kGlyphInset = Theme::kSpaceHair;
 constexpr double kHiddenRowOpacity = 0.15;
 constexpr Theme::Px kClipBarWidth{3};  // px, fits in kMargin (component metric)
 constexpr Theme::Px kArrowWidth = Theme::kIconSm;
-constexpr Theme::Px kDepthIndent = Theme::kSpace3;
+// Each folder a row is inside moves the whole row in by this much: its check boxes, arrow, thumbnail, name and fill. Asked for as "16 px
+// a level" on the approved mock, over 12 px; before, only the thumbnail and name moved in, 12 px a level.
+constexpr Theme::Px kNestIndent = Theme::kSpace4;
+// Rows up to this many folders deep fit the list's width, their names shortened with "…". While a deeper row is shown, every row is the
+// list's full width, moved in by its depth past the list's right edge, and the list scrolls sideways: asked for as "scrolled to the
+// right and left if there are more than 2 nested folders on the tree", then "the layer cards can have their normal width, no need to
+// squeeze them".
+constexpr int kFittedDepth = 2;
 constexpr Theme::Px kTextGap = Theme::kSpace2;
 constexpr Theme::Px kChecker{5};  // px: a thumbnail checkerboard's square (component metric)
-constexpr Theme::Px kMaskSwitch = Theme::kIconSm;
 constexpr Theme::Px kMaskGap = Theme::kSpace1;
+// The layer's thumbnail stands this far into the arrow's lane before it (empty on a layer's row; a folder's arrow keeps clear of its
+// icon), so the mask's switches have room as 16 px check boxes in place of 12 px switches: asked for as "Shift the layer preview to the
+// left to make space for the new buttons". It is the boxes' growth, so the mask's thumbnail and the name stay where they were.
+constexpr Theme::Px kThumbPullback = Theme::kSpace1;
 // A folder's open or folded arrow, px at 100 % (component metrics): half its base and its depth to the tip.
 constexpr Theme::Px kArrowHalfBase{4};   // component metric, described above
 constexpr Theme::Px kArrowBack{2};       // component metric, described above
@@ -98,28 +111,34 @@ struct RowRects {
 enum class RowBox {
     None,
     Visible,
-    Lock
+    Lock,
+    MaskOn,
+    MaskLink
 };
 
-RowRects rowRects(const QRect& row, int depth, bool hasMask) {
+// `row` is the row's own box (rowBox), already moved in for its depth.
+RowRects rowRects(const QRect& row, bool hasMask) {
     RowRects r;
     const int cy = row.top() + row.height() / 2;
     int x = row.left() + kMargin;
     const int boxesTop = cy - (2 * kCheckSize + kCheckGap) / 2;
     r.visibleBox = QRect(x + (kCheckColumn - kCheckSize) / 2 + kCheckShift, boxesTop, kCheckSize, kCheckSize);
     r.lockBox = r.visibleBox.translated(0, kCheckSize + kCheckGap);
-    x += kCheckColumn + kTextGap + depth * kDepthIndent;
+    x += kCheckColumn + kTextGap;
     r.arrow = QRect(x, row.top(), kArrowWidth, row.height());
-    x += kArrowWidth;
+    x += kArrowWidth - kThumbPullback;
     r.thumb = QRect(x, cy - LayerTreeModel::kThumbSize / 2, LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize);
     x = r.thumb.right() + 1;
     if (hasMask) {
         x += kMaskGap;
-        r.maskSwitch = QRect(x, cy - kMaskSwitch - 1, kMaskSwitch, kMaskSwitch);
-        r.maskLink = QRect(x, cy + 1, kMaskSwitch, kMaskSwitch);
-        x += kMaskSwitch + kMaskGap;
+        // Stacked as the visibility and lock boxes are, the mask's on box beside the first, its link box beside the second.
+        r.maskSwitch = QRect(x, boxesTop, kCheckSize, kCheckSize);
+        r.maskLink = r.maskSwitch.translated(0, kCheckSize + kCheckGap);
+        x += kCheckSize + kMaskGap;
         r.mask = QRect(x, r.thumb.top(), LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize);
         x = r.mask.right() + 1;
+    } else {
+        x += kThumbPullback;  // the name where it was, as on a row with a mask
     }
     x += kTextGap;
     const int right = row.right() - kMargin;
@@ -132,6 +151,10 @@ RowBox boxAt(const RowRects& r, const QPoint& pos) {
         return RowBox::Visible;
     if (r.lockBox.contains(pos))
         return RowBox::Lock;
+    if (r.maskSwitch.contains(pos))
+        return RowBox::MaskOn;
+    if (r.maskLink.contains(pos))
+        return RowBox::MaskLink;
     return RowBox::None;
 }
 
@@ -142,8 +165,30 @@ int depthOf(const QModelIndex& index) {
     return depth;
 }
 
-RowRects rowRectsFor(const QRect& row, const QModelIndex& index) {
-    return rowRects(row, depthOf(index), index.data(LayerTreeModel::HasMaskRole).toBool());
+// A row's own box: the list's row moved in by kNestIndent for each folder it is inside. As wide as the list (`listWidth`, the
+// viewport's) less that while the rows fit; as wide as the list while it scrolls sideways, its column (`row`) then wider than the list.
+QRect rowBox(const QRect& row, const QModelIndex& index, int listWidth) {
+    const int depth = depthOf(index);
+    const bool scrolls = row.width() > listWidth;
+    return {row.left() + depth * kNestIndent, row.top(), listWidth - (scrolls ? 0 : depth * kNestIndent), row.height()};
+}
+
+RowRects rowRectsFor(const QRect& row, const QModelIndex& index, int listWidth) {
+    return rowRects(rowBox(row, index, listWidth), index.data(LayerTreeModel::HasMaskRole).toBool());
+}
+
+// The list's width a delegate's row is drawn in: its view's viewport, narrower than the row when deep rows widen the list.
+int listWidthOf(const QStyleOptionViewItem& option) {
+    const auto* view = qobject_cast<const QAbstractItemView*>(option.widget);
+    return view ? view->viewport()->width() : option.rect.width();
+}
+
+// A folder the row is inside is hidden, so the row isn't shown on the canvas whatever its own box says.
+bool insideHiddenFolder(const QModelIndex& index) {
+    for (QModelIndex p = index.parent(); p.isValid(); p = p.parent())
+        if (!p.data(LayerTreeModel::VisibleRole).toBool())
+            return true;
+    return false;
 }
 
 void drawChecker(QPainter* p, const QRect& r) {
@@ -160,7 +205,7 @@ public:
           m_lock(QStringLiteral(":/icons/lock.svg")),
           m_folder(QStringLiteral(":/icons/folder.svg")),
           m_folderOpen(QStringLiteral(":/icons/folder-open.svg")),
-          m_maskOn(QStringLiteral(":/icons/mask-on.svg")),
+          m_maskOn(QStringLiteral(":/icons/mask-on-dot.svg")),
           m_maskLink(QStringLiteral(":/icons/mask-link.svg")) {}
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return {160, kRowHeight}; }
@@ -182,7 +227,8 @@ public:
         const bool enabled = option.state & QStyle::State_Enabled;
         const bool highlighted = chosen && !m_dimmed && enabled;
         const bool visible = index.data(LayerTreeModel::VisibleRole).toBool();
-        const RowRects r = rowRectsFor(option.rect, index);
+        const QRect box = rowBox(option.rect, index, listWidthOf(option));
+        const RowRects r = rowRectsFor(option.rect, index, listWidthOf(option));
 
         p->save();
         if (enabled && (chosen || (option.state & QStyle::State_MouseOver))) {
@@ -190,13 +236,12 @@ public:
             p->setRenderHint(QPainter::Antialiasing);
             p->setPen(Qt::NoPen);
             p->setBrush(Theme::color(highlighted ? Token::Selected : Token::Hover));
-            p->drawRoundedRect(QRectF(option.rect).adjusted(1, 1, -1, -1), radius, radius);
+            p->drawRoundedRect(QRectF(box).adjusted(1, 1, -1, -1), radius, radius);
             p->setRenderHint(QPainter::Antialiasing, false);
         }
 
         if (index.data(LayerTreeModel::ClippingRole).toBool())
-            p->fillRect(option.rect.left() + 1, option.rect.top() + 1, kClipBarWidth, option.rect.height() - 2,
-                        QColor::fromRgba(Theme::kClipBar));
+            p->fillRect(box.left() + 1, box.top() + 1, kClipBarWidth, box.height() - 2, QColor::fromRgba(Theme::kClipBar));
 
         const RowBox hovered = m_hover.row == index ? m_hover.box : RowBox::None;
         drawCheckBox(p, option, r.visibleBox, enabled && hovered == RowBox::Visible);
@@ -208,7 +253,9 @@ public:
         if (index.data(LayerTreeModel::LockedRole).toBool())
             m_lock.paint(p, glyphIn(r.lockBox));
 
-        if (!visible && enabled)
+        // Hidden itself or inside a hidden folder, at any depth: either way it isn't shown on the canvas. Its boxes, drawn above, keep
+        // its own visibility.
+        if ((!visible || insideHiddenFolder(index)) && enabled)
             p->setOpacity(kHiddenRowOpacity);
         if (folder)
             drawArrow(p, r.arrow, option.state & QStyle::State_Open, highlighted);
@@ -221,7 +268,7 @@ public:
             drawThumbnail(p, r.thumb, qvariant_cast<QImage>(index.data(Qt::DecorationRole)));
         }
         if (index.data(LayerTreeModel::HasMaskRole).toBool())
-            drawMask(p, r, index, index.data(LayerTreeModel::MaskTargetRole).toBool());
+            drawMask(p, option, r, index, enabled ? hovered : RowBox::None);
 
         if (!enabled)
             p->setOpacity(1.0);  // TextDisabled is the faded text's own colour
@@ -243,7 +290,7 @@ public:
     }
 
     void updateEditorGeometry(QWidget* editor, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
-        const QRect text = rowRectsFor(option.rect, index).text;
+        const QRect text = rowRectsFor(option.rect, index, listWidthOf(option)).text;
         const int h = editor->sizeHint().height();
         editor->setGeometry(text.left(), text.top() + (text.height() - h) / 2, text.width(), h);
     }
@@ -291,32 +338,55 @@ private:
         p->drawImage(img.topLeft(), image);
     }
 
-    void drawMask(QPainter* p, const RowRects& r, const QModelIndex& index, bool target) const {
-        const auto box = [p](const QRect& rect) {
-            p->setPen(Theme::color(Token::Border));
-            p->setBrush(Qt::NoBrush);
-            p->drawRect(rect.adjusted(0, 0, -1, -1));
-        };
+    // The mask's switches are check boxes as the visibility and lock boxes are: empty when off, their glyph in them when on.
+    void drawMask(QPainter* p, const QStyleOptionViewItem& option, const RowRects& r, const QModelIndex& index, RowBox hovered) const {
+        drawCheckBox(p, option, r.maskSwitch, hovered == RowBox::MaskOn);
+        drawCheckBox(p, option, r.maskLink, hovered == RowBox::MaskLink);
         if (index.data(LayerTreeModel::MaskEnabledRole).toBool())
-            m_maskOn.paint(p, r.maskSwitch);
-        else
-            box(r.maskSwitch);
+            m_maskOn.paint(p, glyphIn(r.maskSwitch));
         if (index.data(LayerTreeModel::MaskLinkedRole).toBool())
-            m_maskLink.paint(p, r.maskLink);
-        else
-            box(r.maskLink);
+            m_maskLink.paint(p, glyphIn(r.maskLink));
         const QImage image = qvariant_cast<QImage>(index.data(LayerTreeModel::MaskThumbRole));
         if (image.isNull())
             return;
-        p->fillRect(r.mask, Theme::color(Token::Base));  // as the layer's thumbnail (drawThumbnail)
+        const QRectF square = onWholeDevicePixels(*p, r.mask);
+        p->fillRect(square, Theme::color(Token::Base));  // as the layer's thumbnail (drawThumbnail)
         QRect img(QPoint(), image.size());
         img.moveCenter(r.mask.center());
+        p->save();
+        p->setClipRect(square, Qt::IntersectClip);
         p->drawImage(img.topLeft(), image);
-        if (target) {  // no frame otherwise, as the layer's thumbnail has none
+        p->restore();
+        if (index.data(LayerTreeModel::MaskTargetRole).toBool()) {  // no frame otherwise, as the layer's thumbnail has none
+            // Inside the square, its outer edge on the square's edge, so it never stands past the row's fill: asked for as "its popping
+            // out of the layer border. It should instead stay inside of it". Mitred, so its corners are whole: the default bevel left
+            // each outer corner pixel half the mask's.
+            const double width = onWholeDevicePixels(*p, Theme::kBorderStrong);
+            const double half = width / 2.0;  // the frame is crisp with its middle half its width inside
+            p->setRenderHint(QPainter::Antialiasing);
             p->setBrush(Qt::NoBrush);
-            p->setPen(QPen(QColor::fromRgba(Theme::kMaskFrame), Theme::kBorderStrong));
-            p->drawRect(img.adjusted(-1, -1, 0, 0));
+            p->setPen(QPen(QColor::fromRgba(Theme::kMaskFrame), width, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+            p->drawRect(square.adjusted(half, half, -half, -half));
+            p->setRenderHint(QPainter::Antialiasing, false);
         }
+    }
+
+    // The part of `square` on whole device pixels. On a screen scaled part way (125 %) the square's edges fall inside device pixels,
+    // which the fill and the picture cover whole and the smoothed frame only in part, so the mask showed past the frame: "some white
+    // bleeding through the mask on the preview". The fill, the picture and the frame's outer edge all keep to this.
+    static QRectF onWholeDevicePixels(const QPainter& p, const QRect& square) {
+        const QTransform& toDevice = p.deviceTransform();
+        const QRectF device = toDevice.mapRect(QRectF(square));
+        const QRectF whole(QPointF(std::ceil(device.left()), std::ceil(device.top())),
+                           QPointF(std::floor(device.right()), std::floor(device.bottom())));
+        return toDevice.inverted().mapRect(whole);
+    }
+
+    // `width` rounded to whole device pixels, half up as the UI size rounds, and never under one: on a screen scaled part way the
+    // frame's 2 px would be 2.5 device px at 125 %, leaving a part-covered pixel inside the frame. Asked for as "Yes, whole pixels".
+    static double onWholeDevicePixels(const QPainter& p, double width) {
+        const double scale = p.deviceTransform().m11();
+        return std::max(1.0, std::round(width * scale)) / scale;
     }
 
     static void drawTexts(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index, const QRect& area, bool onSelected) {
@@ -383,6 +453,7 @@ constexpr int kAutoScrollByPixelMs = 50;
 class LayerTreeView : public QTreeView {
 public:
     explicit LayerTreeView(QWidget* parent) : QTreeView(parent) {
+        header()->setStretchLastSection(false);  // the column's width is set in updateGeometries
         m_autoScroll.setSingleShot(false);
         connect(&m_autoScroll, &QTimer::timeout, this, [this] { scrollTowardsPointer(); });
     }
@@ -392,7 +463,39 @@ public:
 
     bool moving() const { return m_move != nullptr; }
 
+    // Choosing or revealing a row keeps the list where it was scrolled sideways: Qt's own scrollTo returns it to the left whenever the
+    // column is wider than the list.
+    void scrollTo(const QModelIndex& index, ScrollHint hint = EnsureVisible) override {
+        const int sideways = horizontalScrollBar()->value();
+        QTreeView::scrollTo(index, hint);
+        horizontalScrollBar()->setValue(sideways);
+    }
+
 protected:
+    // The one column is as wide as the list while the rows fit it. With a row deeper than kFittedDepth shown, it is wider by the
+    // deepest row's indent, so that row is the list's full width too: the list's sideways range. Folding the deep rows away narrows it
+    // again, and the list returns to its left.
+    void updateGeometries() override {
+        if (model() && header()->count() > 0) {
+            const int deepest = deepestShown({}, 0);
+            header()->resizeSection(0, viewport()->width() + (deepest > kFittedDepth ? deepest * kNestIndent : 0));
+        }
+        QTreeView::updateGeometries();
+    }
+
+    // Shift and the wheel scroll the list sideways ("Its a feature that must be implemented via shift and wheel"). The turn goes to the
+    // sideways bar without Shift, which a scroll bar takes as a page a notch.
+    void wheelEvent(QWheelEvent* event) override {
+        if (!(event->modifiers() & Qt::ShiftModifier)) {
+            QTreeView::wheelEvent(event);
+            return;
+        }
+        QWheelEvent sideways(event->position(), event->globalPosition(), event->pixelDelta(), event->angleDelta(), event->buttons(),
+                             event->modifiers() & ~Qt::ShiftModifier, event->phase(), event->inverted(), event->source());
+        QCoreApplication::sendEvent(horizontalScrollBar(), &sideways);
+        event->setAccepted(sideways.isAccepted());
+    }
+
     // The mouse: Qt's item view decides when a press has become a drag, past the drag distance on a selected row, as before.
     void startDrag(Qt::DropActions) override { beginMove(m_mousePressed); }
 
@@ -403,6 +506,13 @@ protected:
             return;
         }
         if (m_pressTaken) {  // Qt's view never saw the press, and would start a drag of the row pressed before it from its moves
+            event->accept();
+            return;
+        }
+        // The pen's move has landed, and its mouse moves still come, made by the platform behind its tablet events. Qt's view, its
+        // drag begun and ended, would take them as a selection drag over every row from the press (feedback: "When dragging a layer
+        // over other layers with the pen, it selects them"). They end with the mouse release.
+        if (m_penMoved) {
             event->accept();
             return;
         }
@@ -447,6 +557,10 @@ protected:
         case QEvent::HoverEnter:
         case QEvent::HoverMove: trackHover(static_cast<QHoverEvent*>(event)->position().toPoint()); break;
         case QEvent::HoverLeave: trackHover(QPoint(-1, -1)); break;  // outside every row
+        case QEvent::ToolTip:
+            if (showBoxTip(*static_cast<QHelpEvent*>(event)))
+                return true;
+            break;
         default: break;
         }
         return QTreeView::viewportEvent(event);
@@ -470,6 +584,10 @@ protected:
     }
 
     void mousePressEvent(QMouseEvent* event) override {
+        if (m_move) {  // the pen's drag under way: the platform's mouse press for it, made behind its tablet events
+            event->accept();
+            return;
+        }
         m_mousePressed = event->position().toPoint();
         m_penMoved = false;
         m_pressTaken = toggleAt(event);
@@ -492,7 +610,7 @@ protected:
             return;
         const QModelIndex index = indexAt(event->position().toPoint());
         if (event->button() == Qt::LeftButton && index.isValid() &&
-            rowRectsFor(visualRect(index), index).text.contains(event->position().toPoint())) {
+            rectsOf(index).text.contains(event->position().toPoint())) {
             edit(index);
             return;
         }
@@ -515,6 +633,52 @@ private:
         bool tracked = false;  // the pointer has moved since the drag began
     };
 
+    QRect boxOf(const QModelIndex& index) const { return rowBox(visualRect(index), index, viewport()->width()); }
+    RowRects rectsOf(const QModelIndex& index) const { return rowRectsFor(visualRect(index), index, viewport()->width()); }
+
+    // A row's check box under the pointer says what it does: asked for as "add tooltips when hovering over them so users know what
+    // they are". Elsewhere the list shows the tip it always has.
+    bool showBoxTip(const QHelpEvent& help) {
+        const QModelIndex index = indexAt(help.pos());
+        if (!index.isValid())
+            return false;
+        const RowRects r = rectsOf(index);
+        const bool folder = index.data(LayerTreeModel::IsFolderRole).toBool();
+        QString text;
+        QRect area;
+        switch (boxAt(r, help.pos())) {
+        case RowBox::Visible:
+            text = folder ? tr("Show or hide this folder") : tr("Show or hide this layer");
+            area = r.visibleBox;
+            break;
+        case RowBox::Lock:
+            text = folder ? tr("Lock this folder so it can't be changed") : tr("Lock this layer so it can't be changed");
+            area = r.lockBox;
+            break;
+        case RowBox::MaskOn:
+            text = tr("Turn the layer mask on or off");
+            area = r.maskSwitch;
+            break;
+        case RowBox::MaskLink:
+            text = tr("Link the mask to the layer, so moving the layer moves the mask");
+            area = r.maskLink;
+            break;
+        case RowBox::None: return false;
+        }
+        QToolTip::showText(help.globalPos(), components::tipHtml(text), viewport(), area);
+        return true;
+    }
+
+    // How many folders deep the deepest row shown under `parent` is, its rows being `depth` deep: rows in folded folders aren't shown.
+    int deepestShown(const QModelIndex& parent, int depth) const {
+        int deepest = 0;
+        for (int row = 0; row < model()->rowCount(parent); ++row) {
+            const QModelIndex index = model()->index(row, 0, parent);
+            deepest = std::max(deepest, isExpanded(index) ? deepestShown(index, depth + 1) : depth);
+        }
+        return std::max(deepest, depth);
+    }
+
     // The lowest row the list shows of `index` and what is open inside it.
     QModelIndex lastShown(QModelIndex index) const {
         while (isExpanded(index) && model()->rowCount(index) > 0)
@@ -527,7 +691,7 @@ private:
         const QModelIndex index = indexAt(pos);
         if (!index.isValid()) {  // below the rows: the bottom of the top level, a line under the last row
             const QModelIndex lastTop = model()->index(model()->rowCount() - 1, 0);
-            const QRect top = visualRect(lastTop);
+            const QRect top = boxOf(lastTop);
             drop.indicator = QRect(top.left(), visualRect(lastShown(lastTop)).bottom() + 1, top.width(), 0);
         } else {
             const QRect rect = visualRect(index);
@@ -535,13 +699,23 @@ private:
             const bool folder = model()->flags(index) & Qt::ItemIsDropEnabled;
             const bool above = pos.y() - rect.top() < edge || (!folder && pos.y() < rect.center().y());
             const bool below = !above && (rect.bottom() - pos.y() < edge || !folder);
-            if (above || below) {
+            // The line and the folder's frame start where the row's own box does, so they show which folder the layers land in.
+            const QRect box = boxOf(index);
+            if (below && isExpanded(index) && model()->rowCount(index) > 0 && !selectionModel()->isSelected(index)) {
+                // Under an open folder's row is over its top layer, and the line there reads as inside it: the rows go in, at its top
+                // (feedback: "I cannot drag layers into folders"). Before, they landed below everything the folder holds. A folder
+                // being dragged itself (the dragged rows are the selected ones) keeps the old place, so it isn't refused inside itself.
+                drop.row = 0;
+                drop.parent = index;
+                const QRect first = boxOf(model()->index(0, 0, index));
+                drop.indicator = QRect(first.left(), box.bottom() + 1, first.width(), 0);
+            } else if (above || below) {
                 drop.row = index.row() + (below ? 1 : 0);
                 drop.parent = index.parent();
-                drop.indicator = QRect(rect.left(), below ? rect.bottom() + 1 : rect.top(), rect.width(), 0);
+                drop.indicator = QRect(box.left(), below ? box.bottom() + 1 : box.top(), box.width(), 0);
             } else {
                 drop.parent = index;
-                drop.indicator = rect;
+                drop.indicator = box;
             }
         }
         drop.allowed = model()->canDropMimeData(m_move->layers.get(), Qt::MoveAction, drop.row, 0, drop.parent);
@@ -563,11 +737,13 @@ private:
         pictureOf(rows, pressed);
     }
 
-    // The rows shown in the viewport, grabbed as drawn, in one picture as tall as from the first to the last of them.
+    // The rows shown in the viewport, grabbed as drawn from where each row's own box starts, in one picture as tall as from the first to
+    // the last of them.
     void pictureOf(const QModelIndexList& rows, const QPoint& pressed) {
+        const auto shownBox = [this](const QModelIndex& row) { return boxOf(row) & viewport()->rect(); };
         QRect around;
         for (const QModelIndex& row : rows)
-            around |= visualRect(row) & viewport()->rect();
+            around |= shownBox(row);
         if (around.isEmpty())
             return;
         const qreal ratio = viewport()->devicePixelRatioF();
@@ -576,7 +752,7 @@ private:
         picture.fill(Qt::transparent);
         QPainter painter(&picture);
         for (const QModelIndex& row : rows)
-            if (const QRect r = visualRect(row) & viewport()->rect(); !r.isEmpty())
+            if (const QRect r = shownBox(row); !r.isEmpty())
                 painter.drawPixmap(r.topLeft() - around.topLeft(), viewport()->grab(r));
         painter.end();
         m_move->picture = picture;
@@ -660,7 +836,7 @@ private:
     bool m_penDown = false;
     QPoint m_penPressed;
     QPersistentModelIndex m_penRow;
-    bool m_penMoved = false;  // the pen's move landed; the mouse release made from its release is the move's, not a click
+    bool m_penMoved = false;  // the pen's move landed; the mouse events made from it until the release are the move's, not a click
     bool m_pressTaken = false;  // a switch in the row (a check box, the mask's) took the press: no drag comes of it
 
     // Every row shown from the last row clicked without Shift to `index`. Qt's own Shift+click selected only the clicked row
@@ -690,7 +866,7 @@ private:
     void trackHover(const QPoint& pos) {
         auto* delegate = static_cast<LayerItemDelegate*>(itemDelegate());
         const QModelIndex index = indexAt(pos);
-        const RowBox box = index.isValid() ? boxAt(rowRectsFor(visualRect(index), index), pos) : RowBox::None;
+        const RowBox box = index.isValid() ? boxAt(rectsOf(index), pos) : RowBox::None;
         const QModelIndex row = box == RowBox::None ? QModelIndex() : index;
         const QModelIndex was = delegate->hover().row;
         if (was == row && delegate->hover().box == box)
@@ -705,7 +881,7 @@ private:
         const QModelIndex index = indexAt(pos);
         if (event->button() != Qt::LeftButton || !index.isValid())
             return false;
-        const RowRects r = rowRectsFor(visualRect(index), index);
+        const RowRects r = rectsOf(index);
         const LayerId id(index.data(LayerTreeModel::LayerIdRole).toUInt());
         const bool onThumb = r.thumb.contains(pos), onMask = r.mask.contains(pos);
         if ((event->modifiers() & Qt::ControlModifier) && (onThumb || onMask) && selectFromLayer) {
@@ -822,6 +998,10 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     m_view->setRootIsDecorated(false);
     m_view->setIndentation(0);
     m_view->setUniformRowHeights(true);
+    // Folders open and close at once ("No fold animation"). Qt animates them from the style's hint, and after every change to the layers
+    // the list opens its folders again (restoreExpansion): a mouse press while that ran was taken as a selection drag, so the layer
+    // dragged from it went nowhere.
+    m_view->setAnimated(false);
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_view->selectFromLayer = [this](LayerId id, Qt::KeyboardModifiers mods, bool mask) { selectionFromLayer(id, mods, mask); };
@@ -832,7 +1012,9 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
         m_doc->setMaskTarget(mask);
     };
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // Shown only while there is a sideways range, more than kFittedDepth folders deep (LayerTreeView::updateGeometries): asked for as
+    // "no horizontal scrollbar at the bottom of the layer panel" when there are more than 2 nested layers.
+    m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_view->setMouseTracking(true);
     m_view->setDragEnabled(true);
     m_view->setAcceptDrops(true);
@@ -921,6 +1103,10 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this,
             [this](const QModelIndex& current) { onTreeSelectionChanged(current); });
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] { onTreeRowsSelected(); });
+    m_rowMenu = new QMenu(this);
+    m_rowMenu->setObjectName(QStringLiteral("layerRowMenu"));
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_view, &QWidget::customContextMenuRequested, this, &LayerPanel::showRowMenu);
     connect(m_view, &QTreeView::expanded, this, [this](const QModelIndex& i) { rememberExpanded(i, true); });
     connect(m_view, &QTreeView::collapsed, this, [this](const QModelIndex& i) { rememberExpanded(i, false); });
     connect(m_model, &QAbstractItemModel::modelReset, this, &LayerPanel::onModelReset);
@@ -933,6 +1119,19 @@ void LayerPanel::setCurrentDimmed(bool dimmed) {
     m_currentDimmed = dimmed;
     m_delegate->setDimmed(dimmed);
     m_view->viewport()->update();
+}
+
+void LayerPanel::setRowCommands(const QList<QAction*>& commands) {
+    m_rowMenu->clear();
+    m_rowMenu->addActions(commands);
+}
+
+void LayerPanel::showRowMenu(const QPoint& pos) {
+    const QModelIndex index = m_view->indexAt(pos);
+    if (!index.isValid() || m_rowMenu->isEmpty())
+        return;
+    m_view->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    m_rowMenu->popup(m_view->viewport()->mapToGlobal(pos));
 }
 
 void LayerPanel::setFramesSelected(bool several) {

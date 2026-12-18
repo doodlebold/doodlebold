@@ -495,3 +495,20 @@ TEST(PluginLoader, APluginNeverLoadedHasNoSummary) {
     ASSERT_EQ(found.size(), 1u);
     EXPECT_EQ(found[0].summary, std::nullopt);
 }
+
+// A plugin is given a layer mask's canvas part alone: what a mask keeps past the canvas is Doodlebold's own.
+TEST(PluginLoader, MaskGoesOutAsItsCanvas) {
+    auto registry = builtInRegistry();
+    io::loadFormatPlugins(*registry, {testPluginFolder("layer_dump")}, allowAll);
+    DocumentContent content = layeredContent();
+    LayerNode& base = content.state.layers.root().children[1].children[0];
+    ASSERT_TRUE(base.mask);
+    base.mask->keepOffCanvas();
+    base.mask->setUniform(-1, 0, SelectionMask::kOne);  // a tile wholly past the canvas's left edge
+    ASSERT_TRUE(base.mask->holdsOffCanvas());
+    QTemporaryDir dir;
+    const LoadedDocument loaded = roundTrip(*registry, content, dir.filePath(QStringLiteral("layers.layerdump")));
+    const LayerNode& back = loaded.content.state.layers.root().children[1].children[0];
+    ASSERT_TRUE(back.mask);
+    EXPECT_EQ(*back.mask, base.mask->onCanvas());
+}

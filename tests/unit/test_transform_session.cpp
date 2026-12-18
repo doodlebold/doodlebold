@@ -94,7 +94,8 @@ TEST(TransformSession, CommitIsOneStep) {
     const int steps = doc.undoStack()->count();
     ASSERT_TRUE(s->commit());
     EXPECT_EQ(doc.undoStack()->count(), steps + 1);
-    EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true), QRect(100, 60, 80, 80));
+    // The default Final quality, Bicubic, reaches past the quad (DocumentTransform.WholeLayerResizeIsOneUndoStep).
+    EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true), QRect(100, 60, 80, 80).adjusted(-3, -3, 3, 3));
     EXPECT_EQ(alphaAt(doc, 170, 130), kChannelOne);
     ASSERT_TRUE(doc.undo());
     EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true), QRect(100, 60, 40, 40));
@@ -313,4 +314,61 @@ TEST(TransformSession, OnionChangeReachesSession) {
     EXPECT_TRUE(s.followUnderlay());
     EXPECT_EQ(s.image().pixelColor(kInUnder), QColor(Qt::white));
     EXPECT_EQ(s.image().pixelColor(180, 80), QColor(Qt::red));
+}
+
+// What the session reports changed covers the smooth qualities' soft edge past the quad, so none of it is left undrawn.
+TEST(TransformSession, DirtyCoversTheSoftEdge) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    MarqueeOptions o = options();
+    o.final = o.preview = o.dragging = transform::Interpolation::Lanczos3;
+    auto s = TransformSession::beginTransform(doc, doc.currentLayerId(), TransformMode::Resize, o).value();
+    (void)s->takeDirty();
+    drag(*s, H::Corner2, {140, 100}, {220, 180});
+    const QRect dirty = s->takeDirty();
+    QRect painted;  // where the picture isn't the white canvas
+    const QImage& shown = s->image();
+    for (int y = 0; y < shown.height(); ++y)
+        for (int x = 0; x < shown.width(); ++x)
+            if (shown.pixelColor(x, y) != QColor(Qt::white))
+                painted |= QRect(x, y, 1, 1);
+    EXPECT_FALSE(QRect(100, 60, 120, 120).contains(painted)) << "the soft edge reaches past the quad";
+    EXPECT_TRUE(dirty.contains(painted));
+}
+
+// Dragged from inside, a transform's box moves by whole pixels, as a Move: the smooth qualities would soften a layer slid by a
+// fraction of a pixel, and with nothing else changed the result is the layer moved exactly.
+TEST(TransformSession, InsideDragMovesWholePixels) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    doc.paintTarget(doc.currentLayerId()).value()->fill(QRect(110, 70, 7, 3), Qt::blue);
+    const TiledImage before = doc.currentLayer()->pixels;
+    auto s = begin(doc, TransformMode::Freeform);
+    drag(*s, H::Inside, {120, 80}, {133.4, 85.6});
+    EXPECT_EQ(s->quad().corner[0], QPointF(113, 66));
+    ASSERT_TRUE(s->commit());
+    const TiledImage moved = transform::moveExactly(before, QRect(100, 60, 40, 40), transform::Turn::None, QPoint(13, 6));
+    for (int y = 0; y < kCanvas.height(); ++y)
+        for (int x = 0; x < kCanvas.width(); ++x)
+            ASSERT_EQ(doc.currentLayer()->pixels.pixel(x, y), moved.pixel(x, y)) << x << "," << y;
+}
+
+// A Deform corner pulled past the diagonal: the box is a dart, carried without Perspective, so the session's picture and the area it
+// reports changed are those at Perspective 0.
+TEST(TransformSession, DartTakesNoPerspective) {
+    QImage shown[2];
+    QRect covered[2];
+    for (const int i : {0, 1}) {
+        Document doc(kCanvas, Qt::white);
+        redSquare(doc);
+        MarqueeOptions o = options();
+        o.perspective = 100 * i;
+        auto s = TransformSession::beginTransform(doc, doc.currentLayerId(), TransformMode::Deform, o).value();
+        drag(*s, H::Corner3, {100, 100}, {130, 70});  // the bottom-left corner past the top-left to bottom-right diagonal
+        ASSERT_FALSE(transform::isConvex(s->quad()));
+        shown[i] = s->image();
+        covered[i] = s->coveredArea();
+    }
+    EXPECT_EQ(shown[1], shown[0]);
+    EXPECT_EQ(covered[1], covered[0]);
 }

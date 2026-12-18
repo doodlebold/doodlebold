@@ -1,6 +1,7 @@
 #include "core/brush/BrushResources.h"
 #include "core/document/Document.h"
 #include "core/selection/SelectionOps.h"
+#include "ui/Components.h"
 #include "ui/Theme.h"
 #include "ui/panels/LayerPanel.h"
 #include "ui/panels/LayerTreeModel.h"
@@ -9,6 +10,7 @@
 #include "ScreenshotSupport.h"
 
 #include <algorithm>
+#include <cmath>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -24,8 +26,10 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTreeView>
 #include <QUndoStack>
+#include <QWindow>
 
 #include <functional>
 #include <memory>
@@ -113,10 +117,17 @@ template <typename W> W* child(QObject& panel, const char* name) {
 }
 
 // The middle of a row's visibility check box (on top) or lock check box (under it), from the row's 100 % design: the boxes are 16 px
-// with 2 px between them, 4 + 5 px in from the row's left.
+// with 2 px between them, 4 + 5 px in from the row's left, and the whole row 16 px further in for each folder it is inside.
+int depthOf(const LayerTreeModel& model, LayerId id) {
+    int depth = 0;
+    for (QModelIndex p = model.indexOf(id).parent(); p.isValid(); p = p.parent())
+        ++depth;
+    return depth;
+}
+
 QPoint checkBoxOf(const QTreeView& view, const LayerTreeModel& model, LayerId id, bool lock) {
     const QRect r = view.visualRect(model.indexOf(id));
-    return {r.left() + test::px(17), r.center().y() + (lock ? test::px(9) : -test::px(9))};
+    return {r.left() + depthOf(model, id) * test::px(16) + test::px(17), r.center().y() + (lock ? test::px(9) : -test::px(9))};
 }
 
 // A check box's square around its middle (checkBoxOf), 16 px at 100 %.
@@ -1464,7 +1475,7 @@ TEST(LayerPanel, SwitchingDocumentsRebindsEverything) {
 TEST(LayerPanel, IconsLoad) {
     for (const char* name :
          {"layer-new", "folder-new", "layer-duplicate", "layer-delete", "layer-merge-down", "visible", "hidden", "lock", "folder",
-          "folder-open", "layer-merge", "layer-clear", "mask-new", "mask-apply", "mask-on", "mask-link", "tool-pencil"}) {
+          "folder-open", "layer-merge", "layer-clear", "mask-new", "mask-apply", "mask-on-dot", "mask-link", "tool-pencil"}) {
         const QIcon icon(QStringLiteral(":/icons/%1.svg").arg(QString::fromLatin1(name)));
         EXPECT_FALSE(icon.isNull()) << name;
         EXPECT_FALSE(icon.pixmap(24, 24).isNull()) << name;
@@ -1829,6 +1840,151 @@ TEST(LayerPanel, BoxPressStartsNoDrag) {
     EXPECT_EQ(s.steps(), 4) << "a step for each press, none for the moves";
 }
 
+// "to the link and other button ... make them look like the visibility and lock buttons. Shift the layer preview to the left to make
+// space for the new buttons": the mask's on and link switches are 16 px check boxes stacked as the visibility and lock boxes are, the
+// layer's thumbnail 4 px further left, the mask's thumbnail and the name where they were. Each box turns its switch, is framed when
+// hovered, and a press on it starts no drag.
+TEST(LayerPanel, MaskSwitchesAreCheckBoxes) {
+    test::applyTheme();
+    Sample s;  // 64 × 48: Base above and below each picture in its square
+    s.doc.setCurrentLayer(s.top);
+    Sample::must(s.doc.addLayerMask(s.top));
+    setProps(s.doc, s.top, [](LayerProps& p) {
+        p.maskEnabled = false;
+        p.maskLinked = false;
+    });
+    s.doc.setMaskTarget(false);  // the layer chosen, so no red frame covers the mask's square
+    s.doc.undoStack()->clear();
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    QWidget* viewport = list.view->viewport();
+    hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));  // below the rows: nothing hovered
+    const QImage shot = viewport->grab().toImage();
+    EXPECT_TRUE(test::saveScreenshot(viewport->grab(), QStringLiteral("layer_mask_boxes_off")));
+
+    // Where the row's parts start, the design's lengths each at the UI size: the margin, the check box column, the gap after it, the
+    // arrow's lane less the 4 px the thumbnail moved left; then the thumbnail, a gap, a 12 px switch (16 px box less the 4) and a gap.
+    const QRect row = list.view->visualRect(list.model->indexOf(s.top));
+    const int thumb = row.left() + test::px(4) + test::px(16) + test::px(8) + test::px(12) - test::px(4);
+    const int boxes = thumb + LayerTreeModel::kThumbSize + test::px(4);
+    const int mask = row.left() + test::px(4) + test::px(16) + test::px(8) + test::px(12) + LayerTreeModel::kThumbSize + test::px(4) +
+                     test::px(12) + test::px(4);
+    const QColor base = Theme::color(Theme::Token::Base), frame = Theme::color(Theme::Token::BorderStrong);
+    const auto firstBase = [&](int from) {
+        for (int x = from; x <= row.right(); ++x)
+            for (int y = row.top(); y <= row.bottom(); ++y)
+                if (shot.pixelColor(x, y) == base)
+                    return x;
+        return -1;
+    };
+    EXPECT_EQ(firstBase(row.left() + test::px(30)), thumb) << "the layer's thumbnail, 4 px left";
+    EXPECT_EQ(firstBase(boxes + test::px(16)), mask) << "the mask's thumbnail, where it was";
+
+    // Each mask box's frame, measured from its middle as the visibility and lock boxes' are.
+    const QPoint visible = checkBoxOf(*list.view, *list.model, s.top, false), lock = checkBoxOf(*list.view, *list.model, s.top, true);
+    const QPoint maskOn(boxes + test::px(8), visible.y()), maskLink(boxes + test::px(8), lock.y());
+    const auto frameOf = [&](const QPoint& middle) {
+        const auto edge = [&](QPoint step) {
+            QPoint at = middle;
+            while (shot.rect().contains(at) && shot.pixelColor(at) != frame)
+                at += step;
+            while (shot.rect().contains(at + step) && shot.pixelColor(at + step) == frame)
+                at += step;
+            return at;
+        };
+        return QRect(QPoint(edge({-1, 0}).x(), edge({0, -1}).y()), QPoint(edge({1, 0}).x(), edge({0, 1}).y()));
+    };
+    const QRect onBox = frameOf(maskOn), linkBox = frameOf(maskLink), visibleBox = frameOf(visible), lockBox = frameOf(lock);
+    EXPECT_EQ(onBox, QRect(QPoint(boxes, visibleBox.top()), visibleBox.size())) << "the mask on box, beside the visibility box";
+    EXPECT_EQ(linkBox, QRect(QPoint(boxes, lockBox.top()), lockBox.size())) << "the link box, beside the lock box";
+
+    // Hovering one box frames it and no other.
+    const QImage onRow = [&] {
+        hoverAt(viewport, QPoint(row.left() + test::px(200), row.center().y()));  // on the row's name: the row hovered, no box
+        return viewport->grab().toImage();
+    }();
+    for (const QPoint& hovered : {maskOn, maskLink}) {
+        hoverAt(viewport, hovered);
+        const QImage now = viewport->grab().toImage();
+        for (const QPoint& box : {visible, lock, maskOn, maskLink})
+            EXPECT_EQ(differing(onRow, now, checkBoxAround(box)) > 0, box == hovered)
+                << "hovering " << hovered.x() << "," << hovered.y() << ", the box at " << box.x() << "," << box.y();
+    }
+
+    // A click on each turns its switch on, ticking it; a press dragged to another row moves nothing and turns it back.
+    list.drag(maskOn, maskOn, false);
+    EXPECT_TRUE(s.doc.layer(s.top)->props.maskEnabled);
+    list.drag(maskLink, maskLink, false);
+    EXPECT_TRUE(s.doc.layer(s.top)->props.maskLinked);
+    hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));
+    EXPECT_GT(differing(shot, viewport->grab().toImage(), checkBoxAround(maskOn)), 0) << "the mask on box, ticked";
+    EXPECT_GT(differing(shot, viewport->grab().toImage(), checkBoxAround(maskLink)), 0) << "the link box, ticked";
+    EXPECT_TRUE(test::saveScreenshot(viewport->grab(), QStringLiteral("layer_mask_boxes_on")));
+    const Ids order = s.children(kNoLayer);
+    list.asTheAppDoes = true;
+    for (const bool withPen : {false, true}) {
+        list.drag(withPen ? maskLink : maskOn, list.onRow(s.bottom), withPen);
+        EXPECT_EQ(s.children(kNoLayer), order) << (withPen ? "pen" : "mouse");
+        EXPECT_EQ(s.doc.currentLayerId(), s.top) << (withPen ? "pen" : "mouse");
+    }
+    EXPECT_FALSE(s.doc.layer(s.top)->props.maskEnabled);
+    EXPECT_FALSE(s.doc.layer(s.top)->props.maskLinked);
+    EXPECT_EQ(s.steps(), 4) << "a step for each press, none for the moves";
+}
+
+// "To the new buttons, add tooltips when hovering over them so users know what they are": each of a row's four check boxes shows a tip
+// in the app's tip style while the pointer is over it, saying "folder" on a folder's row; off the boxes the row shows none, as before.
+constexpr int kTipFadeMs = 2000;  // ms: longest a hidden tip is waited for to go, well past Qt's moment
+constexpr int kTipPollMs = 20;    // ms: how often it is looked at meanwhile
+
+TEST(LayerPanel, RowBoxesShowTips) {
+    Sample s;
+    s.doc.setCurrentLayer(s.top);
+    Sample::must(s.doc.addLayerMask(s.top));
+    s.doc.undoStack()->clear();
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    QWidget* viewport = list.view->viewport();
+    const auto tipAt = [viewport](const QPoint& at) {
+        QToolTip::showText(QPoint(), QString());
+        QHelpEvent help(QEvent::ToolTip, at, viewport->mapToGlobal(at));
+        QCoreApplication::sendEvent(viewport, &help);
+        return QToolTip::isVisible() ? QToolTip::text() : QString();
+    };
+    const auto tip = [](const QString& text) { return components::tipHtml(text); };
+    const QPoint visible = checkBoxOf(*list.view, *list.model, s.top, false), lock = checkBoxOf(*list.view, *list.model, s.top, true);
+    // The mask's boxes, beside the layer's thumbnail (MaskSwitchesAreCheckBoxes).
+    const int boxes = list.view->visualRect(list.model->indexOf(s.top)).left() + test::px(4) + test::px(16) + test::px(8) + test::px(12) -
+                      test::px(4) + LayerTreeModel::kThumbSize + test::px(4) + test::px(8);
+    // Off the boxes first: a tip shown stays up a moment after it is hidden, so these start with none up.
+    QElapsedTimer fading;
+    fading.start();
+    while (QToolTip::isVisible() && fading.elapsed() < kTipFadeMs)
+        wait(kTipPollMs);
+    ASSERT_FALSE(QToolTip::isVisible()) << "a tip from before";
+    for (const QPoint& off : {list.onRow(s.top), list.onRow(s.folder), QPoint(boxes, list.onRow(s.top).y())})
+        EXPECT_EQ(tipAt(off), QString()) << "off the boxes, at " << off.x() << "," << off.y();
+    EXPECT_EQ(tipAt(QPoint(viewport->width() / 2, viewport->height() - 1)), QString()) << "below the rows";
+
+    EXPECT_EQ(tipAt(visible), tip(QStringLiteral("Show or hide this layer")));
+    EXPECT_EQ(tipAt(lock), tip(QStringLiteral("Lock this layer so it can't be changed")));
+    EXPECT_EQ(tipAt({boxes, visible.y()}), tip(QStringLiteral("Turn the layer mask on or off")));
+    EXPECT_EQ(tipAt({boxes, lock.y()}), tip(QStringLiteral("Link the mask to the layer, so moving the layer moves the mask")));
+    EXPECT_EQ(tipAt(checkBoxOf(*list.view, *list.model, s.folder, false)), tip(QStringLiteral("Show or hide this folder")));
+    EXPECT_EQ(tipAt(checkBoxOf(*list.view, *list.model, s.folder, true)), tip(QStringLiteral("Lock this folder so it can't be changed")));
+    QToolTip::showText(QPoint(), QString());
+}
+
 // A new layer or folder is shown and unlocked: its visibility box ticked, its lock box not.
 TEST(LayerPanel, NewLayerIsVisibleUnlocked) {
     Sample s;
@@ -1842,12 +1998,65 @@ TEST(LayerPanel, NewLayerIsVisibleUnlocked) {
     }
 }
 
+namespace {
+
+constexpr double kHiddenOpacity = 0.15;  // LayerPanel.cpp's kHiddenRowOpacity, as asked for
+
+// Whether a thumbnail's pixel, painted `paint` on the layer, is drawn at 15 % as a hidden row's is: its square's Base over the row's
+// fill, its checkerboard over that, then its picture, each at 15 %. In premultiplied colour, alpha too: the list's own background is
+// see-through in a grab, the panel's showing through in the app. The row's fill is read at its left edge, clear of the boxes.
+bool fadedTo15(const QImage& shot, const QRect& row, const QPoint& at, const QColor& paint) {
+    constexpr int kTolerance = 3;  // per channel: the painter's 8-bit opacity and blending round
+    const QImage premultiplied = shot.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QRgb fill = premultiplied.pixel(row.left() + test::px(2), row.center().y());
+    const auto over = [](QRgb under, QRgb opaque, double a) {
+        const auto channel = [a](int u, int t) { return static_cast<int>(std::lround(u + (t - u) * a)); };
+        return qRgba(channel(qRed(under), qRed(opaque)), channel(qGreen(under), qGreen(opaque)), channel(qBlue(under), qBlue(opaque)),
+                     channel(qAlpha(under), qAlpha(opaque)));
+    };
+    const auto near = [](QRgb a, QRgb b) {
+        return std::abs(qRed(a) - qRed(b)) <= kTolerance && std::abs(qGreen(a) - qGreen(b)) <= kTolerance &&
+               std::abs(qBlue(a) - qBlue(b)) <= kTolerance && std::abs(qAlpha(a) - qAlpha(b)) <= kTolerance;
+    };
+    const QRgb drawn = premultiplied.pixel(at);
+    const QRgb square = over(fill, Theme::color(Theme::Token::Base).rgb(), kHiddenOpacity);  // the thumbnail's square, under the canvas
+    const QRgb onLight = over(over(square, Theme::kCheckerLight, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
+    const QRgb onDark = over(over(square, Theme::kCheckerDark, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
+    const bool faded = near(drawn, onLight) || near(drawn, onDark);
+    EXPECT_TRUE(faded) << std::hex << drawn << " is neither " << onLight << " nor " << onDark;
+    return faded;
+}
+
+// The pixels of a row painted `paint`: its thumbnail's picture. Only the part of the row in the picture is read: a row more than two
+// folders deep runs on past the list's right edge.
+QRect pixelsOf(const QImage& shot, const QRect& row, const QColor& paint) {
+    const QRect area = row & shot.rect();
+    QRect found;
+    for (int y = area.top(); y <= area.bottom(); ++y)
+        for (int x = area.left(); x <= area.right(); ++x)
+            if (shot.pixelColor(x, y) == paint)
+                found |= QRect(x, y, 1, 1);
+    return found;
+}
+
+// The most opaque pixel of an area of the list's grab, whose own background is see-through: for text, its most covered pixel at full
+// strength, or at the opacity it is drawn at.
+int strongestAlpha(const QImage& shot, const QRect& area) {
+    const QImage premultiplied = shot.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QRect inside = area & premultiplied.rect();
+    int strongest = 0;
+    for (int y = inside.top(); y <= inside.bottom(); ++y)
+        for (int x = inside.left(); x <= inside.right(); ++x)
+            strongest = std::max(strongest, qAlpha(premultiplied.pixel(x, y)));
+    return strongest;
+}
+
+}
+
 // Feedback (2026-12-17): tried at 35 % and 45 %, "I want the hidden layers to have 15% opacity instead, they are too light". A hidden
 // row's thumbnail is drawn at 15 %: its square's Base over the row's fill, its checkerboard over that, then its picture, each at
 // 15 %. Its check boxes are drawn whole.
 TEST(LayerPanel, HiddenRowFadesTo15) {
-    constexpr double kHiddenOpacity = 0.15;  // LayerPanel.cpp's kHiddenRowOpacity, as asked for
-    constexpr int kTolerance = 3;  // per channel: the painter's 8-bit opacity and blending round
     test::applyTheme();
     Sample s;
     const QColor paint(200, 0, 0);
@@ -1865,35 +2074,14 @@ TEST(LayerPanel, HiddenRowFadesTo15) {
     hoverAt(viewport, QPoint(viewport->width() / 2, viewport->height() - 1));  // below the rows: nothing hovered
     const QRect row = view->visualRect(model->indexOf(s.bottom));
     const QImage shown = viewport->grab().toImage();
-    QRect thumb;
-    for (int y = row.top(); y <= row.bottom(); ++y)
-        for (int x = row.left(); x <= row.right(); ++x)
-            if (shown.pixelColor(x, y) == paint)
-                thumb |= QRect(x, y, 1, 1);
+    const QRect thumb = pixelsOf(shown, row, paint);
     ASSERT_FALSE(thumb.isEmpty());
 
     setProps(s.doc, s.bottom, [](LayerProps& p) { p.visible = false; });
     QCoreApplication::processEvents();
     const QImage hidden = viewport->grab().toImage();
     EXPECT_TRUE(test::saveScreenshot(viewport->grab(), QStringLiteral("layer_hidden_row")));
-
-    // In premultiplied colour, alpha too: the list's own background is see-through in a grab, the panel's showing through in the app.
-    const QImage premultiplied = hidden.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    const QRgb fill = premultiplied.pixel(row.left() + test::px(2), row.center().y());
-    const auto over = [](QRgb under, QRgb opaque, double a) {
-        const auto channel = [a](int u, int t) { return static_cast<int>(std::lround(u + (t - u) * a)); };
-        return qRgba(channel(qRed(under), qRed(opaque)), channel(qGreen(under), qGreen(opaque)), channel(qBlue(under), qBlue(opaque)),
-                     channel(qAlpha(under), qAlpha(opaque)));
-    };
-    const auto near = [](QRgb a, QRgb b) {
-        return std::abs(qRed(a) - qRed(b)) <= kTolerance && std::abs(qGreen(a) - qGreen(b)) <= kTolerance &&
-               std::abs(qBlue(a) - qBlue(b)) <= kTolerance && std::abs(qAlpha(a) - qAlpha(b)) <= kTolerance;
-    };
-    const QRgb at = premultiplied.pixel(thumb.center());
-    const QRgb square = over(fill, Theme::color(Theme::Token::Base).rgb(), kHiddenOpacity);  // the thumbnail's square, under the canvas
-    const QRgb onLight = over(over(square, Theme::kCheckerLight, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
-    const QRgb onDark = over(over(square, Theme::kCheckerDark, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
-    EXPECT_TRUE(near(at, onLight) || near(at, onDark)) << std::hex << at << " is neither " << onLight << " nor " << onDark;
+    fadedTo15(hidden, row, thumb.center(), paint);
 
     const QPoint lock = checkBoxOf(*view, *model, s.bottom, true);
     EXPECT_EQ(differing(shown, hidden, checkBoxAround(lock)), 0) << "the unticked lock box, drawn the same hidden or shown";
@@ -2010,4 +2198,875 @@ TEST(LayerPanel, ThumbnailFillsItsSquare) {
         const QRgb middle = shot.pixel(c);
         EXPECT_TRUE(middle == Theme::kCheckerLight || middle == Theme::kCheckerDark) << which << ": the checkerboard in the middle";
     }
+}
+
+namespace {
+
+// root (bottom → top): bottom, then a folder in a folder, `levels` deep, with a layer in the deepest, then `more` layers at the top
+// level (to make the list taller than the panel). rows[d] is the row `d` folders deep: the folders, then the layer.
+struct Nested {
+    Document doc{QSize(64, 48), Qt::white};
+    LayerId bottom;
+    std::vector<LayerId> rows;
+
+    explicit Nested(int levels, int more = 0) {
+        bottom = doc.currentLayerId();
+        LayerId parent = kNoLayer;
+        for (int d = 0; d <= levels; ++d) {
+            const LayerId id = d < levels ? doc.addFolder().value() : doc.addLayer().value();
+            if (parent)
+                Sample::must(doc.moveLayer(id, parent, 0));
+            rows.push_back(id);
+            parent = id;
+        }
+        doc.setCurrentLayer(bottom);
+        for (int i = 0; i < more; ++i)
+            EXPECT_TRUE(doc.addLayer().ok());
+        doc.undoStack()->clear();
+    }
+};
+
+// A layer panel as wide as the dock's column, 214 px at 100 %, showing `doc` with nothing hovered.
+struct NestedPanel {
+    LayerPanel panel;
+    QTreeView* view = nullptr;
+    LayerTreeModel* model = nullptr;
+
+    explicit NestedPanel(Document& doc, int width = test::px(214)) {
+        panel.resize(width, test::px(600));
+        panel.setDocument(&doc);
+        panel.show();
+        QCoreApplication::processEvents();
+        view = child<QTreeView>(panel, "layerTree");
+        model = panel.findChild<LayerTreeModel*>();
+    }
+    QWidget* viewport() const { return view->viewport(); }
+    // The row's box: the list's row, moved in by 16 px for each folder it is inside. Up to two folders deep shown, as wide as the list
+    // less that; deeper, while the list scrolls sideways, every row as wide as the list.
+    QRect box(LayerId id) const {
+        const int depth = depthOf(*model, id);
+        const QRect row = view->visualRect(model->indexOf(id));
+        const bool scrolls = view->horizontalScrollBar()->maximum() > 0;
+        return {row.left() + depth * test::px(16), row.top(), viewport()->width() - (scrolls ? 0 : depth * test::px(16)), row.height()};
+    }
+    QImage shot() const {
+        hoverAt(viewport(), QPoint(viewport()->width() / 2, viewport()->height() - 1));  // below the rows: nothing hovered
+        return viewport()->grab().toImage();
+    }
+};
+
+// The left edge of the frame round a check box, walking left from its middle across its inside to the frame's outer pixel.
+int frameLeft(const QImage& shot, QPoint at) {
+    const QColor frame = Theme::color(Theme::Token::BorderStrong);
+    while (shot.rect().contains(at) && shot.pixelColor(at) != frame)
+        at.rx() -= 1;
+    while (shot.rect().contains(at - QPoint(1, 0)) && shot.pixelColor(at - QPoint(1, 0)) == frame)
+        at.rx() -= 1;
+    return at.x();
+}
+
+}
+
+// "Layer nesting under folders dont look nested enough. We must add a left margin the nested layer's bounding box rather than just
+// the preview", at "16 px a level": a row's check boxes, thumbnail and chosen fill all start 16 px further in for each folder it is in.
+TEST(LayerPanel, NestedRowsMoveInWhole) {
+    test::applyTheme();
+    Nested n(3);
+    paintRect(n.doc, n.rows.back(), QRect(0, 0, 64, 48), QColor(200, 0, 0));
+    NestedPanel list(n.doc, test::px(320));
+    ASSERT_TRUE(list.view && list.model);
+    n.doc.setCurrentLayer(n.bottom);
+    QCoreApplication::processEvents();
+    const QImage shot = list.shot();
+    EXPECT_TRUE(test::saveScreenshot(list.panel.grab(), QStringLiteral("layer_nested_rows")));
+
+    for (int d = 0; d < static_cast<int>(n.rows.size()); ++d) {
+        const LayerId id = n.rows[d];
+        const QRect row = list.view->visualRect(list.model->indexOf(id));
+        const int in = d * test::px(16);
+        ASSERT_EQ(depthOf(*list.model, id), d);
+        for (const bool lock : {false, true})
+            EXPECT_EQ(frameLeft(shot, checkBoxOf(*list.view, *list.model, id, lock)), row.left() + in + test::px(4) + test::px(5))
+                << "depth " << d << (lock ? ", the lock box" : ", the visibility box");
+    }
+
+    // The layer's thumbnail: its square starts after the margin, the boxes' column, the gap and the arrow's room, less the 4 px it
+    // stands into that room (MaskSwitchesAreCheckBoxes).
+    const LayerId layer = n.rows.back();
+    const QRect row = list.view->visualRect(list.model->indexOf(layer));
+    const int in = static_cast<int>(n.rows.size() - 1) * test::px(16);
+    const QRect thumb = pixelsOf(shot, row, QColor(200, 0, 0));
+    ASSERT_FALSE(thumb.isEmpty());
+    EXPECT_EQ(thumb.left(), row.left() + in + test::px(4) + test::px(16) + test::px(8) + test::px(12) - test::px(4))
+        << "the thumbnail, moved once";
+
+    // Each row chosen in turn: its fill starts 1 px inside its box, and nothing is filled left of that.
+    const QColor selected = Theme::color(Theme::Token::Selected);
+    for (int d = 0; d < static_cast<int>(n.rows.size()); ++d) {
+        n.doc.setCurrentLayer(n.rows[d]);
+        QCoreApplication::processEvents();
+        const QImage chosen = list.shot();
+        const QRect box = list.box(n.rows[d]);
+        EXPECT_NE(chosen.pixelColor(box.left(), box.center().y()), selected) << "depth " << d;
+        EXPECT_EQ(chosen.pixelColor(box.left() + 1, box.center().y()), selected) << "depth " << d;
+    }
+}
+
+// A nested row's check boxes and folder arrow take clicks where they are drawn, at any depth, and the boxes still choose no row.
+TEST(LayerPanel, NestedRowBoxesTakeClicks) {
+    Nested n(3);
+    NestedPanel panel(n.doc, test::px(320));
+    ASSERT_TRUE(panel.view && panel.model);
+    ListDrag list{panel.view, panel.model};
+    n.doc.setCurrentLayer(n.bottom);
+    QCoreApplication::processEvents();
+    const auto click = [&list](const QPoint& at) {
+        list.mouse(QEvent::MouseButtonPress, at);
+        list.mouse(QEvent::MouseButtonRelease, at);
+        QCoreApplication::processEvents();
+    };
+    for (int d = static_cast<int>(n.rows.size()) - 1; d >= 0; --d) {
+        const LayerId id = n.rows[d];
+        click(checkBoxOf(*list.view, *list.model, id, false));
+        EXPECT_FALSE(n.doc.layer(id)->props.visible) << "depth " << d;
+        click(checkBoxOf(*list.view, *list.model, id, true));
+        EXPECT_TRUE(n.doc.layer(id)->props.locked) << "depth " << d;
+    }
+    EXPECT_EQ(n.doc.currentLayerId(), n.bottom) << "no click on a box chose its row";
+
+    // The deepest folder's arrow, between the boxes' column and the thumbnail.
+    const LayerId folder = n.rows[n.rows.size() - 2];
+    const QRect box = panel.box(folder);
+    ASSERT_TRUE(list.view->isExpanded(list.model->indexOf(folder)));
+    click(QPoint(box.left() + test::px(4) + test::px(16) + test::px(8) + test::px(6), box.center().y()));
+    EXPECT_FALSE(list.view->isExpanded(list.model->indexOf(folder))) << "the arrow folds the folder";
+}
+
+// "Clicking a mask creates a red bounding box which is fine, but its popping out of the layer border. It should instead stay inside of
+// it." The red frame round the mask being painted is drawn inside the mask's square, its outer edge on the square's edge and as thick
+// as kBorderStrong, so it never passes the row's chosen fill, at the top level, two folders deep or deeper (the list scrolled
+// sideways). A square document's mask fills its square, so the frame would otherwise stand past the fill's top and bottom.
+TEST(LayerPanel, MaskFrameStaysInItsSquare) {
+    test::applyTheme();
+    const QColor maskGrey(77, 77, 77);  // a mask value no theme colour has, so the square is found by it
+    for (const int levels : {0, 2, 3}) {  // the top level, the deepest that fits the list, and one that scrolls it
+        SCOPED_TRACE(levels);
+        Document doc{QSize(64, 64), Qt::white};
+        LayerId layer = kNoLayer;
+        for (int d = 0; d <= levels; ++d) {  // a folder in a folder, `levels` deep, with the layer in the deepest
+            const LayerId id = d < levels ? doc.addFolder().value() : doc.addLayer().value();
+            if (layer)
+                Sample::must(doc.moveLayer(id, layer, 0));
+            layer = id;
+        }
+        doc.setCurrentLayer(layer);
+        Sample::must(doc.addLayerMask(layer));
+        Sample::must(doc.fillLayer(layer, maskGrey));  // on the mask, its target
+        NestedPanel list(doc);
+        ASSERT_TRUE(list.view && list.model);
+        ASSERT_EQ(depthOf(*list.model, layer), levels);
+        ASSERT_TRUE(doc.maskTarget());
+        const QImage framed = list.shot();
+        EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(framed), QStringLiteral("layer_mask_frame_%1_deep").arg(levels)));
+        doc.setMaskTarget(false);
+        QCoreApplication::processEvents();
+        const QImage unframed = list.shot();
+
+        const QRect row = list.view->visualRect(list.model->indexOf(layer)) & unframed.rect();
+        QRect square, frame;
+        for (int y = row.top(); y <= row.bottom(); ++y)
+            for (int x = row.left(); x <= row.right(); ++x) {
+                square |= unframed.pixelColor(x, y) == maskGrey ? QRect(x, y, 1, 1) : QRect();
+                frame |= framed.pixel(x, y) != unframed.pixel(x, y) ? QRect(x, y, 1, 1) : QRect();
+            }
+        ASSERT_EQ(square.size(), QSize(LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize)) << "the mask fills its square";
+        EXPECT_EQ(frame, square) << "the frame's outer edge lies on the square's edge, never past it";
+        const QRect fill = list.box(layer).adjusted(1, 1, -1, -1);  // the chosen fill, inset as it is drawn
+        EXPECT_TRUE(fill.contains(frame)) << "the frame stays inside the row's box";
+        const int width = Theme::kBorderStrong, middle = square.center().y();
+        EXPECT_NE(framed.pixel(square.left() + width - 1, middle), unframed.pixel(square.left() + width - 1, middle))
+            << "the frame is kBorderStrong thick";
+        EXPECT_EQ(framed.pixel(square.left() + width, middle), unframed.pixel(square.left() + width, middle))
+            << "and no thicker";
+    }
+}
+
+namespace {
+
+// Screen scales that put a row's squares part way across device pixels, as a desktop at 125 % does, and 1 for whole ones.
+constexpr qreal kScreenScales[] = {1.0, 1.25, 1.5, 1.75};
+// How far the list is drawn from the picture's corner, in logical px: 0 to 3 moves the squares through every part-pixel phase the
+// scales above have.
+constexpr int kLastPhaseOffset = 3;
+
+// The view drawn as a screen at `scale` would draw it, `offset` logical px in from the picture's corner.
+QImage shotAtScale(QWidget* viewport, qreal scale, int offset) {
+    const QSize logical = viewport->size() + QSize(offset, offset);
+    QImage shot((QSizeF(logical) * scale).toSize(), QImage::Format_ARGB32_Premultiplied);
+    shot.setDevicePixelRatio(scale);
+    shot.fill(Qt::transparent);
+    viewport->render(&shot, QPoint(offset, offset));
+    return shot;
+}
+
+// The device pixels that differ between two pictures of the same size.
+QRect differing(const QImage& a, const QImage& b) {
+    QRect out;
+    for (int y = 0; y < a.height(); ++y)
+        for (int x = 0; x < a.width(); ++x)
+            out |= a.pixel(x, y) != b.pixel(x, y) ? QRect(x, y, 1, 1) : QRect();
+    return out;
+}
+
+}
+
+// "There is a small visual artifact on the right side of the square, you can see some white bleeding through the mask on the
+// preview": on a screen scaled part way (125 %), the mask's picture reached a device pixel the red frame only partly covers. The mask
+// shows only inside the frame, at any scale and wherever the row falls on the device pixels, corners too. The frame is a whole number
+// of device pixels wide (2 px rounded half up: 3 at 125 %), every one of them wholly red, with no part-covered pixel inside it.
+TEST(LayerPanel, MaskShowsOnlyInsideItsFrame) {
+    test::applyTheme();
+    Document doc{QSize(64, 64), Qt::white};
+    const LayerId layer = doc.addLayer().value();
+    Sample::must(doc.addLayerMask(layer));
+    ASSERT_TRUE(doc.maskTarget());
+    NestedPanel list(doc);
+    ASSERT_TRUE(list.view && list.model);
+    list.shot();  // nothing hovered
+    QWidget* viewport = list.viewport();
+    const auto shots = [&] {
+        wait(LayerTreeModel::kThumbDelayMs * 3);  // the thumbnail redrawn
+        std::vector<QImage> out;
+        for (const qreal scale : kScreenScales)
+            for (int offset = 0; offset <= kLastPhaseOffset; ++offset)
+                out.push_back(shotAtScale(viewport, scale, offset));
+        return out;
+    };
+    Sample::must(doc.fillLayer(layer, Qt::black));  // on the mask, its target
+    const std::vector<QImage> black = shots();
+    Sample::must(doc.fillLayer(layer, Qt::white));
+    const std::vector<QImage> white = shots();
+    doc.setMaskTarget(false);
+    const std::vector<QImage> unframed = shots();
+    std::size_t i = 0;
+    for (const qreal scale : kScreenScales)
+        for (int offset = 0; offset <= kLastPhaseOffset; ++offset, ++i) {
+            SCOPED_TRACE(testing::Message() << "scale " << scale << ", offset " << offset);
+            const QRect frame = differing(white[i], unframed[i]), shown = differing(white[i], black[i]);
+            ASSERT_FALSE(frame.isEmpty());
+            ASSERT_FALSE(shown.isEmpty());
+            const int width = static_cast<int>(std::round(Theme::kBorderStrong * scale));  // the frame, in device pixels
+            const QRect inside = frame.adjusted(width, width, -width, -width);
+            EXPECT_TRUE(inside.contains(shown))
+                << "the mask shows at " << shown.x() << "," << shown.y() << " " << shown.width() << " x " << shown.height()
+                << ", the frame covers " << frame.x() << "," << frame.y() << " " << frame.width() << " x " << frame.height();
+            int partFrame = 0, ringNotFrame = 0;
+            for (int y = frame.top(); y <= frame.bottom(); ++y)
+                for (int x = frame.left(); x <= frame.right(); ++x) {
+                    const bool onFrame = white[i].pixel(x, y) != unframed[i].pixel(x, y);
+                    partFrame += inside.contains(x, y) && onFrame;
+                    ringNotFrame += !inside.contains(x, y) && white[i].pixel(x, y) != Theme::kMaskFrame;
+                }
+            EXPECT_EQ(partFrame, 0) << "pixels inside the frame that it partly covers";
+            EXPECT_EQ(ringNotFrame, 0) << "pixels of the frame's " << width << " device px that aren't wholly its red";
+        }
+}
+
+// With the thumbnail 4 px further left (MaskSwitchesAreCheckBoxes), a folder's arrow still stands clear of its check boxes and of its
+// folder icon, at every depth, the list scrolled sideways or not.
+TEST(LayerPanel, FolderArrowClearsItsNeighbours) {
+    test::applyTheme();
+    Nested n(4);
+    NestedPanel list(n.doc);
+    ASSERT_TRUE(list.view && list.model);
+    const QImage shot = list.shot();
+    EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(shot), QStringLiteral("layer_folder_arrows")));
+    const QColor arrowColour = Theme::color(Theme::Token::TextMuted);  // a folder's arrow on a row not chosen
+    const auto iconPixel = [](const QColor& c) {  // the folder icon's strokes, #e3e5e8 where whole
+        return c.alpha() == 255 && std::min({c.red(), c.green(), c.blue()}) >= 0xe0;
+    };
+    for (std::size_t d = 0; d + 1 < n.rows.size(); ++d) {  // the folders, the last row being the layer
+        SCOPED_TRACE(d);
+        const QRect row = list.box(n.rows[d]) & shot.rect();
+        const int boxesRight = checkBoxAround(checkBoxOf(*list.view, *list.model, n.rows[d], false)).right();
+        int iconLeft = row.right();
+        for (int x = boxesRight + 1; x <= row.right() && iconLeft == row.right(); ++x)
+            for (int y = row.top(); y <= row.bottom(); ++y)
+                if (iconPixel(shot.pixelColor(x, y))) {
+                    iconLeft = x;
+                    break;
+                }
+        QRect arrow;
+        for (int x = row.left(); x < iconLeft; ++x)
+            for (int y = row.top(); y <= row.bottom(); ++y)
+                arrow |= shot.pixelColor(x, y) == arrowColour ? QRect(x, y, 1, 1) : QRect();
+        ASSERT_FALSE(arrow.isEmpty()) << "the arrow is drawn";
+        EXPECT_GT(arrow.left(), boxesRight) << "the arrow stands right of the check boxes";
+        EXPECT_LT(arrow.right(), iconLeft) << "and left of the folder icon";
+    }
+}
+
+// "If a parent folder is hidden, children dont show as faded on the tree": every row inside a hidden folder, at any depth, draws at
+// 15 % as a hidden row does, while its own check boxes stay whole and show its own visibility.
+TEST(LayerPanel, HiddenFolderFadesItsRows) {
+    test::applyTheme();
+    Nested n(2);
+    const QColor paint(200, 0, 0);
+    const LayerId layer = n.rows.back(), inner = n.rows[1];
+    paintRect(n.doc, layer, QRect(0, 0, 64, 48), paint);
+    NestedPanel list(n.doc, test::px(320));
+    ASSERT_TRUE(list.view && list.model);
+    n.doc.setCurrentLayer(n.bottom);
+    QCoreApplication::processEvents();
+    const QImage shown = list.shot();
+    const QRect thumb = pixelsOf(shown, list.box(layer), paint);
+    ASSERT_FALSE(thumb.isEmpty());
+
+    setProps(n.doc, n.rows.front(), [](LayerProps& p) { p.visible = false; });
+    QCoreApplication::processEvents();
+    const QImage hidden = list.shot();
+    EXPECT_TRUE(test::saveScreenshot(list.panel.grab(), QStringLiteral("layer_hidden_folder")));
+    EXPECT_TRUE(fadedTo15(hidden, list.box(layer), thumb.center(), paint)) << "the layer two folders in";
+    // The inner folder's name is faded too: its most covered pixel at 15 % of its strength shown, whatever the text's size, and no
+    // pixel of the full Text colour left. At 100 % and over, the name shown has such pixels; at 75 % its small strokes may not.
+    constexpr int kTolerance = 3;  // alpha: the painter's 8-bit opacity rounds
+    // alpha: shown, the name's most covered pixel is at least this: measured 247 at 75 %, 255 at 100 % and 150 %.
+    constexpr int kWholeTextLeast = 200;
+    const QRect innerBox = list.box(inner);
+    const QRect innerName(innerBox.left() + test::px(88), innerBox.top(), innerBox.width() - test::px(88), innerBox.height());
+    const int whole = strongestAlpha(shown, innerName), faded = strongestAlpha(hidden, innerName);
+    EXPECT_GE(whole, kWholeTextLeast) << "its name shown whole before";
+    EXPECT_NEAR(faded, whole * kHiddenOpacity, kTolerance) << "the folder inside, its name faded to 15 % (shown at " << whole << ")";
+    EXPECT_EQ(pixelsOf(hidden, innerName, Theme::color(Theme::Token::Text)), QRect()) << "the folder inside, its name faded";
+    if (Theme::scaledF(1.0) >= 1.0)
+        EXPECT_FALSE(pixelsOf(shown, innerName, Theme::color(Theme::Token::Text)).isEmpty()) << "its name shown whole before";
+    for (const LayerId id : {inner, layer})
+        for (const bool lock : {false, true}) {
+            const QPoint box = checkBoxOf(*list.view, *list.model, id, lock);
+            EXPECT_EQ(differing(shown, hidden, checkBoxAround(box)), 0) << (lock ? "the lock box" : "the ticked visibility box");
+        }
+}
+
+namespace {
+
+// One notch of a mouse wheel turned towards the user (scrolling down), on the list at `at`.
+void wheelDown(QWidget* viewport, const QPoint& at, Qt::KeyboardModifiers mods) {
+    const QPoint notch(0, -120);  // QWheelEvent's angle delta for one notch, in eighths of a degree
+    QWheelEvent wheel(QPointF(at), QPointF(viewport->mapToGlobal(at)), QPoint(), notch, Qt::NoButton, mods, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(viewport, &wheel);
+    QCoreApplication::processEvents();
+}
+
+}
+
+// Rows two folders deep or less fit the list, their names shortened with "…": the list has no sideways range, and Shift and the wheel
+// leave it where it is.
+TEST(LayerPanel, NoSidewaysRangeAtDepthTwo) {
+    Nested n(2);
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    EXPECT_EQ(sideways->maximum(), 0);
+    EXPECT_EQ(panel.box(n.rows.back()).right(), panel.viewport()->width() - 1) << "the deepest row ends at the list's edge";
+    wheelDown(panel.viewport(), panel.box(n.rows.back()).center(), Qt::ShiftModifier);
+    EXPECT_EQ(sideways->value(), 0);
+}
+
+// "The layer view can be scrolled to the right and left if there are more than 2 nested folders on the tree", and then "the layer
+// cards can have their normal width, no need to squeeze them": while a row more than two folders deep is shown, every row is as wide
+// as the list, moved in 16 px a level, and the list scrolls sideways as far as the deepest row shown needs. Folding the deep rows
+// away takes the range back, the rows fit the list again, and the list returns to its left.
+TEST(LayerPanel, DeepRowsWidenTheList) {
+    Nested n(4);
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    EXPECT_EQ(sideways->maximum(), 4 * test::px(16)) << "the deepest row's indent";
+    // Each row's right edge, read off the chosen row's fill: as wide as the list, wherever it starts.
+    const QColor selected = Theme::color(Theme::Token::Selected);
+    for (int d = 0; d < static_cast<int>(n.rows.size()); ++d) {
+        n.doc.setCurrentLayer(n.rows[d]);
+        sideways->setValue(d * test::px(16));  // the row's left edge at the list's
+        QCoreApplication::processEvents();
+        const QImage shot = panel.shot();
+        const QRect row = panel.view->visualRect(panel.model->indexOf(n.rows[d]));
+        ASSERT_EQ(row.left() + d * test::px(16), 0) << "depth " << d;
+        EXPECT_EQ(shot.pixelColor(panel.viewport()->width() - 2, row.center().y()), selected) << "depth " << d << ", to the list's edge";
+        EXPECT_EQ(shot.pixelColor(1, row.center().y()), selected) << "depth " << d << ", from its own left";
+    }
+    sideways->setValue(0);
+    n.doc.setCurrentLayer(n.bottom);
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_deep_at_left")));
+
+    sideways->setValue(sideways->maximum());
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_deep_scrolled")));
+    panel.view->collapse(panel.model->indexOf(n.rows[3]));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(sideways->maximum(), 3 * test::px(16)) << "three deep shown at most";
+    panel.view->collapse(panel.model->indexOf(n.rows[1]));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(sideways->maximum(), 0) << "folded to two deep";
+    EXPECT_EQ(sideways->value(), 0) << "back at the left";
+    EXPECT_EQ(panel.view->visualRect(panel.model->indexOf(n.rows[0])).left(), 0);
+    EXPECT_EQ(panel.box(n.rows[1]).right(), panel.viewport()->width() - 1) << "the rows fit the list again";
+}
+
+// "Its a feature that must be implemented via shift and wheel": Shift and the wheel scroll the list sideways, the wheel alone scrolls
+// it up and down as before.
+TEST(LayerPanel, ShiftWheelScrollsSideways) {
+    Nested n(4, 12);
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    QScrollBar* upDown = panel.view->verticalScrollBar();
+    ASSERT_GT(upDown->maximum(), 0) << "the list is taller than the panel";
+    ASSERT_GT(sideways->maximum(), 0);
+    const QPoint on(panel.viewport()->width() / 2, panel.viewport()->height() / 2);
+
+    wheelDown(panel.viewport(), on, Qt::NoModifier);
+    EXPECT_EQ(sideways->value(), 0) << "the wheel alone";
+    EXPECT_GT(upDown->value(), 0) << "the wheel alone scrolls down";
+    const int down = upDown->value();
+    wheelDown(panel.viewport(), on, Qt::ShiftModifier);
+    EXPECT_GT(sideways->value(), 0) << "Shift and the wheel scroll right";
+    EXPECT_EQ(upDown->value(), down) << "and not down";
+}
+
+// Scrolled sideways, a deep row's check boxes and its folder's arrow take clicks where they are drawn.
+TEST(LayerPanel, ClicksLandWhileScrolled) {
+    Nested n(4);
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    ListDrag list{panel.view, panel.model};
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    sideways->setValue(sideways->maximum());
+    QCoreApplication::processEvents();
+    ASSERT_GT(sideways->value(), 0);
+    const auto click = [&list](const QPoint& at) {
+        list.mouse(QEvent::MouseButtonPress, at);
+        list.mouse(QEvent::MouseButtonRelease, at);
+        QCoreApplication::processEvents();
+    };
+    n.doc.setCurrentLayer(n.bottom);
+    QCoreApplication::processEvents();
+    const LayerId layer = n.rows.back(), folder = n.rows[n.rows.size() - 2];
+    click(checkBoxOf(*list.view, *list.model, layer, false));
+    EXPECT_FALSE(n.doc.layer(layer)->props.visible);
+    click(checkBoxOf(*list.view, *list.model, layer, true));
+    EXPECT_TRUE(n.doc.layer(layer)->props.locked);
+    EXPECT_EQ(n.doc.currentLayerId(), n.bottom) << "no click on a box chose its row";
+    const QRect box = panel.box(folder);
+    click(QPoint(box.left() + test::px(4) + test::px(16) + test::px(8) + test::px(6), box.center().y()));
+    EXPECT_FALSE(list.view->isExpanded(list.model->indexOf(folder))) << "the arrow folds the folder";
+    list.view->expand(list.model->indexOf(folder));
+    QCoreApplication::processEvents();
+    const int scrolled = sideways->value();
+    click(list.onRow(layer));
+    EXPECT_EQ(n.doc.currentLayerId(), layer) << "a click on its name chooses the row";
+    EXPECT_EQ(sideways->value(), scrolled) << "and leaves the list where it was scrolled";
+}
+
+namespace {
+
+// root (bottom → top): bottom, `empty` folder, `full` folder [inside, `nested` folder [deep]], top.
+struct Folders {
+    Document doc{QSize(64, 48), Qt::white};
+    LayerId bottom, empty, full, inside, nested, deep, top;
+
+    Folders() {
+        bottom = doc.currentLayerId();
+        empty = doc.addFolder().value();
+        full = doc.addFolder().value();
+        inside = doc.addLayer().value();
+        place(inside, full, 0);
+        nested = doc.addFolder().value();
+        place(nested, full, 1);
+        deep = doc.addLayer().value();
+        place(deep, nested, 0);
+        doc.setCurrentLayer(full);
+        top = doc.addLayer().value();
+        place(top, kNoLayer, 3);
+        doc.undoStack()->clear();
+    }
+    // A move that may already be in place: a new layer lands above the current one, which can be where it is wanted.
+    void place(LayerId id, LayerId parent, int index) {
+        const auto r = doc.moveLayer(id, parent, index);
+        ASSERT_TRUE(r.ok() || r.error() == EditError::NoChange) << describe(r.error()).toStdString();
+    }
+    LayerId parentOf(LayerId id) const {
+        const LayerNode* parent = doc.layers().parentOf(id);
+        return parent && parent != &doc.layers().root() ? parent->props.id : kNoLayer;
+    }
+};
+
+}
+
+// "I cannot drag layers into folders using the mouse or pen, or folders into folders": a row dropped on the middle of a folder's row,
+// on its name or its icon, lands inside that folder, with the mouse and with the pen as the app hands it over, at the top level and
+// nested.
+TEST(LayerPanel, DragsIntoFolders) {
+    struct Case {
+        const char* what;
+        LayerId Folders::* moved;
+        LayerId Folders::* into;
+    };
+    const Case cases[] = {
+        {"a layer into an empty folder", &Folders::top, &Folders::empty},
+        {"a layer into the empty folder just above it", &Folders::bottom, &Folders::empty},
+        {"a layer into a folder with layers", &Folders::bottom, &Folders::full},
+        {"a layer into a nested folder", &Folders::top, &Folders::nested},
+        {"a folder into a folder", &Folders::empty, &Folders::full},
+        {"a folder into a nested folder", &Folders::empty, &Folders::nested},
+        {"a nested folder into a top folder", &Folders::nested, &Folders::empty},
+    };
+    for (const Case& c : cases)
+        for (const bool withPen : {false, true})
+            for (const bool onIcon : {false, true}) {
+                Folders f;
+                ASSERT_EQ(f.parentOf(f.inside), f.full);
+                ASSERT_EQ(f.parentOf(f.nested), f.full);
+                ASSERT_EQ(f.parentOf(f.deep), f.nested);
+                ASSERT_EQ(f.parentOf(f.top), kNoLayer);
+                LayerPanel panel;
+                panel.resize(test::px(320), test::px(600));
+                panel.setDocument(&f.doc);
+                panel.show();
+                QCoreApplication::processEvents();
+                ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+                ASSERT_TRUE(list.view && list.model);
+                list.asTheAppDoes = true;
+                const LayerId moved = f.*c.moved, into = f.*c.into;
+                f.doc.setCurrentLayer(moved);
+                QCoreApplication::processEvents();
+                const QRect target = list.view->visualRect(list.model->indexOf(into));
+                // The folder's icon stands where a layer's thumbnail does: 4 + 16 + 8 + 12 px in, 20 px to its middle, and 16 px a level.
+                const QPoint onFolder = onIcon ? QPoint(target.left() + depthOf(*list.model, into) * test::px(16) + test::px(60),
+                                                        target.center().y())
+                                               : list.onRow(into);
+                list.drag(list.onRow(moved), onFolder, withPen);
+                EXPECT_EQ(f.parentOf(moved), into) << c.what << (withPen ? ", pen" : ", mouse") << (onIcon ? ", on the icon" : ", on the name");
+                EXPECT_EQ(f.doc.undoStack()->count(), 1) << c.what << (withPen ? ", pen" : ", mouse");
+            }
+}
+
+namespace {
+
+// ms: longer than Qt's folding animation (the style's SH_Widget_Animation_Duration, 100 ms), as a hand's next press would be.
+constexpr int kFoldSettleMs = 300;
+
+}
+
+// The line under an open folder's row is also the line over its top layer: a row dropped there lands inside the folder, at its top,
+// with the mouse and the pen, at the top level and nested. Under a folded folder's row, it lands below the folder, as the line shows.
+TEST(LayerPanel, DropUnderOpenFolderGoesIn) {
+    for (const bool withPen : {false, true})
+        for (const bool folded : {false, true})
+            for (const LayerId Folders::* into : {&Folders::full, &Folders::nested}) {
+                Folders f;
+                LayerPanel panel;
+                panel.resize(test::px(320), test::px(600));
+                panel.setDocument(&f.doc);
+                panel.show();
+                QCoreApplication::processEvents();
+                ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+                ASSERT_TRUE(list.view && list.model);
+                list.asTheAppDoes = true;
+                const LayerId folder = f.*into;
+                if (folded) {
+                    list.view->collapse(list.model->indexOf(folder));
+                    wait(kFoldSettleMs);
+                }
+                f.doc.setCurrentLayer(f.top);
+                QCoreApplication::processEvents();
+                const LayerId parentBefore = f.parentOf(folder);
+                const QRect row = list.view->visualRect(list.model->indexOf(folder));
+                list.drag(list.onRow(f.top), QPoint(list.onRow(folder).x(), row.bottom() - test::px(2)), withPen);
+                const char* how = withPen ? "pen" : "mouse";
+                if (folded) {
+                    EXPECT_EQ(f.parentOf(f.top), parentBefore) << how << ": beside the folded folder, not in it";
+                } else {
+                    EXPECT_EQ(f.parentOf(f.top), folder) << how << (folder == f.full ? ", top folder" : ", nested folder");
+                    EXPECT_EQ(f.doc.layer(folder)->children.back().props.id, f.top) << how << ": at the folder's top";
+                }
+                EXPECT_EQ(f.doc.undoStack()->count(), 1) << how;
+            }
+
+    // An open folder dragged to under its own row stays where it is, with no refusal of a folder inside itself.
+    Folders f;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&f.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    int refusals = 0;
+    QObject::connect(&panel, &LayerPanel::editRefused, [&refusals] { ++refusals; });
+    f.doc.setCurrentLayer(f.full);
+    QCoreApplication::processEvents();
+    const QRect row = list.view->visualRect(list.model->indexOf(f.full));
+    list.drag(list.onRow(f.full), QPoint(list.onRow(f.full).x(), row.bottom() - test::px(2)), false);
+    EXPECT_EQ(refusals, 0);
+    EXPECT_EQ(f.parentOf(f.full), kNoLayer);
+    EXPECT_EQ(f.doc.layer(f.full)->children.size(), 2u);
+}
+
+// After any change to the layers the list opens its folders again; animated, a mouse press while they opened was taken as a selection
+// drag, and the layer dragged from it went nowhere. Folders now open and close at once ("No fold animation"), so a drag straight after
+// a change, or straight after folding a folder, lands.
+TEST(LayerPanel, DragRightAfterAChangeLands) {
+    for (const bool withFold : {false, true}) {
+        Folders f;
+        LayerPanel panel;
+        panel.resize(test::px(320), test::px(600));
+        panel.setDocument(&f.doc);
+        panel.show();
+        QCoreApplication::processEvents();
+        ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+        ASSERT_TRUE(list.view && list.model);
+        const char* first = withFold ? "into a folded folder" : "into an open folder";
+        if (withFold) {
+            list.view->collapse(list.model->indexOf(f.full));
+            wait(kFoldSettleMs);
+        }
+        f.doc.setCurrentLayer(f.top);
+        QCoreApplication::processEvents();
+        list.drag(list.onRow(f.top), list.onRow(f.full), false);
+        ASSERT_EQ(f.parentOf(f.top), f.full) << first << ": the first drag, a change to the layers";
+
+        f.doc.setCurrentLayer(f.bottom);
+        list.drag(list.onRow(f.bottom), list.onRow(f.full), false);
+        EXPECT_EQ(f.parentOf(f.bottom), f.full) << "dragged straight after a drop " << first;
+    }
+
+    // Straight after folding a folder by its arrow.
+    Folders f;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&f.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    f.doc.setCurrentLayer(f.top);
+    QCoreApplication::processEvents();
+    const QRect box = list.view->visualRect(list.model->indexOf(f.nested)).adjusted(test::px(16), 0, 0, 0);
+    const QPoint arrow(box.left() + test::px(4) + test::px(16) + test::px(8) + test::px(6), box.center().y());
+    list.mouse(QEvent::MouseButtonPress, arrow);
+    list.mouse(QEvent::MouseButtonRelease, arrow);
+    ASSERT_FALSE(list.view->isExpanded(list.model->indexOf(f.nested)));
+    list.drag(list.onRow(f.top), list.onRow(f.empty), false);
+    EXPECT_EQ(f.parentOf(f.top), f.empty) << "dragged straight after folding a folder";
+}
+
+namespace {
+
+// The pen as the window system hands it to the app: each tablet event goes to the panel's window, which finds the widget under it (and
+// keeps it for the stroke). Its mouse events come one of two ways:
+// - Qt's own: made from a tablet event no widget accepted (QGuiApplication, when the platform says it makes none itself);
+// - the platform's: one for every tablet event, whatever the app did with it, `lag` events behind (Qt's default is that the platform
+//   makes them, and the pen clicks widgets on Wayland).
+// Points are in the list's viewport.
+struct WindowPen {
+    static constexpr int kQtMakesMouse = -1;
+    QTreeView* view;
+    int lag = kQtMakesMouse;
+    QPointingDevice stylus{QStringLiteral("window test pen"),
+                           2,
+                           QInputDevice::DeviceType::Stylus,
+                           QPointingDevice::PointerType::Pen,
+                           QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                           1,
+                           3};
+    std::vector<std::pair<QEvent::Type, QPoint>> waiting;  // the platform's mouse events not yet sent
+
+    void mouse(QEvent::Type type, const QPoint& at) {
+        const QPointF local = view->viewport()->mapTo(view->window(), QPointF(at));
+        const QPointF global = view->viewport()->mapToGlobal(QPointF(at));
+        const bool up = type == QEvent::MouseButtonRelease;
+        QMouseEvent event(type, local, local, global, Qt::LeftButton, up ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier,
+                          Qt::MouseEventSynthesizedByQt, &stylus);
+        QCoreApplication::sendEvent(view->window()->windowHandle(), &event);
+    }
+    static QEvent::Type mouseTypeOf(QEvent::Type tablet) {
+        return tablet == QEvent::TabletPress ? QEvent::MouseButtonPress : tablet == QEvent::TabletRelease ? QEvent::MouseButtonRelease
+                                                                                                           : QEvent::MouseMove;
+    }
+    void send(QEvent::Type type, const QPoint& at) {
+        const QPointF local = view->viewport()->mapTo(view->window(), QPointF(at));
+        const QPointF global = view->viewport()->mapToGlobal(QPointF(at));
+        const bool up = type == QEvent::TabletRelease;
+        QTabletEvent tablet(type, &stylus, local, global, up ? 0.0 : 0.6, 0, 0, 0, 0, 0, Qt::NoModifier, Qt::LeftButton,
+                            up ? Qt::NoButton : Qt::LeftButton);
+        tablet.setAccepted(false);
+        QCoreApplication::sendEvent(view->window()->windowHandle(), &tablet);
+        if (lag == kQtMakesMouse) {
+            if (!tablet.isAccepted())
+                mouse(mouseTypeOf(type), at);
+            return;
+        }
+        waiting.emplace_back(mouseTypeOf(type), at);
+        while (static_cast<int>(waiting.size()) > lag) {
+            mouse(waiting.front().first, waiting.front().second);
+            waiting.erase(waiting.begin());
+        }
+    }
+    // From one point to another in small steps, as a hand moves, calling `during` after each step.
+    void drag(const QPoint& from, const QPoint& to, const std::function<void()>& during = {}) {
+        const int steps = 16;
+        send(QEvent::TabletPress, from);
+        for (int i = 1; i <= steps; ++i) {
+            send(QEvent::TabletMove, from + (to - from) * i / steps);
+            if (during)
+                during();
+        }
+        send(QEvent::TabletRelease, to);
+        for (const auto& [type, at] : waiting) {  // the platform's late mouse events, after the pen has left the tablet
+            mouse(type, at);
+            if (during)
+                during();
+        }
+        waiting.clear();
+        QCoreApplication::processEvents();
+    }
+};
+
+}
+
+// "When dragging a layer over other layers with the pen, it selects them. Same with folders": a pen drag moves its row as the mouse's
+// does, the rows it passes over never joining the selection, for a layer, a folder and a nested row.
+TEST(LayerPanel, PenDragSelectsOnlyItsRow) {
+    struct Case {
+        const char* what;
+        LayerId Folders::* moved;
+        bool down;  // dragged down past the bottom row, or up past the top one
+    };
+    const Case cases[] = {{"a layer", &Folders::top, true}, {"a folder", &Folders::empty, false}, {"a nested layer", &Folders::deep, false}};
+    for (const Case& c : cases)
+      for (const int lag : {WindowPen::kQtMakesMouse, 0, 1, 3, 8}) {
+        Folders f;
+        LayerPanel panel;
+        panel.resize(test::px(320), test::px(600));
+        panel.setDocument(&f.doc);
+        panel.show();
+        QCoreApplication::processEvents();
+        auto* view = child<QTreeView>(panel, "layerTree");
+        auto* model = panel.findChild<LayerTreeModel*>();
+        ASSERT_TRUE(view && model);
+        const LayerId moved = f.*c.moved;
+        f.doc.setCurrentLayer(moved);
+        QCoreApplication::processEvents();
+        ListDrag rows{view, model};
+        const QPoint from = rows.onRow(moved);
+        const QPoint to = c.down ? QPoint(from.x(), view->visualRect(model->indexOf(f.bottom)).bottom() - 1) : rows.topEdgeOf(f.top);
+        int widest = 0;
+        WindowPen pen{view, lag};
+        pen.drag(from, to, [&] { widest = std::max(widest, static_cast<int>(view->selectionModel()->selectedRows().size())); });
+        const std::string how = std::string(c.what) + (lag == WindowPen::kQtMakesMouse ? ", Qt's mouse" : ", the platform's mouse " +
+                                                                                                      std::to_string(lag) + " behind");
+        EXPECT_EQ(widest, 1) << how << ": rows joined the selection while dragged over";
+        EXPECT_EQ(panel.selectedLayers(), std::vector<LayerId>{moved}) << how;
+        EXPECT_EQ(f.parentOf(moved), kNoLayer) << how << ": landed at the top level";
+        const auto& top = f.doc.layers().root().children;
+        EXPECT_EQ((c.down ? top.front() : top.back()).props.id, moved) << how << (c.down ? ": at the bottom" : ": at the top");
+        EXPECT_EQ(f.doc.undoStack()->count(), 1) << how << ": one move";
+      }
+}
+
+// "When theres more than 2 nested layers, no horizontal scrollbar at the bottom of the layer panel": the list shows its sideways scroll
+// bar at its bottom while it has a sideways range, more than two folders deep, and none otherwise. Shift and the wheel still scroll it.
+TEST(LayerPanel, SidewaysBarOnlyWhenDeep) {
+    test::applyTheme();
+    {
+        Nested n(2);
+        NestedPanel panel(n.doc);
+        ASSERT_TRUE(panel.view && panel.model);
+        EXPECT_FALSE(panel.view->horizontalScrollBar()->isVisible()) << "two folders deep";
+    }
+    Nested n(4);
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    ASSERT_TRUE(sideways->isVisible()) << "four folders deep";
+    const QRect bar(sideways->mapTo(panel.view, QPoint()), sideways->size());
+    EXPECT_GE(bar.top(), panel.viewport()->geometry().bottom()) << "under the rows";
+    EXPECT_EQ(sideways->width(), panel.viewport()->width()) << "across the list";
+    EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_sideways_bar")));
+    wheelDown(panel.viewport(), panel.viewport()->rect().center(), Qt::ShiftModifier);
+    EXPECT_GT(sideways->value(), 0) << "Shift and the wheel";
+
+    panel.view->collapse(panel.model->indexOf(n.rows[1]));
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(sideways->isVisible()) << "folded to two deep";
+}
+
+namespace {
+
+// The mask's thumbnail for a layer filled red whose mask is `mask`, on a canvas many times the thumbnail's size, as it was when
+// "the mask layer seems to be anti-aliased" (2026-12-17).
+QImage maskThumbnailOf(const std::function<SelectionMask(const QSize&)>& mask) {
+    Document doc(QSize(1920, 1080), Qt::white);
+    const LayerId id = doc.currentLayerId();
+    EXPECT_TRUE(doc.fillLayer(id, Qt::red));
+    EXPECT_TRUE(doc.addLayerMask(id));
+    EXPECT_TRUE(doc.pasteLayerMask(id, mask(doc.size())));
+    LayerTreeModel model;
+    model.setDocument(&doc);
+    return qvariant_cast<QImage>(model.data(model.indexOf(id), LayerTreeModel::MaskThumbRole));
+}
+
+}
+
+// A hard square's edges fall part way across thumbnail pixels; they were averaged into a grey rim one pixel wide, which looked
+// like a soft mask. Each thumbnail pixel shows the mask's own value where it lies.
+TEST(LayerTreeModel, MaskThumbnailHasHardEdges) {
+    const QImage thumb = maskThumbnailOf([](const QSize& canvas) {
+        return selection::rectangle(canvas, QRectF(713, 176, 600, 400), false);  // edges off the thumbnail's grid
+    });
+    ASSERT_FALSE(thumb.isNull());
+    int white = 0;
+    for (int y = 0; y < thumb.height(); ++y)
+        for (int x = 0; x < thumb.width(); ++x) {
+            const int v = qGray(thumb.pixel(x, y));
+            EXPECT_TRUE(v == 0 || v == 255) << "grey " << v << " at " << x << "," << y;
+            white += v == 255;
+        }
+    EXPECT_GT(white, 0) << "the square shows";
+}
+
+// A mask that is itself part way, as a soft brush leaves it, still shows grey.
+TEST(LayerTreeModel, MaskThumbnailKeepsItsGreys) {
+    const QImage thumb = maskThumbnailOf([](const QSize& canvas) {
+        SelectionMask half(canvas);
+        half.fillRect(QRect(QPoint(0, 0), canvas), SelectionMask::kOne / 2);
+        return half;
+    });
+    ASSERT_FALSE(thumb.isNull());
+    const int v = qGray(thumb.pixel(thumb.width() / 2, thumb.height() / 2));
+    EXPECT_NEAR(v, 255 / 2, 1);
+}
+
+// Feedback (2026-12-17): "Moving the layer seems to change the mask when moving the layer to the corners and back". A layer filled
+// over the canvas, its linked square mask moved with it past the top left and back onto the canvas elsewhere: its thumbnail shows
+// the square moved alone. What the mask kept where the painting left showed as a white L at the thumbnail's top left.
+TEST(LayerTreeModel, MaskThumbnailFollowsLinkedMove) {
+    const QRect square(300, 200, 900, 600);
+    const QPoint past(-500, -400), back(560, 470);
+    Document doc(QSize(1920, 1080), Qt::white);
+    const LayerId id = doc.currentLayerId();
+    ASSERT_TRUE(doc.fillLayer(id, Qt::red));
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(square), false)));
+    ASSERT_TRUE(doc.addLayerMask(id));
+    doc.setMaskTarget(false);  // the layer moves, its linked mask with it
+    ASSERT_TRUE(doc.moveLayerExactly(id, transform::Turn::None, past));
+    ASSERT_TRUE(doc.moveLayerExactly(id, transform::Turn::None, back));
+    LayerTreeModel model;
+    model.setDocument(&doc);
+    const QImage thumb = qvariant_cast<QImage>(model.data(model.indexOf(id), LayerTreeModel::MaskThumbRole));
+    const QImage squareAlone =
+        maskThumbnailOf([&](const QSize& canvas) { return selection::rectangle(canvas, QRectF(square.translated(past + back)), false); });
+    ASSERT_FALSE(thumb.isNull());
+    EXPECT_EQ(thumb, squareAlone);
 }

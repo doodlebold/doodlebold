@@ -158,6 +158,7 @@ void MainWindow::buildMenus() {
     binder.keyAction = [this](const menu::KeyCommand& k) { return actionFor(k.id); };
     menu::build(menuBar(), this, binder);
     watchLayerMenu();
+    m_layers->setRowCommands({command(QStringLiteral("layer.copyMask")), command(QStringLiteral("layer.pasteMask"))});
 
     for (QAction* top : menuBar()->actions())
         if (top->objectName() == QLatin1String("View"))
@@ -180,12 +181,15 @@ bool MainWindow::isEnabled(Enable e) const {
     case Enable::CanRedo: return d && d->undoStack()->canRedo();
     case Enable::Paste: return d && (m_clip.has_value() || m_clipboardHasImage);
     case Enable::SelectionOrFrames: return d && (d->selection().has_value() || framesChosenInTimeline());
-    case Enable::PasteOrFrames: return d && (m_clip.has_value() || m_clipboardHasImage || framesChosenInTimeline());
+    case Enable::Copy: return d && (d->selection().has_value() || framesChosenInTimeline() || d->maskTarget());
+    case Enable::PasteOrFrames: return d && (m_clip.has_value() || m_clipboardHasImage || m_clipboardHasMask || framesChosenInTimeline());
     case Enable::Clipboard: return m_clip.has_value() || m_clipboardHasImage;
     case Enable::SeveralLayers: return d && d->frameLayerCount() > 1;
     case Enable::Recording: return d && d->isRecording();
     case Enable::SeveralFrames: return d && d->animation().isAnimation();
     case Enable::Deletable: return d && (d->frameLayerCount() > 1 || d->maskTarget());  // the mask goes, not the layer
+    case Enable::LayerMask: return d && d->currentLayer() && d->currentLayer()->mask;
+    case Enable::CopiedMask: return d && m_maskClip.has_value();
     }
     return false;
 }
@@ -193,6 +197,7 @@ bool MainWindow::isEnabled(Enable e) const {
 void MainWindow::noteClipboard() {
     const QMimeData* outside = QGuiApplication::clipboard()->mimeData();
     m_clipboardHasImage = outside && outside->hasImage();
+    m_clipboardHasMask = maskCopiedLast();
 }
 
 void MainWindow::updateCommandStates() {
@@ -221,6 +226,7 @@ void MainWindow::watchDocument(Document* doc) {
             connect(doc, &Document::selectionChanged, this, update),
             connect(doc, &Document::layersChanged, this, update),
             connect(doc, &Document::maskTargetChanged, this, update),
+            connect(doc, &Document::currentLayerChanged, this, update),  // Copy Layer Mask: whether this one has a mask
             connect(doc, &Document::recordingChanged, this, update),
             connect(doc, &Document::animationChanged, this, update),
             connect(doc, &Document::animationChanged, this, &MainWindow::updateFrameStatus),
@@ -294,9 +300,31 @@ void MainWindow::registerEditCommands() {
     bind("edit.redo", [this] { withLayer([this](Document* d, LayerId) { report(d->redo()); }); }, Enable::CanRedo);
     // Frames chosen in the timeline since the last click elsewhere are what Cut, Copy and Paste act on, wherever the keyboard went.
     bind("edit.cut", [this] { framesChosenInTimeline() ? m_animation->cutFrames() : copyOrCut(true); }, Enable::SelectionOrFrames);
-    bind("edit.copy", [this] { framesChosenInTimeline() ? m_animation->copyFrames() : copyOrCut(false); }, Enable::SelectionOrFrames);
+    // With a mask as the target, Copy takes the whole mask (Copy Layer Mask); Paste pastes a mask while one was copied last.
+    bind(
+        "edit.copy",
+        [this] {
+            const Document* d = m_tabs->currentDocument();
+            if (framesChosenInTimeline())
+                m_animation->copyFrames();
+            else if (d && d->maskTarget())
+                copyLayerMask();
+            else
+                copyOrCut(false);
+        },
+        Enable::Copy);
     bind("edit.copyBounds", [this] { copyOrCut(false, true); }, Enable::Selection);
-    bind("edit.paste", [this] { framesChosenInTimeline() ? m_animation->pasteFrames() : paste(false); }, Enable::PasteOrFrames);
+    bind(
+        "edit.paste",
+        [this] {
+            if (framesChosenInTimeline())
+                m_animation->pasteFrames();
+            else if (maskCopiedLast())
+                pasteLayerMask();
+            else
+                paste(false);
+        },
+        Enable::PasteOrFrames);
     bind("edit.pasteKeep", [this] { paste(true); }, Enable::Paste);
 }
 
@@ -399,6 +427,8 @@ void MainWindow::registerLayerCommands() {
             });
         },
         Enable::Deletable);
+    bind("layer.copyMask", [this] { copyLayerMask(); }, Enable::LayerMask);
+    bind("layer.pasteMask", [this] { pasteLayerMask(); }, Enable::CopiedMask);
     bind("layer.erase", [this] {
         // Frames chosen in the timeline since the last click elsewhere are what Delete deletes, wherever the keyboard went.
         if (deleteInTimeline())

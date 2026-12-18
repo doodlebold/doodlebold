@@ -1,17 +1,58 @@
 #include "ui/FloatingLayerRenderer.h"
 
+#include "core/view/MipmapChain.h"
+
 #include <QMatrix3x3>
+#include <QOpenGLContext>
+#include <QOpenGLExtraFunctions>
 #include <QPolygonF>
 #include <QTransform>
 #include <QVector2D>
 #include <QVector4D>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 namespace doodlebold {
 
 namespace {
+
+// The OpenGL version glTexStorage2D is core from; older contexts may have it as GL_ARB_texture_storage.
+constexpr std::pair<int, int> kTexStorageVersion{4, 2};
+
+bool s_noTexStorageForTesting = false;
+
+// Level 0 of texture `tex` made transparent, through a framebuffer of its own. This runs inside the canvas's painting, where glClear
+// would obey whatever scissor test and colour mask the painting left on, so those are set for the clear and put back after, with
+// the clear colour and the framebuffers that were bound.
+void clearToTransparent(QOpenGLFunctions& gl, GLuint tex) {
+    GLint draw = 0, read = 0;
+    gl.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    gl.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    GLfloat colour[4] = {};
+    gl.glGetFloatv(GL_COLOR_CLEAR_VALUE, colour);
+    GLboolean mask[4] = {};
+    gl.glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+    const bool scissor = gl.glIsEnabled(GL_SCISSOR_TEST);
+    GLuint frame = 0;
+    gl.glGenFramebuffers(1, &frame);
+    gl.glBindFramebuffer(GL_FRAMEBUFFER, frame);
+    gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    gl.glDisable(GL_SCISSOR_TEST);
+    gl.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    gl.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    gl.glClear(GL_COLOR_BUFFER_BIT);
+    gl.glClearColor(colour[0], colour[1], colour[2], colour[3]);
+    gl.glColorMask(mask[0], mask[1], mask[2], mask[3]);
+    if (scissor)
+        gl.glEnable(GL_SCISSOR_TEST);
+    gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(draw));
+    gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(read));
+    gl.glDeleteFramebuffers(1, &frame);
+}
 
 const char* kVertexShader = R"(#version 330 core
 uniform mat4 docToClip;
@@ -23,10 +64,34 @@ void main() {
     gl_Position = docToClip * vec4(docPos, 0.0, 1.0);
 })";
 
+// The kernels the shader weighs with, one row each in the kernel texture, as Resample.cpp's tables. Bilinear has none: the texture
+// unit's own filtering is bilinear.
+constexpr std::array<transform::Interpolation, 3> kKernelRows{transform::Interpolation::Bicubic, transform::Interpolation::Lanczos2,
+                                                              transform::Interpolation::Lanczos3};
+
+// How the fragment shader reads the source for each quality: its `quality` uniform.
+enum class ShaderReads {
+    Nearest = 0,  // the texel under the place, the quad's edge anti-aliased over a screen pixel
+    Linear = 1,   // the texture unit's bilinear filtering, and its mipmaps when shrinking
+    Kernel = 2    // a kernel from the kernel texture, on the mipmap level the shrink calls for
+};
+
 // X(u, v) = a + u e + v f + u v g maps the unit square onto the quad. Inverted per fragment like QuadMap::inverse.
+// The smooth qualities read nothing past the source box (the border is transparent), so the edge fades over the kernel's reach as
+// the CPU result's does. A kernel is widened by the shrink as on the CPU, but in two parts: the mipmap level, each a half the size
+// of the one before, takes the powers of two, and the kernel is widened by what is left over (1 to 2 times), so that a fragment
+// reads at most (2 × 3 × 2)² texels in Lanczos 3.
 const char* kFragmentShader = R"(#version 330 core
 in vec2 docPos;
 uniform sampler2D source;
+uniform int quality;  // ShaderReads
+const int kReadsNearest = 0, kReadsLinear = 1;
+uniform sampler2D kernels;
+uniform int kernelRow;
+uniform float kernelRadius;
+uniform float kernelSamples;
+uniform int topLevel;
+uniform float outlineBand;  // transform::outlineBand: how far past the box's outline the picture may reach
 uniform vec2 a;
 uniform vec2 e;
 uniform vec2 f;
@@ -86,6 +151,73 @@ bool inverseMap(vec2 p, out vec2 uv) {
     return true;
 }
 
+// The kernel at distance t, read as Resample.cpp reads its table.
+float weight(float t) {
+    t = abs(t);
+    if (t >= kernelRadius)
+        return 0.0;
+    float place = t * kernelSamples;
+    int i = int(place);
+    float from = texelFetch(kernels, ivec2(i, kernelRow), 0).r, to = texelFetch(kernels, ivec2(i + 1, kernelRow), 0).r;
+    return mix(from, to, place - float(i));
+}
+
+// The most taps one axis reads: the widest kernel's reach both ways at the most left over after the level, and its two ends.
+const int kMostTaps = 14;
+
+// The source weighed round `uv` by the kernel, `step` texels of level 0 apart per screen pixel along each axis.
+vec4 weighed(vec2 uv, vec2 step) {
+    int level = int(min(floor(log2(max(max(step.x, step.y), 1.0))), float(topLevel)));
+    ivec2 size = textureSize(source, level);
+    vec2 widen = max(step * vec2(size) / vec2(textureSize(source, 0)), vec2(1.0));
+    vec2 centre = uv * vec2(size) - 0.5;  // in texel numbers: texel i's centre is at i
+    ivec2 lo = ivec2(ceil(centre - kernelRadius * widen)), hi = ivec2(floor(centre + kernelRadius * widen));
+    hi = min(hi, lo + kMostTaps - 1);
+    float across[kMostTaps];
+    float allAcross = 0.0;
+    for (int x = lo.x; x <= hi.x; ++x) {
+        across[x - lo.x] = weight((float(x) - centre.x) / widen.x);
+        allAcross += across[x - lo.x];
+    }
+    vec4 sum = vec4(0.0);
+    float allDown = 0.0;
+    for (int y = lo.y; y <= hi.y; ++y) {
+        float down = weight((float(y) - centre.y) / widen.y);
+        allDown += down;
+        if (y < 0 || y >= size.y)
+            continue;  // past the box: transparent
+        vec4 row = vec4(0.0);
+        for (int x = max(lo.x, 0); x <= min(hi.x, size.x - 1); ++x)
+            row += across[x - lo.x] * texelFetch(source, ivec2(x, y), level);
+        sum += down * row;
+    }
+    float total = allAcross * allDown;
+    vec4 c = total > 0.0 ? sum / total : vec4(0.0);
+    c.a = clamp(c.a, 0.0, 1.0);
+    c.rgb = clamp(c.rgb, vec3(0.0), vec3(c.a));  // premultiplied: the negative lobes mustn't lift a colour past its alpha
+    return c;
+}
+
+// How far p lies outside the box's outline, its corners a, a + e, a + e + f + g, a + f; less than 0 inside. Inside by the
+// crossing number, so a box that isn't convex is followed too.
+float outsideOutline(vec2 p) {
+    vec2 corner[4] = vec2[4](a, a + e, a + e + f + g, a + f);
+    bool inside = false;
+    float least = 1e30;
+    for (int i = 0; i < 4; ++i) {
+        vec2 from = corner[i], to = corner[(i + 1) % 4], side = to - from;
+        if ((from.y > p.y) != (to.y > p.y) && p.x < from.x + (p.y - from.y) * side.x / side.y)
+            inside = !inside;
+        float t = clamp(dot(p - from, side) / max(dot(side, side), 1e-12), 0.0, 1.0);
+        least = min(least, length(p - from - side * t));
+    }
+    return inside ? -least : least;
+}
+
+// Document pixels per screen pixel at or below which the view shows the canvas magnified, each document pixel a block: 1, and a
+// thousandth over for the rounding of the derivatives at 100 %.
+const float kMagnified = 1.001;
+
 void main() {
     vec2 uv;
     float cov = 1.0;
@@ -93,15 +225,31 @@ void main() {
         uv = vec2(0.5);
         cov = 0.0;
     }
+    // Derivatives first, while every fragment of a quad runs the same code.
     vec2 fw = max(fwidth(uv), vec2(1e-6));
-    vec2 edge = clamp(min(uv, 1.0 - uv) / fw + 0.5, 0.0, 1.0);  // anti-aliased border of the quad
-    cov *= edge.x * edge.y;
+    vec2 du = dFdx(uv), dv = dFdy(uv);
+    float docPerScreen = max(length(dFdx(docPos)), length(dFdy(docPos)));
     if (docPos.x < 0.0 || docPos.y < 0.0 || docPos.x > docSize.x || docPos.y > docSize.y)
         cov = 0.0;  // results are clipped to the canvas
-    vec4 c = textureGrad(source, clamp(uv, 0.0, 1.0), dFdx(uv), dFdy(uv));
+    cov *= clamp((outlineBand - outsideOutline(docPos)) / max(docPerScreen, 1e-6) + 0.5, 0.0, 1.0);  // and to the box, over a screen pixel
+    vec4 c;
+    if (quality == kReadsNearest) {
+        vec2 edge = clamp(min(uv, 1.0 - uv) / fw + 0.5, 0.0, 1.0);  // anti-aliased border of the quad
+        cov *= edge.x * edge.y;
+        c = textureGrad(source, clamp(uv, 0.0, 1.0), du, dv);
+    } else {
+        // Magnified, the canvas shows the result's pixels as blocks: each fragment takes its document pixel's value, worked out at
+        // that pixel's centre with the steps of a document pixel, so the picture doesn't change look when the drag ends.
+        if (docPerScreen <= kMagnified) {
+            du /= docPerScreen, dv /= docPerScreen;
+            if (!inverseMap(floor(docPos) + 0.5, uv))
+                cov = 0.0;
+        }
+        vec2 step = vec2(length(vec2(du.x, dv.x)), length(vec2(du.y, dv.y))) * vec2(textureSize(source, 0));
+        c = quality == kReadsLinear ? textureGrad(source, uv, du, dv) : weighed(uv, step);
+    }
     color = c * (cov * opacity);
 })";
-
 }
 
 FloatingLayerRenderer::~FloatingLayerRenderer() = default;
@@ -118,8 +266,35 @@ bool FloatingLayerRenderer::initialize() {
         return false;
     }
     m_vao.create();
+    const QOpenGLContext* context = QOpenGLContext::currentContext();
+    m_texStorage = !s_noTexStorageForTesting &&
+                   (context->format().version() >= kTexStorageVersion || context->hasExtension("GL_ARB_texture_storage"));
+    uploadKernels();
     m_ready = true;
     return true;
+}
+
+void FloatingLayerRenderer::uploadKernels() {
+    std::size_t length = 0;
+    for (const transform::Interpolation q : kKernelRows)
+        length = std::max(length, transform::kernelSamples(q).samples->size());
+    std::vector<float> rows(length * kKernelRows.size(), 0.0f);
+    for (std::size_t r = 0; r < kKernelRows.size(); ++r) {
+        const std::vector<double>& samples = *transform::kernelSamples(kKernelRows[r]).samples;
+        std::ranges::transform(samples, rows.begin() + std::ptrdiff_t(r * length), [](double v) { return float(v); });
+    }
+    // Made while the canvas sets itself up, which carries on with the texture it had bound: that is put back after.
+    GLint bound = 0, alignment = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+    glGenTextures(1, &m_kernels);
+    glBindTexture(GL_TEXTURE_2D, m_kernels);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, GLsizei(length), GLsizei(kKernelRows.size()), 0, GL_RED, GL_FLOAT, rows.data());
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+    glBindTexture(GL_TEXTURE_2D, GLuint(bound));
 }
 
 void FloatingLayerRenderer::release(bool glAlive) {
@@ -127,13 +302,16 @@ void FloatingLayerRenderer::release(bool glAlive) {
         unload();
     m_owner = nullptr;
     m_below = m_above = m_source = 0;
+    if (glAlive && m_kernels)
+        glDeleteTextures(1, &m_kernels);
+    m_kernels = 0;
     if (glAlive && m_ready)
         m_vao.destroy();
     m_program.reset();  // Qt's resource guard frees the program in its own context, or not at all once that is gone
     m_ready = false;
 }
 
-GLuint FloatingLayerRenderer::upload(QOpenGLFunctions& gl, const QImage& image) {
+GLuint FloatingLayerRenderer::upload(QOpenGLFunctions& gl, const QImage& image, bool storage, const QSize& size, const QPoint& at) {
     if (image.isNull())
         return 0;
     GLuint tex = 0;
@@ -143,10 +321,26 @@ GLuint FloatingLayerRenderer::upload(QOpenGLFunctions& gl, const QImage& image) 
     gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     gl.glPixelStorei(GL_UNPACK_ROW_LENGTH, static_cast<GLint>(image.bytesPerLine() / 4));
-    gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image.width(), image.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, image.constBits());
+    const bool whole = at.isNull() && image.size() == size;
+    if (storage) {
+        // Room for every level at once. Without it glGenerateMipmap first makes room for the levels one by one, which took 25 ms
+        // for 3000 x 3000 on an RTX 4070 SUPER, against 0.2 ms with it; the levels read back are the same either way.
+        QOpenGLContext::currentContext()->extraFunctions()->glTexStorage2D(GL_TEXTURE_2D, MipmapChain::levelsAfter(size) + 1, GL_RGBA8,
+                                                                           size.width(), size.height());
+    } else
+        gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size.width(), size.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                        whole ? image.constBits() : nullptr);
+    if (!whole)
+        clearToTransparent(gl, tex);
+    if (storage || !whole)
+        gl.glTexSubImage2D(GL_TEXTURE_2D, 0, at.x(), at.y(), image.width(), image.height(), GL_RGBA, GL_UNSIGNED_BYTE, image.constBits());
     gl.glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     gl.glGenerateMipmap(GL_TEXTURE_2D);  // zoomed-out views and shrinking transforms read the smaller levels
     return tex;
+}
+
+void FloatingLayerRenderer::setTexStorageForTesting(bool allowed) {
+    s_noTexStorageForTesting = !allowed;
 }
 
 void FloatingLayerRenderer::load(const void* owner, const FloatingPreview& preview) {
@@ -155,9 +349,10 @@ void FloatingLayerRenderer::load(const void* owner, const FloatingPreview& previ
     m_docSize = preview.below.size();
     m_box = preview.box;
     m_opacity = preview.opacity;
-    m_below = upload(*this, preview.below);
-    m_above = upload(*this, preview.above);
-    m_source = upload(*this, preview.source);
+    m_below = upload(*this, preview.below, m_texStorage, preview.below.size(), QPoint());
+    m_above = upload(*this, preview.above, m_texStorage, preview.above.size(), QPoint());
+    // The box's size, with the lifted pixels' own rectangle in it, so the shader samples it as the whole box.
+    m_source = upload(*this, preview.source, m_texStorage, preview.box.size(), preview.sourceRect.topLeft() - preview.box.topLeft());
 }
 
 void FloatingLayerRenderer::unload() {
@@ -170,13 +365,13 @@ void FloatingLayerRenderer::unload() {
 }
 
 void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const transform::Quad& quad, double perspective,
-                                         transform::Interpolation) {
+                                         transform::Interpolation quality) {
     if (!m_ready || !m_source || m_opacity <= 0.0)
         return;
     using transform::Quad;
     const QPointF a = quad.corner[0], e = quad.corner[1] - quad.corner[0], f = quad.corner[3] - quad.corner[0];
     const QPointF g = quad.corner[0] - quad.corner[1] + quad.corner[2] - quad.corner[3];
-    perspective = std::clamp(perspective, 0.0, 1.0);
+    perspective = transform::perspectiveFor(quad, perspective);  // 0 for a box that isn't convex, as on the CPU
     QTransform projective;
     if (perspective > 0.0 &&
         !QTransform::quadToSquare(QPolygonF({quad.corner[0], quad.corner[1], quad.corner[2], quad.corner[3]}), projective))
@@ -186,6 +381,11 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
     for (const QPointF& p : quad.corner) {
         x0 = std::min(x0, p.x()), x1 = std::max(x1, p.x());
         y0 = std::min(y0, p.y()), y1 = std::max(y1, p.y());
+    }
+    if (quality != transform::Interpolation::Nearest) {  // and the smooth qualities' soft edge past the quad
+        const QRect reach = transform::landingBounds(m_box, quad, quality, perspective);
+        x0 = std::min<double>(x0, reach.left()), x1 = std::max<double>(x1, reach.right() + 1);
+        y0 = std::min<double>(y0, reach.top()), y1 = std::max<double>(y1, reach.bottom() + 1);
     }
     x0 = std::max(0.0, std::floor(x0) - 2), y0 = std::max(0.0, std::floor(y0) - 2);
     x1 = std::min<double>(m_docSize.width(), std::ceil(x1) + 2), y1 = std::min<double>(m_docSize.height(), std::ceil(y1) + 2);
@@ -199,17 +399,34 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
         return QMatrix3x3(v);
     }();
 
+    const ShaderReads reads = quality == transform::Interpolation::Nearest    ? ShaderReads::Nearest
+                              : quality == transform::Interpolation::Bilinear ? ShaderReads::Linear
+                                                                              : ShaderReads::Kernel;
+    const KernelRow row = kernelRow(quality);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, m_kernels);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_source);
-    // TODO(reimplement): the preview should follow the Transform tool's quality options. For now it is nearest neighbour, as the result is.
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    const bool linear = reads == ShaderReads::Linear;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST);
+    // Nearest clamps the place it reads and draws its own edge; the smooth qualities read the transparent border past the box.
+    const GLint wrap = reads == ShaderReads::Nearest ? GL_CLAMP_TO_EDGE : GL_CLAMP_TO_BORDER;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     m_program->bind();
     m_program->setUniformValue("docToClip", docToClip);
     m_program->setUniformValue("bounds", QVector4D(float(x0), float(y0), float(x1), float(y1)));
     m_program->setUniformValue("source", 0);
+    m_program->setUniformValue("quality", int(reads));
+    m_program->setUniformValue("kernels", 1);
+    m_program->setUniformValue("kernelRow", row.row);
+    m_program->setUniformValue("kernelRadius", float(row.radius));
+    m_program->setUniformValue("kernelSamples", float(row.perSourcePixel));
+    m_program->setUniformValue("topLevel", MipmapChain::levelsAfter(m_box.size()));
+    m_program->setUniformValue("outlineBand", float(transform::outlineBand(m_box, quad, quality)));
     m_program->setUniformValue("a", QVector2D(float(a.x()), float(a.y())));
     m_program->setUniformValue("e", QVector2D(float(e.x()), float(e.y())));
     m_program->setUniformValue("f", QVector2D(float(f.x()), float(f.y())));
@@ -222,6 +439,17 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     m_vao.release();
     m_program->release();
+    glActiveTexture(GL_TEXTURE1);  // the canvas's own drawing uses the first unit alone
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
 }
 
+FloatingLayerRenderer::KernelRow FloatingLayerRenderer::kernelRow(transform::Interpolation quality) {
+    for (std::size_t r = 0; r < kKernelRows.size(); ++r)
+        if (kKernelRows[r] == quality) {
+            const transform::KernelSamples k = transform::kernelSamples(quality);
+            return {int(r), k.radius, k.perSourcePixel};
+        }
+    return {};  // Nearest and Bilinear: the shader reads no kernel
+}
 }

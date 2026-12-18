@@ -312,10 +312,33 @@ void Document::letUndoGoThrough(const QUndoCommand* step) {
             older->letPixelsGo();
 }
 
-// Only the step below the current one is looked at: steps are let go from the oldest, so every step under a let-go one is too.
-bool Document::undoLetGo() const {
-    const TileEditCommand* step = tileStep(m_undo.index() - 1);
-    return step && step->pixelsLetGo();
+StepChanges Document::stepChanges(int index) const {
+    const auto* step = dynamic_cast<const StateCommand*>(m_undo.command(index));
+    return step ? step->changes() : StepChanges::Any;
+}
+
+// The edit straight under the Deselects on top, undone with them; else the one step on top. An edit whose pixels were let go isn't
+// reached: the Deselect is undone alone, and undo stops there, as at any let-go step.
+int Document::undoTarget() const {
+    const int index = m_undo.index();
+    int edit = index - 1;
+    while (edit >= 0 && stepChanges(edit) == StepChanges::Deselect)
+        --edit;
+    if (edit < 0 || edit == index - 1 || stepChanges(edit) != StepChanges::Any)
+        return index - 1;
+    const TileEditCommand* step = tileStep(edit);
+    return step && step->pixelsLetGo() ? index - 1 : edit;
+}
+
+// The mirror of undoTarget: an edit and the Deselects straight after it; any other step alone.
+int Document::redoTarget() const {
+    const int index = m_undo.index();
+    int after = index + 1;
+    if (stepChanges(index) != StepChanges::Any)
+        return after;
+    while (after < m_undo.count() && stepChanges(after) == StepChanges::Deselect)
+        ++after;
+    return after;
 }
 
 DocumentContent Document::content() const {
@@ -406,13 +429,17 @@ EditResult<> Document::undo() {
     if (m_painting)
         return EditResult<>::failure(EditError::StrokeInProgress);
     catchUpUndoDisk();
-    if (undoLetGo())
-        return EditResult<>::failure(EditError::UndoLetGo);
-    if (TileEditCommand* step = tileStep(m_undo.index() - 1); step && !step->bringBack(true)) {
-        letUndoGoThrough(step);
-        return EditResult<>::failure(EditError::UndoLetGo);
+    const int to = undoTarget();
+    if (TileEditCommand* step = tileStep(to)) {
+        if (step->pixelsLetGo())
+            return EditResult<>::failure(EditError::UndoLetGo);
+        if (!step->bringBack(true)) {
+            letUndoGoThrough(step);
+            return EditResult<>::failure(EditError::UndoLetGo);
+        }
     }
-    m_undo.undo();
+    if (to >= 0)
+        m_undo.setIndex(to);  // one indexChanged, so one timelapse step, however many steps it passes
     return {};
 }
 
@@ -425,7 +452,8 @@ EditResult<> Document::redo() {
         letUndoGoThrough(step);
         return EditResult<>::failure(EditError::UndoLetGo);
     }
-    m_undo.redo();
+    if (m_undo.canRedo())
+        m_undo.setIndex(redoTarget());
     return {};
 }
 
@@ -553,7 +581,7 @@ void Document::restoreState(const DocumentState& s) {
     installState(s);
 }
 
-template <typename Op> auto Document::apply(const QString& text, Op&& op, int mergeKey, LayerId mergeLayer) {
+template <typename Op> auto Document::apply(const QString& text, Op&& op, int mergeKey, LayerId mergeLayer, StepChanges changes) {
     using R = decltype(op(m_state));
     if (m_painting)
         return R::failure(EditError::StrokeInProgress);
@@ -566,8 +594,12 @@ template <typename Op> auto Document::apply(const QString& text, Op&& op, int me
     animation_ops::sealStack(next);
     DocumentState before = m_state;
     installState(next);
-    pushUndo(new StateCommand(this, std::move(before), std::move(next), text, mergeKey, mergeLayer));
+    pushUndo(new StateCommand(this, std::move(before), std::move(next), text, mergeKey, mergeLayer, changes));
     return result;
+}
+
+template <typename Op> EditResult<> Document::applySelection(const QString& text, Op&& op, StepChanges changes) {
+    return apply(text, std::forward<Op>(op), 0, kNoLayer, changes);
 }
 
 EditResult<> Document::setBackground(const CanvasBackground& background) {
@@ -797,6 +829,20 @@ EditResult<> Document::deleteLayerMask(LayerId id) {
     return apply(tr("Delete Layer Mask"), [id](DocumentState& s) { return layer_ops::removeMask(s, id); });
 }
 
+EditResult<SelectionMask> Document::layerMask(LayerId id) const {
+    const LayerNode* n = m_state.layers.find(id);
+    if (!n)
+        return EditResult<SelectionMask>::failure(EditError::NoSuchLayer);
+    if (!n->mask)
+        return EditResult<SelectionMask>::failure(EditError::NoLayerMask);
+    return *n->mask;
+}
+
+EditResult<> Document::pasteLayerMask(LayerId id, const SelectionMask& mask) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
+    return apply(tr("Paste Layer Mask"), [&](DocumentState& s) { return layer_ops::pasteMask(s, id, mask); });
+}
+
 namespace {
 
 QString selectionText(selection::CombineMode mode) {
@@ -812,36 +858,36 @@ QString selectionText(selection::CombineMode mode) {
 }
 
 EditResult<> Document::selectAll() {
-    return apply(tr("Select All"), [](DocumentState& s) { return selection_edits::selectAll(s); });
+    return applySelection(tr("Select All"), [](DocumentState& s) { return selection_edits::selectAll(s); });
 }
 
 EditResult<> Document::deselect() {
-    return apply(tr("Deselect"), [](DocumentState& s) { return selection_edits::deselect(s); });
+    return applySelection(tr("Deselect"), [](DocumentState& s) { return selection_edits::deselect(s); }, StepChanges::Deselect);
 }
 
 EditResult<> Document::invertSelection() {
-    return apply(tr("Invert Selection"), [](DocumentState& s) { return selection_edits::invert(s); });
+    return applySelection(tr("Invert Selection"), [](DocumentState& s) { return selection_edits::invert(s); });
 }
 
 EditResult<> Document::setSelection(SelectionMask shape, selection::CombineMode mode, const QString& undoText) {
-    return apply(undoText.isEmpty() ? selectionText(mode) : undoText,
-                 [&](DocumentState& s) { return selection_edits::set(s, shape, mode); });
+    return applySelection(undoText.isEmpty() ? selectionText(mode) : undoText,
+                          [&](DocumentState& s) { return selection_edits::set(s, shape, mode); });
 }
 
 EditResult<> Document::dilateSelection(int pixels) {
-    return apply(tr("Grow Selection"), [pixels](DocumentState& s) { return selection_edits::dilate(s, pixels); });
+    return applySelection(tr("Grow Selection"), [pixels](DocumentState& s) { return selection_edits::dilate(s, pixels); });
 }
 
 EditResult<> Document::erodeSelection(int pixels) {
-    return apply(tr("Shrink Selection"), [pixels](DocumentState& s) { return selection_edits::erode(s, pixels); });
+    return applySelection(tr("Shrink Selection"), [pixels](DocumentState& s) { return selection_edits::erode(s, pixels); });
 }
 
 EditResult<> Document::selectionFromLayer(LayerId id, selection::CombineMode mode) {
-    return apply(tr("Select Layer Region"), [=](DocumentState& s) { return selection_edits::fromLayer(s, id, mode); });
+    return applySelection(tr("Select Layer Region"), [=](DocumentState& s) { return selection_edits::fromLayer(s, id, mode); });
 }
 
 EditResult<> Document::selectionFromMask(LayerId id, selection::CombineMode mode) {
-    return apply(tr("Select Layer Region"), [=](DocumentState& s) { return selection_edits::fromMask(s, id, mode); });
+    return applySelection(tr("Select Layer Region"), [=](DocumentState& s) { return selection_edits::fromMask(s, id, mode); });
 }
 
 TiledImage Document::mergedImage() const {
@@ -858,7 +904,7 @@ QRect Document::transformBounds(LayerId id) const {
 EditResult<> Document::transformLayer(LayerId id, const transform::Quad& destination, transform::Interpolation interpolation,
                                       double perspective) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
-    return apply(tr("Transform Layer"),
+    return apply(transform_edits::onMask(m_state, id) ? tr("Transform Layer Mask") : tr("Transform Layer"),
                  [&](DocumentState& s) { return transform_edits::transformLayer(s, id, destination, interpolation, perspective); });
 }
 
@@ -874,7 +920,7 @@ EditResult<> Document::moveLayersExactly(const std::vector<LayerId>& ids, const 
 
 EditResult<> Document::moveLayerExactly(LayerId id, transform::Turn turn, const QPoint& offset) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
-    QString text = tr("Move Layer Pixels");
+    QString text = transform_edits::onMask(m_state, id) ? tr("Move Layer Mask") : tr("Move Layer Pixels");
     switch (turn) {
     case transform::Turn::FlipHorizontal: text = tr("Flip Horizontal"); break;
     case transform::Turn::FlipVertical: text = tr("Flip Vertical"); break;

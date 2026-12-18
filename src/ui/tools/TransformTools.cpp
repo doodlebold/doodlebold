@@ -5,7 +5,11 @@
 
 #include <QKeyEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPen>
+
+#include <cmath>
+#include <numbers>
 
 namespace doodlebold {
 
@@ -122,6 +126,125 @@ Qt::CursorShape TransformTool::cursor(const QPointF& doc) const {
     }
 }
 
+namespace {
+
+// The transform box's look, in screen pixels (the canvas overlay draws at screen resolution, whatever the zoom). The line is
+// the same in every mode; the handles tell which mode is on (the approved mock of 2026-12-18).
+constexpr double kUnderWidth = 3.0;  // the dark line under the box's accent line, so it shows on any picture
+constexpr double kLineWidth = 1.0;   // the box's accent line, the handles' outline and the warp lines
+constexpr double kSquareHalf = 4.0;  // Resize: half the side of its eight squares, as before
+constexpr double kCornerCircle = 4.5;  // Freeform: the corners' circles' radius, a square's size
+constexpr double kEdgeCircle = 3.5;    // Freeform: the edges' smaller circles, which move an edge
+constexpr double kDiamondHalf = 5.5;   // Deform: half the corners' diamonds' diagonal, a little over a square's
+constexpr double kBarHalfLength = 7.0;     // Deform: half the length of the bars along the edges, which skew the box
+constexpr double kBarHalfThickness = 2.5;  // Deform: half their thickness
+constexpr double kBarRounding = 2.0;       // Deform: their corners' radius
+constexpr double kRotateCorner = 3.0;  // Rotate: the corners' small circles, marks rather than handles (a drag anywhere turns)
+constexpr double kStalkLength = 22.0;  // Rotate: from the top edge's middle out to the turn handle
+constexpr double kKnobRadius = 5.5;    // Rotate: the turn handle
+constexpr double kTurnArcRadius = 3.0;     // Rotate: the turning arrow's arc in the handle
+constexpr double kTurnArcWidth = 1.5;      // its stroke, a little heavier than the line so it reads at that size
+constexpr int kTurnArcSpan16 = 270 * 16;   // its sweep, in Qt's 1/16 degrees: three quarters of a turn
+constexpr double kCrossHalf = 6.0;     // Rotate: half the arms of the cross at the centre it turns about
+// Deform's warp lines divide the box into this many parts each way, through the picture's own mapping.
+constexpr int kWarpParts = 4;
+// How see-through the warp lines are: 70 % opaque, as the mock, so they guide without hiding the picture.
+constexpr float kWarpOpacity = 0.7F;
+// Points along each warp line: blended towards the projective mapping it may bend a little, and this many keep it smooth.
+constexpr int kWarpSamples = 16;
+
+void handlePen(QPainter& painter) {
+    painter.setPen(QPen(Theme::color(Theme::Token::AntDark), kLineWidth));
+    painter.setBrush(Theme::color(Theme::Token::AccentText));
+}
+
+void square(QPainter& painter, const QPointF& at) {
+    painter.drawRect(QRectF(at.x() - kSquareHalf, at.y() - kSquareHalf, 2 * kSquareHalf, 2 * kSquareHalf));
+}
+
+void circle(QPainter& painter, const QPointF& at, double radius) {
+    painter.drawEllipse(at, radius, radius);
+}
+
+void diamond(QPainter& painter, const QPointF& at) {
+    painter.drawPolygon(QPolygonF(
+        {at + QPointF(0, -kDiamondHalf), at + QPointF(kDiamondHalf, 0), at + QPointF(0, kDiamondHalf), at + QPointF(-kDiamondHalf, 0)}));
+}
+
+// A bar along the edge from a to b, at its middle.
+void bar(QPainter& painter, const QPointF& a, const QPointF& b) {
+    painter.save();
+    painter.translate((a + b) / 2.0);
+    painter.rotate(std::atan2(b.y() - a.y(), b.x() - a.x()) * 180.0 / std::numbers::pi);
+    painter.drawRoundedRect(QRectF(-kBarHalfLength, -kBarHalfThickness, 2 * kBarHalfLength, 2 * kBarHalfThickness), kBarRounding,
+                            kBarRounding);
+    painter.restore();
+}
+
+// A line drawn as the box's is: dark under, `colour` over.
+void lined(QPainter& painter, const QLineF& line, const QColor& colour) {
+    painter.setPen(QPen(Theme::color(Theme::Token::AntDark), kUnderWidth));
+    painter.drawLine(line);
+    painter.setPen(QPen(colour, kLineWidth));
+    painter.drawLine(line);
+}
+
+// Rotate's turn handle, on a stalk out from the middle of the edge from a to b, away from the centre.
+void turnHandle(QPainter& painter, const QPointF& a, const QPointF& b, const QPointF& centre) {
+    const QPointF mid = (a + b) / 2.0;
+    QPointF out(b.y() - a.y(), a.x() - b.x());
+    const double length = std::hypot(out.x(), out.y());
+    if (length <= 0.0)
+        return;
+    out /= length;
+    if (QPointF::dotProduct(out, mid - centre) < 0)
+        out = -out;
+    const QPointF knob = mid + out * kStalkLength;
+    lined(painter, QLineF(mid, knob), Theme::color(Theme::Token::Accent));
+    handlePen(painter);
+    circle(painter, knob, kKnobRadius);
+    painter.setPen(QPen(Theme::color(Theme::Token::Accent), kTurnArcWidth));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawArc(QRectF(knob.x() - kTurnArcRadius, knob.y() - kTurnArcRadius, 2 * kTurnArcRadius, 2 * kTurnArcRadius), 0,
+                    kTurnArcSpan16);
+}
+
+void centreCross(QPainter& painter, const QPointF& c) {
+    const QColor light = Theme::color(Theme::Token::AccentText);
+    lined(painter, QLineF(c - QPointF(kCrossHalf, 0), c + QPointF(kCrossHalf, 0)), light);
+    lined(painter, QLineF(c - QPointF(0, kCrossHalf), c + QPointF(0, kCrossHalf)), light);
+}
+
+// Lines dividing the box into kWarpParts each way, carried as the picture is, so they bunch where it recedes.
+void warpLines(QPainter& painter, const TransformSession& s, const QTransform& docToWidget) {
+    const QRectF box(s.sourceBounds());
+    const auto land = transform::pointLanding(s.sourceBounds(), s.quad(), s.perspective());
+    QColor colour = Theme::color(Theme::Token::Accent);
+    colour.setAlphaF(kWarpOpacity);
+    painter.setPen(QPen(colour, kLineWidth));
+    painter.setBrush(Qt::NoBrush);
+    // Within the box's outline: where the box folds (a corner pulled past the diagonal) the mapping carries them past it.
+    const transform::Quad q = s.quad();
+    QPainterPath outline;
+    outline.addPolygon(docToWidget.map(QPolygonF({q.corner[0], q.corner[1], q.corner[2], q.corner[3]})));
+    painter.save();
+    painter.setClipPath(outline, Qt::IntersectClip);
+    for (int part = 1; part < kWarpParts; ++part) {
+        const double t = double(part) / kWarpParts;
+        QPolygonF across, down;
+        for (int i = 0; i <= kWarpSamples; ++i) {
+            const double along = double(i) / kWarpSamples;
+            across << docToWidget.map(land(box.topLeft() + QPointF(along * box.width(), t * box.height())));
+            down << docToWidget.map(land(box.topLeft() + QPointF(t * box.width(), along * box.height())));
+        }
+        painter.drawPolyline(across);
+        painter.drawPolyline(down);
+    }
+    painter.restore();
+}
+
+}
+
 void TransformTool::paintOverlay(QPainter& painter, const QTransform& docToWidget) {
     const TransformSession* s = host().session();
     if (!s)
@@ -133,17 +256,44 @@ void TransformTool::paintOverlay(QPainter& painter, const QTransform& docToWidge
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(Theme::color(Theme::Token::AntDark), 3.0));
+    painter.setPen(QPen(Theme::color(Theme::Token::AntDark), kUnderWidth));
     painter.drawPolygon(box);
-    painter.setPen(QPen(Theme::color(Theme::Token::Accent), 1.0));
+    painter.setPen(QPen(Theme::color(Theme::Token::Accent), kLineWidth));
     painter.drawPolygon(box);
     if (s->kind() == TransformSession::Kind::Transform) {
-        constexpr double kHalf = 4.0;
-        painter.setPen(QPen(Theme::color(Theme::Token::AntDark), 1.0));
-        painter.setBrush(Theme::color(Theme::Token::AccentText));
-        for (int i = 0; i < 8; ++i) {
-            const QPointF at = docToWidget.map(s->handlePosition(H(int(H::Corner0) + i)));
-            painter.drawRect(QRectF(at.x() - kHalf, at.y() - kHalf, 2 * kHalf, 2 * kHalf));
+        const auto at = [&](H h) { return docToWidget.map(s->handlePosition(h)); };
+        const auto corner = [&](int i) { return at(H(int(H::Corner0) + i)); };
+        const auto edge = [&](int i) { return at(H(int(H::Edge0) + i)); };
+        switch (s->mode()) {
+        case TransformMode::Resize:
+            handlePen(painter);
+            for (int i = 0; i < 4; ++i) {
+                square(painter, corner(i));
+                square(painter, edge(i));
+            }
+            break;
+        case TransformMode::Freeform:
+            handlePen(painter);
+            for (int i = 0; i < 4; ++i) {
+                circle(painter, corner(i), kCornerCircle);
+                circle(painter, edge(i), kEdgeCircle);
+            }
+            break;
+        case TransformMode::Deform:
+            warpLines(painter, *s, docToWidget);
+            handlePen(painter);
+            for (int i = 0; i < 4; ++i) {
+                diamond(painter, corner(i));
+                bar(painter, corner(i), corner((i + 1) % 4));
+            }
+            break;
+        case TransformMode::Rotate:
+            centreCross(painter, at(H::None));
+            turnHandle(painter, corner(0), corner(1), at(H::None));
+            handlePen(painter);
+            for (int i = 0; i < 4; ++i)
+                circle(painter, corner(i), kRotateCorner);
+            break;
         }
     }
     painter.restore();

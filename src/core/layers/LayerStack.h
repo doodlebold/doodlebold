@@ -67,8 +67,17 @@ struct LayerNode {
 };
 
 // Multiplies an active mask into the layer's pixels and removes it (exact for modes that mix linearly, approximate for
-// Fill-semantics ones). Used where an operation moves pixels and the mask cannot move along (Move, Transform).
+// Fill-semantics ones). Used where an operation moves pixels and the mask cannot move along (Move, Transform). Pixels past the
+// canvas take the mask's value there, which is 0 where the mask has never been.
 void bakeMask(LayerNode& node);
+// The bounds of what a layer, or the layers in a folder, paint past the canvas: empty when they paint on it alone.
+QRect paintPastCanvas(const LayerNode& node, const QSize& canvas);
+// A mask that comes into being (New Layer Mask without a selection, a pasted mask holding nothing past the canvas, a mask in a
+// file from before masks kept that part) shows the paint its layer, `node`, has past the canvas, as such paint showed when a mask
+// ended at the canvas, over the off-canvas part of all the layer's painted box (farther than TiledImage::kNearCanvas from the
+// canvas, the tiles painted alone). Past the canvas a mask's values are what its moves carried there, and 0, hidden, where it has
+// never been.
+void showPaintPastCanvas(SelectionMask& mask, const LayerNode& node);
 
 // Layer tree of one document. The root is an implicit folder (id kNoLayer) that is never drawn as a layer. Pointers and
 // references into the tree are invalidated by any structural change.

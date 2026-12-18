@@ -52,8 +52,9 @@ public:
     };
 
     // Starts on layer id of doc, or says why it cannot be transformed: a folder (NotARasterLayer), a locked layer
-    // (LayerLocked), nothing to transform (NoChange). The session must not outlive doc and is only valid while the document
-    // does not change under it (the owner cancels it then).
+    // (LayerLocked), nothing to transform (NoChange). While its mask is the target, the mask alone is moved or transformed, a
+    // folder's or a text layer's too (transform_edits::onMask), and the pixels stay. The session must not outlive doc and is
+    // only valid while the document does not change under it (the owner cancels it then).
     static EditResult<std::shared_ptr<TransformSession>> beginTransform(Document& doc, LayerId id, TransformMode mode,
                                                                         const MarqueeOptions& options);
     static EditResult<std::shared_ptr<TransformSession>> beginMove(Document& doc, LayerId id, const MarqueeOptions& options);
@@ -92,19 +93,33 @@ public:
     const QImage& image();
     QRect takeDirty();
     const std::optional<SelectionMask>& selection() const { return m_selection; }
+    // The selection as the session found it, which selection() is carried from sourceBounds() to the quad.
+    const std::optional<SelectionMask>& originalSelection() const { return m_originalSelection; }
+    // A selection over none of the layer's pixels: only its outline would move.
+    bool liftsNoPixels() const { return m_originalSelection && !m_onMask && m_moved.empty() && m_part.contentBounds(true).isEmpty(); }
     QRect coveredArea() const;
 
     // GPU drag preview (opt-in; the owner of a GL canvas turns it on). While a handle is dragged the CPU does not resample:
     // dragTo() only moves the quad and the owner draws the lifted pixels itself through floatingQuad() over floatingPreview().
-    // The CPU preview is brought up to date, at Preview quality, when the drag pauses (settlePreview()) or ends.
+    // The CPU preview is brought up to date, at Preview quality, when the drag pauses (settlePreview()) or ends. Not for a layer
+    // in a folder whose mask is on: the GPU draws the lifted pixels, and what lies above them, without the folder's mask. Nor
+    // for a mask moved alone: the GPU would draw the layer's pixels moving. Nor for a layer whose mask is on and stays where it is
+    // (not linked): the GPU draws the lifted pixels with a mask that moves with them multiplied in, and has no way to show one
+    // that stays, so it showed the layer moving unmasked.
     void setGpuPreview(bool on);
     bool gpuPreview() const { return m_gpuEnabled; }
     // True from the first drag step that changed the shape until the CPU preview catches up: image() is stale then.
     bool gpuPreviewActive() const { return m_gpuEnabled && m_gpuStale; }
+    // Whether settlePreview() has a Preview-quality picture still to make: after GPU drag steps, or after the Perspective slider
+    // moved with the CPU showing the Dragging quality.
+    bool previewUnsettled() const { return gpuPreviewActive() || m_draftPreview; }
     // Built on first use (compositing the document once), then kept for the session.
     const FloatingPreview& floatingPreview();
     bool floatingPreviewReady() const { return m_floating.has_value(); }
     transform::Quad floatingQuad() const;
+    // The quality the owner draws floatingQuad() in: the Dragging one, never above Preview and Final; Nearest for a Move session,
+    // which moves by whole pixels and never resamples.
+    transform::Interpolation floatingQuality() const;
     // Bumped by every drag step that only moved the GPU preview; and how many times the CPU resampled the layer for the
     std::uint64_t gpuPreviewSteps() const { return m_gpuSteps; }
     std::uint64_t cpuPreviewCount() const { return m_cpuPreviews; }
@@ -121,7 +136,9 @@ private:
     void begin();
     void copyTree();
     void changed();
+    void perspectiveStep();
     void refreshCpu(bool dragQuality);
+    bool underStillMask() const;
     QPointF centre() const;
 
     Document& m_doc;
@@ -131,6 +148,7 @@ private:
     MarqueeOptions m_options;
     double m_perspective = 0.0;
     QRect m_box;
+    bool m_onMask = false;  // the layer's mask is the target: it moves alone (m_maskPart over m_maskRest), the pixels stay
     transform::Quad m_quad;
     QPoint m_offset;
 
@@ -147,6 +165,10 @@ private:
     TiledImage m_part;
     TiledImage m_rest;
     TiledImage m_original;
+    // A mask moved alone: as it was, its floating part and what stays.
+    SelectionMask m_maskOriginal;
+    SelectionMask m_maskPart;
+    SelectionMask m_maskRest;
     std::optional<SelectionMask> m_originalSelection;
     std::optional<SelectionMask> m_originalMask;  // the layer's mask before the transform (it moves with the layer)
     std::optional<SelectionMask> m_selection;
@@ -159,6 +181,7 @@ private:
 
     bool m_gpuEnabled = false;
     bool m_gpuStale = false;
+    bool m_draftPreview = false;  // image() is in the Dragging quality outside a drag (perspectiveStep)
     std::uint64_t m_gpuSteps = 0;
     std::uint64_t m_cpuPreviews = 0;
     std::optional<FloatingPreview> m_floating;

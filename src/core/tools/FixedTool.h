@@ -47,11 +47,14 @@ std::optional<TransformMode> transformModeFromKey(const QString& key);
 
 struct MarqueeOptions {
     bool cutAndMove = true;  // dragging inside the selection moves the selected pixels
+    bool moveOutlineOnly = false;  // a drag that moves the selection moves only its outline; the pixels stay
     TransformMode transformMode = TransformMode::Resize;
     int perspective = 0;  // 0 … 100 %
-    transform::Interpolation dragging = transform::Interpolation::Nearest;
-    transform::Interpolation preview = transform::Interpolation::Nearest;
-    transform::Interpolation final = transform::Interpolation::Nearest;
+    // Smooth, not blocky, unless chosen: the quickest smooth method while a handle is dragged, a better one for the picture
+    // between drags and the result. Saved settings keep what they hold.
+    transform::Interpolation dragging = transform::Interpolation::Bilinear;
+    transform::Interpolation preview = transform::Interpolation::Bicubic;
+    transform::Interpolation final = transform::Interpolation::Bicubic;
     bool operator==(const MarqueeOptions&) const = default;
 };
 
