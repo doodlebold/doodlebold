@@ -145,14 +145,44 @@ TEST(Transform, DegenerateQuadGivesAnEmptyResult) {
     EXPECT_TRUE(resample(src, kPatternBox, q, Interpolation::Bilinear).isEmpty());
 }
 
+// A selection goes through the same resampler as the layer's pixels, in the same quality, so its edge lands where the pixels'
+// does, as soft as theirs.
 TEST(Transform, MasksShareTheResampler) {
     SelectionMask m = selection::marquee(kCanvas, QPoint(30, 20), QPoint(69, 59));
-    const SelectionMask big = resample(m, QRect(30, 20, 40, 40), Quad::of(QRectF(10, 10, 80, 80)), Interpolation::Nearest);
-    EXPECT_EQ(big.bounds(true), QRect(10, 10, 80, 80));
-    EXPECT_EQ(big.at(50, 50), SelectionMask::kOne);
     const TiledImage layer = solid(QRect(30, 20, 40, 40), Qt::black);
-    const TiledImage bigLayer = resample(layer, QRect(30, 20, 40, 40), Quad::of(QRectF(10, 10, 80, 80)), Interpolation::Nearest);
-    EXPECT_TRUE(selection::fromLayerAlpha(bigLayer) == big);
+    const QPointF centre(50, 50);
+    const Quad turned = Quad::of(QRectF(10, 10, 80, 80))
+                            .transformed(QTransform().translate(centre.x(), centre.y()).rotate(30).translate(-centre.x(), -centre.y()));
+    for (const Interpolation q : kAllModes) {
+        const SelectionMask big = resample(m, QRect(30, 20, 40, 40), Quad::of(QRectF(10, 10, 80, 80)), q);
+        if (q == Interpolation::Nearest)
+            EXPECT_EQ(big.bounds(true), QRect(10, 10, 80, 80));
+        EXPECT_EQ(big.at(50, 50), SelectionMask::kOne) << int(q);
+        const TiledImage bigLayer = resample(layer, QRect(30, 20, 40, 40), Quad::of(QRectF(10, 10, 80, 80)), q);
+        EXPECT_TRUE(selection::fromLayerAlpha(bigLayer) == big) << int(q);
+        EXPECT_TRUE(selection::fromLayerAlpha(resample(layer, QRect(30, 20, 40, 40), turned, q)) ==
+                    resample(m, QRect(30, 20, 40, 40), turned, q))
+            << int(q);
+    }
+}
+
+// Under a smooth quality a turned selection's edge holds part coverage, as the pixels' does; Nearest's is all or nothing.
+TEST(Transform, SelectionEdgeFollowsQuality) {
+    const SelectionMask m = selection::marquee(kCanvas, QPoint(30, 20), QPoint(109, 69));
+    const QPointF centre = QRectF(kPatternBox).center();
+    const Quad turned = Quad::of(QRectF(kPatternBox))
+                            .transformed(QTransform().translate(centre.x(), centre.y()).rotate(30).translate(-centre.x(), -centre.y()));
+    for (const Interpolation q : kAllModes) {
+        const SelectionMask out = resample(m, kPatternBox, turned, q);
+        int part = 0;
+        for (int y = 0; y < kCanvas.height(); ++y)
+            for (int x = 0; x < kCanvas.width(); ++x)
+                part += out.at(x, y) > 0 && out.at(x, y) < SelectionMask::kOne ? 1 : 0;
+        if (q == Interpolation::Nearest)
+            EXPECT_EQ(part, 0);
+        else
+            EXPECT_GE(part, 2 * (kPatternBox.width() + kPatternBox.height())) << int(q) << ": the whole outline is soft";
+    }
 }
 
 TEST(Transform, MovedAreaTurnsAboutTheCentre) {

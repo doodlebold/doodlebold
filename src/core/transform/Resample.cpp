@@ -796,6 +796,50 @@ int spillOf(const QuadMap& map, const Quad& dest, const Filter& filter, double w
     return static_cast<int>(std::ceil(spill < farthest ? spill : farthest)) + 1;
 }
 
+// Where the destination pixels read in the source box for one quad and smooth quality, and the taps round each place.
+struct Sampling {
+    const QuadMap& map;
+    Filter filter;
+    QRect box;
+    double w, h;
+    // An affine mapping (Resize, Rotate, Freeform's parallelograms) shrinks the same everywhere, and one that keeps the axes
+    // (Resize) reads the same place along a column or a row: its taps can be worked out once a column and once a row, the same as
+    // for each pixel, since that place comes out of the same sums either way.
+    bool affine, keepsAxes;
+    QPointF affineStep;
+
+    Sampling(const QuadMap& m, const Quad& dest, Interpolation quality, const QRect& b)
+        : map(m), filter(filterOf(quality)), box(b), w(b.width()), h(b.height()) {
+        affine = map.g.x() == 0.0 && map.g.y() == 0.0 && !map.hasProjective;
+        keepsAxes = affine && map.e.y() == 0.0 && map.f.x() == 0.0;
+        affineStep = map.sourceStep(dest.corner[0].x(), dest.corner[0].y(), 0.0, 0.0, w, h);
+    }
+
+    // Where pixel (x, y) reads, in pixel numbers (pixel i's centre is at i + ½), and how far that moves per destination pixel;
+    // false where it reads from nowhere.
+    bool place(int x, int y, double& sx, double& sy, QPointF& step) const {
+        const double px = x + 0.5, py = y + 0.5;
+        double u, v;
+        if (!map.inverseBilinear(px, py, u, v))
+            return false;
+        step = affine ? affineStep : map.sourceStep(px, py, u, v, w, h);
+        map.blend(px, py, u, v);
+        sx = box.left() + u * w - 0.5, sy = box.top() + v * h - 0.5;
+        return std::isfinite(sx) && std::isfinite(sy);  // past the projective mapping's horizon, in the soft edge's margin
+    }
+    void across(double sx, const QPointF& step, Taps& taps) const { tapsOf(filter, sx, step.x(), box.left(), box.right(), taps); }
+    void down(double sy, const QPointF& step, Taps& taps) const { tapsOf(filter, sy, step.y(), box.top(), box.bottom(), taps); }
+    bool tapsAt(int x, int y, Taps& xs, Taps& ys) const {
+        double sx, sy;
+        QPointF step;
+        if (!place(x, y, sx, sy, step))
+            return false;
+        across(sx, step, xs);
+        down(sy, step, ys);
+        return true;
+    }
+};
+
 // resamplePlane's smooth qualities: each destination pixel weighs the source pixels round the place it reads, by `filter` along
 // each of the source's axes, the kernel widened along an axis by how much the mapping shrinks it there. A pixel's channels are
 // premultiplied (Channel.h), so colours stay at most the alpha, which the kernels' negative lobes could otherwise push past. Only
@@ -806,9 +850,9 @@ void resampleSmooth(const Source& source, const QRect& box, const Quad& dest, do
     if (source.empty() || box.isEmpty())
         return;
     const QuadMap map(dest, perspective);
-    const Filter filter = filterOf(quality);
+    const Sampling sampling(map, dest, quality, box);
     const double w = box.width(), h = box.height();
-    const int spill = spillOf(map, dest, filter, w, h);
+    const int spill = spillOf(map, dest, sampling.filter, w, h);
     const QRect landing = quadBounds(dest).adjusted(-spill, -spill, spill, spill) & limit;
     if (landing.isEmpty())
         return;
@@ -824,61 +868,34 @@ void resampleSmooth(const Source& source, const QRect& box, const Quad& dest, do
         });
         sortUnique(tiles);
     }
-    // An affine mapping (Resize, Rotate, Freeform's parallelograms) shrinks the same everywhere, and one that keeps the axes
-    // (Resize) reads the same place along a column or a row: its taps are worked out once a column and once a row, the same as for
-    // each pixel, since that place comes out of the same sums either way.
-    const bool affine = map.g.x() == 0.0 && map.g.y() == 0.0 && !map.hasProjective;
-    const bool keepsAxes = affine && map.e.y() == 0.0 && map.f.x() == 0.0;
-    const QPointF affineStep = map.sourceStep(dest.corner[0].x(), dest.corner[0].y(), 0.0, 0.0, w, h);
     renderTiles<N>(
         tiles,
         [&](int tx, int ty, std::uint16_t* values) {
             const QRect part = TiledImage::tileRect(tx, ty) & landing;
             auto read = source.cursor();
-            // Where each pixel reads, in pixel numbers (pixel i's centre is at i + ½); false where it reads from nowhere.
-            const auto place = [&](int x, int y, double& sx, double& sy, QPointF& step) {
-                const double px = x + 0.5, py = y + 0.5;
-                double u, v;
-                if (!map.inverseBilinear(px, py, u, v))
-                    return false;
-                step = affine ? affineStep : map.sourceStep(px, py, u, v, w, h);
-                map.blend(px, py, u, v);
-                sx = box.left() + u * w - 0.5, sy = box.top() + v * h - 0.5;
-                return std::isfinite(sx) && std::isfinite(sy);  // past the projective mapping's horizon, in the soft edge's margin
-            };
+            double sx, sy;
+            QPointF step;
             std::vector<Taps> columns;
-            if (keepsAxes) {
+            if (sampling.keepsAxes) {
                 columns.resize(static_cast<std::size_t>(part.width()));
-                for (int x = part.left(); x <= part.right(); ++x) {
-                    double sx, sy;
-                    QPointF step;
-                    Taps& taps = columns[static_cast<std::size_t>(x - part.left())];
-                    if (place(x, part.top(), sx, sy, step))
-                        tapsOf(filter, sx, step.x(), box.left(), box.right(), taps);
-                }
+                for (int x = part.left(); x <= part.right(); ++x)
+                    if (sampling.place(x, part.top(), sx, sy, step))
+                        sampling.across(sx, step, columns[static_cast<std::size_t>(x - part.left())]);
             }
             Taps xs, ys;
             bool any = false;
             for (int y = part.top(); y <= part.bottom(); ++y) {
-                if (keepsAxes) {
-                    double sx, sy;
-                    QPointF step;
+                if (sampling.keepsAxes) {
                     ys = Taps{};
-                    if (place(part.left(), y, sx, sy, step))
-                        tapsOf(filter, sy, step.y(), box.top(), box.bottom(), ys);
+                    if (sampling.place(part.left(), y, sx, sy, step))
+                        sampling.down(sy, step, ys);
                 }
                 for (int x = part.left(); x <= part.right(); ++x) {
                     const Taps* across = &xs;
-                    if (keepsAxes) {
+                    if (sampling.keepsAxes)
                         across = &columns[static_cast<std::size_t>(x - part.left())];
-                    } else {
-                        double sx, sy;
-                        QPointF step;
-                        if (!place(x, y, sx, sy, step))
-                            continue;
-                        tapsOf(filter, sx, step.x(), box.left(), box.right(), xs);
-                        tapsOf(filter, sy, step.y(), box.top(), box.bottom(), ys);
-                    }
+                    else if (!sampling.tapsAt(x, y, xs, ys))
+                        continue;
                     std::uint16_t* out = values + (static_cast<std::size_t>(y - ty * kTile) * kTile + (x - tx * kTile)) * N;
                     any = weighPixel<N>(read, source.rect, *across, ys, edge, out) || any;
                 }
@@ -923,20 +940,45 @@ TiledImage resample(const TiledImage& src, const QRect& sourceRect, const Quad& 
     return std::move(sink.out);
 }
 
-SelectionMask resample(const SelectionMask& src, const QRect& sourceRect, const Quad& dest, Interpolation, double perspective) {
+namespace {
+
+template <typename Source>
+void resampleMaskPlane(const Source& source, const QRect& sourceRect, const Quad& dest, Interpolation interpolation, double perspective,
+                       const QRect& limit, std::int64_t denseTiles, Edge edge, MaskSink& sink) {
+    if (interpolation == Interpolation::Nearest)
+        resamplePlane<1>(source, sourceRect, dest, perspective, limit, denseTiles, sink);
+    else
+        resampleSmooth<1>(source, sourceRect, dest, perspective, limit, denseTiles, interpolation, edge, sink);
+}
+
+SelectionMask resampleMask(const SelectionMask& src, const QRect& sourceRect, const Quad& dest, Interpolation interpolation,
+                           double perspective, Edge edge) {
     MaskSink sink(src.size());
     if (src.keepsOffCanvas()) {  // a layer's mask: what lands past the canvas is kept, as the layer's pixels are
         sink.out.keepOffCanvas();
-        const QRect landing = QPolygonF({dest.corner[0], dest.corner[1], dest.corner[2], dest.corner[3]}).boundingRect().toAlignedRect();
+        const QRect landing = landingBounds(sourceRect, dest, interpolation, perspective);
         const QPoint corner(floorDiv(landing.left(), kTile) * kTile, floorDiv(landing.top(), kTile) * kTile);
         const QRect reach = (src.rect() | QRect(corner, landing.bottomRight())).intersected(src.area());
-        resamplePlane<1>(storedPlaneOf(src, sourceRect), sourceRect, dest, perspective, reach, tilesIn(nearAreaOf(src.size())), sink);
+        resampleMaskPlane(storedPlaneOf(src, sourceRect), sourceRect, dest, interpolation, perspective, reach,
+                          tilesIn(nearAreaOf(src.size())), edge, sink);
         sink.out.squeeze();
         return std::move(sink.out);
     }
-    resamplePlane<1>(planeOf(src, sourceRect), sourceRect, dest, perspective, src.rect(), tilesIn(src.rect()), sink);
+    resampleMaskPlane(planeOf(src, sourceRect), sourceRect, dest, interpolation, perspective, src.rect(), tilesIn(src.rect()), edge, sink);
     sink.out.squeeze();
     return std::move(sink.out);
+}
+
+}
+
+SelectionMask resample(const SelectionMask& src, const QRect& sourceRect, const Quad& dest, Interpolation interpolation,
+                       double perspective) {
+    return resampleMask(src, sourceRect, dest, interpolation, perspective, Edge::Fades);
+}
+
+SelectionMask resampleCarried(const SelectionMask& src, const QRect& sourceRect, const Quad& dest, Interpolation interpolation,
+                              double perspective) {
+    return resampleMask(src, sourceRect, dest, interpolation, perspective, Edge::Holds);
 }
 
 QRect landingBounds(const QRect& sourceRect, const Quad& dest, Interpolation interpolation, double perspective) {
@@ -1018,16 +1060,24 @@ SelectionMask landingOf(const SelectionMask& like, const QRect& box, Turn turn, 
     return coverageIn(like, tiles, movedArea(box, turn, offset), true, [](int, int) { return true; });  // every pixel of the box lands
 }
 
-SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Quad& dest, double perspective,
+SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Quad& dest, Interpolation interpolation, double perspective,
                         const std::vector<TileCoord>& tiles) {
     if (box.isEmpty())
         return coverageIn(like, {}, {}, false, [](int, int) { return false; });
     const QuadMap map(dest, perspective);
-    const QRect landing = QPolygonF({dest.corner[0], dest.corner[1], dest.corner[2], dest.corner[3]}).boundingRect().toAlignedRect();
-    // As resample: a pixel takes what is under its centre, when that falls in the box.
-    return coverageIn(like, tiles, landing, false, [&map](int x, int y) {
-        double u, v;
-        return map.inverse(x + 0.5, y + 0.5, u, v) && u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0;
+    const QRect landing = landingBounds(box, dest, interpolation, perspective);
+    if (interpolation == Interpolation::Nearest) {
+        // As resample: a pixel takes what is under its centre, when that falls in the box.
+        return coverageIn(like, tiles, landing, false, [&map](int x, int y) {
+            double u, v;
+            return map.inverse(x + 0.5, y + 0.5, u, v) && u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0;
+        });
+    }
+    // As resampleCarried: a pixel whose kernel weighs the box's pixels at more than nothing.
+    const Sampling sampling(map, dest, interpolation, box);
+    return coverageIn(like, tiles, landing, false, [&sampling](int x, int y) {
+        Taps xs, ys;
+        return sampling.tapsAt(x, y, xs, ys) && !xs.empty() && !ys.empty() && xs.in * ys.in > 0.0;
     });
 }
 

@@ -52,6 +52,11 @@ TiledImage resample(const TiledImage& src, const QRect& sourceRect, const Quad& 
                     double perspective = 0.0);
 SelectionMask resample(const SelectionMask& src, const QRect& sourceRect, const Quad& dest, Interpolation interpolation,
                        double perspective = 0.0);
+// A layer's mask carried with its painting (carryMask): as resample, but where the kernel reaches past sourceRect it weighs only the
+// pixels inside, so the mask keeps its value at the box's edge. The painting's own soft edge fades the result there already; the
+// mask fading with it would fade it twice. Writes nothing where the kernel reaches no pixel of the box. Nearest as resample.
+SelectionMask resampleCarried(const SelectionMask& src, const QRect& sourceRect, const Quad& dest, Interpolation interpolation,
+                              double perspective = 0.0);
 
 // The box round everything resample can write for this quad and quality: the quad's own, and with a smooth quality the soft edge
 // past it.
@@ -79,11 +84,11 @@ SelectionMask moveExactly(const SelectionMask& src, const QRect& area, Turn turn
 TiledImage moveExactly(const TiledImage& src, const QRect& area, Turn turn, const QPoint& offset, const QSize& target);
 SelectionMask moveExactly(const SelectionMask& src, const QRect& area, Turn turn, const QPoint& offset, const QSize& target);
 
-// Where moveExactly or resample of a mask full over `box` would hold coverage, in the listed tiles alone, of a mask like `like`
+// Where moveExactly or resampleCarried of a mask full over `box` would hold coverage (full wherever they write), in the listed tiles alone, of a mask like `like`
 // (its size and reach): what carryMask needs to know of the box's landing, in the tiles a layer's mask holds, however far the
 // box reaches.
 SelectionMask landingOf(const SelectionMask& like, const QRect& box, Turn turn, const QPoint& offset, const std::vector<TileCoord>& tiles);
-SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Quad& dest, double perspective,
+SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Quad& dest, Interpolation interpolation, double perspective,
                         const std::vector<TileCoord>& tiles);
 
 // Image Size: the canvas's pixels scaled to a canvas of `target`, each axis on its own. Nearest keeps every pixel's value whole

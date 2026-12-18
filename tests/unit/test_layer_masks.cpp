@@ -224,6 +224,42 @@ TEST(LayerMasks, UnlinkedMaskStays) {
     expectTheMaskAsItWas("moved with others");
 }
 
+// A linked mask carried through a smooth transform keeps its value out to the painting's soft edge, so the painting fades there
+// once, as it does with no mask, and not twice (the mask fading with it).
+TEST(LayerMasks, CarriedMaskFadesOnce) {
+    const QRect box(50, 40, 40, 30);
+    const auto shownAfterTurning = [&](bool masked) {
+        Document doc(QSize(160, 120), Qt::white);
+        const LayerId id = doc.currentLayerId();
+        doc.paintTarget(id).value()->fill(box, Qt::black);
+        if (masked) {
+            EXPECT_TRUE(doc.addLayerMask(id));  // shows everything
+            doc.setMaskTarget(false);           // the layer moves, not its mask alone
+        }
+        const QPointF centre = QRectF(box).center();
+        const auto turned = transform::Quad::of(QRectF(box))
+                                .transformed(QTransform().translate(centre.x(), centre.y()).rotate(30).translate(-centre.x(), -centre.y()));
+        EXPECT_TRUE(doc.transformLayer(id, turned, transform::Interpolation::Bilinear));
+        QImage shown(doc.size(), QImage::Format_Grayscale16);  // the painting's alpha as the mask lets it show
+        for (int y = 0; y < shown.height(); ++y)
+            for (int x = 0; x < shown.width(); ++x) {
+                const int alpha = doc.currentLayer()->pixels.pixel(x, y)[3];
+                const int through = masked ? mulChannel(alpha, doc.currentLayer()->mask->at(x, y)) : alpha;
+                reinterpret_cast<quint16*>(shown.scanLine(y))[x] = static_cast<quint16>(through);
+            }
+        return shown;
+    };
+    const QImage plain = shownAfterTurning(false), masked = shownAfterTurning(true);
+    int soft = 0;
+    for (int y = 0; y < plain.height(); ++y)
+        for (int x = 0; x < plain.width(); ++x) {
+            const int a = reinterpret_cast<const quint16*>(plain.constScanLine(y))[x];
+            soft += a > 0 && a < SelectionMask::kOne ? 1 : 0;
+            ASSERT_EQ(reinterpret_cast<const quint16*>(masked.constScanLine(y))[x], a) << x << "," << y;
+        }
+    EXPECT_GT(soft, 0) << "the painting's edge is soft";
+}
+
 TEST(LayerMasks, FolderMasksRoundTrip) {
     auto doc = maskedDocument();
     LayerProps p = doc->currentLayer()->props;

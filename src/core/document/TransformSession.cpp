@@ -476,9 +476,10 @@ void TransformSession::refreshCpu(bool dragQuality) {
             node->pixels = transform::composeOver(m_rest, transform::resample(m_part, m_box, m_quad, q, m_perspective));
         if (m_originalMask)
             node->mask = transform::carryMask(
-                *m_originalMask, m_box, [&](const SelectionMask& m) { return transform::resample(m, m_box, m_quad, q, m_perspective); },
+                *m_originalMask, m_box,
+                [&](const SelectionMask& m) { return transform::resampleCarried(m, m_box, m_quad, q, m_perspective); },
                 [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
-                    return transform::landingOf(like, m_box, m_quad, m_perspective, tiles);
+                    return transform::landingOf(like, m_box, m_quad, q, m_perspective, tiles);
                 });
         if (m_originalSelection) {
             SelectionMask moved = transform::resample(*m_originalSelection, m_box, m_quad, q, m_perspective);

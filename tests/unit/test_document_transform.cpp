@@ -116,7 +116,7 @@ TEST(DocumentTransform, ResizeScalesPixelsAndMask) {
     redSquare(doc);
     ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(30, 30), QPoint(49, 49))));
     ASSERT_TRUE(doc.transformLayer(doc.currentLayerId(), Quad::of(QRectF(100, 60, 40, 40)), Interpolation::Bicubic));
-    EXPECT_EQ(doc.selection()->bounds(true), QRect(100, 60, 40, 40));
+    EXPECT_EQ(doc.selection()->bounds(true), QRect(100, 60, 40, 40).adjusted(-3, -3, 3, 3)) << "with the pixels' soft edge";
     // The part moved, with Bicubic's soft edge past it (WholeLayerResizeIsOneUndoStep), and what stayed.
     EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true).united(QRect(20, 20, 40, 40)), QRect(20, 20, 120, 80).adjusted(0, 0, 3, 3));
     EXPECT_EQ(alphaAt(doc, 120, 80), kOne);
