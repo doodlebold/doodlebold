@@ -83,8 +83,11 @@ constexpr Theme::Px kNestIndent = Theme::kSpace4;
 constexpr int kFittedDepth = 2;
 constexpr Theme::Px kTextGap = Theme::kSpace2;
 constexpr Theme::Px kChecker{5};  // px: a thumbnail checkerboard's square (component metric)
-constexpr Theme::Px kMaskSwitch = Theme::kIconSm;
 constexpr Theme::Px kMaskGap = Theme::kSpace1;
+// The layer's thumbnail stands this far into the arrow's lane before it (empty on a layer's row; a folder's arrow keeps clear of its
+// icon), so the mask's switches have room as 16 px check boxes in place of 12 px switches: asked for as "Shift the layer preview to the
+// left to make space for the new buttons". It is the boxes' growth, so the mask's thumbnail and the name stay where they were.
+constexpr Theme::Px kThumbPullback = Theme::kSpace1;
 // A folder's open or folded arrow, px at 100 % (component metrics): half its base and its depth to the tip.
 constexpr Theme::Px kArrowHalfBase{4};   // component metric, described above
 constexpr Theme::Px kArrowBack{2};       // component metric, described above
@@ -106,7 +109,9 @@ struct RowRects {
 enum class RowBox {
     None,
     Visible,
-    Lock
+    Lock,
+    MaskOn,
+    MaskLink
 };
 
 // `row` is the row's own box (rowBox), already moved in for its depth.
@@ -119,16 +124,19 @@ RowRects rowRects(const QRect& row, bool hasMask) {
     r.lockBox = r.visibleBox.translated(0, kCheckSize + kCheckGap);
     x += kCheckColumn + kTextGap;
     r.arrow = QRect(x, row.top(), kArrowWidth, row.height());
-    x += kArrowWidth;
+    x += kArrowWidth - kThumbPullback;
     r.thumb = QRect(x, cy - LayerTreeModel::kThumbSize / 2, LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize);
     x = r.thumb.right() + 1;
     if (hasMask) {
         x += kMaskGap;
-        r.maskSwitch = QRect(x, cy - kMaskSwitch - 1, kMaskSwitch, kMaskSwitch);
-        r.maskLink = QRect(x, cy + 1, kMaskSwitch, kMaskSwitch);
-        x += kMaskSwitch + kMaskGap;
+        // Stacked as the visibility and lock boxes are, the mask's on box beside the first, its link box beside the second.
+        r.maskSwitch = QRect(x, boxesTop, kCheckSize, kCheckSize);
+        r.maskLink = r.maskSwitch.translated(0, kCheckSize + kCheckGap);
+        x += kCheckSize + kMaskGap;
         r.mask = QRect(x, r.thumb.top(), LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize);
         x = r.mask.right() + 1;
+    } else {
+        x += kThumbPullback;  // the name where it was, as on a row with a mask
     }
     x += kTextGap;
     const int right = row.right() - kMargin;
@@ -141,6 +149,10 @@ RowBox boxAt(const RowRects& r, const QPoint& pos) {
         return RowBox::Visible;
     if (r.lockBox.contains(pos))
         return RowBox::Lock;
+    if (r.maskSwitch.contains(pos))
+        return RowBox::MaskOn;
+    if (r.maskLink.contains(pos))
+        return RowBox::MaskLink;
     return RowBox::None;
 }
 
@@ -191,7 +203,7 @@ public:
           m_lock(QStringLiteral(":/icons/lock.svg")),
           m_folder(QStringLiteral(":/icons/folder.svg")),
           m_folderOpen(QStringLiteral(":/icons/folder-open.svg")),
-          m_maskOn(QStringLiteral(":/icons/mask-on.svg")),
+          m_maskOn(QStringLiteral(":/icons/mask-on-dot.svg")),
           m_maskLink(QStringLiteral(":/icons/mask-link.svg")) {}
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return {160, kRowHeight}; }
@@ -254,7 +266,7 @@ public:
             drawThumbnail(p, r.thumb, qvariant_cast<QImage>(index.data(Qt::DecorationRole)));
         }
         if (index.data(LayerTreeModel::HasMaskRole).toBool())
-            drawMask(p, r, index, index.data(LayerTreeModel::MaskTargetRole).toBool());
+            drawMask(p, option, r, index, enabled ? hovered : RowBox::None);
 
         if (!enabled)
             p->setOpacity(1.0);  // TextDisabled is the faded text's own colour
@@ -324,20 +336,14 @@ private:
         p->drawImage(img.topLeft(), image);
     }
 
-    void drawMask(QPainter* p, const RowRects& r, const QModelIndex& index, bool target) const {
-        const auto box = [p](const QRect& rect) {
-            p->setPen(Theme::color(Token::Border));
-            p->setBrush(Qt::NoBrush);
-            p->drawRect(rect.adjusted(0, 0, -1, -1));
-        };
+    // The mask's switches are check boxes as the visibility and lock boxes are: empty when off, their glyph in them when on.
+    void drawMask(QPainter* p, const QStyleOptionViewItem& option, const RowRects& r, const QModelIndex& index, RowBox hovered) const {
+        drawCheckBox(p, option, r.maskSwitch, hovered == RowBox::MaskOn);
+        drawCheckBox(p, option, r.maskLink, hovered == RowBox::MaskLink);
         if (index.data(LayerTreeModel::MaskEnabledRole).toBool())
-            m_maskOn.paint(p, r.maskSwitch);
-        else
-            box(r.maskSwitch);
+            m_maskOn.paint(p, glyphIn(r.maskSwitch));
         if (index.data(LayerTreeModel::MaskLinkedRole).toBool())
-            m_maskLink.paint(p, r.maskLink);
-        else
-            box(r.maskLink);
+            m_maskLink.paint(p, glyphIn(r.maskLink));
         const QImage image = qvariant_cast<QImage>(index.data(LayerTreeModel::MaskThumbRole));
         if (image.isNull())
             return;
@@ -345,7 +351,7 @@ private:
         QRect img(QPoint(), image.size());
         img.moveCenter(r.mask.center());
         p->drawImage(img.topLeft(), image);
-        if (target) {  // no frame otherwise, as the layer's thumbnail has none
+        if (index.data(LayerTreeModel::MaskTargetRole).toBool()) {  // no frame otherwise, as the layer's thumbnail has none
             // Inside the square, its outer edge on the square's edge, so it never stands past the row's fill: asked for as "its popping
             // out of the layer border. It should instead stay inside of it".
             const double half = Theme::kBorderStrong / 2.0;  // the frame is crisp with its middle half its width inside
