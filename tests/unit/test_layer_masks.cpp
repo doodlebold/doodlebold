@@ -1,5 +1,6 @@
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
+#include "core/document/TransformSession.h"
 #include "core/io/DoodleFormat.h"
 #include "core/paint/StrokeController.h"
 #include "core/selection/SelectionOps.h"
@@ -179,6 +180,7 @@ TEST(LayerMasks, OnlyALinkedMaskMovesWithTheLayer) {
     ASSERT_TRUE(doc->setSelection(selection::rectangle(doc->size(), QRectF(0, 0, 20, 80), false)));
     ASSERT_TRUE(doc->clearLayer(id));
     ASSERT_TRUE(doc->deselect());
+    doc->setMaskTarget(false);  // the layer moves, not its mask alone
     ASSERT_TRUE(doc->moveLayerExactly(id, transform::Turn::None, QPoint(30, 0)));
     EXPECT_EQ(doc->currentLayer()->mask->at(40, 10), 0) << "linked: the hidden band moved too";
     ASSERT_TRUE(doc->undo());
@@ -200,6 +202,7 @@ TEST(LayerMasks, UnlinkedMaskStays) {
     ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(80, 0, 20, 80), false)));
     ASSERT_TRUE(doc.clearLayer(id));  // a hidden band on the mask, away from the painting
     ASSERT_TRUE(doc.deselect());
+    doc.setMaskTarget(false);  // the layer moves, not its mask alone
     const auto expectTheMaskAsItWas = [&](const char* how) {
         const SelectionMask& mask = *doc.currentLayer()->mask;
         EXPECT_EQ(mask.at(5, 5), SelectionMask::kOne) << how << ": where the painting was";
@@ -561,4 +564,156 @@ TEST(LayerMasks, FolderMaskStrokeHidesLayers) {
         stroke.finish();
         EXPECT_TRUE(greenHidden(doc.reducedDisplayImage(level).pixel(onStroke / (1 << level)))) << "after";
     }
+}
+
+namespace {
+
+// A black layer on white paper whose mask shows only a square in its middle, the mask chosen as the target.
+const QRectF kShownSquare(50, 30, 20, 20);
+const QPoint kSquareStep(30, 10);  // still inside the canvas
+const QPoint kInSquare(55, 35), kInMovedSquare(85, 45);
+constexpr QRgb kPaper = 0xffffffff, kBlack = 0xff000000;
+
+std::unique_ptr<Document> squareShown() {
+    auto doc = std::make_unique<Document>(QSize(120, 80), Qt::white);
+    const LayerId id = doc->currentLayerId();
+    EXPECT_TRUE(doc->fillLayer(id, Qt::black));
+    EXPECT_TRUE(doc->setSelection(selection::rectangle(doc->size(), kShownSquare, false)));
+    EXPECT_TRUE(doc->addLayerMask(id));
+    EXPECT_TRUE(doc->maskTarget());
+    return doc;
+}
+
+SelectionMask squareAt(const Document& doc, const QPoint& offset) {
+    return selection::rectangle(doc.size(), kShownSquare.translated(offset), false);
+}
+
+// The square moved by kSquareStep, where it was hidden, the layer's own pixels untouched: at full size and zoomed out.
+void expectSquareMoved(Document& doc, const TiledImage& pixels) {
+    ASSERT_TRUE(doc.currentLayer()->mask);
+    EXPECT_EQ(doc.currentLayer()->pixels.tiles(), pixels.tiles()) << "the layer's pixels stay";
+    EXPECT_EQ(*doc.currentLayer()->mask, squareAt(doc, kSquareStep)) << "the mask moved, and where it was is hidden";
+    EXPECT_EQ(doc.projection().pixel(kInSquare), kPaper);
+    EXPECT_EQ(doc.projection().pixel(kInMovedSquare), kBlack);
+    const QImage& half = doc.reducedDisplayImage(kZoomedOut);
+    EXPECT_EQ(half.pixel(kInSquare / 2), kPaper) << "zoomed out";
+    EXPECT_EQ(half.pixel(kInMovedSquare / 2), kBlack) << "zoomed out";
+}
+
+}
+
+// With the mask as the target, moving moves the mask alone, linked or not; the layer's pixels stay.
+TEST(LayerMasks, MaskTargetMovesMaskAlone) {
+    for (const bool linked : {true, false}) {
+        SCOPED_TRACE(linked ? "linked" : "unlinked");
+        auto doc = squareShown();
+        const LayerId id = doc->currentLayerId();
+        if (!linked) {
+            LayerProps p = doc->currentLayer()->props;
+            p.maskLinked = false;
+            ASSERT_TRUE(doc->setLayerProps(id, p));
+        }
+        const TiledImage pixels = doc->currentLayer()->pixels;
+        ASSERT_TRUE(doc->moveLayerExactly(id, transform::Turn::None, kSquareStep));
+        expectSquareMoved(*doc, pixels);
+        EXPECT_TRUE(doc->maskTarget());
+        ASSERT_TRUE(doc->undo());
+        EXPECT_EQ(*doc->currentLayer()->mask, squareAt(*doc, {}));
+    }
+}
+
+// Transform Layer on a mask target transforms the mask alone.
+TEST(LayerMasks, MaskTargetTransformsMaskAlone) {
+    auto doc = squareShown();
+    const LayerId id = doc->currentLayerId();
+    const TiledImage pixels = doc->currentLayer()->pixels;
+    const QRect box = doc->transformBounds(id);
+    EXPECT_EQ(box, kShownSquare.toRect()) << "the box is the mask's, not the layer's";
+    ASSERT_TRUE(doc->transformLayer(id, transform::Quad::of(QRectF(box.translated(kSquareStep))), transform::Interpolation::Nearest));
+    expectSquareMoved(*doc, pixels);
+}
+
+// With a selection, only the selected part of the mask moves, as Fill and Clear on a mask act only inside the selection.
+TEST(LayerMasks, MaskTargetMovesSelectedPart) {
+    auto doc = squareShown();
+    const LayerId id = doc->currentLayerId();
+    const QRectF leftHalf(kShownSquare.left(), kShownSquare.top(), kShownSquare.width() / 2, kShownSquare.height());
+    ASSERT_TRUE(doc->setSelection(selection::rectangle(doc->size(), leftHalf, false)));
+    ASSERT_TRUE(doc->currentLayer()->mask);
+    ASSERT_TRUE(doc->moveLayerExactly(id, transform::Turn::None, kSquareStep));
+    ASSERT_TRUE(doc->currentLayer()->mask);
+    const SelectionMask rightHalf = selection::rectangle(doc->size(), leftHalf.translated(leftHalf.width(), 0), false);
+    const SelectionMask moved = selection::rectangle(doc->size(), leftHalf.translated(kSquareStep), false);
+    EXPECT_EQ(*doc->currentLayer()->mask, selection::combine(rightHalf, moved, selection::CombineMode::Add));
+    ASSERT_TRUE(doc->selection());
+    EXPECT_EQ(*doc->selection(), moved) << "the selection goes with it";
+}
+
+// The flips and turns follow the target as the Move tool does: on a mask target they flip the mask alone, in the mask's box.
+TEST(LayerMasks, MaskTargetFlipsMaskAlone) {
+    Document doc(QSize(120, 80), Qt::white);
+    const LayerId id = doc.currentLayerId();
+    ASSERT_TRUE(doc.fillLayer(id, Qt::black));
+    const QRectF dot(10, 10, 10, 10);  // with kShownSquare, a mask from x 10 to 70 that is not the same flipped
+    const auto shown = [&](const QRectF& a, const QRectF& b) {
+        return selection::combine(selection::rectangle(doc.size(), a, false), selection::rectangle(doc.size(), b, false),
+                                  selection::CombineMode::Add);
+    };
+    ASSERT_TRUE(doc.setSelection(shown(dot, kShownSquare)));
+    ASSERT_TRUE(doc.addLayerMask(id));
+    const TiledImage pixels = doc.currentLayer()->pixels;
+    ASSERT_TRUE(doc.moveLayerExactly(id, transform::Turn::FlipHorizontal));
+    const double left = dot.left(), right = kShownSquare.right();
+    const auto mirrored = [&](const QRectF& r) { return QRectF(left + right - r.right(), r.top(), r.width(), r.height()); };
+    EXPECT_EQ(*doc.currentLayer()->mask, shown(mirrored(dot), mirrored(kShownSquare)));
+    EXPECT_EQ(doc.currentLayer()->pixels.tiles(), pixels.tiles()) << "the layer's pixels stay";
+}
+
+// A folder's mask as the target moves alone too; the layers in the folder stay.
+TEST(LayerMasks, FolderMaskTargetMoves) {
+    MaskedFolder m = maskedFolderOverNesting(BlendMode::Normal);
+    Document& doc = *m.doc;
+    doc.setCurrentLayer(m.outer);
+    doc.setMaskTarget(true);
+    ASSERT_TRUE(doc.maskTarget());
+    const QPoint step(kFolderCanvas.width() / 4, 0);
+    const QPoint nowHidden(kHiddenHalf.right() + step.x() / 2, kShownRed.y());
+    ASSERT_TRUE(doc.moveLayerExactly(m.outer, transform::Turn::None, step));
+    EXPECT_EQ(doc.projection().pixel(nowHidden), kPaper) << "the hidden half moved over";
+    EXPECT_EQ(doc.projection().pixel(kShownRed), qRgb(255, 0, 0));
+    EXPECT_EQ(doc.reducedDisplayImage(kZoomedOut).pixel(nowHidden / 2), kPaper) << "zoomed out";
+    EXPECT_EQ(doc.layers().find(m.outer)->children.front().pixels.pixel(nowHidden.x(), nowHidden.y())[3], kChannelOne)
+        << "the folder's layer did not move";
+}
+
+// The Move tool's session on a mask target previews what it commits: the mask alone, drawn by the CPU.
+TEST(LayerMasks, MaskMoveSessionMatchesCommit) {
+    auto doc = squareShown();
+    const TiledImage pixels = doc->currentLayer()->pixels;
+    auto made = TransformSession::beginMove(*doc, doc->currentLayerId(), MarqueeOptions{});
+    ASSERT_TRUE(made);
+    TransformSession& s = *made.value();
+    s.setGpuPreview(true);
+    EXPECT_FALSE(s.gpuPreview()) << "the GPU would draw the layer's pixels moving";
+    s.beginDrag(TransformSession::Handle::Inside, QPointF(kInSquare));
+    s.dragTo(QPointF(kInSquare + kSquareStep), {});
+    s.endDrag();
+    const QImage preview = s.image();
+    EXPECT_EQ(preview.pixel(kInSquare), kPaper);
+    EXPECT_EQ(preview.pixel(kInMovedSquare), kBlack);
+    ASSERT_TRUE(s.commit());
+    expectSquareMoved(*doc, pixels);
+    EXPECT_EQ(doc->projection(), preview) << "the preview was the result";
+}
+
+// Transform Layer starts on a folder's mask, which has no pixels of its own to transform.
+TEST(LayerMasks, FolderMaskTransforms) {
+    MaskedFolder m = maskedFolderOverNesting(BlendMode::Normal);
+    m.doc->setCurrentLayer(m.outer);
+    m.doc->setMaskTarget(true);
+    EXPECT_TRUE(TransformSession::beginTransform(*m.doc, m.outer, TransformMode::Freeform, MarqueeOptions{}));
+    m.doc->setMaskTarget(false);
+    const auto folder = TransformSession::beginTransform(*m.doc, m.outer, TransformMode::Freeform, MarqueeOptions{});
+    ASSERT_FALSE(folder);
+    EXPECT_EQ(folder.error(), EditError::NotARasterLayer) << "the folder itself still cannot";
 }

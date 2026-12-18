@@ -121,9 +121,10 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginTransform(D
     const LayerNode* n = doc.layer(id);
     if (!n)
         return R::failure(EditError::NoSuchLayer);
-    if (n->isFolder())
+    const bool onMask = transform_edits::onMask(doc.state(), id);
+    if (n->isFolder() && !onMask)
         return R::failure(EditError::NotARasterLayer);
-    if (n->isText())
+    if (n->isText() && !onMask)
         return R::failure(EditError::NotForThisLayer);  // Ctrl+T on a text layer is refused; the Move tool moves it
     if (n->props.locked)
         return R::failure(EditError::LayerLocked);
@@ -140,7 +141,7 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMove(Docume
     const LayerNode* n = doc.layer(id);
     if (!n)
         return R::failure(EditError::NoSuchLayer);
-    if (n->isFolder())
+    if (n->isFolder() && !transform_edits::onMask(doc.state(), id))
         return R::failure(EditError::NotARasterLayer);
     if (n->props.locked)
         return R::failure(EditError::LayerLocked);
@@ -184,13 +185,25 @@ void TransformSession::begin() {
     m_perspective = std::clamp(m_options.perspective / 100.0, 0.0, 1.0);
     m_box = m_doc.transformBounds(m_layer);
     m_quad = Quad::of(QRectF(m_box));
-    m_originalSelection = m_doc.layer(m_layer)->isText() ? std::nullopt : m_doc.selection();  // a text layer moves whole
+    m_onMask = transform_edits::onMask(m_doc.state(), m_layer);
+    const bool wholeText = m_doc.layer(m_layer)->isText() && !m_onMask;  // a text layer moves whole
+    m_originalSelection = wholeText ? std::nullopt : m_doc.selection();
     copyTree();
     const LayerNode* node = m_layers.find(m_layer);
-    m_original = node->pixels;
-    m_originalMask = node->props.maskLinked ? node->mask : std::nullopt;  // an unlinked mask stays where it is
+    // An unlinked mask stays where it is, and a mask that moves alone is m_maskOriginal.
+    m_originalMask = node->props.maskLinked && !m_onMask ? node->mask : std::nullopt;
     m_selection = m_originalSelection;
-    if (m_originalSelection) {
+    if (m_onMask) {
+        m_maskOriginal = *node->mask;
+        if (m_originalSelection) {
+            transform::LiftedMask lifted = transform::liftSelection(m_maskOriginal, *m_originalSelection);
+            m_maskPart = std::move(lifted.part);
+            m_maskRest = std::move(lifted.rest);
+        } else {
+            m_maskPart = m_maskOriginal;
+            m_maskRest = SelectionMask(m_doc.size());
+        }
+    } else if (m_original = node->pixels; m_originalSelection) {
         transform::Lifted lifted = transform::liftSelection(m_original, *m_originalSelection);
         m_part = std::move(lifted.part);
         m_rest = std::move(lifted.rest);
@@ -207,7 +220,7 @@ void TransformSession::begin() {
 void TransformSession::copyTree() {
     m_layers = m_doc.displayLayers();
     m_underlayKey = m_doc.underlayKey();
-    if (LayerNode* node = m_layers.find(m_layer); node && m_originalSelection && node->props.maskLinked)
+    if (LayerNode* node = m_layers.find(m_layer); node && m_originalSelection && node->props.maskLinked && !m_onMask)
         bakeMask(*node);
 }
 
@@ -361,7 +374,7 @@ void TransformSession::endDrag() {
 }
 
 void TransformSession::setGpuPreview(bool on) {
-    on = on && m_moved.empty() && !inMaskedFolder(m_layers, m_layer);
+    on = on && m_moved.empty() && !m_onMask && !inMaskedFolder(m_layers, m_layer);
     if (on == m_gpuEnabled)
         return;
     m_gpuEnabled = on;
@@ -419,12 +432,18 @@ void TransformSession::refreshCpu(bool dragQuality) {
     if (!m_moved.empty()) {
         // Done above.
     } else if (isIdentity()) {
-        node->pixels = m_original;
+        if (m_onMask)
+            node->mask = m_maskOriginal;
+        else
+            node->pixels = m_original;
         if (m_originalMask)
             node->mask = m_originalMask;
         m_selection = m_originalSelection;
     } else if (m_kind == Kind::Move) {
-        node->pixels = transform::composeOver(m_rest, transform::moveExactly(m_part, m_box, transform::Turn::None, m_offset));
+        if (m_onMask)
+            node->mask = transform::composeOver(m_maskRest, transform::moveExactly(m_maskPart, m_box, transform::Turn::None, m_offset));
+        else
+            node->pixels = transform::composeOver(m_rest, transform::moveExactly(m_part, m_box, transform::Turn::None, m_offset));
         if (m_originalMask)
             node->mask = transform::carryMask(
                 *m_originalMask, [&](const SelectionMask& m) { return transform::moveExactly(m, m_box, transform::Turn::None, m_offset); });
@@ -435,7 +454,10 @@ void TransformSession::refreshCpu(bool dragQuality) {
     } else {
         const transform::Interpolation q =
             transform::interactiveQuality(m_options.final, m_options.preview, m_options.dragging, dragQuality);
-        node->pixels = transform::composeOver(m_rest, transform::resample(m_part, m_box, m_quad, q, m_perspective));
+        if (m_onMask)
+            node->mask = transform::composeOver(m_maskRest, transform::resample(m_maskPart, m_box, m_quad, q, m_perspective));
+        else
+            node->pixels = transform::composeOver(m_rest, transform::resample(m_part, m_box, m_quad, q, m_perspective));
         if (m_originalMask)
             node->mask = transform::carryMask(
                 *m_originalMask, [&](const SelectionMask& m) { return transform::resample(m, m_box, m_quad, q, m_perspective); });

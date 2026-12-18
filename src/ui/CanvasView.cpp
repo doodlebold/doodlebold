@@ -249,6 +249,7 @@ void CanvasView::connectDocument(Document* doc) {
     };
     connect(doc, &Document::layersChanged, this, structureChanged);
     connect(doc, &Document::currentLayerChanged, this, structureChanged);
+    connect(doc, &Document::maskTargetChanged, this, structureChanged);  // the session moves the layer or its mask, as begun
     // The timeline's view (the onion skins, a track's opacity) or the start of play changes what shows round an open session
     // without ending it; the document marks the whole canvas changed then (Document::rebuildUnderlay).
     connect(doc, &Document::imageChanged, this, [this] {
@@ -2144,8 +2145,9 @@ bool CanvasView::startMoveSession() {
         return false;
     const std::vector<LayerId> selected = m_selectedLayers ? m_selectedLayers() : std::vector<LayerId>{};
     const LayerNode* current = m_doc->currentLayer();
+    const bool folderLayers = current && current->isFolder() && !m_doc->maskTarget();  // a folder's chosen mask moves alone
     const auto made =
-        selected.size() > 1 || (current && current->isFolder())
+        selected.size() > 1 || folderLayers
             ? TransformSession::beginMoveLayers(*m_doc, selected.empty() ? std::vector<LayerId>{m_doc->currentLayerId()} : selected,
                                                 m_tools->fixedOptions().marquee)
             : TransformSession::beginMove(*m_doc, m_doc->currentLayerId(), m_tools->fixedOptions().marquee);

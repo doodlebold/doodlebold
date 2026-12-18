@@ -8,10 +8,14 @@
 // selected part moves: it is lifted out (each pixel by its coverage, transform/Lift.h), the hole stays transparent,
 // the part is moved and laid over what remained, and the selection goes through the same transform. Pixels moved off the canvas
 // are lost. Common refusals: a folder (NotARasterLayer), a locked layer (LayerLocked), nothing to move (NoChange).
+// While the current layer's mask is the target, its mask moves alone in the same way, a folder's too, and the pixels stay.
 namespace doodlebold::transform_edits {
 
-// The transform box: the selection's bounds, else the bounds of the layer's content. Empty when there is nothing to
-// transform.
+// Whether moving or transforming id moves its mask alone: id is the current layer and its mask the target.
+bool onMask(const DocumentState& s, LayerId id);
+
+// The transform box: the selection's bounds, else the bounds of the layer's content (on a mask target, of what the mask shows).
+// Empty when there is nothing to transform.
 QRect transformBounds(const DocumentState& s, LayerId id);
 
 // Transform Layer (Ctrl+T): the box is mapped onto destination. Start from Quad::of(transformBounds(...)), the identity

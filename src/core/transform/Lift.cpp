@@ -36,6 +36,53 @@ Lifted liftSelection(const TiledImage& layer, const SelectionMask& selection) {
     return out;
 }
 
+LiftedMask liftSelection(const SelectionMask& mask, const SelectionMask& selection) {
+    LiftedMask out{SelectionMask(mask.size()), SelectionMask(mask.size())};
+    for (const auto& [c, tile] : mask.tiles()) {
+        if (!tile)
+            continue;
+        const SelectionTile* sel = selection.tile(c.x, c.y);
+        if (!sel) {
+            out.rest.setTile(c.x, c.y, tile);
+        } else if (SelectionMask::isFull(sel)) {
+            out.part.setTile(c.x, c.y, tile);
+        } else {
+            auto part = std::make_shared<SelectionTile>();
+            auto rest = std::make_shared<SelectionTile>();
+            for (std::size_t i = 0; i < std::size_t(SelectionTile::kValues); ++i) {
+                const int v = tile->v[i];
+                const int taken = mulChannel(v, sel->v[i]);
+                part->v[i] = static_cast<std::uint16_t>(taken);
+                rest->v[i] = static_cast<std::uint16_t>(v - taken);
+            }
+            out.part.setTile(c.x, c.y, std::move(part));
+            out.rest.setTile(c.x, c.y, std::move(rest));
+        }
+    }
+    out.part.squeeze();
+    out.rest.squeeze();
+    return out;
+}
+
+SelectionMask composeOver(const SelectionMask& base, const SelectionMask& top) {
+    SelectionMask out = base;
+    for (const auto& [c, t] : top.tiles()) {
+        const SelectionTile* b = base.tile(c.x, c.y);
+        if (!t)
+            continue;
+        if (!b || SelectionMask::isFull(t.get())) {
+            out.setTile(c.x, c.y, t);
+            continue;
+        }
+        SelectionTile* o = out.writableTile(c.x, c.y);
+        for (std::size_t i = 0; i < std::size_t(SelectionTile::kValues); ++i)
+            o->v[i] =
+                static_cast<std::uint16_t>(std::min(SelectionMask::kOne, t->v[i] + mulChannel(b->v[i], SelectionMask::kOne - t->v[i])));
+    }
+    out.squeeze();
+    return out;
+}
+
 TiledImage composeOver(const TiledImage& base, const TiledImage& top) {
     TiledImage out = base;
     for (const auto& [c, t] : top.tiles()) {

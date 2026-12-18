@@ -872,7 +872,7 @@ QRect Document::transformBounds(LayerId id) const {
 EditResult<> Document::transformLayer(LayerId id, const transform::Quad& destination, transform::Interpolation interpolation,
                                       double perspective) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
-    return apply(tr("Transform Layer"),
+    return apply(transform_edits::onMask(m_state, id) ? tr("Transform Layer Mask") : tr("Transform Layer"),
                  [&](DocumentState& s) { return transform_edits::transformLayer(s, id, destination, interpolation, perspective); });
 }
 
@@ -888,7 +888,7 @@ EditResult<> Document::moveLayersExactly(const std::vector<LayerId>& ids, const 
 
 EditResult<> Document::moveLayerExactly(LayerId id, transform::Turn turn, const QPoint& offset) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
-    QString text = tr("Move Layer Pixels");
+    QString text = transform_edits::onMask(m_state, id) ? tr("Move Layer Mask") : tr("Move Layer Pixels");
     switch (turn) {
     case transform::Turn::FlipHorizontal: text = tr("Flip Horizontal"); break;
     case transform::Turn::FlipVertical: text = tr("Flip Vertical"); break;
