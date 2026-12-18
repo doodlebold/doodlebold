@@ -706,6 +706,52 @@ TEST(LayerMasks, MaskMoveSessionMatchesCommit) {
     EXPECT_EQ(doc->projection(), preview) << "the preview was the result";
 }
 
+// Feedback (2026-12-17): "Moving a mask layer with the link button ticked off causes a visual bug on the canvas, showing the
+// entire layer when moving it". The GPU draws a moving layer's pixels with a linked mask multiplied in; a mask that stays where
+// it is it can't draw, so it showed the layer unmasked until the drop. The session draws such a move itself, as it ends.
+TEST(LayerMasks, UnlinkedMovePreviewIsResult) {
+    auto doc = squareShown();
+    const LayerId id = doc->currentLayerId();
+    LayerProps p = doc->currentLayer()->props;
+    p.maskLinked = false;
+    ASSERT_TRUE(doc->setLayerProps(id, p));
+    doc->setMaskTarget(false);  // the layer moves, its mask stays
+    auto made = TransformSession::beginMove(*doc, id, MarqueeOptions{});
+    ASSERT_TRUE(made);
+    TransformSession& s = *made.value();
+    s.setGpuPreview(true);
+    EXPECT_FALSE(s.gpuPreview()) << "the GPU would draw the layer moving without its mask";
+    s.beginDrag(TransformSession::Handle::Inside, QPointF(kInSquare));
+    s.dragTo(QPointF(kInSquare + kSquareStep), {});
+    const QImage preview = s.image();
+    EXPECT_EQ(preview.pixel(kInSquare), kBlack) << "the mask stays, over the layer moved";
+    EXPECT_EQ(preview.pixel(kInSquare - kSquareStep), kPaper) << "outside the mask";
+    s.endDrag();
+    ASSERT_TRUE(s.commit());
+    EXPECT_EQ(doc->projection(), preview) << "the preview was the result";
+}
+
+// A layer dragged with its linked mask keeps the GPU preview: each drag step only moves what the GPU draws, and the session
+// composites nothing until the drag ends, as before the mask moved with it (the per-step cost the owner would feel as lag).
+TEST(LayerMasks, LinkedDragStaysOnGpu) {
+    constexpr int kSteps = 8;
+    auto doc = squareShown();
+    doc->setMaskTarget(false);  // the layer moves, its linked mask with it
+    auto made = TransformSession::beginMove(*doc, doc->currentLayerId(), MarqueeOptions{});
+    ASSERT_TRUE(made);
+    TransformSession& s = *made.value();
+    s.setGpuPreview(true);
+    ASSERT_TRUE(s.gpuPreview());
+    const std::uint64_t composited = s.cpuPreviewCount();
+    s.beginDrag(TransformSession::Handle::Inside, QPointF(kInSquare));
+    for (int i = 1; i <= kSteps; ++i)
+        s.dragTo(QPointF(kInSquare + kSquareStep * i / kSteps), {});
+    EXPECT_EQ(s.gpuPreviewSteps(), std::uint64_t(kSteps));
+    EXPECT_EQ(s.cpuPreviewCount(), composited) << "no step composited the layer";
+    s.endDrag();
+    ASSERT_TRUE(s.commit());
+}
+
 // Transform Layer starts on a folder's mask, which has no pixels of its own to transform.
 TEST(LayerMasks, FolderMaskTransforms) {
     MaskedFolder m = maskedFolderOverNesting(BlendMode::Normal);
