@@ -92,9 +92,9 @@ TEST(FixedTools, OptionsAreClampedAndSignalled) {
 TEST(FixedTools, HaveTheirDefaults) {
     const FixedToolOptions o;
     EXPECT_TRUE(o.marquee.cutAndMove);
-    EXPECT_EQ(o.marquee.dragging, transform::Interpolation::Nearest);
-    EXPECT_EQ(o.marquee.preview, transform::Interpolation::Nearest);
-    EXPECT_EQ(o.marquee.final, transform::Interpolation::Nearest);
+    EXPECT_EQ(o.marquee.dragging, transform::Interpolation::Bilinear);
+    EXPECT_EQ(o.marquee.preview, transform::Interpolation::Bicubic);
+    EXPECT_EQ(o.marquee.final, transform::Interpolation::Bicubic);
     EXPECT_TRUE(o.lasso.antialias);
     EXPECT_EQ(o.lasso.mode, LassoMode::Freeform);
     EXPECT_EQ(o.wand.mode, selection::WandMode::EnclosedTransparent);
@@ -125,6 +125,23 @@ TEST(FixedToolsJson, OptionsRoundTrip) {
     EXPECT_EQ(tools.fixedOptions(), state.fixed);
 }
 
+// The smooth defaults reach only settings with nothing saved: a saved Nearest Neighbor stays, though it was the old default.
+TEST(FixedToolsJson, SavedQualitiesStay) {
+    QJsonObject json = toJson(defaultToolBoxState());
+    json["fixedTools"] = QJsonObject{{"marquee", QJsonObject{{"dragging", "nearest"}, {"preview", "nearest"}, {"final", "nearest"}}}};
+    const auto saved = toolBoxStateFromJson(json);
+    ASSERT_TRUE(saved.ok());
+    EXPECT_EQ(saved.value().fixed.marquee.dragging, transform::Interpolation::Nearest);
+    EXPECT_EQ(saved.value().fixed.marquee.preview, transform::Interpolation::Nearest);
+    EXPECT_EQ(saved.value().fixed.marquee.final, transform::Interpolation::Nearest);
+
+    json["fixedTools"] = QJsonObject{{"marquee", QJsonObject{{"cutAndMove", false}}}};
+    const auto unsaved = toolBoxStateFromJson(json);
+    ASSERT_TRUE(unsaved.ok());
+    EXPECT_EQ(unsaved.value().fixed.marquee.dragging, transform::Interpolation::Bilinear);
+    EXPECT_EQ(unsaved.value().fixed.marquee.final, transform::Interpolation::Bicubic);
+}
+
 TEST(FixedToolsJson, MissingOptionsDefault) {
     QJsonObject json = toJson(defaultToolBoxState());
     json.remove("fixedTools");
@@ -143,7 +160,7 @@ TEST(FixedToolsJson, BadValuesKeepDefaults) {
     ASSERT_TRUE(back.ok());
     const FixedToolOptions& f = back.value().fixed;
     EXPECT_EQ(f.marquee.transformMode, TransformMode::Resize);
-    EXPECT_EQ(f.marquee.final, transform::Interpolation::Nearest);
+    EXPECT_EQ(f.marquee.final, transform::Interpolation::Bicubic);
     EXPECT_TRUE(f.marquee.cutAndMove);
     EXPECT_EQ(f.marquee.perspective, 100);
     EXPECT_EQ(f.lasso, LassoOptions{});

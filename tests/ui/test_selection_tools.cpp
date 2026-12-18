@@ -258,9 +258,9 @@ TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
     static_cast<QAbstractButton*>(find("mode_rotate"))->click();
     EXPECT_EQ(tools.fixedOptions().marquee.transformMode, TransformMode::Rotate);
     auto* final = static_cast<QComboBox*>(find("finalCombo"));
-    EXPECT_EQ(final->currentText(), QStringLiteral("Nearest Neighbor · Blocky, fastest"));
-    EXPECT_EQ(static_cast<QComboBox*>(find("draggingCombo"))->currentText(), QStringLiteral("Nearest Neighbor · Blocky, fastest"));
-    EXPECT_EQ(static_cast<QComboBox*>(find("previewCombo"))->currentText(), QStringLiteral("Nearest Neighbor · Blocky, fastest"));
+    EXPECT_EQ(final->currentText(), QStringLiteral("Bicubic · Smooth, mid quality"));
+    EXPECT_EQ(static_cast<QComboBox*>(find("draggingCombo"))->currentText(), QStringLiteral("Bilinear · Smooth, low quality"));
+    EXPECT_EQ(static_cast<QComboBox*>(find("previewCombo"))->currentText(), QStringLiteral("Bicubic · Smooth, mid quality"));
     final->setCurrentIndex(final->findText(QStringLiteral("Lanczos 3 · Sharper, highest quality")));
     emit final->activated(final->currentIndex());
     EXPECT_EQ(tools.fixedOptions().marquee.final, transform::Interpolation::Lanczos3);
