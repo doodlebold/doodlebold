@@ -258,10 +258,10 @@ TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
     static_cast<QAbstractButton*>(find("mode_rotate"))->click();
     EXPECT_EQ(tools.fixedOptions().marquee.transformMode, TransformMode::Rotate);
     auto* final = static_cast<QComboBox*>(find("finalCombo"));
-    EXPECT_EQ(final->currentText(), QStringLiteral("Blocky"));
-    EXPECT_EQ(static_cast<QComboBox*>(find("draggingCombo"))->currentText(), QStringLiteral("Blocky"));
-    EXPECT_EQ(static_cast<QComboBox*>(find("previewCombo"))->currentText(), QStringLiteral("Blocky"));
-    final->setCurrentIndex(final->findText("Sharper"));
+    EXPECT_EQ(final->currentText(), QStringLiteral("Nearest Neighbor · Blocky, fastest"));
+    EXPECT_EQ(static_cast<QComboBox*>(find("draggingCombo"))->currentText(), QStringLiteral("Nearest Neighbor · Blocky, fastest"));
+    EXPECT_EQ(static_cast<QComboBox*>(find("previewCombo"))->currentText(), QStringLiteral("Nearest Neighbor · Blocky, fastest"));
+    final->setCurrentIndex(final->findText(QStringLiteral("Lanczos 3 · Sharper, highest quality")));
     emit final->activated(final->currentIndex());
     EXPECT_EQ(tools.fixedOptions().marquee.final, transform::Interpolation::Lanczos3);
     static_cast<ValueBar*>(find("perspectiveBar"))->setValue(40);
@@ -319,6 +319,27 @@ TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
     const QWidget* merged = find("source_merged");
     const QWidget* current = find("source_current");
     EXPECT_EQ(merged->y() - (current->y() + current->height()), Theme::kPanelRowGap);
+}
+
+// Each quality names its method, then how it looks: "Rename the quality options ... include what algorithm was used and what
+// quality it is". The same five in each of the three lists, in the order of their cost.
+TEST_F(SelectionToolsTest, QualitiesNameTheirMethod) {
+    ToolBox tools;
+    ToolPanel panel(&tools);
+    tools.setFixedTool(FixedTool::Marquee);
+    const QStringList expected = {QStringLiteral("Nearest Neighbor · Blocky, fastest"), QStringLiteral("Bilinear · Smooth, low quality"),
+                                  QStringLiteral("Bicubic · Smooth, mid quality"), QStringLiteral("Lanczos 2 · Sharp, high quality"),
+                                  QStringLiteral("Lanczos 3 · Sharper, highest quality")};
+    for (const char* name : {"draggingCombo", "previewCombo", "finalCombo"}) {
+        const auto* combo = panel.fixedPanels()->findChild<QComboBox*>(QString::fromLatin1(name));
+        ASSERT_NE(combo, nullptr) << name;
+        QStringList shown;
+        for (int i = 0; i < combo->count(); ++i)
+            shown << combo->itemText(i);
+        EXPECT_EQ(shown, expected) << name;
+        // The longest name is wider than the 275 px tool column leaves a list: the list mustn't ask for it, or the column grows.
+        EXPECT_LT(combo->minimumSizeHint().width(), combo->fontMetrics().horizontalAdvance(expected.back())) << name;
+    }
 }
 
 TEST_F(SelectionToolsTest, SelectionPensAreTrayTools) {

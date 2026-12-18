@@ -21,6 +21,7 @@
 #include <QScrollBar>
 #include <QEvent>
 #include <QSpinBox>
+#include <QStylePainter>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -142,15 +143,40 @@ QString smoothEdgeTip() {
 constexpr std::array<Interpolation, 5> kQualities = {Interpolation::Nearest, Interpolation::Bilinear, Interpolation::Bicubic,
                                                      Interpolation::Lanczos2, Interpolation::Lanczos3};
 
+// A quality list whose closed box ends its entry with "…" where the column is too narrow for it, as QComboBox's own painting would
+// but for the elision: the full names ("Lanczos 3 · Sharper, highest quality") are wider than the 275 px tool column leaves the
+// list, and clipped they ended mid-word. The open list shows them whole.
+class QualityCombo : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QStylePainter painter(this);
+        QStyleOptionComboBox option;
+        initStyleOption(&option);
+        painter.drawComplexControl(QStyle::CC_ComboBox, option);
+        const QRect text = style()->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, this);
+        option.currentText = fontMetrics().elidedText(option.currentText, Qt::ElideRight, text.width());
+        painter.drawControl(QStyle::CE_ComboBoxLabel, option);
+    }
+};
+
 QComboBox* qualityCombo(QWidget* parent, const char* name) {
-    auto* c = new QComboBox(parent);
+    // How many characters a quality list asks room for, whatever its entries: it takes the column's width, never widens it. 8, as
+    // the brush form list's, keeps a name's start readable in the narrowest column.
+    constexpr int kQualityShownChars = 8;
+    auto* c = new QualityCombo(parent);
     c->setObjectName(QString::fromLatin1(name));
+    c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    c->setMinimumContentsLength(kQualityShownChars);
     for (Interpolation q : kQualities) {
-        const char* text = q == Interpolation::Nearest    ? QT_TR_NOOP("Blocky")
-                           : q == Interpolation::Bilinear ? QT_TR_NOOP("Smooth")
-                           : q == Interpolation::Bicubic  ? QT_TR_NOOP("Smoother")
-                           : q == Interpolation::Lanczos2 ? QT_TR_NOOP("Sharp")
-                                                          : QT_TR_NOOP("Sharper");
+        // The method, then how it looks and how fast it is.
+        const char* text = q == Interpolation::Nearest    ? QT_TR_NOOP("Nearest Neighbor · Blocky, fastest")
+                           : q == Interpolation::Bilinear ? QT_TR_NOOP("Bilinear · Smooth, low quality")
+                           : q == Interpolation::Bicubic  ? QT_TR_NOOP("Bicubic · Smooth, mid quality")
+                           : q == Interpolation::Lanczos2 ? QT_TR_NOOP("Lanczos 2 · Sharp, high quality")
+                                                          : QT_TR_NOOP("Lanczos 3 · Sharper, highest quality");
         c->addItem(QCoreApplication::translate("FixedToolPanels", text), int(q));
     }
     return c;
@@ -269,11 +295,11 @@ QWidget* FixedToolPanels::buildMarquee() {
     combos->setSpacing(Theme::kPanelRowGap);
     const char* kNames[3] = {"draggingCombo", "previewCombo", "finalCombo"};
     const QString kTitles[3] = {tr("Dragging"), tr("Preview"), tr("Final")};
-    const QString kTips[3] = {tr("How the picture is redrawn while you drag a handle. Blocky is the quickest; Sharper keeps the "
-                                 "finest detail."),
+    const QString kTips[3] = {tr("How the picture is redrawn while you drag a handle. Nearest Neighbor is the quickest; Lanczos 3 "
+                                 "keeps the finest detail."),
                               tr("How the picture is redrawn between drags, while the transform waits for OK."),
-                              tr("How the picture is redrawn when the transform is applied. Blocky keeps hard pixel edges; "
-                                 "the others smooth them.")};
+                              tr("How the picture is redrawn when the transform is applied. Nearest Neighbor keeps hard pixel "
+                                 "edges; the others smooth them.")};
     for (int i = 0; i < 3; ++i) {
         m_resample[i] = qualityCombo(page, kNames[i]);
         auto* l = new QLabel(kTitles[i], page);
