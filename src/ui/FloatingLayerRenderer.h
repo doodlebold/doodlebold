@@ -33,13 +33,17 @@ public:
 
     GLuint belowTexture() const { return m_below; }
     GLuint aboveTexture() const { return m_above; }
+    GLuint sourceTexture() const { return m_source; }
+    // Whether textures get all their levels' room up front (glTexStorage2D), which this context has.
+    bool usesTexStorage() const { return m_texStorage; }
 
     void drawFloating(const QMatrix4x4& docToClip, const transform::Quad& quad, double perspective, transform::Interpolation quality);
 
 private:
-    static GLuint upload(QOpenGLFunctions& gl, const QImage& image);
+    static GLuint upload(QOpenGLFunctions& gl, const QImage& image, bool storage);
 
     bool m_ready = false;
+    bool m_texStorage = false;
     QString m_log;
     std::unique_ptr<QOpenGLShaderProgram> m_program;
     QOpenGLVertexArrayObject m_vao;
