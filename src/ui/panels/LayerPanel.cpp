@@ -76,9 +76,10 @@ constexpr Theme::Px kArrowWidth = Theme::kIconSm;
 // Each folder a row is inside moves the whole row in by this much: its check boxes, arrow, thumbnail, name and fill. Asked for as "16 px
 // a level" on the approved mock, over 12 px; before, only the thumbnail and name moved in, 12 px a level.
 constexpr Theme::Px kNestIndent = Theme::kSpace4;
-// Rows up to this many folders deep fit the list's width, their names shortened with "…". A deeper row keeps the width of a row this
-// deep and moves on in past the list's right edge, and the list scrolls sideways with Shift and the wheel: asked for as "scrolled to
-// the right and left if there are more than 2 nested folders on the tree".
+// Rows up to this many folders deep fit the list's width, their names shortened with "…". While a deeper row is shown, every row is the
+// list's full width, moved in by its depth past the list's right edge, and the list scrolls sideways: asked for as "scrolled to the
+// right and left if there are more than 2 nested folders on the tree", then "the layer cards can have their normal width, no need to
+// squeeze them".
 constexpr int kFittedDepth = 2;
 constexpr Theme::Px kTextGap = Theme::kSpace2;
 constexpr Theme::Px kChecker{5};  // px: a thumbnail checkerboard's square (component metric)
@@ -150,11 +151,12 @@ int depthOf(const QModelIndex& index) {
     return depth;
 }
 
-// A row's own box: the list's row moved in by kNestIndent for each folder it is inside, and as wide as the list (`listWidth`, the
-// viewport's) less that, down to a kFittedDepth-deep row's width, which deeper rows keep.
+// A row's own box: the list's row moved in by kNestIndent for each folder it is inside. As wide as the list (`listWidth`, the
+// viewport's) less that while the rows fit; as wide as the list while it scrolls sideways, its column (`row`) then wider than the list.
 QRect rowBox(const QRect& row, const QModelIndex& index, int listWidth) {
     const int depth = depthOf(index);
-    return {row.left() + depth * kNestIndent, row.top(), listWidth - std::min(depth, kFittedDepth) * kNestIndent, row.height()};
+    const bool scrolls = row.width() > listWidth;
+    return {row.left() + depth * kNestIndent, row.top(), listWidth - (scrolls ? 0 : depth * kNestIndent), row.height()};
 }
 
 RowRects rowRectsFor(const QRect& row, const QModelIndex& index, int listWidth) {
@@ -433,11 +435,14 @@ public:
     }
 
 protected:
-    // The one column is as wide as the list, and wider by kNestIndent for each level the deepest row shown is past kFittedDepth: the
-    // list's sideways range. Folding the deep rows away narrows it again, and the list returns to its left.
+    // The one column is as wide as the list while the rows fit it. With a row deeper than kFittedDepth shown, it is wider by the
+    // deepest row's indent, so that row is the list's full width too: the list's sideways range. Folding the deep rows away narrows it
+    // again, and the list returns to its left.
     void updateGeometries() override {
-        if (model() && header()->count() > 0)
-            header()->resizeSection(0, viewport()->width() + std::max(0, deepestShown({}, 0) - kFittedDepth) * kNestIndent);
+        if (model() && header()->count() > 0) {
+            const int deepest = deepestShown({}, 0);
+            header()->resizeSection(0, viewport()->width() + (deepest > kFittedDepth ? deepest * kNestIndent : 0));
+        }
         QTreeView::updateGeometries();
     }
 

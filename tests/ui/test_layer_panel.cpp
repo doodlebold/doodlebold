@@ -2093,12 +2093,13 @@ struct NestedPanel {
         model = panel.findChild<LayerTreeModel*>();
     }
     QWidget* viewport() const { return view->viewport(); }
-    // The row's box: the list's row, moved in by 16 px for each folder it is inside, as wide as the list less 16 px a level, two
-    // levels at most: deeper rows keep a two-deep row's width.
+    // The row's box: the list's row, moved in by 16 px for each folder it is inside. Up to two folders deep shown, as wide as the list
+    // less that; deeper, while the list scrolls sideways, every row as wide as the list.
     QRect box(LayerId id) const {
         const int depth = depthOf(*model, id);
         const QRect row = view->visualRect(model->indexOf(id));
-        return {row.left() + depth * test::px(16), row.top(), viewport()->width() - std::min(depth, 2) * test::px(16), row.height()};
+        const bool scrolls = view->horizontalScrollBar()->maximum() > 0;
+        return {row.left() + depth * test::px(16), row.top(), viewport()->width() - (scrolls ? 0 : depth * test::px(16)), row.height()};
     }
     QImage shot() const {
         hoverAt(viewport(), QPoint(viewport()->width() / 2, viewport()->height() - 1));  // below the rows: nothing hovered
@@ -2257,19 +2258,31 @@ TEST(LayerPanel, NoSidewaysRangeAtDepthTwo) {
     EXPECT_EQ(sideways->value(), 0);
 }
 
-// "The layer view can be scrolled to the right and left if there are more than 2 nested folders on the tree": a row deeper than two
-// folders keeps a two-deep row's width and moves on in past the list's edge, and the list scrolls sideways as far as the deepest row
-// shown needs. Folding the deep rows away takes the range back and returns the list to its left.
+// "The layer view can be scrolled to the right and left if there are more than 2 nested folders on the tree", and then "the layer
+// cards can have their normal width, no need to squeeze them": while a row more than two folders deep is shown, every row is as wide
+// as the list, moved in 16 px a level, and the list scrolls sideways as far as the deepest row shown needs. Folding the deep rows
+// away takes the range back, the rows fit the list again, and the list returns to its left.
 TEST(LayerPanel, DeepRowsWidenTheList) {
     Nested n(4);
     NestedPanel panel(n.doc);
     ASSERT_TRUE(panel.view && panel.model);
     QScrollBar* sideways = panel.view->horizontalScrollBar();
-    EXPECT_EQ(sideways->maximum(), 2 * test::px(16)) << "two levels past the second";
-    const int width = panel.box(n.rows[2]).width();
-    EXPECT_EQ(width, panel.viewport()->width() - 2 * test::px(16));
-    for (int d = 3; d < static_cast<int>(n.rows.size()); ++d)
-        EXPECT_EQ(panel.box(n.rows[d]).width(), width) << "depth " << d << " is as wide as depth 2";
+    EXPECT_EQ(sideways->maximum(), 4 * test::px(16)) << "the deepest row's indent";
+    // Each row's right edge, read off the chosen row's fill: as wide as the list, wherever it starts.
+    const QColor selected = Theme::color(Theme::Token::Selected);
+    for (int d = 0; d < static_cast<int>(n.rows.size()); ++d) {
+        n.doc.setCurrentLayer(n.rows[d]);
+        sideways->setValue(d * test::px(16));  // the row's left edge at the list's
+        QCoreApplication::processEvents();
+        const QImage shot = panel.shot();
+        const QRect row = panel.view->visualRect(panel.model->indexOf(n.rows[d]));
+        ASSERT_EQ(row.left() + d * test::px(16), 0) << "depth " << d;
+        EXPECT_EQ(shot.pixelColor(panel.viewport()->width() - 2, row.center().y()), selected) << "depth " << d << ", to the list's edge";
+        EXPECT_EQ(shot.pixelColor(1, row.center().y()), selected) << "depth " << d << ", from its own left";
+    }
+    sideways->setValue(0);
+    n.doc.setCurrentLayer(n.bottom);
+    QCoreApplication::processEvents();
     EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_deep_at_left")));
 
     sideways->setValue(sideways->maximum());
@@ -2277,12 +2290,13 @@ TEST(LayerPanel, DeepRowsWidenTheList) {
     EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_deep_scrolled")));
     panel.view->collapse(panel.model->indexOf(n.rows[3]));
     QCoreApplication::processEvents();
-    EXPECT_EQ(sideways->maximum(), test::px(16)) << "three deep shown at most";
+    EXPECT_EQ(sideways->maximum(), 3 * test::px(16)) << "three deep shown at most";
     panel.view->collapse(panel.model->indexOf(n.rows[1]));
     QCoreApplication::processEvents();
     EXPECT_EQ(sideways->maximum(), 0) << "folded to two deep";
     EXPECT_EQ(sideways->value(), 0) << "back at the left";
     EXPECT_EQ(panel.view->visualRect(panel.model->indexOf(n.rows[0])).left(), 0);
+    EXPECT_EQ(panel.box(n.rows[1]).right(), panel.viewport()->width() - 1) << "the rows fit the list again";
 }
 
 // "Its a feature that must be implemented via shift and wheel": Shift and the wheel scroll the list sideways, the wheel alone scrolls
