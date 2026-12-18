@@ -11,7 +11,7 @@ int channel(double v) {
     return std::clamp(int(std::lround(v)), 0, 255);
 }
 
-QColor fromHueRange(double hue, double max, double min) {
+HsvLevels levelsFromHueRange(double hue, double max, double min) {
     hue = std::fmod(std::fmod(hue, 360.0) + 360.0, 360.0);
     const double c = max - min;
     const double h = hue / 60.0;
@@ -25,7 +25,12 @@ QColor fromHueRange(double hue, double max, double min) {
     case 4: r = x, b = c; break;
     default: r = c, b = x; break;
     }
-    return QColor(channel(r + min), channel(g + min), channel(b + min));
+    return {r + min, g + min, b + min};
+}
+
+QColor fromHueRange(double hue, double max, double min) {
+    const HsvLevels l = levelsFromHueRange(hue, max, min);
+    return QColor(channel(l[0]), channel(l[1]), channel(l[2]));
 }
 
 struct Range {
@@ -36,6 +41,11 @@ Range rangeOf(const QColor& c) {
     return {std::max({c.red(), c.green(), c.blue()}), std::min({c.red(), c.green(), c.blue()})};
 }
 
+}
+
+HsvLevels hsvLevels(double hue, double s, double v) {
+    const double max = std::clamp(v, 0.0, 1.0) * 255.0;
+    return levelsFromHueRange(hue, max, max * (1.0 - std::clamp(s, 0.0, 1.0)));
 }
 
 QColor fromHsv(double hue, double s, double v) {
