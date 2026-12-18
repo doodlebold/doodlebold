@@ -819,7 +819,7 @@ void CanvasView::scissorTo(const QRect& docRect, const QMatrix4x4& docToClip, co
 }
 
 void CanvasView::drawSelectionTint(const QMatrix4x4& docToClip) {
-    const SelectionMask* mask = carriesAnts() ? nullptr : displayedSelection();  // the tint isn't carried: it waits for the settle
+    const SelectionMask* mask = carriesSessionAnts() ? nullptr : displayedSelection();  // the tint isn't carried: it waits for the settle
     if (m_tintTexture.empty()) {
         if (!mask)
             return;
@@ -2114,7 +2114,7 @@ bool CanvasView::selectionShownAsArea() const {
 }
 
 const SelectionMask* CanvasView::displayedSelection() const {
-    if (carriesAnts()) {
+    if (carriesSessionAnts()) {
         const std::optional<SelectionMask>& start = m_session->originalSelection();
         return start ? &*start : nullptr;
     }
@@ -2131,14 +2131,27 @@ const SelectionMask* CanvasView::displayedSelection() const {
     return s ? &*s : nullptr;
 }
 
-bool CanvasView::carriesAnts() const {
+bool CanvasView::carriesSessionAnts() const {
     return m_session && m_session->gpuPreviewActive();
 }
 
+bool CanvasView::carriesAnts() const {
+    const CanvasTool* tool = activeTool();
+    return carriesSessionAnts() || (tool && !tool->outlineShift().isNull());
+}
+
+// A move only shifts the outline: that goes into the view's transform, with no pass over the outline's points.
+QPoint CanvasView::antsShift() const {
+    if (carriesSessionAnts())
+        return m_session->kind() == TransformSession::Kind::Move ? m_session->offset() : QPoint();
+    const CanvasTool* tool = activeTool();
+    return tool ? tool->outlineShift() : QPoint();
+}
+
 SelectionOverlay::Carry CanvasView::antsCarry() const {
-    if (!carriesAnts())
-        return {};
-    return transform::pointLanding(m_session->sourceBounds(), m_session->floatingQuad(), m_session->perspective());
+    if (carriesSessionAnts() && m_session->kind() == TransformSession::Kind::Transform)
+        return transform::pointLanding(m_session->sourceBounds(), m_session->floatingQuad(), m_session->perspective());
+    return {};
 }
 
 void CanvasView::paintSelectionOutline(QPainter& painter) {
@@ -2148,7 +2161,9 @@ void CanvasView::paintSelectionOutline(QPainter& painter) {
         m_antsCarried = carried;
         m_overlay.invalidate();
     }
-    m_overlay.paint(painter, docToWidget(), m_antPhase, displayedSelection(), antsCarry());
+    const QPoint shift = antsShift();
+    m_overlay.paint(painter, QTransform::fromTranslate(shift.x(), shift.y()) * docToWidget(), m_antPhase, displayedSelection(),
+                    antsCarry());
 }
 
 void CanvasView::syncAnts() {

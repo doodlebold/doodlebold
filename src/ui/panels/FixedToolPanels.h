@@ -51,6 +51,7 @@ private:
     std::array<QWidget*, kFixedTools.size()> m_pages{};
 
     QCheckBox* m_cutAndMove = nullptr;
+    QCheckBox* m_moveOutlineOnly = nullptr;
     QButtonGroup* m_modes = nullptr;
     QPushButton* m_ok = nullptr;
     QPushButton* m_cancel = nullptr;

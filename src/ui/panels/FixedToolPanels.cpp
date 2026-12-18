@@ -229,6 +229,11 @@ QWidget* FixedToolPanels::buildMarquee() {
     control_tips::set({m_cutAndMove}, m_cutAndMove->text(),
                       tr("Dragging inside the selection moves what's selected. Off, Ctrl+Shift+drag moves it."));
     root->addWidget(m_cutAndMove);
+    m_moveOutlineOnly = new QCheckBox(tr("Move the Outline Only"), page);
+    m_moveOutlineOnly->setObjectName(QStringLiteral("moveOutlineOnlyCheck"));
+    control_tips::set({m_moveOutlineOnly}, m_moveOutlineOnly->text(),
+                      tr("Dragging inside the selection moves its outline; the pixels stay where they are."));
+    root->addWidget(m_moveOutlineOnly);
 
     m_modes = new QButtonGroup(page);
     const std::array<TransformMode, 4> modes = {TransformMode::Freeform, TransformMode::Resize, TransformMode::Deform,
@@ -314,6 +319,8 @@ QWidget* FixedToolPanels::buildMarquee() {
     root->addStretch(1);
 
     connect(m_cutAndMove, &QCheckBox::toggled, this, [this](bool on) { edit([on](FixedToolOptions& o) { o.marquee.cutAndMove = on; }); });
+    connect(m_moveOutlineOnly, &QCheckBox::toggled, this,
+            [this](bool on) { edit([on](FixedToolOptions& o) { o.marquee.moveOutlineOnly = on; }); });
     connect(m_modes, &QButtonGroup::idClicked, this, [this](int id) {
         const TransformMode mode = TransformMode(id);
         edit([mode](FixedToolOptions& o) { o.marquee.transformMode = mode; });
@@ -531,6 +538,7 @@ void FixedToolPanels::sync() {
     m_syncing = true;
     const FixedToolOptions& o = m_tools->fixedOptions();
     m_cutAndMove->setChecked(o.marquee.cutAndMove);
+    m_moveOutlineOnly->setChecked(o.marquee.moveOutlineOnly);
     if (QAbstractButton* b = m_modes->button(int(o.marquee.transformMode)))
         b->setChecked(true);
     m_perspectiveBar->setValue(o.marquee.perspective);

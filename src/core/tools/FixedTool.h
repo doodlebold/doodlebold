@@ -47,6 +47,7 @@ std::optional<TransformMode> transformModeFromKey(const QString& key);
 
 struct MarqueeOptions {
     bool cutAndMove = true;  // dragging inside the selection moves the selected pixels
+    bool moveOutlineOnly = false;  // a drag that moves the selection moves only its outline; the pixels stay
     TransformMode transformMode = TransformMode::Resize;
     int perspective = 0;  // 0 … 100 %
     // Smooth, not blocky, unless chosen: the quickest smooth method while a handle is dragged, a better one for the picture

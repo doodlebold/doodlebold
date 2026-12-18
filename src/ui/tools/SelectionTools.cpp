@@ -75,6 +75,12 @@ void MarqueeTool::press(const ToolPointer& p) {
     Document* doc = host().toolDocument();
     const MarqueeOptions& options = host().toolBox()->fixedOptions().marquee;
     if (isMoveGesture(p.modifiers) || (options.cutAndMove && isPlain(p.modifiers) && selectedAt(*doc, p.doc))) {
+        if (options.moveOutlineOnly && doc->selection()) {
+            m_state = State::MovingOutline;
+            m_outlineFrom = p.doc;
+            m_outlineShift = QPoint();
+            return;
+        }
         if (host().startMoveSession()) {
             host().session()->beginDrag(TransformSession::Handle::Inside, p.doc);
             m_state = State::Moving;
@@ -99,6 +105,9 @@ void MarqueeTool::move(const ToolPointer& p) {
         // The session can go under a drag (copy, cut, paste and the layer turns commit it first); the move then just ends.
         if (TransformSession* s = host().session())
             s->dragTo(p.doc, p.modifiers);
+    } else if (m_state == State::MovingOutline) {
+        const QPointF d = p.doc - m_outlineFrom;  // whole pixels, as the pixels' own move
+        m_outlineShift = QPoint(int(std::lround(d.x())), int(std::lround(d.y())));
     }
     host().toolChanged();
 }
@@ -111,6 +120,10 @@ void MarqueeTool::release(const ToolPointer& p) {
             s->endDrag();
             host().finishSession(true);
         }
+        return;
+    }
+    if (state == State::MovingOutline) {
+        moveOutline(std::exchange(m_outlineShift, QPoint()));
         return;
     }
     if (state != State::Selecting)
@@ -129,6 +142,15 @@ void MarqueeTool::release(const ToolPointer& p) {
     host().toolChanged();
 }
 
+// The selection moved by `shift`, one undo step; the pixels stay.
+void MarqueeTool::moveOutline(const QPoint& shift) {
+    Document* doc = host().toolDocument();
+    if (!shift.isNull() && doc->selection())
+        report(host(), doc->setSelection(transform::moveExactly(*doc->selection(), doc->rect(), transform::Turn::None, shift),
+                                         selection::CombineMode::Replace, tr("Move Selection")));
+    host().toolChanged();
+}
+
 bool MarqueeTool::keyPress(QKeyEvent* e) {
     if (e->key() == Qt::Key_Escape && isActive()) {
         cancel();
@@ -141,6 +163,7 @@ void MarqueeTool::cancel() {
     // Idle before the session ends: ending it cancels the active tool, which is this one again.
     const State state = m_state;
     m_state = State::Idle;
+    m_outlineShift = QPoint();
     if (state == State::Moving) {
         if (TransformSession* s = host().session())
             s->endDrag();

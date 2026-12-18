@@ -255,6 +255,11 @@ TEST_F(SelectionToolsTest, PanelsEditTheOptionsAndFollowThem) {
     tools.setFixedTool(FixedTool::Marquee);
     static_cast<QAbstractButton*>(find("cutAndMoveCheck"))->click();
     EXPECT_FALSE(tools.fixedOptions().marquee.cutAndMove);
+    auto* outlineOnly = static_cast<QAbstractButton*>(find("moveOutlineOnlyCheck"));
+    EXPECT_FALSE(outlineOnly->isChecked()) << "off by default";
+    EXPECT_GT(outlineOnly->y(), find("cutAndMoveCheck")->y()) << "below the first check box";
+    outlineOnly->click();
+    EXPECT_TRUE(tools.fixedOptions().marquee.moveOutlineOnly);
     static_cast<QAbstractButton*>(find("mode_rotate"))->click();
     EXPECT_EQ(tools.fixedOptions().marquee.transformMode, TransformMode::Rotate);
     auto* final = static_cast<QComboBox*>(find("finalCombo"));
@@ -983,6 +988,79 @@ TEST_F(CanvasToolsTest, MarqueeCutAndMoveWithoutModifierKey) {
     EXPECT_EQ(r.content(), QRect(80, 40, 40, 40));
 }
 
+namespace {
+
+// Whether the ants are drawn within a pixel of row y, between columns x0 and x1, on the canvas's widget.
+bool antsAcross(const QImage& img, int y, int x0, int x1) {
+    for (int x = x0; x <= x1; ++x)
+        for (int dy = -1; dy <= 1; ++dy)
+            if (qAlpha(img.pixel(x, y + dy)) > 0)
+                return true;
+    return false;
+}
+
+QImage antsOf(CanvasView& canvas) {
+    QImage img(canvas.size(), QImage::Format_ARGB32);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    canvas.paintSelectionOutline(p);
+    return img;
+}
+
+}
+
+// "Move the Outline Only": a drag inside the selection moves the outline, shown the whole drag, as one undo step; the pixels stay.
+TEST_F(CanvasToolsTest, OutlineOnlyMovesTheOutline) {
+    const QRect old(60, 40, 40, 40);
+    r.paint(old, Qt::red);
+    r.use(FixedTool::Marquee);
+    r.marquee({60, 40}, {99, 79});
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.cutAndMove = true;
+    o.marquee.moveOutlineOnly = true;
+    r.tools.setFixedOptions(o);
+    const int steps = r.steps();
+    r.press({70.5, 50.5});
+    r.move({85.5, 60.5});
+    r.move({100.5, 70.5});
+    EXPECT_EQ(r.canvas.transformSession(), nullptr) << "no pixels lifted";
+    EXPECT_TRUE(r.canvas.showsSelection());
+    const QImage ants = antsOf(r.canvas);
+    // The top edge, from y = 40 to 60 and x 60–99 to 90–129: widget row 285, columns 390–429 (Rig::w).
+    EXPECT_TRUE(antsAcross(ants, 285, 400, 425)) << "drawn where it's dragged";
+    EXPECT_FALSE(antsAcross(ants, 265, 365, 385)) << "not where it was";
+    EXPECT_EQ(r.steps(), steps) << "nothing done till the release";
+    r.release({100.5, 70.5});
+    EXPECT_EQ(r.steps(), steps + 1);
+    ASSERT_TRUE(r.doc.selection());
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(30, 20));
+    EXPECT_EQ(r.content(), old) << "the pixels stay";
+    ASSERT_TRUE(r.doc.undo());
+    EXPECT_EQ(r.doc.selection()->bounds(true), old);
+}
+
+// Ctrl+Shift moves the outline too, from anywhere; Esc drops the drag.
+TEST_F(CanvasToolsTest, OutlineOnlyCtrlShiftAndEsc) {
+    const QRect old(60, 40, 40, 40);
+    r.paint(old, Qt::red);
+    r.use(FixedTool::Marquee);
+    r.marquee({60, 40}, {99, 79});
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.moveOutlineOnly = true;  // "Drag to Move" off: a plain drag inside selects
+    r.tools.setFixedOptions(o);
+    const Qt::KeyboardModifiers moves = Qt::ControlModifier | Qt::ShiftModifier;
+    r.drag({150.5, 120.5}, {160.5, 125.5}, moves);
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(10, 5));
+    EXPECT_EQ(r.content(), old);
+    const int steps = r.steps();
+    r.press({75.5, 50.5}, moves);
+    r.move({95.5, 50.5}, moves);
+    r.key(Qt::Key_Escape);
+    r.release({95.5, 50.5}, moves);
+    EXPECT_EQ(r.steps(), steps);
+    EXPECT_EQ(r.doc.selection()->bounds(true), old.translated(10, 5));
+}
+
 // A plain Rectangle drag hides the old selection from its press; the document keeps it until the release, so Esc brings it back,
 // and the new one is one undo step, as before.
 TEST_F(CanvasToolsTest, NewMarqueeHidesTheOld) {
@@ -1371,27 +1449,6 @@ TEST_F(CanvasToolsTest, PausedDragGetsCpuPreview) {
     EXPECT_EQ(s->cpuPreviewCount(), cpu + 1);
     EXPECT_GE(waited.elapsed(), CanvasView::kSettleMs - 20);
     r.release({160, 120});
-}
-
-namespace {
-
-// Whether the ants are drawn within a pixel of row y, between columns x0 and x1, on the canvas's widget.
-bool antsAcross(const QImage& img, int y, int x0, int x1) {
-    for (int x = x0; x <= x1; ++x)
-        for (int dy = -1; dy <= 1; ++dy)
-            if (qAlpha(img.pixel(x, y + dy)) > 0)
-                return true;
-    return false;
-}
-
-QImage antsOf(CanvasView& canvas) {
-    QImage img(canvas.size(), QImage::Format_ARGB32);
-    img.fill(Qt::transparent);
-    QPainter p(&img);
-    canvas.paintSelectionOutline(p);
-    return img;
-}
-
 }
 
 // "When I'm dragging a selection, the selection outline should not disappear": while the GPU draws the dragged pixels, the

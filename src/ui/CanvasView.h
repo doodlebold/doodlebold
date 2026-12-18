@@ -240,8 +240,11 @@ private:
     bool canFloat(const TransformSession& session) const;
     const SelectionMask* displayedSelection() const;
     // While a dragged box's pixels are drawn by the GPU, the session's selection waits for the drag to settle; the ants are the
-    // selection it started with, carried to the box as it is now.
+    // selection it started with, carried to the box as it is now. A tool moving the outline alone (CanvasTool::outlineShift)
+    // carries the document's.
+    bool carriesSessionAnts() const;
     bool carriesAnts() const;
+    QPoint antsShift() const;
     SelectionOverlay::Carry antsCarry() const;
     bool selectionShownAsArea() const;
     void takeKeyboardFocus();

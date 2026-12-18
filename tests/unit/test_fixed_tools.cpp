@@ -92,6 +92,7 @@ TEST(FixedTools, OptionsAreClampedAndSignalled) {
 TEST(FixedTools, HaveTheirDefaults) {
     const FixedToolOptions o;
     EXPECT_TRUE(o.marquee.cutAndMove);
+    EXPECT_FALSE(o.marquee.moveOutlineOnly);
     EXPECT_EQ(o.marquee.dragging, transform::Interpolation::Bilinear);
     EXPECT_EQ(o.marquee.preview, transform::Interpolation::Bicubic);
     EXPECT_EQ(o.marquee.final, transform::Interpolation::Bicubic);
@@ -105,6 +106,7 @@ TEST(FixedTools, HaveTheirDefaults) {
 TEST(FixedToolsJson, OptionsRoundTrip) {
     ToolBoxState state = defaultToolBoxState();
     state.fixed.marquee = {false,
+                           true,
                            TransformMode::Rotate,
                            35,
                            transform::Interpolation::Nearest,
@@ -152,16 +154,18 @@ TEST(FixedToolsJson, MissingOptionsDefault) {
 
 TEST(FixedToolsJson, BadValuesKeepDefaults) {
     QJsonObject json = toJson(defaultToolBoxState());
-    json["fixedTools"] =
-        QJsonObject{{"marquee", QJsonObject{{"transformMode", "spin"}, {"final", "cubist"}, {"cutAndMove", "yes"}, {"perspective", 900}}},
-                    {"lasso", 4},
-                    {"wand", QJsonObject{{"mode", "bogus"}, {"colourThreshold", -5}, {"future", true}}}};
+    json["fixedTools"] = QJsonObject{
+        {"marquee",
+         QJsonObject{{"transformMode", "spin"}, {"final", "cubist"}, {"cutAndMove", "yes"}, {"perspective", 900}, {"moveOutlineOnly", 1}}},
+        {"lasso", 4},
+        {"wand", QJsonObject{{"mode", "bogus"}, {"colourThreshold", -5}, {"future", true}}}};
     const auto back = toolBoxStateFromJson(json);
     ASSERT_TRUE(back.ok());
     const FixedToolOptions& f = back.value().fixed;
     EXPECT_EQ(f.marquee.transformMode, TransformMode::Resize);
     EXPECT_EQ(f.marquee.final, transform::Interpolation::Bicubic);
     EXPECT_TRUE(f.marquee.cutAndMove);
+    EXPECT_FALSE(f.marquee.moveOutlineOnly);
     EXPECT_EQ(f.marquee.perspective, 100);
     EXPECT_EQ(f.lasso, LassoOptions{});
     EXPECT_EQ(f.wand.mode, selection::WandMode::EnclosedTransparent);
