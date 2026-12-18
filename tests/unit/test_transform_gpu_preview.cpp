@@ -1,4 +1,7 @@
 #include "core/document/TransformSession.h"
+#include "core/layers/Compositor.h"
+
+#include <QRandomGenerator>
 
 #include <gtest/gtest.h>
 
@@ -187,6 +190,45 @@ TEST(TransformSessionGpuPreview, FloatHasBelowAndAbove) {
     ASSERT_FALSE(f.above.isNull());
     EXPECT_EQ(f.above.pixelColor(15, 15), QColor(Qt::blue));
     EXPECT_EQ(f.above.pixelColor(110, 70).alpha(), 0);
+}
+
+namespace {
+
+// Premultiplied noise, so every byte of a picture made from it shows.
+QImage noise(const QSize& size, quint32 seed) {
+    QImage img(size, QImage::Format_RGBA8888_Premultiplied);
+    QRandomGenerator random(seed);
+    for (int y = 0; y < size.height(); ++y) {
+        auto* row = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < size.width(); ++x)
+            row[x] = qPremultiply(QRgb(random.generate()));
+    }
+    return img;
+}
+
+}
+
+// The lifted pixels' picture and the picture above them are TiledImage::toImage's to the byte, wherever the box falls: across
+// tiles and past missing ones, left of and above the canvas, and past the room a layer keeps off it.
+TEST(TransformSessionGpuPreview, PicturesMatchToImage) {
+    LayerStack layers(kCanvas);
+    const LayerId id = layers.insert(layers.makeRaster(layers.nextLayerName()), kNoLayer, -1);
+    LayerNode above = layers.makeRaster(layers.nextLayerName());
+    above.pixels.writeImage(noise(QSize(90, 70), 1), QPoint(-30, 150));
+    above.pixels.writeImage(noise(QSize(40, 40), 2), QPoint(200, 20));
+    const LayerId aboveId = layers.insert(std::move(above), kNoLayer, -1);
+    TiledImage part(kCanvas);
+    part.writeImage(noise(QSize(70, 50), 3), QPoint(-40, -20));
+    part.writeImage(noise(QSize(100, 30), 4), QPoint(130, 70));
+    part.writeImage(noise(QSize(10, 10), 5), QPoint(-TiledImage::kOffCanvas, 5));
+    const TiledImage rest(kCanvas);
+    const QImage wantedAbove = Compositor::flatten({layers.find(aboveId)}, kCanvas).toImage();
+    for (const QRect& box : {QRect(-50, -30, 300, 160), QRect(13, 7, 5, 3), QRect(64, 64, 64, 64), QRect(250, 150, 80, 90),
+                             QRect(-TiledImage::kOffCanvas - 10, 0, 40, 30)}) {
+        const FloatingPreview f = buildFloatingPreview(layers, id, rest, part, box, CanvasBackground::fromPaper(Qt::white));
+        EXPECT_EQ(f.source, part.toImage(box)) << box.x() << "," << box.y() << " " << box.width() << "x" << box.height();
+        EXPECT_EQ(f.above, wantedAbove);
+    }
 }
 
 TEST(TransformSessionGpuPreview, BelowKeepsWhatStays) {

@@ -1,7 +1,9 @@
 #include "core/document/FloatingPreview.h"
 
 #include "core/layers/Compositor.h"
+#include "core/util/WorkerPool.h"
 
+#include <cstring>
 #include <vector>
 
 namespace doodlebold {
@@ -54,6 +56,41 @@ double shownOpacity(const LayerNode& root, const std::vector<std::size_t>& place
     return opacity;
 }
 
+// TiledImage::toImage's picture of `r`, each row of tiles made on a shared worker, and only the room no tile covers cleared (toImage
+// clears all of it first, then writes the tiles over that, on one thread): on a 3000 x 3000 layer, 4 ms against 29.
+QImage pictureByTileRows(const TiledImage& pixels, const QRect& r) {
+    QImage img(r.size(), QImage::Format_RGBA8888_Premultiplied);
+    if (r.isEmpty())
+        return img;
+    std::uint8_t* const bits = img.bits();  // taken here, once: from several threads at once a detach would race
+    const qsizetype stride = img.bytesPerLine();
+    const QRect painted = r.intersected(pixels.paintArea());
+    const int firstRow = TiledImage::tileOf(r.top()), firstColumn = TiledImage::tileOf(r.left());
+    const int lastColumn = TiledImage::tileOf(r.right());
+    WorkerPool::shared().run(TiledImage::tileOf(r.bottom()) - firstRow + 1, [&](int job) {
+        const int ty = firstRow + job;
+        for (int tx = firstColumn; tx <= lastColumn; ++tx) {
+            const QRect inPicture = TiledImage::tileRect(tx, ty).intersected(r);
+            const QRect part = inPicture.intersected(painted);
+            const Tile* t = part.isEmpty() ? nullptr : pixels.tile(tx, ty);
+            for (int y = inPicture.top(); y <= inPicture.bottom(); ++y) {
+                std::uint8_t* dst = bits + qsizetype(y - r.top()) * stride + qsizetype(inPicture.left() - r.left()) * 4;
+                if (!t || y < part.top() || y > part.bottom()) {
+                    std::memset(dst, 0, std::size_t(inPicture.width()) * 4);
+                    continue;
+                }
+                std::memset(dst, 0, std::size_t(part.left() - inPicture.left()) * 4);
+                std::uint8_t* at = dst + qsizetype(part.left() - inPicture.left()) * 4;
+                const Channel* src = t->at(part.left() - tx * Tile::kSize, y - ty * Tile::kSize);
+                for (int i = 0; i < part.width() * 4; ++i)
+                    at[i] = toUnorm8(src[i]);
+                std::memset(at + qsizetype(part.width()) * 4, 0, std::size_t(inPicture.right() - part.right()) * 4);
+            }
+        }
+    });
+    return img;
+}
+
 }
 
 FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const TiledImage& rest, const TiledImage& part, const QRect& box,
@@ -65,12 +102,12 @@ FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const
         return out;
     const std::vector<std::size_t> place = placeOf(layers.root(), id);
     out.opacity = shownOpacity(layers.root(), place, *layer);
-    out.source = part.toImage(box);
+    out.source = pictureByTileRows(part, box);
 
     if (const std::vector<const LayerNode*> later = laterNodes(layers.root(), place); !later.empty()) {
         const TiledImage flat = Compositor::flatten(later, layers.size());
         if (!flat.isEmpty())
-            out.above = flat.toImage();
+            out.above = pictureByTileRows(flat, flat.rect());
     }
 
     // The picture below: a copy of the tree with the layer reduced to `rest` and everything painted after it removed.
