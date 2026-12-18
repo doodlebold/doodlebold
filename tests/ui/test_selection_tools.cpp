@@ -315,6 +315,37 @@ TEST_F(SelectionToolsTest, FontSearchKeepsMatches) {
     EXPECT_FALSE(page.noMatch->isVisibleTo(page.fonts));
 }
 
+// Every font row is as tall as the first row in its own font, as the page opens and after the last family gets its font, whether
+// scrolled to or found by a search: Qt sizes the rows by the last one, so they once all grew when it loaded (19 → 24 px here).
+TEST_F(SelectionToolsTest, FontRowsKeepOneHeight) {
+    const auto expectFirstsHeight = [](const FontsPage& page, const char* when) {
+        const int first = page.fonts->sizeHintForIndex(page.fonts->model()->index(0, 0)).height();
+        int checked = 0;
+        for (int row = 0; row < page.fonts->count(); ++row) {
+            const QRect at = page.fonts->visualItemRect(page.fonts->item(row));
+            if (page.fonts->item(row)->isHidden() || !at.intersects(page.fonts->viewport()->rect()))
+                continue;
+            ++checked;
+            EXPECT_EQ(at.height(), first) << when << ": " << page.fonts->item(row)->text().toStdString();
+        }
+        EXPECT_GT(checked, 0) << when;
+    };
+    {
+        FontsPage page;
+        ASSERT_TRUE(page.fonts && page.fonts->count() > 1);
+        expectFirstsHeight(page, "as the page opens");
+        page.fonts->scrollToBottom();
+        QCoreApplication::processEvents();
+        ASSERT_TRUE(page.hasItsFont(page.fonts->count() - 1));
+        expectFirstsHeight(page, "scrolled to the last font");
+    }
+    FontsPage page;
+    ASSERT_TRUE(page.fonts && page.search);
+    page.type(page.lastNameOtherCase());
+    ASSERT_TRUE(page.hasItsFont(page.fonts->count() - 1));
+    expectFirstsHeight(page, "the last font found by a search");
+}
+
 // With more matches than the list shows, so it keeps its scroll bar and its size: the rows that slide up into view still get their
 // fonts.
 TEST_F(SelectionToolsTest, SearchedRowsInViewGetFonts) {

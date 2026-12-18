@@ -76,13 +76,25 @@ bool showFontsMatching(QListWidget* list, const QString& text) {
     return any;
 }
 
-// Calls giveRowsInViewTheirFonts as the list's view is shown or resized.
+// Every row as tall as the first in its own font. Qt sizes uniform rows by the last row, which grew them all once the last family
+// got its font, scrolled to or found by a search (19 to 24 px here): asked for as "every row stays the first row's height". The last
+// row is given the first's size, which it keeps whatever font it gets. Once the list is shown, so the style sheet's row padding counts.
+void keepRowsAsTallAsTheFirst(QListWidget* list) {
+    if (list->count() == 0)
+        return;
+    if (QListWidgetItem* last = list->item(list->count() - 1); !last->sizeHint().isValid())
+        last->setSizeHint(list->sizeHintForIndex(list->model()->index(0, 0)));
+}
+
+// Calls giveRowsInViewTheirFonts as the list's view is shown or resized, and keepRowsAsTallAsTheFirst as it shows.
 class FontsAsRowsShow : public QObject {
 public:
     explicit FontsAsRowsShow(QListWidget* list) : QObject(list), m_list(list) { list->viewport()->installEventFilter(this); }
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Show)
+            keepRowsAsTallAsTheFirst(m_list);
         if (event->type() == QEvent::Show || event->type() == QEvent::Resize)
             giveRowsInViewTheirFonts(m_list);
         return QObject::eventFilter(watched, event);
@@ -481,7 +493,8 @@ QWidget* FixedToolPanels::buildText() {
     for (const QString& family : QFontDatabase::families())
         if (!QFontDatabase::isPrivateFamily(family))
             new QListWidgetItem(family, m_fonts);
-    // Every row as tall as the first, which has its font at once: the rows given theirs as they show don't move the list.
+    // Every row as tall as the first, which has its font at once (keepRowsAsTallAsTheFirst): the rows given theirs as they show don't
+    // move the list.
     m_fonts->setUniformItemSizes(true);
     if (m_fonts->count() > 0)
         m_fonts->item(0)->setFont(previewFont(m_fonts->item(0)->text()));
