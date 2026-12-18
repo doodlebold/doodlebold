@@ -784,6 +784,60 @@ TEST(LayerMasks, LinkedMaskOffEdgeAndBack) {
 
 namespace {
 
+// The canvas zoomed out by 2 and by 4 is the canvas's blocks averaged, to within rounding.
+void expectReducedMatches(Document& doc) {
+    const QImage full = doc.projection();
+    for (const int level : {1, 2}) {
+        const int block = 1 << level;
+        const QImage reduced = doc.reducedDisplayImage(level);
+        int worst = 0;
+        for (int y = 0; y < reduced.height(); ++y)
+            for (int x = 0; x < reduced.width(); ++x) {
+                int green = 0;
+                for (int j = 0; j < block; ++j)
+                    for (int i = 0; i < block; ++i)
+                        green += qGreen(full.pixel(x * block + i, y * block + j));
+                worst = std::max(worst, std::abs(green / (block * block) - qGreen(reduced.pixel(x, y))));
+            }
+        EXPECT_LE(worst, 1) << "zoomed out by " << block << ": no line along the painting's edges";
+    }
+}
+
+}
+
+// Feedback (2026-12-17): "Moving the layer seems to change the mask when moving the layer to the corners and back". A layer filled
+// over the canvas with a linked square mask, moved in steps partly off the canvas and left away from the start: the mask is the
+// square moved, and left nothing where the painting went from. What it left showed in the mask's thumbnail, and zoomed out as
+// faint lines along the painting's edges, where a block holds both the painting's edge and what was left beside it. Moved back,
+// all is as it started.
+TEST(LayerMasks, LinkedMoveLeavesNothingBehind) {
+    const QRect square(100, 120, 400, 380);
+    const std::vector<QPoint> steps = {{-250, -200}, {300, 500}, {11, -259}};  // past the top left, the bottom, then on the canvas
+    Document doc(QSize(600, 600), Qt::white);
+    const LayerId id = doc.currentLayerId();
+    ASSERT_TRUE(doc.fillLayer(id, Qt::red));
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(square), false)));
+    ASSERT_TRUE(doc.addLayerMask(id));
+    doc.setMaskTarget(false);  // the layer moves, its linked mask with it
+    const SelectionMask start = *doc.currentLayer()->mask;
+    const QImage startShown = doc.projection();
+    QPoint moved;
+    for (const QPoint step : steps) {
+        ASSERT_TRUE(doc.moveLayerExactly(id, transform::Turn::None, step));
+        moved += step;
+    }
+    const SelectionMask& mask = *doc.currentLayer()->mask;
+    EXPECT_EQ(mask.storedBounds(true), square.translated(moved));
+    EXPECT_EQ(mask.onCanvas(), selection::rectangle(doc.size(), QRectF(square.translated(moved)), false));
+    expectReducedMatches(doc);
+    ASSERT_TRUE(doc.moveLayerExactly(id, transform::Turn::None, -moved));
+    EXPECT_EQ(*doc.currentLayer()->mask, start) << "back at the start, to the last byte";
+    EXPECT_EQ(doc.projection(), startShown);
+    expectReducedMatches(doc);
+}
+
+namespace {
+
 // squareShown() with its mask moved alone 60 px right: a third of the square lies past the canvas's right edge.
 std::unique_ptr<Document> squarePartlyPast() {
     auto doc = squareShown();

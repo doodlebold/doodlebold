@@ -113,23 +113,20 @@ SelectionMask carryMask(const SelectionMask& mask, const QRect& box, const std::
                         const Landing& landing) {
     const SelectionMask moved = move(mask);
     SelectionMask out = mask;
-    // Past the canvas a mask is there for its layer's paint alone: in the box, it went with the paint.
-    const QRect canvas = mask.rect();
-    std::vector<TileCoord> past;
+    // In the box, the mask went with the paint (Lift.h).
+    std::vector<TileCoord> left;
     for (const auto& [c, t] : mask.tiles())
-        if (t && c.pixelRect().intersects(box) && !canvas.contains(c.pixelRect()))
-            past.push_back(c);
-    for (const TileCoord c : past) {
+        if (t && c.pixelRect().intersects(box))
+            left.push_back(c);
+    for (const TileCoord c : left) {
         const QRect part = c.pixelRect() & box;
-        if (part == c.pixelRect() && !part.intersects(canvas)) {
+        if (part == c.pixelRect()) {
             out.setTile(c.x, c.y, nullptr);
             continue;
         }
         SelectionTile* o = out.writableTile(c.x, c.y);
         for (int y = part.top(); y <= part.bottom(); ++y)
-            for (int x = part.left(); x <= part.right(); ++x)
-                if (!canvas.contains(x, y))
-                    o->row(y - c.y * SelectionTile::kSize)[x - c.x * SelectionTile::kSize] = 0;
+            std::fill_n(o->row(y - c.y * SelectionTile::kSize) + (part.left() - c.x * SelectionTile::kSize), part.width(), 0);
     }
     // Where the part lands the mask is the part's, and elsewhere what it was: where the mask held nothing, the part alone.
     std::vector<TileCoord> held;

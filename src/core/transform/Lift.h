@@ -29,9 +29,11 @@ TiledImage composeOver(const TiledImage& base, const TiledImage& top);
 SelectionMask composeOver(const SelectionMask& base, const SelectionMask& top);
 
 // A linked layer mask carried with its layer's painting: `move` moves the painting's part of a mask, the part in `box` (as it
-// moves the painting). Where that part lands the mask is the part's, and on the canvas everywhere else it stays as it was, so
-// the mask away from the painting never changes. Past the canvas a mask is there for its layer's paint alone: there the part
-// leaves with the paint, and where the mask has never been it is 0, hidden (SelectionMask::keepOffCanvas, showMaskPastCanvas).
+// moves the painting). Where that part lands the mask is the part's. The part leaves with the paint: where it was and nothing
+// lands, the mask is 0, hidden, as a mask moved alone leaves where it was, so what the mask held there doesn't stay under no
+// paint, to show in its thumbnail and zoomed out along the paint's edges. Away from the box and the landing it stays as it was,
+// so the mask away from the painting never changes. Past the canvas, where the mask has never been it is 0, hidden
+// (SelectionMask::keepOffCanvas, showMaskPastCanvas).
 // `landing` says where the whole box lands, in the tiles listed alone (transform::landingOf), so the cost follows the tiles the
 // mask holds and not the box's size, however far the painting reaches past the canvas.
 using Landing = std::function<SelectionMask(const SelectionMask& like, const std::vector<TileCoord>& tiles)>;
