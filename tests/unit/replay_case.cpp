@@ -14,8 +14,10 @@
 // (on/off), Bristle Size, Hair Min, Direction (None, Auto or Pen Direction), Detect Turn (on/off), Randomize, a brush shape's Shape Density, Angle Control (0 to 2), Angle, Angle Jitter, Scaling, Size Jitter, Spacing,
 // Scattering and HQ Down Scaling (on/off). REPLAY_PICTURES=<folder> adds a library folder's own pictures (s_library). --clone-source is the Clone Stamp's source point, as an Alt+click there. --variant picks a candidate of a
 // round by its name; without it the tool paints its own behaviour. --pressure-range is the range in Options, in %: the stroke
-// files hold the pressure the tool gets, so it starts at 0,100.
+// files hold the pressure the tool gets, so it starts at 0,100. REPLAY_SLOT=<json> starts from a painter's own saved tool, a slot
+// of tools.json as tests/BenchToolSlot.h reads it, in place of the tool's starting values; --tool names the slot's tool.
 
+#include "../BenchToolSlot.h"
 #include "core/brush/BrushResources.h"
 #include "core/brush/BrushSettings.h"
 #include "core/document/Document.h"
@@ -286,6 +288,13 @@ Arguments argumentsFrom(const QStringList& args) {
 
 Case caseFrom(const Arguments& a) {
     Case c{defaultSettings(a.tool)};
+    // REPLAY_SLOT=<json>: start from a painter's own saved tool (tests/BenchToolSlot.h) instead of the tool's starting values.
+    if (const QString slot = qEnvironmentVariable("REPLAY_SLOT"); !slot.isEmpty()) {
+        const std::optional<BenchToolSlot> saved = readBenchToolSlot(slot);
+        if (!saved)
+            fail(QStringLiteral("can't read the slot %1").arg(slot));
+        c.settings = saved->settings;
+    }
     if (c.settings.stabilizer)
         c.stabilizer = c.settings.stabilizer->value;
     for (const QString& set : a.sets) {
