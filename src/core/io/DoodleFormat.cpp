@@ -31,6 +31,7 @@
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace doodlebold {
 
@@ -1264,6 +1265,19 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed) {
     return out;
 }
 
+// Set on the thread reading a recovery copy back to check it (checkReadBack): its tiles are decoded giving way to a stroke being
+// painted (parallelForGivingWay), as the copy's writing does, since the copy is made in the background while the painter works.
+// Save, which the painter waits for, and opening use every core. Kept by the thread, as the frames read back reach the decoding
+// through their loader (FrameLayers::peek), the same one that frames opened on demand use on other threads.
+thread_local bool t_decodeGivingWay = false;
+
+template <typename F> void decodeEach(int n, F&& f) {
+    if (t_decodeGivingWay)
+        parallelForGivingWay(n, std::forward<F>(f));
+    else
+        parallelFor(n, std::forward<F>(f));
+}
+
 FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::DecodeBudget& budget, TileSource* source = nullptr,
                             qint64 payloadAt = 0) {
     ByteReader r(chunk.payload, ByteOrder::Little);
@@ -1325,7 +1339,7 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
 
     std::vector<TilePtr> tiles(pending.size());  // none where a tile is empty
     std::atomic<bool> bad{false};
-    parallelFor(static_cast<int>(pending.size()), [&](int i) {
+    decodeEach(static_cast<int>(pending.size()), [&](int i) {
         if (bad.load(std::memory_order_relaxed))
             return;
         const Pending& p = pending[static_cast<std::size_t>(i)];
@@ -1365,7 +1379,7 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
         fetched[i] = bytes->mid(kLengthBytes);
     }
     std::vector<std::shared_ptr<Tile>> fresh(fetch.size());
-    parallelFor(static_cast<int>(fetch.size()), [&](int i) {
+    decodeEach(static_cast<int>(fetch.size()), [&](int i) {
         if (bad.load(std::memory_order_relaxed))
             return;
         auto tile = std::make_shared<Tile>();
@@ -1452,7 +1466,7 @@ FileResult<SelectionMask> readCoverage(ByteReader& r, const QSize& size, file_li
 
     std::vector<std::shared_ptr<SelectionTile>> tiles(pending.size());
     std::atomic<bool> bad{false};
-    parallelFor(static_cast<int>(pending.size()), [&](int i) {
+    decodeEach(static_cast<int>(pending.size()), [&](int i) {
         const Pending& p = pending[static_cast<std::size_t>(i)];
         if (!p.blob)
             return;
@@ -2583,6 +2597,13 @@ std::optional<FileError> checkReadBack(const DocumentContent& content, const io:
     const DocumentContent written = asWritten(content, crop);
     std::optional<FileError> problem;
     {
+        struct GivingWay {  // a recovery copy's reading (`references`), on this thread, while it lasts
+            bool was = std::exchange(t_decodeGivingWay, true);
+            ~GivingWay() { t_decodeGivingWay = was; }
+        };
+        std::optional<GivingWay> givingWay;
+        if (references)
+            givingWay.emplace();
         ReadCheck check(written);
         QFile in(out.temporaryPath());
         const FileResult<LoadedDocument> back = in.open(QIODevice::ReadOnly)

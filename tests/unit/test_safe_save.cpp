@@ -4,6 +4,7 @@
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
+#include "core/util/StrokesPainting.h"
 
 #include <QDir>
 #include <QFile>
@@ -19,6 +20,7 @@
 #include <cstdlib>
 #include <functional>
 #include <optional>
+#include <thread>
 
 #ifdef Q_OS_LINUX
 #include <csignal>
@@ -253,6 +255,24 @@ TEST(SafeSave, RecoveryCopyFaultKeepsOld) {
     const auto back = DoodleFormat::loadRecoveryCopy(path);
     ASSERT_TRUE(back);
     expectSameContent(otherContent(), back.value().content);
+}
+
+// A recovery copy made while a stroke paints, on a thread of its own as the program makes them: its writing and its read-back give
+// way to the stroke (parallelForGivingWay: on the copy's thread alone until the stroke ends), and it is written whole.
+TEST(SafeSave, CopyDuringStrokeIsWhole) {
+    constexpr unsigned kNoiseSeed = 3;  // any noise, big enough to be decoded on several threads
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("recovery.doodle"));
+    const DocumentContent content = bigContent(kNoiseSeed);
+    bool written = false;
+    strokes_painting::began();
+    std::thread copy([&] { written = DoodleFormat::writeRecoveryCopy(content, path).ok(); });
+    copy.join();
+    strokes_painting::ended();
+    ASSERT_TRUE(written);
+    const auto back = DoodleFormat::loadRecoveryCopy(path);
+    ASSERT_TRUE(back);
+    expectSameContent(content, back.value().content);
 }
 
 // ---- Files and folders ----
