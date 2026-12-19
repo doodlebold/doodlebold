@@ -26,6 +26,7 @@
 #include <QStatusBar>
 #include <QKeyEvent>
 #include <QThread>
+#include <QToolButton>
 #include <QTreeView>
 
 #include <gtest/gtest.h>
@@ -680,4 +681,41 @@ TEST_F(SelectionMenuTest, CopiesChosenLayersWhole) {
     trigger("edit.copy");
     trigger("edit.paste");
     ASSERT_EQ(doc()->layers().root().children.size(), 6u) << "hidden layers copy too, though they make no picture";
+}
+
+// Clear Layer, from the menu or the panel's button, on one layer or several, takes only what lies in the selection; it stays.
+TEST_F(SelectionMenuTest, ClearTakesOnlyTheSelection) {
+    const LayerId low = doc()->currentLayerId();
+    paint(QRect(100, 60, 40, 40), Qt::red);
+    const LayerId high = doc()->addLayer().value();
+    paint(QRect(100, 60, 40, 40), Qt::blue);
+    select(QRect(100, 60, 20, 40));
+    selectLayerRows(*window, {low, high});
+    const int base = steps();
+    trigger("layer.erase");
+    EXPECT_EQ(steps(), base + 1);
+    for (const LayerId id : {low, high}) {
+        EXPECT_EQ(doc()->layer(id)->pixels.contentBounds(true), QRect(120, 60, 20, 40)) << id.value();
+    }
+    EXPECT_TRUE(doc()->selection());
+    ASSERT_TRUE(doc()->undo());
+
+    selectLayerRows(*window, {high});
+    find<QToolButton>("clearLayerButton")->click();
+    EXPECT_EQ(doc()->layer(high)->pixels.contentBounds(true), QRect(120, 60, 20, 40));
+    EXPECT_EQ(doc()->layer(low)->pixels.contentBounds(true), QRect(100, 60, 40, 40));
+    EXPECT_TRUE(doc()->selection());
+}
+
+// A soft selection clears in proportion to how much each pixel is selected.
+TEST_F(SelectionMenuTest, SoftSelectionClearsInPart) {
+    paint(QRect(100, 60, 40, 40), Qt::red);
+    SelectionMask half(doc()->size());
+    std::vector<std::uint16_t> row(40, static_cast<std::uint16_t>(kOne / 2));
+    for (int y = 60; y < 100; ++y)
+        half.writeRow(y, 100, 40, row.data());
+    half.squeeze();
+    ASSERT_TRUE(doc()->setSelection(half));
+    find<QToolButton>("clearLayerButton")->click();
+    EXPECT_NEAR(doc()->currentLayer()->pixels.pixel(110, 70)[3], kOne / 2, 1);
 }
