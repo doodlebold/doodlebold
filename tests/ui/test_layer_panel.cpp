@@ -878,11 +878,13 @@ struct ListDrag {
 
     // With `asTheAppDoes`, each tablet event the list leaves unaccepted is followed by the mouse event Qt makes from it in the app.
     bool asTheAppDoes = false;
+    // The keys held through each event.
+    Qt::KeyboardModifiers modifiers = Qt::NoModifier;
 
     void pen(QEvent::Type type, const QPoint& at) {
         const bool up = type == QEvent::TabletRelease;
-        QTabletEvent event(type, &stylus, QPointF(at), QPointF(view->viewport()->mapToGlobal(at)), up ? 0.0 : 0.6, 0, 0, 0, 0, 0,
-                           Qt::NoModifier, Qt::LeftButton, up ? Qt::NoButton : Qt::LeftButton);
+        QTabletEvent event(type, &stylus, QPointF(at), QPointF(view->viewport()->mapToGlobal(at)), up ? 0.0 : 0.6, 0, 0, 0, 0, 0, modifiers,
+                           Qt::LeftButton, up ? Qt::NoButton : Qt::LeftButton);
         QCoreApplication::sendEvent(view->viewport(), &event);
         if (asTheAppDoes && !event.isAccepted())
             mouse(type == QEvent::TabletPress ? QEvent::MouseButtonPress : up ? QEvent::MouseButtonRelease : QEvent::MouseMove, at);
@@ -890,7 +892,7 @@ struct ListDrag {
     void mouse(QEvent::Type type, const QPoint& at) {
         const bool up = type == QEvent::MouseButtonRelease;
         QMouseEvent event(type, QPointF(at), QPointF(view->viewport()->mapToGlobal(at)), Qt::LeftButton, up ? Qt::NoButton : Qt::LeftButton,
-                          Qt::NoModifier);
+                          modifiers);
         QCoreApplication::sendEvent(view->viewport(), &event);
     }
     // From one point to another in small steps, as a hand moves: the pen's own events, or the mouse's.
@@ -1047,6 +1049,100 @@ TEST(LayerPanel, GreyedIgnoresPenAndMouse) {
     EXPECT_FALSE(s.doc.layer(s.top)->props.locked);
     EXPECT_EQ(s.doc.currentLayerId(), s.top);
     EXPECT_EQ(s.steps(), 0);
+}
+
+// While Shift or Ctrl is held, a press on a row only chooses rows: no drag starts from it, with the mouse or the pen, however far
+// it moves.
+TEST(LayerPanel, HeldKeysStopLayerDrag) {
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    list.asTheAppDoes = true;
+    const Ids order = s.children(kNoLayer);
+    for (const Qt::KeyboardModifiers held : {Qt::KeyboardModifiers(Qt::ShiftModifier), Qt::KeyboardModifiers(Qt::ControlModifier)}) {
+        list.modifiers = held;
+        for (const bool withPen : {false, true}) {
+            s.doc.setCurrentLayer(s.bottom);
+            list.drag(list.onRow(s.bottom), list.topEdgeOf(s.top), withPen);
+            EXPECT_EQ(s.children(kNoLayer), order) << held.toInt() << (withPen ? " pen" : " mouse");
+        }
+    }
+    EXPECT_EQ(s.steps(), 0);
+    list.modifiers = Qt::NoModifier;
+    list.drag(list.onRow(s.bottom), list.topEdgeOf(s.top), false);
+    EXPECT_EQ(s.children(kNoLayer), (Ids{s.folder, s.top, s.bottom})) << "without them, the drag as before";
+}
+
+// While Shift or Ctrl is held, the card's boxes and fold arrow don't act and a thumbnail doesn't switch to or from the mask: with
+// Shift a mask being edited is let go, back to the layer's pixels. Ctrl+click on a thumbnail still selects what it shows.
+TEST(LayerPanel, HeldKeysLeaveTheCardAlone) {
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    s.doc.setCurrentLayer(s.top);
+    Sample::must(s.doc.addLayerMask(s.top));
+    s.doc.undoStack()->clear();
+    QCoreApplication::processEvents();
+    const auto click = [view](const QPoint& pos, Qt::KeyboardModifiers mods) {
+        const QPointF at(pos), global = view->viewport()->mapToGlobal(at);
+        QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::LeftButton, Qt::LeftButton, mods);
+        QCoreApplication::sendEvent(view->viewport(), &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::LeftButton, Qt::NoButton, mods);
+        QCoreApplication::sendEvent(view->viewport(), &release);
+        QCoreApplication::processEvents();
+    };
+    const QRect row = view->visualRect(model->indexOf(s.top));
+    const int thumb = row.left() + test::px(4) + test::px(18) + test::px(8) + test::px(14), switches = thumb + test::px(40) + test::px(3),
+              mask = switches + test::px(14) + test::px(3);
+    const QPoint onThumb(thumb + test::px(20), row.center().y()), onMask(mask + test::px(20), row.center().y());
+    const QModelIndex folderRow = model->indexOf(s.folder);
+    const QRect folderBox = view->visualRect(folderRow);
+    const QPoint onArrow(folderBox.left() + test::px(4) + test::px(18) + test::px(8) + test::px(4), folderBox.center().y());
+    ASSERT_TRUE(view->isExpanded(folderRow));
+
+    for (const Qt::KeyboardModifiers held : {Qt::KeyboardModifiers(Qt::ShiftModifier), Qt::KeyboardModifiers(Qt::ControlModifier)}) {
+        s.doc.setCurrentLayer(s.top);
+        for (const bool lockBox : {false, true})
+            click(checkBoxOf(*view, *model, s.top, lockBox), held);
+        click(QPoint(switches + test::px(7), row.center().y() - test::px(8)), held);
+        click(QPoint(switches + test::px(7), row.center().y() + test::px(8)), held);
+        click(onArrow, held);
+        const LayerProps& p = s.doc.layer(s.top)->props;
+        EXPECT_TRUE(p.visible) << held.toInt();
+        EXPECT_FALSE(p.locked) << held.toInt();
+        EXPECT_TRUE(p.maskEnabled) << held.toInt();
+        EXPECT_TRUE(p.maskLinked) << held.toInt();
+        EXPECT_TRUE(view->isExpanded(folderRow)) << held.toInt();
+    }
+    EXPECT_EQ(s.steps(), 0);
+
+    s.doc.setCurrentLayer(s.top);
+    s.doc.setMaskTarget(true);
+    click(onMask, Qt::ShiftModifier);
+    EXPECT_FALSE(s.doc.maskTarget()) << "Shift lets the mask being edited go";
+    click(onMask, Qt::ShiftModifier);
+    EXPECT_FALSE(s.doc.maskTarget()) << "and doesn't choose it";
+    s.doc.setCurrentLayer(s.top);
+    s.doc.setMaskTarget(true);
+    click(onThumb, Qt::ShiftModifier);
+    EXPECT_FALSE(s.doc.maskTarget());
+
+    s.doc.setCurrentLayer(s.top);
+    Sample::must(s.doc.fillLayer(s.top, Qt::red));
+    click(onThumb, Qt::ControlModifier);
+    EXPECT_TRUE(s.doc.selection().has_value()) << "Ctrl+click on the thumbnail selects the layer's opacity";
+    EXPECT_FALSE(s.doc.maskTarget());
 }
 
 // The mouse drags the rows by the same path, inside the list: no window-system drag, the same drop as before.

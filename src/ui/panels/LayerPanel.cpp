@@ -460,6 +460,8 @@ public:
 
     std::function<void(LayerId, Qt::KeyboardModifiers, bool mask)> selectFromLayer;
     std::function<void(LayerId, bool mask)> chooseTarget;
+    // Back to the current layer's pixels from its mask (a thumbnail Shift+clicked).
+    std::function<void()> leaveMask;
 
     bool moving() const { return m_move != nullptr; }
 
@@ -513,6 +515,11 @@ protected:
         // drag begun and ended, would take them as a selection drag over every row from the press (feedback: "When dragging a layer
         // over other layers with the pen, it selects them"). They end with the mouse release.
         if (m_penMoved) {
+            event->accept();
+            return;
+        }
+        // Pressed with Shift or Ctrl held, a row is only chosen: its moves neither drag it nor choose the rows passed over.
+        if ((event->buttons() & Qt::LeftButton) && choosingKeys(m_pressKeys | event->modifiers())) {
             event->accept();
             return;
         }
@@ -589,6 +596,7 @@ protected:
             return;
         }
         m_mousePressed = event->position().toPoint();
+        m_pressKeys = event->modifiers();
         m_penMoved = false;
         m_pressTaken = toggleAt(event);
         if (m_pressTaken)
@@ -803,6 +811,7 @@ private:
         const QPoint pos = event->position().toPoint();
         if (event->type() == QEvent::TabletPress) {
             m_penDown = event->button() == Qt::LeftButton;
+            m_penKeys = event->modifiers();
             m_penPressed = pos;
             m_penRow = indexAt(pos);
             return false;
@@ -816,7 +825,7 @@ private:
             event->ignore();  // Qt still makes the mouse's release from it, which ends the press it began
             return false;
         }
-        if (!m_move && m_penDown && !m_pressTaken && m_penRow.isValid() &&
+        if (!m_move && m_penDown && !m_pressTaken && m_penRow.isValid() && !choosingKeys(m_penKeys | event->modifiers()) &&
             (pos - m_penPressed).manhattanLength() > QApplication::startDragDistance() &&
             (model()->flags(m_penRow) & Qt::ItemIsDragEnabled)) {
             if (!selectionModel()->isSelected(m_penRow))  // the mouse's press selects it; a pen's press without one, here
@@ -838,6 +847,13 @@ private:
     QPersistentModelIndex m_penRow;
     bool m_penMoved = false;  // the pen's move landed; the mouse events made from it until the release are the move's, not a click
     bool m_pressTaken = false;  // a switch in the row (a check box, the mask's) took the press: no drag comes of it
+    Qt::KeyboardModifiers m_pressKeys;  // held at the mouse's press
+    Qt::KeyboardModifiers m_penKeys;  // held at the pen's press
+
+    // While Shift or Ctrl is held a click on a row only chooses rows (Shift a range, Ctrl one more or less): it drags nothing, and the
+    // row's boxes and fold arrow don't act (asked for as "Ignore clicks to any of the layer card buttons" while Shift is held, and the
+    // same for Ctrl).
+    static bool choosingKeys(Qt::KeyboardModifiers keys) { return keys & (Qt::ShiftModifier | Qt::ControlModifier); }
 
     // Every row shown from the last row clicked without Shift to `index`. Qt's own Shift+click selected only the clicked row
     // when the range went into a folder here.
@@ -886,6 +902,11 @@ private:
         const bool onThumb = r.thumb.contains(pos), onMask = r.mask.contains(pos);
         if ((event->modifiers() & Qt::ControlModifier) && (onThumb || onMask) && selectFromLayer) {
             selectFromLayer(id, event->modifiers(), onMask);
+        } else if (choosingKeys(event->modifiers())) {
+            // Shift on a thumbnail switches nothing, and a mask being edited is let go ("If the mask is selected, deselect it").
+            if ((onThumb || onMask) && leaveMask && event->type() == QEvent::MouseButtonPress)
+                leaveMask();
+            return false;  // the row chosen, as Shift or Ctrl chooses it
         } else if (r.maskSwitch.contains(pos)) {
             model()->setData(index, !index.data(LayerTreeModel::MaskEnabledRole).toBool(), LayerTreeModel::MaskEnabledRole);
         } else if (r.maskLink.contains(pos)) {
@@ -1010,6 +1031,10 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
             return;
         m_doc->setCurrentLayer(id);
         m_doc->setMaskTarget(mask);
+    };
+    m_view->leaveMask = [this] {
+        if (m_doc)
+            m_doc->setMaskTarget(false);
     };
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     // Shown only while there is a sideways range, more than kFittedDepth folders deep (LayerTreeView::updateGeometries): asked for as
