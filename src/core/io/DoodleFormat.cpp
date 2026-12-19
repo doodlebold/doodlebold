@@ -1646,8 +1646,11 @@ struct WrittenFrame {
     qint64 end = 0;
 };
 
+// A save's read-back compares each layer as it is read (ReadCheck): false where it differs from the layer written.
+using CompareLayer = std::function<bool(LayerNode& read)>;
+
 std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>& nodes, QSize canvas, file_limits::DecodeBudget& budget,
-                                      TileSource* source = nullptr);
+                                      TileSource* source = nullptr, const CompareLayer* compare = nullptr);
 
 // The frames whose copy is each file (opened from it, or saved to it), by its absolute path, for a save over it to read first where
 // files aren't held open: those of every canvas, the undo steps' too.
@@ -1772,9 +1775,27 @@ FrameLayers::Loader loaderOf(const std::shared_ptr<SavedFile>& file, qint64 at, 
     };
 }
 
-// The pixels of a list of layers: LAYR (and LMSK) per raster layer in list order, then the folders' masks.
+// The pixels of a list of layers: LAYR (and LMSK) per raster layer in list order, then the folders' masks. With `compare`, each
+// layer is compared once its pixels and mask are read (a folder once its mask is), and then let go: its pixels and mask left empty,
+// and the tiles kept for SameAs blobs to point at, and to share, forgotten (a later SameAs reads its target from the file again, as
+// a frame read on demand does), so the reading holds one layer at a time.
 std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>& nodes, QSize canvas, file_limits::DecodeBudget& budget,
-                                      TileSource* source) {
+                                      TileSource* source, const CompareLayer* compare) {
+    const auto comparedAndLetGo = [&](LayerNode& n) {
+        if (!compare)
+            return true;
+        if (!(*compare)(n))
+            return false;
+        if (!n.isFolder())
+            n.pixels = TiledImage(canvas);
+        if (n.mask)
+            n.mask = SelectionMask(canvas);
+        if (source)
+            source->decoded.clear();
+        budget.forgetKept();
+        return true;
+    };
+    const auto unlike = [] { return corrupt(QStringLiteral("(a layer read back unlike the layer written)")); };
     std::unordered_map<LayerId, LayerNode*> byId;
     std::vector<LayerNode*> rasters;
     const auto walk = [&](auto&& self, std::vector<LayerNode>& list) -> void {
@@ -1807,6 +1828,8 @@ std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>&
             if (auto done = readMaskChunk(maskChunk.value(), *layer, canvas, budget, source && source->offCanvasMasks); !done)
                 return done.error();
         }
+        if (!comparedAndLetGo(*layer))
+            return unlike();
     }
     LayerNode holder;
     holder.children = nodes;  // only to list the masked folders, in order
@@ -1819,6 +1842,8 @@ std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>&
             return corrupt(QStringLiteral("(the mask of folder \"%1\" is missing)").arg(folder.props.name));
         if (auto done = readMaskChunk(maskChunk.value(), folder, canvas, budget, source && source->offCanvasMasks); !done)
             return done.error();
+        if (!comparedAndLetGo(folder))
+            return unlike();
     }
     return std::nullopt;
 }
@@ -2393,7 +2418,10 @@ bool sameImage(const TiledImage& a, const TiledImage& b) {
 }
 
 // Where two layer lists differ (properties, pixels, masks, text, children), said in words; nothing where they are the same.
-std::optional<QString> differentLayers(const std::vector<LayerNode>& a, const std::vector<LayerNode>& b, const QString& where) {
+// Without `pixels`, their pixels and masks' coverage aren't compared (already compared as they were read: ReadCheck), only whether
+// each has a mask.
+std::optional<QString> differentLayers(const std::vector<LayerNode>& a, const std::vector<LayerNode>& b, const QString& where,
+                                       bool pixels = true) {
     if (a.size() != b.size())
         return QStringLiteral("the layers of %1").arg(where);
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -2402,15 +2430,83 @@ std::optional<QString> differentLayers(const std::vector<LayerNode>& a, const st
         const QString name = QStringLiteral("layer \"%1\" of %2").arg(x.props.name, where);
         if (!(x.props == y.props) || x.text != y.text)
             return QStringLiteral("the settings of %1").arg(name);
-        if (!sameImage(x.pixels, y.pixels))
+        if (pixels && !sameImage(x.pixels, y.pixels))
             return QStringLiteral("the pixels of %1").arg(name);
-        if (x.mask.has_value() != y.mask.has_value() || (x.mask && !(*x.mask == *y.mask)))
+        if (x.mask.has_value() != y.mask.has_value() || (pixels && x.mask && !(*x.mask == *y.mask)))
             return QStringLiteral("the mask of %1").arg(name);
-        if (auto inside = differentLayers(x.children, y.children, where))
+        if (auto inside = differentLayers(x.children, y.children, where, pixels))
             return inside;
     }
     return std::nullopt;
 }
+
+// A save's read-back compared as it is read (readPixelsOf, readDoodle): each layer of the canvas, once its pixels and mask are read,
+// with the layer of the same id as written, and the selection with the selection, each then let go; so the check holds one layer
+// at a time, not a second canvas. The rest (the layer list and settings, frames, sounds, the timelapse) is compared once the file is
+// read (differenceAfterReading). `written`: the canvas as written (asWritten), kept while the file is read.
+class ReadCheck {
+public:
+    explicit ReadCheck(const DocumentContent& written) : m_written(written) {
+        const auto walk = [this](const auto& self, const std::vector<LayerNode>& list) -> void {
+            for (const LayerNode& n : list) {
+                m_byId.emplace(n.props.id, &n);
+                self(self, n.children);
+            }
+        };
+        walk(walk, written.state.layers.root().children);
+    }
+
+    // False where `read` differs from the layer written with its id, or none was, or it was read before; difference() says what.
+    bool layer(LayerNode& read) {
+        if (saveFaults().readLayer)
+            saveFaults().readLayer(read);
+        const auto found = m_byId.find(read.props.id);
+        if (found == m_byId.end() || found->second->isFolder() != read.isFolder() || !m_compared.insert(read.props.id).second)
+            return differs(QStringLiteral("the layers of the canvas"));
+        const LayerNode& written = *found->second;
+        const QString name = QStringLiteral("layer \"%1\" of the canvas").arg(written.props.name);
+        if (!written.isFolder() && !sameImage(written.pixels, read.pixels))
+            return differs(QStringLiteral("the pixels of %1").arg(name));
+        if (written.mask.has_value() != read.mask.has_value() || (written.mask && !(*written.mask == *read.mask)))
+            return differs(QStringLiteral("the mask of %1").arg(name));
+        return true;
+    }
+
+    bool selection(SelectionMask& read) {
+        if (saveFaults().readSelection)
+            saveFaults().readSelection(read);
+        if (!m_written.state.selection || !(*m_written.state.selection == read))
+            return differs(QStringLiteral("the selection"));
+        m_selectionCompared = true;
+        return true;
+    }
+
+    // Once the file is read: a layer written with pixels (or a mask) that the file didn't give to compare, or the selection.
+    std::optional<QString> uncompared() const {
+        for (const auto& [id, n] : m_byId)
+            if ((!n->isFolder() || n->mask) && !m_compared.contains(id))
+                return QStringLiteral("the layers of the canvas");
+        if (m_written.state.selection && !m_selectionCompared)
+            return QStringLiteral("the selection");
+        return std::nullopt;
+    }
+
+    const std::optional<QString>& difference() const { return m_difference; }
+
+private:
+    bool differs(const QString& what) {
+        m_difference = what;
+        return false;
+    }
+
+    const DocumentContent& m_written;
+    std::unordered_map<LayerId, const LayerNode*> m_byId;
+    std::unordered_set<LayerId> m_compared;
+    bool m_selectionCompared = false;
+    std::optional<QString> m_difference;
+};
+
+FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCheck* check);
 
 QByteArray timelapseBytes(const std::shared_ptr<const Timelapse>& recording) {
     QBuffer out;
@@ -2422,16 +2518,16 @@ QByteArray timelapseBytes(const std::shared_ptr<const Timelapse>& recording) {
 
 // Where the canvas read back from a saved file differs from the canvas as written (asWritten; its frames cropped as written when
 // `crop`), said in words; nothing where they are the same. The manifest, rebuilt from each, holds every setting of the canvas, its
-// layers, tracks, frames, clips and view; the rest is compared as it is: pixels, masks, the selection, each frame's layers (read
-// one at a time), the sounds' bytes and the timelapse.
+// layers, tracks, frames, clips and view; the rest is compared as it is: the layers' settings and text, each frame's layers (read
+// one at a time), the sounds' bytes and the timelapse. The canvas's pixels, masks and selection were compared as they were read
+// (ReadCheck) and let go: here only whether each is there.
 std::optional<QString> differenceAfterReading(const DocumentContent& written, bool crop, const DocumentContent& back) {
     if (manifest(written) != manifest(back))
         return QStringLiteral("the canvas's settings, layers or frames");
-    if (auto layers =
-            differentLayers(written.state.layers.root().children, back.state.layers.root().children, QStringLiteral("the canvas")))
+    if (auto layers = differentLayers(written.state.layers.root().children, back.state.layers.root().children,
+                                      QStringLiteral("the canvas"), false))
         return layers;
-    if (written.state.selection.has_value() != back.state.selection.has_value() ||
-        (written.state.selection && !(*written.state.selection == *back.state.selection)))
+    if (written.state.selection.has_value() != back.state.selection.has_value())
         return QStringLiteral("the selection");
     const auto& tracks = written.state.animation.tracks;
     const auto& backTracks = back.state.animation.tracks;
@@ -2478,25 +2574,26 @@ void forgetWaiting(const QString& path) {
 }
 
 // The temporary file read back whole through the reader (a recovery copy's as one, following its references) and compared with
-// the canvas as written; an error that says what went wrong, or nothing.
+// the canvas as written, its layers as they are read (ReadCheck); an error that says what went wrong, or nothing.
 std::optional<FileError> checkReadBack(const DocumentContent& content, const io::ReplacingFile& out, bool references, bool crop) {
     const auto unlike = [](const QString& what) {
         return FileError{FileError::Kind::CannotWrite,
                          QStringLiteral("(the file written didn't read back as it was saved: %1; the old file was kept)").arg(what)};
     };
-    const auto readBack = [&]() -> FileResult<LoadedDocument> {
-        if (references)
-            return DoodleFormat::loadRecoveryCopy(out.temporaryPath());
-        QFile in(out.temporaryPath());
-        if (!in.open(QIODevice::ReadOnly))
-            return FileResult<LoadedDocument>::failure({FileError::Kind::CannotOpen, in.errorString()});
-        return DoodleFormat().read(in);
-    };
+    const DocumentContent written = asWritten(content, crop);
     std::optional<FileError> problem;
     {
-        FileResult<LoadedDocument> back = readBack();
-        if (!back) {
+        ReadCheck check(written);
+        QFile in(out.temporaryPath());
+        const FileResult<LoadedDocument> back = in.open(QIODevice::ReadOnly)
+                                                    ? readDoodle(in, references, &check)
+                                                    : FileResult<LoadedDocument>::failure({FileError::Kind::CannotOpen, in.errorString()});
+        if (check.difference()) {
+            problem = unlike(*check.difference());
+        } else if (!back) {
             problem = unlike(back.error().describe());
+        } else if (auto missing = check.uncompared()) {
+            problem = unlike(*missing);
         } else {
             DocumentContent read = back.value().content;  // a copy, sharing the tiles, for a test's fault to change
             if (saveFaults().readBack)
@@ -2504,7 +2601,7 @@ std::optional<FileError> checkReadBack(const DocumentContent& content, const io:
             // Both sides as the writer writes them: the reader undoes some of what the writer does (a track ended at the playhead
             // comes back ended, not with its last frame in the stack), so the canvas read back is taken through the same step
             // before it is compared; what it can't give back the same then shows as a difference, and nothing else does.
-            if (auto difference = differenceAfterReading(asWritten(content, crop), crop, asWritten(read, false)))
+            if (auto difference = differenceAfterReading(written, crop, asWritten(read, false)))
                 problem = unlike(*difference);
         }
     }  // the reading's frames, and its hold on the temporary file, let go before it is renamed
@@ -2634,17 +2731,22 @@ void blankPixels(std::vector<LayerNode>& nodes, QSize canvas) {
 }
 
 FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
-    return readCanvas(device, false);
+    return readDoodle(device, false, nullptr);
 }
 
 FileResult<LoadedDocument> DoodleFormat::loadRecoveryCopy(const QString& path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return FileResult<LoadedDocument>::failure({FileError::Kind::CannotOpen, file.errorString()});
-    return DoodleFormat().readCanvas(file, true);
+    return readDoodle(file, true, nullptr);
 }
 
-FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool references) const {
+namespace {
+
+// `references`: a recovery copy, whose frames may point into other files. `check`: a save's read-back, which compares the canvas's
+// layers and selection as they are read and lets them go (ReadCheck), with no limit on what the file holds decoded (a writer
+// checks none: FileLimits.h); its LoadedDocument then has them empty.
+FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCheck* check) {
     using R = FileResult<LoadedDocument>;
     auto head = readExact(device, kHeaderSize);
     if (!head) {
@@ -2655,9 +2757,9 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
     if (!isOurMagic(reinterpret_cast<const char*>(h.span(kMagic.size()))))
         return R::failure(FileError{FileError::Kind::NotADoodleFile, {}});
     const std::uint32_t version = h.u32();
-    if (version != kVersion && version != kAnimationVersion && version != kTrackSharedVersion && version != kOneTrackVersion &&
-        version != kFramesTracksVersion && version != kEightBitVersion && version != kSharedTilesVersion &&
-        version != kOffCanvasMaskVersion && version != kSplitTilesVersion)
+    if (version != DoodleFormat::kVersion && version != DoodleFormat::kAnimationVersion && version != DoodleFormat::kTrackSharedVersion && version != DoodleFormat::kOneTrackVersion &&
+        version != DoodleFormat::kFramesTracksVersion && version != DoodleFormat::kEightBitVersion && version != DoodleFormat::kSharedTilesVersion &&
+        version != DoodleFormat::kOffCanvasMaskVersion && version != DoodleFormat::kSplitTilesVersion)
         return R::failure(FileError{FileError::Kind::UnsupportedVersion, QStringLiteral("(file version %1)").arg(version)});
 
     auto first = readChunk(device);
@@ -2671,11 +2773,17 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
     Manifest description = parsed.value();
     DocumentContent& content = description.content;
 
-    file_limits::DecodeBudget budget;  // every layer's pixels and mask, the canvas's and the frames', and the selection together
+    // Every layer's pixels and mask, the canvas's and the frames', and the selection together.
+    std::optional<file_limits::DecodeBudget> budgetHeld;
+    if (check)
+        budgetHeld.emplace(file_limits::DecodeBudget::ReadingBack{});
+    else
+        budgetHeld.emplace();
+    file_limits::DecodeBudget& budget = *budgetHeld;
     TileSource tiles;
-    tiles.allowed = version >= kSharedTilesVersion;
-    tiles.offCanvasMasks = version >= kOffCanvasMaskVersion;
-    tiles.splitTiles = version >= kSplitTilesVersion;
+    tiles.allowed = version >= DoodleFormat::kSharedTilesVersion;
+    tiles.offCanvasMasks = version >= DoodleFormat::kOffCanvasMaskVersion;
+    tiles.splitTiles = version >= DoodleFormat::kSplitTilesVersion;
     tiles.fileSize = device.isSequential() ? std::numeric_limits<qint64>::max() : device.size();
     if (!device.isSequential())  // a blob in a frame left in the file (opened on demand) is read from there
         tiles.fetch = [&device](qint64 at, qint64 length) -> std::optional<QByteArray> {
@@ -2687,7 +2795,8 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
             return bytes;
         };
     const auto readPixels = [&](std::vector<LayerNode>& nodes) { return readPixelsOf(device, nodes, content.size(), budget, &tiles); };
-    if (auto failed = readPixels(content.state.layers.root().children))
+    const CompareLayer compare = [check](LayerNode& read) { return check->layer(read); };
+    if (auto failed = readPixelsOf(device, content.state.layers.root().children, content.size(), budget, &tiles, check ? &compare : nullptr))
         return R::failure(*failed);
     Animation& animation = content.state.animation;
     const std::shared_ptr<FrameStore> store = FrameStore::shared();
@@ -2761,6 +2870,11 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
         if (!mask)
             return R::failure(mask.error());
         content.state.selection = mask.value();
+        if (check) {  // a read-back's, let go once compared
+            if (!check->selection(*content.state.selection))
+                return R::failure(corrupt(QStringLiteral("(the selection read back unlike the selection written)")));
+            content.state.selection = SelectionMask(content.size());
+        }
     }
     QStringList notes;
     auto end = readChunk(device);
@@ -2803,5 +2917,7 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
     animation_ops::normalize(content.state);  // a version 20 file's layers join its only track
     return LoadedDocument{std::move(content), notes};
 }
+
+}  // namespace
 
 }

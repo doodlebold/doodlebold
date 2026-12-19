@@ -48,6 +48,9 @@ inline std::atomic<std::int64_t>& decodeBudgetOverride() {
 class DecodeBudget {
 public:
     DecodeBudget() : m_left(decodeBudgetBytes()), m_unlimited(m_left <= 0) {}
+    // For reading back a file just written, to check it (DoodleFormat's safe save): no limit, as a writer checks none (above).
+    struct ReadingBack {};
+    explicit DecodeBudget(ReadingBack) : m_left(0), m_unlimited(true) {}
     // False once the file's pictures would take more than the budget; nothing is taken then.
     bool take(std::int64_t bytes) {
         if (m_unlimited)
@@ -63,6 +66,9 @@ public:
     // bytes are given back, or else `tile`. A file lists every layer's tiles in full, so the copies of a layer or of an animation
     // frame, which shared theirs when they were saved, would otherwise each take the memory of the first.
     TilePtr kept(TilePtr tile);
+    // Lets go of the tiles kept to share: a reading that lets each layer go once it is compared (a save's read-back) then frees it,
+    // its equal tiles shared within it (a fill's thousands as one) but not with the layers after.
+    void forgetKept();
 
 private:
     std::atomic<std::int64_t> m_left;

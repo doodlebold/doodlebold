@@ -80,7 +80,8 @@ public:
     // Like recovery copies it is written to a temporary file beside `path` (io::ReplacingFile), read back whole through the reader
     // and compared with what was written (every layer, mask, text, the selection, every frame, sound and the manifest), and only
     // then put in the file's place; if anything differs, or can't be written or read, the old file stays as it was and the error
-    // says what (the painter sees it), and the temporary file is removed.
+    // says what (the painter sees it), and the temporary file is removed. Each layer is compared as it is read and then let go,
+    // and frames one at a time, so the check holds about one layer more than the canvas, not a second canvas.
     // Only what lies on the canvas is written, of every layer (text layers apart), mask and frame (cropToCanvas), with no
     // question asked. The open canvas keeps what it has past the edge, its frames too: a frame cropped in the file doesn't take
     // the file as its copy.
@@ -99,10 +100,14 @@ public:
     static void setSplitTilesWritten(bool written);
     // Faults a test puts into Save and recovery copies (saveKeepingFrames, writeRecoveryCopy), to see that a save that goes wrong
     // keeps the old file whole: `written` is given the temporary file's path once it is written, before it is read back (to damage
-    // it, or to end the process there); `readBack` the canvas read back from it, before it is compared. None in the program.
+    // it, or to end the process there); `readLayer` each layer of the canvas as it is read back, with its mask (a folder's mask
+    // alone), and `readSelection` the selection, before each is compared; `readBack` the rest of the canvas read back (settings,
+    // layer list, frames, sounds), before it is compared. None in the program.
     struct SaveFaults {
         std::function<void(const QString& temporaryPath)> written;
         std::function<void(DocumentContent& readBack)> readBack;
+        std::function<void(LayerNode& read)> readLayer;
+        std::function<void(SelectionMask& read)> readSelection;
     };
     static void setSaveFaultsForTests(SaveFaults faults);
 
@@ -117,9 +122,6 @@ public:
 
     FileResult<LoadedDocument> read(QIODevice& device) const override;
     FileResult<> write(const DocumentContent& content, QIODevice& device, const ExportOptions& options) const override;
-
-private:
-    FileResult<LoadedDocument> readCanvas(QIODevice& device, bool references) const;
 };
 
 // The chunks of .doodle files, checksummed: type, 64-bit length, payload, CRC-32. They follow a 12-byte header (magic, version).
