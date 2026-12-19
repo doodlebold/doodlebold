@@ -911,7 +911,10 @@ void CanvasView::paintGL() {
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     if (dragPreview) {
         drawPicture(m_floating.belowTexture(), docToClip, Mipmaps::Prebuilt);
-        m_floating.drawFloating(docToClip, m_session->floatingQuad(), m_session->perspective(), m_session->floatingQuality());
+        if (m_session->warping())
+            m_floating.drawFloating(docToClip, m_session->warp(), m_session->floatingQuality());
+        else
+            m_floating.drawFloating(docToClip, m_session->floatingQuad(), m_session->perspective(), m_session->floatingQuality());
         if (m_floating.aboveTexture())
             drawPicture(m_floating.aboveTexture(), docToClip, Mipmaps::Prebuilt);
     } else {

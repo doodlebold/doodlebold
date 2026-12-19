@@ -283,7 +283,7 @@ void TransformSession::setOptions(const MarqueeOptions& options) {
 // 77 ms a step for a 2000 x 1400 selection in Bicubic (23 ms in Nearest), and the slider fell far behind. settlePreview() brings
 // the Preview quality once it stops, the same pixels as resampling there at once.
 void TransformSession::perspectiveStep() {
-    if (gpuDraws()) {
+    if (m_gpuEnabled) {
         m_gpuStale = true;
         ++m_gpuSteps;
         return;
@@ -508,7 +508,7 @@ void TransformSession::endDrag() {
     m_dragBusy.reset();
     m_handle = Handle::None;
     m_warpHit = {};
-    if (!gpuDraws() || m_gpuStale)
+    if (!m_gpuEnabled || m_gpuStale)
         refreshCpu(false);  // back to the Preview quality
 }
 
@@ -553,11 +553,6 @@ transform::Interpolation TransformSession::floatingQuality() const {
     return transform::interactiveQuality(m_options.final, m_options.preview, m_options.dragging, true);
 }
 
-// Whether the GPU draws the drag steps. Not yet for a warp, whose mesh the preview doesn't draw: its steps resample on the CPU.
-bool TransformSession::gpuDraws() const {
-    return m_gpuEnabled && !warping();
-}
-
 void TransformSession::settlePreview() {
     if (m_gpuStale || m_draftPreview)
         refreshCpu(false);
@@ -565,7 +560,7 @@ void TransformSession::settlePreview() {
 
 void TransformSession::changed() {
     // Dragging with the GPU preview on: only the quad moved, the owner draws it. (Back at the untransformed shape the
-    if (gpuDraws() && m_dragging && !isIdentity()) {
+    if (m_gpuEnabled && m_dragging && !isIdentity()) {
         m_gpuStale = true;
         ++m_gpuSteps;
         return;

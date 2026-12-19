@@ -7,23 +7,20 @@ namespace doodlebold::transform {
 
 namespace {
 
-// The cardinal spline's tension τ: a point's slope is τ times the step from the point before it to the point after. ½ makes it
-// Catmull-Rom's, the one value for which evenly spaced points give a straight line at an even pace, so a fresh grid is the box
-// itself; others bow a straight row of points (less) or overshoot (more).
-constexpr double kTension = 0.5;
-
 // The cardinal spline's four weights at t in [0, 1], for the points before, at the start of, at the end of and after a cell; and
 // their slopes along t.
 std::array<double, 4> weights(double t) {
     const double t2 = t * t, t3 = t2 * t;
-    return {-kTension * t + 2.0 * kTension * t2 - kTension * t3, 1.0 + (kTension - 3.0) * t2 + (2.0 - kTension) * t3,
-            kTension * t + (3.0 - 2.0 * kTension) * t2 + (kTension - 2.0) * t3, -kTension * t2 + kTension * t3};
+    return {-kWarpTension * t + 2.0 * kWarpTension * t2 - kWarpTension * t3, 1.0 + (kWarpTension - 3.0) * t2 + (2.0 - kWarpTension) * t3,
+            kWarpTension * t + (3.0 - 2.0 * kWarpTension) * t2 + (kWarpTension - 2.0) * t3, -kWarpTension * t2 + kWarpTension * t3};
 }
 
 std::array<double, 4> slopes(double t) {
     const double t2 = t * t;
-    return {-kTension + 4.0 * kTension * t - 3.0 * kTension * t2, 2.0 * (kTension - 3.0) * t + 3.0 * (2.0 - kTension) * t2,
-            kTension + 2.0 * (3.0 - 2.0 * kTension) * t + 3.0 * (kTension - 2.0) * t2, -2.0 * kTension * t + 3.0 * kTension * t2};
+    return {-kWarpTension + 4.0 * kWarpTension * t - 3.0 * kWarpTension * t2,
+            2.0 * (kWarpTension - 3.0) * t + 3.0 * (2.0 - kWarpTension) * t2,
+            kWarpTension + 2.0 * (3.0 - 2.0 * kWarpTension) * t + 3.0 * (kWarpTension - 2.0) * t2,
+            -2.0 * kWarpTension * t + 3.0 * kWarpTension * t2};
 }
 
 // The cell a place along one side falls in, of `cells`, and how far into it (0 at its start, 1 at its end).

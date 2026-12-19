@@ -167,7 +167,6 @@ private:
     void perspectiveStep();
     void layWarp(const transform::Quad& base, double perspective);
     void dragWarp(const QPointF& delta);
-    bool gpuDraws() const;
     void refreshCpu(bool dragQuality);
     bool underStillMask() const;
     QPointF centre() const;

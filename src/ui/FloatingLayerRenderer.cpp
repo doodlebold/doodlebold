@@ -54,15 +54,36 @@ void clearToTransparent(QOpenGLFunctions& gl, GLuint tex) {
     gl.glDeleteFramebuffers(1, &frame);
 }
 
+// A quad covers the rectangle `bounds` with a strip of four corners made from their numbers; a warp's mesh brings its triangles'
+// corners, each with the place in the unit square it reads.
 const char* kVertexShader = R"(#version 330 core
 uniform mat4 docToClip;
 uniform vec4 bounds;  // x0, y0, x1, y1 of the rectangle to cover, in document space
+uniform bool meshed;
+layout(location = 0) in vec2 meshPlace;
+layout(location = 1) in vec2 meshAt;
 out vec2 docPos;
+out vec2 meshUv;
 void main() {
-    vec2 t = vec2(gl_VertexID & 1, gl_VertexID >> 1);
-    docPos = mix(bounds.xy, bounds.zw, t);
+    if (meshed) {
+        docPos = meshPlace;
+        meshUv = meshAt;
+    } else {
+        vec2 t = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+        docPos = mix(bounds.xy, bounds.zw, t);
+        meshUv = vec2(0.0);
+    }
     gl_Position = docToClip * vec4(docPos, 0.0, 1.0);
 })";
+
+// How many destination pixels across a warp's mesh pieces are, at most, in the preview. Each fragment's place is refined on the
+// surface, and one whose place falls past the box's edge is drawn as the edge there, so the pieces only need to start it near and
+// reach past the curved outline, which a piece's straight side strays from by L² / 8R: half a pixel where the outline turns
+// through a right angle over 100 pixels. 32 strayed by whole pixels on an S-curve, past the ring; 16 keeps a 3000 px warp's mesh
+// to about 35 000 pieces, 3.4 MB a drag step.
+constexpr double kPreviewPieceSpan = 16.0;
+// The most points a warp's grid has, (Warp::kMostCells + 1)², the length of the shader's array of them.
+constexpr int kMostWarpPoints = (transform::Warp::kMostCells + 1) * (transform::Warp::kMostCells + 1);
 
 // The kernels the shader weighs with, one row each in the kernel texture, as Resample.cpp's tables. Bilinear has none: the texture
 // unit's own filtering is bilinear.
@@ -83,6 +104,13 @@ enum class ShaderReads {
 // reads at most (2 × 3 × 2)² texels in Lanczos 3.
 const char* kFragmentShader = R"(#version 330 core
 in vec2 docPos;
+in vec2 meshUv;
+uniform bool meshed;
+uniform vec2 warpPoints[kMostWarpPoints];  // the warp's grid, row by row
+uniform int warpCells;
+uniform vec2 warpPiece;  // a mesh piece's side in the unit square
+uniform float warpTension;  // transform::kWarpTension
+uniform int newtonSteps;    // transform::kWarpNewtonSteps
 uniform sampler2D source;
 uniform int quality;  // ShaderReads
 const int kReadsNearest = 0, kReadsLinear = 1;
@@ -214,6 +242,73 @@ float outsideOutline(vec2 p) {
     return inside ? -least : least;
 }
 
+// A warp's grid point, the grid widened by one point each way, the missing one its neighbour reflected through the end, first
+// along the row and then down, as transform::WarpSurface does.
+vec2 rowPoint(int i, int j) {
+    int n = warpCells, side = warpCells + 1;
+    if (i < 0)
+        return 2.0 * warpPoints[j * side] - warpPoints[j * side + 1];
+    if (i > n)
+        return 2.0 * warpPoints[j * side + n] - warpPoints[j * side + n - 1];
+    return warpPoints[j * side + i];
+}
+vec2 gridPoint(int i, int j) {
+    if (j < 0)
+        return 2.0 * rowPoint(i, 0) - rowPoint(i, 1);
+    if (j > warpCells)
+        return 2.0 * rowPoint(i, warpCells) - rowPoint(i, warpCells - 1);
+    return rowPoint(i, j);
+}
+// The cardinal spline's weights at t, for the points before, at the start of, at the end of and after a cell, and their slopes,
+// as transform::WarpSurface weighs them.
+vec4 crWeights(float t) {
+    float k = warpTension, t2 = t * t, t3 = t2 * t;
+    return vec4(-k * t + 2.0 * k * t2 - k * t3, 1.0 + (k - 3.0) * t2 + (2.0 - k) * t3, k * t + (3.0 - 2.0 * k) * t2 + (k - 2.0) * t3,
+                -k * t2 + k * t3);
+}
+vec4 crSlopes(float t) {
+    float k = warpTension, t2 = t * t;
+    return vec4(-k + 4.0 * k * t - 3.0 * k * t2, 2.0 * (k - 3.0) * t + 3.0 * (2.0 - k) * t2,
+                k + 2.0 * (3.0 - 2.0 * k) * t + 3.0 * (k - 2.0) * t2, -2.0 * k * t + 3.0 * k * t2);
+}
+// The warp's surface at uv, and its slopes along u and v.
+void surfaceAt(vec2 uv, out vec2 place, out vec2 alongU, out vec2 alongV) {
+    vec2 x = uv * float(warpCells);
+    ivec2 c = clamp(ivec2(floor(x)), ivec2(0), ivec2(warpCells - 1));
+    vec2 t = x - vec2(c);
+    vec4 wu = crWeights(t.x), wv = crWeights(t.y), du = crSlopes(t.x), dv = crSlopes(t.y);
+    place = alongU = alongV = vec2(0.0);
+    for (int b = 0; b < 4; ++b) {
+        vec2 row = vec2(0.0), rowU = vec2(0.0);
+        for (int a = 0; a < 4; ++a) {
+            vec2 p = gridPoint(c.x - 1 + a, c.y - 1 + b);
+            row += wu[a] * p;
+            rowU += du[a] * p;
+        }
+        place += wv[b] * row;
+        alongU += wv[b] * rowU;
+        alongV += dv[b] * row;
+    }
+    alongU *= float(warpCells);
+    alongV *= float(warpCells);
+}
+// The mesh's place for p refined on the surface by Newton's method, as the CPU does (kept only when it stays within a piece). Also
+// in the ring past the box's edge, where the surface carries on as its edge cells' curves do: a piece's straight side misses the
+// curved outline, and the refined place says whether p lies inside it.
+vec2 onSurface(vec2 start, vec2 p) {
+    vec2 uv = start;
+    for (int k = 0; k < newtonSteps; ++k) {
+        vec2 at, su, sv;
+        surfaceAt(uv, at, su, sv);
+        float det = cross2(su, sv);
+        if (det == 0.0)
+            return start;
+        vec2 miss = at - p;
+        uv -= vec2(cross2(miss, sv), cross2(su, miss)) / det;
+    }
+    return all(lessThanEqual(abs(uv - start), warpPiece)) ? uv : start;
+}
+
 // Document pixels per screen pixel at or below which the view shows the canvas magnified, each document pixel a block: 1, and a
 // thousandth over for the rounding of the derivatives at 100 %.
 const float kMagnified = 1.001;
@@ -221,7 +316,9 @@ const float kMagnified = 1.001;
 void main() {
     vec2 uv;
     float cov = 1.0;
-    if (!inverseMap(docPos, uv)) {
+    if (meshed) {
+        uv = onSurface(meshUv, docPos);
+    } else if (!inverseMap(docPos, uv)) {
         uv = vec2(0.5);
         cov = 0.0;
     }
@@ -231,7 +328,8 @@ void main() {
     float docPerScreen = max(length(dFdx(docPos)), length(dFdy(docPos)));
     if (docPos.x < 0.0 || docPos.y < 0.0 || docPos.x > docSize.x || docPos.y > docSize.y)
         cov = 0.0;  // results are clipped to the canvas
-    cov *= clamp((outlineBand - outsideOutline(docPos)) / max(docPerScreen, 1e-6) + 0.5, 0.0, 1.0);  // and to the box, over a screen pixel
+    if (!meshed)  // a warp's mesh is its outline
+        cov *= clamp((outlineBand - outsideOutline(docPos)) / max(docPerScreen, 1e-6) + 0.5, 0.0, 1.0);  // and to the box, over a screen pixel
     vec4 c;
     if (quality == kReadsNearest) {
         vec2 edge = clamp(min(uv, 1.0 - uv) / fw + 0.5, 0.0, 1.0);  // anti-aliased border of the quad
@@ -242,7 +340,9 @@ void main() {
         // that pixel's centre with the steps of a document pixel, so the picture doesn't change look when the drag ends.
         if (docPerScreen <= kMagnified) {
             du /= docPerScreen, dv /= docPerScreen;
-            if (!inverseMap(floor(docPos) + 0.5, uv))
+            if (meshed)
+                uv = onSurface(uv, floor(docPos) + 0.5);
+            else if (!inverseMap(floor(docPos) + 0.5, uv))
                 cov = 0.0;
         }
         vec2 step = vec2(length(vec2(du.x, dv.x)), length(vec2(du.y, dv.y))) * vec2(textureSize(source, 0));
@@ -259,13 +359,17 @@ bool FloatingLayerRenderer::initialize() {
         return true;
     initializeOpenGLFunctions();
     m_program = std::make_unique<QOpenGLShaderProgram>();
+    const QByteArray fragment = QByteArray(kFragmentShader).replace("kMostWarpPoints", QByteArray::number(kMostWarpPoints));
     if (!m_program->addShaderFromSourceCode(QOpenGLShader::Vertex, kVertexShader) ||
-        !m_program->addShaderFromSourceCode(QOpenGLShader::Fragment, kFragmentShader) || !m_program->link()) {
+        !m_program->addShaderFromSourceCode(QOpenGLShader::Fragment, fragment) || !m_program->link()) {
         m_log = m_program->log();
         m_program.reset();
         return false;
     }
     m_vao.create();
+    m_meshVao.create();
+    m_mesh.create();
+    m_mesh.setUsagePattern(QOpenGLBuffer::StreamDraw);  // made again at every drag step
     const QOpenGLContext* context = QOpenGLContext::currentContext();
     m_texStorage = !s_noTexStorageForTesting &&
                    (context->format().version() >= kTexStorageVersion || context->hasExtension("GL_ARB_texture_storage"));
@@ -305,8 +409,11 @@ void FloatingLayerRenderer::release(bool glAlive) {
     if (glAlive && m_kernels)
         glDeleteTextures(1, &m_kernels);
     m_kernels = 0;
-    if (glAlive && m_ready)
+    if (glAlive && m_ready) {
         m_vao.destroy();
+        m_meshVao.destroy();
+        m_mesh.destroy();
+    }
     m_program.reset();  // Qt's resource guard frees the program in its own context, or not at all once that is gone
     m_ready = false;
 }
@@ -399,6 +506,51 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
         return QMatrix3x3(v);
     }();
 
+    beginDraw(docToClip, quality);
+    m_program->setUniformValue("meshed", false);
+    m_program->setUniformValue("bounds", QVector4D(float(x0), float(y0), float(x1), float(y1)));
+    m_program->setUniformValue("outlineBand", float(transform::outlineBand(m_box, quad, quality)));
+    m_program->setUniformValue("a", QVector2D(float(a.x()), float(a.y())));
+    m_program->setUniformValue("e", QVector2D(float(e.x()), float(e.y())));
+    m_program->setUniformValue("f", QVector2D(float(f.x()), float(f.y())));
+    m_program->setUniformValue("g", QVector2D(float(g.x()), float(g.y())));
+    m_program->setUniformValue("projective", proj);
+    m_program->setUniformValue("perspective", float(perspective));
+    m_vao.bind();
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    m_vao.release();
+    endDraw();
+}
+
+void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const transform::Warp& warp, transform::Interpolation quality) {
+    if (!m_ready || !m_source || m_opacity <= 0.0)
+        return;
+    const transform::WarpTriangles mesh = transform::warpTriangles(m_box, warp, quality, kPreviewPieceSpan);
+    std::vector<QVector2D> points;
+    for (const QPointF& p : warp.point)
+        points.emplace_back(float(p.x()), float(p.y()));
+    beginDraw(docToClip, quality);
+    m_program->setUniformValue("meshed", true);
+    m_program->setUniformValueArray("warpPoints", points.data(), int(points.size()));
+    m_program->setUniformValue("warpCells", warp.cells);
+    m_program->setUniformValue("warpPiece", QVector2D(float(mesh.piece), float(mesh.piece)));
+    m_program->setUniformValue("warpTension", float(transform::kWarpTension));
+    m_program->setUniformValue("newtonSteps", transform::kWarpNewtonSteps);
+    m_meshVao.bind();
+    m_mesh.bind();
+    m_mesh.allocate(mesh.corners.data(), int(mesh.corners.size() * sizeof(mesh.corners[0])));
+    constexpr GLsizei kStride = sizeof(std::array<float, 4>);  // a corner: its place, then where it reads
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, kStride, nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, kStride, reinterpret_cast<const void*>(2 * sizeof(float)));
+    glDrawArrays(GL_TRIANGLES, 0, GLsizei(mesh.corners.size()));
+    m_mesh.release();
+    m_meshVao.release();
+    endDraw();
+}
+
+void FloatingLayerRenderer::beginDraw(const QMatrix4x4& docToClip, transform::Interpolation quality) {
     const ShaderReads reads = quality == transform::Interpolation::Nearest    ? ShaderReads::Nearest
                               : quality == transform::Interpolation::Bilinear ? ShaderReads::Linear
                                                                               : ShaderReads::Kernel;
@@ -418,7 +570,6 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     m_program->bind();
     m_program->setUniformValue("docToClip", docToClip);
-    m_program->setUniformValue("bounds", QVector4D(float(x0), float(y0), float(x1), float(y1)));
     m_program->setUniformValue("source", 0);
     m_program->setUniformValue("quality", int(reads));
     m_program->setUniformValue("kernels", 1);
@@ -426,18 +577,11 @@ void FloatingLayerRenderer::drawFloating(const QMatrix4x4& docToClip, const tran
     m_program->setUniformValue("kernelRadius", float(row.radius));
     m_program->setUniformValue("kernelSamples", float(row.perSourcePixel));
     m_program->setUniformValue("topLevel", MipmapChain::levelsAfter(m_box.size()));
-    m_program->setUniformValue("outlineBand", float(transform::outlineBand(m_box, quad, quality)));
-    m_program->setUniformValue("a", QVector2D(float(a.x()), float(a.y())));
-    m_program->setUniformValue("e", QVector2D(float(e.x()), float(e.y())));
-    m_program->setUniformValue("f", QVector2D(float(f.x()), float(f.y())));
-    m_program->setUniformValue("g", QVector2D(float(g.x()), float(g.y())));
-    m_program->setUniformValue("projective", proj);
-    m_program->setUniformValue("perspective", float(perspective));
     m_program->setUniformValue("docSize", QVector2D(float(m_docSize.width()), float(m_docSize.height())));
     m_program->setUniformValue("opacity", float(m_opacity));
-    m_vao.bind();
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    m_vao.release();
+}
+
+void FloatingLayerRenderer::endDraw() {
     m_program->release();
     glActiveTexture(GL_TEXTURE1);  // the canvas's own drawing uses the first unit alone
     glBindTexture(GL_TEXTURE_2D, 0);

@@ -3,6 +3,7 @@
 #include "platform/Platform.h"
 #include "ui/FloatingLayerRenderer.h"
 #include "core/transform/Resample.h"
+#include "core/transform/Warp.h"
 
 #include <QImage>
 #include <QMatrix4x4>
@@ -15,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <numbers>
 #include <vector>
@@ -192,9 +194,8 @@ QImage shadedAndHard(const QSize& size) {
     return img;
 }
 
-// What drawFloating draws over transparency for `quad`, read back as a picture of the canvas shown `zoom` times its size.
-QImage drawn(QOpenGLFunctions& f, FloatingLayerRenderer& renderer, const QSize& canvas, const transform::Quad& quad,
-             transform::Interpolation quality, int zoom = 1, double perspective = 0.0) {
+// What `draw` draws over transparency, read back as a picture of the canvas shown `zoom` times its size.
+QImage drawnBy(QOpenGLFunctions& f, const QSize& canvas, int zoom, const std::function<void(const QMatrix4x4&)>& draw) {
     const QSize screen = canvas * zoom;
     GLuint target = 0, frame = 0;
     f.glGenTextures(1, &target);
@@ -208,7 +209,7 @@ QImage drawn(QOpenGLFunctions& f, FloatingLayerRenderer& renderer, const QSize& 
     f.glClear(GL_COLOR_BUFFER_BIT);
     QMatrix4x4 docToClip;
     docToClip.ortho(0, float(canvas.width()), 0, float(canvas.height()), -1, 1);  // the canvas's row 0 first, as read back
-    renderer.drawFloating(docToClip, quad, perspective, quality);
+    draw(docToClip);
     QImage out(screen, QImage::Format_RGBA8888_Premultiplied);
     f.glPixelStorei(GL_PACK_ALIGNMENT, 4);
     f.glReadPixels(0, 0, screen.width(), screen.height(), GL_RGBA, GL_UNSIGNED_BYTE, out.bits());
@@ -216,6 +217,32 @@ QImage drawn(QOpenGLFunctions& f, FloatingLayerRenderer& renderer, const QSize& 
     f.glDeleteFramebuffers(1, &frame);
     f.glDeleteTextures(1, &target);
     return out;
+}
+
+// What drawFloating draws over transparency for `quad`, read back as a picture of the canvas shown `zoom` times its size.
+QImage drawn(QOpenGLFunctions& f, FloatingLayerRenderer& renderer, const QSize& canvas, const transform::Quad& quad,
+             transform::Interpolation quality, int zoom = 1, double perspective = 0.0) {
+    return drawnBy(f, canvas, zoom, [&](const QMatrix4x4& docToClip) { renderer.drawFloating(docToClip, quad, perspective, quality); });
+}
+
+// The most and the mean difference between the GPU's picture and the CPU's, in 8-bit levels of a channel, the CPU's pixels shown
+// `zoom` times their size.
+struct Difference {
+    int most = 0;
+    double mean = 0.0;
+};
+Difference difference(const QImage& gpu, const QImage& cpu, int zoom) {
+    Difference d;
+    double sum = 0;
+    for (int y = 0; y < gpu.height(); ++y)
+        for (int x = 0; x < gpu.width(); ++x)
+            for (int c = 0; c < 4; ++c) {
+                const int by = std::abs(int(gpu.constScanLine(y)[x * 4 + c]) - int(cpu.constScanLine(y / zoom)[x / zoom * 4 + c]));
+                d.most = std::max(d.most, by);
+                sum += by;
+            }
+    d.mean = sum / (gpu.width() * gpu.height() * 4);
+    return d;
 }
 }
 
@@ -367,5 +394,92 @@ TEST(FloatingTextures, PreviewStaysInTheOutline) {
                                                << "," << q.corner[0].y() << " at " << x << "," << y;
                     }
             }
+    renderer.release();
+}
+
+// A warp's GPU preview draws close to what resample gives in the same quality: a label wrapped round a cylinder and an S-curve
+// (whose edge bends with a radius of about 9 px at its peaks), as the canvas shows them at 100 % and at 300 % (each document pixel
+// a block). Both follow the surface's own curved outline. Measured on Mesa's software renderer, in 8-bit levels of a channel:
+// - the kernel qualities within 5, 0.014 on average;
+// - Bilinear within 55, 0.14 on average, at hard edges where the warp shrinks the picture a little: GL's filtering blends in the
+//   next mipmap level at any shrink, the CPU's kernel only widens, as for a shrunk quad;
+// - Nearest's edge is anti-aliased over a screen pixel in the preview and all or nothing in the result (0.18 on average), as for
+//   a quad.
+TEST(FloatingTextures, WarpPreviewIsCloseToTheResult) {
+    // The most a channel may differ, and on average, each with room over what Mesa gave for another renderer's rounding.
+    constexpr int kWarpKernelLevels = 8;
+    constexpr int kWarpLinearLevels = 64;
+    constexpr double kWarpKernelMeanLevels = 0.05;
+    constexpr double kWarpLinearMeanLevels = 0.2;
+    constexpr double kWarpNearestMeanLevels = 0.25;
+    Gl gl;
+    if (!gl.ok)
+        GTEST_SKIP() << "no OpenGL on this platform";
+    const QSize canvas(320, 260);
+    FloatingPreview preview;
+    preview.below = QImage(canvas, QImage::Format_RGBA8888_Premultiplied);
+    preview.below.fill(Qt::transparent);
+    preview.box = preview.sourceRect = QRect(60, 50, 120, 90);
+    preview.source = shadedAndHard(preview.box.size());
+    TiledImage layer(canvas);
+    layer.writeImage(preview.source, preview.box.topLeft());
+    FloatingLayerRenderer renderer;
+    ASSERT_TRUE(renderer.initialize()) << renderer.log().toStdString();
+    renderer.load(&preview, preview);
+    const QRectF box(preview.box);
+    transform::Warp cylinder = transform::Warp::over(preview.box, transform::Quad::of(box), 0.0, 3);
+    for (int j = 0; j <= 3; ++j) {
+        cylinder.at(1, j) += QPointF(-12, -10 + 4.0 * j);
+        cylinder.at(2, j) += QPointF(12, -10 + 4.0 * j);
+    }
+    transform::Warp curve = transform::Warp::over(preview.box, transform::Quad::of(box), 0.0, 4);
+    for (int j = 0; j <= 4; ++j)
+        for (int i = 0; i <= 4; ++i)
+            curve.at(i, j) += QPointF(0, (i == 1 ? -25 : i == 3 ? 25 : 0));
+    const struct {
+        const char* name;
+        const transform::Warp& warp;
+        int zoom;
+    } cases[] = {{"cylinder", cylinder, 1}, {"S-curve", curve, 1}, {"S-curve at 300 %", curve, 3}};
+    for (const transform::Interpolation q :
+         {transform::Interpolation::Nearest, transform::Interpolation::Bilinear, transform::Interpolation::Bicubic,
+          transform::Interpolation::Lanczos2, transform::Interpolation::Lanczos3})
+        for (const auto& k : cases) {
+            const QImage gpu =
+                drawnBy(gl.f(), canvas, k.zoom, [&](const QMatrix4x4& docToClip) { renderer.drawFloating(docToClip, k.warp, q); });
+            const QImage cpu = transform::resample(layer, preview.box, k.warp, q)
+                                   .toImage(QRect(QPoint(0, 0), canvas))
+                                   .convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+            const Difference d = difference(gpu, cpu, k.zoom);
+            if (q == transform::Interpolation::Nearest) {
+                EXPECT_LE(d.mean, kWarpNearestMeanLevels) << k.name;
+                continue;
+            }
+            const bool linear = q == transform::Interpolation::Bilinear;
+            EXPECT_LE(d.most, linear ? kWarpLinearLevels : kWarpKernelLevels) << int(q) << " " << k.name;
+            EXPECT_LE(d.mean, linear ? kWarpLinearMeanLevels : kWarpKernelMeanLevels) << int(q) << " " << k.name;
+        }
+    renderer.release();
+}
+
+// A warp folded over draws without trouble on the GPU.
+TEST(FloatingTextures, FoldedWarpDraws) {
+    Gl gl;
+    if (!gl.ok)
+        GTEST_SKIP() << "no OpenGL on this platform";
+    const QSize canvas(320, 260);
+    FloatingPreview preview;
+    preview.below = QImage(canvas, QImage::Format_RGBA8888_Premultiplied);
+    preview.below.fill(Qt::transparent);
+    preview.box = preview.sourceRect = QRect(60, 50, 120, 90);
+    preview.source = shadedAndHard(preview.box.size());
+    FloatingLayerRenderer renderer;
+    ASSERT_TRUE(renderer.initialize()) << renderer.log().toStdString();
+    renderer.load(&preview, preview);
+    transform::Warp folded = transform::Warp::over(preview.box, transform::Quad::of(QRectF(preview.box)), 0.0, 3);
+    folded.at(1, 1) += QPointF(120, 50);
+    const QImage img =
+        drawnBy(gl.f(), canvas, 1, [&](const QMatrix4x4& m) { renderer.drawFloating(m, folded, transform::Interpolation::Bicubic); });
+    EXPECT_NE(img.pixel(100, 80), 0u);
     renderer.release();
 }

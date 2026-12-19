@@ -13,6 +13,15 @@
 // one at a time or a cell's four together, to wrap a picture round a cylinder or along a curve.
 namespace doodlebold::transform {
 
+// The cardinal spline's tension τ (WarpSurface): a point's slope is τ times the step from the point before it to the point after.
+// ½ makes it Catmull-Rom's, the one value for which evenly spaced points give a straight line at an even pace, so a fresh grid is
+// the box itself; others bow a straight row of points (less) or overshoot (more). The GPU preview's shader takes it too.
+inline constexpr double kWarpTension = 0.5;
+// Newton's method's steps from a mesh piece's estimate of a pixel's place to the surface's own (resample, and the GPU preview's
+// shader): each roughly squares the error, so from the estimate's fraction of a pixel two leave a small fraction of one
+// (Warp.PixelsReadOnTheSurface: 0.01 px against 0.11 px from the pieces alone).
+inline constexpr int kWarpNewtonSteps = 2;
+
 struct Warp {
     // Cells along each side: from 1 (the four corners alone, a bilinear box) to 10; 3 unless chosen. More cells bend more finely
     // but take more points to shape; past 10 the points' handles crowd a box of ordinary size on the screen.
@@ -78,7 +87,8 @@ std::function<QPointF(const QPointF&)> pointLanding(const QRect& sourceRect, con
 
 // The warp's counterparts of resample, resampleCarried, landingBounds and landingOf for a quad (Resample.h), which behave as they
 // do there. Each destination pixel reads the place the surface takes it from, found in the piece of a fine mesh it lies in and
-// refined on the surface by Newton's method, so straight lines in the picture bend smoothly, not in facets. Where pieces overlap
+// refined on the surface by Newton's method, so straight lines in the picture bend smoothly, not in facets, and the outline is the
+// surface's own curve, not the pieces' straight sides. Where pieces overlap
 // (a fold, or a warp whose surface crosses itself) the piece later in the grid, by rows from the top, lies on top. Where the
 // surface folds back over itself, the result is clipped to the warped outline (by the nonzero winding rule, so a region the
 // outline wraps twice stays) and has no soft edge past it, as a quad that isn't convex has none.
@@ -89,4 +99,11 @@ QRect landingBounds(const QRect& sourceRect, const Warp& warp, Interpolation int
 SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Warp& warp, Interpolation interpolation,
                         const std::vector<TileCoord>& tiles);
 
+// The pieces resample lays for the warp, as the GPU preview draws them: two triangles each, every corner its place and its (u, v)
+// in the unit square, the ring past the outline first, the pieces at most about `mostSpan` destination pixels across.
+struct WarpTriangles {
+    std::vector<std::array<float, 4>> corners;  // x, y, u, v
+    double piece = 0.0;                         // a piece's side in the unit square, inside the ring
+};
+WarpTriangles warpTriangles(const QRect& sourceRect, const Warp& warp, Interpolation interpolation, double mostSpan);
 }

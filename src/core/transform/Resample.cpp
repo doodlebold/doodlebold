@@ -1203,23 +1203,19 @@ SelectionMask scaleCanvas(const SelectionMask& src, const QSize& target, ScaleFi
 namespace {
 
 // The warp's pieces are at most this many destination pixels across when the resampler inverts its surface. A pixel's place is
-// refined on the surface itself, so the pieces only find where to start and which pixels the warp covers; where the outline turns
-// through a right angle over 64 pixels, a piece's straight side strays from it by L² / 8R = 8² / (8 × 41) ≈ a fifth of a pixel. 16
-// strayed four times as far; 4 took a third longer to warp a 3000 px layer.
+// refined on the surface itself, so the pieces only find where to start, and reach past the curved outline where it bows out
+// beyond a piece's straight side, by L² / 8R: under the ring's pixel even at the tight bends of an S-curve drawn with the points
+// 30 px apart (R ≈ 9 px, 0.9 px). 16 strayed four times as far; 4 took a third longer to warp a 3000 px layer.
 constexpr double kPieceSpan = 8.0;
 // A pixel's centre on the side two pieces share may fall a rounding error outside both: this much past a piece's own square still
 // counts as in it, and the later piece takes the pixel, as wherever pieces overlap.
 constexpr double kPieceSlack = 1e-9;
-// Newton's method's steps from a piece's estimate of a pixel's place to the surface's own: each roughly squares the error, so from
-// the estimate's fraction of a pixel two leave a small fraction of one (Warp.PixelsReadOnTheSurface).
-constexpr int kNewtonSteps = 2;
 
 // One piece of the warp's mesh: where its corners land, and the part of the unit square it covers, (u, v) = from + (s · size.x,
 // t · size.y) for (s, t) in its own square.
 struct Piece {
     Quad quad;
     QPointF from, size;
-    bool ring;  // past the box's edge: the smooth qualities' soft edge, carried on by the surface's slope there
 };
 
 struct Side {
@@ -1256,36 +1252,38 @@ bool foldsOver(const WarpMesh& mesh) {
 struct WarpPieces {
     WarpSurface surface;
     QRect box;
-    std::vector<Piece> pieces;  // the soft edge's first, then the mesh's by rows: a later piece lies on top
+    std::vector<Piece> pieces;  // the ring's first, then the mesh's by rows: a later piece lies on top
     bool folds = false;
     std::vector<Side> outline;  // the warped outline's sides, which a folded warp is clipped to
     QRect bounds;               // round every piece, and a pixel more for the half pixel to a pixel's centre
+    double piece = 0.0;         // a mesh piece's side in the unit square
 
-    WarpPieces(const Warp& warp, const QRect& b, Interpolation quality) : surface(warp), box(b) {
-        const WarpMesh mesh = WarpMesh::of(surface, kPieceSpan);
+    WarpPieces(const Warp& warp, const QRect& b, Interpolation quality, double span = kPieceSpan) : surface(warp), box(b) {
+        const WarpMesh mesh = WarpMesh::of(surface, span);
         folds = foldsOver(mesh);
         const QPolygonF edge = mesh.outline();
         for (qsizetype i = 0; i < edge.size(); ++i)
             outline.push_back({edge[i], edge[(i + 1) % edge.size()]});
-        if (quality != Interpolation::Nearest && !folds)
-            addRing(mesh, filterOf(quality).radius);
+        if (!folds)
+            addRing(mesh, quality == Interpolation::Nearest ? 0.0 : filterOf(quality).radius);
         const int across = mesh.across;
-        const double piece = 1.0 / across;
+        piece = 1.0 / across;
         for (int j = 0; j < across; ++j)
             for (int i = 0; i < across; ++i)
                 pieces.push_back({{{mesh.at(i, j), mesh.at(i + 1, j), mesh.at(i + 1, j + 1), mesh.at(i, j + 1)}},
                                   QPointF(i * piece, j * piece),
-                                  QPointF(piece, piece),
-                                  false});
+                                  QPointF(piece, piece)});
         QRectF all;
         for (const Piece& p : pieces)
             all |= QPolygonF({p.quad.corner[0], p.quad.corner[1], p.quad.corner[2], p.quad.corner[3]}).boundingRect();
         bounds = all.toAlignedRect().adjusted(-1, -1, 1, 1);
     }
 
-    // A band of pieces round the outline, as wide as the kernel reaches past the box at its widest along the edge, carried out by
-    // the surface's slopes there, so that the pixels just past the outline weigh what lies inside it and the edge fades as a
-    // quad's does. At a corner, a piece reaching both ways.
+    // A ring of pieces round the outline, as wide as the kernel reaches past the box at its widest along the edge and a source pixel
+    // more (Nearest: that pixel alone), carried out by the surface's slopes there. Its pixels' places are refined on the surface
+    // too: those the curved outline takes in, where it bows out past the pieces' straight sides, read as inside it; the rest read
+    // past the box's edge, so the smooth qualities' edge fades over the kernel's reach as a quad's does, and Nearest leaves them.
+    // At a corner, a piece reaching both ways.
     void addRing(const WarpMesh& mesh, double radius) {
         const int across = mesh.across;
         const double w = box.width(), h = box.height(), piece = 1.0 / across;
@@ -1311,7 +1309,7 @@ struct WarpPieces {
         const double reach = radius * widen + 1.0;  // in source pixels, and the half pixel to a pixel's centre each way
         const double ru = reach / w, rv = reach / h;
         const auto add = [&](const QPointF& tl, const QPointF& tr, const QPointF& br, const QPointF& bl, const QPointF& from,
-                             const QPointF& size) { pieces.push_back({{{tl, tr, br, bl}}, from, size, true}); };
+                             const QPointF& size) { pieces.push_back({{{tl, tr, br, bl}}, from, size}); };
         for (int k = 0; k < across; ++k) {
             const auto ks = static_cast<std::size_t>(k), next = ks + 1;
             const QPointF t0 = mesh.at(k, 0), t1 = mesh.at(k + 1, 0), b0 = mesh.at(k, across), b1 = mesh.at(k + 1, across);
@@ -1349,6 +1347,7 @@ bool wound(const std::vector<const Side*>& sides, double x, double y) {
 struct Place {
     double u = 0.0, v = 0.0;
     int piece = -1;
+    bool inside() const { return u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0; }
 };
 
 // The pieces over each destination tile they reach, in their order, and how each pixel of a tile finds its place.
@@ -1423,7 +1422,7 @@ struct WarpPlaces {
         }
         for (int y = part.top(); y <= part.bottom(); ++y)
             for (int x = part.left(); x <= part.right(); ++x)
-                if (Place& p = places[index(tx, ty, x, y)]; p.piece >= 0 && !warp.pieces[static_cast<std::size_t>(p.piece)].ring)
+                if (Place& p = places[index(tx, ty, x, y)]; p.piece >= 0)
                     refine(warp.pieces[static_cast<std::size_t>(p.piece)], x + 0.5, y + 0.5, p);
     }
 
@@ -1436,7 +1435,7 @@ struct WarpPlaces {
     // estimate.
     void refine(const Piece& piece, double x, double y, Place& p) const {
         double u = p.u, v = p.v;
-        for (int k = 0; k < kNewtonSteps; ++k) {
+        for (int k = 0; k < kWarpNewtonSteps; ++k) {
             QPointF at, su, sv;
             warp.surface.at(u, v, at, su, sv);
             const double det = cross(su, sv);
@@ -1488,6 +1487,8 @@ void warpPlane(const Source& source, const WarpPieces& warp, const QRect& limit,
                         continue;
                     std::uint16_t* out = values + at * N;
                     if (quality == Interpolation::Nearest) {
+                        if (!p.inside())
+                            continue;  // in the ring, or between a piece's side and the outline curving in from it
                         const int sx = std::clamp(box.left() + int(std::floor(p.u * w)), box.left(), box.right());
                         const int sy = std::clamp(box.top() + int(std::floor(p.v * h)), box.top(), box.bottom());
                         if (!source.contains(sx, sy))
@@ -1543,6 +1544,23 @@ SelectionMask resampleCarried(const SelectionMask& src, const QRect& sourceRect,
     return warpMask(src, sourceRect, warp, interpolation, Edge::Holds);
 }
 
+WarpTriangles warpTriangles(const QRect& sourceRect, const Warp& warp, Interpolation interpolation, double mostSpan) {
+    const WarpPieces pieces(warp, sourceRect, interpolation, mostSpan);
+    WarpTriangles out;
+    out.piece = pieces.piece;
+    out.corners.reserve(pieces.pieces.size() * 6);
+    for (const Piece& p : pieces.pieces) {
+        const std::array<QPointF, 4> at{p.from, p.from + QPointF(p.size.x(), 0), p.from + p.size, p.from + QPointF(0, p.size.y())};
+        const auto corner = [&](std::size_t i) {
+            return std::array<float, 4>{float(p.quad.corner[i].x()), float(p.quad.corner[i].y()), float(at[i].x()), float(at[i].y())};
+        };
+        constexpr std::array<std::size_t, 6> kTwoTriangles{0, 1, 2, 0, 2, 3};
+        for (const std::size_t i : kTwoTriangles)
+            out.corners.push_back(corner(i));
+    }
+    return out;
+}
+
 QRect landingBounds(const QRect& sourceRect, const Warp& warp, Interpolation interpolation) {
     if (sourceRect.isEmpty())
         return {};
@@ -1569,7 +1587,7 @@ SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Warp&
         for (int y = part.top(); y <= part.bottom(); ++y)
             for (int x = part.left(); x <= part.right(); ++x) {
                 const Place& p = found[WarpPlaces::index(c.x, c.y, x, y)];
-                if (p.piece < 0)
+                if (p.piece < 0 || (interpolation == Interpolation::Nearest && !p.inside()))
                     continue;
                 if (interpolation != Interpolation::Nearest) {
                     // As resampleCarried: a pixel whose kernel weighs the box's pixels at more than nothing.
