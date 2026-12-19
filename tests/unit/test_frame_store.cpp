@@ -1830,3 +1830,31 @@ TEST_F(FrameStoreTest, CopiedFramesAreCroppedToo) {
     EXPECT_TRUE(sameFrame(*past->read(), asSaved[kPastFrame]));
     EXPECT_FALSE(past->damaged());
 }
+
+// An animation saved, opened again with its frames away from the playhead left in the file, its playhead's frame painted, and then
+// saved over its own file and under another name (Save As): every frame reads as it was, in the canvas and in both files.
+TEST_F(FrameStoreTest, SaveOverThenAsKeepsFrames) {
+    Document original(kCanvas, Qt::white);
+    pictureAnimation(original, kFrames, m_stack);
+    const QString path = m_root.filePath(QStringLiteral("walk.doodle"));
+    const QString other = m_root.filePath(QStringLiteral("walk copy.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(original.content(), path));
+    auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded);
+    Document doc(std::move(loaded.value().content));
+    ASSERT_FALSE(frameHandle(doc, kFrames - 1)->inMemory());  // never looked at
+    paint(doc, QRect(0, 0, 10, 10), Qt::red);
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), other));
+    for (int f = 1; f < kFrames; ++f) {
+        EXPECT_TRUE(sameTiles(framePixels(doc.content(), f), framePixels(original.content(), f))) << f;
+        EXPECT_FALSE(frameHandle(doc, f)->damaged()) << f;
+    }
+    for (const QString& file : {path, other}) {
+        const auto back = io::loadFile(file);
+        ASSERT_TRUE(back) << qPrintable(file);
+        doodlebold::testing::expectSameContent(doc.content(), back.value().content);  // the playhead's frame, painted
+        for (int f = 1; f < kFrames; ++f)
+            EXPECT_TRUE(sameTiles(framePixels(back.value().content, f), framePixels(original.content(), f))) << qPrintable(file) << f;
+    }
+}
