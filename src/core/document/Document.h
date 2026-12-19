@@ -346,9 +346,16 @@ public:
     EditResult<ClipboardImage> copy(LayerId id) const;
     EditResult<ClipboardImage> copyBounds(LayerId id) const;
     EditResult<ClipboardImage> cut(LayerId id);
+    // Copy with several layers chosen in the Layers panel: each layer, and each folder with everything in it, in its order, with
+    // its properties and mask, its pixels where the selection covers them (layer_ops::topMost, clipboard::copyLayer). The picture
+    // other programs get is the one they make together over transparency. NoChange when none holds pixels there.
+    EditResult<ClipboardImage> copyLayers(const std::vector<LayerId>& ids) const;
     // Pastes as a new layer above the current one, at the picture's own position; it becomes current. Paste deselects;
-    // `keepSelection` is "Paste without Deselecting".
+    // `keepSelection` is "Paste without Deselecting". Copied layers are put back as pasteLayers puts them; the top one is returned.
     EditResult<LayerId> paste(const ClipboardImage& picture, bool keepSelection = false);
+    // The copied layers put back above the current one, in their order, as one undo step (layer_ops::pasteLayers); their ids,
+    // bottom to top. A picture without layers is pasted as one plain layer, as paste does.
+    EditResult<std::vector<LayerId>> pasteLayers(const ClipboardImage& picture, bool keepSelection = false);
 
     EditResult<TiledImage*> paintTarget(LayerId id);
     // While a stroke runs, structural edits and undo/redo are refused (they would replace the tree being painted).

@@ -159,6 +159,7 @@ void MainWindow::buildMenus() {
     menu::build(menuBar(), this, binder);
     watchLayerMenu();
     m_layers->setRowCommands({command(QStringLiteral("layer.copyMask")), command(QStringLiteral("layer.pasteMask"))});
+    connect(m_layers, &LayerPanel::chosenLayersChanged, this, &MainWindow::updateCommandStates);
 
     for (QAction* top : menuBar()->actions())
         if (top->objectName() == QLatin1String("View"))
@@ -181,7 +182,8 @@ bool MainWindow::isEnabled(Enable e) const {
     case Enable::CanRedo: return d && d->undoStack()->canRedo();
     case Enable::Paste: return d && (m_clip.has_value() || m_clipboardHasImage);
     case Enable::SelectionOrFrames: return d && (d->selection().has_value() || framesChosenInTimeline());
-    case Enable::Copy: return d && (d->selection().has_value() || framesChosenInTimeline() || d->maskTarget());
+    case Enable::Copy:  // several layers chosen copy whole without a selection (MainWindow::copyOrCut)
+        return d && (d->selection().has_value() || framesChosenInTimeline() || d->maskTarget() || m_layers->selectedLayers().size() > 1);
     case Enable::PasteOrFrames: return d && (m_clip.has_value() || m_clipboardHasImage || m_clipboardHasMask || framesChosenInTimeline());
     case Enable::Clipboard: return m_clip.has_value() || m_clipboardHasImage;
     case Enable::SeveralLayers: return d && d->frameLayerCount() > 1;

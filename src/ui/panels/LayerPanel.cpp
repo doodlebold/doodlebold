@@ -1197,6 +1197,7 @@ void LayerPanel::onTreeRowsSelected() {
         m_selected.clear();
         selectCurrent(false);
         syncControls();
+        emit chosenLayersChanged();
         return;
     }
     m_selected.clear();
@@ -1209,6 +1210,14 @@ void LayerPanel::onTreeRowsSelected() {
     else if (std::ranges::find(m_selected, m_doc->currentLayerId()) == m_selected.end())
         m_doc->setCurrentLayer(m_selected.back());
     syncControls();
+    emit chosenLayersChanged();
+}
+
+void LayerPanel::selectLayers(const std::vector<LayerId>& ids) {
+    m_selected = ids;
+    selectCurrent(true);
+    syncControls();
+    emit chosenLayersChanged();
 }
 
 void LayerPanel::syncControls() {
@@ -1285,6 +1294,7 @@ void LayerPanel::selectCurrent(bool reveal) {
     const LayerId currentId = m_doc->currentLayerId();
     const QModelIndex index = m_model->indexOf(currentId);
     const bool wasSyncing = std::exchange(m_syncing, true);
+    const std::vector<LayerId> chosenBefore = m_selected;
     // The selection outlives edits and model resets as long as the current layer stays in it; another current layer ends it.
     std::erase_if(m_selected, [this](LayerId id) { return !m_doc->layer(id); });
     if (std::ranges::find(m_selected, currentId) == m_selected.end())
@@ -1312,6 +1322,8 @@ void LayerPanel::selectCurrent(bool reveal) {
             m_view->scrollTo(index);
     }
     m_syncing = wasSyncing;
+    if (m_selected != chosenBefore)
+        emit chosenLayersChanged();
 }
 
 // A model reset forgets the view's expansion; folders keep what the user last chose, and start as the file says.

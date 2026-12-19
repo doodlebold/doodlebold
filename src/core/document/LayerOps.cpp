@@ -205,6 +205,12 @@ void collectTopMost(const LayerNode& folder, const std::vector<LayerId>& ids, st
 
 }
 
+std::vector<LayerId> topMost(const LayerStack& layers, const std::vector<LayerId>& ids) {
+    std::vector<LayerId> parts;
+    collectTopMost(layers.root(), ids, parts);
+    return parts;
+}
+
 EditResult<> removeLayers(DocumentState& s, const std::vector<LayerId>& ids) {
     std::vector<LayerId> parts;
     collectTopMost(s.layers.root(), ids, parts);
@@ -336,6 +342,28 @@ EditResult<> transferDown(DocumentState& s, LayerId id) {
     s.layers.find(id)->pixels.clear();  // its mask (if any) stays with it
     s.current = id;
     return {};
+}
+
+EditResult<std::vector<LayerId>> pasteLayers(DocumentState& s, const std::vector<LayerNode>& layers, const QSize& canvas) {
+    using R = EditResult<std::vector<LayerId>>;
+    if (layers.empty())
+        return R::failure(EditError::NoChange);
+    DocumentState copied;
+    copied.layers.setSize(canvas);
+    copied.layers.root().children = layers;
+    if (canvas != s.layers.size())
+        (void)resizeCanvas(copied, s.layers.size(), QPoint(0, 0));
+    const auto [parent, index] = slotAboveCurrent(s);
+    std::vector<LayerId> ids;
+    for (LayerNode& node : copied.layers.root().children) {
+        if (!s.layers.hasRoomForFolders(parent, LayerStack::folderLevels(node)))
+            return R::failure(EditError::FoldersTooDeep);
+        reassignIds(s.layers, node);
+        ids.push_back(s.layers.insert(std::move(node), parent, index + static_cast<int>(ids.size())));
+    }
+    s.current = ids.back();
+    s.maskTarget = false;
+    return ids;
 }
 
 EditResult<LayerId> mergeVisible(DocumentState& s) {

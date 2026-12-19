@@ -32,6 +32,7 @@
 
 #include <functional>
 #include <memory>
+#include <vector>
 
 using namespace doodlebold;
 using H = TransformSession::Handle;
@@ -603,4 +604,80 @@ TEST_F(SelectionMenuTest, RowMenuChoosesRowFirst) {
     EXPECT_EQ(menu->actions(), (QList<QAction*>{action("layer.copyMask"), action("layer.pasteMask")}));
     EXPECT_TRUE(action("layer.copyMask")->isEnabled()) << "the row's layer has a mask";
     menu->close();
+}
+
+namespace {
+
+// Selects the layers' rows in the Layers panel, as Ctrl+clicks do; the last one becomes current.
+void selectLayerRows(MainWindow& window, std::initializer_list<LayerId> ids) {
+    auto* view = window.findChild<QTreeView*>(QStringLiteral("layerTree"));
+    auto* model = window.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    QItemSelectionModel::SelectionFlags flags = QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows;
+    for (const LayerId id : ids) {
+        view->selectionModel()->setCurrentIndex(model->indexOf(id), flags);
+        flags = QItemSelectionModel::Select | QItemSelectionModel::Rows;
+    }
+}
+
+}
+
+// With several layers chosen in the Layers panel, Copy takes all of them and Paste puts them back above the current layer, in
+// their order, as one step, chosen. Other programs get the picture they make together.
+TEST_F(SelectionMenuTest, CopiesAllChosenLayers) {
+    const LayerId low = doc()->currentLayerId();
+    paint(QRect(100, 60, 40, 40), Qt::red);
+    const LayerId high = doc()->addLayer().value();
+    paint(QRect(120, 60, 40, 40), Qt::blue);
+    select(QRect(100, 60, 80, 40));
+    selectLayerRows(*window, {low, high});
+    trigger("edit.copy");
+    const QImage clip = QGuiApplication::clipboard()->image();
+    ASSERT_EQ(clip.size(), QSize(60, 40));
+    EXPECT_EQ(clip.pixelColor(5, 5), QColor(Qt::red));
+    EXPECT_EQ(clip.pixelColor(30, 5), QColor(Qt::blue)) << "the higher layer covers the lower one";
+
+    const int layers = doc()->layers().layerCount();
+    const int base = steps();
+    trigger("edit.paste");
+    EXPECT_EQ(doc()->layers().layerCount(), layers + 2);
+    EXPECT_EQ(steps(), base + 1);
+    const std::vector<LayerId> chosen = window->findChild<LayerPanel*>()->selectedLayers();
+    ASSERT_EQ(chosen.size(), 2u);
+    const LayerNode& root = doc()->layers().root();
+    ASSERT_EQ(root.children.size(), 4u);
+    EXPECT_EQ(root.children[2].pixels.contentBounds(true), QRect(100, 60, 40, 40));
+    EXPECT_EQ(root.children[3].pixels.contentBounds(true), QRect(120, 60, 40, 40));
+    EXPECT_EQ(doc()->currentLayerId(), root.children[3].props.id);
+    for (const LayerId id : chosen)
+        EXPECT_TRUE(id == root.children[2].props.id || id == root.children[3].props.id) << id.value();
+}
+
+// With several layers chosen and nothing selected, Copy is offered and takes the whole layers, hidden ones too.
+TEST_F(SelectionMenuTest, CopiesChosenLayersWhole) {
+    const LayerId low = doc()->currentLayerId();
+    paint(QRect(10, 10, 20, 20), Qt::red);
+    const LayerId high = doc()->addLayer().value();
+    paint(QRect(150, 100, 20, 20), Qt::blue);
+    ASSERT_FALSE(doc()->selection());
+    EXPECT_FALSE(action("edit.copy")->isEnabled()) << "one layer and no selection: nothing to copy";
+    selectLayerRows(*window, {low, high});
+    EXPECT_TRUE(action("edit.copy")->isEnabled());
+    trigger("edit.copy");
+    EXPECT_EQ(QGuiApplication::clipboard()->image().size(), QSize(160, 110));
+    trigger("edit.paste");
+    const LayerNode& root = doc()->layers().root();
+    ASSERT_EQ(root.children.size(), 4u);
+    EXPECT_EQ(root.children[2].pixels.contentBounds(true), QRect(10, 10, 20, 20));
+    EXPECT_EQ(root.children[3].pixels.contentBounds(true), QRect(150, 100, 20, 20));
+
+    for (const LayerId id : {low, high}) {
+        LayerProps p = doc()->layer(id)->props;
+        p.visible = false;
+        ASSERT_TRUE(doc()->setLayerProps(id, p));
+    }
+    selectLayerRows(*window, {low, high});
+    trigger("edit.copy");
+    trigger("edit.paste");
+    ASSERT_EQ(doc()->layers().root().children.size(), 6u) << "hidden layers copy too, though they make no picture";
 }

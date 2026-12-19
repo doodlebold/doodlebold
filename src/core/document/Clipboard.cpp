@@ -36,6 +36,27 @@ std::optional<ClipboardImage> copy(const TiledImage& pixels, const SelectionMask
     return ClipboardImage{std::move(image), bounds.topLeft(), std::move(onWhite)};
 }
 
+LayerNode copyLayer(const LayerNode& node, const SelectionMask* selection) {
+    LayerNode copy = node;  // shares tiles until either side is painted
+    if (!selection)
+        return copy;
+    if (copy.isFolder()) {
+        for (LayerNode& child : copy.children)
+            child = copyLayer(child, selection);
+        return copy;
+    }
+    copy.pixels = transform::liftSelection(node.pixels, *selection).part;
+    if (copy.isText()) {  // part of its text can't be kept as text
+        copy.props.kind = LayerKind::Raster;
+        copy.text.reset();
+    }
+    return copy;
+}
+
+bool holdsPixels(const LayerNode& node) {
+    return !node.pixels.isEmpty() || std::ranges::any_of(node.children, [](const LayerNode& c) { return holdsPixels(c); });
+}
+
 TiledImage toPixels(const ClipboardImage& clip, const QSize& canvas) {
     TiledImage out(canvas);
     const QImage img = clip.image.convertToFormat(QImage::Format_RGBA8888);
