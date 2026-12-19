@@ -793,6 +793,7 @@ TEST_F(FrameStoreTest, PicturesUseSmallCodec) {
     const QByteArray file = savedBytes(doc.content());
     EXPECT_EQ(versionOf(file), DoodleFormat::kEightBitVersion);
     const DocumentContent back = opened(file);
+    doodlebold::testing::expectSavesSafely(back);  // version 24
     for (int f = 1; f < 3; ++f)
         EXPECT_TRUE(sameTiles(framePixels(back, f), framePixels(doc.content(), f))) << f;
 }
@@ -1178,6 +1179,37 @@ void saveThenChange(Document& doc, LayerStack& stack, const QTemporaryDir& root,
 
 }
 
+// The file a canvas was saved to, deleted (where saved files are held open, so the frames still read) or written over while the
+// canvas is open: a recovery copy can't point into it, so it writes those frames whole, and its read-back, which opens the files a
+// copy points into by their path, passes; the copy restores every frame.
+TEST_F(FrameStoreTest, RecoveryAfterSavedFileGoes) {
+    for (const bool deleted : {true, false}) {
+        if (deleted && !DoodleFormat::kHoldsSavedFiles)
+            continue;
+        SCOPED_TRACE(deleted ? "deleted" : "written over");
+        Document doc(kCanvas, Qt::white);
+        pictureAnimation(doc, kFrames, m_stack);
+        const QString saved = m_root.filePath(deleted ? QStringLiteral("gone.doodle") : QStringLiteral("over.doodle"));
+        ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), saved));
+        if (deleted) {
+            ASSERT_TRUE(QFile::remove(saved));
+        } else {
+            const Document other(kCanvas, Qt::black);
+            ASSERT_TRUE(io::saveFile(other.content(), saved, DoodleFormat()));
+        }
+        const std::vector<FrameNodes> before = framesOf(doc);
+        const QString copy = m_root.filePath(deleted ? QStringLiteral("gone-copy.doodle") : QStringLiteral("over-copy.doodle"));
+        const auto written = DoodleFormat::writeRecoveryCopy(doc.content(), copy);
+        ASSERT_TRUE(written) << qPrintable(written.error().describe());
+        const auto loaded = DoodleFormat::loadRecoveryCopy(copy);
+        ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+        EXPECT_TRUE(loaded.value().notes.isEmpty());
+        const std::vector<AnimationFrame>& frames = loaded.value().content.state.animation.tracks.front().frames;
+        for (std::size_t f = 1; f < frames.size(); ++f)
+            EXPECT_TRUE(frames[f].layers && sameFrame(*frames[f].layers->read(), before[f])) << f;
+    }
+}
+
 // A recovery copy holds only the frames changed since the save (storage item 2): the others are references into the saved file,
 // and come back from it exactly.
 TEST_F(FrameStoreTest, RecoveryPointsIntoSave) {
@@ -1377,6 +1409,8 @@ TEST_F(FrameStoreTest, RepeatedTilesStoredOnce) {
     ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));
     const auto onDemand = io::loadFile(path);
     ASSERT_TRUE(onDemand) << qPrintable(onDemand.error().describe());
+    doodlebold::testing::expectSavesSafely(whole.value().content);  // version 25, read whole
+    doodlebold::testing::expectSavesSafely(onDemand.value().content);  // and on demand
     const std::vector<AnimationFrame>& a = whole.value().content.state.animation.tracks.front().frames;
     const std::vector<AnimationFrame>& b = onDemand.value().content.state.animation.tracks.front().frames;
     ASSERT_EQ(a.size(), before.size());

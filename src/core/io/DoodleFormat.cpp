@@ -2501,7 +2501,10 @@ std::optional<FileError> checkReadBack(const DocumentContent& content, const io:
             DocumentContent read = back.value().content;  // a copy, sharing the tiles, for a test's fault to change
             if (saveFaults().readBack)
                 saveFaults().readBack(read);
-            if (auto difference = differenceAfterReading(asWritten(content, crop), crop, read))
+            // Both sides as the writer writes them: the reader undoes some of what the writer does (a track ended at the playhead
+            // comes back ended, not with its last frame in the stack), so the canvas read back is taken through the same step
+            // before it is compared; what it can't give back the same then shows as a difference, and nothing else does.
+            if (auto difference = differenceAfterReading(asWritten(content, crop), crop, asWritten(read, false)))
                 problem = unlike(*difference);
         }
     }  // the reading's frames, and its hold on the temporary file, let go before it is renamed

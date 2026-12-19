@@ -90,6 +90,7 @@ TEST(DoodleFormat, RoundTripIsBitExact) {
     const DocumentContent original = richContent();
     const auto loaded = parse(saved(original));
     ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    expectSavesSafely(loaded.value().content);
     expectSameContent(original, loaded.value().content);
     EXPECT_TRUE(loaded.value().notes.isEmpty());
 }
@@ -130,6 +131,7 @@ TEST(DoodleFormat, LayerMasksRoundTrip) {
     QByteArray file = saved(c);
     const auto loaded = parse(file);
     ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    expectSavesSafely(loaded.value().content);
     expectSameContent(c, loaded.value().content);
 }
 
@@ -151,6 +153,7 @@ TEST(DoodleFormat, TextLayersRoundTrip) {
     QByteArray file = saved(c);
     const auto loaded = parse(file);
     ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    expectSavesSafely(loaded.value().content);
     expectSameContent(c, loaded.value().content);
     EXPECT_TRUE(loaded.value().content.state.layers.root().children.back().isText());
 }
@@ -205,6 +208,7 @@ TEST(DoodleFormat, EdgeSelectionRoundTrips) {
     ASSERT_TRUE(doc.selectionFromLayer(doc.currentLayerId()).ok());
     const auto reopened = parse(saved(doc.content()));
     ASSERT_TRUE(reopened.ok());
+    expectSavesSafely(reopened.value().content);
     const auto& selection = reopened.value().content.state.selection;
     ASSERT_TRUE(selection);
     EXPECT_EQ(selection->bounds(true), QRect(0, 0, 50, 100));
@@ -266,6 +270,7 @@ TEST(DoodleFormat, OtherVersionsRefused) {
     const QByteArray good = saved(richContent());
     EXPECT_EQ(quint8(good[8]), DoodleFormat::kVersion);
     EXPECT_TRUE(parse(good).ok());
+    expectSavesSafely(parse(good).value().content);  // version 10
     QTemporaryDir dir;
     // earlier builds' 1 … 9, 11 (a canvas with frames), and 28, past the newest (27, kSplitTilesVersion)
     for (const int version : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 19, 28}) {
@@ -512,6 +517,7 @@ TEST(DoodleFormat, LayerPaperRoundTrips) {
     QByteArray file = saved(c);
     const auto loaded = parse(file);
     ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    expectSavesSafely(loaded.value().content);
     expectSameContent(c, loaded.value().content);
     EXPECT_EQ(firstRasterOf(loaded.value().content)->props.paper, a->props.paper);
 
@@ -639,6 +645,7 @@ TEST(DoodleFormat, OffCanvasMaskRoundTrips) {
     EXPECT_EQ(quint8(file[8]), DoodleFormat::kOffCanvasMaskVersion);
     const auto loaded = parse(file);
     ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    expectSavesSafely(loaded.value().content);
     const SelectionMask& mask = *firstRaster(loaded.value().content.state.layers).mask;
     EXPECT_TRUE(mask.keepsOffCanvas());
     EXPECT_EQ(mask, *firstRaster(c.state.layers).mask);

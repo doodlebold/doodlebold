@@ -1,3 +1,4 @@
+#include "IoTestSupport.h"
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
 #include "core/document/TransformSession.h"
@@ -320,6 +321,7 @@ TEST(LayerMasks, FolderMasksRoundTrip) {
     in.open(QIODevice::ReadOnly);
     const auto loaded = DoodleFormat().read(in);
     ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     const LayerStack& layers = loaded.value().content.state.layers;
     const LayerNode* f = layers.find(folder);
     ASSERT_TRUE(f && f->mask);
@@ -889,8 +891,8 @@ void expectRoundTripsExact(bool maskTarget) {
     for (const bool landing : {false, true})
         for (const bool reopen : {false, true})
             for (const QPoint step : kEdgeSteps) {
-                SCOPED_TRACE(testing::Message() << (maskTarget ? "mask" : "layer") << " moved by " << step.x() << "," << step.y()
-                                                << (reopen ? ", saved and opened between" : "") << (landing ? ", landing tiles" : ""));
+                SCOPED_TRACE(::testing::Message() << (maskTarget ? "mask" : "layer") << " moved by " << step.x() << "," << step.y()
+                                                  << (reopen ? ", saved and opened between" : "") << (landing ? ", landing tiles" : ""));
                 const bool was = transform::visitOnlyLandingTiles().exchange(landing);
                 auto doc = squareShown();
                 doc->setMaskTarget(maskTarget);
@@ -1133,7 +1135,7 @@ TEST(LayerMasks, BakeRebuildsOnlyEdgeTiles) {
 // The Move tool's session previews a linked mask carried past the canvas and back as the commit leaves it.
 TEST(LayerMasks, LinkedPreviewMatchesCommit) {
     for (const QPoint step : {QPoint(60, 0), QPoint(-60, 0), QPoint(0, 40)}) {
-        SCOPED_TRACE(testing::Message() << step.x() << "," << step.y());
+        SCOPED_TRACE(::testing::Message() << step.x() << "," << step.y());
         auto doc = squareShown();
         doc->setMaskTarget(false);
         for (const QPoint move : {step, -step}) {

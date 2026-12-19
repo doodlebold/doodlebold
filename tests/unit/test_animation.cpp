@@ -487,6 +487,7 @@ TEST(AnimationFile, FramesAndSoundsSurviveSaving) {
     EXPECT_EQ(quint8(bytes[8]), DoodleFormat::kAnimationVersion);
     auto loaded = parse(bytes);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     const Animation& a = back.animation();
     ASSERT_EQ(back.frameCount(), 2);
@@ -794,6 +795,7 @@ TEST(AnimationFile, EndedTrackRoundTrips) {
     ASSERT_TRUE(animation_ops::hasEndedTracks(doc.state()));
     auto loaded = parse(saved(doc.content()));
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     EXPECT_EQ(back.beat(), 2);
     EXPECT_EQ(back.displayImage().pixel(20, 20), QColor(Qt::white).rgba());  // Track 1 ended
@@ -915,6 +917,7 @@ TEST(AnimationFile, TracksRoundTrip) {
     EXPECT_EQ(quint8(bytes[8]), DoodleFormat::kAnimationVersion);
     auto loaded = parse(bytes);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     const Animation& a = back.animation();
     ASSERT_EQ(a.trackCount(), 3);
@@ -964,6 +967,7 @@ TEST(AnimationFile, TracksRoundTrip) {
     }
     auto old = parse(out.data());
     ASSERT_TRUE(old) << old.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(old.value().content);  // version 20
     Document opened(old.value().content);
     ASSERT_EQ(opened.animation().trackCount(), 1);
     EXPECT_EQ(opened.frameCount(), 2);
@@ -1028,6 +1032,7 @@ TEST(AnimationFile, V21SoundLaneOpens) {
     });
     auto loaded = parse(old);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     const Animation& a = back.animation();
     ASSERT_EQ(a.trackCount(), 2);
@@ -1125,6 +1130,7 @@ TEST(AnimationFile, OldVideoTrackOpensDrawn) {
     ASSERT_TRUE(doc.addTrack());
     auto loaded = parse(olderVideoFile(doc, false));
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     const DocumentContent& content = loaded.value().content;
     ASSERT_TRUE(content.olderVideo);
     EXPECT_EQ(content.olderVideo->video.path, QStringLiteral("/videos/walk.mp4"));
@@ -1209,6 +1215,7 @@ TEST(Animation, VolumeAndFoldsAreSaved) {
 
     auto loaded = parse(saved(doc.content()));
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     EXPECT_EQ(back.animation().tracks[static_cast<std::size_t>(sound)].volume, 40);
     EXPECT_EQ(back.animation().view.collapsed, view.collapsed);
@@ -1284,6 +1291,7 @@ TEST(AnimationFile, TweenFileOpens) {
     });
     auto loaded = parse(withKeys);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     EXPECT_EQ(back.frameCount(), 2);
 }
@@ -1439,6 +1447,7 @@ TEST(AnimationFile, AVersion22CanvasWideSharedListOpens) {
     });
     auto loaded = parse(old);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     // It joins the track of the layer under it, so the picture stays as it was.
     EXPECT_EQ(back.animation().trackOfLayer(sky), 0);
@@ -1462,6 +1471,7 @@ TEST(AnimationFile, V23SharedLayersOpen) {
     });
     auto loaded = parse(shown);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     EXPECT_EQ(ownIds(back, 0, 0), (std::vector<LayerId>{first[0], sky}));
     EXPECT_EQ(back.projection().pixel(28, 28), QColor(Qt::cyan).rgba());
@@ -1485,6 +1495,7 @@ TEST(AnimationFile, V23SharedLayersOpen) {
     });
     auto held = parse(hidden);
     ASSERT_TRUE(held) << held.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(held.value().content);
     Document again(held.value().content);
     ASSERT_TRUE(again.setTrackHidden(0, false));
     std::vector<LayerId> expected = second;
@@ -1648,6 +1659,7 @@ TEST(AnimationFile, HoldAlwaysSurvivesSaving) {
     EXPECT_TRUE(written.value(QStringLiteral("holdAlways")).toBool());
     auto loaded = parse(bytes);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     EXPECT_TRUE(frameOf(back, 1, 0).holdAlways);
     EXPECT_EQ(frameOf(back, 1, 0).hold, end);
