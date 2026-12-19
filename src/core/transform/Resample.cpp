@@ -1222,6 +1222,16 @@ struct Side {
     QPointF a, b;
 };
 
+// The box round a piece's corners, without a polygon's allocation: the mesh has a quarter of a million pieces at most.
+QRectF boundsOf(const Quad& q) {
+    double x0 = q.corner[0].x(), x1 = x0, y0 = q.corner[0].y(), y1 = y0;
+    for (const QPointF& c : q.corner) {
+        x0 = std::min(x0, c.x()), x1 = std::max(x1, c.x());
+        y0 = std::min(y0, c.y()), y1 = std::max(y1, c.y());
+    }
+    return QRectF(QPointF(x0, y0), QPointF(x1, y1));
+}
+
 // How far the place read moves in the source, in source pixels along each of its axes, per destination pixel, where the surface's
 // slopes are alongU and alongV: as QuadMap::sourceStep.
 QPointF stepOf(const QPointF& alongU, const QPointF& alongV, double w, double h) {
@@ -1268,6 +1278,7 @@ struct WarpPieces {
             addRing(mesh, quality == Interpolation::Nearest ? 0.0 : filterOf(quality).radius);
         const int across = mesh.across;
         piece = 1.0 / across;
+        pieces.reserve(pieces.size() + static_cast<std::size_t>(across) * across);
         for (int j = 0; j < across; ++j)
             for (int i = 0; i < across; ++i)
                 pieces.push_back({{{mesh.at(i, j), mesh.at(i + 1, j), mesh.at(i + 1, j + 1), mesh.at(i, j + 1)}},
@@ -1275,7 +1286,7 @@ struct WarpPieces {
                                   QPointF(piece, piece)});
         QRectF all;
         for (const Piece& p : pieces)
-            all |= QPolygonF({p.quad.corner[0], p.quad.corner[1], p.quad.corner[2], p.quad.corner[3]}).boundingRect();
+            all |= boundsOf(p.quad);
         bounds = all.toAlignedRect().adjusted(-1, -1, 1, 1);
     }
 
@@ -1365,7 +1376,7 @@ struct WarpPlaces {
         over.resize(static_cast<std::size_t>(tilesAcross) * (floorDiv(landing.bottom(), kTile) - ty0 + 1));
         for (std::size_t i = 0; i < warp.pieces.size(); ++i) {
             const Quad& q = warp.pieces[i].quad;
-            const QRect r = QPolygonF({q.corner[0], q.corner[1], q.corner[2], q.corner[3]}).boundingRect().toAlignedRect() & landing;
+            const QRect r = boundsOf(q).toAlignedRect() & landing;
             if (r.isEmpty())
                 continue;
             for (int ty = floorDiv(r.top(), kTile); ty <= floorDiv(r.bottom(), kTile); ++ty)
@@ -1406,10 +1417,7 @@ struct WarpPlaces {
         for (const int i : list) {
             const Piece& piece = warp.pieces[static_cast<std::size_t>(i)];
             const QuadMap map(piece.quad, 0.0);
-            const QRect r = QPolygonF({piece.quad.corner[0], piece.quad.corner[1], piece.quad.corner[2], piece.quad.corner[3]})
-                                .boundingRect()
-                                .toAlignedRect() &
-                            part;
+            const QRect r = boundsOf(piece.quad).toAlignedRect() & part;
             for (int y = r.top(); y <= r.bottom(); ++y)
                 for (int x = r.left(); x <= r.right(); ++x) {
                     const std::size_t at = index(tx, ty, x, y);
