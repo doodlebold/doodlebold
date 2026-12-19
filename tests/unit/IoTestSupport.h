@@ -34,10 +34,14 @@ struct SplitTileCodecs {
 // then kept). Neither may refuse a canvas the reader itself made: a field the reader normalises, moves from an older layout or
 // fills with a default would otherwise fail every save of such a canvas, and the painter could no longer save it.
 inline void expectSavesSafely(const DocumentContent& c) {
-    QTemporaryDir dir;
-    const auto saved = DoodleFormat::saveKeepingFrames(c, dir.filePath(QStringLiteral("saved.doodle")));
+    // Kept till the tests end, a new name for each save: the save makes its file the frames' copy, and where saved files aren't held
+    // open (Windows) the frames would read from a deleted file if it went with this.
+    static QTemporaryDir dir;
+    static int saves = 0;
+    const QString number = QString::number(++saves);
+    const auto saved = DoodleFormat::saveKeepingFrames(c, dir.filePath(QStringLiteral("saved %1.doodle").arg(number)));
     EXPECT_TRUE(saved.ok()) << "Save: " << (saved.ok() ? std::string() : saved.error().describe().toStdString());
-    const auto copy = DoodleFormat::writeRecoveryCopy(c, dir.filePath(QStringLiteral("copy.doodle")));
+    const auto copy = DoodleFormat::writeRecoveryCopy(c, dir.filePath(QStringLiteral("copy %1.doodle").arg(number)));
     EXPECT_TRUE(copy.ok()) << "recovery copy: " << (copy.ok() ? std::string() : copy.error().describe().toStdString());
 }
 
