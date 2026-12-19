@@ -1,13 +1,16 @@
 #include "IoTestSupport.h"
 
 #include "core/animation/FrameLayers.h"
+#include "core/animation/FrameStore.h"
 #include "core/document/Document.h"
+#include "core/io/ByteIO.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
 #include "core/util/StrokesPainting.h"
 
 #include <QDateTime>
 #include <QDir>
+#include <QtEndian>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
@@ -109,6 +112,28 @@ struct Saved {
     }
 };
 
+// The tiles of a .doodle file's layer chunks that point at another (Codec::SameAs, a blob's first byte 3).
+int sameAsTiles(const QByteArray& file) {
+    constexpr qsizetype kHeaderBytes = 12, kChunkHeadBytes = 12, kCrcBytes = 4, kLayerHeadBytes = 8, kEntryBytes = 12;
+    constexpr char kSameAs = 3;
+    int count = 0;
+    for (qsizetype at = kHeaderBytes; at + kChunkHeadBytes <= file.size();) {
+        const auto length = qsizetype(qFromLittleEndian<quint64>(file.constData() + at + 4));
+        if (file.mid(at, 4) == QByteArrayLiteral("LAYR")) {
+            const qsizetype payload = at + kChunkHeadBytes;
+            const quint32 tiles = qFromLittleEndian<quint32>(file.constData() + payload + 4);
+            qsizetype entry = payload + kLayerHeadBytes;
+            for (quint32 i = 0; i < tiles; ++i) {
+                const auto blob = qsizetype(qFromLittleEndian<quint32>(file.constData() + entry + 8));
+                count += file.at(entry + kEntryBytes) == kSameAs ? 1 : 0;
+                entry += kEntryBytes + blob;
+            }
+        }
+        at += kChunkHeadBytes + length + kCrcBytes;
+    }
+    return count;
+}
+
 // A canvas with what richContent lacks for the faults below: a layer mask, and a frame away from the playhead.
 DocumentContent maskedAnimation() {
     Document doc(QSize(120, 80), Qt::white);
@@ -172,6 +197,67 @@ TEST(SafeSave, WrongReadBackKeepsTheOldFile) {
                                read.pixels.writableTile(0, 0)->px[0] ^= 1;
                        }),
                   QStringLiteral("the pixels of layer \"Background\""));
+}
+
+// The same made on the disk, so the reader itself must hand the comparison what it read: two tiles of the canvas's first layer
+// trade places in the written file and its checksum is made right again, so the file reads without error but isn't the canvas.
+TEST(SafeSave, SwappedTilesKeepTheOldFile) {
+    expectRefused(otherContent(), onWritten([](const QString& temporary) {
+                      constexpr qsizetype kHeaderBytes = 12;      // magic and version
+                      constexpr qsizetype kChunkHeadBytes = 12;   // type, 64-bit length
+                      constexpr qsizetype kCrcBytes = 4;
+                      constexpr qsizetype kLayerHeadBytes = 8;    // the layer's id, its tile count
+                      constexpr qsizetype kPlaceBytes = 8;        // a tile's column and row
+                      constexpr qsizetype kLengthBytes = 4;       // its blob's length
+                      QFile f(temporary);
+                      ASSERT_TRUE(f.open(QIODevice::ReadWrite));
+                      QByteArray bytes = f.readAll();
+                      qsizetype at = kHeaderBytes;
+                      while (bytes.mid(at, 4) != QByteArrayLiteral("LAYR"))
+                          at += kChunkHeadBytes + qsizetype(qFromLittleEndian<quint64>(bytes.constData() + at + 4)) + kCrcBytes;
+                      const qsizetype payload = at + kChunkHeadBytes;
+                      const auto length = qsizetype(qFromLittleEndian<quint64>(bytes.constData() + at + 4));
+                      ASSERT_GE(qFromLittleEndian<quint32>(bytes.constData() + payload + 4), 2u);
+                      const qsizetype first = payload + kLayerHeadBytes;
+                      const qsizetype second =
+                          first + kPlaceBytes + kLengthBytes + qsizetype(qFromLittleEndian<quint32>(bytes.constData() + first + kPlaceBytes));
+                      const QByteArray place = bytes.mid(first, kPlaceBytes);
+                      bytes.replace(first, kPlaceBytes, bytes.mid(second, kPlaceBytes));
+                      bytes.replace(second, kPlaceBytes, place);
+                      std::uint32_t crc = io::crc32(0, reinterpret_cast<const std::uint8_t*>(bytes.constData() + at), 4);
+                      crc = io::crc32(crc, reinterpret_cast<const std::uint8_t*>(bytes.constData() + payload), std::size_t(length));
+                      qToLittleEndian(crc, bytes.data() + payload + length);
+                      ASSERT_TRUE(f.seek(0));
+                      ASSERT_EQ(f.write(bytes), bytes.size());
+                  }),
+                  QStringLiteral("the pixels of layer \"Background\""));
+}
+
+// An animation's tiles point at equal ones written before (SameAs), here a duplicated layer's at its original's, in the stack:
+// read back, the original has been compared and let go by then, so the pointing tiles are read from the file again. With frames
+// read whole (no frame store) and on demand (a store).
+TEST(SafeSave, PointingTilesReadBack) {
+    constexpr unsigned kNoiseSeed = 5;  // any noise: a fill packs too small to be pointed at, and is written whole
+    Document doc(QSize(120, 80), Qt::white);
+    ASSERT_TRUE(doc.addLayer());
+    const LayerId painted = doc.currentLayerId();
+    scribble(*doc.paintTarget(painted).value(), QRect(QPoint(0, 0), doc.size()), kNoiseSeed);
+    doc.notifyPixelsChanged(painted, QRect(QPoint(0, 0), doc.size()));
+    ASSERT_TRUE(doc.duplicateLayer(painted));
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.goToFrame(0));
+    const DocumentContent content = doc.content();
+    expectSavesSafely(content);
+    QTemporaryDir root;
+    const auto store = std::make_shared<FrameStore>(root.path());
+    ASSERT_TRUE(store->isOpen());
+    FrameStore::setShared(store);
+    expectSavesSafely(content);
+    const QString path = root.filePath(QStringLiteral("pointing.doodle"));
+    const bool saved = DoodleFormat::saveKeepingFrames(content, path).ok();
+    FrameStore::setShared(nullptr);
+    ASSERT_TRUE(saved);
+    EXPECT_GT(sameAsTiles(bytesOf(path)), 0);
 }
 
 TEST(SafeSave, WrongMaskKeepsTheOldFile) {
