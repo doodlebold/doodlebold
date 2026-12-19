@@ -455,7 +455,8 @@ TEST(SafeSave, OldLeftoverIsRemoved) {
 // another window), and every other name, stay.
 TEST(SafeSave, OtherLeftoversAreKept) {
     QTemporaryDir dir;
-    leaveFile(dir.filePath(QStringLiteral("canvas.doodle.0123abcd.saving")), 0);
+    // Other digits than the near misses': where names ignore letter case (Windows), the one in capitals would be this file.
+    leaveFile(dir.filePath(QStringLiteral("canvas.doodle.89abcdef.saving")), 0);
     const QStringList nearMisses = {
         QStringLiteral("other.doodle.0123abcd.saving"),   QStringLiteral("xcanvas.doodle.0123abcd.saving"),
         QStringLiteral("canvas.doodle.0123abc.saving"),   QStringLiteral("canvas.doodle.0123abcde.saving"),
@@ -467,7 +468,7 @@ TEST(SafeSave, OtherLeftoversAreKept) {
         leaveFile(dir.filePath(name), kLongAgoSeconds);
     ASSERT_TRUE(DoodleFormat::saveKeepingFrames(richContent(), dir.filePath(QStringLiteral("canvas.doodle"))));
     QStringList expected = nearMisses;
-    expected << QStringLiteral("canvas.doodle") << QStringLiteral("canvas.doodle.0123abcd.saving");
+    expected << QStringLiteral("canvas.doodle") << QStringLiteral("canvas.doodle.89abcdef.saving");
     expected.sort();
     QStringList left = filesIn(dir.path());
     left.sort();
