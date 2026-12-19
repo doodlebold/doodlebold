@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/document/DocumentContent.h"
+#include "core/io/DoodleFormat.h"
 
 #include <gtest/gtest.h>
 
@@ -8,6 +9,15 @@
 #include <random>
 
 namespace doodlebold::testing {
+
+// While it lives, .doodle files are written as the builds before DoodleFormat::kSplitTilesVersion wrote them (no Split tiles): for
+// the tests of an earlier version's writing, and of opening the files earlier builds wrote.
+struct EarlierTileCodecs {
+    EarlierTileCodecs() { DoodleFormat::setSplitTilesWritten(false); }
+    ~EarlierTileCodecs() { DoodleFormat::setSplitTilesWritten(true); }
+    EarlierTileCodecs(const EarlierTileCodecs&) = delete;
+    EarlierTileCodecs& operator=(const EarlierTileCodecs&) = delete;
+};
 
 inline void scribble(TiledImage& img, const QRect& area, unsigned seed) {
     std::mt19937 rng(seed);

@@ -1,3 +1,4 @@
+#include "IoTestSupport.h"
 #include "core/animation/FrameReadAhead.h"
 #include "core/animation/FrameStore.h"
 #include "core/animation/FrameTileCodec.h"
@@ -784,6 +785,7 @@ TiledImage framePixels(const DocumentContent& content, int frame) {
 }
 
 TEST_F(FrameStoreTest, PicturesUseSmallCodec) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, 3, m_stack);
     const QByteArray file = savedBytes(doc.content());
@@ -794,6 +796,7 @@ TEST_F(FrameStoreTest, PicturesUseSmallCodec) {
 }
 
 TEST_F(FrameStoreTest, OnlyPicturesTakeNewVersion) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document drawn(kCanvas, Qt::white);
     grainyAnimation(drawn, 3);
     EXPECT_EQ(versionOf(savedBytes(drawn.content())), DoodleFormat::kAnimationVersion);
@@ -1359,6 +1362,7 @@ qint64 targetOf(const QByteArray& blob) {
 // Storage item 3: an animation's repeated tiles are written once (version 25), and read back the same whether the file is read
 // whole or its frames on demand.
 TEST_F(FrameStoreTest, RepeatedTilesStoredOnce) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(kCanvas, Qt::white);
     repeatingAnimation(doc, m_stack);
     const std::vector<FrameNodes> before = framesOf(doc);
@@ -1386,6 +1390,7 @@ TEST_F(FrameStoreTest, RepeatedTilesStoredOnce) {
 // A canvas without a repeated tile keeps the version it had: 0.1.4 opens it. So does one whose only repeats are flat fills (a
 // background on every frame), which pack too small to be worth a SameAs (kLeastSharedSaving).
 TEST_F(FrameStoreTest, NoRepeatsKeepsVersion) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(kCanvas, Qt::white);
     animation(doc);
     EXPECT_EQ(std::uint8_t(savedBytes(doc.content())[8]), DoodleFormat::kAnimationVersion);
@@ -1548,9 +1553,13 @@ TEST_F(FrameStoreTest, OlderMaskFrameCopiedAsRead) {
     ASSERT_TRUE(made.clearLayer(id));  // the mask holding nothing past the canvas, as an earlier build's
     ASSERT_TRUE(made.fillLayer(id, Qt::white));
     ASSERT_TRUE(made.goToFrame(0));
-    QByteArray older = savedBytes(made.content());
+    QByteArray older;
+    {
+        const doodlebold::testing::EarlierTileCodecs earlier;  // as an earlier build wrote it
+        older = savedBytes(made.content());
+    }
     const std::uint32_t version = qToLittleEndian(DoodleFormat::kAnimationVersion);
-    std::memcpy(older.data() + 8, &version, sizeof version);  // as an earlier build wrote it
+    std::memcpy(older.data() + 8, &version, sizeof version);
     const std::vector<FrameNodes> asRead = framesIn(older);
     ASSERT_EQ(asRead[kMasked].front().mask->at(0, 0), SelectionMask::kOne);
     EXPECT_TRUE(asRead[kMasked].front().mask->holdsOffCanvas()) << "read as showing the paint past the canvas";
@@ -1566,7 +1575,7 @@ TEST_F(FrameStoreTest, OlderMaskFrameCopiedAsRead) {
     ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), saved));
     EXPECT_FALSE(masked->inMemory()) << "copied from the file, not read and packed";
     const QByteArray bytes = fileBytes(saved);
-    EXPECT_EQ(versionOf(bytes), DoodleFormat::kOffCanvasMaskVersion);
+    EXPECT_EQ(versionOf(bytes), DoodleFormat::kSplitTilesVersion) << "its own tiles Split, which holds what 26 may";
     const std::vector<FrameNodes> again = framesIn(bytes);
     ASSERT_EQ(again.size(), asRead.size());
     EXPECT_TRUE(sameFrame(again[kMasked], asRead[kMasked]));

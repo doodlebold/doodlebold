@@ -49,6 +49,14 @@ public:
     // showed then; a canvas that needs nothing of this keeps that version, so earlier builds open it. 0.1.51 can't open this
     // one (2026-12-17).
     static constexpr std::uint32_t kOffCanvasMaskVersion = 26;
+    // A canvas any of whose layer tiles is packed after saying what it holds (DoodleFormat.cpp's Codec::Split, SplitTileCodec.h:
+    // flat tiles, constant and 8-bit channels, straight 8-bit colour, no colour where alpha is 0, palettes, then today's planes
+    // and zlib) is written as this version; a tile Split doesn't pack smaller is Raw, as before. In practice every canvas with
+    // paint is, so 0.1.52 and earlier can't open what this build saves (decided 2026-12-18; it ends the 2026-12-13 rule that a
+    // still keeps version 10). It allows everything 26 does, and is written over the version the
+    // canvas would otherwise be. An animation's tiles take Split in place of EightBitPlanes, which every version from 24 still
+    // reads.
+    static constexpr std::uint32_t kSplitTilesVersion = 27;
     static constexpr std::uint32_t kTrackSharedVersion = 23;
     static constexpr std::uint32_t kFramesTracksVersion = 21;
     static constexpr std::uint32_t kOneTrackVersion = 20;
@@ -78,6 +86,9 @@ public:
     static FileResult<LoadedDocument> loadRecoveryCopy(const QString& path);
     // The bytes a tile of an animation's frame takes in its file, as it is written there: for Add Video's estimate.
     static std::size_t animationTileBytes(const Tile& tile);
+    // Whether writings pack layer tiles as Split (kSplitTilesVersion), as they do unless told not to: off, a file is written as
+    // the builds before kSplitTilesVersion wrote it, which is how tests make an earlier build's files.
+    static void setSplitTilesWritten(bool written);
 
     QString id() const override { return QStringLiteral("doodle"); }
     QString name() const override { return QCoreApplication::translate("DoodleFormat", "Doodlebold canvas"); }

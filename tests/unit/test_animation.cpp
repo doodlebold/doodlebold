@@ -1,3 +1,4 @@
+#include "IoTestSupport.h"
 #include "core/animation/AnimationOps.h"
 #include "core/animation/AnimationVideo.h"
 #include "core/document/Clipboard.h"
@@ -464,6 +465,7 @@ TEST(Animation, CanvasEditsChangeEveryFrame) {
 }
 
 TEST(AnimationFile, FramesAndSoundsSurviveSaving) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(64, 64), Qt::white);
     const LayerId sky = doc.currentLayerId();
     paint(doc, QRect(0, 0, 64, 64), Qt::cyan);
@@ -505,6 +507,7 @@ TEST(AnimationFile, FramesAndSoundsSurviveSaving) {
 }
 
 TEST(AnimationFile, PictureKeepsOldVersion) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     paint(doc, QRect(0, 0, 8, 8), Qt::red);
     const QByteArray bytes = saved(doc.content());
@@ -898,6 +901,7 @@ TEST(AnimationTracks, UndoGoesToItsTrack) {
 }
 
 TEST(AnimationFile, TracksRoundTrip) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     ASSERT_TRUE(doc.renameTrack(1, QStringLiteral("Ball")));
@@ -1114,6 +1118,7 @@ QByteArray olderVideoFile(const Document& doc, bool frameless) {
 // Files from 0.1.4 and before with a video under the frames: its track opens as a drawn track keeping its drawings, with a note
 // of which picture each frame showed, and the pictures put in become raster layers at the bottom at the old opacity.
 TEST(AnimationFile, OldVideoTrackOpensDrawn) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.newFrame());  // the lower track's two frames: the video's
     paint(doc, QRect(0, 0, 8, 8), Qt::red);  // drawn over picture 1
@@ -1398,6 +1403,7 @@ void changeTrack(QJsonObject& animation, int track, const std::function<void(QJs
 // Layers aren't shared any more, so an animation is written as version 22 again, with the empty canvas-wide "shared" list the
 // released 0.1.4 requires: it opens these files.
 TEST(AnimationFile, WrittenAsVersion22) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     twoTracksWithASky(doc);
     const QByteArray bytes = saved(doc.content());
@@ -1418,6 +1424,7 @@ TEST(AnimationFile, WrittenAsVersion22) {
 // Version 22 files from before tracks had their own shared layers kept one list for the canvas: they open, those layers
 // their tracks' own.
 TEST(AnimationFile, AVersion22CanvasWideSharedListOpens) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     const LayerId sky = twoTracksWithASky(doc);
     const QByteArray old = asVersion(saved(doc.content()), DoodleFormat::kAnimationVersion, [&](QJsonObject& a) {
@@ -1442,6 +1449,7 @@ TEST(AnimationFile, AVersion22CanvasWideSharedListOpens) {
 // Version 23, written between releases, kept a track's shared layers apart. They open as their frames' own: a shown track's,
 // in the stack, its frame's at the playhead; a hidden track's, held, its frame's at the playhead too, at the bottom.
 TEST(AnimationFile, V23SharedLayersOpen) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     const LayerId sky = twoTracksWithASky(doc);
     const std::vector<LayerId> first = ownIds(doc, 0, 0);
@@ -1622,6 +1630,7 @@ TEST(AnimationTracks, HoldAlwaysIsIndependent) {
 // The file keeps Hold Always; its hold is worked out again as it opens, past kMaxHold if the timeline is longer, while the
 // written hold stays in the range every reader takes.
 TEST(AnimationFile, HoldAlwaysSurvivesSaving) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     ASSERT_TRUE(doc.setHoldAlways(0, true));

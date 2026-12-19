@@ -36,6 +36,7 @@
 #include "core/io/FormatRegistry.h"
 #include "core/io/PluginHost.h"
 #include "core/io/PluginLoader.h"
+#include "core/io/SplitTileCodec.h"
 #include "core/raster/Channel.h"
 #include "core/raster/TiledImage.h"
 #include "core/util/ParallelFor.h"
@@ -175,6 +176,47 @@ QByteArray todayAnimEncode(const Pixels& v) {
 }
 
 bool todayAnimDecode(const QByteArray& blob, Pixels& v);
+
+// ---- Phase 2: the real split codec (core/io/SplitTileCodec), with today's codecs as fallbacks ----
+
+constexpr char kSplitCodec = 4;  // DoodleFormat.cpp's Codec::Split
+
+QByteArray splitBlob(const Pixels& v) {
+    QByteArray b = split_codec::pack(v.data());
+    b.prepend(kSplitCodec);
+    return b;
+}
+
+QByteArray rawBlob(const Pixels& v) {
+    QByteArray raw(Tile::kValues * 2, Qt::Uninitialized);
+    for (int i = 0; i < Tile::kValues; ++i) {
+        raw[2 * i] = char(v[std::size_t(i)] & 0xFF);
+        raw[2 * i + 1] = char(v[std::size_t(i)] >> 8);
+    }
+    QByteArray z = qCompress(raw);
+    z.prepend(char(0));
+    return z;
+}
+
+// Split, or Raw where Raw packs smaller, as DoodleFormat.cpp's splitOrRawBlob; or, with `today`, today's two codecs too.
+QByteArray splitWithFallback(const Pixels& v, bool raw, bool today) {
+    QByteArray best = splitBlob(v);
+    const auto take = [&best](QByteArray other) {
+        if (other.size() < best.size())
+            best = std::move(other);
+    };
+    if (raw)
+        take(rawBlob(v));
+    if (today)
+        take(todayEncode(v));
+    return best;
+}
+
+bool splitOrTodayDecode(const QByteArray& b, Pixels& v) {
+    if (!b.isEmpty() && b[0] == kSplitCodec)
+        return split_codec::unpack(reinterpret_cast<const std::uint8_t*>(b.constData()) + 1, std::size_t(b.size() - 1), v.data());
+    return todayAnimDecode(b, v);
+}
 
 // ---- Byte streams ----
 
@@ -1684,6 +1726,9 @@ int main(int argc, char** argv) {
     std::vector<Variant> variants = {
         {"today", todayEncode, todayDecode},
         {"today-anim", todayAnimEncode, todayAnimDecode},
+        {"s2", [](const Pixels& p) { return splitWithFallback(p, false, false); }, splitOrTodayDecode},
+        {"s2|raw", [](const Pixels& p) { return splitWithFallback(p, true, false); }, splitOrTodayDecode},
+        {"s2|today", [](const Pixels& p) { return splitWithFallback(p, false, true); }, splitOrTodayDecode},
         {"split", [noPalette](const Pixels& p) { return zlibPack(p, Filter::Left, noPalette); },
          [](const QByteArray& b, Pixels& p) { return zlibUnpack(b, Filter::Left, p); }},
         {"med-zlib", [noPalette](const Pixels& p) { return zlibPack(p, Filter::Med, noPalette); },

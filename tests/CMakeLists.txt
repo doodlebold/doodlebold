@@ -63,6 +63,7 @@ add_executable(doodlebold_unit_tests
   unit/test_transform_session.cpp
   unit/test_transform_gpu_preview.cpp
   unit/test_doodle_format.cpp
+  unit/test_split_tile_codec.cpp
   unit/test_file_limits.cpp
   unit/test_animation.cpp
   unit/test_frame_commands.cpp
@@ -170,6 +171,14 @@ foreach(test IN LISTS doodlebold_unit_tests_TESTS)
 endforeach()
 ")
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${threads_label_script}")
+
+# The split tile codec's tests again, with the codec built as test code (-O1, above) rather than as the library (-O2): GCC 16
+# miscompiled a prototype of it at -O1 only (lossless-codec research), so it is tested built both ways.
+add_executable(doodlebold_split_codec_tests unit/test_split_tile_codec.cpp ${PROJECT_SOURCE_DIR}/src/core/io/SplitTileCodec.cpp)
+target_include_directories(doodlebold_split_codec_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(doodlebold_split_codec_tests PRIVATE Qt6::Core Qt6::Gui GTest::gtest_main)
+doodlebold_set_warnings(doodlebold_split_codec_tests)
+gtest_discover_tests(doodlebold_split_codec_tests DISCOVERY_MODE PRE_TEST TEST_PREFIX "BuiltAsTests." PROPERTIES LABELS unit)
 
 # UI tests: need QApplication (offscreen platform), so they live in their own executable.
 add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel.cpp ui/test_text_layers.cpp ui/test_platform.cpp ui/test_theme.cpp ui/test_value_bar.cpp ui/test_glass_popups.cpp ui/test_dialog_glass.cpp ui/test_brush_resource_rows.cpp ui/test_timelapse_ui.cpp ui/test_timeline_ui.cpp ui/test_frames_menu.cpp ui/test_layer_panel.cpp

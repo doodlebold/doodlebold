@@ -7,6 +7,7 @@
 #include "core/selection/SelectionOps.h"
 #include "core/transform/Lift.h"
 #include "core/transform/Resample.h"
+#include "core/util/CpuCores.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -260,12 +261,13 @@ TEST(DoodleFormat, NotOurFiles) {
 }
 
 TEST(DoodleFormat, OtherVersionsRefused) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     const QByteArray good = saved(richContent());
     EXPECT_EQ(quint8(good[8]), DoodleFormat::kVersion);
     EXPECT_TRUE(parse(good).ok());
     QTemporaryDir dir;
-    // earlier builds' 1 … 9, 11 (a canvas with frames), and 27, past the newest (26, kOffCanvasMaskVersion)
-    for (const int version : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 19, 27}) {
+    // earlier builds' 1 … 9, 11 (a canvas with frames), and 28, past the newest (27, kSplitTilesVersion)
+    for (const int version : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 19, 28}) {
         QByteArray file = good;
         file[8] = static_cast<char>(version);
         const auto r = parse(file);
@@ -629,6 +631,7 @@ const LayerNode& firstRaster(const LayerStack& layers) {
 
 // A mask holding something past the canvas is written as kOffCanvasMaskVersion, and opens with it all, to the last byte.
 TEST(DoodleFormat, OffCanvasMaskRoundTrips) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     const DocumentContent c = offCanvasMaskContent({{-2, 0}, {0, -1}, {5, 5}, {-1000, 3}}, false);
     ASSERT_TRUE(firstRaster(c.state.layers).mask->holdsOffCanvas());
     const QByteArray file = saved(c);
@@ -643,6 +646,7 @@ TEST(DoodleFormat, OffCanvasMaskRoundTrips) {
 
 // Past the canvas inside its own edge tile counts too: an older reader would set it to 0.
 TEST(DoodleFormat, EdgeTileOffCanvasMaskKept) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     const DocumentContent c = offCanvasMaskContent({}, true);
     ASSERT_NE(c.size().width() % Tile::kSize, 0) << "the canvas's right edge must fall inside a tile";
     ASSERT_TRUE(firstRaster(c.state.layers).mask->holdsOffCanvas());
@@ -656,6 +660,7 @@ TEST(DoodleFormat, EdgeTileOffCanvasMaskKept) {
 // A mask that ends at the canvas keeps the file at the version it was, which earlier builds open, and opens as before: a layer's mask
 // that keeps what is moved past the canvas from then on.
 TEST(DoodleFormat, OnCanvasMaskKeepsOldVersion) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     const DocumentContent c = offCanvasMaskContent({}, false);
     const QByteArray file = saved(c);
     EXPECT_EQ(quint8(file[8]), DoodleFormat::kVersion);
@@ -726,4 +731,110 @@ TEST(DoodleFormat, PipeGetsCanvasPartOfMask) {
     const SelectionMask& mask = *firstRaster(loaded.value().content.state.layers).mask;
     EXPECT_FALSE(mask.holdsOffCanvas());
     EXPECT_EQ(mask, firstRaster(c.state.layers).mask->onCanvas());
+}
+
+// ---- Split tiles (kSplitTilesVersion) ----
+
+namespace {
+
+// A layer of 16 tiles, each of another kind the split codec says something of (or nothing: noise), and one with every kind
+// beside every other, so a file holds them all.
+DocumentContent everyKindOfTile() {
+    DocumentContent c;
+    LayerStack& s = c.state.layers;
+    s = LayerStack(QSize(8 * Tile::kSize, 2 * Tile::kSize));
+    LayerNode layer = raster(s, QStringLiteral("Kinds"), BlendMode::Normal, 100);
+    layer.pixels = TiledImage(s.size());
+    std::mt19937 rng(27);
+    const auto fillTile = [&](int tx, int ty, auto pixel) {
+        Tile* t = layer.pixels.writableTile(tx, ty);
+        for (int y = 0; y < Tile::kSize; ++y)
+            for (int x = 0; x < Tile::kSize; ++x) {
+                const std::array<int, 4> p = pixel(x, y);
+                for (int k = 0; k < 4; ++k)
+                    t->at(x, y)[k] = static_cast<Channel>(p[std::size_t(k)]);
+            }
+    };
+    const auto level = [&] { return int(rng() % 256); };
+    const auto straight = [](int r, int g, int b, int a) {
+        const int alpha = fromUnorm8(a);
+        return std::array<int, 4>{mulChannel(fromUnorm8(r), alpha), mulChannel(fromUnorm8(g), alpha), mulChannel(fromUnorm8(b), alpha), alpha};
+    };
+    scribble(layer.pixels, QRect(0, 0, Tile::kSize, Tile::kSize), 5);                                            // noise
+    fillTile(1, 0, [&](int, int) { return std::array<int, 4>{level() * 257, level() * 257, level() * 257, kChannelOne}; });  // 8-bit
+    fillTile(2, 0, [&](int, int) { return straight(level(), level(), level(), level()); });                                  // straight
+    fillTile(3, 0, [&](int x, int y) {                                                                                       // clear around a blob
+        const int a = (x - 32) * (x - 32) + (y - 32) * (y - 32) < 300 ? 40000 + x * 7 : 0;
+        return std::array<int, 4>{a / 3, a / 2, 0, a};
+    });
+    fillTile(4, 0, [&](int x, int y) { return std::array<int, 4>{((x / 8) % 3) * 21845, 1040 * ((y / 5) % 4), 0, kChannelOne}; });  // few colours
+    fillTile(5, 0, [&](int, int) { return std::array<int, 4>{100, 200, 300, 400}; });                                       // flat
+    fillTile(6, 0, [&](int x, int y) { return std::array<int, 4>{0, 0, 0, x == 9 && y == 40 ? 1 : 0}; });                    // one value
+    fillTile(7, 0, [&](int x, int y) { return std::array<int, 4>{kChannelOne - (x + y) % 3, (x * y) % 3, kChannelOne, kChannelOne}; });  // edges of the range
+    fillTile(0, 1, [&](int x, int y) { return std::array<int, 4>{(x + y) % 2 ? kChannelOne : 0, 0, (x + y) % 2 ? 0 : kChannelOne, kChannelOne}; });
+    fillTile(1, 1, [&](int x, int) { return std::array<int, 4>{x * 1000, x * 1000 + 1, 0, kChannelOne}; });                  // colour above nothing
+    fillTile(2, 1, [&](int x, int y) { return std::array<int, 4>{x * 900 + y * 7, (x + y) * 400, y * 1000, kChannelOne}; });  // gradient
+    fillTile(3, 1, [&](int x, int y) { return std::array<int, 4>{x == 5 && y == 5 ? 9 : 0, 0, 0, 0}; });                     // colour under clear
+    c.state.current = s.insert(std::move(layer), kNoLayer, -1);
+    return c;
+}
+
+}
+
+TEST(DoodleFormat, StillsTakeTheSplitVersion) {
+    const QByteArray file = saved(richContent());
+    EXPECT_EQ(quint8(file[8]), DoodleFormat::kSplitTilesVersion);
+    const auto loaded = parse(file);
+    ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    expectSameContent(richContent(), loaded.value().content);
+}
+
+// Every kind of tile comes back to the bit through a file, and saving what was opened gives the same bytes.
+TEST(DoodleFormat, EveryTileKindRoundTrips) {
+    const DocumentContent original = everyKindOfTile();
+    const QByteArray file = saved(original);
+    EXPECT_EQ(quint8(file[8]), DoodleFormat::kSplitTilesVersion);
+    const auto loaded = parse(file);
+    ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    expectSameContent(original, loaded.value().content);
+    EXPECT_EQ(saved(loaded.value().content), file);
+}
+
+// Split tiles in a file that says an earlier version are damage: no build before kSplitTilesVersion wrote them.
+TEST(DoodleFormat, SplitRefusedInEarlierVersions) {
+    const QByteArray file = saved(everyKindOfTile());
+    for (const std::uint32_t version : {DoodleFormat::kVersion, DoodleFormat::kOffCanvasMaskVersion}) {
+        QByteArray older = file;
+        older[8] = static_cast<char>(version);
+        const auto loaded = parse(older);
+        ASSERT_FALSE(loaded.ok()) << version;
+        EXPECT_EQ(loaded.error().kind, FileError::Kind::Corrupt) << version;
+    }
+}
+
+// The same canvas gives the same bytes however many cores pack it.
+TEST(DoodleFormat, SameBytesOnEveryCoreCount) {
+    const DocumentContent c = everyKindOfTile();
+    const QByteArray onAll = saved(c);
+    for (const int cores : {1, 2, 4}) {
+        cpu_cores::setLimit(cores);
+        EXPECT_EQ(saved(c), onAll) << cores << " cores";
+    }
+    cpu_cores::setLimit(0);
+}
+
+// A file as the builds before kSplitTilesVersion wrote it opens with the same pixels as the same canvas written now.
+TEST(DoodleFormat, EarlierCodecsOpenTheSame) {
+    const DocumentContent original = everyKindOfTile();
+    QByteArray earlier;
+    {
+        const doodlebold::testing::EarlierTileCodecs old;
+        earlier = saved(original);
+    }
+    EXPECT_EQ(quint8(earlier[8]), DoodleFormat::kVersion);
+    const auto before = parse(earlier);
+    const auto now = parse(saved(original));
+    ASSERT_TRUE(before.ok() && now.ok());
+    expectSameContent(before.value().content, now.value().content);
+    expectSameContent(original, before.value().content);
 }
