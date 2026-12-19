@@ -3,6 +3,7 @@
 #include "core/animation/AnimationOps.h"
 #include "core/animation/FrameStore.h"
 #include "core/animation/FrameTileCodec.h"
+#include "core/io/ModelledTileCodec.h"
 #include "core/io/SplitTileCodec.h"
 #include "core/io/ByteIO.h"
 #include "core/io/ReplacingFile.h"
@@ -69,7 +70,7 @@ constexpr char kEndChunk[] = "END ";
 constexpr char kFrameRefChunk[] = "FREF";
 
 // A tile blob is one codec byte and a qCompress stream of the values; or, for EightBitPlanes, the codec byte and a raw deflate
-// stream; or, for Split, the codec byte and what split_codec::pack makes.
+// stream; or, for Split and Modelled, the codec byte and what split_codec::pack or modelled_codec::pack makes.
 enum class Codec : std::uint8_t {
     Raw = 0,             // the values as little-endian 16-bit words
     PlanesDelta = 1,     // per channel: horizontal difference within the row, then low bytes, then high bytes
@@ -78,6 +79,7 @@ enum class Codec : std::uint8_t {
     SameAs = 3,          // the same pixels as a tile written earlier in the file: that blob's place (u64, from the file's start)
                          // and length (u32), never itself a SameAs; written only in animations (kSharedTilesVersion)
     Split = 4,  // a layer tile packed after saying what it holds (SplitTileCodec.h); in files of kSplitTilesVersion
+    Modelled = 5,  // a layer tile packed with a model of its pixels (ModelledTileCodec.h); in files of kModelledTilesVersion
 };
 constexpr qsizetype kSameAsBytes = 1 + 8 + 4;  // a SameAs blob: its codec byte, the place and the length
 
@@ -88,6 +90,7 @@ struct TileSource {
     bool allowed = false;  // the file's version has SameAs (kSharedTilesVersion)
     bool offCanvasMasks = false;  // its layer masks may hold tiles past the canvas (kOffCanvasMaskVersion)
     bool splitTiles = false;  // its layer tiles may be Codec::Split (kSplitTilesVersion)
+    bool modelledTiles = false;  // and Codec::Modelled (kModelledTilesVersion)
     qint64 base = 0;       // where in the file the device being read starts (a frame read on demand reads only its own range)
     qint64 fileSize = 0;
     std::map<qint64, std::pair<std::uint32_t, TilePtr>> decoded;  // a blob's place → its length and tile (null: transparent)
@@ -128,9 +131,9 @@ FileError notReadBack() {
     return {FileError::Kind::CannotWrite, QStringLiteral("(a tile didn't read back as it was packed; the file was not written)")};
 }
 
-// Whether writings may pack layer tiles as Codec::Split (DoodleFormat::setSplitTilesWritten).
-std::atomic<bool>& splitTilesWritten() {
-    static std::atomic<bool> written{true};
+// The codecs writings may pack layer tiles with (DoodleFormat::setTileCodecsWritten).
+std::atomic<DoodleFormat::TileCodecs>& tileCodecsWritten() {
+    static std::atomic<DoodleFormat::TileCodecs> written{DoodleFormat::TileCodecs::Modelled};
     return written;
 }
 
@@ -181,13 +184,17 @@ QByteArray encodeValues(const std::uint16_t* v, int channels) {
     return best;
 }
 
-// `splitAllowed`: the file is of kSplitTilesVersion, so a layer tile may be Codec::Split; in any other it is damage.
-bool decodeValues(const std::uint8_t* blob, std::size_t size, int channels, std::uint16_t* v, bool splitAllowed = false) {
+// `splitAllowed`: the file is of kSplitTilesVersion or later, so a layer tile may be Codec::Split; `modelledAllowed`: of
+// kModelledTilesVersion, so it may be Codec::Modelled. In any other file either is damage.
+bool decodeValues(const std::uint8_t* blob, std::size_t size, int channels, std::uint16_t* v, bool splitAllowed = false,
+                  bool modelledAllowed = false) {
     const std::size_t bytes = static_cast<std::size_t>(kTileValues) * static_cast<std::size_t>(channels) * 2;
     if (size >= 1 && static_cast<Codec>(blob[0]) == Codec::EightBitPlanes)
         return channels == 4 && frame_codec::unpackEightBit(blob + 1, size - 1, v);
     if (size >= 1 && static_cast<Codec>(blob[0]) == Codec::Split)
         return channels == 4 && splitAllowed && split_codec::unpack(blob + 1, size - 1, v);
+    if (size >= 1 && static_cast<Codec>(blob[0]) == Codec::Modelled)
+        return channels == 4 && modelledAllowed && modelled_codec::unpack(blob + 1, size - 1, v);
     constexpr std::size_t kPrefix = 4;  // qCompress's unpacked size, big-endian, before its zlib stream
     if (size < 1 + kPrefix)
         return false;
@@ -224,6 +231,7 @@ bool decodeValues(const std::uint8_t* blob, std::size_t size, int channels, std:
         return true;
     case Codec::EightBitPlanes:  // read above, without qUncompress
     case Codec::Split:
+    case Codec::Modelled:
     case Codec::SameAs:  // resolved by the reader, never decoded as values
         break;
     }
@@ -396,12 +404,14 @@ std::vector<const LayerNode*> maskedFolders(const LayerNode& n) {
 struct TilePacking {
     bool eightBitAllowed = false;  // EightBitPlanes (an animation's, kEightBitVersion)
     bool splitAllowed = false;  // Split (kSplitTilesVersion), where the header can be written over at the end
+    bool modelledAllowed = false;  // Modelled (kModelledTilesVersion), likewise; with Split and Raw where they pack smaller
     // Each blob unpacked and compared with its tile as it is made (readsBackAs): for writings nothing reads back after (exports,
     // pipes). A save reads its whole file back and compares it (saveSafely), with the same decoder, so it skips this: on the
     // artist's 74 MB file this check was 8 % of a save's time on one core, and caught nothing the read-back doesn't.
     bool checkTiles = true;
     std::atomic<bool> usedEightBit{false};
     std::atomic<bool> usedSplit{false};
+    std::atomic<bool> usedModelled{false};
     std::atomic<bool> mismatch{false};  // a blob that didn't unpack to the values it was made from: the writing fails
 };
 
@@ -411,7 +421,8 @@ struct TilePacking {
 bool readsBackAs(const QByteArray& blob, int channels, const std::uint16_t* v) {
     thread_local std::array<std::uint16_t, Tile::kValues> back;
     const std::size_t values = static_cast<std::size_t>(kTileValues) * static_cast<std::size_t>(channels);
-    return decodeValues(reinterpret_cast<const std::uint8_t*>(blob.constData()), std::size_t(blob.size()), channels, back.data(), true) &&
+    return decodeValues(reinterpret_cast<const std::uint8_t*>(blob.constData()), std::size_t(blob.size()), channels, back.data(), true,
+                        true) &&
            std::memcmp(back.data(), v, values * sizeof(std::uint16_t)) == 0;
 }
 
@@ -432,12 +443,28 @@ QByteArray splitOrRawBlob(const Tile& tile) {
     return raw.size() < split.size() ? raw : split;
 }
 
-// A tile's blob: Split or Raw where Split is allowed; otherwise the smaller of the two codecs every version has, or EightBitPlanes
+// A tile's blob where Modelled is allowed: Modelled or Split, whichever packs smaller; Raw where neither beats the tile's words
+// (noise neither can predict), so no blob is ever longer than kLongestBlob. Split wins on smooth paint and fills, whose long
+// repeats deflate finds (soft strokes over transparency, flat-filled layers). Measured on the research corpus (phase 4, 30,263
+// tiles): Modelled alone 86.2 % of Split's bytes at 1.14 × its packing time; with Split tried where a pixel is clear, 86.0 %;
+// with Split tried always (this), 85.5 % at 1.61 ×; with Split and Raw both tried always, 85.1 % at 2.15 ×, past the 2 × allowed.
+QByteArray modelledBlob(const Tile& tile) {
+    QByteArray modelled = modelled_codec::pack(tile.px.data());
+    modelled.prepend(static_cast<char>(Codec::Modelled));
+    QByteArray split = split_codec::pack(tile.px.data());
+    split.prepend(static_cast<char>(Codec::Split));
+    QByteArray& smaller = split.size() < modelled.size() ? split : modelled;
+    return smaller.size() > qsizetype(sizeof(Tile::px)) ? rawBlob(tile.px.data()) : std::move(smaller);
+}
+
+// A tile's blob: Modelled, Split or Raw where Modelled is allowed; Split or Raw where Split is; otherwise the smaller of the two codecs every version has, or EightBitPlanes
 // for an 8-bit tile where that codec is allowed (an animation) and saves kLeastEightBitSaving. What it used and whether it read
 // back are noted in `packing`.
 QByteArray tileBlob(const Tile& tile, TilePacking& packing) {
     QByteArray blob;
-    if (packing.splitAllowed) {
+    if (packing.modelledAllowed) {
+        blob = modelledBlob(tile);
+    } else if (packing.splitAllowed) {
         blob = splitOrRawBlob(tile);
     } else {
         blob = encodeValues(tile.px.data(), 4);
@@ -455,6 +482,8 @@ QByteArray tileBlob(const Tile& tile, TilePacking& packing) {
         packing.usedEightBit = true;
     if (static_cast<Codec>(blob[0]) == Codec::Split)
         packing.usedSplit = true;
+    if (static_cast<Codec>(blob[0]) == Codec::Modelled)
+        packing.usedModelled = true;
     if (packing.checkTiles && !readsBackAs(blob, 4, tile.px.data()))
         packing.mismatch = true;
     return blob;
@@ -1353,7 +1382,7 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
             return;
         const Pending& p = pending[static_cast<std::size_t>(i)];
         auto tile = std::make_shared<Tile>();
-        if (!decodeValues(p.blob, p.size, 4, tile->px.data(), source && source->splitTiles))
+        if (!decodeValues(p.blob, p.size, 4, tile->px.data(), source && source->splitTiles, source && source->modelledTiles))
             bad = true;
         else if (isAllZero(*tile))
             budget.giveBack(sizeof(Tile));
@@ -1394,7 +1423,7 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
         auto tile = std::make_shared<Tile>();
         const QByteArray& bytes = fetched[std::size_t(i)];
         if (decodeValues(reinterpret_cast<const std::uint8_t*>(bytes.constData()), std::size_t(bytes.size()), 4, tile->px.data(),
-                         source->splitTiles))
+                         source->splitTiles, source->modelledTiles))
             fresh[std::size_t(i)] = std::move(tile);
         else
             bad = true;
@@ -1789,6 +1818,7 @@ FrameLayers::Loader loaderOf(const std::shared_ptr<SavedFile>& file, qint64 at, 
         source.allowed = file->version() >= DoodleFormat::kSharedTilesVersion;
         source.offCanvasMasks = file->version() >= DoodleFormat::kOffCanvasMaskVersion;
         source.splitTiles = file->version() >= DoodleFormat::kSplitTilesVersion;
+        source.modelledTiles = file->version() >= DoodleFormat::kModelledTilesVersion;
         source.base = at;
         source.fileSize = file->size();
         source.fetch = [&file](qint64 target, qint64 length) { return file->read(target, target + length); };
@@ -1997,6 +2027,8 @@ public:
             m_packing.usedEightBit = true;
         if (m_pendingSplit)
             m_packing.usedSplit = true;
+        if (m_pendingModelled)
+            m_packing.usedModelled = true;
         if (m_pendingMismatch)
             m_packing.mismatch = true;
         if (masksNeedOffCanvas(*nodes, m_canvas))  // its masks are copied, past the canvas too
@@ -2010,11 +2042,11 @@ private:
         QByteArray payload;
     };
 
-    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the four after it.
+    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the five after it.
     static bool copiable(std::uint32_t version) {
         return version == DoodleFormat::kAnimationVersion || version == DoodleFormat::kEightBitVersion ||
                version == DoodleFormat::kSharedTilesVersion || version == DoodleFormat::kOffCanvasMaskVersion ||
-               version == DoodleFormat::kSplitTilesVersion;
+               version == DoodleFormat::kSplitTilesVersion || version == DoodleFormat::kModelledTilesVersion;
     }
 
     // The frame's chunks from its bytes: each whole, a layer's or a mask's, its CRC right and the one its reference recorded.
@@ -2054,6 +2086,7 @@ private:
         source.allowed = ref.file->version() >= DoodleFormat::kSharedTilesVersion;
         source.offCanvasMasks = ref.file->version() >= DoodleFormat::kOffCanvasMaskVersion;
         source.splitTiles = ref.file->version() >= DoodleFormat::kSplitTilesVersion;
+        source.modelledTiles = ref.file->version() >= DoodleFormat::kModelledTilesVersion;
         source.base = ref.at;
         source.fileSize = ref.file->size();
         const std::shared_ptr<SavedFile> file = ref.file;
@@ -2078,6 +2111,7 @@ private:
         m_pendingShared = false;
         m_pendingEightBit = false;
         m_pendingSplit = false;
+        m_pendingModelled = false;
         m_pendingMismatch = false;
         std::vector<QByteArray> payloads;
         for (const RawChunk& chunk : chunks) {
@@ -2147,6 +2181,7 @@ private:
                 TilePacking alone;
                 alone.eightBitAllowed = true;
                 alone.splitAllowed = m_packing.splitAllowed;
+                alone.modelledAllowed = m_packing.modelledAllowed;
                 alone.checkTiles = m_packing.checkTiles;
                 blob = tileBlob(*records[i].tile, alone);
                 m_pendingMismatch = m_pendingMismatch || alone.mismatch;
@@ -2154,6 +2189,7 @@ private:
             // A blob kept as it was needs the version it came in: an earlier file's Split blob makes this one kSplitTilesVersion too.
             m_pendingEightBit = m_pendingEightBit || static_cast<Codec>(blob[0]) == Codec::EightBitPlanes;
             m_pendingSplit = m_pendingSplit || static_cast<Codec>(blob[0]) == Codec::Split;
+            m_pendingModelled = m_pendingModelled || static_cast<Codec>(blob[0]) == Codec::Modelled;
             w.i32(records[i].tx);
             w.i32(records[i].ty);
             w.u32(std::uint32_t(blob.size()));
@@ -2180,6 +2216,7 @@ private:
     bool m_pendingShared = false;
     bool m_pendingEightBit = false;
     bool m_pendingSplit = false;
+    bool m_pendingModelled = false;
     bool m_pendingMismatch = false;
 };
 
@@ -2280,7 +2317,9 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
     const bool eightBitAllowed = hasAnimation(animation) && !device.isSequential();
     TilePacking packing;
     packing.checkTiles = checkTiles;
-    packing.splitAllowed = !device.isSequential() && splitTilesWritten().load();
+    const DoodleFormat::TileCodecs codecs = tileCodecsWritten().load();
+    packing.splitAllowed = !device.isSequential() && codecs != DoodleFormat::TileCodecs::Earlier;
+    packing.modelledAllowed = !device.isSequential() && codecs == DoodleFormat::TileCodecs::Modelled;
     packing.eightBitAllowed = eightBitAllowed && !packing.splitAllowed;
     // And a tile whose pixels were written before points there (Codec::SameAs), under the same conditions: kSharedTilesVersion.
     WrittenTiles sharedTiles;
@@ -2405,7 +2444,8 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
     if (!writeChunk(device, kEndChunk, {}))
         return FileResult<>::failure(failed);
     // The highest version the file needs: each holds what those before it may.
-    if (packing.usedSplit  ? !markVersion(device, DoodleFormat::kSplitTilesVersion)
+    if (packing.usedModelled ? !markVersion(device, DoodleFormat::kModelledTilesVersion)
+        : packing.usedSplit  ? !markVersion(device, DoodleFormat::kSplitTilesVersion)
         : usedOffCanvas    ? !markVersion(device, DoodleFormat::kOffCanvasMaskVersion)
         : sharedTiles.used ? !markVersion(device, DoodleFormat::kSharedTilesVersion)
                            : packing.usedEightBit && !markVersion(device, DoodleFormat::kEightBitVersion))
@@ -2675,13 +2715,15 @@ FileResult<> DoodleFormat::writeRecoveryCopy(const DocumentContent& content, con
 
 std::size_t DoodleFormat::animationTileBytes(const Tile& tile) {
     TilePacking packing;  // as a save packs it
-    packing.splitAllowed = splitTilesWritten().load();
+    const TileCodecs codecs = tileCodecsWritten().load();
+    packing.splitAllowed = codecs != TileCodecs::Earlier;
+    packing.modelledAllowed = codecs == TileCodecs::Modelled;
     packing.eightBitAllowed = !packing.splitAllowed;
     return std::size_t(tileBlob(tile, packing).size());
 }
 
-void DoodleFormat::setSplitTilesWritten(bool written) {
-    splitTilesWritten() = written;
+void DoodleFormat::setTileCodecsWritten(TileCodecs codecs) {
+    tileCodecsWritten() = codecs;
 }
 
 void DoodleFormat::setSaveFaultsForTests(SaveFaults faults) {
@@ -2791,7 +2833,8 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
     if (version != DoodleFormat::kVersion && version != DoodleFormat::kAnimationVersion && version != DoodleFormat::kTrackSharedVersion &&
         version != DoodleFormat::kOneTrackVersion && version != DoodleFormat::kFramesTracksVersion &&
         version != DoodleFormat::kEightBitVersion && version != DoodleFormat::kSharedTilesVersion &&
-        version != DoodleFormat::kOffCanvasMaskVersion && version != DoodleFormat::kSplitTilesVersion)
+        version != DoodleFormat::kOffCanvasMaskVersion && version != DoodleFormat::kSplitTilesVersion &&
+        version != DoodleFormat::kModelledTilesVersion)
         return R::failure(FileError{FileError::Kind::UnsupportedVersion, QStringLiteral("(file version %1)").arg(version)});
 
     auto first = readChunk(device);
@@ -2816,6 +2859,7 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
     tiles.allowed = version >= DoodleFormat::kSharedTilesVersion;
     tiles.offCanvasMasks = version >= DoodleFormat::kOffCanvasMaskVersion;
     tiles.splitTiles = version >= DoodleFormat::kSplitTilesVersion;
+    tiles.modelledTiles = version >= DoodleFormat::kModelledTilesVersion;
     tiles.fileSize = device.isSequential() ? std::numeric_limits<qint64>::max() : device.size();
     if (!device.isSequential())  // a blob in a frame left in the file (opened on demand) is read from there
         tiles.fetch = [&device](qint64 at, qint64 length) -> std::optional<QByteArray> {

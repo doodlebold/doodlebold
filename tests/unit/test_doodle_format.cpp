@@ -272,8 +272,8 @@ TEST(DoodleFormat, OtherVersionsRefused) {
     EXPECT_TRUE(parse(good).ok());
     expectSavesSafely(parse(good).value().content);  // version 10
     QTemporaryDir dir;
-    // earlier builds' 1 … 9, 11 (a canvas with frames), and 28, past the newest (27, kSplitTilesVersion)
-    for (const int version : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 19, 28}) {
+    // earlier builds' 1 … 9, 11 (a canvas with frames), and 29, past the newest (28, kModelledTilesVersion)
+    for (const int version : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 19, 29}) {
         QByteArray file = good;
         file[8] = static_cast<char>(version);
         const auto r = parse(file);
@@ -831,8 +831,8 @@ TEST(DoodleFormat, SaveKeepsOnlyTheCanvasPart) {
     const auto loaded = savedAndOpened(c, dir, QStringLiteral("half.doodle"));
     ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
     const DocumentContent& back = loaded.value().content;
-    // The version a canvas with nothing past it has: Split tiles' (kSplitTilesVersion), not kOffCanvasMaskVersion.
-    EXPECT_EQ(quint8(fileBytes(dir.filePath(QStringLiteral("half.doodle")))[8]), DoodleFormat::kSplitTilesVersion);
+    // The version a canvas with nothing past it has: Modelled tiles' (kModelledTilesVersion), not kOffCanvasMaskVersion.
+    EXPECT_EQ(quint8(fileBytes(dir.filePath(QStringLiteral("half.doodle")))[8]), DoodleFormat::kModelledTilesVersion);
     expectCanvasPartOf(c.state.layers.root().children, back.state.layers.root().children, c.size());
     EXPECT_FALSE(holdsPastCanvas(back.state.layers.root().children, back.size()));
     EXPECT_TRUE(*back.state.selection == *c.state.selection);
@@ -887,8 +887,8 @@ TEST(DoodleFormat, SaveCropsMasksToTheCanvas) {
     QTemporaryDir dir;
     const auto loaded = savedAndOpened(c, dir, QStringLiteral("masks.doodle"));
     ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
-    // The version a canvas with nothing past it has: Split tiles' (kSplitTilesVersion), not kOffCanvasMaskVersion.
-    EXPECT_EQ(quint8(fileBytes(dir.filePath(QStringLiteral("masks.doodle")))[8]), DoodleFormat::kSplitTilesVersion);
+    // The version a canvas with nothing past it has: Modelled tiles' (kModelledTilesVersion), not kOffCanvasMaskVersion.
+    EXPECT_EQ(quint8(fileBytes(dir.filePath(QStringLiteral("masks.doodle")))[8]), DoodleFormat::kModelledTilesVersion);
     const SelectionMask& back = *firstRaster(loaded.value().content.state.layers).mask;
     EXPECT_FALSE(back.holdsOffCanvas());
     EXPECT_TRUE(back.keepsOffCanvas());
@@ -1018,9 +1018,9 @@ DocumentContent everyKindOfTile() {
 
 }
 
-TEST(DoodleFormat, StillsTakeTheSplitVersion) {
+TEST(DoodleFormat, StillsTakeTheModelledVersion) {
     const QByteArray file = saved(richContent());
-    EXPECT_EQ(quint8(file[8]), DoodleFormat::kSplitTilesVersion);
+    EXPECT_EQ(quint8(file[8]), DoodleFormat::kModelledTilesVersion);
     const auto loaded = parse(file);
     ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
     expectSameContent(richContent(), loaded.value().content);
@@ -1030,7 +1030,7 @@ TEST(DoodleFormat, StillsTakeTheSplitVersion) {
 TEST(DoodleFormat, EveryTileKindRoundTrips) {
     const DocumentContent original = everyKindOfTile();
     const QByteArray file = saved(original);
-    EXPECT_EQ(quint8(file[8]), DoodleFormat::kSplitTilesVersion);
+    EXPECT_EQ(quint8(file[8]), DoodleFormat::kModelledTilesVersion);
     const auto loaded = parse(file);
     ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
     expectSameContent(original, loaded.value().content);
@@ -1039,7 +1039,12 @@ TEST(DoodleFormat, EveryTileKindRoundTrips) {
 
 // Split tiles in a file that says an earlier version are damage: no build before kSplitTilesVersion wrote them.
 TEST(DoodleFormat, SplitRefusedInEarlierVersions) {
-    const QByteArray file = saved(everyKindOfTile());
+    QByteArray file;
+    {
+        const doodlebold::testing::SplitTileCodecs split;  // Split and Raw tiles alone, as version 27 files hold them
+        file = saved(everyKindOfTile());
+    }
+    ASSERT_EQ(quint8(file[8]), DoodleFormat::kSplitTilesVersion);
     for (const std::uint32_t version : {DoodleFormat::kVersion, DoodleFormat::kOffCanvasMaskVersion}) {
         QByteArray older = file;
         older[8] = static_cast<char>(version);
@@ -1047,6 +1052,52 @@ TEST(DoodleFormat, SplitRefusedInEarlierVersions) {
         ASSERT_FALSE(loaded.ok()) << version;
         EXPECT_EQ(loaded.error().kind, FileError::Kind::Corrupt) << version;
     }
+}
+
+// Modelled tiles in a file that says an earlier version, Split's included, are damage: no build before kModelledTilesVersion wrote
+// them.
+TEST(DoodleFormat, ModelledRefusedInEarlierVersions) {
+    const QByteArray file = saved(everyKindOfTile());
+    ASSERT_EQ(quint8(file[8]), DoodleFormat::kModelledTilesVersion);
+    for (const std::uint32_t version : {DoodleFormat::kVersion, DoodleFormat::kOffCanvasMaskVersion, DoodleFormat::kSplitTilesVersion}) {
+        QByteArray older = file;
+        older[8] = static_cast<char>(version);
+        const auto loaded = parse(older);
+        ASSERT_FALSE(loaded.ok()) << version;
+        EXPECT_EQ(loaded.error().kind, FileError::Kind::Corrupt) << version;
+    }
+}
+
+// The switch for tests writes what the builds of kSplitTilesVersion wrote: version 27, Split and Raw tiles, and it opens with the
+// same pixels as the canvas written now.
+TEST(DoodleFormat, SplitCodecsWriteVersion27) {
+    const DocumentContent original = everyKindOfTile();
+    QByteArray split;
+    {
+        const doodlebold::testing::SplitTileCodecs old;
+        split = saved(original);
+    }
+    EXPECT_EQ(quint8(split[8]), DoodleFormat::kSplitTilesVersion);
+    for (const Chunk& chunk : chunksOf(split)) {
+        if (chunk.type != "LAYR")
+            continue;
+        io::ByteReader r(chunk.payload, io::ByteOrder::Little);
+        r.u32();
+        const std::uint32_t count = r.u32();
+        constexpr std::uint8_t kModelled = 5;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            r.i32();
+            r.i32();
+            const QByteArray blob = r.bytes(r.u32());
+            ASSERT_TRUE(r.ok() && !blob.isEmpty());
+            EXPECT_NE(std::uint8_t(blob[0]), kModelled);
+        }
+    }
+    const auto before = parse(split);
+    const auto now = parse(saved(original));
+    ASSERT_TRUE(before.ok() && now.ok());
+    expectSameContent(before.value().content, now.value().content);
+    expectSameContent(original, now.value().content);
 }
 
 // The same canvas gives the same bytes however many cores pack it.
@@ -1083,7 +1134,8 @@ TEST(DoodleFormat, TilesNeverLargerThanRaw) {
     const LayerNode& layer = *firstRasterOf(c);
     constexpr std::uint8_t kRaw = 0;
     constexpr std::uint8_t kSplit = 4;
-    int raws = 0;
+    constexpr std::uint8_t kModelled = 5;
+    int raws = 0, modelled = 0;
     for (const Chunk& chunk : chunksOf(file)) {
         if (chunk.type != "LAYR")
             continue;
@@ -1095,12 +1147,14 @@ TEST(DoodleFormat, TilesNeverLargerThanRaw) {
             const QByteArray blob = r.bytes(r.u32());
             ASSERT_TRUE(r.ok() && !blob.isEmpty());
             const auto codec = std::uint8_t(blob[0]);
-            EXPECT_TRUE(codec == kRaw || codec == kSplit) << tx << "," << ty;
+            EXPECT_TRUE(codec == kRaw || codec == kSplit || codec == kModelled) << tx << "," << ty;
             QByteArray raw(int(sizeof(Tile::px)), Qt::Uninitialized);
             std::memcpy(raw.data(), layer.pixels.tile(tx, ty)->px.data(), sizeof(Tile::px));  // little-endian words, as Raw has them
             EXPECT_LE(blob.size(), 1 + qCompress(raw).size()) << tx << "," << ty;
             raws += codec == kRaw;
+            modelled += codec == kModelled;
         }
     }
     EXPECT_GE(raws, 1) << "the noise tile falls back to Raw";
+    EXPECT_GE(modelled, 1);
 }

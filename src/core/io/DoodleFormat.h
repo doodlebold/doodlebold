@@ -58,6 +58,12 @@ public:
     // canvas would otherwise be. An animation's tiles take Split in place of EightBitPlanes, which every version from 24 still
     // reads.
     static constexpr std::uint32_t kSplitTilesVersion = 27;
+    // A canvas any of whose layer tiles is packed with a model of its pixels (DoodleFormat.cpp's Codec::Modelled,
+    // ModelledTileCodec.h: Split's plan, the median predictor, an adaptive range coder) is written as this version; a tile it
+    // doesn't pack smaller is Split or Raw, as in 27. It allows everything 27 does, and is written over the version the canvas
+    // would otherwise be. 0.1.52 and the builds that write 27 can't open it (decided 2026-12-19: about 11 % smaller on the
+    // artist's file and 15 % on the research corpus, for opening about 3 times slower in decoding).
+    static constexpr std::uint32_t kModelledTilesVersion = 28;
     static constexpr std::uint32_t kTrackSharedVersion = 23;
     static constexpr std::uint32_t kFramesTracksVersion = 21;
     static constexpr std::uint32_t kOneTrackVersion = 20;
@@ -95,9 +101,11 @@ public:
     static FileResult<LoadedDocument> loadRecoveryCopy(const QString& path);
     // The bytes a tile of an animation's frame takes in its file, as it is written there: for Add Video's estimate.
     static std::size_t animationTileBytes(const Tile& tile);
-    // Whether writings pack layer tiles as Split (kSplitTilesVersion), as they do unless told not to: off, a file is written as
-    // the builds before kSplitTilesVersion wrote it, which is how tests make an earlier build's files.
-    static void setSplitTilesWritten(bool written);
+    // The tile codecs writings use: Modelled (kModelledTilesVersion), with Split and Raw where they pack smaller, as they do
+    // unless told otherwise; Split and Raw alone, as the builds that wrote kSplitTilesVersion did; or Earlier, the codecs every
+    // version before it has, as 0.1.52 wrote them. Tests make the files of earlier builds this way.
+    enum class TileCodecs { Modelled, Split, Earlier };
+    static void setTileCodecsWritten(TileCodecs codecs);
     // Faults a test puts into Save and recovery copies (saveKeepingFrames, writeRecoveryCopy), to see that a save that goes wrong
     // keeps the old file whole: `written` is given the temporary file's path once it is written, before it is read back (to damage
     // it, or to end the process there); `readLayer` each layer of the canvas as it is read back, with its mask (a folder's mask

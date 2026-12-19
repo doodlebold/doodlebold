@@ -12,13 +12,22 @@
 
 namespace doodlebold::testing {
 
-// While it lives, .doodle files are written as the builds before DoodleFormat::kSplitTilesVersion wrote them (no Split tiles): for
-// the tests of an earlier version's writing, and of opening the files earlier builds wrote.
+// While it lives, .doodle files are written as the builds before DoodleFormat::kSplitTilesVersion wrote them (no Split or
+// Modelled tiles): for the tests of an earlier version's writing, and of opening the files earlier builds wrote.
 struct EarlierTileCodecs {
-    EarlierTileCodecs() { DoodleFormat::setSplitTilesWritten(false); }
-    ~EarlierTileCodecs() { DoodleFormat::setSplitTilesWritten(true); }
+    EarlierTileCodecs() { DoodleFormat::setTileCodecsWritten(DoodleFormat::TileCodecs::Earlier); }
+    ~EarlierTileCodecs() { DoodleFormat::setTileCodecsWritten(DoodleFormat::TileCodecs::Modelled); }
     EarlierTileCodecs(const EarlierTileCodecs&) = delete;
     EarlierTileCodecs& operator=(const EarlierTileCodecs&) = delete;
+};
+
+// While it lives, .doodle files are written as the builds that wrote DoodleFormat::kSplitTilesVersion wrote them (Split and Raw
+// tiles, no Modelled ones).
+struct SplitTileCodecs {
+    SplitTileCodecs() { DoodleFormat::setTileCodecsWritten(DoodleFormat::TileCodecs::Split); }
+    ~SplitTileCodecs() { DoodleFormat::setTileCodecsWritten(DoodleFormat::TileCodecs::Modelled); }
+    SplitTileCodecs(const SplitTileCodecs&) = delete;
+    SplitTileCodecs& operator=(const SplitTileCodecs&) = delete;
 };
 
 // The canvas saved as Save saves it and as a recovery copy (saveSafely: each written, read back through the reader and compared,
