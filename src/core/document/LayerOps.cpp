@@ -277,7 +277,8 @@ EditResult<LayerId> mergeLayers(DocumentState& s, const std::vector<LayerId>& id
     using R = EditResult<LayerId>;
     std::vector<LayerId> parts;
     collectTopMost(s.layers.root(), ids, parts);
-    if (parts.size() < 2)
+    const bool oneFolder = parts.size() == 1 && s.layers.find(parts.front())->isFolder();
+    if (parts.size() < 2 && !oneFolder)
         return R::failure(EditError::NoChange);
     std::vector<LayerNode> copies;
     for (const LayerId id : parts) {

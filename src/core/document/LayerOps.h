@@ -27,7 +27,9 @@ EditResult<> mergeDown(DocumentState& s, LayerId id);
 EditResult<> transferDown(DocumentState& s, LayerId id);
 // The layer panel's several selected layers, one step. A selected folder counts with everything inside it. Delete: LastLayer
 // if none would remain. Clear: what can be cleared is, the others stay; refused only if nothing could. Merge: into the lowest
-// of them, which keeps its name, place, mode and opacity, like Merge Down repeated; hidden ones go in as if shown.
+// of them, which keeps its name, place, mode and opacity, like Merge Down repeated; hidden ones go in as if shown. Merge of one
+// folder alone collapses it: its layers, as it shows them (hidden ones left out), become its pixels, drawn through its mask,
+// and it keeps its name, place, mode (Pass Through becomes Normal), opacity and clipping.
 EditResult<> removeLayers(DocumentState& s, const std::vector<LayerId>& ids);
 // Moves them into folder `parent`, keeping their order, with `index` their place among the children that stay.
 EditResult<> moveLayers(DocumentState& s, const std::vector<LayerId>& ids, LayerId parent, int index);

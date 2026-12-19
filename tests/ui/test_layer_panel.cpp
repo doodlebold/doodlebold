@@ -1279,6 +1279,21 @@ TEST(LayerPanel, MultiSelectLeavesThreeButtons) {
     EXPECT_TRUE(child<QTreeView>(panel, "layerTree")->dragEnabled());
 }
 
+// The Merge Layers button takes a folder chosen alone, and collapses it into one layer.
+TEST(LayerPanel, MergeButtonCollapsesFolder) {
+    Sample s;
+    s.doc.setCurrentLayer(s.folder);
+    LayerPanel panel;
+    panel.setDocument(&s.doc);
+    auto* merge = child<QToolButton>(panel, "mergeLayersButton");
+    ASSERT_TRUE(merge->isEnabled());
+    merge->click();
+    EXPECT_FALSE(s.doc.layer(s.folder)->isFolder());
+    EXPECT_FALSE(s.doc.layer(s.inner1));
+    EXPECT_EQ(s.steps(), 1);
+    EXPECT_FALSE(merge->isEnabled()) << "a layer alone isn't merged by it";
+}
+
 TEST(LayerPanel, ButtonsActOnAllInOneStep) {
     Sample s;
     LayerPanel panel;

@@ -450,6 +450,8 @@ void MainWindow::registerLayerCommands() {
             withLayer([this](Document* d, LayerId id) {
                 if (const auto ids = m_layers->selectedLayers(); ids.size() > 1)
                     report(d->mergeLayers(ids));
+                else if (d->layer(id)->isFolder())  // a folder chosen alone collapses into one layer (layer_ops::mergeLayers)
+                    report(d->mergeLayers({id}));
                 else
                     report(d->mergeDown(id));
             });
