@@ -702,6 +702,7 @@ TEST(TimelapseFile, ARecordingRoundTrips) {
 
     const auto loaded = parse(file);
     ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     ASSERT_TRUE(loaded.value().content.timelapse);
     EXPECT_TRUE(loaded.value().notes.isEmpty());
     expectSameRecording(*doc.timelapse(), *loaded.value().content.timelapse);

@@ -1,6 +1,9 @@
 #pragma once
 
 #include "core/document/DocumentContent.h"
+#include "core/io/DoodleFormat.h"
+
+#include <QTemporaryDir>
 
 #include <gtest/gtest.h>
 
@@ -8,6 +11,26 @@
 #include <random>
 
 namespace doodlebold::testing {
+
+// While it lives, .doodle files are written as the builds before DoodleFormat::kSplitTilesVersion wrote them (no Split tiles): for
+// the tests of an earlier version's writing, and of opening the files earlier builds wrote.
+struct EarlierTileCodecs {
+    EarlierTileCodecs() { DoodleFormat::setSplitTilesWritten(false); }
+    ~EarlierTileCodecs() { DoodleFormat::setSplitTilesWritten(true); }
+    EarlierTileCodecs(const EarlierTileCodecs&) = delete;
+    EarlierTileCodecs& operator=(const EarlierTileCodecs&) = delete;
+};
+
+// The canvas saved as Save saves it and as a recovery copy (saveSafely: each written, read back through the reader and compared,
+// then kept). Neither may refuse a canvas the reader itself made: a field the reader normalises, moves from an older layout or
+// fills with a default would otherwise fail every save of such a canvas, and the painter could no longer save it.
+inline void expectSavesSafely(const DocumentContent& c) {
+    QTemporaryDir dir;
+    const auto saved = DoodleFormat::saveKeepingFrames(c, dir.filePath(QStringLiteral("saved.doodle")));
+    EXPECT_TRUE(saved.ok()) << "Save: " << (saved.ok() ? std::string() : saved.error().describe().toStdString());
+    const auto copy = DoodleFormat::writeRecoveryCopy(c, dir.filePath(QStringLiteral("copy.doodle")));
+    EXPECT_TRUE(copy.ok()) << "recovery copy: " << (copy.ok() ? std::string() : copy.error().describe().toStdString());
+}
 
 inline void scribble(TiledImage& img, const QRect& area, unsigned seed) {
     std::mt19937 rng(seed);

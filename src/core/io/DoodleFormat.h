@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 
 #include <array>
+#include <functional>
 #include <cstdint>
 #include <cstring>
 
@@ -49,6 +50,14 @@ public:
     // showed then; a canvas that needs nothing of this keeps that version, so earlier builds open it. 0.1.51 can't open this
     // one (2026-12-17).
     static constexpr std::uint32_t kOffCanvasMaskVersion = 26;
+    // A canvas any of whose layer tiles is packed after saying what it holds (DoodleFormat.cpp's Codec::Split, SplitTileCodec.h:
+    // flat tiles, constant and 8-bit channels, straight 8-bit colour, no colour where alpha is 0, palettes, then today's planes
+    // and zlib) is written as this version; a tile Split doesn't pack smaller is Raw, as before. In practice every canvas with
+    // paint is, so 0.1.52 and earlier can't open what this build saves (decided 2026-12-18; it ends the 2026-12-13 rule that a
+    // still keeps version 10). It allows everything 26 does, and is written over the version the
+    // canvas would otherwise be. An animation's tiles take Split in place of EightBitPlanes, which every version from 24 still
+    // reads.
+    static constexpr std::uint32_t kSplitTilesVersion = 27;
     static constexpr std::uint32_t kTrackSharedVersion = 23;
     static constexpr std::uint32_t kFramesTracksVersion = 21;
     static constexpr std::uint32_t kOneTrackVersion = 20;
@@ -68,6 +77,10 @@ public:
     static void readFramesWaitingIn(const QString& path);
     // Save and Save As of a canvas: written as write() writes it, committed, then every frame written has the new file as its
     // copy, and the store keeps only the frames changed since. Not for exports or recovery copies, whose files don't last.
+    // Like recovery copies it is written to a temporary file beside `path` (io::ReplacingFile), read back whole through the reader
+    // and compared with what was written (every layer, mask, text, the selection, every frame, sound and the manifest), and only
+    // then put in the file's place; if anything differs, or can't be written or read, the old file stays as it was and the error
+    // says what (the painter sees it), and the temporary file is removed.
     // Only what lies on the canvas is written, of every layer (text layers apart), mask and frame (cropToCanvas), with no
     // question asked. The open canvas keeps what it has past the edge, its frames too: a frame cropped in the file doesn't take
     // the file as its copy.
@@ -81,6 +94,17 @@ public:
     static FileResult<LoadedDocument> loadRecoveryCopy(const QString& path);
     // The bytes a tile of an animation's frame takes in its file, as it is written there: for Add Video's estimate.
     static std::size_t animationTileBytes(const Tile& tile);
+    // Whether writings pack layer tiles as Split (kSplitTilesVersion), as they do unless told not to: off, a file is written as
+    // the builds before kSplitTilesVersion wrote it, which is how tests make an earlier build's files.
+    static void setSplitTilesWritten(bool written);
+    // Faults a test puts into Save and recovery copies (saveKeepingFrames, writeRecoveryCopy), to see that a save that goes wrong
+    // keeps the old file whole: `written` is given the temporary file's path once it is written, before it is read back (to damage
+    // it, or to end the process there); `readBack` the canvas read back from it, before it is compared. None in the program.
+    struct SaveFaults {
+        std::function<void(const QString& temporaryPath)> written;
+        std::function<void(DocumentContent& readBack)> readBack;
+    };
+    static void setSaveFaultsForTests(SaveFaults faults);
 
     QString id() const override { return QStringLiteral("doodle"); }
     QString name() const override { return QCoreApplication::translate("DoodleFormat", "Doodlebold canvas"); }
