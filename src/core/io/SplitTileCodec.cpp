@@ -25,7 +25,8 @@
 //
 // Measured on the lossless-codec research corpus (32,311 tiles: an artist's 74 MB file, three SAI paintings, brush strokes, a
 // recorded painting, video), each tile Raw where Raw packs smaller (DoodleFormat.cpp): 95.7 % of today's bytes, 77.9 % for video,
-// at about today's speed to open and 0.96 × its time to save. The median edge predictor (LOCO-I) in place of the left neighbour
+// saving in 0.94 × today's time; the artist's file opens in 0.95 × today's time on 16 cores, 1.16 × on one (the bounded inflate
+// below is slower than Qt's zlib). The median edge predictor (LOCO-I) in place of the left neighbour
 // packed the corpus to 93 % but opened tiles 1.5 to 2 × slower, so it was left out (decided 2026-12-18: "Simple first", opening at
 // about today's speed); the research's report keeps the numbers.
 
