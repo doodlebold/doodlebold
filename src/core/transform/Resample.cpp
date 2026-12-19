@@ -205,7 +205,7 @@ struct QuadMap {
             if (hasProjective) {
                 const QPointF p = toQuad.map(c);
                 points << p;
-                margin = std::max(margin, std::hypot(p.x() - b.x(), p.y() - b.y()));
+                margin = std::max(margin, maths::hypot(p.x() - b.x(), p.y() - b.y()));
             }
         }
         return points.boundingRect().adjusted(-margin, -margin, margin, margin);
@@ -222,7 +222,7 @@ struct QuadMap {
     bool inverseBilinear(double x, double y, double& u, double& v) const {
         const QPointF h(x - a.x(), y - a.y());
         const double k2 = cross(g, f), k1 = cross(e, f) + cross(h, g), k0 = cross(h, e);
-        const double scale = std::max(1e-12, std::hypot(e.x(), e.y()) * std::hypot(f.x(), f.y()));
+        const double scale = std::max(1e-12, maths::hypot(e.x(), e.y()) * maths::hypot(f.x(), f.y()));
         double roots[2];
         int n = 0;
         if (std::abs(k2) < 1e-9 * scale) {  // a parallelogram: linear
