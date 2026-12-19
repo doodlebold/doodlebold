@@ -278,6 +278,13 @@ if(DOODLEBOLD_BUILD_BENCHES)
   target_link_libraries(doodlebold_tile_codec_bench PRIVATE doodlebold_core doodlebold_miniz)
   doodlebold_set_warnings(doodlebold_tile_codec_bench)
 
+  # Research for a lossless tile packing of Doodlebold's own (phase 1): sizes and times against today's packing.
+  add_executable(doodlebold_lossless_tile_bench unit/lossless_tile_bench.cpp)
+  target_link_libraries(doodlebold_lossless_tile_bench PRIVATE doodlebold_core)
+  doodlebold_set_warnings(doodlebold_lossless_tile_bench)
+  # The packings it times are the code under test: built as the library is (-O2), not as test code (-O1, above).
+  target_compile_options(doodlebold_lossless_tile_bench PRIVATE "$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:GNU,Clang>>:-O2>")
+
   add_executable(doodlebold_tile_size_bench unit/tile_size_bench.cpp)
   target_link_libraries(doodlebold_tile_size_bench PRIVATE doodlebold_core)
   doodlebold_set_warnings(doodlebold_tile_size_bench)
