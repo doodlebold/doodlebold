@@ -156,13 +156,12 @@ bool ReplacingFile::replace(QString* why) {
 void ReplacingFile::removeLeftovers() const {
     const QFileInfo target(m_target);
     // The names open() makes, and no other: lower-case digits, as QString::arg writes them.
-    const QRegularExpression made(QStringLiteral("^%1\\.[0-9a-f]{%2}\\.saving$")
-                                      .arg(QRegularExpression::escape(target.fileName()), QString::number(kRandomDigits)));
+    const QRegularExpression made(
+        QStringLiteral("^%1\\.[0-9a-f]{%2}\\.saving$").arg(QRegularExpression::escape(target.fileName()), QString::number(kRandomDigits)));
     const QDateTime unchangedSince = QDateTime::currentDateTimeUtc().addSecs(-kLeftoverMinutes * kSecondsPerMinute);
     const QFileInfoList files = target.dir().entryInfoList(QDir::Files | QDir::Hidden | QDir::System | QDir::NoSymLinks);
     for (const QFileInfo& file : files)
         if (made.match(file.fileName()).hasMatch() && !file.isSymLink() && file.lastModified().toUTC() < unchangedSince)
             QFile::remove(file.absoluteFilePath());
 }
-
 }

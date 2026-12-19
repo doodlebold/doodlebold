@@ -164,12 +164,12 @@ void expectRefused(const DocumentContent& content, DoodleFormat::SaveFaults faul
 TEST(SafeSave, DamagedBytesKeepTheOldFile) {
     Saved saved;
     const Faults faults(onWritten([](const QString& temporary) {
-                                 QFile f(temporary);
-                                 ASSERT_TRUE(f.open(QIODevice::ReadWrite));
-                                 f.seek(f.size() / 2);
-                                 const char byte = f.peek(1).at(0);
-                                 f.write(QByteArray(1, char(byte ^ 0x40)));
-                             }));
+        QFile f(temporary);
+        ASSERT_TRUE(f.open(QIODevice::ReadWrite));
+        f.seek(f.size() / 2);
+        const char byte = f.peek(1).at(0);
+        f.write(QByteArray(1, char(byte ^ 0x40)));
+    }));
     const auto done = DoodleFormat::saveKeepingFrames(otherContent(), saved.path);
     ASSERT_FALSE(done);
     EXPECT_EQ(done.error().kind, FileError::Kind::CannotWrite);
@@ -190,12 +190,10 @@ TEST(SafeSave, CutShortBytesKeepTheOldFile) {
 // kind of difference below is put into what is read back, where the comparison meets it: a layer and its mask, and the selection,
 // as they are read; the layer list, settings and frames once the file is read.
 TEST(SafeSave, WrongReadBackKeepsTheOldFile) {
-    expectRefused(otherContent(),
-                  onLayer(
-                       [](LayerNode& read) {
-                           if (read.props.name == QLatin1String("Background"))
-                               read.pixels.writableTile(0, 0)->px[0] ^= 1;
-                       }),
+    expectRefused(otherContent(), onLayer([](LayerNode& read) {
+                      if (read.props.name == QLatin1String("Background"))
+                          read.pixels.writableTile(0, 0)->px[0] ^= 1;
+                  }),
                   QStringLiteral("the pixels of layer \"Background\""));
 }
 
@@ -219,8 +217,8 @@ TEST(SafeSave, SwappedTilesKeepTheOldFile) {
                       const auto length = qsizetype(qFromLittleEndian<quint64>(bytes.constData() + at + 4));
                       ASSERT_GE(qFromLittleEndian<quint32>(bytes.constData() + payload + 4), 2u);
                       const qsizetype first = payload + kLayerHeadBytes;
-                      const qsizetype second =
-                          first + kPlaceBytes + kLengthBytes + qsizetype(qFromLittleEndian<quint32>(bytes.constData() + first + kPlaceBytes));
+                      const qsizetype second = first + kPlaceBytes + kLengthBytes +
+                                               qsizetype(qFromLittleEndian<quint32>(bytes.constData() + first + kPlaceBytes));
                       const QByteArray place = bytes.mid(first, kPlaceBytes);
                       bytes.replace(first, kPlaceBytes, bytes.mid(second, kPlaceBytes));
                       bytes.replace(second, kPlaceBytes, place);
@@ -261,24 +259,20 @@ TEST(SafeSave, PointingTilesReadBack) {
 }
 
 TEST(SafeSave, WrongMaskKeepsTheOldFile) {
-    expectRefused(maskedAnimation(),
-                  onLayer(
-                       [](LayerNode& read) {
-                           if (read.mask) {
-                               const std::uint16_t half = SelectionMask::kOne / 2;
-                               read.mask->writeRow(0, 0, 1, &half);
-                           }
-                       }),
+    expectRefused(maskedAnimation(), onLayer([](LayerNode& read) {
+                      if (read.mask) {
+                          const std::uint16_t half = SelectionMask::kOne / 2;
+                          read.mask->writeRow(0, 0, 1, &half);
+                      }
+                  }),
                   QStringLiteral("the mask of layer"));
 }
 
 TEST(SafeSave, WrongSelectionKeepsTheOldFile) {
-    expectRefused(otherContent(),
-                  onSelection(
-                       [](SelectionMask& read) {
-                           const std::uint16_t one = 1;
-                           read.writeRow(0, 0, 1, &one);
-                       }),
+    expectRefused(otherContent(), onSelection([](SelectionMask& read) {
+                      const std::uint16_t one = 1;
+                      read.writeRow(0, 0, 1, &one);
+                  }),
                   QStringLiteral("the selection"));
 }
 
@@ -290,12 +284,10 @@ TEST(SafeSave, MissingLayerKeepsTheOldFile) {
 // A layer the file gives whose id wasn't written: compared by id as it is read, it matches none.
 TEST(SafeSave, ExtraLayerKeepsTheOldFile) {
     constexpr std::uint32_t kUnwrittenId = 999999;
-    expectRefused(otherContent(),
-                  onLayer(
-                       [](LayerNode& read) {
-                           if (read.props.name == QLatin1String("Hidden"))
-                               read.props.id = LayerId(kUnwrittenId);
-                       }),
+    expectRefused(otherContent(), onLayer([](LayerNode& read) {
+                      if (read.props.name == QLatin1String("Hidden"))
+                          read.props.id = LayerId(kUnwrittenId);
+                  }),
                   QStringLiteral("the layers of the canvas"));
 }
 
@@ -305,18 +297,16 @@ TEST(SafeSave, LayerSettingsKeepTheOldFile) {
 }
 
 TEST(SafeSave, WrongFrameKeepsTheOldFile) {
-    expectRefused(maskedAnimation(),
-                  onReadBack(
-                       [](DocumentContent& back) {
-                           for (AnimationTrack& t : back.state.animation.tracks)
-                               for (AnimationFrame& f : t.frames)
-                                   if (f.layers) {
-                                       FrameNodes nodes = *f.layers->read();
-                                       nodes.front().pixels.writableTile(0, 0)->px[0] ^= 1;
-                                       f.layers = FrameLayers::make(std::move(nodes));
-                                       return;
-                                   }
-                       }),
+    expectRefused(maskedAnimation(), onReadBack([](DocumentContent& back) {
+                      for (AnimationTrack& t : back.state.animation.tracks)
+                          for (AnimationFrame& f : t.frames)
+                              if (f.layers) {
+                                  FrameNodes nodes = *f.layers->read();
+                                  nodes.front().pixels.writableTile(0, 0)->px[0] ^= 1;
+                                  f.layers = FrameLayers::make(std::move(nodes));
+                                  return;
+                              }
+                  }),
                   QStringLiteral("frame 2 of track"));
 }
 

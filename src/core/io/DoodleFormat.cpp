@@ -2547,8 +2547,8 @@ QByteArray timelapseBytes(const std::shared_ptr<const Timelapse>& recording) {
 std::optional<QString> differenceAfterReading(const DocumentContent& written, bool crop, const DocumentContent& back) {
     if (manifest(written) != manifest(back))
         return QStringLiteral("the canvas's settings, layers or frames");
-    if (auto layers = differentLayers(written.state.layers.root().children, back.state.layers.root().children,
-                                      QStringLiteral("the canvas"), false))
+    if (auto layers =
+            differentLayers(written.state.layers.root().children, back.state.layers.root().children, QStringLiteral("the canvas"), false))
         return layers;
     if (written.state.selection.has_value() != back.state.selection.has_value())
         return QStringLiteral("the selection");
@@ -2788,8 +2788,9 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
     if (!isOurMagic(reinterpret_cast<const char*>(h.span(kMagic.size()))))
         return R::failure(FileError{FileError::Kind::NotADoodleFile, {}});
     const std::uint32_t version = h.u32();
-    if (version != DoodleFormat::kVersion && version != DoodleFormat::kAnimationVersion && version != DoodleFormat::kTrackSharedVersion && version != DoodleFormat::kOneTrackVersion &&
-        version != DoodleFormat::kFramesTracksVersion && version != DoodleFormat::kEightBitVersion && version != DoodleFormat::kSharedTilesVersion &&
+    if (version != DoodleFormat::kVersion && version != DoodleFormat::kAnimationVersion && version != DoodleFormat::kTrackSharedVersion &&
+        version != DoodleFormat::kOneTrackVersion && version != DoodleFormat::kFramesTracksVersion &&
+        version != DoodleFormat::kEightBitVersion && version != DoodleFormat::kSharedTilesVersion &&
         version != DoodleFormat::kOffCanvasMaskVersion && version != DoodleFormat::kSplitTilesVersion)
         return R::failure(FileError{FileError::Kind::UnsupportedVersion, QStringLiteral("(file version %1)").arg(version)});
 
@@ -2827,7 +2828,8 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
         };
     const auto readPixels = [&](std::vector<LayerNode>& nodes) { return readPixelsOf(device, nodes, content.size(), budget, &tiles); };
     const CompareLayer compare = [check](LayerNode& read) { return check->layer(read); };
-    if (auto failed = readPixelsOf(device, content.state.layers.root().children, content.size(), budget, &tiles, check ? &compare : nullptr))
+    if (auto failed =
+            readPixelsOf(device, content.state.layers.root().children, content.size(), budget, &tiles, check ? &compare : nullptr))
         return R::failure(*failed);
     Animation& animation = content.state.animation;
     const std::shared_ptr<FrameStore> store = FrameStore::shared();
@@ -2950,5 +2952,4 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
 }
 
 }  // namespace
-
 }
