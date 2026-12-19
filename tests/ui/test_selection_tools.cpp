@@ -1911,6 +1911,56 @@ TEST_F(CanvasToolsTest, HandleDragUsesGpuPreview) {
     EXPECT_EQ(r.content(), QRect(100, 60, 80, 72).adjusted(-3, -3, 4, 3)) << "with Bicubic's soft edge";
 }
 
+// A warp dragged through the tool is drawn by the GPU, through the canvas's own painting, close to the picture the CPU makes when
+// the drag ends (the box drawn over both alike), Bicubic in every quality. Measured on Mesa: within 12 levels but at 6 pixels, up
+// to 54 at the blue square's hard edge where the drag shrinks the picture, as for a shrunk quad: a mipmap level stands in for part
+// of the kernel's widening.
+TEST_F(CanvasToolsTest, WarpDragDrawsOnTheGpu) {
+    constexpr int kNearLevels = 12;  // of 255, what nearly every pixel keeps within
+    constexpr int kMostPastNear = 20;  // pixels past it, at hard edges where the picture shrinks
+    constexpr int kMostLevels = 64;  // and the most there, with room over Mesa's for another renderer's rounding
+    r.paint(QRect(60, 40, 80, 60), Qt::red);
+    r.paint(QRect(80, 55, 30, 25), Qt::blue);
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.dragging = o.marquee.preview = o.marquee.final = transform::Interpolation::Bicubic;
+    r.tools.setFixedOptions(o);
+    r.canvas.show();
+    QElapsedTimer shown;
+    shown.start();
+    while (!r.canvas.isValid() && shown.elapsed() < 5000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    if (!r.canvas.isValid() || r.canvas.grabFramebuffer().isNull())
+        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Warp));
+    TransformSession* s = r.canvas.transformSession();
+    ASSERT_TRUE(s && s->warping() && s->gpuPreview());
+    const QImage before = r.canvas.grabFramebuffer();
+    const QPointF point = s->warp().at(2, 1);  // an inner point
+    r.press(point);
+    for (int i = 1; i <= 4; ++i)
+        r.move(point + QPointF(5, 4) * i);
+    ASSERT_TRUE(s->gpuPreviewActive());
+    const QImage dragged = r.canvas.grabFramebuffer();
+    r.release(point + QPointF(20, 16));
+    ASSERT_FALSE(s->gpuPreviewActive());
+    const QImage settled = r.canvas.grabFramebuffer();
+    ASSERT_EQ(dragged.size(), settled.size());
+    int most = 0, pastNear = 0, moved = 0;
+    for (int y = 0; y < dragged.height(); ++y)
+        for (int x = 0; x < dragged.width(); ++x) {
+            const QRgb a = dragged.pixel(x, y), b = settled.pixel(x, y);
+            const int by = std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b))});
+            most = std::max(most, by);
+            pastNear += by > kNearLevels ? 1 : 0;
+            moved += before.pixel(x, y) != b ? 1 : 0;
+        }
+    EXPECT_GT(moved, 100) << "the warp shows";
+    EXPECT_LE(pastNear, kMostPastNear);
+    EXPECT_LE(most, kMostLevels);
+    EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(dragged), QStringLiteral("warp_drag_gpu")));
+    EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(settled), QStringLiteral("warp_drag_settled")));
+}
+
 TEST_F(CanvasToolsTest, PausedDragGetsCpuPreview) {
     r.paint(QRect(100, 60, 40, 40), Qt::red);
     ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Freeform));

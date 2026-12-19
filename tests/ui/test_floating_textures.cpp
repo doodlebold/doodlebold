@@ -399,10 +399,11 @@ TEST(FloatingTextures, PreviewStaysInTheOutline) {
 
 // A warp's GPU preview draws close to what resample gives in the same quality: a label wrapped round a cylinder and an S-curve
 // (whose edge bends with a radius of about 9 px at its peaks), as the canvas shows them at 100 % and at 300 % (each document pixel
-// a block). Both follow the surface's own curved outline. Measured on Mesa's software renderer, in 8-bit levels of a channel:
+// a block), and the S-curve enlarged everywhere. Both follow the surface's own curved outline. Measured on Mesa's software
+// renderer, in 8-bit levels of a channel:
 // - the kernel qualities within 5, 0.014 on average;
 // - Bilinear within 55, 0.14 on average, at hard edges where the warp shrinks the picture a little: GL's filtering blends in the
-//   next mipmap level at any shrink, the CPU's kernel only widens, as for a shrunk quad;
+//   next mipmap level at any shrink, the CPU's kernel only widens, as for a shrunk quad. Enlarged everywhere, within 1;
 // - Nearest's edge is anti-aliased over a screen pixel in the preview and all or nothing in the result (0.18 on average), as for
 //   a quad.
 TEST(FloatingTextures, WarpPreviewIsCloseToTheResult) {
@@ -436,11 +437,20 @@ TEST(FloatingTextures, WarpPreviewIsCloseToTheResult) {
     for (int j = 0; j <= 4; ++j)
         for (int i = 0; i <= 4; ++i)
             curve.at(i, j) += QPointF(0, (i == 1 ? -25 : i == 3 ? 25 : 0));
+    // The S-curve laid over a box twice as large: enlarged everywhere, so no mipmap level is read.
+    transform::Warp enlarged = transform::Warp::over(preview.box, transform::Quad::of(QRectF(20, 20, 240, 180)), 0.0, 4);
+    for (int j = 0; j <= 4; ++j)
+        for (int i = 0; i <= 4; ++i)
+            enlarged.at(i, j) += QPointF(0, (i == 1 ? -15 : i == 3 ? 15 : 0));
     const struct {
         const char* name;
         const transform::Warp& warp;
         int zoom;
-    } cases[] = {{"cylinder", cylinder, 1}, {"S-curve", curve, 1}, {"S-curve at 300 %", curve, 3}};
+        bool shrinks;  // somewhere, so GL's filtering blends in a mipmap level for Bilinear
+    } cases[] = {{"cylinder", cylinder, 1, true},
+                 {"S-curve", curve, 1, true},
+                 {"S-curve at 300 %", curve, 3, true},
+                 {"enlarged S-curve", enlarged, 1, false}};
     for (const transform::Interpolation q :
          {transform::Interpolation::Nearest, transform::Interpolation::Bilinear, transform::Interpolation::Bicubic,
           transform::Interpolation::Lanczos2, transform::Interpolation::Lanczos3})
@@ -456,7 +466,7 @@ TEST(FloatingTextures, WarpPreviewIsCloseToTheResult) {
                 continue;
             }
             const bool linear = q == transform::Interpolation::Bilinear;
-            EXPECT_LE(d.most, linear ? kWarpLinearLevels : kWarpKernelLevels) << int(q) << " " << k.name;
+            EXPECT_LE(d.most, linear && k.shrinks ? kWarpLinearLevels : kWarpKernelLevels) << int(q) << " " << k.name;
             EXPECT_LE(d.mean, linear ? kWarpLinearMeanLevels : kWarpKernelMeanLevels) << int(q) << " " << k.name;
         }
     renderer.release();

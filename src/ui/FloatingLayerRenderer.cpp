@@ -79,8 +79,9 @@ void main() {
 // How many destination pixels across a warp's mesh pieces are, at most, in the preview. Each fragment's place is refined on the
 // surface, and one whose place falls past the box's edge is drawn as the edge there, so the pieces only need to start it near and
 // reach past the curved outline, which a piece's straight side strays from by L² / 8R: half a pixel where the outline turns
-// through a right angle over 100 pixels. 32 strayed by whole pixels on an S-curve, past the ring; 16 keeps a 3000 px warp's mesh
-// to about 35 000 pieces, 3.4 MB a drag step.
+// through a right angle over 100 pixels. With 32, Nearest's and Bilinear's edges came out up to 241 and 114 levels off at an
+// S-curve's tight bends, where the ring didn't reach the curve (16: 123 and 55, as at any edge); the kernel qualities were the same
+// either way. 16 keeps a 3000 px warp's mesh to about 35 000 pieces, 3.4 MB a drag step.
 constexpr double kPreviewPieceSpan = 16.0;
 // The most points a warp's grid has, (Warp::kMostCells + 1)², the length of the shader's array of them.
 constexpr int kMostWarpPoints = (transform::Warp::kMostCells + 1) * (transform::Warp::kMostCells + 1);
