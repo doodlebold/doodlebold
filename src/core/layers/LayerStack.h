@@ -78,6 +78,14 @@ QRect paintPastCanvas(const LayerNode& node, const QSize& canvas);
 // canvas, the tiles painted alone). Past the canvas a mask's values are what its moves carried there, and 0, hidden, where it has
 // never been.
 void showPaintPastCanvas(SelectionMask& mask, const LayerNode& node);
+// Whether any of the layers, at any depth, or any of their masks holds a value past the canvas (any channel, not only alpha), text
+// layers apart (cropToCanvas keeps them whole).
+bool holdsPastCanvas(const std::vector<LayerNode>& nodes, const QSize& canvas);
+// Clears everything past the canvas from the layers' pixels and masks, at any depth: Save and Save As of a .doodle keep only what
+// lies on the canvas (decided 2026-12-18). Tiles wholly past it go, and those its edge cuts keep their part on it. A tile, or a mask,
+// holding nothing past it is left as it is, the same one, so a canvas with nothing past it is written exactly as before. Text
+// layers are kept whole, pixels and mask.
+void cropToCanvas(std::vector<LayerNode>& nodes, const QSize& canvas);
 
 // Layer tree of one document. The root is an implicit folder (id kNoLayer) that is never drawn as a layer. Pointers and
 // references into the tree are invalidated by any structural change.
