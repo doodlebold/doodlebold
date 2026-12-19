@@ -3,6 +3,11 @@
 //   doodlebold_lossless_tile_bench [--repeat <n>] [--only <variant>] [--parallel] <file.tiles>...
 //   doodlebold_lossless_tile_bench --convert <plugin folder> <helper> <picture> <out.doodle>
 //   doodlebold_lossless_tile_bench --frames <folder of pictures> <every nth> <out.tiles>
+//   doodlebold_lossless_tile_bench --file <in.doodle> <folder> [<runs>]
+//
+// --file opens a .doodle, saves it as the builds before kSplitTilesVersion did and as this one does (Split tiles), opens both
+// again and compares every layer's every tile with what was first opened, timing each (best of the runs, on every core and on one).
+// It also keeps the first opening's tiles, layer by layer, as .tiles in the folder, to compare with another reader's.
 //
 // --convert opens a picture through the format plugins in the folder (each run in the helper given, as Doodlebold runs them) and
 // saves it as .doodle, to make a corpus; run it with a home folder of its own, as it keeps the plugins' copies and settings there.
@@ -32,7 +37,9 @@
 // paper and the public LZMA specification), written here from their descriptions.
 
 #include "core/animation/FrameTileCodec.h"
+#include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
+#include "core/util/CpuCores.h"
 #include "core/io/FormatRegistry.h"
 #include "core/io/PluginHost.h"
 #include "core/io/PluginLoader.h"
@@ -61,6 +68,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -381,7 +389,8 @@ struct RangeDecoder {
 
 bool todayAnimDecode(const QByteArray& blob, Pixels& v) {
     if (!blob.isEmpty() && blob[0] == kEightBitCodec)
-        return frame_codec::unpackEightBit(reinterpret_cast<const std::uint8_t*>(blob.constData()) + 1, std::size_t(blob.size() - 1), v.data());
+        return frame_codec::unpackEightBit(reinterpret_cast<const std::uint8_t*>(blob.constData()) + 1, std::size_t(blob.size() - 1),
+                                           v.data());
     return todayDecode(blob, v);
 }
 
@@ -389,7 +398,12 @@ bool todayAnimDecode(const QByteArray& blob, Pixels& v) {
 
 // Constant: one value for the whole tile. Narrow: every value is an 8-bit level (v × 257), coded as the level. Wide: 16-bit.
 // Palette: the tile's few distinct values, listed once in order, and each value coded as its place in that list.
-enum class ChannelKind : std::uint8_t { Constant = 0, Narrow = 1, Wide = 2, Palette = 3 };
+enum class ChannelKind : std::uint8_t {
+    Constant = 0,
+    Narrow = 1,
+    Wide = 2,
+    Palette = 3
+};
 
 // A channel takes a palette when it has at most this many distinct values: a drawn layer's tile has a few dozen.
 constexpr int kPaletteMostEntries = 256;
@@ -551,12 +565,8 @@ TilePlan readPlan(Reader& r) {
             plan.constant[cs] = r.u16();
             plan.bits[cs] = 0;
             break;
-        case ChannelKind::Narrow:
-            plan.bits[cs] = kNarrowBits;
-            break;
-        case ChannelKind::Wide:
-            plan.bits[cs] = kWideBits;
-            break;
+        case ChannelKind::Narrow: plan.bits[cs] = kNarrowBits; break;
+        case ChannelKind::Wide: plan.bits[cs] = kWideBits; break;
         case ChannelKind::Palette: {
             const std::uint32_t n = getVarint(r) + 1;
             if (n > std::uint32_t(kPaletteMostEntries)) {
@@ -589,8 +599,7 @@ const std::vector<std::uint16_t>& premultipliedTable() {
 }
 
 // Back from the domain to the pixels: `at(c, i)` is channel c's coded value at pixel i.
-template <class At>
-void restoreWith(const TilePlan& plan, const At& at, Pixels& px) {
+template <class At> void restoreWith(const TilePlan& plan, const At& at, Pixels& px) {
     for (int c = 0; c < kChannels; ++c) {
         const auto cs = std::size_t(c);
         std::uint16_t* out = px.data() + c;
@@ -680,7 +689,10 @@ inline int activityBucket(const Neighbours& q) {
 
 // ---- zlib on residual planes ----
 
-enum class Filter { Left, Med };
+enum class Filter {
+    Left,
+    Med
+};
 
 // Packs the planned tile with a filter and qCompress: the colour channels' residuals (skipping clear pixels when allowed), then
 // alpha's; per channel the low bytes, then (channels of more than 8 bits) the high bytes.
@@ -873,8 +885,7 @@ bool worthCopying(const PixelState& ps) {
 // Runs over the pixels in order. A Sink codes (encoding) or reads (decoding) the copy decisions and the residuals:
 //   int copy(int context, int symbol, const std::array<bool, kCopySources>& allowed)  0 = new, k = a copy of source k - 1
 //   int residual(int channelClass, int channel, int bucket, int r, int bits)
-template <bool Encode, class Sink>
-void codePixels(PixelState& ps, Sink& sink) {
+template <bool Encode, class Sink> void codePixels(PixelState& ps, Sink& sink) {
     int lastCopied = 0;
     for (int y = 0; y < kSide; ++y) {
         for (int x = 0; x < kSide; ++x) {
@@ -893,7 +904,8 @@ void codePixels(PixelState& ps, Sink& sink) {
                         if (allowed[std::size_t(j)] && keys[std::size_t(j)] == keys[ks])
                             allowed[ks] = false;
                 }
-                const int ctx = int(allowed[0] && src[1] >= 0 && keys[0] == keys[1]) | (int(allowed[1] && src[2] >= 0 && keys[1] == keys[2]) << 1) |
+                const int ctx = int(allowed[0] && src[1] >= 0 && keys[0] == keys[1]) |
+                                (int(allowed[1] && src[2] >= 0 && keys[1] == keys[2]) << 1) |
                                 (int(src[3] >= 0 && keys[0] == keys[3]) << 2) | (lastCopied << 3);
                 int symbol = 0;
                 if constexpr (Encode) {
@@ -961,8 +973,7 @@ struct RcModels {
     }
 };
 
-template <bool Encode>
-struct RcSink {
+template <bool Encode> struct RcSink {
     RcModels m;
     RangeEncoder* enc = nullptr;
     RangeDecoder* dec = nullptr;
@@ -1584,7 +1595,8 @@ bool ansUnpack(const QByteArray& blob, Pixels& px) {
     }
     for (int c = 0; c < kChannels; ++c)
         for (int b = 0; b < kActivityBuckets; ++b)
-            dec.tableOf[std::size_t(c)][std::size_t(b)] = &dec.tokenSlots[std::size_t(classOf(c))][std::size_t(groupings[std::size_t(classOf(c))].groupOf(b))];
+            dec.tableOf[std::size_t(c)][std::size_t(b)] =
+                &dec.tokenSlots[std::size_t(classOf(c))][std::size_t(groupings[std::size_t(classOf(c))].groupOf(b))];
     if (modes & 1)
         for (auto& copyTable : dec.copySlots) {
             if (!readTable(head, kCopySymbols, t))
@@ -1611,7 +1623,8 @@ bool ansUnpack(const QByteArray& blob, Pixels& px) {
     dec.turn = 0;
     dec.br = FastBits{dec.raw.data(), 0, 0};
     dec.run(plan, (modes & 1) != 0, (modes & 2) != 0);
-    restoreWith(plan, [&](int c, int i) { return int(dec.buf[std::size_t(c)][std::size_t((i / kSide + 1) * kStride + i % kSide + 1)]); }, px);
+    restoreWith(
+        plan, [&](int c, int i) { return int(dec.buf[std::size_t(c)][std::size_t((i / kSide + 1) * kStride + i % kSide + 1)]); }, px);
     return true;
 }
 
@@ -1658,7 +1671,8 @@ int convert(const QString& pluginFolder, const QString& helper, const QString& i
     io::PluginHost::setHelperPath(helper);
     FormatRegistry registry;
     registerBuiltInFormats(registry);
-    const io::PluginLoadReport report = io::loadFormatPlugins(registry, {pluginFolder}, [](const QString&) { return io::PluginChoice::Allowed; });
+    const io::PluginLoadReport report =
+        io::loadFormatPlugins(registry, {pluginFolder}, [](const QString&) { return io::PluginChoice::Allowed; });
     for (const QString& note : report.notes)
         std::fprintf(stderr, "plugin: %s\n", qPrintable(note));
     const auto loaded = io::loadFile(in, registry);
@@ -1673,6 +1687,88 @@ int convert(const QString& pluginFolder, const QString& helper, const QString& i
         std::fprintf(stderr, "%s: can't be saved\n", qPrintable(out));
         return 1;
     }
+    return 0;
+}
+
+// Every raster layer's tiles, by layer id and place; all-zero tiles left out, as files leave them out.
+using LayerTiles = std::map<std::uint32_t, std::map<std::pair<int, int>, const Tile*>>;
+
+LayerTiles tilesOf(const DocumentContent& c) {
+    LayerTiles out;
+    c.state.layers.forEach([&out](const LayerNode& n) {
+        for (const auto& [coord, tile] : n.pixels.tiles())
+            if (tile && std::ranges::any_of(tile->px, [](Channel v) { return v != 0; }))
+                out[n.props.id.value()][{coord.y, coord.x}] = tile.get();
+    });
+    return out;
+}
+
+bool sameTiles(const LayerTiles& a, const LayerTiles& b, std::size_t& compared) {
+    if (a.size() != b.size())
+        return false;
+    for (const auto& [id, tiles] : a) {
+        const auto other = b.find(id);
+        if (other == b.end() || other->second.size() != tiles.size())
+            return false;
+        for (const auto& [place, tile] : tiles) {
+            const auto t = other->second.find(place);
+            if (t == other->second.end() || t->second->px != tile->px)
+                return false;
+            ++compared;
+        }
+    }
+    return true;
+}
+
+int timeFile(const QString& in, const QString& folder, int runs) {
+    FormatRegistry registry;
+    registerBuiltInFormats(registry);
+    const DocumentFormat* doodle = registry.byId(QStringLiteral("doodle"));
+    const auto best = [runs](const std::function<void()>& f) {
+        double t = 1e30;
+        for (int r = 0; r < runs; ++r) {
+            const double a = now();
+            f();
+            t = std::min(t, now() - a);
+        }
+        return t;
+    };
+    std::optional<LoadedDocument> first;
+    const double openOld = best([&] { first = io::loadFile(in, registry).value(); });
+    const LayerTiles original = tilesOf(first->content);
+    std::size_t tiles = 0;
+    for (const auto& [id, t] : original) {
+        tiles += t.size();
+        QFile f(folder + QStringLiteral("/layer%1.tiles").arg(id));
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            for (const auto& [place, tile] : t) {
+                const std::array<std::int32_t, 2> xy = {place.second, place.first};
+                f.write(reinterpret_cast<const char*>(xy.data()), sizeof xy);
+                f.write(reinterpret_cast<const char*>(tile->px.data()), sizeof tile->px);
+            }
+    }
+    std::printf("%s: %zu tiles in %zu layers, opened in %.3f s\n", qPrintable(in), tiles, original.size(), openOld);
+    for (const bool split : {false, true}) {
+        DoodleFormat::setSplitTilesWritten(split);
+        const QString out = folder + (split ? QStringLiteral("/split.doodle") : QStringLiteral("/earlier.doodle"));
+        bool saved = true;
+        const double saveAll = best([&] { saved = saved && io::saveFile(first->content, out, *doodle).ok(); });
+        cpu_cores::setLimit(1);
+        const double saveOne = best([&] { saved = saved && io::saveFile(first->content, out, *doodle).ok(); });
+        cpu_cores::setLimit(0);
+        std::optional<LoadedDocument> again;
+        const double openAll = best([&] { again = io::loadFile(out, registry).value(); });
+        cpu_cores::setLimit(1);
+        const double openOne = best([&] { again = io::loadFile(out, registry).value(); });
+        cpu_cores::setLimit(0);
+        std::size_t compared = 0;
+        const bool same = sameTiles(original, tilesOf(again->content), compared);
+        QFile f(out);
+        std::printf("  %-8s %s, %lld bytes; save %.3f s (one core %.3f s), open %.3f s (one core %.3f s); %zu tiles compared: %s\n",
+                    split ? "split" : "earlier", saved ? "saved" : "NOT SAVED", (long long)f.size(), saveAll, saveOne, openAll, openOne,
+                    compared, same ? "identical" : "DIFFERENT");
+    }
+    DoodleFormat::setSplitTilesWritten(true);
     return 0;
 }
 
@@ -1698,6 +1794,8 @@ int frames(const QString& folder, int step, const QString& out) {
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
+    if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--file"))
+        return timeFile(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]), argc > 4 ? std::atoi(argv[4]) : kDefaultRepeats);
     if (argc == 5 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--frames"))
         return frames(QString::fromLocal8Bit(argv[2]), std::atoi(argv[3]), QString::fromLocal8Bit(argv[4]));
     if (argc == 6 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--convert"))
@@ -1818,7 +1916,7 @@ int main(int argc, char** argv) {
                         100.0 * double(r.bytes) / today, 1e6 * r.encodeSeconds / double(tiles.size()),
                         1e6 * r.decodeSeconds / double(tiles.size()), r.failures);
         }
-        for (const char* name : {"pal-zlib", "rc", "ans"}) {
+        for (const char* name : {"pal-zlib", "rc", "ans", "s2|raw"}) {
             if (!blobsOf.contains(name))
                 continue;
             std::size_t best = 0, todayWins = 0;
