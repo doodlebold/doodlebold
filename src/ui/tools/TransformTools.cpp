@@ -60,7 +60,10 @@ void TransformTool::press(const ToolPointer& p) {
     TransformSession* s = host().session();
     if (!s)
         return;
-    s->beginDrag(s->hitTest(p.doc, host().docPerPixel()), p.doc);
+    if (s->warping())
+        s->beginWarpDrag(s->warpHitTest(p.doc, host().docPerPixel()), p.doc);
+    else
+        s->beginDrag(s->hitTest(p.doc, host().docPerPixel()), p.doc);
     m_dragging = true;
 }
 
@@ -107,6 +110,11 @@ Qt::CursorShape TransformTool::cursor(const QPointF& doc) const {
     const TransformSession* s = host().session();
     if (!s)
         return Qt::ArrowCursor;
+    if (s->warping()) {  // a point is placed exactly; a cell moves as the inside of a box does
+        using W = TransformSession::WarpHit::Kind;
+        const W hit = s->warpHitTest(doc, host().docPerPixel()).kind;
+        return hit == W::Point ? Qt::CrossCursor : hit == W::Cell ? Qt::SizeAllCursor : Qt::ArrowCursor;
+    }
     using H = TransformSession::Handle;
     const H h = s->hitTest(doc, host().docPerPixel());
     if (h == H::Inside)
@@ -152,6 +160,10 @@ constexpr int kWarpParts = 4;
 constexpr float kWarpOpacity = 0.7F;
 // Points along each warp line: blended towards the projective mapping it may bend a little, and this many keep it smooth.
 constexpr int kWarpSamples = 16;
+// Warp: its grid points' circles' radius, a little under Freeform's corners' so a 10 × 10 grid's 121 stay apart on a box of
+// ordinary size. They take the pointer within TransformSession::kHandleRadius, as every handle does, and a cell anywhere inside
+// its curved sides.
+constexpr double kGridPointRadius = 3.5;
 
 void handlePen(QPainter& painter) {
     painter.setPen(QPen(Theme::color(Theme::Token::AntDark), kLineWidth));
@@ -243,6 +255,28 @@ void warpLines(QPainter& painter, const TransformSession& s, const QTransform& d
     painter.restore();
 }
 
+// Warp's grid lines inside the box, each along the surface the picture is carried by, see-through as Deform's warp lines; and a
+// circle at every point.
+void warpGrid(QPainter& painter, const TransformSession& s, const QTransform& docToWidget) {
+    const transform::WarpSurface surface(s.warp());
+    const int n = s.warp().cells, steps = n * TransformSession::kWarpStepsPerCell;
+    QColor colour = Theme::color(Theme::Token::Accent);
+    colour.setAlphaF(kWarpOpacity);
+    painter.setPen(QPen(colour, kLineWidth));
+    painter.setBrush(Qt::NoBrush);
+    for (int line = 1; line < n; ++line) {
+        QPolygonF across, down;
+        for (int k = 0; k <= steps; ++k) {
+            across << docToWidget.map(surface.at(double(k) / steps, double(line) / n));
+            down << docToWidget.map(surface.at(double(line) / n, double(k) / steps));
+        }
+        painter.drawPolyline(across);
+        painter.drawPolyline(down);
+    }
+    handlePen(painter);
+    for (const QPointF& p : s.warp().point)
+        circle(painter, docToWidget.map(p), kGridPointRadius);
+}
 }
 
 void TransformTool::paintOverlay(QPainter& painter, const QTransform& docToWidget) {
@@ -251,8 +285,11 @@ void TransformTool::paintOverlay(QPainter& painter, const QTransform& docToWidge
         return;
     using H = TransformSession::Handle;
     QPolygonF box;
-    for (const QPointF& c : s->quad().corner)
-        box << docToWidget.map(c);
+    if (s->warping())
+        box = docToWidget.map(s->floatingOutline());  // its sides curve with the surface
+    else
+        for (const QPointF& c : s->quad().corner)
+            box << docToWidget.map(c);
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setBrush(Qt::NoBrush);
@@ -294,6 +331,7 @@ void TransformTool::paintOverlay(QPainter& painter, const QTransform& docToWidge
             for (int i = 0; i < 4; ++i)
                 circle(painter, corner(i), kRotateCorner);
             break;
+        case TransformMode::Warp: warpGrid(painter, *s, docToWidget); break;
         }
     }
     painter.restore();

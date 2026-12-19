@@ -1924,7 +1924,9 @@ public:
         if (!chunks)
             return false;
         std::optional<FrameNodes> nodes = decoded(frame, *ref, *bytes);
-        if (!nodes)
+        // Save and Save As, the copier's only callers, keep only what lies on the canvas: a frame holding anything past it is
+        // packed, cropped, instead (cropToCanvas).
+        if (!nodes || holdsPastCanvas(*nodes, m_canvas))
             return false;
         // A mask from before kOffCanvasMaskVersion is written as it was read (showing its layer's paint past the canvas).
         const bool remakeMasks = ref->file->version() < DoodleFormat::kOffCanvasMaskVersion;
@@ -2128,13 +2130,19 @@ private:
 };
 
 // `references`: a recovery copy, whose frames that are in a saved file still as it was are written as references into it
-// (kFrameRefChunk), not as their pixels.
-FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::vector<WrittenFrame>* written, bool references) {
+// (kFrameRefChunk), not as their pixels. `crop`: Save and Save As, which write only what lies on the canvas (cropToCanvas), the
+// stack's layers and every frame's; the open canvas keeps all it has.
+FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::vector<WrittenFrame>* written, bool references, bool crop) {
     // A track ended at the playhead is written with its last frame in the stack, as files always have had them.
     std::optional<DocumentContent> loaded;
     if (animation_ops::hasEndedTracks(given.state)) {
         loaded = given;
         loaded->state = animation_ops::withEndedTracksLoaded(given.state);
+    }
+    if (crop && holdsPastCanvas((loaded ? *loaded : given).state.layers.root().children, given.size())) {
+        if (!loaded)
+            loaded = given;
+        cropToCanvas(loaded->state.layers.root().children, given.size());
     }
     const DocumentContent& content = loaded ? *loaded : given;
     const FileError failed{FileError::Kind::CannotWrite, device.errorString()};
@@ -2253,9 +2261,11 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
     };
     if (!writePixels(content.state.layers.root()))
         return FileResult<>::failure(refused.value_or(failed));
-    const auto writeHeld = [&](const std::vector<LayerNode>& layers) {
+    const auto writeHeld = [&](const std::vector<LayerNode>& layers, bool cropped) {
         LayerNode holder;
         holder.children = layers;
+        if (cropped)
+            cropToCanvas(holder.children, content.size());
         return writePixels(holder);
     };
     for (const AnimationTrack& track : animation.tracks)
@@ -2298,9 +2308,14 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
                     {FileError::Kind::CannotWrite,
                      QStringLiteral("(frame %1 of track \"%2\" could not be read back from the animation frames' files)").arg(f + 1).arg(track.name)});
             const qint64 at = device.pos();
-            if (!writeHeld(*nodes))
+            const bool cropped = crop && holdsPastCanvas(*nodes, content.size());
+            if (!writeHeld(*nodes, cropped))
                 return FileResult<>::failure(refused.value_or(failed));
-            if (written)
+            // A frame cropped in the file keeps what it has past the canvas in the open canvas: the new file doesn't become its
+            // copy, and if its copy was the file it waited in, the store packs it now, while held, as the file may be replaced.
+            if (cropped)
+                held->dropFile();
+            else if (written)
                 written->push_back({held, at, device.pos()});
         }
     if (content.state.selection && !writeChunk(device, kSelectionChunk, coveragePayload(*content.state.selection, packing.mismatch)))
@@ -2331,14 +2346,14 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
 }
 
 FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& device, const ExportOptions&) const {
-    return writeCanvas(content, device, nullptr, false);
+    return writeCanvas(content, device, nullptr, false, false);
 }
 
 FileResult<> DoodleFormat::writeRecoveryCopy(const DocumentContent& content, const QString& path) {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly))
         return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
-    if (auto done = writeCanvas(content, file, nullptr, true); !done) {
+    if (auto done = writeCanvas(content, file, nullptr, true, false); !done) {
         file.cancelWriting();
         return done;
     }
@@ -2363,7 +2378,7 @@ FileResult<> DoodleFormat::saveKeepingFrames(const DocumentContent& content, con
     if (!file.open(QIODevice::WriteOnly))
         return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
     std::vector<WrittenFrame> written;
-    if (auto done = writeCanvas(content, file, &written, false); !done) {
+    if (auto done = writeCanvas(content, file, &written, false, true); !done) {
         file.cancelWriting();
         return done;
     }

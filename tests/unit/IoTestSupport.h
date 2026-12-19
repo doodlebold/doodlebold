@@ -129,6 +129,42 @@ inline void expectSameNode(const LayerNode& a, const LayerNode& b, bool sameIds 
         expectSameNode(a.children[i], b.children[i], sameIds);
 }
 
+// What a saved file holds of layers as they were open, when saving keeps only the canvas: the same layers and settings, every pixel
+// and mask value on the canvas exactly, and nothing at all past it (every channel 0). Checked pixel by pixel, apart from the crop.
+inline void expectCanvasPartOf(const std::vector<LayerNode>& open, const std::vector<LayerNode>& saved, const QSize& canvas) {
+    constexpr int kTileChannels = Tile::kValues / (Tile::kSize * Tile::kSize);  // a pixel's values in a tile, RGBA
+    const QRect area(QPoint(0, 0), canvas);
+    ASSERT_EQ(open.size(), saved.size());
+    for (std::size_t i = 0; i < open.size(); ++i) {
+        const LayerNode& a = open[i];
+        const LayerNode& b = saved[i];
+        SCOPED_TRACE(qPrintable(a.props.name));
+        EXPECT_TRUE(a.props == b.props);
+        EXPECT_TRUE(a.text == b.text);
+        for (int y = 0; y < canvas.height(); ++y)
+            for (int x = 0; x < canvas.width(); ++x)
+                ASSERT_EQ(a.pixels.pixel(x, y), b.pixels.pixel(x, y)) << "pixel " << x << "," << y;
+        for (const auto& [coord, t] : b.pixels.tiles())
+            for (int y = 0; y < Tile::kSize; ++y)
+                for (int x = 0; x < Tile::kSize; ++x) {
+                    const QPoint at = coord.pixelRect().topLeft() + QPoint(x, y);
+                    if (!area.contains(at)) {
+                        ASSERT_TRUE(std::ranges::all_of(t->at(x, y), t->at(x, y) + kTileChannels, [](Channel v) { return v == 0; }))
+                            << "past the canvas at " << at.x() << "," << at.y();
+                    }
+                }
+        ASSERT_EQ(a.mask.has_value(), b.mask.has_value());
+        if (a.mask) {
+            for (int y = 0; y < canvas.height(); ++y)
+                for (int x = 0; x < canvas.width(); ++x)
+                    ASSERT_EQ(a.mask->at(x, y), b.mask->at(x, y)) << "mask at " << x << "," << y;
+            const QRect stored = b.mask->storedBounds(true);
+            EXPECT_TRUE(stored.isEmpty() || area.contains(stored)) << "the mask holds something past the canvas";
+        }
+        expectCanvasPartOf(a.children, b.children, canvas);
+    }
+}
+
 inline void expectSameContent(const DocumentContent& a, const DocumentContent& b) {
     ASSERT_EQ(a.size(), b.size());
     EXPECT_EQ(a.state.background, b.state.background);

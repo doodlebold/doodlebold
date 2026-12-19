@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <vector>
 #include <ranges>
 
@@ -166,6 +167,86 @@ void showPaintPastCanvas(SelectionMask& mask, const LayerNode& node) {
         mask.fillRect(part, SelectionMask::kOne);
     showPaintedTilesOutside(mask, node, near);
     mask.squeeze();
+}
+
+namespace {
+
+// A pixel's values in a tile: premultiplied red, green, blue and alpha.
+constexpr std::size_t kTileChannels = Tile::kValues / (Tile::kSize * Tile::kSize);
+
+// Whether the tile at `coord` holds a value, in any channel, outside `canvas`.
+bool tileHoldsPastCanvas(const Tile& t, TileCoord coord, const QRect& canvas) {
+    const QRect tr = coord.pixelRect();
+    for (int y = 0; y < Tile::kSize; ++y)
+        for (int x = 0; x < Tile::kSize; ++x) {
+            const Channel* p = t.at(x, y);
+            if (!canvas.contains(tr.left() + x, tr.top() + y) && std::any_of(p, p + kTileChannels, [](Channel v) { return v != 0; }))
+                return true;
+        }
+    return false;
+}
+
+// Only the tiles not wholly on the canvas are looked at.
+bool reachesPastCanvas(const TileCoord& coord, const TilePtr& t, const QRect& canvas) {
+    return t && !canvas.contains(coord.pixelRect()) && tileHoldsPastCanvas(*t, coord, canvas);
+}
+
+bool pixelsHoldPastCanvas(const TiledImage& pixels, const QRect& canvas) {
+    return std::ranges::any_of(pixels.tiles(), [&](const auto& entry) { return reachesPastCanvas(entry.first, entry.second, canvas); });
+}
+
+void cropPixels(TiledImage& pixels, const QRect& canvas) {
+    std::vector<TileCoord> cut;  // gathered first: setTile changes the list
+    for (const auto& [coord, t] : pixels.tiles())
+        if (reachesPastCanvas(coord, t, canvas))
+            cut.push_back(coord);
+    for (const TileCoord c : cut) {
+        const QRect tr = c.pixelRect();
+        const QRect on = tr.intersected(canvas);
+        if (on.isEmpty()) {
+            pixels.setTile(c.x, c.y, nullptr);
+            continue;
+        }
+        const Tile& from = *pixels.tile(c.x, c.y);
+        auto kept = std::make_shared<Tile>();
+        const int x0 = on.left() - tr.left();
+        for (int y = on.top() - tr.top(); y <= on.bottom() - tr.top(); ++y)
+            std::copy_n(from.at(x0, y), std::size_t(on.width()) * kTileChannels, kept->at(x0, y));
+        const bool empty = std::ranges::all_of(kept->px, [](Channel v) { return v == 0; });
+        pixels.setTile(c.x, c.y, empty ? nullptr : TilePtr(std::move(kept)));
+    }
+}
+
+void cropMask(SelectionMask& mask) {
+    if (!mask.holdsOffCanvas())
+        return;
+    SelectionMask on = mask.onCanvas();
+    on.keepOffCanvas();  // still a layer's mask, which keeps what is moved past the canvas from here on
+    mask = std::move(on);
+}
+
+}
+
+bool holdsPastCanvas(const std::vector<LayerNode>& nodes, const QSize& canvas) {
+    const QRect area(QPoint(0, 0), canvas);
+    return std::ranges::any_of(nodes, [&](const LayerNode& n) {
+        return !n.isText() &&
+               (pixelsHoldPastCanvas(n.pixels, area) || (n.mask && n.mask->holdsOffCanvas()) || holdsPastCanvas(n.children, canvas));
+    });
+}
+
+void cropToCanvas(std::vector<LayerNode>& nodes, const QSize& canvas) {
+    const QRect area(QPoint(0, 0), canvas);
+    for (LayerNode& n : nodes) {
+        // A text layer's pixels aren't drawn again from its text as the file opens, and a move finds the layer by them: cropped
+        // wholly away, it could never be moved back. It is kept whole, mask and all; text is small.
+        if (n.isText())
+            continue;
+        cropPixels(n.pixels, area);
+        if (n.mask)
+            cropMask(*n.mask);
+        cropToCanvas(n.children, canvas);
+    }
 }
 
 LayerStack::LayerStack(const QSize& size) : m_size(size) {

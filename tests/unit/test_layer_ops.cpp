@@ -1,8 +1,11 @@
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
+#include "core/layers/Compositor.h"
 #include "core/selection/SelectionOps.h"
 
 #include <gtest/gtest.h>
+
+#include <functional>
 
 using namespace doodlebold;
 
@@ -471,4 +474,108 @@ TEST(LayerOps, SelectionFillIsPlain) {
             EXPECT_EQ(pixels.tileShared(1, 1), pixels.tileShared(2, 1));
         }
     }
+}
+
+namespace {
+
+void setProps(Document& doc, LayerId id, const std::function<void(LayerProps&)>& change) {
+    LayerProps p = doc.layer(id)->props;
+    change(p);
+    ASSERT_TRUE(doc.setLayerProps(id, p).ok());
+}
+
+// The canvas, bottom to top: a coloured layer; a folder holding a layer, one clipped to it in another mode and a hidden one;
+// above the folder, a layer clipped to it.
+struct FolderOverPaint {
+    Document doc{QSize(64, 64), Qt::white};
+    LayerId below, folder, inner, clipped, hidden, above;
+
+    FolderOverPaint() {
+        below = doc.currentLayerId();
+        EXPECT_TRUE(doc.fillLayer(below, QColor(40, 120, 200)).ok());
+        folder = doc.addFolder().value();
+        inner = doc.addLayer().value();
+        EXPECT_TRUE(doc.moveLayer(inner, folder, 0).ok());
+        doc.paintTarget(inner).value()->fill(QRect(8, 8, 40, 40), QColor(220, 40, 30, 200));
+        clipped = doc.addLayer().value();
+        doc.paintTarget(clipped).value()->fill(QRect(20, 0, 44, 30), QColor(30, 200, 60));
+        setProps(doc, clipped, [](LayerProps& p) {
+            p.clipping = true;
+            p.mode = BlendMode::Screen;
+        });
+        hidden = doc.addLayer().value();
+        doc.paintTarget(hidden).value()->fill(QRect(0, 0, 64, 64), Qt::black);
+        setProps(doc, hidden, [](LayerProps& p) { p.visible = false; });
+        doc.setCurrentLayer(folder);
+        above = doc.addLayer().value();
+        doc.paintTarget(above).value()->fill(QRect(0, 30, 64, 34), QColor(250, 230, 20, 160));
+        setProps(doc, above, [](LayerProps& p) { p.clipping = true; });
+        doc.setCurrentLayer(folder);
+    }
+};
+
+}
+
+// Merge Layers on a folder turns it into one layer, in its place and with its name, mode and opacity, whose pixels are the
+// folder's contents composited through its mask: the canvas looks as it did.
+TEST(MergeFolder, LooksAsTheFolderDid) {
+    FolderOverPaint f;
+    setProps(f.doc, f.folder, [](LayerProps& p) {
+        p.mode = BlendMode::Multiply;
+        p.opacity = 60;
+    });
+    ASSERT_TRUE(f.doc.setSelection(selection::marquee(f.doc.size(), QPoint(0, 0), QPoint(39, 63))).ok());
+    ASSERT_TRUE(f.doc.addLayerMask(f.folder).ok());
+    f.doc.setCurrentLayer(f.folder);
+    LayerNode contents = *f.doc.layer(f.folder);
+    contents.props.mode = BlendMode::Normal;
+    contents.props.opacity = 100;
+    const TiledImage composite = Compositor::flatten({&contents}, f.doc.size());
+    const QImage before = f.doc.projection().copy();
+    const QString name = f.doc.layer(f.folder)->props.name;
+    const int steps = f.doc.undoStack()->count();
+
+    ASSERT_TRUE(f.doc.mergeLayers({f.folder}).ok());
+    EXPECT_EQ(f.doc.undoStack()->count(), steps + 1);
+    const LayerNode* merged = f.doc.layer(f.folder);
+    ASSERT_TRUE(merged);
+    EXPECT_FALSE(merged->isFolder());
+    EXPECT_TRUE(merged->children.empty());
+    EXPECT_FALSE(merged->mask) << "the mask is in the pixels";
+    EXPECT_EQ(merged->props.name, name);
+    EXPECT_EQ(merged->props.mode, BlendMode::Multiply);
+    EXPECT_EQ(merged->props.opacity, 60);
+    EXPECT_EQ(f.doc.layers().indexOf(f.folder), 1);
+    EXPECT_EQ(f.doc.currentLayerId(), f.folder);
+    EXPECT_FALSE(f.doc.layer(f.hidden));
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            ASSERT_EQ(merged->pixels.pixel(x, y), composite.pixel(x, y)) << x << ", " << y;
+    EXPECT_EQ(f.doc.projection(), before);
+
+    ASSERT_TRUE(f.doc.undo().ok());
+    EXPECT_TRUE(f.doc.layer(f.folder)->isFolder());
+    EXPECT_EQ(f.doc.layer(f.folder)->children.size(), 3u);
+}
+
+// A Pass Through folder becomes a Normal layer: the same picture while its layers are Normal ones.
+TEST(MergeFolder, PassThroughBecomesNormal) {
+    FolderOverPaint f;
+    setProps(f.doc, f.clipped, [](LayerProps& p) { p.mode = BlendMode::Normal; });
+    setProps(f.doc, f.folder, [](LayerProps& p) {
+        p.mode = BlendMode::PassThrough;
+        p.opacity = 50;
+    });
+    const QImage before = f.doc.projection().copy();
+    ASSERT_TRUE(f.doc.mergeLayers({f.folder}).ok());
+    EXPECT_EQ(f.doc.layer(f.folder)->props.mode, BlendMode::Normal);
+    EXPECT_EQ(f.doc.layer(f.folder)->props.opacity, 50);
+    EXPECT_EQ(f.doc.projection(), before);
+}
+
+TEST(MergeFolder, OneLayerIsNotMerged) {
+    FolderOverPaint f;
+    EXPECT_EQ(f.doc.mergeLayers({f.inner}).error(), EditError::NoChange);
+    setProps(f.doc, f.folder, [](LayerProps& p) { p.locked = true; });
+    EXPECT_EQ(f.doc.mergeLayers({f.folder}).error(), EditError::LayerLocked);
 }

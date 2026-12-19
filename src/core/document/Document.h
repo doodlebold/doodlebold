@@ -9,6 +9,7 @@
 #include "core/options/AppOptions.h"
 #include "core/selection/SelectionOps.h"
 #include "core/transform/Resample.h"
+#include "core/transform/Warp.h"
 #include "core/view/ViewState.h"
 
 #include <QImage>
@@ -258,6 +259,8 @@ public:
     EditResult<LayerId> addLayer();
     EditResult<LayerId> addFolder();
     EditResult<LayerId> duplicateLayer(LayerId id);
+    // Duplicate Layer with several layers chosen, as one undo step (layer_ops::duplicateLayers); the copies' ids, bottom to top.
+    EditResult<std::vector<LayerId>> duplicateLayers(const std::vector<LayerId>& ids);
     EditResult<> deleteLayer(LayerId id);
     EditResult<> deleteLayers(const std::vector<LayerId>& ids);
     EditResult<> mergeDown(LayerId id);
@@ -341,14 +344,24 @@ public:
     QRect transformBounds(LayerId id) const;
     EditResult<> transformLayer(LayerId id, const transform::Quad& destination, transform::Interpolation interpolation,
                                 double perspective = 0.0);
+    EditResult<> warpLayer(LayerId id, const transform::Warp& warp, transform::Interpolation interpolation);
     EditResult<> moveLayerExactly(LayerId id, transform::Turn turn, const QPoint& offset = {});
 
+    // Copy, Copy Selection Rectangle and Cut of one layer: the picture of its part in the selection, and the layer itself with
+    // its properties and mask, which Paste puts back as Duplicate Layer would.
     EditResult<ClipboardImage> copy(LayerId id) const;
     EditResult<ClipboardImage> copyBounds(LayerId id) const;
     EditResult<ClipboardImage> cut(LayerId id);
+    // Copy with several layers chosen in the Layers panel: each layer, and each folder with everything in it, in its order, with
+    // its properties and mask, its pixels where the selection covers them (layer_ops::topMost, clipboard::copyLayer). The picture
+    // other programs get is the one they make together over transparency. NoChange when none holds pixels there.
+    EditResult<ClipboardImage> copyLayers(const std::vector<LayerId>& ids) const;
     // Pastes as a new layer above the current one, at the picture's own position; it becomes current. Paste deselects;
-    // `keepSelection` is "Paste without Deselecting".
+    // `keepSelection` is "Paste without Deselecting". Copied layers are put back as pasteLayers puts them; the top one is returned.
     EditResult<LayerId> paste(const ClipboardImage& picture, bool keepSelection = false);
+    // The copied layers put back above the current one, in their order, as one undo step (layer_ops::pasteLayers); their ids,
+    // bottom to top. A picture without layers is pasted as one plain layer, as paste does.
+    EditResult<std::vector<LayerId>> pasteLayers(const ClipboardImage& picture, bool keepSelection = false);
 
     EditResult<TiledImage*> paintTarget(LayerId id);
     // While a stroke runs, structural edits and undo/redo are refused (they would replace the tree being painted).
@@ -422,6 +435,8 @@ private:
     void syncFrameTimer();
     void rebuildUnderlay();
     EditResult<ClipboardImage> copyWith(LayerId id, const SelectionMask& area) const;
+    // The copied picture with the layer it came from (clipboard::copyLayer), so that Paste puts back its properties and mask.
+    ClipboardImage withLayer(ClipboardImage picture, const LayerNode& layer, const SelectionMask* area) const;
 
     static int s_untitledCounter;
     DocumentState m_state;

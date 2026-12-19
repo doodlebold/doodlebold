@@ -42,6 +42,8 @@ public:
     void selectionFromLayer(LayerId id, Qt::KeyboardModifiers mods, bool mask = false);
     // The rows selected in the tree; the current layer is always one of them. View state, never written to the Document.
     const std::vector<LayerId>& selectedLayers() const { return m_selected; }
+    // Chooses these rows (layers pasted together); the current layer must be one of them, or it alone stays chosen.
+    void selectLayers(const std::vector<LayerId>& ids);
     // While frames are chosen in the timeline (FrameStrip::framesChosen) the current layer's row is greyed, the hover fill in
     // place of the selection's: the keys act on the frames. It stays the layer painted on.
     void setCurrentDimmed(bool dimmed);
@@ -56,6 +58,8 @@ public:
 
 signals:
     void editRefused(const QString& message);
+    // selectedLayers() changed: Copy is offered with several chosen.
+    void chosenLayersChanged();
 
 private:
     void onLayersChanged();

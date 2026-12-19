@@ -57,6 +57,7 @@ add_executable(doodlebold_unit_tests
   unit/test_selection_painting.cpp
   unit/test_selection_undo.cpp
   unit/test_transform.cpp
+  unit/test_warp.cpp
   unit/test_document_transform.cpp
   unit/test_fixed_tools.cpp
   unit/test_selection_outline.cpp

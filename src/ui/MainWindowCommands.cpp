@@ -159,6 +159,7 @@ void MainWindow::buildMenus() {
     menu::build(menuBar(), this, binder);
     watchLayerMenu();
     m_layers->setRowCommands({command(QStringLiteral("layer.copyMask")), command(QStringLiteral("layer.pasteMask"))});
+    connect(m_layers, &LayerPanel::chosenLayersChanged, this, &MainWindow::updateCommandStates);
 
     for (QAction* top : menuBar()->actions())
         if (top->objectName() == QLatin1String("View"))
@@ -181,7 +182,8 @@ bool MainWindow::isEnabled(Enable e) const {
     case Enable::CanRedo: return d && d->undoStack()->canRedo();
     case Enable::Paste: return d && (m_clip.has_value() || m_clipboardHasImage);
     case Enable::SelectionOrFrames: return d && (d->selection().has_value() || framesChosenInTimeline());
-    case Enable::Copy: return d && (d->selection().has_value() || framesChosenInTimeline() || d->maskTarget());
+    case Enable::Copy:  // several layers chosen copy whole without a selection (MainWindow::copyOrCut)
+        return d && (d->selection().has_value() || framesChosenInTimeline() || d->maskTarget() || m_layers->selectedLayers().size() > 1);
     case Enable::PasteOrFrames: return d && (m_clip.has_value() || m_clipboardHasImage || m_clipboardHasMask || framesChosenInTimeline());
     case Enable::Clipboard: return m_clip.has_value() || m_clipboardHasImage;
     case Enable::SeveralLayers: return d && d->frameLayerCount() > 1;
@@ -414,7 +416,16 @@ void MainWindow::registerLayerCommands() {
             m_animation->duplicateFrames();
             return;
         }
-        withLayer([this](Document* d, LayerId id) { report(d->duplicateLayer(id)); });
+        withLayer([this](Document* d, LayerId id) {
+            if (const auto ids = m_layers->selectedLayers(); ids.size() > 1) {
+                const auto copies = d->duplicateLayers(ids);
+                if (copies)
+                    m_layers->selectLayers(copies.value());
+                report(copies);
+            } else {
+                report(d->duplicateLayer(id));
+            }
+        });
     });
     bind(
         "layer.delete",
@@ -448,6 +459,8 @@ void MainWindow::registerLayerCommands() {
             withLayer([this](Document* d, LayerId id) {
                 if (const auto ids = m_layers->selectedLayers(); ids.size() > 1)
                     report(d->mergeLayers(ids));
+                else if (d->layer(id)->isFolder())  // a folder chosen alone collapses into one layer (layer_ops::mergeLayers)
+                    report(d->mergeLayers({id}));
                 else
                     report(d->mergeDown(id));
             });

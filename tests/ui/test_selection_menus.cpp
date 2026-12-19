@@ -6,6 +6,7 @@
 #include "ui/DocumentTabs.h"
 #include "ui/MainWindow.h"
 #include "ui/SelectionGrowDialog.h"
+#include "ui/ValueBar.h"
 #include "ui/panels/FixedToolPanels.h"
 #include "ui/panels/LayerPanel.h"
 #include "ui/panels/LayerTreeModel.h"
@@ -26,12 +27,14 @@
 #include <QStatusBar>
 #include <QKeyEvent>
 #include <QThread>
+#include <QToolButton>
 #include <QTreeView>
 
 #include <gtest/gtest.h>
 
 #include <functional>
 #include <memory>
+#include <vector>
 
 using namespace doodlebold;
 using H = TransformSession::Handle;
@@ -323,7 +326,7 @@ TEST_F(SelectionMenuTest, ModesCheckedOnlyWhileOpen) {
         QCoreApplication::sendEvent(canvas(), &e);
     };
     const auto checked = [this]() -> QString {
-        for (const char* name : {"mode_freeform", "mode_resize", "mode_deform", "mode_rotate"})
+        for (const char* name : {"mode_freeform", "mode_resize", "mode_deform", "mode_rotate", "mode_warp"})
             if (find<QAbstractButton>(name)->isChecked())
                 return QString::fromLatin1(name);
         return {};
@@ -343,6 +346,11 @@ TEST_F(SelectionMenuTest, ModesCheckedOnlyWhileOpen) {
                 {"mode_rotate", [this] { find<QPushButton>("transformCancel")->click(); }, "Cancel"},
                 {"mode_freeform", [&key] { key(Qt::Key_Escape); }, "Escape"},
                 {"mode_resize", [&key] { key(Qt::Key_Return); }, "Enter"},
+                {"mode_warp", [this] { find<QPushButton>("transformOk")->click(); }, "OK in Warp"},
+                {"mode_warp", [this] { find<QPushButton>("transformCancel")->click(); }, "Cancel in Warp"},
+                {"mode_warp", [&key] { key(Qt::Key_Escape); }, "Escape in Warp"},
+                {"mode_warp", [&key] { key(Qt::Key_Return); }, "Enter in Warp"},
+                {"mode_warp", [this] { trigger("selection.deselect"); }, "deselecting in Warp"},
                 {"mode_deform", [this] { trigger("selection.deselect"); }, "deselecting"}};
     for (const auto& end : ends) {
         SCOPED_TRACE(end.how);
@@ -362,6 +370,63 @@ TEST_F(SelectionMenuTest, ModesCheckedOnlyWhileOpen) {
     find<QAbstractButton>("mode_rotate")->click();
     EXPECT_EQ(checked(), QStringLiteral("mode_rotate")) << "another mode, the same transform";
     EXPECT_EQ(canvas()->transformSession()->mode(), TransformMode::Rotate);
+}
+
+// Warp's Grid shows while Warp is the open transform's mode, and Perspective, which doesn't act on a warp, is greyed out then.
+// The Grid's value reaches the open warp, and Ctrl+T starts in Warp again when it was the last mode clicked.
+TEST_F(SelectionMenuTest, GridShowsOnlyWhileWarping) {
+    window->tools()->setFixedTool(FixedTool::Marquee);
+    QWidget* page = find<QWidget>("marqueePage");
+    auto* grid = find<ValueBar>("warpGridBar");
+    EXPECT_FALSE(grid->isVisibleTo(page));
+    EXPECT_EQ(grid->minimum(), 1);
+    EXPECT_EQ(grid->maximum(), 10);
+    EXPECT_TRUE(find<ValueBar>("perspectiveBar")->isEnabled());
+    paint(QRect(100, 60, 40, 40), Qt::red);
+
+    find<QAbstractButton>("mode_warp")->click();
+    ASSERT_TRUE(canvas()->hasTransform());
+    EXPECT_TRUE(canvas()->transformSession()->warping());
+    EXPECT_TRUE(grid->isVisibleTo(page));
+    EXPECT_FALSE(find<ValueBar>("perspectiveBar")->isEnabled());
+    const auto onPage = [page](QWidget* w) { return w->mapTo(page, QPoint()).y(); };
+    EXPECT_GT(onPage(grid), onPage(find<QAbstractButton>("mode_warp"))) << "below the modes";
+    EXPECT_LT(onPage(grid), onPage(find<QPushButton>("transformOk"))) << "above OK";
+    EXPECT_EQ(grid->value(), 3);
+    grid->setValue(5);
+    EXPECT_EQ(canvas()->transformSession()->warp().cells, 5);
+    EXPECT_TRUE(test::saveScreenshot(page->grab(), QStringLiteral("marquee_page_warp")));
+
+    find<QAbstractButton>("mode_resize")->click();
+    EXPECT_FALSE(grid->isVisibleTo(page)) << "another mode, the same transform";
+    EXPECT_TRUE(find<ValueBar>("perspectiveBar")->isEnabled());
+    find<QAbstractButton>("mode_warp")->click();
+    EXPECT_TRUE(grid->isVisibleTo(page));
+    find<QPushButton>("transformCancel")->click();
+    EXPECT_FALSE(grid->isVisibleTo(page));
+
+    trigger("layer.transform");  // Ctrl+T: the mode last clicked
+    ASSERT_TRUE(canvas()->hasTransform());
+    EXPECT_TRUE(canvas()->transformSession()->warping());
+    EXPECT_EQ(canvas()->transformSession()->warp().cells, 5) << "the Grid is saved with the options";
+    EXPECT_TRUE(find<QAbstractButton>("mode_warp")->isChecked());
+}
+
+// A warp applied by OK is one undo step, named as the other modes' are.
+TEST_F(SelectionMenuTest, WarpAppliesAsOneStep) {
+    paint(QRect(100, 60, 40, 40), Qt::red);
+    find<QAbstractButton>("mode_warp")->click();
+    TransformSession* s = canvas()->transformSession();
+    ASSERT_TRUE(s && s->warping());
+    s->beginWarpDrag(s->warpHitTest({140, 100}, 1.0), {140, 100});
+    s->dragTo({170, 125}, {});
+    s->endDrag();
+    const int base = steps();
+    find<QPushButton>("transformOk")->click();
+    EXPECT_FALSE(canvas()->hasTransform());
+    EXPECT_EQ(steps(), base + 1);
+    EXPECT_EQ(doc()->undoStack()->undoText(), QStringLiteral("Transform Layer"));
+    EXPECT_EQ(doc()->currentLayer()->pixels.pixel(160, 115)[3], kChannelOne);
 }
 
 TEST_F(SelectionMenuTest, FlipRotateActOnSelection) {
@@ -603,4 +668,133 @@ TEST_F(SelectionMenuTest, RowMenuChoosesRowFirst) {
     EXPECT_EQ(menu->actions(), (QList<QAction*>{action("layer.copyMask"), action("layer.pasteMask")}));
     EXPECT_TRUE(action("layer.copyMask")->isEnabled()) << "the row's layer has a mask";
     menu->close();
+}
+
+namespace {
+
+// Selects the layers' rows in the Layers panel, as Ctrl+clicks do; the last one becomes current.
+void selectLayerRows(MainWindow& window, std::initializer_list<LayerId> ids) {
+    auto* view = window.findChild<QTreeView*>(QStringLiteral("layerTree"));
+    auto* model = window.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    QItemSelectionModel::SelectionFlags flags = QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows;
+    for (const LayerId id : ids) {
+        view->selectionModel()->setCurrentIndex(model->indexOf(id), flags);
+        flags = QItemSelectionModel::Select | QItemSelectionModel::Rows;
+    }
+}
+
+}
+
+// With several layers chosen in the Layers panel, Copy takes all of them and Paste puts them back above the current layer, in
+// their order, as one step, chosen. Other programs get the picture they make together.
+TEST_F(SelectionMenuTest, CopiesAllChosenLayers) {
+    const LayerId low = doc()->currentLayerId();
+    paint(QRect(100, 60, 40, 40), Qt::red);
+    const LayerId high = doc()->addLayer().value();
+    paint(QRect(120, 60, 40, 40), Qt::blue);
+    select(QRect(100, 60, 80, 40));
+    selectLayerRows(*window, {low, high});
+    trigger("edit.copy");
+    const QImage clip = QGuiApplication::clipboard()->image();
+    ASSERT_EQ(clip.size(), QSize(60, 40));
+    EXPECT_EQ(clip.pixelColor(5, 5), QColor(Qt::red));
+    EXPECT_EQ(clip.pixelColor(30, 5), QColor(Qt::blue)) << "the higher layer covers the lower one";
+
+    const int layers = doc()->layers().layerCount();
+    const int base = steps();
+    trigger("edit.paste");
+    EXPECT_EQ(doc()->layers().layerCount(), layers + 2);
+    EXPECT_EQ(steps(), base + 1);
+    const std::vector<LayerId> chosen = window->findChild<LayerPanel*>()->selectedLayers();
+    ASSERT_EQ(chosen.size(), 2u);
+    const LayerNode& root = doc()->layers().root();
+    ASSERT_EQ(root.children.size(), 4u);
+    EXPECT_EQ(root.children[2].pixels.contentBounds(true), QRect(100, 60, 40, 40));
+    EXPECT_EQ(root.children[3].pixels.contentBounds(true), QRect(120, 60, 40, 40));
+    EXPECT_EQ(doc()->currentLayerId(), root.children[3].props.id);
+    for (const LayerId id : chosen)
+        EXPECT_TRUE(id == root.children[2].props.id || id == root.children[3].props.id) << id.value();
+}
+
+// With several layers chosen and nothing selected, Copy is offered and takes the whole layers, hidden ones too.
+TEST_F(SelectionMenuTest, CopiesChosenLayersWhole) {
+    const LayerId low = doc()->currentLayerId();
+    paint(QRect(10, 10, 20, 20), Qt::red);
+    const LayerId high = doc()->addLayer().value();
+    paint(QRect(150, 100, 20, 20), Qt::blue);
+    ASSERT_FALSE(doc()->selection());
+    EXPECT_FALSE(action("edit.copy")->isEnabled()) << "one layer and no selection: nothing to copy";
+    selectLayerRows(*window, {low, high});
+    EXPECT_TRUE(action("edit.copy")->isEnabled());
+    trigger("edit.copy");
+    EXPECT_EQ(QGuiApplication::clipboard()->image().size(), QSize(160, 110));
+    trigger("edit.paste");
+    const LayerNode& root = doc()->layers().root();
+    ASSERT_EQ(root.children.size(), 4u);
+    EXPECT_EQ(root.children[2].pixels.contentBounds(true), QRect(10, 10, 20, 20));
+    EXPECT_EQ(root.children[3].pixels.contentBounds(true), QRect(150, 100, 20, 20));
+
+    for (const LayerId id : {low, high}) {
+        LayerProps p = doc()->layer(id)->props;
+        p.visible = false;
+        ASSERT_TRUE(doc()->setLayerProps(id, p));
+    }
+    selectLayerRows(*window, {low, high});
+    trigger("edit.copy");
+    trigger("edit.paste");
+    ASSERT_EQ(doc()->layers().root().children.size(), 6u) << "hidden layers copy too, though they make no picture";
+}
+
+// Clear Layer, from the menu or the panel's button, on one layer or several, takes only what lies in the selection; it stays.
+TEST_F(SelectionMenuTest, ClearTakesOnlyTheSelection) {
+    const LayerId low = doc()->currentLayerId();
+    paint(QRect(100, 60, 40, 40), Qt::red);
+    const LayerId high = doc()->addLayer().value();
+    paint(QRect(100, 60, 40, 40), Qt::blue);
+    select(QRect(100, 60, 20, 40));
+    selectLayerRows(*window, {low, high});
+    const int base = steps();
+    trigger("layer.erase");
+    EXPECT_EQ(steps(), base + 1);
+    for (const LayerId id : {low, high}) {
+        EXPECT_EQ(doc()->layer(id)->pixels.contentBounds(true), QRect(120, 60, 20, 40)) << id.value();
+    }
+    EXPECT_TRUE(doc()->selection());
+    ASSERT_TRUE(doc()->undo());
+
+    selectLayerRows(*window, {high});
+    find<QToolButton>("clearLayerButton")->click();
+    EXPECT_EQ(doc()->layer(high)->pixels.contentBounds(true), QRect(120, 60, 20, 40));
+    EXPECT_EQ(doc()->layer(low)->pixels.contentBounds(true), QRect(100, 60, 40, 40));
+    EXPECT_TRUE(doc()->selection());
+}
+
+// A soft selection clears in proportion to how much each pixel is selected.
+TEST_F(SelectionMenuTest, SoftSelectionClearsInPart) {
+    paint(QRect(100, 60, 40, 40), Qt::red);
+    SelectionMask half(doc()->size());
+    std::vector<std::uint16_t> row(40, static_cast<std::uint16_t>(kOne / 2));
+    for (int y = 60; y < 100; ++y)
+        half.writeRow(y, 100, 40, row.data());
+    half.squeeze();
+    ASSERT_TRUE(doc()->setSelection(half));
+    find<QToolButton>("clearLayerButton")->click();
+    EXPECT_NEAR(doc()->currentLayer()->pixels.pixel(110, 70)[3], kOne / 2, 1);
+}
+
+// Duplicate Layer (Shift+D) from the Layer menu duplicates every chosen layer, as one step, and chooses the copies.
+TEST_F(SelectionMenuTest, DuplicateTakesEveryChosen) {
+    const LayerId low = doc()->currentLayerId();
+    const LayerId high = doc()->addLayer().value();
+    selectLayerRows(*window, {low, high});
+    const int base = steps();
+    trigger("layer.copy");
+    EXPECT_EQ(steps(), base + 1);
+    const LayerNode& root = doc()->layers().root();
+    ASSERT_EQ(root.children.size(), 4u);
+    EXPECT_EQ(root.children[0].props.id, low);
+    EXPECT_EQ(root.children[2].props.id, high);
+    EXPECT_EQ(window->findChild<LayerPanel*>()->selectedLayers(),
+              (std::vector<LayerId>{root.children[1].props.id, root.children[3].props.id}));
 }

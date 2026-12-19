@@ -78,6 +78,7 @@ struct RoundTip {
     double pictureScatter = 0.0;
     double pictureFullAt = 1.0;  // see StampTip
     std::shared_ptr<const class PaperGrain> paperPerStamp{};  // see StampTip
+    bool coatBuildsThroughPaper = false;  // see StampTip
     std::shared_ptr<const Bristles> bristles{};  // see StampTip
     double bristleSpread = 0.0;
     double hairRadius = 0.0;  // see StampTip

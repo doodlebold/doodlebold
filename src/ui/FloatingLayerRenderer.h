@@ -2,8 +2,10 @@
 
 #include "core/document/FloatingPreview.h"
 #include "core/transform/Resample.h"
+#include "core/transform/Warp.h"
 
 #include <QMatrix4x4>
+#include <QOpenGLBuffer>
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 
@@ -14,8 +16,8 @@
 namespace doodlebold {
 
 // The fragment shader inverts the same bilinear map as the CPU resampler (core/transform/Resample.cpp,
-// QuadMap::inverse) and reads the source in the Dragging quality: Nearest as the texel under each place, the quad's edge
-// anti-aliased over one screen pixel; Bilinear through GL's own filtering; Bicubic and Lanczos weighed with the CPU's own kernel
+// QuadMap::inverse), or for a warp takes the place from the warp's mesh and refines it on the surface as the CPU does. It reads
+// the source in the Dragging quality: Nearest as the texel under each place, the quad's edge anti-aliased over one screen pixel; Bilinear through GL's own filtering; Bicubic and Lanczos weighed with the CPU's own kernel
 // tables, the shrink taken partly by the mipmap levels. The layer's blend mode is approximated as Normal. All functions need the
 // canvas' GL context to be current.
 class FloatingLayerRenderer : protected QOpenGLFunctions {
@@ -42,6 +44,8 @@ public:
     static void setTexStorageForTesting(bool allowed);
 
     void drawFloating(const QMatrix4x4& docToClip, const transform::Quad& quad, double perspective, transform::Interpolation quality);
+    // A warp: its mesh drawn piece by piece, a later piece over an earlier one where they overlap.
+    void drawFloating(const QMatrix4x4& docToClip, const transform::Warp& warp, transform::Interpolation quality);
 
 private:
     // Where the shader finds a quality's kernel: its row in m_kernels, its radius and samples per source pixel.
@@ -51,6 +55,9 @@ private:
         int perSourcePixel = 0;
     };
     static KernelRow kernelRow(transform::Interpolation quality);
+    // Binds the program, the source and the kernels, and sets what every draw shares; endDraw puts the second unit back.
+    void beginDraw(const QMatrix4x4& docToClip, transform::Interpolation quality);
+    void endDraw();
     void uploadKernels();
     // A texture `size` in size with all its levels, holding `image` at `at` and nothing (transparent) round it.
     static GLuint upload(QOpenGLFunctions& gl, const QImage& image, bool storage, const QSize& size, const QPoint& at);
@@ -60,6 +67,8 @@ private:
     QString m_log;
     std::unique_ptr<QOpenGLShaderProgram> m_program;
     QOpenGLVertexArrayObject m_vao;
+    QOpenGLVertexArrayObject m_meshVao;  // a warp's mesh: its triangles' corners in m_mesh
+    QOpenGLBuffer m_mesh{QOpenGLBuffer::VertexBuffer};
     const void* m_owner = nullptr;
     GLuint m_below = 0;
     GLuint m_above = 0;

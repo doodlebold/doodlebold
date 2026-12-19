@@ -907,6 +907,9 @@ QRect RebuiltStroke::begin(TiledImage* target, const QColor& color, const BrushS
         (brushLaidInGroups(tip.mixing, false, m_paint.mode) ||
          (tip.mixing.kind == TipMixing::Kind::Marker && !tip.mixing.transparentColour)))
         m_paint.paperPerDab = true;
+    // A stamp tool painting with the paper on its whole coat keeps building up through it, one stroke as separate strokes do (StampTip).
+    tip.coatBuildsThroughPaper = m_paint.grain && !m_paint.paperPerDab && !tip.mixing.isOn() && m_paint.mode != LayMode::Erase;
+    m_paint.countsPasses = tip.coatBuildsThroughPaper && tip.form != nullptr;
     tip.mixing.antiRipple = settings.clamped().antiRipple;
     // The Marker laid in groups takes its soft Shapes' coverage from the reference's dab, as the Pencil's do: each stamp adds to
     // the group's mask by its Shape's soft profile, so the edge is as soft as the Shape and the wide spacing doesn't show.

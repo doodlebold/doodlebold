@@ -11,6 +11,7 @@
 
 #include <QBuffer>
 #include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -731,6 +732,179 @@ TEST(DoodleFormat, PipeGetsCanvasPartOfMask) {
     const SelectionMask& mask = *firstRaster(loaded.value().content.state.layers).mask;
     EXPECT_FALSE(mask.holdsOffCanvas());
     EXPECT_EQ(mask, firstRaster(c.state.layers).mask->onCanvas());
+}
+
+namespace {
+
+// Saves as Save and Save As do (saveKeepingFrames) into `dir`, and opens the file again.
+FileResult<LoadedDocument> savedAndOpened(const DocumentContent& c, const QTemporaryDir& dir, const QString& name) {
+    const QString path = dir.filePath(name);
+    if (auto done = DoodleFormat::saveKeepingFrames(c, path); !done)
+        return FileResult<LoadedDocument>::failure(done.error());
+    return io::loadFile(path);
+}
+
+QByteArray fileBytes(const QString& path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+// How far halfPastContent moves its first layer (px): half richContent's canvas, past its top right.
+constexpr QPoint kHalfPast(100, -75);
+
+// richContent with its first layer, painted over the whole canvas, moved half past the canvas's top right.
+DocumentContent halfPastContent() {
+    DocumentContent c = richContent();
+    TiledImage& px = c.state.layers.root().children[0].pixels;
+    px = transform::moveExactly(px, px.contentBounds(true), transform::Turn::None, kHalfPast);
+    return c;
+}
+
+}
+
+// Save keeps a layer moved half past the canvas as exactly its part on the canvas, and nothing past it; the canvas open keeps it all.
+TEST(DoodleFormat, SaveKeepsOnlyTheCanvasPart) {
+    DocumentContent c = halfPastContent();
+    constexpr int kFar = 100'000;  // px: far past the canvas, many tiles from its edge
+    TiledImage& px = c.state.layers.root().children[0].pixels;
+    px = transform::composeOver(px, transform::moveExactly(px, QRect(120, 0, 40, 30), transform::Turn::None, QPoint(kFar, kFar)));
+    const TileMap tilesBefore = c.state.layers.root().children[0].pixels.tiles();
+    ASSERT_TRUE(holdsPastCanvas(c.state.layers.root().children, c.size()));
+    QTemporaryDir dir;
+    const auto loaded = savedAndOpened(c, dir, QStringLiteral("half.doodle"));
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    const DocumentContent& back = loaded.value().content;
+    // The version a canvas with nothing past it has: Split tiles' (kSplitTilesVersion), not kOffCanvasMaskVersion.
+    EXPECT_EQ(quint8(fileBytes(dir.filePath(QStringLiteral("half.doodle")))[8]), DoodleFormat::kSplitTilesVersion);
+    expectCanvasPartOf(c.state.layers.root().children, back.state.layers.root().children, c.size());
+    EXPECT_FALSE(holdsPastCanvas(back.state.layers.root().children, back.size()));
+    EXPECT_TRUE(*back.state.selection == *c.state.selection);
+    EXPECT_EQ(back.state.current, c.state.current);
+    EXPECT_EQ(back.state.background, c.state.background);
+    EXPECT_EQ(back.state.layers.nextIdValue(), c.state.layers.nextIdValue());
+    // the content saved from is as it was: the same tiles, past the canvas too
+    const TileMap& tilesAfter = c.state.layers.root().children[0].pixels.tiles();
+    ASSERT_EQ(tilesAfter.size(), tilesBefore.size());
+    for (const auto& [coord, t] : tilesBefore)
+        EXPECT_EQ(tilesAfter.at(coord), t) << coord.x << "," << coord.y;
+}
+
+// The canvas's right and bottom edges cut tiles at every offset from 0 to 63 px: each cut tile keeps exactly its part on the canvas,
+// layer and mask alike, with paint and mask values in every tile round the canvas, before it (negative tiles) and past it.
+TEST(DoodleFormat, SaveCropsAtEveryEdgeOffset) {
+    // the height's offset steps through every value too, in another order than the width's: 37 has no factor in common with 64
+    constexpr int kHeightStep = 37;
+    QTemporaryDir dir;
+    std::mt19937 random(5);
+    for (int offset = 0; offset < Tile::kSize; ++offset) {
+        SCOPED_TRACE(offset);
+        const QSize canvas(Tile::kSize + offset, Tile::kSize + offset * kHeightStep % Tile::kSize);
+        DocumentContent c;
+        c.state.layers = LayerStack(canvas);
+        LayerNode n = c.state.layers.makeRaster(QStringLiteral("noise"));
+        n.pixels = TiledImage(canvas);
+        SelectionMask mask(canvas);
+        mask.keepOffCanvas();
+        for (int ty = -1; ty <= n.pixels.tilesY(); ++ty)
+            for (int tx = -1; tx <= n.pixels.tilesX(); ++tx) {
+                for (Channel& v : n.pixels.writableTile(tx, ty)->px)
+                    v = Channel(random() % (kChannelOne + 1));
+                for (std::uint16_t& v : mask.writableTile(tx, ty)->v)
+                    v = std::uint16_t(random() % (SelectionMask::kOne + 1));
+            }
+        mask.squeeze();
+        n.mask = mask;
+        c.state.current = c.state.layers.insert(std::move(n), kNoLayer, -1);
+        const auto loaded = savedAndOpened(c, dir, QStringLiteral("edge-%1.doodle").arg(offset));
+        ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+        expectCanvasPartOf(c.state.layers.root().children, loaded.value().content.state.layers.root().children, canvas);
+        EXPECT_TRUE(loaded.value().content.state.layers.root().children[0].mask->keepsOffCanvas());
+    }
+}
+
+// Masks past the canvas are saved as their canvas part, and with nothing else past it the file is the version it would be without
+// them, which earlier builds open (not kOffCanvasMaskVersion); a mask that ends at the canvas is written as before.
+TEST(DoodleFormat, SaveCropsMasksToTheCanvas) {
+    const DocumentContent c = offCanvasMaskContent({{-2, 0}, {0, -1}, {5, 5}, {-1000, 3}}, true);
+    ASSERT_TRUE(firstRaster(c.state.layers).mask->holdsOffCanvas());
+    QTemporaryDir dir;
+    const auto loaded = savedAndOpened(c, dir, QStringLiteral("masks.doodle"));
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    // The version a canvas with nothing past it has: Split tiles' (kSplitTilesVersion), not kOffCanvasMaskVersion.
+    EXPECT_EQ(quint8(fileBytes(dir.filePath(QStringLiteral("masks.doodle")))[8]), DoodleFormat::kSplitTilesVersion);
+    const SelectionMask& back = *firstRaster(loaded.value().content.state.layers).mask;
+    EXPECT_FALSE(back.holdsOffCanvas());
+    EXPECT_TRUE(back.keepsOffCanvas());
+    EXPECT_EQ(back, firstRaster(c.state.layers).mask->onCanvas());
+    expectCanvasPartOf(c.state.layers.root().children, loaded.value().content.state.layers.root().children, c.size());
+}
+
+// A canvas with nothing past it, a mask and a selection included, saves to the very bytes it did before saving cropped.
+TEST(DoodleFormat, NothingPastSavesTheSameBytes) {
+    DocumentContent c = offCanvasMaskContent({}, false);
+    ASSERT_FALSE(holdsPastCanvas(c.state.layers.root().children, c.size()));
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("same.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(c, path));
+    EXPECT_EQ(fileBytes(path), saved(c));
+}
+
+// A recovery copy brings back the canvas as it was, past the canvas too: only Save and Save As crop.
+TEST(DoodleFormat, RecoveryCopyKeepsPastCanvas) {
+    DocumentContent c = halfPastContent();
+    c.state.layers.root().children[0].mask = offCanvasMaskContent({{-2, 0}, {9, 9}}, true).state.layers.root().children[0].mask;
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("recovery.doodle"));
+    ASSERT_TRUE(DoodleFormat::writeRecoveryCopy(c, path));
+    const auto loaded = DoodleFormat::loadRecoveryCopy(path);
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    const LayerNode& before = c.state.layers.root().children[0];
+    const LayerNode& back = loaded.value().content.state.layers.root().children[0];
+    ASSERT_EQ(back.pixels.tileCount(), before.pixels.tileCount());
+    for (const auto& [coord, t] : before.pixels.tiles()) {
+        const Tile* other = back.pixels.tile(coord.x, coord.y);
+        ASSERT_TRUE(other) << coord.x << "," << coord.y;
+        EXPECT_EQ(other->px, t->px) << coord.x << "," << coord.y;
+    }
+    EXPECT_EQ(*back.mask, *before.mask);
+    EXPECT_TRUE(back.mask->holdsOffCanvas());
+}
+
+// Save As to another name, and Save over it again, write the canvas part each time; the canvas open keeps what is past it, so a
+// move afterwards still brings it back, and saving after that move keeps what it brought onto the canvas.
+TEST(DoodleFormat, SaveAsCropsAndCanvasKeepsAll) {
+    QTemporaryDir dir;
+    Document doc(halfPastContent());
+    const LayerId moved = doc.content().state.layers.root().children[0].props.id;
+    for (const QString& name : {QStringLiteral("first.doodle"), QStringLiteral("second.doodle"), QStringLiteral("second.doodle")}) {
+        const auto loaded = savedAndOpened(doc.content(), dir, name);
+        ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+        expectCanvasPartOf(doc.content().state.layers.root().children, loaded.value().content.state.layers.root().children, doc.size());
+    }
+    const TiledImage before = doc.content().state.layers.root().children[0].pixels;
+    ASSERT_TRUE(doc.moveLayersExactly({moved}, -kHalfPast));  // the half past the canvas comes back onto it
+    const TiledImage returned = doc.content().state.layers.root().children[0].pixels;
+    const QPoint corner(doc.size().width() - 1, 0);
+    const QPoint from = corner + kHalfPast;  // where that pixel was, past the canvas
+    ASSERT_NE(before.pixel(from.x(), from.y())[3], 0);
+    EXPECT_EQ(returned.pixel(corner.x(), corner.y()), before.pixel(from.x(), from.y()));
+    const auto again = savedAndOpened(doc.content(), dir, QStringLiteral("second.doodle"));
+    ASSERT_TRUE(again) << qPrintable(again.error().describe());
+    expectCanvasPartOf(doc.content().state.layers.root().children, again.value().content.state.layers.root().children, doc.size());
+}
+
+// The selection ends at the canvas: one drawn reaching past it is saved and opened as it is, holding nothing past it.
+TEST(DoodleFormat, SavedSelectionEndsAtCanvas) {
+    DocumentContent c = richContent();
+    c.state.selection = selection::rectangle(c.size(), QRectF(-50, -40, 400, 100), true);
+    ASSERT_FALSE(c.state.selection->holdsOffCanvas());
+    QTemporaryDir dir;
+    const auto loaded = savedAndOpened(c, dir, QStringLiteral("selection.doodle"));
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    const SelectionMask& back = *loaded.value().content.state.selection;
+    EXPECT_TRUE(back == *c.state.selection);
+    EXPECT_FALSE(back.holdsOffCanvas());
+    EXPECT_TRUE(QRect(QPoint(0, 0), c.size()).contains(back.storedBounds(true)));
 }
 
 // ---- Split tiles (kSplitTilesVersion) ----

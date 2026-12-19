@@ -157,6 +157,23 @@ TEST(OffCanvas, ACopyTakesOnlyTheCanvas) {
     EXPECT_LE(copied.value().image.width(), kCanvas.width());
 }
 
+// A picture pasted from another program keeps all its pixels, past the canvas too, so a move brings them into view.
+TEST(OffCanvas, PasteKeepsWhatIsPast) {
+    Document doc(kCanvas, Qt::white);
+    QImage picture(400, 300, QImage::Format_ARGB32);
+    picture.fill(Qt::black);
+    picture.setPixelColor(0, 0, QColor(0, 255, 0));
+    picture.setPixelColor(399, 299, QColor(0, 0, 255));
+    const auto pasted = doc.paste(ClipboardImage::centred(picture, kCanvas));
+    ASSERT_TRUE(pasted.ok());
+    const TiledImage& pixels = doc.layer(pasted.value())->pixels;
+    EXPECT_EQ(pixels.contentBounds(true), QRect(-100, -75, 400, 300));
+    EXPECT_EQ(pixels.pixel(-100, -75), TiledImage::premultiplied(QColor(0, 255, 0)));
+    EXPECT_EQ(pixels.pixel(299, 224), TiledImage::premultiplied(QColor(0, 0, 255)));
+    ASSERT_TRUE(doc.moveLayerExactly(pasted.value(), transform::Turn::None, QPoint(100, 75)).ok());
+    EXPECT_EQ(doc.layer(pasted.value())->pixels.pixel(0, 0), TiledImage::premultiplied(QColor(0, 255, 0)));
+}
+
 TEST(OffCanvas, ASelectionKeepsTheStrokeInsideIt) {
     Document doc(kCanvas, Qt::white);
     const LayerId layer = doc.currentLayerId();
