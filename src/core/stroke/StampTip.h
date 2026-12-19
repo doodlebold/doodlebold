@@ -362,6 +362,9 @@ struct StampTip {
     // With a profile: the paper cut into each stamp's coverage as it's laid, the reference's way: a stamp loses the
     // paper's darkness at the pixel times Intensity (its centre being whole), down to nothing, before its opacity. The merge adds none.
     std::shared_ptr<const class PaperGrain> paperPerStamp{};
+    // The paper laid on the stroke's whole coat at the merge (StrokeMerge's TileShares), not stamp by stamp: the coat goes on building
+    // through the paper past kPaperFullDensity as stamps add up, so a pixel takes stamps until kPaperSolidDensity, not kSolidDensity.
+    bool coatBuildsThroughPaper = false;
     // Each pen sample's stamps go straight onto a copy of the layer as one mask, in whole numbers, a tile every stamp covers whole moved
     // by one factor (StampLayer::layDirectOnto).
     bool layDirect = false;
@@ -544,6 +547,9 @@ private:
     // any took paint.
     bool paperEight(Job& job, std::size_t i, int x, int y, const float* darks) const;
     void layPixel(Job& job, std::size_t i, int x, int y, bool cutWhole = false) const;
+    // The share of a pass formed stamp i makes over pixel (x, y), for DensityTile::passes: within its round outline, the path it stands
+    // for over its diameter, so a pass through the middle adds about 1 whatever the spacing. 0 when they aren't counted.
+    float passOf(std::size_t i, int x, int y) const;
     bool skirtEight(Job& job, std::size_t i, int x, int y) const;
     bool skirtEightAvx2(Job& job, std::size_t i, int x, int y) const;
     // What stamp i adds at a pixel: its density and the share of the pixel it covers, and with a skirt what the skirt adds besides, which

@@ -114,6 +114,7 @@ StampTip stampTipOf(const RoundTip& tip) {
     stamps.wholePixels = tip.wholePixels;
     stamps.form = tip.form;
     stamps.paperPerStamp = tip.paperPerStamp;
+    stamps.coatBuildsThroughPaper = tip.coatBuildsThroughPaper;
     stamps.bristles = tip.bristles;
     stamps.bristleSpread = tip.bristleSpread;
     stamps.hairRadius = tip.hairRadius;
