@@ -72,7 +72,7 @@ enum class Codec : std::uint8_t {
                          // from the left; written only in animations (kEightBitVersion)
     SameAs = 3,          // the same pixels as a tile written earlier in the file: that blob's place (u64, from the file's start)
                          // and length (u32), never itself a SameAs; written only in animations (kSharedTilesVersion)
-    Split = 4,           // a layer tile packed after saying what it holds (SplitTileCodec.h); in files of kSplitTilesVersion
+    Split = 4,  // a layer tile packed after saying what it holds (SplitTileCodec.h); in files of kSplitTilesVersion
 };
 constexpr qsizetype kSameAsBytes = 1 + 8 + 4;  // a SameAs blob: its codec byte, the place and the length
 
@@ -82,7 +82,7 @@ constexpr qsizetype kSameAsBytes = 1 + 8 + 4;  // a SameAs blob: its codec byte,
 struct TileSource {
     bool allowed = false;  // the file's version has SameAs (kSharedTilesVersion)
     bool offCanvasMasks = false;  // its layer masks may hold tiles past the canvas (kOffCanvasMaskVersion)
-    bool splitTiles = false;      // its layer tiles may be Codec::Split (kSplitTilesVersion)
+    bool splitTiles = false;  // its layer tiles may be Codec::Split (kSplitTilesVersion)
     qint64 base = 0;       // where in the file the device being read starts (a frame read on demand reads only its own range)
     qint64 fileSize = 0;
     std::map<qint64, std::pair<std::uint32_t, TilePtr>> decoded;  // a blob's place → its length and tile (null: transparent)
@@ -385,7 +385,7 @@ std::vector<const LayerNode*> maskedFolders(const LayerNode& n) {
 // How a writing packs its tiles, and what it has used: the codecs its version must allow, and whether a blob failed to read back.
 struct TilePacking {
     bool eightBitAllowed = false;  // EightBitPlanes (an animation's, kEightBitVersion)
-    bool splitAllowed = false;     // Split (kSplitTilesVersion), where the header can be written over at the end
+    bool splitAllowed = false;  // Split (kSplitTilesVersion), where the header can be written over at the end
     std::atomic<bool> usedEightBit{false};
     std::atomic<bool> usedSplit{false};
     std::atomic<bool> mismatch{false};  // a blob that didn't unpack to the values it was made from: the writing fails
@@ -466,8 +466,7 @@ QByteArray sameAsBlob(const WrittenTiles::Blob& target) {
 
 // A layer's LAYR payload. With `shared` (an animation's, kSharedTilesVersion), a tile whose pixels the file has written before
 // points there instead; `payloadAt` is where the payload goes in the file.
-QByteArray layerPayload(const LayerNode& layer, TilePacking& packing, WrittenTiles* shared = nullptr,
-                        qint64 payloadAt = 0) {
+QByteArray layerPayload(const LayerNode& layer, TilePacking& packing, WrittenTiles* shared = nullptr, qint64 payloadAt = 0) {
     std::vector<TileEntry> tiles;
     for (const auto& [coord, ptr] : layer.pixels.tiles())
         if (ptr && !isAllZero(*ptr))
@@ -2320,8 +2319,8 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
     if (!writeChunk(device, kEndChunk, {}))
         return FileResult<>::failure(failed);
     // The highest version the file needs: each holds what those before it may.
-    if (packing.usedSplit ? !markVersion(device, DoodleFormat::kSplitTilesVersion)
-        : usedOffCanvas   ? !markVersion(device, DoodleFormat::kOffCanvasMaskVersion)
+    if (packing.usedSplit  ? !markVersion(device, DoodleFormat::kSplitTilesVersion)
+        : usedOffCanvas    ? !markVersion(device, DoodleFormat::kOffCanvasMaskVersion)
         : sharedTiles.used ? !markVersion(device, DoodleFormat::kSharedTilesVersion)
                            : packing.usedEightBit && !markVersion(device, DoodleFormat::kEightBitVersion))
         return FileResult<>::failure(failed);

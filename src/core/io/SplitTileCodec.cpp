@@ -45,8 +45,16 @@ constexpr int kByteBits = 8;     // the bits of a level's or a place's residual,
 constexpr int kWordBits = 16;    // the bits of a word's residual
 constexpr int kBitmapWord = 64;  // the bits of each word of distinctValues's bitmap
 
-enum class Form : std::uint8_t { Flat = 0, Planned = 1 };
-enum class Kind : std::uint8_t { Constant = 0, Levels = 1, Words = 2, Palette = 3 };
+enum class Form : std::uint8_t {
+    Flat = 0,
+    Planned = 1
+};
+enum class Kind : std::uint8_t {
+    Constant = 0,
+    Levels = 1,
+    Words = 2,
+    Palette = 3
+};
 
 constexpr std::uint8_t kStraightFlag = 1;
 constexpr std::uint8_t kClearFlag = 2;
@@ -394,14 +402,10 @@ bool readChannel(const std::uint8_t* at, std::size_t count, const Plan& plan, in
 int valueOf(const Plan& plan, int c, int coded) {
     const auto cs = std::size_t(c);
     switch (plan.kind[cs]) {
-    case Kind::Constant:
-        return plan.constant[cs];
-    case Kind::Levels:
-        return plan.straight ? coded : coded * kLevelStep;
-    case Kind::Words:
-        return coded;
-    case Kind::Palette:
-        return plan.palette[cs][std::size_t(coded)];
+    case Kind::Constant: return plan.constant[cs];
+    case Kind::Levels: return plan.straight ? coded : coded * kLevelStep;
+    case Kind::Words: return coded;
+    case Kind::Palette: return plan.palette[cs][std::size_t(coded)];
     }
     return 0;
 }
@@ -410,16 +414,13 @@ int valueOf(const Plan& plan, int c, int coded) {
 void channelValues(const Plan& plan, int c, Plane& plane) {
     const auto cs = std::size_t(c);
     switch (plan.kind[cs]) {
-    case Kind::Constant:
-        plane.fill(std::uint16_t(plan.constant[cs]));
-        break;
+    case Kind::Constant: plane.fill(std::uint16_t(plan.constant[cs])); break;
     case Kind::Levels:
         if (!plan.straight)
             for (auto& v : plane)
                 v = std::uint16_t(v * kLevelStep);
         break;
-    case Kind::Words:
-        break;
+    case Kind::Words: break;
     case Kind::Palette:
         for (auto& v : plane)
             v = std::uint16_t(plan.palette[cs][v]);

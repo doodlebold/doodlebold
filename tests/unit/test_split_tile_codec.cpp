@@ -41,7 +41,12 @@ constexpr std::uint8_t kPlanned = 1;
 constexpr std::uint8_t kStraightFlag = 1;
 constexpr std::uint8_t kClearFlag = 2;
 constexpr std::uint8_t kKindBits = 3;
-enum Kind : std::uint8_t { Constant = 0, Levels = 1, Words = 2, Palette = 3 };
+enum Kind : std::uint8_t {
+    Constant = 0,
+    Levels = 1,
+    Words = 2,
+    Palette = 3
+};
 
 using Values = std::array<std::uint16_t, Tile::kValues>;
 
@@ -200,8 +205,7 @@ Values tileOfKind(int kind, Random& rnd) {
                 at(v, x, y, c) = std::uint16_t((x + y + c) % 2 ? kTop : 0);
         });
         break;
-    default:
-        break;
+    default: break;
     }
     return v;
 }

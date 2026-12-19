@@ -758,23 +758,29 @@ DocumentContent everyKindOfTile() {
     const auto level = [&] { return int(rng() % 256); };
     const auto straight = [](int r, int g, int b, int a) {
         const int alpha = fromUnorm8(a);
-        return std::array<int, 4>{mulChannel(fromUnorm8(r), alpha), mulChannel(fromUnorm8(g), alpha), mulChannel(fromUnorm8(b), alpha), alpha};
+        return std::array<int, 4>{mulChannel(fromUnorm8(r), alpha), mulChannel(fromUnorm8(g), alpha), mulChannel(fromUnorm8(b), alpha),
+                                  alpha};
     };
     scribble(layer.pixels, QRect(0, 0, Tile::kSize, Tile::kSize), 5);                                            // noise
     fillTile(1, 0, [&](int, int) { return std::array<int, 4>{level() * 257, level() * 257, level() * 257, kChannelOne}; });  // 8-bit
     fillTile(2, 0, [&](int, int) { return straight(level(), level(), level(), level()); });                                  // straight
-    fillTile(3, 0, [&](int x, int y) {                                                                                       // clear around a blob
+    fillTile(3, 0, [&](int x, int y) {  // clear around a blob
         const int a = (x - 32) * (x - 32) + (y - 32) * (y - 32) < 300 ? 40000 + x * 7 : 0;
         return std::array<int, 4>{a / 3, a / 2, 0, a};
     });
-    fillTile(4, 0, [&](int x, int y) { return std::array<int, 4>{((x / 8) % 3) * 21845, 1040 * ((y / 5) % 4), 0, kChannelOne}; });  // few colours
-    fillTile(5, 0, [&](int, int) { return std::array<int, 4>{100, 200, 300, 400}; });                                       // flat
-    fillTile(6, 0, [&](int x, int y) { return std::array<int, 4>{0, 0, 0, x == 9 && y == 40 ? 1 : 0}; });                    // one value
-    fillTile(7, 0, [&](int x, int y) { return std::array<int, 4>{kChannelOne - (x + y) % 3, (x * y) % 3, kChannelOne, kChannelOne}; });  // edges of the range
-    fillTile(0, 1, [&](int x, int y) { return std::array<int, 4>{(x + y) % 2 ? kChannelOne : 0, 0, (x + y) % 2 ? 0 : kChannelOne, kChannelOne}; });
-    fillTile(1, 1, [&](int x, int) { return std::array<int, 4>{x * 1000, x * 1000 + 1, 0, kChannelOne}; });                  // colour above nothing
+    fillTile(4, 0,
+             [&](int x, int y) { return std::array<int, 4>{((x / 8) % 3) * 21845, 1040 * ((y / 5) % 4), 0, kChannelOne}; });  // few colours
+    fillTile(5, 0, [&](int, int) { return std::array<int, 4>{100, 200, 300, 400}; });  // flat
+    fillTile(6, 0, [&](int x, int y) { return std::array<int, 4>{0, 0, 0, x == 9 && y == 40 ? 1 : 0}; });  // one value
+    fillTile(7, 0, [&](int x, int y) {
+        return std::array<int, 4>{kChannelOne - (x + y) % 3, (x * y) % 3, kChannelOne, kChannelOne};
+    });  // edges of the range
+    fillTile(0, 1, [&](int x, int y) {
+        return std::array<int, 4>{(x + y) % 2 ? kChannelOne : 0, 0, (x + y) % 2 ? 0 : kChannelOne, kChannelOne};
+    });
+    fillTile(1, 1, [&](int x, int) { return std::array<int, 4>{x * 1000, x * 1000 + 1, 0, kChannelOne}; });  // colour above nothing
     fillTile(2, 1, [&](int x, int y) { return std::array<int, 4>{x * 900 + y * 7, (x + y) * 400, y * 1000, kChannelOne}; });  // gradient
-    fillTile(3, 1, [&](int x, int y) { return std::array<int, 4>{x == 5 && y == 5 ? 9 : 0, 0, 0, 0}; });                     // colour under clear
+    fillTile(3, 1, [&](int x, int y) { return std::array<int, 4>{x == 5 && y == 5 ? 9 : 0, 0, 0, 0}; });  // colour under clear
     c.state.current = s.insert(std::move(layer), kNoLayer, -1);
     return c;
 }
