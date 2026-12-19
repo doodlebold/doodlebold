@@ -35,6 +35,10 @@ public:
     bool syncToDisk(QString* why);
     // Puts the temporary file in the target's place. False with `why` set, the target as it was, if it can't.
     bool replace(QString* why);
+    // Once replaced: removes the temporary files that saves of the same file left beside it when they were killed, those named
+    // exactly as open() names them and unchanged for kLeftoverMinutes, so a save of it at work in another window or instance is
+    // never touched. Symbolic links are left, never followed.
+    void removeLeftovers() const;
 
 private:
     QString m_target;

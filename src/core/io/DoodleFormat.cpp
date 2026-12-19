@@ -2659,6 +2659,7 @@ FileResult<> saveSafely(const DocumentContent& content, const QString& path, std
         return FileResult<>::failure(*problem);
     if (!out.replace(&why))
         return cannot();
+    out.removeLeftovers();
     return {};
 }
 

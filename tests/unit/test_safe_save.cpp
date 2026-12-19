@@ -6,6 +6,7 @@
 #include "core/io/FileIo.h"
 #include "core/util/StrokesPainting.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -341,6 +342,76 @@ TEST(SafeSave, OverTheOpenFileAndSaveAs) {
     }
     EXPECT_EQ(filesIn(saved.dir.path()).size(), 2);
 }
+
+// ---- Leftovers of killed saves, removed by the next save of the same file ----
+
+namespace {
+
+// Far past the age a leftover must have before a save removes it (ReplacingFile.cpp's kLeftoverMinutes): an hour, in seconds.
+constexpr qint64 kLongAgoSeconds = 3600;
+
+// A file of a few bytes at `path`, last changed `secondsAgo` seconds ago.
+void leaveFile(const QString& path, qint64 secondsAgo) {
+    QFile f(path);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("left");
+    ASSERT_TRUE(f.flush());  // written now, not at closing, which would make it new again
+    ASSERT_TRUE(f.setFileTime(QDateTime::currentDateTimeUtc().addSecs(-secondsAgo), QFileDevice::FileModificationTime));
+}
+
+}  // namespace
+
+// Saves and recovery copies remove what earlier ones of the same file left when killed, a name with "%2" in it too.
+TEST(SafeSave, OldLeftoverIsRemoved) {
+    QTemporaryDir dir;
+    for (const QString& name : {QStringLiteral("canvas.doodle"), QStringLiteral("50%2 done.doodle")}) {
+        leaveFile(dir.filePath(name + QStringLiteral(".0123abcd.saving")), kLongAgoSeconds);
+        ASSERT_TRUE(DoodleFormat::saveKeepingFrames(richContent(), dir.filePath(name)));
+        EXPECT_FALSE(QFile::exists(dir.filePath(name + QStringLiteral(".0123abcd.saving")))) << qPrintable(name);
+    }
+    leaveFile(dir.filePath(QStringLiteral("recovery.doodle.89abcdef.saving")), kLongAgoSeconds);
+    ASSERT_TRUE(DoodleFormat::writeRecoveryCopy(richContent(), dir.filePath(QStringLiteral("recovery.doodle"))));
+    EXPECT_EQ(filesIn(dir.path()),
+              (QStringList{QStringLiteral("50%2 done.doodle"), QStringLiteral("canvas.doodle"), QStringLiteral("recovery.doodle")}));
+}
+
+// Only old files named exactly as a save of the same file names its temporary file are removed: one still fresh (a save at work in
+// another window), and every other name, stay.
+TEST(SafeSave, OtherLeftoversAreKept) {
+    QTemporaryDir dir;
+    leaveFile(dir.filePath(QStringLiteral("canvas.doodle.0123abcd.saving")), 0);
+    const QStringList nearMisses = {
+        QStringLiteral("other.doodle.0123abcd.saving"),   QStringLiteral("xcanvas.doodle.0123abcd.saving"),
+        QStringLiteral("canvas.doodle.0123abc.saving"),   QStringLiteral("canvas.doodle.0123abcde.saving"),
+        QStringLiteral("canvas.doodle.0123ABCD.saving"),  QStringLiteral("canvas.doodle.0123abcg.saving"),
+        QStringLiteral("canvas.doodle.0123abcd.saving~"), QStringLiteral("canvas.doodle.0123abcd.savings"),
+        QStringLiteral("canvasXdoodle.0123abcd.saving"),  QStringLiteral("canvas.doodle.0123abcdXsaving"),
+    };
+    for (const QString& name : nearMisses)
+        leaveFile(dir.filePath(name), kLongAgoSeconds);
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(richContent(), dir.filePath(QStringLiteral("canvas.doodle"))));
+    QStringList expected = nearMisses;
+    expected << QStringLiteral("canvas.doodle") << QStringLiteral("canvas.doodle.0123abcd.saving");
+    expected.sort();
+    QStringList left = filesIn(dir.path());
+    left.sort();
+    EXPECT_EQ(left, expected);
+}
+
+#ifdef Q_OS_UNIX
+// A symbolic link with a leftover's name is left, and so is the old file it points to.
+TEST(SafeSave, LeftoverLinkIsKept) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(QDir(dir.path()).mkdir(QStringLiteral("elsewhere")));
+    const QString pointedAt = dir.filePath(QStringLiteral("elsewhere/kept.doodle"));
+    leaveFile(pointedAt, kLongAgoSeconds);
+    const QString link = dir.filePath(QStringLiteral("canvas.doodle.0123abcd.saving"));
+    ASSERT_TRUE(QFile::link(pointedAt, link));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(richContent(), dir.filePath(QStringLiteral("canvas.doodle"))));
+    EXPECT_TRUE(QFileInfo(link).isSymLink());
+    EXPECT_TRUE(QFile::exists(pointedAt));
+}
+#endif
 
 // ---- A process killed, or out of room, mid-save (Linux: the test runs itself as a child process) ----
 
