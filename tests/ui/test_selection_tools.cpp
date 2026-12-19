@@ -1112,6 +1112,32 @@ TEST(TransformBoxTest, EachModeHasItsHandles) {
     }
 }
 
+// Warp's box: the outline curves with the surface, the inner grid lines are drawn see-through, and every grid point has a circle.
+TEST(TransformBoxTest, WarpBoxShowsItsGrid) {
+    const DrawnBox drawn = drawnBox(TransformMode::Warp, [](TransformSession& s) {
+        for (const QPointF& from : {QPointF(60 + 40 / 3.0, 40), QPointF(60 + 80 / 3.0, 40)}) {  // the top edge's inner points, up
+            s.beginWarpDrag(s.warpHitTest(from, 1.0), from);
+            s.dragTo(from - QPointF(0, 8), {});
+            s.endDrag();
+        }
+    });
+    const QImage& img = drawn.image;
+    for (const QPointF& p : drawn.session->warp().point)
+        EXPECT_TRUE(isHandleFill(boxPixel(img, p))) << p.x() << "," << p.y();
+    // The top edge's middle, bowed up with its points: the box's line there, and nothing where the straight edge was.
+    const QPointF bowed = drawn.session->floatingLanding()(QPointF(80, 40));
+    ASSERT_LT(bowed.y(), 33.0);
+    EXPECT_NE(boxPixel(img, bowed), QColor(Qt::gray).rgb());
+    EXPECT_EQ(boxPixel(img, QPointF(80, 40)), QColor(Qt::gray).rgb());
+    // An inner grid line, half way between two points down the second column.
+    const QPointF onLine = drawn.session->floatingLanding()(QPointF(60 + 40 / 3.0, 60));
+    bool line = false;
+    for (int d = -1; d <= 1; ++d)
+        line = line || isWarpLine(boxPixel(img, onLine, QPointF(d, 0)));
+    EXPECT_TRUE(line);
+    EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(img), QStringLiteral("transform_box_warp")));
+}
+
 // The warp lines follow the picture's mapping: with the box narrowed at the top, its middle crossing is where the picture's
 // middle lands, at Perspective 0 and 100, which put it apart.
 TEST(TransformBoxTest, WarpLinesFollowThePicture) {

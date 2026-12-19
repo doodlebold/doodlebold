@@ -908,6 +908,12 @@ EditResult<> Document::transformLayer(LayerId id, const transform::Quad& destina
                  [&](DocumentState& s) { return transform_edits::transformLayer(s, id, destination, interpolation, perspective); });
 }
 
+EditResult<> Document::warpLayer(LayerId id, const transform::Warp& warp, transform::Interpolation interpolation) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
+    return apply(transform_edits::onMask(m_state, id) ? tr("Transform Layer Mask") : tr("Transform Layer"),
+                 [&](DocumentState& s) { return transform_edits::warpLayer(s, id, warp, interpolation); });
+}
+
 EditResult<> Document::moveLayers(const std::vector<LayerId>& ids, LayerId parent, int index) {
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("Move Layers"), framed([&](DocumentState& s) { return layer_ops::moveLayers(s, ids, parent, index); }));

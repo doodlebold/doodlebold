@@ -240,6 +240,7 @@ QJsonObject fixedToJson(const FixedToolOptions& f) {
                                     {"moveOutlineOnly", m.moveOutlineOnly},
                                     {"transformMode", transformModeKey(m.transformMode)},
                                     {"perspective", m.perspective},
+                                    {"warpGrid", m.warpCells},
                                     {"dragging", interpolationKey(m.dragging)},
                                     {"preview", interpolationKey(m.preview)},
                                     {"final", interpolationKey(m.final)}}},
@@ -270,6 +271,8 @@ FixedToolOptions fixedFromJson(const QJsonObject& o) {
         f.marquee.transformMode = *mode;
     if (m.value("perspective").isDouble())
         f.marquee.perspective = m.value("perspective").toInt();
+    if (m.value("warpGrid").isDouble())  // tools.json from before Warp has none: the default
+        f.marquee.warpCells = m.value("warpGrid").toInt();
     f.marquee.dragging = interpolationFromJson(m.value("dragging"), f.marquee.dragging);
     f.marquee.preview = interpolationFromJson(m.value("preview"), f.marquee.preview);
     f.marquee.final = interpolationFromJson(m.value("final"), f.marquee.final);

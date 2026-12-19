@@ -6,10 +6,12 @@
 #include "core/tools/FixedTool.h"
 #include "core/transform/Lift.h"
 #include "core/transform/Resample.h"
+#include "core/transform/Warp.h"
 #include "core/util/CanvasIdle.h"
 
 #include <QImage>
 #include <QPointF>
+#include <QPolygonF>
 #include <QRect>
 #include <Qt>
 
@@ -30,7 +32,10 @@ namespace doodlebold {
 //   Resize    scales in the box's own frame about the opposite corner/edge (Shift on a corner keeps the ratio)
 //   Deform    a corner moves alone; an edge handle moves its two corners together (skews the box)
 //   Rotate    dragging anywhere but inside rotates about the centre (Shift snaps to 15°)
-// Dragging inside moves everything, in every mode. Move sessions have only that: an exact whole-pixel move.
+// Dragging inside moves everything, in every mode but Warp. Move sessions have only that: an exact whole-pixel move.
+// Warp has a grid of points over the box (transform::Warp) in place of the four corners: a point moves alone, and dragging inside a
+// cell moves its four corners. Choosing Warp lays the grid evenly over the box as it is; changing the grid's cells lays it afresh
+// there; leaving Warp keeps the grid's four corners as the box's and lets the bend between them go.
 class TransformSession {
 public:
     enum class Kind {
@@ -65,7 +70,9 @@ public:
     Kind kind() const { return m_kind; }
     LayerId layer() const { return m_layer; }
     TransformMode mode() const { return m_mode; }
-    void setMode(TransformMode mode) { m_mode = mode; }
+    void setMode(TransformMode mode);
+    bool warping() const { return m_kind == Kind::Transform && m_mode == TransformMode::Warp; }
+    const transform::Warp& warp() const { return m_warp; }
     QRect sourceBounds() const { return m_box; }
     const transform::Quad& quad() const { return m_quad; }
     QPoint offset() const { return m_offset; }  // Move sessions
@@ -79,11 +86,32 @@ public:
 
     // docPerPixel is the size of a screen pixel in document units: handles are a few screen pixels wide.
     static constexpr double kHandleRadius = 7.0;
+    // Warp: places along each side of a cell where its curve is followed in straight steps, to find the cell under the pointer
+    // and to draw the outline and the grid lines. A cell's sides bow between the points, and 16 steps follow the bow to within a
+    // pixel up to about 400 screen pixels across.
+    static constexpr int kWarpStepsPerCell = 16;
     Handle hitTest(const QPointF& doc, double docPerPixel) const;
     QPointF handlePosition(Handle h) const;
+    // Warp: the grid point within a handle's reach of doc (the nearest), else the cell doc lies in (the later one, as the later
+    // lies on top where the grid folds over), else nothing.
+    struct WarpHit {
+        enum class Kind {
+            None,
+            Point,
+            Cell
+        };
+        Kind kind = Kind::None;
+        int index = -1;  // the point's in Warp::point, or the cell's, row by row
+    };
+    WarpHit warpHitTest(const QPointF& doc, double docPerPixel) const;
+    // Where points of the source box land, and the box's outline, as the picture is drawn now: through the quad (floatingQuad) or
+    // the warp.
+    std::function<QPointF(const QPointF&)> floatingLanding() const;
+    QPolygonF floatingOutline() const;
 
     // A drag starts at start on handle h and follows the pointer. Modifiers: Shift (keep ratio, snap angle).
     void beginDrag(Handle h, const QPointF& start);
+    void beginWarpDrag(const WarpHit& hit, const QPointF& start);
     void dragTo(const QPointF& pos, Qt::KeyboardModifiers mods);
     void endDrag();
     bool isDragging() const { return m_dragging; }
@@ -137,6 +165,9 @@ private:
     void copyTree();
     void changed();
     void perspectiveStep();
+    void layWarp(const transform::Quad& base, double perspective);
+    void dragWarp(const QPointF& delta);
+    bool gpuDraws() const;
     void refreshCpu(bool dragQuality);
     bool underStillMask() const;
     QPointF centre() const;
@@ -151,6 +182,9 @@ private:
     bool m_onMask = false;  // the layer's mask is the target: it moves alone (m_maskPart over m_maskRest), the pixels stay
     transform::Quad m_quad;
     QPoint m_offset;
+    transform::Warp m_warp;            // Warp: the grid, its four corners kept as m_quad
+    transform::Quad m_warpBase;        // and the box it was laid over, with that box's perspective, to lay it afresh
+    double m_warpBasePerspective = 0.0;
 
     struct MovedLayer {
         LayerId id;
@@ -194,6 +228,8 @@ private:
     QPointF m_dragStart;
     transform::Quad m_dragQuad;
     QPoint m_dragOffset;
+    WarpHit m_warpHit;
+    transform::Warp m_dragWarp;
 };
 
 }

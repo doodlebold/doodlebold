@@ -37,6 +37,29 @@ double dot(const QPointF& a, const QPointF& b) {
     return a.x() * b.x() + a.y() * b.y();
 }
 
+bool nearlyEqual(const transform::Warp& a, const transform::Warp& b) {
+    if (a.cells != b.cells)
+        return false;
+    for (std::size_t i = 0; i < a.point.size(); ++i)
+        if (std::abs(a.point[i].x() - b.point[i].x()) > 1e-6 || std::abs(a.point[i].y() - b.point[i].y()) > 1e-6)
+            return false;
+    return true;
+}
+
+// The places round a part of the unit square, from (u0, v0) to (u1, v1), on the warp's surface, `steps` along each side.
+QPolygonF ringOf(const transform::WarpSurface& surface, double u0, double v0, double u1, double v1, int steps) {
+    QPolygonF out;
+    for (int k = 0; k < steps; ++k)
+        out << surface.at(u0 + (u1 - u0) * k / steps, v0);
+    for (int k = 0; k < steps; ++k)
+        out << surface.at(u1, v0 + (v1 - v0) * k / steps);
+    for (int k = 0; k < steps; ++k)
+        out << surface.at(u1 - (u1 - u0) * k / steps, v1);
+    for (int k = 0; k < steps; ++k)
+        out << surface.at(u0, v1 - (v1 - v0) * k / steps);
+    return out;
+}
+
 bool nearlyEqual(const Quad& a, const Quad& b) {
     for (std::size_t i = 0; i < 4; ++i)
         if (std::abs(a.corner[i].x() - b.corner[i].x()) > 1e-6 || std::abs(a.corner[i].y() - b.corner[i].y()) > 1e-6)
@@ -185,6 +208,7 @@ void TransformSession::begin() {
     m_perspective = std::clamp(m_options.perspective / 100.0, 0.0, 1.0);
     m_box = m_doc.transformBounds(m_layer);
     m_quad = Quad::of(QRectF(m_box));
+    layWarp(m_quad, 0.0);
     m_onMask = transform_edits::onMask(m_doc.state(), m_layer);
     const bool wholeText = m_doc.layer(m_layer)->isText() && !m_onMask;  // a text layer moves whole
     m_originalSelection = wholeText ? std::nullopt : m_doc.selection();
@@ -240,8 +264,13 @@ void TransformSession::setOptions(const MarqueeOptions& options) {
     MarqueeOptions others = options;
     others.perspective = m_options.perspective;
     const bool perspectiveAlone = others == m_options && options.perspective != m_options.perspective;
+    const bool freshGrid = options.warpCells != m_options.warpCells;
     m_options = options;
     m_perspective = std::clamp(options.perspective / 100.0, 0.0, 1.0);
+    if (warping() && perspectiveAlone)
+        return;  // the grid carries the picture; the perspective acts again on leaving Warp
+    if (warping() && freshGrid)
+        layWarp(m_warpBase, m_warpBasePerspective);
     if (perspectiveAlone && !m_dragging && m_kind != Kind::Move && !isIdentity()) {
         perspectiveStep();
         return;
@@ -254,13 +283,32 @@ void TransformSession::setOptions(const MarqueeOptions& options) {
 // 77 ms a step for a 2000 x 1400 selection in Bicubic (23 ms in Nearest), and the slider fell far behind. settlePreview() brings
 // the Preview quality once it stops, the same pixels as resampling there at once.
 void TransformSession::perspectiveStep() {
-    if (m_gpuEnabled) {
+    if (gpuDraws()) {
         m_gpuStale = true;
         ++m_gpuSteps;
         return;
     }
     refreshCpu(true);
     m_draftPreview = true;
+}
+
+void TransformSession::setMode(TransformMode mode) {
+    const bool was = warping();
+    m_mode = mode;
+    if (warping() == was)
+        return;
+    if (warping())
+        layWarp(m_quad, m_perspective);
+    else
+        m_quad = m_warp.corners();
+    changed();
+}
+
+void TransformSession::layWarp(const Quad& base, double perspective) {
+    m_warpBase = base;
+    m_warpBasePerspective = perspective;
+    m_warp = transform::Warp::over(m_box, base, perspective, m_options.warpCells);
+    m_quad = m_warp.corners();
 }
 
 void TransformSession::setPerspective(double p) {
@@ -274,11 +322,14 @@ void TransformSession::setPerspective(double p) {
 bool TransformSession::isIdentity() const {
     if (m_kind == Kind::Move)
         return m_offset.isNull();
+    if (warping())
+        return nearlyEqual(m_warp, transform::Warp::over(m_box, Quad::of(QRectF(m_box)), 0.0, m_warp.cells));
     return nearlyEqual(m_quad, Quad::of(QRectF(m_box)));  // perspective only acts on a box that is no longer a rectangle
 }
 
 void TransformSession::reset() {
     m_quad = Quad::of(QRectF(m_box));
+    layWarp(m_quad, 0.0);
     m_offset = {};
     m_dragging = false;
     changed();
@@ -291,6 +342,8 @@ QPointF TransformSession::centre() const {
 QRect TransformSession::coveredArea() const {
     if (m_kind == Kind::Move)
         return m_box | m_box.translated(m_offset);
+    if (warping())
+        return m_box | transform::landingBounds(m_box, m_warp, m_options.final);
     // The Final quality's soft edge reaches farthest past the quad; the Preview and Dragging ones, never smoother, no farther.
     return m_box | boundsOf(m_quad) | transform::landingBounds(m_box, m_quad, m_options.final, m_perspective);
 }
@@ -320,6 +373,63 @@ TransformSession::Handle TransformSession::hitTest(const QPointF& doc, double do
     return poly.containsPoint(doc, Qt::OddEvenFill) ? Handle::Inside : Handle::Outside;
 }
 
+TransformSession::WarpHit TransformSession::warpHitTest(const QPointF& doc, double docPerPixel) const {
+    WarpHit hit;
+    double nearest = kHandleRadius * docPerPixel;
+    for (std::size_t i = 0; i < m_warp.point.size(); ++i)
+        if (const double d = std::hypot(m_warp.point[i].x() - doc.x(), m_warp.point[i].y() - doc.y()); d <= nearest) {
+            nearest = d;
+            hit = {WarpHit::Kind::Point, int(i)};
+        }
+    if (hit.kind != WarpHit::Kind::None)
+        return hit;
+    const transform::WarpSurface surface(m_warp);
+    const int n = m_warp.cells;
+    for (int c = n * n - 1; c >= 0; --c) {
+        const int i = c % n, j = c / n;
+        if (ringOf(surface, double(i) / n, double(j) / n, double(i + 1) / n, double(j + 1) / n, kWarpStepsPerCell)
+                .containsPoint(doc, Qt::WindingFill))
+            return {WarpHit::Kind::Cell, c};
+    }
+    return hit;
+}
+
+std::function<QPointF(const QPointF&)> TransformSession::floatingLanding() const {
+    if (warping())
+        return transform::pointLanding(m_box, m_warp);
+    return transform::pointLanding(m_box, floatingQuad(), m_perspective);
+}
+
+QPolygonF TransformSession::floatingOutline() const {
+    if (warping())
+        return ringOf(transform::WarpSurface(m_warp), 0.0, 0.0, 1.0, 1.0, kWarpStepsPerCell * m_warp.cells);
+    const Quad q = floatingQuad();
+    return QPolygonF({q.corner[0], q.corner[1], q.corner[2], q.corner[3]});
+}
+
+void TransformSession::beginWarpDrag(const WarpHit& hit, const QPointF& start) {
+    beginDrag(Handle::None, start);
+    m_warpHit = hit;
+    m_dragWarp = m_warp;
+}
+
+void TransformSession::dragWarp(const QPointF& delta) {
+    if (m_warpHit.kind == WarpHit::Kind::None)
+        return;
+    m_warp = m_dragWarp;
+    if (m_warpHit.kind == WarpHit::Kind::Point) {
+        m_warp.point[std::size_t(m_warpHit.index)] += delta;
+    } else {
+        const int n = m_warp.cells, i = m_warpHit.index % n, j = m_warpHit.index / n;
+        // A grid of one cell moves whole, as a drag inside the box does: by whole pixels, so the picture isn't softened.
+        const QPointF by = n == 1 ? QPointF(std::round(delta.x()), std::round(delta.y())) : delta;
+        for (const QPoint corner : {QPoint(0, 0), QPoint(1, 0), QPoint(1, 1), QPoint(0, 1)})
+            m_warp.at(i + corner.x(), j + corner.y()) += by;
+    }
+    m_quad = m_warp.corners();
+    changed();
+}
+
 void TransformSession::beginDrag(Handle h, const QPointF& start) {
     m_dragging = true;
     if (!m_dragBusy)
@@ -337,6 +447,10 @@ void TransformSession::dragTo(const QPointF& pos, Qt::KeyboardModifiers mods) {
     if (m_kind == Kind::Move) {
         m_offset = m_dragOffset + QPoint(int(std::lround(delta.x())), int(std::lround(delta.y())));
         changed();
+        return;
+    }
+    if (warping()) {
+        dragWarp(delta);
         return;
     }
     const bool shift = mods & Qt::ShiftModifier;
@@ -393,7 +507,8 @@ void TransformSession::endDrag() {
     m_dragging = false;
     m_dragBusy.reset();
     m_handle = Handle::None;
-    if (!m_gpuEnabled || m_gpuStale)
+    m_warpHit = {};
+    if (!gpuDraws() || m_gpuStale)
         refreshCpu(false);  // back to the Preview quality
 }
 
@@ -438,6 +553,11 @@ transform::Interpolation TransformSession::floatingQuality() const {
     return transform::interactiveQuality(m_options.final, m_options.preview, m_options.dragging, true);
 }
 
+// Whether the GPU draws the drag steps. Not yet for a warp, whose mesh the preview doesn't draw: its steps resample on the CPU.
+bool TransformSession::gpuDraws() const {
+    return m_gpuEnabled && !warping();
+}
+
 void TransformSession::settlePreview() {
     if (m_gpuStale || m_draftPreview)
         refreshCpu(false);
@@ -445,7 +565,7 @@ void TransformSession::settlePreview() {
 
 void TransformSession::changed() {
     // Dragging with the GPU preview on: only the quad moved, the owner draws it. (Back at the untransformed shape the
-    if (m_gpuEnabled && m_dragging && !isIdentity()) {
+    if (gpuDraws() && m_dragging && !isIdentity()) {
         m_gpuStale = true;
         ++m_gpuSteps;
         return;
@@ -498,24 +618,36 @@ void TransformSession::refreshCpu(bool dragQuality) {
     } else {
         const transform::Interpolation q =
             transform::interactiveQuality(m_options.final, m_options.preview, m_options.dragging, dragQuality);
+        const bool warp = warping();
+        const auto pixels = [&](const TiledImage& p) {
+            return warp ? transform::resample(p, m_box, m_warp, q) : transform::resample(p, m_box, m_quad, q, m_perspective);
+        };
+        const auto mask = [&](const SelectionMask& m) {
+            return warp ? transform::resample(m, m_box, m_warp, q) : transform::resample(m, m_box, m_quad, q, m_perspective);
+        };
         if (m_onMask)
-            node->mask = transform::composeOver(m_maskRest, transform::resample(m_maskPart, m_box, m_quad, q, m_perspective));
+            node->mask = transform::composeOver(m_maskRest, mask(m_maskPart));
         else
-            node->pixels = transform::composeOver(m_rest, transform::resample(m_part, m_box, m_quad, q, m_perspective));
+            node->pixels = transform::composeOver(m_rest, pixels(m_part));
         if (m_originalMask)
             node->mask = transform::carryMask(
                 *m_originalMask, m_box,
-                [&](const SelectionMask& m) { return transform::resampleCarried(m, m_box, m_quad, q, m_perspective); },
+                [&](const SelectionMask& m) {
+                    return warp ? transform::resampleCarried(m, m_box, m_warp, q)
+                                : transform::resampleCarried(m, m_box, m_quad, q, m_perspective);
+                },
                 [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
-                    return transform::landingOf(like, m_box, m_quad, q, m_perspective, tiles);
+                    return warp ? transform::landingOf(like, m_box, m_warp, q, tiles)
+                                : transform::landingOf(like, m_box, m_quad, q, m_perspective, tiles);
                 });
         if (m_originalSelection) {
-            SelectionMask moved = transform::resample(*m_originalSelection, m_box, m_quad, q, m_perspective);
+            SelectionMask moved = mask(*m_originalSelection);
             m_selection = moved.isEmpty() ? std::nullopt : std::optional<SelectionMask>(std::move(moved));
         }
     }
-    const QRect area = (m_lastArea | coveredArea()).intersected(m_doc.rect());
-    m_lastArea = coveredArea();
+    const QRect covered = coveredArea();
+    const QRect area = (m_lastArea | covered).intersected(m_doc.rect());
+    m_lastArea = covered;
     m_projection.invalidate(area);
     m_dirty |= area;
 }
@@ -540,6 +672,8 @@ EditResult<> TransformSession::commit() {
         return m_doc.moveLayersExactly(m_selected, m_offset);
     if (m_kind == Kind::Move)
         return m_doc.moveLayerExactly(m_layer, transform::Turn::None, m_offset);
+    if (warping())
+        return m_doc.warpLayer(m_layer, m_warp, m_options.final);
     return m_doc.transformLayer(m_layer, m_quad, m_options.final, m_perspective);
 }
 

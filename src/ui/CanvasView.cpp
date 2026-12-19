@@ -2151,7 +2151,7 @@ QPoint CanvasView::antsShift() const {
 
 SelectionOverlay::Carry CanvasView::antsCarry() const {
     if (carriesSessionAnts() && m_session->kind() == TransformSession::Kind::Transform)
-        return transform::pointLanding(m_session->sourceBounds(), m_session->floatingQuad(), m_session->perspective());
+        return m_session->floatingLanding();
     return {};
 }
 
@@ -2168,9 +2168,9 @@ void CanvasView::paintSelectionOutline(QPainter& painter) {
     if (carry) {
         // Within the box's outline, and a line's width round it so the ants along its edge stay whole: where the box folds (a corner
         // pulled past the diagonal) the mapping carries the outline past it.
-        const transform::Quad q = m_session->floatingQuad();
         QPainterPath box;
-        box.addPolygon(docToWidget().map(QPolygonF({q.corner[0], q.corner[1], q.corner[2], q.corner[3]})));
+        box.setFillRule(Qt::WindingFill);  // a warp folded over keeps what its outline wraps twice
+        box.addPolygon(docToWidget().map(m_session->floatingOutline()));
         QPainterPathStroker edge;
         edge.setWidth(2.0 * kCarriedOutlineMargin);
         painter.setClipPath(box.united(edge.createStroke(box)), Qt::IntersectClip);

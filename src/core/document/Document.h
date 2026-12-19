@@ -9,6 +9,7 @@
 #include "core/options/AppOptions.h"
 #include "core/selection/SelectionOps.h"
 #include "core/transform/Resample.h"
+#include "core/transform/Warp.h"
 #include "core/view/ViewState.h"
 
 #include <QImage>
@@ -341,6 +342,7 @@ public:
     QRect transformBounds(LayerId id) const;
     EditResult<> transformLayer(LayerId id, const transform::Quad& destination, transform::Interpolation interpolation,
                                 double perspective = 0.0);
+    EditResult<> warpLayer(LayerId id, const transform::Warp& warp, transform::Interpolation interpolation);
     EditResult<> moveLayerExactly(LayerId id, transform::Turn turn, const QPoint& offset = {});
 
     EditResult<ClipboardImage> copy(LayerId id) const;
