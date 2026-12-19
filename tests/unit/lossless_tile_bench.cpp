@@ -1,11 +1,13 @@
 // Research for a lossless tile packing of Doodlebold's own (phase 1: prototype and measure; no file format is changed).
 //
-//   doodlebold_lossless_tile_bench [--repeat <n>] [--only <variant>] <file.tiles>...
+//   doodlebold_lossless_tile_bench [--repeat <n>] [--only <variant>] [--parallel] <file.tiles>...
 //   doodlebold_lossless_tile_bench --convert <plugin folder> <helper> <picture> <out.doodle>
 //   doodlebold_lossless_tile_bench --frames <folder of pictures> <every nth> <out.tiles>
 //
 // --convert opens a picture through the format plugins in the folder (each run in the helper given, as Doodlebold runs them) and
 // saves it as .doodle, to make a corpus; run it with a home folder of its own, as it keeps the plugins' copies and settings there.
+// --parallel also times decoding all of a file's tiles on every core, through parallelFor as the reader decodes them (wall clock,
+// best of --repeat).
 // --frames writes every nth picture into a layer of its size as Add Video does (TiledImage::writeImage) and keeps the tiles.
 // For an animation's 8-bit tiles today's file takes EightBitPlanes where it saves kLeastEightBitSaving: the "today-anim" row.
 // A .tiles file is what doodlebold_brush_pixels --dump writes: for each tile its place (two i32) and its 64 × 64 premultiplied
@@ -36,6 +38,7 @@
 #include "core/io/PluginLoader.h"
 #include "core/raster/Channel.h"
 #include "core/raster/TiledImage.h"
+#include "core/util/ParallelFor.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -47,6 +50,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -1660,10 +1664,13 @@ int main(int argc, char** argv) {
     int repeats = kDefaultRepeats;
     QStringList only;
     QStringList files;
+    bool parallel = false;
     for (int i = 1; i < argc; ++i) {
         const QString a = QString::fromLocal8Bit(argv[i]);
         if (a == QLatin1String("--repeat") && i + 1 < argc)
             repeats = std::atoi(argv[++i]);
+        else if (a == QLatin1String("--parallel"))
+            parallel = true;
         else if (a == QLatin1String("--only") && i + 1 < argc)
             only = QString::fromLocal8Bit(argv[++i]).split(u',');
         else
@@ -1733,6 +1740,21 @@ int main(int argc, char** argv) {
                 bestEnc = std::min(bestEnc, t1 - t0);
                 bestDec = std::min(bestDec, dec);
                 res.failures = failures;
+            }
+            if (parallel) {
+                double bestWall = 1e30;
+                for (int rep = 0; rep < repeats; ++rep) {
+                    std::atomic<int> bad{0};
+                    const double t0 = now();
+                    parallelFor(int(tiles.size()), [&](int i) {
+                        thread_local Pixels out{};
+                        if (!v.unpack(blobs[std::size_t(i)], out))
+                            ++bad;
+                    });
+                    bestWall = std::min(bestWall, now() - t0);
+                }
+                std::printf("%-28s %6zu %-9s decoded on every core in %.1f ms (wall clock, best of %d)\n",
+                            qPrintable(file.section(QLatin1Char('/'), -2)), tiles.size(), v.name.c_str(), 1e3 * bestWall, repeats);
             }
             for (const auto& b : blobs)
                 res.bytes += std::size_t(b.size());
