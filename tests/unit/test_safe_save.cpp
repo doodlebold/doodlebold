@@ -1,9 +1,16 @@
 #include "IoTestSupport.h"
 
+#include "core/animation/FrameLayers.h"
+#include "core/animation/FrameStore.h"
+#include "core/document/Document.h"
+#include "core/io/ByteIO.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
+#include "core/util/StrokesPainting.h"
 
+#include <QDateTime>
 #include <QDir>
+#include <QtEndian>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
@@ -15,7 +22,9 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <optional>
+#include <thread>
 
 #ifdef Q_OS_LINUX
 #include <csignal>
@@ -52,6 +61,28 @@ DocumentContent otherContent() {
     return c;
 }
 
+// One fault each, the others none.
+DoodleFormat::SaveFaults onWritten(std::function<void(const QString&)> fault) {
+    DoodleFormat::SaveFaults faults;
+    faults.written = std::move(fault);
+    return faults;
+}
+DoodleFormat::SaveFaults onReadBack(std::function<void(DocumentContent&)> fault) {
+    DoodleFormat::SaveFaults faults;
+    faults.readBack = std::move(fault);
+    return faults;
+}
+DoodleFormat::SaveFaults onLayer(std::function<void(LayerNode&)> fault) {
+    DoodleFormat::SaveFaults faults;
+    faults.readLayer = std::move(fault);
+    return faults;
+}
+DoodleFormat::SaveFaults onSelection(std::function<void(SelectionMask&)> fault) {
+    DoodleFormat::SaveFaults faults;
+    faults.readSelection = std::move(fault);
+    return faults;
+}
+
 // The faults set for a test, cleared when it ends however it ends.
 struct Faults {
     explicit Faults(DoodleFormat::SaveFaults faults) { DoodleFormat::setSaveFaultsForTests(std::move(faults)); }
@@ -81,21 +112,64 @@ struct Saved {
     }
 };
 
+// The tiles of a .doodle file's layer chunks that point at another (Codec::SameAs, a blob's first byte 3).
+int sameAsTiles(const QByteArray& file) {
+    constexpr qsizetype kHeaderBytes = 12, kChunkHeadBytes = 12, kCrcBytes = 4, kLayerHeadBytes = 8, kEntryBytes = 12;
+    constexpr char kSameAs = 3;
+    int count = 0;
+    for (qsizetype at = kHeaderBytes; at + kChunkHeadBytes <= file.size();) {
+        const auto length = qsizetype(qFromLittleEndian<quint64>(file.constData() + at + 4));
+        if (file.mid(at, 4) == QByteArrayLiteral("LAYR")) {
+            const qsizetype payload = at + kChunkHeadBytes;
+            const quint32 tiles = qFromLittleEndian<quint32>(file.constData() + payload + 4);
+            qsizetype entry = payload + kLayerHeadBytes;
+            for (quint32 i = 0; i < tiles; ++i) {
+                const auto blob = qsizetype(qFromLittleEndian<quint32>(file.constData() + entry + 8));
+                count += file.at(entry + kEntryBytes) == kSameAs ? 1 : 0;
+                entry += kEntryBytes + blob;
+            }
+        }
+        at += kChunkHeadBytes + length + kCrcBytes;
+    }
+    return count;
+}
+
+// A canvas with what richContent lacks for the faults below: a layer mask, and a frame away from the playhead.
+DocumentContent maskedAnimation() {
+    Document doc(QSize(120, 80), Qt::white);
+    EXPECT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::black));
+    EXPECT_TRUE(doc.addLayerMask(doc.currentLayerId()));
+    EXPECT_TRUE(doc.newFrame());
+    EXPECT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::red));
+    EXPECT_TRUE(doc.goToFrame(0));
+    return doc.content();
+}
+
+// Saving `content` over a saved canvas with `faults` set is refused, saying `what` differs; the old file stays byte for byte, with
+// nothing left beside it.
+void expectRefused(const DocumentContent& content, DoodleFormat::SaveFaults faults, const QString& what) {
+    Saved saved;
+    const Faults set(std::move(faults));
+    const auto done = DoodleFormat::saveKeepingFrames(content, saved.path);
+    ASSERT_FALSE(done);
+    EXPECT_TRUE(done.error().describe().contains(what)) << qPrintable(done.error().describe());
+    EXPECT_EQ(bytesOf(saved.path), saved.before);
+    EXPECT_EQ(filesIn(saved.dir.path()), QStringList{QStringLiteral("canvas.doodle")});
+}
+
 }  // namespace
 
 // ---- Faults ----
 
 TEST(SafeSave, DamagedBytesKeepTheOldFile) {
     Saved saved;
-    const Faults faults({.written =
-                             [](const QString& temporary) {
-                                 QFile f(temporary);
-                                 ASSERT_TRUE(f.open(QIODevice::ReadWrite));
-                                 f.seek(f.size() / 2);
-                                 const char byte = f.peek(1).at(0);
-                                 f.write(QByteArray(1, char(byte ^ 0x40)));
-                             },
-                         .readBack = {}});
+    const Faults faults(onWritten([](const QString& temporary) {
+        QFile f(temporary);
+        ASSERT_TRUE(f.open(QIODevice::ReadWrite));
+        f.seek(f.size() / 2);
+        const char byte = f.peek(1).at(0);
+        f.write(QByteArray(1, char(byte ^ 0x40)));
+    }));
     const auto done = DoodleFormat::saveKeepingFrames(otherContent(), saved.path);
     ASSERT_FALSE(done);
     EXPECT_EQ(done.error().kind, FileError::Kind::CannotWrite);
@@ -106,29 +180,139 @@ TEST(SafeSave, DamagedBytesKeepTheOldFile) {
 
 TEST(SafeSave, CutShortBytesKeepTheOldFile) {
     Saved saved;
-    const Faults faults(
-        {.written = [](const QString& temporary) { QFile::resize(temporary, QFileInfo(temporary).size() / 3); }, .readBack = {}});
+    const Faults faults(onWritten([](const QString& temporary) { QFile::resize(temporary, QFileInfo(temporary).size() / 3); }));
     ASSERT_FALSE(DoodleFormat::saveKeepingFrames(otherContent(), saved.path));
     EXPECT_EQ(bytesOf(saved.path), saved.before);
     EXPECT_EQ(filesIn(saved.dir.path()), QStringList{QStringLiteral("canvas.doodle")});
 }
 
-// A file whose checksums are all right but whose pixels aren't what was saved: the comparison, not the reader, catches it.
+// A file whose checksums are all right but whose pixels aren't what was saved: the comparison, not the reader, catches it. Each
+// kind of difference below is put into what is read back, where the comparison meets it: a layer and its mask, and the selection,
+// as they are read; the layer list, settings and frames once the file is read.
 TEST(SafeSave, WrongReadBackKeepsTheOldFile) {
-    Saved saved;
-    const Faults faults({.written = {}, .readBack = [](DocumentContent& back) {
-                             back.state.layers.root().children[0].pixels.writableTile(0, 0)->px[0] ^= 1;
-                         }});
-    const auto done = DoodleFormat::saveKeepingFrames(otherContent(), saved.path);
-    ASSERT_FALSE(done);
-    EXPECT_TRUE(done.error().describe().contains(QStringLiteral("the pixels of layer"))) << qPrintable(done.error().describe());
-    EXPECT_EQ(bytesOf(saved.path), saved.before);
-    EXPECT_EQ(filesIn(saved.dir.path()), QStringList{QStringLiteral("canvas.doodle")});
+    expectRefused(otherContent(), onLayer([](LayerNode& read) {
+                      if (read.props.name == QLatin1String("Background"))
+                          read.pixels.writableTile(0, 0)->px[0] ^= 1;
+                  }),
+                  QStringLiteral("the pixels of layer \"Background\""));
+}
+
+// The same made on the disk, so the reader itself must hand the comparison what it read: two tiles of the canvas's first layer
+// trade places in the written file and its checksum is made right again, so the file reads without error but isn't the canvas.
+TEST(SafeSave, SwappedTilesKeepTheOldFile) {
+    expectRefused(otherContent(), onWritten([](const QString& temporary) {
+                      constexpr qsizetype kHeaderBytes = 12;      // magic and version
+                      constexpr qsizetype kChunkHeadBytes = 12;   // type, 64-bit length
+                      constexpr qsizetype kCrcBytes = 4;
+                      constexpr qsizetype kLayerHeadBytes = 8;    // the layer's id, its tile count
+                      constexpr qsizetype kPlaceBytes = 8;        // a tile's column and row
+                      constexpr qsizetype kLengthBytes = 4;       // its blob's length
+                      QFile f(temporary);
+                      ASSERT_TRUE(f.open(QIODevice::ReadWrite));
+                      QByteArray bytes = f.readAll();
+                      qsizetype at = kHeaderBytes;
+                      while (bytes.mid(at, 4) != QByteArrayLiteral("LAYR"))
+                          at += kChunkHeadBytes + qsizetype(qFromLittleEndian<quint64>(bytes.constData() + at + 4)) + kCrcBytes;
+                      const qsizetype payload = at + kChunkHeadBytes;
+                      const auto length = qsizetype(qFromLittleEndian<quint64>(bytes.constData() + at + 4));
+                      ASSERT_GE(qFromLittleEndian<quint32>(bytes.constData() + payload + 4), 2u);
+                      const qsizetype first = payload + kLayerHeadBytes;
+                      const qsizetype second = first + kPlaceBytes + kLengthBytes +
+                                               qsizetype(qFromLittleEndian<quint32>(bytes.constData() + first + kPlaceBytes));
+                      const QByteArray place = bytes.mid(first, kPlaceBytes);
+                      bytes.replace(first, kPlaceBytes, bytes.mid(second, kPlaceBytes));
+                      bytes.replace(second, kPlaceBytes, place);
+                      std::uint32_t crc = io::crc32(0, reinterpret_cast<const std::uint8_t*>(bytes.constData() + at), 4);
+                      crc = io::crc32(crc, reinterpret_cast<const std::uint8_t*>(bytes.constData() + payload), std::size_t(length));
+                      qToLittleEndian(crc, bytes.data() + payload + length);
+                      ASSERT_TRUE(f.seek(0));
+                      ASSERT_EQ(f.write(bytes), bytes.size());
+                  }),
+                  QStringLiteral("the pixels of layer \"Background\""));
+}
+
+// An animation's tiles point at equal ones written before (SameAs), here a duplicated layer's at its original's, in the stack:
+// read back, the original has been compared and let go by then, so the pointing tiles are read from the file again. With frames
+// read whole (no frame store) and on demand (a store).
+TEST(SafeSave, PointingTilesReadBack) {
+    constexpr unsigned kNoiseSeed = 5;  // any noise: a fill packs too small to be pointed at, and is written whole
+    Document doc(QSize(120, 80), Qt::white);
+    ASSERT_TRUE(doc.addLayer());
+    const LayerId painted = doc.currentLayerId();
+    scribble(*doc.paintTarget(painted).value(), QRect(QPoint(0, 0), doc.size()), kNoiseSeed);
+    doc.notifyPixelsChanged(painted, QRect(QPoint(0, 0), doc.size()));
+    ASSERT_TRUE(doc.duplicateLayer(painted));
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.goToFrame(0));
+    const DocumentContent content = doc.content();
+    expectSavesSafely(content);
+    QTemporaryDir root;
+    const auto store = std::make_shared<FrameStore>(root.path());
+    ASSERT_TRUE(store->isOpen());
+    FrameStore::setShared(store);
+    expectSavesSafely(content);
+    const QString path = root.filePath(QStringLiteral("pointing.doodle"));
+    const bool saved = DoodleFormat::saveKeepingFrames(content, path).ok();
+    FrameStore::setShared(nullptr);
+    ASSERT_TRUE(saved);
+    EXPECT_GT(sameAsTiles(bytesOf(path)), 0);
+}
+
+TEST(SafeSave, WrongMaskKeepsTheOldFile) {
+    expectRefused(maskedAnimation(), onLayer([](LayerNode& read) {
+                      if (read.mask) {
+                          const std::uint16_t half = SelectionMask::kOne / 2;
+                          read.mask->writeRow(0, 0, 1, &half);
+                      }
+                  }),
+                  QStringLiteral("the mask of layer"));
+}
+
+TEST(SafeSave, WrongSelectionKeepsTheOldFile) {
+    expectRefused(otherContent(), onSelection([](SelectionMask& read) {
+                      const std::uint16_t one = 1;
+                      read.writeRow(0, 0, 1, &one);
+                  }),
+                  QStringLiteral("the selection"));
+}
+
+TEST(SafeSave, MissingLayerKeepsTheOldFile) {
+    expectRefused(otherContent(), onReadBack([](DocumentContent& back) { back.state.layers.root().children.pop_back(); }),
+                  QStringLiteral("didn't read back"));
+}
+
+// A layer the file gives whose id wasn't written: compared by id as it is read, it matches none.
+TEST(SafeSave, ExtraLayerKeepsTheOldFile) {
+    constexpr std::uint32_t kUnwrittenId = 999999;
+    expectRefused(otherContent(), onLayer([](LayerNode& read) {
+                      if (read.props.name == QLatin1String("Hidden"))
+                          read.props.id = LayerId(kUnwrittenId);
+                  }),
+                  QStringLiteral("the layers of the canvas"));
+}
+
+TEST(SafeSave, LayerSettingsKeepTheOldFile) {
+    expectRefused(otherContent(), onReadBack([](DocumentContent& back) { back.state.layers.root().children[0].props.opacity = 1; }),
+                  QStringLiteral("didn't read back"));
+}
+
+TEST(SafeSave, WrongFrameKeepsTheOldFile) {
+    expectRefused(maskedAnimation(), onReadBack([](DocumentContent& back) {
+                      for (AnimationTrack& t : back.state.animation.tracks)
+                          for (AnimationFrame& f : t.frames)
+                              if (f.layers) {
+                                  FrameNodes nodes = *f.layers->read();
+                                  nodes.front().pixels.writableTile(0, 0)->px[0] ^= 1;
+                                  f.layers = FrameLayers::make(std::move(nodes));
+                                  return;
+                              }
+                  }),
+                  QStringLiteral("frame 2 of track"));
 }
 
 TEST(SafeSave, WrongSettingsKeepTheOldFile) {
     Saved saved;
-    const Faults faults({.written = {}, .readBack = [](DocumentContent& back) { back.resolution += 1; }});
+    const Faults faults(onReadBack([](DocumentContent& back) { back.resolution += 1; }));
     ASSERT_FALSE(DoodleFormat::saveKeepingFrames(otherContent(), saved.path));
     EXPECT_EQ(bytesOf(saved.path), saved.before);
 }
@@ -139,7 +323,7 @@ TEST(SafeSave, RecoveryCopyFaultKeepsOld) {
     ASSERT_TRUE(DoodleFormat::writeRecoveryCopy(richContent(), path));
     const QByteArray before = bytesOf(path);
     {
-        const Faults faults({.written = {}, .readBack = [](DocumentContent& back) { back.state.selection.reset(); }});
+        const Faults faults(onReadBack([](DocumentContent& back) { back.state.selection.reset(); }));
         ASSERT_FALSE(DoodleFormat::writeRecoveryCopy(otherContent(), path));
     }
     EXPECT_EQ(bytesOf(path), before);
@@ -148,6 +332,24 @@ TEST(SafeSave, RecoveryCopyFaultKeepsOld) {
     const auto back = DoodleFormat::loadRecoveryCopy(path);
     ASSERT_TRUE(back);
     expectSameContent(otherContent(), back.value().content);
+}
+
+// A recovery copy made while a stroke paints, on a thread of its own as the program makes them: its writing and its read-back give
+// way to the stroke (parallelForGivingWay: on the copy's thread alone until the stroke ends), and it is written whole.
+TEST(SafeSave, CopyDuringStrokeIsWhole) {
+    constexpr unsigned kNoiseSeed = 3;  // any noise, big enough to be decoded on several threads
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("recovery.doodle"));
+    const DocumentContent content = bigContent(kNoiseSeed);
+    bool written = false;
+    strokes_painting::began();
+    std::thread copy([&] { written = DoodleFormat::writeRecoveryCopy(content, path).ok(); });
+    copy.join();
+    strokes_painting::ended();
+    ASSERT_TRUE(written);
+    const auto back = DoodleFormat::loadRecoveryCopy(path);
+    ASSERT_TRUE(back);
+    expectSameContent(content, back.value().content);
 }
 
 // ---- Files and folders ----
@@ -217,6 +419,76 @@ TEST(SafeSave, OverTheOpenFileAndSaveAs) {
     EXPECT_EQ(filesIn(saved.dir.path()).size(), 2);
 }
 
+// ---- Leftovers of killed saves, removed by the next save of the same file ----
+
+namespace {
+
+// Far past the age a leftover must have before a save removes it (ReplacingFile.cpp's kLeftoverMinutes): an hour, in seconds.
+constexpr qint64 kLongAgoSeconds = 3600;
+
+// A file of a few bytes at `path`, last changed `secondsAgo` seconds ago.
+void leaveFile(const QString& path, qint64 secondsAgo) {
+    QFile f(path);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("left");
+    ASSERT_TRUE(f.flush());  // written now, not at closing, which would make it new again
+    ASSERT_TRUE(f.setFileTime(QDateTime::currentDateTimeUtc().addSecs(-secondsAgo), QFileDevice::FileModificationTime));
+}
+
+}  // namespace
+
+// Saves and recovery copies remove what earlier ones of the same file left when killed, a name with "%2" in it too.
+TEST(SafeSave, OldLeftoverIsRemoved) {
+    QTemporaryDir dir;
+    for (const QString& name : {QStringLiteral("canvas.doodle"), QStringLiteral("50%2 done.doodle")}) {
+        leaveFile(dir.filePath(name + QStringLiteral(".0123abcd.saving")), kLongAgoSeconds);
+        ASSERT_TRUE(DoodleFormat::saveKeepingFrames(richContent(), dir.filePath(name)));
+        EXPECT_FALSE(QFile::exists(dir.filePath(name + QStringLiteral(".0123abcd.saving")))) << qPrintable(name);
+    }
+    leaveFile(dir.filePath(QStringLiteral("recovery.doodle.89abcdef.saving")), kLongAgoSeconds);
+    ASSERT_TRUE(DoodleFormat::writeRecoveryCopy(richContent(), dir.filePath(QStringLiteral("recovery.doodle"))));
+    EXPECT_EQ(filesIn(dir.path()),
+              (QStringList{QStringLiteral("50%2 done.doodle"), QStringLiteral("canvas.doodle"), QStringLiteral("recovery.doodle")}));
+}
+
+// Only old files named exactly as a save of the same file names its temporary file are removed: one still fresh (a save at work in
+// another window), and every other name, stay.
+TEST(SafeSave, OtherLeftoversAreKept) {
+    QTemporaryDir dir;
+    leaveFile(dir.filePath(QStringLiteral("canvas.doodle.0123abcd.saving")), 0);
+    const QStringList nearMisses = {
+        QStringLiteral("other.doodle.0123abcd.saving"),   QStringLiteral("xcanvas.doodle.0123abcd.saving"),
+        QStringLiteral("canvas.doodle.0123abc.saving"),   QStringLiteral("canvas.doodle.0123abcde.saving"),
+        QStringLiteral("canvas.doodle.0123ABCD.saving"),  QStringLiteral("canvas.doodle.0123abcg.saving"),
+        QStringLiteral("canvas.doodle.0123abcd.saving~"), QStringLiteral("canvas.doodle.0123abcd.savings"),
+        QStringLiteral("canvasXdoodle.0123abcd.saving"),  QStringLiteral("canvas.doodle.0123abcdXsaving"),
+    };
+    for (const QString& name : nearMisses)
+        leaveFile(dir.filePath(name), kLongAgoSeconds);
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(richContent(), dir.filePath(QStringLiteral("canvas.doodle"))));
+    QStringList expected = nearMisses;
+    expected << QStringLiteral("canvas.doodle") << QStringLiteral("canvas.doodle.0123abcd.saving");
+    expected.sort();
+    QStringList left = filesIn(dir.path());
+    left.sort();
+    EXPECT_EQ(left, expected);
+}
+
+#ifdef Q_OS_UNIX
+// A symbolic link with a leftover's name is left, and so is the old file it points to.
+TEST(SafeSave, LeftoverLinkIsKept) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(QDir(dir.path()).mkdir(QStringLiteral("elsewhere")));
+    const QString pointedAt = dir.filePath(QStringLiteral("elsewhere/kept.doodle"));
+    leaveFile(pointedAt, kLongAgoSeconds);
+    const QString link = dir.filePath(QStringLiteral("canvas.doodle.0123abcd.saving"));
+    ASSERT_TRUE(QFile::link(pointedAt, link));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(richContent(), dir.filePath(QStringLiteral("canvas.doodle"))));
+    EXPECT_TRUE(QFileInfo(link).isSymLink());
+    EXPECT_TRUE(QFile::exists(pointedAt));
+}
+#endif
+
 // ---- A process killed, or out of room, mid-save (Linux: the test runs itself as a child process) ----
 
 #ifdef Q_OS_LINUX
@@ -241,7 +513,11 @@ int runChild(const QString& mode, const QString& path, std::optional<int> killAf
     if (!child.waitForStarted())
         return -1;
     if (killAfterMs) {
-        child.waitForReadyRead(kChildMs);  // its canvases made, it is saving (and saves till killed)
+        // Its canvases made, it is saving (and saves till killed): its own line, not the test runner's first lines, which come
+        // before (a slow build, under a sanitizer, would otherwise be killed before its first save began).
+        QByteArray said;
+        while (!said.contains("saving\n") && child.waitForReadyRead(kChildMs))
+            said += child.readAllStandardOutput();
         QThread::msleep(static_cast<unsigned long>(*killAfterMs));
         child.kill();  // SIGKILL: no cleanup of any kind
     }
@@ -266,7 +542,7 @@ TEST(SafeSaveChild, Saves) {
             (void)DoodleFormat::saveKeepingFrames(canvases[i % 2], path);
     }
     if (mode == QLatin1String("die")) {  // ends the process once the temporary file is written, before anything replaces the file
-        DoodleFormat::setSaveFaultsForTests({.written = [](const QString&) { std::_Exit(0); }, .readBack = {}});
+        DoodleFormat::setSaveFaultsForTests(onWritten([](const QString&) { std::_Exit(0); }));
         (void)DoodleFormat::saveKeepingFrames(bigContent(kBigSeedB), path);
         std::_Exit(1);
     }

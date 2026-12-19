@@ -1,8 +1,10 @@
 #include "core/io/ReplacingFile.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -21,6 +23,16 @@ namespace {
 // Names tried for the temporary file before giving up: each is random, so a clash means another save of the same file is writing
 // at that moment, or debris of killed ones is lying there.
 constexpr int kNameAttempts = 16;
+// The random part of a temporary file's name: a 32-bit number in hexadecimal, 8 digits with leading zeros.
+constexpr int kRandomDigits = 8;
+constexpr int kHexadecimal = 16;
+// How long a temporary file of a save of the same file must have lain unchanged before a later save removes it (removeLeftovers).
+// Only killed saves (or a machine that stopped) leave one. A save at work in another window or instance writes its file and reads
+// it back within seconds, the largest canvas too (about 1.5 s for 15000 px), longer only while it gives way to a stroke being
+// painted: its file's time is its last write, so ten minutes is far past any save still running, and waiting longer to remove a
+// leftover costs only the disk space until the next save.
+constexpr qint64 kLeftoverMinutes = 10;
+constexpr qint64 kSecondsPerMinute = 60;
 
 #ifdef Q_OS_WIN
 // Renames tried, and the wait between them (ms), where Windows refuses one because something else has the file open for a moment:
@@ -63,8 +75,11 @@ ReplacingFile::~ReplacingFile() {
 bool ReplacingFile::open(QString* why) {
     const QFileInfo target(m_target);
     for (int attempt = 0; attempt < kNameAttempts; ++attempt) {
+        // Joined, not .arg() twice: a second .arg() would also fill a "%2" in the file's own name.
         const QString name =
-            QStringLiteral("%1.%2.saving").arg(target.fileName()).arg(QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
+            target.fileName() + QLatin1Char('.') +
+            QStringLiteral("%1").arg(QRandomGenerator::global()->generate(), kRandomDigits, kHexadecimal, QLatin1Char('0')) +
+            QStringLiteral(".saving");
         m_file.setFileName(target.dir().filePath(name));
         if (m_file.open(QIODevice::ReadWrite | QIODevice::NewOnly)) {
             m_temporary = m_file.fileName();
@@ -138,4 +153,15 @@ bool ReplacingFile::replace(QString* why) {
     return true;
 }
 
+void ReplacingFile::removeLeftovers() const {
+    const QFileInfo target(m_target);
+    // The names open() makes, and no other: lower-case digits, as QString::arg writes them.
+    const QRegularExpression made(
+        QStringLiteral("^%1\\.[0-9a-f]{%2}\\.saving$").arg(QRegularExpression::escape(target.fileName()), QString::number(kRandomDigits)));
+    const QDateTime unchangedSince = QDateTime::currentDateTimeUtc().addSecs(-kLeftoverMinutes * kSecondsPerMinute);
+    const QFileInfoList files = target.dir().entryInfoList(QDir::Files | QDir::Hidden | QDir::System | QDir::NoSymLinks);
+    for (const QFileInfo& file : files)
+        if (made.match(file.fileName()).hasMatch() && !file.isSymLink() && file.lastModified().toUTC() < unchangedSince)
+            QFile::remove(file.absoluteFilePath());
+}
 }

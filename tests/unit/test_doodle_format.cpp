@@ -463,6 +463,56 @@ TEST(DoodleFormat, ImpossibleContentRefused) {
     }
 }
 
+// A tile packed with the codecs before Split (Raw, PlanesDelta), a layer's or a mask's, whose zlib stream holds more than its prefix
+// claims, or less, is damage: it is inflated into what a tile holds and no further, never into whatever the stream holds.
+TEST(DoodleFormat, OlderCodecsBoundTheirStreams) {
+    constexpr char kRaw = 0;          // Codec::Raw: a blob's first byte
+    constexpr char kPlanesDelta = 1;  // Codec::PlanesDelta
+    constexpr int kTileBytes = int(sizeof(Tile{}.px));
+    constexpr int kMaskTileBytes = int(sizeof(SelectionTile{}.v));
+    constexpr int kOverrun = 1 << 20;  // a MB of zeros past the claim, a KB or so packed
+    DocumentContent c = richContent();
+    c.state.layers.root().children[0].mask = SelectionMask(c.size());
+    const QByteArray file = saved(c);
+    const std::vector<Chunk> good = chunksOf(file);
+    ASSERT_EQ(good[1].type, QByteArray("LAYR"));
+    ASSERT_EQ(good[2].type, QByteArray("LMSK"));
+    // The background's pixels, or its mask, made one tile at the canvas's corner packed with `codec` as `stream`.
+    const auto withTile = [&](bool mask, char codec, const QByteArray& stream) {
+        std::vector<Chunk> chunks = good;
+        io::ByteWriter w(io::ByteOrder::Little);
+        const QByteArray blob = QByteArray(1, codec) + stream;
+        w.bytes(chunks[mask ? 2 : 1].payload.left(4));  // the layer's id
+        w.u32(1);
+        w.i32(0);
+        w.i32(0);
+        if (mask)
+            w.u8(0);  // a tile with values, not a full one
+        w.u32(std::uint32_t(blob.size()));
+        w.bytes(blob);
+        chunks[mask ? 2 : 1].payload = w.data();
+        return parse(build(file, chunks));
+    };
+    // A zlib stream of `values` bytes of 1s behind a prefix claiming `claimed`.
+    const auto stream = [](int values, int claimed) {
+        QByteArray z = qCompress(QByteArray(values, '\1'));
+        for (int i = 0; i < 4; ++i)
+            z[i] = char(std::uint32_t(claimed) >> (8 * (3 - i)));
+        return z;
+    };
+    for (const bool mask : {false, true})
+        for (const char codec : {kRaw, kPlanesDelta}) {
+            const int bytes = mask ? kMaskTileBytes : kTileBytes;
+            const QString what = QStringLiteral("%1, codec %2").arg(mask ? "mask" : "layer").arg(int(codec));
+            ASSERT_TRUE(withTile(mask, codec, stream(bytes, bytes)).ok()) << qPrintable(what);
+            for (const int holds : {bytes + kOverrun, bytes + 1, bytes - 1}) {
+                const auto loaded = withTile(mask, codec, stream(holds, bytes));
+                ASSERT_FALSE(loaded.ok()) << qPrintable(what) << " holding " << holds;
+                EXPECT_EQ(loaded.error().kind, FileError::Kind::Corrupt) << qPrintable(what) << " holding " << holds;
+            }
+        }
+}
+
 TEST(DoodleFormat, LongChunkIsTruncation) {
     QByteArray file = saved(richContent());
     // First chunk's length field (offset 12 + 4) set to nearly 3 GiB: must stop at the end of the file, not allocate.

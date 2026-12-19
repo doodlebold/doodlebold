@@ -69,6 +69,9 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <memory>
+#include <set>
+#include <tuple>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -1629,6 +1632,740 @@ bool ansUnpack(const QByteArray& blob, Pixels& px) {
     return true;
 }
 
+// ---- Phase 3: context modelling (research). Written from the published methods only: LOCO-I / JPEG-LS (Weinberger, Seroussi and
+// Sapiro, 2000) for the median predictor, its gradient contexts and bias cancellation; CALIC (Wu and Memon, 1997) for error energy
+// as a coding context and for prediction errors fed back by context. No codec's source was read. ----
+
+double now();  // the bench's clock, below
+
+// What a context-modelled packing uses, each part on or off to measure what it brings.
+struct CmOptions {
+    std::string name;
+    bool med = true;           // the median edge predictor; else the left neighbour (today's and Split's filter)
+    bool bias = false;         // each prediction corrected by the mean error seen in its gradient context (bias cancellation)
+    bool energy = false;       // the token's context weighs in the error left of the pixel (CALIC's error energy)
+    bool crossChannel = false; // red's and blue's token context: how far green's residual at the pixel exceeded its own context's
+    bool topBit = false;       // the bit under a residual's leading one coded with a model, not raw
+    bool edges = false;        // the tiles above and to the left give the border the predictor and contexts see (not zeros)
+    bool carry = false;        // the models carry on from tile to tile along a row of tiles: a row as one stream
+};
+
+constexpr int kParallelRuns = 5;  // decoding a file on every core: the best of this many
+constexpr int kQRegions = 4;  // a gradient's quantized size: 0, or one of 4 regions either side
+constexpr int kQValues = 2 * kQRegions + 1;
+constexpr int kQAll = kQValues * kQValues * kQValues;
+constexpr int kQCentre = kQAll / 2;                 // all three gradients 0
+constexpr int kBiasContexts = kQCentre + 1;         // sign-merged: 365, as JPEG-LS has
+constexpr int kBiasReset = 64;                      // JPEG-LS's RESET: a context's sums halve at this count, so it follows change
+constexpr int kLeastCorrection = -128;              // JPEG-LS's MIN_C and MAX_C: how far a context's correction may go
+constexpr int kMostCorrection = 127;
+constexpr int kQSteps = 4;                          // a channel's bits over this make one region's width, in bits of a gradient
+constexpr int kEnergyBuckets = kWideBits + 4;       // the bit length of activity plus error energy: 0 … 19
+constexpr int kEnergyErrorWeight = 2;               // CALIC's Δ weighs the left error twice
+constexpr int kCrossBuckets = 5;                    // green's token less its expected, -2 … +2
+constexpr int kCrossCentre = 2;
+
+struct CmModels {
+    std::array<std::array<std::array<std::array<std::uint16_t, kTokenLeaves>, kCrossBuckets>, kEnergyBuckets>, kChannels> token;
+    std::array<std::array<std::uint16_t, kTokens>, kChannels> top;
+    std::array<std::array<std::int32_t, kBiasContexts>, kChannels> biasSum;     // JPEG-LS's B: errors after correction
+    std::array<std::array<std::int32_t, kBiasContexts>, kChannels> biasCount;   // N
+    std::array<std::array<std::int32_t, kBiasContexts>, kChannels> correction;  // C
+    void reset() {
+        for (auto& ch : token)
+            for (auto& e : ch)
+                for (auto& x : e)
+                    x.fill(kProbHalf);
+        for (auto& ch : top)
+            ch.fill(kProbHalf);
+        for (auto& ch : biasSum)
+            ch.fill(0);
+        for (auto& ch : biasCount)
+            ch.fill(0);
+        for (auto& ch : correction)
+            ch.fill(0);
+    }
+};
+
+constexpr int kStrideP = kSide + 2;            // a padded plane's row: a border column each side
+constexpr int kPaddedP = kStrideP * (kSide + 1);  // and a border row above
+
+// One channel's values with the border the predictor sees: row 0 is the row above the tile, column 0 the column left of it,
+// column kSide + 1 the column right of it (for NE at the last column).
+using Plane = std::array<std::int32_t, kPaddedP>;
+inline int at(int x, int y) {
+    return (y + 1) * kStrideP + (x + 1);
+}
+
+// The pixels of the tiles around one, where there are any: above, left, above-left, above-right.
+struct Around {
+    const Pixels* above = nullptr;
+    const Pixels* left = nullptr;
+    const Pixels* aboveLeft = nullptr;
+    const Pixels* aboveRight = nullptr;
+};
+
+// A neighbour tile's pixel in this tile's coding domain for channel c: its word, level, straight level or palette place.
+int inDomain(const TilePlan& plan, int c, const Pixels& px, int i) {
+    const auto cs = std::size_t(c);
+    const int v = px[std::size_t(i * kChannels + c)];
+    const int a = px[std::size_t(i * kChannels + kAlpha)];
+    int value = v;
+    if (plan.straight8) {
+        if (c == kAlpha) {
+            value = (v + kEightBitStep / 2) / kEightBitStep;
+        } else {
+            const int straight = a == 0 ? 0 : int(std::min<std::int64_t>(65535, (std::int64_t(v) * 65535 + a / 2) / a));
+            value = (straight + kEightBitStep / 2) / kEightBitStep;
+        }
+        if (plan.kind[cs] != ChannelKind::Palette)
+            return value;
+    }
+    switch (plan.kind[cs]) {
+    case ChannelKind::Narrow: return (v + kEightBitStep / 2) / kEightBitStep;
+    case ChannelKind::Wide: return v;
+    case ChannelKind::Palette: {
+        const auto& list = plan.palette[cs];
+        const auto it = std::ranges::lower_bound(list, value);
+        return int(std::min<std::ptrdiff_t>(it - list.begin(), std::ptrdiff_t(list.size()) - 1));
+    }
+    case ChannelKind::Constant: break;
+    }
+    return 0;
+}
+
+void fillBorder(const TilePlan& plan, int c, const Around& around, Plane& p) {
+    p.fill(0);
+    const auto value = [&](const Pixels* t, int x, int y) { return t ? inDomain(plan, c, *t, y * kSide + x) : 0; };
+    for (int x = 0; x < kSide; ++x)
+        p[std::size_t(at(x, -1))] = value(around.above, x, kSide - 1);
+    for (int y = 0; y < kSide; ++y)
+        p[std::size_t(at(-1, y))] = value(around.left, kSide - 1, y);
+    p[std::size_t(at(-1, -1))] = value(around.aboveLeft, kSide - 1, kSide - 1);
+    p[std::size_t(at(kSide, -1))] = value(around.aboveRight, 0, kSide - 1);
+}
+
+inline int quantizeGradient(int d, int bits) {
+    if (d == 0)
+        return 0;
+    const int step = std::max(1, bits / kQSteps);
+    const int region = std::min(kQRegions, (int(std::bit_width(std::uint32_t(std::abs(d)))) + step - 1) / step);
+    return d < 0 ? -region : region;
+}
+
+template <bool Encode> struct CmCoder {
+    RangeEncoder* enc = nullptr;
+    RangeDecoder* dec = nullptr;
+    BitWriter* bw = nullptr;
+    BitReader* br = nullptr;
+    int bit(std::uint16_t& p, int b) {
+        if constexpr (Encode) {
+            enc->bit(p, b);
+            return b;
+        } else {
+            (void)b;
+            return dec->bit(p);
+        }
+    }
+    std::uint32_t raw(std::uint32_t v, int bits) {
+        if constexpr (Encode) {
+            bw->put(v, bits);
+            return v;
+        } else {
+            (void)v;
+            return br->get(bits);
+        }
+    }
+};
+
+// Codes one planned tile's channels (encoding: from d; decoding: into d), pixel by pixel in the order alpha, green, red, blue.
+// Returns false if a decoded value can't be right (a damaged blob: here only a palette place past its list).
+template <bool Encode>
+void cmCode(const TilePlan& plan, Domain& d, bool subtractGreen, const Around& around, const CmOptions& o, CmModels& m,
+            CmCoder<Encode>& coder) {
+    std::array<bool, kChannels> coded{};
+    for (int c = 0; c < kChannels; ++c)
+        coded[std::size_t(c)] = plan.kind[std::size_t(c)] != ChannelKind::Constant;
+    thread_local std::array<Plane, kChannels> planes;
+    thread_local std::array<Plane, kChannels> errors;  // each coded residual's size, for the error energy
+    const Around none;
+    for (int c = 0; c < kChannels; ++c) {
+        if (!coded[std::size_t(c)])
+            continue;
+        fillBorder(plan, c, o.edges ? around : none, planes[std::size_t(c)]);
+        errors[std::size_t(c)].fill(0);
+        if constexpr (Encode)
+            for (int y = 0; y < kSide; ++y)
+                for (int x = 0; x < kSide; ++x)
+                    planes[std::size_t(c)][std::size_t(at(x, y))] = d.v[std::size_t(c)][std::size_t(y * kSide + x)];
+    }
+    const int clearAlpha = plan.kind[kAlpha] == ChannelKind::Palette ? (plan.palette[kAlpha].front() == 0 ? 0 : -1) : 0;
+    for (int y = 0; y < kSide; ++y) {
+        for (int x = 0; x < kSide; ++x) {
+            const int pi = at(x, y);
+            int greenResidual = 0;
+            for (const int c : kOrder) {
+                const auto cs = std::size_t(c);
+                if (!coded[cs])
+                    continue;
+                Plane& p = planes[cs];
+                // Whether the pixel is clear, once its alpha is known (alpha is coded first).
+                const bool clear = c != kAlpha && plan.skipClearColour &&
+                                   (coded[kAlpha] ? planes[kAlpha][std::size_t(pi)] == clearAlpha : plan.constant[kAlpha] == 0);
+                if (clear) {
+                    p[std::size_t(pi)] = 0;
+                    continue;
+                }
+                const int bits = plan.bits[cs];
+                const int mask = (1 << bits) - 1;
+                const int w = p[std::size_t(pi - 1)], n = p[std::size_t(pi - kStrideP)];
+                const int nw = p[std::size_t(pi - kStrideP - 1)], ne = p[std::size_t(pi - kStrideP + 1)];
+                const int base = o.med ? medPredict({w, n, nw, ne}) : w;
+                int pred = base;
+                int ctx = 0, sign = 1;
+                if (o.bias) {
+                    int q = ((quantizeGradient(ne - n, bits) + kQRegions) * kQValues + quantizeGradient(n - nw, bits) + kQRegions) *
+                                kQValues +
+                            quantizeGradient(nw - w, bits) + kQRegions;
+                    if (q < kQCentre) {
+                        q = kQAll - 1 - q;
+                        sign = -1;
+                    }
+                    ctx = q - kQCentre;
+                    pred = std::clamp(pred + sign * m.correction[cs][std::size_t(ctx)], 0, mask);
+                }
+                const bool lean = subtractGreen && (c == kRed || c == kBlue);
+                int activity = std::abs(w - nw) + std::abs(n - nw) + std::abs(ne - n);
+                if (o.energy)
+                    activity += kEnergyErrorWeight * errors[cs][std::size_t(pi - 1)];
+                if (o.crossChannel && lean)
+                    activity += std::abs(greenResidual);  // where green missed, red and blue are likely to as well
+                const int bucket = std::min(int(std::bit_width(std::uint32_t(activity))), kEnergyBuckets - 1);
+                const int cross = kCrossCentre;
+                int r = 0;
+                std::uint32_t u = 0;
+                int t = 0;
+                if constexpr (Encode) {
+                    r = wrapResidual(p[std::size_t(pi)] - pred, bits);
+                    if (lean)
+                        r = wrapResidual(r - greenResidual, bits);
+                    u = zigzag(r);
+                    t = int(std::bit_width(u));
+                }
+                auto& tree = m.token[cs][std::size_t(bucket)][std::size_t(cross)];
+                int node = 1;
+                for (int k = kTokenTreeBits - 1; k >= 0; --k)
+                    node = (node << 1) | coder.bit(tree[std::size_t(node)], (t >> k) & 1);
+                t = std::min(node - kTokenLeaves, bits);
+                if (t >= 2) {
+                    int extra = t - 1;
+                    std::uint32_t low = 0;
+                    if (o.topBit) {
+                        const int b = coder.bit(m.top[cs][std::size_t(t)], int((u >> (extra - 1)) & 1));
+                        --extra;
+                        low = std::uint32_t(b) << extra;
+                    }
+                    const std::uint32_t rest = coder.raw(u & ((1u << extra) - 1), extra);
+                    if constexpr (!Encode)
+                        u = (1u << (t - 1)) | low | rest;
+                } else if constexpr (!Encode) {
+                    u = std::uint32_t(t);
+                }
+                if constexpr (!Encode) {
+                    r = unzigzag(u);
+                    const int full = lean ? wrapResidual(r + greenResidual, bits) : r;
+                    int v = (pred + full) & mask;
+                    if (plan.kind[cs] == ChannelKind::Palette)
+                        v = std::min<int>(v, int(plan.palette[cs].size()) - 1);
+                    p[std::size_t(pi)] = v;
+                }
+                errors[cs][std::size_t(pi)] = std::abs(r);
+                const int own = wrapResidual(p[std::size_t(pi)] - pred, bits);
+                if (o.bias) {  // JPEG-LS's update: the error after correction gathered, the correction moved a step when it is off
+                    std::int32_t& b = m.biasSum[cs][std::size_t(ctx)];
+                    std::int32_t& count = m.biasCount[cs][std::size_t(ctx)];
+                    std::int32_t& corr = m.correction[cs][std::size_t(ctx)];
+                    b += sign * own;
+                    if (count == kBiasReset) {
+                        b = b >= 0 ? b / 2 : -((1 - b) / 2);
+                        count /= 2;
+                    }
+                    ++count;
+                    if (b <= -count) {
+                        b += count;
+                        corr = std::max(corr - 1, kLeastCorrection);
+                        if (b <= -count)
+                            b = -count + 1;
+                    } else if (b > 0) {
+                        b -= count;
+                        corr = std::min(corr + 1, kMostCorrection);
+                        if (b > 0)
+                            b = 0;
+                    }
+                }
+                if (c == kGreen)
+                    greenResidual = own;
+            }
+        }
+    }
+    if constexpr (!Encode)
+        for (int c = 0; c < kChannels; ++c)
+            if (coded[std::size_t(c)])
+                for (int y = 0; y < kSide; ++y)
+                    for (int x = 0; x < kSide; ++x)
+                        d.v[std::size_t(c)][std::size_t(y * kSide + x)] = planes[std::size_t(c)][std::size_t(at(x, y))];
+}
+
+QByteArray cmPackWith(const TilePlan& plan, const Domain& d, bool green, const Around& around, const CmOptions& o, CmModels& m) {
+    Writer w;
+    w.u8(1);
+    writePlan(plan, w);
+    w.u8(green ? 1 : 0);
+    RangeEncoder enc;
+    BitWriter bw;
+    CmCoder<true> coder{&enc, nullptr, &bw, nullptr};
+    Domain copy = d;
+    cmCode<true>(plan, copy, green, around, o, m, coder);
+    enc.finish();
+    bw.flush();
+    w.u32(std::uint32_t(enc.out.size()));
+    w.append(enc.out);
+    w.append(bw.bytes);
+    return QByteArray(reinterpret_cast<const char*>(w.bytes.data()), qsizetype(w.bytes.size()));
+}
+
+bool greenWorthTrying(const TilePlan& plan) {
+    const auto k = plan.kind[kGreen];
+    return k != ChannelKind::Constant && k != ChannelKind::Palette && plan.kind[kRed] == k && plan.kind[kBlue] == k;
+}
+
+// A tile packed with the models as they are (carried from the tile before, or fresh), which it leaves as they end; red and blue
+// from green or not, whichever is smaller.
+QByteArray cmPack(const Pixels& px, const Around& around, const CmOptions& o, CmModels& m) {
+    Domain d{};
+    const TilePlan plan = planTile(px, d, PlanOptions{});
+    if (plan.flat)
+        return flatBlob(px);
+    CmModels start = m;
+    QByteArray best = cmPackWith(plan, d, false, around, o, m);
+    if (greenWorthTrying(plan)) {
+        CmModels other = start;
+        QByteArray b = cmPackWith(plan, d, true, around, o, other);
+        if (b.size() < best.size()) {
+            best = b;
+            m = other;
+        }
+    }
+    return best;
+}
+
+bool cmUnpack(const QByteArray& blob, const Around& around, const CmOptions& o, CmModels& m, Pixels& px) {
+    const auto* begin = reinterpret_cast<const std::uint8_t*>(blob.constData());
+    Reader r{begin, begin + blob.size()};
+    if (r.u8() == 0) {
+        fillFlat(r, px);
+        return r.ok;
+    }
+    const TilePlan plan = readPlan(r);
+    const bool green = (r.u8() & 1) != 0;
+    const std::uint32_t rcBytes = r.u32();
+    if (!r.ok || rcBytes > std::uint32_t(r.end - r.p))
+        return false;
+    Domain d{};
+    RangeDecoder dec{r.p, r.p + rcBytes};
+    dec.start();
+    BitReader br{r.p + rcBytes, r.end};
+    CmCoder<false> coder{nullptr, &dec, nullptr, &br};
+    cmCode<false>(plan, d, green, around, o, m, coder);
+    for (int c = 0; c < kChannels; ++c)
+        if (plan.kind[std::size_t(c)] == ChannelKind::Constant)
+            d.v[std::size_t(c)].fill(plan.constant[std::size_t(c)]);
+    restore(plan, d, px);
+    return true;
+}
+
+// What kind of tile: flat; mostly clear (alpha 0 on at least half its pixels); 8-bit (every value an 8-bit level, or 8-bit straight
+// colour times 8-bit alpha); or 16-bit.
+enum class TileKind { Flat, Clear, EightBit, Wide, Count };
+constexpr std::array<const char*, int(TileKind::Count)> kKindNames = {"flat", "clear", "8-bit", "16-bit"};
+
+TileKind kindOf(const Pixels& px) {
+    if (isFlat(px))
+        return TileKind::Flat;
+    int clear = 0;
+    bool levels = true;
+    for (int i = 0; i < kPixels; ++i) {
+        clear += px[std::size_t(i * kChannels + kAlpha)] == 0;
+        for (int c = 0; c < kChannels; ++c)
+            levels = levels && px[std::size_t(i * kChannels + c)] % kEightBitStep == 0;
+    }
+    if (2 * clear >= kPixels)
+        return TileKind::Clear;
+    if (levels)
+        return TileKind::EightBit;
+    Domain d{};
+    return planTile(px, d, PlanOptions{}).straight8 ? TileKind::EightBit : TileKind::Wide;
+}
+
+// A file's tiles in coding order: pictures (a run of tiles until a place repeats: video frames are several in one file) one after
+// another, each by rows of tiles, left to right.
+struct Ordered {
+    std::vector<std::size_t> order;  // indices into the file's records
+    std::vector<int> picture;        // each record's picture
+};
+
+Ordered codingOrder(const std::vector<TileRecord>& tiles) {
+    Ordered o;
+    o.picture.resize(tiles.size());
+    std::set<std::pair<int, int>> seen;
+    int pic = 0;
+    for (std::size_t i = 0; i < tiles.size(); ++i) {
+        if (!seen.insert({tiles[i].x, tiles[i].y}).second) {
+            ++pic;
+            seen.clear();
+            seen.insert({tiles[i].x, tiles[i].y});
+        }
+        o.picture[i] = pic;
+        o.order.push_back(i);
+    }
+    std::ranges::stable_sort(o.order, [&](std::size_t a, std::size_t b) {
+        return std::tuple(o.picture[a], tiles[a].y, tiles[a].x) < std::tuple(o.picture[b], tiles[b].y, tiles[b].x);
+    });
+    return o;
+}
+
+struct CmResult {
+    double parallelSeconds = 0;  // decoding the file on every core (wall clock, best of kParallelRuns); 0 where not measured
+    double parallelEncodeSeconds = 0;  // packing it on every core, each tile alone; 0 where not measured (edges, carry)
+    std::array<std::size_t, int(TileKind::Count)> bytes{};
+    std::array<std::size_t, int(TileKind::Count)> bestOfBoth{};  // per tile the smaller of this and Split as written
+    std::size_t failures = 0;
+    double encodeSeconds = 0, decodeSeconds = 0;
+};
+
+// Packs and unpacks a file's tiles in coding order with options `o`: the models reset at each row of tiles (or each tile without
+// carry); the tiles around each one taken from those already packed (or unpacked). Every tile is checked value for value.
+CmResult runCm(const std::vector<TileRecord>& tiles, const Ordered& ord, const std::vector<TileKind>& kinds,
+               const std::vector<QByteArray>& split, const CmOptions& o) {
+    CmResult res;
+    std::vector<QByteArray> blobs(tiles.size());
+    std::map<std::tuple<int, int, int>, const Pixels*> placed;
+    std::vector<Pixels> back(tiles.size());
+    const auto aroundOf = [&](std::size_t i) {
+        Around a;
+        const auto find = [&](int dx, int dy) -> const Pixels* {
+            const auto it = placed.find({ord.picture[i], tiles[i].x + dx, tiles[i].y + dy});
+            return it == placed.end() ? nullptr : it->second;
+        };
+        a.above = find(0, -1);
+        a.left = find(-1, 0);
+        a.aboveLeft = find(-1, -1);
+        a.aboveRight = find(1, -1);
+        return a;
+    };
+    auto models = std::make_unique<CmModels>();
+    std::tuple<int, int> row{-1, -1};
+    const auto rowStart = [&](std::size_t i) {
+        const std::tuple<int, int> now{ord.picture[i], tiles[i].y};
+        const bool fresh = !o.carry || now != row;
+        row = now;
+        if (fresh)
+            models->reset();
+    };
+    const double t0 = now();
+    for (const std::size_t i : ord.order) {
+        rowStart(i);
+        blobs[i] = cmPack(tiles[i].px, aroundOf(i), o, *models);
+        placed[{ord.picture[i], tiles[i].x, tiles[i].y}] = &tiles[i].px;
+    }
+    const double t1 = now();
+    placed.clear();
+    row = {-1, -1};
+    for (const std::size_t i : ord.order) {
+        rowStart(i);
+        const bool ok = cmUnpack(blobs[i], aroundOf(i), o, *models, back[i]);
+        placed[{ord.picture[i], tiles[i].x, tiles[i].y}] = &back[i];
+        if (!ok || back[i] != tiles[i].px)
+            ++res.failures;
+    }
+    const double t2 = now();
+    // On every core, as a reader would: each tile alone, or (models carried) each row of tiles alone. Not with edges, whose tiles
+    // wait for the ones above and to the left.
+    if (!o.edges) {
+        std::vector<std::vector<std::size_t>> units;
+        std::tuple<int, int> unitRow{-1, -1};
+        for (const std::size_t i : ord.order) {
+            const std::tuple<int, int> r{ord.picture[i], tiles[i].y};
+            if (!o.carry || units.empty() || r != unitRow)
+                units.emplace_back();
+            unitRow = r;
+            units.back().push_back(i);
+        }
+        double best = 1e30;
+        for (int run = 0; run < kParallelRuns; ++run) {
+            const double a = now();
+            parallelFor(int(units.size()), [&](int u) {
+                thread_local auto m = std::make_unique<CmModels>();
+                thread_local Pixels out{};
+                m->reset();
+                for (const std::size_t i : units[std::size_t(u)]) {
+                    if (!o.carry)
+                        m->reset();
+                    (void)cmUnpack(blobs[i], Around{}, o, *m, out);
+                }
+            });
+            best = std::min(best, now() - a);
+        }
+        res.parallelSeconds = best;
+    }
+    if (!o.edges && !o.carry) {
+        double best = 1e30;
+        for (int run = 0; run < kParallelRuns; ++run) {
+            const double a = now();
+            parallelFor(int(tiles.size()), [&](int i) {
+                thread_local auto m = std::make_unique<CmModels>();
+                m->reset();
+                (void)cmPack(tiles[std::size_t(i)].px, Around{}, o, *m);
+            });
+            best = std::min(best, now() - a);
+        }
+        res.parallelEncodeSeconds = best;
+    }
+    for (std::size_t i = 0; i < tiles.size(); ++i) {
+        const int k = int(kinds[i]);
+        res.bytes[std::size_t(k)] += std::size_t(blobs[i].size());
+        res.bestOfBoth[std::size_t(k)] += std::size_t(std::min(blobs[i].size(), split[i].size()));
+    }
+    res.encodeSeconds = t1 - t0;
+    res.decodeSeconds = t2 - t1;
+    return res;
+}
+
+std::vector<CmOptions> cmPresets() {
+    std::vector<CmOptions> v;
+    const auto add = [&](std::string name, auto edit) {
+        CmOptions o;
+        o.name = std::move(name);
+        edit(o);
+        v.push_back(o);
+    };
+    add("cm", [](CmOptions&) {});
+    add("cm-left", [](CmOptions& o) { o.med = false; });
+    add("cm+bias", [](CmOptions& o) { o.bias = true; });
+    add("cm+energy", [](CmOptions& o) { o.energy = true; });
+    add("cm+cross", [](CmOptions& o) { o.crossChannel = true; });
+    add("cm+top", [](CmOptions& o) { o.topBit = true; });
+    add("cm-all", [](CmOptions& o) { o.bias = o.energy = o.crossChannel = o.topBit = true; });
+    // The parts that helped on their own (bias cancellation didn't, cross-channel was even): error energy and the top bit.
+    add("cm-best", [](CmOptions& o) { o.energy = o.topBit = true; });
+    add("cm-best-left", [](CmOptions& o) { o.energy = o.topBit = true; o.med = false; });
+    add("cm-best+edges", [](CmOptions& o) { o.energy = o.topBit = o.edges = true; });
+    add("cm-best+carry", [](CmOptions& o) { o.energy = o.topBit = o.carry = true; });
+    add("cm-best+both", [](CmOptions& o) { o.energy = o.topBit = o.edges = o.carry = true; });
+    return v;
+}
+
+// --cm [variants] <file.tiles>...: Split as files write it (Split, or Raw where smaller) against the context-modelled variants, by
+// kind of tile, every tile round-tripped.
+int cmBench(const QStringList& only, const QStringList& files) {
+    std::printf("%-26s %-13s %6s %12s %12s %12s %12s %12s %8s %8s %8s %5s %8s %8s\n", "file", "variant", "tiles", "flat", "clear", "8-bit",
+                "16-bit", "all", "of s2", "enc us/t", "dec us/t", "fail", "16c dec", "16c enc");
+    std::map<std::string, std::array<std::size_t, int(TileKind::Count) + 1>> totals;
+    for (const QString& file : files) {
+        const std::vector<TileRecord> tiles = readTiles(file);
+        if (tiles.empty())
+            continue;
+        const Ordered ord = codingOrder(tiles);
+        std::vector<TileKind> kinds(tiles.size());
+        std::vector<QByteArray> split(tiles.size());
+        std::array<std::size_t, int(TileKind::Count)> splitBytes{};
+        std::array<std::size_t, int(TileKind::Count)> counts{};
+        std::size_t splitFailures = 0;
+        const double t0 = now();
+        for (std::size_t i = 0; i < tiles.size(); ++i)
+            split[i] = splitWithFallback(tiles[i].px, true, false);
+        const double t1 = now();
+        Pixels back{};
+        for (std::size_t i = 0; i < tiles.size(); ++i)
+            splitFailures += !splitOrTodayDecode(split[i], back) || back != tiles[i].px;
+        const double t2 = now();
+        for (std::size_t i = 0; i < tiles.size(); ++i) {
+            kinds[i] = kindOf(tiles[i].px);
+            splitBytes[std::size_t(kinds[i])] += std::size_t(split[i].size());
+            ++counts[std::size_t(kinds[i])];
+        }
+        std::size_t splitAll = 0;
+        for (const std::size_t b : splitBytes)
+            splitAll += b;
+        const QString shortName = file.section(QLatin1Char('/'), -2);
+        const auto row = [&](const std::string& name, const std::array<std::size_t, int(TileKind::Count)>& bytes, double enc, double dec,
+                             std::size_t fail, double parallelSeconds = 0, double parallelEncode = 0) {
+            std::size_t all = 0;
+            for (const std::size_t b : bytes)
+                all += b;
+            std::printf("%-26s %-13s %6zu %12zu %12zu %12zu %12zu %12zu %7.1f%% %8.1f %8.1f %5zu %8.1f %8.1f\n", qPrintable(shortName),
+                        name.c_str(), tiles.size(), bytes[0], bytes[1], bytes[2], bytes[3], all, 100.0 * double(all) / double(splitAll),
+                        1e6 * enc / double(tiles.size()), 1e6 * dec / double(tiles.size()), fail, 1e3 * parallelSeconds,
+                        1e3 * parallelEncode);
+            auto& t = totals[name];
+            for (int k = 0; k < int(TileKind::Count); ++k)
+                t[std::size_t(k)] += bytes[std::size_t(k)];
+            t[int(TileKind::Count)] += tiles.size();
+        };
+        std::printf("%-26s %-13s %6zu %12zu %12zu %12zu %12zu   (tiles of each kind)\n", qPrintable(shortName), "count", tiles.size(),
+                    counts[0], counts[1], counts[2], counts[3]);
+        double splitParallel = 1e30;
+        for (int run = 0; run < kParallelRuns; ++run) {
+            const double a = now();
+            parallelFor(int(tiles.size()), [&](int i) {
+                thread_local Pixels out{};
+                (void)splitOrTodayDecode(split[std::size_t(i)], out);
+            });
+            splitParallel = std::min(splitParallel, now() - a);
+        }
+        double splitEncode = 1e30;
+        for (int run = 0; run < kParallelRuns; ++run) {
+            const double a = now();
+            parallelFor(int(tiles.size()), [&](int i) { (void)splitWithFallback(tiles[std::size_t(i)].px, true, false); });
+            splitEncode = std::min(splitEncode, now() - a);
+        }
+        row("s2|raw", splitBytes, t1 - t0, t2 - t1, splitFailures, splitParallel, splitEncode);
+        for (const CmOptions& o : cmPresets()) {
+            if (!only.isEmpty() && !only.contains(QString::fromStdString(o.name)))
+                continue;
+            const CmResult r = runCm(tiles, ord, kinds, split, o);
+            row(o.name, r.bytes, r.encodeSeconds, r.decodeSeconds, r.failures, r.parallelSeconds, r.parallelEncodeSeconds);
+            if (o.name == "cm-best" || o.name == "cm-best+both")
+                row(o.name + "|s2", r.bestOfBoth, 0, 0, 0);
+        }
+    }
+    std::printf("\n%-13s %8s %12s %12s %12s %12s %12s %8s\n", "totals", "tiles", "flat", "clear", "8-bit", "16-bit", "all", "of s2");
+    const auto& s2 = totals["s2|raw"];
+    std::size_t s2All = 0;
+    for (int k = 0; k < int(TileKind::Count); ++k)
+        s2All += s2[std::size_t(k)];
+    for (const auto& [name, t] : totals) {
+        std::size_t all = 0;
+        for (int k = 0; k < int(TileKind::Count); ++k)
+            all += t[std::size_t(k)];
+        std::printf("%-13s %8zu %12zu %12zu %12zu %12zu %12zu %7.1f%%\n", name.c_str(), t[int(TileKind::Count)], t[0], t[1], t[2], t[3],
+                    all, 100.0 * double(all) / double(s2All));
+    }
+    return 0;
+}
+
+// ---- Phase 3: Option C measured (file-size/report.md): a transform of an 8-bit source rounding its result to 8-bit levels ----
+
+// The pixel a transform rounding to 8-bit levels would give for `p`: alpha to its nearest 8-bit level, colour to the nearest 8-bit
+// straight level under it, premultiplied again as layers keep it (mulChannel). Split's straight plan then holds the tile exactly.
+void roundToLevels(const std::uint16_t* p, std::uint16_t* out) {
+    const int a8 = (p[kAlpha] + kEightBitStep / 2) / kEightBitStep;
+    if (a8 == 0) {
+        std::fill(out, out + kChannels, std::uint16_t(0));
+        return;
+    }
+    const int a = p[kAlpha];
+    for (int c = 0; c < kAlpha; ++c) {
+        const int straight = a == 0 ? 0 : int(std::min<std::int64_t>(65535, (std::int64_t(p[c]) * 65535 + a / 2) / a));
+        const int level = std::min(255, (straight + kEightBitStep / 2) / kEightBitStep);
+        out[c] = std::uint16_t(mulChannel(level * kEightBitStep, a8 * kEightBitStep));
+    }
+    out[kAlpha] = std::uint16_t(a8 * kEightBitStep);
+}
+
+// The tiles as one picture (their bounding box), 16-bit premultiplied.
+QImage pictureOf(const std::vector<TileRecord>& tiles, QPoint& origin) {
+    int x0 = INT32_MAX, y0 = INT32_MAX, x1 = INT32_MIN, y1 = INT32_MIN;
+    for (const auto& t : tiles) {
+        x0 = std::min(x0, t.x);
+        y0 = std::min(y0, t.y);
+        x1 = std::max(x1, t.x);
+        y1 = std::max(y1, t.y);
+    }
+    origin = QPoint(x0 * kSide, y0 * kSide);
+    QImage img((x1 - x0 + 1) * kSide, (y1 - y0 + 1) * kSide, QImage::Format_RGBA64_Premultiplied);
+    img.fill(Qt::transparent);
+    for (const auto& t : tiles)
+        for (int y = 0; y < kSide; ++y) {
+            auto* row = reinterpret_cast<std::uint16_t*>(img.scanLine((t.y - y0) * kSide + y)) + std::size_t((t.x - x0) * kSide * kChannels);
+            std::memcpy(row, t.px.data() + std::size_t(y * kSide * kChannels), kSide * kChannels * sizeof(std::uint16_t));
+        }
+    return img;
+}
+
+// --option-c <layer.tiles> <out folder>: sizes under Split and the context-modelled packing, before and after rounding, the error,
+// and pictures: the layer before and after (8-bit, as a screen shows them), the difference enlarged (black 0, white half an 8-bit
+// level), and a crop at 4 times.
+int optionC(const QString& in, const QString& folder) {
+    const std::vector<TileRecord> tiles = readTiles(in);
+    std::vector<TileRecord> rounded = tiles;
+    std::uint64_t sumError = 0, values = 0;
+    int maxError = 0;
+    for (auto& t : rounded)
+        for (int i = 0; i < kPixels; ++i) {
+            std::uint16_t* p = t.px.data() + std::size_t(i * kChannels);
+            std::array<std::uint16_t, kChannels> out{};
+            roundToLevels(p, out.data());
+            for (int c = 0; c < kChannels; ++c) {
+                const int e = std::abs(int(out[std::size_t(c)]) - int(p[c]));
+                maxError = std::max(maxError, e);
+                sumError += std::uint64_t(e);
+                ++values;
+            }
+            std::memcpy(p, out.data(), sizeof out);
+        }
+    CmOptions all;
+    all.bias = all.energy = all.crossChannel = all.topBit = true;
+    std::size_t split[2] = {0, 0}, cm[2] = {0, 0}, failures = 0;
+    for (int which = 0; which < 2; ++which) {
+        const auto& set = which ? rounded : tiles;
+        CmModels models;
+        Pixels back{};
+        for (const auto& t : set) {
+            const QByteArray s = splitWithFallback(t.px, true, false);
+            split[which] += std::size_t(s.size());
+            failures += !splitOrTodayDecode(s, back) || back != t.px;
+            models.reset();
+            const QByteArray c = cmPack(t.px, Around{}, all, models);
+            cm[which] += std::size_t(c.size());
+            models.reset();
+            failures += !cmUnpack(c, Around{}, all, models, back) || back != t.px;
+        }
+    }
+    std::printf("%s: %zu tiles; error max %d (%.3f of an 8-bit level), mean %.2f (%.4f of a level)\n", qPrintable(in), tiles.size(),
+                maxError, double(maxError) / kEightBitStep, double(sumError) / double(values), double(sumError) / double(values) / kEightBitStep);
+    std::printf("  Split: %zu → %zu bytes (%.1f %%); context-modelled (cm-all): %zu → %zu bytes (%.1f %%); %zu round-trip failures\n",
+                split[0], split[1], 100.0 * double(split[1]) / double(split[0]), cm[0], cm[1], 100.0 * double(cm[1]) / double(cm[0]),
+                failures);
+    QPoint origin;
+    const QImage before = pictureOf(tiles, origin), after = pictureOf(rounded, origin);
+    before.convertToFormat(QImage::Format_ARGB32).save(folder + QStringLiteral("/before.png"));
+    after.convertToFormat(QImage::Format_ARGB32).save(folder + QStringLiteral("/after.png"));
+    QImage diff(before.size(), QImage::Format_Grayscale8);
+    constexpr int kHalfLevel = kEightBitStep / 2 + 1;  // 129: the most a rounded channel moves, opaque
+    for (int y = 0; y < before.height(); ++y) {
+        const auto* a = reinterpret_cast<const std::uint16_t*>(before.constScanLine(y));
+        const auto* b = reinterpret_cast<const std::uint16_t*>(after.constScanLine(y));
+        auto* d = diff.scanLine(y);
+        for (int x = 0; x < before.width(); ++x) {
+            int e = 0;
+            for (int c = 0; c < kChannels; ++c)
+                e = std::max(e, std::abs(int(a[x * kChannels + c]) - int(b[x * kChannels + c])));
+            d[x] = std::uint8_t(std::min(255, e * 255 / kHalfLevel));
+        }
+    }
+    diff.save(folder + QStringLiteral("/difference.png"));
+    constexpr int kCrop = 160, kZoom = 4;
+    const QRect crop(before.width() / 2 - kCrop / 2, before.height() / 2 - kCrop / 2, kCrop, kCrop);
+    const auto zoomed = [&](const QImage& img) { return img.copy(crop).scaled(kCrop * kZoom, kCrop * kZoom, Qt::IgnoreAspectRatio, Qt::FastTransformation); };
+    zoomed(before.convertToFormat(QImage::Format_ARGB32)).save(folder + QStringLiteral("/crop-before-x4.png"));
+    zoomed(after.convertToFormat(QImage::Format_ARGB32)).save(folder + QStringLiteral("/crop-after-x4.png"));
+    zoomed(diff).save(folder + QStringLiteral("/crop-difference-x4.png"));
+    std::printf("  pictures in %s (crop at %d,%d of the picture, whose corner is layer pixel %d,%d)\n", qPrintable(folder), crop.x(),
+                crop.y(), origin.x(), origin.y());
+    return failures ? 1 : 0;
+}
+
 // ---- The bench ----
 
 struct Variant {
@@ -1818,6 +2555,15 @@ int main(int argc, char** argv) {
         return timeFile(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]), argc > 4 ? std::atoi(argv[4]) : kDefaultRepeats);
     if (argc == 5 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--frames"))
         return frames(QString::fromLocal8Bit(argv[2]), std::atoi(argv[3]), QString::fromLocal8Bit(argv[4]));
+    if (argc == 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--option-c"))
+        return optionC(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]));
+    if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--cm")) {
+        QStringList files;
+        for (int i = 3; i < argc; ++i)
+            files << QString::fromLocal8Bit(argv[i]);
+        const QString only = QString::fromLocal8Bit(argv[2]);
+        return cmBench(only == QLatin1String("all") ? QStringList() : only.split(u','), files);
+    }
     if (argc == 6 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--convert"))
         return convert(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]), QString::fromLocal8Bit(argv[4]),
                        QString::fromLocal8Bit(argv[5]));
