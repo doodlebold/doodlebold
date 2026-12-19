@@ -1205,7 +1205,8 @@ namespace {
 // The warp's pieces are at most this many destination pixels across when the resampler inverts its surface. A pixel's place is
 // refined on the surface itself, so the pieces only find where to start, and reach past the curved outline where it bows out
 // beyond a piece's straight side, by L² / 8R: under the ring's pixel even at the tight bends of an S-curve drawn with the points
-// 30 px apart (R ≈ 9 px, 0.9 px). 16 strayed four times as far; 4 took a third longer to warp a 3000 px layer.
+// 30 px apart (R ≈ 9 px, 0.9 px). 16 strays four times as far, past the ring. The speed hardly depends on it: a 3000 px warp in
+// Bicubic took 248, 243 and 234 ms with 4, 8 and 16 (kMostPieces caps the count first).
 constexpr double kPieceSpan = 8.0;
 // A pixel's centre on the side two pieces share may fall a rounding error outside both: this much past a piece's own square still
 // counts as in it, and the later piece takes the pixel, as wherever pieces overlap.
@@ -1297,7 +1298,7 @@ struct WarpPieces {
     // At a corner, a piece reaching both ways.
     void addRing(const WarpMesh& mesh, double radius) {
         const int across = mesh.across;
-        const double w = box.width(), h = box.height(), piece = 1.0 / across;
+        const double w = box.width(), h = box.height(), side = 1.0 / across;
         struct Slopes {
             QPointF u, v;
         };
@@ -1324,11 +1325,11 @@ struct WarpPieces {
         for (int k = 0; k < across; ++k) {
             const auto ks = static_cast<std::size_t>(k), next = ks + 1;
             const QPointF t0 = mesh.at(k, 0), t1 = mesh.at(k + 1, 0), b0 = mesh.at(k, across), b1 = mesh.at(k + 1, across);
-            add(t0 - rv * top[ks].v, t1 - rv * top[next].v, t1, t0, QPointF(k * piece, -rv), QPointF(piece, rv));
-            add(b0, b1, b1 + rv * bottom[next].v, b0 + rv * bottom[ks].v, QPointF(k * piece, 1.0), QPointF(piece, rv));
+            add(t0 - rv * top[ks].v, t1 - rv * top[next].v, t1, t0, QPointF(k * side, -rv), QPointF(side, rv));
+            add(b0, b1, b1 + rv * bottom[next].v, b0 + rv * bottom[ks].v, QPointF(k * side, 1.0), QPointF(side, rv));
             const QPointF l0 = mesh.at(0, k), l1 = mesh.at(0, k + 1), r0 = mesh.at(across, k), r1 = mesh.at(across, k + 1);
-            add(l0 - ru * left[ks].u, l0, l1, l1 - ru * left[next].u, QPointF(-ru, k * piece), QPointF(ru, piece));
-            add(r0, r0 + ru * right[ks].u, r1 + ru * right[next].u, r1, QPointF(1.0, k * piece), QPointF(ru, piece));
+            add(l0 - ru * left[ks].u, l0, l1, l1 - ru * left[next].u, QPointF(-ru, k * side), QPointF(ru, side));
+            add(r0, r0 + ru * right[ks].u, r1 + ru * right[next].u, r1, QPointF(1.0, k * side), QPointF(ru, side));
         }
         const auto end = static_cast<std::size_t>(across);
         const QPointF tl = mesh.at(0, 0), tr = mesh.at(across, 0), br = mesh.at(across, across), bl = mesh.at(0, across);
@@ -1361,44 +1362,68 @@ struct Place {
     bool inside() const { return u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0; }
 };
 
-// The pieces over each destination tile they reach, in their order, and how each pixel of a tile finds its place.
+// The pieces over each of the listed destination tiles, in their order, and how each pixel of a tile finds its place. Every piece
+// is binned, so overlaps are settled the same whichever tiles are listed.
 struct WarpPlaces {
     const WarpPieces& warp;
     QRect landing;
-    int tx0 = 0, ty0 = 0, tilesAcross = 0;
-    std::vector<std::vector<int>> over;  // per tile of landing, row by row
+    std::vector<TileCoord> listed;       // sorted by rows, within landing
+    std::vector<std::vector<int>> over;  // the pieces over each listed tile
+    QRect every;                         // when every tile of landing is listed, their numbers' rectangle
 
-    WarpPlaces(const WarpPieces& w, const QRect& limit) : warp(w), landing(w.bounds & limit) {
+    WarpPlaces(const WarpPieces& w, const QRect& limit, std::vector<TileCoord> tiles) : warp(w), landing(w.bounds & limit) {
         if (landing.isEmpty())
             return;
-        tx0 = floorDiv(landing.left(), kTile), ty0 = floorDiv(landing.top(), kTile);
-        tilesAcross = floorDiv(landing.right(), kTile) - tx0 + 1;
-        over.resize(static_cast<std::size_t>(tilesAcross) * (floorDiv(landing.bottom(), kTile) - ty0 + 1));
+        sortUnique(tiles);
+        for (const TileCoord c : tiles)
+            if (TiledImage::tileRect(c.x, c.y).intersects(landing))
+                listed.push_back(c);
+        over.resize(listed.size());
+        if (std::int64_t(listed.size()) == tilesIn(landing))
+            every = QRect(QPoint(floorDiv(landing.left(), kTile), floorDiv(landing.top(), kTile)),
+                          QPoint(floorDiv(landing.right(), kTile), floorDiv(landing.bottom(), kTile)));
         for (std::size_t i = 0; i < warp.pieces.size(); ++i) {
-            const Quad& q = warp.pieces[i].quad;
-            const QRect r = boundsOf(q).toAlignedRect() & landing;
+            const QRect r = boundsOf(warp.pieces[i].quad).toAlignedRect() & landing;
             if (r.isEmpty())
                 continue;
-            for (int ty = floorDiv(r.top(), kTile); ty <= floorDiv(r.bottom(), kTile); ++ty)
-                for (int tx = floorDiv(r.left(), kTile); tx <= floorDiv(r.right(), kTile); ++tx)
-                    over[static_cast<std::size_t>((ty - ty0) * tilesAcross + (tx - tx0))].push_back(static_cast<int>(i));
+            // A large piece over few listed tiles (content far apart in a large box) looks through the list, not its tiles.
+            if (tilesIn(r) <= std::int64_t(listed.size())) {
+                for (int ty = floorDiv(r.top(), kTile); ty <= floorDiv(r.bottom(), kTile); ++ty)
+                    for (int tx = floorDiv(r.left(), kTile); tx <= floorDiv(r.right(), kTile); ++tx)
+                        if (const int at = indexOf(tx, ty); at >= 0)
+                            over[static_cast<std::size_t>(at)].push_back(static_cast<int>(i));
+            } else {
+                for (std::size_t at = 0; at < listed.size(); ++at)
+                    if (TiledImage::tileRect(listed[at].x, listed[at].y).intersects(r))
+                        over[at].push_back(static_cast<int>(i));
+            }
         }
+    }
+
+    // Where tile (tx, ty) is in the list, or -1.
+    int indexOf(int tx, int ty) const {
+        if (!every.isEmpty())
+            return every.contains(tx, ty) ? (ty - every.top()) * every.width() + (tx - every.left()) : -1;
+        const auto byRows = [](TileCoord a, TileCoord b) { return a.y != b.y ? a.y < b.y : a.x < b.x; };
+        const auto at = std::lower_bound(listed.begin(), listed.end(), TileCoord{tx, ty}, byRows);
+        return at != listed.end() && at->x == tx && at->y == ty ? static_cast<int>(at - listed.begin()) : -1;
     }
 
     std::vector<TileCoord> tiles() const {
         std::vector<TileCoord> out;
-        for (std::size_t i = 0; i < over.size(); ++i)
+        for (std::size_t i = 0; i < listed.size(); ++i)
             if (!over[i].empty())
-                out.push_back({tx0 + static_cast<int>(i) % tilesAcross, ty0 + static_cast<int>(i) / tilesAcross});
+                out.push_back(listed[i]);
         return out;
     }
 
     // The places of tile (tx, ty)'s pixels within landing, kTile × kTile row by row.
     void fill(int tx, int ty, std::vector<Place>& places) const {
         places.assign(static_cast<std::size_t>(kTile) * kTile, Place{});
-        if (tx < tx0 || ty < ty0 || tx >= tx0 + tilesAcross || (ty - ty0) * tilesAcross >= int(over.size()))
+        const int listedAt = indexOf(tx, ty);
+        if (listedAt < 0)
             return;
-        const std::vector<int>& list = over[static_cast<std::size_t>((ty - ty0) * tilesAcross + (tx - tx0))];
+        const std::vector<int>& list = over[static_cast<std::size_t>(listedAt)];
         const QRect part = TiledImage::tileRect(tx, ty) & landing;
         if (list.empty() || part.isEmpty())
             return;
@@ -1466,18 +1491,47 @@ struct WarpPlaces {
     }
 };
 
+// Where the pixels reading from `part` of the source box lie: the surface over the part, sampled at its corners, edges' middles and
+// centre (a part is a tile at most, over which the surface is as good as affine), and the kernel's reach past that in destination
+// pixels, with the ring's source pixel, and the half pixel to a pixel's centre and a pixel for rounding.
+QRect landsOf(const WarpSurface& surface, const QRect& box, const QRect& part, double radius) {
+    const double w = box.width(), h = box.height();
+    const double u0 = (part.left() - box.left()) / w, u1 = (part.right() + 1 - box.left()) / w;
+    const double v0 = (part.top() - box.top()) / h, v1 = (part.bottom() + 1 - box.top()) / h;
+    const QPointF first = surface.at(u0, v0);
+    double x0 = first.x(), x1 = x0, y0 = first.y(), y1 = y0;
+    for (const double v : {v0, (v0 + v1) / 2.0, v1})
+        for (const double u : {u0, (u0 + u1) / 2.0, u1}) {
+            const QPointF p = surface.at(u, v);
+            x0 = std::min(x0, p.x()), x1 = std::max(x1, p.x());
+            y0 = std::min(y0, p.y()), y1 = std::max(y1, p.y());
+        }
+    const QRectF lands(QPointF(x0, y0), QPointF(x1, y1));
+    QPointF place, su, sv;
+    surface.at((u0 + u1) / 2.0, (v0 + v1) / 2.0, place, su, sv);
+    const double scale =
+        std::max({1.0, std::sqrt(su.x() * su.x() + su.y() * su.y()) / w, std::sqrt(sv.x() * sv.x() + sv.y() * sv.y()) / h});
+    const double reach = (radius + 1.0) * scale + 2.0;
+    return lands.adjusted(-reach, -reach, reach, reach).toAlignedRect();
+}
+
 // resamplePlane and resampleSmooth for a warp: each destination pixel reads at its place, the one source pixel there in Nearest,
 // the kernel round it in the smooth qualities, widened by the surface's shrink there as for a quad.
 template <int N, typename Source, typename Emit>
-void warpPlane(const Source& source, const WarpPieces& warp, const QRect& limit, Interpolation quality, Edge edge, Emit& deliver) {
+void warpPlane(const Source& source, const WarpPieces& warp, const QRect& limit, std::int64_t denseTiles, Interpolation quality, Edge edge,
+               Emit& deliver) {
     const QRect box = warp.box;
-    if (source.empty() || box.isEmpty())
-        return;
-    const WarpPlaces places(warp, limit);
-    if (places.landing.isEmpty())
+    const QRect landing = warp.bounds & limit;
+    if (source.empty() || box.isEmpty() || landing.isEmpty())
         return;
     const Filter filter = filterOf(quality);
     const double w = box.width(), h = box.height();
+    std::vector<TileCoord> tiles;
+    if (!visitOnlyLandingTiles() && tilesIn(landing) <= denseTiles)
+        addTilesOf(landing, tiles);
+    else
+        source.forEachTile([&](const QRect& part) { addTilesOf(landsOf(warp.surface, box, part, filter.radius) & landing, tiles); });
+    const WarpPlaces places(warp, limit, std::move(tiles));
     renderTiles<N>(
         places.tiles(),
         [&](int tx, int ty, std::uint16_t* values) {
@@ -1526,9 +1580,10 @@ SelectionMask warpMask(const SelectionMask& src, const QRect& sourceRect, const 
     const WarpPieces pieces(warp, sourceRect, interpolation);
     if (src.keepsOffCanvas()) {  // a layer's mask: what lands past the canvas is kept, as the layer's pixels are
         sink.out.keepOffCanvas();
-        warpPlane<1>(storedPlaneOf(src, sourceRect), pieces, reachOf(src.rect(), pieces.bounds, src.area()), interpolation, edge, sink);
+        warpPlane<1>(storedPlaneOf(src, sourceRect), pieces, reachOf(src.rect(), pieces.bounds, src.area()),
+                     tilesIn(nearAreaOf(src.size())), interpolation, edge, sink);
     } else {
-        warpPlane<1>(planeOf(src, sourceRect), pieces, src.rect(), interpolation, edge, sink);
+        warpPlane<1>(planeOf(src, sourceRect), pieces, src.rect(), tilesIn(src.rect()), interpolation, edge, sink);
     }
     sink.out.squeeze();
     return std::move(sink.out);
@@ -1539,7 +1594,8 @@ SelectionMask warpMask(const SelectionMask& src, const QRect& sourceRect, const 
 TiledImage resample(const TiledImage& src, const QRect& sourceRect, const Warp& warp, Interpolation interpolation) {
     ImageSink sink(src.size());
     const WarpPieces pieces(warp, sourceRect, interpolation);
-    warpPlane<4>(planeOf(src, sourceRect), pieces, reachOf(src.rect(), pieces.bounds, src.paintArea()), interpolation, Edge::Fades, sink);
+    warpPlane<4>(planeOf(src, sourceRect), pieces, reachOf(src.rect(), pieces.bounds, src.paintArea()), tilesIn(src.nearArea()),
+                 interpolation, Edge::Fades, sink);
     sink.out.squeeze();
     return std::move(sink.out);
 }
@@ -1583,7 +1639,7 @@ SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Warp&
     if (box.isEmpty())
         return out;
     const WarpPieces pieces(warp, box, interpolation);
-    const WarpPlaces places(pieces, out.area());
+    const WarpPlaces places(pieces, out.area(), tiles);
     const Filter filter = filterOf(interpolation);
     std::vector<Place> found;
     for (const TileCoord c : tiles) {

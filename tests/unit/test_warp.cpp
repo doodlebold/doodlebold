@@ -1,4 +1,5 @@
 #include "core/document/Document.h"
+#include "core/transform/Lift.h"
 #include "core/transform/Warp.h"
 #include "core/util/CpuCores.h"
 
@@ -37,6 +38,22 @@ TiledImage pattern(const QRect& r) {
 }
 
 const QRect kBox(40, 30, 85, 51);
+
+// Every tile the same, past the canvas too.
+void expectSameTiles(const TiledImage& a, const TiledImage& b) {
+    std::size_t held = 0, others = 0;
+    for (const auto& [c, t] : a.tiles()) {
+        if (!t)
+            continue;
+        ++held;
+        const Tile* o = b.tile(c.x, c.y);
+        ASSERT_TRUE(o) << "tile " << c.x << "," << c.y;
+        ASSERT_EQ(t->px, o->px) << "tile " << c.x << "," << c.y;
+    }
+    for (const auto& [c, t] : b.tiles())
+        others += t ? 1 : 0;
+    EXPECT_EQ(held, others);
+}
 
 bool same(const TiledImage& a, const TiledImage& b) {
     for (int y = 0; y < a.size().height(); ++y)
@@ -282,5 +299,40 @@ TEST(Warp, LandingMatchesTheCarry) {
         for (int y = 0; y < kCanvas.height(); ++y)
             for (int x = 0; x < kCanvas.width(); ++x)
                 ASSERT_EQ(carried.at(x, y) != 0, landing.at(x, y) != 0) << int(q) << " at " << x << "," << y;
+    }
+}
+
+// Content far apart makes a box millions of pixels wide: the warp fills the tiles its content lands on, not the box's, as a quad
+// does. A fresh grid gives it back exactly, and one with a corner moved carries the content near it.
+TEST(Warp, FarContentWarpsWhatItHolds) {
+    constexpr int kFar = 3'000'000;  // as Transform.FarContentComesBack: two billion tiles' box
+    const TiledImage near = pattern(kBox);
+    const TiledImage apart = composeOver(near, moveExactly(near, kBox, Turn::None, QPoint(kFar, -kFar)));
+    const QRect box = apart.contentBounds(true);
+    for (const Interpolation q : {Interpolation::Nearest, Interpolation::Bicubic})
+        expectSameTiles(apart, resample(apart, box, fresh(box, 3), q));
+    Warp moved = fresh(box, 3);
+    moved.at(0, 3) += QPointF(40, 30);  // the bottom-left corner, by the content on the canvas
+    const TiledImage out = resample(apart, box, moved, Interpolation::Bicubic);
+    const QRect landed = out.contentBounds(true) & QRect(QPoint(0, 0), kCanvas);
+    EXPECT_LE(std::abs(landed.left() - (kBox.left() + 40)), 4);
+    EXPECT_LE(std::abs(landed.bottom() - (kBox.bottom() + 30)), 4);
+}
+
+// Filling only the tiles the source's tiles land on gives the same pixels as filling every tile of the warp's box.
+TEST(Warp, ListedTilesMatch) {
+    const TiledImage near = pattern(kBox);
+    const TiledImage twice = composeOver(near, moveExactly(near, kBox, Turn::None, QPoint(-700, -400)));
+    const QRect box = twice.contentBounds(true);
+    Warp w = fresh(box, 3);
+    w.at(1, 1) += QPointF(60, -40);
+    w.at(3, 3) += QPointF(-30, 25);
+    for (const Interpolation q : kAllModes) {
+        const TiledImage every = resample(twice, box, w, q);
+        visitOnlyLandingTiles() = true;
+        const TiledImage listed = resample(twice, box, w, q);
+        visitOnlyLandingTiles() = false;
+        SCOPED_TRACE(int(q));
+        expectSameTiles(every, listed);
     }
 }
