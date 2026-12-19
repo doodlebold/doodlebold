@@ -1181,7 +1181,9 @@ TEST(LayerPanel, HeldKeysGreyTheBoxes) {
     const QRect maskOn(thumbBox.right() + 1 + test::px(4), row.center().y() - (2 * test::px(16) + test::px(2)) / 2, test::px(16),
                        test::px(16));
     const QRect folderRow = view->visualRect(model->indexOf(s.folder));
-    const QPoint arrow(folderRow.left() + arrowLane + (test::px(12) - 1) / 2, folderRow.center().y());
+    // Up and left of the arrow's middle pixel, which at 75 % is on its sloping side and drawn partly covered: covered whole at
+    // every size, pointing right or down.
+    const QPoint arrow(folderRow.left() + arrowLane + (test::px(12) - 1) / 2 - 1, folderRow.center().y() - 1);
     const QPoint lockFrame(lockBox.left(), lock.y());  // the box's 1 px frame, on its left side
     const auto hoverOver = [view](const QPoint& at, Qt::KeyboardModifiers keys) {
         QHoverEvent e(QEvent::HoverMove, QPointF(at), QPointF(view->viewport()->mapToGlobal(at)), QPointF(at), keys);
