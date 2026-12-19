@@ -12,6 +12,8 @@
 #include <QTemporaryDir>
 #include <QThread>
 
+#include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <optional>
 
@@ -239,6 +241,7 @@ int runChild(const QString& mode, const QString& path, std::optional<int> killAf
     if (!child.waitForStarted())
         return -1;
     if (killAfterMs) {
+        child.waitForReadyRead(kChildMs);  // its canvases made, it is saving (and saves till killed)
         QThread::msleep(static_cast<unsigned long>(*killAfterMs));
         child.kill();  // SIGKILL: no cleanup of any kind
     }
@@ -255,9 +258,12 @@ TEST(SafeSaveChild, Saves) {
         return;
     const QString mode = job.section(QLatin1Char('|'), 0, 0);
     const QString path = job.section(QLatin1Char('|'), 1);
-    if (mode == QLatin1String("loop")) {  // saves A and B in turn until killed
+    if (mode == QLatin1String("loop")) {  // saves A and B in turn until killed, once it has said it is saving
+        const std::array<DocumentContent, 2> canvases = {bigContent(kBigSeedA), bigContent(kBigSeedB)};
+        std::fputs("saving\n", stdout);
+        std::fflush(stdout);
         for (unsigned i = 0;; ++i)
-            (void)DoodleFormat::saveKeepingFrames(bigContent(i % 2 ? kBigSeedB : kBigSeedA), path);
+            (void)DoodleFormat::saveKeepingFrames(canvases[i % 2], path);
     }
     if (mode == QLatin1String("die")) {  // ends the process once the temporary file is written, before anything replaces the file
         DoodleFormat::setSaveFaultsForTests({.written = [](const QString&) { std::_Exit(0); }, .readBack = {}});
@@ -282,7 +288,7 @@ TEST(SafeSave, KilledMidSaveLeavesAWholeFile) {
     const QByteArray bytesA = bytesOf(a), bytesB = bytesOf(b);
     ASSERT_TRUE(QFile::copy(a, path));
     for (int k = 0; k < kKills; ++k) {
-        runChild(QStringLiteral("loop"), path, int(QRandomGenerator::global()->bounded(kMostKillDelayMs)) + 100);
+        runChild(QStringLiteral("loop"), path, int(QRandomGenerator::global()->bounded(kMostKillDelayMs)));
         const QByteArray now = bytesOf(path);
         EXPECT_TRUE(now == bytesA || now == bytesB) << "kill " << k << ": " << now.size() << " bytes";
     }

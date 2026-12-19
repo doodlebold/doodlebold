@@ -386,6 +386,10 @@ std::vector<const LayerNode*> maskedFolders(const LayerNode& n) {
 struct TilePacking {
     bool eightBitAllowed = false;  // EightBitPlanes (an animation's, kEightBitVersion)
     bool splitAllowed = false;  // Split (kSplitTilesVersion), where the header can be written over at the end
+    // Each blob unpacked and compared with its tile as it is made (readsBackAs): for writings nothing reads back after (exports,
+    // pipes). A save reads its whole file back and compares it (saveSafely), with the same decoder, so it skips this: on the
+    // artist's 74 MB file this check was 8 % of a save's time on one core, and caught nothing the read-back doesn't.
+    bool checkTiles = true;
     std::atomic<bool> usedEightBit{false};
     std::atomic<bool> usedSplit{false};
     std::atomic<bool> mismatch{false};  // a blob that didn't unpack to the values it was made from: the writing fails
@@ -441,7 +445,7 @@ QByteArray tileBlob(const Tile& tile, TilePacking& packing) {
         packing.usedEightBit = true;
     if (static_cast<Codec>(blob[0]) == Codec::Split)
         packing.usedSplit = true;
-    if (!readsBackAs(blob, 4, tile.px.data()))
+    if (packing.checkTiles && !readsBackAs(blob, 4, tile.px.data()))
         packing.mismatch = true;
     return blob;
 }
@@ -511,8 +515,8 @@ QByteArray layerPayload(const LayerNode& layer, TilePacking& packing, WrittenTil
     return w.take();
 }
 
-// A selection's or a mask's tiles; each blob is checked to read back, and `mismatch` set where one doesn't.
-QByteArray coveragePayload(const SelectionMask& mask, std::atomic<bool>& mismatch, std::optional<LayerId> layer = std::nullopt) {
+// A selection's or a mask's tiles. With `mismatch`, each blob is checked to read back, and it is set where one doesn't.
+QByteArray coveragePayload(const SelectionMask& mask, std::atomic<bool>* mismatch, std::optional<LayerId> layer = std::nullopt) {
     std::vector<std::pair<TileCoord, const SelectionTile*>> tiles;
     for (const auto& [coord, ptr] : mask.tiles())
         tiles.emplace_back(coord, ptr.get());
@@ -523,8 +527,8 @@ QByteArray coveragePayload(const SelectionMask& mask, std::atomic<bool>& mismatc
         const SelectionTile* t = tiles[static_cast<std::size_t>(i)].second;
         if (!SelectionMask::isFull(t)) {
             blobs[static_cast<std::size_t>(i)] = encodeValues(t->v.data(), 1);
-            if (!readsBackAs(blobs[static_cast<std::size_t>(i)], 1, t->v.data()))
-                mismatch = true;
+            if (mismatch && !readsBackAs(blobs[static_cast<std::size_t>(i)], 1, t->v.data()))
+                *mismatch = true;
         }
     });
     ByteWriter w(ByteOrder::Little);
@@ -2041,7 +2045,8 @@ private:
                 if (!r.ok() || layer == byId.end() || !layer->second->mask)
                     return std::nullopt;
                 std::atomic<bool> mismatch{false};
-                payloads.push_back(coveragePayload(*layer->second->mask, mismatch, layer->second->props.id));
+                payloads.push_back(
+                    coveragePayload(*layer->second->mask, m_packing.checkTiles ? &mismatch : nullptr, layer->second->props.id));
                 m_pendingMismatch = m_pendingMismatch || mismatch;
             } else {
                 payloads.push_back(chunk.payload);
@@ -2094,6 +2099,7 @@ private:
                 TilePacking alone;
                 alone.eightBitAllowed = true;
                 alone.splitAllowed = m_packing.splitAllowed;
+                alone.checkTiles = m_packing.checkTiles;
                 blob = tileBlob(*records[i].tile, alone);
                 m_pendingMismatch = m_pendingMismatch || alone.mismatch;
             }
@@ -2155,7 +2161,7 @@ FrameNodes frameAsWritten(const FrameNodes& nodes, bool crop, QSize canvas) {
 // `target`: the file the device's bytes will replace, where the device is a temporary file (saveSafely); otherwise the device's
 // own file name, if it has one (as QSaveFile names its target, for exports through io::saveFile).
 FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::vector<WrittenFrame>* written, bool references, bool crop,
-                         const QString& target = {}) {
+                         const QString& target = {}, bool checkTiles = true) {
     const DocumentContent content = asWritten(given, crop);
     const FileError failed{FileError::Kind::CannotWrite, device.errorString()};
     // Saving over a file frames are read from: where it isn't held open (Windows), they are read first, as it is replaced, but for
@@ -2225,6 +2231,7 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
     // kSplitTilesVersion once any did; then EightBitPlanes isn't tried: Split packs 8-bit tiles smaller (research, phase 2).
     const bool eightBitAllowed = hasAnimation(animation) && !device.isSequential();
     TilePacking packing;
+    packing.checkTiles = checkTiles;
     packing.splitAllowed = !device.isSequential() && splitTilesWritten().load();
     packing.eightBitAllowed = eightBitAllowed && !packing.splitAllowed;
     // And a tile whose pixels were written before points there (Codec::SameAs), under the same conditions: kSharedTilesVersion.
@@ -2233,14 +2240,15 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
     // A layer mask's part past the canvas, or a masked layer's paint there, makes the header kOffCanvasMaskVersion, written over
     // at the end as the others are; a device that can't go back gets the canvas's part alone, read as an earlier version's.
     const bool offCanvasAllowed = !device.isSequential();
+    std::atomic<bool>* const tileCheck = packing.checkTiles ? &packing.mismatch : nullptr;  // masks' and the selection's tiles
     bool usedOffCanvas = false;
     const auto maskPayload = [&](const LayerNode& node) {
         if (!maskNeedsOffCanvas(node, content.size()))
-            return coveragePayload(*node.mask, packing.mismatch, node.props.id);
+            return coveragePayload(*node.mask, tileCheck, node.props.id);
         if (!offCanvasAllowed)
-            return coveragePayload(node.mask->onCanvas(), packing.mismatch, node.props.id);
+            return coveragePayload(node.mask->onCanvas(), tileCheck, node.props.id);
         usedOffCanvas = true;
-        return coveragePayload(*node.mask, packing.mismatch, node.props.id);
+        return coveragePayload(*node.mask, tileCheck, node.props.id);
     };
     // Save and Save As copy unchanged frames from their file (FrameCopier); exports and recovery copies pack every frame, as before.
     std::optional<FrameCopier> copier;
@@ -2332,7 +2340,7 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
             else if (written)
                 written->push_back({held, at, device.pos()});
         }
-    if (content.state.selection && !writeChunk(device, kSelectionChunk, coveragePayload(*content.state.selection, packing.mismatch)))
+    if (content.state.selection && !writeChunk(device, kSelectionChunk, coveragePayload(*content.state.selection, tileCheck)))
         return FileResult<>::failure(failed);
     if (packing.mismatch)
         return FileResult<>::failure(notReadBack());
@@ -2511,7 +2519,7 @@ FileResult<> saveSafely(const DocumentContent& content, const QString& path, std
     const auto cannot = [&why] { return FileResult<>::failure({FileError::Kind::CannotWrite, why}); };
     if (!out.open(&why))
         return cannot();
-    if (auto done = writeCanvas(content, out.file(), written, references, crop, out.target()); !done)
+    if (auto done = writeCanvas(content, out.file(), written, references, crop, out.target(), false); !done)
         return done;
     if (!out.syncToDisk(&why))
         return cannot();

@@ -13,7 +13,8 @@ namespace doodlebold::io {
 // - A symbolic link is followed: the file it names is replaced, and the link stays.
 // - The replacement is one rename: rename(2) on POSIX, then the folder synced (best effort) so the rename survives a power cut; MoveFileExW with
 //   MOVEFILE_REPLACE_EXISTING and MOVEFILE_WRITE_THROUGH on Windows, as QSaveFile does there. Where the old file is open
-//   elsewhere without leave to delete it (another program, on Windows), the rename fails and the old file stays.
+//   elsewhere without leave to delete it (another program, on Windows), the rename is tried again for half a second, then fails
+//   and the old file stays.
 // - Until replace() succeeds, the old file is untouched; a failure, or destroying this, removes the temporary file. A process
 //   killed while writing leaves the old file whole and the temporary file behind.
 class ReplacingFile {
@@ -29,7 +30,8 @@ public:
     // The file replace() puts this in place of: the target, or the file a symbolic link there names.
     const QString& target() const { return m_target; }
     const QString& temporaryPath() const { return m_temporary; }
-    // Everything written so far on the disk itself (flushed and synced), so a read-back reads what the disk holds.
+    // Everything written on the disk itself (flushed, closed and synced), so a read-back by its path reads what the disk holds.
+    // Nothing more is written after it.
     bool syncToDisk(QString* why);
     // Puts the temporary file in the target's place. False with `why` set, the target as it was, if it can't.
     bool replace(QString* why);
