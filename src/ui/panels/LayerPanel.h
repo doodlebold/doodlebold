@@ -58,8 +58,6 @@ public:
 
 signals:
     void editRefused(const QString& message);
-    // selectedLayers() changed: Copy is offered with several chosen.
-    void chosenLayersChanged();
 
 private:
     void onLayersChanged();

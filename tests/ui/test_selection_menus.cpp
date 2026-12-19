@@ -239,7 +239,7 @@ TEST_F(SelectionMenuTest, CutRemovesTheSelectedPart) {
 TEST_F(SelectionMenuTest, ClipboardCommandsWait) {
     QGuiApplication::clipboard()->clear();
     EXPECT_FALSE(action("edit.cut")->isEnabled());
-    EXPECT_FALSE(action("edit.copy")->isEnabled());
+    EXPECT_TRUE(action("edit.copy")->isEnabled()) << "with nothing selected, the whole layer";
     EXPECT_FALSE(action("edit.paste")->isEnabled());
     EXPECT_FALSE(action("edit.pasteKeep")->isEnabled());
     paint(QRect(100, 60, 40, 40), Qt::red);
@@ -250,7 +250,8 @@ TEST_F(SelectionMenuTest, ClipboardCommandsWait) {
     EXPECT_TRUE(action("edit.paste")->isEnabled());
     EXPECT_TRUE(action("edit.pasteKeep")->isEnabled());
     ASSERT_TRUE(doc()->deselect());
-    EXPECT_FALSE(action("edit.copy")->isEnabled());
+    EXPECT_FALSE(action("edit.cut")->isEnabled());
+    EXPECT_TRUE(action("edit.copy")->isEnabled());
 }
 
 TEST_F(SelectionMenuTest, PasteKeepKeepsSelection) {
@@ -724,7 +725,6 @@ TEST_F(SelectionMenuTest, CopiesChosenLayersWhole) {
     const LayerId high = doc()->addLayer().value();
     paint(QRect(150, 100, 20, 20), Qt::blue);
     ASSERT_FALSE(doc()->selection());
-    EXPECT_FALSE(action("edit.copy")->isEnabled()) << "one layer and no selection: nothing to copy";
     selectLayerRows(*window, {low, high});
     EXPECT_TRUE(action("edit.copy")->isEnabled());
     trigger("edit.copy");
@@ -797,4 +797,75 @@ TEST_F(SelectionMenuTest, DuplicateTakesEveryChosen) {
     EXPECT_EQ(root.children[2].props.id, high);
     EXPECT_EQ(window->findChild<LayerPanel*>()->selectedLayers(),
               (std::vector<LayerId>{root.children[1].props.id, root.children[3].props.id}));
+}
+
+namespace {
+
+// A plain click on the layer's name in the Layers panel, as the mouse makes it.
+void clickLayerRow(MainWindow& window, LayerId id, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+    auto* view = window.findChild<QTreeView*>(QStringLiteral("layerTree"));
+    auto* model = window.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    const QRect row = view->visualRect(model->indexOf(id));
+    const QPointF at(row.left() + test::px(120), row.center().y());
+    const QPointF global = view->viewport()->mapToGlobal(at);
+    QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::LeftButton, Qt::LeftButton, mods);
+    QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::LeftButton, Qt::NoButton, mods);
+    QCoreApplication::sendEvent(view->viewport(), &press);
+    QCoreApplication::sendEvent(view->viewport(), &release);
+    QCoreApplication::processEvents();
+}
+
+}
+
+// Paste gives what was copied last: several layers, then one, then several again, then a selection's pixels, a folder, and
+// another program's picture, with nothing selected on the canvas unless said.
+TEST_F(SelectionMenuTest, PasteGivesTheLastCopy) {
+    const LayerId low = doc()->currentLayerId();
+    paint(QRect(10, 10, 20, 20), Qt::red);
+    const LayerId high = doc()->addLayer().value();
+    paint(QRect(150, 100, 20, 20), Qt::blue);
+    const auto pastedTop = [this] { return doc()->currentLayerId(); };  // Paste makes the top pasted layer current
+    const auto copyAndPaste = [this](int added) {
+        const int layers = int(doc()->layers().root().children.size());
+        trigger("edit.copy");
+        trigger("edit.paste");
+        EXPECT_EQ(int(doc()->layers().root().children.size()), layers + added);
+    };
+
+    selectLayerRows(*window, {low, high});
+    copyAndPaste(2);
+    clickLayerRow(*window, low);
+    ASSERT_EQ(window->findChild<LayerPanel*>()->selectedLayers(), std::vector<LayerId>{low});
+    EXPECT_TRUE(action("edit.copy")->isEnabled()) << "one layer, nothing selected: the whole layer";
+    copyAndPaste(1);
+    EXPECT_EQ(doc()->layer(pastedTop())->pixels.contentBounds(true), QRect(10, 10, 20, 20)) << "the one layer, not the two again";
+
+    selectLayerRows(*window, {low, high});
+    copyAndPaste(2);
+
+    clickLayerRow(*window, high);
+    select(QRect(150, 100, 10, 10));
+    copyAndPaste(1);
+    EXPECT_EQ(doc()->layer(pastedTop())->pixels.contentBounds(true), QRect(150, 100, 10, 10));
+    ASSERT_FALSE(doc()->selection()) << "Paste deselects";
+
+    doc()->setCurrentLayer(high);
+    const LayerId folder = doc()->addFolder().value();
+    ASSERT_TRUE(doc()->moveLayer(high, folder, 0));
+    clickLayerRow(*window, folder);
+    copyAndPaste(1);
+    ASSERT_TRUE(doc()->layer(pastedTop())->isFolder());
+    EXPECT_EQ(doc()->layer(pastedTop())->children.size(), 1u) << "with what is in it";
+
+    selectLayerRows(*window, {low, high});
+    trigger("edit.copy");
+    QImage outside(30, 30, QImage::Format_ARGB32);
+    outside.fill(Qt::green);
+    QGuiApplication::clipboard()->setImage(outside);
+    QCoreApplication::processEvents();
+    const int layers = doc()->layers().layerCount();
+    trigger("edit.paste");
+    EXPECT_EQ(doc()->layers().layerCount(), layers + 1) << "another program's picture, copied last";
+    EXPECT_EQ(doc()->currentLayer()->pixels.contentBounds(true).size(), QSize(30, 30));
 }

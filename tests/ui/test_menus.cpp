@@ -303,7 +303,7 @@ TEST_F(MenuTest, EntriesAreGreyedWhenTheyCannotApply) {
     EXPECT_FALSE(command("edit.undo")->isEnabled());
     EXPECT_FALSE(command("edit.redo")->isEnabled());
     EXPECT_FALSE(command("edit.cut")->isEnabled());
-    EXPECT_FALSE(command("edit.copy")->isEnabled());
+    EXPECT_TRUE(command("edit.copy")->isEnabled()) << "with nothing selected, Copy takes the whole layer";
     EXPECT_FALSE(command("selection.deselect")->isEnabled());
     EXPECT_FALSE(command("selection.invert")->isEnabled());
     EXPECT_FALSE(command("layer.delete")->isEnabled());
