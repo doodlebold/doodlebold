@@ -68,6 +68,9 @@ public:
     static void readFramesWaitingIn(const QString& path);
     // Save and Save As of a canvas: written as write() writes it, committed, then every frame written has the new file as its
     // copy, and the store keeps only the frames changed since. Not for exports or recovery copies, whose files don't last.
+    // Only what lies on the canvas is written, of every layer (text layers apart), mask and frame (cropToCanvas), with no
+    // question asked. The open canvas keeps what it has past the edge, its frames too: a frame cropped in the file doesn't take
+    // the file as its copy.
     static FileResult<> saveKeepingFrames(const DocumentContent& content, const QString& path);
     // A recovery copy (RecoveryStore): frames that are in a saved file still as it was are written as references into it, not as
     // their pixels (storage item 2), so a copy holds only the frames changed since the last save. Restoring checks each file is
