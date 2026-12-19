@@ -375,6 +375,22 @@ void layOnCanvas(LayerNode& node, const QSize& size) {
 
 }
 
+EditResult<std::vector<LayerId>> duplicateLayers(DocumentState& s, const std::vector<LayerId>& ids) {
+    using R = EditResult<std::vector<LayerId>>;
+    const std::vector<LayerId> parts = topMost(s.layers, ids);
+    if (parts.empty())
+        return R::failure(EditError::NoSuchLayer);
+    std::vector<LayerId> copies;
+    for (const LayerId id : parts) {
+        const auto copy = duplicate(s, id);
+        if (!copy)
+            return R::failure(copy.error());
+        copies.push_back(copy.value());
+    }
+    s.maskTarget = false;
+    return copies;
+}
+
 EditResult<std::vector<LayerId>> pasteLayers(DocumentState& s, const std::vector<LayerNode>& layers, const QSize& canvas) {
     using R = EditResult<std::vector<LayerId>>;
     if (layers.empty())

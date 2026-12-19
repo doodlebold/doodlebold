@@ -719,3 +719,19 @@ TEST_F(SelectionMenuTest, SoftSelectionClearsInPart) {
     find<QToolButton>("clearLayerButton")->click();
     EXPECT_NEAR(doc()->currentLayer()->pixels.pixel(110, 70)[3], kOne / 2, 1);
 }
+
+// Duplicate Layer (Shift+D) from the Layer menu duplicates every chosen layer, as one step, and chooses the copies.
+TEST_F(SelectionMenuTest, DuplicateTakesEveryChosen) {
+    const LayerId low = doc()->currentLayerId();
+    const LayerId high = doc()->addLayer().value();
+    selectLayerRows(*window, {low, high});
+    const int base = steps();
+    trigger("layer.copy");
+    EXPECT_EQ(steps(), base + 1);
+    const LayerNode& root = doc()->layers().root();
+    ASSERT_EQ(root.children.size(), 4u);
+    EXPECT_EQ(root.children[0].props.id, low);
+    EXPECT_EQ(root.children[2].props.id, high);
+    EXPECT_EQ(window->findChild<LayerPanel*>()->selectedLayers(),
+              (std::vector<LayerId>{root.children[1].props.id, root.children[3].props.id}));
+}

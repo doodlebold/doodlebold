@@ -416,7 +416,16 @@ void MainWindow::registerLayerCommands() {
             m_animation->duplicateFrames();
             return;
         }
-        withLayer([this](Document* d, LayerId id) { report(d->duplicateLayer(id)); });
+        withLayer([this](Document* d, LayerId id) {
+            if (const auto ids = m_layers->selectedLayers(); ids.size() > 1) {
+                const auto copies = d->duplicateLayers(ids);
+                if (copies)
+                    m_layers->selectLayers(copies.value());
+                report(copies);
+            } else {
+                report(d->duplicateLayer(id));
+            }
+        });
     });
     bind(
         "layer.delete",

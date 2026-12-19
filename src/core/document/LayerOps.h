@@ -20,6 +20,9 @@ namespace doodlebold::layer_ops {
 EditResult<LayerId> addLayer(DocumentState& s);
 EditResult<LayerId> addFolder(DocumentState& s);
 EditResult<LayerId> duplicate(DocumentState& s, LayerId id);
+// Duplicate Layer with several chosen: each (layer_ops::topMost, a folder with what is in it) duplicated just above itself, as
+// duplicate does; the top copy current. Returns the copies' ids, bottom to top. NoSuchLayer with none.
+EditResult<std::vector<LayerId>> duplicateLayers(DocumentState& s, const std::vector<LayerId>& ids);
 EditResult<> remove(DocumentState& s, LayerId id);
 // Composites `id` onto the sibling below it; the lower layer keeps its own properties and becomes current.
 EditResult<> mergeDown(DocumentState& s, LayerId id);

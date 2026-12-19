@@ -1249,14 +1249,13 @@ TEST(LayerPanel, ClippedLayerShowsRedBar) {
     EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("layer_panel_clipped")));
 }
 
-TEST(LayerPanel, MultiSelectLeavesThreeButtons) {
+TEST(LayerPanel, MultiSelectLeavesFourButtons) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
     auto* model = panel.findChild<LayerTreeModel*>();
     const auto enabled = [&panel](const char* name) { return child<QToolButton>(panel, name)->isEnabled(); };
-    const char* const oneLayerOnly[] = {"newLayerButton",  "newFolderButton", "duplicateButton",
-                                        "mergeDownButton", "newMaskButton",   "applyMaskButton"};
+    const char* const oneLayerOnly[] = {"newLayerButton", "newFolderButton", "mergeDownButton", "newMaskButton", "applyMaskButton"};
 
     EXPECT_TRUE(enabled("clearLayerButton"));
     EXPECT_TRUE(enabled("deleteButton"));
@@ -1267,6 +1266,7 @@ TEST(LayerPanel, MultiSelectLeavesThreeButtons) {
     EXPECT_TRUE(enabled("clearLayerButton"));
     EXPECT_TRUE(enabled("deleteButton"));
     EXPECT_TRUE(enabled("mergeLayersButton"));
+    EXPECT_TRUE(enabled("duplicateButton"));
     for (const char* name : oneLayerOnly)
         EXPECT_FALSE(enabled(name)) << name;
     EXPECT_FALSE(child<QComboBox>(panel, "blendModeCombo")->isEnabled());
@@ -1292,6 +1292,33 @@ TEST(LayerPanel, MergeButtonCollapsesFolder) {
     EXPECT_FALSE(s.doc.layer(s.inner1));
     EXPECT_EQ(s.steps(), 1);
     EXPECT_FALSE(merge->isEnabled()) << "a layer alone isn't merged by it";
+}
+
+// Duplicate Layer with several layers chosen duplicates each, a folder with what is in it, each copy just above its own layer,
+// as one undo step; the copies are chosen afterwards.
+TEST(LayerPanel, DuplicateCopiesEveryChosen) {
+    Sample s;
+    LayerPanel panel;
+    panel.setDocument(&s.doc);
+    auto* model = panel.findChild<LayerTreeModel*>();
+    selectRows(panel, *model, {s.top, s.folder, s.inner2});
+    child<QToolButton>(panel, "duplicateButton")->click();
+    EXPECT_EQ(s.steps(), 1);
+    const Ids rootIds = s.children(kNoLayer);
+    ASSERT_EQ(rootIds.size(), 5u) << "bottom, folder, its copy, top, its copy";
+    EXPECT_EQ(rootIds[0], s.bottom);
+    EXPECT_EQ(rootIds[1], s.folder);
+    EXPECT_EQ(rootIds[3], s.top);
+    const LayerNode* folderCopy = s.doc.layer(rootIds[2]);
+    ASSERT_TRUE(folderCopy->isFolder());
+    EXPECT_EQ(folderCopy->children.size(), 2u) << "the chosen layer inside goes with its folder, not again";
+    EXPECT_EQ(s.children(s.folder).size(), 2u);
+    EXPECT_EQ(panel.selectedLayers().size(), 2u);
+    for (const LayerId id : panel.selectedLayers())
+        EXPECT_TRUE(id == rootIds[2] || id == rootIds[4]) << id.value();
+    EXPECT_EQ(s.doc.currentLayerId(), rootIds[4]);
+    Sample::must(s.doc.undo());
+    EXPECT_EQ(s.children(kNoLayer).size(), 3u);
 }
 
 TEST(LayerPanel, ButtonsActOnAllInOneStep) {

@@ -641,6 +641,11 @@ EditResult<LayerId> Document::duplicateLayer(LayerId id) {
     return apply(tr("Duplicate Layer"), framed([id](DocumentState& s) { return layer_ops::duplicate(s, id); }));
 }
 
+EditResult<std::vector<LayerId>> Document::duplicateLayers(const std::vector<LayerId>& ids) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
+    return apply(tr("Duplicate Layers"), framed([&ids](DocumentState& s) { return layer_ops::duplicateLayers(s, ids); }));
+}
+
 EditResult<> Document::deleteLayer(LayerId id) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Delete Layer"), framed([id](DocumentState& s) { return layer_ops::remove(s, id); }));

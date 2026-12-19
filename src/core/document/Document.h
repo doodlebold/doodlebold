@@ -258,6 +258,8 @@ public:
     EditResult<LayerId> addLayer();
     EditResult<LayerId> addFolder();
     EditResult<LayerId> duplicateLayer(LayerId id);
+    // Duplicate Layer with several layers chosen, as one undo step (layer_ops::duplicateLayers); the copies' ids, bottom to top.
+    EditResult<std::vector<LayerId>> duplicateLayers(const std::vector<LayerId>& ids);
     EditResult<> deleteLayer(LayerId id);
     EditResult<> deleteLayers(const std::vector<LayerId>& ids);
     EditResult<> mergeDown(LayerId id);
