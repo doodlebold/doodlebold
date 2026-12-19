@@ -235,7 +235,7 @@ TEST(DocumentClipboard, ForeignPictureIsCentred) {
     QImage huge(400, 300, QImage::Format_ARGB32);
     huge.fill(Qt::black);
     ASSERT_TRUE(doc.paste(ClipboardImage::centred(huge, kCanvas)));
-    EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true), QRect(0, 0, 200, 150));
+    EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true), QRect(-100, -75, 400, 300)) << "what is past the canvas stays";
     EXPECT_EQ(doc.paste(ClipboardImage{}).error(), EditError::NoChange);
 }
 
@@ -293,12 +293,15 @@ TEST(DocumentClipboard, SeveralLayersPasteInOrder) {
     EXPECT_EQ(doc.layers().root().children.size(), 3u);
 }
 
-// Layers copied from a canvas of another size are laid on this one from its top-left.
+// Layers copied from a canvas of another size are laid on this one from its top-left, keeping what falls past its edges; a
+// mask comes along.
 TEST(DocumentClipboard, LayersPasteOnOtherCanvas) {
     Document from(kCanvas, Qt::white);
     redSquare(from);
     const LayerId second = from.addLayer().value();
     from.paintTarget(second).value()->fill(QRect(0, 0, 10, 10), Qt::blue);
+    ASSERT_TRUE(from.addLayerMask(second));
+    from.setMaskTarget(false);
     ASSERT_TRUE(from.selectAll());
     const auto copied = from.copyLayers({from.layers().root().children[0].props.id, second});
     ASSERT_TRUE(copied);
@@ -307,8 +310,11 @@ TEST(DocumentClipboard, LayersPasteOnOtherCanvas) {
     ASSERT_TRUE(pasted);
     ASSERT_EQ(pasted.value().size(), 2u);
     EXPECT_EQ(to.layer(pasted.value()[0])->pixels.size(), QSize(50, 50));
-    EXPECT_EQ(to.layer(pasted.value()[0])->pixels.contentBounds(true), QRect(20, 20, 30, 30));
-    EXPECT_EQ(to.layer(pasted.value()[1])->pixels.contentBounds(true), QRect(0, 0, 10, 10));
+    EXPECT_EQ(to.layer(pasted.value()[0])->pixels.contentBounds(true), QRect(20, 20, 40, 40)) << "past the edge, kept";
+    const LayerNode* masked = to.layer(pasted.value()[1]);
+    EXPECT_EQ(masked->pixels.contentBounds(true), QRect(0, 0, 10, 10));
+    ASSERT_TRUE(masked->mask.has_value());
+    EXPECT_EQ(masked->mask->size(), QSize(50, 50));
 }
 
 // A pasted layer comes back with what Duplicate Layer keeps: its opacity, mode, clipping, Preserve Opacity, lock, paper and

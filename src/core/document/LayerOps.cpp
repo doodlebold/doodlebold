@@ -345,18 +345,47 @@ EditResult<> transferDown(DocumentState& s, LayerId id) {
     return {};
 }
 
+namespace {
+
+SelectionMask maskOnCanvas(const SelectionMask& mask, const QSize& canvas);
+
+// A copied layer, or folder with what is in it, moved onto a canvas of `size` from its top-left: its pixels keep every tile,
+// past the new edges too, as Paste keeps what lies past the canvas; a text layer is drawn again; a mask is laid as Paste Layer
+// Mask lays one from a canvas of another size.
+void layOnCanvas(LayerNode& node, const QSize& size) {
+    if (node.mask) {
+        SelectionMask laid = maskOnCanvas(*node.mask, size);
+        laid.keepOffCanvas();
+        node.mask = std::move(laid);
+    }
+    if (node.isText()) {
+        node.pixels = TiledImage(size);
+        renderText(node);
+    } else {
+        TiledImage moved(size);
+        for (const auto& [coord, tile] : node.pixels.tiles())
+            moved.setTile(coord.x, coord.y, tile);
+        node.pixels = std::move(moved);
+    }
+    if (node.mask && !node.mask->holdsOffCanvas())
+        showPaintPastCanvas(*node.mask, node);
+    for (LayerNode& child : node.children)
+        layOnCanvas(child, size);
+}
+
+}
+
 EditResult<std::vector<LayerId>> pasteLayers(DocumentState& s, const std::vector<LayerNode>& layers, const QSize& canvas) {
     using R = EditResult<std::vector<LayerId>>;
     if (layers.empty())
         return R::failure(EditError::NoChange);
-    DocumentState copied;
-    copied.layers.setSize(canvas);
-    copied.layers.root().children = layers;
+    std::vector<LayerNode> copied = layers;
     if (canvas != s.layers.size())
-        (void)resizeCanvas(copied, s.layers.size(), QPoint(0, 0));
+        for (LayerNode& node : copied)
+            layOnCanvas(node, s.layers.size());
     const auto [parent, index] = slotAboveCurrent(s);
     std::vector<LayerId> ids;
-    for (LayerNode& node : copied.layers.root().children) {
+    for (LayerNode& node : copied) {
         if (!s.layers.hasRoomForFolders(parent, LayerStack::folderLevels(node)))
             return R::failure(EditError::FoldersTooDeep);
         reassignIds(s.layers, node);

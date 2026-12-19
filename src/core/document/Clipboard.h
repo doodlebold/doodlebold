@@ -40,6 +40,7 @@ LayerNode copyLayer(const LayerNode& node, const SelectionMask* selection);
 // Whether the layer, or anything in the folder, holds pixels.
 bool holdsPixels(const LayerNode& node);
 
+// The picture as a layer's pixels at its offset, the part past the canvas kept (as far as TiledImage::paintArea).
 TiledImage toPixels(const ClipboardImage& clip, const QSize& canvas);
 
 }

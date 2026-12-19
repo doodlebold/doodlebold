@@ -38,7 +38,8 @@ EditResult<LayerId> mergeLayers(DocumentState& s, const std::vector<LayerId>& id
 // Of the several selected layers, those not inside a selected folder, bottom to top: what Copy takes.
 std::vector<LayerId> topMost(const LayerStack& layers, const std::vector<LayerId>& ids);
 // Paste of copied layers (bottom to top, from a canvas `canvas` in size): copies of them, with new ids, above the current layer
-// in their order, the top one current. From a canvas of another size they are laid from the top-left, as Canvas Size lays them.
+// in their order, the top one current. From a canvas of another size they are laid from its top-left, keeping what falls past
+// the canvas, their masks laid as Paste Layer Mask lays one.
 // Returns their ids, bottom to top. NoChange with none; FoldersTooDeep if a folder would go deeper than folders may.
 EditResult<std::vector<LayerId>> pasteLayers(DocumentState& s, const std::vector<LayerNode>& layers, const QSize& canvas);
 // Merge Visible Layers: every visible layer composited into a new layer ("LayerN", Normal 100 %) at the top; hidden layers
