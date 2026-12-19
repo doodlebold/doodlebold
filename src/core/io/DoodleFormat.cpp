@@ -21,6 +21,9 @@
 #include <QJsonObject>
 #include <QSet>
 
+#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES  // its zlib names are macros (crc32, …), which would rename io::crc32
+#include <miniz.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -32,6 +35,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace doodlebold {
 
@@ -184,17 +188,22 @@ bool decodeValues(const std::uint8_t* blob, std::size_t size, int channels, std:
         return channels == 4 && frame_codec::unpackEightBit(blob + 1, size - 1, v);
     if (size >= 1 && static_cast<Codec>(blob[0]) == Codec::Split)
         return channels == 4 && splitAllowed && split_codec::unpack(blob + 1, size - 1, v);
-    if (size < 1 + 4)
+    constexpr std::size_t kPrefix = 4;  // qCompress's unpacked size, big-endian, before its zlib stream
+    if (size < 1 + kPrefix)
         return false;
-    // qCompress prefixes the unpacked size (big endian); check it before qUncompress allocates anything.
     const std::uint8_t* z = blob + 1;
     const std::uint32_t claimed = (std::uint32_t(z[0]) << 24) | (std::uint32_t(z[1]) << 16) | (std::uint32_t(z[2]) << 8) | z[3];
     if (claimed != bytes)
         return false;
-    const QByteArray data = qUncompress(z, static_cast<qsizetype>(size - 1));
-    if (static_cast<std::size_t>(data.size()) != bytes)
+    // Inflated (miniz) into a buffer of exactly what the blob must unpack to, and refused unless the stream ends there: qUncompress
+    // takes the size claimed as a hint and inflates whatever the stream holds (a 100 KB stream to 100 MB, tried), so a damaged file
+    // could take the memory. As Split's blobs are read (SplitTileCodec.cpp). Sized once per thread that decodes, kept for its tiles.
+    thread_local std::vector<std::uint8_t> inflated;
+    inflated.resize(bytes);
+    auto got = mz_ulong(bytes);
+    if (mz_uncompress(inflated.data(), &got, z + kPrefix, mz_ulong(size - 1 - kPrefix)) != MZ_OK || got != bytes)
         return false;
-    const auto* d = reinterpret_cast<const std::uint8_t*>(data.constData());
+    const std::uint8_t* d = inflated.data();
     switch (static_cast<Codec>(blob[0])) {
     case Codec::Raw:
         for (int i = 0; i < kTileValues * channels; ++i)
