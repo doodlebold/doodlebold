@@ -3,6 +3,8 @@
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
+#include "core/io/ModelledTileCodec.h"
+#include "core/io/SplitTileCodec.h"
 #include "core/io/ByteIO.h"
 #include "core/selection/SelectionOps.h"
 #include "core/transform/Lift.h"
@@ -17,6 +19,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <functional>
 
 #include <gtest/gtest.h>
@@ -1127,7 +1130,8 @@ TEST(DoodleFormat, EarlierCodecsOpenTheSame) {
     expectSameContent(original, before.value().content);
 }
 
-// Every layer tile of a saved file is Split or Raw, never larger than Raw: a tile Split can say nothing of (noise) falls back.
+// Every layer tile of a saved file is Modelled, Split or Raw, whichever of Modelled and Split is smaller, never larger than Raw: a
+// tile neither can say anything of (noise) falls back to Raw.
 TEST(DoodleFormat, TilesNeverLargerThanRaw) {
     const DocumentContent c = everyKindOfTile();
     const QByteArray file = saved(c);
@@ -1135,7 +1139,7 @@ TEST(DoodleFormat, TilesNeverLargerThanRaw) {
     constexpr std::uint8_t kRaw = 0;
     constexpr std::uint8_t kSplit = 4;
     constexpr std::uint8_t kModelled = 5;
-    int raws = 0, modelled = 0;
+    int raws = 0, splits = 0, modelled = 0;
     for (const Chunk& chunk : chunksOf(file)) {
         if (chunk.type != "LAYR")
             continue;
@@ -1151,10 +1155,18 @@ TEST(DoodleFormat, TilesNeverLargerThanRaw) {
             QByteArray raw(int(sizeof(Tile::px)), Qt::Uninitialized);
             std::memcpy(raw.data(), layer.pixels.tile(tx, ty)->px.data(), sizeof(Tile::px));  // little-endian words, as Raw has them
             EXPECT_LE(blob.size(), 1 + qCompress(raw).size()) << tx << "," << ty;
+            const std::uint16_t* px = layer.pixels.tile(tx, ty)->px.data();
+            const qsizetype smaller = 1 + std::min(modelled_codec::pack(px).size(), split_codec::pack(px).size());
+            if (codec == kRaw)
+                EXPECT_GT(smaller, qsizetype(sizeof(Tile::px))) << tx << "," << ty;
+            else
+                EXPECT_EQ(blob.size(), smaller) << tx << "," << ty;
             raws += codec == kRaw;
+            splits += codec == kSplit;
             modelled += codec == kModelled;
         }
     }
     EXPECT_GE(raws, 1) << "the noise tile falls back to Raw";
+    EXPECT_GE(splits, 1) << "a tile Split packs smaller keeps Split";
     EXPECT_GE(modelled, 1);
 }
