@@ -74,6 +74,12 @@ ReplacingFile::~ReplacingFile() {
 
 bool ReplacingFile::open(QString* why) {
     const QFileInfo target(m_target);
+    // Refused before anything is made, as QSaveFile refuses it: the temporary file would take its permissions and could then be
+    // neither synced (opened again to write) nor, on Windows, removed (a read-only file isn't deleted there).
+    if (target.exists() && !target.isWritable()) {
+        *why = QStringLiteral("(the file is read-only)");
+        return false;
+    }
     for (int attempt = 0; attempt < kNameAttempts; ++attempt) {
         // Joined, not .arg() twice: a second .arg() would also fill a "%2" in the file's own name.
         const QString name =

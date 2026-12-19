@@ -24,7 +24,8 @@ public:
     ReplacingFile(const ReplacingFile&) = delete;
     ReplacingFile& operator=(const ReplacingFile&) = delete;
 
-    // Creates the temporary file, open to read and write. False with `why` set if it can't be made (a read-only folder, …).
+    // Creates the temporary file, open to read and write. False with `why` set if it can't be made (a read-only folder, …), or if
+    // the target is read-only.
     bool open(QString* why);
     QFile& file() { return m_file; }
     // The file replace() puts this in place of: the target, or the file a symbolic link there names.

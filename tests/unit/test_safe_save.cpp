@@ -593,3 +593,26 @@ TEST(SafeSave, FullDiskKeepsTheOldFile) {
     EXPECT_EQ(filesIn(dir.path()), QStringList{QStringLiteral("big.doodle")});
 }
 #endif
+
+// ---- A file that can't be replaced ----
+
+// A read-only file (on Windows, its read-only attribute set) isn't saved over: the save fails saying so, the old file stays byte for
+// byte, and nothing is made beside it.
+TEST(SafeSave, ReadOnlyFileKeepsTheOldFile) {
+#ifdef Q_OS_UNIX
+    if (::geteuid() == 0)
+        GTEST_SKIP() << "root writes a read-only file";
+#endif
+    Saved saved;
+    const QFile::Permissions was = QFile::permissions(saved.path);
+    ASSERT_TRUE(QFile::setPermissions(saved.path, QFile::ReadOwner | QFile::ReadUser | QFile::ReadGroup | QFile::ReadOther));
+    const auto done = DoodleFormat::saveKeepingFrames(otherContent(), saved.path);
+    const QStringList left = filesIn(saved.dir.path());
+    for (const QString& name : left)  // writable again, so the folder can be removed
+        QFile::setPermissions(saved.dir.filePath(name), was);
+    ASSERT_FALSE(done);
+    EXPECT_EQ(done.error().kind, FileError::Kind::CannotWrite);
+    EXPECT_TRUE(done.error().describe().contains(QStringLiteral("read-only"))) << qPrintable(done.error().describe());
+    EXPECT_EQ(bytesOf(saved.path), saved.before);
+    EXPECT_EQ(left, QStringList{QStringLiteral("canvas.doodle")});
+}
