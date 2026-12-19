@@ -42,6 +42,12 @@ void collectShape(const Document& doc, const std::vector<LayerId>& top, std::vec
     }
 }
 
+// Where in a thumbnail pixel the mask is read: its centre, as a fraction of the pixel.
+constexpr double kThumbPixelCentre = 0.5;
+
+// Each thumbnail pixel shows the mask's value at its centre, not an average over it: averaging turned a hard edge falling part
+// way across a pixel into a grey rim, which looked like a soft mask ("the mask layer seems to be anti-aliased", 2026-12-17). A
+// mask that is itself part way still shows grey. Shapes narrower than a thumbnail pixel may fall between the centres.
 QImage maskPicture(const SelectionMask& mask, int maxSide) {
     const QSize full = mask.size();
     const double scale = std::min(1.0, double(maxSide) / std::max(full.width(), full.height()));
@@ -51,11 +57,8 @@ QImage maskPicture(const SelectionMask& mask, int maxSide) {
     for (int y = 0; y < size.height(); ++y) {
         uchar* line = out.scanLine(y);
         for (int x = 0; x < size.width(); ++x) {
-            int sum = 0;
-            for (int j = 0; j < 4; ++j)
-                for (int i = 0; i < 4; ++i)
-                    sum += mask.at(int((x + (i + 0.5) / 4) * sx), int((y + (j + 0.5) / 4) * sy));
-            line[x] = uchar((sum / 16 * 255 + SelectionMask::kOne / 2) / SelectionMask::kOne);
+            const int value = mask.at(int((x + kThumbPixelCentre) * sx), int((y + kThumbPixelCentre) * sy));
+            line[x] = uchar((value * 255 + SelectionMask::kOne / 2) / SelectionMask::kOne);
         }
     }
     return out;

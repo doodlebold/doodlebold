@@ -8,6 +8,8 @@
 #include <QRegion>
 #include <QTransform>
 
+#include <functional>
+
 class QPainter;
 
 namespace doodlebold {
@@ -24,7 +26,10 @@ inline constexpr int kAntStepMs = 100;
 class SelectionOverlay {
 public:
     void invalidate() { m_dirty = true; }
-    void paint(QPainter& painter, const QTransform& docToWidget, int phase, const SelectionMask* mask);
+    // `carry`, if given, moves each point of the outline in the document before it is drawn: the outline the mask had, carried as
+    // a drag moves it, without building it again.
+    using Carry = std::function<QPointF(const QPointF&)>;
+    void paint(QPainter& painter, const QTransform& docToWidget, int phase, const SelectionMask* mask, const Carry& carry = {});
     bool hasOutline() const { return !m_outline.isEmpty(); }
 
 private:

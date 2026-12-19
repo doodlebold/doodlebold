@@ -29,9 +29,12 @@ using SelectionTilePtr = std::shared_ptr<const SelectionTile>;
 // Per-pixel selection coverage, 0 … kOne (the layers' own scale), so it weights a pixel with the same integer
 // arithmetic as a brush mask. Sparse 64×64 copy-on-write tiles: a missing tile is 0, a fully selected tile is one shared "full"
 // tile. The list of tiles is shared the same way: a copy costs one pointer until one of the two is written. Edits go through writableTile()/writeRow() and then squeeze(), which restores the invariant: no stored tile is
-// all-zero, every all-full tile inside the canvas is the shared one. Pixels outside the canvas are always 0. "No selection" is
-// not an empty mask: Document keeps a std::optional<SelectionMask> (missing = the whole canvas is editable) and never stores an
-// empty mask.
+// all-zero, every all-full tile inside its area is the shared one. "No selection" is not an empty mask: Document keeps a
+// std::optional<SelectionMask> (missing = the whole canvas is editable) and never stores an empty mask.
+// Its area is the canvas: pixels outside it are always 0. A layer's mask keeps what is moved past the canvas's edge, as the
+// layer's pixels do (keepOffCanvas): its area reaches TiledImage::kOffCanvas past the canvas. Reading (at, row, bounds,
+// toImage) still sees the canvas alone, so drawing and the files of other programs never meet what lies past it; the moves,
+// the .doodle file and Apply read it through tile(), storedRow() and storedBounds().
 class SelectionMask {
 public:
     static constexpr int kOne = kChannelOne;
@@ -41,6 +44,12 @@ public:
 
     QSize size() const { return m_size; }
     QRect rect() const { return QRect(QPoint(0, 0), m_size); }
+    // A layer's mask: from now on it keeps what is moved past the canvas (kept by the moves, which give it to what they make).
+    void keepOffCanvas() { m_offCanvas = true; }
+    bool keepsOffCanvas() const { return m_offCanvas; }
+    // Where it may hold values: the canvas, or a layer mask's reach past it.
+    QRect area() const { return m_offCanvas ? rect().adjusted(-kOffCanvas, -kOffCanvas, kOffCanvas, kOffCanvas) : rect(); }
+    static constexpr int kOffCanvas = TiledImage::kOffCanvas;
     int tilesX() const { return (m_size.width() + SelectionTile::kSize - 1) / SelectionTile::kSize; }
     int tilesY() const { return (m_size.height() + SelectionTile::kSize - 1) / SelectionTile::kSize; }
     static QRect tileRect(int tx, int ty) { return TileCoord{tx, ty}.pixelRect(); }
@@ -50,6 +59,12 @@ public:
     int at(int x, int y) const;
     void row(int y, int x0, int n, std::uint16_t* out) const;
     QRect bounds(bool exact = false) const;
+    // The same, past the canvas too; and whether it holds anything there (a .doodle file then takes the version that keeps it).
+    void storedRow(int y, int x0, int n, std::uint16_t* out) const;
+    QRect storedBounds(bool exact = false) const;
+    bool holdsOffCanvas() const;
+    // The canvas's part alone, as a selection: for a selection made from a layer's mask, and for other programs' files.
+    SelectionMask onCanvas() const;
 
     const SelectionTile* tile(int tx, int ty) const;
     SelectionTilePtr tileShared(int tx, int ty) const;
@@ -58,10 +73,13 @@ public:
     SelectionTile* writableTile(int tx, int ty);
     void setTile(int tx, int ty, SelectionTilePtr t);
     void setUniform(int tx, int ty, int value);
-    // True for the tiles on the right and bottom edge when the canvas size is not a multiple of 64: they hold real data
+    // True for the tiles reaching past its area (the canvas's right and bottom edge, when the canvas size is not a multiple of
+    // 64): they hold real data
     bool isEdgeTile(int tx, int ty) const;
     // Tiles that would stay zero are not allocated; call squeeze() when done.
     void writeRow(int y, int x0, int n, const std::uint16_t* values);
+    // Every pixel of r inside its area set to value, past the canvas too. Call squeeze() when done.
+    void fillRect(const QRect& r, int value);
     void squeeze();
     using TileList = std::unordered_map<TileCoord, SelectionTilePtr, TileCoordHash>;
     const TileList& tiles() const { return m_tiles ? *m_tiles : noTiles(); }
@@ -79,12 +97,15 @@ public:
 
 private:
     static const TileList& noTiles();
+    void rowWithin(const QRect& clip, int y, int x0, int n, std::uint16_t* out) const;
+    QRect boundsWithin(const QRect& clip, bool exact) const;
     // The list to write to: copied first if a copy of the mask still shares it, so the copy never sees the write.
     TileList& ownTiles();
     // Removes the tile at `c`, leaving a shared list shared when there is none to remove.
     void dropTile(TileCoord c);
 
     QSize m_size;
+    bool m_offCanvas = false;
     // Shared with copies of this mask until one of them is written (ownTiles); null for a mask that has had no tiles.
     std::shared_ptr<TileList> m_tiles;
 };

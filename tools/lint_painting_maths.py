@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PAINTING = ["src/core/brush", "src/core/stroke", "src/core/paint", "src/core/raster"]
+PAINTING = ["src/core/brush", "src/core/stroke", "src/core/paint", "src/core/raster", "src/core/transform"]
 SUFFIXES = {".cpp", ".h", ".inc"}
 
 FUNCTIONS = ("pow|exp|exp2|exp10|expm1|log|log2|log10|log1p|hypot|cbrt|sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|"

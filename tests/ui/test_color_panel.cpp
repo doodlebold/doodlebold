@@ -218,8 +218,9 @@ TEST_F(ColorPanelTest, TheDiscShadesWithoutSeams) {
     // No seams: a seam is a sudden bend in the shading, a large second difference between pixels 3 apart, across the rows and
     // down the columns. The mocks' disc bends at most 6 levels so; the old disc bent 16 on its diagonals.
     // Smooth shading bends about (step / radius)², so a smaller disc bends more: going from the 180 px wheel to the 153 px one
-    // took the worst bend at 75 / 100 / 150 % from 7 / 7 / 8 to 8 / 8 / 9. The limit of 9 passes that and still catches a seam.
-    constexpr int kMostBend = 9;
+    // took the worst bend at 75 / 100 / 150 % from 7 / 7 / 8 to 8 / 8 / 9. The dither (up to half a level either way per pixel)
+    // took it to 8 / 10 / 9 (125 %: 9). The limit of 10 passes that and still catches a seam of 16.
+    constexpr int kMostBend = 10;
     const int kStep = test::px(3);
     int worst = 0;
     QPoint where;
@@ -251,6 +252,98 @@ TEST_F(ColorPanelTest, KnobSitsOnItsColour) {
         click(wheel, knob);
         EXPECT_TRUE(nearlySame(tools.color(), colour)) << colour.name().toStdString();
     }
+}
+
+// Dithering changes only the picture: the colours the wheel gives are those it gave before (pinned from the undithered build).
+TEST_F(ColorPanelTest, WheelPicksKeepTheirColours) {
+    constexpr double kHue = 200.0;
+    const std::pair<double, double> spots[] = {{0.3, 0.7}, {0.8, 0.4}, {1.0, 1.0}, {0.1, 0.2}, {0.55, 0.55}};
+    const char* const disc[] = {"#6699b3", "#004466", "#00aaff", "#1a2b33", "#005d8c"};
+    for (std::size_t i = 0; i < std::size(spots); ++i)
+        EXPECT_EQ(ColorWheelView::discColor(kHue, spots[i].first, spots[i].second).name().toStdString(), disc[i]);
+    EXPECT_EQ(color::fromHsv(10.0, 1.0, 1.0).name().toStdString(), "#ff2a00");
+    EXPECT_EQ(color::fromHsv(95.0, 0.37, 0.61).name().toStdString(), "#7a9c62");
+    EXPECT_EQ(color::fromHsv(300.0, 0.37, 0.61).name().toStdString(), "#9c629c");
+
+    auto* wheel = child<ColorWheelView>("colorWheel");
+    wheel->resize(test::px(200), test::px(200));
+    click(wheel, wheel->ringPoint(kHue));
+    for (const auto& [c, v] : spots) {
+        const QPointF at = wheel->discPoint(c, v);
+        click(wheel, at);
+        const auto [chroma, value] = wheel->chromaValueAt(at);
+        EXPECT_EQ(tools.color(), ColorWheelView::discColor(panel->state()->hue(), chroma, value)) << c << " " << v;
+    }
+}
+
+namespace {
+
+// The wheel's dither matrix side, pixels (kDitherSize in ColorWheelView.cpp).
+constexpr int kDitherSide = 8;
+
+// The longest run of identical pixels along row y, from x0 to x1.
+int longestRun(const QImage& img, int y, int x0, int x1) {
+    int longest = 1, run = 1;
+    for (int x = x0 + 1; x <= x1; ++x) {
+        run = img.pixel(x, y) == img.pixel(x - 1, y) ? run + 1 : 1;
+        longest = std::max(longest, run);
+    }
+    return longest;
+}
+
+}
+
+// On a big disc the grey half of the middle rows shades a level every few pixels: rounded alone, each level is a flat band
+// longer than the dither matrix; dithered, no run of one colour is longer than the matrix.
+TEST_F(ColorPanelTest, DitheredDiscHasNoLongBands) {
+    constexpr int kSide = 3000;  // px: big enough that the shading is gentle (a level every 10 or so pixels)
+    constexpr double kHue = 200.0;
+    ColorWheelView wheel(panel->state());
+    wheel.resize(kSide, kSide);
+    const QPointF centre = wheel.centre();
+    const double radius = wheel.discRadius();
+    const QImage dithered = ColorWheelView::discImage(kHue, wheel.size(), centre, radius, 1.0);
+    const int x0 = int(centre.x() - 0.9 * radius), x1 = int(centre.x() - 0.1 * radius);
+    QImage rounded(wheel.size(), QImage::Format_ARGB32_Premultiplied);
+    int worstDithered = 0, worstRounded = 0;
+    for (int y = int(centre.y()) - kDitherSide / 2; y < int(centre.y()) + kDitherSide / 2; ++y) {
+        for (int x = x0; x <= x1; ++x) {
+            const auto [chroma, value] = wheel.chromaValueAt(QPointF(x + 0.5, y + 0.5));
+            rounded.setPixel(x, y, ColorWheelView::discColor(kHue, chroma, value).rgba());
+        }
+        worstDithered = std::max(worstDithered, longestRun(dithered, y, x0, x1));
+        worstRounded = std::max(worstRounded, longestRun(rounded, y, x0, x1));
+    }
+    EXPECT_GT(worstRounded, kDitherSide) << "the line must band when rounded, or it checks nothing";
+    EXPECT_LE(worstDithered, kDitherSide);
+}
+
+// The same hue, size and ratio always give the same picture, bit for bit, and the screen shows it unresampled.
+TEST_F(ColorPanelTest, DiscPictureIsDeterministic) {
+    auto* wheel = child<ColorWheelView>("colorWheel");
+    wheel->resize(ColorWheelView::kSize, ColorWheelView::kSize);
+    tools.setColor(QColor(40, 90, 200));
+    const double hue = panel->state()->hue();
+    const qreal dpr = wheel->devicePixelRatioF();
+    const QSize device = (QSizeF(wheel->size()) * dpr).toSize();
+    const QImage built = ColorWheelView::discImage(hue, device, wheel->centre() * dpr, wheel->discRadius() * dpr, dpr);
+    EXPECT_EQ(built, ColorWheelView::discImage(hue, device, wheel->centre() * dpr, wheel->discRadius() * dpr, dpr));
+
+    const QImage first = wheel->grab().toImage();
+    tools.setColor(QColor(200, 90, 40));  // another hue, so the cached picture is drawn again on the way back
+    wheel->grab();
+    tools.setColor(QColor(40, 90, 200));
+    const QImage second = wheel->grab().toImage();
+    EXPECT_EQ(first, second);
+
+    // The middle of the disc (the knob is up and right of it) is the built picture's pixels as they are, not blurred.
+    const QPoint mid = (wheel->centre() * dpr).toPoint();
+    const int reach = int(0.3 * wheel->discRadius() * dpr);
+    int differ = 0;
+    for (int y = mid.y() - reach; y <= mid.y() + reach; ++y)
+        for (int x = mid.x() - reach; x <= mid.x(); ++x)
+            differ += first.pixel(x, y) != built.pixel(x, y);
+    EXPECT_EQ(differ, 0);
 }
 
 TEST_F(ColorPanelTest, SecondColourExchanges) {

@@ -1,8 +1,12 @@
 #include "core/document/TransformSession.h"
+#include "core/layers/Compositor.h"
+
+#include <QRandomGenerator>
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstring>
 
 using namespace doodlebold;
 using H = TransformSession::Handle;
@@ -161,6 +165,27 @@ TEST(TransformSessionGpuPreview, MoveSessionsDragTheBoxToo) {
     EXPECT_EQ(s->image().pixelColor(110, 70), QColor(Qt::white));
 }
 
+// A Move only shifts by whole pixels and never resamples, so its float is drawn in Nearest whatever the Dragging quality; a
+// transform's in the Dragging quality, never above Preview and Final.
+TEST(TransformSessionGpuPreview, MovesFloatInNearest) {
+    MarqueeOptions o;
+    o.dragging = transform::Interpolation::Lanczos3;
+    o.preview = transform::Interpolation::Bicubic;
+    {
+        Document doc(kCanvas, Qt::white);
+        redSquare(doc);
+        auto moving = TransformSession::beginMove(doc, doc.currentLayerId(), o);
+        ASSERT_TRUE(moving.ok());
+        EXPECT_EQ(moving.value()->floatingQuality(), transform::Interpolation::Nearest);
+    }
+    for (const auto& [options, want] :
+         {std::pair{o, transform::Interpolation::Bicubic}, std::pair{MarqueeOptions{}, MarqueeOptions{}.dragging}}) {
+        Document doc(kCanvas, Qt::white);
+        redSquare(doc);
+        EXPECT_EQ(begin(doc, TransformMode::Resize, options)->floatingQuality(), want);
+    }
+}
+
 TEST(TransformSessionGpuPreview, FloatHasBelowAndAbove) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
@@ -187,6 +212,95 @@ TEST(TransformSessionGpuPreview, FloatHasBelowAndAbove) {
     ASSERT_FALSE(f.above.isNull());
     EXPECT_EQ(f.above.pixelColor(15, 15), QColor(Qt::blue));
     EXPECT_EQ(f.above.pixelColor(110, 70).alpha(), 0);
+}
+
+namespace {
+
+// Premultiplied noise, so every byte of a picture made from it shows.
+QImage noise(const QSize& size, quint32 seed) {
+    QImage img(size, QImage::Format_RGBA8888_Premultiplied);
+    QRandomGenerator random(seed);
+    for (int y = 0; y < size.height(); ++y) {
+        auto* row = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < size.width(); ++x)
+            row[x] = qPremultiply(QRgb(random.generate()));
+    }
+    return img;
+}
+
+// The preview's `source` where it sits in its box, transparent round it.
+QImage inBox(const FloatingPreview& f) {
+    QImage img(f.box.size(), QImage::Format_RGBA8888_Premultiplied);
+    img.fill(Qt::transparent);
+    const QPoint at = f.sourceRect.topLeft() - f.box.topLeft();
+    for (int y = 0; y < f.source.height(); ++y)
+        std::memcpy(img.scanLine(at.y() + y) + qsizetype(at.x()) * 4, f.source.constScanLine(y), std::size_t(f.source.width()) * 4);
+    return img;
+}
+
+}
+
+// The lifted pixels' picture, put back in the box it was cut from, and the picture above them are TiledImage::toImage's to the
+// byte, wherever the box falls: across tiles and past missing ones, left of and above the canvas, and past the room a layer keeps
+// off it. The box is cut to the tiles the lifted pixels have.
+TEST(TransformSessionGpuPreview, PicturesMatchToImage) {
+    LayerStack layers(kCanvas);
+    const LayerId id = layers.insert(layers.makeRaster(layers.nextLayerName()), kNoLayer, -1);
+    LayerNode above = layers.makeRaster(layers.nextLayerName());
+    above.pixels.writeImage(noise(QSize(90, 70), 1), QPoint(-30, 150));
+    above.pixels.writeImage(noise(QSize(40, 40), 2), QPoint(200, 20));
+    const LayerId aboveId = layers.insert(std::move(above), kNoLayer, -1);
+    TiledImage part(kCanvas);
+    part.writeImage(noise(QSize(70, 50), 3), QPoint(-40, -20));
+    part.writeImage(noise(QSize(100, 30), 4), QPoint(130, 70));
+    part.writeImage(noise(QSize(10, 10), 5), QPoint(-TiledImage::kOffCanvas, 5));
+    const TiledImage rest(kCanvas);
+    const QImage wantedAbove = Compositor::flatten({layers.find(aboveId)}, kCanvas).toImage();
+    for (const QRect& box : {QRect(-50, -30, 300, 160), QRect(13, 7, 5, 3), QRect(64, 64, 64, 64), QRect(250, 150, 80, 90),
+                             QRect(-TiledImage::kOffCanvas - 10, 0, 40, 30)}) {
+        const FloatingPreview f = buildFloatingPreview(layers, id, rest, part, box, CanvasBackground::fromPaper(Qt::white));
+        EXPECT_TRUE(box.contains(f.sourceRect));
+        EXPECT_EQ(inBox(f), part.toImage(box)) << box.x() << "," << box.y() << " " << box.width() << "x" << box.height();
+        EXPECT_EQ(f.above, wantedAbove);
+    }
+}
+
+// The picture below is the composite of the tree with the layer holding only what stays, over paper and over transparency, as a
+// picture made and composited in one go.
+TEST(TransformSessionGpuPreview, BelowMatchesComposite) {
+    LayerStack layers(kCanvas);
+    LayerNode under = layers.makeRaster(layers.nextLayerName());
+    under.pixels.writeImage(noise(QSize(250, 170), 6), QPoint(20, 10));
+    layers.insert(std::move(under), kNoLayer, -1);
+    const LayerId id = layers.insert(layers.makeRaster(layers.nextLayerName()), kNoLayer, -1);
+    TiledImage rest(kCanvas);
+    rest.writeImage(noise(QSize(120, 90), 7), QPoint(150, 100));
+    const TiledImage part(kCanvas);
+    CanvasBackground transparent;
+    transparent.mode = BackgroundMode::TransparencyBrightChecker;
+    for (const CanvasBackground& background : {CanvasBackground::fromPaper(Qt::white), transparent}) {
+        LayerStack tree = layers;
+        tree.find(id)->pixels = rest;
+        QImage wanted(kCanvas, QImage::Format_RGBA8888_Premultiplied);
+        Compositor::renderDisplay(tree, QRect(QPoint(0, 0), kCanvas), background, &wanted);
+        EXPECT_EQ(buildFloatingPreview(layers, id, rest, part, QRect(0, 0, 10, 10), background).below, wanted)
+            << (background.isTransparent() ? "over transparency" : "over paper");
+    }
+}
+
+// Under a mask that shows a square of a layer filled all over, the lifted pixels' picture is only the tiles round the square.
+TEST(TransformSessionGpuPreview, SourceIsCutToItsTiles) {
+    const QSize canvas(640, 480);
+    Document doc(canvas, Qt::white);
+    ASSERT_TRUE(doc.fillLayer(doc.currentLayerId(), Qt::red));
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(canvas, QRectF(200, 150, 100, 70), false)));
+    ASSERT_TRUE(doc.addLayerMask(doc.currentLayerId()));  // from the selection
+    doc.setMaskTarget(false);  // the layer's own thumbnail chosen: the layer moves, its linked mask with it
+    auto s = TransformSession::beginMove(doc, doc.currentLayerId(), MarqueeOptions{}).value();
+    const FloatingPreview& f = s->floatingPreview();
+    EXPECT_EQ(f.box, QRect(QPoint(0, 0), canvas));
+    EXPECT_EQ(f.sourceRect, QRect(QPoint(3 * Tile::kSize, 2 * Tile::kSize), QPoint(5 * Tile::kSize - 1, 4 * Tile::kSize - 1)));
+    EXPECT_EQ(f.source.pixelColor(QPoint(250, 180) - f.sourceRect.topLeft()), QColor(Qt::red));
 }
 
 TEST(TransformSessionGpuPreview, BelowKeepsWhatStays) {
@@ -241,4 +355,117 @@ TEST(TransformSessionGpuPreview, FadedTrackFloatsFaded) {
     ASSERT_FALSE(f.above.isNull());
     EXPECT_EQ(f.above.pixelColor(210, 30), QColor(Qt::blue));
     EXPECT_EQ(f.below.pixelColor(210, 30), QColor(Qt::white));
+}
+// A Move dragged on the GPU and dropped never writes the canvas picture it took at the start, so it never copies it, and at the
+// drop the document recomposites its own picture in place.
+TEST(TransformSessionGpuPreview, DropRecompositesInPlace) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const uchar* pixels = doc.layersDisplayImage().constBits();
+    auto s = TransformSession::beginMove(doc, doc.currentLayerId(), MarqueeOptions{}).value();
+    EXPECT_EQ(s->image().constBits(), pixels) << "the session shares the document's picture";
+    s->setGpuPreview(true);
+    dragInSteps(*s, H::Inside, {120, 80}, {150, 95}, 5);
+    s->endDrag();
+    ASSERT_TRUE(s->commit());
+    const QImage& after = doc.layersDisplayImage();
+    EXPECT_EQ(after.constBits(), pixels);
+    EXPECT_EQ(after.pixelColor(145, 90), QColor(Qt::red)) << "moved";
+    EXPECT_EQ(after.pixelColor(110, 70), QColor(Qt::white));
+}
+
+
+// The GPU draws the lifted pixels, and what lies above them, without the masks of the folders they are in. So a layer moved in a
+// folder whose mask is on drags on the CPU's preview, which keeps the folder's mask on it, at every depth.
+TEST(TransformSessionGpuPreview, MaskedFolderDragsOnCpu) {
+    Document doc(kCanvas, Qt::white);
+    const LayerId folder = doc.addFolder().value();
+    const LayerId inner = doc.addFolder().value();
+    ASSERT_TRUE(doc.moveLayer(inner, folder, 0));
+    const LayerId layer = doc.addLayer().value();
+    ASSERT_TRUE(doc.moveLayer(layer, inner, 0));
+    redSquare(doc);
+    ASSERT_TRUE(doc.addLayerMask(folder));
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(0, 0, 150, 200), false)));
+    ASSERT_TRUE(doc.clearLayer(folder));  // hides the left half, the square's first place among it
+    ASSERT_TRUE(doc.deselect());
+    doc.setCurrentLayer(layer);
+
+    auto s = TransformSession::beginMove(doc, layer, MarqueeOptions{}).value();
+    s->setGpuPreview(true);
+    EXPECT_FALSE(s->gpuPreview()) << "the folder's mask is on";
+    dragInSteps(*s, H::Inside, {120, 80}, {170, 80}, 5);
+    EXPECT_EQ(s->image().pixelColor(125, 80), QColor(Qt::white)) << "moved, still under the folder's mask";
+    EXPECT_EQ(s->image().pixelColor(165, 80), QColor(Qt::red)) << "past the mask's edge";
+    s->endDrag();
+
+    LayerProps p = doc.layer(folder)->props;
+    p.maskEnabled = false;
+    ASSERT_TRUE(doc.setLayerProps(folder, p));
+    auto off = TransformSession::beginMove(doc, layer, MarqueeOptions{}).value();
+    off->setGpuPreview(true);
+    EXPECT_TRUE(off->gpuPreview()) << "with the mask off, the GPU's preview is exact";
+}
+
+namespace {
+
+// A Deform session with its top-left corner pulled in, the Perspective slider at `perspective` %.
+std::shared_ptr<TransformSession> deformed(Document& doc, bool gpu, int perspective = 0) {
+    redSquare(doc);
+    MarqueeOptions o;
+    o.perspective = perspective;
+    auto s = begin(doc, TransformMode::Deform, o);
+    s->setGpuPreview(gpu);
+    dragInSteps(*s, H::Corner0, {100, 60}, {112, 70});
+    s->endDrag();
+    return s;
+}
+
+}
+
+// Moved after a Deform, the Perspective slider reshapes the picture a step at a time as a handle drag does: with the GPU preview on,
+// each step only redraws the quad, and the Preview quality is resampled once it settles, giving the pixels a session begun at that
+// Perspective gives. It had resampled in the Preview quality at every step, on the interface's thread.
+TEST(TransformSessionGpuPreview, PerspectiveSlidesAsADrag) {
+    Document doc(kCanvas, Qt::white);
+    auto s = deformed(doc, true);
+    const std::uint64_t cpu = s->cpuPreviewCount();
+    MarqueeOptions o = s->options();
+    for (const int p : {10, 20, 30, 40}) {
+        o.perspective = p;
+        s->setOptions(o);
+    }
+    EXPECT_EQ(s->cpuPreviewCount(), cpu);
+    EXPECT_TRUE(s->gpuPreviewActive());
+    s->settlePreview();
+    EXPECT_EQ(s->cpuPreviewCount(), cpu + 1);
+    EXPECT_FALSE(s->previewUnsettled());
+    Document same(kCanvas, Qt::white);
+    EXPECT_EQ(s->image(), deformed(same, true, 40)->image());
+}
+
+// Without the GPU preview the slider's steps are resampled in the Dragging quality, and the Preview quality once it settles.
+TEST(TransformSessionGpuPreview, PerspectiveDraftsOnTheCpu) {
+    Document doc(kCanvas, Qt::white);
+    auto s = deformed(doc, false);
+    MarqueeOptions o = s->options();
+    o.perspective = 40;
+    s->setOptions(o);
+    EXPECT_TRUE(s->previewUnsettled());
+    Document draft(kCanvas, Qt::white);
+    MarqueeOptions dragged;
+    dragged.preview = dragged.dragging;
+    redSquare(draft);
+    dragged.perspective = 40;
+    auto d = begin(draft, TransformMode::Deform, dragged);
+    dragInSteps(*d, H::Corner0, {100, 60}, {112, 70});
+    d->endDrag();
+    EXPECT_EQ(s->image(), d->image()) << "in the Dragging quality while it moves";
+    s->settlePreview();
+    EXPECT_FALSE(s->previewUnsettled());
+    Document same(kCanvas, Qt::white);
+    EXPECT_EQ(s->image(), deformed(same, false, 40)->image());
+    o.preview = transform::Interpolation::Nearest;  // any other option still applies at once
+    s->setOptions(o);
+    EXPECT_FALSE(s->previewUnsettled());
 }

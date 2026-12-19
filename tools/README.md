@@ -100,8 +100,8 @@ Every system paints the same pixels, so there is one `checksums.txt`, and anyone
   (`third_party/core-math/`). What IEEE 754 gives one right answer for (`sqrt`, `fmod`, `floor` and the like) stays the system's.
 - **The thread count** doesn't change a pixel (`brush-pixels-cores` proves it).
 
-Two checks keep it so. `tools/lint_painting_maths.py` fails on a call to the system's functions in `src/core/brush`, `stroke`, `paint`
-or `raster`. The unit test `Maths.SameBitsEverywhere` names the function when one differs.
+Two checks keep it so. `tools/lint_painting_maths.py` fails on a call to the system's functions in `src/core/brush`, `stroke`, `paint`,
+`raster` or `transform`. The unit test `Maths.SameBitsEverywhere` names the function when one differs.
 
 Measured on 2026-12-04: all 479 cases painted on Windows with GCC 16 (MinGW-w64) match the checksums that Linux had written with
 glibc's functions, so changing the functions moved no pixel.

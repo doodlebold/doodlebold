@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace doodlebold::layer_ops {
 
@@ -80,9 +81,35 @@ EditResult<LayerId> duplicate(DocumentState& s, LayerId id) {
     return s.current;
 }
 
+namespace {
+
+// The canvas's one row is this folder, and it holds one layer and nothing else.
+bool loneFolderOfOneLayer(const DocumentState& s, LayerId id) {
+    const LayerNode& root = s.layers.root();
+    const LayerNode* folder = s.layers.find(id);
+    return root.children.size() == 1 && &root.children.front() == folder && folder->isFolder() && folder->children.size() == 1 &&
+           !folder->children.front().isFolder();
+}
+
+// Deleting that folder would leave the canvas without a layer, so its layer stays, moved up to the top level and chosen: asked for as
+// "it should just move the layer up by one if it is the only folder and layer in the canvas". The folder's own mode, opacity and mask
+// go with it.
+EditResult<> removeKeepingItsLayer(DocumentState& s, LayerId folder) {
+    const LayerId layer = s.layers.find(folder)->children.front().props.id;
+    if (!s.layers.move(layer, kNoLayer, 0))
+        return Failure::failure(EditError::InvalidMove);
+    s.layers.take(folder);
+    s.current = layer;
+    return {};
+}
+
+}
+
 EditResult<> remove(DocumentState& s, LayerId id) {
     if (!s.layers.find(id))
         return Failure::failure(EditError::NoSuchLayer);
+    if (loneFolderOfOneLayer(s, id))
+        return removeKeepingItsLayer(s, id);
     // Prefer the layer below as the next current one, unless that is inside the folder being removed.
     LayerId next = s.layers.below(id);
     if (!next || s.layers.isAncestor(id, next))
@@ -204,11 +231,15 @@ EditResult<> moveLayers(DocumentState& s, const std::vector<LayerId>& ids, Layer
     for (const LayerId id : parts)
         if (!s.layers.hasRoomForFolders(parent, LayerStack::folderLevels(*s.layers.find(id))))
             return Failure::failure(EditError::FoldersTooDeep);
-    const std::vector<const LayerNode*> before = s.layers.displayOrder();
-    std::vector<LayerId> orderBefore;
-    orderBefore.reserve(before.size());
-    for (const LayerNode* node : before)
-        orderBefore.push_back(node->props.id);
+    // Each row and the folder it is in, top to bottom. The order alone isn't enough: a layer moved into the empty folder just above it
+    // keeps its place in the order and changes only its folder (feedback: "I cannot drag layers into folders").
+    const auto rows = [&s] {
+        std::vector<std::pair<LayerId, LayerId>> out;
+        for (const LayerNode* node : s.layers.displayOrder())
+            out.emplace_back(node->props.id, s.layers.parentOf(node->props.id)->props.id);
+        return out;
+    };
+    const std::vector<std::pair<LayerId, LayerId>> rowsBefore = rows();
 
     std::vector<LayerNode> moved;
     moved.reserve(parts.size());
@@ -217,10 +248,7 @@ EditResult<> moveLayers(DocumentState& s, const std::vector<LayerId>& ids, Layer
     for (std::size_t i = 0; i < moved.size(); ++i)
         s.layers.insert(std::move(moved[i]), parent, index + static_cast<int>(i));
 
-    std::vector<LayerId> orderAfter;
-    for (const LayerNode* node : s.layers.displayOrder())
-        orderAfter.push_back(node->props.id);
-    if (orderAfter == orderBefore)
+    if (rows() == rowsBefore)
         return Failure::failure(EditError::NoChange);
     return {};
 }
@@ -427,8 +455,10 @@ EditResult<> resizeCanvas(DocumentState& s, const QSize& size, const QPoint& off
     const SelectionMask added =
         landed.isEmpty() ? selection::all(size) : selection::invert(selection::marquee(size, landed.topLeft(), landed.bottomRight()));
     forEachNode(s.layers.root(), [&](LayerNode& n) {
-        if (n.mask)
+        if (n.mask) {
             n.mask = selection::combine(n.mask, added, selection::CombineMode::Add);
+            n.mask->keepOffCanvas();
+        }
     });
     return {};
 }
@@ -694,10 +724,26 @@ EditResult<> setMaskValue(DocumentState& s, LayerId id, int value) {
         return Failure::failure(target.error());
     SelectionMask& mask = *target.value()->mask;
     const SelectionMask before = mask;
-    if (!s.selection) {
+    if (!s.selection && value == 0) {  // hides all, and forgets what lay past the canvas, as Clear empties a layer
+        const bool keeps = mask.keepsOffCanvas();
+        mask = SelectionMask(mask.size());
+        if (keeps)
+            mask.keepOffCanvas();
+    } else if (!s.selection) {
+        // The canvas alone, as Fill fills a layer: a tile on its edge keeps what it holds past it.
+        std::vector<std::uint16_t> row(static_cast<std::size_t>(SelectionTile::kSize), std::uint16_t(value));
         for (int ty = 0; ty < mask.tilesY(); ++ty)
-            for (int tx = 0; tx < mask.tilesX(); ++tx)
-                mask.setUniform(tx, ty, value);
+            for (int tx = 0; tx < mask.tilesX(); ++tx) {
+                const QRect tile = SelectionMask::tileRect(tx, ty);
+                if (mask.rect().contains(tile)) {
+                    mask.setUniform(tx, ty, value);
+                    continue;
+                }
+                const QRect in = tile.intersected(mask.rect());
+                for (int y = in.top(); y <= in.bottom(); ++y)
+                    mask.writeRow(y, in.left(), in.width(), row.data());
+            }
+        mask.squeeze();
     } else {
         std::array<std::uint16_t, SelectionTile::kSize> sel{}, row{};
         for (const auto& [coord, selTile] : s.selection->tiles()) {
@@ -729,7 +775,11 @@ EditResult<> addMask(DocumentState& s, LayerId id) {
         return Failure::failure(EditError::NoSuchLayer);
     if (n->mask)
         return Failure::failure(EditError::HasLayerMask);
-    n->mask = selection::all(s.layers.size());
+    const bool fromSelection = s.selection.has_value();
+    n->mask = fromSelection ? *std::exchange(s.selection, std::nullopt) : selection::all(s.layers.size());
+    n->mask->keepOffCanvas();
+    if (!fromSelection)
+        showPaintPastCanvas(*n->mask, *n);  // shows all the layer's paint; a selection ends at the canvas, so past it hides
     n->props.maskEnabled = true;
     n->props.maskLinked = true;
     s.current = id;
@@ -762,6 +812,43 @@ EditResult<> removeMask(DocumentState& s, LayerId id) {
     n->mask.reset();
     if (s.current == id)
         s.maskTarget = false;
+    return {};
+}
+
+namespace {
+
+// From a canvas of another size, the copied canvas alone is laid, and what lay past it is left out, as Canvas Size leaves it.
+SelectionMask maskOnCanvas(const SelectionMask& mask, const QSize& canvas) {
+    if (mask.size() == canvas)
+        return mask;
+    const QRect kept = mask.rect() & QRect(QPoint(0, 0), canvas);
+    const SelectionMask laid = transform::moveExactly(mask, kept, transform::Turn::None, {}, canvas);
+    const SelectionMask past = selection::invert(selection::marquee(canvas, kept.topLeft(), kept.bottomRight()));
+    SelectionMask out = selection::combine(laid, past, selection::CombineMode::Add);
+    out.keepOffCanvas();
+    return out;
+}
+
+}
+
+EditResult<> pasteMask(DocumentState& s, LayerId id, const SelectionMask& mask) {
+    LayerNode* n = s.layers.find(id);
+    if (!n)
+        return Failure::failure(EditError::NoSuchLayer);
+    if (n->props.locked)
+        return Failure::failure(EditError::LayerLocked);  // as Fill and Clear on a mask
+    SelectionMask laid = maskOnCanvas(mask, s.layers.size());
+    laid.keepOffCanvas();
+    if (!laid.holdsOffCanvas())
+        showPaintPastCanvas(laid, *n);  // the layer's paint past the canvas shows, unless the mask brings its own values there
+    if (n->mask && n->props.maskEnabled && *n->mask == laid)
+        return Failure::failure(EditError::NoChange);
+    if (!n->mask)
+        n->props.maskLinked = true;
+    n->mask = std::move(laid);
+    n->props.maskEnabled = true;
+    s.current = id;
+    s.maskTarget = true;
     return {};
 }
 

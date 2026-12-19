@@ -6,6 +6,7 @@
 #include "core/layers/CanvasBackground.h"
 #include "core/layers/LayerId.h"
 #include "core/options/KeyTable.h"
+#include "core/selection/SelectionMask.h"
 #include "core/transform/Resample.h"
 
 #include <QHash>
@@ -134,6 +135,7 @@ private:
         Document,
         Selection,
         SelectionOrFrames,  // or frames chosen in the timeline (FrameStrip::framesChosen)
+        Copy,               // SelectionOrFrames, or a layer mask as the target: Edit › Copy takes the whole mask
         CanUndo,
         CanRedo,
         Paste,
@@ -142,7 +144,9 @@ private:
         SeveralLayers,
         Deletable,
         Recording,
-        SeveralFrames
+        SeveralFrames,
+        LayerMask,   // the current layer or folder has a mask
+        CopiedMask   // a mask has been copied (MainWindow::m_maskClip)
     };
     struct Binding {
         std::function<void()> run;
@@ -291,6 +295,11 @@ private:
     void copyOrCut(bool cut, bool bounds = false);
     void canvasFromClipboard();
     void paste(bool keepSelection);
+    // Copy Layer Mask keeps the current layer's mask and marks the system clipboard with it, so the latest copy decides what
+    // Edit › Paste pastes (maskCopiedLast); Paste Layer Mask gives the kept mask to the current layer.
+    void copyLayerMask();
+    void pasteLayerMask();
+    bool maskCopiedLast() const;
     void applyTurn(transform::Turn turn);
     void showGrowDialog(bool dilate);
     void populateQuickBar();
@@ -389,6 +398,9 @@ private:
     bool m_canUndo = false;
     bool m_canRedo = false;
     QByteArray m_clipTag;  // marks our copy on the system clipboard (this process, this copy)
+    std::optional<SelectionMask> m_maskClip;  // the mask Copy Layer Mask kept, until another is copied
+    QByteArray m_maskClipTag;  // marks that copy on the system clipboard, as m_clipTag does a picture's
+    bool m_clipboardHasMask = false;  // maskCopiedLast, noted as m_clipboardHasImage is
     QString m_title;
     UsageMeters* m_usage = nullptr;
 };

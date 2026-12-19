@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <vector>
 #include <ranges>
 
 namespace doodlebold {
@@ -13,13 +14,25 @@ void bakeMask(LayerNode& node) {
     if (!mask || node.isFolder())
         return;
     const TileMap tiles = node.pixels.tiles();  // copy: writableTile() changes the map
+    const QRect area = mask->area();
     std::array<std::uint16_t, Tile::kSize> row{};
     for (const auto& [coord, tile] : tiles) {
         if (!tile)
             continue;
+        // Under a mask tile wholly shown the pixels stay as they are (a channel times kOne is itself), and under none, wholly
+        // hidden, they go: only the tiles under the mask's edge are worked out, which the Move tool's drag start waits for.
+        if (area.contains(coord.pixelRect())) {
+            const SelectionTile* covering = mask->tile(coord.x, coord.y);
+            if (!covering) {
+                node.pixels.setTile(coord.x, coord.y, nullptr);
+                continue;
+            }
+            if (SelectionMask::isFull(covering))
+                continue;
+        }
         Tile* t = node.pixels.writableTile(coord.x, coord.y);
         for (int y = 0; y < Tile::kSize; ++y) {
-            mask->row(coord.y * Tile::kSize + y, coord.x * Tile::kSize, Tile::kSize, row.data());
+            mask->storedRow(coord.y * Tile::kSize + y, coord.x * Tile::kSize, Tile::kSize, row.data());  // past the canvas too
             for (int x = 0; x < Tile::kSize; ++x) {
                 const unsigned m = row[static_cast<std::size_t>(x)];
                 Channel* p = t->at(x, y);
@@ -33,6 +46,45 @@ void bakeMask(LayerNode& node) {
 }
 
 namespace {
+
+// Where in a rect lies past the canvas: up to four strips round it.
+std::vector<QRect> pastCanvasParts(const QRect& r, const QRect& canvas) {
+    if (canvas.contains(r))
+        return {};
+    if (!r.intersects(canvas))
+        return {r};
+    std::vector<QRect> parts;
+    if (r.top() < canvas.top())
+        parts.emplace_back(QPoint(r.left(), r.top()), QPoint(r.right(), canvas.top() - 1));
+    if (r.bottom() > canvas.bottom())
+        parts.emplace_back(QPoint(r.left(), canvas.bottom() + 1), QPoint(r.right(), r.bottom()));
+    const int top = std::max(r.top(), canvas.top()), bottom = std::min(r.bottom(), canvas.bottom());
+    if (r.left() < canvas.left())
+        parts.emplace_back(QPoint(r.left(), top), QPoint(canvas.left() - 1, bottom));
+    if (r.right() > canvas.right())
+        parts.emplace_back(QPoint(canvas.right() + 1, top), QPoint(r.right(), bottom));
+    return parts;
+}
+
+// The bounds of the pixels with any coverage past the canvas: only the tiles not wholly on it are looked at.
+QRect pixelsPastCanvas(const TiledImage& pixels, const QRect& canvas) {
+    QRect bounds;
+    for (const auto& [coord, t] : pixels.tiles()) {
+        const QRect tr = coord.pixelRect();
+        if (!t || canvas.contains(tr))
+            continue;
+        int x0 = Tile::kSize, y0 = Tile::kSize, x1 = -1, y1 = -1;
+        for (int y = 0; y < Tile::kSize; ++y)
+            for (int x = 0; x < Tile::kSize; ++x)
+                if (t->at(x, y)[3] && !canvas.contains(tr.left() + x, tr.top() + y)) {
+                    x0 = std::min(x0, x), x1 = std::max(x1, x);
+                    y0 = std::min(y0, y), y1 = std::max(y1, y);
+                }
+        if (x1 >= 0)
+            bounds |= QRect(QPoint(tr.left() + x0, tr.top() + y0), QPoint(tr.left() + x1, tr.top() + y1));
+    }
+    return bounds;
+}
 
 LayerNode* findIn(LayerNode& n, LayerId id, LayerNode** parent) {
     for (LayerNode& c : n.children) {
@@ -64,6 +116,56 @@ void forEachIn(const LayerNode& n, const std::function<void(const LayerNode&)>& 
     }
 }
 
+}
+
+QRect paintPastCanvas(const LayerNode& node, const QSize& canvas) {
+    if (!node.isFolder())
+        return pixelsPastCanvas(node.pixels, QRect(QPoint(0, 0), canvas));
+    QRect bounds;
+    for (const LayerNode& child : node.children)
+        bounds |= paintPastCanvas(child, canvas);
+    return bounds;
+}
+
+namespace {
+
+QRect paintedBounds(const LayerNode& node) {
+    if (!node.isFolder())
+        return node.pixels.contentBounds(true);
+    QRect bounds;
+    for (const LayerNode& child : node.children)
+        bounds |= paintedBounds(child);
+    return bounds;
+}
+
+// Shows the tiles a layer, or the layers in a folder, paint in outside `near`.
+void showPaintedTilesOutside(SelectionMask& mask, const LayerNode& node, const QRect& near) {
+    if (node.isFolder()) {
+        for (const LayerNode& child : node.children)
+            showPaintedTilesOutside(mask, child, near);
+        return;
+    }
+    for (const auto& [c, t] : node.pixels.tiles())
+        if (t && !near.contains(c.pixelRect()))
+            mask.fillRect(c.pixelRect(), SelectionMask::kOne);
+}
+
+}
+
+void showPaintPastCanvas(SelectionMask& mask, const LayerNode& node) {
+    const QRect canvas = mask.rect();
+    if (paintPastCanvas(node, canvas.size()).isEmpty())
+        return;
+    // The off-canvas part of the whole painted box: a move carries the box, and where its paint is on the canvas alone the mask
+    // beside it past the canvas shows too, as the mask on the canvas does. As far as a move goes over every tile of its box
+    // (TiledImage::kNearCanvas); farther, the tiles painted alone, so paint left far apart costs its own tiles and not the room
+    // between (a layer whose paint lies at two corners of its reach would otherwise make a mask of every tile between).
+    const QRect near =
+        canvas.adjusted(-TiledImage::kNearCanvas, -TiledImage::kNearCanvas, TiledImage::kNearCanvas, TiledImage::kNearCanvas);
+    for (const QRect& part : pastCanvasParts(paintedBounds(node).intersected(near), canvas))
+        mask.fillRect(part, SelectionMask::kOne);
+    showPaintedTilesOutside(mask, node, near);
+    mask.squeeze();
 }
 
 LayerStack::LayerStack(const QSize& size) : m_size(size) {

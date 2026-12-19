@@ -63,6 +63,9 @@ constexpr int kCatchUpNextMs = 10;
 // band was 14 to 15 ms at 512 rows, 10 ms at 256, 5 to 8 ms at 128 and 3.5 ms at 64, the stalls over 2 ms in the second after the
 // lift 430, 360, 250 and 180 ms. 64 was left for its twice as many bands, which make a texture take that much longer to catch up.
 constexpr int kCatchUpRows = 128;
+// How far past a transform box's outline, in screen pixels, the selection outline carried with it still shows while it is dragged:
+// twice the ants' 1 px line, so the ants lying along the box's own edge aren't cut.
+constexpr double kCarriedOutlineMargin = 2.0;
 // A texture of w x h, with room for all its mipmaps if `mipmapped`: a driver otherwise makes room for them when they're first built,
 // copying the whole texture.
 void allocateTexture(int width, int height, bool mipmapped) {
@@ -249,6 +252,7 @@ void CanvasView::connectDocument(Document* doc) {
     };
     connect(doc, &Document::layersChanged, this, structureChanged);
     connect(doc, &Document::currentLayerChanged, this, structureChanged);
+    connect(doc, &Document::maskTargetChanged, this, structureChanged);  // the session moves the layer or its mask, as begun
     // The timeline's view (the onion skins, a track's opacity) or the start of play changes what shows round an open session
     // without ending it; the document marks the whole canvas changed then (Document::rebuildUnderlay).
     connect(doc, &Document::imageChanged, this, [this] {
@@ -818,7 +822,7 @@ void CanvasView::scissorTo(const QRect& docRect, const QMatrix4x4& docToClip, co
 }
 
 void CanvasView::drawSelectionTint(const QMatrix4x4& docToClip) {
-    const SelectionMask* mask = displayedSelection();
+    const SelectionMask* mask = carriesSessionAnts() ? nullptr : displayedSelection();  // the tint isn't carried: it waits for the settle
     if (m_tintTexture.empty()) {
         if (!mask)
             return;
@@ -906,10 +910,8 @@ void CanvasView::paintGL() {
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     if (dragPreview) {
-        const MarqueeOptions& o = m_session->options();
         drawPicture(m_floating.belowTexture(), docToClip, Mipmaps::Prebuilt);
-        m_floating.drawFloating(docToClip, m_session->floatingQuad(), m_session->perspective(),
-                                transform::interactiveQuality(o.final, o.preview, o.dragging, true));
+        m_floating.drawFloating(docToClip, m_session->floatingQuad(), m_session->perspective(), m_session->floatingQuality());
         if (m_floating.aboveTexture())
             drawPicture(m_floating.aboveTexture(), docToClip, Mipmaps::Prebuilt);
     } else {
@@ -920,8 +922,8 @@ void CanvasView::paintGL() {
         drawSelectionTint(docToClip);
     painter.endNativePainting();
 
-    if (m_selectionVisible && !tint)
-        m_overlay.paint(painter, docToWidget(), m_antPhase, displayedSelection());
+    if (!tint)
+        paintSelectionOutline(painter);
     if (m_shapePreviewing && m_shapeTool)
         paintShapePreview(painter);
     if (CanvasTool* tool = activeTool())
@@ -1691,12 +1693,19 @@ Qt::KeyboardModifiers CanvasView::heldModifiers() const {
     return m_held.modifiers();
 }
 
+// The held-modifier branches of the key handlers repaint, so what the tool changed shows at once.
+void CanvasView::toolHearsModifiers(int key) {
+    if (CanvasTool* tool = activeTool(); tool && isHeldModifierKey(key))
+        tool->modifiersChanged(m_modifiers);
+}
+
 bool CanvasView::isHeldModifierKey(int key) {
     return key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_Shift;
 }
 
 void CanvasView::keyPressEvent(QKeyEvent* e) {
     trackModifiers(e->modifiers(), e->key(), true);
+    toolHearsModifiers(e->key());
     if (m_shapeTool) {
         if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
             acceptShape();
@@ -1754,6 +1763,7 @@ void CanvasView::keyPressEvent(QKeyEvent* e) {
 
 void CanvasView::keyReleaseEvent(QKeyEvent* e) {
     trackModifiers(e->modifiers(), e->key(), false);
+    toolHearsModifiers(e->key());
     if (!e->isAutoRepeat())
         endHeldGesture(e->key());
     if (e->key() == m_held.pan && !e->isAutoRepeat()) {
@@ -2051,7 +2061,7 @@ bool CanvasView::beginTool(const InputSample& s, Qt::KeyboardModifiers mods, con
 
 void CanvasView::toolChanged() {
     pullSessionDirty();
-    if (m_session && m_session->gpuPreviewActive())
+    if (m_session && m_session->previewUnsettled())
         m_settleTimer.start();
     else
         m_settleTimer.stop();
@@ -2062,7 +2072,8 @@ void CanvasView::toolChanged() {
             m_tint.invalidate(*brushed);
         }
     } else if (m_session || (m_tool && m_tool->liveSelection())) {
-        m_overlay.invalidate();
+        if (!(m_antsCarried && carriesAnts()))  // a dragged box's outline is built once, then carried (paintSelectionOutline)
+            m_overlay.invalidate();
         m_tint.invalidate();
     }
     if (const bool hiding = m_tool && m_tool->hidesSelection(); hiding != m_hidingSelection) {
@@ -2086,7 +2097,7 @@ void CanvasView::pullSessionDirty() {
 }
 
 void CanvasView::settleSessionPreview() {
-    if (!m_session || !m_session->gpuPreviewActive())
+    if (!m_session || !m_session->previewUnsettled())
         return;
     m_session->settlePreview();
     pullSessionDirty();
@@ -2104,8 +2115,10 @@ bool CanvasView::selectionShownAsArea() const {
 }
 
 const SelectionMask* CanvasView::displayedSelection() const {
-    if (m_session && m_session->gpuPreviewActive())
-        return nullptr;  // the ants would trail behind the dragged pixels; they come back when the drag settles
+    if (carriesSessionAnts()) {
+        const std::optional<SelectionMask>& start = m_session->originalSelection();
+        return start ? &*start : nullptr;
+    }
     if (m_tool && m_tool->hidesSelection())
         return nullptr;
     if (m_tool)
@@ -2117,6 +2130,53 @@ const SelectionMask* CanvasView::displayedSelection() const {
     }
     const std::optional<SelectionMask>& s = m_doc->selection();
     return s ? &*s : nullptr;
+}
+
+bool CanvasView::carriesSessionAnts() const {
+    return m_session && m_session->gpuPreviewActive();
+}
+
+bool CanvasView::carriesAnts() const {
+    const CanvasTool* tool = activeTool();
+    return carriesSessionAnts() || (tool && !tool->outlineShift().isNull());
+}
+
+// A move only shifts the outline: that goes into the view's transform, with no pass over the outline's points.
+QPoint CanvasView::antsShift() const {
+    if (carriesSessionAnts())
+        return m_session->kind() == TransformSession::Kind::Move ? m_session->offset() : QPoint();
+    const CanvasTool* tool = activeTool();
+    return tool ? tool->outlineShift() : QPoint();
+}
+
+SelectionOverlay::Carry CanvasView::antsCarry() const {
+    if (carriesSessionAnts() && m_session->kind() == TransformSession::Kind::Transform)
+        return transform::pointLanding(m_session->sourceBounds(), m_session->floatingQuad(), m_session->perspective());
+    return {};
+}
+
+void CanvasView::paintSelectionOutline(QPainter& painter) {
+    if (!m_selectionVisible)
+        return;
+    if (const bool carried = carriesAnts(); carried != m_antsCarried) {  // drawn from another mask now: built again
+        m_antsCarried = carried;
+        m_overlay.invalidate();
+    }
+    const QPoint shift = antsShift();
+    const SelectionOverlay::Carry carry = antsCarry();
+    painter.save();
+    if (carry) {
+        // Within the box's outline, and a line's width round it so the ants along its edge stay whole: where the box folds (a corner
+        // pulled past the diagonal) the mapping carries the outline past it.
+        const transform::Quad q = m_session->floatingQuad();
+        QPainterPath box;
+        box.addPolygon(docToWidget().map(QPolygonF({q.corner[0], q.corner[1], q.corner[2], q.corner[3]})));
+        QPainterPathStroker edge;
+        edge.setWidth(2.0 * kCarriedOutlineMargin);
+        painter.setClipPath(box.united(edge.createStroke(box)), Qt::IntersectClip);
+    }
+    m_overlay.paint(painter, QTransform::fromTranslate(shift.x(), shift.y()) * docToWidget(), m_antPhase, displayedSelection(), carry);
+    painter.restore();
 }
 
 void CanvasView::syncAnts() {
@@ -2139,18 +2199,27 @@ bool CanvasView::hasTransform() const {
     return m_session && m_session->kind() == TransformSession::Kind::Transform;
 }
 
+std::optional<TransformMode> CanvasView::transformMode() const {
+    return hasTransform() ? std::optional<TransformMode>(m_session->mode()) : std::nullopt;
+}
+
 bool CanvasView::startMoveSession() {
     if (m_session)
         return false;
     const std::vector<LayerId> selected = m_selectedLayers ? m_selectedLayers() : std::vector<LayerId>{};
     const LayerNode* current = m_doc->currentLayer();
+    const bool folderLayers = current && current->isFolder() && !m_doc->maskTarget();  // a folder's chosen mask moves alone
     const auto made =
-        selected.size() > 1 || (current && current->isFolder())
+        selected.size() > 1 || folderLayers
             ? TransformSession::beginMoveLayers(*m_doc, selected.empty() ? std::vector<LayerId>{m_doc->currentLayerId()} : selected,
                                                 m_tools->fixedOptions().marquee)
             : TransformSession::beginMove(*m_doc, m_doc->currentLayerId(), m_tools->fixedOptions().marquee);
     if (!made) {
         emit message(made.error() == EditError::NoChange ? tr("There is nothing to move on this layer.") : describe(made.error()));
+        return false;
+    }
+    if (made.value()->liftsNoPixels()) {
+        emit message(tr("There are no pixels in the selection to move"));
         return false;
     }
     startSession(made.value());

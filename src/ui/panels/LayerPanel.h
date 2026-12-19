@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+class QAction;
 class QCheckBox;
 class QLabel;
 class QComboBox;
@@ -49,6 +50,9 @@ public:
     // frame's, and the Frames menu changes the selected frames.
     void setFramesSelected(bool several);
     bool framesSelected() const { return m_framesSelected; }
+    // The layer list's right-click menu: these commands (Copy and Paste Layer Mask, the menu bar's own), acting on the row
+    // clicked, which is made current first as a left click would.
+    void setRowCommands(const QList<QAction*>& commands);
 
 signals:
     void editRefused(const QString& message);
@@ -59,6 +63,7 @@ private:
     void onModelReset();
     void onTreeSelectionChanged(const QModelIndex& current);
     void onTreeRowsSelected();
+    void showRowMenu(const QPoint& pos);
 
     void syncControls();
     void rebuildModes(const LayerNode& layer);
@@ -89,6 +94,7 @@ private:
     QToolButton* m_mergeButton = nullptr;
     QToolButton* m_deleteButton = nullptr;
     QList<QToolButton*> m_oneLayerButtons;  // off while several layers are selected
+    QMenu* m_rowMenu = nullptr;
     std::vector<LayerId> m_selected;
 
     int m_modesKey = -1;

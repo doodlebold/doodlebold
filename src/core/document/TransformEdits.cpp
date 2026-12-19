@@ -21,33 +21,50 @@ std::optional<EditError> refusal(const DocumentState& s, LayerId id) {
     const LayerNode* n = s.layers.find(id);
     if (!n)
         return EditError::NoSuchLayer;
-    if (n->isFolder())
+    if (n->isFolder() && !onMask(s, id))
         return EditError::NotARasterLayer;
     if (n->props.locked)
         return EditError::LayerLocked;
     return std::nullopt;
 }
 
-// A linked layer mask goes with the layer's painting and stays as it was everywhere else (carryMask); when only a selected
-// part moves, an active linked mask is first multiplied into the pixels. An unlinked mask stays.
-EditResult<> apply(DocumentState& s, LayerId id, const std::function<TiledImage(const TiledImage&)>& movePixels,
-                   const std::function<SelectionMask(const SelectionMask&)>& moveMask) {
+// The layer's pixels, or its mask, moved; with a selection only the selected part, laid over what stays, and the selection
+// goes with it.
+template <typename Image>
+Image moveWithin(DocumentState& s, const Image& image, const std::function<Image(const Image&)>& move,
+                 const std::function<SelectionMask(const SelectionMask&)>& moveMask) {
+    if (!s.selection)
+        return move(image);
+    auto lifted = transform::liftSelection(image, *s.selection);
+    Image moved = transform::composeOver(lifted.rest, move(lifted.part));
+    SelectionMask selection = moveMask(*s.selection);
+    if (selection.isEmpty())
+        s.selection.reset();  // moved off the canvas
+    else
+        s.selection = std::move(selection);
+    return moved;
+}
+
+// A mask that is the target moves alone, as a layer's pixels do: where it moves from is hidden, as a layer is left transparent.
+// A linked layer mask goes with the layer's painting, moved by `carry`, and stays as it was everywhere else (carryMask); when only
+// a selected part moves, an active linked mask is first multiplied into the pixels. An unlinked mask stays.
+EditResult<> apply(DocumentState& s, LayerId id, const QRect& box, const std::function<TiledImage(const TiledImage&)>& movePixels,
+                   const std::function<SelectionMask(const SelectionMask&)>& moveMask,
+                   const std::function<SelectionMask(const SelectionMask&)>& carry, const transform::Landing& landing) {
     LayerNode* n = s.layers.find(id);
+    if (onMask(s, id)) {
+        n->mask = moveWithin(s, *n->mask, moveMask, moveMask);
+        return {};
+    }
     if (!s.selection) {
         n->pixels = movePixels(n->pixels);
         if (n->mask && n->props.maskLinked)
-            n->mask = transform::carryMask(*n->mask, moveMask);
+            n->mask = transform::carryMask(*n->mask, box, carry, landing);
         return {};
     }
     if (n->props.maskLinked)
         bakeMask(*n);
-    transform::Lifted lifted = transform::liftSelection(n->pixels, *s.selection);
-    n->pixels = transform::composeOver(lifted.rest, movePixels(lifted.part));
-    SelectionMask moved = moveMask(*s.selection);
-    if (moved.isEmpty())
-        s.selection.reset();  // moved off the canvas
-    else
-        s.selection = std::move(moved);
+    n->pixels = moveWithin(s, n->pixels, movePixels, moveMask);
     return {};
 }
 
@@ -62,8 +79,15 @@ double area(const transform::Quad& q) {
 
 }
 
+bool onMask(const DocumentState& s, LayerId id) {
+    const LayerNode* n = s.layers.find(id);
+    return s.maskTarget && id == s.current && n && n->mask;
+}
+
 QRect transformBounds(const DocumentState& s, LayerId id) {
     const LayerNode* n = s.layers.find(id);
+    if (n && onMask(s, id))
+        return s.selection ? s.selection->bounds(true) : n->mask->storedBounds(true);  // what it keeps past the canvas moves too
     if (!n || n->isFolder())
         return {};
     return s.selection && !n->isText() ? s.selection->bounds(true) : n->pixels.contentBounds(true);
@@ -89,7 +113,7 @@ EditResult<> transformLayer(DocumentState& s, LayerId id, const transform::Quad&
         return Failure::failure(EditError::NoChange);
     if (destination == transform::Quad::of(box))
         return Failure::failure(EditError::NoChange);
-    if (s.layers.find(id)->isText()) {
+    if (s.layers.find(id)->isText() && !onMask(s, id)) {
         const transform::Quad from = transform::Quad::of(box);
         const QPointF delta = destination.corner[0] - from.corner[0];
         for (std::size_t i = 1; i < 4; ++i)
@@ -100,8 +124,12 @@ EditResult<> transformLayer(DocumentState& s, LayerId id, const transform::Quad&
     if (area(destination) < 0.5)
         return Failure::failure(EditError::InvalidTransform);
     return apply(
-        s, id, [&](const TiledImage& p) { return transform::resample(p, box, destination, interpolation, perspective); },
-        [&](const SelectionMask& m) { return transform::resample(m, box, destination, interpolation, perspective); });
+        s, id, box, [&](const TiledImage& p) { return transform::resample(p, box, destination, interpolation, perspective); },
+        [&](const SelectionMask& m) { return transform::resample(m, box, destination, interpolation, perspective); },
+        [&](const SelectionMask& m) { return transform::resampleCarried(m, box, destination, interpolation, perspective); },
+        [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
+            return transform::landingOf(like, box, destination, interpolation, perspective, tiles);
+        });
 }
 
 namespace {
@@ -154,7 +182,10 @@ EditResult<> moveLayersExactly(DocumentState& s, const std::vector<LayerId>& sel
         n->pixels = transform::moveExactly(n->pixels, box, transform::Turn::None, offset);
         if (n->mask && n->props.maskLinked)
             n->mask = transform::carryMask(
-                *n->mask, [&](const SelectionMask& m) { return transform::moveExactly(m, box, transform::Turn::None, offset); });
+                *n->mask, box, [&](const SelectionMask& m) { return transform::moveExactly(m, box, transform::Turn::None, offset); },
+                [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
+                    return transform::landingOf(like, box, transform::Turn::None, offset, tiles);
+                });
     }
     return moved ? EditResult<>{} : Failure::failure(EditError::NoChange);
 }
@@ -167,11 +198,14 @@ EditResult<> moveLayerExactly(DocumentState& s, LayerId id, transform::Turn turn
         return Failure::failure(EditError::NoChange);
     if (turn == transform::Turn::None && offset.isNull())
         return Failure::failure(EditError::NoChange);
-    if (s.layers.find(id)->isText())
+    if (s.layers.find(id)->isText() && !onMask(s, id))
         return turn == transform::Turn::None ? moveText(s, id, QPointF(offset)) : Failure::failure(EditError::NotForThisLayer);
+    const auto moveMask = [&](const SelectionMask& m) { return transform::moveExactly(m, box, turn, offset); };
     return apply(
-        s, id, [&](const TiledImage& p) { return transform::moveExactly(p, box, turn, offset); },
-        [&](const SelectionMask& m) { return transform::moveExactly(m, box, turn, offset); });
+        s, id, box, [&](const TiledImage& p) { return transform::moveExactly(p, box, turn, offset); }, moveMask, moveMask,
+        [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
+            return transform::landingOf(like, box, turn, offset, tiles);
+        });
 }
 
 }

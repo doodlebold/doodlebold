@@ -6,6 +6,7 @@
 #include "ui/ValueBar.h"
 #include "ui/panels/ControlTips.h"
 
+#include <QAction>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -15,12 +16,14 @@
 #include <QFontDatabase>
 #include <QGridLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollBar>
 #include <QEvent>
 #include <QSpinBox>
+#include <QStylePainter>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -57,17 +60,42 @@ void giveRowsInViewTheirFonts(QListWidget* list) {
     const int from = first.isValid() ? first.row() : 0;
     const int to = last.isValid() ? last.row() : list->count() - 1;  // the list ends above the view's bottom
     for (int row = from; row <= to; ++row)
-        if (QListWidgetItem* item = list->item(row); item->data(Qt::FontRole).isNull())
+        if (QListWidgetItem* item = list->item(row); !item->isHidden() && item->data(Qt::FontRole).isNull())
             item->setFont(previewFont(item->text()));
 }
 
-// Calls giveRowsInViewTheirFonts as the list's view is shown or resized.
+// Shows only the fonts whose names hold `text`, ignoring case, and every font for no text. Says whether any is shown.
+bool showFontsMatching(QListWidget* list, const QString& text) {
+    const QString wanted = text.trimmed();
+    bool any = false;
+    for (int row = 0; row < list->count(); ++row) {
+        QListWidgetItem* item = list->item(row);
+        const bool shown = item->text().contains(wanted, Qt::CaseInsensitive);
+        item->setHidden(!shown);
+        any = any || shown;
+    }
+    return any;
+}
+
+// Every row as tall as the first in its own font. Qt sizes uniform rows by the last row, which grew them all once the last family
+// got its font, scrolled to or found by a search (19 to 24 px here): asked for as "every row stays the first row's height". The last
+// row is given the first's size, which it keeps whatever font it gets. Once the list is shown, so the style sheet's row padding counts.
+void keepRowsAsTallAsTheFirst(QListWidget* list) {
+    if (list->count() == 0)
+        return;
+    if (QListWidgetItem* last = list->item(list->count() - 1); !last->sizeHint().isValid())
+        last->setSizeHint(list->sizeHintForIndex(list->model()->index(0, 0)));
+}
+
+// Calls giveRowsInViewTheirFonts as the list's view is shown or resized, and keepRowsAsTallAsTheFirst as it shows.
 class FontsAsRowsShow : public QObject {
 public:
     explicit FontsAsRowsShow(QListWidget* list) : QObject(list), m_list(list) { list->viewport()->installEventFilter(this); }
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Show)
+            keepRowsAsTallAsTheFirst(m_list);
         if (event->type() == QEvent::Show || event->type() == QEvent::Resize)
             giveRowsInViewTheirFonts(m_list);
         return QObject::eventFilter(watched, event);
@@ -142,15 +170,40 @@ QString smoothEdgeTip() {
 constexpr std::array<Interpolation, 5> kQualities = {Interpolation::Nearest, Interpolation::Bilinear, Interpolation::Bicubic,
                                                      Interpolation::Lanczos2, Interpolation::Lanczos3};
 
+// A quality list whose closed box ends its entry with "…" where the column is too narrow for it, as QComboBox's own painting would
+// but for the elision: the full names ("Lanczos 3 · Sharper, highest quality") are wider than the 275 px tool column leaves the
+// list, and clipped they ended mid-word. The open list shows them whole.
+class QualityCombo : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QStylePainter painter(this);
+        QStyleOptionComboBox option;
+        initStyleOption(&option);
+        painter.drawComplexControl(QStyle::CC_ComboBox, option);
+        const QRect text = style()->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, this);
+        option.currentText = fontMetrics().elidedText(option.currentText, Qt::ElideRight, text.width());
+        painter.drawControl(QStyle::CE_ComboBoxLabel, option);
+    }
+};
+
 QComboBox* qualityCombo(QWidget* parent, const char* name) {
-    auto* c = new QComboBox(parent);
+    // How many characters a quality list asks room for, whatever its entries: it takes the column's width, never widens it. 8, as
+    // the brush form list's, keeps a name's start readable in the narrowest column.
+    constexpr int kQualityShownChars = 8;
+    auto* c = new QualityCombo(parent);
     c->setObjectName(QString::fromLatin1(name));
+    c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    c->setMinimumContentsLength(kQualityShownChars);
     for (Interpolation q : kQualities) {
-        const char* text = q == Interpolation::Nearest    ? QT_TR_NOOP("Blocky")
-                           : q == Interpolation::Bilinear ? QT_TR_NOOP("Smooth")
-                           : q == Interpolation::Bicubic  ? QT_TR_NOOP("Smoother")
-                           : q == Interpolation::Lanczos2 ? QT_TR_NOOP("Sharp")
-                                                          : QT_TR_NOOP("Sharper");
+        // The method, then how it looks and how fast it is.
+        const char* text = q == Interpolation::Nearest    ? QT_TR_NOOP("Nearest Neighbor · Blocky, fastest")
+                           : q == Interpolation::Bilinear ? QT_TR_NOOP("Bilinear · Smooth, low quality")
+                           : q == Interpolation::Bicubic  ? QT_TR_NOOP("Bicubic · Smooth, mid quality")
+                           : q == Interpolation::Lanczos2 ? QT_TR_NOOP("Lanczos 2 · Sharp, high quality")
+                                                          : QT_TR_NOOP("Lanczos 3 · Sharper, highest quality");
         c->addItem(QCoreApplication::translate("FixedToolPanels", text), int(q));
     }
     return c;
@@ -188,9 +241,19 @@ void FixedToolPanels::edit(const std::function<void(FixedToolOptions&)>& change)
     m_tools->setFixedOptions(o);
 }
 
-void FixedToolPanels::setTransformActive(bool active) {
-    m_ok->setEnabled(active);
-    m_cancel->setEnabled(active);
+void FixedToolPanels::showTransform(std::optional<TransformMode> mode) {
+    m_transformMode = mode;
+    m_ok->setEnabled(mode.has_value());
+    m_cancel->setEnabled(mode.has_value());
+    checkTransformMode();
+}
+
+// No mode is checked until a transform is open: an exclusive group keeps one checked, so it lets go while all are unchecked.
+void FixedToolPanels::checkTransformMode() {
+    m_modes->setExclusive(false);
+    for (QAbstractButton* b : m_modes->buttons())
+        b->setChecked(m_transformMode && m_modes->id(b) == int(*m_transformMode));
+    m_modes->setExclusive(true);
 }
 
 QWidget* FixedToolPanels::buildMarquee() {
@@ -203,6 +266,11 @@ QWidget* FixedToolPanels::buildMarquee() {
     control_tips::set({m_cutAndMove}, m_cutAndMove->text(),
                       tr("Dragging inside the selection moves what's selected. Off, Ctrl+Shift+drag moves it."));
     root->addWidget(m_cutAndMove);
+    m_moveOutlineOnly = new QCheckBox(tr("Move the Outline Only"), page);
+    m_moveOutlineOnly->setObjectName(QStringLiteral("moveOutlineOnlyCheck"));
+    control_tips::set({m_moveOutlineOnly}, m_moveOutlineOnly->text(),
+                      tr("Dragging inside the selection moves its outline; the pixels stay where they are."));
+    root->addWidget(m_moveOutlineOnly);
 
     m_modes = new QButtonGroup(page);
     const std::array<TransformMode, 4> modes = {TransformMode::Freeform, TransformMode::Resize, TransformMode::Deform,
@@ -225,7 +293,7 @@ QWidget* FixedToolPanels::buildMarquee() {
     okRow->addWidget(m_ok);
     okRow->addWidget(m_cancel);
     root->addLayout(okRow);
-    setTransformActive(false);
+    showTransform(std::nullopt);
 
     const BarRow perspective =
         barRow(page, tr("Perspective"), "perspective", 100,
@@ -269,11 +337,11 @@ QWidget* FixedToolPanels::buildMarquee() {
     combos->setSpacing(Theme::kPanelRowGap);
     const char* kNames[3] = {"draggingCombo", "previewCombo", "finalCombo"};
     const QString kTitles[3] = {tr("Dragging"), tr("Preview"), tr("Final")};
-    const QString kTips[3] = {tr("How the picture is redrawn while you drag a handle. Blocky is the quickest; Sharper keeps the "
-                                 "finest detail."),
+    const QString kTips[3] = {tr("How the picture is redrawn while you drag a handle. Nearest Neighbor is the quickest; Lanczos 3 "
+                                 "keeps the finest detail."),
                               tr("How the picture is redrawn between drags, while the transform waits for OK."),
-                              tr("How the picture is redrawn when the transform is applied. Blocky keeps hard pixel edges; "
-                                 "the others smooth them.")};
+                              tr("How the picture is redrawn when the transform is applied. Nearest Neighbor keeps hard pixel "
+                                 "edges; the others smooth them.")};
     for (int i = 0; i < 3; ++i) {
         m_resample[i] = qualityCombo(page, kNames[i]);
         auto* l = new QLabel(kTitles[i], page);
@@ -288,10 +356,13 @@ QWidget* FixedToolPanels::buildMarquee() {
     root->addStretch(1);
 
     connect(m_cutAndMove, &QCheckBox::toggled, this, [this](bool on) { edit([on](FixedToolOptions& o) { o.marquee.cutAndMove = on; }); });
+    connect(m_moveOutlineOnly, &QCheckBox::toggled, this,
+            [this](bool on) { edit([on](FixedToolOptions& o) { o.marquee.moveOutlineOnly = on; }); });
     connect(m_modes, &QButtonGroup::idClicked, this, [this](int id) {
         const TransformMode mode = TransformMode(id);
         edit([mode](FixedToolOptions& o) { o.marquee.transformMode = mode; });
         emit transformRequested(mode);
+        checkTransformMode();  // a refused request (nothing to transform) leaves the click's check behind
     });
     connect(m_ok, &QPushButton::clicked, this, &FixedToolPanels::transformApplied);
     connect(m_cancel, &QPushButton::clicked, this, &FixedToolPanels::transformCancelled);
@@ -320,11 +391,19 @@ QWidget* FixedToolPanels::buildLasso() {
     m_lassoAa->setObjectName(QStringLiteral("lassoAntialiasCheck"));
     control_tips::set({m_lassoAa}, m_lassoAa->text(), smoothEdgeTip());
     root->addWidget(m_lassoAa);
+    // The Rectangle's option, shared: ticked on either page, it's ticked on both.
+    m_lassoOutlineOnly = new QCheckBox(tr("Move the Outline Only"), page);
+    m_lassoOutlineOnly->setObjectName(QStringLiteral("lassoMoveOutlineOnlyCheck"));
+    control_tips::set({m_lassoOutlineOnly}, m_lassoOutlineOnly->text(),
+                      tr("Dragging inside the selection moves its outline; the pixels stay where they are."));
+    root->addWidget(m_lassoOutlineOnly);
     root->addStretch(1);
 
     connect(m_lassoModes, &QButtonGroup::idClicked, this,
             [this](int id) { edit([id](FixedToolOptions& o) { o.lasso.mode = LassoMode(id); }); });
     connect(m_lassoAa, &QCheckBox::toggled, this, [this](bool on) { edit([on](FixedToolOptions& o) { o.lasso.antialias = on; }); });
+    connect(m_lassoOutlineOnly, &QCheckBox::toggled, this,
+            [this](bool on) { edit([on](FixedToolOptions& o) { o.marquee.moveOutlineOnly = on; }); });
     return page;
 }
 
@@ -466,17 +545,45 @@ QWidget* FixedToolPanels::buildText() {
     for (const QString& family : QFontDatabase::families())
         if (!QFontDatabase::isPrivateFamily(family))
             new QListWidgetItem(family, m_fonts);
-    // Every row as tall as the first, which has its font at once: the rows given theirs as they show don't move the list.
+    // Every row as tall as the first, which has its font at once (keepRowsAsTallAsTheFirst): the rows given theirs as they show don't
+    // move the list.
     m_fonts->setUniformItemSizes(true);
     if (m_fonts->count() > 0)
         m_fonts->item(0)->setFont(previewFont(m_fonts->item(0)->text()));
     new FontsAsRowsShow(m_fonts);
     connect(m_fonts->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { giveRowsInViewTheirFonts(m_fonts); });
 
+    // The field to search the fonts, as the Keys page's search.
+    auto* fontSearch = new QLineEdit(page);
+    fontSearch->setObjectName(QStringLiteral("textFontSearch"));
+    fontSearch->setPlaceholderText(tr("Search fonts"));
+    fontSearch->setClearButtonEnabled(true);
+    control_tips::set({fontSearch}, tr("Search fonts"),
+                      tr("Shows only the fonts whose names contain what you type. Clear it to see every font again."));
+    // The clear button takes its tip from Qt's clear action, which the button sets again each time the field fills or empties.
+    if (auto* clear = fontSearch->findChild<QAction*>(QStringLiteral("_q_qlineeditclearaction")))
+        clear->setToolTip(control_tips::html(tr("Clear"), tr("Empties the search, so every font shows again.")));
+    // In the list, where its first row's text would stand (the style sheet's row padding), while no font's name matches.
+    QLabel* noFontMatches = components::mutedLabel(tr("No fonts match"), m_fonts->viewport());
+    noFontMatches->setObjectName(QStringLiteral("textFontsNoMatch"));
+    noFontMatches->hide();
+    auto* inFonts = new QVBoxLayout(m_fonts->viewport());
+    inFonts->setContentsMargins(Theme::kSpace1, Theme::kSpaceHair, Theme::kSpace1, Theme::kSpaceHair);
+    inFonts->addWidget(noFontMatches, 0, Qt::AlignTop);
+    connect(fontSearch, &QLineEdit::textChanged, this, [this, noFontMatches](const QString& text) {
+        noFontMatches->setVisible(!showFontsMatching(m_fonts, text));
+        m_fonts->doItemsLayout();  // now, not at the next turn of the event loop, so the rows in view are known
+        giveRowsInViewTheirFonts(m_fonts);
+    });
+
+    auto* fonts = new QVBoxLayout;
+    fonts->setSpacing(Theme::kPanelRowGap);
+    fonts->addWidget(fontSearch);
+    fonts->addWidget(m_fonts, 1);
     auto* column = new QVBoxLayout(page);
     column->setContentsMargins(0, 0, 0, 0);
     column->addLayout(grid);
-    column->addWidget(m_fonts, 1);
+    column->addLayout(fonts, 1);
 
     connect(m_textVertical, &QCheckBox::toggled, this, [this](bool on) { edit([on](FixedToolOptions& o) { o.text.vertical = on; }); });
     connect(m_textFit, &QCheckBox::toggled, this, [this](bool on) { edit([on](FixedToolOptions& o) { o.text.fitToPixelGrid = on; }); });
@@ -505,8 +612,7 @@ void FixedToolPanels::sync() {
     m_syncing = true;
     const FixedToolOptions& o = m_tools->fixedOptions();
     m_cutAndMove->setChecked(o.marquee.cutAndMove);
-    if (QAbstractButton* b = m_modes->button(int(o.marquee.transformMode)))
-        b->setChecked(true);
+    m_moveOutlineOnly->setChecked(o.marquee.moveOutlineOnly);
     m_perspectiveBar->setValue(o.marquee.perspective);
     const Interpolation qualities[3] = {o.marquee.dragging, o.marquee.preview, o.marquee.final};
     for (int i = 0; i < 3; ++i)
@@ -515,6 +621,7 @@ void FixedToolPanels::sync() {
     if (QAbstractButton* b = m_lassoModes->button(int(o.lasso.mode)))
         b->setChecked(true);
     m_lassoAa->setChecked(o.lasso.antialias);
+    m_lassoOutlineOnly->setChecked(o.marquee.moveOutlineOnly);
 
     if (QAbstractButton* b = m_wandModes->button(int(o.wand.mode)))
         b->setChecked(true);

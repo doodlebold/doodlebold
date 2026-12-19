@@ -4,10 +4,14 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -178,6 +182,41 @@ TEST(TiledImage, KeepsNegativePixels) {
     EXPECT_EQ(img.contentBounds(true), QRect(-TiledImage::kOffCanvas, 0, 5, 10));
 }
 
+namespace {
+
+// contentBounds(true) as it was worked out before tiles inside the bounds found so far were skipped: every pixel of every tile.
+QRect boundsOfEveryPixel(const TiledImage& img) {
+    QRect bounds;
+    for (const auto& [coord, t] : img.tiles())
+        if (t)
+            for (int y = 0; y < Tile::kSize; ++y)
+                for (int x = 0; x < Tile::kSize; ++x)
+                    if (t->at(x, y)[3])
+                        bounds |= QRect(coord.x * Tile::kSize + x, coord.y * Tile::kSize + y, 1, 1);
+    return bounds;
+}
+
+}
+
+// The exact bounds are those of every pixel's alpha, whichever order the tiles come in: filled rectangles of every size, single
+// pixels on tiles' edges, a tile that is there but clear, and paint off the canvas.
+TEST(TiledImage, ExactBoundsMatchEveryPixel) {
+    constexpr int kLayouts = 40;
+    constexpr int kMostShapes = 12;
+    const QSize size(600, 400);
+    for (int layout = 0; layout < kLayouts; ++layout) {
+        std::mt19937 random(static_cast<unsigned>(layout));
+        TiledImage img(size);
+        const int shapes = std::uniform_int_distribution<int>(1, kMostShapes)(random);
+        std::uniform_int_distribution<int> x(-Tile::kSize, size.width()), y(-Tile::kSize, size.height());
+        std::uniform_int_distribution<int> side(1, size.width() / 2);
+        for (int i = 0; i < shapes; ++i)
+            img.fill(QRect(x(random), y(random), i % 3 == 0 ? 1 : side(random), i % 3 == 0 ? 1 : side(random)), QColor(200, 10, 10, 128));
+        img.setTile(TiledImage::tileOf(x(random)), TiledImage::tileOf(y(random)), TiledImage::uniformTile({0, 0, 0, 0}));
+        EXPECT_EQ(img.contentBounds(true), boundsOfEveryPixel(img)) << "layout " << layout;
+    }
+}
+
 TEST(TiledImage, ClearingDropsTiles) {
     TiledImage img(QSize(128, 128));
     img.fill(Qt::green);
@@ -253,6 +292,29 @@ TEST(Channel, EightBitRoundTrips) {
         ASSERT_EQ(toUnorm8(fromUnorm8(c)), c);
     EXPECT_EQ(fromUnorm8(150), 150 * 257);
     EXPECT_EQ(kChannelOne, 65535);
+}
+
+// unitToUnorm8 gives std::lround's byte: for floats all over 0 to 2 and their negatives, and for each one near every half step,
+// where a rounding would show first. NaN gives 0, as lround's byte did on Linux with GCC.
+TEST(Channel, UnitToByteMatchesLround) {
+    const auto lrounded = [](float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+    constexpr std::uint32_t kStride = 997;  // float bit patterns between two looked at: a prime, so they land all over each binade
+    for (std::uint32_t bits = 0; bits <= std::bit_cast<std::uint32_t>(2.0f); bits += kStride) {
+        const float v = std::bit_cast<float>(bits);
+        ASSERT_EQ(unitToUnorm8(v), lrounded(v)) << v;
+        ASSERT_EQ(unitToUnorm8(-v), lrounded(-v)) << -v;
+    }
+    constexpr int kNeighbours = 256;  // floats looked at either side of each half step
+    for (int k = 0; k < 255; ++k) {
+        float v = (static_cast<float>(k) + 0.5f) / 255.0f;
+        for (int i = 0; i < kNeighbours; ++i)
+            v = std::nextafter(v, 0.0f);
+        for (int i = 0; i <= 2 * kNeighbours; ++i, v = std::nextafter(v, 1.0f))
+            ASSERT_EQ(unitToUnorm8(v), lrounded(v)) << v;
+    }
+    EXPECT_EQ(unitToUnorm8(std::numeric_limits<float>::infinity()), 255);
+    EXPECT_EQ(unitToUnorm8(-std::numeric_limits<float>::infinity()), 0);
+    EXPECT_EQ(unitToUnorm8(std::numeric_limits<float>::quiet_NaN()), 0);
 }
 
 TEST(Channel, ProductsDoNotOverflow) {

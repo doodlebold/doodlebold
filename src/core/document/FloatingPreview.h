@@ -16,7 +16,8 @@ namespace doodlebold {
 //           including the transformed layer's place in the stack. Opaque, document size.
 //   above   the layers that are painted after the transformed layer (later siblings of it and of its folders),
 //           composited over transparency; null when there are none. Premultiplied, document size.
-//   source  the lifted pixels inside the transform box, premultiplied, 8 bits per channel (the box size).
+//   source  the lifted pixels inside the transform box, premultiplied, 8 bits per channel: `sourceRect` of it, the rest of the box
+//           transparent.
 // The floating pixels are drawn between `below` and `above`. Approximations during the drag (the exact composite is
 // computed on pause / release): the layer's blend mode is Normal (only its opacity applies), `above` is a plain
 // source-over of its layers rather than their blend modes against the real backdrop (and those in the layer's own folders
@@ -25,7 +26,8 @@ struct FloatingPreview {
     QImage below;
     QImage above;
     QImage source;
-    QRect box;           // where `source` sits in the document before the transform
+    QRect box;           // the transform box in the document before the transform
+    QRect sourceRect;    // where `source` sits in the document: the part of `box` round the tiles the lifted pixels have
     double opacity = 1;  // the layer's opacity times its folders', 0 when it or one of them is hidden
 };
 
