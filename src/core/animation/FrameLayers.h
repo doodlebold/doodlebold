@@ -60,6 +60,10 @@ public:
     FrameLease read() const;
     // The layers without needing their pixels (the file's manifest): with them where they are in memory, else without.
     FrameLease outline() const;
+    // The layers for one look, kept nowhere: from memory where they are, else unpacked from the store's copy or read from the file,
+    // without the store adopting them, so nothing stays in memory once the lease is let go. Null if they can't be read (from a
+    // damaged packing or a file that changed). For a save checking what it wrote against what it read back (DoodleFormat).
+    FrameLease peek() const;
 
     // What is known of the layers without reading them.
     bool holds(LayerId id) const;      // a layer or folder of them, at any depth

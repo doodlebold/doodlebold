@@ -393,6 +393,18 @@ int main(int argc, char** argv) {
     for (std::size_t i = 0; i < strokes.size() && i < std::size(kStrokes); ++i)
         if (only < 0 || only == int(i))
             play(doc, strokes[i], kStrokes[i], tools ? &*tools : nullptr);
+    // Research (lossless tile packing, phase 1): DUMP_TILES=<file> keeps the painted layer's tiles as brush_pixels --dump does.
+    if (const QByteArray dump = qgetenv("DUMP_TILES"); !dump.isEmpty()) {
+        QFile file(QString::fromLocal8Bit(dump));
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            for (const auto& [coord, tile] : doc.layer(doc.currentLayerId())->pixels.tiles()) {
+                if (!tile)
+                    continue;
+                const std::array<std::int32_t, 2> place = {coord.x, coord.y};
+                file.write(reinterpret_cast<const char*>(place.data()), sizeof place);
+                file.write(reinterpret_cast<const char*>(tile->px.data()), sizeof tile->px);
+            }
+    }
     const QImage& picture = doc.projection();
     const QByteArray hash = QCryptographicHash::hash(
         QByteArrayView(reinterpret_cast<const char*>(picture.constBits()), picture.sizeInBytes()), QCryptographicHash::Sha256);

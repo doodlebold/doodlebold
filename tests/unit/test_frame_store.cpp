@@ -1,3 +1,5 @@
+#include "IoTestSupport.h"
+
 #include "core/animation/FrameReadAhead.h"
 #include "core/animation/FrameStore.h"
 #include "core/animation/FrameTileCodec.h"
@@ -29,6 +31,7 @@
 #include <gtest/gtest.h>
 
 using namespace doodlebold;
+using doodlebold::testing::expectCanvasPartOf;
 
 namespace {
 
@@ -784,16 +787,19 @@ TiledImage framePixels(const DocumentContent& content, int frame) {
 }
 
 TEST_F(FrameStoreTest, PicturesUseSmallCodec) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(kCanvas, Qt::white);
     pictureAnimation(doc, 3, m_stack);
     const QByteArray file = savedBytes(doc.content());
     EXPECT_EQ(versionOf(file), DoodleFormat::kEightBitVersion);
     const DocumentContent back = opened(file);
+    doodlebold::testing::expectSavesSafely(back);  // version 24
     for (int f = 1; f < 3; ++f)
         EXPECT_TRUE(sameTiles(framePixels(back, f), framePixels(doc.content(), f))) << f;
 }
 
 TEST_F(FrameStoreTest, OnlyPicturesTakeNewVersion) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document drawn(kCanvas, Qt::white);
     grainyAnimation(drawn, 3);
     EXPECT_EQ(versionOf(savedBytes(drawn.content())), DoodleFormat::kAnimationVersion);
@@ -1173,6 +1179,37 @@ void saveThenChange(Document& doc, LayerStack& stack, const QTemporaryDir& root,
 
 }
 
+// The file a canvas was saved to, deleted (where saved files are held open, so the frames still read) or written over while the
+// canvas is open: a recovery copy can't point into it, so it writes those frames whole, and its read-back, which opens the files a
+// copy points into by their path, passes; the copy restores every frame.
+TEST_F(FrameStoreTest, RecoveryAfterSavedFileGoes) {
+    for (const bool deleted : {true, false}) {
+        if (deleted && !DoodleFormat::kHoldsSavedFiles)
+            continue;
+        SCOPED_TRACE(deleted ? "deleted" : "written over");
+        Document doc(kCanvas, Qt::white);
+        pictureAnimation(doc, kFrames, m_stack);
+        const QString saved = m_root.filePath(deleted ? QStringLiteral("gone.doodle") : QStringLiteral("over.doodle"));
+        ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), saved));
+        if (deleted) {
+            ASSERT_TRUE(QFile::remove(saved));
+        } else {
+            const Document other(kCanvas, Qt::black);
+            ASSERT_TRUE(io::saveFile(other.content(), saved, DoodleFormat()));
+        }
+        const std::vector<FrameNodes> before = framesOf(doc);
+        const QString copy = m_root.filePath(deleted ? QStringLiteral("gone-copy.doodle") : QStringLiteral("over-copy.doodle"));
+        const auto written = DoodleFormat::writeRecoveryCopy(doc.content(), copy);
+        ASSERT_TRUE(written) << qPrintable(written.error().describe());
+        const auto loaded = DoodleFormat::loadRecoveryCopy(copy);
+        ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+        EXPECT_TRUE(loaded.value().notes.isEmpty());
+        const std::vector<AnimationFrame>& frames = loaded.value().content.state.animation.tracks.front().frames;
+        for (std::size_t f = 1; f < frames.size(); ++f)
+            EXPECT_TRUE(frames[f].layers && sameFrame(*frames[f].layers->read(), before[f])) << f;
+    }
+}
+
 // A recovery copy holds only the frames changed since the save (storage item 2): the others are references into the saved file,
 // and come back from it exactly.
 TEST_F(FrameStoreTest, RecoveryPointsIntoSave) {
@@ -1359,6 +1396,7 @@ qint64 targetOf(const QByteArray& blob) {
 // Storage item 3: an animation's repeated tiles are written once (version 25), and read back the same whether the file is read
 // whole or its frames on demand.
 TEST_F(FrameStoreTest, RepeatedTilesStoredOnce) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(kCanvas, Qt::white);
     repeatingAnimation(doc, m_stack);
     const std::vector<FrameNodes> before = framesOf(doc);
@@ -1371,6 +1409,8 @@ TEST_F(FrameStoreTest, RepeatedTilesStoredOnce) {
     ASSERT_TRUE(io::saveFile(doc.content(), path, DoodleFormat()));
     const auto onDemand = io::loadFile(path);
     ASSERT_TRUE(onDemand) << qPrintable(onDemand.error().describe());
+    doodlebold::testing::expectSavesSafely(whole.value().content);  // version 25, read whole
+    doodlebold::testing::expectSavesSafely(onDemand.value().content);  // and on demand
     const std::vector<AnimationFrame>& a = whole.value().content.state.animation.tracks.front().frames;
     const std::vector<AnimationFrame>& b = onDemand.value().content.state.animation.tracks.front().frames;
     ASSERT_EQ(a.size(), before.size());
@@ -1386,6 +1426,7 @@ TEST_F(FrameStoreTest, RepeatedTilesStoredOnce) {
 // A canvas without a repeated tile keeps the version it had: 0.1.4 opens it. So does one whose only repeats are flat fills (a
 // background on every frame), which pack too small to be worth a SameAs (kLeastSharedSaving).
 TEST_F(FrameStoreTest, NoRepeatsKeepsVersion) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(kCanvas, Qt::white);
     animation(doc);
     EXPECT_EQ(std::uint8_t(savedBytes(doc.content())[8]), DoodleFormat::kAnimationVersion);
@@ -1533,12 +1574,13 @@ TEST_F(FrameStoreTest, FastSaveMatchesFresh) {
     EXPECT_FALSE(withSameAs(saved, 0, [](QByteArray&, qint64) {}).isEmpty());  // the duplicates still point, not copied whole
 }
 
-// A frame left in a file from before masks kept their part past the canvas is copied at a save with its masks as they were
-// read, showing their layer's paint past the canvas: the new file is kOffCanvasMaskVersion, and opened again they are the same.
-TEST_F(FrameStoreTest, OlderMaskFrameCopiedAsRead) {
+// A frame left in a file from before masks kept their part past the canvas, its mask read as showing its layer's paint past the
+// canvas, holds something past the canvas: a save writes its canvas part alone, not copied but read and packed, and the file is
+// not kOffCanvasMaskVersion. The canvas open keeps the frame whole, in the store, not in the new file.
+TEST_F(FrameStoreTest, OlderMaskFrameSavedCropped) {
     Document made(kCanvas, Qt::white);
     animation(made);
-    constexpr int kMasked = kFrames - 1;  // past the frames the document keeps near the playhead: copied, not read
+    constexpr int kMasked = kFrames - 1;  // past the frames the document keeps near the playhead: waiting in the file
     ASSERT_TRUE(made.goToFrame(kMasked));
     const LayerId id = made.currentLayerId();
     const int pastLeft = -1;  // the tile column just past the canvas's left edge
@@ -1548,9 +1590,13 @@ TEST_F(FrameStoreTest, OlderMaskFrameCopiedAsRead) {
     ASSERT_TRUE(made.clearLayer(id));  // the mask holding nothing past the canvas, as an earlier build's
     ASSERT_TRUE(made.fillLayer(id, Qt::white));
     ASSERT_TRUE(made.goToFrame(0));
-    QByteArray older = savedBytes(made.content());
+    QByteArray older;
+    {
+        const doodlebold::testing::EarlierTileCodecs earlier;  // as an earlier build wrote it
+        older = savedBytes(made.content());
+    }
     const std::uint32_t version = qToLittleEndian(DoodleFormat::kAnimationVersion);
-    std::memcpy(older.data() + 8, &version, sizeof version);  // as an earlier build wrote it
+    std::memcpy(older.data() + 8, &version, sizeof version);
     const std::vector<FrameNodes> asRead = framesIn(older);
     ASSERT_EQ(asRead[kMasked].front().mask->at(0, 0), SelectionMask::kOne);
     EXPECT_TRUE(asRead[kMasked].front().mask->holdsOffCanvas()) << "read as showing the paint past the canvas";
@@ -1564,12 +1610,15 @@ TEST_F(FrameStoreTest, OlderMaskFrameCopiedAsRead) {
     ASSERT_TRUE(masked && masked->inFile() && !masked->inMemory());
     const QString saved = m_root.filePath(QStringLiteral("saved.doodle"));
     ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), saved));
-    EXPECT_FALSE(masked->inMemory()) << "copied from the file, not read and packed";
+    EXPECT_FALSE(masked->inFile()) << "the store's to keep, not the cropped file's";
     const QByteArray bytes = fileBytes(saved);
-    EXPECT_EQ(versionOf(bytes), DoodleFormat::kOffCanvasMaskVersion);
+    EXPECT_NE(versionOf(bytes), DoodleFormat::kOffCanvasMaskVersion);
     const std::vector<FrameNodes> again = framesIn(bytes);
     ASSERT_EQ(again.size(), asRead.size());
-    EXPECT_TRUE(sameFrame(again[kMasked], asRead[kMasked]));
+    expectCanvasPartOf(asRead[kMasked], again[kMasked], kCanvas);
+    m_store->letGo(masked);
+    EXPECT_TRUE(sameFrame(*masked->read(), asRead[kMasked]));
+    EXPECT_FALSE(masked->damaged());
 }
 
 // A file changed on disk since the frames were read from it isn't copied from: its frames, held in memory, are packed as before.
@@ -1659,4 +1708,125 @@ TEST_F(FrameStoreTest, AddVideoPastLimitFails) {
     ASSERT_FALSE(refused);
     EXPECT_EQ(refused.error(), EditError::TooManyLayers);
     EXPECT_TRUE(doc.animation().tracks.empty());
+}
+
+namespace {
+
+constexpr int kPastFrame = kFrames - 1;  // away from the playhead, past the frames the document keeps near it
+
+// The first frame (at the playhead) and kPastFrame painted past the canvas's left and right edges, with a mask each that shows
+// that paint, so the layers and masks of both hold something past the canvas; the playhead back on the first.
+void paintPastTheCanvas(Document& doc) {
+    animation(doc);
+    const int pastLeft = -1;  // the tile column just past the canvas's left edge
+    const int pastRight = kCanvas.width() / Tile::kSize;  // and the one just past its right edge
+    for (const int frame : {0, kPastFrame}) {
+        if (frame != doc.beat()) {
+            ASSERT_TRUE(doc.goToFrame(frame));
+        }
+        const LayerId id = doc.currentLayerId();
+        TiledImage* target = doc.paintTarget(id).value();
+        std::ranges::fill(target->writableTile(pastLeft, 0)->px, kChannelOne);
+        std::ranges::fill(target->writableTile(pastRight, 1)->px, Channel(kChannelOne / 2));
+        doc.notifyPixelsChanged(id, TiledImage::tileRect(pastLeft, 0) | TiledImage::tileRect(pastRight, 1));
+        ASSERT_TRUE(doc.addLayerMask(id));  // showing the paint past the canvas
+    }
+    ASSERT_TRUE(doc.goToFrame(0));
+}
+
+}
+
+// Save writes every frame's canvas part alone, the playhead's (the stack) included, and the file needs no kOffCanvasMaskVersion. The
+// canvas open keeps all of each: a frame cropped in the file stays the store's, read back whole; the others take the file as copy.
+TEST_F(FrameStoreTest, SaveCropsFramesPastTheCanvas) {
+    Document doc(kCanvas, Qt::white);
+    paintPastTheCanvas(doc);
+    const std::vector<FrameNodes> before = framesOf(doc);
+    const std::vector<LayerNode> stackBefore = doc.content().state.layers.root().children;
+    ASSERT_TRUE(holdsPastCanvas(before[kPastFrame], kCanvas));
+    ASSERT_TRUE(holdsPastCanvas(stackBefore, kCanvas));
+    const QString path = m_root.filePath(QStringLiteral("cropped.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    const QByteArray bytes = fileBytes(path);
+    EXPECT_NE(versionOf(bytes), DoodleFormat::kOffCanvasMaskVersion);
+    const auto read = readBytes(bytes);
+    ASSERT_TRUE(read) << qPrintable(read.error().describe());
+    expectCanvasPartOf(stackBefore, read.value().content.state.layers.root().children, kCanvas);
+    const std::vector<FrameNodes> again = framesIn(bytes);
+    ASSERT_EQ(again.size(), before.size());
+    for (std::size_t f = 0; f < before.size(); ++f) {
+        SCOPED_TRACE(f);
+        expectCanvasPartOf(before[f], again[f], kCanvas);
+    }
+    EXPECT_TRUE(holdsPastCanvas(doc.content().state.layers.root().children, kCanvas));
+    const FrameHandle& past = frameHandle(doc, kPastFrame);
+    EXPECT_FALSE(past->inFile());
+    EXPECT_TRUE(frameHandle(doc, kPastFrame - 1)->inFile());
+    m_store->letGo(past);
+    EXPECT_FALSE(past->inMemory());
+    EXPECT_TRUE(sameFrame(*past->read(), before[kPastFrame]));
+    EXPECT_FALSE(past->damaged());
+}
+
+// A recovery copy made after such a save brings back the canvas as it was, past the canvas too: a cropped frame isn't the saved
+// file's, so the copy holds it whole, and the stack is never cropped.
+TEST_F(FrameStoreTest, RecoveryAfterSaveKeepsAll) {
+    Document doc(kCanvas, Qt::white);
+    paintPastTheCanvas(doc);
+    const std::vector<FrameNodes> before = framesOf(doc);
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), m_root.filePath(QStringLiteral("saved.doodle"))));
+    const QString copy = m_root.filePath(QStringLiteral("copy.doodle"));
+    ASSERT_TRUE(DoodleFormat::writeRecoveryCopy(doc.content(), copy));
+    const auto loaded = DoodleFormat::loadRecoveryCopy(copy);
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    EXPECT_TRUE(loaded.value().notes.isEmpty());
+    EXPECT_TRUE(sameFrame(loaded.value().content.state.layers.root().children, doc.content().state.layers.root().children));
+    const std::vector<AnimationFrame>& frames = loaded.value().content.state.animation.tracks.front().frames;
+    ASSERT_EQ(frames.size(), before.size());
+    for (std::size_t f = 1; f < frames.size(); ++f) {
+        ASSERT_TRUE(frames[f].layers) << f;
+        EXPECT_TRUE(sameFrame(*frames[f].layers->read(), before[f])) << f;
+    }
+    EXPECT_TRUE(holdsPastCanvas(*frames[kPastFrame].layers->read(), kCanvas));
+}
+
+// A frame waiting in a file that holds it whole (an earlier build's save) is cropped at Save As and at Save over that file, not
+// copied from it as it is; a frame with nothing past the canvas is still copied, never read.
+TEST_F(FrameStoreTest, CopiedFramesAreCroppedToo) {
+    Document made(kCanvas, Qt::white);
+    paintPastTheCanvas(made);
+    const QString older = m_root.filePath(QStringLiteral("older.doodle"));
+    {
+        const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier build's file
+        ASSERT_TRUE(io::saveFile(made.content(), older, DoodleFormat()));  // an export: everything, past the canvas too, as before
+    }
+    const QByteArray olderBytes = fileBytes(older);
+    ASSERT_EQ(versionOf(olderBytes), DoodleFormat::kOffCanvasMaskVersion);
+    const std::vector<FrameNodes> asSaved = framesIn(olderBytes);
+    ASSERT_TRUE(holdsPastCanvas(asSaved[kPastFrame], kCanvas));
+    auto loaded = io::loadFile(older);
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    Document doc(std::move(loaded.value().content));
+    const FrameHandle& past = frameHandle(doc, kPastFrame);
+    const FrameHandle& unchanged = frameHandle(doc, kPastFrame - 1);
+    ASSERT_TRUE(past->inFile() && !past->inMemory());
+    ASSERT_TRUE(unchanged->inFile() && !unchanged->inMemory());
+    for (const QString& target : {m_root.filePath(QStringLiteral("elsewhere.doodle")), older}) {  // Save As, then Save over it
+        SCOPED_TRACE(qPrintable(target));
+        ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), target));
+        const QByteArray bytes = fileBytes(target);
+        EXPECT_NE(versionOf(bytes), DoodleFormat::kOffCanvasMaskVersion);
+        const std::vector<FrameNodes> again = framesIn(bytes);
+        ASSERT_EQ(again.size(), asSaved.size());
+        for (std::size_t f = 0; f < asSaved.size(); ++f) {
+            SCOPED_TRACE(f);
+            expectCanvasPartOf(asSaved[f], again[f], kCanvas);
+        }
+        EXPECT_FALSE(unchanged->inMemory()) << "copied from the file, not read and packed";
+        EXPECT_TRUE(unchanged->inFile());
+        EXPECT_FALSE(past->inFile());
+    }
+    m_store->letGo(past);
+    EXPECT_TRUE(sameFrame(*past->read(), asSaved[kPastFrame]));
+    EXPECT_FALSE(past->damaged());
 }

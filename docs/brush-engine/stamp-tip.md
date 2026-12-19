@@ -266,6 +266,25 @@ strokes each at Randomize 10 and 20):
 
 The lag, which straight lines can't show, is untuned.
 
+## Building up through the paper
+
+A stamp tool painting with the paper on its whole coat (`coatBuildsThroughPaper`, set by `RebuiltStroke`) keeps laying stamps on a
+pixel until kPaperSolidDensity, not kSolidDensity, so the merge can build its coat through the paper past one pass's full coat
+(`stroke-merge.md`, kPaperFullDensity). Without a texture, erasing, or with the paper cut into each dab, nothing changes.
+
+### `passOf`
+
+**What it does.** With a form, each stamp adds to `DensityTile::passes` at every pixel within its round outline the path it stands
+for (its step) over its diameter, so a pass through the middle of a stroke adds about 1, whatever the spacing, size or pressure, and a
+pixel nearer the edge, which fewer stamps cover, less. The pen scribbling back and forth over a place keeps adding, as it keeps
+laying stamps there. A shape laid as one stroke (the Flat Nib's OneStroke) counts none, so it doesn't build up, as it doesn't without
+the paper.
+
+**How it was chosen.** Not fitted. The round outline, not the picture, is counted, so a picture reaching past it can't make one pass
+count more than 1 by more than one stamp's share: measured on a painter's 0.1.52 Pencil with a Noise 02 blot map, 0.9 to 1.0 at the
+line's middle and 0.6 two pixels from its edge. A stamp's skirt and a grid's tile count none: only formed stamps count, and they're laid pixel by
+pixel.
+
 ## log1p eight at a time
 
 `log1pEight` works out eight of `maths::log1p`'s floats at once, for x from -1 (not included) to 0; `densityOfEight` gives

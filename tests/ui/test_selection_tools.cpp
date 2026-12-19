@@ -1112,6 +1112,32 @@ TEST(TransformBoxTest, EachModeHasItsHandles) {
     }
 }
 
+// Warp's box: the outline curves with the surface, the inner grid lines are drawn see-through, and every grid point has a circle.
+TEST(TransformBoxTest, WarpBoxShowsItsGrid) {
+    const DrawnBox drawn = drawnBox(TransformMode::Warp, [](TransformSession& s) {
+        for (const QPointF& from : {QPointF(60 + 40 / 3.0, 40), QPointF(60 + 80 / 3.0, 40)}) {  // the top edge's inner points, up
+            s.beginWarpDrag(s.warpHitTest(from, 1.0), from);
+            s.dragTo(from - QPointF(0, 8), {});
+            s.endDrag();
+        }
+    });
+    const QImage& img = drawn.image;
+    for (const QPointF& p : drawn.session->warp().point)
+        EXPECT_TRUE(isHandleFill(boxPixel(img, p))) << p.x() << "," << p.y();
+    // The top edge's middle, bowed up with its points: the box's line there, and nothing where the straight edge was.
+    const QPointF bowed = drawn.session->floatingLanding()(QPointF(80, 40));
+    ASSERT_LT(bowed.y(), 33.0);
+    EXPECT_NE(boxPixel(img, bowed), QColor(Qt::gray).rgb());
+    EXPECT_EQ(boxPixel(img, QPointF(80, 40)), QColor(Qt::gray).rgb());
+    // An inner grid line, half way between two points down the second column.
+    const QPointF onLine = drawn.session->floatingLanding()(QPointF(60 + 40 / 3.0, 60));
+    bool line = false;
+    for (int d = -1; d <= 1; ++d)
+        line = line || isWarpLine(boxPixel(img, onLine, QPointF(d, 0)));
+    EXPECT_TRUE(line);
+    EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(img), QStringLiteral("transform_box_warp")));
+}
+
 // The warp lines follow the picture's mapping: with the box narrowed at the top, its middle crossing is where the picture's
 // middle lands, at Perspective 0 and 100, which put it apart.
 TEST(TransformBoxTest, WarpLinesFollowThePicture) {
@@ -1883,6 +1909,56 @@ TEST_F(CanvasToolsTest, HandleDragUsesGpuPreview) {
     r.key(Qt::Key_Return);
     EXPECT_EQ(r.steps(), before + 1);
     EXPECT_EQ(r.content(), QRect(100, 60, 80, 72).adjusted(-3, -3, 4, 3)) << "with Bicubic's soft edge";
+}
+
+// A warp dragged through the tool is drawn by the GPU, through the canvas's own painting, close to the picture the CPU makes when
+// the drag ends (the box drawn over both alike), Bicubic in every quality. Measured on Mesa: within 12 levels but at 6 pixels, up
+// to 54 at the blue square's hard edge where the drag shrinks the picture, as for a shrunk quad: a mipmap level stands in for part
+// of the kernel's widening.
+TEST_F(CanvasToolsTest, WarpDragDrawsOnTheGpu) {
+    constexpr int kNearLevels = 12;  // of 255, what nearly every pixel keeps within
+    constexpr int kMostPastNear = 20;  // pixels past it, at hard edges where the picture shrinks
+    constexpr int kMostLevels = 64;  // and the most there, with room over Mesa's for another renderer's rounding
+    r.paint(QRect(60, 40, 80, 60), Qt::red);
+    r.paint(QRect(80, 55, 30, 25), Qt::blue);
+    FixedToolOptions o = r.tools.fixedOptions();
+    o.marquee.dragging = o.marquee.preview = o.marquee.final = transform::Interpolation::Bicubic;
+    r.tools.setFixedOptions(o);
+    r.canvas.show();
+    QElapsedTimer shown;
+    shown.start();
+    while (!r.canvas.isValid() && shown.elapsed() < 5000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    if (!r.canvas.isValid() || r.canvas.grabFramebuffer().isNull())
+        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Warp));
+    TransformSession* s = r.canvas.transformSession();
+    ASSERT_TRUE(s && s->warping() && s->gpuPreview());
+    const QImage before = r.canvas.grabFramebuffer();
+    const QPointF point = s->warp().at(2, 1);  // an inner point
+    r.press(point);
+    for (int i = 1; i <= 4; ++i)
+        r.move(point + QPointF(5, 4) * i);
+    ASSERT_TRUE(s->gpuPreviewActive());
+    const QImage dragged = r.canvas.grabFramebuffer();
+    r.release(point + QPointF(20, 16));
+    ASSERT_FALSE(s->gpuPreviewActive());
+    const QImage settled = r.canvas.grabFramebuffer();
+    ASSERT_EQ(dragged.size(), settled.size());
+    int most = 0, pastNear = 0, moved = 0;
+    for (int y = 0; y < dragged.height(); ++y)
+        for (int x = 0; x < dragged.width(); ++x) {
+            const QRgb a = dragged.pixel(x, y), b = settled.pixel(x, y);
+            const int by = std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b))});
+            most = std::max(most, by);
+            pastNear += by > kNearLevels ? 1 : 0;
+            moved += before.pixel(x, y) != b ? 1 : 0;
+        }
+    EXPECT_GT(moved, 100) << "the warp shows";
+    EXPECT_LE(pastNear, kMostPastNear);
+    EXPECT_LE(most, kMostLevels);
+    EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(dragged), QStringLiteral("warp_drag_gpu")));
+    EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(settled), QStringLiteral("warp_drag_settled")));
 }
 
 TEST_F(CanvasToolsTest, PausedDragGetsCpuPreview) {

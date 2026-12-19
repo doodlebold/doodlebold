@@ -6,6 +6,7 @@
 #include "ui/DocumentTabs.h"
 #include "ui/MainWindow.h"
 #include "ui/SelectionGrowDialog.h"
+#include "ui/ValueBar.h"
 #include "ui/panels/FixedToolPanels.h"
 #include "ui/panels/LayerPanel.h"
 #include "ui/panels/LayerTreeModel.h"
@@ -325,7 +326,7 @@ TEST_F(SelectionMenuTest, ModesCheckedOnlyWhileOpen) {
         QCoreApplication::sendEvent(canvas(), &e);
     };
     const auto checked = [this]() -> QString {
-        for (const char* name : {"mode_freeform", "mode_resize", "mode_deform", "mode_rotate"})
+        for (const char* name : {"mode_freeform", "mode_resize", "mode_deform", "mode_rotate", "mode_warp"})
             if (find<QAbstractButton>(name)->isChecked())
                 return QString::fromLatin1(name);
         return {};
@@ -345,6 +346,11 @@ TEST_F(SelectionMenuTest, ModesCheckedOnlyWhileOpen) {
                 {"mode_rotate", [this] { find<QPushButton>("transformCancel")->click(); }, "Cancel"},
                 {"mode_freeform", [&key] { key(Qt::Key_Escape); }, "Escape"},
                 {"mode_resize", [&key] { key(Qt::Key_Return); }, "Enter"},
+                {"mode_warp", [this] { find<QPushButton>("transformOk")->click(); }, "OK in Warp"},
+                {"mode_warp", [this] { find<QPushButton>("transformCancel")->click(); }, "Cancel in Warp"},
+                {"mode_warp", [&key] { key(Qt::Key_Escape); }, "Escape in Warp"},
+                {"mode_warp", [&key] { key(Qt::Key_Return); }, "Enter in Warp"},
+                {"mode_warp", [this] { trigger("selection.deselect"); }, "deselecting in Warp"},
                 {"mode_deform", [this] { trigger("selection.deselect"); }, "deselecting"}};
     for (const auto& end : ends) {
         SCOPED_TRACE(end.how);
@@ -364,6 +370,63 @@ TEST_F(SelectionMenuTest, ModesCheckedOnlyWhileOpen) {
     find<QAbstractButton>("mode_rotate")->click();
     EXPECT_EQ(checked(), QStringLiteral("mode_rotate")) << "another mode, the same transform";
     EXPECT_EQ(canvas()->transformSession()->mode(), TransformMode::Rotate);
+}
+
+// Warp's Grid shows while Warp is the open transform's mode, and Perspective, which doesn't act on a warp, is greyed out then.
+// The Grid's value reaches the open warp, and Ctrl+T starts in Warp again when it was the last mode clicked.
+TEST_F(SelectionMenuTest, GridShowsOnlyWhileWarping) {
+    window->tools()->setFixedTool(FixedTool::Marquee);
+    QWidget* page = find<QWidget>("marqueePage");
+    auto* grid = find<ValueBar>("warpGridBar");
+    EXPECT_FALSE(grid->isVisibleTo(page));
+    EXPECT_EQ(grid->minimum(), 1);
+    EXPECT_EQ(grid->maximum(), 10);
+    EXPECT_TRUE(find<ValueBar>("perspectiveBar")->isEnabled());
+    paint(QRect(100, 60, 40, 40), Qt::red);
+
+    find<QAbstractButton>("mode_warp")->click();
+    ASSERT_TRUE(canvas()->hasTransform());
+    EXPECT_TRUE(canvas()->transformSession()->warping());
+    EXPECT_TRUE(grid->isVisibleTo(page));
+    EXPECT_FALSE(find<ValueBar>("perspectiveBar")->isEnabled());
+    const auto onPage = [page](QWidget* w) { return w->mapTo(page, QPoint()).y(); };
+    EXPECT_GT(onPage(grid), onPage(find<QAbstractButton>("mode_warp"))) << "below the modes";
+    EXPECT_LT(onPage(grid), onPage(find<QPushButton>("transformOk"))) << "above OK";
+    EXPECT_EQ(grid->value(), 3);
+    grid->setValue(5);
+    EXPECT_EQ(canvas()->transformSession()->warp().cells, 5);
+    EXPECT_TRUE(test::saveScreenshot(page->grab(), QStringLiteral("marquee_page_warp")));
+
+    find<QAbstractButton>("mode_resize")->click();
+    EXPECT_FALSE(grid->isVisibleTo(page)) << "another mode, the same transform";
+    EXPECT_TRUE(find<ValueBar>("perspectiveBar")->isEnabled());
+    find<QAbstractButton>("mode_warp")->click();
+    EXPECT_TRUE(grid->isVisibleTo(page));
+    find<QPushButton>("transformCancel")->click();
+    EXPECT_FALSE(grid->isVisibleTo(page));
+
+    trigger("layer.transform");  // Ctrl+T: the mode last clicked
+    ASSERT_TRUE(canvas()->hasTransform());
+    EXPECT_TRUE(canvas()->transformSession()->warping());
+    EXPECT_EQ(canvas()->transformSession()->warp().cells, 5) << "the Grid is saved with the options";
+    EXPECT_TRUE(find<QAbstractButton>("mode_warp")->isChecked());
+}
+
+// A warp applied by OK is one undo step, named as the other modes' are.
+TEST_F(SelectionMenuTest, WarpAppliesAsOneStep) {
+    paint(QRect(100, 60, 40, 40), Qt::red);
+    find<QAbstractButton>("mode_warp")->click();
+    TransformSession* s = canvas()->transformSession();
+    ASSERT_TRUE(s && s->warping());
+    s->beginWarpDrag(s->warpHitTest({140, 100}, 1.0), {140, 100});
+    s->dragTo({170, 125}, {});
+    s->endDrag();
+    const int base = steps();
+    find<QPushButton>("transformOk")->click();
+    EXPECT_FALSE(canvas()->hasTransform());
+    EXPECT_EQ(steps(), base + 1);
+    EXPECT_EQ(doc()->undoStack()->undoText(), QStringLiteral("Transform Layer"));
+    EXPECT_EQ(doc()->currentLayer()->pixels.pixel(160, 115)[3], kChannelOne);
 }
 
 TEST_F(SelectionMenuTest, FlipRotateActOnSelection) {

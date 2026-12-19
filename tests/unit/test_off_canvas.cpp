@@ -1,3 +1,4 @@
+#include "IoTestSupport.h"
 #include "core/brush/BrushSettings.h"
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
@@ -317,6 +318,7 @@ TEST(OffCanvas, PastedMaskShowsPaintPast) {
 
 // A file from before masks kept their part past the canvas: each mask shows its layer's paint there, as it showed then.
 TEST(OffCanvas, OlderFileMaskShowsPaintPast) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     PaintPast p;
     ASSERT_TRUE(p.doc.addLayerMask(p.layer).ok());
     ASSERT_TRUE(p.doc.clearLayer(p.layer).ok());  // the mask forgets what it showed past the canvas
@@ -380,6 +382,7 @@ std::unique_ptr<Document> asOlderFile(const Document& doc) {
 // However a mask comes into being, it shows past the canvas over all the layer's painted box: moved with the layer, the box's
 // strips above and below the patch past the edge come onto the canvas shown, as the mask beside them on the canvas is.
 TEST(OffCanvas, PaintedBoxShowsPastCanvas) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     for (const char* origin : {"New Layer Mask", "Paste Layer Mask", "an older file"}) {
         SCOPED_TRACE(origin);
         auto doc = std::make_unique<Document>(kCanvas, Qt::white);

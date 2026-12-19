@@ -35,4 +35,8 @@ TilePtr DecodeBudget::kept(TilePtr tile) {
     return first;
 }
 
+void DecodeBudget::forgetKept() {
+    const std::scoped_lock lock(m_mutex);
+    m_kept.clear();
+}
 }

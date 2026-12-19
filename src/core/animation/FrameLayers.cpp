@@ -207,6 +207,20 @@ FrameLease FrameLayers::read() const {
     return nodes;
 }
 
+FrameLease FrameLayers::peek() const {
+    const std::shared_ptr<FrameStore> store = m_store.lock();
+    const std::scoped_lock lock(m_mutex);
+    if (FrameLease nodes = liveNodes())
+        return nodes;
+    if (m_packed && !m_load) {
+        bool failed = false;
+        FrameNodes unpacked = FrameStore::unpack(*m_packed, store.get(), failed);
+        return failed ? nullptr : std::make_shared<const FrameNodes>(std::move(unpacked));
+    }
+    std::optional<FrameNodes> loaded = m_load ? m_load(*m_outline) : std::nullopt;
+    return loaded ? std::make_shared<const FrameNodes>(std::move(*loaded)) : nullptr;
+}
+
 QImage FrameLayers::previewImage() const {
     std::shared_ptr<const FramePreview> preview;
     {

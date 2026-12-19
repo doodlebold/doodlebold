@@ -1,3 +1,4 @@
+#include "IoTestSupport.h"
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
 #include "core/document/TransformSession.h"
@@ -260,6 +261,46 @@ TEST(LayerMasks, CarriedMaskFadesOnce) {
     EXPECT_GT(soft, 0) << "the painting's edge is soft";
 }
 
+// A warp carries a linked mask as a transform does: full, it keeps its value out to the painting's soft edge, so the painting
+// shows exactly as with no mask; and away from the painting the mask stays as it was.
+TEST(LayerMasks, WarpedMaskFadesOnce) {
+    const QRect box(50, 40, 40, 30);
+    const auto shownAfterWarping = [&](bool masked) {
+        Document doc(QSize(160, 120), Qt::white);
+        const LayerId id = doc.currentLayerId();
+        doc.paintTarget(id).value()->fill(box, Qt::black);
+        if (masked) {
+            EXPECT_TRUE(doc.addLayerMask(id));
+            doc.setMaskTarget(false);  // the layer moves, not its mask alone
+        }
+        transform::Warp warp = transform::Warp::over(box, transform::Quad::of(QRectF(box)), 0.0, 3);
+        warp.at(1, 1) += QPointF(8, -6);
+        warp.at(3, 0) += QPointF(15, -10);
+        EXPECT_TRUE(doc.warpLayer(id, warp, transform::Interpolation::Bicubic));
+        if (masked) {
+            EXPECT_EQ(doc.currentLayer()->mask->at(5, 5), SelectionMask::kOne) << "away from the painting";
+            EXPECT_EQ(doc.currentLayer()->mask->at(150, 110), SelectionMask::kOne);
+        }
+        QImage shown(doc.size(), QImage::Format_Grayscale16);
+        for (int y = 0; y < shown.height(); ++y)
+            for (int x = 0; x < shown.width(); ++x) {
+                const int alpha = doc.currentLayer()->pixels.pixel(x, y)[3];
+                const int through = masked ? mulChannel(alpha, doc.currentLayer()->mask->at(x, y)) : alpha;
+                reinterpret_cast<quint16*>(shown.scanLine(y))[x] = static_cast<quint16>(through);
+            }
+        return shown;
+    };
+    const QImage plain = shownAfterWarping(false), masked = shownAfterWarping(true);
+    int soft = 0;
+    for (int y = 0; y < plain.height(); ++y)
+        for (int x = 0; x < plain.width(); ++x) {
+            const int a = reinterpret_cast<const quint16*>(plain.constScanLine(y))[x];
+            soft += a > 0 && a < SelectionMask::kOne ? 1 : 0;
+            ASSERT_EQ(reinterpret_cast<const quint16*>(masked.constScanLine(y))[x], a) << x << "," << y;
+        }
+    EXPECT_GT(soft, 0) << "the painting's edge is soft";
+}
+
 TEST(LayerMasks, FolderMasksRoundTrip) {
     auto doc = maskedDocument();
     LayerProps p = doc->currentLayer()->props;
@@ -280,6 +321,7 @@ TEST(LayerMasks, FolderMasksRoundTrip) {
     in.open(QIODevice::ReadOnly);
     const auto loaded = DoodleFormat().read(in);
     ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     const LayerStack& layers = loaded.value().content.state.layers;
     const LayerNode* f = layers.find(folder);
     ASSERT_TRUE(f && f->mask);
@@ -669,6 +711,30 @@ TEST(LayerMasks, MaskTargetTransformsMaskAlone) {
     expectSquareMoved(*doc, pixels);
 }
 
+// While the mask is the target, a warp bends the mask alone: a grid moved whole moves the shown square as a transform does, and one
+// with its right edge pulled out stretches it; the layer's pixels stay.
+TEST(LayerMasks, MaskTargetWarpsAlone) {
+    auto doc = squareShown();
+    const LayerId id = doc->currentLayerId();
+    const TiledImage pixels = doc->currentLayer()->pixels;
+    const QRect box = doc->transformBounds(id);
+    transform::Warp moved = transform::Warp::over(box, transform::Quad::of(QRectF(box)), 0.0, 3);
+    for (QPointF& p : moved.point)
+        p += kSquareStep;
+    ASSERT_TRUE(doc->warpLayer(id, moved, transform::Interpolation::Nearest));
+    expectSquareMoved(*doc, pixels);
+    ASSERT_TRUE(doc->undo());
+
+    transform::Warp stretched = transform::Warp::over(box, transform::Quad::of(QRectF(box)), 0.0, 3);
+    for (int j = 0; j <= 3; ++j)
+        stretched.at(3, j) += QPointF(20, 0);
+    ASSERT_TRUE(doc->warpLayer(id, stretched, transform::Interpolation::Nearest));
+    EXPECT_EQ(doc->currentLayer()->pixels.tiles(), pixels.tiles()) << "the layer's pixels stay";
+    EXPECT_EQ(doc->currentLayer()->mask->at(85, 40), SelectionMask::kOne) << "shown where the edge went";
+    EXPECT_EQ(doc->currentLayer()->mask->at(95, 40), 0);
+    EXPECT_EQ(doc->currentLayer()->mask->at(55, 35), SelectionMask::kOne);
+}
+
 // With a selection, only the selected part of the mask moves, as Fill and Clear on a mask act only inside the selection.
 TEST(LayerMasks, MaskTargetMovesSelectedPart) {
     auto doc = squareShown();
@@ -825,8 +891,8 @@ void expectRoundTripsExact(bool maskTarget) {
     for (const bool landing : {false, true})
         for (const bool reopen : {false, true})
             for (const QPoint step : kEdgeSteps) {
-                SCOPED_TRACE(testing::Message() << (maskTarget ? "mask" : "layer") << " moved by " << step.x() << "," << step.y()
-                                                << (reopen ? ", saved and opened between" : "") << (landing ? ", landing tiles" : ""));
+                SCOPED_TRACE(::testing::Message() << (maskTarget ? "mask" : "layer") << " moved by " << step.x() << "," << step.y()
+                                                  << (reopen ? ", saved and opened between" : "") << (landing ? ", landing tiles" : ""));
                 const bool was = transform::visitOnlyLandingTiles().exchange(landing);
                 auto doc = squareShown();
                 doc->setMaskTarget(maskTarget);
@@ -1069,7 +1135,7 @@ TEST(LayerMasks, BakeRebuildsOnlyEdgeTiles) {
 // The Move tool's session previews a linked mask carried past the canvas and back as the commit leaves it.
 TEST(LayerMasks, LinkedPreviewMatchesCommit) {
     for (const QPoint step : {QPoint(60, 0), QPoint(-60, 0), QPoint(0, 40)}) {
-        SCOPED_TRACE(testing::Message() << step.x() << "," << step.y());
+        SCOPED_TRACE(::testing::Message() << step.x() << "," << step.y());
         auto doc = squareShown();
         doc->setMaskTarget(false);
         for (const QPoint move : {step, -step}) {
