@@ -939,10 +939,11 @@ EditResult<ClipboardImage> Document::copy(LayerId id) const {
         return R::failure(EditError::NoSuchLayer);
     if (n->isFolder())
         return R::failure(EditError::NotARasterLayer);
-    auto picture = clipboard::copy(n->pixels, m_state.selection ? &*m_state.selection : nullptr);
+    const SelectionMask* area = m_state.selection ? &*m_state.selection : nullptr;
+    auto picture = clipboard::copy(n->pixels, area);
     if (!picture)
         return R::failure(EditError::NoChange);
-    return *picture;
+    return withLayer(std::move(*picture), *n, area);
 }
 
 EditResult<ClipboardImage> Document::copyBounds(LayerId id) const {
@@ -963,7 +964,13 @@ EditResult<ClipboardImage> Document::copyWith(LayerId id, const SelectionMask& a
     auto picture = clipboard::copy(n->pixels, &area);
     if (!picture)
         return R::failure(EditError::NoChange);
-    return *picture;
+    return withLayer(std::move(*picture), *n, &area);
+}
+
+ClipboardImage Document::withLayer(ClipboardImage picture, const LayerNode& layer, const SelectionMask* area) const {
+    picture.layers = {clipboard::copyLayer(layer, area)};
+    picture.canvas = size();
+    return picture;
 }
 
 EditResult<ClipboardImage> Document::cut(LayerId id) {
@@ -977,12 +984,14 @@ EditResult<ClipboardImage> Document::cut(LayerId id) {
             return R::failure(EditError::NotARasterLayer);
         if (n->isText())
             return R::failure(EditError::NotForThisLayer);
-        auto picture = clipboard::copy(n->pixels, s.selection ? &*s.selection : nullptr);
+        const SelectionMask* area = s.selection ? &*s.selection : nullptr;
+        auto picture = clipboard::copy(n->pixels, area);
         if (!picture)
             return R::failure(EditError::NoChange);
+        ClipboardImage clip = withLayer(std::move(*picture), *n, area);
         if (const auto cleared = layer_ops::clear(s, id); !cleared)
             return R::failure(cleared.error());
-        return *picture;
+        return clip;
     });
 }
 

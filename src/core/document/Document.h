@@ -343,6 +343,8 @@ public:
                                 double perspective = 0.0);
     EditResult<> moveLayerExactly(LayerId id, transform::Turn turn, const QPoint& offset = {});
 
+    // Copy, Copy Selection Rectangle and Cut of one layer: the picture of its part in the selection, and the layer itself with
+    // its properties and mask, which Paste puts back as Duplicate Layer would.
     EditResult<ClipboardImage> copy(LayerId id) const;
     EditResult<ClipboardImage> copyBounds(LayerId id) const;
     EditResult<ClipboardImage> cut(LayerId id);
@@ -429,6 +431,8 @@ private:
     void syncFrameTimer();
     void rebuildUnderlay();
     EditResult<ClipboardImage> copyWith(LayerId id, const SelectionMask& area) const;
+    // The copied picture with the layer it came from (clipboard::copyLayer), so that Paste puts back its properties and mask.
+    ClipboardImage withLayer(ClipboardImage picture, const LayerNode& layer, const SelectionMask* area) const;
 
     static int s_untitledCounter;
     DocumentState m_state;

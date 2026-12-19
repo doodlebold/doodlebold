@@ -311,6 +311,42 @@ TEST(DocumentClipboard, LayersPasteOnOtherCanvas) {
     EXPECT_EQ(to.layer(pasted.value()[1])->pixels.contentBounds(true), QRect(0, 0, 10, 10));
 }
 
+// A pasted layer comes back with what Duplicate Layer keeps: its opacity, mode, clipping, Preserve Opacity, lock, paper and
+// mask, from Copy, Copy Selection Rectangle and Cut alike.
+TEST(DocumentClipboard, PasteKeepsLayerProps) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId layer = doc.addLayer().value();
+    doc.paintTarget(layer).value()->fill(QRect(20, 20, 40, 40), Qt::blue);
+    LayerProps p = doc.layer(layer)->props;
+    p.opacity = 40;
+    p.mode = BlendMode::Multiply;
+    p.clipping = true;
+    p.preserveOpacity = true;
+    p.paper.texture = QStringLiteral("Canvas");
+    p.paper.scale = 200;
+    ASSERT_TRUE(doc.setLayerProps(layer, p));
+    ASSERT_TRUE(doc.addLayerMask(layer));
+    doc.setMaskTarget(false);
+    ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(30, 30), QPoint(49, 49))));
+    const auto expectKept = [&](const EditResult<ClipboardImage>& copied, const char* how) {
+        ASSERT_TRUE(copied) << how;
+        doc.setCurrentLayer(layer);
+        const auto pasted = doc.paste(copied.value(), true);
+        ASSERT_TRUE(pasted) << how;
+        const LayerNode* n = doc.layer(pasted.value());
+        LayerProps expected = doc.layer(layer)->props;
+        expected.id = n->props.id;
+        EXPECT_EQ(n->props, expected) << how;
+        EXPECT_TRUE(n->mask.has_value()) << how;
+        EXPECT_EQ(n->pixels.contentBounds(true), QRect(30, 30, 20, 20)) << how;
+    };
+    expectKept(doc.copy(layer), "Copy");
+    expectKept(doc.copyBounds(layer), "Copy Selection Rectangle");
+    doc.setCurrentLayer(layer);
+    expectKept(doc.cut(layer), "Cut");
+}
+
 TEST(DocumentClipboard, LockedCutIsRefused) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);
