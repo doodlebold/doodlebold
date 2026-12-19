@@ -73,6 +73,27 @@ TEST(TransformSessionGpuPreview, DragSkipsCpuResample) {
     EXPECT_EQ(s->image().pixelColor(150, 110), QColor(Qt::red));
 }
 
+// A warp's drag steps are drawn by the GPU too: only its grid moves until the drag pauses or ends.
+TEST(TransformSessionGpuPreview, WarpDragSkipsCpuResample) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    auto s = begin(doc, TransformMode::Warp);
+    s->setGpuPreview(true);
+    const std::uint64_t cpu = s->cpuPreviewCount();
+    const QPointF corner(140, 100);
+    s->beginWarpDrag(s->warpHitTest(corner, 1.0), corner);
+    for (int i = 1; i <= 6; ++i)
+        s->dragTo(corner + QPointF(5, 4) * i, {});
+    EXPECT_EQ(s->cpuPreviewCount(), cpu);
+    EXPECT_EQ(s->gpuPreviewSteps(), 6u);
+    EXPECT_TRUE(s->gpuPreviewActive());
+    EXPECT_EQ(s->warp().point.back(), QPointF(170, 124));
+    s->endDrag();
+    EXPECT_EQ(s->cpuPreviewCount(), cpu + 1);
+    EXPECT_FALSE(s->gpuPreviewActive());
+    EXPECT_EQ(s->image().pixelColor(160, 115), QColor(Qt::red));
+}
+
 TEST(TransformSessionGpuPreview, WithoutTheOptInEveryStepResamples) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);

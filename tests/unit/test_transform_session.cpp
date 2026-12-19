@@ -372,3 +372,127 @@ TEST(TransformSession, DartTakesNoPerspective) {
     EXPECT_EQ(shown[1], shown[0]);
     EXPECT_EQ(covered[1], covered[0]);
 }
+
+namespace {
+
+void warpDrag(TransformSession& s, QPointF from, QPointF to) {
+    s.beginWarpDrag(s.warpHitTest(from, 1.0), from);
+    s.dragTo(to, {});
+    s.endDrag();
+}
+
+}
+
+// Warp starts with its grid evenly over the box, three cells a side unless chosen, and nothing changed.
+TEST(TransformSession, WarpStartsAsTheBox) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    auto s = begin(doc, TransformMode::Warp);
+    EXPECT_TRUE(s->warping());
+    EXPECT_EQ(s->warp().cells, 3);
+    EXPECT_EQ(s->warp(), transform::Warp::over(QRect(100, 60, 40, 40), Quad::of(QRectF(100, 60, 40, 40)), 0.0, 3));
+    EXPECT_TRUE(s->isIdentity());
+    EXPECT_EQ(s->commit().error(), EditError::NoChange);
+}
+
+// Dragging a point moves it alone, and the picture with it.
+TEST(TransformSession, WarpPointDragMovesIt) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    auto s = begin(doc, TransformMode::Warp);
+    const transform::Warp before = s->warp();
+    const QPointF point = before.at(3, 3);  // the bottom-right corner, (140, 100)
+    EXPECT_EQ(s->warpHitTest(point + QPointF(3, -2), 1.0).kind, TransformSession::WarpHit::Kind::Point);
+    warpDrag(*s, point + QPointF(3, -2), point + QPointF(43, 38));
+    for (std::size_t i = 0; i < before.point.size(); ++i)
+        EXPECT_EQ(s->warp().point[i], before.point[i] + (i == before.point.size() - 1 ? QPointF(40, 40) : QPointF())) << i;
+    EXPECT_EQ(s->quad().corner[2], QPointF(180, 140));
+    EXPECT_EQ(s->image().pixelColor(170, 130), QColor(Qt::red));
+}
+
+// Dragging inside a cell moves its four corners together and nothing else.
+TEST(TransformSession, WarpCellDragMovesFour) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    auto s = begin(doc, TransformMode::Warp);
+    const transform::Warp before = s->warp();
+    const QPointF centre(120, 80);  // inside the middle cell, away from its points
+    const TransformSession::WarpHit hit = s->warpHitTest(centre, 1.0);
+    ASSERT_EQ(hit.kind, TransformSession::WarpHit::Kind::Cell);
+    EXPECT_EQ(hit.index, 4);
+    warpDrag(*s, centre, centre + QPointF(6, -4));
+    for (int j = 0; j <= 3; ++j)
+        for (int i = 0; i <= 3; ++i) {
+            const bool corner = (i == 1 || i == 2) && (j == 1 || j == 2);
+            EXPECT_EQ(s->warp().at(i, j), before.at(i, j) + (corner ? QPointF(6, -4) : QPointF())) << i << "," << j;
+        }
+    EXPECT_EQ(s->warpHitTest(QPointF(10, 10), 1.0).kind, TransformSession::WarpHit::Kind::None);
+}
+
+// A grid of one cell moves whole by a cell drag, by whole pixels as an inside drag does, so the picture isn't softened.
+TEST(TransformSession, WarpOneCellMovesWhole) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    MarqueeOptions o = options();
+    o.warpCells = 1;
+    auto s = TransformSession::beginTransform(doc, doc.currentLayerId(), TransformMode::Warp, o).value();
+    warpDrag(*s, {120, 80}, {133.4, 85.6});
+    EXPECT_EQ(s->warp().corners(), Quad::of(QRectF(113, 66, 40, 40)));
+}
+
+// Changing the grid's cells lays a fresh grid of that many over the box.
+TEST(TransformSession, WarpGridChangeStartsFresh) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    auto s = begin(doc, TransformMode::Warp);
+    warpDrag(*s, {140, 100}, {170, 120});
+    ASSERT_FALSE(s->isIdentity());
+    MarqueeOptions o = options();
+    o.warpCells = 5;
+    s->setOptions(o);
+    EXPECT_EQ(s->warp().cells, 5);
+    EXPECT_TRUE(s->isIdentity());
+    EXPECT_EQ(s->image().pixelColor(165, 115), QColor(Qt::white));
+}
+
+// Choosing Warp after another mode lays the grid over the box as it is; leaving it keeps the grid's corners.
+TEST(TransformSession, WarpFollowsTheBox) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    auto s = begin(doc, TransformMode::Resize);
+    drag(*s, H::Corner2, {140, 100}, {180, 140});
+    s->setMode(TransformMode::Warp);
+    EXPECT_EQ(s->warp().corners(), Quad::of(QRectF(100, 60, 80, 80)));
+    EXPECT_EQ(s->warp().at(1, 1), QPointF(100 + 80 / 3.0, 60 + 80 / 3.0));
+    warpDrag(*s, {180, 140}, {200, 150});
+    s->setMode(TransformMode::Deform);
+    EXPECT_EQ(s->quad().corner[2], QPointF(200, 150));
+}
+
+// The warp is applied as one undo step, in the Final quality, and undone whole.
+TEST(TransformSession, WarpCommitIsOneStep) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    auto s = begin(doc, TransformMode::Warp);
+    warpDrag(*s, {140, 100}, {180, 140});
+    const int steps = doc.undoStack()->count();
+    ASSERT_TRUE(s->commit());
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(alphaAt(doc, 170, 130), kChannelOne);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true), QRect(100, 60, 40, 40));
+}
+
+// A selection is carried by the warp with the pixels.
+TEST(TransformSession, WarpCarriesTheSelection) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(100, 60), QPoint(139, 99))));
+    auto s = begin(doc, TransformMode::Warp);
+    warpDrag(*s, {140, 100}, {180, 140});
+    ASSERT_TRUE(s->selection());
+    EXPECT_EQ(s->selection()->at(170, 130), SelectionMask::kOne);
+    ASSERT_TRUE(s->commit());
+    ASSERT_TRUE(doc.selection());
+    EXPECT_EQ(doc.selection()->at(170, 130), SelectionMask::kOne);
+}
