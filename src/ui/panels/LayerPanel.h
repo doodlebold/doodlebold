@@ -59,7 +59,12 @@ public:
 signals:
     void editRefused(const QString& message);
 
+protected:
+    // Shift and Ctrl, pressed or let go wherever the keyboard is (the canvas too), and as the pointer over the list finds them.
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
+    void noteChoosingKeys(bool shift, bool ctrl);
     void onLayersChanged();
     void onCurrentLayerChanged();
     void onModelReset();
@@ -82,6 +87,8 @@ private:
     LayerItemDelegate* m_delegate = nullptr;
     bool m_currentDimmed = false;
     bool m_framesSelected = false;
+    bool m_shiftHeld = false;  // eventFilter
+    bool m_ctrlHeld = false;
     QLabel* m_framesNote = nullptr;  // "Multiple frames selected", shown with m_framesSelected
     QWidget* m_controls = nullptr;
     QToolButton* m_effectExpander = nullptr;

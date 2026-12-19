@@ -1145,6 +1145,109 @@ TEST(LayerPanel, HeldKeysLeaveTheCardAlone) {
     EXPECT_FALSE(s.doc.maskTarget());
 }
 
+// While Shift or Ctrl is held, wherever the keyboard is, the cards' boxes are drawn as a disabled check box is (Border on
+// AlternateBase, the glyphs faded) and a folder's arrow in TextDisabled, with no hover frame; the thumbnails stay as they were.
+// The list is drawn again at once while it has the keyboard, not while another widget has it and the pointer is elsewhere.
+TEST(LayerPanel, HeldKeysGreyTheBoxes) {
+    test::applyTheme();
+    Sample s;
+    s.doc.setCurrentLayer(s.top);
+    Sample::must(s.doc.addLayerMask(s.top));
+    s.doc.setMaskTarget(false);
+    s.doc.setCurrentLayer(s.bottom);
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.move(test::px(400), test::px(200));  // away from the pointer, which the offscreen screen keeps at its top-left
+    panel.setDocument(&s.doc);
+    panel.show();
+    QLineEdit elsewhere;  // the canvas, say: another widget with the keyboard
+    wait(LayerTreeModel::kThumbDelayMs * 3);  // the thumbnails made
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    const auto key = [](QWidget* to, QEvent::Type type, int which) {
+        QKeyEvent e(type, which, type == QEvent::KeyPress ? Qt::NoModifier : Qt::KeyboardModifiers(), QString());
+        QCoreApplication::sendEvent(to, &e);
+    };
+    const auto shot = [view] { return view->viewport()->grab().toImage(); };
+    // A row at 100 %: 4 px margin, the 16 px box column, an 8 px gap, the 12 px arrow lane, the 40 px thumbnail 4 px back into it,
+    // a 4 px gap and the mask's boxes; the boxes 16 px, 2 px apart, round the row's middle.
+    const QRect row = view->visualRect(model->indexOf(s.top));
+    const QPoint lock = checkBoxOf(*view, *model, s.top, true);
+    const QRect lockBox = checkBoxAround(lock);
+    const int arrowLane = test::px(4) + test::px(16) + test::px(8);
+    const int thumb = row.left() + arrowLane + test::px(12) - test::px(4);
+    const QRect thumbBox(thumb, row.center().y() - test::px(40) / 2, test::px(40), test::px(40));
+    const QRect maskOn(thumbBox.right() + 1 + test::px(4), row.center().y() - (2 * test::px(16) + test::px(2)) / 2, test::px(16),
+                       test::px(16));
+    const QRect folderRow = view->visualRect(model->indexOf(s.folder));
+    const QPoint arrow(folderRow.left() + arrowLane + (test::px(12) - 1) / 2, folderRow.center().y());
+    const QPoint lockFrame(lockBox.left(), lock.y());  // the box's 1 px frame, on its left side
+    const auto hoverOver = [view](const QPoint& at, Qt::KeyboardModifiers keys) {
+        QHoverEvent e(QEvent::HoverMove, QPointF(at), QPointF(view->viewport()->mapToGlobal(at)), QPointF(at), keys);
+        QCoreApplication::sendEvent(view->viewport(), &e);
+    };
+
+    const QImage plain = shot();
+    EXPECT_EQ(plain.pixelColor(lock), Theme::color(Theme::Token::Base));
+    EXPECT_EQ(plain.pixelColor(arrow), Theme::color(Theme::Token::TextMuted));
+
+    key(&elsewhere, QEvent::KeyPress, Qt::Key_Shift);
+    const QImage held = shot();
+    EXPECT_EQ(held.pixelColor(lock), Theme::color(Theme::Token::AlternateBase)) << "the empty lock box, as a disabled check box";
+    EXPECT_EQ(held.pixelColor(arrow), Theme::color(Theme::Token::TextDisabled));
+    EXPECT_NE(held.copy(maskOn), plain.copy(maskOn)) << "the mask's on glyph faded";
+    EXPECT_EQ(held.copy(thumbBox), plain.copy(thumbBox)) << "the thumbnail as it was";
+
+    EXPECT_EQ(held.pixelColor(lockFrame), Theme::color(Theme::Token::Border));
+    hoverOver(lock, Qt::ShiftModifier);
+    EXPECT_EQ(shot().pixelColor(lockFrame), Theme::color(Theme::Token::Border)) << "no hover frame";
+    key(&elsewhere, QEvent::KeyRelease, Qt::Key_Shift);
+    EXPECT_EQ(shot().pixelColor(lockFrame), Theme::color(Theme::Token::TextMuted)) << "the hover frame back once the key is up";
+    hoverOver(QPoint(-1, -1), Qt::NoModifier);
+    EXPECT_EQ(shot(), plain);
+
+    key(&elsewhere, QEvent::KeyPress, Qt::Key_Control);
+    EXPECT_EQ(shot().pixelColor(lock), Theme::color(Theme::Token::AlternateBase)) << "Ctrl as Shift";
+    hoverOver(row.center(), Qt::NoModifier);
+    EXPECT_EQ(shot().pixelColor(lock), Theme::color(Theme::Token::Base))
+        << "a key let go unheard: the pointer's move over the list says it's up";
+    hoverOver(QPoint(-1, -1), Qt::NoModifier);
+
+    // Repainted at once while the panel has the keyboard; not while another widget has it and the pointer is away.
+    int paints = 0;
+    struct Counter : QObject {
+        int* n;
+        explicit Counter(int* count) : n(count) {}
+        bool eventFilter(QObject*, QEvent* e) override {
+            *n += e->type() == QEvent::Paint;
+            return false;
+        }
+    } count(&paints);
+    view->viewport()->installEventFilter(&count);
+    elsewhere.show();
+    elsewhere.activateWindow();
+    elsewhere.setFocus();
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(elsewhere.hasFocus());
+    QCoreApplication::processEvents();
+    ASSERT_FALSE(panel.underMouse());
+    paints = 0;
+    key(&elsewhere, QEvent::KeyPress, Qt::Key_Shift);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(paints, 0) << "the keyboard elsewhere, the pointer away";
+    key(&elsewhere, QEvent::KeyRelease, Qt::Key_Shift);
+    panel.activateWindow();
+    view->setFocus();
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(view->hasFocus());
+    paints = 0;
+    key(view, QEvent::KeyPress, Qt::Key_Shift);
+    QCoreApplication::processEvents();
+    EXPECT_GT(paints, 0);
+    key(view, QEvent::KeyRelease, Qt::Key_Shift);
+}
+
 // The mouse drags the rows by the same path, inside the list: no window-system drag, the same drop as before.
 TEST(LayerPanel, EscapeCancelsMouseDrag) {
     Sample s;
