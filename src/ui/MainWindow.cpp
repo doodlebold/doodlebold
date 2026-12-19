@@ -645,7 +645,8 @@ void MainWindow::copyOrCut(bool cut, bool bounds) {
         c->commitTransform();
         Document* d = c->document();
         const LayerId id = d->currentLayerId();
-        const auto copied = cut ? d->cut(id) : bounds ? d->copyBounds(id) : d->copy(id);
+        const std::vector<LayerId>& chosen = m_layers->selectedLayers();
+        const auto copied = cut ? d->cut(id) : bounds ? d->copyBounds(id) : chosen.size() > 1 ? d->copyLayers(chosen) : d->copy(id);
         if (!copied) {
             showError(copied.error() == EditError::NoChange ? tr("There is nothing to copy.") : describe(copied.error()));
             return;
@@ -656,7 +657,8 @@ void MainWindow::copyOrCut(bool cut, bool bounds) {
         static int serial = 0;
         m_clipTag = QByteArray::number(QCoreApplication::applicationPid()) + ':' + QByteArray::number(++serial);
         auto* mime = new QMimeData;
-        mime->setImageData(m_clip->onWhite);
+        if (!m_clip->onWhite.isNull())  // none when only hidden layers were copied
+            mime->setImageData(m_clip->onWhite);
         mime->setData(QString::fromLatin1(kOwnCopyMime), m_clipTag);
         QGuiApplication::clipboard()->setMimeData(mime);
     });
@@ -725,7 +727,10 @@ void MainWindow::paste(bool keepSelection) {
             showError(tr("There is nothing to paste."));
             return;
         }
-        report(d->paste(*picture, keepSelection));
+        const auto pasted = d->pasteLayers(*picture, keepSelection);
+        if (pasted)
+            m_layers->selectLayers(pasted.value());
+        report(pasted);
     });
 }
 

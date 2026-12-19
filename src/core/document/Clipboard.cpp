@@ -36,17 +36,41 @@ std::optional<ClipboardImage> copy(const TiledImage& pixels, const SelectionMask
     return ClipboardImage{std::move(image), bounds.topLeft(), std::move(onWhite)};
 }
 
+LayerNode copyLayer(const LayerNode& node, const SelectionMask* selection) {
+    LayerNode copy = node;  // shares tiles until either side is painted
+    if (!selection)
+        return copy;
+    if (copy.isFolder()) {
+        for (LayerNode& child : copy.children)
+            child = copyLayer(child, selection);
+        return copy;
+    }
+    copy.pixels = transform::liftSelection(node.pixels, *selection).part;
+    if (copy.isText()) {  // part of its text can't be kept as text
+        copy.props.kind = LayerKind::Raster;
+        copy.text.reset();
+    }
+    return copy;
+}
+
+bool holdsPixels(const LayerNode& node) {
+    return !node.pixels.isEmpty() || std::ranges::any_of(node.children, [](const LayerNode& c) { return holdsPixels(c); });
+}
+
 TiledImage toPixels(const ClipboardImage& clip, const QSize& canvas) {
     TiledImage out(canvas);
     const QImage img = clip.image.convertToFormat(QImage::Format_RGBA8888);
-    const QRect area = QRect(clip.offset, img.size()).intersected(out.rect());
+    // All of it, past the canvas too, as far as a layer keeps pixels: a move brings that part into view.
+    const QRect area = QRect(clip.offset, img.size()).intersected(out.paintArea());
     for (int y = area.top(); y <= area.bottom(); ++y) {
         const std::uint8_t* in = img.constScanLine(y - clip.offset.y()) + (area.left() - clip.offset.x()) * 4;
+        const int ty = TiledImage::tileOf(y);
         for (int x = area.left(); x <= area.right(); ++x, in += 4) {
             if (in[3] == 0)
                 continue;
             const int a = fromUnorm8(in[3]);
-            Channel* p = out.writableTile(x / Tile::kSize, y / Tile::kSize)->at(x % Tile::kSize, y % Tile::kSize);
+            const int tx = TiledImage::tileOf(x);
+            Channel* p = out.writableTile(tx, ty)->at(x - tx * Tile::kSize, y - ty * Tile::kSize);
             for (int c = 0; c < 3; ++c)
                 p[c] = static_cast<Channel>(mulChannel(fromUnorm8(in[c]), a));
             p[3] = static_cast<Channel>(a);

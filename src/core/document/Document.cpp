@@ -641,6 +641,11 @@ EditResult<LayerId> Document::duplicateLayer(LayerId id) {
     return apply(tr("Duplicate Layer"), framed([id](DocumentState& s) { return layer_ops::duplicate(s, id); }));
 }
 
+EditResult<std::vector<LayerId>> Document::duplicateLayers(const std::vector<LayerId>& ids) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
+    return apply(tr("Duplicate Layers"), framed([&ids](DocumentState& s) { return layer_ops::duplicateLayers(s, ids); }));
+}
+
 EditResult<> Document::deleteLayer(LayerId id) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Delete Layer"), framed([id](DocumentState& s) { return layer_ops::remove(s, id); }));
@@ -945,10 +950,11 @@ EditResult<ClipboardImage> Document::copy(LayerId id) const {
         return R::failure(EditError::NoSuchLayer);
     if (n->isFolder())
         return R::failure(EditError::NotARasterLayer);
-    auto picture = clipboard::copy(n->pixels, m_state.selection ? &*m_state.selection : nullptr);
+    const SelectionMask* area = m_state.selection ? &*m_state.selection : nullptr;
+    auto picture = clipboard::copy(n->pixels, area);
     if (!picture)
         return R::failure(EditError::NoChange);
-    return *picture;
+    return withLayer(std::move(*picture), *n, area);
 }
 
 EditResult<ClipboardImage> Document::copyBounds(LayerId id) const {
@@ -969,7 +975,13 @@ EditResult<ClipboardImage> Document::copyWith(LayerId id, const SelectionMask& a
     auto picture = clipboard::copy(n->pixels, &area);
     if (!picture)
         return R::failure(EditError::NoChange);
-    return *picture;
+    return withLayer(std::move(*picture), *n, &area);
+}
+
+ClipboardImage Document::withLayer(ClipboardImage picture, const LayerNode& layer, const SelectionMask* area) const {
+    picture.layers = {clipboard::copyLayer(layer, area)};
+    picture.canvas = size();
+    return picture;
 }
 
 EditResult<ClipboardImage> Document::cut(LayerId id) {
@@ -983,16 +995,40 @@ EditResult<ClipboardImage> Document::cut(LayerId id) {
             return R::failure(EditError::NotARasterLayer);
         if (n->isText())
             return R::failure(EditError::NotForThisLayer);
-        auto picture = clipboard::copy(n->pixels, s.selection ? &*s.selection : nullptr);
+        const SelectionMask* area = s.selection ? &*s.selection : nullptr;
+        auto picture = clipboard::copy(n->pixels, area);
         if (!picture)
             return R::failure(EditError::NoChange);
+        ClipboardImage clip = withLayer(std::move(*picture), *n, area);
         if (const auto cleared = layer_ops::clear(s, id); !cleared)
             return R::failure(cleared.error());
-        return *picture;
+        return clip;
     });
 }
 
+EditResult<ClipboardImage> Document::copyLayers(const std::vector<LayerId>& ids) const {
+    using R = EditResult<ClipboardImage>;
+    const SelectionMask* area = m_state.selection ? &*m_state.selection : nullptr;
+    ClipboardImage clip;
+    for (const LayerId id : layer_ops::topMost(m_state.layers, ids))
+        clip.layers.push_back(clipboard::copyLayer(*m_state.layers.find(id), area));
+    if (std::ranges::none_of(clip.layers, clipboard::holdsPixels))
+        return R::failure(EditError::NoChange);
+    std::vector<const LayerNode*> order;
+    order.reserve(clip.layers.size());
+    for (const LayerNode& n : clip.layers)
+        order.push_back(&n);
+    if (auto picture = clipboard::copy(Compositor::flatten(order, size()), nullptr))
+        clip = ClipboardImage{std::move(picture->image), picture->offset, std::move(picture->onWhite), std::move(clip.layers), {}};
+    clip.canvas = size();
+    return clip;
+}
+
 EditResult<LayerId> Document::paste(const ClipboardImage& picture, bool keepSelection) {
+    if (!picture.layers.empty()) {
+        const auto pasted = pasteLayers(picture, keepSelection);
+        return pasted ? EditResult<LayerId>(pasted.value().back()) : EditResult<LayerId>::failure(pasted.error());
+    }
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("Paste"), [&](DocumentState& s) -> EditResult<LayerId> {
         if (picture.isNull())
@@ -1002,6 +1038,21 @@ EditResult<LayerId> Document::paste(const ClipboardImage& picture, bool keepSele
         if (!keepSelection)
             s.selection.reset();
         return added;
+    });
+}
+
+EditResult<std::vector<LayerId>> Document::pasteLayers(const ClipboardImage& picture, bool keepSelection) {
+    if (picture.layers.empty()) {
+        const auto pasted = paste(picture, keepSelection);
+        return pasted ? EditResult<std::vector<LayerId>>(std::vector<LayerId>{pasted.value()})
+                      : EditResult<std::vector<LayerId>>::failure(pasted.error());
+    }
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
+    return apply(tr("Paste"), [&](DocumentState& s) {
+        auto pasted = layer_ops::pasteLayers(s, picture.layers, picture.canvas);
+        if (pasted && !keepSelection)
+            s.selection.reset();
+        return pasted;
     });
 }
 

@@ -987,7 +987,7 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     m_mergeButton = addButton(1, 1, "layer-merge", tr("Merge Layers"), "mergeLayersButton", "layer.merge");
     auto* clear = addButton(1, 4, "layer-clear", tr("Clear Layer"), "clearLayerButton", "layer.erase");
     m_deleteButton = addButton(1, 5, "layer-delete", tr("Delete Layer"), "deleteButton", "layer.delete");
-    m_oneLayerButtons = {newLayer, newFolder, duplicate, mergeDown};
+    m_oneLayerButtons = {newLayer, newFolder, mergeDown};
 
     m_view = new LayerTreeView(this);
     m_view->setObjectName(QStringLiteral("layerTree"));
@@ -1066,8 +1066,16 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
             refuseIfFailed(m_doc->addFolder());
     });
     connect(duplicate, &QToolButton::clicked, this, [this, refuseIfFailed] {
-        if (m_doc)
+        if (!m_doc)
+            return;
+        if (m_selected.size() <= 1) {
             refuseIfFailed(m_doc->duplicateLayer(m_doc->currentLayerId()));
+            return;
+        }
+        const auto copies = m_doc->duplicateLayers(m_selected);
+        if (copies)
+            selectLayers(copies.value());
+        refuseIfFailed(copies);
     });
     connect(mergeDown, &QToolButton::clicked, this, [this, refuseIfFailed] {
         if (m_doc)
@@ -1197,6 +1205,7 @@ void LayerPanel::onTreeRowsSelected() {
         m_selected.clear();
         selectCurrent(false);
         syncControls();
+        emit chosenLayersChanged();
         return;
     }
     m_selected.clear();
@@ -1209,6 +1218,14 @@ void LayerPanel::onTreeRowsSelected() {
     else if (std::ranges::find(m_selected, m_doc->currentLayerId()) == m_selected.end())
         m_doc->setCurrentLayer(m_selected.back());
     syncControls();
+    emit chosenLayersChanged();
+}
+
+void LayerPanel::selectLayers(const std::vector<LayerId>& ids) {
+    m_selected = ids;
+    selectCurrent(true);
+    syncControls();
+    emit chosenLayersChanged();
 }
 
 void LayerPanel::syncControls() {
@@ -1220,7 +1237,7 @@ void LayerPanel::syncControls() {
 
     for (QToolButton* button : std::as_const(m_oneLayerButtons))
         button->setEnabled(!several);
-    m_mergeButton->setEnabled(several);
+    m_mergeButton->setEnabled(several || (layer && layer->isFolder()));  // a folder alone collapses into one layer
     m_deleteButton->setEnabled(m_doc && (m_doc->frameLayerCount() > 1 || m_doc->maskTarget()));  // the mask goes, not the layer
     m_newMaskButton->setEnabled(layer && !several && !layer->mask);
     m_applyMaskButton->setEnabled(layer && !several && layer->mask && !layer->isFolder() && !layer->isText());
@@ -1285,6 +1302,7 @@ void LayerPanel::selectCurrent(bool reveal) {
     const LayerId currentId = m_doc->currentLayerId();
     const QModelIndex index = m_model->indexOf(currentId);
     const bool wasSyncing = std::exchange(m_syncing, true);
+    const std::vector<LayerId> chosenBefore = m_selected;
     // The selection outlives edits and model resets as long as the current layer stays in it; another current layer ends it.
     std::erase_if(m_selected, [this](LayerId id) { return !m_doc->layer(id); });
     if (std::ranges::find(m_selected, currentId) == m_selected.end())
@@ -1312,6 +1330,8 @@ void LayerPanel::selectCurrent(bool reveal) {
             m_view->scrollTo(index);
     }
     m_syncing = wasSyncing;
+    if (m_selected != chosenBefore)
+        emit chosenLayersChanged();
 }
 
 // A model reset forgets the view's expansion; folders keep what the user last chose, and start as the file says.
