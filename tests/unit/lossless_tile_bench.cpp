@@ -2036,6 +2036,7 @@ Ordered codingOrder(const std::vector<TileRecord>& tiles) {
 
 struct CmResult {
     double parallelSeconds = 0;  // decoding the file on every core (wall clock, best of kParallelRuns); 0 where not measured
+    double parallelEncodeSeconds = 0;  // packing it on every core, each tile alone; 0 where not measured (edges, carry)
     std::array<std::size_t, int(TileKind::Count)> bytes{};
     std::array<std::size_t, int(TileKind::Count)> bestOfBoth{};  // per tile the smaller of this and Split as written
     std::size_t failures = 0;
@@ -2117,6 +2118,19 @@ CmResult runCm(const std::vector<TileRecord>& tiles, const Ordered& ord, const s
         }
         res.parallelSeconds = best;
     }
+    if (!o.edges && !o.carry) {
+        double best = 1e30;
+        for (int run = 0; run < kParallelRuns; ++run) {
+            const double a = now();
+            parallelFor(int(tiles.size()), [&](int i) {
+                thread_local auto m = std::make_unique<CmModels>();
+                m->reset();
+                (void)cmPack(tiles[std::size_t(i)].px, Around{}, o, *m);
+            });
+            best = std::min(best, now() - a);
+        }
+        res.parallelEncodeSeconds = best;
+    }
     for (std::size_t i = 0; i < tiles.size(); ++i) {
         const int k = int(kinds[i]);
         res.bytes[std::size_t(k)] += std::size_t(blobs[i].size());
@@ -2154,8 +2168,8 @@ std::vector<CmOptions> cmPresets() {
 // --cm [variants] <file.tiles>...: Split as files write it (Split, or Raw where smaller) against the context-modelled variants, by
 // kind of tile, every tile round-tripped.
 int cmBench(const QStringList& only, const QStringList& files) {
-    std::printf("%-26s %-13s %6s %12s %12s %12s %12s %12s %8s %8s %8s %5s %8s\n", "file", "variant", "tiles", "flat", "clear", "8-bit",
-                "16-bit", "all", "of s2", "enc us/t", "dec us/t", "fail", "16c ms");
+    std::printf("%-26s %-13s %6s %12s %12s %12s %12s %12s %8s %8s %8s %5s %8s %8s\n", "file", "variant", "tiles", "flat", "clear", "8-bit",
+                "16-bit", "all", "of s2", "enc us/t", "dec us/t", "fail", "16c dec", "16c enc");
     std::map<std::string, std::array<std::size_t, int(TileKind::Count) + 1>> totals;
     for (const QString& file : files) {
         const std::vector<TileRecord> tiles = readTiles(file);
@@ -2185,13 +2199,14 @@ int cmBench(const QStringList& only, const QStringList& files) {
             splitAll += b;
         const QString shortName = file.section(QLatin1Char('/'), -2);
         const auto row = [&](const std::string& name, const std::array<std::size_t, int(TileKind::Count)>& bytes, double enc, double dec,
-                             std::size_t fail, double parallelSeconds = 0) {
+                             std::size_t fail, double parallelSeconds = 0, double parallelEncode = 0) {
             std::size_t all = 0;
             for (const std::size_t b : bytes)
                 all += b;
-            std::printf("%-26s %-13s %6zu %12zu %12zu %12zu %12zu %12zu %7.1f%% %8.1f %8.1f %5zu %8.1f\n", qPrintable(shortName),
+            std::printf("%-26s %-13s %6zu %12zu %12zu %12zu %12zu %12zu %7.1f%% %8.1f %8.1f %5zu %8.1f %8.1f\n", qPrintable(shortName),
                         name.c_str(), tiles.size(), bytes[0], bytes[1], bytes[2], bytes[3], all, 100.0 * double(all) / double(splitAll),
-                        1e6 * enc / double(tiles.size()), 1e6 * dec / double(tiles.size()), fail, 1e3 * parallelSeconds);
+                        1e6 * enc / double(tiles.size()), 1e6 * dec / double(tiles.size()), fail, 1e3 * parallelSeconds,
+                        1e3 * parallelEncode);
             auto& t = totals[name];
             for (int k = 0; k < int(TileKind::Count); ++k)
                 t[std::size_t(k)] += bytes[std::size_t(k)];
@@ -2208,12 +2223,18 @@ int cmBench(const QStringList& only, const QStringList& files) {
             });
             splitParallel = std::min(splitParallel, now() - a);
         }
-        row("s2|raw", splitBytes, t1 - t0, t2 - t1, splitFailures, splitParallel);
+        double splitEncode = 1e30;
+        for (int run = 0; run < kParallelRuns; ++run) {
+            const double a = now();
+            parallelFor(int(tiles.size()), [&](int i) { (void)splitWithFallback(tiles[std::size_t(i)].px, true, false); });
+            splitEncode = std::min(splitEncode, now() - a);
+        }
+        row("s2|raw", splitBytes, t1 - t0, t2 - t1, splitFailures, splitParallel, splitEncode);
         for (const CmOptions& o : cmPresets()) {
             if (!only.isEmpty() && !only.contains(QString::fromStdString(o.name)))
                 continue;
             const CmResult r = runCm(tiles, ord, kinds, split, o);
-            row(o.name, r.bytes, r.encodeSeconds, r.decodeSeconds, r.failures, r.parallelSeconds);
+            row(o.name, r.bytes, r.encodeSeconds, r.decodeSeconds, r.failures, r.parallelSeconds, r.parallelEncodeSeconds);
             if (o.name == "cm-best" || o.name == "cm-best+both")
                 row(o.name + "|s2", r.bestOfBoth, 0, 0, 0);
         }
