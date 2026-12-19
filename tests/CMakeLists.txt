@@ -176,7 +176,7 @@ set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${threads_label_scrip
 # miscompiled a prototype of it at -O1 only (lossless-codec research), so it is tested built both ways.
 add_executable(doodlebold_split_codec_tests unit/test_split_tile_codec.cpp ${PROJECT_SOURCE_DIR}/src/core/io/SplitTileCodec.cpp)
 target_include_directories(doodlebold_split_codec_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(doodlebold_split_codec_tests PRIVATE Qt6::Core Qt6::Gui GTest::gtest_main)
+target_link_libraries(doodlebold_split_codec_tests PRIVATE doodlebold_miniz Qt6::Core Qt6::Gui GTest::gtest_main)
 doodlebold_set_warnings(doodlebold_split_codec_tests)
 gtest_discover_tests(doodlebold_split_codec_tests DISCOVERY_MODE PRE_TEST TEST_PREFIX "BuiltAsTests." PROPERTIES LABELS unit)
 

@@ -3,6 +3,8 @@
 #include "core/raster/Channel.h"
 #include "core/raster/TiledImage.h"
 
+#include <miniz.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -72,6 +74,8 @@ constexpr int kPaletteLeastBitsSaved = 2;
 
 constexpr std::size_t kFlatBytes = 1 + kChannels * sizeof(std::uint16_t);
 constexpr std::size_t kQCompressPrefix = 4;  // qCompress's unpacked size, big-endian, before its zlib stream
+// The most a body can hold: every palette full, every channel's planes words for every pixel.
+constexpr std::size_t kMostBody = kChannels * kMostPaletteEntries * sizeof(std::uint16_t) + kChannels * kPixels * sizeof(std::uint16_t);
 
 using Plane = std::array<std::uint16_t, kPixels>;
 using Mask = std::array<bool, kPixels>;
@@ -491,11 +495,14 @@ bool unpack(const std::uint8_t* packed, std::size_t size, std::uint16_t* values)
         return false;
     const std::size_t claimed = (std::size_t(r.p[0]) << 24) | (std::size_t(r.p[1]) << 16) | (std::size_t(r.p[2]) << 8) | r.p[3];
     if (claimed < paletteBytes + alphaBytes || claimed > most)
-        return false;  // checked before qUncompress allocates anything
-    const QByteArray body = qUncompress(r.p, qsizetype(rest));
-    if (std::size_t(body.size()) != claimed)
+        return false;  // checked before anything is inflated
+    // Inflated (miniz) into a buffer of the most a body can hold, and refused if it doesn't end at exactly the size claimed:
+    // qUncompress takes the claim as a hint, and inflates whatever the stream holds (a 100 KB stream to 100 MB, tried).
+    thread_local std::array<std::uint8_t, kMostBody> body;
+    auto inflated = mz_ulong(claimed);
+    if (mz_uncompress(body.data(), &inflated, r.p + kQCompressPrefix, mz_ulong(rest - kQCompressPrefix)) != MZ_OK || inflated != claimed)
         return false;
-    const auto* at = reinterpret_cast<const std::uint8_t*>(body.constData());
+    const std::uint8_t* at = body.data();
     if (!readPalettes(at, plan))
         return false;
 

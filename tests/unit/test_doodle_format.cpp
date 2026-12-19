@@ -844,3 +844,32 @@ TEST(DoodleFormat, EarlierCodecsOpenTheSame) {
     expectSameContent(before.value().content, now.value().content);
     expectSameContent(original, before.value().content);
 }
+
+// Every layer tile of a saved file is Split or Raw, never larger than Raw: a tile Split can say nothing of (noise) falls back.
+TEST(DoodleFormat, TilesNeverLargerThanRaw) {
+    const DocumentContent c = everyKindOfTile();
+    const QByteArray file = saved(c);
+    const LayerNode& layer = *firstRasterOf(c);
+    constexpr std::uint8_t kRaw = 0;
+    constexpr std::uint8_t kSplit = 4;
+    int raws = 0;
+    for (const Chunk& chunk : chunksOf(file)) {
+        if (chunk.type != "LAYR")
+            continue;
+        io::ByteReader r(chunk.payload, io::ByteOrder::Little);
+        r.u32();
+        const std::uint32_t count = r.u32();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const int tx = r.i32(), ty = r.i32();
+            const QByteArray blob = r.bytes(r.u32());
+            ASSERT_TRUE(r.ok() && !blob.isEmpty());
+            const auto codec = std::uint8_t(blob[0]);
+            EXPECT_TRUE(codec == kRaw || codec == kSplit) << tx << "," << ty;
+            QByteArray raw(int(sizeof(Tile::px)), Qt::Uninitialized);
+            std::memcpy(raw.data(), layer.pixels.tile(tx, ty)->px.data(), sizeof(Tile::px));  // little-endian words, as Raw has them
+            EXPECT_LE(blob.size(), 1 + qCompress(raw).size()) << tx << "," << ty;
+            raws += codec == kRaw;
+        }
+    }
+    EXPECT_GE(raws, 1) << "the noise tile falls back to Raw";
+}

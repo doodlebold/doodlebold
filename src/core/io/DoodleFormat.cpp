@@ -408,8 +408,9 @@ QByteArray rawBlob(const std::uint16_t* v) {
 }
 
 // A tile's blob where Split is allowed: Split, or Raw where Raw packs smaller (a noisy tile Split's plan can say nothing of).
-// PlanesDelta isn't tried: Split's planes are PlanesDelta's where it finds nothing to say, so it never needs to be (research,
-// phase 2), and a third packing would cost saving time.
+// PlanesDelta isn't tried: where Split's plan finds nothing to say its planes are PlanesDelta's but for their order and the clear
+// pixels left out, and on the research corpus PlanesDelta was smaller on 12 % of tiles by 0.1 % of all bytes; trying it would be a
+// third deflate, 1.42 × today's saving time against the 1.25 × allowed (lossless-codec research, phase 2).
 QByteArray splitOrRawBlob(const Tile& tile) {
     QByteArray split = split_codec::pack(tile.px.data());
     split.prepend(static_cast<char>(Codec::Split));

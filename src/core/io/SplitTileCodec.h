@@ -24,7 +24,8 @@ namespace doodlebold::split_codec {
 QByteArray pack(const std::uint16_t* values);
 
 // Unpacks what pack made into `values` (4 × 64 × 64 words). Any other bytes are refused (false) without reading or writing past
-// what is given, and without allocating more than a tile's worth: every length, count, kind and value is checked.
+// what is given, and without allocating: the stream is inflated into a buffer of a tile's most, a thread's own, and every length,
+// count, kind and value is checked.
 bool unpack(const std::uint8_t* packed, std::size_t size, std::uint16_t* values);
 
 }

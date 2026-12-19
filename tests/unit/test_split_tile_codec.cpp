@@ -5,6 +5,7 @@
 #include <QByteArray>
 #include <QtGlobal>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -405,6 +406,23 @@ TEST(SplitTileCodec, HugeClaimedSizeRefused) {
     QByteArray z = qCompress(QByteArray(kPixels * 2 * kChannels, '\0'));
     z[0] = char(0x7F);
     z[1] = z[2] = z[3] = char(0xFF);
+    b += z;
+    Values out{};
+    EXPECT_FALSE(split_codec::unpack(bytesOf(b), std::size_t(b.size()), out.data()));
+}
+
+// A stream that holds more than its prefix claims (here 100 KB of zeros behind a claim of one plane) is refused: it is inflated
+// into a tile's worth and no further, never into whatever it holds.
+TEST(SplitTileCodec, StreamLongerThanClaimRefused) {
+    QByteArray b = header(0, {Levels, Constant, Constant, Constant});
+    for (int c = 1; c < kChannels; ++c)
+        appendU16(b, 0);
+    constexpr int kOverrun = 100000;
+    QByteArray z = qCompress(QByteArray(kPixels + kOverrun, '\0'));
+    z[0] = 0;  // the prefix claims one plane of bytes
+    z[1] = 0;
+    z[2] = char(kPixels >> 8);
+    z[3] = char(kPixels & 0xFF);
     b += z;
     Values out{};
     EXPECT_FALSE(split_codec::unpack(bytesOf(b), std::size_t(b.size()), out.data()));

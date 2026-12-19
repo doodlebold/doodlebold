@@ -36,6 +36,7 @@
 // The methods are textbook ones (LOCO-I's predictor, Golomb-style bit-length classes, binary range coding as in Martin's 1979
 // paper and the public LZMA specification), written here from their descriptions.
 
+#include "core/animation/FrameLayers.h"
 #include "core/animation/FrameTileCodec.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
@@ -1690,25 +1691,41 @@ int convert(const QString& pluginFolder, const QString& helper, const QString& i
     return 0;
 }
 
-// Every raster layer's tiles, by layer id and place; all-zero tiles left out, as files leave them out.
-using LayerTiles = std::map<std::uint32_t, std::map<std::pair<int, int>, const Tile*>>;
+// Every raster layer's tiles, the stack's and each animation frame's, by a name ("stack-l<id>", "t<track>-f<frame>-l<id>") and
+// place; all-zero tiles left out, as files leave them out. The frames' layers are held while the tiles are looked at.
+struct Snapshot {
+    std::vector<FrameLease> held;
+    std::map<std::string, std::map<std::pair<int, int>, const Tile*>> layers;
+};
 
-LayerTiles tilesOf(const DocumentContent& c) {
-    LayerTiles out;
-    c.state.layers.forEach([&out](const LayerNode& n) {
-        for (const auto& [coord, tile] : n.pixels.tiles())
-            if (tile && std::ranges::any_of(tile->px, [](Channel v) { return v != 0; }))
-                out[n.props.id.value()][{coord.y, coord.x}] = tile.get();
-    });
+void addLayers(const std::vector<LayerNode>& nodes, const std::string& prefix, Snapshot& out) {
+    for (const LayerNode& n : nodes) {
+        if (!n.isFolder())
+            for (const auto& [coord, tile] : n.pixels.tiles())
+                if (tile && std::ranges::any_of(tile->px, [](Channel v) { return v != 0; }))
+                    out.layers[prefix + "l" + std::to_string(n.props.id.value())][{coord.y, coord.x}] = tile.get();
+        addLayers(n.children, prefix, out);
+    }
+}
+
+Snapshot snapshotOf(const DocumentContent& c) {
+    Snapshot out;
+    addLayers(c.state.layers.root().children, "stack-", out);
+    for (const AnimationTrack& track : c.state.animation.tracks)
+        for (const AnimationFrame& frame : track.frames)
+            if (frame.layers) {
+                out.held.push_back(frame.layers->read());
+                addLayers(*out.held.back(), "t" + std::to_string(track.id) + "-f" + std::to_string(frame.id) + "-", out);
+            }
     return out;
 }
 
-bool sameTiles(const LayerTiles& a, const LayerTiles& b, std::size_t& compared) {
-    if (a.size() != b.size())
+bool sameTiles(const Snapshot& a, const Snapshot& b, std::size_t& compared) {
+    if (a.layers.size() != b.layers.size())
         return false;
-    for (const auto& [id, tiles] : a) {
-        const auto other = b.find(id);
-        if (other == b.end() || other->second.size() != tiles.size())
+    for (const auto& [name, tiles] : a.layers) {
+        const auto other = b.layers.find(name);
+        if (other == b.layers.end() || other->second.size() != tiles.size())
             return false;
         for (const auto& [place, tile] : tiles) {
             const auto t = other->second.find(place);
@@ -1735,11 +1752,11 @@ int timeFile(const QString& in, const QString& folder, int runs) {
     };
     std::optional<LoadedDocument> first;
     const double openOld = best([&] { first = io::loadFile(in, registry).value(); });
-    const LayerTiles original = tilesOf(first->content);
+    const Snapshot original = snapshotOf(first->content);
     std::size_t tiles = 0;
-    for (const auto& [id, t] : original) {
+    for (const auto& [name, t] : original.layers) {
         tiles += t.size();
-        QFile f(folder + QStringLiteral("/layer%1.tiles").arg(id));
+        QFile f(folder + QLatin1Char('/') + QString::fromStdString(name) + QStringLiteral(".tiles"));
         if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
             for (const auto& [place, tile] : t) {
                 const std::array<std::int32_t, 2> xy = {place.second, place.first};
@@ -1747,7 +1764,8 @@ int timeFile(const QString& in, const QString& folder, int runs) {
                 f.write(reinterpret_cast<const char*>(tile->px.data()), sizeof tile->px);
             }
     }
-    std::printf("%s: %zu tiles in %zu layers, opened in %.3f s\n", qPrintable(in), tiles, original.size(), openOld);
+    std::printf("%s: %zu tiles in %zu layers (frames' included), opened in %.3f s\n", qPrintable(in), tiles, original.layers.size(),
+                openOld);
     for (const bool split : {false, true}) {
         DoodleFormat::setSplitTilesWritten(split);
         const QString out = folder + (split ? QStringLiteral("/split.doodle") : QStringLiteral("/earlier.doodle"));
@@ -1762,7 +1780,7 @@ int timeFile(const QString& in, const QString& folder, int runs) {
         const double openOne = best([&] { again = io::loadFile(out, registry).value(); });
         cpu_cores::setLimit(0);
         std::size_t compared = 0;
-        const bool same = sameTiles(original, tilesOf(again->content), compared);
+        const bool same = sameTiles(original, snapshotOf(again->content), compared);
         QFile f(out);
         std::printf("  %-8s %s, %lld bytes; save %.3f s (one core %.3f s), open %.3f s (one core %.3f s); %zu tiles compared: %s\n",
                     split ? "split" : "earlier", saved ? "saved" : "NOT SAVED", (long long)f.size(), saveAll, saveOne, openAll, openOne,
@@ -1827,6 +1845,13 @@ int main(int argc, char** argv) {
         {"s2", [](const Pixels& p) { return splitWithFallback(p, false, false); }, splitOrTodayDecode},
         {"s2|raw", [](const Pixels& p) { return splitWithFallback(p, true, false); }, splitOrTodayDecode},
         {"s2|today", [](const Pixels& p) { return splitWithFallback(p, false, true); }, splitOrTodayDecode},
+        {"s2|raw|8bp",
+         [](const Pixels& p) {
+             QByteArray best = splitWithFallback(p, true, false);
+             QByteArray eightBit = todayAnimEncode(p);  // EightBitPlanes where it is an 8-bit tile and saves 1 KB
+             return eightBit[0] == kEightBitCodec && eightBit.size() < best.size() ? eightBit : best;
+         },
+         splitOrTodayDecode},
         {"split", [noPalette](const Pixels& p) { return zlibPack(p, Filter::Left, noPalette); },
          [](const QByteArray& b, Pixels& p) { return zlibUnpack(b, Filter::Left, p); }},
         {"med-zlib", [noPalette](const Pixels& p) { return zlibPack(p, Filter::Med, noPalette); },
