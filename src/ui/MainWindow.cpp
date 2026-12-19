@@ -645,8 +645,13 @@ void MainWindow::copyOrCut(bool cut, bool bounds) {
         c->commitTransform();
         Document* d = c->document();
         const LayerId id = d->currentLayerId();
+        // Several layers, or a folder alone, go as layers (Document::copyLayers); one layer as its pixels and itself (Document::copy).
         const std::vector<LayerId>& chosen = m_layers->selectedLayers();
-        const auto copied = cut ? d->cut(id) : bounds ? d->copyBounds(id) : chosen.size() > 1 ? d->copyLayers(chosen) : d->copy(id);
+        const bool asLayers = chosen.size() > 1 || d->layer(id)->isFolder();
+        const auto copied = cut        ? d->cut(id)
+                            : bounds   ? d->copyBounds(id)
+                            : asLayers ? d->copyLayers(chosen.size() > 1 ? chosen : std::vector<LayerId>{id})
+                                       : d->copy(id);
         if (!copied) {
             showError(copied.error() == EditError::NoChange ? tr("There is nothing to copy.") : describe(copied.error()));
             return;
