@@ -12,6 +12,7 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QDir>
+#include <QFile>
 #include <QMouseEvent>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -393,6 +394,37 @@ TEST(DocumentTabs, DocumentsKeepIndependentUndoAndView) {
     EXPECT_NE(a->undoStack(), b->undoStack());
 }
 
+namespace {
+
+// The screen the UI tests open on offscreen when DOODLEBOLD_TEST_SCREEN names none: 1920 x 1080 px, as the OpenGL tests' virtual
+// display has, sized for the 100 % UI size.
+constexpr int kDefaultScreenWidth = 1920;
+constexpr int kDefaultScreenHeight = 1080;
+constexpr int kDefaultScreenUiSize = 100;  // %
+
+// The default screen grown with a UI size above 100 %, as the 150 % run's 2880 x 1620 screen is (tests/CMakeLists.txt). Without it a
+// panel a test sizes at 600 px of the 100 % design is 1,800 px tall at 300 %, past the 1080 px screen, and the offscreen platform
+// leaves what lies past its screen unpainted: 11 of the Layers panel's tests found black or cut-off rows there. Written into `folder`
+// and named from it, as the fixtures are. An empty name keeps the 1920 x 1080 fixture.
+QString screenGrownFor(int uiSize, const QTemporaryDir& folder) {
+    if (uiSize <= kDefaultScreenUiSize || !folder.isValid())
+        return {};
+    const int width = kDefaultScreenWidth * uiSize / kDefaultScreenUiSize;
+    const int height = kDefaultScreenHeight * uiSize / kDefaultScreenUiSize;
+    const QString name = QStringLiteral("desktop-%1x%2.json").arg(width).arg(height);
+    QFile file(folder.filePath(name));
+    if (!file.open(QIODevice::WriteOnly))
+        return {};
+    file.write(QStringLiteral(R"({"screens": [{"name": "desktop-%1x%2", "x": 0, "y": 0, "width": %1, "height": %2, )"
+                              R"("logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1.0}]})")
+                   .arg(width)
+                   .arg(height)
+                   .toUtf8());
+    return name;
+}
+
+}
+
 int main(int argc, char** argv) {
     printCrashStacks();
     // Qt's messages to stderr, not journald, whose socket libsystemd opens without a lock (tests/unit/StderrLogging.cpp).
@@ -400,17 +432,22 @@ int main(int argc, char** argv) {
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
     // Offscreen, a screen from tests/fixtures/screens (copied into the build folder): the file DOODLEBOLD_TEST_SCREEN names, or a
-    // 1920 x 1080 one, as the OpenGL tests' virtual display has. Qt's own offscreen screen is 800 x 800, and every window opens
+    // 1920 x 1080 one grown with the UI size (screenGrownFor). Qt's own offscreen screen is 800 x 800, and every window opens
     // within its screen (WindowFit). A screen QT_QPA_PLATFORM names itself (tools/screen_fit.py's) is kept. The file is named
     // from its own folder, there only while the application is made: Qt splits the platform's arguments at colons, which a
     // Windows drive letter has. The variable is put back after, for the programs a test starts.
     const QByteArray platform = qgetenv("QT_QPA_PLATFORM");
     const bool plainOffscreen = platform == "offscreen";
     const QString folder = QDir::currentPath();
+    const QTemporaryDir grownScreenFolder;
     if (plainOffscreen) {
-        const QString screen = qEnvironmentVariable("DOODLEBOLD_TEST_SCREEN", QStringLiteral("desktop-1920x1080.json"));
+        const QString grown = qEnvironmentVariableIsSet("DOODLEBOLD_TEST_SCREEN")
+                                  ? QString()
+                                  : screenGrownFor(qEnvironmentVariableIntValue("DOODLEBOLD_TEST_UI_SIZE"), grownScreenFolder);
+        const QString screen =
+            grown.isEmpty() ? qEnvironmentVariable("DOODLEBOLD_TEST_SCREEN", QStringLiteral("desktop-1920x1080.json")) : grown;
         qputenv("QT_QPA_PLATFORM", "offscreen:configfile=" + screen.toUtf8());
-        QDir::setCurrent(QStringLiteral(DOODLEBOLD_SCREENS_DIR));
+        QDir::setCurrent(grown.isEmpty() ? QStringLiteral(DOODLEBOLD_SCREENS_DIR) : grownScreenFolder.path());
     }
     QApplication app(argc, argv);
     if (plainOffscreen) {
