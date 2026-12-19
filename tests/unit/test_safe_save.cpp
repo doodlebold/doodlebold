@@ -523,7 +523,11 @@ int runChild(const QString& mode, const QString& path, std::optional<int> killAf
     if (!child.waitForStarted())
         return -1;
     if (killAfterMs) {
-        child.waitForReadyRead(kChildMs);  // its canvases made, it is saving (and saves till killed)
+        // Its canvases made, it is saving (and saves till killed): its own line, not the test runner's first lines, which come
+        // before (a slow build, under a sanitizer, would otherwise be killed before its first save began).
+        QByteArray said;
+        while (!said.contains("saving\n") && child.waitForReadyRead(kChildMs))
+            said += child.readAllStandardOutput();
         QThread::msleep(static_cast<unsigned long>(*killAfterMs));
         child.kill();  // SIGKILL: no cleanup of any kind
     }
