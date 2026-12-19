@@ -72,6 +72,9 @@ struct StrokePaint {
     bool picksUpThroughPaper = false;
     // Trial: the paper is cut into each dab's coverage as it's laid, before its opacity, so the merge adds none.
     bool paperPerDab = false;
+    // A formed stamp tool's coat through the paper builds past kPaperFullDensity at most once a pass, its passes counted
+    // (DensityTile::passes); without, by the density alone, which a single pass of a round tip keeps under it.
+    bool countsPasses = false;
 };
 
 // How much of a pixel the paint hides. Density here is an average across the pixel, and only `shape` of the pixel holds any
@@ -103,10 +106,15 @@ struct TileMergeJob {
     std::function<bool(float*)> outlineOf{};
 };
 
-// The most paint density a coat holds against the paper, as -ln(1 - coverage): a full coat keeps the paper's darkest pits open, as the
-// reference's does. Fitted to its textured Pencil (ramp-full, ramp-pressure, ramp-density40 on Doodlebold's own
-// plain coverage): 7.5 to 9 alike; the Pencil's own full coat is about 6 and never reaches it.
+// The most paint density one pass of a coat holds against the paper, as -ln(1 - coverage): a full coat keeps the paper's darkest pits
+// open, as the reference's does. Fitted to its textured Pencil (ramp-full, ramp-pressure, ramp-density40 on Doodlebold's own
+// plain coverage): 7.5 to 9 alike; the Pencil's own full pass is about 7.3 and never reaches it. Past it a pixel gone over again builds
+// on with the density summed (TileShares::builtThrough), as the reference's scribble does.
 inline constexpr float kPaperFullDensity = 8.0f;
+// Paint over the paper on the whole coat (StampTip::coatBuildsThroughPaper): the density a pixel takes stamps up to. Past
+// kPaperFullDensity the coat keeps building with the density summed, so one stroke goes on filling the paper as separate strokes do, and a
+// share s of the paper is full in 16 bits once this times s reaches ln(2 · 65535) = 11.8: shares from 0.092 up.
+inline constexpr float kPaperSolidDensity = 128.0f;
 // Erasing through the paper, a coat counts as full from this density.
 inline constexpr float kPaperFullDensityErasing = 6.0f;
 // Erasing through a full coat, the paper bites by this share of the density the stamps laid there, summed.

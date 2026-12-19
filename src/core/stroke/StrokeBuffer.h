@@ -14,6 +14,9 @@ struct DensityTile {
     std::array<float, Tile::kSize * Tile::kSize> value{};
     std::array<float, Tile::kSize * Tile::kSize> shape{};  // how much of each pixel the stroke's outline covers, 0 to 1
     int solidPixels = 0;  // how many look the same with more paint
+    // A formed stroke's with the paper on its whole coat (StrokePaint::countsPasses): how many times the stroke has gone over each pixel
+    // (StampLayer::passOf). Empty until a stamp counts one.
+    std::vector<float> passes;
     // A plain stamp tool on a grid (gridCell px apart): density and shape kept at points, the tile's own and the first column
     // and row of the next tiles, (across + 1) a side; value and shape per pixel only in a cell worked out per pixel. Each cell is
     // empty, read between its points or worked out per pixel, and says whether it changed since it was last merged.

@@ -80,6 +80,64 @@ of 8 bits.
 - **edgeBarDepth, edgeBarWidth:** on its edge, where its outline covers less than all of a pixel, the paper's tops alone take it,
   as a hard stamp's edge: a bar edgeBarDepth times the soft edge's, faded over edgeBarWidth; 0 for none.
 
+## Painting through the paper
+
+A stamp tool that paints with a texture on its whole coat (not dab by dab: `StrokePaint::paperPerDab`) has its coat thinned by the
+paper at the merge (`TileShares::cover`). Its coverage c is read as a density, -ln(1 - c), and the paper lets a share s of that
+through: 1 - exp(-density · s).
+
+### `kPaperFullDensity` (`StrokeMerge.h`)
+
+**What it does.** The most density one pass of a coat holds against the paper: a full coat keeps the paper's darkest pits open, as
+the reference's does. Past it, a pixel the stroke goes over again builds on (`builtThrough`): the coat's density through the paper
+(at most this) times the density summed over this, at most once a pass where the stroke counts its passes (`countsPasses`). So the
+coat builds as separate strokes would, its opacity and outline thinning each pass as they thin one stroke, and never past the coat
+itself.
+
+**How it was chosen.** Fitted to the reference's textured Pencil (ramp-full, ramp-pressure, ramp-density40 on Doodlebold's own plain
+coverage): 7.5 to 9 alike. The Pencil's own full pass is about 7.3 at a line's middle (14 to 200 px) and never reaches it.
+
+**Building up past it (2026-12-18).** It used to be a ceiling for the whole stroke: once a pixel's coat counted whole, from the 2nd
+pass on, more passes in the same stroke added nothing, while separate strokes kept building. Measured from the outside, the reference
+builds up toward solid in one stroke as in separate strokes. A painter's 0.1.52 Pencil (14.4 px, a Noise 02 blot map at 54, Paper Grain at 26)
+along one line, the band's mean in %, one stroke:
+
+| Passes | 1 | 2 | 4 | 8 | 16 |
+| --- | --- | --- | --- | --- | --- |
+| The reference, full pressure | 77.1 | 92.0 | 97.9 | 99.5 | 99.8 |
+| Before | 81.5 | 87.4 | 88.6 | 88.8 | 88.8 |
+| After | 81.5 | 90.9 | 95.3 | 97.1 | 97.9 |
+| The reference, half pressure | 14.0 | 25.4 | 42.3 | 61.9 | 77.3 |
+| After (before: the same to 8, then 71.9) | 12.9 | 23.1 | 38.3 | 56.3 | 72.2 |
+
+- One stroke and separate strokes now agree within 0.4 points at full pressure.
+- What's left short of the reference's 100 % is the paper's darkest places: where its share is 0 a coat never takes paint (about
+  1 % of the band with Paper Grain at 26 %).
+
+### `kPaperSolidDensity` (`StrokeMerge.h`)
+
+**What it does.** With the paper on the whole coat, a pixel takes stamps until its density summed reaches this
+(`StampTip::coatBuildsThroughPaper`); without, kSolidDensity's 12 (`StampTip.cpp`), past which more paint shows nothing more.
+
+**How it was chosen.** A share s of the paper is full in 16 bits once this times s reaches ln(2 · 65535) = 11.8, so from 128, shares
+from 0.092 up fill. A stroke's single pass lays about 7 at most, so a pixel stops taking stamps only after some 17 passes over it.
+
+### `kPassesUncounted`
+
+**What it does.** The passes of a pixel whose stroke doesn't count them (`countsPasses` off): its coat builds past kPaperFullDensity
+with the density summed alone.
+
+**How it was chosen.** Not tuned: infinity, so the bound by passes falls away. A round tip's single pass stays under
+kPaperFullDensity (about 7.3 at a line's middle), so only a pixel gone over again builds past it, and a single pass is as it was.
+
+### `countsPasses`, `DensityTile::passes`
+
+**What they do.** A formed stamp tool (a blot map, a brush shape, bristles) can lay more than kPaperFullDensity in one pass where
+its picture is dark (that Pencil: up to 13.6). So its stroke counts how many times it has gone over each pixel
+(`StampLayer::passOf`), and its coat builds past kPaperFullDensity at most once a pass: the coat's density times the passes. A pass through the
+middle counts about 1 (0.9 to 1.0 measured), so the single pass of a formed stroke is as it was: to the bit at 14 px; at 50 px, 5 pixels of
+a 300 px line by at most 3 levels, where the count runs up to one stamp's share (its step over its diameter, 0.05) past 1.
+
 ## Erasing through the paper
 
 ### `kPaperFullDensityErasing`
