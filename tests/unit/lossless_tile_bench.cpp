@@ -44,6 +44,7 @@
 #include "core/io/FormatRegistry.h"
 #include "core/io/PluginHost.h"
 #include "core/io/PluginLoader.h"
+#include "core/io/ModelledTileCodec.h"
 #include "core/io/SplitTileCodec.h"
 #include "core/raster/Channel.h"
 #include "core/raster/TiledImage.h"
@@ -2366,6 +2367,114 @@ int optionC(const QString& in, const QString& folder) {
     return failures ? 1 : 0;
 }
 
+// ---- Phase 4: the built Modelled codec (core/io/ModelledTileCodec), its fallback rules measured ----
+
+constexpr char kModelledCodec = 5;  // DoodleFormat.cpp's Codec::Modelled
+
+QByteArray withCodec(char codec, QByteArray packed) {
+    packed.prepend(codec);
+    return packed;
+}
+
+bool anyClear(const Pixels& px) {
+    for (int i = 0; i < kPixels; ++i)
+        if (px[std::size_t(i * kChannels + kAlpha)] == 0)
+            return true;
+    return false;
+}
+
+bool modelledDecode(const QByteArray& b, Pixels& px) {
+    if (!b.isEmpty() && b[0] == kModelledCodec)
+        return modelled_codec::unpack(reinterpret_cast<const std::uint8_t*>(b.constData()) + 1, std::size_t(b.size() - 1), px.data());
+    return splitOrTodayDecode(b, px);
+}
+
+// --modelled <file.tiles>...: Split as files hold it today, Modelled alone, Modelled with Split tried where the tile has a clear
+// pixel (and Raw where Modelled exceeds the tile's words), and the smallest of all three; every blob unpacked and compared.
+int modelledBench(const QStringList& files) {
+    struct Rule {
+        const char* name;
+        std::function<QByteArray(const Pixels&)> pack;
+    };
+    const auto bounded = [](QByteArray b, const Pixels& p) { return b.size() > qsizetype(sizeof(Pixels)) ? rawBlob(p) : b; };
+    const std::vector<Rule> rules = {
+        {"split", [](const Pixels& p) { return splitWithFallback(p, true, false); }},
+        {"modelled", [](const Pixels& p) { return withCodec(kModelledCodec, modelled_codec::pack(p.data())); }},
+        {"m+clear", [&](const Pixels& p) {
+             QByteArray b = withCodec(kModelledCodec, modelled_codec::pack(p.data()));
+             if (anyClear(p)) {
+                 QByteArray s2 = withCodec(kSplitCodec, split_codec::pack(p.data()));
+                 if (s2.size() < b.size())
+                     b = s2;
+             }
+             return bounded(b, p);
+         }},
+        {"m+split", [&](const Pixels& p) {  // Split always, Raw only where neither beats the tile's words
+             QByteArray b = withCodec(kModelledCodec, modelled_codec::pack(p.data()));
+             QByteArray s2 = withCodec(kSplitCodec, split_codec::pack(p.data()));
+             return bounded(s2.size() < b.size() ? s2 : b, p);
+         }},
+        {"m+all", [](const Pixels& p) {
+             QByteArray b = withCodec(kModelledCodec, modelled_codec::pack(p.data()));
+             QByteArray s2 = splitWithFallback(p, true, false);
+             return s2.size() < b.size() ? s2 : b;
+         }},
+    };
+    std::map<std::string, std::array<double, 4>> totals;  // bytes, encode s, decode s, failures
+    std::size_t allTiles = 0;
+    std::printf("%-34s %-9s %6s %12s %8s %9s %9s %5s\n", "file", "rule", "tiles", "bytes", "of split", "enc us/t", "dec us/t", "fail");
+    for (const QString& file : files) {
+        const std::vector<TileRecord> tiles = readTiles(file);
+        allTiles += tiles.size();
+        double splitBytes = 0;
+        for (const Rule& rule : rules) {
+            std::vector<QByteArray> blobs(tiles.size());
+            const double t0 = now();
+            for (std::size_t i = 0; i < tiles.size(); ++i)
+                blobs[i] = rule.pack(tiles[i].px);
+            const double t1 = now();
+            std::size_t fail = 0;
+            Pixels back{};
+            for (std::size_t i = 0; i < tiles.size(); ++i)
+                fail += !modelledDecode(blobs[i], back) || back != tiles[i].px;
+            const double t2 = now();
+            double bytes = 0;
+            for (const auto& b : blobs)
+                bytes += double(b.size());
+            if (std::string(rule.name) == "split")
+                splitBytes = bytes;
+            auto& t = totals[rule.name];
+            t[0] += bytes;
+            t[1] += t1 - t0;
+            t[2] += t2 - t1;
+            t[3] += double(fail);
+            std::printf("%-34s %-9s %6zu %12.0f %7.1f%% %9.1f %9.1f %5zu\n", qPrintable(file.section(QLatin1Char('/'), -1)), rule.name,
+                        tiles.size(), bytes, 100.0 * bytes / splitBytes, 1e6 * (t1 - t0) / double(tiles.size()),
+                        1e6 * (t2 - t1) / double(tiles.size()), fail);
+        }
+    }
+    if (const QByteArray dump = qgetenv("DUMP_SIZES"); !dump.isEmpty()) {  // per tile: modelled and split sizes, for choosing a rule
+        QFile out(QString::fromLocal8Bit(dump));
+        if (out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            for (const QString& file : files)
+                for (const TileRecord& t : readTiles(file)) {
+                    const qsizetype m = modelled_codec::pack(t.px.data()).size() + 1;
+                    const qsizetype s2 = splitWithFallback(t.px, true, false).size();
+                    int clear = 0;
+                    for (int i = 0; i < kPixels; ++i)
+                        clear += t.px[std::size_t(i * kChannels + kAlpha)] == 0;
+                    out.write(QStringLiteral("%1,%2,%3,%4\n").arg(file.section(QLatin1Char('/'), -1)).arg(m).arg(s2).arg(clear).toUtf8());
+                }
+    }
+    std::printf("\nall %zu tiles\n", allTiles);
+    for (const Rule& rule : rules) {
+        const auto& t = totals[rule.name];
+        std::printf("%-9s %14.0f bytes %7.1f%% of split; encode %.2f s, decode %.2f s on one core; %.0f failures\n", rule.name, t[0],
+                    100.0 * t[0] / totals["split"][0], t[1], t[2], t[3]);
+    }
+    return 0;
+}
+
 // ---- The bench ----
 
 struct Variant {
@@ -2504,7 +2613,7 @@ int timeFile(const QString& in, const QString& folder, int runs) {
     std::printf("%s: %zu tiles in %zu layers (frames' included), opened in %.3f s\n", qPrintable(in), tiles, original.layers.size(),
                 openOld);
     for (const bool split : {false, true}) {
-        DoodleFormat::setSplitTilesWritten(split);
+        DoodleFormat::setTileCodecsWritten(split ? DoodleFormat::TileCodecs::Modelled : DoodleFormat::TileCodecs::Earlier);
         const QString out = folder + (split ? QStringLiteral("/split.doodle") : QStringLiteral("/earlier.doodle"));
         bool saved = true;
         // As Save does: DoodleFormat::saveKeepingFrames (a temporary file, read back and compared, then put in place).
@@ -2525,7 +2634,7 @@ int timeFile(const QString& in, const QString& folder, int runs) {
                     split ? "split" : "earlier", saved ? "saved" : "NOT SAVED", (long long)f.size(), saveAll, saveOne, openAll, openOne,
                     compared, same ? "identical" : "DIFFERENT");
     }
-    DoodleFormat::setSplitTilesWritten(true);
+    DoodleFormat::setTileCodecsWritten(DoodleFormat::TileCodecs::Modelled);
     return 0;
 }
 
@@ -2555,6 +2664,12 @@ int main(int argc, char** argv) {
         return timeFile(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]), argc > 4 ? std::atoi(argv[4]) : kDefaultRepeats);
     if (argc == 5 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--frames"))
         return frames(QString::fromLocal8Bit(argv[2]), std::atoi(argv[3]), QString::fromLocal8Bit(argv[4]));
+    if (argc >= 3 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--modelled")) {
+        QStringList files;
+        for (int i = 2; i < argc; ++i)
+            files << QString::fromLocal8Bit(argv[i]);
+        return modelledBench(files);
+    }
     if (argc == 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--option-c"))
         return optionC(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]));
     if (argc >= 4 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--cm")) {
