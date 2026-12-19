@@ -116,6 +116,15 @@ template <typename W> W* child(QObject& panel, const char* name) {
     return w;
 }
 
+// A thumbnail never scales its document up, so a document narrower than the square shows at its own width, centred in the square:
+// the tests' 64 px documents are inset 3 px in the 70 px square at 175 %.
+int pictureWidth(const Document& doc) {
+    return std::min(static_cast<int>(LayerTreeModel::kThumbSize), doc.size().width());
+}
+int pictureInset(const Document& doc) {
+    return (LayerTreeModel::kThumbSize - pictureWidth(doc)) / 2;
+}
+
 // The middle of a row's visibility check box (on top) or lock check box (under it), from the row's 100 % design: the boxes are 16 px
 // with 2 px between them, 4 + 5 px in from the row's left, and the whole row 16 px further in for each folder it is inside.
 int depthOf(const LayerTreeModel& model, LayerId id) {
@@ -1675,12 +1684,13 @@ TEST(LayerPanel, ThumbnailHasNoOutline) {
             ADD_FAILURE() << which << ": no thumbnail found";
             return QColor();
         }
-        // The whole picture was found, not an inset of it: a 64 × 48 document's thumbnail is as wide as the thumbnail box.
-        EXPECT_EQ(thumb.width(), static_cast<int>(LayerTreeModel::kThumbSize)) << which;
+        // The whole picture was found, not an inset of it: a 64 × 48 document's thumbnail is as wide as the thumbnail box, or as the
+        // document where the box is wider.
+        EXPECT_EQ(thumb.width(), pictureWidth(s.doc)) << which;
         const QColor fill = shot.pixelColor(row.left() + test::px(2), row.center().y());
         const QColor border = Theme::color(Theme::Token::Border);
-        const QRect square(thumb.left(), row.top() + (row.height() - LayerTreeModel::kThumbSize) / 2, LayerTreeModel::kThumbSize,
-                           LayerTreeModel::kThumbSize);
+        const QRect square(thumb.left() - pictureInset(s.doc), row.top() + (row.height() - LayerTreeModel::kThumbSize) / 2,
+                           LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize);
         const QPoint c = thumb.center();
         EXPECT_EQ(shot.pixelColor(c.x(), thumb.top() - 1), Theme::color(Theme::Token::Base)) << which << ": above the canvas";
         EXPECT_EQ(shot.pixelColor(c.x(), thumb.bottom() + 1), Theme::color(Theme::Token::Base)) << which << ": below the canvas";
@@ -1748,8 +1758,8 @@ TEST(LayerPanel, MaskThumbHasNoOutline) {
         for (const QPoint& at : around)
             EXPECT_NE(shot.pixelColor(at), border) << which << " at " << at.x() << "," << at.y();
         if (framePixels == 0) {
-            // Unframed, a 64 × 48 document's whole mask shows, as wide as the square, with Base above and below it.
-            EXPECT_EQ(mask.width(), static_cast<int>(LayerTreeModel::kThumbSize)) << which;
+            // Unframed, a 64 × 48 document's whole mask shows, as wide as the square (or the document), with Base above and below it.
+            EXPECT_EQ(mask.width(), pictureWidth(s.doc)) << which;
             EXPECT_EQ(shot.pixelColor(c.x(), mask.top() - 1), base) << which << ": above the mask";
             EXPECT_EQ(shot.pixelColor(c.x(), mask.bottom() + 1), base) << which << ": below the mask";
         }
@@ -2297,7 +2307,7 @@ TEST(LayerPanel, NestedRowsMoveInWhole) {
     const int in = static_cast<int>(n.rows.size() - 1) * test::px(16);
     const QRect thumb = pixelsOf(shot, row, QColor(200, 0, 0));
     ASSERT_FALSE(thumb.isEmpty());
-    EXPECT_EQ(thumb.left(), row.left() + in + test::px(4) + test::px(16) + test::px(8) + test::px(12) - test::px(4))
+    EXPECT_EQ(thumb.left(), row.left() + in + test::px(4) + test::px(16) + test::px(8) + test::px(12) - test::px(4) + pictureInset(n.doc))
         << "the thumbnail, moved once";
 
     // Each row chosen in turn: its fill starts 1 px inside its box, and nothing is filled left of that.
@@ -2351,7 +2361,9 @@ TEST(LayerPanel, MaskFrameStaysInItsSquare) {
     const QColor maskGrey(77, 77, 77);  // a mask value no theme colour has, so the square is found by it
     for (const int levels : {0, 2, 3}) {  // the top level, the deepest that fits the list, and one that scrolls it
         SCOPED_TRACE(levels);
-        Document doc{QSize(64, 64), Qt::white};
+        // Never smaller than the square, so its mask fills it at any UI size.
+        const QSize side(LayerTreeModel::kThumbSize, LayerTreeModel::kThumbSize);
+        Document doc{QSize(64, 64).expandedTo(side), Qt::white};
         LayerId layer = kNoLayer;
         for (int d = 0; d <= levels; ++d) {  // a folder in a folder, `levels` deep, with the layer in the deepest
             const LayerId id = d < levels ? doc.addFolder().value() : doc.addLayer().value();
