@@ -5,7 +5,7 @@
 //   doodlebold_lossless_tile_bench --frames <folder of pictures> <every nth> <out.tiles>
 //   doodlebold_lossless_tile_bench --file <in.doodle> <folder> [<runs>]
 //
-// --file opens a .doodle, saves it as the builds before kSplitTilesVersion did and as this one does (Split tiles), opens both
+// --file opens a .doodle, saves it (as Save does) as the builds before kSplitTilesVersion did and as this one does (Split tiles), opens both
 // again and compares every layer's every tile with what was first opened, timing each (best of the runs, on every core and on one).
 // It also keeps the first opening's tiles, layer by layer, as .tiles in the folder, to compare with another reader's.
 //
@@ -165,7 +165,7 @@ bool todayDecode(const QByteArray& blob, Pixels& v) {
 }
 
 // An animation's tile as DoodleFormat.cpp's tileBlob writes it: EightBitPlanes for an 8-bit tile where that saves 1 KB or more.
-constexpr int kFileEightBitLevel = 6;           // DoodleFormat.cpp's
+constexpr int kFileEightBitLevel = 6;  // DoodleFormat.cpp's
 constexpr qsizetype kLeastEightBitSaving = 1024;  // DoodleFormat.cpp's
 constexpr char kEightBitCodec = 2;
 
@@ -311,11 +311,11 @@ struct BitReader {
 
 // ---- Binary range coder (Martin 1979; carries as the LZMA specification describes) ----
 
-constexpr int kProbBits = 12;                    // a probability is out of 4096
+constexpr int kProbBits = 12;  // a probability is out of 4096
 constexpr std::uint16_t kProbHalf = 1 << (kProbBits - 1);
-constexpr int kAdaptShift = 4;                   // each bit moves its probability 1/16 of the way: fast for 4096-pixel tiles
-constexpr std::uint32_t kRangeTop = 1u << 24;    // renormalise when the range falls under this
-constexpr int kCoderTailBytes = 5;               // the low word's bytes still to write at the end
+constexpr int kAdaptShift = 4;  // each bit moves its probability 1/16 of the way: fast for 4096-pixel tiles
+constexpr std::uint32_t kRangeTop = 1u << 24;  // renormalise when the range falls under this
+constexpr int kCoderTailBytes = 5;  // the low word's bytes still to write at the end
 
 struct RangeEncoder {
     std::vector<std::uint8_t> out;
@@ -415,14 +415,14 @@ constexpr int kPaletteLeastBitsSaved = 2;
 // What a packing may use; the bench turns each off in turn to see what it brings.
 struct PlanOptions {
     bool palette = true;
-    bool split = true;          // straight 8-bit colour, 8-bit channels, no colour where alpha is 0
-    bool copies = true;         // the copy decisions (rANS packing)
+    bool split = true;  // straight 8-bit colour, 8-bit channels, no colour where alpha is 0
+    bool copies = true;  // the copy decisions (rANS packing)
     bool subtractGreen = true;  // red and blue from green tried (rANS packing)
 };
 
 struct TilePlan {
-    bool flat = false;             // every pixel the same: the pixel alone
-    bool straight8 = false;        // every pixel is an 8-bit straight colour times an 8-bit alpha (as pictures are imported)
+    bool flat = false;  // every pixel the same: the pixel alone
+    bool straight8 = false;  // every pixel is an 8-bit straight colour times an 8-bit alpha (as pictures are imported)
     bool skipClearColour = false;  // colour is 0 wherever alpha is 0, so it isn't coded there
     std::array<ChannelKind, kChannels> kind{};
     std::array<int, kChannels> constant{};
@@ -811,13 +811,13 @@ bool zlibUnpack(const QByteArray& blob, Filter f, Pixels& px) {
 
 // ---- The pixel loop shared by the entropy coders ----
 
-constexpr int kTokens = kWideBits + 1;          // a residual's bit length after zigzag: 0 … 16
-constexpr int kTokenTreeBits = 5;               // the range coder's token tree: 32 leaves for the 17 tokens
+constexpr int kTokens = kWideBits + 1;  // a residual's bit length after zigzag: 0 … 16
+constexpr int kTokenTreeBits = 5;  // the range coder's token tree: 32 leaves for the 17 tokens
 constexpr int kTokenLeaves = 1 << kTokenTreeBits;
 constexpr int kActivityBuckets = kWideBits + 2;  // the local gradient's bit length, 0 … 17
-constexpr int kCopySources = 4;                 // same as left, above, above right, above left
+constexpr int kCopySources = 4;  // same as left, above, above right, above left
 constexpr int kCopySymbols = kCopySources + 1;  // or new
-constexpr int kCopyContexts = 16;               // which neighbours are alike, and whether the last pixel was copied
+constexpr int kCopyContexts = 16;  // which neighbours are alike, and whether the last pixel was copied
 // Copy decisions are coded when at least this share of a tile's pixels equals a neighbour: under it they cost more than they save.
 constexpr double kCopyWorthShare = 0.02;
 // Table classes: residual tables are kept apart for alpha, for green, and for red and blue together.
@@ -1100,12 +1100,12 @@ bool rcUnpack(const QByteArray& blob, Pixels& px) {
 
 // ---- Static rANS coding of the tokens (Duda's asymmetric numeral systems, byte-wise renormalisation) ----
 
-constexpr int kAnsScaleBits = 10;                 // a table's frequencies add up to 1024: its lookup is 1 KB
+constexpr int kAnsScaleBits = 10;  // a table's frequencies add up to 1024: its lookup is 1 KB
 constexpr std::uint32_t kAnsTotal = 1u << kAnsScaleBits;
-constexpr std::uint32_t kAnsLow = 1u << 16;       // the state stays in [2^16, 2^32), renormalised 16 bits at a time
-constexpr int kAnsWordBits = 16;                  // so a symbol reads at most one word, and needs no loop
-constexpr int kAnsStates = 2;                     // two states in turn, so one symbol's decoding needn't wait for the last's
-constexpr int kAnsStateWords = 2;                 // a state, written at the end: two words
+constexpr std::uint32_t kAnsLow = 1u << 16;  // the state stays in [2^16, 2^32), renormalised 16 bits at a time
+constexpr int kAnsWordBits = 16;  // so a symbol reads at most one word, and needs no loop
+constexpr int kAnsStates = 2;  // two states in turn, so one symbol's decoding needn't wait for the last's
+constexpr int kAnsStateWords = 2;  // a state, written at the end: two words
 // Zero bytes after a stream the decoder copies, so it reads 8 at a time: a refill may run 7 bytes ahead of what it has used,
 // and then reads 8.
 constexpr int kStreamPadding = 16;
@@ -1113,8 +1113,8 @@ constexpr int kStreamPadding = 16;
 constexpr int kCopyTables = 4;
 // The most groups of activity buckets a class's residuals may be split into, each group with its own table.
 constexpr int kMostGroups = 8;
-constexpr int kGroupCountBits = 3;   // a class's group count less one
-constexpr int kBucketBits = 5;       // a boundary between groups: a bucket
+constexpr int kGroupCountBits = 3;  // a class's group count less one
+constexpr int kBucketBits = 5;  // a boundary between groups: a bucket
 constexpr int kFrequencyLengthBits = 4;  // a frequency's bit length, 0 … 10
 
 inline int copyTableOf(int ctx) {
@@ -1123,7 +1123,7 @@ inline int copyTableOf(int ctx) {
 
 struct AnsTable {
     std::vector<std::uint32_t> freq, start;  // per symbol
-    std::vector<std::uint8_t> lookup;       // a slot's symbol
+    std::vector<std::uint8_t> lookup;  // a slot's symbol
 };
 
 // Frequencies for `counts` adding up to kAnsTotal, every symbol that occurs at least 1.
@@ -1406,9 +1406,9 @@ QByteArray ansPack(const Pixels& px, PlanOptions opt) {
 
 // ---- The fast decoder: the same pixels as codePixels<false> with AnsDecodeSink, without its general paths ----
 
-constexpr int kStride = kSide + 2;                    // a row with a zero on each side
-constexpr int kPadded = kStride * (kSide + 1);        // and a row of zeros above
-constexpr int kSlotSymbolBits = 5;                    // a slot's entry: its symbol,
+constexpr int kStride = kSide + 2;  // a row with a zero on each side
+constexpr int kPadded = kStride * (kSide + 1);  // and a row of zeros above
+constexpr int kSlotSymbolBits = 5;  // a slot's entry: its symbol,
 constexpr int kSlotFrequencyBits = kAnsScaleBits + 1;  // its symbol's frequency (up to the whole total),
 constexpr int kSlotBiasShift = kSlotSymbolBits + kSlotFrequencyBits;  // and its place within that symbol's slots
 
@@ -1770,9 +1770,11 @@ int timeFile(const QString& in, const QString& folder, int runs) {
         DoodleFormat::setSplitTilesWritten(split);
         const QString out = folder + (split ? QStringLiteral("/split.doodle") : QStringLiteral("/earlier.doodle"));
         bool saved = true;
-        const double saveAll = best([&] { saved = saved && io::saveFile(first->content, out, *doodle).ok(); });
+        // As Save does: DoodleFormat::saveKeepingFrames (a temporary file, read back and compared, then put in place).
+        const auto save = [&] { return DoodleFormat::saveKeepingFrames(first->content, out).ok(); };
+        const double saveAll = best([&] { saved = saved && save(); });
         cpu_cores::setLimit(1);
-        const double saveOne = best([&] { saved = saved && io::saveFile(first->content, out, *doodle).ok(); });
+        const double saveOne = best([&] { saved = saved && save(); });
         cpu_cores::setLimit(0);
         std::optional<LoadedDocument> again;
         const double openAll = best([&] { again = io::loadFile(out, registry).value(); });

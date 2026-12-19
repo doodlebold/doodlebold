@@ -5,13 +5,13 @@
 #include "core/animation/FrameTileCodec.h"
 #include "core/io/SplitTileCodec.h"
 #include "core/io/ByteIO.h"
+#include "core/io/ReplacingFile.h"
 #include "core/raster/TileSum.h"
 #include "core/timelapse/TimelapseFile.h"
 #include "core/util/BuildInfo.h"
 #include "core/util/ParallelFor.h"
 
 #include <QBuffer>
-#include <QSaveFile>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -118,7 +118,7 @@ FileError truncated(const QString& detail = {}) {
 }
 
 // A writing whose blob didn't unpack to the tile it was made from: nothing is written in its place, so a save keeps the file it
-// would have replaced (QSaveFile) and the painter is told.
+// would have replaced (saveSafely) and the painter is told.
 FileError notReadBack() {
     return {FileError::Kind::CannotWrite, QStringLiteral("(a tile didn't read back as it was packed; the file was not written)")};
 }
@@ -1671,7 +1671,7 @@ void noteWaiting(const QString& path, const FrameHandle& handle) {
 
 // Every frame whose copy is `path` read into the frame store, no faster than it packs, so the file can be written over, moved or
 // deleted (where it isn't held open). Saving the canvas over it then makes the new file their copy again. Those in `written`, which
-// a save over the file is about to write (copied or packed, while the old file is still there: QSaveFile replaces it only once the
+// a save over the file is about to write (copied or packed, while the old file is still there: saveSafely replaces it only once the
 // new one is whole), are left as they are, waiting still, so a save that fails leaves them reading from the old file.
 void readWaitingFrames(const QString& path, const std::unordered_set<const FrameLayers*>& written = {}) {
     std::vector<FrameHandle> handles;
@@ -2132,31 +2132,45 @@ private:
 // `references`: a recovery copy, whose frames that are in a saved file still as it was are written as references into it
 // (kFrameRefChunk), not as their pixels. `crop`: Save and Save As, which write only what lies on the canvas (cropToCanvas), the
 // stack's layers and every frame's; the open canvas keeps all it has.
-FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::vector<WrittenFrame>* written, bool references, bool crop) {
-    // A track ended at the playhead is written with its last frame in the stack, as files always have had them.
-    std::optional<DocumentContent> loaded;
-    if (animation_ops::hasEndedTracks(given.state)) {
-        loaded = given;
-        loaded->state = animation_ops::withEndedTracksLoaded(given.state);
-    }
-    if (crop && holdsPastCanvas((loaded ? *loaded : given).state.layers.root().children, given.size())) {
-        if (!loaded)
-            loaded = given;
-        cropToCanvas(loaded->state.layers.root().children, given.size());
-    }
-    const DocumentContent& content = loaded ? *loaded : given;
+// The canvas as writeCanvas writes it: a track ended at the playhead with its last frame in the stack, as files always have had
+// them, and for a save (`crop`) the stack's layers cropped to the canvas. The frames away from the stack are cropped as they are
+// written, one at a time (frameAsWritten). A copy, which shares the tiles.
+DocumentContent asWritten(const DocumentContent& given, bool crop) {
+    DocumentContent content = given;
+    if (animation_ops::hasEndedTracks(given.state))
+        content.state = animation_ops::withEndedTracksLoaded(given.state);
+    if (crop && holdsPastCanvas(content.state.layers.root().children, given.size()))
+        cropToCanvas(content.state.layers.root().children, given.size());
+    return content;
+}
+
+// A frame's layers as writeCanvas writes them: for a save (`crop`), cropped to the canvas when they hold anything past it.
+FrameNodes frameAsWritten(const FrameNodes& nodes, bool crop, QSize canvas) {
+    FrameNodes out = nodes;
+    if (crop && holdsPastCanvas(out, canvas))
+        cropToCanvas(out, canvas);
+    return out;
+}
+
+// `target`: the file the device's bytes will replace, where the device is a temporary file (saveSafely); otherwise the device's
+// own file name, if it has one (as QSaveFile names its target, for exports through io::saveFile).
+FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::vector<WrittenFrame>* written, bool references, bool crop,
+                         const QString& target = {}) {
+    const DocumentContent content = asWritten(given, crop);
     const FileError failed{FileError::Kind::CannotWrite, device.errorString()};
-    // Saving over a file frames are read from: where it isn't held open (Windows), they are read first, as it is replaced
-    // (QSaveFile names its target), but for those Save and Save As write now. A held file stays readable after it is replaced.
-    if (const auto* target = qobject_cast<const QFileDevice*>(&device);
-        !DoodleFormat::kHoldsSavedFiles && target && !target->fileName().isEmpty()) {
+    // Saving over a file frames are read from: where it isn't held open (Windows), they are read first, as it is replaced, but for
+    // those Save and Save As write now. A held file stays readable after it is replaced.
+    QString replacing = target;
+    if (const auto* file = qobject_cast<const QFileDevice*>(&device); replacing.isEmpty() && file)
+        replacing = file->fileName();
+    if (!DoodleFormat::kHoldsSavedFiles && !replacing.isEmpty()) {
         std::unordered_set<const FrameLayers*> writing;
         if (written)
             for (const AnimationTrack& track : content.state.animation.tracks)
                 for (const AnimationFrame& frame : track.frames)
                     if (frame.layers)
                         writing.insert(frame.layers.get());
-        readWaitingFrames(QFileInfo(target->fileName()).absoluteFilePath(), writing);
+        readWaitingFrames(QFileInfo(replacing).absoluteFilePath(), writing);
     }
     ByteWriter head(ByteOrder::Little);
     head.bytes(reinterpret_cast<const char*>(kMagic.data()), kMagic.size());
@@ -2302,7 +2316,7 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
             const FrameLease nodes = held->read();  // one frame's layers in memory at a time
             if (const std::shared_ptr<FrameStore> store = FrameStore::shared())
                 store->waitForJobsAtMost(FrameStore::kJobsAhead);  // read no faster than the store packs
-            // Never written as if its lost tiles were blank: the file being saved over keeps what it had (QSaveFile).
+            // Never written as if its lost tiles were blank: the file being saved over keeps what it had (saveSafely).
             if (held->damaged())
                 return FileResult<>::failure(
                     {FileError::Kind::CannotWrite,
@@ -2342,24 +2356,182 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
         return FileResult<>::failure(failed);
     return {};
 }
-
 }
+
+// ---- Saving safely: written to a temporary file, read back and compared, and only then put in the old file's place ----
+
+namespace {
+
+DoodleFormat::SaveFaults& saveFaults() {
+    static DoodleFormat::SaveFaults faults;
+    return faults;
+}
+
+// Whether two images hold the same pixels: the same size, and the same tiles where either holds anything (an all-zero tile is as
+// good as none, as files leave those out).
+bool sameImage(const TiledImage& a, const TiledImage& b) {
+    if (a.size() != b.size())
+        return false;
+    const auto holds = [](const TilePtr& t) { return t && !isAllZero(*t); };
+    for (const auto& [coord, tile] : a.tiles()) {
+        const Tile* other = b.tile(coord.x, coord.y);
+        if (holds(tile) ? !other || other->px != tile->px : other && !isAllZero(*other))
+            return false;
+    }
+    for (const auto& [coord, tile] : b.tiles())
+        if (holds(tile) && !a.tile(coord.x, coord.y))
+            return false;
+    return true;
+}
+
+// Where two layer lists differ (properties, pixels, masks, text, children), said in words; nothing where they are the same.
+std::optional<QString> differentLayers(const std::vector<LayerNode>& a, const std::vector<LayerNode>& b, const QString& where) {
+    if (a.size() != b.size())
+        return QStringLiteral("the layers of %1").arg(where);
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const LayerNode& x = a[i];
+        const LayerNode& y = b[i];
+        const QString name = QStringLiteral("layer \"%1\" of %2").arg(x.props.name, where);
+        if (!(x.props == y.props) || x.text != y.text)
+            return QStringLiteral("the settings of %1").arg(name);
+        if (!sameImage(x.pixels, y.pixels))
+            return QStringLiteral("the pixels of %1").arg(name);
+        if (x.mask.has_value() != y.mask.has_value() || (x.mask && !(*x.mask == *y.mask)))
+            return QStringLiteral("the mask of %1").arg(name);
+        if (auto inside = differentLayers(x.children, y.children, where))
+            return inside;
+    }
+    return std::nullopt;
+}
+
+QByteArray timelapseBytes(const std::shared_ptr<const Timelapse>& recording) {
+    QBuffer out;
+    out.open(QIODevice::WriteOnly);
+    if (recording && !recording->isEmpty())
+        (void)timelapse_file::write(out, *recording);
+    return out.data();
+}
+
+// Where the canvas read back from a saved file differs from the canvas as written (asWritten; its frames cropped as written when
+// `crop`), said in words; nothing where they are the same. The manifest, rebuilt from each, holds every setting of the canvas, its
+// layers, tracks, frames, clips and view; the rest is compared as it is: pixels, masks, the selection, each frame's layers (read
+// one at a time), the sounds' bytes and the timelapse.
+std::optional<QString> differenceAfterReading(const DocumentContent& written, bool crop, const DocumentContent& back) {
+    if (manifest(written) != manifest(back))
+        return QStringLiteral("the canvas's settings, layers or frames");
+    if (auto layers =
+            differentLayers(written.state.layers.root().children, back.state.layers.root().children, QStringLiteral("the canvas")))
+        return layers;
+    if (written.state.selection.has_value() != back.state.selection.has_value() ||
+        (written.state.selection && !(*written.state.selection == *back.state.selection)))
+        return QStringLiteral("the selection");
+    const auto& tracks = written.state.animation.tracks;
+    const auto& backTracks = back.state.animation.tracks;
+    if (tracks.size() != backTracks.size())
+        return QStringLiteral("the tracks");
+    for (std::size_t t = 0; t < tracks.size(); ++t) {
+        if (tracks[t].frames.size() != backTracks[t].frames.size())
+            return QStringLiteral("the frames of track \"%1\"").arg(tracks[t].name);
+        for (std::size_t f = 0; f < tracks[t].frames.size(); ++f) {
+            const FrameHandle& mine = tracks[t].frames[f].layers;
+            const FrameHandle& theirs = backTracks[t].frames[f].layers;
+            if (bool(mine) != bool(theirs))
+                return QStringLiteral("frame %1 of track \"%2\"").arg(f + 1).arg(tracks[t].name);
+            if (!mine)
+                continue;
+            const QString where = QStringLiteral("frame %1 of track \"%2\"").arg(f + 1).arg(tracks[t].name);
+            // Looked at, not kept: a long animation's frames stay where they were (in their file, or packed in the store).
+            const FrameLease expected = mine->peek();
+            const FrameLease read = theirs->peek();
+            if (!expected || !read)
+                return QStringLiteral("%1, which couldn't be read").arg(where);
+            if (auto layers = differentLayers(frameAsWritten(*expected, crop, written.size()), *read, where))
+                return layers;
+        }
+    }
+    const auto& sounds = written.state.animation.sounds;
+    const auto& backSounds = back.state.animation.sounds;
+    if (sounds.size() != backSounds.size())
+        return QStringLiteral("the sounds");
+    for (std::size_t i = 0; i < sounds.size(); ++i) {
+        const QByteArray none;
+        if ((sounds[i].data ? *sounds[i].data : none) != (backSounds[i].data ? *backSounds[i].data : none))
+            return QStringLiteral("the sound \"%1\"").arg(sounds[i].name);
+    }
+    if (timelapseBytes(written.timelapse) != timelapseBytes(back.timelapse))
+        return QStringLiteral("the timelapse recording");
+    return std::nullopt;
+}
+
+// Forgets the frames a reading of `path` left noted as waiting in it (noteWaiting): a temporary file read back and gone.
+void forgetWaiting(const QString& path) {
+    const std::scoped_lock lock(s_waitingMutex);
+    s_waiting.erase(waitingKey(QFileInfo(path).absoluteFilePath()));
+}
+
+// The temporary file read back whole through the reader (a recovery copy's as one, following its references) and compared with
+// the canvas as written; an error that says what went wrong, or nothing.
+std::optional<FileError> checkReadBack(const DocumentContent& content, const io::ReplacingFile& out, bool references, bool crop) {
+    const auto unlike = [](const QString& what) {
+        return FileError{FileError::Kind::CannotWrite,
+                         QStringLiteral("(the file written didn't read back as it was saved: %1; the old file was kept)").arg(what)};
+    };
+    const auto readBack = [&]() -> FileResult<LoadedDocument> {
+        if (references)
+            return DoodleFormat::loadRecoveryCopy(out.temporaryPath());
+        QFile in(out.temporaryPath());
+        if (!in.open(QIODevice::ReadOnly))
+            return FileResult<LoadedDocument>::failure({FileError::Kind::CannotOpen, in.errorString()});
+        return DoodleFormat().read(in);
+    };
+    std::optional<FileError> problem;
+    {
+        FileResult<LoadedDocument> back = readBack();
+        if (!back) {
+            problem = unlike(back.error().describe());
+        } else {
+            DocumentContent read = back.value().content;  // a copy, sharing the tiles, for a test's fault to change
+            if (saveFaults().readBack)
+                saveFaults().readBack(read);
+            if (auto difference = differenceAfterReading(asWritten(content, crop), crop, read))
+                problem = unlike(*difference);
+        }
+    }  // the reading's frames, and its hold on the temporary file, let go before it is renamed
+    forgetWaiting(out.temporaryPath());
+    return problem;
+}
+
+// Writes the canvas to a temporary file beside `path` (io::ReplacingFile), reads it back whole and compares it with what was
+// written, and only then puts it in place of the file at `path`. Anything that fails keeps the old file as it was and removes the
+// temporary one. `references`: a recovery copy's frames may point into saved files; `crop`: Save's, the canvas part alone.
+FileResult<> saveSafely(const DocumentContent& content, const QString& path, std::vector<WrittenFrame>* written, bool references,
+                        bool crop) {
+    io::ReplacingFile out(path);
+    QString why;
+    const auto cannot = [&why] { return FileResult<>::failure({FileError::Kind::CannotWrite, why}); };
+    if (!out.open(&why))
+        return cannot();
+    if (auto done = writeCanvas(content, out.file(), written, references, crop, out.target()); !done)
+        return done;
+    if (!out.syncToDisk(&why))
+        return cannot();
+    if (saveFaults().written)
+        saveFaults().written(out.temporaryPath());
+    if (auto problem = checkReadBack(content, out, references, crop))
+        return FileResult<>::failure(*problem);
+    if (!out.replace(&why))
+        return cannot();
+    return {};
+}
+
+}  // namespace
 
 FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& device, const ExportOptions&) const {
     return writeCanvas(content, device, nullptr, false, false);
 }
 
 FileResult<> DoodleFormat::writeRecoveryCopy(const DocumentContent& content, const QString& path) {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
-    if (auto done = writeCanvas(content, file, nullptr, true, false); !done) {
-        file.cancelWriting();
-        return done;
-    }
-    if (!file.commit())
-        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
-    return {};
+    return saveSafely(content, path, nullptr, true, false);
 }
 
 std::size_t DoodleFormat::animationTileBytes(const Tile& tile) {
@@ -2373,17 +2545,14 @@ void DoodleFormat::setSplitTilesWritten(bool written) {
     splitTilesWritten() = written;
 }
 
+void DoodleFormat::setSaveFaultsForTests(SaveFaults faults) {
+    saveFaults() = std::move(faults);
+}
+
 FileResult<> DoodleFormat::saveKeepingFrames(const DocumentContent& content, const QString& path) {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
     std::vector<WrittenFrame> written;
-    if (auto done = writeCanvas(content, file, &written, false, true); !done) {
-        file.cancelWriting();
+    if (auto done = saveSafely(content, path, &written, false, true); !done)
         return done;
-    }
-    if (!file.commit())
-        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
     if (written.empty() || !FrameStore::shared())
         return {};
     const QString absolute = QFileInfo(path).absoluteFilePath();
@@ -2400,7 +2569,6 @@ FileResult<> DoodleFormat::saveKeepingFrames(const DocumentContent& content, con
         releaseReplaced(absolute, saved);
     return {};
 }
-
 
 namespace {
 

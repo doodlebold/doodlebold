@@ -56,6 +56,7 @@ add_library(doodlebold_core STATIC
   core/effects/EffectSettings.cpp core/effects/EffectSettings.h
   core/effects/PluginFilter.cpp core/effects/PluginFilter.h
   core/io/DoodleFormat.cpp core/io/DoodleFormat.h
+  core/io/ReplacingFile.cpp core/io/ReplacingFile.h
   core/io/SplitTileCodec.cpp core/io/SplitTileCodec.h
   core/io/ByteIO.h
   core/io/DocumentFormat.h core/io/FileLimits.cpp core/io/FileLimits.h

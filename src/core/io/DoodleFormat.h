@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 
 #include <array>
+#include <functional>
 #include <cstdint>
 #include <cstring>
 
@@ -76,6 +77,10 @@ public:
     static void readFramesWaitingIn(const QString& path);
     // Save and Save As of a canvas: written as write() writes it, committed, then every frame written has the new file as its
     // copy, and the store keeps only the frames changed since. Not for exports or recovery copies, whose files don't last.
+    // Like recovery copies it is written to a temporary file beside `path` (io::ReplacingFile), read back whole through the reader
+    // and compared with what was written (every layer, mask, text, the selection, every frame, sound and the manifest), and only
+    // then put in the file's place; if anything differs, or can't be written or read, the old file stays as it was and the error
+    // says what (the painter sees it), and the temporary file is removed.
     // Only what lies on the canvas is written, of every layer (text layers apart), mask and frame (cropToCanvas), with no
     // question asked. The open canvas keeps what it has past the edge, its frames too: a frame cropped in the file doesn't take
     // the file as its copy.
@@ -92,6 +97,14 @@ public:
     // Whether writings pack layer tiles as Split (kSplitTilesVersion), as they do unless told not to: off, a file is written as
     // the builds before kSplitTilesVersion wrote it, which is how tests make an earlier build's files.
     static void setSplitTilesWritten(bool written);
+    // Faults a test puts into Save and recovery copies (saveKeepingFrames, writeRecoveryCopy), to see that a save that goes wrong
+    // keeps the old file whole: `written` is given the temporary file's path once it is written, before it is read back (to damage
+    // it, or to end the process there); `readBack` the canvas read back from it, before it is compared. None in the program.
+    struct SaveFaults {
+        std::function<void(const QString& temporaryPath)> written;
+        std::function<void(DocumentContent& readBack)> readBack;
+    };
+    static void setSaveFaultsForTests(SaveFaults faults);
 
     QString id() const override { return QStringLiteral("doodle"); }
     QString name() const override { return QCoreApplication::translate("DoodleFormat", "Doodlebold canvas"); }
