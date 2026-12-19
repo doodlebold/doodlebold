@@ -508,6 +508,11 @@ QByteArray sameAsBlob(const WrittenTiles::Blob& target) {
     return w.take();
 }
 
+// Whether a repeat of the tile written as `first` points there (Codec::SameAs) rather than being written whole again.
+bool sharesWell(const WrittenTiles::Blob& first) {
+    return qsizetype(first.length) - kSameAsBytes >= kLeastSharedSaving;
+}
+
 // A layer's LAYR payload. With `shared` (an animation's, kSharedTilesVersion), a tile whose pixels the file has written before
 // points there instead; `payloadAt` is where the payload goes in the file.
 QByteArray layerPayload(const LayerNode& layer, TilePacking& packing, WrittenTiles* shared = nullptr, qint64 payloadAt = 0) {
@@ -525,10 +530,19 @@ QByteArray layerPayload(const LayerNode& layer, TilePacking& packing, WrittenTil
         for (std::size_t i = 0; i < tiles.size(); ++i)
             whole[i] = !shared->bySum.contains(sums[i]) && here.insert(sums[i]).second;
     }
+    // Which are packed: those written whole, and the repeats that may be written whole again (a short first blob, below), packed
+    // here with the rest rather than one by one as they are written. A repeat of a tile earlier in this layer is packed too, its
+    // first's length unknown yet.
+    std::vector<char> packed(whole);
+    for (std::size_t i = 0; i < tiles.size(); ++i)
+        if (!whole[i]) {
+            const auto first = shared->bySum.find(sums[i]);
+            packed[i] = first == shared->bySum.end() || !sharesWell(first->second);
+        }
     std::vector<QByteArray> blobs(tiles.size());
     // A recovery copy is written while the painter goes on painting: it leaves a stroke the cores.
     parallelForGivingWay(static_cast<int>(tiles.size()), [&](int i) {
-        if (whole[std::size_t(i)])
+        if (packed[std::size_t(i)])
             blobs[static_cast<std::size_t>(i)] = tileBlob(*tiles[static_cast<std::size_t>(i)].tile, packing);
     });
     ByteWriter w(ByteOrder::Little);
@@ -539,12 +553,10 @@ QByteArray layerPayload(const LayerNode& layer, TilePacking& packing, WrittenTil
         w.i32(tiles[i].ty);
         if (!whole[i]) {
             const WrittenTiles::Blob& first = shared->bySum.at(sums[i]);
-            if (qsizetype(first.length) - kSameAsBytes >= kLeastSharedSaving) {
+            if (sharesWell(first)) {
                 blobs[i] = sameAsBlob(first);
                 shared->used = true;
-            } else {
-                blobs[i] = tileBlob(*tiles[i].tile, packing);  // small (a fill): written whole again
-            }
+            }  // else small (a fill): written whole again, packed above
         }
         w.u32(static_cast<std::uint32_t>(blobs[i].size()));
         if (shared && whole[i])
