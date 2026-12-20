@@ -27,6 +27,13 @@ QString mediaUrl(const QString& localFile) {
     return QStringLiteral("file:") + QDir::toNativeSeparators(QFileInfo(localFile).absoluteFilePath());
 }
 
+QStringList inputArguments(const QString& url, const char* formats) {
+    QStringList args = {QStringLiteral("-protocol_whitelist"), QLatin1String(ffmpeg_input::kProtocols)};
+    if (formats)
+        args << QStringLiteral("-format_whitelist") << QLatin1String(formats);
+    return args << QStringLiteral("-i") << url;
+}
+
 QString FfmpegLocator::defaultToolsFolder() {
     return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("ffmpeg"));
 }

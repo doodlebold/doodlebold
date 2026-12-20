@@ -75,6 +75,7 @@ add_executable(doodlebold_unit_tests
   unit/test_frame_layers.cpp
   unit/test_frame_store.cpp
   unit/test_animation_video.cpp
+  unit/test_sound_mix.cpp
   unit/test_animation_gif.cpp
   unit/test_image_formats.cpp
   unit/test_layer_commands.cpp
