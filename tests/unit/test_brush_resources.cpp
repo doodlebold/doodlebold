@@ -419,3 +419,35 @@ TEST(BrushResources, BrushPicturesTakeTheBudget) {
     lib.reload();
     EXPECT_TRUE(lib.ofKind(ResourceKind::Texture).empty()) << "the brushes folder's picture is refused too";
 }
+
+// Brush pictures are read up to kLargestPictureSide a side, checked on the size their file claims before they are decoded: imported, and
+// found in the brushes folder at start. One pixel more either way is refused, though it would decode.
+TEST(BrushResources, PicturesUpTo8192ASide) {
+    constexpr int kLargest = BrushResourceLibrary::kLargestPictureSide;
+    static_assert(kLargest == 8192);
+    constexpr int kThin = 8;  // the other side, so each file is small and the imported picture keeps a row after scaling
+    QTemporaryDir dir;
+    const QString brushes = dir.filePath(QStringLiteral("brushes"));
+    BrushResourceLibrary lib(brushes, BrushResourceLibrary::BuiltIns::Left);
+    const QString folder = QDir(brushes).filePath(resourceFolder(ResourceKind::Texture));
+    ASSERT_TRUE(QDir().mkpath(folder));
+    const std::vector<std::pair<QString, QSize>> pictures = {
+        {QStringLiteral("wide"), QSize(kLargest, kThin)},
+        {QStringLiteral("tall"), QSize(kThin, kLargest)},
+        {QStringLiteral("too wide"), QSize(kLargest + 1, kThin)},
+        {QStringLiteral("too tall"), QSize(kThin, kLargest + 1)},
+    };
+    for (const auto& [name, size] : pictures) {
+        SCOPED_TRACE(name.toStdString());
+        const QString path = dir.filePath(name + QStringLiteral(".png"));
+        ASSERT_TRUE(saveBlankPng(path, size));
+        ASSERT_TRUE(saveBlankPng(QDir(folder).filePath(name + QStringLiteral(".png")), size));
+        const auto imported = lib.importImage(ResourceKind::BlotMap, path);
+        const bool fits = size.width() <= kLargest && size.height() <= kLargest;
+        EXPECT_EQ(imported.ok(), fits);
+        if (!fits)
+            EXPECT_EQ(imported.error(), ResourceError::Unreadable);
+    }
+    lib.reload();
+    EXPECT_EQ(namesOf(lib.ofKind(ResourceKind::Texture)), (QStringList{QStringLiteral("tall"), QStringLiteral("wide")}));
+}

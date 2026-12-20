@@ -230,3 +230,25 @@ TEST(BrushPack, PackPicturesTakeTheBudget) {
     EXPECT_EQ(refused.added, 0);
     EXPECT_EQ(refused.unreadable, QStringList{QStringLiteral("shapes/blank.png")});
 }
+
+// A pack's pictures are read up to kLargestPictureSide a side, checked on the size their file claims before they are decoded. One pixel
+// more either way is refused, though it would decode.
+TEST(BrushPack, PackPicturesUpTo8192ASide) {
+    constexpr int kLargest = BrushResourceLibrary::kLargestPictureSide;
+    static_assert(kLargest == 8192);
+    constexpr int kThin = 8;  // the other side, so each file is small and the installed picture keeps a row after scaling
+    QTemporaryDir packDir, libraryDir;
+    ASSERT_TRUE(QDir(packDir.path()).mkpath(QStringLiteral("shapes")));
+    ASSERT_TRUE(saveBlankPng(packDir.filePath(QStringLiteral("shapes/wide.png")), QSize(kLargest, kThin)));
+    ASSERT_TRUE(saveBlankPng(packDir.filePath(QStringLiteral("shapes/tall.png")), QSize(kThin, kLargest)));
+    ASSERT_TRUE(saveBlankPng(packDir.filePath(QStringLiteral("shapes/too wide.png")), QSize(kLargest + 1, kThin)));
+    ASSERT_TRUE(saveBlankPng(packDir.filePath(QStringLiteral("shapes/too tall.png")), QSize(kThin, kLargest + 1)));
+    const BrushPack pack = readBrushPack(packDir.path());
+    ASSERT_EQ(pack.folders.size(), 1u);
+    BrushResourceLibrary library(libraryDir.path(), BrushResourceLibrary::BuiltIns::Left);
+    const PackInstall installed = installBrushPack(library, pack, {PackUse::Shape});
+    EXPECT_EQ(installed.added, 2);
+    EXPECT_NE(library.form(QStringLiteral("wide")), nullptr);
+    EXPECT_NE(library.form(QStringLiteral("tall")), nullptr);
+    EXPECT_EQ(installed.unreadable, (QStringList{QStringLiteral("shapes/too tall.png"), QStringLiteral("shapes/too wide.png")}));
+}

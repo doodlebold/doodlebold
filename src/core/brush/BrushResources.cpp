@@ -149,10 +149,6 @@ QString BrushResourceLibrary::defaultFolder() {
 
 namespace {
 
-// The largest brush picture decoded, in pixels: one as large as the largest canvas. Its size is read from the file first, so a small
-// file can't make an import or a start decode gigabytes (an import keeps at most kMaxImportSide a side of it in any case).
-constexpr std::int64_t kLargestPicturePixels = file_limits::kMaxLayerPixels;
-
 // A brush picture file in an allowed format, in colour; null if it isn't one or can't be read.
 QImage readBrushPictureFile(const QString& path, BrushPictureSize size) {
     QFile file(path);
@@ -169,7 +165,8 @@ QImage readBrushPictureFile(const QString& path, BrushPictureSize size) {
 
 QImage readBrushPicture(QImageReader& reader, BrushPictureSize size) {
     const QSize claimed = reader.size();
-    if (!claimed.isValid() || claimed.isEmpty() || std::int64_t(claimed.width()) * claimed.height() > kLargestPicturePixels)
+    const int largest = BrushResourceLibrary::kLargestPictureSide;
+    if (!claimed.isValid() || claimed.isEmpty() || claimed.width() > largest || claimed.height() > largest)
         return {};
     file_limits::DecodeBudget budget;
     if (!budget.take(io::decodedPictureBytes(claimed, reader)))

@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QGuiApplication>
+#include <QImage>
 #include <QImageReader>
 #include <QSize>
 #include <QStandardPaths>
@@ -110,6 +111,13 @@ inline QByteArray pngClaiming(QSize size) {
     pngChunk(out, "IDAT", packed);
     pngChunk(out, "IEND", {});
     return out.take();
+}
+
+// A white PNG of `size` saved at `path`: small on disk whatever its size, as it deflates to almost nothing.
+inline bool saveBlankPng(const QString& path, QSize size) {
+    QImage blank(size, QImage::Format_RGB32);
+    blank.fill(Qt::white);
+    return blank.save(path, "PNG");
 }
 
 // Sets the decode budget for as long as it lives.
