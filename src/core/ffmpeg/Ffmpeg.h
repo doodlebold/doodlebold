@@ -41,9 +41,12 @@ inline constexpr char kProtocols[] = "file,pipe";
 // ones (MPEG transport and program streams, FLV, WMV's ASF, Ogg). Playlists, lists and image sequences are left out: they open
 // other files.
 inline constexpr char kVideoFormats[] = "mov,matroska,avi,gif,mpegts,mpeg,flv,asf,ogg";
-// The demuxers a sound is read with (Add Sound, a sound clip, a timelapse's sound): the types Add Sound's file dialog lists. WAV;
-// MP3; Ogg, which holds Vorbis and Opus; FLAC; M4A, which is mov; raw AAC.
-inline constexpr char kSoundFormats[] = "wav,mp3,ogg,flac,mov,aac";
+// The demuxers a sound is read with (Add Sound, a sound clip, a timelapse's sound): the types Add Sound's file dialog lists (WAV;
+// MP3; Ogg, which holds Vorbis and Opus; FLAC; M4A, which is mov; raw AAC), the other single-file sound types (Wave64, AIFF, CAF,
+// WavPack), and the video containers (Matroska, AVI, WMV's ASF, MPEG streams, FLV), whose sound "All files" may have added to a
+// clip before this list. Each was checked to decode from a file with no suffix. Playlists and lists are left out: they open
+// other files.
+inline constexpr char kSoundFormats[] = "wav,mp3,ogg,flac,mov,aac,w64,aiff,caf,wv,matroska,avi,asf,mpegts,mpeg,flv";
 }
 // FFmpeg's arguments for one input, "-i" last: read through ffmpeg_input::kProtocols only and, when `formats` is given, only
 // by those demuxers. `url` is mediaUrl's or a pipe's ("pipe:0"); the input's own options (-f, -ss) go before these.

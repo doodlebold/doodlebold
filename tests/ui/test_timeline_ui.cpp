@@ -1966,29 +1966,142 @@ TEST_F(TimelineUiTest, WheelScrollsTheTracks) {
     EXPECT_GT(along->value(), 2 * QApplication::wheelScrollLines());
 }
 
+// Stands in for the system's sound output: keeps what it is given to play, and opens no sound device.
+struct FakeSoundOutputs {
+    struct Output : SoundOutput {
+        FakeSoundOutputs* outputs;
+        explicit Output(FakeSoundOutputs* o) : outputs(o) {}
+        void start(QIODevice* mix) override { outputs->playing = mix; }
+        void stop() override { outputs->playing = nullptr; }
+    };
+    QIODevice* playing = nullptr;
+    SoundPlayback::OutputMaker maker() {
+        return [this] { return std::make_unique<Output>(this); };
+    }
+};
+
 // Feedback: "on first play, the player freezes and audio crackles. Subsequent plays are fine."
-// The first player started Qt Multimedia at Play (half a second to a second); now the clips are ready before.
+// The first player started Qt Multimedia at Play (half a second to a second); now the clips are decoded and the output opened
+// before. The clip plays from the samples the external FFmpeg decoded.
 TEST_F(TimelineUiTest, TheSoundIsReadyBeforeTheFirstPlay) {
-    if (!SoundPlayback::isAvailable())
-        GTEST_SKIP() << "built without Qt Multimedia";
+    if (!test::systemFfmpeg())
+        GTEST_SKIP() << "no FFmpeg on this machine";
     ControllerRig rig;
+    FakeSoundOutputs outputs;
+    rig.controller.soundPlayback().setOutputMaker(outputs.maker());
     ASSERT_TRUE(rig.doc.newFrame());
-    ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), QByteArray("RIFF"), 1.0));
+    ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), halfLoudWav(1.0), 1.0));
     settle();
+    rig.controller.waitForPeaks();
+    const SoundClip clip = rig.doc.animation().sounds.front();
+    ASSERT_TRUE(rig.controller.soundPeaks(clip)) << "decoded before Play";
     const SoundPlayback& sound = rig.controller.soundPlayback();
-    EXPECT_EQ(sound.playersMade(), 1);
-    EXPECT_EQ(qgetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES"), QByteArray(","));
+    EXPECT_EQ(sound.outputsMade(), 1);
+    if (SoundPlayback::isAvailable())
+        EXPECT_EQ(qgetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES"), QByteArray(","));
     rig.controller.togglePlay();
     ASSERT_TRUE(rig.controller.isPlaying());
     EXPECT_EQ(rig.controller.playingSounds().size(), 1u);
-    EXPECT_EQ(sound.playersMade(), 1);  // Play opened nothing
+    EXPECT_EQ(sound.outputsMade(), 1);  // Play opened nothing
+    ASSERT_TRUE(outputs.playing);
+    // The clip's first half is silent, its second loud: the mix gives the same, from its start.
+    constexpr int kFrameBytes = DecodedSound::kChannels * 2;
+    const auto loudest = [&](double seconds) {
+        const QByteArray mixed = outputs.playing->read(qint64(seconds * DecodedSound::kRate) * kFrameBytes);
+        const auto* samples = reinterpret_cast<const qint16*>(mixed.constData());
+        int most = 0;
+        for (qsizetype i = 0; i < mixed.size() / 2; ++i)
+            most = std::max(most, std::abs(int(samples[i])));
+        return most;
+    };
+    constexpr int kQuiet = 100;    // of 32767
+    constexpr int kLoud = 15000;   // the mono clip's 30000, made stereo by FFmpeg at -3 dB a side: 21213
+    EXPECT_LT(loudest(0.45), kQuiet);
+    (void)loudest(0.1);  // on through its middle
+    EXPECT_GT(loudest(0.3), kLoud);
     rig.controller.stop();
+    EXPECT_FALSE(outputs.playing);
     rig.controller.togglePlay();
     rig.controller.stop();
-    EXPECT_EQ(sound.playersMade(), 1);
-    ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/b.wav"), QByteArray("RIFF2"), 1.0));
+    EXPECT_EQ(sound.outputsMade(), 1);
+    ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/b.wav"), halfLoudWav(0.5), 0.5));
     settle();
-    EXPECT_EQ(sound.playersMade(), 2);
+    EXPECT_EQ(sound.outputsMade(), 1) << "one output plays every clip";
+}
+
+// Owner, 2026-12-20: without the external FFmpeg a clip neither plays nor shows a waveform, and nothing of it is decoded inside
+// Doodlebold. As a file with clips opened on a machine without FFmpeg: the clip shows on its track without a waveform, Play plays
+// the animation silently, no dialog asks for FFmpeg, and no sound output is opened (Qt Multimedia is never started).
+TEST_F(TimelineUiTest, NoFfmpegMeansSilentClips) {
+    int asked = 0;   // FFmpeg looked for
+    int prompts = 0; // of those, with its dialog
+    TimelinePanel panel;
+    panel.resize(test::px(900), test::px(360));
+    ScriptedAnimation controller{&panel,
+                                 [&](bool ask) {
+                                     ++asked;
+                                     prompts += ask ? 1 : 0;
+                                     return std::optional<FfmpegTools>();
+                                 },
+                                 nullptr};
+    FakeSoundOutputs outputs;
+    controller.soundPlayback().setOutputMaker(outputs.maker());
+    Document doc{QSize(64, 48), Qt::white};
+    controller.setDocument(&doc);
+    controller.setTimelineShown(true);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(controller.addSoundFile(QStringLiteral("/sounds/a.wav"), halfLoudWav(1.0), 1.0));
+    panel.show();
+    settle();
+    controller.waitForPeaks();
+    const SoundClip clip = doc.animation().sounds.front();
+    EXPECT_FALSE(controller.soundPeaks(clip)) << "no waveform";
+    EXPECT_FALSE(panel.strip()->soundRect(clip.id).isEmpty()) << "the clip still shows";
+    (void)panel.strip()->grab();
+    controller.togglePlay();
+    ASSERT_TRUE(controller.isPlaying()) << "the animation plays";
+    EXPECT_EQ(controller.playingSounds().size(), 1u);
+    settle();
+    controller.stop();
+    EXPECT_GT(asked, 0);
+    EXPECT_EQ(prompts, 0) << "nothing asks for FFmpeg";
+    EXPECT_EQ(controller.soundPlayback().outputsMade(), 0) << "no sound output opened";
+    EXPECT_FALSE(outputs.playing);
+}
+
+// A clip still decoding at Play comes in once decoded, where the animation is by then, not from the clip's start.
+TEST_F(TimelineUiTest, ALateSoundKeepsItsPlace) {
+    // A second whose frame f holds f / kStep on both sides, so a sample says when in the clip it is from.
+    constexpr int kStep = 10;
+    QByteArray samples;
+    for (int f = 0; f < DecodedSound::kRate; ++f)
+        for (int c = 0; c < DecodedSound::kChannels; ++c) {
+            const auto v = static_cast<qint16>(f / kStep);
+            samples.append(reinterpret_cast<const char*>(&v), sizeof v);
+        }
+    const auto decoded = DecodedSound::fromSamples(samples);
+    bool ready = false;
+    SoundPlayback playback([&](const SoundClip&) { return ready ? decoded : nullptr; });
+    FakeSoundOutputs outputs;
+    playback.setOutputMaker(outputs.maker());
+    SoundClip clip;
+    clip.id = 1;
+    clip.data = std::make_shared<const QByteArray>("decoding");
+    clip.seconds = 1.0;
+    playback.play({clip}, {1.0}, 12.0, 0);
+    EXPECT_FALSE(outputs.playing) << "nothing to play yet";
+    constexpr int kDecodingMs = 200;
+    QElapsedTimer waited;
+    waited.start();
+    QThread::msleep(kDecodingMs);
+    ready = true;
+    playback.soundsReady();
+    ASSERT_TRUE(outputs.playing);
+    qint16 first[DecodedSound::kChannels] = {};
+    ASSERT_EQ(outputs.playing->read(reinterpret_cast<char*>(first), sizeof first), qint64(sizeof first));
+    const double into = double(first[0]) * kStep / DecodedSound::kRate;  // s into the clip
+    EXPECT_GE(into, kDecodingMs / 1000.0 - 0.01);
+    EXPECT_LE(into, double(waited.elapsed()) / 1000.0 + 0.01);
 }
 
 // Feedback: "When using the timeline and switching frames, doodlebold should remember what layer i was using when i switch

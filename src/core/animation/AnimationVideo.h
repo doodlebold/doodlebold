@@ -5,12 +5,16 @@
 #include "core/ffmpeg/FrameEncoder.h"
 #include "core/util/Result.h"
 
+#include <QFile>
 #include <QImage>
 #include <QSize>
 #include <QString>
+#include <QTemporaryDir>
 
 #include <functional>
 #include <list>
+#include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -99,10 +103,41 @@ struct SoundPeaks {
     // The loudest of the peaks from `from` to `to` seconds into the file (at least the one at `from`); 0 past the end.
     quint8 loudest(double from, double to) const;
 };
-// From 16-bit mono samples at `rate` Hz.
+// From 16-bit mono samples at `rate` Hz (interleaved channels count as a rate that many times higher).
 SoundPeaks peaksOf(const QByteArray& samples, int rate);
-// Decodes a sound clip's file with FFmpeg and measures it. `name` gives the file's type by its suffix.
-Result<SoundPeaks, QString> readSoundPeaks(const FfmpegTools& tools, const QByteArray& data, const QString& name);
+
+// A sound clip decoded once by the external FFmpeg, for its waveform and for playing it: 16-bit samples at kRate, kChannels
+// interleaved. Nothing of a clip is demuxed or decoded inside Doodlebold. A decoded clip is kept in a file of its own in an
+// owner-only temporary folder, mapped rather than read, so a long clip takes no heap.
+class DecodedSound {
+public:
+    static constexpr int kRate = 48000;  // Hz: as extractVideoSound and Export Video's mix
+    static constexpr int kChannels = 2;
+    // s: the most of a clip decoded. A clip's length is its file's claim and a small file can decode to hours of samples; an hour
+    // is 660 MiB of them, longer than any clip an animation plays.
+    static constexpr double kLongestSeconds = 60.0 * 60.0;
+
+    // The clip's bytes decoded as a sound (ffmpeg_input::kSoundFormats, the type found from the bytes, never from a name), its
+    // first `seconds` (at most kLongestSeconds; that for a length that isn't a positive number, which a file may hold). Blocking:
+    // run it on a worker thread.
+    static Result<std::shared_ptr<const DecodedSound>, QString> decode(const FfmpegTools& tools, const QByteArray& data, double seconds);
+    // Samples already in this format, held in memory: a test's.
+    static std::shared_ptr<const DecodedSound> fromSamples(const QByteArray& samples);
+
+    std::span<const qint16> samples() const { return m_samples; }
+    qsizetype frames() const { return qsizetype(m_samples.size()) / kChannels; }
+    const SoundPeaks& peaks() const { return m_peaks; }
+
+private:
+    DecodedSound() = default;
+    void take(const uchar* bytes, qint64 size);
+
+    std::unique_ptr<QTemporaryDir> m_dir;  // the decoded file's; outlives m_file
+    std::unique_ptr<QFile> m_file;         // mapped while it lives
+    QByteArray m_held;                     // fromSamples's
+    std::span<const qint16> m_samples;
+    SoundPeaks m_peaks;
+};
 
 // Export Video: every frame of the animation, each held for its beats, at the animation's rate; the sound clips mixed in at
 // their places. `soundFolder` is where the clips' files are written for FFmpeg to read.

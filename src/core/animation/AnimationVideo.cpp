@@ -439,28 +439,50 @@ SoundPeaks peaksOf(const QByteArray& samples, int rate) {
     return out;
 }
 
-Result<SoundPeaks, QString> readSoundPeaks(const FfmpegTools& tools, const QByteArray& data, const QString& name) {
-    using R = Result<SoundPeaks, QString>;
-    constexpr int kRate = 8000;
-    QTemporaryDir dir;
-    const QString suffix = QFileInfo(name).suffix();
-    const QString in = dir.filePath(QStringLiteral("sound.") + (suffix.isEmpty() ? QStringLiteral("wav") : suffix));
-    const QString raw = dir.filePath(QStringLiteral("sound.raw"));
+Result<std::shared_ptr<const DecodedSound>, QString> DecodedSound::decode(const FfmpegTools& tools, const QByteArray& data,
+                                                                          double seconds) {
+    using R = Result<std::shared_ptr<const DecodedSound>, QString>;
+    std::shared_ptr<DecodedSound> sound(new DecodedSound);
+    sound->m_dir = std::make_unique<QTemporaryDir>();
+    const QString in = sound->m_dir->filePath(QStringLiteral("clip"));  // no suffix: FFmpeg finds the type among the sounds
+    const QString raw = sound->m_dir->filePath(QStringLiteral("clip.pcm"));
     QFile f(in);
-    if (!dir.isValid() || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size())
+    if (!sound->m_dir->isValid() || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size())
         return R::failure(tr("No temporary folder for the sound."));
     f.close();
-    const ProcessOutput out =
-        runProcess(tools.ffmpeg,
-                   QStringList{QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y")} +
-                       inputArguments(mediaUrl(in), ffmpeg_input::kSoundFormats) +
-                       QStringList{QStringLiteral("-vn"), QStringLiteral("-ac"), QStringLiteral("1"), QStringLiteral("-ar"),
-                                   QString::number(kRate), QStringLiteral("-f"), QStringLiteral("s16le"), mediaUrl(raw)},
-                   kExtractTimeoutMs);
-    QFile samples(raw);
-    if (!out.succeeded() || !samples.open(QIODevice::ReadOnly))
+    const double length = std::isfinite(seconds) && seconds > 0.0 ? std::min(seconds, kLongestSeconds) : kLongestSeconds;
+    const ProcessOutput out = runProcess(
+        tools.ffmpeg,
+        QStringList{QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y")} +
+            inputArguments(mediaUrl(in), ffmpeg_input::kSoundFormats) +
+            QStringList{QStringLiteral("-vn"), QStringLiteral("-t"), number(length), QStringLiteral("-ac"), QString::number(kChannels),
+                        QStringLiteral("-ar"), QString::number(kRate), QStringLiteral("-f"), QStringLiteral("s16le"), mediaUrl(raw)},
+        kExtractTimeoutMs);
+    QFile::remove(in);
+    sound->m_file = std::make_unique<QFile>(raw);
+    if (!out.succeeded() || !sound->m_file->open(QIODevice::ReadOnly))
         return R::failure(tr("The sound could not be read."));
-    return peaksOf(samples.readAll(), kRate);
+    const qint64 size = sound->m_file->size();
+    const uchar* bytes = size > 0 ? sound->m_file->map(0, size) : nullptr;
+    if (size > 0 && !bytes)
+        return R::failure(tr("The sound could not be read."));
+    sound->take(bytes, size);
+    return std::shared_ptr<const DecodedSound>(std::move(sound));
+}
+
+std::shared_ptr<const DecodedSound> DecodedSound::fromSamples(const QByteArray& samples) {
+    std::shared_ptr<DecodedSound> sound(new DecodedSound);
+    sound->m_held = samples;
+    sound->take(reinterpret_cast<const uchar*>(sound->m_held.constData()), sound->m_held.size());
+    return sound;
+}
+
+// Whole frames only: a stray byte or sample at the end is left out.
+void DecodedSound::take(const uchar* bytes, qint64 size) {
+    constexpr qint64 kFrameBytes = qint64(sizeof(qint16)) * kChannels;
+    const qint64 frames = bytes ? size / kFrameBytes : 0;
+    m_samples = std::span<const qint16>(reinterpret_cast<const qint16*>(bytes), std::size_t(frames * kChannels));
+    m_peaks = peaksOf(QByteArray::fromRawData(reinterpret_cast<const char*>(bytes), frames * kFrameBytes), kRate * kChannels);
 }
 
 FrameRate frameRateOf(double fps) {
@@ -515,9 +537,8 @@ AudioPlan soundClipsPlan(const std::vector<SoundClip>& clips, const std::vector<
         const double start = clip.startBeat / fps;
         if (!clip.data || clip.data->isEmpty() || clip.muted || start >= seconds)
             continue;
-        const QString suffix = QFileInfo(clip.name).suffix();
-        const QString path =
-            QDir(folder).filePath(QStringLiteral("clip%1.%2").arg(clip.id).arg(suffix.isEmpty() ? QStringLiteral("wav") : suffix));
+        // No suffix from the clip's name: FFmpeg finds the type among the sounds (ffmpeg_input::kSoundFormats).
+        const QString path = QDir(folder).filePath(QStringLiteral("clip%1").arg(clip.id));
         QFile f(path);
         if (!f.open(QIODevice::WriteOnly) || f.write(*clip.data) != clip.data->size())
             continue;

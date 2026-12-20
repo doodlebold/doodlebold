@@ -355,7 +355,7 @@ TEST(FfmpegInput, EveryInputReadsLocalFilesOnly) {
     (void)VideoFrames(v, QSize(64, 48), dir.filePath(QStringLiteral("cache"))).extract(tools, {});
     (void)estimateFrameCosts(tools, v, QSize(64, 48), {100});
     (void)extractVideoSound(tools, v);
-    (void)readSoundPeaks(tools, QByteArray("RIFF"), QStringLiteral("a.wav"));
+    (void)DecodedSound::decode(tools, QByteArray("RIFF"), 1.0);
     const QSize size(64, 48);
     const auto picture = [size](int) {
         QImage white(size, QImage::Format_RGBA8888_Premultiplied);
@@ -385,7 +385,7 @@ TEST(FfmpegInput, EveryInputReadsLocalFilesOnly) {
             }
         }
     }
-    // The probes 2, the pictures 1, the estimate's 3 samples, the sound 1, the waveform 1, the export 2 (frames and sound), the
+    // The probes 2, the pictures 1, the estimate's 3 samples, the sound 1, a clip's decoding 1, the export 2 (frames and sound), the
     // GIF's palette 1 and the GIF 2 (its pictures and the palette).
     EXPECT_EQ(inputs, 2 + 1 + 3 + 1 + 1 + 2 + 1 + 2);
 }
