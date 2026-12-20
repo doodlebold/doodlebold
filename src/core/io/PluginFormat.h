@@ -7,19 +7,20 @@
 
 #include <memory>
 
-class QLibrary;
-
 namespace doodlebold {
 
 // A file format from a plugin (plugins/include/doodlebold/format_plugin.h): the plugin's C functions, behind the same interface
-// as the built-in formats. It keeps its plugin's helper (or, in tests, its library) while it lives.
+// as the built-in formats. It keeps its plugin's helper while it lives.
 class PluginFormat : public DocumentFormat {
 public:
-    // `extensions`: the plugin's, less any a built-in format already has (PluginLoader decides).
-    PluginFormat(std::shared_ptr<QLibrary> library, const doodlebold_format& format, QStringList extensions);
-    // A format of a plugin that runs in its own process (io::PluginHost): the one Doodlebold loads plugins as. The constructor above,
-    // with the functions in this process, is for tests.
+    // A format of a plugin that runs in its own process (io::PluginHost): the only way Doodlebold loads plugins. `extensions`: the
+    // plugin's, less any a built-in format already has (PluginLoader decides).
     PluginFormat(std::shared_ptr<io::PluginHost> host, std::uint32_t index, const io::PluginHost::Format& format, QStringList extensions);
+
+    // For tests only: a format whose read() and write() are `format`'s functions, called in this process, so a test can reach
+    // PluginFormat's own checks with nothing in front of them. It takes no library and loads nothing: the program loads every plugin
+    // through io::PluginHost, and never runs a plugin's code inside Doodlebold. Its extensions are `format`'s.
+    static PluginFormat fromFunctionsForTests(const doodlebold_format& format);
 
     QString id() const override { return m_id; }
     QString name() const override { return m_name; }
@@ -34,7 +35,8 @@ public:
     FileResult<> write(const DocumentContent& content, QIODevice& device, const ExportOptions& options) const override;
 
 private:
-    std::shared_ptr<QLibrary> m_library;
+    explicit PluginFormat(const doodlebold_format& format);
+
     std::shared_ptr<io::PluginHost> m_host;
     std::uint32_t m_index = 0;  // the format's number in its plugin
     bool m_reads = false, m_writes = false, m_recognizes = false;

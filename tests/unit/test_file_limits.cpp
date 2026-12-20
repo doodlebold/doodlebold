@@ -243,7 +243,7 @@ PluginFormat pluginReadingWith(int (*read)(const doodlebold_read_host*)) {
     f.name = "Limits test";
     f.extensions = "limitstest";
     f.read = read;
-    return PluginFormat(nullptr, f, {QStringLiteral("limitstest")});
+    return PluginFormat::fromFunctionsForTests(f);
 }
 
 }
