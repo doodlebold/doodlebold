@@ -471,7 +471,6 @@ QString recoveryFolderClamped(const QString& folder) {
 
 }
 
-// The owner's decision: the start deletes the undo runs a crash left, so recovery copies are never kept among them.
 TEST(RecoveryFolder, UndoFolderGivesDefault) {
     QStandardPaths::setTestModeEnabled(true);
     const QString undo = AppOptions::undoFolder();
