@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <optional>
 #include <tuple>
 
@@ -548,4 +549,67 @@ TEST(PluginLoader, TextLayerSavesAsPixelLayer) {
     EXPECT_FALSE(back.text);
     EXPECT_EQ(back.props.name, QStringLiteral("Words"));
     EXPECT_EQ(back.props.opacity, 70);
+}
+
+namespace {
+
+// A .layerdump file (tests/plugins/layer_dump.c) of one fully transparent layer over all of a `side` × `side` canvas of `ppi`: its
+// plane is side² × 8 bytes as it crosses from the helper, though its layer keeps no tiles.
+QByteArray transparentLayerDump(std::int32_t side, double ppi = 0.0) {
+    QByteArray b("LAYRDUMP");
+    const auto putI32 = [&b](std::int32_t v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); };
+    putI32(side), putI32(side);
+    b.append(reinterpret_cast<const char*>(&ppi), sizeof ppi);
+    b.append(4, char(-1));  // a white background
+    putI32(1);
+    const std::int32_t numbers[16] = {DOODLEBOLD_LAYER_PIXELS, -1, 100, 1, 0, 0, 0, side, side, 0, 0, 0, 0, 0, 0, 0};
+    for (const std::int32_t n : numbers)
+        putI32(n);
+    putI32(0), putI32(0);  // no name, no blend key
+    b.append(QByteArray(qsizetype(side) * side * 4 * qsizetype(sizeof(std::uint16_t)), '\0'));
+    return b;
+}
+
+}
+
+// The pixels a helper sends are held to the read's decode budget before the program makes room for them: a helper may say a layer
+// is any size. A transparent layer keeps no tiles, so only the plane itself counts against the budget here.
+TEST(PluginLoader, PlaneTakesBudgetFirst) {
+    constexpr std::int32_t kSide = 1024;                  // an 8 MiB plane
+    constexpr std::int64_t kSmallBudget = std::int64_t{1} << 20;  // 1 MiB
+    auto registry = builtInRegistry();
+    io::loadFormatPlugins(*registry, {testPluginFolder("layer_dump")}, allowAll);
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("clear.layerdump"));
+    writeAll(path, transparentLayerDump(kSide));
+    EXPECT_TRUE(io::loadFile(path, *registry).ok()) << "within the machine's budget";
+
+    struct BudgetOf {
+        explicit BudgetOf(std::int64_t bytes) { file_limits::decodeBudgetOverride() = bytes; }
+        ~BudgetOf() { file_limits::decodeBudgetOverride() = 0; }
+    } small(kSmallBudget);
+    const auto loaded = io::loadFile(path, *registry);
+    ASSERT_FALSE(loaded.ok());
+    EXPECT_EQ(loaded.error().kind, FileError::Kind::TooLarge);
+    EXPECT_TRUE(loaded.error().describe().contains(QStringLiteral("(layer 1)"))) << qPrintable(loaded.error().describe());
+}
+
+// A resolution a .doodle file couldn't hold, which a plugin sets, leaves the program's default: the picture can be saved and opened
+// again.
+TEST(PluginLoader, OddResolutionIsDefault) {
+    constexpr std::int32_t kSide = 8;
+    auto registry = builtInRegistry();
+    io::loadFormatPlugins(*registry, {testPluginFolder("layer_dump")}, allowAll);
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("ppi.layerdump"));
+    const auto resolutionOf = [&](double ppi) {
+        writeAll(path, transparentLayerDump(kSide, ppi));
+        const auto loaded = io::loadFile(path, *registry);
+        EXPECT_TRUE(loaded.ok()) << ppi;
+        return loaded.ok() ? loaded.value().content.resolution : 0.0;
+    };
+    for (const double odd : {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN(), 1e300, 100000.5, 0.5, 0.0, -300.0})
+        EXPECT_EQ(resolutionOf(odd), kDefaultResolution) << odd;
+    for (const double fine : {1.0, 300.0, 100000.0})
+        EXPECT_EQ(resolutionOf(fine), fine);
 }

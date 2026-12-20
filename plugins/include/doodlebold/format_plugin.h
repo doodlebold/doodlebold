@@ -155,8 +155,8 @@ typedef struct doodlebold_read_host {
     const uint8_t* data; /* the whole file */
     size_t size;
 
-    /* Call first, once. `background` is RGBA 0 to 255; alpha 0 means a transparent canvas. ppi: pixels per inch, 0 for the
-     * program's default. Returns 0 if the size is refused (too large or not positive): return DOODLEBOLD_ERROR_TOO_LARGE. */
+    /* Call first, once. `background` is RGBA 0 to 255; alpha 0 means a transparent canvas. ppi: pixels per inch, 1 to 100000;
+     * 0 (or any other value) for the program's default. Returns 0 if the size is refused (too large or not positive): return DOODLEBOLD_ERROR_TOO_LARGE. */
     int (*set_canvas)(void* context, int32_t width, int32_t height, double ppi, const uint8_t background[4]);
     /* Adds a layer on top of the others in its folder, copying everything, so `layer` and its pixels can be freed after.
      * Returns the layer's number (0, 1, 2 …), used as `parent` by layers inside a folder, or -1 if refused (a bad parent,

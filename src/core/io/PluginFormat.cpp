@@ -28,6 +28,11 @@ constexpr int kT = Tile::kSize;
 constexpr std::int64_t kMaxPluginFile = std::int64_t{4} << 30;  // 4 GiB: the plugin is given the whole file at once
 constexpr std::int64_t kMaxArea = file_limits::kMaxLayerPixels;
 constexpr std::size_t kSniffBytes = 4096;
+// The resolutions a plugin may set, in pixels per inch: the range a .doodle file holds (its reader refuses others), so a picture a
+// plugin opens can always be saved and opened again. Infinity or 1e300 would otherwise be kept, written where JSON can't hold it,
+// and overflow the dots per metre a picture file stores. Outside it, the program's default stays.
+constexpr double kLeastPpi = 1.0;
+constexpr double kMostPpi = 100000.0;
 static_assert(DOODLEBOLD_MOST_TEXT_SIZE == kMostTextSizePx, "plugins and .doodle files hold text sizes to one limit");
 
 QString tr(const char* text) {
@@ -173,7 +178,7 @@ int setCanvas(void* context, std::int32_t width, std::int32_t height, double ppi
     if (s.canvasSet || width < 1 || height < 1 || beyondCanvasLimit(QSize(width, height)))
         return 0;
     s.out.content.state.layers = LayerStack(QSize(width, height));
-    if (ppi > 0)
+    if (ppi >= kLeastPpi && ppi <= kMostPpi)
         s.out.content.resolution = ppi;
     s.out.content.state.background = CanvasBackground::fromPaper(QColor(background[0], background[1], background[2], background[3]));
     s.canvasSet = true;
@@ -654,7 +659,7 @@ FileResult<LoadedDocument> PluginFormat::read(QIODevice& device) const {
                                     note,
                                     setReadError,
                                     addTextLayer};
-    const int code = m_host ? m_host->read(m_index, &host) : m_format.read(&host);
+    const int code = m_host ? m_host->read(m_index, &host, s.budget) : m_format.read(&host);
     if (!s.beyondLimits.isEmpty())
         return R::failure({FileError::Kind::TooLarge, s.beyondLimits});
     if (code == io::PluginHost::kStopped)
