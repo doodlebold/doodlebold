@@ -11,6 +11,8 @@
 #include <optional>
 #include <vector>
 
+class QImageReader;
+
 namespace doodlebold {
 
 struct BrushSettings;
@@ -177,6 +179,17 @@ private:
 
 // Greyscale as the library stores it: luma, with any transparency laid over white first.
 QImage toGreyscale(const QImage& image);
+
+// How large a brush picture is kept: as its file holds it (the brushes folder, whose pictures an import made), or scaled down to
+// BrushResourceLibrary::kMaxImportSide (an import).
+enum class BrushPictureSize {
+    AsStored,
+    Imported
+};
+
+// A brush picture from `reader` (pointed at its file by io::openAllowedPicture), in colour. Null if it can't be read, or if the size its
+// file claims is past what a brush picture may be or past the decode budget, which is checked before anything is decoded.
+QImage readBrushPicture(QImageReader& reader, BrushPictureSize size);
 
 // The pictures that come with Doodlebold, read once from the program's resources.
 const std::vector<BrushResource>& builtInResources();

@@ -57,10 +57,10 @@ QStringList encoderArguments(const EncodeSettings& s, const AudioPlan& audio, co
                         QStringLiteral("-f"),           QStringLiteral("rawvideo"),
                         QStringLiteral("-pix_fmt"),     QStringLiteral("rgba"),
                         QStringLiteral("-s"),           QStringLiteral("%1x%2").arg(s.size.width()).arg(s.size.height()),
-                        QStringLiteral("-framerate"),   rateText(s.rate),
-                        QStringLiteral("-i"),           QStringLiteral("pipe:0")};
+                        QStringLiteral("-framerate"),   rateText(s.rate)};
+    args << inputArguments(QStringLiteral("pipe:0"));
     for (const QString& input : audio.inputs)
-        args << QStringLiteral("-i") << mediaUrl(input);
+        args << inputArguments(mediaUrl(input), ffmpeg_input::kSoundFormats);
     if (!audio.isEmpty())
         args << QStringLiteral("-filter_complex") << audio.filterGraph;
     args << QStringLiteral("-map") << QStringLiteral("0:v");
@@ -185,8 +185,9 @@ Result<double, QString> probeSoundDuration(const FfmpegTools& tools, const QStri
     using R = Result<double, QString>;
     const ProcessOutput out =
         runProcess(tools.ffprobe,
-                   {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-print_format"), QStringLiteral("json"),
-                    QStringLiteral("-show_streams"), QStringLiteral("-show_format"), mediaUrl(file)},
+                   QStringList{QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-print_format"), QStringLiteral("json"),
+                               QStringLiteral("-show_streams"), QStringLiteral("-show_format")} +
+                       inputArguments(mediaUrl(file), ffmpeg_input::kSoundFormats),
                    FfmpegLocator::kTimeoutMs * 2);
     if (!out.succeeded())
         return R::failure(QCoreApplication::translate("FrameEncoder", "The file could not be read."));
@@ -197,7 +198,7 @@ Result<double, QString> probeSoundDuration(const FfmpegTools& tools, const QStri
     if (!hasSound)
         return R::failure(QCoreApplication::translate("FrameEncoder", "The file has no sound."));
     const double duration = root.value(QStringLiteral("format")).toObject().value(QStringLiteral("duration")).toString().toDouble();
-    if (duration <= 0.0)
+    if (!std::isfinite(duration) || duration <= 0.0)
         return R::failure(QCoreApplication::translate("FrameEncoder", "The sound's length could not be read."));
     return duration;
 }

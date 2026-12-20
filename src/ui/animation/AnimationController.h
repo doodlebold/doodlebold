@@ -82,6 +82,7 @@ public:
     bool isPlaying() const { return m_playTimer.isActive(); }
     const std::vector<int>& playingSounds() const;  // the clips playback is playing
     const SoundPlayback& soundPlayback() const { return *m_sound; }
+    SoundPlayback& soundPlayback() { return *m_sound; }
     bool addSound();
     bool addSoundFile(const QString& file, const QByteArray& bytes, double seconds);
     bool addVideo();
@@ -98,9 +99,9 @@ public:
     bool exportGif();
     void showOnionSettings();
 
-    // A clip's waveform once FFmpeg has measured it (it starts measuring the first time it is asked); nullptr until then.
+    // A clip's waveform once FFmpeg has decoded it (it starts decoding the first time it is asked); nullptr until then.
     const SoundPeaks* soundPeaks(const SoundClip& clip);
-    void waitForPeaks();  // for tests: until every clip asked for is measured
+    void waitForPeaks();  // for tests: until every clip asked for is decoded
 
 signals:
     void message(const QString& text);
@@ -137,6 +138,8 @@ private:
     void playTo(int beat);
     void syncSound();
     void forget(Document* doc);
+    std::shared_ptr<const DecodedSound> decodedSound(const SoundClip& clip);
+    void retryWithFfmpeg();
 
     TimelinePanel* m_panel;
     ToolsSource m_tools;
@@ -153,7 +156,9 @@ private:
 
     std::vector<QMetaObject::Connection> m_docConnections;
     std::set<Document*> m_known;  // documents whose end is watched
-    std::map<std::shared_ptr<const QByteArray>, std::shared_ptr<const SoundPeaks>> m_peaks;  // empty peaks: unreadable
+    // By a clip's bytes; nullptr: decoding, or unreadable.
+    std::map<std::shared_ptr<const QByteArray>, std::shared_ptr<const DecodedSound>> m_sounds;
+    std::set<std::shared_ptr<const QByteArray>> m_withoutFfmpeg;  // of those, the ones asked for while FFmpeg wasn't set up
     std::vector<std::thread> m_measurers;
     int m_measuring = 0;
 };

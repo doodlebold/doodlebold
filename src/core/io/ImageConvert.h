@@ -13,6 +13,8 @@ namespace doodlebold::io {
 
 // Layer pixels (canvas = the picture's size) from a picture, 8 or 16 bits per channel.
 TiledImage layerFromImage(const QImage& picture);
+// The same, taking from `budget` the converted copy it makes and the tiles it keeps first. Nothing if the budget runs out.
+std::optional<TiledImage> layerFromImage(const QImage& picture, file_limits::DecodeBudget& budget);
 
 // Writes the pixels that fall in `part` of the layer into tile (tx, ty), all transparent until then. False if it stays so. Called
 // from several threads at once.
@@ -52,5 +54,7 @@ TiledImage mergedLayer(const DocumentContent& content);
 
 // A new one-layer document holding `picture` (white background, 72 ppi, layer "Layer1").
 DocumentContent contentFromPicture(const QImage& picture);
+// The same, its layer made within `budget` (layerFromImage). Nothing if the budget runs out.
+std::optional<DocumentContent> contentFromPicture(const QImage& picture, file_limits::DecodeBudget& budget);
 
 }

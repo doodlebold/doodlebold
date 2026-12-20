@@ -119,9 +119,11 @@ QString concatList(const GifExportPlan& plan) {
 }
 
 // The concat list as FFmpeg's input. Its "option" lines are refused in the demuxer's safe mode, so it is off: the list is the
-// program's own, naming only the numbered files beside it.
+// program's own, naming only the numbered files beside it. No demuxer list: the pictures it names are read with the PNG ones,
+// which a list would have to name too.
 QStringList listInput(const QString& list) {
-    return {QStringLiteral("-f"), QStringLiteral("concat"), QStringLiteral("-safe"), QStringLiteral("0"), QStringLiteral("-i"), mediaUrl(list)};
+    return QStringList{QStringLiteral("-f"), QStringLiteral("concat"), QStringLiteral("-safe"), QStringLiteral("0")} +
+           inputArguments(mediaUrl(list));
 }
 
 QStringList paletteArguments(const QString& list, const QString& palette, bool transparent) {
@@ -134,7 +136,7 @@ QStringList gifArguments(const QString& list, const QString& palette, const GifE
                          const QString& output) {
     QStringList args = QStringList{QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y")} +
                        listInput(list);
-    args << QStringLiteral("-i") << mediaUrl(palette) << QStringLiteral("-lavfi")
+    args << inputArguments(mediaUrl(palette)) << QStringLiteral("-lavfi")
          << QStringLiteral("[0:v][1:v]paletteuse=dither=%1:alpha_threshold=%2")
                 .arg(settings.dither ? QStringLiteral("sierra2_4a") : QStringLiteral("none"))
                 .arg(kAlphaThreshold);

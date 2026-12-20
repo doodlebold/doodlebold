@@ -14,6 +14,7 @@ namespace doodlebold::io {
 namespace {
 
 constexpr int kT = Tile::kSize;
+constexpr int kBitsPerByte = 8;
 
 bool isDeep(const QImage& img) {
     switch (img.format()) {
@@ -30,6 +31,41 @@ inline Channel premul(int c, int a) {
     return static_cast<Channel>(mulChannel(c, a));
 }
 
+// Writes the pixels of tile (tx, ty) from `src` (RGBA8888, or RGBA64 when `deep`), premultiplied. False if they are all transparent.
+bool fillFromPicture(Tile& tile, int tx, int ty, const QImage& src, bool deep) {
+    const int w = src.width(), h = src.height();
+    bool any = false;
+    for (int y = 0; y < kT && ty * kT + y < h; ++y) {
+        const int sy = ty * kT + y;
+        for (int x = 0; x < kT && tx * kT + x < w; ++x) {
+            const int sx = tx * kT + x;
+            int c[4];
+            if (deep) {
+                const auto* p = reinterpret_cast<const std::uint16_t*>(src.constScanLine(sy)) + sx * 4;
+                for (int i = 0; i < 4; ++i)
+                    c[i] = p[i];
+            } else {
+                const std::uint8_t* p = src.constScanLine(sy) + sx * 4;
+                for (int i = 0; i < 4; ++i)
+                    c[i] = fromUnorm8(p[i]);
+            }
+            if (c[3] == 0)
+                continue;
+            Channel* d = tile.at(x, y);
+            d[0] = premul(c[0], c[3]);
+            d[1] = premul(c[1], c[3]);
+            d[2] = premul(c[2], c[3]);
+            d[3] = static_cast<Channel>(c[3]);
+            any = true;
+        }
+    }
+    return any;
+}
+
+QImage::Format layerSourceFormat(const QImage& picture) {
+    return isDeep(picture) ? QImage::Format_RGBA64 : QImage::Format_RGBA8888;
+}
+
 }
 
 TiledImage layerFromImage(const QImage& picture) {
@@ -37,44 +73,35 @@ TiledImage layerFromImage(const QImage& picture) {
     if (picture.isNull())
         return out;
     const bool deep = isDeep(picture);
-    const QImage src = picture.convertToFormat(deep ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
-    const int w = src.width(), h = src.height();
+    const QImage src = picture.convertToFormat(layerSourceFormat(picture));
     const int count = out.tilesX() * out.tilesY();
     std::vector<std::shared_ptr<Tile>> tiles(static_cast<std::size_t>(count));
     parallelFor(count, [&](int idx) {
         const int tx = idx % out.tilesX(), ty = idx / out.tilesX();
         auto tile = std::make_shared<Tile>();
-        bool any = false;
-        for (int y = 0; y < kT && ty * kT + y < h; ++y) {
-            const int sy = ty * kT + y;
-            for (int x = 0; x < kT && tx * kT + x < w; ++x) {
-                const int sx = tx * kT + x;
-                int c[4];
-                if (deep) {
-                    const auto* p = reinterpret_cast<const std::uint16_t*>(src.constScanLine(sy)) + sx * 4;
-                    for (int i = 0; i < 4; ++i)
-                        c[i] = p[i];
-                } else {
-                    const std::uint8_t* p = src.constScanLine(sy) + sx * 4;
-                    for (int i = 0; i < 4; ++i)
-                        c[i] = fromUnorm8(p[i]);
-                }
-                if (c[3] == 0)
-                    continue;
-                Channel* d = tile->at(x, y);
-                d[0] = premul(c[0], c[3]);
-                d[1] = premul(c[1], c[3]);
-                d[2] = premul(c[2], c[3]);
-                d[3] = static_cast<Channel>(c[3]);
-                any = true;
-            }
-        }
-        if (any)
+        if (fillFromPicture(*tile, tx, ty, src, deep))
             tiles[static_cast<std::size_t>(idx)] = std::move(tile);
     });
     for (int idx = 0; idx < count; ++idx)
         if (tiles[static_cast<std::size_t>(idx)])
             out.setTile(idx % out.tilesX(), idx / out.tilesX(), std::move(tiles[static_cast<std::size_t>(idx)]));
+    return out;
+}
+
+std::optional<TiledImage> layerFromImage(const QImage& picture, file_limits::DecodeBudget& budget) {
+    if (picture.isNull())
+        return TiledImage(picture.size());
+    const bool deep = isDeep(picture);
+    const QImage::Format format = layerSourceFormat(picture);
+    // The converted copy, held while the tiles are made (none when the picture is in that format already, but counted all the same).
+    const std::int64_t converting =
+        std::int64_t(picture.width()) * picture.height() * (QImage::toPixelFormat(format).bitsPerPixel() / kBitsPerByte);
+    if (!budget.take(converting))
+        return std::nullopt;
+    const QImage src = picture.convertToFormat(format);
+    const auto fill = [&](Tile& tile, int tx, int ty, const QRect&) { return fillFromPicture(tile, tx, ty, src, deep); };
+    std::optional<TiledImage> out = layerWithin(budget, picture.size(), picture.rect(), fill);
+    budget.giveBack(converting);
     return out;
 }
 
@@ -180,13 +207,28 @@ TiledImage mergedLayer(const DocumentContent& content) {
     return Compositor::flatten(nodes, content.size());
 }
 
-DocumentContent contentFromPicture(const QImage& picture) {
+namespace {
+
+DocumentContent contentHolding(const QSize& size, TiledImage pixels) {
     DocumentContent c;
-    c.state.layers = LayerStack(picture.size());
+    c.state.layers = LayerStack(size);
     LayerNode layer = c.state.layers.makeRaster(c.state.layers.nextLayerName());
-    layer.pixels = layerFromImage(picture);
+    layer.pixels = std::move(pixels);
     c.state.current = c.state.layers.insert(std::move(layer), kNoLayer, -1);
     return c;
+}
+
+}
+
+DocumentContent contentFromPicture(const QImage& picture) {
+    return contentHolding(picture.size(), layerFromImage(picture));
+}
+
+std::optional<DocumentContent> contentFromPicture(const QImage& picture, file_limits::DecodeBudget& budget) {
+    std::optional<TiledImage> pixels = layerFromImage(picture, budget);
+    if (!pixels)
+        return std::nullopt;
+    return contentHolding(picture.size(), std::move(*pixels));
 }
 
 }

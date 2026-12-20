@@ -1,5 +1,7 @@
 #include "core/timelapse/Timelapse.h"
 
+#include "core/io/Inflate.h"
+
 #include <QSize>
 
 #include <algorithm>
@@ -172,10 +174,12 @@ bool decodeTimelapseTile(const QByteArray& blob, int width, int height, std::uin
         }
         return true;
     }
-    const QByteArray data = qUncompress(reinterpret_cast<const std::uint8_t*>(blob.constData()) + 1, blob.size() - 1);
-    if (data.size() != width * height * 3)
+    const std::size_t filteredBytes = std::size_t(width) * std::size_t(height) * 3;
+    const std::optional<QByteArray> data =
+        io::unpackQCompressed(reinterpret_cast<const std::uint8_t*>(blob.constData()) + 1, std::size_t(blob.size() - 1), filteredBytes);
+    if (!data || std::size_t(data->size()) != filteredBytes)
         return false;
-    const auto* f = reinterpret_cast<const std::uint8_t*>(data.constData());
+    const auto* f = reinterpret_cast<const std::uint8_t*>(data->constData());
     for (int y = 0; y < height; ++y) {
         std::uint8_t* row = rgba + static_cast<std::ptrdiff_t>(y) * stride;
         for (int x = 0; x < width; ++x) {

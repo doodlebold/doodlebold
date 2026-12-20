@@ -1,4 +1,5 @@
 #include "core/document/Document.h"
+#include "core/io/ByteIO.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
 #include "core/io/FileLimits.h"
@@ -242,7 +243,7 @@ PluginFormat pluginReadingWith(int (*read)(const doodlebold_read_host*)) {
     f.name = "Limits test";
     f.extensions = "limitstest";
     f.read = read;
-    return PluginFormat(nullptr, f, {QStringLiteral("limitstest")});
+    return PluginFormat::fromFunctionsForTests(f);
 }
 
 }
@@ -410,4 +411,39 @@ TEST(FileLimits, TgaHeaderLieIsRefused) {
     f.write(tga);
     f.close();
     EXPECT_FALSE(io::loadFile(path).ok());
+}
+
+// A PSD without layers is read from its merged image, which takes the budget for its planes, its picture and its layer as layers do:
+// a small flat file of a large picture is refused when they don't fit.
+TEST(FileLimits, PsdMergedImageTakesBudget) {
+    constexpr int kSide = 4096;
+    constexpr int kColourChannels = 3;
+    constexpr int kRgbMode = 3;
+    constexpr int kBitsPerChannel = 8;
+    constexpr int kRleCompression = 1;
+    // Far less than the picture takes decoded: 4096² × 3 planes is 48 MiB before its picture and layer are made.
+    constexpr std::int64_t kBudgetBytes = std::int64_t{16} << 20;
+    const QByteArray zeros(kSide, '\0');
+    const QByteArray row = psd::packBitsRow(reinterpret_cast<const std::uint8_t*>(zeros.constData()), kSide);
+    io::ByteWriter out(io::ByteOrder::Big);
+    out.bytes("8BPS", 4);
+    out.u16(1);
+    out.zeros(6);
+    out.u16(kColourChannels);
+    out.u32(kSide);
+    out.u32(kSide);
+    out.u16(kBitsPerChannel);
+    out.u16(kRgbMode);
+    out.u32(0);  // colour mode data, image resources, layer section: none
+    out.u32(0);
+    out.u32(0);
+    out.u16(kRleCompression);
+    for (int i = 0; i < kColourChannels * kSide; ++i)
+        out.u16(std::uint32_t(row.size()));
+    for (int i = 0; i < kColourChannels * kSide; ++i)
+        out.bytes(row);
+    const BudgetOf budget(kBudgetBytes);
+    const auto loaded = readBack(PsdFormat(), out.data());
+    ASSERT_FALSE(loaded.ok()) << "a flat PSD of a large picture opened past a 16 MiB decode budget";
+    EXPECT_EQ(loaded.error().kind, FileError::Kind::TooLarge);
 }

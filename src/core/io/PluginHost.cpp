@@ -891,7 +891,7 @@ bool PluginHost::recognizes(std::uint32_t format, const QByteArray& head) {
     return messageOf(body).get<std::uint8_t>().value_or(0) != 0;
 }
 
-int PluginHost::read(std::uint32_t format, const doodlebold_read_host* host) {
+int PluginHost::read(std::uint32_t format, const doodlebold_read_host* host, file_limits::DecodeBudget& budget) {
     const std::scoped_lock lock(m_mutex);
     QString why;
     if (!ensureRunning(&why))
@@ -905,23 +905,41 @@ int PluginHost::read(std::uint32_t format, const doodlebold_read_host* host) {
     b.putBytes(host->data, host->size);
     if (!send(std::uint32_t(pp::Message::Read), bytesOf(b)))
         return stopped(host->context, host->set_error, tr("(the plugin %1 stopped: %2)").arg(m_label, whyItEnded()));
-    return relayRead(host);
+    return relayRead(host, budget);
 }
 
 namespace {
 
-// A plane being received in bands: allocated only when its size is within the limits, and filled only within itself.
+// A plane being received in bands: allocated only when its size is within the limits and the read's decode budget, which it
+// holds until the layer is added, and filled only within itself. A helper may lie about a plane's size, so nothing is allocated
+// for it before the budget allows.
 struct IncomingPlane {
     std::vector<std::uint16_t> values;
     std::int32_t width = 0, height = 0;
     std::size_t channels = 0;
     bool refused = false;
+    bool beyondBudget = false;  // refused for the budget: the read then fails, as a layer past it fails in PluginFormat
 
-    void start(std::int32_t w, std::int32_t h, std::size_t c, bool present) {
+    IncomingPlane() = default;
+    IncomingPlane(const IncomingPlane&) = delete;
+    IncomingPlane& operator=(const IncomingPlane&) = delete;
+    ~IncomingPlane() {
+        if (m_budget)
+            m_budget->giveBack(m_taken);
+    }
+
+    void start(std::int32_t w, std::int32_t h, std::size_t c, bool present, file_limits::DecodeBudget& budget) {
         width = w, height = h, channels = c;
         refused = present && (w <= 0 || h <= 0 || w > pp::kWidestLayer || std::int64_t{w} * h > std::int64_t{kMaxCanvasSide} * kMaxCanvasSide);
-        if (present && !refused)
-            values.assign(std::size_t(w) * std::size_t(h) * c, 0);
+        if (!present || refused)
+            return;
+        const std::int64_t bytes = std::int64_t{w} * h * std::int64_t(c * sizeof(std::uint16_t));
+        if (!budget.take(bytes)) {
+            refused = beyondBudget = true;
+            return;
+        }
+        m_budget = &budget, m_taken = bytes;
+        values.assign(std::size_t(w) * std::size_t(h) * c, 0);
     }
     bool take(std::uint32_t first, std::uint32_t rows, const std::uint8_t* data, std::size_t size) {
         if (values.empty())
@@ -932,11 +950,17 @@ struct IncomingPlane {
         std::memcpy(values.data() + std::size_t(first) * row, data, size);
         return true;
     }
+
+private:
+    file_limits::DecodeBudget* m_budget = nullptr;
+    std::int64_t m_taken = 0;
 };
 
 }
 
-int PluginHost::relayRead(const doodlebold_read_host* host) {
+int PluginHost::relayRead(const doodlebold_read_host* host, file_limits::DecodeBudget& budget) {
+    std::int32_t layers = 0;          // the layers the helper has sent
+    std::int32_t beyondBudget = 0;    // the first refused for the budget, counted from 1; 0: none
     for (;;) {
         std::uint32_t type = 0;
         QByteArray body;
@@ -968,9 +992,12 @@ int PluginHost::relayRead(const doodlebold_read_host* host) {
             if (!pp::getLayer(b, layer, texts) || (isText && !pp::getTextContent(b, text)))
                 return stopped(host->context, host->set_error, tr("(the plugin %1's helper broke its protocol)").arg(m_label));
             IncomingPlane pixels, mask;
+            ++layers;
             pixels.start(layer.width, layer.height, 4,
-                         !isText && layer.kind == DOODLEBOLD_LAYER_PIXELS && layer.width > 0 && layer.height > 0);
-            mask.start(layer.mask_width, layer.mask_height, 1, layer.has_mask != 0);
+                         !isText && layer.kind == DOODLEBOLD_LAYER_PIXELS && layer.width > 0 && layer.height > 0, budget);
+            mask.start(layer.mask_width, layer.mask_height, 1, layer.has_mask != 0, budget);
+            if ((pixels.beyondBudget || mask.beyondBudget) && beyondBudget == 0)
+                beyondBudget = layers;
             for (;;) {  // the planes' bands, to an empty one
                 std::uint32_t bandType = 0;
                 QByteArray band;
@@ -1013,7 +1040,12 @@ int PluginHost::relayRead(const doodlebold_read_host* host) {
         case pp::Message::SetError:
             host->set_error(host->context, b.getText().value_or(std::string()).c_str());
             break;
-        case pp::Message::ReadDone: return b.get<std::int32_t>().value_or(DOODLEBOLD_ERROR_CORRUPT);
+        case pp::Message::ReadDone:
+            if (beyondBudget != 0) {
+                host->set_error(host->context, tr("(layer %1)").arg(beyondBudget).toUtf8().constData());
+                return DOODLEBOLD_ERROR_TOO_LARGE;
+            }
+            return b.get<std::int32_t>().value_or(DOODLEBOLD_ERROR_CORRUPT);
         case pp::Message::Failed:
             return stopped(host->context, host->set_error,
                            tr("(the plugin %1 can't run: %2)").arg(m_label, QString::fromStdString(b.getText().value_or(std::string()))));

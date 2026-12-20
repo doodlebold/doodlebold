@@ -32,6 +32,7 @@ add_library(doodlebold_core STATIC
   core/animation/FrameStore.cpp core/animation/FrameStore.h
   core/animation/FrameTileCodec.cpp core/animation/FrameTileCodec.h
   core/animation/AnimationVideo.cpp core/animation/AnimationVideo.h
+  core/animation/SoundMix.cpp core/animation/SoundMix.h
   core/animation/AnimationGif.cpp core/animation/AnimationGif.h
   core/document/Document.cpp core/document/Document.h
   core/document/DocumentCommands.cpp core/document/DocumentCommands.h
@@ -65,6 +66,8 @@ add_library(doodlebold_core STATIC
   core/io/FileIo.cpp core/io/FileIo.h
   core/io/ImageConvert.cpp core/io/ImageConvert.h
   core/io/ImageFormat.cpp core/io/ImageFormat.h
+  core/io/Inflate.cpp core/io/Inflate.h
+  core/io/PictureFormats.cpp core/io/PictureFormats.h
   core/io/JpegCodec.cpp core/io/JpegCodec.h
   core/io/JpegPreview.cpp core/io/JpegPreview.h
   core/io/FormatRegistry.cpp core/io/FormatRegistry.h

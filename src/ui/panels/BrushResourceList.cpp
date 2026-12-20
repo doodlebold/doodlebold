@@ -1,5 +1,6 @@
 #include "ui/panels/BrushResourceList.h"
 
+#include "core/io/PictureFormats.h"
 #include "ui/Theme.h"
 
 #include <QApplication>
@@ -7,7 +8,6 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QImageReader>
 #include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
@@ -90,7 +90,7 @@ QString droppedImage(const QMimeData* mime) {
     if (!mime || !mime->hasUrls())
         return {};
     for (const QUrl& url : mime->urls())
-        if (url.isLocalFile() && !QImageReader::imageFormat(url.toLocalFile()).isEmpty())
+        if (url.isLocalFile() && io::isAllowedPictureFile(url.toLocalFile()))
             return url.toLocalFile();
     return {};
 }
@@ -250,8 +250,8 @@ void BrushResourceList::importFile(ResourceKind kind, const QString& path) {
 
 QString BrushResourceList::askFile(ResourceKind kind) {
     QStringList patterns;
-    for (const QByteArray& format : QImageReader::supportedImageFormats())
-        patterns << QStringLiteral("*.") + QString::fromLatin1(format);
+    for (const QString& suffix : io::allowedPictureSuffixes())
+        patterns << QStringLiteral("*.") + suffix;
     return QFileDialog::getOpenFileName(this, importLabel(kind).remove(QStringLiteral(" ...")), QString(),
                                         tr("Images (%1)").arg(patterns.join(QLatin1Char(' '))));
 }

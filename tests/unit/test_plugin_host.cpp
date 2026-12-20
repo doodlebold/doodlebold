@@ -153,7 +153,8 @@ TEST(PluginHost, StuckHelperStopsWhenAsked) {
     host.struct_size = sizeof host;
     host.data = reinterpret_cast<const std::uint8_t*>(file.constData());
     host.size = std::size_t(file.size());
-    EXPECT_EQ(io::PluginHost(copy, QStringLiteral("Misbehaving")).read(0, &host), io::PluginHost::kStopped);
+    file_limits::DecodeBudget budget;
+    EXPECT_EQ(io::PluginHost(copy, QStringLiteral("Misbehaving")).read(0, &host, budget), io::PluginHost::kStopped);
     EXPECT_EQ(answers.asked, 1u);
 }
 
