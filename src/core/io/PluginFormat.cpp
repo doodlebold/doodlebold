@@ -15,7 +15,9 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <map>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 namespace doodlebold {
@@ -207,7 +209,59 @@ bool finiteWithin(double value, double most) {
     return std::isfinite(value) && std::abs(value) <= most;
 }
 
-std::optional<TextStyle> styleFrom(const doodlebold_text_run& r) {
+// Whether there are fonts to measure and draw with: they need a GUI application, which command-line tools and core tests lack.
+bool haveFonts() {
+    return qobject_cast<QGuiApplication*>(QCoreApplication::instance()) != nullptr;
+}
+
+// The size a font's proportions are measured at: large and whole, so the line height's rounding up to a whole pixel hardly moves
+// them.
+constexpr double kMeasuringSizePx = 1000.0;
+// The most times emForHeight narrows its guess. Each scales it by the height wanted over the height drawn; over Liberation Mono,
+// Liberation Serif, DejaVu Serif and the system's font, hinted or not, at 5 to 300 px, one was always enough. Four leaves room
+// without ever looping long.
+constexpr int kMostHeightSteps = 4;
+
+// A letter every font has: a font's line is measured on it, so the height is the font's own and not a fallback font's.
+QString measuringText() {
+    return QStringLiteral("M");
+}
+
+// How far apart TextLayout puts the lines of `style`'s font, in px: the font's ascent and descent together, rounded up to a whole
+// pixel, measured on the font Doodlebold resolves and draws with. QFontMetricsF isn't used: at some sizes its ascent and descent
+// fit within a height whose drawn line is a pixel taller.
+double lineHeight(const TextStyle& style, bool fitToPixelGrid) {
+    TextContent line;
+    line.fitToPixelGrid = fitToPixelGrid;
+    line.append(measuringText(), style);
+    return TextLayout(line).caret(0).length();
+}
+
+// The em, in px, at which `style`'s font draws lines at most `heightPx` apart, and as near it as the font allows: format_plugin.h's
+// size_is_height. The font's proportions give a first guess; Qt draws fractional sizes at whole pixels, so the guess is measured at
+// its own size and narrowed until it fits.
+double emForHeight(TextStyle style, double heightPx, bool fitToPixelGrid) {
+    style.sizePx = kMeasuringSizePx;
+    const double measured = lineHeight(style, fitToPixelGrid);
+    if (!(measured > 0.0))
+        return heightPx;  // a font that gives no height: the size as it came
+    double em = std::min(heightPx * kMeasuringSizePx / measured, kMostTextSizePx);
+    for (int step = 0; step < kMostHeightSteps; ++step) {
+        style.sizePx = em;
+        const double height = lineHeight(style, fitToPixelGrid);
+        if (height <= heightPx || !(height > 0.0))
+            break;
+        em *= heightPx / height;
+    }
+    return em;
+}
+
+// emForHeight's answers within one text: its runs often share a font and size, and each answer lays out a few lines.
+using EmsForHeights = std::map<std::tuple<QString, bool, bool, double>, double>;
+
+// `r`'s style; a size that is the font's whole height becomes the em, where there are fonts to measure (without them, the size as
+// it came).
+std::optional<TextStyle> styleFrom(const doodlebold_text_run& r, bool fitToPixelGrid, EmsForHeights& ems) {
     const std::optional<QString> font = r.font ? validUtf8(r.font) : QString();
     if (!font || !std::isfinite(r.size_px) || r.size_px <= 0.0 || r.size_px > kMostTextSizePx)
         return std::nullopt;
@@ -217,6 +271,11 @@ std::optional<TextStyle> styleFrom(const doodlebold_text_run& r) {
     style.bold = r.bold != 0;
     style.italic = r.italic != 0;
     style.colour = QColor(r.colour[0], r.colour[1], r.colour[2]);
+    if (plugin_host::sizeIsHeight(r) && haveFonts()) {
+        const auto key = std::tuple(style.font, style.bold, style.italic, r.size_px);
+        const auto known = ems.find(key);
+        style.sizePx = known != ems.end() ? known->second : ems.emplace(key, emForHeight(style, r.size_px, fitToPixelGrid)).first->second;
+    }
     return style;
 }
 
@@ -230,10 +289,11 @@ std::optional<TextContent> textFrom(const doodlebold_text& t) {
     content.origin = QPointF(t.origin_x, t.origin_y);
     content.vertical = t.vertical != 0;
     content.fitToPixelGrid = t.fit_to_pixel_grid != 0;
+    EmsForHeights ems;
     for (std::uint32_t i = 0; i < t.run_count; ++i) {
         const doodlebold_text_run& r = plugin_host::runAt(t, i);
         const std::optional<QString> text = validUtf8(r.text);
-        const std::optional<TextStyle> style = styleFrom(r);
+        const std::optional<TextStyle> style = styleFrom(r, content.fitToPixelGrid, ems);
         if (!text || !style)
             return std::nullopt;
         content.append(*text, *style);
@@ -254,8 +314,8 @@ Drawn drawText(file_limits::DecodeBudget& budget, LayerNode& node) {
     const std::int64_t textBytes = std::int64_t(node.text->length()) * std::int64_t(sizeof(QChar));
     if (!budget.take(textBytes))
         return Drawn::OverBudget;
-    // Fonts need a GUI application; without one (command-line tools, core tests) the pixels stay empty, as renderText leaves them.
-    if (!qobject_cast<QGuiApplication*>(QCoreApplication::instance()))
+    // Without fonts the pixels stay empty, as renderText leaves them.
+    if (!haveFonts())
         return Drawn::Done;
     const TextLayout layout(*node.text);
     const QRect area = layout.drawnArea(node.pixels);

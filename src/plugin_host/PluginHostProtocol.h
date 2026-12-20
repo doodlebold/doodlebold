@@ -6,6 +6,7 @@
 #include <doodlebold/format_plugin.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -23,7 +24,8 @@ inline constexpr std::int32_t kWidestLayer = 65536;
 
 // The protocol's version: a helper of another one is refused at its first answer. 2: the Description carries the plugin's
 // description and source address. 3: it carries the plugin's filters, and Filter runs one. 4: AddTextLayer adds a text layer.
-inline constexpr std::uint32_t kProtocolVersion = 4;
+// 5: each of its runs says whether its size is the font's whole height.
+inline constexpr std::uint32_t kProtocolVersion = 5;
 
 // The most filters a plugin's description may hold, as many as formats (PluginLoader's kMaxFormatsPerPlugin): one that gives more is
 // described with none, and skipped.
@@ -189,6 +191,19 @@ inline const doodlebold_text_run& runAt(const doodlebold_text& t, std::uint32_t 
     return *reinterpret_cast<const doodlebold_text_run*>(reinterpret_cast<const char*>(t.runs) + std::size_t(t.runs->struct_size) * i);
 }
 
+// A run as plugins built before size_is_height made one: its fields up to there, padded as the struct is. A run's struct_size
+// may be this; size_is_height is 64 bits wide so that it starts here, past the padding (format_plugin.h).
+inline constexpr std::size_t kFirstRunSize = offsetof(doodlebold_text_run, size_is_height);
+static_assert(kFirstRunSize % alignof(doodlebold_text_run) == 0 &&
+                  kFirstRunSize - (offsetof(doodlebold_text_run, colour) + sizeof(doodlebold_text_run::colour)) <
+                      alignof(doodlebold_text_run),
+              "size_is_height starts where the run first ended, not in its padding");
+
+// Whether a run's size_px is the font's whole height: never for a run that stops short of the field.
+inline bool sizeIsHeight(const doodlebold_text_run& r) {
+    return r.struct_size >= offsetof(doodlebold_text_run, size_is_height) + sizeof r.size_is_height && r.size_is_height != 0;
+}
+
 // Whether a plugin's text keeps to the limits in format_plugin.h that need only counting: its structs' sizes, its run count,
 // and its texts' lengths. Both ends check it: the helper before it sends a text, Doodlebold (PluginFormat) before it takes one,
 // which also checks the numbers and the UTF-8.
@@ -198,7 +213,7 @@ inline bool textCountsFit(const doodlebold_text& t) {
     std::size_t bytes = 0;
     for (std::uint32_t i = 0; i < t.run_count; ++i) {
         const doodlebold_text_run& r = runAt(t, i);
-        if (r.struct_size < sizeof(doodlebold_text_run) || !r.text ||
+        if (r.struct_size < kFirstRunSize || !r.text ||
             (r.font && lengthWithin(r.font, DOODLEBOLD_MOST_FONT_BYTES) > DOODLEBOLD_MOST_FONT_BYTES))
             return false;
         bytes += lengthWithin(r.text, DOODLEBOLD_MOST_TEXT_BYTES - bytes);
@@ -208,7 +223,8 @@ inline bool textCountsFit(const doodlebold_text& t) {
     return true;
 }
 
-// A text that textCountsFit passed: its origin and switches, then each run's text, font, size, bold, italic and colour.
+// A text that textCountsFit passed: its origin and switches, then each run's text, font, size, bold, italic, colour and whether
+// its size is the font's height.
 inline void putTextContent(Bytes& b, const doodlebold_text& t) {
     b.put(t.origin_x), b.put(t.origin_y);
     b.put(static_cast<std::uint8_t>(t.vertical != 0)), b.put(static_cast<std::uint8_t>(t.fit_to_pixel_grid != 0));
@@ -220,6 +236,7 @@ inline void putTextContent(Bytes& b, const doodlebold_text& t) {
         b.put(r.size_px);
         b.put(static_cast<std::uint8_t>(r.bold != 0)), b.put(static_cast<std::uint8_t>(r.italic != 0));
         b.putBytes(r.colour, sizeof r.colour);
+        b.put(static_cast<std::uint8_t>(sizeIsHeight(r)));
     }
 }
 
@@ -263,7 +280,8 @@ inline bool getTextContent(Bytes& b, ReceivedText& out) {
         const auto size = b.get<double>();
         const auto bold = b.get<std::uint8_t>(), italic = b.get<std::uint8_t>();
         const std::uint8_t* colour = b.getBytes(sizeof r.colour);
-        if (!text || !font || !size || !bold || !italic || !colour || (bytes += text->size()) > DOODLEBOLD_MOST_TEXT_BYTES)
+        const auto height = b.get<std::uint8_t>();
+        if (!text || !font || !size || !bold || !italic || !colour || !height || (bytes += text->size()) > DOODLEBOLD_MOST_TEXT_BYTES)
             return false;
         r.struct_size = sizeof r;
         r.text = out.strings.emplace_back(std::move(*text)).c_str();
@@ -271,6 +289,7 @@ inline bool getTextContent(Bytes& b, ReceivedText& out) {
         r.size_px = *size;
         r.bold = *bold, r.italic = *italic;
         std::memcpy(r.colour, colour, sizeof r.colour);
+        r.size_is_height = *height;
     }
     t.run_count = *count;
     t.runs = out.runs.empty() ? nullptr : out.runs.data();

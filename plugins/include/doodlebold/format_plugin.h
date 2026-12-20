@@ -118,10 +118,22 @@ typedef struct doodlebold_text_run {
     const char* text;      /* UTF-8, valid; may hold '\n', which starts a new line (no other wrapping); "" is skipped */
     const char* font;      /* the font family, such as "Cascadia Code"; NULL or "": the system's own. One that isn't installed
                               falls back as in Doodlebold's own text layers. */
-    double size_px;        /* the font's size in canvas pixels: more than 0, at most DOODLEBOLD_MOST_TEXT_SIZE */
+    double size_px;        /* the font's size in canvas pixels, its em (or its whole height: size_is_height): more than 0, at
+                              most DOODLEBOLD_MOST_TEXT_SIZE */
     int32_t bold;          /* 0 or 1 */
     int32_t italic;        /* 0 or 1 */
     uint8_t colour[3];     /* RGB 0 to 255; text is opaque, so fade it with the layer's opacity */
+
+    /* Added later in version 1: a run built before it has a struct_size that stops short of it, and counts as 0; a program built
+     * before it reads size_px as the em.
+     * 1: size_px is the font's whole height, its ascent and descent together, as some programs give a text's size. Doodlebold
+     * turns it into the em with the metrics of the font it draws with, which a plugin can't read, and keeps that as the layer's
+     * size, so the layer is like any other afterwards. Its lines then lie size_px apart, or a pixel or two closer where the font
+     * is drawn only at whole-pixel sizes.
+     * 0: size_px is the em.
+     * It is 64 bits wide so that it starts past the end of a run as plugins built before it compiled one: a 32-bit field would sit
+     * in that run's padding, where they may have left anything, and its struct_size couldn't tell. */
+    int64_t size_is_height;
 } doodlebold_text_run;
 
 /* A text layer's text, as Doodlebold keeps it: styled runs from an origin, drawn without wrapping. Runs one after another of
