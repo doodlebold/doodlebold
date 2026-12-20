@@ -126,6 +126,21 @@ holding the same picture, so commit only the pictures whose checksum changed.
 A platform could also keep a checksum file of its own (`--checksums`, `--compare --within`, and the jobs of ci.yml that are run by hand).
 That is from before every platform painted the same, and none is known to need it.
 
+## Hardening
+
+`cmake/Hardening.cmake` gives every build the usual protections against a memory error being turned into running code. Its
+comments say what each one guards against.
+
+- **Linux:** `-fstack-protector-strong`, `-fstack-clash-protection`, position-independent executables (the plugin helper too),
+  full RELRO (`-z relro -z now`) and `-D_FORTIFY_SOURCE=3`. FORTIFY is left out of Debug builds, which aren't optimised, and out of
+  the sanitizer builds, where AddressSanitizer replaces the same functions.
+- **Windows:** Control Flow Guard (`/guard:cf`) and CET shadow-stack compatibility (`/CETCOMPAT`) with MSVC, and the stack
+  protector with MinGW.
+
+None of them changes a floating-point result, and all 546 brush-pixel cases are the same with them. To see them on a linked
+program: `readelf -h -l -d build/src/doodlebold` shows `DYN`, `GNU_RELRO` and `BIND_NOW`; on Windows, `dumpbin /headers /loadconfig`
+shows `Guard` and `CET compatible`.
+
 ## The workflows
 
 | File | When | Jobs |

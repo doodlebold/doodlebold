@@ -64,6 +64,7 @@ if(DOODLEBOLD_SANITIZE)
     add_link_options(-fsanitize=${DOODLEBOLD_SANITIZE})
   endif()
 endif()
+include(cmake/Hardening.cmake)
 
 # The plugin helper and the plugins it loads stay out of a sanitizer build. The helper limits its own address space and system
 # calls, and AddressSanitizer, which reserves terabytes of address space, can't run within that. A plugin built with a sanitizer
