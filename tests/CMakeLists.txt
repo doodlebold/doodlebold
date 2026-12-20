@@ -34,6 +34,7 @@ add_executable(doodlebold_unit_tests
   unit/test_toolbox.cpp
   unit/test_brush_resources.cpp
   unit/test_brush_pack.cpp
+  unit/test_inflate.cpp
   unit/test_layer_stack.cpp
   unit/test_compositor.cpp
   unit/test_blend_ops.cpp
