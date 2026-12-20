@@ -2,6 +2,7 @@
 
 #include "core/io/ByteIO.h"
 #include "core/io/ImageConvert.h"
+#include "core/io/Inflate.h"
 #include "core/layers/Compositor.h"
 #include "core/util/ParallelFor.h"
 
@@ -322,18 +323,11 @@ bool decodeChannel(const std::uint8_t* data, std::size_t size, int w, int h, int
     }
     case 2:
     case 3: {
-        QByteArray z;
-        z.reserve(static_cast<qsizetype>(r.remaining()) + 4);
-        for (int shift = 24; shift >= 0; shift -= 8)
-            z.append(static_cast<char>((total >> shift) & 0xFF));
-        // The size is read first: r.span() uses the bytes up, and a call's arguments may be worked out in any order (Clang reads
-        // the size after the span, and so appended nothing).
+        // The size is read first: r.span() uses the bytes up, and a call's arguments may be worked out in any order.
         const std::size_t packed = r.remaining();
-        z.append(reinterpret_cast<const char*>(r.span(packed)), static_cast<qsizetype>(packed));
-        const QByteArray raw = qUncompress(z);
-        if (static_cast<std::size_t>(raw.size()) != total)
+        const std::uint8_t* stream = r.span(packed);
+        if (!stream || !io::inflateInto(out, total, stream, packed))
             return false;
-        std::memcpy(out, raw.constData(), total);
         if (compression == 3) {  // prediction: each sample is stored as the difference to its left neighbour
             for (int y = 0; y < h; ++y) {
                 std::uint8_t* row = out + static_cast<std::size_t>(y) * rowBytes;
@@ -438,6 +432,19 @@ FileResult<TiledImage> layerPixels(const ParsedLayer& l, const Header& h, const 
         return R::failure(tooLarge);
     budget.giveBack(decoding);
     return std::move(*pixels);
+}
+
+// What reading a document's merged image takes, in bytes, as the layers' decoding takes it from the budget: the planes kept (red,
+// green, blue and alpha, the rest are read past), the picture made from them (a channel each, at the file's depth) and the layer
+// made from that, every tile counted.
+std::int64_t mergedImageBytes(const Header& h, const QSize& canvas) {
+    constexpr int kKeptPlanes = 4;
+    constexpr int kPictureChannels = 4;
+    const std::int64_t pixels = std::int64_t{h.width} * h.height;
+    const std::int64_t bps = h.depth / 8;
+    const TiledImage layer(canvas);
+    const std::int64_t tiles = std::int64_t{layer.tilesX()} * layer.tilesY() * std::int64_t{sizeof(Tile)};
+    return pixels * bps * std::min(h.channels, kKeptPlanes) + pixels * bps * kPictureChannels + tiles;
 }
 
 FileResult<SelectionMask> layerMask(const ParsedLayer& l, const Header& h, const QSize& canvas, file_limits::DecodeBudget& budget) {
@@ -650,6 +657,9 @@ FileResult<LoadedDocument> readImpl(QIODevice& device) {
         std::vector<QByteArray> planes(static_cast<std::size_t>(std::min(h.channels, 4)));
         if (!r.ok() || (compression != 0 && compression != 1))
             return R::failure(unsupported(QCoreApplication::translate("PsdFormat", "(merged image compression %1)").arg(compression)));
+        file_limits::DecodeBudget budget;
+        if (!budget.take(mergedImageBytes(h, canvas)))
+            return R::failure({FileError::Kind::TooLarge, QStringLiteral("(merged image)")});
         std::vector<std::uint32_t> counts;
         if (compression == 1) {
             counts.resize(static_cast<std::size_t>(h.channels) * static_cast<std::size_t>(h.height));
