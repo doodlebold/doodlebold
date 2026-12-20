@@ -1732,12 +1732,15 @@ TEST(PaperGrain, RepeatsAcrossTheCanvasAtItsScale) {
 
 TEST(StrokeMerge, GrainThinsFullCoat) {
     DensityTile density;
-    density.value[0] = 20.0f;  // past full
+    density.value[0] = 12.0f;  // past full, in one pass: its passes counted, one
     density.shape[0] = 1.0f;
+    density.passes.assign(Tile::kSize * Tile::kSize, 0.0f);
+    density.passes[0] = 1.0f;
     StrokePaint paint;
+    paint.countsPasses = true;
     paint.grain = std::make_shared<const PaperGrain>(greyPicture(4, 4, 255), 1.0, 0.25, true);
     const double share = std::pow(0.75, 1.2);
-    const double full = 1.0 - std::exp(-8.0 * share);  // a full coat holds a density of 8 against the paper
+    const double full = 1.0 - std::exp(-8.0 * share);  // one pass's full coat holds a density of 8 against the paper
     Tile tile;
     mergeDensityTile(density, paint, tile, nullptr, TileCoord{0, 0});
     EXPECT_NEAR(tile.px[3], full * kChannelOne, 2);
@@ -1783,8 +1786,39 @@ TEST(StrokeMerge, AStampToolsPaintIsThinnedByThePaper) {
     const double light = 1.0 - std::exp(-0.1);  // a coat of density 0.1, as the merge reads it at full Sharpness
     EXPECT_NEAR(alphaWith(0.1f, 0), light, 2e-4) << "black: all of it";
     EXPECT_NEAR(alphaWith(0.1f, 128), 1.0 - std::exp(-0.1 * std::pow(127.0 / 255.0, 1.2)), 2e-4) << "half grey: thinned";
-    EXPECT_NEAR(alphaWith(20.0f, 230), 1.0 - std::exp(-8.0 * std::pow(25.0 / 255.0, 1.2)), 2e-4) << "a full coat keeps a light pit open";
+    EXPECT_NEAR(alphaWith(8.0f, 230), 1.0 - std::exp(-8.0 * std::pow(25.0 / 255.0, 1.2)), 2e-4) << "a full coat keeps a light pit open";
+    EXPECT_NEAR(alphaWith(20.0f, 230), 1.0 - std::exp(-20.0 * std::pow(25.0 / 255.0, 1.2)), 2e-4) << "more paint fills it further";
     EXPECT_EQ(alphaWith(20.0f, 255), 0.0) << "white: none";
+}
+
+// Past the coat's full density the paper's thinned coat goes on building with the density summed, at most kPaperFullDensity more a pass
+// after the first where the stroke counts its passes, and never past the coat itself.
+TEST(StrokeMerge, PaperCoatBuildsPastFull) {
+    const QImage grey = greyPicture(4, 4, 128);
+    const double share = std::pow(127.0 / 255.0, 1.2);
+    const auto alphaWith = [&](float value, float passes, bool counts, float opacity = 1.0f) {
+        DensityTile density;
+        density.shape[0] = 1.0f;
+        density.value[0] = value;
+        if (passes > 0.0f) {
+            density.passes.assign(Tile::kSize * Tile::kSize, 0.0f);
+            density.passes[0] = passes;
+        }
+        StrokePaint paint;
+        paint.opacity = opacity;
+        paint.countsPasses = counts;
+        paint.grain = std::make_shared<const PaperGrain>(grey, 1.0, 1.0, true);
+        Tile tile;
+        mergeDensityTile(density, paint, tile, nullptr, TileCoord{0, 0});
+        return tile.px[3] / double(kChannelOne);
+    };
+    const auto through = [&](double coat) { return 1.0 - std::exp(-coat * share); };
+    EXPECT_NEAR(alphaWith(30.0f, 0.0f, false), through(30.0), 2e-4) << "uncounted: by the density alone";
+    EXPECT_NEAR(alphaWith(30.0f, 1.0f, true), through(8.0), 2e-4) << "one pass: as it was";
+    EXPECT_NEAR(alphaWith(30.0f, 2.0f, true), through(16.0), 2e-4) << "two passes: one more full coat";
+    EXPECT_NEAR(alphaWith(12.0f, 2.0f, true), through(12.0), 2e-4) << "the density summed, short of that";
+    EXPECT_NEAR(alphaWith(30.0f, 0.0f, true), through(8.0), 2e-4) << "counted, none yet: one pass";
+    EXPECT_LE(alphaWith(100.0f, 0.0f, false, 0.5f), 0.5 + 1e-4) << "never past the stroke's opacity";
 }
 
 // A soft Shape's coat is laid through the paper's tops: where its outline is whole the paper shows as a share of the paint,
@@ -2050,6 +2084,94 @@ TiledImage formedPencil(const QString& form, int strength) {
     return doc.currentLayer()->pixels;
 }
 
+}
+
+namespace {
+
+// The Pencil at 14 px on its 5th Shape over the built-in Paper Grain at full Intensity, as a painter's textured pencil, with the blot map
+// given (or none).
+BrushSettings texturedPencil(const QString& form) {
+    BrushSettings settings = defaultSettings(ToolType::Pencil);
+    settings.size = 140;
+    settings.edge = kEdgePresets - 1;
+    settings.pressureSize = false;
+    settings.form = form;
+    settings.formStrength = 54;
+    settings.texture = QStringLiteral("Paper Grain");
+    settings.textureStrength = 100;
+    settings.textureScale = 26;
+    return settings;
+}
+
+constexpr int kPassFrom = 20, kPassTo = 180, kPassStep = 3;  // px: a pass along y = 40, its pen samples this far apart
+constexpr int kBandLeft = 60, kBandRight = 140, kBandTop = 38, kBandBottom = 42;  // px: the pass's middle, measured
+
+// `passes` passes back and forth along the line, `shift` px to the right, in one stroke or each a stroke of its own.
+double scribbled(int passes, bool oneStroke, int shift = 0, TiledImage* layer = nullptr) {
+    static QTemporaryDir folder;
+    static const BrushResourceLibrary library(folder.path());
+    RebuiltStroke::setResources(&library);
+    Document doc(QSize(260, 80), Qt::white);
+    const BrushSettings settings = texturedPencil(QStringLiteral("Fine Blots"));
+    StrokeController stroke(&doc);
+    for (int pass = 0; pass < passes; ++pass) {
+        const bool back = pass % 2 == 1;
+        const int from = (back ? kPassTo : kPassFrom) + shift, to = (back ? kPassFrom : kPassTo) + shift;
+        const int step = back ? -kPassStep : kPassStep;
+        if (pass == 0 || !oneStroke) {
+            EXPECT_TRUE(stroke.begin(pen(from, 40, 1.0), Qt::black, settings));
+        }
+        for (int x = from + step; back ? x >= to : x <= to; x += step)
+            stroke.add(pen(x, 40, 1.0));
+        if (!oneStroke)
+            stroke.finish();
+    }
+    if (oneStroke)
+        stroke.finish();
+    RebuiltStroke::setResources(nullptr);
+    double sum = 0.0;
+    for (int y = kBandTop; y <= kBandBottom; ++y)
+        for (int x = kBandLeft + shift; x <= kBandRight + shift; ++x)
+            sum += alphaAt(doc, x, y) / static_cast<double>(kChannelOne);
+    if (layer)
+        *layer = doc.currentLayer()->pixels;
+    return sum / ((kBandBottom - kBandTop + 1) * (kBandRight - kBandLeft + 1));
+}
+
+}
+
+// A textured blot-map Pencil scribbled over one place builds up through the paper pass by pass, as the reference's does: 89.9, 95.5,
+// 97.8 and 98.7 % of this band after 1, 2, 4 and 8 passes, where it stopped at the paper's full coat, 89.9 %, after the first.
+TEST(RebuiltStroke, TexturedPassesBuildUp) {
+    const double one = scribbled(1, true), two = scribbled(2, true), four = scribbled(4, true), eight = scribbled(8, true);
+    EXPECT_GT(two, one + 0.03) << one << " " << two << " " << four << " " << eight;
+    EXPECT_GT(four, two + 0.01) << two << " " << four;
+    EXPECT_GT(eight, 0.95) << "past the paper's full coat";
+}
+
+// One stroke going over a place again builds up as separate strokes do, so a scribble is as dark as the strokes it's made of.
+TEST(RebuiltStroke, TexturedOneStrokeAsSeparate) {
+    for (const int passes : {2, 4, 8})
+        EXPECT_NEAR(scribbled(passes, true), scribbled(passes, false), 0.01) << passes << " passes";
+}
+
+// As it builds up, the blot map and the paper stay where they are on the canvas: the same scribble 37 px to the right lays the same
+// pixels at the same canvas places.
+TEST(RebuiltStroke, TexturedBuildUpFixedToCanvas) {
+    constexpr int kShift = 37;
+    // 8-bit levels: the stamps fall a fraction of their spacing apart in the two (2.4 levels at most here; the reference's, 11).
+    constexpr int kSameCanvasLevels = 4;
+    TiledImage first, moved;
+    scribbled(4, true, 0, &first);
+    scribbled(4, true, kShift, &moved);
+    int most = 0, mostAlong = 0;
+    for (int y = kBandTop; y <= kBandBottom; ++y)
+        for (int x = kBandLeft + kShift; x <= kBandRight; ++x) {
+            most = std::max(most, std::abs(first.pixel(x, y)[3] - moved.pixel(x, y)[3]));
+            mostAlong = std::max(mostAlong, std::abs(first.pixel(x - kShift, y)[3] - moved.pixel(x, y)[3]));
+        }
+    EXPECT_LE(most, kSameCanvasLevels * kChannelOne / 255) << "within a few levels at the same canvas place";
+    EXPECT_GT(mostAlong, kChannelOne / 10) << "not the same at the same place along the stroke";
 }
 
 // A blot map at Mess. 0 plays no part: whichever picture it is, the stroke is the bare cone through its Shape's window, as the

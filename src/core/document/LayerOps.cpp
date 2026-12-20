@@ -205,6 +205,12 @@ void collectTopMost(const LayerNode& folder, const std::vector<LayerId>& ids, st
 
 }
 
+std::vector<LayerId> topMost(const LayerStack& layers, const std::vector<LayerId>& ids) {
+    std::vector<LayerId> parts;
+    collectTopMost(layers.root(), ids, parts);
+    return parts;
+}
+
 EditResult<> removeLayers(DocumentState& s, const std::vector<LayerId>& ids) {
     std::vector<LayerId> parts;
     collectTopMost(s.layers.root(), ids, parts);
@@ -271,7 +277,8 @@ EditResult<LayerId> mergeLayers(DocumentState& s, const std::vector<LayerId>& id
     using R = EditResult<LayerId>;
     std::vector<LayerId> parts;
     collectTopMost(s.layers.root(), ids, parts);
-    if (parts.size() < 2)
+    const bool oneFolder = parts.size() == 1 && s.layers.find(parts.front())->isFolder();
+    if (parts.size() < 2 && !oneFolder)
         return R::failure(EditError::NoChange);
     std::vector<LayerNode> copies;
     for (const LayerId id : parts) {
@@ -336,6 +343,73 @@ EditResult<> transferDown(DocumentState& s, LayerId id) {
     s.layers.find(id)->pixels.clear();  // its mask (if any) stays with it
     s.current = id;
     return {};
+}
+
+namespace {
+
+SelectionMask maskOnCanvas(const SelectionMask& mask, const QSize& canvas);
+
+// A copied layer, or folder with what is in it, moved onto a canvas of `size` from its top-left: its pixels keep every tile,
+// past the new edges too, as Paste keeps what lies past the canvas; a text layer is drawn again; a mask is laid as Paste Layer
+// Mask lays one from a canvas of another size.
+void layOnCanvas(LayerNode& node, const QSize& size) {
+    if (node.mask) {
+        SelectionMask laid = maskOnCanvas(*node.mask, size);
+        laid.keepOffCanvas();
+        node.mask = std::move(laid);
+    }
+    if (node.isText()) {
+        node.pixels = TiledImage(size);
+        renderText(node);
+    } else {
+        TiledImage moved(size);
+        for (const auto& [coord, tile] : node.pixels.tiles())
+            moved.setTile(coord.x, coord.y, tile);
+        node.pixels = std::move(moved);
+    }
+    if (node.mask && !node.mask->holdsOffCanvas())
+        showPaintPastCanvas(*node.mask, node);
+    for (LayerNode& child : node.children)
+        layOnCanvas(child, size);
+}
+
+}
+
+EditResult<std::vector<LayerId>> duplicateLayers(DocumentState& s, const std::vector<LayerId>& ids) {
+    using R = EditResult<std::vector<LayerId>>;
+    const std::vector<LayerId> parts = topMost(s.layers, ids);
+    if (parts.empty())
+        return R::failure(EditError::NoSuchLayer);
+    std::vector<LayerId> copies;
+    for (const LayerId id : parts) {
+        const auto copy = duplicate(s, id);
+        if (!copy)
+            return R::failure(copy.error());
+        copies.push_back(copy.value());
+    }
+    s.maskTarget = false;
+    return copies;
+}
+
+EditResult<std::vector<LayerId>> pasteLayers(DocumentState& s, const std::vector<LayerNode>& layers, const QSize& canvas) {
+    using R = EditResult<std::vector<LayerId>>;
+    if (layers.empty())
+        return R::failure(EditError::NoChange);
+    std::vector<LayerNode> copied = layers;
+    if (canvas != s.layers.size())
+        for (LayerNode& node : copied)
+            layOnCanvas(node, s.layers.size());
+    const auto [parent, index] = slotAboveCurrent(s);
+    std::vector<LayerId> ids;
+    for (LayerNode& node : copied) {
+        if (!s.layers.hasRoomForFolders(parent, LayerStack::folderLevels(node)))
+            return R::failure(EditError::FoldersTooDeep);
+        reassignIds(s.layers, node);
+        ids.push_back(s.layers.insert(std::move(node), parent, index + static_cast<int>(ids.size())));
+    }
+    s.current = ids.back();
+    s.maskTarget = false;
+    return ids;
 }
 
 EditResult<LayerId> mergeVisible(DocumentState& s) {

@@ -56,6 +56,9 @@ add_library(doodlebold_core STATIC
   core/effects/EffectSettings.cpp core/effects/EffectSettings.h
   core/effects/PluginFilter.cpp core/effects/PluginFilter.h
   core/io/DoodleFormat.cpp core/io/DoodleFormat.h
+  core/io/ReplacingFile.cpp core/io/ReplacingFile.h
+  core/io/ModelledTileCodec.cpp core/io/ModelledTileCodec.h
+  core/io/SplitTileCodec.cpp core/io/SplitTileCodec.h
   core/io/ByteIO.h
   core/io/DocumentFormat.h core/io/FileLimits.cpp core/io/FileLimits.h
   core/io/FileError.cpp core/io/FileError.h
@@ -114,6 +117,7 @@ add_library(doodlebold_core STATIC
   core/selection/SelectionOutline.cpp core/selection/SelectionOutline.h
   core/transform/Lift.cpp core/transform/Lift.h
   core/transform/Resample.cpp core/transform/Resample.h
+  core/transform/Warp.cpp core/transform/Warp.h
   core/options/AppOptions.cpp core/options/AppOptions.h
   core/options/KeyTable.cpp core/options/KeyTable.h
   core/tools/FixedTool.cpp core/tools/FixedTool.h

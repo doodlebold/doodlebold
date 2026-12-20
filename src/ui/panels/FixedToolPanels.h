@@ -61,6 +61,9 @@ private:
     QPushButton* m_ok = nullptr;
     QPushButton* m_cancel = nullptr;
     ValueBar* m_perspectiveBar = nullptr;
+    QWidget* m_perspectiveRow = nullptr;
+    ValueBar* m_warpGridBar = nullptr;  // Warp's cells along each side, shown while Warp is the open transform's mode
+    QWidget* m_warpGridRow = nullptr;
     QComboBox* m_resample[3] = {nullptr, nullptr, nullptr};
     QButtonGroup* m_lassoModes = nullptr;
     QCheckBox* m_lassoAa = nullptr;

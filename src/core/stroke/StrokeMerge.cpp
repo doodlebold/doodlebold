@@ -149,6 +149,9 @@ constexpr float kSoftEdgeBarFullFrom = 0.25f;
 // 4.51 and 5.57 levels off (0 %: 2.2); depths 1.0 to 2.5, powers 0.1 to 1 and ramps 0.1 to 1.5 tried, 4.96 to 10.4.
 constexpr float kScratchWidth = 0.5f;
 
+// A pixel whose passes aren't counted (DensityTile::passes): its coat builds through the paper with the density alone.
+constexpr float kPassesUncounted = std::numeric_limits<float>::infinity();
+
 // Guards for reading a mixing tool's coat from its alpha: a smaller rise is rounding, a higher alpha leaves too little gap.
 constexpr float kCoatLeastRise = 1e-4f;
 constexpr float kCoatWholeAlpha = 0.999f;
@@ -218,13 +221,13 @@ public:
     // itself and a full one keeps the paper's darkest pits. The softest Shape's coat is laid through the paper's tops instead,
     // its outline setting how high they must reach (kSoftEdgeBar); a firmer soft Shape goes its share of the way from the hard edge's
     // thinning to that, so the look moves from Shape to Shape as the edge does.
-    float cover(int index, float c, float shape, float density = -1.0f) const {
+    float cover(int index, float c, float shape, float density = -1.0f, float passes = kPassesUncounted) const {
         const float selected = selectedShare(m_selection, index);
         if (!m_grained)
             return c * selected;
         const float share = m_grain[static_cast<std::size_t>(index)];
         if (m_softEdge <= 0.0f) {
-            float thin = thinnedHere(c, share, density);
+            float thin = thinnedHere(c, share, density, passes);
             // Scratch Prs. empties the paper's pits the more, the lighter the coat: those below a bar of its depth times the square root
             // of what the coat leaves uncovered, over kScratchWidth of the paper's share.
             if (m_paint.scratchDepth > 0.0f)
@@ -242,8 +245,8 @@ public:
         if (m_softEdge >= 1.0f)
             return tops * selected;
         // The hard edge's part fades below the same bar, so a firmer soft Shape leaves no haze past its clumps.
-        const float thin =
-            thinnedHere(c, share, density) * std::clamp(1.0f + (share - m_paint.softHardDepth * bar) / kSoftEdgeHardFade, 0.0f, 1.0f);
+        const float thin = thinnedHere(c, share, density, passes) *
+                           std::clamp(1.0f + (share - m_paint.softHardDepth * bar) / kSoftEdgeHardFade, 0.0f, 1.0f);
         return (thin + (tops - thin) * m_softEdge) * selected;
     }
 
@@ -350,7 +353,7 @@ private:
     }
     // Taking paint away through the paper (the Eraser, the transparent colour) the paper bites by the density the stamps laid there,
     // summed, kErasingDensityShare of it; without it, a coat counting as full from kPaperFullDensityErasing.
-    float thinnedHere(float paint, float share, float density = -1.0f) const {
+    float thinnedHere(float paint, float share, float density = -1.0f, float passes = kPassesUncounted) const {
         if (m_paint.mode == LayMode::Erase && density >= 0.0f) {
             const float summed = std::min(kErasingDensityShare * density, kPaperFullDensity);
             if (density >= m_fullFrom)  // a full coat: by the density summed
@@ -358,7 +361,18 @@ private:
             // Short of full, as at a light touch with Density on pressure, at least what the coat itself says.
             return -maths::expm1(-std::max(std::min(-maths::log1p(-std::min(paint, 1.0f)), kPaperFullDensityErasing), summed) * share);
         }
+        if (m_paint.mode != LayMode::Erase && density > kPaperFullDensity)
+            return builtThrough(paint, share, density, passes);
         return thinned(paint, share, m_paint.mode == LayMode::Erase ? kPaperFullDensityErasing : kPaperFullDensity);
+    }
+    // Paint laid on past the coat's full density: the coat's density at most kPaperFullDensity, as thinned takes it, times the density
+    // summed over kPaperFullDensity, at most once a pass (DensityTile::passes), so a pixel the stroke goes over again builds up through
+    // the paper as a second stroke would, its coat as thin as its opacity and outline make it, and a single pass is as it was; never past
+    // the coat itself.
+    static float builtThrough(float paint, float share, float density, float passes) {
+        const float coat = std::min(-maths::log1p(-std::min(paint, 1.0f)), kPaperFullDensity);
+        const float times = std::min(density / kPaperFullDensity, std::max(passes, 1.0f));
+        return std::min(paint, -maths::expm1(-coat * times * share));
     }
 
     const SelectionTile* m_selection;
@@ -473,7 +487,10 @@ void mergeDensityTile(const DensityTile& density, const StrokePaint& paint, Tile
             continue;
         // Where the paint is full, as across most of a wide stroke, coverage is opacity times shape, as coverageOf would give it.
         const float laidAll = totals[i] / shape >= full ? paint.opacity * shape : coverageOf(totals[i], shape, paint.opacity, paint.fullAt);
-        const float coverage = shares.cover(i, laidAll, shape, totals[i] / shape);
+        const float passes = !paint.countsPasses      ? kPassesUncounted
+                             : density.passes.empty() ? 0.0f
+                                                      : density.passes[static_cast<std::size_t>(i)];
+        const float coverage = shares.cover(i, laidAll, shape, totals[i] / shape, passes);
         const MixedPaint mixed = cloned ? cloned->at(i) : MixedPaint{paint.color, 1.0f};
         // Recolouring with a copied pixel goes only as far as it's there, so a clear one leaves the pixel as it was.
         const float laid = paint.source && paint.mode == LayMode::KeepAlpha ? coverage * mixed.alpha : coverage;

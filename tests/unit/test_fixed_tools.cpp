@@ -13,7 +13,8 @@ TEST(FixedTools, KeysAndNamesRoundTrip) {
         EXPECT_EQ(fixedToolFromKey(fixedToolKey(t)), t);
     }
     EXPECT_FALSE(fixedToolFromKey("nonsense"));
-    for (TransformMode m : {TransformMode::Freeform, TransformMode::Resize, TransformMode::Deform, TransformMode::Rotate})
+    for (TransformMode m :
+         {TransformMode::Freeform, TransformMode::Resize, TransformMode::Deform, TransformMode::Rotate, TransformMode::Warp})
         EXPECT_EQ(transformModeFromKey(transformModeKey(m)), m);
     EXPECT_TRUE(isSelectionTool(FixedTool::Marquee));
     EXPECT_FALSE(isSelectionTool(FixedTool::Move));
@@ -142,6 +143,29 @@ TEST(FixedToolsJson, SavedQualitiesStay) {
     ASSERT_TRUE(unsaved.ok());
     EXPECT_EQ(unsaved.value().fixed.marquee.dragging, transform::Interpolation::Bilinear);
     EXPECT_EQ(unsaved.value().fixed.marquee.final, transform::Interpolation::Bicubic);
+}
+
+// Warp's Grid is saved with the other options; a tools.json from before it has none and loads with 3, and one out of range is
+// brought into 1 … 10.
+TEST(FixedToolsJson, WarpGridSavesAndLoads) {
+    ToolBoxState state = defaultToolBoxState();
+    state.fixed.marquee.warpCells = 7;
+    state.fixed.marquee.transformMode = TransformMode::Warp;
+    const auto back = toolBoxStateFromJson(QJsonDocument::fromJson(QJsonDocument(toJson(state)).toJson()).object());
+    ASSERT_TRUE(back.ok());
+    EXPECT_EQ(back.value().fixed.marquee.warpCells, 7);
+    EXPECT_EQ(back.value().fixed.marquee.transformMode, TransformMode::Warp);
+
+    QJsonObject json = toJson(defaultToolBoxState());
+    json["fixedTools"] = QJsonObject{{"marquee", QJsonObject{{"transformMode", "deform"}, {"perspective", 20}}}};
+    const auto old = toolBoxStateFromJson(json);
+    ASSERT_TRUE(old.ok());
+    EXPECT_EQ(old.value().fixed.marquee.warpCells, 3);
+
+    json["fixedTools"] = QJsonObject{{"marquee", QJsonObject{{"warpGrid", 40}}}};
+    EXPECT_EQ(toolBoxStateFromJson(json).value().fixed.marquee.warpCells, 10);
+    json["fixedTools"] = QJsonObject{{"marquee", QJsonObject{{"warpGrid", 0}}}};
+    EXPECT_EQ(toolBoxStateFromJson(json).value().fixed.marquee.warpCells, 1);
 }
 
 TEST(FixedToolsJson, MissingOptionsDefault) {

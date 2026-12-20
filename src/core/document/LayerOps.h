@@ -20,6 +20,9 @@ namespace doodlebold::layer_ops {
 EditResult<LayerId> addLayer(DocumentState& s);
 EditResult<LayerId> addFolder(DocumentState& s);
 EditResult<LayerId> duplicate(DocumentState& s, LayerId id);
+// Duplicate Layer with several chosen: each (layer_ops::topMost, a folder with what is in it) duplicated just above itself, as
+// duplicate does; the top copy current. Returns the copies' ids, bottom to top. NoSuchLayer with none.
+EditResult<std::vector<LayerId>> duplicateLayers(DocumentState& s, const std::vector<LayerId>& ids);
 EditResult<> remove(DocumentState& s, LayerId id);
 // Composites `id` onto the sibling below it; the lower layer keeps its own properties and becomes current.
 EditResult<> mergeDown(DocumentState& s, LayerId id);
@@ -27,12 +30,21 @@ EditResult<> mergeDown(DocumentState& s, LayerId id);
 EditResult<> transferDown(DocumentState& s, LayerId id);
 // The layer panel's several selected layers, one step. A selected folder counts with everything inside it. Delete: LastLayer
 // if none would remain. Clear: what can be cleared is, the others stay; refused only if nothing could. Merge: into the lowest
-// of them, which keeps its name, place, mode and opacity, like Merge Down repeated; hidden ones go in as if shown.
+// of them, which keeps its name, place, mode and opacity, like Merge Down repeated; hidden ones go in as if shown. Merge of one
+// folder alone collapses it: its layers, as it shows them (hidden ones left out), become its pixels, drawn through its mask,
+// and it keeps its name, place, mode (Pass Through becomes Normal), opacity and clipping.
 EditResult<> removeLayers(DocumentState& s, const std::vector<LayerId>& ids);
 // Moves them into folder `parent`, keeping their order, with `index` their place among the children that stay.
 EditResult<> moveLayers(DocumentState& s, const std::vector<LayerId>& ids, LayerId parent, int index);
 EditResult<> clearLayers(DocumentState& s, const std::vector<LayerId>& ids);
 EditResult<LayerId> mergeLayers(DocumentState& s, const std::vector<LayerId>& ids);
+// Of the several selected layers, those not inside a selected folder, bottom to top: what Copy takes.
+std::vector<LayerId> topMost(const LayerStack& layers, const std::vector<LayerId>& ids);
+// Paste of copied layers (bottom to top, from a canvas `canvas` in size): copies of them, with new ids, above the current layer
+// in their order, the top one current. From a canvas of another size they are laid from its top-left, keeping what falls past
+// the canvas, their masks laid as Paste Layer Mask lays one.
+// Returns their ids, bottom to top. NoChange with none; FoldersTooDeep if a folder would go deeper than folders may.
+EditResult<std::vector<LayerId>> pasteLayers(DocumentState& s, const std::vector<LayerNode>& layers, const QSize& canvas);
 // Merge Visible Layers: every visible layer composited into a new layer ("LayerN", Normal 100 %) at the top; hidden layers
 // stay, folders left empty go. Flatten Image: that new layer is all that remains. Both make it current.
 EditResult<LayerId> mergeVisible(DocumentState& s);

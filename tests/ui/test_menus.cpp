@@ -303,7 +303,7 @@ TEST_F(MenuTest, EntriesAreGreyedWhenTheyCannotApply) {
     EXPECT_FALSE(command("edit.undo")->isEnabled());
     EXPECT_FALSE(command("edit.redo")->isEnabled());
     EXPECT_FALSE(command("edit.cut")->isEnabled());
-    EXPECT_FALSE(command("edit.copy")->isEnabled());
+    EXPECT_TRUE(command("edit.copy")->isEnabled()) << "with nothing selected, Copy takes the whole layer";
     EXPECT_FALSE(command("selection.deselect")->isEnabled());
     EXPECT_FALSE(command("selection.invert")->isEnabled());
     EXPECT_FALSE(command("layer.delete")->isEnabled());
@@ -672,4 +672,25 @@ TEST_F(MenuTest, RotateAndTrimResize) {
     EXPECT_TRUE(d->undo());
     QCoreApplication::processEvents();
     EXPECT_EQ(d->size(), size.transposed());
+}
+
+// Merge Layers (Ctrl+E) with a folder chosen collapses it into one layer in its place, as one undo step; with a layer chosen it
+// still merges it down.
+TEST_F(MenuTest, MergeCollapsesChosenFolder) {
+    openCanvas();
+    const LayerId folder = doc()->addFolder().value();
+    const LayerId inner = doc()->addLayer().value();
+    ASSERT_TRUE(doc()->moveLayer(inner, folder, 0));
+    ASSERT_TRUE(doc()->fillLayer(inner, QColor(200, 30, 30)));
+    doc()->setCurrentLayer(folder);
+    const int steps = doc()->undoStack()->count();
+    command("layer.merge")->trigger();
+    EXPECT_EQ(doc()->undoStack()->count(), steps + 1);
+    ASSERT_TRUE(doc()->layer(folder));
+    EXPECT_FALSE(doc()->layer(folder)->isFolder());
+    EXPECT_FALSE(doc()->layer(inner));
+    EXPECT_EQ(doc()->layers().layerCount(), 2);
+
+    command("layer.merge")->trigger();
+    EXPECT_EQ(doc()->layers().layerCount(), 1) << "a layer merges down";
 }

@@ -1,6 +1,9 @@
 #pragma once
 
 #include "core/document/DocumentContent.h"
+#include "core/io/DoodleFormat.h"
+
+#include <QTemporaryDir>
 
 #include <gtest/gtest.h>
 
@@ -8,6 +11,39 @@
 #include <random>
 
 namespace doodlebold::testing {
+
+// While it lives, .doodle files are written as the builds before DoodleFormat::kSplitTilesVersion wrote them (no Split or
+// Modelled tiles): for the tests of an earlier version's writing, and of opening the files earlier builds wrote.
+struct EarlierTileCodecs {
+    EarlierTileCodecs() { DoodleFormat::setTileCodecsWritten(DoodleFormat::TileCodecs::Earlier); }
+    ~EarlierTileCodecs() { DoodleFormat::setTileCodecsWritten(DoodleFormat::TileCodecs::Modelled); }
+    EarlierTileCodecs(const EarlierTileCodecs&) = delete;
+    EarlierTileCodecs& operator=(const EarlierTileCodecs&) = delete;
+};
+
+// While it lives, .doodle files are written as the builds that wrote DoodleFormat::kSplitTilesVersion wrote them (Split and Raw
+// tiles, no Modelled ones).
+struct SplitTileCodecs {
+    SplitTileCodecs() { DoodleFormat::setTileCodecsWritten(DoodleFormat::TileCodecs::Split); }
+    ~SplitTileCodecs() { DoodleFormat::setTileCodecsWritten(DoodleFormat::TileCodecs::Modelled); }
+    SplitTileCodecs(const SplitTileCodecs&) = delete;
+    SplitTileCodecs& operator=(const SplitTileCodecs&) = delete;
+};
+
+// The canvas saved as Save saves it and as a recovery copy (saveSafely: each written, read back through the reader and compared,
+// then kept). Neither may refuse a canvas the reader itself made: a field the reader normalises, moves from an older layout or
+// fills with a default would otherwise fail every save of such a canvas, and the painter could no longer save it.
+inline void expectSavesSafely(const DocumentContent& c) {
+    // Kept till the tests end, a new name for each save: the save makes its file the frames' copy, and where saved files aren't held
+    // open (Windows) the frames would read from a deleted file if it went with this.
+    static QTemporaryDir dir;
+    static int saves = 0;
+    const QString number = QString::number(++saves);
+    const auto saved = DoodleFormat::saveKeepingFrames(c, dir.filePath(QStringLiteral("saved %1.doodle").arg(number)));
+    EXPECT_TRUE(saved.ok()) << "Save: " << (saved.ok() ? std::string() : saved.error().describe().toStdString());
+    const auto copy = DoodleFormat::writeRecoveryCopy(c, dir.filePath(QStringLiteral("copy %1.doodle").arg(number)));
+    EXPECT_TRUE(copy.ok()) << "recovery copy: " << (copy.ok() ? std::string() : copy.error().describe().toStdString());
+}
 
 inline void scribble(TiledImage& img, const QRect& area, unsigned seed) {
     std::mt19937 rng(seed);
@@ -117,6 +153,42 @@ inline void expectSameNode(const LayerNode& a, const LayerNode& b, bool sameIds 
     ASSERT_EQ(a.children.size(), b.children.size());
     for (std::size_t i = 0; i < a.children.size(); ++i)
         expectSameNode(a.children[i], b.children[i], sameIds);
+}
+
+// What a saved file holds of layers as they were open, when saving keeps only the canvas: the same layers and settings, every pixel
+// and mask value on the canvas exactly, and nothing at all past it (every channel 0). Checked pixel by pixel, apart from the crop.
+inline void expectCanvasPartOf(const std::vector<LayerNode>& open, const std::vector<LayerNode>& saved, const QSize& canvas) {
+    constexpr int kTileChannels = Tile::kValues / (Tile::kSize * Tile::kSize);  // a pixel's values in a tile, RGBA
+    const QRect area(QPoint(0, 0), canvas);
+    ASSERT_EQ(open.size(), saved.size());
+    for (std::size_t i = 0; i < open.size(); ++i) {
+        const LayerNode& a = open[i];
+        const LayerNode& b = saved[i];
+        SCOPED_TRACE(qPrintable(a.props.name));
+        EXPECT_TRUE(a.props == b.props);
+        EXPECT_TRUE(a.text == b.text);
+        for (int y = 0; y < canvas.height(); ++y)
+            for (int x = 0; x < canvas.width(); ++x)
+                ASSERT_EQ(a.pixels.pixel(x, y), b.pixels.pixel(x, y)) << "pixel " << x << "," << y;
+        for (const auto& [coord, t] : b.pixels.tiles())
+            for (int y = 0; y < Tile::kSize; ++y)
+                for (int x = 0; x < Tile::kSize; ++x) {
+                    const QPoint at = coord.pixelRect().topLeft() + QPoint(x, y);
+                    if (!area.contains(at)) {
+                        ASSERT_TRUE(std::ranges::all_of(t->at(x, y), t->at(x, y) + kTileChannels, [](Channel v) { return v == 0; }))
+                            << "past the canvas at " << at.x() << "," << at.y();
+                    }
+                }
+        ASSERT_EQ(a.mask.has_value(), b.mask.has_value());
+        if (a.mask) {
+            for (int y = 0; y < canvas.height(); ++y)
+                for (int x = 0; x < canvas.width(); ++x)
+                    ASSERT_EQ(a.mask->at(x, y), b.mask->at(x, y)) << "mask at " << x << "," << y;
+            const QRect stored = b.mask->storedBounds(true);
+            EXPECT_TRUE(stored.isEmpty() || area.contains(stored)) << "the mask holds something past the canvas";
+        }
+        expectCanvasPartOf(a.children, b.children, canvas);
+    }
 }
 
 inline void expectSameContent(const DocumentContent& a, const DocumentContent& b) {

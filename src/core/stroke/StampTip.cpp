@@ -164,8 +164,13 @@ QRect rectOf(const PixelBounds& bounds) {
     return QRect(QPoint(bounds.left, bounds.top), QPoint(bounds.right - 1, bounds.bottom - 1));
 }
 
-bool isSolid(const DensityTile* tile, int index) {
-    return tile && tile->shape[index] >= 1.0f && tile->value[index] >= kSolidDensity;
+// The density from which more stamps show nothing more at a pixel: kSolidDensity, or with the paper on the whole coat, kPaperSolidDensity.
+float solidDensityOf(const StampTip& tip) {
+    return tip.coatBuildsThroughPaper ? kPaperSolidDensity : kSolidDensity;
+}
+
+bool isSolid(const DensityTile* tile, int index, float solidDensity) {
+    return tile && tile->shape[index] >= 1.0f && tile->value[index] >= solidDensity;
 }
 
 // The standard normal's cumulative distribution, read from a table, since a blurred outline asks for it twice a pixel a stamp. Read
@@ -1630,27 +1635,38 @@ void StampLayer::layStamps(const std::vector<std::size_t>& ready, StrokeBuffer& 
 
 namespace {
 
+// A pass's share (StampLayer::passOf) adds to the pixel's count, its tile counting them from the first.
+void addPass(DensityTile& tile, int index, float pass) {
+    if (pass <= 0.0f)
+        return;
+    if (tile.passes.empty())
+        tile.passes.assign(Tile::kSize * Tile::kSize, 0.0f);
+    tile.passes[static_cast<std::size_t>(index)] += pass;
+}
+
 // Density is kept times shape, since the merge divides by the pixel's shape.
-void addTo(DensityTile*& tile, std::unique_ptr<DensityTile>& fresh, int index, float density, float shape, float skirt) {
+void addTo(DensityTile*& tile, std::unique_ptr<DensityTile>& fresh, int index, float density, float shape, float skirt, float solidDensity,
+           float pass) {
     if (!tile) {
         fresh = std::make_unique<DensityTile>();
         tile = fresh.get();
     }
+    addPass(*tile, index, pass);
     tile->value[index] += density * shape;
     if (skirt > 0.0f)
         tile->value[index] += skirt;
     tile->shape[index] = std::max(tile->shape[index], shape);
-    if (isSolid(tile, index))
+    if (isSolid(tile, index, solidDensity))
         ++tile->solidPixels;
 }
 
 // addTo for eight pixels in a row, with no skirt: each lane takes the same steps as addTo, the pixels already solid passed. Says whether
 // any took paint.
-bool addEight(DensityTile& tile, int index, float density, float shape) {
+bool addEight(DensityTile& tile, int index, float density, float shape, float solidFrom) {
     float* value = tile.value.data() + index;
     float* shapes = tile.shape.data() + index;
     const __m256 v = _mm256_loadu_ps(value), s = _mm256_loadu_ps(shapes);
-    const __m256 one = _mm256_set1_ps(1.0f), solidDensity = _mm256_set1_ps(kSolidDensity);
+    const __m256 one = _mm256_set1_ps(1.0f), solidDensity = _mm256_set1_ps(solidFrom);
     const __m256 wasSolid = _mm256_and_ps(_mm256_cmp_ps(s, one, _CMP_GE_OQ), _mm256_cmp_ps(v, solidDensity, _CMP_GE_OQ));
     const __m256 takes = _mm256_andnot_ps(wasSolid, _mm256_castsi256_ps(_mm256_set1_epi32(-1)));
     const __m256 nv = _mm256_blendv_ps(v, _mm256_add_ps(v, _mm256_set1_ps(density * shape)), takes);
@@ -2460,28 +2476,37 @@ void StampLayer::layStampInTile(Job& job, std::size_t i) const {
                 job.tile = job.fresh.get();
             }
             for (; x + kSpanLanes <= to; x += kSpanLanes)
-                if (addEight(*job.tile, row + x, deep.density, deep.shape))
+                if (addEight(*job.tile, row + x, deep.density, deep.shape, solidDensityOf(m_tip)))
                     job.changed = true;
         }
         for (; x < to; ++x) {
-            if (isSolid(job.tile, row + x))
+            if (isSolid(job.tile, row + x, solidDensityOf(m_tip)))
                 continue;
-            addTo(job.tile, job.fresh, row + x, deep.density, deep.shape, 0.0f);
+            addTo(job.tile, job.fresh, row + x, deep.density, deep.shape, 0.0f, solidDensityOf(m_tip), 0.0f);
             job.changed = true;
         }
         layRun(to, right);
     }
 }
 
+float StampLayer::passOf(std::size_t i, int x, int y) const {
+    const Stamp& stamp = m_stamps[i];
+    // A shape laid as one stroke (StampForm::oneStroke) doesn't build up where its stamps overlap, through the paper or not.
+    if (!m_tip.coatBuildsThroughPaper || !m_tip.form || m_tip.form->oneStroke())
+        return 0.0f;
+    const float dx = m_deep[i].frame.dx(x), dy = m_deep[i].frame.dy(y);
+    return dx * dx + dy * dy <= stamp.radius * stamp.radius ? static_cast<float>(stamp.step) / (2.0f * stamp.radius) : 0.0f;
+}
+
 void StampLayer::layPixel(Job& job, std::size_t i, int x, int y, bool cutWhole) const {
     const QRect area = job.coord.pixelRect();
     const int index = (y - area.top()) * Tile::kSize + (x - area.left());
-    if (isSolid(job.tile, index))
+    if (isSolid(job.tile, index, solidDensityOf(m_tip)))
         return;
     float density = 0.0f, shape = 0.0f, skirt = 0.0f;
     if (!markOf(i, x, y, density, shape, skirt, cutWhole))
         return;
-    addTo(job.tile, job.fresh, index, density, shape, skirt);
+    addTo(job.tile, job.fresh, index, density, shape, skirt, solidDensityOf(m_tip), passOf(i, x, y));
     job.changed = true;
 }
 
@@ -2529,7 +2554,7 @@ bool StampLayer::skirtEightAvx2(Job& job, std::size_t i, int x, int y) const {
     float* value = job.tile->value.data() + index;
     float* shapes = job.tile->shape.data() + index;
     const __m256 v = _mm256_loadu_ps(value), s = _mm256_loadu_ps(shapes);
-    const __m256 one = _mm256_set1_ps(1.0f), solidDensity = _mm256_set1_ps(kSolidDensity);
+    const __m256 one = _mm256_set1_ps(1.0f), solidDensity = _mm256_set1_ps(solidDensityOf(m_tip));
     const __m256 wasSolid = _mm256_and_ps(_mm256_cmp_ps(s, one, _CMP_GE_OQ), _mm256_cmp_ps(v, solidDensity, _CMP_GE_OQ));
     const __m256 takes = _mm256_andnot_ps(wasSolid, lays);
     // addTo: its density (0) times its shape (1), then the skirt; the shape raised to 1.
@@ -2844,7 +2869,7 @@ void StampLayer::layGridGroup(Job& job, const std::vector<std::size_t>& ready) c
             tile.beforeValue[g] = tile.pointValue[g];
             tile.beforeShape[g] = tile.pointShape[g];
         }
-    const auto solid = [](float value, float shape) { return shape >= 1.0f && value >= kSolidDensity; };
+    const auto solid = [solidFrom = solidDensityOf(m_tip)](float value, float shape) { return shape >= 1.0f && value >= solidFrom; };
     const auto lay = [&](std::size_t i, int x, int y, float& value, float& shape) {
         if (solid(value, shape))
             return false;

@@ -38,11 +38,12 @@ struct ModeInfo {
     const char* key;
     const char* name;
 };
-constexpr std::array<ModeInfo, 4> kModes = {{
+constexpr std::array<ModeInfo, 5> kModes = {{
     {TransformMode::Freeform, "freeform", QT_TRANSLATE_NOOP("Transform", "Freeform")},
     {TransformMode::Resize, "resize", QT_TRANSLATE_NOOP("Transform", "Resize")},
     {TransformMode::Deform, "deform", QT_TRANSLATE_NOOP("Transform", "Deform")},
     {TransformMode::Rotate, "rotate", QT_TRANSLATE_NOOP("Transform", "Rotate")},
+    {TransformMode::Warp, "warp", QT_TRANSLATE_NOOP("Transform", "Warp")},
 }};
 
 struct LassoInfo {
@@ -110,6 +111,7 @@ std::optional<LassoMode> lassoModeFromKey(const QString& key) {
 FixedToolOptions FixedToolOptions::clamped() const {
     FixedToolOptions o = *this;
     o.marquee.perspective = std::clamp(o.marquee.perspective, 0, 100);
+    o.marquee.warpCells = std::clamp(o.marquee.warpCells, transform::Warp::kFewestCells, transform::Warp::kMostCells);
     o.wand.colourThreshold = std::clamp(o.wand.colourThreshold, 0, 255);
     o.wand.transparencyRange = std::clamp(o.wand.transparencyRange, 0, 255);
     o.wand.gapTolerance = std::clamp(o.wand.gapTolerance, 0, 100);

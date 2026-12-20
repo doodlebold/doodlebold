@@ -249,11 +249,15 @@ void FixedToolPanels::showTransform(std::optional<TransformMode> mode) {
 }
 
 // No mode is checked until a transform is open: an exclusive group keeps one checked, so it lets go while all are unchecked.
+// Warp's Grid shows while Warp is checked, and Perspective, which a warp's grid takes the place of, is greyed out.
 void FixedToolPanels::checkTransformMode() {
     m_modes->setExclusive(false);
     for (QAbstractButton* b : m_modes->buttons())
         b->setChecked(m_transformMode && m_modes->id(b) == int(*m_transformMode));
     m_modes->setExclusive(true);
+    const bool warp = m_transformMode == TransformMode::Warp;
+    m_warpGridRow->setVisible(warp);
+    m_perspectiveRow->setEnabled(!warp);
 }
 
 QWidget* FixedToolPanels::buildMarquee() {
@@ -273,15 +277,24 @@ QWidget* FixedToolPanels::buildMarquee() {
     root->addWidget(m_moveOutlineOnly);
 
     m_modes = new QButtonGroup(page);
-    const std::array<TransformMode, 4> modes = {TransformMode::Freeform, TransformMode::Resize, TransformMode::Deform,
-                                                TransformMode::Rotate};
+    const std::array<TransformMode, 5> modes = {TransformMode::Freeform, TransformMode::Resize, TransformMode::Deform,
+                                                TransformMode::Rotate, TransformMode::Warp};
     for (TransformMode m : modes) {
         radio(m_modes, root, transformModeName(m), QStringLiteral("mode_%1").arg(transformModeKey(m)), int(m),
               m == TransformMode::Freeform ? tr("Transforms the selection by moving the box's corners freely.")
               : m == TransformMode::Resize ? tr("Resizes the selection from the box's handles; Shift keeps its proportions.")
               : m == TransformMode::Deform ? tr("Moves the box's corners one at a time; the edge handles skew it.")
-                                           : tr("Turns the selection: drag outside the box; Shift snaps to 15°."));
+              : m == TransformMode::Rotate ? tr("Turns the selection: drag outside the box; Shift snaps to 15°.")
+                                           : tr("Bends the selection smoothly through a grid, to wrap it round a cylinder or along a "
+                                                "curve: drag a point, or inside a cell to move its four corners."));
     }
+    const BarRow warpGrid =
+        barRow(page, tr("Grid"), "warpGrid", transform::Warp::kMostCells,
+               tr("How many cells the warp's grid has along each side, from 1 to 10. Changing it starts the grid afresh."));
+    m_warpGridBar = warpGrid.bar;
+    m_warpGridBar->setRange(transform::Warp::kFewestCells, transform::Warp::kMostCells);
+    m_warpGridRow = warpGrid.row;
+    root->addWidget(warpGrid.row);
     auto* okRow = new QHBoxLayout;
     okRow->setSpacing(gap());
     m_ok = new QPushButton(tr("OK"), page);
@@ -293,14 +306,16 @@ QWidget* FixedToolPanels::buildMarquee() {
     okRow->addWidget(m_ok);
     okRow->addWidget(m_cancel);
     root->addLayout(okRow);
-    showTransform(std::nullopt);
 
     const BarRow perspective =
         barRow(page, tr("Perspective"), "perspective", 100,
                tr("When the corners are moved freely, how far the picture bends as if seen at an angle, from 0 (flat) to "
                   "100 %."));
     m_perspectiveBar = perspective.bar;
+    m_perspectiveRow = perspective.row;
     root->addWidget(perspective.row);
+    alignLabels({warpGrid.row, perspective.row});
+    showTransform(std::nullopt);
 
     // Flip and turn: exact, no resampling.
     const struct {
@@ -368,6 +383,8 @@ QWidget* FixedToolPanels::buildMarquee() {
     connect(m_cancel, &QPushButton::clicked, this, &FixedToolPanels::transformCancelled);
     connect(m_perspectiveBar, &ValueBar::valueChanged, this,
             [this](double d) { edit([v = int(std::lround(d))](FixedToolOptions& o) { o.marquee.perspective = v; }); });
+    connect(m_warpGridBar, &ValueBar::valueChanged, this,
+            [this](double d) { edit([v = int(std::lround(d))](FixedToolOptions& o) { o.marquee.warpCells = v; }); });
     for (int i = 0; i < 3; ++i)
         connect(m_resample[i], &QComboBox::activated, this, [this, i](int index) {
             const Interpolation q = Interpolation(m_resample[i]->itemData(index).toInt());
@@ -614,6 +631,7 @@ void FixedToolPanels::sync() {
     m_cutAndMove->setChecked(o.marquee.cutAndMove);
     m_moveOutlineOnly->setChecked(o.marquee.moveOutlineOnly);
     m_perspectiveBar->setValue(o.marquee.perspective);
+    m_warpGridBar->setValue(o.marquee.warpCells);
     const Interpolation qualities[3] = {o.marquee.dragging, o.marquee.preview, o.marquee.final};
     for (int i = 0; i < 3; ++i)
         m_resample[i]->setCurrentIndex(m_resample[i]->findData(int(qualities[i])));

@@ -151,8 +151,6 @@ TEST(Theme, StyleSheetPlaceholders) {
     EXPECT_TRUE(Theme::styleSheet(QStringLiteral("@captionSize"), v).endsWith(QStringLiteral("pt")));
 }
 
-// The design system's contrast promises (WCAG 2.1): text roles 4.5:1 on the grounds they are allowed on, the focus ring 3:1.
-// The owner's request: a name-and-description list spaced by its density, not by its own gaps, so the next list is spaced alike.
 // Every length is its 100 % value × the UI size, rounded half up, and never under 1 px unless it is 0 (option C of the UI
 // size: the chrome is drawn at the size, with no scale factor of Qt's).
 TEST(UiSize, LengthsRoundHalfUp) {

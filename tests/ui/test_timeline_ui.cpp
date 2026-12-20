@@ -3241,10 +3241,10 @@ TEST_F(TimelineUiTest, ClipboardKeysCopyFrames) {
     ASSERT_EQ(doc->frameCount(), 4);
     EXPECT_TRUE(drawn(1));
 
-    // After a click on the canvas the keys are the canvas's again: with no selection there, Cut and Copy have nothing to take.
+    // After a click on the canvas the keys are the canvas's again: with no selection there, Cut has nothing to take (Copy would
+    // take the whole layer).
     click(canvas, canvas->rect().center());
     EXPECT_FALSE(command("edit.cut")->isEnabled());
-    EXPECT_FALSE(command("edit.copy")->isEnabled());
     pressKey(window.get(), Qt::Key_X, Qt::ControlModifier, "edit.cut");
     EXPECT_EQ(doc->frameCount(), 4);
 }

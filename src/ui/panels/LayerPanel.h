@@ -42,6 +42,8 @@ public:
     void selectionFromLayer(LayerId id, Qt::KeyboardModifiers mods, bool mask = false);
     // The rows selected in the tree; the current layer is always one of them. View state, never written to the Document.
     const std::vector<LayerId>& selectedLayers() const { return m_selected; }
+    // Chooses these rows (layers pasted together); the current layer must be one of them, or it alone stays chosen.
+    void selectLayers(const std::vector<LayerId>& ids);
     // While frames are chosen in the timeline (FrameStrip::framesChosen) the current layer's row is greyed, the hover fill in
     // place of the selection's: the keys act on the frames. It stays the layer painted on.
     void setCurrentDimmed(bool dimmed);
@@ -57,7 +59,12 @@ public:
 signals:
     void editRefused(const QString& message);
 
+protected:
+    // Shift and Ctrl, pressed or let go wherever the keyboard is (the canvas too), and as the pointer over the list finds them.
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
+    void noteChoosingKeys(bool shift, bool ctrl);
     void onLayersChanged();
     void onCurrentLayerChanged();
     void onModelReset();
@@ -80,6 +87,8 @@ private:
     LayerItemDelegate* m_delegate = nullptr;
     bool m_currentDimmed = false;
     bool m_framesSelected = false;
+    bool m_shiftHeld = false;  // eventFilter
+    bool m_ctrlHeld = false;
     QLabel* m_framesNote = nullptr;  // "Multiple frames selected", shown with m_framesSelected
     QWidget* m_controls = nullptr;
     QToolButton* m_effectExpander = nullptr;

@@ -1,3 +1,4 @@
+#include "IoTestSupport.h"
 #include "core/animation/AnimationOps.h"
 #include "core/animation/AnimationVideo.h"
 #include "core/document/Clipboard.h"
@@ -464,6 +465,7 @@ TEST(Animation, CanvasEditsChangeEveryFrame) {
 }
 
 TEST(AnimationFile, FramesAndSoundsSurviveSaving) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(64, 64), Qt::white);
     const LayerId sky = doc.currentLayerId();
     paint(doc, QRect(0, 0, 64, 64), Qt::cyan);
@@ -485,6 +487,7 @@ TEST(AnimationFile, FramesAndSoundsSurviveSaving) {
     EXPECT_EQ(quint8(bytes[8]), DoodleFormat::kAnimationVersion);
     auto loaded = parse(bytes);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     const Animation& a = back.animation();
     ASSERT_EQ(back.frameCount(), 2);
@@ -505,6 +508,7 @@ TEST(AnimationFile, FramesAndSoundsSurviveSaving) {
 }
 
 TEST(AnimationFile, PictureKeepsOldVersion) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     paint(doc, QRect(0, 0, 8, 8), Qt::red);
     const QByteArray bytes = saved(doc.content());
@@ -791,6 +795,7 @@ TEST(AnimationFile, EndedTrackRoundTrips) {
     ASSERT_TRUE(animation_ops::hasEndedTracks(doc.state()));
     auto loaded = parse(saved(doc.content()));
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     EXPECT_EQ(back.beat(), 2);
     EXPECT_EQ(back.displayImage().pixel(20, 20), QColor(Qt::white).rgba());  // Track 1 ended
@@ -898,6 +903,7 @@ TEST(AnimationTracks, UndoGoesToItsTrack) {
 }
 
 TEST(AnimationFile, TracksRoundTrip) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     ASSERT_TRUE(doc.renameTrack(1, QStringLiteral("Ball")));
@@ -911,6 +917,7 @@ TEST(AnimationFile, TracksRoundTrip) {
     EXPECT_EQ(quint8(bytes[8]), DoodleFormat::kAnimationVersion);
     auto loaded = parse(bytes);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     const Animation& a = back.animation();
     ASSERT_EQ(a.trackCount(), 3);
@@ -960,6 +967,7 @@ TEST(AnimationFile, TracksRoundTrip) {
     }
     auto old = parse(out.data());
     ASSERT_TRUE(old) << old.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(old.value().content);  // version 20
     Document opened(old.value().content);
     ASSERT_EQ(opened.animation().trackCount(), 1);
     EXPECT_EQ(opened.frameCount(), 2);
@@ -1024,6 +1032,7 @@ TEST(AnimationFile, V21SoundLaneOpens) {
     });
     auto loaded = parse(old);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     const Animation& a = back.animation();
     ASSERT_EQ(a.trackCount(), 2);
@@ -1114,12 +1123,14 @@ QByteArray olderVideoFile(const Document& doc, bool frameless) {
 // Files from 0.1.4 and before with a video under the frames: its track opens as a drawn track keeping its drawings, with a note
 // of which picture each frame showed, and the pictures put in become raster layers at the bottom at the old opacity.
 TEST(AnimationFile, OldVideoTrackOpensDrawn) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     ASSERT_TRUE(doc.newFrame());  // the lower track's two frames: the video's
     paint(doc, QRect(0, 0, 8, 8), Qt::red);  // drawn over picture 1
     ASSERT_TRUE(doc.addTrack());
     auto loaded = parse(olderVideoFile(doc, false));
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     const DocumentContent& content = loaded.value().content;
     ASSERT_TRUE(content.olderVideo);
     EXPECT_EQ(content.olderVideo->video.path, QStringLiteral("/videos/walk.mp4"));
@@ -1204,6 +1215,7 @@ TEST(Animation, VolumeAndFoldsAreSaved) {
 
     auto loaded = parse(saved(doc.content()));
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     EXPECT_EQ(back.animation().tracks[static_cast<std::size_t>(sound)].volume, 40);
     EXPECT_EQ(back.animation().view.collapsed, view.collapsed);
@@ -1279,6 +1291,7 @@ TEST(AnimationFile, TweenFileOpens) {
     });
     auto loaded = parse(withKeys);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     EXPECT_EQ(back.frameCount(), 2);
 }
@@ -1398,6 +1411,7 @@ void changeTrack(QJsonObject& animation, int track, const std::function<void(QJs
 // Layers aren't shared any more, so an animation is written as version 22 again, with the empty canvas-wide "shared" list the
 // released 0.1.4 requires: it opens these files.
 TEST(AnimationFile, WrittenAsVersion22) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     twoTracksWithASky(doc);
     const QByteArray bytes = saved(doc.content());
@@ -1418,6 +1432,7 @@ TEST(AnimationFile, WrittenAsVersion22) {
 // Version 22 files from before tracks had their own shared layers kept one list for the canvas: they open, those layers
 // their tracks' own.
 TEST(AnimationFile, AVersion22CanvasWideSharedListOpens) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     const LayerId sky = twoTracksWithASky(doc);
     const QByteArray old = asVersion(saved(doc.content()), DoodleFormat::kAnimationVersion, [&](QJsonObject& a) {
@@ -1432,6 +1447,7 @@ TEST(AnimationFile, AVersion22CanvasWideSharedListOpens) {
     });
     auto loaded = parse(old);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     // It joins the track of the layer under it, so the picture stays as it was.
     EXPECT_EQ(back.animation().trackOfLayer(sky), 0);
@@ -1442,6 +1458,7 @@ TEST(AnimationFile, AVersion22CanvasWideSharedListOpens) {
 // Version 23, written between releases, kept a track's shared layers apart. They open as their frames' own: a shown track's,
 // in the stack, its frame's at the playhead; a hidden track's, held, its frame's at the playhead too, at the bottom.
 TEST(AnimationFile, V23SharedLayersOpen) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     const LayerId sky = twoTracksWithASky(doc);
     const std::vector<LayerId> first = ownIds(doc, 0, 0);
@@ -1454,6 +1471,7 @@ TEST(AnimationFile, V23SharedLayersOpen) {
     });
     auto loaded = parse(shown);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     EXPECT_EQ(ownIds(back, 0, 0), (std::vector<LayerId>{first[0], sky}));
     EXPECT_EQ(back.projection().pixel(28, 28), QColor(Qt::cyan).rgba());
@@ -1477,6 +1495,7 @@ TEST(AnimationFile, V23SharedLayersOpen) {
     });
     auto held = parse(hidden);
     ASSERT_TRUE(held) << held.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(held.value().content);
     Document again(held.value().content);
     ASSERT_TRUE(again.setTrackHidden(0, false));
     std::vector<LayerId> expected = second;
@@ -1622,6 +1641,7 @@ TEST(AnimationTracks, HoldAlwaysIsIndependent) {
 // The file keeps Hold Always; its hold is worked out again as it opens, past kMaxHold if the timeline is longer, while the
 // written hold stays in the range every reader takes.
 TEST(AnimationFile, HoldAlwaysSurvivesSaving) {
+    const doodlebold::testing::EarlierTileCodecs earlier;  // an earlier version's files
     Document doc(QSize(32, 32), Qt::white);
     twoTracks(doc);
     ASSERT_TRUE(doc.setHoldAlways(0, true));
@@ -1639,6 +1659,7 @@ TEST(AnimationFile, HoldAlwaysSurvivesSaving) {
     EXPECT_TRUE(written.value(QStringLiteral("holdAlways")).toBool());
     auto loaded = parse(bytes);
     ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    doodlebold::testing::expectSavesSafely(loaded.value().content);
     Document back(loaded.value().content);
     EXPECT_TRUE(frameOf(back, 1, 0).holdAlways);
     EXPECT_EQ(frameOf(back, 1, 0).hold, end);

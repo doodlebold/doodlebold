@@ -210,6 +210,10 @@ public:
 
     QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override { return {160, kRowHeight}; }
     void setDimmed(bool dimmed) { m_dimmed = dimmed; }
+    // Shift or Ctrl held (LayerPanel::eventFilter): the row's boxes and fold arrow, which don't act then, are drawn as a disabled
+    // check box and arrow are, without a hover frame, so it shows that clicking them does nothing.
+    void setKeysHeld(bool held) { m_keysHeld = held; }
+    bool keysHeld() const { return m_keysHeld; }
 
     // The check box under the pointer (LayerTreeView::trackHover), drawn with the style's hover frame.
     struct BoxHover {
@@ -243,22 +247,28 @@ public:
         if (index.data(LayerTreeModel::ClippingRole).toBool())
             p->fillRect(box.left() + 1, box.top() + 1, kClipBarWidth, box.height() - 2, QColor::fromRgba(Theme::kClipBar));
 
-        const RowBox hovered = m_hover.row == index ? m_hover.box : RowBox::None;
-        drawCheckBox(p, option, r.visibleBox, enabled && hovered == RowBox::Visible);
-        drawCheckBox(p, option, r.lockBox, enabled && hovered == RowBox::Lock);
-        if (!enabled)
+        const bool boxesAct = enabled && !m_keysHeld;
+        const RowBox hovered = boxesAct && m_hover.row == index ? m_hover.box : RowBox::None;
+        drawCheckBox(p, option, r.visibleBox, hovered == RowBox::Visible, boxesAct);
+        drawCheckBox(p, option, r.lockBox, hovered == RowBox::Lock, boxesAct);
+        if (!boxesAct)
             p->setOpacity(DoodleboldStyle::kDisabledIconOpacity);
         if (visible)
             m_visible.paint(p, glyphIn(r.visibleBox));
         if (index.data(LayerTreeModel::LockedRole).toBool())
             m_lock.paint(p, glyphIn(r.lockBox));
+        if (enabled)
+            p->setOpacity(1.0);  // only the boxes faded while the keys are held
 
         // Hidden itself or inside a hidden folder, at any depth: either way it isn't shown on the canvas. Its boxes, drawn above, keep
         // its own visibility.
         if ((!visible || insideHiddenFolder(index)) && enabled)
             p->setOpacity(kHiddenRowOpacity);
         if (folder)
-            drawArrow(p, r.arrow, option.state & QStyle::State_Open, highlighted);
+            drawArrow(p, r.arrow, option.state & QStyle::State_Open,
+                      !boxesAct && enabled ? Token::TextDisabled
+                      : highlighted        ? Token::SelectedText
+                                           : Token::TextMuted);
 
         if (folder) {
             const QRect icon =
@@ -268,7 +278,7 @@ public:
             drawThumbnail(p, r.thumb, qvariant_cast<QImage>(index.data(Qt::DecorationRole)));
         }
         if (index.data(LayerTreeModel::HasMaskRole).toBool())
-            drawMask(p, option, r, index, enabled ? hovered : RowBox::None);
+            drawMask(p, option, r, index, hovered, boxesAct);
 
         if (!enabled)
             p->setOpacity(1.0);  // TextDisabled is the faded text's own colour
@@ -298,11 +308,11 @@ public:
 private:
     // An empty box as the style draws a check box, never ticked: a ticked one's accent fill would vanish on the chosen row's own
     // blue, so a ticked box shows its glyph (glyphIn) instead.
-    static void drawCheckBox(QPainter* p, const QStyleOptionViewItem& option, const QRect& box, bool hovered) {
+    static void drawCheckBox(QPainter* p, const QStyleOptionViewItem& option, const QRect& box, bool hovered, bool acts) {
         QStyleOption check;
         check.rect = box;
         check.state = QStyle::State_Off;
-        if (option.state & QStyle::State_Enabled)
+        if (acts)
             check.state |= QStyle::State_Enabled;
         if (hovered)
             check.state |= QStyle::State_MouseOver;
@@ -312,11 +322,11 @@ private:
 
     static QRect glyphIn(const QRect& box) { return box.adjusted(kGlyphInset, kGlyphInset, -kGlyphInset, -kGlyphInset); }
 
-    static void drawArrow(QPainter* p, const QRect& area, bool open, bool onSelected) {
+    static void drawArrow(QPainter* p, const QRect& area, bool open, Token colour) {
         const QPoint c = area.center();
         p->setRenderHint(QPainter::Antialiasing);
         p->setPen(Qt::NoPen);
-        p->setBrush(Theme::color(onSelected ? Token::SelectedText : Token::TextMuted));
+        p->setBrush(Theme::color(colour));
         if (open)
             p->drawPolygon(
                 QPolygon({c + QPoint(-kArrowHalfBase, -kArrowBack), c + QPoint(kArrowHalfBase, -kArrowBack), c + QPoint(0, kArrowTip)}));
@@ -339,13 +349,18 @@ private:
     }
 
     // The mask's switches are check boxes as the visibility and lock boxes are: empty when off, their glyph in them when on.
-    void drawMask(QPainter* p, const QStyleOptionViewItem& option, const RowRects& r, const QModelIndex& index, RowBox hovered) const {
-        drawCheckBox(p, option, r.maskSwitch, hovered == RowBox::MaskOn);
-        drawCheckBox(p, option, r.maskLink, hovered == RowBox::MaskLink);
+    void drawMask(QPainter* p, const QStyleOptionViewItem& option, const RowRects& r, const QModelIndex& index, RowBox hovered,
+                  bool boxesAct) const {
+        drawCheckBox(p, option, r.maskSwitch, hovered == RowBox::MaskOn, boxesAct);
+        drawCheckBox(p, option, r.maskLink, hovered == RowBox::MaskLink, boxesAct);
+        const double opacity = p->opacity();
+        if (boxesAct != bool(option.state & QStyle::State_Enabled))  // keys held: faded as a disabled icon (the greyed list is already)
+            p->setOpacity(opacity * DoodleboldStyle::kDisabledIconOpacity);
         if (index.data(LayerTreeModel::MaskEnabledRole).toBool())
             m_maskOn.paint(p, glyphIn(r.maskSwitch));
         if (index.data(LayerTreeModel::MaskLinkedRole).toBool())
             m_maskLink.paint(p, glyphIn(r.maskLink));
+        p->setOpacity(opacity);
         const QImage image = qvariant_cast<QImage>(index.data(LayerTreeModel::MaskThumbRole));
         if (image.isNull())
             return;
@@ -428,6 +443,7 @@ private:
 
     QIcon m_visible, m_lock, m_folder, m_folderOpen, m_maskOn, m_maskLink;
     bool m_dimmed = false;  // LayerPanel::setCurrentDimmed: the chosen rows drawn with the hover fill
+    bool m_keysHeld = false;  // setKeysHeld
     BoxHover m_hover;
 };
 
@@ -460,6 +476,8 @@ public:
 
     std::function<void(LayerId, Qt::KeyboardModifiers, bool mask)> selectFromLayer;
     std::function<void(LayerId, bool mask)> chooseTarget;
+    // Back to the current layer's pixels from its mask (a thumbnail Shift+clicked).
+    std::function<void()> leaveMask;
 
     bool moving() const { return m_move != nullptr; }
 
@@ -513,6 +531,11 @@ protected:
         // drag begun and ended, would take them as a selection drag over every row from the press (feedback: "When dragging a layer
         // over other layers with the pen, it selects them"). They end with the mouse release.
         if (m_penMoved) {
+            event->accept();
+            return;
+        }
+        // Pressed with Shift or Ctrl held, a row is only chosen: its moves neither drag it nor choose the rows passed over.
+        if ((event->buttons() & Qt::LeftButton) && choosingKeys(m_pressKeys | event->modifiers())) {
             event->accept();
             return;
         }
@@ -589,6 +612,7 @@ protected:
             return;
         }
         m_mousePressed = event->position().toPoint();
+        m_pressKeys = event->modifiers();
         m_penMoved = false;
         m_pressTaken = toggleAt(event);
         if (m_pressTaken)
@@ -803,6 +827,7 @@ private:
         const QPoint pos = event->position().toPoint();
         if (event->type() == QEvent::TabletPress) {
             m_penDown = event->button() == Qt::LeftButton;
+            m_penKeys = event->modifiers();
             m_penPressed = pos;
             m_penRow = indexAt(pos);
             return false;
@@ -816,7 +841,7 @@ private:
             event->ignore();  // Qt still makes the mouse's release from it, which ends the press it began
             return false;
         }
-        if (!m_move && m_penDown && !m_pressTaken && m_penRow.isValid() &&
+        if (!m_move && m_penDown && !m_pressTaken && m_penRow.isValid() && !choosingKeys(m_penKeys | event->modifiers()) &&
             (pos - m_penPressed).manhattanLength() > QApplication::startDragDistance() &&
             (model()->flags(m_penRow) & Qt::ItemIsDragEnabled)) {
             if (!selectionModel()->isSelected(m_penRow))  // the mouse's press selects it; a pen's press without one, here
@@ -838,6 +863,13 @@ private:
     QPersistentModelIndex m_penRow;
     bool m_penMoved = false;  // the pen's move landed; the mouse events made from it until the release are the move's, not a click
     bool m_pressTaken = false;  // a switch in the row (a check box, the mask's) took the press: no drag comes of it
+    Qt::KeyboardModifiers m_pressKeys;  // held at the mouse's press
+    Qt::KeyboardModifiers m_penKeys;  // held at the pen's press
+
+    // While Shift or Ctrl is held a click on a row only chooses rows (Shift a range, Ctrl one more or less): it drags nothing, and the
+    // row's boxes and fold arrow don't act (asked for as "Ignore clicks to any of the layer card buttons" while Shift is held, and the
+    // same for Ctrl).
+    static bool choosingKeys(Qt::KeyboardModifiers keys) { return keys & (Qt::ShiftModifier | Qt::ControlModifier); }
 
     // Every row shown from the last row clicked without Shift to `index`. Qt's own Shift+click selected only the clicked row
     // when the range went into a folder here.
@@ -886,6 +918,11 @@ private:
         const bool onThumb = r.thumb.contains(pos), onMask = r.mask.contains(pos);
         if ((event->modifiers() & Qt::ControlModifier) && (onThumb || onMask) && selectFromLayer) {
             selectFromLayer(id, event->modifiers(), onMask);
+        } else if (choosingKeys(event->modifiers())) {
+            // Shift on a thumbnail switches nothing, and a mask being edited is let go ("If the mask is selected, deselect it").
+            if ((onThumb || onMask) && leaveMask && event->type() == QEvent::MouseButtonPress)
+                leaveMask();
+            return false;  // the row chosen, as Shift or Ctrl chooses it
         } else if (r.maskSwitch.contains(pos)) {
             model()->setData(index, !index.data(LayerTreeModel::MaskEnabledRole).toBool(), LayerTreeModel::MaskEnabledRole);
         } else if (r.maskLink.contains(pos)) {
@@ -987,7 +1024,7 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     m_mergeButton = addButton(1, 1, "layer-merge", tr("Merge Layers"), "mergeLayersButton", "layer.merge");
     auto* clear = addButton(1, 4, "layer-clear", tr("Clear Layer"), "clearLayerButton", "layer.erase");
     m_deleteButton = addButton(1, 5, "layer-delete", tr("Delete Layer"), "deleteButton", "layer.delete");
-    m_oneLayerButtons = {newLayer, newFolder, duplicate, mergeDown};
+    m_oneLayerButtons = {newLayer, newFolder, mergeDown};
 
     m_view = new LayerTreeView(this);
     m_view->setObjectName(QStringLiteral("layerTree"));
@@ -1011,6 +1048,10 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
         m_doc->setCurrentLayer(id);
         m_doc->setMaskTarget(mask);
     };
+    m_view->leaveMask = [this] {
+        if (m_doc)
+            m_doc->setMaskTarget(false);
+    };
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     // Shown only while there is a sideways range, more than kFittedDepth folders deep (LayerTreeView::updateGeometries): asked for as
     // "no horizontal scrollbar at the bottom of the layer panel" when there are more than 2 nested layers.
@@ -1018,6 +1059,7 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     m_view->setMouseTracking(true);
     m_view->setDragEnabled(true);
     m_view->setAcceptDrops(true);
+    qApp->installEventFilter(this);  // Shift and Ctrl wherever the keyboard is (eventFilter)
     m_view->setDragDropMode(QAbstractItemView::InternalMove);
     m_view->setDefaultDropAction(Qt::MoveAction);
     m_view->setDropIndicatorShown(true);
@@ -1066,8 +1108,16 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
             refuseIfFailed(m_doc->addFolder());
     });
     connect(duplicate, &QToolButton::clicked, this, [this, refuseIfFailed] {
-        if (m_doc)
+        if (!m_doc)
+            return;
+        if (m_selected.size() <= 1) {
             refuseIfFailed(m_doc->duplicateLayer(m_doc->currentLayerId()));
+            return;
+        }
+        const auto copies = m_doc->duplicateLayers(m_selected);
+        if (copies)
+            selectLayers(copies.value());
+        refuseIfFailed(copies);
     });
     connect(mergeDown, &QToolButton::clicked, this, [this, refuseIfFailed] {
         if (m_doc)
@@ -1211,6 +1261,51 @@ void LayerPanel::onTreeRowsSelected() {
     syncControls();
 }
 
+// Key events go to the widget with the keyboard, often the canvas, so the application's events are watched for Shift and Ctrl. A key
+// let go while another window had the keyboard is never heard: the pointer's next move over the list says what is held.
+bool LayerPanel::eventFilter(QObject* watched, QEvent* event) {
+    switch (event->type()) {
+    case QEvent::KeyPress:
+    case QEvent::KeyRelease: {
+        const auto* key = static_cast<QKeyEvent*>(event);
+        const bool down = event->type() == QEvent::KeyPress;
+        if (key->key() == Qt::Key_Shift)
+            noteChoosingKeys(down, m_ctrlHeld);
+        else if (key->key() == Qt::Key_Control)
+            noteChoosingKeys(m_shiftHeld, down);
+        break;
+    }
+    case QEvent::HoverEnter:
+    case QEvent::HoverMove:
+        if (watched == m_view->viewport()) {
+            const Qt::KeyboardModifiers keys = static_cast<QHoverEvent*>(event)->modifiers();
+            noteChoosingKeys(keys & Qt::ShiftModifier, keys & Qt::ControlModifier);
+        }
+        break;
+    default: break;
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+// The boxes are drawn greyed while either is held (LayerItemDelegate::setKeysHeld). The list is drawn again only while the pointer is
+// over the panel or it has the keyboard: Shift and Ctrl pressed on the canvas while painting don't repaint it.
+void LayerPanel::noteChoosingKeys(bool shift, bool ctrl) {
+    m_shiftHeld = shift;
+    m_ctrlHeld = ctrl;
+    const bool held = shift || ctrl;
+    if (held == m_delegate->keysHeld())
+        return;
+    m_delegate->setKeysHeld(held);
+    if (underMouse() || isAncestorOf(QApplication::focusWidget()))
+        m_view->viewport()->update();
+}
+
+void LayerPanel::selectLayers(const std::vector<LayerId>& ids) {
+    m_selected = ids;
+    selectCurrent(true);
+    syncControls();
+}
+
 void LayerPanel::syncControls() {
     const LayerNode* layer = m_doc ? m_doc->currentLayer() : nullptr;
     const bool several = m_selected.size() > 1;
@@ -1220,7 +1315,7 @@ void LayerPanel::syncControls() {
 
     for (QToolButton* button : std::as_const(m_oneLayerButtons))
         button->setEnabled(!several);
-    m_mergeButton->setEnabled(several);
+    m_mergeButton->setEnabled(several || (layer && layer->isFolder()));  // a folder alone collapses into one layer
     m_deleteButton->setEnabled(m_doc && (m_doc->frameLayerCount() > 1 || m_doc->maskTarget()));  // the mask goes, not the layer
     m_newMaskButton->setEnabled(layer && !several && !layer->mask);
     m_applyMaskButton->setEnabled(layer && !several && layer->mask && !layer->isFolder() && !layer->isText());
