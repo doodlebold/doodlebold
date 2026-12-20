@@ -689,8 +689,6 @@ TEST_F(OptionsTest, OptionsAreKeptInQSettingsAndClamped) {
     EXPECT_TRUE(app_identity::settings().contains(QStringLiteral("options/minimumPressure")));
 }
 
-// The owner's request: where undo steps keep their pixels, Automatic unless chosen, and a limit to the disk space their files
-// take, shown only where steps go to disk.
 TEST_F(OptionsTest, UndoDiskLimitShownIfDisk) {
     EXPECT_EQ(AppOptions::Values{}.undoPlace, AppOptions::UndoPlace::Automatic);
     EXPECT_EQ(AppOptions::Values{}.undoDiskGB, AppOptions::kDefaultUndoDiskGB);
@@ -746,8 +744,6 @@ TEST_F(OptionsTest, UndoDiskLimitShownIfDisk) {
     window->options()->setValues(AppOptions::Values{});
 }
 
-// The owner's request: the disk limit's help goes with the disk row, hidden where nothing goes to disk, also in a dialog opened
-// with Memory only already chosen.
 TEST_F(OptionsTest, UndoDiskHelpShownIfDisk) {
     OptionsDialog* dlg = openOptions();
     ASSERT_TRUE(dlg);
