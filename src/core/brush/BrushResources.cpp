@@ -1,5 +1,7 @@
 #include "core/brush/BrushResources.h"
 #include "core/brush/BrushSettings.h"
+#include "core/io/FileLimits.h"
+#include "core/io/PictureFormats.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -145,18 +147,54 @@ QString BrushResourceLibrary::defaultFolder() {
     return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("brushes"));
 }
 
+namespace {
+
+// The largest brush picture decoded, in pixels: one as large as the largest canvas. Its size is read from the file first, so a small
+// file can't make an import or a start decode gigabytes (an import keeps at most kMaxImportSide a side of it in any case).
+constexpr std::int64_t kLargestPicturePixels = file_limits::kMaxLayerPixels;
+
+// A brush picture file in an allowed format, in colour; null if it isn't one or can't be read.
+QImage readBrushPictureFile(const QString& path, BrushPictureSize size) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    QImageReader reader;
+    if (!io::openAllowedPicture(reader, file, io::allowedFormatForSuffix(QFileInfo(path).suffix())))
+        return {};
+    reader.setAutoTransform(true);
+    return readBrushPicture(reader, size);
+}
+
+}
+
+QImage readBrushPicture(QImageReader& reader, BrushPictureSize size) {
+    const QSize claimed = reader.size();
+    if (!claimed.isValid() || claimed.isEmpty() || std::int64_t(claimed.width()) * claimed.height() > kLargestPicturePixels)
+        return {};
+    file_limits::DecodeBudget budget;
+    if (!budget.take(io::decodedPictureBytes(claimed, reader)))
+        return {};
+    // Decoded whole, then scaled as before. Qt's scaled decoding (setScaledSize) saves memory only for JPEG, the one format it
+    // decodes smaller, and there it gives other pixels than this scaling; for the rest it decodes whole and scales just so.
+    QImage image = reader.read();
+    if (image.isNull() || image.size().isEmpty())
+        return {};
+    const int most = BrushResourceLibrary::kMaxImportSide;
+    if (size == BrushPictureSize::Imported && (image.width() > most || image.height() > most))
+        image = image.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return image;
+}
+
 void BrushResourceLibrary::reload() {
     m_user.clear();
     QStringList patterns;
-    for (const QByteArray& format : QImageReader::supportedImageFormats())
-        patterns << QStringLiteral("*.") + QString::fromLatin1(format);
+    for (const QString& suffix : io::allowedPictureSuffixes())
+        patterns << QStringLiteral("*.") + suffix;
     for (ResourceKind kind : kResourceKinds) {
         const QDir dir(QDir(m_folder).filePath(resourceFolder(kind)));
         for (const QFileInfo& info : dir.entryInfoList(patterns, QDir::Files, QDir::Name)) {
-            QImageReader reader(info.filePath());
-            reader.setAutoTransform(true);
-            const QImage image = reader.read();
-            if (image.isNull() || image.size().isEmpty())
+            const QImage image = readBrushPictureFile(info.filePath(), BrushPictureSize::AsStored);
+            if (image.isNull())
                 continue;
             auto r = std::make_unique<BrushResource>();
             // A file may not take the name of a "none" entry: every tool that has no form would be using it.
@@ -273,15 +311,9 @@ QString BrushResourceLibrary::uniqueName(ResourceKind kind, const QString& base)
 }
 
 Result<QString, ResourceError> BrushResourceLibrary::importImage(ResourceKind kind, const QString& path, SameName sameName) {
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    QImage image = reader.read();
+    const QImage image = readBrushPictureFile(path, BrushPictureSize::Imported);
     if (image.isNull())
         return Result<QString, ResourceError>::failure(ResourceError::Unreadable);
-    if (image.size().isEmpty())
-        return Result<QString, ResourceError>::failure(ResourceError::Empty);
-    if (image.width() > kMaxImportSide || image.height() > kMaxImportSide)
-        image = image.scaled(kMaxImportSide, kMaxImportSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     const QString base = safeName(QFileInfo(path).completeBaseName());
     const bool replace = sameName == SameName::Replace && !isReserved(base);
     const BrushResource* old = replace ? findUser(kind, base) : nullptr;

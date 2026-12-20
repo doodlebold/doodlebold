@@ -1,6 +1,7 @@
 #include "ui/ResourcesPage.h"
 
 #include "core/brush/BrushPack.h"
+#include "core/io/PictureFormats.h"
 #include "core/tools/ToolBox.h"
 #include "ui/PackImportDialog.h"
 #include "ui/Components.h"
@@ -16,7 +17,6 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
-#include <QImageReader>
 #include <QInputDialog>
 #include <QLabel>
 #include <QListWidget>
@@ -52,7 +52,7 @@ QStringList droppedImages(const QMimeData* mime) {
     if (!mime || !mime->hasUrls())
         return out;
     for (const QUrl& url : mime->urls())
-        if (url.isLocalFile() && !QImageReader::imageFormat(url.toLocalFile()).isEmpty())
+        if (url.isLocalFile() && io::isAllowedPictureFile(url.toLocalFile()))
             out << url.toLocalFile();
     return out;
 }
@@ -299,8 +299,8 @@ void ResourcesPage::importPack(const QString& path) {
 
 QStringList ResourcesPage::askFiles() {
     QStringList patterns;
-    for (const QByteArray& format : QImageReader::supportedImageFormats())
-        patterns << QStringLiteral("*.") + QString::fromLatin1(format);
+    for (const QString& suffix : io::allowedPictureSuffixes())
+        patterns << QStringLiteral("*.") + suffix;
     return QFileDialog::getOpenFileNames(this, tr("Add %1").arg(kindLabel(kind())), QString(),
                                          tr("Images (%1)").arg(patterns.join(QLatin1Char(' '))));
 }

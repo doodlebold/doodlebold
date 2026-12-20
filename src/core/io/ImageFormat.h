@@ -10,7 +10,7 @@
 
 namespace doodlebold {
 
-// A picture file as a one-layer document (reading: whatever Qt's plugins decode) and the flattened canvas as a picture
+// A picture file as a one-layer document (reading: the formats io::kAllowedPictureFormats lists) and the flattened canvas as a picture
 // (writing: BMP, TGA and JPEG are written here so that the headers and JPEG options are exactly as chosen; PNG by QImageWriter).
 class ImageFormat : public DocumentFormat {
 public:
