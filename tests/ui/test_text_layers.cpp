@@ -113,7 +113,7 @@ FileResult<LoadedDocument> readWithPlugin(std::function<int(const doodlebold_rea
     f.name = "Text drawing test";
     f.extensions = "textdrawingtest";
     f.read = pluginRead;
-    const PluginFormat plugin(nullptr, f, {QStringLiteral("textdrawingtest")});
+    const PluginFormat plugin = PluginFormat::fromFunctionsForTests(f);
     QBuffer buf;
     buf.setData("anything");
     buf.open(QIODevice::ReadOnly);

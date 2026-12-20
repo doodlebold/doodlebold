@@ -8,7 +8,6 @@
 
 #include <QCoreApplication>
 #include <QGuiApplication>
-#include <QLibrary>
 #include <QSet>
 #include <QStringDecoder>
 
@@ -598,14 +597,17 @@ void fillBackground(const CanvasBackground& background, std::uint8_t out[4]) {
 
 }
 
-PluginFormat::PluginFormat(std::shared_ptr<QLibrary> library, const doodlebold_format& format, QStringList extensions)
-    : m_library(std::move(library)),
-      m_format(format),
+PluginFormat::PluginFormat(const doodlebold_format& format)
+    : m_format(format),
       m_id(QString::fromUtf8(format.id)),
       m_name(QString::fromUtf8(format.name)),
-      m_extensions(std::move(extensions)) {
-    // The strings are the plugin's; they are copied, and the struct no longer points to them.
+      m_extensions(QString::fromUtf8(format.extensions).split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
+    // The strings are the test's; they are copied, and the struct no longer points to them.
     m_format.id = m_format.name = m_format.extensions = nullptr;
+}
+
+PluginFormat PluginFormat::fromFunctionsForTests(const doodlebold_format& format) {
+    return PluginFormat(format);
 }
 
 PluginFormat::PluginFormat(std::shared_ptr<io::PluginHost> host, std::uint32_t index, const io::PluginHost::Format& format,

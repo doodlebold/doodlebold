@@ -189,7 +189,7 @@ PluginFormat inProcessPlugin() {
     f.extensions = "texttest";
     f.read = readThrough;
     f.write = writeThrough;
-    return PluginFormat(nullptr, f, {QStringLiteral("texttest")});
+    return PluginFormat::fromFunctionsForTests(f);
 }
 
 FileResult<LoadedDocument> readWith(std::function<int(const doodlebold_read_host*)> read) {
