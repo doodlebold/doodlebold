@@ -1,3 +1,5 @@
+#include "core/animation/AnimationGif.h"
+#include "core/animation/AnimationVideo.h"
 #include "core/ffmpeg/Ffmpeg.h"
 #include "core/ffmpeg/FrameEncoder.h"
 #include "FfmpegTestSupport.h"
@@ -282,4 +284,140 @@ TEST(SoundFilePlan, CutsAndPadsTheFileToThePicture) {
     const AudioPlan shorter = soundFilePlan(QStringLiteral("/s/a.mp3"), 2.0, 4.0);
     EXPECT_TRUE(shorter.filterGraph.contains(QStringLiteral("atrim=start=0:end=2.000000,")));
     EXPECT_TRUE(soundFilePlan(QStringLiteral("/s/a.mp3"), 0.0, 4.0).isEmpty());
+}
+
+TEST(FfmpegInput, InputArgumentsHoldTheWhitelists) {
+    EXPECT_EQ(inputArguments(QStringLiteral("pipe:0")), (QStringList{QStringLiteral("-protocol_whitelist"), QStringLiteral("file,pipe"),
+                                                                     QStringLiteral("-i"), QStringLiteral("pipe:0")}));
+    const QString url = mediaUrl(QStringLiteral("/v/a.mp4"));
+    EXPECT_EQ(inputArguments(url, ffmpeg_input::kVideoFormats),
+              (QStringList{QStringLiteral("-protocol_whitelist"), QStringLiteral("file,pipe"), QStringLiteral("-format_whitelist"),
+                           QLatin1String(ffmpeg_input::kVideoFormats), QStringLiteral("-i"), url}));
+    for (const char* formats : {ffmpeg_input::kVideoFormats, ffmpeg_input::kSoundFormats}) {
+        const QStringList names = QString::fromLatin1(formats).split(QLatin1Char(','));
+        for (const char* opensOtherFiles : {"hls", "concat", "image2", "dash"})
+            EXPECT_FALSE(names.contains(QLatin1String(opensOtherFiles))) << formats;
+    }
+}
+
+TEST(FfmpegInput, AddedVideosReadOnlyContainers) {
+    VideoReference v;
+    v.path = QStringLiteral("/v/a.mp4");
+    v.sourceSize = QSize(64, 48);
+    v.seconds = 1.0;
+    const QStringList args = videoExtractArguments(v, QSize(64, 48), QStringLiteral("/cache"));
+    EXPECT_EQ(valueOf(args, QStringLiteral("-protocol_whitelist")), QStringLiteral("file,pipe"));
+    EXPECT_EQ(valueOf(args, QStringLiteral("-format_whitelist")), QLatin1String(ffmpeg_input::kVideoFormats));
+    EXPECT_EQ(index(args, QStringLiteral("-format_whitelist")) + 2, index(args, QStringLiteral("-i")));
+}
+
+TEST(FfmpegInput, ExportSoundsReadOnlySounds) {
+    EncodeSettings s;
+    s.output = QStringLiteral("/out/a.mp4");
+    s.size = QSize(64, 48);
+    s.rate = {16, 1};
+    AudioPlan audio;
+    audio.inputs = {QStringLiteral("/clips/a.wav"), QStringLiteral("/clips/b.mp3")};
+    audio.filterGraph = QStringLiteral("[1:a][2:a]amix=inputs=2[mix]");
+    audio.output = QStringLiteral("mix");
+    const QStringList args = encoderArguments(s, audio, QStringLiteral("libx264"));
+    ASSERT_EQ(args.count(QStringLiteral("-i")), 3);
+    EXPECT_EQ(args.count(QStringLiteral("-protocol_whitelist")), 3) << "the frames' pipe too";
+    EXPECT_EQ(args.count(QLatin1String(ffmpeg_input::kSoundFormats)), 2) << "each clip read only as a sound";
+}
+
+#ifndef Q_OS_WIN
+// Every FFmpeg and ffprobe call Doodlebold makes on a file, run with a stand-in that writes down its arguments: each "-i" comes
+// after the protocol list, so none is read with FFmpeg's defaults.
+TEST(FfmpegInput, EveryInputReadsLocalFilesOnly) {
+    QTemporaryDir dir;
+    const QString log = dir.filePath(QStringLiteral("calls.log"));
+    const QString program = dir.filePath(QStringLiteral("ffmpeg"));
+    {
+        QFile f(program);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        // One write per call, so the estimate's calls on three threads don't mix their lines.
+        f.write("#!/bin/sh\nline=$(printf '%s\\t' \"$@\")\nprintf '%s\\n' \"$line\" >> '" + log.toUtf8() + "'\nexit 0\n");
+        f.close();
+        f.setPermissions(f.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
+    }
+    FfmpegTools tools;
+    tools.ffmpeg = program;
+    tools.ffprobe = program;
+    tools.encoders = {QStringLiteral("libx264")};
+    const QString file = dir.filePath(QStringLiteral("a.mp4"));
+    VideoReference v;
+    v.path = file;
+    v.sourceSize = QSize(64, 48);
+    v.seconds = 1.0;
+    (void)probeVideo(tools, file);
+    (void)probeSoundDuration(tools, file);
+    (void)VideoFrames(v, QSize(64, 48), dir.filePath(QStringLiteral("cache"))).extract(tools, {});
+    (void)estimateFrameCosts(tools, v, QSize(64, 48), {100});
+    (void)extractVideoSound(tools, v);
+    (void)readSoundPeaks(tools, QByteArray("RIFF"), QStringLiteral("a.wav"));
+    const QSize size(64, 48);
+    const auto picture = [size](int) {
+        QImage white(size, QImage::Format_RGBA8888_Premultiplied);
+        white.fill(Qt::white);
+        return white;
+    };
+    Animation animation;
+    (void)exportAnimation(tools, planAnimationExport(animation, size), {}, soundFilePlan(file, 1.0, 1.0), picture, {});
+    GifExportPlan gif;
+    gif.size = size;
+    gif.pictures = {{0, 10}};
+    (void)exportGif(tools, gif, {}, dir.filePath(QStringLiteral("a.gif")), dir.path(), picture, {});
+
+    QFile calls(log);
+    ASSERT_TRUE(calls.open(QIODevice::ReadOnly));
+    int inputs = 0;
+    for (const QByteArray& line : calls.readAll().split('\n')) {
+        const QStringList args = QString::fromUtf8(line).split(QLatin1Char('\t'));
+        bool listed = false;
+        for (int i = 0; i < args.size(); ++i) {
+            if (args[i] == QLatin1String("-protocol_whitelist"))
+                listed = args.value(i + 1) == QLatin1String(ffmpeg_input::kProtocols);
+            if (args[i] == QLatin1String("-i")) {
+                EXPECT_TRUE(listed) << "an input read with the defaults: " << line.toStdString();
+                listed = false;
+                ++inputs;
+            }
+        }
+    }
+    // The probes 2, the pictures 1, the estimate's 3 samples, the sound 1, the waveform 1, the export 2 (frames and sound), the
+    // GIF's palette 1 and the GIF 2 (its pictures and the palette).
+    EXPECT_EQ(inputs, 2 + 1 + 3 + 1 + 1 + 2 + 1 + 2);
+}
+#endif
+
+// ms: FFmpeg writing or probing a one-second clip, well under a second here.
+constexpr int kClipRunMs = 30000;
+
+// A playlist names other files for FFmpeg to read. Add Video's "All files" can pick one; it is refused, though the video it names
+// is read on its own. Without the demuxer list, ffprobe reads the playlist as a video.
+TEST(FfmpegInput, AnM3u8PlaylistIsRefused) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    const QString segment = dir.filePath(QStringLiteral("part.ts"));
+    ASSERT_TRUE(runProcess(tools->ffmpeg,
+                           {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-f"), QStringLiteral("lavfi"),
+                            QStringLiteral("-i"), QStringLiteral("testsrc=duration=1:size=64x48:rate=12"), QStringLiteral("-f"),
+                            QStringLiteral("mpegts"), mediaUrl(segment)},
+                           kClipRunMs)
+                    .succeeded());
+    const QString playlist = dir.filePath(QStringLiteral("list.m3u8"));
+    QFile f(playlist);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\npart.ts\n#EXT-X-ENDLIST\n");
+    f.close();
+    const ProcessOutput followed = runProcess(
+        tools->ffprobe, {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-show_format"), mediaUrl(playlist)}, kClipRunMs);
+    ASSERT_TRUE(followed.succeeded() && followed.out.contains("format_name=hls")) << "FFmpeg's defaults follow the playlist";
+
+    EXPECT_TRUE(probeVideo(*tools, segment).ok());
+    EXPECT_FALSE(probeVideo(*tools, playlist).ok());
+    EXPECT_FALSE(probeSoundDuration(*tools, playlist).ok());
 }

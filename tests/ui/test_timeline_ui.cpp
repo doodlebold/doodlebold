@@ -659,6 +659,22 @@ TEST_F(TimelineUiTest, AddVideoSplices) {
     }
 }
 
+// A video's length is what its file claims. One past a day shows as the Splice fields' last time, rather than wrapping to a
+// negative length; the whole video is still the choice.
+TEST_F(TimelineUiTest, AnOverlongVideoKeepsItsSplice) {
+    VideoInfo info;
+    info.size = QSize(64, 48);
+    info.fps = 12;
+    constexpr double kThirtyDays = 30.0 * 24 * 60 * 60;  // s: past an int's milliseconds (24.8 days)
+    info.seconds = kThirtyDays;
+    AddVideoDialog dialog(QStringLiteral("long.mp4"), info, Animation(), QSize(64, 48));
+    auto* end = dialog.findChild<QTimeEdit*>(QStringLiteral("videoSpliceEnd"));
+    ASSERT_TRUE(end);
+    EXPECT_EQ(end->text(), QStringLiteral("23:59:59:999"));
+    EXPECT_FALSE(dialog.choice().spliced);
+    EXPECT_DOUBLE_EQ(dialog.choice().end, kThirtyDays);
+}
+
 // New from File: the new canvas always matches the video, at its own rate unless another is picked; no timing to choose and no
 // frame to add at.
 TEST_F(TimelineUiTest, NewFromVideoUsesItsRate) {
