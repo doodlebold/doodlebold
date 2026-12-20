@@ -491,3 +491,40 @@ TEST(RecoveryFolder, NearbyFolderIsKept) {
     EXPECT_EQ(recoveryFolderClamped(data), data) << "it looks only at its own run-* folders, not at undo/run-*";
     EXPECT_EQ(recoveryFolderClamped(undo + QStringLiteral("/..")), undo + QStringLiteral("/..")) << "the data folder, by another name";
 }
+
+#ifndef Q_OS_WIN
+namespace {
+
+// What only others than the owner may do with a file or folder: none of it may be allowed.
+constexpr QFile::Permissions kGroupOrOthers =
+    QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
+constexpr QFile::Permissions kOwnerAll = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
+
+bool ownerOnly(const QString& path) {
+    const QFile::Permissions p = QFile::permissions(path);
+    return (p & kGroupOrOthers) == QFile::Permissions() && (p & kOwnerAll) == kOwnerAll;
+}
+
+}
+
+// A run's folder holds the user's paintings (undo steps, recovery copies, frames): only its owner may read it.
+TEST(RunFolder, RunsAreOwnerOnly) {
+    QTemporaryDir parent;
+    const QString root = parent.filePath(QStringLiteral("made-here"));
+    const run_folder::Opened run = run_folder::open(root);
+    ASSERT_FALSE(run.path.isEmpty());
+    EXPECT_TRUE(ownerOnly(run.path));
+    EXPECT_TRUE(ownerOnly(root)) << "a root the program makes";
+}
+
+// A folder that was already there, such as one chosen in Options, keeps its permissions; the runs inside are owner-only.
+TEST(RunFolder, ChosenRootKeepsItsPermissions) {
+    QTemporaryDir root;
+    const QFile::Permissions shared = kOwnerAll | QFile::ReadGroup | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther;
+    ASSERT_TRUE(QFile::setPermissions(root.path(), shared));
+    const run_folder::Opened run = run_folder::open(root.path());
+    ASSERT_FALSE(run.path.isEmpty());
+    EXPECT_TRUE(ownerOnly(run.path));
+    EXPECT_EQ(QFile::permissions(root.path()) & (kOwnerAll | kGroupOrOthers), shared);
+}
+#endif
