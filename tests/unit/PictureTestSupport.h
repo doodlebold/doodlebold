@@ -50,7 +50,7 @@ public:
     ProgramReaders() {
         if (QCoreApplication::instance())
             return;
-        qputenv("QT_QPA_PLATFORM", "offscreen");  // never the owner's display: the unit tests' environment doesn't set it
+        qputenv("QT_QPA_PLATFORM", "offscreen");  // never a real display: the unit tests' environment doesn't set it
         m_app = std::make_unique<QGuiApplication>(argc(), argv());
     }
     // Whether Qt here reads PostScript (KDE's image plugins) and Ghostscript, which that reader runs, is installed.

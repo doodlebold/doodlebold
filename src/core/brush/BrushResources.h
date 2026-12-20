@@ -104,7 +104,7 @@ public:
     static constexpr int kMaxImportSide = 1024;
     // The largest brush picture read, in pixels a side, checked against the size its file claims before anything is decoded (import,
     // packs and the brushes folder at start): at most about 256 MiB to decode at 8 bits a channel (8192² × 4 bytes), where the largest
-    // canvas's side allowed 1 GiB, or 2 GiB at 16 bits, for a picture an import keeps at kMaxImportSide. The owner's choice (2026-12-20).
+    // canvas's side allowed 1 GiB, or 2 GiB at 16 bits, for a picture an import keeps at kMaxImportSide. Chosen on 2026-12-20.
     static constexpr int kLargestPictureSide = 8192;
 
     // Left: only the user's own pictures, for tests that count what they added.
