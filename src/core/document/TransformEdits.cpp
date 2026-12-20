@@ -3,6 +3,7 @@
 #include "core/document/LayerOps.h"
 
 #include <QLineF>
+#include <QPolygonF>
 
 #include "core/transform/Lift.h"
 
@@ -77,6 +78,24 @@ double area(const transform::Quad& q) {
     return std::abs(twice) / 2.0;
 }
 
+// The area the warp's grid points round its edge enclose, which the surface's outline follows.
+double outlineArea(const transform::Warp& w) {
+    QPolygonF edge;
+    for (int i = 0; i < w.cells; ++i)
+        edge << w.at(i, 0);
+    for (int j = 0; j < w.cells; ++j)
+        edge << w.at(w.cells, j);
+    for (int i = w.cells; i > 0; --i)
+        edge << w.at(i, w.cells);
+    for (int j = w.cells; j > 0; --j)
+        edge << w.at(0, j);
+    double twice = 0.0;
+    for (qsizetype i = 0; i < edge.size(); ++i) {
+        const QPointF a = edge[i], b = edge[(i + 1) % edge.size()];
+        twice += a.x() * b.y() - b.x() * a.y();
+    }
+    return std::abs(twice) / 2.0;
+}
 }
 
 bool onMask(const DocumentState& s, LayerId id) {
@@ -129,6 +148,27 @@ EditResult<> transformLayer(DocumentState& s, LayerId id, const transform::Quad&
         [&](const SelectionMask& m) { return transform::resampleCarried(m, box, destination, interpolation, perspective); },
         [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
             return transform::landingOf(like, box, destination, interpolation, perspective, tiles);
+        });
+}
+
+EditResult<> warpLayer(DocumentState& s, LayerId id, const transform::Warp& warp, transform::Interpolation interpolation) {
+    if (const auto why = refusal(s, id))
+        return Failure::failure(*why);
+    const QRect box = transformBounds(s, id);
+    if (box.isEmpty())
+        return Failure::failure(EditError::NoChange);
+    if (warp == transform::Warp::over(box, transform::Quad::of(box), 0.0, warp.cells))
+        return Failure::failure(EditError::NoChange);
+    if (s.layers.find(id)->isText() && !onMask(s, id))
+        return Failure::failure(EditError::NotForThisLayer);
+    if (outlineArea(warp) < 0.5)
+        return Failure::failure(EditError::InvalidTransform);
+    return apply(
+        s, id, box, [&](const TiledImage& p) { return transform::resample(p, box, warp, interpolation); },
+        [&](const SelectionMask& m) { return transform::resample(m, box, warp, interpolation); },
+        [&](const SelectionMask& m) { return transform::resampleCarried(m, box, warp, interpolation); },
+        [&](const SelectionMask& like, const std::vector<TileCoord>& tiles) {
+            return transform::landingOf(like, box, warp, interpolation, tiles);
         });
 }
 

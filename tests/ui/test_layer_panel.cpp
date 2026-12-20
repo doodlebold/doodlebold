@@ -878,11 +878,13 @@ struct ListDrag {
 
     // With `asTheAppDoes`, each tablet event the list leaves unaccepted is followed by the mouse event Qt makes from it in the app.
     bool asTheAppDoes = false;
+    // The keys held through each event.
+    Qt::KeyboardModifiers modifiers = Qt::NoModifier;
 
     void pen(QEvent::Type type, const QPoint& at) {
         const bool up = type == QEvent::TabletRelease;
-        QTabletEvent event(type, &stylus, QPointF(at), QPointF(view->viewport()->mapToGlobal(at)), up ? 0.0 : 0.6, 0, 0, 0, 0, 0,
-                           Qt::NoModifier, Qt::LeftButton, up ? Qt::NoButton : Qt::LeftButton);
+        QTabletEvent event(type, &stylus, QPointF(at), QPointF(view->viewport()->mapToGlobal(at)), up ? 0.0 : 0.6, 0, 0, 0, 0, 0, modifiers,
+                           Qt::LeftButton, up ? Qt::NoButton : Qt::LeftButton);
         QCoreApplication::sendEvent(view->viewport(), &event);
         if (asTheAppDoes && !event.isAccepted())
             mouse(type == QEvent::TabletPress ? QEvent::MouseButtonPress : up ? QEvent::MouseButtonRelease : QEvent::MouseMove, at);
@@ -890,7 +892,7 @@ struct ListDrag {
     void mouse(QEvent::Type type, const QPoint& at) {
         const bool up = type == QEvent::MouseButtonRelease;
         QMouseEvent event(type, QPointF(at), QPointF(view->viewport()->mapToGlobal(at)), Qt::LeftButton, up ? Qt::NoButton : Qt::LeftButton,
-                          Qt::NoModifier);
+                          modifiers);
         QCoreApplication::sendEvent(view->viewport(), &event);
     }
     // From one point to another in small steps, as a hand moves: the pen's own events, or the mouse's.
@@ -1047,6 +1049,205 @@ TEST(LayerPanel, GreyedIgnoresPenAndMouse) {
     EXPECT_FALSE(s.doc.layer(s.top)->props.locked);
     EXPECT_EQ(s.doc.currentLayerId(), s.top);
     EXPECT_EQ(s.steps(), 0);
+}
+
+// While Shift or Ctrl is held, a press on a row only chooses rows: no drag starts from it, with the mouse or the pen, however far
+// it moves.
+TEST(LayerPanel, HeldKeysStopLayerDrag) {
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    ListDrag list{child<QTreeView>(panel, "layerTree"), panel.findChild<LayerTreeModel*>()};
+    ASSERT_TRUE(list.view && list.model);
+    list.asTheAppDoes = true;
+    const Ids order = s.children(kNoLayer);
+    for (const Qt::KeyboardModifiers held : {Qt::KeyboardModifiers(Qt::ShiftModifier), Qt::KeyboardModifiers(Qt::ControlModifier)}) {
+        list.modifiers = held;
+        for (const bool withPen : {false, true}) {
+            s.doc.setCurrentLayer(s.bottom);
+            list.drag(list.onRow(s.bottom), list.topEdgeOf(s.top), withPen);
+            EXPECT_EQ(s.children(kNoLayer), order) << held.toInt() << (withPen ? " pen" : " mouse");
+        }
+    }
+    EXPECT_EQ(s.steps(), 0);
+    list.modifiers = Qt::NoModifier;
+    list.drag(list.onRow(s.bottom), list.topEdgeOf(s.top), false);
+    EXPECT_EQ(s.children(kNoLayer), (Ids{s.folder, s.top, s.bottom})) << "without them, the drag as before";
+}
+
+// While Shift or Ctrl is held, the card's boxes and fold arrow don't act and a thumbnail doesn't switch to or from the mask: with
+// Shift a mask being edited is let go, back to the layer's pixels. Ctrl+click on a thumbnail still selects what it shows.
+TEST(LayerPanel, HeldKeysLeaveTheCardAlone) {
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.setDocument(&s.doc);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    s.doc.setCurrentLayer(s.top);
+    Sample::must(s.doc.addLayerMask(s.top));
+    s.doc.undoStack()->clear();
+    QCoreApplication::processEvents();
+    const auto click = [view](const QPoint& pos, Qt::KeyboardModifiers mods) {
+        const QPointF at(pos), global = view->viewport()->mapToGlobal(at);
+        QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::LeftButton, Qt::LeftButton, mods);
+        QCoreApplication::sendEvent(view->viewport(), &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::LeftButton, Qt::NoButton, mods);
+        QCoreApplication::sendEvent(view->viewport(), &release);
+        QCoreApplication::processEvents();
+    };
+    const QRect row = view->visualRect(model->indexOf(s.top));
+    const int thumb = row.left() + test::px(4) + test::px(18) + test::px(8) + test::px(14), switches = thumb + test::px(40) + test::px(3),
+              mask = switches + test::px(14) + test::px(3);
+    const QPoint onThumb(thumb + test::px(20), row.center().y()), onMask(mask + test::px(20), row.center().y());
+    const QModelIndex folderRow = model->indexOf(s.folder);
+    const QRect folderBox = view->visualRect(folderRow);
+    const QPoint onArrow(folderBox.left() + test::px(4) + test::px(18) + test::px(8) + test::px(4), folderBox.center().y());
+    ASSERT_TRUE(view->isExpanded(folderRow));
+
+    for (const Qt::KeyboardModifiers held : {Qt::KeyboardModifiers(Qt::ShiftModifier), Qt::KeyboardModifiers(Qt::ControlModifier)}) {
+        s.doc.setCurrentLayer(s.top);
+        for (const bool lockBox : {false, true})
+            click(checkBoxOf(*view, *model, s.top, lockBox), held);
+        click(QPoint(switches + test::px(7), row.center().y() - test::px(8)), held);
+        click(QPoint(switches + test::px(7), row.center().y() + test::px(8)), held);
+        click(onArrow, held);
+        const LayerProps& p = s.doc.layer(s.top)->props;
+        EXPECT_TRUE(p.visible) << held.toInt();
+        EXPECT_FALSE(p.locked) << held.toInt();
+        EXPECT_TRUE(p.maskEnabled) << held.toInt();
+        EXPECT_TRUE(p.maskLinked) << held.toInt();
+        EXPECT_TRUE(view->isExpanded(folderRow)) << held.toInt();
+    }
+    EXPECT_EQ(s.steps(), 0);
+
+    s.doc.setCurrentLayer(s.top);
+    s.doc.setMaskTarget(true);
+    click(onMask, Qt::ShiftModifier);
+    EXPECT_FALSE(s.doc.maskTarget()) << "Shift lets the mask being edited go";
+    click(onMask, Qt::ShiftModifier);
+    EXPECT_FALSE(s.doc.maskTarget()) << "and doesn't choose it";
+    s.doc.setCurrentLayer(s.top);
+    s.doc.setMaskTarget(true);
+    click(onThumb, Qt::ShiftModifier);
+    EXPECT_FALSE(s.doc.maskTarget());
+
+    s.doc.setCurrentLayer(s.top);
+    Sample::must(s.doc.fillLayer(s.top, Qt::red));
+    click(onThumb, Qt::ControlModifier);
+    EXPECT_TRUE(s.doc.selection().has_value()) << "Ctrl+click on the thumbnail selects the layer's opacity";
+    EXPECT_FALSE(s.doc.maskTarget());
+}
+
+// While Shift or Ctrl is held, wherever the keyboard is, the cards' boxes are drawn as a disabled check box is (Border on
+// AlternateBase, the glyphs faded) and a folder's arrow in TextDisabled, with no hover frame; the thumbnails stay as they were.
+// The list is drawn again at once while it has the keyboard, not while another widget has it and the pointer is elsewhere.
+TEST(LayerPanel, HeldKeysGreyTheBoxes) {
+    test::applyTheme();
+    Sample s;
+    s.doc.setCurrentLayer(s.top);
+    Sample::must(s.doc.addLayerMask(s.top));
+    s.doc.setMaskTarget(false);
+    s.doc.setCurrentLayer(s.bottom);
+    LayerPanel panel;
+    panel.resize(test::px(320), test::px(600));
+    panel.move(test::px(400), test::px(200));  // away from the pointer, which the offscreen screen keeps at its top-left
+    panel.setDocument(&s.doc);
+    panel.show();
+    QLineEdit elsewhere;  // the canvas, say: another widget with the keyboard
+    wait(LayerTreeModel::kThumbDelayMs * 3);  // the thumbnails made
+    auto* view = child<QTreeView>(panel, "layerTree");
+    auto* model = panel.findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && model);
+    const auto key = [](QWidget* to, QEvent::Type type, int which) {
+        QKeyEvent e(type, which, type == QEvent::KeyPress ? Qt::NoModifier : Qt::KeyboardModifiers(), QString());
+        QCoreApplication::sendEvent(to, &e);
+    };
+    const auto shot = [view] { return view->viewport()->grab().toImage(); };
+    // A row at 100 %: 4 px margin, the 16 px box column, an 8 px gap, the 12 px arrow lane, the 40 px thumbnail 4 px back into it,
+    // a 4 px gap and the mask's boxes; the boxes 16 px, 2 px apart, round the row's middle.
+    const QRect row = view->visualRect(model->indexOf(s.top));
+    const QPoint lock = checkBoxOf(*view, *model, s.top, true);
+    const QRect lockBox = checkBoxAround(lock);
+    const int arrowLane = test::px(4) + test::px(16) + test::px(8);
+    const int thumb = row.left() + arrowLane + test::px(12) - test::px(4);
+    const QRect thumbBox(thumb, row.center().y() - test::px(40) / 2, test::px(40), test::px(40));
+    const QRect maskOn(thumbBox.right() + 1 + test::px(4), row.center().y() - (2 * test::px(16) + test::px(2)) / 2, test::px(16),
+                       test::px(16));
+    const QRect folderRow = view->visualRect(model->indexOf(s.folder));
+    // Up and left of the arrow's middle pixel, which at 75 % is on its sloping side and drawn partly covered: covered whole at
+    // every size, pointing right or down.
+    const QPoint arrow(folderRow.left() + arrowLane + (test::px(12) - 1) / 2 - 1, folderRow.center().y() - 1);
+    const QPoint lockFrame(lockBox.left(), lock.y());  // the box's 1 px frame, on its left side
+    const auto hoverOver = [view](const QPoint& at, Qt::KeyboardModifiers keys) {
+        QHoverEvent e(QEvent::HoverMove, QPointF(at), QPointF(view->viewport()->mapToGlobal(at)), QPointF(at), keys);
+        QCoreApplication::sendEvent(view->viewport(), &e);
+    };
+
+    const QImage plain = shot();
+    EXPECT_EQ(plain.pixelColor(lock), Theme::color(Theme::Token::Base));
+    EXPECT_EQ(plain.pixelColor(arrow), Theme::color(Theme::Token::TextMuted));
+
+    key(&elsewhere, QEvent::KeyPress, Qt::Key_Shift);
+    const QImage held = shot();
+    EXPECT_EQ(held.pixelColor(lock), Theme::color(Theme::Token::AlternateBase)) << "the empty lock box, as a disabled check box";
+    EXPECT_EQ(held.pixelColor(arrow), Theme::color(Theme::Token::TextDisabled));
+    EXPECT_NE(held.copy(maskOn), plain.copy(maskOn)) << "the mask's on glyph faded";
+    EXPECT_EQ(held.copy(thumbBox), plain.copy(thumbBox)) << "the thumbnail as it was";
+
+    EXPECT_EQ(held.pixelColor(lockFrame), Theme::color(Theme::Token::Border));
+    hoverOver(lock, Qt::ShiftModifier);
+    EXPECT_EQ(shot().pixelColor(lockFrame), Theme::color(Theme::Token::Border)) << "no hover frame";
+    key(&elsewhere, QEvent::KeyRelease, Qt::Key_Shift);
+    EXPECT_EQ(shot().pixelColor(lockFrame), Theme::color(Theme::Token::TextMuted)) << "the hover frame back once the key is up";
+    hoverOver(QPoint(-1, -1), Qt::NoModifier);
+    EXPECT_EQ(shot(), plain);
+
+    key(&elsewhere, QEvent::KeyPress, Qt::Key_Control);
+    EXPECT_EQ(shot().pixelColor(lock), Theme::color(Theme::Token::AlternateBase)) << "Ctrl as Shift";
+    hoverOver(row.center(), Qt::NoModifier);
+    EXPECT_EQ(shot().pixelColor(lock), Theme::color(Theme::Token::Base))
+        << "a key let go unheard: the pointer's move over the list says it's up";
+    hoverOver(QPoint(-1, -1), Qt::NoModifier);
+
+    // Repainted at once while the panel has the keyboard; not while another widget has it and the pointer is away.
+    int paints = 0;
+    struct Counter : QObject {
+        int* n;
+        explicit Counter(int* count) : n(count) {}
+        bool eventFilter(QObject*, QEvent* e) override {
+            *n += e->type() == QEvent::Paint;
+            return false;
+        }
+    } count(&paints);
+    view->viewport()->installEventFilter(&count);
+    elsewhere.show();
+    elsewhere.activateWindow();
+    elsewhere.setFocus();
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(elsewhere.hasFocus());
+    QCoreApplication::processEvents();
+    ASSERT_FALSE(panel.underMouse());
+    paints = 0;
+    key(&elsewhere, QEvent::KeyPress, Qt::Key_Shift);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(paints, 0) << "the keyboard elsewhere, the pointer away";
+    key(&elsewhere, QEvent::KeyRelease, Qt::Key_Shift);
+    panel.activateWindow();
+    view->setFocus();
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(view->hasFocus());
+    paints = 0;
+    key(view, QEvent::KeyPress, Qt::Key_Shift);
+    QCoreApplication::processEvents();
+    EXPECT_GT(paints, 0);
+    key(view, QEvent::KeyRelease, Qt::Key_Shift);
 }
 
 // The mouse drags the rows by the same path, inside the list: no window-system drag, the same drop as before.
@@ -1249,14 +1450,13 @@ TEST(LayerPanel, ClippedLayerShowsRedBar) {
     EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("layer_panel_clipped")));
 }
 
-TEST(LayerPanel, MultiSelectLeavesThreeButtons) {
+TEST(LayerPanel, MultiSelectLeavesFourButtons) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
     auto* model = panel.findChild<LayerTreeModel*>();
     const auto enabled = [&panel](const char* name) { return child<QToolButton>(panel, name)->isEnabled(); };
-    const char* const oneLayerOnly[] = {"newLayerButton",  "newFolderButton", "duplicateButton",
-                                        "mergeDownButton", "newMaskButton",   "applyMaskButton"};
+    const char* const oneLayerOnly[] = {"newLayerButton", "newFolderButton", "mergeDownButton", "newMaskButton", "applyMaskButton"};
 
     EXPECT_TRUE(enabled("clearLayerButton"));
     EXPECT_TRUE(enabled("deleteButton"));
@@ -1267,6 +1467,7 @@ TEST(LayerPanel, MultiSelectLeavesThreeButtons) {
     EXPECT_TRUE(enabled("clearLayerButton"));
     EXPECT_TRUE(enabled("deleteButton"));
     EXPECT_TRUE(enabled("mergeLayersButton"));
+    EXPECT_TRUE(enabled("duplicateButton"));
     for (const char* name : oneLayerOnly)
         EXPECT_FALSE(enabled(name)) << name;
     EXPECT_FALSE(child<QComboBox>(panel, "blendModeCombo")->isEnabled());
@@ -1277,6 +1478,48 @@ TEST(LayerPanel, MultiSelectLeavesThreeButtons) {
     EXPECT_TRUE(enabled("newLayerButton"));
     EXPECT_TRUE(child<QComboBox>(panel, "blendModeCombo")->isEnabled());
     EXPECT_TRUE(child<QTreeView>(panel, "layerTree")->dragEnabled());
+}
+
+// The Merge Layers button takes a folder chosen alone, and collapses it into one layer.
+TEST(LayerPanel, MergeButtonCollapsesFolder) {
+    Sample s;
+    s.doc.setCurrentLayer(s.folder);
+    LayerPanel panel;
+    panel.setDocument(&s.doc);
+    auto* merge = child<QToolButton>(panel, "mergeLayersButton");
+    ASSERT_TRUE(merge->isEnabled());
+    merge->click();
+    EXPECT_FALSE(s.doc.layer(s.folder)->isFolder());
+    EXPECT_FALSE(s.doc.layer(s.inner1));
+    EXPECT_EQ(s.steps(), 1);
+    EXPECT_FALSE(merge->isEnabled()) << "a layer alone isn't merged by it";
+}
+
+// Duplicate Layer with several layers chosen duplicates each, a folder with what is in it, each copy just above its own layer,
+// as one undo step; the copies are chosen afterwards.
+TEST(LayerPanel, DuplicateCopiesEveryChosen) {
+    Sample s;
+    LayerPanel panel;
+    panel.setDocument(&s.doc);
+    auto* model = panel.findChild<LayerTreeModel*>();
+    selectRows(panel, *model, {s.top, s.folder, s.inner2});
+    child<QToolButton>(panel, "duplicateButton")->click();
+    EXPECT_EQ(s.steps(), 1);
+    const Ids rootIds = s.children(kNoLayer);
+    ASSERT_EQ(rootIds.size(), 5u) << "bottom, folder, its copy, top, its copy";
+    EXPECT_EQ(rootIds[0], s.bottom);
+    EXPECT_EQ(rootIds[1], s.folder);
+    EXPECT_EQ(rootIds[3], s.top);
+    const LayerNode* folderCopy = s.doc.layer(rootIds[2]);
+    ASSERT_TRUE(folderCopy->isFolder());
+    EXPECT_EQ(folderCopy->children.size(), 2u) << "the chosen layer inside goes with its folder, not again";
+    EXPECT_EQ(s.children(s.folder).size(), 2u);
+    EXPECT_EQ(panel.selectedLayers().size(), 2u);
+    for (const LayerId id : panel.selectedLayers())
+        EXPECT_TRUE(id == rootIds[2] || id == rootIds[4]) << id.value();
+    EXPECT_EQ(s.doc.currentLayerId(), rootIds[4]);
+    Sample::must(s.doc.undo());
+    EXPECT_EQ(s.children(kNoLayer).size(), 3u);
 }
 
 TEST(LayerPanel, ButtonsActOnAllInOneStep) {

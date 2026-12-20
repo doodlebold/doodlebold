@@ -235,7 +235,7 @@ TEST(DocumentClipboard, ForeignPictureIsCentred) {
     QImage huge(400, 300, QImage::Format_ARGB32);
     huge.fill(Qt::black);
     ASSERT_TRUE(doc.paste(ClipboardImage::centred(huge, kCanvas)));
-    EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true), QRect(0, 0, 200, 150));
+    EXPECT_EQ(doc.currentLayer()->pixels.contentBounds(true), QRect(-100, -75, 400, 300)) << "what is past the canvas stays";
     EXPECT_EQ(doc.paste(ClipboardImage{}).error(), EditError::NoChange);
 }
 
@@ -249,6 +249,108 @@ TEST(DocumentClipboard, SemiClearSurvives8Bit) {
     const auto a = doc.currentLayer()->pixels.pixel(15, 15), b = before.pixel(15, 15);
     for (std::size_t c = 0; c < 4; ++c)
         EXPECT_NEAR(a[c], b[c], kOne / 255) << c;
+}
+
+// Copy with several layers chosen takes each, a folder with what is in it, in their order and cut to the selection; Paste puts
+// copies back above the current layer, keeping their names and nesting, as one undo step.
+TEST(DocumentClipboard, SeveralLayersPasteInOrder) {
+    Document doc(kCanvas, Qt::white);
+    const LayerId bottom = doc.currentLayerId();
+    redSquare(doc);
+    const LayerId folder = doc.addFolder().value();
+    const LayerId inner = doc.addLayer().value();
+    ASSERT_TRUE(doc.moveLayer(inner, folder, 0));
+    doc.paintTarget(inner).value()->fill(QRect(40, 40, 40, 40), Qt::blue);
+    doc.setCurrentLayer(folder);
+    const LayerId top = doc.addLayer().value();
+    ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(30, 30), QPoint(69, 69))));
+    const auto copied = doc.copyLayers({top, inner, folder, bottom});
+    ASSERT_TRUE(copied);
+    ASSERT_EQ(copied.value().layers.size(), 3u) << "the layer in the chosen folder goes with it";
+    EXPECT_EQ(copied.value().offset, QPoint(30, 30));
+
+    doc.setCurrentLayer(bottom);
+    const int steps = doc.undoStack()->count();
+    const auto pasted = doc.pasteLayers(copied.value());
+    ASSERT_TRUE(pasted);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    const std::vector<LayerId>& ids = pasted.value();
+    ASSERT_EQ(ids.size(), 3u);
+    const LayerNode& root = doc.layers().root();
+    ASSERT_EQ(root.children.size(), 6u);
+    for (std::size_t i = 0; i < ids.size(); ++i)
+        EXPECT_EQ(root.children[i + 1].props.id, ids[i]) << "above the current layer, in order";
+    EXPECT_EQ(doc.currentLayerId(), ids.back());
+    EXPECT_EQ(doc.layer(ids[0])->props.name, doc.layer(bottom)->props.name);
+    EXPECT_EQ(doc.layer(ids[0])->pixels.contentBounds(true), QRect(30, 30, 30, 30));
+    const LayerNode* pastedFolder = doc.layer(ids[1]);
+    ASSERT_TRUE(pastedFolder->isFolder());
+    ASSERT_EQ(pastedFolder->children.size(), 1u);
+    EXPECT_NE(pastedFolder->children[0].props.id, inner);
+    EXPECT_EQ(pastedFolder->children[0].pixels.contentBounds(true), QRect(40, 40, 30, 30));
+    EXPECT_FALSE(doc.selection());
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(doc.layers().root().children.size(), 3u);
+}
+
+// Layers copied from a canvas of another size are laid on this one from its top-left, keeping what falls past its edges; a
+// mask comes along.
+TEST(DocumentClipboard, LayersPasteOnOtherCanvas) {
+    Document from(kCanvas, Qt::white);
+    redSquare(from);
+    const LayerId second = from.addLayer().value();
+    from.paintTarget(second).value()->fill(QRect(0, 0, 10, 10), Qt::blue);
+    ASSERT_TRUE(from.addLayerMask(second));
+    from.setMaskTarget(false);
+    ASSERT_TRUE(from.selectAll());
+    const auto copied = from.copyLayers({from.layers().root().children[0].props.id, second});
+    ASSERT_TRUE(copied);
+    Document to(QSize(50, 50), Qt::white);
+    const auto pasted = to.pasteLayers(copied.value());
+    ASSERT_TRUE(pasted);
+    ASSERT_EQ(pasted.value().size(), 2u);
+    EXPECT_EQ(to.layer(pasted.value()[0])->pixels.size(), QSize(50, 50));
+    EXPECT_EQ(to.layer(pasted.value()[0])->pixels.contentBounds(true), QRect(20, 20, 40, 40)) << "past the edge, kept";
+    const LayerNode* masked = to.layer(pasted.value()[1]);
+    EXPECT_EQ(masked->pixels.contentBounds(true), QRect(0, 0, 10, 10));
+    ASSERT_TRUE(masked->mask.has_value());
+    EXPECT_EQ(masked->mask->size(), QSize(50, 50));
+}
+
+// A pasted layer comes back with what Duplicate Layer keeps: its opacity, mode, clipping, Preserve Opacity, lock, paper and
+// mask, from Copy, Copy Selection Rectangle and Cut alike.
+TEST(DocumentClipboard, PasteKeepsLayerProps) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId layer = doc.addLayer().value();
+    doc.paintTarget(layer).value()->fill(QRect(20, 20, 40, 40), Qt::blue);
+    LayerProps p = doc.layer(layer)->props;
+    p.opacity = 40;
+    p.mode = BlendMode::Multiply;
+    p.clipping = true;
+    p.preserveOpacity = true;
+    p.paper.texture = QStringLiteral("Canvas");
+    p.paper.scale = 200;
+    ASSERT_TRUE(doc.setLayerProps(layer, p));
+    ASSERT_TRUE(doc.addLayerMask(layer));
+    doc.setMaskTarget(false);
+    ASSERT_TRUE(doc.setSelection(selection::marquee(kCanvas, QPoint(30, 30), QPoint(49, 49))));
+    const auto expectKept = [&](const EditResult<ClipboardImage>& copied, const char* how) {
+        ASSERT_TRUE(copied) << how;
+        doc.setCurrentLayer(layer);
+        const auto pasted = doc.paste(copied.value(), true);
+        ASSERT_TRUE(pasted) << how;
+        const LayerNode* n = doc.layer(pasted.value());
+        LayerProps expected = doc.layer(layer)->props;
+        expected.id = n->props.id;
+        EXPECT_EQ(n->props, expected) << how;
+        EXPECT_TRUE(n->mask.has_value()) << how;
+        EXPECT_EQ(n->pixels.contentBounds(true), QRect(30, 30, 20, 20)) << how;
+    };
+    expectKept(doc.copy(layer), "Copy");
+    expectKept(doc.copyBounds(layer), "Copy Selection Rectangle");
+    doc.setCurrentLayer(layer);
+    expectKept(doc.cut(layer), "Cut");
 }
 
 TEST(DocumentClipboard, LockedCutIsRefused) {

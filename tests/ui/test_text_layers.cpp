@@ -1,6 +1,8 @@
 #include "ScreenshotSupport.h"
 #include "core/document/TransformSession.h"
 #include "core/document/Document.h"
+#include "core/io/DoodleFormat.h"
+#include "core/io/FileIo.h"
 #include "core/text/TextLayout.h"
 #include "core/tools/ToolBox.h"
 #include "ui/CanvasView.h"
@@ -10,6 +12,7 @@
 #include <QFontDatabase>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QTemporaryDir>
 
 #include <gtest/gtest.h>
 
@@ -223,6 +226,45 @@ TEST(TextLayers, OffCanvasTextShows) {
     move.endDrag();
     ASSERT_TRUE(move.commit().ok());
     EXPECT_EQ(doc.layer(id)->text->origin, QPointF(50, 30));
+}
+
+// Saving keeps only the canvas, but a text layer reaching past it is kept whole, its pixels and its text: moved after opening, it is
+// as in the canvas it was saved from.
+TEST(TextLayers, SavedTextIsWholeWhenMoved) {
+    QTemporaryDir dir;
+    const QSize canvas(300, 200);
+    Document doc(canvas, Qt::white);
+    const LayerId id = doc.addTextLayer(text(QStringLiteral("Hello there"), QPointF(250, 30))).value();
+    ASSERT_GE(inkBounds(doc.layer(id)->pixels).right(), canvas.width()) << "reaching past the canvas";
+    const QString path = dir.filePath(QStringLiteral("text.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    Document reopened(std::move(loaded.value().content));
+    EXPECT_EQ(inkBounds(reopened.layer(id)->pixels), inkBounds(doc.layer(id)->pixels)) << "its pixels past the canvas saved too";
+    EXPECT_TRUE(reopened.layer(id)->text == doc.layer(id)->text);
+    const QPoint left(-200, 0);
+    ASSERT_TRUE(doc.moveLayersExactly({id}, left));
+    ASSERT_TRUE(reopened.moveLayersExactly({id}, left));
+    EXPECT_EQ(inkBounds(reopened.layer(id)->pixels), inkBounds(doc.layer(id)->pixels));
+    EXPECT_EQ(reopened.layer(id)->pixels.toImage(), doc.layer(id)->pixels.toImage());
+}
+
+// Text wholly past the canvas, saved and opened again, can still be moved back onto it, and then shows as in the canvas saved from.
+TEST(TextLayers, SavedOffCanvasTextMovesBack) {
+    QTemporaryDir dir;
+    Document doc(QSize(300, 200), Qt::white);
+    const LayerId id = doc.addTextLayer(text(QStringLiteral("Hi"), QPointF(-200, 30))).value();
+    ASSERT_LT(inkBounds(doc.layer(id)->pixels).right(), 0) << "wholly past the canvas";
+    const QString path = dir.filePath(QStringLiteral("text.doodle"));
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc.content(), path));
+    auto loaded = io::loadFile(path);
+    ASSERT_TRUE(loaded) << qPrintable(loaded.error().describe());
+    Document reopened(std::move(loaded.value().content));
+    const QPoint right(250, 0);
+    ASSERT_TRUE(doc.moveLayersExactly({id}, right));
+    ASSERT_TRUE(reopened.moveLayersExactly({id}, right));
+    EXPECT_EQ(reopened.layer(id)->pixels.toImage(), doc.layer(id)->pixels.toImage());
 }
 
 TEST(TextLayers, RasterizeKeepsThePixels) {

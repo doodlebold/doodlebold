@@ -2,6 +2,7 @@
 
 #include "core/selection/MagicWand.h"
 #include "core/transform/Resample.h"
+#include "core/transform/Warp.h"
 
 #include <QString>
 
@@ -39,7 +40,8 @@ enum class TransformMode {
     Freeform,
     Resize,
     Deform,
-    Rotate
+    Rotate,
+    Warp
 };
 QString transformModeName(TransformMode m);
 QString transformModeKey(TransformMode m);
@@ -55,6 +57,7 @@ struct MarqueeOptions {
     transform::Interpolation dragging = transform::Interpolation::Bilinear;
     transform::Interpolation preview = transform::Interpolation::Bicubic;
     transform::Interpolation final = transform::Interpolation::Bicubic;
+    int warpCells = transform::Warp::kDefaultCells;  // Warp: cells along each side of its grid
     bool operator==(const MarqueeOptions&) const = default;
 };
 

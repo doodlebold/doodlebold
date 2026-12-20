@@ -57,12 +57,16 @@ add_executable(doodlebold_unit_tests
   unit/test_selection_painting.cpp
   unit/test_selection_undo.cpp
   unit/test_transform.cpp
+  unit/test_warp.cpp
   unit/test_document_transform.cpp
   unit/test_fixed_tools.cpp
   unit/test_selection_outline.cpp
   unit/test_transform_session.cpp
   unit/test_transform_gpu_preview.cpp
   unit/test_doodle_format.cpp
+  unit/test_split_tile_codec.cpp
+  unit/test_modelled_tile_codec.cpp
+  unit/test_safe_save.cpp
   unit/test_file_limits.cpp
   unit/test_animation.cpp
   unit/test_frame_commands.cpp
@@ -171,6 +175,20 @@ endforeach()
 ")
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${threads_label_script}")
 
+# The split tile codec's tests again, with the codec built as test code (-O1, above) rather than as the library (-O2): GCC 16
+# miscompiled a prototype of it at -O1 only (lossless-codec research), so it is tested built both ways.
+add_executable(doodlebold_split_codec_tests unit/test_split_tile_codec.cpp ${PROJECT_SOURCE_DIR}/src/core/io/SplitTileCodec.cpp)
+target_include_directories(doodlebold_split_codec_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(doodlebold_split_codec_tests PRIVATE doodlebold_miniz Qt6::Core Qt6::Gui GTest::gtest_main)
+doodlebold_set_warnings(doodlebold_split_codec_tests)
+gtest_discover_tests(doodlebold_split_codec_tests DISCOVERY_MODE PRE_TEST TEST_PREFIX "BuiltAsTests." PROPERTIES LABELS unit)
+# The Modelled tile codec's tests likewise, with the codec built as test code (-O1) as well as in the unit tests (-O2).
+add_executable(doodlebold_modelled_codec_tests unit/test_modelled_tile_codec.cpp ${PROJECT_SOURCE_DIR}/src/core/io/ModelledTileCodec.cpp)
+target_include_directories(doodlebold_modelled_codec_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(doodlebold_modelled_codec_tests PRIVATE Qt6::Core Qt6::Gui GTest::gtest_main)
+doodlebold_set_warnings(doodlebold_modelled_codec_tests)
+gtest_discover_tests(doodlebold_modelled_codec_tests DISCOVERY_MODE PRE_TEST TEST_PREFIX "BuiltAsTests." PROPERTIES LABELS unit)
+
 # UI tests: need QApplication (offscreen platform), so they live in their own executable.
 add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel.cpp ui/test_text_layers.cpp ui/test_platform.cpp ui/test_theme.cpp ui/test_value_bar.cpp ui/test_glass_popups.cpp ui/test_dialog_glass.cpp ui/test_brush_resource_rows.cpp ui/test_timelapse_ui.cpp ui/test_timeline_ui.cpp ui/test_frames_menu.cpp ui/test_layer_panel.cpp
                                ui/test_canvas_background_stroke.cpp ui/test_navigator_panel.cpp ui/test_tool_panel.cpp ui/test_selection_tools.cpp ui/test_selection_menus.cpp ui/test_file_ui.cpp ui/test_menus.cpp ui/test_options.cpp ui/test_memory_notice.cpp ui/test_update_notice.cpp ui/test_quick_bar.cpp ui/test_window_margins.cpp ui/test_panel_divider.cpp ui/test_panel_layout.cpp ui/test_button_tips.cpp ui/test_about.cpp ui/test_crash_report.cpp ui/test_toast.cpp ui/test_held_keys.cpp ui/test_quick_shapes.cpp ui/test_effects_ui.cpp ui/test_recovery.cpp
@@ -277,6 +295,13 @@ if(DOODLEBOLD_BUILD_BENCHES)
   add_executable(doodlebold_tile_codec_bench unit/tile_codec_bench.cpp)
   target_link_libraries(doodlebold_tile_codec_bench PRIVATE doodlebold_core doodlebold_miniz)
   doodlebold_set_warnings(doodlebold_tile_codec_bench)
+
+  # Research for a lossless tile packing of Doodlebold's own (phase 1): sizes and times against today's packing.
+  add_executable(doodlebold_lossless_tile_bench unit/lossless_tile_bench.cpp)
+  target_link_libraries(doodlebold_lossless_tile_bench PRIVATE doodlebold_core)
+  doodlebold_set_warnings(doodlebold_lossless_tile_bench)
+  # The packings it times are the code under test: built as the library is (-O2), not as test code (-O1, above).
+  target_compile_options(doodlebold_lossless_tile_bench PRIVATE "$<$<AND:$<CONFIG:RelWithDebInfo>,$<CXX_COMPILER_ID:GNU,Clang>>:-O2>")
 
   add_executable(doodlebold_tile_size_bench unit/tile_size_bench.cpp)
   target_link_libraries(doodlebold_tile_size_bench PRIVATE doodlebold_core)

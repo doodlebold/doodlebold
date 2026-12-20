@@ -3,6 +3,7 @@
 #include "core/document/DocumentState.h"
 #include "core/document/EditError.h"
 #include "core/transform/Resample.h"
+#include "core/transform/Warp.h"
 
 // Moving a layer's pixels as pure functions on a DocumentState. Without a selection the whole layer moves. With one, only the
 // selected part moves: it is lifted out (each pixel by its coverage, transform/Lift.h), the hole stays transparent,
@@ -22,6 +23,10 @@ QRect transformBounds(const DocumentState& s, LayerId id);
 // (NoChange); a degenerate quad is InvalidTransform.
 EditResult<> transformLayer(DocumentState& s, LayerId id, const transform::Quad& destination, transform::Interpolation interpolation,
                             double perspective = 0.0);
+
+// Warp: the box carried through the warp's surface. Start from Warp::over(box, Quad::of(box), 0, cells), the identity
+// (NoChange); a warp whose outline encloses next to nothing is InvalidTransform, and a text layer is refused (NotForThisLayer).
+EditResult<> warpLayer(DocumentState& s, LayerId id, const transform::Warp& warp, transform::Interpolation interpolation);
 
 EditResult<> moveLayerExactly(DocumentState& s, LayerId id, transform::Turn turn, const QPoint& offset = {});
 // The layers to move for these selected ones: a folder stands for the layers inside it. Each counts once, and the empty ones too.

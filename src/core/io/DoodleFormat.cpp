@@ -3,14 +3,16 @@
 #include "core/animation/AnimationOps.h"
 #include "core/animation/FrameStore.h"
 #include "core/animation/FrameTileCodec.h"
+#include "core/io/ModelledTileCodec.h"
+#include "core/io/SplitTileCodec.h"
 #include "core/io/ByteIO.h"
+#include "core/io/ReplacingFile.h"
 #include "core/raster/TileSum.h"
 #include "core/timelapse/TimelapseFile.h"
 #include "core/util/BuildInfo.h"
 #include "core/util/ParallelFor.h"
 
 #include <QBuffer>
-#include <QSaveFile>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -19,6 +21,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
+
+#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES  // its zlib names are macros (crc32, …), which would rename io::crc32
+#include <miniz.h>
 
 #include <algorithm>
 #include <array>
@@ -30,6 +35,8 @@
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace doodlebold {
 
@@ -63,7 +70,7 @@ constexpr char kEndChunk[] = "END ";
 constexpr char kFrameRefChunk[] = "FREF";
 
 // A tile blob is one codec byte and a qCompress stream of the values; or, for EightBitPlanes, the codec byte and a raw deflate
-// stream.
+// stream; or, for Split and Modelled, the codec byte and what split_codec::pack or modelled_codec::pack makes.
 enum class Codec : std::uint8_t {
     Raw = 0,             // the values as little-endian 16-bit words
     PlanesDelta = 1,     // per channel: horizontal difference within the row, then low bytes, then high bytes
@@ -71,6 +78,8 @@ enum class Codec : std::uint8_t {
                          // from the left; written only in animations (kEightBitVersion)
     SameAs = 3,          // the same pixels as a tile written earlier in the file: that blob's place (u64, from the file's start)
                          // and length (u32), never itself a SameAs; written only in animations (kSharedTilesVersion)
+    Split = 4,  // a layer tile packed after saying what it holds (SplitTileCodec.h); in files of kSplitTilesVersion
+    Modelled = 5,  // a layer tile packed with a model of its pixels (ModelledTileCodec.h); in files of kModelledTilesVersion
 };
 constexpr qsizetype kSameAsBytes = 1 + 8 + 4;  // a SameAs blob: its codec byte, the place and the length
 
@@ -80,6 +89,8 @@ constexpr qsizetype kSameAsBytes = 1 + 8 + 4;  // a SameAs blob: its codec byte,
 struct TileSource {
     bool allowed = false;  // the file's version has SameAs (kSharedTilesVersion)
     bool offCanvasMasks = false;  // its layer masks may hold tiles past the canvas (kOffCanvasMaskVersion)
+    bool splitTiles = false;  // its layer tiles may be Codec::Split (kSplitTilesVersion)
+    bool modelledTiles = false;  // and Codec::Modelled (kModelledTilesVersion)
     qint64 base = 0;       // where in the file the device being read starts (a frame read on demand reads only its own range)
     qint64 fileSize = 0;
     std::map<qint64, std::pair<std::uint32_t, TilePtr>> decoded;  // a blob's place → its length and tile (null: transparent)
@@ -112,6 +123,18 @@ FileError corrupt(const QString& detail) {
 }
 FileError truncated(const QString& detail = {}) {
     return {FileError::Kind::Truncated, detail};
+}
+
+// A writing whose blob didn't unpack to the tile it was made from: nothing is written in its place, so a save keeps the file it
+// would have replaced (saveSafely) and the painter is told.
+FileError notReadBack() {
+    return {FileError::Kind::CannotWrite, QStringLiteral("(a tile didn't read back as it was packed; the file was not written)")};
+}
+
+// The codecs writings may pack layer tiles with (DoodleFormat::setTileCodecsWritten).
+std::atomic<DoodleFormat::TileCodecs>& tileCodecsWritten() {
+    static std::atomic<DoodleFormat::TileCodecs> written{DoodleFormat::TileCodecs::Modelled};
+    return written;
 }
 
 std::uint32_t chunkCrc(const char type[4], const QByteArray& payload) {
@@ -161,21 +184,33 @@ QByteArray encodeValues(const std::uint16_t* v, int channels) {
     return best;
 }
 
-bool decodeValues(const std::uint8_t* blob, std::size_t size, int channels, std::uint16_t* v) {
+// `splitAllowed`: the file is of kSplitTilesVersion or later, so a layer tile may be Codec::Split; `modelledAllowed`: of
+// kModelledTilesVersion, so it may be Codec::Modelled. In any other file either is damage.
+bool decodeValues(const std::uint8_t* blob, std::size_t size, int channels, std::uint16_t* v, bool splitAllowed = false,
+                  bool modelledAllowed = false) {
     const std::size_t bytes = static_cast<std::size_t>(kTileValues) * static_cast<std::size_t>(channels) * 2;
     if (size >= 1 && static_cast<Codec>(blob[0]) == Codec::EightBitPlanes)
         return channels == 4 && frame_codec::unpackEightBit(blob + 1, size - 1, v);
-    if (size < 1 + 4)
+    if (size >= 1 && static_cast<Codec>(blob[0]) == Codec::Split)
+        return channels == 4 && splitAllowed && split_codec::unpack(blob + 1, size - 1, v);
+    if (size >= 1 && static_cast<Codec>(blob[0]) == Codec::Modelled)
+        return channels == 4 && modelledAllowed && modelled_codec::unpack(blob + 1, size - 1, v);
+    constexpr std::size_t kPrefix = 4;  // qCompress's unpacked size, big-endian, before its zlib stream
+    if (size < 1 + kPrefix)
         return false;
-    // qCompress prefixes the unpacked size (big endian); check it before qUncompress allocates anything.
     const std::uint8_t* z = blob + 1;
     const std::uint32_t claimed = (std::uint32_t(z[0]) << 24) | (std::uint32_t(z[1]) << 16) | (std::uint32_t(z[2]) << 8) | z[3];
     if (claimed != bytes)
         return false;
-    const QByteArray data = qUncompress(z, static_cast<qsizetype>(size - 1));
-    if (static_cast<std::size_t>(data.size()) != bytes)
+    // Inflated (miniz) into a buffer of exactly what the blob must unpack to, and refused unless the stream ends there: qUncompress
+    // takes the size claimed as a hint and inflates whatever the stream holds (a 100 KB stream to 100 MB, tried), so a damaged file
+    // could take the memory. As Split's blobs are read (SplitTileCodec.cpp). Sized once per thread that decodes, kept for its tiles.
+    thread_local std::vector<std::uint8_t> inflated;
+    inflated.resize(bytes);
+    auto got = mz_ulong(bytes);
+    if (mz_uncompress(inflated.data(), &got, z + kPrefix, mz_ulong(size - 1 - kPrefix)) != MZ_OK || got != bytes)
         return false;
-    const auto* d = reinterpret_cast<const std::uint8_t*>(data.constData());
+    const std::uint8_t* d = inflated.data();
     switch (static_cast<Codec>(blob[0])) {
     case Codec::Raw:
         for (int i = 0; i < kTileValues * channels; ++i)
@@ -195,6 +230,9 @@ bool decodeValues(const std::uint8_t* blob, std::size_t size, int channels, std:
         }
         return true;
     case Codec::EightBitPlanes:  // read above, without qUncompress
+    case Codec::Split:
+    case Codec::Modelled:
+    case Codec::SameAs:  // resolved by the reader, never decoded as values
         break;
     }
     return false;
@@ -362,20 +400,92 @@ std::vector<const LayerNode*> maskedFolders(const LayerNode& n) {
     return out;
 }
 
-// A tile's blob: the smaller of the two codecs every version has; or EightBitPlanes for an 8-bit tile where that codec is allowed
-// (an animation) and saves kLeastEightBitSaving, saying so in `usedEightBit`.
-QByteArray tileBlob(const Tile& tile, bool eightBitAllowed, std::atomic<bool>& usedEightBit) {
-    QByteArray blob = encodeValues(tile.px.data(), 4);
-    if (!eightBitAllowed || !frame_codec::isEightBit(tile))
-        return blob;
-    thread_local frame_codec::EightBitPacker packer(kFileEightBitLevel);  // miniz's compressor, made once a thread
-    const std::vector<std::uint8_t>& packed = packer.pack(tile);
-    const qsizetype eightBitSize = 1 + qsizetype(packed.size());  // with its codec byte
-    if (packed.empty() || blob.size() - eightBitSize < kLeastEightBitSaving)
-        return blob;
-    usedEightBit = true;
-    blob = QByteArray(1, static_cast<char>(Codec::EightBitPlanes));
-    blob.append(reinterpret_cast<const char*>(packed.data()), qsizetype(packed.size()));
+// How a writing packs its tiles, and what it has used: the codecs its version must allow, and whether a blob failed to read back.
+struct TilePacking {
+    bool eightBitAllowed = false;  // EightBitPlanes (an animation's, kEightBitVersion)
+    bool splitAllowed = false;  // Split (kSplitTilesVersion), where the header can be written over at the end
+    bool modelledAllowed = false;  // Modelled (kModelledTilesVersion), likewise; with Split and Raw where they pack smaller
+    // Each blob unpacked and compared with its tile as it is made (readsBackAs): for writings nothing reads back after (exports,
+    // pipes). A save reads its whole file back and compares it (saveSafely), with the same decoder, so it skips this: on the
+    // artist's 74 MB file this check was 8 % of a save's time on one core, and caught nothing the read-back doesn't.
+    bool checkTiles = true;
+    std::atomic<bool> usedEightBit{false};
+    std::atomic<bool> usedSplit{false};
+    std::atomic<bool> usedModelled{false};
+    std::atomic<bool> mismatch{false};  // a blob that didn't unpack to the values it was made from: the writing fails
+};
+
+// Whether `blob` unpacks to exactly the `channels` × 64 × 64 values `v`: every blob is checked so as it is made, so a file is never
+// written (and never replaces the one it saves over) with a tile that would read back otherwise. On one core this costs a tile's
+// unpacking, a fraction of its packing (lossless-codec research, phase 2).
+bool readsBackAs(const QByteArray& blob, int channels, const std::uint16_t* v) {
+    thread_local std::array<std::uint16_t, Tile::kValues> back;
+    const std::size_t values = static_cast<std::size_t>(kTileValues) * static_cast<std::size_t>(channels);
+    return decodeValues(reinterpret_cast<const std::uint8_t*>(blob.constData()), std::size_t(blob.size()), channels, back.data(), true,
+                        true) &&
+           std::memcmp(back.data(), v, values * sizeof(std::uint16_t)) == 0;
+}
+
+QByteArray rawBlob(const std::uint16_t* v) {
+    QByteArray blob = qCompress(encodeRaw(v, 4));
+    blob.prepend(static_cast<char>(Codec::Raw));
+    return blob;
+}
+
+// A tile's blob where Split is allowed: Split, or Raw where Raw packs smaller (a noisy tile Split's plan can say nothing of).
+// PlanesDelta isn't tried: where Split's plan finds nothing to say its planes are PlanesDelta's but for their order and the clear
+// pixels left out, and on the research corpus PlanesDelta was smaller on 12 % of tiles by 0.1 % of all bytes; trying it would be a
+// third deflate, 1.42 × today's saving time against the 1.25 × allowed (lossless-codec research, phase 2).
+QByteArray splitOrRawBlob(const Tile& tile) {
+    QByteArray split = split_codec::pack(tile.px.data());
+    split.prepend(static_cast<char>(Codec::Split));
+    QByteArray raw = rawBlob(tile.px.data());
+    return raw.size() < split.size() ? raw : split;
+}
+
+// A tile's blob where Modelled is allowed: Modelled or Split, whichever packs smaller; Raw where neither beats the tile's words
+// (noise neither can predict), so no blob is ever longer than kLongestBlob. Split wins on smooth paint and fills, whose long
+// repeats deflate finds (soft strokes over transparency, flat-filled layers). Measured on the research corpus (phase 4, 30,263
+// tiles): Modelled alone 86.2 % of Split's bytes at 1.14 × its packing time; with Split tried where a pixel is clear, 86.0 %;
+// with Split tried always (this), 85.5 % at 1.61 ×; with Split and Raw both tried always, 85.1 % at 2.15 ×, past the 2 × allowed.
+QByteArray modelledBlob(const Tile& tile) {
+    QByteArray modelled = modelled_codec::pack(tile.px.data());
+    modelled.prepend(static_cast<char>(Codec::Modelled));
+    QByteArray split = split_codec::pack(tile.px.data());
+    split.prepend(static_cast<char>(Codec::Split));
+    QByteArray& smaller = split.size() < modelled.size() ? split : modelled;
+    return smaller.size() > qsizetype(sizeof(Tile::px)) ? rawBlob(tile.px.data()) : std::move(smaller);
+}
+
+// A tile's blob: Modelled, Split or Raw where Modelled is allowed; Split or Raw where Split is; otherwise the smaller of the two codecs every version has, or EightBitPlanes
+// for an 8-bit tile where that codec is allowed (an animation) and saves kLeastEightBitSaving. What it used and whether it read
+// back are noted in `packing`.
+QByteArray tileBlob(const Tile& tile, TilePacking& packing) {
+    QByteArray blob;
+    if (packing.modelledAllowed) {
+        blob = modelledBlob(tile);
+    } else if (packing.splitAllowed) {
+        blob = splitOrRawBlob(tile);
+    } else {
+        blob = encodeValues(tile.px.data(), 4);
+        if (packing.eightBitAllowed && frame_codec::isEightBit(tile)) {
+            thread_local frame_codec::EightBitPacker packer(kFileEightBitLevel);  // miniz's compressor, made once a thread
+            const std::vector<std::uint8_t>& packed = packer.pack(tile);
+            const qsizetype eightBitSize = 1 + qsizetype(packed.size());  // with its codec byte
+            if (!packed.empty() && blob.size() - eightBitSize >= kLeastEightBitSaving) {
+                blob = QByteArray(1, static_cast<char>(Codec::EightBitPlanes));
+                blob.append(reinterpret_cast<const char*>(packed.data()), qsizetype(packed.size()));
+            }
+        }
+    }
+    if (static_cast<Codec>(blob[0]) == Codec::EightBitPlanes)
+        packing.usedEightBit = true;
+    if (static_cast<Codec>(blob[0]) == Codec::Split)
+        packing.usedSplit = true;
+    if (static_cast<Codec>(blob[0]) == Codec::Modelled)
+        packing.usedModelled = true;
+    if (packing.checkTiles && !readsBackAs(blob, 4, tile.px.data()))
+        packing.mismatch = true;
     return blob;
 }
 
@@ -398,10 +508,14 @@ QByteArray sameAsBlob(const WrittenTiles::Blob& target) {
     return w.take();
 }
 
+// Whether a repeat of the tile written as `first` points there (Codec::SameAs) rather than being written whole again.
+bool sharesWell(const WrittenTiles::Blob& first) {
+    return qsizetype(first.length) - kSameAsBytes >= kLeastSharedSaving;
+}
+
 // A layer's LAYR payload. With `shared` (an animation's, kSharedTilesVersion), a tile whose pixels the file has written before
 // points there instead; `payloadAt` is where the payload goes in the file.
-QByteArray layerPayload(const LayerNode& layer, bool eightBitAllowed, std::atomic<bool>& usedEightBit, WrittenTiles* shared = nullptr,
-                        qint64 payloadAt = 0) {
+QByteArray layerPayload(const LayerNode& layer, TilePacking& packing, WrittenTiles* shared = nullptr, qint64 payloadAt = 0) {
     std::vector<TileEntry> tiles;
     for (const auto& [coord, ptr] : layer.pixels.tiles())
         if (ptr && !isAllZero(*ptr))
@@ -416,11 +530,20 @@ QByteArray layerPayload(const LayerNode& layer, bool eightBitAllowed, std::atomi
         for (std::size_t i = 0; i < tiles.size(); ++i)
             whole[i] = !shared->bySum.contains(sums[i]) && here.insert(sums[i]).second;
     }
+    // Which are packed: those written whole, and the repeats that may be written whole again (a short first blob, below), packed
+    // here with the rest rather than one by one as they are written. A repeat of a tile earlier in this layer is packed too, its
+    // first's length unknown yet.
+    std::vector<char> packed(whole);
+    for (std::size_t i = 0; i < tiles.size(); ++i)
+        if (!whole[i]) {
+            const auto first = shared->bySum.find(sums[i]);
+            packed[i] = first == shared->bySum.end() || !sharesWell(first->second);
+        }
     std::vector<QByteArray> blobs(tiles.size());
     // A recovery copy is written while the painter goes on painting: it leaves a stroke the cores.
     parallelForGivingWay(static_cast<int>(tiles.size()), [&](int i) {
-        if (whole[std::size_t(i)])
-            blobs[static_cast<std::size_t>(i)] = tileBlob(*tiles[static_cast<std::size_t>(i)].tile, eightBitAllowed, usedEightBit);
+        if (packed[std::size_t(i)])
+            blobs[static_cast<std::size_t>(i)] = tileBlob(*tiles[static_cast<std::size_t>(i)].tile, packing);
     });
     ByteWriter w(ByteOrder::Little);
     w.u32(layer.props.id.value());
@@ -430,12 +553,10 @@ QByteArray layerPayload(const LayerNode& layer, bool eightBitAllowed, std::atomi
         w.i32(tiles[i].ty);
         if (!whole[i]) {
             const WrittenTiles::Blob& first = shared->bySum.at(sums[i]);
-            if (qsizetype(first.length) - kSameAsBytes >= kLeastSharedSaving) {
+            if (sharesWell(first)) {
                 blobs[i] = sameAsBlob(first);
                 shared->used = true;
-            } else {
-                blobs[i] = tileBlob(*tiles[i].tile, eightBitAllowed, usedEightBit);  // small (a fill): written whole again
-            }
+            }  // else small (a fill): written whole again, packed above
         }
         w.u32(static_cast<std::uint32_t>(blobs[i].size()));
         if (shared && whole[i])
@@ -445,7 +566,8 @@ QByteArray layerPayload(const LayerNode& layer, bool eightBitAllowed, std::atomi
     return w.take();
 }
 
-QByteArray coveragePayload(const SelectionMask& mask, std::optional<LayerId> layer = std::nullopt) {
+// A selection's or a mask's tiles. With `mismatch`, each blob is checked to read back, and it is set where one doesn't.
+QByteArray coveragePayload(const SelectionMask& mask, std::atomic<bool>* mismatch, std::optional<LayerId> layer = std::nullopt) {
     std::vector<std::pair<TileCoord, const SelectionTile*>> tiles;
     for (const auto& [coord, ptr] : mask.tiles())
         tiles.emplace_back(coord, ptr.get());
@@ -454,8 +576,11 @@ QByteArray coveragePayload(const SelectionMask& mask, std::optional<LayerId> lay
     std::vector<QByteArray> blobs(tiles.size());
     parallelForGivingWay(static_cast<int>(tiles.size()), [&](int i) {
         const SelectionTile* t = tiles[static_cast<std::size_t>(i)].second;
-        if (!SelectionMask::isFull(t))
+        if (!SelectionMask::isFull(t)) {
             blobs[static_cast<std::size_t>(i)] = encodeValues(t->v.data(), 1);
+            if (mismatch && !readsBackAs(blobs[static_cast<std::size_t>(i)], 1, t->v.data()))
+                *mismatch = true;
+        }
     });
     ByteWriter w(ByteOrder::Little);
     if (layer)
@@ -1190,6 +1315,19 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed) {
     return out;
 }
 
+// Set on the thread reading a recovery copy back to check it (checkReadBack): its tiles are decoded giving way to a stroke being
+// painted (parallelForGivingWay), as the copy's writing does, since the copy is made in the background while the painter works.
+// Save, which the painter waits for, and opening use every core. Kept by the thread, as the frames read back reach the decoding
+// through their loader (FrameLayers::peek), the same one that frames opened on demand use on other threads.
+thread_local bool t_decodeGivingWay = false;
+
+template <typename F> void decodeEach(int n, F&& f) {
+    if (t_decodeGivingWay)
+        parallelForGivingWay(n, std::forward<F>(f));
+    else
+        parallelFor(n, std::forward<F>(f));
+}
+
 FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::DecodeBudget& budget, TileSource* source = nullptr,
                             qint64 payloadAt = 0) {
     ByteReader r(chunk.payload, ByteOrder::Little);
@@ -1251,12 +1389,12 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
 
     std::vector<TilePtr> tiles(pending.size());  // none where a tile is empty
     std::atomic<bool> bad{false};
-    parallelFor(static_cast<int>(pending.size()), [&](int i) {
+    decodeEach(static_cast<int>(pending.size()), [&](int i) {
         if (bad.load(std::memory_order_relaxed))
             return;
         const Pending& p = pending[static_cast<std::size_t>(i)];
         auto tile = std::make_shared<Tile>();
-        if (!decodeValues(p.blob, p.size, 4, tile->px.data()))
+        if (!decodeValues(p.blob, p.size, 4, tile->px.data(), source && source->splitTiles, source && source->modelledTiles))
             bad = true;
         else if (isAllZero(*tile))
             budget.giveBack(sizeof(Tile));
@@ -1291,12 +1429,13 @@ FileResult<> readLayerChunk(const Chunk& chunk, LayerNode& layer, file_limits::D
         fetched[i] = bytes->mid(kLengthBytes);
     }
     std::vector<std::shared_ptr<Tile>> fresh(fetch.size());
-    parallelFor(static_cast<int>(fetch.size()), [&](int i) {
+    decodeEach(static_cast<int>(fetch.size()), [&](int i) {
         if (bad.load(std::memory_order_relaxed))
             return;
         auto tile = std::make_shared<Tile>();
         const QByteArray& bytes = fetched[std::size_t(i)];
-        if (decodeValues(reinterpret_cast<const std::uint8_t*>(bytes.constData()), std::size_t(bytes.size()), 4, tile->px.data()))
+        if (decodeValues(reinterpret_cast<const std::uint8_t*>(bytes.constData()), std::size_t(bytes.size()), 4, tile->px.data(),
+                         source->splitTiles, source->modelledTiles))
             fresh[std::size_t(i)] = std::move(tile);
         else
             bad = true;
@@ -1377,7 +1516,7 @@ FileResult<SelectionMask> readCoverage(ByteReader& r, const QSize& size, file_li
 
     std::vector<std::shared_ptr<SelectionTile>> tiles(pending.size());
     std::atomic<bool> bad{false};
-    parallelFor(static_cast<int>(pending.size()), [&](int i) {
+    decodeEach(static_cast<int>(pending.size()), [&](int i) {
         const Pending& p = pending[static_cast<std::size_t>(i)];
         if (!p.blob)
             return;
@@ -1571,8 +1710,11 @@ struct WrittenFrame {
     qint64 end = 0;
 };
 
+// A save's read-back compares each layer as it is read (ReadCheck): false where it differs from the layer written.
+using CompareLayer = std::function<bool(LayerNode& read)>;
+
 std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>& nodes, QSize canvas, file_limits::DecodeBudget& budget,
-                                      TileSource* source = nullptr);
+                                      TileSource* source = nullptr, const CompareLayer* compare = nullptr);
 
 // The frames whose copy is each file (opened from it, or saved to it), by its absolute path, for a save over it to read first where
 // files aren't held open: those of every canvas, the undo steps' too.
@@ -1600,7 +1742,7 @@ void noteWaiting(const QString& path, const FrameHandle& handle) {
 
 // Every frame whose copy is `path` read into the frame store, no faster than it packs, so the file can be written over, moved or
 // deleted (where it isn't held open). Saving the canvas over it then makes the new file their copy again. Those in `written`, which
-// a save over the file is about to write (copied or packed, while the old file is still there: QSaveFile replaces it only once the
+// a save over the file is about to write (copied or packed, while the old file is still there: saveSafely replaces it only once the
 // new one is whole), are left as they are, waiting still, so a save that fails leaves them reading from the old file.
 void readWaitingFrames(const QString& path, const std::unordered_set<const FrameLayers*>& written = {}) {
     std::vector<FrameHandle> handles;
@@ -1687,6 +1829,8 @@ FrameLayers::Loader loaderOf(const std::shared_ptr<SavedFile>& file, qint64 at, 
         TileSource source;
         source.allowed = file->version() >= DoodleFormat::kSharedTilesVersion;
         source.offCanvasMasks = file->version() >= DoodleFormat::kOffCanvasMaskVersion;
+        source.splitTiles = file->version() >= DoodleFormat::kSplitTilesVersion;
+        source.modelledTiles = file->version() >= DoodleFormat::kModelledTilesVersion;
         source.base = at;
         source.fileSize = file->size();
         source.fetch = [&file](qint64 target, qint64 length) { return file->read(target, target + length); };
@@ -1696,9 +1840,27 @@ FrameLayers::Loader loaderOf(const std::shared_ptr<SavedFile>& file, qint64 at, 
     };
 }
 
-// The pixels of a list of layers: LAYR (and LMSK) per raster layer in list order, then the folders' masks.
+// The pixels of a list of layers: LAYR (and LMSK) per raster layer in list order, then the folders' masks. With `compare`, each
+// layer is compared once its pixels and mask are read (a folder once its mask is), and then let go: its pixels and mask left empty,
+// and the tiles kept for SameAs blobs to point at, and to share, forgotten (a later SameAs reads its target from the file again, as
+// a frame read on demand does), so the reading holds one layer at a time.
 std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>& nodes, QSize canvas, file_limits::DecodeBudget& budget,
-                                      TileSource* source) {
+                                      TileSource* source, const CompareLayer* compare) {
+    const auto comparedAndLetGo = [&](LayerNode& n) {
+        if (!compare)
+            return true;
+        if (!(*compare)(n))
+            return false;
+        if (!n.isFolder())
+            n.pixels = TiledImage(canvas);
+        if (n.mask)
+            n.mask = SelectionMask(canvas);
+        if (source)
+            source->decoded.clear();
+        budget.forgetKept();
+        return true;
+    };
+    const auto unlike = [] { return corrupt(QStringLiteral("(a layer read back unlike the layer written)")); };
     std::unordered_map<LayerId, LayerNode*> byId;
     std::vector<LayerNode*> rasters;
     const auto walk = [&](auto&& self, std::vector<LayerNode>& list) -> void {
@@ -1731,6 +1893,8 @@ std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>&
             if (auto done = readMaskChunk(maskChunk.value(), *layer, canvas, budget, source && source->offCanvasMasks); !done)
                 return done.error();
         }
+        if (!comparedAndLetGo(*layer))
+            return unlike();
     }
     LayerNode holder;
     holder.children = nodes;  // only to list the masked folders, in order
@@ -1743,6 +1907,8 @@ std::optional<FileError> readPixelsOf(QIODevice& device, std::vector<LayerNode>&
             return corrupt(QStringLiteral("(the mask of folder \"%1\" is missing)").arg(folder.props.name));
         if (auto done = readMaskChunk(maskChunk.value(), folder, canvas, budget, source && source->offCanvasMasks); !done)
             return done.error();
+        if (!comparedAndLetGo(folder))
+            return unlike();
     }
     return std::nullopt;
 }
@@ -1836,8 +2002,8 @@ bool masksNeedOffCanvas(const std::vector<LayerNode>& nodes, const QSize& canvas
 // file hasn't had), and its masks' as they were. Anything in doubt: the frame is packed as before.
 class FrameCopier {
 public:
-    FrameCopier(QSize canvas, WrittenTiles& shared, std::atomic<bool>& usedEightBit, bool& usedOffCanvas)
-        : m_canvas(canvas), m_shared(shared), m_usedEightBit(usedEightBit), m_usedOffCanvas(usedOffCanvas) {}
+    FrameCopier(QSize canvas, WrittenTiles& shared, TilePacking& packing, bool& usedOffCanvas)
+        : m_canvas(canvas), m_shared(shared), m_packing(packing), m_usedOffCanvas(usedOffCanvas) {}
 
     // The frame's chunks written at the device's place, copied; false with nothing written when anything is in doubt, or with
     // `failed` set when the device couldn't be written.
@@ -1852,7 +2018,9 @@ public:
         if (!chunks)
             return false;
         std::optional<FrameNodes> nodes = decoded(frame, *ref, *bytes);
-        if (!nodes)
+        // Save and Save As, the copier's only callers, keep only what lies on the canvas: a frame holding anything past it is
+        // packed, cropped, instead (cropToCanvas).
+        if (!nodes || holdsPastCanvas(*nodes, m_canvas))
             return false;
         // A mask from before kOffCanvasMaskVersion is written as it was read (showing its layer's paint past the canvas).
         const bool remakeMasks = ref->file->version() < DoodleFormat::kOffCanvasMaskVersion;
@@ -1868,7 +2036,13 @@ public:
             m_shared.bySum.emplace(sum, blob);
         m_shared.used = m_shared.used || m_pendingShared;
         if (m_pendingEightBit)
-            m_usedEightBit = true;
+            m_packing.usedEightBit = true;
+        if (m_pendingSplit)
+            m_packing.usedSplit = true;
+        if (m_pendingModelled)
+            m_packing.usedModelled = true;
+        if (m_pendingMismatch)
+            m_packing.mismatch = true;
         if (masksNeedOffCanvas(*nodes, m_canvas))  // its masks are copied, past the canvas too
             m_usedOffCanvas = true;
         return true;
@@ -1880,10 +2054,11 @@ private:
         QByteArray payload;
     };
 
-    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the three after it.
+    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the five after it.
     static bool copiable(std::uint32_t version) {
         return version == DoodleFormat::kAnimationVersion || version == DoodleFormat::kEightBitVersion ||
-               version == DoodleFormat::kSharedTilesVersion || version == DoodleFormat::kOffCanvasMaskVersion;
+               version == DoodleFormat::kSharedTilesVersion || version == DoodleFormat::kOffCanvasMaskVersion ||
+               version == DoodleFormat::kSplitTilesVersion || version == DoodleFormat::kModelledTilesVersion;
     }
 
     // The frame's chunks from its bytes: each whole, a layer's or a mask's, its CRC right and the one its reference recorded.
@@ -1922,6 +2097,8 @@ private:
         TileSource source;
         source.allowed = ref.file->version() >= DoodleFormat::kSharedTilesVersion;
         source.offCanvasMasks = ref.file->version() >= DoodleFormat::kOffCanvasMaskVersion;
+        source.splitTiles = ref.file->version() >= DoodleFormat::kSplitTilesVersion;
+        source.modelledTiles = ref.file->version() >= DoodleFormat::kModelledTilesVersion;
         source.base = ref.at;
         source.fileSize = ref.file->size();
         const std::shared_ptr<SavedFile> file = ref.file;
@@ -1945,6 +2122,9 @@ private:
         m_pending.clear();
         m_pendingShared = false;
         m_pendingEightBit = false;
+        m_pendingSplit = false;
+        m_pendingModelled = false;
+        m_pendingMismatch = false;
         std::vector<QByteArray> payloads;
         for (const RawChunk& chunk : chunks) {
             const qint64 payloadAt = at + kChunkHeadBytes;
@@ -1958,7 +2138,10 @@ private:
                 const auto layer = byId.find(LayerId(r.u32()));
                 if (!r.ok() || layer == byId.end() || !layer->second->mask)
                     return std::nullopt;
-                payloads.push_back(coveragePayload(*layer->second->mask, layer->second->props.id));
+                std::atomic<bool> mismatch{false};
+                payloads.push_back(
+                    coveragePayload(*layer->second->mask, m_packing.checkTiles ? &mismatch : nullptr, layer->second->props.id));
+                m_pendingMismatch = m_pendingMismatch || mismatch;
             } else {
                 payloads.push_back(chunk.payload);
             }
@@ -2007,11 +2190,18 @@ private:
                 blob = sameAsBlob(*first);
                 m_pendingShared = true;
             } else if (pointed) {  // its target isn't in this file: its pixels packed alone, as a fresh save would
-                std::atomic<bool> eightBit{false};
-                blob = tileBlob(*records[i].tile, true, eightBit);
-                m_pendingEightBit = m_pendingEightBit || eightBit;
+                TilePacking alone;
+                alone.eightBitAllowed = true;
+                alone.splitAllowed = m_packing.splitAllowed;
+                alone.modelledAllowed = m_packing.modelledAllowed;
+                alone.checkTiles = m_packing.checkTiles;
+                blob = tileBlob(*records[i].tile, alone);
+                m_pendingMismatch = m_pendingMismatch || alone.mismatch;
             }
+            // A blob kept as it was needs the version it came in: an earlier file's Split blob makes this one kSplitTilesVersion too.
             m_pendingEightBit = m_pendingEightBit || static_cast<Codec>(blob[0]) == Codec::EightBitPlanes;
+            m_pendingSplit = m_pendingSplit || static_cast<Codec>(blob[0]) == Codec::Split;
+            m_pendingModelled = m_pendingModelled || static_cast<Codec>(blob[0]) == Codec::Modelled;
             w.i32(records[i].tx);
             w.i32(records[i].ty);
             w.u32(std::uint32_t(blob.size()));
@@ -2032,35 +2222,58 @@ private:
 
     QSize m_canvas;
     WrittenTiles& m_shared;
-    std::atomic<bool>& m_usedEightBit;
+    TilePacking& m_packing;
     bool& m_usedOffCanvas;
     std::unordered_map<TileSum, WrittenTiles::Blob, TileSumHash> m_pending;  // this frame's whole blobs, until it is written
     bool m_pendingShared = false;
     bool m_pendingEightBit = false;
+    bool m_pendingSplit = false;
+    bool m_pendingModelled = false;
+    bool m_pendingMismatch = false;
 };
 
 // `references`: a recovery copy, whose frames that are in a saved file still as it was are written as references into it
-// (kFrameRefChunk), not as their pixels.
-FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::vector<WrittenFrame>* written, bool references) {
-    // A track ended at the playhead is written with its last frame in the stack, as files always have had them.
-    std::optional<DocumentContent> loaded;
-    if (animation_ops::hasEndedTracks(given.state)) {
-        loaded = given;
-        loaded->state = animation_ops::withEndedTracksLoaded(given.state);
-    }
-    const DocumentContent& content = loaded ? *loaded : given;
+// (kFrameRefChunk), not as their pixels. `crop`: Save and Save As, which write only what lies on the canvas (cropToCanvas), the
+// stack's layers and every frame's; the open canvas keeps all it has.
+// The canvas as writeCanvas writes it: a track ended at the playhead with its last frame in the stack, as files always have had
+// them, and for a save (`crop`) the stack's layers cropped to the canvas. The frames away from the stack are cropped as they are
+// written, one at a time (frameAsWritten). A copy, which shares the tiles.
+DocumentContent asWritten(const DocumentContent& given, bool crop) {
+    DocumentContent content = given;
+    if (animation_ops::hasEndedTracks(given.state))
+        content.state = animation_ops::withEndedTracksLoaded(given.state);
+    if (crop && holdsPastCanvas(content.state.layers.root().children, given.size()))
+        cropToCanvas(content.state.layers.root().children, given.size());
+    return content;
+}
+
+// A frame's layers as writeCanvas writes them: for a save (`crop`), cropped to the canvas when they hold anything past it.
+FrameNodes frameAsWritten(const FrameNodes& nodes, bool crop, QSize canvas) {
+    FrameNodes out = nodes;
+    if (crop && holdsPastCanvas(out, canvas))
+        cropToCanvas(out, canvas);
+    return out;
+}
+
+// `target`: the file the device's bytes will replace, where the device is a temporary file (saveSafely); otherwise the device's
+// own file name, if it has one (as QSaveFile names its target, for exports through io::saveFile).
+FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::vector<WrittenFrame>* written, bool references, bool crop,
+                         const QString& target = {}, bool checkTiles = true) {
+    const DocumentContent content = asWritten(given, crop);
     const FileError failed{FileError::Kind::CannotWrite, device.errorString()};
-    // Saving over a file frames are read from: where it isn't held open (Windows), they are read first, as it is replaced
-    // (QSaveFile names its target), but for those Save and Save As write now. A held file stays readable after it is replaced.
-    if (const auto* target = qobject_cast<const QFileDevice*>(&device);
-        !DoodleFormat::kHoldsSavedFiles && target && !target->fileName().isEmpty()) {
+    // Saving over a file frames are read from: where it isn't held open (Windows), they are read first, as it is replaced, but for
+    // those Save and Save As write now. A held file stays readable after it is replaced.
+    QString replacing = target;
+    if (const auto* file = qobject_cast<const QFileDevice*>(&device); replacing.isEmpty() && file)
+        replacing = file->fileName();
+    if (!DoodleFormat::kHoldsSavedFiles && !replacing.isEmpty()) {
         std::unordered_set<const FrameLayers*> writing;
         if (written)
             for (const AnimationTrack& track : content.state.animation.tracks)
                 for (const AnimationFrame& frame : track.frames)
                     if (frame.layers)
                         writing.insert(frame.layers.get());
-        readWaitingFrames(QFileInfo(target->fileName()).absoluteFilePath(), writing);
+        readWaitingFrames(QFileInfo(replacing).absoluteFilePath(), writing);
     }
     ByteWriter head(ByteOrder::Little);
     head.bytes(reinterpret_cast<const char*>(kMagic.data()), kMagic.size());
@@ -2111,33 +2324,44 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
         return FileResult<>::failure(failed);
     std::optional<FileError> refused;
     // An animation's 8-bit tiles take the smaller codec, and the header says kEightBitVersion once any did: written over at the
-    // end, so a device that can't go back (a pipe) writes them as before.
+    // end, so a device that can't go back (a pipe) writes them as before. Likewise a layer tile takes Split, and the header says
+    // kSplitTilesVersion once any did; then EightBitPlanes isn't tried: Split packs 8-bit tiles smaller (research, phase 2).
     const bool eightBitAllowed = hasAnimation(animation) && !device.isSequential();
-    std::atomic<bool> usedEightBit{false};
+    TilePacking packing;
+    packing.checkTiles = checkTiles;
+    const DoodleFormat::TileCodecs codecs = tileCodecsWritten().load();
+    packing.splitAllowed = !device.isSequential() && codecs != DoodleFormat::TileCodecs::Earlier;
+    packing.modelledAllowed = !device.isSequential() && codecs == DoodleFormat::TileCodecs::Modelled;
+    packing.eightBitAllowed = eightBitAllowed && !packing.splitAllowed;
     // And a tile whose pixels were written before points there (Codec::SameAs), under the same conditions: kSharedTilesVersion.
     WrittenTiles sharedTiles;
     WrittenTiles* const shared = eightBitAllowed ? &sharedTiles : nullptr;
     // A layer mask's part past the canvas, or a masked layer's paint there, makes the header kOffCanvasMaskVersion, written over
     // at the end as the others are; a device that can't go back gets the canvas's part alone, read as an earlier version's.
     const bool offCanvasAllowed = !device.isSequential();
+    std::atomic<bool>* const tileCheck = packing.checkTiles ? &packing.mismatch : nullptr;  // masks' and the selection's tiles
     bool usedOffCanvas = false;
     const auto maskPayload = [&](const LayerNode& node) {
         if (!maskNeedsOffCanvas(node, content.size()))
-            return coveragePayload(*node.mask, node.props.id);
+            return coveragePayload(*node.mask, tileCheck, node.props.id);
         if (!offCanvasAllowed)
-            return coveragePayload(node.mask->onCanvas(), node.props.id);
+            return coveragePayload(node.mask->onCanvas(), tileCheck, node.props.id);
         usedOffCanvas = true;
-        return coveragePayload(*node.mask, node.props.id);
+        return coveragePayload(*node.mask, tileCheck, node.props.id);
     };
     // Save and Save As copy unchanged frames from their file (FrameCopier); exports and recovery copies pack every frame, as before.
     std::optional<FrameCopier> copier;
     if (written && shared)
-        copier.emplace(content.size(), sharedTiles, usedEightBit, usedOffCanvas);
+        copier.emplace(content.size(), sharedTiles, packing, usedOffCanvas);
     const auto writePixels = [&](const LayerNode& root) {
         std::vector<const LayerNode*> rasters;
         collectRastersPreorder(root, rasters);
         for (const LayerNode* layer : rasters) {
-            const QByteArray payload = layerPayload(*layer, eightBitAllowed, usedEightBit, shared, device.pos() + kChunkHeadBytes);
+            const QByteArray payload = layerPayload(*layer, packing, shared, device.pos() + kChunkHeadBytes);
+            if (packing.mismatch) {
+                refused = notReadBack();
+                return false;
+            }
             if (std::uint64_t(payload.size()) > kMaxChunk) {
                 refused = FileError{FileError::Kind::TooLarge, QStringLiteral("(layer \"%1\")").arg(layer->props.name)};
                 return false;
@@ -2150,13 +2374,19 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
         for (const LayerNode* folder : maskedFolders(root))
             if (!writeChunk(device, kMaskChunk, maskPayload(*folder)))
                 return false;
+        if (packing.mismatch) {
+            refused = notReadBack();
+            return false;
+        }
         return true;
     };
     if (!writePixels(content.state.layers.root()))
         return FileResult<>::failure(refused.value_or(failed));
-    const auto writeHeld = [&](const std::vector<LayerNode>& layers) {
+    const auto writeHeld = [&](const std::vector<LayerNode>& layers, bool cropped) {
         LayerNode holder;
         holder.children = layers;
+        if (cropped)
+            cropToCanvas(holder.children, content.size());
         return writePixels(holder);
     };
     for (const AnimationTrack& track : animation.tracks)
@@ -2182,6 +2412,8 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
                 const qint64 at = device.pos();
                 bool writeFailed = false;
                 if (copier->copy(*held, device, writeFailed)) {
+                    if (packing.mismatch)
+                        return FileResult<>::failure(notReadBack());
                     written->push_back({held, at, device.pos()});
                     continue;
                 }
@@ -2191,19 +2423,26 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
             const FrameLease nodes = held->read();  // one frame's layers in memory at a time
             if (const std::shared_ptr<FrameStore> store = FrameStore::shared())
                 store->waitForJobsAtMost(FrameStore::kJobsAhead);  // read no faster than the store packs
-            // Never written as if its lost tiles were blank: the file being saved over keeps what it had (QSaveFile).
+            // Never written as if its lost tiles were blank: the file being saved over keeps what it had (saveSafely).
             if (held->damaged())
                 return FileResult<>::failure(
                     {FileError::Kind::CannotWrite,
                      QStringLiteral("(frame %1 of track \"%2\" could not be read back from the animation frames' files)").arg(f + 1).arg(track.name)});
             const qint64 at = device.pos();
-            if (!writeHeld(*nodes))
+            const bool cropped = crop && holdsPastCanvas(*nodes, content.size());
+            if (!writeHeld(*nodes, cropped))
                 return FileResult<>::failure(refused.value_or(failed));
-            if (written)
+            // A frame cropped in the file keeps what it has past the canvas in the open canvas: the new file doesn't become its
+            // copy, and if its copy was the file it waited in, the store packs it now, while held, as the file may be replaced.
+            if (cropped)
+                held->dropFile();
+            else if (written)
                 written->push_back({held, at, device.pos()});
         }
-    if (content.state.selection && !writeChunk(device, kSelectionChunk, coveragePayload(*content.state.selection)))
+    if (content.state.selection && !writeChunk(device, kSelectionChunk, coveragePayload(*content.state.selection, tileCheck)))
         return FileResult<>::failure(failed);
+    if (packing.mismatch)
+        return FileResult<>::failure(notReadBack());
     for (const SoundClip& clip : animation.sounds) {
         ByteWriter w(ByteOrder::Little);
         w.u32(static_cast<std::uint32_t>(clip.id));
@@ -2217,48 +2456,296 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
     if (!writeChunk(device, kEndChunk, {}))
         return FileResult<>::failure(failed);
     // The highest version the file needs: each holds what those before it may.
-    if (usedOffCanvas      ? !markVersion(device, DoodleFormat::kOffCanvasMaskVersion)
+    if (packing.usedModelled ? !markVersion(device, DoodleFormat::kModelledTilesVersion)
+        : packing.usedSplit  ? !markVersion(device, DoodleFormat::kSplitTilesVersion)
+        : usedOffCanvas    ? !markVersion(device, DoodleFormat::kOffCanvasMaskVersion)
         : sharedTiles.used ? !markVersion(device, DoodleFormat::kSharedTilesVersion)
-                           : usedEightBit && !markVersion(device, DoodleFormat::kEightBitVersion))
+                           : packing.usedEightBit && !markVersion(device, DoodleFormat::kEightBitVersion))
         return FileResult<>::failure(failed);
     return {};
 }
-
 }
 
-FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& device, const ExportOptions&) const {
-    return writeCanvas(content, device, nullptr, false);
+// ---- Saving safely: written to a temporary file, read back and compared, and only then put in the old file's place ----
+
+namespace {
+
+DoodleFormat::SaveFaults& saveFaults() {
+    static DoodleFormat::SaveFaults faults;
+    return faults;
 }
 
-FileResult<> DoodleFormat::writeRecoveryCopy(const DocumentContent& content, const QString& path) {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
-    if (auto done = writeCanvas(content, file, nullptr, true); !done) {
-        file.cancelWriting();
-        return done;
+// Whether two images hold the same pixels: the same size, and the same tiles where either holds anything (an all-zero tile is as
+// good as none, as files leave those out).
+bool sameImage(const TiledImage& a, const TiledImage& b) {
+    if (a.size() != b.size())
+        return false;
+    const auto holds = [](const TilePtr& t) { return t && !isAllZero(*t); };
+    for (const auto& [coord, tile] : a.tiles()) {
+        const Tile* other = b.tile(coord.x, coord.y);
+        if (holds(tile) ? !other || other->px != tile->px : other && !isAllZero(*other))
+            return false;
     }
-    if (!file.commit())
-        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
+    for (const auto& [coord, tile] : b.tiles())
+        if (holds(tile) && !a.tile(coord.x, coord.y))
+            return false;
+    return true;
+}
+
+// Where two layer lists differ (properties, pixels, masks, text, children), said in words; nothing where they are the same.
+// Without `pixels`, their pixels and masks' coverage aren't compared (already compared as they were read: ReadCheck), only whether
+// each has a mask.
+std::optional<QString> differentLayers(const std::vector<LayerNode>& a, const std::vector<LayerNode>& b, const QString& where,
+                                       bool pixels = true) {
+    if (a.size() != b.size())
+        return QStringLiteral("the layers of %1").arg(where);
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const LayerNode& x = a[i];
+        const LayerNode& y = b[i];
+        const QString name = QStringLiteral("layer \"%1\" of %2").arg(x.props.name, where);
+        if (!(x.props == y.props) || x.text != y.text)
+            return QStringLiteral("the settings of %1").arg(name);
+        if (pixels && !sameImage(x.pixels, y.pixels))
+            return QStringLiteral("the pixels of %1").arg(name);
+        if (x.mask.has_value() != y.mask.has_value() || (pixels && x.mask && !(*x.mask == *y.mask)))
+            return QStringLiteral("the mask of %1").arg(name);
+        if (auto inside = differentLayers(x.children, y.children, where, pixels))
+            return inside;
+    }
+    return std::nullopt;
+}
+
+// A save's read-back compared as it is read (readPixelsOf, readDoodle): each layer of the canvas, once its pixels and mask are read,
+// with the layer of the same id as written, and the selection with the selection, each then let go; so the check holds one layer
+// at a time, not a second canvas. The rest (the layer list and settings, frames, sounds, the timelapse) is compared once the file is
+// read (differenceAfterReading). `written`: the canvas as written (asWritten), kept while the file is read.
+class ReadCheck {
+public:
+    explicit ReadCheck(const DocumentContent& written) : m_written(written) {
+        const auto walk = [this](const auto& self, const std::vector<LayerNode>& list) -> void {
+            for (const LayerNode& n : list) {
+                m_byId.emplace(n.props.id, &n);
+                self(self, n.children);
+            }
+        };
+        walk(walk, written.state.layers.root().children);
+    }
+
+    // False where `read` differs from the layer written with its id, or none was, or it was read before; difference() says what.
+    bool layer(LayerNode& read) {
+        if (saveFaults().readLayer)
+            saveFaults().readLayer(read);
+        const auto found = m_byId.find(read.props.id);
+        if (found == m_byId.end() || found->second->isFolder() != read.isFolder() || !m_compared.insert(read.props.id).second)
+            return differs(QStringLiteral("the layers of the canvas"));
+        const LayerNode& written = *found->second;
+        const QString name = QStringLiteral("layer \"%1\" of the canvas").arg(written.props.name);
+        if (!written.isFolder() && !sameImage(written.pixels, read.pixels))
+            return differs(QStringLiteral("the pixels of %1").arg(name));
+        if (written.mask.has_value() != read.mask.has_value() || (written.mask && !(*written.mask == *read.mask)))
+            return differs(QStringLiteral("the mask of %1").arg(name));
+        return true;
+    }
+
+    bool selection(SelectionMask& read) {
+        if (saveFaults().readSelection)
+            saveFaults().readSelection(read);
+        if (!m_written.state.selection || !(*m_written.state.selection == read))
+            return differs(QStringLiteral("the selection"));
+        m_selectionCompared = true;
+        return true;
+    }
+
+    // Once the file is read: a layer written with pixels (or a mask) that the file didn't give to compare, or the selection.
+    std::optional<QString> uncompared() const {
+        for (const auto& [id, n] : m_byId)
+            if ((!n->isFolder() || n->mask) && !m_compared.contains(id))
+                return QStringLiteral("the layers of the canvas");
+        if (m_written.state.selection && !m_selectionCompared)
+            return QStringLiteral("the selection");
+        return std::nullopt;
+    }
+
+    const std::optional<QString>& difference() const { return m_difference; }
+
+private:
+    bool differs(const QString& what) {
+        m_difference = what;
+        return false;
+    }
+
+    const DocumentContent& m_written;
+    std::unordered_map<LayerId, const LayerNode*> m_byId;
+    std::unordered_set<LayerId> m_compared;
+    bool m_selectionCompared = false;
+    std::optional<QString> m_difference;
+};
+
+FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCheck* check);
+
+QByteArray timelapseBytes(const std::shared_ptr<const Timelapse>& recording) {
+    QBuffer out;
+    out.open(QIODevice::WriteOnly);
+    if (recording && !recording->isEmpty())
+        (void)timelapse_file::write(out, *recording);
+    return out.data();
+}
+
+// Where the canvas read back from a saved file differs from the canvas as written (asWritten; its frames cropped as written when
+// `crop`), said in words; nothing where they are the same. The manifest, rebuilt from each, holds every setting of the canvas, its
+// layers, tracks, frames, clips and view; the rest is compared as it is: the layers' settings and text, each frame's layers (read
+// one at a time), the sounds' bytes and the timelapse. The canvas's pixels, masks and selection were compared as they were read
+// (ReadCheck) and let go: here only whether each is there.
+std::optional<QString> differenceAfterReading(const DocumentContent& written, bool crop, const DocumentContent& back) {
+    if (manifest(written) != manifest(back))
+        return QStringLiteral("the canvas's settings, layers or frames");
+    if (auto layers =
+            differentLayers(written.state.layers.root().children, back.state.layers.root().children, QStringLiteral("the canvas"), false))
+        return layers;
+    if (written.state.selection.has_value() != back.state.selection.has_value())
+        return QStringLiteral("the selection");
+    const auto& tracks = written.state.animation.tracks;
+    const auto& backTracks = back.state.animation.tracks;
+    if (tracks.size() != backTracks.size())
+        return QStringLiteral("the tracks");
+    for (std::size_t t = 0; t < tracks.size(); ++t) {
+        if (tracks[t].frames.size() != backTracks[t].frames.size())
+            return QStringLiteral("the frames of track \"%1\"").arg(tracks[t].name);
+        for (std::size_t f = 0; f < tracks[t].frames.size(); ++f) {
+            const FrameHandle& mine = tracks[t].frames[f].layers;
+            const FrameHandle& theirs = backTracks[t].frames[f].layers;
+            if (bool(mine) != bool(theirs))
+                return QStringLiteral("frame %1 of track \"%2\"").arg(f + 1).arg(tracks[t].name);
+            if (!mine)
+                continue;
+            const QString where = QStringLiteral("frame %1 of track \"%2\"").arg(f + 1).arg(tracks[t].name);
+            // Looked at, not kept: a long animation's frames stay where they were (in their file, or packed in the store).
+            const FrameLease expected = mine->peek();
+            const FrameLease read = theirs->peek();
+            if (!expected || !read)
+                return QStringLiteral("%1, which couldn't be read").arg(where);
+            if (auto layers = differentLayers(frameAsWritten(*expected, crop, written.size()), *read, where))
+                return layers;
+        }
+    }
+    const auto& sounds = written.state.animation.sounds;
+    const auto& backSounds = back.state.animation.sounds;
+    if (sounds.size() != backSounds.size())
+        return QStringLiteral("the sounds");
+    for (std::size_t i = 0; i < sounds.size(); ++i) {
+        const QByteArray none;
+        if ((sounds[i].data ? *sounds[i].data : none) != (backSounds[i].data ? *backSounds[i].data : none))
+            return QStringLiteral("the sound \"%1\"").arg(sounds[i].name);
+    }
+    if (timelapseBytes(written.timelapse) != timelapseBytes(back.timelapse))
+        return QStringLiteral("the timelapse recording");
+    return std::nullopt;
+}
+
+// Forgets the frames a reading of `path` left noted as waiting in it (noteWaiting): a temporary file read back and gone.
+void forgetWaiting(const QString& path) {
+    const std::scoped_lock lock(s_waitingMutex);
+    s_waiting.erase(waitingKey(QFileInfo(path).absoluteFilePath()));
+}
+
+// The temporary file read back whole through the reader (a recovery copy's as one, following its references) and compared with
+// the canvas as written, its layers as they are read (ReadCheck); an error that says what went wrong, or nothing.
+std::optional<FileError> checkReadBack(const DocumentContent& content, const io::ReplacingFile& out, bool references, bool crop) {
+    const auto unlike = [](const QString& what) {
+        return FileError{FileError::Kind::CannotWrite,
+                         QStringLiteral("(the file written didn't read back as it was saved: %1; the old file was kept)").arg(what)};
+    };
+    const DocumentContent written = asWritten(content, crop);
+    std::optional<FileError> problem;
+    {
+        struct GivingWay {  // a recovery copy's reading (`references`), on this thread, while it lasts
+            bool was = std::exchange(t_decodeGivingWay, true);
+            ~GivingWay() { t_decodeGivingWay = was; }
+        };
+        std::optional<GivingWay> givingWay;
+        if (references)
+            givingWay.emplace();
+        ReadCheck check(written);
+        QFile in(out.temporaryPath());
+        const FileResult<LoadedDocument> back = in.open(QIODevice::ReadOnly)
+                                                    ? readDoodle(in, references, &check)
+                                                    : FileResult<LoadedDocument>::failure({FileError::Kind::CannotOpen, in.errorString()});
+        if (check.difference()) {
+            problem = unlike(*check.difference());
+        } else if (!back) {
+            problem = unlike(back.error().describe());
+        } else if (auto missing = check.uncompared()) {
+            problem = unlike(*missing);
+        } else {
+            DocumentContent read = back.value().content;  // a copy, sharing the tiles, for a test's fault to change
+            if (saveFaults().readBack)
+                saveFaults().readBack(read);
+            // Both sides as the writer writes them: the reader undoes some of what the writer does (a track ended at the playhead
+            // comes back ended, not with its last frame in the stack), so the canvas read back is taken through the same step
+            // before it is compared; what it can't give back the same then shows as a difference, and nothing else does.
+            if (auto difference = differenceAfterReading(written, crop, asWritten(read, false)))
+                problem = unlike(*difference);
+        }
+    }  // the reading's frames, and its hold on the temporary file, let go before it is renamed
+    forgetWaiting(out.temporaryPath());
+    return problem;
+}
+
+// Writes the canvas to a temporary file beside `path` (io::ReplacingFile), reads it back whole and compares it with what was
+// written, and only then puts it in place of the file at `path`. Anything that fails keeps the old file as it was and removes the
+// temporary one. `references`: a recovery copy's frames may point into saved files; `crop`: Save's, the canvas part alone.
+FileResult<> saveSafely(const DocumentContent& content, const QString& path, std::vector<WrittenFrame>* written, bool references,
+                        bool crop) {
+    io::ReplacingFile out(path);
+    QString why;
+    const auto cannot = [&why] { return FileResult<>::failure({FileError::Kind::CannotWrite, why}); };
+    if (!out.open(&why))
+        return cannot();
+    if (auto done = writeCanvas(content, out.file(), written, references, crop, out.target(), false); !done)
+        return done;
+    if (!out.syncToDisk(&why))
+        return cannot();
+    if (saveFaults().written)
+        saveFaults().written(out.temporaryPath());
+    if (auto problem = checkReadBack(content, out, references, crop))
+        return FileResult<>::failure(*problem);
+    if (!out.replace(&why))
+        return cannot();
+    out.removeLeftovers();
     return {};
 }
 
+}  // namespace
+
+FileResult<> DoodleFormat::write(const DocumentContent& content, QIODevice& device, const ExportOptions&) const {
+    return writeCanvas(content, device, nullptr, false, false);
+}
+
+FileResult<> DoodleFormat::writeRecoveryCopy(const DocumentContent& content, const QString& path) {
+    return saveSafely(content, path, nullptr, true, false);
+}
+
 std::size_t DoodleFormat::animationTileBytes(const Tile& tile) {
-    std::atomic<bool> usedEightBit{false};
-    return std::size_t(tileBlob(tile, true, usedEightBit).size());
+    TilePacking packing;  // as a save packs it
+    const TileCodecs codecs = tileCodecsWritten().load();
+    packing.splitAllowed = codecs != TileCodecs::Earlier;
+    packing.modelledAllowed = codecs == TileCodecs::Modelled;
+    packing.eightBitAllowed = !packing.splitAllowed;
+    return std::size_t(tileBlob(tile, packing).size());
+}
+
+void DoodleFormat::setTileCodecsWritten(TileCodecs codecs) {
+    tileCodecsWritten() = codecs;
+}
+
+void DoodleFormat::setSaveFaultsForTests(SaveFaults faults) {
+    saveFaults() = std::move(faults);
 }
 
 FileResult<> DoodleFormat::saveKeepingFrames(const DocumentContent& content, const QString& path) {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
     std::vector<WrittenFrame> written;
-    if (auto done = writeCanvas(content, file, &written, false); !done) {
-        file.cancelWriting();
+    if (auto done = saveSafely(content, path, &written, false, true); !done)
         return done;
-    }
-    if (!file.commit())
-        return FileResult<>::failure({FileError::Kind::CannotWrite, file.errorString()});
     if (written.empty() || !FrameStore::shared())
         return {};
     const QString absolute = QFileInfo(path).absoluteFilePath();
@@ -2275,7 +2762,6 @@ FileResult<> DoodleFormat::saveKeepingFrames(const DocumentContent& content, con
         releaseReplaced(absolute, saved);
     return {};
 }
-
 
 namespace {
 
@@ -2330,17 +2816,22 @@ void blankPixels(std::vector<LayerNode>& nodes, QSize canvas) {
 }
 
 FileResult<LoadedDocument> DoodleFormat::read(QIODevice& device) const {
-    return readCanvas(device, false);
+    return readDoodle(device, false, nullptr);
 }
 
 FileResult<LoadedDocument> DoodleFormat::loadRecoveryCopy(const QString& path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return FileResult<LoadedDocument>::failure({FileError::Kind::CannotOpen, file.errorString()});
-    return DoodleFormat().readCanvas(file, true);
+    return readDoodle(file, true, nullptr);
 }
 
-FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool references) const {
+namespace {
+
+// `references`: a recovery copy, whose frames may point into other files. `check`: a save's read-back, which compares the canvas's
+// layers and selection as they are read and lets them go (ReadCheck), with no limit on what the file holds decoded (a writer
+// checks none: FileLimits.h); its LoadedDocument then has them empty.
+FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCheck* check) {
     using R = FileResult<LoadedDocument>;
     auto head = readExact(device, kHeaderSize);
     if (!head) {
@@ -2351,9 +2842,11 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
     if (!isOurMagic(reinterpret_cast<const char*>(h.span(kMagic.size()))))
         return R::failure(FileError{FileError::Kind::NotADoodleFile, {}});
     const std::uint32_t version = h.u32();
-    if (version != kVersion && version != kAnimationVersion && version != kTrackSharedVersion && version != kOneTrackVersion &&
-        version != kFramesTracksVersion && version != kEightBitVersion && version != kSharedTilesVersion &&
-        version != kOffCanvasMaskVersion)
+    if (version != DoodleFormat::kVersion && version != DoodleFormat::kAnimationVersion && version != DoodleFormat::kTrackSharedVersion &&
+        version != DoodleFormat::kOneTrackVersion && version != DoodleFormat::kFramesTracksVersion &&
+        version != DoodleFormat::kEightBitVersion && version != DoodleFormat::kSharedTilesVersion &&
+        version != DoodleFormat::kOffCanvasMaskVersion && version != DoodleFormat::kSplitTilesVersion &&
+        version != DoodleFormat::kModelledTilesVersion)
         return R::failure(FileError{FileError::Kind::UnsupportedVersion, QStringLiteral("(file version %1)").arg(version)});
 
     auto first = readChunk(device);
@@ -2367,10 +2860,18 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
     Manifest description = parsed.value();
     DocumentContent& content = description.content;
 
-    file_limits::DecodeBudget budget;  // every layer's pixels and mask, the canvas's and the frames', and the selection together
+    // Every layer's pixels and mask, the canvas's and the frames', and the selection together.
+    std::optional<file_limits::DecodeBudget> budgetHeld;
+    if (check)
+        budgetHeld.emplace(file_limits::DecodeBudget::ReadingBack{});
+    else
+        budgetHeld.emplace();
+    file_limits::DecodeBudget& budget = *budgetHeld;
     TileSource tiles;
-    tiles.allowed = version >= kSharedTilesVersion;
-    tiles.offCanvasMasks = version >= kOffCanvasMaskVersion;
+    tiles.allowed = version >= DoodleFormat::kSharedTilesVersion;
+    tiles.offCanvasMasks = version >= DoodleFormat::kOffCanvasMaskVersion;
+    tiles.splitTiles = version >= DoodleFormat::kSplitTilesVersion;
+    tiles.modelledTiles = version >= DoodleFormat::kModelledTilesVersion;
     tiles.fileSize = device.isSequential() ? std::numeric_limits<qint64>::max() : device.size();
     if (!device.isSequential())  // a blob in a frame left in the file (opened on demand) is read from there
         tiles.fetch = [&device](qint64 at, qint64 length) -> std::optional<QByteArray> {
@@ -2382,7 +2883,9 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
             return bytes;
         };
     const auto readPixels = [&](std::vector<LayerNode>& nodes) { return readPixelsOf(device, nodes, content.size(), budget, &tiles); };
-    if (auto failed = readPixels(content.state.layers.root().children))
+    const CompareLayer compare = [check](LayerNode& read) { return check->layer(read); };
+    if (auto failed =
+            readPixelsOf(device, content.state.layers.root().children, content.size(), budget, &tiles, check ? &compare : nullptr))
         return R::failure(*failed);
     Animation& animation = content.state.animation;
     const std::shared_ptr<FrameStore> store = FrameStore::shared();
@@ -2456,6 +2959,11 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
         if (!mask)
             return R::failure(mask.error());
         content.state.selection = mask.value();
+        if (check) {  // a read-back's, let go once compared
+            if (!check->selection(*content.state.selection))
+                return R::failure(corrupt(QStringLiteral("(the selection read back unlike the selection written)")));
+            content.state.selection = SelectionMask(content.size());
+        }
     }
     QStringList notes;
     auto end = readChunk(device);
@@ -2499,4 +3007,5 @@ FileResult<LoadedDocument> DoodleFormat::readCanvas(QIODevice& device, bool refe
     return LoadedDocument{std::move(content), notes};
 }
 
+}  // namespace
 }
