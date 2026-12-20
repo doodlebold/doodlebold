@@ -221,7 +221,7 @@ std::optional<TextStyle> styleFrom(const doodlebold_text_run& r) {
 }
 
 // A plugin's text as a text layer's content, built as Doodlebold's own text tool builds it (empty runs dropped, neighbours of one
-// style joined); nothing when it is past format_plugin.h's limits.
+// style joined), in time linear in its runs; nothing when it is past format_plugin.h's limits.
 std::optional<TextContent> textFrom(const doodlebold_text& t) {
     if (!plugin_host::textCountsFit(t) || !finiteWithin(t.origin_x, DOODLEBOLD_MOST_TEXT_ORIGIN) ||
         !finiteWithin(t.origin_y, DOODLEBOLD_MOST_TEXT_ORIGIN))
@@ -230,15 +230,13 @@ std::optional<TextContent> textFrom(const doodlebold_text& t) {
     content.origin = QPointF(t.origin_x, t.origin_y);
     content.vertical = t.vertical != 0;
     content.fitToPixelGrid = t.fit_to_pixel_grid != 0;
-    int at = 0;
     for (std::uint32_t i = 0; i < t.run_count; ++i) {
         const doodlebold_text_run& r = plugin_host::runAt(t, i);
         const std::optional<QString> text = validUtf8(r.text);
         const std::optional<TextStyle> style = styleFrom(r);
         if (!text || !style)
             return std::nullopt;
-        content.insert(at, *text, *style);
-        at += int(text->size());
+        content.append(*text, *style);
     }
     return content;
 }

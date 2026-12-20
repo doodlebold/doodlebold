@@ -223,6 +223,14 @@ inline void putTextContent(Bytes& b, const doodlebold_text& t) {
     }
 }
 
+// More than the largest AddTextLayer message can be, as each struct takes more than its fields as they are sent: the layer and its
+// two texts, the text, and each run with its text's and font's lengths and the longest font, then all the text. One message holds it.
+inline constexpr std::uint64_t kMostTextLayerBytes =
+    sizeof(doodlebold_layer) + 2 * (sizeof(std::uint32_t) + kMostTextBytes) + sizeof(doodlebold_text) +
+    std::uint64_t{DOODLEBOLD_MOST_TEXT_RUNS} * (sizeof(doodlebold_text_run) + 2 * sizeof(std::uint32_t) + DOODLEBOLD_MOST_FONT_BYTES) +
+    DOODLEBOLD_MOST_TEXT_BYTES;
+static_assert(kMostTextLayerBytes <= kMostMessageBytes, "a text layer at the limits fits in one message");
+
 // The text putTextContent wrote, with what its structs point to; refused past the counting limits or with a 0 byte in a text.
 // Its numbers and UTF-8 are left for PluginFormat to check.
 struct ReceivedText {

@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -56,8 +57,8 @@ doodlebold_text_run runOf(const char* text, const char* font, double size, std::
 // The title's runs, as text_plugin.c gives them: three styles, and an empty run that should be skipped.
 std::vector<doodlebold_text_run> titleRuns() {
     std::vector<doodlebold_text_run> runs{runOf("H\xC3\xA9llo ", "", 24.0, 255, 0, 0),
-                                          runOf("w\xC3\xB6rld\n", "DejaVu Sans", 30.5, 0, 128, 0), runOf("", nullptr, 99.0, 1, 2, 3),
-                                          runOf("\xE4\xB8\xAD\xE6\x96\x87", "No Such Font Family", 12.0, 0, 0, 255)};
+                                          runOf("w\xC3\xB6rld\n", "DejaVu Sans", 37.5, 0, 128, 0), runOf("", nullptr, 99.0, 1, 2, 3),
+                                          runOf("\xE4\xB8\xAD\xE6\x96\x87 \xF0\x9F\x98\x80", "Cascadia Code", 12.0, 0, 0, 255)};
     runs[0].bold = 1;
     runs[1].italic = 1;
     return runs;
@@ -74,12 +75,12 @@ doodlebold_text textOf(const std::vector<doodlebold_text_run>& runs) {
 TextContent expectedTitle() {
     TextStyle hello, world, chinese;
     hello.sizePx = 24.0, hello.bold = true, hello.colour = QColor(255, 0, 0);
-    world.font = QStringLiteral("DejaVu Sans"), world.sizePx = 30.5, world.italic = true, world.colour = QColor(0, 128, 0);
-    chinese.font = QStringLiteral("No Such Font Family"), chinese.sizePx = 12.0, chinese.colour = QColor(0, 0, 255);
+    world.font = QStringLiteral("DejaVu Sans"), world.sizePx = 37.5, world.italic = true, world.colour = QColor(0, 128, 0);
+    chinese.font = QStringLiteral("Cascadia Code"), chinese.sizePx = 12.0, chinese.colour = QColor(0, 0, 255);
     TextContent t;
     t.origin = QPointF(kTitleX, kTitleY);
     t.fitToPixelGrid = true;
-    t.runs = {{QStringLiteral(u"Héllo "), hello}, {QStringLiteral(u"wörld\n"), world}, {QStringLiteral(u"中文"), chinese}};
+    t.runs = {{QStringLiteral(u"Héllo "), hello}, {QStringLiteral(u"wörld\n"), world}, {QStringLiteral(u"中文 😀"), chinese}};
     t.emptyStyle = hello;  // the first run's, as the text tool leaves it
     return t;
 }
@@ -153,6 +154,18 @@ void expectEmptyText(const LayerNode& n) {
     empty.vertical = true;
     EXPECT_TRUE(*n.text == empty);
     EXPECT_EQ(n.props.name, QStringLiteral("Text1"));
+    EXPECT_FALSE(n.props.visible);
+}
+
+// text_plugin.c's "Limits": the most runs and the most text, bold every other run, so none join.
+void expectLimits(const LayerNode& n) {
+    ASSERT_TRUE(n.text);
+    EXPECT_EQ(n.props.name, QStringLiteral("Limits"));
+    ASSERT_EQ(n.text->runs.size(), std::size_t{DOODLEBOLD_MOST_TEXT_RUNS});
+    EXPECT_EQ(n.text->length(), int(DOODLEBOLD_MOST_TEXT_BYTES));
+    EXPECT_FALSE(n.text->runs[0].style.bold);
+    EXPECT_TRUE(n.text->runs[1].style.bold);
+    EXPECT_EQ(n.text->runs[1].style.font, QString(DOODLEBOLD_MOST_FONT_BYTES, QLatin1Char('f')));
 }
 
 // ---- A plugin in this process ----
@@ -311,13 +324,14 @@ TEST(PluginText, BadTextIsRefused) {
 
 // The limits themselves are taken: the most runs, the most text and the longest font, at the largest size and the farthest origin.
 TEST(PluginText, TextAtTheLimitsIsTaken) {
-    const std::string mostText(DOODLEBOLD_MOST_TEXT_BYTES - DOODLEBOLD_MOST_TEXT_RUNS + 1, 'a');
+    const std::string runText(DOODLEBOLD_MOST_TEXT_BYTES / DOODLEBOLD_MOST_TEXT_RUNS, 'a');
     const std::string longestFont(DOODLEBOLD_MOST_FONT_BYTES, 'f');
     const auto r = readWith([&](const doodlebold_read_host* host) {
         startCanvas(host);
         OneRun o;
-        o.runs.assign(DOODLEBOLD_MOST_TEXT_RUNS, runOf("b", longestFont.c_str(), DOODLEBOLD_MOST_TEXT_SIZE, 0, 0, 0));
-        o.runs[0].text = mostText.c_str();
+        o.runs.assign(DOODLEBOLD_MOST_TEXT_RUNS, runOf(runText.c_str(), longestFont.c_str(), DOODLEBOLD_MOST_TEXT_SIZE, 0, 0, 0));
+        for (std::size_t i = 1; i < o.runs.size(); i += 2)
+            o.runs[i].italic = 1;  // every other run: none join
         o.text = textOf(o.runs);
         o.text.origin_x = -DOODLEBOLD_MOST_TEXT_ORIGIN, o.text.origin_y = DOODLEBOLD_MOST_TEXT_ORIGIN;
         return host->add_text_layer(host->context, &o.layer, &o.text) < 0 ? DOODLEBOLD_ERROR_CORRUPT : DOODLEBOLD_OK;
@@ -325,8 +339,70 @@ TEST(PluginText, TextAtTheLimitsIsTaken) {
     ASSERT_TRUE(r.ok()) << qPrintable(r.error().describe());
     const LayerNode& n = r.value().content.state.layers.root().children.at(0);
     ASSERT_TRUE(n.text);
-    EXPECT_EQ(n.text->runs.size(), 1u) << "runs of one style are one";
+    EXPECT_EQ(n.text->runs.size(), std::size_t{DOODLEBOLD_MOST_TEXT_RUNS});
     EXPECT_EQ(n.text->length(), int(DOODLEBOLD_MOST_TEXT_BYTES));
+}
+
+// What the SAI plugin sends (sai2-text-needs.md), each kept exactly. A text layer of one run of `text`, in `font` at `size` px,
+// coloured `colour`, from a layer of `opacity` that is hidden.
+std::optional<LayerNode> sentAs(const char* text, const char* font, double size, QColor colour = Qt::black, int opacity = 100) {
+    const auto r = readWith([&](const doodlebold_read_host* host) {
+        startCanvas(host);
+        OneRun o;
+        o.runs[0] = runOf(text, font, size, std::uint8_t(colour.red()), std::uint8_t(colour.green()), std::uint8_t(colour.blue()));
+        o.layer.opacity = opacity;
+        o.layer.visible = 0;
+        return host->add_text_layer(host->context, &o.layer, &o.text) < 0 ? DOODLEBOLD_ERROR_CORRUPT : DOODLEBOLD_OK;
+    });
+    EXPECT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    if (!r.ok() || r.value().content.state.layers.root().children.empty())
+        return std::nullopt;
+    return r.value().content.state.layers.root().children[0];
+}
+
+TEST(PluginText, FractionalSizeArrives) {
+    for (const double size : {37.5, 12.25, 0.01}) {
+        const auto n = sentAs("a", nullptr, size);
+        ASSERT_TRUE(n && n->text);
+        EXPECT_EQ(n->text->runs.at(0).style.sizePx, size);
+    }
+}
+
+// Each run names its own font, kept as named whether installed or not: drawing falls back as for the text tool's own layers
+// (TextLayers.MissingPluginFontFallsBack).
+TEST(PluginText, SeveralFontsArriveAsNamed) {
+    const std::vector<doodlebold_text_run> runs{runOf("a", "DejaVu Sans", 20.0, 0, 0, 0), runOf("b", "Cascadia Code", 20.0, 0, 0, 0),
+                                                runOf("c", "", 20.0, 0, 0, 0), runOf("d", nullptr, 20.0, 0, 0, 0)};
+    const auto r = readWith([&](const doodlebold_read_host* host) {
+        startCanvas(host);
+        OneRun o;
+        o.text = textOf(runs);
+        return host->add_text_layer(host->context, &o.layer, &o.text) < 0 ? DOODLEBOLD_ERROR_CORRUPT : DOODLEBOLD_OK;
+    });
+    ASSERT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    const TextContent& t = *r.value().content.state.layers.root().children.at(0).text;
+    ASSERT_EQ(t.runs.size(), 3u) << "the two runs of the system's font join";
+    EXPECT_EQ(t.runs[0].style.font, QStringLiteral("DejaVu Sans"));
+    EXPECT_EQ(t.runs[1].style.font, QStringLiteral("Cascadia Code"));
+    EXPECT_TRUE(t.runs[2].style.font.isEmpty());
+    EXPECT_EQ(t.runs[2].text, QStringLiteral("cd"));
+}
+
+TEST(PluginText, LineBreaksAndEmojiArrive) {
+    const auto n = sentAs("one\ntwo \xF0\x9F\x98\x80\nthree", nullptr, 20.0);
+    ASSERT_TRUE(n && n->text);
+    EXPECT_EQ(n->text->plainText(), QStringLiteral(u"one\ntwo 😀\nthree"));
+    EXPECT_EQ(n->text->length(), 16) << "the emoji is two UTF-16 code units";
+}
+
+// Colour is opaque RGB; the layer's opacity and visibility apply as for any layer.
+TEST(PluginText, OpaqueColourKeepsOpacity) {
+    const auto n = sentAs("a", nullptr, 20.0, QColor(255, 255, 255), 40);
+    ASSERT_TRUE(n && n->text);
+    EXPECT_EQ(n->text->runs.at(0).style.colour, QColor(255, 255, 255));
+    EXPECT_EQ(n->text->runs.at(0).style.colour.alpha(), 255);
+    EXPECT_EQ(n->props.opacity, 40);
+    EXPECT_FALSE(n->props.visible);
 }
 
 TEST(PluginText, AddLayerRefusesTextKind) {
@@ -410,9 +486,10 @@ TEST(PluginText, HelperCarriesTextExactly) {
         refused << QStringLiteral("refused: %1").arg(QString::fromLatin1(what));
     EXPECT_EQ(loaded.value().notes, refused);
     const std::vector<LayerNode>& top = loaded.value().content.state.layers.root().children;
-    ASSERT_EQ(top.size(), 2u);
+    ASSERT_EQ(top.size(), 3u);
     expectTitle(top[0]);
     expectEmptyText(top[1]);
+    expectLimits(top[2]);
 }
 
 // Doodlebold's own reading of the message, which a broken helper could send anything in: the counts are held before anything is

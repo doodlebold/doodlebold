@@ -47,6 +47,8 @@ struct TextContent {
     TextStyle styleOf(int from, int to) const;
 
     void insert(int pos, const QString& text, const TextStyle& style);
+    // insert(length(), text, style) without going over every run, so building a long text run by run stays linear.
+    void append(const QString& text, const TextStyle& style);
     void remove(int from, int to);
     void restyle(int from, int to, const std::function<void(TextStyle&)>& change);
 

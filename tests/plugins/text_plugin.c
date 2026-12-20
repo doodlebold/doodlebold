@@ -1,8 +1,10 @@
 /*
  * A test plugin for text layers through the helper. Any ".textlayers" file opens as the same document. It holds:
  * - a folder "Words";
- * - in it, a text layer "Title" with a mask, carrying three styled runs and an empty run, which should be skipped;
- * - at the top level, an unnamed, empty, vertical text layer.
+ * - in it, a text layer "Title" with a mask, carrying three styled runs (several fonts, one not installed; a fractional size; a
+ *   line break and an emoji) and an empty run, which should be skipped;
+ * - at the top level, an unnamed, hidden, empty, vertical text layer;
+ * - at the top level, "Limits": the most runs and the most text, in two styles taking turns, so no runs join.
  * Before adding them it tries each bad text in turn and notes "refused: <what>" or "added: <what>", so a test sees that every one
  * is refused, whichever end refuses it. tests/unit/test_plugin_text_layers.cpp expects exactly this document.
  */
@@ -114,6 +116,32 @@ static void try_bad_texts(const doodlebold_read_host* host) {
     free(runs), free(long_text), free(long_font);
 }
 
+/* "Limits": DOODLEBOLD_MOST_TEXT_RUNS runs of the longest font, together DOODLEBOLD_MOST_TEXT_BYTES of 'x', bold every other run. */
+static int32_t add_limits(const doodlebold_read_host* host) {
+    const size_t run_bytes = DOODLEBOLD_MOST_TEXT_BYTES / DOODLEBOLD_MOST_TEXT_RUNS;
+    doodlebold_text_run* runs = (doodlebold_text_run*)malloc(DOODLEBOLD_MOST_TEXT_RUNS * sizeof *runs);
+    char* text = (char*)malloc(run_bytes + 1u);
+    char* font = (char*)malloc(DOODLEBOLD_MOST_FONT_BYTES + 1u);
+    const doodlebold_layer limits = layer_of(DOODLEBOLD_LAYER_TEXT, -1, "Limits");
+    int32_t added = -1;
+    size_t i;
+    if (runs && text && font) {
+        doodlebold_text t;
+        memset(text, 'x', run_bytes);
+        text[run_bytes] = 0;
+        memset(font, 'f', DOODLEBOLD_MOST_FONT_BYTES);
+        font[DOODLEBOLD_MOST_FONT_BYTES] = 0;
+        for (i = 0; i < DOODLEBOLD_MOST_TEXT_RUNS; ++i) {
+            runs[i] = run_of(text, font, 20.0, 0, 0, 0);
+            runs[i].bold = (int32_t)(i % 2);
+        }
+        t = text_of(runs, DOODLEBOLD_MOST_TEXT_RUNS);
+        added = host->add_text_layer(host->context, &limits, &t);
+    }
+    free(runs), free(text), free(font);
+    return added;
+}
+
 /* The mask of "Title": 4 x 3 at (10, 20), each value its index times 4000. */
 #define MASK_WIDTH 4
 #define MASK_HEIGHT 3
@@ -143,10 +171,10 @@ static int read_text_layers(const doodlebold_read_host* host) {
         doodlebold_text t;
         runs[0] = run_of("H\xC3\xA9llo ", "", 24.0, 255, 0, 0);
         runs[0].bold = 1;
-        runs[1] = run_of("w\xC3\xB6rld\n", "DejaVu Sans", 30.5, 0, 128, 0);
+        runs[1] = run_of("w\xC3\xB6rld\n", "DejaVu Sans", 37.5, 0, 128, 0);
         runs[1].italic = 1;
         runs[2] = run_of("", NULL, 99.0, 1, 2, 3);
-        runs[3] = run_of("\xE4\xB8\xAD\xE6\x96\x87", "No Such Font Family", 12.0, 0, 0, 255);
+        runs[3] = run_of("\xE4\xB8\xAD\xE6\x96\x87 \xF0\x9F\x98\x80", "Cascadia Code", 12.0, 0, 0, 255);
         t = text_of(runs, 4);
         t.origin_x = 12.5, t.origin_y = 40.25;
         t.fit_to_pixel_grid = 1;
@@ -163,14 +191,15 @@ static int read_text_layers(const doodlebold_read_host* host) {
             return DOODLEBOLD_ERROR_CORRUPT;
     }
     {
-        const doodlebold_layer empty = layer_of(DOODLEBOLD_LAYER_TEXT, -1, NULL);
+        doodlebold_layer empty = layer_of(DOODLEBOLD_LAYER_TEXT, -1, NULL);
         doodlebold_text t = text_of(NULL, 0);
+        empty.visible = 0;
         t.vertical = 1;
         t.origin_x = 150.0;
         if (host->add_text_layer(host->context, &empty, &t) < 0)
             return DOODLEBOLD_ERROR_CORRUPT;
     }
-    return DOODLEBOLD_OK;
+    return add_limits(host) < 0 ? DOODLEBOLD_ERROR_CORRUPT : DOODLEBOLD_OK;
 }
 
 static const doodlebold_format formats[] = {

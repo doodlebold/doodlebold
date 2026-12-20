@@ -97,12 +97,17 @@ typedef struct doodlebold_layer {
     size_t mask_stride;
 } doodlebold_layer;
 
-/* The most a text layer may hold, for add_text_layer(); text past one is refused. Runs: a style change per run, far more than
- * a picture's lettering has. Text bytes: all of a layer's runs together, in UTF-8, some forty pages. Font bytes: a family
- * name's, longer than any installed. Size: the largest text size in pixels a .doodle file holds. Origin: the farthest a
- * text's origin may be from the canvas's top-left corner either way, in pixels: four times the largest canvas side. */
-#define DOODLEBOLD_MOST_TEXT_RUNS 4096u
-#define DOODLEBOLD_MOST_TEXT_BYTES 65536u
+/* The most a text layer may hold, for add_text_layer(); text past one is refused. The text limits are generous because the
+ * programs whose files plugins read may show no limit of their own (SAI2 shows none), and a real file must never be refused:
+ * - Text bytes: all of a layer's runs together, in UTF-8. 4 MiB holds a million characters even if each takes four bytes (an
+ *   emoji): several novels, far past the hundreds of thousands of characters a picture's text could reach.
+ * - Runs: a style change per run. 65,536 lets every 64 bytes of the most text change style, far more than any lettering does.
+ * - Font bytes: a family name's, longer than any installed.
+ * - Size: the largest text size in pixels a .doodle file holds.
+ * - Origin: the farthest a text's origin may be from the canvas's top-left corner either way, in pixels: four times the largest
+ *   canvas side. */
+#define DOODLEBOLD_MOST_TEXT_RUNS 65536u
+#define DOODLEBOLD_MOST_TEXT_BYTES 4194304u
 #define DOODLEBOLD_MOST_FONT_BYTES 256u
 #define DOODLEBOLD_MOST_TEXT_SIZE 10000.0
 #define DOODLEBOLD_MOST_TEXT_ORIGIN 65536.0
