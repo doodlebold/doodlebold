@@ -14,7 +14,7 @@ class QImageReader;
 // The picture formats Doodlebold decodes, and nothing else: every picture read (Open, Import, brush packs, the brushes folder) goes
 // through them. Qt would otherwise pick a reader by the file's content among every installed image plugin, and some of those parse
 // large formats in this process or hand the file to an outside program (KDE's PostScript reader runs Ghostscript), so a picture
-// someone sent could reach any of them. The list is the owner's choice (2026-12-20): PNG, JPEG, BMP, TGA, GIF and WebP.
+// someone sent could reach any of them. The list was chosen on 2026-12-20: PNG, JPEG, BMP, TGA, GIF and WebP.
 namespace doodlebold::io {
 
 // Bytes a format's files hold at a fixed place.
