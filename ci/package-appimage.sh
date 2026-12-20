@@ -7,6 +7,11 @@ cd "$(dirname "$0")/.."
 # linuxdeploy at pinned releases, not "continuous", so the package doesn't change under us.
 LINUXDEPLOY_URL=https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
 LINUXDEPLOY_QT_URL=https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-x86_64.AppImage
+# Their SHA-256, so a file changed on the server (a release replaced, an account taken over) stops the build before it runs.
+# linuxdeploy's is the digest GitHub publishes for that release's file. GitHub publishes none for the Qt plugin's release, so
+# its value is the file's own as downloaded on 2026-12-20, its size the 12,317,424 bytes GitHub lists for it.
+LINUXDEPLOY_SHA256=c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+LINUXDEPLOY_QT_SHA256=15106be885c1c48a021198e7e1e9a48ce9d02a86dd0a1848f00bdbf3c1c92724
 ICON=AppDir/usr/share/icons/hicolor/256x256/apps/doodlebold.png
 
 export APPIMAGE_EXTRACT_AND_RUN=1
@@ -16,6 +21,7 @@ export EXTRA_QT_PLUGINS="wayland-decoration-client;wayland-graphics-integration-
 
 curl -sSLf -o linuxdeploy "$LINUXDEPLOY_URL"
 curl -sSLf -o linuxdeploy-plugin-qt "$LINUXDEPLOY_QT_URL"
+printf '%s  linuxdeploy\n%s  linuxdeploy-plugin-qt\n' "$LINUXDEPLOY_SHA256" "$LINUXDEPLOY_QT_SHA256" | sha256sum --check --strict
 chmod +x linuxdeploy linuxdeploy-plugin-qt
 
 # From the build, not CMakeLists.txt: a release's version is its tag (cmake/Version.cmake).
