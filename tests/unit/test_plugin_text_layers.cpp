@@ -281,6 +281,7 @@ pp::Bytes textMessage(std::uint32_t count, const std::vector<std::string>& texts
         b.put(10.0);
         b.put(std::uint8_t{0}), b.put(std::uint8_t{0});
         b.putBytes(black, sizeof black);
+        b.put(std::uint8_t{0});  // the size is the em
     }
     return b;
 }
@@ -465,31 +466,72 @@ TEST(PluginText, TextLayersWriteAsPixels) {
 }
 
 // Through the helper: the text arrives as it was sent, and every bad text is refused, whichever end refuses it.
-TEST(PluginText, HelperCarriesTextExactly) {
-    ASSERT_TRUE(kHelperFound);
+// text_plugin.c's document, read through the helper from the plugin in `folder`, with every bad text it tried refused.
+std::vector<LayerNode> textPluginLayers(const char* folder) {
+    EXPECT_TRUE(kHelperFound);
     FormatRegistry registry;
-    const auto report = io::loadFormatPlugins(registry, {testPluginFolder("text_layers")}, allowAll);
-    ASSERT_EQ(report.loaded, QStringList{QStringLiteral("Text layers")});
+    const auto report = io::loadFormatPlugins(registry, {testPluginFolder(folder)}, allowAll);
+    EXPECT_EQ(report.loaded, QStringList{QStringLiteral("Text layers")});
     QTemporaryDir dir;
     const QString path = dir.filePath(QStringLiteral("a.textlayers"));
     QFile f(path);
-    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    EXPECT_TRUE(f.open(QIODevice::WriteOnly));
     f.write("anything");
     f.close();
-
     const auto loaded = io::loadFile(path, registry);
-    ASSERT_TRUE(loaded.ok()) << qPrintable(loaded.error().describe());
+    EXPECT_TRUE(loaded.ok()) << (loaded.ok() ? "" : qPrintable(loaded.error().describe()));
+    if (!loaded.ok())
+        return {};
     QStringList refused;
     for (const char* what : {"text through add_layer", "pixels through add_text_layer", "too many runs", "too much text", "too long a font",
                              "a lone continuation byte", "a cut-off character", "a font not UTF-8", "a NaN size", "a negative size",
                              "a zero size", "too large a size", "an infinite origin", "too far an origin", "a short run", "a short text"})
         refused << QStringLiteral("refused: %1").arg(QString::fromLatin1(what));
     EXPECT_EQ(loaded.value().notes, refused);
-    const std::vector<LayerNode>& top = loaded.value().content.state.layers.root().children;
+    return loaded.value().content.state.layers.root().children;
+}
+
+TEST(PluginText, HelperCarriesTextExactly) {
+    const std::vector<LayerNode> top = textPluginLayers("text_layers");
+    ASSERT_EQ(top.size(), 4u);
+    expectTitle(top[0]);
+    expectEmptyText(top[1]);
+    expectLimits(top[2]);
+    // Without fonts, a size that is the font's height can't be measured, and stays as it came (TextLayers.HelperCarriesHeightSize
+    // measures it).
+    ASSERT_TRUE(top[3].text);
+    EXPECT_EQ(top[3].props.name, QStringLiteral("Height"));
+    EXPECT_EQ(top[3].text->plainText(), QStringLiteral("one\ntwo"));
+}
+
+// A plugin built against the header before size_is_height: its runs are shorter, and everything arrives as before.
+TEST(PluginText, OldHeaderRunsStillWork) {
+    const std::vector<LayerNode> top = textPluginLayers("old_text_layers");
     ASSERT_EQ(top.size(), 3u);
     expectTitle(top[0]);
     expectEmptyText(top[1]);
     expectLimits(top[2]);
+}
+
+// The helper's message says, for each run, whether its size is the font's height: never for a run that stops short of the field.
+TEST(PluginText, MessageCarriesSizeIsHeight) {
+    const auto received = [](const std::vector<doodlebold_text_run>& runs) {
+        pp::Bytes b;
+        pp::putTextContent(b, textOf(runs));
+        pp::ReceivedText text;
+        EXPECT_TRUE(pp::getTextContent(b, text));
+        std::vector<std::int64_t> heights;
+        for (const doodlebold_text_run& r : text.runs)
+            heights.push_back(r.size_is_height);
+        return heights;
+    };
+    std::vector<doodlebold_text_run> runs{runOf("a", nullptr, 20.0, 0, 0, 0), runOf("b", nullptr, 20.0, 0, 0, 0)};
+    runs[0].size_is_height = 1;
+    EXPECT_EQ(received(runs), (std::vector<std::int64_t>{1, 0}));
+    std::vector<doodlebold_text_run> shortRun{runOf("a", nullptr, 20.0, 0, 0, 0)};
+    shortRun[0].struct_size = static_cast<std::uint32_t>(pp::kFirstRunSize);
+    shortRun[0].size_is_height = 1;  // past the run as its plugin made it: never read
+    EXPECT_EQ(received(shortRun), std::vector<std::int64_t>{0});
 }
 
 // Doodlebold's own reading of the message, which a broken helper could send anything in: the counts are held before anything is

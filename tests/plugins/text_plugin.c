@@ -4,7 +4,10 @@
  * - in it, a text layer "Title" with a mask, carrying three styled runs (several fonts, one not installed; a fractional size; a
  *   line break and an emoji) and an empty run, which should be skipped;
  * - at the top level, an unnamed, hidden, empty, vertical text layer;
- * - at the top level, "Limits": the most runs and the most text, in two styles taking turns, so no runs join.
+ * - at the top level, "Limits": the most runs and the most text, in two styles taking turns, so no runs join;
+ * - built with HEIGHT_SIZES, at the top level, "Height": two lines in the system's font whose size, HEIGHT_PX, is the font's whole
+ *   height (size_is_height). Built without it, against the header as it was before that field (plugins/header-before-size), the
+ *   runs are as that header made them, and shorter.
  * Before adding them it tries each bad text in turn and notes "refused: <what>" or "added: <what>", so a test sees that every one
  * is refused, whichever end refuses it. tests/unit/test_plugin_text_layers.cpp expects exactly this document.
  */
@@ -142,6 +145,11 @@ static int32_t add_limits(const doodlebold_read_host* host) {
     return added;
 }
 
+#ifdef HEIGHT_SIZES
+/* "Height"'s size: SAI2's Text tool's first size, its whole height in px. */
+#define HEIGHT_PX 20.0
+#endif
+
 /* The mask of "Title": 4 x 3 at (10, 20), each value its index times 4000. */
 #define MASK_WIDTH 4
 #define MASK_HEIGHT 3
@@ -199,7 +207,20 @@ static int read_text_layers(const doodlebold_read_host* host) {
         if (host->add_text_layer(host->context, &empty, &t) < 0)
             return DOODLEBOLD_ERROR_CORRUPT;
     }
-    return add_limits(host) < 0 ? DOODLEBOLD_ERROR_CORRUPT : DOODLEBOLD_OK;
+    if (add_limits(host) < 0)
+        return DOODLEBOLD_ERROR_CORRUPT;
+#ifdef HEIGHT_SIZES
+    {
+        const doodlebold_layer height = layer_of(DOODLEBOLD_LAYER_TEXT, -1, "Height");
+        doodlebold_text_run run = run_of("one\ntwo", NULL, HEIGHT_PX, 0, 0, 0);
+        doodlebold_text t;
+        run.size_is_height = 1;
+        t = text_of(&run, 1);
+        if (host->add_text_layer(host->context, &height, &t) < 0)
+            return DOODLEBOLD_ERROR_CORRUPT;
+    }
+#endif
+    return DOODLEBOLD_OK;
 }
 
 static const doodlebold_format formats[] = {
