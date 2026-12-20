@@ -3,18 +3,25 @@
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
+#include "core/io/FileLimits.h"
+#include "core/io/PluginFormat.h"
 #include "core/text/TextLayout.h"
 #include "core/tools/ToolBox.h"
 #include "ui/CanvasView.h"
 #include "ui/tools/TextTool.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QFontDatabase>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QTemporaryDir>
 
 #include <gtest/gtest.h>
+
+#include <functional>
+#include <optional>
+#include <string>
 
 using namespace doodlebold;
 
@@ -83,6 +90,65 @@ void type(TextTool& tool, const QString& s) {
 void key(TextTool& tool, int k, Qt::KeyboardModifiers mods = Qt::NoModifier) {
     QKeyEvent e(QEvent::KeyPress, k, mods);
     tool.keyPress(&e);
+}
+
+// A format plugin in this process (format_plugin.h), reading with `g_pluginRead`.
+std::function<int(const doodlebold_read_host*)> g_pluginRead;
+
+int pluginRead(const doodlebold_read_host* host) {
+    return g_pluginRead(host);
+}
+
+FileResult<LoadedDocument> readWithPlugin(std::function<int(const doodlebold_read_host*)> read) {
+    g_pluginRead = std::move(read);
+    doodlebold_format f{};
+    f.struct_size = sizeof f;
+    f.id = "text-drawing-test";
+    f.name = "Text drawing test";
+    f.extensions = "textdrawingtest";
+    f.read = pluginRead;
+    const PluginFormat plugin(nullptr, f, {QStringLiteral("textdrawingtest")});
+    QBuffer buf;
+    buf.setData("anything");
+    buf.open(QIODevice::ReadOnly);
+    auto result = plugin.read(buf);
+    g_pluginRead = nullptr;  // it may refer to the caller's variables
+    return result;
+}
+
+// Where oneTextLayer's text starts, in canvas px.
+constexpr double kPluginTextOrigin = 20.0;
+
+// A plugin's one-run text layer of `text` in `font` (NULL: the system's), at `size` px, from kPluginTextOrigin each way, on a
+// 300 × 120 canvas; add_text_layer()'s answer in `added`.
+std::function<int(const doodlebold_read_host*)> oneTextLayer(const std::string& text, double size, std::int32_t& added,
+                                                             const char* font = nullptr) {
+    return [text, size, &added, font](const doodlebold_read_host* host) {
+        const std::uint8_t white[4] = {255, 255, 255, 255};
+        host->set_canvas(host->context, 300, 120, 0.0, white);
+        doodlebold_text_run run{};
+        run.struct_size = sizeof run;
+        run.text = text.c_str();
+        run.size_px = size;
+        run.font = font;
+        run.colour[0] = 200;
+        doodlebold_text t{};
+        t.struct_size = sizeof t;
+        t.origin_x = t.origin_y = kPluginTextOrigin;
+        t.run_count = 1;
+        t.runs = &run;
+        doodlebold_layer layer{};
+        layer.struct_size = sizeof layer;
+        layer.kind = DOODLEBOLD_LAYER_TEXT;
+        layer.parent = -1;
+        layer.opacity = 100;
+        layer.visible = 1;
+        added = host->add_text_layer(host->context, &layer, &t);
+        doodlebold_layer folder = layer;
+        folder.kind = DOODLEBOLD_LAYER_FOLDER;
+        host->add_layer(host->context, &folder);  // the read goes on whether the text was taken or not
+        return DOODLEBOLD_OK;
+    };
 }
 
 }
@@ -383,4 +449,104 @@ TEST(TextTool, Screenshot) {
         tool.paintOverlay(p, QTransform());
     }
     EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(shot), QStringLiteral("text_layer")));
+}
+
+// A plugin's text layer is drawn as the text tool draws one.
+// A plugin's text layer, drawn with ink exactly as the text tool draws the same text.
+void expectDrawnAsTextTool(const LayerNode& n) {
+    ASSERT_TRUE(n.text);
+    EXPECT_FALSE(inkBounds(n.pixels).isEmpty());
+    TiledImage drawn(n.pixels.size());
+    TextLayout(*n.text).render(drawn);
+    EXPECT_EQ(inkBounds(n.pixels), inkBounds(drawn));
+    for (int y = 0; y < drawn.size().height(); ++y)
+        for (int x = 0; x < drawn.size().width(); ++x)
+            ASSERT_EQ(n.pixels.pixel(x, y), drawn.pixel(x, y)) << x << "," << y;
+}
+
+// The layer oneTextLayer adds, read through a plugin; nothing if the read fails.
+std::optional<LayerNode> pluginTextLayer(const std::string& text, double size, const char* font = nullptr) {
+    std::int32_t added = -1;
+    const auto r = readWithPlugin(oneTextLayer(text, size, added, font));
+    EXPECT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    EXPECT_EQ(added, 0);
+    if (!r.ok())
+        return std::nullopt;
+    return r.value().content.state.layers.root().children.at(0);
+}
+
+// At a fractional size, as SAI2 keeps sizes.
+TEST(TextLayers, PluginTextIsDrawn) {
+    const auto n = pluginTextLayer("Plugin", 37.5);
+    ASSERT_TRUE(n);
+    EXPECT_EQ(n->text->runs.at(0).style.sizePx, 37.5);
+    expectDrawnAsTextTool(*n);
+}
+
+// A font that isn't installed falls back as the text tool's own text does, and still draws.
+TEST(TextLayers, MissingPluginFontFallsBack) {
+    const auto n = pluginTextLayer("Fallback", 30.0, "No Such Font Family");
+    ASSERT_TRUE(n);
+    EXPECT_EQ(n->text->runs.at(0).style.font, QStringLiteral("No Such Font Family"));
+    expectDrawnAsTextTool(*n);
+}
+
+// "\n" starts a new line; an emoji among the text draws without trouble.
+TEST(TextLayers, PluginLineBreaksDraw) {
+    const auto one = pluginTextLayer("one", 30.0);
+    const auto three = pluginTextLayer("one\ntwo \xF0\x9F\x98\x80\nthree", 30.0);
+    ASSERT_TRUE(one && three);
+    expectDrawnAsTextTool(*three);
+    EXPECT_GT(inkBounds(three->pixels).height(), 2 * inkBounds(one->pixels).height()) << "three lines";
+}
+
+// Opaque colour: inside a glyph the layer's own pixels are fully opaque, in the colour sent.
+TEST(TextLayers, PluginTextColourIsOpaque) {
+    const auto n = pluginTextLayer("I", 60.0);
+    ASSERT_TRUE(n);
+    bool opaqueRed = false;
+    const QRect ink = inkBounds(n->pixels);
+    for (int y = ink.top(); y <= ink.bottom() && !opaqueRed; ++y)
+        for (int x = ink.left(); x <= ink.right() && !opaqueRed; ++x) {
+            const auto p = n->pixels.pixel(x, y);
+            opaqueRed = p[3] == kChannelOne && p[0] > 0 && p[1] == 0 && p[2] == 0;
+        }
+    EXPECT_TRUE(opaqueRed);
+}
+
+// No transform: the text lies level from its origin, its ink starting at the origin's corner.
+TEST(TextLayers, PluginTextStartsAtOrigin) {
+    constexpr double kSize = 30.0;
+    const auto n = pluginTextLayer("Level text", kSize);
+    ASSERT_TRUE(n);
+    const QRect ink = inkBounds(n->pixels);
+    const QRectF line = TextLayout(*n->text).frame();
+    EXPECT_NEAR(line.left(), kPluginTextOrigin, 1.0);
+    EXPECT_NEAR(line.top(), kPluginTextOrigin, 1.0);
+    EXPECT_TRUE(line.adjusted(-kSize, -kSize, kSize, kSize).contains(QRectF(ink))) << "ink within the line, near the origin";
+    EXPECT_GT(ink.width(), 2 * ink.height()) << "level, not turned";
+}
+
+// Text that would draw over more than the largest layer is refused, before anything is drawn, and the read goes on.
+TEST(TextLayers, HugePluginTextIsRefused) {
+    constexpr std::size_t kCharacters = 60000;  // at the largest size, a line far wider than the largest layer's area allows
+    std::int32_t added = 0;
+    const auto r = readWithPlugin(oneTextLayer(std::string(kCharacters, 'W'), DOODLEBOLD_MOST_TEXT_SIZE, added));
+    EXPECT_EQ(added, -1);
+    ASSERT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    EXPECT_EQ(r.value().content.state.layers.root().children.size(), 1u);
+}
+
+// A text layer's drawn pixels are held to the file's memory budget before they are drawn: past it, the read fails, as for pixels.
+TEST(TextLayers, PluginTextPixelsAreBudgeted) {
+    constexpr std::int64_t kLessThanATile = 1024;  // room for the text's few bytes, not for one tile of its pixels
+    struct BudgetOf {
+        explicit BudgetOf(std::int64_t bytes) { file_limits::decodeBudgetOverride() = bytes; }
+        ~BudgetOf() { file_limits::decodeBudgetOverride() = 0; }
+    } small(kLessThanATile);
+    std::int32_t added = 0;
+    const auto r = readWithPlugin(oneTextLayer("Plugin", 30.0, added));
+    EXPECT_EQ(added, -1);
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
 }

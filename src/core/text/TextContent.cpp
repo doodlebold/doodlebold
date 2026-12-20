@@ -85,6 +85,17 @@ void TextContent::insert(int pos, const QString& text, const TextStyle& style) {
     normalize();
 }
 
+void TextContent::append(const QString& text, const TextStyle& style) {
+    if (text.isEmpty())
+        return;
+    if (runs.empty())
+        emptyStyle = style;
+    if (!runs.empty() && runs.back().style == style)
+        runs.back().text += text;
+    else
+        runs.push_back(TextRun{text, style});
+}
+
 void TextContent::remove(int from, int to) {
     from = std::clamp(from, 0, length());
     to = std::clamp(to, 0, length());

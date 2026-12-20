@@ -42,6 +42,7 @@ add_executable(doodlebold_unit_tests
   unit/test_plugin_host.cpp
   unit/test_plugin_loader.cpp
   unit/test_plugin_filters.cpp
+  unit/test_plugin_text_layers.cpp
   unit/test_ffmpeg.cpp
   unit/test_app_identity.cpp
   unit/test_layer_ops.cpp
@@ -132,6 +133,14 @@ foreach(variant FILTERS HANG BAD_FILTERS LATER_SIZE)
   target_compile_definitions(test_plugin_filter_${folder} PRIVATE ${variant})
   list(APPEND test_plugin_targets test_plugin_filter_${folder})
 endforeach()
+# Text layers through the helper: tests/plugins/text_plugin.c.
+doodlebold_add_format_plugin(test_plugin_text_layers OUTPUT_DIRECTORY "${test_plugins}/text_layers" SOURCES plugins/text_plugin.c)
+list(APPEND test_plugin_targets test_plugin_text_layers)
+# The layer dump plugin again, built against a copy of the interface's header as it was before text layers were added to it
+# (plugins/header-before-text, kept as it was): a plugin built then still reads and writes every layer field.
+doodlebold_add_format_plugin(test_plugin_old_layer_dump OUTPUT_DIRECTORY "${test_plugins}/old_layer_dump" SOURCES plugins/layer_dump.c)
+target_include_directories(test_plugin_old_layer_dump BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/plugins/header-before-text)
+list(APPEND test_plugin_targets test_plugin_old_layer_dump)
 # The examples as the program's plugins folder has them, each alone in a folder, so a test of one loads only it.
 foreach(example farbfeld sepia)
   doodlebold_add_format_plugin(test_plugin_example_${example} OUTPUT_DIRECTORY "${test_plugins}/example_${example}"
