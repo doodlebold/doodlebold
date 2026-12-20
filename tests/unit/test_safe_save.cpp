@@ -10,6 +10,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QtEndian>
 #include <QFile>
 #include <QFileInfo>
@@ -25,6 +26,10 @@
 #include <functional>
 #include <optional>
 #include <thread>
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 #ifdef Q_OS_LINUX
 #include <csignal>
@@ -455,7 +460,8 @@ TEST(SafeSave, OldLeftoverIsRemoved) {
 // another window), and every other name, stay.
 TEST(SafeSave, OtherLeftoversAreKept) {
     QTemporaryDir dir;
-    leaveFile(dir.filePath(QStringLiteral("canvas.doodle.0123abcd.saving")), 0);
+    // Other digits than the near misses': where names ignore letter case (Windows), the one in capitals would be this file.
+    leaveFile(dir.filePath(QStringLiteral("canvas.doodle.89abcdef.saving")), 0);
     const QStringList nearMisses = {
         QStringLiteral("other.doodle.0123abcd.saving"),   QStringLiteral("xcanvas.doodle.0123abcd.saving"),
         QStringLiteral("canvas.doodle.0123abc.saving"),   QStringLiteral("canvas.doodle.0123abcde.saving"),
@@ -467,7 +473,7 @@ TEST(SafeSave, OtherLeftoversAreKept) {
         leaveFile(dir.filePath(name), kLongAgoSeconds);
     ASSERT_TRUE(DoodleFormat::saveKeepingFrames(richContent(), dir.filePath(QStringLiteral("canvas.doodle"))));
     QStringList expected = nearMisses;
-    expected << QStringLiteral("canvas.doodle") << QStringLiteral("canvas.doodle.0123abcd.saving");
+    expected << QStringLiteral("canvas.doodle") << QStringLiteral("canvas.doodle.89abcdef.saving");
     expected.sort();
     QStringList left = filesIn(dir.path());
     left.sort();
@@ -591,5 +597,94 @@ TEST(SafeSave, FullDiskKeepsTheOldFile) {
     EXPECT_EQ(runChild(QStringLiteral("full"), path), 0) << "the save fails";
     EXPECT_EQ(bytesOf(path), before);
     EXPECT_EQ(filesIn(dir.path()), QStringList{QStringLiteral("big.doodle")});
+}
+#endif
+
+// ---- A file that can't be replaced ----
+
+// A read-only file (on Windows, its read-only attribute set) isn't saved over: the save fails saying so, the old file stays byte for
+// byte, and nothing is made beside it.
+TEST(SafeSave, ReadOnlyFileKeepsTheOldFile) {
+#ifdef Q_OS_UNIX
+    if (::geteuid() == 0)
+        GTEST_SKIP() << "root writes a read-only file";
+#endif
+    Saved saved;
+    const QFile::Permissions was = QFile::permissions(saved.path);
+    ASSERT_TRUE(QFile::setPermissions(saved.path, QFile::ReadOwner | QFile::ReadUser | QFile::ReadGroup | QFile::ReadOther));
+    const auto done = DoodleFormat::saveKeepingFrames(otherContent(), saved.path);
+    const QStringList left = filesIn(saved.dir.path());
+    for (const QString& name : left)  // writable again, so the folder can be removed
+        QFile::setPermissions(saved.dir.filePath(name), was);
+    ASSERT_FALSE(done);
+    EXPECT_EQ(done.error().kind, FileError::Kind::CannotWrite);
+    EXPECT_TRUE(done.error().describe().contains(QStringLiteral("read-only"))) << qPrintable(done.error().describe());
+    EXPECT_EQ(bytesOf(saved.path), saved.before);
+    EXPECT_EQ(left, QStringList{QStringLiteral("canvas.doodle")});
+}
+
+#ifdef Q_OS_WIN
+namespace {
+
+// The saved file held open by another program, as PowerShell's [IO.File]::Open(path, 'Open', 'Read', share) holds it.
+class HeldOpen {
+public:
+    HeldOpen(const QString& path, DWORD share)
+        : m_handle(::CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr)) {}
+    ~HeldOpen() { close(); }
+    HeldOpen(const HeldOpen&) = delete;
+    HeldOpen& operator=(const HeldOpen&) = delete;
+    bool isOpen() const { return m_handle != INVALID_HANDLE_VALUE; }
+    void close() {
+        if (isOpen())
+            ::CloseHandle(m_handle);
+        m_handle = INVALID_HANDLE_VALUE;
+    }
+
+private:
+    HANDLE m_handle;
+};
+
+// The least time a save refused by a held file spends trying again before it gives up (ReplacingFile.cpp: 10 tries 50 ms apart),
+// less a try's wait, in ms.
+constexpr qint64 kLeastRetryMs = 400;
+
+}  // namespace
+
+// Held open sharing reading only, the file can't be replaced: the save fails after its tries, the old file stays byte for byte and
+// the temporary file goes; once the other program lets go, the save works.
+TEST(SafeSave, HeldFileKeepsTheOldFile) {
+    Saved saved;
+    HeldOpen held(saved.path, FILE_SHARE_READ);
+    ASSERT_TRUE(held.isOpen());
+    QElapsedTimer timer;
+    timer.start();
+    const auto done = DoodleFormat::saveKeepingFrames(otherContent(), saved.path);
+    const qint64 tried = timer.elapsed();
+    ASSERT_FALSE(done);
+    EXPECT_EQ(done.error().kind, FileError::Kind::CannotWrite);
+    EXPECT_GE(tried, kLeastRetryMs);
+    EXPECT_EQ(filesIn(saved.dir.path()), QStringList{QStringLiteral("canvas.doodle")});
+    held.close();
+    EXPECT_EQ(bytesOf(saved.path), saved.before);
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(otherContent(), saved.path));
+    const auto back = io::loadFile(saved.path);
+    ASSERT_TRUE(back);
+    expectSameContent(otherContent(), back.value().content);
+}
+
+// Held open sharing reading, writing and deleting, the file is either replaced or kept as it was (Windows 11 refuses the rename),
+// and nothing is left beside it.
+TEST(SafeSave, HeldDeletableFileIsWhole) {
+    Saved saved;
+    HeldOpen held(saved.path, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    ASSERT_TRUE(held.isOpen());
+    const auto done = DoodleFormat::saveKeepingFrames(otherContent(), saved.path);
+    EXPECT_EQ(filesIn(saved.dir.path()), QStringList{QStringLiteral("canvas.doodle")});
+    held.close();
+    const auto back = io::loadFile(saved.path);
+    ASSERT_TRUE(back);
+    expectSameContent(done ? otherContent() : richContent(), back.value().content);
 }
 #endif
