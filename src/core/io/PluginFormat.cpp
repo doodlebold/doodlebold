@@ -3,12 +3,17 @@
 #include "core/animation/AnimationOps.h"
 #include "core/io/ImageConvert.h"
 #include "core/layers/Compositor.h"
+#include "core/text/TextLayout.h"
+#include "plugin_host/PluginHostProtocol.h"
 
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QLibrary>
 #include <QSet>
+#include <QStringDecoder>
 
 #include <algorithm>
+#include <cmath>
 #include <deque>
 #include <optional>
 #include <vector>
@@ -21,6 +26,7 @@ constexpr int kT = Tile::kSize;
 constexpr std::int64_t kMaxPluginFile = std::int64_t{4} << 30;  // 4 GiB: the plugin is given the whole file at once
 constexpr std::int64_t kMaxArea = file_limits::kMaxLayerPixels;
 constexpr std::size_t kSniffBytes = 4096;
+static_assert(DOODLEBOLD_MOST_TEXT_SIZE == kMostTextSizePx, "plugins and .doodle files hold text sizes to one limit");
 
 QString tr(const char* text) {
     return QCoreApplication::translate("PluginFormat", text);
@@ -135,16 +141,20 @@ struct ReadSession {
     bool namesKnown = false;
     int nextFolder = 1;
     int nextLayer = 1;
+    int nextText = 1;
 };
 
-// The name a new folder or layer starts with: LayerStack::nextFolderName's or nextLayerName's for the stack the session builds.
-QString startingName(ReadSession& s, bool folder) {
+// The name a new folder, layer or text layer starts with: LayerStack::nextFolderName's, nextLayerName's or nextTextName's for the
+// stack the session builds.
+QString startingName(ReadSession& s, LayerKind kind) {
     if (!s.namesKnown) {
         s.out.content.state.layers.forEach([&s](const LayerNode& n) { s.names.insert(n.props.name); });
         s.namesKnown = true;
     }
-    for (int& next = folder ? s.nextFolder : s.nextLayer;; ++next) {
-        const QString name = folder ? QStringLiteral("Folder%1").arg(next) : LayerStack::layerName(next);
+    for (int& next = kind == LayerKind::Folder ? s.nextFolder : kind == LayerKind::Text ? s.nextText : s.nextLayer;; ++next) {
+        const QString name = kind == LayerKind::Folder ? QStringLiteral("Folder%1").arg(next)
+                             : kind == LayerKind::Text ? QStringLiteral("Text%1").arg(next)
+                                                       : LayerStack::layerName(next);
         if (!s.names.contains(name))
             return name;
     }
@@ -174,12 +184,94 @@ bool pixelsFit(std::int32_t width, std::int32_t height, const void* data, std::s
     return width > 0 && height > 0 && std::int64_t{width} * height <= kMaxArea && data && stride >= std::size_t(width) * bytesPerPixel;
 }
 
-bool layerFits(const doodlebold_layer& l) {
-    if (l.struct_size < sizeof(doodlebold_layer) || (l.kind != DOODLEBOLD_LAYER_PIXELS && l.kind != DOODLEBOLD_LAYER_FOLDER))
+// `text`: the layer's text when it comes through add_text_layer(), which alone takes DOODLEBOLD_LAYER_TEXT.
+bool layerFits(const doodlebold_layer& l, const doodlebold_text* text) {
+    const bool kindFits = text ? l.kind == DOODLEBOLD_LAYER_TEXT : l.kind == DOODLEBOLD_LAYER_PIXELS || l.kind == DOODLEBOLD_LAYER_FOLDER;
+    if (l.struct_size < sizeof(doodlebold_layer) || !kindFits)
         return false;
     if (l.kind == DOODLEBOLD_LAYER_PIXELS && !pixelsFit(l.width, l.height, l.pixels, l.stride, 8))
         return false;
     return !l.has_mask || pixelsFit(l.mask_width, l.mask_height, l.mask, l.mask_stride, 2);
+}
+
+// `text` read as UTF-8 that must be valid: nothing where it isn't. A leading byte order mark stays, as a character.
+std::optional<QString> validUtf8(const char* text) {
+    QStringDecoder decode(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless | QStringDecoder::Flag::ConvertInitialBom);
+    QString out = decode(QByteArrayView(text));
+    if (decode.hasError())
+        return std::nullopt;
+    return out;
+}
+
+bool finiteWithin(double value, double most) {
+    return std::isfinite(value) && std::abs(value) <= most;
+}
+
+std::optional<TextStyle> styleFrom(const doodlebold_text_run& r) {
+    const std::optional<QString> font = r.font ? validUtf8(r.font) : QString();
+    if (!font || !std::isfinite(r.size_px) || r.size_px <= 0.0 || r.size_px > kMostTextSizePx)
+        return std::nullopt;
+    TextStyle style;
+    style.font = *font;
+    style.sizePx = r.size_px;
+    style.bold = r.bold != 0;
+    style.italic = r.italic != 0;
+    style.colour = QColor(r.colour[0], r.colour[1], r.colour[2]);
+    return style;
+}
+
+// A plugin's text as a text layer's content, built as Doodlebold's own text tool builds it (empty runs dropped, neighbours of one
+// style joined); nothing when it is past format_plugin.h's limits.
+std::optional<TextContent> textFrom(const doodlebold_text& t) {
+    if (!plugin_host::textCountsFit(t) || !finiteWithin(t.origin_x, DOODLEBOLD_MOST_TEXT_ORIGIN) ||
+        !finiteWithin(t.origin_y, DOODLEBOLD_MOST_TEXT_ORIGIN))
+        return std::nullopt;
+    TextContent content;
+    content.origin = QPointF(t.origin_x, t.origin_y);
+    content.vertical = t.vertical != 0;
+    content.fitToPixelGrid = t.fit_to_pixel_grid != 0;
+    int at = 0;
+    for (std::uint32_t i = 0; i < t.run_count; ++i) {
+        const doodlebold_text_run& r = plugin_host::runAt(t, i);
+        const std::optional<QString> text = validUtf8(r.text);
+        const std::optional<TextStyle> style = styleFrom(r);
+        if (!text || !style)
+            return std::nullopt;
+        content.insert(at, *text, *style);
+        at += int(text->size());
+    }
+    return content;
+}
+
+enum class Drawn {
+    Done,
+    TooLarge,    // it would cover more than the largest layer: refused, as a pixel rectangle that large is (layerFits)
+    OverBudget,  // its text or pixels don't fit what is left of the budget: the read fails, as for pixels
+};
+
+// Draws a text layer's pixels as layer_ops::renderText does, held to the limits before anything is drawn: drawing makes one
+// picture of the whole area first, and then a tile for each part of it with ink. Every tile the area covers is taken from the
+// budget beforehand, and what stays empty is given back after.
+Drawn drawText(file_limits::DecodeBudget& budget, LayerNode& node) {
+    const std::int64_t textBytes = std::int64_t(node.text->length()) * std::int64_t(sizeof(QChar));
+    if (!budget.take(textBytes))
+        return Drawn::OverBudget;
+    // Fonts need a GUI application; without one (command-line tools, core tests) the pixels stay empty, as renderText leaves them.
+    if (!qobject_cast<QGuiApplication*>(QCoreApplication::instance()))
+        return Drawn::Done;
+    const TextLayout layout(*node.text);
+    const QRect area = layout.drawnArea(node.pixels);
+    if (std::int64_t{area.width()} * area.height() > kMaxArea) {
+        budget.giveBack(textBytes);
+        return Drawn::TooLarge;
+    }
+    const QRect tiles = node.pixels.tileRange(area);
+    const std::int64_t reserved = std::int64_t{tiles.width()} * tiles.height() * std::int64_t(sizeof(Tile));
+    if (!budget.take(reserved))
+        return Drawn::OverBudget;
+    layout.render(node.pixels);
+    budget.giveBack(reserved - std::int64_t(node.pixels.tileCount()) * std::int64_t(sizeof(Tile)));
+    return Drawn::Done;
 }
 
 // The folder `parent` names, kNoLayer for the top level, with its depth (-1 at the top level, as LayerStack::depthOf of no layer);
@@ -232,8 +324,12 @@ bool applyLayer(ReadSession& s, const doodlebold_layer& l, LayerNode& node) {
     return !l.has_mask || node.mask.has_value();
 }
 
-std::int32_t addLayerUnguarded(ReadSession& s, const doodlebold_layer& l) {
-    if (!s.canvasSet || !layerFits(l))
+// `text`: the layer's text, for add_text_layer().
+std::int32_t addLayerUnguarded(ReadSession& s, const doodlebold_layer& l, const doodlebold_text* text) {
+    if (!s.canvasSet || !layerFits(l, text))
+        return -1;
+    std::optional<TextContent> content;
+    if (text && !(content = textFrom(*text)))
         return -1;
     if (s.added.size() >= std::size_t(file_limits::kMaxLayers)) {
         s.beyondLimits = QStringLiteral("(more than %1 layers and folders)").arg(file_limits::kMaxLayers);
@@ -248,8 +344,13 @@ std::int32_t addLayerUnguarded(ReadSession& s, const doodlebold_layer& l) {
     // As LayerStack::hasRoomForFolders for a folder: its own level and the one inside it fit.
     if (parentDepth + 1 + (folder ? 1 : 0) > LayerStack::kMaxFolderLevels)
         return -1;
-    LayerNode node = folder ? stack.makeFolder(startingName(s, true)) : stack.makeRaster(startingName(s, false));
-    if (!applyLayer(s, l, node)) {
+    LayerNode node = folder    ? stack.makeFolder(startingName(s, LayerKind::Folder))
+                     : content ? stack.makeText(startingName(s, LayerKind::Text), std::move(*content))
+                               : stack.makeRaster(startingName(s, LayerKind::Raster));
+    const Drawn drawn = node.text ? drawText(s.budget, node) : Drawn::Done;
+    if (drawn == Drawn::TooLarge)
+        return -1;
+    if (drawn == Drawn::OverBudget || !applyLayer(s, l, node)) {
         s.beyondLimits = QStringLiteral("(layer %1)").arg(s.added.size() + 1);
         return -1;
     }
@@ -261,7 +362,15 @@ std::int32_t addLayerUnguarded(ReadSession& s, const doodlebold_layer& l) {
 // Nothing thrown may cross into the plugin's C code.
 std::int32_t addLayer(void* context, const doodlebold_layer* layer) {
     try {
-        return layer ? addLayerUnguarded(sessionOf(context), *layer) : -1;
+        return layer ? addLayerUnguarded(sessionOf(context), *layer, nullptr) : -1;
+    } catch (...) {
+        return -1;
+    }
+}
+
+std::int32_t addTextLayer(void* context, const doodlebold_layer* layer, const doodlebold_text* text) {
+    try {
+        return layer && text ? addLayerUnguarded(sessionOf(context), *layer, text) : -1;
     } catch (...) {
         return -1;
     }
@@ -485,7 +594,8 @@ FileResult<LoadedDocument> PluginFormat::read(QIODevice& device) const {
                                     setCanvas,
                                     addLayer,
                                     note,
-                                    setReadError};
+                                    setReadError,
+                                    addTextLayer};
     const int code = m_host ? m_host->read(m_index, &host) : m_format.read(&host);
     if (!s.beyondLimits.isEmpty())
         return R::failure({FileError::Kind::TooLarge, s.beyondLimits});

@@ -290,7 +290,7 @@ std::optional<TextStyle> styleFromJson(const QJsonObject& o) {
     s.bold = o.value(QLatin1String("bold")).toBool();
     s.italic = o.value(QLatin1String("italic")).toBool();
     s.colour = colour;
-    if (!(s.sizePx > 0.0 && s.sizePx <= 10000.0))
+    if (!(s.sizePx > 0.0 && s.sizePx <= kMostTextSizePx))
         return std::nullopt;
     return s;
 }

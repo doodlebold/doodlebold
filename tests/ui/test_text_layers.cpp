@@ -3,18 +3,24 @@
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
+#include "core/io/FileLimits.h"
+#include "core/io/PluginFormat.h"
 #include "core/text/TextLayout.h"
 #include "core/tools/ToolBox.h"
 #include "ui/CanvasView.h"
 #include "ui/tools/TextTool.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QFontDatabase>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QTemporaryDir>
 
 #include <gtest/gtest.h>
+
+#include <functional>
+#include <string>
 
 using namespace doodlebold;
 
@@ -83,6 +89,59 @@ void type(TextTool& tool, const QString& s) {
 void key(TextTool& tool, int k, Qt::KeyboardModifiers mods = Qt::NoModifier) {
     QKeyEvent e(QEvent::KeyPress, k, mods);
     tool.keyPress(&e);
+}
+
+// A format plugin in this process (format_plugin.h), reading with `g_pluginRead`.
+std::function<int(const doodlebold_read_host*)> g_pluginRead;
+
+int pluginRead(const doodlebold_read_host* host) {
+    return g_pluginRead(host);
+}
+
+FileResult<LoadedDocument> readWithPlugin(std::function<int(const doodlebold_read_host*)> read) {
+    g_pluginRead = std::move(read);
+    doodlebold_format f{};
+    f.struct_size = sizeof f;
+    f.id = "text-drawing-test";
+    f.name = "Text drawing test";
+    f.extensions = "textdrawingtest";
+    f.read = pluginRead;
+    const PluginFormat plugin(nullptr, f, {QStringLiteral("textdrawingtest")});
+    QBuffer buf;
+    buf.setData("anything");
+    buf.open(QIODevice::ReadOnly);
+    auto result = plugin.read(buf);
+    g_pluginRead = nullptr;  // it may refer to the caller's variables
+    return result;
+}
+
+// A plugin's one-run text layer of `text`, at `size` px, from (20, 20), on a 300 × 120 canvas; add_text_layer()'s answer in `added`.
+std::function<int(const doodlebold_read_host*)> oneTextLayer(const std::string& text, double size, std::int32_t& added) {
+    return [text, size, &added](const doodlebold_read_host* host) {
+        const std::uint8_t white[4] = {255, 255, 255, 255};
+        host->set_canvas(host->context, 300, 120, 0.0, white);
+        doodlebold_text_run run{};
+        run.struct_size = sizeof run;
+        run.text = text.c_str();
+        run.size_px = size;
+        run.colour[0] = 200;
+        doodlebold_text t{};
+        t.struct_size = sizeof t;
+        t.origin_x = t.origin_y = 20.0;
+        t.run_count = 1;
+        t.runs = &run;
+        doodlebold_layer layer{};
+        layer.struct_size = sizeof layer;
+        layer.kind = DOODLEBOLD_LAYER_TEXT;
+        layer.parent = -1;
+        layer.opacity = 100;
+        layer.visible = 1;
+        added = host->add_text_layer(host->context, &layer, &t);
+        doodlebold_layer folder = layer;
+        folder.kind = DOODLEBOLD_LAYER_FOLDER;
+        host->add_layer(host->context, &folder);  // the read goes on whether the text was taken or not
+        return DOODLEBOLD_OK;
+    };
 }
 
 }
@@ -383,4 +442,45 @@ TEST(TextTool, Screenshot) {
         tool.paintOverlay(p, QTransform());
     }
     EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(shot), QStringLiteral("text_layer")));
+}
+
+// A plugin's text layer is drawn as the text tool draws one.
+TEST(TextLayers, PluginTextIsDrawn) {
+    std::int32_t added = -1;
+    const auto r = readWithPlugin(oneTextLayer("Plugin", 30.0, added));
+    ASSERT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    EXPECT_EQ(added, 0);
+    const LayerNode& n = r.value().content.state.layers.root().children.at(0);
+    ASSERT_TRUE(n.text);
+    EXPECT_FALSE(inkBounds(n.pixels).isEmpty());
+    TiledImage drawn(n.pixels.size());
+    TextLayout(*n.text).render(drawn);
+    EXPECT_EQ(inkBounds(n.pixels), inkBounds(drawn));
+    for (int y = 0; y < drawn.size().height(); ++y)
+        for (int x = 0; x < drawn.size().width(); ++x)
+            ASSERT_EQ(n.pixels.pixel(x, y), drawn.pixel(x, y)) << x << "," << y;
+}
+
+// Text that would draw over more than the largest layer is refused, before anything is drawn, and the read goes on.
+TEST(TextLayers, HugePluginTextIsRefused) {
+    constexpr std::size_t kCharacters = 60000;  // at the largest size, a line far wider than the largest layer's area allows
+    std::int32_t added = 0;
+    const auto r = readWithPlugin(oneTextLayer(std::string(kCharacters, 'W'), DOODLEBOLD_MOST_TEXT_SIZE, added));
+    EXPECT_EQ(added, -1);
+    ASSERT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    EXPECT_EQ(r.value().content.state.layers.root().children.size(), 1u);
+}
+
+// A text layer's drawn pixels are held to the file's memory budget before they are drawn: past it, the read fails, as for pixels.
+TEST(TextLayers, PluginTextPixelsAreBudgeted) {
+    constexpr std::int64_t kLessThanATile = 1024;  // room for the text's few bytes, not for one tile of its pixels
+    struct BudgetOf {
+        explicit BudgetOf(std::int64_t bytes) { file_limits::decodeBudgetOverride() = bytes; }
+        ~BudgetOf() { file_limits::decodeBudgetOverride() = 0; }
+    } small(kLessThanATile);
+    std::int32_t added = 0;
+    const auto r = readWithPlugin(oneTextLayer("Plugin", 30.0, added));
+    EXPECT_EQ(added, -1);
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
 }

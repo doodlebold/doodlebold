@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <string>
 #include <vector>
 
 using namespace doodlebold;
@@ -211,6 +212,29 @@ template <Paint paint> int manyWideLayers(const doodlebold_read_host* host) {
     return DOODLEBOLD_OK;
 }
 
+// A plugin's reader that adds one text layer of 2,000 characters: 4,000 bytes held as text.
+int longText(const doodlebold_read_host* host) {
+    constexpr std::size_t kCharacters = 2000;
+    const std::uint8_t white[4] = {255, 255, 255, 255};
+    host->set_canvas(host->context, 10, 10, 0.0, white);
+    const std::string text(kCharacters, 'a');
+    doodlebold_text_run run{};
+    run.struct_size = sizeof run;
+    run.text = text.c_str();
+    run.size_px = 10.0;
+    doodlebold_text t{};
+    t.struct_size = sizeof t;
+    t.run_count = 1;
+    t.runs = &run;
+    doodlebold_layer layer{};
+    layer.struct_size = sizeof(doodlebold_layer);
+    layer.kind = DOODLEBOLD_LAYER_TEXT;
+    layer.parent = -1;
+    layer.opacity = 100;
+    layer.visible = 1;
+    return host->add_text_layer(host->context, &layer, &t) < 0 ? DOODLEBOLD_ERROR_CORRUPT : DOODLEBOLD_OK;
+}
+
 PluginFormat pluginReadingWith(int (*read)(const doodlebold_read_host*)) {
     doodlebold_format f{};
     f.struct_size = sizeof(doodlebold_format);
@@ -259,6 +283,16 @@ TEST(FileLimits, PluginPixelsAreBudgeted) {
 }
 
 // Checked before the layer's tiles are decoded: a file's lengths say what its pictures will take.
+// A text layer's text counts too (and, with fonts, its drawn pixels): past the budget, the read fails as for pixels.
+TEST(FileLimits, PluginTextIsBudgeted) {
+    const PluginFormat plugin = pluginReadingWith(longText);
+    EXPECT_TRUE(readBack(plugin, "anything").ok()) << "within the machine's budget";
+    const BudgetOf small(kLessThanATile);
+    const auto r = readBack(plugin, "anything");
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
+}
+
 TEST(FileLimits, DoodlePixelsAreBudgeted) {
     const QByteArray file = written(DoodleFormat(), painted());
     EXPECT_TRUE(readBack(DoodleFormat(), file).ok());

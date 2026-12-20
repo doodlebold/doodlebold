@@ -164,11 +164,15 @@ int TextLayout::lineBelow(int pos) const {
     return down.start + (dt.isValid() ? dt.xToCursor(x) : 0);
 }
 
-QRect TextLayout::render(TiledImage& target) const {
-    target.clear();
+QRect TextLayout::drawnArea(const TiledImage& target) const {
     if (m_content.isEmpty())
         return {};
-    const QRect area = frame().toAlignedRect().adjusted(-4, -4, 4, 4) & target.paintArea();
+    return frame().toAlignedRect().adjusted(-4, -4, 4, 4) & target.paintArea();
+}
+
+QRect TextLayout::render(TiledImage& target) const {
+    target.clear();
+    const QRect area = drawnArea(target);
     if (area.isEmpty())
         return {};
     QImage img(area.size(), QImage::Format_RGBA8888_Premultiplied);

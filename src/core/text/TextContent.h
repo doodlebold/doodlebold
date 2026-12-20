@@ -9,6 +9,11 @@
 
 namespace doodlebold {
 
+// The largest text size a file may hold, in pixels; the .doodle reader and plugins (DOODLEBOLD_MOST_TEXT_SIZE) refuse more. It is
+// above the text panel's 1000 because resizing the canvas scales a text layer's sizes (LayerOps). The value comes from the first
+// .doodle reader, which used it as a ceiling against nonsense sizes, without a record of anything it was fitted to.
+inline constexpr double kMostTextSizePx = 10000.0;
+
 struct TextStyle {
     QString font;           // family name; empty = the first font of the system's list
     double sizePx = 20.0;

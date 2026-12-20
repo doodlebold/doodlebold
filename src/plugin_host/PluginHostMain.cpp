@@ -194,18 +194,33 @@ void sendPlane(Plane plane, const void* data, std::size_t stride, std::int32_t w
     }
 }
 
+// AddLayer or AddTextLayer, `b` the layer's description, then its planes; Doodlebold's answer.
+std::int32_t sendLayer(Message type, const Bytes& b, const doodlebold_layer& l) {
+    send(type, b);
+    if (l.kind == DOODLEBOLD_LAYER_PIXELS && l.width > 0 && l.height > 0 && l.pixels)
+        sendPlane(Plane::Pixels, l.pixels, l.stride, l.width, l.height, 8);
+    if (l.has_mask && l.mask_width > 0 && l.mask_height > 0 && l.mask)
+        sendPlane(Plane::Mask, l.mask, l.mask_stride, l.mask_width, l.mask_height, 2);
+    send(Message::LayerBand, Bytes());  // an empty band: the layer's planes are all sent
+    return awaitReply();
+}
+
 std::int32_t addLayer(void*, const doodlebold_layer* l) {
     if (!l || l->struct_size < sizeof(doodlebold_layer))
         return -1;
     Bytes b;
     putLayer(b, *l);
-    send(Message::AddLayer, b);
-    if (l->kind == DOODLEBOLD_LAYER_PIXELS && l->width > 0 && l->height > 0 && l->pixels)
-        sendPlane(Plane::Pixels, l->pixels, l->stride, l->width, l->height, 8);
-    if (l->has_mask && l->mask_width > 0 && l->mask_height > 0 && l->mask)
-        sendPlane(Plane::Mask, l->mask, l->mask_stride, l->mask_width, l->mask_height, 2);
-    send(Message::LayerBand, Bytes());  // an empty band: the layer's planes are all sent
-    return awaitReply();
+    return sendLayer(Message::AddLayer, b, *l);
+}
+
+// Refused here when it can't be sent whole; Doodlebold checks the rest.
+std::int32_t addTextLayer(void*, const doodlebold_layer* l, const doodlebold_text* text) {
+    if (!l || l->struct_size < sizeof(doodlebold_layer) || l->kind != DOODLEBOLD_LAYER_TEXT || !text || !textCountsFit(*text))
+        return -1;
+    Bytes b;
+    putLayer(b, *l);
+    putTextContent(b, *text);
+    return sendLayer(Message::AddTextLayer, b, *l);
 }
 
 void note(void*, const char* text) {
@@ -403,7 +418,7 @@ void read(Bytes& body) {
     const std::size_t n = body.left();
     const std::uint8_t* file = body.getBytes(n);
     ReadContext context;
-    const doodlebold_read_host host{sizeof(doodlebold_read_host), &context, file, n, setCanvas, addLayer, note, setError};
+    const doodlebold_read_host host{sizeof(doodlebold_read_host), &context, file, n, setCanvas, addLayer, note, setError, addTextLayer};
     Bytes done;
     done.put(static_cast<std::int32_t>(f->read ? f->read(&host) : DOODLEBOLD_ERROR_UNSUPPORTED));
     send(Message::ReadDone, done);

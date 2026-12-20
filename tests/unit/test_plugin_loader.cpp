@@ -512,3 +512,40 @@ TEST(PluginLoader, MaskGoesOutAsItsCanvas) {
     ASSERT_TRUE(back.mask);
     EXPECT_EQ(*back.mask, base.mask->onCanvas());
 }
+
+// A plugin built against the header as it was before text layers (plugins/header-before-text) still reads and writes every layer
+// field, of every layer: text added nothing to the layer struct, so its layer array steps as it did.
+TEST(PluginLoader, OldHeaderPluginRoundTrips) {
+    auto registry = builtInRegistry();
+    const auto report = io::loadFormatPlugins(*registry, {testPluginFolder("old_layer_dump")}, allowAll);
+    ASSERT_EQ(report.loaded, QStringList{QStringLiteral("Layer dump")});
+    const DocumentContent content = layeredContent();
+    QTemporaryDir dir;
+    const LoadedDocument loaded = roundTrip(*registry, content, dir.filePath(QStringLiteral("layers.layerdump")));
+    const auto& a = content.state.layers.root().children;
+    const auto& b = loaded.content.state.layers.root().children;
+    ASSERT_EQ(a.size(), b.size());
+    for (std::size_t i = 0; i < a.size(); ++i)
+        expectSameNode(a[i], b[i], false);
+}
+
+// Through the helper, a text layer reaches a writing plugin as a pixel layer, and comes back as one.
+TEST(PluginLoader, TextLayerSavesAsPixelLayer) {
+    auto registry = builtInRegistry();
+    io::loadFormatPlugins(*registry, {testPluginFolder("layer_dump")}, allowAll);
+    DocumentContent content = layeredContent();
+    LayerStack& s = content.state.layers;
+    TextContent words;
+    words.insert(0, QStringLiteral("words"), TextStyle{});
+    LayerNode text = s.makeText(QStringLiteral("Words"), words);
+    text.props.opacity = 70;
+    s.insert(std::move(text), kNoLayer, -1);
+    QTemporaryDir dir;
+    const LoadedDocument loaded = roundTrip(*registry, content, dir.filePath(QStringLiteral("text.layerdump")));
+    ASSERT_EQ(loaded.content.state.layers.root().children.size(), s.root().children.size());
+    const LayerNode& back = loaded.content.state.layers.root().children.back();
+    EXPECT_EQ(back.props.kind, LayerKind::Raster);
+    EXPECT_FALSE(back.text);
+    EXPECT_EQ(back.props.name, QStringLiteral("Words"));
+    EXPECT_EQ(back.props.opacity, 70);
+}

@@ -959,13 +959,17 @@ int PluginHost::relayRead(const doodlebold_read_host* host) {
             send(std::uint32_t(pp::Message::Reply), bytesOf(reply));
             break;
         }
-        case pp::Message::AddLayer: {
+        case pp::Message::AddLayer:
+        case pp::Message::AddTextLayer: {
+            const bool isText = static_cast<pp::Message>(type) == pp::Message::AddTextLayer;
             doodlebold_layer layer;
             std::deque<std::string> texts;
-            if (!pp::getLayer(b, layer, texts))
+            pp::ReceivedText text;
+            if (!pp::getLayer(b, layer, texts) || (isText && !pp::getTextContent(b, text)))
                 return stopped(host->context, host->set_error, tr("(the plugin %1's helper broke its protocol)").arg(m_label));
             IncomingPlane pixels, mask;
-            pixels.start(layer.width, layer.height, 4, layer.kind == DOODLEBOLD_LAYER_PIXELS && layer.width > 0 && layer.height > 0);
+            pixels.start(layer.width, layer.height, 4,
+                         !isText && layer.kind == DOODLEBOLD_LAYER_PIXELS && layer.width > 0 && layer.height > 0);
             mask.start(layer.mask_width, layer.mask_height, 1, layer.has_mask != 0);
             for (;;) {  // the planes' bands, to an empty one
                 std::uint32_t bandType = 0;
@@ -993,7 +997,10 @@ int PluginHost::relayRead(const doodlebold_read_host* host) {
                 layer.stride = std::size_t(layer.width) * 4 * sizeof(std::uint16_t);
                 layer.mask = mask.values.empty() ? nullptr : mask.values.data();
                 layer.mask_stride = std::size_t(layer.mask_width) * sizeof(std::uint16_t);
-                added = host->add_layer(host->context, &layer);
+                if (!isText)
+                    added = host->add_layer(host->context, &layer);
+                else if (host->add_text_layer)
+                    added = host->add_text_layer(host->context, &layer, &text.text);
             }
             pp::Bytes reply;
             reply.put(added);

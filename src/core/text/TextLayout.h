@@ -34,6 +34,8 @@ public:
     int lineBelow(int pos) const;
 
     QRect render(TiledImage& target) const;
+    // What render() draws into on `target`: the text's frame with a margin, within the target's paint area; empty for no text.
+    QRect drawnArea(const TiledImage& target) const;
 
     static QFont fontFor(const TextStyle& style, bool fitToPixelGrid);
 

@@ -22,8 +22,8 @@ inline constexpr std::uint32_t kMostLayers = 20000;
 inline constexpr std::int32_t kWidestLayer = 65536;
 
 // The protocol's version: a helper of another one is refused at its first answer. 2: the Description carries the plugin's
-// description and source address. 3: it carries the plugin's filters, and Filter runs one.
-inline constexpr std::uint32_t kProtocolVersion = 3;
+// description and source address. 3: it carries the plugin's filters, and Filter runs one. 4: AddTextLayer adds a text layer.
+inline constexpr std::uint32_t kProtocolVersion = 4;
 
 // The most filters a plugin's description may hold, as many as formats (PluginLoader's kMaxFormatsPerPlugin): one that gives more is
 // described with none, and skipped.
@@ -70,6 +70,7 @@ enum class Message : std::uint32_t {
     WriteDone = 111,    // i32 the plugin's result
     Failed = 112,       // text: the helper couldn't load the plugin or keep to its restrictions
     FilterDone = 113,  // i32 the plugin's result, then, when it is DOODLEBOLD_OK, the rectangle's new pixels
+    AddTextLayer = 114,  // the layer's numbers and texts, its text (putTextContent), then its mask as LayerBand messages → Reply
 };
 
 // The planes GetPlane and LayerBand name.
@@ -93,8 +94,9 @@ public:
         const auto* p = static_cast<const std::uint8_t*>(data);
         m_data.insert(m_data.end(), p, p + size);
     }
-    void putText(const char* text) {
-        const std::size_t n = text ? std::min<std::size_t>(std::strlen(text), kMostTextBytes) : 0;
+    // At most `most` bytes of `text`: a longer one is cut there.
+    void putText(const char* text, std::uint32_t most = kMostTextBytes) {
+        const std::size_t n = text ? std::min<std::size_t>(std::strlen(text), most) : 0;
         put(static_cast<std::uint32_t>(n));
         putBytes(text, n);
     }
@@ -115,9 +117,10 @@ public:
         m_at += size;
         return p;
     }
-    std::optional<std::string> getText() {
+    // Nothing when the text is longer than `most` bytes, or the message ends first.
+    std::optional<std::string> getText(std::uint32_t most = kMostTextBytes) {
         const auto n = get<std::uint32_t>();
-        if (!n || *n > kMostTextBytes)
+        if (!n || *n > most)
             return std::nullopt;
         const std::uint8_t* p = getBytes(*n);
         return p ? std::optional(std::string(reinterpret_cast<const char*>(p), *n)) : std::nullopt;
@@ -168,6 +171,101 @@ inline bool getLayer(Bytes& b, doodlebold_layer& l, std::deque<std::string>& tex
     l.mask_outside = *outside;
     l.name = texts.emplace_back(std::move(*name)).c_str();
     l.blend_mode = blend->empty() ? nullptr : texts.emplace_back(std::move(*blend)).c_str();
+    return true;
+}
+
+// ---- Text layers ----
+
+// The length of `text` if it is at most `most` bytes, or else more than `most`, without reading past that.
+inline std::size_t lengthWithin(const char* text, std::size_t most) {
+    std::size_t n = 0;
+    while (n <= most && text[n] != 0)
+        ++n;
+    return n;
+}
+
+// Run i of a plugin's text, each the first one's struct_size from the one before (format_plugin.h).
+inline const doodlebold_text_run& runAt(const doodlebold_text& t, std::uint32_t i) {
+    return *reinterpret_cast<const doodlebold_text_run*>(reinterpret_cast<const char*>(t.runs) + std::size_t(t.runs->struct_size) * i);
+}
+
+// Whether a plugin's text keeps to the limits in format_plugin.h that need only counting: its structs' sizes, its run count,
+// and its texts' lengths. Both ends check it: the helper before it sends a text, Doodlebold (PluginFormat) before it takes one,
+// which also checks the numbers and the UTF-8.
+inline bool textCountsFit(const doodlebold_text& t) {
+    if (t.struct_size < sizeof(doodlebold_text) || t.run_count > DOODLEBOLD_MOST_TEXT_RUNS || (t.run_count > 0 && !t.runs))
+        return false;
+    std::size_t bytes = 0;
+    for (std::uint32_t i = 0; i < t.run_count; ++i) {
+        const doodlebold_text_run& r = runAt(t, i);
+        if (r.struct_size < sizeof(doodlebold_text_run) || !r.text ||
+            (r.font && lengthWithin(r.font, DOODLEBOLD_MOST_FONT_BYTES) > DOODLEBOLD_MOST_FONT_BYTES))
+            return false;
+        bytes += lengthWithin(r.text, DOODLEBOLD_MOST_TEXT_BYTES - bytes);
+        if (bytes > DOODLEBOLD_MOST_TEXT_BYTES)
+            return false;
+    }
+    return true;
+}
+
+// A text that textCountsFit passed: its origin and switches, then each run's text, font, size, bold, italic and colour.
+inline void putTextContent(Bytes& b, const doodlebold_text& t) {
+    b.put(t.origin_x), b.put(t.origin_y);
+    b.put(static_cast<std::uint8_t>(t.vertical != 0)), b.put(static_cast<std::uint8_t>(t.fit_to_pixel_grid != 0));
+    b.put(t.run_count);
+    for (std::uint32_t i = 0; i < t.run_count; ++i) {
+        const doodlebold_text_run& r = runAt(t, i);
+        b.putText(r.text, DOODLEBOLD_MOST_TEXT_BYTES);
+        b.putText(r.font, DOODLEBOLD_MOST_FONT_BYTES);
+        b.put(r.size_px);
+        b.put(static_cast<std::uint8_t>(r.bold != 0)), b.put(static_cast<std::uint8_t>(r.italic != 0));
+        b.putBytes(r.colour, sizeof r.colour);
+    }
+}
+
+// The text putTextContent wrote, with what its structs point to; refused past the counting limits or with a 0 byte in a text.
+// Its numbers and UTF-8 are left for PluginFormat to check.
+struct ReceivedText {
+    doodlebold_text text{};
+    std::vector<doodlebold_text_run> runs;
+    std::deque<std::string> strings;
+};
+
+inline std::optional<std::string> getTextWithout0(Bytes& b, std::uint32_t most) {
+    auto text = b.getText(most);
+    if (text && text->find('\0') != std::string::npos)
+        return std::nullopt;
+    return text;
+}
+
+inline bool getTextContent(Bytes& b, ReceivedText& out) {
+    doodlebold_text& t = out.text;
+    t = doodlebold_text{};
+    t.struct_size = sizeof t;
+    const auto x = b.get<double>(), y = b.get<double>();
+    const auto vertical = b.get<std::uint8_t>(), fit = b.get<std::uint8_t>();
+    const auto count = b.get<std::uint32_t>();
+    if (!x || !y || !vertical || !fit || !count || *count > DOODLEBOLD_MOST_TEXT_RUNS)
+        return false;
+    t.origin_x = *x, t.origin_y = *y, t.vertical = *vertical, t.fit_to_pixel_grid = *fit;
+    std::size_t bytes = 0;
+    out.runs.assign(*count, doodlebold_text_run{});
+    for (doodlebold_text_run& r : out.runs) {
+        auto text = getTextWithout0(b, DOODLEBOLD_MOST_TEXT_BYTES), font = getTextWithout0(b, DOODLEBOLD_MOST_FONT_BYTES);
+        const auto size = b.get<double>();
+        const auto bold = b.get<std::uint8_t>(), italic = b.get<std::uint8_t>();
+        const std::uint8_t* colour = b.getBytes(sizeof r.colour);
+        if (!text || !font || !size || !bold || !italic || !colour || (bytes += text->size()) > DOODLEBOLD_MOST_TEXT_BYTES)
+            return false;
+        r.struct_size = sizeof r;
+        r.text = out.strings.emplace_back(std::move(*text)).c_str();
+        r.font = out.strings.emplace_back(std::move(*font)).c_str();
+        r.size_px = *size;
+        r.bold = *bold, r.italic = *italic;
+        std::memcpy(r.colour, colour, sizeof r.colour);
+    }
+    t.run_count = *count;
+    t.runs = out.runs.empty() ? nullptr : out.runs.data();
     return true;
 }
 
