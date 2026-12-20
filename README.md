@@ -114,6 +114,10 @@ PSD and timelapse, is my own code.
 
 **In short**: Doodlebold was made by studying how SAI behaves, not by decompiling it.
 
+### How many bits per channel does Doodlebold use?
+Doodlebold paints in 16 bits per channel. Each of red, green, blue and alpha has 65,536 levels, where 8 bits has 256.
+It only works in 8 bits when showing the canvas on your screen and when saving pictures for other programs.
+
 ## 🛠️ For developers
 
 Written in C++20 with Qt 6.5 or newer, CMake and GoogleTest.
