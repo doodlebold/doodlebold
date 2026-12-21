@@ -34,6 +34,7 @@ add_executable(doodlebold_unit_tests
   unit/test_toolbox.cpp
   unit/test_brush_resources.cpp
   unit/test_brush_pack.cpp
+  unit/test_inflate.cpp
   unit/test_layer_stack.cpp
   unit/test_compositor.cpp
   unit/test_blend_ops.cpp
@@ -42,6 +43,7 @@ add_executable(doodlebold_unit_tests
   unit/test_plugin_host.cpp
   unit/test_plugin_loader.cpp
   unit/test_plugin_filters.cpp
+  unit/test_plugin_text_layers.cpp
   unit/test_ffmpeg.cpp
   unit/test_app_identity.cpp
   unit/test_layer_ops.cpp
@@ -73,6 +75,7 @@ add_executable(doodlebold_unit_tests
   unit/test_frame_layers.cpp
   unit/test_frame_store.cpp
   unit/test_animation_video.cpp
+  unit/test_sound_mix.cpp
   unit/test_animation_gif.cpp
   unit/test_image_formats.cpp
   unit/test_layer_commands.cpp
@@ -96,6 +99,10 @@ add_executable(doodlebold_unit_tests
 target_link_libraries(doodlebold_unit_tests PRIVATE doodlebold_core doodlebold_miniz GTest::gtest_main)
 # Qt's messages to stderr, not journald: StderrLogging.cpp says why.
 target_sources(doodlebold_unit_tests PRIVATE unit/StderrLogging.cpp)
+# The tests' settings in a folder of their own, not the installed program's: OwnSettings.cpp says why.
+target_sources(doodlebold_unit_tests PRIVATE unit/OwnSettings.cpp)
+# A picture reader outside the allow-list, to show which reads never offer it a file: ImageReaderSpy.h says why.
+target_sources(doodlebold_unit_tests PRIVATE unit/ImageReaderSpy.cpp unit/ImageReaderSpy.h)
 # The thread sanitizer can't see Qt's thread joins without it: TsanClockJoin.cpp says why.
 if(DOODLEBOLD_SANITIZE MATCHES "thread" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(doodlebold_unit_tests PRIVATE TsanClockJoin.cpp)
@@ -132,6 +139,20 @@ foreach(variant FILTERS HANG BAD_FILTERS LATER_SIZE)
   target_compile_definitions(test_plugin_filter_${folder} PRIVATE ${variant})
   list(APPEND test_plugin_targets test_plugin_filter_${folder})
 endforeach()
+# Text layers through the helper: tests/plugins/text_plugin.c.
+doodlebold_add_format_plugin(test_plugin_text_layers OUTPUT_DIRECTORY "${test_plugins}/text_layers" SOURCES plugins/text_plugin.c)
+target_compile_definitions(test_plugin_text_layers PRIVATE HEIGHT_SIZES)
+list(APPEND test_plugin_targets test_plugin_text_layers)
+# The same plugin built against a copy of the header as it was before runs said whether their size is the font's height
+# (plugins/header-before-size, kept as it was): its runs are shorter, and their sizes stay the em.
+doodlebold_add_format_plugin(test_plugin_old_text_layers OUTPUT_DIRECTORY "${test_plugins}/old_text_layers" SOURCES plugins/text_plugin.c)
+target_include_directories(test_plugin_old_text_layers BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/plugins/header-before-size)
+list(APPEND test_plugin_targets test_plugin_old_text_layers)
+# The layer dump plugin again, built against a copy of the interface's header as it was before text layers were added to it
+# (plugins/header-before-text, kept as it was): a plugin built then still reads and writes every layer field.
+doodlebold_add_format_plugin(test_plugin_old_layer_dump OUTPUT_DIRECTORY "${test_plugins}/old_layer_dump" SOURCES plugins/layer_dump.c)
+target_include_directories(test_plugin_old_layer_dump BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/plugins/header-before-text)
+list(APPEND test_plugin_targets test_plugin_old_layer_dump)
 # The examples as the program's plugins folder has them, each alone in a folder, so a test of one loads only it.
 foreach(example farbfeld sepia)
   doodlebold_add_format_plugin(test_plugin_example_${example} OUTPUT_DIRECTORY "${test_plugins}/example_${example}"
@@ -198,6 +219,10 @@ add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel
 target_link_libraries(doodlebold_ui_tests PRIVATE doodlebold_ui GTest::gtest $<$<PLATFORM_ID:Windows>:dbghelp>)
 doodlebold_set_warnings(doodlebold_ui_tests)
 target_compile_definitions(doodlebold_ui_tests PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+# The text-layer plugins and the helper, for the tests of text sizes through the helper, which need fonts (ui/test_text_layers.cpp).
+add_dependencies(doodlebold_ui_tests test_plugin_text_layers test_plugin_old_text_layers doodlebold-plugin-host)
+target_compile_definitions(doodlebold_ui_tests PRIVATE DOODLEBOLD_TEST_PLUGIN_DIR="${test_plugins}"
+                           DOODLEBOLD_PLUGIN_HOST="$<TARGET_FILE:doodlebold-plugin-host>")
 # The offscreen screens the UI tests run on, copied into the build folder: DOODLEBOLD_TEST_SCREEN names one (the tests' main),
 # and nothing then reads the source tree.
 set(ui_screens "${CMAKE_CURRENT_BINARY_DIR}/screens")

@@ -11,6 +11,8 @@
 #include <optional>
 #include <vector>
 
+class QImageReader;
+
 namespace doodlebold {
 
 struct BrushSettings;
@@ -100,6 +102,10 @@ public:
     // Larger imports are scaled down to this many pixels a side, so each picture the library keeps decoded holds at most 1 MiB; detail
     // past 1024 samples is lost on tips wider than that. It came with the starting point (8621d01).
     static constexpr int kMaxImportSide = 1024;
+    // The largest brush picture read, in pixels a side, checked against the size its file claims before anything is decoded (import,
+    // packs and the brushes folder at start): at most about 256 MiB to decode at 8 bits a channel (8192² × 4 bytes), where the largest
+    // canvas's side allowed 1 GiB, or 2 GiB at 16 bits, for a picture an import keeps at kMaxImportSide. Chosen on 2026-12-20.
+    static constexpr int kLargestPictureSide = 8192;
 
     // Left: only the user's own pictures, for tests that count what they added.
     enum class BuiltIns {
@@ -177,6 +183,20 @@ private:
 
 // Greyscale as the library stores it: luma, with any transparency laid over white first.
 QImage toGreyscale(const QImage& image);
+
+// How large a brush picture is kept: as its file holds it (the brushes folder, whose pictures an import made), or scaled down to
+// BrushResourceLibrary::kMaxImportSide (an import).
+enum class BrushPictureSize {
+    AsStored,
+    Imported
+};
+
+// A brush picture from `reader` (pointed at its file by io::openAllowedPicture), in colour. Null if it can't be read, or if the size its
+// file claims is past what a brush picture may be or past the decode budget, which is checked before anything is decoded.
+QImage readBrushPicture(QImageReader& reader, BrushPictureSize size);
+// A TGA brush picture, read by Doodlebold's own TGA reader alone (readTruecolourTga), within the same size limit and budget. Null for a
+// TGA that reader doesn't take, which is never handed to Qt's or KDE's TGA readers.
+QImage readBrushTga(const QByteArray& bytes, BrushPictureSize size);
 
 // The pictures that come with Doodlebold, read once from the program's resources.
 const std::vector<BrushResource>& builtInResources();

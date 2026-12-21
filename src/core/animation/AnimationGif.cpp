@@ -2,6 +2,7 @@
 
 #include "core/io/FileError.h"
 #include "core/io/FileLimits.h"
+#include "core/io/PictureFormats.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -119,9 +120,11 @@ QString concatList(const GifExportPlan& plan) {
 }
 
 // The concat list as FFmpeg's input. Its "option" lines are refused in the demuxer's safe mode, so it is off: the list is the
-// program's own, naming only the numbered files beside it.
+// program's own, naming only the numbered files beside it. No demuxer list: the pictures it names are read with the PNG ones,
+// which a list would have to name too.
 QStringList listInput(const QString& list) {
-    return {QStringLiteral("-f"), QStringLiteral("concat"), QStringLiteral("-safe"), QStringLiteral("0"), QStringLiteral("-i"), mediaUrl(list)};
+    return QStringList{QStringLiteral("-f"), QStringLiteral("concat"), QStringLiteral("-safe"), QStringLiteral("0")} +
+           inputArguments(mediaUrl(list));
 }
 
 QStringList paletteArguments(const QString& list, const QString& palette, bool transparent) {
@@ -134,7 +137,7 @@ QStringList gifArguments(const QString& list, const QString& palette, const GifE
                          const QString& output) {
     QStringList args = QStringList{QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y")} +
                        listInput(list);
-    args << QStringLiteral("-i") << mediaUrl(palette) << QStringLiteral("-lavfi")
+    args << inputArguments(mediaUrl(palette)) << QStringLiteral("-lavfi")
          << QStringLiteral("[0:v][1:v]paletteuse=dither=%1:alpha_threshold=%2")
                 .arg(settings.dither ? QStringLiteral("sierra2_4a") : QStringLiteral("none"))
                 .arg(kAlphaThreshold);
@@ -265,13 +268,21 @@ std::optional<GifBlocks> gifBlocks(const QByteArray& b) {
     return blocks;  // no trailer: the pictures found, as readers show a cut-short GIF
 }
 
+// Points `reader` at `device` with the allow-list's GIF reader, the only one asked about the bytes (io::openAllowedPicture says
+// why). False if they aren't a GIF.
+bool openAsGif(QImageReader& reader, QIODevice& device) {
+    return io::openAllowedPicture(reader, device) && reader.format() == kGifFormat;
+}
+
 // One picture's own pixels, its rectangle's worth: decoded by Qt from a GIF of only it. Its clear colour comes out clear.
 QImage decodedAlone(const GifBlocks& blocks, const GifBlockPicture& p, const QRect& area) {
     QByteArray one = blocks.head + p.control + p.image;
     one.append(kTrailerBlock);
     QBuffer buffer(&one);
     buffer.open(QIODevice::ReadOnly);
-    QImageReader reader(&buffer, kGifFormat);
+    QImageReader reader;
+    if (!openAsGif(reader, buffer))
+        return {};
     const QImage picture = reader.read();
     return picture.isNull() ? picture : picture.copy(area).convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
@@ -322,16 +333,16 @@ double GifInfo::seconds() const {
 }
 
 int gifPictureCount(const QString& path) {
-    QImageReader reader(path);
-    reader.setDecideFormatFromContent(true);
-    return reader.format() == kGifFormat ? std::max(0, reader.imageCount()) : 0;
+    QFile file(path);
+    QImageReader reader;
+    return file.open(QIODevice::ReadOnly) && openAsGif(reader, file) ? std::max(0, reader.imageCount()) : 0;
 }
 
 Result<GifInfo, QString> readGifInfo(const QString& path) {
     using R = Result<GifInfo, QString>;
-    QImageReader reader(path);
-    reader.setDecideFormatFromContent(true);
-    if (reader.format() != kGifFormat)
+    QFile file(path);
+    QImageReader reader;
+    if (!file.open(QIODevice::ReadOnly) || !openAsGif(reader, file))
         return R::failure(QCoreApplication::translate("AnimationGif", "It isn't a GIF."));
     GifInfo info;
     info.size = logicalScreen(path);
@@ -412,6 +423,7 @@ std::vector<GifFrame> gifFrames(const GifInfo& info, double fps) {
 
 struct GifPictureReader::Reading {
     std::optional<BrowserComposer> composer;
+    QFile file;  // before `qt`, which reads it, so that it outlives it
     QImageReader qt;
     int read = -1;  // the last picture read, kept in `last`
     QImage last;
@@ -424,8 +436,9 @@ GifPictureReader::GifPictureReader(const QString& path, const GifInfo& info) : m
         blocks = gifBlocks(bytes.readAll());
     if (blocks && static_cast<int>(blocks->pictures.size()) == info.pictureCount())
         m_reading->composer.emplace(std::move(*blocks), info.size);
-    m_reading->qt.setFileName(path);
-    m_reading->qt.setDecideFormatFromContent(true);
+    m_reading->file.setFileName(path);
+    if (m_reading->file.open(QIODevice::ReadOnly))
+        openAsGif(m_reading->qt, m_reading->file);  // not a GIF: the reader is left with no file, and reads no picture
 }
 
 GifPictureReader::~GifPictureReader() = default;

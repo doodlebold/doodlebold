@@ -5,6 +5,8 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QScopeGuard>
+#include <QSettings>
 #include <QStandardPaths>
 
 #include <gtest/gtest.h>
@@ -19,6 +21,10 @@ const QString kOtherInstall = QStringLiteral("/Doodlebold/Doodlebold");
 }
 
 TEST(AppIdentity, IsSeparateAndUsedEverywhere) {
+    // The program's format, which the unit tests replace (OwnSettings.cpp). Only the settings' place is read here.
+    const QSettings::Format testsFormat = QSettings::defaultFormat();
+    const auto restore = qScopeGuard([testsFormat] { QSettings::setDefaultFormat(testsFormat); });
+    QSettings::setDefaultFormat(QSettings::NativeFormat);
     EXPECT_STREQ(app_identity::kOrganization, "DoodleboldPaint");
     EXPECT_STREQ(app_identity::kApplication, "Doodlebold");
     EXPECT_STRNE(app_identity::kOrganization, "Doodlebold");
@@ -32,6 +38,12 @@ TEST(AppIdentity, IsSeparateAndUsedEverywhere) {
 #endif
     EXPECT_TRUE(QDir::fromNativeSeparators(AppOptions::settings().fileName()).endsWith(settingsAt))
         << AppOptions::settings().fileName().toStdString();
+}
+
+// A test that saves a setting must not leave it in the settings of the program installed on this machine.
+TEST(AppIdentity, TestsSaveToTheirOwnSettings) {
+    const QString settingsAt = QDir::fromNativeSeparators(app_identity::settings().fileName());
+    EXPECT_TRUE(settingsAt.startsWith(QDir::fromNativeSeparators(QDir::tempPath()))) << settingsAt.toStdString();
 }
 
 TEST(AppIdentity, ThePathsOfTheFilesFollowIt) {

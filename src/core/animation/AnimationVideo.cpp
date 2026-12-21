@@ -34,11 +34,13 @@ QString tr(const char* text) {
     return QCoreApplication::translate("AnimationVideo", text);
 }
 
+// 0 for a rate that isn't a finite number: ffprobe's text is the file's, and "nan" or "inf" read as numbers.
 double rateOf(const QString& fraction) {
     const QStringList parts = fraction.split(QLatin1Char('/'));
     const double num = parts.value(0).toDouble();
     const double den = parts.size() > 1 ? parts[1].toDouble() : 1.0;
-    return den > 0 ? num / den : 0.0;
+    const double rate = den > 0 ? num / den : 0.0;
+    return std::isfinite(rate) ? rate : 0.0;
 }
 
 QString number(double v) {
@@ -64,8 +66,9 @@ Result<VideoInfo, QString> probeVideo(const FfmpegTools& tools, const QString& f
     using R = Result<VideoInfo, QString>;
     const ProcessOutput out =
         runProcess(tools.ffprobe,
-                   {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-print_format"), QStringLiteral("json"),
-                    QStringLiteral("-show_streams"), QStringLiteral("-show_format"), mediaUrl(file)},
+                   QStringList{QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-print_format"), QStringLiteral("json"),
+                               QStringLiteral("-show_streams"), QStringLiteral("-show_format")} +
+                       inputArguments(mediaUrl(file), ffmpeg_input::kVideoFormats),
                    FfmpegLocator::kTimeoutMs * 2);
     if (!out.succeeded())
         return R::failure(tr("The file could not be read as a video."));
@@ -90,7 +93,7 @@ Result<VideoInfo, QString> probeVideo(const FfmpegTools& tools, const QString& f
         return R::failure(tr("The file has no video."));
     if (info.seconds <= 0.0)
         info.seconds = root.value(QStringLiteral("format")).toObject().value(QStringLiteral("duration")).toString().toDouble();
-    if (info.seconds <= 0.0)
+    if (!std::isfinite(info.seconds) || info.seconds <= 0.0)
         return R::failure(tr("The video's length could not be read."));
     return info;
 }
@@ -182,11 +185,8 @@ QStringList videoExtractArguments(const VideoReference& video, const QSize& box,
                         QStringLiteral("-progress"),
                         QStringLiteral("pipe:1")};
     args << spliceArguments(video);
-    args << QStringList{QStringLiteral("-i"),
-                        mediaUrl(video.path),
-                        QStringLiteral("-an"),
-                        QStringLiteral("-vf"),
-                        QStringLiteral("%1,%2").arg(rateFilter(video), scaleFilter(fit))};
+    args << inputArguments(mediaUrl(video.path), ffmpeg_input::kVideoFormats);
+    args << QStringList{QStringLiteral("-an"), QStringLiteral("-vf"), QStringLiteral("%1,%2").arg(rateFilter(video), scaleFilter(fit))};
     args << cacheQualityArguments(video);
     // A part writes the pictures it counts and no more. FFmpeg's rate filter rounds the part's length to a beat in its own way: one
     // picture more than the whole beats counted for many parts (14 for 1.13 s at 12 fps from 0.37 s; 11 for 0.9 s), and 13 or 14
@@ -298,10 +298,10 @@ bool writeCachedPictures(const FfmpegTools& tools, const VideoReference& video, 
                     << mediaUrl(QDir(folder).filePath(QStringLiteral("%1.%2").arg(scales[k]).arg(lossless ? QLatin1String("png") : QLatin1String("jpg"))));
         }
     }
-    QStringList args = {QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y"),
-                        QStringLiteral("-nostdin"),     QStringLiteral("-ss"), number(seconds),       QStringLiteral("-i"),
-                        mediaUrl(video.path),           QStringLiteral("-an"), QStringLiteral("-filter_complex"),
-                        graph.join(QLatin1Char(';'))};
+    QStringList args = {QStringLiteral("-hide_banner"), QStringLiteral("-v"),  QStringLiteral("error"), QStringLiteral("-y"),
+                        QStringLiteral("-nostdin"),     QStringLiteral("-ss"), number(seconds)};
+    args << inputArguments(mediaUrl(video.path), ffmpeg_input::kVideoFormats)
+         << QStringList{QStringLiteral("-an"), QStringLiteral("-filter_complex"), graph.join(QLatin1Char(';'))};
     return runProcess(tools.ffmpeg, args + outputs, kSampleTimeoutMs).succeeded();
 }
 
@@ -405,9 +405,9 @@ Result<QByteArray, QString> extractVideoSound(const FfmpegTools& tools, const Vi
     const QString wav = dir.filePath(QStringLiteral("sound.wav"));
     QStringList args = {QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y")};
     args << spliceArguments(video);
-    args << QStringList{QStringLiteral("-i"),  mediaUrl(video.path),  QStringLiteral("-vn"),        QStringLiteral("-ac"),
-                        QStringLiteral("2"),   QStringLiteral("-ar"), QStringLiteral("48000"),      QStringLiteral("-c:a"),
-                        QStringLiteral("pcm_s16le"), mediaUrl(wav)};
+    args << inputArguments(mediaUrl(video.path), ffmpeg_input::kVideoFormats);
+    args << QStringList{QStringLiteral("-vn"),   QStringLiteral("-ac"),  QStringLiteral("2"),         QStringLiteral("-ar"),
+                        QStringLiteral("48000"), QStringLiteral("-c:a"), QStringLiteral("pcm_s16le"), mediaUrl(wav)};
     const ProcessOutput out = runProcess(tools.ffmpeg, args, kExtractTimeoutMs);
     QFile f(wav);
     if (!out.succeeded() || !f.open(QIODevice::ReadOnly))
@@ -439,27 +439,50 @@ SoundPeaks peaksOf(const QByteArray& samples, int rate) {
     return out;
 }
 
-Result<SoundPeaks, QString> readSoundPeaks(const FfmpegTools& tools, const QByteArray& data, const QString& name) {
-    using R = Result<SoundPeaks, QString>;
-    constexpr int kRate = 8000;
-    QTemporaryDir dir;
-    const QString suffix = QFileInfo(name).suffix();
-    const QString in = dir.filePath(QStringLiteral("sound.") + (suffix.isEmpty() ? QStringLiteral("wav") : suffix));
-    const QString raw = dir.filePath(QStringLiteral("sound.raw"));
+Result<std::shared_ptr<const DecodedSound>, QString> DecodedSound::decode(const FfmpegTools& tools, const QByteArray& data,
+                                                                          double seconds) {
+    using R = Result<std::shared_ptr<const DecodedSound>, QString>;
+    std::shared_ptr<DecodedSound> sound(new DecodedSound);
+    sound->m_dir = std::make_unique<QTemporaryDir>();
+    const QString in = sound->m_dir->filePath(QStringLiteral("clip"));  // no suffix: FFmpeg finds the type among the sounds
+    const QString raw = sound->m_dir->filePath(QStringLiteral("clip.pcm"));
     QFile f(in);
-    if (!dir.isValid() || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size())
+    if (!sound->m_dir->isValid() || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size())
         return R::failure(tr("No temporary folder for the sound."));
     f.close();
-    const ProcessOutput out =
-        runProcess(tools.ffmpeg,
-                   {QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y"),
-                    QStringLiteral("-i"), mediaUrl(in), QStringLiteral("-vn"), QStringLiteral("-ac"), QStringLiteral("1"),
-                    QStringLiteral("-ar"), QString::number(kRate), QStringLiteral("-f"), QStringLiteral("s16le"), mediaUrl(raw)},
-                   kExtractTimeoutMs);
-    QFile samples(raw);
-    if (!out.succeeded() || !samples.open(QIODevice::ReadOnly))
+    const double length = std::isfinite(seconds) && seconds > 0.0 ? std::min(seconds, kLongestSeconds) : kLongestSeconds;
+    const ProcessOutput out = runProcess(
+        tools.ffmpeg,
+        QStringList{QStringLiteral("-hide_banner"), QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-y")} +
+            inputArguments(mediaUrl(in), ffmpeg_input::kSoundFormats) +
+            QStringList{QStringLiteral("-vn"), QStringLiteral("-t"), number(length), QStringLiteral("-ac"), QString::number(kChannels),
+                        QStringLiteral("-ar"), QString::number(kRate), QStringLiteral("-f"), QStringLiteral("s16le"), mediaUrl(raw)},
+        kExtractTimeoutMs);
+    QFile::remove(in);
+    sound->m_file = std::make_unique<QFile>(raw);
+    if (!out.succeeded() || !sound->m_file->open(QIODevice::ReadOnly))
         return R::failure(tr("The sound could not be read."));
-    return peaksOf(samples.readAll(), kRate);
+    const qint64 size = sound->m_file->size();
+    const uchar* bytes = size > 0 ? sound->m_file->map(0, size) : nullptr;
+    if (size > 0 && !bytes)
+        return R::failure(tr("The sound could not be read."));
+    sound->take(bytes, size);
+    return std::shared_ptr<const DecodedSound>(std::move(sound));
+}
+
+std::shared_ptr<const DecodedSound> DecodedSound::fromSamples(const QByteArray& samples) {
+    std::shared_ptr<DecodedSound> sound(new DecodedSound);
+    sound->m_held = samples;
+    sound->take(reinterpret_cast<const uchar*>(sound->m_held.constData()), sound->m_held.size());
+    return sound;
+}
+
+// Whole frames only: a stray byte or sample at the end is left out.
+void DecodedSound::take(const uchar* bytes, qint64 size) {
+    constexpr qint64 kFrameBytes = qint64(sizeof(qint16)) * kChannels;
+    const qint64 frames = bytes ? size / kFrameBytes : 0;
+    m_samples = std::span<const qint16>(reinterpret_cast<const qint16*>(bytes), std::size_t(frames * kChannels));
+    m_peaks = peaksOf(QByteArray::fromRawData(reinterpret_cast<const char*>(bytes), frames * kFrameBytes), kRate * kChannels);
 }
 
 FrameRate frameRateOf(double fps) {
@@ -514,9 +537,8 @@ AudioPlan soundClipsPlan(const std::vector<SoundClip>& clips, const std::vector<
         const double start = clip.startBeat / fps;
         if (!clip.data || clip.data->isEmpty() || clip.muted || start >= seconds)
             continue;
-        const QString suffix = QFileInfo(clip.name).suffix();
-        const QString path =
-            QDir(folder).filePath(QStringLiteral("clip%1.%2").arg(clip.id).arg(suffix.isEmpty() ? QStringLiteral("wav") : suffix));
+        // No suffix from the clip's name: FFmpeg finds the type among the sounds (ffmpeg_input::kSoundFormats).
+        const QString path = QDir(folder).filePath(QStringLiteral("clip%1").arg(clip.id));
         QFile f(path);
         if (!f.open(QIODevice::WriteOnly) || f.write(*clip.data) != clip.data->size())
             continue;

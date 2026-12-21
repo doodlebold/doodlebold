@@ -89,6 +89,23 @@ TEST(UpdateCheck, UnreadableReplyIsNone) {
     EXPECT_FALSE(update_check::parseLatestRelease(reply("v0.2.0", "http://github.com/doodlebold/DoodleBold/releases/tag/v0.2.0")));
 }
 
+// Only this repository's release pages on GitHub are opened, whatever the reply names.
+TEST(UpdateCheck, OnlyOurReleasePagesOpen) {
+    for (const char* page : {"https://github.com/doodlebold/DoodleBold/releases/tag/v0.2.0", "https://github.com/doodlebold/doodlebold/releases/tag/v0.2.0",
+                             "https://GitHub.com/doodlebold/doodlebold/releases", "https://github.com/doodlebold/doodlebold/releases/latest"})
+        EXPECT_TRUE(update_check::parseLatestRelease(reply("v0.2.0", page))) << page;
+    for (const char* page : {"https://example.com/doodlebold/DoodleBold/releases/tag/v0.2.0",
+                             "https://github.com.example.com/doodlebold/DoodleBold/releases/tag/v0.2.0",
+                             "https://github.com/someone/DoodleBold/releases/tag/v0.2.0", "https://github.com/doodlebold/DoodleBold",
+                             "https://github.com/doodlebold/DoodleBoldX/releases/tag/v0.2.0", "https://github.com/doodlebold/DoodleBold/releasesX",
+                             "https://github.com/doodlebold/DoodleBold/releases/../../someone/x", "https://github.com/doodlebold/DoodleBold/releases/%2e%2e/x",
+                             "https://user@github.com/doodlebold/DoodleBold/releases/tag/v0.2.0",
+                             "https://github.com:8443/doodlebold/DoodleBold/releases/tag/v0.2.0",
+                             "https://github.com/doodlebold/DoodleBold/releases/tag/v0.2.0?next=https://example.com",
+                             "https://github.com/doodlebold/DoodleBold/releases/tag/v0.2.0#x", "file:///doodlebold/DoodleBold/releases/tag/v0.2.0"})
+        EXPECT_FALSE(update_check::parseLatestRelease(reply("v0.2.0", page))) << page;
+}
+
 TEST(UpdateCheck, AsksGitHubForLatest) {
     const QUrl url = update_check::latestReleaseUrl();
     EXPECT_EQ(url.scheme(), QStringLiteral("https"));

@@ -1,5 +1,7 @@
 #include "core/brush/BrushPack.h"
 
+#include "PictureTestSupport.h"
+
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
@@ -11,6 +13,7 @@
 #include "miniz.h"
 
 using namespace doodlebold;
+using namespace doodlebold::testing;
 
 namespace {
 
@@ -170,4 +173,82 @@ TEST(BrushPack, WhatIsNotAPackSaysSo) {
     const QString empty = dir.filePath(QStringLiteral("empty"));
     QDir().mkpath(empty);
     EXPECT_EQ(readBrushPack(empty).error, QStringLiteral("There are no pictures in it."));
+}
+
+// A pack's .png that holds PostScript is read as PNG or refused, never handed by its content to Qt's PostScript reader (KDE's, where
+// installed), which runs Ghostscript on it.
+TEST(BrushPack, PackPngIsNeverPostScript) {
+    const ProgramReaders readers;
+    if (!ProgramReaders::readPostScript())
+        GTEST_SKIP() << "no PostScript reader or Ghostscript here";
+    QTemporaryDir packDir, libraryDir;
+    ASSERT_TRUE(QDir(packDir.path()).mkpath(QStringLiteral("shapes")));
+    ASSERT_TRUE(writeFile(packDir.filePath(QStringLiteral("shapes/square.png")), kPostScriptSquare));
+    const BrushPack pack = readBrushPack(packDir.path());
+    ASSERT_EQ(pack.folders.size(), 1u);
+    BrushResourceLibrary library(libraryDir.path(), BrushResourceLibrary::BuiltIns::Left);
+    const PackInstall installed = installBrushPack(library, pack, {PackUse::Shape});
+    EXPECT_EQ(installed.added, 0) << "the pack's .png was drawn by Ghostscript";
+}
+
+// The same on every machine: a pack's pictures are read only in the allowed formats (io::kAllowedPictureFormats). A PPM, which Qt reads
+// with no plugin, is refused under a .png name and left out under its own; a JPEG named .png is read by its content.
+TEST(BrushPack, PackReadsOnlyAllowedFormats) {
+    QTemporaryDir packDir, libraryDir;
+    ASSERT_TRUE(QDir(packDir.path()).mkpath(QStringLiteral("shapes")));
+    ASSERT_TRUE(writeFile(packDir.filePath(QStringLiteral("shapes/ppm.png")), ppmPicture()));
+    ASSERT_TRUE(writeFile(packDir.filePath(QStringLiteral("shapes/ppm.ppm")), ppmPicture()));
+    ASSERT_TRUE(writeFile(packDir.filePath(QStringLiteral("shapes/svg.png")), svgPicture()));
+    QImage grey(8, 8, QImage::Format_RGB32);
+    grey.fill(Qt::gray);
+    ASSERT_TRUE(grey.save(packDir.filePath(QStringLiteral("shapes/jpeg.png")), "JPEG"));
+    const BrushPack pack = readBrushPack(packDir.path());
+    ASSERT_EQ(pack.folders.size(), 1u);
+    EXPECT_EQ(pack.leftOut, QStringList{QStringLiteral("shapes/ppm.ppm")});
+    BrushResourceLibrary library(libraryDir.path(), BrushResourceLibrary::BuiltIns::Left);
+    const PackInstall installed = installBrushPack(library, pack, {PackUse::Shape});
+    EXPECT_EQ(installed.added, 1);
+    EXPECT_NE(library.form(QStringLiteral("jpeg")), nullptr);
+    EXPECT_EQ(installed.unreadable, (QStringList{QStringLiteral("shapes/ppm.png"), QStringLiteral("shapes/svg.png")}));
+}
+
+// A pack's pictures take the decode budget before they are decoded: a 2048² PNG of a few KB installs when it fits, and is unreadable
+// under a budget smaller than its decoded picture (16 MiB).
+TEST(BrushPack, PackPicturesTakeTheBudget) {
+    constexpr int kSide = 2048;
+    constexpr std::int64_t kBudgetBytes = std::int64_t(4) << 20;
+    QTemporaryDir packDir, libraryDir;
+    ASSERT_TRUE(QDir(packDir.path()).mkpath(QStringLiteral("shapes")));
+    QImage blank(kSide, kSide, QImage::Format_RGB32);
+    blank.fill(Qt::white);
+    ASSERT_TRUE(blank.save(packDir.filePath(QStringLiteral("shapes/blank.png"))));
+    const BrushPack pack = readBrushPack(packDir.path());
+    BrushResourceLibrary library(libraryDir.path(), BrushResourceLibrary::BuiltIns::Left);
+    EXPECT_EQ(installBrushPack(library, pack, {PackUse::Shape}).added, 1);
+    const DecodeBudgetOf budget(kBudgetBytes);
+    const PackInstall refused = installBrushPack(library, pack, {PackUse::Shape});
+    EXPECT_EQ(refused.added, 0);
+    EXPECT_EQ(refused.unreadable, QStringList{QStringLiteral("shapes/blank.png")});
+}
+
+// A pack's pictures are read up to kLargestPictureSide a side, checked on the size their file claims before they are decoded. One pixel
+// more either way is refused, though it would decode.
+TEST(BrushPack, PackPicturesUpTo8192ASide) {
+    constexpr int kLargest = BrushResourceLibrary::kLargestPictureSide;
+    static_assert(kLargest == 8192);
+    constexpr int kThin = 8;  // the other side, so each file is small and the installed picture keeps a row after scaling
+    QTemporaryDir packDir, libraryDir;
+    ASSERT_TRUE(QDir(packDir.path()).mkpath(QStringLiteral("shapes")));
+    ASSERT_TRUE(saveBlankPng(packDir.filePath(QStringLiteral("shapes/wide.png")), QSize(kLargest, kThin)));
+    ASSERT_TRUE(saveBlankPng(packDir.filePath(QStringLiteral("shapes/tall.png")), QSize(kThin, kLargest)));
+    ASSERT_TRUE(saveBlankPng(packDir.filePath(QStringLiteral("shapes/too wide.png")), QSize(kLargest + 1, kThin)));
+    ASSERT_TRUE(saveBlankPng(packDir.filePath(QStringLiteral("shapes/too tall.png")), QSize(kThin, kLargest + 1)));
+    const BrushPack pack = readBrushPack(packDir.path());
+    ASSERT_EQ(pack.folders.size(), 1u);
+    BrushResourceLibrary library(libraryDir.path(), BrushResourceLibrary::BuiltIns::Left);
+    const PackInstall installed = installBrushPack(library, pack, {PackUse::Shape});
+    EXPECT_EQ(installed.added, 2);
+    EXPECT_NE(library.form(QStringLiteral("wide")), nullptr);
+    EXPECT_NE(library.form(QStringLiteral("tall")), nullptr);
+    EXPECT_EQ(installed.unreadable, (QStringList{QStringLiteral("shapes/too tall.png"), QStringLiteral("shapes/too wide.png")}));
 }

@@ -1,9 +1,13 @@
 #include "core/brush/BrushResources.h"
 #include "core/brush/BrushSettings.h"
+#include "core/io/ImageFormat.h"
 #include "core/tools/ToolBox.h"
+
+#include "PictureTestSupport.h"
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QPainter>
 #include <QTemporaryDir>
@@ -14,6 +18,7 @@
 #include <cstdlib>
 
 using namespace doodlebold;
+using namespace doodlebold::testing;
 
 namespace {
 
@@ -366,4 +371,119 @@ TEST(BrushResources, ToolsFollowARenamedPicture) {
     EXPECT_EQ(tools.settings().texture, QStringLiteral("Grain"));
     EXPECT_EQ(tools.renameResource(true, QStringLiteral("Nobody"), QStringLiteral("X")), 0);
     EXPECT_EQ(changed, 2);
+}
+
+// Brush pictures are read only in the allowed formats (io::kAllowedPictureFormats), whether imported or found in the brushes folder at
+// start: a PPM, which Qt reads with no plugin, is refused under a .png name; a JPEG named .png is read by its content.
+TEST(BrushResources, ReadsOnlyAllowedFormats) {
+    QTemporaryDir dir;
+    const QString brushes = dir.filePath(QStringLiteral("brushes"));
+    BrushResourceLibrary lib(brushes, BrushResourceLibrary::BuiltIns::Left);
+    const QString ppm = dir.filePath(QStringLiteral("ppm.png"));
+    ASSERT_TRUE(writeFile(ppm, ppmPicture()));
+    const auto refused = lib.importImage(ResourceKind::BlotMap, ppm);
+    ASSERT_FALSE(refused.ok());
+    EXPECT_EQ(refused.error(), ResourceError::Unreadable);
+    const QString jpeg = dir.filePath(QStringLiteral("jpeg.png"));
+    ASSERT_TRUE(grey().save(jpeg, "JPEG"));
+    EXPECT_TRUE(lib.importImage(ResourceKind::BlotMap, jpeg).ok());
+
+    const QString folder = QDir(brushes).filePath(resourceFolder(ResourceKind::BlotMap));
+    ASSERT_TRUE(writeFile(QDir(folder).filePath(QStringLiteral("placed.png")), ppmPicture()));
+    lib.reload();
+    EXPECT_EQ(namesOf(lib.ofKind(ResourceKind::BlotMap)), QStringList{QStringLiteral("jpeg")});
+}
+
+// A TGA brush picture is read by Doodlebold's own TGA reader alone: a truecolour one imports and loads from the brushes folder as the
+// same picture saved as PNG does, and a colour-mapped or greyscale one is refused, never handed to Qt's or KDE's TGA readers.
+TEST(BrushResources, TgaOnlyByOwnReader) {
+    QTemporaryDir dir;
+    const QString brushes = dir.filePath(QStringLiteral("brushes"));
+    BrushResourceLibrary lib(brushes, BrushResourceLibrary::BuiltIns::Left);
+    const QImage picture = grey();
+    const QString png = dir.filePath(QStringLiteral("aspng.png"));
+    ASSERT_TRUE(picture.save(png));
+    const QString tga = dir.filePath(QStringLiteral("astga.tga"));
+    {
+        QFile file(tga);
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        ASSERT_TRUE(writeTga(picture, file));
+    }
+    ASSERT_TRUE(lib.importImage(ResourceKind::BlotMap, png).ok());
+    ASSERT_TRUE(lib.importImage(ResourceKind::BlotMap, tga).ok());
+    for (const QString& name : {QStringLiteral("mapped.tga"), QStringLiteral("grey.tga")}) {
+        const QString path = dir.filePath(name);
+        ASSERT_TRUE(writeFile(path, name.startsWith(QLatin1String("mapped")) ? colourMappedTga() : greyscaleTga()));
+        const auto refused = lib.importImage(ResourceKind::BlotMap, path);
+        ASSERT_FALSE(refused.ok()) << qPrintable(name);
+        EXPECT_EQ(refused.error(), ResourceError::Unreadable);
+    }
+    const QString folder = QDir(brushes).filePath(resourceFolder(ResourceKind::BlotMap));
+    ASSERT_TRUE(writeFile(QDir(folder).filePath(QStringLiteral("placed.tga")), colourMappedTga()));
+    lib.reload();
+    EXPECT_EQ(namesOf(lib.ofKind(ResourceKind::BlotMap)), (QStringList{QStringLiteral("aspng"), QStringLiteral("astga")}));
+    const auto* fromPng = lib.lookup(ResourceKind::BlotMap, QStringLiteral("aspng"));
+    const auto* fromTga = lib.lookup(ResourceKind::BlotMap, QStringLiteral("astga"));
+    ASSERT_NE(fromPng, nullptr);
+    ASSERT_NE(fromTga, nullptr);
+    EXPECT_EQ(fromTga->image, fromPng->image);
+}
+
+// A brush picture takes the decode budget before it is decoded, imported or found in the brushes folder at start: a 2048² PNG of a few
+// KB is read when it fits, and refused under a budget smaller than its decoded picture (16 MiB).
+TEST(BrushResources, BrushPicturesTakeTheBudget) {
+    constexpr int kSide = 2048;
+    constexpr std::int64_t kBudgetBytes = std::int64_t(4) << 20;
+    QTemporaryDir dir;
+    const QString brushes = dir.filePath(QStringLiteral("brushes"));
+    BrushResourceLibrary lib(brushes, BrushResourceLibrary::BuiltIns::Left);
+    QImage blank(kSide, kSide, QImage::Format_RGB32);
+    blank.fill(Qt::white);
+    const QString path = dir.filePath(QStringLiteral("blank.png"));
+    ASSERT_TRUE(blank.save(path));
+    const QString placed = QDir(QDir(brushes).filePath(resourceFolder(ResourceKind::Texture))).filePath(QStringLiteral("placed.png"));
+    ASSERT_TRUE(QDir().mkpath(QFileInfo(placed).path()));
+    ASSERT_TRUE(blank.save(placed));
+    lib.reload();
+    EXPECT_EQ(namesOf(lib.ofKind(ResourceKind::Texture)), QStringList{QStringLiteral("placed")});
+    EXPECT_TRUE(lib.importImage(ResourceKind::BlotMap, path).ok());
+
+    const DecodeBudgetOf budget(kBudgetBytes);
+    const auto refused = lib.importImage(ResourceKind::Shape, path);
+    ASSERT_FALSE(refused.ok());
+    EXPECT_EQ(refused.error(), ResourceError::Unreadable);
+    lib.reload();
+    EXPECT_TRUE(lib.ofKind(ResourceKind::Texture).empty()) << "the brushes folder's picture is refused too";
+}
+
+// Brush pictures are read up to kLargestPictureSide a side, checked on the size their file claims before they are decoded: imported, and
+// found in the brushes folder at start. One pixel more either way is refused, though it would decode.
+TEST(BrushResources, PicturesUpTo8192ASide) {
+    constexpr int kLargest = BrushResourceLibrary::kLargestPictureSide;
+    static_assert(kLargest == 8192);
+    constexpr int kThin = 8;  // the other side, so each file is small and the imported picture keeps a row after scaling
+    QTemporaryDir dir;
+    const QString brushes = dir.filePath(QStringLiteral("brushes"));
+    BrushResourceLibrary lib(brushes, BrushResourceLibrary::BuiltIns::Left);
+    const QString folder = QDir(brushes).filePath(resourceFolder(ResourceKind::Texture));
+    ASSERT_TRUE(QDir().mkpath(folder));
+    const std::vector<std::pair<QString, QSize>> pictures = {
+        {QStringLiteral("wide"), QSize(kLargest, kThin)},
+        {QStringLiteral("tall"), QSize(kThin, kLargest)},
+        {QStringLiteral("too wide"), QSize(kLargest + 1, kThin)},
+        {QStringLiteral("too tall"), QSize(kThin, kLargest + 1)},
+    };
+    for (const auto& [name, size] : pictures) {
+        SCOPED_TRACE(name.toStdString());
+        const QString path = dir.filePath(name + QStringLiteral(".png"));
+        ASSERT_TRUE(saveBlankPng(path, size));
+        ASSERT_TRUE(saveBlankPng(QDir(folder).filePath(name + QStringLiteral(".png")), size));
+        const auto imported = lib.importImage(ResourceKind::BlotMap, path);
+        const bool fits = size.width() <= kLargest && size.height() <= kLargest;
+        EXPECT_EQ(imported.ok(), fits);
+        if (!fits)
+            EXPECT_EQ(imported.error(), ResourceError::Unreadable);
+    }
+    lib.reload();
+    EXPECT_EQ(namesOf(lib.ofKind(ResourceKind::Texture)), (QStringList{QStringLiteral("tall"), QStringLiteral("wide")}));
 }

@@ -6,6 +6,7 @@
 #include "core/io/ModelledTileCodec.h"
 #include "core/io/SplitTileCodec.h"
 #include "core/io/ByteIO.h"
+#include "core/io/Inflate.h"
 #include "core/io/ReplacingFile.h"
 #include "core/raster/TileSum.h"
 #include "core/timelapse/TimelapseFile.h"
@@ -290,7 +291,7 @@ std::optional<TextStyle> styleFromJson(const QJsonObject& o) {
     s.bold = o.value(QLatin1String("bold")).toBool();
     s.italic = o.value(QLatin1String("italic")).toBool();
     s.colour = colour;
-    if (!(s.sizePx > 0.0 && s.sizePx <= 10000.0))
+    if (!(s.sizePx > 0.0 && s.sizePx <= kMostTextSizePx))
         return std::nullopt;
     return s;
 }
@@ -1247,10 +1248,12 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed) {
     const std::uint32_t claimed = (std::uint32_t(z[0]) << 24) | (std::uint32_t(z[1]) << 16) | (std::uint32_t(z[2]) << 8) | z[3];
     if (claimed > kMaxManifest)
         return R::failure(corrupt(QStringLiteral("(manifest size)")));
-    const QByteArray json = qUncompress(compressed);
+    const std::optional<QByteArray> json = io::unpackQCompressed(z, std::size_t(compressed.size()), kMaxManifest);
+    if (!json)
+        return R::failure(corrupt(QStringLiteral("(manifest)")));
     QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
-    if (json.isEmpty() || err.error != QJsonParseError::NoError || !doc.isObject())
+    const QJsonDocument doc = QJsonDocument::fromJson(*json, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
         return R::failure(corrupt(QStringLiteral("(manifest)")));
     const QJsonObject root = doc.object();
 

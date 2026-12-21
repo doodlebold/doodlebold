@@ -3,6 +3,7 @@
 #include "core/io/ByteIO.h"
 #include "core/io/ImageConvert.h"
 #include "core/io/JpegCodec.h"
+#include "core/io/PictureFormats.h"
 
 #include <QImageReader>
 #include <QImageWriter>
@@ -46,9 +47,37 @@ private:
     int m_was;
 };
 
+constexpr int kBitsPerByte = 8;
+
+// A picture past the decode budget: the budget is what this process may use, so it couldn't open anyway.
+FileError overBudget() {
+    return {FileError::Kind::TooLarge, {}};
+}
+
 QImage scaledToFit(const QImage& picture) {
     const QSize fitted = fittedToCanvasLimit(picture.size());
     return fitted == picture.size() ? picture : picture.scaled(fitted, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+}
+
+// What scaledToFit's copy takes, in bytes: none when the picture fits already.
+std::int64_t scaledCopyBytes(const QImage& picture) {
+    const QSize fitted = fittedToCanvasLimit(picture.size());
+    return fitted == picture.size() ? 0 : std::int64_t(fitted.width()) * fitted.height() * (picture.depth() / kBitsPerByte);
+}
+
+// The document for a picture read whole, its layer within `budget`.
+FileResult<LoadedDocument> documentOf(const QImage& picture, file_limits::DecodeBudget& budget) {
+    std::optional<DocumentContent> content = io::contentFromPicture(picture, budget);
+    if (!content)
+        return FileResult<LoadedDocument>::failure(overBudget());
+    return LoadedDocument{std::move(*content), {}};
+}
+
+// The document for a picture read to be scaled down: its scaled copy and layer within `budget`.
+FileResult<LoadedDocument> scaledDocumentOf(const QImage& picture, file_limits::DecodeBudget& budget) {
+    if (!budget.take(scaledCopyBytes(picture)))
+        return FileResult<LoadedDocument>::failure(overBudget());
+    return documentOf(scaledToFit(picture), budget);
 }
 
 FileError readerError(const QImageReader& reader) {
@@ -60,12 +89,10 @@ FileError readerError(const QImageReader& reader) {
     }
 }
 
-// Truecolour TGA (uncompressed or run-length encoded, 24 or 32 bits, any origin) read here: Qt's TGA plugin refuses files
-// without the TGA 2.0 footer. A null image means "not a file this reader handles": the caller falls
-// back to Qt. `tooLarge` is set to the picture's size when it is beyond `largestSide`. `truncated` is set when the header is a
-// truecolour TGA's but the pixels it promises aren't all there: such a file is refused, not handed to Qt, whose TGA plugin
-// since 6.11 opens it with the missing pixels made up.
-QImage readTruecolourTga(const QByteArray& data, QSize* tooLarge, bool* truncated, int largestSide = kMaxCanvasSide) {
+}
+
+QImage readTruecolourTga(const QByteArray& data, file_limits::DecodeBudget& budget, QSize* tooLarge, bool* truncated, bool* spent,
+                         int largestSide) {
     io::ByteReader r(data, io::ByteOrder::Little);
     const int idLength = r.u8(), colourMapType = r.u8(), imageType = r.u8();
     r.skip(5);
@@ -90,7 +117,12 @@ QImage readTruecolourTga(const QByteArray& data, QSize* tooLarge, bool* truncate
         *truncated = true;
         return {};
     }
-    QImage out(width, height, alpha ? QImage::Format_RGBA8888 : QImage::Format_RGB888);
+    const QImage::Format format = alpha ? QImage::Format_RGBA8888 : QImage::Format_RGB888;
+    if (!budget.take(std::int64_t(pixels) * (QImage::toPixelFormat(format).bitsPerPixel() / kBitsPerByte))) {
+        *spent = true;
+        return {};
+    }
+    QImage out(width, height, format);
     if (out.isNull())
         return {};
     // Taken once: QImage::scanLine() detaches, a call for every pixel.
@@ -147,45 +179,50 @@ QImage readTruecolourTga(const QByteArray& data, QSize* tooLarge, bool* truncate
     return out;
 }
 
-}
-
 bool ImageFormat::recognizes(QIODevice& device) const {
-    return !QImageReader(&device).format().isEmpty();
+    QImageReader reader;
+    return io::openAllowedPicture(reader, device);
 }
 
 FileResult<LoadedDocument> ImageFormat::read(QIODevice& device) const {
     using R = FileResult<LoadedDocument>;
     raiseAllocationLimit();
+    file_limits::DecodeBudget budget;
     if (m_spec.encoder == Encoder::Tga) {
         QSize tooLarge;
-        bool truncated = false;
-        const QImage tga = readTruecolourTga(device.readAll(), &tooLarge, &truncated);
+        bool truncated = false, spent = false;
+        const QImage tga = readTruecolourTga(device.readAll(), budget, &tooLarge, &truncated, &spent);
         if (tooLarge.isValid())
             return R::failure(FileError::canvasTooLarge(tooLarge, true));
         if (truncated)
             return R::failure({FileError::Kind::Truncated, QStringLiteral("TGA pixels")});
+        if (spent)
+            return R::failure(overBudget());
         if (!tga.isNull())
-            return LoadedDocument{io::contentFromPicture(tga), {}};
+            return documentOf(tga, budget);
         if (!device.reset())
             return R::failure({FileError::Kind::CannotOpen, device.errorString()});
     }
-    // TGA has no magic number, so Qt only accepts it when told what to expect; a file that is not TGA after all falls back to
-    // Qt's own detection.
-    QImageReader reader(&device, m_spec.encoder == Encoder::Tga ? QByteArray("tga") : QByteArray());
+    // TGA has no magic number, so it is read as TGA only when its name says so, and only by the reader above: one that reader doesn't
+    // take is never handed to Qt's or KDE's TGA readers. Any file is read as the allowed format its content shows, whatever its name.
+    QImageReader reader;
+    if (!io::openAllowedPicture(reader, device))
+        return R::failure({FileError::Kind::UnknownFormat, {}});
     reader.setAutoTransform(true);  // camera pictures carry their orientation as metadata
+    // The size the file claims is checked before anything is decoded: a small file can claim a huge picture.
     const QSize announced = reader.size();
-    if (announced.isValid() && beyondCanvasLimit(announced))
+    if (!announced.isValid())
+        return R::failure(readerError(reader));
+    if (beyondCanvasLimit(announced))
         return R::failure(FileError::canvasTooLarge(announced, true));
-    QImage picture = reader.read();
-    if (picture.isNull() && m_spec.encoder == Encoder::Tga && device.reset()) {
-        QImageReader generic(&device);
-        picture = generic.read();
-    }
+    if (!budget.take(io::decodedPictureBytes(announced, reader)))
+        return R::failure(overBudget());
+    const QImage picture = reader.read();
     if (picture.isNull())
         return R::failure(readerError(reader));
     if (beyondCanvasLimit(picture.size()))
         return R::failure(FileError::canvasTooLarge(picture.size(), true));
-    return LoadedDocument{io::contentFromPicture(picture), {}};
+    return documentOf(picture, budget);
 }
 
 FileResult<LoadedDocument> ImageFormat::readScaledToFit(QIODevice& device) const {
@@ -196,32 +233,41 @@ FileResult<LoadedDocument> ImageFormat::readScaledToFit(QIODevice& device) const
         return R::failure(
             {FileError::Kind::TooLarge, QStringLiteral("(%1 × %2 pixels, too large to scale down)").arg(size.width()).arg(size.height())});
     };
+    file_limits::DecodeBudget budget;
     if (m_spec.encoder == Encoder::Tga) {
         QSize tooLarge;
-        bool truncated = false;
-        const QImage tga = readTruecolourTga(device.readAll(), &tooLarge, &truncated, 65535);
+        bool truncated = false, spent = false;
+        const QImage tga = readTruecolourTga(device.readAll(), budget, &tooLarge, &truncated, &spent, 65535);
         if (truncated)
             return R::failure({FileError::Kind::Truncated, QStringLiteral("TGA pixels")});
+        if (spent)
+            return R::failure(overBudget());
         if (!tga.isNull() && std::int64_t(tga.width()) * tga.height() > kLargestScaledSourcePixels)
             return tooLargeToScale(tga.size());
         if (!tga.isNull())
-            return LoadedDocument{io::contentFromPicture(scaledToFit(tga)), {}};
+            return scaledDocumentOf(tga, budget);
         if (!device.reset())
             return R::failure({FileError::Kind::CannotOpen, device.errorString()});
     }
-    QImageReader reader(&device, m_spec.encoder == Encoder::Tga ? QByteArray("tga") : QByteArray());
+    QImageReader reader;
+    if (!io::openAllowedPicture(reader, device))
+        return R::failure({FileError::Kind::UnknownFormat, {}});
     reader.setAutoTransform(true);
     const QSize announced = reader.size();
-    if (announced.isValid()) {
-        // Before the camera's turn: the scaled size is the stored one's, and the turn swaps it with the picture.
-        if (std::int64_t(announced.width()) * announced.height() > kLargestScaledSourcePixels)
-            return tooLargeToScale(announced);
-        reader.setScaledSize(fittedToCanvasLimit(announced));
-    }
+    if (!announced.isValid())
+        return R::failure(readerError(reader));
+    // Before the camera's turn: the scaled size is the stored one's, and the turn swaps it with the picture.
+    if (std::int64_t(announced.width()) * announced.height() > kLargestScaledSourcePixels)
+        return tooLargeToScale(announced);
+    // At the smaller size where the reader decodes so (JPEG); the rest are decoded whole and then scaled.
+    const QSize fitted = fittedToCanvasLimit(announced);
+    if (!budget.take(io::decodedPictureBytes(reader.supportsOption(QImageIOHandler::ScaledSize) ? fitted : announced, reader)))
+        return R::failure(overBudget());
+    reader.setScaledSize(fitted);
     const QImage picture = reader.read();
     if (picture.isNull())
         return R::failure(readerError(reader));
-    return LoadedDocument{io::contentFromPicture(scaledToFit(picture)), {}};
+    return scaledDocumentOf(picture, budget);
 }
 
 bool writeTga(const QImage& picture, QIODevice& device) {
@@ -381,14 +427,12 @@ std::vector<std::unique_ptr<DocumentFormat>> builtInImageFormats() {
          F{.quality = true}});
     add({QStringLiteral("bmp"), tr("Bitmap image"), {QStringLiteral("bmp")}, {}, ImageFormat::Encoder::Bmp, F{.alpha = true}});
     add({QStringLiteral("tga"), tr("TARGA image"), {QStringLiteral("tga")}, {}, ImageFormat::Encoder::Tga, F{.alpha = true}});
-    // The writable picture formats are psd, psb, bmp, jpg, png and tga. Everything else Qt can decode, WebP included, opens
-    // read-only.
+    // The writable picture formats are psd, psb, bmp, jpg, png and tga. The other allowed one (io::kAllowedPictureFormats: GIF,
+    // where Qt reads it) opens read-only.
     QStringList others;
-    for (const QByteArray& f : QImageReader::supportedImageFormats()) {
-        const QString ext = QString::fromLatin1(f).toLower();
+    for (const QString& ext : io::allowedPictureSuffixes())
         if (!claimed.contains(ext) && !others.contains(ext))
             others << ext;
-    }
     if (!others.isEmpty())
         add({kOtherPicturesId, tr("Other pictures"), others, {}, ImageFormat::Encoder::Qt, F{}});
     return out;

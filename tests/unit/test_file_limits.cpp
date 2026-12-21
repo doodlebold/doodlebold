@@ -1,4 +1,5 @@
 #include "core/document/Document.h"
+#include "core/io/ByteIO.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
 #include "core/io/FileLimits.h"
@@ -12,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <string>
 #include <vector>
 
 using namespace doodlebold;
@@ -211,6 +213,29 @@ template <Paint paint> int manyWideLayers(const doodlebold_read_host* host) {
     return DOODLEBOLD_OK;
 }
 
+// A plugin's reader that adds one text layer of 2,000 characters: 4,000 bytes held as text.
+int longText(const doodlebold_read_host* host) {
+    constexpr std::size_t kCharacters = 2000;
+    const std::uint8_t white[4] = {255, 255, 255, 255};
+    host->set_canvas(host->context, 10, 10, 0.0, white);
+    const std::string text(kCharacters, 'a');
+    doodlebold_text_run run{};
+    run.struct_size = sizeof run;
+    run.text = text.c_str();
+    run.size_px = 10.0;
+    doodlebold_text t{};
+    t.struct_size = sizeof t;
+    t.run_count = 1;
+    t.runs = &run;
+    doodlebold_layer layer{};
+    layer.struct_size = sizeof(doodlebold_layer);
+    layer.kind = DOODLEBOLD_LAYER_TEXT;
+    layer.parent = -1;
+    layer.opacity = 100;
+    layer.visible = 1;
+    return host->add_text_layer(host->context, &layer, &t) < 0 ? DOODLEBOLD_ERROR_CORRUPT : DOODLEBOLD_OK;
+}
+
 PluginFormat pluginReadingWith(int (*read)(const doodlebold_read_host*)) {
     doodlebold_format f{};
     f.struct_size = sizeof(doodlebold_format);
@@ -218,7 +243,7 @@ PluginFormat pluginReadingWith(int (*read)(const doodlebold_read_host*)) {
     f.name = "Limits test";
     f.extensions = "limitstest";
     f.read = read;
-    return PluginFormat(nullptr, f, {QStringLiteral("limitstest")});
+    return PluginFormat::fromFunctionsForTests(f);
 }
 
 }
@@ -259,6 +284,16 @@ TEST(FileLimits, PluginPixelsAreBudgeted) {
 }
 
 // Checked before the layer's tiles are decoded: a file's lengths say what its pictures will take.
+// A text layer's text counts too (and, with fonts, its drawn pixels): past the budget, the read fails as for pixels.
+TEST(FileLimits, PluginTextIsBudgeted) {
+    const PluginFormat plugin = pluginReadingWith(longText);
+    EXPECT_TRUE(readBack(plugin, "anything").ok()) << "within the machine's budget";
+    const BudgetOf small(kLessThanATile);
+    const auto r = readBack(plugin, "anything");
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
+}
+
 TEST(FileLimits, DoodlePixelsAreBudgeted) {
     const QByteArray file = written(DoodleFormat(), painted());
     EXPECT_TRUE(readBack(DoodleFormat(), file).ok());
@@ -376,4 +411,39 @@ TEST(FileLimits, TgaHeaderLieIsRefused) {
     f.write(tga);
     f.close();
     EXPECT_FALSE(io::loadFile(path).ok());
+}
+
+// A PSD without layers is read from its merged image, which takes the budget for its planes, its picture and its layer as layers do:
+// a small flat file of a large picture is refused when they don't fit.
+TEST(FileLimits, PsdMergedImageTakesBudget) {
+    constexpr int kSide = 4096;
+    constexpr int kColourChannels = 3;
+    constexpr int kRgbMode = 3;
+    constexpr int kBitsPerChannel = 8;
+    constexpr int kRleCompression = 1;
+    // Far less than the picture takes decoded: 4096² × 3 planes is 48 MiB before its picture and layer are made.
+    constexpr std::int64_t kBudgetBytes = std::int64_t{16} << 20;
+    const QByteArray zeros(kSide, '\0');
+    const QByteArray row = psd::packBitsRow(reinterpret_cast<const std::uint8_t*>(zeros.constData()), kSide);
+    io::ByteWriter out(io::ByteOrder::Big);
+    out.bytes("8BPS", 4);
+    out.u16(1);
+    out.zeros(6);
+    out.u16(kColourChannels);
+    out.u32(kSide);
+    out.u32(kSide);
+    out.u16(kBitsPerChannel);
+    out.u16(kRgbMode);
+    out.u32(0);  // colour mode data, image resources, layer section: none
+    out.u32(0);
+    out.u32(0);
+    out.u16(kRleCompression);
+    for (int i = 0; i < kColourChannels * kSide; ++i)
+        out.u16(std::uint32_t(row.size()));
+    for (int i = 0; i < kColourChannels * kSide; ++i)
+        out.bytes(row);
+    const BudgetOf budget(kBudgetBytes);
+    const auto loaded = readBack(PsdFormat(), out.data());
+    ASSERT_FALSE(loaded.ok()) << "a flat PSD of a large picture opened past a 16 MiB decode budget";
+    EXPECT_EQ(loaded.error().kind, FileError::Kind::TooLarge);
 }

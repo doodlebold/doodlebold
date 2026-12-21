@@ -3,6 +3,7 @@
 #include "core/document/Document.h"
 #include "core/timelapse/TimelapseExport.h"
 #include "core/util/AppIdentity.h"
+#include "ui/Components.h"
 #include "ui/timelapse/RecordingPill.h"
 
 #include <QApplication>
@@ -123,6 +124,7 @@ QString TimelapseController::askExportPath(const QString& suggested) {
 
 bool TimelapseController::confirmDelete(const QString& name, int steps) {
     QMessageBox box(QMessageBox::Warning, tr("Delete the Recording"), deleteQuestion(name, steps), QMessageBox::NoButton, m_parent);
+    box.setTextFormat(Qt::PlainText);  // the canvas's name may be its file's, and isn't markup
     QAbstractButton* del = box.addButton(tr("Delete the Recording"), QMessageBox::DestructiveRole);
     box.addButton(QMessageBox::Cancel);
     box.setDefaultButton(QMessageBox::Cancel);
@@ -133,6 +135,7 @@ bool TimelapseController::confirmDelete(const QString& name, int steps) {
 
 bool TimelapseController::confirmRestart(const QString& name, int steps) {
     QMessageBox box(QMessageBox::Warning, tr("Restart the Recording"), restartQuestion(name, steps), QMessageBox::NoButton, m_parent);
+    box.setTextFormat(Qt::PlainText);  // the canvas's name may be its file's, and isn't markup
     QAbstractButton* restart = box.addButton(tr("Restart the Recording"), QMessageBox::DestructiveRole);
     box.addButton(QMessageBox::Cancel);
     box.setDefaultButton(QMessageBox::Cancel);
@@ -142,7 +145,7 @@ bool TimelapseController::confirmRestart(const QString& name, int steps) {
 }
 
 void TimelapseController::showError(const QString& title, const QString& text) {
-    QMessageBox::warning(m_parent, title, text);
+    components::plainMessage(m_parent, QMessageBox::Warning, title, text);
 }
 
 void TimelapseController::startRecording(Document* doc) {

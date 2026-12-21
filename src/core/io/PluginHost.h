@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/io/FileLimits.h"
 #include "core/util/Result.h"
 
 #include <doodlebold/format_plugin.h>
@@ -80,8 +81,9 @@ public:
 
     Result<Description, QString> describe();
     bool recognizes(std::uint32_t format, const QByteArray& head);
-    // The plugin's read() and write(), its calls back to `host` made here, as if it ran in this process.
-    int read(std::uint32_t format, const doodlebold_read_host* host);
+    // The plugin's read() and write(), its calls back to `host` made here, as if it ran in this process. A read's layers are held,
+    // while they arrive, to `budget`, the one the read's document is built within: a layer past it fails the read as too large.
+    int read(std::uint32_t format, const doodlebold_read_host* host, file_limits::DecodeBudget& budget);
     int write(std::uint32_t format, const doodlebold_write_host* host);
     // The plugin's filter `filter` over one rectangle: `out` gets its width × height new pixels. Returns DOODLEBOLD_OK, or the
     // plugin's error or kStopped with `why` saying what went wrong.
@@ -116,7 +118,7 @@ private:
     // Why the helper is gone once a message to it couldn't be sent. One that failed as it started has said why before it ended,
     // and that is still waiting to be read.
     QString whyItEnded();
-    int relayRead(const doodlebold_read_host* host);
+    int relayRead(const doodlebold_read_host* host, file_limits::DecodeBudget& budget);
     int relayWrite(const doodlebold_write_host* host);
     int relayFilter(const FilterCall& call, std::vector<std::uint16_t>& out, QString& why);
     int stopped(void* context, void (*setError)(void*, const char*), const QString& why);

@@ -3,6 +3,7 @@
 #include "core/animation/AnimationOps.h"
 #include "core/animation/FrameReadAhead.h"
 #include "core/document/Document.h"
+#include "ui/Components.h"
 #include "ui/FrameProgress.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/SoundPlayback.h"
@@ -91,7 +92,11 @@ template <typename T> void AnimationController::report(const T& result) {
 }
 
 AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools, QWidget* dialogParent, QObject* parent)
-    : QObject(parent), m_panel(panel), m_tools(std::move(tools)), m_parent(dialogParent), m_sound(std::make_unique<SoundPlayback>()) {
+    : QObject(parent),
+      m_panel(panel),
+      m_tools(std::move(tools)),
+      m_parent(dialogParent),
+      m_sound(std::make_unique<SoundPlayback>([this](const SoundClip& clip) { return decodedSound(clip); })) {
     m_playTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_playTimer, &QTimer::timeout, this, &AnimationController::playTick);
     m_prepareTimer.setSingleShot(true);
@@ -449,6 +454,7 @@ void AnimationController::togglePlay() {
     m_beat = m_playStartBeat;
     m_playClock.start();
     m_playTimer.start(std::max(1, static_cast<int>(1000.0 / (a.fps * a.view.speed) / 2)));
+    retryWithFfmpeg();
     const std::vector<SoundClip> heard = heardSounds(a);
     m_sound->play(heard, gainsOf(a, heard), a.fps, m_playStartBeat, a.view.speed);
     m_panel->setPlaying(true);
@@ -526,28 +532,49 @@ void AnimationController::playTo(int beat) {
 }
 
 const SoundPeaks* AnimationController::soundPeaks(const SoundClip& clip) {
+    const std::shared_ptr<const DecodedSound> sound = decodedSound(clip);
+    return sound && !sound->peaks().peaks.empty() ? &sound->peaks() : nullptr;
+}
+
+// Decoded once per clip's bytes, on a thread, by the external FFmpeg where it is set up (never asked for here: without it a clip
+// has no waveform and plays silently); the waveform and playback share it.
+std::shared_ptr<const DecodedSound> AnimationController::decodedSound(const SoundClip& clip) {
     if (!clip.data)
         return nullptr;
-    if (const auto it = m_peaks.find(clip.data); it != m_peaks.end())
-        return it->second && !it->second->peaks.empty() ? it->second.get() : nullptr;
+    if (const auto it = m_sounds.find(clip.data); it != m_sounds.end())
+        return it->second;
     const auto tools = m_tools(false);
-    m_peaks[clip.data] = nullptr;  // asked: measured once, on a thread
-    if (!tools)
+    m_sounds[clip.data] = nullptr;  // asked: decoded once, on a thread
+    if (!tools) {
+        m_withoutFfmpeg.insert(clip.data);
         return nullptr;
+    }
     ++m_measuring;
-    m_measurers.emplace_back([this, data = clip.data, name = clip.name, t = *tools] {
-        auto read = readSoundPeaks(t, *data, name);
-        auto peaks = std::make_shared<const SoundPeaks>(read ? read.value() : SoundPeaks{});
+    m_measurers.emplace_back([this, data = clip.data, seconds = clip.seconds, t = *tools] {
+        auto decoded = DecodedSound::decode(t, *data, seconds);
+        std::shared_ptr<const DecodedSound> sound = decoded ? std::move(decoded).value() : nullptr;
         QMetaObject::invokeMethod(
             this,
-            [this, data, peaks] {
-                m_peaks[data] = peaks;
+            [this, data, sound] {
+                m_sounds[data] = sound;
                 --m_measuring;
+                if (sound)
+                    m_sound->soundsReady();
                 m_panel->strip()->update();
             },
             Qt::QueuedConnection);
     });
     return nullptr;
+}
+
+// Clips asked for while FFmpeg wasn't set up are decoded once it is (found without asking: set up in Options, or for another
+// task since), from the next Play; looking for it at every paint of the waveforms would be too often.
+void AnimationController::retryWithFfmpeg() {
+    if (m_withoutFfmpeg.empty() || !m_tools(false))
+        return;
+    for (const auto& data : m_withoutFfmpeg)
+        m_sounds.erase(data);
+    m_withoutFfmpeg.clear();
 }
 
 void AnimationController::waitForPeaks() {
@@ -563,7 +590,8 @@ void AnimationController::forget(Document* doc) {
         m_sound->stop();
         m_sound->prepare({});
     }
-    std::erase_if(m_peaks, [](const auto& measured) { return measured.first.use_count() == 1; });
+    std::erase_if(m_withoutFfmpeg, [](const auto& data) { return data.use_count() <= 2; });  // here and in m_sounds only
+    std::erase_if(m_sounds, [](const auto& decoded) { return decoded.first.use_count() == 1; });
 }
 
 // A file from before a video's pictures were frames (0.1.4 and earlier), as it first becomes the current canvas: its video's
@@ -1101,7 +1129,7 @@ QString AnimationController::askExportPath(const QString& suggested) {
 }
 
 void AnimationController::showError(const QString& title, const QString& text) {
-    QMessageBox::warning(m_parent, title, text);
+    components::plainMessage(m_parent, QMessageBox::Warning, title, text);
 }
 
 }

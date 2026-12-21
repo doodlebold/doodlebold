@@ -61,3 +61,18 @@ TEST(TextContent, RemoveAndRestyle) {
     EXPECT_TRUE(t.isEmpty());
     EXPECT_TRUE(t.emptyStyle.bold) << "typing continues in the removed text's style";
 }
+
+// Appending builds what inserting at the end does: empty texts skipped, equal styles joined, the empty style the first run's.
+TEST(TextContent, AppendIsInsertAtTheEnd) {
+    const std::vector<std::pair<QString, TextStyle>> pieces{{QStringLiteral(""), style(10)},        {QStringLiteral("Hello"), style(20)},
+                                                            {QStringLiteral(" Ink"), style(20)},    {QStringLiteral(""), style(30)},
+                                                            {QStringLiteral("!"), style(40, true)}, {QStringLiteral("?"), style(20)}};
+    TextContent inserted, appended;
+    for (const auto& [text, s] : pieces) {
+        inserted.insert(inserted.length(), text, s);
+        appended.append(text, s);
+    }
+    EXPECT_TRUE(appended == inserted);
+    EXPECT_EQ(appended.runs.size(), 3u);
+    EXPECT_TRUE(appended.emptyStyle == style(20));
+}

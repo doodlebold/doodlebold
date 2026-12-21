@@ -1,5 +1,8 @@
 #include "core/brush/BrushPack.h"
 
+#include "core/io/PictureFormats.h"
+
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -34,8 +37,8 @@ QString tr(const char* text) {
 bool isPicture(const QString& path) {
     static const QSet<QString> suffixes = [] {
         QSet<QString> out;
-        for (const QByteArray& format : QImageReader::supportedImageFormats())
-            out.insert(QString::fromLatin1(format).toLower());
+        for (const QString& suffix : io::allowedPictureSuffixes())
+            out.insert(suffix);
         return out;
     }();
     return suffixes.contains(QFileInfo(path).suffix().toLower());
@@ -114,13 +117,28 @@ struct Zip {
 };
 
 QImage readPicture(const BrushPack& pack, Zip* zip, const QString& file) {
-    QImage image = zip ? QImage::fromData(zip->read(file)) : QImage(QDir(pack.source).filePath(file));
-    if (image.isNull() || image.size().isEmpty())
+    QBuffer packed;
+    QFile loose;
+    QIODevice* device = &loose;
+    if (zip) {
+        packed.setData(zip->read(file));
+        device = &packed;
+    } else {
+        loose.setFileName(QDir(pack.source).filePath(file));
+    }
+    if (!device->open(QIODevice::ReadOnly))
         return {};
-    const int most = BrushResourceLibrary::kMaxImportSide;
-    if (image.width() > most || image.height() > most)
-        image = image.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    return toGreyscale(image);
+    if (io::namesTga(QFileInfo(file).suffix())) {
+        if (const QImage tga = readBrushTga(device->readAll(), BrushPictureSize::Imported); !tga.isNull())
+            return toGreyscale(tga);
+        if (!device->reset())
+            return {};
+    }
+    QImageReader reader;
+    if (!io::openAllowedPicture(reader, *device))
+        return {};
+    const QImage image = readBrushPicture(reader, BrushPictureSize::Imported);
+    return image.isNull() ? QImage() : toGreyscale(image);
 }
 
 std::vector<ResourceKind> kindsOf(PackUse use) {

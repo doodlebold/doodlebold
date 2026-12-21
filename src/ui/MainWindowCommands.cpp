@@ -198,7 +198,7 @@ bool MainWindow::isEnabled(Enable e) const {
 
 void MainWindow::noteClipboard() {
     const QMimeData* outside = QGuiApplication::clipboard()->mimeData();
-    m_clipboardHasImage = outside && outside->hasImage();
+    m_clipboardHasImage = outside && clipboard::offersPicture(*outside, clipboard::systemPictureHere());
     m_clipboardHasMask = maskCopiedLast();
 }
 

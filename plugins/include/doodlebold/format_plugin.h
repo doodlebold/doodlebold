@@ -16,8 +16,8 @@
  * - The program may call read(), write() and apply() from any thread, and from several threads at once, so they must not keep
  *   state between calls.
  * - Every struct starts with its own size, `struct_size`, so that a later version can add fields at the end. Whoever fills
- *   a struct sets it to sizeof() the struct as they compiled it. In the arrays of filters and of settings the program steps
- *   from one element to the next by the first element's struct_size, so every element of an array has the same.
+ *   a struct sets it to sizeof() the struct as they compiled it. In the arrays of filters, of settings and of text runs the
+ *   program steps from one element to the next by the first element's struct_size, so every element of an array has the same.
  * - A plugin runs in a process of its own, never inside Doodlebold, and only once the user has allowed that very file. It
  *   gets a file's bytes in read() and gives everything back through these functions. It may not open files, use the network,
  *   or start programs or threads: Windows refuses (an AppContainer), and on Linux the process ends at the attempt (seccomp).
@@ -59,7 +59,8 @@ enum {
 /* doodlebold_layer.kind */
 enum {
     DOODLEBOLD_LAYER_PIXELS = 0,
-    DOODLEBOLD_LAYER_FOLDER = 1
+    DOODLEBOLD_LAYER_FOLDER = 1,
+    DOODLEBOLD_LAYER_TEXT = 2   /* reading only, and only through add_text_layer(); add_layer() refuses it */
 };
 
 /* doodlebold_format.flags: what the format keeps, so the program can warn before a save that loses something. */
@@ -72,7 +73,7 @@ enum {
 /* One layer or folder. */
 typedef struct doodlebold_layer {
     uint32_t struct_size;
-    int32_t kind;           /* DOODLEBOLD_LAYER_PIXELS or DOODLEBOLD_LAYER_FOLDER */
+    int32_t kind;           /* DOODLEBOLD_LAYER_PIXELS, DOODLEBOLD_LAYER_FOLDER, or for add_text_layer() DOODLEBOLD_LAYER_TEXT */
     int32_t parent;         /* the folder it is in: the number add_layer() gave that folder, or the folder's index in
                                doodlebold_write_host.layers; -1 for the top level */
     const char* name;       /* NULL or "": the program names it */
@@ -82,7 +83,7 @@ typedef struct doodlebold_layer {
     int32_t clipping;       /* 1: clipped to the layer below */
 
     /* The pixels, a rectangle on the canvas; it may reach past the canvas, and what lies outside is cut off. A folder has
-     * none: width and height 0. */
+     * none: width and height 0. Nor does a text layer: its pixels are drawn from its text, and these fields aren't read. */
     int32_t x, y, width, height;
     const uint16_t* pixels; /* reading: width * height pixels; writing: NULL, fetch them with get_pixels() */
     size_t stride;
@@ -96,6 +97,57 @@ typedef struct doodlebold_layer {
     size_t mask_stride;
 } doodlebold_layer;
 
+/* The most a text layer may hold, for add_text_layer(); text past one is refused. The text limits are generous because the
+ * programs whose files plugins read may show no limit of their own (SAI2 shows none), and a real file must never be refused:
+ * - Text bytes: all of a layer's runs together, in UTF-8. 4 MiB holds a million characters even if each takes four bytes (an
+ *   emoji): several novels, far past the hundreds of thousands of characters a picture's text could reach.
+ * - Runs: a style change per run. 65,536 lets every 64 bytes of the most text change style, far more than any lettering does.
+ * - Font bytes: a family name's, longer than any installed.
+ * - Size: the largest text size in pixels a .doodle file holds.
+ * - Origin: the farthest a text's origin may be from the canvas's top-left corner either way, in pixels: four times the largest
+ *   canvas side. */
+#define DOODLEBOLD_MOST_TEXT_RUNS 65536u
+#define DOODLEBOLD_MOST_TEXT_BYTES 4194304u
+#define DOODLEBOLD_MOST_FONT_BYTES 256u
+#define DOODLEBOLD_MOST_TEXT_SIZE 10000.0
+#define DOODLEBOLD_MOST_TEXT_ORIGIN 65536.0
+
+/* A stretch of a text layer's text in one style. */
+typedef struct doodlebold_text_run {
+    uint32_t struct_size;
+    const char* text;      /* UTF-8, valid; may hold '\n', which starts a new line (no other wrapping); "" is skipped */
+    const char* font;      /* the font family, such as "Cascadia Code"; NULL or "": the system's own. One that isn't installed
+                              falls back as in Doodlebold's own text layers. */
+    double size_px;        /* the font's size in canvas pixels, its em (or its whole height: size_is_height): more than 0, at
+                              most DOODLEBOLD_MOST_TEXT_SIZE */
+    int32_t bold;          /* 0 or 1 */
+    int32_t italic;        /* 0 or 1 */
+    uint8_t colour[3];     /* RGB 0 to 255; text is opaque, so fade it with the layer's opacity */
+
+    /* Added later in version 1: a run built before it has a struct_size that stops short of it, and counts as 0; a program built
+     * before it reads size_px as the em.
+     * 1: size_px is the font's whole height, its ascent and descent together, as some programs give a text's size. Doodlebold
+     * turns it into the em with the metrics of the font it draws with, which a plugin can't read, and keeps that as the layer's
+     * size, so the layer is like any other afterwards. Its lines then lie size_px apart, or a pixel or two closer where the font
+     * is drawn only at whole-pixel sizes.
+     * 0: size_px is the em.
+     * It is 64 bits wide so that it starts past the end of a run as plugins built before it compiled one: a 32-bit field would sit
+     * in that run's padding, where they may have left anything, and its struct_size couldn't tell. */
+    int64_t size_is_height;
+} doodlebold_text_run;
+
+/* A text layer's text, as Doodlebold keeps it: styled runs from an origin, drawn without wrapping. Runs one after another of
+ * the same style become one. */
+typedef struct doodlebold_text {
+    uint32_t struct_size;
+    double origin_x, origin_y;  /* canvas pixels: the top-left of the first line (vertical: the top-right of the first column);
+                                   within DOODLEBOLD_MOST_TEXT_ORIGIN of 0 */
+    int32_t vertical;           /* 1: lines are columns, from right to left */
+    int32_t fit_to_pixel_grid;  /* 1: glyph outlines are fitted to whole pixels */
+    uint32_t run_count;         /* 0 to DOODLEBOLD_MOST_TEXT_RUNS; 0: an empty text layer */
+    const doodlebold_text_run* runs;
+} doodlebold_text;
+
 /* What the program gives read(). Every function takes `context` as its first argument. */
 typedef struct doodlebold_read_host {
     uint32_t struct_size;
@@ -103,8 +155,8 @@ typedef struct doodlebold_read_host {
     const uint8_t* data; /* the whole file */
     size_t size;
 
-    /* Call first, once. `background` is RGBA 0 to 255; alpha 0 means a transparent canvas. ppi: pixels per inch, 0 for the
-     * program's default. Returns 0 if the size is refused (too large or not positive): return DOODLEBOLD_ERROR_TOO_LARGE. */
+    /* Call first, once. `background` is RGBA 0 to 255; alpha 0 means a transparent canvas. ppi: pixels per inch, 1 to 100000;
+     * 0 (or any other value) for the program's default. Returns 0 if the size is refused (too large or not positive): return DOODLEBOLD_ERROR_TOO_LARGE. */
     int (*set_canvas)(void* context, int32_t width, int32_t height, double ppi, const uint8_t background[4]);
     /* Adds a layer on top of the others in its folder, copying everything, so `layer` and its pixels can be freed after.
      * Returns the layer's number (0, 1, 2 …), used as `parent` by layers inside a folder, or -1 if refused (a bad parent,
@@ -114,6 +166,19 @@ typedef struct doodlebold_read_host {
     void (*note)(void* context, const char* text);
     /* What exactly went wrong, shown with the error read() returns. */
     void (*set_error)(void* context, const char* text);
+
+    /* Added later in version 1: a program built before it gives a struct_size that stops short of it, and takes no text
+     * layers. Use it only when
+     *     host->struct_size >= offsetof(doodlebold_read_host, add_text_layer) + sizeof host->add_text_layer
+     *     && host->add_text_layer != NULL
+     * and otherwise add the layer some other way, such as empty pixels with a note.
+     * Adds an editable text layer as add_layer() adds a layer, copying everything: `layer->kind` is DOODLEBOLD_LAYER_TEXT; its
+     * name (NULL or "": the program names it), parent, blend mode, opacity, visibility, clipping and mask are read as any
+     * layer's, and its pixels are drawn from `text`. Returns the layer's number, or -1 if refused: a bad parent or kind, text
+     * past the limits above or not UTF-8, a size or origin that isn't a finite number within them, or text that would draw
+     * over a larger area than the largest canvas. A text layer is only read: write() is given it as DOODLEBOLD_LAYER_PIXELS,
+     * its drawn pixels. */
+    int32_t (*add_text_layer)(void* context, const doodlebold_layer* layer, const doodlebold_text* text);
 } doodlebold_read_host;
 
 /* What the program gives write(). Every function takes `context` as its first argument. */
@@ -124,7 +189,8 @@ typedef struct doodlebold_write_host {
     double ppi;
     uint8_t background[4];           /* RGBA; alpha 0: a transparent canvas */
     uint32_t layer_count;
-    const doodlebold_layer* layers;  /* bottom to top, each folder before the layers inside it */
+    const doodlebold_layer* layers;  /* bottom to top, each folder before the layers inside it; a text layer comes as
+                                        DOODLEBOLD_LAYER_PIXELS, its drawn pixels, never as DOODLEBOLD_LAYER_TEXT */
 
     /* Fill `out` with a layer's pixels (its width * height) or its mask (mask_width * mask_height). Return 1, or 0 on failure. */
     int (*get_pixels)(void* context, uint32_t layer, uint16_t* out, size_t stride);

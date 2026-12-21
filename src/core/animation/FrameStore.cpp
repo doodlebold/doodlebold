@@ -3,6 +3,7 @@
 #include "core/animation/FrameTileCodec.h"
 #include "core/raster/TileSum.h"
 #include "core/document/UndoTileCodec.h"
+#include "core/io/Inflate.h"
 #include "core/io/JpegCodec.h"
 #include "core/layers/Compositor.h"
 #include "core/io/RunFolder.h"
@@ -796,11 +797,13 @@ QImage FramePreview::image() const {
         return {};
     if (jpeg)
         return QImage::fromData(data.data(), int(data.size()), "JPEG").convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-    const QByteArray pixels = qUncompress(data.data(), qsizetype(data.size()));
     QImage out(size, QImage::Format_RGBA8888_Premultiplied);
-    if (out.isNull() || pixels.size() != out.sizeInBytes())
+    if (out.isNull())
         return {};
-    std::memcpy(out.bits(), pixels.constData(), std::size_t(pixels.size()));
+    const std::optional<QByteArray> pixels = io::unpackQCompressed(data.data(), data.size(), std::size_t(out.sizeInBytes()));
+    if (!pixels || pixels->size() != out.sizeInBytes())
+        return {};
+    std::memcpy(out.bits(), pixels->constData(), std::size_t(pixels->size()));
     return out;
 }
 

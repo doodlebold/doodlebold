@@ -15,12 +15,14 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QFile>
 #include <QGuiApplication>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QStandardPaths>
@@ -274,6 +276,33 @@ TEST_F(SelectionMenuTest, ForeignPasteIsCentred) {
     trigger("edit.paste");
     EXPECT_EQ(doc()->layers().layerCount(), layers + 1);
     EXPECT_EQ(content(), QRect((2000 - 30) / 2, (1500 - 20) / 2, 30, 20));
+}
+
+// Another program's picture as bytes (as X11 and Wayland give it) pastes when they are an allowed format, whatever type names them,
+// and doesn't when they are another format under an allowed type.
+TEST_F(SelectionMenuTest, ForeignBytesPasteIfAllowed) {
+    QImage picture(30, 20, QImage::Format_RGB32);
+    picture.fill(QColor(0, 0, 255));
+    QByteArray jpeg;
+    QBuffer buffer(&jpeg);
+    buffer.open(QIODevice::WriteOnly);
+    ASSERT_TRUE(picture.save(&buffer, "jpeg"));
+    auto* allowed = new QMimeData;
+    allowed->setData(QStringLiteral("image/png"), jpeg);
+    QGuiApplication::clipboard()->setMimeData(allowed);
+    EXPECT_TRUE(action("edit.paste")->isEnabled());
+    const int layers = doc()->layers().layerCount();
+    trigger("edit.paste");
+    EXPECT_EQ(doc()->layers().layerCount(), layers + 1);
+    EXPECT_EQ(content(), QRect((2000 - 30) / 2, (1500 - 20) / 2, 30, 20));
+
+    // A 2 × 2 grey PPM, which Qt reads with no plugin, under image/png: offered, but refused once read.
+    constexpr int kPpmPixelBytes = 2 * 2 * 3;
+    auto* other = new QMimeData;
+    other->setData(QStringLiteral("image/png"), QByteArray("P6\n2 2\n255\n") + QByteArray(kPpmPixelBytes, '\x40'));
+    QGuiApplication::clipboard()->setMimeData(other);
+    trigger("edit.paste");
+    EXPECT_EQ(doc()->layers().layerCount(), layers + 1);
 }
 
 TEST_F(SelectionMenuTest, TransformStartsInMarquee) {

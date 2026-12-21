@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <optional>
 #include <tuple>
 
@@ -511,4 +512,104 @@ TEST(PluginLoader, MaskGoesOutAsItsCanvas) {
     const LayerNode& back = loaded.content.state.layers.root().children[1].children[0];
     ASSERT_TRUE(back.mask);
     EXPECT_EQ(*back.mask, base.mask->onCanvas());
+}
+
+// A plugin built against the header as it was before text layers (plugins/header-before-text) still reads and writes every layer
+// field, of every layer: text added nothing to the layer struct, so its layer array steps as it did.
+TEST(PluginLoader, OldHeaderPluginRoundTrips) {
+    auto registry = builtInRegistry();
+    const auto report = io::loadFormatPlugins(*registry, {testPluginFolder("old_layer_dump")}, allowAll);
+    ASSERT_EQ(report.loaded, QStringList{QStringLiteral("Layer dump")});
+    const DocumentContent content = layeredContent();
+    QTemporaryDir dir;
+    const LoadedDocument loaded = roundTrip(*registry, content, dir.filePath(QStringLiteral("layers.layerdump")));
+    const auto& a = content.state.layers.root().children;
+    const auto& b = loaded.content.state.layers.root().children;
+    ASSERT_EQ(a.size(), b.size());
+    for (std::size_t i = 0; i < a.size(); ++i)
+        expectSameNode(a[i], b[i], false);
+}
+
+// Through the helper, a text layer reaches a writing plugin as a pixel layer, and comes back as one.
+TEST(PluginLoader, TextLayerSavesAsPixelLayer) {
+    auto registry = builtInRegistry();
+    io::loadFormatPlugins(*registry, {testPluginFolder("layer_dump")}, allowAll);
+    DocumentContent content = layeredContent();
+    LayerStack& s = content.state.layers;
+    TextContent words;
+    words.insert(0, QStringLiteral("words"), TextStyle{});
+    LayerNode text = s.makeText(QStringLiteral("Words"), words);
+    text.props.opacity = 70;
+    s.insert(std::move(text), kNoLayer, -1);
+    QTemporaryDir dir;
+    const LoadedDocument loaded = roundTrip(*registry, content, dir.filePath(QStringLiteral("text.layerdump")));
+    ASSERT_EQ(loaded.content.state.layers.root().children.size(), s.root().children.size());
+    const LayerNode& back = loaded.content.state.layers.root().children.back();
+    EXPECT_EQ(back.props.kind, LayerKind::Raster);
+    EXPECT_FALSE(back.text);
+    EXPECT_EQ(back.props.name, QStringLiteral("Words"));
+    EXPECT_EQ(back.props.opacity, 70);
+}
+
+namespace {
+
+// A .layerdump file (tests/plugins/layer_dump.c) of one fully transparent layer over all of a `side` × `side` canvas of `ppi`: its
+// plane is side² × 8 bytes as it crosses from the helper, though its layer keeps no tiles.
+QByteArray transparentLayerDump(std::int32_t side, double ppi = 0.0) {
+    QByteArray b("LAYRDUMP");
+    const auto putI32 = [&b](std::int32_t v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); };
+    putI32(side), putI32(side);
+    b.append(reinterpret_cast<const char*>(&ppi), sizeof ppi);
+    b.append(4, char(-1));  // a white background
+    putI32(1);
+    const std::int32_t numbers[16] = {DOODLEBOLD_LAYER_PIXELS, -1, 100, 1, 0, 0, 0, side, side, 0, 0, 0, 0, 0, 0, 0};
+    for (const std::int32_t n : numbers)
+        putI32(n);
+    putI32(0), putI32(0);  // no name, no blend key
+    b.append(QByteArray(qsizetype(side) * side * 4 * qsizetype(sizeof(std::uint16_t)), '\0'));
+    return b;
+}
+
+}
+
+// The pixels a helper sends are held to the read's decode budget before the program makes room for them: a helper may say a layer
+// is any size. A transparent layer keeps no tiles, so only the plane itself counts against the budget here.
+TEST(PluginLoader, PlaneTakesBudgetFirst) {
+    constexpr std::int32_t kSide = 1024;                  // an 8 MiB plane
+    constexpr std::int64_t kSmallBudget = std::int64_t{1} << 20;  // 1 MiB
+    auto registry = builtInRegistry();
+    io::loadFormatPlugins(*registry, {testPluginFolder("layer_dump")}, allowAll);
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("clear.layerdump"));
+    writeAll(path, transparentLayerDump(kSide));
+    EXPECT_TRUE(io::loadFile(path, *registry).ok()) << "within the machine's budget";
+
+    struct BudgetOf {
+        explicit BudgetOf(std::int64_t bytes) { file_limits::decodeBudgetOverride() = bytes; }
+        ~BudgetOf() { file_limits::decodeBudgetOverride() = 0; }
+    } small(kSmallBudget);
+    const auto loaded = io::loadFile(path, *registry);
+    ASSERT_FALSE(loaded.ok());
+    EXPECT_EQ(loaded.error().kind, FileError::Kind::TooLarge);
+    EXPECT_TRUE(loaded.error().describe().contains(QStringLiteral("(layer 1)"))) << qPrintable(loaded.error().describe());
+}
+
+// A resolution a .doodle file couldn't hold, which a plugin sets, leaves the program's default: the picture can be saved and opened
+// again.
+TEST(PluginLoader, OddResolutionIsDefault) {
+    constexpr std::int32_t kSide = 8;
+    auto registry = builtInRegistry();
+    io::loadFormatPlugins(*registry, {testPluginFolder("layer_dump")}, allowAll);
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("ppi.layerdump"));
+    const auto resolutionOf = [&](double ppi) {
+        writeAll(path, transparentLayerDump(kSide, ppi));
+        const auto loaded = io::loadFile(path, *registry);
+        EXPECT_TRUE(loaded.ok()) << ppi;
+        return loaded.ok() ? loaded.value().content.resolution : 0.0;
+    };
+    for (const double odd : {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN(), 1e300, 100000.5, 0.5, 0.0, -300.0})
+        EXPECT_EQ(resolutionOf(odd), kDefaultResolution) << odd;
+    for (const double fine : {1.0, 300.0, 100000.0})
+        EXPECT_EQ(resolutionOf(fine), fine);
 }

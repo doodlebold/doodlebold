@@ -1,6 +1,7 @@
 #include "ui/ResourcesPage.h"
 
 #include "core/brush/BrushPack.h"
+#include "core/io/PictureFormats.h"
 #include "core/tools/ToolBox.h"
 #include "ui/PackImportDialog.h"
 #include "ui/Components.h"
@@ -16,7 +17,6 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
-#include <QImageReader>
 #include <QInputDialog>
 #include <QLabel>
 #include <QListWidget>
@@ -52,7 +52,7 @@ QStringList droppedImages(const QMimeData* mime) {
     if (!mime || !mime->hasUrls())
         return out;
     for (const QUrl& url : mime->urls())
-        if (url.isLocalFile() && !QImageReader::imageFormat(url.toLocalFile()).isEmpty())
+        if (url.isLocalFile() && io::isAllowedPictureFile(url.toLocalFile()))
             out << url.toLocalFile();
     return out;
 }
@@ -117,6 +117,7 @@ ResourcesPage::ResourcesPage(BrushResourceLibrary* library, ToolBox* tools, QWid
 
     m_message = new QLabel;
     m_message->setObjectName(QStringLiteral("resourceMessage"));
+    m_message->setTextFormat(Qt::PlainText);  // it names pictures by their files' names, which aren't markup
     m_message->setWordWrap(true);
     m_message->hide();
     body->addWidget(m_message);
@@ -299,8 +300,8 @@ void ResourcesPage::importPack(const QString& path) {
 
 QStringList ResourcesPage::askFiles() {
     QStringList patterns;
-    for (const QByteArray& format : QImageReader::supportedImageFormats())
-        patterns << QStringLiteral("*.") + QString::fromLatin1(format);
+    for (const QString& suffix : io::allowedPictureSuffixes())
+        patterns << QStringLiteral("*.") + suffix;
     return QFileDialog::getOpenFileNames(this, tr("Add %1").arg(kindLabel(kind())), QString(),
                                          tr("Images (%1)").arg(patterns.join(QLatin1Char(' '))));
 }
@@ -313,7 +314,10 @@ bool ResourcesPage::askRemove(const QString& name, const QStringList& tools) {
                (isForm(kind()) ? tr("Removing it puts them back to their default form.")
                                : tr("Removing it puts them back to their default texture.")) +
                QStringLiteral("\n\n") + text;
-    return QMessageBox::question(this, tr("Remove Picture"), text, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+    QMessageBox box(QMessageBox::Question, tr("Remove Picture"), text, QMessageBox::Yes | QMessageBox::No, this);
+    box.setDefaultButton(QMessageBox::No);
+    box.setTextFormat(Qt::PlainText);  // the picture's name is its file's, and isn't markup
+    return box.exec() == QMessageBox::Yes;
 }
 
 std::optional<QString> ResourcesPage::askNewName(const QString& name) {

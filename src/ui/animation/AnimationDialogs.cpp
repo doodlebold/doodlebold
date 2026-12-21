@@ -58,6 +58,10 @@ QTime timeOfMs(int ms) {
     return QTime::fromMSecsSinceStartOfDay(ms);
 }
 
+// ms: the longest video length the Splice fields hold, the last millisecond of their day (a QTime wraps at 24 hours). ffprobe's
+// length is the file's claim: a longer one is shown as this, and would wrap an int's milliseconds past 24.8 days.
+constexpr int kLongestSpliceMs = 24 * 60 * 60 * 1000 - 1;
+
 // As long as the estimate it stands for, so the dialog, fitted to its text, keeps its height when the estimate comes (on 1366 × 768
 // at 150 % it takes 694 px of the 720).
 QString workingOutText() {
@@ -236,7 +240,7 @@ AddVideoDialog::AddVideoDialog(const QString& fileName, const VideoInfo& info, c
 
     // Splice: the whole video unless a part is picked. The least part is one of the video's own pictures, so FFmpeg has one to
     // read whatever the rate picked.
-    m_lengthMs = int(std::lround(info.seconds * kMsPerSecond));
+    m_lengthMs = int(std::lround(std::min(info.seconds * kMsPerSecond, double(kLongestSpliceMs))));
     m_leastSpliceMs = std::min(m_lengthMs, int(std::ceil(kMsPerSecond / std::max(info.fps, Animation::kMinFps))));
     const auto spliceField = [&](const char* name, int ms, const QString& tip) {
         auto* field = new QTimeEdit(this);

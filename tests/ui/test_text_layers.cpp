@@ -3,18 +3,32 @@
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
+#include "core/io/FileLimits.h"
+#include "core/io/FormatRegistry.h"
+#include "core/io/PluginFormat.h"
+#include "core/io/PluginHost.h"
+#include "core/io/PluginLoader.h"
 #include "core/text/TextLayout.h"
 #include "core/tools/ToolBox.h"
 #include "ui/CanvasView.h"
 #include "ui/tools/TextTool.h"
 
 #include <QApplication>
+#include <QBuffer>
+#include <QDir>
+#include <QFile>
 #include <QFontDatabase>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QTemporaryDir>
 
 #include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <string>
 
 using namespace doodlebold;
 
@@ -83,6 +97,65 @@ void type(TextTool& tool, const QString& s) {
 void key(TextTool& tool, int k, Qt::KeyboardModifiers mods = Qt::NoModifier) {
     QKeyEvent e(QEvent::KeyPress, k, mods);
     tool.keyPress(&e);
+}
+
+// A format plugin in this process (format_plugin.h), reading with `g_pluginRead`.
+std::function<int(const doodlebold_read_host*)> g_pluginRead;
+
+int pluginRead(const doodlebold_read_host* host) {
+    return g_pluginRead(host);
+}
+
+FileResult<LoadedDocument> readWithPlugin(std::function<int(const doodlebold_read_host*)> read) {
+    g_pluginRead = std::move(read);
+    doodlebold_format f{};
+    f.struct_size = sizeof f;
+    f.id = "text-drawing-test";
+    f.name = "Text drawing test";
+    f.extensions = "textdrawingtest";
+    f.read = pluginRead;
+    const PluginFormat plugin = PluginFormat::fromFunctionsForTests(f);
+    QBuffer buf;
+    buf.setData("anything");
+    buf.open(QIODevice::ReadOnly);
+    auto result = plugin.read(buf);
+    g_pluginRead = nullptr;  // it may refer to the caller's variables
+    return result;
+}
+
+// Where oneTextLayer's text starts, in canvas px.
+constexpr double kPluginTextOrigin = 20.0;
+
+// A plugin's one-run text layer of `text` in `font` (NULL: the system's), at `size` px, from kPluginTextOrigin each way, on a
+// 300 × 120 canvas; add_text_layer()'s answer in `added`.
+std::function<int(const doodlebold_read_host*)> oneTextLayer(const std::string& text, double size, std::int32_t& added,
+                                                             const char* font = nullptr) {
+    return [text, size, &added, font](const doodlebold_read_host* host) {
+        const std::uint8_t white[4] = {255, 255, 255, 255};
+        host->set_canvas(host->context, 300, 120, 0.0, white);
+        doodlebold_text_run run{};
+        run.struct_size = sizeof run;
+        run.text = text.c_str();
+        run.size_px = size;
+        run.font = font;
+        run.colour[0] = 200;
+        doodlebold_text t{};
+        t.struct_size = sizeof t;
+        t.origin_x = t.origin_y = kPluginTextOrigin;
+        t.run_count = 1;
+        t.runs = &run;
+        doodlebold_layer layer{};
+        layer.struct_size = sizeof layer;
+        layer.kind = DOODLEBOLD_LAYER_TEXT;
+        layer.parent = -1;
+        layer.opacity = 100;
+        layer.visible = 1;
+        added = host->add_text_layer(host->context, &layer, &t);
+        doodlebold_layer folder = layer;
+        folder.kind = DOODLEBOLD_LAYER_FOLDER;
+        host->add_layer(host->context, &folder);  // the read goes on whether the text was taken or not
+        return DOODLEBOLD_OK;
+    };
 }
 
 }
@@ -383,4 +456,247 @@ TEST(TextTool, Screenshot) {
         tool.paintOverlay(p, QTransform());
     }
     EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(shot), QStringLiteral("text_layer")));
+}
+
+// A plugin's text layer is drawn as the text tool draws one.
+// A plugin's text layer, drawn with ink exactly as the text tool draws the same text.
+void expectDrawnAsTextTool(const LayerNode& n) {
+    ASSERT_TRUE(n.text);
+    EXPECT_FALSE(inkBounds(n.pixels).isEmpty());
+    TiledImage drawn(n.pixels.size());
+    TextLayout(*n.text).render(drawn);
+    EXPECT_EQ(inkBounds(n.pixels), inkBounds(drawn));
+    for (int y = 0; y < drawn.size().height(); ++y)
+        for (int x = 0; x < drawn.size().width(); ++x)
+            ASSERT_EQ(n.pixels.pixel(x, y), drawn.pixel(x, y)) << x << "," << y;
+}
+
+// The layer oneTextLayer adds, read through a plugin; nothing if the read fails.
+std::optional<LayerNode> pluginTextLayer(const std::string& text, double size, const char* font = nullptr) {
+    std::int32_t added = -1;
+    const auto r = readWithPlugin(oneTextLayer(text, size, added, font));
+    EXPECT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    EXPECT_EQ(added, 0);
+    if (!r.ok())
+        return std::nullopt;
+    return r.value().content.state.layers.root().children.at(0);
+}
+
+// At a fractional size, as SAI2 keeps sizes.
+TEST(TextLayers, PluginTextIsDrawn) {
+    const auto n = pluginTextLayer("Plugin", 37.5);
+    ASSERT_TRUE(n);
+    EXPECT_EQ(n->text->runs.at(0).style.sizePx, 37.5);
+    expectDrawnAsTextTool(*n);
+}
+
+// A font that isn't installed falls back as the text tool's own text does, and still draws.
+TEST(TextLayers, MissingPluginFontFallsBack) {
+    const auto n = pluginTextLayer("Fallback", 30.0, "No Such Font Family");
+    ASSERT_TRUE(n);
+    EXPECT_EQ(n->text->runs.at(0).style.font, QStringLiteral("No Such Font Family"));
+    expectDrawnAsTextTool(*n);
+}
+
+// "\n" starts a new line; an emoji among the text draws without trouble.
+TEST(TextLayers, PluginLineBreaksDraw) {
+    const auto one = pluginTextLayer("one", 30.0);
+    const auto three = pluginTextLayer("one\ntwo \xF0\x9F\x98\x80\nthree", 30.0);
+    ASSERT_TRUE(one && three);
+    expectDrawnAsTextTool(*three);
+    EXPECT_GT(inkBounds(three->pixels).height(), 2 * inkBounds(one->pixels).height()) << "three lines";
+}
+
+// Opaque colour: inside a glyph the layer's own pixels are fully opaque, in the colour sent.
+TEST(TextLayers, PluginTextColourIsOpaque) {
+    const auto n = pluginTextLayer("I", 60.0);
+    ASSERT_TRUE(n);
+    bool opaqueRed = false;
+    const QRect ink = inkBounds(n->pixels);
+    for (int y = ink.top(); y <= ink.bottom() && !opaqueRed; ++y)
+        for (int x = ink.left(); x <= ink.right() && !opaqueRed; ++x) {
+            const auto p = n->pixels.pixel(x, y);
+            opaqueRed = p[3] == kChannelOne && p[0] > 0 && p[1] == 0 && p[2] == 0;
+        }
+    EXPECT_TRUE(opaqueRed);
+}
+
+// No transform: the text lies level from its origin, its ink starting at the origin's corner.
+TEST(TextLayers, PluginTextStartsAtOrigin) {
+    constexpr double kSize = 30.0;
+    const auto n = pluginTextLayer("Level text", kSize);
+    ASSERT_TRUE(n);
+    const QRect ink = inkBounds(n->pixels);
+    const QRectF line = TextLayout(*n->text).frame();
+    EXPECT_NEAR(line.left(), kPluginTextOrigin, 1.0);
+    EXPECT_NEAR(line.top(), kPluginTextOrigin, 1.0);
+    EXPECT_TRUE(line.adjusted(-kSize, -kSize, kSize, kSize).contains(QRectF(ink))) << "ink within the line, near the origin";
+    EXPECT_GT(ink.width(), 2 * ink.height()) << "level, not turned";
+}
+
+// Text that would draw over more than the largest layer is refused, before anything is drawn, and the read goes on.
+TEST(TextLayers, HugePluginTextIsRefused) {
+    constexpr std::size_t kCharacters = 60000;  // at the largest size, a line far wider than the largest layer's area allows
+    std::int32_t added = 0;
+    const auto r = readWithPlugin(oneTextLayer(std::string(kCharacters, 'W'), DOODLEBOLD_MOST_TEXT_SIZE, added));
+    EXPECT_EQ(added, -1);
+    ASSERT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    EXPECT_EQ(r.value().content.state.layers.root().children.size(), 1u);
+}
+
+// A text layer's drawn pixels are held to the file's memory budget before they are drawn: past it, the read fails, as for pixels.
+TEST(TextLayers, PluginTextPixelsAreBudgeted) {
+    constexpr std::int64_t kLessThanATile = 1024;  // room for the text's few bytes, not for one tile of its pixels
+    struct BudgetOf {
+        explicit BudgetOf(std::int64_t bytes) { file_limits::decodeBudgetOverride() = bytes; }
+        ~BudgetOf() { file_limits::decodeBudgetOverride() = 0; }
+    } budget(kLessThanATile);
+    std::int32_t added = 0;
+    const auto r = readWithPlugin(oneTextLayer("Plugin", 30.0, added));
+    EXPECT_EQ(added, -1);
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().kind, FileError::Kind::TooLarge);
+}
+
+// ---- Sizes that are the font's whole height (format_plugin.h's size_is_height) ----
+
+namespace {
+
+// A plugin's two-line text layer ("one", "two") in the system's font, at `size` px, `sizeIsHeight` saying whether that is the
+// font's whole height; the run's struct_size `runSize`.
+std::optional<TextContent> twoLines(double size, bool sizeIsHeight, bool fitToPixelGrid,
+                                    std::uint32_t runSize = sizeof(doodlebold_text_run)) {
+    const auto r = readWithPlugin([&](const doodlebold_read_host* host) {
+        const std::uint8_t white[4] = {255, 255, 255, 255};
+        host->set_canvas(host->context, 300, 300, 0.0, white);
+        doodlebold_text_run run{};
+        run.struct_size = runSize;
+        run.text = "one\ntwo";
+        run.size_px = size;
+        run.size_is_height = sizeIsHeight ? 1 : 0;
+        doodlebold_text t{};
+        t.struct_size = sizeof t;
+        t.fit_to_pixel_grid = fitToPixelGrid ? 1 : 0;
+        t.run_count = 1;
+        t.runs = &run;
+        doodlebold_layer layer{};
+        layer.struct_size = sizeof layer;
+        layer.kind = DOODLEBOLD_LAYER_TEXT;
+        layer.parent = -1;
+        layer.opacity = 100;
+        layer.visible = 1;
+        return host->add_text_layer(host->context, &layer, &t) < 0 ? DOODLEBOLD_ERROR_CORRUPT : DOODLEBOLD_OK;
+    });
+    EXPECT_TRUE(r.ok()) << qPrintable(r.error().describe());
+    if (!r.ok())
+        return std::nullopt;
+    return *r.value().content.state.layers.root().children.at(0).text;
+}
+
+// How far apart the lines of a text whose second line starts at `secondLine` are drawn, in px.
+double linePitch(const TextContent& t, int secondLine) {
+    const TextLayout layout(t);
+    return layout.caret(secondLine).p1().y() - layout.caret(0).p1().y();
+}
+
+constexpr int kSecondLine = 4;  // where "two" starts in "one\ntwo"
+
+// The widest line pitch up to `height` px that the system's font has at any whole-pixel size, the sizes fonts are drawn at.
+double nearestPitch(int height, bool fitToPixelGrid) {
+    double nearest = 0.0;
+    for (int em = 1; em <= height; ++em)
+        if (const auto t = twoLines(em, false, fitToPixelGrid))
+            if (const double pitch = linePitch(*t, kSecondLine); pitch <= height)
+                nearest = std::max(nearest, pitch);
+    return nearest;
+}
+
+}
+
+// At SAI2's first size, 20 px of whole height, the lines lie 20 px apart, as SAI2 draws them, and the size kept is the em, smaller.
+// Not every height can be met exactly (HeightPitchNeverWider): Linux's system font, fitted to the grid, has no whole-pixel size whose
+// lines lie 50 px apart, only 49 or 51, and Windows' Arial, not fitted, none at 20, only 19 or 21. There they lie as near as it allows.
+TEST(TextLayers, HeightSizeSetsLinePitch) {
+    constexpr int kSize = 20;
+    for (const bool fit : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << "fitted " << fit);
+        const auto t = twoLines(kSize, true, fit);
+        ASSERT_TRUE(t);
+        EXPECT_EQ(linePitch(*t, kSecondLine), nearestPitch(kSize, fit));
+        EXPECT_LT(t->runs.at(0).style.sizePx, kSize);
+    }
+}
+
+// Over many sizes the lines are never further apart than asked, and at most a couple of pixels closer: fonts are drawn at whole
+// pixel sizes, and a pixel of em is more than a pixel of height.
+TEST(TextLayers, HeightPitchNeverWider) {
+    constexpr int kSmallest = 5, kLargest = 120;
+    constexpr double kMostCloser = 2.0;
+    for (const bool fit : {false, true})
+        for (int size = kSmallest; size <= kLargest; ++size) {
+            SCOPED_TRACE(::testing::Message() << size << " px, fitted " << fit);
+            const auto t = twoLines(size, true, fit);
+            ASSERT_TRUE(t);
+            const double pitch = linePitch(*t, kSecondLine);
+            EXPECT_LE(pitch, size);
+            EXPECT_GE(pitch, size - kMostCloser);
+        }
+}
+
+// 0 is today's meaning: the size is the em, kept as it came.
+TEST(TextLayers, HeightZeroKeepsTheEm) {
+    for (const bool fit : {false, true}) {
+        const auto t = twoLines(20.0, false, fit);
+        ASSERT_TRUE(t);
+        EXPECT_EQ(t->runs.at(0).style.sizePx, 20.0);
+    }
+}
+
+// A run as a plugin built before the field made one: the flag past its end is never read, and its size is the em.
+TEST(TextLayers, ShortRunIgnoresHeight) {
+    const auto t = twoLines(20.0, true, false, static_cast<std::uint32_t>(offsetof(doodlebold_text_run, size_is_height)));
+    ASSERT_TRUE(t);
+    EXPECT_EQ(t->runs.at(0).style.sizePx, 20.0);
+}
+
+namespace {
+
+// text_plugin.c's layers, read through the helper from its build in `folder` (tests/CMakeLists.txt).
+std::vector<LayerNode> throughHelper(const char* folder) {
+    io::PluginHost::setHelperPath(QStringLiteral(DOODLEBOLD_PLUGIN_HOST));
+    FormatRegistry registry;
+    const auto allowAll = [](const QString&) { return io::PluginChoice::Allowed; };
+    io::loadFormatPlugins(registry, {QDir(QStringLiteral(DOODLEBOLD_TEST_PLUGIN_DIR)).filePath(QString::fromLatin1(folder))}, allowAll);
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("a.textlayers"));
+    QFile f(path);
+    EXPECT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("anything");
+    f.close();
+    const auto loaded = io::loadFile(path, registry);
+    EXPECT_TRUE(loaded.ok()) << (loaded.ok() ? "" : qPrintable(loaded.error().describe()));
+    return loaded.ok() ? loaded.value().content.state.layers.root().children : std::vector<LayerNode>{};
+}
+
+}
+
+// Through the helper: text_plugin.c's "Height", 20 px of whole height, is drawn with its lines 20 px apart, or as near as the font allows.
+TEST(TextLayers, HelperCarriesHeightSize) {
+    constexpr int kHeightPx = 20;  // text_plugin.c's HEIGHT_PX
+    const std::vector<LayerNode> top = throughHelper("text_layers");
+    ASSERT_EQ(top.size(), 4u);
+    ASSERT_TRUE(top[3].text);
+    EXPECT_EQ(linePitch(*top[3].text, kSecondLine), nearestPitch(kHeightPx, top[3].text->fitToPixelGrid));
+    EXPECT_LT(top[3].text->runs.at(0).style.sizePx, kHeightPx);
+}
+
+// A plugin built against the header before the field: with fonts there to measure, its sizes still stay the em.
+TEST(TextLayers, OldPluginSizesStayEm) {
+    const std::vector<LayerNode> top = throughHelper("old_text_layers");
+    ASSERT_EQ(top.size(), 3u);
+    ASSERT_TRUE(top[0].children.at(0).text);
+    std::vector<double> sizes;
+    for (const TextRun& r : top[0].children[0].text->runs)
+        sizes.push_back(r.style.sizePx);
+    EXPECT_EQ(sizes, (std::vector<double>{24.0, 37.5, 12.0}));
 }

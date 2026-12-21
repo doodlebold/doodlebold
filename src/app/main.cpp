@@ -5,6 +5,7 @@
 #include "core/util/BuildInfo.h"
 #include "platform/CrashReport.h"
 #include "platform/Platform.h"
+#include "ui/Components.h"
 #include "ui/GlassPopups.h"
 #include "ui/MainWindow.h"
 #include "ui/PluginQuestions.h"
@@ -92,7 +93,8 @@ int main(int argc, char* argv[]) {
     window->show();
     if (!plugins.notes.isEmpty())
         QTimer::singleShot(0, window.get(), [w = window.get(), notes = plugins.notes] {
-            QMessageBox::information(w, QCoreApplication::translate("main", "Plugins"), notes.join(QStringLiteral("\n\n")));
+            doodlebold::components::plainMessage(w, QMessageBox::Information, QCoreApplication::translate("main", "Plugins"),
+                                                 notes.join(QStringLiteral("\n\n")));
         });
     window->setPlugins(std::move(plugins), withoutPlugins);
     QTimer::singleShot(0, window.get(), [w = window.get(), crashed] { w->showStartDialogs(crashed); });

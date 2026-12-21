@@ -587,6 +587,7 @@ QString DocumentTabs::windowTitleFor(const Document* doc, double zoom) {
 DocumentTabs::UnsavedChoice DocumentTabs::askUnsaved(const Document* doc) {
     QMessageBox box(QMessageBox::Warning, tr("Close Canvas"), tr("“%1” has unsaved changes. Save them before closing?").arg(nameOf(doc)),
                     QMessageBox::NoButton, this);
+    box.setTextFormat(Qt::PlainText);  // the canvas's name may be its file's, and isn't markup
     box.addButton(QMessageBox::Save);
     box.addButton(QMessageBox::Discard);
     box.addButton(QMessageBox::Cancel);
