@@ -89,14 +89,10 @@ FileError readerError(const QImageReader& reader) {
     }
 }
 
-// Truecolour TGA (uncompressed or run-length encoded, 24 or 32 bits, any origin) read here: Qt's TGA plugin refuses files
-// without the TGA 2.0 footer. A null image means "not a file this reader handles": the caller falls
-// back to Qt. `tooLarge` is set to the picture's size when it is beyond `largestSide`. `truncated` is set when the header is a
-// truecolour TGA's but the pixels it promises aren't all there: such a file is refused, not handed to Qt, whose TGA plugin
-// since 6.11 opens it with the missing pixels made up. `spent` is set when the picture's bytes, taken from `budget` before it is
-// made, are past it.
+}
+
 QImage readTruecolourTga(const QByteArray& data, file_limits::DecodeBudget& budget, QSize* tooLarge, bool* truncated, bool* spent,
-                         int largestSide = kMaxCanvasSide) {
+                         int largestSide) {
     io::ByteReader r(data, io::ByteOrder::Little);
     const int idLength = r.u8(), colourMapType = r.u8(), imageType = r.u8();
     r.skip(5);
@@ -183,8 +179,6 @@ QImage readTruecolourTga(const QByteArray& data, file_limits::DecodeBudget& budg
     return out;
 }
 
-}
-
 bool ImageFormat::recognizes(QIODevice& device) const {
     QImageReader reader;
     return io::openAllowedPicture(reader, device);
@@ -209,10 +203,10 @@ FileResult<LoadedDocument> ImageFormat::read(QIODevice& device) const {
         if (!device.reset())
             return R::failure({FileError::Kind::CannotOpen, device.errorString()});
     }
-    // TGA has no magic number, so it is read as TGA only when its name says so; any file is read as the allowed format its content
-    // shows first, whatever its name.
+    // TGA has no magic number, so it is read as TGA only when its name says so, and only by the reader above: one that reader doesn't
+    // take is never handed to Qt's or KDE's TGA readers. Any file is read as the allowed format its content shows, whatever its name.
     QImageReader reader;
-    if (!io::openAllowedPicture(reader, device, m_spec.encoder == Encoder::Tga ? QByteArray("tga") : QByteArray()))
+    if (!io::openAllowedPicture(reader, device))
         return R::failure({FileError::Kind::UnknownFormat, {}});
     reader.setAutoTransform(true);  // camera pictures carry their orientation as metadata
     // The size the file claims is checked before anything is decoded: a small file can claim a huge picture.
@@ -256,7 +250,7 @@ FileResult<LoadedDocument> ImageFormat::readScaledToFit(QIODevice& device) const
             return R::failure({FileError::Kind::CannotOpen, device.errorString()});
     }
     QImageReader reader;
-    if (!io::openAllowedPicture(reader, device, m_spec.encoder == Encoder::Tga ? QByteArray("tga") : QByteArray()))
+    if (!io::openAllowedPicture(reader, device))
         return R::failure({FileError::Kind::UnknownFormat, {}});
     reader.setAutoTransform(true);
     const QSize announced = reader.size();

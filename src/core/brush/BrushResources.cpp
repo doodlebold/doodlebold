@@ -1,6 +1,7 @@
 #include "core/brush/BrushResources.h"
 #include "core/brush/BrushSettings.h"
 #include "core/io/FileLimits.h"
+#include "core/io/ImageFormat.h"
 #include "core/io/PictureFormats.h"
 
 #include <QCoreApplication>
@@ -154,11 +155,29 @@ QImage readBrushPictureFile(const QString& path, BrushPictureSize size) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
+    if (io::namesTga(QFileInfo(path).suffix())) {
+        if (QImage tga = readBrushTga(file.readAll(), size); !tga.isNull())
+            return tga;
+        if (!file.reset())
+            return {};
+    }
     QImageReader reader;
-    if (!io::openAllowedPicture(reader, file, io::allowedFormatForSuffix(QFileInfo(path).suffix())))
+    if (!io::openAllowedPicture(reader, file))
         return {};
     reader.setAutoTransform(true);
     return readBrushPicture(reader, size);
+}
+
+}
+
+namespace {
+
+// A brush picture as it is kept: scaled down to kMaxImportSide on import, as its file holds it otherwise.
+QImage keptAt(const QImage& image, BrushPictureSize size) {
+    const int most = BrushResourceLibrary::kMaxImportSide;
+    if (size == BrushPictureSize::Imported && (image.width() > most || image.height() > most))
+        return image.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return image;
 }
 
 }
@@ -173,13 +192,18 @@ QImage readBrushPicture(QImageReader& reader, BrushPictureSize size) {
         return {};
     // Decoded whole, then scaled as before. Qt's scaled decoding (setScaledSize) saves memory only for JPEG, the one format it
     // decodes smaller, and there it gives other pixels than this scaling; for the rest it decodes whole and scales just so.
-    QImage image = reader.read();
+    const QImage image = reader.read();
     if (image.isNull() || image.size().isEmpty())
         return {};
-    const int most = BrushResourceLibrary::kMaxImportSide;
-    if (size == BrushPictureSize::Imported && (image.width() > most || image.height() > most))
-        image = image.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    return image;
+    return keptAt(image, size);
+}
+
+QImage readBrushTga(const QByteArray& bytes, BrushPictureSize size) {
+    file_limits::DecodeBudget budget;
+    QSize tooLarge;
+    bool truncated = false, spent = false;
+    const QImage image = readTruecolourTga(bytes, budget, &tooLarge, &truncated, &spent, BrushResourceLibrary::kLargestPictureSide);
+    return image.isNull() ? image : keptAt(image, size);
 }
 
 void BrushResourceLibrary::reload() {

@@ -113,6 +113,36 @@ inline QByteArray pngClaiming(QSize size) {
     return out.take();
 }
 
+// A 2 × 2 TGA header (the format's published layout, 18 bytes, rows top to bottom) for the TGAs below.
+inline QByteArray tgaHeader(int colourMapType, int imageType, int mapEntries, int mapEntryBits, int depth) {
+    constexpr int kHeaderBytes = 18;
+    constexpr int kSide = 2;
+    constexpr char kTopToBottom = 0x20;
+    QByteArray b(kHeaderBytes, 0);
+    b[1] = char(colourMapType);
+    b[2] = char(imageType);
+    b[5] = char(mapEntries);  // the map's length, low byte (the map starts at entry 0)
+    b[7] = char(mapEntryBits);
+    b[12] = char(kSide);  // width, low byte
+    b[14] = char(kSide);  // height, low byte
+    b[16] = char(depth);
+    b[17] = kTopToBottom;
+    return b;
+}
+
+// TGAs that Doodlebold's own reader (truecolour, 24 or 32 bits) doesn't take, though KDE's TGA reader reads each: a colour-mapped one
+// (type 1, two 24-bit map entries), a greyscale one (type 3) and a 16-bit truecolour one (type 2).
+inline QByteArray colourMappedTga() {
+    return tgaHeader(1, 1, 2, 24, 8) + QByteArray("\x00\x00\xFF\xFF\xFF\xFF", 6) + QByteArray("\x00\x01\x01\x00", 4);
+}
+inline QByteArray greyscaleTga() {
+    return tgaHeader(0, 3, 0, 0, 8) + QByteArray("\x10\x80\xC0\xFF", 4);
+}
+inline QByteArray sixteenBitTga() {
+    constexpr int kPixelBytes = 2 * 2 * 2;
+    return tgaHeader(0, 2, 0, 0, 16) + QByteArray(kPixelBytes, '\x1F');
+}
+
 // A white PNG of `size` saved at `path`: small on disk whatever its size, as it deflates to almost nothing.
 inline bool saveBlankPng(const QString& path, QSize size) {
     QImage blank(size, QImage::Format_RGB32);

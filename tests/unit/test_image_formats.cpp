@@ -890,3 +890,26 @@ TEST(PastedPicture, PastBudgetIsRefused) {
     const DecodeBudgetOf small(kSmallBudget);
     EXPECT_TRUE(clipboard::pastedPicture(mime, SystemPicture::Never).isNull());
 }
+
+// TGA is read by Doodlebold's own reader alone, which reads truecolour TGAs. A colour-mapped, a greyscale or a 16-bit TGA is refused as
+// a file of no supported kind, even where Qt's or KDE's TGA reader would read it (KDE's reads all three), and no reader outside the
+// list is offered it either. Truecolour TGAs open as before: ImageExports.TgaReaderHandlesLayouts and the TGA round trips.
+TEST(ImageFormats, OnlyOwnReaderReadsTga) {
+    const int offeredBefore = test::imageReaderSpyOffers();
+    QTemporaryDir dir;
+    const std::vector<std::pair<QString, QByteArray>> files = {
+        {QStringLiteral("mapped.tga"), colourMappedTga()},
+        {QStringLiteral("grey.tga"), greyscaleTga()},
+        {QStringLiteral("sixteen.tga"), sixteenBitTga()},
+    };
+    for (const auto& [name, bytes] : files) {
+        SCOPED_TRACE(name.toStdString());
+        const QString path = dir.filePath(name);
+        ASSERT_TRUE(writeFile(path, bytes));
+        for (const auto& loaded : {io::loadFile(path), io::loadFileScaledToFit(path)}) {
+            ASSERT_FALSE(loaded.ok());
+            EXPECT_EQ(loaded.error().kind, FileError::Kind::UnknownFormat);
+        }
+    }
+    EXPECT_EQ(test::imageReaderSpyOffers(), offeredBefore);
+}

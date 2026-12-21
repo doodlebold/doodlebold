@@ -126,9 +126,16 @@ QImage readPicture(const BrushPack& pack, Zip* zip, const QString& file) {
     } else {
         loose.setFileName(QDir(pack.source).filePath(file));
     }
+    if (!device->open(QIODevice::ReadOnly))
+        return {};
+    if (io::namesTga(QFileInfo(file).suffix())) {
+        if (const QImage tga = readBrushTga(device->readAll(), BrushPictureSize::Imported); !tga.isNull())
+            return toGreyscale(tga);
+        if (!device->reset())
+            return {};
+    }
     QImageReader reader;
-    if (!device->open(QIODevice::ReadOnly) ||
-        !io::openAllowedPicture(reader, *device, io::allowedFormatForSuffix(QFileInfo(file).suffix())))
+    if (!io::openAllowedPicture(reader, *device))
         return {};
     const QImage image = readBrushPicture(reader, BrushPictureSize::Imported);
     return image.isNull() ? QImage() : toGreyscale(image);

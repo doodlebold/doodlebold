@@ -32,7 +32,8 @@ struct AllowedPictureFormat {
     std::string_view mimeType;
 };
 
-// Looked for in this order. TGA has no mark, so a TGA is read only when its name says so.
+// Looked for in this order. TGA has no mark, so a TGA is read only when its name says so, and only by Doodlebold's own reader
+// (readTruecolourTga in ImageFormat.h): Qt's and KDE's TGA readers are never offered a file, and openAllowedPicture never picks it.
 inline constexpr std::array<AllowedPictureFormat, 6> kAllowedPictureFormats{{
     {"png", {"png", {}}, {{{0, std::string_view("\x89PNG\r\n\x1A\n", 8)}, {}}}, "image/png"},
     {"jpeg", {"jpg", "jpeg"}, {{{0, std::string_view("\xFF\xD8\xFF", 3)}, {}}}, "image/jpeg"},
@@ -42,18 +43,21 @@ inline constexpr std::array<AllowedPictureFormat, 6> kAllowedPictureFormats{{
     {"tga", {"tga", {}}, {}, {}},
 }};
 
-// The suffixes of the allowed formats Qt reads on this machine, lower case: PNG and BMP always, the rest where Qt's plugins for them
-// are installed. For file dialogs and for which files of a folder are pictures. (ImageFormat reads truecolour TGA itself as well.)
+// The suffixes of the allowed formats read on this machine, lower case: PNG and BMP always, TGA always (read by Doodlebold itself), the
+// rest where Qt's plugins for them are installed. For file dialogs and for which files of a folder are pictures.
 QStringList allowedPictureSuffixes();
+
+// Whether a file name's suffix names TGA, which only Doodlebold's own reader reads.
+bool namesTga(const QString& suffix);
 
 // The allowed format a file name's suffix names; empty if none.
 QByteArray allowedFormatForSuffix(const QString& suffix);
 
-// Points `reader` at `device` for the allowed format its content shows, or at `named` (a format without a mark, such as TGA) when it
-// shows none, with Qt's own detection turned off so that no other reader is ever offered the bytes. False if it is none of them.
-bool openAllowedPicture(QImageReader& reader, QIODevice& device, const QByteArray& named = {});
+// Points `reader` at `device` for the allowed format its content shows, with Qt's own detection turned off so that no other reader is
+// ever offered the bytes. False if it is none of them. A format without a mark (TGA) is never picked: Doodlebold reads it itself.
+bool openAllowedPicture(QImageReader& reader, QIODevice& device);
 
-// Whether the file at `path` is a picture openAllowedPicture would open (by content, or a TGA by its name).
+// Whether the file at `path` is a picture Doodlebold would read: one openAllowedPicture opens, or a TGA by its name.
 bool isAllowedPictureFile(const QString& path);
 
 // What a picture of `size` takes once decoded, in bytes, for the QImage format `reader` says it decodes to (before it decodes), the
