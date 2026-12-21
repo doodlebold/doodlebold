@@ -4,6 +4,7 @@
 #include "ImageReaderSpy.h"
 
 #include <QImageIOPlugin>
+#include <QPluginLoader>
 #include <QtPlugin>
 
 #include <atomic>
@@ -29,6 +30,14 @@ public:
 };
 
 Q_IMPORT_PLUGIN(ImageReaderSpyPlugin)
+
+namespace {
+
+// Makes the spy once, before any test starts a thread. Qt makes a static plugin on its first use without a lock of its own, so two
+// threads reading their first pictures at once (estimateFrameCosts does) would both make it: a race only a static plugin has.
+[[maybe_unused]] const bool g_made = !QPluginLoader::staticInstances().isEmpty();
+
+}
 
 int doodlebold::test::imageReaderSpyOffers() {
     return g_offers;
