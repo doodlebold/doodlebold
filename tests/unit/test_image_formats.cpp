@@ -904,6 +904,34 @@ TEST(PastedPicture, SystemPictureOnlyAlone) {
     EXPECT_TRUE(clipboard::pastedPicture(beside, SystemPicture::WhenNoPictureBytes).isNull());
 }
 
+// Windows' own PNG format is taken where nothing else is: beside a type that keeps the system's picture out (SVG, WebP). It is read by
+// the allow-list's readers like any other bytes, and what pasted without it still does.
+TEST(PastedPicture, WindowsPngIsLastResort) {
+    const QString windowsPng = QStringLiteral("application/x-qt-windows-mime;value=\"PNG\"");
+    const QImage picture = levelsPicture();
+    const QByteArray png = encode(picture, "png");
+    for (const SystemPicture system : kEverySystemPicture) {
+        for (const auto& [type, bytes] :
+             {std::pair(QStringLiteral("image/svg+xml"), svgPicture()), {QStringLiteral("image/webp"), webpPicture()}}) {
+            SCOPED_TRACE(type.toStdString());
+            OutsideClipboard mime(type, bytes);
+            EXPECT_FALSE(clipboard::offersPicture(mime, system));
+            mime.setData(windowsPng, png);
+            EXPECT_TRUE(clipboard::offersPicture(mime, system));
+            EXPECT_EQ(clipboard::pastedPicture(mime, system).size(), picture.size());
+            mime.setData(windowsPng, ppmPicture());
+            EXPECT_TRUE(clipboard::pastedPicture(mime, system).isNull());
+            EXPECT_EQ(mime.qtPictureAsks(), 0);
+        }
+    }
+    QImage systems(30, 20, QImage::Format_RGB32);
+    systems.fill(Qt::blue);
+    QMimeData both;
+    both.setImageData(systems);
+    both.setData(windowsPng, png);
+    EXPECT_EQ(clipboard::pastedPicture(both, SystemPicture::WhenNoPictureBytes), systems);
+}
+
 // The size the bytes claim is held to the decode budget before they are decoded: a 2048 × 2048 PNG of a few kilobytes, 16 MiB
 // decoded, pastes, and is refused under a 4 MiB budget.
 TEST(PastedPicture, PastBudgetIsRefused) {
