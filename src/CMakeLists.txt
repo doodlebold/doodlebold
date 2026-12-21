@@ -333,16 +333,9 @@ target_include_directories(doodlebold_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(doodlebold_ui PUBLIC doodlebold_core Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Svg)
 # Only the update check goes on the network (ui/UpdateNotice), to read GitHub's latest release.
 target_link_libraries(doodlebold_ui PRIVATE Qt6::Network)
-# The animation's sound clips play with it through Qt Multimedia where it is installed; without it the animation plays silently
-# (ui/animation/SoundPlayback). Saving and exporting the clips needs neither.
-find_package(Qt6 QUIET OPTIONAL_COMPONENTS Multimedia)
-if(TARGET Qt6::Multimedia)
-  target_link_libraries(doodlebold_ui PRIVATE Qt6::Multimedia)
-  target_compile_definitions(doodlebold_ui PRIVATE DOODLEBOLD_HAS_MULTIMEDIA=1)
-  message(STATUS "Animation sound playback: on (Qt Multimedia)")
-else()
-  message(STATUS "Animation sound playback: off (Qt Multimedia not found)")
-endif()
+# The animation's sound clips play with it through Qt Multimedia (ui/animation/SoundPlayback). Required in every build, since
+# 0.1.53's packages were built without it and so played every clip silently.
+target_link_libraries(doodlebold_ui PRIVATE Qt6::Multimedia)
 # Options › Pen Tablet › Tablet input's Wintab (platform/WintabSwitch): Qt turns its Wintab support on only through its private
 # API, so that file needs Qt's private headers, on Windows only. The official Qt (install-qt-action, the Qt installer) has them;
 # a Qt without them builds without the file, and Doodlebold then stays on Windows Ink.

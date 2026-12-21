@@ -1,11 +1,9 @@
 #include "ui/animation/SoundPlayback.h"
 
-#ifdef DOODLEBOLD_HAS_MULTIMEDIA
 #include <QAudioDevice>
 #include <QAudioFormat>
 #include <QAudioSink>
 #include <QMediaDevices>
-#endif
 
 #include <algorithm>
 
@@ -13,7 +11,6 @@ namespace doodlebold {
 
 namespace {
 
-#ifdef DOODLEBOLD_HAS_MULTIMEDIA
 // Qt Multimedia loads its FFmpeg backend with the first sound output, and the backend looks for hardware video decoders and
 // encoders as it starts: 520 to 550 ms on the window's thread here, against 68 ms without (a QAudioSink made both ways,
 // 2026-12-20). Only raw samples are played through it, so it looks for none, unless they were asked for.
@@ -40,36 +37,23 @@ private:
     }
     QAudioSink m_sink;
 };
-#endif
 
-// None where there is no sound output, or no Qt Multimedia.
+// None where there is no sound output.
 std::unique_ptr<SoundOutput> systemOutput() {
-#ifdef DOODLEBOLD_HAS_MULTIMEDIA
     const QAudioDevice device = QMediaDevices::defaultAudioOutput();
     if (!device.isNull())
         return std::make_unique<SystemOutput>(device);
-#endif
     return nullptr;
 }
 
 }
 
 SoundPlayback::SoundPlayback(SoundSource source) : m_source(std::move(source)), m_makeOutput(systemOutput) {
-#ifdef DOODLEBOLD_HAS_MULTIMEDIA
     startWithoutVideoHardware();
-#endif
 }
 
 SoundPlayback::~SoundPlayback() {
     stop();
-}
-
-bool SoundPlayback::isAvailable() {
-#ifdef DOODLEBOLD_HAS_MULTIMEDIA
-    return true;
-#else
-    return false;
-#endif
 }
 
 void SoundPlayback::setOutputMaker(OutputMaker make) {
