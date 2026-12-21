@@ -37,12 +37,12 @@ QImage reduced(const QImage& below) {
             for (int c = 0; c < 4; ++c) {
                 // The pixel below where pixel i's stretch starts and the next 3, more than a stretch reaches; share() gives 0 to
                 // those outside it.
-                const auto near = [](int i, int belowLength, int length) {
+                const auto reached = [](int i, int belowLength, int length) {
                     const int at = int(qint64(i) * belowLength / length);
                     return std::pair(at, std::min(belowLength - 1, at + 3));
                 };
-                const auto [y0, y1] = near(y, below.height(), size.height());
-                const auto [x0, x1] = near(x, below.width(), size.width());
+                const auto [y0, y1] = reached(y, below.height(), size.height());
+                const auto [x0, x1] = reached(x, below.width(), size.width());
                 qint64 sum = 0;
                 for (int ky = y0; ky <= y1; ++ky)
                     for (int kx = x0; kx <= x1; ++kx)

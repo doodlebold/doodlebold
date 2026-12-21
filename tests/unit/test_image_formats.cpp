@@ -209,10 +209,10 @@ TEST(ImageFormats, JpegQualityAdjusts) {
     ExportOptions low, high;
     low.quality = 10;
     high.quality = 95;
-    const QByteArray small = exportBytes("jpeg", doc.content(), low);
+    const QByteArray smallFile = exportBytes("jpeg", doc.content(), low);
     const QByteArray big = exportBytes("jpeg", doc.content(), high);
-    EXPECT_TRUE(small.startsWith(QByteArray("\xff\xd8", 2)));
-    EXPECT_LT(small.size(), big.size());
+    EXPECT_TRUE(smallFile.startsWith(QByteArray("\xff\xd8", 2)));
+    EXPECT_LT(smallFile.size(), big.size());
     const QImage back = decode(big).convertToFormat(QImage::Format_RGB888);
     const QImage shown = io::flattenedPicture(doc.content(), false);
     ASSERT_EQ(back.size(), shown.size());
@@ -779,8 +779,8 @@ TEST(ImageFormats, BudgetedLayerIsTheSame) {
         ASSERT_TRUE(within.has_value());
         expectSameImage(*within, io::layerFromImage(picture), QStringLiteral("format %1").arg(int(format)));
         const DecodeBudgetOf tiny(kTooSmallBytes);
-        file_limits::DecodeBudget small;
-        EXPECT_FALSE(io::layerFromImage(picture, small).has_value());
+        file_limits::DecodeBudget smallBudget;
+        EXPECT_FALSE(io::layerFromImage(picture, smallBudget).has_value());
     }
 }
 
@@ -942,7 +942,7 @@ TEST(PastedPicture, PastBudgetIsRefused) {
     QMimeData mime;
     mime.setData(QStringLiteral("image/png"), encode(white, "png"));
     EXPECT_EQ(clipboard::pastedPicture(mime, SystemPicture::Never).size(), QSize(kSide, kSide));
-    const DecodeBudgetOf small(kSmallBudget);
+    const DecodeBudgetOf smallBudget(kSmallBudget);
     EXPECT_TRUE(clipboard::pastedPicture(mime, SystemPicture::Never).isNull());
 }
 

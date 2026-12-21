@@ -272,10 +272,10 @@ TEST(TiledImage, ThumbnailIsTheAverageOfItsSamples) {
                  QColor::fromRgb(n * 6, 255 - n * 6, (n * 37) % 256, 40 + n * 5));
     for (const int side : {116, 40, 333, 5000})
         EXPECT_EQ(img.thumbnail(side), thumbnailSampleBySample(img, side)) << side;
-    TiledImage small(QSize(70, 130));
-    small.fill(QRect(3, 60, 50, 40), QColor(200, 10, 90, 128));
+    TiledImage smallImage(QSize(70, 130));
+    smallImage.fill(QRect(3, 60, 50, 40), QColor(200, 10, 90, 128));
     for (const int side : {40, 130, 7})
-        EXPECT_EQ(small.thumbnail(side), thumbnailSampleBySample(small, side)) << side;
+        EXPECT_EQ(smallImage.thumbnail(side), thumbnailSampleBySample(smallImage, side)) << side;
 }
 
 TEST(Channel, EightBitValuesSurviveTheRoundTrip) {

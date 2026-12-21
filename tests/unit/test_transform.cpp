@@ -618,13 +618,13 @@ TEST(Transform, ShrinkingAveragesFineDetail) {
     // How far from the board's mean grey a pixel inside the shrunk board may be, as a share of white: the kernels' sums over an
     // uneven run of pixels leave a few hundredths; without the widening it was up to a half.
     constexpr double kEvenGrey = 0.06;
-    const QRectF small(30.3, 25.7, 150 / 3.7, 120 / 3.7);
+    const QRectF shrunk(30.3, 25.7, 150 / 3.7, 120 / 3.7);
     for (const Interpolation m : kAllModes) {
         if (m == Interpolation::Nearest)
             continue;
-        const TiledImage out = resample(src, board, Quad::of(small), m);
-        for (int y = int(small.top()) + 3; y < int(small.bottom()) - 3; ++y)
-            for (int x = int(small.left()) + 3; x < int(small.right()) - 3; ++x)
+        const TiledImage out = resample(src, board, Quad::of(shrunk), m);
+        for (int y = int(shrunk.top()) + 3; y < int(shrunk.bottom()) - 3; ++y)
+            for (int x = int(shrunk.left()) + 3; x < int(shrunk.right()) - 3; ++x)
                 ASSERT_NEAR(out.pixel(x, y)[0], kOne / 2.0, kEvenGrey * kOne) << int(m) << " at " << x << "," << y;
     }
 }
@@ -780,12 +780,12 @@ double outsideBy(const Quad& q, const QPointF& p) {
 
 // The farthest outside the outline a raster holds more than `above`, in pixels.
 template <typename Value> double reach(const Quad& q, const QSize& size, Value&& value, int above = 0) {
-    double far = 0.0;
+    double farthest = 0.0;
     for (int y = 0; y < size.height(); ++y)
         for (int x = 0; x < size.width(); ++x)
             if (value(x, y) > above)
-                far = std::max(far, outsideBy(q, QPointF(x + 0.5, y + 0.5)));
-    return far;
+                farthest = std::max(farthest, outsideBy(q, QPointF(x + 0.5, y + 0.5)));
+    return farthest;
 }
 
 const QSize kClipCanvas(240, 240);

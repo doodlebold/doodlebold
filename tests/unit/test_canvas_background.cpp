@@ -237,11 +237,11 @@ TEST(CanvasBackground, CheckerGrowsWithCanvas) {
 
 TEST(CanvasDisplay, CheckerFollowsSize) {
     Document doc(QSize(1000, 1000), CanvasBackground{BackgroundMode::TransparencyBrightChecker}, 72.0);
-    const Backdrop small = doc.background().backdrop(doc.size());
-    ASSERT_EQ(small.square, 10);
+    const Backdrop checker = doc.background().backdrop(doc.size());
+    ASSERT_EQ(checker.square, 10);
     const auto squareShown = [&](int square) {
         const QImage& shownImage = doc.projection();
-        return shownImage.pixel(square - 1, 0) == small.a && shownImage.pixel(square, 0) == small.b;
+        return shownImage.pixel(square - 1, 0) == checker.a && shownImage.pixel(square, 0) == checker.b;
     };
     EXPECT_TRUE(squareShown(10));
 
