@@ -15,8 +15,8 @@ Qt 6
 ----
 
 What:     The application framework. Doodlebold uses the Qt modules Core, Gui,
-          Widgets, OpenGL, OpenGLWidgets, Svg, Network and DBus, Multimedia where
-          the build has it (an animation's sound clips), and
+          Widgets, OpenGL, OpenGLWidgets, Svg, Network, DBus and Multimedia (an
+          animation's sound clips), and
           the Qt Wayland platform plugins (the Windows and AppImage packages
           also contain the Qt plugins those modules need).
 Version:  6.8.3 in the Windows zip and the AppImage. The Fedora RPM uses
