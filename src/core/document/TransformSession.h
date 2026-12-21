@@ -153,8 +153,13 @@ public:
     std::uint64_t cpuPreviewCount() const { return m_cpuPreviews; }
     void settlePreview();
     // The onion skins or a track's opacity changed under the open session (the timeline's view, play): the tree is copied
-    // again with them and the shape put back. False, and nothing done, when they are as the session last copied them.
+    // again with them and the shape put back. False, and nothing done, when they are as the session last copied them, or when a
+    // layer the session moves is gone (layersPresent).
     bool followUnderlay();
+    // Whether every layer the session moves is still in the document: its layer (with its mask, when the mask moves alone), or each
+    // of the layers moved together. An undo or redo can take one away, and the canvas hears of it through imageChanged before
+    // layersChanged (Document::installState): the canvas cancels the session then.
+    bool layersPresent() const;
 
     // Applies the result with the Final quality as one undo step; the session is spent afterwards. NoChange when nothing moved.
     EditResult<> commit();

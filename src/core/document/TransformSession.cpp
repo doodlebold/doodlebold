@@ -250,7 +250,8 @@ void TransformSession::copyTree() {
 }
 
 bool TransformSession::followUnderlay() {
-    if (m_doc.underlayKey() == m_underlayKey)
+    // A tree without the moved layers is never copied: the session's own copy keeps them until the canvas cancels it.
+    if (m_doc.underlayKey() == m_underlayKey || !layersPresent())
         return false;
     copyTree();
     m_floating.reset();
@@ -258,6 +259,15 @@ bool TransformSession::followUnderlay() {
     m_projection.invalidate(m_doc.rect());
     m_dirty |= m_doc.rect();
     return true;
+}
+
+bool TransformSession::layersPresent() const {
+    const auto present = [&](LayerId id) { return m_doc.layer(id) != nullptr; };
+    if (!m_moved.empty())
+        return std::ranges::all_of(m_selected, present) &&
+               std::ranges::all_of(m_moved, [&](const MovedLayer& moved) { return present(moved.id); });
+    const LayerNode* node = m_doc.layer(m_layer);
+    return node && (!m_onMask || node->mask);
 }
 
 void TransformSession::setOptions(const MarqueeOptions& options) {
@@ -574,6 +584,8 @@ void TransformSession::refreshCpu(bool dragQuality) {
     ++m_cpuPreviews;
     for (const MovedLayer& moved : m_moved) {
         LayerNode* layer = m_layers.find(moved.id);
+        if (!layer)
+            continue;  // followUnderlay never copies a tree without it; a layer gone all the same is not reached for
         layer->pixels = transform::moveExactly(moved.pixels, moved.box, transform::Turn::None, m_offset);
         if (moved.mask)
             layer->mask = transform::carryMask(
@@ -586,6 +598,8 @@ void TransformSession::refreshCpu(bool dragQuality) {
     LayerNode* node = m_layers.find(m_layer);
     if (!m_moved.empty()) {
         // Done above.
+    } else if (!node) {
+        // As for the layers moved together: never copied without it, and not reached for if gone all the same.
     } else if (isIdentity()) {
         if (m_onMask)
             node->mask = m_maskOriginal;

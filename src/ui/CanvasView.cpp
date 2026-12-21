@@ -256,7 +256,14 @@ void CanvasView::connectDocument(Document* doc) {
     // The timeline's view (the onion skins, a track's opacity) or the start of play changes what shows round an open session
     // without ending it; the document marks the whole canvas changed then (Document::rebuildUnderlay).
     connect(doc, &Document::imageChanged, this, [this] {
-        if (!m_session || m_committing || !m_session->followUnderlay())
+        if (!m_session || m_committing)
+            return;
+        // An undo or redo that took the session's layer away says the canvas changed before layersChanged would cancel it.
+        if (!m_session->layersPresent()) {
+            cancelTransform();
+            return;
+        }
+        if (!m_session->followUnderlay())
             return;
         m_unloadFloating = true;
         prepareFloating();
