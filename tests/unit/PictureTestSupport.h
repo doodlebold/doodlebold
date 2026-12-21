@@ -42,6 +42,12 @@ inline QByteArray svgPicture() {
     return QByteArray(R"(<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>)");
 }
 
+// A 4 × 4 gradient as lossless WebP (Qt's plugin reads it where installed), written out so that the test needs no WebP writer.
+inline QByteArray webpPicture() {
+    return QByteArray::fromHex(
+        "5249464638000000574542505650384c2b0000002f03c000007f40906d33b022dc1fe90cc33380f35f840c00cb3be42a10d1ff8040806870244fb88888486300");
+}
+
 // While it lives, Qt offers the picture readers the program has. KDE's PostScript reader offers itself only in a GUI application, as
 // Doodlebold is, so one is made (offscreen) when the test has none. It goes with this, as the tests after it in the same process expect
 // no application (a frame store's queued reports, for one).
@@ -111,6 +117,36 @@ inline QByteArray pngClaiming(QSize size) {
     pngChunk(out, "IDAT", packed);
     pngChunk(out, "IEND", {});
     return out.take();
+}
+
+// A 2 × 2 TGA header (the format's published layout, 18 bytes, rows top to bottom) for the TGAs below.
+inline QByteArray tgaHeader(int colourMapType, int imageType, int mapEntries, int mapEntryBits, int depth) {
+    constexpr int kHeaderBytes = 18;
+    constexpr int kSide = 2;
+    constexpr char kTopToBottom = 0x20;
+    QByteArray b(kHeaderBytes, 0);
+    b[1] = char(colourMapType);
+    b[2] = char(imageType);
+    b[5] = char(mapEntries);  // the map's length, low byte (the map starts at entry 0)
+    b[7] = char(mapEntryBits);
+    b[12] = char(kSide);  // width, low byte
+    b[14] = char(kSide);  // height, low byte
+    b[16] = char(depth);
+    b[17] = kTopToBottom;
+    return b;
+}
+
+// TGAs that Doodlebold's own reader (truecolour, 24 or 32 bits) doesn't take, though KDE's TGA reader reads each: a colour-mapped one
+// (type 1, two 24-bit map entries), a greyscale one (type 3) and a 16-bit truecolour one (type 2).
+inline QByteArray colourMappedTga() {
+    return tgaHeader(1, 1, 2, 24, 8) + QByteArray("\x00\x00\xFF\xFF\xFF\xFF", 6) + QByteArray("\x00\x01\x01\x00", 4);
+}
+inline QByteArray greyscaleTga() {
+    return tgaHeader(0, 3, 0, 0, 8) + QByteArray("\x10\x80\xC0\xFF", 4);
+}
+inline QByteArray sixteenBitTga() {
+    constexpr int kPixelBytes = 2 * 2 * 2;
+    return tgaHeader(0, 2, 0, 0, 16) + QByteArray(kPixelBytes, '\x1F');
 }
 
 // A white PNG of `size` saved at `path`: small on disk whatever its size, as it deflates to almost nothing.

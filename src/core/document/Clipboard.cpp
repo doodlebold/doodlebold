@@ -1,6 +1,13 @@
 #include "core/document/Clipboard.h"
 
+#include "core/io/FileLimits.h"
+#include "core/io/PictureFormats.h"
 #include "core/transform/Lift.h"
+
+#include <QBuffer>
+#include <QGuiApplication>
+#include <QImageReader>
+#include <QMimeData>
 
 #include <algorithm>
 
@@ -12,6 +19,70 @@ ClipboardImage ClipboardImage::centred(const QImage& picture, const QSize& canva
 }
 
 namespace clipboard {
+
+namespace {
+
+// The start of every MIME type of a picture.
+constexpr QLatin1StringView kPictureTypes("image/");
+
+// Qt's name for the clipboard format Windows programs call "PNG", which many offer beside a bitmap.
+constexpr QLatin1StringView kWindowsPng("application/x-qt-windows-mime;value=\"PNG\"");
+
+QString mimeTypeOf(const io::AllowedPictureFormat& format) {
+    return QString::fromLatin1(format.mimeType.data(), qsizetype(format.mimeType.size()));
+}
+
+bool offersAllowedBytes(const QMimeData& mime) {
+    return std::ranges::any_of(io::kAllowedPictureFormats, [&mime](const io::AllowedPictureFormat& f) {
+        return !f.mimeType.empty() && mime.hasFormat(mimeTypeOf(f));
+    });
+}
+
+bool takesSystemPicture(const QMimeData& mime, SystemPicture system) {
+    if (system == SystemPicture::Never || !mime.hasImage())
+        return false;
+    const QStringList types = mime.formats();
+    return std::ranges::none_of(types, [](const QString& type) { return type.startsWith(kPictureTypes); });
+}
+
+// The bytes as a picture of the allowed format their content shows, its claimed size within the decode budget before it is decoded.
+QImage decodedPicture(const QByteArray& bytes) {
+    QBuffer buffer;
+    buffer.setData(bytes);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader;
+    if (!io::openAllowedPicture(reader, buffer))
+        return {};
+    const QSize claimed = reader.size();
+    file_limits::DecodeBudget budget;
+    if (!claimed.isValid() || !budget.take(io::decodedPictureBytes(claimed, reader)))
+        return {};
+    return reader.read();
+}
+
+}
+
+SystemPicture systemPictureHere() {
+    const QString platform = QGuiApplication::platformName();
+    return platform == QLatin1String("xcb") || platform.startsWith(QLatin1String("wayland")) ? SystemPicture::Never
+                                                                                             : SystemPicture::WhenNoPictureBytes;
+}
+
+QImage pastedPicture(const QMimeData& mime, SystemPicture system) {
+    for (const io::AllowedPictureFormat& f : io::kAllowedPictureFormats) {
+        if (f.mimeType.empty() || !mime.hasFormat(mimeTypeOf(f)))
+            continue;
+        if (QImage picture = decodedPicture(mime.data(mimeTypeOf(f))); !picture.isNull())
+            return picture;
+    }
+    if (takesSystemPicture(mime, system))
+        return qvariant_cast<QImage>(mime.imageData());
+    return decodedPicture(mime.data(kWindowsPng));
+}
+
+bool offersPicture(const QMimeData& mime, SystemPicture system) {
+    return offersAllowedBytes(mime) || takesSystemPicture(mime, system) || mime.hasFormat(kWindowsPng);
+}
 
 std::optional<ClipboardImage> copy(const TiledImage& pixels, const SelectionMask* selection) {
     TiledImage part = selection ? transform::liftSelection(pixels, *selection).part : pixels;

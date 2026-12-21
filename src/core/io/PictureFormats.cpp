@@ -11,8 +11,8 @@ namespace doodlebold::io {
 
 namespace {
 
-// Bytes read ahead to find a format's marks: as far as the furthest one reaches (WebP's, 4 bytes at offset 8).
-constexpr qint64 kMarkBytes = 12;
+// Bytes read ahead to find a format's mark: as many as the longest one has (PNG's).
+constexpr qint64 kMarkBytes = 8;
 
 // What one pixel of a decoded picture takes when the reader doesn't say before decoding, in bytes: RGBA with 16 bits a channel, the
 // widest picture Qt gives for these formats (a 16-bit PNG).
@@ -20,30 +20,16 @@ constexpr std::int64_t kWidestPixelBytes = 8;
 
 constexpr int kBitsPerByte = 8;
 
-bool holdsMarks(const AllowedPictureFormat& format, const QByteArray& head) {
-    if (format.marks[0].bytes.empty())
-        return false;
-    return std::ranges::all_of(format.marks, [&](const PictureMark& mark) {
-        const auto at = qsizetype(mark.offset);
-        return mark.bytes.empty() ||
-               (head.size() >= at + qsizetype(mark.bytes.size()) &&
-                std::string_view(head.constData() + at, mark.bytes.size()) == mark.bytes);
-    });
+QByteArray toQt(std::string_view text) {
+    return QByteArray(text.data(), qsizetype(text.size()));
 }
 
-QByteArray toQt(std::string_view format) {
-    return QByteArray(format.data(), qsizetype(format.size()));
-}
-
-// The allowed format `device`'s content shows; else `named` if it is an allowed format without marks; else empty.
-QByteArray allowedFormatOf(QIODevice& device, const QByteArray& named) {
+// The allowed format `device`'s content shows (never one without a mark); else empty.
+QByteArray allowedFormatOf(QIODevice& device) {
     const QByteArray head = device.peek(kMarkBytes);
     for (const AllowedPictureFormat& f : kAllowedPictureFormats)
-        if (holdsMarks(f, head))
+        if (!f.mark.empty() && head.startsWith(toQt(f.mark)))
             return toQt(f.qtFormat);
-    for (const AllowedPictureFormat& f : kAllowedPictureFormats)
-        if (f.marks[0].bytes.empty() && toQt(f.qtFormat) == named)
-            return named;
     return {};
 }
 
@@ -53,7 +39,8 @@ QStringList allowedPictureSuffixes() {
     const QList<QByteArray> readable = QImageReader::supportedImageFormats();
     QStringList out;
     for (const AllowedPictureFormat& f : kAllowedPictureFormats) {
-        if (!readable.contains(toQt(f.qtFormat)))
+        // A format without a mark (TGA) is read by Doodlebold's own reader, whatever Qt has.
+        if (!f.mark.empty() && !readable.contains(toQt(f.qtFormat)))
             continue;
         for (std::string_view suffix : f.suffixes)
             if (!suffix.empty())
@@ -71,8 +58,12 @@ QByteArray allowedFormatForSuffix(const QString& suffix) {
     return {};
 }
 
-bool openAllowedPicture(QImageReader& reader, QIODevice& device, const QByteArray& named) {
-    const QByteArray format = allowedFormatOf(device, named);
+bool namesTga(const QString& suffix) {
+    return allowedFormatForSuffix(suffix) == QByteArrayLiteral("tga");
+}
+
+bool openAllowedPicture(QImageReader& reader, QIODevice& device) {
+    const QByteArray format = allowedFormatOf(device);
     if (format.isEmpty())
         return false;
     // Turned off before the reader makes its handler: with it on, Qt asks every plugin when the named one refuses the bytes.
@@ -87,7 +78,7 @@ bool isAllowedPictureFile(const QString& path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return false;
-    return !allowedFormatOf(file, allowedFormatForSuffix(QFileInfo(path).suffix())).isEmpty();
+    return namesTga(QFileInfo(path).suffix()) || !allowedFormatOf(file).isEmpty();
 }
 
 std::int64_t decodedPictureBytes(QSize size, const QImageReader& reader) {

@@ -1321,6 +1321,57 @@ TEST_F(CanvasToolsTest, TargetSwitchCancelsTransform) {
     EXPECT_EQ(r.canvas.transformSession(), nullptr);
 }
 
+// Undo with a Move or Transform open, when the undo takes the moved layer away (here, the New Frame that made it): the document
+// tells the canvas the onion skins changed before it tells it the layers did, and the session is cancelled then, not followed onto
+// a layer that is gone. The undo itself goes through.
+TEST_F(CanvasToolsTest, UndoCancelsAMoveDrag) {
+    r.paint(QRect(60, 40, 20, 20), Qt::blue);
+    ASSERT_TRUE(r.doc.newFrame());
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    r.use(FixedTool::Move);
+    r.press({70.5, 50.5});
+    r.move({85.5, 60.5});
+    ASSERT_NE(r.canvas.transformSession(), nullptr);
+    ASSERT_TRUE(r.doc.hasUnderlay()) << "frame 0's onion skin, which the undo takes away";
+    ASSERT_TRUE(r.doc.undo());
+    const int undoneTo = r.doc.undoStack()->index();
+    EXPECT_EQ(r.canvas.transformSession(), nullptr);
+    EXPECT_EQ(r.doc.animation().frameCount(), 1);
+    r.release({85.5, 60.5});
+    EXPECT_EQ(r.canvas.transformSession(), nullptr);
+    EXPECT_EQ(r.doc.undoStack()->index(), undoneTo) << "nothing committed after the undo";
+    EXPECT_TRUE(r.doc.undoStack()->canRedo());
+    EXPECT_EQ(r.content(), QRect(60, 40, 20, 20)) << "frame 0's layer, untouched";
+    ASSERT_TRUE(r.doc.redo());
+    EXPECT_EQ(r.doc.animation().frameCount(), 2) << "the undo was the New Frame alone";
+}
+
+TEST_F(CanvasToolsTest, UndoCancelsAnOpenTransform) {
+    r.paint(QRect(60, 40, 20, 20), Qt::blue);
+    ASSERT_TRUE(r.doc.newFrame());
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Resize));
+    r.drag({100, 80}, {140, 120});
+    ASSERT_NE(r.canvas.transformSession(), nullptr);
+    ASSERT_TRUE(r.doc.hasUnderlay());
+    ASSERT_TRUE(r.doc.undo());
+    EXPECT_EQ(r.canvas.transformSession(), nullptr);
+    EXPECT_FALSE(r.canvas.hasTransform());
+    EXPECT_EQ(r.content(), QRect(60, 40, 20, 20));
+}
+
+// The onion skins turned off with a transform open still only change what shows round it: the session stays and follows.
+TEST_F(CanvasToolsTest, OnionToggleKeepsTransform) {
+    r.paint(QRect(60, 40, 20, 20), Qt::blue);
+    ASSERT_TRUE(r.doc.newFrame());
+    r.paint(QRect(60, 40, 40, 40), Qt::red);
+    ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Resize));
+    TimelineView view = r.doc.animation().view;
+    view.onionSkin = false;
+    r.doc.setTimelineView(view);
+    EXPECT_NE(r.canvas.transformSession(), nullptr);
+}
+
 TEST_F(CanvasToolsTest, EscapeDropsAMoveDrag) {
     r.paint(QRect(60, 40, 40, 40), Qt::red);
     r.use(FixedTool::Move);

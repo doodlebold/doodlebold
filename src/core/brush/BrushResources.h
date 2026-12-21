@@ -194,6 +194,9 @@ enum class BrushPictureSize {
 // A brush picture from `reader` (pointed at its file by io::openAllowedPicture), in colour. Null if it can't be read, or if the size its
 // file claims is past what a brush picture may be or past the decode budget, which is checked before anything is decoded.
 QImage readBrushPicture(QImageReader& reader, BrushPictureSize size);
+// A TGA brush picture, read by Doodlebold's own TGA reader alone (readTruecolourTga), within the same size limit and budget. Null for a
+// TGA that reader doesn't take, which is never handed to Qt's or KDE's TGA readers.
+QImage readBrushTga(const QByteArray& bytes, BrushPictureSize size);
 
 // The pictures that come with Doodlebold, read once from the program's resources.
 const std::vector<BrushResource>& builtInResources();

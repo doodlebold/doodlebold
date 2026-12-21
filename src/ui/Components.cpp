@@ -123,4 +123,10 @@ void paintChecker(QPainter& painter, const QRect& area, int cell, QRgb light, QR
     painter.restore();
 }
 
+void plainMessage(QWidget* parent, QMessageBox::Icon icon, const QString& title, const QString& text) {
+    QMessageBox box(icon, title, text, QMessageBox::Ok, parent);
+    box.setTextFormat(Qt::PlainText);
+    box.exec();
+}
+
 }

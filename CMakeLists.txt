@@ -35,7 +35,7 @@ if(DOODLEBOLD_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
   set(CMAKE_CXX_COMPILER_LAUNCHER ${doodlebold_ccache_launcher})
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Svg Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Svg Network Multimedia)
 
 include(cmake/Warnings.cmake)
 include(cmake/Lint.cmake)

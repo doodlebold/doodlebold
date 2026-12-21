@@ -1,5 +1,7 @@
 #include "FfmpegTestSupport.h"
 #include "GifTestSupport.h"
+#include "ImageReaderSpy.h"
+#include "PictureTestSupport.h"
 
 #include "core/animation/AnimationGif.h"
 #include "core/document/Document.h"
@@ -273,6 +275,34 @@ TEST(AnimationGif, OnePictureIsNoAnimation) {
     const QString png = dir.filePath(QStringLiteral("named.gif"));
     QImage(kSide, kSide, QImage::Format_RGB32).save(png, "png");
     EXPECT_EQ(gifPictureCount(png), 0);
+}
+
+// A file is asked only whether it is a GIF, by the allow-list's GIF reader: never offered to every installed reader to find what it
+// is (the spy stands for one outside the list). A picture of another format named .gif reads as no GIF at all, and real GIFs read
+// as before.
+TEST(AnimationGif, OnlyTheGifReaderIsAsked) {
+    QTemporaryDir dir;
+    const QString other = dir.filePath(QStringLiteral("other.gif"));
+    ASSERT_TRUE(doodlebold::testing::writeFile(other, doodlebold::testing::ppmPicture()));
+    const QString gif = written(dir, QStringLiteral("two.gif"),
+                                fourByFour({test::filledPicture(kSide, kSide, Red, 10), test::filledPicture(kSide, kSide, Blue, 10)}));
+    const int offeredBefore = test::imageReaderSpyOffers();
+
+    EXPECT_EQ(gifPictureCount(other), 0);
+    EXPECT_FALSE(readGifInfo(other));
+    // A count the file's blocks don't match, so its pictures come from Qt's reader rather than the browser composer.
+    GifInfo claimed;
+    claimed.size = QSize(kSide, kSide);
+    claimed.delaysMs = {100};
+    EXPECT_TRUE(GifPictureReader(other, claimed).picture(0).isNull());
+
+    EXPECT_EQ(gifPictureCount(gif), 2);
+    const std::vector<QImage> read = pictures(gif);
+    ASSERT_EQ(read.size(), 2u);
+    EXPECT_EQ(read[0].pixelColor(0, 0), kRed);
+    EXPECT_EQ(read[1].pixelColor(0, 0), kBlue);
+
+    EXPECT_EQ(test::imageReaderSpyOffers(), offeredBefore);
 }
 
 TEST(AnimationGif, ExportPlanHoldsRuns) {
