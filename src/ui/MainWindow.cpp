@@ -13,6 +13,7 @@
 #include "ui/CrashReportDialog.h"
 #include "ui/CanvasView.h"
 #include "ui/ColumnDivider.h"
+#include "ui/Components.h"
 #include "ui/DocumentTabs.h"
 #include "ui/animation/AnimationController.h"
 #include "ui/animation/FrameStrip.h"
@@ -977,7 +978,8 @@ void MainWindow::askAboutPlugins() {
     }
     showFilterMenus();  // a plugin allowed now may have added filters
     if (m_plugins.notes.size() > notesBefore)
-        QMessageBox::information(this, tr("Plugins"), m_plugins.notes.mid(notesBefore).join(QStringLiteral("\n\n")));
+        components::plainMessage(this, QMessageBox::Information, tr("Plugins"),
+                                 m_plugins.notes.mid(notesBefore).join(QStringLiteral("\n\n")));
 }
 
 void MainWindow::showAbout() {

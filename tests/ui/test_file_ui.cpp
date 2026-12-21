@@ -9,10 +9,12 @@
 #include "ui/FileController.h"
 #include "ui/JpegQualityDialog.h"
 #include "ui/NewCanvasDialog.h"
+#include "ui/PluginQuestions.h"
 #include "ui/MainWindow.h"
 #include "ScreenshotSupport.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QElapsedTimer>
@@ -22,6 +24,7 @@
 #include <QListView>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProgressBar>
@@ -800,6 +803,53 @@ TEST(JpegQualityDialogTest, QuickChangesGiveOneResult) {
 }
 
 // Save asked for during a stroke starts when the pen lifts: the stroke paints into the layers' tiles on threads of its own.
+// The real boxes, which ScriptedFiles answers itself.
+class ShownBoxes : public FileController {
+public:
+    using FileController::askScaleDown;
+    using FileController::FileController;
+    using FileController::showError;
+    using FileController::showNotes;
+};
+
+// Text taken from a file or a plugin (a file's notes, an error or a question naming the file, a plugin's path) is shown as the
+// characters it holds: markup in it, which a box would otherwise draw as formatting, a picture or a link, shows as written.
+TEST_F(FileUiTest, FileTextShowsAsWritten) {
+    const QString markup = QStringLiteral(R"(<b>bold</b> <img src="x.png"> <a href="https://example.com">link</a>)");
+    ASSERT_TRUE(Qt::mightBeRichText(markup)) << "a box left to decide would draw it as markup";
+    QStringList texts;
+    std::vector<Qt::TextFormat> formats;
+    const auto readNextBox = [&] {
+        QTimer::singleShot(0, [&] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!box)
+                return;
+            texts << box->text();
+            formats.push_back(box->textFormat());
+            box->reject();
+        });
+    };
+    ShownBoxes shown(&tabs, FormatRegistry::instance(), nullptr);
+    readNextBox();
+    shown.showNotes(QStringLiteral("Opened"), {markup});
+    readNextBox();
+    shown.showError(QStringLiteral("Open"), markup);
+    readNextBox();
+    (void)shown.askScaleDown(QStringLiteral("Open"), markup, QSize(kMaxCanvasSide + 1, kMaxCanvasSide + 1));
+    readNextBox();
+    (void)plugin_questions::askAboutNew(nullptr, markup);
+    readNextBox();
+    (void)plugin_questions::keepWaitingFor(nullptr, markup);
+    readNextBox();
+    (void)plugin_questions::keepOffAfterCrash(nullptr, markup);
+
+    ASSERT_EQ(texts.size(), 6);
+    for (std::size_t i = 0; i < formats.size(); ++i) {
+        EXPECT_EQ(formats[i], Qt::PlainText) << "box " << i;
+        EXPECT_TRUE(texts[qsizetype(i)].contains(markup)) << "box " << i;
+    }
+}
+
 TEST_F(FileUiTest, SaveWaitsForPenLift) {
     Document* d = paintedDocument();
     files->saveAnswer = path("stroke.doodle");
