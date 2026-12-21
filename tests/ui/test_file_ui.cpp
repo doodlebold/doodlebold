@@ -17,6 +17,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QLabel>
@@ -846,7 +847,8 @@ TEST_F(FileUiTest, FileTextShowsAsWritten) {
     ASSERT_EQ(texts.size(), 6);
     for (std::size_t i = 0; i < formats.size(); ++i) {
         EXPECT_EQ(formats[i], Qt::PlainText) << "box " << i;
-        EXPECT_TRUE(texts[qsizetype(i)].contains(markup)) << "box " << i;
+        // Compared as native paths: a plugin's box shows its path in the system's own form, on Windows with a backslash for every slash.
+        EXPECT_TRUE(QDir::toNativeSeparators(texts[qsizetype(i)]).contains(QDir::toNativeSeparators(markup))) << "box " << i;
     }
 }
 
