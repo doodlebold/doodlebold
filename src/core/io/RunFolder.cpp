@@ -24,7 +24,8 @@ QString lockOf(const QString& run) {
 }
 
 // Makes `root` where it is missing: owner-only when the program makes it. A folder that is already there (one chosen in Options,
-// say) keeps the permissions it has, as the user may share it on purpose; the runs inside are owner-only either way.
+// say) keeps the permissions it has, as the user may share it on purpose. The runs inside are owner-only on Linux and macOS; on
+// Windows they take that folder's permissions (makeRun).
 bool makeRoot(const QString& root) {
     if (QFileInfo(root).isDir())
         return true;
