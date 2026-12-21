@@ -57,6 +57,97 @@ TEST(TransformSession, RefusesWhatCannotBeTransformed) {
     EXPECT_EQ(TransformSession::beginTransform(doc, layer, TransformMode::Resize, options()).error(), EditError::LayerLocked);
 }
 
+namespace {
+
+void setVisible(Document& doc, LayerId id, bool visible) {
+    LayerProps props = doc.layer(id)->props;
+    props.visible = visible;
+    ASSERT_TRUE(doc.setLayerProps(id, props));
+}
+
+// A layer of its own holding a filled rectangle.
+LayerId addPainted(Document& doc, const QRect& area, const QColor& colour) {
+    const LayerId id = doc.addLayer().value();
+    doc.paintTarget(id).value()->fill(area, colour);
+    doc.notifyPixelsChanged(id, area);
+    return id;
+}
+
+QRect contentOf(const Document& doc, LayerId id) {
+    return doc.layer(id)->pixels.contentBounds(true);
+}
+
+const QPoint kStep(20, 10);
+
+}
+
+// Nothing unseen moves by accident: Move, Transform and the arrow keys' nudge (Document::moveLayerExactly) refuse a hidden layer, and
+// its mask moved alone. The flips and turns don't ask.
+TEST(TransformSession, HiddenLayerIsRefused) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId id = doc.currentLayerId();
+    const Quad moved = Quad::of(QRectF(100, 60, 40, 40).translated(kStep));
+    const transform::Warp warp = transform::Warp::over(QRect(100, 60, 40, 40), moved, 0.0, 2);
+    for (const bool mask : {false, true}) {
+        SCOPED_TRACE(mask ? "its mask alone" : "the layer");
+        if (mask) {
+            setVisible(doc, id, true);
+            ASSERT_TRUE(doc.addLayerMask(id));
+            ASSERT_TRUE(doc.maskTarget());
+        }
+        setVisible(doc, id, false);
+        EXPECT_EQ(TransformSession::beginTransform(doc, id, TransformMode::Resize, options()).error(), EditError::LayerHidden);
+        EXPECT_EQ(TransformSession::beginMove(doc, id, options()).error(), EditError::LayerHidden);
+        EXPECT_EQ(TransformSession::beginMoveLayers(doc, {id}, options()).error(), EditError::LayerHidden);
+        EXPECT_EQ(doc.moveLayerExactly(id, transform::Turn::None, kStep).error(), EditError::LayerHidden);
+        EXPECT_EQ(doc.transformLayer(id, moved, transform::Interpolation::Nearest).error(), EditError::LayerHidden);
+        EXPECT_EQ(doc.warpLayer(id, warp, transform::Interpolation::Nearest).error(), EditError::LayerHidden);
+    }
+    doc.setMaskTarget(false);
+    EXPECT_TRUE(doc.moveLayerExactly(id, transform::Turn::FlipHorizontal));
+}
+
+// One hidden layer among those chosen refuses them all, as a locked one does.
+TEST(TransformSession, OneHiddenRefusesAll) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId shown = doc.currentLayerId();
+    const LayerId hidden = addPainted(doc, QRect(10, 10, 20, 20), Qt::blue);
+    setVisible(doc, hidden, false);
+    EXPECT_EQ(TransformSession::beginMoveLayers(doc, {shown, hidden}, options()).error(), EditError::LayerHidden);
+    EXPECT_EQ(doc.moveLayersExactly({shown, hidden}, kStep).error(), EditError::LayerHidden);
+    EXPECT_EQ(contentOf(doc, shown), QRect(100, 60, 40, 40));
+}
+
+// A layer shown inside a hidden folder can be painted on, so it can be moved and transformed too. The hidden folder itself can't.
+TEST(TransformSession, HiddenFolderAsInPainting) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId inside = doc.currentLayerId();
+    const LayerId folder = doc.addFolder().value();
+    ASSERT_TRUE(doc.moveLayer(inside, folder, 0));
+    setVisible(doc, folder, false);
+    ASSERT_TRUE(doc.paintTarget(inside));
+    EXPECT_TRUE(TransformSession::beginMove(doc, inside, options()));
+    EXPECT_TRUE(TransformSession::beginTransform(doc, inside, TransformMode::Resize, options()));
+    EXPECT_EQ(TransformSession::beginMoveLayers(doc, {folder}, options()).error(), EditError::LayerHidden);
+}
+
+// A hidden layer inside a folder that shows goes along with the folder, or it would be out of place when shown again.
+TEST(TransformSession, HiddenInFolderMovesAlong) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId shown = doc.currentLayerId();
+    const LayerId hidden = addPainted(doc, QRect(10, 10, 20, 20), Qt::blue);
+    const LayerId folder = doc.addFolder().value();
+    ASSERT_TRUE(doc.moveLayers({shown, hidden}, folder, 0));
+    setVisible(doc, hidden, false);
+    ASSERT_TRUE(doc.moveLayersExactly({folder}, kStep));
+    EXPECT_EQ(contentOf(doc, shown), QRect(100, 60, 40, 40).translated(kStep));
+    EXPECT_EQ(contentOf(doc, hidden), QRect(10, 10, 20, 20).translated(kStep));
+}
+
 TEST(TransformSession, StartsUntouched) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);

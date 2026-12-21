@@ -57,7 +57,7 @@ public:
     };
 
     // Starts on layer id of doc, or says why it cannot be transformed: a folder (NotARasterLayer), a locked layer
-    // (LayerLocked), nothing to transform (NoChange). While its mask is the target, the mask alone is moved or transformed, a
+    // (LayerLocked), a hidden one (LayerHidden), nothing to transform (NoChange). While its mask is the target, the mask alone is moved or transformed, a
     // folder's or a text layer's too (transform_edits::onMask), and the pixels stay. The session must not outlive doc and is
     // only valid while the document does not change under it (the owner cancels it then).
     static EditResult<std::shared_ptr<TransformSession>> beginTransform(Document& doc, LayerId id, TransformMode mode,

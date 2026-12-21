@@ -8,7 +8,8 @@
 // Moving a layer's pixels as pure functions on a DocumentState. Without a selection the whole layer moves. With one, only the
 // selected part moves: it is lifted out (each pixel by its coverage, transform/Lift.h), the hole stays transparent,
 // the part is moved and laid over what remained, and the selection goes through the same transform. Pixels moved off the canvas
-// are lost. Common refusals: a folder (NotARasterLayer), a locked layer (LayerLocked), nothing to move (NoChange).
+// are lost. Common refusals: a folder (NotARasterLayer), a locked layer (LayerLocked), a hidden one (LayerHidden; the flips and turns
+// take it), nothing to move (NoChange).
 // While the current layer's mask is the target, its mask moves alone in the same way, a folder's too, and the pixels stay.
 namespace doodlebold::transform_edits {
 
@@ -30,6 +31,7 @@ EditResult<> warpLayer(DocumentState& s, LayerId id, const transform::Warp& warp
 
 EditResult<> moveLayerExactly(DocumentState& s, LayerId id, transform::Turn turn, const QPoint& offset = {});
 // The layers to move for these selected ones: a folder stands for the layers inside it. Each counts once, and the empty ones too.
+// One locked refuses them all, and so does one of the selected hidden; a hidden layer inside a selected folder goes along.
 EditResult<std::vector<LayerId>> layersToMove(const LayerStack& layers, const std::vector<LayerId>& selected);
 // Several whole layers moved together, each with its linked mask; a selection neither limits them nor moves.
 EditResult<> moveLayersExactly(DocumentState& s, const std::vector<LayerId>& selected, const QPoint& offset);

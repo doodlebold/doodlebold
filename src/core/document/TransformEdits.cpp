@@ -29,6 +29,14 @@ std::optional<EditError> refusal(const DocumentState& s, LayerId id) {
     return std::nullopt;
 }
 
+// A move or a transform refuses a hidden layer besides, so nothing unseen moves by accident. As in painting, it's the layer's own eye
+// that counts, not the folders' it is in (Document::paintTarget). The flips and turns, chosen by name, don't ask.
+std::optional<EditError> moveRefusal(const DocumentState& s, LayerId id) {
+    if (const auto why = refusal(s, id))
+        return why;
+    return s.layers.find(id)->props.visible ? std::nullopt : std::optional(EditError::LayerHidden);
+}
+
 // The layer's pixels, or its mask, moved; with a selection only the selected part, laid over what stays, and the selection
 // goes with it.
 template <typename Image>
@@ -125,7 +133,7 @@ EditResult<> moveText(DocumentState& s, LayerId id, const QPointF& delta) {
 
 EditResult<> transformLayer(DocumentState& s, LayerId id, const transform::Quad& destination, transform::Interpolation interpolation,
                             double perspective) {
-    if (const auto why = refusal(s, id))
+    if (const auto why = moveRefusal(s, id))
         return Failure::failure(*why);
     const QRect box = transformBounds(s, id);
     if (box.isEmpty())
@@ -152,7 +160,7 @@ EditResult<> transformLayer(DocumentState& s, LayerId id, const transform::Quad&
 }
 
 EditResult<> warpLayer(DocumentState& s, LayerId id, const transform::Warp& warp, transform::Interpolation interpolation) {
-    if (const auto why = refusal(s, id))
+    if (const auto why = moveRefusal(s, id))
         return Failure::failure(*why);
     const QRect box = transformBounds(s, id);
     if (box.isEmpty())
@@ -198,6 +206,9 @@ EditResult<std::vector<LayerId>> layersToMove(const LayerStack& layers, const st
     for (const LayerId id : leaves)
         if (layers.find(id)->props.locked)
             return R::failure(EditError::LayerLocked);
+    // The chosen ones alone: a hidden layer inside a folder that shows goes along with it.
+    if (std::ranges::any_of(selected, [&](LayerId id) { return !layers.find(id)->props.visible; }))
+        return R::failure(EditError::LayerHidden);
     return leaves;
 }
 
@@ -231,7 +242,7 @@ EditResult<> moveLayersExactly(DocumentState& s, const std::vector<LayerId>& sel
 }
 
 EditResult<> moveLayerExactly(DocumentState& s, LayerId id, transform::Turn turn, const QPoint& offset) {
-    if (const auto why = refusal(s, id))
+    if (const auto why = turn == transform::Turn::None ? moveRefusal(s, id) : refusal(s, id))
         return Failure::failure(*why);
     const QRect box = transformBounds(s, id);
     if (box.isEmpty())

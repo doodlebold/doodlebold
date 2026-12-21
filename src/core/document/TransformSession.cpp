@@ -151,6 +151,8 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginTransform(D
         return R::failure(EditError::NotForThisLayer);  // Ctrl+T on a text layer is refused; the Move tool moves it
     if (n->props.locked)
         return R::failure(EditError::LayerLocked);
+    if (!n->props.visible)
+        return R::failure(EditError::LayerHidden);
     if (doc.transformBounds(id).isEmpty())
         return R::failure(EditError::NoChange);
     std::shared_ptr<TransformSession> s(new TransformSession(doc, id, Kind::Transform, mode, options));
@@ -168,6 +170,8 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMove(Docume
         return R::failure(EditError::NotARasterLayer);
     if (n->props.locked)
         return R::failure(EditError::LayerLocked);
+    if (!n->props.visible)
+        return R::failure(EditError::LayerHidden);
     if (doc.transformBounds(id).isEmpty())
         return R::failure(EditError::NoChange);
     std::shared_ptr<TransformSession> s(new TransformSession(doc, id, Kind::Move, options.transformMode, options));
