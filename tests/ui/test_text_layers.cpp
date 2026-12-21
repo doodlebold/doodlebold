@@ -549,7 +549,7 @@ TEST(TextLayers, PluginTextPixelsAreBudgeted) {
     struct BudgetOf {
         explicit BudgetOf(std::int64_t bytes) { file_limits::decodeBudgetOverride() = bytes; }
         ~BudgetOf() { file_limits::decodeBudgetOverride() = 0; }
-    } small(kLessThanATile);
+    } budget(kLessThanATile);
     std::int32_t added = 0;
     const auto r = readWithPlugin(oneTextLayer("Plugin", 30.0, added));
     EXPECT_EQ(added, -1);
