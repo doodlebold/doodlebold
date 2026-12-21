@@ -42,6 +42,12 @@ inline QByteArray svgPicture() {
     return QByteArray(R"(<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>)");
 }
 
+// A 4 × 4 gradient as lossless WebP (Qt's plugin reads it where installed), written out so that the test needs no WebP writer.
+inline QByteArray webpPicture() {
+    return QByteArray::fromHex(
+        "5249464638000000574542505650384c2b0000002f03c000007f40906d33b022dc1fe90cc33380f35f840c00cb3be42a10d1ff8040806870244fb88888486300");
+}
+
 // While it lives, Qt offers the picture readers the program has. KDE's PostScript reader offers itself only in a GUI application, as
 // Doodlebold is, so one is made (offscreen) when the test has none. It goes with this, as the tests after it in the same process expect
 // no application (a frame store's queued reports, for one).

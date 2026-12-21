@@ -491,9 +491,8 @@ QString iniUserFolder() {
     return QFileInfo(QFileInfo(probe.fileName()).path()).path();
 }
 
-// Saved keys go to the one settings file every unit test process shares, which outlives the run. Tests running side by side
-// wrote keys into each other's checks, and since a save keeps the keys of commands not in its table, those keys stayed there for
-// the next run. So each key test saves to an empty settings file of its own.
+// Saved keys go to the one settings file the test program's tests share (OwnSettings.cpp), and a save keeps the keys of commands not
+// in its table, so one test's keys would reach the next one's checks. So each key test saves to an empty settings file of its own.
 class KeyTableTest : public ::testing::Test {
 protected:
     void SetUp() override {

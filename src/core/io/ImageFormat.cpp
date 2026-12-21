@@ -427,8 +427,8 @@ std::vector<std::unique_ptr<DocumentFormat>> builtInImageFormats() {
          F{.quality = true}});
     add({QStringLiteral("bmp"), tr("Bitmap image"), {QStringLiteral("bmp")}, {}, ImageFormat::Encoder::Bmp, F{.alpha = true}});
     add({QStringLiteral("tga"), tr("TARGA image"), {QStringLiteral("tga")}, {}, ImageFormat::Encoder::Tga, F{.alpha = true}});
-    // The writable picture formats are psd, psb, bmp, jpg, png and tga. The other allowed ones (io::kAllowedPictureFormats: GIF and
-    // WebP, where Qt reads them) open read-only.
+    // The writable picture formats are psd, psb, bmp, jpg, png and tga. The other allowed one (io::kAllowedPictureFormats: GIF,
+    // where Qt reads it) opens read-only.
     QStringList others;
     for (const QString& ext : io::allowedPictureSuffixes())
         if (!claimed.contains(ext) && !others.contains(ext))

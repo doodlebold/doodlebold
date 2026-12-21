@@ -98,17 +98,15 @@ TEST(ImageFormats, RegistryKnowsTheBuiltIns) {
     EXPECT_TRUE(r.openFilter().contains(QStringLiteral("*.png")));
     EXPECT_TRUE(r.openFilter().contains(QStringLiteral("*.doodle")));
     // Only the allowed picture formats (io::kAllowedPictureFormats), whatever else Qt's plugins read here.
-    for (const char* other : {"tiff", "tif", "svg", "eps", "pdf", "ppm", "xpm", "ico", "heic", "jxl", "xcf"})
+    for (const char* other : {"tiff", "tif", "svg", "eps", "pdf", "ppm", "xpm", "ico", "webp", "heic", "jxl", "xcf"})
         EXPECT_FALSE(r.readableExtensions().contains(QLatin1String(other))) << other;
     if (QImageReader::supportedImageFormats().contains("gif")) {
         EXPECT_TRUE(r.readableExtensions().contains(QStringLiteral("gif")));
     }
     EXPECT_FALSE(format("png").extensions().isEmpty());
     EXPECT_TRUE(format("png").features().alpha);
-    EXPECT_EQ(FormatRegistry::instance().forPath(QStringLiteral("a.webp"), true), nullptr);
-    if (QImageReader::supportedImageFormats().contains("webp")) {
-        EXPECT_NE(FormatRegistry::instance().forPath(QStringLiteral("a.webp"), false), nullptr);
-    }
+    for (const bool writing : {true, false})
+        EXPECT_EQ(r.forPath(QStringLiteral("a.webp"), writing), nullptr) << "writing: " << writing;
     EXPECT_TRUE(format("jpeg").features().quality);
     EXPECT_FALSE(format("jpeg").features().alpha);
 }
@@ -655,7 +653,7 @@ TEST(ImageFormats, PngIsNeverPostScript) {
 }
 
 // The same refusal without Ghostscript, so it runs on every machine: formats Qt reads by content but the allow-list leaves out (PPM,
-// which Qt reads with no plugin; SVG and TIFF where their plugins are installed) open neither under an allowed name nor their own.
+// which Qt reads with no plugin; SVG, TIFF and WebP where their plugins are installed) open neither under an allowed name nor their own.
 TEST(ImageFormats, OtherFormatsAreRefused) {
     QBuffer ppm;
     ppm.setData(ppmPicture());
@@ -667,8 +665,13 @@ TEST(ImageFormats, OtherFormatsAreRefused) {
         {QStringLiteral("ppm.ppm"), ppmPicture()},
         {QStringLiteral("svg.png"), svgPicture()},
         {QStringLiteral("svg.svg"), svgPicture()},
-        {QStringLiteral("ps.webp"), QByteArray(kPostScriptSquare)},
+        {QStringLiteral("ps.jpg"), QByteArray(kPostScriptSquare)},
+        {QStringLiteral("webp.webp"), webpPicture()},
+        {QStringLiteral("webp.png"), webpPicture()},
     };
+    if (QImageReader::supportedImageFormats().contains("webp")) {
+        EXPECT_FALSE(decode(webpPicture()).isNull()) << "Qt reads the test's WebP here, so only the allow-list refuses it";
+    }
     if (QImageWriter::supportedImageFormats().contains("tiff")) {
         const QByteArray tiff = encode(levelsPicture(), "tiff");
         files.emplace_back(QStringLiteral("tiff.png"), tiff);
@@ -682,6 +685,7 @@ TEST(ImageFormats, OtherFormatsAreRefused) {
         const auto loaded = io::loadFile(path);
         ASSERT_FALSE(loaded.ok());
         EXPECT_EQ(loaded.error().kind, FileError::Kind::UnknownFormat);
+        EXPECT_TRUE(loaded.error().describe().startsWith(QStringLiteral("This kind of file is not supported.")));
         EXPECT_FALSE(io::isAllowedPictureFile(path));
     }
 }
@@ -697,8 +701,6 @@ TEST(ImageFormats, AllowedFormatsOpenByContent) {
     };
     if (QImageReader::supportedImageFormats().contains("gif"))
         files.emplace_back(QStringLiteral("gif"), kOnePixelGif);
-    if (QImageWriter::supportedImageFormats().contains("webp"))
-        files.emplace_back(QStringLiteral("webp"), encode(picture, "webp"));
     QTemporaryDir dir;
     for (const auto& [extension, bytes] : files) {
         SCOPED_TRACE(extension.toStdString());
@@ -835,9 +837,11 @@ TEST(PastedPicture, OtherBytesAreRefused) {
     const std::vector<std::pair<QString, QByteArray>> offers = {
         {QStringLiteral("image/png"), ppmPicture()},
         {QStringLiteral("image/png"), svgPicture()},
+        {QStringLiteral("image/png"), webpPicture()},
         {QStringLiteral("image/jpeg"), QByteArray(kPostScriptSquare)},
         {QStringLiteral("image/x-portable-pixmap"), ppmPicture()},
         {QStringLiteral("image/svg+xml"), svgPicture()},
+        {QStringLiteral("image/webp"), webpPicture()},
     };
     for (const auto& [type, bytes] : offers)
         for (const SystemPicture system : kEverySystemPicture) {
@@ -847,6 +851,29 @@ TEST(PastedPicture, OtherBytesAreRefused) {
             EXPECT_TRUE(clipboard::pastedPicture(mime, system).isNull());
         }
     EXPECT_EQ(test::imageReaderSpyOffers(), offeredBefore);
+}
+
+// A browser can offer a picture as WebP beside an allowed format: that one is pasted. WebP alone isn't offered at all.
+TEST(PastedPicture, WebpIsPassedOver) {
+    const QImage picture = levelsPicture();
+    const std::vector<std::pair<QString, QByteArray>> others = {
+        {QStringLiteral("image/png"), encode(picture, "png")},
+        {QStringLiteral("image/jpeg"), encode(picture, "jpeg")},
+        {QStringLiteral("image/bmp"), encode(picture, "bmp")},
+    };
+    for (const SystemPicture system : kEverySystemPicture) {
+        QMimeData mime;
+        mime.setData(QStringLiteral("image/webp"), webpPicture());
+        EXPECT_FALSE(clipboard::offersPicture(mime, system));
+        for (const auto& [type, bytes] : others) {
+            SCOPED_TRACE(type.toStdString());
+            QMimeData beside;
+            beside.setData(QStringLiteral("image/webp"), webpPicture());
+            beside.setData(type, bytes);
+            EXPECT_TRUE(clipboard::offersPicture(beside, system));
+            EXPECT_EQ(clipboard::pastedPicture(beside, system).size(), picture.size());
+        }
+    }
 }
 
 // Where Qt would make the picture from another program's bytes, it is never asked for it: bytes the list refuses stay refused.
@@ -875,6 +902,34 @@ TEST(PastedPicture, SystemPictureOnlyAlone) {
     beside.setData(QStringLiteral("image/x-portable-pixmap"), ppmPicture());
     EXPECT_FALSE(clipboard::offersPicture(beside, SystemPicture::WhenNoPictureBytes));
     EXPECT_TRUE(clipboard::pastedPicture(beside, SystemPicture::WhenNoPictureBytes).isNull());
+}
+
+// Windows' own PNG format is taken where nothing else is: beside a type that keeps the system's picture out (SVG, WebP). It is read by
+// the allow-list's readers like any other bytes, and what pasted without it still does.
+TEST(PastedPicture, WindowsPngIsLastResort) {
+    const QString windowsPng = QStringLiteral("application/x-qt-windows-mime;value=\"PNG\"");
+    const QImage picture = levelsPicture();
+    const QByteArray png = encode(picture, "png");
+    for (const SystemPicture system : kEverySystemPicture) {
+        for (const auto& [type, bytes] :
+             {std::pair(QStringLiteral("image/svg+xml"), svgPicture()), {QStringLiteral("image/webp"), webpPicture()}}) {
+            SCOPED_TRACE(type.toStdString());
+            OutsideClipboard mime(type, bytes);
+            EXPECT_FALSE(clipboard::offersPicture(mime, system));
+            mime.setData(windowsPng, png);
+            EXPECT_TRUE(clipboard::offersPicture(mime, system));
+            EXPECT_EQ(clipboard::pastedPicture(mime, system).size(), picture.size());
+            mime.setData(windowsPng, ppmPicture());
+            EXPECT_TRUE(clipboard::pastedPicture(mime, system).isNull());
+            EXPECT_EQ(mime.qtPictureAsks(), 0);
+        }
+    }
+    QImage systems(30, 20, QImage::Format_RGB32);
+    systems.fill(Qt::blue);
+    QMimeData both;
+    both.setImageData(systems);
+    both.setData(windowsPng, png);
+    EXPECT_EQ(clipboard::pastedPicture(both, SystemPicture::WhenNoPictureBytes), systems);
 }
 
 // The size the bytes claim is held to the decode budget before they are decoded: a 2048 × 2048 PNG of a few kilobytes, 16 MiB

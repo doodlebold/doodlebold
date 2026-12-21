@@ -17,6 +17,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QLabel>
@@ -846,7 +847,8 @@ TEST_F(FileUiTest, FileTextShowsAsWritten) {
     ASSERT_EQ(texts.size(), 6);
     for (std::size_t i = 0; i < formats.size(); ++i) {
         EXPECT_EQ(formats[i], Qt::PlainText) << "box " << i;
-        EXPECT_TRUE(texts[qsizetype(i)].contains(markup)) << "box " << i;
+        // Compared as native paths: a plugin's box shows its path in the system's own form, on Windows with a backslash for every slash.
+        EXPECT_TRUE(QDir::toNativeSeparators(texts[qsizetype(i)]).contains(QDir::toNativeSeparators(markup))) << "box " << i;
     }
 }
 
@@ -1237,6 +1239,25 @@ TEST_F(FileUiTest, JpegOptionsKeptOnOk) {
     const qsizetype sof = bytes.indexOf(QByteArray("\xff\xc0", 2));
     ASSERT_GT(sof, 0);
     EXPECT_EQ(std::uint8_t(bytes[sof + 11]), 0x21);
+}
+
+// The options are kept by the canvas's address, which a canvas made later can be given once the first is closed. The two are made in
+// one place here, so they always share it.
+TEST_F(FileUiTest, ClosedCanvasOptionsForgotten) {
+    const DocumentFormat& jpeg = *FormatRegistry::instance().byId(QStringLiteral("jpeg"));
+    const QSize size(90, 70);
+    ExportOptions chosen;
+    chosen.quality = 33;
+    files->optionsAnswer = chosen;
+    std::optional<Document> canvas;
+    canvas.emplace(size, QColor(Qt::white));
+    files->exportAnswer = path("closed.jpg");
+    ASSERT_TRUE(files->exportAs(&*canvas, jpeg));
+
+    canvas.emplace(size, QColor(Qt::white));
+    files->exportAnswer = path("new.jpg");
+    ASSERT_TRUE(files->exportAs(&*canvas, jpeg));
+    EXPECT_EQ(*files->lastOptionsShown, ExportOptions{});
 }
 
 TEST_F(FileUiTest, JpegExportUsesTheChosenQuality) {

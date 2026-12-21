@@ -25,6 +25,9 @@ namespace {
 // The start of every MIME type of a picture.
 constexpr QLatin1StringView kPictureTypes("image/");
 
+// Qt's name for the clipboard format Windows programs call "PNG", which many offer beside a bitmap.
+constexpr QLatin1StringView kWindowsPng("application/x-qt-windows-mime;value=\"PNG\"");
+
 QString mimeTypeOf(const io::AllowedPictureFormat& format) {
     return QString::fromLatin1(format.mimeType.data(), qsizetype(format.mimeType.size()));
 }
@@ -72,11 +75,13 @@ QImage pastedPicture(const QMimeData& mime, SystemPicture system) {
         if (QImage picture = decodedPicture(mime.data(mimeTypeOf(f))); !picture.isNull())
             return picture;
     }
-    return takesSystemPicture(mime, system) ? qvariant_cast<QImage>(mime.imageData()) : QImage();
+    if (takesSystemPicture(mime, system))
+        return qvariant_cast<QImage>(mime.imageData());
+    return decodedPicture(mime.data(kWindowsPng));
 }
 
 bool offersPicture(const QMimeData& mime, SystemPicture system) {
-    return offersAllowedBytes(mime) || takesSystemPicture(mime, system);
+    return offersAllowedBytes(mime) || takesSystemPicture(mime, system) || mime.hasFormat(kWindowsPng);
 }
 
 std::optional<ClipboardImage> copy(const TiledImage& pixels, const SelectionMask* selection) {

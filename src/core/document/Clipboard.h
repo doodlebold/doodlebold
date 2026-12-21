@@ -59,8 +59,9 @@ enum class SystemPicture {
 SystemPicture systemPictureHere();
 
 // Another program's picture on the clipboard: the first allowed format (io::kAllowedPictureFormats) whose MIME type it offers and whose
-// bytes decode with the allow-list's readers, within the decode budget; else the system's picture where `system` takes it. Null if
-// none.
+// bytes decode with the allow-list's readers, within the decode budget; else the system's picture where `system` takes it; else,
+// read in the same way, the PNG that Windows programs offer under that name, not as image/png: with an image/ type beside it that isn't
+// allowed (SVG, WebP), it is the only one left. Null if none.
 QImage pastedPicture(const QMimeData& mime, SystemPicture system);
 // Whether pastedPicture may find one there, without decoding anything.
 bool offersPicture(const QMimeData& mime, SystemPicture system);
