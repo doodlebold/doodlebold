@@ -316,6 +316,124 @@ TEST(TransformSession, OnionChangeReachesSession) {
     EXPECT_EQ(s.image().pixelColor(180, 80), QColor(Qt::red));
 }
 
+namespace {
+
+// Frame 0 holds two painted layers and is duplicated: frame 1, current, holds copies of both, and frame 0's onion skin shows under
+// it. Undoing the duplication takes both copies away and the onion skin with them.
+std::vector<LayerId> duplicatedFrame(Document& doc) {
+    redSquare(doc);
+    EXPECT_TRUE(doc.addLayer());
+    doc.paintTarget(doc.currentLayerId()).value()->fill(kUnder, Qt::blue);
+    doc.notifyPixelsChanged(doc.currentLayerId(), kUnder);
+    EXPECT_TRUE(doc.duplicateFrames({0}));
+    std::vector<LayerId> copies;
+    for (const LayerNode& n : doc.layers().root().children)
+        copies.push_back(n.props.id);
+    return copies;
+}
+
+}
+
+// Undoing the New Frame that made the moved layer takes it away and changes the onion skins in one go. The canvas hears the
+// onion skins first (Document::installState), and following them must not reach for the layer.
+TEST(TransformSession, UndoneLayerIsNotFollowed) {
+    Document doc(kCanvas, Qt::white);
+    twoFrames(doc);
+    auto s = TransformSession::beginMove(doc, doc.currentLayerId(), options()).value();
+    drag(*s, H::Inside, {110, 70}, {170, 70});
+    ASSERT_TRUE(doc.hasUnderlay()) << "frame 0's onion skin, which the undo takes away";
+    EXPECT_TRUE(s->layersPresent());
+    const quint64 key = doc.underlayKey();
+    ASSERT_TRUE(doc.undo());
+    ASSERT_NE(doc.underlayKey(), key);
+    EXPECT_FALSE(s->followUnderlay());
+    EXPECT_FALSE(s->layersPresent());
+}
+
+TEST(TransformSession, UndoneTransformNotFollowed) {
+    Document doc(kCanvas, Qt::white);
+    twoFrames(doc);
+    auto s = begin(doc, TransformMode::Resize);
+    drag(*s, H::Corner2, {140, 100}, {180, 140});
+    ASSERT_TRUE(doc.hasUnderlay());
+    ASSERT_TRUE(doc.undo());
+    EXPECT_FALSE(s->followUnderlay());
+    EXPECT_FALSE(s->layersPresent());
+}
+
+// Several layers moved together, every one of them taken away by the undo.
+TEST(TransformSession, UndoneLayersAreNotFollowed) {
+    Document doc(kCanvas, Qt::white);
+    const std::vector<LayerId> copies = duplicatedFrame(doc);
+    ASSERT_EQ(copies.size(), 2u);
+    auto s = TransformSession::beginMoveLayers(doc, copies, options()).value();
+    drag(*s, H::Inside, {110, 70}, {170, 70});
+    ASSERT_TRUE(doc.hasUnderlay());
+    ASSERT_TRUE(doc.undo());
+    EXPECT_FALSE(s->followUnderlay());
+    EXPECT_FALSE(s->layersPresent());
+}
+
+// Layers moved together have no one layer of the session's own: the onion skins turned off still reach their preview.
+TEST(TransformSession, MovedLayersFollowOnions) {
+    Document doc(kCanvas, Qt::white);
+    const std::vector<LayerId> copies = duplicatedFrame(doc);
+    auto s = TransformSession::beginMoveLayers(doc, copies, options()).value();
+    drag(*s, H::Inside, {110, 70}, {170, 70});
+    EXPECT_TRUE(s->layersPresent());
+    TimelineView view = doc.animation().view;
+    view.onionSkin = false;
+    doc.setTimelineView(view);
+    EXPECT_TRUE(s->followUnderlay());
+    EXPECT_EQ(s->image().pixelColor(180, 80), QColor(Qt::red));
+}
+
+// A mask moved alone, on a layer the undo takes away.
+TEST(TransformSession, UndoneMaskIsNotFollowed) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    ASSERT_TRUE(doc.addLayerMask(doc.currentLayerId()));
+    ASSERT_TRUE(doc.duplicateFrames({0}));
+    doc.setMaskTarget(true);
+    ASSERT_TRUE(doc.maskTarget());
+    auto s = TransformSession::beginMove(doc, doc.currentLayerId(), options()).value();
+    drag(*s, H::Inside, {110, 70}, {170, 70});
+    ASSERT_TRUE(doc.hasUnderlay());
+    ASSERT_TRUE(doc.undo());
+    EXPECT_FALSE(s->followUnderlay());
+    EXPECT_FALSE(s->layersPresent());
+}
+
+// The mask alone taken away, its layer kept: a session moving the mask has nothing left to move.
+TEST(TransformSession, UndoneMaskAloneIsGone) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    ASSERT_TRUE(doc.addLayerMask(doc.currentLayerId()));
+    ASSERT_TRUE(doc.maskTarget());
+    auto s = TransformSession::beginMove(doc, doc.currentLayerId(), options()).value();
+    drag(*s, H::Inside, {110, 70}, {170, 70});
+    EXPECT_TRUE(s->layersPresent());
+    ASSERT_TRUE(doc.undo());
+    ASSERT_NE(doc.currentLayer(), nullptr);
+    EXPECT_FALSE(s->layersPresent());
+    EXPECT_FALSE(s->followUnderlay());
+}
+
+// Redoing a Delete Frame takes the moved layer away as undoing a New Frame does.
+TEST(TransformSession, RedoneDeleteIsNotFollowed) {
+    Document doc(kCanvas, Qt::white);
+    twoFrames(doc);
+    ASSERT_TRUE(doc.deleteFrames({1}));
+    ASSERT_TRUE(doc.undo());
+    ASSERT_EQ(doc.currentFrame(), 1);
+    auto s = TransformSession::beginMove(doc, doc.currentLayerId(), options()).value();
+    drag(*s, H::Inside, {110, 70}, {170, 70});
+    ASSERT_TRUE(doc.hasUnderlay());
+    ASSERT_TRUE(doc.redo());
+    EXPECT_FALSE(s->followUnderlay());
+    EXPECT_FALSE(s->layersPresent());
+}
+
 // What the session reports changed covers the smooth qualities' soft edge past the quad, so none of it is left undrawn.
 TEST(TransformSession, DirtyCoversTheSoftEdge) {
     Document doc(kCanvas, Qt::white);
