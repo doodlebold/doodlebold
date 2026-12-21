@@ -1241,6 +1241,25 @@ TEST_F(FileUiTest, JpegOptionsKeptOnOk) {
     EXPECT_EQ(std::uint8_t(bytes[sof + 11]), 0x21);
 }
 
+// The options are kept by the canvas's address, which a canvas made later can be given once the first is closed. The two are made in
+// one place here, so they always share it.
+TEST_F(FileUiTest, ClosedCanvasOptionsForgotten) {
+    const DocumentFormat& jpeg = *FormatRegistry::instance().byId(QStringLiteral("jpeg"));
+    const QSize size(90, 70);
+    ExportOptions chosen;
+    chosen.quality = 33;
+    files->optionsAnswer = chosen;
+    std::optional<Document> canvas;
+    canvas.emplace(size, QColor(Qt::white));
+    files->exportAnswer = path("closed.jpg");
+    ASSERT_TRUE(files->exportAs(&*canvas, jpeg));
+
+    canvas.emplace(size, QColor(Qt::white));
+    files->exportAnswer = path("new.jpg");
+    ASSERT_TRUE(files->exportAs(&*canvas, jpeg));
+    EXPECT_EQ(*files->lastOptionsShown, ExportOptions{});
+}
+
 TEST_F(FileUiTest, JpegExportUsesTheChosenQuality) {
     Document* d = paintedDocument(QSize(200, 200));
     for (int y = 0; y < 200; y += 3)
