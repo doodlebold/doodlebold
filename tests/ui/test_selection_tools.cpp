@@ -1918,6 +1918,20 @@ TEST_F(CanvasToolsTest, TransformRefusesEmptyOrLocked) {
     EXPECT_EQ(messages.count(), 2);
 }
 
+// A selection over none of the layer's pixels: Transform refuses it, as Move does, where it opened on the empty selection's box.
+TEST_F(CanvasToolsTest, TransformRefusesEmptyPick) {
+    r.paint(QRect(100, 60, 40, 40), Qt::red);
+    r.use(FixedTool::Marquee);
+    r.marquee({10, 10}, {29, 29});
+    QStringList said;
+    QObject::connect(&r.canvas, &CanvasView::message, &r.canvas, [&said](const QString& text) { said << text; });
+    EXPECT_FALSE(r.canvas.beginTransform());
+    EXPECT_EQ(r.canvas.transformSession(), nullptr);
+    EXPECT_EQ(said, QStringList{QStringLiteral("There are no pixels in the selection to transform")});
+    r.marquee({90, 50}, {119, 79});
+    EXPECT_TRUE(r.canvas.beginTransform()) << "with some of its pixels in the selection it opens";
+}
+
 TEST_F(CanvasToolsTest, DocChangeDropsTransform) {
     r.paint(QRect(100, 60, 40, 40), Qt::red);
     ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Resize));
