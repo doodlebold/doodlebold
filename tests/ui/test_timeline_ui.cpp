@@ -1980,6 +1980,16 @@ struct FakeSoundOutputs {
     }
 };
 
+// 0.1.53's packages were built without Qt Multimedia and played every clip silently. Every build now has it: making a player
+// readies Qt Multimedia's start (no hardware video decoders looked for), with or without FFmpeg and a sound device.
+TEST_F(TimelineUiTest, SoundPlaybackHasQtMultimedia) {
+    for (const char* name : {"QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "QT_FFMPEG_ENCODING_HW_DEVICE_TYPES"}) {
+        qunsetenv(name);
+        SoundPlayback player{[](const SoundClip&) { return std::shared_ptr<const DecodedSound>(); }};
+        EXPECT_EQ(qgetenv(name), QByteArray(",")) << name;
+    }
+}
+
 // Feedback: "on first play, the player freezes and audio crackles. Subsequent plays are fine."
 // The first player started Qt Multimedia at Play (half a second to a second); now the clips are decoded and the output opened
 // before. The clip plays from the samples the external FFmpeg decoded.
@@ -1997,8 +2007,6 @@ TEST_F(TimelineUiTest, TheSoundIsReadyBeforeTheFirstPlay) {
     ASSERT_TRUE(rig.controller.soundPeaks(clip)) << "decoded before Play";
     const SoundPlayback& sound = rig.controller.soundPlayback();
     EXPECT_EQ(sound.outputsMade(), 1);
-    if (SoundPlayback::isAvailable())
-        EXPECT_EQ(qgetenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES"), QByteArray(","));
     rig.controller.togglePlay();
     ASSERT_TRUE(rig.controller.isPlaying());
     EXPECT_EQ(rig.controller.playingSounds().size(), 1u);

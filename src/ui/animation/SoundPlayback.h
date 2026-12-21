@@ -24,8 +24,7 @@ public:
 
 // Plays the sound clips with the animation, each from its place, mixed into one stream on the system's sound output (Qt
 // Multimedia's QAudioSink). A clip plays from its samples as the external FFmpeg decoded them (DecodedSound), which `source`
-// gives once ready: none of a clip is demuxed or decoded inside Doodlebold. A build without Qt Multimedia plays the animation
-// silently; the clips are still saved and exported.
+// gives once ready: none of a clip is demuxed or decoded inside Doodlebold.
 class SoundPlayback {
 public:
     // A clip's decoded sound, or nullptr while it is decoded or when it can't be (asking starts its decoding).
@@ -37,7 +36,6 @@ public:
     SoundPlayback(const SoundPlayback&) = delete;
     SoundPlayback& operator=(const SoundPlayback&) = delete;
 
-    static bool isAvailable();
     // For tests: outputs made from now on come from `make` (nullptr: none).
     void setOutputMaker(OutputMaker make);
     // Gets the clips ready ahead of Play: each one's decoding started, and the output opened once one has samples (the first
@@ -53,9 +51,9 @@ public:
     // A clip's sound has been decoded: the output is opened ahead of Play, and while playing the clip comes in at its place.
     void soundsReady();
     void stop();
-    // The clips the last play() was given, until stop() (with or without Qt Multimedia).
+    // The clips the last play() was given, until stop() (with or without a sound output).
     const std::vector<int>& playing() const { return m_playing; }
-    // How many outputs have been opened, for tests (none without Qt Multimedia, unless a test gives its own).
+    // How many outputs have been opened, for tests (none without a sound output, unless a test gives its own).
     int outputsMade() const { return m_outputsMade; }
 
 private:

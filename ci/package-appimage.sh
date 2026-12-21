@@ -30,3 +30,8 @@ export LDAI_OUTPUT="Doodlebold-$version-x86_64.AppImage"
 cp "$ICON" AppDir/doodlebold.png  # appimagetool makes .DirIcon from it
 ./linuxdeploy --appdir AppDir --plugin qt --desktop-file AppDir/usr/share/applications/doodlebold.desktop \
   --icon-file "$ICON" --output appimage
+
+# The animation's sound plays through Qt Multimedia and its backend plugin: 0.1.53 shipped without them, and played no sound.
+for file in libQt6Multimedia.so.6 libffmpegmediaplugin.so; do
+  [ -n "$(find AppDir -name "$file")" ] || { echo "The AppImage has no $file" >&2; exit 1; }
+done
