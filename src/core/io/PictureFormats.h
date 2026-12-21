@@ -27,16 +27,19 @@ struct AllowedPictureFormat {
     std::string_view qtFormat;                  // Qt's reader name
     std::array<std::string_view, 2> suffixes;   // lower case; empty past the last
     std::array<PictureMark, 2> marks;           // all of them are in a file of the format; none for one known only by its name
+    // What another program calls the format on the clipboard; empty for one not taken from it (TGA: with no mark, any bytes under its
+    // name would be read as TGA).
+    std::string_view mimeType;
 };
 
 // Looked for in this order. TGA has no mark, so a TGA is read only when its name says so.
 inline constexpr std::array<AllowedPictureFormat, 6> kAllowedPictureFormats{{
-    {"png", {"png", {}}, {{{0, std::string_view("\x89PNG\r\n\x1A\n", 8)}, {}}}},
-    {"jpeg", {"jpg", "jpeg"}, {{{0, std::string_view("\xFF\xD8\xFF", 3)}, {}}}},
-    {"bmp", {"bmp", {}}, {{{0, "BM"}, {}}}},
-    {"gif", {"gif", {}}, {{{0, "GIF8"}, {}}}},
-    {"webp", {"webp", {}}, {{{0, "RIFF"}, {8, "WEBP"}}}},
-    {"tga", {"tga", {}}, {}},
+    {"png", {"png", {}}, {{{0, std::string_view("\x89PNG\r\n\x1A\n", 8)}, {}}}, "image/png"},
+    {"jpeg", {"jpg", "jpeg"}, {{{0, std::string_view("\xFF\xD8\xFF", 3)}, {}}}, "image/jpeg"},
+    {"bmp", {"bmp", {}}, {{{0, "BM"}, {}}}, "image/bmp"},
+    {"gif", {"gif", {}}, {{{0, "GIF8"}, {}}}, "image/gif"},
+    {"webp", {"webp", {}}, {{{0, "RIFF"}, {8, "WEBP"}}}, "image/webp"},
+    {"tga", {"tga", {}}, {}, {}},
 }};
 
 // The suffixes of the allowed formats Qt reads on this machine, lower case: PNG and BMP always, the rest where Qt's plugins for them

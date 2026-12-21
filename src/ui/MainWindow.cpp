@@ -703,8 +703,9 @@ bool MainWindow::maskCopiedLast() const {
 
 void MainWindow::canvasFromClipboard() {
     const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
-    QImage picture = mime && mime->hasImage() ? qvariant_cast<QImage>(mime->imageData()) : QImage();
-    if (m_clip && (picture.isNull() || (mime && mime->data(QString::fromLatin1(kOwnCopyMime)) == m_clipTag)))
+    const bool ours = m_clip && mime && mime->data(QString::fromLatin1(kOwnCopyMime)) == m_clipTag;
+    QImage picture = ours || !mime ? QImage() : clipboard::pastedPicture(*mime, clipboard::systemPictureHere());
+    if (m_clip && picture.isNull())
         picture = m_clip->image;
     if (picture.isNull()) {
         showError(tr("There is no picture on the clipboard."));
@@ -719,9 +720,10 @@ void MainWindow::paste(bool keepSelection) {
         Document* d = c->document();
         std::optional<ClipboardImage> picture;
         const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
-        const QImage outside = mime && mime->hasImage() ? qvariant_cast<QImage>(mime->imageData()) : QImage();
+        const bool ours = m_clip && mime && mime->data(QString::fromLatin1(kOwnCopyMime)) == m_clipTag;
+        const QImage outside = ours || !mime ? QImage() : clipboard::pastedPicture(*mime, clipboard::systemPictureHere());
         // NOLINTNEXTLINE(bugprone-branch-clone): the last branch gives the same, but only after another program's picture
-        if (m_clip && mime && mime->data(QString::fromLatin1(kOwnCopyMime)) == m_clipTag) {
+        if (ours) {
             picture = m_clip;
         } else if (!outside.isNull()) {
             picture = ClipboardImage::centred(outside, d->size());
