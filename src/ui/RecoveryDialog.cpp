@@ -97,9 +97,11 @@ void RecoveryDialog::addRow(const LeftoverCanvas& canvas) {
     row->setObjectName(QStringLiteral("recoveryRow"));
     auto* name = new QLabel(newest.name, row);
     name->setObjectName(QStringLiteral("recoveryName"));
+    name->setTextFormat(Qt::PlainText);  // the canvas's name may be its file's, and isn't markup
     name->setFont(Theme::font(Theme::TextRole::BodyStrong));
     QLabel* details = components::mutedLabel(detailsOf(newest), row);
     details->setObjectName(QStringLiteral("recoveryDetails"));
+    details->setTextFormat(Qt::PlainText);  // it holds the file's path
     auto* text = new QVBoxLayout;
     text->setSpacing(Theme::kSpaceHair);
     text->addWidget(name);

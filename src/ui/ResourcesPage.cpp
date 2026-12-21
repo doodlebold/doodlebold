@@ -117,6 +117,7 @@ ResourcesPage::ResourcesPage(BrushResourceLibrary* library, ToolBox* tools, QWid
 
     m_message = new QLabel;
     m_message->setObjectName(QStringLiteral("resourceMessage"));
+    m_message->setTextFormat(Qt::PlainText);  // it names pictures by their files' names, which aren't markup
     m_message->setWordWrap(true);
     m_message->hide();
     body->addWidget(m_message);
@@ -313,7 +314,10 @@ bool ResourcesPage::askRemove(const QString& name, const QStringList& tools) {
                (isForm(kind()) ? tr("Removing it puts them back to their default form.")
                                : tr("Removing it puts them back to their default texture.")) +
                QStringLiteral("\n\n") + text;
-    return QMessageBox::question(this, tr("Remove Picture"), text, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+    QMessageBox box(QMessageBox::Question, tr("Remove Picture"), text, QMessageBox::Yes | QMessageBox::No, this);
+    box.setDefaultButton(QMessageBox::No);
+    box.setTextFormat(Qt::PlainText);  // the picture's name is its file's, and isn't markup
+    return box.exec() == QMessageBox::Yes;
 }
 
 std::optional<QString> ResourcesPage::askNewName(const QString& name) {

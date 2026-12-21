@@ -3,6 +3,7 @@
 #include "core/animation/AnimationOps.h"
 #include "core/animation/FrameReadAhead.h"
 #include "core/document/Document.h"
+#include "ui/Components.h"
 #include "ui/FrameProgress.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/SoundPlayback.h"
@@ -1128,7 +1129,7 @@ QString AnimationController::askExportPath(const QString& suggested) {
 }
 
 void AnimationController::showError(const QString& title, const QString& text) {
-    QMessageBox::warning(m_parent, title, text);
+    components::plainMessage(m_parent, QMessageBox::Warning, title, text);
 }
 
 }

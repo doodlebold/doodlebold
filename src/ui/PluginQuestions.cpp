@@ -24,6 +24,7 @@ NewPluginAnswer askAboutNew(QWidget* parent, const QString& path) {
                        "plugins you trust.")
                         .arg(QDir::toNativeSeparators(path)),
                     QMessageBox::NoButton, parent);
+    box.setTextFormat(Qt::PlainText);  // the plugin's path or name, which isn't markup
     QAbstractButton* load = box.addButton(tr("Load It"), QMessageBox::AcceptRole);
     QAbstractButton* later = box.addButton(tr("Not Now"), QMessageBox::RejectRole);
     QAbstractButton* never = box.addButton(tr("Never"), QMessageBox::DestructiveRole);
@@ -39,6 +40,7 @@ bool keepWaitingFor(QWidget* parent, const QString& plugin) {
     QMessageBox box(QMessageBox::Question, tr("A Plugin Isn't Answering"),
                     tr("The plugin %1 has sent nothing for a while. A large file can take long. Wait for it, or stop it?").arg(plugin),
                     QMessageBox::NoButton, parent);
+    box.setTextFormat(Qt::PlainText);  // the plugin's path or name, which isn't markup
     QAbstractButton* wait = box.addButton(tr("Wait"), QMessageBox::AcceptRole);
     box.addButton(tr("Stop It"), QMessageBox::RejectRole);
     box.setDefaultButton(qobject_cast<QPushButton*>(wait));
@@ -52,6 +54,7 @@ bool keepOffAfterCrash(QWidget* parent, const QString& path) {
                        "Options > Plugins can turn it on again.")
                         .arg(QDir::toNativeSeparators(path)),
                     QMessageBox::NoButton, parent);
+    box.setTextFormat(Qt::PlainText);  // the plugin's path or name, which isn't markup
     QAbstractButton* keepOff = box.addButton(tr("Keep It Off"), QMessageBox::AcceptRole);
     box.addButton(tr("Load It Again"), QMessageBox::RejectRole);
     box.setDefaultButton(qobject_cast<QPushButton*>(keepOff));

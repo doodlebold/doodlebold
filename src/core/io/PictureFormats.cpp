@@ -35,15 +35,12 @@ QByteArray toQt(std::string_view format) {
     return QByteArray(format.data(), qsizetype(format.size()));
 }
 
-// The allowed format `device`'s content shows; else `named` if it is an allowed format without marks; else empty.
-QByteArray allowedFormatOf(QIODevice& device, const QByteArray& named) {
+// The allowed format `device`'s content shows (never one without marks); else empty.
+QByteArray allowedFormatOf(QIODevice& device) {
     const QByteArray head = device.peek(kMarkBytes);
     for (const AllowedPictureFormat& f : kAllowedPictureFormats)
         if (holdsMarks(f, head))
             return toQt(f.qtFormat);
-    for (const AllowedPictureFormat& f : kAllowedPictureFormats)
-        if (f.marks[0].bytes.empty() && toQt(f.qtFormat) == named)
-            return named;
     return {};
 }
 
@@ -53,7 +50,8 @@ QStringList allowedPictureSuffixes() {
     const QList<QByteArray> readable = QImageReader::supportedImageFormats();
     QStringList out;
     for (const AllowedPictureFormat& f : kAllowedPictureFormats) {
-        if (!readable.contains(toQt(f.qtFormat)))
+        // A format without a mark (TGA) is read by Doodlebold's own reader, whatever Qt has.
+        if (!f.marks[0].bytes.empty() && !readable.contains(toQt(f.qtFormat)))
             continue;
         for (std::string_view suffix : f.suffixes)
             if (!suffix.empty())
@@ -71,8 +69,12 @@ QByteArray allowedFormatForSuffix(const QString& suffix) {
     return {};
 }
 
-bool openAllowedPicture(QImageReader& reader, QIODevice& device, const QByteArray& named) {
-    const QByteArray format = allowedFormatOf(device, named);
+bool namesTga(const QString& suffix) {
+    return allowedFormatForSuffix(suffix) == QByteArrayLiteral("tga");
+}
+
+bool openAllowedPicture(QImageReader& reader, QIODevice& device) {
+    const QByteArray format = allowedFormatOf(device);
     if (format.isEmpty())
         return false;
     // Turned off before the reader makes its handler: with it on, Qt asks every plugin when the named one refuses the bytes.
@@ -87,7 +89,7 @@ bool isAllowedPictureFile(const QString& path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return false;
-    return !allowedFormatOf(file, allowedFormatForSuffix(QFileInfo(path).suffix())).isEmpty();
+    return namesTga(QFileInfo(path).suffix()) || !allowedFormatOf(file).isEmpty();
 }
 
 std::int64_t decodedPictureBytes(QSize size, const QImageReader& reader) {

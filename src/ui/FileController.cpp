@@ -10,6 +10,7 @@
 #include "core/io/FormatRegistry.h"
 #include "core/io/ImageConvert.h"
 #include "ui/CanvasView.h"
+#include "ui/Components.h"
 #include "ui/DocumentTabs.h"
 #include "ui/JpegQualityDialog.h"
 #include "ui/NewCanvasDialog.h"
@@ -122,11 +123,11 @@ std::optional<ExportOptions> FileController::askExportOptions(const DocumentForm
 }
 
 void FileController::showError(const QString& title, const QString& text) {
-    QMessageBox::warning(m_parent, title, text);
+    components::plainMessage(m_parent, QMessageBox::Warning, title, text);
 }
 
 void FileController::showNotes(const QString& title, const QStringList& notes) {
-    QMessageBox::information(m_parent, title, notes.join(QStringLiteral("\n\n")));
+    components::plainMessage(m_parent, QMessageBox::Information, title, notes.join(QStringLiteral("\n\n")));
 }
 
 void FileController::newDocument() {
@@ -187,6 +188,7 @@ bool FileController::askScaleDown(const QString& title, const QString& what, QSi
                         .arg(fitted.width())
                         .arg(fitted.height()),
                     QMessageBox::Cancel, m_parent);
+    box.setTextFormat(Qt::PlainText);  // `what` may be a file's name, and isn't markup
     QPushButton* scale = box.addButton(tr("Scale Down"), QMessageBox::AcceptRole);
     box.setDefaultButton(scale);
     box.exec();
