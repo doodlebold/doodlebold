@@ -127,7 +127,7 @@ Written in C++20 with Qt 6.5 or newer, CMake and GoogleTest.
 On Fedora, install the dependencies. Other distributions work too with Qt 6.5 or newer, under their own package names.
 
 ```bash
-sudo dnf install cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwayland-devel qt6-qtmultimedia-devel qt6-qtimageformats mesa-libGL-devel gtest-devel gmock-devel libjpeg-turbo-devel wayland-devel wayland-protocols-devel
+sudo dnf install cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwayland-devel qt6-qtmultimedia-devel mesa-libGL-devel gtest-devel gmock-devel libjpeg-turbo-devel wayland-devel wayland-protocols-devel
 ```
 
 Optional: `ffmpeg-free` for video and timelapse export and to hear an animation's sound clips, and `ccache` for faster rebuilds.
@@ -156,8 +156,8 @@ cmake --workflow --preset windows-mingw
 ```
 
 **With Visual Studio**, which the released zip is built with: you need Visual Studio 2022 with the C++ desktop workload, Qt 6.5 or
-newer (MSVC 2022 64-bit, with its Qt Multimedia and Qt Image Formats add-ons; WebP pictures open through the second), CMake 3.25 or
-newer, and `vcpkg install gtest libjpeg-turbo`. In a Developer prompt, with `VCPKG_ROOT` set and Qt's `bin` folder on the `PATH`:
+newer (MSVC 2022 64-bit, with its Qt Multimedia add-on), CMake 3.25 or newer, and `vcpkg install gtest libjpeg-turbo`. In a Developer prompt, with `VCPKG_ROOT`
+set and Qt's `bin` folder on the `PATH`:
 
 ```bat
 cmake --workflow --preset windows-msvc
