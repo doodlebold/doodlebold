@@ -180,6 +180,29 @@ private:
     QSpinBox* m_count;
 };
 
+// Repeat Frames (the Frame menu's Repeat …): how many times the selected frames play, the selection itself the first of them.
+class RepeatFramesDialog : public QDialog {
+    Q_OBJECT
+public:
+    // Times the field starts at: the approved mock's 3.
+    static constexpr int kDefaultTimes = 3;
+    static constexpr int kFewestTimes = 2;  // once is the selection as it is
+    // The most times one Repeat takes: three digits, as Add Multiple's, so a loop of 4 frames at 24 fps can fill 2 min 46 s. The
+    // layers a file holds stop longer selections sooner (animation_ops::repeatFrames).
+    static constexpr int kMostTimes = 999;
+
+    // `frames`: how many are selected, over all of `tracks` tracks.
+    RepeatFramesDialog(int frames, int tracks, QWidget* parent = nullptr);
+    int times() const;
+
+private:
+    QString addedText(int times) const;
+
+    int m_frames;
+    int m_tracks;
+    QSpinBox* m_times;
+};
+
 // Export GIF (File › Export › GIF (.gif)…): which beats, at what rate and size, how it loops, dithered or not, on its paper or
 // clear; with a rough estimate of the file's size (estimateGifBytes).
 class ExportGifDialog : public QDialog {

@@ -54,6 +54,7 @@ public:
     void newFrame();
     void addFrames();  // Add Multiple …: as many empty frames as asked for after the current one, one undo step
     void duplicateFrames(bool selection = true);
+    void repeatFrames();  // Repeat …: the selected frames of every track, copied as many times as asked for, one undo step
     void deleteFrames(bool selection = true);
     void changeHold(int delta);
     void addTrack();
@@ -125,6 +126,7 @@ protected:
     virtual QString askGifPath(const QString& suggested);
     virtual void showError(const QString& title, const QString& text);
     virtual std::optional<int> askFrameCount();
+    virtual std::optional<int> askRepeatTimes(int frames, int tracks);
     virtual std::optional<TimelineView> askOnionSkin(const TimelineView& now);
 
 private:

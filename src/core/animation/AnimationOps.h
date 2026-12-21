@@ -41,6 +41,12 @@ EditResult<int> newFrame(DocumentState& s);
 // Copies of the current track's frames (in their order) after the last of them; the playhead goes to the copy of the frame
 // it was on, or else to the first copy. Returns its index.
 EditResult<int> duplicateFrames(DocumentState& s, std::vector<int> frames);
+struct FrameCell;
+// Repeat …: the frames of `cells`, of any tracks, so they play `times` times (2 or more), the frames themselves the first: on each
+// track (onEachTrack), copies of its frames, all of them in their order `times` − 1 times over, after the last of them, made as
+// duplicateFrames makes them; on the current track the playhead goes where duplicateFrames takes it, in the first of the copies.
+// TooManyLayers, before anything is copied, if a file couldn't hold them all (file_limits::kMaxLayers).
+EditResult<> repeatFrames(DocumentState& s, const std::vector<FrameCell>& cells, int times);
 // LastFrame if the track would have none left. The playhead's frame, if deleted, is replaced by the next one left (or the last).
 EditResult<> deleteFrames(DocumentState& s, std::vector<int> frames);
 // Frames copied in the timeline (Ctrl+C), with their own layers and holds as they were then, and the canvas size they fit.

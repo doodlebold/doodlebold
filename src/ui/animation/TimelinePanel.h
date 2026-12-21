@@ -36,7 +36,7 @@ class FoldedTrackHeaders;
 
 // The timeline under the canvases: it shows the current canvas's frames.
 // - Top, left to right: the Timeline menu (Hide Timeline, Keep Only This Frame), undo and redo, the Frame menu (Add Frame,
-//   Add Multiple, Duplicate, Hold, and Delete apart at its foot), Play (its menu: Loop and Play's speed); on the right Export,
+//   Add Multiple, Duplicate, Repeat, Hold, and Delete apart at its foot), Play (its menu: Loop and Play's speed); on the right Export,
 //   + Add (+ Sound, + Video) and ⋯ (the onion skin, its strength and settings, Show Time, the tracks' Height, Fit).
 // - The track headers' bar (eye, lock, duplicate and delete for the current track) beside the ruler (TimeRuler); the track
 //   headers (TrackHeaders) beside the lanes (FrameStrip); + Add Track under the headers.
@@ -80,6 +80,7 @@ signals:
     void playRequested();
     void newFrameRequested();
     void duplicateRequested();
+    void repeatRequested();  // Repeat …
     void holdSetRequested(int hold);
     void holdAlwaysRequested(bool always);  // on the current track's last frame, the one chosen
     void loopRequested(bool loop);
@@ -183,6 +184,7 @@ private:
     QToolButton* m_play = nullptr;  // the top bar's Play, with its menu
     QToolButton* m_playBottom = nullptr;
     QAction* m_duplicate = nullptr;
+    QAction* m_repeat = nullptr;
     QAction* m_holdFrame = nullptr;
     QAction* m_holdAlways = nullptr;
     QAction* m_delete = nullptr;
