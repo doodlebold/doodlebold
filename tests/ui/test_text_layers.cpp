@@ -24,6 +24,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <functional>
 #include <optional>
@@ -600,18 +601,28 @@ double linePitch(const TextContent& t, int secondLine) {
 
 constexpr int kSecondLine = 4;  // where "two" starts in "one\ntwo"
 
+// The widest line pitch up to `height` px that the system's font has at any whole-pixel size, the sizes fonts are drawn at.
+double nearestPitch(int height, bool fitToPixelGrid) {
+    double nearest = 0.0;
+    for (int em = 1; em <= height; ++em)
+        if (const auto t = twoLines(em, false, fitToPixelGrid))
+            if (const double pitch = linePitch(*t, kSecondLine); pitch <= height)
+                nearest = std::max(nearest, pitch);
+    return nearest;
+}
+
 }
 
 // At SAI2's first size, 20 px of whole height, the lines lie 20 px apart, as SAI2 draws them, and the size kept is the em, smaller.
-// Not every height can be met exactly (HeightPitchNeverWider): the system's font here, fitted to the grid, has no whole-pixel size
-// whose lines lie 50 px apart, only 49 or 51.
+// Not every height can be met exactly (HeightPitchNeverWider): Linux's system font, fitted to the grid, has no whole-pixel size whose
+// lines lie 50 px apart, only 49 or 51, and Windows' Arial, not fitted, none at 20, only 19 or 21. There they lie as near as it allows.
 TEST(TextLayers, HeightSizeSetsLinePitch) {
-    constexpr double kSize = 20.0;
+    constexpr int kSize = 20;
     for (const bool fit : {false, true}) {
         SCOPED_TRACE(::testing::Message() << "fitted " << fit);
         const auto t = twoLines(kSize, true, fit);
         ASSERT_TRUE(t);
-        EXPECT_EQ(linePitch(*t, kSecondLine), kSize);
+        EXPECT_EQ(linePitch(*t, kSecondLine), nearestPitch(kSize, fit));
         EXPECT_LT(t->runs.at(0).style.sizePx, kSize);
     }
 }
@@ -669,13 +680,13 @@ std::vector<LayerNode> throughHelper(const char* folder) {
 
 }
 
-// Through the helper: text_plugin.c's "Height", 20 px of whole height, is drawn with its lines 20 px apart.
+// Through the helper: text_plugin.c's "Height", 20 px of whole height, is drawn with its lines 20 px apart, or as near as the font allows.
 TEST(TextLayers, HelperCarriesHeightSize) {
-    constexpr double kHeightPx = 20.0;  // text_plugin.c's HEIGHT_PX
+    constexpr int kHeightPx = 20;  // text_plugin.c's HEIGHT_PX
     const std::vector<LayerNode> top = throughHelper("text_layers");
     ASSERT_EQ(top.size(), 4u);
     ASSERT_TRUE(top[3].text);
-    EXPECT_EQ(linePitch(*top[3].text, kSecondLine), kHeightPx);
+    EXPECT_EQ(linePitch(*top[3].text, kSecondLine), nearestPitch(kHeightPx, top[3].text->fitToPixelGrid));
     EXPECT_LT(top[3].text->runs.at(0).style.sizePx, kHeightPx);
 }
 
