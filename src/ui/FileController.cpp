@@ -300,7 +300,8 @@ std::pair<QString, const DocumentFormat*> FileController::resolveSaveTarget(cons
 void FileController::rememberOptions(Document* doc, const ExportOptions& options) {
     // With the canvas's first options only: Qt can't tell a lambda's connections apart, and makes none if asked for a unique one.
     if (!m_options.contains(doc))
-        connect(doc, &QObject::destroyed, this, [this](QObject* d) { m_options.remove(static_cast<const Document*>(d)); });
+        // The address is kept, not cast from destroyed's QObject: by then the Document part is gone, and the cast is undefined.
+        connect(doc, &QObject::destroyed, this, [this, doc] { m_options.remove(doc); });
     m_options.insert(doc, options);
 }
 
