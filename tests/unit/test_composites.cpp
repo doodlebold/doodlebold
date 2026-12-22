@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <limits>
+#include <set>
 
 // Composites and their blocks (core/animation/Composites.h): what making, playing, opening and breaking one apart leave on the
 // canvas. The picture at every beat is compared wherever a command must not change it.
@@ -62,6 +63,7 @@ TEST(Composites, MakingKeepsThePicture) {
 }
 
 TEST(Composites, SeveralTracksBecomeOneBlock) {
+    const FirstLabels first;
     Document doc(kCompositeCanvas, Qt::white);
     drawTwoTracks(doc);
     const std::vector<QImage> before = pictures(doc.state());
@@ -196,23 +198,179 @@ TEST(Composites, LockedTracksRefuse) {
     expectRefused(doc.breakApart(0, 0), EditError::TrackLocked, "break apart");
 }
 
-TEST(Composites, LabelsTakeTheFirstFree) {
+// The plus icon's: in the list alone, and one step to undo; from a still picture, on a timeline and with another one open.
+TEST(Composites, ANewOneIsBlank) {
     Document doc(kCompositeCanvas, Qt::white);
-    drawFrames(doc, 12, 1);
-    std::vector<int> ids;
-    for (int i = 0; i < 10; ++i) {
-        const auto made = doc.makeComposite(cellsOf(0, {i}));
-        ASSERT_TRUE(made.ok());
-        ids.push_back(made.value());
-        EXPECT_EQ(doc.animation().composite(made.value())->label, i % 8 + 1);
-    }
-    ASSERT_TRUE(doc.undo().ok());
-    ASSERT_TRUE(doc.undo().ok());
-    ASSERT_TRUE(doc.deleteFrames({2}).ok());
-    ASSERT_TRUE(doc.deleteComposites({ids[2]}).ok());
-    const auto made = doc.makeComposite(cellsOf(0, {9}));
+    stroke(doc, 1);
+    const std::vector<QImage> before = pictures(doc.state());
+    const int steps = doc.undoStack()->count();
+    const auto made = doc.newComposite();
     ASSERT_TRUE(made.ok());
-    EXPECT_EQ(doc.animation().composite(made.value())->label, 3);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    const CompositeHandle c = doc.animation().composite(made.value());
+    ASSERT_TRUE(c);
+    EXPECT_EQ(c->name, QStringLiteral("Composite 1"));
+    ASSERT_EQ(c->tracks.size(), 1u);
+    EXPECT_EQ(holdsOf(c->tracks[0]), std::vector<int>{1});
+    EXPECT_EQ(animation_ops::blocksOf(doc.animation(), made.value()), 0);
+    expectSamePictures(before, pictures(doc.state()), "the canvas");
+    expectWhole(doc.state());
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_TRUE(doc.animation().composites.empty());
+    ASSERT_TRUE(doc.redo().ok());
+
+    ASSERT_TRUE(doc.openComposite(made.value()).ok());
+    EXPECT_FALSE(animation_ops::frameHasDrawing(doc.state(), 0, 0));
+    stroke(doc, 2);
+    const auto another = doc.newComposite();
+    ASSERT_TRUE(another.ok());
+    EXPECT_EQ(doc.openCompositeId(), made.value()) << "the open one stays open";
+    expectWhole(doc.state());
+    ASSERT_TRUE(doc.closeComposite().ok());
+    ASSERT_TRUE(doc.placeComposite(another.value(), 0, 1).ok());
+    EXPECT_EQ(holdsOf(trackAt(doc, 0)), (std::vector<int>{1, 1}));
+    expectWhole(doc.state());
+}
+
+std::vector<int> labelsOf(const Document& doc) {
+    std::vector<int> labels;
+    for (const CompositeHandle& c : doc.animation().composites)
+        labels.push_back(c->label);
+    return labels;
+}
+
+// Seven different ones however they are picked, then each once more, and never Peach; made, blank, duplicated and pasted alike.
+TEST(Composites, NewLabelsAreUnusedOnes) {
+    const std::vector<int> once{1, 2, 3, 4, 5, 6, 7};
+    for (int round = 0; round < 20; ++round) {
+        Document doc(kCompositeCanvas, Qt::white);
+        drawFrames(doc, 3, 1);
+        const auto made = doc.makeComposite(cellsOf(0, {0}));
+        ASSERT_TRUE(made.ok());
+        ASSERT_TRUE(doc.newComposite().ok());
+        ASSERT_TRUE(doc.duplicateComposites({made.value()}).ok());
+        ASSERT_TRUE(doc.pasteComposites(doc.copyComposites({made.value(), made.value() + 1})).ok());
+        ASSERT_TRUE(doc.newComposite().ok());
+        ASSERT_TRUE(doc.newComposite().ok());
+        std::vector<int> labels = labelsOf(doc);
+        std::ranges::sort(labels);
+        ASSERT_EQ(labels, once);
+        for (int i = 0; i < 7; ++i)
+            ASSERT_TRUE(doc.newComposite().ok());
+        labels = labelsOf(doc);
+        std::sort(labels.begin() + 7, labels.end());
+        ASSERT_EQ(std::vector<int>(labels.begin() + 7, labels.end()), once);
+    }
+}
+
+TEST(Composites, NewLabelsAreRandom) {
+    std::set<int> firsts;
+    for (int i = 0; i < 200; ++i) {
+        Document doc(QSize(8, 8), Qt::white);
+        firsts.insert(doc.animation().composite(doc.newComposite().value())->label);
+    }
+    EXPECT_EQ(firsts, (std::set<int>{1, 2, 3, 4, 5, 6, 7}));
+}
+
+// A colour of its own takes none of the seven, and a copy of it gets one of them.
+TEST(Composites, CustomColoursTakeNoLabel) {
+    const FirstLabels first;
+    Document doc(kCompositeCanvas, Qt::white), other(kCompositeCanvas, Qt::white);
+    drawFrames(doc, 3, 1);
+    const int one = doc.makeComposite(cellsOf(0, {0, 1})).value();
+    ASSERT_TRUE(doc.colourComposites({one}, qRgb(1, 2, 3)).ok());
+    const int two = doc.newComposite().value();
+    EXPECT_EQ(doc.animation().composite(two)->label, 1);
+    const int copy = doc.duplicateComposites({one}).value().front();
+    EXPECT_EQ(doc.animation().composite(copy)->label, 2);
+    EXPECT_FALSE(doc.animation().composite(copy)->colour);
+    ASSERT_TRUE(other.newComposite().ok());
+    const int pasted = other.pasteComposites(doc.copyComposites({one})).value().front();
+    EXPECT_EQ(other.animation().composite(pasted)->label, 2);
+    EXPECT_FALSE(other.animation().composite(pasted)->colour);
+    ASSERT_TRUE(other.pasteFrames(doc.copyFrames({0}), 0).ok());  // with a block
+    EXPECT_EQ(other.animation().composites.back()->label, 3);
+    EXPECT_FALSE(other.animation().composites.back()->colour);
+    ASSERT_TRUE(doc.pasteFrames(doc.copyFrames({0}), 0).ok());
+    EXPECT_TRUE(doc.animation().composite(one)->colour) << "a block of its own canvas's plays the same one";
+}
+
+// A track's own colour: over any label or none, one step each; its copy has it, a composite made of it, and the track broken out.
+TEST(Composites, ATracksColourGoesWithIt) {
+    const FirstLabels first;
+    constexpr QRgb kDark = qRgb(75, 31, 111), kLight = qRgb(250, 250, 240);
+    Document doc(kCompositeCanvas, Qt::white);
+    drawTwoTracks(doc);
+    const std::vector<QImage> before = pictures(doc.state());
+    ASSERT_TRUE(doc.setTrackLabel(0, 8).ok()) << "Peach, as a file from before may have it";
+    ASSERT_TRUE(doc.setTrackColour(0, qRgba(75, 31, 111, 40)).ok());
+    EXPECT_EQ(trackAt(doc, 0).colour, kDark) << "opaque";
+    EXPECT_EQ(trackAt(doc, 0).label, 8) << "for a build that doesn't know the colour";
+    EXPECT_EQ(doc.undoStack()->undoText(), QStringLiteral("Track Colour"));
+    expectRefused(doc.setTrackColour(0, kDark), EditError::NoChange, "the same again");
+    expectRefused(doc.setTrackColour(9, kDark), EditError::NoSuchTrack, "none");
+    ASSERT_TRUE(doc.setTrackLabel(0, 8).ok()) << "the label it has, in place of the colour";
+    EXPECT_FALSE(trackAt(doc, 0).colour);
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_EQ(trackAt(doc, 0).colour, kDark);
+    ASSERT_TRUE(doc.setTrackColour(1, kLight).ok());
+    EXPECT_EQ(trackAt(doc, 1).label, 0);
+    expectSamePictures(before, pictures(doc.state()), "coloured");
+
+    ASSERT_TRUE(doc.duplicateTrack(0).ok());
+    EXPECT_EQ(trackAt(doc, 1).colour, kDark);
+    EXPECT_EQ(trackAt(doc, 1).label, 8);
+    ASSERT_TRUE(doc.undo().ok());
+
+    std::vector<FrameCell> cells = cellsOf(0, {0, 1});
+    cells.push_back({1, 0});
+    const auto made = doc.makeComposite(cells);
+    ASSERT_TRUE(made.ok());
+    const CompositeHandle c = doc.animation().composite(made.value());
+    ASSERT_EQ(c->tracks.size(), 2u);
+    EXPECT_EQ(c->tracks[0].colour, kDark);
+    EXPECT_EQ(c->tracks[1].colour, kLight);
+    ASSERT_TRUE(doc.openComposite(made.value()).ok());
+    ASSERT_TRUE(doc.setTrackColour(1, kDark).ok());
+    ASSERT_TRUE(doc.closeComposite().ok());
+    EXPECT_EQ(trackAt(doc, 1).colour, kLight) << "the canvas's own track";
+    ASSERT_TRUE(doc.breakApart(0, 0).ok());
+    EXPECT_EQ(trackAt(doc, 0).colour, kDark);
+    EXPECT_EQ(trackAt(doc, 1).colour, kDark) << "the inner one, as it was coloured inside";
+    expectWhole(doc.state());
+}
+
+// One undo step each, for one or several, also on the open one, which keeps it as it closes. No picture changes.
+TEST(Composites, ColoursAreSetAndUndone) {
+    const FirstLabels first;
+    Document doc(kCompositeCanvas, Qt::white);
+    const int walk = drawWithComposite(doc), blank = doc.newComposite().value();
+    const std::vector<QImage> before = pictures(doc.state());
+    const auto of = [&doc](int id) { return *doc.animation().composite(id); };
+    ASSERT_TRUE(doc.openComposite(walk).ok());
+    ASSERT_TRUE(doc.colourComposites({walk, blank}, qRgba(75, 31, 111, 40)).ok());
+    for (const int id : {walk, blank})
+        EXPECT_EQ(of(id).colour, qRgb(75, 31, 111)) << "opaque";
+    EXPECT_EQ(of(blank).label, 2) << "for a build that doesn't know the colour";
+    expectRefused(doc.colourComposites({walk, blank}, qRgb(75, 31, 111)), EditError::NoChange, "the same again");
+    ASSERT_TRUE(doc.closeComposite().ok());
+    EXPECT_EQ(of(walk).colour, qRgb(75, 31, 111));
+    ASSERT_TRUE(doc.labelComposites({walk, blank}, 5).ok());
+    EXPECT_EQ(of(walk).label, 5);
+    EXPECT_FALSE(of(walk).colour);
+    expectRefused(doc.labelComposites({walk}, 5), EditError::NoChange, "the same label");
+    expectRefused(doc.labelComposites({99}, 5), EditError::NoSuchComposite, "none");
+    expectWhole(doc.state());
+    expectSamePictures(before, pictures(doc.state()), "coloured");
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_EQ(of(blank).colour, qRgb(75, 31, 111));
+    EXPECT_EQ(of(blank).label, 2);
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_FALSE(of(walk).colour);
+    EXPECT_FALSE(of(blank).colour);
+    ASSERT_TRUE(doc.redo().ok());
+    ASSERT_TRUE(doc.redo().ok());
+    EXPECT_EQ(of(walk).label, 5);
 }
 
 // ---- Playing ----
@@ -718,7 +876,7 @@ TEST(Composites, BreakingApartPastTheLimit) {
 
 // ---- The list ----
 
-TEST(Composites, DeletingKeepsTheUsed) {
+TEST(Composites, CopiesAreNamedAndDeleted) {
     Document doc(kCompositeCanvas, Qt::white);
     drawFrames(doc, 4, 1);
     const auto used = doc.makeComposite(cellsOf(0, {0, 1}), QStringLiteral("Walk"));
@@ -730,22 +888,257 @@ TEST(Composites, DeletingKeepsTheUsed) {
     EXPECT_EQ(doc.animation().composite(copies.value()[0])->name, QStringLiteral("Walk copy"));
     EXPECT_EQ(doc.animation().composite(more.value()[0])->name, QStringLiteral("Walk copy 2"));
     expectWhole(doc.state());
-    expectRefused(doc.deleteComposites({used.value()}), EditError::CompositeInUse, "a used one");
-    const auto kept = doc.deleteComposites({used.value(), copies.value()[0], more.value()[0]});
-    ASSERT_TRUE(kept.ok());
-    EXPECT_EQ(kept.value(), 1);
+    ASSERT_TRUE(doc.deleteComposites({copies.value()[0], more.value()[0]}).ok());
     EXPECT_EQ(doc.animation().composites.size(), 1u);
     ASSERT_TRUE(doc.renameComposite(used.value(), QStringLiteral(" Run ")).ok());
     EXPECT_EQ(doc.animation().composite(used.value())->name, QStringLiteral("Run"));
     ASSERT_TRUE(doc.openComposite(used.value()).ok());
     ASSERT_TRUE(doc.renameComposite(used.value(), QStringLiteral("Jump")).ok());
-    expectRefused(doc.deleteComposites({used.value()}), EditError::CompositeInUse, "the open one");
+    expectRefused(doc.deleteComposites({used.value()}), EditError::CompositeOpen, "the open one");
     const auto ofOpen = doc.duplicateComposites({used.value()});
     ASSERT_TRUE(ofOpen.ok());
     EXPECT_EQ(doc.animation().composite(ofOpen.value()[0])->beats(), 2);
     ASSERT_TRUE(doc.closeComposite().ok());
     EXPECT_EQ(doc.animation().composite(used.value())->name, QStringLiteral("Jump"));
     expectWhole(doc.state());
+}
+
+// ---- Deleting ones in use ----
+
+namespace {
+
+// What an undo must bring back, and a redo again: the tracks' frames and the list.
+struct Shape {
+    std::vector<std::vector<std::pair<int, int>>> tracks;  // composite and beats of each frame
+    std::vector<int> composites;
+    int beat = 0;
+    bool operator==(const Shape&) const = default;
+};
+Shape shapeOf(const Document& doc) {
+    const Animation& a = doc.animation();
+    Shape out;
+    for (const AnimationTrack& t : a.tracks) {
+        out.tracks.emplace_back();
+        for (const AnimationFrame& f : t.frames)
+            out.tracks.back().emplace_back(f.composite, f.hold);
+    }
+    for (const CompositeHandle& c : a.composites)
+        out.composites.push_back(c->id);
+    out.beat = a.beat;
+    return out;
+}
+
+// "Track 1": a frame, Walk, two frames, Walk twice as long, Run; "Track 2": Run and nothing else; Idle is played nowhere.
+struct Used {
+    int walk = 0, run = 0, idle = 0;
+};
+Used drawUsed(Document& doc) {
+    drawFrames(doc, 5, 1);
+    Used ids;
+    ids.walk = doc.makeComposite(cellsOf(0, {1, 2}), QStringLiteral("Walk")).value();
+    ids.run = doc.duplicateComposites({ids.walk}).value()[0];
+    ids.idle = doc.duplicateComposites({ids.walk}).value()[0];
+    EXPECT_TRUE(doc.renameComposite(ids.run, QStringLiteral("Run")).ok());
+    EXPECT_TRUE(doc.placeComposites({ids.walk, ids.run}, 0, 4).ok());
+    EXPECT_TRUE(doc.setFramesHold({4}, 4).ok());
+    EXPECT_TRUE(doc.addTrack().ok());
+    EXPECT_TRUE(doc.placeComposite(ids.run, 1, 0).ok());
+    EXPECT_TRUE(doc.deleteFrames({1}).ok());
+    EXPECT_TRUE(doc.renameTrack(0, QStringLiteral("Low")).ok());
+    EXPECT_TRUE(doc.renameTrack(1, QStringLiteral("High")).ok());
+    return ids;
+}
+
+}
+
+TEST(Composites, UsesAreTrackByTrack) {
+    Document doc(kCompositeCanvas, Qt::white);
+    const Used ids = drawUsed(doc);
+    const auto uses = animation_ops::usesOf(doc.animation(), {ids.idle, ids.run, ids.walk});
+    ASSERT_EQ(uses.size(), 3u);
+    const auto expectUse = [&](std::size_t i, int composite, const char* track, int times, bool leftEmpty) {
+        EXPECT_EQ(uses[i].composite, composite) << i;
+        EXPECT_EQ(uses[i].track, QString::fromLatin1(track)) << i;
+        EXPECT_EQ(uses[i].times, times) << i;
+        EXPECT_EQ(uses[i].leftEmpty, leftEmpty) << i;
+    };
+    expectUse(0, ids.run, "High", 1, true);
+    expectUse(1, ids.run, "Low", 1, false);
+    expectUse(2, ids.walk, "Low", 2, false);
+    EXPECT_EQ(animation_ops::blocksOf(doc.animation(), ids.run), 2);
+    ASSERT_TRUE(doc.placeComposite(ids.walk, 1, 1).ok());
+    EXPECT_FALSE(animation_ops::usesOf(doc.animation(), {ids.run})[0].leftEmpty) << "Walk stays on it";
+    EXPECT_TRUE(animation_ops::usesOf(doc.animation(), {ids.run, ids.walk})[0].leftEmpty);
+}
+
+// The blocks go from every track, what follows moves up, an empty track gets an empty frame; one step, undone and done exactly.
+TEST(Composites, DeletingTakesTheBlocksOut) {
+    for (const bool store : {false, true}) {
+        const Store frames(store);
+        Document doc(kCompositeCanvas, Qt::white);
+        const Used ids = drawUsed(doc);
+        ASSERT_TRUE(doc.goToCell(0, 2).ok());
+        const Shape before = shapeOf(doc);
+        const std::vector<QImage> was = pictures(doc.state());
+        const int third = frameAt(doc, 0, 2).id;
+        ASSERT_TRUE(doc.deleteComposites({ids.walk, ids.run, ids.idle}).ok());
+        EXPECT_TRUE(doc.animation().composites.empty());
+        EXPECT_EQ(shapeOf(doc).tracks, (std::vector<std::vector<std::pair<int, int>>>{{{0, 1}, {0, 1}, {0, 1}}, {{0, 1}}}));
+        EXPECT_FALSE(animation_ops::frameHasDrawing(doc.state(), 1, 0));
+        EXPECT_EQ(doc.animation().frameId(doc.currentFrame()), third) << "the playhead stays on its frame";
+        expectWhole(doc.state());
+        const Shape after = shapeOf(doc);
+        const std::vector<QImage> is = pictures(doc.state());
+        ASSERT_TRUE(doc.undo().ok());
+        EXPECT_EQ(shapeOf(doc), before);
+        expectSamePictures(was, pictures(doc.state()), "undone");
+        expectWhole(doc.state());
+        ASSERT_TRUE(doc.redo().ok());
+        EXPECT_EQ(shapeOf(doc), after);
+        expectSamePictures(is, pictures(doc.state()), "done again");
+    }
+}
+
+// From a block taken out the playhead goes to the frame after it, else to the last; in a frame that stays it keeps its beat.
+TEST(Composites, DeletingMovesThePlayhead) {
+    Document doc(kCompositeCanvas, Qt::white);
+    const Used ids = drawUsed(doc);
+    ASSERT_TRUE(doc.goToCell(0, 2).ok());
+    ASSERT_TRUE(doc.setFramesHold({2}, 3).ok());
+    const auto at = [&](int beat, std::vector<int> gone) {
+        EXPECT_TRUE(doc.goToCell(0, 0).ok());
+        EXPECT_TRUE(doc.goToBeat(beat).ok());
+        EXPECT_TRUE(doc.deleteComposites(gone).ok());
+        const int now = doc.beat();
+        expectWhole(doc.state());
+        EXPECT_TRUE(doc.undo().ok());
+        return now;
+    };
+    EXPECT_EQ(holdsOf(trackAt(doc, 0)), (std::vector<int>{1, 2, 3, 1, 4, 2}));
+    EXPECT_EQ(at(2, {ids.walk}), 1) << "on the first Walk";
+    EXPECT_EQ(at(5, {ids.walk}), 3) << "in the held frame, its last beat";
+    EXPECT_EQ(at(9, {ids.walk}), 5) << "on the second Walk: Run follows";
+    EXPECT_EQ(at(9, {ids.walk, ids.run}), 4) << "nothing follows";
+    EXPECT_EQ(at(5, {ids.idle}), 5) << "none on the timeline";
+}
+
+// A longer track above loses its blocks: the playhead, past the end of its own track, doesn't stay past the timeline's.
+TEST(Composites, DeletingKeepsPlayheadInside) {
+    for (const bool open : {false, true}) {
+        Document doc(kCompositeCanvas, Qt::white);
+        const Used ids = drawUsed(doc);
+        ASSERT_TRUE(doc.addTrack().ok());
+        const int top = doc.animation().currentTrack;
+        ASSERT_TRUE(doc.goToCell(1, 0).ok());
+        ASSERT_TRUE(doc.setFramesHold({0}, 40).ok());
+        ASSERT_TRUE(doc.goToCell(top, 0).ok());
+        ASSERT_TRUE(doc.goToBeat(35).ok());
+        ASSERT_EQ(doc.beat(), 35);
+        if (open) {
+            ASSERT_TRUE(doc.openComposite(ids.idle).ok());
+        }
+        ASSERT_TRUE(doc.deleteComposites({ids.run}).ok());
+        if (open) {
+            ASSERT_TRUE(doc.closeComposite().ok());
+        }
+        EXPECT_EQ(doc.animation().currentTrack, top);
+        EXPECT_LT(doc.beat(), doc.animation().totalBeats()) << (open ? "one open" : "none open");
+        expectWhole(doc.state());
+    }
+}
+
+// With one open the blocks are on the timeline set aside; closing it, or a file, shows them gone.
+TEST(Composites, DeletingWhileOneIsOpen) {
+    Document doc(kCompositeCanvas, Qt::white);
+    const Used ids = drawUsed(doc);
+    ASSERT_TRUE(doc.goToCell(0, 4).ok());  // on Walk
+    const Shape before = shapeOf(doc);
+    ASSERT_TRUE(doc.openComposite(ids.run).ok());
+    const std::vector<QImage> inside = pictures(doc.state());
+    expectRefused(doc.deleteComposites({ids.run}), EditError::CompositeOpen, "the open one");
+    ASSERT_TRUE(doc.deleteComposites({ids.walk, ids.run}).ok());
+    EXPECT_EQ(doc.openCompositeId(), ids.run);
+    EXPECT_FALSE(doc.animation().composite(ids.walk));
+    expectSamePictures(inside, pictures(doc.state()), "the open one");
+    expectWhole(doc.state());
+    stroke(doc, 77);
+    ASSERT_TRUE(doc.closeComposite().ok());
+    expectWhole(doc.state());
+    EXPECT_EQ(shapeOf(doc).tracks[0], (std::vector<std::pair<int, int>>{{0, 1}, {0, 1}, {0, 1}, {ids.run, 2}}));
+    EXPECT_EQ(doc.beat(), 3) << "where Walk was, Run is";
+    ASSERT_TRUE(doc.undo().ok());
+    ASSERT_TRUE(doc.undo().ok());
+    (void)doc.closeComposite();
+    EXPECT_EQ(shapeOf(doc), before);
+    expectWhole(doc.state());
+    ASSERT_TRUE(doc.redo().ok());
+    ASSERT_TRUE(doc.redo().ok());
+    expectWhole(doc.state());
+}
+
+// A frame held to the end is as long as the timeline is then.
+TEST(Composites, DeletingEndsHoldAlways) {
+    Document doc(kCompositeCanvas, Qt::white);
+    const Used ids = drawUsed(doc);
+    ASSERT_TRUE(doc.addTrack().ok());
+    const int top = doc.animation().currentTrack;
+    ASSERT_TRUE(doc.setHoldAlways(0, true).ok());
+    ASSERT_EQ(frameAt(doc, top, 0).hold, doc.animation().totalBeats());
+    ASSERT_TRUE(doc.deleteComposites({ids.walk, ids.run}).ok());
+    EXPECT_EQ(doc.animation().totalBeats(), 3);
+    EXPECT_TRUE(frameAt(doc, top, 0).holdAlways);
+    EXPECT_EQ(frameAt(doc, top, 0).hold, 3);
+    expectWhole(doc.state());
+}
+
+// One played on a locked track stays, on the unlocked ones too; the others go.
+TEST(Composites, DeletingKeepsLockedTracks) {
+    Document doc(kCompositeCanvas, Qt::white);
+    const Used ids = drawUsed(doc);
+    ASSERT_TRUE(doc.setTrackLocked(1, true).ok());
+    const auto plan = animation_ops::deletionOf(doc.animation(), {ids.walk, ids.run, ids.idle});
+    EXPECT_EQ(plan.gone, (std::vector<int>{ids.walk, ids.idle}));
+    EXPECT_EQ(plan.locked, std::vector<int>{ids.run});
+    ASSERT_EQ(plan.lockedUses.size(), 1u);
+    EXPECT_EQ(plan.lockedUses[0].track, QStringLiteral("High"));
+    ASSERT_EQ(plan.uses.size(), 1u);
+    EXPECT_EQ(plan.uses[0].composite, ids.walk);
+    expectRefused(doc.deleteComposites({ids.run}), EditError::TrackLocked, "only a locked one");
+    expectRefused(doc.deleteComposites({99}), EditError::NoSuchComposite, "none");
+    ASSERT_TRUE(doc.deleteComposites({ids.walk, ids.run, ids.idle}).ok());
+    EXPECT_EQ(shapeOf(doc).composites, std::vector<int>{ids.run});
+    EXPECT_EQ(animation_ops::blocksOf(doc.animation(), ids.run), 2);
+    expectWhole(doc.state());
+}
+
+// All of a track, a block among it: one empty frame is left, and the composite in the list. Frames alone are refused as ever.
+TEST(Composites, DeletingATracksLastBlock) {
+    for (const bool store : {false, true}) {
+        const Store frames(store);
+        Document doc(kCompositeCanvas, Qt::white);
+        const Used ids = drawUsed(doc);
+        ASSERT_TRUE(doc.goToCell(0, 3).ok());
+        const Shape before = shapeOf(doc);
+        const std::vector<QImage> was = pictures(doc.state());
+        ASSERT_TRUE(doc.setTrackLocked(0, true).ok());
+        expectRefused(doc.deleteFrames({0, 1, 2, 3, 4, 5}), EditError::TrackLocked, "a locked one");
+        ASSERT_TRUE(doc.undo().ok());
+        ASSERT_TRUE(doc.deleteFrames({0, 1, 2, 3, 4, 5}).ok());
+        Shape now = shapeOf(doc);
+        EXPECT_EQ(now.tracks, (std::vector<std::vector<std::pair<int, int>>>{{{0, 1}}, {{ids.run, 2}}}));
+        EXPECT_EQ(now.composites, before.composites);
+        EXPECT_FALSE(animation_ops::frameHasDrawing(doc.state(), 0, 0));
+        EXPECT_EQ(doc.currentFrame(), 0);
+        EXPECT_TRUE(doc.paintTarget(doc.currentLayerId()).ok()) << "drawing goes on there";
+        expectWhole(doc.state());
+        expectRefused(doc.deleteFrames({0}), EditError::LastFrame, "the empty frame");
+        ASSERT_TRUE(doc.undo().ok());
+        EXPECT_EQ(shapeOf(doc), before);
+        expectSamePictures(was, pictures(doc.state()), "undone");
+        ASSERT_TRUE(doc.redo().ok());
+        EXPECT_EQ(shapeOf(doc), now);
+        expectWhole(doc.state());
+    }
 }
 
 TEST(Composites, ACopyIsItsOwn) {
@@ -1001,7 +1394,7 @@ void doSomething(Document& doc, QRandomGenerator& random) {
         const int t = below(std::max(1, a.trackCount()));
         cells.push_back({t, below(a.tracks.empty() ? 1 : a.tracks[std::size_t(t)].frameCount())});
     }
-    switch (below(27)) {
+    switch (below(31)) {
     case 0:
     case 1: (void)doc.makeComposite(cells); break;
     case 2: (void)doc.openComposite(id, below(5)); break;
@@ -1010,7 +1403,10 @@ void doSomething(Document& doc, QRandomGenerator& random) {
     case 5: (void)doc.repeatComposite(track, frame, 1 + below(4)); break;
     case 6: (void)doc.breakApart(track, frame); break;
     case 7: (void)doc.duplicateComposites({id}); break;
-    case 8: (void)doc.deleteComposites({id}); break;
+    case 8:
+        (void)doc.deleteComposites(below(4) == 0 && !a.composites.empty() ? std::vector<int>{id, a.composites.back()->id}
+                                                                          : std::vector<int>{id});
+        break;
     case 9: (void)doc.goToCell(track, frame); break;
     case 10: (void)doc.goToBeat(below(a.totalBeats() + 3)); break;
     case 11: (void)doc.newFrame(); break;
@@ -1036,6 +1432,10 @@ void doSomething(Document& doc, QRandomGenerator& random) {
         if (const std::vector<LayerNode>& all = doc.layers().root().children; !all.empty())
             doc.setCurrentLayer(all[std::size_t(below(int(all.size())))].props.id);
         break;
+    case 26: (void)doc.newComposite(); break;
+    case 27: (void)doc.labelComposites({id}, 1 + below(Composite::kLabels)); break;
+    case 28: (void)doc.colourComposites({id}, random.generate()); break;
+    case 29: (void)(below(2) ? doc.setTrackColour(track, random.generate()) : doc.setTrackLabel(track, below(9))); break;
     default:
         if (doc.paintTarget(doc.currentLayerId()).ok())
             stroke(doc, random.generate(), QRect(below(20), below(20), 1 + below(50), 1 + below(40)));

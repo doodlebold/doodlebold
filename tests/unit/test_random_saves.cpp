@@ -109,6 +109,8 @@ const std::vector<Command>& commands() {
          }},
         {"Delete Track", 1, [](Play& p) { (void)p.doc.deleteTrack(p.track); }},
         {"Move Track", 1, [](Play& p) { (void)p.doc.moveTrack(p.track, p.toTrack); }},
+        {"Colour a track", 1,
+         [](Play& p) { (void)(p.on ? p.doc.setTrackColour(p.track, QRgb(p.beat * 0x10305)) : p.doc.setTrackLabel(p.track, p.track)); }},
         {"Clear Track", 1, [](Play& p) { (void)p.doc.clearTrack(p.track); }},
         {"Lock or unlock a track", 1, [](Play& p) { (void)p.doc.setTrackLocked(p.track, p.on); }},
         {"Hide or show a track", 3, [](Play& p) { (void)p.doc.setTrackHidden(p.track, p.on); }},

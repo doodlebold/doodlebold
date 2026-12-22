@@ -5,6 +5,7 @@
 #include "core/document/DocumentState.h"
 #include "core/document/EditError.h"
 
+#include <QRgb>
 #include <QSize>
 #include <QString>
 
@@ -99,13 +100,15 @@ DocumentState withoutCopies(DocumentState s);
 
 // ---- The operations ----
 
-// Make Composite: the frames of `cells` become a composite, a block of it in their place. Returns the composite's id. On several
-// tracks they become one composite and one block, on the lowest shown of the tracks. Inside, each track keeps when its frames start
-// after the earliest (an empty frame in front), gaps between selected frames close up, and its name, opacity and whether it is
-// hidden. On the block's track later frames follow the block; on the others an empty frame fills the frames' place where any follow.
-// A track left empty goes. Frames all held always keep the length shown. TrackLocked if any of the tracks is; NestedComposite with
-// a block selected or a composite open.
+// To Composite: the frames of `cells` become a composite, a block of it in their place. Returns the composite's
+// id. On several tracks they become one composite and one block, on the lowest shown of the tracks. Inside, each track keeps when
+// its frames start after the earliest (an empty frame in front), gaps between selected frames close up, and its name, opacity and
+// whether it is hidden. On the block's track later frames follow the block; on the others an empty frame fills the frames' place
+// where any follow. A track left empty goes. Frames all held always keep the length shown. TrackLocked if any of the tracks is;
+// NestedComposite with a block selected or a composite open.
 EditResult<int> makeComposite(DocumentState& s, std::vector<FrameCell> cells, const QString& name = {});
+// New composite: one track of one empty frame, played nowhere yet. Returns its id.
+EditResult<int> newComposite(DocumentState& s);
 // A block that plays the composite once, at index `at` among the frames of the drawn track `track`; -1: on a new track at the
 // bottom. The playhead goes to it. Returns the track's index.
 EditResult<int> placeComposite(DocumentState& s, int id, int track, int at);
@@ -118,10 +121,39 @@ EditResult<> repeatComposite(DocumentState& s, int track, int block, int times);
 // MoreLayersThanAFile, before anything is copied, if a file couldn't hold them.
 EditResult<> breakApart(DocumentState& s, int track, int block);
 EditResult<> renameComposite(DocumentState& s, int id, const QString& name);
-// The unused ones of `ids` go; one a block plays, or that is open, stays. Returns how many stayed; CompositeInUse if all did.
-EditResult<int> deleteComposites(DocumentState& s, const std::vector<int>& ids);
+// The Colour menu: all of `ids` get a label colour, 1 … Composite::kLabels, in place of a colour of their own; or one of their own,
+// over the label they have, which a build that doesn't know such colours goes on showing. NoChange if every one has it already.
+EditResult<> labelComposites(DocumentState& s, const std::vector<int>& ids, int label);
+EditResult<> colourComposites(DocumentState& s, const std::vector<int>& ids, QRgb colour);
+// A new composite, made, blank or copied, has at random one of the label colours the fewest composites have, so one none has as long
+// as there is one; colours of their own don't count. `pick` says which of `count`, from 0, for a test to know them; none: at random.
+void pickNewLabelsWith(std::function<int(int count)> pick);
+// Where a composite is played: its blocks on one of the canvas's own tracks.
+struct CompositeUse {
+    int composite = 0;
+    QString track;  // its name
+    int times = 0;
+    bool locked = false;
+    bool leftEmpty = false;  // the track holds blocks of the composites asked about and nothing else
+};
+// Every use of `ids`: composite after composite as given, each one's tracks as the timeline shows them, the uppermost first.
+// Nested composites: a composite's use inside another would be one here too, for the dialog, the locks and the deleting below.
+std::vector<CompositeUse> usesOf(const Animation& a, const std::vector<int>& ids);
 // How many blocks play it.
 int blocksOf(const Animation& a, int id);
+
+// What deleting `ids` does: the open one stays, and those played on a locked track; the others go, with every block of theirs.
+struct CompositeDeletion {
+    std::vector<int> gone;
+    std::vector<CompositeUse> uses;  // of those
+    int open = 0;                    // the open one, 0 if it isn't one of `ids`
+    std::vector<int> locked;
+    std::vector<CompositeUse> lockedUses;  // of those, on the locked tracks alone
+};
+CompositeDeletion deletionOf(const Animation& a, const std::vector<int>& ids);
+// Deletes them so. On every track later frames follow, as when frames are deleted, and a track left with none gets an empty frame.
+// The playhead stays on its frame, or goes where deleting frames takes it. If all stay: CompositeOpen or TrackLocked.
+EditResult<> deleteComposites(DocumentState& s, const std::vector<int>& ids);
 // Those of `cells` that aren't blocks: a Frames command passes blocks by (onFrames).
 std::vector<FrameCell> ordinaryFrames(const Animation& a, std::vector<FrameCell> cells);
 

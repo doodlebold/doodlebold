@@ -212,6 +212,7 @@ public:
     EditResult<> openComposite(int id, int beat = 0);
     EditResult<> closeComposite();
     EditResult<int> makeComposite(const std::vector<animation_ops::FrameCell>& cells, const QString& name = {});
+    EditResult<int> newComposite();
     EditResult<int> placeComposite(int id, int track, int at);
     // Several, one after another from there, in one undo step (animation_ops::placeComposites). Copied ones, on a track: the canvas's
     // own when they are from it and still there, else pasted into it first.
@@ -220,7 +221,9 @@ public:
     EditResult<> repeatComposite(int track, int block, int times);
     EditResult<> breakApart(int track, int block);
     EditResult<> renameComposite(int id, const QString& name);
-    EditResult<int> deleteComposites(const std::vector<int>& ids);
+    EditResult<> labelComposites(const std::vector<int>& ids, int label);
+    EditResult<> colourComposites(const std::vector<int>& ids, QRgb colour);
+    EditResult<> deleteComposites(const std::vector<int>& ids);
     EditResult<std::vector<int>> duplicateComposites(const std::vector<int>& ids);
     animation_ops::CopiedComposites copyComposites(const std::vector<int>& ids) const;
     EditResult<std::vector<int>> pasteComposites(const animation_ops::CopiedComposites& copied);
@@ -239,6 +242,7 @@ public:
     EditResult<> deleteTrack(int track);
     EditResult<> deleteTracks(const std::vector<int>& tracks);
     EditResult<> setTrackLabel(int track, int label);
+    EditResult<> setTrackColour(int track, QRgb colour);
     EditResult<> clearTrack(int track);
     EditResult<> renameTrack(int track, const QString& name);
     EditResult<> moveTrack(int track, int to);

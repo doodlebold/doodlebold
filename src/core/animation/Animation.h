@@ -4,6 +4,7 @@
 #include "core/layers/LayerStack.h"
 
 #include <QByteArray>
+#include <QRgb>
 #include <QSize>
 #include <QString>
 
@@ -160,6 +161,7 @@ struct AnimationTrack {
     int volume = kFullVolume;            // a sound track's loudness, percent of its clips' own: played and exported so
     int opacity = kFullOpacity;          // a drawn track's, percent: its frame's layers flattened, then drawn so over the tracks below
     int label = 0;                       // its label colour, to sort tracks by (1 … kLabels, the timeline's palette); 0: none
+    std::optional<QRgb> colour;  // one of its own, opaque, shown in place of the label's or of none
 
     // How many label colours a track can have (the timeline's palette, TrackLabels): eight, as many as can be told apart at a
     // glance in a row's strip.
@@ -198,7 +200,11 @@ struct AnimationTrack {
 struct Composite {
     int id = 0;  // stable while it lives, unique in the canvas: blocks name it
     QString name;
+    // The label colours a composite is given or can pick: all but the last, Peach (feedback). One that has Peach keeps it.
+    static constexpr int kLabels = 7;
+
     int label = 1;  // its label colour, 1 … AnimationTrack::kLabels
+    std::optional<QRgb> colour;  // one of its own, opaque, shown in place of the label's
     std::vector<AnimationTrack> tracks;  // bottom → top; none only while it is open (ParkedTimeline): they are Animation::tracks then
 
     int beats() const;  // how long it lasts: its longest track's

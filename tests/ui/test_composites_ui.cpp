@@ -28,14 +28,18 @@
 #include <QElapsedTimer>
 #include <QContextMenuEvent>
 #include <QKeyEvent>
+#include <QColorDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QStatusBar>
 #include <QSet>
 #include <QMdiSubWindow>
 #include <QTabletEvent>
@@ -48,6 +52,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <memory>
 
 using namespace doodlebold;
@@ -126,6 +131,17 @@ bool shows(const QImage& picture, const QColor& colour) {
     return false;
 }
 
+// Whether what is drawn on `ground` is lighter than it, by what differs from it most: small text has no pixel of its whole colour.
+bool isLightOn(const QImage& picture, const QColor& ground) {
+    int most = 0;
+    for (int y = 0; y < picture.height(); ++y)
+        for (int x = 0; x < picture.width(); ++x)
+            if (const int by = qGray(picture.pixel(x, y)) - qGray(ground.rgb()); std::abs(by) > std::abs(most))
+                most = by;
+    EXPECT_GT(std::abs(most), 20) << "nothing is drawn on it";
+    return most > 0;
+}
+
 // WCAG's contrast of two colours.
 double contrast(const QColor& a, const QColor& b) {
     const auto light = [](const QColor& c) {
@@ -142,6 +158,7 @@ protected:
         QStandardPaths::setTestModeEnabled(true);
         test::applyTheme();
         AppOptions::settings().clear();
+        animation_ops::pickNewLabelsWith([](int) { return 0; });  // Red first, then Yellow
         window = std::make_unique<MainWindow>();
         window->resize(test::px(1400), test::px(900));
         window->show();
@@ -152,6 +169,7 @@ protected:
         window->command(QStringLiteral("canvas.showTimeline"))->trigger();
         settle();
     }
+    void TearDown() override { animation_ops::pickNewLabelsWith(nullptr); }
     // `count` frames on one track, each with a square of its own, further right in each.
     void frames(int count) {
         for (int i = 0; i < count; ++i) {
@@ -242,6 +260,8 @@ protected:
         mouse(v, QEvent::MouseButtonRelease, end);
         settle();
     }
+    // Rows are dragged: the cursor is the drag's.
+    bool dragsRows() { return list()->isDragging() && list()->viewport()->cursor().shape() == Qt::BitmapCursor; }
     CompositePill* pill() { return window->tabs()->compositePillOf(doc); }
     TrackHeaders* headers() { return window->findChild<TrackHeaders*>(QStringLiteral("trackHeaders")); }
     void pressOn(QWidget* w) {
@@ -322,6 +342,66 @@ protected:
             }
         ADD_FAILURE() << text.toStdString() << " is not in the menu";
     }
+    // An item of a menu's Colour menu, which opens beside it.
+    static void pickColour(QMenu* menu, const QString& text) {
+        auto* colours = menu->findChild<QMenu*>();
+        ASSERT_TRUE(colours);
+        menu->setActiveAction(colours->menuAction());
+        QKeyEvent right(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+        QCoreApplication::sendEvent(menu, &right);
+        ASSERT_TRUE(colours->isVisible());
+        pick(colours, text);
+    }
+    static QStringList coloursOf(QMenu* menu) { return textsOf(menu->findChild<QMenu*>()); }
+    // The colour picker that opens within `open`, given to `use`, which closes it.
+    void withPicker(const std::function<void()>& open, const std::function<void(QColorDialog*)>& use) {
+        bool seen = false;
+        QTimer waits;
+        waits.setInterval(0);
+        QObject::connect(&waits, &QTimer::timeout, [&] {
+            auto* picker = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+            if (!picker || seen)
+                return;
+            seen = true;
+            use(picker);
+        });
+        waits.start();
+        open();
+        EXPECT_TRUE(seen);
+        settle();
+    }
+    // The dialog that asks before used ones are deleted, opened within `open` and closed by `use`.
+    void withDeleteDialog(const std::function<void()>& open, const std::function<void(DeleteCompositesDialog*)>& use) {
+        bool seen = false;
+        QTimer waits;
+        waits.setInterval(0);
+        QObject::connect(&waits, &QTimer::timeout, [&] {
+            auto* dialog = qobject_cast<DeleteCompositesDialog*>(QApplication::activeModalWidget());
+            if (!dialog || seen)
+                return;
+            seen = true;
+            use(dialog);
+        });
+        waits.start();
+        open();
+        EXPECT_TRUE(seen);
+        settle();
+    }
+    static QStringList rowsOf(const DeleteCompositesDialog* dialog) {
+        const auto tracks = dialog->findChildren<QLabel*>(QStringLiteral("compositeUseTrack"));
+        const auto times = dialog->findChildren<QLabel*>(QStringLiteral("compositeUseTimes"));
+        QStringList out;
+        for (int i = 0; i < std::min(tracks.size(), times.size()); ++i)
+            out << tracks[i]->text() + QStringLiteral(": ") + times[i]->text();
+        return out;
+    }
+    static QStringList wordsOf(const DeleteCompositesDialog* dialog) {
+        QStringList out;
+        for (const QLabel* l : dialog->findChildren<QLabel*>())
+            out << l->text();
+        return out;
+    }
+    const Composite& of(int id) const { return *doc->animation().composite(id); }
     QImage grabbed(int track = 0, int frame = 0) { return strip()->grab(strip()->cellRect(track, frame)).toImage(); }
 
     std::unique_ptr<MainWindow> window;
@@ -443,7 +523,161 @@ TEST_F(CompositesUiTest, MakeCompositeOpensThePopup) {
     EXPECT_TRUE(popup()->isVisible());
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList{QStringLiteral("Composite 1")});
     EXPECT_FALSE(panel()->action(QStringLiteral("timelineMakeComposite"))->isEnabled()) << "a block is chosen";
-    EXPECT_FALSE(button("compositeMake")->isEnabled());
+}
+
+// The frames chosen, from their own menu; a block among them, or an open composite, greys it.
+TEST_F(CompositesUiTest, TheFrameMenuMakesOne) {
+    const QString create = QStringLiteral("To Composite");
+    const auto offered = [&](QMenu* menu) {
+        return std::ranges::any_of(menu->actions(), [&](const QAction* a) { return a->text() == create && a->isEnabled(); });
+    };
+    frames(4);
+    strip()->selectFrames({1, 2});
+    withMenu(
+        "frameMenu", [&] { rightClick(strip(), strip()->cellRect(0, 1).center()); },
+        [&](QMenu* menu) {
+            EXPECT_EQ(textsOf(menu),
+                      QStringList({"Duplicate Frame", "Hold …", "Hold Always", "Clear Frame", "-", create, "-", "Delete Frame"}));
+            EXPECT_TRUE(offered(menu));
+            pick(menu, create);
+        });
+    ASSERT_EQ(doc->animation().composites.size(), 1U);
+    EXPECT_EQ(block(0, 1).composite, doc->animation().composites.front()->id);
+    EXPECT_EQ(doc->undoStack()->undoText(), create);
+    EXPECT_EQ(panel()->action(QStringLiteral("timelineMakeComposite"))->text(), create);
+    strip()->selectFrames({0, 1});
+    settle();
+    const auto greyed = [&](QMenu* menu) { EXPECT_FALSE(offered(menu)); };
+    withMenu("frameMenu", [&] { rightClick(strip(), strip()->cellRect(0, 0).center()); }, greyed);
+    ASSERT_TRUE(doc->openComposite(block(0, 1).composite, 0));
+    settle();
+    withMenu("frameMenu", [&] { rightClick(strip(), strip()->cellRect(0, 0).center()); }, greyed);
+}
+
+// One frame, several, and several across tracks, from the frames' own menu and from the bar's.
+TEST_F(CompositesUiTest, ToCompositeTakesAnyFrames) {
+    frames(3);
+    ASSERT_TRUE(doc->addTrack());
+    ASSERT_TRUE(doc->newFrame());
+    settle();
+    using Cells = std::vector<FrameStrip::Cell>;
+    const std::vector<Cells> choices{{{0, 1}}, {{0, 0}, {0, 1}}, {{0, 0}, {0, 1}, {1, 0}}};
+    for (const bool own : {true, false})
+        for (const Cells& cells : choices) {
+            click(strip(), strip()->cellRect(cells.front().track, cells.front().frame).center());
+            for (std::size_t i = 1; i < cells.size(); ++i)
+                click(strip(), strip()->cellRect(cells[i].track, cells[i].frame).center(), Qt::ControlModifier);
+            settle();
+            ASSERT_EQ(strip()->selectedCells().size(), cells.size());
+            if (own) {
+                const QPoint on = strip()->cellRect(cells.front().track, cells.front().frame).center();
+                withMenu("frameMenu", [&] { rightClick(strip(), on); }, [&](QMenu* menu) { pick(menu, QStringLiteral("To Composite")); });
+            } else {
+                panel()->action(QStringLiteral("timelineMakeComposite"))->trigger();
+                settle();
+            }
+            ASSERT_EQ(doc->animation().composites.size(), 1U) << cells.size();
+            const Composite& made = *doc->animation().composites.front();
+            EXPECT_EQ(made.tracks.size(), cells.back().track + 1U);
+            EXPECT_EQ(block(0, cells.front().frame).composite, made.id) << "in the frames' place";
+            EXPECT_EQ(doc->undoStack()->undoText(), QStringLiteral("To Composite"));
+            ASSERT_TRUE(doc->undo());
+            settle();
+        }
+}
+
+// Deleting all that a track holds, a block among it, leaves one empty frame; the composite stays in the list. Every way there is.
+TEST_F(CompositesUiTest, DeletingTheLastBlockWorks) {
+    const int id = composite(3, QStringLiteral("Walk"));
+    const auto choose = [&] {
+        click(strip(), strip()->cellRect(0, 0).center());
+        settle();
+    };
+    const auto expectEmptied = [&](const char* how) {
+        settle();
+        EXPECT_EQ(doc->animation().tracks[0].frameCount(), 1) << how;
+        EXPECT_FALSE(block().isBlock()) << how;
+        EXPECT_FALSE(animation_ops::frameHasDrawing(doc->state(), 0, 0)) << how;
+        EXPECT_TRUE(doc->animation().composite(id)) << how;
+        EXPECT_TRUE(toasts().isEmpty()) << how << ": " << toasts().join(QLatin1Char('|')).toStdString();
+        ASSERT_TRUE(doc->undo()) << how;
+        settle();
+        EXPECT_EQ(block().composite, id) << how << ", undone in one step";
+    };
+    choose();
+    withMenu(
+        "blockMenu", [&] { rightClick(strip(), strip()->cellRect(0, 0).center()); },
+        [&](QMenu* menu) {
+            EXPECT_TRUE(menu->actions().last()->isEnabled());
+            pick(menu, QStringLiteral("Delete"));
+        });
+    expectEmptied("the block's menu");
+    choose();
+    EXPECT_TRUE(key(strip(), Qt::Key_Delete));
+    expectEmptied("the Delete key");
+    for (const char* name : {"canvas.deleteFrame", "edit.cut"}) {
+        choose();
+        QAction* command = window->command(QLatin1String(name));
+        EXPECT_TRUE(command->isEnabled()) << name;
+        command->trigger();
+        expectEmptied(name);
+    }
+    choose();
+    QAction* bar = panel()->action(QStringLiteral("timelineDelete"));
+    EXPECT_TRUE(bar->isEnabled());
+    bar->trigger();
+    expectEmptied("the bar's Frame menu");
+}
+
+// A block and a frame that are all of one track, and all of another's blocks: one step. Of a track with frames alone: not all of them.
+TEST_F(CompositesUiTest, DeletingAcrossTracksLeavesOne) {
+    const int id = composite(2, QStringLiteral("Walk"));
+    ASSERT_TRUE(doc->newFrame());
+    ASSERT_TRUE(doc->addTrack());
+    ASSERT_TRUE(doc->placeComposite(id, 1, 0));
+    ASSERT_TRUE(doc->placeComposite(id, 1, 0));
+    ASSERT_TRUE(doc->deleteFrames({2}));
+    ASSERT_TRUE(doc->addTrack());
+    settle();
+    const auto choose = [this](const std::vector<FrameStrip::Cell>& cells) {
+        click(strip(), strip()->cellRect(cells.front().track, cells.front().frame).center());
+        for (std::size_t i = 1; i < cells.size(); ++i)
+            click(strip(), strip()->cellRect(cells[i].track, cells[i].frame).center(), Qt::ControlModifier);
+        settle();
+    };
+    QAction* bar = panel()->action(QStringLiteral("timelineDelete"));
+    const auto counts = [this] {
+        std::vector<int> out;
+        for (const AnimationTrack& t : doc->animation().tracks)
+            out.push_back(t.frameCount());
+        return out;
+    };
+    const std::vector<int> before = counts();
+    ASSERT_EQ(before, (std::vector<int>{2, 2, 1}));
+    choose({{0, 0}, {0, 1}, {1, 0}, {1, 1}});
+    const int step = doc->undoStack()->index();
+    for (const bool pressed : {true, false}) {
+        EXPECT_TRUE(bar->isEnabled());
+        if (pressed)
+            EXPECT_TRUE(key(strip(), Qt::Key_Delete));
+        else
+            bar->trigger();
+        settle();
+        EXPECT_EQ(counts(), (std::vector<int>{1, 1, 1})) << pressed;
+        EXPECT_FALSE(block(0, 0).isBlock()) << pressed;
+        EXPECT_FALSE(block(1, 0).isBlock()) << pressed;
+        EXPECT_EQ(doc->undoStack()->index(), step + 1);
+        ASSERT_TRUE(doc->undo());
+        settle();
+        EXPECT_EQ(counts(), before);
+        choose({{0, 0}, {0, 1}, {1, 0}, {1, 1}});
+    }
+    choose({{0, 0}, {0, 1}, {2, 0}});
+    EXPECT_FALSE(bar->isEnabled()) << "the third track has frames alone";
+    window->animation()->deleteFrames();
+    settle();
+    EXPECT_EQ(counts(), before);
+    EXPECT_EQ(toasts(), QStringList{QStringLiteral("An animation keeps at least one frame.")});
 }
 
 TEST_F(CompositesUiTest, ABlockHasItsOwnMenu) {
@@ -452,7 +686,7 @@ TEST_F(CompositesUiTest, ABlockHasItsOwnMenu) {
     withMenu(
         "blockMenu", [&] { rightClick(strip(), on); },
         [&](QMenu* menu) {
-            EXPECT_EQ(textsOf(menu), QStringList({"Open Composite", "Repeat …", "Break Apart", "Rename …", "-", "Delete"}));
+            EXPECT_EQ(textsOf(menu), QStringList({"Open Composite", "Repeat …", "Break Apart", "Rename …", "Colour", "-", "Delete"}));
             pick(menu, QStringLiteral("Open Composite"));
         });
     EXPECT_EQ(doc->openCompositeId(), id);
@@ -657,6 +891,8 @@ TEST_F(CompositesUiTest, ItGrowsThenScrolls) {
 // At every width of the timeline what its bar shows lies side by side inside it, open or not.
 TEST_F(CompositesUiTest, TheBarFitsItsWidth) {
     constexpr int kLeastWhole = 560;  // px: narrower, the bar's buttons were squeezed before there were composites too
+    // px more under 100 % UI size: the buttons' texts, rounded up, are wider there than their share, with none open too.
+    const int rounded = test::px(100) < 100 ? 25 : 0;
     const int id = composite(2, QStringLiteral("A name far too long for a bar as narrow as this one can be"));
     TimelinePanel panel;
     panel.setDocument(doc);
@@ -666,7 +902,7 @@ TEST_F(CompositesUiTest, TheBarFitsItsWidth) {
             ASSERT_TRUE(doc->openComposite(id));
         }
         QStringList wrong;
-        for (int width = test::px(kLeastWhole); width <= test::px(900); width += test::px(10)) {
+        for (int width = test::px(kLeastWhole) + rounded; width <= test::px(900); width += test::px(10)) {
             panel.resize(width, test::px(360));
             settle();
             QWidget* bar = panel.compositesButton()->parentWidget();
@@ -751,7 +987,7 @@ TEST_F(CompositesUiTest, CtrlBoxesFromARow) {
     click(v, row("A"));
     mouse(v, QEvent::MouseButtonPress, row("C"), Qt::ControlModifier);
     mouse(v, QEvent::MouseMove, row("D"), Qt::ControlModifier);
-    EXPECT_FALSE(window->findChild<QLabel*>(QStringLiteral("compositeGhost"))) << "no row is dragged";
+    EXPECT_FALSE(dragsRows()) << "no row is dragged";
     mouse(v, QEvent::MouseButtonRelease, row("D"), Qt::ControlModifier);
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"A", "C", "D"}));
 }
@@ -799,12 +1035,12 @@ TEST_F(CompositesUiTest, DraggingGoneRowsEnds) {
         mouse(v, QEvent::MouseButtonPress, from);
         if (begun) {
             mouse(v, QEvent::MouseMove, end);
-            ASSERT_TRUE(window->findChild<QLabel*>(QStringLiteral("compositeGhost")));
+            ASSERT_TRUE(dragsRows());
         }
         undoCopy();
         const int steps = doc->undoStack()->index();
         mouse(v, QEvent::MouseMove, end);
-        EXPECT_FALSE(window->findChild<QLabel*>(QStringLiteral("compositeGhost"))) << begun;
+        EXPECT_FALSE(dragsRows()) << begun;
         EXPECT_FALSE(list()->isDragging()) << begun;
         mouse(v, QEvent::MouseButtonRelease, end);
         EXPECT_EQ(doc->undoStack()->index(), steps) << begun;
@@ -826,7 +1062,7 @@ TEST_F(CompositesUiTest, CtrlCountsAtThePress) {
     click(v, row("B"));
     mouse(v, QEvent::MouseButtonPress, row("B"));
     mouse(v, QEvent::MouseMove, row("D"), Qt::ControlModifier);
-    EXPECT_TRUE(window->findChild<QLabel*>(QStringLiteral("compositeGhost"))) << "a plain press drags the row";
+    EXPECT_TRUE(dragsRows()) << "a plain press drags the row";
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"B"}));
     EXPECT_TRUE(key(list(), Qt::Key_Escape));
 }
@@ -918,19 +1154,563 @@ TEST_F(CompositesUiTest, DroppingElsewhereDoesNothing) {
     const int steps = doc->undoStack()->count();
     drag(row("Walk"), window->tabs()->currentCanvas(), QPoint(5, 5));
     EXPECT_EQ(doc->undoStack()->count(), steps);
-    EXPECT_FALSE(window->findChild<QLabel*>(QStringLiteral("compositeGhost")));
+    EXPECT_FALSE(dragsRows());
 }
 
-TEST_F(CompositesUiTest, DeleteKeepsTheUsedOnes) {
-    const int id = composite(2, QStringLiteral("Walk"));
-    more(id, {QStringLiteral("Blink"), QStringLiteral("Rain")});
-    click(list()->viewport(), row("Walk"));
-    EXPECT_TRUE(key(list(), Qt::Key_A, Qt::ControlModifier));
+namespace {
+
+QString dropLook(const QToolButton* b) {
+    return b->property("drop").toString();
+}
+
+// Each channel within `within` of the other colour's.
+bool nearly(const QColor& a, const QColor& b, int within) {
+    return std::abs(a.red() - b.red()) <= within && std::abs(a.green() - b.green()) <= within && std::abs(a.blue() - b.blue()) <= within;
+}
+
+// The pen as the app gets it: its tablet events go to the window, which finds the widget under it, and the mouse events made from them
+// follow, with the pen as their device: at once, by Qt, or `lag` events behind, by the platform (as in test_layer_panel.cpp).
+struct ListPen {
+    QWidget* onto;
+    int lag = 0;
+    QPointingDevice stylus{QStringLiteral("composites test pen"),
+                           3,
+                           QInputDevice::DeviceType::Stylus,
+                           QPointingDevice::PointerType::Pen,
+                           QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                           1,
+                           3};
+    std::vector<std::pair<QEvent::Type, QPoint>> waiting = {};
+
+    void mouse(QEvent::Type type, const QPoint& at, bool down) {
+        const QPointF local = onto->mapTo(onto->window(), QPointF(at));
+        QMouseEvent e(type, local, local, onto->mapToGlobal(QPointF(at)), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                      down ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier, Qt::MouseEventSynthesizedByQt, &stylus);
+        QCoreApplication::sendEvent(onto->window()->windowHandle(), &e);
+    }
+    void tablet(QEvent::Type type, const QPoint& at, bool down) {
+        const QPointF local = onto->mapTo(onto->window(), QPointF(at));
+        QTabletEvent e(type, &stylus, local, onto->mapToGlobal(QPointF(at)), down ? 0.6 : 0.0, 0, 0, 0, 0, 0, Qt::NoModifier,
+                       type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton, down ? Qt::LeftButton : Qt::NoButton);
+        QCoreApplication::sendEvent(onto->window()->windowHandle(), &e);
+    }
+    void send(QEvent::Type type, const QPoint& at) {
+        tablet(type, at, type != QEvent::TabletRelease);
+        waiting.emplace_back(type == QEvent::TabletPress     ? QEvent::MouseButtonPress
+                             : type == QEvent::TabletRelease ? QEvent::MouseButtonRelease
+                                                             : QEvent::MouseMove,
+                             at);
+        while (static_cast<int>(waiting.size()) > lag)
+            next();
+    }
+    void next() {
+        const auto [type, at] = waiting.front();
+        waiting.erase(waiting.begin());
+        mouse(type, at, type != QEvent::MouseButtonRelease);
+    }
+    void finish() {
+        while (!waiting.empty())
+            next();
+    }
+};
+
+}
+
+// The popup's rows dragged onto its buttons, with the mouse and with the pen.
+class CompositeDragTest : public CompositesUiTest {
+protected:
+    static constexpr int kSteps = 8;  // of a move
+
+    void SetUp() override {
+        CompositesUiTest::SetUp();
+        const int walk = composite(2, QStringLiteral("Walk"));
+        more(walk, {QStringLiteral("Blink"), QStringLiteral("Clouds"), QStringLiteral("Rain")});
+        popup();
+        pen = std::make_unique<ListPen>(list()->viewport());
+        pen->lag = 0;
+    }
+    QPoint in(QWidget* w, const QPoint& at) { return list()->viewport()->mapFromGlobal(w->mapToGlobal(at)); }
+    QPoint on(const char* name) { return in(button(name), button(name)->rect().center()); }
+    QPoint away() { return in(window->tabs()->currentCanvas(), QPoint(5, 5)); }
+    // On the timeline's track, past its last frame.
+    QPoint onTrack() {
+        const QRect last = strip()->cellRect(0, doc->animation().tracks.front().frameCount() - 1);
+        return in(strip(), QPoint(last.right() + strip()->beatWidth(), last.center().y()));
+    }
+    void choose(const QStringList& names) {
+        std::vector<int> ids;
+        for (const QString& name : names)
+            ids.push_back(called(name));
+        list()->choose(ids);
+        settle();
+    }
+    void press(const QPoint& at) { withPen ? pen->send(QEvent::TabletPress, at) : mouse(list()->viewport(), QEvent::MouseButtonPress, at); }
+    void move(const QPoint& from, const QPoint& to) {
+        for (int i = 1; i <= kSteps; ++i) {
+            const QPoint at = from + (to - from) * i / kSteps;
+            withPen ? pen->send(QEvent::TabletMove, at) : mouse(list()->viewport(), QEvent::MouseMove, at);
+        }
+    }
+    void release(const QPoint& at) {
+        withPen ? pen->send(QEvent::TabletRelease, at) : mouse(list()->viewport(), QEvent::MouseButtonRelease, at);
+        pen->finish();
+        settle();
+    }
+    // Pressed on the row and moved to `to`, not let go.
+    void hold(const QString& name, const QPoint& to) {
+        press(row(name));
+        move(row(name), to);
+    }
+    void dropOn(const QString& name, const QPoint& to) {
+        hold(name, to);
+        release(to);
+    }
+    int steps() const { return doc->undoStack()->index(); }
+    QStringList names() const { return namesOf(CompositeList::alphabetical(*doc)); }
+    // A grab leaves the cursor out: drawn in with its hot spot at `at`.
+    bool save(const QPoint& at, const QString& name) {
+        QPixmap picture = window->grab();
+        const QCursor cursor = list()->viewport()->cursor();
+        QPainter(&picture).drawPixmap(list()->viewport()->mapTo(window.get(), at) - cursor.hotSpot(), cursor.pixmap());
+        return test::saveScreenshot(picture, name);
+    }
+    // Both ways of dragging, each named in a failure.
+    void eachWay(const std::function<void()>& test) {
+        for (const bool way : {false, true}) {
+            SCOPED_TRACE(way ? "pen" : "mouse");
+            withPen = way;
+            test();
+        }
+    }
+
+    bool withPen = false;
+    std::unique_ptr<ListPen> pen;
+};
+
+// Dropped on a button, the composite dragged has done to it what a click would, though another was chosen before.
+TEST_F(CompositeDragTest, ButtonsTakeOneDragged) {
+    eachWay([&] {
+        const QStringList before = names();
+        const int undone = steps();
+        choose({QStringLiteral("Walk")});
+        dropOn(QStringLiteral("Clouds"), on("compositeCopy"));
+        EXPECT_EQ(steps(), undone);
+        ASSERT_TRUE(button("compositePaste")->isEnabled()) << "copied";
+        button("compositePaste")->click();
+        EXPECT_EQ(names().size(), before.size() + 1);
+        EXPECT_TRUE(namesOf(popup()->chosen()).front().startsWith(QStringLiteral("Clouds")));
+        doc->undoStack()->undo();
+
+        dropOn(QStringLiteral("Clouds"), on("compositeDuplicate"));
+        EXPECT_EQ(steps(), undone + 1);
+        EXPECT_EQ(names().size(), before.size() + 1);
+        doc->undoStack()->undo();
+
+        dropOn(QStringLiteral("Clouds"), on("compositeDelete"));
+        EXPECT_EQ(steps(), undone + 1);
+        EXPECT_EQ(names(), QStringList({"Blink", "Rain", "Walk"}));
+        doc->undoStack()->undo();
+        EXPECT_EQ(names(), before);
+
+        dropOn(QStringLiteral("Clouds"), on("compositeOpen"));
+        EXPECT_EQ(doc->animation().openComposite(), called("Clouds"));
+        EXPECT_TRUE(doc->closeComposite());
+        settle();
+        while (steps() > undone)
+            doc->undoStack()->undo();
+        settle();
+    });
+}
+
+// Several go together, each as one undo step; Open takes one only.
+TEST_F(CompositeDragTest, ButtonsTakeSeveralDragged) {
+    eachWay([&] {
+        const QStringList several{QStringLiteral("Clouds"), QStringLiteral("Rain")};
+        const QStringList before = names();
+        const int undone = steps();
+        choose(several);
+        dropOn(QStringLiteral("Rain"), on("compositeCopy"));
+        button("compositePaste")->click();
+        EXPECT_EQ(names().size(), before.size() + 2);
+        doc->undoStack()->undo();
+
+        choose(several);
+        dropOn(QStringLiteral("Rain"), on("compositeDuplicate"));
+        EXPECT_EQ(steps(), undone + 1);
+        EXPECT_EQ(names().size(), before.size() + 2);
+        doc->undoStack()->undo();
+
+        choose(several);
+        hold(QStringLiteral("Rain"), on("compositeOpen"));
+        EXPECT_EQ(dropLook(button("compositeOpen")), QString());
+        EXPECT_FALSE(button("compositeOpen")->isEnabled());
+        release(on("compositeOpen"));
+        EXPECT_EQ(doc->animation().openComposite(), 0);
+        EXPECT_EQ(steps(), undone);
+
+        dropOn(QStringLiteral("Rain"), on("compositeDelete"));
+        EXPECT_EQ(names(), QStringList({"Blink", "Walk"}));
+        EXPECT_EQ(steps(), undone + 1);
+        doc->undoStack()->undo();
+        settle();
+    });
+}
+
+// One in use is asked about first, the drag over by then: its cursor and looks are gone while the dialog is open.
+TEST_F(CompositeDragTest, DroppedOnDeleteAsks) {
+    const int before = steps();
+    for (const bool agreed : {false, true}) {
+        hold(QStringLiteral("Walk"), on("compositeDelete"));
+        const auto letGo = [this] { release(on("compositeDelete")); };
+        withDeleteDialog(letGo, [&](DeleteCompositesDialog* dialog) {
+            EXPECT_FALSE(list()->isDragging());
+            EXPECT_EQ(list()->viewport()->cursor().shape(), Qt::ArrowCursor);
+            EXPECT_EQ(dropLook(button("compositeDelete")), QString());
+            EXPECT_TRUE(button("compositeNew")->isEnabled());
+            agreed ? dialog->accept() : dialog->reject();
+        });
+        EXPECT_EQ(names().contains(QStringLiteral("Walk")), !agreed);
+        EXPECT_EQ(steps(), before + (agreed ? 1 : 0));
+    }
+}
+
+// The plus icon and Paste take nothing and are greyed meanwhile; after it Paste is as it was, on or off.
+TEST_F(CompositeDragTest, PlusAndPasteTakeNoDrop) {
+    for (const bool copied : {false, true}) {
+        SCOPED_TRACE(copied ? "with one copied" : "with none copied");
+        if (copied) {
+            choose({QStringLiteral("Rain")});
+            button("compositeCopy")->click();
+        }
+        const int before = steps();
+        for (const QStringList& chosen :
+             {QStringList{QStringLiteral("Clouds")}, QStringList{QStringLiteral("Clouds"), QStringLiteral("Rain")}})
+            for (const char* name : {"compositeNew", "compositePaste"}) {
+                choose(chosen);
+                hold(QStringLiteral("Clouds"), on(name));
+                EXPECT_FALSE(button("compositeNew")->isEnabled());
+                EXPECT_FALSE(button("compositePaste")->isEnabled());
+                EXPECT_EQ(dropLook(button(name)), QString());
+                release(on(name));
+                EXPECT_EQ(steps(), before) << name;
+                EXPECT_TRUE(button("compositeNew")->isEnabled());
+                EXPECT_EQ(button("compositePaste")->isEnabled(), copied);
+            }
+    }
+}
+
+// The buttons that take the drop are outlined, the one under the pointer filled with the accent, as the Layers panel's. Nothing follows
+// the pointer but the cursor.
+TEST_F(CompositeDragTest, DragShowsOnTheButtons) {
+    // Just inside the button's top-left corner, clear of its icon.
+    const auto fillOf = [&](const char* name) {
+        const QPoint corner = button(name)->mapTo(popup(), QPoint(test::px(4), test::px(4)));
+        return popup()->grab().toImage().pixelColor(corner * popup()->devicePixelRatioF());
+    };
+    const QColor accent = Theme::color(Theme::Token::Accent);
+    const char* const takes[] = {"compositeOpen", "compositeCopy", "compositeDuplicate", "compositeDelete"};
+    const auto labels = [&] { return window->findChildren<QLabel*>(QString(), Qt::FindDirectChildrenOnly).size(); };
+    const auto before = labels();
+    hold(QStringLiteral("Clouds"), away());
+    EXPECT_EQ(labels(), before) << "no name follows the pointer";
+    for (const char* name : takes) {
+        EXPECT_EQ(dropLook(button(name)), QStringLiteral("ready")) << name;
+        EXPECT_NE(fillOf(name), accent) << name;
+    }
+    QPoint from = away();
+    for (const char* name : takes) {
+        move(from, on(name));
+        from = on(name);
+        for (const char* other : takes) {
+            EXPECT_EQ(dropLook(button(other)), other == name ? QStringLiteral("over") : QStringLiteral("ready")) << name << other;
+            EXPECT_EQ(fillOf(other) == accent, other == name) << name << other;
+        }
+    }
+    waitFor([] { return false; }, 1000);  // the thumbnails, for the picture
+    EXPECT_TRUE(save(from, QStringLiteral("composites_drag_onto_button")));
+    move(from, onTrack());
+    EXPECT_EQ(dropLook(button("compositeDelete")), QStringLiteral("ready"));
+    EXPECT_TRUE(save(onTrack(), QStringLiteral("composites_drag_over_timeline")));
+    release(away());
+    for (const char* name : takes)
+        EXPECT_EQ(dropLook(button(name)), QString()) << name;
+}
+
+// The dragged rows stay in their places, chosen, at half strength over the popup; the others are as they were, none looking hovered.
+TEST_F(CompositeDragTest, DraggedRowsHalfStrength) {
+    constexpr int kRounding = 2;  // of 255: two blends' rounding
+    waitFor([] { return false; }, 1000);  // the thumbnails
+    choose({QStringLiteral("Clouds"), QStringLiteral("Rain")});
+    const auto shot = [&](const QString& name) {
+        const QPoint corner = list()->viewport()->mapTo(popup(), QPoint(0, row(name).y() - CompositeList::kRowHeight / 2));
+        return popup()->grab(QRect(corner, QSize(list()->viewport()->width(), CompositeList::kRowHeight))).toImage();
+    };
+    std::map<QString, QImage> still;
+    for (const QString& name : names())
+        still[name] = shot(name);
+    hold(QStringLiteral("Rain"), row(QStringLiteral("Blink")));
+    const QColor ground = Theme::color(Theme::Token::Surface);
+    for (const QString& name : names()) {
+        const bool dragged = name == QStringLiteral("Clouds") || name == QStringLiteral("Rain");
+        const QImage now = shot(name);
+        int off = 0;
+        for (int y = 0; y < now.height(); ++y)
+            for (int x = 0; x < now.width(); ++x) {
+                const QColor was = still[name].pixelColor(x, y);
+                const QColor half((was.red() + ground.red()) / 2, (was.green() + ground.green()) / 2, (was.blue() + ground.blue()) / 2);
+                off += !nearly(now.pixelColor(x, y), dragged ? half : was, dragged ? kRounding : 0);
+            }
+        EXPECT_EQ(off, 0) << name.toStdString();
+    }
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"Clouds", "Rain"}));
+    release(away());
+    EXPECT_EQ(shot(QStringLiteral("Rain")), still[QStringLiteral("Rain")]);
+}
+
+// The arrow with a file, the same for one and for several, over the list, the buttons and the timeline.
+TEST_F(CompositeDragTest, TheCursorIsTheLayersOne) {
+    const double scale = list()->viewport()->devicePixelRatioF();
+    const QImage arrow = QIcon(QStringLiteral(":/icons/cursor-layer-drag.svg")).pixmap(QSize(28, 28), scale).toImage();
+    for (const QStringList& chosen :
+         {QStringList{QStringLiteral("Clouds")}, QStringList{QStringLiteral("Clouds"), QStringLiteral("Rain")}}) {
+        choose(chosen);
+        QPoint from = row(QStringLiteral("Clouds"));
+        press(from);
+        EXPECT_EQ(list()->viewport()->cursor().shape(), Qt::ArrowCursor) << "only pressed";
+        for (const QPoint& to : {row(QStringLiteral("Walk")), on("compositeDelete"), on("compositePaste"), onTrack(), away()}) {
+            move(from, to);
+            from = to;
+            const QCursor cursor = list()->viewport()->cursor();
+            ASSERT_EQ(cursor.shape(), Qt::BitmapCursor);
+            EXPECT_EQ(cursor.pixmap().toImage(), arrow);
+            EXPECT_EQ(cursor.hotSpot(), QPoint(1, 1));
+        }
+        release(from);
+        EXPECT_EQ(list()->viewport()->cursor().shape(), Qt::ArrowCursor);
+    }
+}
+
+// However a drag ends, the cursor, the rows and the buttons are as before it, nothing changes, and the next drag is a drag.
+TEST_F(CompositeDragTest, EveryEndPutsThePopupBack) {
+    Document other(QSize(64, 64), QColor(Qt::white));
+    // Moved with nothing pressed: the pen above the tablet, or the mouse's button up.
+    const auto hover = [&](const QPoint& at, bool byPen) {
+        if (byPen) {
+            pen->tablet(QEvent::TabletMove, at, false);
+            return;
+        }
+        QWidget* v = list()->viewport();
+        QMouseEvent e(QEvent::MouseMove, QPointF(at), v->mapToGlobal(QPointF(at)), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(v, &e);
+    };
+    struct End {
+        const char* how;
+        std::function<void()> end;
+    };
+    const End ends[] = {
+        {"let go outside", [&] { release(away()); }},
+        {"Escape", [&] { EXPECT_TRUE(key(list(), Qt::Key_Escape)); }},
+        {"Escape, the keyboard in the search",
+         [&] {
+             auto* search = popup()->findChild<QLineEdit*>(QStringLiteral("compositeSearch"));
+             search->setFocus();
+             EXPECT_TRUE(key(search, Qt::Key_Escape));
+         }},
+        {"its release lost, then a move", [&] { hover(row(QStringLiteral("Blink")), withPen); }},
+        {"its release lost, then a press", [&] { press(row(QStringLiteral("Clouds"))); }},
+        {"the popup hidden", [&] { popup()->hide(); }},
+        {"another canvas",
+         [&] {
+             CompositeList* l = list();
+             l->setDocument(&other);
+             EXPECT_EQ(l->viewport()->cursor().shape(), Qt::ArrowCursor);
+             l->setDocument(doc);
+         }},
+    };
+    eachWay([&] {
+        for (const End& e : ends) {
+            SCOPED_TRACE(e.how);
+            const QStringList before = names();
+            const int undone = steps();
+            choose({QStringLiteral("Clouds")});
+            hold(QStringLiteral("Clouds"), on("compositeCopy"));
+            ASSERT_TRUE(dragsRows());
+            if (withPen) {  // some desktops move the mouse with the pen, its button up
+                hover(on("compositeCopy"), false);
+                EXPECT_TRUE(dragsRows());
+            }
+            QWidget* v = window->animation()->compositesPopup()->list()->viewport();
+            e.end();
+            EXPECT_EQ(v->cursor().shape(), Qt::ArrowCursor);
+            EXPECT_EQ(dropLook(button("compositeCopy")), QString());
+            EXPECT_TRUE(button("compositeNew")->isEnabled());
+            release(away());  // the one it had left
+            EXPECT_TRUE(popup()->isVisible());
+            EXPECT_FALSE(list()->isDragging());
+            EXPECT_EQ(names(), before);
+            EXPECT_EQ(steps(), undone);
+
+            dropOn(QStringLiteral("Clouds"), on("compositeDuplicate"));
+            EXPECT_EQ(steps(), undone + 1) << "the next drag";
+            doc->undoStack()->undo();
+            settle();
+        }
+    });
+}
+
+// The pen's mouse events made at once or late, all of them after it has left the tablet and hovers too: each drop deletes its own.
+TEST_F(CompositeDragTest, APensLateEventsDrop) {
+    withPen = true;
+    for (const int lag : {0, 1, 3, 1000}) {
+        SCOPED_TRACE(lag);
+        pen->lag = lag;
+        const QPoint bin = on("compositeDelete");
+        hold(QStringLiteral("Clouds"), bin);
+        pen->send(QEvent::TabletRelease, bin);
+        pen->tablet(QEvent::TabletMove, bin, false);
+        pen->finish();
+        settle();
+        EXPECT_EQ(names(), QStringList({"Blink", "Rain", "Walk"}));
+        EXPECT_FALSE(list()->isDragging());
+        doc->undoStack()->undo();
+        settle();
+    }
+}
+
+// In a low window the popup lies over the timeline: what is let go on it doesn't land on the track beneath.
+TEST_F(CompositeDragTest, NothingLandsUnderThePopup) {
+    CompositesPopup* p = popup();
+    p->move(p->x(), strip()->mapTo(window.get(), QPoint(0, strip()->cellRect(0, 0).top())).y() - test::px(20));
+    const int before = steps();
+    const QPoint paste = on("compositePaste");
+    const QWidget* lanes = strip()->parentWidget();
+    ASSERT_TRUE(lanes->rect().contains(lanes->mapFromGlobal(list()->viewport()->mapToGlobal(paste))));
+    dropOn(QStringLiteral("Clouds"), paste);
+    EXPECT_EQ(steps(), before);
+    dropOn(QStringLiteral("Clouds"), row(QStringLiteral("Blink")));
+    EXPECT_EQ(steps(), before);
+}
+
+// Unused ones go at once; one in use after the dialog, with its blocks; Cancel, or Escape, leaves everything.
+TEST_F(CompositesUiTest, DeletingOneInUseAsks) {
+    const int walk = composite(3, QStringLiteral("Walk"));
+    more(walk, {QStringLiteral("Rain"), QStringLiteral("Run")});
+    ASSERT_TRUE(doc->placeComposite(walk, 0, 1));
+    ASSERT_TRUE(doc->addTrack());
+    ASSERT_TRUE(doc->placeComposite(walk, 1, 0));
+    ASSERT_TRUE(doc->renameTrack(1, QStringLiteral("Sky")));
+    settle();
+    list()->setFocus();
+    list()->choose({called("Rain")});
     EXPECT_TRUE(key(list(), Qt::Key_Delete));
     settle();
-    EXPECT_EQ(namesOf(list()->shown()), QStringList({"Walk"}));
-    EXPECT_EQ(toasts(), QStringList{QStringLiteral("Deleted 2 composites. “Walk” is used 1 time, so it was kept.")});
-    EXPECT_EQ(doc->animation().track()->frameCount(), 1);
+    EXPECT_EQ(namesOf(list()->shown()), QStringList({"Run", "Walk"}));
+    EXPECT_EQ(window->statusBar()->currentMessage(), QStringLiteral("Deleted “Rain”."));
+
+    list()->choose({walk});
+    const int steps = doc->undoStack()->index();
+    const auto press = [this] { (void)key(list(), Qt::Key_Delete); };
+    withDeleteDialog(press, [&](DeleteCompositesDialog* dialog) {
+        EXPECT_EQ(dialog->windowTitle(), QStringLiteral("Delete Composite"));
+        EXPECT_EQ(rowsOf(dialog), QStringList({"Sky: 1 time", "Track 1: 2 times, nothing else on it"}));
+        const QStringList words = wordsOf(dialog);
+        EXPECT_TRUE(words.contains(QStringLiteral("“Walk” is used by the following tracks:")));
+        EXPECT_TRUE(words.contains(QStringLiteral("Do you still want to delete this composite?")));
+        EXPECT_TRUE(words.contains(QStringLiteral("It is taken out of these tracks. A track left with nothing gets an empty frame. "
+                                                  "You can undo it in one step.")));
+        for (const QPushButton* b : dialog->findChildren<QPushButton*>())
+            EXPECT_FALSE(b->isDefault() || b->autoDefault()) << "Enter doesn't delete";
+        EXPECT_TRUE(test::saveScreenshot(dialog->grab(), QStringLiteral("composites_delete_one")));
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier), escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(dialog->focusWidget(), &enter);
+        EXPECT_TRUE(dialog->isVisible());
+        QCoreApplication::sendEvent(dialog, &escape);
+    });
+    EXPECT_EQ(doc->undoStack()->index(), steps);
+    EXPECT_EQ(namesOf(list()->chosen()), QStringList{"Walk"});
+    withDeleteDialog(
+        press, [](DeleteCompositesDialog* dialog) { dialog->findChild<QPushButton*>(QStringLiteral("deleteCompositesGo"))->click(); });
+    EXPECT_EQ(doc->undoStack()->index(), steps + 1);
+    EXPECT_EQ(namesOf(list()->shown()), QStringList{"Run"});
+    EXPECT_EQ(window->statusBar()->currentMessage(), QStringLiteral("Deleted “Walk”."));
+    EXPECT_EQ(doc->animation().tracks[0].frameCount(), 1);
+    EXPECT_FALSE(block(0, 0).isBlock());
+    doc->undoStack()->undo();
+    settle();
+    EXPECT_EQ(doc->animation().tracks[0].frameCount(), 2);
+}
+
+// Several: a row for each on each track; the list scrolls and the dialog fits the screen however many there are.
+TEST_F(CompositesUiTest, DeletingSeveralListsThemAll) {
+    const int walk = composite(3, QStringLiteral("Walk"));
+    more(walk, {QStringLiteral("A name longer than the dialog has room for on one line, and then some"), QStringLiteral("Rain")});
+    std::vector<int> all = list()->shown();
+    ASSERT_TRUE(doc->placeComposites({all[0], called("Rain")}, 0, 1));
+    settle();
+    const auto deletion = [&] { return animation_ops::deletionOf(doc->animation(), all); };
+    DeleteCompositesDialog dialog(deletion(), doc->animation());
+    dialog.show();
+    settle();
+    EXPECT_EQ(dialog.windowTitle(), QStringLiteral("Delete Composites"));
+    EXPECT_EQ(rowsOf(&dialog).last(), QStringLiteral("Walk · Track 1: 1 time, nothing else on it"));
+    const QStringList words = wordsOf(&dialog);
+    EXPECT_TRUE(words.contains(QStringLiteral("These composites are used by the following tracks:")));
+    EXPECT_TRUE(words.contains(QStringLiteral("Do you still want to delete these composites?")));
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("composites_delete_several")));
+    EXPECT_TRUE(rowsOf(&dialog).first().endsWith(QStringLiteral("… · Track 1: 1 time, nothing else on it"))) << "the track is seen too";
+    const auto* scroll = dialog.findChild<QScrollArea*>(QStringLiteral("compositeUses"));
+    EXPECT_EQ(scroll->widget()->height(), scroll->widget()->sizeHint().height()) << "its rows stand close";
+    if (dialog.sizeHint().height() < dialog.screen()->availableGeometry().height()) {
+        EXPECT_EQ(scroll->verticalScrollBar()->maximum(), 0) << "three rows need no scrolling";
+    }
+    EXPECT_EQ(scroll->widget()->width(), scroll->viewport()->width()) << "nothing is cut at the side";
+
+    for (int i = 0; i < 30; ++i) {
+        ASSERT_TRUE(doc->placeComposite(walk, -1, 0));
+    }
+    settle();
+    DeleteCompositesDialog full(deletion(), doc->animation());
+    full.show();
+    settle();
+    EXPECT_LE(full.height(), full.screen()->availableGeometry().height());
+    EXPECT_GT(full.findChild<QScrollArea*>(QStringLiteral("compositeUses"))->verticalScrollBar()->maximum(), 0);
+    const auto* go = full.findChild<QPushButton*>(QStringLiteral("deleteCompositesGo"));
+    EXPECT_TRUE(full.rect().contains(QRect(go->mapTo(&full, QPoint(0, 0)), go->size())));
+    EXPECT_TRUE(test::saveScreenshot(full.grab(), QStringLiteral("composites_delete_many")));
+}
+
+// The open one and those on locked tracks stay, chosen, and the message says why; the rest go.
+TEST_F(CompositesUiTest, DeletingSaysWhatWasKept) {
+    const int walk = composite(3, QStringLiteral("Walk"));
+    more(walk, {QStringLiteral("Rain"), QStringLiteral("Run"), QStringLiteral("Sun")});
+    ASSERT_TRUE(doc->addTrack());
+    ASSERT_TRUE(doc->placeComposite(called("Run"), 1, 0));
+    ASSERT_TRUE(doc->setTrackLocked(0, true));
+    settle();
+    const auto remove = [this](const std::vector<int>& ids) {
+        list()->setFocus();
+        list()->choose(ids);
+        (void)key(list(), Qt::Key_Delete);
+        settle();
+        return toasts().isEmpty() ? QString() : toasts().last();
+    };
+    EXPECT_EQ(remove({walk}), QStringLiteral("“Walk” is used on the locked track “Track 1”, so it was kept."));
+    EXPECT_EQ(remove({walk, called("Rain")}),
+              QStringLiteral("Deleted “Rain”. “Walk” is used on the locked track “Track 1”, so it was kept."));
+    EXPECT_EQ(namesOf(list()->chosen()), QStringList{"Walk"});
+    ASSERT_TRUE(doc->setTrackLocked(1, true));
+    EXPECT_EQ(remove({walk, called("Run")}), QStringLiteral("2 composites are used on locked tracks, so they were kept."));
+    ASSERT_TRUE(doc->setTrackLocked(1, false));
+    ASSERT_TRUE(doc->placeComposite(walk, 1, 0));
+    EXPECT_EQ(remove({walk}), QStringLiteral("“Walk” is used on the locked track “Track 1”, so it was kept."));
+    EXPECT_EQ(animation_ops::blocksOf(doc->animation(), walk), 2) << "whole, its block on the unlocked track too";
+    ASSERT_TRUE(doc->setTrackLocked(1, true));
+    EXPECT_EQ(remove({walk}), QStringLiteral("“Walk” is used on locked tracks, so it was kept."));
+    ASSERT_TRUE(doc->openComposite(called("Sun")));
+    settle();
+    EXPECT_EQ(remove({called("Sun")}), QStringLiteral("“Sun” is open, so it was kept."));
+    EXPECT_EQ(remove({walk, called("Sun")}),
+              QStringLiteral("“Sun” is open, so it was kept. “Walk” is used on locked tracks, so it was kept."));
 }
 
 // Pasting in the popup makes new composites; on a track it places the copied ones, new to a canvas that hasn't them.
@@ -982,7 +1762,7 @@ TEST_F(CompositesUiTest, PastingIntoAnotherCanvas) {
     EXPECT_EQ(doc->animation().tracks.front().frameCount(), 2);
 }
 
-// The frames chosen stay chosen for + while the popup is clicked, and its keys never reach them.
+// The frames chosen stay chosen while the popup is clicked, and its keys never reach them.
 TEST_F(CompositesUiTest, ThePopupKeepsFramesChosen) {
     const int id = composite(2, QStringLiteral("Walk"));
     more(id, {QStringLiteral("Rain")});
@@ -998,11 +1778,32 @@ TEST_F(CompositesUiTest, ThePopupKeepsFramesChosen) {
     settle();
     EXPECT_EQ(doc->animation().track()->frameCount(), 3) << "Delete was the popup's";
     EXPECT_EQ(namesOf(list()->shown()), QStringList({"Walk"}));
-    ASSERT_TRUE(button("compositeMake")->isEnabled());
-    button("compositeMake")->click();
+    EXPECT_EQ(strip()->selectedFrames(), std::vector<int>({1, 2}));
+}
+
+// + adds a blank one to the list and chooses it; the timeline and what is chosen there stay as they are, whatever that is.
+TEST_F(CompositesUiTest, PlusAddsABlankOne) {
+    composite(2, QStringLiteral("Walk"));
+    popup();
+    auto* plus = button("compositeNew");
+    ASSERT_TRUE(plus->isEnabled()) << "with a block chosen";
+    EXPECT_TRUE(plus->toolTip().contains(QStringLiteral("New composite")));
+    window->findChild<QLineEdit*>(QStringLiteral("compositeSearch"))->setText(QStringLiteral("Walk"));
+    const std::vector<int> chosen = strip()->selectedFrames();
+    plus->click();
     settle();
-    EXPECT_EQ(doc->animation().composites.size(), 2U);
-    EXPECT_EQ(doc->animation().track()->frameCount(), 2);
+    EXPECT_EQ(namesOf(list()->shown()), QStringList({"Composite 2", "Walk"}));
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"Composite 2"}));
+    EXPECT_EQ(doc->animation().track()->frameCount(), 1);
+    EXPECT_EQ(strip()->selectedFrames(), chosen);
+    EXPECT_EQ(doc->undoStack()->undoText(), QStringLiteral("New Composite"));
+    ASSERT_TRUE(doc->openComposite(called("Composite 2"), 0));
+    settle();
+    popup();
+    ASSERT_TRUE(plus->isEnabled()) << "inside one";
+    plus->click();
+    settle();
+    EXPECT_EQ(doc->animation().composites.size(), 3U);
 }
 
 TEST_F(CompositesUiTest, OpeningFromThePopupClosesIt) {
@@ -1022,7 +1823,7 @@ TEST_F(CompositesUiTest, OpeningFromThePopupClosesIt) {
 TEST_F(CompositesUiTest, TheRowsHaveAMenu) {
     const int id = composite(2, QStringLiteral("Walk"));
     more(id, {QStringLiteral("Rain")});
-    const QStringList all{"Open Composite", "Rename …", "-", "Copy", "Paste", "Duplicate", "-", "Delete"};
+    const QStringList all{"Open Composite", "Rename …", "Colour", "-", "Copy", "Paste", "Duplicate", "-", "Delete"};
     const QPoint on = row("Walk");
     QWidget* v = list()->viewport();  // before the menu's timer: asking for the popup lets events through
     withMenu(
@@ -1249,16 +2050,363 @@ TEST_F(CompositesUiTest, TheTimelineTakesItsColour) {
     EXPECT_EQ(rowEdge(0), plainRow);
 }
 
-// The dark ink of the pill, the name tag and a block's name on each of the eight colours, and the quiet pill's muted text.
+// The seven colours and Custom …, the one it has ticked, from the block's menu and the popup's, there for all that are chosen.
+TEST_F(CompositesUiTest, TheColourMenusColourThem) {
+    const QStringList names{"Red", "Yellow", "Sea Foam", "Aqua", "Blue", "Lavender", "Pink", "-", "Custom …"};
+    const auto ticked = [&names](int at) {
+        QStringList out = names;
+        if (at >= 0)
+            out[at] += QStringLiteral("  ✓");
+        return out;
+    };
+    const int walk = composite(2, QStringLiteral("Walk"));
+    more(walk, {QStringLiteral("Rain")});
+    const int rain = called("Rain");
+    const QPoint on = strip()->cellRect(0, 0).center();
+    withMenu(
+        "blockMenu", [&] { rightClick(strip(), on); },
+        [&](QMenu* menu) {
+            EXPECT_EQ(coloursOf(menu), ticked(0));
+            pickColour(menu, QStringLiteral("Blue"));
+        });
+    EXPECT_EQ(of(walk).label, 5);
+    EXPECT_EQ(doc->undoStack()->undoText(), QStringLiteral("Composite Colour"));
+    QWidget* v = list()->viewport();
+    const QPoint first = row("Rain");
+    list()->choose({walk, rain});
+    const int steps = doc->undoStack()->index();
+    withMenu(
+        "compositeMenu", [&] { rightClick(v, first); },
+        [&](QMenu* menu) {
+            EXPECT_EQ(coloursOf(menu), ticked(-1)) << "Blue and Yellow";
+            pickColour(menu, QStringLiteral("Pink"));
+        });
+    EXPECT_EQ(of(walk).label, 7);
+    EXPECT_EQ(of(rain).label, 7);
+    EXPECT_EQ(doc->undoStack()->index(), steps + 1);
+    EXPECT_EQ(namesOf(list()->chosen()), QStringList({"Rain", "Walk"}));
+    withMenu("compositeMenu", [&] { rightClick(v, first); }, [&](QMenu* menu) { EXPECT_EQ(coloursOf(menu), ticked(6)); });
+    ASSERT_TRUE(doc->colourComposites({walk, rain}, qRgb(75, 31, 111)));
+    settle();
+    withMenu("compositeMenu", [&] { rightClick(v, first); }, [&](QMenu* menu) { EXPECT_EQ(coloursOf(menu), ticked(8)); });
+    ASSERT_TRUE(doc->labelComposites({walk, rain}, AnimationTrack::kLabels));  // as a file from before may have it
+    settle();
+    withMenu("compositeMenu", [&] { rightClick(v, first); }, [&](QMenu* menu) { EXPECT_EQ(coloursOf(menu), ticked(-1)) << "Peach"; });
+    EXPECT_TRUE(shows(grabbed(), track_labels::colour(8)));
+}
+
+// Custom … starts from the colour it has and offers no transparency; Cancel changes nothing; every place then has the colour.
+TEST_F(CompositesUiTest, ACustomColourShowsEverywhere) {
+    const int id = composite(3, QStringLiteral("Walk"));
+    const QColor custom(75, 31, 111);
+    const int steps = doc->undoStack()->index();
+    const auto pickCustom = [&] {
+        withMenu(
+            "blockMenu", [&] { rightClick(strip(), strip()->cellRect(0, 0).center()); },
+            [&](QMenu* menu) { pickColour(menu, QStringLiteral("Custom …")); });
+    };
+    withPicker(pickCustom, [&](QColorDialog* picker) {
+        EXPECT_EQ(picker->currentColor(), track_labels::colour(1));
+        EXPECT_EQ(picker->windowTitle(), QStringLiteral("Composite Colour"));
+        EXPECT_FALSE(picker->testOption(QColorDialog::ShowAlphaChannel));
+        picker->setCurrentColor(custom);
+        picker->reject();
+    });
+    EXPECT_EQ(doc->undoStack()->index(), steps);
+    EXPECT_FALSE(of(id).colour);
+    withPicker(pickCustom, [&](QColorDialog* picker) {
+        picker->setCurrentColor(custom);
+        picker->accept();
+    });
+    EXPECT_EQ(doc->undoStack()->index(), steps + 1);
+    EXPECT_EQ(of(id).colour, custom.rgb());
+    EXPECT_TRUE(shows(grabbed(), custom)) << "the block";
+    EXPECT_TRUE(shows(pill()->grab().toImage(), custom)) << "the quiet pill's dot";
+    const QRect row = list()->rowRect(0);
+    EXPECT_EQ(at(list()->viewport(), QPoint(row.left() + 1, row.center().y())), custom);
+    ASSERT_TRUE(doc->openComposite(id));
+    settle();
+    EXPECT_TRUE(shows(pill()->grab().toImage(), custom)) << "the pill";
+    auto* tag = window->findChild<QLabel*>(QStringLiteral("timelineCompositeName"));
+    EXPECT_TRUE(shows(tag->grab().toImage(), custom)) << "the timeline's bar";
+    EXPECT_EQ(at(headers(), headers()->trackRow(0).topLeft() + QPoint(1, test::px(20))), custom);
+    auto* card = window->findChild<PanelCard*>(QStringLiteral("timelineCard"));
+    EXPECT_EQ(at(card, QPoint(card->cardRect().left(), card->cardRect().center().y())), custom) << "the timeline's edge";
+    QMdiSubWindow* canvas = window->tabs()->windowAt(window->tabs()->currentIndex());
+    const QImage title = canvas->grab(QRect(0, 0, canvas->width(), DoodleboldStyle::kTitleBarHeight)).toImage();
+    if (test::px(2) >= 2) {  // smaller, its letters are too thin for a pixel of the whole colour
+        EXPECT_TRUE(shows(title, composite_ink::nameColour(custom))) << "its name in the title, lighter";
+    }
+}
+
+// A track's Label Colour: None and the same menu, Custom … with the same picker, shown on the row, the folded chip and the lane.
+TEST_F(CompositesUiTest, TracksTakeCustomColours) {
+    const QStringList names{"None", "Red", "Yellow", "Sea Foam", "Aqua", "Blue", "Lavender", "Pink", "-", "Custom …"};
+    const auto ticked = [&names](int at) {
+        QStringList out = names;
+        if (at >= 0)
+            out[at] += QStringLiteral("  ✓");
+        return out;
+    };
+    frames(2);
+    const QColor custom(20, 200, 60);
+    const auto track = [this]() -> const AnimationTrack& { return doc->animation().tracks[0]; };
+    const auto withTrackMenu = [&](const std::function<void(QMenu*)>& use) {
+        withMenu("trackMenu", [&] { rightClick(headers(), headers()->trackRow(0).center()); }, use);
+    };
+    const auto picks = [&](const char* text) {
+        return [&, text] { withTrackMenu([&](QMenu* menu) { pickColour(menu, QString::fromUtf8(text)); }); };
+    };
+    const auto expectTicked = [&](int at, const char* what) {
+        withTrackMenu([&](QMenu* menu) {
+            EXPECT_EQ(menu->findChild<QMenu*>()->title(), QStringLiteral("Label Colour"));
+            EXPECT_EQ(coloursOf(menu), ticked(at)) << what;
+        });
+    };
+    expectTicked(0, "None");
+    const int steps = doc->undoStack()->index();
+    withPicker(picks("Custom …"), [&](QColorDialog* picker) {
+        EXPECT_EQ(picker->windowTitle(), QStringLiteral("Label Colour"));
+        EXPECT_FALSE(picker->testOption(QColorDialog::ShowAlphaChannel));
+        EXPECT_EQ(picker->currentColor(), QColor(Qt::white)) << "it has none";
+        picker->setCurrentColor(custom);
+        picker->reject();
+    });
+    EXPECT_EQ(doc->undoStack()->index(), steps);
+    picks("Blue")();
+    EXPECT_EQ(track().label, 5);
+    expectTicked(5, "Blue");
+    withPicker(picks("Custom …"), [&](QColorDialog* picker) {
+        EXPECT_EQ(picker->currentColor(), track_labels::colour(5));
+        picker->setCurrentColor(custom);
+        picker->accept();
+    });
+    EXPECT_EQ(track().colour, custom.rgb());
+    EXPECT_EQ(doc->undoStack()->index(), steps + 2);
+    EXPECT_EQ(doc->undoStack()->undoText(), QStringLiteral("Track Colour"));
+    expectTicked(9, "its own");
+    const QPoint inRow(headers()->trackRow(0).center().x(), headers()->trackRow(0).top() + test::px(3));
+    EXPECT_EQ(at(headers(), inRow).rgb(), TrackHeaders::labelGround(track(), true).rgb());
+    picks("None")();
+    EXPECT_EQ(track().label, 0);
+    EXPECT_FALSE(track().colour);
+    ASSERT_TRUE(doc->setTrackLabel(0, AnimationTrack::kLabels));
+    settle();
+    expectTicked(-1, "Peach");
+    EXPECT_EQ(at(headers(), inRow).rgb(), TrackHeaders::labelGround(track(), true).rgb());
+}
+
+// The light text and icons read on a track's row and chip whatever its own colour; the labels' rows are as they were.
+TEST_F(CompositesUiTest, TrackRowsReadInAnyColour) {
+    constexpr double kLeast = 3.0;
+    const QColor text = Theme::color(Theme::Token::Text), window = Theme::color(Theme::Token::Window);
+    AnimationTrack track;
+    EXPECT_FALSE(TrackHeaders::labelGround(track, true).isValid());
+    for (track.label = 1; track.label <= AnimationTrack::kLabels; ++track.label)
+        for (const bool current : {true, false}) {
+            const QColor ground = TrackHeaders::labelGround(track, current), label = track_labels::colour(track.label);
+            const double share = current ? 0.7 : 0.5;
+            EXPECT_NEAR(ground.red(), window.red() + (label.red() - window.red()) * share, 1) << track.label;
+            EXPECT_NEAR(ground.green(), window.green() + (label.green() - window.green()) * share, 1) << track.label;
+            EXPECT_NEAR(ground.blue(), window.blue() + (label.blue() - window.blue()) * share, 1) << track.label;
+        }
+    track.label = 0;
+    constexpr int kStep = 51;  // six values a channel
+    for (int r = 0; r <= 255; r += kStep)
+        for (int g = 0; g <= 255; g += kStep)
+            for (int b = 0; b <= 255; b += kStep)
+                for (const bool current : {true, false}) {
+                    track.colour = qRgb(r, g, b);
+                    EXPECT_GE(contrast(text, TrackHeaders::labelGround(track, current)), kLeast) << r << ' ' << g << ' ' << b;
+                }
+}
+
+// A lane is tinted in the track's own colour, faintly, under its frames: their pictures are the same to the pixel.
+TEST_F(CompositesUiTest, ALanesTintIsUnderFrames) {
+    frames(2);
+    waitFor([this] { return shows(strip()->grab(strip()->cellRect(0, 1)).toImage(), QColor::fromHsv(40, 200, 200)); });
+    const QRect picture = strip()->cellRect(0, 1).adjusted(test::px(4), test::px(4), -test::px(4), -test::px(4));
+    const QPoint lane(strip()->width() - test::px(4), strip()->slotRect(0).center().y());
+    const QImage plain = strip()->grab(picture).toImage();
+    const QColor empty = at(strip(), lane);
+    for (const QRgb colour : {qRgb(255, 255, 255), qRgb(0, 0, 0), qRgb(0, 255, 0)}) {
+        ASSERT_TRUE(doc->setTrackColour(0, colour));
+        settle();
+        EXPECT_EQ(strip()->grab(picture).toImage(), plain) << colour;
+        const QColor now = at(strip(), lane);
+        EXPECT_NE(now, empty) << colour;
+        EXPECT_LE(std::abs(now.green() - empty.green()), 30) << colour << ": faint";
+    }
+}
+
+// What is written on a composite's colour is white where that has a contrast of 3, else dark, which has 4.5 then; its name in the
+// canvas's title has 4.5 whatever its colour, and on the eight labels' is the colour with 12 % of the text's in it, as it was.
 TEST_F(CompositesUiTest, TextReadsOnEveryColour) {
-    constexpr double kLeastContrast = 4.5;  // WCAG's for text
-    for (int label = 1; label <= AnimationTrack::kLabels; ++label)
-        EXPECT_GE(contrast(composite_ink::colour(), track_labels::colour(label)), kLeastContrast) << label;
-    EXPECT_GE(contrast(Theme::color(Theme::Token::TextMuted), Theme::color(Theme::Token::Base)), kLeastContrast);
-    // Its name in the canvas's title, on the title bar.
-    for (int label = 1; label <= AnimationTrack::kLabels; ++label)
-        EXPECT_GE(contrast(composite_ink::nameColour(track_labels::colour(label)), Theme::color(Theme::Token::Surface)), kLeastContrast)
-            << label;
+    constexpr double kLeastContrast = 4.5, kLeastWhite = 3.0, kNear = 0.005;  // WCAG's for text, and for large text
+    const QColor white(Qt::white), bar = Theme::color(Theme::Token::Surface), text = Theme::color(Theme::Token::Text);
+    EXPECT_NEAR(contrast(white, track_labels::colour(1)), 3.83, kNear) << "Red";
+    EXPECT_NEAR(contrast(white, track_labels::colour(5)), 3.96, kNear) << "Blue";
+    EXPECT_NEAR(contrast(white, track_labels::colour(6)), 2.85, kNear) << "Lavender";
+    for (int label = 1; label <= AnimationTrack::kLabels; ++label) {
+        const QColor colour = track_labels::colour(label), name = composite_ink::nameColour(colour);
+        EXPECT_EQ(composite_ink::inkOn(colour), label == 1 || label == 5 ? white : composite_ink::dark()) << label;
+        EXPECT_NEAR(name.redF(), colour.redF() + (text.redF() - colour.redF()) * 0.12, 1e-3) << label;
+        EXPECT_NEAR(name.blueF(), colour.blueF() + (text.blueF() - colour.blueF()) * 0.12, 1e-3) << label;
+    }
+    constexpr int kStep = 51;  // six values a channel
+    for (int r = 0; r <= 255; r += kStep)
+        for (int g = 0; g <= 255; g += kStep)
+            for (int b = 0; b <= 255; b += kStep) {
+                const QColor colour(r, g, b), ink = composite_ink::inkOn(colour);
+                EXPECT_GE(contrast(ink, colour), ink == white ? kLeastWhite : kLeastContrast) << qPrintable(colour.name());
+                EXPECT_GE(contrast(composite_ink::nameColour(colour), bar), kLeastContrast) << qPrintable(colour.name());
+            }
+    EXPECT_GE(contrast(Theme::color(Theme::Token::TextMuted), Theme::color(Theme::Token::Base)), kLeastContrast) << "the quiet pill";
+}
+
+// Its icon and text both: on the block, the timeline's bar, the pill and the list's "Open now", from one composite to the next.
+TEST_F(CompositesUiTest, TheIconFollowsTheInk) {
+    const int red = composite(3, QStringLiteral("Red")), yellow = doc->newComposite().value();
+    ASSERT_TRUE(doc->placeComposite(yellow, 0, 1));
+    ASSERT_TRUE(doc->setFrameHold(1, 3));
+    settle();
+    const auto expectInk = [&](const QImage& on, bool light, const char* where) {
+        EXPECT_EQ(isLightOn(on, track_labels::colour(light ? 1 : 2)), light) << where;
+    };
+    // The icon's part of a strip, and the text's, inside the cell's edge.
+    const auto name = [this](int frame, bool text) {
+        const QRect cell = strip()->cellRect(0, frame);
+        const int split = test::px(5) + Theme::kIconSm;
+        const QRect at(cell.left() + (text ? split : test::px(5)), cell.top() + test::px(3), text ? test::px(30) : +Theme::kIconSm,
+                       FrameStrip::kBlockStrip - test::px(5));
+        return strip()->grab(at).toImage();
+    };
+    for (const bool text : {false, true}) {
+        expectInk(name(0, text), true, text ? "Red's block, its name" : "Red's block, its icon");
+        expectInk(name(1, text), false, text ? "Yellow's block, its name" : "Yellow's block, its icon");
+    }
+    auto* tag = window->findChild<QLabel*>(QStringLiteral("timelineCompositeName"));
+    for (const int id : {red, yellow, red}) {
+        ASSERT_TRUE(doc->openComposite(id));
+        settle();
+        const bool light = id == red;
+        const int icon = Theme::kSpace2 + Theme::kIconMd;  // where it ends
+        const QRect in = tag->rect().adjusted(0, test::px(4), 0, -test::px(4));
+        expectInk(tag->grab(QRect(Theme::kSpace2, in.top(), Theme::kIconMd, in.height())).toImage(), light, "the bar's icon");
+        expectInk(tag->grab(in.adjusted(icon, 0, -test::px(4), 0)).toImage(), light, "the bar's name");
+        const QRect pencil(Theme::kSpace3, (pill()->height() - Theme::kIconMd) / 2, Theme::kIconMd, Theme::kIconMd);
+        expectInk(pill()->grab(pencil).toImage(), light, "the pill's pencil");
+        expectInk(pill()->grab(pencil.translated(Theme::kIconMd + Theme::kSpace2, 0)).toImage(), light, "the pill's text");
+    }
+    popup();
+    QRect half = list()->rowRect(0);
+    half.moveCenter(row("Red"));
+    half.setLeft(half.center().x());
+    const QImage shown = list()->viewport()->grab(half).toImage();
+    QRect openNow;
+    for (int y = 0; y < shown.height(); ++y)
+        for (int x = 0; x < shown.width(); ++x)
+            if (shown.pixelColor(x, y).rgb() == track_labels::colour(1).rgb())
+                openNow |= QRect(x, y, 1, 1);
+    ASSERT_FALSE(openNow.isEmpty());
+    const int corner = Theme::kRadiusSm / 2;
+    expectInk(shown.copy(openNow.adjusted(corner, corner, -corner, -corner)), true, "Open now");
+}
+
+// The rows of the screen's pixels in which something is drawn on `ground`: the first and the last.
+std::pair<int, int> drawnRows(const QImage& on, const QColor& ground) {
+    std::pair<int, int> rows{on.height(), -1};
+    for (int y = 0; y < on.height(); ++y)
+        for (int x = 0; x < on.width(); ++x)
+            if (on.pixelColor(x, y).rgb() != ground.rgb()) {
+                rows.first = std::min(rows.first, y);
+                rows.second = y;
+            }
+    return rows;
+}
+
+// What a cell's rounded shape, half a border in, cuts off a strip's top: the rows outside it, or half so and dim.
+int rowsCut(qreal ratio) {
+    return int(std::ceil(Theme::kBorder / 2.0 * ratio));
+}
+
+const QString kHighAndLow = QStringLiteral("ÅÉÑ gjpqy (Ç)");
+
+// Every letter of a title is whole in its strip, high accents and low tails too, at each scale of the screen and wherever between its
+// pixels the strip starts; the size is Body Strong's, or the largest under it that fits.
+TEST_F(CompositesUiTest, TitlesFitTheirStrip) {
+    const QFont whole = Theme::font(Theme::TextRole::BodyStrong);
+    constexpr double kLower = 0.7;  // of the strip: there Body Strong has to be made smaller
+    for (const double share : {1.0, kLower})
+        for (const qreal ratio : {1.0, 1.25, 1.5, 2.0}) {
+            const double height = FrameStrip::kBlockStrip * share - rowsCut(ratio) / ratio;
+            const composite_ink::TitleFit fit = composite_ink::titleFit(height, ratio);
+            const auto rowsIn = [&](const QFont& font, double top) {
+                const QSizeF size(QFontMetrics(font).horizontalAdvance(kHighAndLow) + 1, 4 * height + 4);
+                QImage out((size * ratio).toSize(), QImage::Format_RGB32);
+                out.setDevicePixelRatio(ratio);
+                out.fill(Qt::black);
+                QPainter p(&out);
+                p.setFont(font);
+                p.setPen(Qt::white);
+                p.drawText(QPointF(0, top + fit.baseline), kHighAndLow);
+                p.end();
+                return drawnRows(out, Qt::black);
+            };
+            const int start = FrameStrip::kBlockStrip;
+            for (int top = start; top < start + 4; ++top) {
+                const auto [first, last] = rowsIn(fit.font, top);
+                EXPECT_GE(first, qRound(top * ratio)) << ratio << " from " << top;
+                EXPECT_LT(last, qRound((top + height) * ratio)) << ratio << " from " << top;
+            }
+            EXPECT_EQ(fit.font.weight(), whole.weight());
+            EXPECT_LE(fit.font.pointSizeF(), whole.pointSizeF());
+            if (share < 1.0)
+                EXPECT_LT(fit.font.pointSizeF(), whole.pointSizeF());
+            if (fit.font.pointSizeF() < whole.pointSizeF()) {
+                QFont larger = fit.font;
+                larger.setPointSizeF(fit.font.pointSizeF() + 0.25);
+                const auto [first, last] = rowsIn(larger, start);
+                EXPECT_GT(last - first + 1, int(height * ratio)) << ratio << ": a larger one would fit";
+            }
+        }
+}
+
+// So it is on the blocks themselves: all the rows of the letters, none cut, and the same for two side by side.
+TEST_F(CompositesUiTest, ABlocksTitleIsWhole) {
+    const int id = composite(6, kHighAndLow);
+    more(id, {QStringLiteral("Mm")});
+    ASSERT_TRUE(doc->placeComposite(called("Mm"), 0, 1));
+    ASSERT_TRUE(doc->newFrame());  // the current frame, whose outline is then on neither block
+    settle();
+    const qreal ratio = strip()->devicePixelRatioF();
+    const composite_ink::TitleFit fit = composite_ink::titleFit(FrameStrip::kBlockStrip - rowsCut(ratio) / ratio, ratio);
+    const auto shown = [&](int frame) {
+        const QRect cell = strip()->cellRect(0, frame);
+        const int left = test::px(5) + Theme::kIconSm + Theme::kSpace1;
+        const QImage all = strip()->grab(cell).toImage();  // whole, or its rounded edge isn't drawn as it is on the screen
+        const int from = rowsCut(ratio), at = int(left * ratio);
+        return drawnRows(all.copy(at, from, all.width() - 2 * at, int(FrameStrip::kBlockStrip * ratio) - from),
+                         track_labels::colour(doc->animation().composites[std::size_t(frame)]->label));
+    };
+    const auto expected = [&](const QString& name) {
+        const int above = FrameStrip::kBlockStrip;
+        QImage out(QSize(QFontMetrics(fit.font).horizontalAdvance(name) + 1, 3 * above) * ratio, QImage::Format_RGB32);
+        out.setDevicePixelRatio(ratio);
+        out.fill(Qt::black);
+        QPainter p(&out);
+        p.setFont(fit.font);
+        p.setPen(Qt::white);
+        p.drawText(QPointF(0, above + fit.baseline), name);
+        p.end();
+        const auto [first, last] = drawnRows(out, Qt::black);
+        return last - first;
+    };
+    const auto accents = shown(0), plain = shown(1);
+    EXPECT_EQ(accents.second - accents.first, expected(kHighAndLow));
+    EXPECT_EQ(plain.second - plain.first, expected(QStringLiteral("Mm")));
+    EXPECT_GT(plain.first, accents.first) << "an M is lower than an Å";
+    EXPECT_LT(plain.second, accents.second) << "and ends on the line";
 }
 
 // "Untitled-1 (*) › Walk (40.7%) (…)", the name in its colour; the title is as before once it is closed.
@@ -1274,7 +2422,9 @@ TEST_F(CompositesUiTest, TheTitleNamesTheComposite) {
     settle();
     const QString name = QStringLiteral("%1 (*)").arg(doc->displayName());
     EXPECT_TRUE(canvas->windowTitle().startsWith(name + QStringLiteral(" › Walk (")));
-    EXPECT_TRUE(shows(bar(), ink));
+    if (test::px(2) >= 2) {  // smaller, its letters are too thin for a pixel of the whole colour
+        EXPECT_TRUE(shows(bar(), ink));
+    }
     ASSERT_TRUE(doc->renameComposite(id, QStringLiteral("Run")));
     settle();
     EXPECT_TRUE(canvas->windowTitle().startsWith(name + QStringLiteral(" › Run (")));

@@ -18,7 +18,8 @@ class Document;
 // The Composites popup's rows: every composite of the canvas whose name holds the search, alphabetically, each with its picture,
 // what it holds and how often the timeline uses it.
 // - Click, Ctrl+click, Shift+click, Ctrl+A and the arrows choose; a double-click opens.
-// - Dragging a row drags everything chosen (dragged, dropped).
+// - Dragging a row drags everything chosen (dragged, dropped), as the Layers panel's list drags layers (row_drag). The pen comes as the
+//   mouse events made from it.
 // - A drag that starts between or below the rows, or anywhere with Ctrl, draws a selection box, adding to those chosen with Ctrl. It
 //   scrolls at the list's edges; Esc brings back what was chosen before it.
 // - Ctrl+C, Ctrl+V, Shift+D and Delete are its own while it has the keyboard, not the canvas's.
@@ -42,7 +43,13 @@ public:
     int fullHeight() const;  // of every composite's row, found by the search or not; one row's at least
     QRect rowRect(int row) const;  // in the viewport
     bool isDragging() const { return m_drag != Drag::None; }
-    QString dragText() const;  // what is dragged: a composite's name, or how many
+    bool dragsRows() const { return m_drag == Drag::Rows; }
+    void endDrag();  // nothing is dropped
+    void giveUp();   // Esc during a drag: what was chosen before a box is chosen again
+    // True when `event`, wherever in the program it goes, shows that the drag under way was let go without the list being told, as when a
+    // message opened over it: a new press, or a move with nothing pressed. The pen's drag goes by the pen's events alone, since some
+    // desktops (COSMIC) move the mouse with the pen, its button up.
+    bool letGoUnseen(const QEvent& event) const;
     // The composites in their alphabetical order, numbers in number order, upper and lower case alike.
     static std::vector<int> alphabetical(const Document& doc);
     static QString usesText(int uses);  // "Used 3 times"
@@ -75,10 +82,11 @@ protected:
 private:
     struct Row {
         int id = 0;
-        int label = 0;
+        QColor colour;
         QString name;
         QString about;
         bool open = false;
+        QColor ink;  // on its colour, the open one's
     };
     enum class Drag {
         None,
@@ -96,7 +104,6 @@ private:
     void paintRow(QPainter& p, const QRect& r, const Row& row);
     void startBox();
     void moveBox();
-    void endDrag();
     QPoint inList(const QPoint& pos) const;
     void setChosen(std::set<int> ids);
 
@@ -109,6 +116,8 @@ private:
     int m_cursor = 0;  // the last one they reached
 
     Drag m_drag = Drag::None;
+    bool m_byPen = false;  // what pressed
+    bool m_penDown = false;  // on the tablet: the mouse events made from its last ones may still be on their way
     QPoint m_pressPos;    // in the viewport
     QPoint m_pointer;     // there too, wherever it went
     int m_pressedId = 0;  // the composite pressed, 0 for none: its row may move or go before the release

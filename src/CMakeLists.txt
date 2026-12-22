@@ -196,8 +196,9 @@ add_library(doodlebold_ui STATIC
   ui/CharacterLimit.cpp ui/CharacterLimit.h
   ui/animation/AnimationController.cpp ui/animation/AnimationController.h
   ui/animation/AnimationDialogs.cpp ui/animation/AnimationDialogs.h
+  ui/animation/ColourMenu.cpp ui/animation/ColourMenu.h
   ui/animation/CompositeCommands.cpp
-  ui/animation/CompositeInk.h
+  ui/animation/CompositeInk.cpp ui/animation/CompositeInk.h
   ui/animation/CompositeList.cpp ui/animation/CompositeList.h
   ui/animation/CompositePill.cpp ui/animation/CompositePill.h
   ui/animation/CompositesPopup.cpp ui/animation/CompositesPopup.h
@@ -228,6 +229,7 @@ add_library(doodlebold_ui STATIC
   ui/WindowFit.cpp ui/WindowFit.h
   ui/UiSize.cpp ui/UiSize.h
   ui/Components.cpp ui/Components.h
+  ui/RowDrag.cpp ui/RowDrag.h
   ui/ButtonTips.cpp ui/ButtonTips.h
   ui/PointingTip.cpp ui/PointingTip.h
   ui/QuickBar.cpp ui/QuickBar.h

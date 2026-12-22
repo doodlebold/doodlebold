@@ -60,9 +60,10 @@ public:
     void duplicateFrames(bool selection = true);
     void repeatFrames();  // Repeat …: the selected frames of every track, copied as many times as asked for, one undo step
     void deleteFrames(bool selection = true);
-    // Composites (CompositeCommands.cpp): Make Composite on the selected frames, and what the block's menu, the timeline's top bar
+    // Composites (CompositeCommands.cpp): one of the selected frames, and what the block's menu, the timeline's top bar
     // and the Composites popup ask for.
     void makeComposite();
+    void newComposite();
     void openComposite(int id, int beat = 0);
     void closeComposite();
     void breakApart(int block);
@@ -147,6 +148,8 @@ protected:
     virtual std::optional<int> askFrameCount();
     virtual std::optional<int> askRepeatTimes(int frames, int tracks);
     virtual std::optional<int> askRepeatComposite(int beats, int now);
+    virtual bool confirmDeleteComposites(const animation_ops::CompositeDeletion& deletion);
+    virtual QColor askColour(const QColor& now, const QString& title);  // Custom …; an invalid one: cancelled
     virtual std::optional<TimelineView> askOnionSkin(const TimelineView& now);
 
 private:
@@ -157,10 +160,13 @@ private:
     void connectComposites();
     void repeatBlock(animation_ops::FrameCell cell);
     void keepCopied(animation_ops::CopiedFrames copied);
+    void colourComposites(const std::vector<int>& ids, int which);
+    void colourTrack(int track, int which);
     void copyComposites(const std::vector<int>& ids);
     void pasteComposites();
     void duplicateComposites(const std::vector<int>& ids);
     void deleteComposites(const std::vector<int>& ids);
+    QStringList keptBecause(const animation_ops::CompositeDeletion& deletion) const;
     std::optional<FrameStrip::CompositeDrop> compositeDropAt(const QPoint& globalPos) const;
     void dropComposites(const std::vector<int>& ids, const QPoint& globalPos);
     std::optional<GifInfo> readGif(const QString& file, const QString& title);

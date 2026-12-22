@@ -22,6 +22,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSet>
 
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES  // its zlib names are macros (crc32, …), which would rename io::crc32
@@ -647,6 +648,10 @@ QString trackKindKey(TrackKind kind) {
     return QStringLiteral("frames");
 }
 
+// A track's or a composite's own colour, "#rrggbb", only where it has one. A build from before there were any reads past it, showing
+// the label's colour, and saves the canvas again without it.
+constexpr QLatin1String kOwnColour("colour");
+
 QJsonObject trackToJson(const AnimationTrack& t) {
     QJsonObject to;
     to[QLatin1String("id")] = t.id;
@@ -662,6 +667,8 @@ QJsonObject trackToJson(const AnimationTrack& t) {
         to[QLatin1String("opacity")] = t.opacity;
     if (t.label != 0)
         to[QLatin1String("label")] = t.label;
+    if (t.colour)
+        to[kOwnColour] = QColor::fromRgb(*t.colour).name();
     to[QLatin1String("current")] = t.current;
     QJsonArray layers;
     for (LayerId id : t.layers)
@@ -679,6 +686,8 @@ QJsonObject compositeToJson(const Composite& c) {
     co[QLatin1String("id")] = c.id;
     co[QLatin1String("name")] = c.name;
     co[QLatin1String("label")] = c.label;
+    if (c.colour)
+        co[kOwnColour] = QColor::fromRgb(*c.colour).name();
     QJsonArray tracks;
     for (const AnimationTrack& t : c.tracks)
         tracks.append(trackToJson(t));
@@ -1089,6 +1098,13 @@ void parseShared(const QJsonObject& to, const Animation& a, TreeBuilder& builder
         t.layers.insert(t.layers.begin(), ids.begin(), ids.end());
 }
 
+// A track's or a composite's own colour (kOwnColour). Anything else there is none, not a damaged file: its label's colour shows.
+std::optional<QRgb> parseOwnColour(const QJsonValue& value) {
+    const QString name = value.toString();
+    static const QRegularExpression hex(QStringLiteral("\\A#[0-9a-fA-F]{6}\\z"));
+    return hex.match(name).hasMatch() ? std::optional(QColor::fromString(name).rgb()) : std::nullopt;
+}
+
 // What a track is, but for its kind, frames and what it has in the stack.
 void parseTrackSettings(const QJsonObject& to, ManifestReader& m, AnimationTrack& t) {
     t.id = static_cast<int>(m.integer(to, "id", 1, 0x7FFFFFFF));
@@ -1102,6 +1118,7 @@ void parseTrackSettings(const QJsonObject& to, ManifestReader& m, AnimationTrack
         t.opacity = static_cast<int>(m.integer(to, "opacity", 0, AnimationTrack::kFullOpacity));
     if (to.contains(QLatin1String("label")))  // files from before label colours: none
         t.label = static_cast<int>(m.integer(to, "label", 0, AnimationTrack::kLabels));
+    t.colour = parseOwnColour(to.value(kOwnColour));
 }
 
 // The composites' ids, before the tracks whose blocks name them are read.
@@ -1139,6 +1156,7 @@ void parseComposites(const QJsonArray& composites, Animation& a, TreeBuilder& bu
         Composite c;
         c.id = static_cast<int>(m.integer(co, "id", 1, std::int64_t{a.nextCompositeId} - 1));
         c.label = static_cast<int>(m.integer(co, "label", 1, AnimationTrack::kLabels));
+        c.colour = parseOwnColour(co.value(kOwnColour));
         c.name = co.value(QLatin1String("name")).toString();
         if (!co.value(QLatin1String("name")).isString() || !co.value(QLatin1String("tracks")).isArray())
             m.fail(QStringLiteral("(composite)"));

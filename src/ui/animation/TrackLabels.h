@@ -32,10 +32,18 @@ inline QColor colour(int label) {
                                                           : QColor();
 }
 
+// A track's or a composite's colour: its own, or its label's.
+inline QColor colour(const AnimationTrack& track) {
+    return track.colour ? QColor::fromRgb(*track.colour) : colour(track.label);
+}
+inline QColor colour(const Composite& composite) {
+    return composite.colour ? QColor::fromRgb(*composite.colour) : colour(composite.label);
+}
+
 // The open composite's colour; invalid while none is open.
 inline QColor ofOpenComposite(const Animation& a) {
     const CompositeHandle open = a.composite(a.openComposite());
-    return open ? colour(open->label) : QColor();
+    return open ? colour(*open) : QColor();
 }
 
 inline QString name(int label) {

@@ -335,7 +335,7 @@ void AnimationController::setTrackLocked(int track, bool locked) {
 }
 
 // Delete for the timeline: the selected clips go, else the selected frames of every track; a track with every frame selected,
-// keeping one, is cleared instead (Clear Track). One undo step.
+// keeping one, is cleared instead (Clear Track), but with a block among them they go, an empty frame left. One undo step.
 void AnimationController::deleteSelected() {
     if (!m_doc)
         return;
@@ -345,8 +345,8 @@ void AnimationController::deleteSelected() {
     }
     stop();
     report(m_doc->changeEachTrack(tr("Delete Frame"), targetCells(), [](DocumentState& s, std::vector<int> frames) {
-        return static_cast<int>(frames.size()) >= s.animation.frameCount() ? animation_ops::clearFrames(s, std::move(frames))
-                                                                           : animation_ops::deleteFrames(s, std::move(frames));
+        const bool clears = static_cast<int>(frames.size()) >= s.animation.frameCount() && !animation_ops::holdsBlock(s.animation, frames);
+        return clears ? animation_ops::clearFrames(s, std::move(frames)) : animation_ops::deleteFrames(s, std::move(frames));
     }));
 }
 

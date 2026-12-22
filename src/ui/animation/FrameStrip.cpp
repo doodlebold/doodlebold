@@ -772,11 +772,15 @@ bool FrameStrip::event(QEvent* event) {
             return true;
         }
     }
-    if (event->type() == QEvent::Show)
+    if (event->type() == QEvent::Show) {
         refreshIcons();
+        fitTitles();
+    }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-    if (event->type() == QEvent::DevicePixelRatioChange)
-        refreshIcons();  // another display scale, or the window moved to a screen of another
+    if (event->type() == QEvent::DevicePixelRatioChange) {  // another display scale, or the window moved to a screen of another
+        refreshIcons();
+        fitTitles();
+    }
 #endif
     return QWidget::event(event);
 }
@@ -1414,7 +1418,7 @@ void FrameStrip::paintLabelTint(QPainter& p, int track) {
     if (!m_doc || track >= m_doc->animation().trackCount())
         return;
     const Animation& a = m_doc->animation();
-    QColor tint = track_labels::colour(a.tracks[static_cast<std::size_t>(track)].label);
+    QColor tint = track_labels::colour(a.tracks[static_cast<std::size_t>(track)]);
     if (tint.isValid())
         tint.setAlpha(kLabelTintAlpha);
     else if (tint = track_labels::ofOpenComposite(a); tint.isValid())
@@ -1463,9 +1467,9 @@ void FrameStrip::paintCell(QPainter& p, int track, int frame, const QRect& expos
     const bool current = isCurrentTrack && shown;
     const bool selected = m_selected.contains(t ? frameIdOf(a, track, frame) : 0);
     const AnimationFrame* block = isBlock(track, frame) ? &t->frames[static_cast<std::size_t>(frame)] : nullptr;
-    const double half = Theme::kBorder / 2.0;  // the hold lines are crisp with their middle half their width in
+    const double edge = cellEdge();
     QPainterPath shape;
-    shape.addRoundedRect(QRectF(r).adjusted(half, half, -half, -half), Theme::kRadiusXs, Theme::kRadiusXs);
+    shape.addRoundedRect(QRectF(r).adjusted(edge, edge, -edge, -edge), Theme::kRadiusXs, Theme::kRadiusXs);
     const std::vector<int>& s = starts(track);
     const int hold = s[static_cast<std::size_t>(frame) + 1] - s[static_cast<std::size_t>(frame)];
     p.save();
@@ -1548,18 +1552,23 @@ void FrameStrip::paintBlock(QPainter& p, const QRect& r, const AnimationFrame& f
 }
 
 void FrameStrip::paintBlockName(QPainter& p, const QRect& strip, const Composite& composite) {
-    p.fillRect(strip, track_labels::colour(composite.label));
+    const QColor colour = track_labels::colour(composite);
+    const QColor& ink = inkOn(colour);
+    p.fillRect(strip, colour);
     QRect name = strip.adjusted(kBlockNameInset, 0, -kBlockNameInset, 0);
-    const QSize icon = m_compositeIcon.deviceIndependentSize().toSize();
+    const QPixmap& mark = ink == composite_ink::dark() ? m_compositeDark : m_compositeWhite;
+    const QSize icon = mark.deviceIndependentSize().toSize();
     if (name.width() < icon.width())
         return;
-    p.drawPixmap(QPoint(name.left(), strip.top() + (strip.height() - icon.height()) / 2), m_compositeIcon);
+    p.drawPixmap(QPoint(name.left(), strip.top() + (strip.height() - icon.height()) / 2), mark);
     name.setLeft(name.left() + icon.width() + Theme::kSpace1);
-    const QFont font = Theme::font(Theme::TextRole::Caption);
-    p.setFont(font);
-    p.setPen(composite_ink::colour());
-    p.drawText(name, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
-               QFontMetrics(font).elidedText(composite.name, Qt::ElideRight, name.width()));
+    p.save();
+    p.setClipRect(strip, Qt::IntersectClip);  // a letter higher still, of another script, stays off the cells around
+    p.setFont(m_titles.font);
+    p.setPen(ink);
+    p.drawText(QPointF(name.left(), strip.top() + m_titles.baseline),
+               QFontMetrics(m_titles.font).elidedText(composite.name, Qt::ElideRight, name.width()));
+    p.restore();
 }
 
 // What the chip at a cell's end says: the beats a frame is held, or how often a block plays its composite ("×2.5"). Hold Always: the
@@ -1604,7 +1613,28 @@ void FrameStrip::refreshIcons() {
     if (!m_pencil.isNull() && m_pencil.devicePixelRatio() == devicePixelRatioF() && m_pencil.deviceIndependentSize().toSize() == size)
         return;
     m_pencil = QIcon(QStringLiteral(":/icons/tool-pencil.svg")).pixmap(size, devicePixelRatioF());
-    m_compositeIcon = composite_ink::icon(QStringLiteral("composite"), size, devicePixelRatioF());
+    const auto mark = [&](const QColor& ink) { return composite_ink::icon(QStringLiteral("composite"), size, devicePixelRatioF(), ink); };
+    m_compositeWhite = mark(Theme::color(Token::AccentText));
+    m_compositeDark = mark(composite_ink::dark());
+}
+
+// The blocks' names' size and place, worked out on showing and for another pixel ratio, not in a paint. They have the strip but for
+// what a cell's rounded shape cuts off its top (cellEdge).
+void FrameStrip::fitTitles() {
+    if (m_titlesRatio == devicePixelRatioF())
+        return;
+    m_titlesRatio = devicePixelRatioF();
+    const double cut = std::ceil(cellEdge() * m_titlesRatio) / m_titlesRatio;  // the screen's rows it covers in part too: they are dim
+    m_titles = composite_ink::titleFit(kBlockStrip - cut, m_titlesRatio);
+    m_titles.baseline += cut;
+}
+
+// Worked out the first time a colour is on a block, not in each paint of one.
+const QColor& FrameStrip::inkOn(const QColor& composite) {
+    const auto [ink, isNew] = m_inks.try_emplace(composite.rgb());
+    if (isNew)
+        ink->second = composite_ink::inkOn(composite);
+    return ink->second;
 }
 
 // Chosen frames' borders as the canvas's marching ants: half of kAntPeriod on, half off, moved on by the phase. Qt measures dashes

@@ -74,7 +74,7 @@ public:
     // The Composites button, and whether the popup it opens is showing.
     QToolButton* compositesButton() const { return m_composites; }
     void setCompositesShown(bool shown);
-    // Whether Make Composite can: on ordinary frames, in the timeline.
+    // Whether To Composite can: on ordinary frames, in the timeline.
     bool canMakeComposite() const;
     void askCompositeName(int id);  // Rename …
     // Custom …'s question; tests answer it without a dialog.
@@ -92,6 +92,8 @@ signals:
     void closeCompositeRequested();  // ← Timeline, while one is open
     void openColourChanged(const QColor& colour);  // the open composite's; an invalid one when none is open any more
     void breakApartRequested(int block);  // on the current track
+    void compositeColourRequested(const std::vector<int>& ids, int which);  // colour_menu's
+    void trackColourRequested(int track, int which);
     void compositesToggled(bool shown);  // the Composites button
     void duplicateRequested();
     void repeatRequested();  // Repeat …

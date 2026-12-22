@@ -3,12 +3,16 @@
 
 #include "core/animation/Composites.h"
 #include "core/document/Document.h"
+#include "ui/animation/ColourMenu.h"
+#include "ui/animation/AnimationDialogs.h"
 #include "ui/animation/CompositeList.h"
 #include "ui/animation/CompositesPopup.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimelinePanel.h"
+#include "ui/animation/TrackLabels.h"
 
 #include <QApplication>
+#include <QColorDialog>
 #include <QToolButton>
 
 #include <algorithm>
@@ -20,11 +24,9 @@ void AnimationController::connectComposites() {
     connect(m_panel, &TimelinePanel::openCompositeRequested, this, &AnimationController::openComposite);
     connect(m_panel, &TimelinePanel::closeCompositeRequested, this, &AnimationController::closeComposite);
     connect(m_panel, &TimelinePanel::breakApartRequested, this, &AnimationController::breakApart);
+    connect(m_panel, &TimelinePanel::compositeColourRequested, this, &AnimationController::colourComposites);
+    connect(m_panel, &TimelinePanel::trackColourRequested, this, &AnimationController::colourTrack);
     connect(m_panel, &TimelinePanel::compositesToggled, this, &AnimationController::showComposites);
-    connect(m_panel, &TimelinePanel::selectionChanged, this, [this] {
-        if (m_popup)
-            m_popup->setCanMake(m_panel->canMakeComposite());
-    });
 }
 
 // A child of the window the timeline is in, which it has only once the window is built.
@@ -39,9 +41,10 @@ CompositesPopup* AnimationController::compositesPopup() {
         if (m_popup->isAncestorOf(QApplication::focusWidget()))
             m_panel->strip()->setFocus(Qt::OtherFocusReason);
     });
-    connect(m_popup, &CompositesPopup::makeRequested, this, &AnimationController::makeComposite);
+    connect(m_popup, &CompositesPopup::newRequested, this, &AnimationController::newComposite);
     connect(m_popup, &CompositesPopup::openRequested, this, [this](int id) { openComposite(id); });
     connect(m_popup, &CompositesPopup::renameRequested, m_panel, &TimelinePanel::askCompositeName);
+    connect(m_popup, &CompositesPopup::colourRequested, this, &AnimationController::colourComposites);
     connect(m_popup, &CompositesPopup::copyRequested, this, &AnimationController::copyComposites);
     connect(m_popup, &CompositesPopup::pasteRequested, this, &AnimationController::pasteComposites);
     connect(m_popup, &CompositesPopup::duplicateRequested, this, &AnimationController::duplicateComposites);
@@ -61,7 +64,6 @@ void AnimationController::showComposites(bool shown) {
         return;
     }
     CompositesPopup* popup = compositesPopup();
-    popup->setCanMake(m_panel->canMakeComposite());
     popup->setCanPaste(!m_copiedComposites.composites.empty());
     // Above the timeline's card, or above the panel alone where it has none.
     const bool inCard = m_panel->parentWidget() && m_panel->parentWidget() != popup->parentWidget();
@@ -81,6 +83,16 @@ void AnimationController::makeComposite() {
         return;
     showComposites(true);
     m_popup->choose({made.value()});
+}
+
+void AnimationController::newComposite() {
+    if (!m_doc)
+        return;
+    stop();
+    const EditResult<int> made = m_doc->newComposite();
+    report(made);
+    if (made)
+        m_popup->choose({made.value()});
 }
 
 void AnimationController::openComposite(int id, int beat) {
@@ -118,6 +130,32 @@ std::optional<int> AnimationController::askRepeatComposite(int beats, int now) {
     return dialog.exec() == QDialog::Accepted ? std::optional(dialog.times()) : std::nullopt;
 }
 
+void AnimationController::colourComposites(const std::vector<int>& ids, int which) {
+    if (which != colour_menu::kCustom) {
+        report(m_doc->labelComposites(ids, which));
+        return;
+    }
+    const QColor picked = askColour(track_labels::colour(*m_doc->animation().composite(ids.front())), tr("Composite Colour"));
+    if (picked.isValid() && m_doc)
+        report(m_doc->colourComposites(ids, picked.rgb()));
+}
+
+void AnimationController::colourTrack(int track, int which) {
+    if (which != colour_menu::kCustom) {
+        report(m_doc->setTrackLabel(track, which));
+        return;
+    }
+    const QColor now = track_labels::colour(m_doc->animation().tracks[static_cast<std::size_t>(track)]);
+    const QColor white(Qt::white);  // ui-tokens: allow: where the picker starts for a track without a colour, a user's colour
+    const QColor picked = askColour(now.isValid() ? now : white, tr("Label Colour"));
+    if (picked.isValid() && m_doc)
+        report(m_doc->setTrackColour(track, picked.rgb()));
+}
+
+QColor AnimationController::askColour(const QColor& now, const QString& title) {
+    return QColorDialog::getColor(now, m_parent, title);
+}
+
 void AnimationController::copyComposites(const std::vector<int>& ids) {
     m_copiedComposites = m_doc->copyComposites(ids);
     m_copiedFrames = {};
@@ -143,45 +181,61 @@ void AnimationController::duplicateComposites(const std::vector<int>& ids) {
         m_popup->choose(made.value());
 }
 
-// The unused ones go. Those kept are said so where a refusal is, and stay chosen.
+// Those that are kept are said so, with why, where a refusal is, and stay chosen.
 void AnimationController::deleteComposites(const std::vector<int>& ids) {
-    const Animation& a = m_doc->animation();
-    const auto kept = [&a](int id) { return id == a.openComposite() || animation_ops::blocksOf(a, id) > 0; };
-    std::vector<int> stay;
-    std::ranges::copy_if(ids, std::back_inserter(stay), kept);
-    const std::size_t gone = ids.size() - stay.size();
-    const int one = gone == 1 ? *std::ranges::find_if_not(ids, kept) : 0;
-    QStringList said;
-    if (gone > 0)
-        said << (one ? tr("Deleted “%1”.").arg(a.composite(one)->name) : tr("Deleted %1 composites.").arg(gone));
-    if (stay.size() == 1 && stay.front() != a.openComposite()) {
-        const int uses = animation_ops::blocksOf(a, stay.front());
-        const QString& name = a.composite(stay.front())->name;
-        said << (uses == 1 ? tr("“%1” is used 1 time, so it was kept.").arg(name)
-                           : tr("“%1” is used %2 times, so it was kept.").arg(name, QString::number(uses)));
-    } else if (stay.size() > 1) {
-        said << tr("%1 are used in the timeline, so they were kept.").arg(stay.size());
-    } else if (!stay.empty()) {
-        said << describe(EditError::CompositeOpen);
+    const animation_ops::CompositeDeletion deletion = animation_ops::deletionOf(m_doc->animation(), ids);
+    if (!deletion.uses.empty()) {
+        stop();
+        if (!confirmDeleteComposites(deletion) || !m_doc)
+            return;
     }
-    if (gone > 0) {
-        if (const EditResult<int> deleted = m_doc->deleteComposites(ids); !deleted) {
+    QStringList said;
+    if (deletion.gone.size() == 1)
+        said << tr("Deleted “%1”.").arg(m_doc->animation().composite(deletion.gone.front())->name);
+    else if (!deletion.gone.empty())
+        said << tr("Deleted %1 composites.").arg(deletion.gone.size());
+    const QStringList kept = keptBecause(deletion);
+    if (!deletion.gone.empty()) {
+        if (const EditResult<> deleted = m_doc->deleteComposites(ids); !deleted) {
             report(deleted);
             return;
         }
     }
+    std::vector<int> stay = deletion.locked;
+    if (deletion.open)
+        stay.push_back(deletion.open);
     m_popup->choose(stay);
-    if (stay.empty())
+    if (kept.empty())
         emit message(said.join(QLatin1Char(' ')));
     else
-        emit refused(said.join(QLatin1Char(' ')));
+        emit refused((said + kept).join(QLatin1Char(' ')));
+}
+
+QStringList AnimationController::keptBecause(const animation_ops::CompositeDeletion& deletion) const {
+    const auto name = [this](int id) { return m_doc->animation().composite(id)->name; };
+    QStringList why;
+    if (deletion.open)
+        why << tr("“%1” is open, so it was kept.").arg(name(deletion.open));
+    if (deletion.locked.size() > 1)
+        why << tr("%1 composites are used on locked tracks, so they were kept.").arg(deletion.locked.size());
+    else if (deletion.lockedUses.size() > 1)
+        why << tr("“%1” is used on locked tracks, so it was kept.").arg(name(deletion.locked.front()));
+    else if (!deletion.locked.empty())
+        why << tr("“%1” is used on the locked track “%2”, so it was kept.")
+                   .arg(name(deletion.locked.front()), deletion.lockedUses.front().track);
+    return why;
+}
+
+bool AnimationController::confirmDeleteComposites(const animation_ops::CompositeDeletion& deletion) {
+    return DeleteCompositesDialog(deletion, m_doc->animation(), m_parent).exec() == QDialog::Accepted;
 }
 
 // Over what the timeline shows of the lanes.
 std::optional<FrameStrip::CompositeDrop> AnimationController::compositeDropAt(const QPoint& globalPos) const {
     FrameStrip* strip = m_panel->strip();
     const QWidget* lanes = strip->parentWidget();
-    if (!lanes->rect().contains(lanes->mapFromGlobal(globalPos)))
+    const bool covered = m_popup->rect().contains(m_popup->mapFromGlobal(globalPos));  // in a low window it lies over the timeline
+    if (covered || !lanes->rect().contains(lanes->mapFromGlobal(globalPos)))
         return std::nullopt;
     return strip->compositeDrop(strip->mapFromGlobal(globalPos));
 }

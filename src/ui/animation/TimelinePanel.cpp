@@ -8,6 +8,7 @@
 #include "core/util/AppIdentity.h"
 #include "ui/Theme.h"
 #include "ui/ValueBar.h"
+#include "ui/animation/ColourMenu.h"
 #include "ui/animation/CompositeInk.h"
 #include "ui/animation/CompositeList.h"
 #include "ui/animation/FoldedTrackHeaders.h"
@@ -45,6 +46,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <cmath>
 
 namespace doodlebold {
@@ -117,7 +119,6 @@ constexpr Theme::Px kSwitchInset = Theme::kSpaceHair;
 // The mark beside the chosen speed in its menu, px square: a drawn dot in the accent, again in place of the platform's tick.
 constexpr Theme::Px kMarkSize = Theme::kIconMd;
 constexpr Theme::Px kMarkRadius = Theme::kRadiusXs;
-constexpr Theme::PxF kMarkInset{2.5};  // component metric: a label mark's square inside its icon
 // The settings key of the frames-or-time choice (feedback: "the choice is saved in settings").
 const QString kShowTimeKey = QStringLiteral("timeline/showTime");
 // The Height slider, px: master's width for it, when it was in the bottom bar; in the ⋯ menu since 2026-12-15, so the bottom
@@ -257,21 +258,6 @@ QIcon markIcon(bool chosen) {
     return QIcon(pixmap);
 }
 
-// A swatch of a track's label colour for its menu.
-QIcon labelIcon(int label) {
-    const qreal ratio = qApp->devicePixelRatio();
-    QPixmap pixmap(QSize(kMarkSize, kMarkSize) * ratio);
-    pixmap.setDevicePixelRatio(ratio);
-    pixmap.fill(Qt::transparent);
-    QPainter p(&pixmap);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(Theme::color(Theme::Token::BorderStrong), Theme::kBorder));
-    p.setBrush(label ? QBrush(track_labels::colour(label)) : QBrush(Qt::NoBrush));
-    const double inset = kMarkInset;
-    p.drawRoundedRect(QRectF(inset, inset, kMarkSize - 2 * inset, kMarkSize - 2 * inset), Theme::kRadiusXs, Theme::kRadiusXs);
-    return QIcon(pixmap);
-}
-
 // The play range's fields: beats from 0, shown as frames ("12f") or as time ("0.50s"), as the ruler shows them. An end field holds
 // its last beat but shows where that beat ends, so End − Start reads as the Duration in both units: a range of 25 beats at 24 fps
 // from the start reads End 25f or 1.04s, as the ruler marks the place.
@@ -323,7 +309,11 @@ protected:
 class CompositeTag : public QLabel {
 public:
     explicit CompositeTag(QWidget* parent) : QLabel(parent) {
-        setContentsMargins(Theme::kSpace2 + Theme::kIconMd + Theme::kSpace1, 0, Theme::kSpace2, 0);
+        const QMargins margins(Theme::kSpace2 + Theme::kIconMd + Theme::kSpace1, 0, Theme::kSpace2, 0);
+        // A QFrame works its margins out again from its size as it gets its style, and drops them where they are wider than it is: it
+        // is 100 px wide until it is laid out, and they are 108 at 300 % UI size, where the name then was drawn over the icon.
+        resize(margins.left() + margins.right() + 1, height());
+        setContentsMargins(margins);
     }
 
     // Whether that is another colour than it had. Invalid while no composite is open.
@@ -331,6 +321,8 @@ public:
         if (colour == m_colour)
             return false;
         m_colour = colour;
+        m_ink = colour.isValid() ? composite_ink::inkOn(colour) : QColor();
+        m_icon = {};
         update();
         return true;
     }
@@ -338,7 +330,7 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         if (m_icon.isNull() || m_icon.devicePixelRatio() != devicePixelRatioF())
-            m_icon = composite_ink::icon(QStringLiteral("composite"), QSize(Theme::kIconMd, Theme::kIconMd), devicePixelRatioF());
+            m_icon = composite_ink::icon(QStringLiteral("composite"), QSize(Theme::kIconMd, Theme::kIconMd), devicePixelRatioF(), m_ink);
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         // The label may be taller than the tag: it keeps the bar's height.
@@ -348,7 +340,7 @@ protected:
         p.setBrush(m_colour);
         p.drawRoundedRect(tag, Theme::kRadiusSm, Theme::kRadiusSm);
         p.drawPixmap(QPoint(Theme::kSpace2, tag.top() + (tall - Theme::kIconMd) / 2), m_icon);
-        p.setPen(composite_ink::colour());
+        p.setPen(m_ink);
         p.setFont(font());
         p.drawText(QRect(contentsMargins().left(), tag.top(), width() - contentsMargins().left(), tall),
                    Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, text());
@@ -356,6 +348,7 @@ protected:
 
 private:
     QColor m_colour;
+    QColor m_ink;  // on it
     QPixmap m_icon;
 };
 
@@ -684,7 +677,7 @@ QWidget* TimelinePanel::makeFrameMenu() {
     m_holdAlways = addHoldAlways(menu);
     m_holdAlways->setObjectName(QStringLiteral("timelineHoldAlways"));
     menu->addSeparator();
-    m_makeComposite = makeAction(menu, tr("Make Composite"), "timelineMakeComposite");
+    m_makeComposite = makeAction(menu, tr("To Composite"), "timelineMakeComposite");
     menu->addSeparator();
     m_delete = makeAction(menu, tr("Delete"), "timelineDelete");
     connect(newFrame, &QAction::triggered, this, &TimelinePanel::newFrameRequested);
@@ -1311,11 +1304,18 @@ void TimelinePanel::setPlaying(bool playing) {
 
 void TimelinePanel::syncButtons() {
     const Animation* a = m_doc ? &m_doc->animation() : nullptr;
-    // Every track's selected frames (decided 2026-12-15): Delete is off when it would leave a track without frames.
+    // Every track's selected frames (decided 2026-12-15): Delete is off when it would leave a track without frames. With a block
+    // among them it isn't: the track keeps an empty frame (animation_ops::deleteFrames).
     std::map<int, int> selectedOn;  // track → its frames selected
-    for (const FrameStrip::Cell& c : m_strip->selectedCells())
+    std::set<int> withBlocks;
+    for (const FrameStrip::Cell& c : m_strip->selectedCells()) {
         ++selectedOn[c.track];
-    const bool emptiesATrack = std::ranges::any_of(selectedOn, [a](const auto& on) {
+        if (m_strip->isBlock(c.track, c.frame))
+            withBlocks.insert(c.track);
+    }
+    const bool emptiesATrack = std::ranges::any_of(selectedOn, [a, &withBlocks](const auto& on) {
+        if (withBlocks.contains(on.first))
+            return false;
         return a->tracks.empty() ? on.second >= a->frameCount() : on.second >= a->tracks[static_cast<std::size_t>(on.first)].frameCount();
     });
     m_delete->setEnabled(a && !emptiesATrack);
@@ -1444,6 +1444,9 @@ void TimelinePanel::showFrameMenu(int frame, const QPoint& globalPos) {
     always->setChecked(m_holdAlways->isChecked());
     QAction* clear = menu.addAction(tr("Clear Frame"));
     menu.addSeparator();
+    QAction* make = menu.addAction(m_makeComposite->text());
+    make->setEnabled(m_makeComposite->isEnabled());
+    menu.addSeparator();
     QAction* remove = menu.addAction(tr("Delete Frame"));
     remove->setEnabled(m_delete->isEnabled());
     QAction* chosen = menu.exec(globalPos);
@@ -1453,6 +1456,8 @@ void TimelinePanel::showFrameMenu(int frame, const QPoint& globalPos) {
         askHold();
     else if (chosen == clear)
         emit clearFramesRequested();
+    else if (chosen == make)
+        emit makeCompositeRequested();
     else if (chosen == remove)
         emit deleteRequested();
 }
@@ -1468,6 +1473,7 @@ void TimelinePanel::showBlockMenu(int block, const QPoint& globalPos) {
     QAction* repeat = menu.addAction(tr("Repeat …"));
     QAction* apart = menu.addAction(tr("Break Apart"));
     QAction* rename = menu.addAction(tr("Rename …"));
+    colour_menu::addTo(&menu, {a.composite(composite)});
     menu.addSeparator();
     QAction* remove = menu.addAction(tr("Delete"));
     remove->setEnabled(m_delete->isEnabled());
@@ -1480,6 +1486,8 @@ void TimelinePanel::showBlockMenu(int block, const QPoint& globalPos) {
         emit breakApartRequested(block);
     else if (chosen == rename)
         askCompositeName(composite);
+    else if (const std::optional<int> colour = colour_menu::picked(&menu, chosen))
+        emit compositeColourRequested({composite}, *colour);
     else if (chosen == remove)
         emit deleteRequested();
 }
@@ -1639,16 +1647,7 @@ void TimelinePanel::showTrackMenu(int track, const QPoint& globalPos) {
     QAction* lock = menu.addAction(t.locked ? tr("Unlock Track") : tr("Lock Track"));
     QAction* fold = menu.addAction(a.view.collapsed.contains(t.id) ? tr("Expand Track") : tr("Collapse Track"));
     // The track's label colour, to sort tracks by (feedback: "similar to how after effects does it").
-    QMenu* colours = menu.addMenu(tr("Label Colour"));
-    colours->setObjectName(QStringLiteral("trackLabelMenu"));
-    std::map<QAction*, int> labels;
-    for (int label = 0; label <= AnimationTrack::kLabels; ++label) {
-        QAction* c = colours->addAction(labelIcon(label), track_labels::name(label));
-        c->setObjectName(QStringLiteral("trackLabel%1").arg(label));
-        if (label == t.label)
-            c->setText(c->text() + QStringLiteral("  ✓"));
-        labels[c] = label;
-    }
+    colour_menu::addTo(&menu, t);
     if (t.isDrawn())
         menu.addAction(trackOpacityRow(&menu, track));
     menu.addSeparator();
@@ -1675,8 +1674,8 @@ void TimelinePanel::showTrackMenu(int track, const QPoint& globalPos) {
         emit trackLockedRequested(track, !wasLocked);
     else if (chosen == fold)
         toggleCollapsed(track);
-    else if (const auto it = labels.find(chosen); it != labels.end())
-        report(m_doc->setTrackLabel(track, it->second));
+    else if (const std::optional<int> colour = colour_menu::picked(&menu, chosen))
+        emit trackColourRequested(track, *colour);
     else if (chosen == clear)
         emit clearTrackRequested(track);
     else if (chosen == remove)

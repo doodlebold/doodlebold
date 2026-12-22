@@ -1567,6 +1567,10 @@ EditResult<> Document::setTrackLabel(int track, int label) {
     return apply(tr("Track Colour"), [=](DocumentState& s) { return animation_ops::setTrackLabel(s, track, label); });
 }
 
+EditResult<> Document::setTrackColour(int track, QRgb colour) {
+    return apply(tr("Track Colour"), [=](DocumentState& s) { return animation_ops::setTrackColour(s, track, colour); });
+}
+
 EditResult<> Document::clearTrack(int track) {
     return apply(tr("Clear Track"), [=](DocumentState& s) { return animation_ops::clearTrack(s, track); });
 }
@@ -1648,7 +1652,11 @@ EditResult<> Document::closeComposite() {
 }
 
 EditResult<int> Document::makeComposite(const std::vector<animation_ops::FrameCell>& cells, const QString& name) {
-    return apply(tr("Make Composite"), [&](DocumentState& s) { return animation_ops::makeComposite(s, cells, name); });
+    return apply(tr("To Composite"), [&](DocumentState& s) { return animation_ops::makeComposite(s, cells, name); });
+}
+
+EditResult<int> Document::newComposite() {
+    return apply(tr("New Composite"), [](DocumentState& s) { return animation_ops::newComposite(s); });
 }
 
 EditResult<int> Document::placeComposite(int id, int track, int at) {
@@ -1690,13 +1698,21 @@ EditResult<> Document::renameComposite(int id, const QString& name) {
     return apply(tr("Rename Composite"), [&](DocumentState& s) { return animation_ops::renameComposite(s, id, name); });
 }
 
+EditResult<> Document::labelComposites(const std::vector<int>& ids, int label) {
+    return apply(tr("Composite Colour"), [&](DocumentState& s) { return animation_ops::labelComposites(s, ids, label); });
+}
+
+EditResult<> Document::colourComposites(const std::vector<int>& ids, QRgb colour) {
+    return apply(tr("Composite Colour"), [&](DocumentState& s) { return animation_ops::colourComposites(s, ids, colour); });
+}
+
 animation_ops::CopiedComposites Document::copyComposites(const std::vector<int>& ids) const {
     animation_ops::CopiedComposites copied = animation_ops::copiedComposites(m_state, ids);
     copied.document = m_serial;
     return copied;
 }
 
-EditResult<int> Document::deleteComposites(const std::vector<int>& ids) {
+EditResult<> Document::deleteComposites(const std::vector<int>& ids) {
     return apply(tr("Delete Composites"), [&](DocumentState& s) { return animation_ops::deleteComposites(s, ids); });
 }
 

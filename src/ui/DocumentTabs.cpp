@@ -727,7 +727,7 @@ void DocumentTabs::refreshTitle(const Entry& entry) {
             .separator = name + static_cast<int>(kTitleSeparator.indexOf(u'›')),
             .start = name + static_cast<int>(kTitleSeparator.size()),
             .length = static_cast<int>(open->name.size()),
-            .colour = composite_ink::nameColour(track_labels::colour(open->label)),
+            .colour = composite_ink::nameColour(track_labels::colour(*open)),
         });
     }
     if (entry.window->property(DoodleboldStyle::kTitleMarkProperty) != mark) {

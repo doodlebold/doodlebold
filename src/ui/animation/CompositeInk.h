@@ -3,41 +3,42 @@
 #include "ui/Theme.h"
 
 #include <QColor>
-#include <QIcon>
-#include <QPainter>
+#include <QFont>
 #include <QPixmap>
 #include <QString>
 
+// What is written and drawn on a composite's colour, and its name in that colour: the block in the timeline, the timeline's bar,
+// the list's "Open now", the pill over the canvas and the canvas's title.
 namespace doodlebold::composite_ink {
 
 // The most room an open composite's name takes on the timeline's bar and on the pill over the canvas; longer is cut.
 inline constexpr Theme::Px kNameWidth{160};  // component metric, described above
 
-// How much of the text colour is mixed into a composite's colour where its name is written on a dark surface, the canvas's
-// title. Plain, Red had a contrast of 4.29 and Blue of 4.15 on it, under the 4.5 text needs; with 12 % they have 4.91 and 4.90,
-// and still read as the colours the pill and the timeline have. For all eight, so they keep their distances from one another.
-inline constexpr double kTextInName = 0.12;
+// WCAG 2's contrast of two colours, 1 to 21.
+double contrast(const QColor& a, const QColor& b);
+// The contrast light text needs on a composite's or a track's colour. WCAG asks 4.5 of small text and 3 of large or bold text and of
+// icons. White titles were asked for (feedback), and at 4.5 no label colour would have one: at 3 Red (3.83) and Blue (3.96) do, and the
+// dark ink on the others keeps 6 and more.
+inline constexpr double kLeastWhiteContrast = 3.0;
+// `share` of the way from one colour to another.
+QColor mixed(const QColor& from, const QColor& to, double share);
 
-// What is written and drawn on a composite's colour: dark, which reads on all eight label colours (4.5:1 and more).
-inline QColor colour() {
-    return Theme::color(Theme::Token::Window);
-}
+// White, or the dark ink where white can't be read on the colour. Worked out when a colour changes, not in a paint.
+QColor inkOn(const QColor& composite);
+QColor dark();
 
-// A composite's name in its colour, on a dark surface.
-inline QColor nameColour(const QColor& composite) {
-    const QColor text = Theme::color(Theme::Token::Text);
-    const auto mixed = [](double from, double to) { return static_cast<float>(from + (to - from) * kTextInName); };
-    return QColor::fromRgbF(mixed(composite.redF(), text.redF()), mixed(composite.greenF(), text.greenF()),
-                            mixed(composite.blueF(), text.blueF()));
-}
+// A composite's name in its colour, on a dark surface: as much of the text colour is mixed in as reading it takes.
+QColor nameColour(const QColor& composite);
+
+// How the titles in a strip are written: Body Strong, or the largest size under it at which every letter fits the strip whole, an
+// accented capital's accent and a g's tail too; the same for every title, so blocks side by side match.
+struct TitleFit {
+    QFont font;
+    double baseline = 0.0;  // from the room's top
+};
+// For room `height` tall on a screen of that pixel ratio. It draws the letters to measure them: not for a paint.
+TitleFit titleFit(double height, qreal ratio);
 
 // An icon of the program in that ink; the icons themselves are light.
-inline QPixmap icon(const QString& name, const QSize& size, qreal ratio) {
-    QPixmap out = QIcon(QStringLiteral(":/icons/%1.svg").arg(name)).pixmap(size, ratio);
-    QPainter ink(&out);
-    ink.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    ink.fillRect(QRect(QPoint(0, 0), size), colour());
-    return out;
-}
-
+QPixmap icon(const QString& name, const QSize& size, qreal ratio, const QColor& ink);
 }
