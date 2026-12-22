@@ -16,6 +16,7 @@
 #include "ui/OptionsDialog.h"
 #include "ui/RecoveryController.h"
 #include "ui/RecoveryDialog.h"
+#include "ui/Toast.h"
 
 #include <QCheckBox>
 #include <QDir>
@@ -36,6 +37,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 
 using namespace doodlebold;
@@ -374,6 +376,23 @@ TEST_F(RecoveryTest, RestoreOpensUnsaved) {
     EXPECT_TRUE(RecoveryStore::leftovers(root.path()).empty()) << "its copy is the running run's now";
     ASSERT_EQ(copies().size(), 1u);
     EXPECT_EQ(copies()[0].manifest.originalPath, QStringLiteral("C:/Art/Portrait.doodle"));
+}
+
+// A copy an earlier version made with a hidden track's layer on the canvas (test_older_files.cpp): the layer is put in its track,
+// which the window says.
+TEST_F(RecoveryTest, RestoreTellsOfHiddenLayer) {
+    leaveACrashedCanvas(root.path(), portrait());
+    const QString copy = RecoveryStore::leftovers(root.path()).at(0).copies.at(0).file;
+    ASSERT_TRUE(QFile::remove(copy));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(DOODLEBOLD_FIXTURE_DIR "/older-doodle/0.1.52/hidden-layer.doodle"), copy));
+    openWindow();
+    RecoveryDialog* dialog = offer();
+    ASSERT_TRUE(dialog);
+    const int before = window->tabs()->count();
+    find<QPushButton>(rowsOf(dialog).at(0), "recoveryRestore")->click();
+    ASSERT_EQ(window->tabs()->count(), before + 1);
+    const QList<Toast*>& toasts = window->findChild<ToastStack*>()->toasts();
+    EXPECT_EQ(std::ranges::count_if(toasts, [](const Toast* t) { return t->text().contains(QStringLiteral("“Track 2” was hidden")); }), 1);
 }
 
 // Each row shows its newest copy's picture at its left, as it is; a copy from before pictures were kept leaves the frame empty.

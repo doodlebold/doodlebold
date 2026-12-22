@@ -75,6 +75,8 @@ struct StrokePaint {
     // A formed stamp tool's coat through the paper builds past kPaperFullDensity at most once a pass, its passes counted
     // (DensityTile::passes); without, by the density alone, which a single pass of a round tip keeps under it.
     bool countsPasses = false;
+    // The least share of the coat the paper lets through: kBlotLeastShare with a blot map on too, 0 without one.
+    float leastShare = 0.0f;
 };
 
 // How much of a pixel the paint hides. Density here is an average across the pixel, and only `shape` of the pixel holds any
@@ -115,6 +117,11 @@ inline constexpr float kPaperFullDensity = 8.0f;
 // kPaperFullDensity the coat keeps building with the density summed, so one stroke goes on filling the paper as separate strokes do, and a
 // share s of the paper is full in 16 bits once this times s reaches ln(2 · 65535) = 11.8: shares from 0.092 up.
 inline constexpr float kPaperSolidDensity = 128.0f;
+// With a blot map on too, the least share of a coat a texture lets through, so its pure black spots take a little paint with every pass, as
+// the reference's do. Fitted to its coverage there after 1, 4, 16 and 64 passes: 1.5, 6.1, 22.1 and 61.7 %, here 1.3, 5.2, 19.1 and 56.3
+// in separate strokes (one stroke stops at kPaperSolidDensity); 0.004 gives 34.2 and 79.8 after 16 and 64. With the texture alone they
+// stay bare, as the reference's.
+inline constexpr float kBlotLeastShare = 0.002f;
 // Erasing through the paper, a coat counts as full from this density.
 inline constexpr float kPaperFullDensityErasing = 6.0f;
 // Erasing through a full coat, the paper bites by this share of the density the stamps laid there, summed.

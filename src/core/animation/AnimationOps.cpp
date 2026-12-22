@@ -417,6 +417,26 @@ DocumentState withEndedTracksLoaded(DocumentState s) {
     return s;
 }
 
+bool putAwayStrayLayers(DocumentState& s, AnimationTrack& t) {
+    AnimationFrame& f = t.frames[static_cast<std::size_t>(t.frameAtBeat(s.animation.beat))];
+    FrameNodes nodes;
+    if (f.layers) {
+        const FrameLease own = f.layers->peek();  // null for pixels that can't be read, where read() would give blank layers
+        if (!own)
+            return false;
+        nodes = *own;
+    }
+    std::vector<LayerNode>& kids = topLevel(s);
+    const auto stray = std::ranges::stable_partition(kids, [&](const LayerNode& n) { return !t.owns(n.props.id); }).begin();
+    if (std::any_of(stray, kids.end(), [&](const LayerNode& n) { return contains(n, s.current); }))
+        f.current = s.current;
+    nodes.insert(nodes.end(), std::make_move_iterator(stray), std::make_move_iterator(kids.end()));
+    kids.erase(stray, kids.end());
+    f.layers = FrameLayers::make(std::move(nodes));
+    t.layers.clear();
+    return true;
+}
+
 void followLayer(DocumentState& s, LayerId id) {
     for (const LayerNode& n : s.layers.root().children)
         if (contains(n, id))
@@ -608,6 +628,8 @@ EditResult<> keepOnly(DocumentState& s) {
         return Failure::failure(EditError::NoChange);
     if (a.parked)
         return Failure::failure(EditError::CompositeOpen);  // the timeline set aside would go unseen
+    if (topLevel(s).empty())
+        return Failure::failure(EditError::LastLayer);  // past every track's end
     // What the playhead shows is in the stack already, and stays as ordinary layers; a block's copies become the canvas's own.
     std::map<LayerId, LayerId> renamed;
     for (const AnimationTrack& t : a.tracks)
@@ -961,6 +983,7 @@ EditResult<> clearFrames(DocumentState& s, std::vector<int> frames) {
         }
         if (n.props.kind == LayerKind::Text) {
             n.props.kind = LayerKind::Raster;
+            n.text.reset();
             changed = true;
         }
         for (LayerNode& c : n.children)

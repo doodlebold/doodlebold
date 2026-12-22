@@ -1,4 +1,5 @@
 #include "core/stroke/PaperGrain.h"
+#include "core/stroke/ShrunkPictures.h"
 #include "core/util/Maths.h"
 
 #include <algorithm>
@@ -18,8 +19,16 @@ constexpr float kPaperGrainPower = 1.2f;
 // Where a picture pixel's centre falls: a canvas pixel's centre over Scale, less half a picture pixel, as the reference reads it
 // (correlation 0.786, 0.833, 0.801 at 100, 50, 200 %, against 0.765, 0.811, 0.775 without the half).
 constexpr float kPixelCentre = 0.5f;
+// px: added before a shrunk picture's side is rounded down, so that a side meant to be whole isn't lost to the double's last bit (100 px
+// at 29 % comes to 28.999…96). Far under the hundredth of a pixel the panel's whole percents can leave.
+constexpr double kWholeSideSlack = 1e-6;
 // Turned over for erasing, a picture's top is the lowest of the lightest greys of its columns taken this many apart.
 constexpr int kTurnColumnSets = 8;
+
+// A picture's side at a Scale under 100 %: whole canvas pixels, rounded down, as the reference's papers repeat (paper-grain.md).
+int shrunkSide(int side, double scale) {
+    return std::max(static_cast<int>(side * scale + kWholeSideSlack), 1);
+}
 
 // Into 0 … size, the picture repeating.
 float wrapped(float value, float size) {
@@ -40,6 +49,14 @@ PaperGrain::PaperGrain(const QImage& picture, double scale, double intensity, bo
     m_turned = m_invert && turnedAtLightest;
     if (m_turned)
         m_range = turnedRangeOf(m_picture);
+    // Under 100 % the picture is averaged down once and read a pixel to a canvas pixel. Read at points it would skip most of its pixels, and
+    // a single black one would leave a whole canvas pixel that never takes paint.
+    if (scale < 1.0 && !m_picture.isNull()) {
+        m_picture = ShrunkPictures::shared().of(picture.cacheKey(), m_picture, shrunkSide(m_width, scale), shrunkSide(m_height, scale));
+        m_width = m_picture.width();
+        m_height = m_picture.height();
+        m_scale = 1.0f;
+    }
     static std::atomic<std::uint64_t> papers{0};
     m_id = ++papers;
 }

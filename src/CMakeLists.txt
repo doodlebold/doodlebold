@@ -101,6 +101,7 @@ add_library(doodlebold_core STATIC
   core/stroke/RebuiltStroke.cpp core/stroke/RebuiltStroke.h
   core/stroke/RoundTip.cpp core/stroke/RoundTip.h
   core/stroke/PaperGrain.cpp core/stroke/PaperGrain.h
+  core/stroke/ShrunkPictures.cpp core/stroke/ShrunkPictures.h
   core/stroke/Bristles.cpp core/stroke/Bristles.h
   core/stroke/StampForm.cpp core/stroke/StampForm.h
   core/stroke/PressureCurve.cpp core/stroke/PressureCurve.h

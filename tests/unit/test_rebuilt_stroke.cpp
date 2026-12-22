@@ -1730,6 +1730,34 @@ TEST(PaperGrain, RepeatsAcrossTheCanvasAtItsScale) {
     EXPECT_EQ(grain.shareAt(0, 0), 0.0f);
 }
 
+// Under Scale 100 % each canvas pixel reads the mean of the picture it covers, so no single dark pixel leaves a bare one.
+TEST(PaperGrain, ShrunkPictureIsAveraged) {
+    QImage picture = greyPicture(8, 8, 255);
+    picture.setPixel(4, 4, qRgb(0, 0, 0));  // one black pixel of the 4 × 4 the canvas pixel 1, 1 covers
+    const PaperGrain grain(picture, 0.25, 1.0, false);
+    EXPECT_NEAR(grain.shareAt(1, 1), std::pow(15.0 / 16.0, 1.2), 0.002) << "15 of its 16 white, to a grey level";
+    EXPECT_FLOAT_EQ(grain.shareAt(0, 0), 1.0f);
+}
+
+// It repeats every whole number of canvas pixels, its scaled side rounded down, as the reference's does.
+TEST(PaperGrain, ShrunkRepeatsWholePixels) {
+    for (const auto& [side, scale, repeats] : {std::tuple{10, 0.26, 2}, std::tuple{100, 0.29, 29}, std::tuple{64, 0.7, 44}}) {
+        QImage picture = greyPicture(side, side, 255);
+        for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side; ++x) {  // a slope, so no shorter repeat fits
+                const int grey = (x + y) * 255 / (2 * side);
+                picture.setPixel(x, y, qRgb(grey, grey, grey));
+            }
+        const PaperGrain grain(picture, scale, 1.0, false);
+        for (int i = 0; i < repeats; ++i) {
+            EXPECT_EQ(grain.shareAt(i, 1), grain.shareAt(i + 3 * repeats, 1 - repeats)) << side << " px at " << scale << ", " << i;
+            if (i > 0) {
+                EXPECT_GT(grain.shareAt(i, 1), grain.shareAt(i - 1, 1)) << side << " px at " << scale << ", " << i;
+            }
+        }
+    }
+}
+
 TEST(StrokeMerge, GrainThinsFullCoat) {
     DensityTile density;
     density.value[0] = 12.0f;  // past full, in one pass: its passes counted, one
@@ -2147,6 +2175,109 @@ TEST(RebuiltStroke, TexturedPassesBuildUp) {
     EXPECT_GT(two, one + 0.03) << one << " " << two << " " << four << " " << eight;
     EXPECT_GT(four, two + 0.01) << two << " " << four;
     EXPECT_GT(eight, 0.95) << "past the paper's full coat";
+}
+
+namespace {
+
+constexpr int kSpotEvery = 16, kSpotAt = 8;  // px: the texture "Spots" repeats so, white but for the one black pixel here
+
+// A library with a painter's own blot map, "Own Noise", grey all over: unlike Doodlebold's own maps it leaves no empty ground. And
+// the texture "Spots".
+const BrushResourceLibrary& ownPictures() {
+    static QTemporaryDir folder;
+    static const BrushResourceLibrary library = [] {
+        constexpr int kSide = 64, kDarkest = 40, kGreys = 160;  // px, and its greys: 40 to 199
+        std::mt19937 random(1);  // its numbers are the same everywhere, unlike a distribution's
+        QImage noise(kSide, kSide, QImage::Format_Grayscale8);
+        for (int y = 0; y < kSide; ++y)
+            for (int x = 0; x < kSide; ++x)
+                noise.scanLine(y)[x] = static_cast<uchar>(kDarkest + random() % kGreys);
+        QDir().mkpath(folder.filePath(QStringLiteral("forms/blots")));
+        EXPECT_TRUE(noise.save(folder.filePath(QStringLiteral("forms/blots/Own Noise.png"))));
+        QImage spots = greyPicture(kSpotEvery, kSpotEvery, 255);
+        spots.setPixel(kSpotAt, kSpotAt, qRgb(0, 0, 0));
+        QDir().mkpath(folder.filePath(QStringLiteral("textures")));
+        EXPECT_TRUE(spots.save(folder.filePath(QStringLiteral("textures/Spots.png"))));
+        return BrushResourceLibrary(folder.path());
+    }();
+    return library;
+}
+
+// px: how far a pass of the wandering scribble strays from its line, y = 40, how long the line is, and what of its ends isn't measured.
+constexpr double kWanderReach = 3.0;
+constexpr int kWanderLength = 660, kWanderEnds = 40;
+
+// The alphas under the tip's middle after `passes` passes in one stroke along a line that wanders, as a hand's does.
+std::vector<int> wandered(const BrushResourceLibrary& library, const BrushSettings& settings, int passes) {
+    RebuiltStroke::setResources(&library);
+    Document doc(QSize(kWanderLength, 80), Qt::white);
+    StrokeController stroke(&doc);
+    for (int pass = 0; pass < passes; ++pass)
+        for (int along = 0; along <= kWanderLength; along += kPassStep) {
+            const double x = pass % 2 == 0 ? along : kWanderLength - along;
+            const double y = 40.0 + kWanderReach * std::sin(pass * 2.4 + x * 0.03);  // each pass on a path of its own
+            if (pass == 0 && along == 0) {
+                EXPECT_TRUE(stroke.begin(pen(x, y, 1.0), Qt::black, settings));
+            } else {
+                stroke.add(pen(x, y, 1.0));
+            }
+        }
+    stroke.finish();
+    RebuiltStroke::setResources(nullptr);
+    std::vector<int> band;
+    for (int y = kBandTop; y <= kBandBottom; ++y)
+        for (int x = kWanderEnds; x < kWanderLength - kWanderEnds; ++x)
+            band.push_back(alphaAt(doc, x, y));
+    return band;
+}
+
+}
+
+// A scribble with a blot map and a scaled-down texture leaves no pixel bare under the tip's middle, as the reference's doesn't. Read
+// at points, Paper Grain at 26 % left white specks no number of passes filled.
+TEST(RebuiltStroke, ScaledTextureLeavesNoSpecks) {
+    const std::vector<int> band = wandered(ownPictures(), texturedPencil(QStringLiteral("Own Noise")), 16);
+    EXPECT_EQ(std::count(band.begin(), band.end(), 0), 0) << "of " << band.size();
+}
+
+namespace {
+
+// The mean coverage, 0 to 1, of the texture's pure black spots under the tip's middle after so many passes, with the form given.
+double onBlackSpots(const QString& form, int passes) {
+    BrushSettings settings = texturedPencil(form);
+    settings.texture = QStringLiteral("Spots");
+    settings.textureScale = 100;
+    const std::vector<int> band = wandered(ownPictures(), settings, passes);
+    const int across = kWanderLength - 2 * kWanderEnds;
+    double sum = 0.0;
+    int spots = 0;
+    for (int i = 0; i < static_cast<int>(band.size()); ++i)
+        if ((i % across + kWanderEnds) % kSpotEvery == kSpotAt && (i / across + kBandTop) % kSpotEvery == kSpotAt) {
+            sum += band[static_cast<std::size_t>(i)] / static_cast<double>(kChannelOne);
+            ++spots;
+        }
+    EXPECT_GT(spots, 30);
+    return sum / spots;
+}
+
+}
+
+// With a blot map on too, a texture's pure black spots take a little paint with every pass, as the reference's do: about 1.5, 22 and
+// 62 % after 1, 16 and 64 passes.
+TEST(RebuiltStroke, BlotMapFillsBlackSpots) {
+    const QString noise = QStringLiteral("Own Noise");
+    const double one = onBlackSpots(noise, 1), some = onBlackSpots(noise, 8), more = onBlackSpots(noise, 16);
+    EXPECT_GT(one, 0.0);
+    EXPECT_LT(one, 0.03) << "a single stroke keeps its grain";
+    EXPECT_GT(some, 3.0 * one) << one << " " << some;
+    EXPECT_GT(more, some + 0.03) << some << " " << more;
+    EXPECT_LT(more, 0.3);
+}
+
+// Without a blot map they stay bare however often a stroke goes over them, as the reference's do; a brush shape is no blot map.
+TEST(RebuiltStroke, BlackSpotsStayBareAlone) {
+    for (const QString& form : {BrushResourceLibrary::kSimpleCircle, QStringLiteral("Splatter")})
+        EXPECT_EQ(onBlackSpots(form, 32), 0.0) << form.toStdString();
 }
 
 // One stroke going over a place again builds up as separate strokes do, so a scribble is as dark as the strokes it's made of.

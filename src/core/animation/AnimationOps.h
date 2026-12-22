@@ -67,7 +67,8 @@ CopiedFrames copiedFrames(const DocumentState& s, std::vector<int> frames);
 // `sameCanvas`: copied from this one, so its blocks go on playing its composites; from another, those are pasted with them.
 EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int after, bool sameCanvas = true);
 // Keep Only This Frame: what the playhead shows stays (every shown track's frame) as ordinary layers;
-// the other frames, the tracks and the sound clips go. The canvas is an ordinary picture again. NoChange on a picture.
+// the other frames, the tracks and the sound clips go. The canvas is an ordinary picture again. NoChange on a picture, LastLayer
+// past every shown track's end, where nothing would stay.
 EditResult<> keepOnly(DocumentState& s);
 // Hold More / Hold Less: each frame's hold by `delta` beats, kept in 1 … kMaxHold. NoChange if none changed.
 EditResult<> changeHold(DocumentState& s, std::vector<int> frames, int delta);
@@ -226,6 +227,11 @@ bool hasEndedTracks(const DocumentState& s);
 // track's frame is in the stack). A track ended at the playhead has its last frame put back there; opening it, normalize takes it
 // out again. No file format change.
 DocumentState withEndedTracksLoaded(DocumentState s);
+// For a file an earlier version wrote with a hidden track's layers in the stack (AnimationTrack::layers), in none of its frames: they
+// go over the layers of its frame at the playhead, in order, and it remembers the current one of them. The file doesn't say which
+// frame they were made on. False, with nothing changed, if the frame's own layers can't be read. normalize then chooses another
+// current layer, if it was one of them.
+bool putAwayStrayLayers(DocumentState& s, AnimationTrack& t);
 // The same at the first beat of the current track's `frame`.
 LayerStack frameStack(const DocumentState& s, int frame);
 // The handles of every shown track's frame at `beat` that is away from the playhead (in the stack's frames have none), and of those

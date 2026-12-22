@@ -20,6 +20,7 @@ add_executable(doodlebold_unit_tests
   unit/test_event_backlog.cpp
   unit/test_dab_tip.cpp
   unit/test_stamp_tip.cpp
+  unit/test_shrunk_pictures.cpp
   unit/test_mixing_pictures.cpp
   unit/test_water_color_checks.cpp
   unit/test_stroke_replay.cpp
@@ -66,6 +67,8 @@ add_executable(doodlebold_unit_tests
   unit/test_transform_session.cpp
   unit/test_transform_gpu_preview.cpp
   unit/test_doodle_format.cpp
+  unit/test_older_files.cpp
+  unit/test_random_saves.cpp
   unit/test_split_tile_codec.cpp
   unit/test_modelled_tile_codec.cpp
   unit/test_safe_save.cpp
