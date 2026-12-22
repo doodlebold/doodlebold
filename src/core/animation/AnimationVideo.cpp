@@ -4,6 +4,7 @@
 #include "core/ffmpeg/ExternalProcess.h"
 #include "core/io/DoodleFormat.h"
 #include "core/raster/Channel.h"
+#include "core/raster/TileSum.h"
 #include "core/raster/TiledImage.h"
 
 #include <QCoreApplication>
@@ -21,10 +22,16 @@
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <future>
+#include <list>
 #include <numeric>
 #include <optional>
+#include <unordered_map>
+#include <utility>
 
 namespace doodlebold {
 
@@ -494,18 +501,43 @@ FrameRate frameRateOf(double fps) {
     return {num / g, 1000 / g};
 }
 
+namespace {
+
+// What a beat shows of a track, where it isn't the index of a frame that may draw something.
+constexpr int kNoFrame = -1;     // the track is hidden or has ended
+constexpr int kEmptyFrame = -2;  // a frame drawing nothing (drawsNothing): one looks like another, but not always like no frame
+
+// Whether a frame draws nothing, and so looks like any other frame that does. It still isn't no frame: a clipping layer at the
+// bottom of the track above clips to its layers, and is hidden by them being empty. Only for plain layers that don't clip
+// themselves, which all do that alike. The frame at the playhead has its layers in the stack, so its handle can't tell: false.
+// Read from the outline, so no frame comes back into memory for it.
+bool drawsNothing(const AnimationFrame& frame) {
+    return frame.layers && !frame.layers->hasDrawing() &&
+           std::ranges::none_of(*frame.layers->outline(), [](const LayerNode& n) { return n.isFolder() || n.props.clipping; });
+}
+
+}
+
 AnimationExportPlan planAnimationExport(const Animation& animation, const QSize& canvas) {
     AnimationExportPlan plan;
     plan.size = canvas;
     plan.rate = frameRateOf(animation.fps);
+    plan.animation = animation;
     // A beat that shows the same frames as the one before it reuses its picture.
-    std::vector<int> shown, before;
+    std::vector<int> shown, before, looks, looked;
     for (int beat = 0; beat < animation.totalBeats(); ++beat) {
         shown.clear();
-        for (const AnimationTrack& t : animation.tracks)
-            shown.push_back(t.hidden || !t.showsAt(beat) ? -1 : t.frameAtBeat(beat));
+        looks.clear();
+        for (const AnimationTrack& t : animation.tracks) {
+            const int frame = t.hidden || !t.showsAt(beat) ? kNoFrame : t.frameAtBeat(beat);
+            shown.push_back(frame);
+            const bool empty = frame != kNoFrame && t.hasFrames() && drawsNothing(t.frames[static_cast<std::size_t>(frame)]);
+            looks.push_back(empty ? kEmptyFrame : frame);
+        }
         plan.beats.push_back(beat > 0 && shown == before ? plan.beats.back() : beat);
+        plan.pictures.push_back(beat > 0 && looks == looked ? plan.pictures.back() : beat);
         std::swap(shown, before);
+        std::swap(looks, looked);
     }
     return plan;
 }
@@ -565,9 +597,158 @@ AudioPlan soundClipsPlan(const std::vector<SoundClip>& clips, const std::vector<
     return plan;
 }
 
+namespace {
+
+bool sameTiles(const TiledImage& a, const TiledImage& b) {
+    if (a.size() != b.size() || a.tileCount() != b.tileCount())
+        return false;
+    return std::ranges::all_of(a.tiles(), [&](const auto& entry) {
+        const auto& [at, tile] = entry;
+        const Tile* other = b.tile(at.x, at.y);
+        // A copied frame shares its tiles with the original until either is let go of and read back.
+        return tile.get() == other || (tile && other && std::memcmp(tile->px.data(), other->px.data(), sizeof(tile->px)) == 0);
+    });
+}
+
+// Whether two layers composite alike: everything the same but their ids and names, which a copy has of its own.
+bool looksLike(const LayerNode& a, const LayerNode& b) {
+    LayerProps props = b.props;
+    props.id = a.props.id;
+    props.name = a.props.name;
+    return a.props == props && a.mask == b.mask && sameTiles(a.pixels, b.pixels) && std::ranges::equal(a.children, b.children, looksLike);
+}
+
+// Pixels from one sampled to the next in a tile (glance), row after row: 37 of its 4096, spread over the whole tile. (127, tried
+// first, is one short of two rows: its pixels lay on one diagonal, and drawings in a tile's left half looked alike.) About as many
+// cost a 240-frame 1080p video's export nothing that could be measured.
+constexpr int kGlanceStep = 113;
+
+// Two numbers as one that depends on their order, mixed as a tile's sum is (TileSum).
+std::uint64_t mixed(std::uint64_t sum, std::uint64_t next) {
+    return (std::rotl(sum, kSumRotate) ^ next) * kSumMixA;
+}
+
+// A number that is the same for layers that look alike, and seldom for others: from a few pixels of each tile, whatever order the
+// tiles are listed in.
+std::uint64_t glance(const FrameNodes& nodes) {
+    std::uint64_t sum = nodes.size();
+    for (const LayerNode& n : nodes) {
+        std::uint64_t layer = glance(n.children);
+        for (const auto& [at, tile] : n.pixels.tiles()) {
+            std::uint64_t h = TileCoordHash{}(at);
+            for (int i = 0; tile && i < Tile::kSize * Tile::kSize; i += kGlanceStep) {
+                std::uint64_t pixel = 0;
+                static_assert(sizeof(pixel) * Tile::kSize * Tile::kSize == sizeof(tile->px));
+                std::memcpy(&pixel, tile->at(i % Tile::kSize, i / Tile::kSize), sizeof(pixel));
+                h = mixed(h, pixel);
+            }
+            layer += h;
+        }
+        sum = mixed(sum, layer);
+    }
+    return sum;
+}
+
+// Pictures an export has made, up to a number of bytes, found again by what their beats show. A beat is matched to one by a glance at
+// its frames' pixels, then compared with that beat's frames whole, so a picture is only used again where composing would give the
+// same bytes. Once they fill the bytes, a picture takes the place of the one used longest ago only if it was itself seen since: a
+// loop too long to keep whole still finds the part kept, and a video, whose pictures are all new, stops keeping them. Each one kept
+// costs its export time, made in memory of its own and not over the last one: 0.36 s for a 240-frame 1080p video's, of 6.5 s.
+class KeptPictures {
+public:
+    KeptPictures(const Animation& animation, qint64 mostBytes) : m_animation(animation), m_mostBytes(mostBytes) {}
+
+    // The picture kept of a beat that looks as `beat` does; a null image if there is none.
+    QImage find(int beat) {
+        m_glance = glanceAt(beat);
+        const auto [seen, isNew] = m_seen.try_emplace(m_glance, beat);
+        m_seenBefore = isNew ? kNever : std::exchange(seen->second, beat);
+        const auto it = std::ranges::find_if(m_kept, [&](const Kept& k) { return k.glance == m_glance && sameLook(k.beat, beat); });
+        if (it == m_kept.end())
+            return {};
+        it->used = beat;
+        m_kept.splice(m_kept.begin(), m_kept, it);
+        return it->picture;
+    }
+
+    // Keeps the picture just made of `beat`, the one find() last looked for, if there is room or it is worth an older one's.
+    void keep(int beat, const QImage& picture) {
+        if (anyDamaged(beat))
+            return;  // made without pixels that a later read may bring back
+        while (m_bytes + picture.sizeInBytes() > m_mostBytes) {
+            if (m_kept.empty() || m_kept.back().used >= m_seenBefore)
+                return;
+            m_bytes -= m_kept.back().picture.sizeInBytes();
+            m_kept.pop_back();
+        }
+        m_bytes += picture.sizeInBytes();
+        m_kept.push_front({beat, beat, m_glance, picture});
+    }
+
+private:
+    static constexpr int kNever = -1;  // before every beat
+
+    struct Kept {
+        int beat = 0;  // the one it was made of
+        int used = 0;  // the last one it was sent for
+        std::uint64_t glance = 0;
+        QImage picture;
+    };
+
+    static int frameOf(const AnimationTrack& t, int beat) {
+        return t.hidden || !t.hasFrames() || !t.showsAt(beat) ? kNoFrame : t.frameAtBeat(beat);
+    }
+    // The frame's handle; null for no frame, and for the one at the playhead, whose layers are in the stack.
+    static FrameHandle handleOf(const AnimationTrack& t, int frame) {
+        return frame == kNoFrame || frame == t.current ? nullptr : t.frames[static_cast<std::size_t>(frame)].layers;
+    }
+
+    std::uint64_t glanceAt(int beat) const {
+        std::uint64_t sum = 0;
+        for (const AnimationTrack& t : m_animation.tracks) {
+            const int frame = frameOf(t, beat);
+            const FrameHandle handle = handleOf(t, frame);
+            sum = mixed(sum, handle ? glance(*handle->read()) : static_cast<std::uint64_t>(frame));
+        }
+        return sum;
+    }
+
+    // Track by track, so only the frames that differ by place are read.
+    bool sameLook(int a, int b) const {
+        return std::ranges::all_of(m_animation.tracks, [&](const AnimationTrack& t) {
+            const int frameA = frameOf(t, a), frameB = frameOf(t, b);
+            if (frameA == frameB)
+                return true;
+            const FrameHandle handleA = handleOf(t, frameA), handleB = handleOf(t, frameB);
+            if (!handleA || !handleB)
+                return false;
+            const FrameLease layersA = handleA->read(), layersB = handleB->read();
+            return !handleA->damaged() && !handleB->damaged() && std::ranges::equal(*layersA, *layersB, looksLike);
+        });
+    }
+
+    bool anyDamaged(int beat) const {
+        return std::ranges::any_of(m_animation.tracks, [&](const AnimationTrack& t) {
+            const FrameHandle handle = handleOf(t, frameOf(t, beat));
+            return handle && handle->damaged();
+        });
+    }
+
+    const Animation& m_animation;
+    qint64 m_mostBytes;
+    std::list<Kept> m_kept;  // the last used first
+    qint64 m_bytes = 0;
+    std::unordered_map<std::uint64_t, int> m_seen;  // the last beat with each glance
+    // Of the beat find() last looked for: its glance, and the beat that had it before.
+    std::uint64_t m_glance = 0;
+    int m_seenBefore = kNever;
+};
+
+}
+
 AnimationExportResult exportAnimation(const FfmpegTools& tools, const AnimationExportPlan& plan, EncodeSettings settings,
                                       const AudioPlan& audio, const std::function<QImage(int frame)>& picture,
-                                      const VideoProgress& progress) {
+                                      const VideoProgress& progress, qint64 keptBytes) {
     AnimationExportResult result;
     settings.size = plan.size;
     settings.rate = plan.rate;
@@ -578,12 +759,17 @@ AnimationExportResult exportAnimation(const FfmpegTools& tools, const AnimationE
         return result;
     }
     const int total = static_cast<int>(plan.beats.size());
+    KeptPictures kept(plan.animation, keptBytes);
     int shownFrame = -1;
     QImage frame;
     for (int i = 0; i < total; ++i) {
-        if (plan.beats[std::size_t(i)] != shownFrame) {
-            shownFrame = plan.beats[std::size_t(i)];
-            frame = picture(shownFrame).convertToFormat(QImage::Format_RGBA8888);
+        if (plan.pictures[std::size_t(i)] != shownFrame) {
+            shownFrame = plan.pictures[std::size_t(i)];
+            frame = kept.find(shownFrame);
+            if (frame.isNull()) {
+                frame = picture(shownFrame).convertToFormat(QImage::Format_RGBA8888);
+                kept.keep(shownFrame, frame);
+            }
         }
         if (!encoder.write(frame)) {
             result.error = encoder.errorText();

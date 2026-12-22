@@ -1,6 +1,8 @@
 #include "FfmpegTestSupport.h"
 
+#include "core/animation/AnimationOps.h"
 #include "core/animation/AnimationVideo.h"
+#include "core/animation/FrameStore.h"
 #include "core/document/Document.h"
 
 #include <QDir>
@@ -62,6 +64,204 @@ TEST(AnimationVideo, ExportPlanHoldsEachFrameForItsBeats) {
     EXPECT_DOUBLE_EQ(plan.seconds(), 0.5);
     EXPECT_EQ(planAnimationExport(Animation{}, QSize(4, 4)).beats, std::vector<int>{0});
 }
+
+namespace {
+
+constexpr QSize kSmallCanvas(32, 32);
+
+// The current frame's layer painted `color` in `area`.
+void paint(Document& doc, const QRect& area, const QColor& color) {
+    doc.paintTarget(doc.currentLayerId()).value()->fill(area, color);
+}
+
+// A red drawing for a beat, then a blue one held for three; over them a track with an empty frame for each of the first `empty`
+// beats. The playhead is on `beat`.
+void emptyFramesOverDrawings(Document& doc, int empty, int beat) {
+    paint(doc, QRect(0, 0, 20, 20), Qt::red);
+    ASSERT_TRUE(doc.newFrame());
+    paint(doc, QRect(10, 10, 20, 20), Qt::blue);
+    ASSERT_TRUE(doc.changeHold({1}, +2));
+    ASSERT_TRUE(doc.addTrack());
+    for (int i = 1; i < empty; ++i)
+        ASSERT_TRUE(doc.newFrame());
+    (void)doc.goToBeat(beat);
+    ASSERT_EQ(doc.beat(), beat);
+}
+
+// The rule an export rests on: every beat's own picture is the picture of the beat the plan names for it, to the last byte.
+void expectEachBeatsPicture(const Document& doc) {
+    const std::vector<int> pictures = planAnimationExport(doc.animation(), doc.size()).pictures;
+    ASSERT_EQ(pictures.size(), std::size_t(doc.animation().totalBeats()));
+    for (int beat = 0; beat < doc.animation().totalBeats(); ++beat)
+        EXPECT_EQ(animation_ops::exportedBeat(doc.state(), beat), animation_ops::exportedBeat(doc.state(), pictures[std::size_t(beat)]))
+            << "beat " << beat;
+}
+
+}
+
+// An empty frame a beat over a held drawing: the drawing is composed once for its beats. Only the frame at the playhead, whose
+// layers are in the stack, is told apart. The beats a GIF is made from stay as they were.
+TEST(AnimationVideo, EmptyFramesShareAPicture) {
+    Document doc(kSmallCanvas, Qt::white);
+    emptyFramesOverDrawings(doc, 4, 0);
+    EXPECT_EQ(planAnimationExport(doc.animation(), doc.size()).pictures, (std::vector<int>{0, 1, 1, 1}));
+    EXPECT_EQ(planAnimationExport(doc.animation(), doc.size()).beats, (std::vector<int>{0, 1, 2, 3}));
+    expectEachBeatsPicture(doc);
+    ASSERT_TRUE(doc.goToBeat(2));
+    EXPECT_EQ(planAnimationExport(doc.animation(), doc.size()).pictures, (std::vector<int>{0, 1, 2, 3}));
+    paint(doc, QRect(0, 0, 8, 8), Qt::green);  // no longer empty, at the playhead or away from it
+    expectEachBeatsPicture(doc);
+    ASSERT_TRUE(doc.goToBeat(0));
+    EXPECT_EQ(planAnimationExport(doc.animation(), doc.size()).pictures, (std::vector<int>{0, 1, 2, 3}));
+    expectEachBeatsPicture(doc);
+}
+
+// A clipping layer at the bottom of a track clips to the track below: hidden by its empty frame, shown on the drawing once that
+// track has ended. So an empty frame is never taken for no frame, faded or not.
+TEST(AnimationVideo, AnEmptyFrameIsNotNoFrame) {
+    Document doc(kSmallCanvas, Qt::white);
+    emptyFramesOverDrawings(doc, 3, 0);
+    ASSERT_TRUE(doc.addTrack());
+    paint(doc, doc.rect(), Qt::green);
+    LayerProps clipping = doc.state().layers.find(doc.currentLayerId())->props;
+    clipping.clipping = true;
+    ASSERT_TRUE(doc.setLayerProps(doc.currentLayerId(), clipping));
+    ASSERT_TRUE(doc.setHoldAlways(0, true));
+    ASSERT_TRUE(doc.goToBeat(3));
+    EXPECT_EQ(planAnimationExport(doc.animation(), doc.size()).pictures, (std::vector<int>{0, 1, 1, 3}));
+    EXPECT_NE(animation_ops::exportedBeat(doc.state(), 2), animation_ops::exportedBeat(doc.state(), 3));
+    expectEachBeatsPicture(doc);
+    constexpr int kHalf = 50;  // percent
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    expectEachBeatsPicture(doc);
+    // An empty frame whose own layer clips doesn't hide what clips above it: told apart from the others.
+    ASSERT_TRUE(doc.setTrackOpacity(1, AnimationTrack::kFullOpacity));
+    ASSERT_TRUE(doc.goToCell(1, 1));
+    LayerProps empty = doc.state().layers.find(doc.currentLayerId())->props;
+    empty.clipping = true;
+    ASSERT_TRUE(doc.setLayerProps(doc.currentLayerId(), empty));
+    ASSERT_TRUE(doc.goToBeat(3));
+    EXPECT_EQ(planAnimationExport(doc.animation(), doc.size()).pictures, (std::vector<int>{0, 1, 2, 3}));
+    expectEachBeatsPicture(doc);
+}
+
+#ifndef Q_OS_WIN
+namespace {
+
+// Exports with a stand-in for FFmpeg that keeps its input, and checks it: a frame for every beat, each that beat's own picture to
+// the last byte, and every beat told of. Returns how many pictures were composed; -1 if it failed.
+int composedByExport(const Document& doc, qint64 keptBytes = kKeptPictureBytes) {
+    QTemporaryDir dir;
+    const QString sent = dir.filePath(QStringLiteral("frames.rgba"));
+    FfmpegTools tools;
+    tools.ffmpeg = dir.filePath(QStringLiteral("ffmpeg"));
+    tools.encoders = {QStringLiteral("libx264")};
+    QFile program(tools.ffmpeg);
+    if (!program.open(QIODevice::WriteOnly))
+        return -1;
+    program.write("#!/bin/sh\nexec cat > '" + sent.toUtf8() + "'\n");
+    program.close();
+    program.setPermissions(program.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
+    int composed = 0, told = 0;
+    const AnimationExportResult done = exportAnimation(
+        tools, planAnimationExport(doc.animation(), doc.size()), {}, {},
+        [&](int beat) {
+            ++composed;
+            return animation_ops::exportedBeat(doc.state(), beat);
+        },
+        [&](int, int) { return ++told > 0; }, keptBytes);
+    EXPECT_TRUE(done.ok) << done.error.toStdString();
+    EXPECT_EQ(told, doc.animation().totalBeats());
+    QByteArray expected;
+    for (int beat = 0; beat < doc.animation().totalBeats(); ++beat) {
+        const QImage own = animation_ops::exportedBeat(doc.state(), beat).convertToFormat(QImage::Format_RGBA8888);
+        expected.append(reinterpret_cast<const char*>(own.constBits()), own.sizeInBytes());
+    }
+    QFile frames(sent);
+    EXPECT_TRUE(frames.open(QIODevice::ReadOnly) && frames.readAll() == expected);
+    return done.ok ? composed : -1;
+}
+
+// A blank frame, then red, green and blue ones played three times over by duplicating them; the playhead on the blank one.
+void loopOfThree(Document& doc) {
+    for (const QColor& color : {QColor(Qt::red), QColor(Qt::green), QColor(Qt::blue)}) {
+        ASSERT_TRUE(doc.newFrame());
+        paint(doc, QRect(4, 4, 20, 20), color);
+    }
+    ASSERT_TRUE(doc.duplicateFrames({1, 2, 3}));
+    ASSERT_TRUE(doc.duplicateFrames({1, 2, 3}));
+    ASSERT_TRUE(doc.goToFrame(0));
+    ASSERT_EQ(doc.animation().totalBeats(), 10);
+}
+
+constexpr qint64 kSmallPictureBytes = qint64(kSmallCanvas.width()) * kSmallCanvas.height() * 4;
+
+}
+
+TEST(AnimationVideo, EmptyFramesComposeNothing) {
+    Document doc(kSmallCanvas, Qt::white);
+    emptyFramesOverDrawings(doc, 4, 0);
+    EXPECT_EQ(composedByExport(doc), 2);
+}
+
+// A loop's copies are frames of their own: each picture is composed once all the same, within the memory allowed. With less, the
+// pictures kept go to the loop, not to the blank frame before it, and those not kept are composed each time.
+TEST(AnimationVideo, ARepeatedLoopIsComposedOnce) {
+    Document doc(kSmallCanvas, Qt::white);
+    loopOfThree(doc);
+    EXPECT_EQ(composedByExport(doc), 1 + 3);
+    EXPECT_EQ(composedByExport(doc, 4 * kSmallPictureBytes), 1 + 3);
+    EXPECT_EQ(composedByExport(doc, 3 * kSmallPictureBytes), 1 + 3 + 1) << "blue takes the blank frame's place the second time";
+    EXPECT_EQ(composedByExport(doc, 2 * kSmallPictureBytes), 1 + 3 + 2 + 1) << "green does, and blue is never kept";
+    EXPECT_EQ(composedByExport(doc, 0), 1 + 9);
+}
+
+// A copy that differs in one pixel, a layer's opacity or a mask is composed itself.
+TEST(AnimationVideo, AChangedCopyIsComposedAgain) {
+    Document doc(kSmallCanvas, Qt::white);
+    loopOfThree(doc);
+    ASSERT_TRUE(doc.goToFrame(5));
+    paint(doc, QRect(9, 9, 1, 1), Qt::white);
+    ASSERT_TRUE(doc.goToFrame(0));
+    EXPECT_EQ(composedByExport(doc), 1 + 3 + 1);
+    ASSERT_TRUE(doc.goToFrame(6));
+    LayerProps faded = doc.state().layers.find(doc.currentLayerId())->props;
+    faded.opacity = 50;  // percent
+    ASSERT_TRUE(doc.setLayerProps(doc.currentLayerId(), faded));
+    ASSERT_TRUE(doc.goToFrame(0));
+    EXPECT_EQ(composedByExport(doc), 1 + 3 + 2);
+    ASSERT_TRUE(doc.goToFrame(7));
+    ASSERT_TRUE(doc.addLayerMask(doc.currentLayerId()));
+    ASSERT_TRUE(doc.goToFrame(0));
+    EXPECT_EQ(composedByExport(doc), 1 + 3 + 3);
+}
+
+// Frames painted alike one by one share no tiles: known by their pixels.
+TEST(AnimationVideo, FramesPaintedAlikeAreKnown) {
+    Document doc(kSmallCanvas, Qt::white);
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_TRUE(doc.newFrame());
+        paint(doc, QRect(4, 4, 20, 20), Qt::red);
+    }
+    ASSERT_TRUE(doc.goToFrame(0));
+    EXPECT_EQ(composedByExport(doc), 1 + 1);
+}
+
+// Copies the frame store let go of and read back are still known.
+TEST(AnimationVideo, CopiesReadBackAreKnown) {
+    QTemporaryDir dir;
+    FrameStore::setShared(FrameStore::make(dir.path()));
+    {
+        Document doc(kSmallCanvas, Qt::white);
+        loopOfThree(doc);
+        for (const AnimationFrame& f : doc.animation().tracks[0].frames)
+            if (f.layers)
+                FrameStore::shared()->letGo(f.layers);
+        EXPECT_EQ(composedByExport(doc), 1 + 3);
+    }
+    FrameStore::setShared(nullptr);
+}
+#endif
 
 TEST(AnimationVideo, FractionalRatesBecomeFractions) {
     EXPECT_EQ(frameRateOf(24), (FrameRate{24, 1}));
