@@ -3,6 +3,7 @@
 #include "core/animation/AnimationOps.h"
 #include "core/animation/FrameReadAhead.h"
 #include "core/document/Document.h"
+#include "core/io/FileLimits.h"
 #include "ui/Components.h"
 #include "ui/FrameProgress.h"
 #include "ui/animation/FrameStrip.h"
@@ -112,6 +113,7 @@ AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools
     connect(panel, &TimelinePanel::playRequested, this, &AnimationController::togglePlay);
     connect(panel, &TimelinePanel::newFrameRequested, this, &AnimationController::newFrame);
     connect(panel, &TimelinePanel::duplicateRequested, this, [this] { duplicateFrames(); });
+    connect(panel, &TimelinePanel::repeatRequested, this, &AnimationController::repeatFrames);
     connect(panel, &TimelinePanel::holdSetRequested, this, &AnimationController::setHold);
     connect(panel, &TimelinePanel::holdAlwaysRequested, this, &AnimationController::setHoldAlways);
     connect(panel, &TimelinePanel::addTrackRequested, this, &AnimationController::addTrack);
@@ -251,6 +253,25 @@ void AnimationController::duplicateFrames(bool selection) {
         const EditResult<int> copied = animation_ops::duplicateFrames(s, std::move(frames));
         return copied ? EditResult<>{} : EditResult<>::failure(copied.error());
     }));
+}
+
+void AnimationController::repeatFrames() {
+    if (!m_doc)
+        return;
+    stop();
+    const std::vector<animation_ops::FrameCell> cells = targetCells();
+    std::set<int> tracks;
+    for (const animation_ops::FrameCell& c : cells)
+        tracks.insert(c.track);
+    const std::optional<int> times = askRepeatTimes(static_cast<int>(cells.size()), static_cast<int>(tracks.size()));
+    if (!times || !m_doc)
+        return;
+    const EditResult<> repeated = m_doc->repeatFrames(cells, *times);
+    if (!repeated && repeated.error() == EditError::TooManyLayers)  // its own text advises on a video
+        emit refused(
+            tr("That would make more layers than a file holds (%1): repeat fewer frames, or fewer times.").arg(file_limits::kMaxLayers));
+    else
+        report(repeated);
 }
 
 void AnimationController::deleteFrames(bool selection) {
@@ -1068,6 +1089,11 @@ std::optional<TimelineView> AnimationController::askOnionSkin(const TimelineView
 std::optional<int> AnimationController::askFrameCount() {
     AddFramesDialog dialog(m_parent);
     return dialog.exec() == QDialog::Accepted ? std::optional(dialog.count()) : std::nullopt;
+}
+
+std::optional<int> AnimationController::askRepeatTimes(int frames, int tracks) {
+    RepeatFramesDialog dialog(frames, tracks, m_parent);
+    return dialog.exec() == QDialog::Accepted ? std::optional(dialog.times()) : std::nullopt;
 }
 
 bool AnimationController::confirmKeepOnly(int frameCount, int currentFrame) {

@@ -1,6 +1,7 @@
 #include "core/document/TransformSession.h"
 
 #include "core/document/TransformEdits.h"
+#include "core/layers/Compositor.h"
 
 #include <QPolygonF>
 #include <QTransform>
@@ -19,6 +20,11 @@ bool inMaskedFolder(const LayerStack& layers, LayerId id) {
         if (folder->activeMask())
             return true;
     return false;
+}
+
+// Whether the layer, or a layer or folder inside it, is under a mask of its own that is on and stays where it is (not linked).
+bool holdsStillMask(const LayerNode& node) {
+    return (node.activeMask() && !node.props.maskLinked) || std::ranges::any_of(node.children, holdsStillMask);
 }
 
 using transform::Quad;
@@ -145,12 +151,16 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginTransform(D
     if (!n)
         return R::failure(EditError::NoSuchLayer);
     const bool onMask = transform_edits::onMask(doc.state(), id);
-    if (n->isFolder() && !onMask)
-        return R::failure(EditError::NotARasterLayer);
-    if (n->isText() && !onMask)
+    if (n->isFolder() && !onMask) {
+        if (const auto why = transform_edits::folderRefusal(*n))
+            return R::failure(*why);
+    } else if (n->isText() && !onMask) {
         return R::failure(EditError::NotForThisLayer);  // Ctrl+T on a text layer is refused; the Move tool moves it
-    if (n->props.locked)
+    } else if (n->props.locked) {
         return R::failure(EditError::LayerLocked);
+    } else if (!n->props.visible) {
+        return R::failure(EditError::LayerHidden);
+    }
     if (doc.transformBounds(id).isEmpty())
         return R::failure(EditError::NoChange);
     std::shared_ptr<TransformSession> s(new TransformSession(doc, id, Kind::Transform, mode, options));
@@ -168,6 +178,8 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMove(Docume
         return R::failure(EditError::NotARasterLayer);
     if (n->props.locked)
         return R::failure(EditError::LayerLocked);
+    if (!n->props.visible)
+        return R::failure(EditError::LayerHidden);
     if (doc.transformBounds(id).isEmpty())
         return R::failure(EditError::NoChange);
     std::shared_ptr<TransformSession> s(new TransformSession(doc, id, Kind::Move, options.transformMode, options));
@@ -181,16 +193,16 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMoveLayers(
     std::vector<LayerId> reached;  // the current track's own layers, shown (Document::reachLayer)
     for (const LayerId id : selected)
         reached.push_back(doc.reachLayer(id));
-    const auto leaves = transform_edits::layersToMove(doc.layers(), reached);
-    if (!leaves)
-        return R::failure(leaves.error());
+    const auto ids = transform_edits::layersToMove(doc.layers(), reached);
+    if (!ids)
+        return R::failure(ids.error());
     std::shared_ptr<TransformSession> s(new TransformSession(doc, kNoLayer, Kind::Move, options.transformMode, options));
     s->m_selected = reached;
     s->copyTree();
     s->m_selection = doc.selection();
-    for (const LayerId id : leaves.value()) {
+    for (const LayerId id : ids.value()) {
         const LayerNode* n = doc.layer(id);
-        const QRect box = n->pixels.contentBounds(true);
+        const QRect box = transform_edits::contentBox(*n);
         if (box.isEmpty())
             continue;
         s->m_moved.push_back({id, n->pixels, n->props.maskLinked ? n->mask : std::nullopt, box});
@@ -210,10 +222,18 @@ void TransformSession::begin() {
     m_quad = Quad::of(QRectF(m_box));
     layWarp(m_quad, 0.0);
     m_onMask = transform_edits::onMask(m_doc.state(), m_layer);
-    const bool wholeText = m_doc.layer(m_layer)->isText() && !m_onMask;  // a text layer moves whole
-    m_originalSelection = wholeText ? std::nullopt : m_doc.selection();
+    const LayerNode* moved = m_doc.layer(m_layer);
+    const bool wholeText = moved->isText() && !m_onMask, wholeFolder = moved->isFolder() && !m_onMask;  // these move whole
+    m_originalSelection = wholeText || wholeFolder ? std::nullopt : m_doc.selection();
     copyTree();
     const LayerNode* node = m_layers.find(m_layer);
+    if (wholeFolder) {
+        m_folder = *node;
+        m_selection = m_doc.selection();  // shown where it is: it stays
+        m_projection.assign(m_doc.layersDisplayImage());
+        m_lastArea = m_box;
+        return;
+    }
     // An unlinked mask stays where it is, and a mask that moves alone is m_maskOriginal.
     m_originalMask = node->props.maskLinked && !m_onMask ? node->mask : std::nullopt;
     m_selection = m_originalSelection;
@@ -522,10 +542,10 @@ void TransformSession::endDrag() {
         refreshCpu(false);  // back to the Preview quality
 }
 
-// The layer moves under its own mask, which is on and stays where it is (setGpuPreview).
+// The layer moves under its own mask, which is on and stays where it is, or a layer inside the folder does (setGpuPreview).
 bool TransformSession::underStillMask() const {
     const LayerNode* node = m_layers.find(m_layer);
-    return node && node->activeMask() && !node->props.maskLinked;
+    return node && holdsStillMask(*node);
 }
 
 void TransformSession::setGpuPreview(bool on) {
@@ -537,7 +557,29 @@ void TransformSession::setGpuPreview(bool on) {
         refreshCpu(false);
 }
 
+// The folder as one layer, its layers and its mask made into a picture once, which the GPU then draws as it draws a lifted layer: a
+// step costs the same however many layers are inside.
+FloatingPreview TransformSession::floatingFolder() const {
+    std::vector<const LayerNode*> inside;
+    for (const LayerNode& child : m_folder->children)
+        inside.push_back(&child);
+    LayerNode picture;
+    picture.pixels = Compositor::flatten(inside, m_doc.size());
+    picture.mask = m_folder->mask;
+    picture.props.maskEnabled = m_folder->props.maskEnabled;
+    bakeMask(picture);
+    LayerStack tree = m_layers;
+    LayerNode empty;
+    empty.props = m_folder->props;
+    empty.props.kind = LayerKind::Raster;
+    empty.props.mode = BlendMode::Normal;  // Pass Through is a folder's alone
+    *tree.find(m_layer) = std::move(empty);
+    return buildFloatingPreview(tree, m_layer, TiledImage(m_doc.size()), picture.pixels, m_box, m_doc.background());
+}
+
 const FloatingPreview& TransformSession::floatingPreview() {
+    if (!m_floating && m_folder)
+        m_floating = floatingFolder();
     if (!m_floating) {
         // The GPU draws the lifted pixels through the quad; a mask moves with them, so it is multiplied in for the preview.
         const LayerNode* node = m_layers.find(m_layer);
@@ -563,7 +605,11 @@ transform::Interpolation TransformSession::floatingQuality() const {
     return transform::interactiveQuality(m_options.final, m_options.preview, m_options.dragging, true);
 }
 
+// A folder waits for the drag's end: resampling every layer inside took 1.26 s for ten of 3000 x 3000, which froze the drag each time
+// the pointer rested, where a step takes the GPU 0.8 ms.
 void TransformSession::settlePreview() {
+    if (m_folder && m_dragging)
+        return;
     if (m_gpuStale || m_draftPreview)
         refreshCpu(false);
 }
@@ -586,7 +632,8 @@ void TransformSession::refreshCpu(bool dragQuality) {
         LayerNode* layer = m_layers.find(moved.id);
         if (!layer)
             continue;  // followUnderlay never copies a tree without it; a layer gone all the same is not reached for
-        layer->pixels = transform::moveExactly(moved.pixels, moved.box, transform::Turn::None, m_offset);
+        if (!layer->isFolder())
+            layer->pixels = transform::moveExactly(moved.pixels, moved.box, transform::Turn::None, m_offset);
         if (moved.mask)
             layer->mask = transform::carryMask(
                 *moved.mask, moved.box,
@@ -600,6 +647,14 @@ void TransformSession::refreshCpu(bool dragQuality) {
         // Done above.
     } else if (!node) {
         // As for the layers moved together: never copied without it, and not reached for if gone all the same.
+    } else if (m_folder) {
+        *node = *m_folder;
+        const transform::Interpolation q =
+            transform::interactiveQuality(m_options.final, m_options.preview, m_options.dragging, dragQuality);
+        if (!isIdentity() && warping())
+            transform_edits::transformWhole(*node, m_box, m_warp, q);
+        else if (!isIdentity())
+            transform_edits::transformWhole(*node, m_box, m_quad, q, m_perspective);
     } else if (isIdentity()) {
         if (m_onMask)
             node->mask = m_maskOriginal;

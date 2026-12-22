@@ -418,6 +418,11 @@ AnimationFrame blankFrame(DocumentState& s) {
     return f;
 }
 
+// A layer or folder and everything inside it, counted.
+int nodesIn(const LayerNode& n) {
+    return std::accumulate(n.children.begin(), n.children.end(), 1, [](int count, const LayerNode& c) { return count + nodesIn(c); });
+}
+
 // The current track's frame `frame`'s layers, copied (deep: new ids) or blank.
 FrameNodes copiedLayers(DocumentState& s, int frame, bool blank, LayerId& current) {
     const AnimationTrack& t = currentTrack(s);
@@ -429,6 +434,39 @@ FrameNodes copiedLayers(DocumentState& s, int frame, bool blank, LayerId& curren
     const auto it = renamed.find(was);
     current = it != renamed.end() ? it->second : out.empty() ? kNoLayer : out.back().props.id;
     return out;
+}
+
+// The current track's `frames`, in their order, copied `times` times over after the last of them (duplicateFrames: once). The
+// playhead goes to the first copy of the frame it was on, or else to the first copy. Returns its index.
+EditResult<int> copyFramesAfter(DocumentState& s, std::vector<int> frames, int times) {
+    ensureFrames(s);
+    if (currentTrackLocked(s))
+        return EditResult<int>::failure(EditError::TrackLocked);
+    frames = cleaned(s, std::move(frames));
+    if (frames.empty())
+        return EditResult<int>::failure(EditError::NoSuchFrame);
+    Animation& a = s.animation;
+    const int wasCurrent = a.currentFrame();
+    std::vector<AnimationFrame> copies(frames.size() * static_cast<std::size_t>(times));
+    int target = 0;
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        const OwnLayers held = ownLayers(s, frames[i]);  // read back from the frame store once for all its copies
+        for (std::size_t at = i; at < copies.size(); at += frames.size()) {
+            AnimationFrame& f = copies[at] = makeFrame(a);
+            f.hold = currentTrack(s).holdOf(frames[i]);
+            f.layers = FrameLayers::make(copiedLayers(s, frames[i], false, f.current));
+        }
+        if (frames[i] == wasCurrent)
+            target = static_cast<int>(i);
+    }
+    AnimationTrack& t = currentTrack(s);
+    stashTrack(s, t);
+    const int at = frames.back() + 1;
+    t.frames.insert(t.frames.begin() + at, std::make_move_iterator(copies.begin()), std::make_move_iterator(copies.end()));
+    a.beat = t.startBeat(at + target);
+    install(s);
+    chooseTrackLayer(s);
+    return at + target;
 }
 
 }
@@ -619,32 +657,7 @@ EditResult<int> newFrame(DocumentState& s) {
 }
 
 EditResult<int> duplicateFrames(DocumentState& s, std::vector<int> frames) {
-    ensureFrames(s);
-    if (currentTrackLocked(s))
-        return EditResult<int>::failure(EditError::TrackLocked);
-    frames = cleaned(s, std::move(frames));
-    if (frames.empty())
-        return EditResult<int>::failure(EditError::NoSuchFrame);
-    Animation& a = s.animation;
-    const int wasCurrent = a.currentFrame();
-    std::vector<AnimationFrame> copies;
-    int target = 0;
-    for (std::size_t i = 0; i < frames.size(); ++i) {
-        AnimationFrame f = makeFrame(a);
-        f.hold = currentTrack(s).holdOf(frames[i]);
-        f.layers = FrameLayers::make(copiedLayers(s, frames[i], false, f.current));
-        if (frames[i] == wasCurrent)
-            target = static_cast<int>(i);
-        copies.push_back(std::move(f));
-    }
-    AnimationTrack& t = currentTrack(s);
-    stashTrack(s, t);
-    const int at = frames.back() + 1;
-    t.frames.insert(t.frames.begin() + at, std::make_move_iterator(copies.begin()), std::make_move_iterator(copies.end()));
-    a.beat = t.startBeat(at + target);
-    install(s);
-    chooseTrackLayer(s);
-    return at + target;
+    return copyFramesAfter(s, std::move(frames), 1);
 }
 
 EditResult<> deleteFrames(DocumentState& s, std::vector<int> frames) {
@@ -1531,6 +1544,21 @@ EditResult<> onEachTrack(DocumentState& s, std::vector<FrameCell> cells,
         if (auto done = run(home, std::move(own->second)); !done)
             return done;
     return changed ? Failure{} : Failure::failure(EditError::NoChange);
+}
+
+EditResult<> repeatFrames(DocumentState& s, const std::vector<FrameCell>& cells, int times) {
+    ensureFrames(s);
+    const int copies = times - 1;
+    std::int64_t selected = 0;  // the layers and folders of the frames, which each repeat adds again
+    for (const FrameCell& c : cleanedCells(s, cells))
+        for (const LayerNode* n : ownOutline(s, c.track, c.frame))
+            selected += nodesIn(*n);
+    if (layersAndFolders(s) + selected * copies > file_limits::kMaxLayers)
+        return Failure::failure(EditError::TooManyLayers);
+    return onEachTrack(s, cells, [copies](DocumentState& t, std::vector<int> frames) {
+        const EditResult<int> copied = copyFramesAfter(t, std::move(frames), copies);
+        return copied ? Failure{} : Failure::failure(copied.error());
+    });
 }
 
 namespace {

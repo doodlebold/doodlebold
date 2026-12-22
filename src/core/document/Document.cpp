@@ -1517,6 +1517,10 @@ EditResult<int> Document::duplicateFrames(const std::vector<int>& frames) {
     return apply(tr("Duplicate Frame"), [&](DocumentState& s) { return animation_ops::duplicateFrames(s, frames); });
 }
 
+EditResult<> Document::repeatFrames(const std::vector<animation_ops::FrameCell>& cells, int times) {
+    return apply(tr("Repeat Frames"), [&](DocumentState& s) { return animation_ops::repeatFrames(s, cells, times); });
+}
+
 EditResult<> Document::deleteFrames(const std::vector<int>& frames) {
     return apply(tr("Delete Frame"), [&](DocumentState& s) { return animation_ops::deleteFrames(s, frames); });
 }

@@ -1811,7 +1811,7 @@ void twoLayersOnTop(Document& doc) {
 }
 
 // Whether `got` is `want` give or take the rounding of compositing in floats and drawing to 8 bits.
-bool near(QRgb got, const QColor& want) {
+bool closeTo(QRgb got, const QColor& want) {
     constexpr int kRounding = 2;
     const QColor g = QColor::fromRgba(got);
     return std::abs(g.red() - want.red()) <= kRounding && std::abs(g.green() - want.green()) <= kRounding &&
@@ -1833,17 +1833,17 @@ TEST(AnimationTracks, FadedTrackIsFlattened) {
     EXPECT_TRUE(doc.hasUnderlay());
     ASSERT_EQ(doc.beat(), 1);  // the green frame below
     const QImage canvas = doc.displayImage();
-    EXPECT_TRUE(near(canvas.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
-    EXPECT_TRUE(near(canvas.pixel(6, 6), QColor(0, 128, 128)));  // blue, half over green
+    EXPECT_TRUE(closeTo(canvas.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
+    EXPECT_TRUE(closeTo(canvas.pixel(6, 6), QColor(0, 128, 128)));  // blue, half over green
     EXPECT_EQ(canvas.pixel(20, 20), QColor(Qt::green).rgba());   // nothing of the faded track there
     EXPECT_EQ(doc.projection().pixel(2, 2), QColor(Qt::yellow).rgba());  // what the tools read: the layers as they are
     const QImage exported = animation_ops::exportedBeat(doc.state(), 1);
     for (const QPoint at : {QPoint(2, 2), QPoint(6, 6), QPoint(20, 20)})
-        EXPECT_TRUE(near(exported.pixel(at), QColor::fromRgba(canvas.pixel(at))));
+        EXPECT_TRUE(closeTo(exported.pixel(at), QColor::fromRgba(canvas.pixel(at))));
     // At beat 0 the lower track shows its red frame, from outside the stack.
     const QImage first = animation_ops::exportedBeat(doc.state(), 0);
-    EXPECT_TRUE(near(first.pixel(2, 2), QColor(255, 128, 0)));
-    EXPECT_TRUE(near(doc.framePicture(0).pixel(2, 2), QColor(255, 128, 0)));
+    EXPECT_TRUE(closeTo(first.pixel(2, 2), QColor(255, 128, 0)));
+    EXPECT_TRUE(closeTo(doc.framePicture(0).pixel(2, 2), QColor(255, 128, 0)));
     ASSERT_TRUE(doc.setTrackOpacity(1, AnimationTrack::kFullOpacity));
     EXPECT_FALSE(doc.hasUnderlay());
     EXPECT_EQ(doc.displayImage().pixel(2, 2), QColor(Qt::yellow).rgba());
@@ -1860,7 +1860,7 @@ TEST(AnimationTracks, FadedTrackStrokeIsFaded) {
     const QRect dab(10, 0, 4, 4);
     layer->fill(dab, Qt::blue);
     doc.notifyPixelsChanged(doc.currentLayerId(), dab);
-    EXPECT_TRUE(near(doc.displayImage().pixel(11, 1), QColor(0, 128, 128)));
+    EXPECT_TRUE(closeTo(doc.displayImage().pixel(11, 1), QColor(0, 128, 128)));
     doc.setPainting(false);
 }
 
@@ -1920,7 +1920,7 @@ TEST(AnimationTracks, FlatSaveShowsFading) {
     twoLayersOnTop(doc);
     ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
     const QImage picture = io::flattenedPicture(doc.content(), false);
-    EXPECT_TRUE(near(picture.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
-    EXPECT_TRUE(near(picture.pixel(6, 6), QColor(0, 128, 128)));
+    EXPECT_TRUE(closeTo(picture.pixel(2, 2), QColor(128, 255, 0)));  // yellow alone, half over green
+    EXPECT_TRUE(closeTo(picture.pixel(6, 6), QColor(0, 128, 128)));
     EXPECT_EQ(picture.pixel(20, 20), QColor(Qt::green).rgb());
 }

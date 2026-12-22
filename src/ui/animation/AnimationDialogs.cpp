@@ -670,6 +670,38 @@ int AddFramesDialog::count() const {
     return m_count->value();
 }
 
+RepeatFramesDialog::RepeatFramesDialog(int frames, int tracks, QWidget* parent) : QDialog(parent), m_frames(frames), m_tracks(tracks) {
+    setObjectName(QStringLiteral("repeatFramesDialog"));
+    setWindowTitle(tr("Repeat Frames"));
+    QVBoxLayout* layout = nullptr;
+    QGridLayout* grid = fieldGrid(this, layout);
+    m_times = new QSpinBox(this);
+    m_times->setObjectName(QStringLiteral("repeatFramesTimes"));
+    m_times->setRange(kFewestTimes, kMostTimes);
+    m_times->setValue(kDefaultTimes);
+    addField(grid, tr("Times to play:"), m_times);
+    QLabel* added = components::mutedLabel(addedText(kMostTimes));
+    added->setObjectName(QStringLiteral("repeatFramesAdded"));
+    added->setWordWrap(false);  // one line, with room for the longest text, so the dialog keeps its size as the number grows
+    added->setMinimumWidth(added->sizeHint().width());
+    added->setText(addedText(kDefaultTimes));
+    grid->addWidget(added, grid->rowCount(), 0, 1, 2);
+    connect(m_times, &QSpinBox::valueChanged, added, [this, added](int times) { added->setText(addedText(times)); });
+    addButtons(this, layout, tr("OK"));
+}
+
+int RepeatFramesDialog::times() const {
+    return m_times->value();
+}
+
+// The frames added over all the tracks, which are named when there are several: the number is their sum, not each one's.
+QString RepeatFramesDialog::addedText(int times) const {
+    const int added = m_frames * (times - 1);
+    if (m_tracks > 1)
+        return tr("Adds %1 frames after the selection, over %2 tracks.").arg(added).arg(m_tracks);
+    return added == 1 ? tr("Adds 1 frame after the selection.") : tr("Adds %1 frames after the selection.").arg(added);
+}
+
 QString keepOnlyQuestion(int frameCount, int currentFrame) {
     return QCoreApplication::translate("AnimationDialogs",
                                        "Delete the other %n frames and keep frame %1 as an ordinary picture?\n\n"

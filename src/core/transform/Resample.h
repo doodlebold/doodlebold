@@ -59,6 +59,12 @@ double outlineBand(const QRect& sourceRect, const Quad& dest, Interpolation inte
 // Tests only: off, results aren't clipped to the outline, as before the clip, so a test can compare the two.
 std::atomic<bool>& clipToTheBox();
 
+// Whether the box keeps its axes (Resize): resample then works it out by columns and rows, not a pixel at a time.
+bool keepsAxes(const Quad& q, double perspective);
+// Tests only: set, a box that keeps its axes is worked out a pixel at a time, as any other box is, from its corners' own sum
+// (QuadMap::g), so a test can check that its columns and rows give the same pixels.
+std::atomic<bool>& pixelByPixel();
+
 // The pixels of sourceRect carried onto the quad. With Nearest, each destination pixel whose centre lies inside the quad takes the
 // source pixel at that place; the smooth qualities weigh the pixels round that place, and what lies outside sourceRect counts as
 // transparent, so the result's edge is soft and reaches a little past the quad (landingBounds). `perspective` blends the mapping

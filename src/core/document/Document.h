@@ -194,6 +194,7 @@ public:
     // `count` empty frames after the current one, as many New Frames, in one undo step; the last of them is the current frame.
     EditResult<int> addFrames(int count);
     EditResult<int> duplicateFrames(const std::vector<int>& frames);
+    EditResult<> repeatFrames(const std::vector<animation_ops::FrameCell>& cells, int times);
     EditResult<> deleteFrames(const std::vector<int>& frames);
     // Ctrl+C and Ctrl+V in the timeline (animation_ops::copiedFrames, pasteFrames): copying is no undo step, pasting is one.
     animation_ops::CopiedFrames copyFrames(const std::vector<int>& frames) const { return animation_ops::copiedFrames(m_state, frames); }

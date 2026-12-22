@@ -1311,10 +1311,10 @@ QImage paintedLine(const BrushSettings& settings, QStringList* messages = nullpt
 }
 
 TEST(StrokeMemory, EstimateGrowsWithSize) {
-    const std::int64_t small = stroke_memory::estimateBytes(marker(6000), QSize(3000, 3000));
+    const std::int64_t narrow = stroke_memory::estimateBytes(marker(6000), QSize(3000, 3000));
     const std::int64_t wide = stroke_memory::estimateBytes(marker(40000), QSize(3000, 3000));
     const std::int64_t huge = stroke_memory::estimateBytes(marker(40000), QSize(16384, 16384));
-    EXPECT_LT(small, wide);
+    EXPECT_LT(narrow, wide);
     EXPECT_LT(wide, huge);
     // A 4000 px Marker across a 16000 px canvas held 6.2 GB more at its peak over paint: the estimate mustn't fall short.
     EXPECT_GT(huge, std::int64_t(62) * (std::int64_t(1) << 30) / 10);

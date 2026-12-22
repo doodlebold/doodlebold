@@ -577,14 +577,14 @@ TEST(LayerMasks, PasteMaskOntoAFolder) {
 // A mask from a canvas of another size is laid from the top-left: cropped, and the room past its edges shows, as Canvas Size
 // leaves a mask in the room it adds.
 TEST(LayerMasks, PasteMaskFromOtherCanvasSize) {
-    TwoLayers small = twoLayers(QSize(60, 40));
+    TwoLayers smallCanvas = twoLayers(QSize(60, 40));
     TwoLayers big = twoLayers(QSize(200, 100));
     const QRect bigOnlyHole(90, 50, 20, 20);  // on the smaller canvas too
     big.doc->setCurrentLayer(big.masked);
     big.doc->setMaskTarget(true);
     ASSERT_TRUE(big.doc->setSelection(selection::rectangle(big.doc->size(), QRectF(bigOnlyHole), false)));
     ASSERT_TRUE(big.doc->clearLayer(big.masked));
-    const SelectionMask fromSmall = small.doc->layerMask(small.masked).value();
+    const SelectionMask fromSmall = smallCanvas.doc->layerMask(smallCanvas.masked).value();
     const SelectionMask fromBig = big.doc->layerMask(big.masked).value();
 
     TwoLayers t = twoLayers();
@@ -854,16 +854,23 @@ TEST(LayerMasks, LinkedDragStaysOnGpu) {
     ASSERT_TRUE(s.commit());
 }
 
-// Transform Layer starts on a folder's mask, which has no pixels of its own to transform.
+// Transform Layer on a folder whose mask is the target takes that mask alone; with the folder itself chosen, the layers inside it.
 TEST(LayerMasks, FolderMaskTransforms) {
     MaskedFolder m = maskedFolderOverNesting(BlendMode::Normal);
     m.doc->setCurrentLayer(m.outer);
-    m.doc->setMaskTarget(true);
-    EXPECT_TRUE(TransformSession::beginTransform(*m.doc, m.outer, TransformMode::Freeform, MarqueeOptions{}));
-    m.doc->setMaskTarget(false);
-    const auto folder = TransformSession::beginTransform(*m.doc, m.outer, TransformMode::Freeform, MarqueeOptions{});
-    ASSERT_FALSE(folder);
-    EXPECT_EQ(folder.error(), EditError::NotARasterLayer) << "the folder itself still cannot";
+    for (const bool mask : {true, false}) {
+        SCOPED_TRACE(mask ? "the mask" : "the folder");
+        m.doc->setMaskTarget(mask);
+        const TiledImage before = m.doc->layers().find(m.outer)->children.front().pixels;
+        const auto made = TransformSession::beginTransform(*m.doc, m.outer, TransformMode::Freeform, MarqueeOptions{});
+        ASSERT_TRUE(made);
+        TransformSession& s = *made.value();
+        s.beginDrag(TransformSession::Handle::Inside, QPointF(kShownRed));
+        s.dragTo(QPointF(kShownRed + QPoint(-10, 0)), {});
+        s.endDrag();
+        ASSERT_TRUE(s.commit());
+        EXPECT_EQ(m.doc->layers().find(m.outer)->children.front().pixels.tiles() == before.tiles(), mask);
+    }
 }
 
 namespace {
