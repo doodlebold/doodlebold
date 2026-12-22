@@ -575,6 +575,73 @@ TEST_F(EffectsUiTest, ALockedLayerIsRefusedWithoutADialog) {
     EXPECT_FALSE(effects()->isBusy());
 }
 
+// With the mask as the target the effects that mean something for a grey run on it; the colour ones say why not.
+TEST_F(EffectsUiTest, MaskTakesTheGreyEffects) {
+    ASSERT_TRUE(doc()->addLayerMask(layer()));
+    ASSERT_TRUE(doc()->maskTarget());
+    const QStringList refused{QStringLiteral("Hue/Saturation/Lightness"), QStringLiteral("Color Balance"), QStringLiteral("Desaturate"),
+                              QStringLiteral("Chromatic Aberration")};
+    QString said;
+    QObject::connect(effects(), &EffectController::message, window.get(), [&](const QString& text) { said = text; });
+    for (const EffectSpec& spec : allEffects()) {
+        said.clear();
+        const int start = steps();
+        trigger(spec.id);
+        ASSERT_TRUE(waitUntil([&] { return dialog() || !effects()->isBusy(); })) << spec.title;
+        if (refused.contains(QString::fromLatin1(spec.title))) {
+            EXPECT_EQ(said, QStringLiteral("Effects change a layer's own pixels: click its thumbnail rather than its mask.")) << spec.title;
+            EXPECT_FALSE(effects()->isBusy()) << spec.title;
+            EXPECT_EQ(steps(), start) << spec.title;
+            continue;
+        }
+        EXPECT_TRUE(said.isEmpty()) << spec.title;
+        if (spec.sliders.empty()) {
+            EXPECT_EQ(steps(), start + 1) << spec.title;
+            continue;
+        }
+        ASSERT_NE(dialog(), nullptr) << spec.title;
+        pressCancel();
+        ASSERT_TRUE(waitUntil([&] { return !dialog(); }));
+        EXPECT_EQ(steps(), start) << spec.title;
+    }
+    said.clear();
+    const int start = steps();
+    effects()->runFilter(localFilter(QStringLiteral("Local"), QStringLiteral("Turn over"), {}, turnOver), doc());
+    EXPECT_FALSE(said.isEmpty()) << "a plugin's filter";
+    EXPECT_FALSE(effects()->isBusy());
+    EXPECT_EQ(steps(), start);
+}
+
+TEST_F(EffectsUiTest, MaskBlurFromTheMenu) {
+    ASSERT_TRUE(doc()->pasteLayerMask(layer(), selection::marquee(doc()->size(), QPoint(0, 0), QPoint(499, 499))));
+    const QImage before = pixels().toImage();
+    const int start = steps();
+    trigger("effects.gaussianBlur");
+    ASSERT_NE(dialog(), nullptr);
+    dialog()->setValue(0, 20);
+    ASSERT_TRUE(waitUntil([&] { return doc()->currentLayer()->mask->at(505, 250) > 0; })) << "the mask shows the preview";
+    pressOk();
+    ASSERT_TRUE(waitUntil([&] { return !effects()->isBusy(); }));
+    EXPECT_NEAR(doc()->currentLayer()->mask->at(500, 250) / double(SelectionMask::kOne), 0.49, 0.01);
+    EXPECT_EQ(pixels().toImage(), before);
+    EXPECT_EQ(steps(), start + 1);
+}
+
+// Several frames' effects change their layers' pixels, never by way of a mask that is the target: refused before anything changes,
+// with a dialog or without.
+TEST_F(EffectsUiTest, FramesRefuseTheMask) {
+    ASSERT_TRUE(doc()->addLayerMask(layer()));
+    int said = 0, applied = 0;
+    QObject::connect(effects(), &EffectController::message, window.get(), [&] { ++said; });
+    for (const EffectKind kind : {EffectKind::Invert, EffectKind::GaussianBlur})
+        effects()->runOnFrames(kind, doc(), [&](const EffectSettings&) { ++applied; });
+    effects()->runFilterOnFrames(localFilter(QStringLiteral("Local"), QStringLiteral("Turn over"), {}, turnOver), doc(),
+                                 [&](const EffectSettings&) { ++applied; });
+    EXPECT_EQ(said, 3);
+    EXPECT_EQ(applied, 0);
+    EXPECT_EQ(dialog(), nullptr);
+}
+
 // OK on a large layer (the whole 2000 × 1500 canvas): the click returns at once, the window keeps handling events while the blur is worked out, the dialog
 // shows how far it is, and the result is one undo step.
 TEST_F(EffectsUiTest, LargeLayerDoesNotBlock) {

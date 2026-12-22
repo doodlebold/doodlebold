@@ -1,4 +1,5 @@
 #include "core/document/Document.h"
+#include "core/document/LayerOps.h"
 #include "core/effects/ColorEffect.h"
 #include "core/effects/EffectRender.h"
 #include "core/effects/EffectSession.h"
@@ -888,4 +889,313 @@ TEST(EffectSession, OkAppliesWaitingValue) {
     }
     EXPECT_EQ(tileColours(doc.layer(id)->pixels), before);
     EXPECT_EQ(doc.undoStack()->count(), steps + 1) << "Cancel records nothing; OK's step is still there to redo";
+}
+
+// Effects with a layer's mask as the target: they change the mask, its values taken as an opaque grey picture.
+
+namespace {
+
+constexpr int kShown = SelectionMask::kOne;
+
+// Shown on `area`, hidden elsewhere, where the mask has no tiles at all.
+SelectionMask maskShowing(const QSize& canvas, const QRect& area) {
+    SelectionMask mask(canvas);
+    mask.keepOffCanvas();
+    mask.fillRect(area, kShown);
+    mask.squeeze();
+    return mask;
+}
+
+// The current layer given `mask`, which becomes the target, over a layer filled red.
+void giveMask(Document& doc, const SelectionMask& mask) {
+    must(doc.fillLayer(doc.currentLayerId(), Qt::red));
+    must(doc.pasteLayerMask(doc.currentLayerId(), mask));
+    ASSERT_TRUE(doc.maskTarget());
+}
+
+const SelectionMask& maskOf(const Document& doc) {
+    return *doc.currentLayer()->mask;
+}
+
+EditResult<> runToEnd(Document& doc, const EffectSettings& s) {
+    auto session = EffectSession::begin(doc, s);
+    if (!session)
+        return EditResult<>::failure(session.error());
+    EXPECT_TRUE(session.value()->waitForResult(30s));
+    return session.value()->commit();
+}
+
+// The mask as the opaque grey layer it stands for.
+TiledImage greyLayerOf(const SelectionMask& mask) {
+    TiledImage grey(mask.size());
+    for (int y = 0; y < mask.size().height(); ++y)
+        for (int x = 0; x < mask.size().width(); ++x) {
+            Channel* p = grey.writableTile(x / Tile::kSize, y / Tile::kSize)->at(x % Tile::kSize, y % Tile::kSize);
+            std::fill_n(p, 3, static_cast<Channel>(mask.at(x, y)));
+            p[3] = kChannelOne;
+        }
+    return grey;
+}
+
+}
+
+// The hidden half has no tiles: the blur reads it as hidden, and shows part of it, as a Gaussian's edge.
+TEST(EffectOnMask, BlurSoftensItsEdge) {
+    const QSize canvas(256, 192);
+    Document doc(canvas, Qt::white);
+    giveMask(doc, maskShowing(canvas, QRect(0, 0, 128, 192)));
+    const QImage pixels = doc.currentLayer()->pixels.toImage();
+    constexpr double kSigma = 8;
+    must(runToEnd(doc, settings(EffectKind::GaussianBlur, {kSigma})));
+    for (const int x : {100, 120, 127, 128, 136, 150}) {
+        const double want = 0.5 * std::erfc((x + 0.5 - 128) / (kSigma * std::numbers::sqrt2));
+        EXPECT_NEAR(maskOf(doc).at(x, 90) / double(kShown), want, 0.005) << "x " << x;
+    }
+    EXPECT_EQ(maskOf(doc).at(10, 90), kShown);
+    EXPECT_EQ(maskOf(doc).at(250, 90), 0);
+    EXPECT_EQ(doc.currentLayer()->pixels.toImage(), pixels) << "the layer's own pixels stay";
+}
+
+// The canvas's border carries on outwards, as on a layer: a mask shown up to it, or all over, doesn't fade there. The canvas isn't
+// a whole number of tiles, and each blur has its own way of working (direct, reduced, along a line).
+TEST(EffectOnMask, BlurKeepsTheCanvasBorder) {
+    const QSize canvas(300, 200);
+    const EffectSettings blurs[] = {settings(EffectKind::GaussianBlur, {5}), settings(EffectKind::GaussianBlur, {40}),
+                                    settings(EffectKind::MotionBlur, {30, 50}), settings(EffectKind::RadialBlur, {40, 50, 50})};
+    for (const EffectSettings& blur : blurs) {
+        Document doc(canvas, Qt::white);
+        giveMask(doc, maskShowing(canvas, QRect(QPoint(0, 0), canvas)));
+        const int steps = doc.undoStack()->count();
+        EXPECT_EQ(runToEnd(doc, blur).error(), EditError::NoChange) << qPrintable(effectTitle(blur));
+        EXPECT_EQ(doc.undoStack()->count(), steps);
+        EXPECT_EQ(maskOf(doc).at(0, 0), kShown);
+        EXPECT_EQ(maskOf(doc).at(299, 199), kShown);
+    }
+    Document doc(canvas, Qt::white);
+    giveMask(doc, maskShowing(canvas, QRect(0, 0, 150, 200)));
+    must(runToEnd(doc, blurs[0]));
+    EXPECT_EQ(maskOf(doc).at(0, 0), kShown);
+    EXPECT_EQ(maskOf(doc).at(0, 199), kShown);
+}
+
+TEST(EffectOnMask, InvertSwapsShownAndHidden) {
+    const QSize canvas(300, 200);
+    Document doc(canvas, Qt::white);
+    giveMask(doc, maskShowing(canvas, QRect(0, 0, 100, 200)));
+    must(runToEnd(doc, settings(EffectKind::Invert)));
+    EXPECT_EQ(maskOf(doc).at(99, 50), 0);
+    EXPECT_EQ(maskOf(doc).at(100, 50), kShown);
+    EXPECT_EQ(maskOf(doc).at(299, 199), kShown) << "where the mask had no tile";
+    EXPECT_TRUE(SelectionMask::isFull(maskOf(doc).tile(2, 1))) << "a wholly shown tile is the shared one";
+    EXPECT_EQ(maskOf(doc).tile(0, 1), nullptr) << "a wholly hidden one isn't kept";
+}
+
+TEST(EffectOnMask, BrightnessMovesItsValues) {
+    const QSize canvas(128, 128);
+    Document doc(canvas, Qt::white);
+    SelectionMask mask(canvas);
+    mask.fillRect(QRect(0, 0, 64, 128), kShown / 4);
+    giveMask(doc, mask);
+    must(runToEnd(doc, settings(EffectKind::BrightnessContrast, {50, 0})));
+    EXPECT_NEAR(maskOf(doc).at(10, 10), kShown * 0.625, 1) << "half the way from a quarter to all shown";
+    EXPECT_NEAR(maskOf(doc).at(100, 10), kShown * 0.5, 1) << "half the way from hidden";
+}
+
+// Each effect offered on a mask gives what it gives an opaque layer of the same grey, to the last bit.
+TEST(EffectOnMask, MatchesAGreyLayer) {
+    const QSize canvas(200, 150);
+    SelectionMask mask = maskShowing(canvas, QRect(30, 20, 90, 70));
+    mask.fillRect(QRect(100, 60, 60, 60), kShown / 5 * 2);
+    const EffectSettings cases[] = {
+        settings(EffectKind::BrightnessContrast, {20, 40}),
+        settings(EffectKind::Levels, {30, 220, 1.6, 10, 240}),
+        settings(EffectKind::Invert),
+        settings(EffectKind::Posterize, {4}),
+        settings(EffectKind::GaussianBlur, {6}),
+        settings(EffectKind::GaussianBlur, {30}),
+        settings(EffectKind::MotionBlur, {30, 40}),
+        settings(EffectKind::RadialBlur, {20, 50, 50}),
+        settings(EffectKind::UnsharpMask, {250, 3, 0}),
+        settings(EffectKind::AddNoise, {20}),
+    };
+    for (const EffectSettings& s : cases) {
+        Document doc(canvas, Qt::white);
+        giveMask(doc, mask);
+        must(runToEnd(doc, s));
+        EffectSource grey = source(canvas);
+        grey.pixels = greyLayerOf(mask);
+        grey.keepAlpha = true;
+        const TiledImage want = renderEffect(grey, s);
+        int wrong = 0;
+        for (int y = 0; y < canvas.height(); ++y)
+            for (int x = 0; x < canvas.width(); ++x)
+                wrong += maskOf(doc).at(x, y) != want.pixel(x, y)[0];
+        EXPECT_EQ(wrong, 0) << qPrintable(effectTitle(s));
+    }
+}
+
+TEST(EffectOnMask, OnlyTheSelectionChanges) {
+    const QSize canvas(200, 200);
+    Document doc(canvas, Qt::white);
+    giveMask(doc, maskShowing(canvas, QRect(0, 0, 100, 200)));
+    must(doc.setSelection(selection::marquee(canvas, QPoint(50, 50), QPoint(149, 149))));
+    ASSERT_TRUE(doc.maskTarget());
+    must(runToEnd(doc, settings(EffectKind::Invert)));
+    EXPECT_EQ(maskOf(doc).at(75, 75), 0);
+    EXPECT_EQ(maskOf(doc).at(125, 75), kShown);
+    EXPECT_EQ(maskOf(doc).at(49, 75), kShown);
+    EXPECT_EQ(maskOf(doc).at(150, 75), 0);
+    EXPECT_EQ(maskOf(doc).at(75, 150), kShown);
+}
+
+TEST(EffectOnMask, OkIsOneUndoStep) {
+    const QSize canvas(300, 200);
+    Document doc(canvas, Qt::white);
+    giveMask(doc, maskShowing(canvas, QRect(0, 0, 150, 200)));
+    const SelectionMask before = maskOf(doc);
+    const int steps = doc.undoStack()->count();
+    must(runToEnd(doc, settings(EffectKind::GaussianBlur, {10})));
+    const SelectionMask after = maskOf(doc);
+    EXPECT_FALSE(after == before);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(doc.undoStack()->undoText(), QStringLiteral("Gaussian Blur"));
+    must(doc.undo());
+    EXPECT_TRUE(maskOf(doc) == before);
+    EXPECT_TRUE(doc.maskTarget());
+    must(doc.redo());
+    EXPECT_TRUE(maskOf(doc) == after);
+}
+
+// The canvas shows each preview, the last settings win, and Cancel leaves the mask and the undo list as they were.
+TEST(EffectOnMask, PreviewCancelReverts) {
+    const QSize canvas(300, 200);
+    Document doc(canvas, Qt::white);
+    giveMask(doc, maskShowing(canvas, QRect(0, 0, 150, 200)));
+    const SelectionMask before = maskOf(doc);
+    const int steps = doc.undoStack()->count();
+    const QRgb red = doc.projection().pixel(20, 20), white = doc.projection().pixel(250, 20);
+    auto session = EffectSession::begin(doc, settings(EffectKind::BrightnessContrast, {-100, 0})).value();
+    ASSERT_TRUE(session->waitForResult(10s));
+    EXPECT_EQ(doc.projection().pixel(20, 20), white) << "all hidden";
+    session->setSettings(settings(EffectKind::Invert));
+    ASSERT_TRUE(session->waitForResult(10s));
+    EXPECT_EQ(doc.projection().pixel(20, 20), white);
+    EXPECT_EQ(doc.projection().pixel(250, 20), red);
+    session->setPreview(false);
+    EXPECT_TRUE(maskOf(doc).at(20, 20) == kShown && maskOf(doc).at(250, 20) == 0) << "Preview off: the old mask";
+    EXPECT_EQ(doc.projection().pixel(250, 20), white);
+    session->setPreview(true);
+    EXPECT_EQ(doc.projection().pixel(250, 20), red);
+    session->cancel();
+    EXPECT_TRUE(maskOf(doc) == before);
+    EXPECT_EQ(doc.projection().pixel(20, 20), red);
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+}
+
+// A large job's tiles go up as they finish, a few here and there: together they are the whole result, and Cancel in the middle
+// leaves the mask as it was.
+TEST(EffectOnMask, BigJobShowsTilesAsTheyCome) {
+    EffectSession::setWholeMostTilesForTesting(0);
+    const QSize canvas(1000, 700);
+    const SelectionMask mask = maskShowing(canvas, QRect(300, 200, 400, 300));
+    const EffectSettings blur = settings(EffectKind::GaussianBlur, {12});
+    Document doc(canvas, Qt::white);
+    giveMask(doc, mask);
+    {
+        auto session = EffectSession::begin(doc, blur).value();
+        session->compute();
+        while (maskOf(doc) == mask && !session->update())
+            std::this_thread::sleep_for(1ms);
+        EXPECT_FALSE(maskOf(doc) == mask);
+        session->cancel();
+    }
+    EXPECT_TRUE(maskOf(doc) == mask);
+    {
+        auto session = EffectSession::begin(doc, blur).value();
+        session->compute();
+        while (!session->update())
+            std::this_thread::sleep_for(1ms);
+        must(session->commit());
+    }
+    EffectSession::setWholeMostTilesForTesting(EffectSession::kWholeMostTiles);
+    const SelectionMask inPieces = maskOf(doc);
+    must(doc.undo());
+    must(runToEnd(doc, blur));
+    EXPECT_TRUE(inPieces == maskOf(doc));
+}
+
+TEST(EffectOnMask, FoldersAndTextTakeThem) {
+    const QSize canvas(128, 128);
+    Document doc(canvas, Qt::white);
+    for (const LayerId id : {doc.addFolder().value(), doc.addTextLayer(TextContent{}).value()}) {
+        must(doc.pasteLayerMask(id, maskShowing(canvas, QRect(0, 0, 64, 128))));
+        ASSERT_TRUE(doc.maskTarget());
+        must(runToEnd(doc, settings(EffectKind::Invert)));
+        EXPECT_EQ(maskOf(doc).at(10, 10), 0);
+        EXPECT_EQ(maskOf(doc).at(100, 10), kShown);
+        doc.setMaskTarget(false);
+        EXPECT_FALSE(EffectSession::begin(doc, settings(EffectKind::Invert))) << "their own pixels stay refused";
+    }
+}
+
+TEST(EffectOnMask, RefusedWherePaintingIs) {
+    const QSize canvas(100, 100);
+    Document doc(canvas, Qt::white);
+    giveMask(doc, maskShowing(canvas, QRect(0, 0, 50, 100)));
+    const auto refusal = [&](auto&& change) {
+        LayerProps p = doc.currentLayer()->props;
+        change(p);
+        must(doc.setLayerProps(doc.currentLayerId(), p));
+        const EditError why = EffectSession::begin(doc, settings(EffectKind::Invert)).error();
+        must(doc.undo());
+        return why;
+    };
+    EXPECT_EQ(refusal([](LayerProps& p) { p.locked = true; }), EditError::LayerLocked);
+    EXPECT_EQ(refusal([](LayerProps& p) { p.visible = false; }), EditError::LayerHidden);
+    EXPECT_EQ(refusal([](LayerProps& p) { p.maskEnabled = false; }), EditError::MaskDisabled);
+    ASSERT_TRUE(doc.newFrame());
+    giveMask(doc, maskShowing(canvas, QRect(0, 0, 50, 100)));
+    must(doc.setTrackLocked(doc.currentTrack(), true));
+    ASSERT_TRUE(doc.maskTarget());
+    EXPECT_EQ(EffectSession::begin(doc, settings(EffectKind::Invert)).error(), EditError::TrackLocked);
+}
+
+// As Fill leaves it: past the canvas a mask can't tell hidden from never drawn on.
+TEST(EffectOnMask, KeepsWhatLiesPastTheCanvas) {
+    const QSize canvas(100, 100);
+    Document doc(canvas, Qt::white);
+    giveMask(doc, maskShowing(canvas, QRect(50, 0, 200, 100)));
+    must(runToEnd(doc, settings(EffectKind::Invert)));
+    EXPECT_EQ(maskOf(doc).at(80, 50), 0);
+    EXPECT_EQ(maskOf(doc).at(20, 50), kShown);
+    std::array<std::uint16_t, 150> past{};
+    maskOf(doc).storedRow(50, 100, static_cast<int>(past.size()), past.data());
+    EXPECT_TRUE(std::ranges::all_of(past, [](std::uint16_t v) { return v == kShown; }));
+}
+
+// With the layer as the target its mask changes nothing: the pixels every effect gives are the renderer's own, and the mask stays.
+TEST(EffectSession, MaskedLayerAsBefore) {
+    const QSize canvas(200, 150);
+    for (const EffectSpec& spec : allEffects()) {
+        Document doc(canvas, Qt::white);
+        giveMask(doc, maskShowing(canvas, QRect(0, 0, 90, 150)));
+        must(doc.fillLayer(doc.currentLayerId(), Qt::white));
+        doc.setMaskTarget(false);
+        must(doc.setSelection(selection::marquee(canvas, QPoint(20, 20), QPoint(120, 90))));
+        must(doc.fillLayer(doc.currentLayerId(), QColor(190, 70, 40)));
+        must(doc.deselect());
+        EffectSettings s = EffectSettings::start(spec.kind, canvas);
+        if (isIdentity(s))
+            s.values[0] = 30;
+        EffectSource layer = source(canvas);
+        layer.pixels = doc.currentLayer()->pixels;
+        const SelectionMask mask = maskOf(doc);
+        must(runToEnd(doc, s));
+        const TiledImage want = renderEffect(layer, s);
+        for (const auto& [c, tile] : want.tiles()) {
+            const Tile* got = doc.currentLayer()->pixels.tile(c.x, c.y);
+            EXPECT_TRUE(got && got->px == tile->px) << spec.title << " tile " << c.x << ", " << c.y;
+        }
+        EXPECT_TRUE(maskOf(doc) == mask) << spec.title;
+    }
 }
