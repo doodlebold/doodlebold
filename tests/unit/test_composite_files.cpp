@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include <functional>
+#include <limits>
 #include <memory>
 #include <thread>
 
@@ -586,6 +587,54 @@ TEST(CompositeFiles, HugeOnesRefused) {
     };
     EXPECT_TRUE(parse(composites(file_limits::kMaxComposites)).ok()) << "as many composites as a file holds";
     expectCorrupt(composites(file_limits::kMaxComposites + 1), "(composites)", "one composite more");
+}
+
+// The ids a file has used up: past the limit it is refused, and at it the canvas opens, refuses what needs another id, and still saves.
+TEST(CompositeFiles, UsedUpIdsAreRefused) {
+    constexpr int kMost = file_limits::kMaxNextId;
+    const Path composites = {"animation", "nextCompositeId"}, tracks = {"animation", "nextTrackId"};
+    Document plain(kCompositeCanvas, Qt::white);
+    ASSERT_TRUE(plain.newFrame().ok());
+    ASSERT_TRUE(plain.addTrack().ok());
+    const QByteArray without = saved(plain.content()), file = saved(canvasOf(kinds()[0])->content());
+    for (const int next : {kMost + 1, std::numeric_limits<int>::max()}) {
+        expectCorrupt(with(file, composites, next), "nextCompositeId)", "composite ids used up");
+        expectCorrupt(with(file, tracks, next), "nextTrackId)", "track ids used up");
+        expectCorrupt(with(without, tracks, next), "nextTrackId)", "track ids used up, with no composites");
+    }
+
+    const auto expectStillWhole = [](Document& doc, const DocumentState& was) {
+        EXPECT_EQ(doc.animation().nextCompositeId, was.animation.nextCompositeId);
+        EXPECT_EQ(doc.animation().nextTrackId, was.animation.nextTrackId);
+        EXPECT_EQ(doc.undoStack()->count(), 0);
+        ASSERT_TRUE(doc.goToCell(0, 0).ok() || doc.animation().currentFrame() == 0);
+        stroke(doc, 300);  // what needs no id goes on
+        const auto back = parse(saved(doc.content()));
+        ASSERT_TRUE(back.ok()) << qPrintable(back.error().describe());
+        expectKept(doc.state(), back.value().content.state);
+    };
+    const auto refusedAt = [&](const QByteArray& at, const char* what, const auto& edit) {
+        auto opened = parse(at);
+        ASSERT_TRUE(opened.ok()) << what << ": " << qPrintable(opened.error().describe());
+        Document doc(opened.value().content);
+        const DocumentState was = doc.state();
+        const auto r = edit(doc);
+        ASSERT_FALSE(r.ok()) << what;
+        EXPECT_EQ(r.error(), EditError::MoreThanAFileHolds) << what << ": " << qPrintable(describe(r.error()));
+        expectStillWhole(doc, was);
+    };
+    const QByteArray lastComposite = with(file, composites, kMost), lastTrack = with(file, tracks, kMost);
+    refusedAt(lastComposite, "making one", [](Document& doc) { return doc.makeComposite({{0, 0}}); });
+    refusedAt(lastComposite, "duplicating one", [](Document& doc) { return doc.duplicateComposites({doc.animation().composites[0]->id}); });
+    refusedAt(lastTrack, "duplicating its tracks",
+              [](Document& doc) { return doc.duplicateComposites({doc.animation().composites[0]->id}); });
+    refusedAt(lastTrack, "a new track", [](Document& doc) { return doc.addTrack(); });
+    refusedAt(with(without, tracks, kMost), "a new track, with no composites", [](Document& doc) { return doc.addTrack(); });
+    refusedAt(with(without, tracks, kMost), "pasting the first one", [&](Document& doc) {
+        const auto from = parse(file);
+        Document other(from.value().content);
+        return doc.pasteComposites(other.copyComposites({other.animation().composites[0]->id}));
+    });
 }
 
 // The version says whether there are composites: neither without the other, and no other version has them.

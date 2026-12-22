@@ -1110,7 +1110,7 @@ void parseComposites(const QJsonArray& composites, Animation& a, TreeBuilder& bu
 
 void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, QSet<int>& trackIds,
                  std::vector<std::vector<LayerNode>>& held, OlderParts& older, const QSet<int>* composites) {
-    a.nextTrackId = static_cast<int>(m.integer(o, "nextTrackId", 1, 0x7FFFFFFF));
+    a.nextTrackId = static_cast<int>(m.integer(o, "nextTrackId", 1, file_limits::kMaxNextId));
     for (const auto& tv : o.value(QLatin1String("tracks")).toArray()) {
         const QJsonObject to = tv.toObject();
         AnimationTrack t;
@@ -1264,7 +1264,7 @@ Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, Manifest
     else
         parseOneTrack(o, a, builder, m, frameIds);
     if (composites && m.ok) {
-        a.nextCompositeId = static_cast<int>(m.integer(o, "nextCompositeId", 1, 0x7FFFFFFF));
+        a.nextCompositeId = static_cast<int>(m.integer(o, "nextCompositeId", 1, file_limits::kMaxNextId));
         parseComposites(listed, a, builder, m, frameIds, trackIds);
         if (older.track != 0 || o.contains(QLatin1String("video")))
             m.fail(QStringLiteral("(track kind)"));  // a video track, gone long before composites

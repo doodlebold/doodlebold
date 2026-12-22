@@ -152,6 +152,8 @@ void editEveryTimeline(Animation& a, const std::function<bool(std::vector<Animat
 }
 
 std::optional<EditError> pastFileLimits(const Animation& a) {
+    if (a.nextTrackId > file_limits::kMaxNextId || a.nextCompositeId > file_limits::kMaxNextId)
+        return EditError::MoreThanAFileHolds;
     if (a.composites.empty())
         return std::nullopt;
     std::int64_t frames = framesIn(a.tracks) + (a.parked ? framesIn(a.parked->tracks) : 0);

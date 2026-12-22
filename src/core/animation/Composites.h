@@ -59,9 +59,9 @@ std::vector<FramePlace> everyFrame(const Animation& a);
 // by a new value, the old one staying as it was for the undo steps.
 void editEveryTimeline(Animation& a, const std::function<bool(std::vector<AnimationTrack>&)>& edit);
 
-// Why a canvas with composites is more than a file holds (file_limits), or nothing: MoreThanAFileHolds for its composites, their
-// length or its frames, MoreLayersThanAFile for the copies its blocks put in the stack at one beat. Checked after every edit, by the
-// writer and by the reader. A canvas without composites is never refused here.
+// Why a canvas is more than a file holds (file_limits), or nothing: MoreThanAFileHolds for its composites, their length, its frames
+// or the ids it has used up, MoreLayersThanAFile for the copies its blocks put in the stack at one beat. Checked after every edit, by
+// the writer and by the reader. A canvas without composites is refused only for its tracks' ids.
 std::optional<EditError> pastFileLimits(const Animation& a);
 
 // ---- Opening and closing: not undo steps ----
