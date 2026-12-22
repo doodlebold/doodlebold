@@ -15,9 +15,9 @@ namespace doodlebold {
 
 // A texture's grain, fixed to the canvas and repeating: at each pixel, how much of a coat the paper lets through, (1 - Intensity +
 // Intensity · grain)^kPaperGrainPower, where the grain is the picture's lightness (Invert: darkness), as the reference reads a paper,
-// bilinear between its pixels' centres and wrapped, a picture pixel to a canvas pixel at Scale 100 %. The merge thins a stroke's
-// paint by it, beside a
-// selection's share, so it changes nothing about how the stroke is laid.
+// bilinear between its pixels' centres and wrapped, a picture pixel to a canvas pixel at Scale 100 %. Under 100 % the picture is
+// first averaged down to whole canvas pixels (ShrunkPictures). The merge thins a stroke's paint by it, beside a selection's share, so
+// it changes nothing about how the stroke is laid.
 // The top and bottom a picture is turned over about for erasing, and a grey turned so: top - grey + 2 bottom, within 0 to 1.
 struct TurnedRange {
     float top = 1.0f, bottom = 0.0f;
@@ -69,9 +69,9 @@ private:
     std::uint64_t m_id = 0;  // which paper a thread's last tile belongs to; never reused, unlike an address
     mutable std::unordered_map<TileCoord, std::unique_ptr<float[]>, TileCoordHash> m_kept;
     std::function<float(float)> m_alsoKeep;
-    QImage m_picture;  // 8-bit grey
+    QImage m_picture;  // 8-bit grey, averaged down where Scale is under 100 %
     int m_width = 1, m_height = 1;
-    float m_scale = 1.0f;
+    float m_scale = 1.0f;  // canvas pixels to one of m_picture's
     float m_intensity = 1.0f;
     bool m_invert = false;
     // Turned over for erasing: a grey g reads as m_range.turned(g), in the merge's shares and the darkness a
