@@ -41,7 +41,7 @@ bool isArrow(const QKeyEvent* key) {
 
 // "Open now" on the open composite's row, on its colour: ends at `end`, in the middle of the name's line or at `highest`. Returns
 // where it begins.
-int paintOpenTag(QPainter& p, const QPoint& end, int highest, int label) {
+int paintOpenTag(QPainter& p, const QPoint& end, int highest, const QColor& colour, const QColor& ink) {
     const QFont font = Theme::font(Theme::TextRole::Caption);
     const QString words = CompositeList::tr("Open now");
     const int width = QFontMetrics(font).horizontalAdvance(words) + 2 * Theme::kSpace2;
@@ -50,10 +50,10 @@ int paintOpenTag(QPainter& p, const QPoint& end, int highest, int label) {
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(Qt::NoPen);
-    p.setBrush(track_labels::colour(label));
+    p.setBrush(colour);
     p.drawRoundedRect(tag, Theme::kRadiusSm, Theme::kRadiusSm);
     p.setFont(font);
-    p.setPen(composite_ink::colour());
+    p.setPen(ink);
     p.drawText(tag, Qt::AlignCenter, words);
     p.restore();
     return tag.left();
@@ -139,8 +139,9 @@ void CompositeList::readRows() {
                 continue;
             const bool open = id == a.openComposite();  // its tracks are the timeline's meanwhile
             const int tracks = open ? a.trackCount() : static_cast<int>(c->tracks.size());
-            m_rows.push_back(
-                {id, c->label, c->name, aboutText(open ? a.totalBeats() : c->beats(), tracks, animation_ops::blocksOf(a, id)), open});
+            const QColor colour = track_labels::colour(*c);
+            m_rows.push_back({id, colour, c->name, aboutText(open ? a.totalBeats() : c->beats(), tracks, animation_ops::blocksOf(a, id)),
+                              open, open ? composite_ink::inkOn(colour) : QColor()});
         }
         std::erase_if(m_chosen, [&a](int id) { return !a.composite(id); });
     }
@@ -428,7 +429,7 @@ void CompositeList::paintRow(QPainter& p, const QRect& r, const Row& row) {
     p.save();
     p.setClipPath(shape);
     p.fillRect(r, Theme::color(chosen ? Token::Accent : hovered ? Token::Hover : Token::Base));
-    p.fillRect(QRect(r.left(), r.top(), kColourWidth, r.height()), track_labels::colour(row.label));
+    p.fillRect(QRect(r.left(), r.top(), kColourWidth, r.height()), row.colour);
     p.restore();
     const QRect picture(r.left() + Theme::kSpace3, r.top() + (r.height() - kPictureHeight) / 2, kPictureWidth, kPictureHeight);
     QPainterPath frame;
@@ -448,7 +449,7 @@ void CompositeList::paintRow(QPainter& p, const QRect& r, const Row& row) {
     const int top = r.top() + (r.height() - 2 * tall) / 2;
     int nameEnd = text.right() + 1;
     if (row.open)
-        nameEnd = paintOpenTag(p, QPoint(nameEnd, top + tall / 2), r.top() + Theme::kSpace1, row.label) - Theme::kSpace2;
+        nameEnd = paintOpenTag(p, QPoint(nameEnd, top + tall / 2), r.top() + Theme::kSpace1, row.colour, row.ink) - Theme::kSpace2;
     const auto line = [&](const QRect& at, Theme::TextRole role, Token ink, const QString& words) {
         const QFont font = Theme::font(role);
         p.setFont(font);

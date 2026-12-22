@@ -323,7 +323,11 @@ protected:
 class CompositeTag : public QLabel {
 public:
     explicit CompositeTag(QWidget* parent) : QLabel(parent) {
-        setContentsMargins(Theme::kSpace2 + Theme::kIconMd + Theme::kSpace1, 0, Theme::kSpace2, 0);
+        const QMargins margins(Theme::kSpace2 + Theme::kIconMd + Theme::kSpace1, 0, Theme::kSpace2, 0);
+        // A QFrame works its margins out again from its size as it gets its style, and drops them where they are wider than it is: it
+        // is 100 px wide until it is laid out, and they are 108 at 300 % UI size, where the name then was drawn over the icon.
+        resize(margins.left() + margins.right() + 1, height());
+        setContentsMargins(margins);
     }
 
     // Whether that is another colour than it had. Invalid while no composite is open.
@@ -331,6 +335,8 @@ public:
         if (colour == m_colour)
             return false;
         m_colour = colour;
+        m_ink = colour.isValid() ? composite_ink::inkOn(colour) : QColor();
+        m_icon = {};
         update();
         return true;
     }
@@ -338,7 +344,7 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         if (m_icon.isNull() || m_icon.devicePixelRatio() != devicePixelRatioF())
-            m_icon = composite_ink::icon(QStringLiteral("composite"), QSize(Theme::kIconMd, Theme::kIconMd), devicePixelRatioF());
+            m_icon = composite_ink::icon(QStringLiteral("composite"), QSize(Theme::kIconMd, Theme::kIconMd), devicePixelRatioF(), m_ink);
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         // The label may be taller than the tag: it keeps the bar's height.
@@ -348,7 +354,7 @@ protected:
         p.setBrush(m_colour);
         p.drawRoundedRect(tag, Theme::kRadiusSm, Theme::kRadiusSm);
         p.drawPixmap(QPoint(Theme::kSpace2, tag.top() + (tall - Theme::kIconMd) / 2), m_icon);
-        p.setPen(composite_ink::colour());
+        p.setPen(m_ink);
         p.setFont(font());
         p.drawText(QRect(contentsMargins().left(), tag.top(), width() - contentsMargins().left(), tall),
                    Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, text());
@@ -356,6 +362,7 @@ protected:
 
 private:
     QColor m_colour;
+    QColor m_ink;  // on it
     QPixmap m_icon;
 };
 

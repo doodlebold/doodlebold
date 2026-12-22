@@ -104,7 +104,7 @@ CompositePill::Shown CompositePill::shownIn(const Document& doc) {
     const int beat = doc.shownBeat();
     if (const CompositeHandle open = a.composite(a.openComposite())) {
         const int beats = std::max(1, a.totalBeats());  // the timeline is the composite's own meanwhile
-        return {open->id, true, open->name, open->label, beats, 1, std::min(beat, beats - 1), 0};
+        return {open->id, true, open->name, track_labels::colour(*open), beats, 1, std::min(beat, beats - 1), 0};
     }
     const AnimationTrack* t = a.track();
     if (!t || t->hidden || t->frames.empty() || !t->showsAt(beat))
@@ -117,7 +117,7 @@ CompositePill::Shown CompositePill::shownIn(const Document& doc) {
     return {on->id,
             false,
             on->name,
-            on->label,
+            track_labels::colour(*on),
             beats,
             (t->holdOf(block) + beats - 1) / beats,
             animation_ops::compositeBeat(a, *t, beat),
@@ -135,6 +135,10 @@ void CompositePill::sync() {
     if (moved) {
         update(m_place);
         return;
+    }
+    if (const QColor ink = m_shown.editing ? composite_ink::inkOn(m_shown.colour) : QColor(); ink != m_ink) {
+        m_ink = ink;
+        m_pencil = {};
     }
     if (isWanted())
         fit();
@@ -203,25 +207,24 @@ void CompositePill::fit() {
 void CompositePill::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QColor colour = track_labels::colour(m_shown.label);
     p.setPen(Qt::NoPen);
-    p.setBrush(m_shown.editing ? colour : Theme::color(Token::Base));
+    p.setBrush(m_shown.editing ? m_shown.colour : Theme::color(Token::Base));
     p.drawRoundedRect(QRectF(rect()), height() / 2.0, height() / 2.0);
     if (m_shown.editing) {
         if (m_pencil.isNull() || m_pencil.devicePixelRatio() != devicePixelRatioF())
-            m_pencil = composite_ink::icon(QStringLiteral("tool-pencil"), m_mark.size(), devicePixelRatioF());
+            m_pencil = composite_ink::icon(QStringLiteral("tool-pencil"), m_mark.size(), devicePixelRatioF(), m_ink);
         p.drawPixmap(m_mark.topLeft(), m_pencil);
     } else {
-        p.setBrush(colour);
+        p.setBrush(m_shown.colour);
         p.drawEllipse(m_mark);
     }
     p.setFont(Theme::font(Theme::TextRole::BodyStrong));
-    p.setPen(m_shown.editing ? composite_ink::colour() : Theme::color(Token::Text));
+    p.setPen(m_shown.editing ? m_ink : Theme::color(Token::Text));
     p.drawText(m_title, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, m_cutTitle);
     if (m_place.isEmpty())
         return;
     p.setFont(Theme::font(Theme::TextRole::Body));
-    p.setPen(m_shown.editing ? composite_ink::colour() : Theme::color(Token::TextMuted));
+    p.setPen(m_shown.editing ? m_ink : Theme::color(Token::TextMuted));
     p.drawText(m_place, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
                place(QString::number(m_shown.beat + 1), QString::number(m_shown.repeat + 1)));
 }

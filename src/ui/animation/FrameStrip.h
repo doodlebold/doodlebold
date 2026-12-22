@@ -300,6 +300,7 @@ private:
     void paintCollapsedCell(QPainter& p, const QRect& r, bool current, bool selected);
     void paintPencilChip(QPainter& p, const QRect& r) const;
     void refreshIcons();
+    const QColor& inkOn(const QColor& composite);
     QPen antPen(const QColor& ink, double width) const;
     void moveAnts();
     void paintHeldEnd(QPainter& p, int track);
@@ -379,7 +380,9 @@ private:
     QTimer m_thumbTimer;
     QTimer m_spinTimer;
     QPixmap m_pencil;         // the pencil chip's icon at the screen's pixel ratio (refreshIcons)
-    QPixmap m_compositeIcon;  // a block's, before its name
+    QPixmap m_compositeWhite;  // a block's icon, before its name, in either ink
+    QPixmap m_compositeDark;
+    std::map<QRgb, QColor> m_inks;  // what is written on each colour the blocks have had (inkOn)
     CompositeThumbnails m_compositeThumbs{kCellHeight * 2, this};
     // A frame's thumbnail is made on a thread of its own, one at a time; one made for a document no longer shown is let go.
     std::thread m_thumbWorker;

@@ -1548,16 +1548,19 @@ void FrameStrip::paintBlock(QPainter& p, const QRect& r, const AnimationFrame& f
 }
 
 void FrameStrip::paintBlockName(QPainter& p, const QRect& strip, const Composite& composite) {
-    p.fillRect(strip, track_labels::colour(composite.label));
+    const QColor colour = track_labels::colour(composite);
+    const QColor& ink = inkOn(colour);
+    p.fillRect(strip, colour);
     QRect name = strip.adjusted(kBlockNameInset, 0, -kBlockNameInset, 0);
-    const QSize icon = m_compositeIcon.deviceIndependentSize().toSize();
+    const QPixmap& mark = ink == composite_ink::dark() ? m_compositeDark : m_compositeWhite;
+    const QSize icon = mark.deviceIndependentSize().toSize();
     if (name.width() < icon.width())
         return;
-    p.drawPixmap(QPoint(name.left(), strip.top() + (strip.height() - icon.height()) / 2), m_compositeIcon);
+    p.drawPixmap(QPoint(name.left(), strip.top() + (strip.height() - icon.height()) / 2), mark);
     name.setLeft(name.left() + icon.width() + Theme::kSpace1);
-    const QFont font = Theme::font(Theme::TextRole::Caption);
+    const QFont& font = Theme::font(Theme::TextRole::BodyStrong);
     p.setFont(font);
-    p.setPen(composite_ink::colour());
+    p.setPen(ink);
     p.drawText(name, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
                QFontMetrics(font).elidedText(composite.name, Qt::ElideRight, name.width()));
 }
@@ -1604,7 +1607,17 @@ void FrameStrip::refreshIcons() {
     if (!m_pencil.isNull() && m_pencil.devicePixelRatio() == devicePixelRatioF() && m_pencil.deviceIndependentSize().toSize() == size)
         return;
     m_pencil = QIcon(QStringLiteral(":/icons/tool-pencil.svg")).pixmap(size, devicePixelRatioF());
-    m_compositeIcon = composite_ink::icon(QStringLiteral("composite"), size, devicePixelRatioF());
+    const auto mark = [&](const QColor& ink) { return composite_ink::icon(QStringLiteral("composite"), size, devicePixelRatioF(), ink); };
+    m_compositeWhite = mark(Theme::color(Token::AccentText));
+    m_compositeDark = mark(composite_ink::dark());
+}
+
+// Worked out the first time a colour is on a block, not in each paint of one.
+const QColor& FrameStrip::inkOn(const QColor& composite) {
+    const auto [ink, isNew] = m_inks.try_emplace(composite.rgb());
+    if (isNew)
+        ink->second = composite_ink::inkOn(composite);
+    return ink->second;
 }
 
 // Chosen frames' borders as the canvas's marching ants: half of kAntPeriod on, half off, moved on by the phase. Qt measures dashes

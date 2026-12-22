@@ -41,7 +41,7 @@ private:
         int composite = 0;  // 0: none
         bool editing = false;
         QString name;
-        int label = 0;
+        QColor colour;
         int beats = 1;  // how long it plays once,
         int repeats = 1;  // and how often, begun ones counted
         int beat = 0;  // where the playhead is in it, from 0,
@@ -62,6 +62,7 @@ private:
     CompositePillButton* m_button;
     int m_room = QWIDGETSIZE_MAX;
     QString m_cutTitle;  // the name as it fits, "Editing " before it inside a composite
+    QColor m_ink;  // on the composite's colour, inside it
     QPixmap m_pencil;
     QRect m_mark;   // the pencil's or the dot's,
     QRect m_title;  // the name's,

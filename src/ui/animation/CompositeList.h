@@ -75,10 +75,11 @@ protected:
 private:
     struct Row {
         int id = 0;
-        int label = 0;
+        QColor colour;
         QString name;
         QString about;
         bool open = false;
+        QColor ink;  // on its colour, the open one's
     };
     enum class Drag {
         None,

@@ -126,6 +126,17 @@ bool shows(const QImage& picture, const QColor& colour) {
     return false;
 }
 
+// Whether what is drawn on `ground` is lighter than it, by what differs from it most: small text has no pixel of its whole colour.
+bool isLightOn(const QImage& picture, const QColor& ground) {
+    int most = 0;
+    for (int y = 0; y < picture.height(); ++y)
+        for (int x = 0; x < picture.width(); ++x)
+            if (const int by = qGray(picture.pixel(x, y)) - qGray(ground.rgb()); std::abs(by) > std::abs(most))
+                most = by;
+    EXPECT_GT(std::abs(most), 20) << "nothing is drawn on it";
+    return most > 0;
+}
+
 // WCAG's contrast of two colours.
 double contrast(const QColor& a, const QColor& b) {
     const auto light = [](const QColor& c) {
@@ -685,6 +696,7 @@ TEST_F(CompositesUiTest, ItGrowsThenScrolls) {
 // At every width of the timeline what its bar shows lies side by side inside it, open or not.
 TEST_F(CompositesUiTest, TheBarFitsItsWidth) {
     constexpr int kLeastWhole = 560;  // px: narrower, the bar's buttons were squeezed before there were composites too
+    constexpr int kLeastAtHalf = 305;  // px: at 50 % UI size the buttons' texts, rounded up, are wider than half as wide
     const int id = composite(2, QStringLiteral("A name far too long for a bar as narrow as this one can be"));
     TimelinePanel panel;
     panel.setDocument(doc);
@@ -694,7 +706,7 @@ TEST_F(CompositesUiTest, TheBarFitsItsWidth) {
             ASSERT_TRUE(doc->openComposite(id));
         }
         QStringList wrong;
-        for (int width = test::px(kLeastWhole); width <= test::px(900); width += test::px(10)) {
+        for (int width = std::max(test::px(kLeastWhole), kLeastAtHalf); width <= test::px(900); width += test::px(10)) {
             panel.resize(width, test::px(360));
             settle();
             QWidget* bar = panel.compositesButton()->parentWidget();
@@ -1298,16 +1310,98 @@ TEST_F(CompositesUiTest, TheTimelineTakesItsColour) {
     EXPECT_EQ(rowEdge(0), plainRow);
 }
 
-// The dark ink of the pill, the name tag and a block's name on each of the eight colours, and the quiet pill's muted text.
+// What is written on a composite's colour is white where that has a contrast of 3, else dark, which has 4.5 then; its name in the
+// canvas's title has 4.5 whatever its colour, and on the eight labels' is the colour with 12 % of the text's in it, as it was.
 TEST_F(CompositesUiTest, TextReadsOnEveryColour) {
-    constexpr double kLeastContrast = 4.5;  // WCAG's for text
-    for (int label = 1; label <= AnimationTrack::kLabels; ++label)
-        EXPECT_GE(contrast(composite_ink::colour(), track_labels::colour(label)), kLeastContrast) << label;
-    EXPECT_GE(contrast(Theme::color(Theme::Token::TextMuted), Theme::color(Theme::Token::Base)), kLeastContrast);
-    // Its name in the canvas's title, on the title bar.
-    for (int label = 1; label <= AnimationTrack::kLabels; ++label)
-        EXPECT_GE(contrast(composite_ink::nameColour(track_labels::colour(label)), Theme::color(Theme::Token::Surface)), kLeastContrast)
-            << label;
+    constexpr double kLeastContrast = 4.5, kLeastWhite = 3.0, kNear = 0.005;  // WCAG's for text, and for large text
+    const QColor white(Qt::white), bar = Theme::color(Theme::Token::Surface), text = Theme::color(Theme::Token::Text);
+    EXPECT_NEAR(contrast(white, track_labels::colour(1)), 3.83, kNear) << "Red";
+    EXPECT_NEAR(contrast(white, track_labels::colour(5)), 3.96, kNear) << "Blue";
+    EXPECT_NEAR(contrast(white, track_labels::colour(6)), 2.85, kNear) << "Lavender";
+    for (int label = 1; label <= AnimationTrack::kLabels; ++label) {
+        const QColor colour = track_labels::colour(label), name = composite_ink::nameColour(colour);
+        EXPECT_EQ(composite_ink::inkOn(colour), label == 1 || label == 5 ? white : composite_ink::dark()) << label;
+        EXPECT_NEAR(name.redF(), colour.redF() + (text.redF() - colour.redF()) * 0.12, 1e-3) << label;
+        EXPECT_NEAR(name.blueF(), colour.blueF() + (text.blueF() - colour.blueF()) * 0.12, 1e-3) << label;
+    }
+    constexpr int kStep = 51;  // six values a channel
+    for (int r = 0; r <= 255; r += kStep)
+        for (int g = 0; g <= 255; g += kStep)
+            for (int b = 0; b <= 255; b += kStep) {
+                const QColor colour(r, g, b), ink = composite_ink::inkOn(colour);
+                EXPECT_GE(contrast(ink, colour), ink == white ? kLeastWhite : kLeastContrast) << qPrintable(colour.name());
+                EXPECT_GE(contrast(composite_ink::nameColour(colour), bar), kLeastContrast) << qPrintable(colour.name());
+            }
+    EXPECT_GE(contrast(Theme::color(Theme::Token::TextMuted), Theme::color(Theme::Token::Base)), kLeastContrast) << "the quiet pill";
+}
+
+// Its icon and text both: on the block, the timeline's bar, the pill and the list's "Open now", from one composite to the next.
+TEST_F(CompositesUiTest, TheIconFollowsTheInk) {
+    const int red = composite(3, QStringLiteral("Red")), yellow = doc->newComposite().value();
+    ASSERT_TRUE(doc->placeComposite(yellow, 0, 1));
+    ASSERT_TRUE(doc->setFrameHold(1, 3));
+    settle();
+    const auto expectInk = [&](const QImage& on, bool light, const char* where) {
+        EXPECT_EQ(isLightOn(on, track_labels::colour(light ? 1 : 2)), light) << where;
+    };
+    // The icon's part of a strip, and the text's, inside the cell's edge.
+    const auto name = [this](int frame, bool text) {
+        const QRect cell = strip()->cellRect(0, frame);
+        const int split = test::px(5) + Theme::kIconSm;
+        const QRect at(cell.left() + (text ? split : test::px(5)), cell.top() + test::px(3), text ? test::px(30) : +Theme::kIconSm,
+                       FrameStrip::kBlockStrip - test::px(5));
+        return strip()->grab(at).toImage();
+    };
+    for (const bool text : {false, true}) {
+        expectInk(name(0, text), true, text ? "Red's block, its name" : "Red's block, its icon");
+        expectInk(name(1, text), false, text ? "Yellow's block, its name" : "Yellow's block, its icon");
+    }
+    auto* tag = window->findChild<QLabel*>(QStringLiteral("timelineCompositeName"));
+    for (const int id : {red, yellow, red}) {
+        ASSERT_TRUE(doc->openComposite(id));
+        settle();
+        const bool light = id == red;
+        const int icon = Theme::kSpace2 + Theme::kIconMd;  // where it ends
+        const QRect in = tag->rect().adjusted(0, test::px(4), 0, -test::px(4));
+        expectInk(tag->grab(QRect(Theme::kSpace2, in.top(), Theme::kIconMd, in.height())).toImage(), light, "the bar's icon");
+        expectInk(tag->grab(in.adjusted(icon, 0, -test::px(4), 0)).toImage(), light, "the bar's name");
+        const QRect pencil(Theme::kSpace3, (pill()->height() - Theme::kIconMd) / 2, Theme::kIconMd, Theme::kIconMd);
+        expectInk(pill()->grab(pencil).toImage(), light, "the pill's pencil");
+        expectInk(pill()->grab(pencil.translated(Theme::kIconMd + Theme::kSpace2, 0)).toImage(), light, "the pill's text");
+    }
+    popup();
+    QRect half = list()->rowRect(0);
+    half.moveCenter(row("Red"));
+    half.setLeft(half.center().x());
+    const QImage shown = list()->viewport()->grab(half).toImage();
+    QRect openNow;
+    for (int y = 0; y < shown.height(); ++y)
+        for (int x = 0; x < shown.width(); ++x)
+            if (shown.pixelColor(x, y).rgb() == track_labels::colour(1).rgb())
+                openNow |= QRect(x, y, 1, 1);
+    ASSERT_FALSE(openNow.isEmpty());
+    const int corner = Theme::kRadiusSm / 2;
+    expectInk(shown.copy(openNow.adjusted(corner, corner, -corner, -corner)), true, "Open now");
+}
+
+// The bold name in a block's strip: every letter whole, also those that go below the line. (An accented capital's accent reaches up
+// to 2 px above it at 50 and 100 %, and is cut there.)
+TEST_F(CompositesUiTest, TitlesFitTheirStrip) {
+    const QFont font = Theme::font(Theme::TextRole::BodyStrong);
+    const QString name = QStringLiteral("Mlbdfhkt (gjpqy) [12]");
+    const int strip = FrameStrip::kBlockStrip;
+    QImage out(QSize(QFontMetrics(font).horizontalAdvance(name) + 1, 3 * strip), QImage::Format_RGB32);
+    out.fill(Qt::black);
+    {
+        QPainter p(&out);
+        p.setFont(font);
+        p.setPen(Qt::white);
+        p.drawText(QRect(0, strip, out.width(), strip), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine | Qt::TextDontClip, name);
+    }
+    constexpr int kSeen = 40;  // of 255: fainter than this is an edge smoothed into the next row
+    for (int y = 0; y < out.height(); ++y)
+        for (int x = 0; x < out.width() && (y < strip || y >= 2 * strip); ++x)
+            ASSERT_LE(qGray(out.pixel(x, y)), kSeen) << "row " << y - strip << " of " << strip;
 }
 
 // "Untitled-1 (*) › Walk (40.7%) (…)", the name in its colour; the title is as before once it is closed.
@@ -1323,7 +1417,9 @@ TEST_F(CompositesUiTest, TheTitleNamesTheComposite) {
     settle();
     const QString name = QStringLiteral("%1 (*)").arg(doc->displayName());
     EXPECT_TRUE(canvas->windowTitle().startsWith(name + QStringLiteral(" › Walk (")));
-    EXPECT_TRUE(shows(bar(), ink));
+    if (test::px(2) >= 2) {  // smaller, its letters are too thin for a pixel of the whole colour
+        EXPECT_TRUE(shows(bar(), ink));
+    }
     ASSERT_TRUE(doc->renameComposite(id, QStringLiteral("Run")));
     settle();
     EXPECT_TRUE(canvas->windowTitle().startsWith(name + QStringLiteral(" › Run (")));

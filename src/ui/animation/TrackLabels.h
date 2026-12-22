@@ -32,10 +32,15 @@ inline QColor colour(int label) {
                                                           : QColor();
 }
 
+// A composite's colour.
+inline QColor colour(const Composite& composite) {
+    return colour(composite.label);
+}
+
 // The open composite's colour; invalid while none is open.
 inline QColor ofOpenComposite(const Animation& a) {
     const CompositeHandle open = a.composite(a.openComposite());
-    return open ? colour(open->label) : QColor();
+    return open ? colour(*open) : QColor();
 }
 
 inline QString name(int label) {
