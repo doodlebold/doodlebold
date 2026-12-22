@@ -52,17 +52,14 @@ EditResult<> askImageSize(Document& doc, QWidget* parent, const ShowRefused& ref
 class SizeFields : public QObject {
     Q_OBJECT
 public:
-    // `longestText`: the new size's text always has room for it.
-    SizeFields(const QSize& current, bool linked, const QString& longestText, QWidget* dialog);
+    SizeFields(const QSize& current, bool linked, QWidget* dialog);
 
-    // Each adds its rows to the grid from `row`, and gives the next free row: the width and height with the link beside them, and the unit
-    // beside the link or in a row of its own; the new size.
     enum class UnitPlace {
         BesideLink,
         OwnRow
     };
-    int addSides(QGridLayout* grid, int row, UnitPlace unit);
-    int addNewSize(QGridLayout* grid, int row);
+    // Adds the width and height, with the link beside them, and the unit as the grid's first rows; the next free row.
+    int build(QGridLayout* grid, UnitPlace unit);
     // Greyed, the fields keep what they hold.
     void setEnabled(bool on);
 
@@ -81,7 +78,6 @@ public:
     QLineEdit* heightEdit() const { return m_height; }
     QComboBox* unitCombo() const { return m_unit; }
     QToolButton* linkButton() const { return m_link; }
-    QLabel* newSizeLabel() const { return m_newSize; }
 
 signals:
     void changed();
@@ -98,7 +94,6 @@ private:
     QLineEdit* m_height = nullptr;
     QComboBox* m_unit = nullptr;
     QToolButton* m_link = nullptr;
-    QLabel* m_newSize = nullptr;
     bool m_percent = false;  // the fields show percent of the current size
 };
 
@@ -116,7 +111,7 @@ public:
     QLineEdit* heightEdit() const { return m_fields->heightEdit(); }
     QComboBox* unitCombo() const { return m_fields->unitCombo(); }
     QToolButton* linkButton() const { return m_fields->linkButton(); }
-    QLabel* pixelsLabel() const { return m_fields->newSizeLabel(); }
+    QLabel* pixelsLabel() const { return m_newSize; }
     // The anchor's cells, a row at a time from the top left.
     QToolButton* anchorButton(int cell) const { return m_anchors[static_cast<std::size_t>(cell)]; }
     QPushButton* okButton() const { return m_ok; }
@@ -136,6 +131,7 @@ private:
     PreviewBox* m_preview = nullptr;
     std::array<QToolButton*, 9> m_anchors{};
     int m_anchor = 4;  // the centre cell
+    QLabel* m_newSize = nullptr;
     QPushButton* m_ok = nullptr;
     PointingTip* m_tip = nullptr;
 };
@@ -161,7 +157,7 @@ public:
     QComboBox* filterCombo() const { return m_filter; }
     QLineEdit* resolutionEdit() const { return m_resolutionEdit; }
     QCheckBox* resampleCheck() const { return m_resample; }
-    QLabel* pixelsLabel() const { return m_fields->newSizeLabel(); }
+    QLabel* pixelsLabel() const { return m_newSize; }
     QPushButton* okButton() const { return m_ok; }
     PointingTip* tip() const { return m_tip; }
     // The picture at its new size beside the one it has, and a part of it at 100 % as the resampling chosen makes it.
@@ -184,6 +180,7 @@ private:
     PreviewBox* m_preview = nullptr;
     PreviewBox* m_sample = nullptr;
     QComboBox* m_filter = nullptr;
+    QLabel* m_newSize = nullptr;
     QPushButton* m_ok = nullptr;
     PointingTip* m_tip = nullptr;
 };

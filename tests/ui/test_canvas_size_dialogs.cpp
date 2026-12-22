@@ -18,6 +18,7 @@
 #include <QPainter>
 #include <QProgressDialog>
 #include <QWidget>
+#include <QLayout>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScreen>
@@ -82,7 +83,7 @@ protected:
 
 TEST_F(CanvasSizeDialogs, CanvasSizeStartsCentred) {
     CanvasSizeDialog dialog(QSize(200, 150), canvasPicture(painting(QSize(200, 150)), white()));
-    EXPECT_EQ(dialog.findChild<QLabel*>(QStringLiteral("currentSizeLabel"))->text(), QStringLiteral("200 × 150 pixels"));
+    EXPECT_EQ(dialog.findChild<QLabel*>(QStringLiteral("currentSizeLabel"))->text(), QStringLiteral("Current Size: 200 × 150 pixels"));
     EXPECT_EQ(dialog.newSize(), QSize(200, 150));
     EXPECT_EQ(dialog.anchor(), Qt::AlignCenter);
     EXPECT_TRUE(dialog.anchorButton(4)->isChecked());
@@ -146,7 +147,7 @@ TEST_F(CanvasSizeDialogs, CanvasSizeLinkKeepsProportion) {
 // Percent is of the current size, starting at 100, and New Size says what it comes to in pixels.
 TEST_F(CanvasSizeDialogs, CanvasSizeTakesPercent) {
     CanvasSizeDialog dialog(QSize(200, 150), canvasPicture(painting(QSize(200, 150)), white()));
-    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("200 × 150 pixels"));
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("New Size: 200 × 150 pixels"));
     dialog.unitCombo()->setCurrentIndex(1);
     EXPECT_EQ(dialog.widthEdit()->text(), QStringLiteral("100"));
     EXPECT_EQ(dialog.heightEdit()->text(), QStringLiteral("100"));
@@ -154,7 +155,7 @@ TEST_F(CanvasSizeDialogs, CanvasSizeTakesPercent) {
     const QImage before = shown(dialog.preview());
     type(dialog.widthEdit(), QStringLiteral("150"));
     EXPECT_EQ(dialog.newSize(), QSize(300, 150));
-    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("300 × 150 pixels"));
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("New Size: 300 × 150 pixels"));
     const QImage wider = shown(dialog.preview());
     EXPECT_NE(wider, before);
     dialog.anchorButton(3)->click();
@@ -181,7 +182,7 @@ TEST_F(CanvasSizeDialogs, CanvasSizeLimitsPercent) {
     type(dialog.widthEdit(), QStringLiteral("10000"));
     EXPECT_FALSE(dialog.okButton()->isEnabled()) << "20,000 pixels wide";
     EXPECT_EQ(dialog.tip()->text(), kPastLimit) << "and says why";
-    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("20000 × 150 pixels")) << "still the size typed";
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("New Size: 20000 × 150 pixels")) << "still the size typed";
     EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("canvas-size-dialog-limit")));
     type(dialog.widthEdit(), QString());
     EXPECT_FALSE(dialog.okButton()->isEnabled());
@@ -222,11 +223,11 @@ TEST_F(CanvasSizeDialogs, ImageSizeKeepsProportion) {
     ImageSizeDialog dialog(QSize(200, 150), canvasPicture(painting(QSize(200, 150)), white()));
     EXPECT_TRUE(dialog.linkButton()->isChecked());
     EXPECT_EQ(dialog.filter(), ScaleFilter::Bicubic);
-    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("200 × 150 pixels, prints at 7.1 × 5.3 cm"));
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("New Size: 200 × 150 pixels, prints at 7.1 × 5.3 cm"));
     type(dialog.widthEdit(), QStringLiteral("400"));
     EXPECT_EQ(dialog.heightEdit()->text(), QStringLiteral("300"));
     EXPECT_EQ(dialog.newSize(), QSize(400, 300));
-    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("400 × 300 pixels, prints at 14.1 × 10.6 cm"));
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("New Size: 400 × 300 pixels, prints at 14.1 × 10.6 cm"));
     ASSERT_EQ(dialog.filterCombo()->count(), 3);
     dialog.adjustSize();
     EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("image-size-dialog")));
@@ -287,13 +288,13 @@ TEST_F(CanvasSizeDialogs, ImageSizeSetsTheResolution) {
               QStringLiteral("Current Size: 2000 × 1500 pixels, 350 pixels/inch"));
     EXPECT_EQ(dialog.resolutionEdit()->text(), QStringLiteral("350"));
     EXPECT_TRUE(dialog.resampleCheck()->isChecked());
-    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("2000 × 1500 pixels, prints at 14.5 × 10.9 cm"));
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("New Size: 2000 × 1500 pixels, prints at 14.5 × 10.9 cm"));
     dialog.adjustSize();
     EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("image-size-dialog-opened")));
     type(dialog.resolutionEdit(), QStringLiteral("175.25"));
     EXPECT_EQ(dialog.resolution(), 175.25) << "as typed";
     EXPECT_EQ(dialog.newSize(), QSize(2000, 1500)) << "the pixels don't follow it";
-    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("2000 × 1500 pixels, prints at 29.0 × 21.7 cm"));
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("New Size: 2000 × 1500 pixels, prints at 29.0 × 21.7 cm"));
 }
 
 // The field rounds what it shows, so an untouched one must not become the resolution.
@@ -320,7 +321,7 @@ TEST_F(CanvasSizeDialogs, WithoutResamplingSizeStays) {
     EXPECT_EQ(dialog.tip()->text(), QString());
     EXPECT_EQ(shown(dialog.preview()), before);
     type(dialog.resolutionEdit(), QStringLiteral("300"));
-    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("2000 × 1500 pixels, prints at 16.9 × 12.7 cm"));
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("New Size: 2000 × 1500 pixels, prints at 16.9 × 12.7 cm"));
     dialog.resampleCheck()->setChecked(true);
     for (const QWidget* w : sizing)
         EXPECT_TRUE(w->isEnabled()) << w->objectName().toStdString();
@@ -351,7 +352,8 @@ TEST_F(CanvasSizeDialogs, ImageSizeNeedsAResolution) {
     type(dialog.widthEdit(), QString());
     EXPECT_EQ(dialog.pixelsLabel()->text(), ask);
     type(dialog.widthEdit(), QString::number(kMaxCanvasSide + 1));
-    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("16385 × 12289 pixels, prints at 578.0 × 433.5 cm")) << "still the size typed";
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("New Size: 16385 × 12289 pixels, prints at 578.0 × 433.5 cm"))
+        << "still the size typed";
     EXPECT_EQ(dialog.tip()->text(), kPastLimit);
     dialog.adjustSize();
     EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("image-size-dialog-limit")));
@@ -455,8 +457,8 @@ TEST_F(CanvasSizeDialogs, ReadoutsShowWhole) {
             type(e, QString::fromLatin1(h));
         const QString size = QStringLiteral("%1 × %2").arg(QLatin1String(w), QLatin1String(h));
         const bool possible = canvas.okButton()->isEnabled();
-        fits(canvas.pixelsLabel(), size + QStringLiteral(" pixels"));
-        fits(image.pixelsLabel(), possible ? image.pixelsLabel()->text() : size + QStringLiteral(" pixels"));
+        fits(canvas.pixelsLabel(), QStringLiteral("New Size: ") + size + QStringLiteral(" pixels"));
+        fits(image.pixelsLabel(), possible ? image.pixelsLabel()->text() : QStringLiteral("New Size: ") + size + QStringLiteral(" pixels"));
         fits(fresh.findChild<QLabel*>(QStringLiteral("pixelsLabel")), size);
         if (possible)
             fits(metrics, metrics->text());
@@ -481,7 +483,6 @@ TEST_F(CanvasSizeDialogs, PreviewsShowBothSizes) {
     open(canvas);
     EXPECT_EQ(canvas.preview()->height(), test::px(160));
     EXPECT_EQ(onScreen(canvas.preview()).right(), onScreen(canvas.linkButton()).right()) << "as wide as the rows";
-    EXPECT_LT(canvas.preview()->y(), canvas.findChild<QLabel*>(QStringLiteral("currentSizeLabel"))->y());
     const QRect box = canvas.preview()->geometry();
     const auto canvasAt = [&](const char* w, const char* h, const char* name) {
         type(canvas.widthEdit(), QString::fromLatin1(w));
@@ -529,11 +530,13 @@ TEST_F(CanvasSizeDialogs, PreviewsShowBothSizes) {
     EXPECT_NE(at(half, 0.4, 0.5), Theme::color(Theme::Token::Window));
 }
 
-// Tab goes down the rows as they are shown, from the width, where the dialog opens.
+// Tab goes down the rows as they are shown, from the width, where the dialog opens with its text selected.
 void expectTabsDown(QDialog& dialog, const QList<QWidget*>& rows) {
     open(dialog);
     const QWidget* at = dialog.focusWidget();
     ASSERT_EQ(at, rows.first());
+    const auto* width = qobject_cast<const QLineEdit*>(at);
+    EXPECT_EQ(width->selectedText(), width->text());
     for (QWidget* next : rows.sliced(1)) {
         do
             at = at->nextInFocusChain();
@@ -545,7 +548,6 @@ void expectTabsDown(QDialog& dialog, const QList<QWidget*>& rows) {
 
 TEST_F(CanvasSizeDialogs, ImageSizeTabsDownItsRows) {
     ImageSizeDialog dialog(QSize(200, 150));
-    EXPECT_EQ(dialog.widthEdit()->selectedText(), dialog.widthEdit()->text());
     expectTabsDown(dialog, {dialog.widthEdit(), dialog.heightEdit(), dialog.linkButton(), dialog.unitCombo(), dialog.resolutionEdit(),
                             dialog.resampleCheck(), dialog.filterCombo(), dialog.okButton()});
 }
@@ -568,7 +570,7 @@ TEST_F(CanvasSizeDialogs, RowsStandInOrder) {
     CanvasSizeDialog canvas(QSize(2000, 1500));
     open(canvas);
     const auto* current = canvas.findChild<QLabel*>(QStringLiteral("currentSizeLabel"));
-    expectDown(canvas, {canvas.preview(), current, canvas.pixelsLabel(), canvas.widthEdit(), canvas.heightEdit(), canvas.unitCombo(),
+    expectDown(canvas, {current, canvas.preview(), canvas.pixelsLabel(), canvas.widthEdit(), canvas.heightEdit(), canvas.unitCombo(),
                         canvas.anchorButton(0), canvas.okButton()});
     const QRect width = onScreen(canvas.widthEdit()), height = onScreen(canvas.heightEdit()), link = onScreen(canvas.linkButton());
     for (const QWidget* w : std::initializer_list<QWidget*>{canvas.heightEdit(), canvas.unitCombo()}) {
@@ -580,8 +582,19 @@ TEST_F(CanvasSizeDialogs, RowsStandInOrder) {
 
     ImageSizeDialog image(QSize(2000, 1500), {}, 350.0);
     open(image);
-    expectDown(image, {image.findChild<QLabel*>(QStringLiteral("currentSizeLabel")), image.preview(), image.widthEdit(), image.heightEdit(),
-                       image.pixelsLabel(), image.resolutionEdit(), image.resampleCheck(), image.filterCombo(), image.okButton()});
+    const auto* imageCurrent = image.findChild<QLabel*>(QStringLiteral("currentSizeLabel"));
+    const QFrame* divider = nullptr;
+    for (const QFrame* f : image.findChildren<QFrame*>())
+        if (f->property("role") == QLatin1String("divider"))
+            divider = f;
+    ASSERT_TRUE(divider);
+    expectDown(image, {imageCurrent, image.preview(), divider, image.pixelsLabel(), image.widthEdit(), image.heightEdit(),
+                       image.resolutionEdit(), image.resampleCheck(), image.filterCombo(), image.okButton()});
+    EXPECT_EQ(divider->height(), Theme::kBorder);
+    const QRect content = image.layout()->contentsRect();
+    EXPECT_EQ(divider->geometry().left(), content.left());
+    EXPECT_EQ(divider->geometry().right(), content.right());
+    EXPECT_EQ(image.preview()->y() - imageCurrent->geometry().bottom(), canvas.preview()->y() - current->geometry().bottom());
 }
 
 // Fonts draw here, unlike in the unit tests: a text layer moves with the picture and keeps its text.
