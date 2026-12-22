@@ -3592,6 +3592,47 @@ TEST(LayerPanel, PenDropDeletesOnlyItsLayer) {
         }
 }
 
+// The mouse release made from the pen's may never reach the list (a message opened, the window lost the pen): the next tap is still a tap,
+// after a drop on Delete and after Escape.
+TEST(LayerPanel, PenTapsAfterALostRelease) {
+    constexpr int kNeverSent = 1000;  // events behind: more than a drag has
+    for (const bool escaped : {false, true}) {
+        SCOPED_TRACE(escaped ? "after Escape" : "after a drop");
+        ButtonDrag d;
+        Sample& s = d.s;
+        d.choose({s.top});
+        WindowPen pen{d.list.view};
+        const QPoint from = d.list.onRow(s.top), bin = d.on("deleteButton");
+        pen.send(QEvent::TabletPress, from);
+        for (int i = 1; i <= pen.steps; ++i)
+            pen.send(QEvent::TabletMove, from + (bin - from) * i / pen.steps);
+        if (escaped) {
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QCoreApplication::sendEvent(d.list.view, &escape);
+        }
+        pen.lag = kNeverSent;
+        pen.send(QEvent::TabletRelease, bin);
+        pen.waiting.clear();
+        pen.lag = WindowPen::kQtMakesMouse;
+        QCoreApplication::processEvents();
+        ASSERT_EQ(s.steps(), escaped ? 0 : 1);
+
+        // The row not current now: a drop on Delete makes the folder's the current one.
+        ASSERT_NE(s.doc.currentLayerId(), s.bottom);
+        const QPoint tap = d.list.onRow(s.bottom);
+        pen.send(QEvent::TabletPress, tap);
+        pen.send(QEvent::TabletRelease, tap);
+        QCoreApplication::processEvents();
+        EXPECT_EQ(s.doc.currentLayerId(), s.bottom);
+        EXPECT_EQ(d.panel.selectedLayers(), Ids{s.bottom});
+
+        // And the next drag a drag.
+        const int before = s.steps();
+        pen.drag(d.list.onRow(s.bottom), d.on("newLayerButton"));
+        EXPECT_EQ(s.steps(), before + 1);
+    }
+}
+
 // "When theres more than 2 nested layers, no horizontal scrollbar at the bottom of the layer panel": the list shows its sideways scroll
 // bar at its bottom while it has a sideways range, more than two folders deep, and none otherwise. Shift and the wheel still scroll it.
 TEST(LayerPanel, SidewaysBarOnlyWhenDeep) {

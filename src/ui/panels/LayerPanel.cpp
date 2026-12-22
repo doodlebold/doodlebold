@@ -861,6 +861,8 @@ private:
             m_penKeys = event->modifiers();
             m_penPressed = pos;
             m_penRow = indexAt(pos);
+            // The mouse release that ends the last press may never have come (a message opened over the list): this press is its own.
+            m_penMoved = m_pressTaken = false;
             return false;
         }
         if (event->type() == QEvent::TabletRelease) {
