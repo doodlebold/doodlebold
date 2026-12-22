@@ -23,7 +23,9 @@ public:
     CompositePill(Document* doc, QWidget* parent);
 
     bool isWanted() const { return m_shown.composite != 0; }
-    QString text() const;  // all it says but its button
+    // The most it may be wide. With less than it needs the numbers go first, then the name is cut; the button always stays.
+    void setRoom(int width);
+    QString text() const;  // what it says before its button, as it shows
     QAbstractButton* button() const;
 
 signals:
@@ -52,16 +54,18 @@ private:
     static Shown shownIn(const Document& doc);
     void sync();
     void fit();
-    QString title() const;
+    QString title(const QString& name) const;
     QString place(const QString& beat, const QString& repeat) const;
 
     QPointer<Document> m_doc;
     Shown m_shown;
     CompositePillButton* m_button;
+    int m_room = QWIDGETSIZE_MAX;
+    QString m_cutTitle;  // the name as it fits, "Editing " before it inside a composite
     QPixmap m_pencil;
     QRect m_mark;   // the pencil's or the dot's,
     QRect m_title;  // the name's,
-    QRect m_place;  // and the numbers' places
+    QRect m_place;  // and the numbers' places; empty without them
 };
 
 }

@@ -2,6 +2,7 @@
 
 #include "ui/Theme.h"
 
+#include <QColor>
 #include <QProxyStyle>
 
 namespace doodlebold {
@@ -25,6 +26,17 @@ public:
     // A canvas window's dynamic property: how far from the header's right edge something of the window's own (the REC
     // mark) reaches. The title is centred and keeps this clear on both sides.
     static constexpr const char* kHeaderInsetProperty = "doodleboldHeaderInset";
+
+    // Another one: the part of the title that is an open composite's name, written in its colour after a quiet "›".
+    struct TitleMark {
+        int separator = 0;  // where the "›" is,
+        int start = 0;      // the name begins,
+        int length = 0;     // and how long it is
+        QColor colour;
+
+        bool operator==(const TitleMark&) const = default;
+    };
+    static constexpr const char* kTitleMarkProperty = "doodleboldTitleMark";
 
     using QProxyStyle::QProxyStyle;
 

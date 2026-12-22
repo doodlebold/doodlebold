@@ -100,6 +100,7 @@ public:
     bool snapHeldStroke();
     QuickShapeTool* shapeTool() const { return m_shapeTool.get(); }
     QuickShapePill* shapePill() const { return m_shapePill; }
+    bool shapePillShown() const;
     void acceptShape();
     void cancelShape();  // back to the stroke as drawn
     void nudgeLayer(const QPoint& offset);
@@ -179,6 +180,7 @@ signals:
     void strokePainted(const QColor& colour);
     void message(const QString& text);
     void transformChanged();
+    void shapePillShownChanged();
 
 protected:
     void initializeGL() override;

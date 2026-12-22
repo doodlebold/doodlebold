@@ -9,6 +9,7 @@
 #include "ui/BulkChangeDialog.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
+#include "ui/DoodleboldStyle.h"
 #include "ui/MainWindow.h"
 #include "ui/PanelCard.h"
 #include "ui/Toast.h"
@@ -36,6 +37,7 @@
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QSet>
+#include <QMdiSubWindow>
 #include <QTabletEvent>
 #include <QTimer>
 #include <QToolButton>
@@ -114,6 +116,14 @@ private:
 // The colour a widget shows at `pos`.
 QColor at(QWidget* w, const QPoint& pos) {
     return w->grab(QRect(pos, QSize(1, 1))).toImage().pixelColor(0, 0);
+}
+
+bool shows(const QImage& picture, const QColor& colour) {
+    for (int y = 0; y < picture.height(); ++y)
+        for (int x = 0; x < picture.width(); ++x)
+            if (picture.pixelColor(x, y).rgb() == colour.rgb())
+                return true;
+    return false;
 }
 
 // WCAG's contrast of two colours.
@@ -237,6 +247,18 @@ protected:
     void pressOn(QWidget* w) {
         click(w, w->rect().center());
         settle();
+    }
+    // A wobbly circle in the canvas's middle, without the pen-up; returns where it ends.
+    QPointF drawCircle(CanvasView* canvas) {
+        constexpr int kSteps = 90;
+        const double radius = std::min(canvas->width(), canvas->height()) / 4.0;
+        QPointF at;
+        for (int i = 0; i <= kSteps; ++i) {
+            const double t = double(i) / kSteps, a = t * 2.0 * M_PI - M_PI / 2.0, out = radius * (1.0 + 0.008 * std::sin(t * 23.0));
+            at = QPointF(canvas->rect().center()) + QPointF(out * std::cos(a), out * std::sin(a));
+            mouse(canvas, i == 0 ? QEvent::MouseButtonPress : QEvent::MouseMove, at.toPoint());
+        }
+        return at;
     }
     // A short stroke from `from` in `area`, sent to the widget there, as Qt does.
     void stroke(QWidget* area, const QPoint& from, bool pen) {
@@ -1193,10 +1215,11 @@ TEST_F(CompositesUiTest, TheTimelineTakesItsColour) {
     auto* tag = window->findChild<QLabel*>(QStringLiteral("timelineCompositeName"));
     EXPECT_EQ(at(tag, QPoint(Theme::kSpace2 / 2, tag->height() / 2)), colour);
     int i = 0;
-    for (const PanelCard* c : window->findChildren<PanelCard*>())
+    for (const PanelCard* c : window->findChildren<PanelCard*>()) {
         if (c != card)
             EXPECT_EQ(others[static_cast<std::size_t>(i++)],
                       const_cast<PanelCard*>(c)->grab(QRect(0, 0, c->width(), Theme::kSpace2)).toImage());
+    }
 
     ASSERT_TRUE(doc->closeComposite());
     settle();
@@ -1211,6 +1234,161 @@ TEST_F(CompositesUiTest, TextReadsOnEveryColour) {
     for (int label = 1; label <= AnimationTrack::kLabels; ++label)
         EXPECT_GE(contrast(composite_ink::colour(), track_labels::colour(label)), kLeastContrast) << label;
     EXPECT_GE(contrast(Theme::color(Theme::Token::TextMuted), Theme::color(Theme::Token::Base)), kLeastContrast);
+    // Its name in the canvas's title, on the title bar.
+    for (int label = 1; label <= AnimationTrack::kLabels; ++label)
+        EXPECT_GE(contrast(composite_ink::nameColour(track_labels::colour(label)), Theme::color(Theme::Token::Surface)), kLeastContrast)
+            << label;
+}
+
+// "Untitled-1 (*) › Walk (40.7%) (…)", the name in its colour; the title is as before once it is closed.
+TEST_F(CompositesUiTest, TheTitleNamesTheComposite) {
+    const int id = composite(2, QStringLiteral("Walk"));
+    QMdiSubWindow* canvas = window->tabs()->windowAt(window->tabs()->currentIndex());
+    const auto bar = [canvas] { return canvas->grab(QRect(0, 0, canvas->width(), DoodleboldStyle::kTitleBarHeight)).toImage(); };
+    const QColor ink = composite_ink::nameColour(track_labels::colour(doc->animation().composite(id)->label));
+    const QString before = canvas->windowTitle();
+    const QImage plain = bar();
+    EXPECT_FALSE(shows(plain, ink));
+    ASSERT_TRUE(doc->openComposite(id));
+    settle();
+    const QString name = QStringLiteral("%1 (*)").arg(doc->displayName());
+    EXPECT_TRUE(canvas->windowTitle().startsWith(name + QStringLiteral(" › Walk (")));
+    EXPECT_TRUE(shows(bar(), ink));
+    ASSERT_TRUE(doc->renameComposite(id, QStringLiteral("Run")));
+    settle();
+    EXPECT_TRUE(canvas->windowTitle().startsWith(name + QStringLiteral(" › Run (")));
+    canvas->showNormal();
+    canvas->resize(canvas->minimumSize());  // cut before the name: nothing of it is left to colour
+    settle();
+    EXPECT_FALSE(bar().isNull());
+    canvas->showMaximized();
+    canvas->showNormal();
+    ASSERT_TRUE(doc->closeComposite());
+    settle();
+    EXPECT_EQ(canvas->windowTitle(), before);
+    EXPECT_FALSE(shows(bar(), ink));
+}
+
+// The titles of canvases without an open composite are drawn as ever: another canvas's meanwhile, and its own once it is closed.
+TEST_F(CompositesUiTest, OtherTitlesStayAsTheyWere) {
+    const int id = composite(2, QStringLiteral("Walk"));
+    window->newDocument();
+    settle();
+    const auto bar = [this](int index) {
+        QMdiSubWindow* canvas = window->tabs()->windowAt(index);
+        return canvas->grab(QRect(0, 0, canvas->width(), DoodleboldStyle::kTitleBarHeight)).toImage();
+    };
+    const QImage own = bar(0), other = bar(1);
+    ASSERT_TRUE(doc->openComposite(id));
+    settle();
+    EXPECT_NE(bar(0), own);
+    EXPECT_EQ(bar(1), other);
+    ASSERT_TRUE(doc->closeComposite());
+    settle();
+    EXPECT_EQ(bar(0), own);
+}
+
+// "Open now" is on the open composite's row alone, at the right of its name, which ends before it.
+TEST_F(CompositesUiTest, TheOpenOneIsMarkedInThePopup) {
+    const QString longName = QStringLiteral("A waiting pose with the red cape blowing in the wind");
+    const int id = composite(2, longName);
+    more(id, {QStringLiteral("Blink")});
+    const QFontMetrics metrics(Theme::font(Theme::TextRole::Caption));
+    const int wide = metrics.horizontalAdvance(QStringLiteral("Open now")) + 2 * Theme::kSpace2;
+    // The tag's left padding, and the gap before it, on the name's line.
+    const auto colours = [&](const QString& name) {
+        QWidget* v = list()->viewport();
+        const std::vector<int> ids = list()->shown();
+        const QRect r = list()->rowRect(static_cast<int>(std::ranges::find(ids, called(name)) - ids.begin()));
+        const int left = r.right() + 1 - Theme::kSpace2 - wide;
+        const int y = r.top() + Theme::kSpace1 + Theme::compact::kControlSm / 2;
+        const QImage gap = v->grab(QRect(left - Theme::kSpace2, r.top() + Theme::kSpace1, Theme::kSpace2 - 1, test::px(14))).toImage();
+        bool plain = true;
+        for (int gy = 0; gy < gap.height(); ++gy)
+            for (int gx = 0; gx < gap.width(); ++gx)
+                plain = plain && gap.pixelColor(gx, gy) == gap.pixelColor(0, 0);
+        return std::pair{at(v, QPoint(left + Theme::kSpace2 / 2, y)), plain};
+    };
+    const QColor colour = track_labels::colour(doc->animation().composite(id)->label);
+    popup();
+    EXPECT_NE(colours(longName).first, colour);
+    ASSERT_TRUE(doc->openComposite(id));
+    settle();
+    EXPECT_EQ(colours(longName).first, colour);
+    EXPECT_TRUE(colours(longName).second) << "the name is cut before the tag";
+    EXPECT_NE(colours(QStringLiteral("Blink")).first, track_labels::colour(doc->animation().composite(called("Blink"))->label));
+    EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("composites_open_now")));
+    ASSERT_TRUE(doc->closeComposite());
+    settle();
+    EXPECT_NE(colours(longName).first, colour);
+}
+
+// While a quick shape is adjusted its own pill has the place; kept or cancelled, the composite's is back.
+TEST_F(CompositesUiTest, AQuickShapeHidesThePill) {
+    const int id = composite(2, QStringLiteral("Walk"));
+    ASSERT_TRUE(doc->openComposite(id));
+    settle();
+    CanvasView* canvas = window->tabs()->currentCanvas();
+    for (const bool keep : {true, false}) {
+        ASSERT_TRUE(pill()->isVisible());
+        const QPointF end = drawCircle(canvas);
+        ASSERT_TRUE(canvas->snapHeldStroke());
+        mouse(canvas, QEvent::MouseButtonRelease, end.toPoint());
+        ASSERT_TRUE(canvas->shapePillShown());
+        EXPECT_FALSE(pill()->isVisible());
+        if (keep)
+            canvas->acceptShape();
+        else
+            canvas->cancelShape();
+        EXPECT_TRUE(pill()->isVisible());
+    }
+}
+
+// The name takes at most its share. With less room than the rest needs, the numbers go, then the name is cut, then it goes too;
+// the button is always there, on the smallest canvas window as well.
+TEST_F(CompositesUiTest, ThePillFitsANarrowCanvas) {
+    const QString longName = QStringLiteral("A waiting pose with the red cape blowing in the wind");
+    const int id = composite(3, longName);
+    ASSERT_TRUE(doc->goToBeat(1));
+    const QFontMetrics strong(Theme::font(Theme::TextRole::BodyStrong));
+    const QString cut = strong.elidedText(longName, Qt::ElideRight, composite_ink::kNameWidth);
+    EXPECT_EQ(pill()->text(), cut + QStringLiteral(" · Frame 2 of 3 · Repeat 1 of 1"));
+    for (const bool editing : {false, true}) {
+        if (editing)
+            ASSERT_TRUE(doc->openComposite(id));
+        settle();
+        CompositePill* p = pill();
+        const QString named = editing ? QStringLiteral("Editing ") + cut : cut;
+        p->setRoom(QWIDGETSIZE_MAX);
+        const int full = p->width();
+        QStringList said{p->text()};
+        for (int room = full; room >= p->button()->width() + test::px(40); --room) {
+            p->setRoom(room);
+            ASSERT_LE(p->width(), room);
+            ASSERT_TRUE(p->rect().contains(p->button()->geometry()));
+            if (p->text() != said.last())
+                said << p->text();
+        }
+        ASSERT_GT(said.size(), 3);
+        EXPECT_TRUE(said[0].startsWith(named + QStringLiteral(" · Frame ")));
+        EXPECT_EQ(said[1], named) << "the numbers go first, all of them";
+        EXPECT_TRUE(said[2].startsWith(editing ? QStringLiteral("Editing A") : QStringLiteral("A")));
+        EXPECT_TRUE(said[2].endsWith(QChar(0x2026)));
+        EXPECT_LT(said[2].size(), said[1].size());
+        EXPECT_EQ(said.last(), QString());
+        p->setRoom(QWIDGETSIZE_MAX);
+    }
+    QMdiSubWindow* canvas = window->tabs()->windowAt(window->tabs()->currentIndex());
+    canvas->showNormal();
+    canvas->resize(canvas->minimumSize());
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("composites_pill_smallest")));
+    EXPECT_TRUE(window->tabs()->currentCanvas()->geometry().contains(pill()->geometry()));
+    EXPECT_TRUE(pill()->isVisible());
+    canvas->resize(test::px(420), test::px(300));
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("composites_pill_narrow")));
+    EXPECT_TRUE(window->tabs()->currentCanvas()->geometry().contains(pill()->geometry()));
 }
 
 TEST_F(CompositesUiTest, Screenshots) {

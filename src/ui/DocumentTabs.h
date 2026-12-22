@@ -139,6 +139,7 @@ private:
     void placeReplay(const Entry& entry);
     void addCompositePill(Entry& entry, Document* doc);
     void placeCompositePill(const Entry& entry);
+    void refreshTitle(const Entry& entry);
     void announceCurrent();
     void refresh(CanvasView* view);
     void refreshIcons();

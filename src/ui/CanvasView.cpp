@@ -1199,6 +1199,10 @@ void CanvasView::repaintShape() {
     update();
 }
 
+bool CanvasView::shapePillShown() const {
+    return m_shapePill && !m_shapePill->isHidden();
+}
+
 void CanvasView::syncShapePill() {
     if (!m_shapeTool)
         return;
@@ -1224,8 +1228,11 @@ void CanvasView::syncShapePill() {
     }
     m_shapePill->setShape(edit.shape().kind, edit.cornerCount());
     placeShapePill();
+    const bool shown = shapePillShown();
     m_shapePill->show();
     m_shapePill->raise();
+    if (!shown)
+        emit shapePillShownChanged();
 }
 
 void CanvasView::placeShapePill() {
@@ -1264,12 +1271,15 @@ void CanvasView::cancelShape() {
 
 void CanvasView::endShape() {
     m_shapeTool.reset();
+    const bool shown = shapePillShown();
     if (m_shapePill)
         m_shapePill->hide();
     m_mode = Mode::Idle;
     notePaintedColour(true);
     updateCursor();
     update();
+    if (shown)
+        emit shapePillShownChanged();
 }
 
 void CanvasView::endStroke() {

@@ -106,7 +106,6 @@ int nextOpacityKey() {
 // feedback found "alot of empty space, compact it a little more".
 constexpr Theme::Px kBarGap = Theme::compact::kControlGap;
 constexpr Theme::Px kBarGroupGap = Theme::kSpace2;
-constexpr Theme::Px kOpenNameWidth{160};  // component metric: the most of the bar an open composite's name takes; longer is cut
 // The rows of the panel (bars, video bar, lanes), px apart: the panels' row gap (7) left the "empty space".
 constexpr Theme::Px kRowGap = Theme::compact::kStackGap;
 // The switches in the menus (Onion Skin, Loop, Show Time) in place of the platform's tick, which feedback found strange
@@ -618,7 +617,7 @@ void TimelinePanel::syncTopBar() {
     if (m_openName->setColour(colour))
         emit openColourChanged(colour);
     if (open) {
-        m_openName->setText(m_openName->fontMetrics().elidedText(open->name, Qt::ElideRight, kOpenNameWidth));
+        m_openName->setText(m_openName->fontMetrics().elidedText(open->name, Qt::ElideRight, composite_ink::kNameWidth));
         m_openUses->setText(CompositeList::usesText(animation_ops::blocksOf(*a, open->id)));
     }
     if (!compact)

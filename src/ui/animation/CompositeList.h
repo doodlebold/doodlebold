@@ -78,6 +78,7 @@ private:
         int label = 0;
         QString name;
         QString about;
+        bool open = false;
     };
     enum class Drag {
         None,

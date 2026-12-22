@@ -141,8 +141,15 @@ void CompositePill::sync() {
     emit changed();
 }
 
-QString CompositePill::title() const {
-    return m_shown.editing ? tr("Editing %1").arg(m_shown.name) : m_shown.name;
+void CompositePill::setRoom(int width) {
+    if (width == m_room)
+        return;
+    m_room = width;
+    fit();
+}
+
+QString CompositePill::title(const QString& name) const {
+    return m_shown.editing ? tr("Editing %1").arg(name) : name;
 }
 
 QString CompositePill::place(const QString& beat, const QString& repeat) const {
@@ -151,7 +158,9 @@ QString CompositePill::place(const QString& beat, const QString& repeat) const {
 }
 
 QString CompositePill::text() const {
-    return QStringLiteral("%1 · %2").arg(title(), place(QString::number(m_shown.beat + 1), QString::number(m_shown.repeat + 1)));
+    if (m_place.isEmpty())
+        return m_cutTitle;
+    return QStringLiteral("%1 · %2").arg(m_cutTitle, place(QString::number(m_shown.beat + 1), QString::number(m_shown.repeat + 1)));
 }
 
 // Each part's place, from the left, and the pill's size round them.
@@ -160,13 +169,33 @@ void CompositePill::fit() {
     m_button->setOnColour(m_shown.editing);
     m_button->setText(m_shown.editing ? tr("Back to Timeline") : tr("Open"));
     m_button->setToolTip(m_button->text());
+    const QSize button = m_button->sizeHint();
     const int mark = m_shown.editing ? Theme::kIconMd : kDot;
-    m_mark = QRect(kLead, (kHeight - mark) / 2, mark, mark);
-    m_title = QRect(m_mark.right() + 1 + kGap, 0, strong.horizontalAdvance(title()), kHeight);
-    const QString widest = place(widestNumber(m_shown.beats, body), widestNumber(m_shown.repeats, body));
-    m_place = QRect(m_title.right() + 1 + kGap, 0, body.horizontalAdvance(widest), kHeight);
     const int inset = (kHeight - kButtonHeight) / 2;
-    m_button->setGeometry(QRect(QPoint(m_place.right() + 1 + kGap, inset), m_button->sizeHint()));
+    const int titleRoom = m_room - (kLead + mark + 2 * kGap + button.width() + inset);
+    const QString widest = place(widestNumber(m_shown.beats, body), widestNumber(m_shown.repeats, body));
+    int numbers = body.horizontalAdvance(widest);
+
+    m_cutTitle = title(strong.elidedText(m_shown.name, Qt::ElideRight, composite_ink::kNameWidth));
+    if (strong.horizontalAdvance(m_cutTitle) + kGap + numbers > titleRoom)
+        numbers = 0;
+    if (strong.horizontalAdvance(m_cutTitle) > titleRoom) {
+        const int nameRoom = titleRoom - strong.horizontalAdvance(title(QString()));
+        const QString name = strong.elidedText(m_shown.name, Qt::ElideRight, std::max(0, nameRoom));
+        m_cutTitle = name.isEmpty() || strong.horizontalAdvance(name) > nameRoom ? QString() : title(name);
+    }
+
+    int x = kLead;
+    const auto next = [&x](int width, int height) {
+        const QRect at(x, (kHeight - height) / 2, width, height);
+        if (width > 0)
+            x += width + kGap;
+        return at;
+    };
+    m_mark = next(mark, mark);
+    m_title = next(strong.horizontalAdvance(m_cutTitle), kHeight);
+    m_place = next(numbers, kHeight);
+    m_button->setGeometry(next(button.width(), button.height()));
     resize(m_button->geometry().right() + 1 + inset, kHeight);
     update();
 }
@@ -188,7 +217,9 @@ void CompositePill::paintEvent(QPaintEvent*) {
     }
     p.setFont(Theme::font(Theme::TextRole::BodyStrong));
     p.setPen(m_shown.editing ? composite_ink::colour() : Theme::color(Token::Text));
-    p.drawText(m_title, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, title());
+    p.drawText(m_title, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, m_cutTitle);
+    if (m_place.isEmpty())
+        return;
     p.setFont(Theme::font(Theme::TextRole::Body));
     p.setPen(m_shown.editing ? composite_ink::colour() : Theme::color(Token::TextMuted));
     p.drawText(m_place, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,

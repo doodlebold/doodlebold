@@ -9,8 +9,10 @@
 #include "ui/Theme.h"
 #include "ui/ViewSelector.h"
 #include "ui/PanelCard.h"
+#include "ui/animation/CompositeInk.h"
 #include "ui/animation/CompositePill.h"
 #include "ui/animation/TimelineTitleButtons.h"
+#include "ui/animation/TrackLabels.h"
 #include "ui/panels/RowHandle.h"
 
 #include <QCloseEvent>
@@ -33,6 +35,13 @@
 namespace doodlebold {
 
 namespace {
+
+const QString kModifiedMark = QStringLiteral(" (*)");
+const QString kTitleSeparator = QStringLiteral(" › ");  // between the canvas's name and its open composite's
+
+CompositeHandle openCompositeOf(const Document& doc) {
+    return doc.animation().composite(doc.animation().openComposite());
+}
 
 int titleButtonsWidth() {
     return DoodleboldStyle::kButtonGap + 3 * (DoodleboldStyle::kButtonSize + DoodleboldStyle::kButtonGap);
@@ -329,7 +338,12 @@ void DocumentTabs::addCompositePill(Entry& entry, Document* doc) {
         if (const int at = indexOfWindow(window); at >= 0)
             placeCompositePill(m_entries[static_cast<std::size_t>(at)]);
     };
-    connect(pill, &CompositePill::changed, this, place);
+    connect(pill, &CompositePill::changed, this, [this, window, place] {
+        place();
+        if (const int at = indexOfWindow(window); at >= 0)
+            refreshTitle(m_entries[static_cast<std::size_t>(at)]);
+    });
+    connect(entry.view, &CanvasView::shapePillShownChanged, pill, place);
     connect(window, &QMdiSubWindow::windowStateChanged, pill, [place](Qt::WindowStates, Qt::WindowStates) { place(); });
     // The timeline is the current canvas's: a press on another canvas's pill makes that one current first.
     connect(pill, &CompositePill::openRequested, this, [this, window](int composite, int beat) {
@@ -343,13 +357,15 @@ void DocumentTabs::addCompositePill(Entry& entry, Document* doc) {
     place();
 }
 
-// In the middle of the canvas's top edge; a timelapse's replay covers the canvas, and has a bar of its own.
+// In the middle of the canvas's top edge. Not while something else is there: a timelapse's replay covers the canvas and has a bar of
+// its own, and a quick shape being adjusted has its pill in the same place.
 void DocumentTabs::placeCompositePill(const Entry& entry) {
     CompositePill* pill = entry.composite;
     if (!pill)
         return;
-    pill->setVisible(pill->isWanted() && !entry.replay && !entry.window->isMinimized());
+    pill->setVisible(pill->isWanted() && !entry.replay && !entry.view->shapePillShown() && !entry.window->isMinimized());
     const QRect canvas = entry.view->geometry();
+    pill->setRoom(canvas.width() - 2 * Theme::kSpace2);
     pill->move(canvas.left() + (canvas.width() - pill->width()) / 2, canvas.top() + Theme::kSpace2);
     pill->raise();
 }
@@ -619,12 +635,14 @@ QString DocumentTabs::titleTextOf(const Document* doc) {
     return doc->titleText();
 }
 
-// "NewCanvas1 (5.34%) (16000 × 16000 px / 350 dpi)": the name, " (*)" while it has unsaved changes, the zoom, and the canvas's size and
-// resolution.
+// "NewCanvas1 (5.34%) (16000 × 16000 px / 350 dpi)": the name, " (*)" while it has unsaved changes, " › Walk" inside the composite
+// Walk, the zoom, and the canvas's size and resolution.
 QString DocumentTabs::windowTitleFor(const Document* doc, double zoom) {
     QString name = nameOf(doc);
     if (isModified(doc))
-        name += QStringLiteral(" (*)");
+        name += kModifiedMark;
+    if (const CompositeHandle open = openCompositeOf(*doc))
+        name += kTitleSeparator + open->name;
     return QStringLiteral("%1 (%2) (%3 × %4 px / %5 dpi)")
         .arg(name, view_text::zoomText(zoom), QString::number(doc->size().width()), QString::number(doc->size().height()),
              QString::number(doc->resolution()));
@@ -697,13 +715,34 @@ bool DocumentTabs::eventFilter(QObject* watched, QEvent* event) {
     return QWidget::eventFilter(watched, event);
 }
 
+void DocumentTabs::refreshTitle(const Entry& entry) {
+    const Document* doc = entry.view->document();
+    if (!doc)
+        return;
+    QVariant mark;
+    if (const CompositeHandle open = openCompositeOf(*doc)) {
+        const int name = static_cast<int>(nameOf(doc).size() + (isModified(doc) ? kModifiedMark.size() : 0));
+        mark = QVariant::fromValue(DoodleboldStyle::TitleMark{
+            .separator = name + static_cast<int>(kTitleSeparator.indexOf(u'›')),
+            .start = name + static_cast<int>(kTitleSeparator.size()),
+            .length = static_cast<int>(open->name.size()),
+            .colour = composite_ink::nameColour(track_labels::colour(open->label)),
+        });
+    }
+    if (entry.window->property(DoodleboldStyle::kTitleMarkProperty) != mark) {
+        entry.window->setProperty(DoodleboldStyle::kTitleMarkProperty, mark);
+        // The title bar alone: a new label colour changes nothing of the text, which would have it drawn again.
+        entry.window->update(0, 0, entry.window->width(), DoodleboldStyle::kTitleBarHeight);
+    }
+    entry.window->setWindowTitle(windowTitleFor(doc, entry.view->zoom()));
+}
+
 void DocumentTabs::refresh(CanvasView* view) {
     const int index = indexOf(view);
     Document* doc = view->document();
     if (index < 0 || !doc)
         return;
-    QMdiSubWindow* window = m_entries[static_cast<std::size_t>(index)].window;
-    window->setWindowTitle(windowTitleFor(doc, view->zoom()));
+    refreshTitle(m_entries[static_cast<std::size_t>(index)]);
     ViewSelector::Item item = m_selector->item(index);
     item.name = nameOf(doc);
     item.zoom = view_text::zoomText(view->zoom());
