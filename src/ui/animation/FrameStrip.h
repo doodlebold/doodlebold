@@ -378,8 +378,8 @@ private:
     std::set<int> m_wantedSet;         // their frame ids
     QTimer m_thumbTimer;
     QTimer m_spinTimer;
-    QPixmap m_pencil;  // the pencil chip's icon at the screen's pixel ratio (refreshIcons)
-    QPixmap m_loop;    // a block's, before its name
+    QPixmap m_pencil;         // the pencil chip's icon at the screen's pixel ratio (refreshIcons)
+    QPixmap m_compositeIcon;  // a block's, before its name
     CompositeThumbnails m_compositeThumbs{kCellHeight * 2, this};
     // A frame's thumbnail is made on a thread of its own, one at a time; one made for a document no longer shown is let go.
     std::thread m_thumbWorker;

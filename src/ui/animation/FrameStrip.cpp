@@ -1541,10 +1541,10 @@ void FrameStrip::paintBlock(QPainter& p, const QRect& r, const AnimationFrame& f
 void FrameStrip::paintBlockName(QPainter& p, const QRect& strip, const Composite& composite) {
     p.fillRect(strip, track_labels::colour(composite.label));
     QRect name = strip.adjusted(kBlockNameInset, 0, -kBlockNameInset, 0);
-    const QSize icon = m_loop.deviceIndependentSize().toSize();
+    const QSize icon = m_compositeIcon.deviceIndependentSize().toSize();
     if (name.width() < icon.width())
         return;
-    p.drawPixmap(QPoint(name.left(), strip.top() + (strip.height() - icon.height()) / 2), m_loop);
+    p.drawPixmap(QPoint(name.left(), strip.top() + (strip.height() - icon.height()) / 2), m_compositeIcon);
     name.setLeft(name.left() + icon.width() + Theme::kSpace1);
     const QFont font = Theme::font(Theme::TextRole::Caption);
     p.setFont(font);
@@ -1595,8 +1595,8 @@ void FrameStrip::refreshIcons() {
     if (!m_pencil.isNull() && m_pencil.devicePixelRatio() == devicePixelRatioF() && m_pencil.deviceIndependentSize().toSize() == size)
         return;
     m_pencil = QIcon(QStringLiteral(":/icons/tool-pencil.svg")).pixmap(size, devicePixelRatioF());
-    m_loop = QIcon(QStringLiteral(":/icons/composite.svg")).pixmap(size, devicePixelRatioF());
-    QPainter ink(&m_loop);  // the icons are light, and so are the name strips
+    m_compositeIcon = QIcon(QStringLiteral(":/icons/composite.svg")).pixmap(size, devicePixelRatioF());
+    QPainter ink(&m_compositeIcon);  // the icons are light, and so are the name strips
     ink.setCompositionMode(QPainter::CompositionMode_SourceIn);
     ink.fillRect(QRect(QPoint(0, 0), size), Theme::color(Token::Window));
 }
