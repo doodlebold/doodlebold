@@ -270,6 +270,22 @@ TEST_F(FrameStoreTest, ATileSharedByFramesIsPackedOnce) {
     EXPECT_EQ(a->front().pixels.tileShared(1, 1), b->front().pixels.tileShared(1, 1));
 }
 
+// Repeat …'s copies share the tiles of the frames they copy: whole or packed, a repeat takes no more pixels than the frames it
+// repeats. (Each copy has its own preview.)
+TEST_F(FrameStoreTest, RepeatsShareTheirTiles) {
+    constexpr int kTimes = 10;
+    Document doc(kCanvas, Qt::white);
+    animation(doc);
+    m_store->waitForWork();
+    const std::int64_t whole = m_store->wholeBytes();
+    const std::int64_t packed = m_store->packedBytes() + m_store->diskBytes();
+    ASSERT_TRUE(doc.repeatFrames({{0, 1}, {0, 2}, {0, 3}}, kTimes));
+    m_store->waitForWork();
+    EXPECT_EQ(doc.frameCount(), kFrames + 3 * (kTimes - 1));
+    EXPECT_EQ(m_store->wholeBytes(), whole);
+    EXPECT_EQ(m_store->packedBytes() + m_store->diskBytes(), packed);
+}
+
 TEST_F(FrameStoreTest, LeastRecentGoFirst) {
     constexpr int kHandles = 6;
     constexpr int kKept = 2;  // the budget holds two frames' tiles

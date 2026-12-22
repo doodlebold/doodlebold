@@ -376,6 +376,7 @@ TEST(ScreenFit, EveryWindowAndDialog) {
                                                      animation, QSize(2000, 1125), nullptr, estimate, VideoInto::ThisCanvas, &gif));
         checkDialog(report, QStringLiteral("Onion Skin"), std::make_unique<OnionSkinDialog>(animation.view));
         checkDialog(report, QStringLiteral("Add Multiple Frames"), std::make_unique<AddFramesDialog>());
+        checkDialog(report, QStringLiteral("Repeat Frames"), std::make_unique<RepeatFramesDialog>(16, 2));
     }
     {
         // As it opens, and with its most fields: Transform Layers, with a pattern and its hint.

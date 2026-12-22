@@ -551,6 +551,7 @@ QWidget* TimelinePanel::makeFrameMenu() {
     menu->addSeparator();
     // Shift+D is Layer › Duplicate Layer's, which duplicates the frames while the timeline was used last.
     m_duplicate = makeAction(menu, tr("Duplicate") + QStringLiteral("\tShift+D"), "timelineDuplicate");
+    m_repeat = makeAction(menu, tr("Repeat …"), "timelineRepeat");
     m_holdFrame = makeAction(menu, tr("Hold …"), "timelineHoldFrame");
     m_holdAlways = addHoldAlways(menu);
     m_holdAlways->setObjectName(QStringLiteral("timelineHoldAlways"));
@@ -558,6 +559,7 @@ QWidget* TimelinePanel::makeFrameMenu() {
     m_delete = makeAction(menu, tr("Delete"), "timelineDelete");
     connect(newFrame, &QAction::triggered, this, &TimelinePanel::newFrameRequested);
     connect(m_duplicate, &QAction::triggered, this, &TimelinePanel::duplicateRequested);
+    connect(m_repeat, &QAction::triggered, this, &TimelinePanel::repeatRequested);
     connect(m_holdFrame, &QAction::triggered, this, &TimelinePanel::askHold);
     connect(m_delete, &QAction::triggered, this, &TimelinePanel::deleteRequested);
     return b;
@@ -1186,6 +1188,7 @@ void TimelinePanel::syncButtons() {
     });
     m_delete->setEnabled(a && !emptiesATrack);
     m_duplicate->setEnabled(a != nullptr);
+    m_repeat->setEnabled(a != nullptr);
     m_holdFrame->setEnabled(a != nullptr);
     const bool always = holdAlwaysOffered();
     m_holdAlways->setEnabled(always);
