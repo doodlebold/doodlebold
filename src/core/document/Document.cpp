@@ -58,7 +58,7 @@ QImage layerThumbnails(const std::vector<LayerNode>& nodes, const QSize& canvas,
             out.fill(paper);
         }
         QPainter p(&out);
-        p.setOpacity(n.props.opacity / 100.0);
+        p.setOpacity(n.isFolder() ? 1.0 : n.props.opacity / 100.0);  // a folder's is in its flattened picture already
         p.drawImage(0, 0, layer);
     }
     if (out.isNull()) {
