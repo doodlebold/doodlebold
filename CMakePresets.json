@@ -261,7 +261,7 @@
     },
     {
       "name": "linux-ui-gl",
-      "displayName": "The 4 UI tests that need OpenGL, which skip offscreen, on X11 with software OpenGL: run under xvfb-run. Only those: on llvmpipe the playback tests miss their wall-clock beats",
+      "displayName": "The 5 UI tests that need OpenGL, which skip offscreen, on X11 with software OpenGL: run under xvfb-run. Only those: on llvmpipe the playback tests miss their wall-clock beats",
       "inherits": "gate",
       "configurePreset": "linux-ui-gl",
       "filter": {
@@ -274,7 +274,7 @@
       },
       "environment": {
         "LIBGL_ALWAYS_SOFTWARE": "1",
-        "GTEST_FILTER": "CanvasDisplay.CutCanvasMatchesOneTexture:CanvasDisplay.ReducedViewMatchesMipmaps:OptionsTest.ZoomedOutLeftToGraphics:TimelapseUiTest.PenStrokeRecordsAtAnyZoom"
+        "GTEST_FILTER": "CanvasDisplay.CutCanvasMatchesOneTexture:CanvasDisplay.ReducedViewMatchesMipmaps:OptionsTest.ZoomedOutLeftToGraphics:TimelapseUiTest.PenStrokeRecordsAtAnyZoom:CompositesUiTest.ThePillPaintsOnlyItself"
       }
     },
     {
