@@ -967,7 +967,7 @@ bool AnimationController::exportVideo() {
     if (QFileInfo(path).suffix().compare(QLatin1String("mp4"), Qt::CaseInsensitive) != 0)
         path += QStringLiteral(".mp4");
 
-    // Tiles are shared and never change: safe to read on the worker. With a composite open, the whole canvas is still what is exported.
+    // Tiles are shared and never change: safe to read on the worker. With a composite open, the whole canvas is still exported.
     const DocumentState state = wholeCanvas(*m_doc);
     const AnimationExportPlan plan = planAnimationExport(state.animation, m_doc->size());
     QTemporaryDir soundDir;

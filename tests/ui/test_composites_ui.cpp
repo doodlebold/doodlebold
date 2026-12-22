@@ -810,6 +810,7 @@ TEST_F(CompositesUiTest, Screenshots) {
     ASSERT_TRUE(doc->setFrameHold(0, 20));
     ASSERT_TRUE(doc->placeComposite(called("Rain"), -1, 0));
     ASSERT_TRUE(doc->placeComposite(called("Rain"), 0, 1));
+    strip()->setBeatWidth(test::px(24));  // the mock's: the whole block with its repeats in view
     settle();
     popup();
     waitFor([] { return false; }, 1500);  // the thumbnails
