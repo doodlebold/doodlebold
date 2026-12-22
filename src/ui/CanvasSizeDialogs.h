@@ -23,6 +23,7 @@ class QToolButton;
 namespace doodlebold {
 
 class Document;
+class PointingTip;
 
 // What the dialogs' previews show, made once when a dialog opens: never from the whole canvas on each change.
 struct CanvasPicture {
@@ -50,9 +51,12 @@ public:
     // Greyed, the fields keep what they hold.
     void setEnabled(bool on);
 
-    // Empty while a field holds no size a canvas can have.
+    // The size typed, in whole pixels, whether a canvas can have it or not; empty while a field holds none. Not a QSize: a side typed
+    // or kept in proportion may be past what an int holds.
+    QSizeF asked() const;
+    // Empty while the size typed is none a canvas can have.
     QSize newSize() const;
-    // A field holds more than a canvas's side may be, which the limit's note then says.
+    // A side of the size typed is longer than a canvas's may be.
     bool pastLimit() const;
 
     QLineEdit* widthEdit() const { return m_width; }
@@ -66,8 +70,8 @@ signals:
 
 private:
     // A field's value in pixels along the side of `along` pixels: none while the field is empty or zero.
-    std::optional<int> pixels(const QLineEdit* edit, int along) const;
-    void showSize(const QSize& size);
+    std::optional<double> pixels(const QLineEdit* edit, int along) const;
+    void showSize(const QSizeF& size);
     void keepProportion(QLineEdit* edited);
 
     QSize m_current;
@@ -98,7 +102,8 @@ public:
     // The anchor's cells, a row at a time from the top left.
     QToolButton* anchorButton(int cell) const { return m_anchors[static_cast<std::size_t>(cell)]; }
     QPushButton* okButton() const { return m_ok; }
-    QLabel* limitLabel() const { return m_limit; }
+    // Points at OK and says why it is greyed.
+    PointingTip* tip() const { return m_tip; }
     // The picture placed in the new canvas at the anchor: the room added shows the background, a dashed frame the old canvas.
     QLabel* preview() const { return m_preview; }
 
@@ -113,7 +118,7 @@ private:
     std::array<QToolButton*, 9> m_anchors{};
     int m_anchor = 4;  // the centre cell
     QPushButton* m_ok = nullptr;
-    QLabel* m_limit = nullptr;
+    PointingTip* m_tip = nullptr;
 };
 
 // Canvas › Image Size…: every layer's pixels scaled to a new width and height, in pixels or percent, with a choice of resampling,
@@ -139,7 +144,7 @@ public:
     QCheckBox* resampleCheck() const { return m_resample; }
     QLabel* pixelsLabel() const { return m_fields->newSizeLabel(); }
     QPushButton* okButton() const { return m_ok; }
-    QLabel* limitLabel() const { return m_limit; }
+    PointingTip* tip() const { return m_tip; }
     // The picture at the new proportions, and a part of it at 100 % as the resampling chosen makes it.
     QLabel* preview() const { return m_preview; }
     QLabel* sample() const { return m_sample; }
@@ -147,7 +152,7 @@ public:
 private:
     int addResolutionRows(QGridLayout* grid, int row);
     void refresh();
-    QString newSizeText(const QSize& size) const;
+    QString newSizeText() const;
 
     QSize m_current;
     CanvasPicture m_picture;
@@ -160,7 +165,7 @@ private:
     QLabel* m_sample = nullptr;
     QComboBox* m_filter = nullptr;
     QPushButton* m_ok = nullptr;
-    QLabel* m_limit = nullptr;
+    PointingTip* m_tip = nullptr;
 };
 
 }

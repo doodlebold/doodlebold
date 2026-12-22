@@ -228,6 +228,7 @@ add_library(doodlebold_ui STATIC
   ui/UiSize.cpp ui/UiSize.h
   ui/Components.cpp ui/Components.h
   ui/ButtonTips.cpp ui/ButtonTips.h
+  ui/PointingTip.cpp ui/PointingTip.h
   ui/QuickBar.cpp ui/QuickBar.h
   ui/FloatingLayerRenderer.cpp ui/FloatingLayerRenderer.h
   ui/CanvasPicture.cpp ui/CanvasPicture.h

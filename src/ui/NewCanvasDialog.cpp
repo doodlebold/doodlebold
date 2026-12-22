@@ -4,6 +4,7 @@
 
 #include "core/io/DocumentFormat.h"
 #include "ui/Components.h"
+#include "ui/PointingTip.h"
 #include "ui/Theme.h"
 
 #include <QColorDialog>
@@ -184,13 +185,7 @@ int CanvasFieldsEditor::build(QGridLayout* grid, int row, QWidget* parent) {
     grid->addWidget(m_pixels, row, 1, 1, 2);
     grid->addWidget(rightLabel(tr("Printing Metrics :"), parent), row + 1, 0);
     grid->addWidget(m_metrics, row + 1, 1, 1, 2);
-    // Shown while the size asked for was limited.
-    m_limit = new QLabel(tr("Canvases are at most %1 × %1 pixels.").arg(kMaxCanvasSide), parent);
-    m_limit->setObjectName(QStringLiteral("limitLabel"));
-    m_limit->setWordWrap(true);
-    m_limit->setVisible(false);
-    grid->addWidget(m_limit, row + 2, 1, 1, 2);
-    row += 3;
+    row += 2;
 
     connect(m_width, &QLineEdit::textEdited, this, [this] { editNumber(m_width, &NewCanvasModel::setWidth); });
     connect(m_height, &QLineEdit::textEdited, this, [this] { editNumber(m_height, &NewCanvasModel::setHeight); });
@@ -244,6 +239,10 @@ int CanvasFieldsEditor::comboIndexOf(std::optional<BackgroundMode> mode) const {
         if (m_background->itemData(i).isValid() && m_background->itemData(i).toInt() == wanted)
             return i;
     return 0;
+}
+
+QString CanvasFieldsEditor::sizeRefused() const {
+    return m_model.limited() ? canvasLimitText() : QString();
 }
 
 std::optional<CanvasBackground> CanvasFieldsEditor::backgroundChoice() const {
@@ -333,7 +332,6 @@ void CanvasFieldsEditor::refreshFields() {
 void CanvasFieldsEditor::refreshReadouts() {
     m_pixels->setText(m_model.pixelsText());
     m_metrics->setText(m_model.metricsText());
-    m_limit->setVisible(m_model.limited());
 }
 
 void CanvasFieldsEditor::refreshSwatch() {
@@ -394,12 +392,16 @@ NewCanvasDialog::NewCanvasDialog(const QString& fileName, const NewCanvasValues&
     fillPresetCombo(-1);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    m_ok = buttons->button(QDialogButtonBox::Ok);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     auto* layout = new QVBoxLayout(this);
     Theme::padDialog(layout);
     layout->addLayout(grid);
     layout->addWidget(buttons);
+    m_tip = new PointingTip(m_ok);
+    connect(m_fields, &CanvasFieldsEditor::changed, this, &NewCanvasDialog::refreshOk);
+    refreshOk();
 
     connect(m_presetCombo, &QComboBox::activated, this, [this](int i) { onPresetChosen(i); });
     connect(m_fields, &CanvasFieldsEditor::edited, this, [this] {
@@ -411,6 +413,12 @@ NewCanvasDialog::NewCanvasDialog(const QString& fileName, const NewCanvasValues&
 
     m_fields->widthEdit()->setFocus();  // opens with the Width field active and its text selected
     m_fields->widthEdit()->selectAll();
+}
+
+void NewCanvasDialog::refreshOk() {
+    const QString whyNot = m_fields->sizeRefused();
+    m_ok->setEnabled(whyNot.isEmpty());
+    m_tip->setText(whyNot);
 }
 
 // About where a new canvas starts to take a noticeable while: 4000 px a side is 222 ms from OK to its first picture, 8000 is 570.
@@ -551,13 +559,21 @@ PresetEditDialog::PresetEditDialog(const CanvasPreset& initial, QWidget* parent)
     m_ok = buttons->button(QDialogButtonBox::Ok);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(m_name, &QLineEdit::textChanged, this, [this](const QString& t) { m_ok->setEnabled(!t.trimmed().isEmpty()); });
-    m_ok->setEnabled(!initial.name.trimmed().isEmpty());
     auto* layout = new QVBoxLayout(this);
     Theme::padDialog(layout);
     layout->addLayout(grid);
     layout->addWidget(buttons);
+    m_tip = new PointingTip(m_ok);
+    connect(m_name, &QLineEdit::textChanged, this, &PresetEditDialog::refreshOk);
+    connect(m_fields, &CanvasFieldsEditor::changed, this, &PresetEditDialog::refreshOk);
+    refreshOk();
     m_name->setFocus();
+}
+
+void PresetEditDialog::refreshOk() {
+    const QString whyNot = m_fields->sizeRefused();
+    m_ok->setEnabled(whyNot.isEmpty() && !m_name->text().trimmed().isEmpty());
+    m_tip->setText(whyNot);
 }
 
 CanvasPreset PresetEditDialog::preset() const {

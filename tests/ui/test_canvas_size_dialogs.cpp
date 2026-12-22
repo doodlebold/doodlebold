@@ -2,16 +2,21 @@
 #include "core/io/FileLimits.h"
 #include "ui/CanvasSizeDialogs.h"
 #include "ui/FrameProgress.h"
+#include "ui/NewCanvasDialog.h"
+#include "ui/PointingTip.h"
+#include "ui/Theme.h"
 #include "ScreenshotSupport.h"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QLabel>
 #include <QPainter>
 #include <QProgressDialog>
 #include <QWidget>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScreen>
 #include <QToolButton>
 
 #include <gtest/gtest.h>
@@ -43,6 +48,33 @@ QImage painting(const QSize& size) {
 
 Backdrop white() {
     return Backdrop{};
+}
+
+const QString kPastLimit = QStringLiteral("Canvases are at most 16384 × 16384 pixels.");
+
+// A dialog with its tip, as the screen shows the two windows together.
+QPixmap grabWithTip(QWidget& dialog, PointingTip& tip) {
+    if (!tip.isVisible())
+        return dialog.grab();
+    const QRect all = dialog.geometry().united(tip.geometry());
+    QPixmap shot(all.size());
+    shot.fill(Theme::color(Theme::Token::Window));
+    QPainter p(&shot);
+    p.drawPixmap(dialog.geometry().topLeft() - all.topLeft(), dialog.grab());
+    p.drawPixmap(tip.geometry().topLeft() - all.topLeft(), tip.grab());
+    return shot;
+}
+
+QRect onScreen(const QWidget* widget) {
+    return {widget->mapToGlobal(QPoint(0, 0)), widget->size()};
+}
+
+// Shown and the active window, as it is when someone types in it, and all of it on the screen.
+void open(QWidget& dialog) {
+    dialog.move(dialog.screen()->availableGeometry().topLeft());
+    dialog.show();
+    dialog.activateWindow();
+    QCoreApplication::processEvents();
 }
 
 QImage shown(const QLabel* label) {
@@ -156,12 +188,12 @@ TEST_F(CanvasSizeDialogs, CanvasSizeLimitsPercent) {
     dialog.unitCombo()->setCurrentIndex(1);
     type(dialog.widthEdit(), QStringLiteral("10000"));
     EXPECT_FALSE(dialog.okButton()->isEnabled()) << "20,000 pixels wide";
-    EXPECT_FALSE(dialog.limitLabel()->isHidden()) << "and says why";
-    EXPECT_EQ(dialog.pixelsLabel()->text(), QString());
+    EXPECT_EQ(dialog.tip()->text(), kPastLimit) << "and says why";
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("20000 × 150 pixels")) << "still the size typed";
     EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("canvas-size-dialog-limit")));
     type(dialog.widthEdit(), QString());
     EXPECT_FALSE(dialog.okButton()->isEnabled());
-    EXPECT_TRUE(dialog.limitLabel()->isHidden());
+    EXPECT_EQ(dialog.tip()->text(), QString());
     EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("Enter a width and a height."));
     EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("canvas-size-dialog-empty")));
 }
@@ -188,10 +220,10 @@ TEST_F(CanvasSizeDialogs, CanvasSizeRefusesWhatNoCanvasCanBe) {
     EXPECT_FALSE(dialog.okButton()->isEnabled());
     type(dialog.widthEdit(), QString::number(kMaxCanvasSide + 1));
     EXPECT_FALSE(dialog.okButton()->isEnabled());
-    EXPECT_FALSE(dialog.limitLabel()->isHidden()) << "and says why";
+    EXPECT_EQ(dialog.tip()->text(), kPastLimit) << "and says why";
     type(dialog.widthEdit(), QString::number(kMaxCanvasSide));
     EXPECT_TRUE(dialog.okButton()->isEnabled());
-    EXPECT_TRUE(dialog.limitLabel()->isHidden());
+    EXPECT_EQ(dialog.tip()->text(), QString());
 }
 
 TEST_F(CanvasSizeDialogs, ImageSizeKeepsProportion) {
@@ -252,7 +284,7 @@ TEST_F(CanvasSizeDialogs, ImageSizeTakesPercent) {
     EXPECT_EQ(dialog.newSize(), QSize(100, 15));
     type(dialog.widthEdit(), QStringLiteral("10000"));
     EXPECT_FALSE(dialog.okButton()->isEnabled()) << "20,000 pixels wide";
-    EXPECT_FALSE(dialog.limitLabel()->isHidden());
+    EXPECT_EQ(dialog.tip()->text(), kPastLimit);
     dialog.unitCombo()->setCurrentIndex(0);
     EXPECT_EQ(dialog.heightEdit()->text(), QStringLiteral("15"));
 }
@@ -292,7 +324,7 @@ TEST_F(CanvasSizeDialogs, WithoutResamplingSizeStays) {
     EXPECT_TRUE(dialog.resolutionEdit()->isEnabled());
     EXPECT_EQ(dialog.newSize(), QSize(2000, 1500)) << "whatever the greyed fields hold";
     EXPECT_TRUE(dialog.okButton()->isEnabled());
-    EXPECT_TRUE(dialog.limitLabel()->isHidden());
+    EXPECT_EQ(dialog.tip()->text(), QString());
     EXPECT_EQ(shown(dialog.preview()), before);
     type(dialog.resolutionEdit(), QStringLiteral("300"));
     EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("2000 × 1500 pixels, prints at 16.9 × 12.7 cm"));
@@ -326,10 +358,73 @@ TEST_F(CanvasSizeDialogs, ImageSizeNeedsAResolution) {
     type(dialog.widthEdit(), QString());
     EXPECT_EQ(dialog.pixelsLabel()->text(), ask);
     type(dialog.widthEdit(), QString::number(kMaxCanvasSide + 1));
-    EXPECT_EQ(dialog.pixelsLabel()->text(), QString()) << "the limit's note says what is wrong";
-    EXPECT_FALSE(dialog.limitLabel()->isHidden());
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("16385 × 12289 pixels, prints at 578.0 × 433.5 cm")) << "still the size typed";
+    EXPECT_EQ(dialog.tip()->text(), kPastLimit);
     dialog.adjustSize();
     EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("image-size-dialog-limit")));
+}
+
+TEST_F(CanvasSizeDialogs, TipPointsAtOk) {
+    CanvasSizeDialog dialog(QSize(200, 150), canvasPicture(painting(QSize(200, 150)), white()));
+    open(dialog);
+    EXPECT_FALSE(dialog.tip()->isVisible());
+    type(dialog.widthEdit(), QStringLiteral("99999"));
+    ASSERT_TRUE(dialog.tip()->isVisible()) << "by itself";
+    EXPECT_EQ(dialog.okButton()->accessibleDescription(), kPastLimit);
+    const QRect ok = onScreen(dialog.okButton());
+    const PointingTip& tip = *dialog.tip();
+    EXPECT_EQ(tip.pos() + tip.point(), QPoint(ok.center().x(), ok.bottom() + 1)) << "its arrow touches OK's bottom edge at its middle";
+    EXPECT_GT(tip.y() + tip.bubble().top(), ok.bottom()) << "it covers no field or button";
+    EXPECT_EQ(tip.geometry().right(), onScreen(dialog.preview()).right()) << "no further right than the fields and buttons";
+    EXPECT_TRUE(dialog.isActiveWindow()) << "it doesn't take the keyboard";
+    EXPECT_TRUE(test::saveScreenshot(grabWithTip(dialog, *dialog.tip()), QStringLiteral("canvas-size-dialog-limit")));
+
+    const QPoint before = tip.pos();
+    dialog.move(dialog.pos() + QPoint(30, 20));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(tip.pos(), before + QPoint(30, 20)) << "it goes with the dialog";
+    type(dialog.widthEdit(), QStringLiteral("300"));
+    EXPECT_FALSE(tip.isVisible());
+    EXPECT_EQ(dialog.okButton()->accessibleDescription(), QString());
+}
+
+TEST_F(CanvasSizeDialogs, TipGoesAboveAtScreenBottom) {
+    CanvasSizeDialog dialog(QSize(200, 150), canvasPicture(painting(QSize(200, 150)), white()));
+    open(dialog);
+    type(dialog.widthEdit(), QStringLiteral("99999"));
+    dialog.move(dialog.x(), dialog.screen()->availableGeometry().bottom() + 1 - dialog.height());
+    QCoreApplication::processEvents();
+    const QRect ok = onScreen(dialog.okButton());
+    const PointingTip& tip = *dialog.tip();
+    ASSERT_TRUE(tip.isVisible());
+    EXPECT_EQ(tip.pos() + tip.point(), QPoint(ok.center().x(), ok.top())) << "its arrow, now below it, touches OK's top edge";
+    EXPECT_LT(tip.y() + tip.bubble().bottom(), ok.top());
+    EXPECT_TRUE(test::saveScreenshot(grabWithTip(dialog, *dialog.tip()), QStringLiteral("canvas-size-dialog-tip-above")));
+}
+
+TEST_F(CanvasSizeDialogs, TipOnlyOnTheActiveWindow) {
+    ImageSizeDialog dialog(QSize(200, 150));
+    type(dialog.widthEdit(), QStringLiteral("99999"));
+    EXPECT_FALSE(dialog.tip()->isVisible()) << "the dialog isn't on the screen yet";
+    open(dialog);
+    EXPECT_TRUE(dialog.tip()->isVisible());
+    QWidget other;
+    open(other);
+    EXPECT_FALSE(dialog.tip()->isVisible());
+    dialog.activateWindow();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(dialog.tip()->isVisible());
+    dialog.reject();
+    EXPECT_FALSE(dialog.tip()->isVisible());
+}
+
+// A side kept in proportion can be past what an int holds; it stays the number it is.
+TEST_F(CanvasSizeDialogs, ProportionPastAnIntHolds) {
+    ImageSizeDialog dialog(QSize(1, 10000));
+    type(dialog.widthEdit(), QStringLiteral("9999999"));
+    EXPECT_EQ(dialog.heightEdit()->text(), QStringLiteral("99999990000"));
+    EXPECT_EQ(dialog.tip()->text(), kPastLimit);
+    EXPECT_FALSE(dialog.okButton()->isEnabled());
 }
 
 // The dialog is as wide as it needs, so its longest line must not widen it while a number is typed.

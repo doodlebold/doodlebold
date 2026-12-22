@@ -17,6 +17,8 @@ class QToolButton;
 
 namespace doodlebold {
 
+class PointingTip;
+
 class CanvasFieldsEditor : public QObject {
     Q_OBJECT
 public:
@@ -41,7 +43,8 @@ public:
     QComboBox* resolutionUnitCombo() const { return m_resolutionUnit; }
     QComboBox* backgroundCombo() const { return m_background; }
     QPushButton* swatch() const { return m_swatch; }
-    QLabel* limitLabel() const { return m_limit; }
+    // Why no canvas can have the size asked for; empty when one can.
+    QString sizeRefused() const;
 
 signals:
     // The user edited a field (not a preset choice): the preset combo goes back to "----".
@@ -73,7 +76,6 @@ private:
     QPushButton* m_swatch = nullptr;
     QLabel* m_pixels = nullptr;
     QLabel* m_metrics = nullptr;
-    QLabel* m_limit = nullptr;
 };
 
 class NewCanvasDialog : public QDialog {
@@ -88,6 +90,9 @@ public:
     QToolButton* configureButton() const { return m_configure; }
     QToolButton* registerButton() const { return m_register; }
     QLineEdit* fileNameEdit() const { return m_fileName; }
+    QPushButton* okButton() const { return m_ok; }
+    // Points at OK and says why it is greyed.
+    PointingTip* tip() const { return m_tip; }
 
     // Given, a canvas large enough to take a noticeable while is made by this while the dialog stays up saying so; it calls `done` once
     // the canvas's first picture is on screen, and the dialog then closes as accepted.
@@ -104,6 +109,7 @@ signals:
 
 private:
     void showCreating();
+    void refreshOk();
     void fillPresetCombo(int selected);
     void onPresetChosen(int comboIndex);
     CanvasPreset presetFromFields() const;
@@ -118,6 +124,8 @@ private:
     QComboBox* m_presetCombo = nullptr;
     QToolButton* m_configure = nullptr;
     QToolButton* m_register = nullptr;
+    QPushButton* m_ok = nullptr;
+    PointingTip* m_tip = nullptr;
 };
 
 class PresetEditDialog : public QDialog {
@@ -129,11 +137,15 @@ public:
     QLineEdit* nameEdit() const { return m_name; }
     CanvasFieldsEditor* fields() const { return m_fields; }
     QPushButton* okButton() const { return m_ok; }
+    PointingTip* tip() const { return m_tip; }
 
 private:
+    void refreshOk();
+
     CanvasFieldsEditor* m_fields;
     QLineEdit* m_name = nullptr;
     QPushButton* m_ok = nullptr;
+    PointingTip* m_tip = nullptr;
 };
 
 class PresetListDialog : public QDialog {
