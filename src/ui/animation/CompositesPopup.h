@@ -3,6 +3,7 @@
 #include "ui/Theme.h"
 
 #include <QFrame>
+#include <QList>
 #include <QPointer>
 
 #include <vector>
@@ -59,9 +60,12 @@ protected:
 private:
     QToolButton* tool(const char* name, const char* icon, const QString& tip, const QString& keys = {});
     void showMenu(const QPoint& globalPos);
-    void moveGhost(const QPoint& globalPos);
-    void endGhost();
+    QToolButton* dropButtonAt(const QPoint& globalPos) const;  // of m_takeDrops, the one there, if it is on
+    void showDrag(const QPoint& globalPos);
+    void hideDrag();
+    void drop(const QPoint& globalPos);
     void sync();
+    void syncDrops();
     void fitList();
     void follow();  // its card, moved or of another size
     bool takesEsc(QWidget* w, QEvent* event);
@@ -78,7 +82,8 @@ private:
     QToolButton* m_delete;
     QPointer<const QWidget> m_card;    // placeOver's, which it follows while it shows
     QPointer<const QWidget> m_button;
-    QPointer<QLabel> m_ghost;  // under the pointer while rows are dragged
+    QList<QToolButton*> m_takeDrops;  // the buttons that take composites dragged from the list: a drop is a click with those chosen
+    bool m_canPaste = false;
     bool m_menuOpen = false;
 };
 

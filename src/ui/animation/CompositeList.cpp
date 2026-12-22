@@ -2,6 +2,7 @@
 
 #include "core/animation/Composites.h"
 #include "core/document/Document.h"
+#include "ui/RowDrag.h"
 #include "ui/animation/CompositeInk.h"
 #include "ui/animation/TrackLabels.h"
 
@@ -12,6 +13,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScrollBar>
+#include <QTabletEvent>
 
 #include <algorithm>
 
@@ -33,6 +35,10 @@ constexpr Theme::Px kBoxScrollMost{10};  // component metric, described above
 
 bool isDuplicate(const QKeyEvent* key) {
     return key->key() == Qt::Key_D && key->modifiers() == Qt::ShiftModifier;
+}
+
+bool isPen(const QMouseEvent& event) {
+    return event.pointingDevice()->type() == QInputDevice::DeviceType::Stylus;
 }
 
 bool isArrow(const QKeyEvent* key) {
@@ -186,11 +192,6 @@ void CompositeList::setChosen(std::set<int> ids) {
     emit chosenChanged();
 }
 
-QString CompositeList::dragText() const {
-    const std::vector<int> ids = chosen();
-    return ids.size() == 1 ? m_rows[static_cast<std::size_t>(rowOf(ids.front()))].name : tr("%1 composites").arg(ids.size());
-}
-
 int CompositeList::rowOf(int id) const {
     const auto it = std::ranges::find(m_rows, id, &Row::id);
     return it == m_rows.end() ? -1 : static_cast<int>(it - m_rows.begin());
@@ -246,8 +247,7 @@ bool CompositeList::event(QEvent* event) {
     if (event->type() == QEvent::ShortcutOverride) {
         const auto* key = static_cast<QKeyEvent*>(event);
         if (key->matches(QKeySequence::SelectAll) || key->matches(QKeySequence::Copy) || key->matches(QKeySequence::Paste) ||
-            key->matches(QKeySequence::Find) || key->matches(QKeySequence::Delete) || isDuplicate(key) || isArrow(key) ||
-            (key->key() == Qt::Key_Escape && m_drag != Drag::None)) {
+            key->matches(QKeySequence::Find) || key->matches(QKeySequence::Delete) || isDuplicate(key) || isArrow(key)) {
             event->accept();
             return true;
         }
@@ -256,11 +256,7 @@ bool CompositeList::event(QEvent* event) {
 }
 
 void CompositeList::keyPressEvent(QKeyEvent* event) {
-    if (event->key() == Qt::Key_Escape && m_drag != Drag::None) {
-        if (m_drag == Drag::Box)
-            setChosen(m_boxBase);
-        endDrag();
-    } else if (event->matches(QKeySequence::SelectAll)) {
+    if (event->matches(QKeySequence::SelectAll)) {
         const std::vector<int> ids = shown();
         setChosen({ids.begin(), ids.end()});
     } else if (event->matches(QKeySequence::Copy)) {
@@ -280,8 +276,10 @@ void CompositeList::keyPressEvent(QKeyEvent* event) {
     }
 }
 
-// The viewport's hover, for the row under the pointer.
+// The viewport's hover, for the row under the pointer, and whether the pen is down.
 bool CompositeList::viewportEvent(QEvent* event) {
+    if (event->type() == QEvent::TabletPress || event->type() == QEvent::TabletRelease)
+        m_penDown = event->type() == QEvent::TabletPress;
     if (event->type() == QEvent::Enter || event->type() == QEvent::Leave)
         viewport()->update();
     if (event->type() == QEvent::Polish)
@@ -292,7 +290,9 @@ bool CompositeList::viewportEvent(QEvent* event) {
 void CompositeList::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton)
         return;
+    endDrag();  // one whose release never came
     setFocus(Qt::MouseFocusReason);
+    m_byPen = isPen(*event);
     m_pressPos = m_pointer = event->position().toPoint();
     const int row = rowAt(m_pressPos);
     m_pressedId = row < 0 ? 0 : m_rows[static_cast<std::size_t>(row)].id;
@@ -334,6 +334,9 @@ void CompositeList::mouseMoveEvent(QMouseEvent* event) {
         m_drag = box ? Drag::Box : Drag::Rows;
         if (box)
             m_boxScroll.start();
+        else  // the list keeps the pointer until it is let go, so its cursor shows over the buttons and the timeline too
+            viewport()->setCursor(row_drag::cursor(viewport()->devicePixelRatioF()));
+        viewport()->update();
     }
     if (m_drag == Drag::Box)
         moveBox();
@@ -361,17 +364,47 @@ void CompositeList::endDrag() {
     const bool rows = m_drag == Drag::Rows;
     m_drag = Drag::None;
     m_boxScroll.stop();
+    viewport()->unsetCursor();
     viewport()->update();
     if (rows)
         emit dragEnded();
+}
+
+void CompositeList::giveUp() {
+    if (m_drag == Drag::Box)
+        setChosen(m_boxBase);
+    endDrag();
+}
+
+bool CompositeList::letGoUnseen(const QEvent& event) const {
+    if (m_drag == Drag::None)
+        return false;
+    switch (event.type()) {
+    case QEvent::MouseButtonPress: {
+        const auto& press = static_cast<const QMouseEvent&>(event);
+        return m_drag != Drag::Pending && press.button() == Qt::LeftButton && isPen(press) == m_byPen;
+    }
+    case QEvent::MouseMove: {
+        const auto& move = static_cast<const QMouseEvent&>(event);
+        return !(move.buttons() & Qt::LeftButton) && isPen(move) == m_byPen;
+    }
+    case QEvent::TabletMove: {  // where a widget takes the pen's events, no mouse move is made from them
+        const auto& pen = static_cast<const QTabletEvent&>(event);
+        return m_byPen && m_penDown && pen.buttons() == Qt::NoButton && pen.pressure() <= 0.0;
+    }
+    default: return false;
+    }
 }
 
 void CompositeList::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton || m_drag == Drag::None)
         return;
     if (m_drag == Drag::Rows) {
+        endDrag();  // first: a drop on Delete may open a dialog
         emit dropped(event->globalPosition().toPoint());
-    } else if (const int row = rowOf(m_pressedId); m_drag == Drag::Pending && row >= 0 && (m_adds || m_wasChosen)) {
+        return;
+    }
+    if (const int row = rowOf(m_pressedId); m_drag == Drag::Pending && row >= 0 && (m_adds || m_wasChosen)) {
         clickRow(row, m_adds ? Qt::ControlModifier : Qt::NoModifier);
     } else if (m_drag == Drag::Box) {
         const std::vector<int> ids = chosen();
@@ -459,6 +492,8 @@ void CompositeList::paintRow(QPainter& p, const QRect& r, const Row& row) {
     };
     line(QRect(text.left(), top, std::max(0, nameEnd - text.left()), tall), Theme::TextRole::Label, Token::Text, row.name);
     line(QRect(text.left(), top + tall, text.width(), tall), Theme::TextRole::Body, Token::TextMuted, row.about);
+    if (chosen && m_drag == Drag::Rows)
+        row_drag::fade(p, r);
 }
 
 }

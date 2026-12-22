@@ -4,6 +4,7 @@
 #include "core/document/Document.h"
 #include "ui/CanvasView.h"
 #include "ui/Components.h"
+#include "ui/RowDrag.h"
 #include "ui/animation/ColourMenu.h"
 #include "ui/animation/CompositeList.h"
 
@@ -25,11 +26,6 @@ namespace {
 QIcon icon(const char* name) {
     return QIcon(QStringLiteral(":/icons/%1.svg").arg(QLatin1String(name)));
 }
-
-// The dragged rows' name from the pointer, right and down (component metrics).
-constexpr Theme::Px kGhostRight{8};  // component metric, described above
-constexpr Theme::Px kGhostDown{4};   // component metric, described above
-
 }
 
 CompositesPopup::CompositesPopup(QWidget* window)
@@ -50,6 +46,7 @@ CompositesPopup::CompositesPopup(QWidget* window)
     m_delete = tool("compositeDelete", "layer-delete", tr("Delete"), QStringLiteral("Delete"));
     for (QToolButton* b : {m_new, m_open, m_copy, m_paste, m_duplicate, m_delete})
         header->addWidget(b);
+    m_takeDrops = {m_open, m_copy, m_duplicate, m_delete};
     layout->addLayout(header);
     m_search->setObjectName(QStringLiteral("compositeSearch"));
     m_search->setPlaceholderText(tr("Search composites"));
@@ -91,9 +88,9 @@ CompositesPopup::CompositesPopup(QWidget* window)
     connect(m_list, &CompositeList::copyRequested, this, onChosen(&CompositesPopup::copyRequested));
     connect(m_list, &CompositeList::duplicateRequested, this, onChosen(&CompositesPopup::duplicateRequested));
     connect(m_list, &CompositeList::deleteRequested, this, onChosen(&CompositesPopup::deleteRequested));
-    connect(m_list, &CompositeList::dragged, this, &CompositesPopup::moveGhost);
-    connect(m_list, &CompositeList::dropped, this, [this](const QPoint& at) { emit dropped(chosen(), at); });
-    connect(m_list, &CompositeList::dragEnded, this, &CompositesPopup::endGhost);
+    connect(m_list, &CompositeList::dragged, this, &CompositesPopup::showDrag);
+    connect(m_list, &CompositeList::dropped, this, &CompositesPopup::drop);
+    connect(m_list, &CompositeList::dragEnded, this, &CompositesPopup::hideDrag);
     sync();
 }
 
@@ -128,7 +125,8 @@ void CompositesPopup::follow() {
 }
 
 void CompositesPopup::setCanPaste(bool can) {
-    m_paste->setEnabled(can);
+    m_canPaste = can;
+    syncDrops();
 }
 
 std::vector<int> CompositesPopup::chosen() const {
@@ -160,6 +158,13 @@ void CompositesPopup::sync() {
                      : !m_search->text().trimmed().isEmpty() ? tr("%1 found").arg(shown)
                      : shown == 1                            ? tr("1 composite")
                                                              : tr("%1 composites").arg(shown));
+    syncDrops();
+}
+
+// The plus icon and Paste, which take no drop, are greyed while rows are dragged.
+void CompositesPopup::syncDrops() {
+    m_new->setEnabled(!m_list->dragsRows());
+    m_paste->setEnabled(m_canPaste && !m_list->dragsRows());
 }
 
 void CompositesPopup::showMenu(const QPoint& globalPos) {
@@ -177,7 +182,7 @@ void CompositesPopup::showMenu(const QPoint& globalPos) {
     menu.addSeparator();
     QAction* copy = menu.addAction(tr("Copy") + QStringLiteral("\tCtrl+C"));
     QAction* paste = menu.addAction(tr("Paste") + QStringLiteral("\tCtrl+V"));
-    paste->setEnabled(m_paste->isEnabled());
+    paste->setEnabled(m_canPaste);
     QAction* duplicate = menu.addAction(tr("Duplicate") + QStringLiteral("\tShift+D"));
     menu.addSeparator();
     QAction* remove = menu.addAction(tr("Delete") + QStringLiteral("\tDel"));
@@ -200,25 +205,33 @@ void CompositesPopup::showMenu(const QPoint& globalPos) {
         emit deleteRequested(ids);
 }
 
-void CompositesPopup::moveGhost(const QPoint& globalPos) {
-    if (!m_ghost) {
-        m_ghost = new QLabel(parentWidget());
-        m_ghost->setObjectName(QStringLiteral("compositeGhost"));
-        m_ghost->setTextFormat(Qt::PlainText);  // the name may come from a file
-        m_ghost->setText(m_list->dragText());
-        m_ghost->setAttribute(Qt::WA_TransparentForMouseEvents);
-        m_ghost->setFont(Theme::font(Theme::TextRole::Label));
-        m_ghost->adjustSize();
-        m_ghost->show();
-    }
-    m_ghost->move(parentWidget()->mapFromGlobal(globalPos) + QPoint(kGhostRight, kGhostDown));
-    m_ghost->raise();
+QToolButton* CompositesPopup::dropButtonAt(const QPoint& globalPos) const {
+    for (QToolButton* b : m_takeDrops)
+        if (b->isEnabled() && b->rect().contains(b->mapFromGlobal(globalPos)))
+            return b;
+    return nullptr;
+}
+
+void CompositesPopup::showDrag(const QPoint& globalPos) {
+    syncDrops();
+    const QToolButton* under = dropButtonAt(globalPos);
+    for (QToolButton* b : std::as_const(m_takeDrops))
+        row_drag::setDropLook(b, !b->isEnabled() ? QString() : b == under ? row_drag::kUnderPointer : row_drag::kTakesDrop);
     emit dragged(globalPos);
 }
 
-void CompositesPopup::endGhost() {
-    delete m_ghost;
+void CompositesPopup::hideDrag() {
+    syncDrops();
+    for (QToolButton* b : std::as_const(m_takeDrops))
+        row_drag::setDropLook(b, {});
     emit dragEnded();
+}
+
+void CompositesPopup::drop(const QPoint& globalPos) {
+    if (QToolButton* button = dropButtonAt(globalPos))
+        button->click();
+    else
+        emit dropped(chosen(), globalPos);
 }
 
 void CompositesPopup::showEvent(QShowEvent* event) {
@@ -229,11 +242,14 @@ void CompositesPopup::showEvent(QShowEvent* event) {
 
 void CompositesPopup::hideEvent(QHideEvent* event) {
     qApp->removeEventFilter(this);
+    m_list->endDrag();
     QFrame::hideEvent(event);
     emit closed();
 }
 
 bool CompositesPopup::eventFilter(QObject* watched, QEvent* event) {
+    if (m_list->letGoUnseen(*event))
+        m_list->endDrag();
     auto* w = qobject_cast<QWidget*>(watched);
     if (!w || w->window() != window() || m_menuOpen || w == this)
         return false;
@@ -248,17 +264,18 @@ bool CompositesPopup::eventFilter(QObject* watched, QEvent* event) {
     return takesEsc(w, event);
 }
 
-// Esc anywhere in the window is the popup's, but while its rows are dragged or a box is drawn (the list's): it clears the search
-// first, then closes.
+// Esc anywhere in the window is the popup's: it gives up a drag or a box under way, or clears the search, or closes.
 bool CompositesPopup::takesEsc(QWidget* w, QEvent* event) {
     const bool asked = event->type() == QEvent::ShortcutOverride;  // before the window's own commands on Esc
     if ((!asked && event->type() != QEvent::KeyPress) || static_cast<QKeyEvent*>(event)->key() != Qt::Key_Escape ||
-        w != QApplication::focusWidget() || m_list->isDragging())
+        w != QApplication::focusWidget())
         return false;
     event->accept();
     if (asked)
         return true;
-    if (m_search->hasFocus() && !m_search->text().isEmpty())
+    if (m_list->isDragging())
+        m_list->giveUp();
+    else if (m_search->hasFocus() && !m_search->text().isEmpty())
         m_search->clear();
     else
         hide();

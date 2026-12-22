@@ -33,6 +33,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -51,6 +52,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <memory>
 
 using namespace doodlebold;
@@ -258,6 +260,8 @@ protected:
         mouse(v, QEvent::MouseButtonRelease, end);
         settle();
     }
+    // Rows are dragged: the cursor is the drag's.
+    bool dragsRows() { return list()->isDragging() && list()->viewport()->cursor().shape() == Qt::BitmapCursor; }
     CompositePill* pill() { return window->tabs()->compositePillOf(doc); }
     TrackHeaders* headers() { return window->findChild<TrackHeaders*>(QStringLiteral("trackHeaders")); }
     void pressOn(QWidget* w) {
@@ -983,7 +987,7 @@ TEST_F(CompositesUiTest, CtrlBoxesFromARow) {
     click(v, row("A"));
     mouse(v, QEvent::MouseButtonPress, row("C"), Qt::ControlModifier);
     mouse(v, QEvent::MouseMove, row("D"), Qt::ControlModifier);
-    EXPECT_FALSE(window->findChild<QLabel*>(QStringLiteral("compositeGhost"))) << "no row is dragged";
+    EXPECT_FALSE(dragsRows()) << "no row is dragged";
     mouse(v, QEvent::MouseButtonRelease, row("D"), Qt::ControlModifier);
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"A", "C", "D"}));
 }
@@ -1031,12 +1035,12 @@ TEST_F(CompositesUiTest, DraggingGoneRowsEnds) {
         mouse(v, QEvent::MouseButtonPress, from);
         if (begun) {
             mouse(v, QEvent::MouseMove, end);
-            ASSERT_TRUE(window->findChild<QLabel*>(QStringLiteral("compositeGhost")));
+            ASSERT_TRUE(dragsRows());
         }
         undoCopy();
         const int steps = doc->undoStack()->index();
         mouse(v, QEvent::MouseMove, end);
-        EXPECT_FALSE(window->findChild<QLabel*>(QStringLiteral("compositeGhost"))) << begun;
+        EXPECT_FALSE(dragsRows()) << begun;
         EXPECT_FALSE(list()->isDragging()) << begun;
         mouse(v, QEvent::MouseButtonRelease, end);
         EXPECT_EQ(doc->undoStack()->index(), steps) << begun;
@@ -1058,7 +1062,7 @@ TEST_F(CompositesUiTest, CtrlCountsAtThePress) {
     click(v, row("B"));
     mouse(v, QEvent::MouseButtonPress, row("B"));
     mouse(v, QEvent::MouseMove, row("D"), Qt::ControlModifier);
-    EXPECT_TRUE(window->findChild<QLabel*>(QStringLiteral("compositeGhost"))) << "a plain press drags the row";
+    EXPECT_TRUE(dragsRows()) << "a plain press drags the row";
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"B"}));
     EXPECT_TRUE(key(list(), Qt::Key_Escape));
 }
@@ -1150,7 +1154,441 @@ TEST_F(CompositesUiTest, DroppingElsewhereDoesNothing) {
     const int steps = doc->undoStack()->count();
     drag(row("Walk"), window->tabs()->currentCanvas(), QPoint(5, 5));
     EXPECT_EQ(doc->undoStack()->count(), steps);
-    EXPECT_FALSE(window->findChild<QLabel*>(QStringLiteral("compositeGhost")));
+    EXPECT_FALSE(dragsRows());
+}
+
+namespace {
+
+QString dropLook(const QToolButton* b) {
+    return b->property("drop").toString();
+}
+
+// Each channel within `within` of the other colour's.
+bool nearly(const QColor& a, const QColor& b, int within) {
+    return std::abs(a.red() - b.red()) <= within && std::abs(a.green() - b.green()) <= within && std::abs(a.blue() - b.blue()) <= within;
+}
+
+// The pen as the app gets it: its tablet events go to the window, which finds the widget under it, and the mouse events made from them
+// follow, with the pen as their device: at once, by Qt, or `lag` events behind, by the platform (as in test_layer_panel.cpp).
+struct ListPen {
+    QWidget* onto;
+    int lag = 0;
+    QPointingDevice stylus{QStringLiteral("composites test pen"),
+                           3,
+                           QInputDevice::DeviceType::Stylus,
+                           QPointingDevice::PointerType::Pen,
+                           QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                           1,
+                           3};
+    std::vector<std::pair<QEvent::Type, QPoint>> waiting = {};
+
+    void mouse(QEvent::Type type, const QPoint& at, bool down) {
+        const QPointF local = onto->mapTo(onto->window(), QPointF(at));
+        QMouseEvent e(type, local, local, onto->mapToGlobal(QPointF(at)), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                      down ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier, Qt::MouseEventSynthesizedByQt, &stylus);
+        QCoreApplication::sendEvent(onto->window()->windowHandle(), &e);
+    }
+    void tablet(QEvent::Type type, const QPoint& at, bool down) {
+        const QPointF local = onto->mapTo(onto->window(), QPointF(at));
+        QTabletEvent e(type, &stylus, local, onto->mapToGlobal(QPointF(at)), down ? 0.6 : 0.0, 0, 0, 0, 0, 0, Qt::NoModifier,
+                       type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton, down ? Qt::LeftButton : Qt::NoButton);
+        QCoreApplication::sendEvent(onto->window()->windowHandle(), &e);
+    }
+    void send(QEvent::Type type, const QPoint& at) {
+        tablet(type, at, type != QEvent::TabletRelease);
+        waiting.emplace_back(type == QEvent::TabletPress     ? QEvent::MouseButtonPress
+                             : type == QEvent::TabletRelease ? QEvent::MouseButtonRelease
+                                                             : QEvent::MouseMove,
+                             at);
+        while (static_cast<int>(waiting.size()) > lag)
+            next();
+    }
+    void next() {
+        const auto [type, at] = waiting.front();
+        waiting.erase(waiting.begin());
+        mouse(type, at, type != QEvent::MouseButtonRelease);
+    }
+    void finish() {
+        while (!waiting.empty())
+            next();
+    }
+};
+
+}
+
+// The popup's rows dragged onto its buttons, with the mouse and with the pen.
+class CompositeDragTest : public CompositesUiTest {
+protected:
+    static constexpr int kSteps = 8;  // of a move
+
+    void SetUp() override {
+        CompositesUiTest::SetUp();
+        const int walk = composite(2, QStringLiteral("Walk"));
+        more(walk, {QStringLiteral("Blink"), QStringLiteral("Clouds"), QStringLiteral("Rain")});
+        popup();
+        pen = std::make_unique<ListPen>(list()->viewport());
+        pen->lag = 0;
+    }
+    QPoint in(QWidget* w, const QPoint& at) { return list()->viewport()->mapFromGlobal(w->mapToGlobal(at)); }
+    QPoint on(const char* name) { return in(button(name), button(name)->rect().center()); }
+    QPoint away() { return in(window->tabs()->currentCanvas(), QPoint(5, 5)); }
+    // On the timeline's track, past its last frame.
+    QPoint onTrack() {
+        const QRect last = strip()->cellRect(0, doc->animation().tracks.front().frameCount() - 1);
+        return in(strip(), QPoint(last.right() + strip()->beatWidth(), last.center().y()));
+    }
+    void choose(const QStringList& names) {
+        std::vector<int> ids;
+        for (const QString& name : names)
+            ids.push_back(called(name));
+        list()->choose(ids);
+        settle();
+    }
+    void press(const QPoint& at) { withPen ? pen->send(QEvent::TabletPress, at) : mouse(list()->viewport(), QEvent::MouseButtonPress, at); }
+    void move(const QPoint& from, const QPoint& to) {
+        for (int i = 1; i <= kSteps; ++i) {
+            const QPoint at = from + (to - from) * i / kSteps;
+            withPen ? pen->send(QEvent::TabletMove, at) : mouse(list()->viewport(), QEvent::MouseMove, at);
+        }
+    }
+    void release(const QPoint& at) {
+        withPen ? pen->send(QEvent::TabletRelease, at) : mouse(list()->viewport(), QEvent::MouseButtonRelease, at);
+        pen->finish();
+        settle();
+    }
+    // Pressed on the row and moved to `to`, not let go.
+    void hold(const QString& name, const QPoint& to) {
+        press(row(name));
+        move(row(name), to);
+    }
+    void dropOn(const QString& name, const QPoint& to) {
+        hold(name, to);
+        release(to);
+    }
+    int steps() const { return doc->undoStack()->index(); }
+    QStringList names() const { return namesOf(CompositeList::alphabetical(*doc)); }
+    // A grab leaves the cursor out: drawn in with its hot spot at `at`.
+    bool save(const QPoint& at, const QString& name) {
+        QPixmap picture = window->grab();
+        const QCursor cursor = list()->viewport()->cursor();
+        QPainter(&picture).drawPixmap(list()->viewport()->mapTo(window.get(), at) - cursor.hotSpot(), cursor.pixmap());
+        return test::saveScreenshot(picture, name);
+    }
+    // Both ways of dragging, each named in a failure.
+    void eachWay(const std::function<void()>& test) {
+        for (const bool way : {false, true}) {
+            SCOPED_TRACE(way ? "pen" : "mouse");
+            withPen = way;
+            test();
+        }
+    }
+
+    bool withPen = false;
+    std::unique_ptr<ListPen> pen;
+};
+
+// Dropped on a button, the composite dragged has done to it what a click would, though another was chosen before.
+TEST_F(CompositeDragTest, ButtonsTakeOneDragged) {
+    eachWay([&] {
+        const QStringList before = names();
+        const int undone = steps();
+        choose({QStringLiteral("Walk")});
+        dropOn(QStringLiteral("Clouds"), on("compositeCopy"));
+        EXPECT_EQ(steps(), undone);
+        ASSERT_TRUE(button("compositePaste")->isEnabled()) << "copied";
+        button("compositePaste")->click();
+        EXPECT_EQ(names().size(), before.size() + 1);
+        EXPECT_TRUE(namesOf(popup()->chosen()).front().startsWith(QStringLiteral("Clouds")));
+        doc->undoStack()->undo();
+
+        dropOn(QStringLiteral("Clouds"), on("compositeDuplicate"));
+        EXPECT_EQ(steps(), undone + 1);
+        EXPECT_EQ(names().size(), before.size() + 1);
+        doc->undoStack()->undo();
+
+        dropOn(QStringLiteral("Clouds"), on("compositeDelete"));
+        EXPECT_EQ(steps(), undone + 1);
+        EXPECT_EQ(names(), QStringList({"Blink", "Rain", "Walk"}));
+        doc->undoStack()->undo();
+        EXPECT_EQ(names(), before);
+
+        dropOn(QStringLiteral("Clouds"), on("compositeOpen"));
+        EXPECT_EQ(doc->animation().openComposite(), called("Clouds"));
+        EXPECT_TRUE(doc->closeComposite());
+        settle();
+        while (steps() > undone)
+            doc->undoStack()->undo();
+        settle();
+    });
+}
+
+// Several go together, each as one undo step; Open takes one only.
+TEST_F(CompositeDragTest, ButtonsTakeSeveralDragged) {
+    eachWay([&] {
+        const QStringList several{QStringLiteral("Clouds"), QStringLiteral("Rain")};
+        const QStringList before = names();
+        const int undone = steps();
+        choose(several);
+        dropOn(QStringLiteral("Rain"), on("compositeCopy"));
+        button("compositePaste")->click();
+        EXPECT_EQ(names().size(), before.size() + 2);
+        doc->undoStack()->undo();
+
+        choose(several);
+        dropOn(QStringLiteral("Rain"), on("compositeDuplicate"));
+        EXPECT_EQ(steps(), undone + 1);
+        EXPECT_EQ(names().size(), before.size() + 2);
+        doc->undoStack()->undo();
+
+        choose(several);
+        hold(QStringLiteral("Rain"), on("compositeOpen"));
+        EXPECT_EQ(dropLook(button("compositeOpen")), QString());
+        EXPECT_FALSE(button("compositeOpen")->isEnabled());
+        release(on("compositeOpen"));
+        EXPECT_EQ(doc->animation().openComposite(), 0);
+        EXPECT_EQ(steps(), undone);
+
+        dropOn(QStringLiteral("Rain"), on("compositeDelete"));
+        EXPECT_EQ(names(), QStringList({"Blink", "Walk"}));
+        EXPECT_EQ(steps(), undone + 1);
+        doc->undoStack()->undo();
+        settle();
+    });
+}
+
+// One in use is asked about first, the drag over by then: its cursor and looks are gone while the dialog is open.
+TEST_F(CompositeDragTest, DroppedOnDeleteAsks) {
+    const int before = steps();
+    for (const bool agreed : {false, true}) {
+        hold(QStringLiteral("Walk"), on("compositeDelete"));
+        const auto letGo = [this] { release(on("compositeDelete")); };
+        withDeleteDialog(letGo, [&](DeleteCompositesDialog* dialog) {
+            EXPECT_FALSE(list()->isDragging());
+            EXPECT_EQ(list()->viewport()->cursor().shape(), Qt::ArrowCursor);
+            EXPECT_EQ(dropLook(button("compositeDelete")), QString());
+            EXPECT_TRUE(button("compositeNew")->isEnabled());
+            agreed ? dialog->accept() : dialog->reject();
+        });
+        EXPECT_EQ(names().contains(QStringLiteral("Walk")), !agreed);
+        EXPECT_EQ(steps(), before + (agreed ? 1 : 0));
+    }
+}
+
+// The plus icon and Paste take nothing and are greyed meanwhile; after it Paste is as it was, on or off.
+TEST_F(CompositeDragTest, PlusAndPasteTakeNoDrop) {
+    for (const bool copied : {false, true}) {
+        SCOPED_TRACE(copied ? "with one copied" : "with none copied");
+        if (copied) {
+            choose({QStringLiteral("Rain")});
+            button("compositeCopy")->click();
+        }
+        const int before = steps();
+        for (const QStringList& chosen :
+             {QStringList{QStringLiteral("Clouds")}, QStringList{QStringLiteral("Clouds"), QStringLiteral("Rain")}})
+            for (const char* name : {"compositeNew", "compositePaste"}) {
+                choose(chosen);
+                hold(QStringLiteral("Clouds"), on(name));
+                EXPECT_FALSE(button("compositeNew")->isEnabled());
+                EXPECT_FALSE(button("compositePaste")->isEnabled());
+                EXPECT_EQ(dropLook(button(name)), QString());
+                release(on(name));
+                EXPECT_EQ(steps(), before) << name;
+                EXPECT_TRUE(button("compositeNew")->isEnabled());
+                EXPECT_EQ(button("compositePaste")->isEnabled(), copied);
+            }
+    }
+}
+
+// The buttons that take the drop are outlined, the one under the pointer filled with the accent, as the Layers panel's. Nothing follows
+// the pointer but the cursor.
+TEST_F(CompositeDragTest, DragShowsOnTheButtons) {
+    // Just inside the button's top-left corner, clear of its icon.
+    const auto fillOf = [&](const char* name) {
+        const QPoint corner = button(name)->mapTo(popup(), QPoint(test::px(4), test::px(4)));
+        return popup()->grab().toImage().pixelColor(corner * popup()->devicePixelRatioF());
+    };
+    const QColor accent = Theme::color(Theme::Token::Accent);
+    const char* const takes[] = {"compositeOpen", "compositeCopy", "compositeDuplicate", "compositeDelete"};
+    const auto labels = [&] { return window->findChildren<QLabel*>(QString(), Qt::FindDirectChildrenOnly).size(); };
+    const auto before = labels();
+    hold(QStringLiteral("Clouds"), away());
+    EXPECT_EQ(labels(), before) << "no name follows the pointer";
+    for (const char* name : takes) {
+        EXPECT_EQ(dropLook(button(name)), QStringLiteral("ready")) << name;
+        EXPECT_NE(fillOf(name), accent) << name;
+    }
+    QPoint from = away();
+    for (const char* name : takes) {
+        move(from, on(name));
+        from = on(name);
+        for (const char* other : takes) {
+            EXPECT_EQ(dropLook(button(other)), other == name ? QStringLiteral("over") : QStringLiteral("ready")) << name << other;
+            EXPECT_EQ(fillOf(other) == accent, other == name) << name << other;
+        }
+    }
+    waitFor([] { return false; }, 1000);  // the thumbnails, for the picture
+    EXPECT_TRUE(save(from, QStringLiteral("composites_drag_onto_button")));
+    move(from, onTrack());
+    EXPECT_EQ(dropLook(button("compositeDelete")), QStringLiteral("ready"));
+    EXPECT_TRUE(save(onTrack(), QStringLiteral("composites_drag_over_timeline")));
+    release(away());
+    for (const char* name : takes)
+        EXPECT_EQ(dropLook(button(name)), QString()) << name;
+}
+
+// The dragged rows stay in their places, chosen, at half strength over the popup; the others are as they were, none looking hovered.
+TEST_F(CompositeDragTest, DraggedRowsHalfStrength) {
+    constexpr int kRounding = 2;  // of 255: two blends' rounding
+    waitFor([] { return false; }, 1000);  // the thumbnails
+    choose({QStringLiteral("Clouds"), QStringLiteral("Rain")});
+    const auto shot = [&](const QString& name) {
+        const QPoint corner = list()->viewport()->mapTo(popup(), QPoint(0, row(name).y() - CompositeList::kRowHeight / 2));
+        return popup()->grab(QRect(corner, QSize(list()->viewport()->width(), CompositeList::kRowHeight))).toImage();
+    };
+    std::map<QString, QImage> still;
+    for (const QString& name : names())
+        still[name] = shot(name);
+    hold(QStringLiteral("Rain"), row(QStringLiteral("Blink")));
+    const QColor ground = Theme::color(Theme::Token::Surface);
+    for (const QString& name : names()) {
+        const bool dragged = name == QStringLiteral("Clouds") || name == QStringLiteral("Rain");
+        const QImage now = shot(name);
+        int off = 0;
+        for (int y = 0; y < now.height(); ++y)
+            for (int x = 0; x < now.width(); ++x) {
+                const QColor was = still[name].pixelColor(x, y);
+                const QColor half((was.red() + ground.red()) / 2, (was.green() + ground.green()) / 2, (was.blue() + ground.blue()) / 2);
+                off += !nearly(now.pixelColor(x, y), dragged ? half : was, dragged ? kRounding : 0);
+            }
+        EXPECT_EQ(off, 0) << name.toStdString();
+    }
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"Clouds", "Rain"}));
+    release(away());
+    EXPECT_EQ(shot(QStringLiteral("Rain")), still[QStringLiteral("Rain")]);
+}
+
+// The arrow with a file, the same for one and for several, over the list, the buttons and the timeline.
+TEST_F(CompositeDragTest, TheCursorIsTheLayersOne) {
+    const double scale = list()->viewport()->devicePixelRatioF();
+    const QImage arrow = QIcon(QStringLiteral(":/icons/cursor-layer-drag.svg")).pixmap(QSize(28, 28), scale).toImage();
+    for (const QStringList& chosen :
+         {QStringList{QStringLiteral("Clouds")}, QStringList{QStringLiteral("Clouds"), QStringLiteral("Rain")}}) {
+        choose(chosen);
+        QPoint from = row(QStringLiteral("Clouds"));
+        press(from);
+        EXPECT_EQ(list()->viewport()->cursor().shape(), Qt::ArrowCursor) << "only pressed";
+        for (const QPoint& to : {row(QStringLiteral("Walk")), on("compositeDelete"), on("compositePaste"), onTrack(), away()}) {
+            move(from, to);
+            from = to;
+            const QCursor cursor = list()->viewport()->cursor();
+            ASSERT_EQ(cursor.shape(), Qt::BitmapCursor);
+            EXPECT_EQ(cursor.pixmap().toImage(), arrow);
+            EXPECT_EQ(cursor.hotSpot(), QPoint(1, 1));
+        }
+        release(from);
+        EXPECT_EQ(list()->viewport()->cursor().shape(), Qt::ArrowCursor);
+    }
+}
+
+// However a drag ends, the cursor, the rows and the buttons are as before it, nothing changes, and the next drag is a drag.
+TEST_F(CompositeDragTest, EveryEndPutsThePopupBack) {
+    Document other(QSize(64, 64), QColor(Qt::white));
+    // Moved with nothing pressed: the pen above the tablet, or the mouse's button up.
+    const auto hover = [&](const QPoint& at, bool byPen) {
+        if (byPen) {
+            pen->tablet(QEvent::TabletMove, at, false);
+            return;
+        }
+        QWidget* v = list()->viewport();
+        QMouseEvent e(QEvent::MouseMove, QPointF(at), v->mapToGlobal(QPointF(at)), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(v, &e);
+    };
+    struct End {
+        const char* how;
+        std::function<void()> end;
+    };
+    const End ends[] = {
+        {"let go outside", [&] { release(away()); }},
+        {"Escape", [&] { EXPECT_TRUE(key(list(), Qt::Key_Escape)); }},
+        {"Escape, the keyboard in the search",
+         [&] {
+             auto* search = popup()->findChild<QLineEdit*>(QStringLiteral("compositeSearch"));
+             search->setFocus();
+             EXPECT_TRUE(key(search, Qt::Key_Escape));
+         }},
+        {"its release lost, then a move", [&] { hover(row(QStringLiteral("Blink")), withPen); }},
+        {"its release lost, then a press", [&] { press(row(QStringLiteral("Clouds"))); }},
+        {"the popup hidden", [&] { popup()->hide(); }},
+        {"another canvas",
+         [&] {
+             CompositeList* l = list();
+             l->setDocument(&other);
+             EXPECT_EQ(l->viewport()->cursor().shape(), Qt::ArrowCursor);
+             l->setDocument(doc);
+         }},
+    };
+    eachWay([&] {
+        for (const End& e : ends) {
+            SCOPED_TRACE(e.how);
+            const QStringList before = names();
+            const int undone = steps();
+            choose({QStringLiteral("Clouds")});
+            hold(QStringLiteral("Clouds"), on("compositeCopy"));
+            ASSERT_TRUE(dragsRows());
+            if (withPen) {  // some desktops move the mouse with the pen, its button up
+                hover(on("compositeCopy"), false);
+                EXPECT_TRUE(dragsRows());
+            }
+            QWidget* v = window->animation()->compositesPopup()->list()->viewport();
+            e.end();
+            EXPECT_EQ(v->cursor().shape(), Qt::ArrowCursor);
+            EXPECT_EQ(dropLook(button("compositeCopy")), QString());
+            EXPECT_TRUE(button("compositeNew")->isEnabled());
+            release(away());  // the one it had left
+            EXPECT_TRUE(popup()->isVisible());
+            EXPECT_FALSE(list()->isDragging());
+            EXPECT_EQ(names(), before);
+            EXPECT_EQ(steps(), undone);
+
+            dropOn(QStringLiteral("Clouds"), on("compositeDuplicate"));
+            EXPECT_EQ(steps(), undone + 1) << "the next drag";
+            doc->undoStack()->undo();
+            settle();
+        }
+    });
+}
+
+// The pen's mouse events made at once or late, all of them after it has left the tablet and hovers too: each drop deletes its own.
+TEST_F(CompositeDragTest, APensLateEventsDrop) {
+    withPen = true;
+    for (const int lag : {0, 1, 3, 1000}) {
+        SCOPED_TRACE(lag);
+        pen->lag = lag;
+        const QPoint bin = on("compositeDelete");
+        hold(QStringLiteral("Clouds"), bin);
+        pen->send(QEvent::TabletRelease, bin);
+        pen->tablet(QEvent::TabletMove, bin, false);
+        pen->finish();
+        settle();
+        EXPECT_EQ(names(), QStringList({"Blink", "Rain", "Walk"}));
+        EXPECT_FALSE(list()->isDragging());
+        doc->undoStack()->undo();
+        settle();
+    }
+}
+
+// In a low window the popup lies over the timeline: what is let go on it doesn't land on the track beneath.
+TEST_F(CompositeDragTest, NothingLandsUnderThePopup) {
+    CompositesPopup* p = popup();
+    p->move(p->x(), strip()->mapTo(window.get(), QPoint(0, strip()->cellRect(0, 0).top())).y() - test::px(20));
+    const int before = steps();
+    const QPoint paste = on("compositePaste");
+    const QWidget* lanes = strip()->parentWidget();
+    ASSERT_TRUE(lanes->rect().contains(lanes->mapFromGlobal(list()->viewport()->mapToGlobal(paste))));
+    dropOn(QStringLiteral("Clouds"), paste);
+    EXPECT_EQ(steps(), before);
+    dropOn(QStringLiteral("Clouds"), row(QStringLiteral("Blink")));
+    EXPECT_EQ(steps(), before);
 }
 
 // Unused ones go at once; one in use after the dialog, with its blocks; Cancel, or Escape, leaves everything.

@@ -6,6 +6,7 @@
 #include "ui/CharacterLimit.h"
 #include "ui/Components.h"
 #include "ui/DoodleboldStyle.h"
+#include "ui/RowDrag.h"
 #include "ui/Theme.h"
 #include "ui/panels/LayerTreeModel.h"
 #include "ui/tools/CanvasTool.h"
@@ -15,9 +16,7 @@
 #include <QCheckBox>
 #include <QContextMenuEvent>
 #include <QComboBox>
-#include <QCursor>
 #include <QGridLayout>
-#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QHoverEvent>
@@ -461,32 +460,17 @@ private:
 constexpr double kDropEdgeShare = 5.5;
 constexpr Theme::Px kDropEdgeLeast{2};  // px (component metric)
 constexpr Theme::Px kDropEdgeMost{12};  // px (component metric)
-// While rows are dragged they stay where they are, drawn at this opacity: the approved mock's half strength. No picture of them follows
-// the pointer; the cursor says what is dragged (dragCursor), the drop bar where it goes.
-constexpr float kDraggedRowOpacity = 0.5F;
 // The drop bar, a kBorderStrong line with a ring at its left end, as in the approved mock.
 constexpr Theme::Px kDropRing = Theme::kSpace2;  // the ring's width
 constexpr Theme::Px kDropRingInset{3};  // component metric: the ring's left edge from the left of the rows of the level it stands for
 constexpr Theme::Px kDropBarRightInset = Theme::kSpace1;  // the line's end from those rows' right
 // A folder's row that takes the drop is filled with the bar's colour at this opacity, inside its outline: the approved mock's.
 constexpr float kDropFillOpacity = 0.15F;
-// The drag's cursor, px: it stands in for the system's cursor, so it doesn't follow the UI size.
-constexpr int kDragCursorSize = 28;  // the approved mock's; ui-tokens: allow, a cursor beside the system's own, not the UI size's
-constexpr int kDragCursorPoint = 1;  // the arrow's point, across and down: 1.75 in the picture, and a hot spot is a whole pixel
 // The list scrolls when the pointer is within its autoScrollMargin of the top or bottom edge, as Qt's drag did (feedback: "Add both
 // back"). How often it scrolls a step while the pointer is held at its edge: Qt's own item views' intervals, a row a step when the list
 // scrolls by rows and a pixel step when it scrolls by pixels, so it scrolls as fast as the mouse's drag did.
 constexpr int kAutoScrollByRowMs = 150;
 constexpr int kAutoScrollByPixelMs = 50;
-
-// An arrow with a file at its lower right, drawn for a screen of this scale. Qt on Wayland takes only whole scales for a cursor's picture
-// (at 1.5 it showed one drawn for 1.5 half as large again), so there it is drawn for the next whole one and the desktop makes it smaller.
-QCursor dragCursor(double scale) {
-    const bool wholeScales = QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
-    const QIcon picture(QStringLiteral(":/icons/cursor-layer-drag.svg"));
-    const QPixmap drawn = picture.pixmap(QSize(kDragCursorSize, kDragCursorSize), wholeScales ? std::ceil(scale) : scale);
-    return QCursor(drawn, kDragCursorPoint, kDragCursorPoint);
-}
 
 // The layer list moves its rows itself, with the mouse and with the pen alike, rather than through Qt's drag and drop (QDrag): that
 // goes through the window system, and on Wayland a pen, which speaks the tablet protocol rather than the pointer's, can't start one
@@ -651,12 +635,8 @@ protected:
         if (m_move && m_move->drop.allowed && m_move->drop.ontoFolder() && m_move->drop.parent == index)
             paintDropFolder(*p, true);  // under the row's own marks
         QTreeView::drawRow(p, option, index);
-        // The card's colour over the whole row, so its fill doesn't show through its thumbnail, as each part drawn fainter would have it.
-        if (m_move && std::ranges::find(m_move->ids, LayerId(index.data(LayerTreeModel::LayerIdRole).toUInt())) != m_move->ids.end()) {
-            QColor card = Theme::color(Token::Surface);
-            card.setAlphaF(1.0F - kDraggedRowOpacity);
-            p->fillRect(boxOf(index), card);
-        }
+        if (m_move && std::ranges::find(m_move->ids, LayerId(index.data(LayerTreeModel::LayerIdRole).toUInt())) != m_move->ids.end())
+            row_drag::fade(*p, boxOf(index));
     }
 
     void mousePressEvent(QMouseEvent* event) override {
@@ -865,7 +845,7 @@ private:
         m_move->byPen = byPen;
         layerDelegate()->setRowsDragged(true);
         // The list keeps the pointer until it is let go, so its cursor shows over the buttons too.
-        viewport()->setCursor(dragCursor(viewport()->devicePixelRatioF()));
+        viewport()->setCursor(row_drag::cursor(viewport()->devicePixelRatioF()));
         viewport()->update();
         if (moveChanged)
             moveChanged();
@@ -1044,23 +1024,6 @@ private:
         return true;
     }
 };
-
-namespace {
-
-// How a button shows that dragged rows can be dropped on it, or would be now: the style sheet's QToolButton[drop].
-constexpr char kDropLook[] = "drop";
-const QString kTakesDrop = QStringLiteral("ready");
-const QString kUnderPointer = QStringLiteral("over");
-
-void setDropLook(QToolButton* button, const QString& look) {
-    if (button->property(kDropLook).toString() == look)
-        return;
-    button->setProperty(kDropLook, look);
-    button->style()->unpolish(button);
-    button->style()->polish(button);
-}
-
-}
 
 LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     m_model = new LayerTreeModel(this);
@@ -1334,7 +1297,7 @@ void LayerPanel::showDrag() {
     }
     const QToolButton* under = moving ? dropButtonAt(m_view->movePointer()) : nullptr;
     for (QToolButton* button : std::as_const(m_dropButtons))
-        setDropLook(button, !moving ? QString() : button == under ? kUnderPointer : kTakesDrop);
+        row_drag::setDropLook(button, !moving ? QString() : button == under ? row_drag::kUnderPointer : row_drag::kTakesDrop);
 }
 
 void LayerPanel::dropOutside(const std::vector<LayerId>& layers, const QPoint& pos) {

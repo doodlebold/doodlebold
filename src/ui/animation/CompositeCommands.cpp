@@ -234,7 +234,8 @@ bool AnimationController::confirmDeleteComposites(const animation_ops::Composite
 std::optional<FrameStrip::CompositeDrop> AnimationController::compositeDropAt(const QPoint& globalPos) const {
     FrameStrip* strip = m_panel->strip();
     const QWidget* lanes = strip->parentWidget();
-    if (!lanes->rect().contains(lanes->mapFromGlobal(globalPos)))
+    const bool covered = m_popup->rect().contains(m_popup->mapFromGlobal(globalPos));  // in a low window it lies over the timeline
+    if (covered || !lanes->rect().contains(lanes->mapFromGlobal(globalPos)))
         return std::nullopt;
     return strip->compositeDrop(strip->mapFromGlobal(globalPos));
 }
