@@ -1567,6 +1567,10 @@ EditResult<> Document::setTrackLabel(int track, int label) {
     return apply(tr("Track Colour"), [=](DocumentState& s) { return animation_ops::setTrackLabel(s, track, label); });
 }
 
+EditResult<> Document::setTrackColour(int track, QRgb colour) {
+    return apply(tr("Track Colour"), [=](DocumentState& s) { return animation_ops::setTrackColour(s, track, colour); });
+}
+
 EditResult<> Document::clearTrack(int track) {
     return apply(tr("Clear Track"), [=](DocumentState& s) { return animation_ops::clearTrack(s, track); });
 }

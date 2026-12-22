@@ -1647,17 +1647,7 @@ void TimelinePanel::showTrackMenu(int track, const QPoint& globalPos) {
     QAction* lock = menu.addAction(t.locked ? tr("Unlock Track") : tr("Lock Track"));
     QAction* fold = menu.addAction(a.view.collapsed.contains(t.id) ? tr("Expand Track") : tr("Collapse Track"));
     // The track's label colour, to sort tracks by (feedback: "similar to how after effects does it").
-    QMenu* colours = menu.addMenu(tr("Label Colour"));
-    colours->setObjectName(QStringLiteral("trackLabelMenu"));
-    std::map<QAction*, int> labels;
-    for (int label = 0; label <= AnimationTrack::kLabels; ++label) {
-        QAction* c =
-            colours->addAction(colour_menu::swatch(label ? QBrush(track_labels::colour(label)) : QBrush()), track_labels::name(label));
-        c->setObjectName(QStringLiteral("trackLabel%1").arg(label));
-        if (label == t.label)
-            colour_menu::tick(c);
-        labels[c] = label;
-    }
+    colour_menu::addTo(&menu, t);
     if (t.isDrawn())
         menu.addAction(trackOpacityRow(&menu, track));
     menu.addSeparator();
@@ -1684,8 +1674,8 @@ void TimelinePanel::showTrackMenu(int track, const QPoint& globalPos) {
         emit trackLockedRequested(track, !wasLocked);
     else if (chosen == fold)
         toggleCollapsed(track);
-    else if (const auto it = labels.find(chosen); it != labels.end())
-        report(m_doc->setTrackLabel(track, it->second));
+    else if (const std::optional<int> colour = colour_menu::picked(&menu, chosen))
+        emit trackColourRequested(track, *colour);
     else if (chosen == clear)
         emit clearTrackRequested(track);
     else if (chosen == remove)

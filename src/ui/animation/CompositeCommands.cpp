@@ -25,6 +25,7 @@ void AnimationController::connectComposites() {
     connect(m_panel, &TimelinePanel::closeCompositeRequested, this, &AnimationController::closeComposite);
     connect(m_panel, &TimelinePanel::breakApartRequested, this, &AnimationController::breakApart);
     connect(m_panel, &TimelinePanel::compositeColourRequested, this, &AnimationController::colourComposites);
+    connect(m_panel, &TimelinePanel::trackColourRequested, this, &AnimationController::colourTrack);
     connect(m_panel, &TimelinePanel::compositesToggled, this, &AnimationController::showComposites);
 }
 
@@ -134,13 +135,25 @@ void AnimationController::colourComposites(const std::vector<int>& ids, int whic
         report(m_doc->labelComposites(ids, which));
         return;
     }
-    const QColor picked = askCompositeColour(track_labels::colour(*m_doc->animation().composite(ids.front())));
+    const QColor picked = askColour(track_labels::colour(*m_doc->animation().composite(ids.front())), tr("Composite Colour"));
     if (picked.isValid() && m_doc)
         report(m_doc->colourComposites(ids, picked.rgb()));
 }
 
-QColor AnimationController::askCompositeColour(const QColor& now) {
-    return QColorDialog::getColor(now, m_parent, tr("Composite Colour"));
+void AnimationController::colourTrack(int track, int which) {
+    if (which != colour_menu::kCustom) {
+        report(m_doc->setTrackLabel(track, which));
+        return;
+    }
+    const QColor now = track_labels::colour(m_doc->animation().tracks[static_cast<std::size_t>(track)]);
+    const QColor white(Qt::white);  // ui-tokens: allow: where the picker starts for a track without a colour, a user's colour
+    const QColor picked = askColour(now.isValid() ? now : white, tr("Label Colour"));
+    if (picked.isValid() && m_doc)
+        report(m_doc->setTrackColour(track, picked.rgb()));
+}
+
+QColor AnimationController::askColour(const QColor& now, const QString& title) {
+    return QColorDialog::getColor(now, m_parent, title);
 }
 
 void AnimationController::copyComposites(const std::vector<int>& ids) {

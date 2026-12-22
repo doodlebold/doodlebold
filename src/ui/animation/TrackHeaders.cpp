@@ -2,6 +2,7 @@
 
 #include "core/document/Document.h"
 #include "ui/Theme.h"
+#include "ui/animation/CompositeInk.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TrackLabels.h"
 
@@ -15,6 +16,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <tuple>
 
 namespace doodlebold {
 
@@ -48,8 +51,9 @@ constexpr double kLabelShare = 0.5;
 constexpr double kLabelCurrentShare = 0.7;
 constexpr Theme::Px kCurrentFrame = Theme::kBorderStrong;
 constexpr Theme::Px kOpenStrip{4};  // component metric: inside a composite, its colour at each row's left, as the approved mock's
-// Above this lightness (0 … 1) a row's ground takes dark text: the light labels at the current row's share.
-constexpr double kLightRow = 0.62;
+// How much less of a track's own colour is tried at a time where the row's light text and icons can't be read on it: too little to
+// see a step, so a row has as much of the colour as reading allows.
+constexpr double kLessColour = 0.02;
 // How faint a button that is off (an unlocked lock) is drawn: there, but not asking to be pressed.
 constexpr double kOffOpacity = 0.3;
 // The drawn signs (chevron, kind, speaker), px: one line width for all, as the layers panel's icons' strokes look at 18 px.
@@ -192,18 +196,20 @@ void TrackHeaders::setRaised(bool raised) {
     update();
 }
 
-QColor TrackHeaders::labelGround(int label, bool current) {
-    const QColor over = track_labels::colour(label);
+QColor TrackHeaders::labelGround(const AnimationTrack& track, bool current) {
+    const QColor over = track_labels::colour(track);
     if (!over.isValid())
         return {};
-    const QColor base = Theme::color(Token::Window);
-    const double share = current ? kLabelCurrentShare : kLabelShare;
-    const auto towards = [share](float from, float to) { return static_cast<float>(from + (to - from) * share); };
-    return QColor::fromRgbF(towards(base.redF(), over.redF()), towards(base.greenF(), over.greenF()), towards(base.blueF(), over.blueF()));
-}
-
-QColor TrackHeaders::inkOn(const QColor& ground) {
-    return Theme::color(ground.lightnessF() > kLightRow ? Token::Base : Token::Text);
+    static std::map<std::tuple<QRgb, bool, bool>, QColor> grounds;  // each worked out once, not in every paint
+    const auto [ground, isNew] = grounds.try_emplace({over.rgb(), current, track.colour.has_value()});
+    if (!isNew)
+        return ground->second;
+    const QColor base = Theme::color(Token::Window), text = Theme::color(Token::Text);
+    double share = current ? kLabelCurrentShare : kLabelShare;
+    ground->second = composite_ink::mixed(base, over, share);
+    while (track.colour && share > 0 && composite_ink::contrast(text, ground->second) < composite_ink::kLeastWhiteContrast)
+        ground->second = composite_ink::mixed(base, over, share -= kLessColour);
+    return ground->second;
 }
 
 // A row filling the track's slot, a line between it and the next; the current track's filled with the accent, as the mock's.
@@ -220,8 +226,8 @@ void TrackHeaders::paintRow(QPainter& p, int track) {
     // Feedback: "Label coloring should color the entire block": a labelled track's row is its colour, over the panel's
     // ground, stronger for the current track, which also has the accent's frame round it; a row without a label is the
     // panel's, or the accent for the current track, as before. A chosen track has the accent faintly over that.
-    const QColor label = track_labels::colour(t ? t->label : 0);
-    const QColor ground = label.isValid() ? labelGround(t->label, current) : Theme::color(current ? Token::Accent : Token::Window);
+    const QColor label = t ? labelGround(*t, current) : QColor();
+    const QColor ground = label.isValid() ? label : Theme::color(current ? Token::Accent : Token::Window);
     p.fillRect(row, ground);
     if (selected && !current) {
         QColor chosen = Theme::color(Token::Accent);
@@ -237,10 +243,7 @@ void TrackHeaders::paintRow(QPainter& p, int track) {
         p.fillRect(QRect(row.left(), row.top(), kOpenStrip, row.height()), open);
     p.setPen(Theme::color(Token::Base));
     p.drawLine(row.bottomLeft(), row.bottomRight());
-    // Dark ink on a light row (a yellow or sea-foam label), the theme's light ink on the others.
-    const QColor ink = hidden                            ? Theme::color(Token::TextDisabled)
-                       : ground.lightnessF() > kLightRow ? Theme::color(Token::Base)
-                                                         : Theme::color(current && !label.isValid() ? Token::AccentText : Token::Text);
+    const QColor ink = Theme::color(hidden ? Token::TextDisabled : current && !label.isValid() ? Token::AccentText : Token::Text);
     p.setRenderHint(QPainter::Antialiasing);
     paintThumb(p, thumbRect(row), track, kind);
     paintChevron(p, chevronRect(row), t && a.view.collapsed.contains(t->id), ink);

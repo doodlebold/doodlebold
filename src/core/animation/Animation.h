@@ -161,6 +161,7 @@ struct AnimationTrack {
     int volume = kFullVolume;            // a sound track's loudness, percent of its clips' own: played and exported so
     int opacity = kFullOpacity;          // a drawn track's, percent: its frame's layers flattened, then drawn so over the tracks below
     int label = 0;                       // its label colour, to sort tracks by (1 … kLabels, the timeline's palette); 0: none
+    std::optional<QRgb> colour;  // one of its own, opaque, shown in place of the label's or of none
 
     // How many label colours a track can have (the timeline's palette, TrackLabels): eight, as many as can be told apart at a
     // glance in a row's strip.

@@ -13,10 +13,6 @@ namespace {
 
 using Token = Theme::Token;
 
-// The contrast white needs on a composite's colour to be what is written there. WCAG asks 4.5 of small text and 3 of large or bold
-// text and of icons. White titles were asked for (feedback), and at 4.5 no label colour would have one: at 3 Red (3.83) and Blue
-// (3.96) do, and the dark ink on the others keeps 6 and more.
-constexpr double kLeastWhiteContrast = 3.0;
 // The contrast text needs, WCAG's for any size: a composite's name on the title bar.
 constexpr double kLeastNameContrast = 4.5;
 // How much of the text colour is mixed into a composite's colour where its name is written on a dark surface, the canvas's title.
@@ -74,7 +70,8 @@ double luminance(const QColor& c) {
     return kRed * linear(c.redF()) + kGreen * linear(c.greenF()) + kBlue * linear(c.blueF());
 }
 
-// WCAG 2's contrast of two colours, 1 to 21.
+}
+
 double contrast(const QColor& a, const QColor& b) {
     constexpr double kFlare = 0.05;  // the light a screen reflects, in WCAG's formula
     const auto [darker, lighter] = std::minmax({luminance(a), luminance(b)});
@@ -84,8 +81,6 @@ double contrast(const QColor& a, const QColor& b) {
 QColor mixed(const QColor& from, const QColor& to, double share) {
     const auto channel = [share](double a, double b) { return static_cast<float>(a + (b - a) * share); };
     return QColor::fromRgbF(channel(from.redF(), to.redF()), channel(from.greenF(), to.greenF()), channel(from.blueF(), to.blueF()));
-}
-
 }
 
 QColor dark() {

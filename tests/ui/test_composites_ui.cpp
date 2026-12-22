@@ -340,7 +340,7 @@ protected:
     }
     // An item of a menu's Colour menu, which opens beside it.
     static void pickColour(QMenu* menu, const QString& text) {
-        auto* colours = menu->findChild<QMenu*>(QStringLiteral("compositeColourMenu"));
+        auto* colours = menu->findChild<QMenu*>();
         ASSERT_TRUE(colours);
         menu->setActiveAction(colours->menuAction());
         QKeyEvent right(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
@@ -348,7 +348,7 @@ protected:
         ASSERT_TRUE(colours->isVisible());
         pick(colours, text);
     }
-    static QStringList coloursOf(QMenu* menu) { return textsOf(menu->findChild<QMenu*>(QStringLiteral("compositeColourMenu"))); }
+    static QStringList coloursOf(QMenu* menu) { return textsOf(menu->findChild<QMenu*>()); }
     // The colour picker that opens within `open`, given to `use`, which closes it.
     void withPicker(const std::function<void()>& open, const std::function<void(QColorDialog*)>& use) {
         bool seen = false;
@@ -1698,6 +1698,106 @@ TEST_F(CompositesUiTest, ACustomColourShowsEverywhere) {
     const QImage title = canvas->grab(QRect(0, 0, canvas->width(), DoodleboldStyle::kTitleBarHeight)).toImage();
     if (test::px(2) >= 2) {  // smaller, its letters are too thin for a pixel of the whole colour
         EXPECT_TRUE(shows(title, composite_ink::nameColour(custom))) << "its name in the title, lighter";
+    }
+}
+
+// A track's Label Colour: None and the same menu, Custom … with the same picker, shown on the row, the folded chip and the lane.
+TEST_F(CompositesUiTest, TracksTakeCustomColours) {
+    const QStringList names{"None", "Red", "Yellow", "Sea Foam", "Aqua", "Blue", "Lavender", "Pink", "-", "Custom …"};
+    const auto ticked = [&names](int at) {
+        QStringList out = names;
+        if (at >= 0)
+            out[at] += QStringLiteral("  ✓");
+        return out;
+    };
+    frames(2);
+    const QColor custom(20, 200, 60);
+    const auto track = [this]() -> const AnimationTrack& { return doc->animation().tracks[0]; };
+    const auto withTrackMenu = [&](const std::function<void(QMenu*)>& use) {
+        withMenu("trackMenu", [&] { rightClick(headers(), headers()->trackRow(0).center()); }, use);
+    };
+    const auto picks = [&](const char* text) {
+        return [&, text] { withTrackMenu([&](QMenu* menu) { pickColour(menu, QString::fromUtf8(text)); }); };
+    };
+    const auto expectTicked = [&](int at, const char* what) {
+        withTrackMenu([&](QMenu* menu) {
+            EXPECT_EQ(menu->findChild<QMenu*>()->title(), QStringLiteral("Label Colour"));
+            EXPECT_EQ(coloursOf(menu), ticked(at)) << what;
+        });
+    };
+    expectTicked(0, "None");
+    const int steps = doc->undoStack()->index();
+    withPicker(picks("Custom …"), [&](QColorDialog* picker) {
+        EXPECT_EQ(picker->windowTitle(), QStringLiteral("Label Colour"));
+        EXPECT_FALSE(picker->testOption(QColorDialog::ShowAlphaChannel));
+        EXPECT_EQ(picker->currentColor(), QColor(Qt::white)) << "it has none";
+        picker->setCurrentColor(custom);
+        picker->reject();
+    });
+    EXPECT_EQ(doc->undoStack()->index(), steps);
+    picks("Blue")();
+    EXPECT_EQ(track().label, 5);
+    expectTicked(5, "Blue");
+    withPicker(picks("Custom …"), [&](QColorDialog* picker) {
+        EXPECT_EQ(picker->currentColor(), track_labels::colour(5));
+        picker->setCurrentColor(custom);
+        picker->accept();
+    });
+    EXPECT_EQ(track().colour, custom.rgb());
+    EXPECT_EQ(doc->undoStack()->index(), steps + 2);
+    EXPECT_EQ(doc->undoStack()->undoText(), QStringLiteral("Track Colour"));
+    expectTicked(9, "its own");
+    const QPoint inRow(headers()->trackRow(0).center().x(), headers()->trackRow(0).top() + test::px(3));
+    EXPECT_EQ(at(headers(), inRow).rgb(), TrackHeaders::labelGround(track(), true).rgb());
+    picks("None")();
+    EXPECT_EQ(track().label, 0);
+    EXPECT_FALSE(track().colour);
+    ASSERT_TRUE(doc->setTrackLabel(0, AnimationTrack::kLabels));
+    settle();
+    expectTicked(-1, "Peach");
+    EXPECT_EQ(at(headers(), inRow).rgb(), TrackHeaders::labelGround(track(), true).rgb());
+}
+
+// The light text and icons read on a track's row and chip whatever its own colour; the labels' rows are as they were.
+TEST_F(CompositesUiTest, TrackRowsReadInAnyColour) {
+    constexpr double kLeast = 3.0;
+    const QColor text = Theme::color(Theme::Token::Text), window = Theme::color(Theme::Token::Window);
+    AnimationTrack track;
+    EXPECT_FALSE(TrackHeaders::labelGround(track, true).isValid());
+    for (track.label = 1; track.label <= AnimationTrack::kLabels; ++track.label)
+        for (const bool current : {true, false}) {
+            const QColor ground = TrackHeaders::labelGround(track, current), label = track_labels::colour(track.label);
+            const double share = current ? 0.7 : 0.5;
+            EXPECT_NEAR(ground.red(), window.red() + (label.red() - window.red()) * share, 1) << track.label;
+            EXPECT_NEAR(ground.green(), window.green() + (label.green() - window.green()) * share, 1) << track.label;
+            EXPECT_NEAR(ground.blue(), window.blue() + (label.blue() - window.blue()) * share, 1) << track.label;
+        }
+    track.label = 0;
+    constexpr int kStep = 51;  // six values a channel
+    for (int r = 0; r <= 255; r += kStep)
+        for (int g = 0; g <= 255; g += kStep)
+            for (int b = 0; b <= 255; b += kStep)
+                for (const bool current : {true, false}) {
+                    track.colour = qRgb(r, g, b);
+                    EXPECT_GE(contrast(text, TrackHeaders::labelGround(track, current)), kLeast) << r << ' ' << g << ' ' << b;
+                }
+}
+
+// A lane is tinted in the track's own colour, faintly, under its frames: their pictures are the same to the pixel.
+TEST_F(CompositesUiTest, ALanesTintIsUnderFrames) {
+    frames(2);
+    waitFor([this] { return shows(strip()->grab(strip()->cellRect(0, 1)).toImage(), QColor::fromHsv(40, 200, 200)); });
+    const QRect picture = strip()->cellRect(0, 1).adjusted(test::px(4), test::px(4), -test::px(4), -test::px(4));
+    const QPoint lane(strip()->width() - test::px(4), strip()->slotRect(0).center().y());
+    const QImage plain = strip()->grab(picture).toImage();
+    const QColor empty = at(strip(), lane);
+    for (const QRgb colour : {qRgb(255, 255, 255), qRgb(0, 0, 0), qRgb(0, 255, 0)}) {
+        ASSERT_TRUE(doc->setTrackColour(0, colour));
+        settle();
+        EXPECT_EQ(strip()->grab(picture).toImage(), plain) << colour;
+        const QColor now = at(strip(), lane);
+        EXPECT_NE(now, empty) << colour;
+        EXPECT_LE(std::abs(now.green() - empty.green()), 30) << colour << ": faint";
     }
 }
 

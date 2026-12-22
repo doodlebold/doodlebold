@@ -14,6 +14,15 @@ namespace doodlebold::composite_ink {
 // The most room an open composite's name takes on the timeline's bar and on the pill over the canvas; longer is cut.
 inline constexpr Theme::Px kNameWidth{160};  // component metric, described above
 
+// WCAG 2's contrast of two colours, 1 to 21.
+double contrast(const QColor& a, const QColor& b);
+// The contrast light text needs on a composite's or a track's colour. WCAG asks 4.5 of small text and 3 of large or bold text and of
+// icons. White titles were asked for (feedback), and at 4.5 no label colour would have one: at 3 Red (3.83) and Blue (3.96) do, and the
+// dark ink on the others keeps 6 and more.
+inline constexpr double kLeastWhiteContrast = 3.0;
+// `share` of the way from one colour to another.
+QColor mixed(const QColor& from, const QColor& to, double share);
+
 // White, or the dark ink where white can't be read on the colour. Worked out when a colour changes, not in a paint.
 QColor inkOn(const QColor& composite);
 QColor dark();

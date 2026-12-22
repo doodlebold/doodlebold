@@ -97,7 +97,7 @@ void FoldedTrackHeaders::paintChip(QPainter& p, int track) {
     const Animation& a = m_doc->animation();
     const AnimationTrack* t = a.tracks.empty() ? nullptr : &a.tracks[static_cast<std::size_t>(track)];
     const bool current = !t || (t->hasFrames() && track == a.currentTrack);
-    const QColor labelled = TrackHeaders::labelGround(t ? t->label : 0, current);
+    const QColor labelled = t ? TrackHeaders::labelGround(*t, current) : QColor();
     const QColor ground = labelled.isValid() ? labelled : Theme::color(Token::Hover);
     p.setPen(Qt::NoPen);
     p.setBrush(ground);
@@ -109,7 +109,7 @@ void FoldedTrackHeaders::paintChip(QPainter& p, int track) {
         p.setBrush(Qt::NoBrush);
         p.drawRoundedRect(QRectF(chip).adjusted(-away, -away, away, away), radius, radius);
     }
-    p.setPen(t && t->hidden ? Theme::color(Token::TextDisabled) : TrackHeaders::inkOn(ground));
+    p.setPen(t && t->hidden ? Theme::color(Token::TextDisabled) : Theme::color(Token::Text));
     p.setFont(Theme::font(Theme::TextRole::Label));
     p.drawText(chip, Qt::AlignCenter, trackName(track).left(1).toUpper());
 }

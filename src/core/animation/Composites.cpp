@@ -493,6 +493,7 @@ std::vector<AnimationTrack> innerTracks(DocumentState& s, const FramesByTrack& p
         AnimationTrack inner = makeTrack(s);
         inner.name = from.name;
         inner.label = from.label;
+        inner.colour = from.colour;
         inner.opacity = from.opacity;
         inner.hidden = from.hidden && !allHidden;  // a composite shows something
         inner.frames = emptyBeats(s, from.startBeat(frames.front()) - earliest);
@@ -781,6 +782,7 @@ EditResult<> breakApart(DocumentState& s, int track, int block) {
         AnimationTrack t = makeTrack(s);
         t.name = inner.name;
         t.label = inner.label;
+        t.colour = inner.colour;
         t.hidden = inner.hidden || home.hidden;
         t.opacity = (inner.opacity * home.opacity + AnimationTrack::kFullOpacity / 2) / AnimationTrack::kFullOpacity;  // to the nearest
         t.frames = emptyBeats(s, start);

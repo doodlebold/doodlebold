@@ -242,6 +242,7 @@ public:
     EditResult<> deleteTrack(int track);
     EditResult<> deleteTracks(const std::vector<int>& tracks);
     EditResult<> setTrackLabel(int track, int label);
+    EditResult<> setTrackColour(int track, QRgb colour);
     EditResult<> clearTrack(int track);
     EditResult<> renameTrack(int track, const QString& name);
     EditResult<> moveTrack(int track, int to);

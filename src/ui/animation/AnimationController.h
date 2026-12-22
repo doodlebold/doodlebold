@@ -149,7 +149,7 @@ protected:
     virtual std::optional<int> askRepeatTimes(int frames, int tracks);
     virtual std::optional<int> askRepeatComposite(int beats, int now);
     virtual bool confirmDeleteComposites(const animation_ops::CompositeDeletion& deletion);
-    virtual QColor askCompositeColour(const QColor& now);  // Custom …; an invalid one: cancelled
+    virtual QColor askColour(const QColor& now, const QString& title);  // Custom …; an invalid one: cancelled
     virtual std::optional<TimelineView> askOnionSkin(const TimelineView& now);
 
 private:
@@ -161,6 +161,7 @@ private:
     void repeatBlock(animation_ops::FrameCell cell);
     void keepCopied(animation_ops::CopiedFrames copied);
     void colourComposites(const std::vector<int>& ids, int which);
+    void colourTrack(int track, int which);
     void copyComposites(const std::vector<int>& ids);
     void pasteComposites();
     void duplicateComposites(const std::vector<int>& ids);

@@ -110,6 +110,8 @@ EditResult<> deleteTrack(DocumentState& s, int track);
 EditResult<> deleteTracks(DocumentState& s, std::vector<int> tracks);
 // A track's label colour, 0 (none) … AnimationTrack::kLabels. NoSuchTrack outside that.
 EditResult<> setTrackLabel(DocumentState& s, int track, int label);
+// A colour of its own, opaque, in place of the label's, which it keeps: a build that doesn't know the colour shows that.
+EditResult<> setTrackColour(DocumentState& s, int track, QRgb colour);
 // Clear Track: every frame goes and no hold is left: one empty frame of one beat, with layers named and set like its frame at
 // the playhead. NoChange if it is one empty frame of one beat already. A sound track's clips go.
 EditResult<> clearTrack(DocumentState& s, int track);

@@ -856,6 +856,7 @@ EditResult<int> duplicateTrack(DocumentState& s, int track) {
     copy.name = QStringLiteral("%1 copy").arg(from.name);
     copy.hidden = from.hidden;
     copy.label = from.label;
+    copy.colour = from.colour;
     for (int i = 0; i < from.frameCount(); ++i) {
         if (const AnimationFrame& block = from.frames[static_cast<std::size_t>(i)]; block.isBlock()) {
             copy.frames.push_back(blockCopy(a, block));
@@ -919,10 +920,22 @@ EditResult<> deleteTracks(DocumentState& s, std::vector<int> tracks) {
 EditResult<> setTrackLabel(DocumentState& s, int track, int label) {
     if (!validTrack(s, track) || label < 0 || label > AnimationTrack::kLabels)
         return Failure::failure(EditError::NoSuchTrack);
-    int& now = s.animation.tracks[static_cast<std::size_t>(track)].label;
-    if (now == label)
+    AnimationTrack& t = s.animation.tracks[static_cast<std::size_t>(track)];
+    if (t.label == label && !t.colour)
         return Failure::failure(EditError::NoChange);
-    now = label;
+    t.label = label;
+    t.colour.reset();
+    return {};
+}
+
+EditResult<> setTrackColour(DocumentState& s, int track, QRgb colour) {
+    if (!validTrack(s, track))
+        return Failure::failure(EditError::NoSuchTrack);
+    std::optional<QRgb>& now = s.animation.tracks[static_cast<std::size_t>(track)].colour;
+    const QRgb opaque = QColor::fromRgb(colour).rgb();
+    if (now == opaque)
+        return Failure::failure(EditError::NoChange);
+    now = opaque;
     return {};
 }
 

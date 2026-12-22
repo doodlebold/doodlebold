@@ -30,12 +30,7 @@ QBrush rainbow() {
     return ring;
 }
 
-QMenu* colourMenuOf(const QMenu* menu) {
-    return menu->findChild<QMenu*>(QStringLiteral("compositeColourMenu"));
-}
-
-}
-
+// A menu item's swatch; an empty square with no brush.
 QIcon swatch(const QBrush& fill) {
     const qreal ratio = qApp->devicePixelRatio();
     QPixmap pixmap(QSize(kMarkSize, kMarkSize) * ratio);
@@ -50,31 +45,56 @@ QIcon swatch(const QBrush& fill) {
     return QIcon(pixmap);
 }
 
+// The item of the colour something has.
 void tick(QAction* item) {
     item->setText(item->text() + QStringLiteral("  ✓"));
 }
 
+// The colours, then Custom …. `has` is the item of the one there is; none is ticked for one that isn't among them.
+void fill(QMenu* colours, bool withNone, std::optional<int> has) {
+    const auto add = [&](const QBrush& brush, const QString& name, int which) {
+        QAction* item = colours->addAction(swatch(brush), name);
+        item->setData(which);
+        if (has == which)
+            tick(item);
+    };
+    if (withNone)
+        add(QBrush(), track_labels::name(kNone), kNone);
+    for (int label = 1; label <= Composite::kLabels; ++label)
+        add(track_labels::colour(label), track_labels::name(label), label);
+    colours->addSeparator();
+    add(rainbow(), tr("Custom …"), kCustom);
+}
+
+QMenu* submenu(QMenu* menu, const QString& title, const char* name) {
+    QMenu* colours = menu->addMenu(title);
+    colours->setObjectName(QLatin1String(name));
+    return colours;
+}
+
+}
+
 void addTo(QMenu* menu, const std::vector<CompositeHandle>& composites) {
-    QMenu* colours = menu->addMenu(tr("Colour"));
-    colours->setObjectName(QStringLiteral("compositeColourMenu"));
     const Composite& first = *composites.front();
     const bool alike = std::ranges::all_of(
         composites, [&first](const CompositeHandle& c) { return track_labels::colour(*c) == track_labels::colour(first); });
-    const auto add = [colours](const QIcon& icon, const QString& name, int which, bool has) {
-        QAction* item = colours->addAction(icon, name);
-        item->setData(which);
-        if (has)
-            tick(item);
-    };
-    for (int label = 1; label <= Composite::kLabels; ++label)
-        add(swatch(track_labels::colour(label)), track_labels::name(label), label, alike && !first.colour && first.label == label);
-    colours->addSeparator();
-    add(swatch(rainbow()), tr("Custom …"), kCustom, alike && first.colour);
+    fill(submenu(menu, tr("Colour"), "compositeColourMenu"), false,
+         alike ? std::optional(first.colour ? kCustom : first.label) : std::nullopt);
+}
+
+void addTo(QMenu* menu, const AnimationTrack& track) {
+    QMenu* colours = submenu(menu, tr("Label Colour"), "trackLabelMenu");
+    fill(colours, true, track.colour ? kCustom : track.label);
+    for (QAction* item : colours->actions())
+        if (const int which = item->data().toInt(); !item->isSeparator())
+            item->setObjectName(which == kCustom ? QStringLiteral("trackLabelCustom") : QStringLiteral("trackLabel%1").arg(which));
 }
 
 std::optional<int> picked(const QMenu* menu, const QAction* item) {
-    const QMenu* colours = colourMenuOf(menu);
-    return item && colours->actions().contains(item) ? std::optional(item->data().toInt()) : std::nullopt;
+    for (const QMenu* colours : menu->findChildren<QMenu*>())  // no other submenu is in these menus
+        if (colours->actions().contains(item))
+            return item->data().toInt();
+    return std::nullopt;
 }
 
 }

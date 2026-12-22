@@ -32,7 +32,10 @@ inline QColor colour(int label) {
                                                           : QColor();
 }
 
-// A composite's colour: its own, or its label's.
+// A track's or a composite's colour: its own, or its label's.
+inline QColor colour(const AnimationTrack& track) {
+    return track.colour ? QColor::fromRgb(*track.colour) : colour(track.label);
+}
 inline QColor colour(const Composite& composite) {
     return composite.colour ? QColor::fromRgb(*composite.colour) : colour(composite.label);
 }

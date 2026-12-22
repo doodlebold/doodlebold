@@ -1418,7 +1418,7 @@ void FrameStrip::paintLabelTint(QPainter& p, int track) {
     if (!m_doc || track >= m_doc->animation().trackCount())
         return;
     const Animation& a = m_doc->animation();
-    QColor tint = track_labels::colour(a.tracks[static_cast<std::size_t>(track)].label);
+    QColor tint = track_labels::colour(a.tracks[static_cast<std::size_t>(track)]);
     if (tint.isValid())
         tint.setAlpha(kLabelTintAlpha);
     else if (tint = track_labels::ofOpenComposite(a); tint.isValid())

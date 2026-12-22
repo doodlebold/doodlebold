@@ -295,6 +295,51 @@ TEST(Composites, CustomColoursTakeNoLabel) {
     EXPECT_TRUE(doc.animation().composite(one)->colour) << "a block of its own canvas's plays the same one";
 }
 
+// A track's own colour: over any label or none, one step each; its copy has it, a composite made of it, and the track broken out.
+TEST(Composites, ATracksColourGoesWithIt) {
+    const FirstLabels first;
+    constexpr QRgb kDark = qRgb(75, 31, 111), kLight = qRgb(250, 250, 240);
+    Document doc(kCompositeCanvas, Qt::white);
+    drawTwoTracks(doc);
+    const std::vector<QImage> before = pictures(doc.state());
+    ASSERT_TRUE(doc.setTrackLabel(0, 8).ok()) << "Peach, as a file from before may have it";
+    ASSERT_TRUE(doc.setTrackColour(0, qRgba(75, 31, 111, 40)).ok());
+    EXPECT_EQ(trackAt(doc, 0).colour, kDark) << "opaque";
+    EXPECT_EQ(trackAt(doc, 0).label, 8) << "for a build that doesn't know the colour";
+    EXPECT_EQ(doc.undoStack()->undoText(), QStringLiteral("Track Colour"));
+    expectRefused(doc.setTrackColour(0, kDark), EditError::NoChange, "the same again");
+    expectRefused(doc.setTrackColour(9, kDark), EditError::NoSuchTrack, "none");
+    ASSERT_TRUE(doc.setTrackLabel(0, 8).ok()) << "the label it has, in place of the colour";
+    EXPECT_FALSE(trackAt(doc, 0).colour);
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_EQ(trackAt(doc, 0).colour, kDark);
+    ASSERT_TRUE(doc.setTrackColour(1, kLight).ok());
+    EXPECT_EQ(trackAt(doc, 1).label, 0);
+    expectSamePictures(before, pictures(doc.state()), "coloured");
+
+    ASSERT_TRUE(doc.duplicateTrack(0).ok());
+    EXPECT_EQ(trackAt(doc, 1).colour, kDark);
+    EXPECT_EQ(trackAt(doc, 1).label, 8);
+    ASSERT_TRUE(doc.undo().ok());
+
+    std::vector<FrameCell> cells = cellsOf(0, {0, 1});
+    cells.push_back({1, 0});
+    const auto made = doc.makeComposite(cells);
+    ASSERT_TRUE(made.ok());
+    const CompositeHandle c = doc.animation().composite(made.value());
+    ASSERT_EQ(c->tracks.size(), 2u);
+    EXPECT_EQ(c->tracks[0].colour, kDark);
+    EXPECT_EQ(c->tracks[1].colour, kLight);
+    ASSERT_TRUE(doc.openComposite(made.value()).ok());
+    ASSERT_TRUE(doc.setTrackColour(1, kDark).ok());
+    ASSERT_TRUE(doc.closeComposite().ok());
+    EXPECT_EQ(trackAt(doc, 1).colour, kLight) << "the canvas's own track";
+    ASSERT_TRUE(doc.breakApart(0, 0).ok());
+    EXPECT_EQ(trackAt(doc, 0).colour, kDark);
+    EXPECT_EQ(trackAt(doc, 1).colour, kDark) << "the inner one, as it was coloured inside";
+    expectWhole(doc.state());
+}
+
 // One undo step each, for one or several, also on the open one, which keeps it as it closes. No picture changes.
 TEST(Composites, ColoursAreSetAndUndone) {
     const FirstLabels first;
@@ -1349,7 +1394,7 @@ void doSomething(Document& doc, QRandomGenerator& random) {
         const int t = below(std::max(1, a.trackCount()));
         cells.push_back({t, below(a.tracks.empty() ? 1 : a.tracks[std::size_t(t)].frameCount())});
     }
-    switch (below(30)) {
+    switch (below(31)) {
     case 0:
     case 1: (void)doc.makeComposite(cells); break;
     case 2: (void)doc.openComposite(id, below(5)); break;
@@ -1390,6 +1435,7 @@ void doSomething(Document& doc, QRandomGenerator& random) {
     case 26: (void)doc.newComposite(); break;
     case 27: (void)doc.labelComposites({id}, 1 + below(Composite::kLabels)); break;
     case 28: (void)doc.colourComposites({id}, random.generate()); break;
+    case 29: (void)(below(2) ? doc.setTrackColour(track, random.generate()) : doc.setTrackLabel(track, below(9))); break;
     default:
         if (doc.paintTarget(doc.currentLayerId()).ok())
             stroke(doc, random.generate(), QRect(below(20), below(20), 1 + below(50), 1 + below(40)));
