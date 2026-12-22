@@ -628,6 +628,8 @@ EditResult<> keepOnly(DocumentState& s) {
         return Failure::failure(EditError::NoChange);
     if (a.parked)
         return Failure::failure(EditError::CompositeOpen);  // the timeline set aside would go unseen
+    if (topLevel(s).empty())
+        return Failure::failure(EditError::LastLayer);  // past every track's end
     // What the playhead shows is in the stack already, and stays as ordinary layers; a block's copies become the canvas's own.
     std::map<LayerId, LayerId> renamed;
     for (const AnimationTrack& t : a.tracks)

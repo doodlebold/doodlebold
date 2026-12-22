@@ -231,6 +231,17 @@ TEST(Animation, KeepOnlyThisFrameMakesAPictureAgain) {
     EXPECT_EQ(doc.frameCount(), 2);
 }
 
+// Past every track's end nothing shows, so there is no layer to keep: a canvas without one could never be saved.
+TEST(Animation, KeepOnlyNothingIsRefused) {
+    constexpr int kPastEveryEnd = 5;
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.goToBeat(kPastEveryEnd));
+    EXPECT_EQ(doc.keepOnlyCurrentFrame().error(), EditError::LastLayer);
+    EXPECT_EQ(doc.frameCount(), 2);
+    doodlebold::testing::expectSavesSafely(doc.content());
+}
+
 TEST(Animation, OnionSkinsAreDisplayOnly) {
     Document doc(QSize(64, 64), Qt::white);
     paint(doc, QRect(0, 0, 10, 10), Qt::black);
