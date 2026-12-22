@@ -271,6 +271,16 @@ const std::vector<Kind>& kinds() {
              ASSERT_TRUE(d.setPlayRange(1, 4).ok());
              ASSERT_TRUE(d.openComposite(id).ok());
          }},
+        {"a still picture's, blank and unused",
+         [](Document& d) {
+             stroke(d, 7);
+             ASSERT_TRUE(d.newComposite().ok());
+         }},
+        {"blank, played after a frame",
+         [](Document& d) {
+             stroke(d, 7);
+             ASSERT_TRUE(d.placeComposite(d.newComposite().value(), 0, 1).ok());
+         }},
     };
     return all;
 }

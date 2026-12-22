@@ -212,6 +212,7 @@ public:
     EditResult<> openComposite(int id, int beat = 0);
     EditResult<> closeComposite();
     EditResult<int> makeComposite(const std::vector<animation_ops::FrameCell>& cells, const QString& name = {});
+    EditResult<int> newComposite();
     EditResult<int> placeComposite(int id, int track, int at);
     // Several, one after another from there, in one undo step (animation_ops::placeComposites). Copied ones, on a track: the canvas's
     // own when they are from it and still there, else pasted into it first.

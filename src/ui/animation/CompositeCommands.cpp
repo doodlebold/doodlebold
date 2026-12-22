@@ -21,10 +21,6 @@ void AnimationController::connectComposites() {
     connect(m_panel, &TimelinePanel::closeCompositeRequested, this, &AnimationController::closeComposite);
     connect(m_panel, &TimelinePanel::breakApartRequested, this, &AnimationController::breakApart);
     connect(m_panel, &TimelinePanel::compositesToggled, this, &AnimationController::showComposites);
-    connect(m_panel, &TimelinePanel::selectionChanged, this, [this] {
-        if (m_popup)
-            m_popup->setCanMake(m_panel->canMakeComposite());
-    });
 }
 
 // A child of the window the timeline is in, which it has only once the window is built.
@@ -39,7 +35,7 @@ CompositesPopup* AnimationController::compositesPopup() {
         if (m_popup->isAncestorOf(QApplication::focusWidget()))
             m_panel->strip()->setFocus(Qt::OtherFocusReason);
     });
-    connect(m_popup, &CompositesPopup::makeRequested, this, &AnimationController::makeComposite);
+    connect(m_popup, &CompositesPopup::newRequested, this, &AnimationController::newComposite);
     connect(m_popup, &CompositesPopup::openRequested, this, [this](int id) { openComposite(id); });
     connect(m_popup, &CompositesPopup::renameRequested, m_panel, &TimelinePanel::askCompositeName);
     connect(m_popup, &CompositesPopup::copyRequested, this, &AnimationController::copyComposites);
@@ -61,7 +57,6 @@ void AnimationController::showComposites(bool shown) {
         return;
     }
     CompositesPopup* popup = compositesPopup();
-    popup->setCanMake(m_panel->canMakeComposite());
     popup->setCanPaste(!m_copiedComposites.composites.empty());
     // Above the timeline's card, or above the panel alone where it has none.
     const bool inCard = m_panel->parentWidget() && m_panel->parentWidget() != popup->parentWidget();
@@ -81,6 +76,16 @@ void AnimationController::makeComposite() {
         return;
     showComposites(true);
     m_popup->choose({made.value()});
+}
+
+void AnimationController::newComposite() {
+    if (!m_doc)
+        return;
+    stop();
+    const EditResult<int> made = m_doc->newComposite();
+    report(made);
+    if (made)
+        m_popup->choose({made.value()});
 }
 
 void AnimationController::openComposite(int id, int beat) {

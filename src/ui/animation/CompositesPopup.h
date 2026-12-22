@@ -31,16 +31,14 @@ public:
     void setDocument(Document* doc);
     // Above `card`, its right edge on `button`'s.
     void placeOver(const QWidget* card, const QWidget* button);
-    // Whether the frames chosen in the timeline can be made a composite, and whether there are copied ones to paste.
-    void setCanMake(bool can);
-    void setCanPaste(bool can);
+    void setCanPaste(bool can);  // whether there are copied ones
     CompositeList* list() const { return m_list; }
     std::vector<int> chosen() const;
-    // New ones made by Paste or Duplicate, or the one just made: the search is cleared so they show.
+    // New ones made by Paste or Duplicate, or the one just made or added: the search is cleared so they show.
     void choose(const std::vector<int>& ids);
 
 signals:
-    void makeRequested();
+    void newRequested();
     void openRequested(int id);
     void renameRequested(int id);
     void copyRequested(const std::vector<int>& ids);
@@ -70,7 +68,7 @@ private:
     CompositeList* m_list;
     QLineEdit* m_search;
     QLabel* m_count;
-    QToolButton* m_make;
+    QToolButton* m_new;
     QToolButton* m_open;
     QToolButton* m_copy;
     QToolButton* m_paste;

@@ -401,6 +401,10 @@ int nextLabel(const Animation& a) {
     return static_cast<int>(a.composites.size()) % AnimationTrack::kLabels + 1;
 }
 
+QString nameOfNew(int id) {
+    return QStringLiteral("Composite %1").arg(id);
+}
+
 using FramesByTrack = std::map<int, std::vector<int>>;  // a track's index, its frames' in order
 
 bool selected(const std::vector<int>& frames, int frame) {
@@ -507,7 +511,7 @@ EditResult<int> makeComposite(DocumentState& s, std::vector<FrameCell> cells, co
     const int at = picked[home].front();
     Composite c;
     c.id = a.nextCompositeId++;
-    c.name = name.trimmed().isEmpty() ? QStringLiteral("Composite %1").arg(c.id) : name.trimmed();
+    c.name = name.trimmed().isEmpty() ? nameOfNew(c.id) : name.trimmed();
     c.label = nextLabel(a);
     c.tracks = innerTracks(s, picked, home);
     const int beats = c.beats();
@@ -530,6 +534,26 @@ EditResult<int> makeComposite(DocumentState& s, std::vector<FrameCell> cells, co
     a.beat = currentTrack(s).startBeat(at);
     install(s);
     chooseTrackLayer(s);
+    return id;
+}
+
+EditResult<int> newComposite(DocumentState& s) {
+    using R = EditResult<int>;
+    ensureFrames(s);
+    Animation& a = s.animation;
+    if (s.layers.nextIdValue() >= kFirstCopyId)
+        return R::failure(EditError::MoreLayersThanAFile);
+    Composite c;
+    c.id = a.nextCompositeId++;
+    c.name = nameOfNew(c.id);
+    c.label = nextLabel(a);
+    AnimationTrack only = makeTrack(s);
+    only.frames.push_back(blankFrame(s));
+    c.tracks.push_back(std::move(only));
+    const int id = c.id;
+    a.composites.push_back(std::make_shared<const Composite>(std::move(c)));
+    if (layersAndFolders(s) > file_limits::kMaxLayers)
+        return R::failure(EditError::MoreLayersThanAFile);
     return id;
 }
 

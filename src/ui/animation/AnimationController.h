@@ -63,6 +63,7 @@ public:
     // Composites (CompositeCommands.cpp): one of the selected frames, and what the block's menu, the timeline's top bar
     // and the Composites popup ask for.
     void makeComposite();
+    void newComposite();
     void openComposite(int id, int beat = 0);
     void closeComposite();
     void breakApart(int block);

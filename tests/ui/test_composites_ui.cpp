@@ -1010,7 +1010,7 @@ TEST_F(CompositesUiTest, PastingIntoAnotherCanvas) {
     EXPECT_EQ(doc->animation().tracks.front().frameCount(), 2);
 }
 
-// The frames chosen stay chosen for + while the popup is clicked, and its keys never reach them.
+// The frames chosen stay chosen while the popup is clicked, and its keys never reach them.
 TEST_F(CompositesUiTest, ThePopupKeepsFramesChosen) {
     const int id = composite(2, QStringLiteral("Walk"));
     more(id, {QStringLiteral("Rain")});
@@ -1026,11 +1026,32 @@ TEST_F(CompositesUiTest, ThePopupKeepsFramesChosen) {
     settle();
     EXPECT_EQ(doc->animation().track()->frameCount(), 3) << "Delete was the popup's";
     EXPECT_EQ(namesOf(list()->shown()), QStringList({"Walk"}));
-    ASSERT_TRUE(button("compositeMake")->isEnabled());
-    button("compositeMake")->click();
+    EXPECT_EQ(strip()->selectedFrames(), std::vector<int>({1, 2}));
+}
+
+// + adds a blank one to the list and chooses it; the timeline and what is chosen there stay as they are, whatever that is.
+TEST_F(CompositesUiTest, PlusAddsABlankOne) {
+    composite(2, QStringLiteral("Walk"));
+    popup();
+    auto* plus = button("compositeNew");
+    ASSERT_TRUE(plus->isEnabled()) << "with a block chosen";
+    EXPECT_TRUE(plus->toolTip().contains(QStringLiteral("New composite")));
+    window->findChild<QLineEdit*>(QStringLiteral("compositeSearch"))->setText(QStringLiteral("Walk"));
+    const std::vector<int> chosen = strip()->selectedFrames();
+    plus->click();
     settle();
-    EXPECT_EQ(doc->animation().composites.size(), 2U);
-    EXPECT_EQ(doc->animation().track()->frameCount(), 2);
+    EXPECT_EQ(namesOf(list()->shown()), QStringList({"Composite 2", "Walk"}));
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"Composite 2"}));
+    EXPECT_EQ(doc->animation().track()->frameCount(), 1);
+    EXPECT_EQ(strip()->selectedFrames(), chosen);
+    EXPECT_EQ(doc->undoStack()->undoText(), QStringLiteral("New Composite"));
+    ASSERT_TRUE(doc->openComposite(called("Composite 2"), 0));
+    settle();
+    popup();
+    ASSERT_TRUE(plus->isEnabled()) << "inside one";
+    plus->click();
+    settle();
+    EXPECT_EQ(doc->animation().composites.size(), 3U);
 }
 
 TEST_F(CompositesUiTest, OpeningFromThePopupClosesIt) {

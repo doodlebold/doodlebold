@@ -1651,6 +1651,10 @@ EditResult<int> Document::makeComposite(const std::vector<animation_ops::FrameCe
     return apply(tr("Create Composite from Selected"), [&](DocumentState& s) { return animation_ops::makeComposite(s, cells, name); });
 }
 
+EditResult<int> Document::newComposite() {
+    return apply(tr("New Composite"), [](DocumentState& s) { return animation_ops::newComposite(s); });
+}
+
 EditResult<int> Document::placeComposite(int id, int track, int at) {
     return apply(tr("Place Composite"), [=](DocumentState& s) { return animation_ops::placeComposite(s, id, track, at); });
 }

@@ -106,6 +106,8 @@ DocumentState withoutCopies(DocumentState s);
 // where any follow. A track left empty goes. Frames all held always keep the length shown. TrackLocked if any of the tracks is;
 // NestedComposite with a block selected or a composite open.
 EditResult<int> makeComposite(DocumentState& s, std::vector<FrameCell> cells, const QString& name = {});
+// New composite: one track of one empty frame, played nowhere yet. Returns its id.
+EditResult<int> newComposite(DocumentState& s);
 // A block that plays the composite once, at index `at` among the frames of the drawn track `track`; -1: on a new track at the
 // bottom. The playhead goes to it. Returns the track's index.
 EditResult<int> placeComposite(DocumentState& s, int id, int track, int at);

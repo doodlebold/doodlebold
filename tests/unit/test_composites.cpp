@@ -196,6 +196,40 @@ TEST(Composites, LockedTracksRefuse) {
     expectRefused(doc.breakApart(0, 0), EditError::TrackLocked, "break apart");
 }
 
+// The plus icon's: in the list alone, and one step to undo; from a still picture, on a timeline and with another one open.
+TEST(Composites, ANewOneIsBlank) {
+    Document doc(kCompositeCanvas, Qt::white);
+    stroke(doc, 1);
+    const std::vector<QImage> before = pictures(doc.state());
+    const int steps = doc.undoStack()->count();
+    const auto made = doc.newComposite();
+    ASSERT_TRUE(made.ok());
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    const CompositeHandle c = doc.animation().composite(made.value());
+    ASSERT_TRUE(c);
+    EXPECT_EQ(c->name, QStringLiteral("Composite 1"));
+    ASSERT_EQ(c->tracks.size(), 1u);
+    EXPECT_EQ(holdsOf(c->tracks[0]), std::vector<int>{1});
+    EXPECT_EQ(animation_ops::blocksOf(doc.animation(), made.value()), 0);
+    expectSamePictures(before, pictures(doc.state()), "the canvas");
+    expectWhole(doc.state());
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_TRUE(doc.animation().composites.empty());
+    ASSERT_TRUE(doc.redo().ok());
+
+    ASSERT_TRUE(doc.openComposite(made.value()).ok());
+    EXPECT_FALSE(animation_ops::frameHasDrawing(doc.state(), 0, 0));
+    stroke(doc, 2);
+    const auto another = doc.newComposite();
+    ASSERT_TRUE(another.ok());
+    EXPECT_EQ(doc.openCompositeId(), made.value()) << "the open one stays open";
+    expectWhole(doc.state());
+    ASSERT_TRUE(doc.closeComposite().ok());
+    ASSERT_TRUE(doc.placeComposite(another.value(), 0, 1).ok());
+    EXPECT_EQ(holdsOf(trackAt(doc, 0)), (std::vector<int>{1, 1}));
+    expectWhole(doc.state());
+}
+
 TEST(Composites, LabelsTakeTheFirstFree) {
     Document doc(kCompositeCanvas, Qt::white);
     drawFrames(doc, 12, 1);
@@ -1001,7 +1035,7 @@ void doSomething(Document& doc, QRandomGenerator& random) {
         const int t = below(std::max(1, a.trackCount()));
         cells.push_back({t, below(a.tracks.empty() ? 1 : a.tracks[std::size_t(t)].frameCount())});
     }
-    switch (below(27)) {
+    switch (below(28)) {
     case 0:
     case 1: (void)doc.makeComposite(cells); break;
     case 2: (void)doc.openComposite(id, below(5)); break;
@@ -1036,6 +1070,7 @@ void doSomething(Document& doc, QRandomGenerator& random) {
         if (const std::vector<LayerNode>& all = doc.layers().root().children; !all.empty())
             doc.setCurrentLayer(all[std::size_t(below(int(all.size())))].props.id);
         break;
+    case 26: (void)doc.newComposite(); break;
     default:
         if (doc.paintTarget(doc.currentLayerId()).ok())
             stroke(doc, random.generate(), QRect(below(20), below(20), 1 + below(50), 1 + below(40)));

@@ -41,13 +41,13 @@ CompositesPopup::CompositesPopup(QWidget* window)
     auto* header = new QHBoxLayout;
     header->setSpacing(Theme::kSpaceHair);
     header->addWidget(components::sectionHeading(tr("Composites"), this), 1);
-    m_make = tool("compositeMake", "plus", tr("Make a composite from the selected frames"));
+    m_new = tool("compositeNew", "plus", tr("New composite"));
     m_open = tool("compositeOpen", "arrow-right", tr("Open the composite"));
     m_copy = tool("compositeCopy", "copy", tr("Copy"), QStringLiteral("Ctrl+C"));
     m_paste = tool("compositePaste", "paste", tr("Paste"), QStringLiteral("Ctrl+V"));
     m_duplicate = tool("compositeDuplicate", "layer-duplicate", tr("Duplicate"), QStringLiteral("Shift+D"));
     m_delete = tool("compositeDelete", "layer-delete", tr("Delete"), QStringLiteral("Delete"));
-    for (QToolButton* b : {m_make, m_open, m_copy, m_paste, m_duplicate, m_delete})
+    for (QToolButton* b : {m_new, m_open, m_copy, m_paste, m_duplicate, m_delete})
         header->addWidget(b);
     layout->addLayout(header);
     m_search->setObjectName(QStringLiteral("compositeSearch"));
@@ -69,7 +69,7 @@ CompositesPopup::CompositesPopup(QWidget* window)
         m_list->setSearch(text);
     });
     connect(clear, &QAction::triggered, m_search, &QLineEdit::clear);
-    connect(m_make, &QToolButton::clicked, this, &CompositesPopup::makeRequested);
+    connect(m_new, &QToolButton::clicked, this, &CompositesPopup::newRequested);
     connect(m_open, &QToolButton::clicked, this, [this] { emit openRequested(chosen().front()); });
     connect(m_copy, &QToolButton::clicked, m_list, &CompositeList::copyRequested);
     connect(m_paste, &QToolButton::clicked, this, &CompositesPopup::pasteRequested);
@@ -123,10 +123,6 @@ void CompositesPopup::placeOver(const QWidget* card, const QWidget* button) {
 void CompositesPopup::follow() {
     if (isVisible() && m_card && m_button)
         placeOver(m_card, m_button);
-}
-
-void CompositesPopup::setCanMake(bool can) {
-    m_make->setEnabled(can);
 }
 
 void CompositesPopup::setCanPaste(bool can) {
