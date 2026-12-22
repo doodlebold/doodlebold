@@ -1,4 +1,5 @@
 #include "core/document/Document.h"
+#include "core/document/TransformSession.h"
 #include "core/transform/Lift.h"
 #include "core/util/CpuCores.h"
 
@@ -940,6 +941,52 @@ bool sameTiles(const TiledImage& a, const TiledImage& b) {
 bool sameTiles(const SelectionMask& a, const SelectionMask& b) {
     return sameTiles(a, b, [](const SelectionTile& t) { return t.v; });
 }
+
+// How far the box's corners are from adding up, as the resampler adds them: exactly 0 for some rectangles, a rounding error for others.
+QPointF bendOf(const Quad& q) {
+    return q.corner[0] - q.corner[1] + q.corner[2] - q.corner[3];
+}
+
+// A layer, a selection and a layer's mask holding patches over an area reaching past the canvas.
+struct Patches {
+    QRect painted{-90, -70, 330, 260};
+    TiledImage layer{kCanvas};
+    SelectionMask selection{kCanvas}, mask{kCanvas};
+
+    Patches() {
+        mask.keepOffCanvas();
+        constexpr int kPatches = 60;  // enough, of sizes that share no factor, that the tiles hold edges, gaps and full parts
+        for (int i = 0; i < kPatches; ++i) {
+            const QRect patch(painted.left() + (i * 53) % painted.width(), painted.top() + (i * 97) % painted.height(), 11 + i % 40,
+                              7 + i % 31);
+            layer.fill(patch, QColor((i * 37) % 256, (i * 91) % 256, (i * 11) % 256, 40 + (i * 29) % 216));
+            selection.fillRect(patch, i % 3 == 0 ? kOne : (i * 7919) % kOne);
+            mask.fillRect(patch, i % 3 == 0 ? kOne : (i * 5077) % kOne);
+        }
+        selection.squeeze();
+        mask.squeeze();
+    }
+
+    // That the box is worked out by columns and rows, and gives what it gives a pixel at a time, in every quality.
+    void expectSamePixelByPixel(const QRect& box, const Quad& quad) const {
+        ASSERT_TRUE(keepsAxes(quad, 0.0));  // or both would be a pixel at a time
+        for (const Interpolation q : kAllModes) {
+            SCOPED_TRACE(::testing::Message() << "box " << box.x() << "," << box.y() << " " << box.width() << "x" << box.height()
+                                              << ", quality " << int(q));
+            TiledImage layerAlone;
+            SelectionMask selectionAlone, maskAlone;
+            {
+                const PixelByPixel alone;
+                layerAlone = resample(layer, box, quad, q);
+                selectionAlone = resample(selection, box, quad, q);
+                maskAlone = resampleCarried(mask, box, quad, q);
+            }
+            EXPECT_TRUE(sameTiles(resample(layer, box, quad, q), layerAlone));
+            EXPECT_TRUE(sameTiles(resample(selection, box, quad, q), selectionAlone));
+            EXPECT_TRUE(sameTiles(resampleCarried(mask, box, quad, q), maskAlone));
+        }
+    }
+};
 }
 
 // Resize works out each source row once a tile, and each column's place once, in place of once a pixel. The layer, the selection and
@@ -947,25 +994,11 @@ bool sameTiles(const SelectionMask& a, const SelectionMask& b) {
 // shrunk past the kernels' most widening (16), moved by part of a pixel, mirrored and flipped, from a box smaller than what it holds
 // and one reaching past the canvas.
 TEST(Transform, ResizeMatchesPixelByPixel) {
-    const QRect painted(-90, -70, 330, 260);
-    TiledImage layer(kCanvas);
-    SelectionMask selection(kCanvas), mask(kCanvas);
-    mask.keepOffCanvas();
-    constexpr int kPatches = 60;  // enough, of sizes that share no factor, that the tiles hold edges, gaps and full parts
-    for (int i = 0; i < kPatches; ++i) {
-        const QRect patch(painted.left() + (i * 53) % painted.width(), painted.top() + (i * 97) % painted.height(), 11 + i % 40,
-                          7 + i % 31);
-        layer.fill(patch, QColor((i * 37) % 256, (i * 91) % 256, (i * 11) % 256, 40 + (i * 29) % 216));
-        selection.fillRect(patch, i % 3 == 0 ? kOne : (i * 7919) % kOne);
-        mask.fillRect(patch, i % 3 == 0 ? kOne : (i * 5077) % kOne);
-    }
-    selection.squeeze();
-    mask.squeeze();
-    for (const QRect& box : {painted, QRect(QPoint(0, 0), kCanvas), QRect(17, 9, 101, 1)}) {
+    const Patches patches;
+    for (const QRect& box : {patches.painted, QRect(QPoint(0, 0), kCanvas), QRect(17, 9, 101, 1)}) {
         const QRectF b(box);
         const double w = b.width(), h = b.height();
-        // Whole numbers of 32nds of a pixel, which add up without rounding: the box must come out keeping its axes exactly, or both
-        // runs would take it a pixel at a time.
+        // Whole numbers of 32nds of a pixel, which add up without rounding (LeftHandlesMatchPixelByPixel has those that don't).
         const std::vector<std::pair<const char*, Quad>> quads{
             {"enlarged", Quad::of(QRectF(b.x() - 31.25, b.y() + 7.625, w * 2.25, h * 1.625))},
             {"shrunk", Quad::of(QRectF(b.x() + 20.25, b.y() + 7.625, w * 0.375, h * 0.625))},
@@ -976,23 +1009,41 @@ TEST(Transform, ResizeMatchesPixelByPixel) {
              {{b.topLeft() + QPointF(0, h * 1.375), b.topLeft() + QPointF(w * 1.25, h * 1.375), b.topLeft() + QPointF(w * 1.25, 0),
                b.topLeft()}}}};
         for (const auto& [name, quad] : quads) {
-            const QPointF bend = quad.corner[0] - quad.corner[1] + quad.corner[2] - quad.corner[3];
-            ASSERT_TRUE(bend.x() == 0.0 && bend.y() == 0.0) << name;  // exactly: QPointF's own == lets a rounding error by
-            for (const Interpolation q : kAllModes) {
-                SCOPED_TRACE(::testing::Message() << name << ", box " << box.x() << "," << box.y() << " " << box.width() << "x"
-                                                  << box.height() << ", quality " << int(q));
-                TiledImage layerAlone;
-                SelectionMask selectionAlone, maskAlone;
-                {
-                    const PixelByPixel alone;
-                    layerAlone = resample(layer, box, quad, q);
-                    selectionAlone = resample(selection, box, quad, q);
-                    maskAlone = resampleCarried(mask, box, quad, q);
-                }
-                EXPECT_TRUE(sameTiles(resample(layer, box, quad, q), layerAlone));
-                EXPECT_TRUE(sameTiles(resample(selection, box, quad, q), selectionAlone));
-                EXPECT_TRUE(sameTiles(resampleCarried(mask, box, quad, q), maskAlone));
-            }
+            SCOPED_TRACE(name);
+            const QPointF bend = bendOf(quad);
+            ASSERT_TRUE(bend.x() == 0.0 && bend.y() == 0.0);  // exactly: QPointF's own == lets a rounding error by
+            patches.expectSamePixelByPixel(box, quad);
         }
+    }
+}
+
+// A box dragged by a handle on its left is still an exact rectangle, though its corners often add up to a rounding error in place of
+// 0, and is worked out by columns and rows all the same. The layer and the selection give the pixels they give a pixel at a time from
+// that error. That holds for these drags, not for every one: a value on a rounding edge may move (QuadMap says how far). The carried
+// mask is compared in Nearest; in a smooth quality it stays a pixel at a time, as the error can move it further.
+TEST(Transform, LeftHandlesMatchPixelByPixel) {
+    using Handle = TransformSession::Handle;
+    const Patches patches;
+    Document doc(kCanvas, Qt::white);
+    *doc.paintTarget(doc.currentLayerId()).value() = patches.layer;
+    MarqueeOptions options;
+    options.dragging = options.preview = options.final = Interpolation::Nearest;  // only the box's corners are wanted of the session
+    constexpr int kPlaces = 40;    // pointer places tried for each handle, about half of which leave an error
+    constexpr int kWithError = 3;  // of them compared: some enlarge the box and some shrink it
+    for (const Handle handle : {Handle::Corner0, Handle::Corner3, Handle::Edge3}) {
+        int compared = 0;
+        for (int i = 0; i < kPlaces && compared < kWithError; ++i) {
+            auto session = TransformSession::beginTransform(doc, doc.currentLayerId(), TransformMode::Resize, options).value();
+            const QPointF from = session->handlePosition(handle);
+            session->beginDrag(handle, from);
+            session->dragTo(from + QPointF((i % 2 ? 1 : -1) * (7.123 + i * 1.7031), 11.377 - i * 2.2917), {});
+            const Quad quad = session->quad();
+            if (const QPointF bend = bendOf(quad); bend.x() == 0.0 && bend.y() == 0.0)
+                continue;
+            ++compared;
+            SCOPED_TRACE(::testing::Message() << "handle " << int(handle) << ", place " << i);
+            patches.expectSamePixelByPixel(session->sourceBounds(), quad);
+        }
+        EXPECT_EQ(compared, kWithError) << "handle " << int(handle);
     }
 }

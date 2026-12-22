@@ -180,11 +180,24 @@ struct QuadMap {
     bool hasProjective = false;
     double perspective = 0.0;
 
-    QuadMap(const Quad& q, double persp) : perspective(perspectiveFor(q, persp)) {
+    // `squared`: an exact rectangle keeps its axes. Dragged by a handle on its left, its corners often add up to a rounding error
+    // (1e-13) in place of 0, and it was worked out a pixel at a time, two to five times as slow. Taking the 0 changes the last bits
+    // of where a pixel reads: a value on a rounding edge may move by one step of kChannelOne, and a Nearest pixel between two source
+    // pixels may take the other, a whole row or column at once. Compared with a pixel at a time in every quality, in 720 drags with
+    // the error: none moved in the 180 to any place; in the 540 to thirds, fifths and tenths of a pixel, about one smooth value in a
+    // million moved, each by one step, and in 2 drags one or two Nearest rows took the row beside. Not for a mask carried in a smooth
+    // quality (Edge::Holds): on the outermost pixels it divides by weights that all but cancel out, and there the last bits moved
+    // values by as much as kChannelOne. Nor for a warp's pieces, whose places are refined on the surface, or with Perspective, which
+    // keeps no axes.
+    QuadMap(const Quad& q, double persp, bool squared = true) : perspective(perspectiveFor(q, persp)) {
         a = q.corner[0];
         e = q.corner[1] - q.corner[0];
         f = q.corner[3] - q.corner[0];
         g = q.corner[0] - q.corner[1] + q.corner[2] - q.corner[3];
+        const auto& c = q.corner;
+        const bool rectangle = c[0].x() == c[3].x() && c[1].x() == c[2].x() && c[0].y() == c[1].y() && c[2].y() == c[3].y();
+        if (squared && rectangle && perspective == 0.0 && !pixelByPixel())
+            g = {};
         if (perspective > 0.0)
             hasProjective = QTransform::quadToSquare(QPolygonF({q.corner[0], q.corner[1], q.corner[2], q.corner[3]}), projective);
         if (hasProjective)
@@ -1011,7 +1024,7 @@ void resampleSmooth(const Source& source, const QRect& box, const Quad& dest, do
                     std::int64_t denseTiles, Interpolation quality, Edge edge, Emit& deliver) {
     if (source.empty() || box.isEmpty())
         return;
-    const QuadMap map(dest, perspective);
+    const QuadMap map(dest, perspective, edge == Edge::Fades);
     const Sampling sampling(map, dest, quality, box);
     const Outline outline(dest, outlineBand(box, dest, quality));
     const double w = box.width(), h = box.height();
@@ -1090,6 +1103,10 @@ bool isConvex(const Quad& q) {
 
 double perspectiveFor(const Quad& q, double perspective) {
     return isConvex(q) ? std::clamp(perspective, 0.0, 1.0) : 0.0;
+}
+
+bool keepsAxes(const Quad& q, double perspective) {
+    return QuadMap(q, perspective).keepsAxes();
 }
 
 std::atomic<bool>& pixelByPixel() {
@@ -1259,7 +1276,7 @@ SelectionMask landingOf(const SelectionMask& like, const QRect& box, const Quad&
                         const std::vector<TileCoord>& tiles) {
     if (box.isEmpty())
         return coverageIn(like, {}, {}, false, [](int, int) { return false; });
-    const QuadMap map(dest, perspective);
+    const QuadMap map(dest, perspective, interpolation == Interpolation::Nearest);  // as the carried mask's own (QuadMap)
     const QRect landing = landingBounds(box, dest, interpolation, perspective);
     const Outline outline(dest, outlineBand(box, dest, interpolation));
     if (interpolation == Interpolation::Nearest) {
@@ -1543,7 +1560,7 @@ struct WarpPlaces {
         }
         for (const int i : list) {
             const Piece& piece = warp.pieces[static_cast<std::size_t>(i)];
-            const QuadMap map(piece.quad, 0.0);
+            const QuadMap map(piece.quad, 0.0, false);
             const QRect r = boundsOf(piece.quad).toAlignedRect() & part;
             for (int y = r.top(); y <= r.bottom(); ++y)
                 for (int x = r.left(); x <= r.right(); ++x) {
