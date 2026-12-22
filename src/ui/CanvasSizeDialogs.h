@@ -24,6 +24,7 @@ namespace doodlebold {
 
 class Document;
 class PointingTip;
+class PreviewBox;
 
 // What the dialogs' previews show, made once when a dialog opens: never from the whole canvas on each change.
 struct CanvasPicture {
@@ -105,8 +106,8 @@ public:
     QPushButton* okButton() const { return m_ok; }
     // Points at OK and says why it is greyed.
     PointingTip* tip() const { return m_tip; }
-    // The picture placed in the new canvas at the anchor: the room added shows the background, a dashed frame the old canvas.
-    QLabel* preview() const { return m_preview; }
+    // The picture placed in the new canvas at the anchor: the room added shows the background, what is cut off is darkened.
+    QLabel* preview() const;
 
 private:
     void chooseAnchor(int cell);
@@ -115,7 +116,7 @@ private:
     QSize m_current;
     CanvasPicture m_picture;
     SizeFields* m_fields;
-    QLabel* m_preview = nullptr;
+    PreviewBox* m_preview = nullptr;
     std::array<QToolButton*, 9> m_anchors{};
     int m_anchor = 4;  // the centre cell
     QPushButton* m_ok = nullptr;
@@ -146,9 +147,9 @@ public:
     QLabel* pixelsLabel() const { return m_fields->newSizeLabel(); }
     QPushButton* okButton() const { return m_ok; }
     PointingTip* tip() const { return m_tip; }
-    // The picture at the new proportions, and a part of it at 100 % as the resampling chosen makes it.
-    QLabel* preview() const { return m_preview; }
-    QLabel* sample() const { return m_sample; }
+    // The picture at its new size beside the one it has, and a part of it at 100 % as the resampling chosen makes it.
+    QLabel* preview() const;
+    QLabel* sample() const;
 
 private:
     int addResolutionRows(QGridLayout* grid, int row);
@@ -162,8 +163,8 @@ private:
     QLineEdit* m_resolutionEdit = nullptr;
     QCheckBox* m_resample = nullptr;
     SizeFields* m_fields = nullptr;
-    QLabel* m_preview = nullptr;
-    QLabel* m_sample = nullptr;
+    PreviewBox* m_preview = nullptr;
+    PreviewBox* m_sample = nullptr;
     QComboBox* m_filter = nullptr;
     QPushButton* m_ok = nullptr;
     PointingTip* m_tip = nullptr;

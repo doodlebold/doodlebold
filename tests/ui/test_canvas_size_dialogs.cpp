@@ -479,6 +479,63 @@ TEST_F(CanvasSizeDialogs, ProportionPastAnIntHolds) {
     EXPECT_FALSE(dialog.okButton()->isEnabled());
 }
 
+// Every state of the previews, as the approved mock has them.
+TEST_F(CanvasSizeDialogs, PreviewsShowBothSizes) {
+    const QSize old(2000, 1500);
+    const CanvasPicture picture = canvasPicture(painting(old), white());
+    CanvasSizeDialog canvas(old, picture);
+    canvas.anchorButton(3)->click();
+    open(canvas);
+    EXPECT_EQ(canvas.preview()->height(), test::px(160));
+    EXPECT_EQ(onScreen(canvas.preview()).right(), onScreen(canvas.unitCombo()).right()) << "as wide as the fields";
+    EXPECT_LT(canvas.preview()->y(), canvas.findChild<QLabel*>(QStringLiteral("currentSizeLabel"))->y());
+    const QRect box = canvas.preview()->geometry();
+    const auto canvasAt = [&](const char* w, const char* h, const char* name) {
+        type(canvas.widthEdit(), QString::fromLatin1(w));
+        type(canvas.heightEdit(), QString::fromLatin1(h));
+        QCoreApplication::processEvents();
+        EXPECT_EQ(canvas.preview()->geometry(), box) << w << " × " << h;
+        EXPECT_TRUE(test::saveScreenshot(grabWithTip(canvas, *canvas.tip()), QString::fromLatin1(name)));
+        return shown(canvas.preview());
+    };
+    const auto at = [](const QImage& image, double x, double y) {
+        return image.pixelColor(int(image.width() * x), int(image.height() * y));
+    };
+    const QImage grown = canvasAt("2600", "1500", "canvas-size-grown");
+    const QImage cut = canvasAt("1200", "1500", "canvas-size-cut");
+    canvasAt("2000", "3500", "canvas-size-taller");
+    const QImage tooLarge = canvasAt("16000", "160000", "canvas-size-too-large");
+    EXPECT_EQ(tooLarge, canvasAt("2000", "1500", "canvas-size-same")) << "the current picture alone";
+    // The box's middle is the middle of both sizes together: grown, white from 2000 of 2600 px on; cut, dark from 1200 of 2000 px on.
+    const auto across = [&](double canvasX, double widest) {
+        const double scale = (test::px(160) - 1 - 2.0 * Theme::kSpace2) / old.height();
+        return 0.5 + (canvasX - widest / 2) * scale / box.width();
+    };
+    EXPECT_EQ(at(grown, across(2300, 2600), 0.3), QColor(Qt::white));
+    EXPECT_NE(at(grown, across(1000, 2600), 0.2), QColor(Qt::white));
+    EXPECT_GT(at(cut, across(600, 2000), 0.2).blue(), 200);
+    EXPECT_LT(at(cut, across(1600, 2000), 0.2).blue(), 100) << "what is cut off is darkened";
+
+    ImageSizeDialog image(old, picture, 350.0);
+    image.linkButton()->setChecked(false);
+    open(image);
+    const auto imageAt = [&](const char* w, const char* h, const char* name) {
+        type(image.widthEdit(), QString::fromLatin1(w));
+        type(image.heightEdit(), QString::fromLatin1(h));
+        QCoreApplication::processEvents();
+        EXPECT_EQ(image.preview()->size(), QSize(test::px(160), test::px(160)));
+        EXPECT_TRUE(test::saveScreenshot(grabWithTip(image, *image.tip()), QString::fromLatin1(name)));
+        return shown(image.preview());
+    };
+    const QImage same = imageAt("2000", "1500", "image-size-same");
+    const QImage half = imageAt("1000", "750", "image-size-half");
+    imageAt("3000", "1500", "image-size-wider");
+    EXPECT_EQ(imageAt("16000", "160000", "image-size-too-large"), same);
+    EXPECT_NE(at(same, 0.15, 0.5), Theme::color(Theme::Token::Window));
+    EXPECT_EQ(at(half, 0.15, 0.5), Theme::color(Theme::Token::Window)) << "half the size shows as half";
+    EXPECT_NE(at(half, 0.4, 0.5), Theme::color(Theme::Token::Window));
+}
+
 // Tab goes down the dialog, which opens on the width.
 TEST_F(CanvasSizeDialogs, ImageSizeTabsDownItsRows) {
     ImageSizeDialog dialog(QSize(200, 150));
