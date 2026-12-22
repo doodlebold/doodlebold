@@ -4,9 +4,9 @@
 #include "core/document/Document.h"
 #include "ui/animation/TrackLabels.h"
 
-#include <QApplication>
 #include <QCollator>
 #include <QContextMenuEvent>
+#include <QCursor>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -172,7 +172,7 @@ int CompositeList::rowOf(int id) const {
 }
 
 QRect CompositeList::rowRect(int row) const {
-    return QRect(0, row * (kRowHeight + kRowGap) - verticalScrollBar()->value(), kRowWidth, kRowHeight);
+    return QRect(0, row * (kRowHeight + kRowGap) - verticalScrollBar()->value(), viewport()->width(), kRowHeight);
 }
 
 int CompositeList::rowAt(const QPoint& pos) const {
@@ -289,6 +289,7 @@ void CompositeList::mousePressEvent(QMouseEvent* event) {
 void CompositeList::startBox(const QPoint& pos, bool add) {
     m_boxBase = m_chosen;
     m_boxStart = inList(pos);
+    m_boxAdds = add;
     if (!add)
         setChosen({});
 }
@@ -322,7 +323,7 @@ QPoint CompositeList::inList(const QPoint& pos) const {
 // The rows the box touches, with those chosen before it when it adds.
 void CompositeList::moveBox() {
     const QRect box = QRect(m_boxStart, inList(m_pointer)).normalized().translated(0, -verticalScrollBar()->value());
-    std::set<int> ids = QApplication::keyboardModifiers() & Qt::ControlModifier ? m_boxBase : std::set<int>{};
+    std::set<int> ids = m_boxAdds ? m_boxBase : std::set<int>{};
     for (int i = 0; i < static_cast<int>(m_rows.size()); ++i)
         if (rowRect(i).intersects(box))
             ids.insert(m_rows[static_cast<std::size_t>(i)].id);

@@ -28,6 +28,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QTimer>
@@ -629,25 +630,81 @@ TEST_F(CompositesUiTest, ClicksAndArrowsChoose) {
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"C", "D"}));
 }
 
-// From the strip beside the rows a box chooses those it touches; Esc brings the earlier choice back.
+// From the gap between two rows a box chooses those it touches; Esc brings the earlier choice back.
 TEST_F(CompositesUiTest, ABoxChoosesRows) {
     const int id = composite(2, QStringLiteral("A"));
     more(id, {QStringLiteral("B"), QStringLiteral("C"), QStringLiteral("D")});
     QWidget* v = list()->viewport();
-    const QPoint beside(CompositeList::kRowWidth + test::px(4), row("B").y());
-    mouse(v, QEvent::MouseButtonPress, beside);
-    mouse(v, QEvent::MouseMove, row("C"));
+    const QPoint gap(row("B").x(), list()->rowRect(0).bottom() + 1 + CompositeList::kRowGap / 2);
+    mouse(v, QEvent::MouseButtonPress, gap);
+    mouse(v, QEvent::MouseMove, row("C") + QPoint(test::px(60), 0));
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"B", "C"}));
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("composites_popup_box")));
     mouse(v, QEvent::MouseButtonRelease, row("C"));
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"B", "C"}));
-    mouse(v, QEvent::MouseButtonPress, beside);
+    mouse(v, QEvent::MouseButtonPress, gap);
     mouse(v, QEvent::MouseMove, row("D"));
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"B", "C", "D"}));
     EXPECT_TRUE(key(list(), Qt::Key_Escape));
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"B", "C"}));
     EXPECT_TRUE(popup()->isVisible());
     mouse(v, QEvent::MouseButtonRelease, row("D"));
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"B", "C"}));
+}
+
+// With Ctrl a box starts over a row too, and adds to the rows chosen.
+TEST_F(CompositesUiTest, CtrlBoxesFromARow) {
+    const int id = composite(2, QStringLiteral("A"));
+    more(id, {QStringLiteral("B"), QStringLiteral("C"), QStringLiteral("D")});
+    QWidget* v = list()->viewport();
+    click(v, row("A"));
+    mouse(v, QEvent::MouseButtonPress, row("C"), Qt::ControlModifier);
+    mouse(v, QEvent::MouseMove, row("D"), Qt::ControlModifier);
+    EXPECT_FALSE(window->findChild<QLabel*>(QStringLiteral("compositeGhost"))) << "no row is dragged";
+    mouse(v, QEvent::MouseButtonRelease, row("D"), Qt::ControlModifier);
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"A", "C", "D"}));
+}
+
+// A search leaves room below the rows it finds: a box starts there.
+TEST_F(CompositesUiTest, ABoxStartsBelowTheRows) {
+    const int id = composite(2, QStringLiteral("Walk 1"));
+    more(id, {QStringLiteral("Walk 2"), QStringLiteral("Rain"), QStringLiteral("Run")});
+    popup()->findChild<QLineEdit*>(QStringLiteral("compositeSearch"))->setText(QStringLiteral("walk"));
+    QWidget* v = list()->viewport();
+    const QPoint below(row("Walk 2").x(), v->height() - test::px(4));
+    mouse(v, QEvent::MouseButtonPress, below);
+    mouse(v, QEvent::MouseMove, row("Walk 2"));
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"Walk 2"}));
+    mouse(v, QEvent::MouseMove, row("Walk 1"));
+    mouse(v, QEvent::MouseButtonRelease, row("Walk 1"));
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"Walk 1", "Walk 2"}));
+}
+
+// The rows end where the search field does, or at the scroll bar, which then ends there; nothing else moves.
+TEST_F(CompositesUiTest, RowsReachTheSearchField) {
+    const int id = composite(2, QStringLiteral("Walk"));
+    more(id, {QStringLiteral("A waiting pose with the red cape blowing in the wind"), QStringLiteral("Blink")});
+    CompositesPopup* p = popup();
+    const auto rightOf = [p](const QWidget* w, int right) { return w->mapTo(p, QPoint(right, 0)).x(); };
+    const auto* search = p->findChild<QLineEdit*>(QStringLiteral("compositeSearch"));
+    const int right = rightOf(search, search->width());
+    const QWidget* v = p->list()->viewport();
+    const auto rowsRight = [&] { return rightOf(v, p->list()->rowRect(0).right() + 1); };
+    const QScrollBar* bar = p->list()->verticalScrollBar();
+    waitFor([] { return false; }, 1000);  // the thumbnails, for the pictures
+    EXPECT_FALSE(bar->isVisible());
+    EXPECT_EQ(rowsRight(), right);
+    EXPECT_EQ(p->width() - right, v->mapTo(p, QPoint(0, 0)).x()) << "the same at the card's left and right";
+    EXPECT_TRUE(test::saveScreenshot(p->grab(), QStringLiteral("composites_popup_short")));
+    const int width = p->width();
+    more(id, {QStringLiteral("Clouds"), QStringLiteral("Grass"), QStringLiteral("Idle"), QStringLiteral("Rain")});
+    waitFor([] { return false; }, 1000);
+    ASSERT_TRUE(bar->isVisible());
+    EXPECT_EQ(rightOf(bar, bar->width()), right);
+    EXPECT_EQ(rowsRight(), rightOf(bar, 0));
+    EXPECT_EQ(p->width(), width);
+    EXPECT_EQ(rightOf(search, search->width()), right);
+    EXPECT_TRUE(test::saveScreenshot(p->grab(), QStringLiteral("composites_popup_scrolling")));
 }
 
 // Dropped on a track they go there one after another, alphabetically, in one undo step; below the tracks, on a new one.

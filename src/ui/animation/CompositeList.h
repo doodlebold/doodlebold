@@ -19,14 +19,13 @@ class Document;
 // what it holds and how often the timeline uses it.
 // - Click, Ctrl+click, Shift+click, Ctrl+A and the arrows choose; a double-click opens.
 // - Dragging a row drags everything chosen (dragged, dropped).
-// - A drag that starts beside, between or below the rows, or anywhere with Ctrl, draws a selection box, adding to those chosen with
-//   Ctrl. It scrolls at the list's edges; Esc brings back what was chosen before it.
+// - A drag that starts between or below the rows, or anywhere with Ctrl, draws a selection box, adding to those chosen with Ctrl. It
+//   scrolls at the list's edges; Esc brings back what was chosen before it.
 // - Ctrl+C, Ctrl+V, Shift+D and Delete are its own while it has the keyboard, not the canvas's.
 class CompositeList : public QAbstractScrollArea {
     Q_OBJECT
 public:
     // The approved mock's sizes.
-    static constexpr Theme::Px kRowWidth{262};   // component metric: a row, leaving a strip at its right to start a box in
     static constexpr Theme::Px kRowHeight{46};   // component metric: a row
     static constexpr Theme::Px kRowGap = Theme::kSpace1;
     static constexpr Theme::Px kPictureWidth{48};   // component metric: a row's picture
@@ -115,6 +114,7 @@ private:
     bool m_wasChosen = false;
     QPoint m_boxStart;    // in the list, scrolled or not
     std::set<int> m_boxBase;
+    bool m_boxAdds = false;  // started with Ctrl: to those
     QTimer m_boxScroll;
 };
 
