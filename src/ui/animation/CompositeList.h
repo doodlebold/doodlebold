@@ -93,7 +93,7 @@ private:
     void step(int by, bool extend);
     void showRow(int row);
     void paintRow(QPainter& p, const QRect& r, const Row& row);
-    void startBox(const QPoint& pos, bool add);
+    void startBox();
     void moveBox();
     void endDrag();
     QPoint inList(const QPoint& pos) const;
@@ -110,11 +110,11 @@ private:
     Drag m_drag = Drag::None;
     QPoint m_pressPos;    // in the viewport
     QPoint m_pointer;     // there too, wherever it went
-    int m_pressedRow = -1;
+    int m_pressedId = 0;  // the composite pressed, 0 for none: its row may move or go before the release
+    bool m_adds = false;  // pressed with Ctrl, let go of since or not
     bool m_wasChosen = false;
     QPoint m_boxStart;    // in the list, scrolled or not
     std::set<int> m_boxBase;
-    bool m_boxAdds = false;  // started with Ctrl: to those
     QTimer m_boxScroll;
 };
 

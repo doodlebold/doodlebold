@@ -149,6 +149,12 @@ protected:
         }
         settle();
     }
+    // Takes back the last of `more`'s: its name, then the copy.
+    void undoCopy() {
+        doc->undoStack()->undo();
+        doc->undoStack()->undo();
+        settle();
+    }
     int called(const QString& name) const {
         for (const CompositeHandle& c : doc->animation().composites)
             if (c->name == name)
@@ -663,6 +669,98 @@ TEST_F(CompositesUiTest, CtrlBoxesFromARow) {
     EXPECT_FALSE(window->findChild<QLabel*>(QStringLiteral("compositeGhost"))) << "no row is dragged";
     mouse(v, QEvent::MouseButtonRelease, row("D"), Qt::ControlModifier);
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"A", "C", "D"}));
+}
+
+// Undo while a chosen row is pressed: let go, its composite is chosen wherever its row went, and nothing is if it is gone.
+TEST_F(CompositesUiTest, AMovedRowIsStillClicked) {
+    const int id = composite(2, QStringLiteral("Walk"));
+    more(id, {QStringLiteral("Rain"), QStringLiteral("A")});
+    QWidget* v = list()->viewport();
+    click(v, row("Rain"));
+    mouse(v, QEvent::MouseButtonPress, row("Rain"));
+    undoCopy();
+    ASSERT_EQ(namesOf(list()->shown()), QStringList({"Rain", "Walk"}));
+    mouse(v, QEvent::MouseButtonRelease, row("Rain"));
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"Rain"}));
+}
+TEST_F(CompositesUiTest, AGoneRowIsNotClicked) {
+    const int id = composite(2, QStringLiteral("Walk"));
+    more(id, {QStringLiteral("Rain")});
+    QWidget* v = list()->viewport();
+    click(v, row("Rain"));
+    const QPoint first = row("Rain");
+    mouse(v, QEvent::MouseButtonPress, first);
+    undoCopy();
+    mouse(v, QEvent::MouseButtonRelease, first);
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList()) << "the row that took its place";
+    click(v, row("Walk"));
+    mouse(v, QEvent::MouseButtonPress, row("Walk"));
+    while (!doc->animation().composites.empty())
+        doc->undoStack()->undo();
+    mouse(v, QEvent::MouseButtonRelease, first);  // no row is left to read
+    EXPECT_TRUE(popup()->chosen().empty());
+    EXPECT_FALSE(list()->isDragging());
+}
+
+// Rows gone while they are dragged, or before the drag began: it ends there, and letting go places nothing and says nothing.
+TEST_F(CompositesUiTest, DraggingGoneRowsEnds) {
+    const int id = composite(2, QStringLiteral("Walk"));
+    QWidget* v = list()->viewport();
+    const QRect cell = strip()->cellRect(0, 0);
+    const QPoint end = v->mapFromGlobal(strip()->mapToGlobal(QPoint(cell.right() + strip()->beatWidth(), cell.center().y())));
+    for (const bool begun : {true, false}) {
+        more(id, {QStringLiteral("Rain")});
+        const QPoint from = row("Rain");
+        mouse(v, QEvent::MouseButtonPress, from);
+        if (begun) {
+            mouse(v, QEvent::MouseMove, end);
+            ASSERT_TRUE(window->findChild<QLabel*>(QStringLiteral("compositeGhost")));
+        }
+        undoCopy();
+        const int steps = doc->undoStack()->index();
+        mouse(v, QEvent::MouseMove, end);
+        EXPECT_FALSE(window->findChild<QLabel*>(QStringLiteral("compositeGhost"))) << begun;
+        EXPECT_FALSE(list()->isDragging()) << begun;
+        mouse(v, QEvent::MouseButtonRelease, end);
+        EXPECT_EQ(doc->undoStack()->index(), steps) << begun;
+        EXPECT_EQ(toasts(), QStringList()) << begun;
+        EXPECT_EQ(doc->animation().tracks.front().frameCount(), 1) << begun;
+    }
+}
+
+// Whether a press adds is settled by Ctrl at the press: let go of first, or pressed later, it changes nothing.
+TEST_F(CompositesUiTest, CtrlCountsAtThePress) {
+    const int id = composite(2, QStringLiteral("A"));
+    more(id, {QStringLiteral("B"), QStringLiteral("C"), QStringLiteral("D")});
+    QWidget* v = list()->viewport();
+    click(v, row("A"));
+    click(v, row("A"));  // on a chosen row, which the next press must forget
+    mouse(v, QEvent::MouseButtonPress, row("C"), Qt::ControlModifier);
+    mouse(v, QEvent::MouseButtonRelease, row("C"));
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"A", "C"}));
+    click(v, row("B"));
+    mouse(v, QEvent::MouseButtonPress, row("B"));
+    mouse(v, QEvent::MouseMove, row("D"), Qt::ControlModifier);
+    EXPECT_TRUE(window->findChild<QLabel*>(QStringLiteral("compositeGhost"))) << "a plain press drags the row";
+    EXPECT_EQ(namesOf(popup()->chosen()), QStringList({"B"}));
+    EXPECT_TRUE(key(list(), Qt::Key_Escape));
+}
+
+// Another canvas shown during a press: its composites have the same ids, and are not clicked.
+TEST_F(CompositesUiTest, AnotherCanvasEndsThePress) {
+    composite(2, QStringLiteral("Walk"));
+    CompositeList* l = list();
+    click(l->viewport(), row("Walk"));
+    mouse(l->viewport(), QEvent::MouseButtonPress, row("Walk"));
+    Document other(QSize(64, 64), QColor(Qt::white));
+    ASSERT_TRUE(other.newFrame());
+    ASSERT_TRUE(other.makeComposite({{0, 0}, {0, 1}}, QStringLiteral("Other")));
+    ASSERT_EQ(other.animation().composites.front()->id, called("Walk"));
+    l->setDocument(&other);
+    EXPECT_FALSE(l->isDragging());
+    mouse(l->viewport(), QEvent::MouseButtonRelease, l->rowRect(0).center());
+    EXPECT_TRUE(l->chosen().empty());
+    l->setDocument(doc);
 }
 
 // A search leaves room below the rows it finds: a box starts there.

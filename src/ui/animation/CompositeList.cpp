@@ -75,6 +75,7 @@ void CompositeList::setDocument(Document* doc) {
         return;
     if (m_doc)
         m_doc->disconnect(this);
+    endDrag();  // another canvas's composites may have the same ids
     m_doc = doc;
     m_thumbs.setDocument(doc);
     m_chosen.clear();
@@ -128,6 +129,8 @@ void CompositeList::readRows() {
     verticalScrollBar()->setSingleStep(kRowHeight + kRowGap);
     viewport()->update();
     emit chosenChanged();
+    if (m_drag == Drag::Rows && chosen().empty())
+        endDrag();  // undone meanwhile: nothing is left to drop
 }
 
 void CompositeList::resizeEvent(QResizeEvent* event) {
@@ -269,28 +272,26 @@ void CompositeList::mousePressEvent(QMouseEvent* event) {
         return;
     setFocus(Qt::MouseFocusReason);
     m_pressPos = m_pointer = event->position().toPoint();
-    m_pressedRow = rowAt(m_pressPos);
-    const bool add = event->modifiers() & Qt::ControlModifier;
-    if (m_pressedRow >= 0 && (event->modifiers() & Qt::ShiftModifier)) {
-        clickRow(m_pressedRow, event->modifiers());
+    const int row = rowAt(m_pressPos);
+    m_pressedId = row < 0 ? 0 : m_rows[static_cast<std::size_t>(row)].id;
+    m_adds = event->modifiers() & Qt::ControlModifier;
+    m_wasChosen = m_chosen.contains(m_pressedId);
+    if (row >= 0 && (event->modifiers() & Qt::ShiftModifier)) {
+        clickRow(row, event->modifiers());
         return;
     }
     m_drag = Drag::Pending;
-    if (add || m_pressedRow < 0) {
-        startBox(m_pressPos, add);
-        return;
-    }
     // A press on one of several chosen drags them all; a click alone chooses it on the release.
-    m_wasChosen = m_chosen.contains(m_rows[static_cast<std::size_t>(m_pressedRow)].id);
-    if (!m_wasChosen)
-        clickRow(m_pressedRow, Qt::NoModifier);
+    if (m_adds || row < 0)
+        startBox();
+    else if (!m_wasChosen)
+        clickRow(row, Qt::NoModifier);
 }
 
-void CompositeList::startBox(const QPoint& pos, bool add) {
+void CompositeList::startBox() {
     m_boxBase = m_chosen;
-    m_boxStart = inList(pos);
-    m_boxAdds = add;
-    if (!add)
+    m_boxStart = inList(m_pressPos);
+    if (!m_adds)
         setChosen({});
 }
 
@@ -303,7 +304,11 @@ void CompositeList::mouseMoveEvent(QMouseEvent* event) {
     if (m_drag == Drag::Pending) {
         if ((m_pointer - m_pressPos).manhattanLength() < kDragStart)
             return;
-        const bool box = m_pressedRow < 0 || (event->modifiers() & Qt::ControlModifier);
+        const bool box = m_pressedId == 0 || m_adds;
+        if (!box && rowOf(m_pressedId) < 0) {
+            endDrag();
+            return;
+        }
         m_drag = box ? Drag::Box : Drag::Rows;
         if (box)
             m_boxScroll.start();
@@ -323,7 +328,7 @@ QPoint CompositeList::inList(const QPoint& pos) const {
 // The rows the box touches, with those chosen before it when it adds.
 void CompositeList::moveBox() {
     const QRect box = QRect(m_boxStart, inList(m_pointer)).normalized().translated(0, -verticalScrollBar()->value());
-    std::set<int> ids = m_boxAdds ? m_boxBase : std::set<int>{};
+    std::set<int> ids = m_adds ? m_boxBase : std::set<int>{};
     for (int i = 0; i < static_cast<int>(m_rows.size()); ++i)
         if (rowRect(i).intersects(box))
             ids.insert(m_rows[static_cast<std::size_t>(i)].id);
@@ -342,11 +347,10 @@ void CompositeList::endDrag() {
 void CompositeList::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton || m_drag == Drag::None)
         return;
-    const bool add = event->modifiers() & Qt::ControlModifier;
     if (m_drag == Drag::Rows) {
         emit dropped(event->globalPosition().toPoint());
-    } else if (m_drag == Drag::Pending && m_pressedRow >= 0 && (add || m_wasChosen)) {
-        clickRow(m_pressedRow, event->modifiers());
+    } else if (const int row = rowOf(m_pressedId); m_drag == Drag::Pending && row >= 0 && (m_adds || m_wasChosen)) {
+        clickRow(row, m_adds ? Qt::ControlModifier : Qt::NoModifier);
     } else if (m_drag == Drag::Box) {
         const std::vector<int> ids = chosen();
         m_anchor = m_cursor = ids.empty() ? 0 : ids.front();

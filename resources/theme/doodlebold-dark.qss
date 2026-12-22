@@ -107,6 +107,8 @@ QPushButton[role="destructive"]:disabled { background: @DangerFill~40; color: @T
 /* The Composites popup over it: its card, its list on the card's own ground, and what is dragged from it. */
 #compositesPopup { background: @Surface; border: @border solid @BorderStrong; border-radius: @radiusLg; }
 #compositeList { background: transparent; border: none; }
+/* Its icon already keeps the text off the left edge. */
+#compositeSearch { padding-left: 0; }
 #compositeGhost { background: @Accent; color: @AccentText; border-radius: @radiusMd; padding: @space1 @space3; }
 /* A switch as a menu item (the timeline's ⋯ and Play menus), in place of the platform's tick. */
 QToolButton[role="menuSwitch"] { border: none; background: transparent; padding: @space1 @space3; border-radius: @radiusSm; }
