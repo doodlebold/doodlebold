@@ -1,4 +1,5 @@
 #include "core/document/TransformSession.h"
+#include "core/text/TextContent.h"
 
 #include <numbers>
 
@@ -48,13 +49,137 @@ TEST(TransformSession, RefusesWhatCannotBeTransformed) {
     redSquare(doc);
     const LayerId layer = doc.currentLayerId();
     ASSERT_TRUE(doc.addFolder());
-    EXPECT_EQ(TransformSession::beginTransform(doc, doc.currentLayerId(), TransformMode::Resize, options()).error(),
-              EditError::NotARasterLayer);
+    EXPECT_EQ(TransformSession::beginTransform(doc, doc.currentLayerId(), TransformMode::Resize, options()).error(), EditError::NoChange)
+        << "an empty folder";
     doc.setCurrentLayer(layer);
     LayerProps props = doc.currentLayer()->props;
     props.locked = true;
     ASSERT_TRUE(doc.setLayerProps(layer, props));
     EXPECT_EQ(TransformSession::beginTransform(doc, layer, TransformMode::Resize, options()).error(), EditError::LayerLocked);
+}
+
+namespace {
+
+void setVisible(Document& doc, LayerId id, bool visible) {
+    LayerProps props = doc.layer(id)->props;
+    props.visible = visible;
+    ASSERT_TRUE(doc.setLayerProps(id, props));
+}
+
+// A layer of its own holding a filled rectangle.
+LayerId addPainted(Document& doc, const QRect& area, const QColor& colour) {
+    const LayerId id = doc.addLayer().value();
+    doc.paintTarget(id).value()->fill(area, colour);
+    doc.notifyPixelsChanged(id, area);
+    return id;
+}
+
+QRect contentOf(const Document& doc, LayerId id) {
+    return doc.layer(id)->pixels.contentBounds(true);
+}
+
+const QPoint kStep(20, 10);
+
+}
+
+// Nothing unseen moves by accident: Move, Transform and the arrow keys' nudge (Document::moveLayerExactly) refuse a hidden layer, and
+// its mask moved alone. The flips and turns don't ask.
+TEST(TransformSession, HiddenLayerIsRefused) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId id = doc.currentLayerId();
+    const Quad moved = Quad::of(QRectF(100, 60, 40, 40).translated(kStep));
+    const transform::Warp warp = transform::Warp::over(QRect(100, 60, 40, 40), moved, 0.0, 2);
+    for (const bool mask : {false, true}) {
+        SCOPED_TRACE(mask ? "its mask alone" : "the layer");
+        if (mask) {
+            setVisible(doc, id, true);
+            ASSERT_TRUE(doc.addLayerMask(id));
+            ASSERT_TRUE(doc.maskTarget());
+        }
+        setVisible(doc, id, false);
+        EXPECT_EQ(TransformSession::beginTransform(doc, id, TransformMode::Resize, options()).error(), EditError::LayerHidden);
+        EXPECT_EQ(TransformSession::beginMove(doc, id, options()).error(), EditError::LayerHidden);
+        EXPECT_EQ(TransformSession::beginMoveLayers(doc, {id}, options()).error(), EditError::LayerHidden);
+        EXPECT_EQ(doc.moveLayerExactly(id, transform::Turn::None, kStep).error(), EditError::LayerHidden);
+        EXPECT_EQ(doc.transformLayer(id, moved, transform::Interpolation::Nearest).error(), EditError::LayerHidden);
+        EXPECT_EQ(doc.warpLayer(id, warp, transform::Interpolation::Nearest).error(), EditError::LayerHidden);
+    }
+    doc.setMaskTarget(false);
+    EXPECT_TRUE(doc.moveLayerExactly(id, transform::Turn::FlipHorizontal));
+}
+
+// One hidden layer among those chosen refuses them all, as a locked one does.
+TEST(TransformSession, OneHiddenRefusesAll) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId shown = doc.currentLayerId();
+    const LayerId hidden = addPainted(doc, QRect(10, 10, 20, 20), Qt::blue);
+    setVisible(doc, hidden, false);
+    EXPECT_EQ(TransformSession::beginMoveLayers(doc, {shown, hidden}, options()).error(), EditError::LayerHidden);
+    EXPECT_EQ(doc.moveLayersExactly({shown, hidden}, kStep).error(), EditError::LayerHidden);
+    EXPECT_EQ(contentOf(doc, shown), QRect(100, 60, 40, 40));
+}
+
+// A layer shown inside a hidden folder can be painted on, so it can be moved and transformed too. The hidden folder itself can't.
+TEST(TransformSession, HiddenFolderAsInPainting) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId inside = doc.currentLayerId();
+    const LayerId folder = doc.addFolder().value();
+    ASSERT_TRUE(doc.moveLayer(inside, folder, 0));
+    setVisible(doc, folder, false);
+    ASSERT_TRUE(doc.paintTarget(inside));
+    EXPECT_TRUE(TransformSession::beginMove(doc, inside, options()));
+    EXPECT_TRUE(TransformSession::beginTransform(doc, inside, TransformMode::Resize, options()));
+    EXPECT_EQ(TransformSession::beginMoveLayers(doc, {folder}, options()).error(), EditError::LayerHidden);
+}
+
+// A hidden layer inside a folder that shows goes along with the folder, or it would be out of place when shown again.
+TEST(TransformSession, HiddenInFolderMovesAlong) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId shown = doc.currentLayerId();
+    const LayerId hidden = addPainted(doc, QRect(10, 10, 20, 20), Qt::blue);
+    const LayerId folder = doc.addFolder().value();
+    ASSERT_TRUE(doc.moveLayers({shown, hidden}, folder, 0));
+    setVisible(doc, hidden, false);
+    ASSERT_TRUE(doc.moveLayersExactly({folder}, kStep));
+    EXPECT_EQ(contentOf(doc, shown), QRect(100, 60, 40, 40).translated(kStep));
+    EXPECT_EQ(contentOf(doc, hidden), QRect(10, 10, 20, 20).translated(kStep));
+}
+
+// A folder moved takes its own linked mask along, and that of a folder inside it, where its layers used to move out from under them.
+// Unlinked ones stay, as a layer's does.
+TEST(TransformSession, MovedFolderTakesItsMask) {
+    for (const bool linked : {true, false}) {
+        SCOPED_TRACE(linked ? "linked masks" : "unlinked masks");
+        Document doc(kCanvas, Qt::white);
+        redSquare(doc);
+        const LayerId red = doc.currentLayerId();
+        const LayerId inner = doc.addFolder().value();
+        ASSERT_TRUE(doc.moveLayer(red, inner, 0));
+        const LayerId outer = doc.addFolder().value();
+        ASSERT_TRUE(doc.moveLayer(inner, outer, 0));
+        const QRect shown(110, 70, 20, 20);
+        for (const LayerId folder : {inner, outer}) {
+            ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(shown), false)));
+            ASSERT_TRUE(doc.addLayerMask(folder));
+            LayerProps props = doc.layer(folder)->props;
+            props.maskLinked = linked;
+            if (props != doc.layer(folder)->props)
+                ASSERT_TRUE(doc.setLayerProps(folder, props));
+        }
+        doc.setMaskTarget(false);
+        auto s = TransformSession::beginMoveLayers(doc, {outer}, options()).value();
+        drag(*s, H::Inside, {120, 80}, QPointF(120, 80) + QPointF(kStep));
+        const QImage preview = s->image().copy();
+        ASSERT_TRUE(s->commit());
+        EXPECT_EQ(doc.projection(), preview) << "the preview was the result";
+        for (const LayerId folder : {inner, outer})
+            EXPECT_EQ(doc.layer(folder)->mask->bounds(true), linked ? shown.translated(kStep) : shown);
+        EXPECT_EQ(contentOf(doc, red), QRect(100, 60, 40, 40).translated(kStep));
+    }
 }
 
 TEST(TransformSession, StartsUntouched) {
@@ -613,4 +738,158 @@ TEST(TransformSession, WarpCarriesTheSelection) {
     ASSERT_TRUE(s->commit());
     ASSERT_TRUE(doc.selection());
     EXPECT_EQ(doc.selection()->at(170, 130), SelectionMask::kOne);
+}
+
+// ---- Transform on a folder: every layer inside it carried by one shape, worked out from the box round them all.
+
+namespace {
+
+// A folder holding a red square, a folder with a blue one, and a hidden green one, over nothing else.
+struct FolderCase {
+    Document doc{kCanvas, Qt::white};
+    LayerId red = doc.currentLayerId();
+    LayerId blue = addPainted(doc, QRect(150, 100, 30, 30), Qt::blue);
+    LayerId hidden = addPainted(doc, QRect(90, 50, 10, 10), Qt::green);
+    LayerId inner = doc.addFolder().value();
+    LayerId folder = doc.addFolder().value();
+    const QRect box{QPoint(90, 50), QPoint(179, 129)};
+
+    FolderCase() {
+        doc.paintTarget(red).value()->fill(QRect(100, 60, 40, 40), Qt::red);
+        doc.notifyPixelsChanged(red, QRect(100, 60, 40, 40));
+        EXPECT_TRUE(doc.moveLayer(blue, inner, 0));
+        EXPECT_TRUE(doc.moveLayers({red, inner, hidden}, folder, 0));
+        setVisible(doc, hidden, false);
+        doc.setCurrentLayer(folder);
+    }
+    std::vector<LayerId> layers() const { return {red, blue, hidden}; }
+};
+
+// The box of the open session reshaped a little, as each mode does it.
+void reshape(TransformSession& s) {
+    const QPointF corner = s.quad().corner[2];
+    if (s.warping()) {
+        s.beginWarpDrag(s.warpHitTest(corner, 1.0), corner);
+        s.dragTo(corner + QPointF(20, 14), {});
+        s.endDrag();
+    } else if (s.mode() == TransformMode::Rotate) {
+        drag(s, H::Outside, corner + QPointF(30, 0), corner + QPointF(20, 30));
+    } else {
+        drag(s, H::Corner2, corner, corner + QPointF(20, 14));
+    }
+}
+
+}
+
+// In every mode each layer inside, at any depth and hidden or not, lands where the shape carries it, in one undo step, and the
+// preview is the result.
+TEST(TransformSession, FolderCarriesEveryLayer) {
+    for (const TransformMode mode :
+         {TransformMode::Resize, TransformMode::Rotate, TransformMode::Freeform, TransformMode::Deform, TransformMode::Warp}) {
+        SCOPED_TRACE(int(mode));
+        FolderCase c;
+        std::vector<TiledImage> before;
+        for (const LayerId id : c.layers())
+            before.push_back(c.doc.layer(id)->pixels);
+        const int steps = c.doc.undoStack()->count();
+        auto s = begin(c.doc, mode);
+        EXPECT_EQ(s->sourceBounds(), c.box);
+        reshape(*s);
+        ASSERT_FALSE(s->isIdentity());
+        const QImage preview = s->image().copy();
+        const Quad quad = s->quad();
+        const transform::Warp warp = s->warp();
+        const auto quality = s->options().final;
+        ASSERT_TRUE(s->commit());
+        EXPECT_EQ(c.doc.undoStack()->count(), steps + 1);
+        EXPECT_EQ(c.doc.projection(), preview);
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            const TiledImage expected = mode == TransformMode::Warp ? transform::resample(before[i], c.box, warp, quality)
+                                                                    : transform::resample(before[i], c.box, quad, quality);
+            EXPECT_EQ(c.doc.layer(c.layers()[i])->pixels.toImage(c.doc.rect()), expected.toImage(c.doc.rect())) << "layer " << i;
+        }
+        ASSERT_TRUE(c.doc.undo());
+        for (std::size_t i = 0; i < before.size(); ++i)
+            EXPECT_EQ(c.doc.layer(c.layers()[i])->pixels.tiles(), before[i].tiles()) << "undone, layer " << i;
+    }
+}
+
+// Slid by whole pixels, a folder transformed is the folder moved: the layers, their linked masks, the unlinked one that stays, and
+// the folders' own masks.
+TEST(TransformSession, FolderSlidIsFolderMoved) {
+    for (const bool linked : {true, false}) {
+        SCOPED_TRACE(linked ? "linked masks" : "unlinked masks");
+        QImage shown[2];
+        for (const bool move : {false, true}) {
+            FolderCase c;
+            for (const LayerId id : {c.red, c.inner, c.folder}) {
+                ASSERT_TRUE(c.doc.setSelection(selection::rectangle(c.doc.size(), QRectF(110, 70, 60, 45), false)));
+                ASSERT_TRUE(c.doc.addLayerMask(id));
+                LayerProps props = c.doc.layer(id)->props;
+                props.maskLinked = linked;
+                (void)c.doc.setLayerProps(id, props);
+            }
+            c.doc.setCurrentLayer(c.folder);
+            c.doc.setMaskTarget(false);
+            auto s = move ? TransformSession::beginMoveLayers(c.doc, {c.folder}, options()).value() : begin(c.doc, TransformMode::Resize);
+            drag(*s, H::Inside, {120, 80}, QPointF(120, 80) + QPointF(kStep));
+            const QImage preview = s->image().copy();
+            ASSERT_TRUE(s->commit());
+            shown[move] = c.doc.projection().copy();
+            EXPECT_EQ(preview, shown[move]);
+            // The masks show (110, 70) to (170, 115), and the red square starts at (120, 70) now.
+            EXPECT_EQ(shown[move].pixelColor(121, 71), linked ? QColor(Qt::white) : QColor(Qt::red));
+            EXPECT_EQ(shown[move].pixelColor(QPoint(111, 71) + kStep), QColor(Qt::red));
+            EXPECT_EQ(shown[move].pixelColor(QPoint(168, 113) + kStep), linked ? QColor(Qt::blue) : QColor(Qt::white))
+                << "the folders' masks went along, or stayed";
+        }
+        EXPECT_EQ(shown[0], shown[1]);
+    }
+}
+
+// The selection neither limits a folder's transform nor goes with it, as when a folder is moved.
+TEST(TransformSession, FolderIgnoresSelection) {
+    FolderCase c;
+    ASSERT_TRUE(c.doc.setSelection(selection::rectangle(c.doc.size(), QRectF(0, 0, 20, 20), false)));
+    const SelectionMask selected = *c.doc.selection();
+    auto s = begin(c.doc, TransformMode::Resize);
+    EXPECT_FALSE(s->liftsNoPixels());
+    EXPECT_EQ(s->sourceBounds(), c.box);
+    drag(*s, H::Inside, {120, 80}, QPointF(120, 80) + QPointF(kStep));
+    ASSERT_TRUE(s->selection());
+    EXPECT_EQ(*s->selection(), selected);
+    ASSERT_TRUE(s->commit());
+    EXPECT_EQ(contentOf(c.doc, c.red), QRect(100, 60, 40, 40).translated(kStep));
+    EXPECT_EQ(*c.doc.selection(), selected);
+}
+
+// A locked layer inside refuses the folder, as when it is moved; a text layer inside too, as Transform refuses one alone.
+TEST(TransformSession, FolderRefusals) {
+    const auto why = [](Document& doc, LayerId id) {
+        return TransformSession::beginTransform(doc, id, TransformMode::Resize, options()).error();
+    };
+    FolderCase locked;
+    LayerProps props = locked.doc.layer(locked.blue)->props;
+    props.locked = true;
+    ASSERT_TRUE(locked.doc.setLayerProps(locked.blue, props));
+    EXPECT_EQ(why(locked.doc, locked.folder), EditError::LayerLocked);
+    EXPECT_EQ(TransformSession::beginMoveLayers(locked.doc, {locked.folder}, options()).error(), EditError::LayerLocked);
+
+    FolderCase text;
+    const LayerId line = text.doc.addTextLayer(TextContent{}).value();
+    ASSERT_TRUE(text.doc.moveLayer(line, text.inner, 0));
+    EXPECT_EQ(why(text.doc, text.folder), EditError::NotForThisLayer);
+
+    FolderCase hidden;
+    setVisible(hidden.doc, hidden.folder, false);
+    EXPECT_EQ(why(hidden.doc, hidden.folder), EditError::LayerHidden);
+}
+
+// The arrow keys' nudge moves a folder's layers as the Move tool does; the flips and turns still refuse a folder.
+TEST(TransformSession, NudgeMovesFolder) {
+    FolderCase c;
+    ASSERT_TRUE(c.doc.moveLayerExactly(c.folder, transform::Turn::None, kStep));
+    EXPECT_EQ(contentOf(c.doc, c.red), QRect(100, 60, 40, 40).translated(kStep));
+    EXPECT_EQ(contentOf(c.doc, c.blue), QRect(150, 100, 30, 30).translated(kStep));
+    EXPECT_EQ(c.doc.moveLayerExactly(c.folder, transform::Turn::FlipHorizontal).error(), EditError::NotARasterLayer);
 }

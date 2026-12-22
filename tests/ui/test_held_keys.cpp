@@ -234,6 +234,32 @@ TEST_F(HeldKeysTest, LockedLayerRefusesMove) {
     EXPECT_FALSE(window->findChild<ToastStack*>()->toasts().isEmpty());
 }
 
+// A hidden layer among those chosen, or on its own, stays put for a Ctrl drag and for the arrow keys, and the window says why.
+TEST_F(HeldKeysTest, HiddenLayerRefusesMove) {
+    const LayerId a = addSpot(QRect(10, 10, 30, 30), Qt::red);
+    const LayerId b = addSpot(QRect(100, 60, 20, 20), Qt::blue);
+    LayerProps props = doc->layer(b)->props;
+    props.visible = false;
+    ASSERT_TRUE(doc->setLayerProps(b, props).ok());
+    selectLayers({a, b});
+    settle();
+    const QRect boxA = doc->layer(a)->pixels.contentBounds(true), boxB = doc->layer(b)->pixels.contentBounds(true);
+    QStringList said;
+    QObject::connect(canvas, &CanvasView::message, canvas, [&said](const QString& text) { said << text; });
+    hold(Qt::Key_Control);
+    press(centre, Qt::ControlModifier);
+    moveTo(centre + QPointF(30, 0), Qt::ControlModifier);
+    release(centre + QPointF(30, 0), Qt::ControlModifier);
+    letGo(Qt::Key_Control, Qt::ControlModifier);
+    EXPECT_EQ(said, QStringList{describe(EditError::LayerHidden)});
+    doc->setCurrentLayer(b);
+    settle();
+    canvas->nudgeLayer(QPoint(1, 0));
+    EXPECT_EQ(said, QStringList(2, describe(EditError::LayerHidden)));
+    EXPECT_EQ(doc->layer(a)->pixels.contentBounds(true), boxA);
+    EXPECT_EQ(doc->layer(b)->pixels.contentBounds(true), boxB);
+}
+
 TEST_F(HeldKeysTest, CtrlLeavesTextAndTransform) {
     const LayerId layer = doc->currentLayerId();
     ASSERT_TRUE(doc->fillLayer(layer, Qt::red).ok());

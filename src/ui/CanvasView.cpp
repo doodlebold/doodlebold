@@ -2142,8 +2142,9 @@ const SelectionMask* CanvasView::displayedSelection() const {
     return s ? &*s : nullptr;
 }
 
+// Not for a folder, whose transform leaves the selection where it is.
 bool CanvasView::carriesSessionAnts() const {
-    return m_session && m_session->gpuPreviewActive();
+    return m_session && m_session->gpuPreviewActive() && m_session->originalSelection();
 }
 
 bool CanvasView::carriesAnts() const {
@@ -2254,6 +2255,10 @@ bool CanvasView::beginTransform(std::optional<TransformMode> mode) {
     const auto made = TransformSession::beginTransform(*m_doc, m_doc->currentLayerId(), mode.value_or(options.transformMode), options);
     if (!made) {
         emit message(made.error() == EditError::NoChange ? tr("There is nothing to transform on this layer.") : describe(made.error()));
+        return false;
+    }
+    if (made.value()->liftsNoPixels()) {
+        emit message(tr("There are no pixels in the selection to transform"));
         return false;
     }
     startSession(made.value());

@@ -1918,6 +1918,36 @@ TEST_F(CanvasToolsTest, TransformRefusesEmptyOrLocked) {
     EXPECT_EQ(messages.count(), 2);
 }
 
+// A selection over none of the layer's pixels: Transform refuses it, as Move does, where it opened on the empty selection's box.
+TEST_F(CanvasToolsTest, TransformRefusesEmptyPick) {
+    r.paint(QRect(100, 60, 40, 40), Qt::red);
+    r.use(FixedTool::Marquee);
+    r.marquee({10, 10}, {29, 29});
+    QStringList said;
+    QObject::connect(&r.canvas, &CanvasView::message, &r.canvas, [&said](const QString& text) { said << text; });
+    EXPECT_FALSE(r.canvas.beginTransform());
+    EXPECT_EQ(r.canvas.transformSession(), nullptr);
+    EXPECT_EQ(said, QStringList{QStringLiteral("There are no pixels in the selection to transform")});
+    r.marquee({90, 50}, {119, 79});
+    EXPECT_TRUE(r.canvas.beginTransform()) << "with some of its pixels in the selection it opens";
+}
+
+// Ctrl+T on a folder: the canvas opens it, a drag inside the box slides the layers in it, and Enter applies that as one undo step.
+TEST_F(CanvasToolsTest, TransformTakesAFolder) {
+    r.paint(QRect(100, 60, 40, 40), Qt::red);
+    const LayerId layer = r.doc.currentLayerId();
+    const LayerId folder = r.doc.addFolder().value();
+    ASSERT_TRUE(r.doc.moveLayer(layer, folder, 0));
+    r.doc.setCurrentLayer(folder);
+    const int before = r.steps();
+    ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Resize));
+    r.drag({110, 70}, {130, 80});
+    r.key(Qt::Key_Return);
+    EXPECT_FALSE(r.canvas.hasTransform());
+    EXPECT_EQ(r.doc.layer(layer)->pixels.contentBounds(true), QRect(120, 70, 40, 40));
+    EXPECT_EQ(r.steps(), before + 1);
+}
+
 TEST_F(CanvasToolsTest, DocChangeDropsTransform) {
     r.paint(QRect(100, 60, 40, 40), Qt::red);
     ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Resize));
