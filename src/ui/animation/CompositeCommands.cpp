@@ -4,6 +4,7 @@
 #include "core/animation/Composites.h"
 #include "core/document/Document.h"
 #include "ui/animation/ColourMenu.h"
+#include "ui/animation/AnimationDialogs.h"
 #include "ui/animation/CompositeList.h"
 #include "ui/animation/CompositesPopup.h"
 #include "ui/animation/FrameStrip.h"
@@ -167,38 +168,53 @@ void AnimationController::duplicateComposites(const std::vector<int>& ids) {
         m_popup->choose(made.value());
 }
 
-// The unused ones go. Those kept are said so where a refusal is, and stay chosen.
+// Those that are kept are said so, with why, where a refusal is, and stay chosen.
 void AnimationController::deleteComposites(const std::vector<int>& ids) {
-    const Animation& a = m_doc->animation();
-    const auto kept = [&a](int id) { return id == a.openComposite() || animation_ops::blocksOf(a, id) > 0; };
-    std::vector<int> stay;
-    std::ranges::copy_if(ids, std::back_inserter(stay), kept);
-    const std::size_t gone = ids.size() - stay.size();
-    const int one = gone == 1 ? *std::ranges::find_if_not(ids, kept) : 0;
-    QStringList said;
-    if (gone > 0)
-        said << (one ? tr("Deleted “%1”.").arg(a.composite(one)->name) : tr("Deleted %1 composites.").arg(gone));
-    if (stay.size() == 1 && stay.front() != a.openComposite()) {
-        const int uses = animation_ops::blocksOf(a, stay.front());
-        const QString& name = a.composite(stay.front())->name;
-        said << (uses == 1 ? tr("“%1” is used 1 time, so it was kept.").arg(name)
-                           : tr("“%1” is used %2 times, so it was kept.").arg(name, QString::number(uses)));
-    } else if (stay.size() > 1) {
-        said << tr("%1 are used in the timeline, so they were kept.").arg(stay.size());
-    } else if (!stay.empty()) {
-        said << describe(EditError::CompositeOpen);
+    const animation_ops::CompositeDeletion deletion = animation_ops::deletionOf(m_doc->animation(), ids);
+    if (!deletion.uses.empty()) {
+        stop();
+        if (!confirmDeleteComposites(deletion) || !m_doc)
+            return;
     }
-    if (gone > 0) {
-        if (const EditResult<int> deleted = m_doc->deleteComposites(ids); !deleted) {
+    QStringList said;
+    if (deletion.gone.size() == 1)
+        said << tr("Deleted “%1”.").arg(m_doc->animation().composite(deletion.gone.front())->name);
+    else if (!deletion.gone.empty())
+        said << tr("Deleted %1 composites.").arg(deletion.gone.size());
+    const QStringList kept = keptBecause(deletion);
+    if (!deletion.gone.empty()) {
+        if (const EditResult<> deleted = m_doc->deleteComposites(ids); !deleted) {
             report(deleted);
             return;
         }
     }
+    std::vector<int> stay = deletion.locked;
+    if (deletion.open)
+        stay.push_back(deletion.open);
     m_popup->choose(stay);
-    if (stay.empty())
+    if (kept.empty())
         emit message(said.join(QLatin1Char(' ')));
     else
-        emit refused(said.join(QLatin1Char(' ')));
+        emit refused((said + kept).join(QLatin1Char(' ')));
+}
+
+QStringList AnimationController::keptBecause(const animation_ops::CompositeDeletion& deletion) const {
+    const auto name = [this](int id) { return m_doc->animation().composite(id)->name; };
+    QStringList why;
+    if (deletion.open)
+        why << tr("“%1” is open, so it was kept.").arg(name(deletion.open));
+    if (deletion.locked.size() > 1)
+        why << tr("%1 composites are used on locked tracks, so they were kept.").arg(deletion.locked.size());
+    else if (deletion.lockedUses.size() > 1)
+        why << tr("“%1” is used on locked tracks, so it was kept.").arg(name(deletion.locked.front()));
+    else if (!deletion.locked.empty())
+        why << tr("“%1” is used on the locked track “%2”, so it was kept.")
+                   .arg(name(deletion.locked.front()), deletion.lockedUses.front().track);
+    return why;
+}
+
+bool AnimationController::confirmDeleteComposites(const animation_ops::CompositeDeletion& deletion) {
+    return DeleteCompositesDialog(deletion, m_doc->animation(), m_parent).exec() == QDialog::Accepted;
 }
 
 // Over what the timeline shows of the lanes.

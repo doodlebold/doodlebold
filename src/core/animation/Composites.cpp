@@ -12,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <ranges>
 #include <set>
 #include <utility>
 
@@ -854,25 +855,91 @@ std::vector<FrameCell> ordinaryFrames(const Animation& a, std::vector<FrameCell>
     return cells;
 }
 
+std::vector<CompositeUse> usesOf(const Animation& a, const std::vector<int>& ids) {
+    const auto among = [&ids](const AnimationFrame& f) { return f.isBlock() && std::ranges::find(ids, f.composite) != ids.end(); };
+    std::vector<CompositeUse> uses;
+    for (const int id : ids)
+        for (const AnimationTrack& t : std::views::reverse(canvasTracks(a)))
+            if (const auto times = std::ranges::count(t.frames, id, &AnimationFrame::composite); times > 0)
+                uses.push_back({id, t.name, static_cast<int>(times), t.locked, std::ranges::all_of(t.frames, among)});
+    return uses;
+}
+
 int blocksOf(const Animation& a, int id) {
     int count = 0;
-    for (const AnimationTrack& t : canvasTracks(a))
-        count += static_cast<int>(std::ranges::count(t.frames, id, &AnimationFrame::composite));
+    for (const CompositeUse& use : usesOf(a, {id}))
+        count += use.times;
     return count;
 }
 
-EditResult<int> deleteComposites(DocumentState& s, const std::vector<int>& ids) {
+CompositeDeletion deletionOf(const Animation& a, const std::vector<int>& ids) {
+    CompositeDeletion out;
+    for (const int id : ids) {
+        if (!a.composite(id))
+            continue;
+        std::vector<CompositeUse> locked = usesOf(a, {id});
+        std::erase_if(locked, [](const CompositeUse& use) { return !use.locked; });
+        if (id == a.openComposite()) {
+            out.open = id;
+        } else if (!locked.empty()) {
+            out.locked.push_back(id);
+            out.lockedUses.insert(out.lockedUses.end(), locked.begin(), locked.end());
+        } else {
+            out.gone.push_back(id);
+        }
+    }
+    out.uses = usesOf(a, out.gone);
+    return out;
+}
+
+namespace {
+
+// The blocks of `gone` out of a timeline's tracks. `beat` stays in the frame the current track shows there, or goes to the start of
+// the first frame after it that stays, else of the last.
+void takeBlocksOut(DocumentState& s, std::vector<AnimationTrack>& tracks, int currentTrack, int& beat, const std::vector<int>& gone) {
+    const auto goes = [&gone](const AnimationFrame& f) { return f.isBlock() && std::ranges::find(gone, f.composite) != gone.end(); };
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        AnimationTrack& t = tracks[i];
+        if (std::ranges::none_of(t.frames, goes))
+            continue;
+        const int shown = t.frameAtBeat(beat);
+        const int into = goes(frameOf(t, shown)) ? 0 : beat - t.startBeat(shown);
+        const auto stays = std::find_if_not(t.frames.begin() + shown, t.frames.end(), goes);
+        const int keep = stays != t.frames.end() ? stays->id : 0;
+        std::erase_if(t.frames, goes);
+        if (t.frames.empty())
+            t.frames.push_back(blankFrame(s));
+        if (static_cast<int>(i) == currentTrack)
+            beat = keep ? t.startBeat(t.indexOfFrame(keep)) + into : t.startBeat(t.frameCount() - 1);
+    }
+    resolveHoldAlways(tracks);
+    // Past its own track's end the playhead may have been on beats that only another track had.
+    beat = std::min(beat, std::ranges::max(tracks | std::views::transform(&AnimationTrack::totalBeats)) - 1);
+}
+
+}
+
+EditResult<> deleteComposites(DocumentState& s, const std::vector<int>& ids) {
     Animation& a = s.animation;
-    const std::set<int> chosen(ids.begin(), ids.end());
-    const auto known = std::ranges::count_if(a.composites, [&](const CompositeHandle& c) { return chosen.contains(c->id); });
-    if (known == 0)
-        return EditResult<int>::failure(EditError::NoSuchComposite);
-    const auto gone = std::erase_if(a.composites, [&](const CompositeHandle& c) {
-        return chosen.contains(c->id) && c->id != a.openComposite() && blocksOf(a, c->id) == 0;
-    });
-    if (gone == 0)
-        return EditResult<int>::failure(EditError::CompositeInUse);
-    return static_cast<int>(known) - static_cast<int>(gone);
+    const CompositeDeletion plan = deletionOf(a, ids);
+    if (plan.gone.empty())
+        return Failure::failure(plan.open             ? EditError::CompositeOpen
+                                : plan.locked.empty() ? EditError::NoSuchComposite
+                                                      : EditError::TrackLocked);
+    std::erase_if(a.composites, [&](const CompositeHandle& c) { return std::ranges::find(plan.gone, c->id) != plan.gone.end(); });
+    if (plan.uses.empty())
+        return {};
+    if (a.parked) {
+        ParkedTimeline parked = *a.parked;
+        takeBlocksOut(s, parked.tracks, parked.currentTrack, parked.beat, plan.gone);
+        a.parked = std::make_shared<const ParkedTimeline>(std::move(parked));
+        return {};
+    }
+    stashAll(s);
+    takeBlocksOut(s, a.tracks, a.currentTrack, a.beat, plan.gone);
+    install(s);
+    chooseTrackLayer(s);
+    return {};
 }
 
 namespace {

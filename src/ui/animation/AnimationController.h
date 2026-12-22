@@ -148,6 +148,7 @@ protected:
     virtual std::optional<int> askFrameCount();
     virtual std::optional<int> askRepeatTimes(int frames, int tracks);
     virtual std::optional<int> askRepeatComposite(int beats, int now);
+    virtual bool confirmDeleteComposites(const animation_ops::CompositeDeletion& deletion);
     virtual QColor askCompositeColour(const QColor& now);  // Custom …; an invalid one: cancelled
     virtual std::optional<TimelineView> askOnionSkin(const TimelineView& now);
 
@@ -164,6 +165,7 @@ private:
     void pasteComposites();
     void duplicateComposites(const std::vector<int>& ids);
     void deleteComposites(const std::vector<int>& ids);
+    QStringList keptBecause(const animation_ops::CompositeDeletion& deletion) const;
     std::optional<FrameStrip::CompositeDrop> compositeDropAt(const QPoint& globalPos) const;
     void dropComposites(const std::vector<int>& ids, const QPoint& globalPos);
     std::optional<GifInfo> readGif(const QString& file, const QString& title);

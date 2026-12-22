@@ -3,6 +3,7 @@
 #include "core/animation/Animation.h"
 #include "core/animation/AnimationGif.h"
 #include "core/animation/AnimationVideo.h"
+#include "core/animation/Composites.h"
 #include "ui/Theme.h"
 
 #include <QDialog>
@@ -212,6 +213,18 @@ public:
 
 private:
     QSpinBox* m_times;
+};
+
+// Delete Composite, asked where any that go are played: on which tracks, and which of those are left with nothing.
+class DeleteCompositesDialog : public QDialog {
+    Q_OBJECT
+public:
+    DeleteCompositesDialog(const animation_ops::CompositeDeletion& deletion, const Animation& animation, QWidget* parent = nullptr);
+
+private:
+    static constexpr Theme::Px kDeleteWidth{348};  // component metric: the dialog's width, the approved mock's
+    static constexpr int kNameShare = 4;  // a composite's name takes at most this part of it in a row, so its track has room too
+    QWidget* usesList(const animation_ops::CompositeDeletion& deletion, const Animation& animation, bool several);
 };
 
 // Export GIF (File › Export › GIF (.gif)…): which beats, at what rate and size, how it loops, dithered or not, on its paper or

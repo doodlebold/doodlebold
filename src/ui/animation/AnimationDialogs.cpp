@@ -3,6 +3,7 @@
 #include "ui/Components.h"
 #include "ui/Theme.h"
 #include "ui/ValueBar.h"
+#include "ui/animation/CompositeInk.h"
 
 #include <QButtonGroup>
 #include <QCoreApplication>
@@ -12,10 +13,13 @@
 #include <QDoubleSpinBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QFontMetrics>
 #include <QLabel>
+#include <QPainter>
 #include <QPromise>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollArea>
 #include <QSlider>
 #include <QSpinBox>
 #include <QThreadPool>
@@ -728,6 +732,109 @@ RepeatCompositeDialog::RepeatCompositeDialog(int beats, int now, QWidget* parent
 
 int RepeatCompositeDialog::times() const {
     return m_times->value();
+}
+
+namespace {
+
+// The ground of the list of uses, as the approved mock's: a field's shape on the ground of rows.
+class UsesFrame : public QFrame {
+public:
+    using QFrame::QFrame;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(Theme::color(Theme::Token::Border), Theme::kBorder));
+        p.setBrush(Theme::color(Theme::Token::AlternateBase));
+        const double half = Theme::kBorder / 2.0;  // the line is crisp with its middle half its width in
+        p.drawRoundedRect(QRectF(rect()).adjusted(half, half, -half, -half), Theme::kRadiusMd, Theme::kRadiusMd);
+    }
+};
+
+}
+
+DeleteCompositesDialog::DeleteCompositesDialog(const animation_ops::CompositeDeletion& deletion, const Animation& animation,
+                                               QWidget* parent)
+    : QDialog(parent) {
+    const bool several = deletion.gone.size() > 1;
+    setObjectName(QStringLiteral("deleteCompositesDialog"));
+    setWindowTitle(several ? tr("Delete Composites") : tr("Delete Composite"));
+    const auto line = [this](const QString& text) {
+        auto* label = new QLabel(text, this);
+        label->setTextFormat(Qt::PlainText);  // the composite's name may come from a file
+        label->setWordWrap(true);
+        return label;
+    };
+    const QString name = QFontMetrics(Theme::font(Theme::TextRole::Body))
+                             .elidedText(animation.composite(deletion.gone.front())->name, Qt::ElideRight, composite_ink::kNameWidth);
+    auto* layout = new QVBoxLayout(this);
+    Theme::padDialog(layout, true);
+    layout->setSpacing(Theme::kSpace2);
+    layout->addWidget(
+        line(several ? tr("These composites are used by the following tracks:") : tr("“%1” is used by the following tracks:").arg(name)));
+    layout->addWidget(usesList(deletion, animation, several), 1);
+    layout->addSpacing(Theme::kSpace3 - Theme::kSpace2);
+    layout->addWidget(
+        line(several ? tr("Do you still want to delete these composites?") : tr("Do you still want to delete this composite?")));
+    layout->addWidget(components::mutedLabel(
+        several ? tr("They are taken out of these tracks. A track left with nothing gets an empty frame. You can undo it in one step.")
+                : tr("It is taken out of these tracks. A track left with nothing gets an empty frame. You can undo it in one step."),
+        this));
+    layout->addSpacing(Theme::kSpace4 - Theme::kSpace2);
+    // Neither is the default, so Enter doesn't delete: the box makes a button that accepts the default as it shows, one that destroys not.
+    auto* buttons = new QDialogButtonBox(this);
+    QPushButton* go = buttons->addButton(tr("Delete"), QDialogButtonBox::DestructiveRole);
+    go->setObjectName(QStringLiteral("deleteCompositesGo"));
+    components::destructiveButton(go);
+    QPushButton* cancel = buttons->addButton(QDialogButtonBox::Cancel);
+    for (QPushButton* b : {go, cancel})
+        b->setAutoDefault(false);
+    cancel->setFocus();
+    connect(go, &QPushButton::clicked, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    layout->addWidget(buttons);
+    setFixedWidth(kDeleteWidth);
+    resize(kDeleteWidth, layout->totalHeightForWidth(kDeleteWidth));
+}
+
+// A row per track, "composite · track" where several go; it scrolls once there are more than the list or the screen has room for.
+QWidget* DeleteCompositesDialog::usesList(const animation_ops::CompositeDeletion& deletion, const Animation& animation, bool several) {
+    auto* rows = new QWidget;
+    auto* grid = new QGridLayout(rows);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(Theme::comfortable::kLabelGap);
+    grid->setVerticalSpacing(Theme::comfortable::kRowGap);
+    grid->setColumnStretch(0, 1);
+    const QFontMetrics metrics(Theme::font(Theme::TextRole::Body));
+    for (const animation_ops::CompositeUse& use : deletion.uses) {
+        const int row = grid->rowCount();
+        const QString composite = metrics.elidedText(animation.composite(use.composite)->name, Qt::ElideRight, kDeleteWidth / kNameShare);
+        const QString name = several ? QStringLiteral("%1 · %2").arg(composite, use.track) : use.track;
+        QLabel* where = components::readoutLabel(QStringLiteral("compositeUseTrack"), rows);
+        where->setText(name);
+        const QString times = use.times == 1 ? tr("1 time") : tr("%1 times").arg(use.times);
+        QLabel* count = components::mutedLabel(use.leftEmpty ? tr("%1, nothing else on it").arg(times) : times, rows);
+        count->setObjectName(QStringLiteral("compositeUseTimes"));
+        count->setWordWrap(false);
+        grid->addWidget(where, row, 0);
+        grid->addWidget(count, row, 1, Qt::AlignRight);
+    }
+    auto* scroll = new QScrollArea;
+    scroll->setObjectName(QStringLiteral("compositeUses"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(rows);
+    scroll->setMinimumHeight(rows->fontMetrics().height());  // one row, on a screen too low for more
+    scroll->setMaximumHeight(rows->sizeHint().height());  // as tall as its rows, which else would stand apart in it
+    scroll->viewport()->setAutoFillBackground(false);  // the frame is its ground
+    rows->setAutoFillBackground(false);
+    auto* frame = new UsesFrame(this);
+    auto* inside = new QVBoxLayout(frame);
+    inside->setContentsMargins(Theme::kSpace3, Theme::kSpace2, Theme::kSpace3, Theme::kSpace2);
+    inside->addWidget(scroll);
+    return frame;
 }
 
 QString keepOnlyQuestion(int frameCount, int currentFrame) {

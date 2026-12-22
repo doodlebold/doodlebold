@@ -51,7 +51,6 @@ QString describe(EditError e) {
     case EditError::InComposite: return QCoreApplication::translate("EditError", "This frame is in a composite. Open it to change it.");
     case EditError::NestedComposite: return QCoreApplication::translate("EditError", "A composite can't go inside another one.");
     case EditError::NoSuchComposite: return QCoreApplication::translate("EditError", "There is no such composite.");
-    case EditError::CompositeInUse: return QCoreApplication::translate("EditError", "It is used in the timeline, so it was kept.");
     case EditError::CompositeOpen: return QCoreApplication::translate("EditError", "Go back to the timeline first.");
     case EditError::MoreThanAFileHolds: return QCoreApplication::translate("EditError", "That would make more than a file holds.");
     case EditError::MoreLayersThanAFile:

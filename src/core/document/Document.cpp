@@ -1708,7 +1708,7 @@ animation_ops::CopiedComposites Document::copyComposites(const std::vector<int>&
     return copied;
 }
 
-EditResult<int> Document::deleteComposites(const std::vector<int>& ids) {
+EditResult<> Document::deleteComposites(const std::vector<int>& ids) {
     return apply(tr("Delete Composites"), [&](DocumentState& s) { return animation_ops::deleteComposites(s, ids); });
 }
 

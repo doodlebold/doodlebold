@@ -223,7 +223,7 @@ public:
     EditResult<> renameComposite(int id, const QString& name);
     EditResult<> labelComposites(const std::vector<int>& ids, int label);
     EditResult<> colourComposites(const std::vector<int>& ids, QRgb colour);
-    EditResult<int> deleteComposites(const std::vector<int>& ids);
+    EditResult<> deleteComposites(const std::vector<int>& ids);
     EditResult<std::vector<int>> duplicateComposites(const std::vector<int>& ids);
     animation_ops::CopiedComposites copyComposites(const std::vector<int>& ids) const;
     EditResult<std::vector<int>> pasteComposites(const animation_ops::CopiedComposites& copied);

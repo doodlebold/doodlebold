@@ -128,10 +128,32 @@ EditResult<> colourComposites(DocumentState& s, const std::vector<int>& ids, QRg
 // A new composite, made, blank or copied, has at random one of the label colours the fewest composites have, so one none has as long
 // as there is one; colours of their own don't count. `pick` says which of `count`, from 0, for a test to know them; none: at random.
 void pickNewLabelsWith(std::function<int(int count)> pick);
-// The unused ones of `ids` go; one a block plays, or that is open, stays. Returns how many stayed; CompositeInUse if all did.
-EditResult<int> deleteComposites(DocumentState& s, const std::vector<int>& ids);
+// Where a composite is played: its blocks on one of the canvas's own tracks.
+struct CompositeUse {
+    int composite = 0;
+    QString track;  // its name
+    int times = 0;
+    bool locked = false;
+    bool leftEmpty = false;  // the track holds blocks of the composites asked about and nothing else
+};
+// Every use of `ids`: composite after composite as given, each one's tracks as the timeline shows them, the uppermost first.
+// Nested composites: a composite's use inside another would be one here too, for the dialog, the locks and the deleting below.
+std::vector<CompositeUse> usesOf(const Animation& a, const std::vector<int>& ids);
 // How many blocks play it.
 int blocksOf(const Animation& a, int id);
+
+// What deleting `ids` does: the open one stays, and those played on a locked track; the others go, with every block of theirs.
+struct CompositeDeletion {
+    std::vector<int> gone;
+    std::vector<CompositeUse> uses;  // of those
+    int open = 0;                    // the open one, 0 if it isn't one of `ids`
+    std::vector<int> locked;
+    std::vector<CompositeUse> lockedUses;  // of those, on the locked tracks alone
+};
+CompositeDeletion deletionOf(const Animation& a, const std::vector<int>& ids);
+// Deletes them so. On every track later frames follow, as when frames are deleted, and a track left with none gets an empty frame.
+// The playhead stays on its frame, or goes where deleting frames takes it. If all stay: CompositeOpen or TrackLocked.
+EditResult<> deleteComposites(DocumentState& s, const std::vector<int>& ids);
 // Those of `cells` that aren't blocks: a Frames command passes blocks by (onFrames).
 std::vector<FrameCell> ordinaryFrames(const Animation& a, std::vector<FrameCell> cells);
 

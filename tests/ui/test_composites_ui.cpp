@@ -34,9 +34,11 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QStatusBar>
 #include <QSet>
 #include <QMdiSubWindow>
 #include <QTabletEvent>
@@ -363,6 +365,37 @@ protected:
         open();
         EXPECT_TRUE(seen);
         settle();
+    }
+    // The dialog that asks before used ones are deleted, opened within `open` and closed by `use`.
+    void withDeleteDialog(const std::function<void()>& open, const std::function<void(DeleteCompositesDialog*)>& use) {
+        bool seen = false;
+        QTimer waits;
+        waits.setInterval(0);
+        QObject::connect(&waits, &QTimer::timeout, [&] {
+            auto* dialog = qobject_cast<DeleteCompositesDialog*>(QApplication::activeModalWidget());
+            if (!dialog || seen)
+                return;
+            seen = true;
+            use(dialog);
+        });
+        waits.start();
+        open();
+        EXPECT_TRUE(seen);
+        settle();
+    }
+    static QStringList rowsOf(const DeleteCompositesDialog* dialog) {
+        const auto tracks = dialog->findChildren<QLabel*>(QStringLiteral("compositeUseTrack"));
+        const auto times = dialog->findChildren<QLabel*>(QStringLiteral("compositeUseTimes"));
+        QStringList out;
+        for (int i = 0; i < std::min(tracks.size(), times.size()); ++i)
+            out << tracks[i]->text() + QStringLiteral(": ") + times[i]->text();
+        return out;
+    }
+    static QStringList wordsOf(const DeleteCompositesDialog* dialog) {
+        QStringList out;
+        for (const QLabel* l : dialog->findChildren<QLabel*>())
+            out << l->text();
+        return out;
     }
     const Composite& of(int id) const { return *doc->animation().composite(id); }
     QImage grabbed(int track = 0, int frame = 0) { return strip()->grab(strip()->cellRect(track, frame)).toImage(); }
@@ -728,7 +761,8 @@ TEST_F(CompositesUiTest, ItGrowsThenScrolls) {
 // At every width of the timeline what its bar shows lies side by side inside it, open or not.
 TEST_F(CompositesUiTest, TheBarFitsItsWidth) {
     constexpr int kLeastWhole = 560;  // px: narrower, the bar's buttons were squeezed before there were composites too
-    constexpr int kLeastAtHalf = 305;  // px: at 50 % UI size the buttons' texts, rounded up, are wider than half as wide
+    // px more under 100 % UI size: the buttons' texts, rounded up, are wider there than their share, with none open too.
+    const int rounded = test::px(100) < 100 ? 25 : 0;
     const int id = composite(2, QStringLiteral("A name far too long for a bar as narrow as this one can be"));
     TimelinePanel panel;
     panel.setDocument(doc);
@@ -738,7 +772,7 @@ TEST_F(CompositesUiTest, TheBarFitsItsWidth) {
             ASSERT_TRUE(doc->openComposite(id));
         }
         QStringList wrong;
-        for (int width = std::max(test::px(kLeastWhole), kLeastAtHalf); width <= test::px(900); width += test::px(10)) {
+        for (int width = test::px(kLeastWhole) + rounded; width <= test::px(900); width += test::px(10)) {
             panel.resize(width, test::px(360));
             settle();
             QWidget* bar = panel.compositesButton()->parentWidget();
@@ -993,16 +1027,124 @@ TEST_F(CompositesUiTest, DroppingElsewhereDoesNothing) {
     EXPECT_FALSE(window->findChild<QLabel*>(QStringLiteral("compositeGhost")));
 }
 
-TEST_F(CompositesUiTest, DeleteKeepsTheUsedOnes) {
-    const int id = composite(2, QStringLiteral("Walk"));
-    more(id, {QStringLiteral("Blink"), QStringLiteral("Rain")});
-    click(list()->viewport(), row("Walk"));
-    EXPECT_TRUE(key(list(), Qt::Key_A, Qt::ControlModifier));
+// Unused ones go at once; one in use after the dialog, with its blocks; Cancel, or Escape, leaves everything.
+TEST_F(CompositesUiTest, DeletingOneInUseAsks) {
+    const int walk = composite(3, QStringLiteral("Walk"));
+    more(walk, {QStringLiteral("Rain"), QStringLiteral("Run")});
+    ASSERT_TRUE(doc->placeComposite(walk, 0, 1));
+    ASSERT_TRUE(doc->addTrack());
+    ASSERT_TRUE(doc->placeComposite(walk, 1, 0));
+    ASSERT_TRUE(doc->renameTrack(1, QStringLiteral("Sky")));
+    settle();
+    list()->setFocus();
+    list()->choose({called("Rain")});
     EXPECT_TRUE(key(list(), Qt::Key_Delete));
     settle();
-    EXPECT_EQ(namesOf(list()->shown()), QStringList({"Walk"}));
-    EXPECT_EQ(toasts(), QStringList{QStringLiteral("Deleted 2 composites. “Walk” is used 1 time, so it was kept.")});
-    EXPECT_EQ(doc->animation().track()->frameCount(), 1);
+    EXPECT_EQ(namesOf(list()->shown()), QStringList({"Run", "Walk"}));
+    EXPECT_EQ(window->statusBar()->currentMessage(), QStringLiteral("Deleted “Rain”."));
+
+    list()->choose({walk});
+    const int steps = doc->undoStack()->index();
+    const auto press = [this] { (void)key(list(), Qt::Key_Delete); };
+    withDeleteDialog(press, [&](DeleteCompositesDialog* dialog) {
+        EXPECT_EQ(dialog->windowTitle(), QStringLiteral("Delete Composite"));
+        EXPECT_EQ(rowsOf(dialog), QStringList({"Sky: 1 time", "Track 1: 2 times, nothing else on it"}));
+        const QStringList words = wordsOf(dialog);
+        EXPECT_TRUE(words.contains(QStringLiteral("“Walk” is used by the following tracks:")));
+        EXPECT_TRUE(words.contains(QStringLiteral("Do you still want to delete this composite?")));
+        EXPECT_TRUE(words.contains(QStringLiteral("It is taken out of these tracks. A track left with nothing gets an empty frame. "
+                                                  "You can undo it in one step.")));
+        for (const QPushButton* b : dialog->findChildren<QPushButton*>())
+            EXPECT_FALSE(b->isDefault() || b->autoDefault()) << "Enter doesn't delete";
+        EXPECT_TRUE(test::saveScreenshot(dialog->grab(), QStringLiteral("composites_delete_one")));
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier), escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(dialog->focusWidget(), &enter);
+        EXPECT_TRUE(dialog->isVisible());
+        QCoreApplication::sendEvent(dialog, &escape);
+    });
+    EXPECT_EQ(doc->undoStack()->index(), steps);
+    EXPECT_EQ(namesOf(list()->chosen()), QStringList{"Walk"});
+    withDeleteDialog(
+        press, [](DeleteCompositesDialog* dialog) { dialog->findChild<QPushButton*>(QStringLiteral("deleteCompositesGo"))->click(); });
+    EXPECT_EQ(doc->undoStack()->index(), steps + 1);
+    EXPECT_EQ(namesOf(list()->shown()), QStringList{"Run"});
+    EXPECT_EQ(window->statusBar()->currentMessage(), QStringLiteral("Deleted “Walk”."));
+    EXPECT_EQ(doc->animation().tracks[0].frameCount(), 1);
+    EXPECT_FALSE(block(0, 0).isBlock());
+    doc->undoStack()->undo();
+    settle();
+    EXPECT_EQ(doc->animation().tracks[0].frameCount(), 2);
+}
+
+// Several: a row for each on each track; the list scrolls and the dialog fits the screen however many there are.
+TEST_F(CompositesUiTest, DeletingSeveralListsThemAll) {
+    const int walk = composite(3, QStringLiteral("Walk"));
+    more(walk, {QStringLiteral("A name longer than the dialog has room for on one line, and then some"), QStringLiteral("Rain")});
+    std::vector<int> all = list()->shown();
+    ASSERT_TRUE(doc->placeComposites({all[0], called("Rain")}, 0, 1));
+    settle();
+    const auto deletion = [&] { return animation_ops::deletionOf(doc->animation(), all); };
+    DeleteCompositesDialog dialog(deletion(), doc->animation());
+    dialog.show();
+    settle();
+    EXPECT_EQ(dialog.windowTitle(), QStringLiteral("Delete Composites"));
+    EXPECT_EQ(rowsOf(&dialog).last(), QStringLiteral("Walk · Track 1: 1 time, nothing else on it"));
+    const QStringList words = wordsOf(&dialog);
+    EXPECT_TRUE(words.contains(QStringLiteral("These composites are used by the following tracks:")));
+    EXPECT_TRUE(words.contains(QStringLiteral("Do you still want to delete these composites?")));
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("composites_delete_several")));
+    EXPECT_TRUE(rowsOf(&dialog).first().endsWith(QStringLiteral("… · Track 1: 1 time, nothing else on it"))) << "the track is seen too";
+    const auto* scroll = dialog.findChild<QScrollArea*>(QStringLiteral("compositeUses"));
+    EXPECT_EQ(scroll->widget()->height(), scroll->widget()->sizeHint().height()) << "its rows stand close";
+    if (dialog.sizeHint().height() < dialog.screen()->availableGeometry().height()) {
+        EXPECT_EQ(scroll->verticalScrollBar()->maximum(), 0) << "three rows need no scrolling";
+    }
+    EXPECT_EQ(scroll->widget()->width(), scroll->viewport()->width()) << "nothing is cut at the side";
+
+    for (int i = 0; i < 30; ++i) {
+        ASSERT_TRUE(doc->placeComposite(walk, -1, 0));
+    }
+    settle();
+    DeleteCompositesDialog full(deletion(), doc->animation());
+    full.show();
+    settle();
+    EXPECT_LE(full.height(), full.screen()->availableGeometry().height());
+    EXPECT_GT(full.findChild<QScrollArea*>(QStringLiteral("compositeUses"))->verticalScrollBar()->maximum(), 0);
+    const auto* go = full.findChild<QPushButton*>(QStringLiteral("deleteCompositesGo"));
+    EXPECT_TRUE(full.rect().contains(QRect(go->mapTo(&full, QPoint(0, 0)), go->size())));
+    EXPECT_TRUE(test::saveScreenshot(full.grab(), QStringLiteral("composites_delete_many")));
+}
+
+// The open one and those on locked tracks stay, chosen, and the message says why; the rest go.
+TEST_F(CompositesUiTest, DeletingSaysWhatWasKept) {
+    const int walk = composite(3, QStringLiteral("Walk"));
+    more(walk, {QStringLiteral("Rain"), QStringLiteral("Run"), QStringLiteral("Sun")});
+    ASSERT_TRUE(doc->addTrack());
+    ASSERT_TRUE(doc->placeComposite(called("Run"), 1, 0));
+    ASSERT_TRUE(doc->setTrackLocked(0, true));
+    settle();
+    const auto remove = [this](const std::vector<int>& ids) {
+        list()->setFocus();
+        list()->choose(ids);
+        (void)key(list(), Qt::Key_Delete);
+        settle();
+        return toasts().isEmpty() ? QString() : toasts().last();
+    };
+    EXPECT_EQ(remove({walk}), QStringLiteral("“Walk” is used on the locked track “Track 1”, so it was kept."));
+    EXPECT_EQ(remove({walk, called("Rain")}),
+              QStringLiteral("Deleted “Rain”. “Walk” is used on the locked track “Track 1”, so it was kept."));
+    EXPECT_EQ(namesOf(list()->chosen()), QStringList{"Walk"});
+    ASSERT_TRUE(doc->setTrackLocked(1, true));
+    EXPECT_EQ(remove({walk, called("Run")}), QStringLiteral("2 composites are used on locked tracks, so they were kept."));
+    ASSERT_TRUE(doc->setTrackLocked(1, false));
+    ASSERT_TRUE(doc->placeComposite(walk, 1, 0));
+    ASSERT_TRUE(doc->setTrackLocked(1, true));
+    EXPECT_EQ(remove({walk}), QStringLiteral("“Walk” is used on locked tracks, so it was kept."));
+    ASSERT_TRUE(doc->openComposite(called("Sun")));
+    settle();
+    EXPECT_EQ(remove({called("Sun")}), QStringLiteral("“Sun” is open, so it was kept."));
+    EXPECT_EQ(remove({walk, called("Sun")}),
+              QStringLiteral("“Sun” is open, so it was kept. “Walk” is used on locked tracks, so it was kept."));
 }
 
 // Pasting in the popup makes new composites; on a track it places the copied ones, new to a canvas that hasn't them.
