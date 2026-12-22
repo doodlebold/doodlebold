@@ -14,6 +14,9 @@ QString describe(EditError e) {
     case EditError::NotARasterLayer: return QCoreApplication::translate("EditError", "This works on layers, not folders.");
     case EditError::LayerLocked: return QCoreApplication::translate("EditError", "The layer is locked.");
     case EditError::LayerHidden: return QCoreApplication::translate("EditError", "The layer is hidden.");
+    case EditError::HiddenLayerInside:
+        return QCoreApplication::translate("EditError",
+                                           "You cannot transform a hidden layer. This folder contains at least one hidden layer.");
     case EditError::LastLayer: return QCoreApplication::translate("EditError", "A canvas keeps at least one layer.");
     case EditError::NothingBelow: return QCoreApplication::translate("EditError", "There is no layer below to merge into.");
     case EditError::InvalidMove: return QCoreApplication::translate("EditError", "The layer cannot be moved there.");

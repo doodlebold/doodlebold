@@ -20,10 +20,12 @@ namespace doodlebold::transform_edits {
 // Whether moving or transforming id moves its mask alone: id is the current layer and its mask the target.
 bool onMask(const DocumentState& s, LayerId id);
 
-// The bounds of the layer's content, or of all the layers' inside a folder, the hidden ones too, as they go along.
+// The bounds of the layer's content, or of all the layers' inside a folder, the hidden ones too: a move takes them along.
 QRect contentBox(const LayerNode& node);
-// Why Transform refuses a folder: it is hidden, or a layer inside it, at any depth, is locked or a text layer (which it refuses
-// alone too).
+// Whether a layer or a folder inside this one, at any depth, is hidden by its own eye.
+bool holdsHidden(const LayerNode& folder);
+// Why Transform refuses a folder, the first of these that holds: it is hidden (LayerHidden), it holds a hidden layer or folder
+// (HiddenLayerInside), or a layer inside it, at any depth, is locked or a text layer (which it refuses alone too).
 std::optional<EditError> folderRefusal(const LayerNode& folder);
 // The layer, or every layer inside a folder, with the linked masks of them all, carried as transformLayer and warpLayer do without a
 // selection: `box` is the one round them all, so each lands where one picture of them would.
@@ -47,7 +49,7 @@ EditResult<> warpLayer(DocumentState& s, LayerId id, const transform::Warp& warp
 EditResult<> moveLayerExactly(DocumentState& s, LayerId id, transform::Turn turn, const QPoint& offset = {});
 // The layers to move for these selected ones: a folder stands for the layers inside it, and is one of them itself when it has
 // a linked mask, which goes along. Each counts once, and the empty ones too. One locked refuses them all, and so does one of the
-// selected hidden; a hidden layer inside a selected folder goes along.
+// selected hidden; a hidden layer inside a selected folder goes along, though Transform refuses such a folder (folderRefusal).
 EditResult<std::vector<LayerId>> layersToMove(const LayerStack& layers, const std::vector<LayerId>& selected);
 // Several whole layers moved together, each with its linked mask, a folder's too; a selection neither limits them nor moves.
 EditResult<> moveLayersExactly(DocumentState& s, const std::vector<LayerId>& selected, const QPoint& offset);

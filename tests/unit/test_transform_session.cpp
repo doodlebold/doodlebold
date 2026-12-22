@@ -744,12 +744,12 @@ TEST(TransformSession, WarpCarriesTheSelection) {
 
 namespace {
 
-// A folder holding a red square, a folder with a blue one, and a hidden green one, over nothing else.
+// A folder holding a red square, a folder with a blue one, and a green one, over nothing else.
 struct FolderCase {
     Document doc{kCanvas, Qt::white};
     LayerId red = doc.currentLayerId();
     LayerId blue = addPainted(doc, QRect(150, 100, 30, 30), Qt::blue);
-    LayerId hidden = addPainted(doc, QRect(90, 50, 10, 10), Qt::green);
+    LayerId green = addPainted(doc, QRect(90, 50, 10, 10), Qt::green);
     LayerId inner = doc.addFolder().value();
     LayerId folder = doc.addFolder().value();
     const QRect box{QPoint(90, 50), QPoint(179, 129)};
@@ -758,11 +758,10 @@ struct FolderCase {
         doc.paintTarget(red).value()->fill(QRect(100, 60, 40, 40), Qt::red);
         doc.notifyPixelsChanged(red, QRect(100, 60, 40, 40));
         EXPECT_TRUE(doc.moveLayer(blue, inner, 0));
-        EXPECT_TRUE(doc.moveLayers({red, inner, hidden}, folder, 0));
-        setVisible(doc, hidden, false);
+        EXPECT_TRUE(doc.moveLayers({red, inner, green}, folder, 0));
         doc.setCurrentLayer(folder);
     }
-    std::vector<LayerId> layers() const { return {red, blue, hidden}; }
+    std::vector<LayerId> layers() const { return {red, blue, green}; }
 };
 
 // The box of the open session reshaped a little, as each mode does it.
@@ -781,7 +780,7 @@ void reshape(TransformSession& s) {
 
 }
 
-// In every mode each layer inside, at any depth and hidden or not, lands where the shape carries it, in one undo step, and the
+// In every mode each layer inside, at any depth, lands where the shape carries it, in one undo step, and the
 // preview is the result.
 TEST(TransformSession, FolderCarriesEveryLayer) {
     for (const TransformMode mode :
@@ -883,6 +882,29 @@ TEST(TransformSession, FolderRefusals) {
     FolderCase hidden;
     setVisible(hidden.doc, hidden.folder, false);
     EXPECT_EQ(why(hidden.doc, hidden.folder), EditError::LayerHidden);
+}
+
+// A hidden layer isn't transformed, and so neither is a folder with one inside: a layer at its top or in a folder inside it, or a hidden
+// folder. It's refused before a locked or a text layer inside is. The Move tool still takes such a folder (HiddenInFolderMovesAlong).
+TEST(TransformSession, FolderHoldingHiddenRefused) {
+    for (const LayerId FolderCase::* const which : {&FolderCase::red, &FolderCase::blue, &FolderCase::inner}) {
+        FolderCase c;
+        const LayerId hidden = c.*which;
+        SCOPED_TRACE(qPrintable(c.doc.layer(hidden)->props.name));
+        const Quad moved = Quad::of(QRectF(c.box.translated(kStep)));
+        const transform::Warp warp = transform::Warp::over(c.box, moved, 0.0, 2);
+        LayerProps locked = c.doc.layer(c.green)->props;
+        locked.locked = true;
+        ASSERT_TRUE(c.doc.setLayerProps(c.green, locked));
+        setVisible(c.doc, hidden, false);
+        EXPECT_EQ(TransformSession::beginTransform(c.doc, c.folder, TransformMode::Resize, options()).error(),
+                  EditError::HiddenLayerInside);
+        EXPECT_EQ(c.doc.transformLayer(c.folder, moved, transform::Interpolation::Nearest).error(), EditError::HiddenLayerInside);
+        EXPECT_EQ(c.doc.warpLayer(c.folder, warp, transform::Interpolation::Nearest).error(), EditError::HiddenLayerInside);
+        setVisible(c.doc, c.folder, false);
+        EXPECT_EQ(TransformSession::beginTransform(c.doc, c.folder, TransformMode::Resize, options()).error(), EditError::LayerHidden)
+            << "the chosen folder hidden itself";
+    }
 }
 
 // The arrow keys' nudge moves a folder's layers as the Move tool does; the flips and turns still refuse a folder.
