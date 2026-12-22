@@ -20,6 +20,7 @@ add_executable(doodlebold_unit_tests
   unit/test_event_backlog.cpp
   unit/test_dab_tip.cpp
   unit/test_stamp_tip.cpp
+  unit/test_shrunk_pictures.cpp
   unit/test_mixing_pictures.cpp
   unit/test_water_color_checks.cpp
   unit/test_stroke_replay.cpp
