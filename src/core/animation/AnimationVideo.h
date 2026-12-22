@@ -145,6 +145,11 @@ struct AnimationExportPlan {
     QSize size;
     FrameRate rate;
     std::vector<int> beats;  // for each beat, the beat whose picture it shows (the first of a run showing the same frames)
+    // The same for the pictures composed (exportAnimation), whose runs are longer: beats that differ only in which empty frame of a
+    // track they show look the same, so an empty track with a frame a beat over a held drawing composes nothing more. Apart from
+    // `beats`, which a GIF's pictures are made from (planGifExport): there a longer run would change the file.
+    std::vector<int> pictures;
+    Animation animation;  // what the beats show, for telling a picture that comes back (a loop's copied frames) from a new one
     double seconds() const { return rate.fps() > 0 ? double(beats.size()) / rate.fps() : 0.0; }
 };
 AnimationExportPlan planAnimationExport(const Animation& animation, const QSize& canvas);
@@ -159,9 +164,15 @@ struct AnimationExportResult {
     bool cancelled = false;
     QString error;
 };
-// Blocking: run it on a worker thread. `picture` gives frame i as the canvas shows it without onion skins.
+// Bytes of finished pictures an export keeps in case they come back (exportAnimation): 256 MB, 32 pictures at 1080p or 8 at 4K, so
+// a loop of 20 to 30 drawings repeated by copying it is composed once at 1080p; of a longer one, that many are. 512 MB was tried:
+// more memory, for loops that are rarely so long.
+inline constexpr qint64 kKeptPictureBytes = qint64(256) << 20;
+// Blocking: run it on a worker thread. `picture` gives frame i as the canvas shows it without onion skins, for beats in order. It is
+// asked once for beats that look the same, one after another or, while `keptBytes` of pictures last, coming back later; every beat is
+// still sent to FFmpeg.
 AnimationExportResult exportAnimation(const FfmpegTools& tools, const AnimationExportPlan& plan, EncodeSettings settings,
                                       const AudioPlan& audio, const std::function<QImage(int frame)>& picture,
-                                      const VideoProgress& progress);
+                                      const VideoProgress& progress, qint64 keptBytes = kKeptPictureBytes);
 
 }
