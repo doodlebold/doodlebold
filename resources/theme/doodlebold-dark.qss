@@ -224,6 +224,7 @@ QToolButton[role="pressure"], QToolButton[role="fixedTool"] { padding: 0; }
 QToolButton[role="fold"], QToolButton[role="fold"]:checked { border: none; background: transparent; padding: 0; }
 QToolButton[role="fold"]:hover { background: @Hover; }
 QLabel[role="hint"] { color: @TextMuted; }
+QFrame[role="divider"] { background: @Border; }
 QWidget[role="insetBox"] { background: @Window; border-radius: @radiusMd; }
 QLabel[role="boxTitle"] { font-weight: 500; }
 QLabel[role="strong"] { font-weight: 600; }

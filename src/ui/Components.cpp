@@ -40,6 +40,13 @@ QLabel* mutedLabel(const QString& text, QWidget* parent) {
     return label;
 }
 
+QFrame* divider(QWidget* parent) {
+    auto* line = new QFrame(parent);
+    line->setProperty("role", "divider");
+    line->setFixedHeight(Theme::kBorder);
+    return line;
+}
+
 QGridLayout* termList(const QList<std::pair<QString, QString>>& terms, Density density) {
     const bool comfortable = density == Density::Comfortable;
     auto* grid = new QGridLayout;

@@ -35,6 +35,9 @@ QFrame* sectionCard(const QString& title, QVBoxLayout*& body);
 // Secondary text (TextMuted), wrapped: hints, help under an option, a dialog's subtitle.
 QLabel* mutedLabel(const QString& text, QWidget* parent = nullptr);
 
+// A line across a dialog between two parts of it, as a menu's separators are.
+QFrame* divider(QWidget* parent = nullptr);
+
 // The two densities of Theme.h: comfortable in a dialog, compact everywhere else.
 enum class Density { Compact, Comfortable };
 
