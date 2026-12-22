@@ -1141,18 +1141,39 @@ TEST_F(CompositesUiTest, ThePillPaintsOnlyItself) {
     CanvasView* canvas = window->tabs()->currentCanvas();
     if (!canvas->isValid() || canvas->grabFramebuffer().isNull())
         GTEST_SKIP() << "no OpenGL on this platform: there Qt draws the canvas again with whatever lies over it";
-    PaintCounter onPill(pill()), onButton(pill()->button()), stroked(canvas);
+    PaintCounter onPill(pill()), onButton(pill()->button()), onWindow(pill()->parentWidget()), stroked(canvas);
     const QPoint beside(canvas->geometry().center().x(), pill()->geometry().bottom() + test::px(40));
     stroke(pill()->parentWidget(), beside, true);
     waitFor([] { return false; }, Theme::kMotionSlow);
     EXPECT_GT(stroked.count(), 0);
     EXPECT_EQ(onPill.count() + onButton.count(), 0);
+    EXPECT_EQ(onWindow.count(), 0) << "the canvas's parent";
     PaintCounter onCanvas(canvas);
     pill()->update();
     pill()->button()->update();
     settle();
     EXPECT_GT(onPill.count(), 0);
     EXPECT_EQ(onCanvas.count(), 0);
+}
+
+// The program's messages lie over it, at the canvas's top right: it never covers one.
+TEST_F(CompositesUiTest, MessagesLieOverThePill) {
+    composite(3, QStringLiteral("Walk"));
+    QMdiSubWindow* canvas = window->tabs()->windowAt(window->tabs()->currentIndex());
+    canvas->showNormal();
+    canvas->resize(test::px(420), test::px(300));  // so narrow that the two meet
+    settle();
+    ToastStack stack(window.get(), window->tabs());
+    stack.showMessage(QStringLiteral("asks"), QStringLiteral("Open"), [] {});
+    waitFor([] { return false; }, 2 * Theme::kMotionBase);  // it slides in
+    Toast* message = stack.toasts().front();
+    message->move(pill()->mapTo(window.get(), QPoint(0, 0)));
+    const QPoint both = message->geometry().topLeft() + QPoint(test::px(8), test::px(8));
+    ASSERT_TRUE(QRect(pill()->mapTo(window.get(), QPoint(0, 0)), pill()->size()).contains(both));
+    pill()->raise();
+    ASSERT_TRUE(doc->goToBeat(1));
+    settle();
+    EXPECT_EQ(window->childAt(both), message);
 }
 
 // Each canvas has its own: a press on another one's makes that canvas the current one first.

@@ -357,8 +357,8 @@ void DocumentTabs::addCompositePill(Entry& entry, Document* doc) {
     place();
 }
 
-// In the middle of the canvas's top edge. Not while something else is there: a timelapse's replay covers the canvas and has a bar of
-// its own, and a quick shape being adjusted has its pill in the same place.
+// In the middle of the canvas's top edge. Not while something else is there: a timelapse's replay covers the canvas and has a
+// bar of its own, and a quick shape being adjusted has its pill in the same place.
 void DocumentTabs::placeCompositePill(const Entry& entry) {
     CompositePill* pill = entry.composite;
     if (!pill)
@@ -635,8 +635,8 @@ QString DocumentTabs::titleTextOf(const Document* doc) {
     return doc->titleText();
 }
 
-// "NewCanvas1 (5.34%) (16000 × 16000 px / 350 dpi)": the name, " (*)" while it has unsaved changes, " › Walk" inside the composite
-// Walk, the zoom, and the canvas's size and resolution.
+// "NewCanvas1 (5.34%) (16000 × 16000 px / 350 dpi)": the name, " (*)" while it has unsaved changes, " › Walk" inside the
+// composite Walk, the zoom, and the canvas's size and resolution.
 QString DocumentTabs::windowTitleFor(const Document* doc, double zoom) {
     QString name = nameOf(doc);
     if (isModified(doc))

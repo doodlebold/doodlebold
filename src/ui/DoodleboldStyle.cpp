@@ -103,7 +103,8 @@ void drawButton(QPainter* p, const QRect& r, QStyle::SubControl which, bool hove
     p->restore();
 }
 
-// The title with an open composite's name in its colour, and the "›" before it quiet. `bar.text` is `title` as Qt cut it at its end.
+// The title with an open composite's name in its colour, and the "›" before it quiet. `bar.text` is `title` as Qt cut it at its
+// end.
 void drawMarkedTitle(QPainter& p, const QRect& at, const QStyleOptionTitleBar& bar, const QString& title,
                      const DoodleboldStyle::TitleMark& mark) {
     const QFont strong = Theme::font(Theme::TextRole::BodyStrong);

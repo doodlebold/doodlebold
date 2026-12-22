@@ -1408,8 +1408,8 @@ void FrameStrip::paintEvent(QPaintEvent* event) {
         m_spinTimer.start();
 }
 
-// A labelled track's lane, faintly in its colour, so its frames and clips read as its (as asked); inside a composite the others are
-// in the composite's.
+// A labelled track's lane, faintly in its colour, so its frames and clips read as its (as asked); inside a composite the others
+// are in the composite's.
 void FrameStrip::paintLabelTint(QPainter& p, int track) {
     if (!m_doc || track >= m_doc->animation().trackCount())
         return;

@@ -13,9 +13,9 @@ namespace doodlebold::composite_ink {
 // The most room an open composite's name takes on the timeline's bar and on the pill over the canvas; longer is cut.
 inline constexpr Theme::Px kNameWidth{160};  // component metric, described above
 
-// How much of the text colour is mixed into a composite's colour where its name is written on a dark surface, the canvas's title.
-// Plain, Red had a contrast of 4.29 and Blue of 4.15 on it, under the 4.5 text needs; with 12 % they have 4.91 and 4.90, and still
-// read as the colours the pill and the timeline have. For all eight, so they keep their distances from one another.
+// How much of the text colour is mixed into a composite's colour where its name is written on a dark surface, the canvas's
+// title. Plain, Red had a contrast of 4.29 and Blue of 4.15 on it, under the 4.5 text needs; with 12 % they have 4.91 and 4.90,
+// and still read as the colours the pill and the timeline have. For all eight, so they keep their distances from one another.
 inline constexpr double kTextInName = 0.12;
 
 // What is written and drawn on a composite's colour: dark, which reads on all eight label colours (4.5:1 and more).
