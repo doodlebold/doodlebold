@@ -30,6 +30,9 @@ constexpr std::int64_t kScreenPixelBytes = 4;
 constexpr std::int64_t kReducedShare = 3;
 // Pictures of the canvas an animation may show: its own, and the one onion skins and faded tracks are drawn in (Document::m_display).
 constexpr int kAnimationPictures = 2;
+// Bytes the threads changing and drawing the canvas take for themselves, whatever its size: up to 3.1 MB measured with 16 threads, from
+// 60 MB of new tiles and pictures to 1.2 GB. Over twice that, for a machine with more.
+constexpr std::int64_t kWorkingBytes = std::int64_t{8} << 20;
 // Lines of tiles that a layer's mask may hold partly covered in each direction once the canvas grows: one at each end of the old canvas.
 constexpr std::int64_t kMaskEdgeLines = 2;
 // Bytes a tile takes besides its pixels: its place in the layer's list, its share count and what the allocator adds to both. At most
@@ -234,7 +237,10 @@ std::int64_t Painted::resizedBytes(const QSize& size, const QPoint& offset) cons
 }
 
 CanvasNeeds::CanvasNeeds(const DocumentState& state)
-    : m_canvas(state.layers.size()), m_stack(m_canvas, state.layers.root().children, state.selection ? &*state.selection : nullptr) {
+    : m_canvas(state.layers.size()),
+      // Whatever shows now: onion skins may be switched on at any time. A track of one frame isn't an animation, but may be faded.
+      m_twoPictures(state.animation.isAnimation() || std::ranges::any_of(state.animation.tracks, &AnimationTrack::faded)),
+      m_stack(m_canvas, state.layers.root().children, state.selection ? &*state.selection : nullptr) {
     for (const animation_ops::FramePlace& place : animation_ops::everyFrame(state.animation))
         if (const FrameHandle& layers = place.frame().layers) {
             const FrameLease held = layers->outline();  // first, so that layers in memory stay there while they are looked through
@@ -246,8 +252,8 @@ CanvasNeeds::CanvasNeeds(const DocumentState& state)
 }
 
 std::int64_t CanvasNeeds::atPlayhead(const QSize& size, const std::function<std::int64_t(const Painted&)>& newTiles) const {
-    const int pictures = m_animated ? kAnimationPictures : 1;
-    return newTiles(m_stack) + std::max(std::int64_t{0}, pictures * screenBytes(size) - screenBytesFreed(m_canvas));
+    const int pictures = m_twoPictures ? kAnimationPictures : 1;
+    return kWorkingBytes + newTiles(m_stack) + std::max(std::int64_t{0}, pictures * screenBytes(size) - screenBytesFreed(m_canvas));
 }
 
 // The new frames are kept whole beside the old ones up to the frame store's budget, with a packed copy of each; past it the store lets
@@ -281,7 +287,7 @@ std::int64_t screenBytesFreed(const QSize& canvas) {
 }
 
 std::int64_t newCanvasNeeds(const QSize& canvas) {
-    return fullLayerBytes(canvas) / std::int64_t(sizeof(Tile)) * kPixelTile + screenBytes(canvas);
+    return fullLayerBytes(canvas) / std::int64_t(sizeof(Tile)) * kPixelTile + screenBytes(canvas) + kWorkingBytes;
 }
 
 namespace {
@@ -319,7 +325,7 @@ FrameCheck::FrameCheck(const DocumentState& state, const QSize& size, std::funct
     DocumentState picture = state;
     picture.animation = {};
     CanvasNeeds needs(picture);
-    needs.m_animated = true;
+    needs.m_twoPictures = true;
     m_atPlayhead = needs.atPlayhead(size, m_newTiles);
 }
 

@@ -410,3 +410,48 @@ TEST(CanvasMemory, PackedFramesCount) {
     EXPECT_GE(needs(), packed) << "painted all over, so the same, and what the frame itself may give way";
     FrameStore::setShared(nullptr);
 }
+
+// An animation's onion skins and faded tracks are drawn in a second picture beside the canvas's own: both count, with the smaller copies
+// a zoomed-out view keeps, whether its frames are in memory or wait in a file. So does a faded track of one frame.
+TEST(CanvasMemory, BothPicturesCount) {
+    const QSize canvas(600, 400), size(3600, 2400);  // a picture far larger than what the count allows for working memory
+    const auto expectCounted = [&](const DocumentState& s, const char* what) {
+        const std::int64_t counted =
+            canvas_memory::CanvasNeeds(s).total(size, [&](const Painted& painted) { return painted.scaledBytes(size); });
+        DocumentContent content;
+        content.state = s;
+        Document doc(std::move(content));
+        const std::int64_t old = doc.projection().sizeInBytes();
+        ASSERT_TRUE(doc.scaleImage(size, transform::ScaleFilter::Bilinear)) << what;
+        ASSERT_TRUE(doc.hasUnderlay()) << what;
+        std::int64_t held = doc.projection().sizeInBytes() + doc.displayImage().sizeInBytes();
+        ASSERT_NE(doc.projection().constBits(), doc.displayImage().constBits()) << what;
+        for (int level = 1; level <= 3; ++level)
+            held += doc.reducedDisplayImage(level).sizeInBytes();
+        EXPECT_GE(counted, held - old) << what;
+    };
+    DocumentState one;
+    one.layers = LayerStack(canvas);
+    one.layers.insert(one.layers.makeRaster(QStringLiteral("Layer1")), kNoLayer, -1);
+    one.current = one.layers.root().children.back().props.id;
+    paint(one.layers.find(one.current)->pixels, QRect(10, 10, 20, 20));
+    DocumentState onion = one;
+    ASSERT_TRUE(animation_ops::newFrame(onion));
+    expectCounted(onion, "onion skins");
+
+    DocumentState faded = onion;
+    faded.animation.view.onionSkin = false;
+    faded.animation.tracks.front().opacity = 50;
+    expectCounted(faded, "a faded track");
+
+    DocumentState waiting = onion;
+    for (AnimationFrame& f : waiting.animation.tracks.front().frames)
+        if (f.layers)
+            f.layers = FrameLayers::fromFile(*f.layers->outline(), true, [](const FrameNodes& outline) { return std::optional(outline); });
+    expectCounted(waiting, "frames in a file");
+
+    DocumentState single = faded;
+    ASSERT_TRUE(animation_ops::deleteFrames(single, {0}));
+    ASSERT_EQ(single.animation.tracks.front().frameCount(), 1);
+    expectCounted(single, "one faded frame");
+}

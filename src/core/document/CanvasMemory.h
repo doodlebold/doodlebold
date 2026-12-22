@@ -85,7 +85,7 @@ private:
     std::int64_t atPlayhead(const QSize& size, const std::function<std::int64_t(const Painted&)>& newTiles) const;
 
     QSize m_canvas;
-    bool m_animated = false;
+    bool m_twoPictures = false;  // shown, or may be: an animation's own and the one with its onion skins and faded tracks
     Painted m_stack;
     // The frames away from the playhead whose layers are in memory or packed. One whose pixels wait in its file counts as nothing.
     std::vector<Painted> m_frames;
