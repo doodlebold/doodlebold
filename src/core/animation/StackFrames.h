@@ -39,7 +39,10 @@ LayerId rememberedLayer(const DocumentState& s, const AnimationTrack& t);
 void keepMaskTarget(DocumentState& s);
 // The current track's layer becomes the current layer, when the track is shown and has one.
 void chooseTrackLayer(DocumentState& s);
-// A current layer that left the stack is replaced: by the current track's, else by the top layer.
+// The frame in the stack that holds the current layer remembers it.
+void noteCurrentLayer(DocumentState& s);
+// A current layer that left the stack is replaced: by the one in use on the current track, else on the topmost track with layers
+// there, and its frame remembers it. Files call the same one current, so a canvas read back has the one it was saved with.
 void keepCurrentLayer(DocumentState& s);
 // Every shown track puts its frame at the playhead into the stack; a hidden one none.
 void install(DocumentState& s);

@@ -231,6 +231,17 @@ TEST(Animation, KeepOnlyThisFrameMakesAPictureAgain) {
     EXPECT_EQ(doc.frameCount(), 2);
 }
 
+// Past every track's end nothing shows, so there is no layer to keep: a canvas without one could never be saved.
+TEST(Animation, KeepOnlyNothingIsRefused) {
+    constexpr int kPastEveryEnd = 5;
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.goToBeat(kPastEveryEnd));
+    EXPECT_EQ(doc.keepOnlyCurrentFrame().error(), EditError::LastLayer);
+    EXPECT_EQ(doc.frameCount(), 2);
+    doodlebold::testing::expectSavesSafely(doc.content());
+}
+
 TEST(Animation, OnionSkinsAreDisplayOnly) {
     Document doc(QSize(64, 64), Qt::white);
     paint(doc, QRect(0, 0, 10, 10), Qt::black);
@@ -822,6 +833,55 @@ TEST(AnimationFile, SavesPastEveryTracksEnd) {
     EXPECT_EQ(back.currentLayerId(), top);
 }
 
+// The chosen track hidden or ended, so that another track's layer is the current one: it is the one in use there, not the top one,
+// which nothing had noted: the file then read back with another layer in use than was written, and every save was refused.
+TEST(AnimationFile, SavesWithLowerLayerInUse) {
+    constexpr int kPastTrack2 = 2, kPastEveryEnd = 9;
+    for (const bool hidden : {false, true})
+        for (const int beat : {kPastTrack2, kPastEveryEnd}) {
+            SCOPED_TRACE(::testing::Message() << (hidden ? "hidden" : "ended") << " at beat " << beat);
+            Document doc(QSize(32, 32), Qt::white);
+            const LayerId low = doc.currentLayerId();
+            ASSERT_TRUE(doc.addLayer());
+            doc.setCurrentLayer(low);
+            ASSERT_TRUE(doc.addTrack());
+            ASSERT_TRUE(doc.goToCell(0, 0));
+            ASSERT_TRUE(doc.setFrameHold(0, 4));
+            ASSERT_TRUE(doc.setTrackHidden(1, hidden) || !hidden);
+            ASSERT_TRUE(doc.goToCell(1, 0));
+            ASSERT_TRUE(doc.goToBeat(beat));
+            EXPECT_EQ(doc.currentLayerId(), beat == kPastTrack2 ? low : kNoLayer);
+            doodlebold::testing::expectSavesSafely(doc.content());
+            auto loaded = parse(saved(doc.content()));
+            ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+            Document back(loaded.value().content);
+            EXPECT_EQ(back.currentLayerId(), doc.currentLayerId());
+            ASSERT_TRUE(back.goToCell(0, 0));
+            EXPECT_EQ(back.currentLayerId(), low);
+        }
+}
+
+// Clear Frames makes a text layer a plain one, which keeps no text: a file doesn't write a plain layer's, so it read back unlike the
+// one written, and every save was refused. With the frame in the stack, and away from the playhead.
+TEST(AnimationFile, ClearedTextLayerSaves) {
+    for (const int playhead : {0, 1}) {
+        SCOPED_TRACE(playhead);
+        Document doc(QSize(32, 32), Qt::white);
+        const auto text = doc.addTextLayer({});
+        ASSERT_TRUE(text);
+        ASSERT_TRUE(doc.newFrame());
+        (void)doc.goToCell(0, playhead);
+        ASSERT_TRUE(doc.clearFrames({0}));
+        ASSERT_TRUE(doc.goToCell(0, 1 - playhead));
+        const animation_ops::OwnLayers cleared = animation_ops::ownLayers(doc.state(), 0);
+        const auto was = std::ranges::find_if(cleared, [&](const LayerNode* n) { return n->props.id == text.value(); });
+        ASSERT_NE(was, cleared.end());
+        EXPECT_FALSE((*was)->isText());
+        EXPECT_FALSE((*was)->text.has_value());
+        doodlebold::testing::expectSavesSafely(doc.content());
+    }
+}
+
 // Clear Track leaves the frame's layers and folders, blank. Out of the stack, a folder given a picture of its own there read back
 // unlike the one written, and every save was refused.
 TEST(AnimationFile, ClearedFolderSaves) {
@@ -832,6 +892,29 @@ TEST(AnimationFile, ClearedFolderSaves) {
     ASSERT_TRUE(doc.newFrame());  // the cleared frame leaves the stack
     const animation_ops::OwnLayers cleared = animation_ops::ownLayers(doc.state(), 0);
     ASSERT_TRUE(std::ranges::any_of(cleared, [](const LayerNode* n) { return n->isFolder(); }));
+    doodlebold::testing::expectSavesSafely(doc.content());
+}
+
+// Folders, one in the other, pasted from a canvas of another size are given no picture of their own: a folder read back has none, so
+// once their frame left the stack every save was refused.
+TEST(AnimationFile, PastedFoldersSave) {
+    Document from(QSize(64, 64), Qt::white);
+    const LayerId painted = from.currentLayerId();
+    paint(from, QRect(0, 0, 8, 8), Qt::red);
+    const auto outer = from.addFolder(), inner = from.addFolder();
+    ASSERT_TRUE(outer && inner);
+    (void)from.moveLayer(inner.value(), outer.value(), 0);
+    ASSERT_TRUE(from.moveLayer(painted, inner.value(), 0));
+    const auto copied = from.copyLayers({outer.value()});
+    ASSERT_TRUE(copied);
+    Document doc(QSize(32, 32), Qt::white);
+    const auto pasted = doc.pasteLayers(copied.value());
+    ASSERT_TRUE(pasted);
+    const LayerNode* folder = doc.layer(pasted.value().front());
+    ASSERT_EQ(folder->children.size(), 1u);
+    EXPECT_TRUE(folder->pixels.size().isEmpty());
+    EXPECT_TRUE(folder->children.front().pixels.size().isEmpty());
+    ASSERT_TRUE(doc.newFrame());
     doodlebold::testing::expectSavesSafely(doc.content());
 }
 

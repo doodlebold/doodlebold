@@ -212,8 +212,10 @@ void keepCurrentLayer(DocumentState& s) {
     if (s.layers.find(s.current))
         return;
     s.current = rememberedLayer(s, currentTrack(s));
-    if (s.current == kNoLayer && !topLevel(s).empty())
-        s.current = topLevel(s).back().props.id;
+    const std::vector<AnimationTrack>& tracks = s.animation.tracks;
+    for (auto t = tracks.rbegin(); t != tracks.rend() && s.current == kNoLayer; ++t)
+        s.current = rememberedLayer(s, *t);
+    noteCurrentLayer(s);
     keepMaskTarget(s);
 }
 
