@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyleOption>
+#include <QTextLayout>
 
 #include <algorithm>
 #include <tuple>
@@ -102,6 +103,29 @@ void drawButton(QPainter* p, const QRect& r, QStyle::SubControl which, bool hove
     p->restore();
 }
 
+// The title with an open composite's name in its colour, and the "›" before it quiet. `bar.text` is `title` as Qt cut it at its
+// end.
+void drawMarkedTitle(QPainter& p, const QRect& at, const QStyleOptionTitleBar& bar, const QString& title,
+                     const DoodleboldStyle::TitleMark& mark) {
+    const QFont strong = Theme::font(Theme::TextRole::BodyStrong);
+    const QString name = title.mid(mark.start, mark.length);
+    const int wider = std::max(0, QFontMetrics(strong).horizontalAdvance(name) - p.fontMetrics().horizontalAdvance(name));
+    const QString shown = p.fontMetrics().elidedText(bar.text, Qt::ElideRight, at.width() - wider);
+    // Only what is left of the name: the "…" of a cut title is no part of it.
+    const auto same = std::ranges::mismatch(shown, title).in1 - shown.begin();
+    const int left = std::clamp(static_cast<int>(same) - mark.start, 0, mark.length);
+
+    QTextLayout::FormatRange quiet{mark.separator, 1, {}}, coloured{mark.start, left, {}};
+    quiet.format.setForeground(Theme::color(Token::TextMuted));
+    coloured.format.setForeground(mark.colour);
+    coloured.format.setFont(strong);
+    QTextLayout line(shown, p.font());
+    line.setFormats({quiet, coloured});
+    line.beginLayout();
+    const QTextLine only = line.createLine();
+    line.endLayout();
+    line.draw(&p, QPointF(at.left() + (at.width() - only.naturalTextWidth()) / 2.0, at.top() + (at.height() - only.height()) / 2.0));
+}
 }
 
 int DoodleboldStyle::styleHint(StyleHint hint, const QStyleOption* option, const QWidget* widget, QStyleHintReturn* data) const {
@@ -212,7 +236,11 @@ void DoodleboldStyle::drawComplexControl(ComplexControl control, const QStyleOpt
             const QRect label = subControlRect(CC_TitleBar, bar, SC_TitleBarLabel, widget);
             painter->setPen(Theme::color(active ? Token::Text : Token::TextMuted));
             painter->setFont(widget ? widget->font() : painter->font());
-            painter->drawText(label, Qt::AlignCenter, painter->fontMetrics().elidedText(bar->text, Qt::ElideMiddle, label.width()));
+            const QVariant mark = widget ? widget->property(kTitleMarkProperty) : QVariant();
+            if (mark.isValid())
+                drawMarkedTitle(*painter, label, *bar, widget->windowTitle(), mark.value<TitleMark>());
+            else
+                painter->drawText(label, Qt::AlignCenter, painter->fontMetrics().elidedText(bar->text, Qt::ElideMiddle, label.width()));
             for (const SubControl b : buttonsFromRight(*bar))
                 drawButton(painter, subControlRect(CC_TitleBar, bar, b, widget), b,
                            (bar->activeSubControls & b) && (bar->state & State_MouseOver),

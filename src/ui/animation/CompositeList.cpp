@@ -2,6 +2,7 @@
 
 #include "core/animation/Composites.h"
 #include "core/document/Document.h"
+#include "ui/animation/CompositeInk.h"
 #include "ui/animation/TrackLabels.h"
 
 #include <QCollator>
@@ -36,6 +37,26 @@ bool isDuplicate(const QKeyEvent* key) {
 
 bool isArrow(const QKeyEvent* key) {
     return (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down) && !(key->modifiers() & (Qt::ControlModifier | Qt::AltModifier));
+}
+
+// "Open now" on the open composite's row, on its colour: ends at `end`, in the middle of the name's line or at `highest`. Returns
+// where it begins.
+int paintOpenTag(QPainter& p, const QPoint& end, int highest, int label) {
+    const QFont font = Theme::font(Theme::TextRole::Caption);
+    const QString words = CompositeList::tr("Open now");
+    const int width = QFontMetrics(font).horizontalAdvance(words) + 2 * Theme::kSpace2;
+    const int height = Theme::compact::kControlSm;
+    const QRect tag(end.x() - width, std::max(highest, end.y() - height / 2), width, height);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(track_labels::colour(label));
+    p.drawRoundedRect(tag, Theme::kRadiusSm, Theme::kRadiusSm);
+    p.setFont(font);
+    p.setPen(composite_ink::colour());
+    p.drawText(tag, Qt::AlignCenter, words);
+    p.restore();
+    return tag.left();
 }
 
 // "8 frames · 2 tracks · Used 3 times".
@@ -119,7 +140,7 @@ void CompositeList::readRows() {
             const bool open = id == a.openComposite();  // its tracks are the timeline's meanwhile
             const int tracks = open ? a.trackCount() : static_cast<int>(c->tracks.size());
             m_rows.push_back(
-                {id, c->label, c->name, aboutText(open ? a.totalBeats() : c->beats(), tracks, animation_ops::blocksOf(a, id))});
+                {id, c->label, c->name, aboutText(open ? a.totalBeats() : c->beats(), tracks, animation_ops::blocksOf(a, id)), open});
         }
         std::erase_if(m_chosen, [&a](int id) { return !a.composite(id); });
     }
@@ -423,6 +444,11 @@ void CompositeList::paintRow(QPainter& p, const QRect& r, const Row& row) {
     p.restore();
     const int left = picture.right() + 1 + Theme::kSpace2;
     const QRect text(left, r.top(), r.right() + 1 - Theme::kSpace2 - left, r.height());
+    const int tall = QFontMetrics(Theme::font(Theme::TextRole::Body)).height();
+    const int top = r.top() + (r.height() - 2 * tall) / 2;
+    int nameEnd = text.right() + 1;
+    if (row.open)
+        nameEnd = paintOpenTag(p, QPoint(nameEnd, top + tall / 2), r.top() + Theme::kSpace1, row.label) - Theme::kSpace2;
     const auto line = [&](const QRect& at, Theme::TextRole role, Token ink, const QString& words) {
         const QFont font = Theme::font(role);
         p.setFont(font);
@@ -430,9 +456,7 @@ void CompositeList::paintRow(QPainter& p, const QRect& r, const Row& row) {
         p.drawText(at, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
                    QFontMetrics(font).elidedText(words, Qt::ElideRight, at.width()));
     };
-    const int tall = QFontMetrics(Theme::font(Theme::TextRole::Body)).height();
-    const int top = r.top() + (r.height() - 2 * tall) / 2;
-    line(QRect(text.left(), top, text.width(), tall), Theme::TextRole::Label, Token::Text, row.name);
+    line(QRect(text.left(), top, std::max(0, nameEnd - text.left()), tall), Theme::TextRole::Label, Token::Text, row.name);
     line(QRect(text.left(), top + tall, text.width(), tall), Theme::TextRole::Body, Token::TextMuted, row.about);
 }
 

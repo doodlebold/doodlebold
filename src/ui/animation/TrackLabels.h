@@ -32,6 +32,12 @@ inline QColor colour(int label) {
                                                           : QColor();
 }
 
+// The open composite's colour; invalid while none is open.
+inline QColor ofOpenComposite(const Animation& a) {
+    const CompositeHandle open = a.composite(a.openComposite());
+    return open ? colour(open->label) : QColor();
+}
+
 inline QString name(int label) {
     return label >= 1 && label <= AnimationTrack::kLabels
                ? QCoreApplication::translate("TrackLabels", kLabels[static_cast<std::size_t>(label - 1)].name)

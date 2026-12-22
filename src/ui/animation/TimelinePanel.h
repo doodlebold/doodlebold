@@ -29,6 +29,7 @@ class QWheelEvent;
 
 namespace doodlebold {
 
+class CompositeTag;
 class Document;
 class FrameStrip;
 class TimeRuler;
@@ -89,6 +90,7 @@ signals:
     void makeCompositeRequested();
     void openCompositeRequested(int composite, int beat);
     void closeCompositeRequested();  // ← Timeline, while one is open
+    void openColourChanged(const QColor& colour);  // the open composite's; an invalid one when none is open any more
     void breakApartRequested(int block);  // on the current track
     void compositesToggled(bool shown);  // the Composites button
     void duplicateRequested();
@@ -199,7 +201,7 @@ private:
     QToolButton* m_redo = nullptr;
     QWidget* m_title = nullptr;      // the Timeline menu; while a composite is open, these in its place:
     QToolButton* m_back = nullptr;   // ← Timeline,
-    QLabel* m_openName = nullptr;    // the composite's name
+    CompositeTag* m_openName = nullptr;  // the composite's name on its colour
     QLabel* m_openUses = nullptr;    // and how often the timeline uses it
     QToolButton* m_composites = nullptr;
     QWidget* m_export = nullptr;     // these two are the timeline's own: hidden while a composite is open

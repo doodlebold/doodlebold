@@ -47,6 +47,7 @@ constexpr int kChosenAlpha = 70;  // component metric, described above
 constexpr double kLabelShare = 0.5;
 constexpr double kLabelCurrentShare = 0.7;
 constexpr Theme::Px kCurrentFrame = Theme::kBorderStrong;
+constexpr Theme::Px kOpenStrip{4};  // component metric: inside a composite, its colour at each row's left, as the approved mock's
 // Above this lightness (0 … 1) a row's ground takes dark text: the light labels at the current row's share.
 constexpr double kLightRow = 0.62;
 // How faint a button that is off (an unlocked lock) is drawn: there, but not asking to be pressed.
@@ -232,6 +233,8 @@ void TrackHeaders::paintRow(QPainter& p, int track) {
         p.setBrush(Qt::NoBrush);
         p.drawRect(QRectF(row).adjusted(kCurrentFrame / 2, kCurrentFrame / 2, -kCurrentFrame / 2, -kCurrentFrame / 2 - 1));
     }
+    if (const QColor open = track_labels::ofOpenComposite(a); open.isValid())
+        p.fillRect(QRect(row.left(), row.top(), kOpenStrip, row.height()), open);
     p.setPen(Theme::color(Token::Base));
     p.drawLine(row.bottomLeft(), row.bottomRight());
     // Dark ink on a light row (a yellow or sea-foam label), the theme's light ink on the others.

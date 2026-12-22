@@ -196,7 +196,9 @@ add_library(doodlebold_ui STATIC
   ui/animation/AnimationController.cpp ui/animation/AnimationController.h
   ui/animation/AnimationDialogs.cpp ui/animation/AnimationDialogs.h
   ui/animation/CompositeCommands.cpp
+  ui/animation/CompositeInk.h
   ui/animation/CompositeList.cpp ui/animation/CompositeList.h
+  ui/animation/CompositePill.cpp ui/animation/CompositePill.h
   ui/animation/CompositesPopup.cpp ui/animation/CompositesPopup.h
   ui/animation/CompositeThumbnails.cpp ui/animation/CompositeThumbnails.h
   ui/animation/FrameStrip.cpp ui/animation/FrameStrip.h
