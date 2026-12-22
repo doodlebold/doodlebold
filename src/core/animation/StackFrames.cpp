@@ -147,12 +147,6 @@ void giveCopyIds(LayerNode& n) {
         giveCopyIds(c);
 }
 
-// Whether the copies in the stack are what the block at `beat` shows.
-bool showsBlockAt(const Animation& a, const AnimationTrack& t, int beat) {
-    return t.shown && t.shown == a.composite(t.frames[static_cast<std::size_t>(t.current)].composite) &&
-           t.shownBeat == compositeBeat(a, t, beat);
-}
-
 // Copies of what the block at the playhead shows into the stack, sharing the frames' tiles, for the canvas to show and colours and
 // pixels to be taken from as from any layer. With ids of their own: the same composite can be on two tracks at one beat, and
 // undoing a stroke must find the layer it was painted on, never a copy.
@@ -173,7 +167,7 @@ void loadBlock(DocumentState& s, AnimationTrack& t) {
 void installTrack(DocumentState& s, AnimationTrack& t) {
     const int beat = s.animation.beat;
     const int wanted = t.hidden || !t.showsAt(beat) ? -1 : t.frameAtBeat(beat);
-    if (t.current == wanted && (!t.onBlock() || showsBlockAt(s.animation, t, beat)))
+    if (t.current == wanted && (!t.onBlock() || copiesShow(s.animation, t, beat)))
         return;
     stashTrack(s, t);
     if (wanted < 0)

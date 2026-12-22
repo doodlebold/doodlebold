@@ -145,6 +145,20 @@ TEST(AnimationVideo, AnEmptyFrameIsNotNoFrame) {
     expectEachBeatsPicture(doc);
 }
 
+// With a sound track shown, a frame held from the start is two pictures, the first beat's and the rest's: a GIF has always been written
+// so, and stays the same file.
+TEST(AnimationVideo, ASoundTrackSplitsTheStart) {
+    Animation a;
+    a.tracks.resize(2);
+    a.tracks[0].frames.resize(2);
+    a.tracks[0].frames[0].hold = 3;
+    a.tracks[1].kind = TrackKind::Sound;
+    EXPECT_EQ(planAnimationExport(a, QSize(4, 4)).beats, (std::vector<int>{0, 1, 1, 3}));
+    EXPECT_EQ(planAnimationExport(a, QSize(4, 4)).pictures, (std::vector<int>{0, 1, 1, 3}));
+    a.tracks[1].hidden = true;
+    EXPECT_EQ(planAnimationExport(a, QSize(4, 4)).beats, (std::vector<int>{0, 0, 0, 3}));
+}
+
 #ifndef Q_OS_WIN
 namespace {
 

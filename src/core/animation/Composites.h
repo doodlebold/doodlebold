@@ -28,18 +28,35 @@ namespace doodlebold::animation_ops {
 // no copy is ever taken for a layer of the canvas. A canvas whose own ids reached this far takes no composites.
 inline constexpr std::uint32_t kFirstCopyId = 0xC0000000;
 
-// A frame shown, and the track it is on (its opacity is the track's).
+// A frame shown, and the track it is on. `opacity`, percent, is what it has inside its composite, that track's there; full for a frame
+// of the timeline's own track, whose opacity comes on top of whatever the track shows.
 struct ShownFrame {
     const AnimationTrack* track = nullptr;
     const AnimationFrame* frame = nullptr;
+    int opacity = AnimationTrack::kFullOpacity;
+    bool operator==(const ShownFrame&) const = default;  // the same frame, not one that looks like it
 };
 // What a track shows at `beat`, the lowest first: its frame there, or, on a block, the frame of each shown track of the composite.
 // The one place that knows; nothing past the track's end. The pointers live as long as `a` does.
 std::vector<ShownFrame> shownAt(const Animation& a, const AnimationTrack& t, int beat);
+// The same for one beat of a composite, wherever a block plays it.
+std::vector<ShownFrame> shownInside(const Composite& composite, int beat);
 // The beat of its composite that a track's block shows at `beat`.
 int compositeBeat(const Animation& a, const AnimationTrack& t, int beat);
-// The layers a track's block shows at `beat`, sharing the frames' tiles and still with their ids; a faded track's in a folder.
+// The layers of what a track shows, sharing the frames' tiles and still with their ids; those of a faded track of a composite in a
+// folder.
+std::vector<LayerNode> shownLayers(const std::vector<ShownFrame>& shown);
+// The layers a track's block shows at `beat`.
 std::vector<LayerNode> blockLayers(const Animation& a, const AnimationTrack& t, int beat);
+// The pictures a track shows before the one at `beat`, or after it, the nearest first, `count` at most. An ordinary frame is one
+// picture. A block goes from one to the next where a frame inside changes, over its repeats too: the first picture of a repeat comes
+// after the last of the one before, as in the frames Break Apart makes. A picture that goes on is not another: a composite of one
+// picture is passed over in one step, however often it plays.
+std::vector<std::vector<ShownFrame>> picturesBefore(const Animation& a, const AnimationTrack& t, int beat, int count);
+std::vector<std::vector<ShownFrame>> picturesAfter(const Animation& a, const AnimationTrack& t, int beat, int count);
+// Whether the copies in the stack are what a track, whose block the playhead is on, shows at `beat` of that block: the same frames
+// of the same composite, so moving over beats an inner frame is held for changes nothing in the stack.
+bool copiesShow(const Animation& a, const AnimationTrack& t, int beat);
 // Whether no layer of the copies in the stack was changed, added or taken away since they were put there.
 bool blocksUntouched(const DocumentState& s);
 
