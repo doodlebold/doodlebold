@@ -21,7 +21,8 @@ class EffectDialog;
 class EffectSession;
 class PluginFilter;
 
-// Runs the Effects menu's entries on the current layer. An entry with sliders opens its dialog, window-modal, and
+// Runs the Effects menu's entries on the current layer, or on its mask while that is the target, for the entries that work on one
+// (worksOnMask); the others say why not. An entry with sliders opens its dialog, window-modal, and
 // shows the effect on the layer as the values change; one without (Invert, Desaturate) applies at once. The work runs on
 // threads of its own: the window never waits on it, and a result that takes more than a moment shows its progress until
 // it is in. OK and the dialog-less entries record one undo step; Cancel puts the layer back.
@@ -48,7 +49,8 @@ public:
     // stops, leaves the layer as it was, and says why (message).
     void runFilter(std::shared_ptr<const PluginFilter> filter, Document* doc);
     // A Frames command: the entry's dialog shows the effect on the current layer as ever, but OK hands its values to `apply`, the
-    // layer put back as it was, to change the selected frames; an entry without a dialog hands its first values at once.
+    // layer put back as it was, to change the selected frames; an entry without a dialog hands its first values at once. Refused
+    // while a mask is the target: the frames' layers are found by name, and may have no mask.
     using FramesApply = std::function<void(const EffectSettings&)>;
     void runOnFrames(EffectKind kind, Document* doc, FramesApply apply);
     void runFilterOnFrames(std::shared_ptr<const PluginFilter> filter, Document* doc, FramesApply apply);
@@ -60,6 +62,7 @@ signals:
     void message(const QString& text);
 
 private:
+    void refuseMask();
     bool begin(const EffectSettings& start, Document* doc);
     void openDialog(EffectDialog* dlg);
     // Stops a job whose plugin filter failed; true when it had.

@@ -211,10 +211,10 @@ TEST(Warp, ClipsAFoldToItsOutline) {
                 if (out.pixel(x, y)[3] != 0) {
                     ++held;
                     // Within a pixel of the outline: the mesh's own is a little coarser than this one.
-                    bool near = false;
+                    bool nearby = false;
                     for (const QPointF& d : {QPointF(0, 0), QPointF(1, 0), QPointF(-1, 0), QPointF(0, 1), QPointF(0, -1)})
-                        near = near || outline.containsPoint(QPointF(x + 0.5, y + 0.5) + d, Qt::WindingFill);
-                    ASSERT_TRUE(near) << int(q) << " at " << x << "," << y;
+                        nearby = nearby || outline.containsPoint(QPointF(x + 0.5, y + 0.5) + d, Qt::WindingFill);
+                    ASSERT_TRUE(nearby) << int(q) << " at " << x << "," << y;
                 }
         EXPECT_GT(held, 1000) << int(q);
     }
@@ -234,14 +234,14 @@ TEST(Warp, NothingPastTheOutline) {
                 if (out.pixel(x, y)[3] == 0)
                     continue;
                 const QPointF c(x + 0.5, y + 0.5);
-                bool near = outline.containsPoint(c, Qt::WindingFill);
-                for (qsizetype i = 0; !near && i < outline.size(); ++i) {
+                bool nearby = outline.containsPoint(c, Qt::WindingFill);
+                for (qsizetype i = 0; !nearby && i < outline.size(); ++i) {
                     const QPointF a = outline[i], ab = outline[(i + 1) % outline.size()] - a, ac = c - a;
                     const double t = std::clamp(QPointF::dotProduct(ac, ab) / std::max(1e-12, QPointF::dotProduct(ab, ab)), 0.0, 1.0);
                     const QPointF off = ac - t * ab;
-                    near = std::sqrt(QPointF::dotProduct(off, off)) <= reach;
+                    nearby = std::sqrt(QPointF::dotProduct(off, off)) <= reach;
                 }
-                ASSERT_TRUE(near) << int(q) << " at " << x << "," << y;
+                ASSERT_TRUE(nearby) << int(q) << " at " << x << "," << y;
             }
     }
 }
@@ -306,8 +306,8 @@ TEST(Warp, LandingMatchesTheCarry) {
 // does. A fresh grid gives it back exactly, and one with a corner moved carries the content near it.
 TEST(Warp, FarContentWarpsWhatItHolds) {
     constexpr int kFar = 3'000'000;  // as Transform.FarContentComesBack: two billion tiles' box
-    const TiledImage near = pattern(kBox);
-    const TiledImage apart = composeOver(near, moveExactly(near, kBox, Turn::None, QPoint(kFar, -kFar)));
+    const TiledImage original = pattern(kBox);
+    const TiledImage apart = composeOver(original, moveExactly(original, kBox, Turn::None, QPoint(kFar, -kFar)));
     const QRect box = apart.contentBounds(true);
     for (const Interpolation q : {Interpolation::Nearest, Interpolation::Bicubic})
         expectSameTiles(apart, resample(apart, box, fresh(box, 3), q));
@@ -321,8 +321,8 @@ TEST(Warp, FarContentWarpsWhatItHolds) {
 
 // Filling only the tiles the source's tiles land on gives the same pixels as filling every tile of the warp's box.
 TEST(Warp, ListedTilesMatch) {
-    const TiledImage near = pattern(kBox);
-    const TiledImage twice = composeOver(near, moveExactly(near, kBox, Turn::None, QPoint(-700, -400)));
+    const TiledImage original = pattern(kBox);
+    const TiledImage twice = composeOver(original, moveExactly(original, kBox, Turn::None, QPoint(-700, -400)));
     const QRect box = twice.contentBounds(true);
     Warp w = fresh(box, 3);
     w.at(1, 1) += QPointF(60, -40);

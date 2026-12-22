@@ -577,14 +577,14 @@ TEST(LayerMasks, PasteMaskOntoAFolder) {
 // A mask from a canvas of another size is laid from the top-left: cropped, and the room past its edges shows, as Canvas Size
 // leaves a mask in the room it adds.
 TEST(LayerMasks, PasteMaskFromOtherCanvasSize) {
-    TwoLayers small = twoLayers(QSize(60, 40));
+    TwoLayers smallCanvas = twoLayers(QSize(60, 40));
     TwoLayers big = twoLayers(QSize(200, 100));
     const QRect bigOnlyHole(90, 50, 20, 20);  // on the smaller canvas too
     big.doc->setCurrentLayer(big.masked);
     big.doc->setMaskTarget(true);
     ASSERT_TRUE(big.doc->setSelection(selection::rectangle(big.doc->size(), QRectF(bigOnlyHole), false)));
     ASSERT_TRUE(big.doc->clearLayer(big.masked));
-    const SelectionMask fromSmall = small.doc->layerMask(small.masked).value();
+    const SelectionMask fromSmall = smallCanvas.doc->layerMask(smallCanvas.masked).value();
     const SelectionMask fromBig = big.doc->layerMask(big.masked).value();
 
     TwoLayers t = twoLayers();

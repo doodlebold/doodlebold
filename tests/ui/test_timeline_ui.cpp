@@ -4,6 +4,7 @@
 #include "core/animation/AnimationVideo.h"
 #include "core/animation/FrameStore.h"
 #include "core/document/Document.h"
+#include "core/io/FileLimits.h"
 #include "core/options/AppOptions.h"
 #include "core/raster/TiledImage.h"
 #include "core/util/CanvasIdle.h"
@@ -168,6 +169,8 @@ public:
     QString exportPath;
     QStringList errors;
     std::optional<int> frameCount;           // Add Multiple's answer
+    std::optional<int> repeatTimes;          // Repeat …'s answer
+    std::pair<int, int> repeatAsked;         // the frames and tracks it was asked with
     std::optional<TimelineView> onionView;   // Onion Skin's answer
     std::optional<TimelineView> onionAsked;  // what it was asked with
 
@@ -185,6 +188,10 @@ protected:
     QString askExportPath(const QString&) override { return exportPath; }
     void showError(const QString&, const QString& text) override { errors << text; }
     std::optional<int> askFrameCount() override { return frameCount; }
+    std::optional<int> askRepeatTimes(int frames, int tracks) override {
+        repeatAsked = {frames, tracks};
+        return repeatTimes;
+    }
     std::optional<TimelineView> askOnionSkin(const TimelineView& now) override {
         onionAsked = now;
         return onionView;
@@ -3187,12 +3194,16 @@ TEST_F(TimelineUiTest, TheTimelinesDialogsCantBeStretched) {
     onion.show();
     AddFramesDialog addFrames;
     addFrames.show();
+    RepeatFramesDialog repeatFrames(16, 2);
+    repeatFrames.show();
     settle();
     EXPECT_EQ(onion.minimumSize(), onion.maximumSize());
     EXPECT_EQ(addFrames.minimumSize(), addFrames.maximumSize());
+    EXPECT_EQ(repeatFrames.minimumSize(), repeatFrames.maximumSize());
     EXPECT_TRUE(test::saveScreenshot(video.grab(), QStringLiteral("dialog_add_video")));
     EXPECT_TRUE(test::saveScreenshot(onion.grab(), QStringLiteral("dialog_onion_skin")));
     EXPECT_TRUE(test::saveScreenshot(addFrames.grab(), QStringLiteral("dialog_add_frames")));
+    EXPECT_TRUE(test::saveScreenshot(repeatFrames.grab(), QStringLiteral("dialog_repeat_frames_two_tracks")));
 }
 
 // Feedback: "if i select a frame and have not clicked anywhere else, i should be able to delete the frame with the DEL key."
@@ -3924,6 +3935,101 @@ TEST(TimelineRig, TheAddMultipleFramesDialog) {
     EXPECT_EQ(dialog.count(), AddFramesDialog::kDefaultCount);
     count->setValue(12);
     EXPECT_EQ(dialog.count(), 12);
+}
+
+// Repeat …, straight under Duplicate in the Frame menu and without a key, is on when Duplicate is: with a canvas.
+TEST(TimelineRig, RepeatFollowsDuplicate) {
+    test::applyTheme();  // the pictures as the window shows them
+    ControllerRig rig;
+    QMenu* menu = qobject_cast<QToolButton*>(rig.panel.button(QStringLiteral("timelineFrameMenu")))->menu();
+    QAction* duplicate = rig.panel.action(QStringLiteral("timelineDuplicate"));
+    QAction* repeat = rig.panel.action(QStringLiteral("timelineRepeat"));
+    ASSERT_TRUE(duplicate && repeat);
+    EXPECT_EQ(menu->actions().indexOf(repeat), menu->actions().indexOf(duplicate) + 1);
+    EXPECT_EQ(repeat->text(), QStringLiteral("Repeat …"));
+    EXPECT_TRUE(repeat->shortcut().isEmpty());
+    EXPECT_TRUE(duplicate->isEnabled());
+    EXPECT_TRUE(repeat->isEnabled());
+    menu->popup(QPoint(0, 0));
+    menu->setActiveAction(repeat);
+    settle();
+    EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("frame_menu_repeat")));
+    menu->hide();
+    rig.controller.setDocument(nullptr);
+    EXPECT_FALSE(duplicate->isEnabled());
+    EXPECT_FALSE(repeat->isEnabled());
+}
+
+// The selected frames of both tracks repeated as often as the question's answer says, in one undo step; Cancel adds none.
+TEST(TimelineRig, RepeatRepeatsTheSelection) {
+    ControllerRig rig;
+    ASSERT_TRUE(rig.doc.newFrame());
+    ASSERT_TRUE(rig.doc.newFrame());
+    const EditResult<int> upper = rig.doc.addTrack();
+    ASSERT_TRUE(upper);
+    FrameStrip* s = rig.panel.strip();
+    click(s, s->cellRect(0, 0).center());
+    click(s, s->cellRect(0, 1).center(), Qt::ControlModifier);
+    click(s, s->cellRect(upper.value(), 0).center(), Qt::ControlModifier);
+    ASSERT_EQ(s->selectedCells().size(), 3u);
+    const int steps = rig.doc.undoStack()->count();
+    use(&rig.panel, "timelineRepeat");
+    EXPECT_EQ(rig.controller.repeatAsked, std::pair(3, 2)) << "frames, tracks";
+    EXPECT_EQ(rig.doc.undoStack()->count(), steps) << "cancelled";
+    rig.controller.repeatTimes = 4;
+    use(&rig.panel, "timelineRepeat");
+    EXPECT_EQ(rig.doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(rig.doc.animation().tracks[0].frameCount(), 3 + 3 * 2);
+    EXPECT_EQ(rig.doc.animation().tracks[static_cast<std::size_t>(upper.value())].frameCount(), 1 + 3);
+}
+
+// More layers than a file holds: said in words about repeating, not Add Video's, and nothing is added.
+TEST(TimelineRig, RepeatPastLimitSaysWhy) {
+    ControllerRig rig;
+    QStringList said;
+    QObject::connect(&rig.controller, &AnimationController::refused, [&said](const QString& why) { said << why; });
+    rig.controller.repeatTimes = file_limits::kMaxLayers + 1;
+    use(&rig.panel, "timelineRepeat");
+    EXPECT_EQ(said,
+              QStringList{QStringLiteral("That would make more layers than a file holds (30000): repeat fewer frames, or fewer times.")});
+    EXPECT_EQ(rig.doc.frameCount(), 1);
+}
+
+// The Repeat Frames dialog starts at 3 times, takes 2 to 999, and says how many frames that adds as the number changes, keeping
+// its width.
+TEST(TimelineRig, TheRepeatFramesDialog) {
+    test::applyTheme();
+    RepeatFramesDialog dialog(8, 1);
+    dialog.show();
+    settle();
+    EXPECT_EQ(dialog.windowTitle(), QStringLiteral("Repeat Frames"));
+    auto* times = dialog.findChild<QSpinBox*>(QStringLiteral("repeatFramesTimes"));
+    auto* added = dialog.findChild<QLabel*>(QStringLiteral("repeatFramesAdded"));
+    ASSERT_TRUE(times && added);
+    EXPECT_EQ(dialog.times(), 3);
+    EXPECT_EQ(times->minimum(), 2);
+    EXPECT_EQ(times->maximum(), 999);
+    EXPECT_EQ(added->text(), QStringLiteral("Adds 16 frames after the selection."));
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("dialog_repeat_frames")));
+    const QSize size = dialog.size();
+    times->setValue(times->maximum());
+    settle();
+    EXPECT_EQ(dialog.times(), 999);
+    EXPECT_EQ(added->text(), QStringLiteral("Adds 7984 frames after the selection."));
+    EXPECT_EQ(dialog.size(), size);
+    EXPECT_GE(added->width(), added->sizeHint().width()) << "the sentence whole, on its one line";
+}
+
+// One frame played twice adds "1 frame"; over several tracks the number is their sum, and it says so.
+TEST(TimelineRig, RepeatTextCountsTheFrames) {
+    const auto text = [](int frames, int tracks, int times) {
+        RepeatFramesDialog dialog(frames, tracks);
+        dialog.findChild<QSpinBox*>(QStringLiteral("repeatFramesTimes"))->setValue(times);
+        return dialog.findChild<QLabel*>(QStringLiteral("repeatFramesAdded"))->text();
+    };
+    EXPECT_EQ(text(1, 1, 2), QStringLiteral("Adds 1 frame after the selection."));
+    EXPECT_EQ(text(1, 1, 3), QStringLiteral("Adds 2 frames after the selection."));
+    EXPECT_EQ(text(16, 2, 3), QStringLiteral("Adds 32 frames after the selection, over 2 tracks."));
 }
 
 // Item 6: Shift+arrows move the selection's far edge from the frame clicked last, as a spreadsheet's do: the block between

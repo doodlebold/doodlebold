@@ -509,6 +509,12 @@ TEST_F(MenuTest, PanelLayoutIsKeptBetweenStarts) {
     EXPECT_FALSE(command("window.fullScreen")->isChecked());
 }
 
+// Window widths, in px at 100 %, either side of the one where the quick bar fits beside the menus. That one follows the UI size, so
+// tests take these through test::px(): with this program's menus on Linux it is 1076 px at 75 %, 1376 at 100 %, 2048 at 150 % and
+// 2688 at 200 %. Both are far from it, for fonts of other widths.
+constexpr int kQuickBarBesideMenusWidth = 2000;
+constexpr int kQuickBarBelowMenusWidth = 700;
+
 // The saved layout leaves the quick bar out, wherever it sits: a layout restored with it in the toolbar area while the menu
 // bar held it crashed Qt's toolbar layout on Wayland.
 TEST_F(MenuTest, TheSavedLayoutLeavesTheQuickBarOut) {
@@ -518,7 +524,7 @@ TEST_F(MenuTest, TheSavedLayoutLeavesTheQuickBarOut) {
     QByteArray name;  // as QDataStream writes the tool bar's object name: UTF-16, big-endian
     for (const char c : std::string_view("quickBar"))
         name.append('\0').append(c);
-    for (const int width : {2000, 700}) {
+    for (const int width : {test::px(kQuickBarBesideMenusWidth), test::px(kQuickBarBelowMenusWidth)}) {
         window->resize(width, 900);
         QCoreApplication::processEvents();
         ASSERT_TRUE(window->close());
@@ -537,17 +543,17 @@ TEST_F(MenuTest, QuickBarBesideMenus) {
     window->show();
     auto* quick = window->findChild<QToolBar*>(QStringLiteral("quickBar"));
     ASSERT_TRUE(quick);
-    window->resize(2000, 900);
+    window->resize(test::px(kQuickBarBesideMenusWidth), 900);
     QCoreApplication::processEvents();
     EXPECT_EQ(window->menuBar()->cornerWidget(Qt::TopRightCorner), quick);
     EXPECT_TRUE(quick->isVisible());
-    window->resize(700, 900);
+    window->resize(test::px(kQuickBarBelowMenusWidth), 900);
     QCoreApplication::processEvents();
     EXPECT_EQ(window->menuBar()->cornerWidget(Qt::TopRightCorner), nullptr);
     EXPECT_EQ(window->toolBarArea(quick), Qt::TopToolBarArea);
     EXPECT_TRUE(quick->isVisible());
     command("window.show.quickBar")->trigger();
-    window->resize(2000, 900);
+    window->resize(test::px(kQuickBarBesideMenusWidth), 900);
     QCoreApplication::processEvents();
     EXPECT_EQ(window->menuBar()->cornerWidget(Qt::TopRightCorner), quick);
     EXPECT_FALSE(quick->isVisible()) << "the user hid it";

@@ -2267,7 +2267,7 @@ bool fadedTo15(const QImage& shot, const QRect& row, const QPoint& at, const QCo
         return qRgba(channel(qRed(under), qRed(opaque)), channel(qGreen(under), qGreen(opaque)), channel(qBlue(under), qBlue(opaque)),
                      channel(qAlpha(under), qAlpha(opaque)));
     };
-    const auto near = [](QRgb a, QRgb b) {
+    const auto closeTo = [](QRgb a, QRgb b) {
         return std::abs(qRed(a) - qRed(b)) <= kTolerance && std::abs(qGreen(a) - qGreen(b)) <= kTolerance &&
                std::abs(qBlue(a) - qBlue(b)) <= kTolerance && std::abs(qAlpha(a) - qAlpha(b)) <= kTolerance;
     };
@@ -2275,7 +2275,7 @@ bool fadedTo15(const QImage& shot, const QRect& row, const QPoint& at, const QCo
     const QRgb square = over(fill, Theme::color(Theme::Token::Base).rgb(), kHiddenOpacity);  // the thumbnail's square, under the canvas
     const QRgb onLight = over(over(square, Theme::kCheckerLight, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
     const QRgb onDark = over(over(square, Theme::kCheckerDark, kHiddenOpacity), paint.rgb(), kHiddenOpacity);
-    const bool faded = near(drawn, onLight) || near(drawn, onDark);
+    const bool faded = closeTo(drawn, onLight) || closeTo(drawn, onDark);
     EXPECT_TRUE(faded) << std::hex << drawn << " is neither " << onLight << " nor " << onDark;
     return faded;
 }

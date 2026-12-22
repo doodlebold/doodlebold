@@ -293,22 +293,23 @@ TEST(DoodleboldStyle, TitleBarButtonsAndHitTesting) {
     bar.titleBarFlags = Qt::SubWindow | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint;
     bar.subControls = QStyle::SC_All;
     const QRect close = style.subControlRect(QStyle::CC_TitleBar, &bar, QStyle::SC_TitleBarCloseButton);
-    const QRect max = style.subControlRect(QStyle::CC_TitleBar, &bar, QStyle::SC_TitleBarMaxButton);
-    const QRect min = style.subControlRect(QStyle::CC_TitleBar, &bar, QStyle::SC_TitleBarMinButton);
+    const QRect maximize = style.subControlRect(QStyle::CC_TitleBar, &bar, QStyle::SC_TitleBarMaxButton);
+    const QRect minimize = style.subControlRect(QStyle::CC_TitleBar, &bar, QStyle::SC_TitleBarMinButton);
     EXPECT_EQ(close.size(), QSize(DoodleboldStyle::kButtonSize, DoodleboldStyle::kButtonSize));
-    EXPECT_GT(close.left(), max.right());
-    EXPECT_GT(max.left(), min.right());
+    EXPECT_GT(close.left(), maximize.right());
+    EXPECT_GT(maximize.left(), minimize.right());
     EXPECT_TRUE(style.subControlRect(QStyle::CC_TitleBar, &bar, QStyle::SC_TitleBarSysMenu).isEmpty());
     EXPECT_TRUE(style.subControlRect(QStyle::CC_TitleBar, &bar, QStyle::SC_TitleBarNormalButton).isEmpty());
     const QRect label = style.subControlRect(QStyle::CC_TitleBar, &bar, QStyle::SC_TitleBarLabel);
     EXPECT_EQ(label.center().x(), bar.rect.center().x()) << "the title is centred";
-    EXPECT_LT(label.right(), min.left());
-    for (const auto& [rect, sub] : {std::pair{close, QStyle::SC_TitleBarCloseButton}, std::pair{max, QStyle::SC_TitleBarMaxButton},
-                                    std::pair{min, QStyle::SC_TitleBarMinButton}})
+    EXPECT_LT(label.right(), minimize.left());
+    for (const auto& [rect, sub] : {std::pair{close, QStyle::SC_TitleBarCloseButton}, std::pair{maximize, QStyle::SC_TitleBarMaxButton},
+                                    std::pair{minimize, QStyle::SC_TitleBarMinButton}})
         EXPECT_EQ(style.hitTestComplexControl(QStyle::CC_TitleBar, &bar, rect.center()), sub);
 
     bar.titleBarState = Qt::WindowMaximized;
-    EXPECT_EQ(style.subControlRect(QStyle::CC_TitleBar, &bar, QStyle::SC_TitleBarNormalButton), max) << "Restore takes Maximize's place";
+    EXPECT_EQ(style.subControlRect(QStyle::CC_TitleBar, &bar, QStyle::SC_TitleBarNormalButton), maximize)
+        << "Restore takes Maximize's place";
     EXPECT_EQ(style.pixelMetric(QStyle::PM_TitleBarHeight), DoodleboldStyle::kTitleBarHeight);
 }
 
