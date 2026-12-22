@@ -15,6 +15,7 @@
 #include <list>
 #include <memory>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -153,6 +154,27 @@ struct AnimationExportPlan {
     double seconds() const { return rate.fps() > 0 ? double(beats.size()) / rate.fps() : 0.0; }
 };
 AnimationExportPlan planAnimationExport(const Animation& animation, const QSize& canvas);
+
+// Tells beats of an animation whose picture comes back (a loop's copied frames, a block's repeats) from new ones, for exports that
+// use a picture again only where composing it would give the same bytes. The animation must outlive it: it holds the frames.
+class BeatLooks {
+public:
+    explicit BeatLooks(const Animation& animation) : m_animation(animation) {}
+    // The same number for beats that look alike, and seldom for others: from a few of their pixels, to find the ones to compare.
+    std::uint64_t glanceAt(int beat);
+    // Whether the two look alike: every layer they show compared whole.
+    bool same(int a, int b) const;
+    // Whether a frame it shows couldn't be read whole: a picture of it is not to be used again, as a later read may bring back what
+    // is missing. Known once the beat has been composed.
+    bool damaged(int beat) const;
+
+private:
+    std::uint64_t glanceOf(const FrameHandle& handle);
+
+    const Animation& m_animation;
+    // A frame's glance, worked out once: a loop shows it again and again, and the frame store may have let go of it since.
+    std::unordered_map<const FrameLayers*, std::uint64_t> m_glances;
+};
 FrameRate frameRateOf(double fps);
 // The mix of the clips, each delayed to its start, as loud as its gain (0 … 1 of its file, Animation::gainOf; the same count
 // as the clips), and cut at the end of the animation. Writes the clips' files into folder.

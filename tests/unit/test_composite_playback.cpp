@@ -4,6 +4,7 @@
 #include "core/animation/AnimationGif.h"
 #include "core/animation/AnimationVideo.h"
 
+#include <QDir>
 #include <QFile>
 
 #include <optional>
@@ -127,6 +128,122 @@ Sent sentToVideo(const Document& doc, qint64 keptBytes = kKeptPictureBytes) {
 }
 #endif
 
+struct Gif {
+    AnimationExportResult done;
+    QByteArray file;
+    int composed = 0;
+    int written = 0;  // PNG files left in the work folder
+};
+
+// The plan's GIF, by the real FFmpeg.
+Gif exportedGif(const Document& doc, const GifExportPlan& plan, const GifExportSettings& settings, const VideoProgress& progress = {}) {
+    Gif gif;
+    QTemporaryDir dir, work;
+    const QString path = dir.filePath(QStringLiteral("a.gif"));
+    gif.done = exportGif(
+        *test::systemFfmpeg(), plan, settings, path, work.path(),
+        [&](int beat) {
+            ++gif.composed;
+            return settings.transparent ? animation_ops::exportedBeatClear(doc.state(), beat)
+                                        : animation_ops::exportedBeat(doc.state(), beat);
+        },
+        progress);
+    gif.written = int(QDir(work.path()).entryList({QStringLiteral("p*.png")}).size()) -
+                  int(QFile::exists(work.filePath(QStringLiteral("palette.png"))));
+    if (QFile file(path); file.open(QIODevice::ReadOnly))
+        gif.file = file.readAll();
+    return gif;
+}
+
+// The same plan with every beat a frame of its own that is like no other, so each picture is composed and written as it comes.
+GifExportPlan nothingAlike(GifExportPlan plan) {
+    const int beats = plan.animation.totalBeats();
+    plan.animation = {};
+    AnimationTrack track;
+    for (int id = 1; id <= beats; ++id) {
+        AnimationFrame frame;
+        frame.id = id;
+        track.frames.push_back(frame);
+    }
+    plan.animation.tracks = {track};
+    return plan;
+}
+
+}
+
+TEST(CompositePlayback, GifMatchesEachWritten) {
+    if (!test::systemFfmpeg())
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    constexpr int kCanvases = 12;  // each at one of the rates, so the test takes seconds
+    int reused = 0;
+    for (int seed = 0; seed < kCanvases; ++seed) {
+        SCOPED_TRACE(seed);
+        std::mt19937 random(unsigned(seed) + 1);
+        const Store store(seed % 2);
+        Document doc(kCompositeCanvas, seed % 3 ? QColor(Qt::white) : QColor(Qt::transparent));
+        randomComposites(doc, random);
+        if (HasFatalFailure())
+            return;
+        if (seed % 4 == 3)
+            breakAllApart(doc);
+        const double rates[] = {doc.animation().fps, 8.0, GifExportSettings::kMostFps};
+        for (const bool transparent : {false, true}) {
+            GifExportSettings settings;
+            settings.fps = rates[seed / 2 % 3];
+            settings.transparent = transparent;
+            settings.dither = seed % 2;
+            settings.scale = seed % 5 ? GifExportSettings::kFullScale : 50;
+            SCOPED_TRACE(::testing::Message() << settings.fps << " fps, transparent " << transparent);
+            const GifExportPlan plan = planGifExport(doc.animation(), doc.size(), settings);
+            const Gif gif = exportedGif(doc, plan, settings);
+            const Gif each = exportedGif(doc, nothingAlike(plan), settings);
+            ASSERT_TRUE(gif.done.ok) << gif.done.error.toStdString();
+            ASSERT_EQ(each.composed, int(plan.pictures.size()));
+            EXPECT_FALSE(gif.file.isEmpty());
+            EXPECT_TRUE(gif.file == each.file) << gif.file.size() << " bytes, not the " << each.file.size() << " of each written";
+            EXPECT_EQ(gif.written, gif.composed);
+            reused += each.composed - gif.composed;
+        }
+    }
+    EXPECT_GT(reused, kCanvases);
+}
+
+// Every repeat of a loop, a block's or its frames copied, counts as a step but writes nothing; Cancel among them stops the export.
+TEST(CompositePlayback, GifRepeatsAreWrittenOnce) {
+    if (!test::systemFfmpeg())
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    Document doc(kCompositeCanvas, Qt::white);
+    loopOfThree(doc, 20);
+    GifExportSettings settings;
+    settings.fps = doc.animation().fps;
+    for (const bool apart : {false, true}) {
+        SCOPED_TRACE(apart ? "broken apart" : "a block");
+        if (apart) {
+            breakAllApart(doc);
+            (void)doc.goToBeat(0);  // before the loop: the frame at the playhead is like no other, and would be made once more
+        }
+        const GifExportPlan plan = planGifExport(doc.animation(), doc.size(), settings);
+        const int pictures = int(plan.pictures.size());
+        ASSERT_EQ(pictures, 1 + 20 * 3 + 1);
+        std::vector<int> steps;
+        const Gif gif = exportedGif(doc, plan, settings, [&](int done, int total) {
+            EXPECT_EQ(total, pictures + kGifFfmpegSteps);
+            if (steps.empty() || steps.back() != done)
+                steps.push_back(done);
+            return true;
+        });
+        ASSERT_TRUE(gif.done.ok) << gif.done.error.toStdString();
+        EXPECT_EQ(gif.composed, 1 + 3 + 1) << "the frames before and after, and the composite's three";
+        EXPECT_EQ(gif.written, gif.composed);
+        EXPECT_TRUE(std::ranges::is_sorted(steps));
+        EXPECT_EQ(steps.back(), pictures + kGifFfmpegSteps);
+
+        constexpr int kStopAt = 30;
+        const Gif stopped = exportedGif(doc, plan, settings, [](int done, int) { return done < kStopAt; });
+        EXPECT_TRUE(stopped.done.cancelled);
+        EXPECT_FALSE(stopped.done.ok);
+        EXPECT_TRUE(stopped.file.isEmpty());
+    }
 }
 
 #ifndef Q_OS_WIN

@@ -113,6 +113,7 @@ struct GifExportPlan {
     std::vector<GifPicture> pictures;  // a run of beats showing the same frames is one picture, held longer
     int beats = 0;                     // the animation's beats exported
     double seconds = 0.0;
+    Animation animation;  // what the beats show, for telling a picture that comes back from a new one (BeatLooks)
 };
 // The pictures of `animation`'s beats (all, or its play range) sampled at `settings.fps`: tick k of the GIF shows the beat playing at
 // k / fps s, the last tick ending with the beats. Each picture's length in 1/100 s is its rounded end less its rounded start, so
@@ -127,8 +128,8 @@ int gifLoopArgument(const GifExportSettings& settings);
 // The steps exportGif counts after its pictures: FFmpeg's palette, then its GIF.
 inline constexpr int kGifFfmpegSteps = 2;
 // Blocking: run it on a worker thread. `picture` gives a beat's picture at the canvas's size, premultiplied: on the paper, or over
-// clear for a transparent GIF. `workFolder` holds the PNG files and the palette while it runs. `progress` counts each picture
-// written, then FFmpeg's palette and its GIF as one step each.
+// clear for a transparent GIF; it is asked for once for all the beats that look alike, wherever they come. `workFolder` holds the PNG files and the palette while it runs. `progress` counts each of the
+// plan's pictures, written or used again, then FFmpeg's palette and its GIF as one step each.
 AnimationExportResult exportGif(const FfmpegTools& tools, const GifExportPlan& plan, const GifExportSettings& settings,
                                 const QString& output, const QString& workFolder, const std::function<QImage(int beat)>& picture,
                                 const VideoProgress& progress);
