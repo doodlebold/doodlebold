@@ -663,6 +663,55 @@ std::uint64_t glance(const FrameNodes& nodes) {
     return sum;
 }
 
+bool framesLookAlike(const ShownFrame& a, const ShownFrame& b) {
+    if (a == b)
+        return true;
+    const FrameHandle &handleA = a.frame->layers, &handleB = b.frame->layers;
+    if (!handleA || !handleB || a.opacity != b.opacity)
+        return false;
+    const FrameLease layersA = handleA->read(), layersB = handleB->read();
+    return !handleA->damaged() && !handleB->damaged() && std::ranges::equal(*layersA, *layersB, looksLike);
+}
+
+}
+
+std::uint64_t BeatLooks::glanceOf(const FrameHandle& handle) {
+    if (const auto known = m_glances.find(handle.get()); known != m_glances.end())
+        return known->second;
+    const std::uint64_t sum = glance(*handle->read());
+    if (!handle->damaged())  // else a later read may bring back what is missing
+        m_glances.emplace(handle.get(), sum);
+    return sum;
+}
+
+// The frame at the playhead has no handle, its layers being in the stack: known by its id.
+std::uint64_t BeatLooks::glanceAt(int beat) {
+    std::uint64_t sum = 0;
+    for (const AnimationTrack& t : m_animation.tracks) {
+        const std::vector<ShownFrame> shown = framesShown(m_animation, t, beat);
+        sum = mixed(sum, shown.size());
+        for (const ShownFrame& s : shown)
+            sum = mixed(sum, s.frame->layers ? glanceOf(s.frame->layers) : static_cast<std::uint64_t>(s.frame->id));
+    }
+    return sum;
+}
+
+// Track by track, so only the frames that differ by place are read.
+bool BeatLooks::same(int a, int b) const {
+    return std::ranges::all_of(m_animation.tracks, [&](const AnimationTrack& t) {
+        return std::ranges::equal(framesShown(m_animation, t, a), framesShown(m_animation, t, b), framesLookAlike);
+    });
+}
+
+bool BeatLooks::damaged(int beat) const {
+    return std::ranges::any_of(m_animation.tracks, [&](const AnimationTrack& t) {
+        return std::ranges::any_of(framesShown(m_animation, t, beat),
+                                   [](const ShownFrame& s) { return s.frame->layers && s.frame->layers->damaged(); });
+    });
+}
+
+namespace {
+
 // Pictures an export has made, up to a number of bytes, found again by what their beats show. A beat is matched to one by a glance at
 // its frames' pixels, then compared with that beat's frames whole, so a picture is only used again where composing would give the
 // same bytes. Once they fill the bytes, a picture takes the place of the one used longest ago only if it was itself seen since: a
@@ -670,14 +719,14 @@ std::uint64_t glance(const FrameNodes& nodes) {
 // costs its export time, made in memory of its own and not over the last one: 0.36 s for a 240-frame 1080p video's, of 6.5 s.
 class KeptPictures {
 public:
-    KeptPictures(const Animation& animation, qint64 mostBytes) : m_animation(animation), m_mostBytes(mostBytes) {}
+    KeptPictures(const Animation& animation, qint64 mostBytes) : m_looks(animation), m_mostBytes(mostBytes) {}
 
     // The picture kept of a beat that looks as `beat` does; a null image if there is none.
     QImage find(int beat) {
-        m_glance = glanceAt(beat);
+        m_glance = m_looks.glanceAt(beat);
         const auto [seen, isNew] = m_seen.try_emplace(m_glance, beat);
         m_seenBefore = isNew ? kNever : std::exchange(seen->second, beat);
-        const auto it = std::ranges::find_if(m_kept, [&](const Kept& k) { return k.glance == m_glance && sameLook(k.beat, beat); });
+        const auto it = std::ranges::find_if(m_kept, [&](const Kept& k) { return k.glance == m_glance && m_looks.same(k.beat, beat); });
         if (it == m_kept.end())
             return {};
         it->used = beat;
@@ -687,7 +736,7 @@ public:
 
     // Keeps the picture just made of `beat`, the one find() last looked for, if there is room or it is worth an older one's.
     void keep(int beat, const QImage& picture) {
-        if (anyDamaged(beat))
+        if (m_looks.damaged(beat))
             return;  // made without pixels that a later read may bring back
         while (m_bytes + picture.sizeInBytes() > m_mostBytes) {
             if (m_kept.empty() || m_kept.back().used >= m_seenBefore)
@@ -709,58 +758,11 @@ private:
         QImage picture;
     };
 
-    // A frame's glance, worked out once: a loop shows it again and again, and the frame store may have let go of it since.
-    std::uint64_t glanceOf(const FrameHandle& handle) {
-        if (const auto known = m_glances.find(handle.get()); known != m_glances.end())
-            return known->second;
-        const std::uint64_t sum = glance(*handle->read());
-        if (!handle->damaged())  // else a later read may bring back what is missing
-            m_glances.emplace(handle.get(), sum);
-        return sum;
-    }
-
-    // The frame at the playhead has no handle, its layers being in the stack: known by its id.
-    std::uint64_t glanceAt(int beat) {
-        std::uint64_t sum = 0;
-        for (const AnimationTrack& t : m_animation.tracks) {
-            const std::vector<ShownFrame> shown = framesShown(m_animation, t, beat);
-            sum = mixed(sum, shown.size());
-            for (const ShownFrame& s : shown)
-                sum = mixed(sum, s.frame->layers ? glanceOf(s.frame->layers) : static_cast<std::uint64_t>(s.frame->id));
-        }
-        return sum;
-    }
-
-    // Track by track, so only the frames that differ by place are read.
-    bool sameLook(int a, int b) const {
-        return std::ranges::all_of(m_animation.tracks, [&](const AnimationTrack& t) {
-            return std::ranges::equal(framesShown(m_animation, t, a), framesShown(m_animation, t, b), framesLookAlike);
-        });
-    }
-
-    static bool framesLookAlike(const ShownFrame& a, const ShownFrame& b) {
-        if (a == b)
-            return true;
-        const FrameHandle &handleA = a.frame->layers, &handleB = b.frame->layers;
-        if (!handleA || !handleB || a.opacity != b.opacity)
-            return false;
-        const FrameLease layersA = handleA->read(), layersB = handleB->read();
-        return !handleA->damaged() && !handleB->damaged() && std::ranges::equal(*layersA, *layersB, looksLike);
-    }
-
-    bool anyDamaged(int beat) const {
-        return std::ranges::any_of(m_animation.tracks, [&](const AnimationTrack& t) {
-            return std::ranges::any_of(framesShown(m_animation, t, beat),
-                                       [](const ShownFrame& s) { return s.frame->layers && s.frame->layers->damaged(); });
-        });
-    }
-
-    const Animation& m_animation;
+    BeatLooks m_looks;
     qint64 m_mostBytes;
     std::list<Kept> m_kept;  // the last used first
     qint64 m_bytes = 0;
     std::unordered_map<std::uint64_t, int> m_seen;  // the last beat with each glance
-    std::unordered_map<const FrameLayers*, std::uint64_t> m_glances;  // the animation holds the frames meanwhile
     // Of the beat find() last looked for: its glance, and the beat that had it before.
     std::uint64_t m_glance = 0;
     int m_seenBefore = kNever;

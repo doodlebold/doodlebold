@@ -18,6 +18,7 @@
 #include <cmath>
 #include <numeric>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 
 namespace doodlebold {
@@ -67,6 +68,35 @@ QString pictureName(int i) {
     return QStringLiteral("p%1.png").arg(i, kPictureNameDigits, 10, QLatin1Char('0'));
 }
 
+// The pictures written, found again by what their beats show, so a loop's are composed and written once however often it plays.
+class WrittenPictures {
+public:
+    explicit WrittenPictures(const Animation& animation) : m_looks(animation) {}
+
+    // The file of a beat that looks as `beat` does; none if it is new.
+    std::optional<int> find(int beat) {
+        m_glance = m_looks.glanceAt(beat);
+        const auto [first, last] = m_written.equal_range(m_glance);
+        const auto it = std::find_if(first, last, [&](const auto& w) { return m_looks.same(w.second.beat, beat); });
+        return it == last ? std::nullopt : std::optional(it->second.file);
+    }
+
+    // `beat`, the one find() last looked for, has been written.
+    void add(int beat, int file) {
+        if (!m_looks.damaged(beat))
+            m_written.emplace(m_glance, Written{beat, file});
+    }
+
+private:
+    struct Written {
+        int beat = 0;
+        int file = 0;
+    };
+    BeatLooks m_looks;
+    std::unordered_multimap<std::uint64_t, Written> m_written;  // by glance
+    std::uint64_t m_glance = 0;
+};
+
 QString lastLines(const QByteArray& err) {
     const QStringList lines = QString::fromUtf8(err).trimmed().split(QLatin1Char('\n'));
     return lines.mid(std::max<qsizetype>(0, lines.size() - 3)).join(QLatin1Char('\n'));
@@ -108,12 +138,12 @@ Ran runFfmpeg(const FfmpegTools& tools, const QStringList& arguments, const std:
 }
 
 // The concat list FFmpeg reads the pictures through, each lasting its 1/100 s. Each file is read at 100 pictures a second, so
-// its start isn't rounded to the image reader's own 1/25 s.
-QString concatList(const GifExportPlan& plan) {
+// its start isn't rounded to the image reader's own 1/25 s. `files` is the number in each picture's file name.
+QString concatList(const GifExportPlan& plan, const std::vector<int>& files) {
     QString list = QStringLiteral("ffconcat version 1.0\n");
     for (std::size_t i = 0; i < plan.pictures.size(); ++i)
         list += QStringLiteral("file '%1'\noption framerate %2\nduration %3\n")
-                    .arg(pictureName(static_cast<int>(i)))
+                    .arg(pictureName(files[i]))
                     .arg(kHundredthsPerSecond)
                     .arg(QString::number(double(plan.pictures[i].hundredths) / kHundredthsPerSecond, 'f', 2));
     return list;
@@ -484,6 +514,7 @@ FrameCosts estimateGifFrameCosts(const QString& path, const GifInfo& info, const
 
 GifExportPlan planGifExport(const Animation& animation, const QSize& canvas, const GifExportSettings& settings) {
     GifExportPlan plan;
+    plan.animation = animation;
     plan.size = QSize(std::max(1, static_cast<int>(std::lround(canvas.width() * settings.scale / double(GifExportSettings::kFullScale)))),
                       std::max(1, static_cast<int>(std::lround(canvas.height() * settings.scale / double(GifExportSettings::kFullScale)))));
     const int first = settings.playRange ? animation.playFirst() : 0;
@@ -536,8 +567,20 @@ AnimationExportResult exportGif(const FfmpegTools& tools, const GifExportPlan& p
     const int pictures = static_cast<int>(plan.pictures.size());
     const int total = pictures + kGifFfmpegSteps;
     const auto keepGoing = [&](int done) { return !progress || progress(done, total); };
+    WrittenPictures written(plan.animation);
+    std::vector<int> files;  // each picture's
     for (int i = 0; i < pictures; ++i) {
-        QImage image = picture(plan.pictures[static_cast<std::size_t>(i)].beat);
+        const int beat = plan.pictures[static_cast<std::size_t>(i)].beat;
+        const std::optional<int> again = written.find(beat);
+        files.push_back(again.value_or(i));
+        if (again) {
+            if (!keepGoing(i + 1)) {
+                result.cancelled = true;
+                return result;
+            }
+            continue;
+        }
+        QImage image = picture(beat);
         if (image.size() != plan.size)
             image = image.scaled(plan.size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         // Qt's default compression: on a 1920 × 1080 drawing, lighter compression saved only a third of its 40 ms and wrote 20
@@ -547,6 +590,7 @@ AnimationExportResult exportGif(const FfmpegTools& tools, const GifExportPlan& p
             result.error = writer.errorString();
             return result;
         }
+        written.add(beat, i);
         if (!keepGoing(i + 1)) {
             result.cancelled = true;
             return result;
@@ -555,7 +599,7 @@ AnimationExportResult exportGif(const FfmpegTools& tools, const GifExportPlan& p
     const QString list = dir.filePath(QStringLiteral("pictures.ffconcat"));
     const QString palette = dir.filePath(QStringLiteral("palette.png"));
     QFile listFile(list);
-    if (!listFile.open(QIODevice::WriteOnly) || listFile.write(concatList(plan).toUtf8()) < 0) {
+    if (!listFile.open(QIODevice::WriteOnly) || listFile.write(concatList(plan, files).toUtf8()) < 0) {
         result.error = listFile.errorString();
         return result;
     }
