@@ -44,7 +44,8 @@ EditResult<> askImageSize(Document& doc, QWidget* parent);
 class SizeFields : public QObject {
     Q_OBJECT
 public:
-    SizeFields(const QSize& current, bool linked, QWidget* dialog);
+    // `longestText`: the new size's text always has room for it.
+    SizeFields(const QSize& current, bool linked, const QString& longestText, QWidget* dialog);
 
     // Adds the rows to the grid from `row`; the next free row.
     int build(QGridLayout* grid, int row);

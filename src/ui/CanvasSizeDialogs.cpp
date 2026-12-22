@@ -54,6 +54,7 @@ constexpr int kThumbnailPrepass = 4;
 // Image Size's sample: the picture's middle is kept at full size up to this many px each way, enough for the sample's box at
 // 100 % when the picture is shrunk to a third (a larger shrink shows a smaller sample).
 constexpr int kSampleSourceMost = 512;
+constexpr QSizeF kLargest(kMaxCanvasSide, kMaxCanvasSide);
 // The printed size's decimals, in cm: to the millimetre, as a ruler reads.
 constexpr int kPrintDecimals = 1;
 
@@ -262,7 +263,8 @@ EditResult<> askImageSize(Document& doc, QWidget* parent) {
         [&](const Document::FrameProgress& p) { return doc.scaleImage(dialog.newSize(), dialog.filter(), dialog.resolution(), p); });
 }
 
-SizeFields::SizeFields(const QSize& current, bool linked, QWidget* dialog) : QObject(dialog), m_current(current), m_dialog(dialog) {
+SizeFields::SizeFields(const QSize& current, bool linked, const QString& longestText, QWidget* dialog)
+    : QObject(dialog), m_current(current), m_dialog(dialog) {
     m_width = numberEdit(QStringLiteral("widthEdit"), dialog);
     m_height = numberEdit(QStringLiteral("heightEdit"), dialog);
     m_link = makeLinkButton(dialog, linked);
@@ -270,8 +272,7 @@ SizeFields::SizeFields(const QSize& current, bool linked, QWidget* dialog) : QOb
     m_unit->setObjectName(QStringLiteral("sizeUnitCombo"));
     m_unit->insertItem(kPixelsEntry, tr("pixels"));
     m_unit->insertItem(kPercentEntry, tr("percent"));
-    m_newSize = new QLabel(dialog);
-    m_newSize->setObjectName(QStringLiteral("pixelsLabel"));
+    m_newSize = components::readoutLabel(QStringLiteral("pixelsLabel"), dialog, longestText);
     showSize(current);
 
     connect(m_width, &QLineEdit::textEdited, this, [this] { keepProportion(m_width); });
@@ -358,7 +359,7 @@ CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, 
       m_current(current),
       m_picture(std::move(picture)),
       // Not linked: a canvas is often widened or heightened on one side only.
-      m_fields(new SizeFields(current, false, this)) {
+      m_fields(new SizeFields(current, false, sizeText(kLargest), this)) {
     setWindowTitle(tr("Canvas Size"));
     auto* grid = new QGridLayout;
     Theme::spaceFields(grid);
@@ -393,6 +394,7 @@ CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, 
     Theme::padDialog(layout);
     layout->addLayout(columns);
     layout->addWidget(buttons);
+    m_tip = new PointingTip(m_ok);
     m_tip = new PointingTip(m_ok);
 
     connect(m_fields, &SizeFields::changed, this, &CanvasSizeDialog::refresh);
@@ -444,7 +446,8 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, do
         grid, tr("%1, %2 %3").arg(sizeText(current), formatResolution(resolution), resolutionUnitLabel(ResolutionUnit::PerInch)), this);
     row = addResolutionRows(grid, row);
     // Made after the rows above it, so that Tab goes down the dialog. Linked: a picture scaled keeps its shape unless asked otherwise.
-    m_fields = new SizeFields(current, true, this);
+    // Room for the largest canvas's printed size at the default resolution; at a lower one the end of a size in metres may be cut.
+    m_fields = new SizeFields(current, true, printText(kLargest, kDefaultResolution), this);
     row = m_fields->build(grid, row);
 
     m_filter = new QComboBox(this);

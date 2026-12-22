@@ -418,6 +418,58 @@ TEST_F(CanvasSizeDialogs, TipOnlyOnTheActiveWindow) {
     EXPECT_FALSE(dialog.tip()->isVisible());
 }
 
+// Nothing typed changes a dialog's size, in any unit: a size past the limit, the largest number a field takes, or none.
+TEST_F(CanvasSizeDialogs, TypingKeepsEveryDialogsSize) {
+    const auto check = [](QDialog& dialog, QLineEdit* width, QLineEdit* height, QComboBox* unit) {
+        open(dialog);
+        const QSize size = dialog.size();
+        for (int entry = 0; entry < unit->count(); ++entry) {
+            unit->setCurrentIndex(entry);
+            for (const auto& [w, h] : {std::pair{"16000", "160000"}, {"9999999", "9999999"}, {"16384", "16384"}, {"1", "1"}, {"", ""}}) {
+                type(width, QString::fromLatin1(w));
+                type(height, QString::fromLatin1(h));
+                QCoreApplication::processEvents();
+                EXPECT_EQ(dialog.size(), size) << w << " × " << h << ' ' << unit->currentText().toStdString();
+            }
+        }
+    };
+    CanvasSizeDialog canvas(QSize(2000, 1500));
+    check(canvas, canvas.widthEdit(), canvas.heightEdit(), canvas.unitCombo());
+    ImageSizeDialog image(QSize(2000, 1500));
+    image.linkButton()->setChecked(false);
+    check(image, image.widthEdit(), image.heightEdit(), image.unitCombo());
+    NewCanvasDialog fresh(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
+    check(fresh, fresh.fields()->widthEdit(), fresh.fields()->heightEdit(), fresh.fields()->sizeUnitCombo());
+}
+
+// The largest canvas's lines show whole, and so does a size a little past it, if not all of what it prints at.
+TEST_F(CanvasSizeDialogs, ReadoutsShowWhole) {
+    CanvasSizeDialog canvas(QSize(2000, 1500));
+    ImageSizeDialog image(QSize(2000, 1500));
+    NewCanvasDialog fresh(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
+    image.linkButton()->setChecked(false);
+    for (QDialog* d : std::initializer_list<QDialog*>{&canvas, &image, &fresh})
+        open(*d);
+    const auto* metrics = fresh.findChild<QLabel*>(QStringLiteral("metricsLabel"));
+    const auto fits = [](const QLabel* label, const QString& text) {
+        EXPECT_TRUE(label->text().startsWith(text)) << label->text().toStdString();
+        EXPECT_LE(label->fontMetrics().horizontalAdvance(text), label->width()) << text.toStdString();
+    };
+    for (const auto& [w, h] : {std::pair{"16384", "16384"}, {"16000", "160000"}}) {
+        for (QLineEdit* e : {canvas.widthEdit(), image.widthEdit(), fresh.fields()->widthEdit()})
+            type(e, QString::fromLatin1(w));
+        for (QLineEdit* e : {canvas.heightEdit(), image.heightEdit(), fresh.fields()->heightEdit()})
+            type(e, QString::fromLatin1(h));
+        const QString size = QStringLiteral("%1 × %2").arg(QLatin1String(w), QLatin1String(h));
+        const bool possible = canvas.okButton()->isEnabled();
+        fits(canvas.pixelsLabel(), size + QStringLiteral(" pixels"));
+        fits(image.pixelsLabel(), possible ? image.pixelsLabel()->text() : size + QStringLiteral(" pixels"));
+        fits(fresh.findChild<QLabel*>(QStringLiteral("pixelsLabel")), size);
+        if (possible)
+            fits(metrics, metrics->text());
+    }
+}
+
 // A side kept in proportion can be past what an int holds; it stays the number it is.
 TEST_F(CanvasSizeDialogs, ProportionPastAnIntHolds) {
     ImageSizeDialog dialog(QSize(1, 10000));
@@ -425,17 +477,6 @@ TEST_F(CanvasSizeDialogs, ProportionPastAnIntHolds) {
     EXPECT_EQ(dialog.heightEdit()->text(), QStringLiteral("99999990000"));
     EXPECT_EQ(dialog.tip()->text(), kPastLimit);
     EXPECT_FALSE(dialog.okButton()->isEnabled());
-}
-
-// The dialog is as wide as it needs, so its longest line must not widen it while a number is typed.
-TEST_F(CanvasSizeDialogs, ImageSizeKeepsItsWidth) {
-    ImageSizeDialog dialog(QSize(200, 150), {}, 350.0);
-    const int width = dialog.sizeHint().width();
-    type(dialog.widthEdit(), QString::number(kMaxCanvasSide));
-    type(dialog.resolutionEdit(), QString::number(kDefaultResolution));
-    EXPECT_EQ(dialog.sizeHint().width(), width) << dialog.pixelsLabel()->text().toStdString();
-    type(dialog.resolutionEdit(), QString());
-    EXPECT_EQ(dialog.sizeHint().width(), width);
 }
 
 // Tab goes down the dialog, which opens on the width.

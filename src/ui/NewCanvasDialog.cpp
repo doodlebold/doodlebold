@@ -177,10 +177,10 @@ int CanvasFieldsEditor::build(QGridLayout* grid, int row, QWidget* parent) {
     grid->addLayout(bgRow, row, 1, 1, 2);
     ++row;
 
-    m_pixels = new QLabel(parent);
-    m_pixels->setObjectName(QStringLiteral("pixelsLabel"));
-    m_metrics = new QLabel(parent);
-    m_metrics->setObjectName(QStringLiteral("metricsLabel"));
+    m_pixels = components::readoutLabel(QStringLiteral("pixelsLabel"), parent);
+    NewCanvasValues largest;  // at the default resolution
+    largest.pixels = QSize(kMaxCanvasSide, kMaxCanvasSide);
+    m_metrics = components::readoutLabel(QStringLiteral("metricsLabel"), parent, NewCanvasModel(largest).metricsText());
     grid->addWidget(rightLabel(tr("Pixels :"), parent), row, 0);
     grid->addWidget(m_pixels, row, 1, 1, 2);
     grid->addWidget(rightLabel(tr("Printing Metrics :"), parent), row + 1, 0);
