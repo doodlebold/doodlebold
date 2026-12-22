@@ -1027,6 +1027,19 @@ bool hasStrayLayers(const AnimationTrack& t) {
     return t.hasFrames() && t.hidden && t.current == -1 && !t.layers.empty();
 }
 
+// Said of a hidden track's stray layers once they are in it: they showed on the canvas until now, so they would seem to have gone.
+// One has words of its own: no translation is loaded to make %n singular.
+QString putAwayNote(const QString& track, int layers) {
+    const QString note =
+        layers == 1 ? QCoreApplication::translate("DoodleFormat", "A layer made while the track “%1” was hidden is now in that track. "
+                                                                  "Show the track to see it.")
+                    : QCoreApplication::translate("DoodleFormat",
+                                                  "%n layers made while the track “%1” was hidden are now in that track. "
+                                                  "Show the track to see them.",
+                                                  nullptr, layers);
+    return note.arg(track);
+}
+
 // The stray layers are each at the stack's top and named once, by their track alone, and another layer is there too.
 bool strayLayersWhole(const std::vector<LayerNode>& stack, const std::vector<AnimationTrack>& tracks, const AnimationTrack& t) {
     const auto named = [&](LayerId id) {
@@ -3229,12 +3242,10 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
     for (AnimationTrack& t : animation.tracks) {
         if (!description.strayTracks.contains(t.id))
             continue;
+        const int made = static_cast<int>(t.layers.size());  // a folder is one, as it was made
         if (!animation_ops::putAwayStrayLayers(content.state, t))
             return R::failure(corrupt(QStringLiteral("(animation track %1)").arg(t.name)));
-        // It showed on the canvas until now, so it would seem to have gone.
-        notes << QCoreApplication::translate("DoodleFormat", "A layer made while the track “%1” was hidden is now in that track. Show the "
-                                                             "track to see it.")
-                     .arg(t.name);
+        notes << putAwayNote(t.name, made);
     }
     animation_ops::normalize(content.state);  // a version 20 file's layers join its only track
     if (const AnimationTrack* t = animation.track(); t && t->onBlock())

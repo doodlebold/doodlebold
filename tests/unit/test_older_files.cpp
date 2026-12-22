@@ -116,10 +116,10 @@ LayerNode painted(LayerStack& stack, const QString& name, unsigned seed) {
     return n;
 }
 
-// `n` in the stack as Track 2's, which is hidden, and current: what New Layer did there.
-void addStray(DocumentContent& c, LayerNode n) {
+// `n` in the stack as a hidden track's (Track 2's, if not told otherwise), and current: what New Layer did there.
+void addStray(DocumentContent& c, LayerNode n, std::size_t track = 1) {
     c.state.current = n.props.id;
-    c.state.animation.tracks[1].layers.push_back(n.props.id);
+    c.state.animation.tracks[track].layers.push_back(n.props.id);
     c.state.layers.root().children.push_back(std::move(n));
 }
 
@@ -329,6 +329,33 @@ TEST(OlderFiles, StrayLayersKeepTheirOrder) {
     EXPECT_EQ(idsOf(*frame.layers->read()), wanted);
     EXPECT_EQ(frame.current, inside);
     expectSettled(opened.value());
+}
+
+// What was made there is counted: a folder once, whatever is inside it. Each track has a line of its own.
+TEST(OlderFiles, StrayLayersAreCounted) {
+    const auto notesOf = [](const DocumentContent& c) {
+        const auto opened = parse(saved(c));
+        EXPECT_TRUE(opened) << qPrintable(opened.error().describe());
+        return opened ? opened.value().notes : QStringList();
+    };
+    const QString one = QStringLiteral("A layer made while the track “%1” was hidden is now in that track. Show the track to see it.");
+    const QString two = QStringLiteral("2 layers made while the track “%1” was hidden are now in that track. Show the track to see them.");
+    const QString track2 = QStringLiteral("Track 2"), track3 = QStringLiteral("Track 3");
+
+    const std::unique_ptr<Document> doc = hiddenTrackChosen();
+    ASSERT_TRUE(doc->addTrack());
+    ASSERT_TRUE(doc->setTrackHidden(2, true));
+    ASSERT_EQ(doc->animation().tracks[2].name, track3);
+    DocumentContent c = doc->content();
+    LayerNode folder = c.state.layers.makeFolder(QStringLiteral("folder"));
+    folder.children.push_back(painted(c.state.layers, QStringLiteral("inside"), 2));
+    folder.children.push_back(painted(c.state.layers, QStringLiteral("inside too"), 3));
+    addStray(c, std::move(folder));
+    EXPECT_EQ(notesOf(c), QStringList{one.arg(track2)}) << "a folder with two layers inside";
+    addStray(c, painted(c.state.layers, QStringLiteral("stray"), 4));
+    EXPECT_EQ(notesOf(c), QStringList{two.arg(track2)});
+    addStray(c, painted(c.state.layers, QStringLiteral("other"), 5), 2);
+    EXPECT_EQ(notesOf(c), (QStringList{two.arg(track2), one.arg(track3)}));
 }
 
 // The layer chosen in its place is the one in use on the shown track, not that track's top one.
