@@ -803,6 +803,24 @@ TEST(AnimationFile, EndedTrackRoundTrips) {
     EXPECT_EQ(animation_ops::exportedBeat(back.state(), 0).pixel(28, 28), QColor(Qt::blue).rgba());
 }
 
+// The playhead past the end of every track, the stack empty: the file names the current track's layer as the current one, so it
+// opens again, and the playhead stays where it was.
+TEST(AnimationFile, SavesPastEveryTracksEnd) {
+    Document doc(QSize(32, 32), Qt::white);
+    threeTracks(doc);
+    const LayerId top = doc.currentLayerId();
+    ASSERT_TRUE(doc.goToBeat(3));
+    ASSERT_EQ(topLevelCount(doc), 0);
+    doodlebold::testing::expectSavesSafely(doc.content());
+    auto loaded = parse(saved(doc.content()));
+    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    Document back(loaded.value().content);
+    EXPECT_EQ(back.beat(), 3);
+    EXPECT_EQ(topLevelCount(back), 0);
+    ASSERT_TRUE(back.goToBeat(0));
+    EXPECT_EQ(back.currentLayerId(), top);
+}
+
 // A hidden track shows and plays nothing.
 TEST(AnimationTracks, OneTrackStaysShown) {
     Document doc(QSize(32, 32), Qt::white);
