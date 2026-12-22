@@ -185,16 +185,16 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMoveLayers(
     std::vector<LayerId> reached;  // the current track's own layers, shown (Document::reachLayer)
     for (const LayerId id : selected)
         reached.push_back(doc.reachLayer(id));
-    const auto leaves = transform_edits::layersToMove(doc.layers(), reached);
-    if (!leaves)
-        return R::failure(leaves.error());
+    const auto ids = transform_edits::layersToMove(doc.layers(), reached);
+    if (!ids)
+        return R::failure(ids.error());
     std::shared_ptr<TransformSession> s(new TransformSession(doc, kNoLayer, Kind::Move, options.transformMode, options));
     s->m_selected = reached;
     s->copyTree();
     s->m_selection = doc.selection();
-    for (const LayerId id : leaves.value()) {
+    for (const LayerId id : ids.value()) {
         const LayerNode* n = doc.layer(id);
-        const QRect box = n->pixels.contentBounds(true);
+        const QRect box = transform_edits::contentBox(*n);
         if (box.isEmpty())
             continue;
         s->m_moved.push_back({id, n->pixels, n->props.maskLinked ? n->mask : std::nullopt, box});
@@ -590,7 +590,8 @@ void TransformSession::refreshCpu(bool dragQuality) {
         LayerNode* layer = m_layers.find(moved.id);
         if (!layer)
             continue;  // followUnderlay never copies a tree without it; a layer gone all the same is not reached for
-        layer->pixels = transform::moveExactly(moved.pixels, moved.box, transform::Turn::None, m_offset);
+        if (!layer->isFolder())
+            layer->pixels = transform::moveExactly(moved.pixels, moved.box, transform::Turn::None, m_offset);
         if (moved.mask)
             layer->mask = transform::carryMask(
                 *moved.mask, moved.box,

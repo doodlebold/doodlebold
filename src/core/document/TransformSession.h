@@ -193,7 +193,7 @@ private:
     struct MovedLayer {
         LayerId id;
         TiledImage pixels;
-        std::optional<SelectionMask> mask;  // linked only: an unlinked mask stays
+        std::optional<SelectionMask> mask;  // linked only: an unlinked mask stays. A folder is here for its mask alone.
         QRect box;
     };
     std::vector<LayerId> m_selected;

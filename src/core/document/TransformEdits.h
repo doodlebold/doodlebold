@@ -16,6 +16,9 @@ namespace doodlebold::transform_edits {
 // Whether moving or transforming id moves its mask alone: id is the current layer and its mask the target.
 bool onMask(const DocumentState& s, LayerId id);
 
+// The bounds of the layer's content, or of all the layers' inside a folder, the hidden ones too, as they go along.
+QRect contentBox(const LayerNode& node);
+
 // The transform box: the selection's bounds, else the bounds of the layer's content (on a mask target, of what the mask shows).
 // Empty when there is nothing to transform.
 QRect transformBounds(const DocumentState& s, LayerId id);
@@ -30,10 +33,11 @@ EditResult<> transformLayer(DocumentState& s, LayerId id, const transform::Quad&
 EditResult<> warpLayer(DocumentState& s, LayerId id, const transform::Warp& warp, transform::Interpolation interpolation);
 
 EditResult<> moveLayerExactly(DocumentState& s, LayerId id, transform::Turn turn, const QPoint& offset = {});
-// The layers to move for these selected ones: a folder stands for the layers inside it. Each counts once, and the empty ones too.
-// One locked refuses them all, and so does one of the selected hidden; a hidden layer inside a selected folder goes along.
+// The layers to move for these selected ones: a folder stands for the layers inside it, and is one of them itself when it has
+// a linked mask, which goes along. Each counts once, and the empty ones too. One locked refuses them all, and so does one of the
+// selected hidden; a hidden layer inside a selected folder goes along.
 EditResult<std::vector<LayerId>> layersToMove(const LayerStack& layers, const std::vector<LayerId>& selected);
-// Several whole layers moved together, each with its linked mask; a selection neither limits them nor moves.
+// Several whole layers moved together, each with its linked mask, a folder's too; a selection neither limits them nor moves.
 EditResult<> moveLayersExactly(DocumentState& s, const std::vector<LayerId>& selected, const QPoint& offset);
 
 }

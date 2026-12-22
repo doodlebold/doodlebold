@@ -148,6 +148,39 @@ TEST(TransformSession, HiddenInFolderMovesAlong) {
     EXPECT_EQ(contentOf(doc, hidden), QRect(10, 10, 20, 20).translated(kStep));
 }
 
+// A folder moved takes its own linked mask along, and that of a folder inside it, where its layers used to move out from under them.
+// Unlinked ones stay, as a layer's does.
+TEST(TransformSession, MovedFolderTakesItsMask) {
+    for (const bool linked : {true, false}) {
+        SCOPED_TRACE(linked ? "linked masks" : "unlinked masks");
+        Document doc(kCanvas, Qt::white);
+        redSquare(doc);
+        const LayerId red = doc.currentLayerId();
+        const LayerId inner = doc.addFolder().value();
+        ASSERT_TRUE(doc.moveLayer(red, inner, 0));
+        const LayerId outer = doc.addFolder().value();
+        ASSERT_TRUE(doc.moveLayer(inner, outer, 0));
+        const QRect shown(110, 70, 20, 20);
+        for (const LayerId folder : {inner, outer}) {
+            ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(shown), false)));
+            ASSERT_TRUE(doc.addLayerMask(folder));
+            LayerProps props = doc.layer(folder)->props;
+            props.maskLinked = linked;
+            if (props != doc.layer(folder)->props)
+                ASSERT_TRUE(doc.setLayerProps(folder, props));
+        }
+        doc.setMaskTarget(false);
+        auto s = TransformSession::beginMoveLayers(doc, {outer}, options()).value();
+        drag(*s, H::Inside, {120, 80}, QPointF(120, 80) + QPointF(kStep));
+        const QImage preview = s->image().copy();
+        ASSERT_TRUE(s->commit());
+        EXPECT_EQ(doc.projection(), preview) << "the preview was the result";
+        for (const LayerId folder : {inner, outer})
+            EXPECT_EQ(doc.layer(folder)->mask->bounds(true), linked ? shown.translated(kStep) : shown);
+        EXPECT_EQ(contentOf(doc, red), QRect(100, 60, 40, 40).translated(kStep));
+    }
+}
+
 TEST(TransformSession, StartsUntouched) {
     Document doc(kCanvas, Qt::white);
     redSquare(doc);

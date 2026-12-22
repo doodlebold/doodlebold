@@ -111,6 +111,15 @@ bool onMask(const DocumentState& s, LayerId id) {
     return s.maskTarget && id == s.current && n && n->mask;
 }
 
+QRect contentBox(const LayerNode& node) {
+    if (!node.isFolder())
+        return node.pixels.contentBounds(true);
+    QRect box;
+    for (const LayerNode& child : node.children)
+        box |= contentBox(child);
+    return box;
+}
+
 QRect transformBounds(const DocumentState& s, LayerId id) {
     const LayerNode* n = s.layers.find(id);
     if (n && onMask(s, id))
@@ -182,46 +191,49 @@ EditResult<> warpLayer(DocumentState& s, LayerId id, const transform::Warp& warp
 
 namespace {
 
-void collectLeaves(const LayerNode& node, std::vector<LayerId>& out) {
-    if (!node.isFolder()) {
-        if (std::ranges::find(out, node.props.id) == out.end())
-            out.push_back(node.props.id);
-        return;
-    }
+// The layers inside `node`, or itself, and the folders whose linked mask goes along with theirs.
+void collectMoved(const LayerNode& node, std::vector<LayerId>& out) {
+    if ((!node.isFolder() || (node.mask && node.props.maskLinked)) && std::ranges::find(out, node.props.id) == out.end())
+        out.push_back(node.props.id);
     for (const LayerNode& child : node.children)
-        collectLeaves(child, out);
+        collectMoved(child, out);
 }
 
 }
 
 EditResult<std::vector<LayerId>> layersToMove(const LayerStack& layers, const std::vector<LayerId>& selected) {
     using R = EditResult<std::vector<LayerId>>;
-    std::vector<LayerId> leaves;
+    std::vector<LayerId> moved;
     for (const LayerId id : selected) {
         const LayerNode* node = layers.find(id);
         if (!node)
             return R::failure(EditError::NoSuchLayer);
-        collectLeaves(*node, leaves);
+        collectMoved(*node, moved);
     }
-    for (const LayerId id : leaves)
-        if (layers.find(id)->props.locked)
+    // A folder's own lock doesn't hold its layers, in painting either.
+    for (const LayerId id : moved)
+        if (const LayerNode* node = layers.find(id); node->props.locked && !node->isFolder())
             return R::failure(EditError::LayerLocked);
     // The chosen ones alone: a hidden layer inside a folder that shows goes along with it.
     if (std::ranges::any_of(selected, [&](LayerId id) { return !layers.find(id)->props.visible; }))
         return R::failure(EditError::LayerHidden);
-    return leaves;
+    return moved;
 }
 
 EditResult<> moveLayersExactly(DocumentState& s, const std::vector<LayerId>& selected, const QPoint& offset) {
     if (offset.isNull())
         return Failure::failure(EditError::NoChange);
-    const auto leaves = layersToMove(s.layers, selected);
-    if (!leaves)
-        return Failure::failure(leaves.error());
+    const auto ids = layersToMove(s.layers, selected);
+    if (!ids)
+        return Failure::failure(ids.error());
+    std::vector<QRect> boxes;  // before any of them moves: a folder's is worked out from the layers inside it
+    for (const LayerId id : ids.value())
+        boxes.push_back(contentBox(*s.layers.find(id)));
     bool moved = false;
-    for (const LayerId id : leaves.value()) {
+    for (std::size_t i = 0; i < boxes.size(); ++i) {
+        const LayerId id = ids.value()[i];
         LayerNode* n = s.layers.find(id);
-        const QRect box = n->pixels.contentBounds(true);
+        const QRect box = boxes[i];
         if (box.isEmpty())
             continue;
         moved = true;
@@ -230,7 +242,8 @@ EditResult<> moveLayersExactly(DocumentState& s, const std::vector<LayerId>& sel
                 return done;
             continue;
         }
-        n->pixels = transform::moveExactly(n->pixels, box, transform::Turn::None, offset);
+        if (!n->isFolder())
+            n->pixels = transform::moveExactly(n->pixels, box, transform::Turn::None, offset);
         if (n->mask && n->props.maskLinked)
             n->mask = transform::carryMask(
                 *n->mask, box, [&](const SelectionMask& m) { return transform::moveExactly(m, box, transform::Turn::None, offset); },
