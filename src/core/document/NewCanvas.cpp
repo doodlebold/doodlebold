@@ -60,13 +60,6 @@ QString unitSuffix(SizeUnit unit) {
     return QStringLiteral("mm");
 }
 
-// "124 MB", "5.2 GB", "4 GB". Always with a dot, as every number in these dialogs.
-QString memoryAmount(std::int64_t bytes) {
-    const auto text = [bytes](int decimals) { return QLocale::c().formattedDataSize(bytes, decimals, QLocale::DataSizeTraditionalFormat); };
-    const QString whole = text(0);
-    return whole.endsWith(QLatin1String("GB")) ? text(1).replace(QLatin1String(".0 "), QLatin1String(" ")) : whole;
-}
-
 }
 
 QString sizeUnitLabel(SizeUnit unit) {
@@ -200,25 +193,15 @@ QString formatResolution(double value) {
     return trimmed(value, 1);
 }
 
+QString memoryAmount(std::int64_t bytes) {
+    const auto text = [bytes](int decimals) { return QLocale::c().formattedDataSize(bytes, decimals, QLocale::DataSizeTraditionalFormat); };
+    const QString whole = text(0);
+    return whole.endsWith(QLatin1String("GB")) ? text(1).replace(QLatin1String(".0 "), QLatin1String(" ")) : whole;
+}
+
 std::int64_t fullLayerBytes(const QSize& size) {
     const TiledImage layer(size);
     return std::int64_t{layer.tilesX()} * layer.tilesY() * std::int64_t(sizeof(Tile));
-}
-
-bool fullLayerPastMemory(std::int64_t layerBytes, std::int64_t allowedBytes) {
-    return allowedBytes > 0 && layerBytes > allowedBytes;
-}
-
-QString fullLayerMemoryText(std::int64_t layerBytes, std::int64_t allowedBytes) {
-    const auto tr = [](const char* s) { return QCoreApplication::translate("NewCanvasDialog", s); };
-    const QString layer = memoryAmount(layerBytes);
-    if (allowedBytes <= 0)
-        return tr("About %1 for each full layer.").arg(layer);
-    const QString text = fullLayerPastMemory(layerBytes, allowedBytes)
-                             ? tr("One full layer takes about %1, more than the %2 Doodlebold may use. You can raise it in "
-                                  "Options › Performance.")
-                             : tr("About %1 for each full layer. Doodlebold may use %2.");
-    return text.arg(layer, memoryAmount(allowedBytes));
 }
 
 QJsonObject newCanvasValuesToJson(const NewCanvasValues& v) {

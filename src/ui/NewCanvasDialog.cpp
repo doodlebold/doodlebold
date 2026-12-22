@@ -3,7 +3,6 @@
 #include "ui/NewCanvasDialog.h"
 
 #include "core/io/DocumentFormat.h"
-#include "core/paint/StrokeMemory.h"
 #include "ui/Components.h"
 #include "ui/Theme.h"
 
@@ -20,7 +19,6 @@
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
-#include <QStyle>
 #include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -92,27 +90,6 @@ QPixmap backgroundPreview(const CanvasBackground& background, QSize size, qreal 
     pixmap.setDevicePixelRatio(pixelRatio);
     return pixmap;
 }
-
-// The Memory line. It always takes the room its warning, the longest text, needs at the width it gets, and never asks for more width,
-// so the dialog keeps its size while a size is typed.
-class MemoryLabel : public QLabel {
-public:
-    explicit MemoryLabel(QWidget* parent) : QLabel(parent) {
-        setWordWrap(true);
-        setAlignment(Qt::AlignLeft | Qt::AlignTop);
-        QSizePolicy policy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        policy.setHeightForWidth(true);
-        setSizePolicy(policy);
-    }
-    int heightForWidth(int width) const override {
-        // A size whose amount is as wide as any ("1.9 GB"), past a limit just as wide.
-        constexpr QSize kWideAmount(16000, 16000);
-        const std::int64_t bytes = fullLayerBytes(kWideAmount);
-        const QRect warning = fontMetrics().boundingRect(QRect(0, 0, width, QWIDGETSIZE_MAX), int(alignment()) | Qt::TextWordWrap,
-                                                         fullLayerMemoryText(bytes, bytes - 1));
-        return std::max(QLabel::heightForWidth(width), warning.height());
-    }
-};
 
 }
 
@@ -413,13 +390,7 @@ NewCanvasDialog::NewCanvasDialog(const QString& fileName, const NewCanvasValues&
     grid->addWidget(rightLabel(tr("Preset :"), this), 1, 0);
     grid->addLayout(presetRow, 1, 1, 1, 2);
 
-    const int memoryRow = m_fields->build(grid, 2, this);
-    m_memory = new MemoryLabel(this);
-    m_memory->setObjectName(QStringLiteral("memoryLabel"));
-    grid->addWidget(rightLabel(tr("Memory :"), this), memoryRow, 0, Qt::AlignRight | Qt::AlignTop);
-    grid->addWidget(m_memory, memoryRow, 1, 1, 2);
-    connect(m_fields, &CanvasFieldsEditor::changed, this, &NewCanvasDialog::showMemory);
-    showMemory();
+    m_fields->build(grid, 2, this);
     fillPresetCombo(-1);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -489,14 +460,6 @@ void NewCanvasDialog::showCreating() {
     column->addWidget(bar);
     QApplication::setOverrideCursor(Qt::WaitCursor);
     repaint();
-}
-
-void NewCanvasDialog::showMemory() {
-    const std::int64_t layer = fullLayerBytes(m_fields->model().pixels()), allowed = stroke_memory::allowedBytes();
-    m_memory->setText(fullLayerMemoryText(layer, allowed));
-    m_memory->setProperty("role", fullLayerPastMemory(layer, allowed) ? "warning" : "hint");  // the style sheet's Warning or TextMuted
-    m_memory->style()->unpolish(m_memory);
-    m_memory->style()->polish(m_memory);
 }
 
 NewCanvasAnswer NewCanvasDialog::answer() const {

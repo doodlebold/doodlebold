@@ -233,8 +233,6 @@ QWidget#frameChip { background: @Base; border-radius: @radiusMd; }
 QToolButton[role="chip"] { border: none; padding: 0; background: transparent; }
 /* Text in the accent's text colour (a result's heading, a pen in range). */
 QLabel[role="accent"] { color: @TextAccent; }
-/* A hint that warns (a new canvas whose layers don't fit in memory). */
-QLabel[role="warning"] { color: @Warning; }
 /* A link-like action: accent text on nothing, underlined under the pointer. */
 QPushButton[role="link"], QDialog QPushButton[role="link"] { color: @TextAccent; background: transparent; min-height: 0;
     padding: @spaceHair @space1; }

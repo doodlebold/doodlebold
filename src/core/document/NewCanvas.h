@@ -90,10 +90,8 @@ QString formatResolution(double value);  // one decimal, trailing zero dropped: 
 // The memory a layer takes on a canvas of `size` once it is painted all over: that of every tile, the ones the canvas's edge cuts
 // included.
 std::int64_t fullLayerBytes(const QSize& size);
-// Whether such a layer takes more than Doodlebold may use (stroke_memory::allowedBytes). Never when that is 0, not known.
-bool fullLayerPastMemory(std::int64_t layerBytes, std::int64_t allowedBytes);
-// What the New Canvas dialog says of the two, in whole MB, or in GB with one decimal, of 1024 as in Options › Performance.
-QString fullLayerMemoryText(std::int64_t layerBytes, std::int64_t allowedBytes);
+// An amount of memory as the dialogs write it: "124 MB", "5.2 GB", "4 GB", of 1024 as in Options › Performance, always with a dot.
+QString memoryAmount(std::int64_t bytes);
 
 class NewCanvasModel {
 public:

@@ -3,7 +3,6 @@
 #include "core/selection/SelectionOps.h"
 #include "core/io/FileIo.h"
 #include "core/io/FormatRegistry.h"
-#include "core/paint/StrokeMemory.h"
 #include "core/tools/ToolBoxStore.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
@@ -217,8 +216,8 @@ TEST(NewCanvasDialogTest, HasTheExpectedFieldsLabelsAndLists) {
     QStringList labels;
     for (const QLabel* l : dlg.findChildren<QLabel*>())
         labels << l->text();
-    for (const char* wanted : {"File Name :", "Preset :", "Width :", "Height :", "Printing Resolution :", "Background :", "Pixels :",
-                               "Printing Metrics :", "Memory :"})
+    for (const char* wanted :
+         {"File Name :", "Preset :", "Width :", "Height :", "Printing Resolution :", "Background :", "Pixels :", "Printing Metrics :"})
         EXPECT_TRUE(labels.contains(QString::fromLatin1(wanted))) << wanted;
 
     EXPECT_EQ(dlg.presetCombo()->currentText(), QStringLiteral("----"));
@@ -460,43 +459,6 @@ TEST(NewCanvasDialogTest, SizeIsLimitedToWhatDoodleboldOpens) {
     EXPECT_TRUE(dlg.fields()->limitLabel()->isHidden());
     type(dlg.fields()->heightEdit(), QStringLiteral("abc"));
     EXPECT_GE(dlg.answer().values.pixels.height(), 1);
-}
-
-// The Memory line follows the size as it is typed, warns past the limit in force, and never stops OK or changes the dialog's size.
-TEST(NewCanvasDialogTest, MemoryLineFollowsTheSize) {
-    test::applyTheme();
-    struct MemorySetTo {
-        explicit MemorySetTo(std::int64_t bytes) { stroke_memory::setPolicy({bytes, true}); }
-        ~MemorySetTo() { stroke_memory::setPolicy({}); }
-    } const memory(std::int64_t{1} << 30);
-    NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
-    dlg.show();
-    QCoreApplication::processEvents();
-    const QSize size = dlg.size();
-    const auto colour = [&] { return dlg.memoryLabel()->palette().color(QPalette::WindowText); };
-    type(dlg.fields()->widthEdit(), QStringLiteral("4000"));
-    type(dlg.fields()->heightEdit(), QStringLiteral("4000"));
-    EXPECT_EQ(dlg.memoryLabel()->text(), QStringLiteral("About 124 MB for each full layer. Doodlebold may use 1 GB."));
-    EXPECT_EQ(colour(), Theme::color(Theme::Token::TextMuted));
-    QCoreApplication::processEvents();
-    EXPECT_EQ(dlg.size(), size);
-    EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("new_canvas_memory")));
-
-    type(dlg.fields()->widthEdit(), QStringLiteral("16000"));
-    type(dlg.fields()->heightEdit(), QStringLiteral("16000"));
-    EXPECT_EQ(dlg.memoryLabel()->text(), QStringLiteral("One full layer takes about 1.9 GB, more than the 1 GB Doodlebold may use. You can "
-                                                        "raise it in Options › Performance."));
-    EXPECT_EQ(colour(), Theme::color(Theme::Token::Warning));
-    QCoreApplication::processEvents();
-    EXPECT_EQ(dlg.size(), size) << "the warning's room was kept: " << dlg.width() << " × " << dlg.height();
-    EXPECT_LE(dlg.memoryLabel()->heightForWidth(dlg.memoryLabel()->width()), dlg.memoryLabel()->height()) << "and holds all of it";
-    EXPECT_TRUE(dlg.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->isEnabled());
-    EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("new_canvas_memory_past")));
-
-    choose(dlg.presetCombo(), 1);
-    EXPECT_EQ(dlg.memoryLabel()->text(), QStringLiteral("About 2 MB for each full layer. Doodlebold may use 1 GB.")) << "a preset's too";
-    EXPECT_EQ(colour(), Theme::color(Theme::Token::TextMuted));
-    EXPECT_EQ(PresetEditDialog(CanvasPreset{}).findChild<QLabel*>(QStringLiteral("memoryLabel")), nullptr) << "a preset makes no canvas";
 }
 
 TEST(PresetDialogs, RegisterNeedsAName) {
