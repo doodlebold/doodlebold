@@ -113,8 +113,6 @@ private:
     QList<QToolButton*> m_oneLayerButtons;  // off while several layers are selected
     QList<QToolButton*> m_dropButtons;  // take layers dragged from the list
     bool m_rowsDragged = false;  // showDrag
-    QLabel* m_dragRow = nullptr;  // the row dragged, outside the list
-    QLabel* m_dragCount = nullptr;  // "3 layers", for several
     QMenu* m_rowMenu = nullptr;
     QList<QAction*> m_rowCommands;  // setRowCommands
     QList<QAction*> m_textRowCommands;

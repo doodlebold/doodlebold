@@ -15,7 +15,9 @@
 #include <QCheckBox>
 #include <QContextMenuEvent>
 #include <QComboBox>
+#include <QCursor>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QHoverEvent>
@@ -58,6 +60,7 @@ using Theme::Token;
 // A layer row's geometry (component metrics where not a token): its height, room for a 40 px thumbnail.
 constexpr Theme::Px kRowHeight{44};  // component metric, described above
 constexpr Theme::Px kMargin = Theme::kSpace1;
+constexpr double kFillInset = 1.0;  // px: a chosen row's fill, and a drop folder's outline, inside the row, so two rows' fills stand apart
 // The column the visibility and lock check boxes stand in, one above the other: as wide as the eye that stood there before them, so
 // the thumbnails and names stay where they were.
 constexpr Theme::Px kCheckColumn = Theme::kIconMd;
@@ -224,6 +227,8 @@ public:
     };
     const BoxHover& hover() const { return m_hover; }
     void setHover(const BoxHover& hover) { m_hover = hover; }
+    // Rows dragged: nothing is drawn as hovered, so only the drop's own marks show where they would land.
+    void setRowsDragged(bool dragged) { m_rowsDragged = dragged; }
 
     void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         const bool folder = index.data(LayerTreeModel::IsFolderRole).toBool();
@@ -237,12 +242,12 @@ public:
         const RowRects r = rowRectsFor(option.rect, index, listWidthOf(option));
 
         p->save();
-        if (enabled && (chosen || (option.state & QStyle::State_MouseOver))) {
+        if (enabled && (chosen || (!m_rowsDragged && (option.state & QStyle::State_MouseOver)))) {
             const double radius = Theme::metric(Theme::Metric::Radius);
             p->setRenderHint(QPainter::Antialiasing);
             p->setPen(Qt::NoPen);
             p->setBrush(Theme::color(highlighted ? Token::Selected : Token::Hover));
-            p->drawRoundedRect(QRectF(box).adjusted(1, 1, -1, -1), radius, radius);
+            p->drawRoundedRect(QRectF(box).adjusted(kFillInset, kFillInset, -kFillInset, -kFillInset), radius, radius);
             p->setRenderHint(QPainter::Antialiasing, false);
         }
 
@@ -250,7 +255,7 @@ public:
             p->fillRect(box.left() + 1, box.top() + 1, kClipBarWidth, box.height() - 2, QColor::fromRgba(Theme::kClipBar));
 
         const bool boxesAct = enabled && !m_keysHeld;
-        const RowBox hovered = boxesAct && m_hover.row == index ? m_hover.box : RowBox::None;
+        const RowBox hovered = boxesAct && !m_rowsDragged && m_hover.row == index ? m_hover.box : RowBox::None;
         drawCheckBox(p, option, r.visibleBox, hovered == RowBox::Visible, boxesAct);
         drawCheckBox(p, option, r.lockBox, hovered == RowBox::Lock, boxesAct);
         if (!boxesAct)
@@ -446,6 +451,7 @@ private:
     QIcon m_visible, m_lock, m_folder, m_folderOpen, m_maskOn, m_maskLink;
     bool m_dimmed = false;  // LayerPanel::setCurrentDimmed: the chosen rows drawn with the hover fill
     bool m_keysHeld = false;  // setKeysHeld
+    bool m_rowsDragged = false;  // setRowsDragged
     BoxHover m_hover;
 };
 
@@ -455,14 +461,32 @@ private:
 constexpr double kDropEdgeShare = 5.5;
 constexpr Theme::Px kDropEdgeLeast{2};  // px (component metric)
 constexpr Theme::Px kDropEdgeMost{12};  // px (component metric)
-// While rows are dragged, a picture of them follows the pointer, and the list scrolls when the pointer is within its autoScrollMargin of
-// the top or bottom edge, as Qt's drag did (feedback: "Add both back"). The picture is drawn at this opacity so the rows and the
-// drop line under it show through while its own name still reads: chosen by eye on the test's screenshot; no other value was compared.
-constexpr qreal kDragPictureOpacity = 0.7;
-// How often the list scrolls a step while the pointer is held at its edge: Qt's own item views' intervals, a row a step when the list
+// While rows are dragged they stay where they are, drawn at this opacity: the approved mock's half strength. No picture of them follows
+// the pointer; the cursor says what is dragged (dragCursor), the drop bar where it goes.
+constexpr float kDraggedRowOpacity = 0.5F;
+// The drop bar, a kBorderStrong line with a ring at its left end, as in the approved mock.
+constexpr Theme::Px kDropRing = Theme::kSpace2;  // the ring's width
+constexpr Theme::Px kDropRingInset{3};  // component metric: the ring's left edge from the left of the rows of the level it stands for
+constexpr Theme::Px kDropBarRightInset = Theme::kSpace1;  // the line's end from those rows' right
+// A folder's row that takes the drop is filled with the bar's colour at this opacity, inside its outline: the approved mock's.
+constexpr float kDropFillOpacity = 0.15F;
+// The drag's cursor, px: it stands in for the system's cursor, so it doesn't follow the UI size.
+constexpr int kDragCursorSize = 28;  // the approved mock's; ui-tokens: allow, a cursor beside the system's own, not the UI size's
+constexpr int kDragCursorPoint = 1;  // the arrow's point, across and down: 1.75 in the picture, and a hot spot is a whole pixel
+// The list scrolls when the pointer is within its autoScrollMargin of the top or bottom edge, as Qt's drag did (feedback: "Add both
+// back"). How often it scrolls a step while the pointer is held at its edge: Qt's own item views' intervals, a row a step when the list
 // scrolls by rows and a pixel step when it scrolls by pixels, so it scrolls as fast as the mouse's drag did.
 constexpr int kAutoScrollByRowMs = 150;
 constexpr int kAutoScrollByPixelMs = 50;
+
+// An arrow with a file at its lower right, drawn for a screen of this scale. Qt on Wayland takes only whole scales for a cursor's picture
+// (at 1.5 it showed one drawn for 1.5 half as large again), so there it is drawn for the next whole one and the desktop makes it smaller.
+QCursor dragCursor(double scale) {
+    const bool wholeScales = QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
+    const QIcon picture(QStringLiteral(":/icons/cursor-layer-drag.svg"));
+    const QPixmap drawn = picture.pixmap(QSize(kDragCursorSize, kDragCursorSize), wholeScales ? std::ceil(scale) : scale);
+    return QCursor(drawn, kDragCursorPoint, kDragCursorPoint);
+}
 
 // The layer list moves its rows itself, with the mouse and with the pen alike, rather than through Qt's drag and drop (QDrag): that
 // goes through the window system, and on Wayland a pen, which speaks the tablet protocol rather than the pointer's, can't start one
@@ -489,16 +513,29 @@ public:
     const QWidget* dropButtons = nullptr;
 
     bool moving() const { return m_move != nullptr; }
-    // Of the drag under way: how many rows, their picture, and where the pointer is, in the viewport.
-    std::size_t movedCount() const { return m_move->ids.size(); }
-    const QPixmap& movePicture() const { return m_move->picture; }
-    QPoint movePointer() const { return m_move->pointer; }
+    QPoint movePointer() const { return m_move->pointer; }  // of the drag under way, in the viewport
     // As Qt's drag did on Escape: the rows stay where they were.
     void cancelMove() {
         endMove();
         m_pressTaken = true;  // still pressed: its next moves would drag them again
     }
-    bool movedOutside() const { return m_move && !viewport()->rect().contains(m_move->pointer); }
+    // True when `event`, wherever in the program it goes, shows that the drag under way was let go without the list being told, as when a
+    // message opened over it: a new press, or a move with nothing pressed. The pen's drag goes by the pen's events alone, since some
+    // desktops (COSMIC) move the mouse with the pen, its button up.
+    bool letGoUnseen(const QEvent& event) const {
+        if (!m_move)
+            return false;
+        switch (event.type()) {
+        case QEvent::MouseButtonPress: return !m_move->byPen && static_cast<const QMouseEvent&>(event).button() == Qt::LeftButton;
+        case QEvent::MouseMove: return !m_move->byPen && !(static_cast<const QMouseEvent&>(event).buttons() & Qt::LeftButton);
+        case QEvent::TabletPress: return m_move->byPen;
+        case QEvent::TabletMove: {
+            const auto& pen = static_cast<const QTabletEvent&>(event);
+            return m_move->byPen && pen.buttons() == Qt::NoButton && pen.pressure() <= 0.0;
+        }
+        default: return false;
+        }
+    }
 
     // Choosing or revealing a row keeps the list where it was scrolled sideways: Qt's own scrollTo returns it to the left whenever the
     // column is wider than the list.
@@ -534,7 +571,7 @@ protected:
     }
 
     // The mouse: Qt's item view decides when a press has become a drag, past the drag distance on a selected row, as before.
-    void startDrag(Qt::DropActions) override { beginMove(m_mousePressed); }
+    void startDrag(Qt::DropActions) override { beginMove(false); }
 
     void mouseMoveEvent(QMouseEvent* event) override {
         if (m_move) {
@@ -601,18 +638,24 @@ protected:
 
     void paintEvent(QPaintEvent* event) override {
         QTreeView::paintEvent(event);
-        if (!m_move)
+        if (!m_move || !m_move->drop.allowed)
             return;
         QPainter painter(viewport());
-        if (m_move->drop.allowed) {
-            QStyleOption option;
-            option.initFrom(this);
-            option.rect = m_move->drop.indicator;
-            style()->drawPrimitive(QStyle::PE_IndicatorItemViewItemDrop, &option, &painter, this);
-        }
-        if (m_move->tracked && !movedOutside()) {
-            painter.setOpacity(kDragPictureOpacity);
-            painter.drawPixmap(m_move->pointer - m_move->grip, m_move->picture);
+        if (m_move->drop.ontoFolder())
+            paintDropFolder(painter, false);
+        else
+            paintDropBar(painter);
+    }
+
+    void drawRow(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        if (m_move && m_move->drop.allowed && m_move->drop.ontoFolder() && m_move->drop.parent == index)
+            paintDropFolder(*p, true);  // under the row's own marks
+        QTreeView::drawRow(p, option, index);
+        // The card's colour over the whole row, so its fill doesn't show through its thumbnail, as each part drawn fainter would have it.
+        if (m_move && std::ranges::find(m_move->ids, LayerId(index.data(LayerTreeModel::LayerIdRole).toUInt())) != m_move->ids.end()) {
+            QColor card = Theme::color(Token::Surface);
+            card.setAlphaF(1.0F - kDraggedRowOpacity);
+            p->fillRect(boxOf(index), card);
         }
     }
 
@@ -627,7 +670,6 @@ protected:
             event->accept();
             return;
         }
-        m_mousePressed = event->position().toPoint();
         m_pressKeys = event->modifiers();
         m_penMoved = false;
         m_pressTaken = toggleAt(event);
@@ -663,17 +705,58 @@ private:
         QModelIndex parent;
         QRect indicator;  // in the viewport: a line between rows or under the last, or the folder's row
         bool allowed = false;
+
+        bool ontoFolder() const { return row < 0 && parent.isValid(); }  // without a parent, below all the rows
     };
     struct Move {
         std::unique_ptr<QMimeData> layers;
         std::vector<LayerId> ids;  // the same layers
         Drop drop;
-        QPixmap picture;  // the dragged rows as the list shows them, each at its place among them
-        QPoint grip;  // where in the picture the drag took hold of it
         QPoint pointer;  // in the viewport
-        bool tracked = false;  // the pointer has moved since the drag began
+        bool byPen = false;
     };
 
+    // The folder's row the layers would go into: its fill, or its outline, along the edge of the row's own fill (LayerItemDelegate).
+    // Closed at the list's edges where the row goes on past them.
+    void paintDropFolder(QPainter& p, bool fill) const {
+        const double inset = fill ? kFillInset : kFillInset + Theme::kBorderStrong / 2.0;  // a line's middle is half its width inside
+        const double radius = Theme::metric(Theme::Metric::Radius) - (inset - kFillInset);
+        const QRectF row = QRectF(m_move->drop.indicator & viewport()->rect()).adjusted(inset, inset, -inset, -inset);
+        QColor colour = Theme::color(Token::FocusRing);
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing);
+        if (fill) {
+            colour.setAlphaF(kDropFillOpacity);
+            p.setPen(Qt::NoPen);
+            p.setBrush(colour);
+        } else {
+            p.setPen(QPen(colour, Theme::kBorderStrong));
+            p.setBrush(Qt::NoBrush);
+        }
+        p.drawRoundedRect(row, radius, radius);
+        p.restore();
+    }
+
+    // Moved in from the list's edges where it would be cut off: above the first row, below the last one shown, and scrolled sideways.
+    void paintDropBar(QPainter& p) const {
+        const QRect& where = m_move->drop.indicator;
+        const QRect view = viewport()->rect();
+        const int room = kDropRing / 2 + 1;  // from the line's middle, and a pixel for the ring's smoothed edge
+        const int middle = std::clamp(where.top(), view.top() + room, std::max(view.top() + room, view.bottom() + 1 - room));
+        const int left = std::max(where.left() + kDropRingInset, view.left());
+        const int right = std::min(where.right(), view.right()) - kDropBarRightInset;
+        const QRect line(left + kDropRing / 2, middle - Theme::kBorderStrong / 2, right - left - kDropRing / 2 + 1, Theme::kBorderStrong);
+        const QColor colour = Theme::color(Token::FocusRing);
+        p.fillRect(line, colour);
+
+        const double half = (kDropRing - Theme::kBorderStrong) / 2.0;  // to the middle of the ring's own line
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(colour, Theme::kBorderStrong));
+        p.setBrush(Theme::color(Token::Surface));  // the card's: the ring is open, the line ending at it
+        p.drawEllipse(QPointF(left + kDropRing / 2.0, line.top() + line.height() / 2.0), half, half);
+    }
+
+    LayerItemDelegate* layerDelegate() const { return static_cast<LayerItemDelegate*>(itemDelegate()); }
     QRect boxOf(const QModelIndex& index) const { return rowBox(visualRect(index), index, viewport()->width()); }
     RowRects rectsOf(const QModelIndex& index) const { return rowRectsFor(visualRect(index), index, viewport()->width()); }
 
@@ -765,7 +848,7 @@ private:
         return drop;
     }
 
-    void beginMove(const QPoint& pressed) {
+    void beginMove(bool byPen) {
         QModelIndexList rows;
         for (const QModelIndex& index : selectedIndexes())
             if (model()->flags(index) & Qt::ItemIsDragEnabled)
@@ -779,34 +862,17 @@ private:
         m_move->layers = std::move(layers);
         for (const QModelIndex& row : rows)
             m_move->ids.emplace_back(row.data(LayerTreeModel::LayerIdRole).toUInt());
-        pictureOf(rows, pressed);
-    }
-
-    // The rows shown in the viewport, grabbed as drawn from where each row's own box starts, in one picture as tall as from the first to
-    // the last of them.
-    void pictureOf(const QModelIndexList& rows, const QPoint& pressed) {
-        const auto shownBox = [this](const QModelIndex& row) { return boxOf(row) & viewport()->rect(); };
-        QRect around;
-        for (const QModelIndex& row : rows)
-            around |= shownBox(row);
-        if (around.isEmpty())
-            return;
-        const qreal ratio = viewport()->devicePixelRatioF();
-        QPixmap picture(around.size() * ratio);
-        picture.setDevicePixelRatio(ratio);
-        picture.fill(Qt::transparent);
-        QPainter painter(&picture);
-        for (const QModelIndex& row : rows)
-            if (const QRect r = shownBox(row); !r.isEmpty())
-                painter.drawPixmap(r.topLeft() - around.topLeft(), viewport()->grab(r));
-        painter.end();
-        m_move->picture = picture;
-        m_move->grip = pressed - around.topLeft();
+        m_move->byPen = byPen;
+        layerDelegate()->setRowsDragged(true);
+        // The list keeps the pointer until it is let go, so its cursor shows over the buttons too.
+        viewport()->setCursor(dragCursor(viewport()->devicePixelRatioF()));
+        viewport()->update();
+        if (moveChanged)
+            moveChanged();
     }
 
     void trackMove(const QPoint& pos) {
         m_move->pointer = pos;
-        m_move->tracked = true;
         m_move->drop = dropAt(pos);
         const bool atEdge = !overDropButtons(pos) && (pos.y() < autoScrollMargin() || pos.y() >= viewport()->height() - autoScrollMargin());
         if (atEdge && !m_autoScroll.isActive())
@@ -847,7 +913,9 @@ private:
     void endMove() {
         m_autoScroll.stop();
         m_move.reset();
+        layerDelegate()->setRowsDragged(false);
         setState(NoState);
+        viewport()->unsetCursor();
         viewport()->update();
         if (moveChanged)
             moveChanged();
@@ -879,7 +947,7 @@ private:
             (model()->flags(m_penRow) & Qt::ItemIsDragEnabled)) {
             if (!selectionModel()->isSelected(m_penRow))  // the mouse's press selects it; a pen's press without one, here
                 selectionModel()->setCurrentIndex(m_penRow, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-            beginMove(m_penPressed);
+            beginMove(true);
         }
         if (!m_move)
             return false;
@@ -890,7 +958,6 @@ private:
 
     std::unique_ptr<Move> m_move;  // a drag of rows under way
     QTimer m_autoScroll;  // runs while the pointer is held at the list's top or bottom edge during a drag
-    QPoint m_mousePressed;
     bool m_penDown = false;
     QPoint m_penPressed;
     QPersistentModelIndex m_penRow;
@@ -929,7 +996,7 @@ private:
     // Qt repaints a row when the pointer comes onto it or leaves it, not as it moves within it: the rows whose hovered check box
     // changed are repainted here.
     void trackHover(const QPoint& pos) {
-        auto* delegate = static_cast<LayerItemDelegate*>(itemDelegate());
+        LayerItemDelegate* delegate = layerDelegate();
         const QModelIndex index = indexAt(pos);
         const RowBox box = index.isValid() ? boxAt(rectsOf(index), pos) : RowBox::None;
         const QModelIndex row = box == RowBox::None ? QModelIndex() : index;
@@ -991,17 +1058,6 @@ void setDropLook(QToolButton* button, const QString& look) {
     button->setProperty(kDropLook, look);
     button->style()->unpolish(button);
     button->style()->polish(button);
-}
-
-// The dragged row's picture as the list draws it under the pointer.
-QPixmap dragPicture(const QPixmap& row) {
-    QPixmap out(row.size());
-    out.setDevicePixelRatio(row.devicePixelRatio());
-    out.fill(Qt::transparent);
-    QPainter painter(&out);
-    painter.setOpacity(kDragPictureOpacity);
-    painter.drawPixmap(0, 0, row);
-    return out;
 }
 
 }
@@ -1141,17 +1197,6 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     layout->addWidget(m_buttons);
     layout->addWidget(m_view, 1);
 
-    // Over the panel, not in its layout: the rows dragged outside the list (showDrag).
-    m_dragRow = new QLabel(this);
-    m_dragRow->setObjectName(QStringLiteral("layerDragRow"));
-    m_dragCount = new QLabel(this);
-    m_dragCount->setObjectName(QStringLiteral("layerDragCount"));
-    m_dragCount->setFont(Theme::font(Theme::TextRole::Label));
-    for (QLabel* picture : {m_dragRow, m_dragCount}) {
-        picture->setAttribute(Qt::WA_TransparentForMouseEvents);
-        picture->hide();
-    }
-
     // Controls → document. Syncing from the document blocks these signals, so it never creates an undo step.
     connect(m_modeCombo, &QComboBox::currentIndexChanged, this, [this] {
         const QVariant mode = m_modeCombo->currentData();
@@ -1277,37 +1322,19 @@ QToolButton* LayerPanel::dropButtonAt(const QPoint& pos) const {
     return nullptr;
 }
 
-// Rows dragged: the buttons that take them stand out, the one under the pointer most, and the others are greyed (syncControls). Outside
-// the list a picture of the rows follows the pointer over the panel. It ends at the panel's edge: over the canvas it would have the
-// canvas painted again at every move.
+// Rows dragged: the buttons that take them stand out, the one under the pointer most, and the others are greyed (syncControls).
 void LayerPanel::showDrag() {
     const bool moving = m_view->moving();
     if (std::exchange(m_rowsDragged, moving) != moving) {
         if (moving) {
             // Installed again, the filter comes before those put on since, such as the open Composites popup's, which takes Escape.
             qApp->installEventFilter(this);
-            m_dragRow->setPixmap(dragPicture(m_view->movePicture()));
-            m_dragCount->setText(tr("%1 layers").arg(m_view->movedCount()));
         }
         syncControls();
     }
-    const bool outside = m_view->movedOutside();
-    const QToolButton* under = outside ? dropButtonAt(m_view->movePointer()) : nullptr;
+    const QToolButton* under = moving ? dropButtonAt(m_view->movePointer()) : nullptr;
     for (QToolButton* button : std::as_const(m_dropButtons))
         setDropLook(button, !moving ? QString() : button == under ? kUnderPointer : kTakesDrop);
-
-    const QPoint at = outside ? m_view->viewport()->mapTo(this, m_view->movePointer()) : QPoint();
-    const bool shown = outside && rect().contains(at);
-    QLabel* picture = moving && m_view->movedCount() > 1 ? m_dragCount : m_dragRow;
-    m_dragRow->setVisible(shown && picture == m_dragRow);
-    m_dragCount->setVisible(shown && picture == m_dragCount);
-    if (!shown)
-        return;
-    // A button's height below the pointer, so it never covers the button the pointer is on, and whole within the panel's width.
-    picture->resize(picture->sizeHint());
-    const int left = std::clamp(at.x() + Theme::kSpace2, 0, std::max(0, width() - picture->width()));
-    picture->move(left, at.y() + Theme::compact::kControlMd);
-    picture->raise();
 }
 
 void LayerPanel::dropOutside(const std::vector<LayerId>& layers, const QPoint& pos) {
@@ -1335,6 +1362,8 @@ void LayerPanel::setFramesSelected(bool several) {
 void LayerPanel::setDocument(Document* doc) {
     if (doc && doc == m_doc.data())
         return;
+    if (m_view->moving())
+        m_view->cancelMove();  // the rows dragged are the other canvas's
     if (m_doc)
         m_doc->disconnect(this);
     m_doc = doc;
@@ -1412,6 +1441,10 @@ bool LayerPanel::eventFilter(QObject* watched, QEvent* event) {
             m_view->cancelMove();
         return true;
     }
+    // Greyed or hidden, the list isn't told when its rows are let go.
+    const bool listGone = watched == m_view && (event->type() == QEvent::Hide || event->type() == QEvent::EnabledChange);
+    if (m_view->moving() && (listGone || m_view->letGoUnseen(*event)))
+        m_view->cancelMove();
     switch (event->type()) {
     case QEvent::KeyPress:
     case QEvent::KeyRelease: {
