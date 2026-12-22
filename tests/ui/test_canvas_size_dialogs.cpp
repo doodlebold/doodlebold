@@ -283,7 +283,8 @@ TEST_F(CanvasSizeDialogs, ImageSizeTakesPercent) {
 
 TEST_F(CanvasSizeDialogs, ImageSizeSetsTheResolution) {
     ImageSizeDialog dialog(QSize(2000, 1500), canvasPicture(painting(QSize(2000, 1500)), white()), 350.0);
-    EXPECT_EQ(dialog.findChild<QLabel*>(QStringLiteral("currentSizeLabel"))->text(), QStringLiteral("2000 × 1500 pixels, 350 pixels/inch"));
+    EXPECT_EQ(dialog.findChild<QLabel*>(QStringLiteral("currentSizeLabel"))->text(),
+              QStringLiteral("Current Size: 2000 × 1500 pixels, 350 pixels/inch"));
     EXPECT_EQ(dialog.resolutionEdit()->text(), QStringLiteral("350"));
     EXPECT_TRUE(dialog.resampleCheck()->isChecked());
     EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("2000 × 1500 pixels, prints at 14.5 × 10.9 cm"));
@@ -479,7 +480,7 @@ TEST_F(CanvasSizeDialogs, PreviewsShowBothSizes) {
     canvas.anchorButton(3)->click();
     open(canvas);
     EXPECT_EQ(canvas.preview()->height(), test::px(160));
-    EXPECT_EQ(onScreen(canvas.preview()).right(), onScreen(canvas.unitCombo()).right()) << "as wide as the fields";
+    EXPECT_EQ(onScreen(canvas.preview()).right(), onScreen(canvas.linkButton()).right()) << "as wide as the rows";
     EXPECT_LT(canvas.preview()->y(), canvas.findChild<QLabel*>(QStringLiteral("currentSizeLabel"))->y());
     const QRect box = canvas.preview()->geometry();
     const auto canvasAt = [&](const char* w, const char* h, const char* name) {
@@ -528,19 +529,59 @@ TEST_F(CanvasSizeDialogs, PreviewsShowBothSizes) {
     EXPECT_NE(at(half, 0.4, 0.5), Theme::color(Theme::Token::Window));
 }
 
-// Tab goes down the dialog, which opens on the width.
+// Tab goes down the rows as they are shown, from the width, where the dialog opens.
+void expectTabsDown(QDialog& dialog, const QList<QWidget*>& rows) {
+    open(dialog);
+    const QWidget* at = dialog.focusWidget();
+    ASSERT_EQ(at, rows.first());
+    for (QWidget* next : rows.sliced(1)) {
+        do
+            at = at->nextInFocusChain();
+        while (!(at->focusPolicy() & Qt::TabFocus) || !at->isVisible());
+        EXPECT_EQ(at, next) << at->objectName().toStdString() << " before " << next->objectName().toStdString();
+        at = next;
+    }
+}
+
 TEST_F(CanvasSizeDialogs, ImageSizeTabsDownItsRows) {
     ImageSizeDialog dialog(QSize(200, 150));
-    EXPECT_EQ(dialog.focusWidget(), dialog.widthEdit());
-    const auto tab = [](QWidget* from) {
-        QWidget* w = from->nextInFocusChain();
-        while (!(w->focusPolicy() & Qt::TabFocus))
-            w = w->nextInFocusChain();
-        return w;
+    EXPECT_EQ(dialog.widthEdit()->selectedText(), dialog.widthEdit()->text());
+    expectTabsDown(dialog, {dialog.widthEdit(), dialog.heightEdit(), dialog.linkButton(), dialog.unitCombo(), dialog.resolutionEdit(),
+                            dialog.resampleCheck(), dialog.filterCombo(), dialog.okButton()});
+}
+
+TEST_F(CanvasSizeDialogs, CanvasSizeTabsDownItsRows) {
+    CanvasSizeDialog dialog(QSize(200, 150));
+    QList<QWidget*> rows{dialog.widthEdit(), dialog.heightEdit(), dialog.linkButton(), dialog.unitCombo()};
+    for (int cell = 0; cell < 9; ++cell)
+        rows.append(dialog.anchorButton(cell));
+    rows.append(dialog.okButton());
+    expectTabsDown(dialog, rows);
+}
+
+// The rows of each, from the top, and the edges Canvas Size's share.
+TEST_F(CanvasSizeDialogs, RowsStandInOrder) {
+    const auto expectDown = [](const QWidget& dialog, const QList<const QWidget*>& rows) {
+        for (qsizetype i = 1; i < rows.size(); ++i)
+            EXPECT_GT(onScreen(rows[i]).top(), onScreen(rows[i - 1]).bottom()) << dialog.windowTitle().toStdString() << ", row " << i;
     };
-    EXPECT_EQ(tab(dialog.resolutionEdit()), dialog.resampleCheck());
-    EXPECT_EQ(tab(dialog.resampleCheck()), dialog.widthEdit());
-    EXPECT_EQ(tab(dialog.widthEdit()), dialog.heightEdit());
+    CanvasSizeDialog canvas(QSize(2000, 1500));
+    open(canvas);
+    const auto* current = canvas.findChild<QLabel*>(QStringLiteral("currentSizeLabel"));
+    expectDown(canvas, {canvas.preview(), current, canvas.pixelsLabel(), canvas.widthEdit(), canvas.heightEdit(), canvas.unitCombo(),
+                        canvas.anchorButton(0), canvas.okButton()});
+    const QRect width = onScreen(canvas.widthEdit()), height = onScreen(canvas.heightEdit()), link = onScreen(canvas.linkButton());
+    for (const QWidget* w : std::initializer_list<QWidget*>{canvas.heightEdit(), canvas.unitCombo()}) {
+        EXPECT_EQ(onScreen(w).left(), width.left());
+        EXPECT_EQ(onScreen(w).right(), width.right());
+    }
+    EXPECT_EQ(link.right(), onScreen(canvas.preview()).right());
+    EXPECT_NEAR(link.center().y(), width.united(height).center().y(), 1);
+
+    ImageSizeDialog image(QSize(2000, 1500), {}, 350.0);
+    open(image);
+    expectDown(image, {image.findChild<QLabel*>(QStringLiteral("currentSizeLabel")), image.preview(), image.widthEdit(), image.heightEdit(),
+                       image.pixelsLabel(), image.resolutionEdit(), image.resampleCheck(), image.filterCombo(), image.okButton()});
 }
 
 // Fonts draw here, unlike in the unit tests: a text layer moves with the picture and keeps its text.

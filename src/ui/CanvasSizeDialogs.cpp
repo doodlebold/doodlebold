@@ -77,15 +77,6 @@ QString printText(const QSizeF& size, double ppi) {
         .arg(digits(size.width()), digits(size.height()), cm(size.width()), cm(size.height()));
 }
 
-// Adds the row both dialogs open with as the grid's first; the next free row.
-int addCurrentSize(QGridLayout* grid, const QString& text, QWidget* dialog) {
-    auto* currentSize = new QLabel(text, dialog);
-    currentSize->setObjectName(QStringLiteral("currentSizeLabel"));
-    grid->addWidget(rightLabel(QCoreApplication::translate("CanvasSizeDialogs", "Current Size :"), dialog), 0, 0);
-    grid->addWidget(currentSize, 0, 1, 1, 2);
-    return 1;
-}
-
 // The link between width and height, as the New Canvas dialog has it.
 QToolButton* makeLinkButton(QWidget* parent, bool on) {
     auto* link = new QToolButton(parent);
@@ -359,20 +350,28 @@ SizeFields::SizeFields(const QSize& current, bool linked, const QString& longest
     });
 }
 
-int SizeFields::build(QGridLayout* grid, int row) {
-    auto* sizeRow = new QHBoxLayout;
-    sizeRow->setContentsMargins(0, 0, 0, 0);
-    sizeRow->setSpacing(Theme::metric(Theme::Metric::Gap));
-    sizeRow->addWidget(m_link);
-    sizeRow->addWidget(m_unit, 1);
-    grid->addLayout(sizeRow, row, 2, 2, 1, Qt::AlignVCenter);
+int SizeFields::addSides(QGridLayout* grid, int row, UnitPlace unit) {
     grid->addWidget(rightLabel(tr("Width :"), m_dialog), row, 0);
     grid->addWidget(m_width, row, 1);
-    ++row;
-    grid->addWidget(rightLabel(tr("Height :"), m_dialog), row, 0);
-    grid->addWidget(m_height, row, 1);
-    ++row;
+    grid->addWidget(rightLabel(tr("Height :"), m_dialog), row + 1, 0);
+    grid->addWidget(m_height, row + 1, 1);
+    // Halfway between the two rows.
+    if (unit == UnitPlace::OwnRow) {
+        grid->addWidget(m_link, row, 2, 2, 1, Qt::AlignVCenter);
+        grid->addWidget(rightLabel(tr("Unit :"), m_dialog), row + 2, 0);
+        grid->addWidget(m_unit, row + 2, 1);
+        return row + 3;
+    }
+    auto* beside = new QHBoxLayout;
+    beside->setContentsMargins(0, 0, 0, 0);
+    beside->setSpacing(Theme::metric(Theme::Metric::Gap));
+    beside->addWidget(m_link);
+    beside->addWidget(m_unit, 1);
+    grid->addLayout(beside, row, 2, 2, 1, Qt::AlignVCenter);
+    return row + 2;
+}
 
+int SizeFields::addNewSize(QGridLayout* grid, int row) {
     grid->addWidget(rightLabel(tr("New Size :"), m_dialog), row, 0);
     grid->addWidget(m_newSize, row, 1, 1, 2);
     return row + 1;
@@ -445,7 +444,11 @@ CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, 
     auto* grid = new QGridLayout;
     Theme::spaceFields(grid);
     grid->setColumnStretch(1, 1);
-    int row = m_fields->build(grid, addCurrentSize(grid, sizeText(current), this));
+    auto* currentSize = new QLabel(sizeText(current), this);
+    currentSize->setObjectName(QStringLiteral("currentSizeLabel"));
+    grid->addWidget(rightLabel(tr("Current Size :"), this), 0, 0);
+    grid->addWidget(currentSize, 0, 1, 1, 2);
+    const int row = m_fields->addSides(grid, m_fields->addNewSize(grid, 1), SizeFields::UnitPlace::OwnRow);
 
     // The picture stays at the cell chosen; the arrows round it show which way the canvas grows.
     auto* cells = new QGridLayout;
@@ -464,10 +467,13 @@ CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, 
         cells->addWidget(b, cell / kAnchorSide, cell % kAnchorSide);
         m_anchors[static_cast<std::size_t>(cell)] = b;
     }
-    grid->addWidget(rightLabel(tr("Anchor :"), this), row, 0, Qt::AlignRight | Qt::AlignTop);
+    QLabel* anchorLabel = rightLabel(tr("Anchor :"), this);
+    anchorLabel->setFixedHeight(Theme::compact::kControlMd);  // a cell's, so that it reads as the first row of cells' label
+    grid->addWidget(anchorLabel, row, 0, Qt::AlignRight | Qt::AlignTop);
     grid->addLayout(cells, row, 1, 1, 2, Qt::AlignLeft);
 
     m_preview = new PreviewBox(QStringLiteral("preview"), this);
+    m_preview->setMinimumWidth(2 * kPreviewSide + Theme::kSpace5);  // as Image Size's two boxes and the gap between them
     auto* buttons = okCancel(this, m_ok);
     auto* layout = new QVBoxLayout(this);
     Theme::padDialog(layout);
@@ -527,13 +533,18 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, do
     auto* grid = new QGridLayout;
     Theme::spaceFields(grid);
     grid->setColumnStretch(1, 1);
-    int row = addCurrentSize(
-        grid, tr("%1, %2 %3").arg(sizeText(current), formatResolution(resolution), resolutionUnitLabel(ResolutionUnit::PerInch)), this);
-    row = addResolutionRows(grid, row);
-    // Made after the rows above it, so that Tab goes down the dialog. Linked: a picture scaled keeps its shape unless asked otherwise.
+    QLabel* currentSize = components::mutedLabel(
+        tr("Current Size: %1, %2 %3").arg(sizeText(current), formatResolution(resolution), resolutionUnitLabel(ResolutionUnit::PerInch)),
+        this);
+    currentSize->setObjectName(QStringLiteral("currentSizeLabel"));
+    currentSize->setFont(Theme::font(Theme::TextRole::Caption));
+    currentSize->setWordWrap(false);
+    // The rows are made in the order they are shown in, so that Tab goes down the dialog.
+    // Linked: a picture scaled keeps its shape unless asked otherwise.
     // Room for the largest canvas's printed size at the default resolution; at a lower one the end of a size in metres may be cut.
     m_fields = new SizeFields(current, true, printText(kLargest, kDefaultResolution), this);
-    row = m_fields->build(grid, row);
+    int row = m_fields->addNewSize(grid, m_fields->addSides(grid, 0, SizeFields::UnitPlace::BesideLink));
+    row = addResolutionRows(grid, row);
 
     m_filter = new QComboBox(this);
     m_filter->setObjectName(QStringLiteral("resamplingCombo"));
@@ -544,7 +555,7 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, do
     grid->addWidget(rightLabel(tr("Resampling :"), this), row, 0);
     grid->addWidget(m_filter, row, 1, 1, 2);
 
-    // Above the fields: the whole picture at its new size, and a part of it at 100 % as the resampling makes it.
+    // Above the fields, under the current size: the whole picture at its new size, and a part of it at 100 % as the resampling makes it.
     m_preview = new PreviewBox(QStringLiteral("preview"), this);
     m_sample = new PreviewBox(QStringLiteral("sample"), this);
     for (PreviewBox* box : {m_preview, m_sample})
@@ -560,7 +571,11 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, do
     auto* buttons = okCancel(this, m_ok);
     auto* layout = new QVBoxLayout(this);
     Theme::padDialog(layout);
-    layout->addLayout(previews);
+    auto* top = new QVBoxLayout;
+    top->setSpacing(Theme::kSpace2);
+    top->addWidget(currentSize, 0, Qt::AlignHCenter);
+    top->addLayout(previews);
+    layout->addLayout(top);
     layout->addLayout(grid);
     layout->addWidget(buttons);
     m_tip = new PointingTip(m_ok);
@@ -577,7 +592,7 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, do
         refresh();
     });
     refresh();
-    widthEdit()->setFocus();  // what is changed most, though the resolution comes before it
+    widthEdit()->setFocus();
     widthEdit()->selectAll();
 }
 

@@ -55,8 +55,14 @@ public:
     // `longestText`: the new size's text always has room for it.
     SizeFields(const QSize& current, bool linked, const QString& longestText, QWidget* dialog);
 
-    // Adds the rows to the grid from `row`; the next free row.
-    int build(QGridLayout* grid, int row);
+    // Each adds its rows to the grid from `row`, and gives the next free row: the width and height with the link beside them, and the unit
+    // beside the link or in a row of its own; the new size.
+    enum class UnitPlace {
+        BesideLink,
+        OwnRow
+    };
+    int addSides(QGridLayout* grid, int row, UnitPlace unit);
+    int addNewSize(QGridLayout* grid, int row);
     // Greyed, the fields keep what they hold.
     void setEnabled(bool on);
 
