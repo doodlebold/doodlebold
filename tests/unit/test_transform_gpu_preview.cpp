@@ -428,6 +428,53 @@ TEST(TransformSessionGpuPreview, MaskedFolderDragsOnCpu) {
     EXPECT_TRUE(off->gpuPreview()) << "with the mask off, the GPU's preview is exact";
 }
 
+// A folder is drawn by the GPU as one picture of the layers inside it, so no step resamples them. With a mask inside that is on and
+// stays where it is, or under a masked folder, the CPU draws it, as for a layer.
+TEST(TransformSessionGpuPreview, FolderDragsOnGpu) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId red = doc.currentLayerId();
+    const LayerId blue = doc.addLayer().value();
+    doc.paintTarget(blue).value()->fill(QRect(120, 80, 40, 40), Qt::blue);
+    doc.notifyPixelsChanged(blue, QRect(120, 80, 40, 40));
+    const LayerId folder = doc.addFolder().value();
+    ASSERT_TRUE(doc.moveLayers({red, blue}, folder, 0));
+    const LayerId above = doc.addLayer().value();
+    doc.paintTarget(above).value()->fill(QRect(0, 0, 20, 20), Qt::green);
+    ASSERT_EQ(doc.layers().root().children.back().props.id, above) << "over the folder, not in it";
+    doc.setCurrentLayer(folder);
+
+    auto s = begin(doc, TransformMode::Resize);
+    s->setGpuPreview(true);
+    ASSERT_TRUE(s->gpuPreview());
+    const std::uint64_t cpu = s->cpuPreviewCount();
+    dragInSteps(*s, H::Inside, {110, 70}, {160, 70});
+    EXPECT_EQ(s->cpuPreviewCount(), cpu);
+    const FloatingPreview& floating = s->floatingPreview();
+    const QPoint from = floating.sourceRect.topLeft();
+    EXPECT_EQ(floating.box, QRect(100, 60, 60, 60));
+    EXPECT_EQ(floating.source.pixelColor(QPoint(105, 65) - from), QColor(Qt::red));
+    EXPECT_EQ(floating.source.pixelColor(QPoint(130, 90) - from), QColor(Qt::blue)) << "the upper layer over the lower";
+    EXPECT_EQ(floating.below.pixelColor(105, 65), QColor(Qt::white)) << "nothing of the folder stays behind";
+    EXPECT_EQ(floating.above.pixelColor(10, 10), QColor(Qt::green));
+    s->settlePreview();
+    EXPECT_EQ(s->cpuPreviewCount(), cpu) << "a rest in the drag doesn't resample every layer";
+    s->endDrag();
+    EXPECT_EQ(s->cpuPreviewCount(), cpu + 1) << "the picture as it will be, once the drag ends";
+    EXPECT_EQ(s->image().pixelColor(155, 65), QColor(Qt::red));
+    EXPECT_EQ(s->image().pixelColor(105, 65), QColor(Qt::white));
+
+    ASSERT_TRUE(doc.addLayerMask(blue));
+    doc.setMaskTarget(false);
+    LayerProps props = doc.layer(blue)->props;
+    props.maskLinked = false;
+    ASSERT_TRUE(doc.setLayerProps(blue, props));
+    doc.setCurrentLayer(folder);
+    auto still = begin(doc, TransformMode::Resize);
+    still->setGpuPreview(true);
+    EXPECT_FALSE(still->gpuPreview()) << "a mask inside stays where it is";
+}
+
 namespace {
 
 // A Deform session with its top-left corner pulled in, the Perspective slider at `perspective` %.

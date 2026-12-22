@@ -5,11 +5,15 @@
 #include "core/transform/Resample.h"
 #include "core/transform/Warp.h"
 
+#include <optional>
+#include <vector>
+
 // Moving a layer's pixels as pure functions on a DocumentState. Without a selection the whole layer moves. With one, only the
 // selected part moves: it is lifted out (each pixel by its coverage, transform/Lift.h), the hole stays transparent,
 // the part is moved and laid over what remained, and the selection goes through the same transform. Pixels moved off the canvas
-// are lost. Common refusals: a folder (NotARasterLayer), a locked layer (LayerLocked), a hidden one (LayerHidden; the flips and turns
-// take it), nothing to move (NoChange).
+// are lost. A folder is moved or transformed through the layers inside it, all alike and whole: a selection neither limits them nor
+// goes along. Common refusals: a folder to flip or turn (NotARasterLayer), a locked layer (LayerLocked), a hidden one (LayerHidden; the
+// flips and turns take it), nothing to move (NoChange).
 // While the current layer's mask is the target, its mask moves alone in the same way, a folder's too, and the pixels stay.
 namespace doodlebold::transform_edits {
 
@@ -18,9 +22,17 @@ bool onMask(const DocumentState& s, LayerId id);
 
 // The bounds of the layer's content, or of all the layers' inside a folder, the hidden ones too, as they go along.
 QRect contentBox(const LayerNode& node);
+// Why Transform refuses a folder: it is hidden, or a layer inside it, at any depth, is locked or a text layer (which it refuses
+// alone too).
+std::optional<EditError> folderRefusal(const LayerNode& folder);
+// The layer, or every layer inside a folder, with the linked masks of them all, carried as transformLayer and warpLayer do without a
+// selection: `box` is the one round them all, so each lands where one picture of them would.
+void transformWhole(LayerNode& node, const QRect& box, const transform::Quad& destination, transform::Interpolation interpolation,
+                    double perspective);
+void transformWhole(LayerNode& node, const QRect& box, const transform::Warp& warp, transform::Interpolation interpolation);
 
-// The transform box: the selection's bounds, else the bounds of the layer's content (on a mask target, of what the mask shows).
-// Empty when there is nothing to transform.
+// The transform box: the selection's bounds, else the bounds of the layer's content (on a mask target, of what the mask shows; for a
+// folder, contentBox). Empty when there is nothing to transform.
 QRect transformBounds(const DocumentState& s, LayerId id);
 
 // Transform Layer (Ctrl+T): the box is mapped onto destination. Start from Quad::of(transformBounds(...)), the identity

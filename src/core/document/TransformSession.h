@@ -56,10 +56,11 @@ public:
         Edge3
     };
 
-    // Starts on layer id of doc, or says why it cannot be transformed: a folder (NotARasterLayer), a locked layer
-    // (LayerLocked), a hidden one (LayerHidden), nothing to transform (NoChange). While its mask is the target, the mask alone is moved or transformed, a
-    // folder's or a text layer's too (transform_edits::onMask), and the pixels stay. The session must not outlive doc and is
-    // only valid while the document does not change under it (the owner cancels it then).
+    // Starts on layer id of doc, or says why it cannot be transformed. A folder is transformed through every layer inside it, whole,
+    // whatever is selected, as one is moved (transform_edits::folderRefusal says when not). Refused: a text layer (NotForThisLayer),
+    // a locked layer (LayerLocked), a hidden one (LayerHidden), nothing to transform (NoChange). While its mask is the target, the
+    // mask alone is moved or transformed, a folder's or a text layer's too (transform_edits::onMask), and the pixels stay. The
+    // session must not outlive doc and is only valid while the document does not change under it (the owner cancels it then).
     static EditResult<std::shared_ptr<TransformSession>> beginTransform(Document& doc, LayerId id, TransformMode mode,
                                                                         const MarqueeOptions& options);
     static EditResult<std::shared_ptr<TransformSession>> beginMove(Document& doc, LayerId id, const MarqueeOptions& options);
@@ -129,11 +130,11 @@ public:
 
     // GPU drag preview (opt-in; the owner of a GL canvas turns it on). While a handle is dragged the CPU does not resample:
     // dragTo() only moves the quad and the owner draws the lifted pixels itself through floatingQuad() over floatingPreview().
-    // The CPU preview is brought up to date, at Preview quality, when the drag pauses (settlePreview()) or ends. Not for a layer
+    // The CPU preview is brought up to date, at Preview quality, when the drag pauses (settlePreview(); a folder's, only when it ends) or ends. Not for a layer
     // in a folder whose mask is on: the GPU draws the lifted pixels, and what lies above them, without the folder's mask. Nor
     // for a mask moved alone: the GPU would draw the layer's pixels moving. Nor for a layer whose mask is on and stays where it is
-    // (not linked): the GPU draws the lifted pixels with a mask that moves with them multiplied in, and has no way to show one
-    // that stays, so it showed the layer moving unmasked.
+    // (not linked), nor for a folder with such a mask inside: the GPU draws the lifted pixels with a mask that moves with them
+    // multiplied in, and has no way to show one that stays, so it showed the layer moving unmasked.
     void setGpuPreview(bool on);
     bool gpuPreview() const { return m_gpuEnabled; }
     // True from the first drag step that changed the shape until the CPU preview catches up: image() is stale then.
@@ -174,6 +175,7 @@ private:
     void dragWarp(const QPointF& delta);
     void refreshCpu(bool dragQuality);
     bool underStillMask() const;
+    FloatingPreview floatingFolder() const;
     QPointF centre() const;
 
     Document& m_doc;
@@ -198,6 +200,8 @@ private:
     };
     std::vector<LayerId> m_selected;
     std::vector<MovedLayer> m_moved;  // beginMoveLayers: these instead of one floating part
+
+    std::optional<LayerNode> m_folder;  // Transform on a folder: it and everything inside as they were, in place of the parts below
 
     // The floating part and what stays behind (without a selection `rest` is empty).
     TiledImage m_part;

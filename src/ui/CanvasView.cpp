@@ -2142,8 +2142,9 @@ const SelectionMask* CanvasView::displayedSelection() const {
     return s ? &*s : nullptr;
 }
 
+// Not for a folder, whose transform leaves the selection where it is.
 bool CanvasView::carriesSessionAnts() const {
-    return m_session && m_session->gpuPreviewActive();
+    return m_session && m_session->gpuPreviewActive() && m_session->originalSelection();
 }
 
 bool CanvasView::carriesAnts() const {
