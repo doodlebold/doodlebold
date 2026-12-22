@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 
 #include <gtest/gtest.h>
@@ -801,6 +802,65 @@ TEST(AnimationFile, EndedTrackRoundTrips) {
     EXPECT_EQ(back.displayImage().pixel(20, 20), QColor(Qt::white).rgba());  // Track 1 ended
     EXPECT_EQ(animation_ops::exportedBeat(back.state(), 0).pixel(20, 20), QColor(Qt::red).rgba());  // its frame whole
     EXPECT_EQ(animation_ops::exportedBeat(back.state(), 0).pixel(28, 28), QColor(Qt::blue).rgba());
+}
+
+// The playhead past the end of every track, the stack empty: the file names the current track's layer as the current one, so it
+// opens again, and the playhead stays where it was.
+TEST(AnimationFile, SavesPastEveryTracksEnd) {
+    Document doc(QSize(32, 32), Qt::white);
+    threeTracks(doc);
+    const LayerId top = doc.currentLayerId();
+    ASSERT_TRUE(doc.goToBeat(3));
+    ASSERT_EQ(topLevelCount(doc), 0);
+    doodlebold::testing::expectSavesSafely(doc.content());
+    auto loaded = parse(saved(doc.content()));
+    ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+    Document back(loaded.value().content);
+    EXPECT_EQ(back.beat(), 3);
+    EXPECT_EQ(topLevelCount(back), 0);
+    ASSERT_TRUE(back.goToBeat(0));
+    EXPECT_EQ(back.currentLayerId(), top);
+}
+
+// With a hidden track chosen, every command that adds a layer is refused: a layer put there was in no frame, and every save failed.
+// Also with the playhead past the end of the shown track, where Paste and Import Layer had no frame to put theirs in either.
+TEST(AnimationTracks, HiddenTrackTakesNoNewLayer) {
+    ClipboardImage picture;
+    picture.image = QImage(4, 4, QImage::Format_RGBA8888_Premultiplied);
+    picture.image.fill(Qt::red);
+    const auto refusal = [](const auto& done) { return done ? std::nullopt : std::optional(done.error()); };
+    using Command = std::function<std::optional<EditError>(Document&)>;
+    const std::vector<std::pair<const char*, Command>> commands{
+        {"New Layer", [&](Document& d) { return refusal(d.addLayer()); }},
+        {"New Layer Folder", [&](Document& d) { return refusal(d.addFolder()); }},
+        {"New Text Layer", [&](Document& d) { return refusal(d.addTextLayer({})); }},
+        {"Flatten Image", [&](Document& d) { return refusal(d.flattenImage()); }},
+        {"Paste", [&](Document& d) { return refusal(d.paste(picture)); }},
+        {"Paste copied layers",
+         [&](Document& d) {
+             ClipboardImage copied;
+             copied.layers.push_back(LayerStack(d.size()).makeRaster(QStringLiteral("copied")));
+             copied.canvas = d.size();
+             return refusal(d.pasteLayers(copied));
+         }},
+        {"Import Layer", [&](Document& d) { return refusal(d.addImageLayer(TiledImage(d.size()), {})); }},
+    };
+    for (const int beat : {0, 3})
+        for (const auto& [name, command] : commands) {
+            SCOPED_TRACE(::testing::Message() << name << " at beat " << beat);
+            Document doc(QSize(32, 32), Qt::white);
+            twoTracks(doc);
+            ASSERT_TRUE(doc.setTrackHidden(1, true));
+            ASSERT_TRUE(doc.goToCell(1, 0));
+            (void)doc.goToBeat(beat);
+            const int before = topLevelCount(doc);
+            EXPECT_EQ(command(doc), EditError::TrackHidden);
+            EXPECT_EQ(topLevelCount(doc), before);
+            doodlebold::testing::expectSavesSafely(doc.content());
+            ASSERT_TRUE(doc.setTrackHidden(1, false));
+            ASSERT_TRUE(doc.goToCell(1, 0));
+            EXPECT_TRUE(doc.addLayer()) << "shown again, it takes one";
+        }
 }
 
 // A hidden track shows and plays nothing.

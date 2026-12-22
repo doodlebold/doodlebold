@@ -582,6 +582,7 @@ DocumentState withEndedTracksLoaded(DocumentState s) {
         if (t.hasFrames() && !t.hidden && t.current < 0 && t.frameCount() > 0)
             loadTrack(s, t, t.frameCount() - 1);
     arrange(s);
+    keepCurrentLayer(s);  // with every shown track ended there was none, and readers refuse a file without one
     return s;
 }
 
