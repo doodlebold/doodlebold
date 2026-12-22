@@ -920,3 +920,79 @@ TEST(Transform, ConvexClipTakesOnlyTraces) {
                 compare(q, p, i, i == Interpolation::Nearest);
         }
 }
+
+namespace {
+struct PixelByPixel {
+    PixelByPixel() { pixelByPixel() = true; }
+    ~PixelByPixel() { pixelByPixel() = false; }
+};
+
+// Every tile the two hold, past the canvas too, and none only one of them has.
+template <typename Image, typename Values> bool sameTiles(const Image& a, const Image& b, Values&& values) {
+    return a.tiles().size() == b.tiles().size() && std::ranges::all_of(a.tiles(), [&](const auto& entry) {
+               const auto* other = b.tile(entry.first.x, entry.first.y);
+               return other && values(*entry.second) == values(*other);
+           });
+}
+bool sameTiles(const TiledImage& a, const TiledImage& b) {
+    return sameTiles(a, b, [](const Tile& t) { return t.px; });
+}
+bool sameTiles(const SelectionMask& a, const SelectionMask& b) {
+    return sameTiles(a, b, [](const SelectionTile& t) { return t.v; });
+}
+}
+
+// Resize works out each source row once a tile, and each column's place once, in place of once a pixel. The layer, the selection and
+// a layer's mask carried with its paint are the same to the last bit, on the canvas and past it, in every quality: enlarged, shrunk,
+// shrunk past the kernels' most widening (16), moved by part of a pixel, mirrored and flipped, from a box smaller than what it holds
+// and one reaching past the canvas.
+TEST(Transform, ResizeMatchesPixelByPixel) {
+    const QRect painted(-90, -70, 330, 260);
+    TiledImage layer(kCanvas);
+    SelectionMask selection(kCanvas), mask(kCanvas);
+    mask.keepOffCanvas();
+    constexpr int kPatches = 60;  // enough, of sizes that share no factor, that the tiles hold edges, gaps and full parts
+    for (int i = 0; i < kPatches; ++i) {
+        const QRect patch(painted.left() + (i * 53) % painted.width(), painted.top() + (i * 97) % painted.height(), 11 + i % 40,
+                          7 + i % 31);
+        layer.fill(patch, QColor((i * 37) % 256, (i * 91) % 256, (i * 11) % 256, 40 + (i * 29) % 216));
+        selection.fillRect(patch, i % 3 == 0 ? kOne : (i * 7919) % kOne);
+        mask.fillRect(patch, i % 3 == 0 ? kOne : (i * 5077) % kOne);
+    }
+    selection.squeeze();
+    mask.squeeze();
+    for (const QRect& box : {painted, QRect(QPoint(0, 0), kCanvas), QRect(17, 9, 101, 1)}) {
+        const QRectF b(box);
+        const double w = b.width(), h = b.height();
+        // Whole numbers of 32nds of a pixel, which add up without rounding: the box must come out keeping its axes exactly, or both
+        // runs would take it a pixel at a time.
+        const std::vector<std::pair<const char*, Quad>> quads{
+            {"enlarged", Quad::of(QRectF(b.x() - 31.25, b.y() + 7.625, w * 2.25, h * 1.625))},
+            {"shrunk", Quad::of(QRectF(b.x() + 20.25, b.y() + 7.625, w * 0.375, h * 0.625))},
+            {"shrunk past the widening", Quad::of(QRectF(51.375, 62.875, w / 32, h / 32))},
+            {"moved part of a pixel", Quad::of(b.translated(0.3125, 0.78125))},
+            {"mirrored", {{b.topRight(), b.topLeft(), b.bottomLeft(), b.bottomRight()}}},
+            {"flipped and enlarged",
+             {{b.topLeft() + QPointF(0, h * 1.375), b.topLeft() + QPointF(w * 1.25, h * 1.375), b.topLeft() + QPointF(w * 1.25, 0),
+               b.topLeft()}}}};
+        for (const auto& [name, quad] : quads) {
+            const QPointF bend = quad.corner[0] - quad.corner[1] + quad.corner[2] - quad.corner[3];
+            ASSERT_TRUE(bend.x() == 0.0 && bend.y() == 0.0) << name;  // exactly: QPointF's own == lets a rounding error by
+            for (const Interpolation q : kAllModes) {
+                SCOPED_TRACE(::testing::Message() << name << ", box " << box.x() << "," << box.y() << " " << box.width() << "x"
+                                                  << box.height() << ", quality " << int(q));
+                TiledImage layerAlone;
+                SelectionMask selectionAlone, maskAlone;
+                {
+                    const PixelByPixel alone;
+                    layerAlone = resample(layer, box, quad, q);
+                    selectionAlone = resample(selection, box, quad, q);
+                    maskAlone = resampleCarried(mask, box, quad, q);
+                }
+                EXPECT_TRUE(sameTiles(resample(layer, box, quad, q), layerAlone));
+                EXPECT_TRUE(sameTiles(resample(selection, box, quad, q), selectionAlone));
+                EXPECT_TRUE(sameTiles(resampleCarried(mask, box, quad, q), maskAlone));
+            }
+        }
+    }
+}
