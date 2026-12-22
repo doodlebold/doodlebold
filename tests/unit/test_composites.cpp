@@ -328,6 +328,50 @@ TEST(Composites, AMoveOnABlockIsRefused) {
     expectSamePictures(before, pictures(doc.state()), "after the move");
 }
 
+// Every command that adds a layer, with a hidden track chosen: one of an open composite's, or one of the timeline's on a block.
+TEST(Composites, HiddenTrackTakesNoNewLayer) {
+    ClipboardImage picture, copied;
+    picture.image = QImage(4, 4, QImage::Format_RGBA8888_Premultiplied);
+    picture.image.fill(Qt::red);
+    copied.layers.push_back(LayerStack(kCompositeCanvas).makeRaster(QStringLiteral("copied")));
+    copied.canvas = kCompositeCanvas;
+    const auto refused = [](const auto& r, const char* what) { expectRefused(r, EditError::TrackHidden, what); };
+    const auto refusesAll = [&](Document& doc) {
+        ASSERT_TRUE(doc.animation().track()->hidden);
+        const DocumentState was = doc.state();
+        const int steps = doc.undoStack()->count();
+        refused(doc.addLayer(), "New Layer");
+        refused(doc.addFolder(), "New Layer Folder");
+        refused(doc.addTextLayer({}), "New Text Layer");
+        refused(doc.flattenImage(), "Flatten Image");
+        refused(doc.paste(picture), "Paste");
+        refused(doc.pasteLayers(copied), "Paste copied layers");
+        refused(doc.addImageLayer(TiledImage(doc.size()), {}), "Import Layer");
+        EXPECT_EQ(doc.undoStack()->count(), steps);
+        EXPECT_EQ(doc.beat(), was.animation.beat);
+        expectWhole(doc.state());
+        expectSamePictures(pictures(was), pictures(doc.state()), "after the refusals");
+        doodlebold::testing::expectSavesSafely(doc.content());
+    };
+    Document doc(kCompositeCanvas, Qt::white);
+    const int id = drawWithComposite(doc);
+    ASSERT_TRUE(doc.openComposite(id).ok());
+    ASSERT_TRUE(doc.setTrackHidden(1, true).ok());
+    ASSERT_TRUE(doc.goToCell(1, 0).ok());
+    refusesAll(doc);
+    ASSERT_TRUE(doc.goToBeat(doc.animation().totalBeats() + 1).ok());  // where no track of it has a frame
+    refusesAll(doc);
+    ASSERT_TRUE(doc.setTrackHidden(1, false).ok());
+    ASSERT_TRUE(doc.goToCell(1, 0).ok());
+    EXPECT_TRUE(doc.addLayer().ok()) << "shown again, it takes one";
+    ASSERT_TRUE(doc.closeComposite().ok());
+
+    ASSERT_TRUE(doc.setTrackHidden(0, true).ok());
+    ASSERT_TRUE(doc.goToCell(0, 1).ok());
+    ASSERT_TRUE(doc.animation().track()->frames[1].isBlock());
+    refusesAll(doc);
+}
+
 TEST(Composites, AnEmptyBeatRefusesPainting) {
     Document doc(kCompositeCanvas, Qt::white);
     drawTwoTracks(doc);
@@ -851,7 +895,7 @@ void doSomething(Document& doc, QRandomGenerator& random) {
         const int t = below(std::max(1, a.trackCount()));
         cells.push_back({t, below(a.tracks.empty() ? 1 : a.tracks[std::size_t(t)].frameCount())});
     }
-    switch (below(26)) {
+    switch (below(27)) {
     case 0:
     case 1: (void)doc.makeComposite(cells); break;
     case 2: (void)doc.openComposite(id, below(5)); break;
@@ -877,11 +921,15 @@ void doSomething(Document& doc, QRandomGenerator& random) {
     case 22:
         if (below(2))
             (void)doc.reverseCanvas(true);
-        else if (!a.track() || !a.track()->hidden)  // a new layer on a hidden track stops every save, as before composites
+        else
             (void)doc.addLayer();
         break;
     case 23: (void)doc.undo(); break;
     case 24: (void)doc.redo(); break;
+    case 25:
+        if (const std::vector<LayerNode>& all = doc.layers().root().children; !all.empty())
+            doc.setCurrentLayer(all[std::size_t(below(int(all.size())))].props.id);
+        break;
     default:
         if (doc.paintTarget(doc.currentLayerId()).ok())
             stroke(doc, random.generate(), QRect(below(20), below(20), 1 + below(50), 1 + below(40)));
@@ -900,9 +948,7 @@ TEST(Composites, AnyOrderLeavesTheCanvasWhole) {
         for (int i = 0; i < kCommands; ++i) {
             doSomething(doc, random);
             expectWhole(doc.state());
-            // Without composites, saving with the playhead past every track (nothing in the stack) is refused, as it was before them.
-            const bool saves = !doc.animation().composites.empty() || !doc.layers().root().children.empty();
-            if (i % kSavedEvery == 0 && saves) {
+            if (i % kSavedEvery == 0) {
                 expectSavesSafely(doc.content());
                 // What a file keeps of it shows the same on the canvas's own timeline.
                 DocumentState closed = doc.state();

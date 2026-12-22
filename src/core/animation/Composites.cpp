@@ -264,17 +264,20 @@ EditResult<> openTimelineOf(DocumentState& s, LayerId id) {
 
 namespace {
 
-// With the current track on a block, the current layer was a copy: the file has the one that the topmost frame with layers in the stack
-// remembers instead, noted there. A rule, not what was current before, so the canvas read back and taken through withoutCopies again
-// has the same one, and no frame remembers another.
+// A layer for the file to call current, where the canvas's own was a block's copy: the one remembered by the current track's frame, or
+// else by the topmost frame with layers in the stack, noted there. A rule, not what was current before, so the canvas read back and
+// taken through withoutCopies again has the same one, and no frame remembers another.
 void chooseLayerInFile(DocumentState& s) {
     s.current = kNoLayer;
-    for (AnimationTrack& t : std::views::reverse(s.animation.tracks))
-        if (!t.layers.empty()) {
-            s.current = rememberedLayer(s, t);
-            t.frames[static_cast<std::size_t>(t.current)].current = s.current;
-            return;
-        }
+    const auto choose = [&s](AnimationTrack& t) {
+        if (t.layers.empty())
+            return false;
+        s.current = rememberedLayer(s, t);
+        t.frames[static_cast<std::size_t>(t.current)].current = s.current;
+        return true;
+    };
+    if (!choose(currentTrack(s)))
+        (void)std::ranges::any_of(std::views::reverse(s.animation.tracks), choose);
 }
 
 }
@@ -285,8 +288,13 @@ DocumentState withoutCopies(DocumentState s) {
     for (AnimationTrack& t : s.animation.tracks)
         if (t.onBlock())
             dropBlockCopies(s, t);
-    s = withEndedTracksLoaded(std::move(s));
     if (currentTrack(s).onBlock() || !s.layers.find(s.current))
+        chooseLayerInFile(s);
+    // Of an ended track's layers only when the playhead is on no other: a canvas read back takes those out of the stack again, and
+    // would then choose another.
+    const bool chosen = s.layers.find(s.current);
+    s = withEndedTracksLoaded(std::move(s));
+    if (!chosen)
         chooseLayerInFile(s);
     keepMaskTarget(s);
     return s;

@@ -390,6 +390,59 @@ TEST(CompositeFiles, FramesKeepTheirCurrentLayer) {
     EXPECT_EQ(opened.currentLayerId(), lower);
 }
 
+// The same with a hidden track chosen after the block: the current layer is still the block's copy, and no track says which to take.
+TEST(CompositeFiles, HiddenTrackKeepsTheLayers) {
+    for (const int beat : {0, 1}) {  // the hidden track's only frame at the playhead, and ended before it
+        SCOPED_TRACE(beat);
+        Document doc(kCompositeCanvas, Qt::white);
+        stroke(doc, 1);
+        const LayerId lower = doc.currentLayerId();
+        ASSERT_TRUE(doc.addLayer().ok());
+        doc.setCurrentLayer(lower);
+        ASSERT_TRUE(doc.newFrame().ok());
+        ASSERT_TRUE(doc.deleteFrames({1}).ok());  // an animation of one frame
+        ASSERT_TRUE(doc.setFramesHold({0}, 2).ok());
+        ASSERT_EQ(doc.currentLayerId(), lower);
+        ASSERT_TRUE(doc.addTrack().ok());
+        drawFrames(doc, 2, 10);
+        ASSERT_TRUE(doc.makeComposite(cellsOf(1, {0, 1})).ok());
+        ASSERT_TRUE(doc.addTrack().ok());
+        (void)doc.goToCell(1, 0);
+        ASSERT_TRUE(doc.setTrackHidden(2, true).ok());
+        ASSERT_GE(doc.currentLayerId().value(), animation_ops::kFirstCopyId);
+        ASSERT_TRUE(doc.goToCell(2, 0).ok());
+        (void)doc.goToBeat(beat);
+        ASSERT_EQ(doc.beat(), beat);
+        ASSERT_TRUE(doc.animation().track()->hidden);
+        expectSavesSafely(doc.content());
+        const auto back = parse(saved(doc.content()));
+        ASSERT_TRUE(back.ok()) << qPrintable(back.error().describe());
+        Document opened(back.value().content);
+        ASSERT_TRUE(opened.goToCell(0, 0).ok());
+        EXPECT_EQ(opened.currentLayerId(), lower);
+    }
+}
+
+// A block's copy current while the chosen track shows a frame of its own, under a track ended before the playhead: the file's current
+// layer is the chosen track's. The ended track's, on top, had the read-back check refuse the save.
+TEST(CompositeFiles, EndedTracksGiveNoCurrentLayer) {
+    Document doc(kCompositeCanvas, Qt::white);
+    drawFrames(doc, 2, 1);
+    ASSERT_TRUE(doc.makeComposite(cellsOf(0, {0, 1})).ok());
+    ASSERT_TRUE(doc.addTrack().ok());
+    ASSERT_TRUE(doc.newFrame().ok());
+    ASSERT_TRUE(doc.addTrack().ok());  // on top, one frame long
+    ASSERT_TRUE(doc.goToCell(1, 1).ok());
+    const LayerId own = doc.currentLayerId();
+    DocumentContent content = doc.content();
+    content.state.current = content.state.animation.tracks[0].layers.back();
+    ASSERT_GE(content.state.current.value(), animation_ops::kFirstCopyId);
+    expectSavesSafely(content);
+    const auto back = parse(saved(content));
+    ASSERT_TRUE(back.ok()) << qPrintable(back.error().describe());
+    EXPECT_EQ(back.value().content.state.current, own);
+}
+
 // ---- Damage ----
 
 TEST(CompositeFiles, EveryTruncationIsAnError) {
