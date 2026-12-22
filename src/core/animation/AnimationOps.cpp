@@ -511,13 +511,17 @@ EditResult<int> duplicateFrames(DocumentState& s, std::vector<int> frames) {
     return copyFramesAfter(s, std::move(frames), 1);
 }
 
+bool holdsBlock(const Animation& a, const std::vector<int>& frames) {
+    return a.track() && std::ranges::any_of(frames, [&a](int f) { return a.track()->frames[static_cast<std::size_t>(f)].isBlock(); });
+}
+
 EditResult<> deleteFrames(DocumentState& s, std::vector<int> frames) {
     if (auto locked = unlessLocked(s); !locked)
         return locked;
     frames = cleaned(s, std::move(frames));
     if (frames.empty())
         return Failure::failure(EditError::NoSuchFrame);
-    if (static_cast<int>(frames.size()) >= s.animation.frameCount())
+    if (static_cast<int>(frames.size()) >= s.animation.frameCount() && !holdsBlock(s.animation, frames))
         return Failure::failure(EditError::LastFrame);
     Animation& a = s.animation;
     AnimationTrack& t = currentTrack(s);
@@ -533,6 +537,7 @@ EditResult<> deleteFrames(DocumentState& s, std::vector<int> frames) {
     stashTrack(s, t);
     for (int& frame : std::views::reverse(frames))
         t.frames.erase(t.frames.begin() + frame);
+    keepOneFrame(s, t);
     const int keep = keepId ? t.indexOfFrame(keepId) : t.frameCount() - 1;
     a.beat = t.startBeat(keep);
     install(s);

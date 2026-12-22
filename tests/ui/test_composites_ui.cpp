@@ -582,6 +582,100 @@ TEST_F(CompositesUiTest, ToCompositeTakesAnyFrames) {
         }
 }
 
+// Deleting all that a track holds, a block among it, leaves one empty frame; the composite stays in the list. Every way there is.
+TEST_F(CompositesUiTest, DeletingTheLastBlockWorks) {
+    const int id = composite(3, QStringLiteral("Walk"));
+    const auto choose = [&] {
+        click(strip(), strip()->cellRect(0, 0).center());
+        settle();
+    };
+    const auto expectEmptied = [&](const char* how) {
+        settle();
+        EXPECT_EQ(doc->animation().tracks[0].frameCount(), 1) << how;
+        EXPECT_FALSE(block().isBlock()) << how;
+        EXPECT_FALSE(animation_ops::frameHasDrawing(doc->state(), 0, 0)) << how;
+        EXPECT_TRUE(doc->animation().composite(id)) << how;
+        EXPECT_TRUE(toasts().isEmpty()) << how << ": " << toasts().join(QLatin1Char('|')).toStdString();
+        ASSERT_TRUE(doc->undo()) << how;
+        settle();
+        EXPECT_EQ(block().composite, id) << how << ", undone in one step";
+    };
+    choose();
+    withMenu(
+        "blockMenu", [&] { rightClick(strip(), strip()->cellRect(0, 0).center()); },
+        [&](QMenu* menu) {
+            EXPECT_TRUE(menu->actions().last()->isEnabled());
+            pick(menu, QStringLiteral("Delete"));
+        });
+    expectEmptied("the block's menu");
+    choose();
+    EXPECT_TRUE(key(strip(), Qt::Key_Delete));
+    expectEmptied("the Delete key");
+    for (const char* name : {"canvas.deleteFrame", "edit.cut"}) {
+        choose();
+        QAction* command = window->command(QLatin1String(name));
+        EXPECT_TRUE(command->isEnabled()) << name;
+        command->trigger();
+        expectEmptied(name);
+    }
+    choose();
+    QAction* bar = panel()->action(QStringLiteral("timelineDelete"));
+    EXPECT_TRUE(bar->isEnabled());
+    bar->trigger();
+    expectEmptied("the bar's Frame menu");
+}
+
+// A block and a frame that are all of one track, and all of another's blocks: one step. Of a track with frames alone: not all of them.
+TEST_F(CompositesUiTest, DeletingAcrossTracksLeavesOne) {
+    const int id = composite(2, QStringLiteral("Walk"));
+    ASSERT_TRUE(doc->newFrame());
+    ASSERT_TRUE(doc->addTrack());
+    ASSERT_TRUE(doc->placeComposite(id, 1, 0));
+    ASSERT_TRUE(doc->placeComposite(id, 1, 0));
+    ASSERT_TRUE(doc->deleteFrames({2}));
+    ASSERT_TRUE(doc->addTrack());
+    settle();
+    const auto choose = [this](const std::vector<FrameStrip::Cell>& cells) {
+        click(strip(), strip()->cellRect(cells.front().track, cells.front().frame).center());
+        for (std::size_t i = 1; i < cells.size(); ++i)
+            click(strip(), strip()->cellRect(cells[i].track, cells[i].frame).center(), Qt::ControlModifier);
+        settle();
+    };
+    QAction* bar = panel()->action(QStringLiteral("timelineDelete"));
+    const auto counts = [this] {
+        std::vector<int> out;
+        for (const AnimationTrack& t : doc->animation().tracks)
+            out.push_back(t.frameCount());
+        return out;
+    };
+    const std::vector<int> before = counts();
+    ASSERT_EQ(before, (std::vector<int>{2, 2, 1}));
+    choose({{0, 0}, {0, 1}, {1, 0}, {1, 1}});
+    const int step = doc->undoStack()->index();
+    for (const bool pressed : {true, false}) {
+        EXPECT_TRUE(bar->isEnabled());
+        if (pressed)
+            EXPECT_TRUE(key(strip(), Qt::Key_Delete));
+        else
+            bar->trigger();
+        settle();
+        EXPECT_EQ(counts(), (std::vector<int>{1, 1, 1})) << pressed;
+        EXPECT_FALSE(block(0, 0).isBlock()) << pressed;
+        EXPECT_FALSE(block(1, 0).isBlock()) << pressed;
+        EXPECT_EQ(doc->undoStack()->index(), step + 1);
+        ASSERT_TRUE(doc->undo());
+        settle();
+        EXPECT_EQ(counts(), before);
+        choose({{0, 0}, {0, 1}, {1, 0}, {1, 1}});
+    }
+    choose({{0, 0}, {0, 1}, {2, 0}});
+    EXPECT_FALSE(bar->isEnabled()) << "the third track has frames alone";
+    window->animation()->deleteFrames();
+    settle();
+    EXPECT_EQ(counts(), before);
+    EXPECT_EQ(toasts(), QStringList{QStringLiteral("An animation keeps at least one frame.")});
+}
+
 TEST_F(CompositesUiTest, ABlockHasItsOwnMenu) {
     const int id = composite(3, QStringLiteral("Walk"));
     const QPoint on = strip()->cellRect(0, 0).center();
@@ -1170,6 +1264,8 @@ TEST_F(CompositesUiTest, DeletingSaysWhatWasKept) {
     EXPECT_EQ(remove({walk, called("Run")}), QStringLiteral("2 composites are used on locked tracks, so they were kept."));
     ASSERT_TRUE(doc->setTrackLocked(1, false));
     ASSERT_TRUE(doc->placeComposite(walk, 1, 0));
+    EXPECT_EQ(remove({walk}), QStringLiteral("“Walk” is used on the locked track “Track 1”, so it was kept."));
+    EXPECT_EQ(animation_ops::blocksOf(doc->animation(), walk), 2) << "whole, its block on the unlocked track too";
     ASSERT_TRUE(doc->setTrackLocked(1, true));
     EXPECT_EQ(remove({walk}), QStringLiteral("“Walk” is used on locked tracks, so it was kept."));
     ASSERT_TRUE(doc->openComposite(called("Sun")));

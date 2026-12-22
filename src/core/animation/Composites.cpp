@@ -907,8 +907,7 @@ void takeBlocksOut(DocumentState& s, std::vector<AnimationTrack>& tracks, int cu
         const auto stays = std::find_if_not(t.frames.begin() + shown, t.frames.end(), goes);
         const int keep = stays != t.frames.end() ? stays->id : 0;
         std::erase_if(t.frames, goes);
-        if (t.frames.empty())
-            t.frames.push_back(blankFrame(s));
+        keepOneFrame(s, t);
         if (static_cast<int>(i) == currentTrack)
             beat = keep ? t.startBeat(t.indexOfFrame(keep)) + into : t.startBeat(t.frameCount() - 1);
     }

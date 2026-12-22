@@ -53,6 +53,8 @@ AnimationTrack makeTrack(DocumentState& s);
 // A new frame as New Frame and + Track make it: a frame's layers are its own, so it starts with one empty layer, named as a
 // frame's first ("Layer1"), not copied from or numbered after another frame's.
 AnimationFrame blankFrame(DocumentState& s);
+// A track whose last frames were taken out with a block among them gets one, empty.
+void keepOneFrame(DocumentState& s, AnimationTrack& t);
 // A layer or folder and everything inside it, counted.
 int nodesIn(const LayerNode& n);
 // The cells of drawn tracks' frames, in order, without repeats or ones outside them.

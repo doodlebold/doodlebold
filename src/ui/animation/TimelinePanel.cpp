@@ -46,6 +46,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <cmath>
 
 namespace doodlebold {
@@ -1303,11 +1304,18 @@ void TimelinePanel::setPlaying(bool playing) {
 
 void TimelinePanel::syncButtons() {
     const Animation* a = m_doc ? &m_doc->animation() : nullptr;
-    // Every track's selected frames (decided 2026-12-15): Delete is off when it would leave a track without frames.
+    // Every track's selected frames (decided 2026-12-15): Delete is off when it would leave a track without frames. With a block
+    // among them it isn't: the track keeps an empty frame (animation_ops::deleteFrames).
     std::map<int, int> selectedOn;  // track → its frames selected
-    for (const FrameStrip::Cell& c : m_strip->selectedCells())
+    std::set<int> withBlocks;
+    for (const FrameStrip::Cell& c : m_strip->selectedCells()) {
         ++selectedOn[c.track];
-    const bool emptiesATrack = std::ranges::any_of(selectedOn, [a](const auto& on) {
+        if (m_strip->isBlock(c.track, c.frame))
+            withBlocks.insert(c.track);
+    }
+    const bool emptiesATrack = std::ranges::any_of(selectedOn, [a, &withBlocks](const auto& on) {
+        if (withBlocks.contains(on.first))
+            return false;
         return a->tracks.empty() ? on.second >= a->frameCount() : on.second >= a->tracks[static_cast<std::size_t>(on.first)].frameCount();
     });
     m_delete->setEnabled(a && !emptiesATrack);

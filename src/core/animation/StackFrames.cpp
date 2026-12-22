@@ -251,6 +251,11 @@ AnimationFrame blankFrame(DocumentState& s) {
     return f;
 }
 
+void keepOneFrame(DocumentState& s, AnimationTrack& t) {
+    if (t.frames.empty())
+        t.frames.push_back(blankFrame(s));
+}
+
 int nodesIn(const LayerNode& n) {
     return std::accumulate(n.children.begin(), n.children.end(), 1, [](int count, const LayerNode& c) { return count + nodesIn(c); });
 }

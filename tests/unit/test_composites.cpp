@@ -1066,6 +1066,36 @@ TEST(Composites, DeletingKeepsLockedTracks) {
     expectWhole(doc.state());
 }
 
+// All of a track, a block among it: one empty frame is left, and the composite in the list. Frames alone are refused as ever.
+TEST(Composites, DeletingATracksLastBlock) {
+    for (const bool store : {false, true}) {
+        const Store frames(store);
+        Document doc(kCompositeCanvas, Qt::white);
+        const Used ids = drawUsed(doc);
+        ASSERT_TRUE(doc.goToCell(0, 3).ok());
+        const Shape before = shapeOf(doc);
+        const std::vector<QImage> was = pictures(doc.state());
+        ASSERT_TRUE(doc.setTrackLocked(0, true).ok());
+        expectRefused(doc.deleteFrames({0, 1, 2, 3, 4, 5}), EditError::TrackLocked, "a locked one");
+        ASSERT_TRUE(doc.undo().ok());
+        ASSERT_TRUE(doc.deleteFrames({0, 1, 2, 3, 4, 5}).ok());
+        Shape now = shapeOf(doc);
+        EXPECT_EQ(now.tracks, (std::vector<std::vector<std::pair<int, int>>>{{{0, 1}}, {{ids.run, 2}}}));
+        EXPECT_EQ(now.composites, before.composites);
+        EXPECT_FALSE(animation_ops::frameHasDrawing(doc.state(), 0, 0));
+        EXPECT_EQ(doc.currentFrame(), 0);
+        EXPECT_TRUE(doc.paintTarget(doc.currentLayerId()).ok()) << "drawing goes on there";
+        expectWhole(doc.state());
+        expectRefused(doc.deleteFrames({0}), EditError::LastFrame, "the empty frame");
+        ASSERT_TRUE(doc.undo().ok());
+        EXPECT_EQ(shapeOf(doc), before);
+        expectSamePictures(was, pictures(doc.state()), "undone");
+        ASSERT_TRUE(doc.redo().ok());
+        EXPECT_EQ(shapeOf(doc), now);
+        expectWhole(doc.state());
+    }
+}
+
 TEST(Composites, ACopyIsItsOwn) {
     Document doc(kCompositeCanvas, Qt::white);
     const int id = drawWithComposite(doc);
