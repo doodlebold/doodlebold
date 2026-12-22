@@ -1948,6 +1948,22 @@ TEST_F(CanvasToolsTest, TransformTakesAFolder) {
     EXPECT_EQ(r.steps(), before + 1);
 }
 
+// The canvas says why, in the wording asked for on 2026-12-21.
+TEST_F(CanvasToolsTest, HiddenInFolderIsSaid) {
+    r.paint(QRect(100, 60, 40, 40), Qt::red);
+    const LayerId layer = r.doc.currentLayerId();
+    const LayerId folder = r.doc.addFolder().value();
+    ASSERT_TRUE(r.doc.moveLayer(layer, folder, 0));
+    LayerProps props = r.doc.layer(layer)->props;
+    props.visible = false;
+    ASSERT_TRUE(r.doc.setLayerProps(layer, props));
+    r.doc.setCurrentLayer(folder);
+    QStringList said;
+    QObject::connect(&r.canvas, &CanvasView::message, &r.canvas, [&said](const QString& text) { said << text; });
+    EXPECT_FALSE(r.canvas.beginTransform());
+    EXPECT_EQ(said, QStringList{QStringLiteral("You cannot transform a hidden layer. This folder contains at least one hidden layer.")});
+}
+
 TEST_F(CanvasToolsTest, DocChangeDropsTransform) {
     r.paint(QRect(100, 60, 40, 40), Qt::red);
     ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Resize));

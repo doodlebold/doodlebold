@@ -172,9 +172,15 @@ QRect contentBox(const LayerNode& node) {
     return box;
 }
 
+bool holdsHidden(const LayerNode& folder) {
+    return std::ranges::any_of(folder.children, [](const LayerNode& child) { return !child.props.visible || holdsHidden(child); });
+}
+
 std::optional<EditError> folderRefusal(const LayerNode& folder) {
     if (!folder.props.visible)
         return EditError::LayerHidden;
+    if (holdsHidden(folder))
+        return EditError::HiddenInTransformedFolder;
     const auto inside = [](const auto& self, const LayerNode& n) -> std::optional<EditError> {
         for (const LayerNode& child : n.children) {
             if (child.isFolder()) {
@@ -278,15 +284,16 @@ EditResult<std::vector<LayerId>> layersToMove(const LayerStack& layers, const st
         const LayerNode* node = layers.find(id);
         if (!node)
             return R::failure(EditError::NoSuchLayer);
+        if (!node->props.visible)
+            return R::failure(EditError::LayerHidden);
+        if (holdsHidden(*node))
+            return R::failure(EditError::HiddenInMovedFolder);
         collectMoved(*node, moved);
     }
     // A folder's own lock doesn't hold its layers, in painting either.
     for (const LayerId id : moved)
         if (const LayerNode* node = layers.find(id); node->props.locked && !node->isFolder())
             return R::failure(EditError::LayerLocked);
-    // The chosen ones alone: a hidden layer inside a folder that shows goes along with it.
-    if (std::ranges::any_of(selected, [&](LayerId id) { return !layers.find(id)->props.visible; }))
-        return R::failure(EditError::LayerHidden);
     return moved;
 }
 
