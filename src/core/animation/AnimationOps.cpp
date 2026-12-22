@@ -981,6 +981,7 @@ EditResult<> clearFrames(DocumentState& s, std::vector<int> frames) {
         }
         if (n.props.kind == LayerKind::Text) {
             n.props.kind = LayerKind::Raster;
+            n.text.reset();
             changed = true;
         }
         for (LayerNode& c : n.children)

@@ -850,6 +850,27 @@ TEST(AnimationFile, SavesWithLowerLayerInUse) {
         }
 }
 
+// Clear Frames makes a text layer a plain one, which keeps no text: a file doesn't write a plain layer's, so it read back unlike the
+// one written, and every save was refused. With the frame in the stack, and away from the playhead.
+TEST(AnimationFile, ClearedTextLayerSaves) {
+    for (const int playhead : {0, 1}) {
+        SCOPED_TRACE(playhead);
+        Document doc(QSize(32, 32), Qt::white);
+        const auto text = doc.addTextLayer({});
+        ASSERT_TRUE(text);
+        ASSERT_TRUE(doc.newFrame());
+        (void)doc.goToCell(0, playhead);
+        ASSERT_TRUE(doc.clearFrames({0}));
+        ASSERT_TRUE(doc.goToCell(0, 1 - playhead));
+        const animation_ops::OwnLayers cleared = animation_ops::ownLayers(doc.state(), 0);
+        const auto was = std::ranges::find_if(cleared, [&](const LayerNode* n) { return n->props.id == text.value(); });
+        ASSERT_NE(was, cleared.end());
+        EXPECT_FALSE((*was)->isText());
+        EXPECT_FALSE((*was)->text.has_value());
+        doodlebold::testing::expectSavesSafely(doc.content());
+    }
+}
+
 // Clear Track leaves the frame's layers and folders, blank. Out of the stack, a folder given a picture of its own there read back
 // unlike the one written, and every save was refused.
 TEST(AnimationFile, ClearedFolderSaves) {
