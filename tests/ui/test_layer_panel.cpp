@@ -1450,13 +1450,13 @@ TEST(LayerPanel, ClippedLayerShowsRedBar) {
     EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("layer_panel_clipped")));
 }
 
-TEST(LayerPanel, MultiSelectLeavesFourButtons) {
+TEST(LayerPanel, MultiSelectLeavesFiveButtons) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
     auto* model = panel.findChild<LayerTreeModel*>();
     const auto enabled = [&panel](const char* name) { return child<QToolButton>(panel, name)->isEnabled(); };
-    const char* const oneLayerOnly[] = {"newLayerButton", "newFolderButton", "mergeDownButton", "newMaskButton", "applyMaskButton"};
+    const char* const oneLayerOnly[] = {"newLayerButton", "mergeDownButton", "newMaskButton", "applyMaskButton"};
 
     EXPECT_TRUE(enabled("clearLayerButton"));
     EXPECT_TRUE(enabled("deleteButton"));
@@ -1468,6 +1468,7 @@ TEST(LayerPanel, MultiSelectLeavesFourButtons) {
     EXPECT_TRUE(enabled("deleteButton"));
     EXPECT_TRUE(enabled("mergeLayersButton"));
     EXPECT_TRUE(enabled("duplicateButton"));
+    EXPECT_TRUE(enabled("newFolderButton"));
     for (const char* name : oneLayerOnly)
         EXPECT_FALSE(enabled(name)) << name;
     EXPECT_FALSE(child<QComboBox>(panel, "blendModeCombo")->isEnabled());
@@ -1520,6 +1521,35 @@ TEST(LayerPanel, DuplicateCopiesEveryChosen) {
     EXPECT_EQ(s.doc.currentLayerId(), rootIds[4]);
     Sample::must(s.doc.undo());
     EXPECT_EQ(s.children(kNoLayer).size(), 3u);
+}
+
+// New Layer Folder with several layers chosen puts them in the new folder, which is then the one row chosen, open to show them. With one
+// layer chosen the folder is empty.
+TEST(LayerPanel, FolderButtonTakesChosen) {
+    test::applyTheme();
+    Sample s;
+    LayerPanel panel;
+    panel.resize(test::px(236), test::px(560));
+    panel.setDocument(&s.doc);
+    panel.show();
+    auto* model = panel.findChild<LayerTreeModel*>();
+    selectRows(panel, *model, {s.bottom, s.top, s.inner2});
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("layer_panel_folder_before")));
+    child<QToolButton>(panel, "newFolderButton")->click();
+    const LayerId made = s.doc.currentLayerId();
+    ASSERT_TRUE(s.doc.currentLayer()->isFolder());
+    EXPECT_EQ(s.children(made), (Ids{s.bottom, s.inner2, s.top}));
+    EXPECT_EQ(s.children(kNoLayer), (Ids{s.folder, made}));
+    EXPECT_EQ(s.steps(), 1);
+    EXPECT_EQ(panel.selectedLayers(), Ids{made});
+    EXPECT_TRUE(child<QTreeView>(panel, "layerTree")->isExpanded(model->indexOf(made)));
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(test::saveScreenshot(panel.grab(), QStringLiteral("layer_panel_folder_after")));
+
+    child<QToolButton>(panel, "newFolderButton")->click();
+    ASSERT_TRUE(s.doc.currentLayer()->isFolder());
+    EXPECT_NE(s.doc.currentLayerId(), made);
+    EXPECT_TRUE(s.doc.currentLayer()->children.empty());
 }
 
 TEST(LayerPanel, ButtonsActOnAllInOneStep) {

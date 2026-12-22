@@ -716,6 +716,21 @@ void selectLayerRows(MainWindow& window, std::initializer_list<LayerId> ids) {
 
 }
 
+// Layer › New Layer Folder does what the panel's button does: several chosen layers go into the new folder.
+TEST_F(SelectionMenuTest, FolderCommandTakesChosen) {
+    const LayerId low = doc()->currentLayerId();
+    const LayerId high = doc()->addLayer().value();
+    selectLayerRows(*window, {low, high});
+    const int base = steps();
+    trigger("layer.newFolder");
+    ASSERT_TRUE(doc()->currentLayer()->isFolder());
+    EXPECT_EQ(doc()->layers().parentOf(low)->props.id, doc()->currentLayerId());
+    EXPECT_EQ(doc()->layers().parentOf(high)->props.id, doc()->currentLayerId());
+    EXPECT_EQ(steps(), base + 1);
+    trigger("layer.newFolder");
+    EXPECT_TRUE(doc()->currentLayer()->children.empty()) << "one row chosen: an empty folder";
+}
+
 // With several layers chosen in the Layers panel, Copy takes all of them and Paste puts them back above the current layer, in
 // their order, as one step, chosen. Other programs get the picture they make together.
 TEST_F(SelectionMenuTest, CopiesAllChosenLayers) {

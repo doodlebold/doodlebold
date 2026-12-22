@@ -19,6 +19,9 @@ namespace doodlebold::layer_ops {
 
 EditResult<LayerId> addLayer(DocumentState& s);
 EditResult<LayerId> addFolder(DocumentState& s);
+// New Layer Folder with several layers chosen: a folder where the topmost of them is, holding them all, moved in as moveLayers moves
+// them; it is current. NoSuchLayer with none.
+EditResult<LayerId> addFolderHolding(DocumentState& s, const std::vector<LayerId>& ids);
 EditResult<LayerId> duplicate(DocumentState& s, LayerId id);
 // Duplicate Layer with several chosen: each (layer_ops::topMost, a folder with what is in it) duplicated just above itself, as
 // duplicate does; the top copy current. Returns the copies' ids, bottom to top. NoSuchLayer with none.

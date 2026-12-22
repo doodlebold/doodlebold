@@ -259,6 +259,21 @@ EditResult<> moveLayers(DocumentState& s, const std::vector<LayerId>& ids, Layer
     return {};
 }
 
+EditResult<LayerId> addFolderHolding(DocumentState& s, const std::vector<LayerId>& ids) {
+    using R = EditResult<LayerId>;
+    const std::vector<LayerId> parts = topMost(s.layers, ids);
+    if (parts.empty())
+        return R::failure(EditError::NoSuchLayer);
+    s.current = parts.back();  // the topmost: a new folder goes above the current layer
+    const auto folder = addFolder(s);
+    if (!folder)
+        return folder;
+    if (const auto moved = moveLayers(s, parts, folder.value(), 0); !moved)
+        return R::failure(moved.error());
+    s.maskTarget = false;
+    return folder;
+}
+
 EditResult<> clearLayers(DocumentState& s, const std::vector<LayerId>& ids) {
     bool cleared = false;
     std::optional<EditError> refusal;

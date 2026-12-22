@@ -409,7 +409,12 @@ void MainWindow::specifyBackgroundColor() {
 
 void MainWindow::registerLayerCommands() {
     bind("layer.newNormal", [this] { withLayer([this](Document* d, LayerId) { report(d->addLayer()); }); });
-    bind("layer.newFolder", [this] { withLayer([this](Document* d, LayerId) { report(d->addFolder()); }); });
+    bind("layer.newFolder", [this] {
+        withLayer([this](Document* d, LayerId) {
+            const auto ids = m_layers->selectedLayers();
+            report(ids.size() > 1 ? d->addFolderHolding(ids) : d->addFolder());
+        });
+    });
     // Its key duplicates the frames chosen in the timeline instead; the menu's entry, the layer (decided 2026-12-15).
     bind("layer.copy", [this] {
         if (framesChosenInTimeline() && m_layerMenuPick != command(QStringLiteral("layer.copy"))) {

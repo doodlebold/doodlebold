@@ -1024,7 +1024,7 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     m_mergeButton = addButton(1, 1, "layer-merge", tr("Merge Layers"), "mergeLayersButton", "layer.merge");
     auto* clear = addButton(1, 4, "layer-clear", tr("Clear Layer"), "clearLayerButton", "layer.erase");
     m_deleteButton = addButton(1, 5, "layer-delete", tr("Delete Layer"), "deleteButton", "layer.delete");
-    m_oneLayerButtons = {newLayer, newFolder, mergeDown};
+    m_oneLayerButtons = {newLayer, mergeDown};
 
     m_view = new LayerTreeView(this);
     m_view->setObjectName(QStringLiteral("layerTree"));
@@ -1105,7 +1105,7 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     });
     connect(newFolder, &QToolButton::clicked, this, [this, refuseIfFailed] {
         if (m_doc)
-            refuseIfFailed(m_doc->addFolder());
+            refuseIfFailed(m_selected.size() > 1 ? m_doc->addFolderHolding(m_selected) : m_doc->addFolder());
     });
     connect(duplicate, &QToolButton::clicked, this, [this, refuseIfFailed] {
         if (!m_doc)

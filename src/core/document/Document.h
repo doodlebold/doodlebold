@@ -285,6 +285,8 @@ public:
 
     EditResult<LayerId> addLayer();
     EditResult<LayerId> addFolder();
+    // New Layer Folder with several layers chosen, as one undo step (layer_ops::addFolderHolding).
+    EditResult<LayerId> addFolderHolding(const std::vector<LayerId>& ids);
     EditResult<LayerId> duplicateLayer(LayerId id);
     // Duplicate Layer with several layers chosen, as one undo step (layer_ops::duplicateLayers); the copies' ids, bottom to top.
     EditResult<std::vector<LayerId>> duplicateLayers(const std::vector<LayerId>& ids);

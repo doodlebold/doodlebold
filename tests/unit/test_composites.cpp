@@ -294,6 +294,7 @@ TEST(Composites, ABlocksPictureCannotChange) {
     expectRefused(doc.maskPaintTarget(id), EditError::InComposite, "painting a mask");
     expectRefused(doc.addLayer(), EditError::InComposite, "a new layer");
     expectRefused(doc.addFolder(), EditError::InComposite, "a new folder");
+    expectRefused(doc.addFolderHolding(doc.frameLayers()), EditError::InComposite, "a folder of its layers");
     expectRefused(doc.duplicateLayer(id), EditError::InComposite, "a duplicate");
     expectRefused(doc.fillLayer(id, Qt::red), EditError::InComposite, "a fill");
     expectRefused(doc.clearLayer(id), EditError::InComposite, "clearing");

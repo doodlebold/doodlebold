@@ -664,6 +664,11 @@ EditResult<LayerId> Document::addFolder() {
     return apply(tr("New Layer Folder"), addingLayer(framed([](DocumentState& s) { return layer_ops::addFolder(s); })));
 }
 
+EditResult<LayerId> Document::addFolderHolding(const std::vector<LayerId>& ids) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
+    return apply(tr("New Layer Folder"), addingLayer(framed([&ids](DocumentState& s) { return layer_ops::addFolderHolding(s, ids); })));
+}
+
 EditResult<LayerId> Document::duplicateLayer(LayerId id) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
     return apply(tr("Duplicate Layer"), framed([id](DocumentState& s) { return layer_ops::duplicate(s, id); }));
