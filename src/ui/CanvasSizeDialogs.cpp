@@ -92,8 +92,8 @@ int proportional(double edited, int editedSide, int otherSide) {
     return std::max(1, static_cast<int>(std::lround(edited * otherSide / editedSide)));
 }
 
-// What a size field holds that is past the limit, which the limit's note then shows.
-bool pastLimit(const QLineEdit* edit, int along, bool percent) {
+// What a size field holds that is past the limit.
+bool sidePastLimit(const QLineEdit* edit, int along, bool percent) {
     const auto v = parseNumber(edit->text());
     return v && (percent ? *v * along / kWholePercent : *v) > kMaxCanvasSide;
 }
@@ -250,27 +250,108 @@ EditResult<> askImageSize(Document& doc, QWidget* parent) {
                              [&](const Document::FrameProgress& p) { return doc.scaleImage(dialog.newSize(), dialog.filter(), p); });
 }
 
+SizeFields::SizeFields(const QSize& current, bool linked, QWidget* dialog) : QObject(dialog), m_current(current), m_dialog(dialog) {
+    m_width = numberEdit(QStringLiteral("widthEdit"), dialog);
+    m_height = numberEdit(QStringLiteral("heightEdit"), dialog);
+    m_link = makeLinkButton(dialog, linked);
+    m_unit = new QComboBox(dialog);
+    m_unit->setObjectName(QStringLiteral("sizeUnitCombo"));
+    m_unit->insertItem(kPixelsEntry, tr("pixels"));
+    m_unit->insertItem(kPercentEntry, tr("percent"));
+    m_newSize = new QLabel(dialog);
+    m_newSize->setObjectName(QStringLiteral("pixelsLabel"));
+    showSize(current);
+
+    connect(m_width, &QLineEdit::textEdited, this, [this] { keepProportion(m_width); });
+    connect(m_height, &QLineEdit::textEdited, this, [this] { keepProportion(m_height); });
+    connect(m_unit, &QComboBox::currentIndexChanged, this, [this](int entry) {
+        // The fields show the size they held in the other unit, as far as they hold one.
+        const auto w = pixels(m_width, m_current.width()), h = pixels(m_height, m_current.height());
+        m_percent = entry == kPercentEntry;
+        showSize(QSize(w.value_or(0), h.value_or(0)));
+        emit changed();
+    });
+}
+
+int SizeFields::build(QGridLayout* grid) {
+    int row = 0;
+    auto* currentSize = new QLabel(sizeText(m_current), m_dialog);
+    currentSize->setObjectName(QStringLiteral("currentSizeLabel"));
+    grid->addWidget(rightLabel(tr("Current Size :"), m_dialog), row, 0);
+    grid->addWidget(currentSize, row, 1, 1, 2);
+    ++row;
+
+    auto* sizeRow = new QHBoxLayout;
+    sizeRow->setContentsMargins(0, 0, 0, 0);
+    sizeRow->setSpacing(Theme::metric(Theme::Metric::Gap));
+    sizeRow->addWidget(m_link);
+    sizeRow->addWidget(m_unit, 1);
+    grid->addLayout(sizeRow, row, 2, 2, 1, Qt::AlignVCenter);
+    grid->addWidget(rightLabel(tr("Width :"), m_dialog), row, 0);
+    grid->addWidget(m_width, row, 1);
+    ++row;
+    grid->addWidget(rightLabel(tr("Height :"), m_dialog), row, 0);
+    grid->addWidget(m_height, row, 1);
+    ++row;
+
+    grid->addWidget(rightLabel(tr("New Size :"), m_dialog), row, 0);
+    grid->addWidget(m_newSize, row, 1, 1, 2);
+    return row + 1;
+}
+
+std::optional<int> SizeFields::pixels(const QLineEdit* edit, int along) const {
+    const auto v = parseNumber(edit->text());
+    if (!v)
+        return std::nullopt;
+    const auto px = static_cast<int>(std::lround(m_percent ? *v * along / kWholePercent : *v));
+    return px >= 1 ? std::optional(px) : std::nullopt;
+}
+
+void SizeFields::showSize(const QSize& size) {
+    const auto text = [this](int px, int along) {
+        if (px < 1)
+            return QString();
+        return m_percent ? QString::number(kWholePercent * px / along) : QString::number(px);
+    };
+    m_width->setText(text(size.width(), m_current.width()));
+    m_height->setText(text(size.height(), m_current.height()));
+}
+
+void SizeFields::keepProportion(QLineEdit* edited) {
+    if (m_link->isChecked()) {
+        QLineEdit* other = edited == m_width ? m_height : m_width;
+        if (m_percent) {
+            other->setText(edited->text());
+        } else if (const auto v = parseNumber(edited->text())) {
+            other->setText(QString::number(edited == m_width ? proportional(*v, m_current.width(), m_current.height())
+                                                             : proportional(*v, m_current.height(), m_current.width())));
+        }
+    }
+    emit changed();
+}
+
+QSize SizeFields::newSize() const {
+    const auto w = pixels(m_width, m_current.width()), h = pixels(m_height, m_current.height());
+    if (!w || !h)
+        return {};
+    const QSize size(*w, *h);
+    return layer_ops::withinCanvasLimits(size) ? size : QSize();
+}
+
+bool SizeFields::pastLimit() const {
+    return sidePastLimit(m_width, m_current.width(), m_percent) || sidePastLimit(m_height, m_current.height(), m_percent);
+}
+
 CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, QWidget* parent)
-    : QDialog(parent), m_current(current), m_picture(std::move(picture)) {
+    : QDialog(parent),
+      m_current(current),
+      m_picture(std::move(picture)),
+      m_fields(new SizeFields(current, false, this)) {  // not linked: a canvas is often widened or heightened on one side only
     setWindowTitle(tr("Canvas Size"));
     auto* grid = new QGridLayout;
     Theme::spaceFields(grid);
     grid->setColumnStretch(1, 1);
-    auto* currentSize = new QLabel(sizeText(current), this);
-    currentSize->setObjectName(QStringLiteral("currentSizeLabel"));
-    grid->addWidget(rightLabel(tr("Current Size :"), this), 0, 0);
-    grid->addWidget(currentSize, 0, 1, 1, 2);
-
-    m_width = numberEdit(QStringLiteral("widthEdit"), this);
-    m_height = numberEdit(QStringLiteral("heightEdit"), this);
-    m_width->setText(QString::number(current.width()));
-    m_height->setText(QString::number(current.height()));
-    m_link = makeLinkButton(this, false);  // a canvas is often widened or heightened on one side only
-    grid->addWidget(rightLabel(tr("Width :"), this), 1, 0);
-    grid->addWidget(m_width, 1, 1);
-    grid->addWidget(rightLabel(tr("Height :"), this), 2, 0);
-    grid->addWidget(m_height, 2, 1);
-    grid->addWidget(m_link, 1, 2, 2, 1, Qt::AlignVCenter);
+    int row = m_fields->build(grid);
 
     // The picture stays at the cell chosen; the arrows round it show which way the canvas grows.
     auto* cells = new QGridLayout;
@@ -289,31 +370,23 @@ CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, 
         cells->addWidget(b, cell / kAnchorSide, cell % kAnchorSide);
         m_anchors[static_cast<std::size_t>(cell)] = b;
     }
-    grid->addWidget(rightLabel(tr("Anchor :"), this), 3, 0, Qt::AlignRight | Qt::AlignTop);
-    grid->addLayout(cells, 3, 1, 1, 2, Qt::AlignLeft);
+    grid->addWidget(rightLabel(tr("Anchor :"), this), row, 0, Qt::AlignRight | Qt::AlignTop);
+    grid->addLayout(cells, row, 1, 1, 2, Qt::AlignLeft);
+    ++row;
     m_limit = makeLimitLabel(this);
-    grid->addWidget(m_limit, 4, 1, 1, 2);
+    grid->addWidget(m_limit, row, 1, 1, 2);
 
     m_preview = previewLabel(QStringLiteral("preview"), this);
-    QHBoxLayout* row = besideTheFields(grid);
-    row->addWidget(m_preview, 0, Qt::AlignTop);
+    QHBoxLayout* columns = besideTheFields(grid);
+    columns->addWidget(m_preview, 0, Qt::AlignTop);
     auto* buttons = okCancel(this, m_ok);
     auto* layout = new QVBoxLayout(this);
     Theme::padDialog(layout);
-    layout->addLayout(row);
+    layout->addLayout(columns);
     layout->addWidget(buttons);
 
-    connect(m_width, &QLineEdit::textEdited, this, [this] { keepProportion(m_width); });
-    connect(m_height, &QLineEdit::textEdited, this, [this] { keepProportion(m_height); });
+    connect(m_fields, &SizeFields::changed, this, &CanvasSizeDialog::refresh);
     chooseAnchor(m_anchor);
-}
-
-QSize CanvasSizeDialog::newSize() const {
-    const auto w = parseNumber(m_width->text()), h = parseNumber(m_height->text());
-    if (!w || !h)
-        return {};
-    const QSize size(static_cast<int>(std::lround(*w)), static_cast<int>(std::lround(*h)));
-    return layer_ops::withinCanvasLimits(size) ? size : QSize();
 }
 
 Qt::Alignment CanvasSizeDialog::anchor() const {
@@ -321,17 +394,6 @@ Qt::Alignment CanvasSizeDialog::anchor() const {
     const Qt::Alignment across = col < kAnchorMiddle ? Qt::AlignLeft : col > kAnchorMiddle ? Qt::AlignRight : Qt::AlignHCenter;
     const Qt::Alignment down = row < kAnchorMiddle ? Qt::AlignTop : row > kAnchorMiddle ? Qt::AlignBottom : Qt::AlignVCenter;
     return across | down;
-}
-
-void CanvasSizeDialog::keepProportion(QLineEdit* edited) {
-    if (m_link->isChecked())
-        if (const auto v = parseNumber(edited->text())) {
-            if (edited == m_width)
-                m_height->setText(QString::number(proportional(*v, m_current.width(), m_current.height())));
-            else
-                m_width->setText(QString::number(proportional(*v, m_current.height(), m_current.width())));
-        }
-    refresh();
 }
 
 void CanvasSizeDialog::chooseAnchor(int cell) {
@@ -352,46 +414,27 @@ void CanvasSizeDialog::chooseAnchor(int cell) {
 }
 
 void CanvasSizeDialog::refresh() {
-    const QSize size = newSize().isEmpty() ? m_current : newSize();
+    const QSize size = newSize();
+    const QSize shown = size.isEmpty() ? m_current : size;
     m_preview->setPixmap(
-        canvasPreview(m_picture, m_current, size, layer_ops::canvasOffset(m_current, size, anchor()), devicePixelRatioF()));
-    m_ok->setEnabled(!newSize().isEmpty());
-    m_limit->setVisible(pastLimit(m_width, m_current.width(), false) || pastLimit(m_height, m_current.height(), false));
+        canvasPreview(m_picture, m_current, shown, layer_ops::canvasOffset(m_current, shown, anchor()), devicePixelRatioF()));
+    m_ok->setEnabled(!size.isEmpty());
+    const bool pastLimit = m_fields->pastLimit();
+    m_limit->setVisible(pastLimit);
+    // Past the limit, the limit's note says what is wrong.
+    pixelsLabel()->setText(!size.isEmpty() ? sizeText(size) : pastLimit ? QString() : tr("Enter a width and a height."));
 }
 
 ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, QWidget* parent)
-    : QDialog(parent), m_current(current), m_picture(std::move(picture)) {
+    : QDialog(parent),
+      m_current(current),
+      m_picture(std::move(picture)),
+      m_fields(new SizeFields(current, true, this)) {  // linked: a picture scaled keeps its shape unless asked otherwise
     setWindowTitle(tr("Image Size"));
     auto* grid = new QGridLayout;
     Theme::spaceFields(grid);
     grid->setColumnStretch(1, 1);
-    auto* currentSize = new QLabel(sizeText(current), this);
-    currentSize->setObjectName(QStringLiteral("currentSizeLabel"));
-    grid->addWidget(rightLabel(tr("Current Size :"), this), 0, 0);
-    grid->addWidget(currentSize, 0, 1, 1, 2);
-
-    m_width = numberEdit(QStringLiteral("widthEdit"), this);
-    m_height = numberEdit(QStringLiteral("heightEdit"), this);
-    m_link = makeLinkButton(this, true);  // a picture scaled keeps its shape unless asked otherwise
-    m_unit = new QComboBox(this);
-    m_unit->setObjectName(QStringLiteral("sizeUnitCombo"));
-    m_unit->insertItem(kPixelsEntry, tr("pixels"));
-    m_unit->insertItem(kPercentEntry, tr("percent"));
-    auto* sizeRow = new QHBoxLayout;
-    sizeRow->setContentsMargins(0, 0, 0, 0);
-    sizeRow->setSpacing(Theme::metric(Theme::Metric::Gap));
-    sizeRow->addWidget(m_link);
-    sizeRow->addWidget(m_unit, 1);
-    grid->addWidget(rightLabel(tr("Width :"), this), 1, 0);
-    grid->addWidget(m_width, 1, 1);
-    grid->addWidget(rightLabel(tr("Height :"), this), 2, 0);
-    grid->addWidget(m_height, 2, 1);
-    grid->addLayout(sizeRow, 1, 2, 2, 1, Qt::AlignVCenter);
-
-    m_pixels = new QLabel(this);
-    m_pixels->setObjectName(QStringLiteral("pixelsLabel"));
-    grid->addWidget(rightLabel(tr("New Size :"), this), 3, 0);
-    grid->addWidget(m_pixels, 3, 1, 1, 2);
+    int row = m_fields->build(grid);
 
     m_filter = new QComboBox(this);
     m_filter->setObjectName(QStringLiteral("resamplingCombo"));
@@ -399,10 +442,11 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, QW
     m_filter->addItem(tr("Bilinear (smooth)"), static_cast<int>(transform::ScaleFilter::Bilinear));
     m_filter->addItem(tr("Bicubic (smooth, sharper)"), static_cast<int>(transform::ScaleFilter::Bicubic));
     m_filter->setCurrentIndex(m_filter->findData(static_cast<int>(transform::ScaleFilter::Bicubic)));
-    grid->addWidget(rightLabel(tr("Resampling :"), this), 4, 0);
-    grid->addWidget(m_filter, 4, 1, 1, 2);
+    grid->addWidget(rightLabel(tr("Resampling :"), this), row, 0);
+    grid->addWidget(m_filter, row, 1, 1, 2);
+    ++row;
     m_limit = makeLimitLabel(this);
-    grid->addWidget(m_limit, 5, 1, 1, 2);
+    grid->addWidget(m_limit, row, 1, 1, 2);
 
     // Above the fields: the whole picture at its new proportions, and a part of it at 100 % as the resampling makes it.
     m_preview = previewLabel(QStringLiteral("preview"), this);
@@ -422,56 +466,8 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, QW
     layout->addLayout(grid);
     layout->addWidget(buttons);
     connect(m_filter, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
-
-    connect(m_width, &QLineEdit::textEdited, this, [this] { keepProportion(m_width); });
-    connect(m_height, &QLineEdit::textEdited, this, [this] { keepProportion(m_height); });
-    connect(m_unit, &QComboBox::currentIndexChanged, this, [this](int entry) {
-        // The fields show the size they held in the other unit, as far as they hold one.
-        const auto w = pixels(m_width, m_current.width()), h = pixels(m_height, m_current.height());
-        m_percent = entry == kPercentEntry;
-        showSize(QSize(w.value_or(0), h.value_or(0)));
-    });
-    showSize(current);
-}
-
-std::optional<int> ImageSizeDialog::pixels(const QLineEdit* edit, int along) const {
-    const auto v = parseNumber(edit->text());
-    if (!v)
-        return std::nullopt;
-    const auto px = static_cast<int>(std::lround(m_percent ? *v * along / kWholePercent : *v));
-    return px >= 1 ? std::optional(px) : std::nullopt;
-}
-
-void ImageSizeDialog::showSize(const QSize& size) {
-    const auto text = [this](int px, int along) {
-        if (px < 1)
-            return QString();
-        return m_percent ? QString::number(kWholePercent * px / along) : QString::number(px);
-    };
-    m_width->setText(text(size.width(), m_current.width()));
-    m_height->setText(text(size.height(), m_current.height()));
+    connect(m_fields, &SizeFields::changed, this, &ImageSizeDialog::refresh);
     refresh();
-}
-
-void ImageSizeDialog::keepProportion(QLineEdit* edited) {
-    if (m_link->isChecked()) {
-        QLineEdit* other = edited == m_width ? m_height : m_width;
-        if (m_percent) {
-            other->setText(edited->text());
-        } else if (const auto v = parseNumber(edited->text())) {
-            other->setText(QString::number(edited == m_width ? proportional(*v, m_current.width(), m_current.height())
-                                                             : proportional(*v, m_current.height(), m_current.width())));
-        }
-    }
-    refresh();
-}
-
-QSize ImageSizeDialog::newSize() const {
-    const auto w = pixels(m_width, m_current.width()), h = pixels(m_height, m_current.height());
-    if (!w || !h)
-        return {};
-    const QSize size(*w, *h);
-    return layer_ops::withinCanvasLimits(size) ? size : QSize();
 }
 
 transform::ScaleFilter ImageSizeDialog::filter() const {
@@ -483,9 +479,9 @@ void ImageSizeDialog::refresh() {
     const QSize shown = size.isEmpty() ? m_current : size;
     m_preview->setPixmap(imagePreview(m_picture, shown, devicePixelRatioF()));
     m_sample->setPixmap(samplePreview(m_picture, m_current, shown, filter(), devicePixelRatioF()));
-    m_pixels->setText(size.isEmpty() ? QString() : sizeText(size));
+    pixelsLabel()->setText(size.isEmpty() ? QString() : sizeText(size));
     m_ok->setEnabled(!size.isEmpty());
-    m_limit->setVisible(pastLimit(m_width, m_current.width(), m_percent) || pastLimit(m_height, m_current.height(), m_percent));
+    m_limit->setVisible(m_fields->pastLimit());
 }
 
 }

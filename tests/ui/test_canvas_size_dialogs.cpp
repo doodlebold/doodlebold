@@ -118,6 +118,53 @@ TEST_F(CanvasSizeDialogs, CanvasSizeLinkKeepsProportion) {
     EXPECT_EQ(dialog.newSize(), QSize(50, 25));
 }
 
+// Percent is of the current size, starting at 100, and New Size says what it comes to in pixels.
+TEST_F(CanvasSizeDialogs, CanvasSizeTakesPercent) {
+    CanvasSizeDialog dialog(QSize(200, 150), canvasPicture(painting(QSize(200, 150)), white()));
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("200 × 150 pixels"));
+    dialog.unitCombo()->setCurrentIndex(1);
+    EXPECT_EQ(dialog.widthEdit()->text(), QStringLiteral("100"));
+    EXPECT_EQ(dialog.heightEdit()->text(), QStringLiteral("100"));
+    EXPECT_EQ(dialog.newSize(), QSize(200, 150)) << "the unit alone changes nothing";
+    const QImage before = shown(dialog.preview());
+    type(dialog.widthEdit(), QStringLiteral("150"));
+    EXPECT_EQ(dialog.newSize(), QSize(300, 150));
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("300 × 150 pixels"));
+    const QImage wider = shown(dialog.preview());
+    EXPECT_NE(wider, before);
+    dialog.anchorButton(3)->click();
+    EXPECT_NE(shown(dialog.preview()), wider) << "the picture moves to the left side";
+    dialog.adjustSize();
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("canvas-size-dialog-percent")));
+    dialog.unitCombo()->setCurrentIndex(0);
+    EXPECT_EQ(dialog.widthEdit()->text(), QStringLiteral("300")) << "the size typed, now in pixels";
+    EXPECT_EQ(dialog.newSize(), QSize(300, 150));
+}
+
+TEST_F(CanvasSizeDialogs, CanvasSizeLinksPercent) {
+    CanvasSizeDialog dialog(QSize(200, 100));
+    dialog.unitCombo()->setCurrentIndex(1);
+    dialog.linkButton()->setChecked(true);
+    type(dialog.widthEdit(), QStringLiteral("50"));
+    EXPECT_EQ(dialog.heightEdit()->text(), QStringLiteral("50"));
+    EXPECT_EQ(dialog.newSize(), QSize(100, 50));
+}
+
+TEST_F(CanvasSizeDialogs, CanvasSizeLimitsPercent) {
+    CanvasSizeDialog dialog(QSize(200, 150));
+    dialog.unitCombo()->setCurrentIndex(1);
+    type(dialog.widthEdit(), QStringLiteral("10000"));
+    EXPECT_FALSE(dialog.okButton()->isEnabled()) << "20,000 pixels wide";
+    EXPECT_FALSE(dialog.limitLabel()->isHidden()) << "and says why";
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QString());
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("canvas-size-dialog-limit")));
+    type(dialog.widthEdit(), QString());
+    EXPECT_FALSE(dialog.okButton()->isEnabled());
+    EXPECT_TRUE(dialog.limitLabel()->isHidden());
+    EXPECT_EQ(dialog.pixelsLabel()->text(), QStringLiteral("Enter a width and a height."));
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("canvas-size-dialog-empty")));
+}
+
 TEST_F(CanvasSizeDialogs, AnchorShowsGrowthDirection) {
     CanvasSizeDialog dialog(QSize(200, 150));
     dialog.anchorButton(8)->click();
@@ -178,6 +225,16 @@ TEST_F(CanvasSizeDialogs, ImageSizePreviewFollows) {
     EXPECT_NE(nearest, bilinear) << "the detail shows the resampling";
     EXPECT_NE(shown(dialog.sample()), bilinear);
     EXPECT_NE(shown(dialog.preview()), whole);
+}
+
+TEST_F(CanvasSizeDialogs, ImageSizePercentStartsAt100) {
+    ImageSizeDialog dialog(QSize(200, 150), canvasPicture(painting(QSize(200, 150)), white()));
+    dialog.unitCombo()->setCurrentIndex(1);
+    EXPECT_EQ(dialog.widthEdit()->text(), QStringLiteral("100"));
+    EXPECT_EQ(dialog.heightEdit()->text(), QStringLiteral("100"));
+    EXPECT_EQ(dialog.newSize(), QSize(200, 150));
+    dialog.adjustSize();
+    EXPECT_TRUE(test::saveScreenshot(dialog.grab(), QStringLiteral("image-size-dialog-percent")));
 }
 
 TEST_F(CanvasSizeDialogs, ImageSizeTakesPercent) {
