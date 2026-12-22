@@ -32,7 +32,8 @@ LayerNode blankCopy(LayerStack& stack, const LayerNode& n, std::map<LayerId, Lay
         out.props.kind = LayerKind::Raster;
     out.props.id = stack.allocateId();
     renamed[n.props.id] = out.props.id;
-    out.pixels = TiledImage(stack.size());
+    if (!n.isFolder())  // a folder has no picture: a file reads it back without one, and a save compares the two
+        out.pixels = TiledImage(stack.size());
     for (const LayerNode& c : n.children)
         out.children.push_back(blankCopy(stack, c, renamed));
     return out;

@@ -822,6 +822,19 @@ TEST(AnimationFile, SavesPastEveryTracksEnd) {
     EXPECT_EQ(back.currentLayerId(), top);
 }
 
+// Clear Track leaves the frame's layers and folders, blank. Out of the stack, a folder given a picture of its own there read back
+// unlike the one written, and every save was refused.
+TEST(AnimationFile, ClearedFolderSaves) {
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.addFolder());
+    ASSERT_TRUE(doc.clearTrack(0));
+    ASSERT_TRUE(doc.newFrame());  // the cleared frame leaves the stack
+    const animation_ops::OwnLayers cleared = animation_ops::ownLayers(doc.state(), 0);
+    ASSERT_TRUE(std::ranges::any_of(cleared, [](const LayerNode* n) { return n->isFolder(); }));
+    doodlebold::testing::expectSavesSafely(doc.content());
+}
+
 // With a hidden track chosen, every command that adds a layer is refused: a layer put there was in no frame, and every save failed.
 // Also with the playhead past the end of the shown track, where Paste and Import Layer had no frame to put theirs in either.
 TEST(AnimationTracks, HiddenTrackTakesNoNewLayer) {
