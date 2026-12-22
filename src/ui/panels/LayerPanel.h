@@ -72,6 +72,11 @@ private:
     void onTreeSelectionChanged(const QModelIndex& current);
     void onTreeRowsSelected();
     void showRowMenu(const QPoint& pos);
+    // Layers dragged out of the list, onto New Layer, Duplicate Layer, Clear Layer or Delete Layer (m_dropButtons): the button does what
+    // it does to them. Points are in the list's viewport.
+    QToolButton* dropButtonAt(const QPoint& pos) const;
+    void showDrag();
+    void dropOutside(const std::vector<LayerId>& layers, const QPoint& pos);
 
     void syncControls();
     void rebuildModes(const LayerNode& layer);
@@ -99,11 +104,17 @@ private:
     QCheckBox* m_clippingCheck = nullptr;
     QCheckBox* m_lockCheck = nullptr;
     QWidget* m_buttons = nullptr;
+    QToolButton* m_newLayerButton = nullptr;
+    QToolButton* m_newFolderButton = nullptr;
     QToolButton* m_newMaskButton = nullptr;
     QToolButton* m_applyMaskButton = nullptr;
     QToolButton* m_mergeButton = nullptr;
     QToolButton* m_deleteButton = nullptr;
     QList<QToolButton*> m_oneLayerButtons;  // off while several layers are selected
+    QList<QToolButton*> m_dropButtons;  // take layers dragged from the list
+    bool m_rowsDragged = false;  // showDrag
+    QLabel* m_dragRow = nullptr;  // the row dragged, outside the list
+    QLabel* m_dragCount = nullptr;  // "3 layers", for several
     QMenu* m_rowMenu = nullptr;
     QList<QAction*> m_rowCommands;  // setRowCommands
     QList<QAction*> m_textRowCommands;

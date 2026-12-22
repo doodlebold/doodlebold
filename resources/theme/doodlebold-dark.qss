@@ -210,6 +210,12 @@ QScrollArea#toolGridScroll > QWidget > QWidget { background: transparent; }
 QTreeView#layerTree { background: transparent; border: none; }
 /* The layer rows draw their own hover and chosen fills (LayerItemDelegate), so the list's item hover would show round them. */
 QTreeView#layerTree::item:hover { background: transparent; }
+/* Layers dragged from the Layers panel's list: the buttons that take them, and the one under the pointer. */
+QToolButton[drop="ready"]:enabled { border-color: @BorderStrong; }
+QToolButton[drop="over"]:enabled { background: @Accent; border-color: @Accent; }
+/* "3 layers", over the panel: outlined in the panel's own colour, so it stands clear of a chosen row under it. */
+QLabel#layerDragCount { background: @Selected; color: @SelectedText; border: @borderStrong solid @Surface; border-radius: @radiusMd;
+    padding: @space2 @space3; }
 
 /* A recovery copy's picture (Recover Unsaved Work): its frame, empty for a copy without one; the picture is never themed. */
 QLabel#recoveryPicture { background: @AlternateBase; border: @border solid @Border; border-radius: @radiusXs; }

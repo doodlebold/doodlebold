@@ -1,6 +1,7 @@
 #include "ui/panels/LayerPanel.h"
 
 #include "core/document/Document.h"
+#include "core/document/LayerOps.h"
 #include "ui/ButtonTips.h"
 #include "ui/CharacterLimit.h"
 #include "ui/Components.h"
@@ -28,6 +29,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointingDevice>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -465,7 +467,8 @@ constexpr int kAutoScrollByPixelMs = 50;
 // The layer list moves its rows itself, with the mouse and with the pen alike, rather than through Qt's drag and drop (QDrag): that
 // goes through the window system, and on Wayland a pen, which speaks the tablet protocol rather than the pointer's, can't start one
 // (feedback: "When using the pen, i cant drag the layers up and down"). The drop is the model's own, as before: one undo step,
-// several rows together, into and out of folders, refused where a folder would go inside itself.
+// several rows together, into and out of folders, refused where a folder would go inside itself. Past the list's edges the panel shows
+// the drag and takes the drop (LayerPanel::showDrag, dropOutside).
 class LayerTreeView : public QTreeView {
 public:
     explicit LayerTreeView(QWidget* parent) : QTreeView(parent) {
@@ -478,8 +481,24 @@ public:
     std::function<void(LayerId, bool mask)> chooseTarget;
     // Back to the current layer's pixels from its mask (a thumbnail Shift+clicked).
     std::function<void()> leaveMask;
+    // A drag of rows began, moved or ended.
+    std::function<void()> moveChanged;
+    // These rows were let go outside the list, at `pos` in its viewport.
+    std::function<void(const std::vector<LayerId>& layers, const QPoint& pos)> droppedOutside;
+    // Beside the list and taking its rows: the list doesn't scroll while they are dragged over it.
+    const QWidget* dropButtons = nullptr;
 
     bool moving() const { return m_move != nullptr; }
+    // Of the drag under way: how many rows, their picture, and where the pointer is, in the viewport.
+    std::size_t movedCount() const { return m_move->ids.size(); }
+    const QPixmap& movePicture() const { return m_move->picture; }
+    QPoint movePointer() const { return m_move->pointer; }
+    // As Qt's drag did on Escape: the rows stay where they were.
+    void cancelMove() {
+        endMove();
+        m_pressTaken = true;  // still pressed: its next moves would drag them again
+    }
+    bool movedOutside() const { return m_move && !viewport()->rect().contains(m_move->pointer); }
 
     // Choosing or revealing a row keeps the list where it was scrolled sideways: Qt's own scrollTo returns it to the left whenever the
     // column is wider than the list.
@@ -557,15 +576,6 @@ protected:
         QTreeView::mouseReleaseEvent(event);
     }
 
-    void keyPressEvent(QKeyEvent* event) override {
-        if (m_move && event->key() == Qt::Key_Escape) {  // as Qt's drag did: Escape puts the rows back
-            endMove();
-            event->accept();
-            return;
-        }
-        QTreeView::keyPressEvent(event);
-    }
-
     // The pen: its press and release go on to make the mouse's (selecting the row, the check boxes), but once it has moved the drag
     // distance on a row, its moves are the list's own, so no mouse move is made from them and nothing starts Qt's drag.
     bool viewportEvent(QEvent* event) override {
@@ -600,7 +610,7 @@ protected:
             option.rect = m_move->drop.indicator;
             style()->drawPrimitive(QStyle::PE_IndicatorItemViewItemDrop, &option, &painter, this);
         }
-        if (m_move->tracked) {
+        if (m_move->tracked && !movedOutside()) {
             painter.setOpacity(kDragPictureOpacity);
             painter.drawPixmap(m_move->pointer - m_move->grip, m_move->picture);
         }
@@ -608,6 +618,12 @@ protected:
 
     void mousePressEvent(QMouseEvent* event) override {
         if (m_move) {  // the pen's drag under way: the platform's mouse press for it, made behind its tablet events
+            event->accept();
+            return;
+        }
+        // Or that press come after the pen's move has landed, as after a quick flick: taken, it would drag the row now there to the same
+        // place, and on Delete Layer a second layer would go.
+        if (m_penMoved && event->pointingDevice()->type() == QInputDevice::DeviceType::Stylus) {
             event->accept();
             return;
         }
@@ -650,6 +666,7 @@ private:
     };
     struct Move {
         std::unique_ptr<QMimeData> layers;
+        std::vector<LayerId> ids;  // the same layers
         Drop drop;
         QPixmap picture;  // the dragged rows as the list shows them, each at its place among them
         QPoint grip;  // where in the picture the drag took hold of it
@@ -712,6 +729,8 @@ private:
 
     Drop dropAt(const QPoint& pos) const {
         Drop drop;
+        if (!viewport()->rect().contains(pos))
+            return drop;
         const QModelIndex index = indexAt(pos);
         if (!index.isValid()) {  // below the rows: the bottom of the top level, a line under the last row
             const QModelIndex lastTop = model()->index(model()->rowCount() - 1, 0);
@@ -758,6 +777,8 @@ private:
             return;
         m_move = std::make_unique<Move>();
         m_move->layers = std::move(layers);
+        for (const QModelIndex& row : rows)
+            m_move->ids.emplace_back(row.data(LayerTreeModel::LayerIdRole).toUInt());
         pictureOf(rows, pressed);
     }
 
@@ -787,12 +808,18 @@ private:
         m_move->pointer = pos;
         m_move->tracked = true;
         m_move->drop = dropAt(pos);
-        const bool atEdge = pos.y() < autoScrollMargin() || pos.y() >= viewport()->height() - autoScrollMargin();
+        const bool atEdge = !overDropButtons(pos) && (pos.y() < autoScrollMargin() || pos.y() >= viewport()->height() - autoScrollMargin());
         if (atEdge && !m_autoScroll.isActive())
             m_autoScroll.start(verticalScrollMode() == ScrollPerItem ? kAutoScrollByRowMs : kAutoScrollByPixelMs);
         else if (!atEdge)
             m_autoScroll.stop();
         viewport()->update();
+        if (moveChanged)
+            moveChanged();
+    }
+
+    bool overDropButtons(const QPoint& pos) const {
+        return dropButtons && dropButtons->rect().contains(dropButtons->mapFromGlobal(viewport()->mapToGlobal(pos)));
     }
 
     // A step towards the edge the pointer is held at, and the drop under the pointer again, as the rows moved beneath it.
@@ -813,6 +840,8 @@ private:
         endMove();
         if (drop.allowed)
             model()->dropMimeData(move->layers.get(), Qt::MoveAction, drop.row, 0, drop.parent);
+        else if (droppedOutside && !viewport()->rect().contains(pos))
+            droppedOutside(move->ids, pos);
     }
 
     void endMove() {
@@ -820,6 +849,8 @@ private:
         m_move.reset();
         setState(NoState);
         viewport()->update();
+        if (moveChanged)
+            moveChanged();
     }
 
     // True when the pen's event is the list's move and taken here.
@@ -945,6 +976,34 @@ private:
     }
 };
 
+namespace {
+
+// How a button shows that dragged rows can be dropped on it, or would be now: the style sheet's QToolButton[drop].
+constexpr char kDropLook[] = "drop";
+const QString kTakesDrop = QStringLiteral("ready");
+const QString kUnderPointer = QStringLiteral("over");
+
+void setDropLook(QToolButton* button, const QString& look) {
+    if (button->property(kDropLook).toString() == look)
+        return;
+    button->setProperty(kDropLook, look);
+    button->style()->unpolish(button);
+    button->style()->polish(button);
+}
+
+// The dragged row's picture as the list draws it under the pointer.
+QPixmap dragPicture(const QPixmap& row) {
+    QPixmap out(row.size());
+    out.setDevicePixelRatio(row.devicePixelRatio());
+    out.fill(Qt::transparent);
+    QPainter painter(&out);
+    painter.setOpacity(kDragPictureOpacity);
+    painter.drawPixmap(0, 0, row);
+    return out;
+}
+
+}
+
 LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     m_model = new LayerTreeModel(this);
 
@@ -1015,8 +1074,8 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
         buttonRows->addWidget(b, row, column);
         return b;
     };
-    auto* newLayer = addButton(0, 0, "layer-new", tr("New Layer"), "newLayerButton", "layer.newNormal");
-    auto* newFolder = addButton(0, 1, "folder-new", tr("New Layer Folder"), "newFolderButton", "layer.newFolder");
+    m_newLayerButton = addButton(0, 0, "layer-new", tr("New Layer"), "newLayerButton", "layer.newNormal");
+    m_newFolderButton = addButton(0, 1, "folder-new", tr("New Layer Folder"), "newFolderButton", "layer.newFolder");
     auto* duplicate = addButton(0, 2, "layer-duplicate", tr("Duplicate Layer"), "duplicateButton", "layer.copy");
     m_newMaskButton = addButton(0, 4, "mask-new", tr("New Layer Mask"), "newMaskButton", nullptr);
     m_applyMaskButton = addButton(0, 5, "mask-apply", tr("Apply Layer Mask"), "applyMaskButton", nullptr);
@@ -1024,7 +1083,8 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     m_mergeButton = addButton(1, 1, "layer-merge", tr("Merge Layers"), "mergeLayersButton", "layer.merge");
     auto* clear = addButton(1, 4, "layer-clear", tr("Clear Layer"), "clearLayerButton", "layer.erase");
     m_deleteButton = addButton(1, 5, "layer-delete", tr("Delete Layer"), "deleteButton", "layer.delete");
-    m_oneLayerButtons = {newLayer, mergeDown};
+    m_oneLayerButtons = {m_newLayerButton, mergeDown};
+    m_dropButtons = {m_newLayerButton, duplicate, clear, m_deleteButton};
 
     m_view = new LayerTreeView(this);
     m_view->setObjectName(QStringLiteral("layerTree"));
@@ -1052,6 +1112,9 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
         if (m_doc)
             m_doc->setMaskTarget(false);
     };
+    m_view->dropButtons = m_buttons;
+    m_view->moveChanged = [this] { showDrag(); };
+    m_view->droppedOutside = [this](const std::vector<LayerId>& layers, const QPoint& pos) { dropOutside(layers, pos); };
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     // Shown only while there is a sideways range, more than kFittedDepth folders deep (LayerTreeView::updateGeometries): asked for as
     // "no horizontal scrollbar at the bottom of the layer panel" when there are more than 2 nested layers.
@@ -1076,6 +1139,17 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     layout->addWidget(m_buttons);
     layout->addWidget(m_view, 1);
 
+    // Over the panel, not in its layout: the rows dragged outside the list (showDrag).
+    m_dragRow = new QLabel(this);
+    m_dragRow->setObjectName(QStringLiteral("layerDragRow"));
+    m_dragCount = new QLabel(this);
+    m_dragCount->setObjectName(QStringLiteral("layerDragCount"));
+    m_dragCount->setFont(Theme::font(Theme::TextRole::Label));
+    for (QLabel* picture : {m_dragRow, m_dragCount}) {
+        picture->setAttribute(Qt::WA_TransparentForMouseEvents);
+        picture->hide();
+    }
+
     // Controls → document. Syncing from the document blocks these signals, so it never creates an undo step.
     connect(m_modeCombo, &QComboBox::currentIndexChanged, this, [this] {
         const QVariant mode = m_modeCombo->currentData();
@@ -1099,11 +1173,11 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
         if (!result)
             refuse(result.error());
     };
-    connect(newLayer, &QToolButton::clicked, this, [this, refuseIfFailed] {
+    connect(m_newLayerButton, &QToolButton::clicked, this, [this, refuseIfFailed] {
         if (m_doc)
             refuseIfFailed(m_doc->addLayer());
     });
-    connect(newFolder, &QToolButton::clicked, this, [this, refuseIfFailed] {
+    connect(m_newFolderButton, &QToolButton::clicked, this, [this, refuseIfFailed] {
         if (m_doc)
             refuseIfFailed(m_selected.size() > 1 ? m_doc->addFolderHolding(m_selected) : m_doc->addFolder());
     });
@@ -1191,6 +1265,63 @@ void LayerPanel::showRowMenu(const QPoint& pos) {
     m_rowMenu->popup(m_view->viewport()->mapToGlobal(pos));
 }
 
+// Of m_dropButtons, the one at `pos` in the list's viewport, if it takes a drop. New Layer does with several layers too, though it is
+// greyed while they are chosen; Delete, greyed on a frame's only layer, doesn't.
+QToolButton* LayerPanel::dropButtonAt(const QPoint& pos) const {
+    const QPoint global = m_view->viewport()->mapToGlobal(pos);
+    for (QToolButton* button : m_dropButtons)
+        if ((button->isEnabled() || button == m_newLayerButton) && button->rect().contains(button->mapFromGlobal(global)))
+            return button;
+    return nullptr;
+}
+
+// Rows dragged: the buttons that take them stand out, the one under the pointer most, and the others are greyed (syncControls). Outside
+// the list a picture of the rows follows the pointer over the panel. It ends at the panel's edge: over the canvas it would have the
+// canvas painted again at every move.
+void LayerPanel::showDrag() {
+    const bool moving = m_view->moving();
+    if (std::exchange(m_rowsDragged, moving) != moving) {
+        if (moving) {
+            // Installed again, the filter comes before those put on since, such as the open Composites popup's, which takes Escape.
+            qApp->installEventFilter(this);
+            m_dragRow->setPixmap(dragPicture(m_view->movePicture()));
+            m_dragCount->setText(tr("%1 layers").arg(m_view->movedCount()));
+        }
+        syncControls();
+    }
+    const bool outside = m_view->movedOutside();
+    const QToolButton* under = outside ? dropButtonAt(m_view->movePointer()) : nullptr;
+    for (QToolButton* button : std::as_const(m_dropButtons))
+        setDropLook(button, !moving ? QString() : button == under ? kUnderPointer : kTakesDrop);
+
+    const QPoint at = outside ? m_view->viewport()->mapTo(this, m_view->movePointer()) : QPoint();
+    const bool shown = outside && rect().contains(at);
+    QLabel* picture = moving && m_view->movedCount() > 1 ? m_dragCount : m_dragRow;
+    m_dragRow->setVisible(shown && picture == m_dragRow);
+    m_dragCount->setVisible(shown && picture == m_dragCount);
+    if (!shown)
+        return;
+    // A button's height below the pointer, so it never covers the button the pointer is on, and whole within the panel's width.
+    picture->resize(picture->sizeHint());
+    const int left = std::clamp(at.x() + Theme::kSpace2, 0, std::max(0, width() - picture->width()));
+    picture->move(left, at.y() + Theme::compact::kControlMd);
+    picture->raise();
+}
+
+void LayerPanel::dropOutside(const std::vector<LayerId>& layers, const QPoint& pos) {
+    QToolButton* button = dropButtonAt(pos);
+    // The buttons act on the chosen rows: those dragged, unless the canvas or its layers changed meanwhile.
+    if (!m_doc || !button || !std::ranges::is_permutation(layers, m_selected))
+        return;
+    if (button != m_newLayerButton) {
+        button->click();
+        return;
+    }
+    m_doc->setCurrentLayer(layer_ops::topMost(m_doc->layers(), layers).back());  // a new layer goes above the current one
+    if (const auto added = m_doc->addLayer(); !added)
+        refuse(added.error());
+}
+
 void LayerPanel::setFramesSelected(bool several) {
     if (several == m_framesSelected)
         return;
@@ -1271,6 +1402,14 @@ void LayerPanel::onTreeRowsSelected() {
 // Key events go to the widget with the keyboard, often the canvas, so the application's events are watched for Shift and Ctrl. A key
 // let go while another window had the keyboard is never heard: the pointer's next move over the list says what is held.
 bool LayerPanel::eventFilter(QObject* watched, QEvent* event) {
+    // Escape is the drag's, wherever the keyboard is: the window's own shortcuts are asked first (ShortcutOverride).
+    if (m_view->moving() && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        event->accept();
+        if (event->type() == QEvent::KeyPress)
+            m_view->cancelMove();
+        return true;
+    }
     switch (event->type()) {
     case QEvent::KeyPress:
     case QEvent::KeyRelease: {
@@ -1322,10 +1461,17 @@ void LayerPanel::syncControls() {
 
     for (QToolButton* button : std::as_const(m_oneLayerButtons))
         button->setEnabled(!several);
+    m_newFolderButton->setEnabled(true);  // off only while layers are dragged, below
     m_mergeButton->setEnabled(several || (layer && layer->isFolder()));  // a folder alone collapses into one layer
     m_deleteButton->setEnabled(m_doc && (m_doc->frameLayerCount() > 1 || m_doc->maskTarget()));  // the mask goes, not the layer
     m_newMaskButton->setEnabled(layer && !several && !layer->mask);
     m_applyMaskButton->setEnabled(layer && !several && layer->mask && !layer->isFolder() && !layer->isText());
+    if (m_rowsDragged) {
+        for (QToolButton* button : m_buttons->findChildren<QToolButton*>())
+            if (!m_dropButtons.contains(button))
+                button->setEnabled(false);
+        m_newLayerButton->setEnabled(true);
+    }
 
     const QSignalBlocker b1(m_modeCombo), b3(m_opacityBar), b4(m_preserveCheck), b5(m_clippingCheck), b6(m_lockCheck);
     if (!layer) {
