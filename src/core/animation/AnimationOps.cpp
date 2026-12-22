@@ -157,11 +157,8 @@ void fadeTracks(const Animation& a, std::vector<LayerNode>& kids) {
     kids = std::move(out);
 }
 
-LayerNode onionOf(const DocumentState& s, int frame, int opacity, const QColor& tint) {
-    std::vector<LayerNode> own;
-    for (const LayerNode* n : ownLayers(s, s.animation.currentTrack, frame))
-        own.push_back(*n);
-    LayerNode drawing = folderNode(QStringLiteral("frame"), 100, std::move(own));
+LayerNode onionOf(const DocumentState& s, const std::vector<ShownFrame>& picture, int opacity, const QColor& tint) {
+    LayerNode drawing = folderNode(QStringLiteral("frame"), 100, shownLayers(picture));
     LayerNode colour;
     colour.props.name = QStringLiteral("tint");
     colour.props.clipping = true;
@@ -1545,14 +1542,10 @@ void sealStack(DocumentState& s) {
 LayerStack beatStack(const DocumentState& s, int beat) {
     LayerStack out = s.layers;
     const Animation& a = s.animation;
-    // A block's copies are those of one beat of its composite, and none in the canvas as a file keeps it (withoutCopies).
-    const auto copiesShown = [&](const AnimationTrack& t) {
-        return t.shown && t.shown == a.composite(t.frames[static_cast<std::size_t>(t.current)].composite) &&
-               t.shownBeat == compositeBeat(a, t, beat);
-    };
+    // A block's copies are those of one picture of its composite, and none in the canvas as a file keeps it (withoutCopies).
     const bool installed = std::ranges::all_of(a.tracks, [&](const AnimationTrack& t) {
         return t.hidden || !t.hasFrames() ||
-               (t.current == (t.showsAt(beat) ? t.frameAtBeat(beat) : -1) && (!t.onBlock() || copiesShown(t)));
+               (t.current == (t.showsAt(beat) ? t.frameAtBeat(beat) : -1) && (!t.onBlock() || copiesShow(a, t, beat)));
     });
     std::vector<LayerNode>& kids = out.root().children;
     if (installed) {
@@ -1582,12 +1575,11 @@ LayerStack beatStack(const DocumentState& s, int beat) {
 std::vector<FrameHandle> handlesAt(const DocumentState& s, int beat) {
     std::vector<FrameHandle> out;
     for (const AnimationTrack& t : s.animation.tracks) {
-        if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
+        if (t.hidden || !t.hasFrames())
             continue;
-        const int frame = t.frameAtBeat(beat);
-        const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
-        if (frame != t.current && handle && std::ranges::find(out, handle) == out.end())
-            out.push_back(handle);
+        for (const ShownFrame& shown : shownAt(s.animation, t, beat))
+            if (const FrameHandle& handle = shown.frame->layers; handle && std::ranges::find(out, handle) == out.end())
+                out.push_back(handle);
     }
     return out;
 }
@@ -1759,17 +1751,16 @@ std::vector<LayerNode> onionSkins(const DocumentState& s) {
     std::vector<LayerNode> out;
     const Animation& a = s.animation;
     const AnimationTrack* t = a.track();
-    if (!t || t->hidden || t->current < 0 || t->frameCount() < 2 || !a.view.onionSkin)
+    if (!t || t->hidden || t->current < 0 || !a.view.onionSkin)
         return out;  // a track ended at the playhead shows nothing, nor do its neighbours
-    const int current = t->current;
     const auto fade = [&](int distance, int count) { return std::max(1, a.view.onionOpacity * (count - distance + 1) / count); };
     // Farthest first, so the nearest lie on top.
-    for (int d = a.view.onionBefore; d >= 1; --d)
-        if (current - d >= 0)
-            out.push_back(onionOf(s, current - d, fade(d, a.view.onionBefore), kOnionBefore));
-    for (int d = a.view.onionAfter; d >= 1; --d)
-        if (current + d < t->frameCount())
-            out.push_back(onionOf(s, current + d, fade(d, a.view.onionAfter), kOnionAfter));
+    const std::vector<std::vector<ShownFrame>> before = picturesBefore(a, *t, a.beat, a.view.onionBefore);
+    for (int d = static_cast<int>(before.size()); d >= 1; --d)
+        out.push_back(onionOf(s, before[static_cast<std::size_t>(d - 1)], fade(d, a.view.onionBefore), kOnionBefore));
+    const std::vector<std::vector<ShownFrame>> after = picturesAfter(a, *t, a.beat, a.view.onionAfter);
+    for (int d = static_cast<int>(after.size()); d >= 1; --d)
+        out.push_back(onionOf(s, after[static_cast<std::size_t>(d - 1)], fade(d, a.view.onionAfter), kOnionAfter));
     return out;
 }
 

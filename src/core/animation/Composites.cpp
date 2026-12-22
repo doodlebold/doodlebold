@@ -87,11 +87,15 @@ std::vector<ShownFrame> shownAt(const Animation& a, const AnimationTrack& t, int
     const CompositeHandle composite = a.composite(frame.composite);
     if (!composite)
         return out;
+    return shownInside(*composite, compositeBeat(a, t, beat));
+}
+
+std::vector<ShownFrame> shownInside(const Composite& composite, int beat) {
+    std::vector<ShownFrame> out;
     // Nested composites: an inner frame could be a block itself, and this would go on into the composite it plays.
-    const int inside = compositeBeat(a, t, beat);
-    for (const AnimationTrack& inner : composite->tracks)
-        if (!inner.hidden && inner.showsAt(inside) && !inner.frames.empty())
-            out.push_back({&inner, &frameOf(inner, inner.frameAtBeat(inside))});
+    for (const AnimationTrack& inner : composite.tracks)
+        if (!inner.hidden && inner.showsAt(beat) && !inner.frames.empty())
+            out.push_back({&inner, &frameOf(inner, inner.frameAtBeat(beat)), inner.opacity});
     return out;
 }
 
@@ -101,18 +105,98 @@ int compositeBeat(const Animation& a, const AnimationTrack& t, int beat) {
     return composite ? (beat - t.startBeat(block)) % composite->beats() : 0;
 }
 
-std::vector<LayerNode> blockLayers(const Animation& a, const AnimationTrack& t, int beat) {
+std::vector<LayerNode> shownLayers(const std::vector<ShownFrame>& shown) {
     std::vector<LayerNode> out;
-    for (const auto& [track, frame] : shownAt(a, t, beat)) {
-        if (!frame->layers)
+    for (const ShownFrame& s : shown) {
+        if (!s.frame->layers)
             continue;
-        const FrameLease own = frame->layers->read();
-        if (track->faded())
-            out.push_back(trackFolder(*track, *own));
+        const FrameLease own = s.frame->layers->read();
+        if (s.opacity < AnimationTrack::kFullOpacity)
+            out.push_back(trackFolder(*s.track, *own));
         else
             out.insert(out.end(), own->begin(), own->end());
     }
     return out;
+}
+
+std::vector<LayerNode> blockLayers(const Animation& a, const AnimationTrack& t, int beat) {
+    return shownLayers(shownAt(a, t, beat));
+}
+
+namespace {
+
+// The beats of a composite on each side of `beat` where a shown track of it goes to another frame or ends: the first beat of what
+// shows at `beat`, and the first after it. A composite begins and ends there too.
+std::pair<int, int> pictureSpan(const Composite& composite, int beat) {
+    int from = 0, to = composite.beats();
+    for (const AnimationTrack& t : composite.tracks) {
+        if (t.hidden || t.frames.empty())
+            continue;
+        if (!t.showsAt(beat)) {
+            from = std::max(from, t.totalBeats());
+            continue;
+        }
+        const int frame = t.frameAtBeat(beat), start = t.startBeat(frame);
+        from = std::max(from, start);
+        to = std::min(to, start + t.holdOf(frame));
+    }
+    return {from, to};
+}
+
+// picturesBefore with `step` -1, picturesAfter with 1.
+std::vector<std::vector<ShownFrame>> picturesBeside(const Animation& a, const AnimationTrack& t, int beat, int count, int step) {
+    std::vector<std::vector<ShownFrame>> out;
+    if (t.frames.empty())
+        return out;
+    int at = t.frameAtBeat(beat);
+    CompositeHandle playing = a.composite(frameOf(t, at).composite);
+    int inside = std::min(beat - t.startBeat(at), t.holdOf(at) - 1);  // which beat of the block
+    const auto shown = [&] {
+        return playing ? shownInside(*playing, inside % playing->beats()) : std::vector<ShownFrame>{{&t, &frameOf(t, at)}};
+    };
+    std::vector<ShownFrame> last = shown();
+    int unchanged = 0;  // beats of the composite gone over since the picture changed
+    while (static_cast<int>(out.size()) < count) {
+        const int before = inside;
+        if (playing) {
+            const auto [from, to] = pictureSpan(*playing, inside % playing->beats());
+            inside += (step < 0 ? from - 1 : to) - inside % playing->beats();
+            unchanged += std::abs(inside - before);
+        }
+        // A whole repeat without another picture: the composite has one, and so has the rest of the block.
+        if (!playing || inside < 0 || inside >= t.holdOf(at) || unchanged > playing->beats()) {
+            at += step;
+            if (at < 0 || at >= t.frameCount())
+                break;
+            playing = a.composite(frameOf(t, at).composite);
+            inside = step < 0 ? t.holdOf(at) - 1 : 0;
+            unchanged = 0;
+        }
+        std::vector<ShownFrame> next = shown();
+        if (next == last)
+            continue;
+        out.push_back(next);
+        last = std::move(next);
+        unchanged = 0;
+    }
+    return out;
+}
+
+}
+
+std::vector<std::vector<ShownFrame>> picturesBefore(const Animation& a, const AnimationTrack& t, int beat, int count) {
+    return picturesBeside(a, t, beat, count, -1);
+}
+
+std::vector<std::vector<ShownFrame>> picturesAfter(const Animation& a, const AnimationTrack& t, int beat, int count) {
+    return picturesBeside(a, t, beat, count, 1);
+}
+
+bool copiesShow(const Animation& a, const AnimationTrack& t, int beat) {
+    if (!t.shown || t.shown != a.composite(frameOf(t, t.current).composite))
+        return false;
+    const int inside = compositeBeat(a, t, beat);
+    return inside == t.shownBeat || shownInside(*t.shown, inside) == shownInside(*t.shown, t.shownBeat);
 }
 
 bool blocksUntouched(const DocumentState& s) {

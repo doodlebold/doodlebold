@@ -1,6 +1,7 @@
 #include "core/document/Document.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/Composites.h"
 #include "core/animation/FrameReadAhead.h"
 #include "core/animation/FrameStore.h"
 
@@ -530,8 +531,8 @@ void Document::installState(DocumentState s) {
 
 // What the read-ahead holds in memory, the most urgent first (frames-off-memory design, part 5): the frames of the beat the canvas
 // shows, which a scrub or playback showing previews waits for; while playing, those of the next FrameReadAhead::kPlayAhead beats
-// in play order; then each shown track's frames near its frame there (FrameStore::kNearFrames, or as far as the onion skins reach
-// where that is more), nearest first, so stepping to the next frame finds it read. Only with a frame store: without one every
+// in play order; then each shown track's pictures near its picture there (FrameStore::kNearFrames, or as far as the onion skins
+// reach where that is more), nearest first, so stepping to the next frame finds it read. Only with a frame store: without one every
 // frame is in memory.
 void Document::readAhead() {
     if (!FrameStore::shared()) {
@@ -559,15 +560,17 @@ void Document::readAhead() {
         }
     }
     const int reach = std::max({FrameStore::kNearFrames, a.view.onionBefore, a.view.onionAfter});
-    for (int d = 1; d <= reach; ++d)
-        for (const AnimationTrack& t : a.tracks) {
-            if (t.hidden || !t.hasFrames())
-                continue;
-            const int at = t.frameAtBeat(shown);
-            for (const int f : {at - d, at + d})
-                if (f >= 0 && f < t.frameCount() && f != t.current)
-                    add(t.frames[static_cast<std::size_t>(f)].layers);
+    std::vector<std::vector<std::vector<animation_ops::ShownFrame>>> beside;  // each shown track's pictures before, then after
+    for (const AnimationTrack& t : a.tracks)
+        if (!t.hidden && t.hasFrames()) {
+            beside.push_back(animation_ops::picturesBefore(a, t, shown, reach));
+            beside.push_back(animation_ops::picturesAfter(a, t, shown, reach));
         }
+    for (std::size_t d = 0; d < std::size_t(reach); ++d)
+        for (const auto& pictures : beside)
+            if (d < pictures.size())
+                for (const animation_ops::ShownFrame& neighbour : pictures[d])
+                    add(neighbour.frame->layers);
     m_readAhead->want(wanted);
 }
 
@@ -1438,20 +1441,54 @@ void Document::endScrub() {
 
 // Whether every shown track's frame at `beat` is in memory: in the stack, or kept by the frame store or someone using it.
 bool Document::inMemoryAt(int beat) const {
-    for (const AnimationTrack& t : m_state.animation.tracks) {
-        if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
-            continue;
-        const int frame = t.frameAtBeat(beat);
-        const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
-        if (frame != t.current && handle && !handle->inMemory())
-            return false;
+    return std::ranges::all_of(animation_ops::handlesAt(m_state, beat), [](const FrameHandle& h) { return h->inMemory(); });
+}
+
+namespace {
+
+// A frame without waiting for the disk: its layers flattened where they are in memory, else its preview, smaller than the canvas and
+// null before it is made.
+QImage quickPicture(const FrameLayers& frame, const QSize& canvas) {
+    if (!frame.inMemory())
+        return frame.previewImage();
+    const FrameLease held = frame.read();
+    std::vector<const LayerNode*> nodes;
+    for (const LayerNode& n : *held)
+        nodes.push_back(&n);
+    return Compositor::flatten(nodes, canvas).toImage();
+}
+
+// The frames a track's block shows, at the opacity `p` has, the track's: over each other first where that fades them, so they don't
+// show through one another.
+void drawBlockPreview(QPainter& p, const QRect& canvas, const std::vector<animation_ops::ShownFrame>& shown) {
+    const double whole = p.opacity();
+    const auto draw = [&](QPainter& to, double opacity) {
+        for (const animation_ops::ShownFrame& s : shown) {
+            to.setOpacity(opacity * s.opacity / AnimationTrack::kFullOpacity);
+            if (s.frame->layers)
+                to.drawImage(canvas, quickPicture(*s.frame->layers, canvas.size()));
+        }
+    };
+    if (whole >= 1.0 || shown.size() < 2) {
+        draw(p, whole);
+        return;
     }
-    return true;
+    QImage together(canvas.size(), QImage::Format_RGBA8888_Premultiplied);
+    together.fill(Qt::transparent);
+    {
+        QPainter over(&together);
+        over.setRenderHint(QPainter::SmoothPixmapTransform);
+        draw(over, 1.0);
+    }
+    p.drawImage(0, 0, together);
+}
+
 }
 
 // What the canvas shows at `beat`, from each shown track's frame there, the lowest first: its layers where they are in memory,
 // else its preview drawn at the canvas's size. A frame without either yet shows nothing. Each track is flattened on its own, so
-// a blend mode over the tracks below shows as Normal until the frames are read (research, design part 3).
+// a blend mode over the tracks below shows as Normal until the frames are read (research, design part 3); on a block, each frame it
+// shows.
 QImage Document::previewPicture(int beat) const {
     QImage out(size(), QImage::Format_RGBA8888_Premultiplied);
     Compositor::renderDisplay(LayerStack(size()), rect(), m_state.background, &out);
@@ -1463,13 +1500,14 @@ QImage Document::previewPicture(int beat) const {
         if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
             continue;
         const int frame = t.frameAtBeat(beat);
-        const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
         p.setOpacity(double(t.opacity) / AnimationTrack::kFullOpacity);  // over the tracks below, the frame's own preview as it is
-        if (frame == t.current || (handle && handle->inMemory())) {
+        if (t.frames[static_cast<std::size_t>(frame)].isBlock()) {
+            drawBlockPreview(p, rect(), animation_ops::shownAt(a, t, beat));
+        } else if (frame == t.current) {
             const animation_ops::OwnLayers own = animation_ops::ownLayers(m_state, i, frame);
             p.drawImage(0, 0, Compositor::flatten(own.nodes, size()).toImage());
-        } else if (handle) {
-            p.drawImage(rect(), handle->previewImage());
+        } else if (const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers) {
+            p.drawImage(rect(), quickPicture(*handle, size()));
         }
     }
     return out;
@@ -1715,8 +1753,17 @@ std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int h
     FrameHandle away;
     if (track >= 0 && track < a.trackCount()) {
         const AnimationTrack& t = a.tracks[static_cast<std::size_t>(track)];
-        if (frame >= 0 && frame < t.frameCount() && frame != t.current)
-            away = t.frames[static_cast<std::size_t>(frame)].layers;
+        if (frame >= 0 && frame < t.frameCount()) {
+            // A block's is its composite's first picture, wherever the playhead is in it: the same for every repeat.
+            if (const CompositeHandle composite = a.composite(t.frames[static_cast<std::size_t>(frame)].composite))
+                return [composite, canvas, maxSide, height, paper = m_state.background.paperColor()] {
+                    std::vector<LayerNode> shown = animation_ops::shownLayers(animation_ops::shownInside(*composite, 0));
+                    std::erase_if(shown, [](const LayerNode& n) { return !n.props.visible; });
+                    return layerThumbnails(shown, canvas, maxSide, height, paper);
+                };
+            if (frame != t.current)
+                away = t.frames[static_cast<std::size_t>(frame)].layers;
+        }
     }
     std::vector<LayerNode> nodes;
     const auto take = [](std::vector<LayerNode>& out, const LayerNode& n) {

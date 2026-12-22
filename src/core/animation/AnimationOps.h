@@ -228,8 +228,8 @@ bool hasEndedTracks(const DocumentState& s);
 DocumentState withEndedTracksLoaded(DocumentState s);
 // The same at the first beat of the current track's `frame`.
 LayerStack frameStack(const DocumentState& s, int frame);
-// The handles of every shown track's frame at `beat` that is away from the playhead (in the stack's frames have none): what
-// showing the beat reads. In the tracks' order, the lowest first, each once.
+// The handles of every shown track's frame at `beat` that is away from the playhead (in the stack's frames have none), and of those
+// a block shows there: what showing the beat reads. In the tracks' order, the lowest first, each once.
 std::vector<FrameHandle> handlesAt(const DocumentState& s, int beat);
 // A track's frame's own layers: the stack's for the frame at the playhead, else its handle's, held in memory while this lives.
 struct OwnLayers {
@@ -290,8 +290,8 @@ QImage exportedBeat(const DocumentState& s, int beat);
 // The same picture over clear, not on the paper (a transparent GIF), premultiplied.
 QImage exportedBeatClear(const DocumentState& s, int beat);
 
-// What the canvas shows besides the stack: the onion skins of the current track's neighbouring frames, tinted kOnionBefore /
-// kOnionAfter, right under that track's layers.
+// What the canvas shows besides the stack: the onion skins of the current track's neighbouring pictures (picturesBefore, picturesAfter:
+// its frames, and those a block goes through), tinted kOnionBefore / kOnionAfter, right under that track's layers.
 inline const QColor kOnionBefore{226, 72, 72};
 inline const QColor kOnionAfter{56, 126, 236};
 std::vector<LayerNode> onionSkins(const DocumentState& s);
