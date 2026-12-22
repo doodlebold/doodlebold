@@ -33,6 +33,7 @@ enum class EditError {
     LastShownTrack,   // at least one track stays shown
     NoSuchTrack,      // a track index outside the animation
     TrackLocked,      // changing or painting a locked track
+    TrackHidden,      // adding a layer while the chosen track is hidden
     UndoLetGo,        // Undo or redo reached a step whose pixels were let go: to keep within memory or the undo files' disk space
     CanvasSizeOutOfRange, // Canvas Size or Image Size asked for a side under 1 or past kMaxCanvasSide
     FilterFailed,     // a plugin's filter failed on part of the layer: nothing of it is kept

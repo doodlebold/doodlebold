@@ -35,6 +35,7 @@ QString describe(EditError e) {
     case EditError::LastShownTrack: return QCoreApplication::translate("EditError", "At least one track stays shown.");
     case EditError::NoSuchTrack: return QCoreApplication::translate("EditError", "There is no such track.");
     case EditError::TrackLocked: return QCoreApplication::translate("EditError", "The track is locked.");
+    case EditError::TrackHidden: return QCoreApplication::translate("EditError", "The track is hidden.");
     case EditError::UndoLetGo:
         return QCoreApplication::translate("EditError", "Steps were let go to keep within the memory or the disk space set in Options › Performance.");
     case EditError::CanvasSizeOutOfRange:

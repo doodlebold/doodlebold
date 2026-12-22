@@ -36,6 +36,16 @@ template <typename Op> auto framed(Op op) {
     return [op = std::move(op)](DocumentState& s) { return animation_ops::inFrame(s, op); };
 }
 
+// A command that adds a layer, refused while the chosen track is hidden: none of its frames is in the stack to take the layer, which
+// would belong to no frame, and a file can't hold that. Paste and Import Layer too, so one rule holds for them all.
+template <typename Op> auto addingLayer(Op op) {
+    return [op = std::move(op)](DocumentState& s) {
+        using R = decltype(op(s));
+        const AnimationTrack* t = s.animation.track();
+        return t && t->hidden ? R::failure(EditError::TrackHidden) : op(s);
+    };
+}
+
 // Each layer's thumbnail, `maxSide` pixels at most, drawn at its opacity over the paper (Document::cellThumbnail).
 QImage layerThumbnails(const std::vector<LayerNode>& nodes, const QSize& canvas, int maxSide, int height, const QColor& paper) {
     QImage out;
@@ -628,12 +638,12 @@ bool Document::showCurrentTrack() {
 
 EditResult<LayerId> Document::addLayer() {
     (void)showCurrentTrack();
-    return apply(tr("New Layer"), framed([](DocumentState& s) { return layer_ops::addLayer(s); }));
+    return apply(tr("New Layer"), addingLayer(framed([](DocumentState& s) { return layer_ops::addLayer(s); })));
 }
 
 EditResult<LayerId> Document::addFolder() {
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
-    return apply(tr("New Layer Folder"), framed([](DocumentState& s) { return layer_ops::addFolder(s); }));
+    return apply(tr("New Layer Folder"), addingLayer(framed([](DocumentState& s) { return layer_ops::addFolder(s); })));
 }
 
 EditResult<LayerId> Document::duplicateLayer(LayerId id) {
@@ -678,7 +688,7 @@ EditResult<LayerId> Document::mergeVisible() {
 
 EditResult<LayerId> Document::flattenImage() {
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
-    return apply(tr("Flatten Image"), framed([](DocumentState& s) { return layer_ops::flatten(s); }));
+    return apply(tr("Flatten Image"), addingLayer(framed([](DocumentState& s) { return layer_ops::flatten(s); })));
 }
 
 EditResult<> Document::reverseCanvas(bool horizontal, const FrameProgress& progress) {
@@ -775,7 +785,7 @@ EditResult<> Document::setLayerProps(LayerId id, const LayerProps& props, int me
 
 EditResult<LayerId> Document::addTextLayer(const TextContent& content) {
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
-    return apply(tr("New Text Layer"), framed([&](DocumentState& s) { return layer_ops::addTextLayer(s, content); }));
+    return apply(tr("New Text Layer"), addingLayer(framed([&](DocumentState& s) { return layer_ops::addTextLayer(s, content); })));
 }
 
 EditResult<> Document::setText(LayerId id, const TextContent& content, int mergeKey) {
@@ -1030,7 +1040,7 @@ EditResult<LayerId> Document::paste(const ClipboardImage& picture, bool keepSele
         return pasted ? EditResult<LayerId>(pasted.value().back()) : EditResult<LayerId>::failure(pasted.error());
     }
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
-    return apply(tr("Paste"), [&](DocumentState& s) -> EditResult<LayerId> {
+    const auto pastePicture = [&](DocumentState& s) -> EditResult<LayerId> {
         if (picture.isNull())
             return EditResult<LayerId>::failure(EditError::NoChange);
         const auto added = layer_ops::addLayer(s);
@@ -1038,7 +1048,8 @@ EditResult<LayerId> Document::paste(const ClipboardImage& picture, bool keepSele
         if (!keepSelection)
             s.selection.reset();
         return added;
-    });
+    };
+    return apply(tr("Paste"), addingLayer(pastePicture));
 }
 
 EditResult<std::vector<LayerId>> Document::pasteLayers(const ClipboardImage& picture, bool keepSelection) {
@@ -1048,26 +1059,28 @@ EditResult<std::vector<LayerId>> Document::pasteLayers(const ClipboardImage& pic
                       : EditResult<std::vector<LayerId>>::failure(pasted.error());
     }
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
-    return apply(tr("Paste"), [&](DocumentState& s) {
+    const auto pasteCopied = [&](DocumentState& s) {
         auto pasted = layer_ops::pasteLayers(s, picture.layers, picture.canvas);
         if (pasted && !keepSelection)
             s.selection.reset();
         return pasted;
-    });
+    };
+    return apply(tr("Paste"), addingLayer(pasteCopied));
 }
 
 EditResult<LayerId> Document::addImageLayer(TiledImage pixels, const QString& name) {
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     if (pixels.size() != size())
         return EditResult<LayerId>::failure(EditError::SizeMismatch);
-    return apply(tr("Import Layer"), [&](DocumentState& s) -> EditResult<LayerId> {
+    const auto importLayer = [&](DocumentState& s) -> EditResult<LayerId> {
         const auto added = layer_ops::addLayer(s);
         LayerNode* node = s.layers.find(added.value());
         node->pixels = std::move(pixels);
         if (!name.isEmpty())
             node->props.name = name;
         return added;
-    });
+    };
+    return apply(tr("Import Layer"), addingLayer(importLayer));
 }
 
 // Whether the layer is one of a locked track's (by its top-level layer).
