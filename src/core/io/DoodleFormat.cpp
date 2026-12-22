@@ -822,6 +822,8 @@ FileResult<Chunk> readChunk(QIODevice& device) {
 struct ManifestReader {
     bool ok = true;
     QString problem;
+    bool repairs = false;  // whether the two states of repairedVersion's files are let through
+    QSet<int> strayTracks;  // the ids of the hidden tracks let through with stray layers (hasStrayLayers)
 
     void fail(const QString& what) {
         if (ok)
@@ -1012,6 +1014,44 @@ bool trackIsWhole(const AnimationTrack& t) {
     return t.current >= 0 && t.current < t.frameCount() && !t.frames[static_cast<std::size_t>(t.current)].layers;
 }
 
+// The versions 0.1.5 to 0.1.52 wrote animations as (0.1.53 and later check a save by reading it back). A New Layer on a hidden track
+// left the layer in the stack as that track's, in none of its frames, and with the playhead past every track's end no layer was
+// current: every reader refused those two canvases. They are repaired as they are read, and nothing else is.
+bool repairedVersion(std::uint32_t version) {
+    return version == DoodleFormat::kAnimationVersion || version == DoodleFormat::kEightBitVersion ||
+           version == DoodleFormat::kSharedTilesVersion || version == DoodleFormat::kOffCanvasMaskVersion;
+}
+
+// The first of those states: a hidden track, whole but for layers in the stack (strayLayersWhole checks which).
+bool hasStrayLayers(const AnimationTrack& t) {
+    return t.hasFrames() && t.hidden && t.current == -1 && !t.layers.empty();
+}
+
+// The stray layers are each at the stack's top and named once, by their track alone, and another layer is there too.
+bool strayLayersWhole(const std::vector<LayerNode>& stack, const std::vector<AnimationTrack>& tracks, const AnimationTrack& t) {
+    const auto named = [&](LayerId id) {
+        std::ptrdiff_t times = 0;
+        for (const AnimationTrack& other : tracks)
+            times += std::ranges::count(other.layers, id);
+        return times;
+    };
+    const auto placed = [&](LayerId id) {
+        return named(id) == 1 && std::ranges::any_of(stack, [id](const LayerNode& n) { return n.props.id == id; });
+    };
+    const auto stray = [&](const LayerNode& n) {
+        return std::ranges::any_of(tracks, [&](const AnimationTrack& other) { return hasStrayLayers(other) && other.owns(n.props.id); });
+    };
+    return std::ranges::all_of(t.layers, placed) && !std::ranges::all_of(stack, stray);
+}
+
+// The second: every shown track has ended at the playhead, its last frame in the stack.
+bool allTracksEnded(std::vector<AnimationTrack> tracks, int beat) {
+    animation_ops::resolveHoldAlways(tracks);  // written cut to a plain hold's (frameToJson)
+    const auto shown = [](const AnimationTrack& t) { return t.hasFrames() && !t.hidden; };
+    const auto ended = [&](const AnimationTrack& t) { return !shown(t) || (!t.showsAt(beat) && t.current == t.frameCount() - 1); };
+    return std::ranges::any_of(tracks, shown) && std::ranges::all_of(tracks, ended);
+}
+
 // A version 23 track's shared layers (none in other versions). A shown track's are in the stack: they join the layers of its
 // frame there. A hidden track's held ones go into `held`, read after its frames' pixels (DoodleFormat::read keepHeldShared).
 void parseShared(const QJsonObject& to, const Animation& a, TreeBuilder& builder, ManifestReader& m, AnimationTrack& t,
@@ -1148,7 +1188,9 @@ void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, Manif
             t.current = -1;
         if (composites && (to.contains(QLatin1String("shared")) || to.contains(QLatin1String("sharedLayers"))))
             m.fail(QStringLiteral("(shared layers)"));  // version 23's alone
-        if (!frameless && !trackIsWhole(t))
+        if (m.repairs && !video && hasStrayLayers(t))
+            m.strayTracks.insert(t.id);
+        else if (!frameless && !trackIsWhole(t))
             m.fail(QStringLiteral("(animation track %1)").arg(t.name));
         a.tracks.push_back(std::move(t));
     }
@@ -1361,6 +1403,7 @@ struct Manifest {
     };
     std::vector<ReferencedFile> referencedFiles;
     std::vector<std::vector<LayerNode>> heldShared;  // by track: a version 23 hidden track's shared layers (parseShared)
+    QSet<int> strayTracks;  // the tracks whose stray layers are to be put away (ManifestReader)
 };
 
 // A version 23 hidden track's shared layers, their pixels read, become the own layers of its frame at the playhead, at the
@@ -1375,7 +1418,7 @@ void keepHeldShared(AnimationTrack& t, int beat, std::vector<LayerNode>& held) {
     frame = FrameLayers::make(std::move(own));
 }
 
-FileResult<Manifest> parseManifest(const QByteArray& compressed, std::uint32_t version) {
+FileResult<Manifest> parseManifest(const QByteArray& compressed, std::uint32_t version, bool repairs) {
     using R = FileResult<Manifest>;
     if (compressed.size() < 4)
         return R::failure(corrupt(QStringLiteral("(manifest)")));
@@ -1393,6 +1436,7 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed, std::uint32_t v
     const QJsonObject root = doc.object();
 
     ManifestReader m;
+    m.repairs = repairs;
     // Up to the largest side a canvas ever had (20000, in early versions), so that a canvas beyond today's limit says so.
     const int width = static_cast<int>(m.integer(root, "width", 1, kLargestEverCanvasSide));
     const int height = static_cast<int>(m.integer(root, "height", 1, kLargestEverCanvasSide));
@@ -1449,7 +1493,13 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed, std::uint32_t v
     if (m.ok && root.contains(QLatin1String("animation")))
         out.content.state.animation =
             parseAnimation(root.value(QLatin1String("animation")), builder, m, out.heldShared, out.content.olderVideo, version);
-    if (m.ok && (nextId <= builder.maxId || !(nothingInStack ? current == 0 : builder.ids.contains(current))))
+    const std::vector<LayerNode>& stack = out.content.state.layers.root().children;
+    const Animation& animation = out.content.state.animation;
+    for (const AnimationTrack& t : animation.tracks)
+        if (m.strayTracks.contains(t.id) && !strayLayersWhole(stack, animation.tracks, t))
+            m.fail(QStringLiteral("(animation track %1)").arg(t.name));
+    const bool noneCurrent = nothingInStack || (repairs && current == 0 && allTracksEnded(animation.tracks, animation.beat));
+    if (m.ok && (nextId <= builder.maxId || !(noneCurrent ? current == 0 : builder.ids.contains(current))))
         m.fail(QStringLiteral("(layer ids)"));
     // Every layer of the stack is some track's: one of none would be taken for a block's.
     const auto unowned = [&](const LayerNode& n) { return out.content.state.animation.trackOfLayer(n.props.id) < 0; };
@@ -1459,6 +1509,7 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed, std::uint32_t v
         m.fail(QStringLiteral("(layer ids)"));
     if (!m.ok)
         return R::failure(FileError{FileError::Kind::Corrupt, m.problem});
+    out.strayTracks = m.strayTracks;
     out.content.state.layers.setNextIdValue(nextId);
     out.content.state.current = LayerId(current);
     return out;
@@ -3012,7 +3063,8 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
         return R::failure(first.error());
     if (!first.value().is(kManifestChunk))
         return R::failure(corrupt(QStringLiteral("(the canvas description is missing)")));
-    auto parsed = parseManifest(first.value().payload, version);
+    const bool repairs = !check && repairedVersion(version);  // a save's read-back must refuse what the save got wrong
+    auto parsed = parseManifest(first.value().payload, version, repairs);
     if (!parsed)
         return R::failure(parsed.error());
     Manifest description = parsed.value();
@@ -3174,6 +3226,18 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
                                                  "They are left blank.",
                                                  nullptr, unrecovered[f])
                          .arg(QDir::toNativeSeparators(description.referencedFiles[f].path));
+    for (AnimationTrack& t : animation.tracks) {
+        if (!description.strayTracks.contains(t.id))
+            continue;
+        if (!animation_ops::putAwayStrayLayers(content.state, t))
+            return R::failure(corrupt(QStringLiteral("(animation track %1)").arg(t.name)));
+        // It showed on the canvas until now, so it would seem to have gone.
+        notes << QCoreApplication::translate("DoodleFormat", "A layer made while the track “%1” was hidden is now in that track. Show the "
+                                                             "track to see it.")
+                     .arg(t.name);
+    }
+    if (!description.strayTracks.isEmpty())
+        animation_ops::chooseLayerLeft(content.state);
     animation_ops::normalize(content.state);  // a version 20 file's layers join its only track
     if (const AnimationTrack* t = animation.track(); t && t->onBlock())
         (void)animation_ops::goToCell(content.state, animation.currentTrack, t->current);  // one of the layers it shows is current

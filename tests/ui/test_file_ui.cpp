@@ -1323,6 +1323,20 @@ TEST_F(FileUiTest, NotesOfAnImportAreShown) {
     EXPECT_EQ(doc()->layers().layerCount(), 2);
 }
 
+// An older file with a hidden track's layer on the canvas (test_older_files.cpp) says once where the layer went, and, saved, no more.
+TEST_F(FileUiTest, OpenTellsOfHiddenLayer) {
+    const QString older = path("older.doodle");
+    ASSERT_TRUE(QFile::copy(QStringLiteral(DOODLEBOLD_FIXTURE_DIR "/older-doodle/0.1.52/hidden-layer.doodle"), older));
+    ASSERT_TRUE(files->openFile(older));
+    ASSERT_EQ(files->notes.size(), 1);
+    EXPECT_TRUE(files->notes[0].contains(QStringLiteral("“Track 2” was hidden"))) << qPrintable(files->notes[0]);
+    files->saveAnswer = path("saved.doodle");
+    ASSERT_TRUE(files->saveAs(doc()));
+    ASSERT_TRUE(QFile::copy(path("saved.doodle"), path("again.doodle")));  // under another name: the saved one is open
+    ASSERT_TRUE(files->openFile(path("again.doodle")));
+    EXPECT_EQ(files->notes.size(), 1);
+}
+
 TEST_F(FileUiTest, RecentFilesNewestFirst) {
     EXPECT_TRUE(files->recentFiles().isEmpty());
     for (int i = 0; i < FileController::kMaxRecent + 3; ++i) {
