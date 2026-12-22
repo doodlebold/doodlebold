@@ -47,12 +47,29 @@ int AnimationTrack::indexOfFrame(int frameId) const {
     return -1;
 }
 
-int Animation::totalBeats() const {
+namespace {
+
+int longestTrack(const std::vector<AnimationTrack>& tracks) {
     int beats = 1;
     for (const AnimationTrack& t : tracks)
         if (t.hasFrames())
             beats = std::max(beats, t.totalBeats());
     return beats;
+}
+
+}
+
+int Composite::beats() const {
+    return longestTrack(tracks);
+}
+
+int Animation::totalBeats() const {
+    return longestTrack(tracks);
+}
+
+CompositeHandle Animation::composite(int id) const {
+    const auto it = std::ranges::find_if(composites, [id](const CompositeHandle& c) { return c->id == id; });
+    return it != composites.end() ? *it : nullptr;
 }
 
 int Animation::frameId(int frame) const {
