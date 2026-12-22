@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/document/DocumentState.h"
 #include "core/document/EditError.h"
 #include "core/layers/CanvasBackground.h"
 #include "core/transform/Resample.h"
@@ -11,6 +12,7 @@
 #include <array>
 #include <optional>
 
+class QCheckBox;
 class QComboBox;
 class QGridLayout;
 class QLabel;
@@ -36,15 +38,17 @@ CanvasPicture canvasPicture(const QImage& composite, const Backdrop& backdrop);
 EditResult<> askCanvasSize(Document& doc, QWidget* parent);
 EditResult<> askImageSize(Document& doc, QWidget* parent);
 
-// The rows both dialogs start with: the current size, the new width and height in pixels or percent of it with the link between
-// them, and the new size in pixels, whose text the dialog sets.
+// The rows both dialogs share: the new width and height in pixels or percent of the current size with the link between them, and
+// the new size in pixels, whose text the dialog sets.
 class SizeFields : public QObject {
     Q_OBJECT
 public:
     SizeFields(const QSize& current, bool linked, QWidget* dialog);
 
-    // Adds the rows from the grid's first; the next free row.
-    int build(QGridLayout* grid);
+    // Adds the rows to the grid from `row`; the next free row.
+    int build(QGridLayout* grid, int row);
+    // Greyed, the fields keep what they hold.
+    void setEnabled(bool on);
 
     // Empty while a field holds no size a canvas can have.
     QSize newSize() const;
@@ -112,13 +116,18 @@ private:
     QLabel* m_limit = nullptr;
 };
 
-// Canvas › Image Size…: every layer's pixels scaled to a new width and height, in pixels or percent, with a choice of resampling.
+// Canvas › Image Size…: every layer's pixels scaled to a new width and height, in pixels or percent, with a choice of resampling,
+// and the resolution the picture prints at. Without resampling only the resolution changes.
 class ImageSizeDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit ImageSizeDialog(const QSize& current, CanvasPicture picture = {}, QWidget* parent = nullptr);
+    explicit ImageSizeDialog(const QSize& current, CanvasPicture picture = {}, double resolution = kDefaultResolution,
+                             QWidget* parent = nullptr);
 
-    QSize newSize() const { return m_fields->newSize(); }
+    // The current size without resampling, whatever the greyed fields hold.
+    QSize newSize() const;
+    // Pixels per inch, as typed; no value while the field holds none a file can.
+    std::optional<double> resolution() const { return m_resolution; }
     transform::ScaleFilter filter() const;
 
     QLineEdit* widthEdit() const { return m_fields->widthEdit(); }
@@ -126,6 +135,8 @@ public:
     QComboBox* unitCombo() const { return m_fields->unitCombo(); }
     QToolButton* linkButton() const { return m_fields->linkButton(); }
     QComboBox* filterCombo() const { return m_filter; }
+    QLineEdit* resolutionEdit() const { return m_resolutionEdit; }
+    QCheckBox* resampleCheck() const { return m_resample; }
     QLabel* pixelsLabel() const { return m_fields->newSizeLabel(); }
     QPushButton* okButton() const { return m_ok; }
     QLabel* limitLabel() const { return m_limit; }
@@ -134,11 +145,17 @@ public:
     QLabel* sample() const { return m_sample; }
 
 private:
+    int addResolutionRows(QGridLayout* grid, int row);
     void refresh();
+    QString newSizeText(const QSize& size) const;
 
     QSize m_current;
     CanvasPicture m_picture;
-    SizeFields* m_fields;
+    // Kept apart from the field, which shows it rounded: left alone, it stays exactly what it was.
+    std::optional<double> m_resolution;
+    QLineEdit* m_resolutionEdit = nullptr;
+    QCheckBox* m_resample = nullptr;
+    SizeFields* m_fields = nullptr;
     QLabel* m_preview = nullptr;
     QLabel* m_sample = nullptr;
     QComboBox* m_filter = nullptr;

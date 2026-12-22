@@ -1,7 +1,12 @@
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
+#include "core/io/DoodleFormat.h"
 #include "core/io/FileLimits.h"
+#include "core/io/ImageConvert.h"
 #include "core/selection/SelectionOps.h"
+
+#include <QFile>
+#include <QTemporaryDir>
 
 #include <gtest/gtest.h>
 
@@ -167,6 +172,104 @@ TEST(ImageSize, SmoothKeepsFlatEdges) {
             EXPECT_EQ(pixels.pixel(p.x(), p.y()), kRed) << p.x() << ", " << p.y();
         EXPECT_EQ(pixels.contentBounds(true), QRect(0, 0, 333, 97)) << "nothing past the edge";
     }
+}
+
+TEST(ImageSize, UndoBringsBackTheResolution) {
+    Document doc(QSize(40, 20), CanvasBackground{}, 72.0);
+    paint(doc, QRect(0, 0, 4, 4), Qt::red);
+    const int steps = doc.undoStack()->count();
+    must(doc.scaleImage(QSize(80, 40), ScaleFilter::Nearest, 350.0));
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1) << "one step for both";
+    EXPECT_EQ(doc.size(), QSize(80, 40));
+    EXPECT_EQ(doc.resolution(), 350.0);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(doc.size(), QSize(40, 20));
+    EXPECT_EQ(doc.resolution(), 72.0);
+    EXPECT_EQ(at(doc, 3, 3), kRed);
+    ASSERT_TRUE(doc.redo());
+    EXPECT_EQ(doc.size(), QSize(80, 40));
+    EXPECT_EQ(doc.resolution(), 350.0);
+    must(doc.scaleImage(QSize(40, 20), ScaleFilter::Nearest));
+    EXPECT_EQ(doc.resolution(), 350.0) << "kept unless a new one is asked for";
+}
+
+// Without resampling only the resolution changes: every tile of every layer and mask, and every frame, is the one there was.
+TEST(ImageSize, ResolutionAloneTouchesNoTile) {
+    Document doc(QSize(200, 150), CanvasBackground{}, 72.0);
+    paint(doc, QRect(10, 10, 150, 100), Qt::red);
+    must(doc.addLayerMask(doc.currentLayerId()));
+    must(doc.setSelection(selection::rectangle(doc.size(), QRectF(10, 10, 100, 50), false)));
+    ASSERT_TRUE(doc.duplicateFrames({0}));
+    ASSERT_EQ(doc.animation().currentFrame(), 1) << "the second frame is current";
+    must(doc.setBackground(CanvasBackground{BackgroundMode::Black}));  // so the frames are sealed: a second edit makes no new handles
+    const LayerId id = doc.currentLayerId();
+    const TileMap tiles = doc.layer(id)->pixels.tiles();
+    ASSERT_FALSE(tiles.empty());
+    const auto maskTiles = doc.layer(id)->mask->tiles();
+    const auto framesOf = [&doc] {
+        std::vector<FrameHandle> frames;
+        for (const AnimationTrack& t : doc.animation().tracks)
+            for (const AnimationFrame& f : t.frames)
+                frames.push_back(f.layers);
+        return frames;
+    };
+    const std::vector<FrameHandle> frames = framesOf();
+    doc.undoStack()->setClean();
+    int drawn = 0, resized = 0, told = 0;
+    QObject::connect(&doc, &Document::imageChanged, [&] { ++drawn; });
+    QObject::connect(&doc, &Document::canvasResized, [&] { ++resized; });
+    QObject::connect(&doc, &Document::resolutionChanged, [&] { ++told; });
+    const int steps = doc.undoStack()->count();
+    const auto unchanged = [&](const char* when) {
+        EXPECT_EQ(doc.size(), QSize(200, 150)) << when;
+        EXPECT_EQ(doc.layer(id)->pixels.tiles(), tiles) << when;
+        EXPECT_EQ(doc.layer(id)->mask->tiles(), maskTiles) << when;
+        EXPECT_EQ(framesOf(), frames) << when;
+    };
+
+    must(doc.scaleImage(doc.size(), ScaleFilter::Bicubic, 300.0));
+    EXPECT_EQ(doc.resolution(), 300.0);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_TRUE(doc.isModified());
+    unchanged("changed");
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(doc.resolution(), 72.0);
+    EXPECT_FALSE(doc.isModified()) << "back to what was saved";
+    unchanged("undone");
+    EXPECT_EQ(told, 2);
+    EXPECT_EQ(drawn, 0) << "nothing to draw again";
+    EXPECT_EQ(resized, 0);
+    EXPECT_EQ(doc.scaleImage(doc.size(), ScaleFilter::Bicubic, 72.0).error(), EditError::NoChange);
+}
+
+TEST(ImageSize, ResolutionStaysWithinAFiles) {
+    Document doc(QSize(8, 8), Qt::white);
+    must(doc.scaleImage(doc.size(), ScaleFilter::Nearest, 1e9));
+    EXPECT_EQ(doc.resolution(), file_limits::kMostResolution);
+    must(doc.scaleImage(doc.size(), ScaleFilter::Nearest, 0.01));
+    EXPECT_EQ(doc.resolution(), file_limits::kLeastResolution);
+}
+
+// A .doodle and a picture file get the new resolution, and the old one again after its undo. The .doodle is saved as File › Save
+// does it, which reads the file back and keeps the old one unless all of it is what was meant.
+TEST(ImageSize, FilesFollowTheResolution) {
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("canvas.doodle"));
+    Document doc(QSize(20, 10), CanvasBackground{}, 72.0);
+    const auto saved = [&] {
+        const auto written = DoodleFormat::saveKeepingFrames(doc.content(), path);
+        EXPECT_TRUE(written.ok()) << qPrintable(written.ok() ? QString() : written.error().describe());
+        QFile file(path);
+        EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+        const FileResult<LoadedDocument> back = DoodleFormat().read(file);
+        return back.ok() ? Document(back.value().content).resolution() : 0.0;
+    };
+    must(doc.scaleImage(doc.size(), ScaleFilter::Nearest, 350.25));
+    EXPECT_EQ(saved(), 350.25) << "as typed";
+    EXPECT_EQ(io::flattenedPicture(doc.content(), false).dotsPerMeterX(), io::dotsPerMeter(350.25));
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(saved(), 72.0) << "over the file saved before";
+    EXPECT_EQ(io::flattenedPicture(doc.content(), false).dotsPerMeterX(), io::dotsPerMeter(72.0));
 }
 
 TEST(ImageSize, BicubicKeepsColoursWithinTheirAlpha) {

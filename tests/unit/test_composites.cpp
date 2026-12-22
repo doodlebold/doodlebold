@@ -912,6 +912,59 @@ TEST(Composites, CanvasEditsReachEveryFrameOnce) {
             }
 }
 
+namespace {
+
+// The pixels a canvas holds, by the tiles themselves, not what is in them: equal only while every one is the very same tile.
+struct HeldTiles {
+    std::vector<FrameHandle> frames;  // of every track and composite; null for the ones whose layers are in the stack
+    std::vector<TileMap> stack;
+
+    explicit HeldTiles(const DocumentState& s) {
+        for (const animation_ops::FramePlace& p : animation_ops::everyFrame(s.animation))
+            frames.push_back(p.frame().layers);
+        for (const LayerNode* n : s.layers.displayOrder())
+            stack.push_back(n->pixels.tiles());
+    }
+    bool operator==(const HeldTiles&) const = default;
+};
+
+}
+
+// Image Size's resolution, alone and with a resample, on a block and off it, with the composite open and not.
+TEST(Composites, ResolutionIsOneStepWithTheSize) {
+    constexpr double kOld = 72.0, kNew = 350.0;
+    for (const QSize& size : {kCompositeCanvas, kCompositeCanvas * 2})
+        for (const bool open : {false, true})
+            for (const int beat : {0, 3}) {
+                SCOPED_TRACE(::testing::Message() << size.width() << " wide, open " << open << ", beat " << beat);
+                Document doc(kCompositeCanvas, CanvasBackground{}, kOld);
+                const int id = drawWithComposite(doc);
+                (void)doc.goToBeat(beat);
+                if (open) {
+                    ASSERT_TRUE(doc.openComposite(id).ok());
+                    ASSERT_TRUE(doc.goToCell(0, 1).ok());
+                }
+                const HeldTiles before(doc.state());
+                const int steps = doc.undoStack()->count(), frame = doc.animation().currentFrame();
+                ASSERT_TRUE(doc.scaleImage(size, transform::ScaleFilter::Nearest, kNew).ok());
+                EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+                EXPECT_EQ(doc.resolution(), kNew);
+                EXPECT_EQ(doc.size(), size);
+                EXPECT_EQ(HeldTiles(doc.state()) == before, size == kCompositeCanvas) << "the resolution alone copies no tile";
+                expectWhole(doc.state());
+                ASSERT_TRUE(doc.undo().ok());
+                EXPECT_EQ(doc.resolution(), kOld);
+                EXPECT_EQ(doc.size(), kCompositeCanvas);
+                EXPECT_TRUE(HeldTiles(doc.state()) == before);
+                EXPECT_EQ(doc.openCompositeId(), open ? id : 0);
+                EXPECT_EQ(doc.animation().currentFrame(), frame);
+                ASSERT_TRUE(doc.redo().ok());
+                EXPECT_EQ(doc.resolution(), kNew);
+                EXPECT_EQ(doc.size(), size);
+                expectWhole(doc.state());
+            }
+}
+
 TEST(Composites, KeepOnlyThisFrameKeepsABlock) {
     Document doc(kCompositeCanvas, Qt::white);
     drawWithComposite(doc);

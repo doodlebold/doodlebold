@@ -1473,7 +1473,7 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed, std::uint32_t v
     else
         out.content.state.background = {*mode, QColor(color.red(), color.green(), color.blue())};
     const QJsonValue r = root.value(QLatin1String("resolution"));
-    if (!r.isDouble() || !(r.toDouble() >= 1.0 && r.toDouble() <= 100000.0))
+    if (!r.isDouble() || !(r.toDouble() >= file_limits::kLeastResolution && r.toDouble() <= file_limits::kMostResolution))
         m.fail(QStringLiteral("(resolution)"));
     else
         out.content.resolution = r.toDouble();

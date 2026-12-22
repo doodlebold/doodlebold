@@ -82,7 +82,7 @@ public:
     QSize size() const { return m_state.layers.size(); }
     QRect rect() const { return QRect(QPoint(0, 0), size()); }
     const CanvasBackground& background() const { return m_state.background; }
-    double resolution() const { return m_resolution; }
+    double resolution() const { return m_state.resolution; }
     EditResult<> setBackground(const CanvasBackground& background);
 
     const LayerStack& layers() const { return m_state.layers; }
@@ -304,7 +304,10 @@ public:
     EditResult<> rotateCanvas(bool clockwise, const FrameProgress& progress = {});  // Rotate Canvas 90deg. CW / CCW (the sides swap)
     // Canvas Size (`anchor`: the side or corner that stays put) and Image Size, on every animation frame too (LayerOps.h).
     EditResult<> resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress = {});
-    EditResult<> scaleImage(const QSize& size, transform::ScaleFilter filter, const FrameProgress& progress = {});
+    // Image Size also sets the resolution, when given one, in the same undo step. At the size the canvas has it sets only that: no
+    // frame is read and no pixel or tile touched.
+    EditResult<> scaleImage(const QSize& size, transform::ScaleFilter filter, std::optional<double> resolution = {},
+                            const FrameProgress& progress = {});
     // Frames commands, on several frames of any tracks selected in the timeline (animation_ops::onFrames): one undo step
     // each, which `progress` can stop, as the edits on every frame.
     // Clear: each frame's layers all go, one empty layer left.
@@ -416,6 +419,7 @@ signals:
     void layersChanged();
     void backgroundChanged();              // the canvas background changed (set, undone or redone); imageChanged follows
     void canvasResized(const QSize& size); // the canvas size changed (Trim, Rotate Canvas, or their undo); imageChanged follows
+    void resolutionChanged();              // Image Size, or its undo
     void selectionChanged(const QRect& area);  // the selection changed; `area` is what a display must redraw
     void layerPixelsChanged(LayerId id);
     void paintingChanged(bool painting);
@@ -483,7 +487,6 @@ private:
     ViewState m_view;
     QString m_filePath;
     QString m_sourceName;
-    double m_resolution = kDefaultResolution;
     int m_untitledNumber = 0;
     bool m_lostData = false;
     bool m_painting = false;

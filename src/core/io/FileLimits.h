@@ -44,6 +44,12 @@ inline constexpr int kMaxNextId = 1'000'000'000;
 // The largest layer, in pixels: a layer as large as the largest canvas.
 inline constexpr std::int64_t kMaxLayerPixels = std::int64_t{kMaxCanvasSide} * kMaxCanvasSide;
 
+// A canvas's resolution, in pixels per inch: the range a .doodle file holds (its reader refuses others). What opens another format,
+// a plugin included, and Image Size keep to it, so a canvas can always be saved and opened again: infinity or 1e300 would be
+// written where JSON can't hold it, and overflow the dots per metre a picture file stores. The most is far past any printer's.
+inline constexpr double kLeastResolution = 1.0;
+inline constexpr double kMostResolution = 100000.0;
+
 // What a file's pictures may take once decoded, in bytes: what this process may use (stroke_memory::allowedBytes), as a file past
 // it couldn't open anyway and would take the machine's memory first. 0 if it can't say, and then only the limits above hold.
 std::int64_t decodeBudgetBytes();

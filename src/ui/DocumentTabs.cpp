@@ -198,6 +198,7 @@ void DocumentTabs::watchDocument(CanvasView* view, Document* doc) {
     connect(doc, &Document::modifiedChanged, this, [this, view] { refresh(view); });
     connect(doc, &Document::displayNameChanged, this, [this, view] { refresh(view); });
     connect(doc, &Document::canvasResized, this, [this, view] { refresh(view); });
+    connect(doc, &Document::resolutionChanged, this, [this, view] { refresh(view); });
     connect(doc, &Document::imageChanged, this, [this] { m_iconTimer.start(); });
 }
 

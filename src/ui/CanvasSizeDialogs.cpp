@@ -2,12 +2,14 @@
 
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
+#include "core/document/NewCanvas.h"
 #include "core/io/FileLimits.h"
 #include "ui/ButtonTips.h"
 #include "ui/FrameProgress.h"
 #include "ui/Components.h"
 #include "ui/Theme.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialogButtonBox>
@@ -51,9 +53,27 @@ constexpr int kThumbnailPrepass = 4;
 // Image Size's sample: the picture's middle is kept at full size up to this many px each way, enough for the sample's box at
 // 100 % when the picture is shrunk to a third (a larger shrink shows a smaller sample).
 constexpr int kSampleSourceMost = 512;
+// The printed size's decimals, in cm: to the millimetre, as a ruler reads.
+constexpr int kPrintDecimals = 1;
 
 QString sizeText(const QSize& size) {
     return QCoreApplication::translate("CanvasSizeDialogs", "%1 × %2 pixels").arg(size.width()).arg(size.height());
+}
+
+// "2000 × 1500 pixels, prints at 14.5 × 10.9 cm"
+QString printText(const QSize& size, double ppi) {
+    const auto cm = [ppi](int px) { return QString::number(fromPixels(px, SizeUnit::Centimeters, ppi), 'f', kPrintDecimals); };
+    return QCoreApplication::translate("CanvasSizeDialogs", "%1 × %2 pixels, prints at %3 × %4 cm")
+        .arg(QString::number(size.width()), QString::number(size.height()), cm(size.width()), cm(size.height()));
+}
+
+// Adds the row both dialogs open with as the grid's first; the next free row.
+int addCurrentSize(QGridLayout* grid, const QString& text, QWidget* dialog) {
+    auto* currentSize = new QLabel(text, dialog);
+    currentSize->setObjectName(QStringLiteral("currentSizeLabel"));
+    grid->addWidget(rightLabel(QCoreApplication::translate("CanvasSizeDialogs", "Current Size :"), dialog), 0, 0);
+    grid->addWidget(currentSize, 0, 1, 1, 2);
+    return 1;
 }
 
 // The link between width and height, as the New Canvas dialog has it.
@@ -242,12 +262,12 @@ EditResult<> askCanvasSize(Document& doc, QWidget* parent) {
 }
 
 EditResult<> askImageSize(Document& doc, QWidget* parent) {
-    ImageSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), parent);
+    ImageSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), doc.resolution(), parent);
     if (dialog.exec() != QDialog::Accepted)
         return EditResult<>::failure(EditError::NoChange);
-    return withFrameProgress(parent, ImageSizeDialog::tr("Image Size"), ImageSizeDialog::tr("Scaling all %1 frames"),
-                             everyFrameCount(doc.animation()),
-                             [&](const Document::FrameProgress& p) { return doc.scaleImage(dialog.newSize(), dialog.filter(), p); });
+    return withFrameProgress(
+        parent, ImageSizeDialog::tr("Image Size"), ImageSizeDialog::tr("Scaling all %1 frames"), everyFrameCount(doc.animation()),
+        [&](const Document::FrameProgress& p) { return doc.scaleImage(dialog.newSize(), dialog.filter(), dialog.resolution(), p); });
 }
 
 SizeFields::SizeFields(const QSize& current, bool linked, QWidget* dialog) : QObject(dialog), m_current(current), m_dialog(dialog) {
@@ -273,14 +293,7 @@ SizeFields::SizeFields(const QSize& current, bool linked, QWidget* dialog) : QOb
     });
 }
 
-int SizeFields::build(QGridLayout* grid) {
-    int row = 0;
-    auto* currentSize = new QLabel(sizeText(m_current), m_dialog);
-    currentSize->setObjectName(QStringLiteral("currentSizeLabel"));
-    grid->addWidget(rightLabel(tr("Current Size :"), m_dialog), row, 0);
-    grid->addWidget(currentSize, row, 1, 1, 2);
-    ++row;
-
+int SizeFields::build(QGridLayout* grid, int row) {
     auto* sizeRow = new QHBoxLayout;
     sizeRow->setContentsMargins(0, 0, 0, 0);
     sizeRow->setSpacing(Theme::metric(Theme::Metric::Gap));
@@ -297,6 +310,11 @@ int SizeFields::build(QGridLayout* grid) {
     grid->addWidget(rightLabel(tr("New Size :"), m_dialog), row, 0);
     grid->addWidget(m_newSize, row, 1, 1, 2);
     return row + 1;
+}
+
+void SizeFields::setEnabled(bool on) {
+    for (QWidget* field : std::initializer_list<QWidget*>{m_width, m_height, m_link, m_unit})
+        field->setEnabled(on);
 }
 
 std::optional<int> SizeFields::pixels(const QLineEdit* edit, int along) const {
@@ -351,7 +369,7 @@ CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, 
     auto* grid = new QGridLayout;
     Theme::spaceFields(grid);
     grid->setColumnStretch(1, 1);
-    int row = m_fields->build(grid);
+    int row = m_fields->build(grid, addCurrentSize(grid, sizeText(current), this));
 
     // The picture stays at the cell chosen; the arrows round it show which way the canvas grows.
     auto* cells = new QGridLayout;
@@ -425,16 +443,18 @@ void CanvasSizeDialog::refresh() {
     pixelsLabel()->setText(!size.isEmpty() ? sizeText(size) : pastLimit ? QString() : tr("Enter a width and a height."));
 }
 
-ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, QWidget* parent)
-    : QDialog(parent),
-      m_current(current),
-      m_picture(std::move(picture)),
-      m_fields(new SizeFields(current, true, this)) {  // linked: a picture scaled keeps its shape unless asked otherwise
+ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, double resolution, QWidget* parent)
+    : QDialog(parent), m_current(current), m_picture(std::move(picture)), m_resolution(resolution) {
     setWindowTitle(tr("Image Size"));
     auto* grid = new QGridLayout;
     Theme::spaceFields(grid);
     grid->setColumnStretch(1, 1);
-    int row = m_fields->build(grid);
+    int row = addCurrentSize(
+        grid, tr("%1, %2 %3").arg(sizeText(current), formatResolution(resolution), resolutionUnitLabel(ResolutionUnit::PerInch)), this);
+    row = addResolutionRows(grid, row);
+    // Made after the rows above it, so that Tab goes down the dialog. Linked: a picture scaled keeps its shape unless asked otherwise.
+    m_fields = new SizeFields(current, true, this);
+    row = m_fields->build(grid, row);
 
     m_filter = new QComboBox(this);
     m_filter->setObjectName(QStringLiteral("resamplingCombo"));
@@ -467,7 +487,39 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, QW
     layout->addWidget(buttons);
     connect(m_filter, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
     connect(m_fields, &SizeFields::changed, this, &ImageSizeDialog::refresh);
+    connect(m_resolutionEdit, &QLineEdit::textEdited, this, [this](const QString& text) {
+        const auto v = parseNumber(text);
+        m_resolution = v && *v >= file_limits::kLeastResolution && *v <= file_limits::kMostResolution ? v : std::nullopt;
+        refresh();
+    });
+    connect(m_resample, &QCheckBox::toggled, this, [this](bool on) {
+        m_fields->setEnabled(on);
+        m_filter->setEnabled(on);
+        refresh();
+    });
     refresh();
+    widthEdit()->setFocus();  // what is changed most, though the resolution comes before it
+    widthEdit()->selectAll();
+}
+
+int ImageSizeDialog::addResolutionRows(QGridLayout* grid, int row) {
+    m_resolutionEdit = numberEdit(QStringLiteral("resolutionEdit"), this);
+    m_resolutionEdit->setText(formatResolution(*m_resolution));
+    auto* unit = components::mutedLabel(resolutionUnitLabel(ResolutionUnit::PerInch), this);
+    unit->setWordWrap(false);
+    grid->addWidget(rightLabel(tr("Resolution :"), this), row, 0);
+    grid->addWidget(m_resolutionEdit, row, 1);
+    grid->addWidget(unit, row, 2);
+    ++row;
+    m_resample = new QCheckBox(tr("Resample the picture"), this);
+    m_resample->setObjectName(QStringLiteral("resampleCheck"));
+    m_resample->setChecked(true);
+    grid->addWidget(m_resample, row, 1, 1, 2);
+    return row + 1;
+}
+
+QSize ImageSizeDialog::newSize() const {
+    return m_resample->isChecked() ? m_fields->newSize() : m_current;
 }
 
 transform::ScaleFilter ImageSizeDialog::filter() const {
@@ -479,9 +531,15 @@ void ImageSizeDialog::refresh() {
     const QSize shown = size.isEmpty() ? m_current : size;
     m_preview->setPixmap(imagePreview(m_picture, shown, devicePixelRatioF()));
     m_sample->setPixmap(samplePreview(m_picture, m_current, shown, filter(), devicePixelRatioF()));
-    pixelsLabel()->setText(size.isEmpty() ? QString() : sizeText(size));
-    m_ok->setEnabled(!size.isEmpty());
-    m_limit->setVisible(m_fields->pastLimit());
+    pixelsLabel()->setText(newSizeText(size));
+    m_ok->setEnabled(!size.isEmpty() && m_resolution);
+    m_limit->setVisible(size.isEmpty() && m_fields->pastLimit());
+}
+
+QString ImageSizeDialog::newSizeText(const QSize& size) const {
+    if (size.isEmpty() && m_fields->pastLimit())
+        return {};  // the limit's note says what is wrong
+    return size.isEmpty() || !m_resolution ? tr("Enter a size and a resolution.") : printText(size, *m_resolution);
 }
 
 }
