@@ -420,6 +420,38 @@ DocumentState withEndedTracksLoaded(DocumentState s) {
     return s;
 }
 
+bool putAwayStrayLayers(DocumentState& s, AnimationTrack& t) {
+    AnimationFrame& f = t.frames[static_cast<std::size_t>(t.frameAtBeat(s.animation.beat))];
+    FrameNodes nodes;
+    if (f.layers) {
+        const FrameLease own = f.layers->peek();  // null for pixels that can't be read, where read() would give blank layers
+        if (!own)
+            return false;
+        nodes = *own;
+    }
+    std::vector<LayerNode>& kids = topLevel(s);
+    const auto stray = std::ranges::stable_partition(kids, [&](const LayerNode& n) { return !t.owns(n.props.id); }).begin();
+    if (std::any_of(stray, kids.end(), [&](const LayerNode& n) { return contains(n, s.current); }))
+        f.current = s.current;
+    nodes.insert(nodes.end(), std::make_move_iterator(stray), std::make_move_iterator(kids.end()));
+    kids.erase(stray, kids.end());
+    f.layers = FrameLayers::make(std::move(nodes));
+    t.layers.clear();
+    return true;
+}
+
+void chooseLayerLeft(DocumentState& s) {
+    if (s.layers.find(s.current))
+        return;
+    Animation& a = s.animation;
+    resolveHoldAlways(a.tracks);  // whether a track shows depends on it, and a file's holds are cut (normalize does it too)
+    const auto inUse = [&](const AnimationTrack& t) { return !t.hidden && t.showsAt(a.beat) ? rememberedLayer(s, t) : kNoLayer; };
+    s.current = inUse(currentTrack(s));
+    for (auto t = a.tracks.rbegin(); t != a.tracks.rend() && s.current == kNoLayer; ++t)
+        s.current = inUse(*t);
+    keepMaskTarget(s);
+}
+
 void followLayer(DocumentState& s, LayerId id) {
     for (const LayerNode& n : s.layers.root().children)
         if (contains(n, id))

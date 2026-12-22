@@ -226,6 +226,12 @@ bool hasEndedTracks(const DocumentState& s);
 // track's frame is in the stack). A track ended at the playhead has its last frame put back there; opening it, normalize takes it
 // out again. No file format change.
 DocumentState withEndedTracksLoaded(DocumentState s);
+// For a file an earlier version wrote with a hidden track's layers in the stack (AnimationTrack::layers), in none of its frames: they
+// go over the layers of its frame at the playhead, in order, and it remembers the current one of them. The file doesn't say which
+// frame they were made on. False, with nothing changed, if the frame's own layers can't be read.
+bool putAwayStrayLayers(DocumentState& s, AnimationTrack& t);
+// Once they are put away, the current layer if it was one of them: the current track's in use, else that of the topmost track showing.
+void chooseLayerLeft(DocumentState& s);
 // The same at the first beat of the current track's `frame`.
 LayerStack frameStack(const DocumentState& s, int frame);
 // The handles of every shown track's frame at `beat` that is away from the playhead (in the stack's frames have none): what
