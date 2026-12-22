@@ -13,7 +13,8 @@ enum class EditError {
     NotARasterLayer,  // the operation needs pixels, the target is a folder
     LayerLocked,
     LayerHidden,
-    HiddenLayerInside, // Transform on a folder that has a hidden layer or folder in it
+    HiddenInTransformedFolder, // Transform on a folder that has a hidden layer or folder in it
+    HiddenInMovedFolder, // and moving or nudging one
     LastLayer,        // a document keeps at least one layer
     NothingBelow,     // Merge Down at the bottom of a folder
     InvalidMove,      // e.g. a folder into its own descendant

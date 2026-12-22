@@ -260,6 +260,34 @@ TEST_F(HeldKeysTest, HiddenLayerRefusesMove) {
     EXPECT_EQ(doc->layer(b)->pixels.contentBounds(true), boxB);
 }
 
+// A folder with a hidden layer inside stays put for a Ctrl drag, the Move tool and the arrow keys, in the wording asked for on 2026-12-21.
+TEST_F(HeldKeysTest, HiddenInFolderRefusesMove) {
+    const LayerId inside = addSpot(QRect(10, 10, 30, 30), Qt::red);
+    const LayerId folder = doc->addFolder().value();
+    ASSERT_TRUE(doc->moveLayer(inside, folder, 0).ok());
+    LayerProps props = doc->layer(inside)->props;
+    props.visible = false;
+    ASSERT_TRUE(doc->setLayerProps(inside, props).ok());
+    doc->setCurrentLayer(folder);
+    settle();
+    const QRect box = doc->layer(inside)->pixels.contentBounds(true);
+    QStringList said;
+    QObject::connect(canvas, &CanvasView::message, canvas, [&said](const QString& text) { said << text; });
+    hold(Qt::Key_Control);
+    press(centre, Qt::ControlModifier);
+    moveTo(centre + QPointF(30, 0), Qt::ControlModifier);
+    release(centre + QPointF(30, 0), Qt::ControlModifier);
+    letGo(Qt::Key_Control, Qt::ControlModifier);
+    window->tools()->setFixedTool(FixedTool::Move);
+    settle();
+    press(centre);
+    moveTo(centre + QPointF(30, 0));
+    release(centre + QPointF(30, 0));
+    canvas->nudgeLayer(QPoint(1, 0));
+    EXPECT_EQ(said, QStringList(3, QStringLiteral("You cannot move a hidden layer. This folder contains at least one hidden layer.")));
+    EXPECT_EQ(doc->layer(inside)->pixels.contentBounds(true), box);
+}
+
 TEST_F(HeldKeysTest, CtrlLeavesTextAndTransform) {
     const LayerId layer = doc->currentLayerId();
     ASSERT_TRUE(doc->fillLayer(layer, Qt::red).ok());
