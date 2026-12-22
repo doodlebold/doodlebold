@@ -700,6 +700,46 @@ TEST_F(SelectionMenuTest, RowMenuChoosesRowFirst) {
     menu->close();
 }
 
+// A text layer's row lists Rasterize too, after a separator, and it rasterizes the row clicked, not the layer that was current. Other
+// rows don't list it.
+TEST_F(SelectionMenuTest, TextRowMenuRasterizes) {
+    TextContent content;
+    content.runs = {{QStringLiteral("Hello"), TextStyle{}}};
+    const LayerId text = doc()->addTextLayer(content).value();
+    const LayerId above = doc()->addLayer().value();
+    auto* view = find<QTreeView>("layerTree");
+    auto* menu = find<QMenu>("layerRowMenu");
+    auto* model = window->findChild<LayerTreeModel*>();
+    ASSERT_TRUE(view && menu && model);
+    const auto openOn = [&](LayerId id) {
+        const QPoint at = view->visualRect(model->indexOf(id)).center();
+        QContextMenuEvent click(QContextMenuEvent::Mouse, at, view->viewport()->mapToGlobal(at));
+        QCoreApplication::sendEvent(view->viewport(), &click);
+    };
+    openOn(text);
+    const QList<QAction*> listed = menu->actions();
+    ASSERT_EQ(listed.size(), 4);
+    EXPECT_EQ(listed[0], action("layer.copyMask"));
+    EXPECT_EQ(listed[1], action("layer.pasteMask"));
+    EXPECT_TRUE(listed[2]->isSeparator());
+    EXPECT_EQ(listed[3], action("layer.rasterize"));
+    EXPECT_TRUE(listed[3]->isEnabled());
+    EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("layer_text_row_window")));
+    EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("layer_text_row_menu")));
+    const int base = steps();
+    listed[3]->trigger();
+    menu->close();
+    EXPECT_FALSE(doc()->layer(text)->isText());
+    EXPECT_EQ(steps(), base + 1);
+
+    for (const LayerId id : {text, above}) {
+        openOn(id);
+        EXPECT_EQ(menu->actions(), (QList<QAction*>{action("layer.copyMask"), action("layer.pasteMask")})) << "not a text layer";
+        menu->close();
+    }
+    EXPECT_TRUE(action("layer.rasterize")->isVisible()) << "Layer still lists it";
+}
+
 namespace {
 
 // Selects the layers' rows in the Layers panel, as Ctrl+clicks do; the last one becomes current.
@@ -714,6 +754,21 @@ void selectLayerRows(MainWindow& window, std::initializer_list<LayerId> ids) {
     }
 }
 
+}
+
+// Layer › New Layer Folder does what the panel's button does: several chosen layers go into the new folder.
+TEST_F(SelectionMenuTest, FolderCommandTakesChosen) {
+    const LayerId low = doc()->currentLayerId();
+    const LayerId high = doc()->addLayer().value();
+    selectLayerRows(*window, {low, high});
+    const int base = steps();
+    trigger("layer.newFolder");
+    ASSERT_TRUE(doc()->currentLayer()->isFolder());
+    EXPECT_EQ(doc()->layers().parentOf(low)->props.id, doc()->currentLayerId());
+    EXPECT_EQ(doc()->layers().parentOf(high)->props.id, doc()->currentLayerId());
+    EXPECT_EQ(steps(), base + 1);
+    trigger("layer.newFolder");
+    EXPECT_TRUE(doc()->currentLayer()->children.empty()) << "one row chosen: an empty folder";
 }
 
 // With several layers chosen in the Layers panel, Copy takes all of them and Paste puts them back above the current layer, in

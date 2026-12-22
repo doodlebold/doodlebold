@@ -1705,6 +1705,14 @@ TEST(AnimationTracks, LayerCommandsStayInFrame) {
     EXPECT_EQ(doc.state().layers.root().children.front().props.id, lower);
     EXPECT_EQ(doc.undoStack()->count(), steps + 2);
 
+    // A folder made to hold both is the frame's too, over the lower track's layer.
+    const auto holding = doc.addFolderHolding({added.value(), upper});
+    ASSERT_TRUE(holding);
+    EXPECT_EQ(doc.frameLayers(), std::vector<LayerId>{holding.value()});
+    EXPECT_EQ(doc.state().layers.root().children.front().props.id, lower);
+    doc.undoStack()->undo();
+    doc.setCurrentLayer(added.value());
+
     // A folder made of it, and the layer taken out again to the frame's bottom, stays the frame's.
     const auto folder = doc.addFolder();
     ASSERT_TRUE(folder);
