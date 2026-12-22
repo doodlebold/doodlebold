@@ -10,6 +10,7 @@
 #include <QSize>
 
 #include <array>
+#include <functional>
 #include <optional>
 
 class QCheckBox;
@@ -36,9 +37,15 @@ struct CanvasPicture {
 };
 CanvasPicture canvasPicture(const QImage& composite, const Backdrop& backdrop);
 
-// Canvas Size… and Image Size… on `doc`: its dialog, then the change as one undo step. NoChange when cancelled.
-EditResult<> askCanvasSize(Document& doc, QWidget* parent);
-EditResult<> askImageSize(Document& doc, QWidget* parent);
+// Why a size a canvas can have can't be had now, in words for the user; empty when it can. `offset`: where the old canvas's corner
+// lands in it (Canvas Size).
+using SizeRefusal = std::function<QString(const QSize& size, const QPoint& offset)>;
+
+// Canvas Size… and Image Size… on `doc`: its dialog, then the change as one undo step. NoChange when cancelled, and
+// when a frame of an animation turns out too large for the memory left: `refused` is then given why, in the tooltip's words.
+using ShowRefused = std::function<void(const QString& why)>;
+EditResult<> askCanvasSize(Document& doc, QWidget* parent, const ShowRefused& refused);
+EditResult<> askImageSize(Document& doc, QWidget* parent, const ShowRefused& refused);
 
 // The rows both dialogs share: the new width and height in pixels or percent of the current size with the link between them, and
 // the new size in pixels, whose text the dialog sets.
@@ -60,6 +67,9 @@ public:
     QSize newSize() const;
     // A side of the size typed is longer than a canvas's may be.
     bool pastLimit() const;
+    // Why the size typed can't be had, by the limit, else by `refusal`; empty when it can or there is none. A size no larger than
+    // the current one always can.
+    QString whyNot(const SizeRefusal& refusal, const QPoint& offset = {}) const;
 
     QLineEdit* widthEdit() const { return m_width; }
     QLineEdit* heightEdit() const { return m_height; }
@@ -91,7 +101,7 @@ private:
 class CanvasSizeDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit CanvasSizeDialog(const QSize& current, CanvasPicture picture = {}, QWidget* parent = nullptr);
+    explicit CanvasSizeDialog(const QSize& current, CanvasPicture picture = {}, QWidget* parent = nullptr, SizeRefusal refusal = {});
 
     QSize newSize() const { return m_fields->newSize(); }
     Qt::Alignment anchor() const;
@@ -115,6 +125,7 @@ private:
 
     QSize m_current;
     CanvasPicture m_picture;
+    SizeRefusal m_refusal;
     SizeFields* m_fields;
     PreviewBox* m_preview = nullptr;
     std::array<QToolButton*, 9> m_anchors{};
@@ -129,7 +140,7 @@ class ImageSizeDialog : public QDialog {
     Q_OBJECT
 public:
     explicit ImageSizeDialog(const QSize& current, CanvasPicture picture = {}, double resolution = kDefaultResolution,
-                             QWidget* parent = nullptr);
+                             QWidget* parent = nullptr, SizeRefusal refusal = {});
 
     // The current size without resampling, whatever the greyed fields hold.
     QSize newSize() const;
@@ -158,6 +169,7 @@ private:
 
     QSize m_current;
     CanvasPicture m_picture;
+    SizeRefusal m_refusal;
     // Kept apart from the field, which shows it rounded: left alone, it stays exactly what it was.
     std::optional<double> m_resolution;
     QLineEdit* m_resolutionEdit = nullptr;

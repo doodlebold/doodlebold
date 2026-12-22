@@ -416,7 +416,9 @@ NewCanvasDialog::NewCanvasDialog(const QString& fileName, const NewCanvasValues&
 }
 
 void NewCanvasDialog::refreshOk() {
-    const QString whyNot = m_fields->sizeRefused();
+    QString whyNot = m_fields->sizeRefused();
+    if (whyNot.isEmpty())
+        whyNot = m_memoryLeft.whyNot(canvas_memory::newCanvasNeeds(m_fields->model().pixels()));
     m_ok->setEnabled(whyNot.isEmpty());
     m_tip->setText(whyNot);
 }

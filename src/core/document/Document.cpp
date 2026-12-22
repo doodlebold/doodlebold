@@ -736,22 +736,32 @@ EditResult<> Document::rotateCanvas(bool clockwise, const FrameProgress& progres
     });
 }
 
-EditResult<> Document::resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress) {
+EditResult<> Document::resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress, const FrameFits& fits) {
     const QPoint offset = layer_ops::canvasOffset(this->size(), size, anchor);
     return apply(tr("Canvas Size"), [&](DocumentState& s) {
-        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::resizeCanvas(t, size, offset); }, progress);
+        return animation_ops::onEveryFrame(
+            s,
+            [&](DocumentState& t) {
+                return fits && !fits(t) ? EditResult<>::failure(EditError::Cancelled) : layer_ops::resizeCanvas(t, size, offset);
+            },
+            progress);
     });
 }
 
 EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filter, std::optional<double> resolution,
-                                  const FrameProgress& progress) {
+                                  const FrameProgress& progress, const FrameFits& fits) {
     const double wanted =
         resolution ? std::clamp(*resolution, file_limits::kLeastResolution, file_limits::kMostResolution) : this->resolution();
     return apply(tr("Image Size"), [&](DocumentState& s) {
         const bool newResolution = std::exchange(s.resolution, wanted) != wanted;
         if (newResolution && size == s.layers.size())
             return EditResult<>{};
-        return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::scaleCanvas(t, size, filter); }, progress);
+        return animation_ops::onEveryFrame(
+            s,
+            [&](DocumentState& t) {
+                return fits && !fits(t) ? EditResult<>::failure(EditError::Cancelled) : layer_ops::scaleCanvas(t, size, filter);
+            },
+            progress);
     });
 }
 

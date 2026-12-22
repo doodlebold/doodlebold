@@ -1,9 +1,11 @@
 #include "ui/CanvasSizeDialogs.h"
 
+#include "core/document/CanvasMemory.h"
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
 #include "core/document/NewCanvas.h"
 #include "core/io/FileLimits.h"
+#include "core/paint/StrokeMemory.h"
 #include "ui/ButtonTips.h"
 #include "ui/FrameProgress.h"
 #include "ui/Components.h"
@@ -27,7 +29,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 
 namespace doodlebold {
 
@@ -262,22 +263,77 @@ CanvasPicture canvasPicture(const QImage& composite, const Backdrop& backdrop) {
     return picture;
 }
 
-EditResult<> askCanvasSize(Document& doc, QWidget* parent) {
-    CanvasSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), parent);
-    if (dialog.exec() != QDialog::Accepted)
-        return EditResult<>::failure(EditError::NoChange);
-    return withFrameProgress(parent, CanvasSizeDialog::tr("Canvas Size"), CanvasSizeDialog::tr("Resizing all %1 frames"),
-                             everyFrameCount(doc.animation()),
-                             [&](const Document::FrameProgress& p) { return doc.resizeCanvas(dialog.newSize(), dialog.anchor(), p); });
+namespace {
+
+// Only a size larger some way is ever refused for its memory.
+bool grows(const QSize& from, const QSize& to) {
+    return to.width() > from.width() || to.height() > from.height();
 }
 
-EditResult<> askImageSize(Document& doc, QWidget* parent) {
-    ImageSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), doc.resolution(), parent);
+// What an edit makes of a frame's layers, for a new size and where the old canvas's corner lands in it.
+using NewTiles = std::int64_t (*)(const canvas_memory::Painted&, const QSize& size, const QPoint& offset);
+
+std::int64_t scaledTiles(const canvas_memory::Painted& painted, const QSize& size, const QPoint&) {
+    return painted.scaledBytes(size);
+}
+
+std::int64_t resizedTiles(const canvas_memory::Painted& painted, const QSize& size, const QPoint& offset) {
+    return painted.resizedBytes(size, offset);
+}
+
+// Whether a new size of `doc` fits in memory, by what it is painted with now, looked up once.
+SizeRefusal memoryRefusal(const Document& doc, NewTiles newTiles) {
+    return [needs = canvas_memory::CanvasNeeds(doc.state()), left = canvas_memory::Left(), newTiles](const QSize& size,
+                                                                                                     const QPoint& offset) mutable {
+        return left.whyNot(needs.total(size, [&](const canvas_memory::Painted& painted) { return newTiles(painted, size, offset); }));
+    };
+}
+
+// Runs `edit`, which makes the canvas `size`, once there is room for it. An animation is checked again frame by frame, since the dialog
+// can't count the frames that wait in a file: if one doesn't fit, the canvas stays as it was and `refused` is told why.
+EditResult<> resizeWithin(Document& doc, QWidget* parent, const ShowRefused& refused, const QString& title, const QString& doing,
+                          const QSize& size, const QPoint& offset, NewTiles newTiles,
+                          const std::function<EditResult<>(const Document::FrameProgress&, const Document::FrameFits&)>& edit) {
+    const auto tilesOf = [&](const canvas_memory::Painted& painted) { return newTiles(painted, size, offset); };
+    std::optional<canvas_memory::FrameCheck> check;
+    if (grows(doc.size(), size)) {
+        canvas_memory::makeRoom(canvas_memory::CanvasNeeds(doc.state()).total(size, tilesOf));
+        if (doc.animation().isAnimation())
+            check.emplace(doc.state(), size, tilesOf);
+    }
+    const Document::FrameFits fits = check ? [&](const DocumentState& frame) { return check->fits(frame); } : Document::FrameFits();
+    const EditResult<> done = withFrameProgress(parent, title, doing, everyFrameCount(doc.animation()),
+                                                [&](const Document::FrameProgress& progress) { return edit(progress, fits); });
+    if (!check || check->whyNot().isEmpty())
+        return done;
+    stroke_memory::giveBackFreedSoon();  // what the frames done so far had taken
+    refused(check->whyNot());
+    return EditResult<>::failure(EditError::NoChange);  // it has been said
+}
+
+}
+
+EditResult<> askCanvasSize(Document& doc, QWidget* parent, const ShowRefused& refused) {
+    CanvasSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), parent,
+                            memoryRefusal(doc, resizedTiles));
     if (dialog.exec() != QDialog::Accepted)
         return EditResult<>::failure(EditError::NoChange);
-    return withFrameProgress(
-        parent, ImageSizeDialog::tr("Image Size"), ImageSizeDialog::tr("Scaling all %1 frames"), everyFrameCount(doc.animation()),
-        [&](const Document::FrameProgress& p) { return doc.scaleImage(dialog.newSize(), dialog.filter(), dialog.resolution(), p); });
+    return resizeWithin(doc, parent, refused, CanvasSizeDialog::tr("Canvas Size"), CanvasSizeDialog::tr("Resizing all %1 frames"),
+                        dialog.newSize(), layer_ops::canvasOffset(doc.size(), dialog.newSize(), dialog.anchor()), resizedTiles,
+                        [&](const Document::FrameProgress& progress, const Document::FrameFits& fits) {
+                            return doc.resizeCanvas(dialog.newSize(), dialog.anchor(), progress, fits);
+                        });
+}
+
+EditResult<> askImageSize(Document& doc, QWidget* parent, const ShowRefused& refused) {
+    ImageSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), doc.resolution(), parent,
+                           memoryRefusal(doc, scaledTiles));
+    if (dialog.exec() != QDialog::Accepted)
+        return EditResult<>::failure(EditError::NoChange);
+    return resizeWithin(doc, parent, refused, ImageSizeDialog::tr("Image Size"), ImageSizeDialog::tr("Scaling all %1 frames"),
+                        dialog.newSize(), {}, scaledTiles, [&](const Document::FrameProgress& progress, const Document::FrameFits& fits) {
+                            return doc.scaleImage(dialog.newSize(), dialog.filter(), dialog.resolution(), progress, fits);
+                        });
 }
 
 SizeFields::SizeFields(const QSize& current, bool linked, const QString& longestText, QWidget* dialog)
@@ -371,10 +427,18 @@ bool SizeFields::pastLimit() const {
     return std::max(asked().width(), asked().height()) > kMaxCanvasSide;
 }
 
-CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, QWidget* parent)
+QString SizeFields::whyNot(const SizeRefusal& refusal, const QPoint& offset) const {
+    if (pastLimit())
+        return canvasLimitText();
+    const QSize size = newSize();
+    return refusal && !size.isEmpty() && grows(m_current, size) ? refusal(size, offset) : QString();
+}
+
+CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, QWidget* parent, SizeRefusal refusal)
     : QDialog(parent),
       m_current(current),
       m_picture(std::move(picture)),
+      m_refusal(std::move(refusal)),
       // Not linked: a canvas is often widened or heightened on one side only.
       m_fields(new SizeFields(current, false, sizeText(kLargest), this)) {
     setWindowTitle(tr("Canvas Size"));
@@ -446,18 +510,19 @@ void CanvasSizeDialog::chooseAnchor(int cell) {
 
 void CanvasSizeDialog::refresh() {
     const QSize size = newSize();
-    const QSize shown = size.isEmpty() ? m_current : size;
+    const QString whyNot = m_fields->whyNot(m_refusal, layer_ops::canvasOffset(m_current, size, anchor()));
+    const QSize shown = size.isEmpty() || !whyNot.isEmpty() ? m_current : size;
     m_preview->setDrawing([this, shown, offset = layer_ops::canvasOffset(m_current, shown, anchor())](QPainter& p, const QRectF& box) {
         drawCanvas(p, box, m_picture, m_current, shown, offset);
     });
-    m_ok->setEnabled(!size.isEmpty());
-    m_tip->setText(m_fields->pastLimit() ? canvasLimitText() : QString());
+    m_ok->setEnabled(!size.isEmpty() && whyNot.isEmpty());
+    m_tip->setText(whyNot);
     const QSizeF asked = m_fields->asked();
     pixelsLabel()->setText(asked.isEmpty() ? tr("Enter a width and a height.") : sizeText(asked));
 }
 
-ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, double resolution, QWidget* parent)
-    : QDialog(parent), m_current(current), m_picture(std::move(picture)), m_resolution(resolution) {
+ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, double resolution, QWidget* parent, SizeRefusal refusal)
+    : QDialog(parent), m_current(current), m_picture(std::move(picture)), m_refusal(std::move(refusal)), m_resolution(resolution) {
     setWindowTitle(tr("Image Size"));
     auto* grid = new QGridLayout;
     Theme::spaceFields(grid);
@@ -550,12 +615,13 @@ transform::ScaleFilter ImageSizeDialog::filter() const {
 
 void ImageSizeDialog::refresh() {
     const QSize size = newSize();
-    const QSize shown = size.isEmpty() ? m_current : size;
+    const QString whyNot = m_resample->isChecked() ? m_fields->whyNot(m_refusal) : QString();
+    const QSize shown = size.isEmpty() || !whyNot.isEmpty() ? m_current : size;
     m_preview->setDrawing([this, shown](QPainter& p, const QRectF& box) { drawImage(p, box, m_picture, m_current, shown); });
     m_sample->setDrawing([this, shown](QPainter& p, const QRectF& box) { drawSample(p, box, m_picture, m_current, shown, filter()); });
     pixelsLabel()->setText(newSizeText());
-    m_ok->setEnabled(!size.isEmpty() && m_resolution);
-    m_tip->setText(size.isEmpty() && m_fields->pastLimit() ? canvasLimitText() : QString());
+    m_ok->setEnabled(!size.isEmpty() && m_resolution && whyNot.isEmpty());
+    m_tip->setText(whyNot);
 }
 
 QString ImageSizeDialog::newSizeText() const {

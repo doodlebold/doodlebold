@@ -345,8 +345,11 @@ void MainWindow::registerCanvasCommands() {
                                      [d](const auto& p) { return d->reverseCanvas(false, p); }));
         });
     });
-    bind("canvas.size", [this] { withLayer([this](Document* d, LayerId) { report(askCanvasSize(*d, this)); }); }, Enable::Document);
-    bind("canvas.imageSize", [this] { withLayer([this](Document* d, LayerId) { report(askImageSize(*d, this)); }); }, Enable::Document);
+    const auto refused = [this](const QString& why) { showError(why); };
+    bind("canvas.size", [this, refused] { withLayer([&](Document* d, LayerId) { report(askCanvasSize(*d, this, refused)); }); },
+         Enable::Document);
+    bind("canvas.imageSize", [this, refused] { withLayer([&](Document* d, LayerId) { report(askImageSize(*d, this, refused)); }); },
+         Enable::Document);
     bind(
         "canvas.trim",
         [this] {

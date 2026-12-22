@@ -1,4 +1,5 @@
 #include "core/options/AppOptions.h"
+#include "core/paint/StrokeMemory.h"
 #include "core/document/Document.h"
 #include "core/selection/SelectionOps.h"
 #include "core/io/FileIo.h"
@@ -470,6 +471,28 @@ TEST(NewCanvasDialogTest, TooLargeASizeGreysOk) {
     EXPECT_TRUE(dlg.okButton()->isEnabled()) << "a preset that fits";
     type(dlg.fields()->heightEdit(), QStringLiteral("abc"));
     EXPECT_GE(dlg.answer().values.pixels.height(), 1);
+}
+
+TEST(NewCanvasDialogTest, TooMuchMemoryGreysOk) {
+    test::applyTheme();
+    constexpr std::int64_t kRoom = std::int64_t{500} << 20;
+    stroke_memory::setPolicy({stroke_memory::heldBytes() + kRoom, true});
+    NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
+    dlg.show();
+    dlg.activateWindow();
+    type(dlg.fields()->widthEdit(), QStringLiteral("16000"));
+    type(dlg.fields()->heightEdit(), QStringLiteral("16000"));
+    EXPECT_FALSE(dlg.okButton()->isEnabled());
+    EXPECT_TRUE(dlg.tip()->text().startsWith(QStringLiteral("This size needs about 3.2 GB of memory."))) << dlg.tip()->text().toStdString();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(test::saveScreenshot(test::grabWithTip(dlg, *dlg.tip()), QStringLiteral("new-canvas-too-much-memory")));
+    type(dlg.fields()->widthEdit(), QStringLiteral("99999"));
+    EXPECT_EQ(dlg.tip()->text(), QStringLiteral("Canvases are at most 16384 × 16384 pixels.")) << "the limit's text alone";
+    type(dlg.fields()->widthEdit(), QStringLiteral("1000"));
+    type(dlg.fields()->heightEdit(), QStringLiteral("1000"));
+    EXPECT_TRUE(dlg.okButton()->isEnabled());
+    EXPECT_EQ(dlg.tip()->text(), QString());
+    stroke_memory::setPolicy({});
 }
 
 // A preset can't be made larger than a canvas can be, as before, and says why the same way.

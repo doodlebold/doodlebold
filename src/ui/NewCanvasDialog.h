@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/document/CanvasMemory.h"
 #include "core/document/NewCanvas.h"
 
 #include <QDialog>
@@ -120,6 +121,7 @@ private:
     CanvasPresetList m_presets;
     CanvasFieldsEditor* m_fields;
     bool m_creating = false;
+    canvas_memory::Left m_memoryLeft;
     QLineEdit* m_fileName = nullptr;
     QComboBox* m_presetCombo = nullptr;
     QToolButton* m_configure = nullptr;

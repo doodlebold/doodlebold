@@ -1,15 +1,19 @@
 #include "core/document/Document.h"
 #include "core/io/FileLimits.h"
+#include "core/paint/StrokeMemory.h"
 #include "ui/CanvasSizeDialogs.h"
 #include "ui/FrameProgress.h"
 #include "ui/NewCanvasDialog.h"
 #include "ui/PointingTip.h"
 #include "ui/Theme.h"
+#include "ui/Toast.h"
 #include "ScreenshotSupport.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QPainter>
 #include <QProgressDialog>
@@ -17,6 +21,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScreen>
+#include <QTimer>
 #include <QToolButton>
 
 #include <gtest/gtest.h>
@@ -51,19 +56,6 @@ Backdrop white() {
 }
 
 const QString kPastLimit = QStringLiteral("Canvases are at most 16384 × 16384 pixels.");
-
-// A dialog with its tip, as the screen shows the two windows together.
-QPixmap grabWithTip(QWidget& dialog, PointingTip& tip) {
-    if (!tip.isVisible())
-        return dialog.grab();
-    const QRect all = dialog.geometry().united(tip.geometry());
-    QPixmap shot(all.size());
-    shot.fill(Theme::color(Theme::Token::Window));
-    QPainter p(&shot);
-    p.drawPixmap(dialog.geometry().topLeft() - all.topLeft(), dialog.grab());
-    p.drawPixmap(tip.geometry().topLeft() - all.topLeft(), tip.grab());
-    return shot;
-}
 
 QRect onScreen(const QWidget* widget) {
     return {widget->mapToGlobal(QPoint(0, 0)), widget->size()};
@@ -377,7 +369,7 @@ TEST_F(CanvasSizeDialogs, TipPointsAtOk) {
     EXPECT_GT(tip.y() + tip.bubble().top(), ok.bottom()) << "it covers no field or button";
     EXPECT_EQ(tip.geometry().right(), onScreen(dialog.preview()).right()) << "no further right than the fields and buttons";
     EXPECT_TRUE(dialog.isActiveWindow()) << "it doesn't take the keyboard";
-    EXPECT_TRUE(test::saveScreenshot(grabWithTip(dialog, *dialog.tip()), QStringLiteral("canvas-size-dialog-limit")));
+    EXPECT_TRUE(test::saveScreenshot(test::grabWithTip(dialog, *dialog.tip()), QStringLiteral("canvas-size-dialog-limit")));
 
     const QPoint before = tip.pos();
     dialog.move(dialog.pos() + QPoint(30, 20));
@@ -399,7 +391,7 @@ TEST_F(CanvasSizeDialogs, TipGoesAboveAtScreenBottom) {
     ASSERT_TRUE(tip.isVisible());
     EXPECT_EQ(tip.pos() + tip.point(), QPoint(ok.center().x(), ok.top())) << "its arrow, now below it, touches OK's top edge";
     EXPECT_LT(tip.y() + tip.bubble().bottom(), ok.top());
-    EXPECT_TRUE(test::saveScreenshot(grabWithTip(dialog, *dialog.tip()), QStringLiteral("canvas-size-dialog-tip-above")));
+    EXPECT_TRUE(test::saveScreenshot(test::grabWithTip(dialog, *dialog.tip()), QStringLiteral("canvas-size-dialog-tip-above")));
 }
 
 TEST_F(CanvasSizeDialogs, TipOnlyOnTheActiveWindow) {
@@ -495,7 +487,7 @@ TEST_F(CanvasSizeDialogs, PreviewsShowBothSizes) {
         type(canvas.heightEdit(), QString::fromLatin1(h));
         QCoreApplication::processEvents();
         EXPECT_EQ(canvas.preview()->geometry(), box) << w << " × " << h;
-        EXPECT_TRUE(test::saveScreenshot(grabWithTip(canvas, *canvas.tip()), QString::fromLatin1(name)));
+        EXPECT_TRUE(test::saveScreenshot(test::grabWithTip(canvas, *canvas.tip()), QString::fromLatin1(name)));
         return shown(canvas.preview());
     };
     const auto at = [](const QImage& image, double x, double y) {
@@ -524,7 +516,7 @@ TEST_F(CanvasSizeDialogs, PreviewsShowBothSizes) {
         type(image.heightEdit(), QString::fromLatin1(h));
         QCoreApplication::processEvents();
         EXPECT_EQ(image.preview()->size(), QSize(test::px(160), test::px(160)));
-        EXPECT_TRUE(test::saveScreenshot(grabWithTip(image, *image.tip()), QString::fromLatin1(name)));
+        EXPECT_TRUE(test::saveScreenshot(test::grabWithTip(image, *image.tip()), QString::fromLatin1(name)));
         return shown(image.preview());
     };
     const QImage same = imageAt("2000", "1500", "image-size-same");
@@ -593,4 +585,111 @@ TEST_F(CanvasSizeDialogs, EveryFrameProgressSaysWhat) {
     ASSERT_TRUE(d.newFrame());
     ASSERT_TRUE(d.addTrack());
     EXPECT_EQ(everyFrameCount(d.animation()), 3);
+}
+
+// Asked of a canvas, both dialogs grey OK for a size that needs more memory than is left, and show the canvas as it is. A size no
+// larger, or a new resolution alone, is never refused, however little is left.
+TEST_F(CanvasSizeDialogs, TooMuchMemoryGreysOk) {
+    Document doc(QSize(500, 400), Qt::white);
+    const auto check = [](auto& dialog) {
+        const QString needs = QStringLiteral("This size needs about ");
+        const QImage before = shown(dialog.preview());
+        const auto ask = [&](const char* w, const char* h) {
+            type(dialog.widthEdit(), QString::fromLatin1(w));
+            type(dialog.heightEdit(), QString::fromLatin1(h));
+        };
+        constexpr std::int64_t kRoom = std::int64_t{500} << 20;
+        stroke_memory::setPolicy({stroke_memory::heldBytes() + kRoom, true});
+        dialog.linkButton()->setChecked(false);
+        ask("16000", "16000");
+        EXPECT_FALSE(dialog.okButton()->isEnabled());
+        EXPECT_TRUE(dialog.tip()->text().startsWith(needs)) << dialog.tip()->text().toStdString();
+        EXPECT_EQ(shown(dialog.preview()), before);
+        ask("16000", "160000");
+        EXPECT_EQ(dialog.tip()->text(), kPastLimit) << "the limit's text alone";
+        ask("600", "500");
+        EXPECT_TRUE(dialog.okButton()->isEnabled());
+        stroke_memory::setPolicy({1, true});
+        ask("600", "501");
+        EXPECT_FALSE(dialog.okButton()->isEnabled());
+        for (const auto& [w, h] : {std::pair{"500", "400"}, {"300", "400"}, {"10", "10"}}) {
+            ask(w, h);
+            EXPECT_TRUE(dialog.okButton()->isEnabled()) << w << " x " << h;
+            EXPECT_EQ(dialog.tip()->text(), QString());
+        }
+    };
+    int asked = 0;
+    QTimer::singleShot(0, [&] {
+        auto* dialog = qobject_cast<CanvasSizeDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        ++asked;
+        check(*dialog);
+        dialog->reject();
+    });
+    EXPECT_FALSE(askCanvasSize(doc, nullptr, {}));
+    QTimer::singleShot(0, [&] {
+        auto* dialog = qobject_cast<ImageSizeDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        ++asked;
+        check(*dialog);
+        type(dialog->widthEdit(), QStringLiteral("9000"));
+        EXPECT_FALSE(dialog->okButton()->isEnabled());
+        dialog->findChild<QCheckBox*>(QStringLiteral("resampleCheck"))->setChecked(false);
+        type(dialog->resolutionEdit(), QStringLiteral("600"));
+        EXPECT_TRUE(dialog->okButton()->isEnabled()) << "the resolution alone";
+        dialog->reject();
+    });
+    EXPECT_FALSE(askImageSize(doc, nullptr, {}));
+    EXPECT_EQ(asked, 2);
+    stroke_memory::setPolicy({});
+}
+
+// Frames that wait in a file are counted only as they are scaled: the edit stops with the tip's words, and nothing has changed.
+TEST_F(CanvasSizeDialogs, StoppedPartwaySaysWhy) {
+    Document drawn(QSize(1500, 1500), Qt::white);
+    for (int i = 0; i < 12; ++i)
+        ASSERT_TRUE(drawn.newFrame());
+    DocumentContent content = drawn.content();
+    for (AnimationFrame& f : content.state.animation.tracks.front().frames)
+        if (f.layers)
+            f.layers = FrameLayers::fromFile(*f.layers->outline(), true, [](const FrameNodes& outline) {
+                FrameNodes nodes = outline;
+                nodes.front().pixels.fill(Qt::blue);
+                return std::optional(nodes);
+            });
+    Document doc(std::move(content));
+    constexpr std::int64_t kRoom = std::int64_t{300} << 20;  // some of the frames' 50 MB, not twelve
+    stroke_memory::setPolicy({stroke_memory::heldBytes() + kRoom, true});
+    QString said;
+    // The progress bar, which opens after the dialog, is passed by.
+    QTimer watch;
+    QObject::connect(&watch, &QTimer::timeout, [&] {
+        if (auto* dialog = qobject_cast<ImageSizeDialog*>(QApplication::activeModalWidget())) {
+            type(dialog->widthEdit(), QStringLiteral("2500"));
+            EXPECT_TRUE(dialog->okButton()->isEnabled()) << dialog->tip()->text().toStdString();
+            dialog->okButton()->isEnabled() ? dialog->accept() : dialog->reject();
+        }
+    });
+    watch.start(1);
+    const EditResult<> done = askImageSize(doc, nullptr, [&](const QString& why) { said = why; });
+    stroke_memory::setPolicy({});
+    ASSERT_FALSE(done);
+    EXPECT_EQ(done.error(), EditError::NoChange) << "it has been said";
+    EXPECT_TRUE(said.startsWith(QStringLiteral("This size needs about "))) << said.toStdString();
+    EXPECT_EQ(doc.size(), QSize(1500, 1500));
+    // As the window shows it, where every refused edit is said.
+    QWidget window;
+    window.resize(test::px(700), test::px(200));
+    ToastStack toasts(&window, &window);
+    window.show();
+    toasts.showMessage(said);
+    ASSERT_EQ(toasts.toasts().size(), 1);
+    // Faded in and in place.
+    QElapsedTimer sinceShown;
+    sinceShown.start();
+    while (sinceShown.elapsed() < 2 * Theme::kMotionSlow)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    EXPECT_TRUE(window.rect().contains(QRect(QPoint(0, 0), toasts.toasts().front()->size()))) << "all of it fits";
+    EXPECT_TRUE(test::saveScreenshot(window.grab(), QStringLiteral("image-size-stopped-partway")));
+    EXPECT_EQ(doc.undoStack()->count(), 0);
 }
