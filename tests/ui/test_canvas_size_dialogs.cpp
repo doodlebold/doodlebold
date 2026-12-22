@@ -103,8 +103,8 @@ TEST_F(CanvasSizeDialogs, PreviewKeepsItsMiddleWhole) {
     EXPECT_EQ(picture.thumbnail.width(), thumbnail);
     EXPECT_NEAR(picture.thumbnail.height(), 1000 * thumbnail / 3000, 1) << "in proportion";
     EXPECT_EQ(picture.centre.size(), QSize(512, 512));
-    const CanvasPicture small = canvasPicture(painting(QSize(40, 30)), white());
-    EXPECT_EQ(small.centre.size(), QSize(40, 30));
+    const CanvasPicture smallCanvas = canvasPicture(painting(QSize(40, 30)), white());
+    EXPECT_EQ(smallCanvas.centre.size(), QSize(40, 30));
 }
 
 TEST_F(CanvasSizeDialogs, CanvasSizeLinkKeepsProportion) {

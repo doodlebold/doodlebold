@@ -444,11 +444,11 @@ EffectSettings aberration(int mode, double amount, double angle = 0, QPointF cen
     return s;
 }
 
-// Where channel ch's line near `near` sits, as the reading does it: the centre of its ink (1 − the channel) across the
+// Where channel ch's line near `line` sits, as the reading does it: the centre of its ink (1 − the channel) across the
 // line, in pixel indices (a line at 599–600 reads 599.5). Along row `fixed` for a vertical line, column `fixed` otherwise.
-double inkCentre(const TiledImage& out, int ch, int near, int fixed, bool vertical) {
+double inkCentre(const TiledImage& out, int ch, int line, int fixed, bool vertical) {
     double sum = 0, weight = 0;
-    for (int i = near - 30; i <= near + 30; ++i) {
+    for (int i = line - 30; i <= line + 30; ++i) {
         const auto p = vertical ? px(out, i, fixed) : px(out, fixed, i);
         const double ink = 1 - p[static_cast<std::size_t>(ch)];
         sum += ink * i;
@@ -458,7 +458,7 @@ double inkCentre(const TiledImage& out, int ch, int near, int fixed, bool vertic
 }
 
 struct Reading {
-    int near;        // the line, 100, 600 …
+    int line;        // the line, 100, 600 …
     bool vertical;   // read along row 250; a horizontal line along column 650
     double r, g, b;  // the reference's readings
 };
@@ -468,10 +468,10 @@ void expectReadings(const EffectSettings& e, std::initializer_list<Reading> read
     for (const Reading& want : readings) {
         const int fixed = want.vertical ? 250 : 650;
         const double tolerance = 0.15;  // the readings carry one decimal
-        const auto where = [&](int ch) { return inkCentre(out, ch, want.near, fixed, want.vertical); };
-        EXPECT_NEAR(where(0), want.r, tolerance) << "red, line " << want.near << (want.vertical ? " |" : " -");
-        EXPECT_NEAR(where(1), want.g, tolerance) << "green, line " << want.near;
-        EXPECT_NEAR(where(2), want.b, tolerance) << "blue, line " << want.near;
+        const auto where = [&](int ch) { return inkCentre(out, ch, want.line, fixed, want.vertical); };
+        EXPECT_NEAR(where(0), want.r, tolerance) << "red, line " << want.line << (want.vertical ? " |" : " -");
+        EXPECT_NEAR(where(1), want.g, tolerance) << "green, line " << want.line;
+        EXPECT_NEAR(where(2), want.b, tolerance) << "blue, line " << want.line;
     }
 }
 

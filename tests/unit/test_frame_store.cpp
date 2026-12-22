@@ -511,7 +511,7 @@ TEST_F(FrameStoreTest, BigBrushEvictsFarFrames) {
 
 namespace {
 
-bool near(QColor a, QColor b) {
+bool closeTo(QColor a, QColor b) {
     constexpr int kTolerance = 16;  // 8-bit steps: a preview is scaled down and drawn back up
     return std::abs(a.red() - b.red()) <= kTolerance && std::abs(a.green() - b.green()) <= kTolerance &&
            std::abs(a.blue() - b.blue()) <= kTolerance && std::abs(a.alpha() - b.alpha()) <= kTolerance;
@@ -526,7 +526,7 @@ QColor frameColour(int frame) {
 TEST_F(FrameStoreTest, PreviewIsHalfAndCapped) {
     std::vector<LayerNode> nodes;
     nodes.push_back(paintedLayer(m_stack, 50));
-    const FrameHandle small = handleOf(std::move(nodes));
+    const FrameHandle smallLayer = handleOf(std::move(nodes));
     LayerStack wide(QSize(4000, 2000));
     LayerNode n = wide.makeRaster(QStringLiteral("wide"));
     n.pixels = TiledImage(QSize(4000, 2000));
@@ -535,7 +535,7 @@ TEST_F(FrameStoreTest, PreviewIsHalfAndCapped) {
     wideNodes.push_back(std::move(n));
     const FrameHandle large = handleOf(std::move(wideNodes));
     m_store->waitForWork();
-    EXPECT_EQ(small->previewImage().size(), QSize(128, 128));
+    EXPECT_EQ(smallLayer->previewImage().size(), QSize(128, 128));
     EXPECT_EQ(large->previewImage().size(), QSize(FrameStore::kPreviewLongSide, FrameStore::kPreviewLongSide / 2));
     EXPECT_GT(m_store->previewBytes(), 0);
 }
@@ -546,7 +546,7 @@ TEST_F(FrameStoreTest, PreviewKeepsColours) {
     m_store->waitForWork();
     const QImage preview = frameHandle(doc, kFrames - 1)->previewImage();
     ASSERT_FALSE(preview.isNull());
-    EXPECT_TRUE(near(preview.pixelColor(2, 2), frameColour(kFrames - 1)));
+    EXPECT_TRUE(closeTo(preview.pixelColor(2, 2), frameColour(kFrames - 1)));
     EXPECT_EQ(preview.pixelColor(100, 100).alpha(), 0);  // its track alone: transparent where nothing is drawn
 }
 
@@ -558,8 +558,8 @@ TEST_F(FrameStoreTest, CellUsesThePreview) {
     constexpr int kCellHeight = 64;
     const QImage cell = doc.cellThumbnail(0, kFrames - 1, kCellHeight);
     EXPECT_FALSE(last->inMemory());  // not read back to make it
-    EXPECT_TRUE(near(cell.pixelColor(1, 1), frameColour(kFrames - 1)));
-    EXPECT_TRUE(near(cell.pixelColor(cell.width() - 2, cell.height() - 2), Qt::white));
+    EXPECT_TRUE(closeTo(cell.pixelColor(1, 1), frameColour(kFrames - 1)));
+    EXPECT_TRUE(closeTo(cell.pixelColor(cell.width() - 2, cell.height() - 2), Qt::white));
 }
 
 TEST_F(FrameStoreTest, ScrubShowsPreviews) {
@@ -570,7 +570,7 @@ TEST_F(FrameStoreTest, ScrubShowsPreviews) {
     ASSERT_TRUE(doc.scrubTo(kFrames - 1));
     EXPECT_EQ(doc.beat(), 0);  // the frames stay as they were
     EXPECT_EQ(doc.shownBeat(), kFrames - 1);
-    EXPECT_TRUE(near(doc.displayImage().pixelColor(4, 4), frameColour(kFrames - 1)));
+    EXPECT_TRUE(closeTo(doc.displayImage().pixelColor(4, 4), frameColour(kFrames - 1)));
     doc.endScrub();
     EXPECT_EQ(doc.beat(), kFrames - 1);
     EXPECT_EQ(doc.shownBeat(), kFrames - 1);
@@ -598,9 +598,9 @@ TEST_F(FrameStoreTest, ScrubDrawsFadedTrack) {
         return QColor((top.red() + below.red()) / 2, (top.green() + below.green()) / 2, (top.blue() + below.blue()) / 2);
     };
     const QColor lower = halfOver(colour, Qt::white);  // the lower track's preview, half over the paper
-    EXPECT_TRUE(near(picture.pixelColor(6, 6), lower));
-    EXPECT_TRUE(near(picture.pixelColor(2, 2), halfOver(Qt::black, lower)));
-    EXPECT_TRUE(near(picture.pixelColor(100, 100), Qt::white));
+    EXPECT_TRUE(closeTo(picture.pixelColor(6, 6), lower));
+    EXPECT_TRUE(closeTo(picture.pixelColor(2, 2), halfOver(Qt::black, lower)));
+    EXPECT_TRUE(closeTo(picture.pixelColor(100, 100), Qt::white));
 }
 
 TEST_F(FrameStoreTest, ScrubInMemoryIsInstant) {

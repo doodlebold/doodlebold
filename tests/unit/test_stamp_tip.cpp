@@ -583,8 +583,8 @@ TEST(BlotMaps, FormedPixelIsAsked) {
     std::uniform_real_distribution<double> where(-kFarthestReach, kLargestCanvas + kFarthestReach);
     long wrong = 0;
     for (int n = 0; n < kCentres; ++n) {
-        const double far = std::nextafter(kLargestCanvas, 0.0);
-        const QPointF centre = n == 0   ? QPointF(far, far)
+        const double farthest = std::nextafter(kLargestCanvas, 0.0);
+        const QPointF centre = n == 0   ? QPointF(farthest, farthest)
                                : n == 1 ? QPointF(kLargestCanvas - 0.5, 0.25)
                                         : QPointF(where(random), where(random));
         const PixelFrame frame(centre);
