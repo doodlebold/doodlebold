@@ -205,19 +205,24 @@ public:
 
     // Composites (Composites.h). Opening and closing one are no undo steps; undo and redo go back to the timeline, or the composite,
     // an edit was made in. Every frame, track and layer command works on the one that is open.
+    // Whether painting on the layer would be painting on a block: on a copy of its composite's layers, or with the current track on
+    // one that shows no layer there.
+    bool onBlock(LayerId id) const;
     int openCompositeId() const { return m_state.animation.openComposite(); }  // 0: none
     EditResult<> openComposite(int id, int beat = 0);
     EditResult<> closeComposite();
     EditResult<int> makeComposite(const std::vector<animation_ops::FrameCell>& cells, const QString& name = {});
     EditResult<int> placeComposite(int id, int track, int at);
+    // Several, one after another from there, in one undo step (animation_ops::placeComposites). Copied ones, on a track: the canvas's
+    // own when they are from it and still there, else pasted into it first.
+    EditResult<int> placeComposites(const std::vector<int>& ids, int track, int at);
+    EditResult<int> pasteCompositesAt(const animation_ops::CopiedComposites& copied, int track, int at);
     EditResult<> repeatComposite(int track, int block, int times);
     EditResult<> breakApart(int track, int block);
     EditResult<> renameComposite(int id, const QString& name);
     EditResult<int> deleteComposites(const std::vector<int>& ids);
     EditResult<std::vector<int>> duplicateComposites(const std::vector<int>& ids);
-    animation_ops::CopiedComposites copyComposites(const std::vector<int>& ids) const {
-        return animation_ops::copiedComposites(m_state, ids);
-    }
+    animation_ops::CopiedComposites copyComposites(const std::vector<int>& ids) const;
     EditResult<std::vector<int>> pasteComposites(const animation_ops::CopiedComposites& copied);
     EditResult<> changeHold(const std::vector<int>& frames, int delta);
     // Consecutive calls with the same non-zero mergeKey are one undo step (dragging a frame's right edge).
@@ -274,6 +279,8 @@ public:
     // What makes that thumbnail, with a copy of the layers it's made of (their tiles shared, not copied), so it can be made on
     // another thread while the document goes on changing: cellThumbnail is cellThumbnailMaker(...)().
     std::function<QImage()> cellThumbnailMaker(int track, int frame, int height) const;
+    // The same of what a composite shows at `beat` of it.
+    std::function<QImage()> compositeThumbnailMaker(const CompositeHandle& composite, int beat, int height) const;
     LayerStack frameStack(int frame) const;
 
     EditResult<LayerId> addLayer();
@@ -428,9 +435,6 @@ signals:
 private:
     template <typename Op> EditResult<> movePlayhead(Op&& op);
     bool trackLocked(LayerId id) const;
-    // Whether painting on the layer would be painting on a block: on a copy of its composite's layers, or with the current track on
-    // one that shows no layer there.
-    bool onBlock(LayerId id) const;
     // An undone stroke's pixels put back on a layer of a hidden track's frame, without showing the track: the frame gets a new
     // handle with them. False if no hidden track's frame has the layer.
     bool restoreHidden(LayerId id, const TileMap& tiles);

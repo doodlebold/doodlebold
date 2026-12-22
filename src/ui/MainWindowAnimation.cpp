@@ -9,6 +9,7 @@
 #include "ui/DocumentTabs.h"
 #include "ui/FileController.h"
 #include "ui/PanelCard.h"
+#include "ui/Toast.h"
 #include "ui/animation/AnimationController.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimelinePanel.h"
@@ -96,6 +97,20 @@ void MainWindow::buildTimeline() {
     m_frameStatus = new QLabel(this);
     m_frameStatus->setObjectName(QStringLiteral("frameStatus"));
     statusBar()->addWidget(m_frameStatus);
+}
+
+// A stroke that can't be: on a composite's frame, the message offers to open it there.
+void MainWindow::refusePainting(EditError why) {
+    const AnimationController::ShownComposite on = m_animation->shownComposite();
+    if (why != EditError::InComposite || !on.id) {
+        showRefusal(why);
+        return;
+    }
+    m_toasts->showMessage(tr("This frame is in the composite “%1”. Open it to draw on it.").arg(on.name), tr("Open"),
+                          [this, on, doc = QPointer<Document>(m_tabs->currentDocument())] {
+                              if (doc && doc == m_tabs->currentDocument())
+                                  m_animation->openComposite(on.id, on.beat);
+                          });
 }
 
 void MainWindow::registerAnimationCommands() {

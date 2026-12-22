@@ -702,6 +702,34 @@ QString RepeatFramesDialog::addedText(int times) const {
     return added == 1 ? tr("Adds 1 frame after the selection.") : tr("Adds %1 frames after the selection.").arg(added);
 }
 
+RepeatCompositeDialog::RepeatCompositeDialog(int beats, int now, QWidget* parent) : QDialog(parent) {
+    setObjectName(QStringLiteral("repeatCompositeDialog"));
+    setWindowTitle(tr("Repeat Composite"));
+    const int most = std::max(1, std::min(AnimationFrame::kMaxBlockBeats / beats, RepeatFramesDialog::kMostTimes));
+    const auto plays = [beats](int times) {
+        return times * beats == 1 ? tr("The composite plays for 1 frame.") : tr("The composite plays for %1 frames.").arg(times * beats);
+    };
+    QVBoxLayout* layout = nullptr;
+    QGridLayout* grid = fieldGrid(this, layout);
+    m_times = new QSpinBox(this);
+    m_times->setObjectName(QStringLiteral("repeatCompositeTimes"));
+    m_times->setRange(1, most);  // back to once, too
+    m_times->setValue(now > 1 ? now : RepeatFramesDialog::kDefaultTimes);
+    addField(grid, tr("Times to play:"), m_times);
+    QLabel* length = components::mutedLabel(plays(most));
+    length->setObjectName(QStringLiteral("repeatCompositeLength"));
+    length->setWordWrap(false);  // one line, with room for the longest text, so the dialog keeps its size as the number grows
+    length->setMinimumWidth(length->sizeHint().width());
+    length->setText(plays(m_times->value()));
+    grid->addWidget(length, grid->rowCount(), 0, 1, 2);
+    connect(m_times, &QSpinBox::valueChanged, length, [length, plays](int times) { length->setText(plays(times)); });
+    addButtons(this, layout, tr("OK"));
+}
+
+int RepeatCompositeDialog::times() const {
+    return m_times->value();
+}
+
 QString keepOnlyQuestion(int frameCount, int currentFrame) {
     return QCoreApplication::translate("AnimationDialogs",
                                        "Delete the other %n frames and keep frame %1 as an ordinary picture?\n\n"

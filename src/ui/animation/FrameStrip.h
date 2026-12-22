@@ -4,6 +4,7 @@
 #include "core/animation/AnimationOps.h"
 
 #include "ui/Theme.h"
+#include "ui/animation/CompositeThumbnails.h"
 
 #include <QImage>
 #include <QPixmap>
@@ -36,6 +37,8 @@ struct SoundPeaks;
 //   every frame and clip it touches, on every track. Drag one of the selected frames or clips to move them all: each track's
 //   frames to the same place along it, the clips by the same beats.
 // - Drag a frame's right edge to hold it for more or fewer beats.
+// - A block (a composite played on a track) has its composite's name and colour across its top and the pictures it shows under them,
+//   its repeats dimmed. Drag its right edge to repeat it, part repeats included; double-click it to open its composite.
 // - Click a sound clip to select it; Ctrl+click adds or removes one, Shift+click adds one. Drag a clip to move it (onto another
 //   sound track too); drag a clip's ends to trim it. Del removes the selected clips; with none, it deletes the selected
 //   frames (all of the track's: Clear Track). Space plays or stops. Right-click a frame or clip for its menu.
@@ -78,6 +81,8 @@ public:
     static constexpr Theme::Px kPencilChip{18};  // component metric: the pencil chip's side
     static constexpr Theme::Px kPencilInset = Theme::kSpace1;
     static constexpr int kThumbDelayMs = 250;
+    // A block's name strip, across the top of its cell, px: the mock's, a caption's line high.
+    static constexpr Theme::Px kBlockStrip{15};  // component metric
 
     using PeaksSource = std::function<const SoundPeaks*(const SoundClip& clip)>;
 
@@ -133,6 +138,8 @@ public:
     // greyed then, so that its press doesn't ungrey it on the way (decided 2026-12-15). With one frame chosen it counts as
     // anywhere else.
     void keepSeveralFramesOn(QWidget* w) { m_keepers << w; }
+    // The Composites popup: a press in it keeps the frames chosen, for its + to make a composite of, but the keys are its own then.
+    void keepFramesUnder(QWidget* popup) { m_popup = popup; }
     // The selected sound clips' ids, in the order of the clips; empty for none.
     std::vector<int> selectedSounds() const;
     void selectSounds(std::set<int> ids);
@@ -157,7 +164,7 @@ public:
     void setShowTime(bool asTime);
     // The thumbnail already made of what a track shows at the playhead (its frame's); a null image
     // when there is none yet. For the track headers' rows.
-    QImage shownThumbnail(int track) const;
+    QImage shownThumbnail(int track);
     QRect cellRect(int frame) const;  // the current track's
     QRect labelRect(int track, int frame) const;
     QRect labelRect(int frame) const;
@@ -167,6 +174,16 @@ public:
     bool onRightEdge(int track, int frame, const QPoint& pos) const;
     bool onRightEdge(int frame, const QPoint& pos) const;  // the current track's
     int soundAt(const QPoint& pos) const;
+    bool isBlock(int track, int frame) const;
+    // Where composites dropped at `pos` go: on the drawn track there, or, below the lowest, on a new one (track -1). Nowhere on a
+    // sound track. setCompositeDrop marks it while they are dragged.
+    struct CompositeDrop {
+        int track = -1;
+        int at = 0;
+        bool operator==(const CompositeDrop&) const = default;
+    };
+    std::optional<CompositeDrop> compositeDrop(const QPoint& pos) const;
+    void setCompositeDrop(std::optional<CompositeDrop> drop);
     // Where a track's frames dropped at x go: an index among the frames that stay when `moving` are taken out.
     int dropIndex(int track, int x, const std::vector<int>& moving) const;
     int dropIndex(int x, const std::vector<int>& moving) const { return dropIndex(currentTrack(), x, moving); }
@@ -190,6 +207,8 @@ signals:
     void cutFramesRequested();
     void pasteFramesRequested();
     void framesChosenChanged(bool chosen);
+    // A block was double-clicked: its composite, and the beat of it that the playhead shows.
+    void openCompositeRequested(int composite, int beat);
     void refused(const QString& why);
 
 protected:
@@ -200,6 +219,7 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
     void hideEvent(QHideEvent* event) override;
 
@@ -270,11 +290,16 @@ private:
     void paintSoundLane(QPainter& p, int track, const QRect& exposed);
     void paintLane(QPainter& p, int track, const QRect& exposed);
     void paintLabelTint(QPainter& p, int track);
-    void paintCell(QPainter& p, int track, int frame);
+    void paintCell(QPainter& p, int track, int frame, const QRect& exposed);
+    bool paintPictures(QPainter& p, const QRect& r, int track, int frame, int hold);
+    void paintBlock(QPainter& p, const QRect& r, const AnimationFrame& frame, const QRect& exposed);
+    void paintBlockName(QPainter& p, const QRect& strip, const Composite& composite);
+    void paintBadge(QPainter& p, const QRect& r, const QString& text, int right);
+    QString badgeOf(const AnimationFrame& frame, int hold) const;
     void paintLabels(QPainter& p, int track, const QRect& exposed);
     void paintCollapsedCell(QPainter& p, const QRect& r, bool current, bool selected);
     void paintPencilChip(QPainter& p, const QRect& r) const;
-    void refreshPencil();
+    void refreshIcons();
     QPen antPen(const QColor& ink, double width) const;
     void moveAnts();
     void paintHeldEnd(QPainter& p, int track);
@@ -282,6 +307,9 @@ private:
     void paintSound(QPainter& p, const SoundClip& clip, const QRect& exposed);
     void paintWaveform(QPainter& p, const SoundClip& clip, const QRect& body, const QRect& exposed, const QColor& ink);
     void paintDropMark(QPainter& p);
+    void paintDropLine(QPainter& p, int track, int to, const std::vector<int>& moving);
+    void paintCompositeDrop(QPainter& p);
+    int lanesBottom() const;
     void paintLoading(QPainter& p, const QRect& r);
     QImage thumbnail(int track, int frame);
     void makeNextThumbnail();
@@ -318,6 +346,8 @@ private:
     int m_antPhase = 0;           // px along kAntPeriod
     QPointer<QWidget> m_scope;
     QList<QPointer<QWidget>> m_keepers;  // keepSeveralFramesOn
+    QPointer<QWidget> m_popup;           // keepFramesUnder
+    std::optional<CompositeDrop> m_compositeDrop;
     QPointer<QWidget> m_pressedWidget;   // where the last press noted landed (noteUse)
     QPointF m_pressedAt;                 // and where on the screen
 
@@ -348,7 +378,9 @@ private:
     std::set<int> m_wantedSet;         // their frame ids
     QTimer m_thumbTimer;
     QTimer m_spinTimer;
-    QPixmap m_pencil;  // the pencil chip's icon at the screen's pixel ratio (refreshPencil)
+    QPixmap m_pencil;         // the pencil chip's icon at the screen's pixel ratio (refreshIcons)
+    QPixmap m_compositeIcon;  // a block's, before its name
+    CompositeThumbnails m_compositeThumbs{kCellHeight * 2, this};
     // A frame's thumbnail is made on a thread of its own, one at a time; one made for a document no longer shown is let go.
     std::thread m_thumbWorker;
     bool m_makingThumb = false;

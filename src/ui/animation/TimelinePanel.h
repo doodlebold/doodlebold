@@ -22,6 +22,7 @@ class QScrollArea;
 class QSlider;
 class QSpinBox;
 class QDoubleSpinBox;
+class QHBoxLayout;
 class QToolButton;
 class QWidgetAction;
 class QWheelEvent;
@@ -69,6 +70,12 @@ public:
     // Frames ("12f") or time ("0.50s") on the ruler, the frames' labels and the play range; kept in the settings.
     void setShowTime(bool asTime);
     bool showsTime() const;
+    // The Composites button, and whether the popup it opens is showing.
+    QToolButton* compositesButton() const { return m_composites; }
+    void setCompositesShown(bool shown);
+    // Whether Make Composite can: on ordinary frames, in the timeline.
+    bool canMakeComposite() const;
+    void askCompositeName(int id);  // Rename …
     // Custom …'s question; tests answer it without a dialog.
     std::function<std::optional<double>(double now)> askSpeed;
 
@@ -79,6 +86,11 @@ signals:
     void nextRequested();
     void playRequested();
     void newFrameRequested();
+    void makeCompositeRequested();
+    void openCompositeRequested(int composite, int beat);
+    void closeCompositeRequested();  // ← Timeline, while one is open
+    void breakApartRequested(int block);  // on the current track
+    void compositesToggled(bool shown);  // the Composites button
     void duplicateRequested();
     void repeatRequested();  // Repeat …
     void holdSetRequested(int hold);
@@ -122,6 +134,7 @@ private:
     void syncSwitches();
     QWidget* makeTopBar();
     QWidget* makeTimelineMenu();
+    void addOpenComposite(QHBoxLayout* row);
     QWidget* makeFrameMenu();
     QWidget* makePlayButton();
     void addSpeeds(QMenu* menu);
@@ -151,6 +164,8 @@ private:
     bool scrollLanes(QObject* over, QWheelEvent* event);
     QPushButton* makeButton(const QString& text, const char* name, const QString& tip);
     void syncButtons();
+    void syncTopBar();
+    void fitTopBar();
     void syncTrackBar();
     void goToTrack(int track);
     void stepFrame(int step);
@@ -160,6 +175,7 @@ private:
     void syncRange();
     void setPlayRange(int start, int end);
     void showFrameMenu(int frame, const QPoint& globalPos);
+    void showBlockMenu(int block, const QPoint& globalPos);
     void showSoundMenu(int id, const QPoint& globalPos);
     void showTrackMenu(int track, const QPoint& globalPos);
     QWidgetAction* trackOpacityRow(QMenu* menu, int track);
@@ -181,10 +197,18 @@ private:
     QScrollArea* m_scroll;
     QToolButton* m_undo = nullptr;
     QToolButton* m_redo = nullptr;
+    QWidget* m_title = nullptr;      // the Timeline menu; while a composite is open, these in its place:
+    QToolButton* m_back = nullptr;   // ← Timeline,
+    QLabel* m_openName = nullptr;    // the composite's name
+    QLabel* m_openUses = nullptr;    // and how often the timeline uses it
+    QToolButton* m_composites = nullptr;
+    QWidget* m_export = nullptr;     // these two are the timeline's own: hidden while a composite is open
+    QWidget* m_add = nullptr;
     QToolButton* m_play = nullptr;  // the top bar's Play, with its menu
     QToolButton* m_playBottom = nullptr;
     QAction* m_duplicate = nullptr;
     QAction* m_repeat = nullptr;
+    QAction* m_makeComposite = nullptr;
     QAction* m_holdFrame = nullptr;
     QAction* m_holdAlways = nullptr;
     QAction* m_delete = nullptr;

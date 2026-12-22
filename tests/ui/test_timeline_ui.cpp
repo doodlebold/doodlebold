@@ -30,6 +30,7 @@
 #include "ui/panels/LayerTreeModel.h"
 #include "ui/panels/NavigatorPanel.h"
 
+#include <QDataStream>
 #include <QAbstractButton>
 #include <QAction>
 #include <QComboBox>
@@ -232,6 +233,28 @@ protected:
 };
 
 // A controller of its own, on a panel of its own, for the dialogs' answers.
+// A second of a 200 Hz square wave: a WAV file of 16-bit mono at 8 kHz.
+QByteArray squareWave() {
+    constexpr quint32 kRate = 8000;
+    constexpr quint16 kSampleBytes = 2;
+    constexpr quint32 kDataBytes = kRate * kSampleBytes;
+    constexpr quint32 kHeaderBytes = 36;  // what follows the file's length, without the samples
+    constexpr quint32 kHalfWave = kRate / 400;
+    constexpr qint16 kLoudness = 8000;
+    QByteArray wav;
+    QDataStream out(&wav, QIODevice::WriteOnly);
+    out.setByteOrder(QDataStream::LittleEndian);
+    out.writeRawData("RIFF", 4);
+    out << quint32(kHeaderBytes + kDataBytes);
+    out.writeRawData("WAVEfmt ", 8);
+    out << quint32(16) << quint16(1) << quint16(1) << kRate << quint32(kDataBytes) << kSampleBytes << quint16(8 * kSampleBytes);
+    out.writeRawData("data", 4);
+    out << kDataBytes;
+    for (quint32 i = 0; i < kRate; ++i)
+        out << qint16(i / kHalfWave % 2 ? kLoudness : -kLoudness);
+    return wav;
+}
+
 struct ControllerRig {
     TimelinePanel panel;
     ScriptedAnimation controller{&panel, [](bool) { return test::systemFfmpeg(); }, nullptr};
@@ -859,6 +882,40 @@ TEST_F(TimelineUiTest, SpliceCutsTheSound) {
     constexpr double kWavBytesASecond = 48000 * 2 * 2;  // extractVideoSound's 48 kHz, 16-bit stereo
     constexpr double kLengthWithin = 0.03;              // s: AAC's frames, about 21 ms each, round a cut
     EXPECT_NEAR(a.sounds.front().data->size() / kWavBytesASecond, 1.0, kLengthWithin);
+    rig.controller.setDocument(nullptr);
+}
+
+// With a composite open the whole canvas is still what is written, its sounds too: the same file, open or closed.
+TEST_F(TimelineUiTest, AnOpenCompositeExportsVideo) {
+    if (!test::systemFfmpeg())
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    ControllerRig rig;
+    ASSERT_TRUE(rig.doc.fillLayer(rig.doc.currentLayerId(), QColor(200, 30, 30)));
+    for (const QColor& c : {QColor(30, 30, 200), QColor(30, 160, 30)}) {
+        ASSERT_TRUE(rig.doc.newFrame());
+        ASSERT_TRUE(rig.doc.fillLayer(rig.doc.currentLayerId(), c));
+    }
+    ASSERT_TRUE(rig.controller.addSoundFile(QStringLiteral("/sounds/a.wav"), squareWave(), 1.0));
+    const auto drawn = std::ranges::find_if(rig.doc.animation().tracks, &AnimationTrack::isDrawn);
+    const int track = static_cast<int>(drawn - rig.doc.animation().tracks.begin());
+    const auto made = rig.doc.makeComposite({{track, 0}, {track, 1}});
+    ASSERT_TRUE(made);
+    ASSERT_TRUE(rig.doc.repeatComposite(track, 0, 6));
+    const auto written = [&](const QString& name) {
+        rig.controller.exportPath = dir.filePath(name);
+        EXPECT_TRUE(rig.controller.exportVideo()) << rig.controller.errors.join(QLatin1Char('\n')).toStdString();
+        QFile file(rig.controller.exportPath);
+        EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+        return file.readAll();
+    };
+    const QByteArray closed = written(QStringLiteral("closed.mp4"));
+    const auto info = probeVideo(*test::systemFfmpeg(), rig.controller.exportPath);
+    ASSERT_TRUE(info);
+    EXPECT_TRUE(info.value().hasSound);
+    ASSERT_TRUE(rig.doc.openComposite(made.value()));
+    EXPECT_TRUE(rig.doc.animation().sounds.empty()) << "the canvas's sounds are set aside meanwhile";
+    EXPECT_EQ(written(QStringLiteral("open.mp4")), closed);
     rig.controller.setDocument(nullptr);
 }
 

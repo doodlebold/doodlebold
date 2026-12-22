@@ -175,7 +175,7 @@ public:
 signals:
     void strokeHasNews();  // from the stroke's own thread
     void viewChanged();
-    void paintRefused(const QString& reason);
+    void paintRefused(doodlebold::EditError reason);
     void strokePainted(const QColor& colour);
     void message(const QString& text);
     void transformChanged();

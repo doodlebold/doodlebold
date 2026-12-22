@@ -314,6 +314,7 @@ private:
     void settleStrokesBefore(QObject* watched, QEvent* e);
     bool worksWhileAStrokePaints(const QWidget* widget) const;
     void showError(const QString& text);
+    void refusePainting(EditError why);
     // A plugin the last crash was in waits for the user's say; one not seen before (or changed) is offered.
     void askAboutPlugins();
     void withCanvas(const std::function<void(CanvasView*)>& f);

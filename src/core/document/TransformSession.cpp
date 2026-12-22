@@ -147,6 +147,8 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginTransform(D
                                                                                const MarqueeOptions& options) {
     using R = EditResult<std::shared_ptr<TransformSession>>;
     id = doc.reachLayer(id);  // the current track's own layer, shown (Document::reachLayer)
+    if (doc.onBlock(id))
+        return R::failure(EditError::InComposite);
     const LayerNode* n = doc.layer(id);
     if (!n)
         return R::failure(EditError::NoSuchLayer);
@@ -171,6 +173,8 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginTransform(D
 EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMove(Document& doc, LayerId id, const MarqueeOptions& options) {
     using R = EditResult<std::shared_ptr<TransformSession>>;
     id = doc.reachLayer(id);  // the current track's own layer, shown (Document::reachLayer)
+    if (doc.onBlock(id))
+        return R::failure(EditError::InComposite);
     const LayerNode* n = doc.layer(id);
     if (!n)
         return R::failure(EditError::NoSuchLayer);
@@ -193,6 +197,8 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMoveLayers(
     std::vector<LayerId> reached;  // the current track's own layers, shown (Document::reachLayer)
     for (const LayerId id : selected)
         reached.push_back(doc.reachLayer(id));
+    if (std::ranges::any_of(reached, [&doc](LayerId id) { return doc.onBlock(id); }))
+        return R::failure(EditError::InComposite);
     const auto ids = transform_edits::layersToMove(doc.layers(), reached);
     if (!ids)
         return R::failure(ids.error());

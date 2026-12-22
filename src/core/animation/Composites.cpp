@@ -183,6 +183,10 @@ std::vector<std::vector<ShownFrame>> picturesBeside(const Animation& a, const An
 
 }
 
+int pictureStart(const Composite& composite, int beat) {
+    return pictureSpan(composite, beat).first;
+}
+
 std::vector<std::vector<ShownFrame>> picturesBefore(const Animation& a, const AnimationTrack& t, int beat, int count) {
     return picturesBeside(a, t, beat, count, -1);
 }
@@ -562,6 +566,19 @@ EditResult<int> placeComposite(DocumentState& s, int id, int track, int at) {
     return track;
 }
 
+EditResult<int> placeComposites(DocumentState& s, const std::vector<int>& ids, int track, int at) {
+    if (ids.empty())
+        return EditResult<int>::failure(EditError::NoSuchComposite);
+    // The last first, so each goes in front of those that follow it and the playhead ends on the first.
+    for (auto id = ids.rbegin(); id != ids.rend(); ++id) {
+        const EditResult<int> placed = placeComposite(s, *id, track, at);
+        if (!placed)
+            return placed;
+        track = placed.value();
+    }
+    return track;
+}
+
 namespace {
 
 // Whether `block` of `track` is a block that may be changed.
@@ -751,6 +768,13 @@ EditResult<> renameComposite(DocumentState& s, int id, const QString& name) {
     named.name = wanted;
     replaceComposite(s.animation, std::move(named));
     return {};
+}
+
+std::vector<FrameCell> ordinaryFrames(const Animation& a, std::vector<FrameCell> cells) {
+    std::erase_if(cells, [&a](const FrameCell& c) {
+        return !a.tracks.empty() && a.tracks[static_cast<std::size_t>(c.track)].frames[static_cast<std::size_t>(c.frame)].isBlock();
+    });
+    return cells;
 }
 
 int blocksOf(const Animation& a, int id) {
