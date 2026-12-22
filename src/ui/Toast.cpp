@@ -5,8 +5,10 @@
 
 #include <QEvent>
 #include <QFontMetrics>
+#include <QGraphicsOpacityEffect>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
 
 #include <algorithm>
 #include <cmath>
@@ -51,6 +53,8 @@ Toast::Toast(QWidget* window, QString text) : QWidget(window), m_text(std::move(
     m_fade.setEasingCurve(QEasingCurve::OutCubic);
     connect(&m_fade, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
         m_opacity = value.toDouble();
+        if (m_buttonFade)
+            m_buttonFade->setOpacity(m_opacity);
         applyPosition();
         update();
     });
@@ -78,10 +82,37 @@ Toast::Toast(QWidget* window, QString text) : QWidget(window), m_text(std::move(
     });
 }
 
+void Toast::setAction(const QString& name, std::function<void()> done) {
+    m_action = std::move(done);
+    if (m_button)
+        return;  // the same message again
+    setAttribute(Qt::WA_TransparentForMouseEvents, false);
+    m_button = new QPushButton(name, this);
+    m_button->setObjectName(QStringLiteral("toastAction"));
+    m_button->setProperty("role", "link");
+    m_button->setFocusPolicy(Qt::NoFocus);  // the canvas keeps the keyboard
+    m_button->setCursor(Qt::PointingHandCursor);
+    m_buttonFade = new QGraphicsOpacityEffect(m_button);  // the toast fades in its own paint, which doesn't reach the button's
+    m_buttonFade->setOpacity(m_opacity);
+    m_button->setGraphicsEffect(m_buttonFade);
+    connect(m_button, &QPushButton::clicked, this, [this] {
+        leave();
+        m_action();
+    });
+}
+
+int Toast::actionWidth() const {
+    return m_button ? m_button->sizeHint().width() + Theme::kSpace3 : 0;
+}
+
 void Toast::setMaxWidth(int width) {
-    const int inner = std::max(1, std::min<int>(kMaxWidth, width) - 2 * padding());
+    const int inner = std::max(1, std::min<int>(kMaxWidth, width) - 2 * padding() - actionWidth());
     const QRect box = QFontMetrics(font()).boundingRect(QRect(0, 0, inner, 10000), Qt::TextWordWrap | Qt::AlignLeft, m_text);
-    resize(box.width() + 2 * padding(), box.height() + 2 * padding());
+    resize(box.width() + 2 * padding() + actionWidth(), box.height() + 2 * padding());
+    if (!m_button)
+        return;
+    m_button->resize(m_button->sizeHint());
+    m_button->move(this->width() - padding() - m_button->width(), (height() - m_button->height()) / 2);
 }
 
 void Toast::placeAt(const QPoint& rest, bool animated) {
@@ -147,7 +178,8 @@ void Toast::paintEvent(QPaintEvent*) {
     p.setPen(Theme::color(Theme::Token::Border));
     p.drawPath(shape);
     p.setPen(Theme::color(Theme::Token::Text));
-    p.drawText(rect().adjusted(padding(), padding(), -padding(), -padding()), Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop, m_text);
+    p.drawText(rect().adjusted(padding(), padding(), -padding() - actionWidth(), -padding()),
+               Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop, m_text);
 }
 
 ToastStack::ToastStack(QWidget* window, QWidget* anchor) : QObject(window), m_window(window), m_anchor(anchor) {
@@ -159,8 +191,14 @@ int ToastStack::holdTimeFor(const QString& text) const {
 }
 
 void ToastStack::showMessage(const QString& text) {
+    showMessage(text, {}, {});
+}
+
+void ToastStack::showMessage(const QString& text, const QString& action, std::function<void()> done) {
     const auto same = std::ranges::find_if(m_toasts, [&text](const Toast* t) { return t->text() == text; });
     if (same != m_toasts.end()) {
+        if (done)
+            (*same)->setAction(action, std::move(done));
         (*same)->repeat(holdTimeFor(text));
         return;
     }
@@ -177,6 +215,8 @@ void ToastStack::showMessage(const QString& text) {
     }
 
     auto* toast = new Toast(m_window, text);
+    if (done)
+        toast->setAction(action, std::move(done));
     toast->setMaxWidth(m_anchor->width() - 2 * (padding() + Theme::metric(Theme::Metric::CardGap)));
     connect(toast, &Toast::gone, this, [this, toast] {
         m_toasts.removeOne(toast);

@@ -6,6 +6,7 @@
 #include "ui/MainWindow.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/Composites.h"
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
 #include "core/document/TransformEdits.h"
@@ -228,8 +229,9 @@ void MainWindow::updateFrameMenus() {
         if (several)
             forEachCommand(selection, [](QAction* a) { a->setEnabled(false); });
     }
-    // The texts only when the counts change: this runs at every undo step.
-    const std::pair<int, int> counts{d && d->animation().isAnimation() ? everyFrameCount(d->animation()) : 0, several ? selected : 0};
+    // The texts only when the counts change: this runs at every undo step. Blocks among them are passed by, and not counted.
+    const int changed = several && d ? static_cast<int>(animation_ops::ordinaryFrames(d->animation(), selectedCells()).size()) : 0;
+    const std::pair<int, int> counts{d && d->animation().isAnimation() ? everyFrameCount(d->animation()) : 0, changed};
     if (m_menuNotes == counts)
         return;
     m_menuNotes = counts;
@@ -241,7 +243,7 @@ void MainWindow::updateFrameMenus() {
                 counts.first > 0 ? showNote(a, note) : showKeys(a);
         });
     }
-    const QString note = tr("Changes %1 selected frames").arg(locale.toString(selected));
+    const QString note = tr("Changes %1 selected frames").arg(locale.toString(changed));
     if (layer) {
         layer->menuAction()->setText(several ? tr("Frames") : tr("Layer"));
         forEachCommand(layer, [&](QAction* a) {
@@ -314,11 +316,18 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
         return false;  // the Delete key: it deletes the selected frames, as ever
     // A transform in progress is kept first, as Layer's flips and turns keep it.
     const auto commitTransform = [this] { withCanvas([](CanvasView* c) { c->commitTransform(); }); };
-    const std::vector<FrameCell> frames = selectedCells();
+    const std::vector<FrameCell> frames = animation_ops::ordinaryFrames(d->animation(), selectedCells());  // blocks are passed by
+    const auto onlyBlocks = [this, &frames] {
+        if (frames.empty())
+            showRefusal(EditError::InComposite);
+        return frames.empty();
+    };
     const int count = static_cast<int>(frames.size());
     const QString name = commandName(action);
     const QString doing = tr("Changing %1 selected frames");
     if (id == QLatin1String("layer.erase")) {
+        if (onlyBlocks())
+            return true;
         commitTransform();
         if (confirmOnFrames(name, frames, {}, {}, true))
             report(withFrameProgress(this, name, tr("Clearing %1 selected frames"), count,
@@ -326,6 +335,8 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
         return true;
     }
     if (listed(id, kWholeFrameCommands)) {
+        if (onlyBlocks())
+            return true;
         commitTransform();
         const bool flatten = id == QLatin1String("layer.flatten");
         const auto whole = [flatten](DocumentState& t) -> EditResult<> {
@@ -358,6 +369,8 @@ bool MainWindow::runOnSelectedFrames(const QString& id) {
     } else {
         return false;
     }
+    if (onlyBlocks())
+        return true;
     commitTransform();
     const LayerNode* current = d->currentLayer();
     if (!current)
@@ -427,6 +440,10 @@ void MainWindow::showBulkChange() {
     Document* d = m_tabs->currentDocument();
     if (!d || !severalFramesSelected())
         return;
+    if (animation_ops::ordinaryFrames(d->animation(), selectedCells()).empty()) {
+        showRefusal(EditError::InComposite);
+        return;
+    }
     BulkChangeDialog dialog(bulkLayersOf(d->state(), selectedCells()), m_tools->color(), this);
     dialog.exec();  // its changes are still to come
 }

@@ -639,7 +639,7 @@ TEST_F(CanvasToolsTest, AltClickSetsCloneSource) {
 TEST_F(CanvasToolsTest, CloneStampNeedsASource) {
     SignalCounter refused(&r.canvas, &CanvasView::paintRefused);
     QString why;
-    QObject::connect(&r.canvas, &CanvasView::paintRefused, [&why](const QString& text) { why = text; });
+    QObject::connect(&r.canvas, &CanvasView::paintRefused, [&why](EditError error) { why = describe(error); });
     r.paint(QRect(10, 10, 30, 30), QColor(10, 200, 30));
     ASSERT_TRUE(r.doc.addLayer());
     ASSERT_TRUE(r.tools.selectToolOfType(ToolType::Clone));

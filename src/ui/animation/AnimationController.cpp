@@ -8,6 +8,7 @@
 #include "ui/FrameProgress.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/SoundPlayback.h"
+#include "ui/animation/CompositesPopup.h"
 #include "ui/animation/TimelinePanel.h"
 
 #include <QApplication>
@@ -60,6 +61,11 @@ std::optional<SoundClip> soundClip(const Animation& a, int id) {
     return std::nullopt;
 }
 
+// The canvas's own timeline, with its sounds, whatever is open.
+DocumentState wholeCanvas(const Document& doc) {
+    return doc.openCompositeId() ? animation_ops::withoutCopies(doc.state()) : doc.state();
+}
+
 // The clips that play and are exported: none of a hidden sound track, and no muted one.
 std::vector<SoundClip> heardSounds(const Animation& a) {
     std::vector<SoundClip> out;
@@ -85,11 +91,6 @@ public:
     WaitCursor& operator=(const WaitCursor&) = delete;
 };
 
-}
-
-template <typename T> void AnimationController::report(const T& result) {
-    if (!result && result.error() != EditError::NoChange)
-        emit refused(describe(result.error()));
 }
 
 AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools, QWidget* dialogParent, QObject* parent)
@@ -158,6 +159,7 @@ AnimationController::AnimationController(TimelinePanel* panel, ToolsSource tools
     connect(panel, &TimelinePanel::keepOnlyRequested, this, &AnimationController::keepOnlyThisFrame);
     connect(panel, &TimelinePanel::hideRequested, this, [this] { setTimelineShown(false); });
     connect(panel, &TimelinePanel::refused, this, &AnimationController::refused);
+    connectComposites();
     panel->strip()->setSoundPeaks([this](const SoundClip& clip) { return soundPeaks(clip); });
 }
 
@@ -176,6 +178,11 @@ void AnimationController::setDocument(Document* doc) {
     m_docConnections.clear();
     m_doc = doc;
     m_panel->setDocument(doc);
+    if (m_popup) {
+        m_popup->setDocument(doc);
+        if (!doc)
+            m_popup->hide();
+    }
     if (doc) {
         m_docConnections = {connect(doc, &Document::animationChanged, this, &AnimationController::syncSound)};
         if (!m_known.contains(doc)) {
@@ -260,6 +267,10 @@ void AnimationController::repeatFrames() {
         return;
     stop();
     const std::vector<animation_ops::FrameCell> cells = targetCells();
+    if (cells.size() == 1 && m_panel->strip()->isBlock(cells.front().track, cells.front().frame)) {
+        repeatBlock(cells.front());
+        return;
+    }
     std::set<int> tracks;
     for (const animation_ops::FrameCell& c : cells)
         tracks.insert(c.track);
@@ -342,7 +353,14 @@ void AnimationController::deleteSelected() {
 void AnimationController::copyFrames() {
     if (!m_doc)
         return;
-    m_copiedFrames = m_doc->copyFrames(targetFrames());
+    keepCopied(m_doc->copyFrames(targetFrames()));
+}
+
+void AnimationController::keepCopied(animation_ops::CopiedFrames copied) {
+    m_copiedFrames = std::move(copied);
+    m_copiedComposites = {};
+    if (m_popup)
+        m_popup->setCanPaste(false);
 }
 
 void AnimationController::cutFrames() {
@@ -352,13 +370,18 @@ void AnimationController::cutFrames() {
     animation_ops::CopiedFrames copied = m_doc->copyFrames(targetFrames());
     const EditResult<> cut = m_doc->deleteFrames(targetFrames());
     if (cut)
-        m_copiedFrames = std::move(copied);
+        keepCopied(std::move(copied));
     report(cut);
 }
 
 void AnimationController::pasteFrames() {
     if (!m_doc)
         return;
+    if (!m_copiedComposites.composites.empty()) {
+        stop();
+        report(m_doc->pasteCompositesAt(m_copiedComposites, m_doc->animation().currentTrack, targetFrames().back() + 1));
+        return;
+    }
     if (m_copiedFrames.frames.empty()) {
         emit refused(tr("No frames have been copied."));
         return;
@@ -944,7 +967,8 @@ bool AnimationController::exportVideo() {
     if (QFileInfo(path).suffix().compare(QLatin1String("mp4"), Qt::CaseInsensitive) != 0)
         path += QStringLiteral(".mp4");
 
-    const DocumentState state = m_doc->state();  // tiles are shared and never change: safe to read on the worker
+    // Tiles are shared and never change: safe to read on the worker. With a composite open, the whole canvas is still what is exported.
+    const DocumentState state = wholeCanvas(*m_doc);
     const AnimationExportPlan plan = planAnimationExport(state.animation, m_doc->size());
     QTemporaryDir soundDir;
     const std::vector<SoundClip> heard = heardSounds(state.animation);
@@ -1019,7 +1043,7 @@ bool AnimationController::exportGif() {
         showError(tr("Export GIF"), tr("No folder for the GIF's pictures in %1.").arg(QDir::toNativeSeparators(cacheRoot)));
         return false;
     }
-    const DocumentState state = m_doc->state();  // tiles are shared and never change: safe to read on the worker
+    const DocumentState state = wholeCanvas(*m_doc);  // as exportVideo's
     const GifExportPlan plan = planGifExport(state.animation, m_doc->size(), *settings);
     std::vector<int> beats;
     for (const GifPicture& p : plan.pictures)
@@ -1066,7 +1090,7 @@ bool AnimationController::exportGif() {
 }
 
 std::optional<GifExportSettings> AnimationController::askExportGif(const Document& doc) {
-    ExportGifDialog dialog(doc.animation(), doc.size(), m_parent);
+    ExportGifDialog dialog(wholeCanvas(doc).animation, doc.size(), m_parent);
     return dialog.exec() == QDialog::Accepted ? std::optional(dialog.settings()) : std::nullopt;
 }
 

@@ -41,6 +41,8 @@ struct ShownFrame {
 std::vector<ShownFrame> shownAt(const Animation& a, const AnimationTrack& t, int beat);
 // The same for one beat of a composite, wherever a block plays it.
 std::vector<ShownFrame> shownInside(const Composite& composite, int beat);
+// The first beat of the picture a composite shows at `beat` of it: the same for as long as no frame inside changes.
+int pictureStart(const Composite& composite, int beat);
 // The beat of its composite that a track's block shows at `beat`.
 int compositeBeat(const Animation& a, const AnimationTrack& t, int beat);
 // The layers of what a track shows, sharing the frames' tiles and still with their ids; those of a faded track of a composite in a
@@ -107,6 +109,8 @@ EditResult<int> makeComposite(DocumentState& s, std::vector<FrameCell> cells, co
 // A block that plays the composite once, at index `at` among the frames of the drawn track `track`; -1: on a new track at the
 // bottom. The playhead goes to it. Returns the track's index.
 EditResult<int> placeComposite(DocumentState& s, int id, int track, int at);
+// Several, each after the one before it, on the same track. The playhead goes to the first. Returns the track's index.
+EditResult<int> placeComposites(DocumentState& s, const std::vector<int>& ids, int track, int at);
 // Repeat Composite: the block plays its composite `times` times.
 EditResult<> repeatComposite(DocumentState& s, int track, int block, int times);
 // Break Apart: the block becomes ordinary frames again, for every repeat, the last cut where the block ends. Those of the
@@ -118,11 +122,14 @@ EditResult<> renameComposite(DocumentState& s, int id, const QString& name);
 EditResult<int> deleteComposites(DocumentState& s, const std::vector<int>& ids);
 // How many blocks play it.
 int blocksOf(const Animation& a, int id);
+// Those of `cells` that aren't blocks: a Frames command passes blocks by (onFrames).
+std::vector<FrameCell> ordinaryFrames(const Animation& a, std::vector<FrameCell> cells);
 
 // Composites copied, whole, with the canvas size they fit.
 struct CopiedComposites {
     QSize canvas;
     std::vector<CompositeHandle> composites;
+    int document = 0;  // the canvas they are from (Document sets it)
 };
 CopiedComposites copiedComposites(const DocumentState& s, const std::vector<int>& ids);
 // Each becomes a composite of the canvas, with layers and frames of its own that share the pixels until painted; on a canvas of

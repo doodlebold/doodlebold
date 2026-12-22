@@ -983,7 +983,7 @@ void CanvasView::beginStroke(const InputSample& s) {
     }
     m_doc->showCurrentTrack();  // a stroke on a track ended at the playhead paints its last frame, shown
     if (const auto started = m_stroke.begin(s, m_tools->paintColor(), m_tools->settings(), m_tools->stabilizerLevel()); !started) {
-        emit paintRefused(describe(started.error()));
+        emit paintRefused(started.error());
         return;
     }
     m_mode = Mode::Painting;
@@ -1337,7 +1337,7 @@ void CanvasView::startNextHeldStroke() {
     const HeldStroke held = std::move(m_heldStrokes.front());
     m_heldStrokes.pop_front();
     if (const auto started = m_stroke.begin(held.samples.front(), held.color, held.settings, held.stabilizerLevel); !started) {
-        emit paintRefused(describe(started.error()));
+        emit paintRefused(started.error());
         if (!held.lifted)
             m_mode = Mode::Idle;
         startNextHeldStroke();

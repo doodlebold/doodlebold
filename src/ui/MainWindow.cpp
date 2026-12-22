@@ -787,7 +787,7 @@ void MainWindow::setUpView(CanvasView* view, bool restoreView) {
             m_toolPanel->fixedPanels()->showTransform(view->transformMode());
     });
     connect(view, &CanvasView::viewChanged, this, &MainWindow::syncViewChecks);
-    connect(view, &CanvasView::paintRefused, this, [this](const QString& why) { showError(why); });
+    connect(view, &CanvasView::paintRefused, this, &MainWindow::refusePainting);
     connect(view, &CanvasView::strokePainted, m_colorAssets, &ColorAssets::addToHistory);
     if (!restoreView)
         QMetaObject::invokeMethod(view, &CanvasView::resetView, Qt::QueuedConnection);

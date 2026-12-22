@@ -1,5 +1,6 @@
 #include "ui/animation/TimelinePanel.h"
 
+#include "core/animation/Composites.h"
 #include "core/document/Document.h"
 #include "ui/ButtonTips.h"
 #include "ui/Components.h"
@@ -7,6 +8,7 @@
 #include "core/util/AppIdentity.h"
 #include "ui/Theme.h"
 #include "ui/ValueBar.h"
+#include "ui/animation/CompositeList.h"
 #include "ui/animation/FoldedTrackHeaders.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimeRuler.h"
@@ -103,6 +105,7 @@ int nextOpacityKey() {
 // feedback found "alot of empty space, compact it a little more".
 constexpr Theme::Px kBarGap = Theme::compact::kControlGap;
 constexpr Theme::Px kBarGroupGap = Theme::kSpace2;
+constexpr Theme::Px kOpenNameWidth{160};  // component metric: the most of the bar an open composite's name takes; longer is cut
 // The rows of the panel (bars, video bar, lanes), px apart: the panels' row gap (7) left the "empty space".
 constexpr Theme::Px kRowGap = Theme::compact::kStackGap;
 // The switches in the menus (Onion Skin, Loop, Show Time) in place of the platform's tick, which feedback found strange
@@ -376,6 +379,7 @@ TimelinePanel::TimelinePanel(QWidget* parent)
         emit selectionChanged();
     });
     connect(m_strip, &FrameStrip::refused, this, &TimelinePanel::refused);
+    connect(m_strip, &FrameStrip::openCompositeRequested, this, &TimelinePanel::openCompositeRequested);
     connect(m_strip, &FrameStrip::frameMenuRequested, this, &TimelinePanel::showFrameMenu);
     connect(m_strip, &FrameStrip::soundMenuRequested, this, &TimelinePanel::showSoundMenu);
     connect(m_strip, &FrameStrip::removeSoundsRequested, this, &TimelinePanel::removeSoundsRequested);
@@ -477,16 +481,17 @@ static QMenu* menuOf(QToolButton* button) {
     return menu;
 }
 
-// The mock's top bar: Timeline ▾ │ undo redo │ Frame ▾ ▶ Play ▾ ······ 1.0x ▾ │ Export │ + Add │ ⋯
+// The mock's top bar: Timeline ▾ │ undo redo │ Frame ▾ ▶ Play ▾ ······ Composites │ Export │ + Add │ ⋯
+// While a composite is open: ← Timeline, its name, Used 3 times │ … ······ Composites │ ⋯
 QWidget* TimelinePanel::makeTopBar() {
     auto* bar = new QWidget(this);
     auto* row = new QHBoxLayout(bar);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(kBarGap);
-    QWidget* title = makeTimelineMenu();
-    row->addWidget(title);
+    m_title = makeTimelineMenu();
+    row->addWidget(m_title);
+    addOpenComposite(row);
     row->addSpacing(kBarGroupGap);
-    m_secondary << title;
     m_undo = makeToolButton(QString(), "timelineUndo", tr("Undo"));
     m_undo->setIcon(QIcon(QStringLiteral(":/icons/undo.svg")));
     m_undo->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -520,15 +525,94 @@ QWidget* TimelinePanel::makeTopBar() {
     row->addWidget(makeFrameMenu());
     row->addWidget(makePlayButton());
     row->addStretch(1);
+    m_composites = makeToolButton(tr("Composites"), "timelineComposites", tr("Show the composites"));
+    m_composites->setIcon(QIcon(QStringLiteral(":/icons/composite.svg")));
+    m_composites->setCheckable(true);
+    connect(m_composites, &QToolButton::toggled, this, &TimelinePanel::compositesToggled);
+    row->addWidget(m_composites);
     auto* exportVideo = makeToolButton(tr("Export"), "timelineExport", tr("Export the animation as a video"));
     connect(exportVideo, &QToolButton::clicked, this, &TimelinePanel::exportRequested);
     row->addWidget(exportVideo);
-    m_secondary << exportVideo;
-    QWidget* add = makeAddMenu();
-    row->addWidget(add);
+    m_export = exportVideo;
+    m_add = makeAddMenu();
+    row->addWidget(m_add);
     row->addWidget(makeMoreMenu());
-    m_secondary << add;
     return bar;
+}
+
+void TimelinePanel::addOpenComposite(QHBoxLayout* row) {
+    m_back = makeToolButton(tr("Timeline"), "timelineBack", tr("Back to the timeline"));
+    m_back->setIcon(QIcon(QStringLiteral(":/icons/arrow-left.svg")));
+    m_back->setAccessibleName(tr("Back to the timeline"));
+    connect(m_back, &QToolButton::clicked, this, &TimelinePanel::closeCompositeRequested);
+    m_openName = new QLabel(this);
+    m_openName->setObjectName(QStringLiteral("timelineCompositeName"));
+    m_openName->setTextFormat(Qt::PlainText);  // it may come from a file
+    m_openName->setFont(Theme::font(Theme::TextRole::BodyStrong));
+    m_openUses = components::mutedLabel(QString(), this);
+    m_openUses->setObjectName(QStringLiteral("timelineCompositeUses"));
+    m_openUses->setWordWrap(false);
+    for (QWidget* w : std::initializer_list<QWidget*>{m_back, m_openName, m_openUses}) {
+        w->hide();
+        row->addWidget(w);
+    }
+}
+
+// What is on the bar: the timeline's own title and buttons, or the open composite's. A narrow timeline keeps only the way back.
+void TimelinePanel::syncTopBar() {
+    const Animation* a = m_doc ? &m_doc->animation() : nullptr;
+    const CompositeHandle open = a ? a->composite(a->openComposite()) : nullptr;
+    const bool compact = width() < compactWidth();
+    if (m_title->isVisible())
+        m_openName->setMinimumHeight(m_title->height());  // the bar keeps its height, and the lanes their place
+    m_title->setVisible(!compact && !open);
+    m_export->setVisible(!compact && !open);
+    m_add->setVisible(!compact && !open);
+    m_composites->setToolButtonStyle(compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+    m_back->setVisible(open != nullptr);
+    m_openName->setVisible(open && !compact);
+    m_openUses->setVisible(open && !compact);
+    if (open) {
+        m_openName->setText(m_openName->fontMetrics().elidedText(open->name, Qt::ElideRight, kOpenNameWidth));
+        m_openUses->setText(CompositeList::usesText(animation_ops::blocksOf(*a, open->id)));
+    }
+    if (!compact)
+        fitTopBar();
+}
+
+// Where the bar's row is wider than the timeline, Composites keeps its icon alone; then the count and Export go (the File menu has
+// it), and an open composite's name is cut shorter.
+void TimelinePanel::fitTopBar() {
+    QLayout* row = m_composites->parentWidget()->layout();
+    const QMargins edges = layout()->contentsMargins();
+    const int room = width() - edges.left() - edges.right();
+    const auto over = [row, room] {
+        row->invalidate();  // with what was just hidden or cut
+        return row->sizeHint().width() - room;
+    };
+    if (over() > 0)
+        m_composites->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    if (over() > 0) {
+        m_openUses->hide();
+        m_export->hide();
+    }
+    if (const int by = over(); by > 0 && !m_openName->isHidden()) {
+        const QFontMetrics metrics = m_openName->fontMetrics();
+        const QString name = m_openName->text();
+        m_openName->setText(metrics.elidedText(name, Qt::ElideRight, std::max(0, metrics.horizontalAdvance(name) - by)));
+    }
+}
+
+void TimelinePanel::setCompositesShown(bool shown) {
+    const QSignalBlocker block(m_composites);
+    m_composites->setChecked(shown);
+}
+
+bool TimelinePanel::canMakeComposite() const {
+    if (!m_doc || m_doc->openCompositeId())
+        return false;
+    const std::vector<FrameStrip::Cell> cells = m_strip->selectedCells();
+    return !cells.empty() && std::ranges::none_of(cells, [this](const FrameStrip::Cell& c) { return m_strip->isBlock(c.track, c.frame); });
 }
 
 QWidget* TimelinePanel::makeTimelineMenu() {
@@ -556,11 +640,14 @@ QWidget* TimelinePanel::makeFrameMenu() {
     m_holdAlways = addHoldAlways(menu);
     m_holdAlways->setObjectName(QStringLiteral("timelineHoldAlways"));
     menu->addSeparator();
+    m_makeComposite = makeAction(menu, tr("Make Composite"), "timelineMakeComposite");
+    menu->addSeparator();
     m_delete = makeAction(menu, tr("Delete"), "timelineDelete");
     connect(newFrame, &QAction::triggered, this, &TimelinePanel::newFrameRequested);
     connect(m_duplicate, &QAction::triggered, this, &TimelinePanel::duplicateRequested);
     connect(m_repeat, &QAction::triggered, this, &TimelinePanel::repeatRequested);
     connect(m_holdFrame, &QAction::triggered, this, &TimelinePanel::askHold);
+    connect(m_makeComposite, &QAction::triggered, this, &TimelinePanel::makeCompositeRequested);
     connect(m_delete, &QAction::triggered, this, &TimelinePanel::deleteRequested);
     return b;
 }
@@ -1037,6 +1124,7 @@ void TimelinePanel::resizeEvent(QResizeEvent* event) {
     foldHeaders(compact);
     for (QWidget* w : m_secondary)
         w->setVisible(!compact);
+    syncTopBar();
     m_play->setToolButtonStyle(compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
     fitBottomBar(compact);
     m_strip->relayout();
@@ -1190,6 +1278,7 @@ void TimelinePanel::syncButtons() {
     m_duplicate->setEnabled(a != nullptr);
     m_repeat->setEnabled(a != nullptr);
     m_holdFrame->setEnabled(a != nullptr);
+    m_makeComposite->setEnabled(canMakeComposite());
     const bool always = holdAlwaysOffered();
     m_holdAlways->setEnabled(always);
     const QSignalBlocker blockAlways(m_holdAlways);
@@ -1210,6 +1299,7 @@ void TimelinePanel::syncButtons() {
     }
     m_customSpeed->setIcon(markIcon(!preset));
     m_customSpeed->setText(preset ? tr("Custom …") : tr("Custom (%1) …").arg(speedText(speed)));
+    syncTopBar();
     syncTrackBar();
     syncRange();
 }
@@ -1296,7 +1386,11 @@ bool TimelinePanel::showsTime() const {
     return m_showTime->isChecked();
 }
 
-void TimelinePanel::showFrameMenu(int, const QPoint& globalPos) {
+void TimelinePanel::showFrameMenu(int frame, const QPoint& globalPos) {
+    if (m_strip->selectedCells().size() == 1 && m_strip->isBlock(m_doc->animation().currentTrack, frame)) {
+        showBlockMenu(frame, globalPos);
+        return;
+    }
     QMenu menu(this);
     menu.setObjectName(QStringLiteral("frameMenu"));
     QAction* duplicate = menu.addAction(tr("Duplicate Frame"));
@@ -1319,6 +1413,32 @@ void TimelinePanel::showFrameMenu(int, const QPoint& globalPos) {
         emit deleteRequested();
 }
 
+// A block chosen alone, on the current track.
+void TimelinePanel::showBlockMenu(int block, const QPoint& globalPos) {
+    const Animation& a = m_doc->animation();
+    const int composite = a.track()->frames[static_cast<std::size_t>(block)].composite;
+    const int beat = a.track()->frameAtBeat(a.beat) == block ? animation_ops::compositeBeat(a, *a.track(), a.beat) : 0;
+    QMenu menu(this);
+    menu.setObjectName(QStringLiteral("blockMenu"));
+    QAction* open = menu.addAction(tr("Open Composite"));
+    QAction* repeat = menu.addAction(tr("Repeat …"));
+    QAction* apart = menu.addAction(tr("Break Apart"));
+    QAction* rename = menu.addAction(tr("Rename …"));
+    menu.addSeparator();
+    QAction* remove = menu.addAction(tr("Delete"));
+    remove->setEnabled(m_delete->isEnabled());
+    QAction* chosen = menu.exec(globalPos);
+    if (chosen == open)
+        emit openCompositeRequested(composite, beat);
+    else if (chosen == repeat)
+        emit repeatRequested();
+    else if (chosen == apart)
+        emit breakApartRequested(block);
+    else if (chosen == rename)
+        askCompositeName(composite);
+    else if (chosen == remove)
+        emit deleteRequested();
+}
 }
 
 namespace doodlebold {
@@ -1348,8 +1468,10 @@ void TimelinePanel::askHold() {
         return;
     bool ok = false;
     const int now = m_doc->animation().holdOf(selectedFrames().front());
-    const int hold =
-        fixedDialog::getInt(this, tr("Hold Frame"), tr("Beats to hold the selected frames for:"), now, 1, AnimationFrame::kMaxHold, 1, &ok);
+    const std::vector<FrameStrip::Cell> cells = m_strip->selectedCells();
+    const bool blocks = std::ranges::any_of(cells, [this](const FrameStrip::Cell& c) { return m_strip->isBlock(c.track, c.frame); });
+    const int most = blocks ? AnimationFrame::kMaxBlockBeats : AnimationFrame::kMaxHold;  // each frame keeps to its own limit
+    const int hold = fixedDialog::getInt(this, tr("Hold Frame"), tr("Beats to hold the selected frames for:"), now, 1, most, 1, &ok);
     if (ok)
         emit holdSetRequested(hold);
 }
@@ -1414,6 +1536,16 @@ void TimelinePanel::askTrackName(int track) {
                                               m_doc->animation().tracks[static_cast<std::size_t>(track)].name, &ok);
     if (ok)
         report(m_doc->renameTrack(track, name));
+}
+
+void TimelinePanel::askCompositeName(int id) {
+    const CompositeHandle composite = m_doc ? m_doc->animation().composite(id) : nullptr;
+    if (!composite)
+        return;
+    bool ok = false;
+    const QString name = fixedDialog::getText(this, tr("Rename Composite"), tr("Composite name:"), QLineEdit::Normal, composite->name, &ok);
+    if (ok)
+        report(m_doc->renameComposite(id, name));
 }
 
 // A drawn track's opacity in its menu, as a layer's is in the layers panel: a drag is one undo step, a typed or stepped value one

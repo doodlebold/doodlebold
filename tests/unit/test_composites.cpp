@@ -6,6 +6,7 @@
 #include "core/transform/Resample.h"
 
 #include <QRandomGenerator>
+#include <QUndoStack>
 
 #include <gtest/gtest.h>
 
@@ -310,22 +311,18 @@ TEST(Composites, ABlocksPictureCannotChange) {
     EXPECT_TRUE(doc.copy(id).ok()) << "copying from it works";
 }
 
-// Move and Transform keep a picture of their own until they end, which is when a block refuses them: nothing of it changes.
+// Refused at the start, before anything floats: what it moved could only be thrown away at the end.
 TEST(Composites, AMoveOnABlockIsRefused) {
     Document doc(kCompositeCanvas, Qt::white);
-    drawWithComposite(doc);
-    ASSERT_TRUE(doc.goToBeat(3).ok());
-    const std::vector<QImage> before = pictures(doc.state());
-    const int steps = doc.undoStack()->count();
-    const auto move = TransformSession::beginMove(doc, doc.currentLayerId(), MarqueeOptions{});
-    ASSERT_TRUE(move.ok()) << qPrintable(describe(move.error()));
-    move.value()->beginDrag(TransformSession::Handle::Inside, QPointF(20, 20));
-    move.value()->dragTo(QPointF(35, 30), {});
-    move.value()->endDrag();
-    expectRefused(move.value()->commit(), EditError::InComposite, "a move");
-    EXPECT_EQ(doc.undoStack()->count(), steps);
-    expectWhole(doc.state());
-    expectSamePictures(before, pictures(doc.state()), "after the move");
+    drawFrames(doc, 3, 1);
+    ASSERT_TRUE(doc.makeComposite(cellsOf(0, {0, 1, 2})).ok());
+    const QImage before = doc.projection().copy();
+    const LayerId id = doc.currentLayerId();
+    expectRefused(TransformSession::beginMove(doc, id, MarqueeOptions{}), EditError::InComposite, "Move");
+    expectRefused(TransformSession::beginTransform(doc, id, TransformMode::Freeform, MarqueeOptions{}), EditError::InComposite,
+                  "Transform");
+    expectRefused(TransformSession::beginMoveLayers(doc, {id}, MarqueeOptions{}), EditError::InComposite, "Move layers");
+    EXPECT_EQ(doc.projection(), before);
 }
 
 // Every command that adds a layer, with a hidden track chosen: one of an open composite's, or one of the timeline's on a block.
@@ -782,6 +779,61 @@ TEST(Composites, PastingIntoAnotherCanvas) {
         expectSamePictures(pictures(resized), pictures(to.state()), "pasted");
         ASSERT_TRUE(from.closeComposite().ok());
     }
+}
+
+// Several placed at once stand one after another in the order given, in one undo step, on a track or on one new track.
+TEST(Composites, SeveralArePlacedInARow) {
+    Document doc(kCompositeCanvas, Qt::white);
+    drawFrames(doc, 4, 1);
+    const int first = doc.makeComposite(cellsOf(0, {0, 1})).value();
+    const int second = doc.duplicateComposites({first}).value().front();
+    const int steps = doc.undoStack()->count();
+    ASSERT_TRUE(doc.placeComposites({second, first}, 0, 1).ok());
+    expectWhole(doc.state());
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    ASSERT_EQ(trackAt(doc, 0).frameCount(), 5);
+    EXPECT_EQ(frameAt(doc, 0, 1).composite, second);
+    EXPECT_EQ(frameAt(doc, 0, 2).composite, first);
+    EXPECT_EQ(doc.beat(), 2) << "the playhead goes to the first placed";
+    ASSERT_TRUE(doc.placeComposites({second, first}, -1, 0).ok());
+    expectWhole(doc.state());
+    ASSERT_EQ(doc.animation().trackCount(), 2);
+    ASSERT_EQ(trackAt(doc, 0).frameCount(), 2);
+    EXPECT_EQ(frameAt(doc, 0, 0).composite, second);
+    expectRefused(doc.placeComposites({first, 999}, 0, 0), EditError::NoSuchComposite, "one that isn't there");
+    EXPECT_EQ(trackAt(doc, 0).frameCount(), 2) << "all or none";
+}
+
+// A picture lasts from the beat a frame of any track starts at to the next such beat: a held frame has one.
+TEST(Composites, AHeldFrameIsOnePicture) {
+    Document doc(kCompositeCanvas, Qt::white);
+    drawFrames(doc, 3, 1);
+    ASSERT_TRUE(doc.setFramesHold({1}, 3).ok());
+    const int id = doc.makeComposite(cellsOf(0, {0, 1, 2})).value();
+    const CompositeHandle c = doc.animation().composite(id);
+    ASSERT_EQ(c->beats(), 5);
+    std::vector<int> starts;
+    for (int beat = 0; beat < c->beats(); ++beat)
+        starts.push_back(animation_ops::pictureStart(*c, beat));
+    EXPECT_EQ(starts, (std::vector<int>{0, 1, 1, 1, 4}));
+}
+
+// Copied composites pasted on a track: the canvas's own are placed; another canvas is given them first, a picture too.
+TEST(Composites, PastingOnATrackPlacesThem) {
+    Document doc(kCompositeCanvas, Qt::white);
+    drawFrames(doc, 3, 1);
+    const int id = doc.makeComposite(cellsOf(0, {0, 1})).value();
+    const animation_ops::CopiedComposites copied = doc.copyComposites({id});
+    ASSERT_TRUE(doc.pasteCompositesAt(copied, 0, 2).ok());
+    EXPECT_EQ(doc.animation().composites.size(), 1u);
+    EXPECT_EQ(frameAt(doc, 0, 2).composite, id);
+    Document other(kCompositeCanvas, Qt::white);
+    ASSERT_TRUE(other.pasteCompositesAt(copied, 0, 1).ok());
+    expectWhole(other.state());
+    ASSERT_EQ(other.animation().composites.size(), 1u);
+    ASSERT_EQ(trackAt(other, 0).frameCount(), 2);
+    EXPECT_EQ(frameAt(other, 0, 1).composite, other.animation().composites.front()->id);
+    EXPECT_EQ(other.projection(), pictures(doc.state()).front());
 }
 
 TEST(Composites, PastedBlocksBringTheirComposite) {

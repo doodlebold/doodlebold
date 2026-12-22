@@ -35,6 +35,12 @@
     <file>icons/visible.svg</file>
     <file>icons/hidden.svg</file>
     <file>icons/lock.svg</file>
+    <file>icons/arrow-left.svg</file>
+    <file>icons/arrow-right.svg</file>
+    <file>icons/copy.svg</file>
+    <file>icons/paste.svg</file>
+    <file>icons/search.svg</file>
+    <file>icons/composite.svg</file>
     <file>icons/timeline.svg</file>
     <file>icons/folder.svg</file>
     <file>icons/folder-open.svg</file>

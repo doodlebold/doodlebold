@@ -48,6 +48,11 @@ template <typename Op> auto addingLayer(Op op) {
     };
 }
 
+// The longer side of a thumbnail `height` pixels high.
+int thumbnailSide(const QSize& canvas, int height) {
+    return std::max(1, height * std::max(canvas.width(), canvas.height()) / std::max(1, canvas.height()));
+}
+
 // Each layer's thumbnail, `maxSide` pixels at most, drawn at its opacity over the paper (Document::cellThumbnail).
 QImage layerThumbnails(const std::vector<LayerNode>& nodes, const QSize& canvas, int maxSide, int height, const QColor& paper) {
     QImage out;
@@ -1625,6 +1630,29 @@ EditResult<int> Document::placeComposite(int id, int track, int at) {
     return apply(tr("Place Composite"), [=](DocumentState& s) { return animation_ops::placeComposite(s, id, track, at); });
 }
 
+EditResult<int> Document::placeComposites(const std::vector<int>& ids, int track, int at) {
+    return apply(ids.size() == 1 ? tr("Place Composite") : tr("Place Composites"),
+                 [&](DocumentState& s) { return animation_ops::placeComposites(s, ids, track, at); });
+}
+
+EditResult<int> Document::pasteCompositesAt(const animation_ops::CopiedComposites& copied, int track, int at) {
+    return apply(tr("Paste Composites"), [&](DocumentState& s) -> EditResult<int> {
+        animation_ops::ensureFrames(s);  // a picture's drawing becomes the frame they follow
+        std::vector<int> ids;
+        for (const CompositeHandle& c : copied.composites) {
+            if (copied.document == m_serial && s.animation.composite(c->id)) {
+                ids.push_back(c->id);
+                continue;
+            }
+            const EditResult<int> added = animation_ops::adoptComposite(s, *c, copied.canvas);
+            if (!added)
+                return added;
+            ids.push_back(added.value());
+        }
+        return animation_ops::placeComposites(s, ids, track, at);
+    });
+}
+
 EditResult<> Document::repeatComposite(int track, int block, int times) {
     return apply(tr("Repeat Composite"), [=](DocumentState& s) { return animation_ops::repeatComposite(s, track, block, times); });
 }
@@ -1635,6 +1663,12 @@ EditResult<> Document::breakApart(int track, int block) {
 
 EditResult<> Document::renameComposite(int id, const QString& name) {
     return apply(tr("Rename Composite"), [&](DocumentState& s) { return animation_ops::renameComposite(s, id, name); });
+}
+
+animation_ops::CopiedComposites Document::copyComposites(const std::vector<int>& ids) const {
+    animation_ops::CopiedComposites copied = animation_ops::copiedComposites(m_state, ids);
+    copied.document = m_serial;
+    return copied;
 }
 
 EditResult<int> Document::deleteComposites(const std::vector<int>& ids) {
@@ -1744,9 +1778,17 @@ QImage Document::cellThumbnail(int track, int frame, int height) const {
     return cellThumbnailMaker(track, frame, height)();
 }
 
+std::function<QImage()> Document::compositeThumbnailMaker(const CompositeHandle& composite, int beat, int height) const {
+    return [composite, beat, height, canvas = size(), paper = m_state.background.paperColor()] {
+        std::vector<LayerNode> shown = animation_ops::shownLayers(animation_ops::shownInside(*composite, beat));
+        std::erase_if(shown, [](const LayerNode& n) { return !n.props.visible; });
+        return layerThumbnails(shown, canvas, thumbnailSide(canvas, height), height, paper);
+    };
+}
+
 std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int height) const {
     const QSize canvas = size();
-    const int maxSide = std::max(1, height * std::max(canvas.width(), canvas.height()) / std::max(1, canvas.height()));
+    const int maxSide = thumbnailSide(canvas, height);
     // A frame away from the playhead is made from its preview where it has one, else read on the thread that makes the
     // thumbnail, so the window never waits for the frame store to read one back.
     const Animation& a = m_state.animation;
@@ -1756,11 +1798,7 @@ std::function<QImage()> Document::cellThumbnailMaker(int track, int frame, int h
         if (frame >= 0 && frame < t.frameCount()) {
             // A block's is its composite's first picture, wherever the playhead is in it: the same for every repeat.
             if (const CompositeHandle composite = a.composite(t.frames[static_cast<std::size_t>(frame)].composite))
-                return [composite, canvas, maxSide, height, paper = m_state.background.paperColor()] {
-                    std::vector<LayerNode> shown = animation_ops::shownLayers(animation_ops::shownInside(*composite, 0));
-                    std::erase_if(shown, [](const LayerNode& n) { return !n.props.visible; });
-                    return layerThumbnails(shown, canvas, maxSide, height, paper);
-                };
+                return compositeThumbnailMaker(composite, 0, height);
             if (frame != t.current)
                 away = t.frames[static_cast<std::size_t>(frame)].layers;
         }

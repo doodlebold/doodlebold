@@ -203,6 +203,17 @@ private:
     QSpinBox* m_times;
 };
 
+// Repeat Composite (a block's Repeat …): how many times it plays its composite of `beats` frames; `now`, how often it does.
+class RepeatCompositeDialog : public QDialog {
+    Q_OBJECT
+public:
+    RepeatCompositeDialog(int beats, int now, QWidget* parent = nullptr);
+    int times() const;
+
+private:
+    QSpinBox* m_times;
+};
+
 // Export GIF (File › Export › GIF (.gif)…): which beats, at what rate and size, how it loops, dithered or not, on its paper or
 // clear; with a rough estimate of the file's size (estimateGifBytes).
 class ExportGifDialog : public QDialog {
