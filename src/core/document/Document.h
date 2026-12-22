@@ -304,12 +304,14 @@ public:
     // Trim Canvas by Selection (the canvas size changes: canvasResized)
     EditResult<> trimCanvas(const FrameProgress& progress = {});
     EditResult<> rotateCanvas(bool clockwise, const FrameProgress& progress = {});  // Rotate Canvas 90deg. CW / CCW (the sides swap)
-    // Canvas Size (`anchor`: the side or corner that stays put) and Image Size, on every animation frame too (LayerOps.h).
-    EditResult<> resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress = {});
+    // Canvas Size (`anchor`: the side or corner that stays put) and Image Size, on every animation frame too (LayerOps.h). `fits` is
+    // asked just before each frame's layers are changed, those at the playhead last, whether to go on: no stops the edit as Cancel does.
+    using FrameFits = std::function<bool(const DocumentState& frame)>;
+    EditResult<> resizeCanvas(const QSize& size, Qt::Alignment anchor, const FrameProgress& progress = {}, const FrameFits& fits = {});
     // Image Size also sets the resolution, when given one, in the same undo step. At the size the canvas has it sets only that: no
     // frame is read and no pixel or tile touched.
     EditResult<> scaleImage(const QSize& size, transform::ScaleFilter filter, std::optional<double> resolution = {},
-                            const FrameProgress& progress = {});
+                            const FrameProgress& progress = {}, const FrameFits& fits = {});
     // Frames commands, on several frames of any tracks selected in the timeline (animation_ops::onFrames): one undo step
     // each, which `progress` can stop, as the edits on every frame.
     // Clear: each frame's layers all go, one empty layer left.

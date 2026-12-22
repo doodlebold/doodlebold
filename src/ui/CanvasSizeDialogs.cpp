@@ -1,12 +1,15 @@
 #include "ui/CanvasSizeDialogs.h"
 
+#include "core/document/CanvasMemory.h"
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
 #include "core/document/NewCanvas.h"
 #include "core/io/FileLimits.h"
+#include "core/paint/StrokeMemory.h"
 #include "ui/ButtonTips.h"
 #include "ui/FrameProgress.h"
 #include "ui/Components.h"
+#include "ui/PointingTip.h"
 #include "ui/Theme.h"
 
 #include <QCheckBox>
@@ -18,6 +21,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QPushButton>
 #include <QToolButton>
@@ -25,7 +29,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 
 namespace doodlebold {
 
@@ -44,7 +47,8 @@ constexpr double kWholePercent = 100.0;
 constexpr int kPixelsEntry = 0;
 constexpr int kPercentEntry = 1;
 
-constexpr Theme::Px kPreviewSide{160};  // px: a preview box's side (component metric), a little shorter than the fields beside it
+constexpr Theme::Px kPreviewSide{160};  // component metric: the preview boxes' height, and the width of Image Size's two
+constexpr double kCutOffOpacity = 0.25;  // of the part of the picture Canvas Size cuts off: dark on the box, and still to be made out
 // The thumbnail is made at this many times the box's side, so the preview stays sharp on screens scaled up to 200 %.
 constexpr int kPreviewOversample = 2;
 // A large picture is first cut down fast to this many times the thumbnail's size, then smoothly: four samples each way for each
@@ -53,18 +57,24 @@ constexpr int kThumbnailPrepass = 4;
 // Image Size's sample: the picture's middle is kept at full size up to this many px each way, enough for the sample's box at
 // 100 % when the picture is shrunk to a third (a larger shrink shows a smaller sample).
 constexpr int kSampleSourceMost = 512;
+constexpr QSizeF kLargest(kMaxCanvasSide, kMaxCanvasSide);
 // The printed size's decimals, in cm: to the millimetre, as a ruler reads.
 constexpr int kPrintDecimals = 1;
 
-QString sizeText(const QSize& size) {
-    return QCoreApplication::translate("CanvasSizeDialogs", "%1 × %2 pixels").arg(size.width()).arg(size.height());
+// Whole numbers, in digits: a size typed may be far past what an int holds.
+QString digits(double wholePixels) {
+    return QString::number(wholePixels, 'f', 0);
+}
+
+QString sizeText(const QSizeF& size) {
+    return QCoreApplication::translate("CanvasSizeDialogs", "%1 × %2 pixels").arg(digits(size.width()), digits(size.height()));
 }
 
 // "2000 × 1500 pixels, prints at 14.5 × 10.9 cm"
-QString printText(const QSize& size, double ppi) {
-    const auto cm = [ppi](int px) { return QString::number(fromPixels(px, SizeUnit::Centimeters, ppi), 'f', kPrintDecimals); };
+QString printText(const QSizeF& size, double ppi) {
+    const auto cm = [ppi](double px) { return QString::number(fromPixels(px, SizeUnit::Centimeters, ppi), 'f', kPrintDecimals); };
     return QCoreApplication::translate("CanvasSizeDialogs", "%1 × %2 pixels, prints at %3 × %4 cm")
-        .arg(QString::number(size.width()), QString::number(size.height()), cm(size.width()), cm(size.height()));
+        .arg(digits(size.width()), digits(size.height()), cm(size.width()), cm(size.height()));
 }
 
 // Adds the row both dialogs open with as the grid's first; the next free row.
@@ -91,14 +101,6 @@ QToolButton* makeLinkButton(QWidget* parent, bool on) {
     return link;
 }
 
-QLabel* makeLimitLabel(QWidget* parent) {
-    auto* limit = components::mutedLabel(
-        QCoreApplication::translate("CanvasSizeDialogs", "Canvases are at most %1 × %1 pixels.").arg(kMaxCanvasSide), parent);
-    limit->setObjectName(QStringLiteral("limitLabel"));
-    limit->setVisible(false);
-    return limit;
-}
-
 QDialogButtonBox* okCancel(QDialog* dialog, QPushButton*& ok) {
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
     ok = buttons->button(QDialogButtonBox::Ok);
@@ -108,39 +110,16 @@ QDialogButtonBox* okCancel(QDialog* dialog, QPushButton*& ok) {
 }
 
 // The side `edited` asks for, and the other side in the current size's proportion.
-int proportional(double edited, int editedSide, int otherSide) {
-    return std::max(1, static_cast<int>(std::lround(edited * otherSide / editedSide)));
+double proportional(double edited, int editedSide, int otherSide) {
+    return std::max(1.0, std::round(edited * otherSide / editedSide));
 }
 
-// What a size field holds that is past the limit.
-bool sidePastLimit(const QLineEdit* edit, int along, bool percent) {
-    const auto v = parseNumber(edit->text());
-    return v && (percent ? *v * along / kWholePercent : *v) > kMaxCanvasSide;
-}
-
-QLabel* previewLabel(const QString& name, QWidget* parent) {
-    auto* label = new QLabel(parent);
-    label->setObjectName(name);
-    label->setFixedSize(kPreviewSide, kPreviewSide);
-    return label;
-}
-
-// A preview box's picture, drawn for the screen's pixels.
-QPixmap drawPreview(qreal pixelRatio, const std::function<void(QPainter&)>& draw) {
-    QPixmap pixmap(QSize(kPreviewSide, kPreviewSide) * pixelRatio);
-    pixmap.setDevicePixelRatio(pixelRatio);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    draw(painter);
-    return pixmap;
-}
-
-// `area`, in canvas pixels, fitted in the middle of a preview box inside its margin.
-QTransform fitInBox(const QRectF& area) {
-    const double room = kPreviewSide - 2.0 * Theme::kSpace2;
-    const double scale = room / std::max(area.width(), area.height());
+// `area`, in canvas pixels, fitted in the middle of `box` inside its margin.
+QTransform fitInBox(const QRectF& area, const QRectF& box) {
+    const double margin = 2.0 * Theme::kSpace2;
+    const double scale = std::min((box.width() - margin) / area.width(), (box.height() - margin) / area.height());
     QTransform t;
-    t.translate(kPreviewSide / 2.0, kPreviewSide / 2.0);
+    t.translate(box.center().x(), box.center().y());
     t.scale(scale, scale);
     t.translate(-area.center().x(), -area.center().y());
     return t;
@@ -155,86 +134,118 @@ void paintBackdrop(QPainter& p, const QRectF& area, const Backdrop& backdrop, do
         p.fillRect(area, QColor::fromRgba(backdrop.a));
 }
 
-QPen framePen(Theme::Token token, Qt::PenStyle style = Qt::SolidLine) {
-    QPen pen(Theme::color(token), Theme::kBorder, style);
-    pen.setCosmetic(true);
-    return pen;
+// The current size dashed, and the new one over it.
+void drawSizes(QPainter& p, const QRectF& current, const QRectF& now) {
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(Theme::color(Theme::Token::TextMuted), Theme::kBorder, Qt::DashLine));
+    p.drawRect(current);
+    p.setRenderHint(QPainter::Antialiasing);  // the line isn't a whole number of pixels wide
+    p.setPen(QPen(Theme::color(Theme::Token::Accent), Theme::kGlyphStroke));
+    p.drawRect(now);
 }
 
-// Canvas Size: the new canvas showing the background where room is added, the picture placed at `offset` in it, cut off at its
-// edge, and the old canvas's edge dashed.
-QPixmap canvasPreview(const CanvasPicture& picture, const QSize& old, const QSize& size, const QPoint& offset, qreal pixelRatio) {
-    return drawPreview(pixelRatio, [&](QPainter& p) {
-        const QRect oldRect(offset, old), newRect(QPoint(0, 0), size);
-        const QTransform t = fitInBox(QRectF(oldRect.united(newRect)));
-        const QRectF oldBox = t.mapRect(QRectF(oldRect)), newBox = t.mapRect(QRectF(newRect));
-        paintBackdrop(p, newBox, picture.backdrop, t.m11());
-        p.save();
-        p.setClipRect(newBox);
-        p.setRenderHint(QPainter::SmoothPixmapTransform);
-        p.drawImage(oldBox, picture.thumbnail);
-        p.restore();
-        p.setPen(framePen(Theme::Token::TextMuted, Qt::DashLine));
-        p.drawRect(oldBox);
-        p.setPen(framePen(Theme::Token::Accent));
-        p.drawRect(newBox);
-    });
+// Canvas Size: the picture placed at `offset` in the new canvas, which shows its background where room is added; what is cut off is
+// darkened.
+void drawCanvas(QPainter& p, const QRectF& box, const CanvasPicture& picture, const QSize& old, const QSize& size, const QPoint& offset) {
+    const QRectF oldRect(offset, old), newRect(QPointF(0, 0), size);
+    const QTransform t = fitInBox(oldRect.united(newRect), box);
+    const QRectF current = t.mapRect(oldRect), now = t.mapRect(newRect);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.save();
+    p.setOpacity(kCutOffOpacity);
+    p.drawImage(current, picture.thumbnail);
+    p.restore();
+    paintBackdrop(p, now, picture.backdrop, t.m11());
+    p.save();
+    p.setClipRect(now, Qt::IntersectClip);
+    p.drawImage(current, picture.thumbnail);
+    p.restore();
+    drawSizes(p, current, now);
 }
 
-// Image Size: the picture at the new proportions.
-QPixmap imagePreview(const CanvasPicture& picture, const QSize& size, qreal pixelRatio) {
-    return drawPreview(pixelRatio, [&](QPainter& p) {
-        const QRectF canvas(QPointF(0, 0), QSizeF(size));
-        const QTransform t = fitInBox(canvas);
-        const QRectF box = t.mapRect(canvas);
-        paintBackdrop(p, box, picture.backdrop, t.m11());
-        p.setRenderHint(QPainter::SmoothPixmapTransform);
-        p.drawImage(box, picture.thumbnail);
-        p.setPen(framePen(Theme::Token::Accent));
-        p.drawRect(box);
-    });
+// Image Size: the picture at its new size and shape, on the middle of the size it has.
+void drawImage(QPainter& p, const QRectF& box, const CanvasPicture& picture, const QSize& old, const QSize& size) {
+    const QRectF oldRect(QPointF(-old.width() / 2.0, -old.height() / 2.0), old),
+        newRect(QPointF(-size.width() / 2.0, -size.height() / 2.0), size);
+    const QTransform t = fitInBox(oldRect.united(newRect), box);
+    const QRectF current = t.mapRect(oldRect), now = t.mapRect(newRect);
+    paintBackdrop(p, now, picture.backdrop, t.m11() * size.width() / old.width());
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawImage(now, picture.thumbnail);
+    drawSizes(p, current, now);
 }
 
 // Image Size: the picture's middle as the resampling chosen makes it, at 100 %. A scale past the box's own side shows as that
 // much, where every filter gives a flat colour anyway.
-QPixmap samplePreview(const CanvasPicture& picture, const QSize& old, const QSize& size, transform::ScaleFilter filter, qreal pixelRatio) {
-    return drawPreview(pixelRatio, [&](QPainter& p) {
-        const QRectF box(QPointF(0, 0), QSizeF(kPreviewSide, kPreviewSide));
-        if (!picture.centre.isNull()) {
-            const double fx = std::min(double(size.width()) / old.width(), double(kPreviewSide));
-            const double fy = std::min(double(size.height()) / old.height(), double(kPreviewSide));
-            const auto take = [](double factor, int most) {
-                return std::clamp(static_cast<int>(std::ceil(kPreviewSide / factor)), 1, most);
-            };
-            const QSize crop(take(fx, picture.centre.width()), take(fy, picture.centre.height()));
-            const QImage part = picture.centre.copy(
-                QRect(QPoint((picture.centre.width() - crop.width()) / 2, (picture.centre.height() - crop.height()) / 2), crop));
-            TiledImage source(crop);
-            source.writeImage(part, QPoint(0, 0));
-            const QSize out(std::max(1, static_cast<int>(std::lround(crop.width() * fx))),
-                            std::max(1, static_cast<int>(std::lround(crop.height() * fy))));
-            const QImage scaled = transform::scaleCanvas(source, out, filter).toImage();
-            const QRectF placed(QPointF((kPreviewSide - out.width()) / 2.0, (kPreviewSide - out.height()) / 2.0), QSizeF(out));
-            paintBackdrop(p, placed & box, picture.backdrop, 1.0);
-            p.save();
-            p.setClipRect(box);
-            p.drawImage(placed, scaled);
-            p.restore();
-        }
-        p.setPen(framePen(Theme::Token::Border));
-        p.drawRect(box);
-    });
-}
-
-QHBoxLayout* besideTheFields(QGridLayout* grid) {
-    auto* row = new QHBoxLayout;
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(Theme::kSpace5);
-    row->addLayout(grid, 1);
-    return row;
+void drawSample(QPainter& p, const QRectF& box, const CanvasPicture& picture, const QSize& old, const QSize& size,
+                transform::ScaleFilter filter) {
+    if (picture.centre.isNull())
+        return;
+    const double fx = std::min(double(size.width()) / old.width(), double(kPreviewSide));
+    const double fy = std::min(double(size.height()) / old.height(), double(kPreviewSide));
+    const auto take = [](double factor, int most) { return std::clamp(static_cast<int>(std::ceil(kPreviewSide / factor)), 1, most); };
+    const QSize crop(take(fx, picture.centre.width()), take(fy, picture.centre.height()));
+    const QImage part = picture.centre.copy(
+        QRect(QPoint((picture.centre.width() - crop.width()) / 2, (picture.centre.height() - crop.height()) / 2), crop));
+    TiledImage source(crop);
+    source.writeImage(part, QPoint(0, 0));
+    const QSize out(std::max(1, static_cast<int>(std::lround(crop.width() * fx))),
+                    std::max(1, static_cast<int>(std::lround(crop.height() * fy))));
+    const QImage scaled = transform::scaleCanvas(source, out, filter).toImage();
+    const QRectF placed(QPointF((kPreviewSide - out.width()) / 2.0, (kPreviewSide - out.height()) / 2.0), QSizeF(out));
+    paintBackdrop(p, placed & box, picture.backdrop, 1.0);
+    p.drawImage(placed, scaled);
 }
 
 }
+
+// A box that keeps its place and size, with a picture drawn in it for the screen's pixels. Its width is the layout's, unless fixed.
+class PreviewBox : public QLabel {
+public:
+    PreviewBox(const QString& name, QWidget* parent) : QLabel(parent) {
+        setObjectName(name);
+        setFixedHeight(kPreviewSide);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);  // not the drawing's own width, which follows the box's
+    }
+
+    // `draw` is given the box, inside which it draws.
+    void setDrawing(std::function<void(QPainter&, const QRectF& box)> draw) {
+        m_draw = std::move(draw);
+        redraw();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QLabel::resizeEvent(event);
+        if (m_draw)
+            redraw();
+    }
+
+private:
+    void redraw() {
+        QPixmap pixmap(size() * devicePixelRatioF());
+        pixmap.setDevicePixelRatio(devicePixelRatioF());
+        pixmap.fill(Qt::transparent);
+        QPainter p(&pixmap);
+        p.setRenderHint(QPainter::Antialiasing);
+        const double inset = Theme::kBorder / 2.0;
+        const QRectF box = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
+        QPainterPath frame;
+        frame.addRoundedRect(box, Theme::kRadiusXs, Theme::kRadiusXs);
+        p.fillPath(frame, Theme::color(Theme::Token::Window));
+        p.save();
+        p.setClipPath(frame);
+        p.setRenderHint(QPainter::Antialiasing, false);
+        m_draw(p, box);
+        p.restore();
+        p.setPen(QPen(Theme::color(Theme::Token::Border), Theme::kBorder));
+        p.drawPath(frame);
+        p.end();
+        setPixmap(pixmap);
+    }
+
+    std::function<void(QPainter&, const QRectF&)> m_draw;
+};
 
 CanvasPicture canvasPicture(const QImage& composite, const Backdrop& backdrop) {
     CanvasPicture picture;
@@ -252,25 +263,81 @@ CanvasPicture canvasPicture(const QImage& composite, const Backdrop& backdrop) {
     return picture;
 }
 
-EditResult<> askCanvasSize(Document& doc, QWidget* parent) {
-    CanvasSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), parent);
-    if (dialog.exec() != QDialog::Accepted)
-        return EditResult<>::failure(EditError::NoChange);
-    return withFrameProgress(parent, CanvasSizeDialog::tr("Canvas Size"), CanvasSizeDialog::tr("Resizing all %1 frames"),
-                             everyFrameCount(doc.animation()),
-                             [&](const Document::FrameProgress& p) { return doc.resizeCanvas(dialog.newSize(), dialog.anchor(), p); });
+namespace {
+
+// Only a size larger some way is ever refused for its memory.
+bool grows(const QSize& from, const QSize& to) {
+    return to.width() > from.width() || to.height() > from.height();
 }
 
-EditResult<> askImageSize(Document& doc, QWidget* parent) {
-    ImageSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), doc.resolution(), parent);
-    if (dialog.exec() != QDialog::Accepted)
-        return EditResult<>::failure(EditError::NoChange);
-    return withFrameProgress(
-        parent, ImageSizeDialog::tr("Image Size"), ImageSizeDialog::tr("Scaling all %1 frames"), everyFrameCount(doc.animation()),
-        [&](const Document::FrameProgress& p) { return doc.scaleImage(dialog.newSize(), dialog.filter(), dialog.resolution(), p); });
+// What an edit makes of a frame's layers, for a new size and where the old canvas's corner lands in it.
+using NewTiles = std::int64_t (*)(const canvas_memory::Painted&, const QSize& size, const QPoint& offset);
+
+std::int64_t scaledTiles(const canvas_memory::Painted& painted, const QSize& size, const QPoint&) {
+    return painted.scaledBytes(size);
 }
 
-SizeFields::SizeFields(const QSize& current, bool linked, QWidget* dialog) : QObject(dialog), m_current(current), m_dialog(dialog) {
+std::int64_t resizedTiles(const canvas_memory::Painted& painted, const QSize& size, const QPoint& offset) {
+    return painted.resizedBytes(size, offset);
+}
+
+// Whether a new size of `doc` fits in memory, by what it is painted with now, looked up once.
+SizeRefusal memoryRefusal(const Document& doc, NewTiles newTiles) {
+    return [needs = canvas_memory::CanvasNeeds(doc.state()), left = canvas_memory::Left(), newTiles](const QSize& size,
+                                                                                                     const QPoint& offset) mutable {
+        return left.whyNot(needs.total(size, [&](const canvas_memory::Painted& painted) { return newTiles(painted, size, offset); }));
+    };
+}
+
+// Runs `edit`, which makes the canvas `size`, once there is room for it. An animation is checked again frame by frame, since the dialog
+// can't count the frames that wait in a file: if one doesn't fit, the canvas stays as it was and `refused` is told why.
+EditResult<> resizeWithin(Document& doc, QWidget* parent, const ShowRefused& refused, const QString& title, const QString& doing,
+                          const QSize& size, const QPoint& offset, NewTiles newTiles,
+                          const std::function<EditResult<>(const Document::FrameProgress&, const Document::FrameFits&)>& edit) {
+    const auto tilesOf = [&](const canvas_memory::Painted& painted) { return newTiles(painted, size, offset); };
+    std::optional<canvas_memory::FrameCheck> check;
+    if (grows(doc.size(), size)) {
+        canvas_memory::makeRoom(canvas_memory::CanvasNeeds(doc.state()).total(size, tilesOf));
+        if (doc.animation().isAnimation())
+            check.emplace(doc.state(), size, tilesOf);
+    }
+    const Document::FrameFits fits = check ? [&](const DocumentState& frame) { return check->fits(frame); } : Document::FrameFits();
+    const EditResult<> done = withFrameProgress(parent, title, doing, everyFrameCount(doc.animation()),
+                                                [&](const Document::FrameProgress& progress) { return edit(progress, fits); });
+    if (!check || check->whyNot().isEmpty())
+        return done;
+    stroke_memory::giveBackFreedSoon();  // what the frames done so far had taken
+    refused(check->whyNot());
+    return EditResult<>::failure(EditError::NoChange);  // it has been said
+}
+
+}
+
+EditResult<> askCanvasSize(Document& doc, QWidget* parent, const ShowRefused& refused) {
+    CanvasSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), parent,
+                            memoryRefusal(doc, resizedTiles));
+    if (dialog.exec() != QDialog::Accepted)
+        return EditResult<>::failure(EditError::NoChange);
+    return resizeWithin(doc, parent, refused, CanvasSizeDialog::tr("Canvas Size"), CanvasSizeDialog::tr("Resizing all %1 frames"),
+                        dialog.newSize(), layer_ops::canvasOffset(doc.size(), dialog.newSize(), dialog.anchor()), resizedTiles,
+                        [&](const Document::FrameProgress& progress, const Document::FrameFits& fits) {
+                            return doc.resizeCanvas(dialog.newSize(), dialog.anchor(), progress, fits);
+                        });
+}
+
+EditResult<> askImageSize(Document& doc, QWidget* parent, const ShowRefused& refused) {
+    ImageSizeDialog dialog(doc.size(), canvasPicture(doc.projection(), doc.background().backdrop(doc.size())), doc.resolution(), parent,
+                           memoryRefusal(doc, scaledTiles));
+    if (dialog.exec() != QDialog::Accepted)
+        return EditResult<>::failure(EditError::NoChange);
+    return resizeWithin(doc, parent, refused, ImageSizeDialog::tr("Image Size"), ImageSizeDialog::tr("Scaling all %1 frames"),
+                        dialog.newSize(), {}, scaledTiles, [&](const Document::FrameProgress& progress, const Document::FrameFits& fits) {
+                            return doc.scaleImage(dialog.newSize(), dialog.filter(), dialog.resolution(), progress, fits);
+                        });
+}
+
+SizeFields::SizeFields(const QSize& current, bool linked, const QString& longestText, QWidget* dialog)
+    : QObject(dialog), m_current(current), m_dialog(dialog) {
     m_width = numberEdit(QStringLiteral("widthEdit"), dialog);
     m_height = numberEdit(QStringLiteral("heightEdit"), dialog);
     m_link = makeLinkButton(dialog, linked);
@@ -278,8 +345,7 @@ SizeFields::SizeFields(const QSize& current, bool linked, QWidget* dialog) : QOb
     m_unit->setObjectName(QStringLiteral("sizeUnitCombo"));
     m_unit->insertItem(kPixelsEntry, tr("pixels"));
     m_unit->insertItem(kPercentEntry, tr("percent"));
-    m_newSize = new QLabel(dialog);
-    m_newSize->setObjectName(QStringLiteral("pixelsLabel"));
+    m_newSize = components::readoutLabel(QStringLiteral("pixelsLabel"), dialog, longestText);
     showSize(current);
 
     connect(m_width, &QLineEdit::textEdited, this, [this] { keepProportion(m_width); });
@@ -288,7 +354,7 @@ SizeFields::SizeFields(const QSize& current, bool linked, QWidget* dialog) : QOb
         // The fields show the size they held in the other unit, as far as they hold one.
         const auto w = pixels(m_width, m_current.width()), h = pixels(m_height, m_current.height());
         m_percent = entry == kPercentEntry;
-        showSize(QSize(w.value_or(0), h.value_or(0)));
+        showSize(QSizeF(w.value_or(0), h.value_or(0)));
         emit changed();
     });
 }
@@ -317,19 +383,19 @@ void SizeFields::setEnabled(bool on) {
         field->setEnabled(on);
 }
 
-std::optional<int> SizeFields::pixels(const QLineEdit* edit, int along) const {
+std::optional<double> SizeFields::pixels(const QLineEdit* edit, int along) const {
     const auto v = parseNumber(edit->text());
     if (!v)
         return std::nullopt;
-    const auto px = static_cast<int>(std::lround(m_percent ? *v * along / kWholePercent : *v));
+    const double px = std::round(m_percent ? *v * along / kWholePercent : *v);
     return px >= 1 ? std::optional(px) : std::nullopt;
 }
 
-void SizeFields::showSize(const QSize& size) {
-    const auto text = [this](int px, int along) {
+void SizeFields::showSize(const QSizeF& size) {
+    const auto text = [this](double px, int along) {
         if (px < 1)
             return QString();
-        return m_percent ? QString::number(kWholePercent * px / along) : QString::number(px);
+        return m_percent ? QString::number(kWholePercent * px / along) : digits(px);
     };
     m_width->setText(text(size.width(), m_current.width()));
     m_height->setText(text(size.height(), m_current.height()));
@@ -341,30 +407,40 @@ void SizeFields::keepProportion(QLineEdit* edited) {
         if (m_percent) {
             other->setText(edited->text());
         } else if (const auto v = parseNumber(edited->text())) {
-            other->setText(QString::number(edited == m_width ? proportional(*v, m_current.width(), m_current.height())
-                                                             : proportional(*v, m_current.height(), m_current.width())));
+            other->setText(digits(edited == m_width ? proportional(*v, m_current.width(), m_current.height())
+                                                    : proportional(*v, m_current.height(), m_current.width())));
         }
     }
     emit changed();
 }
 
-QSize SizeFields::newSize() const {
+QSizeF SizeFields::asked() const {
     const auto w = pixels(m_width, m_current.width()), h = pixels(m_height, m_current.height());
-    if (!w || !h)
-        return {};
-    const QSize size(*w, *h);
-    return layer_ops::withinCanvasLimits(size) ? size : QSize();
+    return w && h ? QSizeF(*w, *h) : QSizeF();
+}
+
+QSize SizeFields::newSize() const {
+    return pastLimit() ? QSize() : asked().toSize();
 }
 
 bool SizeFields::pastLimit() const {
-    return sidePastLimit(m_width, m_current.width(), m_percent) || sidePastLimit(m_height, m_current.height(), m_percent);
+    return std::max(asked().width(), asked().height()) > kMaxCanvasSide;
 }
 
-CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, QWidget* parent)
+QString SizeFields::whyNot(const SizeRefusal& refusal, const QPoint& offset) const {
+    if (pastLimit())
+        return canvasLimitText();
+    const QSize size = newSize();
+    return refusal && !size.isEmpty() && grows(m_current, size) ? refusal(size, offset) : QString();
+}
+
+CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, QWidget* parent, SizeRefusal refusal)
     : QDialog(parent),
       m_current(current),
       m_picture(std::move(picture)),
-      m_fields(new SizeFields(current, false, this)) {  // not linked: a canvas is often widened or heightened on one side only
+      m_refusal(std::move(refusal)),
+      // Not linked: a canvas is often widened or heightened on one side only.
+      m_fields(new SizeFields(current, false, sizeText(kLargest), this)) {
     setWindowTitle(tr("Canvas Size"));
     auto* grid = new QGridLayout;
     Theme::spaceFields(grid);
@@ -390,21 +466,22 @@ CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, 
     }
     grid->addWidget(rightLabel(tr("Anchor :"), this), row, 0, Qt::AlignRight | Qt::AlignTop);
     grid->addLayout(cells, row, 1, 1, 2, Qt::AlignLeft);
-    ++row;
-    m_limit = makeLimitLabel(this);
-    grid->addWidget(m_limit, row, 1, 1, 2);
 
-    m_preview = previewLabel(QStringLiteral("preview"), this);
-    QHBoxLayout* columns = besideTheFields(grid);
-    columns->addWidget(m_preview, 0, Qt::AlignTop);
+    m_preview = new PreviewBox(QStringLiteral("preview"), this);
     auto* buttons = okCancel(this, m_ok);
     auto* layout = new QVBoxLayout(this);
     Theme::padDialog(layout);
-    layout->addLayout(columns);
+    layout->addWidget(m_preview);
+    layout->addLayout(grid);
     layout->addWidget(buttons);
+    m_tip = new PointingTip(m_ok);
 
     connect(m_fields, &SizeFields::changed, this, &CanvasSizeDialog::refresh);
     chooseAnchor(m_anchor);
+}
+
+QLabel* CanvasSizeDialog::preview() const {
+    return m_preview;
 }
 
 Qt::Alignment CanvasSizeDialog::anchor() const {
@@ -433,18 +510,19 @@ void CanvasSizeDialog::chooseAnchor(int cell) {
 
 void CanvasSizeDialog::refresh() {
     const QSize size = newSize();
-    const QSize shown = size.isEmpty() ? m_current : size;
-    m_preview->setPixmap(
-        canvasPreview(m_picture, m_current, shown, layer_ops::canvasOffset(m_current, shown, anchor()), devicePixelRatioF()));
-    m_ok->setEnabled(!size.isEmpty());
-    const bool pastLimit = m_fields->pastLimit();
-    m_limit->setVisible(pastLimit);
-    // Past the limit, the limit's note says what is wrong.
-    pixelsLabel()->setText(!size.isEmpty() ? sizeText(size) : pastLimit ? QString() : tr("Enter a width and a height."));
+    const QString whyNot = m_fields->whyNot(m_refusal, layer_ops::canvasOffset(m_current, size, anchor()));
+    const QSize shown = size.isEmpty() || !whyNot.isEmpty() ? m_current : size;
+    m_preview->setDrawing([this, shown, offset = layer_ops::canvasOffset(m_current, shown, anchor())](QPainter& p, const QRectF& box) {
+        drawCanvas(p, box, m_picture, m_current, shown, offset);
+    });
+    m_ok->setEnabled(!size.isEmpty() && whyNot.isEmpty());
+    m_tip->setText(whyNot);
+    const QSizeF asked = m_fields->asked();
+    pixelsLabel()->setText(asked.isEmpty() ? tr("Enter a width and a height.") : sizeText(asked));
 }
 
-ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, double resolution, QWidget* parent)
-    : QDialog(parent), m_current(current), m_picture(std::move(picture)), m_resolution(resolution) {
+ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, double resolution, QWidget* parent, SizeRefusal refusal)
+    : QDialog(parent), m_current(current), m_picture(std::move(picture)), m_refusal(std::move(refusal)), m_resolution(resolution) {
     setWindowTitle(tr("Image Size"));
     auto* grid = new QGridLayout;
     Theme::spaceFields(grid);
@@ -453,7 +531,8 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, do
         grid, tr("%1, %2 %3").arg(sizeText(current), formatResolution(resolution), resolutionUnitLabel(ResolutionUnit::PerInch)), this);
     row = addResolutionRows(grid, row);
     // Made after the rows above it, so that Tab goes down the dialog. Linked: a picture scaled keeps its shape unless asked otherwise.
-    m_fields = new SizeFields(current, true, this);
+    // Room for the largest canvas's printed size at the default resolution; at a lower one the end of a size in metres may be cut.
+    m_fields = new SizeFields(current, true, printText(kLargest, kDefaultResolution), this);
     row = m_fields->build(grid, row);
 
     m_filter = new QComboBox(this);
@@ -464,13 +543,12 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, do
     m_filter->setCurrentIndex(m_filter->findData(static_cast<int>(transform::ScaleFilter::Bicubic)));
     grid->addWidget(rightLabel(tr("Resampling :"), this), row, 0);
     grid->addWidget(m_filter, row, 1, 1, 2);
-    ++row;
-    m_limit = makeLimitLabel(this);
-    grid->addWidget(m_limit, row, 1, 1, 2);
 
-    // Above the fields: the whole picture at its new proportions, and a part of it at 100 % as the resampling makes it.
-    m_preview = previewLabel(QStringLiteral("preview"), this);
-    m_sample = previewLabel(QStringLiteral("sample"), this);
+    // Above the fields: the whole picture at its new size, and a part of it at 100 % as the resampling makes it.
+    m_preview = new PreviewBox(QStringLiteral("preview"), this);
+    m_sample = new PreviewBox(QStringLiteral("sample"), this);
+    for (PreviewBox* box : {m_preview, m_sample})
+        box->setFixedWidth(kPreviewSide);
     auto* previews = new QGridLayout;
     previews->setContentsMargins(0, 0, 0, 0);
     previews->setHorizontalSpacing(Theme::kSpace5);
@@ -485,6 +563,7 @@ ImageSizeDialog::ImageSizeDialog(const QSize& current, CanvasPicture picture, do
     layout->addLayout(previews);
     layout->addLayout(grid);
     layout->addWidget(buttons);
+    m_tip = new PointingTip(m_ok);
     connect(m_filter, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
     connect(m_fields, &SizeFields::changed, this, &ImageSizeDialog::refresh);
     connect(m_resolutionEdit, &QLineEdit::textEdited, this, [this](const QString& text) {
@@ -518,6 +597,14 @@ int ImageSizeDialog::addResolutionRows(QGridLayout* grid, int row) {
     return row + 1;
 }
 
+QLabel* ImageSizeDialog::preview() const {
+    return m_preview;
+}
+
+QLabel* ImageSizeDialog::sample() const {
+    return m_sample;
+}
+
 QSize ImageSizeDialog::newSize() const {
     return m_resample->isChecked() ? m_fields->newSize() : m_current;
 }
@@ -528,18 +615,18 @@ transform::ScaleFilter ImageSizeDialog::filter() const {
 
 void ImageSizeDialog::refresh() {
     const QSize size = newSize();
-    const QSize shown = size.isEmpty() ? m_current : size;
-    m_preview->setPixmap(imagePreview(m_picture, shown, devicePixelRatioF()));
-    m_sample->setPixmap(samplePreview(m_picture, m_current, shown, filter(), devicePixelRatioF()));
-    pixelsLabel()->setText(newSizeText(size));
-    m_ok->setEnabled(!size.isEmpty() && m_resolution);
-    m_limit->setVisible(size.isEmpty() && m_fields->pastLimit());
+    const QString whyNot = m_resample->isChecked() ? m_fields->whyNot(m_refusal) : QString();
+    const QSize shown = size.isEmpty() || !whyNot.isEmpty() ? m_current : size;
+    m_preview->setDrawing([this, shown](QPainter& p, const QRectF& box) { drawImage(p, box, m_picture, m_current, shown); });
+    m_sample->setDrawing([this, shown](QPainter& p, const QRectF& box) { drawSample(p, box, m_picture, m_current, shown, filter()); });
+    pixelsLabel()->setText(newSizeText());
+    m_ok->setEnabled(!size.isEmpty() && m_resolution && whyNot.isEmpty());
+    m_tip->setText(whyNot);
 }
 
-QString ImageSizeDialog::newSizeText(const QSize& size) const {
-    if (size.isEmpty() && m_fields->pastLimit())
-        return {};  // the limit's note says what is wrong
-    return size.isEmpty() || !m_resolution ? tr("Enter a size and a resolution.") : printText(size, *m_resolution);
+QString ImageSizeDialog::newSizeText() const {
+    const QSizeF asked = m_resample->isChecked() ? m_fields->asked() : QSizeF(m_current);
+    return asked.isEmpty() || !m_resolution ? tr("Enter a size and a resolution.") : printText(asked, *m_resolution);
 }
 
 }

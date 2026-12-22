@@ -44,6 +44,7 @@ add_library(doodlebold_core STATIC
   core/document/DocumentState.h
   core/document/EditError.cpp core/document/EditError.h
   core/document/NewCanvas.cpp core/document/NewCanvas.h
+  core/document/CanvasMemory.cpp core/document/CanvasMemory.h
   core/document/LayerOps.cpp core/document/LayerOps.h
   core/document/Clipboard.cpp core/document/Clipboard.h
   core/document/SelectionEdits.cpp core/document/SelectionEdits.h
@@ -228,6 +229,7 @@ add_library(doodlebold_ui STATIC
   ui/UiSize.cpp ui/UiSize.h
   ui/Components.cpp ui/Components.h
   ui/ButtonTips.cpp ui/ButtonTips.h
+  ui/PointingTip.cpp ui/PointingTip.h
   ui/QuickBar.cpp ui/QuickBar.h
   ui/FloatingLayerRenderer.cpp ui/FloatingLayerRenderer.h
   ui/CanvasPicture.cpp ui/CanvasPicture.h

@@ -10,6 +10,7 @@
 #include <QSize>
 
 #include <array>
+#include <functional>
 #include <optional>
 
 class QCheckBox;
@@ -23,6 +24,8 @@ class QToolButton;
 namespace doodlebold {
 
 class Document;
+class PointingTip;
+class PreviewBox;
 
 // What the dialogs' previews show, made once when a dialog opens: never from the whole canvas on each change.
 struct CanvasPicture {
@@ -34,26 +37,39 @@ struct CanvasPicture {
 };
 CanvasPicture canvasPicture(const QImage& composite, const Backdrop& backdrop);
 
-// Canvas Size… and Image Size… on `doc`: its dialog, then the change as one undo step. NoChange when cancelled.
-EditResult<> askCanvasSize(Document& doc, QWidget* parent);
-EditResult<> askImageSize(Document& doc, QWidget* parent);
+// Why a size a canvas can have can't be had now, in words for the user; empty when it can. `offset`: where the old canvas's corner
+// lands in it (Canvas Size).
+using SizeRefusal = std::function<QString(const QSize& size, const QPoint& offset)>;
+
+// Canvas Size… and Image Size… on `doc`: its dialog, then the change as one undo step. NoChange when cancelled, and
+// when a frame of an animation turns out too large for the memory left: `refused` is then given why, in the tooltip's words.
+using ShowRefused = std::function<void(const QString& why)>;
+EditResult<> askCanvasSize(Document& doc, QWidget* parent, const ShowRefused& refused);
+EditResult<> askImageSize(Document& doc, QWidget* parent, const ShowRefused& refused);
 
 // The rows both dialogs share: the new width and height in pixels or percent of the current size with the link between them, and
 // the new size in pixels, whose text the dialog sets.
 class SizeFields : public QObject {
     Q_OBJECT
 public:
-    SizeFields(const QSize& current, bool linked, QWidget* dialog);
+    // `longestText`: the new size's text always has room for it.
+    SizeFields(const QSize& current, bool linked, const QString& longestText, QWidget* dialog);
 
     // Adds the rows to the grid from `row`; the next free row.
     int build(QGridLayout* grid, int row);
     // Greyed, the fields keep what they hold.
     void setEnabled(bool on);
 
-    // Empty while a field holds no size a canvas can have.
+    // The size typed, in whole pixels, whether a canvas can have it or not; empty while a field holds none. Not a QSize: a side typed
+    // or kept in proportion may be past what an int holds.
+    QSizeF asked() const;
+    // Empty while the size typed is none a canvas can have.
     QSize newSize() const;
-    // A field holds more than a canvas's side may be, which the limit's note then says.
+    // A side of the size typed is longer than a canvas's may be.
     bool pastLimit() const;
+    // Why the size typed can't be had, by the limit, else by `refusal`; empty when it can or there is none. A size no larger than
+    // the current one always can.
+    QString whyNot(const SizeRefusal& refusal, const QPoint& offset = {}) const;
 
     QLineEdit* widthEdit() const { return m_width; }
     QLineEdit* heightEdit() const { return m_height; }
@@ -66,8 +82,8 @@ signals:
 
 private:
     // A field's value in pixels along the side of `along` pixels: none while the field is empty or zero.
-    std::optional<int> pixels(const QLineEdit* edit, int along) const;
-    void showSize(const QSize& size);
+    std::optional<double> pixels(const QLineEdit* edit, int along) const;
+    void showSize(const QSizeF& size);
     void keepProportion(QLineEdit* edited);
 
     QSize m_current;
@@ -85,7 +101,7 @@ private:
 class CanvasSizeDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit CanvasSizeDialog(const QSize& current, CanvasPicture picture = {}, QWidget* parent = nullptr);
+    explicit CanvasSizeDialog(const QSize& current, CanvasPicture picture = {}, QWidget* parent = nullptr, SizeRefusal refusal = {});
 
     QSize newSize() const { return m_fields->newSize(); }
     Qt::Alignment anchor() const;
@@ -98,9 +114,10 @@ public:
     // The anchor's cells, a row at a time from the top left.
     QToolButton* anchorButton(int cell) const { return m_anchors[static_cast<std::size_t>(cell)]; }
     QPushButton* okButton() const { return m_ok; }
-    QLabel* limitLabel() const { return m_limit; }
-    // The picture placed in the new canvas at the anchor: the room added shows the background, a dashed frame the old canvas.
-    QLabel* preview() const { return m_preview; }
+    // Points at OK and says why it is greyed.
+    PointingTip* tip() const { return m_tip; }
+    // The picture placed in the new canvas at the anchor: the room added shows the background, what is cut off is darkened.
+    QLabel* preview() const;
 
 private:
     void chooseAnchor(int cell);
@@ -108,12 +125,13 @@ private:
 
     QSize m_current;
     CanvasPicture m_picture;
+    SizeRefusal m_refusal;
     SizeFields* m_fields;
-    QLabel* m_preview = nullptr;
+    PreviewBox* m_preview = nullptr;
     std::array<QToolButton*, 9> m_anchors{};
     int m_anchor = 4;  // the centre cell
     QPushButton* m_ok = nullptr;
-    QLabel* m_limit = nullptr;
+    PointingTip* m_tip = nullptr;
 };
 
 // Canvas › Image Size…: every layer's pixels scaled to a new width and height, in pixels or percent, with a choice of resampling,
@@ -122,7 +140,7 @@ class ImageSizeDialog : public QDialog {
     Q_OBJECT
 public:
     explicit ImageSizeDialog(const QSize& current, CanvasPicture picture = {}, double resolution = kDefaultResolution,
-                             QWidget* parent = nullptr);
+                             QWidget* parent = nullptr, SizeRefusal refusal = {});
 
     // The current size without resampling, whatever the greyed fields hold.
     QSize newSize() const;
@@ -139,28 +157,29 @@ public:
     QCheckBox* resampleCheck() const { return m_resample; }
     QLabel* pixelsLabel() const { return m_fields->newSizeLabel(); }
     QPushButton* okButton() const { return m_ok; }
-    QLabel* limitLabel() const { return m_limit; }
-    // The picture at the new proportions, and a part of it at 100 % as the resampling chosen makes it.
-    QLabel* preview() const { return m_preview; }
-    QLabel* sample() const { return m_sample; }
+    PointingTip* tip() const { return m_tip; }
+    // The picture at its new size beside the one it has, and a part of it at 100 % as the resampling chosen makes it.
+    QLabel* preview() const;
+    QLabel* sample() const;
 
 private:
     int addResolutionRows(QGridLayout* grid, int row);
     void refresh();
-    QString newSizeText(const QSize& size) const;
+    QString newSizeText() const;
 
     QSize m_current;
     CanvasPicture m_picture;
+    SizeRefusal m_refusal;
     // Kept apart from the field, which shows it rounded: left alone, it stays exactly what it was.
     std::optional<double> m_resolution;
     QLineEdit* m_resolutionEdit = nullptr;
     QCheckBox* m_resample = nullptr;
     SizeFields* m_fields = nullptr;
-    QLabel* m_preview = nullptr;
-    QLabel* m_sample = nullptr;
+    PreviewBox* m_preview = nullptr;
+    PreviewBox* m_sample = nullptr;
     QComboBox* m_filter = nullptr;
     QPushButton* m_ok = nullptr;
-    QLabel* m_limit = nullptr;
+    PointingTip* m_tip = nullptr;
 };
 
 }

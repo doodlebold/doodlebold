@@ -85,6 +85,36 @@ std::optional<double> parseNumber(const QString& text) {
     return v;
 }
 
+namespace {
+
+class ReadoutLabel : public QLabel {
+public:
+    ReadoutLabel(QWidget* parent, const QString& longest) : QLabel(parent), m_longest(longest) {}
+    QSize sizeHint() const override { return minimumSizeHint(); }
+    QSize minimumSizeHint() const override {
+        const int height = QLabel::minimumSizeHint().height();  // in the style sheet's font from here on
+        return {fontMetrics().horizontalAdvance(m_longest), height};
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        style()->drawItemText(&p, contentsRect(), int(alignment()), palette(), isEnabled(),
+                              fontMetrics().elidedText(text(), Qt::ElideRight, contentsRect().width()), foregroundRole());
+    }
+
+private:
+    QString m_longest;
+};
+
+}
+
+QLabel* readoutLabel(const QString& name, QWidget* parent, const QString& longest) {
+    auto* label = new ReadoutLabel(parent, longest);
+    label->setObjectName(name);
+    return label;
+}
+
 void toolButton(QAbstractButton* button) {
     button->setFixedSize(Theme::compact::kControlMd, Theme::compact::kControlMd);
     button->setIconSize(QSize(Theme::kIconMd, Theme::kIconMd));

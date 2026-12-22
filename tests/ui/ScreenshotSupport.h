@@ -4,8 +4,10 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QPainter>
 #include <QPixmap>
 #include <QString>
+#include <QWidget>
 
 #include <cmath>
 
@@ -21,6 +23,19 @@ inline bool saveScreenshot(const QPixmap& shot, const QString& name) {
         return true;
     QDir().mkpath(dir);
     return shot.save(QDir(dir).filePath(name + QStringLiteral(".png")));
+}
+
+// A dialog with its tip (PointingTip), as the screen shows the two windows together.
+inline QPixmap grabWithTip(QWidget& dialog, QWidget& tip) {
+    if (!tip.isVisible())
+        return dialog.grab();
+    const QRect all = dialog.geometry().united(tip.geometry());
+    QPixmap shot(all.size());
+    shot.fill(Theme::color(Theme::Token::Window));
+    QPainter p(&shot);
+    p.drawPixmap(dialog.geometry().topLeft() - all.topLeft(), dialog.grab());
+    p.drawPixmap(tip.geometry().topLeft() - all.topLeft(), tip.grab());
+    return shot;
 }
 
 // A length a test reads off the 100 % design (a row's parts, a click's offset, a least size), at the UI size the run draws at

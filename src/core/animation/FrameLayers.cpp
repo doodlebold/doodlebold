@@ -145,6 +145,11 @@ FrameLease FrameLayers::outline() const {
     return m_outline;
 }
 
+std::shared_ptr<const PackedFrame> FrameLayers::packedOnly() const {
+    const std::scoped_lock lock(m_mutex);
+    return liveNodes() ? nullptr : m_packed;
+}
+
 FrameLayers::~FrameLayers() {
     if (const std::shared_ptr<FrameStore> store = m_store.lock())
         store->forget(this);

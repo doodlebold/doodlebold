@@ -60,11 +60,14 @@ QString unitSuffix(SizeUnit unit) {
     return QStringLiteral("mm");
 }
 
-// "124 MB", "5.2 GB", "4 GB". Always with a dot, as every number in these dialogs.
-QString memoryAmount(std::int64_t bytes) {
-    const auto text = [bytes](int decimals) { return QLocale::c().formattedDataSize(bytes, decimals, QLocale::DataSizeTraditionalFormat); };
-    const QString whole = text(0);
-    return whole.endsWith(QLatin1String("GB")) ? text(1).replace(QLatin1String(".0 "), QLatin1String(" ")) : whole;
+// The whole pixels a length asks for, 1 at least, with no upper limit.
+double wantedPixels(double value, SizeUnit unit, double ppi) {
+    const double px = unit == SizeUnit::Pixels ? value : value / unitsPerInch(unit) * ppi;
+    return px >= 1.0 ? std::round(px) : 1.0;
+}
+
+int withinSide(double pixels) {
+    return static_cast<int>(std::min(pixels, double(kMaxCanvasSide)));
 }
 
 }
@@ -182,13 +185,10 @@ std::optional<CanvasPresetList> presetsFromJson(const QJsonArray& json) {
 }
 
 int toPixels(double value, SizeUnit unit, double ppi) {
-    const double px = unit == SizeUnit::Pixels ? value : value / unitsPerInch(unit) * ppi;
-    if (!(px >= 1.0))
-        return 1;
-    return static_cast<int>(std::min(std::round(px), double(kMaxCanvasSide)));
+    return withinSide(wantedPixels(value, unit, ppi));
 }
 
-double fromPixels(int pixels, SizeUnit unit, double ppi) {
+double fromPixels(double pixels, SizeUnit unit, double ppi) {
     return unit == SizeUnit::Pixels ? pixels : pixels / ppi * unitsPerInch(unit);
 }
 
@@ -200,25 +200,19 @@ QString formatResolution(double value) {
     return trimmed(value, 1);
 }
 
+QString canvasLimitText() {
+    return QCoreApplication::translate("CanvasLimit", "Canvases are at most %1 × %1 pixels.").arg(kMaxCanvasSide);
+}
+
+QString memoryAmount(std::int64_t bytes) {
+    const auto text = [bytes](int decimals) { return QLocale::c().formattedDataSize(bytes, decimals, QLocale::DataSizeTraditionalFormat); };
+    const QString whole = text(0);
+    return whole.endsWith(QLatin1String("GB")) ? text(1).replace(QLatin1String(".0 "), QLatin1String(" ")) : whole;
+}
+
 std::int64_t fullLayerBytes(const QSize& size) {
     const TiledImage layer(size);
     return std::int64_t{layer.tilesX()} * layer.tilesY() * std::int64_t(sizeof(Tile));
-}
-
-bool fullLayerPastMemory(std::int64_t layerBytes, std::int64_t allowedBytes) {
-    return allowedBytes > 0 && layerBytes > allowedBytes;
-}
-
-QString fullLayerMemoryText(std::int64_t layerBytes, std::int64_t allowedBytes) {
-    const auto tr = [](const char* s) { return QCoreApplication::translate("NewCanvasDialog", s); };
-    const QString layer = memoryAmount(layerBytes);
-    if (allowedBytes <= 0)
-        return tr("About %1 for each full layer.").arg(layer);
-    const QString text = fullLayerPastMemory(layerBytes, allowedBytes)
-                             ? tr("One full layer takes about %1, more than the %2 Doodlebold may use. You can raise it in "
-                                  "Options › Performance.")
-                             : tr("About %1 for each full layer. Doodlebold may use %2.");
-    return text.arg(layer, memoryAmount(allowedBytes));
 }
 
 QJsonObject newCanvasValuesToJson(const NewCanvasValues& v) {
@@ -263,7 +257,15 @@ NewCanvasModel::NewCanvasModel(const NewCanvasValues& values)
 }
 
 NewCanvasValues NewCanvasModel::values() const {
-    return {QSize(m_pixelsW, m_pixelsH), m_ppi, m_sizeUnit, m_resolutionUnit, m_background};
+    return {pixels(), m_ppi, m_sizeUnit, m_resolutionUnit, m_background};
+}
+
+QSize NewCanvasModel::pixels() const {
+    return {withinSide(m_pixelsW), withinSide(m_pixelsH)};
+}
+
+bool NewCanvasModel::limited() const {
+    return std::max(m_pixelsW, m_pixelsH) > kMaxCanvasSide;
 }
 
 double NewCanvasModel::resolutionValue() const {
@@ -275,29 +277,21 @@ void NewCanvasModel::refreshFields() {
     m_height = fromPixels(m_pixelsH, m_sizeUnit, m_ppi);
 }
 
-// What a size field shows for `value` once the pixel size is `pixels`: the typed value, unless the pixel size had to be
-// limited.
-double NewCanvasModel::fieldFor(double value, int pixels) const {
+// What a size field shows for `value` once the pixel size is `pixels`: the typed value, unless it was less than a pixel.
+double NewCanvasModel::fieldFor(double value, double pixels) const {
     const double raw = m_sizeUnit == SizeUnit::Pixels ? value : value / unitsPerInch(m_sizeUnit) * m_ppi;
-    return raw >= 1.0 && raw < kMaxCanvasSide + 0.5 ? value : fromPixels(pixels, m_sizeUnit, m_ppi);
-}
-
-bool NewCanvasModel::beyondLimit(double value) const {
-    const double raw = m_sizeUnit == SizeUnit::Pixels ? value : value / unitsPerInch(m_sizeUnit) * m_ppi;
-    return raw >= kMaxCanvasSide + 0.5;
+    return raw >= 1.0 ? value : fromPixels(pixels, m_sizeUnit, m_ppi);
 }
 
 void NewCanvasModel::setWidth(double value) {
     m_activePreset = -1;
-    m_widthLimited = beyondLimit(value);
-    m_pixelsW = toPixels(value, m_sizeUnit, m_ppi);
+    m_pixelsW = wantedPixels(value, m_sizeUnit, m_ppi);
     m_width = fieldFor(value, m_pixelsW);
 }
 
 void NewCanvasModel::setHeight(double value) {
     m_activePreset = -1;
-    m_heightLimited = beyondLimit(value);
-    m_pixelsH = toPixels(value, m_sizeUnit, m_ppi);
+    m_pixelsH = wantedPixels(value, m_sizeUnit, m_ppi);
     m_height = fieldFor(value, m_pixelsH);
 }
 
@@ -305,7 +299,6 @@ void NewCanvasModel::setSizeUnit(SizeUnit unit) {
     m_activePreset = -1;
     m_sizeUnit = unit;
     refreshFields();
-    m_widthLimited = m_heightLimited = false;
 }
 
 void NewCanvasModel::setResolutionValue(double value) {
@@ -318,10 +311,8 @@ void NewCanvasModel::setResolutionValue(double value) {
     // A physical size is kept and the pixel size follows.
     const double w = m_width, h = m_height;
     m_ppi = ppi;
-    m_widthLimited = beyondLimit(w);
-    m_heightLimited = beyondLimit(h);
-    m_pixelsW = toPixels(w, m_sizeUnit, m_ppi);
-    m_pixelsH = toPixels(h, m_sizeUnit, m_ppi);
+    m_pixelsW = wantedPixels(w, m_sizeUnit, m_ppi);
+    m_pixelsH = wantedPixels(h, m_sizeUnit, m_ppi);
 }
 
 void NewCanvasModel::setResolutionUnit(ResolutionUnit unit) {
@@ -340,10 +331,8 @@ void NewCanvasModel::applyPreset(const CanvasPreset& preset, int index) {
     m_resolutionUnit = preset.resolutionUnit;
     m_ppi =
         std::clamp(preset.resolutionUnit == ResolutionUnit::PerInch ? preset.resolution : preset.resolution * kCmPerInch, kMinPpi, kMaxPpi);
-    m_widthLimited = beyondLimit(preset.width);
-    m_heightLimited = beyondLimit(preset.height);
-    m_pixelsW = toPixels(preset.width, m_sizeUnit, m_ppi);
-    m_pixelsH = toPixels(preset.height, m_sizeUnit, m_ppi);
+    m_pixelsW = wantedPixels(preset.width, m_sizeUnit, m_ppi);
+    m_pixelsH = wantedPixels(preset.height, m_sizeUnit, m_ppi);
     m_width = fieldFor(preset.width, m_pixelsW);
     m_height = fieldFor(preset.height, m_pixelsH);
     if (preset.background)
@@ -352,7 +341,7 @@ void NewCanvasModel::applyPreset(const CanvasPreset& preset, int index) {
 }
 
 QString NewCanvasModel::pixelsText() const {
-    return QStringLiteral("%1 × %2").arg(m_pixelsW).arg(m_pixelsH);
+    return QStringLiteral("%1 × %2").arg(m_pixelsW, 0, 'f', 0).arg(m_pixelsH, 0, 'f', 0);
 }
 
 QString NewCanvasModel::metricsText() const {

@@ -81,7 +81,7 @@ NewCanvasValues newCanvasValuesFromJson(const QJsonObject& o);  // anything miss
 // Pixels ↔ units: mm is value / 25.4 · ppi, rounded to the nearest pixel (182 mm at 300 ppi
 // is 2150, not 2149) and kept within 1…kMaxCanvasSide.
 int toPixels(double value, SizeUnit unit, double ppi);
-double fromPixels(int pixels, SizeUnit unit, double ppi);
+double fromPixels(double pixels, SizeUnit unit, double ppi);
 // A value as the dialog shows it: 0 decimals for pixels, 3 for inches, 2 for cm, 1 for mm, trailing zeros dropped ("210",
 // "84.7").
 QString formatLength(double value, SizeUnit unit);
@@ -90,17 +90,18 @@ QString formatResolution(double value);  // one decimal, trailing zero dropped: 
 // The memory a layer takes on a canvas of `size` once it is painted all over: that of every tile, the ones the canvas's edge cuts
 // included.
 std::int64_t fullLayerBytes(const QSize& size);
-// Whether such a layer takes more than Doodlebold may use (stroke_memory::allowedBytes). Never when that is 0, not known.
-bool fullLayerPastMemory(std::int64_t layerBytes, std::int64_t allowedBytes);
-// What the New Canvas dialog says of the two, in whole MB, or in GB with one decimal, of 1024 as in Options › Performance.
-QString fullLayerMemoryText(std::int64_t layerBytes, std::int64_t allowedBytes);
+// Why a canvas can't be this large, where a side is past kMaxCanvasSide: the dialogs' words.
+QString canvasLimitText();
+// An amount of memory as the dialogs write it: "124 MB", "5.2 GB", "4 GB", of 1024 as in Options › Performance, always with a dot.
+QString memoryAmount(std::int64_t bytes);
 
 class NewCanvasModel {
 public:
     explicit NewCanvasModel(const NewCanvasValues& values = {});
 
+    // The pixel size here is one a canvas can have, whatever the fields ask for: see limited().
     NewCanvasValues values() const;
-    QSize pixels() const { return {m_pixelsW, m_pixelsH}; }
+    QSize pixels() const;
     double resolutionPpi() const { return m_ppi; }
     SizeUnit sizeUnit() const { return m_sizeUnit; }
     ResolutionUnit resolutionUnit() const { return m_resolutionUnit; }
@@ -124,8 +125,8 @@ public:
     void applyPreset(const CanvasPreset& preset, int index);
     int activePreset() const { return m_activePreset; }
 
-    // The width or height asked for, in pixels, was beyond kMaxCanvasSide, and the pixel size was limited to it.
-    bool limited() const { return m_widthLimited || m_heightLimited; }
+    // The width or height asked for, in pixels, is beyond kMaxCanvasSide: pixels() stops there, and the fields and texts don't.
+    bool limited() const;
 
     QString pixelsText() const;
     // "45.2mm × 33.9mm (72 pixels/inch)": the printing size in the chosen unit (millimetres while the unit is pixels).
@@ -133,17 +134,16 @@ public:
 
 private:
     void refreshFields();
-    double fieldFor(double value, int pixels) const;
-    bool beyondLimit(double value) const;
+    double fieldFor(double value, double pixels) const;
 
-    int m_pixelsW = 1, m_pixelsH = 1;
+    // Whole pixels, 1 at least, as asked for. Not int: ten million inches at 10,000 pixels/inch is past what one holds.
+    double m_pixelsW = 1, m_pixelsH = 1;
     double m_ppi = 72.0;
     SizeUnit m_sizeUnit = SizeUnit::Pixels;
     ResolutionUnit m_resolutionUnit = ResolutionUnit::PerInch;
     CanvasBackground m_background;
     double m_width = 1, m_height = 1;
     int m_activePreset = -1;
-    bool m_widthLimited = false, m_heightLimited = false;
 };
 
 }

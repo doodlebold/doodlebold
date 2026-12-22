@@ -87,6 +87,7 @@ add_executable(doodlebold_unit_tests
   unit/test_psd_format.cpp
   unit/test_canvas_background.cpp
   unit/test_new_canvas.cpp
+  unit/test_canvas_memory.cpp
   unit/test_jpeg_codec.cpp
   unit/test_jpeg_preview.cpp
   unit/test_timelapse.cpp

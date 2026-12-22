@@ -1,15 +1,16 @@
 #include "core/options/AppOptions.h"
+#include "core/paint/StrokeMemory.h"
 #include "core/document/Document.h"
 #include "core/selection/SelectionOps.h"
 #include "core/io/FileIo.h"
 #include "core/io/FormatRegistry.h"
-#include "core/paint/StrokeMemory.h"
 #include "core/tools/ToolBoxStore.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/FileController.h"
 #include "ui/JpegQualityDialog.h"
 #include "ui/NewCanvasDialog.h"
+#include "ui/PointingTip.h"
 #include "ui/PluginQuestions.h"
 #include "ui/MainWindow.h"
 #include "ScreenshotSupport.h"
@@ -18,7 +19,6 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QKeyEvent>
@@ -217,8 +217,8 @@ TEST(NewCanvasDialogTest, HasTheExpectedFieldsLabelsAndLists) {
     QStringList labels;
     for (const QLabel* l : dlg.findChildren<QLabel*>())
         labels << l->text();
-    for (const char* wanted : {"File Name :", "Preset :", "Width :", "Height :", "Printing Resolution :", "Background :", "Pixels :",
-                               "Printing Metrics :", "Memory :"})
+    for (const char* wanted :
+         {"File Name :", "Preset :", "Width :", "Height :", "Printing Resolution :", "Background :", "Pixels :", "Printing Metrics :"})
         EXPECT_TRUE(labels.contains(QString::fromLatin1(wanted))) << wanted;
 
     EXPECT_EQ(dlg.presetCombo()->currentText(), QStringLiteral("----"));
@@ -446,57 +446,72 @@ TEST(NewCanvasDialogTest, EmptyNameFallsBack) {
     EXPECT_EQ(dlg.answer().fileName, QStringLiteral("Sketch"));
 }
 
-TEST(NewCanvasDialogTest, SizeIsLimitedToWhatDoodleboldOpens) {
+TEST(NewCanvasDialogTest, TooLargeASizeGreysOk) {
     NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
-    EXPECT_TRUE(dlg.fields()->limitLabel()->isHidden());
+    const auto* pixels = dlg.findChild<QLabel*>(QStringLiteral("pixelsLabel"));
+    EXPECT_TRUE(dlg.okButton()->isEnabled());
+    EXPECT_EQ(dlg.tip()->text(), QString());
     type(dlg.fields()->widthEdit(), QStringLiteral("99999"));
-    EXPECT_EQ(dlg.answer().values.pixels.width(), kMaxCanvasSide);
-    EXPECT_FALSE(dlg.fields()->limitLabel()->isHidden()) << "it says so plainly";
-    EXPECT_EQ(dlg.fields()->limitLabel()->text(), QStringLiteral("Canvases are at most 16384 × 16384 pixels."));
+    EXPECT_FALSE(dlg.okButton()->isEnabled());
+    EXPECT_EQ(dlg.tip()->text(), QStringLiteral("Canvases are at most 16384 × 16384 pixels.")) << "it says so plainly";
+    EXPECT_EQ(dlg.okButton()->accessibleDescription(), dlg.tip()->text());
     emit dlg.fields()->widthEdit()->editingFinished();
-    EXPECT_EQ(dlg.fields()->widthEdit()->text(), QString::number(kMaxCanvasSide));
-    EXPECT_FALSE(dlg.fields()->limitLabel()->isHidden()) << "still, beside the size it was limited to";
+    EXPECT_EQ(dlg.fields()->widthEdit()->text(), QStringLiteral("99999")) << "never changed for the user";
+    EXPECT_EQ(pixels->text(), QString::fromUtf8("99999 × 1500"));
+    EXPECT_EQ(dlg.answer().values.pixels.width(), kMaxCanvasSide) << "no answer holds a size no canvas can have";
+    dlg.fields()->sizeUnitCombo()->setCurrentIndex(1);
+    EXPECT_EQ(pixels->text(), QString::fromUtf8("99999 × 1500")) << "in inches too";
+    EXPECT_FALSE(dlg.okButton()->isEnabled());
+    dlg.fields()->sizeUnitCombo()->setCurrentIndex(0);
     type(dlg.fields()->widthEdit(), QStringLiteral("16384"));
-    EXPECT_TRUE(dlg.fields()->limitLabel()->isHidden());
+    EXPECT_TRUE(dlg.okButton()->isEnabled());
+    EXPECT_EQ(dlg.tip()->text(), QString());
+    type(dlg.fields()->widthEdit(), QStringLiteral("16385"));
+    choose(dlg.presetCombo(), 1);
+    EXPECT_TRUE(dlg.okButton()->isEnabled()) << "a preset that fits";
     type(dlg.fields()->heightEdit(), QStringLiteral("abc"));
     EXPECT_GE(dlg.answer().values.pixels.height(), 1);
 }
 
-// The Memory line follows the size as it is typed, warns past the limit in force, and never stops OK or changes the dialog's size.
-TEST(NewCanvasDialogTest, MemoryLineFollowsTheSize) {
+TEST(NewCanvasDialogTest, TooMuchMemoryGreysOk) {
     test::applyTheme();
-    struct MemorySetTo {
-        explicit MemorySetTo(std::int64_t bytes) { stroke_memory::setPolicy({bytes, true}); }
-        ~MemorySetTo() { stroke_memory::setPolicy({}); }
-    } const memory(std::int64_t{1} << 30);
+    constexpr std::int64_t kRoom = std::int64_t{500} << 20;
+    stroke_memory::setPolicy({stroke_memory::heldBytes() + kRoom, true});
     NewCanvasDialog dlg(QStringLiteral("NewCanvas1"), NewCanvasValues{}, defaultCanvasPresets());
     dlg.show();
-    QCoreApplication::processEvents();
-    const QSize size = dlg.size();
-    const auto colour = [&] { return dlg.memoryLabel()->palette().color(QPalette::WindowText); };
-    type(dlg.fields()->widthEdit(), QStringLiteral("4000"));
-    type(dlg.fields()->heightEdit(), QStringLiteral("4000"));
-    EXPECT_EQ(dlg.memoryLabel()->text(), QStringLiteral("About 124 MB for each full layer. Doodlebold may use 1 GB."));
-    EXPECT_EQ(colour(), Theme::color(Theme::Token::TextMuted));
-    QCoreApplication::processEvents();
-    EXPECT_EQ(dlg.size(), size);
-    EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("new_canvas_memory")));
-
+    dlg.activateWindow();
     type(dlg.fields()->widthEdit(), QStringLiteral("16000"));
     type(dlg.fields()->heightEdit(), QStringLiteral("16000"));
-    EXPECT_EQ(dlg.memoryLabel()->text(), QStringLiteral("One full layer takes about 1.9 GB, more than the 1 GB Doodlebold may use. You can "
-                                                        "raise it in Options › Performance."));
-    EXPECT_EQ(colour(), Theme::color(Theme::Token::Warning));
+    EXPECT_FALSE(dlg.okButton()->isEnabled());
+    EXPECT_TRUE(dlg.tip()->text().startsWith(QStringLiteral("This size needs about 3.2 GB of memory."))) << dlg.tip()->text().toStdString();
     QCoreApplication::processEvents();
-    EXPECT_EQ(dlg.size(), size) << "the warning's room was kept: " << dlg.width() << " × " << dlg.height();
-    EXPECT_LE(dlg.memoryLabel()->heightForWidth(dlg.memoryLabel()->width()), dlg.memoryLabel()->height()) << "and holds all of it";
-    EXPECT_TRUE(dlg.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->isEnabled());
-    EXPECT_TRUE(test::saveScreenshot(dlg.grab(), QStringLiteral("new_canvas_memory_past")));
+    EXPECT_TRUE(test::saveScreenshot(test::grabWithTip(dlg, *dlg.tip()), QStringLiteral("new-canvas-too-much-memory")));
+    type(dlg.fields()->widthEdit(), QStringLiteral("99999"));
+    EXPECT_EQ(dlg.tip()->text(), QStringLiteral("Canvases are at most 16384 × 16384 pixels.")) << "the limit's text alone";
+    type(dlg.fields()->widthEdit(), QStringLiteral("1000"));
+    type(dlg.fields()->heightEdit(), QStringLiteral("1000"));
+    EXPECT_TRUE(dlg.okButton()->isEnabled());
+    EXPECT_EQ(dlg.tip()->text(), QString());
+    stroke_memory::setPolicy({});
+}
 
-    choose(dlg.presetCombo(), 1);
-    EXPECT_EQ(dlg.memoryLabel()->text(), QStringLiteral("About 2 MB for each full layer. Doodlebold may use 1 GB.")) << "a preset's too";
-    EXPECT_EQ(colour(), Theme::color(Theme::Token::TextMuted));
-    EXPECT_EQ(PresetEditDialog(CanvasPreset{}).findChild<QLabel*>(QStringLiteral("memoryLabel")), nullptr) << "a preset makes no canvas";
+// A preset can't be made larger than a canvas can be, as before, and says why the same way.
+TEST(PresetDialogs, TooLargeAPresetGreysOk) {
+    CanvasPreset start;
+    start.name = QStringLiteral("Poster");
+    start.width = 210;
+    start.height = 297;
+    start.sizeUnit = SizeUnit::Inches;
+    start.resolution = 300;
+    PresetEditDialog dlg(start);
+    EXPECT_FALSE(dlg.okButton()->isEnabled()) << "63000 pixels wide";
+    EXPECT_EQ(dlg.tip()->text(), QStringLiteral("Canvases are at most 16384 × 16384 pixels."));
+    type(dlg.fields()->resolutionEdit(), QStringLiteral("50"));
+    EXPECT_TRUE(dlg.okButton()->isEnabled());
+    EXPECT_EQ(dlg.tip()->text(), QString());
+    dlg.nameEdit()->clear();
+    EXPECT_FALSE(dlg.okButton()->isEnabled()) << "it still needs a name";
+    EXPECT_EQ(dlg.tip()->text(), QString());
 }
 
 TEST(PresetDialogs, RegisterNeedsAName) {

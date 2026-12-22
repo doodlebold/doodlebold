@@ -50,6 +50,10 @@ QLineEdit* numberEdit(const QString& name, QWidget* parent);
 // The number in such a field; none unless it is above zero.
 std::optional<double> parseNumber(const QString& text);
 
+// A dialog's line of text that follows what is typed. It asks for the width of `longest`, whatever it holds, so the dialog keeps its
+// size; without one, for none, and takes what its column has. A text too long for it ends in "…".
+QLabel* readoutLabel(const QString& name, QWidget* parent, const QString& longest = {});
+
 // The tool button's one size: a compact control square with a medium icon.
 void toolButton(QAbstractButton* button);
 
