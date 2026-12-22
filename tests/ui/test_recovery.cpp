@@ -3,6 +3,7 @@
 #include "core/brush/BrushSettings.h"
 #include "core/document/Document.h"
 #include "core/input/InputSample.h"
+#include "core/io/DoodleFormat.h"
 #include "core/io/FileIo.h"
 #include "core/io/RecoveryStore.h"
 #include "core/options/AppOptions.h"
@@ -207,6 +208,19 @@ TEST_F(RecoveryTest, OneCopyPerChange) {
     recovery()->saveCopies();
     recovery()->waitForWrites();
     EXPECT_EQ(copies().size(), 1u) << "nothing changed since";
+}
+
+// Image Size without resampling changes the resolution alone, which is a change to copy too.
+TEST_F(RecoveryTest, ACopyKeepsTheResolution) {
+    openWindow();
+    Document* doc = newCanvas();
+    ASSERT_TRUE(doc->scaleImage(doc->size(), transform::ScaleFilter::Nearest, 345.0));
+    recovery()->saveCopies();
+    recovery()->waitForWrites();
+    ASSERT_EQ(copies().size(), 1u);
+    const FileResult<LoadedDocument> copy = DoodleFormat::loadRecoveryCopy(copies().front().file);
+    ASSERT_TRUE(copy.ok());
+    EXPECT_EQ(copy.value().content.resolution, 345.0);
 }
 
 // Each copy keeps a small picture of the canvas in its shape, taken as the tab's icon is.

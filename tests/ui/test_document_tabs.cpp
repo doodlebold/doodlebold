@@ -105,6 +105,10 @@ TEST(DocumentTabs, TitleShowsSizeAndResolution) {
     EXPECT_EQ(title(tabs, 0), doc->displayName() + QStringLiteral(" (100%) (40 × 30 px / 350 dpi)"));
     ASSERT_TRUE(doc->rotateCanvas(true).ok());
     EXPECT_EQ(title(tabs, 0), doc->displayName() + QStringLiteral(" (*) (100%) (30 × 40 px / 350 dpi)")) << "rotating it is a change";
+    ASSERT_TRUE(doc->scaleImage(doc->size(), transform::ScaleFilter::Nearest, 300.0).ok());
+    EXPECT_EQ(title(tabs, 0), doc->displayName() + QStringLiteral(" (*) (100%) (30 × 40 px / 300 dpi)")) << "the resolution alone";
+    ASSERT_TRUE(doc->undo());
+    EXPECT_EQ(title(tabs, 0), doc->displayName() + QStringLiteral(" (*) (100%) (30 × 40 px / 350 dpi)"));
 }
 
 TEST(DocumentTabs, WindowsOpenMaximizedThenCascade) {

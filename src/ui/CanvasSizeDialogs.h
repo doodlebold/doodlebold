@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/document/DocumentState.h"
 #include "core/document/EditError.h"
 #include "core/layers/CanvasBackground.h"
 #include "core/transform/Resample.h"
@@ -11,7 +12,9 @@
 #include <array>
 #include <optional>
 
+class QCheckBox;
 class QComboBox;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -35,20 +38,63 @@ CanvasPicture canvasPicture(const QImage& composite, const Backdrop& backdrop);
 EditResult<> askCanvasSize(Document& doc, QWidget* parent);
 EditResult<> askImageSize(Document& doc, QWidget* parent);
 
-// Canvas › Canvas Size…: the new width and height in pixels, and which side or corner of the picture stays put. Nothing is
-// scaled: room added is empty, edges past the new size are cut off.
+// The rows both dialogs share: the new width and height in pixels or percent of the current size with the link between them, and
+// the new size in pixels, whose text the dialog sets.
+class SizeFields : public QObject {
+    Q_OBJECT
+public:
+    SizeFields(const QSize& current, bool linked, QWidget* dialog);
+
+    // Adds the rows to the grid from `row`; the next free row.
+    int build(QGridLayout* grid, int row);
+    // Greyed, the fields keep what they hold.
+    void setEnabled(bool on);
+
+    // Empty while a field holds no size a canvas can have.
+    QSize newSize() const;
+    // A field holds more than a canvas's side may be, which the limit's note then says.
+    bool pastLimit() const;
+
+    QLineEdit* widthEdit() const { return m_width; }
+    QLineEdit* heightEdit() const { return m_height; }
+    QComboBox* unitCombo() const { return m_unit; }
+    QToolButton* linkButton() const { return m_link; }
+    QLabel* newSizeLabel() const { return m_newSize; }
+
+signals:
+    void changed();
+
+private:
+    // A field's value in pixels along the side of `along` pixels: none while the field is empty or zero.
+    std::optional<int> pixels(const QLineEdit* edit, int along) const;
+    void showSize(const QSize& size);
+    void keepProportion(QLineEdit* edited);
+
+    QSize m_current;
+    QWidget* m_dialog;
+    QLineEdit* m_width = nullptr;
+    QLineEdit* m_height = nullptr;
+    QComboBox* m_unit = nullptr;
+    QToolButton* m_link = nullptr;
+    QLabel* m_newSize = nullptr;
+    bool m_percent = false;  // the fields show percent of the current size
+};
+
+// Canvas › Canvas Size…: the new width and height, in pixels or percent, and which side or corner of the picture stays put. Nothing
+// is scaled: room added is empty, edges past the new size are cut off.
 class CanvasSizeDialog : public QDialog {
     Q_OBJECT
 public:
     explicit CanvasSizeDialog(const QSize& current, CanvasPicture picture = {}, QWidget* parent = nullptr);
 
-    // Empty while a field holds no size a canvas can have.
-    QSize newSize() const;
+    QSize newSize() const { return m_fields->newSize(); }
     Qt::Alignment anchor() const;
 
-    QLineEdit* widthEdit() const { return m_width; }
-    QLineEdit* heightEdit() const { return m_height; }
-    QToolButton* linkButton() const { return m_link; }
+    QLineEdit* widthEdit() const { return m_fields->widthEdit(); }
+    QLineEdit* heightEdit() const { return m_fields->heightEdit(); }
+    QComboBox* unitCombo() const { return m_fields->unitCombo(); }
+    QToolButton* linkButton() const { return m_fields->linkButton(); }
+    QLabel* pixelsLabel() const { return m_fields->newSizeLabel(); }
     // The anchor's cells, a row at a time from the top left.
     QToolButton* anchorButton(int cell) const { return m_anchors[static_cast<std::size_t>(cell)]; }
     QPushButton* okButton() const { return m_ok; }
@@ -57,37 +103,41 @@ public:
     QLabel* preview() const { return m_preview; }
 
 private:
-    void keepProportion(QLineEdit* edited);
     void chooseAnchor(int cell);
     void refresh();
 
     QSize m_current;
     CanvasPicture m_picture;
+    SizeFields* m_fields;
     QLabel* m_preview = nullptr;
-    QLineEdit* m_width = nullptr;
-    QLineEdit* m_height = nullptr;
-    QToolButton* m_link = nullptr;
     std::array<QToolButton*, 9> m_anchors{};
     int m_anchor = 4;  // the centre cell
     QPushButton* m_ok = nullptr;
     QLabel* m_limit = nullptr;
 };
 
-// Canvas › Image Size…: every layer's pixels scaled to a new width and height, in pixels or percent, with a choice of resampling.
+// Canvas › Image Size…: every layer's pixels scaled to a new width and height, in pixels or percent, with a choice of resampling,
+// and the resolution the picture prints at. Without resampling only the resolution changes.
 class ImageSizeDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit ImageSizeDialog(const QSize& current, CanvasPicture picture = {}, QWidget* parent = nullptr);
+    explicit ImageSizeDialog(const QSize& current, CanvasPicture picture = {}, double resolution = kDefaultResolution,
+                             QWidget* parent = nullptr);
 
+    // The current size without resampling, whatever the greyed fields hold.
     QSize newSize() const;
+    // Pixels per inch, as typed; no value while the field holds none a file can.
+    std::optional<double> resolution() const { return m_resolution; }
     transform::ScaleFilter filter() const;
 
-    QLineEdit* widthEdit() const { return m_width; }
-    QLineEdit* heightEdit() const { return m_height; }
-    QComboBox* unitCombo() const { return m_unit; }
-    QToolButton* linkButton() const { return m_link; }
+    QLineEdit* widthEdit() const { return m_fields->widthEdit(); }
+    QLineEdit* heightEdit() const { return m_fields->heightEdit(); }
+    QComboBox* unitCombo() const { return m_fields->unitCombo(); }
+    QToolButton* linkButton() const { return m_fields->linkButton(); }
     QComboBox* filterCombo() const { return m_filter; }
-    QLabel* pixelsLabel() const { return m_pixels; }
+    QLineEdit* resolutionEdit() const { return m_resolutionEdit; }
+    QCheckBox* resampleCheck() const { return m_resample; }
+    QLabel* pixelsLabel() const { return m_fields->newSizeLabel(); }
     QPushButton* okButton() const { return m_ok; }
     QLabel* limitLabel() const { return m_limit; }
     // The picture at the new proportions, and a part of it at 100 % as the resampling chosen makes it.
@@ -95,25 +145,22 @@ public:
     QLabel* sample() const { return m_sample; }
 
 private:
-    // A field's value in pixels along the side of `along` pixels: none while the field is empty or zero.
-    std::optional<int> pixels(const QLineEdit* edit, int along) const;
-    void showSize(const QSize& size);
-    void keepProportion(QLineEdit* edited);
+    int addResolutionRows(QGridLayout* grid, int row);
     void refresh();
+    QString newSizeText(const QSize& size) const;
 
     QSize m_current;
     CanvasPicture m_picture;
+    // Kept apart from the field, which shows it rounded: left alone, it stays exactly what it was.
+    std::optional<double> m_resolution;
+    QLineEdit* m_resolutionEdit = nullptr;
+    QCheckBox* m_resample = nullptr;
+    SizeFields* m_fields = nullptr;
     QLabel* m_preview = nullptr;
     QLabel* m_sample = nullptr;
-    QLineEdit* m_width = nullptr;
-    QLineEdit* m_height = nullptr;
-    QComboBox* m_unit = nullptr;
-    QToolButton* m_link = nullptr;
     QComboBox* m_filter = nullptr;
-    QLabel* m_pixels = nullptr;
     QPushButton* m_ok = nullptr;
     QLabel* m_limit = nullptr;
-    bool m_percent = false;  // the fields show percent of the current size
 };
 
 }

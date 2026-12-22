@@ -10,6 +10,7 @@
 #include "core/document/SelectionEdits.h"
 #include "core/document/TransformEdits.h"
 #include "core/document/UndoDisk.h"
+#include "core/io/FileLimits.h"
 #include "core/layers/Compositor.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/timelapse/TimelapseRecorder.h"
@@ -143,8 +144,8 @@ Document::Document(DocumentContent content, QObject* parent)
     : QObject(parent),
       m_state(std::move(content.state)),
       m_projection(m_state.layers.size(), m_state.background),
-      m_display(m_state.layers.size(), m_state.background),
-      m_resolution(content.resolution > 0 ? content.resolution : kDefaultResolution) {
+      m_display(m_state.layers.size(), m_state.background) {
+    m_state.resolution = content.resolution > 0 ? content.resolution : kDefaultResolution;
     if (!m_state.layers.find(m_state.current)) {
         const auto order = m_state.layers.displayOrder();
         m_state.current = order.empty() ? kNoLayer : order.front()->props.id;
@@ -359,7 +360,7 @@ int Document::redoTarget() const {
 }
 
 DocumentContent Document::content() const {
-    return {m_state, m_resolution, m_view, timelapse(), std::nullopt};  // its older video was taken as the document was made
+    return {m_state, m_state.resolution, m_view, timelapse(), std::nullopt};  // its older video was taken as the document was made
 }
 
 QString Document::displayName() const {
@@ -491,6 +492,7 @@ void Document::installState(DocumentState s) {
     const LayerId oldCurrent = m_state.current;
     const bool oldMaskTarget = m_state.maskTarget;
     const bool bgChanged = !(s.background == m_state.background);
+    const bool newResolution = s.resolution != m_state.resolution;
     const auto playhead = [](const Animation& a) { return std::tuple(a.currentFrame(), a.beat, a.currentTrack); };
     const auto oldPlayhead = playhead(m_state.animation);
     s.animation.view = m_state.animation.view;  // the timeline's view is not part of an undo step
@@ -522,6 +524,8 @@ void Document::installState(DocumentState s) {
     }
     rebuildUnderlay();
     readAhead();
+    if (newResolution)
+        emit resolutionChanged();
     emit layersChanged();
     emit animationChanged();
     if (playhead(m_state.animation) != oldPlayhead)
@@ -739,8 +743,14 @@ EditResult<> Document::resizeCanvas(const QSize& size, Qt::Alignment anchor, con
     });
 }
 
-EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filter, const FrameProgress& progress) {
+EditResult<> Document::scaleImage(const QSize& size, transform::ScaleFilter filter, std::optional<double> resolution,
+                                  const FrameProgress& progress) {
+    const double wanted =
+        resolution ? std::clamp(*resolution, file_limits::kLeastResolution, file_limits::kMostResolution) : this->resolution();
     return apply(tr("Image Size"), [&](DocumentState& s) {
+        const bool newResolution = std::exchange(s.resolution, wanted) != wanted;
+        if (newResolution && size == s.layers.size())
+            return EditResult<>{};
         return animation_ops::onEveryFrame(s, [&](DocumentState& t) { return layer_ops::scaleCanvas(t, size, filter); }, progress);
     });
 }

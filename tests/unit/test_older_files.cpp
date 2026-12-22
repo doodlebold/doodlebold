@@ -274,6 +274,32 @@ TEST(OlderFiles, StrayLayerJoinsWaitingFrame) {
     expectWhole(reopened.value().content);
 }
 
+// The versions' own files, as they are and with the resolution another canvas of theirs would have had: they open with it, and it
+// can be changed and saved from there.
+TEST(OlderFiles, TheirOwnResolutionIsKept) {
+    constexpr int kVersionAt = 8;  // after the magic
+    constexpr double kAsWritten = 72.0, kTheirs = 350.5, kOurs = 300.0;
+    for (const QString& path : fixtures(QStringLiteral("*.doodle"))) {
+        SCOPED_TRACE(qPrintable(path));
+        const QByteArray bytes = bytesOf(path);
+        const auto asWritten = parse(bytes);
+        ASSERT_TRUE(asWritten.ok());
+        EXPECT_EQ(Document(asWritten.value().content).resolution(), kAsWritten);
+        const auto back =
+            parse(rewritten(bytes, std::uint8_t(bytes[kVersionAt]), [&](QJsonObject& m) { m[QStringLiteral("resolution")] = kTheirs; }));
+        ASSERT_TRUE(back.ok());
+        Document doc(back.value().content);
+        EXPECT_EQ(doc.resolution(), kTheirs);
+        ASSERT_TRUE(doc.scaleImage(doc.size(), transform::ScaleFilter::Nearest, kOurs).ok());
+        QBuffer again;
+        again.open(QIODevice::WriteOnly);
+        ASSERT_TRUE(DoodleFormat().write(doc.content(), again, {}).ok());
+        const auto reopened = parse(again.data());
+        ASSERT_TRUE(reopened.ok());
+        EXPECT_EQ(reopened.value().content.resolution, kOurs);
+    }
+}
+
 // The hidden track's frame can't be read: refused as damaged, not given the stray layer over a blank.
 TEST(OlderFiles, UnreadableFrameStaysRefused) {
     const Store store(true);

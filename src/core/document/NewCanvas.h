@@ -7,6 +7,7 @@
 #include <QSize>
 #include <QString>
 
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -85,6 +86,14 @@ double fromPixels(int pixels, SizeUnit unit, double ppi);
 // "84.7").
 QString formatLength(double value, SizeUnit unit);
 QString formatResolution(double value);  // one decimal, trailing zero dropped: "72", "137.8"
+
+// The memory a layer takes on a canvas of `size` once it is painted all over: that of every tile, the ones the canvas's edge cuts
+// included.
+std::int64_t fullLayerBytes(const QSize& size);
+// Whether such a layer takes more than Doodlebold may use (stroke_memory::allowedBytes). Never when that is 0, not known.
+bool fullLayerPastMemory(std::int64_t layerBytes, std::int64_t allowedBytes);
+// What the New Canvas dialog says of the two, in whole MB, or in GB with one decimal, of 1024 as in Options › Performance.
+QString fullLayerMemoryText(std::int64_t layerBytes, std::int64_t allowedBytes);
 
 class NewCanvasModel {
 public:

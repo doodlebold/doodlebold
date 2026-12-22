@@ -13,10 +13,6 @@
 
 namespace doodlebold {
 
-// Everything a file stores about a canvas apart from the undo history; a value type whose pixels are shared tiles, so taking it
-// is cheap and a writer can run on it in another thread.
-inline constexpr double kDefaultResolution = 72.0;  // what New Canvas starts from, and files without one mean
-
 // A file from before a video's pictures were frames of their own (0.1.4 and earlier): its video, and which of its pictures each
 // frame of the track that showed it (a drawn track now) had under it, for the program to put in as raster layers at the bottom of
 // those frames, at the video's opacity, once the file is open (AnimationController, through FFmpeg).
@@ -26,9 +22,11 @@ struct OlderVideo {
     std::vector<std::pair<int, int>> pictures;   // frame id, picture index
 };
 
+// Everything a file stores about a canvas apart from the undo history; a value type whose pixels are shared tiles, so taking it
+// is cheap and a writer can run on it in another thread.
 struct DocumentContent {
     DocumentState state;
-    double resolution = kDefaultResolution;  // pixels per inch
+    double resolution = kDefaultResolution;  // pixels per inch; what counts here, a Document puts it in its state
     std::optional<ViewState> view;
     // The timelapse recording, shared with the document that made it; null: none. Only .doodle files keep it.
     std::shared_ptr<const Timelapse> timelapse;

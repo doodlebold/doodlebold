@@ -88,6 +88,8 @@ public:
     QToolButton* configureButton() const { return m_configure; }
     QToolButton* registerButton() const { return m_register; }
     QLineEdit* fileNameEdit() const { return m_fileName; }
+    // What a full layer of the size typed takes, beside what Doodlebold may use. It never stops OK.
+    QLabel* memoryLabel() const { return m_memory; }
 
     // Given, a canvas large enough to take a noticeable while is made by this while the dialog stays up saying so; it calls `done` once
     // the canvas's first picture is on screen, and the dialog then closes as accepted.
@@ -104,6 +106,7 @@ signals:
 
 private:
     void showCreating();
+    void showMemory();
     void fillPresetCombo(int selected);
     void onPresetChosen(int comboIndex);
     CanvasPreset presetFromFields() const;
@@ -118,6 +121,7 @@ private:
     QComboBox* m_presetCombo = nullptr;
     QToolButton* m_configure = nullptr;
     QToolButton* m_register = nullptr;
+    QLabel* m_memory = nullptr;
 };
 
 class PresetEditDialog : public QDialog {
