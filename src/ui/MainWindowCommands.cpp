@@ -158,7 +158,8 @@ void MainWindow::buildMenus() {
     binder.keyAction = [this](const menu::KeyCommand& k) { return actionFor(k.id); };
     menu::build(menuBar(), this, binder);
     watchLayerMenu();
-    m_layers->setRowCommands({command(QStringLiteral("layer.copyMask")), command(QStringLiteral("layer.pasteMask"))});
+    m_layers->setRowCommands({command(QStringLiteral("layer.copyMask")), command(QStringLiteral("layer.pasteMask"))},
+                             {command(QStringLiteral("layer.rasterize"))});
 
     for (QAction* top : menuBar()->actions())
         if (top->objectName() == QLatin1String("View"))

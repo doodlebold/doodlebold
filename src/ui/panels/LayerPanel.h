@@ -53,8 +53,9 @@ public:
     void setFramesSelected(bool several);
     bool framesSelected() const { return m_framesSelected; }
     // The layer list's right-click menu: these commands (Copy and Paste Layer Mask, the menu bar's own), acting on the row
-    // clicked, which is made current first as a left click would.
-    void setRowCommands(const QList<QAction*>& commands);
+    // clicked, which is made current first as a left click would. A text layer's menu lists `textCommands` (Rasterize) too, after a
+    // separator.
+    void setRowCommands(const QList<QAction*>& commands, const QList<QAction*>& textCommands);
 
 signals:
     void editRefused(const QString& message);
@@ -104,6 +105,8 @@ private:
     QToolButton* m_deleteButton = nullptr;
     QList<QToolButton*> m_oneLayerButtons;  // off while several layers are selected
     QMenu* m_rowMenu = nullptr;
+    QList<QAction*> m_rowCommands;  // setRowCommands
+    QList<QAction*> m_textRowCommands;
     std::vector<LayerId> m_selected;
 
     int m_modesKey = -1;

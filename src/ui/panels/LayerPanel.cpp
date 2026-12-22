@@ -1171,15 +1171,22 @@ void LayerPanel::setCurrentDimmed(bool dimmed) {
     m_view->viewport()->update();
 }
 
-void LayerPanel::setRowCommands(const QList<QAction*>& commands) {
-    m_rowMenu->clear();
-    m_rowMenu->addActions(commands);
+void LayerPanel::setRowCommands(const QList<QAction*>& commands, const QList<QAction*>& textCommands) {
+    m_rowCommands = commands;
+    m_textRowCommands = textCommands;
 }
 
 void LayerPanel::showRowMenu(const QPoint& pos) {
     const QModelIndex index = m_view->indexAt(pos);
-    if (!index.isValid() || m_rowMenu->isEmpty())
+    if (!index.isValid() || m_rowCommands.isEmpty())
         return;
+    // Filled for each row: the commands are the menu bar's own, so hiding one here would hide it there.
+    m_rowMenu->clear();
+    m_rowMenu->addActions(m_rowCommands);
+    if (index.data(LayerTreeModel::IsTextRole).toBool()) {
+        m_rowMenu->addSeparator();
+        m_rowMenu->addActions(m_textRowCommands);
+    }
     m_view->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     m_rowMenu->popup(m_view->viewport()->mapToGlobal(pos));
 }
