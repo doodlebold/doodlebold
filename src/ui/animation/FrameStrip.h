@@ -4,6 +4,7 @@
 #include "core/animation/AnimationOps.h"
 
 #include "ui/Theme.h"
+#include "ui/animation/CompositeInk.h"
 #include "ui/animation/CompositeThumbnails.h"
 
 #include <QImage>
@@ -81,8 +82,9 @@ public:
     static constexpr Theme::Px kPencilChip{18};  // component metric: the pencil chip's side
     static constexpr Theme::Px kPencilInset = Theme::kSpace1;
     static constexpr int kThumbDelayMs = 250;
-    // A block's name strip, across the top of its cell, px: the mock's, a caption's line high.
-    static constexpr Theme::Px kBlockStrip{15};  // component metric
+    // A block's name strip, across the top of its cell, px: two more than the mock's, so a bold
+    // name has room for its accents (feedback); the pictures under it have the rest of the cell.
+    static constexpr Theme::Px kBlockStrip{17};  // component metric
 
     using PeaksSource = std::function<const SoundPeaks*(const SoundClip& clip)>;
 
@@ -300,6 +302,8 @@ private:
     void paintCollapsedCell(QPainter& p, const QRect& r, bool current, bool selected);
     void paintPencilChip(QPainter& p, const QRect& r) const;
     void refreshIcons();
+    void fitTitles();
+    static double cellEdge() { return Theme::kBorder / 2.0; }  // how far inside its rectangle a cell's rounded shape is
     const QColor& inkOn(const QColor& composite);
     QPen antPen(const QColor& ink, double width) const;
     void moveAnts();
@@ -382,6 +386,8 @@ private:
     QPixmap m_pencil;         // the pencil chip's icon at the screen's pixel ratio (refreshIcons)
     QPixmap m_compositeWhite;  // a block's icon, before its name, in either ink
     QPixmap m_compositeDark;
+    composite_ink::TitleFit m_titles;  // how the blocks' names are written (fitTitles)
+    qreal m_titlesRatio = 0.0;         // the screen's pixel ratio that is for
     std::map<QRgb, QColor> m_inks;  // what is written on each colour the blocks have had (inkOn)
     CompositeThumbnails m_compositeThumbs{kCellHeight * 2, this};
     // A frame's thumbnail is made on a thread of its own, one at a time; one made for a document no longer shown is let go.

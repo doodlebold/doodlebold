@@ -1775,24 +1775,100 @@ TEST_F(CompositesUiTest, TheIconFollowsTheInk) {
     expectInk(shown.copy(openNow.adjusted(corner, corner, -corner, -corner)), true, "Open now");
 }
 
-// The bold name in a block's strip: every letter whole, also those that go below the line. (An accented capital's accent reaches up
-// to 2 px above it at 50 and 100 %, and is cut there.)
+// The rows of the screen's pixels in which something is drawn on `ground`: the first and the last.
+std::pair<int, int> drawnRows(const QImage& on, const QColor& ground) {
+    std::pair<int, int> rows{on.height(), -1};
+    for (int y = 0; y < on.height(); ++y)
+        for (int x = 0; x < on.width(); ++x)
+            if (on.pixelColor(x, y).rgb() != ground.rgb()) {
+                rows.first = std::min(rows.first, y);
+                rows.second = y;
+            }
+    return rows;
+}
+
+// What a cell's rounded shape, half a border in, cuts off a strip's top: the rows outside it, or half so and dim.
+int rowsCut(qreal ratio) {
+    return int(std::ceil(Theme::kBorder / 2.0 * ratio));
+}
+
+const QString kHighAndLow = QStringLiteral("ÅÉÑ gjpqy (Ç)");
+
+// Every letter of a title is whole in its strip, high accents and low tails too, at each scale of the screen and wherever between its
+// pixels the strip starts; the size is Body Strong's, or the largest under it that fits.
 TEST_F(CompositesUiTest, TitlesFitTheirStrip) {
-    const QFont font = Theme::font(Theme::TextRole::BodyStrong);
-    const QString name = QStringLiteral("Mlbdfhkt (gjpqy) [12]");
-    const int strip = FrameStrip::kBlockStrip;
-    QImage out(QSize(QFontMetrics(font).horizontalAdvance(name) + 1, 3 * strip), QImage::Format_RGB32);
-    out.fill(Qt::black);
-    {
+    const QFont whole = Theme::font(Theme::TextRole::BodyStrong);
+    constexpr double kLower = 0.7;  // of the strip: there Body Strong has to be made smaller
+    for (const double share : {1.0, kLower})
+        for (const qreal ratio : {1.0, 1.25, 1.5, 2.0}) {
+            const double height = FrameStrip::kBlockStrip * share - rowsCut(ratio) / ratio;
+            const composite_ink::TitleFit fit = composite_ink::titleFit(height, ratio);
+            const auto rowsIn = [&](const QFont& font, double top) {
+                const QSizeF size(QFontMetrics(font).horizontalAdvance(kHighAndLow) + 1, 4 * height + 4);
+                QImage out((size * ratio).toSize(), QImage::Format_RGB32);
+                out.setDevicePixelRatio(ratio);
+                out.fill(Qt::black);
+                QPainter p(&out);
+                p.setFont(font);
+                p.setPen(Qt::white);
+                p.drawText(QPointF(0, top + fit.baseline), kHighAndLow);
+                p.end();
+                return drawnRows(out, Qt::black);
+            };
+            const int start = FrameStrip::kBlockStrip;
+            for (int top = start; top < start + 4; ++top) {
+                const auto [first, last] = rowsIn(fit.font, top);
+                EXPECT_GE(first, qRound(top * ratio)) << ratio << " from " << top;
+                EXPECT_LT(last, qRound((top + height) * ratio)) << ratio << " from " << top;
+            }
+            EXPECT_EQ(fit.font.weight(), whole.weight());
+            EXPECT_LE(fit.font.pointSizeF(), whole.pointSizeF());
+            if (share < 1.0)
+                EXPECT_LT(fit.font.pointSizeF(), whole.pointSizeF());
+            if (fit.font.pointSizeF() < whole.pointSizeF()) {
+                QFont larger = fit.font;
+                larger.setPointSizeF(fit.font.pointSizeF() + 0.25);
+                const auto [first, last] = rowsIn(larger, start);
+                EXPECT_GT(last - first + 1, int(height * ratio)) << ratio << ": a larger one would fit";
+            }
+        }
+}
+
+// So it is on the blocks themselves: all the rows of the letters, none cut, and the same for two side by side.
+TEST_F(CompositesUiTest, ABlocksTitleIsWhole) {
+    const int id = composite(6, kHighAndLow);
+    more(id, {QStringLiteral("Mm")});
+    ASSERT_TRUE(doc->placeComposite(called("Mm"), 0, 1));
+    ASSERT_TRUE(doc->newFrame());  // the current frame, whose outline is then on neither block
+    settle();
+    const qreal ratio = strip()->devicePixelRatioF();
+    const composite_ink::TitleFit fit = composite_ink::titleFit(FrameStrip::kBlockStrip - rowsCut(ratio) / ratio, ratio);
+    const auto shown = [&](int frame) {
+        const QRect cell = strip()->cellRect(0, frame);
+        const int left = test::px(5) + Theme::kIconSm + Theme::kSpace1;
+        const QImage all = strip()->grab(cell).toImage();  // whole, or its rounded edge isn't drawn as it is on the screen
+        const int from = rowsCut(ratio), at = int(left * ratio);
+        return drawnRows(all.copy(at, from, all.width() - 2 * at, int(FrameStrip::kBlockStrip * ratio) - from),
+                         track_labels::colour(doc->animation().composites[std::size_t(frame)]->label));
+    };
+    const auto expected = [&](const QString& name) {
+        const int above = FrameStrip::kBlockStrip;
+        QImage out(QSize(QFontMetrics(fit.font).horizontalAdvance(name) + 1, 3 * above) * ratio, QImage::Format_RGB32);
+        out.setDevicePixelRatio(ratio);
+        out.fill(Qt::black);
         QPainter p(&out);
-        p.setFont(font);
+        p.setFont(fit.font);
         p.setPen(Qt::white);
-        p.drawText(QRect(0, strip, out.width(), strip), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine | Qt::TextDontClip, name);
-    }
-    constexpr int kSeen = 40;  // of 255: fainter than this is an edge smoothed into the next row
-    for (int y = 0; y < out.height(); ++y)
-        for (int x = 0; x < out.width() && (y < strip || y >= 2 * strip); ++x)
-            ASSERT_LE(qGray(out.pixel(x, y)), kSeen) << "row " << y - strip << " of " << strip;
+        p.drawText(QPointF(0, above + fit.baseline), name);
+        p.end();
+        const auto [first, last] = drawnRows(out, Qt::black);
+        return last - first;
+    };
+    const auto accents = shown(0), plain = shown(1);
+    EXPECT_EQ(accents.second - accents.first, expected(kHighAndLow));
+    EXPECT_EQ(plain.second - plain.first, expected(QStringLiteral("Mm")));
+    EXPECT_GT(plain.first, accents.first) << "an M is lower than an Å";
+    EXPECT_LT(plain.second, accents.second) << "and ends on the line";
 }
 
 // "Untitled-1 (*) › Walk (40.7%) (…)", the name in its colour; the title is as before once it is closed.
