@@ -3236,8 +3236,6 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
                                                              "track to see it.")
                      .arg(t.name);
     }
-    if (!description.strayTracks.isEmpty())
-        animation_ops::chooseLayerLeft(content.state);
     animation_ops::normalize(content.state);  // a version 20 file's layers join its only track
     if (const AnimationTrack* t = animation.track(); t && t->onBlock())
         (void)animation_ops::goToCell(content.state, animation.currentTrack, t->current);  // one of the layers it shows is current

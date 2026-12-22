@@ -378,7 +378,6 @@ TEST_F(RecoveryTest, RestoreOpensUnsaved) {
     EXPECT_EQ(copies()[0].manifest.originalPath, QStringLiteral("C:/Art/Portrait.doodle"));
 }
 
-// Each row shows its newest copy's picture at its left, as it is; a copy from before pictures were kept leaves the frame empty.
 // A copy an earlier version made with a hidden track's layer on the canvas (test_older_files.cpp): the layer is put in its track,
 // which the window says.
 TEST_F(RecoveryTest, RestoreTellsOfHiddenLayer) {
@@ -396,6 +395,7 @@ TEST_F(RecoveryTest, RestoreTellsOfHiddenLayer) {
     EXPECT_EQ(std::ranges::count_if(toasts, [](const Toast* t) { return t->text().contains(QStringLiteral("“Track 2” was hidden")); }), 1);
 }
 
+// Each row shows its newest copy's picture at its left, as it is; a copy from before pictures were kept leaves the frame empty.
 TEST_F(RecoveryTest, RowsShowTheirPictures) {
     QImage painted(640, 400, QImage::Format_RGBA8888_Premultiplied);
     {

@@ -822,6 +822,34 @@ TEST(AnimationFile, SavesPastEveryTracksEnd) {
     EXPECT_EQ(back.currentLayerId(), top);
 }
 
+// The chosen track hidden or ended, so that another track's layer is the current one: it is the one in use there, not the top one,
+// which nothing had noted: the file then read back with another layer in use than was written, and every save was refused.
+TEST(AnimationFile, SavesWithLowerLayerInUse) {
+    constexpr int kPastTrack2 = 2, kPastEveryEnd = 9;
+    for (const bool hidden : {false, true})
+        for (const int beat : {kPastTrack2, kPastEveryEnd}) {
+            SCOPED_TRACE(::testing::Message() << (hidden ? "hidden" : "ended") << " at beat " << beat);
+            Document doc(QSize(32, 32), Qt::white);
+            const LayerId low = doc.currentLayerId();
+            ASSERT_TRUE(doc.addLayer());
+            doc.setCurrentLayer(low);
+            ASSERT_TRUE(doc.addTrack());
+            ASSERT_TRUE(doc.goToCell(0, 0));
+            ASSERT_TRUE(doc.setFrameHold(0, 4));
+            ASSERT_TRUE(doc.setTrackHidden(1, hidden) || !hidden);
+            ASSERT_TRUE(doc.goToCell(1, 0));
+            ASSERT_TRUE(doc.goToBeat(beat));
+            EXPECT_EQ(doc.currentLayerId(), beat == kPastTrack2 ? low : kNoLayer);
+            doodlebold::testing::expectSavesSafely(doc.content());
+            auto loaded = parse(saved(doc.content()));
+            ASSERT_TRUE(loaded) << loaded.error().detail.toStdString();
+            Document back(loaded.value().content);
+            EXPECT_EQ(back.currentLayerId(), doc.currentLayerId());
+            ASSERT_TRUE(back.goToCell(0, 0));
+            EXPECT_EQ(back.currentLayerId(), low);
+        }
+}
+
 // Clear Track leaves the frame's layers and folders, blank. Out of the stack, a folder given a picture of its own there read back
 // unlike the one written, and every save was refused.
 TEST(AnimationFile, ClearedFolderSaves) {

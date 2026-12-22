@@ -437,18 +437,6 @@ bool putAwayStrayLayers(DocumentState& s, AnimationTrack& t) {
     return true;
 }
 
-void chooseLayerLeft(DocumentState& s) {
-    if (s.layers.find(s.current))
-        return;
-    Animation& a = s.animation;
-    resolveHoldAlways(a.tracks);  // whether a track shows depends on it, and a file's holds are cut (normalize does it too)
-    const auto inUse = [&](const AnimationTrack& t) { return !t.hidden && t.showsAt(a.beat) ? rememberedLayer(s, t) : kNoLayer; };
-    s.current = inUse(currentTrack(s));
-    for (auto t = a.tracks.rbegin(); t != a.tracks.rend() && s.current == kNoLayer; ++t)
-        s.current = inUse(*t);
-    keepMaskTarget(s);
-}
-
 void followLayer(DocumentState& s, LayerId id) {
     for (const LayerNode& n : s.layers.root().children)
         if (contains(n, id))
