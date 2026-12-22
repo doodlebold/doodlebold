@@ -1,5 +1,6 @@
 #include "core/document/NewCanvas.h"
 #include "core/io/DocumentFormat.h"
+#include "core/raster/TiledImage.h"
 
 #include <gtest/gtest.h>
 
@@ -129,6 +130,32 @@ TEST(NewCanvas, PixelSizeStaysOpenable) {
     EXPECT_TRUE(m.limited());
     m.setHeight(800);
     EXPECT_FALSE(m.limited());
+}
+
+TEST(NewCanvas, FullLayerCountsEveryTile) {
+    TiledImage painted(QSize(300, 200));
+    painted.fill(Qt::red);
+    EXPECT_EQ(fullLayerBytes(painted.size()), std::int64_t(painted.tileCount() * sizeof(Tile)));
+    EXPECT_EQ(fullLayerBytes(QSize(Tile::kSize, Tile::kSize)), std::int64_t(sizeof(Tile)));
+    EXPECT_EQ(fullLayerBytes(QSize(Tile::kSize + 1, Tile::kSize)), std::int64_t(2 * sizeof(Tile))) << "a tile the edge cuts is whole";
+}
+
+TEST(NewCanvas, MemoryTextGivesBothAmounts) {
+    constexpr std::int64_t kGB = std::int64_t{1} << 30;
+    EXPECT_EQ(fullLayerMemoryText(fullLayerBytes(QSize(4000, 4000)), 4 * kGB),
+              QStringLiteral("About 124 MB for each full layer. Doodlebold may use 4 GB."));
+    EXPECT_EQ(fullLayerMemoryText(std::int64_t(5.2 * kGB), 4 * kGB),
+              QStringLiteral("One full layer takes about 5.2 GB, more than the 4 GB Doodlebold may use. You can raise it in Options › "
+                             "Performance."));
+    EXPECT_EQ(fullLayerMemoryText(kGB, 3 * kGB / 2), QStringLiteral("About 1 GB for each full layer. Doodlebold may use 1.5 GB."));
+    EXPECT_EQ(fullLayerMemoryText(kGB, 0), QStringLiteral("About 1 GB for each full layer.")) << "a machine that can't say its memory";
+}
+
+TEST(NewCanvas, MemoryWarnsOnlyPastTheLimit) {
+    const std::int64_t layer = fullLayerBytes(QSize(4000, 4000));
+    EXPECT_FALSE(fullLayerPastMemory(layer, layer));
+    EXPECT_TRUE(fullLayerPastMemory(layer, layer - 1));
+    EXPECT_FALSE(fullLayerPastMemory(layer, 0)) << "not known, so nothing is past it";
 }
 
 TEST(NewCanvas, OverLimitResolutionSaysSo) {
