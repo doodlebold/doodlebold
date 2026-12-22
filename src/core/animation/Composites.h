@@ -100,7 +100,7 @@ DocumentState withoutCopies(DocumentState s);
 
 // ---- The operations ----
 
-// Create Composite from Selected: the frames of `cells` become a composite, a block of it in their place. Returns the composite's
+// To Composite: the frames of `cells` become a composite, a block of it in their place. Returns the composite's
 // id. On several tracks they become one composite and one block, on the lowest shown of the tracks. Inside, each track keeps when
 // its frames start after the earliest (an empty frame in front), gaps between selected frames close up, and its name, opacity and
 // whether it is hidden. On the block's track later frames follow the block; on the others an empty frame fills the frames' place

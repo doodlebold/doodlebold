@@ -74,7 +74,7 @@ public:
     // The Composites button, and whether the popup it opens is showing.
     QToolButton* compositesButton() const { return m_composites; }
     void setCompositesShown(bool shown);
-    // Whether Create Composite from Selected can: on ordinary frames, in the timeline.
+    // Whether To Composite can: on ordinary frames, in the timeline.
     bool canMakeComposite() const;
     void askCompositeName(int id);  // Rename …
     // Custom …'s question; tests answer it without a dialog.

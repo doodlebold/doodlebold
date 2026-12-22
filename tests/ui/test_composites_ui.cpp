@@ -523,7 +523,7 @@ TEST_F(CompositesUiTest, MakeCompositeOpensThePopup) {
 
 // The frames chosen, from their own menu; a block among them, or an open composite, greys it.
 TEST_F(CompositesUiTest, TheFrameMenuMakesOne) {
-    const QString create = QStringLiteral("Create Composite from Selected");
+    const QString create = QStringLiteral("To Composite");
     const auto offered = [&](QMenu* menu) {
         return std::ranges::any_of(menu->actions(), [&](const QAction* a) { return a->text() == create && a->isEnabled(); });
     };
@@ -548,6 +548,38 @@ TEST_F(CompositesUiTest, TheFrameMenuMakesOne) {
     ASSERT_TRUE(doc->openComposite(block(0, 1).composite, 0));
     settle();
     withMenu("frameMenu", [&] { rightClick(strip(), strip()->cellRect(0, 0).center()); }, greyed);
+}
+
+// One frame, several, and several across tracks, from the frames' own menu and from the bar's.
+TEST_F(CompositesUiTest, ToCompositeTakesAnyFrames) {
+    frames(3);
+    ASSERT_TRUE(doc->addTrack());
+    ASSERT_TRUE(doc->newFrame());
+    settle();
+    using Cells = std::vector<FrameStrip::Cell>;
+    const std::vector<Cells> choices{{{0, 1}}, {{0, 0}, {0, 1}}, {{0, 0}, {0, 1}, {1, 0}}};
+    for (const bool own : {true, false})
+        for (const Cells& cells : choices) {
+            click(strip(), strip()->cellRect(cells.front().track, cells.front().frame).center());
+            for (std::size_t i = 1; i < cells.size(); ++i)
+                click(strip(), strip()->cellRect(cells[i].track, cells[i].frame).center(), Qt::ControlModifier);
+            settle();
+            ASSERT_EQ(strip()->selectedCells().size(), cells.size());
+            if (own) {
+                const QPoint on = strip()->cellRect(cells.front().track, cells.front().frame).center();
+                withMenu("frameMenu", [&] { rightClick(strip(), on); }, [&](QMenu* menu) { pick(menu, QStringLiteral("To Composite")); });
+            } else {
+                panel()->action(QStringLiteral("timelineMakeComposite"))->trigger();
+                settle();
+            }
+            ASSERT_EQ(doc->animation().composites.size(), 1U) << cells.size();
+            const Composite& made = *doc->animation().composites.front();
+            EXPECT_EQ(made.tracks.size(), cells.back().track + 1U);
+            EXPECT_EQ(block(0, cells.front().frame).composite, made.id) << "in the frames' place";
+            EXPECT_EQ(doc->undoStack()->undoText(), QStringLiteral("To Composite"));
+            ASSERT_TRUE(doc->undo());
+            settle();
+        }
 }
 
 TEST_F(CompositesUiTest, ABlockHasItsOwnMenu) {

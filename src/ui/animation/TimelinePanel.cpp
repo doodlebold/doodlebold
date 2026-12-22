@@ -676,7 +676,7 @@ QWidget* TimelinePanel::makeFrameMenu() {
     m_holdAlways = addHoldAlways(menu);
     m_holdAlways->setObjectName(QStringLiteral("timelineHoldAlways"));
     menu->addSeparator();
-    m_makeComposite = makeAction(menu, tr("Create Composite from Selected"), "timelineMakeComposite");
+    m_makeComposite = makeAction(menu, tr("To Composite"), "timelineMakeComposite");
     menu->addSeparator();
     m_delete = makeAction(menu, tr("Delete"), "timelineDelete");
     connect(newFrame, &QAction::triggered, this, &TimelinePanel::newFrameRequested);
