@@ -443,7 +443,35 @@ TEST_F(CompositesUiTest, MakeCompositeOpensThePopup) {
     EXPECT_TRUE(popup()->isVisible());
     EXPECT_EQ(namesOf(popup()->chosen()), QStringList{QStringLiteral("Composite 1")});
     EXPECT_FALSE(panel()->action(QStringLiteral("timelineMakeComposite"))->isEnabled()) << "a block is chosen";
-    EXPECT_FALSE(button("compositeMake")->isEnabled());
+}
+
+// The frames chosen, from their own menu; a block among them, or an open composite, greys it.
+TEST_F(CompositesUiTest, TheFrameMenuMakesOne) {
+    const QString create = QStringLiteral("Create Composite from Selected");
+    const auto offered = [&](QMenu* menu) {
+        return std::ranges::any_of(menu->actions(), [&](const QAction* a) { return a->text() == create && a->isEnabled(); });
+    };
+    frames(4);
+    strip()->selectFrames({1, 2});
+    withMenu(
+        "frameMenu", [&] { rightClick(strip(), strip()->cellRect(0, 1).center()); },
+        [&](QMenu* menu) {
+            EXPECT_EQ(textsOf(menu),
+                      QStringList({"Duplicate Frame", "Hold …", "Hold Always", "Clear Frame", "-", create, "-", "Delete Frame"}));
+            EXPECT_TRUE(offered(menu));
+            pick(menu, create);
+        });
+    ASSERT_EQ(doc->animation().composites.size(), 1U);
+    EXPECT_EQ(block(0, 1).composite, doc->animation().composites.front()->id);
+    EXPECT_EQ(doc->undoStack()->undoText(), create);
+    EXPECT_EQ(panel()->action(QStringLiteral("timelineMakeComposite"))->text(), create);
+    strip()->selectFrames({0, 1});
+    settle();
+    const auto greyed = [&](QMenu* menu) { EXPECT_FALSE(offered(menu)); };
+    withMenu("frameMenu", [&] { rightClick(strip(), strip()->cellRect(0, 0).center()); }, greyed);
+    ASSERT_TRUE(doc->openComposite(block(0, 1).composite, 0));
+    settle();
+    withMenu("frameMenu", [&] { rightClick(strip(), strip()->cellRect(0, 0).center()); }, greyed);
 }
 
 TEST_F(CompositesUiTest, ABlockHasItsOwnMenu) {

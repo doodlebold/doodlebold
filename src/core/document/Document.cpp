@@ -1648,7 +1648,7 @@ EditResult<> Document::closeComposite() {
 }
 
 EditResult<int> Document::makeComposite(const std::vector<animation_ops::FrameCell>& cells, const QString& name) {
-    return apply(tr("Make Composite"), [&](DocumentState& s) { return animation_ops::makeComposite(s, cells, name); });
+    return apply(tr("Create Composite from Selected"), [&](DocumentState& s) { return animation_ops::makeComposite(s, cells, name); });
 }
 
 EditResult<int> Document::placeComposite(int id, int track, int at) {

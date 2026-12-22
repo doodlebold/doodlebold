@@ -99,12 +99,12 @@ DocumentState withoutCopies(DocumentState s);
 
 // ---- The operations ----
 
-// Make Composite: the frames of `cells` become a composite, a block of it in their place. Returns the composite's id. On several
-// tracks they become one composite and one block, on the lowest shown of the tracks. Inside, each track keeps when its frames start
-// after the earliest (an empty frame in front), gaps between selected frames close up, and its name, opacity and whether it is
-// hidden. On the block's track later frames follow the block; on the others an empty frame fills the frames' place where any follow.
-// A track left empty goes. Frames all held always keep the length shown. TrackLocked if any of the tracks is; NestedComposite with
-// a block selected or a composite open.
+// Create Composite from Selected: the frames of `cells` become a composite, a block of it in their place. Returns the composite's
+// id. On several tracks they become one composite and one block, on the lowest shown of the tracks. Inside, each track keeps when
+// its frames start after the earliest (an empty frame in front), gaps between selected frames close up, and its name, opacity and
+// whether it is hidden. On the block's track later frames follow the block; on the others an empty frame fills the frames' place
+// where any follow. A track left empty goes. Frames all held always keep the length shown. TrackLocked if any of the tracks is;
+// NestedComposite with a block selected or a composite open.
 EditResult<int> makeComposite(DocumentState& s, std::vector<FrameCell> cells, const QString& name = {});
 // A block that plays the composite once, at index `at` among the frames of the drawn track `track`; -1: on a new track at the
 // bottom. The playhead goes to it. Returns the track's index.

@@ -60,7 +60,7 @@ public:
     void duplicateFrames(bool selection = true);
     void repeatFrames();  // Repeat …: the selected frames of every track, copied as many times as asked for, one undo step
     void deleteFrames(bool selection = true);
-    // Composites (CompositeCommands.cpp): Make Composite on the selected frames, and what the block's menu, the timeline's top bar
+    // Composites (CompositeCommands.cpp): one of the selected frames, and what the block's menu, the timeline's top bar
     // and the Composites popup ask for.
     void makeComposite();
     void openComposite(int id, int beat = 0);

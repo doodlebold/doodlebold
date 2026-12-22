@@ -375,7 +375,7 @@ DocumentState withoutCopies(DocumentState s) {
     return s;
 }
 
-// ---- Make Composite ----
+// ---- Create Composite from Selected ----
 
 namespace {
 

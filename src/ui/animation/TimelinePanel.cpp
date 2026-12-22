@@ -684,7 +684,7 @@ QWidget* TimelinePanel::makeFrameMenu() {
     m_holdAlways = addHoldAlways(menu);
     m_holdAlways->setObjectName(QStringLiteral("timelineHoldAlways"));
     menu->addSeparator();
-    m_makeComposite = makeAction(menu, tr("Make Composite"), "timelineMakeComposite");
+    m_makeComposite = makeAction(menu, tr("Create Composite from Selected"), "timelineMakeComposite");
     menu->addSeparator();
     m_delete = makeAction(menu, tr("Delete"), "timelineDelete");
     connect(newFrame, &QAction::triggered, this, &TimelinePanel::newFrameRequested);
@@ -1444,6 +1444,9 @@ void TimelinePanel::showFrameMenu(int frame, const QPoint& globalPos) {
     always->setChecked(m_holdAlways->isChecked());
     QAction* clear = menu.addAction(tr("Clear Frame"));
     menu.addSeparator();
+    QAction* make = menu.addAction(m_makeComposite->text());
+    make->setEnabled(m_makeComposite->isEnabled());
+    menu.addSeparator();
     QAction* remove = menu.addAction(tr("Delete Frame"));
     remove->setEnabled(m_delete->isEnabled());
     QAction* chosen = menu.exec(globalPos);
@@ -1453,6 +1456,8 @@ void TimelinePanel::showFrameMenu(int frame, const QPoint& globalPos) {
         askHold();
     else if (chosen == clear)
         emit clearFramesRequested();
+    else if (chosen == make)
+        emit makeCompositeRequested();
     else if (chosen == remove)
         emit deleteRequested();
 }
