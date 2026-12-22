@@ -27,6 +27,8 @@ add_library(doodlebold_core STATIC
   core/color/ColorAssetsStore.cpp core/color/ColorAssetsStore.h
   core/animation/Animation.cpp core/animation/Animation.h
   core/animation/AnimationOps.cpp core/animation/AnimationOps.h
+  core/animation/Composites.cpp core/animation/Composites.h
+  core/animation/StackFrames.cpp core/animation/StackFrames.h
   core/animation/FrameLayers.cpp core/animation/FrameLayers.h
   core/animation/FrameReadAhead.cpp core/animation/FrameReadAhead.h
   core/animation/FrameStore.cpp core/animation/FrameStore.h

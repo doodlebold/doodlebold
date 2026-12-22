@@ -40,6 +40,13 @@ enum class EditError {
     CanvasSizeOutOfRange, // Canvas Size or Image Size asked for a side under 1 or past kMaxCanvasSide
     FilterFailed,     // a plugin's filter failed on part of the layer: nothing of it is kept
     Cancelled,        // an edit on every frame of an animation was stopped (its progress's Cancel): the canvas is as it was
+    InComposite,      // drawing or changing layers on a frame a composite shows: they are changed inside it
+    NestedComposite,  // a block going inside a composite (animation_ops::blockMayGo)
+    NoSuchComposite,  // a composite the canvas doesn't have
+    CompositeInUse,   // deleting only composites that blocks play
+    CompositeOpen,    // adding sound or video, or Keep Only This Frame, while a composite is open
+    MoreThanAFileHolds,   // composites, their length or the frames past what a file holds (file_limits)
+    MoreLayersThanAFile,  // layers and folders past file_limits::kMaxLayers, by an edit of composites
     TooManyLayers,    // Add Video or Repeat would make more layers and folders than a file holds (file_limits::kMaxLayers)
 };
 

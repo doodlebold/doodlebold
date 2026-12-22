@@ -92,6 +92,8 @@ add_executable(doodlebold_unit_tests
   unit/test_update_check.cpp
   unit/test_effects.cpp
   unit/test_recovery_store.cpp
+  unit/test_composites.cpp
+  unit/test_composite_files.cpp
   unit/IoTestSupport.h
   unit/FfmpegTestSupport.h
   unit/GifTestSupport.h

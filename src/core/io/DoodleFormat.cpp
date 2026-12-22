@@ -1,6 +1,7 @@
 #include "core/io/DoodleFormat.h"
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/Composites.h"
 #include "core/animation/FrameStore.h"
 #include "core/animation/FrameTileCodec.h"
 #include "core/io/ModelledTileCodec.h"
@@ -57,6 +58,7 @@ constexpr std::size_t kMaxManifest = 64u << 20;
 constexpr std::uint64_t kMaxChunk = 3u << 30;  // a layer of the largest canvas, uncompressed, is 2 GiB
 constexpr int kMaxDepth = LayerStack::kMaxFolderLevels;
 constexpr int kMaxLayers = file_limits::kMaxLayers;
+constexpr int kMaxFrames = file_limits::kMaxFrames;
 constexpr int kLargestEverCanvasSide = 20000;
 
 constexpr char kManifestChunk[] = "MNFT";
@@ -381,9 +383,8 @@ int nodesIn(const std::vector<LayerNode>& nodes) {
 // The layers and folders the reader counts against kMaxLayers (TreeBuilder): the canvas's and every frame's.
 int layersIn(const DocumentContent& content) {
     int count = nodesIn(content.state.layers.root().children);
-    for (const AnimationTrack& track : content.state.animation.tracks)
-        for (const AnimationFrame& frame : track.frames)
-            count += frame.layers ? frame.layers->nodeCount() : 0;
+    for (const animation_ops::FramePlace& place : animation_ops::everyFrame(content.state.animation))
+        count += place.frame().layers ? place.frame().layers->nodeCount() : 0;
     return count;
 }
 
@@ -605,7 +606,24 @@ bool hasAnimation(const Animation& a) {
     return !a.tracks.empty() || !a.sounds.empty();
 }
 
+bool hasComposites(const Animation& a) {
+    return !a.composites.empty();
+}
+
+// A block (kCompositesVersion). Its beats have a key of their own, not cut to a frame's hold: they go past it.
+QJsonObject blockToJson(const AnimationFrame& f) {
+    QJsonObject fo;
+    fo[QLatin1String("id")] = f.id;
+    fo[QLatin1String("composite")] = f.composite;
+    fo[QLatin1String("beats")] = std::min(f.hold, AnimationFrame::kMaxBlockBeats);  // past it only held always: worked out on opening
+    if (f.holdAlways)
+        fo[QLatin1String("holdAlways")] = true;
+    return fo;
+}
+
 QJsonObject frameToJson(const AnimationFrame& f) {
+    if (f.isBlock())
+        return blockToJson(f);
     QJsonObject fo;
     fo[QLatin1String("id")] = f.id;
     // A Hold Always frame's hold is worked out again as the file opens; the written one stays in the range every reader takes.
@@ -656,6 +674,18 @@ QJsonObject trackToJson(const AnimationTrack& t) {
     return to;
 }
 
+QJsonObject compositeToJson(const Composite& c) {
+    QJsonObject co;
+    co[QLatin1String("id")] = c.id;
+    co[QLatin1String("name")] = c.name;
+    co[QLatin1String("label")] = c.label;
+    QJsonArray tracks;
+    for (const AnimationTrack& t : c.tracks)
+        tracks.append(trackToJson(t));
+    co[QLatin1String("tracks")] = tracks;
+    return co;
+}
+
 QJsonObject animationToJson(const Animation& a) {
     QJsonObject o;
     QJsonArray tracks;
@@ -698,6 +728,13 @@ QJsonObject animationToJson(const Animation& a) {
         sounds.append(so);
     }
     o[QLatin1String("sounds")] = sounds;
+    if (hasComposites(a)) {
+        QJsonArray composites;
+        for (const CompositeHandle& c : a.composites)
+            composites.append(compositeToJson(*c));
+        o[QLatin1String("composites")] = composites;
+        o[QLatin1String("nextCompositeId")] = a.nextCompositeId;
+    }
     return o;
 }
 
@@ -903,8 +940,6 @@ struct TreeBuilder {
     }
 };
 
-constexpr int kMaxFrames = 100000;
-
 // What a file from before a video's pictures were frames of their own (0.1.4 and earlier) says of its video track, gathered as
 // the manifest is read into the note the program puts the pictures in from (OlderVideo).
 struct OlderParts {
@@ -913,8 +948,27 @@ struct OlderParts {
     std::vector<std::pair<int, int>> pictures;  // frame id, the video's picture it showed
 };
 
-bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationFrame& f,
-                OlderParts* older) {
+// A block, which plays one of `composites` (their ids). Null where no block may be: in a file from before composites, and
+// Nested composites: inside one, so no composite can come to play itself. A version that allows it must look for such loops here.
+void parseBlock(const QJsonObject& fo, ManifestReader& m, const QSet<int>* composites, AnimationFrame& f) {
+    f.composite = static_cast<int>(m.integer(fo, "composite", 1, 0x7FFFFFFF));
+    f.hold = static_cast<int>(m.integer(fo, "beats", 1, AnimationFrame::kMaxBlockBeats));
+    if (!composites || !composites->contains(f.composite) || fo.contains(QLatin1String("layers")))
+        m.fail(QStringLiteral("(composite block)"));
+}
+
+bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationFrame& f, OlderParts* older,
+                const QSet<int>* composites) {
+    if (fo.contains(QLatin1String("composite"))) {
+        f.id = static_cast<int>(m.integer(fo, "id", 1, kMaxFrames * 100));
+        parseBlock(fo, m, composites, f);
+        if (fo.contains(QLatin1String("holdAlways")))
+            f.holdAlways = m.boolean(fo, "holdAlways");
+        if (frameIds.contains(f.id) || frameIds.size() >= kMaxFrames)
+            m.fail(QStringLiteral("(animation frames)"));
+        frameIds.insert(f.id);
+        return m.ok;
+    }
     f.id = static_cast<int>(m.integer(fo, "id", 1, kMaxFrames * 100));
     f.hold = static_cast<int>(m.integer(fo, "hold", 1, AnimationFrame::kMaxHold));
     f.current = LayerId(static_cast<std::uint32_t>(m.integer(fo, "currentLayer", 0, 0xFFFFFFFFLL)));
@@ -933,14 +987,14 @@ bool parseFrame(const QJsonObject& fo, TreeBuilder& builder, ManifestReader& m, 
 }
 
 bool parseFrames(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationTrack& t,
-                 OlderParts* older = nullptr) {
+                 OlderParts* older = nullptr, const QSet<int>* composites = nullptr) {
     if (!value.isArray() || value.toArray().isEmpty()) {
         m.fail(QStringLiteral("(animation frames)"));
         return false;
     }
     for (const auto& fv : value.toArray()) {
         AnimationFrame f;
-        if (!parseFrame(fv.toObject(), builder, m, frameIds, f, older))
+        if (!parseFrame(fv.toObject(), builder, m, frameIds, f, older, composites))
             return false;
         t.frames.push_back(std::move(f));
     }
@@ -953,6 +1007,8 @@ bool trackIsWhole(const AnimationTrack& t) {
         return t.layers.empty() && t.frames.empty();
     if (t.hidden)
         return t.current == -1 && t.layers.empty();
+    if (t.onBlock())
+        return t.layers.empty();  // the copies it shows aren't in files
     return t.current >= 0 && t.current < t.frameCount() && !t.frames[static_cast<std::size_t>(t.current)].layers;
 }
 
@@ -980,15 +1036,85 @@ void parseShared(const QJsonObject& to, const Animation& a, TreeBuilder& builder
         t.layers.insert(t.layers.begin(), ids.begin(), ids.end());
 }
 
-void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds,
-                 std::vector<std::vector<LayerNode>>& held, OlderParts& older) {
-    a.nextTrackId = static_cast<int>(m.integer(o, "nextTrackId", 1, 0x7FFFFFFF));
-    QSet<int> trackIds;
+// What a track is, but for its kind, frames and what it has in the stack.
+void parseTrackSettings(const QJsonObject& to, ManifestReader& m, AnimationTrack& t) {
+    t.id = static_cast<int>(m.integer(to, "id", 1, 0x7FFFFFFF));
+    t.name = to.value(QLatin1String("name")).toString();
+    t.hidden = m.boolean(to, "hidden");
+    if (to.contains(QLatin1String("locked")))
+        t.locked = m.boolean(to, "locked");
+    if (to.contains(QLatin1String("volume")))  // files from before the tracks' volume: as loud as their files
+        t.volume = static_cast<int>(m.integer(to, "volume", 0, AnimationTrack::kFullVolume));
+    if (to.contains(QLatin1String("opacity")))  // written only below full opacity
+        t.opacity = static_cast<int>(m.integer(to, "opacity", 0, AnimationTrack::kFullOpacity));
+    if (to.contains(QLatin1String("label")))  // files from before label colours: none
+        t.label = static_cast<int>(m.integer(to, "label", 0, AnimationTrack::kLabels));
+}
+
+// The composites' ids, before the tracks whose blocks name them are read.
+QSet<int> compositeIds(const QJsonArray& composites, ManifestReader& m) {
+    QSet<int> ids;
+    if (composites.isEmpty() || composites.size() > file_limits::kMaxComposites) {
+        m.fail(QStringLiteral("(composites)"));
+        return ids;
+    }
+    for (const auto& value : composites) {
+        const int id = static_cast<int>(m.integer(value.toObject(), "id", 1, 0x7FFFFFFF));
+        if (ids.contains(id))
+            m.fail(QStringLiteral("(composite ids)"));
+        ids.insert(id);
+    }
+    return ids;
+}
+
+// A composite's track: a drawn one, all its frames its own and none of them in the stack.
+void parseInnerTrack(const QJsonObject& to, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, AnimationTrack& t) {
+    parseTrackSettings(to, m, t);
+    t.current = static_cast<int>(m.integer(to, "current", -1, -1));
+    const bool drawn = to.value(QLatin1String("kind")).toString() == trackKindKey(TrackKind::Frames);
+    if (!drawn || !to.value(QLatin1String("layers")).isArray() || !to.value(QLatin1String("layers")).toArray().isEmpty())
+        m.fail(QStringLiteral("(composite track)"));
+    if (m.ok)
+        parseFrames(to.value(QLatin1String("frames")), builder, m, frameIds, t);
+}
+
+// The composites (kCompositesVersion), after the tracks: ids of tracks, frames and layers are the canvas's, each used once.
+void parseComposites(const QJsonArray& composites, Animation& a, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds,
+                     QSet<int>& trackIds) {
+    for (const auto& value : composites) {
+        const QJsonObject co = value.toObject();
+        Composite c;
+        c.id = static_cast<int>(m.integer(co, "id", 1, std::int64_t{a.nextCompositeId} - 1));
+        c.label = static_cast<int>(m.integer(co, "label", 1, AnimationTrack::kLabels));
+        c.name = co.value(QLatin1String("name")).toString();
+        if (!co.value(QLatin1String("name")).isString() || !co.value(QLatin1String("tracks")).isArray())
+            m.fail(QStringLiteral("(composite)"));
+        for (const auto& tv : co.value(QLatin1String("tracks")).toArray()) {
+            AnimationTrack t;
+            parseInnerTrack(tv.toObject(), builder, m, frameIds, t);
+            if (trackIds.contains(t.id) || t.id >= a.nextTrackId)
+                m.fail(QStringLiteral("(animation tracks)"));
+            if (!m.ok)
+                return;
+            trackIds.insert(t.id);
+            c.tracks.push_back(std::move(t));
+        }
+        if (std::ranges::all_of(c.tracks, &AnimationTrack::hidden))  // also with no track
+            m.fail(QStringLiteral("(composite)"));
+        if (!m.ok)
+            return;
+        animation_ops::resolveHoldAlways(c.tracks);  // their holds are written cut to a plain hold's (frameToJson)
+        a.composites.push_back(std::make_shared<const Composite>(std::move(c)));
+    }
+}
+
+void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds, QSet<int>& trackIds,
+                 std::vector<std::vector<LayerNode>>& held, OlderParts& older, const QSet<int>* composites) {
+    a.nextTrackId = static_cast<int>(m.integer(o, "nextTrackId", 1, file_limits::kMaxNextId));
     for (const auto& tv : o.value(QLatin1String("tracks")).toArray()) {
         const QJsonObject to = tv.toObject();
         AnimationTrack t;
-        t.id = static_cast<int>(m.integer(to, "id", 1, 0x7FFFFFFF));
-        t.name = to.value(QLatin1String("name")).toString();
+        parseTrackSettings(to, m, t);
         const QString kind = to.value(QLatin1String("kind")).toString(QStringLiteral("frames"));  // version 21: frames only
         // A video track (0.1.4 and earlier) is read as a drawn track; its pictures go into the note (OlderParts).
         const bool video = kind == QLatin1String("video");
@@ -996,15 +1122,6 @@ void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, Manif
             t.kind = TrackKind::Sound;
         else if (kind != trackKindKey(TrackKind::Frames) && !video)
             m.fail(QStringLiteral("(track kind)"));
-        t.hidden = m.boolean(to, "hidden");
-        if (to.contains(QLatin1String("locked")))
-            t.locked = m.boolean(to, "locked");
-        if (to.contains(QLatin1String("volume")))  // files from before the tracks' volume: as loud as their files
-            t.volume = static_cast<int>(m.integer(to, "volume", 0, AnimationTrack::kFullVolume));
-        if (to.contains(QLatin1String("opacity")))  // written only below full opacity
-            t.opacity = static_cast<int>(m.integer(to, "opacity", 0, AnimationTrack::kFullOpacity));
-        if (to.contains(QLatin1String("label")))  // files from before label colours: none
-            t.label = static_cast<int>(m.integer(to, "label", 0, AnimationTrack::kLabels));
         // "keys" and "pivot", from the timeline build that had tweens, aren't read: those files open as still tracks.
         t.current = static_cast<int>(m.integer(to, "current", -1, kMaxFrames));
         for (const auto& id : to.value(QLatin1String("layers")).toArray()) {
@@ -1025,10 +1142,12 @@ void parseTracks(const QJsonObject& o, Animation& a, TreeBuilder& builder, Manif
             older.framed = !frameless;
         }
         if (t.hasFrames() && !frameless &&
-            !parseFrames(to.value(QLatin1String("frames")), builder, m, frameIds, t, video ? &older : nullptr))
+            !parseFrames(to.value(QLatin1String("frames")), builder, m, frameIds, t, video ? &older : nullptr, composites))
             return;
         if (!t.hasFrames() || frameless)
             t.current = -1;
+        if (composites && (to.contains(QLatin1String("shared")) || to.contains(QLatin1String("sharedLayers"))))
+            m.fail(QStringLiteral("(shared layers)"));  // version 23's alone
         if (!frameless && !trackIsWhole(t))
             m.fail(QStringLiteral("(animation track %1)").arg(t.name));
         a.tracks.push_back(std::move(t));
@@ -1118,7 +1237,7 @@ std::optional<OlderVideo> olderVideoOf(Animation& a, OlderParts& older, const Vi
 }
 
 Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, std::vector<std::vector<LayerNode>>& held,
-                         std::optional<OlderVideo>& olderVideo) {
+                         std::optional<OlderVideo>& olderVideo, std::uint32_t version) {
     OlderParts older;
     Animation a;
     if (!value.isObject()) {
@@ -1131,11 +1250,27 @@ Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, Manifest
         m.fail(QStringLiteral("(animation)"));
         return a;
     }
-    QSet<int> frameIds;
+    QSet<int> frameIds, trackIds;
+    // In a file of kCompositesVersion, always; in any other, never: no build wrote them there.
+    const bool composites = version >= DoodleFormat::kCompositesVersion;
+    const QJsonArray listed = o.value(QLatin1String("composites")).toArray();
+    if (composites ? !tracks : o.contains(QLatin1String("composites")) || o.contains(QLatin1String("nextCompositeId")))
+        m.fail(QStringLiteral("(composites)"));
+    const QSet<int> playable = composites ? compositeIds(listed, m) : QSet<int>();
+    if (!m.ok)
+        return a;
     if (tracks)
-        parseTracks(o, a, builder, m, frameIds, held, older);
+        parseTracks(o, a, builder, m, frameIds, trackIds, held, older, composites ? &playable : nullptr);
     else
         parseOneTrack(o, a, builder, m, frameIds);
+    if (composites && m.ok) {
+        a.nextCompositeId = static_cast<int>(m.integer(o, "nextCompositeId", 1, file_limits::kMaxNextId));
+        parseComposites(listed, a, builder, m, frameIds, trackIds);
+        if (older.track != 0 || o.contains(QLatin1String("video")))
+            m.fail(QStringLiteral("(track kind)"));  // a video track, gone long before composites
+        if (m.ok && animation_ops::pastFileLimits(a))
+            m.fail(QStringLiteral("(composites)"));
+    }
     if (!m.ok)
         return a;
     // Version 22's canvas-wide "shared" list: not read, so those layers join their tracks as their own (normalize).
@@ -1240,7 +1375,7 @@ void keepHeldShared(AnimationTrack& t, int beat, std::vector<LayerNode>& held) {
     frame = FrameLayers::make(std::move(own));
 }
 
-FileResult<Manifest> parseManifest(const QByteArray& compressed) {
+FileResult<Manifest> parseManifest(const QByteArray& compressed, std::uint32_t version) {
     using R = FileResult<Manifest>;
     if (compressed.size() < 4)
         return R::failure(corrupt(QStringLiteral("(manifest)")));
@@ -1304,12 +1439,23 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed) {
     TreeBuilder builder{m, {}, 0, 0};
     if (m.ok)
         builder.buildNodes(root.value(QLatin1String("layers")).toArray(), 0, out.content.state.layers.root().children);
-    if (m.ok && out.content.state.layers.root().children.empty())
+    // With composites the stack may hold nothing of the canvas's own, every track being on a block; then no layer is current.
+    const bool composites = version >= DoodleFormat::kCompositesVersion;
+    const bool nothingInStack = out.content.state.layers.root().children.empty();
+    if (m.ok && nothingInStack && !composites)
         m.fail(QStringLiteral("(no layers)"));
+    if (m.ok && composites && !root.contains(QLatin1String("animation")))
+        m.fail(QStringLiteral("(composites)"));
     if (m.ok && root.contains(QLatin1String("animation")))
         out.content.state.animation =
-            parseAnimation(root.value(QLatin1String("animation")), builder, m, out.heldShared, out.content.olderVideo);
-    if (m.ok && (nextId <= builder.maxId || !builder.ids.contains(current)))
+            parseAnimation(root.value(QLatin1String("animation")), builder, m, out.heldShared, out.content.olderVideo, version);
+    if (m.ok && (nextId <= builder.maxId || !(nothingInStack ? current == 0 : builder.ids.contains(current))))
+        m.fail(QStringLiteral("(layer ids)"));
+    // Every layer of the stack is some track's: one of none would be taken for a block's.
+    const auto unowned = [&](const LayerNode& n) { return out.content.state.animation.trackOfLayer(n.props.id) < 0; };
+    if (m.ok && composites && std::ranges::any_of(out.content.state.layers.root().children, unowned))
+        m.fail(QStringLiteral("(track layers)"));
+    if (m.ok && composites && nextId > animation_ops::kFirstCopyId)  // the ids past it are the block copies' in the stack
         m.fail(QStringLiteral("(layer ids)"));
     if (!m.ok)
         return R::failure(FileError{FileError::Kind::Corrupt, m.problem});
@@ -2057,11 +2203,12 @@ private:
         QByteArray payload;
     };
 
-    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the five after it.
+    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the six after it.
     static bool copiable(std::uint32_t version) {
         return version == DoodleFormat::kAnimationVersion || version == DoodleFormat::kEightBitVersion ||
                version == DoodleFormat::kSharedTilesVersion || version == DoodleFormat::kOffCanvasMaskVersion ||
-               version == DoodleFormat::kSplitTilesVersion || version == DoodleFormat::kModelledTilesVersion;
+               version == DoodleFormat::kSplitTilesVersion || version == DoodleFormat::kModelledTilesVersion ||
+               version == DoodleFormat::kCompositesVersion;
     }
 
     // The frame's chunks from its bytes: each whole, a layer's or a mask's, its CRC right and the one its reference recorded.
@@ -2243,7 +2390,9 @@ private:
 // written, one at a time (frameAsWritten). A copy, which shares the tiles.
 DocumentContent asWritten(const DocumentContent& given, bool crop) {
     DocumentContent content = given;
-    if (animation_ops::hasEndedTracks(given.state))
+    if (hasComposites(given.state.animation))
+        content.state = animation_ops::withoutCopies(given.state);
+    else if (animation_ops::hasEndedTracks(given.state))
         content.state = animation_ops::withEndedTracksLoaded(given.state);
     if (crop && holdsPastCanvas(content.state.layers.root().children, given.size()))
         cropToCanvas(content.state.layers.root().children, given.size());
@@ -2272,21 +2421,27 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
     if (!DoodleFormat::kHoldsSavedFiles && !replacing.isEmpty()) {
         std::unordered_set<const FrameLayers*> writing;
         if (written)
-            for (const AnimationTrack& track : content.state.animation.tracks)
-                for (const AnimationFrame& frame : track.frames)
-                    if (frame.layers)
-                        writing.insert(frame.layers.get());
+            for (const animation_ops::FramePlace& place : animation_ops::everyFrame(content.state.animation))
+                if (place.frame().layers)
+                    writing.insert(place.frame().layers.get());
         readWaitingFrames(QFileInfo(replacing).absoluteFilePath(), writing);
     }
     ByteWriter head(ByteOrder::Little);
     head.bytes(reinterpret_cast<const char*>(kMagic.data()), kMagic.size());
     const Animation& animation = content.state.animation;
-    head.u32(hasAnimation(animation) ? DoodleFormat::kAnimationVersion : DoodleFormat::kVersion);
+    const bool composites = hasComposites(animation);
+    head.u32(composites                ? DoodleFormat::kCompositesVersion
+             : hasAnimation(animation) ? DoodleFormat::kAnimationVersion
+                                       : DoodleFormat::kVersion);
+    // Every frame, the tracks' before the composites': counted, pointed at and written in this order, and read in it.
+    const std::vector<animation_ops::FramePlace> frames = animation_ops::everyFrame(animation);
     const bool recording = content.timelapse && !content.timelapse->isEmpty();
     // Nothing is written that the reader would refuse: the file would save, then not open.
     if (const int layers = layersIn(content); layers > kMaxLayers)
         return FileResult<>::failure(
             {FileError::Kind::TooLarge, QStringLiteral("(%1 layers and folders; a file holds at most %2)").arg(layers).arg(kMaxLayers)});
+    if (animation_ops::pastFileLimits(animation))
+        return FileResult<>::failure({FileError::Kind::TooLarge, QStringLiteral("(its composites are more than a file holds)")});
     // A recovery copy's frame references, and the files they point into, listed in its manifest.
     std::map<const FrameLayers*, std::pair<int, std::shared_ptr<const FrameFileRef>>> refs;
     QJsonArray referencedFiles;
@@ -2303,24 +2458,24 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
             }
             return it->second;
         };
-        for (const AnimationTrack& track : animation.tracks)
-            for (const AnimationFrame& frame : track.frames) {
-                std::shared_ptr<const FrameFileRef> ref = frame.layers ? frame.layers->fileRef() : nullptr;
-                if (!ref || frame.layers->damaged())
-                    continue;  // its pixels are written: no file to point at
-                const std::shared_ptr<SavedFile> found = atItsPath(*ref->file);
-                if (!found || found->chunkCrcs(ref->at, ref->end) != ref->crcs)
-                    continue;  // nor if the file at its path isn't the one the frame is in
-                const auto [it, added] = fileIndex.emplace(ref->file.get(), int(fileIndex.size()));
-                if (added) {
-                    QJsonObject f;
-                    f[QLatin1String("path")] = ref->file->path();
-                    f[QLatin1String("size")] = static_cast<qint64>(ref->file->size());
-                    f[QLatin1String("modified")] = ref->file->modified().toMSecsSinceEpoch();
-                    referencedFiles.append(f);
-                }
-                refs[frame.layers.get()] = {it->second, std::move(ref)};
+        for (const animation_ops::FramePlace& place : frames) {
+            const AnimationFrame& frame = place.frame();
+            std::shared_ptr<const FrameFileRef> ref = frame.layers ? frame.layers->fileRef() : nullptr;
+            if (!ref || frame.layers->damaged())
+                continue;  // its pixels are written: no file to point at
+            const std::shared_ptr<SavedFile> found = atItsPath(*ref->file);
+            if (!found || found->chunkCrcs(ref->at, ref->end) != ref->crcs)
+                continue;  // nor if the file at its path isn't the one the frame is in
+            const auto [it, added] = fileIndex.emplace(ref->file.get(), int(fileIndex.size()));
+            if (added) {
+                QJsonObject f;
+                f[QLatin1String("path")] = ref->file->path();
+                f[QLatin1String("size")] = static_cast<qint64>(ref->file->size());
+                f[QLatin1String("modified")] = ref->file->modified().toMSecsSinceEpoch();
+                referencedFiles.append(f);
             }
+            refs[frame.layers.get()] = {it->second, std::move(ref)};
+        }
     }
     if (!writeAll(device, head.data().constData(), head.data().size()) ||
         !writeChunk(device, kManifestChunk, manifest(content, referencedFiles)))
@@ -2392,56 +2547,57 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
             cropToCanvas(holder.children, content.size());
         return writePixels(holder);
     };
-    for (const AnimationTrack& track : animation.tracks)
-        for (std::size_t f = 0; f < track.frames.size(); ++f) {
-            const FrameHandle& held = track.frames[f].layers;
-            if (!held)
-                continue;
-            if (const auto ref = refs.find(held.get()); ref != refs.end()) {
-                const FrameFileRef& r = *ref->second.second;
-                ByteWriter w(ByteOrder::Little);
-                w.u32(static_cast<std::uint32_t>(ref->second.first));
-                w.u64(static_cast<std::uint64_t>(r.at));
-                w.u64(static_cast<std::uint64_t>(r.end));
-                w.u8(held->hasDrawing() ? 1 : 0);
-                w.u32(static_cast<std::uint32_t>(r.crcs.size()));
-                for (const std::uint32_t crc : r.crcs)
-                    w.u32(crc);
-                if (!writeChunk(device, kFrameRefChunk, w.take()))
-                    return FileResult<>::failure(failed);
-                continue;
-            }
-            if (copier) {
-                const qint64 at = device.pos();
-                bool writeFailed = false;
-                if (copier->copy(*held, device, writeFailed)) {
-                    if (packing.mismatch)
-                        return FileResult<>::failure(notReadBack());
-                    written->push_back({held, at, device.pos()});
-                    continue;
-                }
-                if (writeFailed)
-                    return FileResult<>::failure(failed);
-            }
-            const FrameLease nodes = held->read();  // one frame's layers in memory at a time
-            if (const std::shared_ptr<FrameStore> store = FrameStore::shared())
-                store->waitForJobsAtMost(FrameStore::kJobsAhead);  // read no faster than the store packs
-            // Never written as if its lost tiles were blank: the file being saved over keeps what it had (saveSafely).
-            if (held->damaged())
-                return FileResult<>::failure(
-                    {FileError::Kind::CannotWrite,
-                     QStringLiteral("(frame %1 of track \"%2\" could not be read back from the animation frames' files)").arg(f + 1).arg(track.name)});
-            const qint64 at = device.pos();
-            const bool cropped = crop && holdsPastCanvas(*nodes, content.size());
-            if (!writeHeld(*nodes, cropped))
-                return FileResult<>::failure(refused.value_or(failed));
-            // A frame cropped in the file keeps what it has past the canvas in the open canvas: the new file doesn't become its
-            // copy, and if its copy was the file it waited in, the store packs it now, while held, as the file may be replaced.
-            if (cropped)
-                held->dropFile();
-            else if (written)
-                written->push_back({held, at, device.pos()});
+    for (const animation_ops::FramePlace& place : frames) {
+        const FrameHandle& held = place.frame().layers;
+        if (!held)
+            continue;
+        if (const auto ref = refs.find(held.get()); ref != refs.end()) {
+            const FrameFileRef& r = *ref->second.second;
+            ByteWriter w(ByteOrder::Little);
+            w.u32(static_cast<std::uint32_t>(ref->second.first));
+            w.u64(static_cast<std::uint64_t>(r.at));
+            w.u64(static_cast<std::uint64_t>(r.end));
+            w.u8(held->hasDrawing() ? 1 : 0);
+            w.u32(static_cast<std::uint32_t>(r.crcs.size()));
+            for (const std::uint32_t crc : r.crcs)
+                w.u32(crc);
+            if (!writeChunk(device, kFrameRefChunk, w.take()))
+                return FileResult<>::failure(failed);
+            continue;
         }
+        if (copier) {
+            const qint64 at = device.pos();
+            bool writeFailed = false;
+            if (copier->copy(*held, device, writeFailed)) {
+                if (packing.mismatch)
+                    return FileResult<>::failure(notReadBack());
+                written->push_back({held, at, device.pos()});
+                continue;
+            }
+            if (writeFailed)
+                return FileResult<>::failure(failed);
+        }
+        const FrameLease nodes = held->read();  // one frame's layers in memory at a time
+        if (const std::shared_ptr<FrameStore> store = FrameStore::shared())
+            store->waitForJobsAtMost(FrameStore::kJobsAhead);  // read no faster than the store packs
+        // Never written as if its lost tiles were blank: the file being saved over keeps what it had (saveSafely).
+        if (held->damaged())
+            return FileResult<>::failure(
+                {FileError::Kind::CannotWrite,
+                 QStringLiteral("(frame %1 of track \"%2\" could not be read back from the animation frames' files)")
+                     .arg(place.index + 1)
+                     .arg(place.track->name)});
+        const qint64 at = device.pos();
+        const bool cropped = crop && holdsPastCanvas(*nodes, content.size());
+        if (!writeHeld(*nodes, cropped))
+            return FileResult<>::failure(refused.value_or(failed));
+        // A frame cropped in the file keeps what it has past the canvas in the open canvas: the new file doesn't become its
+        // copy, and if its copy was the file it waited in, the store packs it now, while held, as the file may be replaced.
+        if (cropped)
+            held->dropFile();
+        else if (written)
+            written->push_back({held, at, device.pos()});
+    }
     if (content.state.selection && !writeChunk(device, kSelectionChunk, coveragePayload(*content.state.selection, tileCheck)))
         return FileResult<>::failure(failed);
     if (packing.mismatch)
@@ -2458,7 +2614,9 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
         return FileResult<>::failure(failed);
     if (!writeChunk(device, kEndChunk, {}))
         return FileResult<>::failure(failed);
-    // The highest version the file needs: each holds what those before it may.
+    // The highest version the file needs: each holds what those before it may. A canvas with composites said its own at the start.
+    if (composites)
+        return {};
     if (packing.usedModelled ? !markVersion(device, DoodleFormat::kModelledTilesVersion)
         : packing.usedSplit  ? !markVersion(device, DoodleFormat::kSplitTilesVersion)
         : usedOffCanvas    ? !markVersion(device, DoodleFormat::kOffCanvasMaskVersion)
@@ -2607,29 +2765,26 @@ std::optional<QString> differenceAfterReading(const DocumentContent& written, bo
         return layers;
     if (written.state.selection.has_value() != back.state.selection.has_value())
         return QStringLiteral("the selection");
-    const auto& tracks = written.state.animation.tracks;
-    const auto& backTracks = back.state.animation.tracks;
-    if (tracks.size() != backTracks.size())
-        return QStringLiteral("the tracks");
-    for (std::size_t t = 0; t < tracks.size(); ++t) {
-        if (tracks[t].frames.size() != backTracks[t].frames.size())
-            return QStringLiteral("the frames of track \"%1\"").arg(tracks[t].name);
-        for (std::size_t f = 0; f < tracks[t].frames.size(); ++f) {
-            const FrameHandle& mine = tracks[t].frames[f].layers;
-            const FrameHandle& theirs = backTracks[t].frames[f].layers;
-            if (bool(mine) != bool(theirs))
-                return QStringLiteral("frame %1 of track \"%2\"").arg(f + 1).arg(tracks[t].name);
-            if (!mine)
-                continue;
-            const QString where = QStringLiteral("frame %1 of track \"%2\"").arg(f + 1).arg(tracks[t].name);
-            // Looked at, not kept: a long animation's frames stay where they were (in their file, or packed in the store).
-            const FrameLease expected = mine->peek();
-            const FrameLease read = theirs->peek();
-            if (!expected || !read)
-                return QStringLiteral("%1, which couldn't be read").arg(where);
-            if (auto layers = differentLayers(frameAsWritten(*expected, crop, written.size()), *read, where))
-                return layers;
-        }
+    // Their tracks and composites are as many and as long: the manifests say so.
+    const std::vector<animation_ops::FramePlace> frames = animation_ops::everyFrame(written.state.animation);
+    const std::vector<animation_ops::FramePlace> backFrames = animation_ops::everyFrame(back.state.animation);
+    if (frames.size() != backFrames.size())
+        return QStringLiteral("the frames");
+    for (std::size_t f = 0; f < frames.size(); ++f) {
+        const FrameHandle& mine = frames[f].frame().layers;
+        const FrameHandle& theirs = backFrames[f].frame().layers;
+        const QString where = QStringLiteral("frame %1 of track \"%2\"").arg(frames[f].index + 1).arg(frames[f].track->name);
+        if (bool(mine) != bool(theirs))
+            return where;
+        if (!mine)
+            continue;
+        // Looked at, not kept: a long animation's frames stay where they were (in their file, or packed in the store).
+        const FrameLease expected = mine->peek();
+        const FrameLease read = theirs->peek();
+        if (!expected || !read)
+            return QStringLiteral("%1, which couldn't be read").arg(where);
+        if (auto layers = differentLayers(frameAsWritten(*expected, crop, written.size()), *read, where))
+            return layers;
     }
     const auto& sounds = written.state.animation.sounds;
     const auto& backSounds = back.state.animation.sounds;
@@ -2849,7 +3004,7 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
         version != DoodleFormat::kOneTrackVersion && version != DoodleFormat::kFramesTracksVersion &&
         version != DoodleFormat::kEightBitVersion && version != DoodleFormat::kSharedTilesVersion &&
         version != DoodleFormat::kOffCanvasMaskVersion && version != DoodleFormat::kSplitTilesVersion &&
-        version != DoodleFormat::kModelledTilesVersion)
+        version != DoodleFormat::kModelledTilesVersion && version != DoodleFormat::kCompositesVersion)
         return R::failure(FileError{FileError::Kind::UnsupportedVersion, QStringLiteral("(file version %1)").arg(version)});
 
     auto first = readChunk(device);
@@ -2857,7 +3012,7 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
         return R::failure(first.error());
     if (!first.value().is(kManifestChunk))
         return R::failure(corrupt(QStringLiteral("(the canvas description is missing)")));
-    auto parsed = parseManifest(first.value().payload);
+    auto parsed = parseManifest(first.value().payload, version);
     if (!parsed)
         return R::failure(parsed.error());
     Manifest description = parsed.value();
@@ -2896,8 +3051,8 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
     // A recovery copy's referenced files, opened when first pointed into (null: not as they were); and the frames each can't give.
     std::vector<std::optional<std::shared_ptr<SavedFile>>> referenced(description.referencedFiles.size());
     std::vector<int> unrecovered(description.referencedFiles.size(), 0);
-    for (std::size_t i = 0; i < animation.tracks.size(); ++i) {
-        AnimationTrack& track = animation.tracks[i];
+    // A track's frames, each given a handle with its pixels, or one that reads them from the file when they are wanted.
+    const auto readFrames = [&](AnimationTrack& track) -> std::optional<FileError> {
         for (AnimationFrame& frame : track.frames) {
             if (!frame.layers)
                 continue;
@@ -2905,13 +3060,13 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
             if (device.peek(4) == QByteArray(kFrameRefChunk, 4)) {
                 // Only a recovery copy may point into other files: an ordinary file doing it is refused, never followed.
                 if (!references)
-                    return R::failure(corrupt(QStringLiteral("(a frame reference outside a recovery copy)")));
+                    return corrupt(QStringLiteral("(a frame reference outside a recovery copy)"));
                 auto chunk = readChunk(device);
                 if (!chunk)
-                    return R::failure(chunk.error());
+                    return chunk.error();
                 auto read = readFrameRef(chunk.value(), description.referencedFiles, referenced);
                 if (!read)
-                    return R::failure(read.error());
+                    return read.error();
                 PointedFrame pointed = read.value();
                 if (pointed.ref) {
                     const std::shared_ptr<SavedFile> from = pointed.ref->file;
@@ -2932,7 +3087,7 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
                 const qint64 at = device.pos();
                 FileResult<SkippedChunks> skipped = skipChunks(device, pixelChunksOf(nodes));
                 if (!skipped)
-                    return R::failure(skipped.error());
+                    return skipped.error();
                 const qint64 end = device.pos();
                 auto ref = std::make_shared<FrameFileRef>(FrameFileRef{file, at, end, std::move(skipped.value().crcs)});
                 frame.layers = FrameLayers::fromFile(std::move(nodes), skipped.value().drawn, loaderOf(file, at, end, content.size()),
@@ -2941,16 +3096,29 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
                 continue;
             }
             if (auto failed = readPixels(nodes))
-                return R::failure(*failed);
+                return *failed;
             frame.layers = FrameLayers::make(std::move(nodes));
             if (store)
                 store->waitForJobsAtMost(FrameStore::kJobsAhead);  // read no faster than the store packs
         }
+        return std::nullopt;
+    };
+    for (std::size_t i = 0; i < animation.tracks.size(); ++i) {
+        AnimationTrack& track = animation.tracks[i];
+        if (auto failed = readFrames(track))
+            return R::failure(*failed);
         if (i < description.heldShared.size()) {
             if (auto failed = readPixels(description.heldShared[i]))
                 return R::failure(*failed);
             keepHeldShared(track, animation.beat, description.heldShared[i]);
         }
+    }
+    for (CompositeHandle& c : animation.composites) {  // after the tracks, as they are written
+        Composite composite = *c;
+        for (AnimationTrack& track : composite.tracks)
+            if (auto failed = readFrames(track))
+                return R::failure(*failed);
+        c = std::make_shared<const Composite>(std::move(composite));
     }
     if (description.hasSelection) {
         auto chunk = readChunk(device);
@@ -3007,6 +3175,8 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
                                                  nullptr, unrecovered[f])
                          .arg(QDir::toNativeSeparators(description.referencedFiles[f].path));
     animation_ops::normalize(content.state);  // a version 20 file's layers join its only track
+    if (const AnimationTrack* t = animation.track(); t && t->onBlock())
+        (void)animation_ops::goToCell(content.state, animation.currentTrack, t->current);  // one of the layers it shows is current
     return LoadedDocument{std::move(content), notes};
 }
 

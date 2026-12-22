@@ -29,6 +29,18 @@ namespace file_limits {
 // away frame's outline only (frames are read from the file when wanted): its cost is in the frame store's checkpoint 3 report.
 inline constexpr int kMaxLayers = 30000;
 
+// Frames in a .doodle, the tracks' and the composites' together: over an hour at 24 a second, and a bound on the file's list of
+// them, which is read before any pixel.
+inline constexpr int kMaxFrames = 100000;
+
+// Composites in a .doodle: far past what an animation uses, and a bound on their list.
+inline constexpr int kMaxComposites = 1000;
+
+// The next id a .doodle may give its tracks, and its composites. A deleted one's id isn't used again, so this bounds how many a canvas
+// has ever had: a thousand million, which no painter reaches, only a damaged file. It is under half of what an int holds, so the ids
+// one edit hands out before it is refused (pastFileLimits) can't run past that.
+inline constexpr int kMaxNextId = 1'000'000'000;
+
 // The largest layer, in pixels: a layer as large as the largest canvas.
 inline constexpr std::int64_t kMaxLayerPixels = std::int64_t{kMaxCanvasSide} * kMaxCanvasSide;
 

@@ -275,8 +275,8 @@ TEST(DoodleFormat, OtherVersionsRefused) {
     EXPECT_TRUE(parse(good).ok());
     expectSavesSafely(parse(good).value().content);  // version 10
     QTemporaryDir dir;
-    // earlier builds' 1 … 9, 11 (a canvas with frames), and 29, past the newest (28, kModelledTilesVersion)
-    for (const int version : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 19, 29}) {
+    // earlier builds' 1 … 9, 11 (a canvas with frames), and 30, past the newest (29, kCompositesVersion)
+    for (const int version : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 19, 30}) {
         QByteArray file = good;
         file[8] = static_cast<char>(version);
         const auto r = parse(file);

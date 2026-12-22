@@ -29,8 +29,17 @@ struct AnimationFrame {
     // to the end of the longest track, counting any Hold Always frame there as one beat, so two of them don't lengthen each
     // other; at least one beat. A frame coming after it, or a hold set on it, makes it a plain hold of the length it had.
     bool holdAlways = false;
+    // A block: this place on the track plays a composite (Composite::id) for `hold` beats, from its first, starting over as often as
+    // fits. It has no layers of its own: `layers` stays null, `current` none. 0: an ordinary frame.
+    int composite = 0;
 
     static constexpr int kMaxHold = 999;  // a hold set by hand; a Hold Always frame's may be longer
+    // Beats a block may play and a composite may last: 10 minutes at 24 frames a second, far past a loop's use, and small enough
+    // that the longest track a file holds (file_limits::kMaxFrames of them) still counts its beats in an int.
+    static constexpr int kMaxBlockBeats = 14400;
+
+    bool isBlock() const { return composite != 0; }
+    int maxHold() const { return isBlock() ? kMaxBlockBeats : kMaxHold; }  // set by hand
 };
 
 // A sound clip in the timeline's sound lane. The file's bytes are kept in the canvas (saved in its .doodle file), so the
@@ -121,6 +130,10 @@ enum class TrackKind {
     Sound
 };
 
+struct Composite;
+// A composite as every copy of the canvas's state and every undo step share it: a value that never changes; an edit makes a new one.
+using CompositeHandle = std::shared_ptr<const Composite>;
+
 // A row of the timeline. A frames track: at every beat each shown one shows its frame for that beat, the upper tracks over
 // the lower ones (a background on one, a character on another); past its last frame a track keeps showing that frame. A
 // sound track holds clips (SoundClip::track). A video added (Add Video) is a frames track like any other, its pictures raster
@@ -140,6 +153,10 @@ struct AnimationTrack {
     // copies a tile before writing it and never changes the handle's in place. Null when the frame had none.
     FrameHandle loaded;
     FrameLease loadedNodes;
+    // On a block, the layers in the stack are copies of what its composite shows (Composites.h): of which one, and at which of its
+    // beats. `loadedNodes` are the copies as they were put there: nothing may change them.
+    CompositeHandle shown;
+    int shownBeat = 0;
     int volume = kFullVolume;            // a sound track's loudness, percent of its clips' own: played and exported so
     int opacity = kFullOpacity;          // a drawn track's, percent: its frame's layers flattened, then drawn so over the tracks below
     int label = 0;                       // its label colour, to sort tracks by (1 … kLabels, the timeline's palette); 0: none
@@ -169,8 +186,34 @@ struct AnimationTrack {
     // 2026-12-13: "if a track has a frame there, it should show; otherwise, it does not show"). Past its end it shows nothing.
     // A Hold Always last frame reaches the timeline's end (normalize sets its hold so), so its track shows to the end.
     bool showsAt(int beat) const { return beat < totalBeats(); }
+    // Whether the layers it has in the stack are a block's copies, not a frame's own.
+    bool onBlock() const { return current >= 0 && current < frameCount() && frames[static_cast<std::size_t>(current)].isBlock(); }
     int indexOfFrame(int id) const;  // -1 if none
     bool owns(LayerId layer) const { return std::ranges::find(layers, layer) != layers.end(); }  // its frame's own
+};
+
+// Frames of one or more tracks kept as one piece, which blocks play (AnimationFrame::composite) as often as they like while its
+// frames are held once. Its tracks are drawn ones, their frames all held in handles, none in the stack; at least one is shown.
+// Nested composites: none of its frames is a block. Allowing one needs a new file version, a check for loops, and the places marked so.
+struct Composite {
+    int id = 0;  // stable while it lives, unique in the canvas: blocks name it
+    QString name;
+    int label = 1;  // its label colour, 1 … AnimationTrack::kLabels
+    std::vector<AnimationTrack> tracks;  // bottom → top; none only while it is open (ParkedTimeline): they are Animation::tracks then
+
+    int beats() const;  // how long it lasts: its longest track's
+};
+
+// The timeline a composite was opened from, set aside whole while the composite's tracks are Animation::tracks.
+struct ParkedTimeline {
+    int composite = 0;  // the open one's id
+    int compositeBeats = 1;  // how long it lasted as it was opened: blocks of whole repeats keep their count as it closes
+    std::vector<AnimationTrack> tracks;
+    int currentTrack = 0;
+    int beat = 0;
+    int playStart = 0;
+    int playEnd = -1;
+    std::vector<SoundClip> sounds;
 };
 
 // The animation of a canvas. A canvas without tracks is an ordinary picture: one frame, its layers all in the stack.
@@ -188,11 +231,20 @@ struct Animation {
     int nextFrameId = 1;
     int nextSoundId = 1;
     int nextTrackId = 1;
+    std::vector<CompositeHandle> composites;  // the canvas's, the oldest first, used by a block or not
+    int nextCompositeId = 1;
+    std::shared_ptr<const ParkedTimeline> parked;  // while a composite is open; null: the timeline is the canvas's own
 
     static constexpr double kMinFps = 1.0;
     static constexpr double kMaxFps = 60.0;
 
-    bool isAnimation() const { return tracks.size() > 1 || (tracks.size() == 1 && tracks.front().frames.size() > 1); }
+    bool isAnimation() const {
+        return parked || tracks.size() > 1 ||
+               (tracks.size() == 1 &&
+                (tracks.front().frames.size() > 1 || (!tracks.front().frames.empty() && tracks.front().frames.front().isBlock())));
+    }
+    int openComposite() const { return parked ? parked->composite : 0; }  // its id; 0: none is open
+    CompositeHandle composite(int id) const;  // null if there is none
     int trackCount() const { return static_cast<int>(tracks.size()); }
     const AnimationTrack* track() const { return tracks.empty() ? nullptr : &tracks[static_cast<std::size_t>(currentTrack)]; }
     int frameCount() const { return tracks.empty() ? 1 : track()->frameCount(); }

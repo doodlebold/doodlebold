@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/animation/AnimationOps.h"
+#include "core/animation/Composites.h"
 #include "core/document/DocumentContent.h"
 #include "core/document/DocumentState.h"
 #include "core/document/EditError.h"
@@ -197,9 +198,27 @@ public:
     EditResult<> repeatFrames(const std::vector<animation_ops::FrameCell>& cells, int times);
     EditResult<> deleteFrames(const std::vector<int>& frames);
     // Ctrl+C and Ctrl+V in the timeline (animation_ops::copiedFrames, pasteFrames): copying is no undo step, pasting is one.
-    animation_ops::CopiedFrames copyFrames(const std::vector<int>& frames) const { return animation_ops::copiedFrames(m_state, frames); }
+    // Blocks pasted in the canvas they were copied from go on playing its composites; in another, those are pasted with them.
+    animation_ops::CopiedFrames copyFrames(const std::vector<int>& frames) const;
     EditResult<int> pasteFrames(const animation_ops::CopiedFrames& frames, int after);
     EditResult<> keepOnlyCurrentFrame();
+
+    // Composites (Composites.h). Opening and closing one are no undo steps; undo and redo go back to the timeline, or the composite,
+    // an edit was made in. Every frame, track and layer command works on the one that is open.
+    int openCompositeId() const { return m_state.animation.openComposite(); }  // 0: none
+    EditResult<> openComposite(int id, int beat = 0);
+    EditResult<> closeComposite();
+    EditResult<int> makeComposite(const std::vector<animation_ops::FrameCell>& cells, const QString& name = {});
+    EditResult<int> placeComposite(int id, int track, int at);
+    EditResult<> repeatComposite(int track, int block, int times);
+    EditResult<> breakApart(int track, int block);
+    EditResult<> renameComposite(int id, const QString& name);
+    EditResult<int> deleteComposites(const std::vector<int>& ids);
+    EditResult<std::vector<int>> duplicateComposites(const std::vector<int>& ids);
+    animation_ops::CopiedComposites copyComposites(const std::vector<int>& ids) const {
+        return animation_ops::copiedComposites(m_state, ids);
+    }
+    EditResult<std::vector<int>> pasteComposites(const animation_ops::CopiedComposites& copied);
     EditResult<> changeHold(const std::vector<int>& frames, int delta);
     // Consecutive calls with the same non-zero mergeKey are one undo step (dragging a frame's right edge).
     EditResult<> setFrameHold(int frame, int hold, int mergeKey = 0);
@@ -409,6 +428,9 @@ signals:
 private:
     template <typename Op> EditResult<> movePlayhead(Op&& op);
     bool trackLocked(LayerId id) const;
+    // Whether painting on the layer would be painting on a block: on a copy of its composite's layers, or with the current track on
+    // one that shows no layer there.
+    bool onBlock(LayerId id) const;
     // An undone stroke's pixels put back on a layer of a hidden track's frame, without showing the track: the frame gets a new
     // handle with them. False if no hidden track's frame has the layer.
     bool restoreHidden(LayerId id, const TileMap& tiles);
@@ -440,6 +462,8 @@ private:
     ClipboardImage withLayer(ClipboardImage picture, const LayerNode& layer, const SelectionMask* area) const;
 
     static int s_untitledCounter;
+    static int s_documentCounter;
+    const int m_serial = ++s_documentCounter;  // which canvas this is, for what is copied from it (copyFrames)
     DocumentState m_state;
     Projection m_projection;
     Projection m_display;                 // with the onion skins and the faded tracks, while there are any

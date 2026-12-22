@@ -1,6 +1,8 @@
 #include "core/animation/AnimationOps.h"
 
+#include "core/animation/Composites.h"
 #include "core/animation/FrameStore.h"
+#include "core/animation/StackFrames.h"
 #include "core/io/FileLimits.h"
 #include "core/layers/Compositor.h"
 
@@ -22,15 +24,6 @@ namespace {
 
 using Failure = EditResult<>;
 
-void reassignIds(LayerStack& stack, LayerNode& n, std::map<LayerId, LayerId>* renamed = nullptr) {
-    const LayerId old = n.props.id;
-    n.props.id = stack.allocateId();
-    if (renamed)
-        (*renamed)[old] = n.props.id;
-    for (LayerNode& c : n.children)
-        reassignIds(stack, c, renamed);
-}
-
 // The same layer with nothing drawn on it: its name and settings, no pixels, mask or text.
 LayerNode blankCopy(LayerStack& stack, const LayerNode& n, std::map<LayerId, LayerId>& renamed) {
     LayerNode out;
@@ -43,18 +36,6 @@ LayerNode blankCopy(LayerStack& stack, const LayerNode& n, std::map<LayerId, Lay
     for (const LayerNode& c : n.children)
         out.children.push_back(blankCopy(stack, c, renamed));
     return out;
-}
-
-LayerNode deepCopy(LayerStack& stack, const LayerNode& n, std::map<LayerId, LayerId>& renamed) {
-    LayerNode out = n;  // shares tiles until either side is painted
-    reassignIds(stack, out, &renamed);
-    return out;
-}
-
-AnimationFrame makeFrame(Animation& a) {
-    AnimationFrame f;
-    f.id = a.nextFrameId++;
-    return f;
 }
 
 bool overlaps(const SoundClip& a, const SoundClip& b, double fps) {
@@ -112,6 +93,25 @@ void separateSounds(Animation& a) {
     }
 }
 
+// separateSounds on the canvas's own timeline: the one set aside, with its clips, while a composite is open.
+void separateCanvasSounds(Animation& a) {
+    if (!a.parked)
+        return separateSounds(a);
+    ParkedTimeline parked = *a.parked;
+    Animation canvas;
+    canvas.fps = a.fps;
+    canvas.nextTrackId = a.nextTrackId;
+    canvas.tracks = std::move(parked.tracks);
+    canvas.currentTrack = parked.currentTrack;
+    canvas.sounds = std::move(parked.sounds);
+    separateSounds(canvas);
+    a.nextTrackId = canvas.nextTrackId;
+    parked.tracks = std::move(canvas.tracks);
+    parked.currentTrack = canvas.currentTrack;
+    parked.sounds = std::move(canvas.sounds);
+    a.parked = std::make_shared<const ParkedTimeline>(std::move(parked));
+}
+
 // One tile of `color`, made once, so the onion skins built again for the same frames are the same tiles.
 TilePtr colourTile(const QColor& color) {
     static std::mutex mutex;
@@ -134,21 +134,6 @@ TiledImage flatColor(const QSize& size, const QColor& color) {
         for (int tx = 0; tx < out.tilesX(); ++tx)
             out.setTile(tx, ty, tile);
     return out;
-}
-
-LayerNode folderNode(const QString& name, int opacity, std::vector<LayerNode> children) {
-    LayerNode n;
-    n.props.kind = LayerKind::Folder;
-    n.props.name = name;
-    n.props.mode = BlendMode::Normal;
-    n.props.opacity = opacity;
-    n.children = std::move(children);
-    return n;
-}
-
-// A faded track's layers as one folder at its opacity (AnimationTrack::kFullOpacity says why a folder).
-LayerNode trackFolder(const AnimationTrack& t, std::vector<LayerNode> layers) {
-    return folderNode(t.name, t.opacity, std::move(layers));
 }
 
 // Each faded track's layers among `kids` (the stack's top level, the tracks' frames installed) put in their track's folder. A
@@ -188,18 +173,6 @@ LayerNode onionOf(const DocumentState& s, int frame, int opacity, const QColor& 
     return folderNode(QStringLiteral("onion"), opacity, std::move(parts));
 }
 
-std::vector<LayerNode>& topLevel(DocumentState& s) {
-    return s.layers.root().children;
-}
-
-AnimationTrack& currentTrack(DocumentState& s) {
-    return s.animation.tracks[static_cast<std::size_t>(s.animation.currentTrack)];
-}
-
-bool validTrack(const DocumentState& s, int track) {
-    return track >= 0 && track < s.animation.trackCount();
-}
-
 bool currentTrackLocked(const DocumentState& s) {
     return !s.animation.tracks.empty() && s.animation.tracks[static_cast<std::size_t>(s.animation.currentTrack)].locked;
 }
@@ -216,10 +189,6 @@ std::vector<int> cleaned(const DocumentState& s, std::vector<int> frames) {
     return frames;
 }
 
-bool contains(const LayerNode& n, LayerId id) {
-    return n.props.id == id || std::ranges::any_of(n.children, [id](const LayerNode& c) { return contains(c, id); });
-}
-
 // Drawn tracks shown: at least one stays (the video's doesn't count).
 int shownTracks(const Animation& a) {
     return static_cast<int>(
@@ -228,10 +197,6 @@ int shownTracks(const Animation& a) {
 
 int framesTracks(const Animation& a) {
     return static_cast<int>(std::count_if(a.tracks.begin(), a.tracks.end(), [](const AnimationTrack& t) { return t.isDrawn(); }));
-}
-
-bool isFramesTrack(const DocumentState& s, int track) {
-    return validTrack(s, track) && s.animation.tracks[static_cast<std::size_t>(track)].hasFrames();
 }
 
 // The frames track nearest `track` (itself if it is one), for the current track.
@@ -245,120 +210,6 @@ int nearestFramesTrack(const Animation& a, int track) {
 
 EditResult<> unlessLocked(const DocumentState& s) {
     return currentTrackLocked(s) ? Failure::failure(EditError::TrackLocked) : Failure{};
-}
-
-// The track's layers in the stack, in the stack's order.
-std::vector<const LayerNode*> stackLayers(const DocumentState& s, const AnimationTrack& t) {
-    std::vector<const LayerNode*> out;
-    for (const LayerNode& n : s.layers.root().children)
-        if (t.owns(n.props.id))
-            out.push_back(&n);
-    return out;
-}
-
-// The handle for a track's layers in the stack: the one they were loaded from while they are still exactly its layers, so
-// looking at frames never makes a handle; else a new one.
-FrameHandle handleFor(const AnimationTrack& t, FrameNodes own) {
-    std::vector<const LayerNode*> listed;
-    for (const LayerNode& n : own)
-        listed.push_back(&n);
-    if (t.loadedNodes && sameLayers(*t.loadedNodes, listed))
-        return t.loaded;
-    return FrameLayers::make(std::move(own));
-}
-
-// Moves a track's layers out of the stack into its frame's handle, remembering which of them was current.
-void stashTrack(DocumentState& s, AnimationTrack& t) {
-    if (t.current < 0)
-        return;
-    AnimationFrame& f = t.frames[static_cast<std::size_t>(t.current)];
-    std::vector<LayerNode>& kids = topLevel(s);
-    const auto own = std::ranges::stable_partition(kids, [&](const LayerNode& n) { return !t.owns(n.props.id); }).begin();
-    if (std::any_of(own, kids.end(), [&](const LayerNode& n) { return contains(n, s.current); }))
-        f.current = s.current;
-    FrameNodes taken(std::make_move_iterator(own), std::make_move_iterator(kids.end()));
-    kids.erase(own, kids.end());
-    f.layers = handleFor(t, std::move(taken));
-    t.loaded.reset();
-    t.loadedNodes.reset();
-    t.layers.clear();
-    t.current = -1;
-}
-
-// Puts a track's frame's layers into the stack (where normalize's order puts them), copies sharing the handle's tiles; the
-// track holds the handle and its layers while they are there (AnimationTrack::loaded).
-void loadTrack(DocumentState& s, AnimationTrack& t, int frame) {
-    t.current = frame;
-    AnimationFrame& f = t.frames[static_cast<std::size_t>(frame)];
-    if (!f.layers)
-        return;
-    t.loadedNodes = f.layers->read();
-    t.loaded = std::exchange(f.layers, nullptr);
-    for (const LayerNode& n : *t.loadedNodes) {
-        t.layers.push_back(n.props.id);
-        topLevel(s).push_back(n);
-    }
-}
-
-// A shown track has its frame at the playhead in the stack, a hidden one none.
-void installTrack(DocumentState& s, AnimationTrack& t) {
-    const int wanted = t.hidden || !t.showsAt(s.animation.beat) ? -1 : t.frameAtBeat(s.animation.beat);
-    if (t.current == wanted)
-        return;
-    stashTrack(s, t);
-    if (wanted >= 0)
-        loadTrack(s, t, wanted);
-}
-
-// Each track's layers, the lowest track first.
-void arrange(DocumentState& s) {
-    const Animation& a = s.animation;
-    const auto rank = [&](const LayerNode& n) { return a.trackOfLayer(n.props.id); };
-    std::stable_sort(topLevel(s).begin(), topLevel(s).end(), [&](const LayerNode& x, const LayerNode& y) { return rank(x) < rank(y); });
-}
-
-// The layer a track's frame had current; its top layer if that one is gone.
-LayerId rememberedLayer(const DocumentState& s, const AnimationTrack& t) {
-    if (t.current < 0)
-        return kNoLayer;
-    const LayerId remembered = t.frames[static_cast<std::size_t>(t.current)].current;
-    const auto holds = [&](LayerId top) {
-        const LayerNode* n = s.layers.find(top);
-        return n && contains(*n, remembered);
-    };
-    const bool mine = std::ranges::any_of(t.layers, holds);
-    return mine ? remembered : t.layers.empty() ? kNoLayer : t.layers.back();
-}
-
-void keepMaskTarget(DocumentState& s) {
-    if (const LayerNode* n = s.layers.find(s.current); !n || !n->mask)
-        s.maskTarget = false;
-}
-
-// The current track's layer becomes the current layer, when the track is shown and has one.
-void chooseTrackLayer(DocumentState& s) {
-    if (const LayerId id = rememberedLayer(s, currentTrack(s)); id != kNoLayer)
-        s.current = id;
-    keepMaskTarget(s);
-}
-
-// A current layer that left the stack is replaced: by the current track's, else by the top layer.
-void keepCurrentLayer(DocumentState& s) {
-    if (s.layers.find(s.current))
-        return;
-    s.current = rememberedLayer(s, currentTrack(s));
-    if (s.current == kNoLayer && !topLevel(s).empty())
-        s.current = topLevel(s).back().props.id;
-    keepMaskTarget(s);
-}
-
-// Every shown track puts its frame at the playhead into the stack; a hidden one none.
-void install(DocumentState& s) {
-    for (AnimationTrack& t : s.animation.tracks)
-        if (t.hasFrames())
-            installTrack(s, t);
-    arrange(s);
-    keepCurrentLayer(s);
 }
 
 // The track a new top-level layer joins: the one of the nearest track layer under it, else over it, else the current track (or
@@ -391,38 +242,6 @@ void reorderTrackLayers(DocumentState& s) {
     }
 }
 
-// The track's frame that a frame edit leaves the playhead on: the same frame (by id) if it is still there.
-void stayOnFrame(DocumentState& s, int frameId) {
-    const int at = currentTrack(s).indexOfFrame(frameId);
-    if (at >= 0 && currentTrack(s).frameAtBeat(s.animation.beat) != at)
-        s.animation.beat = currentTrack(s).startBeat(at);
-}
-
-AnimationTrack makeTrack(DocumentState& s) {
-    Animation& a = s.animation;
-    AnimationTrack t;
-    t.id = a.nextTrackId++;
-    t.name = QStringLiteral("Track %1").arg(t.id);
-    t.current = -1;
-    return t;
-}
-
-// A new frame as New Frame and + Track make it: a frame's layers are its own, so it starts with one empty layer, named as a
-// frame's first ("Layer1"), not copied from or numbered after another frame's.
-AnimationFrame blankFrame(DocumentState& s) {
-    AnimationFrame f = makeFrame(s.animation);
-    FrameNodes nodes;
-    nodes.push_back(s.layers.makeRaster(LayerStack::layerName(1)));
-    f.current = nodes.back().props.id;
-    f.layers = FrameLayers::make(std::move(nodes));
-    return f;
-}
-
-// A layer or folder and everything inside it, counted.
-int nodesIn(const LayerNode& n) {
-    return std::accumulate(n.children.begin(), n.children.end(), 1, [](int count, const LayerNode& c) { return count + nodesIn(c); });
-}
-
 // The current track's frame `frame`'s layers, copied (deep: new ids) or blank.
 FrameNodes copiedLayers(DocumentState& s, int frame, bool blank, LayerId& current) {
     const AnimationTrack& t = currentTrack(s);
@@ -434,6 +253,14 @@ FrameNodes copiedLayers(DocumentState& s, int frame, bool blank, LayerId& curren
     const auto it = renamed.find(was);
     current = it != renamed.end() ? it->second : out.empty() ? kNoLayer : out.back().props.id;
     return out;
+}
+
+// A copy of a block on a track: it plays the same composite, so there are no layers to copy.
+AnimationFrame blockCopy(Animation& a, const AnimationFrame& from) {
+    AnimationFrame f = makeFrame(a);
+    f.composite = from.composite;
+    f.hold = from.hold;
+    return f;
 }
 
 // The current track's `frames`, in their order, copied `times` times over after the last of them (duplicateFrames: once). The
@@ -450,14 +277,19 @@ EditResult<int> copyFramesAfter(DocumentState& s, std::vector<int> frames, int t
     std::vector<AnimationFrame> copies(frames.size() * static_cast<std::size_t>(times));
     int target = 0;
     for (std::size_t i = 0; i < frames.size(); ++i) {
+        if (frames[i] == wasCurrent)
+            target = static_cast<int>(i);
+        if (const AnimationFrame& from = currentTrack(s).frames[static_cast<std::size_t>(frames[i])]; from.isBlock()) {
+            for (std::size_t at = i; at < copies.size(); at += frames.size())
+                copies[at] = blockCopy(a, from);
+            continue;
+        }
         const OwnLayers held = ownLayers(s, frames[i]);  // read back from the frame store once for all its copies
         for (std::size_t at = i; at < copies.size(); at += frames.size()) {
             AnimationFrame& f = copies[at] = makeFrame(a);
             f.hold = currentTrack(s).holdOf(frames[i]);
             f.layers = FrameLayers::make(copiedLayers(s, frames[i], false, f.current));
         }
-        if (frames[i] == wasCurrent)
-            target = static_cast<int>(i);
     }
     AnimationTrack& t = currentTrack(s);
     stashTrack(s, t);
@@ -518,7 +350,7 @@ void noteCurrentLayer(DocumentState& s) {
             continue;
         if (const int t = s.animation.trackOfLayer(n.props.id); t >= 0) {
             AnimationTrack& track = s.animation.tracks[static_cast<std::size_t>(t)];
-            if (track.current >= 0)
+            if (track.current >= 0 && !track.onBlock())
                 track.frames[static_cast<std::size_t>(track.current)].current = s.current;
         }
         return;
@@ -535,21 +367,22 @@ int plainEnd(const AnimationTrack& t) {
     return t.startBeat(t.frameCount() - 1) + (last.holdAlways ? 1 : last.hold);
 }
 
-// Hold Always is a last frame's alone: one that isn't last any more keeps the length it had, as a plain hold. Each that stays
-// holds to the end of the longest track.
-void resolveHoldAlways(Animation& a) {
+}
+
+void resolveHoldAlways(std::vector<AnimationTrack>& tracks) {
     int end = 1;
-    for (AnimationTrack& t : a.tracks) {
-        for (int i = 0; i + 1 < t.frameCount(); ++i)
-            t.frames[static_cast<std::size_t>(i)].holdAlways = false;
+    for (AnimationTrack& t : tracks) {
+        for (int i = 0; i + 1 < t.frameCount(); ++i) {
+            AnimationFrame& f = t.frames[static_cast<std::size_t>(i)];
+            if (std::exchange(f.holdAlways, false) && f.isBlock())
+                f.hold = std::min(f.hold, AnimationFrame::kMaxBlockBeats);
+        }
         if (t.hasFrames())
             end = std::max(end, plainEnd(t));
     }
-    for (AnimationTrack& t : a.tracks)
+    for (AnimationTrack& t : tracks)
         if (!t.frames.empty() && t.frames.back().holdAlways)
             t.frames.back().hold = std::max(1, end - t.startBeat(t.frameCount() - 1));
-}
-
 }
 
 void normalize(DocumentState& s) {
@@ -557,7 +390,7 @@ void normalize(DocumentState& s) {
     if (a.tracks.empty())
         return;
     keepMediaTracks(s);
-    resolveHoldAlways(a);
+    resolveHoldAlways(a.tracks);
     a.currentTrack = nearestFramesTrack(a, std::clamp(a.currentTrack, 0, a.trackCount() - 1));
     const std::vector<LayerNode>& kids = topLevel(s);
     const auto isTop = [&](LayerId id) { return std::ranges::any_of(kids, [id](const LayerNode& n) { return n.props.id == id; }); };
@@ -692,12 +525,19 @@ EditResult<> deleteFrames(DocumentState& s, std::vector<int> frames) {
 
 CopiedFrames copiedFrames(const DocumentState& s, std::vector<int> frames) {
     const Animation& a = s.animation;
-    CopiedFrames out{s.layers.size(), {}};
+    CopiedFrames out{s.layers.size(), {}, {}, 0};
     if (a.track() && !a.track()->isDrawn())
         return out;
     for (const int frame : cleaned(s, std::move(frames))) {
         AnimationFrame f;
         f.hold = a.holdOf(frame);
+        if (const int id = a.track() ? a.track()->frames[static_cast<std::size_t>(frame)].composite : 0; id != 0) {
+            f.composite = id;
+            if (std::ranges::none_of(out.composites, [id](const CompositeHandle& c) { return c->id == id; }))
+                out.composites.push_back(a.composite(id));
+            out.frames.push_back(std::move(f));
+            continue;
+        }
         FrameNodes nodes;
         for (const LayerNode* n : ownLayers(s, frame))
             nodes.push_back(*n);  // shares tiles until either side is painted
@@ -709,7 +549,7 @@ CopiedFrames copiedFrames(const DocumentState& s, std::vector<int> frames) {
     return out;
 }
 
-EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int after) {
+EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int after, bool sameCanvas) {
     ensureFrames(s);
     if (copied.frames.empty() || !validFrame(s, after))
         return EditResult<int>::failure(EditError::NoSuchFrame);
@@ -717,11 +557,31 @@ EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int af
         return EditResult<int>::failure(EditError::NoSuchTrack);
     if (currentTrackLocked(s))
         return EditResult<int>::failure(EditError::TrackLocked);
-    if (copied.canvas != s.layers.size())
-        return EditResult<int>::failure(EditError::SizeMismatch);
     Animation& a = s.animation;
+    // Nested composites: allowed inside an open one unless a block plays that one.
+    if (auto may = blockMayGo(a.parked && !copied.composites.empty()); !may)
+        return EditResult<int>::failure(may.error());
+    if (copied.canvas != s.layers.size() && !std::ranges::all_of(copied.frames, &AnimationFrame::isBlock))
+        return EditResult<int>::failure(EditError::SizeMismatch);
+    // The composites the blocks play here: the same ones, unless they were copied from another canvas or have gone since.
+    std::map<int, int> played;
+    for (const CompositeHandle& c : copied.composites) {
+        if (sameCanvas && a.composite(c->id)) {
+            played[c->id] = c->id;
+            continue;
+        }
+        const EditResult<int> added = adoptComposite(s, *c, copied.canvas);
+        if (!added)
+            return added;
+        played[c->id] = added.value();
+    }
     std::vector<AnimationFrame> copies;
     for (const AnimationFrame& from : copied.frames) {
+        if (from.isBlock()) {
+            copies.push_back(blockCopy(a, from));
+            copies.back().composite = played.at(from.composite);
+            continue;
+        }
         AnimationFrame f = makeFrame(a);
         f.hold = from.hold;
         std::map<LayerId, LayerId> renamed;
@@ -748,7 +608,16 @@ EditResult<> keepOnly(DocumentState& s) {
     Animation& a = s.animation;
     if (a.tracks.empty())
         return Failure::failure(EditError::NoChange);
-    // What the playhead shows is in the stack already, and stays as ordinary layers.
+    if (a.parked)
+        return Failure::failure(EditError::CompositeOpen);  // the timeline set aside would go unseen
+    // What the playhead shows is in the stack already, and stays as ordinary layers; a block's copies become the canvas's own.
+    std::map<LayerId, LayerId> renamed;
+    for (const AnimationTrack& t : a.tracks)
+        if (t.onBlock())
+            for (const LayerId id : t.layers)
+                reassignIds(s.layers, *s.layers.find(id), &renamed);
+    if (const auto own = renamed.find(s.current); own != renamed.end())
+        s.current = own->second;
     const Animation old = a;
     a = Animation{};
     a.fps = old.fps;
@@ -757,7 +626,9 @@ EditResult<> keepOnly(DocumentState& s) {
     a.nextFrameId = old.nextFrameId;
     a.nextSoundId = old.nextSoundId;
     a.nextTrackId = old.nextTrackId;
-    return {};
+    a.nextCompositeId = old.nextCompositeId;
+    // The blocks' copies count now (layersAndFolders), a composite on several tracks once for each.
+    return renamed.empty() || layersAndFolders(s) <= file_limits::kMaxLayers ? Failure{} : Failure::failure(EditError::MoreLayersThanAFile);
 }
 
 EditResult<> changeHold(DocumentState& s, std::vector<int> frames, int delta) {
@@ -771,7 +642,7 @@ EditResult<> changeHold(DocumentState& s, std::vector<int> frames, int delta) {
     bool changed = false;
     for (int f : frames) {
         AnimationFrame& frame = currentTrack(s).frames[static_cast<std::size_t>(f)];
-        const int next = std::clamp(frame.hold + delta, 1, AnimationFrame::kMaxHold);
+        const int next = std::clamp(frame.hold + delta, 1, frame.maxHold());
         changed = changed || next != frame.hold;
         frame.hold = next;
         frame.holdAlways = false;  // a hold set on it
@@ -795,12 +666,12 @@ EditResult<> setHolds(DocumentState& s, std::vector<int> frames, int hold) {
         return Failure::failure(EditError::NoSuchFrame);
     ensureFrames(s);
     const int stayOn = s.animation.frameId(s.animation.currentFrame());
-    hold = std::clamp(hold, 1, AnimationFrame::kMaxHold);
     bool changed = false;
     for (int f : frames) {
         AnimationFrame& frame = currentTrack(s).frames[static_cast<std::size_t>(f)];
         const bool wasAlways = std::exchange(frame.holdAlways, false);  // a hold set on it
-        changed = std::exchange(frame.hold, hold) != hold || wasAlways || changed;
+        const int wanted = std::clamp(hold, 1, frame.maxHold());
+        changed = std::exchange(frame.hold, wanted) != wanted || wasAlways || changed;
     }
     if (!changed)
         return Failure::failure(EditError::NoChange);
@@ -819,7 +690,7 @@ EditResult<> setHoldAlways(DocumentState& s, int frame, bool always) {
     if (std::exchange(t.frames.back().holdAlways, always) == always)
         return Failure::failure(EditError::NoChange);
     const int stayOn = s.animation.frameId(s.animation.currentFrame());
-    resolveHoldAlways(s.animation);
+    resolveHoldAlways(s.animation.tracks);
     stayOnFrame(s, stayOn);
     install(s);
     return {};
@@ -961,6 +832,11 @@ EditResult<int> duplicateTrack(DocumentState& s, int track) {
     copy.hidden = from.hidden;
     copy.label = from.label;
     for (int i = 0; i < from.frameCount(); ++i) {
+        if (const AnimationFrame& block = from.frames[static_cast<std::size_t>(i)]; block.isBlock()) {
+            copy.frames.push_back(blockCopy(a, block));
+            copy.frames.back().holdAlways = block.holdAlways;
+            continue;
+        }
         AnimationFrame f = makeFrame(a);
         f.hold = from.frames[static_cast<std::size_t>(i)].hold;
         f.holdAlways = from.frames[static_cast<std::size_t>(i)].holdAlways;
@@ -1041,18 +917,23 @@ EditResult<> clearTrack(DocumentState& s, int track) {
     const int wasCurrent = a.currentTrack;
     a.currentTrack = track;
     AnimationTrack& t = currentTrack(s);
-    const bool empty = t.frameCount() == 1 && t.holdOf(0) == 1 && !frameHasDrawing(s, track, 0);
+    const bool empty = t.frameCount() == 1 && t.holdOf(0) == 1 && !t.frames.front().isBlock() && !frameHasDrawing(s, track, 0);
     if (empty) {
         a.currentTrack = wasCurrent;
         return Failure::failure(EditError::NoChange);
     }
-    AnimationFrame f = makeFrame(a);
-    FrameNodes nodes = copiedLayers(s, t.frameAtBeat(a.beat), true, f.current);
-    if (nodes.empty()) {
-        nodes.push_back(s.layers.makeRaster(s.layers.nextLayerName()));
-        f.current = nodes.back().props.id;
+    AnimationFrame f;
+    if (const int at = t.frameAtBeat(a.beat); t.frames[static_cast<std::size_t>(at)].isBlock()) {
+        f = blankFrame(s);  // its composite stays in the canvas
+    } else {
+        f = makeFrame(a);
+        FrameNodes nodes = copiedLayers(s, at, true, f.current);
+        if (nodes.empty()) {
+            nodes.push_back(s.layers.makeRaster(s.layers.nextLayerName()));
+            f.current = nodes.back().props.id;
+        }
+        f.layers = FrameLayers::make(std::move(nodes));
     }
-    f.layers = FrameLayers::make(std::move(nodes));
     stashTrack(s, t);
     t.frames.clear();
     t.frames.push_back(std::move(f));
@@ -1068,6 +949,10 @@ EditResult<> clearFrames(DocumentState& s, std::vector<int> frames) {
         return Failure::failure(EditError::NoSuchFrame);
     if (auto locked = unlessLocked(s); !locked)
         return locked;
+    std::erase_if(frames,
+                  [&s](int f) { return s.animation.track() && s.animation.track()->frames[static_cast<std::size_t>(f)].isBlock(); });
+    if (frames.empty())
+        return Failure::failure(EditError::InComposite);
     if (static_cast<int>(frames.size()) == s.animation.frameCount())
         return clearTrack(s, s.animation.currentTrack);
     const auto clear = [&](const auto& self, LayerNode& n) -> bool {
@@ -1200,7 +1085,7 @@ EditResult<> setPlayback(DocumentState& s, double fps, bool loop) {
         return Failure::failure(EditError::NoChange);
     a.fps = fps;
     a.loop = loop;
-    separateSounds(a);  // the clips keep their beats, so their lengths in beats change
+    separateCanvasSounds(a);  // the clips keep their beats, so their lengths in beats change
     return {};
 }
 
@@ -1217,6 +1102,8 @@ EditResult<> setPlayRange(DocumentState& s, int start, int end) {
 }
 
 EditResult<int> addSound(DocumentState& s, SoundClip clip) {
+    if (s.animation.parked)
+        return EditResult<int>::failure(EditError::CompositeOpen);  // a composite holds no sound
     ensureFrames(s);
     Animation& a = s.animation;
     AnimationTrack t;
@@ -1375,6 +1262,8 @@ AnimationFrame pictureFrame(DocumentState& s, const QImage& picture, const QStri
 
 EditResult<int> addPictureTrack(DocumentState& s, const PictureTrack& spec, const std::function<QImage(int)>& picture,
                                 const FrameProgress& progress) {
+    if (s.animation.parked)
+        return EditResult<int>::failure(EditError::CompositeOpen);  // a composite holds no sound, nor a video's length of frames
     ensureFrames(s);
     Animation& a = s.animation;
     const int beats = spec.beats > 0 ? spec.beats : spec.pictures * spec.step;
@@ -1444,38 +1333,44 @@ EditResult<> onHeldLayers(DocumentState& s, FrameHandle& layers, const std::func
 }
 
 EditResult<> onEveryFrame(DocumentState& s, const std::function<EditResult<>(DocumentState&)>& op, const FrameProgress& progress) {
-    int total = 0;
-    for (const AnimationTrack& track : s.animation.tracks)
-        total += static_cast<int>(std::ranges::count_if(track.frames, [](const AnimationFrame& f) { return f.layers != nullptr; }));
+    Animation& a = s.animation;
+    const std::vector<FramePlace> places = everyFrame(a);
+    const int total = static_cast<int>(std::ranges::count_if(places, [](const FramePlace& p) { return p.frame().layers != nullptr; }));
+    // A block's copies out of the stack, or `op` would change them too: they come back as their composite's frames are by then.
+    const bool onBlock = std::ranges::any_of(a.tracks, &AnimationTrack::onBlock);
+    for (AnimationTrack& t : a.tracks)
+        if (t.onBlock())
+            stashTrack(s, t);
     const std::shared_ptr<FrameStore> store = FrameStore::shared();
     int done = 0;
-    for (AnimationTrack& track : s.animation.tracks) {
-        for (AnimationFrame& f : track.frames) {
-            if (!f.layers)
-                continue;
-            if (auto edited = onHeldLayers(s, f.layers, op); !edited)
-                return edited;
-            if (store)
-                store->waitForJobsAtMost(FrameStore::kJobsAhead);
-            if (progress && !progress(++done, total))
-                return Failure::failure(EditError::Cancelled);
+    EditResult<> result;
+    editEveryTimeline(a, [&](std::vector<AnimationTrack>& tracks) {
+        bool changed = false;
+        for (AnimationTrack& track : tracks) {
+            for (AnimationFrame& f : track.frames) {
+                if (!f.layers || !result)
+                    continue;
+                const FrameHandle before = f.layers;
+                result = onHeldLayers(s, f.layers, op);
+                changed = changed || f.layers != before;
+                if (!result)
+                    continue;
+                if (store)
+                    store->waitForJobsAtMost(FrameStore::kJobsAhead);
+                if (progress && !progress(++done, total))
+                    result = Failure::failure(EditError::Cancelled);
+            }
         }
-    }
-    return op(s);
-}
-
-namespace {
-
-// The cells of drawn tracks' frames, in order, without repeats or ones outside them.
-std::vector<FrameCell> cleanedCells(const DocumentState& s, std::vector<FrameCell> cells) {
-    std::ranges::sort(cells);
-    cells.erase(std::ranges::unique(cells).begin(), cells.end());
-    std::erase_if(cells, [&](const FrameCell& c) {
-        return !isFramesTrack(s, c.track) || c.frame < 0 || c.frame >= s.animation.tracks[static_cast<std::size_t>(c.track)].frameCount();
+        return changed;
     });
-    return cells;
-}
-
+    if (!result)
+        return result;
+    result = op(s);
+    if (result && onBlock) {
+        install(s);
+        chooseTrackLayer(s);
+    }
+    return result;
 }
 
 EditResult<> onFrames(DocumentState& s, std::vector<FrameCell> cells, const std::function<EditResult<>(DocumentState&)>& op,
@@ -1486,6 +1381,9 @@ EditResult<> onFrames(DocumentState& s, std::vector<FrameCell> cells, const std:
     const auto trackOf = [&](const FrameCell& c) -> AnimationTrack& { return s.animation.tracks[static_cast<std::size_t>(c.track)]; };
     if (std::ranges::any_of(cells, [&](const FrameCell& c) { return trackOf(c).locked; }))
         return Failure::failure(EditError::TrackLocked);
+    std::erase_if(cells, [&](const FrameCell& c) { return trackOf(c).frames[static_cast<std::size_t>(c.frame)].isBlock(); });
+    if (cells.empty())
+        return Failure::failure(EditError::InComposite);  // their composites' frames are changed inside them
     for (const FrameCell& c : cells)
         stashTrack(s, trackOf(c));  // the frames at the playhead held out of the stack too, as the others are
     const std::shared_ptr<FrameStore> store = FrameStore::shared();
@@ -1549,10 +1447,20 @@ EditResult<> onEachTrack(DocumentState& s, std::vector<FrameCell> cells,
 EditResult<> repeatFrames(DocumentState& s, const std::vector<FrameCell>& cells, int times) {
     ensureFrames(s);
     const int copies = times - 1;
+    const std::vector<FrameCell> repeated = cleanedCells(s, cells);
+    // Frames bring layers with them, held to the limit below; blocks don't.
+    const bool blocks = std::ranges::any_of(repeated, [&](const FrameCell& c) {
+        return s.animation.tracks[static_cast<std::size_t>(c.track)].frames[static_cast<std::size_t>(c.frame)].isBlock();
+    });
+    if (blocks && std::ssize(everyFrame(s.animation)) + std::int64_t{std::ssize(repeated)} * copies > file_limits::kMaxFrames)
+        return Failure::failure(EditError::MoreThanAFileHolds);
     std::int64_t selected = 0;  // the layers and folders of the frames, which each repeat adds again
-    for (const FrameCell& c : cleanedCells(s, cells))
+    for (const FrameCell& c : repeated) {
+        if (s.animation.tracks[static_cast<std::size_t>(c.track)].frames[static_cast<std::size_t>(c.frame)].isBlock())
+            continue;  // its composite's layers are held once, however often it plays
         for (const LayerNode* n : ownOutline(s, c.track, c.frame))
             selected += nodesIn(*n);
+    }
     if (layersAndFolders(s) + selected * copies > file_limits::kMaxLayers)
         return Failure::failure(EditError::TooManyLayers);
     return onEachTrack(s, cells, [copies](DocumentState& t, std::vector<int> frames) {
@@ -1582,6 +1490,9 @@ std::vector<LayerId> layersNamed(const LayerStack& layers, const QString& name) 
 std::vector<FrameCell> framesWithout(const DocumentState& s, const std::vector<FrameCell>& cells, const QString& name) {
     std::vector<FrameCell> out;
     for (const FrameCell& c : cleanedCells(s, cells)) {
+        if (!s.animation.tracks.empty() &&
+            s.animation.tracks[static_cast<std::size_t>(c.track)].frames[static_cast<std::size_t>(c.frame)].isBlock())
+            continue;  // passed by whatever its layers are named (onFrames)
         std::vector<LayerId> found;
         for (const LayerNode* n : ownOutline(s, c.track, c.frame).nodes)
             collectNamed(*n, name, found);
@@ -1618,7 +1529,7 @@ DocumentState unstashed(DocumentState s) {
 
 void sealStack(DocumentState& s) {
     for (AnimationTrack& t : s.animation.tracks) {
-        if (t.current < 0)
+        if (t.current < 0 || t.onBlock())
             continue;
         const std::vector<const LayerNode*> own = stackLayers(s, t);
         if (t.loadedNodes && sameLayers(*t.loadedNodes, own))
@@ -1634,8 +1545,14 @@ void sealStack(DocumentState& s) {
 LayerStack beatStack(const DocumentState& s, int beat) {
     LayerStack out = s.layers;
     const Animation& a = s.animation;
+    // A block's copies are those of one beat of its composite, and none in the canvas as a file keeps it (withoutCopies).
+    const auto copiesShown = [&](const AnimationTrack& t) {
+        return t.shown && t.shown == a.composite(t.frames[static_cast<std::size_t>(t.current)].composite) &&
+               t.shownBeat == compositeBeat(a, t, beat);
+    };
     const bool installed = std::ranges::all_of(a.tracks, [&](const AnimationTrack& t) {
-        return t.hidden || !t.hasFrames() || t.current == (t.showsAt(beat) ? t.frameAtBeat(beat) : -1);
+        return t.hidden || !t.hasFrames() ||
+               (t.current == (t.showsAt(beat) ? t.frameAtBeat(beat) : -1) && (!t.onBlock() || copiesShown(t)));
     });
     std::vector<LayerNode>& kids = out.root().children;
     if (installed) {
@@ -1647,9 +1564,13 @@ LayerStack beatStack(const DocumentState& s, int beat) {
         const AnimationTrack& t = a.tracks[static_cast<std::size_t>(i)];
         if (t.hidden || !t.hasFrames() || !t.showsAt(beat))
             continue;
+        const int frame = t.frameAtBeat(beat);
         std::vector<LayerNode> own;
-        for (const LayerNode* n : ownLayers(s, i, t.frameAtBeat(beat)))
-            own.push_back(*n);
+        if (t.frames[static_cast<std::size_t>(frame)].isBlock())
+            own = blockLayers(a, t, beat);
+        else
+            for (const LayerNode* n : ownLayers(s, i, frame))
+                own.push_back(*n);
         if (t.faded())
             kids.push_back(trackFolder(t, std::move(own)));
         else
@@ -1672,17 +1593,15 @@ std::vector<FrameHandle> handlesAt(const DocumentState& s, int beat) {
 }
 
 int layersAndFolders(const DocumentState& s) {
+    const Animation& a = s.animation;
     int count = 0;
-    const auto walk = [&count](const auto& self, const std::vector<LayerNode>& nodes) -> void {
-        for (const LayerNode& n : nodes) {
-            ++count;
-            self(self, n.children);
-        }
-    };
-    walk(walk, s.layers.root().children);
-    for (const AnimationTrack& t : s.animation.tracks)
-        for (const AnimationFrame& f : t.frames)
-            count += f.layers ? f.layers->nodeCount() : 0;
+    for (const LayerNode& n : s.layers.root().children) {
+        const int t = a.trackOfLayer(n.props.id);
+        if (t < 0 || !a.tracks[static_cast<std::size_t>(t)].onBlock())  // a block's copies are never saved
+            count += nodesIn(n);
+    }
+    for (const FramePlace& place : everyFrame(a))
+        count += place.frame().layers ? place.frame().layers->nodeCount() : 0;
     return count;
 }
 
@@ -1802,6 +1721,12 @@ void putFrame(DocumentState& s, FrameSlice slice) {
 bool frameHasDrawing(const DocumentState& s, int track, int frame) {
     if (validTrack(s, track)) {
         const AnimationTrack& t = s.animation.tracks[static_cast<std::size_t>(track)];
+        if (frame >= 0 && frame < t.frameCount() && t.frames[static_cast<std::size_t>(frame)].isBlock()) {
+            const CompositeHandle c = s.animation.composite(t.frames[static_cast<std::size_t>(frame)].composite);
+            return c && std::ranges::any_of(c->tracks, [](const AnimationTrack& inner) {
+                       return std::ranges::any_of(inner.frames, [](const AnimationFrame& f) { return f.layers && f.layers->hasDrawing(); });
+                   });
+        }
         if (frame >= 0 && frame < t.frameCount() && frame != t.current) {
             const FrameHandle& handle = t.frames[static_cast<std::size_t>(frame)].layers;
             return handle && handle->hasDrawing();

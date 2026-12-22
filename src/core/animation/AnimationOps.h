@@ -24,6 +24,9 @@ void ensureFrames(DocumentState& s);
 // track of the layer under it (else the current track). Forgets ids that are no longer top-level layers. Document calls it
 // after every edit.
 void normalize(DocumentState& s);
+// The length of the frames held always, on the tracks of one timeline or composite: Hold Always is a last frame's alone, so one that
+// isn't last any more keeps the length it had, as a plain hold; each that stays holds to the end of the longest track.
+void resolveHoldAlways(std::vector<AnimationTrack>& tracks);
 // Choosing a layer chooses its track as the current one, and its frame remembers it. Not an undo step.
 void followLayer(DocumentState& s, LayerId id);
 
@@ -53,20 +56,23 @@ EditResult<> deleteFrames(DocumentState& s, std::vector<int> frames);
 struct CopiedFrames {
     QSize canvas;
     std::vector<AnimationFrame> frames;
+    std::vector<CompositeHandle> composites;  // the ones the blocks among them play, as they were then
+    int document = 0;  // the canvas they are from (Document sets it): there its blocks play its own composites
 };
 // The current track's frames (in their order), copied; the state is left as it is.
 CopiedFrames copiedFrames(const DocumentState& s, std::vector<int> frames);
 // Ctrl+V in the timeline: copies of `copied` after the current track's frame `after`, their layers given new ids; the playhead
 // goes to the first. Returns its index. NoSuchFrame with nothing copied, NoSuchTrack on a track that isn't drawn, TrackLocked
-// on a locked one, SizeMismatch when they were copied from a canvas of another size.
-EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int after);
+// on a locked one, SizeMismatch when they were copied from a canvas of another size (blocks alone fit any: pasteComposites).
+// `sameCanvas`: copied from this one, so its blocks go on playing its composites; from another, those are pasted with them.
+EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int after, bool sameCanvas = true);
 // Keep Only This Frame: what the playhead shows stays (every shown track's frame) as ordinary layers;
 // the other frames, the tracks and the sound clips go. The canvas is an ordinary picture again. NoChange on a picture.
 EditResult<> keepOnly(DocumentState& s);
 // Hold More / Hold Less: each frame's hold by `delta` beats, kept in 1 … kMaxHold. NoChange if none changed.
 EditResult<> changeHold(DocumentState& s, std::vector<int> frames, int delta);
 EditResult<> setHold(DocumentState& s, int frame, int hold);
-// Hold For: every one of the frames for `hold` beats (kept in 1 … kMaxHold). NoChange if all are already.
+// Hold For: every one of the frames for `hold` beats (kept in 1 … kMaxHold; a block, kMaxBlockBeats). NoChange if all are already.
 EditResult<> setHolds(DocumentState& s, std::vector<int> frames, int hold);
 // Hold Always on the current track's last frame (AnimationFrame::holdAlways), or off: a plain hold of the length it has.
 // NoSuchFrame for any other frame, TrackLocked on a locked track, NoChange if it is so already.
@@ -209,6 +215,7 @@ std::vector<FrameCell> framesWithout(const DocumentState& s, const std::vector<F
 EditResult<> clearToOneLayer(DocumentState& frame);
 
 // The layers and folders of the canvas and every frame, at any depth: what a file's layer limit counts (file_limits::kMaxLayers).
+// A composite's frames count once, a block's copies in the stack not at all.
 int layersAndFolders(const DocumentState& s);
 // The layers that make up the picture at `beat`: every shown track's frame there, as a stack (copies sharing their tiles), a
 // faded track's in a folder at its opacity.
@@ -237,6 +244,7 @@ struct OwnLayers {
 };
 OwnLayers ownLayers(const DocumentState& s, int track, int frame);
 OwnLayers ownLayers(const DocumentState& s, int frame);  // the current track's
+// A block has none of its own: at the playhead the copies in the stack are given, away from it nothing (Composites.h: shownAt).
 // The same without needing their pixels (FrameLayers::outline): names and structure, never read back from the store.
 OwnLayers ownOutline(const DocumentState& s, int track, int frame);
 OwnLayers ownOutline(const DocumentState& s, int frame);  // the current track's

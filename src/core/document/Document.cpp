@@ -28,6 +28,7 @@
 namespace doodlebold {
 
 int Document::s_untitledCounter = 0;
+int Document::s_documentCounter = 0;
 
 namespace {
 
@@ -487,6 +488,8 @@ void Document::installState(DocumentState s) {
     const auto playhead = [](const Animation& a) { return std::tuple(a.currentFrame(), a.beat, a.currentTrack); };
     const auto oldPlayhead = playhead(m_state.animation);
     s.animation.view = m_state.animation.view;  // the timeline's view is not part of an undo step
+    // Nor are the composites' ids handed out: one undone is never another's, so a block copied before the undo can't play that one.
+    s.animation.nextCompositeId = std::max(s.animation.nextCompositeId, m_state.animation.nextCompositeId);
     m_state = std::move(s);
     if (!m_state.layers.find(m_state.current)) {
         const auto order = m_state.layers.displayOrder();
@@ -599,9 +602,16 @@ template <typename Op> auto Document::apply(const QString& text, Op&& op, int me
     R result = op(next);
     if (!result)
         return result;  // `next` may be half-modified; it is dropped
+    // Whatever the edit is, it changes no copy of a composite's layers; and after normalize, that no layer it made joined one.
+    if (!animation_ops::blocksUntouched(next))
+        return R::failure(EditError::InComposite);
     animation_ops::normalize(next);
+    if (!animation_ops::blocksUntouched(next))
+        return R::failure(EditError::InComposite);
     canvas_idle::changed();  // before the frames it sealed reach the frame store, which waits for quiet
     animation_ops::sealStack(next);
+    if (const std::optional<EditError> past = animation_ops::pastFileLimits(next.animation))
+        return R::failure(*past);
     DocumentState before = m_state;
     installState(next);
     pushUndo(new StateCommand(this, std::move(before), std::move(next), text, mergeKey, mergeLayer, changes));
@@ -1095,8 +1105,25 @@ bool Document::trackLocked(LayerId id) const {
     return false;
 }
 
+bool Document::onBlock(LayerId id) const {
+    const AnimationTrack* current = m_state.animation.track();
+    if (current && current->onBlock())
+        return true;
+    return std::ranges::any_of(m_state.animation.tracks, [&](const AnimationTrack& t) {
+        return t.onBlock() && std::ranges::any_of(t.layers, [&](LayerId top) {
+                   const LayerNode* n = m_state.layers.find(top);
+                   const auto holds = [id](const auto& self, const LayerNode& node) -> bool {
+                       return node.props.id == id || std::ranges::any_of(node.children, [&](const LayerNode& c) { return self(self, c); });
+                   };
+                   return n && holds(holds, *n);
+               });
+    });
+}
+
 EditResult<TiledImage*> Document::paintTarget(LayerId id) {
     id = reachLayer(id);  // the current track's own, shown (reachLayer)
+    if (onBlock(id))
+        return EditResult<TiledImage*>::failure(EditError::InComposite);
     LayerNode* n = m_state.layers.find(id);
     if (!n)
         return EditResult<TiledImage*>::failure(EditError::NoSuchLayer);
@@ -1153,6 +1180,8 @@ void Document::commitPixelEdit(LayerId id, const TileMap& before, const QString&
 
 EditResult<TiledImage*> Document::maskPaintTarget(LayerId id) {
     using R = EditResult<TiledImage*>;
+    if (onBlock(id))
+        return R::failure(EditError::InComposite);
     const LayerNode* n = m_state.layers.find(id);
     if (!n)
         return R::failure(EditError::NoSuchLayer);
@@ -1252,6 +1281,8 @@ bool Document::restoreHidden(LayerId id, const TileMap& tiles) {
 
 void Document::restoreTiles(LayerId id, const TileMap& tiles) {
     if (!m_state.layers.find(id)) {
+        // Painted inside a composite, or on the timeline with one open since: that one is opened first.
+        (void)movePlayhead([id](DocumentState& s) { return animation_ops::openTimelineOf(s, id); });
         // Painted on another frame: undo and redo go back to it. On a hidden track's frame the pixels change where they are.
         if (restoreHidden(id, tiles)) {
             emit animationChanged();
@@ -1525,12 +1556,60 @@ EditResult<> Document::deleteFrames(const std::vector<int>& frames) {
     return apply(tr("Delete Frame"), [&](DocumentState& s) { return animation_ops::deleteFrames(s, frames); });
 }
 
+animation_ops::CopiedFrames Document::copyFrames(const std::vector<int>& frames) const {
+    animation_ops::CopiedFrames copied = animation_ops::copiedFrames(m_state, frames);
+    copied.document = m_serial;
+    return copied;
+}
+
 EditResult<int> Document::pasteFrames(const animation_ops::CopiedFrames& frames, int after) {
-    return apply(tr("Paste Frames"), [&](DocumentState& s) { return animation_ops::pasteFrames(s, frames, after); });
+    const bool sameCanvas = frames.document == m_serial;
+    return apply(tr("Paste Frames"), [&](DocumentState& s) { return animation_ops::pasteFrames(s, frames, after, sameCanvas); });
 }
 
 EditResult<> Document::keepOnlyCurrentFrame() {
     return apply(tr("Keep Only This Frame"), [](DocumentState& s) { return animation_ops::keepOnly(s); });
+}
+
+EditResult<> Document::openComposite(int id, int beat) {
+    return movePlayhead([=](DocumentState& s) { return animation_ops::openComposite(s, id, beat); });
+}
+
+EditResult<> Document::closeComposite() {
+    return movePlayhead([](DocumentState& s) { return animation_ops::closeComposite(s); });
+}
+
+EditResult<int> Document::makeComposite(const std::vector<animation_ops::FrameCell>& cells, const QString& name) {
+    return apply(tr("Make Composite"), [&](DocumentState& s) { return animation_ops::makeComposite(s, cells, name); });
+}
+
+EditResult<int> Document::placeComposite(int id, int track, int at) {
+    return apply(tr("Place Composite"), [=](DocumentState& s) { return animation_ops::placeComposite(s, id, track, at); });
+}
+
+EditResult<> Document::repeatComposite(int track, int block, int times) {
+    return apply(tr("Repeat Composite"), [=](DocumentState& s) { return animation_ops::repeatComposite(s, track, block, times); });
+}
+
+EditResult<> Document::breakApart(int track, int block) {
+    return apply(tr("Break Apart"), [=](DocumentState& s) { return animation_ops::breakApart(s, track, block); });
+}
+
+EditResult<> Document::renameComposite(int id, const QString& name) {
+    return apply(tr("Rename Composite"), [&](DocumentState& s) { return animation_ops::renameComposite(s, id, name); });
+}
+
+EditResult<int> Document::deleteComposites(const std::vector<int>& ids) {
+    return apply(tr("Delete Composites"), [&](DocumentState& s) { return animation_ops::deleteComposites(s, ids); });
+}
+
+EditResult<std::vector<int>> Document::duplicateComposites(const std::vector<int>& ids) {
+    return apply(tr("Duplicate Composites"),
+                 [&](DocumentState& s) { return animation_ops::pasteComposites(s, animation_ops::copiedComposites(s, ids)); });
+}
+
+EditResult<std::vector<int>> Document::pasteComposites(const animation_ops::CopiedComposites& copied) {
+    return apply(tr("Paste Composites"), [&](DocumentState& s) { return animation_ops::pasteComposites(s, copied); });
 }
 
 EditResult<> Document::changeHold(const std::vector<int>& frames, int delta) {
