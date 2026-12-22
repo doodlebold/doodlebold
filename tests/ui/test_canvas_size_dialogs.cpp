@@ -597,6 +597,24 @@ TEST_F(CanvasSizeDialogs, RowsStandInOrder) {
     EXPECT_EQ(image.preview()->y() - imageCurrent->geometry().bottom(), canvas.preview()->y() - current->geometry().bottom());
 }
 
+// The anchor's cells stand in the middle of the dialog, under the preview's middle, with their label centred above them.
+TEST_F(CanvasSizeDialogs, AnchorStandsInTheMiddle) {
+    CanvasSizeDialog dialog(QSize(2000, 1500));
+    open(dialog);
+    const QLabel* label = nullptr;
+    for (const QLabel* l : dialog.findChildren<QLabel*>())
+        if (l->text() == QLatin1String("Anchor"))
+            label = l;
+    ASSERT_TRUE(label);
+    const QRect cells = onScreen(dialog.anchorButton(0)).united(onScreen(dialog.anchorButton(8))), name = onScreen(label);
+    const int middle = onScreen(&dialog).center().x();
+    EXPECT_NEAR(cells.center().x(), middle, 1);
+    EXPECT_NEAR(onScreen(dialog.preview()).center().x(), middle, 1);
+    EXPECT_NEAR(name.center().x(), middle, 1);
+    EXPECT_EQ(cells.top() - name.bottom() - 1, Theme::comfortable::kLabelGap);
+    EXPECT_EQ(name.top() - onScreen(dialog.unitCombo()).bottom() - 1, Theme::comfortable::kRowGap);
+}
+
 // Fonts draw here, unlike in the unit tests: a text layer moves with the picture and keeps its text.
 TEST_F(CanvasSizeDialogs, TextLayersMoveAndScale) {
     Document doc(QSize(200, 150), Qt::white);

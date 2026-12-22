@@ -480,10 +480,13 @@ CanvasSizeDialog::CanvasSizeDialog(const QSize& current, CanvasPicture picture, 
         cells->addWidget(b, cell / kAnchorSide, cell % kAnchorSide);
         m_anchors[static_cast<std::size_t>(cell)] = b;
     }
-    QLabel* anchorLabel = rightLabel(tr("Anchor :"), this);
-    anchorLabel->setFixedHeight(Theme::compact::kControlMd);  // a cell's, so that it reads as the first row of cells' label
-    grid->addWidget(anchorLabel, row, 0, Qt::AlignRight | Qt::AlignTop);
-    grid->addLayout(cells, row, 1, 1, 2, Qt::AlignLeft);
+    // Across all the columns, so that the cells stand under the preview's middle.
+    auto* anchor = new QVBoxLayout;
+    anchor->setSpacing(Theme::metric(Theme::Metric::FieldGap));
+    anchor->addWidget(new QLabel(tr("Anchor"), this), 0, Qt::AlignHCenter);
+    anchor->addLayout(cells);
+    anchor->setAlignment(cells, Qt::AlignHCenter);
+    grid->addLayout(anchor, row, 0, 1, grid->columnCount());
 
     m_preview = new PreviewBox(QStringLiteral("preview"), this);
     m_preview->setMinimumWidth(2 * kPreviewSide + Theme::kSpace5);  // as Image Size's two boxes and the gap between them
