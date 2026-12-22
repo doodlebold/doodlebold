@@ -50,6 +50,7 @@ void MainWindow::buildTimeline() {
     // The panel's own Timeline menu is its title.
     if (auto* title = card->findChild<QLabel*>(QStringLiteral("cardTitle")))
         title->hide();
+    connect(panel, &TimelinePanel::openColourChanged, card, &PanelCard::setOutline);
     m_tabs->setTimelinePanel(card);
     // Kept for each UI size, as the panels' sizes are (layoutKey).
     m_tabs->setTimelineHeight(
@@ -94,6 +95,8 @@ void MainWindow::buildTimeline() {
         case DocumentTabs::TimelineCommand::Next: m_animation->nextFrame(); break;
         }
     });
+    connect(m_tabs, &DocumentTabs::openCompositeRequested, m_animation, &AnimationController::openComposite);
+    connect(m_tabs, &DocumentTabs::closeCompositeRequested, m_animation, &AnimationController::closeComposite);
     m_frameStatus = new QLabel(this);
     m_frameStatus->setObjectName(QStringLiteral("frameStatus"));
     statusBar()->addWidget(m_frameStatus);

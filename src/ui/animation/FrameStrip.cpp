@@ -8,6 +8,7 @@
 #include "ui/Components.h"
 #include "ui/Theme.h"
 #include "ui/animation/TimeRuler.h"
+#include "ui/animation/CompositeInk.h"
 #include "ui/animation/TrackLabels.h"
 #include "ui/tools/SelectionOverlay.h"
 
@@ -59,6 +60,9 @@ constexpr Theme::Px kFoldedRadius = Theme::kRadiusXs;
 // eye: 34 read as a coloured lane rather than a hint of one; 18 was faint beside a row that is its colour whole (feedback:
 // "color the entire block"), so 26, to match it.
 constexpr int kLabelTintAlpha = 26;  // component metric, described above
+// The lanes' tint inside a composite, in its colour, alpha 0-255: the approved mock's. Stronger than a label's, as it tells the
+// whole timeline apart, not one track.
+constexpr int kOpenTintAlpha = 34;  // component metric, described above
 // The dark ground of a hold's ×N chip on a thumbnail and its text: readable on any drawing, so not themed (data colours).
 constexpr QRgb kChipGround = qRgba(30, 30, 34, 200);
 constexpr QRgb kChipText = 0xffffffff;
@@ -1404,14 +1408,19 @@ void FrameStrip::paintEvent(QPaintEvent* event) {
         m_spinTimer.start();
 }
 
-// A labelled track's lane, faintly in its colour, so its frames and clips read as its (as asked).
+// A labelled track's lane, faintly in its colour, so its frames and clips read as its (as asked); inside a composite the others are
+// in the composite's.
 void FrameStrip::paintLabelTint(QPainter& p, int track) {
     if (!m_doc || track >= m_doc->animation().trackCount())
         return;
-    QColor tint = track_labels::colour(m_doc->animation().tracks[static_cast<std::size_t>(track)].label);
-    if (!tint.isValid())
+    const Animation& a = m_doc->animation();
+    QColor tint = track_labels::colour(a.tracks[static_cast<std::size_t>(track)].label);
+    if (tint.isValid())
+        tint.setAlpha(kLabelTintAlpha);
+    else if (tint = track_labels::ofOpenComposite(a); tint.isValid())
+        tint.setAlpha(kOpenTintAlpha);
+    else
         return;
-    tint.setAlpha(kLabelTintAlpha);
     p.fillRect(slotRect(track), tint);
 }
 
@@ -1548,7 +1557,7 @@ void FrameStrip::paintBlockName(QPainter& p, const QRect& strip, const Composite
     name.setLeft(name.left() + icon.width() + Theme::kSpace1);
     const QFont font = Theme::font(Theme::TextRole::Caption);
     p.setFont(font);
-    p.setPen(Theme::color(Token::Window));  // dark on every label colour
+    p.setPen(composite_ink::colour());
     p.drawText(name, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine,
                QFontMetrics(font).elidedText(composite.name, Qt::ElideRight, name.width()));
 }
@@ -1595,10 +1604,7 @@ void FrameStrip::refreshIcons() {
     if (!m_pencil.isNull() && m_pencil.devicePixelRatio() == devicePixelRatioF() && m_pencil.deviceIndependentSize().toSize() == size)
         return;
     m_pencil = QIcon(QStringLiteral(":/icons/tool-pencil.svg")).pixmap(size, devicePixelRatioF());
-    m_compositeIcon = QIcon(QStringLiteral(":/icons/composite.svg")).pixmap(size, devicePixelRatioF());
-    QPainter ink(&m_compositeIcon);  // the icons are light, and so are the name strips
-    ink.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    ink.fillRect(QRect(QPoint(0, 0), size), Theme::color(Token::Window));
+    m_compositeIcon = composite_ink::icon(QStringLiteral("composite"), size, devicePixelRatioF());
 }
 
 // Chosen frames' borders as the canvas's marching ants: half of kAntPeriod on, half off, moved on by the phase. Qt measures dashes

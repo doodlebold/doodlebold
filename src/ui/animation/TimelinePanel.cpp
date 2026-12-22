@@ -8,6 +8,7 @@
 #include "core/util/AppIdentity.h"
 #include "ui/Theme.h"
 #include "ui/ValueBar.h"
+#include "ui/animation/CompositeInk.h"
 #include "ui/animation/CompositeList.h"
 #include "ui/animation/FoldedTrackHeaders.h"
 #include "ui/animation/FrameStrip.h"
@@ -319,6 +320,46 @@ protected:
 
 }
 
+// The open composite's name on the top bar, on a tag in its colour with the composites' icon.
+class CompositeTag : public QLabel {
+public:
+    explicit CompositeTag(QWidget* parent) : QLabel(parent) {
+        setContentsMargins(Theme::kSpace2 + Theme::kIconMd + Theme::kSpace1, 0, Theme::kSpace2, 0);
+    }
+
+    // Whether that is another colour than it had. Invalid while no composite is open.
+    bool setColour(const QColor& colour) {
+        if (colour == m_colour)
+            return false;
+        m_colour = colour;
+        update();
+        return true;
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        if (m_icon.isNull() || m_icon.devicePixelRatio() != devicePixelRatioF())
+            m_icon = composite_ink::icon(QStringLiteral("composite"), QSize(Theme::kIconMd, Theme::kIconMd), devicePixelRatioF());
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        // The label may be taller than the tag: it keeps the bar's height.
+        const int tall = std::min<int>(height(), Theme::compact::kControlMd);
+        const QRect tag(0, (height() - tall) / 2, width(), tall);
+        p.setPen(Qt::NoPen);
+        p.setBrush(m_colour);
+        p.drawRoundedRect(tag, Theme::kRadiusSm, Theme::kRadiusSm);
+        p.drawPixmap(QPoint(Theme::kSpace2, tag.top() + (tall - Theme::kIconMd) / 2), m_icon);
+        p.setPen(composite_ink::colour());
+        p.setFont(font());
+        p.drawText(QRect(contentsMargins().left(), tag.top(), width() - contentsMargins().left(), tall),
+                   Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, text());
+    }
+
+private:
+    QColor m_colour;
+    QPixmap m_icon;
+};
+
 TimelinePanel::TimelinePanel(QWidget* parent)
     : QWidget(parent),
       m_strip(new FrameStrip),
@@ -545,13 +586,14 @@ void TimelinePanel::addOpenComposite(QHBoxLayout* row) {
     m_back->setIcon(QIcon(QStringLiteral(":/icons/arrow-left.svg")));
     m_back->setAccessibleName(tr("Back to the timeline"));
     connect(m_back, &QToolButton::clicked, this, &TimelinePanel::closeCompositeRequested);
-    m_openName = new QLabel(this);
+    m_openName = new CompositeTag(this);
     m_openName->setObjectName(QStringLiteral("timelineCompositeName"));
     m_openName->setTextFormat(Qt::PlainText);  // it may come from a file
     m_openName->setFont(Theme::font(Theme::TextRole::BodyStrong));
     m_openUses = components::mutedLabel(QString(), this);
     m_openUses->setObjectName(QStringLiteral("timelineCompositeUses"));
     m_openUses->setWordWrap(false);
+    m_openUses->setContentsMargins(Theme::kSpace2 - Theme::kSpace1, 0, 0, 0);  // the label gap from the tag, not the controls'
     for (QWidget* w : std::initializer_list<QWidget*>{m_back, m_openName, m_openUses}) {
         w->hide();
         row->addWidget(w);
@@ -572,6 +614,9 @@ void TimelinePanel::syncTopBar() {
     m_back->setVisible(open != nullptr);
     m_openName->setVisible(open && !compact);
     m_openUses->setVisible(open && !compact);
+    const QColor colour = a ? track_labels::ofOpenComposite(*a) : QColor();
+    if (m_openName->setColour(colour))
+        emit openColourChanged(colour);
     if (open) {
         m_openName->setText(m_openName->fontMetrics().elidedText(open->name, Qt::ElideRight, kOpenNameWidth));
         m_openUses->setText(CompositeList::usesText(animation_ops::blocksOf(*a, open->id)));

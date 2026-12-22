@@ -22,6 +22,7 @@ namespace doodlebold {
 
 class TimelineTitleButtons;
 class CanvasView;
+class CompositePill;
 class Document;
 class TabletStats;
 class ViewSelector;
@@ -73,6 +74,7 @@ public:
     void selectPreviousTab();
 
     RecordingPill* pillOf(const Document* doc) const;
+    CompositePill* compositePillOf(const Document* doc) const;
     TimelineTitleButtons* timelineButtonsOf(const Document* doc) const;
     // The timeline, under the canvases and above the view selector, with a handle between them to make it taller or shorter;
     // shown or hidden by setTimelineShown (for the current canvas).
@@ -104,6 +106,9 @@ signals:
     void currentDocumentChanged(doodlebold::Document* doc);
     void recordingCommand(doodlebold::Document* doc, doodlebold::RecordingPill::Command command);
     void timelineCommand(doodlebold::Document* doc, doodlebold::DocumentTabs::TimelineCommand command);
+    // From the pill over a canvas, which is the current one by then.
+    void openCompositeRequested(int composite, int beat);
+    void closeCompositeRequested();
     void timelineResized(int height);  // by its handle
     void documentTitleChanged();
 
@@ -122,6 +127,7 @@ private:
         QPointer<TimelapseReplayView> replay{};
         QLabel* badge = nullptr;
         TimelineTitleButtons* timeline = nullptr;
+        CompositePill* composite = nullptr;  // over the canvas
     };
 
     void addView(CanvasView* view, const QSize& canvas, Document* recorded);
@@ -131,6 +137,8 @@ private:
     void updateHeader(Entry& entry);
     void placePill(const Entry& entry);
     void placeReplay(const Entry& entry);
+    void addCompositePill(Entry& entry, Document* doc);
+    void placeCompositePill(const Entry& entry);
     void announceCurrent();
     void refresh(CanvasView* view);
     void refreshIcons();

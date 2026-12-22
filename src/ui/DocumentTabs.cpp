@@ -9,6 +9,7 @@
 #include "ui/Theme.h"
 #include "ui/ViewSelector.h"
 #include "ui/PanelCard.h"
+#include "ui/animation/CompositePill.h"
 #include "ui/animation/TimelineTitleButtons.h"
 #include "ui/panels/RowHandle.h"
 
@@ -175,6 +176,8 @@ DocumentTabs::~DocumentTabs() {
     for (const Entry& e : m_entries) {
         if (Document* doc = e.view->document())
             doc->disconnect(this);
+        if (e.composite)
+            e.composite->disconnect(this);
         silenceStateChanges(e.window);
     }
 }
@@ -258,6 +261,7 @@ void DocumentTabs::addView(CanvasView* view, const QSize& canvas, Document* reco
                 [this, pill](RecordingPill::Command command) { emit recordingCommand(pill->document(), command); });
         connect(window, &QMdiSubWindow::windowStateChanged, pill, [place](Qt::WindowStates, Qt::WindowStates) { place(); });
         place();
+        addCompositePill(m_entries.back(), recorded);
     }
     connect(view, &CanvasView::viewChanged, this, [this, view] { refresh(view); });
     connect(window, &QMdiSubWindow::windowStateChanged, this, [this, window](Qt::WindowStates, Qt::WindowStates now) {
@@ -317,6 +321,39 @@ void DocumentTabs::placeReplay(const Entry& entry) {
         entry.replay->setGeometry(entry.view->geometry());
 }
 
+void DocumentTabs::addCompositePill(Entry& entry, Document* doc) {
+    QMdiSubWindow* window = entry.window;
+    auto* pill = new CompositePill(doc, window);
+    entry.composite = pill;
+    const auto place = [this, window] {
+        if (const int at = indexOfWindow(window); at >= 0)
+            placeCompositePill(m_entries[static_cast<std::size_t>(at)]);
+    };
+    connect(pill, &CompositePill::changed, this, place);
+    connect(window, &QMdiSubWindow::windowStateChanged, pill, [place](Qt::WindowStates, Qt::WindowStates) { place(); });
+    // The timeline is the current canvas's: a press on another canvas's pill makes that one current first.
+    connect(pill, &CompositePill::openRequested, this, [this, window](int composite, int beat) {
+        m_area->setActiveSubWindow(window);
+        emit openCompositeRequested(composite, beat);
+    });
+    connect(pill, &CompositePill::closeRequested, this, [this, window] {
+        m_area->setActiveSubWindow(window);
+        emit closeCompositeRequested();
+    });
+    place();
+}
+
+// In the middle of the canvas's top edge; a timelapse's replay covers the canvas, and has a bar of its own.
+void DocumentTabs::placeCompositePill(const Entry& entry) {
+    CompositePill* pill = entry.composite;
+    if (!pill)
+        return;
+    pill->setVisible(pill->isWanted() && !entry.replay && !entry.window->isMinimized());
+    const QRect canvas = entry.view->geometry();
+    pill->move(canvas.left() + (canvas.width() - pill->width()) / 2, canvas.top() + Theme::kSpace2);
+    pill->raise();
+}
+
 TimelapseReplayView* DocumentTabs::showReplay(Document* doc, std::shared_ptr<const Timelapse> recording) {
     for (Entry& e : m_entries) {
         if (e.view->document() != doc)
@@ -335,6 +372,7 @@ TimelapseReplayView* DocumentTabs::showReplay(Document* doc, std::shared_ptr<con
         badge->adjustSize();
         e.badge = badge;
         placePill(e);
+        placeCompositePill(e);
         return e.replay;
     }
     return nullptr;
@@ -351,6 +389,7 @@ void DocumentTabs::endReplay(Document* doc) {
         delete e.badge;
         e.badge = nullptr;
         placePill(e);
+        placeCompositePill(e);
         if (e.window == m_area->activeSubWindow())
             e.view
                 ->setFocus();  // the canvas takes the keys back (not when another window came to the front: that would bring this one back)
@@ -362,6 +401,13 @@ TimelapseReplayView* DocumentTabs::replayOf(const Document* doc) const {
     for (const Entry& e : m_entries)
         if (e.view->document() == doc)
             return e.replay.data();
+    return nullptr;
+}
+
+CompositePill* DocumentTabs::compositePillOf(const Document* doc) const {
+    for (const Entry& e : m_entries)
+        if (e.view->document() == doc)
+            return e.composite;
     return nullptr;
 }
 
@@ -623,8 +669,10 @@ bool DocumentTabs::eventFilter(QObject* watched, QEvent* event) {
             keepInside(m_entries[static_cast<std::size_t>(at)].window);
     if (event->type() == QEvent::Resize || event->type() == QEvent::Move || event->type() == QEvent::Show) {
         const int at = indexOf(qobject_cast<CanvasView*>(watched));
-        if (at >= 0)
+        if (at >= 0) {
             placeReplay(m_entries[static_cast<std::size_t>(at)]);
+            placeCompositePill(m_entries[static_cast<std::size_t>(at)]);
+        }
     }
     if (event->type() == QEvent::Resize || event->type() == QEvent::Show) {
         const int at = indexOfWindow(qobject_cast<QMdiSubWindow*>(watched));
