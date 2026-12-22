@@ -31,6 +31,14 @@ struct Store {
     QTemporaryDir root;
 };
 
+// New composites have the first of the label colours that can be theirs, not one at random.
+struct FirstLabels {
+    FirstLabels() {
+        animation_ops::pickNewLabelsWith([](int) { return 0; });
+    }
+    ~FirstLabels() { animation_ops::pickNewLabelsWith(nullptr); }
+};
+
 inline const QSize kCompositeCanvas(96, 80);  // two tiles by two, the second ones cut by the canvas's edges
 
 // Noise over `area` of the current layer, as one undo step, as a brush stroke is recorded.

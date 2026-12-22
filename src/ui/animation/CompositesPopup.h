@@ -41,6 +41,7 @@ signals:
     void newRequested();
     void openRequested(int id);
     void renameRequested(int id);
+    void colourRequested(const std::vector<int>& ids, int which);  // colour_menu's
     void copyRequested(const std::vector<int>& ids);
     void pasteRequested();
     void duplicateRequested(const std::vector<int>& ids);
@@ -65,6 +66,7 @@ private:
     void follow();  // its card, moved or of another size
     bool takesEsc(QWidget* w, QEvent* event);
 
+    QPointer<Document> m_doc;
     CompositeList* m_list;
     QLineEdit* m_search;
     QLabel* m_count;

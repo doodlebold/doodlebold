@@ -221,6 +221,8 @@ public:
     EditResult<> repeatComposite(int track, int block, int times);
     EditResult<> breakApart(int track, int block);
     EditResult<> renameComposite(int id, const QString& name);
+    EditResult<> labelComposites(const std::vector<int>& ids, int label);
+    EditResult<> colourComposites(const std::vector<int>& ids, QRgb colour);
     EditResult<int> deleteComposites(const std::vector<int>& ids);
     EditResult<std::vector<int>> duplicateComposites(const std::vector<int>& ids);
     animation_ops::CopiedComposites copyComposites(const std::vector<int>& ids) const;

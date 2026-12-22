@@ -67,7 +67,8 @@ public:
     // A canvas with composites (Composites.h), used or not, and only such a canvas: its header says so from the first byte. All of 28,
     // and in the manifest's animation `composites` and `nextCompositeId`, a block as a frame with `composite` and `beats` in place of
     // its layers and hold, and the composites' frames' chunks after the tracks'. Its stack may be empty, with a block the only thing
-    // shown. Always the canvas's own timeline, also when saved with a composite open. No block is inside a composite.
+    // shown. Always the canvas's own timeline, also when saved with a composite open. No block is inside a composite. A composite's
+    // own colour is one more value of it, `colour`: the builds that wrote 29 before it read past it (2026-12-22).
     static constexpr std::uint32_t kCompositesVersion = 29;
     static constexpr std::uint32_t kTrackSharedVersion = 23;
     static constexpr std::uint32_t kFramesTracksVersion = 21;

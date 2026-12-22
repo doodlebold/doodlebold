@@ -5,6 +5,7 @@
 #include "core/document/DocumentState.h"
 #include "core/document/EditError.h"
 
+#include <QRgb>
 #include <QSize>
 #include <QString>
 
@@ -120,6 +121,13 @@ EditResult<> repeatComposite(DocumentState& s, int track, int block, int times);
 // MoreLayersThanAFile, before anything is copied, if a file couldn't hold them.
 EditResult<> breakApart(DocumentState& s, int track, int block);
 EditResult<> renameComposite(DocumentState& s, int id, const QString& name);
+// The Colour menu: all of `ids` get a label colour, 1 … Composite::kLabels, in place of a colour of their own; or one of their own,
+// over the label they have, which a build that doesn't know such colours goes on showing. NoChange if every one has it already.
+EditResult<> labelComposites(DocumentState& s, const std::vector<int>& ids, int label);
+EditResult<> colourComposites(DocumentState& s, const std::vector<int>& ids, QRgb colour);
+// A new composite, made, blank or copied, has at random one of the label colours the fewest composites have, so one none has as long
+// as there is one; colours of their own don't count. `pick` says which of `count`, from 0, for a test to know them; none: at random.
+void pickNewLabelsWith(std::function<int(int count)> pick);
 // The unused ones of `ids` go; one a block plays, or that is open, stays. Returns how many stayed; CompositeInUse if all did.
 EditResult<int> deleteComposites(DocumentState& s, const std::vector<int>& ids);
 // How many blocks play it.

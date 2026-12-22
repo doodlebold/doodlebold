@@ -22,6 +22,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSet>
 
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES  // its zlib names are macros (crc32, …), which would rename io::crc32
@@ -674,11 +675,17 @@ QJsonObject trackToJson(const AnimationTrack& t) {
     return to;
 }
 
+// A composite's own colour, "#rrggbb", only where it has one. A build from before there were any reads past it, showing the label's
+// colour, and saves the canvas again without it.
+constexpr QLatin1String kCompositeColour("colour");
+
 QJsonObject compositeToJson(const Composite& c) {
     QJsonObject co;
     co[QLatin1String("id")] = c.id;
     co[QLatin1String("name")] = c.name;
     co[QLatin1String("label")] = c.label;
+    if (c.colour)
+        co[kCompositeColour] = QColor::fromRgb(*c.colour).name();
     QJsonArray tracks;
     for (const AnimationTrack& t : c.tracks)
         tracks.append(trackToJson(t));
@@ -1131,6 +1138,13 @@ void parseInnerTrack(const QJsonObject& to, TreeBuilder& builder, ManifestReader
         parseFrames(to.value(QLatin1String("frames")), builder, m, frameIds, t);
 }
 
+// A composite's own colour (kCompositeColour). Anything else there is none, not a damaged file: its label's colour shows.
+std::optional<QRgb> parseCompositeColour(const QJsonValue& value) {
+    const QString name = value.toString();
+    static const QRegularExpression hex(QStringLiteral("\\A#[0-9a-fA-F]{6}\\z"));
+    return hex.match(name).hasMatch() ? std::optional(QColor::fromString(name).rgb()) : std::nullopt;
+}
+
 // The composites (kCompositesVersion), after the tracks: ids of tracks, frames and layers are the canvas's, each used once.
 void parseComposites(const QJsonArray& composites, Animation& a, TreeBuilder& builder, ManifestReader& m, QSet<int>& frameIds,
                      QSet<int>& trackIds) {
@@ -1139,6 +1153,7 @@ void parseComposites(const QJsonArray& composites, Animation& a, TreeBuilder& bu
         Composite c;
         c.id = static_cast<int>(m.integer(co, "id", 1, std::int64_t{a.nextCompositeId} - 1));
         c.label = static_cast<int>(m.integer(co, "label", 1, AnimationTrack::kLabels));
+        c.colour = parseCompositeColour(co.value(kCompositeColour));
         c.name = co.value(QLatin1String("name")).toString();
         if (!co.value(QLatin1String("name")).isString() || !co.value(QLatin1String("tracks")).isArray())
             m.fail(QStringLiteral("(composite)"));

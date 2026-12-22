@@ -4,6 +4,7 @@
 #include "core/document/Document.h"
 #include "ui/CanvasView.h"
 #include "ui/Components.h"
+#include "ui/animation/ColourMenu.h"
 #include "ui/animation/CompositeList.h"
 
 #include <QApplication>
@@ -108,6 +109,7 @@ QToolButton* CompositesPopup::tool(const char* name, const char* iconName, const
 }
 
 void CompositesPopup::setDocument(Document* doc) {
+    m_doc = doc;
     m_list->setDocument(doc);
 }
 
@@ -168,6 +170,10 @@ void CompositesPopup::showMenu(const QPoint& globalPos) {
     QAction* rename = menu.addAction(tr("Rename …"));
     open->setEnabled(ids.size() == 1);
     rename->setEnabled(ids.size() == 1);
+    std::vector<CompositeHandle> composites;
+    for (const int id : ids)
+        composites.push_back(m_doc->animation().composite(id));
+    colour_menu::addTo(&menu, composites);
     menu.addSeparator();
     QAction* copy = menu.addAction(tr("Copy") + QStringLiteral("\tCtrl+C"));
     QAction* paste = menu.addAction(tr("Paste") + QStringLiteral("\tCtrl+V"));
@@ -182,6 +188,8 @@ void CompositesPopup::showMenu(const QPoint& globalPos) {
         emit openRequested(ids.front());
     else if (picked == rename && picked)
         emit renameRequested(ids.front());
+    else if (const std::optional<int> colour = colour_menu::picked(&menu, picked))
+        emit colourRequested(ids, *colour);
     else if (picked == copy && picked)
         emit copyRequested(ids);
     else if (picked == paste && picked)

@@ -3,12 +3,15 @@
 
 #include "core/animation/Composites.h"
 #include "core/document/Document.h"
+#include "ui/animation/ColourMenu.h"
 #include "ui/animation/CompositeList.h"
 #include "ui/animation/CompositesPopup.h"
 #include "ui/animation/FrameStrip.h"
 #include "ui/animation/TimelinePanel.h"
+#include "ui/animation/TrackLabels.h"
 
 #include <QApplication>
+#include <QColorDialog>
 #include <QToolButton>
 
 #include <algorithm>
@@ -20,6 +23,7 @@ void AnimationController::connectComposites() {
     connect(m_panel, &TimelinePanel::openCompositeRequested, this, &AnimationController::openComposite);
     connect(m_panel, &TimelinePanel::closeCompositeRequested, this, &AnimationController::closeComposite);
     connect(m_panel, &TimelinePanel::breakApartRequested, this, &AnimationController::breakApart);
+    connect(m_panel, &TimelinePanel::compositeColourRequested, this, &AnimationController::colourComposites);
     connect(m_panel, &TimelinePanel::compositesToggled, this, &AnimationController::showComposites);
 }
 
@@ -38,6 +42,7 @@ CompositesPopup* AnimationController::compositesPopup() {
     connect(m_popup, &CompositesPopup::newRequested, this, &AnimationController::newComposite);
     connect(m_popup, &CompositesPopup::openRequested, this, [this](int id) { openComposite(id); });
     connect(m_popup, &CompositesPopup::renameRequested, m_panel, &TimelinePanel::askCompositeName);
+    connect(m_popup, &CompositesPopup::colourRequested, this, &AnimationController::colourComposites);
     connect(m_popup, &CompositesPopup::copyRequested, this, &AnimationController::copyComposites);
     connect(m_popup, &CompositesPopup::pasteRequested, this, &AnimationController::pasteComposites);
     connect(m_popup, &CompositesPopup::duplicateRequested, this, &AnimationController::duplicateComposites);
@@ -121,6 +126,20 @@ void AnimationController::repeatBlock(animation_ops::FrameCell cell) {
 std::optional<int> AnimationController::askRepeatComposite(int beats, int now) {
     RepeatCompositeDialog dialog(beats, now, m_parent);
     return dialog.exec() == QDialog::Accepted ? std::optional(dialog.times()) : std::nullopt;
+}
+
+void AnimationController::colourComposites(const std::vector<int>& ids, int which) {
+    if (which != colour_menu::kCustom) {
+        report(m_doc->labelComposites(ids, which));
+        return;
+    }
+    const QColor picked = askCompositeColour(track_labels::colour(*m_doc->animation().composite(ids.front())));
+    if (picked.isValid() && m_doc)
+        report(m_doc->colourComposites(ids, picked.rgb()));
+}
+
+QColor AnimationController::askCompositeColour(const QColor& now) {
+    return QColorDialog::getColor(now, m_parent, tr("Composite Colour"));
 }
 
 void AnimationController::copyComposites(const std::vector<int>& ids) {

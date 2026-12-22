@@ -196,6 +196,7 @@ add_library(doodlebold_ui STATIC
   ui/CharacterLimit.cpp ui/CharacterLimit.h
   ui/animation/AnimationController.cpp ui/animation/AnimationController.h
   ui/animation/AnimationDialogs.cpp ui/animation/AnimationDialogs.h
+  ui/animation/ColourMenu.cpp ui/animation/ColourMenu.h
   ui/animation/CompositeCommands.cpp
   ui/animation/CompositeInk.cpp ui/animation/CompositeInk.h
   ui/animation/CompositeList.cpp ui/animation/CompositeList.h

@@ -28,6 +28,7 @@
 #include <QElapsedTimer>
 #include <QContextMenuEvent>
 #include <QKeyEvent>
+#include <QColorDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -153,6 +154,7 @@ protected:
         QStandardPaths::setTestModeEnabled(true);
         test::applyTheme();
         AppOptions::settings().clear();
+        animation_ops::pickNewLabelsWith([](int) { return 0; });  // Red first, then Yellow
         window = std::make_unique<MainWindow>();
         window->resize(test::px(1400), test::px(900));
         window->show();
@@ -163,6 +165,7 @@ protected:
         window->command(QStringLiteral("canvas.showTimeline"))->trigger();
         settle();
     }
+    void TearDown() override { animation_ops::pickNewLabelsWith(nullptr); }
     // `count` frames on one track, each with a square of its own, further right in each.
     void frames(int count) {
         for (int i = 0; i < count; ++i) {
@@ -333,6 +336,35 @@ protected:
             }
         ADD_FAILURE() << text.toStdString() << " is not in the menu";
     }
+    // An item of a menu's Colour menu, which opens beside it.
+    static void pickColour(QMenu* menu, const QString& text) {
+        auto* colours = menu->findChild<QMenu*>(QStringLiteral("compositeColourMenu"));
+        ASSERT_TRUE(colours);
+        menu->setActiveAction(colours->menuAction());
+        QKeyEvent right(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+        QCoreApplication::sendEvent(menu, &right);
+        ASSERT_TRUE(colours->isVisible());
+        pick(colours, text);
+    }
+    static QStringList coloursOf(QMenu* menu) { return textsOf(menu->findChild<QMenu*>(QStringLiteral("compositeColourMenu"))); }
+    // The colour picker that opens within `open`, given to `use`, which closes it.
+    void withPicker(const std::function<void()>& open, const std::function<void(QColorDialog*)>& use) {
+        bool seen = false;
+        QTimer waits;
+        waits.setInterval(0);
+        QObject::connect(&waits, &QTimer::timeout, [&] {
+            auto* picker = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+            if (!picker || seen)
+                return;
+            seen = true;
+            use(picker);
+        });
+        waits.start();
+        open();
+        EXPECT_TRUE(seen);
+        settle();
+    }
+    const Composite& of(int id) const { return *doc->animation().composite(id); }
     QImage grabbed(int track = 0, int frame = 0) { return strip()->grab(strip()->cellRect(track, frame)).toImage(); }
 
     std::unique_ptr<MainWindow> window;
@@ -491,7 +523,7 @@ TEST_F(CompositesUiTest, ABlockHasItsOwnMenu) {
     withMenu(
         "blockMenu", [&] { rightClick(strip(), on); },
         [&](QMenu* menu) {
-            EXPECT_EQ(textsOf(menu), QStringList({"Open Composite", "Repeat …", "Break Apart", "Rename …", "-", "Delete"}));
+            EXPECT_EQ(textsOf(menu), QStringList({"Open Composite", "Repeat …", "Break Apart", "Rename …", "Colour", "-", "Delete"}));
             pick(menu, QStringLiteral("Open Composite"));
         });
     EXPECT_EQ(doc->openCompositeId(), id);
@@ -1083,7 +1115,7 @@ TEST_F(CompositesUiTest, OpeningFromThePopupClosesIt) {
 TEST_F(CompositesUiTest, TheRowsHaveAMenu) {
     const int id = composite(2, QStringLiteral("Walk"));
     more(id, {QStringLiteral("Rain")});
-    const QStringList all{"Open Composite", "Rename …", "-", "Copy", "Paste", "Duplicate", "-", "Delete"};
+    const QStringList all{"Open Composite", "Rename …", "Colour", "-", "Copy", "Paste", "Duplicate", "-", "Delete"};
     const QPoint on = row("Walk");
     QWidget* v = list()->viewport();  // before the menu's timer: asking for the popup lets events through
     withMenu(
@@ -1308,6 +1340,95 @@ TEST_F(CompositesUiTest, TheTimelineTakesItsColour) {
     EXPECT_EQ(edge(), usual);
     EXPECT_EQ(lane(0), plainLane);
     EXPECT_EQ(rowEdge(0), plainRow);
+}
+
+// The seven colours and Custom …, the one it has ticked, from the block's menu and the popup's, there for all that are chosen.
+TEST_F(CompositesUiTest, TheColourMenusColourThem) {
+    const QStringList names{"Red", "Yellow", "Sea Foam", "Aqua", "Blue", "Lavender", "Pink", "-", "Custom …"};
+    const auto ticked = [&names](int at) {
+        QStringList out = names;
+        if (at >= 0)
+            out[at] += QStringLiteral("  ✓");
+        return out;
+    };
+    const int walk = composite(2, QStringLiteral("Walk"));
+    more(walk, {QStringLiteral("Rain")});
+    const int rain = called("Rain");
+    const QPoint on = strip()->cellRect(0, 0).center();
+    withMenu(
+        "blockMenu", [&] { rightClick(strip(), on); },
+        [&](QMenu* menu) {
+            EXPECT_EQ(coloursOf(menu), ticked(0));
+            pickColour(menu, QStringLiteral("Blue"));
+        });
+    EXPECT_EQ(of(walk).label, 5);
+    EXPECT_EQ(doc->undoStack()->undoText(), QStringLiteral("Composite Colour"));
+    QWidget* v = list()->viewport();
+    const QPoint first = row("Rain");
+    list()->choose({walk, rain});
+    const int steps = doc->undoStack()->index();
+    withMenu(
+        "compositeMenu", [&] { rightClick(v, first); },
+        [&](QMenu* menu) {
+            EXPECT_EQ(coloursOf(menu), ticked(-1)) << "Blue and Yellow";
+            pickColour(menu, QStringLiteral("Pink"));
+        });
+    EXPECT_EQ(of(walk).label, 7);
+    EXPECT_EQ(of(rain).label, 7);
+    EXPECT_EQ(doc->undoStack()->index(), steps + 1);
+    EXPECT_EQ(namesOf(list()->chosen()), QStringList({"Rain", "Walk"}));
+    withMenu("compositeMenu", [&] { rightClick(v, first); }, [&](QMenu* menu) { EXPECT_EQ(coloursOf(menu), ticked(6)); });
+    ASSERT_TRUE(doc->colourComposites({walk, rain}, qRgb(75, 31, 111)));
+    settle();
+    withMenu("compositeMenu", [&] { rightClick(v, first); }, [&](QMenu* menu) { EXPECT_EQ(coloursOf(menu), ticked(8)); });
+    ASSERT_TRUE(doc->labelComposites({walk, rain}, AnimationTrack::kLabels));  // as a file from before may have it
+    settle();
+    withMenu("compositeMenu", [&] { rightClick(v, first); }, [&](QMenu* menu) { EXPECT_EQ(coloursOf(menu), ticked(-1)) << "Peach"; });
+    EXPECT_TRUE(shows(grabbed(), track_labels::colour(8)));
+}
+
+// Custom … starts from the colour it has and offers no transparency; Cancel changes nothing; every place then has the colour.
+TEST_F(CompositesUiTest, ACustomColourShowsEverywhere) {
+    const int id = composite(3, QStringLiteral("Walk"));
+    const QColor custom(75, 31, 111);
+    const int steps = doc->undoStack()->index();
+    const auto pickCustom = [&] {
+        withMenu(
+            "blockMenu", [&] { rightClick(strip(), strip()->cellRect(0, 0).center()); },
+            [&](QMenu* menu) { pickColour(menu, QStringLiteral("Custom …")); });
+    };
+    withPicker(pickCustom, [&](QColorDialog* picker) {
+        EXPECT_EQ(picker->currentColor(), track_labels::colour(1));
+        EXPECT_EQ(picker->windowTitle(), QStringLiteral("Composite Colour"));
+        EXPECT_FALSE(picker->testOption(QColorDialog::ShowAlphaChannel));
+        picker->setCurrentColor(custom);
+        picker->reject();
+    });
+    EXPECT_EQ(doc->undoStack()->index(), steps);
+    EXPECT_FALSE(of(id).colour);
+    withPicker(pickCustom, [&](QColorDialog* picker) {
+        picker->setCurrentColor(custom);
+        picker->accept();
+    });
+    EXPECT_EQ(doc->undoStack()->index(), steps + 1);
+    EXPECT_EQ(of(id).colour, custom.rgb());
+    EXPECT_TRUE(shows(grabbed(), custom)) << "the block";
+    EXPECT_TRUE(shows(pill()->grab().toImage(), custom)) << "the quiet pill's dot";
+    const QRect row = list()->rowRect(0);
+    EXPECT_EQ(at(list()->viewport(), QPoint(row.left() + 1, row.center().y())), custom);
+    ASSERT_TRUE(doc->openComposite(id));
+    settle();
+    EXPECT_TRUE(shows(pill()->grab().toImage(), custom)) << "the pill";
+    auto* tag = window->findChild<QLabel*>(QStringLiteral("timelineCompositeName"));
+    EXPECT_TRUE(shows(tag->grab().toImage(), custom)) << "the timeline's bar";
+    EXPECT_EQ(at(headers(), headers()->trackRow(0).topLeft() + QPoint(1, test::px(20))), custom);
+    auto* card = window->findChild<PanelCard*>(QStringLiteral("timelineCard"));
+    EXPECT_EQ(at(card, QPoint(card->cardRect().left(), card->cardRect().center().y())), custom) << "the timeline's edge";
+    QMdiSubWindow* canvas = window->tabs()->windowAt(window->tabs()->currentIndex());
+    const QImage title = canvas->grab(QRect(0, 0, canvas->width(), DoodleboldStyle::kTitleBarHeight)).toImage();
+    if (test::px(2) >= 2) {  // smaller, its letters are too thin for a pixel of the whole colour
+        EXPECT_TRUE(shows(title, composite_ink::nameColour(custom))) << "its name in the title, lighter";
+    }
 }
 
 // What is written on a composite's colour is white where that has a contrast of 3, else dark, which has 4.5 then; its name in the

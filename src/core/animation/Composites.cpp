@@ -4,7 +4,11 @@
 #include "core/document/LayerOps.h"
 #include "core/io/FileLimits.h"
 
+#include <QColor>
+#include <QRandomGenerator>
+
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -393,12 +397,26 @@ void append(std::vector<AnimationFrame>& to, std::vector<AnimationFrame> frames)
     to.insert(to.end(), std::make_move_iterator(frames.begin()), std::make_move_iterator(frames.end()));
 }
 
-// The first label colour no composite has; past eight composites they come round again.
-int nextLabel(const Animation& a) {
-    for (int label = 1; label <= AnimationTrack::kLabels; ++label)
-        if (std::ranges::none_of(a.composites, [label](const CompositeHandle& c) { return c->label == label; }))
-            return label;
-    return static_cast<int>(a.composites.size()) % AnimationTrack::kLabels + 1;
+int pickAtRandom(int count) {
+    return static_cast<int>(QRandomGenerator::global()->bounded(count));
+}
+
+std::function<int(int)>& labelPick() {
+    static std::function<int(int)> pick = pickAtRandom;
+    return pick;
+}
+
+// pickNewLabelsWith.
+int newLabel(const Animation& a) {
+    std::array<int, Composite::kLabels> uses{};
+    for (const CompositeHandle& c : a.composites)
+        if (!c->colour && c->label <= Composite::kLabels)
+            ++uses[static_cast<std::size_t>(c->label - 1)];
+    std::vector<int> fewest;
+    for (int label = 1; label <= Composite::kLabels; ++label)
+        if (uses[static_cast<std::size_t>(label - 1)] == *std::ranges::min_element(uses))
+            fewest.push_back(label);
+    return fewest[static_cast<std::size_t>(labelPick()(static_cast<int>(fewest.size())))];
 }
 
 QString nameOfNew(int id) {
@@ -512,7 +530,7 @@ EditResult<int> makeComposite(DocumentState& s, std::vector<FrameCell> cells, co
     Composite c;
     c.id = a.nextCompositeId++;
     c.name = name.trimmed().isEmpty() ? nameOfNew(c.id) : name.trimmed();
-    c.label = nextLabel(a);
+    c.label = newLabel(a);
     c.tracks = innerTracks(s, picked, home);
     const int beats = c.beats();
     if (beats > AnimationFrame::kMaxBlockBeats)
@@ -546,7 +564,7 @@ EditResult<int> newComposite(DocumentState& s) {
     Composite c;
     c.id = a.nextCompositeId++;
     c.name = nameOfNew(c.id);
-    c.label = nextLabel(a);
+    c.label = newLabel(a);
     AnimationTrack only = makeTrack(s);
     only.frames.push_back(blankFrame(s));
     c.tracks.push_back(std::move(only));
@@ -794,6 +812,41 @@ EditResult<> renameComposite(DocumentState& s, int id, const QString& name) {
     return {};
 }
 
+void pickNewLabelsWith(std::function<int(int count)> pick) {
+    labelPick() = pick ? std::move(pick) : pickAtRandom;
+}
+
+namespace {
+
+EditResult<> setColours(DocumentState& s, const std::vector<int>& ids, const std::function<void(Composite&)>& set) {
+    bool changed = false;
+    for (const int id : ids) {
+        const CompositeHandle c = s.animation.composite(id);
+        if (!c)
+            return Failure::failure(EditError::NoSuchComposite);
+        Composite coloured = *c;
+        set(coloured);
+        if (coloured.label == c->label && coloured.colour == c->colour)
+            continue;
+        replaceComposite(s.animation, std::move(coloured));
+        changed = true;
+    }
+    return changed ? EditResult<>{} : Failure::failure(EditError::NoChange);
+}
+
+}
+
+EditResult<> labelComposites(DocumentState& s, const std::vector<int>& ids, int label) {
+    return setColours(s, ids, [label](Composite& c) {
+        c.label = label;
+        c.colour.reset();
+    });
+}
+
+EditResult<> colourComposites(DocumentState& s, const std::vector<int>& ids, QRgb colour) {
+    return setColours(s, ids, [colour](Composite& c) { c.colour = QColor::fromRgb(colour).rgb(); });  // opaque
+}
+
 std::vector<FrameCell> ordinaryFrames(const Animation& a, std::vector<FrameCell> cells) {
     std::erase_if(cells, [&a](const FrameCell& c) {
         return !a.tracks.empty() && a.tracks[static_cast<std::size_t>(c.track)].frames[static_cast<std::size_t>(c.frame)].isBlock();
@@ -868,7 +921,8 @@ EditResult<int> adoptComposite(DocumentState& s, const Composite& from, const QS
     Composite c = from;
     c.id = a.nextCompositeId++;
     c.name = freeName(a, from.name);
-    c.label = nextLabel(a);
+    c.label = newLabel(a);
+    c.colour.reset();
     for (AnimationTrack& t : c.tracks) {
         t.id = a.nextTrackId++;
         for (AnimationFrame& f : t.frames) {

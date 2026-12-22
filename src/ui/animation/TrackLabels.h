@@ -32,9 +32,9 @@ inline QColor colour(int label) {
                                                           : QColor();
 }
 
-// A composite's colour.
+// A composite's colour: its own, or its label's.
 inline QColor colour(const Composite& composite) {
-    return colour(composite.label);
+    return composite.colour ? QColor::fromRgb(*composite.colour) : colour(composite.label);
 }
 
 // The open composite's colour; invalid while none is open.

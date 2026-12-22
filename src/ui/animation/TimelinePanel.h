@@ -92,6 +92,7 @@ signals:
     void closeCompositeRequested();  // ← Timeline, while one is open
     void openColourChanged(const QColor& colour);  // the open composite's; an invalid one when none is open any more
     void breakApartRequested(int block);  // on the current track
+    void compositeColourRequested(const std::vector<int>& ids, int which);  // colour_menu's
     void compositesToggled(bool shown);  // the Composites button
     void duplicateRequested();
     void repeatRequested();  // Repeat …

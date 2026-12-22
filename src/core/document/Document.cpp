@@ -1694,6 +1694,14 @@ EditResult<> Document::renameComposite(int id, const QString& name) {
     return apply(tr("Rename Composite"), [&](DocumentState& s) { return animation_ops::renameComposite(s, id, name); });
 }
 
+EditResult<> Document::labelComposites(const std::vector<int>& ids, int label) {
+    return apply(tr("Composite Colour"), [&](DocumentState& s) { return animation_ops::labelComposites(s, ids, label); });
+}
+
+EditResult<> Document::colourComposites(const std::vector<int>& ids, QRgb colour) {
+    return apply(tr("Composite Colour"), [&](DocumentState& s) { return animation_ops::colourComposites(s, ids, colour); });
+}
+
 animation_ops::CopiedComposites Document::copyComposites(const std::vector<int>& ids) const {
     animation_ops::CopiedComposites copied = animation_ops::copiedComposites(m_state, ids);
     copied.document = m_serial;

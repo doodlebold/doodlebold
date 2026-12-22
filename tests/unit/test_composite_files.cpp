@@ -144,6 +144,7 @@ void expectKept(const DocumentState& was, const DocumentState& back) {
         EXPECT_EQ(x.composites[i]->id, y.composites[i]->id);
         EXPECT_EQ(x.composites[i]->name, y.composites[i]->name);
         EXPECT_EQ(x.composites[i]->label, y.composites[i]->label);
+        EXPECT_EQ(x.composites[i]->colour, y.composites[i]->colour);
         EXPECT_EQ(x.composites[i]->beats(), y.composites[i]->beats());
     }
     EXPECT_EQ(x.nextCompositeId, y.nextCompositeId);
@@ -275,6 +276,14 @@ const std::vector<Kind>& kinds() {
          [](Document& d) {
              stroke(d, 7);
              ASSERT_TRUE(d.newComposite().ok());
+         }},
+        {"in colours of their own, one open",
+         [](Document& d) {
+             const int id = drawWithComposite(d), blank = d.newComposite().value();
+             (void)d.labelComposites({id}, 6);  // refused where it is Lavender already
+             ASSERT_TRUE(d.colourComposites({id}, qRgb(0x4b, 0x1f, 0x6f)).ok());
+             ASSERT_TRUE(d.colourComposites({blank}, qRgb(0, 0, 0)).ok());
+             ASSERT_TRUE(d.openComposite(id).ok());
          }},
         {"blank, played after a frame",
          [](Document& d) {
@@ -580,6 +589,53 @@ TEST(CompositeFiles, ImpossibleCompositesRefused) {
                          }),
                   "(duplicate layer id)", "a layer's id again");
     expectCorrupt(with(file, {"nextLayerId"}, double(animation_ops::kFirstCopyId) + 1), "(layer ids)", "an id counter among the copies'");
+}
+
+// A colour of its own is one value more, which the reader from before it passes over (checked with it, 2026-12-22): the version stays,
+// and without one the file is what it was, to the byte. Damaged, it is left out: the label's colour shows, and the file opens.
+TEST(CompositeFiles, ACustomColourIsOneValueMore) {
+    const FirstLabels first;
+    Document doc(kCompositeCanvas, Qt::white);
+    const int id = drawWithComposite(doc);
+    const QByteArray plain = saved(doc.content());
+    const Path composite = {"animation", "composites", 0}, colour = {"animation", "composites", 0, "colour"};
+    EXPECT_EQ(manifestOf(plain)["animation"].toObject()["composites"].toArray()[0].toObject().keys(),
+              QStringList({"id", "label", "name", "tracks"}));
+    ASSERT_TRUE(doc.colourComposites({id}, qRgb(0x4b, 0x1f, 0x6f)).ok());
+    const QByteArray custom = saved(doc.content());
+    EXPECT_EQ(quint8(custom[kVersionAt]), 29);
+    EXPECT_EQ(with(plain, colour, QStringLiteral("#4b1f6f")), custom) << "nothing else changes";
+    EXPECT_EQ(with(custom, colour, QJsonValue::Undefined), plain);
+    ASSERT_TRUE(doc.labelComposites({id}, 1).ok());
+    EXPECT_EQ(saved(doc.content()), plain);
+
+    const std::vector<QJsonValue> damaged = {QJsonValue(),
+                                             true,
+                                             5,
+                                             -1,
+                                             QStringLiteral(""),
+                                             QStringLiteral("4b1f6f"),
+                                             QStringLiteral("#4b1f6"),
+                                             QStringLiteral("#4b1f6g"),
+                                             QStringLiteral("#4b1f6f\n"),
+                                             QStringLiteral("#804b1f6f"),
+                                             QStringLiteral("red"),
+                                             QStringLiteral("transparent"),
+                                             QStringLiteral("#").repeated(100000),
+                                             QJsonArray{1},
+                                             QJsonObject{{"r", 1}}};
+    for (const QJsonValue& value : damaged) {
+        const QByteArray file = with(custom, colour, value);
+        const auto back = parse(file);
+        ASSERT_TRUE(back.ok()) << qPrintable(back.error().describe());
+        EXPECT_FALSE(back.value().content.state.animation.composite(id)->colour) << value.toVariant().toString().left(20).toStdString();
+        EXPECT_EQ(saved(back.value().content), plain);
+    }
+    for (int label = 1; label <= AnimationTrack::kLabels; ++label) {
+        const auto back = parse(with(plain, {"animation", "composites", 0, "label"}, label));
+        ASSERT_TRUE(back.ok());
+        EXPECT_EQ(back.value().content.state.animation.composite(id)->label, label) << "Peach too";
+    }
 }
 
 // Nested composites: no file holds a block inside one, so none can be a loop either.

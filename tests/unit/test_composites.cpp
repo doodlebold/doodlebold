@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <limits>
+#include <set>
 
 // Composites and their blocks (core/animation/Composites.h): what making, playing, opening and breaking one apart leave on the
 // canvas. The picture at every beat is compared wherever a command must not change it.
@@ -62,6 +63,7 @@ TEST(Composites, MakingKeepsThePicture) {
 }
 
 TEST(Composites, SeveralTracksBecomeOneBlock) {
+    const FirstLabels first;
     Document doc(kCompositeCanvas, Qt::white);
     drawTwoTracks(doc);
     const std::vector<QImage> before = pictures(doc.state());
@@ -230,23 +232,100 @@ TEST(Composites, ANewOneIsBlank) {
     expectWhole(doc.state());
 }
 
-TEST(Composites, LabelsTakeTheFirstFree) {
-    Document doc(kCompositeCanvas, Qt::white);
-    drawFrames(doc, 12, 1);
-    std::vector<int> ids;
-    for (int i = 0; i < 10; ++i) {
-        const auto made = doc.makeComposite(cellsOf(0, {i}));
+std::vector<int> labelsOf(const Document& doc) {
+    std::vector<int> labels;
+    for (const CompositeHandle& c : doc.animation().composites)
+        labels.push_back(c->label);
+    return labels;
+}
+
+// Seven different ones however they are picked, then each once more, and never Peach; made, blank, duplicated and pasted alike.
+TEST(Composites, NewLabelsAreUnusedOnes) {
+    const std::vector<int> once{1, 2, 3, 4, 5, 6, 7};
+    for (int round = 0; round < 20; ++round) {
+        Document doc(kCompositeCanvas, Qt::white);
+        drawFrames(doc, 3, 1);
+        const auto made = doc.makeComposite(cellsOf(0, {0}));
         ASSERT_TRUE(made.ok());
-        ids.push_back(made.value());
-        EXPECT_EQ(doc.animation().composite(made.value())->label, i % 8 + 1);
+        ASSERT_TRUE(doc.newComposite().ok());
+        ASSERT_TRUE(doc.duplicateComposites({made.value()}).ok());
+        ASSERT_TRUE(doc.pasteComposites(doc.copyComposites({made.value(), made.value() + 1})).ok());
+        ASSERT_TRUE(doc.newComposite().ok());
+        ASSERT_TRUE(doc.newComposite().ok());
+        std::vector<int> labels = labelsOf(doc);
+        std::ranges::sort(labels);
+        ASSERT_EQ(labels, once);
+        for (int i = 0; i < 7; ++i)
+            ASSERT_TRUE(doc.newComposite().ok());
+        labels = labelsOf(doc);
+        std::sort(labels.begin() + 7, labels.end());
+        ASSERT_EQ(std::vector<int>(labels.begin() + 7, labels.end()), once);
     }
+}
+
+TEST(Composites, NewLabelsAreRandom) {
+    std::set<int> firsts;
+    for (int i = 0; i < 200; ++i) {
+        Document doc(QSize(8, 8), Qt::white);
+        firsts.insert(doc.animation().composite(doc.newComposite().value())->label);
+    }
+    EXPECT_EQ(firsts, (std::set<int>{1, 2, 3, 4, 5, 6, 7}));
+}
+
+// A colour of its own takes none of the seven, and a copy of it gets one of them.
+TEST(Composites, CustomColoursTakeNoLabel) {
+    const FirstLabels first;
+    Document doc(kCompositeCanvas, Qt::white), other(kCompositeCanvas, Qt::white);
+    drawFrames(doc, 3, 1);
+    const int one = doc.makeComposite(cellsOf(0, {0, 1})).value();
+    ASSERT_TRUE(doc.colourComposites({one}, qRgb(1, 2, 3)).ok());
+    const int two = doc.newComposite().value();
+    EXPECT_EQ(doc.animation().composite(two)->label, 1);
+    const int copy = doc.duplicateComposites({one}).value().front();
+    EXPECT_EQ(doc.animation().composite(copy)->label, 2);
+    EXPECT_FALSE(doc.animation().composite(copy)->colour);
+    ASSERT_TRUE(other.newComposite().ok());
+    const int pasted = other.pasteComposites(doc.copyComposites({one})).value().front();
+    EXPECT_EQ(other.animation().composite(pasted)->label, 2);
+    EXPECT_FALSE(other.animation().composite(pasted)->colour);
+    ASSERT_TRUE(other.pasteFrames(doc.copyFrames({0}), 0).ok());  // with a block
+    EXPECT_EQ(other.animation().composites.back()->label, 3);
+    EXPECT_FALSE(other.animation().composites.back()->colour);
+    ASSERT_TRUE(doc.pasteFrames(doc.copyFrames({0}), 0).ok());
+    EXPECT_TRUE(doc.animation().composite(one)->colour) << "a block of its own canvas's plays the same one";
+}
+
+// One undo step each, for one or several, also on the open one, which keeps it as it closes. No picture changes.
+TEST(Composites, ColoursAreSetAndUndone) {
+    const FirstLabels first;
+    Document doc(kCompositeCanvas, Qt::white);
+    const int walk = drawWithComposite(doc), blank = doc.newComposite().value();
+    const std::vector<QImage> before = pictures(doc.state());
+    const auto of = [&doc](int id) { return *doc.animation().composite(id); };
+    ASSERT_TRUE(doc.openComposite(walk).ok());
+    ASSERT_TRUE(doc.colourComposites({walk, blank}, qRgba(75, 31, 111, 40)).ok());
+    for (const int id : {walk, blank})
+        EXPECT_EQ(of(id).colour, qRgb(75, 31, 111)) << "opaque";
+    EXPECT_EQ(of(blank).label, 2) << "for a build that doesn't know the colour";
+    expectRefused(doc.colourComposites({walk, blank}, qRgb(75, 31, 111)), EditError::NoChange, "the same again");
+    ASSERT_TRUE(doc.closeComposite().ok());
+    EXPECT_EQ(of(walk).colour, qRgb(75, 31, 111));
+    ASSERT_TRUE(doc.labelComposites({walk, blank}, 5).ok());
+    EXPECT_EQ(of(walk).label, 5);
+    EXPECT_FALSE(of(walk).colour);
+    expectRefused(doc.labelComposites({walk}, 5), EditError::NoChange, "the same label");
+    expectRefused(doc.labelComposites({99}, 5), EditError::NoSuchComposite, "none");
+    expectWhole(doc.state());
+    expectSamePictures(before, pictures(doc.state()), "coloured");
     ASSERT_TRUE(doc.undo().ok());
+    EXPECT_EQ(of(blank).colour, qRgb(75, 31, 111));
+    EXPECT_EQ(of(blank).label, 2);
     ASSERT_TRUE(doc.undo().ok());
-    ASSERT_TRUE(doc.deleteFrames({2}).ok());
-    ASSERT_TRUE(doc.deleteComposites({ids[2]}).ok());
-    const auto made = doc.makeComposite(cellsOf(0, {9}));
-    ASSERT_TRUE(made.ok());
-    EXPECT_EQ(doc.animation().composite(made.value())->label, 3);
+    EXPECT_FALSE(of(walk).colour);
+    EXPECT_FALSE(of(blank).colour);
+    ASSERT_TRUE(doc.redo().ok());
+    ASSERT_TRUE(doc.redo().ok());
+    EXPECT_EQ(of(walk).label, 5);
 }
 
 // ---- Playing ----
@@ -1035,7 +1114,7 @@ void doSomething(Document& doc, QRandomGenerator& random) {
         const int t = below(std::max(1, a.trackCount()));
         cells.push_back({t, below(a.tracks.empty() ? 1 : a.tracks[std::size_t(t)].frameCount())});
     }
-    switch (below(28)) {
+    switch (below(30)) {
     case 0:
     case 1: (void)doc.makeComposite(cells); break;
     case 2: (void)doc.openComposite(id, below(5)); break;
@@ -1071,6 +1150,8 @@ void doSomething(Document& doc, QRandomGenerator& random) {
             doc.setCurrentLayer(all[std::size_t(below(int(all.size())))].props.id);
         break;
     case 26: (void)doc.newComposite(); break;
+    case 27: (void)doc.labelComposites({id}, 1 + below(Composite::kLabels)); break;
+    case 28: (void)doc.colourComposites({id}, random.generate()); break;
     default:
         if (doc.paintTarget(doc.currentLayerId()).ok())
             stroke(doc, random.generate(), QRect(below(20), below(20), 1 + below(50), 1 + below(40)));
