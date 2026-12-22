@@ -111,8 +111,9 @@ along one line, the band's mean in %, one stroke:
 | After (before: the same to 8, then 71.9) | 12.9 | 23.1 | 38.3 | 56.3 | 72.2 |
 
 - One stroke and separate strokes now agree within 0.4 points at full pressure.
-- What's left short of the reference's 100 % is the paper's darkest places: where its share is 0 a coat never takes paint (about
-  1 % of the band with Paper Grain at 26 %).
+- What was left short of the reference's 100 % was mostly the paper's darkest places, where its share was 0 and a coat never took paint.
+  Since 2026-12-21 a texture scaled down is averaged ([paper-grain.md](paper-grain.md)), and with a blot map no share is 0
+  (kBlotLeastShare).
 
 ### `kPaperSolidDensity` (`StrokeMerge.h`)
 
@@ -137,6 +138,28 @@ its picture is dark (that Pencil: up to 13.6). So its stroke counts how many tim
 (`StampLayer::passOf`), and its coat builds past kPaperFullDensity at most once a pass: the coat's density times the passes. A pass through the
 middle counts about 1 (0.9 to 1.0 measured), so the single pass of a formed stroke is as it was: to the bit at 14 px; at 50 px, 5 pixels of
 a 300 px line by at most 3 levels, where the count runs up to one stamp's share (its step over its diameter, 0.05) past 1.
+
+### `kBlotLeastShare` (`StrokeMerge.h`), `leastShare`
+
+**What it does.** With a blot map on too, the least share of a coat a texture lets through (`StrokePaint::leastShare`), so the texture's pure
+black spots take a little paint with every pass. It is 0, and changes nothing, without a blot map (a brush shape or bristles are none),
+while erasing, and for the mixing tools. With a texture alone its black spots stay bare for good, in the reference and here.
+
+**How it was chosen (2026-12-21).** Fitted to the reference's coverage on Paper Grain's pure black spots at Scale 100 %, close to the line of
+a 120 px Pencil with a Noise 02 blot map at 53, in %:
+
+| Passes | 1 | 4 | 16 | 64 |
+| --- | --- | --- | --- | --- |
+| The reference | 1.5 | 6.1 | 22.1 | 61.7 |
+| 0.002 | 1.3 | 5.2 | 19.1 | 56.3 |
+| 0.004 | 2.6 | 10.0 | 34.2 | 79.8 |
+| 0.006 | 3.9 | 14.7 | 46.4 | 90.1 |
+
+- **In separate strokes.** One stroke is the same to 16 passes, then stops at kPaperSolidDensity: 36.1 % after 64 passes made of four strokes.
+- **A larger value doesn't help the nearly black places.** On a wandering scribble at 26 % the 20 pixels lightest after one pass reach 78 %
+  after 16 passes at 0.002, 80 % at 0.006 and 95 % in the reference. What lags is how much each pass adds there; not found yet.
+- **A single stroke hardly changes:** at 100 % up to 3 % of its pixels, by at most 5 levels; at 50 % under 1 %, by at most 7; at 26 % under
+  0.1 %, by at most 4.
 
 ## Erasing through the paper
 
