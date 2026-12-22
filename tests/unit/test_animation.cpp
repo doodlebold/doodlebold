@@ -895,6 +895,29 @@ TEST(AnimationFile, ClearedFolderSaves) {
     doodlebold::testing::expectSavesSafely(doc.content());
 }
 
+// Folders, one in the other, pasted from a canvas of another size are given no picture of their own: a folder read back has none, so
+// once their frame left the stack every save was refused.
+TEST(AnimationFile, PastedFoldersSave) {
+    Document from(QSize(64, 64), Qt::white);
+    const LayerId painted = from.currentLayerId();
+    paint(from, QRect(0, 0, 8, 8), Qt::red);
+    const auto outer = from.addFolder(), inner = from.addFolder();
+    ASSERT_TRUE(outer && inner);
+    (void)from.moveLayer(inner.value(), outer.value(), 0);
+    ASSERT_TRUE(from.moveLayer(painted, inner.value(), 0));
+    const auto copied = from.copyLayers({outer.value()});
+    ASSERT_TRUE(copied);
+    Document doc(QSize(32, 32), Qt::white);
+    const auto pasted = doc.pasteLayers(copied.value());
+    ASSERT_TRUE(pasted);
+    const LayerNode* folder = doc.layer(pasted.value().front());
+    ASSERT_EQ(folder->children.size(), 1u);
+    EXPECT_TRUE(folder->pixels.size().isEmpty());
+    EXPECT_TRUE(folder->children.front().pixels.size().isEmpty());
+    ASSERT_TRUE(doc.newFrame());
+    doodlebold::testing::expectSavesSafely(doc.content());
+}
+
 // With a hidden track chosen, every command that adds a layer is refused: a layer put there was in no frame, and every save failed.
 // Also with the playhead past the end of the shown track, where Paste and Import Layer had no frame to put theirs in either.
 TEST(AnimationTracks, HiddenTrackTakesNoNewLayer) {

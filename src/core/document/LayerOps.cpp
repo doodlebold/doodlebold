@@ -361,7 +361,7 @@ void layOnCanvas(LayerNode& node, const QSize& size) {
     if (node.isText()) {
         node.pixels = TiledImage(size);
         renderText(node);
-    } else {
+    } else if (!node.isFolder()) {  // a folder has no picture of its own
         TiledImage moved(size);
         for (const auto& [coord, tile] : node.pixels.tiles())
             moved.setTile(coord.x, coord.y, tile);
