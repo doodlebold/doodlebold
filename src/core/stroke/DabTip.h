@@ -203,6 +203,8 @@ public:
     // The stroke's outline at each pixel of that tile so far (shapeOf), for the paper to break its edge; null where the stroke
     // keeps none there (Blur, the Marker on its grid, a tile packed away).
     bool outline(TileCoord coord, float* out) const;
+    // How often the stroke has gone over each pixel of the tile, rows `top` to `bottom` of it (StrokePaint::countsMixingPasses).
+    void passes(TileCoord coord, int top, int bottom, TilePasses& out) const;
     QRect takeDirty();
     std::vector<TileCoord> takeChangedTiles();
     // What it's picked up and kept, for tests.
@@ -549,6 +551,10 @@ private:
     QByteArray packed(const Reach& reach) const;
     std::unique_ptr<Reach> unpacked(const QByteArray& bytes, TileCoord coord) const;
     void forgetOldStamps();
+    // Adds a laid dab's stamps to m_passes.
+    void countPasses(const Dab& dab);
+    double coatOf(const Stamp& stamp, double share) const;
+    float sparePasses() const;
 
     StampTip m_tip;
     TipMixing m_mixing;
@@ -836,6 +842,8 @@ private:
     double m_laggingTouch = -1.0;  // the touch the brush colour's share follows, with shareLag; below 0, none yet
     QRect m_dirty;
     std::unordered_set<TileCoord, TileCoordHash> m_changed;
+    StrokePasses m_passes;  // with StrokePaint::countsMixingPasses
+    double m_uncountedPasses = 0.0, m_uncountedCoats = 0.0;  // the stamps' not in m_passes yet (kLeastCountedShare)
 };
 
 }

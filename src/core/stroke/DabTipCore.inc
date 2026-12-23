@@ -7,6 +7,8 @@ void DabPainter::begin(const InputSample& first, PressureShares shares) {
     m_painted = 0;
     m_waitingDabs.clear();
     m_groupOutline.clear();
+    m_passes.clear();
+    m_uncountedPasses = m_uncountedCoats = 0.0;
     m_carried = {};
     m_stampsCarried = 0.0;
     m_recentStamps = 1.0;
@@ -204,7 +206,9 @@ Premultiplied DabPainter::shownAt(int x, int y) const {
     if (const auto found = m_reach.find(coord); found != m_reach.end() && m_markerCell == 0)
         outline =
             shapeOf(*found->second, static_cast<std::size_t>((y - coord.y * Tile::kSize) * Tile::kSize + (x - coord.x * Tile::kSize)));
-    const float way = mixingWayThroughPaper(m_paint, m_paint.grain->shareAt(x, y), before[3], painted[3], outline);
+    const PixelPasses passes =
+        m_paint.countsMixingPasses ? m_passes.at(coord, static_cast<int>(indexIn(coord, x, y)), sparePasses()) : PixelPasses{};
+    const float way = mixingWayThroughPaper(m_paint, m_paint.grain->shareAt(x, y), before[3], painted[3], outline, passes);
     return lerp(before, painted, way);
 }
 
@@ -254,11 +258,56 @@ void DabPainter::paint(const std::vector<Stamp>& stamps, std::size_t most, bool 
     }
 }
 
+// How full a coat a pass of stamps like this one lays, each for `share` of its width: their density over a full coat's, at most 1. Every
+// stamp of the Marker is a whole coat: what it lays is held to its own Density in one stroke and in separate ones alike. Water Color's paint
+// may be thinned by its Dilution, and covers that much less.
+double DabPainter::coatOf(const Stamp& stamp, double share) const {
+    if (m_mixing.kind == TipMixing::Kind::Marker)
+        return 1.0;
+    double density = -maths::log1p(-std::min(double(stamp.opacity), kNearlySolid)) / share;
+    if (m_mixing.kind == TipMixing::Kind::WaterColor)
+        density = -maths::log1p(maths::expm1(-density) * std::min(double(m_lastLaid[3]), kNearlySolid));
+    return std::min(density / double(kPaperFullDensity), 1.0);
+}
+
+void DabPainter::countPasses(const Dab& dab) {
+    for (std::size_t i = dab.first; i < dab.first + dab.count; ++i) {
+        const Stamp& stamp = m_stamps[i];
+        const double radius = stamp.nominalRadius > 0.0f ? stamp.nominalRadius : stamp.radius;
+        const double share = stamp.step / (2.0 * radius);
+        if (share <= 0.0)
+            continue;  // a click's, or the pen hasn't moved
+        m_uncountedPasses += share;
+        m_uncountedCoats += share * coatOf(stamp, share);
+        if (m_uncountedPasses < kLeastCountedShare)
+            continue;
+        const double passes = std::exchange(m_uncountedPasses, 0.0), coats = std::exchange(m_uncountedCoats, 0.0);
+        for (const TileCoord coord : m_passes.add(stamp.centre, radius, passes, coats / passes, m_layer.rect()))
+            if (m_layer.tile(coord.x, coord.y))
+                m_changed.insert(coord);
+    }
+}
+
+// What a straight line may count over one pass at a pixel: one circle more than its width holds. Taken off, a line that crosses a pixel once
+// is never over 1, so it's laid as it was.
+float DabPainter::sparePasses() const {
+    const double width = 2.0 * m_tip.radius;
+    const double spacing = stampSpacing(m_tip.radius, m_tip.spacingShare, m_tip.leastSpacing) / width;
+    const double circle = std::max(spacing, kLeastCountedShare + std::min(spacing, kLeastCountedShare));
+    return static_cast<float>(circle) + kPassRounding;
+}
+
+void DabPainter::passes(TileCoord coord, int top, int bottom, TilePasses& out) const {
+    m_passes.read(coord, sparePasses(), top, bottom, out);
+}
+
 void DabPainter::layDab(std::size_t first, std::size_t count, std::size_t pen, BrushGroupMask* ahead) {
     const Dab dab = dabOf(first, count, pen);
     for (std::size_t i = first; i < first + count; ++i)
         m_firmest = std::max(m_firmest, double(m_stamps[i].opacity));
     paintDab(dab, ahead);
+    if (m_paint.countsMixingPasses)
+        countPasses(dab);
     m_painted = first + count;
     forgetOldStamps();
 }

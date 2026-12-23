@@ -264,6 +264,12 @@ TilePtr RoundTipEvaluator::paintedTile(TileCoord coord) const {
     return m_dabs ? m_dabs->tile(coord) : nullptr;
 }
 
+std::function<void(int, int, TilePasses&)> RoundTipEvaluator::paintedPasses(TileCoord coord) const {
+    if (!m_dabs)
+        return {};
+    return [dabs = &*m_dabs, coord](int top, int bottom, TilePasses& out) { dabs->passes(coord, top, bottom, out); };
+}
+
 std::function<bool(float*)> RoundTipEvaluator::paintedOutline(TileCoord coord) const {
     if (!m_dabs)
         return {};

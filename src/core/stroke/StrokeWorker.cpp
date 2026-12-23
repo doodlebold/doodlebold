@@ -321,6 +321,8 @@ void StrokeWorker::publish(int level, bool holdBack) {
                              painted};
             if (painted && m_paint.grain && m_paint.edgeBarDepth > 0.0f)
                 job.outlineOf = m_evaluator.paintedOutline(coord);  // read between dabs, as the painter rests
+            if (painted && m_paint.countsMixingPasses)
+                job.passesOf = m_evaluator.paintedPasses(coord);
             if (painted ? m_paint.grain != nullptr : density->second->gridCell > 0)
                 if (const auto merged = m_merged.find(coord); merged != m_merged.end()) {
                     job.previous = merged->second;

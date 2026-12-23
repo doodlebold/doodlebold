@@ -160,6 +160,10 @@ constexpr float kRootTwo = 1.41421356f, kLn2 = 0.693147181f, kTwoOverLn2 = 2.885
 constexpr float kThird = 1.0f / 3.0f, kFifth = 1.0f / 5.0f, kSeventh = 1.0f / 7.0f;  // the log's series
 constexpr float kSixth = 1.0f / 6.0f, kTwentyFourth = 1.0f / 24.0f, kOneHundredTwentieth = 1.0f / 120.0f;  // the exponential's
 
+// Of a pixel's way: under half a 16-bit level of whole paint, which a stroke lays as none, so any number of separate strokes lay none.
+constexpr float kShowsNothing = 0.5f / static_cast<float>(kChannelOne);
+constexpr float kLeastPowerOfTwo = -126.0f;  // exp2Near's least t: 2 to it is a float's least normal number, so nothing shows of it
+
 // log2(x) for x > 0, to about 4e-8: x's exponent, and the series 2 / ln 2 · (y + y^3/3 + y^5/5 + y^7/7) with y = (m - 1) / (m + 1)
 // for its mantissa m, taken between √½ and √2. For a mixing tool's coat through the paper, worked out at every pixel of a merge,
 // where the library's log1p and expm1 were most of a 4000 px textured Brush's cost. (A division-free polynomial on the
@@ -205,8 +209,10 @@ __m256 atLeast8(__m256 a, __m256 b) {
 // selection's alone, the same float.
 class TileShares {
 public:
-    TileShares(const SelectionTile* selection, const StrokePaint& paint, TileCoord coord)
-        : m_selection(selection),
+    // `passes`: a mixing stroke's over the tile, or null where they aren't counted.
+    TileShares(const SelectionTile* selection, const StrokePaint& paint, TileCoord coord, const TilePasses* passes = nullptr)
+        : m_passes(passes && passes->again ? passes : nullptr),
+          m_selection(selection),
           m_grain(paint.grain && !paint.paperPerDab ? paint.grain->keptSharesOf(coord) : nullptr),
           m_grained(m_grain != nullptr),
           m_softEdge(paint.softEdge),
@@ -226,7 +232,9 @@ public:
         const float selected = selectedShare(m_selection, index);
         if (!m_grained)
             return selected;
-        return mixingWayThroughPaper(m_paint, m_grain[static_cast<std::size_t>(index)], a0, a1, outline) * selected;
+        const auto at = static_cast<std::size_t>(index);
+        const PixelPasses passes = m_passes ? PixelPasses{m_passes->times[at], m_passes->thin ? m_passes->coats[at] : 1.0f} : PixelPasses{};
+        return mixingWayThroughPaper(m_paint, m_grain[at], a0, a1, outline, passes) * selected;
     }
     // A stamp tool's coverage c through the paper, where its outline covers `shape` of the pixel. Its paint is thinned by the paper's
     // share there: its density, -ln(1 - paint), at most kPaperFullDensity, times the share, so a light coat shows the grain as a share of
@@ -272,9 +280,13 @@ public:
         }
         if (!m_grained)
             return selected;
-        const __m256 share = _mm256_loadu_ps(m_grain + index);
         const __m256 one = _mm256_set1_ps(1.0f);
+        const __m256 own = _mm256_loadu_ps(m_grain + index);
+        // shareThroughPaper, which at a least share of 0 is the paper's own.
+        const __m256 share =
+            _mm256_max_ps(own, _mm256_add_ps(_mm256_set1_ps(m_paint.leastShare), _mm256_mul_ps(_mm256_set1_ps(kBlotShareKept), own)));
         __m256 way = share;
+        __m256 byAlpha = _mm256_setzero_ps();  // where the way comes from how much the alpha says was coated, at the density summed
         if (m_clear > 0.0f) {
             const __m256 top = _mm256_add_ps(_mm256_set1_ps(m_clear), _mm256_mul_ps(_mm256_set1_ps(m_over - m_clear), a0));
             way = _mm256_mul_ps(m_whole ? _mm256_loadu_ps(m_whole + index) : share, top);
@@ -296,6 +308,7 @@ public:
                                                  _mm256_andnot_ps(whole, _mm256_max_ps(log2Near8(_mm256_sub_ps(one, c)), fewest)));
                 const __m256 coat = _mm256_div_ps(_mm256_sub_ps(one, exp2Near8(_mm256_mul_ps(share, bits))), c);
                 way = _mm256_or_ps(_mm256_and_ps(coated, coat), _mm256_andnot_ps(coated, way));
+                byAlpha = coated;
             }
         }
         if (outline && m_paint.edgeBarDepth > 0.0f) {
@@ -315,7 +328,43 @@ public:
                 way = _mm256_or_ps(_mm256_and_ps(edge, _mm256_mul_ps(way, through)), _mm256_andnot_ps(edge, way));
             }
         }
+        if (m_passes)
+            way = wayAfterPasses8(way, byAlpha, _mm256_loadu_ps(m_passes->times.data() + index),
+                                  m_passes->thin ? _mm256_loadu_ps(m_passes->coats.data() + index) : one, m_passes->thin);
         return _mm256_mul_ps(way, selected);
+    }
+
+    // How far a pixel goes once the stroke has gone over it `times` times: as far as so many separate strokes, each going `way` of its
+    // way, take it. The painted tile holds the whole of every pass, 1 - (1 - c)^n of the paint at a pass's own coverage c, and separate
+    // strokes through the paper lay 1 - (1 - way · c)^n of it: the way is the one over the other. A full coat (c = 1) goes
+    // 1 - (1 - way)^n. `byAlpha`: where the way comes from the alpha, whose density has the passes summed up to a full coat, it's as many
+    // times over as the passes make full coats. A pixel gone over once keeps its way, to the bit, and so does one a stroke lays nothing on.
+    static __m256 wayAfterPasses8(__m256 way, __m256 byAlpha, __m256 times, __m256 coat, bool thin) {
+        const __m256 one = _mm256_set1_ps(1.0f), least = _mm256_set1_ps(kLeastPowerOfTwo);
+        if (thin)
+            times = _mm256_or_ps(_mm256_and_ps(byAlpha, _mm256_mul_ps(times, coat)), _mm256_andnot_ps(byAlpha, times));
+        const __m256 between = _mm256_and_ps(less8(way, one), greater8(way, _mm256_set1_ps(kShowsNothing)));
+        const __m256 again = _mm256_and_ps(greater8(times, one), between);
+        if (_mm256_movemask_ps(again) == 0)
+            return way;
+        __m256 laid = way, painted = one;
+        if (thin) {
+            const __m256 full = _mm256_or_ps(byAlpha, atLeast8(coat, one));
+            const __m256 left = _mm256_mul_ps(coat, _mm256_set1_ps(-kPaperFullDensity / kLn2));  // log2(1 - c)
+            const __m256 covers = _mm256_sub_ps(one, exp2Near8(left));
+            const __m256 summed = _mm256_sub_ps(one, exp2Near8(_mm256_max_ps(_mm256_mul_ps(left, times), least)));
+            laid = _mm256_blendv_ps(_mm256_mul_ps(way, covers), way, full);
+            painted = _mm256_blendv_ps(summed, one, full);
+        }
+        const __m256 bare = exp2Near8(_mm256_max_ps(_mm256_mul_ps(times, log2Near8(_mm256_sub_ps(one, laid))), least));
+        const __m256 gone = _mm256_min_ps(_mm256_div_ps(_mm256_sub_ps(one, bare), painted), one);
+        return _mm256_blendv_ps(way, gone, again);
+    }
+    // The same for one pixel: a lane of the same steps, so the same float.
+    static float wayAfterPasses(float way, bool byAlpha, PixelPasses passes) {
+        const __m256 zero = _mm256_setzero_ps();
+        return _mm256_cvtss_f32(wayAfterPasses8(_mm256_set1_ps(way), byAlpha ? _mm256_castsi256_ps(_mm256_set1_epi32(-1)) : zero,
+                                                _mm256_set1_ps(passes.times), _mm256_set1_ps(passes.coat), passes.coat < 1.0f));
     }
 
     // log2Near, eight at once.
@@ -390,6 +439,7 @@ private:
         return std::min(paint, -maths::expm1(-coat * times * share));
     }
 
+    const TilePasses* m_passes;  // a mixing stroke's, where some pixel of the tile has been gone over again
     const SelectionTile* m_selection;
     const float* m_grain;  // the stroke's, kept for it (PaperGrain::keptSharesOf)
     bool m_grained;
@@ -779,12 +829,18 @@ TilePtr laidBackTile(const TileMergeJob& job, const StrokePaint& paint) {
     }
     std::array<float, Tile::kSize * Tile::kSize> outline;
     const bool outlined = job.outlineOf && job.outlineOf(outline.data());
-    keepSelectedPart(*kept, job.before.get(), TileShares(job.selected, paint, job.coord), outlined ? outline.data() : nullptr, part);
+    TilePasses passes;
+    if (job.passesOf)
+        job.passesOf(part.top(), part.bottom(), passes);
+    keepSelectedPart(*kept, job.before.get(), TileShares(job.selected, paint, job.coord, &passes), outlined ? outline.data() : nullptr,
+                     part);
     return kept;
 }
 
-float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, float a1, float outline) {
+float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, float a1, float outline, PixelPasses passes) {
+    share = shareThroughPaper(share, paint.leastShare);
     float way = share;
+    bool byAlpha = false;
     if (paint.wholeCoatClear > 0.0f) {
         way = wholeCoatThroughPaper(share, paint.wholeCoatDensity) *
               (paint.wholeCoatClear + (paint.wholeCoatOver - paint.wholeCoatClear) * a0);
@@ -793,7 +849,8 @@ float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, flo
     } else {
         if (paint.uncoatedDensity > 0.0f)
             way = paint.uncoatedTop * wholeCoatThroughPaper(share, paint.uncoatedDensity);
-        if (a1 > a0 + kCoatLeastRise && a0 < kCoatWholeAlpha)
+        byAlpha = a1 > a0 + kCoatLeastRise && a0 < kCoatWholeAlpha;
+        if (byAlpha)
             way = TileShares::mixingCoatShare(a0, a1, share);
     }
     if (paint.edgeBarDepth > 0.0f && outline < 1.0f && outline > 0.0f && share < 1.0f) {
@@ -802,16 +859,16 @@ float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, flo
         const float bar = depth * paint.edgeBarDepth * soft;
         way = way * std::clamp(1.0f + (share - bar) / paint.edgeBarWidth, 0.0f, 1.0f);
     }
-    return way;
+    return TileShares::wayAfterPasses(way, byAlpha, passes);
 }
 
 float wholeCoatThroughPaper(float share, float density) {
     return 1.0f - exp2Near(share * (-density / kLn2));
 }
 
-void mixingWaysThroughPaper(const StrokePaint& paint, TileCoord coord, int index, const float* a0, const float* a1, int count,
-                            float* ways) {
-    const TileShares shares(nullptr, paint, coord);
+void mixingWaysThroughPaper(const StrokePaint& paint, TileCoord coord, int index, const float* a0, const float* a1, int count, float* ways,
+                            const TilePasses* passes) {
+    const TileShares shares(nullptr, paint, coord, passes);
     int i = 0;
     for (; i + kAtOnce <= count; i += kAtOnce)
         _mm256_storeu_ps(ways + i, shares.laidBack8(index + i, _mm256_loadu_ps(a0 + i), _mm256_loadu_ps(a1 + i), nullptr));

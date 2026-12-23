@@ -12,6 +12,11 @@ constexpr std::array<std::size_t, 5> kBrushStampsPerDab{2, 12, 6, 6, 4};
 // The most a pass's shape counts as, so its -ln(1 - shape) stays finite (ad8db61): 0.99 to 0.9999 paint the reference set the same;
 // on the 4th Shape's grid at 1500 px they move a few pixels by 36 in 65535 at most.
 constexpr float kMostPassedShape = 0.999f;
+// Counting a mixing stroke's passes (DabPainter::countPasses): stamps closer than this share of their width are counted together, as a
+// circle for each would cost more than it shows.
+constexpr double kLeastCountedShare = 0.05;
+constexpr double kNearlySolid = 0.999999;  // the most a stamp's opacity counts as, so its density stays finite: 13.8, over a full coat's 8
+constexpr float kPassRounding = 0.001f;  // of a pass: over what a pass's sum may gain by rounding each stamp to kPassSteps
 // The outline along the path (alongTable): its table's places and steps, and where a pass's profile turns whole.
 constexpr int kAlongSamples = 256;
 constexpr int kAlongSteps = 512;

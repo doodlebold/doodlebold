@@ -518,6 +518,9 @@ void DabPainter::layBrushGroup(const Dab& dab, BrushGroupMask* ahead) {
         if (throughPaper && m_markerCell == 0)
             if (const auto found = m_reach.find(coord); found != m_reach.end())
                 record = found->second.get();
+        TilePasses passes;
+        if (throughPaper && m_paint.countsMixingPasses)
+            m_passes.read(coord, sparePasses(), box.top() - coord.y * Tile::kSize, box.bottom() - coord.y * Tile::kSize, passes);
         std::vector<char> pickAt;  // a row's pixels within the pickup's reach (pickRow)
         for (int y = box.top(); y <= box.bottom(); ++y) {
             const auto [from, to] = extents[static_cast<std::size_t>(y - box.top())];
@@ -580,9 +583,10 @@ void DabPainter::layBrushGroup(const Dab& dab, BrushGroupMask* ahead) {
                 for (int n = 0; n < count; ++n)
                     ways[static_cast<std::size_t>(n)] =
                         mixingWayThroughPaper(m_paint, shares[first + n], before[static_cast<std::size_t>(n)],
-                                              painted[static_cast<std::size_t>(n)], shapeOf(*record, static_cast<std::size_t>(first + n)));
+                                              painted[static_cast<std::size_t>(n)], shapeOf(*record, static_cast<std::size_t>(first + n)),
+                                              m_paint.countsMixingPasses ? m_passes.at(coord, first + n, sparePasses()) : PixelPasses{});
             else
-                mixingWaysThroughPaper(m_paint, coord, first, before.data(), painted.data(), count, ways.data());
+                mixingWaysThroughPaper(m_paint, coord, first, before.data(), painted.data(), count, ways.data(), &passes);
             for (int x = from; x <= to; ++x) {
                 if (!wholeTile && mask[rowStart + static_cast<std::size_t>(x)] <= 0)
                     continue;

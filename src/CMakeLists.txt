@@ -113,6 +113,7 @@ add_library(doodlebold_core STATIC
   core/stroke/StrokeBuffer.cpp core/stroke/StrokeBuffer.h
   core/stroke/StrokePainter.h
   core/stroke/StrokeMerge.cpp core/stroke/StrokeMerge.h
+  core/stroke/StrokePasses.cpp core/stroke/StrokePasses.h
   core/stroke/StrokePath.cpp core/stroke/StrokePath.h
   core/stroke/StrokeRecording.cpp core/stroke/StrokeRecording.h
   core/stroke/StrokeReplay.cpp core/stroke/StrokeReplay.h
