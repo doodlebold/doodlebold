@@ -920,9 +920,9 @@ TEST(Background, ChangedCellMergeMatches) {
     for (const ToolType tool : {ToolType::Pencil, ToolType::Eraser}) {
         BrushSettings settings = pencil(kOnGrid);
         settings.tool = tool;
-        setGridMergeRebuildsWhole(true);
+        setMergeRebuildsWhole(true);
         const QImage whole = strokeShownCaughtUp(settings);
-        setGridMergeRebuildsWhole(false);
+        setMergeRebuildsWhole(false);
         EXPECT_EQ(strokeShownCaughtUp(settings), whole) << int(tool);
         EXPECT_EQ(strokeShownEvery(0, settings), whole) << int(tool);
     }
@@ -2357,6 +2357,34 @@ TEST(RebuiltStroke, DarkGrainsSameOnEveryCore) {
     const std::vector<int> alone = wandered(ownPictures(), settings, kPasses);
     cpu_cores::setLimit(0);
     EXPECT_EQ(alone, wandered(ownPictures(), settings, kPasses));
+}
+
+// A mixing stroke through a texture lays back only what changed of a tile since it was last shown: the same pixels as the whole tile, on the
+// stroke's own thread and on the caller's, and within a soft selection.
+TEST(Background, ChangedPartMergeMatches) {
+    constexpr int kHalf = SelectionMask::kOne / 2;
+    SelectionMask soft(QSize(460, 120));
+    soft.fillRect(QRect(60, 0, 200, 120), kHalf);
+    RebuiltStroke::setResources(&ownPictures());
+    for (const ToolType tool : {ToolType::Brush, ToolType::Marker, ToolType::WaterColor, ToolType::Blur})
+        for (const QString& form : {BrushResourceLibrary::kSimpleCircle, QStringLiteral("Own Noise")}) {
+            BrushSettings settings = defaultSettings(tool);
+            settings.size = 300;
+            settings.edge = kEdgePresets - 1;
+            settings.form = form;
+            settings.texture = QStringLiteral("Paper Grain");
+            const QColor blue(30, 90, 220);
+            setMergeRebuildsWhole(true);
+            const QImage whole = strokeShownEvery(0, settings, blue), selected = strokeShownEvery(0, settings, blue, &soft);
+            const QImage caughtUp = strokeShownCaughtUp(settings);
+            setMergeRebuildsWhole(false);
+            const std::string what = form.toStdString() + ", tool " + std::to_string(int(tool));
+            EXPECT_EQ(strokeShownEvery(0, settings, blue), whole) << what;
+            EXPECT_EQ(strokeShownEvery(1, settings, blue), whole) << what;
+            EXPECT_EQ(strokeShownEvery(0, settings, blue, &soft), selected) << what;
+            EXPECT_EQ(strokeShownCaughtUp(settings), caughtUp) << what;
+        }
+    RebuiltStroke::setResources(nullptr);
 }
 
 // Without a blot map they stay bare however often a stroke goes over them, as the reference's do; a brush shape is no blot map.

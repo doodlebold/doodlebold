@@ -321,18 +321,24 @@ void StrokeWorker::publish(int level, bool holdBack) {
                              painted};
             if (painted && m_paint.grain && m_paint.edgeBarDepth > 0.0f)
                 job.outlineOf = m_evaluator.paintedOutline(coord);  // read between dabs, as the painter rests
-            if (!painted && density->second->gridCell > 0)
-                if (const auto merged = m_merged.find(coord); merged != m_merged.end())
+            if (painted ? m_paint.grain != nullptr : density->second->gridCell > 0)
+                if (const auto merged = m_merged.find(coord); merged != m_merged.end()) {
                     job.previous = merged->second;
+                    job.changed = area;
+                }
             // Held back, a plain grid's tile gives its blocks from its points without being merged; it's merged once, at the end.
             (holdBack && !painted && density->second->gridCell > 0 ? gridOnly : jobs).push_back(std::move(job));
         }
     }
     m_unshownTiles.clear();
     mergeTiles(jobs, m_paint);
-    for (const TileMergeJob& job : jobs)
-        if (job.density && job.density->gridCell > 0)
+    for (const TileMergeJob& job : jobs) {
+        // Held back, a merged tile isn't on the layer too, so keeping it would take memory of its own.
+        if (job.painted ? m_paint.grain && !holdBack : job.density->gridCell > 0)
             m_merged[job.coord] = job.fresh;
+        else
+            m_merged.erase(job.coord);
+    }
     std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> blocks;
     if (holdBack) {  // tiles going whole need no blocks: the view has what they show
         const std::size_t floats = static_cast<std::size_t>((Tile::kSize >> level) * (Tile::kSize >> level) * 4);

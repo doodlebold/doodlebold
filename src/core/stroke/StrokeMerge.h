@@ -102,8 +102,11 @@ struct TileMergeJob {
     // A mixing stroke's tile, painted already: it's shown as it is, within the selection. Without one the tile itself is shown, not
     // a copy: the stroke copies a tile that's shared before it paints on it again.
     TilePtr painted;
-    // A plain grid's tile as it was last merged, if it was. Then only its cells changed since are worked out again.
+    // The tile as it was last merged, if it was and the stroke keeps it: a plain grid's, whose cells changed since are all that is worked
+    // out again, or a mixing stroke's through a texture, of which only `changed` is laid back again.
     TilePtr previous{};
+    // With `previous`, a mixing stroke's canvas pixels that may have changed since then.
+    QRect changed{};
     // Fills in a mixing stroke's outline at each pixel of the tile, for the paper to break its edge (StrokePaint::edgeBarDepth), on the
     // worker that merges the tile; false where the stroke keeps none there. Without one the outline counts as whole.
     std::function<bool(float*)> outlineOf{};
@@ -177,9 +180,9 @@ float mixingCoatShareForTesting(float a0, float a1, float share);
 void overPixelForTesting(Channel* pixel, const std::array<float, 3>& premultiplied, float paintAlpha, float coverage, bool byChannel);
 void erasePixelForTesting(Channel* pixel, float coverage, bool byChannel);
 
-// For tests: a plain grid's tile is worked out again whole from how it was before the stroke, not only its cells changed since it was
-// last merged, to prove the two give the same pixels.
-void setGridMergeRebuildsWhole(bool on);
+// For tests: a tile is worked out again whole from how it was before the stroke, not only what changed of it since it was last merged (a
+// plain grid's cells, a mixing stroke's pixels through a texture), to prove the two give the same pixels.
+void setMergeRebuildsWhole(bool on);
 
 // Fills in each job's fresh tile, on the shared workers if there are enough of them. A tile has one worker, so they don't meet.
 void mergeTiles(std::vector<TileMergeJob>& jobs, const StrokePaint& paint);

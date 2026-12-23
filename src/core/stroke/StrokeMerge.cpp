@@ -24,7 +24,7 @@ namespace doodlebold {
 
 namespace {
 
-std::atomic<bool> s_rebuildsWhole{false};  // see setGridMergeRebuildsWhole
+std::atomic<bool> s_rebuildsWhole{false};  // see setMergeRebuildsWhole
 
 // Fewer than this aren't worth waking the workers for (9ca2888): on 4 cores merges of 2 to 4 tiles are quicker on one thread and of 6
 // and more on the workers; on 2 cores the same either way.
@@ -721,10 +721,11 @@ void layBack(Channel* pixel, const Channel* old, __m128 share) {
 
 // Outside a selection the tile stays as it was, and in a soft one it goes part of the way; so does it where a texture's grain shows
 // less of the stroke.
-void keepSelectedPart(Tile& tile, const Tile* before, const TileShares& shares, const float* outline) {
+// Only the pixels of `part`, whose rows start and end on whole fours.
+void keepSelectedPart(Tile& tile, const Tile* before, const TileShares& shares, const float* outline, const QRect& part) {
     // Four pixels' shares at once (laidBack4), then each pixel's four channels at once (layBack), the same steps in each lane.
     const __m128 toFloat = _mm_set1_ps(kChannelToFloat);
-    for (int i = 0; i < Tile::kSize * Tile::kSize; i += 4) {
+    const auto layBackFour = [&](int i) {
         Channel* px = tile.px.data() + static_cast<std::size_t>(i * 4);
         const Channel* old = before ? before->px.data() + static_cast<std::size_t>(i * 4) : nullptr;
         const __m128 a0 = old ? _mm_mul_ps(alphasOf(old), toFloat) : _mm_setzero_ps();
@@ -733,7 +734,31 @@ void keepSelectedPart(Tile& tile, const Tile* before, const TileShares& shares, 
         layBack(px + 4, old ? old + 4 : nullptr, _mm_shuffle_ps(share, share, _MM_SHUFFLE(1, 1, 1, 1)));
         layBack(px + 8, old ? old + 8 : nullptr, _mm_shuffle_ps(share, share, _MM_SHUFFLE(2, 2, 2, 2)));
         layBack(px + 12, old ? old + 12 : nullptr, _mm_shuffle_ps(share, share, _MM_SHUFFLE(3, 3, 3, 3)));
+    };
+    for (int y = part.top(); y <= part.bottom(); ++y)
+        for (int x = part.left(); x < part.right(); x += 4)
+            layBackFour(y * Tile::kSize + x);
+}
+
+// A mixing stroke's painted tile laid back over the tile before it. With the tile as last merged, only what changed since is: the rest
+// comes out as it did then.
+TilePtr laidBackTile(const TileMergeJob& job, const StrokePaint& paint) {
+    const bool onlyChanged = job.previous && !s_rebuildsWhole.load(std::memory_order_relaxed);
+    QRect part(0, 0, Tile::kSize, Tile::kSize);
+    const auto kept = std::make_shared<Tile>(onlyChanged ? *job.previous : *job.painted);
+    if (onlyChanged) {
+        part &= job.changed.translated(-job.coord.pixelRect().topLeft());
+        part.setLeft(part.left() / 4 * 4);
+        part.setRight(part.right() / 4 * 4 + 3);
+        for (int y = part.top(); y <= part.bottom(); ++y) {
+            const auto from = static_cast<std::ptrdiff_t>(y * Tile::kSize + part.left()) * 4;
+            std::copy_n(job.painted->px.begin() + from, part.width() * 4, kept->px.begin() + from);
+        }
     }
+    std::array<float, Tile::kSize * Tile::kSize> outline;
+    const bool outlined = job.outlineOf && job.outlineOf(outline.data());
+    keepSelectedPart(*kept, job.before.get(), TileShares(job.selected, paint, job.coord), outlined ? outline.data() : nullptr, part);
+    return kept;
 }
 
 float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, float a1, float outline) {
@@ -784,7 +809,7 @@ void erasePixelForTesting(Channel* pixel, float coverage, bool byChannel) {
     (byChannel ? erasePixelByChannel : erasePixel)(pixel, coverage);
 }
 
-void setGridMergeRebuildsWhole(bool on) {
+void setMergeRebuildsWhole(bool on) {
     s_rebuildsWhole.store(on, std::memory_order_relaxed);
 }
 
@@ -795,11 +820,7 @@ void mergeTiles(std::vector<TileMergeJob>& jobs, const StrokePaint& paint) {
             return;
         }
         if (job.painted) {
-            const auto kept = std::make_shared<Tile>(*job.painted);
-            std::array<float, Tile::kSize * Tile::kSize> outline;
-            const bool outlined = job.outlineOf && job.outlineOf(outline.data());
-            keepSelectedPart(*kept, job.before.get(), TileShares(job.selected, paint, job.coord), outlined ? outline.data() : nullptr);
-            job.fresh = kept;
+            job.fresh = laidBackTile(job, paint);
             return;
         }
         if (job.density->gridCell > 0) {

@@ -1067,7 +1067,7 @@ QRect RebuiltStroke::show() {
     std::vector<TileMergeJob> jobs;
     for (const TileCoord coord : m_evaluator->takeChangedTiles()) {
         if (dirty.intersects(coord.pixelRect()))
-            listTileToShow(coord, jobs);
+            listTileToShow(coord, dirty, jobs);
     }
     if (dirty.isEmpty())
         return {};
@@ -1077,7 +1077,7 @@ QRect RebuiltStroke::show() {
     return dirty;
 }
 
-void RebuiltStroke::listTileToShow(TileCoord coord, std::vector<TileMergeJob>& jobs) {
+void RebuiltStroke::listTileToShow(TileCoord coord, const QRect& changed, std::vector<TileMergeJob>& jobs) {
     const TilePtr painted = m_evaluator->paintedTile(coord);
     const auto density = m_buffer.tiles().find(coord);
     if ((!painted && density == m_buffer.tiles().end()) || !m_target->rect().intersects(coord.pixelRect()))
@@ -1089,6 +1089,10 @@ void RebuiltStroke::listTileToShow(TileCoord coord, std::vector<TileMergeJob>& j
     jobs.push_back({coord, painted ? nullptr : density->second.get(), selected, before->second, nullptr, painted});
     if (painted && m_paint.grain && m_paint.edgeBarDepth > 0.0f)
         jobs.back().outlineOf = m_evaluator->paintedOutline(coord);  // read between dabs, as the painter rests
+    if (painted && m_paint.grain && !isNew) {  // the layer has it as last merged
+        jobs.back().previous = m_target->tileShared(coord.x, coord.y);
+        jobs.back().changed = changed;
+    }
 }
 
 // Puts what the worker has finished on the layer. Only this thread touches the layer, so nothing else can see a tile change.
