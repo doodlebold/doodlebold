@@ -356,12 +356,14 @@ public:
     // Paste Layer Styles and Clear Layer Styles, on all of these layers in one undo step (layer_ops::setStyles).
     EditResult<> pasteLayerStyles(const std::vector<LayerId>& ids, const LayerStylesRef& styles);
     EditResult<> clearLayerStyles(const std::vector<LayerId>& ids);
-    // The Layer Styles dialog's preview: the canvas shows `styles` on the layer, and every style using Global Light lit from `light`,
-    // until endStylesPreview() or an edit. Only shown: the layers, a recovery copy, the undo steps and a timelapse keep what was there.
-    void previewLayerStyles(LayerId id, const LayerStylesRef& styles, int light);
+    // The Layer Styles dialog's preview: the canvas shows these layers with the styles changed between `from` and `to`
+    // (layer_ops::giveChangedStyles), and every style using Global Light lit from `light`, until endStylesPreview() or an edit. Only
+    // shown: the layers, a recovery copy, the undo steps and a timelapse keep what was there.
+    void previewLayerStyles(const std::vector<LayerId>& ids, const LayerStyles& from, const LayerStyles& to, int light);
     void endStylesPreview();
-    // OK in that dialog: the layer's styles and the canvas's Global Light, in every frame, as one undo step.
-    EditResult<> applyLayerStyles(LayerId id, const LayerStylesRef& styles, int light, const FrameProgress& progress = {});
+    // OK in that dialog: these layers' styles and the canvas's Global Light, in every frame, as one undo step.
+    EditResult<> applyLayerStyles(const std::vector<LayerId>& ids, const LayerStyles& from, const LayerStyles& to, int light,
+                                  const FrameProgress& progress = {});
     // Where the light comes from for every style using Global Light, in every frame (degrees, LayerStyles::kMostAngle).
     EditResult<> setGlobalLight(int angle, const FrameProgress& progress = {});
     int globalLight() const { return m_state.globalLight; }

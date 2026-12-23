@@ -107,6 +107,25 @@ void LayerStyles::setGlobalLight(int angle) {
             light->angle = angle;
 }
 
+LayerStyles LayerStyles::withChanges(const LayerStyles& from, const LayerStyles& to) const {
+    LayerStyles s = *this;
+    const auto take = [&](auto style) {
+        // Settings tried in a style that was off and is off again turn it off nowhere else.
+        const bool shown = (from.*style).on || (to.*style).on;
+        if (!(from.*style == to.*style) && (shown || !(s.*style).on))
+            s.*style = to.*style;
+    };
+    take(&LayerStyles::dropShadow);
+    take(&LayerStyles::outerGlow);
+    take(&LayerStyles::pattern);
+    take(&LayerStyles::innerGlow);
+    take(&LayerStyles::innerShadow);
+    take(&LayerStyles::stroke);
+    take(&LayerStyles::bevel);
+    s.pattern.offset = pattern.offset;
+    return s;
+}
+
 LayerStyles LayerStyles::clamped() const {
     LayerStyles s = *this;
     s.dropShadow = doodlebold::clamped(dropShadow);

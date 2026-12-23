@@ -232,7 +232,7 @@ TEST(CanvasDisplay, InViewFirstThenTheRest) {
 
         ++styles.stroke.size;
         view.canvas->showInViewFirst();
-        view.doc.previewLayerStyles(layer, styles, styles.dropShadow.light.angle);
+        view.doc.previewLayerStyles({layer}, {}, styles, styles.dropShadow.light.angle);
         const QImage seen = view.shot(zoom, 0, false, left);
         EXPECT_TRUE(view.canvas->isBehindForTesting()) << "the part out of view waits";
         const QImage moved = view.shot(zoom, 0, false, right);
@@ -243,7 +243,7 @@ TEST(CanvasDisplay, InViewFirstThenTheRest) {
         view.doc.endStylesPreview();
         view.shot(zoom, 0, false, left);
         EXPECT_TRUE(settle());
-        view.doc.previewLayerStyles(layer, styles, styles.dropShadow.light.angle);
+        view.doc.previewLayerStyles({layer}, {}, styles, styles.dropShadow.light.angle);
         EXPECT_EQ(largestDifference(view.shot(zoom, 0, false, left), seen), 0);
         EXPECT_EQ(largestDifference(view.shot(zoom, 0, false, right), moved), 0);
         EXPECT_EQ(largestDifference(moved, rested), 0);

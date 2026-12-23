@@ -275,3 +275,19 @@ TEST(LayerStyles, ApplyMaskKeepsThem) {
     ASSERT_TRUE(layer_ops::applyMask(s, s.current).ok());
     EXPECT_EQ(stylesOf(s, s.current), everyStyle());
 }
+
+// A pattern given to a layer stays where that layer has it, and settings tried in a style that is off again turn it off nowhere else.
+TEST(LayerStyles, ChangesKeepWhatIsTheLayers) {
+    const LayerStyles from;
+    LayerStyles to, own;
+    to.pattern = everyStyle().pattern;
+    to.pattern.offset = {5, 5};
+    to.stroke.size = 30;
+    own.pattern.offset = {-7, 3};
+    own.stroke.on = true;
+    const LayerStyles got = own.withChanges(from, to);
+    EXPECT_TRUE(got.pattern.on);
+    EXPECT_EQ(got.pattern.offset, QPoint(-7, 3));
+    EXPECT_EQ(got.stroke, own.stroke);
+    EXPECT_EQ(from.withChanges(from, to).stroke, to.stroke) << "its own layer keeps the settings for later";
+}

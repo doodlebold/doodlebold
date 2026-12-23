@@ -82,6 +82,9 @@ EditResult<> setProps(DocumentState& s, LayerId id, const LayerProps& props);
 // Paste and Clear Layer Styles: these layers' styles become `styles` (none: cleared). Styles change no paint, so a locked layer takes them
 // too. NoChange when every one had them already.
 EditResult<> setStyles(DocumentState& s, const std::vector<LayerId>& ids, const LayerStylesRef& styles);
+// OK in the Layer Styles dialog: these layers take the styles it changed, and keep their others (LayerStyles::withChanges). Locked layers and
+// NoChange as in setStyles.
+EditResult<> giveChangedStyles(DocumentState& s, const std::vector<LayerId>& ids, LayerStyles from, LayerStyles to);
 // Every style using Global Light, in these layers and the folders among them, lit from `angle`. Returns whether any changed.
 bool relight(std::vector<LayerNode>& layers, int angle);
 // The Pattern Overlays of these layers, and of all inside the folders among them, moved with their paint.

@@ -781,6 +781,23 @@ EditResult<> setStyles(DocumentState& s, const std::vector<LayerId>& ids, const 
     return changed ? EditResult<>{} : Failure::failure(EditError::NoChange);
 }
 
+EditResult<> giveChangedStyles(DocumentState& s, const std::vector<LayerId>& ids, LayerStyles from, LayerStyles to) {
+    // Turning the canvas's light changes no style of its own: each layer's follows it (relight).
+    from.setGlobalLight(s.globalLight);
+    to.setGlobalLight(s.globalLight);
+    bool changed = false;
+    for (const LayerId id : ids) {
+        LayerNode* n = s.layers.find(id);
+        if (!n)
+            return Failure::failure(EditError::NoSuchLayer);
+        const LayerStyles own = n->props.styles ? *n->props.styles : LayerStyles();
+        const LayerStylesRef kept = keptStyles(s, own.withChanges(from, to));
+        changed = changed || !(n->props.styles == kept);
+        n->props.styles = kept;
+    }
+    return changed ? EditResult<>{} : Failure::failure(EditError::NoChange);
+}
+
 EditResult<> clear(DocumentState& s, LayerId id) {
     const auto target = editableRaster(s, id);
     if (!target)

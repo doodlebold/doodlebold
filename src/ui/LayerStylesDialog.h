@@ -45,6 +45,7 @@ public:
     LayerStylesDialog(const QString& layer, const LayerStyles& styles, int light, BrushResourceLibrary* library, QWidget* parent = nullptr);
 
     const LayerStyles& styles() const { return m_styles; }
+    const LayerStyles& stylesBefore() const { return m_before; }  // those it opened with
     int light() const { return m_light; }
     bool isPreviewOn() const;
 
@@ -87,6 +88,7 @@ private:
     void showLights();
     void showValues();
 
+    const LayerStyles m_before;
     LayerStyles m_styles;
     int m_light;
     QListWidget* m_list = nullptr;

@@ -133,7 +133,7 @@ private:
 
 LayerStylesDialog::LayerStylesDialog(const QString& layer, const LayerStyles& styles, int light, BrushResourceLibrary* library,
                                      QWidget* parent)
-    : QDialog(parent), m_styles(styles), m_light(light) {
+    : QDialog(parent), m_before(styles), m_styles(styles), m_light(light) {
     setObjectName(QStringLiteral("layerStylesDialog"));
     setWindowTitle(tr("Layer Styles: %1").arg(layer));
     m_styles.setGlobalLight(m_light);  // a layer without styles yet has the start values' own

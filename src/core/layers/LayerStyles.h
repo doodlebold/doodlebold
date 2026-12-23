@@ -147,6 +147,9 @@ struct LayerStyles {
     // For the canvas flipped, turned, or made another size: the light turns with the picture, and what is measured in px grows with it.
     void turnLight(const std::function<int(int)>& turned);
     LayerStyles scaled(double across, double down) const;
+    // With the styles that `to` has otherwise than `from` taken from `to`, each whole, and the others as here: for several layers given
+    // what the dialog changed. A pattern stays where this layer has it.
+    LayerStyles withChanges(const LayerStyles& from, const LayerStyles& to) const;
     // How far from a changed pixel of paint what is drawn can change, px on each side.
     QMargins reach() const;
 };

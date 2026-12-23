@@ -366,6 +366,29 @@ TEST_F(LayerStylesUiTest, OkIsOneUndoStep) {
     EXPECT_EQ(doc()->globalLight(), LayerStyles::kDefaultLight);
 }
 
+// With several layers chosen the dialog shows the current one's styles, and OK gives them all what was changed in it.
+TEST_F(LayerStylesUiTest, OkReachesEveryChosenLayer) {
+    const LayerId low = doc()->currentLayerId();
+    const LayerId high = doc()->addLayer().value(), apart = doc()->addLayer().value();
+    LayerStyles shadowed;
+    shadowed.dropShadow.on = true;
+    give(low, shadowed);
+    give(high, stroked());
+    choose({low, high});
+    const int before = steps();
+    trigger("layer.styles");
+    ASSERT_TRUE(dialog());
+    EXPECT_EQ(dialog()->styles().stroke.size, 6) << "the current layer's";
+    control<ValueBar>(*dialog(), "stylesStrokeSize")->setValue(20);
+    press(QDialogButtonBox::Ok);
+    EXPECT_EQ(steps(), before + 1);
+    EXPECT_EQ(stylesOf(high)->stroke.size, 20);
+    EXPECT_FALSE(stylesOf(high)->dropShadow.on);
+    EXPECT_EQ(stylesOf(low)->stroke, stylesOf(high)->stroke);
+    EXPECT_TRUE(stylesOf(low)->dropShadow.on) << "its own stays";
+    EXPECT_FALSE(stylesOf(apart)) << "not chosen";
+}
+
 // Copy keeps the current layer's styles for Paste, which gives them to every chosen layer in one step, as Clear takes them; the entries
 // are on when there is something to copy, paste or clear, also when only other rows are chosen. A picture copied is still what Paste pastes.
 TEST_F(LayerStylesUiTest, CopyPasteAndClear) {

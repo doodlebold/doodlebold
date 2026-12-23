@@ -317,7 +317,7 @@ TEST(StylesOnCanvas, PreviewKeepsNothing) {
     const QImage before = doc.projection().copy();
     LayerStyles s = everyStyle();
     s.setGlobalLight(45);
-    doc.previewLayerStyles(id, s, 45);
+    doc.previewLayerStyles({id}, {}, s, 45);
     const QImage shown = doc.projection().copy();
     EXPECT_NE(shown, before);
     EXPECT_TRUE(doc.showsStyles());
@@ -329,9 +329,9 @@ TEST(StylesOnCanvas, PreviewKeepsNothing) {
     EXPECT_EQ(doc.projection(), before);
     EXPECT_FALSE(doc.showsStyles());
 
-    doc.previewLayerStyles(id, s, 45);
+    doc.previewLayerStyles({id}, {}, s, 45);
     (void)doc.projection();
-    ASSERT_TRUE(doc.applyLayerStyles(id, s, 45).ok());
+    ASSERT_TRUE(doc.applyLayerStyles({id}, {}, s, 45).ok());
     EXPECT_EQ(doc.projection(), shown) << "kept, it looks as it did in the preview";
     EXPECT_EQ(doc.undoStack()->count(), steps + 1);
     EXPECT_EQ(doc.globalLight(), 45);
@@ -346,10 +346,10 @@ TEST(StylesOnCanvas, UntouchedStylesAreNoStep) {
     Document doc{kCanvas, Qt::white};
     const LayerId id = addPainted(doc, kPaint, Qt::red, {});
     const int steps = doc.undoStack()->count();
-    EXPECT_EQ(doc.applyLayerStyles(id, LayerStyles(), doc.globalLight()).error(), EditError::NoChange);
+    EXPECT_EQ(doc.applyLayerStyles({id}, {}, LayerStyles(), doc.globalLight()).error(), EditError::NoChange);
     EXPECT_FALSE(doc.layer(id)->props.styles);
-    ASSERT_TRUE(doc.applyLayerStyles(id, everyStyle(), doc.globalLight()).ok());
-    EXPECT_EQ(doc.applyLayerStyles(id, everyStyle(), doc.globalLight()).error(), EditError::NoChange);
+    ASSERT_TRUE(doc.applyLayerStyles({id}, {}, everyStyle(), doc.globalLight()).ok());
+    EXPECT_EQ(doc.applyLayerStyles({id}, {}, everyStyle(), doc.globalLight()).error(), EditError::NoChange);
     EXPECT_EQ(doc.undoStack()->count(), steps + 1);
 }
 
@@ -374,9 +374,9 @@ TEST(StylesOnCanvas, OkRelightsEveryFrame) {
     s.stroke.on = true;
     s.setGlobalLight(-30);
     const int steps = doc.undoStack()->count();
-    doc.previewLayerStyles(shown, s, -30);
+    doc.previewLayerStyles({shown}, {}, s, -30);
     EXPECT_EQ(lightOf(0), LayerStyles::kDefaultLight) << "the other frames wait for OK";
-    ASSERT_TRUE(doc.applyLayerStyles(shown, s, -30).ok());
+    ASSERT_TRUE(doc.applyLayerStyles({shown}, {}, s, -30).ok());
     EXPECT_EQ(doc.undoStack()->count(), steps + 1);
     EXPECT_EQ(lightOf(0), -30);
     ASSERT_TRUE(doc.undo().ok());
@@ -398,4 +398,54 @@ TEST(StylesOnCanvas, PasteAndClearTakeAllChosen) {
     EXPECT_FALSE(doc.layer(a)->props.styles || doc.layer(b)->props.styles);
     EXPECT_EQ(doc.undoStack()->count(), steps + 2);
     EXPECT_EQ(doc.clearLayerStyles({a, b}).error(), EditError::NoChange);
+}
+
+// OK with several layers chosen gives each of them the styles changed in the dialog, whole, and leaves their other styles: in one undo
+// step, and as the preview showed them.
+TEST(StylesOnCanvas, OnlyChangedStylesReachAll) {
+    Document doc{kCanvas, Qt::white};
+    LayerStyles other;
+    other.dropShadow.on = true;
+    other.dropShadow.size = 25;
+    other.stroke.on = true;
+    other.stroke.size = 9;
+    const LayerId a = addPainted(doc, kPaint, Qt::red, everyStyle());
+    const LayerId b = addPainted(doc, kPaint.translated(40, 40), Qt::blue, other), bare = addPainted(doc, kPaint, Qt::green, {});
+    const LayerStyles from = *doc.layer(a)->props.styles;
+    LayerStyles to = from;
+    to.stroke.size = 3;
+    to.innerShadow.on = false;
+    const int steps = doc.undoStack()->count();
+    doc.previewLayerStyles({a, b, bare}, from, to, doc.globalLight());
+    const QImage shown = doc.projection().copy();
+    EXPECT_EQ(doc.layer(b)->props.styles->stroke.size, 9) << "a preview changes no layer";
+    ASSERT_TRUE(doc.applyLayerStyles({a, b, bare}, from, to, doc.globalLight()).ok());
+    EXPECT_EQ(doc.projection(), shown);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(*doc.layer(a)->props.styles, to);
+    LayerStyles expected = other;
+    expected.stroke = to.stroke;
+    expected.innerShadow = to.innerShadow;
+    EXPECT_EQ(*doc.layer(b)->props.styles, expected);
+    EXPECT_TRUE(doc.layer(bare)->props.styles->stroke.on);
+    EXPECT_FALSE(doc.layer(bare)->props.styles->dropShadow.on) << "not changed in the dialog";
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_EQ(*doc.layer(b)->props.styles, other);
+    EXPECT_FALSE(doc.layer(bare)->props.styles);
+}
+
+// Turning Global Light is no change to the styles that use it: every layer follows it with its own settings.
+TEST(StylesOnCanvas, LightAloneSharesNoStyle) {
+    Document doc{kCanvas, Qt::white};
+    LayerStyles other;
+    other.dropShadow.on = true;
+    other.dropShadow.size = 25;
+    const LayerId a = addPainted(doc, kPaint, Qt::red, everyStyle()), b = addPainted(doc, kPaint, Qt::blue, other);
+    const LayerStyles from = *doc.layer(a)->props.styles;
+    LayerStyles to = from;
+    to.setGlobalLight(45);
+    ASSERT_TRUE(doc.applyLayerStyles({a, b}, from, to, 45).ok());
+    other.setGlobalLight(45);
+    EXPECT_EQ(*doc.layer(b)->props.styles, other);
+    EXPECT_EQ(*doc.layer(a)->props.styles, to);
 }

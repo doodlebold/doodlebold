@@ -875,15 +875,14 @@ EditResult<> Document::clearLayerStyles(const std::vector<LayerId>& ids) {
     return apply(tr("Clear Layer Styles"), [&](DocumentState& s) { return layer_ops::setStyles(s, ids, {}); });
 }
 
-void Document::previewLayerStyles(LayerId id, const LayerStylesRef& styles, int light) {
-    LayerStack next = m_state.layers;  // the tiles are shared
-    LayerNode* n = next.find(id);
-    if (!n)
+void Document::previewLayerStyles(const std::vector<LayerId>& ids, const LayerStyles& from, const LayerStyles& to, int light) {
+    DocumentState next = m_state;  // the tiles are shared
+    next.globalLight = LayerStyles::wholeTurns(light);
+    layer_ops::relight(next.layers.root().children, next.globalLight);
+    if (const EditResult<> given = layer_ops::giveChangedStyles(next, ids, from, to); !given && given.error() != EditError::NoChange)
         return;
-    n->props.styles = styles;
-    layer_ops::relight(next.root().children, light);
-    const QRect area = changedArea(shownLayers(), next);
-    m_stylesPreview = std::move(next);
+    const QRect area = changedArea(shownLayers(), next.layers);
+    m_stylesPreview = std::move(next.layers);
     canvas_idle::changed();  // the Navigator and the thumbnails wait until the values rest
     invalidate(area);
 }
@@ -895,15 +894,16 @@ void Document::endStylesPreview() {
     invalidate(changedArea(shown, m_state.layers));
 }
 
-EditResult<> Document::applyLayerStyles(LayerId id, const LayerStylesRef& styles, int light, const FrameProgress& progress) {
-    id = reachLayer(id);  // the current track's own, shown (reachLayer)
+EditResult<> Document::applyLayerStyles(const std::vector<LayerId>& ids, const LayerStyles& from, const LayerStyles& to, int light,
+                                        const FrameProgress& progress) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     light = LayerStyles::wholeTurns(light);
     return apply(tr("Layer Styles"), [&](DocumentState& s) -> EditResult<> {
         const bool turned = light != s.globalLight;
         if (turned)
             if (const EditResult<> lit = lightEveryFrame(s, light, progress); !lit)
                 return lit;
-        const EditResult<> styled = layer_ops::setStyles(s, {id}, styles);
+        const EditResult<> styled = layer_ops::giveChangedStyles(s, ids, from, to);
         return !styled && turned && styled.error() == EditError::NoChange ? EditResult<>{} : styled;
     });
 }

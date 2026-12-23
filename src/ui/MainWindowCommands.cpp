@@ -554,13 +554,16 @@ void MainWindow::showLayerStyles() {
     const LayerNode* layer = doc->layer(id);
     if (!layer)
         return;
+    std::vector<LayerId> ids = m_layers->selectedLayers();
+    if (std::ranges::find(ids, id) == ids.end())
+        ids = {id};
     const LayerStylesRef& styles = layer->props.styles;
     auto* dialog = new LayerStylesDialog(layer->props.name, styles ? *styles : LayerStyles(), doc->globalLight(), m_brushResources, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    connect(dialog, &LayerStylesDialog::changed, canvas, [canvas, dialog, id] {
+    connect(dialog, &LayerStylesDialog::changed, canvas, [canvas, dialog, ids] {
         canvas->showInViewFirst();
         if (dialog->isPreviewOn())
-            canvas->document()->previewLayerStyles(id, dialog->styles(), dialog->light());
+            canvas->document()->previewLayerStyles(ids, dialog->stylesBefore(), dialog->styles(), dialog->light());
         else
             canvas->document()->endStylesPreview();
     });
@@ -569,13 +572,13 @@ void MainWindow::showLayerStyles() {
         canvas->showInViewFirst();
         canvas->document()->endStylesPreview();
     });
-    connect(dialog, &QDialog::accepted, canvas, [this, canvas, dialog, id] {
+    connect(dialog, &QDialog::accepted, canvas, [this, canvas, dialog, ids] {
         Document* d = canvas->document();
-        const LayerStyles kept = dialog->styles();
+        const LayerStyles from = dialog->stylesBefore(), to = dialog->styles();
         const int light = dialog->light();
         canvas->showInViewFirst();
         report(withFrameProgress(this, tr("Layer Styles"), tr("Changing the light on all %1 frames"), everyFrameCount(d->animation()),
-                                 [&](const auto& p) { return d->applyLayerStyles(id, kept, light, p); }));
+                                 [&](const auto& p) { return d->applyLayerStyles(ids, from, to, light, p); }));
         d->endStylesPreview();  // where nothing was changed, or refused
     });
     dialog->open();  // window-modal, and the event loop keeps running
