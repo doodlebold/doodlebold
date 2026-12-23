@@ -173,7 +173,8 @@ TEST(CanvasDisplay, ReducedViewMatchesMipmaps) {
 }
 
 // A canvas with styles is never drawn from less than its half-size picture, where a stroke or bevel of a few pixels still has its shape:
-// zoomed far out it looks as it does from the full texture. Without that stop it was 96 levels off here (llvmpipe).
+// zoomed far out it looks as it does from the full texture, shown Fast too, whose picture would otherwise be sampled without mipmaps.
+// Without that stop it was 96 levels off here (llvmpipe), and Fast without them 149.
 TEST(CanvasDisplay, StylesStopAtHalfSize) {
     constexpr double kZoom = 1.0 / 16;
     constexpr int kTolerance = 16;  // ReducedViewMatchesMipmaps'
@@ -196,4 +197,5 @@ TEST(CanvasDisplay, StylesStopAtHalfSize) {
     const QImage mipmapped = view.shot(kZoom, 0, false, middle);
     CanvasView::setReducedViewForTesting(true);
     EXPECT_LE(largestDifference(reduced, mipmapped), kTolerance);
+    EXPECT_EQ(largestDifference(view.shot(kZoom, 0, true, middle), reduced), 0) << "Fast";
 }

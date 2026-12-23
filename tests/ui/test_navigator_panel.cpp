@@ -418,6 +418,40 @@ TEST(NavigatorPanel, ThumbnailIsWholePicture) {
     }
 }
 
+// Layer styles in the thumbnail look as they do on the canvas, and paint added under them changes it as far as they reach.
+TEST(NavigatorPanel, StyledThumbnailIsWholePicture) {
+    // The styles are made at half size here, at full size there: 3 levels apart, and 22 made from an eighth.
+    constexpr int kLevelsApart = 8;
+    Rig r(QSize(12000, 600));  // long enough that the thumbnail would otherwise be made from an eighth
+    const LayerId layer = addPaintLayer(r.doc);
+    paintRect(r.doc, layer, QRect(600, 100, 900, 400), Qt::darkCyan);
+    LayerProps props = r.doc.currentLayer()->props;
+    LayerStyles styles;
+    styles.dropShadow.on = styles.outerGlow.on = styles.stroke.on = styles.bevel.on = true;
+    styles.dropShadow.distance = styles.dropShadow.size = styles.outerGlow.size = LayerStyles::kMostSize;
+    props.styles = styles;
+    ASSERT_TRUE(r.doc.setLayerProps(layer, props).ok());
+    r.panel.flushPreview();
+    for (int i = 0; i < 6; ++i) {  // each ends at another place in its tile
+        paintRect(r.doc, layer, QRect(1700 + i * 1530, 140 + i * 23, 131 + i * 11, 100 + i * 13), Qt::red);
+        r.panel.flushPreview();
+    }
+    NavigatorPanel fresh;
+    fresh.resize(r.panel.size());
+    fresh.show();
+    fresh.setCanvas(&r.canvas);
+    const QImage shown = r.panel.previewImage().convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    EXPECT_EQ(shown, fresh.previewImage().convertToFormat(shown.format()));
+    Document apart(r.doc.content());  // composited afresh, nothing left from before
+    const QImage want =
+        apart.projection().scaled(shown.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(shown.format());
+    int most = 0;
+    for (int y = 0; y < shown.height(); ++y)
+        for (int i = 0; i < shown.width() * 4; ++i)
+            most = std::max(most, std::abs(int(shown.constScanLine(y)[i]) - int(want.constScanLine(y)[i])));
+    EXPECT_LE(most, kLevelsApart);
+}
+
 // After a change over all of a big canvas, the reduced picture behind it catches up on the event loop a band at a time, after a stroke
 // that came first, and the thumbnail ends on the newest picture.
 TEST(NavigatorPanel, BigChangeCatchesUp) {

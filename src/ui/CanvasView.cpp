@@ -597,6 +597,12 @@ int CanvasView::reducedLevel() const {
     return reducedFits(level) ? level : 0;
 }
 
+bool CanvasView::drawsMipmaps() const {
+    constexpr double kHalfSizeTooFineFrom =
+        0.25;  // at this zoom or further out, at least 2 of the half-size picture's pixels to a screen pixel
+    return !m_fastZoomedOut || (m_doc->showsStyles() && reducedLevel() > 0 && m_doc->view().zoom <= kHalfSizeTooFineFrom);
+}
+
 bool CanvasView::canFloat(const TransformSession& session) const {
     const QRect box = session.sourceBounds();
     return m_floating.isReady() && box.width() <= m_largestTexture && box.height() <= m_largestTexture;
@@ -774,7 +780,7 @@ void CanvasView::drawPicture(std::vector<TexturePart>& parts, const QMatrix4x4& 
     const ViewState& v = m_doc->view();
     const bool minify = v.zoom < 1.0;
     // Fast: zoomed out, each screen pixel takes the canvas's nearest four, with no mipmaps to build after every change.
-    if (m_fastZoomedOut)
+    if (!drawsMipmaps())
         mipmaps = Mipmaps::None;
     const bool cut = parts.size() > 1;
     GLint viewport[4] = {};
@@ -907,7 +913,7 @@ void CanvasView::paintGL() {
         uploadReduced(reduced);  // the full texture's changes wait until it's shown again
     else if (!dragPreview)
         uploadDirty();  // while dragging the display texture is not shown; its changes wait
-    if (m_doc->view().zoom < 1.0 && !m_fastZoomedOut && !dragPreview) {
+    if (m_doc->view().zoom < 1.0 && drawsMipmaps() && !dragPreview) {
         if (reduced > 0)
             updateReducedMipmaps(reduced, QRect());
         else

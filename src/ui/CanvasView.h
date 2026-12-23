@@ -309,6 +309,9 @@ private:
     // Zoomed out by 2^level or more, the canvas shows a texture of the picture at that scale, kept up to date apart from the full
     // one, which catches up when it's needed again.
     int reducedLevel() const;
+    // Whether a zoomed-out picture is drawn from its mipmaps. Fast does without: the reduced picture follows the zoom, so it's never much
+    // finer than the screen. While styles hold it at half size it is, from a quarter down, and would show every other line.
+    bool drawsMipmaps() const;
     bool reducedFits(int level) const;  // the canvas at that scale fits one texture
     // While nothing else goes on, the textures not shown, the full one and every reduced level, catch up a band at a time, so a zoom
     // only switches between pictures already there.
@@ -385,7 +388,7 @@ private:
     qint64 m_shapeLiveRepaintLimit = kShapeLiveRepaintMs;
     bool m_quickShapes = true;
     HeldKeys m_held;
-    bool m_altPicks = true;   // m_held.pick picks a colour
+    bool m_altPicks = true;  // m_held.pick picks a colour
     bool m_ctrlMoves = true;  // m_held.move moves the selected layers
     bool m_selectionVisible = true;
     bool m_hidingSelection = false;  // the tool hid the document's selection (CanvasTool::hidesSelection) when last asked

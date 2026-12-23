@@ -271,6 +271,33 @@ TEST(StylesInFiles, DamagedPictureLeavesThePaint) {
     std::printf("[damage] pictures: %d changed bytes, every file opened with its paint whole\n", tried);
 }
 
+// Everything else in the file is refused when damaged, as in one without styles: cut anywhere, with a byte changed outside the pictures,
+// with more after its end, or marked as any other version.
+TEST(StylesInFiles, OtherDamageIsStillRefused) {
+    const QByteArray file = saved(styledContent());
+    const auto chunks = chunksOf(file);
+    const qsizetype from = chunks[1].at - kChunkHead, to = chunks[1].at + chunks[1].size + kCrc;
+    int cuts = 0, flips = 0;
+    constexpr qsizetype kFar = 97;  // past the pictures, every so many bytes: what is there is as in any other file
+    for (qsizetype n = 0; n < file.size(); n += n < to + kChunkHead ? 1 : kFar, ++cuts)
+        ASSERT_FALSE(parse(file.left(n)).ok()) << "cut at " << n;
+    for (qsizetype at = 0; at < file.size(); at += at < to + kChunkHead ? 1 : kFar) {
+        if (at >= from && at < to)
+            continue;
+        QByteArray damaged = file;
+        damaged[at] = char(damaged[at] ^ 0x5a);
+        ASSERT_FALSE(parse(damaged).ok()) << "byte " << at;
+        ++flips;
+    }
+    EXPECT_FALSE(parse(file + 'x').ok());
+    for (int version = 0; version < 64; ++version) {
+        QByteArray other = file;
+        other[kVersionAt] = char(version);
+        EXPECT_EQ(parse(other).ok(), version == int(DoodleFormat::kStylesVersion)) << version;
+    }
+    std::printf("[damage] %d cuts and %d changed bytes outside the pictures, all refused\n", cuts, flips);
+}
+
 // Every character of what the manifest says of styles and pictures changed in turn, its checksum right all the same (a fault in the
 // writer, or damage made to pass): whatever opens has its paint whole.
 TEST(StylesInFiles, WrongManifestLeavesThePaint) {
@@ -406,8 +433,9 @@ TEST(StylesInFiles, FramesAndCompositesKeepThem) {
             style(2);
             ASSERT_TRUE(doc.newFrame().ok());
             stroke(doc, 4);
-            if (composites)
+            if (composites) {
                 ASSERT_TRUE(doc.makeComposite(cellsOf(0, {1, 2}), QStringLiteral("scene")).ok());
+            }
             ASSERT_TRUE(doc.setGlobalLight(33).ok());
             ASSERT_TRUE(doc.goToBeat(0).ok());
             const std::vector<QImage> before = pictures(doc.state());

@@ -289,7 +289,7 @@ private:
     }
 
     int levelFor(const QSize& size) const {
-        return canvasPictureLevel(m_doc->size(), std::max(size.width(), size.height()), kSamplesPerPreviewPixel);
+        return canvasPictureLevel(*m_doc, std::max(size.width(), size.height()), kSamplesPerPreviewPixel);
     }
 
     void rebuild(const QSize& size) {
