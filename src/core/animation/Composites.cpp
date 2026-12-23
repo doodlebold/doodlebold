@@ -994,7 +994,8 @@ EditResult<int> adoptComposite(DocumentState& s, const Composite& from, const QS
     for (AnimationTrack& t : c.tracks) {
         t.id = a.nextTrackId++;
         for (AnimationFrame& f : t.frames) {
-            const FrameNodes own = f.layers ? fitted(*f.layers->read(), canvas, s.layers.size()) : FrameNodes{};
+            FrameNodes own = f.layers ? fitted(*f.layers->read(), canvas, s.layers.size()) : FrameNodes{};
+            layer_ops::relight(own, s.globalLight);
             AnimationFrame copy = ordinaryFrame(s, f, own, nullptr);
             copy.hold = f.hold;
             copy.holdAlways = f.holdAlways;

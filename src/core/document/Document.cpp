@@ -846,6 +846,23 @@ EditResult<> Document::rasterizeLayer(LayerId id) {
     return apply(tr("Rasterize"), [id](DocumentState& s) { return layer_ops::rasterize(s, id); });
 }
 
+EditResult<> Document::setGlobalLight(int angle, const FrameProgress& progress) {
+    angle = LayerStyles::wholeTurns(angle);
+    if (angle == m_state.globalLight)
+        return EditResult<>::failure(EditError::NoChange);
+    return apply(tr("Global Light"), [&](DocumentState& s) {
+        s.globalLight = angle;
+        return animation_ops::onEveryFrame(
+            s,
+            [&](DocumentState& t) {
+                // A frame with nothing to change keeps its layers as they are; the canvas itself has changed all the same.
+                const bool relit = layer_ops::relight(t.layers.root().children, angle);
+                return relit || &t == &s ? EditResult<>{} : EditResult<>::failure(EditError::NoChange);
+            },
+            progress);
+    });
+}
+
 EditResult<> Document::clearLayers(const std::vector<LayerId>& ids) {
     (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
     return apply(tr("Clear Layers"), [&ids](DocumentState& s) { return layer_ops::clearLayers(s, ids); });

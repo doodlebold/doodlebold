@@ -353,6 +353,9 @@ public:
     EditResult<LayerId> addTextLayer(const TextContent& content);
     EditResult<> setText(LayerId id, const TextContent& content, int mergeKey = 0);
     EditResult<> rasterizeLayer(LayerId id);
+    // Where the light comes from for every style using Global Light, in every frame (degrees, LayerStyles::kMostAngle).
+    EditResult<> setGlobalLight(int angle, const FrameProgress& progress = {});
+    int globalLight() const { return m_state.globalLight; }
     EditResult<> addLayerMask(LayerId id);
     EditResult<> applyLayerMask(LayerId id);
     EditResult<> deleteLayerMask(LayerId id);

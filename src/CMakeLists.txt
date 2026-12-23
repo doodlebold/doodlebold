@@ -88,6 +88,8 @@ add_library(doodlebold_core STATIC
   core/layers/LayerPaper.h
   core/layers/PaperEffect.h
   core/layers/LayerStack.cpp core/layers/LayerStack.h
+  core/layers/LayerStyles.cpp core/layers/LayerStyles.h
+  core/layers/StylePlanes.cpp core/layers/StylePlanes.h
   core/paint/SelectionStrokeController.cpp core/paint/SelectionStrokeController.h
   core/paint/StrokeController.cpp core/paint/StrokeController.h
   core/paint/StrokeMemory.cpp core/paint/StrokeMemory.h
@@ -183,6 +185,9 @@ doodlebold_set_warnings(doodlebold_core)
 # -mfma: fused multiply-adds would move pixels (cmake/FloatingPoint.cmake).
 set_source_files_properties(core/stroke/DabTip.cpp core/stroke/StampTip.cpp core/stroke/StrokeMerge.cpp
   PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2>")
+# The layer styles' planes are long plain loops, which GCC and Clang turn into AVX2 ones only at -O3 (MSVC does at its usual level).
+set_source_files_properties(core/layers/StylePlanes.cpp
+  PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/arch:AVX2,-mavx2$<SEMICOLON>-O3>")
 
 # doodlebold_ui: widgets. Platform-specific code lives only in platform/.
 add_library(doodlebold_ui STATIC

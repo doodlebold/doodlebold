@@ -4,6 +4,7 @@
 #include "core/animation/FrameStore.h"
 #include "core/animation/StackFrames.h"
 #include "core/io/FileLimits.h"
+#include "core/document/LayerOps.h"
 #include "core/layers/Compositor.h"
 
 #include <QFileInfo>
@@ -612,6 +613,7 @@ EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int af
         if (from.layers)
             for (const LayerNode& n : *from.layers->read())
                 nodes.push_back(deepCopy(s.layers, n, renamed));
+        layer_ops::relight(nodes, s.globalLight);  // a canvas they were copied from may have another
         const auto it = renamed.find(from.current);
         f.current = it != renamed.end() ? it->second : nodes.empty() ? kNoLayer : nodes.back().props.id;
         f.layers = FrameLayers::make(std::move(nodes));
@@ -1361,6 +1363,7 @@ EditResult<> onHeldLayers(DocumentState& s, FrameHandle& layers, const std::func
     t.current = t.layers.root().children.back().props.id;
     t.selection = s.selection;
     t.background = s.background;
+    t.globalLight = s.globalLight;
     const EditResult<> done = op(t);
     if (!done)
         return done.error() == EditError::NoChange ? EditResult<>{} : done;
@@ -1725,6 +1728,7 @@ FrameSlice takeFrame(DocumentState& s) {
     kids.erase(first, last);
     f.selection = s.selection;
     f.background = s.background;
+    f.globalLight = s.globalLight;
     if (f.layers.find(s.current)) {
         f.current = s.current;
         f.maskTarget = s.maskTarget;

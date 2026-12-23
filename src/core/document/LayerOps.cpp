@@ -154,6 +154,7 @@ EditResult<LayerNode*> mergeIntoLower(DocumentState& s, LayerId id) {
     // The merged layer has no paper (its pixels equal
     // the canvas as it showed before the merge).
     lower.props.paper = LayerPaper{};
+    lower.props.styles = {};  // painted in
     // The flatten drew the lower layer through its own mask, so the result carries it already (a switched-off mask was not
     // drawn and stays).
     if (lower.activeMask())
@@ -321,6 +322,7 @@ EditResult<LayerId> mergeLayers(DocumentState& s, const std::vector<LayerId>& id
     if (result->props.mode == BlendMode::PassThrough)
         result->props.mode = BlendMode::Normal;
     result->props.paper = LayerPaper{};
+    result->props.styles = {};
     result->pixels = std::move(merged);
     result->children.clear();
     result->text.reset();
@@ -414,6 +416,7 @@ EditResult<std::vector<LayerId>> pasteLayers(DocumentState& s, const std::vector
     if (canvas != s.layers.size())
         for (LayerNode& node : copied)
             layOnCanvas(node, s.layers.size());
+    relight(copied, s.globalLight);  // the canvas they are laid on has its own
     const auto [parent, index] = slotAboveCurrent(s);
     std::vector<LayerId> ids;
     for (LayerNode& node : copied) {
@@ -463,6 +466,30 @@ QRect movedBox(const QRect& r, const QRect& area, transform::Turn turn, const QP
     }
 }
 
+template <typename Visit> void forEachNode(std::vector<LayerNode>& nodes, const Visit& visit) {
+    for (LayerNode& n : nodes) {
+        visit(n);
+        forEachNode(n.children, visit);
+    }
+}
+
+// `change` made to the styles of every layer that has any.
+template <typename Change> void changeStyles(std::vector<LayerNode>& nodes, const Change& change) {
+    forEachNode(nodes, [&](LayerNode& n) {
+        if (!n.props.styles)
+            return;
+        LayerStyles styles = *n.props.styles;
+        change(styles);
+        n.props.styles = styles;
+    });
+}
+
+// The picture is flipped or turned, and the light in it with it, so that it looks the same.
+void turnLight(DocumentState& s, const std::function<int(int)>& turned) {
+    s.globalLight = LayerStyles::wholeTurns(turned(s.globalLight));
+    changeStyles(s.layers.root().children, [&](LayerStyles& styles) { styles.turnLight(turned); });
+}
+
 // Every layer, mask and the selection moved exactly (`area` turned by `turn`, shifted by `offset`) onto a canvas of `size`.
 // Text layers keep their text upright: it moves with its drawn box.
 void remapCanvas(DocumentState& s, const QRect& area, transform::Turn turn, const QPoint& offset, const QSize& size) {
@@ -485,6 +512,8 @@ void remapCanvas(DocumentState& s, const QRect& area, transform::Turn turn, cons
     };
     s.layers.setSize(size);
     walk(walk, s.layers.root());
+    if (turn == transform::Turn::None)
+        changeStyles(s.layers.root().children, [&](LayerStyles& styles) { styles.pattern.offset += offset; });
     if (s.selection) {
         SelectionMask moved = transform::moveExactly(*s.selection, area, turn, offset, size);
         if (moved.isEmpty())
@@ -513,23 +542,13 @@ EditResult<> rotateCanvas(DocumentState& s, bool clockwise) {
     // A quarter turn about the centre, then moved so that the turned canvas starts at (0, 0).
     const QRect turned = transform::movedArea(canvas, turn);
     remapCanvas(s, canvas, turn, -turned.topLeft(), turned.size());
+    constexpr int kQuarter = LayerStyles::kMostAngle / 2;  // angles go counterclockwise
+    turnLight(s, [by = clockwise ? -kQuarter : kQuarter](int angle) { return angle + by; });
     return {};
 }
 
 bool withinCanvasLimits(const QSize& size) {
     return size.width() >= 1 && size.height() >= 1 && size.width() <= kMaxCanvasSide && size.height() <= kMaxCanvasSide;
-}
-
-namespace {
-
-template <typename Visit> void forEachNode(LayerNode& folder, const Visit& visit) {
-    for (LayerNode& n : folder.children) {
-        visit(n);
-        if (n.isFolder())
-            forEachNode(n, visit);
-    }
-}
-
 }
 
 EditResult<> resizeCanvas(DocumentState& s, const QSize& size, const QPoint& offset) {
@@ -543,7 +562,7 @@ EditResult<> resizeCanvas(DocumentState& s, const QSize& size, const QPoint& off
     const QRect landed = kept.translated(offset);
     const SelectionMask added =
         landed.isEmpty() ? selection::all(size) : selection::invert(selection::marquee(size, landed.topLeft(), landed.bottomRight()));
-    forEachNode(s.layers.root(), [&](LayerNode& n) {
+    forEachNode(s.layers.root().children, [&](LayerNode& n) {
         if (n.mask) {
             n.mask = selection::combine(n.mask, added, selection::CombineMode::Add);
             n.mask->keepOffCanvas();
@@ -573,7 +592,7 @@ EditResult<> scaleCanvas(DocumentState& s, const QSize& size, transform::ScaleFi
     const double fx = double(size.width()) / old.width(), fy = double(size.height()) / old.height();
     const double textFactor = std::sqrt(fx * fy);
     s.layers.setSize(size);
-    forEachNode(s.layers.root(), [&](LayerNode& n) {
+    forEachNode(s.layers.root().children, [&](LayerNode& n) {
         if (n.mask)
             n.mask = transform::scaleCanvas(*n.mask, size, filter);
         if (n.isFolder())
@@ -588,6 +607,7 @@ EditResult<> scaleCanvas(DocumentState& s, const QSize& size, transform::ScaleFi
             n.pixels = transform::scaleCanvas(n.pixels, size, filter);
         }
     });
+    changeStyles(s.layers.root().children, [&](LayerStyles& styles) { styles = styles.scaled(fx, fy); });
     if (s.selection) {
         SelectionMask scaled = transform::scaleCanvas(*s.selection, size, filter);
         if (scaled.isEmpty())
@@ -625,6 +645,7 @@ EditResult<> reverseCanvas(DocumentState& s, bool horizontal) {
     walk(walk, s.layers.root());
     if (s.selection)
         s.selection = transform::moveExactly(*s.selection, canvas, turn);
+    turnLight(s, [horizontal](int angle) { return horizontal ? LayerStyles::kMostAngle - angle : -angle; });
     return {};
 }
 
@@ -676,6 +697,53 @@ EditResult<> toBack(DocumentState& s, LayerId id) {
     return move(s, id, p->props.id, 0);
 }
 
+bool relight(std::vector<LayerNode>& layers, int angle) {
+    bool changed = false;
+    forEachNode(layers, [&](LayerNode& n) {
+        if (!n.props.styles || !n.props.styles->usesGlobalLight())
+            return;
+        LayerStyles styles = *n.props.styles;
+        styles.setGlobalLight(angle);
+        if (styles == *n.props.styles)
+            return;
+        n.props.styles = styles;
+        changed = true;
+    });
+    return changed;
+}
+
+void movePatterns(DocumentState& s, const std::vector<LayerId>& ids, const QPoint& offset) {
+    const auto moved = [&](LayerNode& n) {
+        if (!n.props.styles || !n.props.styles->pattern.picture)
+            return;
+        LayerStyles styles = *n.props.styles;
+        styles.pattern.offset += offset;
+        n.props.styles = styles.clamped();
+    };
+    for (const LayerId id : topMost(s.layers, ids)) {
+        LayerNode& n = *s.layers.find(id);
+        moved(n);
+        forEachNode(n.children, moved);
+    }
+}
+
+namespace {
+
+// As a layer of this canvas keeps them: every value in its range, lit by the canvas's light, and none at all where they are only the
+// start values, so a layer whose dialog was looked at and closed is as it was.
+LayerStylesRef keptStyles(const DocumentState& s, const LayerStylesRef& given) {
+    if (!given)
+        return given;
+    LayerStyles kept = given->clamped(), start;
+    kept.setGlobalLight(s.globalLight);
+    start.setGlobalLight(s.globalLight);
+    if (kept == start)
+        return {};
+    return kept == *given ? given : LayerStylesRef(kept);
+}
+
+}
+
 EditResult<> setProps(DocumentState& s, LayerId id, const LayerProps& props) {
     LayerNode* n = s.layers.find(id);
     if (!n)
@@ -693,6 +761,7 @@ EditResult<> setProps(DocumentState& s, LayerId id, const LayerProps& props) {
     p.paper.scale = LayerPaper::clampScale(p.paper.scale);
     if (n->isFolder())
         p.paper = LayerPaper{};
+    p.styles = keptStyles(s, p.styles);
     if (p == n->props)
         return Failure::failure(EditError::NoChange);
     n->props = p;
@@ -976,8 +1045,31 @@ EditResult<> rasterize(DocumentState& s, LayerId id) {
     LayerNode* n = s.layers.find(id);
     if (!n)
         return Failure::failure(EditError::NoSuchLayer);
-    if (!n->isText())
+    const bool styled = n->props.styles.shows();
+    if (!n->isText() && !styled)
         return Failure::failure(EditError::NoChange);
+    if (styled && n->props.locked)
+        return Failure::failure(EditError::LayerLocked);
+    if (n->isFolder()) {
+        const auto merged = mergeLayers(s, {id});
+        return merged ? EditResult<>{} : Failure::failure(merged.error());
+    }
+    if (styled) {
+        // Its mode, opacity and clipping stay its own, as in mergeIntoLower; its mask cut the shape the styles follow, and is painted in.
+        LayerNode shown = *n;
+        shown.props.mode = BlendMode::Normal;
+        shown.props.opacity = 100;
+        shown.props.visible = true;
+        shown.props.clipping = false;
+        n->pixels = Compositor::flatten({&shown}, s.layers.size());
+        n->props.paper = LayerPaper{};
+        if (n->activeMask()) {
+            n->mask.reset();
+            if (s.current == id)
+                s.maskTarget = false;
+        }
+    }
+    n->props.styles = {};
     n->props.kind = LayerKind::Raster;
     n->text.reset();
     return {};
