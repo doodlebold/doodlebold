@@ -15,8 +15,8 @@ namespace {
 constexpr int kT = Tile::kSize;
 constexpr float kOne = static_cast<float>(kChannelOne);
 
-// A soft edge is this many box blurs one after another. Three come within 3 % of a bell curve, and unlike one they end: a style
-// never reaches past its size.
+// A soft edge is this many box blurs one after another. Three come within 1 % of full coverage of what a bell curve makes of an edge,
+// and unlike one they end: a style never reaches past its size.
 constexpr int kBoxes = 3;
 // Pixels past a distance that its last, partly covered pixel and a slope read.
 constexpr int kEdgeMargin = 1;

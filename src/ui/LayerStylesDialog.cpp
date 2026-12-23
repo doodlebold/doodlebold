@@ -29,6 +29,7 @@ namespace doodlebold {
 
 namespace {
 
+// Every named value here: docs/brush-engine/layer-styles.md.
 constexpr Theme::Px kWideControl{240};    // component metric: a control of a style with one card of settings
 constexpr Theme::Px kNarrowControl{129};  // component metric: a control of Bevel & Emboss, whose two cards stand side by side
 constexpr Theme::Px kSwatchWidth{32};     // component metric: a colour beside its blend mode

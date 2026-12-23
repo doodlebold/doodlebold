@@ -31,7 +31,7 @@ struct PatternPicture {
 
 // Layer Styles: what is drawn round, on and under a layer's paint, from the paint's shape. Whole numbers in the units the dialog
 // shows: %, degrees, and pixels at full size. A style switched off keeps its settings. The start values, ranges and choices are the
-// approved design's (2026-12-23).
+// approved design's (2026-12-23). docs/brush-engine/layer-styles.md says what each named value is for.
 struct LayerStyles {
     static constexpr int kMostPercent = 100;
     static constexpr int kMostAngle = 180;        // degrees either way, counterclockwise from the right: where the light comes from

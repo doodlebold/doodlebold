@@ -14,6 +14,7 @@ namespace doodlebold {
 
 namespace {
 
+// Every named value here: docs/brush-engine/layer-styles.md.
 constexpr Theme::Px kThumbnail{28};  // component metric: a picture in the list, as in the brush panel's lists
 constexpr Theme::Px kHeight{36};     // component metric: the closed list, its picture with kSpace1 round it
 constexpr int kImportIndex = 0;

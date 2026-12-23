@@ -280,8 +280,8 @@ template <typename F> void forEachTile(const std::vector<TileCoord>& tiles, F&& 
     WorkerPool::shared().run(int(tiles.size()), [&](int i) { f(tiles[std::size_t(i)].x, tiles[std::size_t(i)].y); });
 }
 
-// Tiles of a picture with styles made at a time. Their style tiles, 64 KB each with every style on, are all there at once, so a large
-// canvas is made in parts; many enough that each part keeps every core busy, and what its edge tiles read twice doesn't tell.
+// Tiles of a picture with styles made at a time. Their style tiles, up to 88 KB each with every style on, are all there at once, so a
+// large canvas is made in parts; many enough that each part keeps every core busy, and what its edge tiles read twice doesn't tell.
 constexpr std::size_t kTilesAtOnce = 1024;
 // What a picture made once keeps from one part to the next, bytes: a part's own edge, not the canvas's whole cache.
 constexpr std::int64_t kPartsLimit = std::int64_t{16} << 20;
