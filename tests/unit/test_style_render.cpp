@@ -166,27 +166,44 @@ TEST(StyleRender, TilesAloneOrTogether) {
     EXPECT_EQ(alone, whole);
 }
 
+// A pattern has no edge to find, and reads no paint round its tiles to find one in: looking for it there once read outside the paint.
+TEST(StyleRender, PatternAloneFindsNoEdges) {
+    LayerStyles s;
+    s.pattern = everyStyle().pattern;
+    StyleCache cache;
+    EXPECT_NE(shown(onePainted(s), &cache), shown(onePainted({})));
+    EXPECT_EQ(cache.takeCounts().first, 0);
+}
+
 // Any styles at all are made from the paint they say they read (readsAt) and no more: more of it round them changes nothing. Under the
-// address sanitizer, or with a style that reads past what it says, a read outside the paint given shows too. A pattern alone once did.
+// address sanitizer a read outside the paint given shows too.
 TEST(StyleRender, StylesReadWhatTheySay) {
-    constexpr int kStyles = 400, kMore = 40;
+    constexpr int kStyles = 400;  // sets of styles tried
+    constexpr int kChoices = 128;  // which of the seven are on, a bit each
+    constexpr int kMore = 40;  // px more paint each way than they read
+    constexpr int kBlobs = 6, kMostBlob = 60;  // pieces of paint, and their longest side in px: some reach a tile, some only its surround
+    using S = LayerStyles;
     std::mt19937 rng(7);
     const auto below = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
     const auto upTo = [&](int most) { return below(3) ? below(most + 1) : below(2) * most; };  // its ends often
     for (int i = 0; i < kStyles; ++i) {
         LayerStyles s;
-        const int on = i < 128 ? i : below(128);  // every choice of the seven first
-        s.dropShadow = {(on & 1) != 0, {}, {false, below(361) - 180}, upTo(60), upTo(100), upTo(60)};
-        s.innerShadow = {(on & 2) != 0, {}, {false, below(361) - 180}, upTo(60), upTo(100), upTo(60)};
-        s.outerGlow = {(on & 4) != 0, {}, upTo(100), upTo(60), {}};
-        s.innerGlow = {(on & 8) != 0, {}, upTo(100), upTo(60), static_cast<LayerStyles::GlowSource>(below(2))};
-        s.stroke = {(on & 16) != 0, {}, upTo(40), static_cast<LayerStyles::StrokePosition>(below(3))};
+        const int on = i < kChoices ? i : below(kChoices);  // every choice of the seven first
+        const auto light = [&] { return S::Light{false, below(2 * S::kMostAngle + 1) - S::kMostAngle}; };
+        const auto shadow = [&](bool shows) {
+            return S::Shadow{shows, {}, light(), upTo(S::kMostDistance), upTo(S::kMostPercent), upTo(S::kMostSize)};
+        };
+        s.dropShadow = shadow((on & 1) != 0);
+        s.innerShadow = shadow((on & 2) != 0);
+        s.outerGlow = {(on & 4) != 0, {}, upTo(S::kMostPercent), upTo(S::kMostSize), {}};
+        s.innerGlow = {(on & 8) != 0, {}, upTo(S::kMostPercent), upTo(S::kMostSize), static_cast<S::GlowSource>(below(2))};
+        s.stroke = {(on & 16) != 0, {}, upTo(S::kMostStroke), static_cast<LayerStyles::StrokePosition>(below(3))};
         s.bevel.on = (on & 32) != 0;
         s.bevel.style = static_cast<LayerStyles::BevelStyle>(below(5));
         s.bevel.technique = static_cast<LayerStyles::BevelTechnique>(below(3));
-        s.bevel.size = upTo(60);
-        s.bevel.soften = upTo(16);
-        s.bevel.light = {false, below(361) - 180};
+        s.bevel.size = upTo(S::kMostSize);
+        s.bevel.soften = upTo(S::kMostSoften);
+        s.bevel.light = light();
         s.pattern.on = (on & 64) != 0;
         s.pattern.picture = everyStyle().pattern.picture;
         s = s.clamped();
@@ -198,10 +215,12 @@ TEST(StyleRender, StylesReadWhatTheySay) {
         for (const TileCoord c : coords)
             want |= QRect(c.x * side, c.y * side, side, side);
         const QMargins reads = styles::readsAt(s, level);
+        if (reads.isNull())
+            continue;  // none on, or the pattern alone: nothing to make
         styles::Coverage more(want.marginsAdded(reads).adjusted(-kMore, -kMore, kMore, kMore));
-        for (int blob = 0; blob < 6; ++blob) {
-            const QRect at(more.rect.left() + below(more.rect.width()), more.rect.top() + below(more.rect.height()), 1 + below(60),
-                           1 + below(60));
+        for (int blob = 0; blob < kBlobs; ++blob) {
+            const QRect at(more.rect.left() + below(more.rect.width()), more.rect.top() + below(more.rect.height()), 1 + below(kMostBlob),
+                           1 + below(kMostBlob));
             const auto solid = static_cast<std::uint16_t>(below(2) ? kChannelOne : below(kChannelOne + 1));
             const QRect in = at & more.rect;
             for (int y = in.top(); y <= in.bottom(); ++y)

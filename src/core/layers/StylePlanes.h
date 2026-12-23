@@ -68,7 +68,8 @@ QMargins readsAt(const LayerStyles& styles, int level);
 
 // The styles of the tiles `coords`, which lie near each other, from `paint`: how solid the paint is, the mask included, over their
 // rectangle and what they read round it. `paintCovers`: the layer is in Normal mode, so its paint hides what is under it by how solid
-// it is. Null for a tile none shows in but the pattern, which patternTile makes.
+// it is. Null for a tile none shows in but the pattern, which patternTile makes. Not for a pattern alone: that reads nothing round its
+// tiles, and the paint's edge can't be found without.
 std::vector<StyleTilePtr> makeTiles(const LayerStyles& styles, int level, const Coverage& paint, bool paintCovers,
                                     const std::vector<TileCoord>& coords);
 

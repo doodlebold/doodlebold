@@ -300,6 +300,7 @@ private:
         std::unordered_map<TileCoord, std::size_t, TileCoordHash> cells;  // each cell's job
         DrawnTiles& own = m_frame.byLayer[&n];
         const bool patterned = styles.pattern.on && styles.pattern.picture && styles.pattern.opacity > 0;
+        const bool patternAlone = readsAt(styles, m_level).isNull();
         for (const TileCoord at : styled.tiles) {
             StyleCache::MadeFrom from;
             bool any = false, stroke = false;
@@ -316,6 +317,8 @@ private:
                 continue;  // no paint near enough for a style to show
             if (patterned && (shapeKey(n, at) || strokeAt(n, at)))
                 addPattern(n, at, own);
+            if (patternAlone)
+                continue;  // nothing is made from the paint's edge
             if (!stroke)
                 if (StyleCache::Entry* e = kept(n, StyleCache::Kind::Style, at);
                     e && e->from == from && e->paintCovers == paintCovers(n) && e->styles == n.props.styles) {
