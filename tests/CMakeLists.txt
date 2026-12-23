@@ -50,6 +50,7 @@ add_executable(doodlebold_unit_tests
   unit/test_layer_ops.cpp
   unit/test_layer_styles.cpp
   unit/test_style_render.cpp
+  unit/test_styles_on_canvas.cpp
   unit/test_mipmap_chain.cpp
   unit/test_view_navigator.cpp
   unit/test_view_text.cpp

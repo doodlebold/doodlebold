@@ -228,18 +228,14 @@ EditResult<> moveText(DocumentState& s, LayerId id, const QPointF& delta) {
     return layer_ops::setText(s, id, moved);
 }
 
-namespace {
-
-// Whether an edit of the layer's place carries all its paint, and so its pattern: not its mask alone, nor a selected part.
 bool carriesPattern(const DocumentState& s, LayerId id) {
     const LayerNode* n = s.layers.find(id);
     return !onMask(s, id) && (!s.selection || n->isFolder() || n->isText());
 }
 
-QPointF middleOf(const transform::Quad& q) {
-    return (q.corner[0] + q.corner[1] + q.corner[2] + q.corner[3]) / 4.0;
-}
-
+QPoint patternMove(const QRect& box, const transform::Quad& destination) {
+    const auto middle = [](const transform::Quad& q) { return (q.corner[0] + q.corner[1] + q.corner[2] + q.corner[3]) / 4.0; };
+    return (middle(destination) - middle(transform::Quad::of(box))).toPoint();
 }
 
 EditResult<> transformLayer(DocumentState& s, LayerId id, const transform::Quad& destination, transform::Interpolation interpolation,
@@ -251,9 +247,8 @@ EditResult<> transformLayer(DocumentState& s, LayerId id, const transform::Quad&
         return Failure::failure(EditError::NoChange);
     if (destination == transform::Quad::of(box))
         return Failure::failure(EditError::NoChange);
-    // The pattern goes where the paint's middle goes; it is neither scaled nor turned with it.
     if (carriesPattern(s, id))
-        layer_ops::movePatterns(s, {id}, (middleOf(destination) - middleOf(transform::Quad::of(box))).toPoint());
+        layer_ops::movePatterns(s.layers, {id}, patternMove(box, destination));
     if (s.layers.find(id)->isText() && !onMask(s, id)) {
         const transform::Quad from = transform::Quad::of(box);
         const QPointF delta = destination.corner[0] - from.corner[0];
@@ -347,7 +342,7 @@ EditResult<> moveLayersExactly(DocumentState& s, const std::vector<LayerId>& sel
     }
     if (!moved)
         return Failure::failure(EditError::NoChange);
-    layer_ops::movePatterns(s, selected, offset);
+    layer_ops::movePatterns(s.layers, selected, offset);
     return {};
 }
 
@@ -362,7 +357,7 @@ EditResult<> moveLayerExactly(DocumentState& s, LayerId id, transform::Turn turn
     if (turn == transform::Turn::None && offset.isNull())
         return Failure::failure(EditError::NoChange);
     if (carriesPattern(s, id))
-        layer_ops::movePatterns(s, {id}, offset);
+        layer_ops::movePatterns(s.layers, {id}, offset);
     if (s.layers.find(id)->isText() && !onMask(s, id))
         return turn == transform::Turn::None ? moveText(s, id, QPointF(offset)) : Failure::failure(EditError::NotForThisLayer);
     return apply(s, id, box, shapeOf(box, turn, offset));

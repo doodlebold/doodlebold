@@ -356,6 +356,8 @@ public:
     // Where the light comes from for every style using Global Light, in every frame (degrees, LayerStyles::kMostAngle).
     EditResult<> setGlobalLight(int angle, const FrameProgress& progress = {});
     int globalLight() const { return m_state.globalLight; }
+    // Whether a layer of the canvas shows a style.
+    bool showsStyles() const { return styles::anyShown(m_state.layers.root().children); }
     EditResult<> addLayerMask(LayerId id);
     EditResult<> applyLayerMask(LayerId id);
     EditResult<> deleteLayerMask(LayerId id);

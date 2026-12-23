@@ -606,14 +606,23 @@ void lay(const LayerNode& n, const Drawn& drawn, float* content, const float* co
         blend::crossFade(before.data(), nullptr, opacity, below, pixels);
 }
 
-QRect reached(const LayerStack& stack, LayerId id, const QRect& area) {
-    QRect out = area;
-    if (out.isEmpty())
-        return out;
+QMargins reachOf(const LayerStack& stack, LayerId id) {
+    QMargins out;
     for (const LayerNode* n = stack.find(id); n && n->props.id != kNoLayer; n = stack.parentOf(n->props.id))
         if (n->props.styles.shows())
-            out = out.marginsAdded(n->props.styles->reach());
+            out += n->props.styles->reach();
     return out;
+}
+
+QRect reached(const LayerStack& stack, LayerId id, const QRect& area) {
+    return area.isEmpty() ? QRect() : area.marginsAdded(reachOf(stack, id));
+}
+
+LayerNode unstyled(LayerNode n) {
+    n.props.styles = {};
+    for (LayerNode& child : n.children)
+        child = unstyled(std::move(child));
+    return n;
 }
 
 }

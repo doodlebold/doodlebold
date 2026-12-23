@@ -1,0 +1,309 @@
+#include "core/document/CanvasMemory.h"
+#include "core/document/Document.h"
+#include "core/document/LayerOps.h"
+#include "core/document/TransformSession.h"
+#include "core/io/ImageConvert.h"
+#include "core/layers/Compositor.h"
+#include "core/paint/StrokeController.h"
+#include "core/selection/SelectionOps.h"
+
+#include <gtest/gtest.h>
+
+#include <random>
+
+using namespace doodlebold;
+
+namespace {
+
+constexpr QSize kCanvas(640, 384);
+constexpr QRect kPaint(200, 120, 180, 110);
+
+LayerStyles everyStyle() {
+    LayerStyles s;
+    s.dropShadow.on = s.outerGlow.on = s.innerGlow.on = s.innerShadow.on = s.stroke.on = s.bevel.on = s.pattern.on = true;
+    QImage dots(6, 5, QImage::Format_ARGB32);
+    dots.fill(0xffffffff);
+    for (int i = 0; i < 5; ++i)
+        dots.setPixel(i, i, 0xff2050a0);
+    s.pattern.picture = PatternPicture::make(QStringLiteral("dots"), dots);
+    return s;
+}
+
+void setStyles(Document& doc, LayerId id, const LayerStyles& styles) {
+    LayerProps p = doc.layer(id)->props;
+    p.styles = styles;
+    ASSERT_TRUE(doc.setLayerProps(id, p).ok());
+}
+
+LayerId addPainted(Document& doc, const QRect& area, const QColor& colour, const LayerStyles& styles) {
+    const LayerId id = doc.addLayer().value();
+    doc.paintTarget(id).value()->fill(area, colour);
+    doc.notifyPixelsChanged(id, area);
+    if (styles.shows())
+        setStyles(doc, id, styles);
+    return id;
+}
+
+// A styled folder holding a styled layer and a plain one, and a layer clipped to a styled one above it.
+struct Scene {
+    Document doc{kCanvas, QColor(210, 205, 190)};
+    LayerId folder, inner, plain, base, clipped;
+
+    Scene() {
+        folder = doc.addFolder().value();
+        inner = addPainted(doc, QRect(60, 60, 120, 120), QColor(180, 60, 60), everyStyle());
+        plain = addPainted(doc, QRect(150, 90, 90, 150), QColor(60, 140, 60), {});
+        EXPECT_TRUE(doc.moveLayer(inner, folder, 0).ok());
+        EXPECT_TRUE(doc.moveLayer(plain, folder, 1).ok());
+        LayerStyles f;
+        f.stroke.on = f.dropShadow.on = true;
+        setStyles(doc, folder, f);
+        base = addPainted(doc, QRect(360, 100, 140, 160), QColor(70, 70, 190), everyStyle());
+        clipped = addPainted(doc, QRect(420, 60, 120, 120), QColor(220, 200, 40), everyStyle());
+        LayerProps p = doc.layer(clipped)->props;
+        p.clipping = true;
+        EXPECT_TRUE(doc.setLayerProps(clipped, p).ok());
+    }
+};
+
+QImage fresh(const Document& doc, int level) {
+    const int block = 1 << level;
+    QImage out(QSize((kCanvas.width() + block - 1) / block, (kCanvas.height() + block - 1) / block), QImage::Format_RGBA8888_Premultiplied);
+    std::vector<QPoint> tiles;
+    for (int y = 0; y * Tile::kSize < kCanvas.height(); ++y)
+        for (int x = 0; x * Tile::kSize < kCanvas.width(); ++x)
+            tiles.emplace_back(x, y);
+    if (level == 0)
+        Compositor::renderDisplayTiles(doc.layers(), tiles, doc.background(), &out);
+    else
+        Compositor::renderDisplayTilesReduced(doc.layers(), tiles, doc.background(), level, &out);
+    return out;
+}
+
+void expectUpToDate(Document& doc, const char* after) {
+    ASSERT_EQ(doc.projection(), fresh(doc, 0)) << after;
+    ASSERT_EQ(doc.reducedDisplayImage(1), fresh(doc, 1)) << after << ", at half size";
+}
+
+InputSample at(double x, double y) {
+    InputSample s;
+    s.pos = QPointF(x, y);
+    s.kind = PointerKind::Mouse;
+    return s;
+}
+
+}
+
+// What the canvas keeps from one change to the next is what a picture made afresh shows, whatever was changed.
+TEST(StylesOnCanvas, EveryEditIsRedrawn) {
+    Scene s;
+    Document& doc = s.doc;
+    expectUpToDate(doc, "as built");
+    const auto paint = [&](LayerId id, const QRect& area, const QColor& colour) {
+        TileMap before;
+        TiledImage* pixels = doc.paintTarget(id).value();
+        for (const auto& [coord, tile] : pixels->tiles())
+            before[coord] = tile;
+        pixels->fill(area, colour);
+        doc.notifyPixelsChanged(id, area);
+        doc.commitPixelEdit(id, before, QStringLiteral("paint"));
+    };
+    paint(s.inner, QRect(100, 100, 4, 4), Qt::transparent);
+    expectUpToDate(doc, "a hole in a styled layer in a styled folder");
+    paint(s.plain, QRect(300, 200, 6, 6), Qt::black);
+    expectUpToDate(doc, "a dot in a plain layer in a styled folder");
+    paint(s.base, QRect(560, 300, 6, 6), Qt::black);
+    expectUpToDate(doc, "a dot in a styled base");
+    paint(s.clipped, QRect(380, 220, 6, 6), Qt::black);
+    expectUpToDate(doc, "a dot in a clipped layer");
+    ASSERT_TRUE(doc.moveLayersExactly({s.inner, s.base}, QPoint(23, -17)).ok());
+    expectUpToDate(doc, "moved");
+    ASSERT_TRUE(doc.moveLayer(s.inner, kNoLayer, 0).ok());
+    expectUpToDate(doc, "out of the folder");
+    for (const LayerId id : {s.folder, s.inner, s.base, s.clipped}) {
+        LayerProps p = doc.layer(id)->props;
+        p.visible = false;
+        ASSERT_TRUE(doc.setLayerProps(id, p).ok());
+        expectUpToDate(doc, "hidden");
+        p.visible = true;
+        p.opacity = 60;
+        LayerStyles changed = everyStyle();
+        changed.outerGlow.size = 90;
+        p.styles = changed;
+        ASSERT_TRUE(doc.setLayerProps(id, p).ok());
+        expectUpToDate(doc, "shown, fainter, a wider glow");
+    }
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(0, 0, 420, 200), false)).ok());
+    ASSERT_TRUE(doc.addLayerMask(s.base).ok());
+    expectUpToDate(doc, "masked");
+    ASSERT_TRUE(doc.setGlobalLight(30).ok());
+    expectUpToDate(doc, "lit from elsewhere");
+    ASSERT_TRUE(doc.deleteLayer(s.folder).ok());
+    expectUpToDate(doc, "the folder gone");
+    while (doc.undoStack()->canUndo()) {
+        ASSERT_TRUE(doc.undo().ok());
+        expectUpToDate(doc, "undone");
+    }
+}
+
+// Zoomed out, a stroke shows from its blocks until the pen lifts: its styles too, as at full size.
+TEST(StylesOnCanvas, StrokeShowsStylesAsItGoes) {
+    for (const bool inFolder : {false, true}) {
+        Scene zoomed, full;
+        const LayerId Scene::* target = inFolder ? &Scene::plain : &Scene::base;
+        std::array<std::unique_ptr<StrokeController>, 2> strokes;
+        int i = 0;
+        for (Scene* s : {&zoomed, &full}) {
+            s->doc.setCurrentLayer(s->*target);
+            (void)s->doc.reducedDisplayImage(1);
+            StrokeController& stroke = *(strokes[static_cast<std::size_t>(i)] = std::make_unique<StrokeController>(&s->doc));
+            stroke.paintInBackground([] {}, [&] { stroke.showPaint(); });
+            BrushSettings st = defaultSettings(ToolType::Pencil);
+            st.size = 300;  // 30 px
+            ASSERT_TRUE(stroke.begin(at(40, 330), Qt::black, st));
+            stroke.setViewLevel(i == 0 ? 1 : 0);
+            for (int k = 1; k <= 5; ++k) {
+                stroke.add(at(40 + k * 100, 330 - k * 20));
+                stroke.waitUntilCaughtUp();
+                stroke.showPaint();
+                (void)s->doc.reducedDisplayImage(1);
+            }
+            ++i;
+        }
+        const QImage midway = zoomed.doc.reducedDisplayImage(1).copy();
+        // The stroke's blocks are its own averages, which can round otherwise than a tile's.
+        const QImage reference = full.doc.reducedDisplayImage(1);
+        int most = 0;
+        for (int y = 0; y < midway.height(); ++y)
+            for (int x = 0; x < midway.width(); ++x)
+                most = std::max({most, std::abs(qRed(midway.pixel(x, y)) - qRed(reference.pixel(x, y))),
+                                 std::abs(qBlue(midway.pixel(x, y)) - qBlue(reference.pixel(x, y)))});
+        EXPECT_LE(most, 2) << (inFolder ? "in a styled folder" : "a styled layer");
+        EXPECT_NE(midway, fresh(zoomed.doc, 1)) << "the layer itself waits";
+        for (const auto& stroke : strokes) {
+            stroke->finishInBackground();
+            while (stroke->isFinishing() && !stroke->isPainted())
+                stroke->showPaint();
+            stroke->finish();
+        }
+        expectUpToDate(zoomed.doc, "the stroke done, zoomed out");
+        expectUpToDate(full.doc, "the stroke done");
+    }
+}
+
+// At half size a style looks as it does at full size, averaged.
+TEST(StylesOnCanvas, HalfSizeLooksTheSame) {
+    // Of 255, for one style at its start values. A pixel is off by most where a thin line falls between two blocks.
+    constexpr double kMean = 1.0;
+    constexpr int kMost = 32;
+    const LayerStyles all = everyStyle();
+    std::vector<std::pair<const char*, LayerStyles>> each(7);
+    each[0].first = "drop shadow", each[0].second.dropShadow = all.dropShadow;
+    each[1].first = "outer glow", each[1].second.outerGlow = all.outerGlow;
+    each[2].first = "pattern", each[2].second.pattern = all.pattern;
+    each[3].first = "inner glow", each[3].second.innerGlow = all.innerGlow;
+    each[4].first = "inner shadow", each[4].second.innerShadow = all.innerShadow;
+    each[5].first = "stroke", each[5].second.stroke = all.stroke;
+    each[6].first = "bevel", each[6].second.bevel = all.bevel;
+    for (const auto& [name, styles] : each) {
+        Document doc(kCanvas, QColor(120, 130, 150));
+        addPainted(doc, kPaint, QColor(200, 90, 40), styles);
+        const QImage full = doc.projection(), half = doc.reducedDisplayImage(1);
+        double sum = 0.0;
+        int most = 0;
+        const QRect near = kPaint.adjusted(-40, -40, 40, 40);
+        for (int y = near.top() / 2; y < near.bottom() / 2; ++y)
+            for (int x = near.left() / 2; x < near.right() / 2; ++x) {
+                int g = 0;
+                for (const QPoint p : {QPoint(0, 0), QPoint(1, 0), QPoint(0, 1), QPoint(1, 1)})
+                    g += qGreen(full.pixel(QPoint(x, y) * 2 + p));
+                const int d = std::abs(qGreen(half.pixel(x, y)) - (g + 2) / 4);
+                sum += d;
+                most = std::max(most, d);
+            }
+        const double mean = sum / (near.width() / 2 * near.height() / 2);
+        std::printf("[half size] %s: mean %.2f, most %d\n", name, mean, most);
+        EXPECT_LE(mean, kMean) << name;
+        EXPECT_LE(most, kMost) << name;
+    }
+}
+
+// While it is dragged the layer goes without its styles; let go, the preview is what OK leaves, the pattern's place too.
+TEST(StylesOnCanvas, TransformPreviewIsTheResult) {
+    enum class What {
+        Move,
+        MoveSeveral,
+        Turn,
+        Folder
+    };
+    for (const What what : {What::Move, What::MoveSeveral, What::Turn, What::Folder}) {
+        Scene s;
+        Document& doc = s.doc;
+        const LayerId id = what == What::Folder ? s.folder : s.base;
+        doc.setCurrentLayer(id);
+        MarqueeOptions options;
+        options.preview = options.final;
+        auto begun = what == What::Move          ? TransformSession::beginMove(doc, id, options)
+                     : what == What::MoveSeveral ? TransformSession::beginMoveLayers(doc, {s.folder, s.base}, options)
+                                                 : TransformSession::beginTransform(doc, id, TransformMode::Rotate, options);
+        ASSERT_TRUE(begun.ok());
+        TransformSession& session = *begun.value();
+        ASSERT_EQ(session.image(), doc.projection());
+        const QPointF from = session.sourceBounds().topLeft();
+        session.beginDrag(
+            what == What::Move || what == What::MoveSeveral ? TransformSession::Handle::Inside : TransformSession::Handle::Corner0, from);
+        session.dragTo(from + QPointF(40, 25), {});
+        const QImage dragged = session.image().copy();
+        session.endDrag();
+        const QImage rest = session.image().copy();
+        EXPECT_NE(dragged, rest) << "the styles come back at rest";
+        ASSERT_TRUE(session.commit().ok());
+        EXPECT_EQ(doc.projection(), rest) << "what " << int(what);
+        expectUpToDate(doc, "transformed");
+    }
+}
+
+TEST(StylesOnCanvas, CutOutsArePaintAlone) {
+    Document doc(kCanvas, Qt::white);
+    const LayerId id = addPainted(doc, kPaint, Qt::red, everyStyle());
+    const ClipboardImage whole = doc.copy(id).value();
+    EXPECT_TRUE(whole.layers.front().props.styles);
+    EXPECT_GT(whole.image.width(), kPaint.width()) << "other programs get the shadow";
+    ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(kPaint.adjusted(20, 20, -20, -20)), false)).ok());
+    const ClipboardImage part = doc.copy(id).value();
+    EXPECT_FALSE(part.layers.front().props.styles);
+    EXPECT_EQ(part.image.size(), kPaint.adjusted(20, 20, -20, -20).size());
+}
+
+TEST(StylesOnCanvas, SelectionTakesPaintAlone) {
+    Document doc(kCanvas, Qt::white);
+    const LayerId folder = doc.addFolder().value();
+    const LayerId id = addPainted(doc, kPaint, Qt::red, everyStyle());
+    ASSERT_TRUE(doc.moveLayer(id, folder, 0).ok());
+    for (const LayerId from : {id, folder}) {
+        (void)doc.deselect();
+        ASSERT_TRUE(doc.selectionFromLayer(from).ok());
+        EXPECT_EQ(doc.selection()->bounds(true), kPaint);
+    }
+}
+
+TEST(StylesOnCanvas, ExportsAndPreviewsShowThem) {
+    Document doc(kCanvas, Qt::white);
+    while (doc.layers().root().children.size() > 1)
+        ASSERT_TRUE(doc.deleteLayer(doc.currentLayerId()).ok());
+    const LayerId id = doc.currentLayerId();
+    doc.paintTarget(id).value()->fill(kPaint, Qt::red);
+    doc.notifyPixelsChanged(id, kPaint);
+    LayerStyles s;
+    s.stroke.on = true;
+    s.stroke.size = 20;
+    s.stroke.paint.colour = 0xff0000ff;
+    setStyles(doc, id, s);
+    const QPoint onStroke(kPaint.left() - 10, kPaint.center().y());
+    DocumentContent content;
+    content.state = doc.state();
+    EXPECT_EQ(io::flattenedPicture(content, false).pixel(onStroke), qRgb(0, 0, 255));
+    EXPECT_GT(io::mergedLayer(content).pixel(onStroke.x(), onStroke.y())[2], 0) << "one plain layer alone isn't taken as it is";
+    const QImage cell = doc.cellThumbnail(0, 0, 96);
+    EXPECT_GT(qBlue(cell.pixel(onStroke * cell.width() / kCanvas.width())), qRed(cell.pixel(onStroke * cell.width() / kCanvas.width())));
+}

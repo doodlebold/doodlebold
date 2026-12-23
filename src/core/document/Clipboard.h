@@ -37,7 +37,8 @@ namespace clipboard {
 
 std::optional<ClipboardImage> copy(const TiledImage& pixels, const SelectionMask* selection);
 // A layer, or a folder with everything in it, as Copy takes it: its properties and mask kept, its pixels only where `selection`
-// covers them, weighted by its coverage (a text layer's drawn pixels, as a plain layer), or all of them with no selection.
+// covers them, weighted by its coverage (a text layer's drawn pixels, as a plain layer) and without its styles, or all of them with no
+// selection.
 LayerNode copyLayer(const LayerNode& node, const SelectionMask* selection);
 // Whether the layer, or anything in the folder, holds pixels.
 bool holdsPixels(const LayerNode& node);

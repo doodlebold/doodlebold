@@ -592,7 +592,8 @@ int CanvasView::reducedLevel() const {
     const double zoom = m_doc->view().zoom;
     if (zoom <= 0.0 || zoom > kReducedFromZoom)
         return 0;
-    const int level = std::min(kMostReducedLevel, static_cast<int>(std::floor(std::log2(1.0 / zoom))));
+    const int most = m_doc->showsStyles() ? styles::kMostReducedLevel : kMostReducedLevel;
+    const int level = std::min(most, static_cast<int>(std::floor(std::log2(1.0 / zoom))));
     return reducedFits(level) ? level : 0;
 }
 
@@ -602,7 +603,7 @@ bool CanvasView::canFloat(const TransformSession& session) const {
 }
 
 bool CanvasView::reducedFits(int level) const {
-    if (!s_reducedView || m_session || m_doc->hasUnderlay())
+    if (!s_reducedView || m_session || m_doc->hasUnderlay() || (level > styles::kMostReducedLevel && m_doc->showsStyles()))
         return false;
     const int block = 1 << level;
     return (m_doc->size().width() + block - 1) / block <= m_largestTexture &&

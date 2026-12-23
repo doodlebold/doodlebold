@@ -171,3 +171,29 @@ TEST(CanvasDisplay, ReducedViewMatchesMipmaps) {
     ASSERT_EQ(reduced.size(), mipmapped.size());
     EXPECT_LE(largestDifference(reduced, mipmapped), kTolerance);
 }
+
+// A canvas with styles is never drawn from less than its half-size picture, where a stroke or bevel of a few pixels still has its shape:
+// zoomed far out it looks as it does from the full texture. Without that stop it was 96 levels off here (llvmpipe).
+TEST(CanvasDisplay, StylesStopAtHalfSize) {
+    constexpr double kZoom = 1.0 / 16;
+    constexpr int kTolerance = 16;  // ReducedViewMatchesMipmaps'
+    QImage picture(1600, 960, QImage::Format_ARGB32_Premultiplied);
+    picture.fill(Qt::transparent);
+    QPainter(&picture).fillRect(QRect(300, 200, 900, 500), QColor(200, 90, 40));
+    View view(picture, 0);
+    if (!view.canvas->isValid() || view.canvas->grabFramebuffer().isNull())
+        GTEST_SKIP() << "no OpenGL on this platform";
+    LayerProps props = view.doc.currentLayer()->props;
+    LayerStyles styles;
+    styles.stroke.on = styles.bevel.on = true;
+    styles.stroke.size = 6;
+    styles.stroke.paint.colour = 0xff000000;
+    props.styles = styles;
+    ASSERT_TRUE(view.doc.setLayerProps(view.doc.currentLayerId(), props).ok());
+    const QPointF middle(800, 480);
+    const QImage reduced = view.shot(kZoom, 0, false, middle);
+    CanvasView::setReducedViewForTesting(false);
+    const QImage mipmapped = view.shot(kZoom, 0, false, middle);
+    CanvasView::setReducedViewForTesting(true);
+    EXPECT_LE(largestDifference(reduced, mipmapped), kTolerance);
+}

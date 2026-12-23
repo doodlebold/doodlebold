@@ -12,6 +12,7 @@
 #include "core/document/UndoDisk.h"
 #include "core/io/FileLimits.h"
 #include "core/layers/Compositor.h"
+#include "core/layers/StyleRender.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/timelapse/TimelapseRecorder.h"
 #include "core/util/CanvasIdle.h"
@@ -58,13 +59,14 @@ int thumbnailSide(const QSize& canvas, int height) {
 QImage layerThumbnails(const std::vector<LayerNode>& nodes, const QSize& canvas, int maxSide, int height, const QColor& paper) {
     QImage out;
     for (const LayerNode& n : nodes) {
-        const QImage layer = n.isFolder() ? Compositor::flatten({&n}, canvas).thumbnail(maxSide) : n.pixels.thumbnail(maxSide);
+        const bool flattened = n.isFolder() || n.props.styles.shows();
+        const QImage layer = flattened ? Compositor::flatten({&n}, canvas).thumbnail(maxSide) : n.pixels.thumbnail(maxSide);
         if (out.isNull()) {
             out = QImage(layer.size(), QImage::Format_RGBA8888_Premultiplied);
             out.fill(paper);
         }
         QPainter p(&out);
-        p.setOpacity(n.isFolder() ? 1.0 : n.props.opacity / 100.0);  // a folder's is in its flattened picture already
+        p.setOpacity(flattened ? 1.0 : n.props.opacity / 100.0);  // a flattened picture has it already
         p.drawImage(0, 0, layer);
     }
     if (out.isNull()) {
@@ -1018,6 +1020,21 @@ EditResult<> Document::moveLayerExactly(LayerId id, transform::Turn turn, const 
     return apply(text, [&](DocumentState& s) { return transform_edits::moveLayerExactly(s, id, turn, offset); });
 }
 
+namespace {
+
+// A layer's picture for other programs: a whole one as its styles show it, a selected part its paint alone.
+std::optional<ClipboardImage> pictureOf(const LayerNode& n, const SelectionMask* area) {
+    if (area || !n.props.styles.shows())
+        return clipboard::copy(n.pixels, area);
+    LayerNode shown = n;
+    shown.props.visible = true;
+    shown.props.opacity = 100;
+    shown.props.mode = BlendMode::Normal;
+    return clipboard::copy(Compositor::flatten({&shown}, n.pixels.size()), nullptr);
+}
+
+}
+
 EditResult<ClipboardImage> Document::copy(LayerId id) const {
     using R = EditResult<ClipboardImage>;
     const LayerNode* n = m_state.layers.find(id);
@@ -1026,7 +1043,7 @@ EditResult<ClipboardImage> Document::copy(LayerId id) const {
     if (n->isFolder())
         return R::failure(EditError::NotARasterLayer);
     const SelectionMask* area = m_state.selection ? &*m_state.selection : nullptr;
-    auto picture = clipboard::copy(n->pixels, area);
+    auto picture = pictureOf(*n, area);
     if (!picture)
         return R::failure(EditError::NoChange);
     return withLayer(std::move(*picture), *n, area);
@@ -1071,7 +1088,7 @@ EditResult<ClipboardImage> Document::cut(LayerId id) {
         if (n->isText())
             return R::failure(EditError::NotForThisLayer);
         const SelectionMask* area = s.selection ? &*s.selection : nullptr;
-        auto picture = clipboard::copy(n->pixels, area);
+        auto picture = pictureOf(*n, area);
         if (!picture)
             return R::failure(EditError::NoChange);
         ClipboardImage clip = withLayer(std::move(*picture), *n, area);
@@ -1214,12 +1231,12 @@ void Document::setPainting(bool painting) {
 
 void Document::showStrokeBlocks(LayerId layer, int level, std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> blocks,
                                 const QRect& area) {
-    m_projection.setStrokeBlocks(layer, level, std::move(blocks));
-    emit imageChanged(area.intersected(rect()));
+    m_projection.setStrokeBlocks(layer, level, std::move(blocks), styles::reachOf(m_state.layers, layer));
+    emit imageChanged(styles::reached(m_state.layers, layer, area).intersected(rect()));
 }
 
 void Document::notifyPixelsChanged(LayerId id, const QRect& rect) {
-    invalidate(rect);
+    invalidate(styles::reached(m_state.layers, id, rect));
     emit layerPixelsChanged(id);
 }
 
@@ -1285,7 +1302,7 @@ void Document::notifyMaskPainted(LayerId id, const QRect& rect) {
             n->mask->writeRow(y, x0, n0, row.data());
         }
     }
-    invalidate(area);
+    invalidate(styles::reached(m_state.layers, id, area));
     emit layerPixelsChanged(id);
 }
 
@@ -1362,7 +1379,7 @@ void Document::restoreTiles(LayerId id, const TileMap& tiles) {
         n->pixels.setTile(coord.x, coord.y, tile);
         area |= coord.pixelRect();
     }
-    invalidate(area);
+    invalidate(styles::reached(m_state.layers, id, area));
     emit layerPixelsChanged(id);
 }
 
@@ -1386,6 +1403,8 @@ quint64 nodeKey(quint64 h, const LayerNode& n) {
     mix(n.props.id.value());
     mix(quint64(n.props.opacity) << 8 | quint64(n.props.visible) << 1 | quint64(n.props.clipping));
     mix(quint64(n.props.mode));
+    if (n.props.styles)
+        mix(reinterpret_cast<quintptr>(&*n.props.styles));  // shared until changed, as the tiles are
     for (const auto& [coord, tile] : n.pixels.tiles())
         mix(reinterpret_cast<quintptr>(tile.get()) ^ (quint64(quint32(coord.x)) << 32 | quint32(coord.y)));
     for (const LayerNode& c : n.children)

@@ -1,7 +1,9 @@
 #include "core/document/TransformSession.h"
 
+#include "core/document/LayerOps.h"
 #include "core/document/TransformEdits.h"
 #include "core/layers/Compositor.h"
+#include "core/layers/StyleRender.h"
 
 #include <QPolygonF>
 #include <QTransform>
@@ -218,7 +220,7 @@ EditResult<std::shared_ptr<TransformSession>> TransformSession::beginMoveLayers(
         return R::failure(EditError::NoChange);
     s->m_quad = Quad::of(QRectF(s->m_box));
     s->m_projection.assign(doc.layersDisplayImage());
-    s->m_lastArea = s->m_box;
+    s->m_lastArea = s->m_box.marginsAdded(s->m_stylesReach);
     return R(std::move(s));
 }
 
@@ -237,7 +239,7 @@ void TransformSession::begin() {
         m_folder = *node;
         m_selection = m_doc.selection();  // shown where it is: it stays
         m_projection.assign(m_doc.layersDisplayImage());
-        m_lastArea = m_box;
+        m_lastArea = m_box.marginsAdded(m_stylesReach);
         return;
     }
     // An unlinked mask stays where it is, and a mask that moves alone is m_maskOriginal.
@@ -263,7 +265,7 @@ void TransformSession::begin() {
         m_rest = TiledImage(m_doc.size());
     }
     m_projection.assign(m_doc.layersDisplayImage());
-    m_lastArea = m_box;
+    m_lastArea = m_box.marginsAdded(m_stylesReach);
 }
 
 // The tree as the canvas shows it, with the layer's linked mask baked in when only its selected part moves, as the commit does
@@ -273,6 +275,41 @@ void TransformSession::copyTree() {
     m_underlayKey = m_doc.underlayKey();
     if (LayerNode* node = m_layers.find(m_layer); node && m_originalSelection && node->props.maskLinked && !m_onMask)
         bakeMask(*node);
+    takeStyles();
+}
+
+void TransformSession::takeStyles() {
+    m_styles.clear();
+    m_stylesReach = {};
+    if (!styles::anyShown(m_layers.root().children))
+        return;
+    const auto take = [this](const auto& self, const LayerNode& n) -> void {
+        if (n.props.styles)
+            m_styles.push_back({n.props.id, n.props.styles});
+        const QMargins reach = styles::reachOf(m_layers, n.props.id);
+        m_stylesReach = {std::max(m_stylesReach.left(), reach.left()), std::max(m_stylesReach.top(), reach.top()),
+                         std::max(m_stylesReach.right(), reach.right()), std::max(m_stylesReach.bottom(), reach.bottom())};
+        for (const LayerNode& child : n.children)
+            self(self, child);
+    };
+    for (const LayerId id : layer_ops::topMost(m_layers, m_selected.empty() ? std::vector{m_layer} : m_selected))
+        if (const LayerNode* n = m_layers.find(id))
+            take(take, *n);
+    m_patternsMove = !m_selected.empty() || transform_edits::carriesPattern(m_doc.state(), m_layer);
+}
+
+// What moves shows its styles at rest, its patterns where the commit will leave them; while it is dragged it goes without, for making
+// them again at each step would hold the drag back.
+void TransformSession::putStyles(bool shown) {
+    if (m_styles.empty())
+        return;
+    for (const MovedStyles& of : m_styles)
+        if (LayerNode* n = m_layers.find(of.id))
+            n->props.styles = shown ? of.styles : LayerStylesRef();
+    if (!shown || !m_patternsMove || warping())
+        return;
+    const QPoint offset = m_kind == Kind::Move ? m_offset : transform_edits::patternMove(m_box, m_quad);
+    layer_ops::movePatterns(m_layers, m_selected.empty() ? std::vector{m_layer} : m_selected, offset);
 }
 
 bool TransformSession::followUnderlay() {
@@ -567,7 +604,8 @@ void TransformSession::setGpuPreview(bool on) {
 // step costs the same however many layers are inside.
 FloatingPreview TransformSession::floatingFolder() const {
     std::vector<const LayerNode*> inside;
-    for (const LayerNode& child : m_folder->children)
+    const LayerNode paint = styles::unstyled(*m_folder);  // as a lifted layer is (FloatingPreview)
+    for (const LayerNode& child : paint.children)
         inside.push_back(&child);
     LayerNode picture;
     picture.pixels = Compositor::flatten(inside, m_doc.size());
@@ -715,7 +753,8 @@ void TransformSession::refreshCpu(bool dragQuality) {
             m_selection = moved.isEmpty() ? std::nullopt : std::optional<SelectionMask>(std::move(moved));
         }
     }
-    const QRect covered = coveredArea();
+    putStyles(!dragQuality);
+    const QRect covered = coveredArea().marginsAdded(m_stylesReach);
     const QRect area = (m_lastArea | covered).intersected(m_doc.rect());
     m_lastArea = covered;
     m_projection.invalidate(area);

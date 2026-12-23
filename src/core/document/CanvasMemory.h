@@ -86,6 +86,7 @@ private:
 
     QSize m_canvas;
     bool m_twoPictures = false;  // shown, or may be: an animation's own and the one with its onion skins and faded tracks
+    bool m_styled = false;  // a layer shows styles, whose tiles the picture on screen keeps (styles::StyleCache)
     Painted m_stack;
     // The frames away from the playhead whose layers are in memory or packed. One whose pixels wait in its file counts as nothing.
     std::vector<Painted> m_frames;

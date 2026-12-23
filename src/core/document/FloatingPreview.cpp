@@ -132,11 +132,17 @@ FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const
             out.above = pictureByTileRows(flat, flat.rect());
     }
 
-    // The picture below: a copy of the tree with the layer reduced to `rest` and everything painted after it removed.
+    // The picture below: a copy of the tree with the layer reduced to `rest` and everything painted after it removed. The layer and the
+    // folders it is in are without their styles: the graphics card draws the lifted pixels plain, and a shadow of the rest alone would
+    // be no layer's.
     LayerStack tree = layers;
-    for (std::size_t depth = 0; LayerNode* folder : foldersOn(tree.root(), place))
+    for (std::size_t depth = 0; LayerNode* folder : foldersOn(tree.root(), place)) {
         folder->children.resize(place[depth++] + 1);
-    tree.find(id)->pixels = rest;
+        folder->props.styles = {};
+    }
+    LayerNode& left = *tree.find(id);
+    left.pixels = rest;
+    left.props.styles = {};
     out.below = QImage(tree.size(), QImage::Format_RGBA8888_Premultiplied);
     writeFirstInBands(out.below);
     Compositor::renderDisplay(tree, QRect(QPoint(0, 0), tree.size()), background, &out.below);

@@ -109,8 +109,13 @@ void layPattern(const LayerStyles& styles, const Drawn& drawn, float* content, i
 // null where it has none, and is changed. `coverage` is its mask for a mode that takes it apart (blend::coverageActsAsAlpha), or null.
 void lay(const LayerNode& n, const Drawn& drawn, float* content, const float* coverage, float* below, int pixels);
 
-// The area that changes on the canvas when `area` of the paint of `id` does, or of any layer inside it: as far as its styles reach, and
-// then those of each folder it is in.
+// How far from changed paint of `id` the canvas changes, px on each side: as far as its styles reach, and then those of each folder it
+// is in.
+QMargins reachOf(const LayerStack& stack, LayerId id);
+// That much round `area`; nothing round nothing.
 QRect reached(const LayerStack& stack, LayerId id, const QRect& area);
+
+// The layer, and every one inside it, without styles: its paint alone.
+LayerNode unstyled(LayerNode n);
 
 }

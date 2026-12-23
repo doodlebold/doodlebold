@@ -18,7 +18,7 @@ namespace doodlebold {
 //           composited over transparency; null when there are none. Premultiplied, document size.
 //   source  the lifted pixels inside the transform box, premultiplied, 8 bits per channel: `sourceRect` of it, the rest of the box
 //           transparent.
-// The floating pixels are drawn between `below` and `above`. Approximations during the drag (the exact composite is
+// The floating pixels are drawn between `below` and `above`, without styles. Approximations during the drag (the exact composite is
 // computed on pause / release): the layer's blend mode is Normal (only its opacity applies), `above` is a plain
 // source-over of its layers rather than their blend modes against the real backdrop (and those in the layer's own folders
 // without the folders' opacity), and a layer clipped to the transformed one is drawn unclipped.

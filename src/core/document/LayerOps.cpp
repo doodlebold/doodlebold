@@ -712,7 +712,7 @@ bool relight(std::vector<LayerNode>& layers, int angle) {
     return changed;
 }
 
-void movePatterns(DocumentState& s, const std::vector<LayerId>& ids, const QPoint& offset) {
+void movePatterns(LayerStack& layers, const std::vector<LayerId>& ids, const QPoint& offset) {
     const auto moved = [&](LayerNode& n) {
         if (!n.props.styles || !n.props.styles->pattern.picture)
             return;
@@ -720,8 +720,8 @@ void movePatterns(DocumentState& s, const std::vector<LayerId>& ids, const QPoin
         styles.pattern.offset += offset;
         n.props.styles = styles.clamped();
     };
-    for (const LayerId id : topMost(s.layers, ids)) {
-        LayerNode& n = *s.layers.find(id);
+    for (const LayerId id : topMost(layers, ids)) {
+        LayerNode& n = *layers.find(id);
         moved(n);
         forEachNode(n.children, moved);
     }

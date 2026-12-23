@@ -82,7 +82,7 @@ EditResult<> setProps(DocumentState& s, LayerId id, const LayerProps& props);
 // Every style using Global Light, in these layers and the folders among them, lit from `angle`. Returns whether any changed.
 bool relight(std::vector<LayerNode>& layers, int angle);
 // The Pattern Overlays of these layers, and of all inside the folders among them, moved with their paint.
-void movePatterns(DocumentState& s, const std::vector<LayerId>& ids, const QPoint& offset);
+void movePatterns(LayerStack& layers, const std::vector<LayerId>& ids, const QPoint& offset);
 // Clear / Fill. Fill respects Preserve Opacity (recolours, keeps coverage). With a selection both act on the selected
 // part only, each pixel moving toward transparent / the colour by its coverage.
 EditResult<> clear(DocumentState& s, LayerId id);
