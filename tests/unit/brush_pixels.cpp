@@ -39,7 +39,7 @@
 // - recorded: the eight recorded strokes of tests/fixtures/recorded-3k-strokes.jsonl on one canvas with their tools, as
 //   doodlebold_recorded_strokes_bench paints them, as fast as they go and in the background.
 // - settings: grid cases with one setting changed (Opacity, pressure, Preserve Opacity, the transparent colour, a brush
-//   shape and its jitters, Randomize), and the selection pens.
+//   shape and its jitters, Randomize), the Pencil scribbling with a blot map and a texture, and the selection pens.
 // - bristles: every tool a bristle map shapes, with Round Bristle at 50, 200 and 600 px and Sparse and Flat at 200, and at 200 px
 //   one change at a time (Hair, pressure on size, an empty layer, and on some tools Direction, the transparent colour, a backlog,
 //   the paper and a selection), and the Brush the pen lagged with on a 15000 px canvas.
@@ -82,6 +82,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <unordered_map>
 #include <vector>
 
@@ -100,6 +101,9 @@ const QColor kBlue(32, 80, 200);
 const QColor kTeal(0, 176, 176);
 const QColor kRecordedColour(40, 60, 140);  // doodlebold_recorded_strokes_bench's
 constexpr int kRecordedStabilizer = 12;
+
+// A blot map of a painter's own, grey all over: Doodlebold's own maps leave empty ground, which no number of passes fills.
+const QString kOwnNoise = QStringLiteral("Own Noise");
 
 constexpr std::array kPaintingTools = {ToolType::Pencil, ToolType::Brush,  ToolType::WaterColor,  ToolType::Marker, ToolType::Eraser,
                                        ToolType::Blur,   ToolType::Smudge, ToolType::PixelArtPen, ToolType::Clone};
@@ -348,6 +352,21 @@ void addSettings(std::vector<Case>& cases) {
         bristle.name = QStringLiteral("forms/brush-%1-flat-bristle").arg(sizeName(px));
         variant(bristle, QStringLiteral("randomize20"), [](BrushSettings& s) { s.bristleRandomize = kBristleRandomizeMost; });
     }
+    // A painter's Pencil with a blot map and a scaled-down texture, scribbling 24 times over one place in one stroke: how fast the paper's
+    // dark grains fill, and that they go on filling after the light ones are full.
+    Case scribble;
+    scribble.strokes = kStrokes + QStringLiteral("scribble-p100.jsonl");
+    scribble.sizePx = 14.4;
+    scribble.form = kOwnNoise;
+    scribble.texture = QStringLiteral("Paper Grain");
+    scribble.adjust = [](BrushSettings& s) {
+        s.edge = kEdgePresets - 1;
+        s.formStrength = 53;
+        s.textureScale = 26;
+        s.textureStrength = 100;
+    };
+    scribble.name = QStringLiteral("settings/pencil-14.4px-blot-map-paper-grain-scribble");
+    cases.push_back(scribble);
     for (const Case::Target pen : {Case::Target::SelectionPen, Case::Target::SelectionEraser})
         for (const int px : {50, 600}) {
             const ToolType tool = pen == Case::Target::SelectionPen ? ToolType::SelectionPen : ToolType::SelectionEraser;
@@ -549,9 +568,26 @@ BrushSettings settingsOf(const Case& c) {
     return s.clamped();
 }
 
+// kOwnNoise's picture: the same everywhere, as the generator's numbers are, unlike a distribution's.
+QImage ownNoise() {
+    constexpr int kSide = 64, kDarkest = 40, kGreys = 160;  // px, and its greys: 40 to 199
+    std::mt19937 random(1);
+    QImage noise(kSide, kSide, QImage::Format_Grayscale8);
+    for (int y = 0; y < kSide; ++y)
+        for (int x = 0; x < kSide; ++x)
+            noise.scanLine(y)[x] = static_cast<uchar>(kDarkest + random() % kGreys);
+    return noise;
+}
+
 const BrushResourceLibrary& builtInPictures() {
-    static QTemporaryDir folder;  // none of the user's own pictures, only those that come with Doodlebold
-    static const BrushResourceLibrary library(folder.path());
+    static QTemporaryDir folder;  // none of the user's own pictures, only those that come with Doodlebold, and kOwnNoise
+    static const BrushResourceLibrary library = [] {
+        const QString blots = folder.filePath(QStringLiteral("forms/blots"));
+        QDir().mkpath(blots);
+        if (!ownNoise().save(blots + QLatin1Char('/') + kOwnNoise + QStringLiteral(".png")))
+            std::fprintf(stderr, "can't write %s\n", qPrintable(kOwnNoise));
+        return BrushResourceLibrary(folder.path());
+    }();
     return library;
 }
 
