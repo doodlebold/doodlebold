@@ -118,6 +118,8 @@ public:
     TilePtr paintedTile(TileCoord coord) const;
     // And its outline at each pixel there (DabPainter::outline), or null.
     std::function<bool(float*)> paintedOutline(TileCoord coord) const;
+    // And how often the stroke has gone over them (DabPainter::passes), or null.
+    std::function<void(int, int, TilePasses&)> paintedPasses(TileCoord coord) const;
     void begin(const InputSample& first, StrokeBuffer& buffer) override;
     void add(const InputSample& sample, StrokeBuffer& buffer) override;
     // The same as adding them one at a time, in fewer goes for the workers.

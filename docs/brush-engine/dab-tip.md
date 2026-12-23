@@ -530,6 +530,25 @@ its usual count where that is more: 10 stamps at the Brush's and Water Color's 5
 cores 0.25 keeps a behind stroke closer to one that kept up and shows the paint in shorter steps, for about 0.1 s more to finish
 at 3000 px on the 5th Shape (the others not timed); 1.0 drags the colour further.
 
+### `kLeastCountedShare`
+
+**What it does.** With a texture a mixing stroke's passes are counted ([stroke-passes.md](stroke-passes.md)), a circle for each stamp. Stamps
+closer than this share of their width, 0.05, are counted as one circle for all of them.
+
+**Why.** Stamps can be far closer than that, and each circle writes to every row it crosses. A pass is then made of 20 circles, so along a
+line a pixel's count is at most 0.05 out.
+
+### `kPassRounding`, `sparePasses`
+
+**What they do.** A straight line's count at a pixel can come to one circle more than its width holds. `sparePasses` takes that circle off,
+with 0.001 of a pass for the rounding of each stamp to a 65536th, so a line that crosses a pixel once never counts as more than one pass and
+is laid as it was.
+
+### `kNearlySolid`
+
+**What it does.** The most a stamp's opacity, or the alpha of the paint it carries, counts as when its coat is worked out (`coatOf`), so its
+density, -ln(1 - opacity), stays a number: 13.8, over a full coat's 8 either way.
+
 ## Blot maps
 
 ### `kBrushBlotBodyFrom`, `kBrushBlotBodyTo`

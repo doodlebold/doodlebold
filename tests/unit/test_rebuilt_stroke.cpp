@@ -920,9 +920,9 @@ TEST(Background, ChangedCellMergeMatches) {
     for (const ToolType tool : {ToolType::Pencil, ToolType::Eraser}) {
         BrushSettings settings = pencil(kOnGrid);
         settings.tool = tool;
-        setGridMergeRebuildsWhole(true);
+        setMergeRebuildsWhole(true);
         const QImage whole = strokeShownCaughtUp(settings);
-        setGridMergeRebuildsWhole(false);
+        setMergeRebuildsWhole(false);
         EXPECT_EQ(strokeShownCaughtUp(settings), whole) << int(tool);
         EXPECT_EQ(strokeShownEvery(0, settings), whole) << int(tool);
     }
@@ -1321,6 +1321,22 @@ TEST(StrokeMemory, EstimateGrowsWithSize) {
     // A 4000 px Marker across a 16000 px canvas held 6.2 GB more at its peak over paint: the estimate mustn't fall short.
     EXPECT_GT(huge, std::int64_t(62) * (std::int64_t(1) << 30) / 10);
     EXPECT_LT(stroke_memory::estimateBytes(pencil(40000), QSize(16384, 16384)), huge) << "stamps hold less than mixing";
+}
+
+// A stroke that counts its passes over a texture holds that too: two whole numbers a pixel, one for the Marker.
+TEST(StrokeMemory, TexturedPassesAreCounted) {
+    const auto passesOf = [](ToolType tool) {  // bytes: the 5th Shape's stroke counts them, the 1st's doesn't
+        BrushSettings settings = defaultSettings(tool);
+        settings.texture = QStringLiteral("Paper Grain");
+        settings.edge = kEdgePresets - 1;
+        const std::int64_t counting = stroke_memory::estimateBytes(settings, QSize(3000, 3000));
+        settings.edge = 0;
+        return static_cast<double>(counting - stroke_memory::estimateBytes(settings, QSize(3000, 3000)));
+    };
+    EXPECT_GT(passesOf(ToolType::Marker), 0.0);
+    EXPECT_NEAR(passesOf(ToolType::Brush) / passesOf(ToolType::Marker), 2.0, 1e-4);
+    EXPECT_NEAR(passesOf(ToolType::WaterColor) / passesOf(ToolType::Marker), 2.0, 1e-4);
+    EXPECT_EQ(passesOf(ToolType::Pencil), 0.0);
 }
 
 TEST(StrokeMemory, TheLargestSizeThatFitsIsFound) {
@@ -1863,7 +1879,7 @@ TEST(StrokeMerge, FullGrainsTakeNoMore) {
             StrokePaint paint;
             paint.opacity = static_cast<float>(opacity) / 255.0f;
             paint.countsPasses = true;
-            paint.leastShare = blotLeastShare(14.4);
+            paint.leastShare = blotLeastShare(ToolType::Pencil, 14.4);
             paint.grain = std::make_shared<const PaperGrain>(greyPicture(4, 4, grey), 1.0, 1.0, true);
             const auto laid = [&](float passes) {
                 density.passes[0] = passes;
@@ -1883,16 +1899,16 @@ TEST(StrokeMerge, FullGrainsTakeNoMore) {
 
 // The least share is one over the brush's size, down to 5 px; smaller brushes take that one's, so a texture isn't washed out.
 TEST(StrokeMerge, SmallBrushesShareOneFloor) {
-    EXPECT_FLOAT_EQ(blotLeastShare(10.0), 2.0f * blotLeastShare(20.0));
-    EXPECT_GT(blotLeastShare(5.0), blotLeastShare(5.1));
+    EXPECT_FLOAT_EQ(blotLeastShare(ToolType::Pencil, 10.0), 2.0f * blotLeastShare(ToolType::Pencil, 20.0));
+    EXPECT_GT(blotLeastShare(ToolType::Pencil, 5.0), blotLeastShare(ToolType::Pencil, 5.1));
     for (const double size : {0.1, 1.0, 4.9})
-        EXPECT_EQ(blotLeastShare(size), blotLeastShare(5.0)) << size << " px";
+        EXPECT_EQ(blotLeastShare(ToolType::Pencil, size), blotLeastShare(ToolType::Pencil, 5.0)) << size << " px";
 }
 
 // Only the dark grains take more than their own share, and none does without both pictures (the least share 0).
 TEST(StrokeMerge, LighterGrainsKeepTheirShare) {
     constexpr int kShares = 1 << 16;
-    const float least = blotLeastShare(14.4);
+    const float least = blotLeastShare(ToolType::Pencil, 14.4);
     float before = 0.0f;
     for (int i = 0; i <= kShares; ++i) {
         const float share = static_cast<float>(i) / kShares, through = shareThroughPaper(share, least);
@@ -2055,6 +2071,65 @@ TEST(StrokeMerge, WholeCoatTakesGrainShare) {
     EXPECT_NEAR(laid(0), whole, 2e-4) << "over clear paper";
     const double half = 0.5 + 0.5 * whole * 0.9;  // halfway from clear to whole, the top halfway from 1 to 0.8
     EXPECT_NEAR(laid(kChannelOne / 2), half, 2e-4) << "over half";
+}
+
+// A row's ways worked out together are the floats each pixel's gives alone, as the merge shows them and as the Brush picks them up.
+TEST(StrokeMerge, WaysTogetherAsAlone) {
+    constexpr int kCount = 61;  // px of a row: some whole lots of eight, and some left over
+    std::mt19937 random(1);
+    const auto share = [&random] { return static_cast<float>(random() % 1001) / 1000.0f; };
+    QImage greys = greyPicture(Tile::kSize, 1, 0);
+    for (int x = 0; x < Tile::kSize; ++x)
+        greys.scanLine(0)[x] = static_cast<uchar>(random() % 256);
+    for (const ToolType tool : {ToolType::Brush, ToolType::Marker}) {
+        StrokePaint paint;
+        const float density = tool == ToolType::Brush ? kPaperFullDensity : 16.0f;
+        paint.thinsCoat = tool == ToolType::Brush;
+        paint.uncoatedDensity = paint.thinsCoat ? density : 0.0f;
+        paint.wholeCoatClear = paint.thinsCoat ? 0.0f : 1.0f;
+        paint.wholeCoatOver = paint.thinsCoat ? 0.0f : 0.8f;
+        paint.wholeCoatDensity = density;
+        const auto grain = std::make_shared<PaperGrain>(greys, 1.0, 1.0, false);
+        grain->keepAlso([density](float through) { return wholeCoatThroughPaper(through, density); });
+        paint.grain = grain;
+        std::array<float, kCount> before, painted, ways;
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            before[i] = i % 3 == 0 ? 0.0f : i % 3 == 1 ? 1.0f : share();
+            painted[i] = i % 5 == 0 ? before[i] : before[i] + (1.0f - before[i]) * share();
+        }
+        TilePasses passes;
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            passes.times[i] = 4.0f * share();
+            passes.coats[i] = share();
+        }
+        for (const auto& [again, thin] : {std::pair{false, false}, {true, false}, {true, true}}) {
+            passes.again = again;
+            passes.thin = thin;
+            mixingWaysThroughPaper(paint, TileCoord{0, 0}, 0, before.data(), painted.data(), kCount, ways.data(), &passes);
+            for (int x = 0; x < kCount; ++x) {
+                const auto i = static_cast<std::size_t>(x);
+                const PixelPasses own = again ? PixelPasses{passes.times[i], thin ? passes.coats[i] : 1.0f} : PixelPasses{};
+                const float alone = mixingWayThroughPaper(paint, paint.grain->shareAt(x, 0), before[i], painted[i], 1.0f, own);
+                EXPECT_EQ(ways[i], alone) << int(tool) << ", " << x << (thin ? ", thin" : again ? ", again" : "");
+            }
+        }
+    }
+}
+
+// A pixel gone over n times goes as far as n separate strokes take it: each a coat of coverage c, of which the paper lets `way` through.
+TEST(StrokeMerge, WayAfterPassesAsStrokes) {
+    StrokePaint paint;
+    paint.wholeCoatClear = paint.wholeCoatOver = 0.8f;
+    paint.wholeCoatDensity = 6.0f;
+    const float share = 0.2f;
+    const double way = mixingWayThroughPaper(paint, share, 0.0f, 0.5f, 1.0f);
+    for (const float coat : {0.05f, 0.3f, 1.0f})
+        for (const float times : {1.0f, 2.0f, 5.0f}) {
+            const double covers = 1.0 - std::exp(-double(kPaperFullDensity) * coat);
+            const double strokes = 1.0 - std::pow(1.0 - way * covers, times), plain = 1.0 - std::pow(1.0 - covers, times);
+            EXPECT_NEAR(mixingWayThroughPaper(paint, share, 0.0f, 0.5f, 1.0f, {times, coat}), strokes / plain, 1e-3)
+                << coat << " " << times;
+        }
 }
 
 // The Brush's way through the paper: where its alpha says how much it coated, that coat thinned; over paint where it
@@ -2263,12 +2338,27 @@ const BrushResourceLibrary& ownPictures() {
 constexpr double kWanderReach = 3.0;
 constexpr int kWanderLength = 660, kWanderEnds = 40;
 
-// The alphas under the tip's middle after `passes` passes along a line that wanders, as a hand's does, in one stroke or each a stroke
-// of its own.
-std::vector<int> wandered(const BrushResourceLibrary& library, const BrushSettings& settings, int passes, bool oneStroke = true) {
+using Pixel = std::array<Channel, 4>;  // 16-bit premultiplied, red first
+
+// The pixels under the tip's middle after `passes` passes along a line that wanders, as a hand's does, in one stroke or each a stroke
+// of its own, over an empty layer or one filled with `ground`, its right half with `groundRight`. `framed`: painted on a thread of its
+// own and merged at every pen event. `pressed`: the pressure comes and goes along each pass, from 0.1 to whole.
+std::vector<Pixel> goneOver(const BrushResourceLibrary& library, const BrushSettings& settings, int passes, bool oneStroke = true,
+                            const QColor& color = Qt::black, const QColor& ground = {}, const QColor& groundRight = {},
+                            const SelectionMask* selection = nullptr, bool framed = false, bool pressed = false) {
+    const auto pressureAt = [pressed](double x) { return pressed ? 0.55 + 0.45 * std::sin(x * 0.08) : 1.0; };
     RebuiltStroke::setResources(&library);
     Document doc(QSize(kWanderLength, 80), Qt::white);
+    if (selection)
+        (void)doc.setSelection(*selection);
+    if (ground.isValid()) {
+        TiledImage& layer = *doc.paintTarget(doc.currentLayerId()).value();
+        layer.fill(layer.rect(), ground);
+        layer.fill(layer.rect().adjusted(kWanderLength / 2, 0, 0, 0), groundRight.isValid() ? groundRight : ground);
+    }
     StrokeController stroke(&doc);
+    if (framed)
+        stroke.paintInBackground({}, {});
     for (int pass = 0; pass < passes; ++pass)
         for (int along = 0; along <= kWanderLength; along += kPassStep) {
             const double x = pass % 2 == 0 ? along : kWanderLength - along;
@@ -2276,18 +2366,30 @@ std::vector<int> wandered(const BrushResourceLibrary& library, const BrushSettin
             if (along == 0 && (pass == 0 || !oneStroke)) {
                 if (pass > 0)
                     stroke.finish();
-                EXPECT_TRUE(stroke.begin(pen(x, y, 1.0), Qt::black, settings));
+                EXPECT_TRUE(stroke.begin(pen(x, y, pressureAt(x)), color, settings));
             } else {
-                stroke.add(pen(x, y, 1.0));
+                stroke.add(pen(x, y, pressureAt(x)));
+            }
+            if (framed) {
+                stroke.waitUntilCaughtUp();
+                stroke.showPaint();
             }
         }
     stroke.finish();
     RebuiltStroke::setResources(nullptr);
-    std::vector<int> band;
+    std::vector<Pixel> band;
     for (int y = kBandTop; y <= kBandBottom; ++y)
         for (int x = kWanderEnds; x < kWanderLength - kWanderEnds; ++x)
-            band.push_back(alphaAt(doc, x, y));
+            band.push_back(doc.currentLayer()->pixels.pixel(x, y));
     return band;
+}
+
+// Their alphas.
+std::vector<int> wandered(const BrushResourceLibrary& library, const BrushSettings& settings, int passes, bool oneStroke = true) {
+    std::vector<int> alphas;
+    for (const Pixel& pixel : goneOver(library, settings, passes, oneStroke))
+        alphas.push_back(pixel[3]);
+    return alphas;
 }
 
 }
@@ -2301,10 +2403,8 @@ TEST(RebuiltStroke, ScaledTextureLeavesNoSpecks) {
 
 namespace {
 
-// The mean coverage, 0 to 1, of the texture's pure black spots under the tip's middle after so many passes, with the form given.
-double onBlackSpots(const QString& form, int passes, bool oneStroke = true, int size = texturedPencil({}).size) {
-    BrushSettings settings = texturedPencil(form);
-    settings.size = size;
+// The mean coverage, 0 to 1, of the texture "Spots"' pure black spots under the tip's middle after so many passes.
+double onBlackSpots(BrushSettings settings, int passes, bool oneStroke = true) {
     settings.texture = QStringLiteral("Spots");
     settings.textureScale = 100;
     const std::vector<int> band = wandered(ownPictures(), settings, passes, oneStroke);
@@ -2318,6 +2418,12 @@ double onBlackSpots(const QString& form, int passes, bool oneStroke = true, int 
         }
     EXPECT_GT(spots, 30);
     return sum / spots;
+}
+// The same for the Pencil with the form given.
+double onBlackSpots(const QString& form, int passes, bool oneStroke = true, int size = texturedPencil({}).size) {
+    BrushSettings settings = texturedPencil(form);
+    settings.size = size;
+    return onBlackSpots(settings, passes, oneStroke);
 }
 
 }
@@ -2359,10 +2465,218 @@ TEST(RebuiltStroke, DarkGrainsSameOnEveryCore) {
     EXPECT_EQ(alone, wandered(ownPictures(), settings, kPasses));
 }
 
+// A mixing stroke through a texture lays back only what changed of a tile since it was last shown: the same pixels as the whole tile, on the
+// stroke's own thread and on the caller's, and within a soft selection.
+TEST(Background, ChangedPartMergeMatches) {
+    constexpr int kHalf = SelectionMask::kOne / 2;
+    SelectionMask soft(QSize(460, 120));
+    soft.fillRect(QRect(60, 0, 200, 120), kHalf);
+    RebuiltStroke::setResources(&ownPictures());
+    for (const ToolType tool : {ToolType::Brush, ToolType::Marker, ToolType::WaterColor, ToolType::Blur})
+        for (const QString& form : {BrushResourceLibrary::kSimpleCircle, QStringLiteral("Own Noise")}) {
+            BrushSettings settings = defaultSettings(tool);
+            settings.size = 300;
+            settings.edge = kEdgePresets - 1;
+            settings.form = form;
+            settings.texture = QStringLiteral("Paper Grain");
+            const QColor blue(30, 90, 220);
+            setMergeRebuildsWhole(true);
+            const QImage whole = strokeShownEvery(0, settings, blue), selected = strokeShownEvery(0, settings, blue, &soft);
+            const QImage caughtUp = strokeShownCaughtUp(settings);
+            setMergeRebuildsWhole(false);
+            const std::string what = form.toStdString() + ", tool " + std::to_string(int(tool));
+            EXPECT_EQ(strokeShownEvery(0, settings, blue), whole) << what;
+            EXPECT_EQ(strokeShownEvery(1, settings, blue), whole) << what;
+            EXPECT_EQ(strokeShownEvery(0, settings, blue, &soft), selected) << what;
+            EXPECT_EQ(strokeShownCaughtUp(settings), caughtUp) << what;
+        }
+    RebuiltStroke::setResources(nullptr);
+}
+
 // Without a blot map they stay bare however often a stroke goes over them, as the reference's do; a brush shape is no blot map.
 TEST(RebuiltStroke, BlackSpotsStayBareAlone) {
     for (const QString& form : {BrushResourceLibrary::kSimpleCircle, QStringLiteral("Splatter")})
         EXPECT_EQ(onBlackSpots(form, 32), 0.0) << form.toStdString();
+}
+
+namespace {
+
+constexpr std::array kMixingTools{ToolType::Brush, ToolType::Marker, ToolType::WaterColor};
+
+// A mixing tool at 14 px on its 5th Shape at full pressure over the built-in Paper Grain at full Intensity, with the form given.
+BrushSettings texturedMixer(ToolType tool, const QString& form) {
+    const BrushSettings pencil = texturedPencil(form);
+    BrushSettings settings = defaultSettings(tool);
+    settings.size = pencil.size;
+    settings.edge = pencil.edge;
+    settings.pressureSize = false;
+    settings.form = pencil.form;
+    settings.formStrength = pencil.formStrength;
+    settings.texture = pencil.texture;
+    settings.textureStrength = pencil.textureStrength;
+    settings.textureScale = pencil.textureScale;
+    return settings;
+}
+
+// How far two bands are apart, the furthest channel of each pixel, 8-bit levels: on average.
+double levelsApart(const std::vector<Pixel>& a, const std::vector<Pixel>& b) {
+    double sum = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        int most = 0;
+        for (std::size_t c = 0; c < 4; ++c)
+            most = std::max(most, std::abs(int(a[i][c]) - int(b[i][c])));
+        sum += most * 255.0 / kChannelOne;
+    }
+    return sum / static_cast<double>(a.size());
+}
+
+const QString kOwnNoise = QStringLiteral("Own Noise");
+
+}
+
+// The Brush, the Marker and Water Color go on filling a texture within one stroke as separate strokes do, with a blot map or without: they
+// stopped once the stroke's own paint was whole, however often it went on over a place.
+TEST(RebuiltStroke, MixingStrokeAsSeparate) {
+    constexpr int kPasses = 16;
+    constexpr double kAlike = 6.0;  // 8-bit levels: 0.0 to 0.1 here, and Water Color 2.4 and 4.8, as it picks up its own thinned paint
+    for (const ToolType tool : kMixingTools)
+        for (const QString& form : {BrushResourceLibrary::kSimpleCircle, kOwnNoise}) {
+            const BrushSettings settings = texturedMixer(tool, form);
+            const auto one = goneOver(ownPictures(), settings, kPasses), separate = goneOver(ownPictures(), settings, kPasses, false);
+            EXPECT_LT(levelsApart(one, separate), kAlike) << toolTypeKey(tool).toStdString() << " " << form.toStdString();
+        }
+}
+
+// Thin paint over a painted layer too, which no pixel's alpha can tell: one stroke moves its colour as far as separate strokes do.
+TEST(RebuiltStroke, ThinMixingAsSeparate) {
+    constexpr double kAlike = 5.0;  // 8-bit levels: 0.6 to 2.9 here, where they were 6 to 74
+    for (const ToolType tool : {ToolType::Brush, ToolType::WaterColor})
+        for (const int passes : {4, 16}) {
+            BrushSettings settings = texturedMixer(tool, BrushResourceLibrary::kSimpleCircle);
+            settings.density = 30;
+            settings.blending = 0;
+            const auto after = [&](bool oneStroke) { return goneOver(ownPictures(), settings, passes, oneStroke, Qt::white, Qt::black); };
+            EXPECT_LT(levelsApart(after(true), after(false)), kAlike) << toolTypeKey(tool).toStdString() << ", " << passes << " passes";
+        }
+}
+
+// Over an edge between two colours, one stroke leaves the colours separate strokes do on both sides.
+TEST(RebuiltStroke, MixingOverAnEdgeAsSeparate) {
+    constexpr int kPasses = 16;
+    constexpr double kAlike = 5.0;  // 8-bit levels: 1.0 to 2.7 here, where they were 41 to 54
+    for (const ToolType tool : kMixingTools) {
+        const BrushSettings settings = texturedMixer(tool, kOwnNoise);
+        const auto after = [&](bool oneStroke) {
+            return goneOver(ownPictures(), settings, kPasses, oneStroke, QColor(250, 210, 40), QColor(200, 40, 40), QColor(40, 60, 200));
+        };
+        EXPECT_LT(levelsApart(after(true), after(false)), kAlike) << toolTypeKey(tool).toStdString();
+    }
+}
+
+// With a blot map on too they fill a texture's pure black spots pass by pass, and with the texture alone never, as the reference's do.
+TEST(RebuiltStroke, MixingFillsBlackSpots) {
+    for (const ToolType tool : kMixingTools) {
+        const BrushSettings both = texturedMixer(tool, kOwnNoise);
+        const double one = onBlackSpots(both, 1), more = onBlackSpots(both, 16);
+        EXPECT_GT(one, 0.02) << toolTypeKey(tool).toStdString();
+        EXPECT_LT(one, 0.20) << toolTypeKey(tool).toStdString() << ": a single stroke keeps its grain";
+        EXPECT_GT(more, 0.60) << toolTypeKey(tool).toStdString();
+        EXPECT_EQ(onBlackSpots(texturedMixer(tool, BrushResourceLibrary::kSimpleCircle), 16), 0.0) << toolTypeKey(tool).toStdString();
+    }
+}
+
+// The Eraser, and any tool painting the transparent colour, stop where they did: once a stroke is full, more passes take nothing more, and a
+// texture's black spots keep their paint.
+TEST(RebuiltStroke, ErasingStillStops) {
+    constexpr int kFull = 24, kMore = 48;  // passes: past where each is full
+    const QColor clear(0, 0, 0, 0);
+    for (const ToolType tool : {ToolType::Eraser, ToolType::Pencil, ToolType::Brush})
+        for (const QString& form : {BrushResourceLibrary::kSimpleCircle, kOwnNoise}) {
+            BrushSettings settings = texturedMixer(tool, form);
+            settings.textureEraseLow = false;  // black spots stay the hard ones
+            settings.texture = QStringLiteral("Spots");
+            settings.textureScale = 100;
+            const auto after = [&](int passes) { return goneOver(ownPictures(), settings, passes, true, clear, Qt::black); };
+            const auto full = after(kFull);
+            EXPECT_EQ(after(kMore), full) << toolTypeKey(tool).toStdString() << " " << form.toStdString();
+            EXPECT_EQ(std::ranges::max(full, {}, [](const Pixel& p) { return p[3]; })[3], kChannelOne) << "a black spot";
+        }
+}
+
+// Inside a selection's hard edge the passes add up as without one, and outside nothing is painted.
+TEST(RebuiltStroke, MixingWithinASelection) {
+    constexpr int kSelected = kWanderLength / 2;  // px: the left half
+    const QRect canvas(0, 0, kWanderLength, 80);
+    SelectionMask left(canvas.size());
+    left.fillRect(QRect(0, 0, kSelected, canvas.height()), SelectionMask::kOne);
+    for (const ToolType tool : kMixingTools) {
+        const BrushSettings settings = texturedMixer(tool, kOwnNoise);
+        const auto all = goneOver(ownPictures(), settings, 6), some = goneOver(ownPictures(), settings, 6, true, Qt::black, {}, {}, &left);
+        const int width = kWanderLength - 2 * kWanderEnds;
+        for (std::size_t i = 0; i < all.size(); ++i)
+            ASSERT_EQ(some[i], int(i) % width + kWanderEnds < kSelected ? all[i] : Pixel{}) << toolTypeKey(tool).toStdString() << " " << i;
+    }
+}
+
+// A frame that merges only what changed shows each pass as a whole merge does, where a stroke goes back over itself, its size and paint
+// changing with the pressure.
+TEST(Background, ScribbleMergeMatches) {
+    for (const ToolType tool : kMixingTools)
+        for (const QString& form : {BrushResourceLibrary::kSimpleCircle, kOwnNoise, QStringLiteral("Splatter")})
+            for (const int size : {20, 50, 144, 600})  // tenths of a px
+                for (const int edge : {0, kEdgePresets - 1}) {
+                    BrushSettings settings = texturedMixer(tool, form);
+                    settings.size = size;
+                    settings.edge = edge;
+                    settings.pressureSize = true;
+                    settings.minSize = 10;
+                    const auto after = [&](bool framed) {
+                        return goneOver(ownPictures(), settings, 5, true, Qt::black, {}, {}, nullptr, framed, true);
+                    };
+                    setMergeRebuildsWhole(true);
+                    const auto whole = after(true);
+                    setMergeRebuildsWhole(false);
+                    const std::string what = toolTypeKey(tool).toStdString() + " " + form.toStdString() + " " + std::to_string(size) +
+                                             ", Shape " + std::to_string(edge + 1);
+                    EXPECT_EQ(after(true), whole) << what;
+                    EXPECT_EQ(after(false), whole) << what << ", without a thread";
+                }
+}
+
+// The passes are counted on the stroke's own thread, so what's laid doesn't depend on how many cores share the tiles.
+TEST(RebuiltStroke, MixingSameOnEveryCore) {
+    for (const ToolType tool : kMixingTools) {
+        BrushSettings settings = texturedMixer(tool, kOwnNoise);
+        settings.density = 60;
+        cpu_cores::setLimit(1);
+        const auto alone = goneOver(ownPictures(), settings, 6);
+        cpu_cores::setLimit(0);
+        EXPECT_EQ(alone, goneOver(ownPictures(), settings, 6)) << toolTypeKey(tool).toStdString();
+    }
+}
+
+// Stamps along a line add up to one pass at its middle, whichever way they're read, and a second line over it to two.
+TEST(StrokePasses, LinesAddOnePassEach) {
+    constexpr double kRadius = 20.0, kStep = 2.0, kCoat = 0.25;  // px, px, and a stamp's share of a full coat
+    constexpr int kPasses = 2, kAt = 100;  // px: a pixel on the line, well inside its ends
+    const QRect canvas(0, 0, 256, 128);
+    StrokePasses passes;
+    for (int pass = 0; pass < kPasses; ++pass)
+        for (double x = 0.0; x <= 200.0; x += kStep)
+            passes.add(QPointF(x, 64.0), kRadius, kStep / (2.0 * kRadius), pass == 0 ? 1.0 : kCoat, canvas);
+    TilePasses tile;
+    const TileCoord coord{kAt / Tile::kSize, 1};
+    passes.read(coord, 0.0f, 0, Tile::kSize - 1, tile);
+    EXPECT_TRUE(tile.again);
+    EXPECT_TRUE(tile.thin);
+    EXPECT_NEAR(tile.times[kAt % Tile::kSize], kPasses, kStep / (2.0 * kRadius) * kPasses);
+    EXPECT_NEAR(tile.coats[kAt % Tile::kSize], (1.0 + kCoat) / 2.0, 0.01);
+    for (int i = 0; i < Tile::kSize * Tile::kSize; ++i) {
+        const PixelPasses one = passes.at(coord, i, 0.0f);
+        ASSERT_EQ(one.times, tile.times[static_cast<std::size_t>(i)]) << i;
+        ASSERT_EQ(one.coat, tile.coats[static_cast<std::size_t>(i)]) << i;
+    }
+    EXPECT_EQ(passes.at({0, 0}, 0, 0.0f).times, 0.0f) << "past the line's edge";
 }
 
 // One stroke going over a place again builds up as separate strokes do, so a scribble is as dark as the strokes it's made of.

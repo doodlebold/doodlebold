@@ -8,7 +8,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
-#include <emmintrin.h>
+#include <immintrin.h>
 // Doodlebold needs AVX2 on x86-64 (src/CMakeLists.txt builds the painting files with it); the app refuses other processors at
 // start-up (platform::processorIsSupported).
 #ifndef __AVX2__
@@ -24,7 +24,7 @@ namespace doodlebold {
 
 namespace {
 
-std::atomic<bool> s_rebuildsWhole{false};  // see setGridMergeRebuildsWhole
+std::atomic<bool> s_rebuildsWhole{false};  // see setMergeRebuildsWhole
 
 // Fewer than this aren't worth waking the workers for (9ca2888): on 4 cores merges of 2 to 4 tiles are quicker on one thread and of 6
 // and more on the workers; on 2 cores the same either way.
@@ -160,6 +160,10 @@ constexpr float kRootTwo = 1.41421356f, kLn2 = 0.693147181f, kTwoOverLn2 = 2.885
 constexpr float kThird = 1.0f / 3.0f, kFifth = 1.0f / 5.0f, kSeventh = 1.0f / 7.0f;  // the log's series
 constexpr float kSixth = 1.0f / 6.0f, kTwentyFourth = 1.0f / 24.0f, kOneHundredTwentieth = 1.0f / 120.0f;  // the exponential's
 
+// Of a pixel's way: under half a 16-bit level of whole paint, which a stroke lays as none, so any number of separate strokes lay none.
+constexpr float kShowsNothing = 0.5f / static_cast<float>(kChannelOne);
+constexpr float kLeastPowerOfTwo = -126.0f;  // exp2Near's least t: 2 to it is a float's least normal number, so nothing shows of it
+
 // log2(x) for x > 0, to about 4e-8: x's exponent, and the series 2 / ln 2 · (y + y^3/3 + y^5/5 + y^7/7) with y = (m - 1) / (m + 1)
 // for its mantissa m, taken between √½ and √2. For a mixing tool's coat through the paper, worked out at every pixel of a merge,
 // where the library's log1p and expm1 were most of a 4000 px textured Brush's cost. (A division-free polynomial on the
@@ -189,12 +193,26 @@ float selectedShare(const SelectionTile* selection, int index) {
     return selection ? selection->v[index] * kChannelToFloat : 1.0f;
 }
 
+constexpr int kAtOnce = 8;  // pixels a mixing stroke's tile is laid back at once: the lanes of an AVX2 register
+
+__m256 greater8(__m256 a, __m256 b) {
+    return _mm256_cmp_ps(a, b, _CMP_GT_OQ);
+}
+__m256 less8(__m256 a, __m256 b) {
+    return _mm256_cmp_ps(a, b, _CMP_LT_OQ);
+}
+__m256 atLeast8(__m256 a, __m256 b) {
+    return _mm256_cmp_ps(a, b, _CMP_GE_OQ);
+}
+
 // The share of the stroke each pixel of a tile shows: a selection's, and a texture's grain. Without a texture it's the
 // selection's alone, the same float.
 class TileShares {
 public:
-    TileShares(const SelectionTile* selection, const StrokePaint& paint, TileCoord coord)
-        : m_selection(selection),
+    // `passes`: a mixing stroke's over the tile, or null where they aren't counted.
+    TileShares(const SelectionTile* selection, const StrokePaint& paint, TileCoord coord, const TilePasses* passes = nullptr)
+        : m_passes(passes && passes->again ? passes : nullptr),
+          m_selection(selection),
           m_grain(paint.grain && !paint.paperPerDab ? paint.grain->keptSharesOf(coord) : nullptr),
           m_grained(m_grain != nullptr),
           m_softEdge(paint.softEdge),
@@ -214,7 +232,9 @@ public:
         const float selected = selectedShare(m_selection, index);
         if (!m_grained)
             return selected;
-        return mixingWayThroughPaper(m_paint, m_grain[static_cast<std::size_t>(index)], a0, a1, outline) * selected;
+        const auto at = static_cast<std::size_t>(index);
+        const PixelPasses passes = m_passes ? PixelPasses{m_passes->times[at], m_passes->thin ? m_passes->coats[at] : 1.0f} : PixelPasses{};
+        return mixingWayThroughPaper(m_paint, m_grain[at], a0, a1, outline, passes) * selected;
     }
     // A stamp tool's coverage c through the paper, where its outline covers `shape` of the pixel. Its paint is thinned by the paper's
     // share there: its density, -ln(1 - paint), at most kPaperFullDensity, times the share, so a light coat shows the grain as a share of
@@ -250,92 +270,136 @@ public:
         return (thin + (tops - thin) * m_softEdge) * selected;
     }
 
-    // laidBack for the four pixels from `index`, their alphas before and painted: the same steps in each lane as laidBack, so the same
+    // laidBack for the eight pixels from `index`, their alphas before and painted: the same steps in each lane as laidBack, so the same
     // floats.
-    __m128 laidBack4(int index, __m128 a0, __m128 a1, const float* outline) const {
-        __m128 selected = _mm_set1_ps(1.0f);
+    __m256 laidBack8(int index, __m256 a0, __m256 a1, const float* outline) const {
+        __m256 selected = _mm256_set1_ps(1.0f);
         if (m_selection) {
-            const __m128i v = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(m_selection->v.data() + index));
-            selected = _mm_mul_ps(_mm_cvtepi32_ps(_mm_unpacklo_epi16(v, _mm_setzero_si128())), _mm_set1_ps(kChannelToFloat));
+            const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(m_selection->v.data() + index));
+            selected = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepu16_epi32(v)), _mm256_set1_ps(kChannelToFloat));
         }
         if (!m_grained)
             return selected;
-        const __m128 share = _mm_loadu_ps(m_grain + index);
-        const __m128 one = _mm_set1_ps(1.0f);
-        __m128 way = share;
+        const __m256 one = _mm256_set1_ps(1.0f);
+        const __m256 own = _mm256_loadu_ps(m_grain + index);
+        // shareThroughPaper, which at a least share of 0 is the paper's own.
+        const __m256 share =
+            _mm256_max_ps(own, _mm256_add_ps(_mm256_set1_ps(m_paint.leastShare), _mm256_mul_ps(_mm256_set1_ps(kBlotShareKept), own)));
+        __m256 way = share;
+        __m256 byAlpha = _mm256_setzero_ps();  // where the way comes from how much the alpha says was coated, at the density summed
         if (m_clear > 0.0f) {
-            const __m128 top = _mm_add_ps(_mm_set1_ps(m_clear), _mm_mul_ps(_mm_set1_ps(m_over - m_clear), a0));
-            way = _mm_mul_ps(m_whole ? _mm_loadu_ps(m_whole + index) : share, top);
+            const __m256 top = _mm256_add_ps(_mm256_set1_ps(m_clear), _mm256_mul_ps(_mm256_set1_ps(m_over - m_clear), a0));
+            way = _mm256_mul_ps(m_whole ? _mm256_loadu_ps(m_whole + index) : share, top);
         } else if (!m_paint.thinsCoat) {
-            return _mm_mul_ps(share, selected);
+            return _mm256_mul_ps(share, selected);
         } else {
-            const __m128 coated =
-                _mm_and_ps(_mm_cmpgt_ps(a1, _mm_add_ps(a0, _mm_set1_ps(kCoatLeastRise))), _mm_cmplt_ps(a0, _mm_set1_ps(kCoatWholeAlpha)));
+            const __m256 coated =
+                _mm256_and_ps(greater8(a1, _mm256_add_ps(a0, _mm256_set1_ps(kCoatLeastRise))), less8(a0, _mm256_set1_ps(kCoatWholeAlpha)));
             if (m_whole)  // kept a tile at a time, as wholeCoatThroughPaper works it out
-                way = _mm_mul_ps(_mm_set1_ps(m_paint.uncoatedTop), _mm_loadu_ps(m_whole + index));
+                way = _mm256_mul_ps(_mm256_set1_ps(m_paint.uncoatedTop), _mm256_loadu_ps(m_whole + index));
             else if (m_paint.uncoatedDensity > 0.0f)
-                way = _mm_mul_ps(_mm_set1_ps(m_paint.uncoatedTop),
-                                 _mm_sub_ps(one, exp2Near4(_mm_mul_ps(share, _mm_set1_ps(-m_paint.uncoatedDensity / kLn2)))));
-            if (_mm_movemask_ps(coated) != 0) {
-                const __m128 c = _mm_div_ps(_mm_sub_ps(a1, a0), _mm_sub_ps(one, a0));
-                const __m128 fewest = _mm_set1_ps(-kPaperFullDensity / kLn2);
-                const __m128 whole = _mm_cmpge_ps(c, one);
-                const __m128 bits =
-                    _mm_or_ps(_mm_and_ps(whole, fewest), _mm_andnot_ps(whole, _mm_max_ps(log2Near4(_mm_sub_ps(one, c)), fewest)));
-                const __m128 coat = _mm_div_ps(_mm_sub_ps(one, exp2Near4(_mm_mul_ps(share, bits))), c);
-                way = _mm_or_ps(_mm_and_ps(coated, coat), _mm_andnot_ps(coated, way));
+                way = _mm256_mul_ps(_mm256_set1_ps(m_paint.uncoatedTop),
+                                    _mm256_sub_ps(one, exp2Near8(_mm256_mul_ps(share, _mm256_set1_ps(-m_paint.uncoatedDensity / kLn2)))));
+            if (_mm256_movemask_ps(coated) != 0) {
+                const __m256 c = _mm256_div_ps(_mm256_sub_ps(a1, a0), _mm256_sub_ps(one, a0));
+                const __m256 fewest = _mm256_set1_ps(-kPaperFullDensity / kLn2);
+                const __m256 whole = atLeast8(c, one);
+                const __m256 bits = _mm256_or_ps(_mm256_and_ps(whole, fewest),
+                                                 _mm256_andnot_ps(whole, _mm256_max_ps(log2Near8(_mm256_sub_ps(one, c)), fewest)));
+                const __m256 coat = _mm256_div_ps(_mm256_sub_ps(one, exp2Near8(_mm256_mul_ps(share, bits))), c);
+                way = _mm256_or_ps(_mm256_and_ps(coated, coat), _mm256_andnot_ps(coated, way));
+                byAlpha = coated;
             }
         }
         if (outline && m_paint.edgeBarDepth > 0.0f) {
-            const __m128 o = _mm_loadu_ps(outline + index);
+            const __m256 o = _mm256_loadu_ps(outline + index);
             // Only where the stroke reaches: outside it the painted pixel is the one before, whatever the way.
-            const __m128 edge = _mm_and_ps(_mm_and_ps(_mm_cmplt_ps(o, one), _mm_cmpgt_ps(o, _mm_setzero_ps())), _mm_cmplt_ps(share, one));
-            if (_mm_movemask_ps(edge) != 0) {
-                const __m128 soft =
-                    _mm_min_ps(_mm_mul_ps(_mm_set1_ps(kSoftEdgeBar),
-                                          exp2Near4(_mm_mul_ps(_mm_set1_ps(kSoftEdgeBarPower), log2Near4(_mm_sub_ps(one, o))))),
-                               one);
-                const __m128 bar = _mm_mul_ps(_mm_set1_ps(m_barDepth * m_paint.edgeBarDepth), soft);
-                const __m128 through = _mm_min_ps(
-                    _mm_max_ps(_mm_add_ps(one, _mm_div_ps(_mm_sub_ps(share, bar), _mm_set1_ps(m_paint.edgeBarWidth))), _mm_setzero_ps()),
+            const __m256 edge = _mm256_and_ps(_mm256_and_ps(less8(o, one), greater8(o, _mm256_setzero_ps())), less8(share, one));
+            if (_mm256_movemask_ps(edge) != 0) {
+                const __m256 soft = _mm256_min_ps(
+                    _mm256_mul_ps(_mm256_set1_ps(kSoftEdgeBar),
+                                  exp2Near8(_mm256_mul_ps(_mm256_set1_ps(kSoftEdgeBarPower), log2Near8(_mm256_sub_ps(one, o))))),
                     one);
-                way = _mm_or_ps(_mm_and_ps(edge, _mm_mul_ps(way, through)), _mm_andnot_ps(edge, way));
+                const __m256 bar = _mm256_mul_ps(_mm256_set1_ps(m_barDepth * m_paint.edgeBarDepth), soft);
+                const __m256 through = _mm256_min_ps(
+                    _mm256_max_ps(_mm256_add_ps(one, _mm256_div_ps(_mm256_sub_ps(share, bar), _mm256_set1_ps(m_paint.edgeBarWidth))),
+                                  _mm256_setzero_ps()),
+                    one);
+                way = _mm256_or_ps(_mm256_and_ps(edge, _mm256_mul_ps(way, through)), _mm256_andnot_ps(edge, way));
             }
         }
-        return _mm_mul_ps(way, selected);
+        if (m_passes)
+            way = wayAfterPasses8(way, byAlpha, _mm256_loadu_ps(m_passes->times.data() + index),
+                                  m_passes->thin ? _mm256_loadu_ps(m_passes->coats.data() + index) : one, m_passes->thin);
+        return _mm256_mul_ps(way, selected);
     }
 
-    // log2Near, four at once.
-    static __m128 log2Near4(__m128 x) {
-        const __m128i bits = _mm_castps_si128(x);
-        __m128 exponent =
-            _mm_cvtepi32_ps(_mm_sub_epi32(_mm_and_si128(_mm_srli_epi32(bits, 23), _mm_set1_epi32(0xff)), _mm_set1_epi32(127)));
-        __m128 m = _mm_castsi128_ps(_mm_or_si128(_mm_and_si128(bits, _mm_set1_epi32(0x7fffff)), _mm_set1_epi32(0x3f800000)));
-        const __m128 big = _mm_cmpge_ps(m, _mm_set1_ps(kRootTwo));
-        m = _mm_or_ps(_mm_and_ps(big, _mm_mul_ps(m, _mm_set1_ps(0.5f))), _mm_andnot_ps(big, m));
-        exponent = _mm_add_ps(exponent, _mm_and_ps(big, _mm_set1_ps(1.0f)));
-        const __m128 one = _mm_set1_ps(1.0f);
-        const __m128 y = _mm_div_ps(_mm_sub_ps(m, one), _mm_add_ps(m, one));
-        const __m128 y2 = _mm_mul_ps(y, y);
-        const __m128 series = _mm_add_ps(
-            one, _mm_mul_ps(y2, _mm_add_ps(_mm_set1_ps(kThird),
-                                           _mm_mul_ps(y2, _mm_add_ps(_mm_set1_ps(kFifth), _mm_mul_ps(y2, _mm_set1_ps(kSeventh)))))));
-        return _mm_add_ps(exponent, _mm_mul_ps(_mm_mul_ps(y, _mm_set1_ps(kTwoOverLn2)), series));
+    // How far a pixel goes once the stroke has gone over it `times` times: as far as so many separate strokes, each going `way` of its
+    // way, take it. The painted tile holds the whole of every pass, 1 - (1 - c)^n of the paint at a pass's own coverage c, and separate
+    // strokes through the paper lay 1 - (1 - way · c)^n of it: the way is the one over the other. A full coat (c = 1) goes
+    // 1 - (1 - way)^n. `byAlpha`: where the way comes from the alpha, whose density has the passes summed up to a full coat, it's as many
+    // times over as the passes make full coats. A pixel gone over once keeps its way, to the bit, and so does one a stroke lays nothing on.
+    static __m256 wayAfterPasses8(__m256 way, __m256 byAlpha, __m256 times, __m256 coat, bool thin) {
+        const __m256 one = _mm256_set1_ps(1.0f), least = _mm256_set1_ps(kLeastPowerOfTwo);
+        if (thin)
+            times = _mm256_or_ps(_mm256_and_ps(byAlpha, _mm256_mul_ps(times, coat)), _mm256_andnot_ps(byAlpha, times));
+        const __m256 between = _mm256_and_ps(less8(way, one), greater8(way, _mm256_set1_ps(kShowsNothing)));
+        const __m256 again = _mm256_and_ps(greater8(times, one), between);
+        if (_mm256_movemask_ps(again) == 0)
+            return way;
+        __m256 laid = way, painted = one;
+        if (thin) {
+            const __m256 full = _mm256_or_ps(byAlpha, atLeast8(coat, one));
+            const __m256 left = _mm256_mul_ps(coat, _mm256_set1_ps(-kPaperFullDensity / kLn2));  // log2(1 - c)
+            const __m256 covers = _mm256_sub_ps(one, exp2Near8(left));
+            const __m256 summed = _mm256_sub_ps(one, exp2Near8(_mm256_max_ps(_mm256_mul_ps(left, times), least)));
+            laid = _mm256_blendv_ps(_mm256_mul_ps(way, covers), way, full);
+            painted = _mm256_blendv_ps(summed, one, full);
+        }
+        const __m256 bare = exp2Near8(_mm256_max_ps(_mm256_mul_ps(times, log2Near8(_mm256_sub_ps(one, laid))), least));
+        const __m256 gone = _mm256_min_ps(_mm256_div_ps(_mm256_sub_ps(one, bare), painted), one);
+        return _mm256_blendv_ps(way, gone, again);
+    }
+    // The same for one pixel: a lane of the same steps, so the same float.
+    static float wayAfterPasses(float way, bool byAlpha, PixelPasses passes) {
+        const __m256 zero = _mm256_setzero_ps();
+        return _mm256_cvtss_f32(wayAfterPasses8(_mm256_set1_ps(way), byAlpha ? _mm256_castsi256_ps(_mm256_set1_epi32(-1)) : zero,
+                                                _mm256_set1_ps(passes.times), _mm256_set1_ps(passes.coat), passes.coat < 1.0f));
     }
 
-    // exp2Near, four at once, t at most 0: truncating rounds toward 0, so a lane truncated above t is one less.
-    static __m128 exp2Near4(__m128 t) {
-        const __m128i cut = _mm_cvttps_epi32(t);
-        const __m128i above = _mm_castps_si128(_mm_cmpgt_ps(_mm_cvtepi32_ps(cut), t));  // a true lane is -1
-        const __m128i whole = _mm_add_epi32(cut, above);
-        const __m128 g = _mm_mul_ps(_mm_sub_ps(_mm_sub_ps(t, _mm_cvtepi32_ps(whole)), _mm_set1_ps(0.5f)), _mm_set1_ps(kLn2));
-        __m128 rest = _mm_add_ps(_mm_set1_ps(kTwentyFourth), _mm_mul_ps(g, _mm_set1_ps(kOneHundredTwentieth)));
-        rest = _mm_add_ps(_mm_set1_ps(kSixth), _mm_mul_ps(g, rest));
-        rest = _mm_add_ps(_mm_set1_ps(0.5f), _mm_mul_ps(g, rest));
-        rest = _mm_add_ps(_mm_set1_ps(1.0f), _mm_mul_ps(g, rest));
-        rest = _mm_add_ps(_mm_set1_ps(1.0f), _mm_mul_ps(g, rest));
-        const __m128 power = _mm_castsi128_ps(_mm_slli_epi32(_mm_add_epi32(whole, _mm_set1_epi32(127)), 23));
-        return _mm_mul_ps(_mm_mul_ps(_mm_set1_ps(kRootTwo), rest), power);
+    // log2Near, eight at once.
+    static __m256 log2Near8(__m256 x) {
+        const __m256i bits = _mm256_castps_si256(x);
+        __m256 exponent = _mm256_cvtepi32_ps(
+            _mm256_sub_epi32(_mm256_and_si256(_mm256_srli_epi32(bits, 23), _mm256_set1_epi32(0xff)), _mm256_set1_epi32(127)));
+        __m256 m = _mm256_castsi256_ps(_mm256_or_si256(_mm256_and_si256(bits, _mm256_set1_epi32(0x7fffff)), _mm256_set1_epi32(0x3f800000)));
+        const __m256 big = atLeast8(m, _mm256_set1_ps(kRootTwo));
+        m = _mm256_or_ps(_mm256_and_ps(big, _mm256_mul_ps(m, _mm256_set1_ps(0.5f))), _mm256_andnot_ps(big, m));
+        exponent = _mm256_add_ps(exponent, _mm256_and_ps(big, _mm256_set1_ps(1.0f)));
+        const __m256 one = _mm256_set1_ps(1.0f);
+        const __m256 y = _mm256_div_ps(_mm256_sub_ps(m, one), _mm256_add_ps(m, one));
+        const __m256 y2 = _mm256_mul_ps(y, y);
+        const __m256 series = _mm256_add_ps(
+            one, _mm256_mul_ps(y2, _mm256_add_ps(_mm256_set1_ps(kThird),
+                                                 _mm256_mul_ps(y2, _mm256_add_ps(_mm256_set1_ps(kFifth),
+                                                                                 _mm256_mul_ps(y2, _mm256_set1_ps(kSeventh)))))));
+        return _mm256_add_ps(exponent, _mm256_mul_ps(_mm256_mul_ps(y, _mm256_set1_ps(kTwoOverLn2)), series));
+    }
+
+    // exp2Near, eight at once, t at most 0: truncating rounds toward 0, so a lane truncated above t is one less.
+    static __m256 exp2Near8(__m256 t) {
+        const __m256i cut = _mm256_cvttps_epi32(t);
+        const __m256i above = _mm256_castps_si256(greater8(_mm256_cvtepi32_ps(cut), t));  // a true lane is -1
+        const __m256i whole = _mm256_add_epi32(cut, above);
+        const __m256 g =
+            _mm256_mul_ps(_mm256_sub_ps(_mm256_sub_ps(t, _mm256_cvtepi32_ps(whole)), _mm256_set1_ps(0.5f)), _mm256_set1_ps(kLn2));
+        __m256 rest = _mm256_add_ps(_mm256_set1_ps(kTwentyFourth), _mm256_mul_ps(g, _mm256_set1_ps(kOneHundredTwentieth)));
+        rest = _mm256_add_ps(_mm256_set1_ps(kSixth), _mm256_mul_ps(g, rest));
+        rest = _mm256_add_ps(_mm256_set1_ps(0.5f), _mm256_mul_ps(g, rest));
+        rest = _mm256_add_ps(_mm256_set1_ps(1.0f), _mm256_mul_ps(g, rest));
+        rest = _mm256_add_ps(_mm256_set1_ps(1.0f), _mm256_mul_ps(g, rest));
+        const __m256 power = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_add_epi32(whole, _mm256_set1_epi32(127)), 23));
+        return _mm256_mul_ps(_mm256_mul_ps(_mm256_set1_ps(kRootTwo), rest), power);
     }
 
     // thinned(c) / c for a mixing tool's coat c = (a1 - a0) / (1 - a0), by log2Near and exp2Near: (1 - (1 - c)^share) / c, the density
@@ -375,6 +439,7 @@ private:
         return std::min(paint, -maths::expm1(-coat * times * share));
     }
 
+    const TilePasses* m_passes;  // a mixing stroke's, where some pixel of the tile has been gone over again
     const SelectionTile* m_selection;
     const float* m_grain;  // the stroke's, kept for it (PaperGrain::keptSharesOf)
     bool m_grained;
@@ -702,42 +767,80 @@ void reduceGridTile(const DensityTile& density, const StrokePaint& paint, const 
     }
 }
 
-// The alphas of the four pixels from `pixel`, as floats from 0 to 65535: each pixel's alpha is the top 16 bits of its 64.
-__m128 alphasOf(const Channel* pixel) {
-    const __m128i first = _mm_srli_epi64(_mm_loadu_si128(reinterpret_cast<const __m128i*>(pixel)), 48);
-    const __m128i second = _mm_srli_epi64(_mm_loadu_si128(reinterpret_cast<const __m128i*>(pixel + 8)), 48);
-    const __m128 both = _mm_shuffle_ps(_mm_castsi128_ps(first), _mm_castsi128_ps(second), _MM_SHUFFLE(2, 0, 2, 0));
-    return _mm_cvtepi32_ps(_mm_castps_si128(both));
+// Eight pixels' alphas, as numbers.
+__m256 alphasOf(const Channel* pixel) {
+    const auto fourFrom = [](const Channel* from) {  // each pixel's top 16 bits, its alpha
+        return _mm256_srli_epi64(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(from)), 48);
+    };
+    const __m256 both =
+        _mm256_shuffle_ps(_mm256_castsi256_ps(fourFrom(pixel)), _mm256_castsi256_ps(fourFrom(pixel + 16)), _MM_SHUFFLE(2, 0, 2, 0));
+    return _mm256_cvtepi32_ps(_mm256_permute4x64_epi64(_mm256_castps_si256(both), _MM_SHUFFLE(3, 1, 2, 0)));  // back in their order
 }
 
-// A pixel laid back toward the one before by `share` (in every lane), its four channels at once: floor(old + (painted - old) · share
-// + 1/2). The value is at least 1/2, as the share is 0 to 1 and both pixels are at least 0, and at most 65535.5, so truncating it is
-// flooring it.
-void layBack(Channel* pixel, const Channel* old, __m128 share) {
-    const __m128 was = old ? belowOf(old) : _mm_setzero_ps();
-    storeChannels(pixel,
-                  _mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(was, _mm_mul_ps(_mm_sub_ps(belowOf(pixel), was), share)), _mm_set1_ps(0.5f))));
+// Two pixels laid back toward the ones before, each by its own share (in its four lanes), their channels at once: floor(old + (painted -
+// old) · share + 1/2). The value is at least 1/2, as the share is 0 to 1 and both pixels are at least 0, and at most 65535.5, so
+// truncating it is flooring it.
+void layBackTwo(Channel* pixels, const Channel* old, __m256 share) {
+    const auto channelsOf = [](const Channel* from) {
+        return _mm256_cvtepi32_ps(_mm256_cvtepu16_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(from))));
+    };
+    const __m256 was = old ? channelsOf(old) : _mm256_setzero_ps();
+    const __m256 value =
+        _mm256_add_ps(_mm256_add_ps(was, _mm256_mul_ps(_mm256_sub_ps(channelsOf(pixels), was), share)), _mm256_set1_ps(0.5f));
+    const __m256i whole = _mm256_cvttps_epi32(value);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(pixels),
+                     _mm_packus_epi32(_mm256_castsi256_si128(whole), _mm256_extracti128_si256(whole, 1)));
 }
 
 // Outside a selection the tile stays as it was, and in a soft one it goes part of the way; so does it where a texture's grain shows
-// less of the stroke.
-void keepSelectedPart(Tile& tile, const Tile* before, const TileShares& shares, const float* outline) {
-    // Four pixels' shares at once (laidBack4), then each pixel's four channels at once (layBack), the same steps in each lane.
-    const __m128 toFloat = _mm_set1_ps(kChannelToFloat);
-    for (int i = 0; i < Tile::kSize * Tile::kSize; i += 4) {
+// less of the stroke. Only the pixels of `part`, whose rows start and end on whole kAtOnce.
+void keepSelectedPart(Tile& tile, const Tile* before, const TileShares& shares, const float* outline, const QRect& part) {
+    // Eight pixels' shares at once (laidBack8), then their channels two pixels at once (layBackTwo), the same steps in each lane.
+    const __m256 toFloat = _mm256_set1_ps(kChannelToFloat);
+    const auto layBackEight = [&](int i) {
         Channel* px = tile.px.data() + static_cast<std::size_t>(i * 4);
         const Channel* old = before ? before->px.data() + static_cast<std::size_t>(i * 4) : nullptr;
-        const __m128 a0 = old ? _mm_mul_ps(alphasOf(old), toFloat) : _mm_setzero_ps();
-        const __m128 share = shares.laidBack4(i, a0, _mm_mul_ps(alphasOf(px), toFloat), outline);
-        layBack(px, old, _mm_shuffle_ps(share, share, _MM_SHUFFLE(0, 0, 0, 0)));
-        layBack(px + 4, old ? old + 4 : nullptr, _mm_shuffle_ps(share, share, _MM_SHUFFLE(1, 1, 1, 1)));
-        layBack(px + 8, old ? old + 8 : nullptr, _mm_shuffle_ps(share, share, _MM_SHUFFLE(2, 2, 2, 2)));
-        layBack(px + 12, old ? old + 12 : nullptr, _mm_shuffle_ps(share, share, _MM_SHUFFLE(3, 3, 3, 3)));
-    }
+        const __m256 a0 = old ? _mm256_mul_ps(alphasOf(old), toFloat) : _mm256_setzero_ps();
+        const __m256 share = shares.laidBack8(i, a0, _mm256_mul_ps(alphasOf(px), toFloat), outline);
+        for (int pair = 0; pair < kAtOnce / 2; ++pair) {
+            const __m256i ofPair = _mm256_add_epi32(_mm256_setr_epi32(0, 0, 0, 0, 1, 1, 1, 1), _mm256_set1_epi32(pair * 2));
+            layBackTwo(px + pair * 8, old ? old + pair * 8 : nullptr, _mm256_permutevar8x32_ps(share, ofPair));
+        }
+    };
+    for (int y = part.top(); y <= part.bottom(); ++y)
+        for (int x = part.left(); x < part.right(); x += kAtOnce)
+            layBackEight(y * Tile::kSize + x);
 }
 
-float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, float a1, float outline) {
+// A mixing stroke's painted tile laid back over the tile before it. With the tile as last merged, only what changed since is: the rest
+// comes out as it did then.
+TilePtr laidBackTile(const TileMergeJob& job, const StrokePaint& paint) {
+    const bool onlyChanged = job.previous && !s_rebuildsWhole.load(std::memory_order_relaxed);
+    QRect part(0, 0, Tile::kSize, Tile::kSize);
+    const auto kept = std::make_shared<Tile>(onlyChanged ? *job.previous : *job.painted);
+    if (onlyChanged) {
+        part &= job.changed.translated(-job.coord.pixelRect().topLeft());
+        part.setLeft(part.left() / kAtOnce * kAtOnce);
+        part.setRight(part.right() / kAtOnce * kAtOnce + kAtOnce - 1);
+        for (int y = part.top(); y <= part.bottom(); ++y) {
+            const auto from = static_cast<std::ptrdiff_t>(y * Tile::kSize + part.left()) * 4;
+            std::copy_n(job.painted->px.begin() + from, part.width() * 4, kept->px.begin() + from);
+        }
+    }
+    std::array<float, Tile::kSize * Tile::kSize> outline;
+    const bool outlined = job.outlineOf && job.outlineOf(outline.data());
+    TilePasses passes;
+    if (job.passesOf)
+        job.passesOf(part.top(), part.bottom(), passes);
+    keepSelectedPart(*kept, job.before.get(), TileShares(job.selected, paint, job.coord, &passes), outlined ? outline.data() : nullptr,
+                     part);
+    return kept;
+}
+
+float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, float a1, float outline, PixelPasses passes) {
+    share = shareThroughPaper(share, paint.leastShare);
     float way = share;
+    bool byAlpha = false;
     if (paint.wholeCoatClear > 0.0f) {
         way = wholeCoatThroughPaper(share, paint.wholeCoatDensity) *
               (paint.wholeCoatClear + (paint.wholeCoatOver - paint.wholeCoatClear) * a0);
@@ -746,7 +849,8 @@ float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, flo
     } else {
         if (paint.uncoatedDensity > 0.0f)
             way = paint.uncoatedTop * wholeCoatThroughPaper(share, paint.uncoatedDensity);
-        if (a1 > a0 + kCoatLeastRise && a0 < kCoatWholeAlpha)
+        byAlpha = a1 > a0 + kCoatLeastRise && a0 < kCoatWholeAlpha;
+        if (byAlpha)
             way = TileShares::mixingCoatShare(a0, a1, share);
     }
     if (paint.edgeBarDepth > 0.0f && outline < 1.0f && outline > 0.0f && share < 1.0f) {
@@ -755,19 +859,19 @@ float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, flo
         const float bar = depth * paint.edgeBarDepth * soft;
         way = way * std::clamp(1.0f + (share - bar) / paint.edgeBarWidth, 0.0f, 1.0f);
     }
-    return way;
+    return TileShares::wayAfterPasses(way, byAlpha, passes);
 }
 
 float wholeCoatThroughPaper(float share, float density) {
     return 1.0f - exp2Near(share * (-density / kLn2));
 }
 
-void mixingWaysThroughPaper(const StrokePaint& paint, TileCoord coord, int index, const float* a0, const float* a1, int count,
-                            float* ways) {
-    const TileShares shares(nullptr, paint, coord);
+void mixingWaysThroughPaper(const StrokePaint& paint, TileCoord coord, int index, const float* a0, const float* a1, int count, float* ways,
+                            const TilePasses* passes) {
+    const TileShares shares(nullptr, paint, coord, passes);
     int i = 0;
-    for (; i + 4 <= count; i += 4)
-        _mm_storeu_ps(ways + i, shares.laidBack4(index + i, _mm_loadu_ps(a0 + i), _mm_loadu_ps(a1 + i), nullptr));
+    for (; i + kAtOnce <= count; i += kAtOnce)
+        _mm256_storeu_ps(ways + i, shares.laidBack8(index + i, _mm256_loadu_ps(a0 + i), _mm256_loadu_ps(a1 + i), nullptr));
     for (; i < count; ++i)
         ways[i] = shares.laidBack(index + i, a0[i], a1[i], 1.0f);
 }
@@ -784,7 +888,7 @@ void erasePixelForTesting(Channel* pixel, float coverage, bool byChannel) {
     (byChannel ? erasePixelByChannel : erasePixel)(pixel, coverage);
 }
 
-void setGridMergeRebuildsWhole(bool on) {
+void setMergeRebuildsWhole(bool on) {
     s_rebuildsWhole.store(on, std::memory_order_relaxed);
 }
 
@@ -795,11 +899,7 @@ void mergeTiles(std::vector<TileMergeJob>& jobs, const StrokePaint& paint) {
             return;
         }
         if (job.painted) {
-            const auto kept = std::make_shared<Tile>(*job.painted);
-            std::array<float, Tile::kSize * Tile::kSize> outline;
-            const bool outlined = job.outlineOf && job.outlineOf(outline.data());
-            keepSelectedPart(*kept, job.before.get(), TileShares(job.selected, paint, job.coord), outlined ? outline.data() : nullptr);
-            job.fresh = kept;
+            job.fresh = laidBackTile(job, paint);
             return;
         }
         if (job.density->gridCell > 0) {

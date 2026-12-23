@@ -1,9 +1,11 @@
 #pragma once
 
+#include "core/brush/BrushSettings.h"
 #include "core/raster/TiledImage.h"
 #include "core/selection/SelectionMask.h"
 #include "core/stroke/PaperGrain.h"
 #include "core/stroke/StrokeBuffer.h"
+#include "core/stroke/StrokePasses.h"
 
 #include <algorithm>
 #include <array>
@@ -78,6 +80,9 @@ struct StrokePaint {
     bool countsPasses = false;
     // The least share of the coat the paper lets through: blotLeastShare with a blot map on too, 0 without one.
     float leastShare = 0.0f;
+    // A mixing tool's stroke goes on filling the paper each time it goes over a pixel again, as separate strokes do (wayAfterPasses): its
+    // passes are counted (StrokePasses).
+    bool countsMixingPasses = false;
 };
 
 // How much of a pixel the paint hides. Density here is an average across the pixel, and only `shape` of the pixel holds any
@@ -102,11 +107,16 @@ struct TileMergeJob {
     // A mixing stroke's tile, painted already: it's shown as it is, within the selection. Without one the tile itself is shown, not
     // a copy: the stroke copies a tile that's shared before it paints on it again.
     TilePtr painted;
-    // A plain grid's tile as it was last merged, if it was. Then only its cells changed since are worked out again.
+    // The tile as it was last merged, if it was and the stroke keeps it: a plain grid's, whose cells changed since are all that is worked
+    // out again, or a mixing stroke's through a texture, of which only `changed` is laid back again.
     TilePtr previous{};
+    // With `previous`, a mixing stroke's canvas pixels that may have changed since then.
+    QRect changed{};
     // Fills in a mixing stroke's outline at each pixel of the tile, for the paper to break its edge (StrokePaint::edgeBarDepth), on the
     // worker that merges the tile; false where the stroke keeps none there. Without one the outline counts as whole.
     std::function<bool(float*)> outlineOf{};
+    // Fills in how often the stroke has gone over the tile's pixels, rows `top` to `bottom` of it (StrokePaint::countsMixingPasses).
+    std::function<void(int top, int bottom, TilePasses&)> passesOf{};
 };
 
 // The most paint density one pass of a coat holds against the paper, as -ln(1 - coverage): a full coat keeps the paper's darkest pits
@@ -126,9 +136,18 @@ inline constexpr float kPaperSolidDensity = 128.0f;
 inline constexpr float kBlotFloorPx = 0.28f;
 // px: smaller brushes take this size's least share. Under it the reference isn't measured, and the share would wash the texture out.
 inline constexpr float kBlotFloorLeastSize = 5.0f;
-// StrokePaint::leastShare with both pictures, for a brush set to this size, px.
-inline float blotLeastShare(double sizePx) {
-    return kBlotFloorPx / std::max(static_cast<float>(sizePx), kBlotFloorLeastSize);
+// Water Color's in place of kBlotFloorPx: its whole coat through the paper is 6 deep where the Pencil's is kPaperFullDensity, 8, and its top
+// 0.8, so it takes 1 / (0.75 · 0.8) as much to lay the same density a pass.
+inline constexpr float kWaterBlotFloorPx = 0.467f;
+// The Marker's, which the reference's spots take less steeply by size: over the size's square root. Fitted to their density a pass at 14.4,
+// 30.5 and 120 px.
+inline constexpr float kMarkerBlotFloor = 0.037f;
+// StrokePaint::leastShare with both pictures, for a tool's brush set to this size, px.
+inline float blotLeastShare(ToolType tool, double sizePx) {
+    const float size = std::max(static_cast<float>(sizePx), kBlotFloorLeastSize);
+    if (tool == ToolType::Marker)
+        return kMarkerBlotFloor / std::sqrt(size);
+    return (tool == ToolType::WaterColor ? kWaterBlotFloorPx : kBlotFloorPx) / size;
 }
 // How much of its own share a dark grain keeps on top of the least one, so the darkest grains still differ. Grains whose share is over
 // 1 / (1 - this) = 4 times the least take their own alone. Fitted with kBlotFloorPx on greys 1 to 15 of 255; 0.5 to 0.9 tried.
@@ -154,12 +173,14 @@ inline constexpr float kPaperFullDensityErasing = 6.0f;
 inline constexpr float kErasingDensityShare = 0.9f;
 
 // How far a mixing tool's painted pixel goes from the one before it through the paper, the paper's share there given, its alpha a0
-// before and a1 painted, and the stroke's outline there. The merge lays a painted tile back by it, and the
-// Brush picks up what's under it through it, as it's shown.
-float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, float a1, float outline);
+// before and a1 painted, and the stroke's outline there, and how often it has gone over the pixel. The merge lays a painted tile back by it,
+// and the Brush picks up what's under it through it, as it's shown.
+float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, float a1, float outline, PixelPasses passes = {});
 // mixingWayThroughPaper for `count` pixels of the tile at `coord` from its pixel `index` on, along a row, with no outline (1): their alphas
-// before (`a0`) and painted (`a1`) in, their ways in `ways`. Four at a time, as the merge lays a tile back, the same floats.
-void mixingWaysThroughPaper(const StrokePaint& paint, TileCoord coord, int index, const float* a0, const float* a1, int count, float* ways);
+// before (`a0`) and painted (`a1`) in, their ways in `ways`. Eight at a time, as the merge lays a tile back, the same floats. `passes`: the
+// tile's, or null where they aren't counted.
+void mixingWaysThroughPaper(const StrokePaint& paint, TileCoord coord, int index, const float* a0, const float* a1, int count, float* ways,
+                            const TilePasses* passes = nullptr);
 // A whole coat of `density` through the paper's share: 1 - exp(-density · share), as the merge works it out.
 float wholeCoatThroughPaper(float share, float density);
 
@@ -177,9 +198,9 @@ float mixingCoatShareForTesting(float a0, float a1, float share);
 void overPixelForTesting(Channel* pixel, const std::array<float, 3>& premultiplied, float paintAlpha, float coverage, bool byChannel);
 void erasePixelForTesting(Channel* pixel, float coverage, bool byChannel);
 
-// For tests: a plain grid's tile is worked out again whole from how it was before the stroke, not only its cells changed since it was
-// last merged, to prove the two give the same pixels.
-void setGridMergeRebuildsWhole(bool on);
+// For tests: a tile is worked out again whole from how it was before the stroke, not only what changed of it since it was last merged (a
+// plain grid's cells, a mixing stroke's pixels through a texture), to prove the two give the same pixels.
+void setMergeRebuildsWhole(bool on);
 
 // Fills in each job's fresh tile, on the shared workers if there are enough of them. A tile has one worker, so they don't meet.
 void mergeTiles(std::vector<TileMergeJob>& jobs, const StrokePaint& paint);

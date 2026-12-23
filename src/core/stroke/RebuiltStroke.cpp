@@ -707,6 +707,12 @@ std::shared_ptr<const Bristles> bristlesFrom(const BrushSettings& settings) {
     return bristlesOf(form->image);
 }
 
+// Whether the stroke's form is a blot map.
+bool hasBlotMap(const BrushSettings& settings) {
+    const auto form = formFrom(settings);
+    return form && form->fixedToCanvas();
+}
+
 // Whether the stroke's form is a brush shape.
 bool isBrushShape(const BrushSettings& settings) {
     if (!s_resources || isRound(settings) || !takesForm(settings.tool))
@@ -810,11 +816,20 @@ QRect RebuiltStroke::begin(TiledImage* target, const QColor& color, const BrushS
     // The Brush's coat
     // is thinned by what its alpha says it covered; the Marker's and Water Color's are whole coats through the paper.
     const PaperCoat coat = paperCoatOf(settings.tool);
+    // The Brush, Water Color and the Marker go on filling the paper within one stroke, and its black spots with a blot map on too, as the
+    // stamp tools do below. Not painting the transparent colour, which goes the Eraser's way.
+    const bool mixesPaintIn =
+        (settings.tool == ToolType::Brush || settings.tool == ToolType::WaterColor || settings.tool == ToolType::Marker) &&
+        (m_paint.mode == LayMode::Over || m_paint.mode == LayMode::KeepAlpha);
+    if (mixesPaintIn && hasBlotMap(settings.clamped()))
+        m_paint.leastShare = blotLeastShare(settings.tool, settings.clamped().sizePx());
     // A mixing tool's whole coat, kept with its grain.
     const float wholeDensity = settings.tool == ToolType::Brush ? kBrushPaperCoat.density : coat.density;
     std::function<float(float)> alsoKeep;
     if (wholeDensity > 0.0f)
-        alsoKeep = [wholeDensity](float share) { return wholeCoatThroughPaper(share, wholeDensity); };
+        alsoKeep = [wholeDensity, least = m_paint.leastShare](float share) {
+            return wholeCoatThroughPaper(shareThroughPaper(share, least), wholeDensity);
+        };
     m_paint.grain = grainFrom(settings.clamped(), settings.textureEraseLow && m_paint.mode == LayMode::Erase, std::move(alsoKeep));
     if (m_paint.grain && settings.clamped().textureScratch > 0)  // Scratch Prs.
         m_paint.scratchDepth = static_cast<float>(kScratchDepth * maths::pow(settings.clamped().textureScratch / 100.0, kScratchPower));
@@ -911,10 +926,12 @@ QRect RebuiltStroke::begin(TiledImage* target, const QColor& color, const BrushS
     tip.coatBuildsThroughPaper = m_paint.grain && !m_paint.paperPerDab && !tip.mixing.isOn() && m_paint.mode != LayMode::Erase;
     m_paint.countsPasses = tip.coatBuildsThroughPaper && tip.form != nullptr;
     if (m_paint.countsPasses && tip.form->fixedToCanvas()) {
-        m_paint.leastShare = blotLeastShare(settings.clamped().sizePx());
+        m_paint.leastShare = blotLeastShare(settings.tool, settings.clamped().sizePx());
         tip.blotPaper = m_paint.grain;
         tip.blotLeastShare = m_paint.leastShare;
     }
+    // A brush shape stamped once a stroke lays one coat however often it's gone over.
+    m_paint.countsMixingPasses = mixesPaintIn && m_paint.grain && !m_paint.paperPerDab && !(tip.form && tip.form->oneStroke());
     tip.mixing.antiRipple = settings.clamped().antiRipple;
     // The Marker laid in groups takes its soft Shapes' coverage from the reference's dab, as the Pencil's do: each stamp adds to
     // the group's mask by its Shape's soft profile, so the edge is as soft as the Shape and the wide spacing doesn't show.
@@ -1067,7 +1084,7 @@ QRect RebuiltStroke::show() {
     std::vector<TileMergeJob> jobs;
     for (const TileCoord coord : m_evaluator->takeChangedTiles()) {
         if (dirty.intersects(coord.pixelRect()))
-            listTileToShow(coord, jobs);
+            listTileToShow(coord, dirty, jobs);
     }
     if (dirty.isEmpty())
         return {};
@@ -1077,7 +1094,7 @@ QRect RebuiltStroke::show() {
     return dirty;
 }
 
-void RebuiltStroke::listTileToShow(TileCoord coord, std::vector<TileMergeJob>& jobs) {
+void RebuiltStroke::listTileToShow(TileCoord coord, const QRect& changed, std::vector<TileMergeJob>& jobs) {
     const TilePtr painted = m_evaluator->paintedTile(coord);
     const auto density = m_buffer.tiles().find(coord);
     if ((!painted && density == m_buffer.tiles().end()) || !m_target->rect().intersects(coord.pixelRect()))
@@ -1089,6 +1106,12 @@ void RebuiltStroke::listTileToShow(TileCoord coord, std::vector<TileMergeJob>& j
     jobs.push_back({coord, painted ? nullptr : density->second.get(), selected, before->second, nullptr, painted});
     if (painted && m_paint.grain && m_paint.edgeBarDepth > 0.0f)
         jobs.back().outlineOf = m_evaluator->paintedOutline(coord);  // read between dabs, as the painter rests
+    if (painted && m_paint.countsMixingPasses)
+        jobs.back().passesOf = m_evaluator->paintedPasses(coord);
+    if (painted && m_paint.grain && !isNew) {  // the layer has it as last merged
+        jobs.back().previous = m_target->tileShared(coord.x, coord.y);
+        jobs.back().changed = changed;
+    }
 }
 
 // Puts what the worker has finished on the layer. Only this thread touches the layer, so nothing else can see a tile change.

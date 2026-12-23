@@ -102,7 +102,7 @@ public:
 private:
     InputSample inRange(InputSample sample) const;
     QRect show();
-    void listTileToShow(TileCoord coord, std::vector<TileMergeJob>& jobs);
+    void listTileToShow(TileCoord coord, const QRect& changed, std::vector<TileMergeJob>& jobs);
     void post(const InputSample& sample);
     void postPressureZero();
     void dropEmptyNewTiles();
