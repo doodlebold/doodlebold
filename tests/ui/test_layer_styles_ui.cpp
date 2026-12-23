@@ -510,8 +510,8 @@ TEST_F(LayerStylesUiTest, EveryStyleHasItsPage) {
                                                        }),
                                                 {0, 0});
     doc()->notifyPixelsChanged(fox, QRect(QPoint(), size));
-    LayerStyles styles = stroked();
-    styles.stroke.paint.colour = 0xffffffff;
+    LayerStyles styles;
+    styles.stroke.on = true;
     styles.dropShadow.on = true;
     give(fox, styles);
     const LayerId greeting = doc()->addImageLayer(TiledImage(size), QStringLiteral("Greeting to everybody out there")).value();
@@ -545,7 +545,9 @@ TEST_F(LayerStylesUiTest, EveryStyleHasItsPage) {
     const QSize opened = dialog()->size();
     auto* list = control<QListWidget>(*dialog(), "stylesList");
     EXPECT_TRUE(list->viewport()->rect().contains(list->visualItemRect(list->item(Style::DropShadow)))) << "every row is in sight";
-    for (int style = LayerStylesDialog::StyleCount - 1; style >= 0; --style) {
+    for (int style = 0; style < LayerStylesDialog::StyleCount; ++style)  // the names turn all seven on, for the pictures
+        click(list->viewport(), list->visualItemRect(list->item(style)).center());
+    for (int style = 0; style < LayerStylesDialog::StyleCount; ++style) {
         click(list->viewport(), list->visualItemRect(list->item(style)).center());
         EXPECT_EQ(dialog()->size(), opened) << "it keeps its size";
         EXPECT_EQ(cutTexts(*dialog()), QStringList()) << style;
