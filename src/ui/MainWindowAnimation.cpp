@@ -75,6 +75,7 @@ void MainWindow::buildTimeline() {
     connect(m_animation, &AnimationController::documentCreated, this, [this](Document* doc) { addDocument(doc, false); });
     m_files->setAnimationOpener([this](const QString& path) { return m_animation->newFromFile(path); });
     connect(m_animation, &AnimationController::timelineShownChanged, this, &MainWindow::setTimelineShown);
+    connect(m_animation, &AnimationController::playingChanged, this, &MainWindow::greyLayersOnBlock);
     connect(panel, &TimelinePanel::selectionChanged, this, &MainWindow::updateFrameStatus);
     connect(panel, &TimelinePanel::selectionChanged, this, &MainWindow::updateCommandStates);  // one frame or several
     // While frames are chosen in the timeline the keys are theirs, so the current layer looks less chosen; Copy, Cut and Paste

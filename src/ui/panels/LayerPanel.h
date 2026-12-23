@@ -3,6 +3,7 @@
 #include "core/layers/LayerId.h"
 
 #include <QList>
+#include <QPoint>
 #include <QPointer>
 #include <QWidget>
 
@@ -19,6 +20,7 @@ class QMenu;
 class QModelIndex;
 class QSlider;
 class QSpinBox;
+class QStackedLayout;
 class QToolButton;
 
 namespace doodlebold {
@@ -52,6 +54,11 @@ public:
     // frame's, and the Frames menu changes the selected frames.
     void setFramesSelected(bool several);
     bool framesSelected() const { return m_framesSelected; }
+    // While the current frame is a composite's block (MainWindow::greyLayersOnBlock) the panel is greyed too, and "Composite selected"
+    // stands in place of the rows: its layers are copies, changed only inside the composite. No line above the settings: one that came
+    // and went with each step between drawings and blocks would make the panel jump. With several frames selected it looks as it does
+    // for those.
+    void setOnBlock(bool onBlock);
     // The layer list's right-click menu: these commands (Copy and Paste Layer Mask, the menu bar's own), acting on the row
     // clicked, which is made current first as a left click would. A text layer's menu lists `textCommands` (Rasterize) too, after a
     // separator.
@@ -78,6 +85,10 @@ private:
     void showDrag();
     void dropOutside(const std::vector<LayerId>& layers, const QPoint& pos);
 
+    bool greyed() const { return m_framesSelected || m_onBlock; }
+    void syncGreyed();
+    void noteRows();
+    void putRowsBack();
     void syncControls();
     void rebuildModes(const LayerNode& layer);
     void selectCurrent(bool reveal);
@@ -93,9 +104,12 @@ private:
     LayerItemDelegate* m_delegate = nullptr;
     bool m_currentDimmed = false;
     bool m_framesSelected = false;
+    bool m_onBlock = false;
     bool m_shiftHeld = false;  // eventFilter
     bool m_ctrlHeld = false;
     QLabel* m_framesNote = nullptr;  // "Multiple frames selected", shown with m_framesSelected
+    QStackedLayout* m_listArea = nullptr;  // m_view, or m_compositeNote in its place
+    QLabel* m_compositeNote = nullptr;
     QWidget* m_controls = nullptr;
     QToolButton* m_effectExpander = nullptr;
     QComboBox* m_modeCombo = nullptr;
@@ -117,6 +131,12 @@ private:
     QList<QAction*> m_rowCommands;  // setRowCommands
     QList<QAction*> m_textRowCommands;
     std::vector<LayerId> m_selected;
+    struct Rows {
+        std::vector<LayerId> chosen;
+        QPoint scroll;  // the scroll bars' values
+    };
+    Rows m_rowsLeft;  // noteRows
+    LayerId m_putBack = kNoLayer;  // putRowsBack: the current layer then, until the document next tells of one
 
     int m_modesKey = -1;
     int m_dragKey = 0;           // undo merge key of the running opacity slider drag; new for every drag

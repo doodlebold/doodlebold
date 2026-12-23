@@ -198,6 +198,9 @@ private:
     // frames selected, Layer is named Frames with the commands that make one layer greyed, Frames' and Effects' commands say
     // they change the selected frames, and Selection is disabled. Run at the end of updateCommandStates.
     void updateFrameMenus();
+    // The Layers panel greyed while the current frame is a composite's block. While it plays the panel stays as it was when Play was
+    // pressed, rather than flicker as blocks and drawings pass.
+    void greyLayersOnBlock();
     QMenu* topMenu(const QString& name) const;
     // Frames › Bulk Change …: one change to many layers of the selected frames.
     void showBulkChange();

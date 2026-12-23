@@ -493,8 +493,8 @@ void AnimationController::togglePlay() {
     if (a.beat < first || a.beat > last || (!a.loop && a.beat >= last))
         m_playStartBeat = first;  // outside the play range, or at its end without a loop: from its start
     m_beat = m_playStartBeat;
+    m_doc->setPlaying(true);  // before the playhead moves: the Layers panel stays as it was when Play was pressed
     (void)m_doc->goToBeat(m_playStartBeat);  // at once, not at the first tick
-    m_doc->setPlaying(true);
     m_beat = m_playStartBeat;
     m_playClock.start();
     m_playTimer.start(std::max(1, static_cast<int>(1000.0 / (a.fps * a.view.speed) / 2)));
