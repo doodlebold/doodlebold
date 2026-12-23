@@ -150,6 +150,8 @@ public:
     static constexpr qint64 kShapeLiveRepaintMs = 12;
     void setShapeLiveRepaintLimit(qint64 ms) { m_shapeLiveRepaintLimit = ms; }
     bool isPreviewingShape() const { return m_shapePreviewing; }
+    // The line shown while Shift is held, from where the last stroke ended to the pointer, in widget pixels: a tap or click paints it.
+    std::optional<QLineF> shiftLine() const;
     QPolygonF visibleDocumentArea() const;
     QPointF zoomAnchor() const;
     QPointF viewCentre() const;
@@ -279,6 +281,9 @@ private:
     void completeStroke();
     void startNextHeldStroke();
     void startFinishing(const BrushSettings& settings);
+    std::optional<QPointF> lastPoint() const;
+    bool holdsShiftLine(Qt::KeyboardModifiers mods) const;
+    void paintShiftLine(const QPointF& to);
     void showStrokePaint();
     void continueStroke(const InputSample& s);
     void endStroke();
@@ -404,6 +409,7 @@ private:
     Mode m_mode = Mode::Idle;
     HeldGesture m_heldGesture = HeldGesture::None;
     Qt::KeyboardModifiers m_heldKeys;
+    Qt::KeyboardModifiers m_keysDown;  // every modifier held, for the Shift line under the pen; m_heldKeys has the held keys' alone
     std::unique_ptr<CanvasTool> m_heldTool;
     std::function<std::vector<LayerId>()> m_selectedLayers;
     bool m_spaceHeld = false;  // the pan key (m_held.pan, Space at the start) is held
@@ -448,6 +454,8 @@ private:
         bool lifted = false;
     };
     std::deque<HeldStroke> m_heldStrokes;
+    bool startWhole(const HeldStroke& stroke);
+    std::optional<QPointF> m_lastPoint;  // where the last stroke ended, on the canvas; none before one, or once the picture moved under it
     BrushSettings m_finishingSettings;
     QElapsedTimer m_finishingFor;
     QElapsedTimer m_frameClock;

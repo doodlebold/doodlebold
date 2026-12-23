@@ -427,6 +427,7 @@ signals:
     void layersChanged();
     void backgroundChanged();              // the canvas background changed (set, undone or redone); imageChanged follows
     void canvasResized(const QSize& size); // the canvas size changed (Trim, Rotate Canvas, or their undo); imageChanged follows
+    void canvasTurned();  // the whole picture was flipped or rotated, or that was undone or redone; the size may be the same
     void resolutionChanged();              // Image Size, or its undo
     void selectionChanged(const QRect& area);  // the selection changed; `area` is what a display must redraw
     void layerPixelsChanged(LayerId id);

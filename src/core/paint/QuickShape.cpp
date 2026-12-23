@@ -29,9 +29,7 @@ constexpr double kRightAngleSlack = 20.0;  // degrees
 constexpr double kSameSides = 0.12;        // the difference that still makes a Square or a Circle
 constexpr double kUprightSlack = 8.0;      // degrees off upright that become upright
 constexpr int kMostCorners = 12;
-constexpr double kPolygonSampleSpacing = 4.0;
 constexpr double kOvalSampleSpacing = 2.0;
-constexpr int kMaximumSamples = 4000;
 
 using Points = std::vector<QPointF>;
 
@@ -460,7 +458,7 @@ std::vector<QPointF> shapeOutline(const QuickShape& shape) {
     if (shape.kind == QuickShapeKind::Circle || shape.kind == QuickShapeKind::Oval) {
         const double a = shape.width / 2.0, b = shape.height / 2.0;
         const double around = kPi * (3.0 * (a + b) - std::sqrt((3.0 * a + b) * (a + 3.0 * b)));
-        const int count = std::clamp(int(around / kOvalSampleSpacing), 16, kMaximumSamples);
+        const int count = std::clamp(int(around / kOvalSampleSpacing), 16, kMostLineSamples);
         const double from = maths::atan2(shape.start.y(), shape.start.x());
         for (int i = 0; i <= count; ++i) {
             const double t = from + (shape.reversed ? -1.0 : 1.0) * i * 2.0 * kPi / count;
@@ -485,7 +483,7 @@ std::vector<QPointF> shapeOutline(const QuickShape& shape) {
     double around = 0.0;
     for (std::size_t i = 0; i < corners.size(); ++i)
         around += length(corners[(i + 1) % corners.size()] - corners[i]);
-    const double spacing = std::max(kPolygonSampleSpacing, around / kMaximumSamples);
+    const double spacing = std::max(kStraightSampleSpacing, around / kMostLineSamples);
     for (std::size_t i = 0; i < corners.size(); ++i) {
         const QPointF a = corners[i], b = corners[(i + 1) % corners.size()];
         const int steps = std::max(1, int(length(b - a) / spacing));
