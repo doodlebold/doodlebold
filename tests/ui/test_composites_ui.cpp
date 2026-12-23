@@ -4,15 +4,18 @@
 
 #include "core/animation/Composites.h"
 #include "core/document/Document.h"
+#include "core/io/DoodleFormat.h"
 #include "core/options/AppOptions.h"
 #include "core/raster/TiledImage.h"
 #include "ui/BulkChangeDialog.h"
 #include "ui/CanvasView.h"
 #include "ui/DocumentTabs.h"
 #include "ui/DoodleboldStyle.h"
+#include "ui/FileController.h"
 #include "ui/MainWindow.h"
 #include "ui/PanelCard.h"
 #include "ui/Toast.h"
+#include "ui/ValueBar.h"
 #include "ui/animation/AnimationController.h"
 #include "ui/animation/CompositeInk.h"
 #include "ui/animation/CompositeList.h"
@@ -22,6 +25,8 @@
 #include "ui/animation/TimelinePanel.h"
 #include "ui/animation/TrackHeaders.h"
 #include "ui/animation/TrackLabels.h"
+#include "ui/panels/LayerPanel.h"
+#include "ui/panels/LayerTreeModel.h"
 
 #include <QAction>
 #include <QApplication>
@@ -34,6 +39,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -43,8 +49,10 @@
 #include <QSet>
 #include <QMdiSubWindow>
 #include <QTabletEvent>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
+#include <QTreeView>
 #include <QUndoStack>
 
 #include <gtest/gtest.h>
@@ -2560,6 +2568,425 @@ TEST_F(CompositesUiTest, ThePillFitsANarrowCanvas) {
     settle();
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("composites_pill_narrow")));
     EXPECT_TRUE(window->tabs()->currentCanvas()->geometry().contains(pill()->geometry()));
+}
+
+// ---- The Layers panel on a block ----
+
+namespace {
+
+// Frame 1 a drawing of two layers, frame 2 a block of "Walk", frame 3 a drawing; the playhead on frame 1.
+class LayersOnABlockTest : public CompositesUiTest {
+protected:
+    static constexpr int kBlock = 1, kLast = 2;  // frames, from 0
+
+    void SetUp() override {
+        CompositesUiTest::SetUp();
+        drawings();
+        ASSERT_FALSE(greyed());
+    }
+    void drawings() {
+        frames(kLast + 1);
+        const auto made = doc->makeComposite({{0, kBlock}}, QStringLiteral("Walk"));
+        ASSERT_TRUE(made);
+        walk = made.value();
+        goTo(0);
+        ASSERT_TRUE(doc->addLayer());
+        doc->undoStack()->clear();
+        settle();
+        ASSERT_TRUE(block(0, kBlock).isBlock());
+    }
+    void goTo(int frame) {
+        const auto went = doc->goToFrame(frame);
+        ASSERT_TRUE(went || went.error() == EditError::NoChange);
+        settle();
+    }
+    LayerPanel* layers() { return window->findChild<LayerPanel*>(); }
+    template <typename T> T* part(const char* name) { return layers()->findChild<T*>(QLatin1String(name)); }
+    QTreeView* tree() { return part<QTreeView>("layerTree"); }
+    ValueBar* opacity() { return part<ValueBar>("opacityBar"); }
+    QLabel* emptyText() { return part<QLabel>("compositeSelectedNote"); }
+    // What is drawn on the picture's ground, its first pixel's colour.
+    static QRect inkOf(const QImage& picture) {
+        QRect out;
+        for (int y = 0; y < picture.height(); ++y)
+            for (int x = 0; x < picture.width(); ++x)
+                if (std::abs(qGray(picture.pixel(x, y)) - qGray(picture.pixel(0, 0))) > 20)
+                    out |= QRect(x, y, 1, 1);
+        return out;
+    }
+    // The settings, the buttons and the list, which go together.
+    bool greyed() {
+        const bool grey = !tree()->isEnabled();
+        for (const char* name : {"opacityBar", "blendModeCombo", "lockCheck", "newLayerButton"})
+            EXPECT_EQ(part<QWidget>(name)->isEnabled(), !grey) << name;
+        return grey;
+    }
+    // Where a layer's row is, on its name.
+    QPoint onRow(int row) {
+        const QRect r = tree()->visualRect(tree()->model()->index(row, 0));
+        return {r.left() + test::px(120), r.center().y()};
+    }
+    QStringList layerNames() {
+        QStringList out;
+        for (int row = 0; row < tree()->model()->rowCount(); ++row)
+            out << tree()->model()->index(row, 0).data(Qt::DisplayRole).toString();
+        return out;
+    }
+    bool save(const char* name) { return test::saveScreenshot(window->grab(), QLatin1String(name)); }
+
+    int walk = 0;
+};
+
+}
+
+// The settings and buttons are greyed on a block and no layers are listed: "Composite selected" stands in the middle of the list's
+// place. On a drawing they are back. No line comes above them, so nothing in the panel moves.
+TEST_F(LayersOnABlockTest, LayersAreGreyOnABlock) {
+    const QColor accent = Theme::color(Theme::Token::Accent);
+    const QRect list = tree()->geometry(), buttons = part<QWidget>("newLayerButton")->geometry();
+    EXPECT_TRUE(emptyText()->isHidden());
+    EXPECT_TRUE(shows(layers()->grab(list).toImage(), accent));
+    EXPECT_TRUE(save("layers_on_a_drawing"));
+    const QPoint row = tree()->visualRect(tree()->model()->index(0, 0)).center();
+    goTo(kBlock);
+    EXPECT_TRUE(greyed());
+    EXPECT_TRUE(part<QLabel>("multipleFramesNote")->isHidden());
+    EXPECT_FALSE(tree()->isVisible());
+    ASSERT_TRUE(emptyText()->isVisible());
+    EXPECT_EQ(emptyText()->text(), QStringLiteral("Composite selected"));
+    EXPECT_EQ(emptyText()->geometry(), list);
+    EXPECT_EQ(part<QWidget>("newLayerButton")->geometry(), buttons);
+    const QSize least = tree()->minimumSizeHint().expandedTo(tree()->minimumSize());
+    const QSize text(emptyText()->minimumSizeHint().width(), emptyText()->heightForWidth(least.width()));
+    EXPECT_EQ(text.expandedTo(least), least) << "the panel can be made as small as before";
+    EXPECT_TRUE(save("layers_on_a_block"));
+
+    const QImage shown = layers()->grab(list).toImage();
+    EXPECT_FALSE(shows(shown, accent)) << "no row is highlighted";
+    const QRect ink = inkOf(shown);
+    const int slack = test::px(3);  // letters' side bearings, and the room under the line for descenders
+    EXPECT_NEAR(ink.center().x(), shown.rect().center().x(), slack);
+    EXPECT_NEAR(ink.center().y(), shown.rect().center().y(), slack);
+    EXPECT_LT(ink.height(), QFontMetrics(emptyText()->font()).height()) << "one line, and nothing else drawn";
+
+    click(layers()->childAt(list.topLeft() + row), row);
+    click(part<QWidget>("lockCheck"), QPoint(4, 4));
+    pressOn(part<QWidget>("newLayerButton"));
+    EXPECT_EQ(doc->undoStack()->count(), 0);
+    EXPECT_EQ(toasts(), QStringList()) << "nothing was even refused";
+    goTo(kLast);
+    EXPECT_FALSE(greyed());
+    EXPECT_TRUE(tree()->isVisible());
+    EXPECT_TRUE(emptyText()->isHidden());
+    EXPECT_EQ(tree()->geometry(), list);
+    EXPECT_TRUE(shows(layers()->grab(list).toImage(), accent));
+}
+
+// Back on the drawing left for a block, its rows are as they were: those chosen, the folders open and shut, and the list's place, though
+// the current layer is scrolled out of sight. Choosing a layer after that shows its row as ever.
+TEST_F(LayersOnABlockTest, RowsComeBackAsTheyWere) {
+    for (int i = 0; i < 20; ++i)
+        ASSERT_TRUE(doc->addLayer());
+    ASSERT_TRUE(doc->addFolder());
+    const LayerId open = doc->currentLayerId();
+    ASSERT_TRUE(doc->addFolder());
+    const LayerId shut = doc->currentLayerId();
+    settle();
+    const auto* model = layers()->findChild<LayerTreeModel*>();
+    const auto isOpen = [&](LayerId id) { return tree()->isExpanded(model->indexOf(id)); };
+    tree()->setExpanded(model->indexOf(open), true);
+    tree()->setExpanded(model->indexOf(shut), false);
+    const LayerId current = model->layerAt(model->index(3, 0)), other = model->layerAt(model->index(5, 0));
+    doc->setCurrentLayer(current);
+    layers()->selectLayers({current, other});
+    QScrollBar* bar = tree()->verticalScrollBar();
+    ASSERT_GT(bar->maximum(), 0);
+    bar->setValue(bar->maximum() - 1);
+    settle();
+    const int place = bar->value();
+    ASSERT_FALSE(tree()->visualRect(model->indexOf(current)).intersects(tree()->viewport()->rect()));
+
+    const auto check = [&](const char* how) {
+        SCOPED_TRACE(how);
+        ASSERT_TRUE(tree()->isVisible() && tree()->isEnabled());
+        EXPECT_EQ(layers()->selectedLayers(), std::vector<LayerId>({current, other}));
+        EXPECT_EQ(tree()->selectionModel()->selectedRows().size(), 2);
+        EXPECT_EQ(doc->currentLayerId(), current);
+        EXPECT_TRUE(isOpen(open));
+        EXPECT_FALSE(isOpen(shut));
+        EXPECT_EQ(bar->value(), place);
+    };
+    goTo(kBlock);
+    ASSERT_FALSE(tree()->isVisible());
+    goTo(0);
+    check("stepped there and back");
+    goTo(kBlock);
+    ASSERT_TRUE(doc->openComposite(walk));
+    settle();
+    ASSERT_TRUE(doc->closeComposite());
+    settle();
+    goTo(kLast);
+    goTo(kBlock);
+    goTo(0);
+    EXPECT_EQ(layers()->selectedLayers(), std::vector<LayerId>({current})) << "by way of another drawing, as from one drawing to another";
+
+    layers()->selectLayers({current, other});
+    bar->setValue(place);
+    goTo(kBlock);
+    goTo(0);
+    check("once more");
+    doc->setCurrentLayer(model->layerAt(model->index(2, 0)));
+    settle();
+    EXPECT_TRUE(tree()->visualRect(model->index(2, 0)).intersects(tree()->viewport()->rect()));
+}
+
+// Two canvases number their layers alike: the rows left on one aren't put back on the other's drawing.
+TEST_F(LayersOnABlockTest, EachCanvasHasItsOwnRows) {
+    window->newDocument();
+    settle();
+    doc = window->tabs()->currentDocument();
+    drawings();
+    const LayerId top = doc->currentLayerId(), under = doc->frameLayers().front();
+    ASSERT_NE(top, under);
+    goTo(kBlock);
+    window->tabs()->selectPreviousTab();
+    settle();
+    Document* first = window->tabs()->currentDocument();
+    ASSERT_NE(first, doc);
+    ASSERT_EQ(first->currentLayerId(), top);
+    layers()->selectLayers({top, under});
+    ASSERT_EQ(layers()->selectedLayers().size(), 2u);
+    ASSERT_TRUE(first->goToFrame(kBlock));
+    settle();
+    window->tabs()->selectNextTab();
+    settle();
+    ASSERT_EQ(window->tabs()->currentDocument(), doc);
+    goTo(0);
+    ASSERT_EQ(doc->currentLayerId(), top);
+    EXPECT_EQ(layers()->selectedLayers(), std::vector<LayerId>({top}));
+}
+
+// "Multiple frames selected" is for several selected frames alone, a block among them or not.
+TEST_F(LayersOnABlockTest, SeveralFramesKeepTheirNote) {
+    auto* note = part<QLabel>("multipleFramesNote");
+    const auto choose = [&](int first, int last) {
+        click(strip(), strip()->cellRect(0, first).center());
+        if (last != first)
+            click(strip(), strip()->cellRect(0, last).center(), Qt::ShiftModifier);
+        settle();
+    };
+    const auto rowsShown = [&] { return tree()->isVisible() && emptyText()->isHidden(); };
+    choose(kBlock, kBlock);
+    EXPECT_TRUE(greyed());
+    EXPECT_TRUE(note->isHidden());
+    EXPECT_FALSE(rowsShown());
+    choose(0, kBlock);
+    ASSERT_TRUE(doc->animation().track()->onBlock());
+    EXPECT_TRUE(greyed());
+    EXPECT_FALSE(note->isHidden());
+    EXPECT_TRUE(rowsShown()) << "as ever with several, though the playhead is on the block";
+    EXPECT_TRUE(save("layers_several_frames"));
+    choose(kBlock, kBlock);
+    EXPECT_TRUE(greyed()) << "still on the block";
+    EXPECT_TRUE(note->isHidden());
+    EXPECT_FALSE(rowsShown());
+    choose(kLast, kLast);
+    EXPECT_FALSE(greyed());
+    EXPECT_TRUE(note->isHidden());
+}
+
+// Every way onto a block and off it.
+TEST_F(LayersOnABlockTest, EveryWayOntoABlockGreys) {
+    goTo(kBlock);
+    ASSERT_TRUE(greyed());
+    ASSERT_TRUE(doc->openComposite(walk));
+    EXPECT_FALSE(greyed()) << "inside it";
+    ASSERT_TRUE(doc->closeComposite());
+    EXPECT_TRUE(greyed()) << "back on its block";
+
+    ASSERT_TRUE(doc->addTrack());
+    EXPECT_FALSE(greyed()) << "the new track has no block";
+    ASSERT_TRUE(doc->goToCell(0, kBlock));
+    EXPECT_TRUE(greyed()) << "the first track again";
+    ASSERT_TRUE(doc->goToBeat(0));
+    EXPECT_FALSE(greyed()) << "the playhead moved off";
+    ASSERT_TRUE(doc->goToBeat(kBlock));
+    EXPECT_TRUE(greyed()) << "and on";
+
+    window->newDocument();
+    settle();
+    Document* second = window->tabs()->currentDocument();
+    ASSERT_NE(second, doc);
+    EXPECT_FALSE(greyed()) << "another canvas";
+    window->tabs()->selectPreviousTab();
+    settle();
+    ASSERT_EQ(window->tabs()->currentDocument(), doc);
+    EXPECT_TRUE(greyed()) << "this one again";
+
+    ASSERT_TRUE(doc->breakApart(0, kBlock));
+    EXPECT_FALSE(greyed()) << "broken apart";
+    doc->undoStack()->undo();
+    EXPECT_TRUE(greyed()) << "undone";
+    ASSERT_TRUE(doc->deleteComposites({walk}));
+    EXPECT_FALSE(greyed()) << "the composite deleted";
+    doc->undoStack()->undo();
+    EXPECT_TRUE(greyed()) << "undone";
+
+    ASSERT_TRUE(doc->goToCell(0, kLast));
+    ASSERT_FALSE(greyed());
+    ASSERT_TRUE(doc->makeComposite({{0, kLast}}, QStringLiteral("Run")));
+    EXPECT_TRUE(greyed()) << "the frame made one";
+    doc->undoStack()->undo();
+    EXPECT_FALSE(greyed()) << "undone";
+    doc->undoStack()->redo();
+    EXPECT_TRUE(greyed()) << "redone";
+
+    ASSERT_TRUE(doc->goToCell(0, 0));
+    popup();
+    click(list()->viewport(), row(QStringLiteral("Walk")));
+    settle();
+    EXPECT_FALSE(greyed()) << "a composite picked in the list, the frame still a drawing";
+}
+
+// A file saved on a block opens on it.
+TEST_F(LayersOnABlockTest, AFileOnABlockOpensGrey) {
+    QTemporaryDir folder;
+    const QString path = folder.filePath(QStringLiteral("walk.doodle"));
+    goTo(kBlock);
+    ASSERT_TRUE(DoodleFormat::saveKeepingFrames(doc->content(), path));
+    goTo(0);
+    ASSERT_FALSE(greyed());
+    ASSERT_TRUE(window->files()->openFile(path));
+    settle();
+    const Document* opened = window->tabs()->currentDocument();
+    ASSERT_NE(opened, doc);
+    ASSERT_TRUE(opened->animation().track()->onBlock());
+    EXPECT_TRUE(greyed());
+    EXPECT_TRUE(emptyText()->isVisible());
+}
+
+// While it plays the panel stays as it was when Play was pressed, though Play itself may move the playhead first; on stop it is the
+// frame's it stopped on.
+TEST_F(LayersOnABlockTest, PlayingLeavesTheLayersBe) {
+    struct Way {
+        const char* how;
+        int from, playFirst;
+        bool grey;
+    };
+    for (const Way& way : {Way{"from a drawing", 0, 0, false}, Way{"from a block", kBlock, 0, true},
+                           Way{"from a drawing outside the play range, which starts at the block", 0, kBlock, false}}) {
+        SCOPED_TRACE(way.how);
+        (void)doc->setPlayRange(way.playFirst, kLast);
+        ASSERT_EQ(doc->animation().playFirst(), way.playFirst);
+        goTo(way.from);
+        ASSERT_EQ(greyed(), way.grey);
+        int changes = 0, frames = 0;
+        QSet<bool> onBlocks;
+        const auto watched = QObject::connect(doc, &Document::animationChanged, layers(), [&] {
+            ++frames;
+            onBlocks.insert(doc->animation().track()->onBlock());
+            changes += greyed() != way.grey;
+        });
+        window->animation()->togglePlay();
+        EXPECT_TRUE(waitFor([&] { return onBlocks.size() == 2 && frames > 4 && doc->animation().track()->onBlock() != way.grey; }));
+        EXPECT_EQ(greyed(), way.grey);
+        EXPECT_EQ(changes, 0) << "of " << frames;
+        QObject::disconnect(watched);
+        window->animation()->togglePlay();
+        EXPECT_EQ(greyed(), doc->animation().track()->onBlock());
+        EXPECT_NE(greyed(), way.grey);
+    }
+    (void)doc->setPlayRange(0, kBlock);
+    ASSERT_TRUE(doc->setPlayback(doc->animation().fps, false));
+    goTo(0);
+    window->animation()->togglePlay();
+    ASSERT_TRUE(waitFor([&] { return !window->animation()->isPlaying(); }));
+    EXPECT_TRUE(greyed()) << "it ended by itself, on the block";
+}
+
+// Greyed, the list or the opacity bar lets the keyboard go: it isn't passed on to a field, which would take the next keys.
+TEST_F(LayersOnABlockTest, GreyedLayersLetTheKeysGo) {
+    window->activateWindow();
+    settle();
+    for (const bool several : {false, true})
+        for (QWidget* w : {static_cast<QWidget*>(tree()), static_cast<QWidget*>(opacity())}) {
+            SCOPED_TRACE(std::string(several ? "several frames, " : "a block, ") + w->objectName().toStdString());
+            goTo(0);
+            layers()->setFramesSelected(false);
+            w->setFocus();
+            ASSERT_TRUE(w->hasFocus());
+            if (several)
+                layers()->setFramesSelected(true);
+            else
+                window->command(QStringLiteral("animation.nextFrame"))->trigger();
+            EXPECT_TRUE(greyed());
+            const QWidget* now = QApplication::focusWidget();
+            EXPECT_FALSE(now) << now->metaObject()->className() << " " << now->objectName().toStdString();
+        }
+}
+
+// A name or an opacity being typed when the panel greys is dropped: nothing is renamed or changed, on the frame left or the block, and
+// no refusal shows.
+TEST_F(LayersOnABlockTest, TypingEndsOnABlock) {
+    window->activateWindow();
+    settle();
+    const QStringList names = layerNames();
+    const auto type = [](QLineEdit* field, const QString& text) {
+        ASSERT_TRUE(field && field->hasFocus());
+        field->setText(text);
+    };
+    tree()->edit(tree()->currentIndex());
+    const QPointer<QLineEdit> field = tree()->viewport()->findChild<QLineEdit*>();
+    type(field, QStringLiteral("Typed"));
+    goTo(kBlock);
+    EXPECT_TRUE(greyed());
+    EXPECT_FALSE(field && field->isVisible());
+    EXPECT_EQ(doc->undoStack()->count(), 0);
+    EXPECT_EQ(toasts(), QStringList());
+    goTo(0);
+    EXPECT_EQ(layerNames(), names);
+
+    opacity()->editValue();
+    type(opacity()->findChild<QLineEdit*>(), QStringLiteral("40"));
+    goTo(kBlock);
+    EXPECT_FALSE(opacity()->isEditing());
+    EXPECT_EQ(opacity()->value(), 100);
+    EXPECT_EQ(doc->undoStack()->count(), 0);
+    EXPECT_EQ(toasts(), QStringList());
+    goTo(0);
+    EXPECT_EQ(opacity()->value(), 100);
+}
+
+// Layers held as the frame becomes a block are let go where they were; the opacity bar's drag ends with it, so what is set next is a
+// step of its own.
+TEST_F(LayersOnABlockTest, DragsEndOnABlock) {
+    const QStringList names = layerNames();
+    ASSERT_EQ(names.size(), 2);
+    QWidget* v = tree()->viewport();
+    const QPoint from = onRow(0), to = onRow(1) + QPoint(0, test::px(20));
+    mouse(v, QEvent::MouseButtonPress, from);
+    for (int i = 1; i <= 8; ++i) {
+        const QPointF at = from + (to - from) * i / 8;
+        QMouseEvent e(QEvent::MouseMove, at, v->mapToGlobal(at), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(v, &e);
+    }
+    ASSERT_EQ(v->cursor().shape(), Qt::BitmapCursor);
+    goTo(kBlock);
+    EXPECT_NE(v->cursor().shape(), Qt::BitmapCursor);
+    mouse(v, QEvent::MouseButtonRelease, to);
+    goTo(0);
+    EXPECT_EQ(layerNames(), names);
+    EXPECT_EQ(doc->undoStack()->count(), 0);
+
+    const QPoint middle = opacity()->rect().center();
+    mouse(opacity(), QEvent::MouseButtonPress, middle);
+    ASSERT_EQ(doc->undoStack()->count(), 1);
+    goTo(kBlock);
+    mouse(opacity(), QEvent::MouseButtonRelease, middle);
+    EXPECT_EQ(doc->undoStack()->count(), 1);
+    goTo(0);
+    opacity()->setValue(20);
+    EXPECT_EQ(doc->undoStack()->count(), 2);
 }
 
 TEST_F(CompositesUiTest, Screenshots) {

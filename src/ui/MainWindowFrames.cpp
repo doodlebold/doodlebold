@@ -202,6 +202,7 @@ void MainWindow::updateFrameMenus() {
     const bool several = selected > 1;
     if (m_layers)
         m_layers->setFramesSelected(several);
+    greyLayersOnBlock();
     // What is greyed, every time: updateCommandStates has just set every command's state.
     QMenu* layer = topMenu(QStringLiteral("Layer"));
     QMenu* selection = topMenu(QStringLiteral("Selection"));
@@ -255,6 +256,14 @@ void MainWindow::updateFrameMenus() {
     }
     if (QMenu* effects = topMenu(QStringLiteral("Effects")))
         forEachCommand(effects, [&](QAction* a) { several ? showNote(a, note) : showKeys(a); });
+}
+
+void MainWindow::greyLayersOnBlock() {
+    const Document* d = m_tabs->currentDocument();
+    if (!m_layers || (d && d->isPlaying()))
+        return;
+    const AnimationTrack* track = d ? d->animation().track() : nullptr;
+    m_layers->setOnBlock(track && track->onBlock());
 }
 
 // The Layer menu's entry it closed on, while that click's events are handled: it is the one that entry's command runs from.

@@ -35,6 +35,7 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStackedLayout>
 #include <QStyleOption>
 #include <QStyledItemDelegate>
 #include <QTabletEvent>
@@ -232,8 +233,8 @@ public:
     void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
         const bool folder = index.data(LayerTreeModel::IsFolderRole).toBool();
         const bool chosen = index.data(LayerTreeModel::IsCurrentRole).toBool() || (option.state & QStyle::State_Selected);
-        // The list greyed while several frames are selected (LayerPanel::setFramesSelected): no row chosen, its marks faded as a
-        // disabled icon is, its text disabled.
+        // The list greyed (LayerPanel::setFramesSelected, setOnBlock): no row chosen, its marks faded as a disabled icon is, its text
+        // disabled.
         const bool enabled = option.state & QStyle::State_Enabled;
         const bool highlighted = chosen && !m_dimmed && enabled;
         const bool visible = index.data(LayerTreeModel::VisibleRole).toBool();
@@ -604,7 +605,7 @@ protected:
         case QEvent::TabletPress:
         case QEvent::TabletMove:
         case QEvent::TabletRelease:
-            // Greyed (several frames selected), the pen moves nothing: its events reach here though the list is off.
+            // Greyed, the pen moves nothing: its events reach here though the list is off.
             if (isEnabled() && penMove(static_cast<QTabletEvent*>(event)))
                 return true;
             break;
@@ -1158,7 +1159,13 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     layout->addWidget(m_framesNote);
     layout->addWidget(m_controls);
     layout->addWidget(m_buttons);
-    layout->addWidget(m_view, 1);
+    m_listArea = new QStackedLayout;
+    layout->addLayout(m_listArea, 1);
+    m_compositeNote = components::mutedLabel(tr("Composite selected"), this);
+    m_compositeNote->setObjectName(QStringLiteral("compositeSelectedNote"));
+    m_compositeNote->setAlignment(Qt::AlignCenter);
+    m_listArea->addWidget(m_view);
+    m_listArea->addWidget(m_compositeNote);
 
     // Controls → document. Syncing from the document blocks these signals, so it never creates an undo step.
     connect(m_modeCombo, &QComboBox::currentIndexChanged, this, [this] {
@@ -1173,7 +1180,8 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     });
     connect(m_opacityBar, &ValueBar::dragFinished, this, [this] { m_dragging = false; });
     connect(m_opacityBar, &ValueBar::valueChanged, this, [this](double value) {
-        editCurrent([v = int(std::lround(value))](LayerProps& p) { p.opacity = v; }, m_dragging ? m_dragKey : 0);
+        if (!greyed())  // an opacity being typed as the panel greys is dropped: the bar gives it as its field loses the keyboard
+            editCurrent([v = int(std::lround(value))](LayerProps& p) { p.opacity = v; }, m_dragging ? m_dragKey : 0);
     });
     connect(m_preserveCheck, &QCheckBox::toggled, this, [this](bool on) { editCurrent([on](LayerProps& p) { p.preserveOpacity = on; }); });
     connect(m_clippingCheck, &QCheckBox::toggled, this, [this](bool on) { editCurrent([on](LayerProps& p) { p.clipping = on; }); });
@@ -1243,6 +1251,7 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     connect(m_view, &QWidget::customContextMenuRequested, this, &LayerPanel::showRowMenu);
     connect(m_view, &QTreeView::expanded, this, [this](const QModelIndex& i) { rememberExpanded(i, true); });
     connect(m_view, &QTreeView::collapsed, this, [this](const QModelIndex& i) { rememberExpanded(i, false); });
+    connect(m_model, &QAbstractItemModel::modelAboutToBeReset, this, &LayerPanel::noteRows);
     connect(m_model, &QAbstractItemModel::modelReset, this, &LayerPanel::onModelReset);
     connect(m_model, &LayerTreeModel::editRefused, this, &LayerPanel::editRefused);
 
@@ -1319,7 +1328,48 @@ void LayerPanel::setFramesSelected(bool several) {
         return;
     m_framesSelected = several;
     m_framesNote->setVisible(several);
+    syncGreyed();
+}
+
+void LayerPanel::setOnBlock(bool onBlock) {
+    if (onBlock == m_onBlock)
+        return;
+    m_onBlock = onBlock;
+    syncGreyed();
+    if (!onBlock)
+        putRowsBack();
+}
+
+// Before the list's rows are replaced: those of a drawing, as they are. A block's own aren't shown.
+void LayerPanel::noteRows() {
+    if (!m_onBlock)
+        m_rowsLeft = {m_selected, QPoint(m_view->horizontalScrollBar()->value(), m_view->verticalScrollBar()->value())};
+}
+
+// Off a block again, onto the drawing left for it: its rows as they were. The open folders are kept for every frame (m_expanded).
+void LayerPanel::putRowsBack() {
+    const LayerId current = m_doc ? m_doc->currentLayerId() : kNoLayer;
+    const std::vector<LayerId>& chosen = m_rowsLeft.chosen;
+    if (std::ranges::find(chosen, current) == chosen.end() ||
+        !std::ranges::all_of(chosen, [this](LayerId id) { return m_model->indexOf(id).isValid(); }))
+        return;  // another drawing
+    m_selected = chosen;
+    selectCurrent(false);
+    m_view->horizontalScrollBar()->setValue(m_rowsLeft.scroll.x());
+    m_view->verticalScrollBar()->setValue(m_rowsLeft.scroll.y());
+    m_putBack = current;
+}
+
+void LayerPanel::syncGreyed() {
+    if (greyed()) {
+        m_dragging = false;  // greyed, the opacity bar isn't told when it is let go
+        // Qt passes a greyed widget's keyboard on to the next one, which might be a field that takes the keys meant for the frames.
+        // The settings' is let go by itself, as what holds them is greyed with them.
+        if (m_view->hasFocus())
+            m_view->clearFocus();
+    }
     syncControls();
+    m_listArea->setCurrentWidget(m_onBlock && !m_framesSelected ? static_cast<QWidget*>(m_compositeNote) : m_view);
 }
 
 void LayerPanel::setDocument(Document* doc) {
@@ -1334,6 +1384,7 @@ void LayerPanel::setDocument(Document* doc) {
     m_selected.clear();
     m_dragging = false;
     m_model->setDocument(doc);
+    m_rowsLeft = {};  // the other canvas's
     if (doc) {
         connect(doc, &Document::layersChanged, this, &LayerPanel::onLayersChanged);
         connect(doc, &Document::currentLayerChanged, this, &LayerPanel::onCurrentLayerChanged);
@@ -1350,7 +1401,8 @@ void LayerPanel::onLayersChanged() {
 }
 
 void LayerPanel::onCurrentLayerChanged() {
-    selectCurrent(true);
+    // The drawing putRowsBack put back is told of as a new current layer next, which isn't to scroll the list to it.
+    selectCurrent(std::exchange(m_putBack, kNoLayer) != m_doc->currentLayerId());
     syncControls();
 }
 
@@ -1453,9 +1505,9 @@ void LayerPanel::selectLayers(const std::vector<LayerId>& ids) {
 void LayerPanel::syncControls() {
     const LayerNode* layer = m_doc ? m_doc->currentLayer() : nullptr;
     const bool several = m_selected.size() > 1;
-    m_controls->setEnabled(layer != nullptr && !several && !m_framesSelected);
-    m_buttons->setEnabled(layer != nullptr && !m_framesSelected);
-    m_view->setEnabled(m_doc != nullptr && !m_framesSelected);
+    m_controls->setEnabled(layer != nullptr && !several && !greyed());
+    m_buttons->setEnabled(layer != nullptr && !greyed());
+    m_view->setEnabled(m_doc != nullptr && !greyed());
 
     for (QToolButton* button : std::as_const(m_oneLayerButtons))
         button->setEnabled(!several);
