@@ -5,6 +5,7 @@
 #include "core/stroke/PaperGrain.h"
 #include "core/stroke/StrokeBuffer.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
@@ -115,13 +116,27 @@ struct TileMergeJob {
 inline constexpr float kPaperFullDensity = 8.0f;
 // Paint over the paper on the whole coat (StampTip::coatBuildsThroughPaper): the density a pixel takes stamps up to. Past
 // kPaperFullDensity the coat keeps building with the density summed, so one stroke goes on filling the paper as separate strokes do, and a
-// share s of the paper is full in 16 bits once this times s reaches ln(2 · 65535) = 11.8: shares from 0.092 up.
+// share s of the paper is full in 16 bits once this times s reaches ln(2 · 65535) = 11.8: shares from 0.092 up. With a blot map on too
+// each pixel has a stop of its own in its place (isFullThroughPaper).
 inline constexpr float kPaperSolidDensity = 128.0f;
 // With a blot map on too, the least share of a coat a texture lets through, so its pure black spots take a little paint with every pass, as
-// the reference's do. Fitted to its coverage there after 1, 4, 16 and 64 passes: 1.5, 6.1, 22.1 and 61.7 %, here 1.3, 5.2, 19.1 and 56.3
-// in separate strokes (one stroke stops at kPaperSolidDensity); 0.004 gives 34.2 and 79.8 after 16 and 64. With the texture alone they
-// stay bare, as the reference's.
+// the reference's do. Fitted to its coverage there after 1, 4, 16 and 64 passes: 1.5, 6.1, 22.1 and 61.7 %, here 1.3, 5.2, 19.1 and 56.3;
+// 0.004 gives 34.2 and 79.8 after 16 and 64. With the texture alone they stay bare, as the reference's.
 inline constexpr float kBlotLeastShare = 0.002f;
+// The share of a coat the paper lets through at a pixel, `share` the texture's own there and `least` StrokePaint::leastShare. The merge
+// thins the coat by it and a pixel stops taking stamps by it (isFullThroughPaper), so the two can't disagree.
+inline float shareThroughPaper(float share, float least) {
+    return std::max(share, least);
+}
+// How many full coats of kPaperFullDensity must have come through the paper at a pixel before more paint shows nothing more there. A
+// coat's 8 times this is 12, just past ln(2 · 65535) = 11.8, from where 1 - exp(-density) is 1 in 16 bits; 1.48 is the least that holds.
+inline constexpr float kPaperFullCoats = 1.5f;
+// With a blot map and a texture, whether a pixel is full: its density summed and its passes, the two the merge builds a coat by
+// (TileShares::builtThrough), have both brought kPaperFullCoats through its share of the paper. A dark grain goes on taking stamps long
+// after the light ones beside it are full, so one stroke fills the paper as separate strokes do.
+inline bool isFullThroughPaper(float density, float passes, float share) {
+    return density * share >= kPaperFullCoats * kPaperFullDensity && passes * share >= kPaperFullCoats;
+}
 // Erasing through the paper, a coat counts as full from this density.
 inline constexpr float kPaperFullDensityErasing = 6.0f;
 // Erasing through a full coat, the paper bites by this share of the density the stamps laid there, summed.

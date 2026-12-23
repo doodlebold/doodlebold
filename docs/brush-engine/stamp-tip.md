@@ -270,7 +270,9 @@ The lag, which straight lines can't show, is untuned.
 
 A stamp tool painting with the paper on its whole coat (`coatBuildsThroughPaper`, set by `RebuiltStroke`) keeps laying stamps on a
 pixel until kPaperSolidDensity, not kSolidDensity, so the merge can build its coat through the paper past one pass's full coat
-(`stroke-merge.md`, kPaperFullDensity). Without a texture, erasing, or with the paper cut into each dab, nothing changes.
+(`stroke-merge.md`, kPaperFullDensity). With a blot map on too, each pixel goes on until its own share of the paper is full
+(`blotPaper`, `StampLayer::isFullByItsShare`; `stroke-merge.md`, kPaperFullCoats). Without a texture, erasing, or with the paper cut into each
+dab, nothing changes.
 
 ### `passOf`
 

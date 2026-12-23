@@ -169,6 +169,9 @@ float solidDensityOf(const StampTip& tip) {
     return tip.coatBuildsThroughPaper ? kPaperSolidDensity : kSolidDensity;
 }
 
+// A density no pixel reaches, for addTo to count none solid.
+constexpr float kNeverSolid = std::numeric_limits<float>::infinity();
+
 bool isSolid(const DensityTile* tile, int index, float solidDensity) {
     return tile && tile->shape[index] >= 1.0f && tile->value[index] >= solidDensity;
 }
@@ -581,6 +584,7 @@ struct StampLayer::Job {
     DensityTile* tile = nullptr;
     std::unique_ptr<DensityTile> fresh;  // made here if the buffer had no tile yet
     bool changed = false;
+    const float* paperShares = nullptr;  // StampTip::blotPaper's for the tile, asked for at the first pixel that needs them
 
     bool isWhollySolid() const;
 };
@@ -2498,15 +2502,31 @@ float StampLayer::passOf(std::size_t i, int x, int y) const {
     return dx * dx + dy * dy <= stamp.radius * stamp.radius ? static_cast<float>(stamp.step) / (2.0f * stamp.radius) : 0.0f;
 }
 
+bool StampLayer::isFullByItsShare(Job& job, int index) const {
+    if (job.tile->passes.empty())
+        return false;
+    if (!job.paperShares)
+        job.paperShares = m_tip.blotPaper->keptSharesOf(job.coord);
+    return isFullThroughPaper(job.tile->value[index], job.tile->passes[static_cast<std::size_t>(index)],
+                              shareThroughPaper(job.paperShares[index], m_tip.blotLeastShare));
+}
+
 void StampLayer::layPixel(Job& job, std::size_t i, int x, int y, bool cutWhole) const {
     const QRect area = job.coord.pixelRect();
     const int index = (y - area.top()) * Tile::kSize + (x - area.left());
-    if (isSolid(job.tile, index, solidDensityOf(m_tip)))
+    // With blotPaper each pixel has its own stop. Even the paper's lightest grain, its share 1, needs kPaperFullCoats, so most pixels of
+    // a stroke that isn't gone over are asked no further.
+    const bool ownStop = m_tip.blotPaper != nullptr;
+    const float solidFrom = ownStop ? kPaperFullCoats * kPaperFullDensity : solidDensityOf(m_tip);
+    const auto takesNoMore = [&] { return isSolid(job.tile, index, solidFrom) && (!ownStop || isFullByItsShare(job, index)); };
+    if (takesNoMore())
         return;
     float density = 0.0f, shape = 0.0f, skirt = 0.0f;
     if (!markOf(i, x, y, density, shape, skirt, cutWhole))
         return;
-    addTo(job.tile, job.fresh, index, density, shape, skirt, solidDensityOf(m_tip), passOf(i, x, y));
+    addTo(job.tile, job.fresh, index, density, shape, skirt, ownStop ? kNeverSolid : solidFrom, passOf(i, x, y));
+    if (ownStop && takesNoMore())  // counted here, not by addTo's one density for them all
+        ++job.tile->solidPixels;
     job.changed = true;
 }
 

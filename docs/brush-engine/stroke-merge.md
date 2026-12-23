@@ -122,6 +122,22 @@ along one line, the band's mean in %, one stroke:
 
 **How it was chosen.** A share s of the paper is full in 16 bits once this times s reaches ln(2 · 65535) = 11.8, so from 128, shares
 from 0.092 up fill. A stroke's single pass lays about 7 at most, so a pixel stops taking stamps only after some 17 passes over it.
+With a blot map on too the darker grains go on filling past that, so each pixel has a stop of its own (kPaperFullCoats).
+
+### `kPaperFullCoats`, `isFullThroughPaper`, `shareThroughPaper` (`StrokeMerge.h`)
+
+**What they do.** With a blot map and a texture, a pixel stops taking stamps when its own paint is full: when the density summed and the
+passes over it, the two its coat is built by (`builtThrough`), have each brought this many full coats through its share of the paper. The
+lightest grains stop after 2 passes, a black spot after far more, so one stroke fills the paper as separate strokes do.
+`shareThroughPaper` is the share both the merge and the stop read, so they can't disagree.
+
+**How it was chosen.** Worked out, not tuned: 1.5 coats of kPaperFullDensity are a density of 12, just past the ln(2 · 65535) = 11.8 from
+where a coat is within half a 16-bit level of whole. The test `FullGrainsTakeNoMore` holds the merge to it.
+
+**What it replaced (2026-12-22).** All pixels stopped at kPaperSolidDensity, some 17 passes, and the dark grains stayed white however long a
+stroke went on: a painter's own scribble gone over four times in one stroke left its lightest pixel at 23 %, in four strokes at 45 %.
+Letting every pixel go on longer was 19 to 23 % slower on a place gone over 16 times. With a stop for each it is faster than before
+there, since the light grains stop sooner.
 
 ### `kPassesUncounted`
 
@@ -155,7 +171,7 @@ a 120 px Pencil with a Noise 02 blot map at 53, in %:
 | 0.004 | 2.6 | 10.0 | 34.2 | 79.8 |
 | 0.006 | 3.9 | 14.7 | 46.4 | 90.1 |
 
-- **In separate strokes.** One stroke is the same to 16 passes, then stops at kPaperSolidDensity: 36.1 % after 64 passes made of four strokes.
+- **In separate strokes.** One stroke gives the same since each pixel has a stop of its own (kPaperFullCoats).
 - **A larger value doesn't help the nearly black places.** On a wandering scribble at 26 % the 20 pixels lightest after one pass reach 78 %
   after 16 passes at 0.002, 80 % at 0.006 and 95 % in the reference. What lags is how much each pass adds there; not found yet.
 - **A single stroke hardly changes:** at 100 % up to 3 % of its pixels, by at most 5 levels; at 50 % under 1 %, by at most 7; at 26 % under

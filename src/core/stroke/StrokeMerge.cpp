@@ -225,7 +225,7 @@ public:
         const float selected = selectedShare(m_selection, index);
         if (!m_grained)
             return c * selected;
-        const float share = std::max(m_grain[static_cast<std::size_t>(index)], m_paint.leastShare);
+        const float share = shareThroughPaper(m_grain[static_cast<std::size_t>(index)], m_paint.leastShare);
         if (m_softEdge <= 0.0f) {
             float thin = thinnedHere(c, share, density, passes);
             // Scratch Prs. empties the paper's pits the more, the lighter the coat: those below a bar of its depth times the square root
