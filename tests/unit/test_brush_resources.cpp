@@ -88,6 +88,27 @@ TEST(BrushResources, ImportsAsGreyscale) {
     EXPECT_FALSE(lib.remove(ResourceKind::Texture, QStringLiteral("Not There")));
 }
 
+// A Pattern Overlay's picture keeps its colours and its transparency, also when the folder is read again; the brush lists don't have it.
+TEST(BrushResources, PatternsKeepTheirColours) {
+    QTemporaryDir dir;
+    const QString folder = dir.filePath(QStringLiteral("brushes")), file = dir.filePath(QStringLiteral("dots.png"));
+    QImage source(12, 9, QImage::Format_ARGB32);
+    source.fill(QColor(20, 120, 220));
+    source.setPixelColor(3, 4, QColor(250, 200, 40, 128));
+    ASSERT_TRUE(source.save(file));
+    BrushResourceLibrary lib(folder, BrushResourceLibrary::BuiltIns::Left);
+    ASSERT_TRUE(lib.importImage(ResourceKind::Pattern, file).ok());
+    const BrushResourceLibrary reopened(folder, BrushResourceLibrary::BuiltIns::Left);
+    for (const BrushResourceLibrary* l : {&std::as_const(lib), &reopened}) {
+        const BrushResource* r = l->lookup(ResourceKind::Pattern, QStringLiteral("dots"));
+        ASSERT_TRUE(r);
+        EXPECT_EQ(r->image, source.convertToFormat(QImage::Format_RGBA8888));
+        EXPECT_EQ(l->texture(QStringLiteral("dots")), nullptr);
+        EXPECT_FALSE(isForTools(r->kind));
+    }
+    EXPECT_TRUE(QFile::exists(folder + QStringLiteral("/patterns/dots.png")));
+}
+
 TEST(BrushResources, BigImportsScaledDown) {
     QTemporaryDir dir;
     BrushResourceLibrary lib(dir.filePath(QStringLiteral("brushes")), BrushResourceLibrary::BuiltIns::Left);
@@ -164,12 +185,16 @@ TEST(BrushResources, AFileCannotTakeTheNameOfANoneEntry) {
     EXPECT_NE(lib.form(QStringLiteral("Round (file)")), nullptr);
 }
 
-// A real set to paint with, each with its picture.
+// A real set to paint with, each with its picture. Patterns are only the painter's own: layer styles list the papers and textures too.
 TEST(BrushResources, BuiltInsCoverEveryKind) {
     QTemporaryDir dir;
     BrushResourceLibrary lib(dir.path());
     for (ResourceKind kind : kResourceKinds) {
         const auto list = lib.ofKind(kind);
+        if (kind == ResourceKind::Pattern) {
+            EXPECT_TRUE(list.empty());
+            continue;
+        }
         EXPECT_GE(list.size(), 3u) << resourceFolder(kind).toStdString();
         for (const BrushResource* r : list) {
             EXPECT_TRUE(r->builtIn) << r->name.toStdString();

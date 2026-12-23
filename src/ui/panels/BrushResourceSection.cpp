@@ -340,7 +340,8 @@ void BrushResourceSection::showSettings(const BrushSettings& s) {
     case ResourceKind::Bristle: m_strength->setValue(s.bristleSize); break;
     case ResourceKind::Shape: m_strength->setValue(s.shapeDensity); break;
     case ResourceKind::Texture:
-    case ResourceKind::PaperTexture: m_strength->setValue(s.textureStrength); break;
+    case ResourceKind::PaperTexture:
+    case ResourceKind::Pattern: m_strength->setValue(s.textureStrength); break;
     case ResourceKind::BlotMap: m_strength->setValue(s.formStrength); break;
     }
     m_scale->setValue(f ? s.formScale : s.textureScale);

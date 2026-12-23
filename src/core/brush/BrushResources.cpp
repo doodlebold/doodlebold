@@ -34,6 +34,7 @@ QString resourceFolder(ResourceKind kind) {
     case ResourceKind::Shape: return QStringLiteral("forms/shapes");
     case ResourceKind::Texture: return QStringLiteral("textures");
     case ResourceKind::PaperTexture: return QStringLiteral("papers");
+    case ResourceKind::Pattern: return QStringLiteral("patterns");
     }
     return {};
 }
@@ -60,6 +61,10 @@ QImage toGreyscale(const QImage& image) {
     p.drawImage(0, 0, image);
     p.end();
     return flat.convertToFormat(QImage::Format_Grayscale8);
+}
+
+QImage asKept(ResourceKind kind, const QImage& image) {
+    return kind == ResourceKind::Pattern ? image.convertToFormat(QImage::Format_RGBA8888) : toGreyscale(image);
 }
 
 std::optional<ShapeSettings> readShapeSettings(const QString& path) {
@@ -126,7 +131,7 @@ const std::vector<BrushResource>& builtInResources() {
                 const QImage image(info.filePath());
                 if (!image.isNull())
                     out.push_back(
-                        {info.completeBaseName(), kind, toGreyscale(image), info.filePath(), true, shapeSettingsBeside(info, kind)});
+                        {info.completeBaseName(), kind, asKept(kind, image), info.filePath(), true, shapeSettingsBeside(info, kind)});
             }
         }
         return out;
@@ -221,7 +226,7 @@ void BrushResourceLibrary::reload() {
             // A file may not take the name of a "none" entry: every tool that has no form would be using it.
             r->name = isReserved(info.completeBaseName()) ? info.completeBaseName() + QStringLiteral(" (file)") : info.completeBaseName();
             r->kind = kind;
-            r->image = toGreyscale(image);
+            r->image = asKept(kind, image);
             r->file = info.filePath();
             r->shapeSettings = shapeSettingsBeside(info, kind);
             m_user.push_back(std::move(r));
@@ -348,7 +353,7 @@ Result<QString, ResourceError> BrushResourceLibrary::importImage(ResourceKind ki
         if (!QDir().mkpath(kindFolder(kind)) || !QFile::copy(settingsFile, to))
             return Result<QString, ResourceError>::failure(ResourceError::WriteFailed);
     }
-    if (!add({{kind, name, toGreyscale(image)}}).ok())
+    if (!add({{kind, name, asKept(kind, image)}}).ok())
         return Result<QString, ResourceError>::failure(ResourceError::WriteFailed);
     // The picture replaced goes only now the new one is written, so a failed write keeps it. A PNG of the same name was written over.
     const QString written = QDir(kindFolder(kind)).filePath(name + QStringLiteral(".png"));
