@@ -72,7 +72,7 @@ ResourcesPage::ResourcesPage(BrushResourceLibrary* library, ToolBox* tools, QWid
     setAcceptDrops(true);
 
     QVBoxLayout* body = nullptr;
-    QFrame* card = components::sectionCard(tr("Brush Forms and Textures"), body);
+    QFrame* card = components::sectionCard(tr("Brush Forms, Textures and Patterns"), body);
 
     auto* showRow = new QHBoxLayout;
     showRow->addWidget(new QLabel(tr("Show:")));
