@@ -613,6 +613,9 @@ std::vector<StyleTilePtr> makeTiles(const LayerStyles& s, int level, const Cover
     const int side = kT >> level;
     const double block = 1 << level;
     std::vector<StyleTilePtr> out(coords.size());
+    // A pattern alone: nothing here is made of the paint's edges, so nothing was read round the tiles to find them in.
+    if (readsAt(s, level).isNull())
+        return out;
     const auto [least, most] = std::ranges::minmax(paint.v);
     // No paint near, or nothing but solid paint: no edge for a style to show at. A glow from the center is at its fullest there.
     const bool fromCenter = glowShows(s.innerGlow) && s.innerGlow.source == LayerStyles::GlowSource::Center;

@@ -388,7 +388,7 @@ private:
     qint64 m_shapeLiveRepaintLimit = kShapeLiveRepaintMs;
     bool m_quickShapes = true;
     HeldKeys m_held;
-    bool m_altPicks = true;  // m_held.pick picks a colour
+    bool m_altPicks = true;   // m_held.pick picks a colour
     bool m_ctrlMoves = true;  // m_held.move moves the selected layers
     bool m_selectionVisible = true;
     bool m_hidingSelection = false;  // the tool hid the document's selection (CanvasTool::hidesSelection) when last asked

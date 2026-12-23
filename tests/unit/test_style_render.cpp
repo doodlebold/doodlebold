@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cmath>
+#include <random>
 
 using namespace doodlebold;
 using styles::StyleCache;
@@ -163,6 +164,61 @@ TEST(StyleRender, TilesAloneOrTogether) {
         for (int x = 0; x < 5; ++x)
             Compositor::renderDisplayTiles(stack, {QPoint(x, y)}, CanvasBackground::fromPaper(kPaper), &alone);
     EXPECT_EQ(alone, whole);
+}
+
+// Any styles at all are made from the paint they say they read (readsAt) and no more: more of it round them changes nothing. Under the
+// address sanitizer, or with a style that reads past what it says, a read outside the paint given shows too. A pattern alone once did.
+TEST(StyleRender, StylesReadWhatTheySay) {
+    constexpr int kStyles = 400, kMore = 40;
+    std::mt19937 rng(7);
+    const auto below = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+    const auto upTo = [&](int most) { return below(3) ? below(most + 1) : below(2) * most; };  // its ends often
+    for (int i = 0; i < kStyles; ++i) {
+        LayerStyles s;
+        const int on = i < 128 ? i : below(128);  // every choice of the seven first
+        s.dropShadow = {(on & 1) != 0, {}, {false, below(361) - 180}, upTo(60), upTo(100), upTo(60)};
+        s.innerShadow = {(on & 2) != 0, {}, {false, below(361) - 180}, upTo(60), upTo(100), upTo(60)};
+        s.outerGlow = {(on & 4) != 0, {}, upTo(100), upTo(60), {}};
+        s.innerGlow = {(on & 8) != 0, {}, upTo(100), upTo(60), static_cast<LayerStyles::GlowSource>(below(2))};
+        s.stroke = {(on & 16) != 0, {}, upTo(40), static_cast<LayerStyles::StrokePosition>(below(3))};
+        s.bevel.on = (on & 32) != 0;
+        s.bevel.style = static_cast<LayerStyles::BevelStyle>(below(5));
+        s.bevel.technique = static_cast<LayerStyles::BevelTechnique>(below(3));
+        s.bevel.size = upTo(60);
+        s.bevel.soften = upTo(16);
+        s.bevel.light = {false, below(361) - 180};
+        s.pattern.on = (on & 64) != 0;
+        s.pattern.picture = everyStyle().pattern.picture;
+        s = s.clamped();
+        const int level = below(styles::kMostReducedLevel + 1), side = Tile::kSize >> level;
+        std::vector<TileCoord> coords{{below(4) - 2, below(4) - 2}};
+        if (below(2))
+            coords.push_back({coords[0].x + 1, coords[0].y + below(2)});
+        QRect want;
+        for (const TileCoord c : coords)
+            want |= QRect(c.x * side, c.y * side, side, side);
+        const QMargins reads = styles::readsAt(s, level);
+        styles::Coverage more(want.marginsAdded(reads).adjusted(-kMore, -kMore, kMore, kMore));
+        for (int blob = 0; blob < 6; ++blob) {
+            const QRect at(more.rect.left() + below(more.rect.width()), more.rect.top() + below(more.rect.height()), 1 + below(60),
+                           1 + below(60));
+            const auto solid = static_cast<std::uint16_t>(below(2) ? kChannelOne : below(kChannelOne + 1));
+            const QRect in = at & more.rect;
+            for (int y = in.top(); y <= in.bottom(); ++y)
+                std::fill_n(more.row(y) + (in.left() - more.rect.left()), in.width(), solid);
+        }
+        styles::Coverage just(want.marginsAdded(reads));
+        for (int y = just.rect.top(); y <= just.rect.bottom(); ++y)
+            std::copy_n(more.at(just.rect.left(), y), just.rect.width(), just.row(y));
+        const bool covers = below(4) != 0;
+        const auto a = styles::makeTiles(s, level, just, covers, coords), b = styles::makeTiles(s, level, more, covers, coords);
+        for (std::size_t c = 0; c < coords.size(); ++c) {
+            ASSERT_EQ(a[c] == nullptr, b[c] == nullptr) << "styles " << on << ", number " << i;
+            if (a[c]) {
+                ASSERT_TRUE(a[c]->planes == b[c]->planes) << "styles " << on << ", number " << i;
+            }
+        }
+    }
 }
 
 TEST(StyleRender, CacheNeverGoesStale) {

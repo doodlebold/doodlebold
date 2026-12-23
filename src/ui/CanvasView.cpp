@@ -598,8 +598,7 @@ int CanvasView::reducedLevel() const {
 }
 
 bool CanvasView::drawsMipmaps() const {
-    constexpr double kHalfSizeTooFineFrom =
-        0.25;  // at this zoom or further out, at least 2 of the half-size picture's pixels to a screen pixel
+    constexpr double kHalfSizeTooFineFrom = 0.25;  // from this zoom out, 2 or more of the half-size picture's pixels to a screen pixel
     return !m_fastZoomedOut || (m_doc->showsStyles() && reducedLevel() > 0 && m_doc->view().zoom <= kHalfSizeTooFineFrom);
 }
 
