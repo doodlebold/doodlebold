@@ -16,6 +16,7 @@
 #include "ui/CrashReportDialog.h"
 #include "ui/EffectDialog.h"
 #include "ui/JpegQualityDialog.h"
+#include "ui/LayerStylesDialog.h"
 #include "ui/MainWindow.h"
 #include "ui/MemoryNotice.h"
 #include "ui/NewCanvasDialog.h"
@@ -387,6 +388,13 @@ TEST(ScreenFit, EveryWindowAndDialog) {
         transform->setKind(BulkChangeKind::TransformLayers);
         transform->setTarget(BulkTarget::LayersInFoldersNamed, QStringLiteral("^Video"));
         checkDialog(report, QStringLiteral("Bulk Change, Transform Layers"), std::move(transform));
+        // As it opens, and on its tallest page.
+        checkDialog(report, QStringLiteral("Layer Styles"),
+                    std::make_unique<LayerStylesDialog>(QStringLiteral("Lines"), LayerStyles(), LayerStyles::kDefaultLight, nullptr));
+        LayerStyles bevelled;
+        bevelled.bevel.on = true;
+        checkDialog(report, QStringLiteral("Layer Styles, Bevel & Emboss"),
+                    std::make_unique<LayerStylesDialog>(QStringLiteral("Lines"), bevelled, LayerStyles::kDefaultLight, nullptr));
     }
 
     // Timelapse.

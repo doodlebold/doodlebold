@@ -196,6 +196,7 @@ QVariant LayerTreeModel::data(const QModelIndex& index, int role) const {
     case PreserveOpacityRole: return p.preserveOpacity;
     case ModeTextRole: return QStringLiteral("%1 %2%").arg(blendModeName(p.mode)).arg(p.opacity);
     case PaperRole: return !node->isFolder() && p.paper.isSet();
+    case StylesRole: return p.styles.shows();
     case IsCurrentRole: return p.id == m_doc->currentLayerId();
     case IsTextRole: return node->isText();
     case HasMaskRole: return node->mask.has_value();

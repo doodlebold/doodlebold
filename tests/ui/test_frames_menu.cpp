@@ -215,8 +215,9 @@ TEST_F(FramesMenuTest, LayerMenuBecomesFrames) {
     select(1, 4);
     EXPECT_EQ(top("Layer")->text(), QStringLiteral("Frames"));
     EXPECT_EQ(top("Layer")->objectName(), QStringLiteral("Layer"));
-    for (const char* id : {"layer.newNormal", "layer.newFolder", "layer.copy", "layer.delete", "layer.fill", "layer.rasterize",
-                           "layer.transferDown", "layer.transform"})
+    for (const char* id :
+         {"layer.newNormal", "layer.newFolder", "layer.copy", "layer.delete", "layer.fill", "layer.rasterize", "layer.transferDown",
+          "layer.transform", "layer.styles", "layer.copyStyles", "layer.pasteStyles", "layer.clearStyles"})
         EXPECT_FALSE(command(id)->isEnabled()) << id;
     for (const char* id :
          {"layer.erase", "layer.mergeVisible", "layer.flatten", "layer.flipH", "layer.flipV", "layer.rotateCCW", "layer.rotateCW",
@@ -711,11 +712,11 @@ namespace {
 // Every command off while several frames are selected (decided 2026-12-14 and 2026-12-15): the Frames menu's one-layer
 // commands, Selection's, Edit's two drawn on one frame, and the layer commands that are only keys.
 constexpr const char* kOffWithSeveralFrames[] = {
-    "layer.newNormal",  "layer.newFolder",    "layer.copy",          "layer.delete",         "layer.fill",
-    "layer.rasterize",  "layer.transferDown", "layer.transform",     "selection.all",        "selection.deselect",
-    "selection.invert", "selection.dilate",   "selection.erode",     "selection.dilate1",    "selection.erode1",
-    "selection.show",   "edit.copyBounds",    "edit.pasteKeep",      "layer.forward",        "layer.backward",
-    "layer.toFront",    "layer.toBack",       "layer.selectForward", "layer.selectBackward", "layer.selectMask"};
+    "layer.newNormal",    "layer.newFolder",   "layer.copy",       "layer.delete",       "layer.fill",          "layer.rasterize",
+    "layer.transferDown", "layer.transform",   "selection.all",    "selection.deselect", "selection.invert",    "selection.dilate",
+    "selection.erode",    "selection.dilate1", "selection.erode1", "selection.show",     "edit.copyBounds",     "edit.pasteKeep",
+    "layer.forward",      "layer.backward",    "layer.toFront",    "layer.toBack",       "layer.selectForward", "layer.selectBackward",
+    "layer.selectMask",   "layer.styles",      "layer.copyStyles", "layer.pasteStyles",  "layer.clearStyles"};
 
 // A key no command has by default, for the commands that have none, so each can be pressed.
 constexpr QKeyCombination kSpareKey{Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier, Qt::Key_F9};

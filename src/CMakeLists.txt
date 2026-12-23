@@ -200,6 +200,9 @@ add_library(doodlebold_ui STATIC
   ui/MainWindowAnimation.cpp
   ui/MainWindowFrames.cpp
   ui/BulkChangeDialog.cpp ui/BulkChangeDialog.h
+  ui/BlendModeList.cpp ui/BlendModeList.h
+  ui/LayerStylesDialog.cpp ui/LayerStylesDialog.h
+  ui/PatternList.cpp ui/PatternList.h
   ui/CharacterLimit.cpp ui/CharacterLimit.h
   ui/animation/AnimationController.cpp ui/animation/AnimationController.h
   ui/animation/AnimationDialogs.cpp ui/animation/AnimationDialogs.h

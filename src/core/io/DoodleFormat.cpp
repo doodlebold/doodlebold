@@ -371,7 +371,7 @@ template <typename Styles, typename Visit> void visitStyles(Styles& s, const Vis
         f.offset(style.offset);
         f.picture(style.picture);
     });
-    visit("bevel", QT_TRANSLATE_NOOP("DoodleFormat", "Bevel"), s.bevel, [&](auto& f, auto& style) {
+    visit("bevel", QT_TRANSLATE_NOOP("DoodleFormat", "Bevel & Emboss"), s.bevel, [&](auto& f, auto& style) {
         f.choice("style", style.style, {"outer", "inner", "emboss", "pillowEmboss", "strokeEmboss"});
         f.choice("technique", style.technique, {"smooth", "chiselHard", "chiselSoft"});
         f.integer("depth", style.depth, L::kLeastDepth, L::kMostDepth);

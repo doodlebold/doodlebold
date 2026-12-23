@@ -362,6 +362,7 @@ TEST(StylesInFiles, BadStyleIsLeftOutByName) {
                 EXPECT_TRUE(samePaint(c, back.value().content));
                 ASSERT_EQ(back.value().notes.size(), 1) << qPrintable(style) << "." << qPrintable(key);
                 EXPECT_TRUE(back.value().notes[0].contains(layer));
+                EXPECT_EQ(back.value().notes[0].contains(QStringLiteral("Bevel & Emboss")), style == QLatin1String("bevel"));
                 // Only that one is gone: the other six are as they were.
                 const LayerStyles& read = *back.value().content.state.layers.root().children[0].props.styles;
                 const LayerStyles whole = everyStyle();

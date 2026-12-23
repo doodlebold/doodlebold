@@ -83,6 +83,15 @@ protected:
         return w;
     }
 
+    // A menu's commands by id, "---" for a separator.
+    static QStringList listed(const QMenu& menu) {
+        QStringList ids;
+        for (const QAction* a : menu.actions())
+            ids << (a->isSeparator() ? QStringLiteral("---") : a->objectName());
+        return ids;
+    }
+    static constexpr int kCommonRows = 7;  // what every layer's right-click menu lists: four for its styles, a separator, two for its mask
+
     std::unique_ptr<MainWindow> window;
 };
 
@@ -679,7 +688,7 @@ TEST_F(SelectionMenuTest, PixelsCopiedAfterMaskPaste) {
     EXPECT_EQ(doc()->layers().layerCount(), layers + 1) << "another program's picture, copied last";
 }
 
-// The layer list's right-click menu holds the two mask entries, and makes the row clicked current first, as a left click does.
+// The layer list's right-click menu holds the four layer style entries and the two mask entries, and makes the row clicked current first, as a left click does.
 TEST_F(SelectionMenuTest, RowMenuChoosesRowFirst) {
     const LayerId first = doc()->currentLayerId();
     maskWithHole(*doc(), first);
@@ -695,7 +704,8 @@ TEST_F(SelectionMenuTest, RowMenuChoosesRowFirst) {
     auto* menu = find<QMenu>("layerRowMenu");
     ASSERT_TRUE(menu);
     EXPECT_TRUE(menu->isVisible());
-    EXPECT_EQ(menu->actions(), (QList<QAction*>{action("layer.copyMask"), action("layer.pasteMask")}));
+    EXPECT_EQ(listed(*menu), (QStringList{"layer.styles", "layer.copyStyles", "layer.pasteStyles", "layer.clearStyles", "---",
+                                          "layer.copyMask", "layer.pasteMask"}));
     EXPECT_TRUE(action("layer.copyMask")->isEnabled()) << "the row's layer has a mask";
     menu->close();
 }
@@ -717,24 +727,19 @@ TEST_F(SelectionMenuTest, TextRowMenuRasterizes) {
         QCoreApplication::sendEvent(view->viewport(), &click);
     };
     openOn(text);
-    const QList<QAction*> listed = menu->actions();
-    ASSERT_EQ(listed.size(), 4);
-    EXPECT_EQ(listed[0], action("layer.copyMask"));
-    EXPECT_EQ(listed[1], action("layer.pasteMask"));
-    EXPECT_TRUE(listed[2]->isSeparator());
-    EXPECT_EQ(listed[3], action("layer.rasterize"));
-    EXPECT_TRUE(listed[3]->isEnabled());
+    EXPECT_EQ(listed(*menu).mid(kCommonRows), (QStringList{"---", "layer.rasterize"}));
+    EXPECT_TRUE(action("layer.rasterize")->isEnabled());
     EXPECT_TRUE(test::saveScreenshot(window->grab(), QStringLiteral("layer_text_row_window")));
     EXPECT_TRUE(test::saveScreenshot(menu->grab(), QStringLiteral("layer_text_row_menu")));
     const int base = steps();
-    listed[3]->trigger();
+    menu->actions().constLast()->trigger();
     menu->close();
     EXPECT_FALSE(doc()->layer(text)->isText());
     EXPECT_EQ(steps(), base + 1);
 
     for (const LayerId id : {text, above}) {
         openOn(id);
-        EXPECT_EQ(menu->actions(), (QList<QAction*>{action("layer.copyMask"), action("layer.pasteMask")})) << "not a text layer";
+        EXPECT_EQ(listed(*menu).size(), kCommonRows) << "neither text nor styled";
         menu->close();
     }
     EXPECT_TRUE(action("layer.rasterize")->isVisible()) << "Layer still lists it";

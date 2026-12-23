@@ -241,11 +241,11 @@ QLineEdit[listening="true"] { border: @borderStrong solid @Accent; background: @
 /* The timelapse's preview: the picture on the inset ground. */
 QLabel#timelapsePreview { background: @AlternateBase; border-radius: @radiusMd; }
 
-QListWidget#optionsPages { background: @Surface; border: @border solid @Border; border-radius: @radiusLg; padding: @space2;
-    outline: 0; }
-QListWidget#optionsPages::item { padding: @space2 @space3; margin: @border 0; border-radius: @radiusSm; }
-QListWidget#optionsPages::item:hover { background: @Hover; }
-QListWidget#optionsPages::item:selected { background: @Selected; color: @SelectedText; }
+QListWidget#optionsPages, QListWidget#stylesList { background: @Surface; border: @border solid @Border; border-radius: @radiusLg;
+    padding: @space2; outline: 0; }
+QListWidget#optionsPages::item, QListWidget#stylesList::item { padding: @space2 @space3; margin: @border 0; border-radius: @radiusSm; }
+QListWidget#optionsPages::item:hover, QListWidget#stylesList::item:hover { background: @Hover; }
+QListWidget#optionsPages::item:selected, QListWidget#stylesList::item:selected { background: @Selected; color: @SelectedText; }
 QFrame#optionsSection { background: @Surface; border: @border solid @Border; border-radius: @radiusLg; }
 QScrollArea#optionsPageScroll, QScrollArea#optionsPageScroll > QWidget > QWidget { background: transparent; }
 QSplitter#optionsSplitter::handle { background: transparent; }
