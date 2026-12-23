@@ -270,6 +270,9 @@ double DabPainter::coatOf(const Stamp& stamp, double share) const {
     return std::min(density / double(kPaperFullDensity), 1.0);
 }
 
+// Each circle stays within the dab's area, which is all a frame lays back, so no pixel's passes change unshown: the outline sits at most 1.2 px
+// inside the nominal radius, and reachAreaOf reaches 1 px past it and out to whole pixels; a soft Shape's blur reaches further out than its
+// softInset goes in, and a blot map's reach is measured from the nominal radius.
 void DabPainter::countPasses(const Dab& dab) {
     for (std::size_t i = dab.first; i < dab.first + dab.count; ++i) {
         const Stamp& stamp = m_stamps[i];

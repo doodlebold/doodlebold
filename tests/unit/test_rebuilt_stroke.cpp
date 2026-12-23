@@ -2623,7 +2623,7 @@ TEST(RebuiltStroke, MixingWithinASelection) {
 TEST(Background, ScribbleMergeMatches) {
     for (const ToolType tool : kMixingTools)
         for (const QString& form : {BrushResourceLibrary::kSimpleCircle, kOwnNoise, QStringLiteral("Splatter")})
-            for (const int size : {144, 600})  // tenths of a px
+            for (const int size : {20, 50, 144, 600})  // tenths of a px
                 for (const int edge : {0, kEdgePresets - 1}) {
                     BrushSettings settings = texturedMixer(tool, form);
                     settings.size = size;
