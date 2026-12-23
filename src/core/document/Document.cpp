@@ -493,6 +493,7 @@ void Document::installState(DocumentState s) {
     const bool oldMaskTarget = m_state.maskTarget;
     const bool bgChanged = !(s.background == m_state.background);
     const bool newResolution = s.resolution != m_state.resolution;
+    const bool turned = s.canvasTurns != m_state.canvasTurns;
     const auto playhead = [](const Animation& a) { return std::tuple(a.currentFrame(), a.beat, a.currentTrack); };
     const auto oldPlayhead = playhead(m_state.animation);
     s.animation.view = m_state.animation.view;  // the timeline's view is not part of an undo step
@@ -526,6 +527,8 @@ void Document::installState(DocumentState s) {
     readAhead();
     if (newResolution)
         emit resolutionChanged();
+    if (turned)
+        emit canvasTurned();
     emit layersChanged();
     emit animationChanged();
     if (playhead(m_state.animation) != oldPlayhead)
@@ -720,6 +723,7 @@ EditResult<LayerId> Document::flattenImage() {
 
 EditResult<> Document::reverseCanvas(bool horizontal, const FrameProgress& progress) {
     return apply(horizontal ? tr("Flip Canvas Horizontal") : tr("Flip Canvas Vertical"), [&](DocumentState& s) {
+        ++s.canvasTurns;
         return animation_ops::onEveryFrame(s, [horizontal](DocumentState& t) { return layer_ops::reverseCanvas(t, horizontal); }, progress);
     });
 }
@@ -732,6 +736,7 @@ EditResult<> Document::trimCanvas(const FrameProgress& progress) {
 
 EditResult<> Document::rotateCanvas(bool clockwise, const FrameProgress& progress) {
     return apply(clockwise ? tr("Rotate Canvas 90deg. CW") : tr("Rotate Canvas 90deg. CCW"), [&](DocumentState& s) {
+        ++s.canvasTurns;
         return animation_ops::onEveryFrame(s, [clockwise](DocumentState& t) { return layer_ops::rotateCanvas(t, clockwise); }, progress);
     });
 }

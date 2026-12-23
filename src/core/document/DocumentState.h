@@ -26,6 +26,8 @@ struct DocumentState {
     bool maskTarget = false;
     // The frames, sound clips and video of an animation; none for an ordinary picture (AnimationOps.h).
     Animation animation;
+    // How often Flip Canvas and Rotate Canvas have turned the picture, so an undo or redo of one tells as well; not stored in files.
+    int canvasTurns = 0;
 };
 
 }

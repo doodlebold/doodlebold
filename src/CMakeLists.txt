@@ -279,6 +279,7 @@ add_library(doodlebold_ui STATIC
   ui/timelapse/TimelapseReplayView.cpp ui/timelapse/TimelapseReplayView.h
   ui/tools/CanvasTool.h
   ui/tools/CanvasCursor.cpp ui/tools/CanvasCursor.h
+  ui/tools/ShiftLine.cpp ui/tools/ShiftLine.h
   ui/tools/SelectionOverlay.cpp ui/tools/SelectionOverlay.h
   ui/tools/SelectionPenTool.cpp ui/tools/SelectionPenTool.h
   ui/tools/BucketTool.cpp ui/tools/BucketTool.h

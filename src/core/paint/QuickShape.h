@@ -10,6 +10,13 @@
 
 namespace doodlebold {
 
+// px between the pen samples of a straight line Doodlebold draws itself (a shape's sides, the Shift line). The Marker, Water Color and
+// the Brush lay their paint by the event, so with a sample at each end alone they wouldn't paint as they do under a hand; 4 px is a
+// hand's at about 800 px/s on a tablet that sends 200 events a second.
+inline constexpr double kStraightSampleSpacing = 4.0;
+// and the most samples such a line has; a longer one's lie further apart, so its end can be anywhere.
+inline constexpr int kMostLineSamples = 4000;
+
 enum class QuickShapeKind {
     Triangle,
     Square,

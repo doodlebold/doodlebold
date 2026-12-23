@@ -16,6 +16,7 @@
 #include "ui/Theme.h"
 #include "ui/tools/SelectionPenTool.h"
 #include "ui/tools/SelectionTools.h"
+#include "ui/tools/ShiftLine.h"
 #include "ui/tools/TextTool.h"
 #include "ui/tools/TransformTools.h"
 
@@ -240,6 +241,7 @@ void CanvasView::connectDocument(Document* doc) {
         m_timingHeartbeat.start();
     }
     connect(doc, &Document::canvasResized, this, &CanvasView::onCanvasResized);
+    connect(doc, &Document::canvasTurned, this, [this] { m_lastPoint.reset(); });
     connect(doc, &Document::selectionChanged, this, [this] {
         m_overlay.invalidate();
         m_tint.invalidate();
@@ -299,6 +301,7 @@ void CanvasView::onCanvasResized() {
     if (m_session && !m_committing)
         cancelTransform();
     m_stroke.cloneStamp().reset();  // the source point belonged to the old canvas
+    m_lastPoint.reset();
     if (m_glReady || m_program) {
         releaseGL();
         if (context()) {
@@ -941,15 +944,10 @@ void CanvasView::paintGL() {
     if (m_drawnGlyph != CanvasGlyph::None && pointerOver())
         paintCanvasCursor(painter, m_drawnGlyph, m_hoverWidgetPos);
 
-    if (pointerOver() && m_brushOutline && showsBrushOutline() && !m_spaceHeld && !holdsPick(m_modifiers) && !holdsMove(m_modifiers)) {
-        const double dia = m_tools->settings().clamped().sizePx() * v.zoom;
-        painter.setRenderHint(QPainter::Antialiasing);
-        const double r = std::max(1.5, dia / 2.0);
-        painter.setPen(QPen(QColor(0, 0, 0, 160), 1.0));
-        painter.drawEllipse(m_hoverWidgetPos, r + 0.5, r + 0.5);
-        painter.setPen(QPen(QColor(255, 255, 255, 200), 1.0));
-        painter.drawEllipse(m_hoverWidgetPos, r - 0.5, r - 0.5);
-    }
+    if (const std::optional<QLineF> line = shiftLine())
+        paintShiftLinePreview(painter, *line, brushRingRadius(m_tools->settings(), v.zoom));
+    if (pointerOver() && m_brushOutline && showsBrushOutline() && !m_spaceHeld && !holdsPick(m_modifiers) && !holdsMove(m_modifiers))
+        paintBrushRing(painter, m_hoverWidgetPos, brushRingRadius(m_tools->settings(), v.zoom));
     if (isCloneToolActive())
         paintCloneCrosshair(painter);
     if (m_strokeTiming && !m_timing.isEmpty())
@@ -1255,6 +1253,7 @@ void CanvasView::acceptShape() {
     if (!m_shapeTool)
         return;
     repaintShape();
+    m_lastPoint = shapeOutline(m_shapeTool->edit().shape()).back();
     m_stroke.finish();
     endShape();
 }
@@ -1265,6 +1264,7 @@ void CanvasView::cancelShape() {
     m_shapeRepaint.stop();
     m_shapeSettle.stop();
     m_shapePreviewing = false;
+    m_lastPoint = m_stroke.samples().back().pos;
     m_stroke.finishAsDrawn();
     endShape();
 }
@@ -1306,6 +1306,9 @@ void CanvasView::endStroke() {
 
 // The pen's up. Unless the stroke's still painting, it's over now.
 void CanvasView::startFinishing(const BrushSettings& settings) {
+    // The pen's last event, which the paint goes on to however far the stabilizer trails behind it (StrokeSmoother::finish).
+    if (m_stroke.isActive())
+        m_lastPoint = m_stroke.samples().back().pos;
     m_finishingSettings = settings;
     m_finishingFor.start();
     m_stroke.finishInBackground();
@@ -1313,6 +1316,48 @@ void CanvasView::startFinishing(const BrushSettings& settings) {
         s_viewsFinishing.push_back(this);
     else
         completeStroke();
+}
+
+// Where the last stroke ends, one still waiting to be painted (m_heldStrokes) included.
+std::optional<QPointF> CanvasView::lastPoint() const {
+    for (auto held = m_heldStrokes.rbegin(); held != m_heldStrokes.rend(); ++held)
+        if (held->lifted)
+            return held->samples.back().pos;
+    return m_lastPoint;
+}
+
+// Shift and nothing else, with a tool that paints strokes. Shift belongs to the tools of their own (activeTool), to an open shape
+// or transform, and to whatever the held keys give it.
+bool CanvasView::holdsShiftLine(Qt::KeyboardModifiers mods) const {
+    constexpr Qt::KeyboardModifiers kKeys = Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier;
+    if ((mods & kKeys) != Qt::ShiftModifier)
+        return false;
+    const bool shiftPicksOrMoves = (m_altPicks && m_held.pick == Qt::ShiftModifier) || (m_ctrlMoves && m_held.move == Qt::ShiftModifier);
+    return m_mode == Mode::Idle && !m_spaceHeld && !shiftPicksOrMoves && !m_tools->fixedTool() && !activeTool() && isCurrentView() &&
+           lastPoint().has_value();
+}
+
+std::optional<QLineF> CanvasView::shiftLine() const {
+    if (!holdsShiftLine(m_modifiers | m_keysDown) || !pointerOver())
+        return std::nullopt;
+    return QLineF(docToWidget().map(*lastPoint()), m_hoverWidgetPos);
+}
+
+// The whole stroke is there at the press, so the moves and the lift that follow it change nothing. Its samples are a mouse's: no
+// pressure to follow, nor to rise and fall at the ends.
+void CanvasView::paintShiftLine(const QPointF& to) {
+    if (m_strokeTiming)
+        m_timing.startStroke();
+    HeldStroke line{m_tools->paintColor(), m_tools->settings(), 0, shiftLineSamples(*lastPoint(), to), true};
+    if (m_stroke.isFinishing() || !m_heldStrokes.empty()) {
+        m_heldStrokes.push_back(std::move(line));
+    } else {
+        m_doc->showCurrentTrack();
+        if (!startWhole(line))
+            return;
+    }
+    notePaintedColour(true);
+    update();
 }
 
 void CanvasView::noteStrokeFrameCost() {
@@ -1346,18 +1391,25 @@ void CanvasView::startNextHeldStroke() {
         return;
     const HeldStroke held = std::move(m_heldStrokes.front());
     m_heldStrokes.pop_front();
-    if (const auto started = m_stroke.begin(held.samples.front(), held.color, held.settings, held.stabilizerLevel); !started) {
-        emit paintRefused(started.error());
+    if (!startWhole(held)) {
         if (!held.lifted)
             m_mode = Mode::Idle;
         startNextHeldStroke();
-        return;
     }
-    for (std::size_t i = 1; i < held.samples.size(); ++i)
-        m_stroke.add(held.samples[i]);
+}
+
+// Paints what `stroke` has, and finishes it if it's all there. False if the document refused it.
+bool CanvasView::startWhole(const HeldStroke& stroke) {
+    if (const auto started = m_stroke.begin(stroke.samples.front(), stroke.color, stroke.settings, stroke.stabilizerLevel); !started) {
+        emit paintRefused(started.error());
+        return false;
+    }
+    for (std::size_t i = 1; i < stroke.samples.size(); ++i)
+        m_stroke.add(stroke.samples[i]);
     askForFrameIfUnshown();
-    if (held.lifted)
-        startFinishing(held.settings);
+    if (stroke.lifted)
+        startFinishing(stroke.settings);
+    return true;
 }
 
 void CanvasView::settleStroke() {
@@ -1539,6 +1591,10 @@ void CanvasView::tabletEvent(QTabletEvent* e) {
             makeCurrentView();  // the rest of this pen-down only moves the pointer
             break;
         }
+        if (e->button() == Qt::LeftButton && holdsShiftLine(m_modifiers | m_keysDown)) {
+            paintShiftLine(s.pos);
+            break;
+        }
         if (m_mode == Mode::Idle && !beginGesture(e->button(), m_modifiers, e->position(), s) && e->button() == Qt::LeftButton &&
             !beginTool(s, m_modifiers, e->position())) {
             beginStroke(s);
@@ -1583,14 +1639,17 @@ void CanvasView::mousePressEvent(QMouseEvent* e) {
     const InputSample s = TabletInput::fromMouse(*e, widgetToDoc());
     m_stats->record(s, TabletInput::describe(e->pointingDevice()));
     input_log::write("press", s);
-    if (!beginGesture(e->button(), e->modifiers(), e->position(), s) && e->button() == Qt::LeftButton &&
-        !beginTool(s, e->modifiers(), e->position()))
+    if (e->button() == Qt::LeftButton && holdsShiftLine(e->modifiers()))
+        paintShiftLine(s.pos);
+    else if (!beginGesture(e->button(), e->modifiers(), e->position(), s) && e->button() == Qt::LeftButton &&
+             !beginTool(s, e->modifiers(), e->position()))
         beginStroke(s);
 }
 
 void CanvasView::mouseMoveEvent(QMouseEvent* e) {
     m_modifiers = e->modifiers();
     m_heldKeys = e->modifiers() & heldModifiers();
+    m_keysDown = e->modifiers();
     if (isRealMouse(e))
         setPenActive(false);
     takeKeyboardFocus();
@@ -1706,6 +1765,7 @@ void CanvasView::trackModifiers(Qt::KeyboardModifiers mods, int key, bool presse
         mods.setFlag(own, pressed);
     m_modifiers = mods;
     m_heldKeys = mods & heldModifiers();
+    m_keysDown = mods;
 }
 
 // The modifiers a pen event may not know are held: those the held keys use (Ctrl and Alt at the start).
@@ -1825,6 +1885,7 @@ void CanvasView::focusOutEvent(QFocusEvent* e) {
     // The Space release would go to the new focus widget: forget the held key so the next press starts clean.
     m_modifiers = Qt::NoModifier;
     m_heldKeys = Qt::NoModifier;
+    m_keysDown = Qt::NoModifier;
     for (const int key : {int(Qt::Key_Control), int(Qt::Key_Alt), int(Qt::Key_Shift), m_held.pan})
         endHeldGesture(key);
     m_spaceHeld = false;
