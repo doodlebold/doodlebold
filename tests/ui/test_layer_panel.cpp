@@ -2957,6 +2957,7 @@ TEST(LayerPanel, ClicksLandWhileScrolled) {
 
 // A Pass Through folder with styles is drawn as Normal, and its Blend Mode's tip says so while it has them.
 TEST(LayerPanel, StyledPassThroughSaysNormal) {
+    test::applyTheme();
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
@@ -2970,6 +2971,17 @@ TEST(LayerPanel, StyledPassThroughSaysNormal) {
     auto* modes = child<QComboBox>(panel, "blendModeCombo");
     ASSERT_TRUE(modes);
     EXPECT_TRUE(modes->toolTip().contains(QStringLiteral("Drawn as Normal while the folder has layer styles")));
+    panel.resize(test::px(205), test::px(355));
+    panel.show();
+    QCoreApplication::processEvents();  // the panel's activation would hide the tip
+    QToolTip::showText(modes->mapToGlobal(modes->rect().bottomLeft()), modes->toolTip(), modes);
+    QCoreApplication::processEvents();
+    bool shot = false;
+    for (QWidget* top : QApplication::topLevelWidgets())
+        if (top->isVisible() && top->objectName() == QLatin1String("qtooltip_label"))
+            shot = test::saveScreenshot(top->grab(), QStringLiteral("styles_pass_through_tip"));
+    EXPECT_TRUE(shot);
+    QToolTip::hideText();
     props.styles = {};
     Sample::must(s.doc.setLayerProps(s.folder, props));
     EXPECT_TRUE(modes->toolTip().isEmpty());

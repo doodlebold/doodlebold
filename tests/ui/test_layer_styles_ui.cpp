@@ -211,6 +211,11 @@ TEST(LayerStylesDialog, PatternFromComputer) {
     auto* rows = qobject_cast<QStandardItemModel*>(list.model());
     ASSERT_TRUE(rows);
     EXPECT_FALSE(rows->item(0)->isEnabled());
+    list.show();
+    list.showPopup();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(test::saveScreenshot(list.view()->window()->grab(), QStringLiteral("styles_pattern_in_canvas")));
+    list.hidePopup();
 
     int chosen = 0;
     QObject::connect(&list, &PatternList::chosen, [&] { ++chosen; });
