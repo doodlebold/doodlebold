@@ -252,8 +252,8 @@ void Document::captureStrokeFrame() {
         return;
     // Zoomed out, a stroke shows as the view's reduced blocks and reaches the layer only at its end: its frames are those
     // blocks enlarged (softer than the canvas; the step ending the stroke stores it exactly).
-    const TimelapseRecorder::TileImages over = m_projection.takeStrokeFrameTiles(m_state.layers);
-    m_recorder->record(TimelapseStep::Kind::Partial, m_projection.image(m_state.layers), over.empty() ? nullptr : &over);
+    const TimelapseRecorder::TileImages over = m_projection.takeStrokeFrameTiles(shownLayers());
+    m_recorder->record(TimelapseStep::Kind::Partial, m_projection.image(shownLayers()), over.empty() ? nullptr : &over);
 }
 
 void Document::dropStrokeFrames() {
@@ -264,7 +264,7 @@ void Document::dropStrokeFrames() {
 void Document::recordStep(TimelapseStep::Kind kind) {
     if (!m_recorder || m_recorder->isPaused())
         return;
-    if (m_recorder->record(kind, m_projection.image(m_state.layers)))
+    if (m_recorder->record(kind, m_projection.image(shownLayers())))
         emit recordingChanged();
 }
 
@@ -489,7 +489,7 @@ void Document::invalidate(const QRect& rect) {
 
 void Document::installState(DocumentState s) {
     const bool resized = s.layers.size() != m_state.layers.size();
-    const QRect area = resized ? QRect() : changedArea(m_state.layers, s.layers);
+    const QRect area = resized ? QRect() : changedArea(shownLayers(), s.layers);
     const QRect selectionArea = selectionChangedArea(m_state.selection, s.selection);
     const LayerId oldCurrent = m_state.current;
     const bool oldMaskTarget = m_state.maskTarget;
@@ -502,6 +502,7 @@ void Document::installState(DocumentState s) {
     // Nor are the composites' ids handed out: one undone is never another's, so a block copied before the undo can't play that one.
     s.animation.nextCompositeId = std::max(s.animation.nextCompositeId, m_state.animation.nextCompositeId);
     m_state = std::move(s);
+    m_stylesPreview.reset();
     if (!m_state.layers.find(m_state.current)) {
         const auto order = m_state.layers.displayOrder();
         m_state.current = order.empty() ? kNoLayer : order.front()->props.id;
@@ -848,21 +849,70 @@ EditResult<> Document::rasterizeLayer(LayerId id) {
     return apply(tr("Rasterize"), [id](DocumentState& s) { return layer_ops::rasterize(s, id); });
 }
 
+namespace {
+
+EditResult<> lightEveryFrame(DocumentState& s, int angle, const Document::FrameProgress& progress) {
+    s.globalLight = angle;
+    return animation_ops::onEveryFrame(
+        s,
+        [&](DocumentState& t) {
+            // A frame with nothing to change keeps its layers as they are; the canvas itself has changed all the same.
+            const bool relit = layer_ops::relight(t.layers.root().children, angle);
+            return relit || &t == &s ? EditResult<>{} : EditResult<>::failure(EditError::NoChange);
+        },
+        progress);
+}
+
+}
+
+EditResult<> Document::pasteLayerStyles(const std::vector<LayerId>& ids, const LayerStylesRef& styles) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
+    return apply(tr("Paste Layer Styles"), [&](DocumentState& s) { return layer_ops::setStyles(s, ids, styles); });
+}
+
+EditResult<> Document::clearLayerStyles(const std::vector<LayerId>& ids) {
+    (void)reachLayer(kNoLayer);  // the current track shown first (reachLayer)
+    return apply(tr("Clear Layer Styles"), [&](DocumentState& s) { return layer_ops::setStyles(s, ids, {}); });
+}
+
+void Document::previewLayerStyles(LayerId id, const LayerStylesRef& styles, int light) {
+    LayerStack next = m_state.layers;  // the tiles are shared
+    LayerNode* n = next.find(id);
+    if (!n)
+        return;
+    n->props.styles = styles;
+    layer_ops::relight(next.root().children, light);
+    const QRect area = changedArea(shownLayers(), next);
+    m_stylesPreview = std::move(next);
+    canvas_idle::changed();  // the Navigator and the thumbnails wait until the values rest
+    invalidate(area);
+}
+
+void Document::endStylesPreview() {
+    if (!m_stylesPreview)
+        return;
+    const LayerStack shown = *std::exchange(m_stylesPreview, std::nullopt);
+    invalidate(changedArea(shown, m_state.layers));
+}
+
+EditResult<> Document::applyLayerStyles(LayerId id, const LayerStylesRef& styles, int light, const FrameProgress& progress) {
+    id = reachLayer(id);  // the current track's own, shown (reachLayer)
+    light = LayerStyles::wholeTurns(light);
+    return apply(tr("Layer Styles"), [&](DocumentState& s) -> EditResult<> {
+        const bool turned = light != s.globalLight;
+        if (turned)
+            if (const EditResult<> lit = lightEveryFrame(s, light, progress); !lit)
+                return lit;
+        const EditResult<> styled = layer_ops::setStyles(s, {id}, styles);
+        return !styled && turned && styled.error() == EditError::NoChange ? EditResult<>{} : styled;
+    });
+}
+
 EditResult<> Document::setGlobalLight(int angle, const FrameProgress& progress) {
     angle = LayerStyles::wholeTurns(angle);
     if (angle == m_state.globalLight)
         return EditResult<>::failure(EditError::NoChange);
-    return apply(tr("Global Light"), [&](DocumentState& s) {
-        s.globalLight = angle;
-        return animation_ops::onEveryFrame(
-            s,
-            [&](DocumentState& t) {
-                // A frame with nothing to change keeps its layers as they are; the canvas itself has changed all the same.
-                const bool relit = layer_ops::relight(t.layers.root().children, angle);
-                return relit || &t == &s ? EditResult<>{} : EditResult<>::failure(EditError::NoChange);
-            },
-            progress);
-    });
+    return apply(tr("Global Light"), [&](DocumentState& s) { return lightEveryFrame(s, angle, progress); });
 }
 
 EditResult<> Document::clearLayers(const std::vector<LayerId>& ids) {
@@ -1389,9 +1439,17 @@ const QImage& Document::displayImage(const QRect& area) {
     return layersDisplayImage(area);
 }
 
+LayerStack Document::displayLayers() const {
+    if (!m_stylesPreview)
+        return animation_ops::displayStack(m_state, m_onions);
+    DocumentState shown = m_state;
+    shown.layers = *m_stylesPreview;
+    return animation_ops::displayStack(shown, m_onions);
+}
+
 const QImage& Document::layersDisplayImage(const QRect& area) {
     if (m_onions.empty() && !m_fadedTracks)
-        return m_projection.image(m_state.layers, area);
+        return m_projection.image(shownLayers(), area);
     return m_display.image(displayLayers(), area);
 }
 

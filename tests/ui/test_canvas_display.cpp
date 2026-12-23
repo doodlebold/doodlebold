@@ -199,3 +199,53 @@ TEST(CanvasDisplay, StylesStopAtHalfSize) {
     EXPECT_LE(largestDifference(reduced, mipmapped), kTolerance);
     EXPECT_EQ(largestDifference(view.shot(kZoom, 0, true, middle), reduced), 0) << "Fast";
 }
+
+// After showInViewFirst a frame draws only what is in view, and the rest once the view rests or is moved to it, always as if all of it
+// had been drawn. Without it a change goes up whole, as ever.
+TEST(CanvasDisplay, InViewFirstThenTheRest) {
+    constexpr int kSettleMs = 5000;
+    QImage picture(3000, 2000, QImage::Format_ARGB32_Premultiplied);
+    picture.fill(Qt::transparent);
+    {
+        QPainter p(&picture);
+        for (int x = 100; x < picture.width(); x += 400)
+            p.fillRect(QRect(x, 100, 200, 1700), QColor(200, 90, 40));
+    }
+    View view(picture, 0);
+    if (!view.canvas->isValid() || view.canvas->grabFramebuffer().isNull())
+        GTEST_SKIP() << "no OpenGL on this platform";
+    const LayerId layer = view.doc.currentLayerId();
+    LayerStyles styles;
+    styles.stroke.on = styles.dropShadow.on = true;
+    const auto settle = [&] {
+        QElapsedTimer waited;
+        waited.start();
+        while (view.canvas->isBehindForTesting() && waited.elapsed() < kSettleMs)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        return !view.canvas->isBehindForTesting();
+    };
+    const QPointF left(300, 500), right(2700, 1500);
+    for (const double zoom : {1.0, 0.4}) {
+        SCOPED_TRACE(zoom);
+        view.shot(zoom, 0, false, left);
+        EXPECT_TRUE(settle());
+
+        ++styles.stroke.size;
+        view.canvas->showInViewFirst();
+        view.doc.previewLayerStyles(layer, styles, styles.dropShadow.light.angle);
+        const QImage seen = view.shot(zoom, 0, false, left);
+        EXPECT_TRUE(view.canvas->isBehindForTesting()) << "the part out of view waits";
+        const QImage moved = view.shot(zoom, 0, false, right);
+        EXPECT_TRUE(settle());
+        const QImage rested = view.shot(zoom, 0, false, right);
+
+        // The same values again, all drawn at once.
+        view.doc.endStylesPreview();
+        view.shot(zoom, 0, false, left);
+        EXPECT_TRUE(settle());
+        view.doc.previewLayerStyles(layer, styles, styles.dropShadow.light.angle);
+        EXPECT_EQ(largestDifference(view.shot(zoom, 0, false, left), seen), 0);
+        EXPECT_EQ(largestDifference(view.shot(zoom, 0, false, right), moved), 0);
+        EXPECT_EQ(largestDifference(moved, rested), 0);
+    }
+}

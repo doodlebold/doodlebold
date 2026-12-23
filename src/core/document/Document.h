@@ -101,7 +101,7 @@ public:
     bool maskTarget() const { return m_state.maskTarget; }
     void setMaskTarget(bool mask);
 
-    const QImage& projection() { return m_projection.image(m_state.layers); }
+    const QImage& projection() { return m_projection.image(shownLayers()); }
     // What the canvas shows: the projection, or with an animation's onion skins under the current frame's own layers, a second
     // composite with them in; or a scrub's previews (scrubTo). Only for showing: picking a colour or anything a tool reads uses projection().
     // A valid `area` brings only its tiles up to date (Projection::image).
@@ -109,12 +109,12 @@ public:
     // The tree the canvas shows, and its composite, without a scrub's previews: the layers, with the onion skins and the faded
     // tracks while there are any (animation_ops::displayStack). A Transform or Move session composites its own copy of the tree,
     // so its preview keeps them (TransformSession). underlayKey() changes whenever the onion skins or a track's opacity do.
-    LayerStack displayLayers() const { return animation_ops::displayStack(m_state, m_onions); }
+    LayerStack displayLayers() const;
     const QImage& layersDisplayImage(const QRect& area = QRect());
     quint64 underlayKey() const { return m_underlayKey; }
     // The display for a view zoomed out by 2^level, when nothing underlays the layers (Projection::reducedImage).
     const QImage& reducedDisplayImage(int level, const QRect& area = QRect()) {
-        return m_projection.reducedImage(m_state.layers, level, area);
+        return m_projection.reducedImage(shownLayers(), level, area);
     }
     // A running stroke's picture of its layer at a zoomed-out view's scale (Projection::setStrokeBlocks), shown over `area`
     // while the layer waits for the stroke's end; cleared when it ends.
@@ -353,11 +353,20 @@ public:
     EditResult<LayerId> addTextLayer(const TextContent& content);
     EditResult<> setText(LayerId id, const TextContent& content, int mergeKey = 0);
     EditResult<> rasterizeLayer(LayerId id);
+    // Paste Layer Styles and Clear Layer Styles, on all of these layers in one undo step (layer_ops::setStyles).
+    EditResult<> pasteLayerStyles(const std::vector<LayerId>& ids, const LayerStylesRef& styles);
+    EditResult<> clearLayerStyles(const std::vector<LayerId>& ids);
+    // The Layer Styles dialog's preview: the canvas shows `styles` on the layer, and every style using Global Light lit from `light`,
+    // until endStylesPreview() or an edit. Only shown: the layers, a recovery copy, the undo steps and a timelapse keep what was there.
+    void previewLayerStyles(LayerId id, const LayerStylesRef& styles, int light);
+    void endStylesPreview();
+    // OK in that dialog: the layer's styles and the canvas's Global Light, in every frame, as one undo step.
+    EditResult<> applyLayerStyles(LayerId id, const LayerStylesRef& styles, int light, const FrameProgress& progress = {});
     // Where the light comes from for every style using Global Light, in every frame (degrees, LayerStyles::kMostAngle).
     EditResult<> setGlobalLight(int angle, const FrameProgress& progress = {});
     int globalLight() const { return m_state.globalLight; }
-    // Whether a layer of the canvas shows a style.
-    bool showsStyles() const { return styles::anyShown(m_state.layers.root().children); }
+    // Whether a layer shows a style on the canvas, a previewed one too.
+    bool showsStyles() const { return styles::anyShown(shownLayers().root().children); }
     EditResult<> addLayerMask(LayerId id);
     EditResult<> applyLayerMask(LayerId id);
     EditResult<> deleteLayerMask(LayerId id);
@@ -467,6 +476,7 @@ private:
     bool inMemoryAt(int beat) const;
     QImage previewPicture(int beat) const;
     void invalidate(const QRect& rect);
+    const LayerStack& shownLayers() const { return m_stylesPreview ? *m_stylesPreview : m_state.layers; }
     void pushUndo(QUndoCommand* command);
     void keepUndoWithinMemory();
     // The undo stack's index after one undo or redo (undo, redo).
@@ -487,7 +497,8 @@ private:
     static int s_documentCounter;
     const int m_serial = ++s_documentCounter;  // which canvas this is, for what is copied from it (copyFrames)
     DocumentState m_state;
-    Projection m_projection;
+    std::optional<LayerStack> m_stylesPreview;  // the layers as shown while the Layer Styles dialog previews (previewLayerStyles)
+    Projection m_projection;  // of shownLayers()
     Projection m_display;                 // with the onion skins and the faded tracks, while there are any
     std::vector<LayerNode> m_onions;
     bool m_fadedTracks = false;           // a shown drawn track below full opacity

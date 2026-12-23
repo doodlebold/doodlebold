@@ -153,6 +153,9 @@ public:
     // The line shown while Shift is held, from where the last stroke ended to the pointer, in widget pixels: a tap or click paints it.
     std::optional<QLineF> shiftLine() const;
     QPolygonF visibleDocumentArea() const;
+    // Said before a change that is slow to draw and followed by more, as the Layer Styles dialog's values are while a slider is dragged:
+    // until the canvas has caught up, a frame brings only the part in view up to date, and catchUpView the rest once the view rests.
+    void showInViewFirst() { m_inViewFirst = true; }
     QPointF zoomAnchor() const;
     QPointF viewCentre() const;
 
@@ -161,7 +164,7 @@ public:
     // texture would.
     struct TexturePart {
         GLuint id = 0;
-        QRect held;   // the canvas pixels the texture holds
+        QRect held;  // the canvas pixels the texture holds
         QRect shown;  // those it draws
         MipmapChain mipmaps;  // null for a texture without mipmaps
         QRegion mipmapsBehind;  // the texture's own pixels uploaded since its mipmaps were last brought up to date over them
@@ -316,8 +319,12 @@ private:
     // While nothing else goes on, the textures not shown, the full one and every reduced level, catch up a band at a time, so a zoom
     // only switches between pictures already there.
     void catchUpView();
+    // What a frame brings up to date of the picture at `level`: all of it, or with showInViewFirst the tiles in view.
+    QRect frameArea(int level) const;
+    bool behindAt(int level) const;  // changes still to be drawn into the texture of that level
     std::optional<int> levelBehind() const;  // the one nearest the shown level that has catching up to do; 0 is the full texture
 public:
+    bool isBehindForTesting() const { return levelBehind().has_value(); }
     // For the view bench: turns the reduced texture off, to compare with it, or on again.
     static void setReducedViewForTesting(bool on);
 
@@ -442,6 +449,7 @@ private:
     };
     // By level: each one shown so far, kept and brought up to date when it's shown again, so a zoom only switches between them.
     std::map<int, ReducedTexture> m_reducedTextures;
+    bool m_inViewFirst = false;  // showInViewFirst
     QTimer m_viewCatchUp;
     void reducedChanged(const QRegion& area);
     std::vector<TexturePart> m_tintTexture;

@@ -768,6 +768,19 @@ EditResult<> setProps(DocumentState& s, LayerId id, const LayerProps& props) {
     return {};
 }
 
+EditResult<> setStyles(DocumentState& s, const std::vector<LayerId>& ids, const LayerStylesRef& styles) {
+    const LayerStylesRef kept = keptStyles(s, styles);
+    bool changed = false;
+    for (const LayerId id : ids) {
+        LayerNode* n = s.layers.find(id);
+        if (!n)
+            return Failure::failure(EditError::NoSuchLayer);
+        changed = changed || !(n->props.styles == kept);
+        n->props.styles = kept;
+    }
+    return changed ? EditResult<>{} : Failure::failure(EditError::NoChange);
+}
+
 EditResult<> clear(DocumentState& s, LayerId id) {
     const auto target = editableRaster(s, id);
     if (!target)

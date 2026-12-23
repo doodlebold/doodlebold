@@ -79,6 +79,9 @@ EditResult<> toFront(DocumentState& s, LayerId id);
 EditResult<> toBack(DocumentState& s, LayerId id);
 // Replaces the editable properties (id and kind are kept; opacity is clamped to 0..100; Pass Through is folders
 EditResult<> setProps(DocumentState& s, LayerId id, const LayerProps& props);
+// Paste and Clear Layer Styles: these layers' styles become `styles` (none: cleared). Styles change no paint, so a locked layer takes them
+// too. NoChange when every one had them already.
+EditResult<> setStyles(DocumentState& s, const std::vector<LayerId>& ids, const LayerStylesRef& styles);
 // Every style using Global Light, in these layers and the folders among them, lit from `angle`. Returns whether any changed.
 bool relight(std::vector<LayerNode>& layers, int angle);
 // The Pattern Overlays of these layers, and of all inside the folders among them, moved with their paint.

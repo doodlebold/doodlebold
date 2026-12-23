@@ -307,3 +307,95 @@ TEST(StylesOnCanvas, ExportsAndPreviewsShowThem) {
     const QImage cell = doc.cellThumbnail(0, 0, 96);
     EXPECT_GT(qBlue(cell.pixel(onStroke * cell.width() / kCanvas.width())), qRed(cell.pixel(onStroke * cell.width() / kCanvas.width())));
 }
+
+// The Layer Styles dialog's preview is only shown: the layers, their undo steps and what a tool reads of them stay, and ending it, or
+// an edit, puts the canvas back.
+TEST(StylesOnCanvas, PreviewKeepsNothing) {
+    Document doc{kCanvas, QColor(210, 205, 190)};
+    const LayerId id = addPainted(doc, kPaint, QColor(180, 60, 60), {});
+    const int steps = doc.undoStack()->count();
+    const QImage before = doc.projection().copy();
+    LayerStyles s = everyStyle();
+    s.setGlobalLight(45);
+    doc.previewLayerStyles(id, s, 45);
+    const QImage shown = doc.projection().copy();
+    EXPECT_NE(shown, before);
+    EXPECT_TRUE(doc.showsStyles());
+    EXPECT_FALSE(doc.layer(id)->props.styles) << "the layer itself has none";
+    EXPECT_FALSE(doc.state().layers.find(id)->props.styles);
+    EXPECT_EQ(doc.globalLight(), LayerStyles::kDefaultLight);
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+    doc.endStylesPreview();
+    EXPECT_EQ(doc.projection(), before);
+    EXPECT_FALSE(doc.showsStyles());
+
+    doc.previewLayerStyles(id, s, 45);
+    (void)doc.projection();
+    ASSERT_TRUE(doc.applyLayerStyles(id, s, 45).ok());
+    EXPECT_EQ(doc.projection(), shown) << "kept, it looks as it did in the preview";
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(doc.globalLight(), 45);
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_EQ(doc.projection(), before);
+    EXPECT_EQ(doc.globalLight(), LayerStyles::kDefaultLight);
+    EXPECT_FALSE(doc.layer(id)->props.styles);
+}
+
+// OK with nothing changed, or only settings of styles that are off at their start values, is no undo step.
+TEST(StylesOnCanvas, UntouchedStylesAreNoStep) {
+    Document doc{kCanvas, Qt::white};
+    const LayerId id = addPainted(doc, kPaint, Qt::red, {});
+    const int steps = doc.undoStack()->count();
+    EXPECT_EQ(doc.applyLayerStyles(id, LayerStyles(), doc.globalLight()).error(), EditError::NoChange);
+    EXPECT_FALSE(doc.layer(id)->props.styles);
+    ASSERT_TRUE(doc.applyLayerStyles(id, everyStyle(), doc.globalLight()).ok());
+    EXPECT_EQ(doc.applyLayerStyles(id, everyStyle(), doc.globalLight()).error(), EditError::NoChange);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+}
+
+// Turning the canvas's light in the dialog lights the layers of every other frame too, in the same undo step.
+TEST(StylesOnCanvas, OkRelightsEveryFrame) {
+    Document doc{QSize(128, 128), Qt::white};
+    LayerProps props = doc.currentLayer()->props;
+    props.styles = everyStyle();
+    ASSERT_TRUE(doc.setLayerProps(props.id, props).ok());
+    ASSERT_TRUE(doc.addFrames(1).ok());
+    const auto lightOf = [&doc](int beat) {
+        const auto stack = doc.frameStack(beat);
+        for (const LayerNode& n : stack.root().children)
+            if (n.props.styles)
+                return n.props.styles->dropShadow.light.angle;
+        return 0;
+    };
+    ASSERT_EQ(lightOf(0), LayerStyles::kDefaultLight);
+    const LayerId shown = doc.currentLayerId();
+    ASSERT_NE(shown, props.id);
+    LayerStyles s;
+    s.stroke.on = true;
+    s.setGlobalLight(-30);
+    const int steps = doc.undoStack()->count();
+    doc.previewLayerStyles(shown, s, -30);
+    EXPECT_EQ(lightOf(0), LayerStyles::kDefaultLight) << "the other frames wait for OK";
+    ASSERT_TRUE(doc.applyLayerStyles(shown, s, -30).ok());
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    EXPECT_EQ(lightOf(0), -30);
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_EQ(lightOf(0), LayerStyles::kDefaultLight);
+}
+
+// Paste and Clear Layer Styles change every chosen layer, a locked one too, in one undo step.
+TEST(StylesOnCanvas, PasteAndClearTakeAllChosen) {
+    Document doc{kCanvas, Qt::white};
+    const LayerId a = addPainted(doc, kPaint, Qt::red, {}), b = addPainted(doc, kPaint.translated(40, 40), Qt::blue, {});
+    LayerProps locked = doc.layer(a)->props;
+    locked.locked = true;
+    ASSERT_TRUE(doc.setLayerProps(a, locked).ok());
+    const int steps = doc.undoStack()->count();
+    ASSERT_TRUE(doc.pasteLayerStyles({a, b}, everyStyle()).ok());
+    EXPECT_TRUE(doc.layer(a)->props.styles.shows() && doc.layer(b)->props.styles.shows());
+    EXPECT_EQ(doc.undoStack()->count(), steps + 1);
+    ASSERT_TRUE(doc.clearLayerStyles({a, b}).ok());
+    EXPECT_FALSE(doc.layer(a)->props.styles || doc.layer(b)->props.styles);
+    EXPECT_EQ(doc.undoStack()->count(), steps + 2);
+    EXPECT_EQ(doc.clearLayerStyles({a, b}).error(), EditError::NoChange);
+}
