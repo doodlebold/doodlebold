@@ -446,12 +446,14 @@ TEST_F(LayerStylesUiTest, PlayingStopsForTheDialog) {
     EXPECT_EQ(styled, 1);
 }
 
-// Closing the canvas with the dialog open leaves nothing to keep.
-TEST_F(LayerStylesUiTest, ClosedCanvasEndsTheDialog) {
+// The dialog blocks its window, but should the canvas be closed under it, OK has nothing to change.
+TEST_F(LayerStylesUiTest, OkWithoutTheCanvasIsSafe) {
+    doc()->markSaved(QString(), false);  // closing asks nothing
     trigger("layer.styles");
     ASSERT_TRUE(dialog());
     control<ValueBar>(*dialog(), "stylesStrokeSize")->setValue(20);
-    delete window->tabs()->currentCanvas();
+    ASSERT_TRUE(window->tabs()->requestCloseTab(0));
+    ASSERT_FALSE(doc());
     press(QDialogButtonBox::Ok);
     EXPECT_FALSE(dialog());
 }
