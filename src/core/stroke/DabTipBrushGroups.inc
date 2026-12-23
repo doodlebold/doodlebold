@@ -566,7 +566,7 @@ void DabPainter::layBrushGroup(const Dab& dab, BrushGroupMask* ahead) {
                     picked.channels[c] += sums[c];
                 continue;
             }
-            // The row's ways through the paper at once, four at a time as the merge works them out (mixingWaysThroughPaper), then each
+            // The row's ways through the paper at once, eight at a time as the merge works them out (mixingWaysThroughPaper), then each
             // pixel's, as shownAt shows it, added in its order.
             const int count = to - from + 1;
             const int first = indexIn(coord, from, y);

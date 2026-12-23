@@ -161,7 +161,7 @@ inline constexpr float kErasingDensityShare = 0.9f;
 // Brush picks up what's under it through it, as it's shown.
 float mixingWayThroughPaper(const StrokePaint& paint, float share, float a0, float a1, float outline);
 // mixingWayThroughPaper for `count` pixels of the tile at `coord` from its pixel `index` on, along a row, with no outline (1): their alphas
-// before (`a0`) and painted (`a1`) in, their ways in `ways`. Four at a time, as the merge lays a tile back, the same floats.
+// before (`a0`) and painted (`a1`) in, their ways in `ways`. Eight at a time, as the merge lays a tile back, the same floats.
 void mixingWaysThroughPaper(const StrokePaint& paint, TileCoord coord, int index, const float* a0, const float* a1, int count, float* ways);
 // A whole coat of `density` through the paper's share: 1 - exp(-density · share), as the merge works it out.
 float wholeCoatThroughPaper(float share, float density);

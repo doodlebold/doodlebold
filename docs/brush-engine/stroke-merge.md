@@ -80,6 +80,15 @@ of 8 bits.
 - **edgeBarDepth, edgeBarWidth:** on its edge, where its outline covers less than all of a pixel, the paper's tops alone take it,
   as a hard stamp's edge: a bar edgeBarDepth times the soft edge's, faded over edgeBarWidth; 0 for none.
 
+### `kAtOnce`
+
+**What it does.** A mixing tool's painted tile is laid back through the paper this many pixels at a time: the eight floats an AVX2
+register holds. Each lane takes the same steps as one pixel does alone (`mixingWayThroughPaper`), so the pixels are the same to the last
+bit (`StrokeMerge.WaysTogetherAsAlone`).
+
+**How it was chosen.** The painting files are built for AVX2 already. Against four at a time, a scribble with the Brush at 120 and
+200 px takes 7 to 8 % less time, the Marker's and Water Color's up to 2 % less.
+
 ## Painting through the paper
 
 A stamp tool that paints with a texture on its whole coat (not dab by dab: `StrokePaint::paperPerDab`) has its coat thinned by the

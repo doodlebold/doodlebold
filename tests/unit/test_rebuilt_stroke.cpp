@@ -2057,6 +2057,39 @@ TEST(StrokeMerge, WholeCoatTakesGrainShare) {
     EXPECT_NEAR(laid(kChannelOne / 2), half, 2e-4) << "over half";
 }
 
+// A row's ways worked out together are the floats each pixel's gives alone, as the merge shows them and as the Brush picks them up.
+TEST(StrokeMerge, WaysTogetherAsAlone) {
+    constexpr int kCount = 61;  // px of a row: some whole lots of eight, and some left over
+    std::mt19937 random(1);
+    const auto share = [&random] { return static_cast<float>(random() % 1001) / 1000.0f; };
+    QImage greys = greyPicture(Tile::kSize, 1, 0);
+    for (int x = 0; x < Tile::kSize; ++x)
+        greys.scanLine(0)[x] = static_cast<uchar>(random() % 256);
+    for (const ToolType tool : {ToolType::Brush, ToolType::Marker}) {
+        StrokePaint paint;
+        const float density = tool == ToolType::Brush ? kPaperFullDensity : 16.0f;
+        paint.thinsCoat = tool == ToolType::Brush;
+        paint.uncoatedDensity = paint.thinsCoat ? density : 0.0f;
+        paint.wholeCoatClear = paint.thinsCoat ? 0.0f : 1.0f;
+        paint.wholeCoatOver = paint.thinsCoat ? 0.0f : 0.8f;
+        paint.wholeCoatDensity = density;
+        const auto grain = std::make_shared<PaperGrain>(greys, 1.0, 1.0, false);
+        grain->keepAlso([density](float through) { return wholeCoatThroughPaper(through, density); });
+        paint.grain = grain;
+        std::array<float, kCount> before, painted, ways;
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            before[i] = i % 3 == 0 ? 0.0f : i % 3 == 1 ? 1.0f : share();
+            painted[i] = i % 5 == 0 ? before[i] : before[i] + (1.0f - before[i]) * share();
+        }
+        mixingWaysThroughPaper(paint, TileCoord{0, 0}, 0, before.data(), painted.data(), kCount, ways.data());
+        for (int x = 0; x < kCount; ++x) {
+            const auto i = static_cast<std::size_t>(x);
+            const float alone = mixingWayThroughPaper(paint, paint.grain->shareAt(x, 0), before[i], painted[i], 1.0f);
+            EXPECT_EQ(ways[i], alone) << int(tool) << ", " << x;
+        }
+    }
+}
+
 // The Brush's way through the paper: where its alpha says how much it coated, that coat thinned; over paint where it
 // can't, a full coat thinned as a stamp tool's; and on its edge the paper's tops alone take it.
 TEST(StrokeMerge, TheBrushsWayThroughThePaper) {
