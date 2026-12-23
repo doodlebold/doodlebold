@@ -1863,7 +1863,7 @@ TEST(StrokeMerge, FullGrainsTakeNoMore) {
             StrokePaint paint;
             paint.opacity = static_cast<float>(opacity) / 255.0f;
             paint.countsPasses = true;
-            paint.leastShare = kBlotLeastShare;
+            paint.leastShare = blotLeastShare(14.4);
             paint.grain = std::make_shared<const PaperGrain>(greyPicture(4, 4, grey), 1.0, 1.0, true);
             const auto laid = [&](float passes) {
                 density.passes[0] = passes;
@@ -1879,6 +1879,30 @@ TEST(StrokeMerge, FullGrainsTakeNoMore) {
             EXPECT_EQ(laid(passes), laid(passes * kFarMore)) << "grey " << grey << ", opacity " << opacity;
             EXPECT_LT(laid(passes / 2.0f), laid(passes)) << "grey " << grey << ", opacity " << opacity << ": and not long before";
         }
+}
+
+// The least share is one over the brush's size, down to 5 px; smaller brushes take that one's, so a texture isn't washed out.
+TEST(StrokeMerge, SmallBrushesShareOneFloor) {
+    EXPECT_FLOAT_EQ(blotLeastShare(10.0), 2.0f * blotLeastShare(20.0));
+    EXPECT_GT(blotLeastShare(5.0), blotLeastShare(5.1));
+    for (const double size : {0.1, 1.0, 4.9})
+        EXPECT_EQ(blotLeastShare(size), blotLeastShare(5.0)) << size << " px";
+}
+
+// Only the dark grains take more than their own share, and none does without both pictures (the least share 0).
+TEST(StrokeMerge, LighterGrainsKeepTheirShare) {
+    constexpr int kShares = 1 << 16;
+    const float least = blotLeastShare(14.4);
+    float before = 0.0f;
+    for (int i = 0; i <= kShares; ++i) {
+        const float share = static_cast<float>(i) / kShares, through = shareThroughPaper(share, least);
+        ASSERT_EQ(shareThroughPaper(share, 0.0f), share);
+        ASSERT_GE(through, std::max(least, before)) << share << ": a lighter grain never takes less";
+        if (share > 4.0f * least) {
+            ASSERT_EQ(through, share);
+        }
+        before = through;
+    }
 }
 
 // A soft Shape's coat is laid through the paper's tops: where its outline is whole the paper shows as a share of the paint,
@@ -2278,8 +2302,9 @@ TEST(RebuiltStroke, ScaledTextureLeavesNoSpecks) {
 namespace {
 
 // The mean coverage, 0 to 1, of the texture's pure black spots under the tip's middle after so many passes, with the form given.
-double onBlackSpots(const QString& form, int passes, bool oneStroke = true) {
+double onBlackSpots(const QString& form, int passes, bool oneStroke = true, int size = texturedPencil({}).size) {
     BrushSettings settings = texturedPencil(form);
+    settings.size = size;
     settings.texture = QStringLiteral("Spots");
     settings.textureScale = 100;
     const std::vector<int> band = wandered(ownPictures(), settings, passes, oneStroke);
@@ -2297,20 +2322,27 @@ double onBlackSpots(const QString& form, int passes, bool oneStroke = true) {
 
 }
 
-// With a blot map on too, a texture's pure black spots take a little paint with every pass, as the reference's do: about 1.5, 22 and
-// 62 % after 1, 16 and 64 passes.
+// With a blot map on too, a texture's pure black spots take paint with every pass, as the reference's do: at this size about 11, 36 and
+// 82 % after 1, 4 and 16 passes on a line.
 TEST(RebuiltStroke, BlotMapFillsBlackSpots) {
     const QString noise = QStringLiteral("Own Noise");
-    const double one = onBlackSpots(noise, 1), some = onBlackSpots(noise, 8), more = onBlackSpots(noise, 16);
-    EXPECT_GT(one, 0.0);
-    EXPECT_LT(one, 0.03) << "a single stroke keeps its grain";
-    EXPECT_GT(some, 3.0 * one) << one << " " << some;
-    EXPECT_GT(more, some + 0.03) << some << " " << more;
-    EXPECT_LT(more, 0.3);
+    const double one = onBlackSpots(noise, 1), some = onBlackSpots(noise, 4), more = onBlackSpots(noise, 16);
+    EXPECT_GT(one, 0.08);
+    EXPECT_LT(one, 0.16) << "a single stroke keeps its grain";
+    EXPECT_GT(some, 2.5 * one) << one << " " << some;
+    EXPECT_LT(some, 0.5);
+    EXPECT_GT(more, 0.75);
+    EXPECT_LT(more, 0.92);
 }
 
-// One stroke goes on filling them as separate strokes do, past where a stroke's lighter grains are full: 64 passes in one stroke left
-// them 22 % covered, 64 strokes 57 %.
+// A brush twice as large lays half the density there with each pass, as the reference's does.
+TEST(RebuiltStroke, LargerBrushFillsSpotsSlower) {
+    constexpr int kSmall = 140, kLarge = 280, kPasses = 4;  // tenths of a pixel
+    const auto density = [](int size) { return -std::log(1.0 - onBlackSpots(QStringLiteral("Own Noise"), kPasses, true, size)); };
+    EXPECT_NEAR(density(kSmall) / density(kLarge), 2.0, 0.3);
+}
+
+// One stroke goes on filling them as separate strokes do, past where a stroke's lighter grains are full.
 TEST(RebuiltStroke, OneStrokeFillsBlackSpots) {
     const QString noise = QStringLiteral("Own Noise");
     constexpr int kPasses = 64;

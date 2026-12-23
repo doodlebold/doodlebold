@@ -76,7 +76,7 @@ struct StrokePaint {
     // A formed stamp tool's coat through the paper builds past kPaperFullDensity at most once a pass, its passes counted
     // (DensityTile::passes); without, by the density alone, which a single pass of a round tip keeps under it.
     bool countsPasses = false;
-    // The least share of the coat the paper lets through: kBlotLeastShare with a blot map on too, 0 without one.
+    // The least share of the coat the paper lets through: blotLeastShare with a blot map on too, 0 without one.
     float leastShare = 0.0f;
 };
 
@@ -119,14 +119,25 @@ inline constexpr float kPaperFullDensity = 8.0f;
 // share s of the paper is full in 16 bits once this times s reaches ln(2 · 65535) = 11.8: shares from 0.092 up. With a blot map on too
 // each pixel has a stop of its own in its place (isFullThroughPaper).
 inline constexpr float kPaperSolidDensity = 128.0f;
-// With a blot map on too, the least share of a coat a texture lets through, so its pure black spots take a little paint with every pass, as
-// the reference's do. Fitted to its coverage there after 1, 4, 16 and 64 passes: 1.5, 6.1, 22.1 and 61.7 %, here 1.3, 5.2, 19.1 and 56.3;
-// 0.004 gives 34.2 and 79.8 after 16 and 64. With the texture alone they stay bare, as the reference's.
-inline constexpr float kBlotLeastShare = 0.002f;
-// The share of a coat the paper lets through at a pixel, `share` the texture's own there and `least` StrokePaint::leastShare. The merge
-// thins the coat by it and a pixel stops taking stamps by it (isFullThroughPaper), so the two can't disagree.
+// With a blot map on too, the least share of a coat a texture lets through times the brush's size, px: its black spots take paint with every
+// pass, the more the smaller the brush, as the reference's do. Fitted to its density a pass there on slightly tilted lines at 14.4, 30.5
+// and 120 px: 0.122, 0.061 and 0.019, here 0.127, 0.063 and 0.016 (0.24 to 0.36 tried; 0.26 to 0.30 are about alike). Not fitted, within
+// 18 % at 5, 8 and 60 px. With the texture alone they stay bare, as the reference's.
+inline constexpr float kBlotFloorPx = 0.28f;
+// px: smaller brushes take this size's least share. Under it the reference isn't measured, and the share would wash the texture out.
+inline constexpr float kBlotFloorLeastSize = 5.0f;
+// StrokePaint::leastShare with both pictures, for a brush set to this size, px.
+inline float blotLeastShare(double sizePx) {
+    return kBlotFloorPx / std::max(static_cast<float>(sizePx), kBlotFloorLeastSize);
+}
+// How much of its own share a dark grain keeps on top of the least one, so the darkest grains still differ. Grains whose share is over
+// 1 / (1 - this) = 4 times the least take their own alone. Fitted with kBlotFloorPx on greys 1 to 15 of 255; 0.5 to 0.9 tried.
+inline constexpr float kBlotShareKept = 0.75f;
+// The share of a coat the paper lets through at a pixel, `share` the texture's own there and `least` StrokePaint::leastShare (at 0, the
+// texture's own to the bit). The merge thins the coat by it and a pixel stops taking stamps by it (isFullThroughPaper), so the two can't
+// disagree.
 inline float shareThroughPaper(float share, float least) {
-    return std::max(share, least);
+    return std::max(share, least + kBlotShareKept * share);
 }
 // How many full coats of kPaperFullDensity must have come through the paper at a pixel before more paint shows nothing more there. A
 // coat's 8 times this is 12, just past ln(2 · 65535) = 11.8, from where 1 - exp(-density) is 1 in 16 bits; 1.48 is the least that holds.

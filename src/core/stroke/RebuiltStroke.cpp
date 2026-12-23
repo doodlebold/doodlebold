@@ -911,7 +911,7 @@ QRect RebuiltStroke::begin(TiledImage* target, const QColor& color, const BrushS
     tip.coatBuildsThroughPaper = m_paint.grain && !m_paint.paperPerDab && !tip.mixing.isOn() && m_paint.mode != LayMode::Erase;
     m_paint.countsPasses = tip.coatBuildsThroughPaper && tip.form != nullptr;
     if (m_paint.countsPasses && tip.form->fixedToCanvas()) {
-        m_paint.leastShare = kBlotLeastShare;
+        m_paint.leastShare = blotLeastShare(settings.clamped().sizePx());
         tip.blotPaper = m_paint.grain;
         tip.blotLeastShare = m_paint.leastShare;
     }

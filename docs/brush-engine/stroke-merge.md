@@ -113,7 +113,7 @@ along one line, the band's mean in %, one stroke:
 - One stroke and separate strokes now agree within 0.4 points at full pressure.
 - What was left short of the reference's 100 % was mostly the paper's darkest places, where its share was 0 and a coat never took paint.
   Since 2026-12-21 a texture scaled down is averaged ([paper-grain.md](paper-grain.md)), and with a blot map no share is 0
-  (kBlotLeastShare).
+  (blotLeastShare).
 
 ### `kPaperSolidDensity` (`StrokeMerge.h`)
 
@@ -155,27 +155,43 @@ its picture is dark (that Pencil: up to 13.6). So its stroke counts how many tim
 middle counts about 1 (0.9 to 1.0 measured), so the single pass of a formed stroke is as it was: to the bit at 14 px; at 50 px, 5 pixels of
 a 300 px line by at most 3 levels, where the count runs up to one stamp's share (its step over its diameter, 0.05) past 1.
 
-### `kBlotLeastShare` (`StrokeMerge.h`), `leastShare`
+### `kBlotFloorPx`, `kBlotFloorLeastSize`, `blotLeastShare` (`StrokeMerge.h`), `leastShare`
 
-**What it does.** With a blot map on too, the least share of a coat a texture lets through (`StrokePaint::leastShare`), so the texture's pure
-black spots take a little paint with every pass. It is 0, and changes nothing, without a blot map (a brush shape or bristles are none),
-while erasing, and for the mixing tools. With a texture alone its black spots stay bare for good, in the reference and here.
+**What they do.** With a blot map on too, the least share of a coat a texture lets through (`StrokePaint::leastShare`), so the texture's pure
+black spots take paint with every pass: 0.28 px over the brush's set size, in px, so a small brush fills them faster than a large one.
+Brushes under 5 px take the 5 px share. It is 0, and changes nothing, without a blot map (a brush shape or bristles are none), while
+erasing, and for the mixing tools. With a texture alone its black spots stay bare for good, in the reference and here.
 
-**How it was chosen (2026-12-21).** Fitted to the reference's coverage on Paper Grain's pure black spots at Scale 100 %, close to the line of
-a 120 px Pencil with a Noise 02 blot map at 53, in %:
+**How it was chosen (2026-12-22).** Fitted to the reference's density a pass (-ln(1 - coverage)) on Paper Grain's pure black spots at Scale
+100 %, under straight lines tilted by 8 px over 300, with a Noise 02 blot map at 53. The reference adds twice as much on a level line exactly
+between two pixel rows as on one through the middle of a row; a tilted line crosses every place, as a hand does.
 
-| Passes | 1 | 4 | 16 | 64 |
-| --- | --- | --- | --- | --- |
-| The reference | 1.5 | 6.1 | 22.1 | 61.7 |
-| 0.002 | 1.3 | 5.2 | 19.1 | 56.3 |
-| 0.004 | 2.6 | 10.0 | 34.2 | 79.8 |
-| 0.006 | 3.9 | 14.7 | 46.4 | 90.1 |
+| Size | The reference | 0.28 | 0.002 at every size, before |
+| --- | --- | --- | --- |
+| 14.4 px | 0.122 | 0.127 | 0.013 |
+| 30.5 px | 0.061 | 0.063 | 0.014 |
+| 120 px | 0.019 | 0.016 | 0.014 |
+| 5 px, not fitted | 0.31 | 0.36 | 0.012 |
+| 8 px, not fitted | 0.21 | 0.23 | 0.013 |
+| 60 px, not fitted | 0.033 | 0.033 | 0.014 |
+| 300 px, not fitted | 0.011 | 0.007 | 0.014 |
 
-- **In separate strokes.** One stroke gives the same since each pixel has a stop of its own (kPaperFullCoats).
-- **A larger value doesn't help the nearly black places.** On a wandering scribble at 26 % the 20 pixels lightest after one pass reach 78 %
-  after 16 passes at 0.002, 80 % at 0.006 and 95 % in the reference. What lags is how much each pass adds there; not found yet.
-- **A single stroke hardly changes:** at 100 % up to 3 % of its pixels, by at most 5 levels; at 50 % under 1 %, by at most 7; at 26 % under
-  0.1 %, by at most 4.
+- **Tried:** 0.24 to 0.36. From 0.26 to 0.30 the fit is about alike; 0.28 is the middle.
+- **A painter's own scribble, not fitted** (30.5 px, Paper Grain at 26): its lightest pixel, 14 % after one time over before, is at 53 %, the
+  reference's at 48; four times over in one stroke 95 against 93 %, where it was 23.
+- **Under 5 px** the reference isn't measured, and the share would grow until the texture was washed out.
+- **At light pressure** the reference goes by the size the pressure gives the dab, not the set one, so black spots still take too little
+  there.
+- **Before (2026-12-21)** the least share was 0.002 at every size, fitted at 120 px alone.
+
+### `kBlotShareKept` (`StrokeMerge.h`)
+
+**What it does.** A dark grain's share is the least one plus this much of its own, if that is more than its own (`shareThroughPaper`), so the
+darkest grains still differ. Grains over 4 times the least share keep their own to the bit.
+
+**How it was chosen.** Fitted with kBlotFloorPx, on greys 1 to 15 of 255 under the same tilted lines: the density a pass there is within 8 % of
+the reference's at 14.4 and 30.5 px, and from 18 % under to 8 % over at 120 px. Tried 0.5, 0.75 and 0.9; 0.9 is about as close there, but
+moves lighter grains too, up to 10 times the least share, and those already fill faster than the reference's.
 
 ## Erasing through the paper
 
