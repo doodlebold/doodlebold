@@ -131,10 +131,8 @@ enum class RowBox {
     Styles
 };
 
-// The name's line in a row's text, the blend mode's under it, the pair centred in the row.
-QRect nameLine(const QRect& text) {
-    const int name = QFontMetrics(Theme::font(Theme::TextRole::Body)).height();
-    const int mode = QFontMetrics(Theme::font(Theme::TextRole::Caption)).height();
+// The name's line, `name` px high, in a row's text, the blend mode's line of `mode` px under it, the pair centred in the row.
+QRect nameLine(const QRect& text, int name, int mode) {
     return {text.left(), text.top() + (text.height() - name - mode) / 2, text.width(), name};
 }
 
@@ -166,7 +164,8 @@ RowRects rowRects(const QRect& row, bool hasMask, bool hasStyles) {
     const int right = row.right() - kMargin;
     r.text = QRect(x, row.top(), std::max(0, right - x + 1), row.height());
     if (hasStyles) {
-        const QRect name = nameLine(r.text);
+        const QRect name = nameLine(r.text, QFontMetrics(Theme::font(Theme::TextRole::Body)).height(),
+                                    QFontMetrics(Theme::font(Theme::TextRole::Caption)).height());
         r.stylesMark = QRect(row.right() + 1 - kStylesMarkInset - kStylesMarkWidth, name.top() + (name.height() - kStylesMarkHeight) / 2,
                              kStylesMarkWidth, kStylesMarkHeight);
     }
@@ -456,7 +455,7 @@ private:
         const QFont modeFont = Theme::font(Theme::TextRole::Caption);
         const QFontMetrics nameMetrics(option.font);
         const QFontMetrics modeMetrics(modeFont);
-        const QRect nameRect = nameLine(r.text);
+        const QRect nameRect = nameLine(r.text, nameMetrics.height(), modeMetrics.height());
         const QRect modeRect(r.text.left(), nameRect.bottom() + 1, r.text.width(), modeMetrics.height());
 
         const bool enabled = option.state & QStyle::State_Enabled;
