@@ -155,11 +155,13 @@ struct LayerStyles {
 QPoint shadowOffset(const LayerStyles::Shadow& shadow);
 
 // A layer's styles, or none. Copies share them, so an undo step or a copied layer costs a pointer; two are equal when their values
-// are, for a file read back must equal the canvas it was written from.
+// are, for a file read back must equal the canvas it was written from. They are kept clamped (LayerStyles::clamped), whatever made them:
+// a file's reader drops a value out of its range, so a layer holding one could never be saved.
 class LayerStylesRef {
 public:
     LayerStylesRef() = default;
-    LayerStylesRef(const LayerStyles& styles) : m_styles(std::make_shared<const LayerStyles>(styles)), m_shows(styles.shows()) {}
+    LayerStylesRef(const LayerStyles& styles)
+        : m_styles(std::make_shared<const LayerStyles>(styles.clamped())), m_shows(m_styles->shows()) {}
 
     explicit operator bool() const { return bool(m_styles); }
     const LayerStyles* operator->() const { return m_styles.get(); }

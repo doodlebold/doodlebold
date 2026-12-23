@@ -175,18 +175,95 @@ const std::vector<Command>& commands() {
     return all;
 }
 
-const Command& anyCommand(Play& p) {
-    static const int total = [] {
-        int sum = 0;
-        for (const Command& c : commands())
-            sum += c.weight;
-        return sum;
-    }();
+// Any styles at all, one of three pictures for the pattern; values past their ranges too, as an edit could leave them.
+LayerStyles anyStyles(Play& p) {
+    const auto within = [&p](int most) { return p.below(most + 20) - 10; };
+    const auto paint = [&](LayerStyles::Paint& of) {
+        const int mode = p.below(kBlendModeCount);
+        of.mode = static_cast<BlendMode>(mode);
+        of.colour = static_cast<QRgb>(p.rng());
+        of.opacity = within(LayerStyles::kMostPercent);
+    };
+    LayerStyles s;
+    for (LayerStyles::Shadow* shadow : {&s.dropShadow, &s.innerShadow}) {
+        shadow->on = p.below(2) == 1;
+        paint(shadow->paint);
+        shadow->light.global = p.below(2) == 1;
+        shadow->light.angle = within(LayerStyles::kMostAngle);
+        shadow->distance = within(LayerStyles::kMostDistance);
+        shadow->spread = within(LayerStyles::kMostPercent);
+        shadow->size = within(LayerStyles::kMostSize);
+    }
+    for (LayerStyles::Glow* glow : {&s.outerGlow, &s.innerGlow}) {
+        glow->on = p.below(2) == 1;
+        paint(glow->paint);
+        glow->size = within(LayerStyles::kMostSize);
+        glow->source = static_cast<LayerStyles::GlowSource>(p.below(2));
+    }
+    s.stroke.on = p.below(2) == 1;
+    paint(s.stroke.paint);
+    s.stroke.size = within(LayerStyles::kMostStroke);
+    s.stroke.position = static_cast<LayerStyles::StrokePosition>(p.below(3));
+    s.bevel.on = p.below(2) == 1;
+    s.bevel.style = static_cast<LayerStyles::BevelStyle>(p.below(5));
+    s.bevel.technique = static_cast<LayerStyles::BevelTechnique>(p.below(3));
+    s.bevel.depth = within(LayerStyles::kMostDepth);
+    s.bevel.down = p.below(2) == 1;
+    s.bevel.light.angle = within(LayerStyles::kMostAngle);
+    paint(s.bevel.highlight);
+    paint(s.bevel.shade);
+    s.pattern.on = p.below(2) == 1;
+    s.pattern.scale = within(LayerStyles::kMostPatternScale);
+    s.pattern.offset.setX(p.below(4 * LayerStyles::kMostPatternOffset) - 2 * LayerStyles::kMostPatternOffset);
+    if (const int which = p.below(4)) {
+        QImage picture(3 + which, 5, QImage::Format_ARGB32);
+        picture.fill(qRgba(40 * which, 200, 90, 60 * which));
+        s.pattern.picture = PatternPicture::make(QStringLiteral("picture %1").arg(which), picture);
+    }
+    return s;
+}
+
+// The commands that make and change styles, as often as all the others together: those then carry styles through whatever they do.
+const std::vector<Command>& styleCommands() {
+    static const std::vector<Command> all{
+        {"Layer Styles", 6,
+         [](Play& p) {
+             if (const LayerNode* n = p.doc.layer(p.layer)) {
+                 LayerProps props = n->props;
+                 props.styles = anyStyles(p);
+                 (void)p.doc.setLayerProps(p.layer, props);
+             }
+         }},
+        {"Clear Layer Styles", 1,
+         [](Play& p) {
+             if (const LayerNode* n = p.doc.layer(p.layer)) {
+                 LayerProps props = n->props;
+                 props.styles = {};
+                 (void)p.doc.setLayerProps(p.layer, props);
+             }
+         }},
+        {"Global Light", 2, [](Play& p) { (void)p.doc.setGlobalLight(p.beat * 50 - 200); }},
+        {"Apply Layer Mask", 1, [](Play& p) { (void)p.doc.applyLayerMask(p.layer); }},
+        {"Image Size", 1, [](Play& p) { (void)p.doc.scaleImage(p.size, transform::ScaleFilter::Nearest, p.doc.resolution()); }},
+        {"Move layer pixels", 2, [](Play& p) { (void)p.doc.moveLayersExactly({p.layer, p.otherLayer}, QPoint(p.beat - 4, p.index)); }},
+        {"Rasterize", 1, [](Play& p) { (void)p.doc.rasterizeLayer(p.layer); }},
+    };
+    return all;
+}
+
+const Command& anyOf(Play& p, const std::vector<Command>& from) {
+    int total = 0;
+    for (const Command& c : from)
+        total += c.weight;
     int at = p.below(total);
-    for (const Command& c : commands())
+    for (const Command& c : from)
         if ((at -= c.weight) < 0)
             return c;
-    return commands().back();
+    return from.back();
+}
+
+const Command& anyCommand(Play& p) {
+    return anyOf(p, commands());
 }
 
 void expectOpensAgain(const DocumentContent& content) {
@@ -223,4 +300,30 @@ TEST(RandomSaves, AnyCommandsLeaveASavable) {
                 FAIL() << "canvas " << seed << ", after " << qPrintable(done.join(QStringLiteral(", ")));
         }
     }
+}
+
+TEST(RandomSaves, AnyStylesLeaveASavable) {
+    constexpr unsigned kCanvases = 60;
+    constexpr int kCommands = 40, kSavedEvery = 4;
+    int styled = 0;
+    for (unsigned seed = 1; seed <= kCanvases; ++seed) {
+        const Store frames(seed % 2 == 1);
+        Play play(seed);
+        QStringList done;
+        for (int i = 1; i <= kCommands; ++i) {
+            const Command& command = i % 2 ? anyOf(play, styleCommands()) : anyCommand(play);
+            done << QLatin1String(command.name);
+            play.draw();
+            command.run(play);
+            if (i % kSavedEvery == 0) {
+                play.doc.layers().forEach([&](const LayerNode& n) { styled += bool(n.props.styles); });
+                expectSavesSafely(play.doc.content());
+            }
+            if (i == kCommands)
+                expectOpensAgain(play.doc.content());
+            if (::testing::Test::HasFailure())
+                FAIL() << "canvas " << seed << ", after " << qPrintable(done.join(QStringLiteral(", ")));
+        }
+    }
+    EXPECT_GT(styled, 100) << "layers saved with styles";
 }

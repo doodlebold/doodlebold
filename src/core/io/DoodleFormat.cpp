@@ -68,6 +68,7 @@ constexpr char kSelectionChunk[] = "SELM";
 constexpr char kMaskChunk[] = "LMSK";  // a layer mask, right after its layer's LAYR chunk; folders' masks follow all LAYR
                                        // chunks, in list order
 constexpr char kSoundChunk[] = "SOND";  // a sound clip's file: its id, then the bytes
+constexpr char kPatternChunk[] = "PTRN";  // a Pattern Overlay's picture (PackedPattern), after the manifest
 constexpr char kEndChunk[] = "END ";
 // Only in recovery copies (DoodleFormat::writeRecoveryCopy): in place of a frame's pixel chunks, where they are in a saved file the
 // manifest lists ("referencedFiles"): its index there, the range, whether the frame has a drawing, and the chunks' CRCs.
@@ -326,6 +327,103 @@ std::optional<TextContent> textFromJson(const QJsonValue& v) {
     return t;
 }
 
+// Every setting of the styles, under its name. The reader and the writer both go through here, so neither can miss one: `s` is what
+// is written, or what is read into. `visit.style(name, title, on, fields)` for each style, `fields` then naming its settings.
+template <typename Styles, typename Visit> void visitStyles(Styles& s, const Visit& visit) {
+    using L = LayerStyles;
+    const auto paint = [](auto& f, auto& p) {
+        f.mode("mode", p.mode);
+        f.colour("color", p.colour);
+        f.integer("opacity", p.opacity, 0, L::kMostPercent);
+    };
+    const auto light = [](auto& f, auto& l) {
+        f.boolean("globalLight", l.global);
+        f.integer("angle", l.angle, -L::kMostAngle, L::kMostAngle);
+    };
+    const auto shadow = [&](auto& f, auto& style) {
+        paint(f, style.paint);
+        light(f, style.light);
+        f.integer("distance", style.distance, 0, L::kMostDistance);
+        f.integer("spread", style.spread, 0, L::kMostPercent);
+        f.integer("size", style.size, 0, L::kMostSize);
+    };
+    const auto glow = [&](auto& f, auto& style) {
+        paint(f, style.paint);
+        f.integer("spread", style.spread, 0, L::kMostPercent);
+        f.integer("size", style.size, 0, L::kMostSize);
+    };
+    visit("dropShadow", QT_TRANSLATE_NOOP("DoodleFormat", "Drop Shadow"), s.dropShadow, shadow);
+    visit("outerGlow", QT_TRANSLATE_NOOP("DoodleFormat", "Outer Glow"), s.outerGlow, glow);
+    visit("innerGlow", QT_TRANSLATE_NOOP("DoodleFormat", "Inner Glow"), s.innerGlow, [&](auto& f, auto& style) {
+        glow(f, style);
+        f.choice("source", style.source, {"edge", "center"});
+    });
+    visit("innerShadow", QT_TRANSLATE_NOOP("DoodleFormat", "Inner Shadow"), s.innerShadow, shadow);
+    visit("stroke", QT_TRANSLATE_NOOP("DoodleFormat", "Stroke"), s.stroke, [&](auto& f, auto& style) {
+        paint(f, style.paint);
+        f.integer("size", style.size, L::kLeastStroke, L::kMostStroke);
+        f.choice("position", style.position, {"outside", "inside", "center"});
+    });
+    visit("pattern", QT_TRANSLATE_NOOP("DoodleFormat", "Pattern Overlay"), s.pattern, [&](auto& f, auto& style) {
+        f.mode("mode", style.mode);
+        f.integer("opacity", style.opacity, 0, L::kMostPercent);
+        f.integer("scale", style.scale, L::kLeastPatternScale, L::kMostPatternScale);
+        f.offset(style.offset);
+        f.picture(style.picture);
+    });
+    visit("bevel", QT_TRANSLATE_NOOP("DoodleFormat", "Bevel"), s.bevel, [&](auto& f, auto& style) {
+        f.choice("style", style.style, {"outer", "inner", "emboss", "pillowEmboss", "strokeEmboss"});
+        f.choice("technique", style.technique, {"smooth", "chiselHard", "chiselSoft"});
+        f.integer("depth", style.depth, L::kLeastDepth, L::kMostDepth);
+        f.boolean("down", style.down);
+        f.integer("size", style.size, 0, L::kMostSize);
+        f.integer("soften", style.soften, 0, L::kMostSoften);
+        light(f, style.light);
+        f.integer("altitude", style.altitude, 0, L::kMostAltitude);
+        f.inside("highlight", style.highlight, paint);
+        f.inside("shade", style.shade, paint);
+    });
+}
+
+// visitStyles' fields written into a style's object.
+struct StyleFieldWriter {
+    QJsonObject o;
+
+    void integer(const char* key, int v, int, int) { o[QLatin1String(key)] = v; }
+    void boolean(const char* key, bool v) { o[QLatin1String(key)] = v; }
+    void mode(const char* key, BlendMode v) { o[QLatin1String(key)] = QLatin1String(blendModeInfo(v).key); }
+    void colour(const char* key, QRgb v) { o[QLatin1String(key)] = QColor(v).name(QColor::HexRgb); }
+    template <typename E> void choice(const char* key, E v, std::initializer_list<const char*> names) {
+        o[QLatin1String(key)] = QLatin1String(*(names.begin() + static_cast<std::ptrdiff_t>(v)));
+    }
+    void offset(const QPoint& v) {
+        o[QLatin1String("offsetX")] = v.x();
+        o[QLatin1String("offsetY")] = v.y();
+    }
+    void picture(const std::shared_ptr<const PatternPicture>& v) {
+        if (!v)
+            return;
+        o[QLatin1String("pattern")] = QString::fromLatin1(v->id);
+        o[QLatin1String("name")] = v->name;
+    }
+    template <typename Paint, typename Fields> void inside(const char* key, const Paint& v, const Fields& fields) {
+        StyleFieldWriter own;
+        fields(own, v);
+        o[QLatin1String(key)] = own.o;
+    }
+};
+
+QJsonObject stylesToJson(const LayerStyles& s) {
+    QJsonObject out;
+    visitStyles(s, [&](const char* key, const char*, const auto& style, const auto& fields) {
+        StyleFieldWriter w;
+        w.boolean("on", style.on);
+        fields(w, style);
+        out[QLatin1String(key)] = w.o;
+    });
+    return out;
+}
+
 QJsonObject nodeToJson(const LayerNode& n) {
     const LayerProps& p = n.props;
     QJsonObject o;
@@ -356,6 +454,8 @@ QJsonObject nodeToJson(const LayerNode& n) {
         paper[QLatin1String("scale")] = p.paper.scale;
         o[QLatin1String("paper")] = paper;
     }
+    if (p.styles)
+        o[QLatin1String("styles")] = stylesToJson(*p.styles);
     if (n.isFolder()) {
         QJsonArray kids;
         for (const LayerNode& c : n.children)
@@ -747,8 +847,59 @@ QJsonObject animationToJson(const Animation& a) {
     return o;
 }
 
+// `visit` with each layer and folder of the canvas, of every frame and of every composite; a frame's without its pixels.
+template <typename Visit> void forEveryNode(const DocumentContent& c, const Visit& visit) {
+    const auto walk = [&](const auto& self, const std::vector<LayerNode>& nodes) -> void {
+        for (const LayerNode& n : nodes) {
+            visit(n);
+            self(self, n.children);
+        }
+    };
+    walk(walk, c.state.layers.root().children);
+    for (const animation_ops::FramePlace& place : animation_ops::everyFrame(c.state.animation))
+        if (const FrameHandle& layers = place.frame().layers)
+            if (const FrameLease held = layers->outline())
+                walk(walk, *held);
+}
+
+bool hasStyles(const DocumentContent& c) {
+    bool found = false;
+    forEveryNode(c, [&](const LayerNode& n) { found = found || n.props.styles; });
+    return found;
+}
+
+// A pattern's pixels, straight RGBA, 8 bits a channel, row after row, deflated: its chunk's payload.
+struct PackedPattern {
+    std::shared_ptr<const PatternPicture> picture;
+    QByteArray payload;
+};
+
+constexpr qsizetype kPatternPixelBytes = 4;
+
+// Every pattern the canvas's styles use, switched off or not, each once however many layers have it.
+std::vector<PackedPattern> packedPatterns(const DocumentContent& c) {
+    std::vector<PackedPattern> out;
+    QSet<QByteArray> had;
+    forEveryNode(c, [&](const LayerNode& n) {
+        const auto picture = n.props.styles ? n.props.styles->pattern.picture : nullptr;
+        if (!picture || had.contains(picture->id))
+            return;
+        had.insert(picture->id);
+        const QImage& image = picture->image;
+        const qsizetype row = image.width() * kPatternPixelBytes;
+        QByteArray pixels;
+        pixels.reserve(row * image.height());
+        for (int y = 0; y < image.height(); ++y)
+            pixels.append(reinterpret_cast<const char*>(image.constScanLine(y)), row);
+        out.push_back({picture, qCompress(pixels)});
+    });
+    return out;
+}
+
 // `referencedFiles`: a recovery copy's saved files its frame references point into (kFrameRefChunk); none in a saved file.
-QByteArray manifest(const DocumentContent& c, const QJsonArray& referencedFiles = {}) {
+// `patterns`: those whose chunks follow. Null for a manifest only compared with another: the pictures are compared by their ids.
+QByteArray manifest(const DocumentContent& c, const QJsonArray& referencedFiles = {},
+                    const std::vector<PackedPattern>* patterns = nullptr) {
     const DocumentState& s = c.state;
     QJsonObject root;
     if (!referencedFiles.isEmpty())
@@ -773,6 +924,20 @@ QByteArray manifest(const DocumentContent& c, const QJsonArray& referencedFiles 
         v[QLatin1String("panX")] = c.view->pan.x();
         v[QLatin1String("panY")] = c.view->pan.y();
         root[QLatin1String("view")] = v;
+    }
+    if (hasStyles(c))
+        root[QLatin1String("globalLight")] = s.globalLight;
+    if (patterns && !patterns->empty()) {
+        QJsonArray listed;
+        for (const PackedPattern& p : *patterns) {
+            QJsonObject o;
+            o[QLatin1String("id")] = QString::fromLatin1(p.picture->id);
+            o[QLatin1String("width")] = p.picture->image.width();
+            o[QLatin1String("height")] = p.picture->image.height();
+            o[QLatin1String("bytes")] = p.payload.size();
+            listed.append(o);
+        }
+        root[QLatin1String("patterns")] = listed;
     }
     QJsonArray layers;
     for (const LayerNode& n : s.layers.root().children)
@@ -861,11 +1026,110 @@ struct ManifestReader {
     }
 };
 
+// The pictures of a file's Pattern Overlays, by id; null for one that is damaged.
+using Patterns = std::map<QByteArray, std::shared_ptr<const PatternPicture>>;
+
+// visitStyles' fields read from a style's object. A value missing, of another type or out of its range makes `ok` false.
+struct StyleFieldReader {
+    const QJsonObject& o;
+    const Patterns& patterns;
+    bool ok = true;
+    bool pictureLost = false;
+
+    QJsonValue at(const char* key) const { return o.value(QLatin1String(key)); }
+    void integer(const char* key, int& v, int least, int most) {
+        ManifestReader m;
+        v = static_cast<int>(m.integer(o, key, least, most));
+        ok = ok && m.ok;
+    }
+    void boolean(const char* key, bool& v) {
+        ok = ok && at(key).isBool();
+        v = at(key).toBool();
+    }
+    void mode(const char* key, BlendMode& v) {
+        const std::optional<BlendMode> mode = blendModeFromKey(at(key).toString());
+        ok = ok && mode && *mode != BlendMode::PassThrough;
+        v = mode.value_or(BlendMode::Normal);
+    }
+    void colour(const char* key, QRgb& v) {
+        constexpr int kWritten = 7;  // "#rrggbb"
+        const QString name = at(key).toString();
+        const QColor colour(name);
+        ok = ok && name.size() == kWritten && colour.isValid();
+        v = colour.rgb();
+    }
+    template <typename E> void choice(const char* key, E& v, std::initializer_list<const char*> names) {
+        const QString name = at(key).toString();
+        const auto found = std::ranges::find_if(names, [&](const char* n) { return name == QLatin1String(n); });
+        ok = ok && found != names.end();
+        v = found == names.end() ? E{} : static_cast<E>(found - names.begin());
+    }
+    void offset(QPoint& v) {
+        integer("offsetX", v.rx(), -LayerStyles::kMostPatternOffset, LayerStyles::kMostPatternOffset);
+        integer("offsetY", v.ry(), -LayerStyles::kMostPatternOffset, LayerStyles::kMostPatternOffset);
+    }
+    void picture(std::shared_ptr<const PatternPicture>& v) {
+        if (!o.contains(QLatin1String("pattern")))
+            return;
+        const auto found = patterns.find(at("pattern").toString().toLatin1());
+        ok = ok && at("name").isString();
+        pictureLost = found == patterns.end() || !found->second;
+        if (pictureLost)
+            return;
+        // Its pixels and id are the chunk's, shared: an animation may have it on a layer of every frame.
+        auto named = std::make_shared<PatternPicture>(*found->second);
+        named->name = at("name").toString();
+        v = std::move(named);
+    }
+    template <typename Paint, typename Fields> void inside(const char* key, Paint& v, const Fields& fields) {
+        const QJsonObject own = at(key).toObject();
+        StyleFieldReader r{own, patterns};
+        fields(r, v);
+        ok = ok && r.ok;
+    }
+};
+
+// A layer's styles. One that is damaged is left as the dialog starts it, off, and one whose picture is lost is switched off; `lost`
+// then has their names. The paint is what matters: a file is never refused for its styles.
+LayerStyles stylesFromJson(const QJsonValue& value, const Patterns& patterns, QStringList& lost) {
+    LayerStyles out;
+    const QJsonObject given = value.toObject();
+    visitStyles(out, [&](const char* key, const char* title, auto& style, const auto& fields) {
+        const QJsonObject o = given.value(QLatin1String(key)).toObject();
+        auto read = style;
+        StyleFieldReader r{o, patterns};
+        r.boolean("on", read.on);
+        fields(r, read);
+        if (r.ok && !r.pictureLost) {
+            style = std::move(read);
+            return;
+        }
+        lost << QCoreApplication::translate("DoodleFormat", title);
+        if (r.ok) {
+            read.on = false;
+            style = std::move(read);
+        }
+    });
+    return out;
+}
+
 struct TreeBuilder {
     ManifestReader& m;
     QSet<std::uint32_t> ids;
     std::uint32_t maxId = 0;
     int count = 0;
+    const Patterns* patterns = nullptr;  // in a file that may have styles (kStylesVersion)
+    QStringList notes;  // the styles left out
+
+    void readStyles(const QJsonObject& o, LayerProps& p) {
+        if (!patterns || !o.contains(QLatin1String("styles")))
+            return;
+        QStringList lost;
+        p.styles = stylesFromJson(o.value(QLatin1String("styles")), *patterns, lost);
+        if (!lost.isEmpty())
+            notes << QCoreApplication::translate("DoodleFormat", "On the layer “%1”, these styles were damaged and are off: %2.")
+                         .arg(p.name, lost.join(QStringLiteral(", ")));
+    }
 
     bool buildNodes(const QJsonArray& in, int depth, std::vector<LayerNode>& out) {
         if (depth > kMaxDepth) {
@@ -935,6 +1199,7 @@ struct TreeBuilder {
                     p.paper.scale = static_cast<int>(m.integer(po, "scale", LayerPaper::kMinScale, LayerPaper::kMaxScale));
                 }
             }
+            readStyles(o, p);
             if (p.kind == LayerKind::Folder) {
                 if (!o.value(QLatin1String("children")).isArray())
                     m.fail(QStringLiteral("(folder children)"));
@@ -1309,6 +1574,13 @@ std::optional<OlderVideo> olderVideoOf(Animation& a, OlderParts& older, const Vi
     return OlderVideo{v, t.id, older.pictures};
 }
 
+// Whether the file is a canvas with composites: always in kCompositesVersion, by its list in kStylesVersion, and never in an earlier
+// one, which no build wrote them in.
+bool holdsComposites(const QJsonObject& animation, std::uint32_t version) {
+    return version == DoodleFormat::kStylesVersion ? animation.contains(QLatin1String("composites"))
+                                                   : version == DoodleFormat::kCompositesVersion;
+}
+
 Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, ManifestReader& m, std::vector<std::vector<LayerNode>>& held,
                          std::optional<OlderVideo>& olderVideo, std::uint32_t version) {
     OlderParts older;
@@ -1324,8 +1596,7 @@ Animation parseAnimation(const QJsonValue& value, TreeBuilder& builder, Manifest
         return a;
     }
     QSet<int> frameIds, trackIds;
-    // In a file of kCompositesVersion, always; in any other, never: no build wrote them there.
-    const bool composites = version >= DoodleFormat::kCompositesVersion;
+    const bool composites = holdsComposites(o, version);
     const QJsonArray listed = o.value(QLatin1String("composites")).toArray();
     if (composites ? !tracks : o.contains(QLatin1String("composites")) || o.contains(QLatin1String("nextCompositeId")))
         m.fail(QStringLiteral("(composites)"));
@@ -1435,7 +1706,38 @@ struct Manifest {
     std::vector<ReferencedFile> referencedFiles;
     std::vector<std::vector<LayerNode>> heldShared;  // by track: a version 23 hidden track's shared layers (parseShared)
     QSet<int> strayTracks;  // the tracks whose stray layers are to be put away (ManifestReader)
+    QStringList notes;  // what of the layers' styles was left out
 };
+
+// A file's patterns as its manifest lists them.
+struct ListedPattern {
+    QByteArray id;
+    QSize size;
+    qint64 bytes = 0;  // its chunk's payload
+};
+
+// Reads the pictures' chunks, which follow the manifest, for the manifest's layers to take.
+using ReadPatterns = std::function<FileResult<Patterns>(const std::vector<ListedPattern>&)>;
+
+std::vector<ListedPattern> listedPatterns(const QJsonObject& root, ManifestReader& m) {
+    std::vector<ListedPattern> out;
+    QSet<QByteArray> ids;
+    for (const QJsonValue& v : root.value(QLatin1String("patterns")).toArray()) {
+        const QJsonObject o = v.toObject();
+        ListedPattern p;
+        p.id = o.value(QLatin1String("id")).toString().toLatin1();
+        p.size.setWidth(static_cast<int>(m.integer(o, "width", 1, PatternPicture::kMaxSide)));
+        p.size.setHeight(static_cast<int>(m.integer(o, "height", 1, PatternPicture::kMaxSide)));
+        p.bytes = m.integer(o, "bytes", 1, static_cast<qint64>(kMaxChunk));
+        if (p.id.isEmpty() || ids.contains(p.id) || out.size() >= std::size_t(kMaxLayers))
+            m.fail(QStringLiteral("(patterns)"));
+        if (!m.ok)
+            return {};
+        ids.insert(p.id);
+        out.push_back(std::move(p));
+    }
+    return out;
+}
 
 // A version 23 hidden track's shared layers, their pixels read, become the own layers of its frame at the playhead, at the
 // bottom: showing the track again shows the same picture there.
@@ -1449,7 +1751,7 @@ void keepHeldShared(AnimationTrack& t, int beat, std::vector<LayerNode>& held) {
     frame = FrameLayers::make(std::move(own));
 }
 
-FileResult<Manifest> parseManifest(const QByteArray& compressed, std::uint32_t version, bool repairs) {
+FileResult<Manifest> parseManifest(const QByteArray& compressed, std::uint32_t version, bool repairs, const ReadPatterns& readPatterns) {
     using R = FileResult<Manifest>;
     if (compressed.size() < 4)
         return R::failure(corrupt(QStringLiteral("(manifest)")));
@@ -1511,11 +1813,25 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed, std::uint32_t v
     }
     if (!root.value(QLatin1String("layers")).isArray())
         m.fail(QStringLiteral("(layers)"));
-    TreeBuilder builder{m, {}, 0, 0};
+    Patterns patterns;
+    TreeBuilder builder{m, {}, 0, 0, nullptr, {}};
+    if (version >= DoodleFormat::kStylesVersion) {
+        out.content.state.globalLight = static_cast<int>(m.integer(root, "globalLight", -LayerStyles::kMostAngle, LayerStyles::kMostAngle));
+        const std::vector<ListedPattern> listed = listedPatterns(root, m);
+        if (m.ok) {
+            FileResult<Patterns> read = readPatterns(listed);
+            if (!read)
+                return R::failure(read.error());
+            patterns = std::move(read.value());
+        }
+        builder.patterns = &patterns;
+    } else if (root.contains(QLatin1String("globalLight"))) {
+        m.fail(QStringLiteral("(styles)"));  // no build wrote them there: the version itself is damaged
+    }
     if (m.ok)
         builder.buildNodes(root.value(QLatin1String("layers")).toArray(), 0, out.content.state.layers.root().children);
     // With composites the stack may hold nothing of the canvas's own, every track being on a block; then no layer is current.
-    const bool composites = version >= DoodleFormat::kCompositesVersion;
+    const bool composites = holdsComposites(root.value(QLatin1String("animation")).toObject(), version);
     const bool nothingInStack = out.content.state.layers.root().children.empty();
     if (m.ok && nothingInStack && !composites)
         m.fail(QStringLiteral("(no layers)"));
@@ -1541,8 +1857,46 @@ FileResult<Manifest> parseManifest(const QByteArray& compressed, std::uint32_t v
     if (!m.ok)
         return R::failure(FileError{FileError::Kind::Corrupt, m.problem});
     out.strayTracks = m.strayTracks;
+    out.notes = builder.notes;
     out.content.state.layers.setNextIdValue(nextId);
     out.content.state.current = LayerId(current);
+    return out;
+}
+
+// A pattern from its chunk's bytes, head and checksum included; null when any of them is wrong.
+std::shared_ptr<const PatternPicture> patternFrom(const QByteArray& chunk, const ListedPattern& listed) {
+    ByteReader r(chunk, ByteOrder::Little);
+    const bool named = std::memcmp(r.span(4), kPatternChunk, 4) == 0;
+    const bool measured = r.u64() == std::uint64_t(listed.bytes);
+    const QByteArray payload = chunk.mid(kChunkHeadBytes, listed.bytes);
+    r.span(std::size_t(listed.bytes));
+    if (!named || !measured || r.u32() != chunkCrc(kPatternChunk, payload))
+        return nullptr;
+    const qsizetype row = listed.size.width() * kPatternPixelBytes, all = row * listed.size.height();
+    const std::optional<QByteArray> pixels =
+        io::unpackQCompressed(reinterpret_cast<const std::uint8_t*>(payload.constData()), std::size_t(payload.size()), std::size_t(all));
+    if (!pixels || pixels->size() != all)
+        return nullptr;
+    QImage image(listed.size, QImage::Format_RGBA8888);
+    for (int y = 0; y < image.height(); ++y)
+        std::memcpy(image.scanLine(y), pixels->constData() + y * row, std::size_t(row));
+    auto picture = PatternPicture::make({}, image);
+    return picture->id == listed.id ? picture : nullptr;
+}
+
+// The patterns' chunks, stepped over by the lengths the manifest gives, never their own: a damaged one leaves the reading of the paint
+// after it where it should be, and is only left out.
+FileResult<Patterns> readPatternChunks(QIODevice& device, const std::vector<ListedPattern>& listed, file_limits::DecodeBudget& budget) {
+    using R = FileResult<Patterns>;
+    Patterns out;
+    for (const ListedPattern& p : listed) {
+        if (!budget.take(p.size.width() * std::int64_t{kPatternPixelBytes} * p.size.height()))
+            return R::failure({FileError::Kind::TooLarge, QStringLiteral("(patterns)")});
+        const auto chunk = readExact(device, std::uint64_t(kChunkHeadBytes + p.bytes + kChunkCrcBytes));
+        if (!chunk)
+            return R::failure(chunk.error());
+        out.emplace(p.id, patternFrom(chunk.value(), p));
+    }
     return out;
 }
 
@@ -2285,12 +2639,12 @@ private:
         QByteArray payload;
     };
 
-    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the six after it.
+    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the seven after it.
     static bool copiable(std::uint32_t version) {
         return version == DoodleFormat::kAnimationVersion || version == DoodleFormat::kEightBitVersion ||
                version == DoodleFormat::kSharedTilesVersion || version == DoodleFormat::kOffCanvasMaskVersion ||
                version == DoodleFormat::kSplitTilesVersion || version == DoodleFormat::kModelledTilesVersion ||
-               version == DoodleFormat::kCompositesVersion;
+               version == DoodleFormat::kCompositesVersion || version == DoodleFormat::kStylesVersion;
     }
 
     // The frame's chunks from its bytes: each whole, a layer's or a mask's, its CRC right and the one its reference recorded.
@@ -2511,8 +2865,9 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
     ByteWriter head(ByteOrder::Little);
     head.bytes(reinterpret_cast<const char*>(kMagic.data()), kMagic.size());
     const Animation& animation = content.state.animation;
-    const bool composites = hasComposites(animation);
-    head.u32(composites                ? DoodleFormat::kCompositesVersion
+    const bool composites = hasComposites(animation), styled = hasStyles(content);
+    head.u32(styled                    ? DoodleFormat::kStylesVersion
+             : composites              ? DoodleFormat::kCompositesVersion
              : hasAnimation(animation) ? DoodleFormat::kAnimationVersion
                                        : DoodleFormat::kVersion);
     // Every frame, the tracks' before the composites': counted, pointed at and written in this order, and read in it.
@@ -2559,9 +2914,14 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
             refs[frame.layers.get()] = {it->second, std::move(ref)};
         }
     }
+    const std::vector<PackedPattern> patterns = packedPatterns(content);
     if (!writeAll(device, head.data().constData(), head.data().size()) ||
-        !writeChunk(device, kManifestChunk, manifest(content, referencedFiles)))
+        !writeChunk(device, kManifestChunk, manifest(content, referencedFiles, &patterns)))
         return FileResult<>::failure(failed);
+    // Before the pixels: a frame's preview, made on another thread while the rest is read, draws the patterns.
+    for (const PackedPattern& p : patterns)
+        if (!writeChunk(device, kPatternChunk, p.payload))
+            return FileResult<>::failure(failed);
     std::optional<FileError> refused;
     // An animation's 8-bit tiles take the smaller codec, and the header says kEightBitVersion once any did: written over at the
     // end, so a device that can't go back (a pipe) writes them as before. Likewise a layer tile takes Split, and the header says
@@ -2696,8 +3056,9 @@ FileResult<> writeCanvas(const DocumentContent& given, QIODevice& device, std::v
         return FileResult<>::failure(failed);
     if (!writeChunk(device, kEndChunk, {}))
         return FileResult<>::failure(failed);
-    // The highest version the file needs: each holds what those before it may. A canvas with composites said its own at the start.
-    if (composites)
+    // The highest version the file needs: each holds what those before it may. A canvas with styles or composites said its own at the
+    // start.
+    if (styled || composites)
         return {};
     if (packing.usedModelled ? !markVersion(device, DoodleFormat::kModelledTilesVersion)
         : packing.usedSplit  ? !markVersion(device, DoodleFormat::kSplitTilesVersion)
@@ -3086,7 +3447,8 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
         version != DoodleFormat::kOneTrackVersion && version != DoodleFormat::kFramesTracksVersion &&
         version != DoodleFormat::kEightBitVersion && version != DoodleFormat::kSharedTilesVersion &&
         version != DoodleFormat::kOffCanvasMaskVersion && version != DoodleFormat::kSplitTilesVersion &&
-        version != DoodleFormat::kModelledTilesVersion && version != DoodleFormat::kCompositesVersion)
+        version != DoodleFormat::kModelledTilesVersion && version != DoodleFormat::kCompositesVersion &&
+        version != DoodleFormat::kStylesVersion)
         return R::failure(FileError{FileError::Kind::UnsupportedVersion, QStringLiteral("(file version %1)").arg(version)});
 
     auto first = readChunk(device);
@@ -3095,19 +3457,20 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
     if (!first.value().is(kManifestChunk))
         return R::failure(corrupt(QStringLiteral("(the canvas description is missing)")));
     const bool repairs = !check && repairedVersion(version);  // a save's read-back must refuse what the save got wrong
-    auto parsed = parseManifest(first.value().payload, version, repairs);
-    if (!parsed)
-        return R::failure(parsed.error());
-    Manifest description = parsed.value();
-    DocumentContent& content = description.content;
 
-    // Every layer's pixels and mask, the canvas's and the frames', and the selection together.
+    // The patterns, every layer's pixels and mask, the canvas's and the frames', and the selection together.
     std::optional<file_limits::DecodeBudget> budgetHeld;
     if (check)
         budgetHeld.emplace(file_limits::DecodeBudget::ReadingBack{});
     else
         budgetHeld.emplace();
     file_limits::DecodeBudget& budget = *budgetHeld;
+    auto parsed = parseManifest(first.value().payload, version, repairs,
+                                [&](const std::vector<ListedPattern>& listed) { return readPatternChunks(device, listed, budget); });
+    if (!parsed)
+        return R::failure(parsed.error());
+    Manifest description = parsed.value();
+    DocumentContent& content = description.content;
     TileSource tiles;
     tiles.allowed = version >= DoodleFormat::kSharedTilesVersion;
     tiles.offCanvasMasks = version >= DoodleFormat::kOffCanvasMaskVersion;
@@ -3219,7 +3582,7 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
             content.state.selection = SelectionMask(content.size());
         }
     }
-    QStringList notes;
+    QStringList notes = description.notes;
     auto end = readChunk(device);
     for (SoundClip& clip : content.state.animation.sounds) {
         if (!end)
