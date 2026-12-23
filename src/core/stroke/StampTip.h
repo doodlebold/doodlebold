@@ -365,6 +365,10 @@ struct StampTip {
     // The paper laid on the stroke's whole coat at the merge (StrokeMerge's TileShares), not stamp by stamp: the coat goes on building
     // through the paper past kPaperFullDensity as stamps add up, so a pixel takes stamps until kPaperSolidDensity, not kSolidDensity.
     bool coatBuildsThroughPaper = false;
+    // With a blot map on too: that paper, and StrokePaint::leastShare, for each pixel to stop when its own paint is full
+    // (isFullThroughPaper) in place of kPaperSolidDensity. Null without both.
+    std::shared_ptr<const class PaperGrain> blotPaper{};
+    float blotLeastShare = 0.0f;
     // Each pen sample's stamps go straight onto a copy of the layer as one mask, in whole numbers, a tile every stamp covers whole moved
     // by one factor (StampLayer::layDirectOnto).
     bool layDirect = false;
@@ -547,6 +551,8 @@ private:
     // any took paint.
     bool paperEight(Job& job, std::size_t i, int x, int y, const float* darks) const;
     void layPixel(Job& job, std::size_t i, int x, int y, bool cutWhole = false) const;
+    // With StampTip::blotPaper: whether more stamps show nothing more at a pixel of the job's tile, by its own share of the paper.
+    bool isFullByItsShare(Job& job, int index) const;
     // The share of a pass formed stamp i makes over pixel (x, y), for DensityTile::passes: within its round outline, the path it stands
     // for over its diameter, so a pass through the middle adds about 1 whatever the spacing. 0 when they aren't counted.
     float passOf(std::size_t i, int x, int y) const;

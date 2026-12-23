@@ -12,6 +12,7 @@
 #include "core/stroke/StrokeReplay.h"
 #include "core/stroke/StrokeWorker.h"
 
+#include "core/util/CpuCores.h"
 #include "core/util/ThreadPriority.h"
 #include "core/util/WorkerPool.h"
 
@@ -39,6 +40,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -1849,6 +1851,60 @@ TEST(StrokeMerge, PaperCoatBuildsPastFull) {
     EXPECT_LE(alphaWith(100.0f, 0.0f, false, 0.5f), 0.5 + 1e-4) << "never past the stroke's opacity";
 }
 
+// A pixel stops taking stamps only once more would show nothing: where isFullThroughPaper first says so, for shares from a black spot's to
+// the paper's highest tops, the merge lays the same as with a hundred times the paint, at a full coat and at thinner ones.
+TEST(StrokeMerge, FullGrainsTakeNoMore) {
+    constexpr float kFarMore = 100.0f;
+    DensityTile density;
+    density.shape[0] = 1.0f;
+    density.passes.assign(Tile::kSize * Tile::kSize, 0.0f);
+    for (const int grey : {255, 250, 230, 200, 128, 0})
+        for (const int opacity : {255, 128, 26}) {  // the panel's steps, each a whole number of 16-bit levels
+            StrokePaint paint;
+            paint.opacity = static_cast<float>(opacity) / 255.0f;
+            paint.countsPasses = true;
+            paint.leastShare = blotLeastShare(14.4);
+            paint.grain = std::make_shared<const PaperGrain>(greyPicture(4, 4, grey), 1.0, 1.0, true);
+            const auto laid = [&](float passes) {
+                density.passes[0] = passes;
+                density.value[0] = passes * kPaperFullDensity;
+                Tile tile;
+                mergeDensityTile(density, paint, tile, nullptr, TileCoord{0, 0});
+                return tile.px[3];
+            };
+            const float share = shareThroughPaper(paint.grain->shareAt(0, 0), paint.leastShare);
+            float passes = kPaperFullCoats / share;
+            while (!isFullThroughPaper(passes * kPaperFullDensity, passes, share))
+                passes = std::nextafter(passes, std::numeric_limits<float>::infinity());
+            EXPECT_EQ(laid(passes), laid(passes * kFarMore)) << "grey " << grey << ", opacity " << opacity;
+            EXPECT_LT(laid(passes / 2.0f), laid(passes)) << "grey " << grey << ", opacity " << opacity << ": and not long before";
+        }
+}
+
+// The least share is one over the brush's size, down to 5 px; smaller brushes take that one's, so a texture isn't washed out.
+TEST(StrokeMerge, SmallBrushesShareOneFloor) {
+    EXPECT_FLOAT_EQ(blotLeastShare(10.0), 2.0f * blotLeastShare(20.0));
+    EXPECT_GT(blotLeastShare(5.0), blotLeastShare(5.1));
+    for (const double size : {0.1, 1.0, 4.9})
+        EXPECT_EQ(blotLeastShare(size), blotLeastShare(5.0)) << size << " px";
+}
+
+// Only the dark grains take more than their own share, and none does without both pictures (the least share 0).
+TEST(StrokeMerge, LighterGrainsKeepTheirShare) {
+    constexpr int kShares = 1 << 16;
+    const float least = blotLeastShare(14.4);
+    float before = 0.0f;
+    for (int i = 0; i <= kShares; ++i) {
+        const float share = static_cast<float>(i) / kShares, through = shareThroughPaper(share, least);
+        ASSERT_EQ(shareThroughPaper(share, 0.0f), share);
+        ASSERT_GE(through, std::max(least, before)) << share << ": a lighter grain never takes less";
+        if (share > 4.0f * least) {
+            ASSERT_EQ(through, share);
+        }
+        before = through;
+    }
+}
+
 // A soft Shape's coat is laid through the paper's tops: where its outline is whole the paper shows as a share of the paint,
 // and as the outline fades only the paper's higher tops take any.
 TEST(StrokeMerge, ASoftEdgeBreaksIntoThePapersTops) {
@@ -2207,8 +2263,9 @@ const BrushResourceLibrary& ownPictures() {
 constexpr double kWanderReach = 3.0;
 constexpr int kWanderLength = 660, kWanderEnds = 40;
 
-// The alphas under the tip's middle after `passes` passes in one stroke along a line that wanders, as a hand's does.
-std::vector<int> wandered(const BrushResourceLibrary& library, const BrushSettings& settings, int passes) {
+// The alphas under the tip's middle after `passes` passes along a line that wanders, as a hand's does, in one stroke or each a stroke
+// of its own.
+std::vector<int> wandered(const BrushResourceLibrary& library, const BrushSettings& settings, int passes, bool oneStroke = true) {
     RebuiltStroke::setResources(&library);
     Document doc(QSize(kWanderLength, 80), Qt::white);
     StrokeController stroke(&doc);
@@ -2216,7 +2273,9 @@ std::vector<int> wandered(const BrushResourceLibrary& library, const BrushSettin
         for (int along = 0; along <= kWanderLength; along += kPassStep) {
             const double x = pass % 2 == 0 ? along : kWanderLength - along;
             const double y = 40.0 + kWanderReach * std::sin(pass * 2.4 + x * 0.03);  // each pass on a path of its own
-            if (pass == 0 && along == 0) {
+            if (along == 0 && (pass == 0 || !oneStroke)) {
+                if (pass > 0)
+                    stroke.finish();
                 EXPECT_TRUE(stroke.begin(pen(x, y, 1.0), Qt::black, settings));
             } else {
                 stroke.add(pen(x, y, 1.0));
@@ -2243,11 +2302,12 @@ TEST(RebuiltStroke, ScaledTextureLeavesNoSpecks) {
 namespace {
 
 // The mean coverage, 0 to 1, of the texture's pure black spots under the tip's middle after so many passes, with the form given.
-double onBlackSpots(const QString& form, int passes) {
+double onBlackSpots(const QString& form, int passes, bool oneStroke = true, int size = texturedPencil({}).size) {
     BrushSettings settings = texturedPencil(form);
+    settings.size = size;
     settings.texture = QStringLiteral("Spots");
     settings.textureScale = 100;
-    const std::vector<int> band = wandered(ownPictures(), settings, passes);
+    const std::vector<int> band = wandered(ownPictures(), settings, passes, oneStroke);
     const int across = kWanderLength - 2 * kWanderEnds;
     double sum = 0.0;
     int spots = 0;
@@ -2262,16 +2322,41 @@ double onBlackSpots(const QString& form, int passes) {
 
 }
 
-// With a blot map on too, a texture's pure black spots take a little paint with every pass, as the reference's do: about 1.5, 22 and
-// 62 % after 1, 16 and 64 passes.
+// With a blot map on too, a texture's pure black spots take paint with every pass, as the reference's do: at this size about 11, 36 and
+// 82 % after 1, 4 and 16 passes on a line.
 TEST(RebuiltStroke, BlotMapFillsBlackSpots) {
     const QString noise = QStringLiteral("Own Noise");
-    const double one = onBlackSpots(noise, 1), some = onBlackSpots(noise, 8), more = onBlackSpots(noise, 16);
-    EXPECT_GT(one, 0.0);
-    EXPECT_LT(one, 0.03) << "a single stroke keeps its grain";
-    EXPECT_GT(some, 3.0 * one) << one << " " << some;
-    EXPECT_GT(more, some + 0.03) << some << " " << more;
-    EXPECT_LT(more, 0.3);
+    const double one = onBlackSpots(noise, 1), some = onBlackSpots(noise, 4), more = onBlackSpots(noise, 16);
+    EXPECT_GT(one, 0.08);
+    EXPECT_LT(one, 0.16) << "a single stroke keeps its grain";
+    EXPECT_GT(some, 2.5 * one) << one << " " << some;
+    EXPECT_LT(some, 0.5);
+    EXPECT_GT(more, 0.75);
+    EXPECT_LT(more, 0.92);
+}
+
+// A brush twice as large lays half the density there with each pass, as the reference's does.
+TEST(RebuiltStroke, LargerBrushFillsSpotsSlower) {
+    constexpr int kSmall = 140, kLarge = 280, kPasses = 4;  // tenths of a pixel
+    const auto density = [](int size) { return -std::log(1.0 - onBlackSpots(QStringLiteral("Own Noise"), kPasses, true, size)); };
+    EXPECT_NEAR(density(kSmall) / density(kLarge), 2.0, 0.3);
+}
+
+// One stroke goes on filling them as separate strokes do, past where a stroke's lighter grains are full.
+TEST(RebuiltStroke, OneStrokeFillsBlackSpots) {
+    const QString noise = QStringLiteral("Own Noise");
+    constexpr int kPasses = 64;
+    EXPECT_NEAR(onBlackSpots(noise, kPasses), onBlackSpots(noise, kPasses, false), 0.02);
+}
+
+// Each pixel stops by its own grain, so what's laid doesn't depend on how many cores share the tiles.
+TEST(RebuiltStroke, DarkGrainsSameOnEveryCore) {
+    constexpr int kPasses = 24;  // past where the lighter grains stop
+    const BrushSettings settings = texturedPencil(QStringLiteral("Own Noise"));
+    cpu_cores::setLimit(1);
+    const std::vector<int> alone = wandered(ownPictures(), settings, kPasses);
+    cpu_cores::setLimit(0);
+    EXPECT_EQ(alone, wandered(ownPictures(), settings, kPasses));
 }
 
 // Without a blot map they stay bare however often a stroke goes over them, as the reference's do; a brush shape is no blot map.
