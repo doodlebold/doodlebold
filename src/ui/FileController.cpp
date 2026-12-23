@@ -195,18 +195,36 @@ bool FileController::askScaleDown(const QString& title, const QString& what, QSi
     return box.clickedButton() == scale;
 }
 
-bool FileController::askCutLayers(const QString& title, const QString& fileName, const QStringList& layers) {
+// The layers a question is about, a line each.
+QString FileController::linesOfLayers(const QStringList& layers) {
     constexpr int kMostNamed = 5;  // layers named in the question, so it stays a few lines however many there are
     QStringList named = layers.mid(0, kMostNamed);
     if (layers.size() > kMostNamed)
         named << tr("and %n more", nullptr, static_cast<int>(layers.size()) - kMostNamed);
+    return named.join(QLatin1Char('\n'));
+}
+
+bool FileController::askCutLayers(const QString& title, const QString& fileName, const QStringList& layers) {
     QMessageBox box(QMessageBox::Warning, title,
                     tr("What these layers hold past the canvas reaches too far for “%1”. Only the part on the canvas will be in the "
                        "file:\n\n%2\n\nA .doodle file keeps all of it.")
-                        .arg(fileName, named.join(QLatin1Char('\n'))),
+                        .arg(fileName, linesOfLayers(layers)),
                     QMessageBox::Cancel, m_parent);
     box.setTextFormat(Qt::PlainText);  // a layer's name may come from a file, and isn't markup
     const QPushButton* write = box.addButton(tr("Leave It Out"), QMessageBox::AcceptRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    return box.clickedButton() == write;
+}
+
+bool FileController::askLostStyles(const QString& title, const QString& fileName, const QStringList& layers) {
+    QMessageBox box(QMessageBox::Warning, title,
+                    tr("“%1” can't keep layer styles. Its layers will be saved without them:\n\n%2\n\nTo keep how they look, use "
+                       "Rasterize on them first. A .doodle file keeps them.")
+                        .arg(fileName, linesOfLayers(layers)),
+                    QMessageBox::Cancel, m_parent);
+    box.setTextFormat(Qt::PlainText);  // a layer's name may come from a file, and isn't markup
+    const QPushButton* write = box.addButton(tr("Save Without Styles"), QMessageBox::AcceptRole);
     box.setDefaultButton(QMessageBox::Cancel);
     box.exec();
     return box.clickedButton() == write;
@@ -305,10 +323,29 @@ void FileController::rememberOptions(Document* doc, const ExportOptions& options
     m_options.insert(doc, options);
 }
 
+namespace {
+
+// The layers whose styles a file of this format would lose, as the Layers panel lists them; hidden ones too, for theirs are lost as well.
+// A flat picture has no layers to lose them: it shows them.
+QStringList layersLosingStyles(const DocumentFormat& format, const DocumentContent& content) {
+    QStringList names;
+    if (format.features().layers && !format.isLossless())
+        for (const LayerNode* n : content.state.layers.displayOrder())
+            if (n->props.styles.shows())
+                names << n->props.name;
+    return names;
+}
+
+}
+
 bool FileController::write(Document* doc, const QString& path, const DocumentFormat& format, const ExportOptions& options, bool saving) {
     const DocumentContent content = doc->content();
+    const QString title = saving ? tr("Save") : tr("Export"), fileName = QFileInfo(path).fileName();
     const QStringList cut = format.layersCutToCanvas(content);
-    if (!cut.isEmpty() && !askCutLayers(saving ? tr("Save") : tr("Export"), QFileInfo(path).fileName(), cut))
+    if (!cut.isEmpty() && !askCutLayers(title, fileName, cut))
+        return false;
+    const QStringList unstyled = layersLosingStyles(format, content);
+    if (!unstyled.isEmpty() && !askLostStyles(title, fileName, unstyled))
         return false;
     FileResult<> result;
     {

@@ -83,8 +83,11 @@ protected:
     virtual bool askScaleDown(const QString& title, const QString& what, QSize size);
     // "What these layers hold past the canvas won't be in the file": true to write it all the same.
     virtual bool askCutLayers(const QString& title, const QString& fileName, const QStringList& layers);
+    // "The file can't keep these layers' styles": true to write it without them.
+    virtual bool askLostStyles(const QString& title, const QString& fileName, const QStringList& layers);
 
 private:
+    static QString linesOfLayers(const QStringList& layers);
     void rememberOptions(Document* doc, const ExportOptions& options);
     bool waitForStroke(Document* doc);
     bool write(Document* doc, const QString& path, const DocumentFormat& format, const ExportOptions& options, bool saving);
