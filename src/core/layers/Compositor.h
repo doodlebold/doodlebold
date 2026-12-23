@@ -10,6 +10,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace doodlebold::styles {
+class StyleCache;
+}
+
 namespace doodlebold {
 
 // Flattens a layer tree on the CPU, float per channel, one 64×64 tile at a time, tiles in parallel. Siblings go bottom → top; a
@@ -19,6 +23,10 @@ namespace doodlebold {
 // blended with the base's mode and opacity. A mask acts with the layer's mode as blend::coverageActsAsAlpha says.
 // A layer's paper texture is applied to its own colour when its content is read, before clipping,
 // opacity, mode and mask: the layer's pixels stay plain.
+// A layer's styles (LayerStyles) are drawn wherever it is, in every picture made here (StyleRender.h): its drop shadow, outer glow and
+// the stroke outside its shape below its paint, its pattern on the paint, its inner glow and shadow on that and on the layers clipped to
+// it, then the stroke inside the shape and the bevel; its opacity fades them all together. A Pass Through folder with styles is
+// composited in isolation, as Normal, for they need its shape. A clipped layer's own styles stay inside its base.
 class Compositor {
 public:
     // Blends the layers of rect onto the opaque paper colour, the bottom-most backdrop for every blend mode. out
@@ -28,8 +36,9 @@ public:
     // backdrop, as in an export) and then over `backdrop`. Same output contract as renderOpaque().
     static void renderOverBackdrop(const LayerStack& stack, const QRect& rect, const Backdrop& backdrop, QImage* out);
     static void renderDisplay(const LayerStack& stack, const QRect& rect, const CanvasBackground& background, QImage* out);
+    // `styleCache` keeps the layers' styles for the next time (null: only while this picture is made).
     static void renderDisplayTiles(const LayerStack& stack, const std::vector<QPoint>& tiles, const CanvasBackground& background,
-                                   QImage* out);
+                                   QImage* out, styles::StyleCache* styleCache = nullptr);
     // The same tiles for a view zoomed out by 2^level, each layer averaged over blocks of 2^level pixels a side first and the
     // blocks composited as pixels, into `out`, the canvas at that scale. Only for showing, at a fraction of the work.
     // In place of one layer's tiles, a running stroke's blocks for them, as reduceTile() makes them, where it has them.
@@ -38,7 +47,8 @@ public:
         const std::unordered_map<TileCoord, std::vector<float>, TileCoordHash>* blocks = nullptr;
     };
     static void renderDisplayTilesReduced(const LayerStack& stack, const std::vector<QPoint>& tiles, const CanvasBackground& background,
-                                          int level, QImage* out, const ReducedOverride* override = nullptr);
+                                          int level, QImage* out, const ReducedOverride* override = nullptr,
+                                          styles::StyleCache* styleCache = nullptr);
     // Tile `at` averaged over blocks of 2^level pixels a side: (64 >> level)^2 pixels of four floats, premultiplied, 0 to 1. A block
     // part off a canvas `canvas` in size is the average of its pixels on it: what a layer keeps past the edge is left out.
     static void reduceTile(const Tile& tile, TileCoord at, const QSize& canvas, int level, float* out);
@@ -55,9 +65,9 @@ public:
 
 private:
     static void renderOpaqueTiles(const LayerStack& stack, const std::vector<QPoint>& tiles, const QRect& r, const QColor& paper,
-                                  QImage* out);
+                                  QImage* out, styles::StyleCache* styleCache = nullptr);
     static void renderOverBackdropTiles(const LayerStack& stack, const std::vector<QPoint>& tiles, const QRect& r, const Backdrop& backdrop,
-                                        QImage* out);
+                                        QImage* out, styles::StyleCache* styleCache = nullptr);
 };
 
 }

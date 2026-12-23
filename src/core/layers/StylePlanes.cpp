@@ -24,12 +24,13 @@ constexpr int kEdgeMargin = 1;
 // and that one's own neighbours, which say where between them the edge runs.
 constexpr int kDistanceMargin = 3 * kEdgeMargin;
 
-// The shape (shapeOf): how far round a pixel, in px at full size, the most and least solid paint are looked for. A soft rim wider than
-// this is told from an even wash by its slope alone.
-constexpr double kShapeReach = 8.0;
+// The shape (shapeOf): how far round a pixel, in px at full size, the most and least solid paint are looked for. From anywhere in a rim
+// this wide both its ends are seen, so nothing of the paper shows between the paint and its shadow. At 8 px, a rim of 12 px let 8 % of
+// it through.
+constexpr double kShapeReach = 12.0;
 // Paint that fades from solid to nothing over this many px at full size, or fewer, is an edge, and a shadow shows through it as through
-// an antialiased one; one that fades more slowly is so by degrees, and an even wash is none at all. Double kShapeReach, so that from the
-// middle of such a rim both its ends are seen.
+// an antialiased one; one that fades more slowly is so by degrees, and an even wash is none at all. A little more than kShapeReach, for
+// the change from one to the other to begin past the rims that are seen whole.
 constexpr double kEdgeWidth = 16.0;
 // Paint more solid than this is a full shape. Fainter paint counts by its share of it, so specks and an eraser's last traces, which
 // can't be seen, get no stroke of their own, and a soft brush's stroke lies near the paint that shows. Its shadow is as faint as it is,
@@ -154,7 +155,9 @@ QPoint shadowOffset(const LayerStyles::Shadow& s) {
 }
 
 QMargins LayerStyles::reach() const {
-    const QMargins r = styles::readsAt(*this, 0);
+    QMargins r;
+    for (int level = 0; level <= styles::kMostReducedLevel; ++level)
+        r = united(r, styles::readsAt(*this, level) * (1 << level));  // a picture made smaller reads whole blocks, a little further
     return {r.right(), r.bottom(), r.left(), r.top()};
 }
 

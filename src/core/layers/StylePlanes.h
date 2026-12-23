@@ -18,6 +18,10 @@
 // distance is taken from the pixel itself, so a pixel comes out the same whichever block it is made in, on any number of threads.
 namespace doodlebold::styles {
 
+// The smallest picture the canvas is shown from while a layer's styles show, as a level: half size (2^1). Smaller ones would draw a
+// style of a few px too roughly to tell what it will look like.
+inline constexpr int kMostReducedLevel = 1;
+
 // Values over a rectangle of pixels.
 template <typename T> struct Grid {
     QRect rect;
