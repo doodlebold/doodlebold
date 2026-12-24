@@ -37,6 +37,7 @@
 
 namespace doodlebold {
 
+class QuickShapeEdit;
 class QuickShapePill;
 class QuickShapeTool;
 
@@ -146,10 +147,13 @@ public:
     bool brushOutline() const { return m_brushOutline; }
     void setStrokeTiming(bool shown);
     bool strokeTiming() const { return m_strokeTiming; }
-    // A shape that takes longer than this to repaint shows as a plain line while it changes; the brush paints it when it rests.
+    // A shape that takes longer than this to repaint shows by its stroke's look while it changes (StrokeController::showAlong); the
+    // brush paints it when it rests.
     static constexpr qint64 kShapeLiveRepaintMs = 12;
     void setShapeLiveRepaintLimit(qint64 ms) { m_shapeLiveRepaintLimit = ms; }
-    bool isPreviewingShape() const { return m_shapePreviewing; }
+    bool isPreviewingShape() const { return m_stroke.isShownAlong(); }
+    // The stroke is on its way to the shape it snapped to, or to the one just chosen for it.
+    bool isShapeGliding() const { return !m_glideFrom.empty(); }
     // The line shown while Shift is held, from where the last stroke ended to the pointer, in widget pixels: a tap or click paints it.
     std::optional<QLineF> shiftLine() const;
     QPolygonF visibleDocumentArea() const;
@@ -295,7 +299,12 @@ private:
     void moveHeldShape(const InputSample& s);
     void repaintShape();
     void shapeChanged();
-    void paintShapePreview(QPainter& painter);
+    void showShapeFrame();
+    std::vector<InputSample> shapePath() const;
+    void changeShape(const std::function<void(QuickShapeEdit&)>& change);
+    void startGlide(std::vector<InputSample> from);
+    void endGlide();
+    void landGlide();
     bool snapsToShapes() const;
     void syncShapePill();
     void placeShapePill();
@@ -386,11 +395,12 @@ private:
     std::unique_ptr<QuickShapeTool> m_shapeTool;
     QuickShapePill* m_shapePill = nullptr;
     QTimer m_shapeHold;
-    QTimer m_shapeRepaint;  // repaints of the shape wait for the next frame, so a slow brush does not hold up the pointer
+    QTimer m_shapeFrame;  // a changed shape waits for the next frame, so a slow brush does not hold up the pointer
     QPointF m_stillAt;
     bool m_shapeMoved = false;
     QTimer m_shapeSettle;
-    bool m_shapePreviewing = false;
+    std::vector<InputSample> m_glideFrom;  // where the stroke comes from while it glides; else empty
+    QElapsedTimer m_glideClock;
     qint64 m_shapeRepaintCost = 0;
     qint64 m_shapeLiveRepaintLimit = kShapeLiveRepaintMs;
     bool m_quickShapes = true;

@@ -14,6 +14,7 @@
 #include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
 #include <QPointingDevice>
 #include <QResizeEvent>
@@ -80,9 +81,19 @@ struct Rig {
     }
     QPointF circleEnd() const { return QPointF(200, 100); }
 
+    // Until a glide is over and the brush has painted the shape.
+    void arrive() {
+        QElapsedTimer timer;
+        timer.start();
+        while (canvas.isPreviewingShape() && timer.elapsed() < 5000)
+            wait(5);
+        ASSERT_FALSE(canvas.isPreviewingShape());
+        ASSERT_FALSE(canvas.isShapeGliding());
+    }
     void snapCircle() {
         drawCircle();
         ASSERT_TRUE(canvas.snapHeldStroke());
+        arrive();
     }
     void adjustCircle() {
         snapCircle();
@@ -401,6 +412,7 @@ TEST(QuickShapesPen, PenSnapsWithPressure) {
             0.2 + 0.8 * t);
     }
     ASSERT_TRUE(r.canvas.snapHeldStroke());
+    r.arrive();
     const QImage thinToThick = r.picture();
     pen(QEvent::TabletRelease, {200, 100}, 0.0);
     ASSERT_NE(r.pill(), nullptr);
@@ -433,6 +445,7 @@ TEST(QuickShapesPen, PenSnapsWithPressure) {
     Rig even;
     even.drawCircle();
     ASSERT_TRUE(even.canvas.snapHeldStroke());
+    even.arrive();
     EXPECT_NE(thinToThick, even.picture());
     EXPECT_LE(inked(280, 320, 170), inked(70, 120, 170));
     even.release(even.circleEnd());
@@ -465,7 +478,20 @@ TEST(QuickShapesHold, TheHoldTimeComesFromTheOption) {
     ASSERT_NE(r.canvas.shapeTool(), nullptr);
 }
 
-TEST(QuickShapesPreview, SlowShapePreviewsPlain) {
+// How far apart two pictures are as the mean of their pixels' alpha in levels of 255 over the pixels either has.
+double apart(const QImage& a, const QImage& b) {
+    double sum = 0.0;
+    int touched = 0;
+    for (int y = 0; y < a.height(); ++y)
+        for (int x = 0; x < a.width(); ++x) {
+            const int p = qAlpha(a.pixel(x, y)), q = qAlpha(b.pixel(x, y));
+            sum += std::abs(p - q);
+            touched += p > 0 || q > 0;
+        }
+    return touched > 0 ? sum / touched : 0.0;
+}
+
+TEST(QuickShapesPreview, SlowShapeShowsItsOwnLook) {
     Rig r;
     r.canvas.setShapeLiveRepaintLimit(-1);  // as with a shape too big to repaint in a frame
     r.adjustCircle();
@@ -477,13 +503,10 @@ TEST(QuickShapesPreview, SlowShapePreviewsPlain) {
     const QPointF from = handle;
     r.press(from);
     r.move(from + QPointF(40, 40));
+    wait(40);  // it shows at the next frame, and rests later than this
     EXPECT_TRUE(r.canvas.isPreviewingShape());
-    bool empty = true;
     const QImage during = r.picture();
-    for (int y = 0; y < during.height() && empty; ++y)
-        for (int x = 0; x < during.width() && empty; ++x)
-            empty = qAlpha(during.pixel(x, y)) == 0;
-    EXPECT_TRUE(empty) << "the brush is not run during the change";
+    EXPECT_GT(apart(during, painted), 100.0) << "it moved";
     r.canvas.grab();
 
     r.move(from + QPointF(60, 60));
@@ -491,9 +514,9 @@ TEST(QuickShapesPreview, SlowShapePreviewsPlain) {
     EXPECT_FALSE(r.canvas.isPreviewingShape()) << "it rested";
     EXPECT_NE(r.picture(), painted);
     EXPECT_NE(r.picture(), during);
-
-    r.release(from + QPointF(60, 60));
+    r.move(from + QPointF(40, 40));
     r.canvas.acceptShape();
+    EXPECT_LT(apart(r.picture(), during), 24.0) << "what showed is what the brush painted there, but for its edge";
     EXPECT_EQ(r.steps(), stepsBefore + 1);
     ASSERT_TRUE(r.doc.undo().ok());
     bool blank = true;
@@ -513,9 +536,111 @@ TEST(QuickShapesPreview, CancelRestoresTheStroke) {
     const QPointF from = handle;
     r.press(from);
     r.move(from + QPointF(40, 40));
+    wait(40);
     ASSERT_TRUE(r.canvas.isPreviewingShape());
     r.release(from + QPointF(40, 40));
     r.canvas.cancelShape();
     EXPECT_FALSE(r.canvas.isPreviewingShape());
     EXPECT_EQ(r.picture(), drawn);
+}
+
+TEST(QuickShapesGlide, SnapGlidesFromTheStroke) {
+    Rig r;
+    r.drawCircle();
+    const QImage drawn = r.picture();
+    ASSERT_TRUE(r.canvas.snapHeldStroke());
+    EXPECT_TRUE(r.canvas.isShapeGliding());
+    EXPECT_LT(apart(r.picture(), drawn), 24.0) << "it starts where it was drawn";
+    r.release(r.circleEnd());
+    EXPECT_TRUE(r.canvas.isShapeGliding()) << "lifting the pen lets it go on";
+    EXPECT_TRUE(r.canvas.shapeTool()->adjusting());
+    r.arrive();
+    const QImage arrived = r.picture();
+    r.canvas.acceptShape();
+    EXPECT_EQ(r.picture(), arrived);
+    EXPECT_EQ(r.steps(), 1);
+
+    Rig atOnce;
+    atOnce.drawCircle();
+    ASSERT_TRUE(atOnce.canvas.snapHeldStroke());
+    atOnce.release(atOnce.circleEnd());
+    atOnce.key(Qt::Key_Return);
+    EXPECT_EQ(atOnce.picture(), arrived) << "kept on the way, it's the same shape";
+    EXPECT_EQ(atOnce.steps(), 1);
+}
+
+TEST(QuickShapesGlide, PillChangesGlide) {
+    Rig r;
+    r.adjustCircle();
+    const auto glides = [&](QAbstractButton* button) {
+        const QImage before = r.picture();
+        button->click();
+        EXPECT_TRUE(r.canvas.isShapeGliding());
+        EXPECT_LT(apart(r.picture(), before), 24.0) << "it starts where it was";
+        r.arrive();
+        EXPECT_NE(r.picture(), before);
+    };
+    glides(r.pill()->shapeButton(Kind::Square));
+    glides(r.pill()->shapeButton(Kind::Polygon));
+    glides(r.pill()->moreButton());
+    glides(r.pill()->fewerButton());
+    EXPECT_EQ(r.steps(), 0);
+    // Another choice on the way goes on from where the line is.
+    r.pill()->shapeButton(Kind::Circle)->click();
+    wait(40);
+    const QImage onTheWay = r.picture();
+    r.pill()->shapeButton(Kind::Triangle)->click();
+    EXPECT_LT(apart(r.picture(), onTheWay), 60.0);
+    EXPECT_TRUE(r.canvas.isShapeGliding());
+}
+
+TEST(QuickShapesGlide, HandlesShowOnArrival) {
+    Rig r;
+    r.adjustCircle();
+    const auto handlesShow = [&] {
+        QImage overlay(kDoc, QImage::Format_ARGB32_Premultiplied);
+        overlay.fill(Qt::transparent);
+        QPainter painter(&overlay);
+        r.canvas.shapeTool()->paintOverlay(painter, QTransform());
+        painter.end();
+        QImage none(kDoc, QImage::Format_ARGB32_Premultiplied);
+        none.fill(Qt::transparent);
+        return overlay != none;
+    };
+    EXPECT_TRUE(handlesShow());
+    r.pill()->shapeButton(Kind::Square)->click();
+    EXPECT_FALSE(handlesShow());
+    r.arrive();
+    EXPECT_TRUE(handlesShow());
+}
+
+TEST(QuickShapesGlide, InputEndsItAtOnce) {
+    const auto gliding = [](Rig& r) {
+        r.adjustCircle();
+        r.pill()->shapeButton(Kind::Square)->click();
+        EXPECT_TRUE(r.canvas.isShapeGliding());
+    };
+    Rig press;
+    gliding(press);
+    const QPointF corner = press.canvas.shapeTool()->edit().boxHandle(QuickShapeEdit::Grip::BoxCorner, 2);
+    const double width = press.shape().width;
+    press.press(corner);
+    EXPECT_FALSE(press.canvas.isShapeGliding());
+    press.move(corner + QPointF(30, 30));
+    EXPECT_NEAR(press.shape().width, width + 30, 1.0) << "it took the finished shape's handle";
+    press.release(corner + QPointF(30, 30));
+
+    Rig key;
+    gliding(key);
+    key.key(Qt::Key_Shift);
+    EXPECT_FALSE(key.canvas.isShapeGliding());
+    EXPECT_NE(key.canvas.shapeTool(), nullptr);
+    key.arrive();
+
+    Rig cancel;
+    gliding(cancel);
+    cancel.canvas.cancelShape();
+    EXPECT_FALSE(cancel.canvas.isShapeGliding());
+    EXPECT_EQ(cancel.picture(), plainCirclePicture());
+    EXPECT_EQ(cancel.steps(), 1);
 }

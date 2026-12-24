@@ -784,6 +784,13 @@ void RebuiltStroke::setResources(const BrushResourceLibrary* library) {
     s_resources = library;
 }
 
+std::shared_ptr<const PaperGrain> RebuiltStroke::paperOf(const BrushSettings& settings, bool erases) {
+    if (hasBlotMap(settings))
+        return std::make_shared<const PaperGrain>(s_resources->form(settings.form)->image, settings.formScale / 100.0, 1.0,
+                                                  settings.formInvert);
+    return grainFrom(settings, settings.textureEraseLow && erases);
+}
+
 bool RebuiltStroke::canPaint(const BrushSettings& settings) {
     if (settings.tool == ToolType::PixelArtPen)
         return true;  // it reads no form or texture

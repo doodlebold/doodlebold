@@ -39,6 +39,9 @@ public:
     static inline const QString kPlainForm = QStringLiteral("Plain");
     // Where textures are found. Without a library no stroke has a texture's grain.
     static void setResources(const BrushResourceLibrary* library);
+    // The picture fixed to the canvas that these settings paint through: a blot map, or the paper, turned over for erasing if they
+    // say so. Null without either.
+    static std::shared_ptr<const PaperGrain> paperOf(const BrushSettings& settings, bool erases);
 
     void setPressureRange(PressureRange range) { m_range = range; }
     // The Clone Stamp's next stroke copies from `picture`, the pixel `offset` back from each it paints.

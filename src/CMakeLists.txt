@@ -97,6 +97,7 @@ add_library(doodlebold_core STATIC
   core/paint/StrokeSmoother.cpp core/paint/StrokeSmoother.h
   core/paint/CloneStamp.cpp core/paint/CloneStamp.h
   core/paint/QuickShape.cpp core/paint/QuickShape.h
+  core/paint/ShapePreview.cpp core/paint/ShapePreview.h
   core/raster/Channel.h core/raster/TiledImage.cpp core/raster/TiledImage.h core/raster/TileSum.h
   core/stroke/EventBacklog.cpp core/stroke/EventBacklog.h
   core/stroke/PaintTimer.cpp core/stroke/PaintTimer.h

@@ -52,6 +52,8 @@ std::vector<QPointF> shapeOutline(const QuickShape& shape);
 
 // The shape's line as pen samples, each with the pressure and tilt of the stroke at the same part of its length.
 std::vector<InputSample> shapeSamples(const QuickShape& shape, const std::vector<InputSample>& stroke);
+// `to`'s samples on their way from another path, `share` of it done: each comes from as far along `from` as it lies along `to`.
+std::vector<InputSample> glideSamples(const std::vector<InputSample>& from, const std::vector<InputSample>& to, double share);
 
 // The same box as another kind. A regular polygon has `polygonCorners` corners.
 QuickShape convertShape(const QuickShape& shape, QuickShapeKind kind, int polygonCorners);

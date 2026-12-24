@@ -1,14 +1,20 @@
+#include "core/brush/BrushResources.h"
 #include "core/document/Document.h"
 #include "core/layers/Compositor.h"
 #include "core/layers/StylePlanes.h"
 #include "core/paint/QuickShape.h"
 #include "core/paint/StrokeController.h"
+#include "core/stroke/RebuiltStroke.h"
 #include "core/timelapse/TimelapseReplay.h"
+
+#include <QTemporaryDir>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <memory>
 #include <numbers>
 #include <string>
 #include <utility>
@@ -745,6 +751,49 @@ TEST_P(QuickShapeZoomedOut, CancelLeavesNoShape) {
     EXPECT_EQ(canvas.wrongPixels(), 0);
 }
 
+// As OldLinesAreGone, for the stroke's own look, which goes on the layer's tiles too: from the snap, and after a rest.
+TEST_P(QuickShapeZoomedOut, MovedPointsLeaveNoOldLines) {
+    ZoomedOutCanvas canvas(GetParam());
+    canvas.draw(m_drawn, m_pencil);
+    const auto drag = [&](const char* from) {
+        for (const double grow : {1.6, 1.2}) {
+            const QImage last = canvas.shown().copy();
+            canvas.stroke.showAlong(grownOval(grow), canvas.level);
+            EXPECT_EQ(canvas.wrongPixels(), 0) << from << ", grown by " << grow;
+            EXPECT_NE(canvas.shown(), last) << from << ", grown by " << grow;
+        }
+    };
+    drag("as drawn");
+    canvas.stroke.repaintAlong(grownOval(1.4));
+    EXPECT_EQ(canvas.wrongPixels(), 0) << "painted at rest";
+    drag("after a rest");
+    canvas.stroke.repaintAlong(grownOval(1.4));
+    canvas.stroke.finish();
+    EXPECT_EQ(canvas.wrongPixels(), 0) << "kept";
+    ASSERT_TRUE(canvas.doc.undo().ok());
+    EXPECT_EQ(canvas.wrongPixels(), 0) << "undone";
+}
+
+// The frame timer runs through a change, and what shows then isn't paint.
+TEST_P(QuickShapeZoomedOut, TimelapseHasNoMovedPoints) {
+    ZoomedOutCanvas canvas(GetParam());
+    canvas.doc.startRecording();
+    canvas.draw(m_drawn, m_pencil);
+    const auto framesAfterOneMore = [&] {
+        canvas.shown();
+        canvas.doc.captureStrokeFrame();
+        return TimelapseReplay(*canvas.doc.timelapse()).stepCount();
+    };
+    canvas.stroke.repaintAlong(grownOval(1.0));
+    const int frames = framesAfterOneMore();
+    canvas.stroke.showAlong(grownOval(1.6), canvas.level);
+    EXPECT_EQ(framesAfterOneMore(), frames);
+    canvas.stroke.repaintAlong(grownOval(1.6));
+    EXPECT_EQ(framesAfterOneMore(), frames + 1) << "painted, it's recorded again";
+    TimelapseReplay replay(*canvas.doc.timelapse());
+    EXPECT_EQ(replay.seek(frames).convertToFormat(QImage::Format_RGBA8888_Premultiplied), canvas.doc.projection());
+}
+
 // The recorder keeps the tiles it's told changed, so a piece of an old line in a frame stayed in the recording.
 TEST_P(QuickShapeZoomedOut, TimelapseHasNoOldLines) {
     ZoomedOutCanvas canvas(GetParam());
@@ -800,4 +849,232 @@ TEST(QuickShapeStroke, StylesLeaveNoOldLines) {
     canvas.stroke.repaintAlong(grownOval(1.2));
     canvas.stroke.finish();
     EXPECT_EQ(canvas.wrongPixels(), 0) << "kept";
+}
+
+// A shape shown by its stroke's own look while it changes (StrokeController::showAlong).
+
+class QuickShapeLook : public ::testing::TestWithParam<ToolType> {
+protected:
+    static std::vector<InputSample> circleOf(double width) {
+        QuickShape shape = *recognizeShape(kCircle);
+        shape.width = shape.height = width;
+        return shapeSamples(shape, samplesOf(kCircle));
+    }
+    // A layer with paint for the Eraser to erase and the mixing tools to pick up.
+    static std::unique_ptr<Document> paintedCanvas() {
+        auto doc = std::make_unique<Document>(kCanvas, Qt::white);
+        doc->paintTarget(doc->currentLayerId()).value()->fill(QRect(40, 40, 160, 200), QColor(230, 180, 40));
+        return doc;
+    }
+    // The canvas after `change`, which ends the stroke.
+    static QImage after(const std::function<void(StrokeController&)>& change) {
+        const auto doc = paintedCanvas();
+        StrokeController stroke(doc.get());
+        drawnStroke(stroke, samplesOf(kCircle), brushOf(GetParam()));
+        change(stroke);
+        EXPECT_FALSE(stroke.isActive());
+        EXPECT_LE(doc->undoStack()->count(), 1);
+        return picture(*doc);
+    }
+};
+
+TEST_P(QuickShapeLook, PaintedAtRestAsEver) {
+    const QImage direct = after([](StrokeController& s) {
+        s.repaintAlong(circleOf(200));
+        s.finish();
+    });
+    EXPECT_EQ(after([](StrokeController& s) {
+                  s.showAlong(circleOf(300), 0);
+                  s.repaintAlong(circleOf(180));
+                  s.showAlong(circleOf(300), 2);
+                  s.showAlong(circleOf(120), 0);
+                  s.repaintAlong(circleOf(200));
+                  s.finish();
+              }),
+              direct);
+}
+
+// The layer's own tiles, which the undo step and the file are made of: which there are, and all 16 bits of each.
+TEST_P(QuickShapeLook, TilesAreTheSameToTheBit) {
+    const auto tilesAfter = [](bool shown, bool undone) {
+        const auto doc = paintedCanvas();
+        StrokeController stroke(doc.get());
+        drawnStroke(stroke, samplesOf(kCircle), brushOf(GetParam()));
+        if (shown) {
+            stroke.showAlong(circleOf(310), 0);  // into tiles the shape ends up nowhere near
+            stroke.repaintAlong(circleOf(250));
+            stroke.showAlong(circleOf(310), 2);
+        }
+        stroke.repaintAlong(circleOf(100));
+        stroke.finish();
+        if (undone) {
+            EXPECT_TRUE(doc->undo().ok());
+        }
+        return doc->currentLayer()->pixels.tiles();
+    };
+    for (const bool undone : {false, true}) {
+        const TileMap plain = tilesAfter(false, undone), after = tilesAfter(true, undone);
+        ASSERT_EQ(after.size(), plain.size()) << (undone ? "undone" : "kept");
+        for (const auto& [coord, tile] : plain) {
+            const auto found = after.find(coord);
+            ASSERT_NE(found, after.end()) << coord.x << "," << coord.y;
+            EXPECT_TRUE(std::ranges::equal(tile->px, found->second->px)) << coord.x << "," << coord.y << (undone ? " undone" : " kept");
+        }
+    }
+}
+
+TEST_P(QuickShapeLook, CancelTakesItOff) {
+    const QImage drawn = after([](StrokeController& s) { s.finish(); });
+    const QImage empty = after([](StrokeController& s) { s.cancel(); });
+    for (const bool painted : {false, true}) {
+        const auto shown = [painted](StrokeController& s) {
+            if (painted)
+                s.repaintAlong(circleOf(180));
+            s.showAlong(circleOf(300), 0);
+        };
+        EXPECT_EQ(after([&](StrokeController& s) {
+                      shown(s);
+                      s.finishAsDrawn();
+                  }),
+                  drawn);
+        EXPECT_EQ(after([&](StrokeController& s) {
+                      shown(s);
+                      s.cancel();
+                  }),
+                  empty);
+    }
+}
+
+// Nothing jumps as a change starts: along the path it was painted, the look is the paint, but for the edge's rounding.
+TEST_P(QuickShapeLook, StartsAsPainted) {
+    const auto doc = paintedCanvas();
+    StrokeController stroke(doc.get());
+    drawnStroke(stroke, samplesOf(kCircle), brushOf(GetParam()));
+    stroke.repaintAlong(circleOf(200));
+    const QImage painted = picture(*doc);
+    stroke.showAlong(circleOf(200), 0);
+    const QImage shown = picture(*doc);
+    double apart = 0.0;
+    int touched = 0;
+    for (int y = 0; y < painted.height(); ++y)
+        for (int x = 0; x < painted.width(); ++x) {
+            const QRgb a = painted.pixel(x, y), b = shown.pixel(x, y);
+            const int d = std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b)),
+                                    std::abs(qAlpha(a) - qAlpha(b))});
+            touched += d > 0;
+            apart += d;
+        }
+    const double line = 200 * kPi * brushOf(GetParam()).sizePx();  // px it covers
+    // Levels of 255 a px of the line: only its edge's, which is much of so thin a line. The Pixel Art Pen's edge has no part
+    // pixels, so where the two round differently a whole pixel differs: 20 is one in 13 of the line's.
+    const double mostApart = GetParam() == ToolType::PixelArtPen ? 20.0 : 12.0;
+    EXPECT_LT(apart / line, mostApart) << touched << " px differ";
+    stroke.cancel();
+}
+
+INSTANTIATE_TEST_SUITE_P(LineTools, QuickShapeLook,
+                         ::testing::Values(ToolType::Pencil, ToolType::Brush, ToolType::WaterColor, ToolType::Marker, ToolType::Eraser,
+                                           ToolType::PixelArtPen),
+                         [](const auto& test) { return toolTypeKey(test.param).toStdString(); });
+
+// Paper and blot maps lie on the canvas: moved, the stroke shows them where the brush will, and doesn't carry their picture along.
+TEST(QuickShape, PaperStaysOnTheCanvas) {
+    const QTemporaryDir empty;
+    BrushResourceLibrary library(empty.path());
+    RebuiltStroke::setResources(&library);
+    QuickShape larger = *recognizeShape(kCircle);
+    larger.width = larger.height = 250;
+    const std::vector<InputSample> path = shapeSamples(larger, samplesOf(kCircle));
+    for (const bool blots : {false, true}) {
+        BrushSettings brush = brushOf(ToolType::Pencil);
+        brush.size = 400;
+        if (blots)
+            brush.form = QStringLiteral("Blots");
+        else
+            brush.texture = QStringLiteral("Rough");
+        const auto pictureAfter = [&](const std::function<void(StrokeController&)>& change) {
+            Document doc(kCanvas, Qt::white);
+            StrokeController stroke(&doc);
+            drawnStroke(stroke, samplesOf(kCircle), brush);
+            change(stroke);
+            const QImage out = picture(doc);
+            stroke.cancel();
+            return out;
+        };
+        const QImage shown = pictureAfter([&](StrokeController& s) { s.showAlong(path, 0); });
+        const QImage painted = pictureAfter([&](StrokeController& s) { s.repaintAlong(path); });
+        int touched = 0, apart = 0;
+        for (int y = 0; y < painted.height(); ++y)
+            for (int x = 0; x < painted.width(); ++x) {
+                const int a = qAlpha(painted.pixel(x, y)), b = qAlpha(shown.pixel(x, y));
+                touched += a > 0 || b > 0;
+                apart += std::abs(a - b) > 128;
+            }
+        ASSERT_GT(touched, 1000);
+        // Carried along with the stroke, 16 % of them differ so with paper, and 35 % with blots.
+        EXPECT_LT(apart, touched / 10) << (blots ? "blots" : "paper") << " of " << touched;
+    }
+    RebuiltStroke::setResources(nullptr);
+}
+
+// The Stabilizer's line trails the pen, and what it hasn't painted yet mustn't show as a gap once the stroke's look is moved: here onto the
+// circle that the stroke, nine tenths of one, snaps to.
+TEST(QuickShape, StabilizedStrokeHasNoGap) {
+    const std::vector<InputSample> drawn = samplesOf(ovalStroke({160, 160}, 90, 88, 0.0, 0.8, 1.8 * kPi));
+    const QuickShape circle = *recognizeShape(kCircle);
+    for (const int level : {0, 5, StabilizerLevel::kLastAveraged, StabilizerLevel::kMax}) {
+        Document doc(kCanvas, Qt::white);
+        StrokeController stroke(&doc);
+        ASSERT_TRUE(stroke.begin(drawn.front(), kInk, brushOf(ToolType::Pencil), level));
+        for (std::size_t i = 1; i < drawn.size(); ++i)
+            stroke.add(drawn[i]);
+        const std::vector<InputSample> path = shapeSamples(circle, drawn);
+        stroke.showAlong(path, 0);
+        const QImage shown = picture(doc);
+        const auto gaps = std::ranges::count_if(path, [&](const InputSample& s) { return qAlpha(shown.pixel(s.pos.toPoint())) < 128; });
+        EXPECT_EQ(gaps, 0) << "Stabilizer " << level << ", of " << path.size();
+        stroke.cancel();
+    }
+}
+
+// A corner dragged onto the one across from it leaves a shape of no size.
+TEST(QuickShape, ShapeOfNoSizeIsShown) {
+    Document doc(kCanvas, Qt::white);
+    StrokeController stroke(&doc);
+    drawnStroke(stroke, samplesOf(kCircle), brushOf(ToolType::Pencil));
+    std::vector<InputSample> path = samplesOf(kCircle);
+    for (InputSample& sample : path)
+        sample.pos = QPointF(160, 160);
+    stroke.showAlong(path, 0);
+    stroke.showAlong(samplesOf(kCircle), 0);
+    EXPECT_NE(qAlpha(picture(doc).pixel(kCircle[70].toPoint())), 0);
+    stroke.cancel();
+}
+
+// Such a side cuts the rows of pixels further off than an int holds, which kept the canvas busy for minutes.
+TEST(QuickShape, NearlyUprightSideIsShown) {
+    Document doc(kCanvas, Qt::white);
+    StrokeController stroke(&doc);
+    drawnStroke(stroke, samplesOf(kCircle), brushOf(ToolType::Pencil));
+    std::vector<InputSample> path = samplesOf(kCircle);
+    for (std::size_t i = 0; i < path.size(); ++i)
+        path[i].pos = QPointF(160.0 + 1e-11 * double(i), 60.0 + 200.0 * double(i) / double(path.size()));
+    stroke.showAlong(path, 0);
+    EXPECT_TRUE(stroke.isShownAlong());
+    EXPECT_NE(picture(doc).pixel(160, 160), qRgba(0, 0, 0, 0));
+    stroke.cancel();
+}
+
+TEST(QuickShape, GlideGoesFromPathToShape) {
+    const std::vector<InputSample> from = samplesOf(ovalStroke({100, 100}, 40, 40, 0, 0)),
+                                   to = samplesOf(ovalStroke({200, 100}, 80, 80, 0, 0));
+    const std::vector<InputSample> start = glideSamples(from, to, 0.0), half = glideSamples(from, to, 0.5),
+                                   end = glideSamples(from, to, 1.0);
+    ASSERT_EQ(start.size(), to.size());
+    for (std::size_t i = 0; i < to.size(); ++i) {
+        EXPECT_NEAR(QLineF(start[i].pos, {100, 100}).length(), 40, 0.5);
+        EXPECT_LT(QLineF(half[i].pos, (start[i].pos + to[i].pos) / 2.0).length(), 1e-6);
+        EXPECT_LT(QLineF(end[i].pos, to[i].pos).length(), 1e-6);
+        EXPECT_EQ(start[i].pressure, to[i].pressure);
+    }
 }

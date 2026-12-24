@@ -2,6 +2,7 @@
 
 #include "core/document/Document.h"
 #include "core/paint/CloneStamp.h"
+#include "core/paint/ShapePreview.h"
 #include "core/paint/StrokeSmoother.h"
 #include "core/stroke/StrokePainter.h"
 
@@ -57,6 +58,12 @@ public:
     void repaintAlong(const std::vector<InputSample>& path);
     // The layer as it was before the stroke, for as long as nothing is painted again.
     void clearPainted();
+    // Shows the running stroke along `path` by its own look (StrokeRibbon), until it's painted again or ended: quick enough for every
+    // frame of a change, for a view 2^level zoomed out. `path` has the samples of shapeSamples().
+    void showAlong(const std::vector<InputSample>& path, int level);
+    bool isShownAlong() const { return m_shownAlong; }
+    // The path the stroke was painted along, from the pen or repaintAlong().
+    std::vector<InputSample> paintedPath() const;
     // Puts back what the stroke had painted before the first repaint and ends it as one undo step.
     void finishAsDrawn();
 
@@ -67,6 +74,8 @@ private:
     bool reportShown(const QRect& shown);
     void report(const QRegion& dirty);
     void rollBack();
+    void takeShownOff();
+    StrokePlace placeOf(const TiledImage& layer) const;
     void paint(const std::vector<InputSample>& samples);
     void paintRestOfStroke();
     QRect beginEngine(const InputSample& first);
@@ -78,6 +87,7 @@ private:
     StrokePainter m_engine;
     bool m_finishing = false;
     StrokeSmoother m_smoother;
+    int m_stabilizerLevel = 0;  // the smoother's
     bool m_waitingForFirstPoint = false;  // the smoother is holding the pen's first point, so the engine hasn't begun
     CloneStamp m_clone;
     LayerId m_layer;
@@ -92,6 +102,10 @@ private:
     std::vector<InputSample> m_samples;
     TileMap m_before;  // the tiles as they were before the stroke, gathered over its repaints
     TileMap m_drawn;  // the stroke's tiles before the first repaint
+    std::vector<InputSample> m_repaintedPath;  // the last repaintAlong()'s; none before the first
+    std::optional<StrokeRibbon> m_ribbon;  // the look of the stroke as last painted, while showAlong() shows it
+    TileMap m_underShown;  // the tiles showAlong() has changed, as they were
+    bool m_shownAlong = false;
 };
 
 }
