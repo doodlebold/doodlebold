@@ -22,6 +22,10 @@ code.
 A pixel comes out the same whichever tiles are made with it and on any number of threads (`StyleRender.TilesAloneOrTogether`):
 sums are whole numbers, and distances are taken from the pixel itself.
 
+`tests/fixtures/style-pixels/checksums.txt` holds what small pictures of every style have to look like, to the bit, on every system
+(`StylePixels.SameAsTheSavedOnes`). Write it again only for a change to a style's looks that was agreed to after seeing a picture;
+`tests/unit/test_style_pixels.cpp` says how. A change that isn't meant to alter a style's looks must leave it as it is.
+
 ## Settings and ranges (`LayerStyles.h`)
 
 A value outside its range is brought into it wherever styles are set (`LayerStyles::clamped`). The reader of a file drops the

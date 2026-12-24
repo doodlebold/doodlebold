@@ -50,6 +50,7 @@ add_executable(doodlebold_unit_tests
   unit/test_layer_ops.cpp
   unit/test_layer_styles.cpp
   unit/test_style_render.cpp
+  unit/test_style_pixels.cpp
   unit/test_styles_on_canvas.cpp
   unit/test_styles_in_files.cpp
   unit/test_mipmap_chain.cpp
@@ -120,6 +121,8 @@ if(DOODLEBOLD_SANITIZE MATCHES "thread" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(doodlebold_unit_tests PRIVATE TsanClockJoin.cpp)
 endif()
 target_compile_definitions(doodlebold_unit_tests PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+set_source_files_properties(unit/test_style_pixels.cpp PROPERTIES
+  COMPILE_DEFINITIONS DOODLEBOLD_STYLE_PIXELS_OUT="${CMAKE_CURRENT_BINARY_DIR}/style-pixels-differences")
 doodlebold_set_warnings(doodlebold_unit_tests)
 # Format plugins for test_plugin_loader, each in a folder of its own.
 set(test_plugins "${CMAKE_CURRENT_BINARY_DIR}/test-plugins")
