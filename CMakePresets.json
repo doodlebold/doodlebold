@@ -65,6 +65,15 @@
       }
     },
     {
+      "name": "linux-undefined-sanitizer",
+      "displayName": "Linux: UndefinedBehaviorSanitizer alone, which needs far less memory than with AddressSanitizer",
+      "inherits": "linux-develop",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "cacheVariables": {
+        "DOODLEBOLD_SANITIZE": "undefined"
+      }
+    },
+    {
       "name": "linux-thread-sanitizer",
       "displayName": "Linux: ThreadSanitizer (by hand: Qt's own threads report races it can't see past)",
       "inherits": "linux-develop",
@@ -164,6 +173,18 @@
     {
       "name": "linux-address-sanitizer",
       "configurePreset": "linux-address-sanitizer"
+    },
+    {
+      "name": "linux-undefined-sanitizer",
+      "displayName": "Only the unit and UI tests and what they need: nothing else is run. 3 jobs: one compile takes up to 1.2 GB here, and 3 peaked at 4 GB",
+      "configurePreset": "linux-undefined-sanitizer",
+      "jobs": 3,
+      "targets": [
+        "doodlebold_unit_tests",
+        "doodlebold_split_codec_tests",
+        "doodlebold_modelled_codec_tests",
+        "doodlebold_ui_tests"
+      ]
     },
     {
       "name": "linux-thread-sanitizer",
@@ -298,6 +319,28 @@
         "ASAN_OPTIONS": "detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1",
         "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1:suppressions=${sourceDir}/tools/sanitizer-suppressions/ubsan.supp",
         "LSAN_OPTIONS": "suppressions=${sourceDir}/tools/sanitizer-suppressions/lsan.supp:print_suppressions=0",
+        "GTEST_FILTER": "-TimelineUiTest.ThousandsOfFramesStayQuick:TimelineUiTest.BigCanvasStaysQuick:EffectsUiTest.LargeLayerDoesNotBlock"
+      }
+    },
+    {
+      "name": "linux-undefined-sanitizer",
+      "displayName": "Unit and UI tests under UBSan alone, speed checks left out",
+      "inherits": "gate",
+      "configurePreset": "linux-undefined-sanitizer",
+      "execution": {
+        "jobs": 8,
+        "timeout": 3600
+      },
+      "filter": {
+        "include": {
+          "label": "^(unit|ui)$"
+        },
+        "exclude": {
+          "name": "TimelapseCost|EffectSession\\.ALargeLayerDoesNotHoldUpTheCaller"
+        }
+      },
+      "environment": {
+        "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1:suppressions=${sourceDir}/tools/sanitizer-suppressions/ubsan.supp",
         "GTEST_FILTER": "-TimelineUiTest.ThousandsOfFramesStayQuick:TimelineUiTest.BigCanvasStaysQuick:EffectsUiTest.LargeLayerDoesNotBlock"
       }
     },
@@ -449,6 +492,23 @@
         {
           "type": "test",
           "name": "linux-address-sanitizer"
+        }
+      ]
+    },
+    {
+      "name": "linux-undefined-sanitizer",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "linux-undefined-sanitizer"
+        },
+        {
+          "type": "build",
+          "name": "linux-undefined-sanitizer"
+        },
+        {
+          "type": "test",
+          "name": "linux-undefined-sanitizer"
         }
       ]
     },
