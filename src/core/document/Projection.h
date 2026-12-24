@@ -41,6 +41,9 @@ public:
     // (styles::reachOf).
     void setStrokeBlocks(LayerId layer, int level, std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> blocks,
                          const QMargins& reach = {});
+    // The layer's own tiles in `rect` have changed (invalidate() is told too), so they show again in place of their blocks. A block
+    // left standing would show paint the layer no longer has, such as the line a Quick Shape took the place of.
+    void dropStrokeBlocks(LayerId layer, const QRect& rect);
     void clearStrokeBlocks();
     // For a timelapse frame while a stroke shows as blocks: the stroke's tiles whose blocks changed since the last call,
     // and their neighbours among them, each the reduced image enlarged to full size (opaque RGBA8888_Premultiplied, clipped to

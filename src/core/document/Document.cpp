@@ -1286,6 +1286,7 @@ void Document::showStrokeBlocks(LayerId layer, int level, std::unordered_map<Til
 }
 
 void Document::notifyPixelsChanged(LayerId id, const QRect& rect) {
+    m_projection.dropStrokeBlocks(id, rect);
     invalidate(styles::reached(m_state.layers, id, rect));
     emit layerPixelsChanged(id);
 }

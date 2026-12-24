@@ -1,12 +1,17 @@
 #include "core/document/Document.h"
+#include "core/layers/Compositor.h"
+#include "core/layers/StylePlanes.h"
 #include "core/paint/QuickShape.h"
 #include "core/paint/StrokeController.h"
+#include "core/timelapse/TimelapseReplay.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <string>
+#include <utility>
 
 using namespace doodlebold;
 using Kind = QuickShapeKind;
@@ -638,4 +643,161 @@ TEST(QuickShapeStroke, MaskFinishRestoresStroke) {
     paint(plain, false);
     paint(snapped, true);
     EXPECT_TRUE(*snapped.layer(snapped.currentLayerId())->mask == *plain.layer(plain.currentLayerId())->mask);
+}
+
+// What the canvas shows of a shape, zoomed out.
+
+namespace {
+
+// Takes a stroke's frames as a canvas zoomed out by 2^level does, also while a repaint is waited for.
+struct ZoomedOutCanvas {
+    Document doc{QSize(1600, 1600), Qt::white};
+    StrokeController stroke{&doc};
+    int level = 0;
+
+    explicit ZoomedOutCanvas(int viewLevel) : level(viewLevel) {
+        stroke.paintInBackground([] {},
+                                 [this] {
+                                     if (stroke.hasUnshownPaint())
+                                         shown();
+                                 });
+    }
+
+    const QImage& shown() {
+        stroke.setViewLevel(level);
+        stroke.showPaint();
+        return level > 0 ? doc.reducedDisplayImage(level) : doc.projection();
+    }
+
+    void draw(const std::vector<InputSample>& samples, const BrushSettings& settings) {
+        ASSERT_TRUE(stroke.begin(samples.front(), kInk, settings));
+        for (std::size_t i = 1; i < samples.size(); ++i) {
+            stroke.add(samples[i]);
+            stroke.waitUntilCaughtUp();
+            shown();
+        }
+    }
+
+    // The pixels that differ from the layers composited afresh.
+    int wrongPixels() {
+        const QImage& canvas = shown();
+        QImage right(canvas.size(), QImage::Format_RGBA8888_Premultiplied);
+        std::vector<QPoint> tiles;
+        for (int y = 0; y * Tile::kSize < doc.size().height(); ++y)
+            for (int x = 0; x * Tile::kSize < doc.size().width(); ++x)
+                tiles.emplace_back(x, y);
+        if (level > 0)
+            Compositor::renderDisplayTilesReduced(doc.layers(), tiles, doc.background(), level, &right);
+        else
+            Compositor::renderDisplayTiles(doc.layers(), tiles, doc.background(), &right);
+        int wrong = 0;
+        for (int y = 0; y < right.height(); ++y)
+            for (int x = 0; x < right.width(); ++x)
+                wrong += canvas.pixel(x, y) != right.pixel(x, y);
+        return wrong;
+    }
+};
+
+const std::vector<QPointF> kWideOval = ovalStroke({700, 760}, 320, 200, 0, 8);
+
+// The oval grown by `grow` and moved down with it, so it leaves tiles the last one crossed.
+std::vector<InputSample> grownOval(double grow) {
+    QuickShape shape = *recognizeShape(kWideOval);
+    shape.width *= grow;
+    shape.height *= grow;
+    shape.centre += QPointF(0, (grow - 1.0) * 200);
+    return shapeSamples(shape, samplesOf(kWideOval));
+}
+
+}
+
+class QuickShapeZoomedOut : public ::testing::TestWithParam<int> {
+protected:
+    const std::vector<InputSample> m_drawn = samplesOf(kWideOval);
+    const BrushSettings m_pencil = brushOf(ToolType::Pencil);
+};
+
+// Pieces of the drawn line and of every shape before the last stayed on a zoomed-out canvas, where a stroke shows as blocks
+// standing over its layer's tiles: the paint was taken off the layer, and the blocks were left.
+TEST_P(QuickShapeZoomedOut, OldLinesAreGone) {
+    ZoomedOutCanvas canvas(GetParam());
+    canvas.draw(m_drawn, m_pencil);
+    for (const double grow : {1.0, 1.3, 1.6}) {
+        canvas.stroke.repaintAlong(grownOval(grow));
+        EXPECT_EQ(canvas.wrongPixels(), 0) << "adjusting, grown by " << grow;
+    }
+    canvas.stroke.clearPainted();
+    EXPECT_EQ(canvas.wrongPixels(), 0) << "taken off for the plain line";
+    canvas.stroke.repaintAlong(grownOval(1.2));
+    EXPECT_EQ(canvas.wrongPixels(), 0) << "painted again";
+    canvas.stroke.finish();
+    EXPECT_EQ(canvas.wrongPixels(), 0) << "kept";
+    ASSERT_TRUE(canvas.doc.undo().ok());
+    EXPECT_EQ(canvas.wrongPixels(), 0) << "undone";
+}
+
+TEST_P(QuickShapeZoomedOut, CancelLeavesNoShape) {
+    ZoomedOutCanvas canvas(GetParam());
+    canvas.draw(m_drawn, m_pencil);
+    canvas.stroke.repaintAlong(grownOval(1.6));
+    canvas.shown();
+    canvas.stroke.finishAsDrawn();
+    EXPECT_EQ(canvas.wrongPixels(), 0);
+}
+
+// The recorder keeps the tiles it's told changed, so a piece of an old line in a frame stayed in the recording.
+TEST_P(QuickShapeZoomedOut, TimelapseHasNoOldLines) {
+    ZoomedOutCanvas canvas(GetParam());
+    canvas.doc.startRecording();
+    canvas.draw(m_drawn, m_pencil);
+    canvas.doc.captureStrokeFrame();
+    const auto lastFrame = [&] {
+        const auto recording = canvas.doc.timelapse();
+        TimelapseReplay replay(*recording);
+        return replay.seek(replay.stepCount() - 1).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    };
+    for (const double grow : {1.6, 1.2}) {
+        canvas.stroke.repaintAlong(grownOval(grow));
+        canvas.shown();
+        canvas.doc.captureStrokeFrame();
+        EXPECT_EQ(lastFrame(), canvas.doc.projection()) << "adjusting, grown by " << grow;
+    }
+    canvas.stroke.finish();
+    EXPECT_EQ(lastFrame(), canvas.doc.projection()) << "kept";
+}
+
+// Zoomed in past half size in the middle of a stroke and out again, the canvas showed the stroke as it was before the zoom.
+TEST_P(QuickShapeZoomedOut, ZoomMidStrokeIsUpToDate) {
+    ZoomedOutCanvas canvas(GetParam());
+    const std::size_t half = m_drawn.size() / 2;
+    canvas.draw({m_drawn.begin(), m_drawn.begin() + std::ptrdiff_t(half)}, m_pencil);
+    const int zoomedOut = std::exchange(canvas.level, 0);
+    for (std::size_t i = half; i > half / 2; --i) {  // back beside the line, through the same tiles
+        canvas.stroke.add(sampleAt(m_drawn[i].pos + QPointF(20, 20)));
+        canvas.stroke.waitUntilCaughtUp();
+        canvas.shown();
+    }
+    canvas.level = zoomedOut;
+    canvas.shown();
+    canvas.stroke.finish();
+    EXPECT_EQ(canvas.wrongPixels(), 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(Levels, QuickShapeZoomedOut, ::testing::Values(0, 1, 2, 3),
+                         [](const auto& test) { return "Level" + std::to_string(test.param); });
+
+// A layer's styles reach past the tiles its stroke is in. A canvas with styles is reduced to half size at most.
+TEST(QuickShapeStroke, StylesLeaveNoOldLines) {
+    ZoomedOutCanvas canvas(styles::kMostReducedLevel);
+    LayerProps props = canvas.doc.currentLayer()->props;
+    LayerStyles styles;
+    styles.dropShadow.on = styles.outerGlow.on = styles.stroke.on = true;
+    props.styles = styles;
+    ASSERT_TRUE(canvas.doc.setLayerProps(canvas.doc.currentLayerId(), props).ok());
+    canvas.draw(samplesOf(kWideOval), brushOf(ToolType::Pencil));
+    canvas.stroke.repaintAlong(grownOval(1.6));
+    EXPECT_EQ(canvas.wrongPixels(), 0) << "adjusting";
+    canvas.stroke.repaintAlong(grownOval(1.2));
+    canvas.stroke.finish();
+    EXPECT_EQ(canvas.wrongPixels(), 0) << "kept";
 }

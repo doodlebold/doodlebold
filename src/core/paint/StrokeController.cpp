@@ -146,10 +146,11 @@ bool StrokeController::reportShown(const QRect& shown) {
     auto blocks = m_engine.takeShownBlocks(level);
     const QRegion tiles = m_engine.shownTiles(shown);
     if (!blocks.empty()) {
-        // Blocks for the zoomed-out view; tiles, if any came too, go on the layer as well.
-        m_doc->showStrokeBlocks(m_layer, level, std::move(blocks), shown);
+        // Blocks for the zoomed-out view; tiles, if any came too, go on the layer as well. They go first: a tile takes its block
+        // down (Document::notifyPixelsChanged), and the blocks here can be newer.
         if (m_engine.shownAnyTiles())
             report(tiles);
+        m_doc->showStrokeBlocks(m_layer, level, std::move(blocks), shown);
         return true;
     }
     report(tiles);
