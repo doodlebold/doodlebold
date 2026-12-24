@@ -61,7 +61,7 @@ Qt::CursorShape QuickShapeTool::cursor(const QPointF& doc) const {
 }
 
 void QuickShapeTool::paintOverlay(QPainter& painter, const QTransform& docToWidget) {
-    if (!m_adjusting)
+    if (!m_adjusting || m_gliding)
         return;
     using Grip = QuickShapeEdit::Grip;
     using Token = Theme::Token;

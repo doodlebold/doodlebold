@@ -166,6 +166,8 @@ public:
     static constexpr int kStrokeFrameMs = 100;
     void captureStrokeFrame();
     void dropStrokeFrames();
+    // While a stroke's layer shows something other than its paint, no frame of it is recorded.
+    void holdStrokeFrames(bool held) { m_strokeFramesHeld = held; }
 
     // The animation (AnimationOps.h). Tracks, frames, holds and sound clips are undo steps; moving
     // the playhead, choosing a track and the timeline's view (onion skins) are not. The frame methods act on the current track.
@@ -520,6 +522,7 @@ private:
     std::optional<TiledImage> m_maskPicture;  // while a stroke paints a mask
     DocumentState m_maskBefore;
     std::unique_ptr<TimelapseRecorder> m_recorder;
+    bool m_strokeFramesHeld = false;
     QTimer* m_frameTimer = nullptr;  // ticks every kStrokeFrameMs while a stroke is drawn on a recording canvas
     int m_undoIndex = 0;     // the undo stack's index after the last change, to tell undo from redo
     bool m_pushing = false;  // a command is being pushed: its index change is not an undo or redo

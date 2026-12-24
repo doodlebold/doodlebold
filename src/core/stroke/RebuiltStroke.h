@@ -39,6 +39,9 @@ public:
     static inline const QString kPlainForm = QStringLiteral("Plain");
     // Where textures are found. Without a library no stroke has a texture's grain.
     static void setResources(const BrushResourceLibrary* library);
+    // The picture fixed to the canvas that these settings paint through: a blot map, or the paper, turned over for erasing if they
+    // say so. Null without either.
+    static std::shared_ptr<const PaperGrain> paperOf(const BrushSettings& settings, bool erases);
 
     void setPressureRange(PressureRange range) { m_range = range; }
     // The Clone Stamp's next stroke copies from `picture`, the pixel `offset` back from each it paints.
@@ -96,10 +99,12 @@ public:
     TileMap end();
     bool active() const { return m_target != nullptr; }
     // Lays everything received so far and ends the path as it stands, with no fall in width at the end: for a Quick Shape,
-    // which has to stay exactly as it's shown.
+    // which has to stay exactly as it's shown. It waits without `whileCatchingUp`: the shape replaces one that's on the canvas, which
+    // a frame drawn meanwhile would show taken off and only partly painted again.
     QRect layWholePath();
 
 private:
+    QRect layRest(const std::function<void()>& whileWaiting);
     InputSample inRange(InputSample sample) const;
     QRect show();
     void listTileToShow(TileCoord coord, const QRect& changed, std::vector<TileMergeJob>& jobs);

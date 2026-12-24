@@ -103,6 +103,15 @@ void Projection::setStrokeBlocks(LayerId layer, int level, std::unordered_map<Ti
     }
 }
 
+void Projection::dropStrokeBlocks(LayerId layer, const QRect& rect) {
+    if (m_blocks.empty() || layer != m_blocksLayer)
+        return;
+    forTilesIn(rect & this->rect(), [&](TileCoord coord) {
+        m_blocks.erase(coord);
+        m_blocksSinceFrame.erase(coord);
+    });
+}
+
 void Projection::clearStrokeBlocks() {
     m_blocks.clear();
     m_blocksSinceFrame.clear();

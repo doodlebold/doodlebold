@@ -248,7 +248,7 @@ void Document::syncFrameTimer() {
 }
 
 void Document::captureStrokeFrame() {
-    if (!m_painting || !m_recorder || m_recorder->isPaused())
+    if (!m_painting || m_strokeFramesHeld || !m_recorder || m_recorder->isPaused())
         return;
     // Zoomed out, a stroke shows as the view's reduced blocks and reaches the layer only at its end: its frames are those
     // blocks enlarged (softer than the canvas; the step ending the stroke stores it exactly).
@@ -1286,6 +1286,7 @@ void Document::showStrokeBlocks(LayerId layer, int level, std::unordered_map<Til
 }
 
 void Document::notifyPixelsChanged(LayerId id, const QRect& rect) {
+    m_projection.dropStrokeBlocks(id, rect);
     invalidate(styles::reached(m_state.layers, id, rect));
     emit layerPixelsChanged(id);
 }

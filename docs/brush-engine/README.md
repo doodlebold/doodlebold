@@ -37,6 +37,7 @@ Painting stops at the canvas's edge, though a layer keeps what was moved past it
 | Page | Source |
 | --- | --- |
 | [stroke-smoother.md](stroke-smoother.md) | `src/core/paint/StrokeSmoother.cpp` |
+| [shape-preview.md](shape-preview.md) | `src/core/paint/ShapePreview.cpp`: what a Quick Shape shows while it changes |
 | [rebuilt-stroke.md](rebuilt-stroke.md) | `src/core/stroke/RebuiltStroke.cpp` |
 | [stamp-tip.md](stamp-tip.md) | `src/core/stroke/StampTip.cpp` |
 | [stamp-form.md](stamp-form.md) | `src/core/stroke/StampForm.cpp` |

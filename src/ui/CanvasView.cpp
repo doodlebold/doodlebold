@@ -22,6 +22,7 @@
 
 #include <QElapsedTimer>
 #include <QApplication>
+#include <QEasingCurve>
 #include <QLineEdit>
 #include <QMdiArea>
 #include <QMdiSubWindow>
@@ -215,12 +216,15 @@ CanvasView::CanvasView(Document* doc, TabletStats* stats, QWidget* parent)
     m_shapeHold.setSingleShot(true);
     m_shapeHold.setInterval(kShapeHoldMs);
     connect(&m_shapeHold, &QTimer::timeout, this, &CanvasView::snapHeldStroke);
-    m_shapeRepaint.setSingleShot(true);
-    m_shapeRepaint.setInterval(16);
-    connect(&m_shapeRepaint, &QTimer::timeout, this, &CanvasView::repaintShape);
+    m_shapeFrame.setSingleShot(true);
+    m_shapeFrame.setInterval(16);
+    connect(&m_shapeFrame, &QTimer::timeout, this, &CanvasView::showShapeFrame);
     m_shapeSettle.setSingleShot(true);
     m_shapeSettle.setInterval(150);
-    connect(&m_shapeSettle, &QTimer::timeout, this, &CanvasView::repaintShape);
+    connect(&m_shapeSettle, &QTimer::timeout, this, [this] {
+        if (!isShapeGliding())  // it's painted as it arrives
+            repaintShape();
+    });
     m_transformTool = std::make_unique<TransformTool>(asHost());
     m_dirty = QRegion(doc->rect());
     m_viewCatchUp.setSingleShot(true);
@@ -967,8 +971,6 @@ void CanvasView::paintGL() {
 
     if (!tint)
         paintSelectionOutline(painter);
-    if (m_shapePreviewing && m_shapeTool)
-        paintShapePreview(painter);
     if (CanvasTool* tool = activeTool())
         tool->paintOverlay(painter, docToWidget());
     if (m_drawnGlyph != CanvasGlyph::None && pointerOver())
@@ -1148,7 +1150,8 @@ bool CanvasView::snapHeldStroke() {
     m_shapeTool = std::make_unique<QuickShapeTool>(asHost(), *shape, [this] { shapeChanged(); });
     m_shapeTool->edit().beginHold(samples.back().pos);
     m_shapeMoved = false;
-    repaintShape();
+    m_shapeRepaintCost = std::numeric_limits<qint64>::max();  // not known before the brush has painted it once
+    startGlide(m_stroke.paintedPath());
     updateCursor();
     return true;
 }
@@ -1180,48 +1183,87 @@ void CanvasView::setHeldKeys(const HeldKeys& keys, bool picks, bool moves) {
     updateCursor();
 }
 
-// A big shape can take a large part of a second to go through the brush: while it changes it is a plain line in the brush's
-// width and colour, and the brush paints it when it rests.
+// A big shape can take a large part of a second to go through the brush: while it changes, the stroke's own look moves with its points,
+// and the brush paints it when it rests.
 void CanvasView::shapeChanged() {
-    if (m_shapeRepaintCost <= m_shapeLiveRepaintLimit) {
-        if (!m_shapeRepaint.isActive())
-            m_shapeRepaint.start();
+    if (!m_shapeFrame.isActive())
+        m_shapeFrame.start();
+    m_shapeSettle.start();
+}
+
+std::vector<InputSample> CanvasView::shapePath() const {
+    const std::vector<InputSample> path = shapeSamples(m_shapeTool->edit().shape(), m_stroke.samples());
+    if (!isShapeGliding())
+        return path;
+    const double done = std::min(double(m_glideClock.elapsed()) / Theme::kMotionBase, 1.0);
+    return glideSamples(m_glideFrom, path, QEasingCurve(QEasingCurve::OutCubic).valueForProgress(done));
+}
+
+void CanvasView::showShapeFrame() {
+    if (!m_shapeTool)
+        return;
+    const bool arrived = isShapeGliding() && m_glideClock.elapsed() >= Theme::kMotionBase;
+    if (arrived)
+        endGlide();
+    if (!isShapeGliding() && ((arrived && !m_shapeSettle.isActive()) || m_shapeRepaintCost <= m_shapeLiveRepaintLimit)) {
+        repaintShape();
         return;
     }
-    if (!m_shapePreviewing) {
-        m_stroke.clearPainted();
-        m_shapePreviewing = true;
-    }
-    m_shapeRepaint.stop();
-    m_shapeSettle.start();
+    m_stroke.showAlong(shapePath(), reducedLevel());
+    if (isShapeGliding())
+        m_shapeFrame.start();
     update();
 }
 
-void CanvasView::paintShapePreview(QPainter& painter) {
-    QPolygonF line;
-    for (const QPointF& point : shapeOutline(m_shapeTool->edit().shape()))
-        line << docToWidget().map(point);
-    const BrushSettings& settings = m_tools->settings();
-    QColor colour = m_tools->paintColor();
-    if (settings.tool == ToolType::Eraser || colour.alpha() == 0)
-        colour = Theme::color(Theme::Token::Accent);  // what would be erased shows only once the brush has been through
-    colour.setAlphaF(static_cast<float>(std::clamp(settings.density / 100.0, 0.2, 1.0)));
-    painter.save();
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(colour, std::max(1.0, settings.clamped().sizePx() * zoom()), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawPolyline(line);
-    painter.restore();
+// What the pill changes glides from the shape as it shows now.
+void CanvasView::changeShape(const std::function<void(QuickShapeEdit&)>& change) {
+    if (!m_shapeTool)
+        return;
+    QuickShapeEdit& edit = m_shapeTool->edit();
+    std::vector<InputSample> from = shapePath();
+    const auto kind = edit.shape().kind;
+    const int corners = edit.cornerCount();
+    change(edit);
+    if (edit.shape().kind != kind || edit.cornerCount() != corners)
+        startGlide(std::move(from));
+    syncShapePill();
+}
+
+void CanvasView::startGlide(std::vector<InputSample> from) {
+    m_shapeSettle.stop();
+    m_glideFrom = std::move(from);
+    m_shapeTool->setGliding(isShapeGliding());
+    m_glideClock.start();
+    showShapeFrame();
+    m_glideClock.start();  // the first frame takes the stroke's look off the canvas, which isn't part of the way
+}
+
+void CanvasView::endGlide() {
+    m_glideFrom.clear();
+    if (m_shapeTool)
+        m_shapeTool->setGliding(false);
+}
+
+// Input doesn't wait for a glide: it acts on the shape where it ends.
+void CanvasView::landGlide() {
+    if (!isShapeGliding())
+        return;
+    endGlide();
+    m_shapeSettle.start();
+    showShapeFrame();
 }
 
 void CanvasView::repaintShape() {
-    m_shapeRepaint.stop();
+    m_shapeFrame.stop();
     m_shapeSettle.stop();
-    m_shapePreviewing = false;
-    if (m_shapeTool) {
+    endGlide();
+    if (!m_shapeTool)
+        return;
+    // Painted already, it would take as long again for nothing, and a scattered brush would throw its stamps anew.
+    if (const std::vector<InputSample> path = shapePath(); !m_stroke.isRepaintedAlong(path)) {
         QElapsedTimer took;
         took.start();
-        m_stroke.repaintAlong(shapeSamples(m_shapeTool->edit().shape(), m_stroke.samples()));
+        m_stroke.repaintAlong(path);
         m_shapeRepaintCost = took.elapsed();
     }
     update();
@@ -1237,20 +1279,10 @@ void CanvasView::syncShapePill() {
     const QuickShapeEdit& edit = m_shapeTool->edit();
     if (!m_shapePill) {
         m_shapePill = new QuickShapePill(this);
-        connect(m_shapePill, &QuickShapePill::kindChosen, this, [this](QuickShapeKind kind) {
-            if (!m_shapeTool)
-                return;
-            m_shapeTool->edit().setKind(kind);
-            repaintShape();
-            syncShapePill();
-        });
-        connect(m_shapePill, &QuickShapePill::cornersChosen, this, [this](int corners) {
-            if (!m_shapeTool)
-                return;
-            m_shapeTool->edit().setCornerCount(corners);
-            repaintShape();
-            syncShapePill();
-        });
+        connect(m_shapePill, &QuickShapePill::kindChosen, this,
+                [this](QuickShapeKind kind) { changeShape([kind](QuickShapeEdit& shape) { shape.setKind(kind); }); });
+        connect(m_shapePill, &QuickShapePill::cornersChosen, this,
+                [this](int corners) { changeShape([corners](QuickShapeEdit& shape) { shape.setCornerCount(corners); }); });
         connect(m_shapePill, &QuickShapePill::accepted, this, &CanvasView::acceptShape);
         connect(m_shapePill, &QuickShapePill::cancelled, this, &CanvasView::cancelShape);
     }
@@ -1291,9 +1323,9 @@ void CanvasView::acceptShape() {
 void CanvasView::cancelShape() {
     if (!m_shapeTool)
         return;
-    m_shapeRepaint.stop();
+    m_shapeFrame.stop();
     m_shapeSettle.stop();
-    m_shapePreviewing = false;
+    endGlide();
     m_lastPoint = m_stroke.samples().back().pos;
     m_stroke.finishAsDrawn();
     endShape();
@@ -1316,7 +1348,8 @@ void CanvasView::endStroke() {
     timing_log::lifted();
     m_shapeHold.stop();
     if (m_shapeTool) {
-        repaintShape();
+        if (!isShapeGliding())
+            repaintShape();
         m_shapeTool->setAdjusting(true);
         syncShapePill();
         m_mode = Mode::Idle;
@@ -1825,6 +1858,7 @@ void CanvasView::keyPressEvent(QKeyEvent* e) {
             cancelShape();
             return;
         }
+        landGlide();
     }
     if (CanvasTool* tool = activeTool(); tool && tool->keyPress(e)) {
         update();
@@ -2158,6 +2192,7 @@ ToolPointer CanvasView::pointer(const InputSample& s, const QPointF& widgetPos, 
 bool CanvasView::beginTool(const InputSample& s, Qt::KeyboardModifiers mods, const QPointF& widgetPos) {
     if (m_shapeTool && !m_shapeTool->takes(s.pos))
         acceptShape();  // and the press starts the next stroke
+    landGlide();
     CanvasTool* tool = activeTool();
     if (!tool)
         return false;

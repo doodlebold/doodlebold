@@ -526,6 +526,30 @@ std::vector<InputSample> shapeSamples(const QuickShape& shape, const std::vector
     return out;
 }
 
+std::vector<InputSample> glideSamples(const std::vector<InputSample>& from, const std::vector<InputSample>& to, double share) {
+    if (from.empty())
+        return to;
+    const auto lengths = [](const std::vector<InputSample>& path) {
+        std::vector<double> along(path.size(), 0.0);
+        for (std::size_t i = 1; i < path.size(); ++i)
+            along[i] = along[i - 1] + length(path[i].pos - path[i - 1].pos);
+        return along;
+    };
+    const std::vector<double> there = lengths(from), here = lengths(to);
+    std::vector<InputSample> out = to;
+    std::size_t at = 0;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const double wanted = here.back() > 0.0 ? here[i] / here.back() * there.back() : 0.0;
+        while (at + 2 < from.size() && there[at + 1] < wanted)
+            ++at;
+        const std::size_t next = std::min(at + 1, from.size() - 1);
+        const double span = there[next] - there[at], t = span > 0.0 ? std::clamp((wanted - there[at]) / span, 0.0, 1.0) : 0.0;
+        const QPointF start = from[at].pos + (from[next].pos - from[at].pos) * t;
+        out[i].pos = start + (to[i].pos - start) * share;
+    }
+    return out;
+}
+
 QuickShape convertShape(const QuickShape& shape, QuickShapeKind kind, int polygonCorners) {
     QuickShape out = shape;
     out.kind = kind;
