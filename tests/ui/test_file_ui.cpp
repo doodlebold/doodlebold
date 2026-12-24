@@ -109,7 +109,14 @@ protected:
         return cutAnswer;
     }
 
+    bool askLostStyles(const QString&, const QString& fileName, const QStringList& layers) override {
+        stylesAsked << QStringLiteral("%1: %2").arg(fileName, layers.join(QLatin1Char(',')));
+        return stylesAnswer;
+    }
+
 public:
+    bool stylesAnswer = false;
+    QStringList stylesAsked;
     bool scaleDownAnswer = true;
     QStringList scaleDownAsked;
     bool cutAnswer = false;
@@ -861,11 +868,42 @@ TEST(JpegQualityDialogTest, QuickChangesGiveOneResult) {
 // The real boxes, which ScriptedFiles answers itself.
 class ShownBoxes : public FileController {
 public:
+    using FileController::askLostStyles;
     using FileController::askScaleDown;
     using FileController::FileController;
     using FileController::showError;
     using FileController::showNotes;
 };
+
+// The question's words, and which button writes the file; Cancel is the one Enter presses.
+TEST_F(FileUiTest, LostStylesQuestion) {
+    test::applyTheme();
+    ShownBoxes shown(&tabs, FormatRegistry::instance(), nullptr);
+    QString text, title;
+    const auto answer = [&](const QString& button) {
+        QTimer::singleShot(0, [&, button] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(box);
+            text = box->text();
+            title = box->windowTitle();
+            EXPECT_EQ(box->defaultButton(), box->button(QMessageBox::Cancel));
+            EXPECT_EQ(box->buttons().size(), 2);
+            EXPECT_TRUE(test::saveScreenshot(box->grab(), QStringLiteral("lost_styles_question")));
+            for (QAbstractButton* b : box->buttons())
+                if (b->text().remove(QLatin1Char('&')) == button)
+                    return b->click();
+            ADD_FAILURE() << "no button " << qPrintable(button);
+            box->reject();
+        });
+        return shown.askLostStyles(QStringLiteral("Save"), QStringLiteral("name.psd"),
+                                   {QStringLiteral("Sky"), QStringLiteral("Character")});
+    };
+    EXPECT_FALSE(answer(QStringLiteral("Cancel")));
+    EXPECT_TRUE(answer(QStringLiteral("Save Without Styles")));
+    EXPECT_EQ(title, QStringLiteral("Save"));
+    EXPECT_EQ(text, QStringLiteral("“name.psd” can't keep layer styles. Its layers will be saved without them:\n\nSky\nCharacter\n\n"
+                                   "To keep how they look, use Rasterize on them first. A .doodle file keeps them."));
+}
 
 // Text taken from a file or a plugin (a file's notes, an error or a question naming the file, a plugin's path) is shown as the
 // characters it holds: markup in it, which a box would otherwise draw as formatting, a picture or a link, shows as written.
@@ -1102,6 +1140,47 @@ TEST_F(FileUiTest, PsdAsksBeforeCropping) {
     files->saveAnswer = path("far.doodle");
     EXPECT_TRUE(files->saveAs(d));
     EXPECT_EQ(files->cutAsked.size(), 3) << "a .doodle file keeps all of it";
+}
+
+// A PSD's layers have no styles: saving or exporting one asks first, naming every layer that has any, hidden or in a folder too. A .doodle
+// file keeps them and a flat picture shows them, so neither asks.
+TEST_F(FileUiTest, PsdAsksBeforeLosingStyles) {
+    Document* d = paintedDocument();
+    LayerStyles off, on;
+    off.stroke.size = 9;
+    on.stroke.on = true;
+    const auto add = [&](const QString& name, const LayerStyles& styles, bool visible) {
+        const LayerId id = d->addLayer().value();
+        LayerProps p = d->layer(id)->props;
+        p.name = name;
+        p.styles = styles;
+        p.visible = visible;
+        ASSERT_TRUE(d->setLayerProps(id, p).ok());
+    };
+    add(QStringLiteral("Character"), on, false);
+    add(QStringLiteral("Tried"), off, true);
+    add(QStringLiteral("Sky"), on, true);
+
+    files->saveAnswer = path("name.psd");
+    EXPECT_FALSE(files->saveAs(d));
+    EXPECT_EQ(files->stylesAsked, QStringList{QStringLiteral("name.psd: Sky,Character")});
+    EXPECT_FALSE(QFile::exists(path("name.psd"))) << "cancelled, nothing is written";
+    EXPECT_TRUE(d->isModified());
+
+    files->stylesAnswer = true;
+    EXPECT_TRUE(files->saveAs(d));
+    EXPECT_TRUE(io::loadFile(path("name.psd")).ok());
+    EXPECT_TRUE(files->save(d));
+    files->exportAnswer = path("export.psd");
+    EXPECT_TRUE(files->exportAs(d, *FormatRegistry::instance().byId(QStringLiteral("psd"))));
+    EXPECT_EQ(files->stylesAsked.size(), 4) << "each time, as each file is without them";
+    EXPECT_TRUE(d->currentLayer()->props.styles.shows()) << "the canvas keeps them";
+
+    files->exportAnswer = path("flat.png");
+    EXPECT_TRUE(files->exportAs(d, *FormatRegistry::instance().byId(QStringLiteral("png"))));
+    files->saveAnswer = path("name.doodle");
+    EXPECT_TRUE(files->saveAs(d));
+    EXPECT_EQ(files->stylesAsked.size(), 4);
 }
 
 TEST_F(FileUiTest, SaveAsPicksTheFormat) {

@@ -111,6 +111,7 @@ LayerNode copyLayer(const LayerNode& node, const SelectionMask* selection) {
     LayerNode copy = node;  // shares tiles until either side is painted
     if (!selection)
         return copy;
+    copy.props.styles = {};  // a cut-out would get edges the layer doesn't have
     if (copy.isFolder()) {
         for (LayerNode& child : copy.children)
             child = copyLayer(child, selection);

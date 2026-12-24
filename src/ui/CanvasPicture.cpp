@@ -70,10 +70,11 @@ QImage areaAverage(const QImage& picture, int block, const QSize& canvas, const 
 
 }
 
-int canvasPictureLevel(const QSize& canvas, int side, int samples) {
-    const int longest = std::max(canvas.width(), canvas.height());
+int canvasPictureLevel(const Document& doc, int side, int samples) {
+    const int longest = std::max(doc.size().width(), doc.size().height());
+    const int most = doc.showsStyles() ? styles::kMostReducedLevel : CanvasView::kMostReducedLevel;
     int level = 0;
-    while (level < CanvasView::kMostReducedLevel && (longest >> (level + 1)) >= samples * side)
+    while (level < most && (longest >> (level + 1)) >= samples * side)
         ++level;
     return level;
 }
@@ -90,7 +91,7 @@ QImage canvasPicturePart(Document* doc, const QSize& size, int level, const QRec
 
 QImage canvasPicture(Document* doc, int side) {
     const QSize size = doc->size().scaled(side, side, Qt::KeepAspectRatio);
-    const int level = canvasPictureLevel(doc->size(), ViewSelector::kIconSize, kSamplesPerTabPixel);
+    const int level = canvasPictureLevel(*doc, ViewSelector::kIconSize, kSamplesPerTabPixel);
     if (level == 0)
         return doc->projection().scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     return areaAverage(doc->reducedDisplayImage(level), 1 << level, doc->size(), size, QRect(QPoint(0, 0), size));

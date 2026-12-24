@@ -58,25 +58,46 @@ const QImage& Projection::reducedImage(const LayerStack& layers, int level, cons
     const Compositor::ReducedOverride override{m_blocksLayer, &m_blocks};
     if (!tiles.empty())
         Compositor::renderDisplayTilesReduced(layers, tiles, m_background, level, &reduced.image,
-                                              !m_blocks.empty() && m_blocksLevel == level ? &override : nullptr);
+                                              !m_blocks.empty() && m_blocksLevel == level ? &override : nullptr, &m_styles);
     return reduced.image;
 }
 
-void Projection::setStrokeBlocks(LayerId layer, int level, std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> blocks) {
+namespace {
+
+template <typename Visit> void forTilesIn(const QRect& r, const Visit& visit) {
+    if (r.isEmpty())
+        return;
+    for (int ty = r.top() / Tile::kSize; ty <= r.bottom() / Tile::kSize; ++ty)
+        for (int tx = r.left() / Tile::kSize; tx <= r.right() / Tile::kSize; ++tx)
+            visit(TileCoord{tx, ty});
+}
+
+}
+
+void Projection::dirtyRoundBlock(int level, TileCoord coord) {
+    const auto shown = m_reduced.find(level);
+    if (shown == m_reduced.end() || shown->second.allDirty)
+        return;
+    if (m_blocksReach.isNull())
+        shown->second.dirty.insert(coord);
+    else
+        forTilesIn(coord.pixelRect().marginsAdded(m_blocksReach) & rect(), [&](TileCoord c) { shown->second.dirty.insert(c); });
+}
+
+void Projection::setStrokeBlocks(LayerId layer, int level, std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> blocks,
+                                 const QMargins& reach) {
     if (layer != m_blocksLayer || level != m_blocksLevel) {
         // The level that showed the old blocks shows its layer's tiles there again.
-        if (const auto shown = m_reduced.find(m_blocksLevel); shown != m_reduced.end() && !shown->second.allDirty)
-            for (const auto& [coord, block] : m_blocks)
-                shown->second.dirty.insert(coord);
+        for (const auto& [coord, block] : m_blocks)
+            dirtyRoundBlock(m_blocksLevel, coord);
         m_blocks.clear();
         m_blocksSinceFrame.clear();
     }
     m_blocksLayer = layer;
     m_blocksLevel = level;
-    const auto shown = m_reduced.find(level);
+    m_blocksReach = reach;
     for (auto& [coord, block] : blocks) {
-        if (shown != m_reduced.end() && !shown->second.allDirty)
-            shown->second.dirty.insert(coord);
+        dirtyRoundBlock(level, coord);
         m_blocks[coord] = std::move(block);
         m_blocksSinceFrame.insert(coord);
     }
@@ -108,12 +129,18 @@ std::unordered_map<TileCoord, QImage, TileCoordHash> Projection::takeStrokeFrame
     // An enlarged tile's edge reads its neighbours' reduced pixels, so a stroke tile next to a changed one changes too.
     std::unordered_set<TileCoord, TileCoordHash> wanted;
     QRect area;
-    for (const TileCoord c : m_blocksSinceFrame)
+    const auto want = [&](TileCoord n) {
+        if (n.pixelRect().intersects(rect()) && wanted.insert(n).second)
+            area |= n.pixelRect();
+    };
+    for (const TileCoord c : m_blocksSinceFrame) {
+        if (!m_blocksReach.isNull())
+            forTilesIn(c.pixelRect().marginsAdded(m_blocksReach) & rect(), want);
         for (int dy = -1; dy <= 1; ++dy)
             for (int dx = -1; dx <= 1; ++dx)
-                if (const TileCoord n{c.x + dx, c.y + dy};
-                    m_blocks.contains(n) && n.pixelRect().intersects(rect()) && wanted.insert(n).second)
-                    area |= n.pixelRect();
+                if (const TileCoord n{c.x + dx, c.y + dy}; m_blocks.contains(n))
+                    want(n);
+    }
     m_blocksSinceFrame.clear();
     if (wanted.empty())
         return out;
@@ -136,6 +163,7 @@ void Projection::assign(const QImage& image) {
 void Projection::release() {
     m_image = QImage();
     m_reduced.clear();
+    m_styles.clear();
     invalidate(rect());
 }
 
@@ -155,19 +183,20 @@ const QImage& Projection::image(const LayerStack& layers, const QRect& area) {
         it = m_dirty.erase(it);
     }
     if (!tiles.empty())
-        Compositor::renderDisplayTiles(layers, tiles, m_background, &m_image);
+        Compositor::renderDisplayTiles(layers, tiles, m_background, &m_image, &m_styles);
     return m_image;
 }
 
 namespace {
 
+// Everything the layer shows in, its styles too.
 QRect nodeBounds(const LayerNode& n) {
-    if (!n.isFolder())
-        return n.pixels.contentBounds();
     QRect r;
+    if (!n.isFolder())
+        r = n.pixels.contentBounds();
     for (const LayerNode& c : n.children)
         r |= nodeBounds(c);
-    return r;
+    return r.isEmpty() || !n.props.styles.shows() ? r : r.marginsAdded(n.props.styles->reach());
 }
 
 struct Placement {
@@ -210,7 +239,7 @@ void rankKeptSiblings(const LayerNode& folder, const Placements& other, Placemen
 // Properties that change the composite (renaming, locking or folding a folder does not; the paper does).
 bool sameLook(const LayerProps& a, const LayerProps& b) {
     return a.mode == b.mode && a.opacity == b.opacity && a.visible == b.visible && a.clipping == b.clipping &&
-           a.maskEnabled == b.maskEnabled && a.paper == b.paper;
+           a.maskEnabled == b.maskEnabled && a.paper == b.paper && a.styles == b.styles;
 }
 
 QRect changedMask(const LayerNode& a, const LayerNode& b) {
@@ -245,25 +274,30 @@ QRect changedArea(const LayerStack& before, const LayerStack& after) {
     collectPlacements(after.root(), pb);
     rankKeptSiblings(before.root(), pb, pa);
     rankKeptSiblings(after.root(), pa, pb);
+    const bool styled = styles::anyShown(before.root().children) || styles::anyShown(after.root().children);
+    // What changes on the canvas with `area` of a layer, or of what is in the folder `id`, for the styles there.
+    const auto reached = [&](const LayerStack& stack, LayerId id, const QRect& area) {
+        return styled ? styles::reached(stack, id, area) : area;
+    };
     QRect r;
     for (const auto& [id, p] : pa) {
         const auto it = pb.find(id);
         if (it == pb.end()) {
-            r |= nodeBounds(*p.node);
+            r |= reached(before, p.parent, nodeBounds(*p.node));
             continue;
         }
         const Placement& q = it->second;
         const bool moved = p.parent != q.parent || p.keptRank != q.keptRank || p.base != q.base;
         if (!sameLook(p.node->props, q.node->props) || moved)
-            r |= nodeBounds(*p.node) | nodeBounds(*q.node);
+            r |= reached(before, p.parent, nodeBounds(*p.node)) | reached(after, q.parent, nodeBounds(*q.node));
         else if (!p.node->isFolder())
-            r |= changedTiles(p.node->pixels.tiles(), q.node->pixels.tiles());
+            r |= reached(after, id, changedTiles(p.node->pixels.tiles(), q.node->pixels.tiles()));
         if (const QRect m = changedMask(*p.node, *q.node); !m.isEmpty())
-            r |= m.intersected(nodeBounds(*p.node) | nodeBounds(*q.node));
+            r |= reached(after, q.parent, reached(after, id, m).intersected(nodeBounds(*p.node) | nodeBounds(*q.node)));
     }
     for (const auto& [id, q] : pb)
         if (!pa.contains(id))
-            r |= nodeBounds(*q.node);
+            r |= reached(after, q.parent, nodeBounds(*q.node));
     return r.intersected(QRect(QPoint(0, 0), before.size()));
 }
 

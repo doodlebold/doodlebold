@@ -261,7 +261,7 @@ void MainWindow::buildPanels() {
     RebuiltStroke::setResources(m_brushResources);
     // A picture renamed in Options > Resources: the tools that use it follow the new name.
     connect(m_brushResources, &BrushResourceLibrary::renamed, this, [this](ResourceKind kind, const QString& from, const QString& to) {
-        if (kind != ResourceKind::PaperTexture)
+        if (isForTools(kind))
             m_tools->renameResource(isForm(kind), from, to);
     });
     m_layers = new LayerPanel(this);

@@ -48,6 +48,11 @@ add_executable(doodlebold_unit_tests
   unit/test_ffmpeg.cpp
   unit/test_app_identity.cpp
   unit/test_layer_ops.cpp
+  unit/test_layer_styles.cpp
+  unit/test_style_render.cpp
+  unit/test_style_pixels.cpp
+  unit/test_styles_on_canvas.cpp
+  unit/test_styles_in_files.cpp
   unit/test_mipmap_chain.cpp
   unit/test_view_navigator.cpp
   unit/test_view_text.cpp
@@ -116,6 +121,8 @@ if(DOODLEBOLD_SANITIZE MATCHES "thread" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(doodlebold_unit_tests PRIVATE TsanClockJoin.cpp)
 endif()
 target_compile_definitions(doodlebold_unit_tests PRIVATE DOODLEBOLD_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+set_source_files_properties(unit/test_style_pixels.cpp PROPERTIES
+  COMPILE_DEFINITIONS DOODLEBOLD_STYLE_PIXELS_OUT="${CMAKE_CURRENT_BINARY_DIR}/style-pixels-differences")
 doodlebold_set_warnings(doodlebold_unit_tests)
 # Format plugins for test_plugin_loader, each in a folder of its own.
 set(test_plugins "${CMAKE_CURRENT_BINARY_DIR}/test-plugins")
@@ -219,7 +226,7 @@ doodlebold_set_warnings(doodlebold_modelled_codec_tests)
 gtest_discover_tests(doodlebold_modelled_codec_tests DISCOVERY_MODE PRE_TEST TEST_PREFIX "BuiltAsTests." PROPERTIES LABELS unit)
 
 # UI tests: need QApplication (offscreen platform), so they live in their own executable.
-add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel.cpp ui/test_text_layers.cpp ui/test_platform.cpp ui/test_theme.cpp ui/test_value_bar.cpp ui/test_glass_popups.cpp ui/test_dialog_glass.cpp ui/test_brush_resource_rows.cpp ui/test_timelapse_ui.cpp ui/test_timeline_ui.cpp ui/test_composites_ui.cpp ui/test_frames_menu.cpp ui/test_layer_panel.cpp
+add_executable(doodlebold_ui_tests ui/test_document_tabs.cpp ui/test_color_panel.cpp ui/test_text_layers.cpp ui/test_platform.cpp ui/test_theme.cpp ui/test_value_bar.cpp ui/test_glass_popups.cpp ui/test_dialog_glass.cpp ui/test_brush_resource_rows.cpp ui/test_timelapse_ui.cpp ui/test_timeline_ui.cpp ui/test_composites_ui.cpp ui/test_frames_menu.cpp ui/test_layer_panel.cpp ui/test_layer_styles_ui.cpp
                                ui/test_canvas_background_stroke.cpp ui/test_navigator_panel.cpp ui/test_tool_panel.cpp ui/test_selection_tools.cpp ui/test_selection_menus.cpp ui/test_file_ui.cpp ui/test_menus.cpp ui/test_options.cpp ui/test_memory_notice.cpp ui/test_update_notice.cpp ui/test_quick_bar.cpp ui/test_window_margins.cpp ui/test_panel_divider.cpp ui/test_panel_layout.cpp ui/test_button_tips.cpp ui/test_about.cpp ui/test_crash_report.cpp ui/test_toast.cpp ui/test_held_keys.cpp ui/test_quick_shapes.cpp ui/test_shift_line.cpp ui/test_effects_ui.cpp ui/test_recovery.cpp
                                ui/test_resources_page.cpp ui/test_bucket_and_keys.cpp ui/test_tool_tips.cpp ui/test_canvas_display.cpp ui/test_canvas_size_dialogs.cpp ui/test_small_display.cpp ui/test_ui_size.cpp ui/test_screen_fit.cpp ui/test_gif_ui.cpp ui/test_dialog_wheel.cpp ui/test_detected_tablet.cpp ui/test_floating_textures.cpp
                                ui/ScreenshotSupport.h ui/CrashStack.h ui/CrashStack.cpp

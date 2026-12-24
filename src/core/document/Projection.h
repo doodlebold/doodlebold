@@ -2,6 +2,7 @@
 
 #include "core/layers/CanvasBackground.h"
 #include "core/layers/LayerStack.h"
+#include "core/layers/StyleRender.h"
 
 #include <QColor>
 #include <QImage>
@@ -36,21 +37,26 @@ public:
     // only brings what changed since up to date. A valid `area` brings only its tiles up to date, so a catch-up can be spread out.
     const QImage& reducedImage(const LayerStack& layers, int level, const QRect& area = QRect());
     // A running stroke's blocks for its layer's tiles at `level`, shown in the reduced image in place of the tiles until
-    // clearStrokeBlocks(), while the layer itself waits for the stroke's end.
-    void setStrokeBlocks(LayerId layer, int level, std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> blocks);
+    // clearStrokeBlocks(), while the layer itself waits for the stroke's end. `reach`: how far round them the layer's styles change
+    // (styles::reachOf).
+    void setStrokeBlocks(LayerId layer, int level, std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> blocks,
+                         const QMargins& reach = {});
     void clearStrokeBlocks();
     // For a timelapse frame while a stroke shows as blocks: the stroke's tiles whose blocks changed since the last call,
     // and their neighbours among them, each the reduced image enlarged to full size (opaque RGBA8888_Premultiplied, clipped to
     // the canvas). The layer itself waits for the stroke's end, so image() doesn't show the stroke yet; these do, softly.
-    // Empty when nothing changed or no blocks are shown.
+    // Empty when nothing changed or no blocks are shown. A layer with styles has the tiles its styles changed in among them.
     std::unordered_map<TileCoord, QImage, TileCoordHash> takeStrokeFrameTiles(const LayerStack& layers);
 
 private:
+    // The tiles of the reduced picture at `level` that the block at `coord` shows in.
+    void dirtyRoundBlock(int level, TileCoord coord);
     QRect rect() const { return QRect(QPoint(0, 0), m_size); }
 
     QSize m_size;
     CanvasBackground m_background;
     QImage m_image;
+    styles::StyleCache m_styles;  // the layers' styles, for both pictures
     std::unordered_set<TileCoord, TileCoordHash> m_dirty;
     struct Reduced {
         QImage image;
@@ -60,6 +66,7 @@ private:
     std::map<int, Reduced> m_reduced;  // by level
     LayerId m_blocksLayer;
     int m_blocksLevel = 0;
+    QMargins m_blocksReach;
     std::unordered_map<TileCoord, std::vector<float>, TileCoordHash> m_blocks;
     std::unordered_set<TileCoord, TileCoordHash> m_blocksSinceFrame;  // blocks set since takeStrokeFrameTiles
 };

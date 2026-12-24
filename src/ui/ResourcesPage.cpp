@@ -43,6 +43,7 @@ QString kindLabel(ResourceKind kind) {
     case ResourceKind::Shape: return ResourcesPage::tr("Brush Shapes");
     case ResourceKind::Texture: return ResourcesPage::tr("Brush Textures");
     case ResourceKind::PaperTexture: return ResourcesPage::tr("Paper Textures");
+    case ResourceKind::Pattern: return ResourcesPage::tr("Patterns");
     }
     return {};
 }
@@ -71,7 +72,7 @@ ResourcesPage::ResourcesPage(BrushResourceLibrary* library, ToolBox* tools, QWid
     setAcceptDrops(true);
 
     QVBoxLayout* body = nullptr;
-    QFrame* card = components::sectionCard(tr("Brush Forms and Textures"), body);
+    QFrame* card = components::sectionCard(tr("Brush Forms, Textures and Patterns"), body);
 
     auto* showRow = new QHBoxLayout;
     showRow->addWidget(new QLabel(tr("Show:")));
@@ -199,7 +200,11 @@ void ResourcesPage::rebuild() {
     m_grid->clear();
     if (m_library)
         for (const BrushResource* r : m_library->ofKind(kind())) {
-            auto* item = new QListWidgetItem(QIcon(resourceThumbnail(*r, kThumbnail, devicePixelRatioF())), r->name);
+            const QPixmap picture = resourceThumbnail(*r, kThumbnail, devicePixelRatioF());
+            QIcon icon(picture);
+            if (kind() == ResourceKind::Pattern)
+                icon.addPixmap(picture, QIcon::Selected);  // its own colours, which the selection would tint
+            auto* item = new QListWidgetItem(icon, r->name);
             item->setData(kNameRole, r->name);
             item->setToolTip(r->builtIn ? tr("%1, drawn for Doodlebold").arg(r->name) : QDir::toNativeSeparators(r->file));
             m_grid->addItem(item);
@@ -246,7 +251,7 @@ void ResourcesPage::removeSelected() {
         report(tr("%1 could not be removed: its file could not be deleted.").arg(name));
         return;
     }
-    const bool toolsCan = m_tools && kind() != ResourceKind::PaperTexture;
+    const bool toolsCan = m_tools && isForTools(kind());
     const int reset = toolsCan ? m_tools->resetResource(isForm(kind()), name) : 0;
     QString text = tr("Removed %1.").arg(name);
     if (reset)
@@ -255,9 +260,8 @@ void ResourcesPage::removeSelected() {
     report(text);
 }
 
-// Paper textures belong to layers, not tools.
 QStringList ResourcesPage::toolsUsing(const QString& name) const {
-    if (!m_tools || kind() == ResourceKind::PaperTexture)
+    if (!m_tools || !isForTools(kind()))
         return {};
     return m_tools->toolsUsingResource(isForm(kind()), name);
 }

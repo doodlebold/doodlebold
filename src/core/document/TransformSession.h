@@ -175,6 +175,8 @@ private:
     void dragWarp(const QPointF& delta);
     void refreshCpu(bool dragQuality);
     bool underStillMask() const;
+    void takeStyles();
+    void putStyles(bool shown);
     FloatingPreview floatingFolder() const;
     QPointF centre() const;
 
@@ -214,6 +216,15 @@ private:
     std::optional<SelectionMask> m_originalSelection;
     std::optional<SelectionMask> m_originalMask;  // the layer's mask before the transform (it moves with the layer)
     std::optional<SelectionMask> m_selection;
+
+    // The styles of what moves, as they were (takeStyles).
+    struct MovedStyles {
+        LayerId id;
+        LayerStylesRef styles;
+    };
+    std::vector<MovedStyles> m_styles;
+    QMargins m_stylesReach;  // how far round what moves they are drawn, with those of the folders it is in
+    bool m_patternsMove = false;
 
     LayerStack m_layers;
     quint64 m_underlayKey = 0;  // the Document::underlayKey() m_layers was copied with

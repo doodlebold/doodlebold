@@ -59,13 +59,17 @@ public:
     // and went with each step between drawings and blocks would make the panel jump. With several frames selected it looks as it does
     // for those.
     void setOnBlock(bool onBlock);
-    // The layer list's right-click menu: these commands (Copy and Paste Layer Mask, the menu bar's own), acting on the row
-    // clicked, which is made current first as a left click would. A text layer's menu lists `textCommands` (Rasterize) too, after a
-    // separator.
-    void setRowCommands(const QList<QAction*>& commands, const QList<QAction*>& textCommands);
+    // The layer list's right-click menu: these groups of commands (the layer styles', the layer mask's, the menu bar's own) with a
+    // separator between, acting on the row clicked, which is made current first as a left click would. The menu of a layer that is text
+    // or shows layer styles lists `rasterize` too, as a last group.
+    void setRowCommands(const QList<QList<QAction*>>& groups, const QList<QAction*>& rasterize);
 
 signals:
     void editRefused(const QString& message);
+    // Other rows are chosen (selectedLayers), whether or not the current layer is another too.
+    void layersChosen();
+    // The fx mark of the current layer's row was pressed.
+    void stylesAsked();
 
 protected:
     // Shift and Ctrl, pressed or let go wherever the keyboard is (the canvas too), and as the pointer over the list finds them.
@@ -111,7 +115,6 @@ private:
     QStackedLayout* m_listArea = nullptr;  // m_view, or m_compositeNote in its place
     QLabel* m_compositeNote = nullptr;
     QWidget* m_controls = nullptr;
-    QToolButton* m_effectExpander = nullptr;
     QComboBox* m_modeCombo = nullptr;
     ValueBar* m_opacityBar = nullptr;
     QCheckBox* m_preserveCheck = nullptr;
@@ -128,8 +131,8 @@ private:
     QList<QToolButton*> m_dropButtons;  // take layers dragged from the list
     bool m_rowsDragged = false;  // showDrag
     QMenu* m_rowMenu = nullptr;
-    QList<QAction*> m_rowCommands;  // setRowCommands
-    QList<QAction*> m_textRowCommands;
+    QList<QList<QAction*>> m_rowCommands;  // setRowCommands
+    QList<QAction*> m_rasterizeCommands;
     std::vector<LayerId> m_selected;
     struct Rows {
         std::vector<LayerId> chosen;

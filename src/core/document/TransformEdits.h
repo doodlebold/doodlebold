@@ -19,6 +19,11 @@ namespace doodlebold::transform_edits {
 
 // Whether moving or transforming id moves its mask alone: id is the current layer and its mask the target.
 bool onMask(const DocumentState& s, LayerId id);
+// Whether moving or transforming id carries all its paint, and so its pattern: not its mask alone, nor a selected part.
+bool carriesPattern(const DocumentState& s, LayerId id);
+// How far a Pattern Overlay goes with paint in `box` transformed to `destination`: as far as its middle does. The pattern is neither
+// scaled nor turned with it.
+QPoint patternMove(const QRect& box, const transform::Quad& destination);
 
 // The bounds of the layer's content, or of all the layers' inside a folder.
 QRect contentBox(const LayerNode& node);

@@ -373,7 +373,9 @@ void DoodleboldStyle::drawPrimitive(PrimitiveElement element, const QStyleOption
         } else {
             const double radius = Theme::kRadiusXs;  // a rounded square: at the small radius it looked like a radio button
             if (on || partly) {
-                painter->setPen(QPen(accent, Theme::kBorder));
+                // In a list's selected row, itself in the accent colour, the text's colour round it keeps the box in sight.
+                painter->setPen(
+                    QPen(enabled && (option->state & State_Selected) ? Theme::color(Token::AccentText) : accent, Theme::kBorder));
                 painter->setBrush(accent);
             }
             painter->drawRoundedRect(box, radius, radius);

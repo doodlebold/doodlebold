@@ -1,6 +1,7 @@
 #include "core/document/SelectionEdits.h"
 
 #include "core/layers/Compositor.h"
+#include "core/layers/StyleRender.h"
 
 namespace doodlebold::selection_edits {
 
@@ -61,9 +62,10 @@ EditResult<> fromLayer(DocumentState& s, LayerId id, selection::CombineMode mode
         return Failure::failure(EditError::NoSuchLayer);
     if (!n->isFolder())
         return set(s, selection::fromLayerAlpha(n->pixels), mode);
+    const LayerNode paint = styles::unstyled(*n);  // what is painted, without the shadows and glows round it
     std::vector<const LayerNode*> kids;
-    kids.reserve(n->children.size());
-    for (const LayerNode& c : n->children)
+    kids.reserve(paint.children.size());
+    for (const LayerNode& c : paint.children)
         kids.push_back(&c);
     return set(s, selection::fromLayerAlpha(Compositor::flatten(kids, s.layers.size())), mode);
 }

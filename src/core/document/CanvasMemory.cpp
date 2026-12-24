@@ -6,6 +6,7 @@
 #include "core/document/NewCanvas.h"
 #include "core/io/DocumentFormat.h"
 #include "core/layers/LayerStack.h"
+#include "core/layers/StyleRender.h"
 #include "core/paint/StrokeMemory.h"
 #include "core/raster/TiledImage.h"
 #include "core/selection/SelectionMask.h"
@@ -240,6 +241,7 @@ CanvasNeeds::CanvasNeeds(const DocumentState& state)
     : m_canvas(state.layers.size()),
       // Whatever shows now: onion skins may be switched on at any time. A track of one frame isn't an animation, but may be faded.
       m_twoPictures(state.animation.isAnimation() || std::ranges::any_of(state.animation.tracks, &AnimationTrack::faded)),
+      m_styled(styles::anyShown(state.layers.root().children)),
       m_stack(m_canvas, state.layers.root().children, state.selection ? &*state.selection : nullptr) {
     for (const animation_ops::FramePlace& place : animation_ops::everyFrame(state.animation))
         if (const FrameHandle& layers = place.frame().layers) {
@@ -253,7 +255,10 @@ CanvasNeeds::CanvasNeeds(const DocumentState& state)
 
 std::int64_t CanvasNeeds::atPlayhead(const QSize& size, const std::function<std::int64_t(const Painted&)>& newTiles) const {
     const int pictures = m_twoPictures ? kAnimationPictures : 1;
-    return kWorkingBytes + newTiles(m_stack) + std::max(std::int64_t{0}, pictures * screenBytes(size) - screenBytesFreed(m_canvas));
+    // The styles' tiles go with the old picture and are made for the new one, but there may not be all of them yet.
+    const std::int64_t styleTiles = m_styled ? pictures * styles::StyleCache::kCanvasLimit : 0;
+    return kWorkingBytes + newTiles(m_stack) + styleTiles +
+           std::max(std::int64_t{0}, pictures * screenBytes(size) - screenBytesFreed(m_canvas));
 }
 
 // The new frames are kept whole beside the old ones up to the frame store's budget, with a packed copy of each; past it the store lets

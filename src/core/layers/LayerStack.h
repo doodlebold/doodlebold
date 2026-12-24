@@ -5,6 +5,7 @@
 #include "core/layers/BlendMode.h"
 #include "core/layers/LayerId.h"
 #include "core/layers/LayerPaper.h"
+#include "core/layers/LayerStyles.h"
 #include "core/raster/TiledImage.h"
 #include "core/selection/SelectionMask.h"
 
@@ -44,6 +45,7 @@ struct LayerProps {
     bool maskEnabled = true;       // the layer mask is applied (the toggle beside the mask thumbnail); no mask: unused
     bool maskLinked = true;        // the mask moves with the layer (the link button below the toggle); no mask: unused
     LayerPaper paper;
+    LayerStylesRef styles;
 
     float opacityFraction() const { return static_cast<float>(std::clamp(opacity, 0, 100)) / 100.0f; }
 

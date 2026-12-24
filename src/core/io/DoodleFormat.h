@@ -70,6 +70,11 @@ public:
     // shown. Always the canvas's own timeline, also when saved with a composite open. No block is inside a composite. A composite's
     // own colour is one more value of it, `colour`: the builds that wrote 29 before it read past it (2026-12-22).
     static constexpr std::uint32_t kCompositesVersion = 29;
+    // A canvas any of whose layers, on the canvas, in a frame or in a composite, has styles (LayerStyles.h): its header says so from
+    // the first byte. All of 29, and in the manifest `globalLight`, a layer's `styles`, and `patterns`, the pictures their Pattern
+    // Overlays use, each once, whose pixels follow the manifest in one PTRN chunk each, in its order. Composites are there only where the
+    // animation has a `composites` list. A damaged style or picture is left out, and the file opens with a note of it.
+    static constexpr std::uint32_t kStylesVersion = 30;
     static constexpr std::uint32_t kTrackSharedVersion = 23;
     static constexpr std::uint32_t kFramesTracksVersion = 21;
     static constexpr std::uint32_t kOneTrackVersion = 20;

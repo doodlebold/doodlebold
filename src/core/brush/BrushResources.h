@@ -18,21 +18,27 @@ namespace doodlebold {
 struct BrushSettings;
 
 // The kinds of picture the panels' lists hold. Three of them are lists of tip shapes, the Texture and PaperTexture ones of
-// surfaces; a PaperTexture is what a layer's Layer Effect > Paper shows.
+// surfaces; a PaperTexture is what a layer's paper (LayerPaper) shows. A Pattern, in colour, is for the Layer Styles' Pattern Overlay
+// alone: no brush list offers one.
 enum class ResourceKind {
     BlotMap,
     Bristle,
     Shape,
     Texture,
-    PaperTexture
+    PaperTexture,
+    Pattern
 };
-inline constexpr std::array kResourceKinds = {ResourceKind::BlotMap, ResourceKind::Bristle, ResourceKind::Shape, ResourceKind::Texture,
-                                              ResourceKind::PaperTexture};
+inline constexpr std::array kResourceKinds = {ResourceKind::BlotMap, ResourceKind::Bristle,      ResourceKind::Shape,
+                                              ResourceKind::Texture, ResourceKind::PaperTexture, ResourceKind::Pattern};
 
 // The folder inside the library that holds a kind's pictures.
 QString resourceFolder(ResourceKind kind);
 inline bool isForm(ResourceKind kind) {
     return kind == ResourceKind::BlotMap || kind == ResourceKind::Bristle || kind == ResourceKind::Shape;
+}
+// Whether a brush or tool can paint with the kind; the others belong to layers.
+inline bool isForTools(ResourceKind kind) {
+    return isForm(kind) || kind == ResourceKind::Texture;
 }
 // Whether two kinds share a list, and so a name space: the three kinds of form are one list.
 inline bool sameList(ResourceKind a, ResourceKind b) {
@@ -62,7 +68,7 @@ std::optional<ShapeSettings> readShapeSettings(const QString& path);
 // A brush shape's settings put into a tool's, as choosing the shape does.
 void applyShapeSettings(BrushSettings& settings, const ShapeSettings& shape);
 
-// One picture, 8-bit greyscale.
+// One picture, as its kind is kept (asKept).
 struct BrushResource {
     QString name;
     ResourceKind kind = ResourceKind::BlotMap;
@@ -89,7 +95,7 @@ enum class ResourceError {
 QString describe(ResourceError error);
 
 // The pictures that come with Doodlebold, and the user's own in the library folder, one sub-folder per kind. Any image Qt
-// reads can be imported: converted to greyscale and stored as PNG. A user's picture with the name of a built-in one in the
+// reads can be imported: kept as its kind is (asKept) and stored as PNG. A user's picture with the name of a built-in one in the
 // same list takes its place.
 class BrushResourceLibrary : public QObject {
     Q_OBJECT
@@ -99,8 +105,8 @@ public:
     static const QString kNoTexture;
     // The second entry of the texture list; it has no bitmap of its own.
     static const QString kLayerPaper;
-    // Larger imports are scaled down to this many pixels a side, so each picture the library keeps decoded holds at most 1 MiB; detail
-    // past 1024 samples is lost on tips wider than that. It came with the starting point (8621d01).
+    // Larger imports are scaled down to this many pixels a side, so each picture the library keeps decoded holds at most 1 MiB, or 4 MiB
+    // for a Pattern in colour; detail past 1024 samples is lost on tips wider than that. It came with the starting point (8621d01).
     static constexpr int kMaxImportSide = 1024;
     // The largest brush picture read, in pixels a side, checked against the size its file claims before anything is decoded (import,
     // packs and the brushes folder at start): at most about 256 MiB to decode at 8 bits a channel (8192² × 4 bytes), where the largest
@@ -151,7 +157,7 @@ public:
     // A name in kind's list that is free (or reserved, see isReserved()) made from `base`: base, else "base 2" and on.
     QString uniqueName(ResourceKind kind, const QString& base) const;
 
-    // A resource ready to be written: `image` is greyscale, `name` is a free, file-safe name.
+    // A resource ready to be written: `image` is as its kind is kept (asKept), `name` is a free, file-safe name.
     struct NewResource {
         ResourceKind kind = ResourceKind::BlotMap;
         QString name;
@@ -183,6 +189,8 @@ private:
 
 // Greyscale as the library stores it: luma, with any transparency laid over white first.
 QImage toGreyscale(const QImage& image);
+// The picture as the library keeps that kind: a Pattern in its colours with its transparency (Format_RGBA8888), any other in greyscale.
+QImage asKept(ResourceKind kind, const QImage& image);
 
 // How large a brush picture is kept: as its file holds it (the brushes folder, whose pictures an import made), or scaled down to
 // BrushResourceLibrary::kMaxImportSide (an import).

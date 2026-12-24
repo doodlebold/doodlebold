@@ -592,8 +592,14 @@ int CanvasView::reducedLevel() const {
     const double zoom = m_doc->view().zoom;
     if (zoom <= 0.0 || zoom > kReducedFromZoom)
         return 0;
-    const int level = std::min(kMostReducedLevel, static_cast<int>(std::floor(std::log2(1.0 / zoom))));
+    const int most = m_doc->showsStyles() ? styles::kMostReducedLevel : kMostReducedLevel;
+    const int level = std::min(most, static_cast<int>(std::floor(std::log2(1.0 / zoom))));
     return reducedFits(level) ? level : 0;
+}
+
+bool CanvasView::drawsMipmaps() const {
+    constexpr double kHalfSizeTooFineFrom = 0.25;  // from this zoom out, 2 or more of the half-size picture's pixels to a screen pixel
+    return !m_fastZoomedOut || (m_doc->showsStyles() && reducedLevel() > 0 && m_doc->view().zoom <= kHalfSizeTooFineFrom);
 }
 
 bool CanvasView::canFloat(const TransformSession& session) const {
@@ -602,11 +608,31 @@ bool CanvasView::canFloat(const TransformSession& session) const {
 }
 
 bool CanvasView::reducedFits(int level) const {
-    if (!s_reducedView || m_session || m_doc->hasUnderlay())
+    if (!s_reducedView || m_session || m_doc->hasUnderlay() || (level > styles::kMostReducedLevel && m_doc->showsStyles()))
         return false;
     const int block = 1 << level;
     return (m_doc->size().width() + block - 1) / block <= m_largestTexture &&
            (m_doc->size().height() + block - 1) / block <= m_largestTexture;
+}
+
+QRect CanvasView::frameArea(int level) const {
+    if (!m_inViewFirst)
+        return {};
+    // Two of the picture's own pixels more on each side, which smoothing at the view's edge reads.
+    const int margin = 2 << level;
+    const QRect seen = visibleDocumentArea().boundingRect().toAlignedRect().adjusted(-margin, -margin, margin, margin) & m_doc->rect();
+    if (seen.isEmpty())
+        return QRect(0, 0, 1, 1);  // the canvas is moved out of view: a tile, as no area at all would be the whole of it
+    const auto down = [](int v) { return v / Tile::kSize * Tile::kSize; };
+    return QRect(QPoint(down(seen.left()), down(seen.top())),
+                 QPoint(down(seen.right()) + Tile::kSize - 1, down(seen.bottom()) + Tile::kSize - 1));  // composited in whole tiles
+}
+
+bool CanvasView::behindAt(int level) const {
+    if (level == 0)
+        return !m_dirty.isEmpty();
+    const auto reduced = m_reducedTextures.find(level);
+    return reduced != m_reducedTextures.end() && !reduced->second.dirty.isEmpty();
 }
 
 std::optional<int> CanvasView::levelBehind() const {
@@ -622,8 +648,9 @@ std::optional<int> CanvasView::levelBehind() const {
             parts = reduced == m_reducedTextures.end() ? nullptr : &reduced->second.parts;
             dirty = !parts || !reduced->second.dirty.isEmpty();
         }
-        // The shown level's changes go up with every frame; only its mipmaps can be behind, where the frames don't need them.
-        dirty = dirty && level != shown;
+        // The shown level's changes go up with every frame, but for those out of view with showInViewFirst; otherwise only its mipmaps
+        // can be behind, where the frames don't need them.
+        dirty = dirty && (level != shown || m_inViewFirst);
         const bool behind = parts && std::ranges::any_of(*parts, [](const TexturePart& part) { return !part.mipmapsBehind.isEmpty(); });
         if ((dirty || behind) && (!nearest || std::abs(level - shown) < std::abs(*nearest - shown)))
             nearest = level;
@@ -663,6 +690,7 @@ void CanvasView::catchUpView() {
         updateReducedMipmaps(*level, band);
     }
     doneCurrent();
+    m_inViewFirst = m_inViewFirst && behindAt(reducedLevel());
     timing_log::note("catch-up", timed.nsecsElapsed() / 1000);
     if (levelBehind())
         m_viewCatchUp.start(kCatchUpNextMs);
@@ -773,7 +801,7 @@ void CanvasView::drawPicture(std::vector<TexturePart>& parts, const QMatrix4x4& 
     const ViewState& v = m_doc->view();
     const bool minify = v.zoom < 1.0;
     // Fast: zoomed out, each screen pixel takes the canvas's nearest four, with no mipmaps to build after every change.
-    if (m_fastZoomedOut)
+    if (!drawsMipmaps())
         mipmaps = Mipmaps::None;
     const bool cut = parts.size() > 1;
     GLint viewport[4] = {};
@@ -903,15 +931,17 @@ void CanvasView::paintGL() {
     const bool dragPreview = floating && m_session->gpuPreviewActive();
     const int reduced = dragPreview ? 0 : reducedLevel();
     if (reduced > 0)
-        uploadReduced(reduced);  // the full texture's changes wait until it's shown again
+        uploadReduced(reduced, frameArea(reduced));  // the full texture's changes wait until it's shown again
     else if (!dragPreview)
-        uploadDirty();  // while dragging the display texture is not shown; its changes wait
-    if (m_doc->view().zoom < 1.0 && !m_fastZoomedOut && !dragPreview) {
+        uploadDirty(frameArea(0));  // while dragging the display texture is not shown; its changes wait
+    if (m_doc->view().zoom < 1.0 && drawsMipmaps() && !dragPreview) {
         if (reduced > 0)
-            updateReducedMipmaps(reduced, QRect());
+            updateReducedMipmaps(reduced, frameArea(reduced));
         else
-            updateDisplayMipmaps(QRect());
+            updateDisplayMipmaps(frameArea(0));
     }
+    if (!dragPreview)
+        m_inViewFirst = m_inViewFirst && behindAt(reduced);
 
     QMatrix4x4 proj;
     proj.ortho(0, float(width()), float(height()), 0, -1, 1);

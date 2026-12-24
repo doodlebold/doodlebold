@@ -52,9 +52,9 @@ constexpr const char* kCanvasWide[] = {"canvas.size",  "canvas.imageSize", "canv
                                        "canvas.flipV", "canvas.rotateCCW", "canvas.rotateCW"};
 // Frames' commands greyed while several frames are selected: each makes, copies, removes, paints or transforms one layer of the
 // frame on the canvas (decided 2026-12-14).
-constexpr const char* kOneLayerCommands[] = {"layer.newNormal",    "layer.newFolder", "layer.copy", "layer.delete",
-                                             "layer.copyMask",     "layer.pasteMask", "layer.fill", "layer.rasterize",
-                                             "layer.transferDown", "layer.transform"};
+constexpr const char* kOneLayerCommands[] = {
+    "layer.newNormal",   "layer.newFolder", "layer.copy",      "layer.delete", "layer.styles",    "layer.copyStyles",   "layer.pasteStyles",
+    "layer.clearStyles", "layer.copyMask",  "layer.pasteMask", "layer.fill",   "layer.rasterize", "layer.transferDown", "layer.transform"};
 const QString kBulkChange = QStringLiteral("layer.bulkChange");
 // Edit's commands greyed while several frames are selected: each needs the selection drawn on one frame (decided 2026-12-15).
 constexpr const char* kOneFrameEditCommands[] = {"edit.copyBounds", "edit.pasteKeep"};

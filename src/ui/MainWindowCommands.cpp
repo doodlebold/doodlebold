@@ -12,6 +12,7 @@
 #include "ui/DocumentTabs.h"
 #include "ui/FileController.h"
 #include "ui/FrameProgress.h"
+#include "ui/LayerStylesDialog.h"
 #include "ui/MenuSpec.h"
 #include "ui/EffectController.h"
 #include "core/effects/EffectSettings.h"
@@ -158,8 +159,12 @@ void MainWindow::buildMenus() {
     binder.keyAction = [this](const menu::KeyCommand& k) { return actionFor(k.id); };
     menu::build(menuBar(), this, binder);
     watchLayerMenu();
-    m_layers->setRowCommands({command(QStringLiteral("layer.copyMask")), command(QStringLiteral("layer.pasteMask"))},
+    m_layers->setRowCommands({{command(QStringLiteral("layer.styles")), command(QStringLiteral("layer.copyStyles")),
+                               command(QStringLiteral("layer.pasteStyles")), command(QStringLiteral("layer.clearStyles"))},
+                              {command(QStringLiteral("layer.copyMask")), command(QStringLiteral("layer.pasteMask"))}},
                              {command(QStringLiteral("layer.rasterize"))});
+    connect(m_layers, &LayerPanel::layersChosen, this, &MainWindow::updateCommandStates);
+    connect(m_layers, &LayerPanel::stylesAsked, this, &MainWindow::showLayerStyles);
 
     for (QAction* top : menuBar()->actions())
         if (top->objectName() == QLatin1String("View"))
@@ -193,6 +198,13 @@ bool MainWindow::isEnabled(Enable e) const {
     case Enable::Deletable: return d && (d->frameLayerCount() > 1 || d->maskTarget());  // the mask goes, not the layer
     case Enable::LayerMask: return d && d->currentLayer() && d->currentLayer()->mask;
     case Enable::CopiedMask: return d && m_maskClip.has_value();
+    case Enable::LayerStyles: return d && d->currentLayer() && d->currentLayer()->props.styles.shows();
+    case Enable::ChosenLayerStyles:
+        return d && std::ranges::any_of(m_layers->selectedLayers(), [d](LayerId id) {
+                   const LayerNode* n = d->layer(id);
+                   return n && n->props.styles.shows();
+               });
+    case Enable::CopiedStyles: return d && m_stylesClip;
     }
     return false;
 }
@@ -449,6 +461,34 @@ void MainWindow::registerLayerCommands() {
         Enable::Deletable);
     bind("layer.copyMask", [this] { copyLayerMask(); }, Enable::LayerMask);
     bind("layer.pasteMask", [this] { pasteLayerMask(); }, Enable::CopiedMask);
+    bind("layer.styles", [this] { showLayerStyles(); });
+    bind(
+        "layer.copyStyles",
+        [this] {
+            withLayer([this](Document* d, LayerId id) {
+                m_stylesClip = d->layer(id)->props.styles;
+                updateCommandStates();
+            });
+        },
+        Enable::LayerStyles);
+    bind(
+        "layer.pasteStyles",
+        [this] {
+            withCanvas([this](CanvasView* c) {
+                c->commitTransform();
+                report(c->document()->pasteLayerStyles(m_layers->selectedLayers(), m_stylesClip));
+            });
+        },
+        Enable::CopiedStyles);
+    bind(
+        "layer.clearStyles",
+        [this] {
+            withCanvas([this](CanvasView* c) {
+                c->commitTransform();
+                report(c->document()->clearLayerStyles(m_layers->selectedLayers()));
+            });
+        },
+        Enable::ChosenLayerStyles);
     bind("layer.erase", [this] {
         // Frames chosen in the timeline since the last click elsewhere are what Delete deletes, wherever the keyboard went.
         if (deleteInTimeline())
@@ -460,7 +500,7 @@ void MainWindow::registerLayerCommands() {
                 report(d->clearLayer(id));
         });
     });
-    // Rasterize: a text layer becomes an ordinary layer with the same pixels.
+    // Rasterize: a text layer, or one with layer styles, becomes an ordinary layer with the same pixels.
     bind("layer.rasterize", [this] { withLayer([this](Document* d, LayerId id) { report(d->rasterizeLayer(id)); }); });
     bind(
         "layer.merge",
@@ -492,6 +532,56 @@ void MainWindow::registerLayerCommands() {
     bind("layer.rotateCCW", [this] { applyTurn(transform::Turn::CounterClockwise); });
     bind("layer.rotateCW", [this] { applyTurn(transform::Turn::Clockwise); });
     bind("layer.bulkChange", [this] { showBulkChange(); });
+}
+
+// The Layer Styles dialog on the current layer: the canvas shows its values as they change, and nothing is kept before OK, one undo step.
+void MainWindow::showLayerStyles() {
+    CanvasView* canvas = m_tabs->currentCanvas();
+    if (!canvas)
+        return;
+    m_animation->stop();  // the playhead would leave the layer under the dialog
+    canvas->commitTransform();
+    Document* doc = canvas->document();
+    if (doc->isPainting()) {
+        showRefusal(EditError::StrokeInProgress);
+        return;
+    }
+    const LayerId id = doc->reachLayer(doc->currentLayerId());
+    if (doc->onBlock(id)) {
+        showRefusal(EditError::InComposite);
+        return;
+    }
+    const LayerNode* layer = doc->layer(id);
+    if (!layer)
+        return;
+    std::vector<LayerId> ids = m_layers->selectedLayers();
+    if (std::ranges::find(ids, id) == ids.end())
+        ids = {id};
+    const LayerStylesRef& styles = layer->props.styles;
+    auto* dialog = new LayerStylesDialog(layer->props.name, styles ? *styles : LayerStyles(), doc->globalLight(), m_brushResources, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &LayerStylesDialog::changed, canvas, [canvas, dialog, ids] {
+        canvas->showInViewFirst();
+        if (dialog->isPreviewOn())
+            canvas->document()->previewLayerStyles(ids, dialog->stylesBefore(), dialog->styles(), dialog->light());
+        else
+            canvas->document()->endStylesPreview();
+    });
+    connect(dialog, &LayerStylesDialog::refused, this, &MainWindow::showError);
+    connect(dialog, &QDialog::rejected, canvas, [canvas] {
+        canvas->showInViewFirst();
+        canvas->document()->endStylesPreview();
+    });
+    connect(dialog, &QDialog::accepted, canvas, [this, canvas, dialog, ids] {
+        Document* d = canvas->document();
+        const LayerStyles from = dialog->stylesBefore(), to = dialog->styles();
+        const int light = dialog->light();
+        canvas->showInViewFirst();
+        report(withFrameProgress(this, tr("Layer Styles"), tr("Changing the light on all %1 frames"), everyFrameCount(d->animation()),
+                                 [&](const auto& p) { return d->applyLayerStyles(ids, from, to, light, p); }));
+        d->endStylesPreview();  // where nothing was changed, or refused
+    });
+    dialog->open();  // window-modal, and the event loop keeps running
 }
 
 // Effects: each entry changes the current layer, or only the selection when there is one.

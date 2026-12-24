@@ -2,6 +2,7 @@
 
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
+#include "ui/BlendModeList.h"
 #include "ui/ButtonTips.h"
 #include "ui/CharacterLimit.h"
 #include "ui/Components.h"
@@ -101,6 +102,13 @@ constexpr Theme::Px kArrowBack{2};       // component metric, described above
 constexpr Theme::Px kArrowTip{3};        // component metric, described above
 constexpr Theme::Px kFolderIcon{26};  // px: a folder in the thumbnail's place (component metric)
 
+// The "fx" mark of a layer that shows layer styles, at the right end of the name's line, px at 100 % (component metrics): the approved
+// mock's.
+constexpr Theme::Px kStylesMarkWidth{20};  // component metric, described above
+constexpr Theme::Px kStylesMarkHeight{16};  // component metric, described above
+constexpr Theme::Px kStylesMarkInset = Theme::kSpace2;  // from the row's right edge
+constexpr Theme::Px kStylesMarkGap = Theme::kSpace1;  // between a shortened name and the mark
+
 struct RowRects {
     QRect visibleBox;  // the visibility check box, on top
     QRect lockBox;     // the lock check box, under it
@@ -110,19 +118,26 @@ struct RowRects {
     QRect maskLink;
     QRect mask;
     QRect text;
+    QRect stylesMark;
 };
 
-// Which of a row's check boxes the pointer is over, for its hover frame.
+// Which of a row's check boxes, or its fx mark, the pointer is over, for its hover frame.
 enum class RowBox {
     None,
     Visible,
     Lock,
     MaskOn,
-    MaskLink
+    MaskLink,
+    Styles
 };
 
+// The name's line, `name` px high, in a row's text, the blend mode's line of `mode` px under it, the pair centred in the row.
+QRect nameLine(const QRect& text, int name, int mode) {
+    return {text.left(), text.top() + (text.height() - name - mode) / 2, text.width(), name};
+}
+
 // `row` is the row's own box (rowBox), already moved in for its depth.
-RowRects rowRects(const QRect& row, bool hasMask) {
+RowRects rowRects(const QRect& row, bool hasMask, bool hasStyles) {
     RowRects r;
     const int cy = row.top() + row.height() / 2;
     int x = row.left() + kMargin;
@@ -148,6 +163,12 @@ RowRects rowRects(const QRect& row, bool hasMask) {
     x += kTextGap;
     const int right = row.right() - kMargin;
     r.text = QRect(x, row.top(), std::max(0, right - x + 1), row.height());
+    if (hasStyles) {
+        const QRect name = nameLine(r.text, QFontMetrics(Theme::font(Theme::TextRole::Body)).height(),
+                                    QFontMetrics(Theme::font(Theme::TextRole::Caption)).height());
+        r.stylesMark = QRect(row.right() + 1 - kStylesMarkInset - kStylesMarkWidth, name.top() + (name.height() - kStylesMarkHeight) / 2,
+                             kStylesMarkWidth, kStylesMarkHeight);
+    }
     return r;
 }
 
@@ -160,6 +181,8 @@ RowBox boxAt(const RowRects& r, const QPoint& pos) {
         return RowBox::MaskOn;
     if (r.maskLink.contains(pos))
         return RowBox::MaskLink;
+    if (r.stylesMark.contains(pos))
+        return RowBox::Styles;
     return RowBox::None;
 }
 
@@ -179,7 +202,8 @@ QRect rowBox(const QRect& row, const QModelIndex& index, int listWidth) {
 }
 
 RowRects rowRectsFor(const QRect& row, const QModelIndex& index, int listWidth) {
-    return rowRects(rowBox(row, index, listWidth), index.data(LayerTreeModel::HasMaskRole).toBool());
+    return rowRects(rowBox(row, index, listWidth), index.data(LayerTreeModel::HasMaskRole).toBool(),
+                    index.data(LayerTreeModel::StylesRole).toBool());
 }
 
 // The list's width a delegate's row is drawn in: its view's viewport, narrower than the row when deep rows widen the list.
@@ -220,7 +244,7 @@ public:
     void setKeysHeld(bool held) { m_keysHeld = held; }
     bool keysHeld() const { return m_keysHeld; }
 
-    // The check box under the pointer (LayerTreeView::trackHover), drawn with the style's hover frame.
+    // The check box or fx mark under the pointer (LayerTreeView::trackHover), drawn with the style's hover frame.
     struct BoxHover {
         QPersistentModelIndex row;
         RowBox box = RowBox::None;
@@ -289,7 +313,9 @@ public:
 
         if (!enabled)
             p->setOpacity(1.0);  // TextDisabled is the faded text's own colour
-        drawTexts(p, option, index, r.text, highlighted);
+        drawTexts(p, option, index, r, highlighted);
+        if (!r.stylesMark.isNull())
+            drawStylesMark(p, r.stylesMark, hovered == RowBox::Styles, boxesAct);
         p->restore();
     }
 
@@ -411,17 +437,32 @@ private:
         return std::max(1.0, std::round(width * scale)) / scale;
     }
 
-    static void drawTexts(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index, const QRect& area, bool onSelected) {
+    // Whole on a hidden layer's row, as its check boxes are: it still opens the dialog.
+    static void drawStylesMark(QPainter* p, const QRect& mark, bool hovered, bool acts) {
+        p->setOpacity(acts ? 1.0 : DoodleboldStyle::kDisabledIconOpacity);
+        p->setRenderHint(QPainter::Antialiasing);
+        p->setPen(QPen(Theme::color(Token::BorderStrong), Theme::kBorder));
+        p->setBrush(Theme::color(hovered ? Token::Pressed : Token::Base));
+        const double half = Theme::kBorder / 2.0;
+        p->drawRoundedRect(QRectF(mark).adjusted(half, half, -half, -half), Theme::kRadiusXs, Theme::kRadiusXs);
+        p->setRenderHint(QPainter::Antialiasing, false);
+        p->setPen(Theme::color(Token::Text));
+        p->setFont(Theme::font(Theme::TextRole::Caption));
+        p->drawText(mark, Qt::AlignCenter, tr("fx"));
+    }
+
+    static void drawTexts(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index, const RowRects& r, bool onSelected) {
         const QFont modeFont = Theme::font(Theme::TextRole::Caption);
         const QFontMetrics nameMetrics(option.font);
         const QFontMetrics modeMetrics(modeFont);
-        const int top = area.top() + (area.height() - nameMetrics.height() - modeMetrics.height()) / 2;
-        const QRect nameRect(area.left(), top, area.width(), nameMetrics.height());
-        const QRect modeRect(area.left(), nameRect.bottom() + 1, area.width(), modeMetrics.height());
+        const QRect nameRect = nameLine(r.text, nameMetrics.height(), modeMetrics.height());
+        const QRect modeRect(r.text.left(), nameRect.bottom() + 1, r.text.width(), modeMetrics.height());
 
         const bool enabled = option.state & QStyle::State_Enabled;
         p->setPen(Theme::color(!enabled ? Token::TextDisabled : onSelected ? Token::SelectedText : Token::Text));
         QRect name = nameRect;
+        if (!r.stylesMark.isNull())
+            name.setRight(r.stylesMark.left() - 1 - kStylesMarkGap);
         if (index.data(LayerTreeModel::IsTextRole).toBool()) {
             QFont t = option.font;
             t.setWeight(QFont::DemiBold);
@@ -434,7 +475,7 @@ private:
         }
         p->setFont(option.font);
         p->drawText(name, Qt::AlignLeft | Qt::AlignVCenter,
-                    nameMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, name.width()));
+                    nameMetrics.elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, std::max(0, name.width())));
         const QColor muted = Theme::color(!enabled ? Token::TextDisabled : onSelected ? Token::SelectedText : Token::TextMuted);
         p->setFont(modeFont);
         p->setPen(muted);
@@ -490,6 +531,7 @@ public:
     std::function<void(LayerId, bool mask)> chooseTarget;
     // Back to the current layer's pixels from its mask (a thumbnail Shift+clicked).
     std::function<void()> leaveMask;
+    std::function<void(const QModelIndex&)> openStyles;  // its fx mark was pressed
     // A drag of rows began, moved or ended.
     std::function<void()> moveChanged;
     // These rows were let go outside the list, at `pos` in its viewport.
@@ -768,6 +810,10 @@ private:
             text = tr("Link the mask to the layer, so moving the layer moves the mask");
             area = r.maskLink;
             break;
+        case RowBox::Styles:
+            text = tr("Layer Styles");
+            area = r.stylesMark;
+            break;
         case RowBox::None: return false;
         }
         QToolTip::showText(help.globalPos(), components::tipHtml(text), viewport(), area);
@@ -1016,6 +1062,10 @@ private:
             model()->setData(index, !index.data(LayerTreeModel::VisibleRole).toBool(), LayerTreeModel::VisibleRole);
         } else if (r.lockBox.contains(pos)) {
             model()->setData(index, !index.data(LayerTreeModel::LockedRole).toBool(), LayerTreeModel::LockedRole);
+        } else if (r.stylesMark.contains(pos)) {
+            // A double click's second press falls on the dialog the first opened, or here as it opens: once is enough.
+            if (openStyles && event->type() == QEvent::MouseButtonPress)
+                openStyles(index);
         } else if (index.data(LayerTreeModel::IsFolderRole).toBool() && r.arrow.contains(pos)) {
             setExpanded(index, !isExpanded(index));
         } else {
@@ -1030,19 +1080,6 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     m_model = new LayerTreeModel(this);
 
     m_controls = new QWidget(this);
-
-    // The Layer Effect, a placeholder until it is made again as layer styles (shadows and glows, bevels and borders,
-    // overlays): greyed, it does nothing. Feedback (2026-11-22): \"Remove the Layer effect for now with a greyed out
-    // mock". A layer that has a paper texture from a file keeps it, saved and shown, though it can no longer be changed here.
-    m_effectExpander = new QToolButton(m_controls);
-    m_effectExpander->setObjectName(QStringLiteral("layerEffectExpander"));
-    m_effectExpander->setProperty("role", "fold");
-    m_effectExpander->setText(tr("Layer Effect"));
-    m_effectExpander->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_effectExpander->setArrowType(Qt::RightArrow);
-    m_effectExpander->setAutoRaise(true);
-    m_effectExpander->setEnabled(false);
-    m_effectExpander->setToolTip(QStringLiteral("TODO: Implement"));
 
     m_modeCombo = new QComboBox(m_controls);
     m_modeCombo->setObjectName(QStringLiteral("blendModeCombo"));
@@ -1071,7 +1108,6 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     auto* controlsLayout = new QVBoxLayout(m_controls);
     controlsLayout->setContentsMargins(0, 0, 0, 0);
     controlsLayout->setSpacing(Theme::compact::kRowGap);
-    controlsLayout->addWidget(m_effectExpander);
     controlsLayout->addWidget(m_modeCombo);
     controlsLayout->addLayout(opacityRow);
     controlsLayout->addLayout(switches);
@@ -1129,6 +1165,13 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
             return;
         m_doc->setCurrentLayer(id);
         m_doc->setMaskTarget(mask);
+    };
+    m_view->openStyles = [this](const QModelIndex& index) {
+        // One of several chosen rows becomes the current one among them, as Ctrl leaves the others; another row is chosen alone.
+        QItemSelectionModel* rows = m_view->selectionModel();
+        rows->setCurrentIndex(index, rows->isSelected(index) ? QItemSelectionModel::NoUpdate
+                                                             : QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        emit stylesAsked();
     };
     m_view->leaveMask = [this] {
         if (m_doc)
@@ -1264,9 +1307,9 @@ void LayerPanel::setCurrentDimmed(bool dimmed) {
     m_view->viewport()->update();
 }
 
-void LayerPanel::setRowCommands(const QList<QAction*>& commands, const QList<QAction*>& textCommands) {
-    m_rowCommands = commands;
-    m_textRowCommands = textCommands;
+void LayerPanel::setRowCommands(const QList<QList<QAction*>>& groups, const QList<QAction*>& rasterize) {
+    m_rowCommands = groups;
+    m_rasterizeCommands = rasterize;
 }
 
 void LayerPanel::showRowMenu(const QPoint& pos) {
@@ -1275,10 +1318,13 @@ void LayerPanel::showRowMenu(const QPoint& pos) {
         return;
     // Filled for each row: the commands are the menu bar's own, so hiding one here would hide it there.
     m_rowMenu->clear();
-    m_rowMenu->addActions(m_rowCommands);
-    if (index.data(LayerTreeModel::IsTextRole).toBool()) {
-        m_rowMenu->addSeparator();
-        m_rowMenu->addActions(m_textRowCommands);
+    QList<QList<QAction*>> groups = m_rowCommands;
+    if (index.data(LayerTreeModel::IsTextRole).toBool() || index.data(LayerTreeModel::StylesRole).toBool())
+        groups << m_rasterizeCommands;
+    for (const QList<QAction*>& group : std::as_const(groups)) {
+        if (!m_rowMenu->isEmpty())
+            m_rowMenu->addSeparator();
+        m_rowMenu->addActions(group);
     }
     m_view->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     m_rowMenu->popup(m_view->viewport()->mapToGlobal(pos));
@@ -1431,6 +1477,7 @@ void LayerPanel::onTreeRowsSelected() {
         m_selected.clear();
         selectCurrent(false);
         syncControls();
+        emit layersChosen();
         return;
     }
     m_selected.clear();
@@ -1443,6 +1490,7 @@ void LayerPanel::onTreeRowsSelected() {
     else if (std::ranges::find(m_selected, m_doc->currentLayerId()) == m_selected.end())
         m_doc->setCurrentLayer(m_selected.back());
     syncControls();
+    emit layersChosen();
 }
 
 // Key events go to the widget with the keyboard, often the canvas, so the application's events are watched for Shift and Ctrl. A key
@@ -1500,6 +1548,7 @@ void LayerPanel::selectLayers(const std::vector<LayerId>& ids) {
     m_selected = ids;
     selectCurrent(true);
     syncControls();
+    emit layersChosen();
 }
 
 void LayerPanel::syncControls() {
@@ -1535,6 +1584,9 @@ void LayerPanel::syncControls() {
     const LayerProps& p = layer->props;
     rebuildModes(*layer);
     m_modeCombo->setCurrentIndex(m_modeCombo->findData(static_cast<int>(p.mode)));
+    // Its styles need the folder's own picture, which passing through it hasn't.
+    const bool drawnNormal = p.mode == BlendMode::PassThrough && p.styles.shows();
+    m_modeCombo->setToolTip(drawnNormal ? components::tipHtml(tr("Drawn as Normal while the folder has layer styles")) : QString());
     m_opacityBar->setValue(p.opacity);
     m_preserveCheck->setChecked(p.preserveOpacity);
     m_preserveCheck->setEnabled(!layer->isFolder());  // folders have no pixels to protect
@@ -1549,32 +1601,7 @@ void LayerPanel::rebuildModes(const LayerNode& layer) {
         return;
     m_modesKey = key;
 
-    m_modeCombo->clear();
-    bool lastWasSeparator = true;
-    const auto addMode = [&](BlendMode mode) {
-        m_modeCombo->addItem(blendModeName(mode), static_cast<int>(mode));
-        lastWasSeparator = false;
-    };
-    const auto addSeparator = [&] {
-        if (!lastWasSeparator)
-            m_modeCombo->insertSeparator(m_modeCombo->count());
-        lastWasSeparator = true;
-    };
-    if (isFolder) {
-        addMode(BlendMode::PassThrough);
-        addSeparator();
-    }
-    for (const std::optional<BlendMode>& entry : blendModeMenuOrder()) {
-        if (entry)
-            addMode(*entry);
-        else
-            addSeparator();
-    }
-    // The eight modes that apply opacity as a PSD layer does are one group below the others.
-    addSeparator();
-    for (const BlendMode mode : {BlendMode::LinearBurn, BlendMode::LinearDodge, BlendMode::LinearLight, BlendMode::ColorBurn,
-                                 BlendMode::ColorDodge, BlendMode::VividLight, BlendMode::HardMixShape, BlendMode::DifferenceShape})
-        addMode(mode);
+    listBlendModes(m_modeCombo, isFolder);
 }
 
 void LayerPanel::selectCurrent(bool reveal) {

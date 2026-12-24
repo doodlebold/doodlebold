@@ -5,6 +5,7 @@
 #include "core/io/PluginLoader.h"
 #include "core/layers/CanvasBackground.h"
 #include "core/layers/LayerId.h"
+#include "core/layers/LayerStyles.h"
 #include "core/options/KeyTable.h"
 #include "core/selection/SelectionMask.h"
 #include "core/transform/Resample.h"
@@ -146,7 +147,10 @@ private:
         Recording,
         SeveralFrames,
         LayerMask,   // the current layer or folder has a mask
-        CopiedMask   // a mask has been copied (MainWindow::m_maskClip)
+        CopiedMask,  // a mask has been copied (MainWindow::m_maskClip)
+        LayerStyles,        // the current layer or folder shows a layer style
+        ChosenLayerStyles,  // one of the layers chosen in the Layers panel does
+        CopiedStyles        // layer styles have been copied (MainWindow::m_stylesClip)
     };
     struct Binding {
         std::function<void()> run;
@@ -304,6 +308,7 @@ private:
     void pasteLayerMask();
     bool maskCopiedLast() const;
     void applyTurn(transform::Turn turn);
+    void showLayerStyles();
     void showGrowDialog(bool dilate);
     void populateQuickBar();
     void placeQuickBar();
@@ -403,6 +408,9 @@ private:
     bool m_canRedo = false;
     QByteArray m_clipTag;  // marks our copy on the system clipboard (this process, this copy)
     std::optional<SelectionMask> m_maskClip;  // the mask Copy Layer Mask kept, until another is copied
+    // The styles Copy Layer Styles kept, until others are copied. Not on the system clipboard, where they would take the place of a
+    // picture or mask copied for Edit › Paste.
+    LayerStylesRef m_stylesClip;
     QByteArray m_maskClipTag;  // marks that copy on the system clipboard, as m_clipTag does a picture's
     bool m_clipboardHasMask = false;  // maskCopiedLast, noted as m_clipboardHasImage is
     QString m_title;

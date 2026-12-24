@@ -148,6 +148,7 @@ QString BrushResourceList::kindLabel(ResourceKind kind) {
     case ResourceKind::Bristle: return tr("Bristle");
     case ResourceKind::Texture: return tr("Texture");
     case ResourceKind::PaperTexture: return tr("Paper texture");
+    case ResourceKind::Pattern: return tr("Pattern");
     }
     return {};
 }
@@ -159,6 +160,7 @@ QString BrushResourceList::importLabel(ResourceKind kind) {
     case ResourceKind::Bristle: return tr("Import Bristle Picture ...");
     case ResourceKind::Texture: return tr("Import Texture ...");
     case ResourceKind::PaperTexture: return tr("Import Paper Texture ...");
+    case ResourceKind::Pattern: break;  // no list of this class holds them
     }
     return {};
 }

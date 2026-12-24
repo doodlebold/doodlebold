@@ -1820,19 +1820,15 @@ TEST(LayerPanel, SavesAScreenshotOfASampleDocument) {
     EXPECT_TRUE(test::saveScreenshot(shot, QStringLiteral("layer_panel")));
 }
 
-// The Layer Effect is a greyed placeholder until layer styles replace it: it opens nothing and says so in its tip.
-TEST(LayerPanelEffect, TheLayerEffectIsAGreyedPlaceholder) {
+// The greyed Layer Effect row is gone, now that layer styles are here, and what it once held stays out of reach.
+TEST(LayerPanelEffect, NoLayerEffectRow) {
     Sample s;
     LayerPanel panel;
     panel.setDocument(&s.doc);
     panel.resize(test::px(260), test::px(600));
     panel.show();
     QCoreApplication::processEvents();
-    auto* effect = child<QToolButton>(panel, "layerEffectExpander");
-    EXPECT_TRUE(effect->isVisible());
-    EXPECT_FALSE(effect->isEnabled());
-    EXPECT_FALSE(effect->isCheckable());
-    EXPECT_EQ(effect->toolTip(), QStringLiteral("TODO: Implement"));
+    EXPECT_EQ(panel.findChild<QWidget*>(QStringLiteral("layerEffectExpander")), nullptr);
     EXPECT_EQ(panel.findChild<QWidget*>(QStringLiteral("paperList")), nullptr) << "nothing of the paper texture is left to reach";
     EXPECT_EQ(panel.findChild<QWidget*>(QStringLiteral("paperIntensityBar")), nullptr);
 }
@@ -2957,6 +2953,105 @@ TEST(LayerPanel, ClicksLandWhileScrolled) {
     click(list.onRow(layer));
     EXPECT_EQ(n.doc.currentLayerId(), layer) << "a click on its name chooses the row";
     EXPECT_EQ(sideways->value(), scrolled) << "and leaves the list where it was scrolled";
+}
+
+// A Pass Through folder with styles is drawn as Normal, and its Blend Mode's tip says so while it has them.
+TEST(LayerPanel, StyledPassThroughSaysNormal) {
+    test::applyTheme();
+    Sample s;
+    LayerPanel panel;
+    panel.setDocument(&s.doc);
+    s.doc.setCurrentLayer(s.folder);
+    LayerProps props = s.doc.layer(s.folder)->props;
+    props.mode = BlendMode::PassThrough;
+    LayerStyles styles;
+    styles.stroke.on = true;
+    props.styles = styles;
+    Sample::must(s.doc.setLayerProps(s.folder, props));
+    auto* modes = child<QComboBox>(panel, "blendModeCombo");
+    ASSERT_TRUE(modes);
+    EXPECT_TRUE(modes->toolTip().contains(QStringLiteral("Drawn as Normal while the folder has layer styles")));
+    panel.resize(test::px(205), test::px(355));
+    panel.show();
+    QCoreApplication::processEvents();  // the panel's activation would hide the tip
+    QToolTip::showText(modes->mapToGlobal(modes->rect().bottomLeft()), modes->toolTip(), modes);
+    QCoreApplication::processEvents();
+    bool shot = false;
+    for (QWidget* top : QApplication::topLevelWidgets())
+        if (top->isVisible() && top->objectName() == QLatin1String("qtooltip_label"))
+            shot = test::saveScreenshot(top->grab(), QStringLiteral("styles_pass_through_tip"));
+    EXPECT_TRUE(shot);
+    QToolTip::hideText();
+    props.styles = {};
+    Sample::must(s.doc.setLayerProps(s.folder, props));
+    EXPECT_TRUE(modes->toolTip().isEmpty());
+}
+
+// The fx mark is on the row of a layer whose styles show, also deep in folders and scrolled: a click on it makes the row current and asks
+// for the dialog, with Shift or Ctrl held it chooses rows as the rest of the row does, and a long name ends before it.
+TEST(LayerPanel, FxMarkOpensStyles) {
+    Nested n(4);
+    const LayerId layer = n.rows.back();
+    LayerProps named = n.doc.layer(layer)->props;
+    named.name = QStringLiteral("A name far too long to fit");
+    Sample::must(n.doc.setLayerProps(layer, named));
+    NestedPanel panel(n.doc);
+    ASSERT_TRUE(panel.view && panel.model);
+    ListDrag list{panel.view, panel.model};
+    QScrollBar* sideways = panel.view->horizontalScrollBar();
+    int asked = 0;
+    QObject::connect(&panel.panel, &LayerPanel::stylesAsked, [&] { ++asked; });
+    const auto click = [&](const QPoint& at, Qt::KeyboardModifiers held = Qt::NoModifier) {
+        list.modifiers = held;
+        list.mouse(QEvent::MouseButtonPress, at);
+        list.mouse(QEvent::MouseButtonRelease, at);
+        QCoreApplication::processEvents();
+    };
+    // The mark's middle: 8 px in from the row's right edge, 20 px wide, on the name's line.
+    const auto markOf = [&](LayerId id) {
+        const QRect box = panel.box(id);
+        return QPoint(box.right() + 1 - test::px(8) - test::px(10), box.center().y() - test::px(9));
+    };
+    for (const bool scrolled : {false, true}) {
+        SCOPED_TRACE(scrolled);
+        LayerProps props = n.doc.layer(layer)->props;
+        props.styles = {};
+        (void)n.doc.setLayerProps(layer, props);
+        sideways->setValue(scrolled ? sideways->maximum() : 0);
+        n.doc.setCurrentLayer(n.bottom);
+        QCoreApplication::processEvents();
+        asked = 0;
+        click(markOf(layer));
+        EXPECT_EQ(asked, 0) << "no styles, no mark";
+
+        LayerStyles styles;
+        styles.stroke.on = true;
+        props.styles = styles;
+        Sample::must(n.doc.setLayerProps(layer, props));
+        n.doc.setCurrentLayer(n.bottom);
+        sideways->setValue(scrolled ? sideways->maximum() : 0);
+        QCoreApplication::processEvents();
+        for (const Qt::KeyboardModifiers held : {Qt::KeyboardModifiers(Qt::ShiftModifier), Qt::KeyboardModifiers(Qt::ControlModifier)})
+            click(markOf(layer), held);
+        EXPECT_EQ(asked, 0);
+        n.doc.setCurrentLayer(n.bottom);
+        QCoreApplication::processEvents();
+        click(markOf(layer));
+        EXPECT_EQ(asked, 1);
+        EXPECT_EQ(n.doc.currentLayerId(), layer);
+        EXPECT_TRUE(test::saveScreenshot(panel.panel.grab(), QStringLiteral("layer_fx_mark_nested_%1").arg(scrolled)));
+
+        // The mark, with the gap before it, looks the same after a short name: none of the long one is under it.
+        const QRect mark(markOf(layer) - QPoint(test::px(13), test::px(8)), QSize(test::px(22), test::px(16)));
+        const QImage afterLong = panel.shot().copy(mark);
+        LayerProps renamed = n.doc.layer(layer)->props;
+        renamed.name = QStringLiteral("A");
+        Sample::must(n.doc.setLayerProps(layer, renamed));
+        QCoreApplication::processEvents();
+        EXPECT_EQ(panel.shot().copy(mark), afterLong);
+        renamed.name = named.name;
+        Sample::must(n.doc.setLayerProps(layer, renamed));
+    }
 }
 
 namespace {
