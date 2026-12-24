@@ -14,6 +14,8 @@
 #include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QPainter>
 #include <QPushButton>
 #include <QPointingDevice>
@@ -32,7 +34,7 @@ namespace {
 
 constexpr double kPi = std::numbers::pi;
 const QSize kDoc(400, 400);
-const QPointF kOffset(200, 100);  // a document at 100 % in the middle of an 800 × 600 canvas
+const QSize kView(800, 600);
 
 void wait(int ms) {
     QElapsedTimer timer;
@@ -42,9 +44,9 @@ void wait(int ms) {
 }
 
 struct Rig {
-    Rig() : doc(kDoc, Qt::white), canvas(&doc, &stats) {
+    explicit Rig(const QSize& size = kDoc) : doc(size, Qt::white), canvas(&doc, &stats) {
         canvas.setToolBox(&tools);
-        canvas.resize(800, 600);
+        canvas.resize(kView);
         canvas.resetView();
         BrushOptions o = tools.options();
         o.stabilizer = StabilizerLevel{0};
@@ -53,7 +55,7 @@ struct Rig {
     }
 
     void send(QEvent::Type type, const QPointF& at, bool down = true, Qt::KeyboardModifiers mods = {}) {
-        const QPointF widget = at + kOffset;
+        const QPointF widget = at + offset;
         QMouseEvent e(type, widget, widget, Qt::LeftButton, down ? Qt::LeftButton : Qt::NoButton, mods);
         QCoreApplication::sendEvent(&canvas, &e);
     }
@@ -109,6 +111,7 @@ struct Rig {
     Document doc;
     ToolBox tools;
     CanvasView canvas;
+    const QPointF offset = QRectF(QPointF(), kView).center() - QRectF(doc.rect()).center();  // at 100 % in the middle of the canvas
 };
 
 QImage plainCirclePicture() {
@@ -399,7 +402,7 @@ TEST(QuickShapesAdjust, PillSitsCentredOnTop) {
 TEST(QuickShapesPen, PenSnapsWithPressure) {
     Rig r;
     const auto pen = [&](QEvent::Type type, const QPointF& doc, double pressure) {
-        const QPointF at = doc + kOffset;
+        const QPointF at = doc + r.offset;
         QTabletEvent e(type, QPointingDevice::primaryPointingDevice(), at, at, pressure, 0.0, 0.0, 0.0, 0.0, 0.0, Qt::NoModifier,
                        Qt::LeftButton, type == QEvent::TabletRelease ? Qt::NoButton : Qt::LeftButton);
         QCoreApplication::sendEvent(&r.canvas, &e);
@@ -419,7 +422,7 @@ TEST(QuickShapesPen, PenSnapsWithPressure) {
     EXPECT_TRUE(r.pill()->isVisibleTo(&r.canvas));
 
     // Over the pill the canvas leaves the pen alone; Qt then gives the pill a mouse press.
-    const QPointF overPill = QPointF(r.pill()->geometry().center()) - kOffset;
+    const QPointF overPill = QPointF(r.pill()->geometry().center()) - r.offset;
     EXPECT_FALSE(pen(QEvent::TabletPress, overPill, 0.5));
     EXPECT_FALSE(r.canvas.shapeTool()->isActive());
     pen(QEvent::TabletRelease, overPill, 0.0);
@@ -643,4 +646,74 @@ TEST(QuickShapesGlide, InputEndsItAtOnce) {
     EXPECT_FALSE(cancel.canvas.isShapeGliding());
     EXPECT_EQ(cancel.picture(), plainCirclePicture());
     EXPECT_EQ(cancel.steps(), 1);
+}
+
+// Painting a shape again that is there already takes long for nothing, and a scattered brush would throw its stamps anew.
+TEST(QuickShapesRest, UnchangedIsNotRepainted) {
+    Rig r;
+    r.snapCircle();
+    const QImage atRest = r.picture();
+    test::SignalCounter painted(&r.doc, &Document::imageChanged);
+    r.release(r.circleEnd());
+    EXPECT_EQ(painted.count(), 0) << "the pen's lift";
+    r.canvas.acceptShape();
+    EXPECT_EQ(r.picture(), atRest);
+    EXPECT_EQ(r.steps(), 1);
+}
+
+// The brush takes many frames to paint a big shape. Each of them, from the snap until the shape is kept, shows the whole line: never the
+// canvas without it, nor a part of it.
+TEST(QuickShapesRest, EveryFrameHasTheWholeLine) {
+    if (QOpenGLContext gl; !gl.create())
+        GTEST_SKIP() << "no OpenGL on this platform";
+    Rig r(kView);
+    r.canvas.show();
+    QElapsedTimer shown;
+    shown.start();
+    while (!r.canvas.isValid() && shown.elapsed() < 5000)
+        wait(10);
+    ASSERT_TRUE(r.canvas.isValid());
+    r.canvas.resetView();
+    r.canvas.setZoom(1.0, r.canvas.rect().center());
+    r.tools.selectToolOfType(ToolType::WaterColor);  // the slowest
+    BrushSettings brush = r.tools.settings();
+    brush.size = 1000;  // 100 px
+    r.tools.setSettings(brush);
+
+    const QPointF centre(400, 300);
+    constexpr double kRadius = 220;
+    r.drawCircle(centre, kRadius);
+    ASSERT_TRUE(r.canvas.snapHeldStroke());
+    // Frames count from here: one drawn within the snap can show the pen's stroke still growing, as a stroke does while its brush
+    // catches up.
+    std::vector<int> inked;  // px at least half covered by the line's black, in each frame
+    QObject::connect(&r.canvas, &QOpenGLWidget::frameSwapped, &r.canvas, [&] {
+        r.canvas.makeCurrent();
+        QImage frame(r.canvas.size() * r.canvas.devicePixelRatio(), QImage::Format_RGBA8888);
+        QOpenGLFunctions* gl = r.canvas.context()->functions();
+        gl->glBindFramebuffer(GL_FRAMEBUFFER, r.canvas.defaultFramebufferObject());
+        gl->glReadPixels(0, 0, frame.width(), frame.height(), GL_RGBA, GL_UNSIGNED_BYTE, frame.bits());
+        r.canvas.doneCurrent();
+        int count = 0;
+        for (int y = 0; y < frame.height(); ++y)
+            for (int x = 0; x < frame.width(); ++x)
+                count += qGreen(frame.pixel(x, y)) < 128;
+        inked.push_back(count);
+    });
+    const auto expectWhole = [&](const char* when) {
+        wait(50);
+        ASSERT_FALSE(inked.empty()) << when;
+        const auto [least, most] = std::ranges::minmax(inked);
+        EXPECT_GT(least, most * 3 / 4) << when << ", of " << inked.size() << " frames";
+        inked.clear();
+    };
+    r.arrive();
+    expectWhole("snapped");
+    r.release(centre - QPointF(0, kRadius));
+    expectWhole("lifted");
+    r.pill()->shapeButton(Kind::Square)->click();
+    r.arrive();
+    expectWhole("changed");
+    r.canvas.acceptShape();
+    expectWhole("kept");
 }

@@ -1032,7 +1032,7 @@ QRect RebuiltStroke::lift() {
     if (!active() || m_lifted)
         return {};
     postPressureZero();
-    return layWholePath();
+    return layRest(m_whileCatchingUp);
 }
 
 bool RebuiltStroke::liftInBackground() {
@@ -1052,10 +1052,14 @@ void RebuiltStroke::catchUp() {
 QRect RebuiltStroke::layWholePath() {
     if (!active() || m_lifted)
         return {};
+    return layRest({});
+}
+
+QRect RebuiltStroke::layRest(const std::function<void()>& whileWaiting) {
     m_lifted = true;
     if (m_worker) {
         m_worker->postEnd();
-        m_worker->waitUntilDone(m_whileCatchingUp);
+        m_worker->waitUntilDone(whileWaiting);
         return showNow();
     }
     m_evaluator->end(m_buffer);

@@ -62,6 +62,8 @@ public:
     // frame of a change, for a view 2^level zoomed out. `path` has the samples of shapeSamples().
     void showAlong(const std::vector<InputSample>& path, int level);
     bool isShownAlong() const { return m_shownAlong; }
+    // Whether the layer has the running stroke as repaintAlong(path) would paint it.
+    bool isRepaintedAlong(const std::vector<InputSample>& path) const;
     // The path the stroke was painted along, from the pen or repaintAlong().
     std::vector<InputSample> paintedPath() const;
     // Puts back what the stroke had painted before the first repaint and ends it as one undo step.

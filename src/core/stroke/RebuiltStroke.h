@@ -99,10 +99,12 @@ public:
     TileMap end();
     bool active() const { return m_target != nullptr; }
     // Lays everything received so far and ends the path as it stands, with no fall in width at the end: for a Quick Shape,
-    // which has to stay exactly as it's shown.
+    // which has to stay exactly as it's shown. It waits without `whileCatchingUp`: the shape replaces one that's on the canvas, which
+    // a frame drawn meanwhile would show taken off and only partly painted again.
     QRect layWholePath();
 
 private:
+    QRect layRest(const std::function<void()>& whileWaiting);
     InputSample inRange(InputSample sample) const;
     QRect show();
     void listTileToShow(TileCoord coord, const QRect& changed, std::vector<TileMergeJob>& jobs);

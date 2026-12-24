@@ -264,6 +264,10 @@ void StrokeController::repaintAlong(const std::vector<InputSample>& path) {
     report(dirty);
 }
 
+bool StrokeController::isRepaintedAlong(const std::vector<InputSample>& path) const {
+    return m_engine.active() && !m_shownAlong && path == m_repaintedPath;
+}
+
 void StrokeController::clearPainted() {
     if (isActive())
         rollBack();

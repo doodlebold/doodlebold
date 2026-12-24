@@ -1257,10 +1257,13 @@ void CanvasView::repaintShape() {
     m_shapeFrame.stop();
     m_shapeSettle.stop();
     endGlide();
-    if (m_shapeTool) {
+    if (!m_shapeTool)
+        return;
+    // Painted already, it would take as long again for nothing, and a scattered brush would throw its stamps anew.
+    if (const std::vector<InputSample> path = shapePath(); !m_stroke.isRepaintedAlong(path)) {
         QElapsedTimer took;
         took.start();
-        m_stroke.repaintAlong(shapePath());
+        m_stroke.repaintAlong(path);
         m_shapeRepaintCost = took.elapsed();
     }
     update();
