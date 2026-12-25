@@ -49,12 +49,8 @@
     },
     {
       "name": "linux-ui-gl",
-      "displayName": "Linux: UI tests on X11 with OpenGL (a virtual display, Mesa's software renderer)",
-      "inherits": "linux-develop",
-      "binaryDir": "${sourceDir}/build-${presetName}",
-      "cacheVariables": {
-        "DOODLEBOLD_UI_TEST_PLATFORM": "xcb"
-      }
+      "displayName": "Linux: the everyday build itself, by the name the OpenGL tests' preset has",
+      "inherits": "linux-develop"
     },
     {
       "name": "linux-address-sanitizer",
@@ -79,6 +75,10 @@
       "displayName": "Linux: ThreadSanitizer (by hand: Qt's own threads report races it can't see past)",
       "inherits": "linux-develop",
       "binaryDir": "${sourceDir}/build-${presetName}",
+      "cacheVariables": {
+        "DOODLEBOLD_SANITIZE": "thread"
+      }
+    },
     {
       "name": "linux-speed-budget",
       "displayName": "Linux: the everyday build with the benches, for the speed checks",
@@ -86,10 +86,6 @@
       "binaryDir": "${sourceDir}/build-${presetName}",
       "cacheVariables": {
         "DOODLEBOLD_BUILD_BENCHES": "ON"
-      }
-    },
-      "cacheVariables": {
-        "DOODLEBOLD_SANITIZE": "thread"
       }
     },
     {
@@ -178,7 +174,11 @@
     },
     {
       "name": "linux-ui-gl",
-      "configurePreset": "linux-ui-gl"
+      "displayName": "Only the UI tests and what they need, in the everyday build's folder",
+      "configurePreset": "linux-ui-gl",
+      "targets": [
+        "doodlebold_ui_tests"
+      ]
     },
     {
       "name": "linux-address-sanitizer",
@@ -301,20 +301,18 @@
     },
     {
       "name": "linux-ui-gl",
-      "displayName": "The UI tests that need OpenGL, which skip offscreen or check less there, on X11 with software OpenGL: run under xvfb-run. Those whose names end in OnGl (tests/ui/CanvasFrames.h) and no others: on llvmpipe the playback tests miss their wall-clock beats",
+      "displayName": "The UI tests that need OpenGL, which skip offscreen or check less there, on a virtual X display of their own with software OpenGL",
       "inherits": "gate",
       "configurePreset": "linux-ui-gl",
+      "execution": {
+        "jobs": 1,
+        "timeout": 1800,
+        "noTestsAction": "error"
+      },
       "filter": {
         "include": {
-          "label": "^ui$"
-        },
-        "exclude": {
-          "name": "TimelapseCost|EffectSession\\.ALargeLayerDoesNotHoldUpTheCaller"
+          "label": "^ui-opengl$"
         }
-      },
-      "environment": {
-        "LIBGL_ALWAYS_SOFTWARE": "1",
-        "GTEST_FILTER": "*OnGl"
       }
     },
     {
@@ -383,6 +381,8 @@
       },
       "environment": {
         "TSAN_OPTIONS": "suppressions=${sourceDir}/tools/sanitizer-suppressions/tsan.supp:second_deadlock_stack=1:halt_on_error=1"
+      }
+    },
     {
       "name": "linux-speed-budget",
       "displayName": "The speed checks of painting, one at a time, by hand on a quiet machine: never part of another check, as a busy machine fails them",
@@ -397,8 +397,6 @@
         "include": {
           "label": "^speed-budget$"
         }
-      }
-    },
       }
     },
     {
@@ -562,6 +560,8 @@
           "type": "test",
           "name": "linux-thread-sanitizer"
         }
+      ]
+    },
     {
       "name": "linux-speed-budget",
       "steps": [
@@ -577,8 +577,6 @@
           "type": "test",
           "name": "linux-speed-budget"
         }
-      ]
-    },
       ]
     },
     {

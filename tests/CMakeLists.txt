@@ -1,8 +1,8 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
-# Labels pick what a test preset runs (CMakePresets.json): unit, threads, ui, tool-scripts, brush-pixels-subset, brush-pixels-all,
-# brush-pixels-cores and speed-budget. tools/README.md says which preset runs which.
+# Labels pick what a test preset runs (CMakePresets.json): unit, threads, ui, ui-opengl, tool-scripts, brush-pixels-subset,
+# brush-pixels-all, brush-pixels-cores and speed-budget. tools/README.md says which preset runs which.
 # The benches and hand-run probes are timing tools, not tests: built only when asked for, as tools/compare_brush_speed.py does.
 option(DOODLEBOLD_BUILD_BENCHES "Build the benches and hand-run probes, and their speed-budget tests" OFF)
 
@@ -248,15 +248,13 @@ target_compile_definitions(doodlebold_ui_tests PRIVATE DOODLEBOLD_SCREENS_DIR="$
 # Eight shards run side by side; each gets its own home so the tests that reset settings never meet. DOODLEBOLD_UI_SHARD does the
 # same on Windows, for the program a test starts too, which runs without gtest's sharding.
 set(DOODLEBOLD_UI_SHARDS 8)
-# Qt's own Linux builds have no OpenGL in the offscreen platform: there the UI tests need xcb on a virtual X display.
-set(DOODLEBOLD_UI_TEST_PLATFORM "offscreen" CACHE STRING "Qt platform the UI tests run on")
 math(EXPR last_shard "${DOODLEBOLD_UI_SHARDS} - 1")
 foreach(shard RANGE ${last_shard})
   set(home "${CMAKE_CURRENT_BINARY_DIR}/ui-shard-${shard}")
   file(MAKE_DIRECTORY "${home}")
   add_test(NAME doodlebold_ui_tests_${shard} COMMAND doodlebold_ui_tests)
   set_tests_properties(doodlebold_ui_tests_${shard} PROPERTIES LABELS ui ENVIRONMENT
-    "QT_QPA_PLATFORM=${DOODLEBOLD_UI_TEST_PLATFORM};GTEST_TOTAL_SHARDS=${DOODLEBOLD_UI_SHARDS};GTEST_SHARD_INDEX=${shard};DOODLEBOLD_UI_SHARD=${shard};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
+    "QT_QPA_PLATFORM=offscreen;GTEST_TOTAL_SHARDS=${DOODLEBOLD_UI_SHARDS};GTEST_SHARD_INDEX=${shard};DOODLEBOLD_UI_SHARD=${shard};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
 endforeach()
 # The small-display tests (ui/test_small_display.cpp), which skip in the shards: a laptop's 1920 x 1080 screen at 150 %, which only
 # the offscreen platform makes from a file, with the UI size at 75 %.
@@ -281,6 +279,19 @@ foreach(size_screen "75;desktop-1920x1080" "150;desktop-2880x1620")
   set_tests_properties(doodlebold_ui_at_${size} PROPERTIES LABELS ui ENVIRONMENT
     "QT_QPA_PLATFORM=offscreen;DOODLEBOLD_TEST_SCREEN=${screen}.json;DOODLEBOLD_TEST_UI_SIZE=${size};DOODLEBOLD_UI_SHARD=at-${size};HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
 endforeach()
+# The UI tests that need OpenGL, which skip or check less in the shards: Qt's own Linux builds have none in the offscreen platform. On
+# a virtual X display this entry starts itself, never the desktop's, with Mesa's software renderer. Only the tests whose names end in
+# OnGl (ui/CanvasFrames.h): on that renderer the playback tests miss their wall-clock beats. The linux-ui-gl preset runs it.
+# Without xvfb-run it fails there, rather than leave them out unseen.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(home "${CMAKE_CURRENT_BINARY_DIR}/ui-on-gl")
+  file(MAKE_DIRECTORY "${home}")
+  add_test(NAME doodlebold_ui_on_gl COMMAND xvfb-run -a -s "-screen 0 1920x1080x24"
+           $<TARGET_FILE:doodlebold_ui_tests> --gtest_filter=*OnGl)
+  # A skip fails the test: it means there was no OpenGL.
+  set_tests_properties(doodlebold_ui_on_gl PROPERTIES LABELS ui-opengl FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]" ENVIRONMENT
+    "QT_QPA_PLATFORM=xcb;LIBGL_ALWAYS_SOFTWARE=1;DOODLEBOLD_UI_SHARD=on-gl;HOME=${home};XDG_CONFIG_HOME=${home}/config;XDG_DATA_HOME=${home}/data;XDG_CACHE_HOME=${home}/cache")
+endif()
 # On Windows the offscreen platform looks for fonts only in Qt's own lib/fonts, which Qt no longer ships, so the Text tool's font
 # list held almost nothing and its tests skipped or failed: the UI tests read the system's fonts instead, as fontconfig gives them on
 # Linux.
