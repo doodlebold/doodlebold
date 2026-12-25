@@ -6,6 +6,7 @@
 //   doodlebold_brush_pixels --compare <dump dir> [--within] [--pictures <dir>] [--only <text>]   (another build or platform)
 //   doodlebold_brush_pixels --write <dir> [--checksums <file> [--only <text>]] [--cores <n>]
 //   doodlebold_brush_pixels --list [--only <text>]
+//   doodlebold_brush_pixels --parts <text> <text> ...                 (that --only with each, in turn, takes every case exactly once)
 //   doodlebold_brush_pixels --time [--only <text>] [--cores <n>]
 //   doodlebold_brush_pixels --check <dir> --dump <dir2>             (another platform: Linux's renders to compare with)
 //   ... --case <name>                                                 (one case by its whole name, in place of --only)
@@ -63,6 +64,7 @@
 #include "core/tools/ToolBox.h"
 #include "core/tools/ToolBoxStore.h"
 #include "core/util/CpuCores.h"
+#include "core/util/WorkerPool.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -1065,6 +1067,7 @@ struct Options {
     QString out;
     QString dump;  // --check also keeps each render's tiles here
     QString pictures;  // --compare writes side-by-side pictures here
+    QStringList parts;
     int cores = 0;
 };
 
@@ -1080,6 +1083,19 @@ int list(const Options& o) {
     for (const Case& c : chosenCases(o))
         std::printf("%s%s\n", qPrintable(c.name), c.png ? "  (png)" : "");
     return 0;
+}
+
+// The tests paint the cases in parts (tests/CMakeLists.txt): one that no part takes would never be checked.
+int checkParts(const QStringList& parts) {
+    int wrong = 0;
+    for (const Case& c : allCases()) {
+        const auto takers = std::count_if(parts.begin(), parts.end(), [&](const QString& part) { return c.name.contains(part); });
+        if (takers == 1)
+            continue;
+        std::printf("%s is in %d parts\n", qPrintable(c.name), static_cast<int>(takers));
+        ++wrong;
+    }
+    return wrong == 0 ? 0 : 1;
 }
 
 int time(const Options& o) {
@@ -1165,7 +1181,8 @@ int check(const Options& o) {
         if (doc && !o.out.isEmpty())
             writeDifference(o, c, *doc);
     }
-    std::printf("%zu cases in %.1f s, %d differ\n", cases.size(), msSince(start) / 1000.0, differ);
+    std::printf("%zu cases in %.1f s, painted on %d threads, %d differ\n", cases.size(), msSince(start) / 1000.0,
+                WorkerPool::forStrokes().size(), differ);
     return differ == 0 ? 0 : 1;
 }
 
@@ -1216,6 +1233,8 @@ std::optional<Options> optionsFrom(const QStringList& args) {
             o.mode = a.mid(2);
         else if ((a == QLatin1String("--check") || a == QLatin1String("--write")) && hasValue)
             o.mode = a.mid(2), o.dir = args[++i];
+        else if (a == QLatin1String("--parts") && hasValue)
+            o.mode = a.mid(2), o.parts = args.mid(i + 1), i = static_cast<int>(args.size());
         else if (a == QLatin1String("--compare") && hasValue)
             o.mode = QStringLiteral("compare"), o.dir = args[++i];
         else if (a == QLatin1String("--dump") && hasValue)
@@ -1249,18 +1268,25 @@ int main(int argc, char** argv) {
         std::fprintf(
             stderr,
             "usage: %s --check <dir> [--checksums <file>] [--only <text>] [--out <dir>] [--cores <n>] | --write <dir> [--cores <n>] | "
-            "--list [--only <text>] | --time [--only <text>] [--cores <n>] | "
+            "--list [--only <text>] | --parts <text>... | --time [--only <text>] [--cores <n>] | "
             "--check <dir> --dump <dir2> | --compare <dir2> [--within] [--pictures <dir3>] [--only <text>] [--cores <n>]\n",
             argv[0]);
         return 2;
     }
     if (o->cores > 0)
         cpu_cores::setLimit(o->cores);
+    // Held to fewer cores (a quota, an affinity), it would check less than it says.
+    if (o->cores > 0 && cpu_cores::used() != o->cores) {
+        std::fprintf(stderr, "asked for %d cores, but this process has only %d\n", o->cores, cpu_cores::used());
+        return 2;
+    }
     // Every case paints in full: what's in memory from the cases before it must never change a result.
     stroke_memory::usableOverride() = -1;
     RebuiltStroke::setResources(&builtInPictures());
     if (o->mode == QLatin1String("list"))
         return list(*o);
+    if (o->mode == QLatin1String("parts"))
+        return checkParts(o->parts);
     if (o->mode == QLatin1String("time"))
         return time(*o);
     if (o->mode == QLatin1String("write"))
