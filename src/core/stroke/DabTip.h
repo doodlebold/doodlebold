@@ -530,7 +530,16 @@ private:
     std::pair<int, int> markerRow(const QRect& area, int y) const;
     void layMarkerPoints(const Dab& dab, const Premultiplied& paint, Laying& laying, int top, int bottom) const;
     void showMarkerCells(const Dab& dab, const Premultiplied& paint, Laying& laying, int top, int bottom) const;
-    void layGridRows(const Dab& dab, const Premultiplied& paint, Laying& laying, int top, int bottom) const;
+    // The dab at the grid's points in `area`, which lies in the laying's tile.
+    void layGridRows(const Dab& dab, const Premultiplied& paint, Laying& laying, const QRect& area) const;
+    // The points one past the canvas's right and bottom edge that a dab at the edge lays too, as the last pixels are read between them and
+    // the last on it: a strip of a point's width a tile. A tile wholly past the edge gets a record for them, and never a tile of the layer.
+    struct PointStrip {
+        Laying laying;
+        QRect area;
+    };
+    std::vector<PointStrip> stripsPastEdge(const Dab& dab);
+    std::unique_ptr<Reach> newReach(TileCoord coord) const;
     void layPointRows(const Dab& dab, const Premultiplied& paint, Laying& laying, int top, int bottom) const;
     void showGridRows(const Dab& dab, const Premultiplied& paint, Laying& laying, int top, int bottom) const;
     // A column of the grid at a row: its two points read down to the row, each counting only if the stroke has reached it.
@@ -827,7 +836,7 @@ private:
     };
     std::vector<RowReach> m_rows;
     int m_rowsTop = 0;
-    void prepareRows(const Dab& dab, float widen);
+    void prepareRows(int top, int bottom, float widen);
     // The part of row `y` of `area` that any of the dab's stamps can reach, a pixel to spare; empty if none can.
     std::pair<int, int> reachedOnRow(const QRect& area, int y) const;
     float m_dabShare = 0.0f;  // and its share of brush colour

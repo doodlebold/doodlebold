@@ -1035,9 +1035,7 @@ enum class Under {
     Even
 };
 
-// A pixel past a whole number of the widest cells each way, so its last column and row are grid points themselves. No point past the
-// canvas's edge is laid, and the pixels of a cell cut by it read too little there: that fault isn't what these tests measure.
-constexpr QSize kWideLayer(1801, 1105);
+constexpr QSize kWideLayer(1800, 1100);
 
 TiledImage wideLayer(Under under) {
     TiledImage layer(kWideLayer);
@@ -1195,9 +1193,8 @@ TEST(DabPainterGrid, MatchesPerPixelModel) {
             }
 }
 
-// The Brush's 5th Shape: stamps whole to their outline, a skirt past it shown inside the outlines of the three stamps either side,
-// along paintedWide's curve, per pixel or on the grid.
-Painted paintedSkirted(double radius, Under under, Laid as, bool onGrid, double y = 500.0) {
+// The Brush's 5th Shape: its stamps step at an outline of their own, with a skirt inside their neighbours'.
+StampTip skirtedTip(double radius) {
     constexpr double kFullStamp = 18964.0 / 65535.0;  // RebuiltStroke.cpp's kBrushFullStamp
     constexpr int kNeighbours = 3;
     constexpr float kRampWidth = 1.6f;  // the Brush's outline ramp, px
@@ -1207,6 +1204,13 @@ Painted paintedSkirted(double radius, Under under, Laid as, bool onGrid, double 
     tip.rampWidth = kRampWidth;
     tip.skirtNeighbours = kNeighbours;
     tip.mostOpacity = kFullStamp;
+    return tip;
+}
+
+// The Brush's 5th Shape: stamps whole to their outline, a skirt past it shown inside the outlines of the three stamps either side,
+// along paintedWide's curve, per pixel or on the grid.
+Painted paintedSkirted(double radius, Under under, Laid as, bool onGrid, double y = 500.0) {
+    const StampTip tip = skirtedTip(radius);
     TiledImage field(kWideLayer);
     if (under == Under::Field) {
         field.fill(QRect(0, 0, 900, 1100), Qt::red);
@@ -1281,6 +1285,69 @@ TEST(DabPainterGrid, SoftStampStaysClose) {
                 EXPECT_TRUE(perPixel.changed);
                 EXPECT_LE(mostApart(perPixel.tiles, onGrid.tiles), kLevels);
             }
+}
+
+// Up to the canvas's right and bottom edge, where the last pixels are read from points past it, the grid is as close as elsewhere: with the
+// edge on a tile's border, where those points lie in tiles the layer doesn't have, and off it; for a stroke that begins past the edge,
+// crosses the canvas and ends past its corner.
+TEST(DabPainterGrid, CanvasEdgeStaysClose) {
+    constexpr std::array<double, 3> kRadii{260.0, 520.0, 1520.0};  // px: points two, four and eight apart
+    constexpr std::array kCanvases{QSize(448, 320), QSize(515, 389)};  // whole tiles, and a size no spacing divides
+    constexpr double kLevels = 1.5;  // 8-bit levels, as SkirtedStampStaysClose allows what's covered
+    constexpr int kBand = 16;  // px: how far from the edge is compared, twice the widest cell; the stroke's own sides aren't what's asked
+    constexpr int kSamples = 12;
+    const auto painted = [](const StampTip& tip, TipMixing::Kind kind, Laid as, QSize canvas, bool onGrid) {
+        TiledImage layer(canvas);
+        layer.fill(layer.rect(), QColor(200, 120, 40));
+        TipMixing mixing;
+        mixing.kind = kind;
+        mixing.onGrid = onGrid;
+        mixing.blending = 0.5;
+        mixing.persistence = 0.5;
+        StrokePaint paint;
+        paint.color = {0.2f, 0.3f, 0.6f};
+        setLaid(as, mixing, paint);
+        DabPainter painter(tip, mixing, paint, layer, true);
+        const double w = canvas.width(), h = canvas.height(), past = tip.radius * 0.7;
+        const std::array<QPointF, 3> path{QPointF(w + past, h * 0.4), QPointF(w * 0.4, h * 0.4), QPointF(w + past, h + past)};
+        painter.begin(at(path[0].x(), path[0].y(), 0.5), {1.0, 0.5});
+        for (std::size_t leg = 1; leg < path.size(); ++leg)
+            for (int i = 1; i <= kSamples; ++i) {
+                const QPointF p = path[leg - 1] + (path[leg] - path[leg - 1]) * (double(i) / kSamples);
+                painter.add(at(p.x(), p.y(), 0.5), {1.0, 0.5});
+            }
+        painter.end();
+        return paintedBy(painter, layer);
+    };
+    for (const double radius : kRadii)
+        for (const QSize canvas : kCanvases)
+            for (const Laid as : kOnGridAs)
+                for (const auto& [tip, kind] :
+                     {std::pair{skirtedTip(radius), TipMixing::Kind::Brush}, std::pair{wideTip(radius), TipMixing::Kind::Brush},
+                      std::pair{wideTip(radius), TipMixing::Kind::WaterColor}}) {
+                    SCOPED_TRACE(testing::Message() << "radius " << radius << ", canvas " << canvas.width() << " px wide, " << nameOf(as)
+                                                    << ", kind " << int(kind) << ", Shape " << tip.edge + 1);
+                    const Painted perPixel = painted(tip, kind, as, canvas, false), onGrid = painted(tip, kind, as, canvas, true);
+                    EXPECT_EQ(perPixel.ways.gridSpacing, 0);
+                    EXPECT_GT(onGrid.ways.gridSpacing, 1);
+                    EXPECT_TRUE(onGrid.changed);
+                    for (const auto& [coord, px] : onGrid.tiles)
+                        EXPECT_TRUE(TileCoord(coord.first, coord.second).pixelRect().intersects(QRect(QPoint(), canvas)));
+                    double most = 0.0;
+                    for (const auto& [coord, alone] : perPixel.tiles) {
+                        const QRect tile = TileCoord(coord.first, coord.second).pixelRect(), shown = tile & QRect(QPoint(), canvas);
+                        const std::vector<Channel>& px = onGrid.tiles.at(coord);
+                        for (int y = shown.top(); y <= shown.bottom(); ++y)
+                            for (int x = shown.left(); x <= shown.right(); ++x)
+                                if (x >= canvas.width() - kBand || y >= canvas.height() - kBand)
+                                    for (std::size_t c = 0; c < 4; ++c) {
+                                        const std::size_t i =
+                                            static_cast<std::size_t>((y - tile.top()) * Tile::kSize + x - tile.left()) * 4 + c;
+                                        most = std::max(most, std::abs(double(px[i]) - double(alone[i])) * 255.0 / kChannelOne);
+                                    }
+                    }
+                    EXPECT_LE(most, kLevels);
+                }
 }
 
 namespace {

@@ -640,6 +640,16 @@ events or per pixel, never on its grid. Checked on 2026-12-24 by counting, over 
 compare the grid with the per-pixel model (`DabPainterGrid`) paint in those two ways and check with `DabPainter::waysLaid` that the
 grid was used.
 
+**At the canvas's edge.** A pixel is read between the grid points around it. On most canvas sizes the last pixels before the right and
+bottom edge lie between a point on the canvas and one just past it, so a dab cut at the edge lays that one too (`stripsPastEdge`,
+`DabTipGrids.inc`). Under such a point the melt reads the edge's pixel again. A tile wholly past the edge gets a record of the stroke
+for its points, never a tile of the layer.
+
+Without those points the last pixels (1, 3 or 7, by the points' spacing) got too little: on 2026-12-24, up to 72 levels less than
+12 px further in at full pressure and the 5th Shape. A wide Water Color's melt carried that inwards too, up to 10 levels past those
+pixels in the 1500 px brush-pixel cases. With them, and full pressure, tips of 700, 1500 and 3500 px stay within 1.3 levels of the
+per-pixel model in the last 16 px (`CanvasEdgeStaysClose`, `WideEdgeStrokeStaysOnIt`). They cost no time that could be measured.
+
 ### `kGridTwoFrom`, `kGridFourFrom`, `kGridEightFrom`, `kGridTwo`, `kGridFour`, `kGridEight`
 
 **What they do.** How far apart the Brush's grid points are, by the tip's diameter:
