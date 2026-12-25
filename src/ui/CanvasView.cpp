@@ -1195,14 +1195,14 @@ std::vector<InputSample> CanvasView::shapePath() const {
     const std::vector<InputSample> path = shapeSamples(m_shapeTool->edit().shape(), m_stroke.samples());
     if (!isShapeGliding())
         return path;
-    const double done = std::min(double(m_glideClock.elapsed()) / Theme::kMotionBase, 1.0);
+    const double done = std::min(double(glideElapsed()) / Theme::kMotionBase, 1.0);
     return glideSamples(m_glideFrom, path, QEasingCurve(QEasingCurve::OutCubic).valueForProgress(done));
 }
 
 void CanvasView::showShapeFrame() {
     if (!m_shapeTool)
         return;
-    const bool arrived = isShapeGliding() && m_glideClock.elapsed() >= Theme::kMotionBase;
+    const bool arrived = isShapeGliding() && glideElapsed() >= Theme::kMotionBase;
     if (arrived)
         endGlide();
     if (!isShapeGliding() && ((arrived && !m_shapeSettle.isActive()) || m_shapeRepaintCost <= m_shapeLiveRepaintLimit)) {
@@ -1233,9 +1233,15 @@ void CanvasView::startGlide(std::vector<InputSample> from) {
     m_shapeSettle.stop();
     m_glideFrom = std::move(from);
     m_shapeTool->setGliding(isShapeGliding());
-    m_glideClock.start();
+    // The first frame shows the start of the way, however long it takes: it also takes the stroke's look off the canvas.
+    m_glideHeldAt = 0;
     showShapeFrame();
-    m_glideClock.start();  // the first frame takes the stroke's look off the canvas, which isn't part of the way
+    m_glideHeldAt.reset();
+    m_glideClock.start();
+}
+
+qint64 CanvasView::glideElapsed() const {
+    return m_glideHeldAt ? *m_glideHeldAt : m_glideClock.elapsed();
 }
 
 void CanvasView::endGlide() {

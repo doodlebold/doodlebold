@@ -1,3 +1,4 @@
+#include "ThreadCheck.h"
 #include "CompositeTestSupport.h"
 
 #include "core/io/ByteIO.h"
@@ -248,9 +249,11 @@ TEST(StylesInFiles, DamagedPictureLeavesThePaint) {
     const QByteArray file = saved(c);
     const auto chunks = chunksOf(file);
     ASSERT_EQ(chunks[1].type, QByteArrayLiteral("PTRN"));
-    int tried = 0;
+    int tried = 0, number = 0;
     for (qsizetype at = chunks[1].at - kChunkHead; at < chunks[1].at + chunks[1].size + kCrc; ++at)
         for (const int flip : {0x01, 0x80, 0xff}) {
+            if (thread_check::leftOut(number++))
+                continue;
             QByteArray damaged = file;
             damaged[at] = char(damaged[at] ^ flip);
             const auto back = parse(damaged);
@@ -277,12 +280,16 @@ TEST(StylesInFiles, OtherDamageIsStillRefused) {
     const QByteArray file = saved(styledContent());
     const auto chunks = chunksOf(file);
     const qsizetype from = chunks[1].at - kChunkHead, to = chunks[1].at + chunks[1].size + kCrc;
-    int cuts = 0, flips = 0;
+    int cuts = 0, flips = 0, number = 0;
     constexpr qsizetype kFar = 97;  // past the pictures, every so many bytes: what is there is as in any other file
-    for (qsizetype n = 0; n < file.size(); n += n < to + kChunkHead ? 1 : kFar, ++cuts)
+    for (qsizetype n = 0; n < file.size(); n += n < to + kChunkHead ? 1 : kFar) {
+        if (thread_check::leftOut(number++))
+            continue;
         ASSERT_FALSE(parse(file.left(n)).ok()) << "cut at " << n;
+        ++cuts;
+    }
     for (qsizetype at = 0; at < file.size(); at += at < to + kChunkHead ? 1 : kFar) {
-        if (at >= from && at < to)
+        if ((at >= from && at < to) || thread_check::leftOut(number++))
             continue;
         QByteArray damaged = file;
         damaged[at] = char(damaged[at] ^ 0x5a);
@@ -314,11 +321,11 @@ TEST(StylesInFiles, WrongManifestLeavesThePaint) {
                 depth += json[end] == '{' || json[end] == '[' ? 1 : json[end] == '}' || json[end] == ']' ? -1 : 0;
             parts.emplace_back(at, end);
         }
-    int tried = 0, opened = 0, whole = 0;
+    int tried = 0, opened = 0, whole = 0, number = 0;
     for (const auto& [from, to] : parts)
         for (qsizetype at = from; at < to; ++at)
             for (const char put : {'0', '9', '-', 'x', '"', ' '}) {
-                if (json[at] == put)
+                if (json[at] == put || thread_check::leftOut(number++))
                     continue;
                 QByteArray changed = json;
                 changed[at] = put;
@@ -341,13 +348,15 @@ TEST(StylesInFiles, BadStyleIsLeftOutByName) {
     const QJsonObject good = QJsonDocument::fromJson(manifestJson(file)).object();
     const QJsonObject styles = good[QStringLiteral("layers")].toArray()[0].toObject()[QStringLiteral("styles")].toObject();
     const QString layer = c.state.layers.root().children[0].props.name;
-    int tried = 0;
+    int tried = 0, number = 0;
     for (const QString& style : styles.keys())
         for (const QString& key : styles[style].toObject().keys())
             for (const QJsonValue& bad : {QJsonValue(), QJsonValue(1e9), QJsonValue(-1e9), QJsonValue(0.5), QJsonValue(QStringLiteral("?")),
                                           QJsonValue(QJsonArray()), QJsonValue(QJsonObject())}) {
                 if ((key == QLatin1String("name") || key == QLatin1String("pattern")) && bad.isString())
                     continue;  // a name may be anything; a picture not there is the test above
+                if (thread_check::leftOut(number++))
+                    continue;
                 QJsonObject root = good, damaged = styles[style].toObject();
                 QJsonArray layers = root[QStringLiteral("layers")].toArray();
                 QJsonObject first = layers[0].toObject(), all = styles;
@@ -392,9 +401,11 @@ TEST(StylesInFiles, DamagedSaveKeepsTheOldFile) {
     struct Clear {
         ~Clear() { DoodleFormat::setSaveFaultsForTests({}); }
     } clear;
-    int tried = 0;
+    int tried = 0, number = 0;
     const qsizetype end = chunks[1].at + chunks[1].size + kCrc;
     for (qsizetype at = kVersionAt; at < end; at += at < kHeaderBytes || at >= chunks[1].at - kChunkHead ? 1 : 7) {
+        if (thread_check::leftOut(number++))
+            continue;
         DoodleFormat::SaveFaults faults;
         faults.written = [at](const QString& temporary) {
             QFile f(temporary);

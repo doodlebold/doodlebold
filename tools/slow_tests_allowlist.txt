@@ -1,0 +1,16 @@
+# The tests that may take over 5 seconds, each with its reason (tools/slow_tests.py). Most guard paintings by trying very many
+# cases: the number of cases is what they are for. Shorten a new test before adding it here.
+
+Background.ScribbleMergeMatches  # every mixing tool's scribble with three tips, four sizes and two edges, painted and merged both ways
+StylesInFiles.WrongManifestLeavesThePaint  # changes each character of what a file says of its styles, and opens it every time
+StylesInFiles.BadStyleIsLeftOutByName  # gives every value of every style a wrong one in turn, and opens the file every time
+StylesInFiles.DamagedSaveKeepsTheOldFile  # damages a save in every part that holds styles or pictures, about 4 to 6 s
+RandomSaves.AnyStylesLeaveASavable  # 60 canvases, each through 40 commands in a random order, with saves among them, about 4 to 6 s
+SafeSave.KilledMidSaveLeavesAWholeFile  # stops a program at random moments of its saves, over and over, about 4 to 6 s
+Composites.AnyOrderLeavesTheCanvasWhole  # 30 canvases, each through 120 commands in a random order, with saves among them
+CompositeFiles.OddValuesNeverHarm  # gives every value in a file with composites odd ones in turn, and opens it every time
+CompositePlayback.GifMatchesEachWritten  # writes 12 animations through ffmpeg and compares every frame
+FormedDabs.MarkerShortcutsMatch  # the Marker's shortcuts against the long way round, at every pixel of tips up to 1000 px
+RebuiltStroke.ErasingStillStops  # erases with every mixing tip until more passes take nothing more
+TimelineUiTest.BigCanvasStaysQuick  # an animation of 3,000 frames, most of the time in making them
+TimelineUiTest.ThousandsOfFramesStayQuick  # an animation of 3,000 frames, most of the time in making them

@@ -1,3 +1,4 @@
+#include "ThreadCheck.h"
 #include "core/brush/BrushResources.h"
 #include "core/document/Document.h"
 #include "core/paint/StrokeController.h"
@@ -2475,7 +2476,7 @@ TEST(RebuiltStroke, LargerBrushFillsSpotsSlower) {
 // One stroke goes on filling them as separate strokes do, past where a stroke's lighter grains are full.
 TEST(RebuiltStroke, OneStrokeFillsBlackSpots) {
     const QString noise = QStringLiteral("Own Noise");
-    constexpr int kPasses = 64;
+    constexpr int kPasses = thread_check::rounds(64, 24);
     EXPECT_NEAR(onBlackSpots(noise, kPasses), onBlackSpots(noise, kPasses, false), 0.02);
 }
 
@@ -2507,7 +2508,7 @@ template <typename Paint, typename Count> void expectSameOnEveryCore(const Count
 
 // Each pixel stops by its own grain, so what's laid doesn't depend on how many cores share the tiles.
 TEST(RebuiltStroke, DarkGrainsSameOnEveryCore) {
-    constexpr int kPasses = 24;  // past where the lighter grains stop
+    constexpr int kPasses = thread_check::rounds(24, 6);  // past where the lighter grains stop
     BrushSettings settings = texturedPencil(QStringLiteral("Own Noise"));
     settings.size = kSharedOut;
     // A Pencil's stroke too small to share out makes one run of the pool, at its end, so the pool's runs tell.
@@ -2595,21 +2596,26 @@ const QString kOwnNoise = QStringLiteral("Own Noise");
 // The Brush, the Marker and Water Color go on filling a texture within one stroke as separate strokes do, with a blot map or without: they
 // stopped once the stroke's own paint was whole, however often it went on over a place.
 TEST(RebuiltStroke, MixingStrokeAsSeparate) {
-    constexpr int kPasses = 16;
+    constexpr int kPasses = thread_check::rounds(16, 12);  // at 10 the Water Color is still 6.1 levels apart
+    int number = 0;  // by turns with one form and the other, so that each tool and each form is still met
     constexpr double kAlike = 6.0;  // 8-bit levels: 0.0 to 0.1 here, and Water Color 2.4 and 4.8, as it picks up its own thinned paint
-    for (const ToolType tool : kMixingTools)
+    for (const ToolType tool : kMixingTools) {
         for (const QString& form : {BrushResourceLibrary::kSimpleCircle, kOwnNoise}) {
+            if (thread_check::leftOut(number++, 2))
+                continue;
             const BrushSettings settings = texturedMixer(tool, form);
             const auto one = goneOver(ownPictures(), settings, kPasses), separate = goneOver(ownPictures(), settings, kPasses, false);
             EXPECT_LT(levelsApart(one, separate), kAlike) << toolTypeKey(tool).toStdString() << " " << form.toStdString();
         }
+        ++number;
+    }
 }
 
 // Thin paint over a painted layer too, which no pixel's alpha can tell: one stroke moves its colour as far as separate strokes do.
 TEST(RebuiltStroke, ThinMixingAsSeparate) {
     constexpr double kAlike = 5.0;  // 8-bit levels: 0.6 to 2.9 here, where they were 6 to 74
     for (const ToolType tool : {ToolType::Brush, ToolType::WaterColor})
-        for (const int passes : {4, 16}) {
+        for (const int passes : {4, thread_check::rounds(16, 6)}) {
             BrushSettings settings = texturedMixer(tool, BrushResourceLibrary::kSimpleCircle);
             settings.density = 30;
             settings.blending = 0;
@@ -2633,23 +2639,27 @@ TEST(RebuiltStroke, MixingOverAnEdgeAsSeparate) {
 
 // With a blot map on too they fill a texture's pure black spots pass by pass, and with the texture alone never, as the reference's do.
 TEST(RebuiltStroke, MixingFillsBlackSpots) {
+    constexpr int kPasses = thread_check::rounds(16, 8);
     for (const ToolType tool : kMixingTools) {
         const BrushSettings both = texturedMixer(tool, kOwnNoise);
-        const double one = onBlackSpots(both, 1), more = onBlackSpots(both, 16);
+        const double one = onBlackSpots(both, 1), more = onBlackSpots(both, kPasses);
         EXPECT_GT(one, 0.02) << toolTypeKey(tool).toStdString();
         EXPECT_LT(one, 0.20) << toolTypeKey(tool).toStdString() << ": a single stroke keeps its grain";
         EXPECT_GT(more, 0.60) << toolTypeKey(tool).toStdString();
-        EXPECT_EQ(onBlackSpots(texturedMixer(tool, BrushResourceLibrary::kSimpleCircle), 16), 0.0) << toolTypeKey(tool).toStdString();
+        EXPECT_EQ(onBlackSpots(texturedMixer(tool, BrushResourceLibrary::kSimpleCircle), kPasses), 0.0) << toolTypeKey(tool).toStdString();
     }
 }
 
 // The Eraser, and any tool painting the transparent colour, stop where they did: once a stroke is full, more passes take nothing more, and a
 // texture's black spots keep their paint.
 TEST(RebuiltStroke, ErasingStillStops) {
-    constexpr int kFull = 24, kMore = 48;  // passes: past where each is full
+    constexpr int kFull = thread_check::rounds(24, 8), kMore = 2 * kFull;  // passes: past where each is full, which 6 are too
+    int number = 0;  // by turns with one form and the other, as above
     const QColor clear(0, 0, 0, 0);
-    for (const ToolType tool : {ToolType::Eraser, ToolType::Pencil, ToolType::Brush})
+    for (const ToolType tool : {ToolType::Eraser, ToolType::Pencil, ToolType::Brush}) {
         for (const QString& form : {BrushResourceLibrary::kSimpleCircle, kOwnNoise}) {
+            if (thread_check::leftOut(number++, 2))
+                continue;
             BrushSettings settings = texturedMixer(tool, form);
             settings.textureEraseLow = false;  // black spots stay the hard ones
             settings.texture = QStringLiteral("Spots");
@@ -2659,6 +2669,8 @@ TEST(RebuiltStroke, ErasingStillStops) {
             EXPECT_EQ(after(kMore), full) << toolTypeKey(tool).toStdString() << " " << form.toStdString();
             EXPECT_EQ(std::ranges::max(full, {}, [](const Pixel& p) { return p[3]; })[3], kChannelOne) << "a black spot";
         }
+        ++number;
+    }
 }
 
 // Inside a selection's hard edge the passes add up as without one, and outside nothing is painted.
@@ -2679,17 +2691,24 @@ TEST(RebuiltStroke, MixingWithinASelection) {
 // A frame that merges only what changed shows each pass as a whole merge does, where a stroke goes back over itself, its size and paint
 // changing with the pressure.
 TEST(Background, ScribbleMergeMatches) {
+    const int passes = thread_check::rounds(5, 2);  // two, as it has to go back over itself
+    int number = 0;
     for (const ToolType tool : kMixingTools)
         for (const QString& form : {BrushResourceLibrary::kSimpleCircle, kOwnNoise, QStringLiteral("Splatter")})
             for (const int size : {20, 50, 144, 600})  // tenths of a px
                 for (const int edge : {0, kEdgePresets - 1}) {
+                    // The only one of these to share out a pen event's stamps (DabPainter's layPart), so the thread check always has it.
+                    const bool sharesEvents =
+                        tool == ToolType::Marker && form == BrushResourceLibrary::kSimpleCircle && size == 600 && edge == 0;
+                    if (thread_check::leftOut(number++) && !sharesEvents)
+                        continue;
                     BrushSettings settings = texturedMixer(tool, form);
                     settings.size = size;
                     settings.edge = edge;
                     settings.pressureSize = true;
                     settings.minSize = 10;
                     const auto after = [&](bool framed) {
-                        return goneOver(ownPictures(), settings, 5, true, Qt::black, {}, {}, nullptr, framed, true);
+                        return goneOver(ownPictures(), settings, passes, true, Qt::black, {}, {}, nullptr, framed, true);
                     };
                     std::vector<Pixel> whole;
                     setMergeRebuildsWhole(true);
@@ -4085,18 +4104,22 @@ TEST(FormedDabs, MarkerShortcutsMatch) {
     RebuiltStroke::setResources(&library);
     const QString builtIn = QStringLiteral("Blots");
     constexpr int kSoft = 1, kFifth = 4;
+    const int events = thread_check::rounds(BlotMarker{}.samples, 2);
     std::vector<BlotMarker> markers;
     for (const QString& map : {kSharpBlots, kSoftBlots, builtIn})
         for (int edge = 0; edge < kEdgePresets; ++edge)
             for (const bool overPaint : {false, true})
-                markers.push_back({map, 200.0, edge, overPaint});
-    markers.push_back({kSharpBlots, 500.0, kFifth, false});
-    markers.push_back({kSoftBlots, 500.0, kSoft, true});
-    markers.push_back({builtIn, 500.0, kFifth, true});
-    // At 1000 px, where asking every stamp is slow, shorter strokes: the soft Shapes lay more stamps a pixel.
+                markers.push_back({map, 200.0, edge, overPaint, events});
+    markers.push_back({kSharpBlots, 500.0, kFifth, false, events});
+    markers.push_back({kSoftBlots, 500.0, kSoft, true, events});
+    markers.push_back({builtIn, 500.0, kFifth, true, events});
+    // At 1000 px, where asking every stamp is slow, shorter strokes: the soft Shapes lay more stamps a pixel. Not in the thread check, where
+    // the two take 48 s: the workers share out the dabs of every size here alike, from 200 px.
     constexpr int kShortStroke = 5, kShorterStroke = 3;  // pen events
-    markers.push_back({kSharpBlots, 1000.0, kFifth, true, kShortStroke});
-    markers.push_back({kSoftBlots, 1000.0, kSoft, false, kShorterStroke});
+    if (!thread_check::kRunning) {
+        markers.push_back({kSharpBlots, 1000.0, kFifth, true, kShortStroke});
+        markers.push_back({kSoftBlots, 1000.0, kSoft, false, kShorterStroke});
+    }
     std::uint32_t seed = 1;
     for (const BlotMarker& marker : markers) {
         ++seed;

@@ -1,3 +1,4 @@
+#include "ThreadCheck.h"
 #include "core/document/CanvasMemory.h"
 #include "core/document/Document.h"
 #include "core/document/LayerOps.h"
@@ -98,7 +99,17 @@ InputSample at(double x, double y) {
 TEST(StylesOnCanvas, EveryEditIsRedrawn) {
     Scene s;
     Document& doc = s.doc;
-    expectUpToDate(doc, "as built");
+    int number = 0;
+    // The thread check redraws after every edit too, and makes the picture afresh, which takes far longer, after some.
+    const auto expectRedrawn = [&](const char* after) {
+        if (thread_check::leftOut(number++)) {
+            (void)doc.projection();
+            (void)doc.reducedDisplayImage(1);
+            return;
+        }
+        expectUpToDate(doc, after);
+    };
+    expectRedrawn("as built");
     const auto paint = [&](LayerId id, const QRect& area, const QColor& colour) {
         TileMap before;
         TiledImage* pixels = doc.paintTarget(id).value();
@@ -109,40 +120,40 @@ TEST(StylesOnCanvas, EveryEditIsRedrawn) {
         doc.commitPixelEdit(id, before, QStringLiteral("paint"));
     };
     paint(s.inner, QRect(100, 100, 4, 4), Qt::transparent);
-    expectUpToDate(doc, "a hole in a styled layer in a styled folder");
+    expectRedrawn("a hole in a styled layer in a styled folder");
     paint(s.plain, QRect(300, 200, 6, 6), Qt::black);
-    expectUpToDate(doc, "a dot in a plain layer in a styled folder");
+    expectRedrawn("a dot in a plain layer in a styled folder");
     paint(s.base, QRect(560, 300, 6, 6), Qt::black);
-    expectUpToDate(doc, "a dot in a styled base");
+    expectRedrawn("a dot in a styled base");
     paint(s.clipped, QRect(380, 220, 6, 6), Qt::black);
-    expectUpToDate(doc, "a dot in a clipped layer");
+    expectRedrawn("a dot in a clipped layer");
     ASSERT_TRUE(doc.moveLayersExactly({s.inner, s.base}, QPoint(23, -17)).ok());
-    expectUpToDate(doc, "moved");
+    expectRedrawn("moved");
     ASSERT_TRUE(doc.moveLayer(s.inner, kNoLayer, 0).ok());
-    expectUpToDate(doc, "out of the folder");
+    expectRedrawn("out of the folder");
     for (const LayerId id : {s.folder, s.inner, s.base, s.clipped}) {
         LayerProps p = doc.layer(id)->props;
         p.visible = false;
         ASSERT_TRUE(doc.setLayerProps(id, p).ok());
-        expectUpToDate(doc, "hidden");
+        expectRedrawn("hidden");
         p.visible = true;
         p.opacity = 60;
         LayerStyles changed = everyStyle();
         changed.outerGlow.size = 90;
         p.styles = changed;
         ASSERT_TRUE(doc.setLayerProps(id, p).ok());
-        expectUpToDate(doc, "shown, fainter, a wider glow");
+        expectRedrawn("shown, fainter, a wider glow");
     }
     ASSERT_TRUE(doc.setSelection(selection::rectangle(doc.size(), QRectF(0, 0, 420, 200), false)).ok());
     ASSERT_TRUE(doc.addLayerMask(s.base).ok());
-    expectUpToDate(doc, "masked");
+    expectRedrawn("masked");
     ASSERT_TRUE(doc.setGlobalLight(30).ok());
-    expectUpToDate(doc, "lit from elsewhere");
+    expectRedrawn("lit from elsewhere");
     ASSERT_TRUE(doc.deleteLayer(s.folder).ok());
-    expectUpToDate(doc, "the folder gone");
+    expectRedrawn("the folder gone");
     while (doc.undoStack()->canUndo()) {
         ASSERT_TRUE(doc.undo().ok());
-        expectUpToDate(doc, "undone");
+        expectRedrawn("undone");
     }
 }
 

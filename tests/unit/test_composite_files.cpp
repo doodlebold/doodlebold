@@ -1,3 +1,4 @@
+#include "ThreadCheck.h"
 #include "CompositeTestSupport.h"
 
 #include "core/animation/FrameLayers.h"
@@ -329,7 +330,10 @@ void expectCorrupt(const QByteArray& file, const char* why, const char* what) {
 TEST(CompositeFiles, EveryKindRoundTrips) {
     for (const bool store : {false, true}) {
         const Store frames(store);
+        int number = store;
         for (const Kind& kind : kinds()) {
+            if (thread_check::leftOut(number++, 2))
+                continue;  // each kind once, by turns with a frame store and without
             SCOPED_TRACE(std::string(kind.name) + (store ? ", with a frame store" : ""));
             const auto doc = canvasOf(kind);
             const QByteArray file = saved(doc->content());
@@ -471,8 +475,12 @@ TEST(CompositeFiles, EndedTracksGiveNoCurrentLayer) {
 TEST(CompositeFiles, EveryTruncationIsAnError) {
     const QByteArray file = saved(canvasOf(kinds()[0])->content());
     constexpr qsizetype kEveryByteTo = 3000, kStep = 97;
-    for (qsizetype n = 0; n < file.size(); n += n < kEveryByteTo ? 1 : kStep)
+    int number = 0;
+    for (qsizetype n = 0; n < file.size(); n += n < kEveryByteTo ? 1 : kStep) {
+        if (thread_check::leftOut(number++))
+            continue;
         ASSERT_FALSE(parse(file.left(n)).ok()) << "cut at " << n;
+    }
     ASSERT_FALSE(parse(file.left(file.size() - 1)).ok());
     ASSERT_FALSE(parse(file + QByteArray("x")).ok());
     // Whole chunks missing, one at a time: each frame's own among them.
@@ -488,7 +496,10 @@ TEST(CompositeFiles, EveryByteChangeIsDetected) {
     const QByteArray file = saved(canvasOf(kinds()[0])->content());
     constexpr qsizetype kChanges = 2500;
     const qsizetype step = std::max<qsizetype>(1, file.size() / kChanges);
+    int number = 0;
     for (qsizetype i = 0; i < file.size(); i += step) {
+        if (thread_check::leftOut(number++))
+            continue;
         QByteArray damaged = file;
         damaged[i] = static_cast<char>(damaged[i] ^ 0x5A);
         ASSERT_FALSE(parse(damaged).ok()) << "byte " << i;
@@ -842,11 +853,13 @@ TEST(CompositeFiles, OddValuesNeverHarm) {
     ASSERT_GT(paths.size(), 100u);
     const QJsonValue odd[] = {QJsonValue::Undefined, QJsonValue::Null, true,         -1, 0, 1, 2, 7, 2147483647, 1e300,
                               QStringLiteral(""),    QJsonArray(),     QJsonObject()};
-    int opened = 0;
+    int opened = 0, number = 0;
     for (const Path& path : paths)
         for (const QJsonValue& value : odd) {
             if (value.isUndefined() && path.back().typeId() == QMetaType::Int)
                 continue;  // a list has no missing entries
+            if (thread_check::leftOut(number++))
+                continue;
             const auto r = parse(with(file, path, value));
             if (!r.ok())
                 continue;

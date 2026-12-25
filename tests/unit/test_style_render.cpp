@@ -1,3 +1,4 @@
+#include "ThreadCheck.h"
 #include "core/document/LayerOps.h"
 #include "core/layers/BlendOps.h"
 #include "core/layers/Compositor.h"
@@ -178,8 +179,8 @@ TEST(StyleRender, PatternAloneFindsNoEdges) {
 // Any styles at all are made from the paint they say they read (readsAt) and no more: more of it round them changes nothing. Under the
 // address sanitizer a read outside the paint given shows too.
 TEST(StyleRender, StylesReadWhatTheySay) {
-    constexpr int kStyles = 400;  // sets of styles tried
     constexpr int kChoices = 128;  // which of the seven are on, a bit each
+    constexpr int kStyles = thread_check::rounds(400, kChoices);  // sets of styles tried
     constexpr int kMore = 40;  // px more paint each way than they read
     constexpr int kBlobs = 6, kMostBlob = 60;  // pieces of paint, and their longest side in px: some reach a tile, some only its surround
     using S = LayerStyles;

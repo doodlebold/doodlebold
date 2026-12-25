@@ -14,12 +14,12 @@
     },
     {
       "name": "linux-develop",
-      "displayName": "Linux: everyday build with tests, benches and hand-run probes (build/)",
+      "displayName": "Linux: everyday build with the tests (build/)",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "DOODLEBOLD_BUILD_BENCHES": "ON"
+        "DOODLEBOLD_BUILD_BENCHES": "OFF"
       },
       "condition": {
         "type": "equals",
@@ -29,10 +29,11 @@
     },
     {
       "name": "linux-lint",
-      "displayName": "Linux: the everyday build with every warning an error, for clang-format and clang-tidy",
+      "displayName": "Linux: the everyday build and the benches with every warning an error, for clang-format and clang-tidy",
       "inherits": "linux-develop",
       "binaryDir": "${sourceDir}/build-${presetName}",
       "cacheVariables": {
+        "DOODLEBOLD_BUILD_BENCHES": "ON",
         "DOODLEBOLD_WARNINGS_AS_ERRORS": "ON"
       }
     },
@@ -48,12 +49,8 @@
     },
     {
       "name": "linux-ui-gl",
-      "displayName": "Linux: UI tests on X11 with OpenGL (a virtual display, Mesa's software renderer)",
-      "inherits": "linux-develop",
-      "binaryDir": "${sourceDir}/build-${presetName}",
-      "cacheVariables": {
-        "DOODLEBOLD_UI_TEST_PLATFORM": "xcb"
-      }
+      "displayName": "Linux: the everyday build itself, by the name the OpenGL tests' preset has",
+      "inherits": "linux-develop"
     },
     {
       "name": "linux-address-sanitizer",
@@ -80,6 +77,15 @@
       "binaryDir": "${sourceDir}/build-${presetName}",
       "cacheVariables": {
         "DOODLEBOLD_SANITIZE": "thread"
+      }
+    },
+    {
+      "name": "linux-speed-budget",
+      "displayName": "Linux: the everyday build with the benches, for the speed checks",
+      "inherits": "linux-develop",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "cacheVariables": {
+        "DOODLEBOLD_BUILD_BENCHES": "ON"
       }
     },
     {
@@ -168,7 +174,11 @@
     },
     {
       "name": "linux-ui-gl",
-      "configurePreset": "linux-ui-gl"
+      "displayName": "Only the UI tests and what they need, in the everyday build's folder",
+      "configurePreset": "linux-ui-gl",
+      "targets": [
+        "doodlebold_ui_tests"
+      ]
     },
     {
       "name": "linux-address-sanitizer",
@@ -192,6 +202,15 @@
       "configurePreset": "linux-thread-sanitizer",
       "targets": [
         "doodlebold_unit_tests"
+      ]
+    },
+    {
+      "name": "linux-speed-budget",
+      "displayName": "Only the two benches with a speed budget",
+      "configurePreset": "linux-speed-budget",
+      "targets": [
+        "doodlebold_recorded_strokes_bench",
+        "doodlebold_stroke_speed_bench"
       ]
     },
     {
@@ -235,7 +254,7 @@
     },
     {
       "name": "test-before-commit",
-      "displayName": "Before a commit: unit and UI tests, tool scripts, 112 brush-pixel cases (about a minute)",
+      "displayName": "Before a commit: unit and UI tests, tool scripts, the subset of the brush pixels",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -249,7 +268,7 @@
     },
     {
       "name": "test-before-merge",
-      "displayName": "Before a merge: every test and all 546 brush-pixel cases",
+      "displayName": "Before a merge: every test and every brush-pixel case",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -263,7 +282,7 @@
     },
     {
       "name": "test-thread-counts",
-      "displayName": "All 546 brush-pixel cases again on 2 and on 4 threads (after a change to threading)",
+      "displayName": "Every brush-pixel case again on 2 and on 4 threads (after a change to threading)",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -282,20 +301,18 @@
     },
     {
       "name": "linux-ui-gl",
-      "displayName": "The UI tests that need OpenGL, which skip offscreen or check less there, on X11 with software OpenGL: run under xvfb-run. Those whose names end in OnGl (tests/ui/CanvasFrames.h) and no others: on llvmpipe the playback tests miss their wall-clock beats",
+      "displayName": "The UI tests that need OpenGL, which skip offscreen or check less there, on a virtual X display of their own with software OpenGL",
       "inherits": "gate",
       "configurePreset": "linux-ui-gl",
+      "execution": {
+        "jobs": 1,
+        "timeout": 1800,
+        "noTestsAction": "error"
+      },
       "filter": {
         "include": {
-          "label": "^ui$"
-        },
-        "exclude": {
-          "name": "TimelapseCost|EffectSession\\.ALargeLayerDoesNotHoldUpTheCaller"
+          "label": "^ui-opengl$"
         }
-      },
-      "environment": {
-        "LIBGL_ALWAYS_SOFTWARE": "1",
-        "GTEST_FILTER": "*OnGl"
       }
     },
     {
@@ -367,6 +384,22 @@
       }
     },
     {
+      "name": "linux-speed-budget",
+      "displayName": "The speed checks of painting, one at a time, by hand on a quiet machine: never part of another check, as a busy machine fails them",
+      "inherits": "gate",
+      "configurePreset": "linux-speed-budget",
+      "execution": {
+        "jobs": 1,
+        "timeout": 1800,
+        "noTestsAction": "error"
+      },
+      "filter": {
+        "include": {
+          "label": "^speed-budget$"
+        }
+      }
+    },
+    {
       "name": "windows-msvc",
       "displayName": "Windows: unit and UI tests, offscreen",
       "inherits": "test-before-commit",
@@ -382,7 +415,7 @@
     },
     {
       "name": "windows-msvc-brush-pixels",
-      "displayName": "Windows: all 546 brush-pixel cases against Windows' own checksum file",
+      "displayName": "Windows: every brush-pixel case against Windows' own checksum file",
       "inherits": "gate",
       "configurePreset": "windows-msvc",
       "filter": {
@@ -445,7 +478,7 @@
     },
     {
       "name": "test-before-merge",
-      "displayName": "Build, then every test and all 546 brush-pixel cases",
+      "displayName": "Build, then every test and every brush-pixel case",
       "steps": [
         {
           "type": "configure",
@@ -526,6 +559,23 @@
         {
           "type": "test",
           "name": "linux-thread-sanitizer"
+        }
+      ]
+    },
+    {
+      "name": "linux-speed-budget",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "linux-speed-budget"
+        },
+        {
+          "type": "build",
+          "name": "linux-speed-budget"
+        },
+        {
+          "type": "test",
+          "name": "linux-speed-budget"
         }
       ]
     },

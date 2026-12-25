@@ -9,10 +9,11 @@ workflows in `.github/workflows/` and every operating system run the same comman
 |---|---|---|
 | Build and check a change before committing | `cmake --workflow --preset test-before-commit` | 1 minute after an incremental build |
 | Check a branch before merging | `cmake --workflow --preset test-before-merge` | 3 minutes after an incremental build |
-| Check a change to threading code | `ctest --preset test-thread-counts` | 5 minutes |
+| Check a change to threading code | `ctest --preset test-thread-counts` | 2 minutes |
+| Do those two and the OpenGL tests, leaving out each test program that already passed exactly as it is now | `tools/check.py`; `--all` leaves nothing out ([more](#running-only-what-a-change-can-affect)) | Seconds to 7 minutes, plus building |
 | Only build | `cmake --preset linux-develop` once, then `cmake --build --preset linux-develop` | Seconds to 2 minutes |
 | Run some tests by name | `ctest --test-dir build -R 'BrushEngine'` | |
-| Check what the canvas draws with OpenGL (the UI tests whose names end in `OnGl`, which skip or check less offscreen) | `cmake --build --preset linux-ui-gl` after `cmake --preset linux-ui-gl`, then `xvfb-run -a -s "-screen 0 1920x1080x24" ctest --preset linux-ui-gl` | 1 minute after a build |
+| Check what the canvas draws with OpenGL (the UI tests whose names end in `OnGl`, which skip or check less offscreen) | `cmake --build --preset linux-develop`, then `ctest --preset linux-ui-gl`: it starts a virtual display of its own (needs `xvfb-run`) | 20 seconds after a build |
 | Look for memory errors (the plugin helper and the plugins are left out: the helper's own limits leave the sanitizer no room) | `cmake --workflow --preset linux-address-sanitizer` | 16 minutes |
 | Look for undefined behaviour alone (overflows, bad shifts, casts and the like), in 5 GB of memory; the first one found stops its test | `cmake --workflow --preset linux-undefined-sanitizer` | 3 minutes after a build, 13 with it |
 | Look for data races (by hand only; builds only the unit tests, and runs the `threads` label) | `cmake --workflow --preset linux-thread-sanitizer` | |
@@ -21,7 +22,9 @@ workflows in `.github/workflows/` and every operating system run the same comman
 | Build and test on Windows without Visual Studio | `cmake --workflow --preset windows-mingw` (an MSYS2 MINGW64 shell with its gcc, cmake, ninja, qt6-base, qt6-svg, qt6-multimedia, gtest and libjpeg-turbo packages) | |
 | Build the Windows zip on Linux | `cmake --workflow --preset windows-mingw-zip` (Fedora's mingw64 packages, which `ci/install-fedora-mingw-packages.sh` installs, or a `fedora:44` container) | 1.5 minutes |
 | See whether a change made painting faster | `tools/compare_brush_speed.py` | 1 minute, plus building |
-| Check formatting, clang-tidy and every warning | `cmake --workflow --preset lint` | 4 minutes after a build |
+| Check that painting keeps within its speed budget, on a quiet machine | `cmake --workflow --preset linux-speed-budget` | |
+| Check the formatting and clang-tidy of the lines a branch changed | `tools/lint_changed.py`, after an everyday build | Seconds |
+| Check formatting, clang-tidy and every warning, in every file and the benches | `cmake --workflow --preset lint` | 4 minutes after a build |
 | Lay out the sources as `.clang-format` says | `cmake --build build --target format` | Seconds |
 
 The everyday build goes in `build/`, every other preset in `build-<preset>/`. `cmake --list-presets all` lists them.
@@ -49,22 +52,53 @@ The test presets pick tests by their CTest label.
 
 | Label | What | In |
 |---|---|---|
-| `unit` | About 1,300 unit tests, the plugin loader's included | before commit, before merge, the address and undefined-behaviour sanitizers |
+| `unit` | The unit tests, the plugin loader's included | before commit, before merge, the address and undefined-behaviour sanitizers |
 | `threads` | The unit suites that reach more than one thread: all but the few `tests/CMakeLists.txt` names, so a new suite is in | the thread sanitizer |
-| `ui` | The UI tests, in 8 shards | before commit, before merge, the address and undefined-behaviour sanitizers |
+| `ui` | The UI tests, in 8 shards, and those that follow the screen and the UI size again at other sizes | before commit, before merge, the address and undefined-behaviour sanitizers |
+| `ui-opengl` | The UI tests that need OpenGL, on a virtual display | `linux-ui-gl` |
 | `tool-scripts` | The Python tools' tests (`tools/tests/`), the UI theme-token lint and the painting-maths lint | before commit, before merge |
-| `brush-pixels-subset` | 112 of the brush-pixel cases | before commit |
-| `brush-pixels-all` | All 550 brush-pixel cases, in 16 parts | before merge |
-| `brush-pixels-cores` | All 550 again on 2 and on 4 threads | `test-thread-counts`, and ci.yml |
-| `speed-budget` | Speed checks, built only with `-DDOODLEBOLD_BUILD_BENCHES=ON` | Never a gate |
+| `brush-pixels-subset` | Some of the brush-pixel cases | before commit |
+| `brush-pixels-all` | Every brush-pixel case, in parts | before merge |
+| `brush-pixels-cores` | Every case again on 2 and on 4 threads, in the same parts | `test-thread-counts`, and ci.yml |
+| `speed-budget` | Speed checks | `linux-speed-budget`, by hand: a busy machine fails them |
 
 Two unit tests that check wall-clock time are left out of the gates by name, and so is `LargeTips.SavingWork…` (90 s) before a
 commit. The presets say which.
 
+## Running only what a change can affect
+
+A change to the interface can't alter the brush pixels, so painting them all again tells nothing. `tools/check.py` builds, and then
+leaves out each test program that already passed exactly as it is now. It doesn't guess which files matter. A program is left out only
+if all of this is the same, to the last byte, as when it passed:
+
+- the program, the libraries it loads, and the plugins, helper program, screens and fixtures it reads;
+- each of its tests' commands and settings, the presets, and the sanitizers' suppressions;
+- the variables it's given, the installed packages (Qt, Mesa, the fonts, ffmpeg and the rest), the kernel, and the machine with its
+  processor, memory and limits. A run under another memory limit counts as another machine: the program sizes itself by it.
+
+It says what it left out, and the commit that passed. Where any of this can't be told, the program runs. A pass is recorded only when
+every test of a program ran and passed; the few that skip on every run by design are listed in the tool with their reasons, and any
+other skip means no record. The Python tests and the lints always run, as what they read is the sources themselves. The tests get
+no variable but the few the tool names, start from empty home folders, and never see the desktop.
+
+The record is in `~/.cache/doodlebold-checks`, for every checkout and for several sessions at once. A program holds the path of the
+checkout it was built in, so a pass in one checkout isn't one in another. The presets themselves always run everything. A test that fails
+only now and then can hide behind an earlier pass, so run everything (`--all`, or the presets) before a release.
+
+A change that alters what a test reads from outside its program adds it to `SOURCE_INPUTS` or `BUILD_INPUTS` in the tool.
+
+## Slow tests
+
+A test that takes over 5 seconds needs a reason in `slow_tests_allowlist.txt`. After an everyday run, `tools/slow_tests.py` names those
+without one, and `tools/check.py` does so after its own runs. It's a note, not a failure: a busy machine can slow any test.
+
+The thread sanitizer runs the painting 10 to 20 times slower, so there, and only there, the longest tests that repeat themselves do fewer
+rounds or a spread of their settings (`tests/unit/ThreadCheck.h`). Tests about threads themselves keep every round.
+
 ## Brush pixels
 
 The brush pixels are Doodlebold's golden results for its brushes: a saved record of the correct output, used to notice when it
-changes by accident. `tests/fixtures/brush-pixels/` holds 550 cases. Each is a stroke painted with a certain tool and settings,
+changes by accident. `tests/fixtures/brush-pixels/` holds a few hundred cases. Each is a stroke painted with a certain tool and settings,
 kept as a SHA-256 of the layer's 16-bit pixels, and for some cases a picture.
 
 `build/tests/doodlebold_brush_pixels` paints every case again and compares it with its checksum. If even one pixel is different,
@@ -72,7 +106,7 @@ the case fails, and its new picture is saved in `build/tests/brush-pixels-differ
 A change to brush code that isn't meant to change how brushes look must leave every case as it was.
 
 The subset before a commit covers every tool at 200 px and at 1500 px over paint, two stabilizer sweeps, and every bristle tool's
-Round Bristle at 200 px. All 550 run before a merge and on every merge to main.
+Round Bristle at 200 px. Every case runs before a merge and on every merge to main.
 
 The `bristles/` cases hold a bristle map's hairs, which are laid a pixel at a time, to their pixels. Each tool a bristle map shapes
 and that works on a painted layer (the Pencil, Brush, Water Color, Marker, Blur and Smudge) paints Round Bristle at 50, 200 and
@@ -116,7 +150,7 @@ rounds twice and misses the right answer about once in 4,000 times. Every other 
 Every platform is checked against the same `checksums.txt`. If one differs, find out where with a dump from a platform that matches:
 
 ```bash
-# where the cases match; all 550 come to more than 20 GB, so pick some
+# where the cases match; all of them come to more than 20 GB, so pick some
 doodlebold_brush_pixels --check tests/fixtures/brush-pixels --only grid/pencil- --dump dumps
 # where they don't, with dumps copied over: how many pixels moved and how far, and pictures of them
 doodlebold_brush_pixels --compare dumps --only grid/pencil- --pictures pictures
@@ -139,7 +173,7 @@ comments say what each one guards against.
 - **Windows:** Control Flow Guard (`/guard:cf`) and CET shadow-stack compatibility (`/CETCOMPAT`) with MSVC, and the stack
   protector with MinGW.
 
-None of them changes a floating-point result, and all 550 brush-pixel cases are the same with them. To see them on a linked
+None of them changes a floating-point result, and every brush-pixel case is the same with them. To see them on a linked
 program: `readelf -h -l -d build/src/doodlebold` shows `DYN`, `GNU_RELRO` and `BIND_NOW`; on Windows, `dumpbin /headers /loadconfig`
 shows `Guard` and `CET compatible`.
 
@@ -186,6 +220,9 @@ first configure of a build folder; to change it, pass `-DDOODLEBOLD_RELEASE_VERS
 | Tool | What it does |
 |---|---|
 | `compare_brush_speed.py` | Measures how much faster or slower this checkout paints than another commit, which it builds itself with the benches on. Linux only: CPU counters through `perf` (`perf_event_paranoid` at 2 or lower); `--time` needs `taskset`, `--screen` needs `xvfb-run` and Mesa. `--help` for its options. Speed is judged on 2 and 4 cores and software OpenGL, as typical machines have, never on one fast machine alone. |
+| `check.py` | Builds, then runs the tests that a change can affect: [above](#running-only-what-a-change-can-affect). `tools/check.py PRESET...` does it for other test presets, the sanitizers' among them. Linux only. |
+| `slow_tests.py` | Names the tests of the last run that took over 5 seconds without a reason in `slow_tests_allowlist.txt`. |
+| `lint_changed.py` | clang-format and clang-tidy on the lines changed since the branch left `dev` (`--base` for another). Needs Fedora's `clang-tools-extra` and `git-clang-format`. |
 | `generate_brush_pictures.py` | Draws the built-in brush pictures in `resources/brushes/` again. The output is the same every time. |
 | `lint_painting_maths.py` | Flags calls to the system's maths functions in the painting code: they come from `src/core/util/Maths.h`, so every system paints the same pixels. |
 | `screen_fit.py` | Opens every window and dialog (the UI test `ScreenFit.EveryWindowAndDialog`) on common screens, each with a 48 px taskbar, at every listed UI size, offscreen, and writes which sizes fit each screen and every fault inside a window: `tools/screen_fit.py build <output folder>`. About two minutes after a build of the UI tests. |
