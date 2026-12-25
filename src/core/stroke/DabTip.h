@@ -213,6 +213,17 @@ public:
     // formedMark for every stamp's mark at every pixel, as it did before it read the map once a pixel, settled sure stamps from their
     // squared distance and laid rows eight pixels at a time (layBlotMarkerRow). Read as each dab starts.
     static void setMarkerShortcutsForTesting(bool on);
+    // How the stroke's dabs were laid so far, for a test that compares two ways of laying to check that each side took its own: what was
+    // done, not what was chosen for it, as a chosen grid can go unused (m_markerCell).
+    struct WaysLaid {
+        int gridSpacing = 0;  // px between the points of the grid they were laid on (layOnGrid); 0: on none
+        bool severalAtOnce = false;  // pixels were laid four or eight at once, on a grid, in groups or by events
+        int packedTiles = 0;  // records packed away under memory pressure (packIdleReach)
+    };
+    // For tests: how many dabs were laid pixel by pixel on the workers (layOnWorkers) since the program started, by every stroke, to check
+    // that a stroke painted through the controller shared its laying out: the pool's own runs count what's only prepared there too.
+    static std::int64_t dabsOnWorkersForTesting();
+    WaysLaid waysLaid() const { return {m_laidOnGrid, m_severalAtOnce.load(std::memory_order_relaxed), m_packedTiles}; }
 
 private:
     // One number per pixel of a tile, kept in an array of its own or, where it is the same everywhere, in one shared by every tile.
@@ -562,6 +573,12 @@ private:
     float m_fullFrom;  // density over shape from which coverage is full (fullCoverageFrom)
     int m_markerCell = 0;  // px between the Marker's grid points (onGrid, from kGridTwoFrom); 0 for the per-pixel model
     int m_gridCell = 0;  // px between the Brush's grid points when it paints on a grid (onGrid); 0 for the per-pixel model
+    int m_laidOnGrid = 0, m_packedTiles = 0;  // WaysLaid's
+    mutable std::atomic<bool> m_severalAtOnce{false};  // WaysLaid's, set on the workers
+    void noteSeveralAtOnce() const {
+        if (!m_severalAtOnce.load(std::memory_order_relaxed))  // written once a stroke, so the workers don't take it from each other
+            m_severalAtOnce.store(true, std::memory_order_relaxed);
+    }
     std::vector<float> m_wholeOutline;  // and within this, squared, of each of the dab's stamps, its outline is whole
     bool m_onWorkers;
     std::function<void()> m_betweenDabs;

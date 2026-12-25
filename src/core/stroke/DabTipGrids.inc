@@ -23,6 +23,7 @@ void DabPainter::layOnGrid(const Dab& dab, const Premultiplied& paint, std::vect
             for (int i = 0; i < static_cast<int>(bands.size()); ++i)
                 one(i);
     };
+    m_laidOnGrid = m_gridCell;
     if (m_gridCell == kGridOne) {
         run([&](int i) { layPointRows(dab, paint, *bands[i].laying, bands[i].top, bands[i].bottom); });
         return;
@@ -747,6 +748,7 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
     std::vector<char> laneMarked;
     std::vector<Premultiplied> rowBlur;  // the melt's coarse blur at this row, at each cell column the row passes
     int blurFirst = 0;
+    bool severalAtOnce = false;  // noted once a band, as a pixel's turn is too short for it
     for (int y = top; y <= bottom; ++y) {
         // Every pixel a changed point can reach, so what it shows follows the points it reads.
         const RowReach& row = m_rows[static_cast<std::size_t>(y - m_rowsTop)];
@@ -845,6 +847,7 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
                     ++end;
                 for (; q + kWideLanes <= end; q += kWideLanes) {
                     markEight(dab, left + static_cast<int>(q), y, stamps, laneMarks.data() + q);
+                    severalAtOnce = true;
                     std::fill_n(laneMarked.begin() + static_cast<std::ptrdiff_t>(q), kWideLanes, 1);
                 }
                 q = std::max(end, q) + 1;
@@ -904,6 +907,7 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
                     for (int i = 0; i < kWideLanes; ++i)
                         blurred[i] = blurAt(x + i);
                 if (showEightWet(laying, columns, sharp, x - left, index, x - tile.left(), melts ? blurred : nullptr)) {
+                    severalAtOnce = true;
                     x += kWideLanes - 1;
                     continue;
                 }
@@ -919,11 +923,13 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
                 }
                 outlined = x + kWideLanes;
                 if (showEight(laying, columns, sharp, x - left, index, x - tile.left())) {
+                    severalAtOnce = true;
                     x += kWideLanes - 1;
                     continue;
                 }
                 // A soft outline not yet whole: four and four, as the read-back for four does it.
                 if (m_mixing.outlineAlongPath && !melts && showFourSoft(laying, columns, sharp, x - left, index, x - tile.left())) {
+                    severalAtOnce = true;
                     const bool second = showFourSoft(laying, columns, sharp, x + kLanes - left, index + kLanes, x + kLanes - tile.left());
                     x += (second ? kWideLanes : kLanes) - 1;
                     continue;
@@ -938,15 +944,18 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
                             sharp[static_cast<std::size_t>(x + i - left)] = 1;
                 outlined = std::max(outlined, x + kLanes);
                 if (showFour(laying, columns, sharp, x - left, index, x - tile.left())) {
+                    severalAtOnce = true;
                     x += kLanes - 1;
                     continue;
                 }
                 if (m_mixing.outlineAlongPath && !melts && showFourSoft(laying, columns, sharp, x - left, index, x - tile.left())) {
+                    severalAtOnce = true;
                     x += kLanes - 1;
                     continue;
                 }
                 if (!m_mixing.outlineAlongPath && !melts && marksFour(x, index) &&
                     showFourSoft(laying, columns, sharp, x - left, index, x - tile.left())) {
+                    severalAtOnce = true;
                     x += kLanes - 1;
                     continue;
                 }
@@ -1020,6 +1029,8 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
             px[3] = alpha;
         }
     }
+    if (severalAtOnce)
+        noteSeveralAtOnce();
 }
 
 // Four neighbouring pixels of a row, from x (a multiple of 4 into the tile) on, where all four show what the points around them say,

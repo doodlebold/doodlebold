@@ -25,6 +25,11 @@ namespace doodlebold {
 namespace {
 
 std::atomic<bool> s_rebuildsWhole{false};  // see setMergeRebuildsWhole
+std::atomic<std::int64_t> s_mergedWhole{0}, s_mergedChanged{0};  // see mergedTilesForTesting
+
+void countMerged(bool onlyChanged) {
+    (onlyChanged ? s_mergedChanged : s_mergedWhole).fetch_add(1, std::memory_order_relaxed);
+}
 
 // Fewer than this aren't worth waking the workers for (9ca2888): on 4 cores merges of 2 to 4 tiles are quicker on one thread and of 6
 // and more on the workers; on 2 cores the same either way.
@@ -816,6 +821,7 @@ void keepSelectedPart(Tile& tile, const Tile* before, const TileShares& shares, 
 // comes out as it did then.
 TilePtr laidBackTile(const TileMergeJob& job, const StrokePaint& paint) {
     const bool onlyChanged = job.previous && !s_rebuildsWhole.load(std::memory_order_relaxed);
+    countMerged(onlyChanged);
     QRect part(0, 0, Tile::kSize, Tile::kSize);
     const auto kept = std::make_shared<Tile>(onlyChanged ? *job.previous : *job.painted);
     if (onlyChanged) {
@@ -892,6 +898,10 @@ void setMergeRebuildsWhole(bool on) {
     s_rebuildsWhole.store(on, std::memory_order_relaxed);
 }
 
+MergedTiles mergedTilesForTesting() {
+    return {s_mergedWhole.load(std::memory_order_relaxed), s_mergedChanged.load(std::memory_order_relaxed)};
+}
+
 void mergeTiles(std::vector<TileMergeJob>& jobs, const StrokePaint& paint) {
     const auto merge = [&paint](TileMergeJob& job) {
         if (job.painted && !job.selected && (!paint.grain || paint.paperPerDab)) {
@@ -905,6 +915,7 @@ void mergeTiles(std::vector<TileMergeJob>& jobs, const StrokePaint& paint) {
         if (job.density->gridCell > 0) {
             // Over the tile as last merged, only the cells changed since.
             const bool onlyChanged = job.previous && !s_rebuildsWhole.load(std::memory_order_relaxed);
+            countMerged(onlyChanged);
             const auto merged = onlyChanged  ? std::make_shared<Tile>(*job.previous)
                                 : job.before ? std::make_shared<Tile>(*job.before)
                                              : std::make_shared<Tile>();

@@ -913,17 +913,36 @@ QImage strokeShownCaughtUp(const BrushSettings& settings) {
 
 }
 
+namespace {
+
+// The tiles merged while `paint` ran, whole and by what changed alone.
+template <typename Paint> MergedTiles mergedBy(const Paint& paint) {
+    const MergedTiles before = mergedTilesForTesting();
+    paint();
+    const MergedTiles after = mergedTilesForTesting();
+    return {after.whole - before.whole, after.changed - before.changed};
+}
+
+}
+
 // From kStampGridTwoFrom the Pencil and Eraser lay their stamps on a grid. A frame merges only the cells changed since the last one,
-// over the tile as last merged: the same pixels as working each tile out again whole, and as one thread.
+// over the tile as last merged: the same pixels as working each tile out again whole, and as one thread. Short of full opacity, as at full
+// they lay straight onto the layer and nothing is merged.
 TEST(Background, ChangedCellMergeMatches) {
     constexpr int kOnGrid = 10000;  // tenths of a px: a 1000 px tip, past kStampGridTwoFrom
+    constexpr int kOnGridOpacity = 200;  // of 255
     for (const ToolType tool : {ToolType::Pencil, ToolType::Eraser}) {
         BrushSettings settings = pencil(kOnGrid);
         settings.tool = tool;
+        settings.opacity = kOnGridOpacity;
+        QImage whole, changed;
         setMergeRebuildsWhole(true);
-        const QImage whole = strokeShownCaughtUp(settings);
+        const MergedTiles rebuilding = mergedBy([&] { whole = strokeShownCaughtUp(settings); });
         setMergeRebuildsWhole(false);
-        EXPECT_EQ(strokeShownCaughtUp(settings), whole) << int(tool);
+        const MergedTiles changing = mergedBy([&] { changed = strokeShownCaughtUp(settings); });
+        EXPECT_EQ(rebuilding.changed, 0) << int(tool);
+        EXPECT_GT(changing.changed, 0) << int(tool);
+        EXPECT_EQ(changed, whole) << int(tool);
         EXPECT_EQ(strokeShownEvery(0, settings), whole) << int(tool);
     }
 }
@@ -933,11 +952,16 @@ TEST(Background, ChangedCellMergeMatches) {
 TEST(Background, ZoomedOutFramesMatch) {
     constexpr int kZoomedOut = 4;  // the view is 2^this out, as the whole of a 16000 px canvas in a window
     constexpr int kOnGrid = 10000;  // tenths of a px: a 1000 px tip, past kStampGridTwoFrom
+    constexpr int kFull = 255, kOnGridOpacity = 200;  // of 255: at full the Pencil lays straight onto the layer, short of it on its grid
     StrokeWorker::setBacklogForTests(StrokeWorker::Backlog::Never);
-    for (const ToolType tool : {ToolType::Pencil, ToolType::Brush, ToolType::Marker}) {
+    for (const auto& [tool, opacity] : {std::pair{ToolType::Pencil, kFull}, std::pair{ToolType::Pencil, kOnGridOpacity},
+                                        std::pair{ToolType::Brush, kFull}, std::pair{ToolType::Marker, kFull}}) {
         BrushSettings settings = tool == ToolType::Pencil ? pencil(kOnGrid) : defaultSettings(tool);
         settings.size = kOnGrid;
-        const QImage alone = strokeShownEvery(0, settings, QColor(30, 90, 220));
+        settings.opacity = opacity;
+        QImage alone;
+        const MergedTiles merged = mergedBy([&] { alone = strokeShownEvery(0, settings, QColor(30, 90, 220)); });
+        EXPECT_EQ(merged.whole + merged.changed > 0, opacity != kFull) << "only a grid's tiles are merged, " << int(tool);
         EXPECT_EQ(strokeShownEvery(1, settings, QColor(30, 90, 220), nullptr, kZoomedOut), alone) << int(tool);
         EXPECT_EQ(strokeShownEvery(7, settings, QColor(30, 90, 220), nullptr, kZoomedOut), alone) << int(tool);
     }
@@ -2455,14 +2479,40 @@ TEST(RebuiltStroke, OneStrokeFillsBlackSpots) {
     EXPECT_NEAR(onBlackSpots(noise, kPasses), onBlackSpots(noise, kPasses, false), 0.02);
 }
 
+namespace {
+
+// What `paint` gives with a stroke's tiles shared out over the workers, and on one thread: from inside a job of the workers' pool, its
+// further jobs run on their caller. cpu_cores::setLimit doesn't do it, as the pool keeps the threads it was made with. Each side is
+// checked to have been painted its own way: `sharedOut` counts, since the program started, the stamps or dabs laid on the workers.
+constexpr int kSharedOut = 1000;  // tenths of a px: a 100 px tip, whose stamps and dabs are large enough to share out
+constexpr int kLeastSharedOut = 50;  // stamps or dabs: more than the few runs of the pool a stroke makes without sharing its laying out
+
+template <typename Paint, typename Count> void expectSameOnEveryCore(const Count& sharedOut, const Paint& paint) {
+    WorkerPool& pool = WorkerPool::forStrokes();
+    if (pool.size() < 2)
+        GTEST_SKIP() << "one core: nothing to share out";
+    decltype(paint()) shared, alone;
+    const auto before = sharedOut();
+    shared = paint();
+    EXPECT_GE(sharedOut() - before, kLeastSharedOut) << "shared out";
+    const unsigned afterShared = pool.runsForTests();
+    pool.run(2, [&](int job) {
+        if (job == 0)
+            alone = paint();
+    });
+    EXPECT_EQ(pool.runsForTests(), afterShared + 1) << "on one thread, but for the run it's painted in";
+    EXPECT_EQ(alone, shared);
+}
+}
+
 // Each pixel stops by its own grain, so what's laid doesn't depend on how many cores share the tiles.
 TEST(RebuiltStroke, DarkGrainsSameOnEveryCore) {
     constexpr int kPasses = 24;  // past where the lighter grains stop
-    const BrushSettings settings = texturedPencil(QStringLiteral("Own Noise"));
-    cpu_cores::setLimit(1);
-    const std::vector<int> alone = wandered(ownPictures(), settings, kPasses);
-    cpu_cores::setLimit(0);
-    EXPECT_EQ(alone, wandered(ownPictures(), settings, kPasses));
+    BrushSettings settings = texturedPencil(QStringLiteral("Own Noise"));
+    settings.size = kSharedOut;
+    // A Pencil's stroke too small to share out makes one run of the pool, at its end, so the pool's runs tell.
+    const auto stamps = [] { return static_cast<std::int64_t>(WorkerPool::forStrokes().runsForTests()); };
+    expectSameOnEveryCore(stamps, [&] { return wandered(ownPictures(), settings, kPasses); });
 }
 
 // A mixing stroke through a texture lays back only what changed of a tile since it was last shown: the same pixels as the whole tile, on the
@@ -2480,15 +2530,23 @@ TEST(Background, ChangedPartMergeMatches) {
             settings.form = form;
             settings.texture = QStringLiteral("Paper Grain");
             const QColor blue(30, 90, 220);
-            setMergeRebuildsWhole(true);
-            const QImage whole = strokeShownEvery(0, settings, blue), selected = strokeShownEvery(0, settings, blue, &soft);
-            const QImage caughtUp = strokeShownCaughtUp(settings);
-            setMergeRebuildsWhole(false);
             const std::string what = form.toStdString() + ", tool " + std::to_string(int(tool));
-            EXPECT_EQ(strokeShownEvery(0, settings, blue), whole) << what;
-            EXPECT_EQ(strokeShownEvery(1, settings, blue), whole) << what;
-            EXPECT_EQ(strokeShownEvery(0, settings, blue, &soft), selected) << what;
-            EXPECT_EQ(strokeShownCaughtUp(settings), caughtUp) << what;
+            QImage whole, selected, caughtUp;
+            setMergeRebuildsWhole(true);
+            const MergedTiles rebuilding = mergedBy([&] {
+                whole = strokeShownEvery(0, settings, blue);
+                selected = strokeShownEvery(0, settings, blue, &soft);
+                caughtUp = strokeShownCaughtUp(settings);
+            });
+            setMergeRebuildsWhole(false);
+            const MergedTiles changing = mergedBy([&] {
+                EXPECT_EQ(strokeShownEvery(0, settings, blue), whole) << what;
+                EXPECT_EQ(strokeShownEvery(1, settings, blue), whole) << what;
+                EXPECT_EQ(strokeShownEvery(0, settings, blue, &soft), selected) << what;
+                EXPECT_EQ(strokeShownCaughtUp(settings), caughtUp) << what;
+            });
+            EXPECT_EQ(rebuilding.changed, 0) << what;
+            EXPECT_GT(changing.changed, 0) << what;
         }
     RebuiltStroke::setResources(nullptr);
 }
@@ -2633,13 +2691,19 @@ TEST(Background, ScribbleMergeMatches) {
                     const auto after = [&](bool framed) {
                         return goneOver(ownPictures(), settings, 5, true, Qt::black, {}, {}, nullptr, framed, true);
                     };
+                    std::vector<Pixel> whole;
                     setMergeRebuildsWhole(true);
-                    const auto whole = after(true);
+                    const MergedTiles rebuilding = mergedBy([&] { whole = after(true); });
                     setMergeRebuildsWhole(false);
                     const std::string what = toolTypeKey(tool).toStdString() + " " + form.toStdString() + " " + std::to_string(size) +
                                              ", Shape " + std::to_string(edge + 1);
-                    EXPECT_EQ(after(true), whole) << what;
+                    const MergedTiles changing = mergedBy([&] { EXPECT_EQ(after(true), whole) << what; });
                     EXPECT_EQ(after(false), whole) << what << ", without a thread";
+                    // A round tip on the 1st Shape takes the paper a dab at a time: its tiles come out painted, with nothing to merge.
+                    const bool merges = form != BrushResourceLibrary::kSimpleCircle || edge != 0;
+                    EXPECT_EQ(rebuilding.whole > 0, merges) << what;
+                    EXPECT_EQ(rebuilding.changed, 0) << what;
+                    EXPECT_EQ(changing.changed > 0, merges) << what;
                 }
 }
 
@@ -2648,10 +2712,9 @@ TEST(RebuiltStroke, MixingSameOnEveryCore) {
     for (const ToolType tool : kMixingTools) {
         BrushSettings settings = texturedMixer(tool, kOwnNoise);
         settings.density = 60;
-        cpu_cores::setLimit(1);
-        const auto alone = goneOver(ownPictures(), settings, 6);
-        cpu_cores::setLimit(0);
-        EXPECT_EQ(alone, goneOver(ownPictures(), settings, 6)) << toolTypeKey(tool).toStdString();
+        settings.size = kSharedOut;
+        SCOPED_TRACE(toolTypeKey(tool).toStdString());
+        expectSameOnEveryCore(DabPainter::dabsOnWorkersForTesting, [&] { return goneOver(ownPictures(), settings, 2); });
     }
 }
 

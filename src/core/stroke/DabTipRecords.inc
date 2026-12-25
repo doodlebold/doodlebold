@@ -69,6 +69,7 @@ void DabPainter::packIdleReach(const Dab& dab) {
         m_packed[idle[i].first] = std::move(bytes[i]);
         m_reach.erase(idle[i].first);
     }
+    m_packedTiles += static_cast<int>(idle.size());
 #ifdef __GLIBC__
     if (!idle.empty())
         malloc_trim(0);  // what the records freed goes back to the system, or a stroke's memory wouldn't shrink
@@ -194,5 +195,10 @@ void DabPainter::layOnWorkers(const Dab& dab, const Premultiplied& paint, std::v
         const Band& band = bands[static_cast<std::size_t>(i)];
         layRows(dab, paint, *band.laying, band.top, band.bottom);
     };
+    s_dabsOnWorkers.fetch_add(1, std::memory_order_relaxed);
     WorkerPool::forStrokes().run(static_cast<int>(bands.size()), layOne);
+}
+
+std::int64_t DabPainter::dabsOnWorkersForTesting() {
+    return s_dabsOnWorkers.load(std::memory_order_relaxed);
 }

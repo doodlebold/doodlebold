@@ -137,6 +137,11 @@ void WorkerPool::setAfterWakingForTests(std::function<void(unsigned)> afterWakin
     m_afterWaking = std::move(afterWaking);
 }
 
+unsigned WorkerPool::runsForTests() {
+    std::scoped_lock lock(m_mutex);
+    return m_generation;
+}
+
 // Takes the run's jobs one at a time until none is left. job and count are the run's, and job is followed only once a job of that run
 // has been claimed, while the run is still waiting for it.
 void WorkerPool::claimJobs(unsigned run, const std::function<void(int)>* job, int count) {
