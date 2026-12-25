@@ -14,12 +14,12 @@
     },
     {
       "name": "linux-develop",
-      "displayName": "Linux: everyday build with tests, benches and hand-run probes (build/)",
+      "displayName": "Linux: everyday build with the tests (build/)",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "DOODLEBOLD_BUILD_BENCHES": "ON"
+        "DOODLEBOLD_BUILD_BENCHES": "OFF"
       },
       "condition": {
         "type": "equals",
@@ -29,10 +29,11 @@
     },
     {
       "name": "linux-lint",
-      "displayName": "Linux: the everyday build with every warning an error, for clang-format and clang-tidy",
+      "displayName": "Linux: the everyday build and the benches with every warning an error, for clang-format and clang-tidy",
       "inherits": "linux-develop",
       "binaryDir": "${sourceDir}/build-${presetName}",
       "cacheVariables": {
+        "DOODLEBOLD_BUILD_BENCHES": "ON",
         "DOODLEBOLD_WARNINGS_AS_ERRORS": "ON"
       }
     },
@@ -78,6 +79,15 @@
       "displayName": "Linux: ThreadSanitizer (by hand: Qt's own threads report races it can't see past)",
       "inherits": "linux-develop",
       "binaryDir": "${sourceDir}/build-${presetName}",
+    {
+      "name": "linux-speed-budget",
+      "displayName": "Linux: the everyday build with the benches, for the speed checks",
+      "inherits": "linux-develop",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "cacheVariables": {
+        "DOODLEBOLD_BUILD_BENCHES": "ON"
+      }
+    },
       "cacheVariables": {
         "DOODLEBOLD_SANITIZE": "thread"
       }
@@ -192,6 +202,15 @@
       "configurePreset": "linux-thread-sanitizer",
       "targets": [
         "doodlebold_unit_tests"
+      ]
+    },
+    {
+      "name": "linux-speed-budget",
+      "displayName": "Only the two benches with a speed budget",
+      "configurePreset": "linux-speed-budget",
+      "targets": [
+        "doodlebold_recorded_strokes_bench",
+        "doodlebold_stroke_speed_bench"
       ]
     },
     {
@@ -364,6 +383,22 @@
       },
       "environment": {
         "TSAN_OPTIONS": "suppressions=${sourceDir}/tools/sanitizer-suppressions/tsan.supp:second_deadlock_stack=1:halt_on_error=1"
+    {
+      "name": "linux-speed-budget",
+      "displayName": "The speed checks of painting, one at a time, by hand on a quiet machine: never part of another check, as a busy machine fails them",
+      "inherits": "gate",
+      "configurePreset": "linux-speed-budget",
+      "execution": {
+        "jobs": 1,
+        "timeout": 1800,
+        "noTestsAction": "error"
+      },
+      "filter": {
+        "include": {
+          "label": "^speed-budget$"
+        }
+      }
+    },
       }
     },
     {
@@ -527,6 +562,23 @@
           "type": "test",
           "name": "linux-thread-sanitizer"
         }
+    {
+      "name": "linux-speed-budget",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "linux-speed-budget"
+        },
+        {
+          "type": "build",
+          "name": "linux-speed-budget"
+        },
+        {
+          "type": "test",
+          "name": "linux-speed-budget"
+        }
+      ]
+    },
       ]
     },
     {
