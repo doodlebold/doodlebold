@@ -859,6 +859,7 @@ EditResult<int> duplicateTrack(DocumentState& s, int track) {
     copy.hidden = from.hidden;
     copy.label = from.label;
     copy.colour = from.colour;
+    copy.opacity = from.opacity;
     for (int i = 0; i < from.frameCount(); ++i) {
         if (const AnimationFrame& block = from.frames[static_cast<std::size_t>(i)]; block.isBlock()) {
             copy.frames.push_back(blockCopy(a, block));
