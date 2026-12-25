@@ -589,10 +589,16 @@ TEST(QuickShapesGlide, PillChangesGlide) {
     EXPECT_EQ(r.steps(), 0);
     // Another choice on the way goes on from where the line is.
     r.pill()->shapeButton(Kind::Circle)->click();
-    wait(40);
+    const QImage start = r.picture();
+    r.canvas.holdGlideAt(Theme::kMotionBase / 4);
+    QElapsedTimer timer;
+    timer.start();
+    while (r.picture() == start && timer.elapsed() < 5000)
+        wait(5);
     const QImage onTheWay = r.picture();
+    ASSERT_GT(apart(onTheWay, start), 24.0) << "it moved";
     r.pill()->shapeButton(Kind::Triangle)->click();
-    EXPECT_LT(apart(r.picture(), onTheWay), 60.0);
+    EXPECT_LT(apart(r.picture(), onTheWay), 1.0) << "it goes on from where it was";
     EXPECT_TRUE(r.canvas.isShapeGliding());
 }
 

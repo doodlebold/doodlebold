@@ -154,6 +154,8 @@ public:
     bool isPreviewingShape() const { return m_stroke.isShownAlong(); }
     // The stroke is on its way to the shape it snapped to, or to the one just chosen for it.
     bool isShapeGliding() const { return !m_glideFrom.empty(); }
+    // Tests only: the glide stays this far on its way, in ms, until another begins.
+    void holdGlideAt(qint64 ms) { m_glideHeldAt = ms; }
     // The line shown while Shift is held, from where the last stroke ended to the pointer, in widget pixels: a tap or click paints it.
     std::optional<QLineF> shiftLine() const;
     QPolygonF visibleDocumentArea() const;
@@ -303,6 +305,7 @@ private:
     std::vector<InputSample> shapePath() const;
     void changeShape(const std::function<void(QuickShapeEdit&)>& change);
     void startGlide(std::vector<InputSample> from);
+    qint64 glideElapsed() const;
     void endGlide();
     void landGlide();
     bool snapsToShapes() const;
@@ -401,6 +404,7 @@ private:
     QTimer m_shapeSettle;
     std::vector<InputSample> m_glideFrom;  // where the stroke comes from while it glides; else empty
     QElapsedTimer m_glideClock;
+    std::optional<qint64> m_glideHeldAt;  // in place of the clock's time
     qint64 m_shapeRepaintCost = 0;
     qint64 m_shapeLiveRepaintLimit = kShapeLiveRepaintMs;
     bool m_quickShapes = true;
