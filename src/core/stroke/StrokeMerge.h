@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -201,6 +202,12 @@ void erasePixelForTesting(Channel* pixel, float coverage, bool byChannel);
 // For tests: a tile is worked out again whole from how it was before the stroke, not only what changed of it since it was last merged (a
 // plain grid's cells, a mixing stroke's pixels through a texture), to prove the two give the same pixels.
 void setMergeRebuildsWhole(bool on);
+// For tests: how many tiles were merged since the program started, worked out whole and by what changed alone, to check that each side of
+// such a comparison took its own way.
+struct MergedTiles {
+    std::int64_t whole = 0, changed = 0;
+};
+MergedTiles mergedTilesForTesting();
 
 // Fills in each job's fresh tile, on the shared workers if there are enough of them. A tile has one worker, so they don't meet.
 void mergeTiles(std::vector<TileMergeJob>& jobs, const StrokePaint& paint);

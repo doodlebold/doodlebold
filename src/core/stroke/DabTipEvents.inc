@@ -208,6 +208,8 @@ void DabPainter::layEvent(const Dab& dab, const Premultiplied& paint) {
             for (; i + kWideLanes <= count; i += kWideLanes)
                 markerTowardEight(px + i * 4, tops ? tops + i : nullptr, top, static_cast<float>(mask) / static_cast<float>(kMaskOne),
                                   straight.data(), opacityScale, ceilingOnly);
+        if (i > 0)
+            noteSeveralAtOnce();
         for (; i < count; ++i) {
             float runTop = top;
             toward(px + i * 4, tops ? tops[i] : runTop, top, mask);
@@ -417,6 +419,7 @@ void DabPainter::layEvent(const Dab& dab, const Premultiplied& paint) {
                     continue;
                 }
                 if (bitsFit && inLanes) {
+                    noteSeveralAtOnce();
                     // kWideLanes pixels of the run at a time, each taking the stamps as one pixel takes them below.
                     for (int x0 = runFrom; x0 <= to; x0 += kWideLanes) {
                         const int lanes = std::min(kWideLanes, to - x0 + 1);

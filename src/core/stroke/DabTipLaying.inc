@@ -65,6 +65,12 @@ bool DabPainter::writesWhole(const Dab& dab, TileCoord coord, Reach& reach) cons
     return false;
 }
 
+std::unique_ptr<DabPainter::Reach> DabPainter::newReach(TileCoord coord) const {
+    return std::make_unique<Reach>(keepsUnderAsPixels(), m_mixing.kind != TipMixing::Kind::Blur,
+                                   m_mixing.passLength > 0.0 || m_mixing.outlineAlongPath, m_before.tile(coord.x, coord.y),
+                                   underCanStayEmpty(coord), m_gridCell, m_markerCell, keepsWhole());
+}
+
 std::vector<DabPainter::Laying> DabPainter::layingsFor(const QRect& wanted, bool onlyReached, const Dab* dab) {
     const QRect area = wanted & m_layer.rect();  // painting stops at the canvas's edge (the Smudge reaches past its dab's area)
     std::vector<std::pair<std::unique_ptr<Reach>*, TileCoord>> fresh;
@@ -94,9 +100,7 @@ std::vector<DabPainter::Laying> DabPainter::layingsFor(const QRect& wanted, bool
     const auto makeOne = [&](int i) {
         if (i < static_cast<int>(fresh.size())) {
             const auto& [slot, coord] = fresh[static_cast<std::size_t>(i)];
-            *slot = std::make_unique<Reach>(keepsUnderAsPixels(), m_mixing.kind != TipMixing::Kind::Blur,
-                                            m_mixing.passLength > 0.0 || m_mixing.outlineAlongPath, m_before.tile(coord.x, coord.y),
-                                            underCanStayEmpty(coord), m_gridCell, m_markerCell, keepsWhole());
+            *slot = newReach(coord);
             return;
         }
         Copy& copy = copies[static_cast<std::size_t>(i) - fresh.size()];
@@ -309,9 +313,9 @@ std::pair<int, int> DabPainter::laysOnRow(int y) const {
     return {static_cast<int>(std::floor(left)) - 1, static_cast<int>(std::ceil(right)) + 1};
 }
 
-void DabPainter::prepareRows(const Dab& dab, float widen) {
-    m_rowsTop = dab.area.top();
-    m_rows.assign(static_cast<std::size_t>(dab.area.height()), RowReach{});
+void DabPainter::prepareRows(int top, int bottom, float widen) {
+    m_rowsTop = top;
+    m_rows.assign(static_cast<std::size_t>(bottom - top + 1), RowReach{});
     const auto one = [&](int i) {
         const int y = m_rowsTop + i;
         RowReach& row = m_rows[static_cast<std::size_t>(i)];

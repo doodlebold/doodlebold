@@ -23,6 +23,7 @@ void DabPainter::layOnGrid(const Dab& dab, const Premultiplied& paint, std::vect
             for (int i = 0; i < static_cast<int>(bands.size()); ++i)
                 one(i);
     };
+    m_laidOnGrid = m_gridCell;
     if (m_gridCell == kGridOne) {
         run([&](int i) { layPointRows(dab, paint, *bands[i].laying, bands[i].top, bands[i].bottom); });
         return;
@@ -45,8 +46,16 @@ void DabPainter::layOnGrid(const Dab& dab, const Premultiplied& paint, std::vect
         const float in = outer - std::max(stamp.rampWidth, 1.0f) - kSolidMargin;
         m_wholeOutline[k] = in > 0.0f ? in * in : -1.0f;
     }
-    prepareRows(dab, kReadReachCells * static_cast<float>(m_gridCell));
-    run([&](int i) { layGridRows(dab, paint, *bands[i].laying, bands[i].top, bands[i].bottom); });
+    std::vector<PointStrip> strips = stripsPastEdge(dab);
+    const int lastRow = std::accumulate(strips.begin(), strips.end(), dab.area.bottom(),
+                                        [](int row, const PointStrip& strip) { return std::max(row, strip.area.bottom()); });
+    prepareRows(dab.area.top(), lastRow, kReadReachCells * static_cast<float>(m_gridCell));
+    run([&](int i) {
+        const QRect area = dab.area.intersected(bands[i].laying->coord.pixelRect());
+        layGridRows(dab, paint, *bands[i].laying, QRect(QPoint(area.left(), bands[i].top), QPoint(area.right(), bands[i].bottom)));
+    });
+    for (PointStrip& strip : strips)
+        layGridRows(dab, paint, strip.laying, strip.area);
     run([&](int i) { showGridRows(dab, paint, *bands[i].laying, bands[i].top, bands[i].bottom); });
 }
 
@@ -487,19 +496,48 @@ void DabPainter::showMarkerCells(const Dab& dab, const Premultiplied& paint, Lay
     }
 }
 
-void DabPainter::layGridRows(const Dab& dab, const Premultiplied& paint, Laying& laying, int top, int bottom) const {
+std::vector<DabPainter::PointStrip> DabPainter::stripsPastEdge(const Dab& dab) {
+    const QRect canvas = m_layer.rect();
+    const auto pointFrom = [&](int v) { return floorDiv(v + m_gridCell - 1, m_gridCell) * m_gridCell; };
+    // Past the last pixel only where that isn't a point itself, and only for a dab cut there: one ending short of the edge reaches none.
+    const int x = dab.area.right() == canvas.right() ? pointFrom(canvas.right()) : canvas.right();
+    const int y = dab.area.bottom() == canvas.bottom() ? pointFrom(canvas.bottom()) : canvas.bottom();
+    std::vector<PointStrip> strips;
+    const auto add = [&](const QRect& strip) {
+        for (int ty = TiledImage::tileOf(strip.top()); ty <= TiledImage::tileOf(strip.bottom()); ++ty)
+            for (int tx = TiledImage::tileOf(strip.left()); tx <= TiledImage::tileOf(strip.right()); ++tx) {
+                const QRect tile = TileCoord{tx, ty}.pixelRect();
+                if (!reaches(tile))
+                    continue;
+                std::unique_ptr<Reach>& reach = m_reach[TileCoord{tx, ty}];
+                if (!reach)
+                    reach = newReach({tx, ty});
+                strips.push_back({{{tx, ty}, nullptr, reach.get()}, strip.intersected(tile)});
+            }
+    };
+    if (x > canvas.right())
+        add(QRect(x, dab.area.top(), 1, dab.area.height()));
+    if (y > canvas.bottom())
+        add(QRect(QPoint(dab.area.left(), y), QPoint(x > canvas.right() ? x : dab.area.right(), y)));  // with the corner's
+    return strips;
+}
+
+void DabPainter::layGridRows(const Dab& dab, const Premultiplied& paint, Laying& laying, const QRect& area) const {
     const int cell = m_gridCell, across = Tile::kSize / cell;
     const QRect tile = laying.coord.pixelRect();
-    const QRect area = dab.area.intersected(tile);
     std::vector<BandStamp> stamps;
-    stampsOverBand(dab, QRect(area.left(), top, area.width(), bottom - top + 1), stamps);
+    stampsOverBand(dab, area, stamps);
     Reach& reach = *laying.reach;
     // A skirted band's points take their marks eight at a time along the row, as its marked pixels do.
     const bool marksEight = !s_onePixelAtATime.load(std::memory_order_relaxed) && marksInLanes(stamps);
     std::array<StampMark, kWideLanes> eight;
-    const std::vector<char> cutWhole =
-        marksEight ? cutsWholeOver(dab, stamps, QRect(area.left(), top, area.width(), bottom - top + 1)) : std::vector<char>{};
-    for (int y = top; y <= bottom; ++y) {
+    const std::vector<char> cutWhole = marksEight ? cutsWholeOver(dab, stamps, area) : std::vector<char>{};
+    // What's under melts into a point past the canvas as into the last pixel before it: the blur goes no further.
+    const auto blurAt = [&](int x, int y) {
+        const int onX = std::min(x, dab.area.right()), onY = std::min(y, dab.area.bottom());
+        return m_wet ? m_wet->at(onX, onY) : m_coarseWet->at(onX, onY);
+    };
+    for (int y = area.top(); y <= area.bottom(); ++y) {
         if ((y - tile.top()) % cell != 0)
             continue;
         const RowReach& row = m_rows[static_cast<std::size_t>(y - m_rowsTop)];
@@ -529,7 +567,7 @@ void DabPainter::layGridRows(const Dab& dab, const Premultiplied& paint, Laying&
             if (m_wet || m_coarseWet) {
                 reach.gridMelt[g] = meltOf(mark);
                 if (m_mixing.meltsOwnPaint && reach.gridMelt[g] > 0.0f)  // its own paint, kept at the points here, melts with what's under
-                    reach.gridPaint[g] = lerp(reach.gridPaint[g], m_wet ? m_wet->at(x, y) : m_coarseWet->at(x, y), reach.gridMelt[g]);
+                    reach.gridPaint[g] = lerp(reach.gridPaint[g], blurAt(x, y), reach.gridMelt[g]);
             }
             if (m_mixing.layOnlyAbove && onlyMoving(dab.pressure)) {
                 reach.gridLaid[g] = 0.0f;
@@ -747,6 +785,7 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
     std::vector<char> laneMarked;
     std::vector<Premultiplied> rowBlur;  // the melt's coarse blur at this row, at each cell column the row passes
     int blurFirst = 0;
+    bool severalAtOnce = false;  // noted once a band, as a pixel's turn is too short for it
     for (int y = top; y <= bottom; ++y) {
         // Every pixel a changed point can reach, so what it shows follows the points it reads.
         const RowReach& row = m_rows[static_cast<std::size_t>(y - m_rowsTop)];
@@ -845,6 +884,7 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
                     ++end;
                 for (; q + kWideLanes <= end; q += kWideLanes) {
                     markEight(dab, left + static_cast<int>(q), y, stamps, laneMarks.data() + q);
+                    severalAtOnce = true;
                     std::fill_n(laneMarked.begin() + static_cast<std::ptrdiff_t>(q), kWideLanes, 1);
                 }
                 q = std::max(end, q) + 1;
@@ -904,6 +944,7 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
                     for (int i = 0; i < kWideLanes; ++i)
                         blurred[i] = blurAt(x + i);
                 if (showEightWet(laying, columns, sharp, x - left, index, x - tile.left(), melts ? blurred : nullptr)) {
+                    severalAtOnce = true;
                     x += kWideLanes - 1;
                     continue;
                 }
@@ -919,11 +960,13 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
                 }
                 outlined = x + kWideLanes;
                 if (showEight(laying, columns, sharp, x - left, index, x - tile.left())) {
+                    severalAtOnce = true;
                     x += kWideLanes - 1;
                     continue;
                 }
                 // A soft outline not yet whole: four and four, as the read-back for four does it.
                 if (m_mixing.outlineAlongPath && !melts && showFourSoft(laying, columns, sharp, x - left, index, x - tile.left())) {
+                    severalAtOnce = true;
                     const bool second = showFourSoft(laying, columns, sharp, x + kLanes - left, index + kLanes, x + kLanes - tile.left());
                     x += (second ? kWideLanes : kLanes) - 1;
                     continue;
@@ -938,15 +981,18 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
                             sharp[static_cast<std::size_t>(x + i - left)] = 1;
                 outlined = std::max(outlined, x + kLanes);
                 if (showFour(laying, columns, sharp, x - left, index, x - tile.left())) {
+                    severalAtOnce = true;
                     x += kLanes - 1;
                     continue;
                 }
                 if (m_mixing.outlineAlongPath && !melts && showFourSoft(laying, columns, sharp, x - left, index, x - tile.left())) {
+                    severalAtOnce = true;
                     x += kLanes - 1;
                     continue;
                 }
                 if (!m_mixing.outlineAlongPath && !melts && marksFour(x, index) &&
                     showFourSoft(laying, columns, sharp, x - left, index, x - tile.left())) {
+                    severalAtOnce = true;
                     x += kLanes - 1;
                     continue;
                 }
@@ -1020,6 +1066,8 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
             px[3] = alpha;
         }
     }
+    if (severalAtOnce)
+        noteSeveralAtOnce();
 }
 
 // Four neighbouring pixels of a row, from x (a multiple of 4 into the tile) on, where all four show what the points around them say,

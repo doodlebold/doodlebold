@@ -737,6 +737,8 @@ void DabPainter::layBrushGroup(const Dab& dab, BrushGroupMask* ahead) {
                         if (any)
                             waterLayEight(tile->px.data() + static_cast<std::size_t>(indexIn(coord, x, y)) * 4, run, targets);
                     }
+                if (x > from)
+                    noteSeveralAtOnce();
                 for (; x <= to; ++x) {
                     const std::int32_t value = mask[static_cast<std::size_t>((y - box.top()) * box.width() + (x - box.left()))];
                     if (value <= 0)
@@ -757,6 +759,8 @@ void DabPainter::layBrushGroup(const Dab& dab, BrushGroupMask* ahead) {
                 for (; x + kWideLanes - 1 <= to; x += kWideLanes)
                     brushLayEight(tile->px.data() + static_cast<std::size_t>(indexIn(coord, x, y)) * 4,
                                   mask.data() + static_cast<std::size_t>((y - box.top()) * box.width() + (x - box.left())), paint.data());
+            if (x > from)
+                noteSeveralAtOnce();
             for (; x <= to; ++x) {
                 const std::int32_t value = mask[static_cast<std::size_t>((y - box.top()) * box.width() + (x - box.left()))];
                 if (value <= 0)

@@ -1014,21 +1014,89 @@ StampTip wideTip(double radius) {
     return tip;
 }
 
-// What a mixing tip leaves on a painted field, or an empty layer, laid on the stroke's workers or on one thread, per pixel or on the grid.
-std::map<std::pair<int, int>, std::vector<Channel>> paintedWide(TipMixing::Kind kind, double radius, bool onWorkers,
-                                                                bool memoryPressed = false, int samples = 40, bool onGrid = false,
-                                                                bool overField = true, bool wetDetail = true,
-                                                                std::map<std::pair<int, int>, std::vector<float>>* outlines = nullptr) {
-    TiledImage field(QSize(1800, 1100));
-    if (overField) {
-        field.fill(QRect(0, 0, 900, 1100), Qt::red);
-        field.fill(QRect(900, 0, 900, 1100), Qt::blue);
-        field.fill(QRect(300, 200, 1200, 120), QColor(255, 255, 255, 90));
+// The paint a stroke below lays. In a colour of their own the Brush and Water Color are laid in groups, never on a grid; the transparent
+// colour and Preserve Opacity keep them off the groups (brushLaidInGroups), and so on the grid where TipMixing::onGrid says so.
+enum class Laid {
+    OwnColour,
+    Transparent,
+    KeepAlpha
+};
+
+void setLaid(Laid as, TipMixing& mixing, StrokePaint& paint) {
+    mixing.transparentColour = as == Laid::Transparent;
+    paint.mode = as == Laid::KeepAlpha ? LayMode::KeepAlpha : LayMode::Over;
+}
+
+// What the strokes below start from: an empty layer, a painted field, or a layer of one opaque colour, where the transparent colour and
+// Preserve Opacity, which leave an empty layer empty, show what the stroke covers and nothing of the colours it picks up.
+enum class Under {
+    Empty,
+    Field,
+    Even
+};
+
+constexpr QSize kWideLayer(1800, 1100);
+
+TiledImage wideLayer(Under under) {
+    TiledImage layer(kWideLayer);
+    if (under == Under::Field) {
+        layer.fill(QRect(0, 0, 900, 1100), Qt::red);
+        layer.fill(QRect(900, 0, 900, 1100), Qt::blue);
+        layer.fill(QRect(300, 200, 1200, 120), QColor(255, 255, 255, 90));
     }
+    if (under == Under::Even)
+        layer.fill(QRect(QPoint(), kWideLayer), QColor(200, 120, 40));
+    return layer;
+}
+
+using WideTiles = std::map<std::pair<int, int>, std::vector<Channel>>;
+
+// What a stroke left: its tiles, how it was laid, and whether it changed any pixel of them, as two strokes that paint nothing match.
+struct Painted {
+    WideTiles tiles;
+    std::map<std::pair<int, int>, std::vector<float>> outlines;
+    DabPainter::WaysLaid ways;
+    bool changed = false;
+};
+
+Painted paintedBy(DabPainter& painter, const TiledImage& before) {
+    Painted out;
+    out.ways = painter.waysLaid();
+    static const std::vector<Channel> kNothing(static_cast<std::size_t>(Tile::kValues));
+    for (const TileCoord coord : painter.takeChangedTiles()) {
+        const std::pair place{coord.x, coord.y};
+        if (const TilePtr tile = painter.tile(coord)) {
+            const std::vector<Channel>& px = out.tiles[place] = std::vector<Channel>(tile->px.begin(), tile->px.end());
+            const Tile* was = before.tile(coord.x, coord.y);
+            out.changed = out.changed || !std::equal(px.begin(), px.end(), was ? was->px.data() : kNothing.data());
+        }
+        std::vector<float> outline(static_cast<std::size_t>(Tile::kSize * Tile::kSize));
+        if (painter.outline(coord, outline.data()))
+            out.outlines[place] = std::move(outline);
+    }
+    return out;
+}
+
+// How paintedWide lays its stroke: on the stroke's workers or on one thread, per pixel or on the grid.
+struct Wide {
+    double radius = 280.0;  // px
+    bool onWorkers = true;
+    bool memoryPressed = false;
+    int samples = 40;
+    bool onGrid = false;
+    Under under = Under::Field;
+    bool wetDetail = true;
+    Laid as = Laid::OwnColour;
+    double y = 500.0;  // px, the height its path waves about
+};
+
+// What a mixing tip leaves on wideLayer.
+Painted paintedWide(TipMixing::Kind kind, const Wide& wide) {
+    const TiledImage field = wideLayer(wide.under);
     TipMixing mixing;
     mixing.kind = kind;
-    mixing.onGrid = onGrid;
-    mixing.wetDetail = wetDetail;
+    mixing.onGrid = wide.onGrid;
+    mixing.wetDetail = wide.wetDetail;
     mixing.blending = 0.5;
     mixing.dilution = 0.3;
     mixing.persistence = 0.5;
@@ -1037,6 +1105,7 @@ std::map<std::pair<int, int>, std::vector<Channel>> paintedWide(TipMixing::Kind 
     if (kind == TipMixing::Kind::WaterColor || kind == TipMixing::Kind::Marker)
         mixing.wetBlurRadii = 0.25;  // TipMixing's old default: these tests blur and read around as they did
     if (kind == TipMixing::Kind::Blur) {
+        mixing.meltRate = 1.0;  // as shapeBlur has it: without it a blur changes nothing
         mixing.blurPasses = 3;
         mixing.blurStrength = 1.0;
         mixing.wetBlurRadii = 0.4;
@@ -1048,30 +1117,22 @@ std::map<std::pair<int, int>, std::vector<Channel>> paintedWide(TipMixing::Kind 
     }
     StrokePaint paint;
     paint.color = {0.2f, 0.3f, 0.6f};
-    DabPainter painter(wideTip(radius), mixing, paint, field, onWorkers);
-    if (memoryPressed)
+    setLaid(wide.as, mixing, paint);
+    DabPainter painter(wideTip(wide.radius), mixing, paint, field, wide.onWorkers);
+    if (wide.memoryPressed)
         painter.setMemoryPressed([] { return true; });
-    InputSample s = at(500.0, 500.0, 0.6);
+    InputSample s = at(500.0, wide.y, 0.6);
     painter.begin(s, {1.0, 0.6});
-    for (int i = 1; i <= samples; ++i) {
+    for (int i = 1; i <= wide.samples; ++i) {
         // Forward along the field and, past 40 samples, back over where it's been.
         const int along = i <= 40 ? i : 80 - i;
-        s.pos = QPointF(500.0 + along * 22.0, 500.0 + 120.0 * std::sin(along * 0.25));
+        s.pos = QPointF(500.0 + along * 22.0, wide.y + 120.0 * std::sin(along * 0.25));
         s.pressure = 0.5 + 0.4 * std::sin(i * 0.3);
         painter.add(s, {1.0, s.pressure});
     }
     painter.end();
-    std::map<std::pair<int, int>, std::vector<Channel>> tiles;
-    for (const TileCoord coord : painter.takeChangedTiles()) {
-        if (const TilePtr tile = painter.tile(coord))
-            tiles[{coord.x, coord.y}] = std::vector<Channel>(tile->px.begin(), tile->px.end());
-        std::vector<float> outline(static_cast<std::size_t>(Tile::kSize * Tile::kSize));
-        if (outlines && painter.outline(coord, outline.data()))
-            (*outlines)[{coord.x, coord.y}] = std::move(outline);
-    }
-    return tiles;
+    return paintedBy(painter, field);
 }
-
 }
 
 // Laying a wide dab in bands of rows on the workers, reading the blur's rows there, keeping the blur's blocks from one dab to the
@@ -1079,32 +1140,61 @@ std::map<std::pair<int, int>, std::vector<Channel>> paintedWide(TipMixing::Kind 
 TEST(DabPainterThreads, WideDabsMatchOneThread) {
     for (const auto kind :
          {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor, TipMixing::Kind::Marker, TipMixing::Kind::Blur, TipMixing::Kind::Smudge}) {
-        const auto workers = paintedWide(kind, 280.0, true);
-        const auto alone = paintedWide(kind, 280.0, false);
-        ASSERT_GT(alone.size(), 40u) << int(kind);
-        EXPECT_TRUE(workers == alone) << "kind " << int(kind);
+        const Painted workers = paintedWide(kind, {.onWorkers = true}), alone = paintedWide(kind, {.onWorkers = false});
+        ASSERT_GT(alone.tiles.size(), 40u) << int(kind);
+        EXPECT_TRUE(alone.changed) << int(kind);
+        EXPECT_TRUE(workers.tiles == alone.tiles) << "kind " << int(kind);
     }
+}
+
+namespace {
+
+const char* nameOf(Laid as) {
+    return as == Laid::OwnColour ? "its own colour" : as == Laid::Transparent ? "the transparent colour" : "Preserve Opacity";
+}
+
+const char* nameOf(Under under) {
+    return under == Under::Empty ? "an empty layer" : under == Under::Field ? "the field" : "an even layer";
+}
+
+// The ways a painter's stroke reaches the grid, and the layers it shows on.
+constexpr std::array kOnGridAs{Laid::Transparent, Laid::KeepAlpha};
+constexpr std::array kShowsOnGrid{Under::Field, Under::Even};
+// For the slower tests, each on the layer that shows it most: the transparent colour shows the same coverage on both.
+constexpr std::array kOnGridOver{std::pair{Laid::Transparent, Under::Even}, std::pair{Laid::KeepAlpha, Under::Field}};
+
+// A radius of each spacing past a pixel, and the height of a path that leaves the stroke's side on the layer: the widest tip covers all
+// of it from its middle, with no edge to compare.
+struct GridSize {
+    int spacing;  // px between points
+    double radius;  // px
+    double y;  // px
+};
+constexpr double kAboveLayer = -1100.0;  // px: a 1500 or 1600 px radius reaches down to about the layer's middle
+
 }
 
 // Below kGridTwoFrom the Brush's and Water Color's grid is a pixel apart, and paints exactly what the per-pixel model does. Water
 // Color's paint carries no detail of what's under, as the tool has it (shapeWater): the grid lays none.
 TEST(DabPainterGrid, MatchesPerPixelModel) {
     constexpr double kBelowTwoApart = 230.0;  // px radius: a 460 px tip, under kGridTwoFrom
-    constexpr int kSamples = 20;
     for (const auto kind : {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor})
-        for (const bool overField : {true, false}) {
-            const auto perPixel = paintedWide(kind, kBelowTwoApart, true, false, kSamples, false, overField, false);
-            const auto onGrid = paintedWide(kind, kBelowTwoApart, true, false, kSamples, true, overField, false);
-            if (overField) {
-                ASSERT_GT(perPixel.size(), 20u) << int(kind);
+        for (const Laid as : kOnGridAs)
+            for (const Under under : kShowsOnGrid) {
+                SCOPED_TRACE(testing::Message() << "kind " << int(kind) << ", " << nameOf(as) << ", on " << nameOf(under));
+                Wide wide{.radius = kBelowTwoApart, .samples = 20, .under = under, .wetDetail = false, .as = as};
+                const Painted perPixel = paintedWide(kind, wide);
+                wide.onGrid = true;
+                const Painted onGrid = paintedWide(kind, wide);
+                EXPECT_EQ(perPixel.ways.gridSpacing, 0);
+                EXPECT_EQ(onGrid.ways.gridSpacing, 1);
+                EXPECT_TRUE(perPixel.changed);
+                EXPECT_TRUE(onGrid.tiles == perPixel.tiles);
             }
-            EXPECT_TRUE(onGrid == perPixel) << "kind " << int(kind) << (overField ? " over the field" : " on an empty layer");
-        }
 }
 
-// The Brush's 5th Shape: stamps whole to their outline, a skirt past it shown inside the outlines of the three stamps either side,
-// along paintedWide's curve, over paint or on an empty layer, per pixel or on the grid.
-std::map<std::pair<int, int>, std::vector<Channel>> paintedSkirted(double radius, bool overField, bool onGrid) {
+// The Brush's 5th Shape: its stamps step at an outline of their own, with a skirt inside their neighbours'.
+StampTip skirtedTip(double radius) {
     constexpr double kFullStamp = 18964.0 / 65535.0;  // RebuiltStroke.cpp's kBrushFullStamp
     constexpr int kNeighbours = 3;
     constexpr float kRampWidth = 1.6f;  // the Brush's outline ramp, px
@@ -1114,10 +1204,19 @@ std::map<std::pair<int, int>, std::vector<Channel>> paintedSkirted(double radius
     tip.rampWidth = kRampWidth;
     tip.skirtNeighbours = kNeighbours;
     tip.mostOpacity = kFullStamp;
-    TiledImage field(QSize(1800, 1100));
-    if (overField) {
+    return tip;
+}
+
+// The Brush's 5th Shape: stamps whole to their outline, a skirt past it shown inside the outlines of the three stamps either side,
+// along paintedWide's curve, per pixel or on the grid.
+Painted paintedSkirted(double radius, Under under, Laid as, bool onGrid, double y = 500.0) {
+    const StampTip tip = skirtedTip(radius);
+    TiledImage field(kWideLayer);
+    if (under == Under::Field) {
         field.fill(QRect(0, 0, 900, 1100), Qt::red);
         field.fill(QRect(900, 0, 900, 1100), Qt::blue);
+    } else {
+        field = wideLayer(under);
     }
     TipMixing mixing;
     mixing.kind = TipMixing::Kind::Brush;
@@ -1127,90 +1226,204 @@ std::map<std::pair<int, int>, std::vector<Channel>> paintedSkirted(double radius
     mixing.emptyIsOwnColour = true;
     StrokePaint paint;
     paint.color = {0.2f, 0.3f, 0.6f};
-    DabPainter painter(tip, mixing, paint, field, false);
-    InputSample s = at(500.0, 500.0, 1.0);
+    setLaid(as, mixing, paint);
+    DabPainter painter(tip, mixing, paint, field, true);
+    InputSample s = at(500.0, y, 1.0);
     painter.begin(s, {1.0, 1.0});
     for (int i = 1; i <= 40; ++i) {
-        s.pos = QPointF(500.0 + i * 22.0, 500.0 + 120.0 * std::sin(i * 0.25));
+        s.pos = QPointF(500.0 + i * 22.0, y + 120.0 * std::sin(i * 0.25));
         painter.add(s, {1.0, 1.0});
     }
     painter.end();
-    std::map<std::pair<int, int>, std::vector<Channel>> tiles;
-    for (const TileCoord coord : painter.takeChangedTiles())
-        if (const TilePtr tile = painter.tile(coord))
-            tiles[{coord.x, coord.y}] = std::vector<Channel>(tile->px.begin(), tile->px.end());
-    return tiles;
+    return paintedBy(painter, field);
 }
 
 // The most any channel of the two differs, in 8-bit levels.
-double skirtedGridAgainstPerPixel(double radius, bool overField) {
-    const auto perPixel = paintedSkirted(radius, overField, false), onGrid = paintedSkirted(radius, overField, true);
+double mostApart(const WideTiles& a, const WideTiles& b) {
     double most = 0.0;
-    for (const auto& [coord, px] : perPixel) {
-        const auto found = onGrid.find(coord);
+    for (const auto& [coord, px] : a) {
+        const auto found = b.find(coord);
         for (std::size_t c = 0; c < px.size(); ++c)
-            most = std::max(most, std::abs(double(px[c]) - double(found == onGrid.end() ? 0 : found->second[c])) * 255.0 / kChannelOne);
+            most = std::max(most, std::abs(double(px[c]) - double(found == b.end() ? 0 : found->second[c])) * 255.0 / kChannelOne);
     }
     return most;
 }
 
 // From kGridTwoFrom a skirted stamp's grid reads its skirts between the points, and works them out per pixel where an outline steps
-// them at the stroke's side: on an empty layer within a level and a half of the per-pixel model, two, four and eight px apart, as inside
-// the stroke the grid's cut is a ramp where the per-pixel model's is a step; over paint the grid's mixing keeps to the margin
-// the Brush is held to, its faint-edge flecks (about 10 levels here, 7.5 for the same tip without the skirt).
+// them at the stroke's side: in the transparent colour, which shows only what the stroke covers, within a level and a half of the per-pixel
+// model, two, four and eight px apart, as inside the stroke the grid's cut is a ramp where the per-pixel model's is a step; with
+// Preserve Opacity, where its colour mixes with the paint, the grid keeps to the margin the Brush is held to, its faint-edge flecks.
 TEST(DabPainterGrid, SkirtedStampStaysClose) {
-    constexpr double kTwoApart = 300.0, kFourApart = 600.0,
-                     kEightApart = 1600.0;  // px radii, past kGridTwoFrom, kGridFourFrom and kGridEightFrom
-    // 8-bit levels: the margin over paint; on an empty layer one level, and half a level more for the skirt's ramp, 1.41 here
-    constexpr double kEmptyLevels = 1.5, kOverPaintLevels = 14.0;
-    for (const double radius : {kTwoApart, kFourApart, kEightApart}) {
-        EXPECT_LE(skirtedGridAgainstPerPixel(radius, false), kEmptyLevels) << "radius " << radius << " on an empty layer";
-        EXPECT_LE(skirtedGridAgainstPerPixel(radius, true), kOverPaintLevels) << "radius " << radius << " over the field";
-    }
+    constexpr std::array<GridSize, 3> kSizes{{{2, 300.0, 500.0}, {4, 600.0, 500.0}, {8, 1600.0, kAboveLayer}}};
+    // 8-bit levels: the margin over paint; for what's covered one level, and half a level more for the skirt's ramp
+    constexpr double kCoverLevels = 1.5, kOverPaintLevels = 14.0;
+    for (const auto& [spacing, radius, y] : kSizes)
+        for (const auto& [as, under] : kOnGridOver) {
+            SCOPED_TRACE(testing::Message() << "radius " << radius << ", " << nameOf(as) << ", on " << nameOf(under));
+            const Painted perPixel = paintedSkirted(radius, under, as, false, y), onGrid = paintedSkirted(radius, under, as, true, y);
+            EXPECT_EQ(perPixel.ways.gridSpacing, 0);
+            EXPECT_EQ(onGrid.ways.gridSpacing, spacing);
+            EXPECT_TRUE(perPixel.changed);
+            EXPECT_LE(mostApart(perPixel.tiles, onGrid.tiles), as == Laid::Transparent ? kCoverLevels : kOverPaintLevels);
+        }
 }
 
-// The grid's read-back four and eight pixels at once, with SSE2 and AVX2 where the processor has them, gives exactly the pixels of
-// one at a time: four apart from kGridFourFrom and eight apart from kGridEightFrom, over paint and on an empty layer.
-TEST(DabPainterGrid, BatchReadMatchesSingle) {
-    constexpr double kFourApart = 520.0, kEightApart = 1520.0;  // px radii: tips past kGridFourFrom and kGridEightFrom
-    constexpr int kSamples = 6;
-    for (const auto kind : {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor, TipMixing::Kind::Marker})
-        for (const double radius : {kFourApart, kEightApart})
-            for (const bool overField : {true, false}) {
-                setGridOnePixelAtATime(true);
-                const auto oneAtATime = paintedWide(kind, radius, true, false, kSamples, true, overField);
-                setGridOnePixelAtATime(false);
-                const auto severalAtOnce = paintedWide(kind, radius, true, false, kSamples, true, overField);
-                if (overField) {
-                    ASSERT_GT(oneAtATime.size(), 20u) << int(kind);
+// A soft Shape's stamps, with no skirt to step them, the Brush's and Water Color's: the grid stays within a level of the per-pixel model.
+TEST(DabPainterGrid, SoftStampStaysClose) {
+    constexpr std::array<GridSize, 3> kSizes{{{2, 300.0, 500.0}, {4, 520.0, 500.0}, {8, 1520.0, kAboveLayer}}};
+    constexpr double kLevels = 1.0;  // 8-bit levels
+    for (const auto kind : {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor})
+        for (const auto& [spacing, radius, y] : kSizes)
+            for (const Laid as : kOnGridAs) {
+                SCOPED_TRACE(testing::Message() << "kind " << int(kind) << ", radius " << radius << ", " << nameOf(as));
+                Wide wide{.radius = radius, .samples = 12, .wetDetail = false, .as = as, .y = y};
+                const Painted perPixel = paintedWide(kind, wide);
+                wide.onGrid = true;
+                const Painted onGrid = paintedWide(kind, wide);
+                EXPECT_EQ(perPixel.ways.gridSpacing, 0);
+                EXPECT_EQ(onGrid.ways.gridSpacing, spacing);
+                EXPECT_TRUE(perPixel.changed);
+                EXPECT_LE(mostApart(perPixel.tiles, onGrid.tiles), kLevels);
+            }
+}
+
+// Up to the canvas's right and bottom edge, where the last pixels are read from points past it, the grid is as close as elsewhere: with the
+// edge on a tile's border, where those points lie in tiles the layer doesn't have, and off it; for a stroke that begins past the edge,
+// crosses the canvas and ends past its corner.
+TEST(DabPainterGrid, CanvasEdgeStaysClose) {
+    constexpr std::array<double, 3> kRadii{260.0, 520.0, 1520.0};  // px: points two, four and eight apart
+    constexpr std::array kCanvases{QSize(448, 320), QSize(515, 389)};  // whole tiles, and a size no spacing divides
+    constexpr double kLevels = 1.5;  // 8-bit levels, as SkirtedStampStaysClose allows what's covered
+    constexpr int kBand = 16;  // px: how far from the edge is compared, twice the widest cell; the stroke's own sides aren't what's asked
+    constexpr int kSamples = 12;
+    const auto painted = [](const StampTip& tip, TipMixing::Kind kind, Laid as, QSize canvas, bool onGrid) {
+        TiledImage layer(canvas);
+        layer.fill(layer.rect(), QColor(200, 120, 40));
+        TipMixing mixing;
+        mixing.kind = kind;
+        mixing.onGrid = onGrid;
+        mixing.blending = 0.5;
+        mixing.persistence = 0.5;
+        StrokePaint paint;
+        paint.color = {0.2f, 0.3f, 0.6f};
+        setLaid(as, mixing, paint);
+        DabPainter painter(tip, mixing, paint, layer, true);
+        const double w = canvas.width(), h = canvas.height(), past = tip.radius * 0.7;
+        const std::array<QPointF, 3> path{QPointF(w + past, h * 0.4), QPointF(w * 0.4, h * 0.4), QPointF(w + past, h + past)};
+        painter.begin(at(path[0].x(), path[0].y(), 0.5), {1.0, 0.5});
+        for (std::size_t leg = 1; leg < path.size(); ++leg)
+            for (int i = 1; i <= kSamples; ++i) {
+                const QPointF p = path[leg - 1] + (path[leg] - path[leg - 1]) * (double(i) / kSamples);
+                painter.add(at(p.x(), p.y(), 0.5), {1.0, 0.5});
+            }
+        painter.end();
+        return paintedBy(painter, layer);
+    };
+    for (const double radius : kRadii)
+        for (const QSize canvas : kCanvases)
+            for (const Laid as : kOnGridAs)
+                for (const auto& [tip, kind] :
+                     {std::pair{skirtedTip(radius), TipMixing::Kind::Brush}, std::pair{wideTip(radius), TipMixing::Kind::Brush},
+                      std::pair{wideTip(radius), TipMixing::Kind::WaterColor}}) {
+                    SCOPED_TRACE(testing::Message() << "radius " << radius << ", canvas " << canvas.width() << " px wide, " << nameOf(as)
+                                                    << ", kind " << int(kind) << ", Shape " << tip.edge + 1);
+                    const Painted perPixel = painted(tip, kind, as, canvas, false), onGrid = painted(tip, kind, as, canvas, true);
+                    EXPECT_EQ(perPixel.ways.gridSpacing, 0);
+                    EXPECT_GT(onGrid.ways.gridSpacing, 1);
+                    EXPECT_TRUE(onGrid.changed);
+                    for (const auto& [coord, px] : onGrid.tiles)
+                        EXPECT_TRUE(TileCoord(coord.first, coord.second).pixelRect().intersects(QRect(QPoint(), canvas)));
+                    double most = 0.0;
+                    for (const auto& [coord, alone] : perPixel.tiles) {
+                        const QRect tile = TileCoord(coord.first, coord.second).pixelRect(), shown = tile & QRect(QPoint(), canvas);
+                        const std::vector<Channel>& px = onGrid.tiles.at(coord);
+                        for (int y = shown.top(); y <= shown.bottom(); ++y)
+                            for (int x = shown.left(); x <= shown.right(); ++x)
+                                if (x >= canvas.width() - kBand || y >= canvas.height() - kBand)
+                                    for (std::size_t c = 0; c < 4; ++c) {
+                                        const std::size_t i =
+                                            static_cast<std::size_t>((y - tile.top()) * Tile::kSize + x - tile.left()) * 4 + c;
+                                        most = std::max(most, std::abs(double(px[i]) - double(alone[i])) * 255.0 / kChannelOne);
+                                    }
+                    }
+                    EXPECT_LE(most, kLevels);
                 }
-                EXPECT_TRUE(severalAtOnce == oneAtATime)
-                    << "kind " << int(kind) << ", radius " << radius << (overField ? " over the field" : " on an empty layer");
+}
+
+namespace {
+
+// The same stroke with its pixels laid one at a time and several at once: the same pixels, each side by its own way.
+template <typename Paint> void expectLanesMatchSingle(int gridSpacing, const Paint& paint) {
+    setGridOnePixelAtATime(true);
+    const Painted oneAtATime = paint();
+    setGridOnePixelAtATime(false);
+    const Painted severalAtOnce = paint();
+    EXPECT_FALSE(oneAtATime.ways.severalAtOnce);
+    EXPECT_TRUE(severalAtOnce.ways.severalAtOnce);
+    EXPECT_EQ(oneAtATime.ways.gridSpacing, gridSpacing);
+    EXPECT_EQ(severalAtOnce.ways.gridSpacing, gridSpacing);
+    EXPECT_TRUE(oneAtATime.changed);
+    EXPECT_TRUE(severalAtOnce.tiles == oneAtATime.tiles);
+}
+
+}
+
+// The grid's read-back four and eight pixels at once, with SSE2 and AVX2, gives exactly the pixels of one at a time, two, four and eight
+// apart. Only the transparent colour takes it: with Preserve Opacity the grid reads back a pixel at a time.
+TEST(DabPainterGrid, BatchReadMatchesSingle) {
+    constexpr std::array<GridSize, 3> kSizes{{{2, 300.0, 500.0}, {4, 520.0, 500.0}, {8, 1520.0, kAboveLayer}}};
+    for (const auto kind : {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor})
+        for (const auto& [spacing, radius, y] : kSizes)
+            for (const Under under : kShowsOnGrid) {
+                SCOPED_TRACE(testing::Message() << "kind " << int(kind) << ", radius " << radius << ", on " << nameOf(under));
+                const Wide wide{.radius = radius, .samples = 6, .onGrid = true, .under = under, .as = Laid::Transparent, .y = y};
+                expectLanesMatchSingle(spacing, [&] { return paintedWide(kind, wide); });
             }
 }
 
 // A skirted stamp's marked pixels, which take their exact marks four at once where all four are reached, give exactly the pixels of one
-// at a time, four and eight apart, over paint and on an empty layer.
+// at a time, four and eight apart.
 TEST(DabPainterGrid, SkirtedBatchReadMatches) {
-    constexpr double kFourApart = 600.0, kEightApart = 1600.0;  // px radii, past kGridFourFrom and kGridEightFrom
-    for (const double radius : {kFourApart, kEightApart})
-        for (const bool overField : {true, false}) {
-            setGridOnePixelAtATime(true);
-            const auto oneAtATime = paintedSkirted(radius, overField, true);
-            setGridOnePixelAtATime(false);
-            const auto severalAtOnce = paintedSkirted(radius, overField, true);
-            ASSERT_GT(oneAtATime.size(), 20u);
-            EXPECT_TRUE(severalAtOnce == oneAtATime) << "radius " << radius << (overField ? " over the field" : " on an empty layer");
+    constexpr std::array<GridSize, 2> kSizes{{{4, 600.0, 500.0}, {8, 1600.0, kAboveLayer}}};
+    for (const auto& [spacing, radius, y] : kSizes)
+        for (const auto& [as, under] : kOnGridOver) {
+            SCOPED_TRACE(testing::Message() << "radius " << radius << ", " << nameOf(as) << ", on " << nameOf(under));
+            expectLanesMatchSingle(spacing, [&, as = as, under = under] { return paintedSkirted(radius, under, as, true, y); });
         }
 }
 
+// Off the grid, in a colour of their own, the Brush and Water Color laid in groups and the Marker laid by events lay eight pixels at once
+// too, exactly as one at a time.
+TEST(DabPainterLanes, OffGridMatchesSingle) {
+    constexpr int kOffGrid = 0;
+    for (const Under under : {Under::Field, Under::Empty}) {
+        for (const auto kind : {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor, TipMixing::Kind::Marker})
+            for (const double radius : {520.0, 1520.0}) {
+                SCOPED_TRACE(testing::Message() << "kind " << int(kind) << ", radius " << radius << ", on " << nameOf(under));
+                const Wide wide{.radius = radius, .samples = 6, .onGrid = true, .under = under};
+                expectLanesMatchSingle(kOffGrid, [&] { return paintedWide(kind, wide); });
+            }
+        for (const double radius : {600.0, 1600.0}) {
+            SCOPED_TRACE(testing::Message() << "skirted, radius " << radius << ", on " << nameOf(under));
+            expectLanesMatchSingle(kOffGrid, [&] { return paintedSkirted(radius, under, Laid::OwnColour, true); });
+        }
+    }
+}
+
 // Under memory pressure the record of tiles a stroke has left is compressed and unpacked when it comes back over them: no pixel moves.
+// Off the grid the transparent colour keeps the same record a dab at a time as a brush shape or a bristle map; laid in groups or by events
+// a stroke keeps none to pack. Tips small enough that the stroke goes further from a tile than its blur reads.
 TEST(DabPainterThreads, PackingMovesNoPixel) {
+    constexpr double kRadius = 20.0;  // px
     for (const auto kind : {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor, TipMixing::Kind::Marker, TipMixing::Kind::Blur}) {
-        const auto packed = paintedWide(kind, 60.0, true, true, 76);
-        const auto kept = paintedWide(kind, 60.0, true, false, 76);
-        ASSERT_GT(kept.size(), 20u) << int(kind);
-        EXPECT_TRUE(packed == kept) << "kind " << int(kind);
+        Wide wide{.radius = kRadius, .samples = 76, .as = kind == TipMixing::Kind::Blur ? Laid::OwnColour : Laid::Transparent};
+        const Painted kept = paintedWide(kind, wide);
+        wide.memoryPressed = true;
+        const Painted packed = paintedWide(kind, wide);
+        EXPECT_EQ(kept.ways.packedTiles, 0) << int(kind);
+        EXPECT_GT(packed.ways.packedTiles, 0) << int(kind);
+        EXPECT_TRUE(kept.changed) << int(kind);
+        EXPECT_TRUE(packed.tiles == kept.tiles) << "kind " << int(kind);
     }
 }
 
@@ -1267,14 +1480,16 @@ TEST(DabPainterGroups, EdgeFollowsSharpness) {
     EXPECT_GT(fourth0.second, fourth100.second);
 }
 
-// A tile whose record is packed away still gives its outline, for the paper to break the stroke's edge: the same numbers. On
-// Smudge, which keeps its record a dab at a time; the Brush and Water Color laid in groups keep none.
+// A tile whose record is packed away still gives its outline, for the paper to break the stroke's edge: the same numbers. On the Brush
+// in the transparent colour off its grid, which keeps the record a brush shape's or a bristle map's does; laid in groups it keeps none.
 TEST(DabPainterThreads, APackedTileStillGivesItsOutline) {
-    std::map<std::pair<int, int>, std::vector<float>> packed, kept;
-    paintedWide(TipMixing::Kind::Smudge, 60.0, true, true, 76, false, true, true, &packed);
-    paintedWide(TipMixing::Kind::Smudge, 60.0, true, false, 76, false, true, true, &kept);
-    ASSERT_GT(kept.size(), 20u);
-    EXPECT_TRUE(packed == kept);
+    Wide wide{.radius = 20.0, .samples = 40, .as = Laid::Transparent};
+    const Painted kept = paintedWide(TipMixing::Kind::Brush, wide);
+    wide.memoryPressed = true;
+    const Painted packed = paintedWide(TipMixing::Kind::Brush, wide);
+    ASSERT_GT(kept.outlines.size(), 20u);
+    EXPECT_GT(packed.ways.packedTiles, 0);
+    EXPECT_TRUE(packed.outlines == kept.outlines);
 }
 
 // The Marker lays a whole mark without working it out inside solidReach, so there limitedMark must give exactly paint 1 and

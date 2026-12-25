@@ -30,6 +30,8 @@ Painting stops at the canvas's edge, though a layer keeps what was moved past it
   (`DabTipMixing.inc`).
 - **The Water Color and Marker melt sees the edge go on.** Past the edge, the melt reads the edge's pixels again
   (`readRow`, `cellAverage`, `DabTipBlur.inc`).
+- **The Brush's grid keeps points one past the right and bottom edge.** The last pixels are read between them and the last point on
+  the canvas ([dab-tip.md](dab-tip.md#the-brushs-grid-and-edges)). They're kept for the stroke alone: no pixel or tile is made there.
 - **The Clone Stamp copies only from the canvas** (`StrokeMerge.cpp`).
 
 ## Pages

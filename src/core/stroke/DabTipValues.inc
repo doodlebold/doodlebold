@@ -437,6 +437,7 @@ const std::array<Premultiplied, Tile::kSize * Tile::kSize> kNothing{};  // an em
 std::atomic<bool> s_onePixelAtATime{false};  // see setGridOnePixelAtATime
 std::atomic<bool> s_hairsOnePixelAtATime{false};  // see setHairsOnePixelAtATime
 std::atomic<bool> s_markerShortcuts{true};  // see DabPainter::setMarkerShortcutsForTesting
+std::atomic<std::int64_t> s_dabsOnWorkers{0};  // see DabPainter::dabsOnWorkersForTesting
 
 // All ones, shared by every tile where a column has reached it and can't change.
 const std::array<float, Tile::kSize * Tile::kSize>& allZeros() {
