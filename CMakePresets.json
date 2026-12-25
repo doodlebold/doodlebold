@@ -254,7 +254,7 @@
     },
     {
       "name": "test-before-commit",
-      "displayName": "Before a commit: unit and UI tests, tool scripts, 112 brush-pixel cases (about a minute)",
+      "displayName": "Before a commit: unit and UI tests, tool scripts, the subset of the brush pixels",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -268,7 +268,7 @@
     },
     {
       "name": "test-before-merge",
-      "displayName": "Before a merge: every test and all 546 brush-pixel cases",
+      "displayName": "Before a merge: every test and every brush-pixel case",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -282,7 +282,7 @@
     },
     {
       "name": "test-thread-counts",
-      "displayName": "All 546 brush-pixel cases again on 2 and on 4 threads (after a change to threading)",
+      "displayName": "Every brush-pixel case again on 2 and on 4 threads (after a change to threading)",
       "inherits": "gate",
       "configurePreset": "linux-develop",
       "filter": {
@@ -415,7 +415,7 @@
     },
     {
       "name": "windows-msvc-brush-pixels",
-      "displayName": "Windows: all 546 brush-pixel cases against Windows' own checksum file",
+      "displayName": "Windows: every brush-pixel case against Windows' own checksum file",
       "inherits": "gate",
       "configurePreset": "windows-msvc",
       "filter": {
@@ -478,7 +478,7 @@
     },
     {
       "name": "test-before-merge",
-      "displayName": "Build, then every test and all 546 brush-pixel cases",
+      "displayName": "Build, then every test and every brush-pixel case",
       "steps": [
         {
           "type": "configure",
