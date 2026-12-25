@@ -1,3 +1,4 @@
+#include "ThreadCheck.h"
 #include "core/selection/SelectionOps.h"
 #include "core/util/CpuCores.h"
 
@@ -448,6 +449,8 @@ std::uint64_t checksumOf(bool grow) {
 // change must give the same masks, tile for tile.
 TEST(SelectionOps, GrowShrinkMatchChecksums) {
     for (const int cores : {1, 0}) {
+        if (thread_check::kRunning && cores == 1)
+            continue;  // one thread alone meets no other
         cpu_cores::setLimit(cores);
         EXPECT_EQ(checksumOf(true), 0xa5b6b2934013cc61ull) << "cores " << cores;
         EXPECT_EQ(checksumOf(false), 0x25330f27fb7858cfull) << "cores " << cores;

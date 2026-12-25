@@ -1,3 +1,4 @@
+#include "ThreadCheck.h"
 #include "TileKinds.h"
 
 #include "core/io/ModelledTileCodec.h"
@@ -22,7 +23,7 @@ using namespace doodlebold::testing::tile_kinds;
 namespace {
 
 constexpr int kDefaultTilesEachKind = 40;
-constexpr int kDefaultDamagedBlobs = 20000;
+constexpr int kDefaultDamagedBlobs = thread_check::rounds(20000, 10000);
 // The packed form's fields (ModelledTileCodec.cpp): the form byte, the flags byte, a byte for each channel, then constants and
 // palettes, then the coder's length (u32) and bytes, then the raw bits.
 constexpr int kFormByte = 0;

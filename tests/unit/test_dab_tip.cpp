@@ -1,3 +1,4 @@
+#include "ThreadCheck.h"
 #include "core/brush/BrushSettings.h"
 #include "core/document/Document.h"
 #include "core/paint/StrokeController.h"
@@ -1182,7 +1183,7 @@ TEST(DabPainterGrid, MatchesPerPixelModel) {
         for (const Laid as : kOnGridAs)
             for (const Under under : kShowsOnGrid) {
                 SCOPED_TRACE(testing::Message() << "kind " << int(kind) << ", " << nameOf(as) << ", on " << nameOf(under));
-                Wide wide{.radius = kBelowTwoApart, .samples = 20, .under = under, .wetDetail = false, .as = as};
+                Wide wide{.radius = kBelowTwoApart, .samples = thread_check::rounds(20, 8), .under = under, .wetDetail = false, .as = as};
                 const Painted perPixel = paintedWide(kind, wide);
                 wide.onGrid = true;
                 const Painted onGrid = paintedWide(kind, wide);
@@ -1230,7 +1231,7 @@ Painted paintedSkirted(double radius, Under under, Laid as, bool onGrid, double 
     DabPainter painter(tip, mixing, paint, field, true);
     InputSample s = at(500.0, y, 1.0);
     painter.begin(s, {1.0, 1.0});
-    for (int i = 1; i <= 40; ++i) {
+    for (int i = 1; i <= thread_check::rounds(40, 16); ++i) {
         s.pos = QPointF(500.0 + i * 22.0, y + 120.0 * std::sin(i * 0.25));
         painter.add(s, {1.0, 1.0});
     }
@@ -1276,7 +1277,7 @@ TEST(DabPainterGrid, SoftStampStaysClose) {
         for (const auto& [spacing, radius, y] : kSizes)
             for (const Laid as : kOnGridAs) {
                 SCOPED_TRACE(testing::Message() << "kind " << int(kind) << ", radius " << radius << ", " << nameOf(as));
-                Wide wide{.radius = radius, .samples = 12, .wetDetail = false, .as = as, .y = y};
+                Wide wide{.radius = radius, .samples = thread_check::rounds(12, 4), .wetDetail = false, .as = as, .y = y};
                 const Painted perPixel = paintedWide(kind, wide);
                 wide.onGrid = true;
                 const Painted onGrid = paintedWide(kind, wide);
@@ -1319,12 +1320,16 @@ TEST(DabPainterGrid, CanvasEdgeStaysClose) {
         painter.end();
         return paintedBy(painter, layer);
     };
+    constexpr int kEveryValue = 7;  // of the 36 cases, one in this many still has each radius, canvas, colour, tip and kind
+    int number = 0;
     for (const double radius : kRadii)
         for (const QSize canvas : kCanvases)
             for (const Laid as : kOnGridAs)
                 for (const auto& [tip, kind] :
                      {std::pair{skirtedTip(radius), TipMixing::Kind::Brush}, std::pair{wideTip(radius), TipMixing::Kind::Brush},
                       std::pair{wideTip(radius), TipMixing::Kind::WaterColor}}) {
+                    if (thread_check::leftOut(number++, kEveryValue))
+                        continue;
                     SCOPED_TRACE(testing::Message() << "radius " << radius << ", canvas " << canvas.width() << " px wide, " << nameOf(as)
                                                     << ", kind " << int(kind) << ", Shape " << tip.edge + 1);
                     const Painted perPixel = painted(tip, kind, as, canvas, false), onGrid = painted(tip, kind, as, canvas, true);
@@ -1396,14 +1401,20 @@ TEST(DabPainterGrid, SkirtedBatchReadMatches) {
 // too, exactly as one at a time.
 TEST(DabPainterLanes, OffGridMatchesSingle) {
     constexpr int kOffGrid = 0;
+    constexpr int kEveryValue = 3;  // of the 16 cases, one in this many still has each kind, radius and paint under it
+    int number = 0;
     for (const Under under : {Under::Field, Under::Empty}) {
         for (const auto kind : {TipMixing::Kind::Brush, TipMixing::Kind::WaterColor, TipMixing::Kind::Marker})
             for (const double radius : {520.0, 1520.0}) {
+                if (thread_check::leftOut(number++, kEveryValue))
+                    continue;
                 SCOPED_TRACE(testing::Message() << "kind " << int(kind) << ", radius " << radius << ", on " << nameOf(under));
                 const Wide wide{.radius = radius, .samples = 6, .onGrid = true, .under = under};
                 expectLanesMatchSingle(kOffGrid, [&] { return paintedWide(kind, wide); });
             }
         for (const double radius : {600.0, 1600.0}) {
+            if (thread_check::leftOut(number++, kEveryValue))
+                continue;
             SCOPED_TRACE(testing::Message() << "skirted, radius " << radius << ", on " << nameOf(under));
             expectLanesMatchSingle(kOffGrid, [&] { return paintedSkirted(radius, under, Laid::OwnColour, true); });
         }

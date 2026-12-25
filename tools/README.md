@@ -92,6 +92,9 @@ A change that alters what a test reads from outside its program adds it to `SOUR
 A test that takes over 5 seconds needs a reason in `slow_tests_allowlist.txt`. After an everyday run, `tools/slow_tests.py` names those
 without one, and `tools/check.py` does so after its own runs. It's a note, not a failure: a busy machine can slow any test.
 
+The thread sanitizer runs the painting 10 to 20 times slower, so there, and only there, the longest tests that repeat themselves do fewer
+rounds or a spread of their settings (`tests/unit/ThreadCheck.h`). Tests about threads themselves keep every round.
+
 ## Brush pixels
 
 The brush pixels are Doodlebold's golden results for its brushes: a saved record of the correct output, used to notice when it

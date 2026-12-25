@@ -1,3 +1,4 @@
+#include "ThreadCheck.h"
 #include "CompositeTestSupport.h"
 
 #include "core/document/LayerOps.h"
@@ -1445,7 +1446,7 @@ void doSomething(Document& doc, QRandomGenerator& random) {
 }
 
 TEST(Composites, AnyOrderLeavesTheCanvasWhole) {
-    constexpr int kCanvases = 30, kCommands = 120, kSavedEvery = 10;
+    constexpr int kCanvases = thread_check::rounds(30, 3), kCommands = 120, kSavedEvery = 10;  // with a frame store and without
     for (int seed = 0; seed < kCanvases; ++seed) {
         QRandomGenerator random{quint32(seed)};
         const Store frames(seed % 2 == 1);

@@ -105,6 +105,7 @@ add_executable(doodlebold_unit_tests
   unit/test_cell_thumbnail.cpp
   unit/test_composite_playback.cpp
   unit/test_composite_files.cpp
+  unit/ThreadCheck.h
   unit/IoTestSupport.h
   unit/FfmpegTestSupport.h
   unit/GifTestSupport.h

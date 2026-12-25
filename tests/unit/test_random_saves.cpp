@@ -1,4 +1,5 @@
 #include "CompositeTestSupport.h"
+#include "ThreadCheck.h"
 
 #include <QBuffer>
 #include <QStringList>
@@ -281,7 +282,7 @@ void expectOpensAgain(const DocumentContent& content) {
 TEST(RandomSaves, AnyCommandsLeaveASavable) {
     // Canvases enough that each of the four faults found this way (a lower layer in use, a cleared text layer, Keep Only This Frame past
     // the end, folders pasted from another size), put back alone, fails 3 to 11 of them; few enough to take about 2 seconds.
-    constexpr unsigned kCanvases = 60;
+    constexpr unsigned kCanvases = thread_check::rounds(60, 44);
     constexpr int kCommands = 40, kSavedEvery = 4;
     for (unsigned seed = 1; seed <= kCanvases; ++seed) {
         const Store frames(seed % 2 == 1);  // with a frame store, as the program has, and without
@@ -303,7 +304,7 @@ TEST(RandomSaves, AnyCommandsLeaveASavable) {
 }
 
 TEST(RandomSaves, AnyStylesLeaveASavable) {
-    constexpr unsigned kCanvases = 60;
+    constexpr unsigned kCanvases = thread_check::rounds(60, 28);  // 28 save 427 styled layers, where 100 are wanted below
     constexpr int kCommands = 40, kSavedEvery = 4;
     int styled = 0;
     for (unsigned seed = 1; seed <= kCanvases; ++seed) {
