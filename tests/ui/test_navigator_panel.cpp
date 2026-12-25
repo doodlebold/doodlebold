@@ -1,6 +1,5 @@
 #include "core/document/Document.h"
 #include "core/input/TabletStats.h"
-#include "core/util/CanvasIdle.h"
 #include "core/view/ViewNavigator.h"
 #include "ui/CanvasView.h"
 #include "ui/Theme.h"
@@ -76,9 +75,9 @@ void paintRect(Document& doc, LayerId id, const QRect& r, const QColor& c) {
     doc.notifyPixelsChanged(id, r);
 }
 
-// How long a wait for the preview gives it, ms: a second, as before previews waited for the canvas to be idle, and that wait on top.
-// A 6000 px catch-up under the thread sanitizer ran past a second with the wait in it.
-constexpr qint64 kPreviewWithinMs = 1000 + canvas_idle::kQuietTime.count();
+// How long a wait for the preview goes on before the test fails, ms. A test that passes never waits it out, so it's long: a second and
+// the canvas's quiet time were too short for a 6000 px catch-up in a coverage build.
+constexpr qint64 kPreviewWithinMs = 10000;
 
 template <typename F> bool waitUntil(F&& done) {
     QElapsedTimer t;
@@ -464,9 +463,7 @@ TEST(NavigatorPanel, BigChangeCatchesUp) {
     paintRect(r.doc, layer, r.doc.rect(), Qt::blue);
     r.doc.setPainting(false);
     EXPECT_EQ(r.panel.previewPartialUpdates(), partials);
-    ASSERT_TRUE(waitUntil([&] { return r.panel.previewPartialUpdates() > partials; }));
-    QThread::msleep(200);
-    r.settle();
+    ASSERT_TRUE(waitUntil([&] { return !r.panel.previewIsWaiting(); }));
     EXPECT_EQ(r.panel.previewPartialUpdates(), partials + 1);
     EXPECT_EQ(r.panel.previewRebuilds(), 1);
     const QImage shown = r.panel.previewImage();
