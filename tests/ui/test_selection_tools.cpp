@@ -1,3 +1,4 @@
+#include "CanvasFrames.h"
 #include "core/document/Document.h"
 #include "core/document/TransformSession.h"
 #include "core/input/TabletStats.h"
@@ -2012,7 +2013,8 @@ TEST_F(CanvasToolsTest, HandleDragUsesGpuPreview) {
 // the drag ends (the box drawn over both alike), Bicubic in every quality. Measured on Mesa: within 12 levels but at 6 pixels, up
 // to 54 at the blue square's hard edge where the drag shrinks the picture, as for a shrunk quad: a mipmap level stands in for part
 // of the kernel's widening.
-TEST_F(CanvasToolsTest, WarpDragDrawsOnTheGpu) {
+TEST_F(CanvasToolsTest, WarpDragDrawsOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
     constexpr int kNearLevels = 12;  // of 255, what nearly every pixel keeps within
     constexpr int kMostPastNear = 20;  // pixels past it, at hard edges where the picture shrinks
     constexpr int kMostLevels = 64;  // and the most there, with room over Mesa's for another renderer's rounding
@@ -2026,8 +2028,7 @@ TEST_F(CanvasToolsTest, WarpDragDrawsOnTheGpu) {
     shown.start();
     while (!r.canvas.isValid() && shown.elapsed() < 5000)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-    if (!r.canvas.isValid() || r.canvas.grabFramebuffer().isNull())
-        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(r.canvas.isValid());
     ASSERT_TRUE(r.canvas.beginTransform(TransformMode::Warp));
     TransformSession* s = r.canvas.transformSession();
     ASSERT_TRUE(s && s->warping() && s->gpuPreview());

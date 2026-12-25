@@ -250,7 +250,7 @@ TEST(ShiftLine, TapsGoFromCornerToCorner) {
 
 // Taps while a stroke is still painting wait their turn, each from where the one before ends. Only a canvas with OpenGL paints on
 // another thread: offscreen each tap finds the last one done.
-TEST(ShiftLine, QuickTapsKeepTheirOrder) {
+TEST(ShiftLine, QuickTapsKeepTheirOrderOnGl) {
     constexpr int kBig = 1500;  // 150 px
     Rig waited(ToolType::Marker, kBig), rushed(ToolType::Marker, kBig);
     const std::array<QColor, 3> colours{Qt::blue, Qt::green, Qt::black};

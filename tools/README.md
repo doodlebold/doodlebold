@@ -12,6 +12,7 @@ workflows in `.github/workflows/` and every operating system run the same comman
 | Check a change to threading code | `ctest --preset test-thread-counts` | 5 minutes |
 | Only build | `cmake --preset linux-develop` once, then `cmake --build --preset linux-develop` | Seconds to 2 minutes |
 | Run some tests by name | `ctest --test-dir build -R 'BrushEngine'` | |
+| Check what the canvas draws with OpenGL (the UI tests whose names end in `OnGl`, which skip or check less offscreen) | `cmake --build --preset linux-ui-gl` after `cmake --preset linux-ui-gl`, then `xvfb-run -a -s "-screen 0 1920x1080x24" ctest --preset linux-ui-gl` | 1 minute after a build |
 | Look for memory errors (the plugin helper and the plugins are left out: the helper's own limits leave the sanitizer no room) | `cmake --workflow --preset linux-address-sanitizer` | 16 minutes |
 | Look for undefined behaviour alone (overflows, bad shifts, casts and the like), in 5 GB of memory; the first one found stops its test | `cmake --workflow --preset linux-undefined-sanitizer` | 3 minutes after a build, 13 with it |
 | Look for data races (by hand only; builds only the unit tests, and runs the `threads` label) | `cmake --workflow --preset linux-thread-sanitizer` | |
