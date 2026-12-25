@@ -1,3 +1,4 @@
+#include "CanvasFrames.h"
 #include "../unit/FfmpegTestSupport.h"
 #include "ScreenshotSupport.h"
 
@@ -1129,10 +1130,9 @@ TEST_F(TimelapseUiTest, EmptyExportSaysSo) {
 // A pen stroke on the canvas records itself being drawn at any zoom: at 41 %, a common working zoom, the view shows the stroke as
 // reduced blocks and its layer waits for the pen to lift, and the frames are those blocks enlarged. About 0.8 s of drawing,
 // events every 8 ms with the event loop running between, as under a hand. Offscreen the canvas never paints, so no frames come
-// at all: this runs under a display (QT_QPA_PLATFORM=xcb, LIBGL_ALWAYS_SOFTWARE=1, xvfb-run).
-TEST_F(TimelapseUiTest, PenStrokeRecordsAtAnyZoom) {
-    if (QGuiApplication::platformName() == QLatin1String("offscreen"))
-        GTEST_SKIP() << "the canvas paints only on a display";
+// at all.
+TEST_F(TimelapseUiTest, PenStrokeRecordsAtAnyZoomOnGl) {
+    DOODLEBOLD_NEEDS_SHOWN_FRAMES();
     for (const double zoom : {0.41, 1.0}) {
         Document* doc = newCanvas();
         CanvasView* canvas = window->tabs()->currentCanvas();

@@ -1,3 +1,4 @@
+#include "CanvasFrames.h"
 #include "ScreenshotSupport.h"
 #include "core/document/Document.h"
 #include "core/input/TabletStats.h"
@@ -14,8 +15,6 @@
 #include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QMouseEvent>
-#include <QOpenGLContext>
-#include <QOpenGLFunctions>
 #include <QPainter>
 #include <QPushButton>
 #include <QPointingDevice>
@@ -663,9 +662,8 @@ TEST(QuickShapesRest, UnchangedIsNotRepainted) {
 
 // The brush takes many frames to paint a big shape. Each of them, from the snap until the shape is kept, shows the whole line: never the
 // canvas without it, nor a part of it.
-TEST(QuickShapesRest, EveryFrameHasTheWholeLine) {
-    if (QOpenGLContext gl; !gl.create())
-        GTEST_SKIP() << "no OpenGL on this platform";
+TEST(QuickShapesRest, EveryFrameHasTheWholeLineOnGl) {
+    DOODLEBOLD_NEEDS_SHOWN_FRAMES();
     Rig r(kView);
     r.canvas.show();
     QElapsedTimer shown;
@@ -687,19 +685,14 @@ TEST(QuickShapesRest, EveryFrameHasTheWholeLine) {
     // Frames count from here: one drawn within the snap can show the pen's stroke still growing, as a stroke does while its brush
     // catches up.
     std::vector<int> inked;  // px at least half covered by the line's black, in each frame
-    QObject::connect(&r.canvas, &QOpenGLWidget::frameSwapped, &r.canvas, [&] {
-        r.canvas.makeCurrent();
-        QImage frame(r.canvas.size() * r.canvas.devicePixelRatio(), QImage::Format_RGBA8888);
-        QOpenGLFunctions* gl = r.canvas.context()->functions();
-        gl->glBindFramebuffer(GL_FRAMEBUFFER, r.canvas.defaultFramebufferObject());
-        gl->glReadPixels(0, 0, frame.width(), frame.height(), GL_RGBA, GL_UNSIGNED_BYTE, frame.bits());
-        r.canvas.doneCurrent();
+    test::ShownFrames frames(r.canvas);
+    frames.onFrame = [&](const QImage& frame) {
         int count = 0;
         for (int y = 0; y < frame.height(); ++y)
             for (int x = 0; x < frame.width(); ++x)
                 count += qGreen(frame.pixel(x, y)) < 128;
         inked.push_back(count);
-    });
+    };
     const auto expectWhole = [&](const char* when) {
         wait(50);
         ASSERT_FALSE(inked.empty()) << when;

@@ -1,5 +1,6 @@
 // Composites in the interface: the blocks in the timeline, their menus and dialog, the Composites popup, drawing on a block, and
 // exports while a composite is open.
+#include "CanvasFrames.h"
 #include "ScreenshotSupport.h"
 
 #include "core/animation/Composites.h"
@@ -1942,14 +1943,15 @@ TEST_F(CompositesUiTest, PressesOnThePillDontPaint) {
 }
 
 // A stroke draws nothing of the pill again, and the pill nothing of the canvas: not as its numbers change, nor under the pointer.
-TEST_F(CompositesUiTest, ThePillPaintsOnlyItself) {
+// Without OpenGL Qt draws the canvas again with whatever lies over it.
+TEST_F(CompositesUiTest, ThePillPaintsOnlyItselfOnGl) {
+    DOODLEBOLD_NEEDS_SHOWN_FRAMES();
     const int id = composite(3, QStringLiteral("Walk"));
     ASSERT_TRUE(doc->openComposite(id));
     settle();
     waitFor([] { return false; }, Theme::kMotionSlow);  // whatever opening still moves
     CanvasView* canvas = window->tabs()->currentCanvas();
-    if (!canvas->isValid() || canvas->grabFramebuffer().isNull())
-        GTEST_SKIP() << "no OpenGL on this platform: there Qt draws the canvas again with whatever lies over it";
+    ASSERT_TRUE(canvas->isValid());
     PaintCounter onPill(pill()), onButton(pill()->button()), onWindow(pill()->parentWidget()), stroked(canvas);
     const QPoint beside(canvas->geometry().center().x(), pill()->geometry().bottom() + test::px(40));
     stroke(pill()->parentWidget(), beside, true);

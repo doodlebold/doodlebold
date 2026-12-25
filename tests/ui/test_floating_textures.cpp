@@ -1,3 +1,4 @@
+#include "CanvasFrames.h"
 #include "core/document/FloatingPreview.h"
 #include "core/view/MipmapChain.h"
 #include "platform/Platform.h"
@@ -99,10 +100,10 @@ void expectSameLevels(const std::vector<QImage>& got, const std::vector<QImage>&
 
 // The preview's three textures, with all their levels' room given up front where the context can, hold the same levels as the
 // pictures uploaded the way they were before.
-TEST(FloatingTextures, StorageKeepsTheLevels) {
+TEST(FloatingTextures, StorageKeepsTheLevelsOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
     Gl gl;
-    if (!gl.ok)
-        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(gl.ok);
     FloatingLayerRenderer renderer;
     ASSERT_TRUE(renderer.initialize()) << renderer.log().toStdString();
     if (!renderer.usesTexStorage())
@@ -123,10 +124,10 @@ TEST(FloatingTextures, StorageKeepsTheLevels) {
 // The lifted pixels' texture is the box's size with only their own rectangle uploaded into it. Its levels are those of the whole
 // box's picture uploaded as before, with or without glTexStorage2D; and the clear round the rectangle, made inside the canvas's
 // painting, leaves the framebuffer, scissor test, colour mask and clear colour as it found them.
-TEST(FloatingTextures, CutSourceKeepsTheLevels) {
+TEST(FloatingTextures, CutSourceKeepsTheLevelsOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
     Gl gl;
-    if (!gl.ok)
-        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(gl.ok);
     QOpenGLFunctions& f = gl.f();
     const QSize canvas(301, 203);
     FloatingPreview preview;
@@ -255,7 +256,8 @@ Difference difference(const QImage& gpu, const QImage& cpu, int zoom) {
 //   chosen by the larger shrink, so the other axis is read from a level blurred along it too;
 // - Nearest's edge is all or nothing in the result but anti-aliased over a screen pixel in the preview (up to 160, 0.4 on
 //   average), as before the qualities were made real.
-TEST(FloatingTextures, PreviewIsCloseToTheResult) {
+TEST(FloatingTextures, PreviewIsCloseToTheResultOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
     // The most a channel may differ, enlarged or turned: with a kernel, and with GL's bilinear filtering, each with room over what
     // Mesa gave for another renderer's rounding.
     constexpr int kKernelLevels = 3;
@@ -266,8 +268,7 @@ TEST(FloatingTextures, PreviewIsCloseToTheResult) {
     constexpr double kSquashedMeanLevels = 0.4;
     constexpr double kNearestMeanLevels = 0.5;  // Nearest, on average
     Gl gl;
-    if (!gl.ok)
-        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(gl.ok);
     const QSize canvas(320, 260);
     FloatingPreview preview;
     preview.below = QImage(canvas, QImage::Format_RGBA8888_Premultiplied);
@@ -326,10 +327,10 @@ TEST(FloatingTextures, PreviewIsCloseToTheResult) {
 }
 
 // A dart (a corner pulled in past the diagonal) is drawn without Perspective, as resample carries it: the same at 100 as at 0.
-TEST(FloatingTextures, DartPreviewTakesNoPerspective) {
+TEST(FloatingTextures, DartPreviewTakesNoPerspectiveOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
     Gl gl;
-    if (!gl.ok)
-        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(gl.ok);
     const QSize canvas(320, 260);
     FloatingPreview preview;
     preview.below = QImage(canvas, QImage::Format_RGBA8888_Premultiplied);
@@ -350,10 +351,10 @@ TEST(FloatingTextures, DartPreviewTakesNoPerspective) {
 // The GPU preview keeps within the box's outline, beyond the soft edge the quality allows (transform::outlineBand) and a screen
 // pixel over which the clip is anti-aliased: at Perspective 0 to 100, for a convex box, one with a corner a pixel from the diagonal,
 // a dart, and one pulled well in, as in a recording where the picture had spilled past the outline.
-TEST(FloatingTextures, PreviewStaysInTheOutline) {
+TEST(FloatingTextures, PreviewStaysInTheOutlineOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
     Gl gl;
-    if (!gl.ok)
-        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(gl.ok);
     const QSize canvas(240, 240);
     FloatingPreview preview;
     preview.below = QImage(canvas, QImage::Format_RGBA8888_Premultiplied);
@@ -406,7 +407,8 @@ TEST(FloatingTextures, PreviewStaysInTheOutline) {
 //   next mipmap level at any shrink, the CPU's kernel only widens, as for a shrunk quad. Enlarged everywhere, within 1;
 // - Nearest's edge is anti-aliased over a screen pixel in the preview and all or nothing in the result (0.18 on average), as for
 //   a quad.
-TEST(FloatingTextures, WarpPreviewIsCloseToTheResult) {
+TEST(FloatingTextures, WarpPreviewIsCloseToTheResultOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
     // The most a channel may differ, and on average, each with room over what Mesa gave for another renderer's rounding.
     constexpr int kWarpKernelLevels = 8;
     constexpr int kWarpLinearLevels = 64;
@@ -414,8 +416,7 @@ TEST(FloatingTextures, WarpPreviewIsCloseToTheResult) {
     constexpr double kWarpLinearMeanLevels = 0.2;
     constexpr double kWarpNearestMeanLevels = 0.25;
     Gl gl;
-    if (!gl.ok)
-        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(gl.ok);
     const QSize canvas(320, 260);
     FloatingPreview preview;
     preview.below = QImage(canvas, QImage::Format_RGBA8888_Premultiplied);
@@ -473,10 +474,10 @@ TEST(FloatingTextures, WarpPreviewIsCloseToTheResult) {
 }
 
 // A warp folded over draws without trouble on the GPU.
-TEST(FloatingTextures, FoldedWarpDraws) {
+TEST(FloatingTextures, FoldedWarpDrawsOnGl) {
+    DOODLEBOLD_NEEDS_OPENGL();
     Gl gl;
-    if (!gl.ok)
-        GTEST_SKIP() << "no OpenGL on this platform";
+    ASSERT_TRUE(gl.ok);
     const QSize canvas(320, 260);
     FloatingPreview preview;
     preview.below = QImage(canvas, QImage::Format_RGBA8888_Premultiplied);

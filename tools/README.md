@@ -12,7 +12,9 @@ workflows in `.github/workflows/` and every operating system run the same comman
 | Check a change to threading code | `ctest --preset test-thread-counts` | 5 minutes |
 | Only build | `cmake --preset linux-develop` once, then `cmake --build --preset linux-develop` | Seconds to 2 minutes |
 | Run some tests by name | `ctest --test-dir build -R 'BrushEngine'` | |
+| Check what the canvas draws with OpenGL (the UI tests whose names end in `OnGl`, which skip or check less offscreen) | `cmake --build --preset linux-ui-gl` after `cmake --preset linux-ui-gl`, then `xvfb-run -a -s "-screen 0 1920x1080x24" ctest --preset linux-ui-gl` | 1 minute after a build |
 | Look for memory errors (the plugin helper and the plugins are left out: the helper's own limits leave the sanitizer no room) | `cmake --workflow --preset linux-address-sanitizer` | 16 minutes |
+| Look for undefined behaviour alone (overflows, bad shifts, casts and the like), in 5 GB of memory; the first one found stops its test | `cmake --workflow --preset linux-undefined-sanitizer` | 3 minutes after a build, 13 with it |
 | Look for data races (by hand only; builds only the unit tests, and runs the `threads` label) | `cmake --workflow --preset linux-thread-sanitizer` | |
 | Build an RPM and install it | `cmake --workflow --preset fedora-rpm`, then `sudo dnf install build-linux-release/*.rpm` | |
 | Build the Windows zip on Windows | `cmake --workflow --preset windows-zip` (a Developer prompt, `VCPKG_ROOT` set) | |
@@ -47,9 +49,9 @@ The test presets pick tests by their CTest label.
 
 | Label | What | In |
 |---|---|---|
-| `unit` | About 1,300 unit tests, the plugin loader's included | before commit, before merge |
+| `unit` | About 1,300 unit tests, the plugin loader's included | before commit, before merge, the address and undefined-behaviour sanitizers |
 | `threads` | The unit suites that reach more than one thread: all but the few `tests/CMakeLists.txt` names, so a new suite is in | the thread sanitizer |
-| `ui` | The UI tests, in 8 shards | before commit, before merge |
+| `ui` | The UI tests, in 8 shards | before commit, before merge, the address and undefined-behaviour sanitizers |
 | `tool-scripts` | The Python tools' tests (`tools/tests/`), the UI theme-token lint and the painting-maths lint | before commit, before merge |
 | `brush-pixels-subset` | 112 of the brush-pixel cases | before commit |
 | `brush-pixels-all` | All 550 brush-pixel cases, in 16 parts | before merge |
