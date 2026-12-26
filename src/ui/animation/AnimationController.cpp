@@ -17,13 +17,11 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMessageBox>
-#include <QProgressDialog>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include <algorithm>
-#include <chrono>
 #include <optional>
 
 namespace doodlebold {
@@ -769,34 +767,10 @@ bool AnimationController::addVideoFile(Document* doc, const QString& file, Video
 bool AnimationController::readVideoPictures(const VideoFrames& pictures, const FfmpegTools& tools, const QString& file) {
     if (pictures.isCached())
         return true;
-    std::atomic<int> done{0};
-    std::atomic<int> total{0};
-    std::atomic<bool> cancel{false};
-    std::atomic<bool> finished{false};
     Result<int, QString> read = Result<int, QString>::failure({});
-    std::thread worker([&] {
-        read = pictures.extract(tools, [&](int n, int of) {
-            done = n;
-            total = of;
-            return !cancel.load();
-        });
-        finished = true;
-    });
-    QProgressDialog progress(tr("Reading the video …"), tr("Cancel"), 0, 0, m_parent);
-    progress.setWindowTitle(tr("Add Video"));
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(kProgressShowsAfterMs);
-    while (!finished) {
-        progress.setMaximum(std::max(1, total.load()));
-        progress.setValue(std::min(done.load(), std::max(0, total.load() - 1)));
-        if (progress.wasCanceled())
-            cancel = true;
-        QApplication::processEvents(QEventLoop::AllEvents, kProgressEventsMs);
-        std::this_thread::sleep_for(std::chrono::milliseconds(kProgressPollMs));
-    }
-    worker.join();
-    progress.reset();
-    if (cancel)
+    const bool cancelled = runUnderProgress(m_parent, tr("Add Video"), tr("Reading the video …"), 0,
+                                            [&](const WorkProgress& progress) { read = pictures.extract(tools, progress); });
+    if (cancelled)
         return false;
     if (!read) {
         showError(tr("Add Video"), tr("“%1” could not be read.\n\n%2").arg(QFileInfo(file).fileName(), read.error()));
@@ -975,35 +949,12 @@ bool AnimationController::exportVideo() {
     const AudioPlan audio = soundClipsPlan(heard, gainsOf(state.animation, heard), state.animation.fps, plan.seconds(), soundDir.path());
     EncodeSettings settings;
     settings.output = path;
-    std::atomic<int> done{0};
-    std::atomic<bool> cancel{false};
-    std::atomic<bool> finished{false};
     AnimationExportResult result;
-    const FfmpegTools& tools = *ffmpeg;
     FrameReadAhead ahead;
-    std::thread worker([&] {
-        result = exportAnimation(
-            tools, plan, settings, audio, readingAhead(state, plan.beats, ahead),
-            [&](int n, int) {
-                done = n;
-                return !cancel.load();
-            });
-        finished = true;
-    });
-    const int total = static_cast<int>(plan.beats.size());
-    QProgressDialog progress(tr("Writing the video …"), tr("Cancel"), 0, total, m_parent);
-    progress.setWindowTitle(tr("Export Video"));
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(kProgressShowsAfterMs);
-    while (!finished) {
-        progress.setValue(std::min(done.load(), std::max(0, total - 1)));
-        if (progress.wasCanceled())
-            cancel = true;
-        QApplication::processEvents(QEventLoop::AllEvents, kProgressEventsMs);
-        std::this_thread::sleep_for(std::chrono::milliseconds(kProgressPollMs));
-    }
-    worker.join();
-    progress.reset();
+    runUnderProgress(m_parent, tr("Export Video"), tr("Writing the video …"), static_cast<int>(plan.beats.size()),
+                     [&](const WorkProgress& progress) {
+                         result = exportAnimation(*ffmpeg, plan, settings, audio, readingAhead(state, plan.beats, ahead), progress);
+                     });
     if (result.cancelled) {
         emit message(tr("Export cancelled"));
         return false;
@@ -1048,35 +999,13 @@ bool AnimationController::exportGif() {
     std::vector<int> beats;
     for (const GifPicture& p : plan.pictures)
         beats.push_back(p.beat);
-    std::atomic<int> done{0};
-    std::atomic<int> total{static_cast<int>(plan.pictures.size()) + kGifFfmpegSteps};
-    std::atomic<bool> cancel{false};
-    std::atomic<bool> finished{false};
     AnimationExportResult result;
-    const FfmpegTools& tools = *ffmpeg;
     FrameReadAhead ahead;
-    std::thread worker([&] {
-        result = doodlebold::exportGif(tools, plan, *settings, path, work.path(), readingAhead(state, beats, ahead, settings->transparent),
-                           [&](int n, int of) {
-                               done = n;
-                               total = of;
-                               return !cancel.load();
-                           });
-        finished = true;
-    });
-    QProgressDialog progress(tr("Writing the GIF …"), tr("Cancel"), 0, total.load(), m_parent);
-    progress.setWindowTitle(tr("Export GIF"));
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(kProgressShowsAfterMs);
-    while (!finished) {
-        progress.setValue(std::min(done.load(), std::max(0, total.load() - 1)));
-        if (progress.wasCanceled())
-            cancel = true;
-        QApplication::processEvents(QEventLoop::AllEvents, kProgressEventsMs);
-        std::this_thread::sleep_for(std::chrono::milliseconds(kProgressPollMs));
-    }
-    worker.join();
-    progress.reset();
+    runUnderProgress(m_parent, tr("Export GIF"), tr("Writing the GIF …"), static_cast<int>(plan.pictures.size()) + kGifFfmpegSteps,
+                     [&](const WorkProgress& progress) {
+                         result = doodlebold::exportGif(*ffmpeg, plan, *settings, path, work.path(),
+                                                        readingAhead(state, beats, ahead, settings->transparent), progress);
+                     });
     if (result.cancelled) {
         emit message(tr("Export cancelled"));
         return false;
