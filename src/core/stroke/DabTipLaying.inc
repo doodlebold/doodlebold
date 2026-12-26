@@ -42,9 +42,8 @@ bool DabPainter::writesWhole(const Dab& dab, TileCoord coord, Reach& reach) cons
     if (!reach.keepsUnderAsPixels && !reach.allReached) {  // the Brush's under is the layer's as it was, so a new pixel reads nothing here
         const auto positive = [](float v) { return v > 0.0f; };
         if (reach.gridCell == 1 ? !std::all_of(reach.gridValue.begin(), reach.gridValue.end(), positive)
-                                : reach.gridCell == 0 && reach.markerCell == 0 &&
-                                      !std::all_of((marker || blur ? reach.held : reach.value).begin(),
-                                                   (marker || blur ? reach.held : reach.value).end(), positive))
+                                : reach.gridCell == 0 && !std::all_of((marker || blur ? reach.held : reach.value).begin(),
+                                                                      (marker || blur ? reach.held : reach.value).end(), positive))
             return false;
         reach.allReached = true;  // these only ever grow; a coarser grid's record keeps what's under from the start
     }
@@ -68,7 +67,7 @@ bool DabPainter::writesWhole(const Dab& dab, TileCoord coord, Reach& reach) cons
 std::unique_ptr<DabPainter::Reach> DabPainter::newReach(TileCoord coord) const {
     return std::make_unique<Reach>(keepsUnderAsPixels(), m_mixing.kind != TipMixing::Kind::Blur,
                                    m_mixing.passLength > 0.0 || m_mixing.outlineAlongPath, m_before.tile(coord.x, coord.y),
-                                   underCanStayEmpty(coord), m_gridCell, m_markerCell, keepsWhole());
+                                   underCanStayEmpty(coord), m_gridCell, keepsWhole());
 }
 
 std::vector<DabPainter::Laying> DabPainter::layingsFor(const QRect& wanted, bool onlyReached, const Dab* dab) {

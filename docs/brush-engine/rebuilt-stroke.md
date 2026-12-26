@@ -169,9 +169,10 @@ replaced by the pressure's response, and the same power holds.
     where it was 2192. Red's share dragged onto the yellow is 561 % off, where it was 580.
   - **What's left:** the full lines' clearing levels off too early, the light lines clear a little too much, and the full lines let
     go of the red they drag a little soon.
-- Its edge is the Brush's, set in by the Pencil's inset. On its grid it melts what it crosses, in colour only, so empty canvas nearby
-  doesn't thin paint. Laid pixel by pixel (a blot map or a brush shape) it melts nothing: with no Dilution it carries opaque paint,
-  whose colour a pixel takes wherever it lays, so its melt never showed. A tap lays nothing, a click that never moves one stamp.
+- Its edge is the Brush's, set in by the Pencil's inset. In the transparent colour it melts what it crosses, in colour only, so empty
+  canvas nearby doesn't thin paint. In a colour of its own it melts nothing, laid by events or pixel by pixel (a blot map or a brush
+  shape): with no Dilution it carries opaque paint, whose colour a pixel takes wherever it lays, so its melt never showed. A tap lays
+  nothing, a click that never moves one stamp.
 - Where its strength changes, stamps go in between so it changes in steps of kMarkerFadeStep. A stamp lighter than the stroke's
   firmest mixes its paint in, and changes the colour it lays, only by its share of the firmest, so a fading end keeps the body's
   colour.

@@ -31,6 +31,14 @@ dash and keeps the resting taps as they were; 1.5 is the middle.
 - 0 moves the 1500 px Pencil's last bits when samples go one or nine at a time;
 - 2 paints the same.
 
+### `kClosestFadeStep`
+
+**What it does.** In px: where a stroke's strength changes by more than `StampTip::fadeStep` from one stamp to the next, stamps go in
+between, and they never go closer than this, which bounds how many a steep fade adds. Only the Marker's tip sets a `fadeStep`
+(`kMarkerFadeStep` in `RoundTip.cpp`).
+
+**How it was chosen.** Not recorded.
+
 ## The Pixel Art Pen's whole-pixel widths
 
 The Pixel Art Pen's width is the size in whole pixels, never under one, times the pressure's share, to the nearest whole pixel,
