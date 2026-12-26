@@ -147,12 +147,8 @@ inline float headingCosine(const Stamp& stamp, float dx, float dy, float distanc
     return stamp.paintRamp > 0.0f && distance > 0.0f ? std::abs(dx * stamp.headingX + dy * stamp.headingY) / distance : 1.0f;
 }
 
-// With a chordRadius, how much more a stamp lays at (dx, dy) from its centre so that a stroke's rows all get the same: a row near the side
-// is crossed by less of the stamp, so it lays that much more. With evenFrom, only the rows past it, each as much as the row there gets,
-// so the stroke's fade across stays as it is up to there and holds from there to its side.
-inline float acrossFactor(const Stamp& stamp, float dx, float dy) {
-    if (stamp.chordRadius <= 0.0f)
-        return 1.0f;
+// acrossFactor's working out, for a stamp with a chordRadius.
+inline float evenedAcross(const Stamp& stamp, float dx, float dy) {
     const float across = (dx * stamp.headingY - dy * stamp.headingX) / stamp.chordRadius;
     if (stamp.evenFrom <= 0.0f)
         return 1.0f / std::sqrt(std::max(1.0f - across * across, stamp.leastChord * stamp.leastChord));
@@ -161,6 +157,15 @@ inline float acrossFactor(const Stamp& stamp, float dx, float dy) {
     return std::max(std::sqrt(1.0f - stamp.evenFrom * stamp.evenFrom) /
                         std::sqrt(std::max(1.0f - across * across, stamp.leastChord * stamp.leastChord)),
                     1.0f);
+}
+
+// With a chordRadius, how much more a stamp lays at (dx, dy) from its centre so that a stroke's rows all get the same: a row near the side
+// is crossed by less of the stamp, so it lays that much more. With evenFrom, only the rows past it, each as much as the row there gets,
+// so the stroke's fade across stays as it is up to there and holds from there to its side. The answer without a chordRadius
+// stands apart from the working out so it's small enough to be inlined in the per-pixel loops, where calling it took Water Color and the
+// Brush up to 1.4 % more instructions a stroke.
+inline float acrossFactor(const Stamp& stamp, float dx, float dy) {
+    return stamp.chordRadius <= 0.0f ? 1.0f : evenedAcross(stamp, dx, dy);
 }
 
 // Whether a stamp lays as much across the whole of a rect as without evening: no evening, or only past the rect's farthest row across.
@@ -318,7 +323,6 @@ struct StampTip {
     // share of Density, and a line builds up past it.
     bool densityAssist = true;
     double leastSpacing = -1.0;  // above 0, px: the closest this tip's stamps go, in place of kLeastSpacing: the Pencil's
-    double closestStep = 0.5;  // px: with fadeStep, stamps put in between never go closer than this
     // A tap leaves two stamps, at the stroke's first move and where the pen landed at the most pressure it reached, each this share
     // of the line's coverage, less on a wide tap: times (tapFullRadius / r)^tapFalloff past tapFullRadius. At 0 it's one stamp,
     // solved as a line's.
@@ -556,7 +560,6 @@ private:
     // The share of a pass formed stamp i makes over pixel (x, y), for DensityTile::passes: within its round outline, the path it stands
     // for over its diameter, so a pass through the middle adds about 1 whatever the spacing. 0 when they aren't counted.
     float passOf(std::size_t i, int x, int y) const;
-    bool skirtEight(Job& job, std::size_t i, int x, int y) const;
     bool skirtEightAvx2(Job& job, std::size_t i, int x, int y) const;
     // What stamp i adds at a pixel: its density and the share of the pixel it covers, and with a skirt what the skirt adds besides, which
     // the record takes as it is; false where it lays nothing.

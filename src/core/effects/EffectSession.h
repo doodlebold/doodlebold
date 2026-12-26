@@ -73,15 +73,14 @@ public:
     // Starts the job for the current settings, if it isn't running.
     void compute();
     // Puts on the layer what the job has finished (while previewing): all of it once it has finished, or what it has so far
-    // once it has run past the limit; then starts the waiting values' job. Call it often, from a timer. Returns isComplete().
+    // once it has run past the limit; then starts the waiting values' job. Call it often, from a timer. Returns whether
+    // the job for the newest values has finished every tile.
     bool update();
-    // The job for the newest values has finished every tile.
-    bool isComplete() const { return m_complete; }
     // 0 … 1.
     double progress() const;
     // Why the current job's plugin filter failed, which stops it: empty while it hasn't.
     QString failure() const;
-    // Blocks until the result is complete or the timeout passes, computing it if needed; returns isComplete().
+    // Blocks until the result is complete or the timeout passes, computing it if needed; returns whether it is.
     bool waitForResult(std::chrono::milliseconds timeout);
 
     // Needs the complete result. One undo step named after the effect; NoChange when no pixel changed (none is recorded),

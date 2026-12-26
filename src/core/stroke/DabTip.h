@@ -122,19 +122,17 @@ struct TipMixing {
     double meltFirmPower = 1.0;  // with depositsTowardPaint, the melt is times (1 - firmness from Blur Pressure) to this
     bool pickUpAtPen = false;  // it picks up under its pen sample's last stamp, where the pen is, not the dab's middle one
     double penReach = 0.0;  // with pickUpAtPen, at most this many stamp diameters ahead of the dab
-    bool stampPerDab = false;  // each stamp is a dab of its own, so it picks up and mixes at every stamp
     bool pickUpEachStamp = false;  // a dab picks up at each of its stamps, what it carries following each
     bool meltsOwnPaint = false;  // the melt reads the layer as it shows and softens the stroke's own paint with what's under
     bool paintCeiling = false;  // what it picks up counts as paint at 1 - Dilution, or its own opacity if that's more, so passes
     // over thin paint build toward a ceiling rather than toward opaque, and opaque paint stays opaque
     double mixMemory = kMixMemory;  // the most density a pixel's paint counts as already holding when a dab mixes into it
-    double fallMemory = -1.0;  // while pressure falls, mixMemory comes down toward this, all the way at fallRate. Below 0, it doesn't
-    double fallRate = 0.003;  // pressure per pixel travelled, fitted to the reference's ramp over a field
+    double fallMemory = -1.0;  // while pressure falls, mixMemory comes down toward this (kFallRate). Below 0, it doesn't
     double firmLetGo =
         1.0;  // at full pressure persistenceStamps is this share of itself, straight from Blur Pressure up, so it lets go sooner
     bool transparentColour = false;  // painting with a colour with no alpha: it mixes toward transparent
-    // The Brush, Water Color and the Marker: a dab's density, what it holds and its paint are kept on a grid of points, as far apart as the
-    // tip's size says, and read between them, while the outline stays per pixel. The plain tools' stamps go on a grid the same way.
+    // The Brush and Water Color: a dab's density, what it holds and its paint are kept on a grid of points, as far apart as the tip's size
+    // says, and read between them, while the outline stays per pixel. The plain tools' stamps go on a grid the same way.
     bool onGrid = false;
 
     bool isOn() const { return kind != Kind::None; }
@@ -201,7 +199,7 @@ public:
     // The copy's tile, painted so far.
     TilePtr tile(TileCoord coord) const;
     // The stroke's outline at each pixel of that tile so far (shapeOf), for the paper to break its edge; null where the stroke
-    // keeps none there (Blur, the Marker on its grid, a tile packed away).
+    // keeps none there (Blur, the Marker laid by events).
     bool outline(TileCoord coord, float* out) const;
     // How often the stroke has gone over each pixel of the tile, rows `top` to `bottom` of it (StrokePaint::countsMixingPasses).
     void passes(TileCoord coord, int top, int bottom, TilePasses& out) const;
@@ -214,7 +212,7 @@ public:
     // squared distance and laid rows eight pixels at a time (layBlotMarkerRow). Read as each dab starts.
     static void setMarkerShortcutsForTesting(bool on);
     // How the stroke's dabs were laid so far, for a test that compares two ways of laying to check that each side took its own: what was
-    // done, not what was chosen for it, as a chosen grid can go unused (m_markerCell).
+    // done, not what was chosen for it.
     struct WaysLaid {
         int gridSpacing = 0;  // px between the points of the grid they were laid on (layOnGrid); 0: on none
         bool severalAtOnce = false;  // pixels were laid four or eight at once, on a grid, in groups or by events
@@ -257,7 +255,7 @@ private:
     // ever reads it as the pixel was, so keeps the pixel, a quarter the size, and reads it as the same numbers (A9).
     struct Reach {
         Reach(bool keepsUnderAsPixels, bool usesShape, bool usesPassed, const Tile* before, bool underStaysEmpty, int gridSpacing = 0,
-              int markerSpacing = 0, bool usesWhole = false);
+              bool usesWhole = false);
         Column<float> value;
         Column<float> shape;
         Column<float> held;
@@ -309,24 +307,6 @@ private:
             std::mutex m_making;
         };
         FineValues fineValue;
-        // The Marker on a grid (markerCell px apart), in place of value, shape, held and paint per pixel: its points' records,
-        // each laid as a pixel's is, and the pixels between read between them, except in a cell worked out per pixel, which keeps a
-        // record for each of its pixels but its point. Each point keeps what it was before the last dab that laid it, and that dab's
-        // number. What's under stays per pixel.
-        struct FineCell {
-            std::vector<float> value, shape, held;
-            std::vector<Premultiplied> paint;
-        };
-        int markerCell = 0;
-        std::vector<float> pointValue, pointShape, pointHeld;
-        std::vector<Premultiplied> pointPaint;
-        std::vector<float> middleValue, middleShape,
-            middleHeld;  // and each cell's middle pixel, laid as a point is, to check the reading by
-        std::vector<Premultiplied> middlePaint;
-        std::vector<std::unique_ptr<FineCell>> fineCells;
-        std::vector<std::uint32_t> markerLaidDab;
-        std::vector<float> beforeValue, beforeShape, beforeHeld;
-        std::vector<Premultiplied> beforePaint;
 
         Premultiplied underAt(std::size_t index) const;
         void keepUnder(std::size_t index, const Channel* px);
@@ -433,7 +413,8 @@ private:
     void layMarkerPixel(const Dab& dab, const Premultiplied& paint, Laying& laying, int x, int y, MarkerClimb* climb,
                         const std::vector<BandStamp>& band) const;
     // A Marker pixel's own numbers, wherever they're kept: its opacity, colour strength, how much paint it holds and the paint; and laid
-    // pixel by pixel, the opacity it would have if every stamp that reached it had covered it wholly (Reach::whole), none on the grid.
+    // pixel by pixel, the opacity it would have if every stamp that reached it had covered it wholly (Reach::whole), which only a blot map
+    // keeps.
     struct MarkerRecord {
         float& value;
         float& shape;
@@ -444,8 +425,8 @@ private:
     // `record` by reference, as showMarkerPixel's.
     void layMarkerAt(const Dab& dab, const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x,
                      int y, MarkerClimb* climb, const std::vector<BandStamp>& band) const;
-    // layMarkerAt's ending, once the pixel's stamps have brought it to `opacity` and `strength` and laid `laid`, over 0: on the grid what's
-    // under melts, and the pixel's numbers are kept and it is shown. `allWhole`: every stamp of the dab is whole there (m_meltAllWhole).
+    // layMarkerAt's ending, once the pixel's stamps have brought it to `opacity` and `strength` and laid `laid`, over 0:
+    // what's under melts, and the pixel's numbers are kept and it is shown. `allWhole`: every stamp of the dab is whole there (m_meltAllWhole).
     // `record` by reference: a copy of its four references is written and read back in one piece, which waits on the writes.
     void showMarkerPixel(const Premultiplied& paint, Laying& laying, std::size_t index, const MarkerRecord& record, int x, int y,
                          float opacity, float strength, float whole, float laid, bool allWhole) const;
@@ -522,14 +503,6 @@ private:
     // On a grid (onGrid): the dab's mixing at the grid's points, then each pixel's outline and what it shows, read between them. On a grid a
     // pixel apart every pixel is a point, and layPointRows does both at once, as layPixel does.
     void layOnGrid(const Dab& dab, const Premultiplied& paint, std::vector<Laying>& layings);
-    void layMarkerOnGrid(const Dab& dab, const Premultiplied& paint, std::vector<Laying>& layings);
-    bool nothingUnder(const Dab& dab) const;
-    // ReachedOnRow over the dab's area, a row at a time from m_markerRowsTop, worked out once a dab for every tile.
-    std::vector<std::pair<int, int>> m_markerRows;
-    int m_markerRowsTop = 0;
-    std::pair<int, int> markerRow(const QRect& area, int y) const;
-    void layMarkerPoints(const Dab& dab, const Premultiplied& paint, Laying& laying, int top, int bottom) const;
-    void showMarkerCells(const Dab& dab, const Premultiplied& paint, Laying& laying, int top, int bottom) const;
     // The dab at the grid's points in `area`, which lies in the laying's tile.
     void layGridRows(const Dab& dab, const Premultiplied& paint, Laying& laying, const QRect& area) const;
     // The points one past the canvas's right and bottom edge that a dab at the edge lays too, as the last pixels are read between them and
@@ -580,7 +553,6 @@ private:
     TipMixing m_mixing;
     StrokePaint m_paint;
     float m_fullFrom;  // density over shape from which coverage is full (fullCoverageFrom)
-    int m_markerCell = 0;  // px between the Marker's grid points (onGrid, from kGridTwoFrom); 0 for the per-pixel model
     int m_gridCell = 0;  // px between the Brush's grid points when it paints on a grid (onGrid); 0 for the per-pixel model
     int m_laidOnGrid = 0, m_packedTiles = 0;  // WaysLaid's
     mutable std::atomic<bool> m_severalAtOnce{false};  // WaysLaid's, set on the workers
@@ -668,9 +640,8 @@ private:
     // Whether a tile's record keeps Reach::whole: the Marker laid pixel by pixel with a blot map.
     bool keepsWhole() const;
     static float* wholeAt(Reach& reach, std::size_t index);
-    // The highest opacity of the dab's stamps: with a brush shape or on the grid, which keep no Reach::whole, the most a pixel can climb
-    // to, so over paint its
-    // opacity over this is how far the pixel takes the Marker's colour (showMarkerPixel).
+    // The highest opacity of the dab's stamps: with a brush shape, which keeps no Reach::whole, the most a pixel can climb to, so over
+    // paint its opacity over this is how far the pixel takes the Marker's colour (showMarkerPixel).
     float m_markerTop = 0.0f;
     bool m_markerBlot = false;  // the dab's Marker has a blot map, laid by its shortcuts (layMarkerAt)
     // blotSureRow's three numbers over the blot map's whole repeat, a row of the repeat filled before the first dab that covers a canvas

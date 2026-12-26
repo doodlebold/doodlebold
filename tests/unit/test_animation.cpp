@@ -1401,6 +1401,16 @@ TEST(Animation, DuplicateTrackCopiesEveryFrame) {
     EXPECT_EQ(doc.animation().trackCount(), 1);
 }
 
+// A faded track's copy is as faded: a copy at 100 % would show stronger than the track it was made from.
+TEST(Animation, DuplicateTrackKeepsItsOpacity) {
+    constexpr int kFaded = 40;  // percent: anything but the default
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.setTrackOpacity(0, kFaded));
+    const int copied = doc.duplicateTrack(0).value();
+    EXPECT_EQ(doc.animation().tracks[static_cast<std::size_t>(copied)].opacity, kFaded);
+}
+
 // The play range and Play's speed are kept in the file; the range stays inside the animation.
 TEST(Animation, ThePlayRangeAndSpeedAreSaved) {
     Document doc(QSize(32, 32), Qt::white);

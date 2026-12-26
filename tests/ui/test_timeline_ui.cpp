@@ -1,4 +1,5 @@
 #include "../unit/FfmpegTestSupport.h"
+#include "ProgressCancel.h"
 #include "ScreenshotSupport.h"
 
 #include "core/animation/AnimationVideo.h"
@@ -31,6 +32,7 @@
 #include "ui/panels/NavigatorPanel.h"
 
 #include <QDataStream>
+#include <QDir>
 #include <QAbstractButton>
 #include <QAction>
 #include <QComboBox>
@@ -916,6 +918,76 @@ TEST_F(TimelineUiTest, AnOpenCompositeExportsVideo) {
     ASSERT_TRUE(rig.doc.openComposite(made.value()));
     EXPECT_TRUE(rig.doc.animation().sounds.empty()) << "the canvas's sounds are set aside meanwhile";
     EXPECT_EQ(written(QStringLiteral("open.mp4")), closed);
+    rig.controller.setDocument(nullptr);
+}
+
+// Cancel on Export Video's progress stops the export: no part of a file is left, it is no error, and the canvas can be exported again.
+TEST_F(TimelineUiTest, CancelStopsTheVideoExport) {
+    if (!test::systemFfmpeg())
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    ControllerRig rig;
+    ASSERT_TRUE(rig.doc.newFrame());
+    ASSERT_TRUE(rig.doc.makeComposite({{0, 0}, {0, 1}}));
+    // Four of the longest blocks, seconds of writing: Cancel comes long before the end.
+    ASSERT_TRUE(rig.doc.setFramesHold({0}, AnimationFrame::kMaxBlockBeats));
+    for (int i = 0; i < 3; ++i)
+        ASSERT_TRUE(rig.doc.duplicateFrames({0}));
+    QStringList messages;
+    QObject::connect(&rig.controller, &AnimationController::message, [&](const QString& text) { messages << text; });
+    rig.controller.exportPath = dir.filePath(QStringLiteral("anim.mp4"));
+    {
+        const test::ProgressCancel cancel(rig.controller.exportPath);
+        EXPECT_FALSE(rig.controller.exportVideo());
+        EXPECT_TRUE(cancel.pressed);
+        EXPECT_EQ(cancel.title, QStringLiteral("Export Video"));
+        EXPECT_EQ(cancel.text, QStringLiteral("Writing the video …"));
+    }
+    EXPECT_EQ(messages, QStringList{QStringLiteral("Export cancelled")});
+    EXPECT_TRUE(rig.controller.errors.isEmpty());
+    EXPECT_TRUE(QDir(dir.path()).isEmpty()) << "part of a file was left";
+    ASSERT_TRUE(rig.doc.deleteFrames({1, 2, 3}));
+    ASSERT_TRUE(rig.doc.setFramesHold({0}, 2));
+    EXPECT_TRUE(rig.controller.exportVideo()) << rig.controller.errors.join(QLatin1Char('\n')).toStdString();
+    rig.controller.setDocument(nullptr);
+}
+
+// Cancel while Add Video reads the pictures: the canvas stays as it was, none of the pictures read stay in the cache, and it is no error.
+TEST_F(TimelineUiTest, CancelStopsReadingAVideo) {
+    const auto& tools = test::systemFfmpeg();
+    if (!tools)
+        GTEST_SKIP() << "no FFmpeg on this machine";
+    QTemporaryDir dir;
+    // Few pictures in a long clip, read at many a second: quick to make, seconds to read. Read to its end it would be refused, with more
+    // frames than a canvas can have.
+    const QString clip = dir.filePath(QStringLiteral("long.mp4"));
+    ASSERT_TRUE(runProcess(tools->ffmpeg,
+                           {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-f"), QStringLiteral("lavfi"),
+                            QStringLiteral("-i"), QStringLiteral("testsrc2=s=64x48:rate=1"), QStringLiteral("-t"), QStringLiteral("1200"),
+                            QStringLiteral("-pix_fmt"), QStringLiteral("yuv420p"), clip},
+                           test::kPatternVideoTimeoutMs)
+                    .succeeded());
+    ControllerRig rig;
+    rig.controller.videoFile = clip;
+    AddVideoChoice choice;
+    choice.fps = 60;
+    rig.controller.videoChoice = choice;
+    QStringList refusals;
+    QObject::connect(&rig.controller, &AnimationController::refused, [&](const QString& text) { refusals << text; });
+    const QDir cache(VideoFrames::defaultCacheRoot());
+    const QStringList cachedBefore = cache.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    {
+        const test::ProgressCancel cancel;
+        EXPECT_FALSE(rig.controller.addVideo());
+        EXPECT_TRUE(cancel.pressed);
+        EXPECT_EQ(cancel.title, QStringLiteral("Add Video"));
+        EXPECT_EQ(cancel.text, QStringLiteral("Reading the video …"));
+    }
+    EXPECT_TRUE(rig.controller.errors.isEmpty()) << rig.controller.errors.join(QLatin1Char('\n')).toStdString();
+    EXPECT_TRUE(refusals.isEmpty()) << "it read on: " << refusals.join(QLatin1Char('\n')).toStdString();
+    EXPECT_EQ(cache.entryList(QDir::Dirs | QDir::NoDotAndDotDot), cachedBefore) << "pictures were left in the cache";
+    EXPECT_TRUE(rig.doc.animation().tracks.empty());
+    EXPECT_TRUE(rig.doc.newFrame()) << "and the canvas can be worked on";
     rig.controller.setDocument(nullptr);
 }
 

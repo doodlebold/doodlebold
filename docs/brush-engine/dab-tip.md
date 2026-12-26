@@ -544,6 +544,14 @@ line a pixel's count is at most 0.05 out.
 with 0.001 of a pass for the rounding of each stamp to a 65536th, so a line that crosses a pixel once never counts as more than one pass and
 is laid as it was.
 
+### `kFallRate`
+
+**What it does.** Pressure per px travelled: while the pen eases off, the most a pixel's paint counts as holding (`mixMemory`) comes
+down toward `fallMemory`, by the share of this rate the pressure falls at, and all the way from this rate up. Only the Brush sets a
+`fallMemory` (`kBrushFallMemory` in `RebuiltStroke.cpp`).
+
+**How it was chosen.** Fitted to the reference's ramp over a field; how closely isn't recorded.
+
 ### `kNearlySolid`
 
 **What it does.** The most a stamp's opacity, or the alpha of the paint it carries, counts as when its coat is worked out (`coatOf`), so its
@@ -636,7 +644,7 @@ The 1st Shape keeps the dab whole: with it the pack's C at Shape 1 went 12.7 -> 
 
 **Where it's used.** The Brush and Water Color lay on the grid only in the transparent colour or with Preserve Opacity, and with no
 brush shape or bristle map; in a colour of their own they're laid in groups, and with a shape or map per pixel. The Marker lays by
-events or per pixel, never on its grid. Checked on 2026-12-24 by counting, over 549 strokes and every brush-pixel case. The tests that
+events or per pixel, on no grid. Checked on 2026-12-24 by counting, over 549 strokes and every brush-pixel case. The tests that
 compare the grid with the per-pixel model (`DabPainterGrid`) paint in those two ways and check with `DabPainter::waysLaid` that the
 grid was used.
 

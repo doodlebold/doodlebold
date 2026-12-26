@@ -15,6 +15,9 @@ constexpr float kMostPassedShape = 0.999f;
 // Counting a mixing stroke's passes (DabPainter::countPasses): stamps closer than this share of their width are counted together, as a
 // circle for each would cost more than it shows.
 constexpr double kLeastCountedShare = 0.05;
+// Pressure falling this much a pixel travelled, or faster, takes mixMemory all the way down to fallMemory (memoryFor); slower, that share of
+// the way. Fitted to the reference's ramp over a field.
+constexpr double kFallRate = 0.003;
 constexpr double kNearlySolid = 0.999999;  // the most a stamp's opacity counts as, so its density stays finite: 13.8, over a full coat's 8
 constexpr float kPassRounding = 0.001f;  // of a pass: over what a pass's sum may gain by rounding each stamp to kPassSteps
 // The outline along the path (alongTable): its table's places and steps, and where a pass's profile turns whole.
@@ -218,10 +221,6 @@ constexpr float kNoSidewaysHeading = 1e-6f;
 // Water Color erases paint at alpha 1/255 under it.
 constexpr float kLeastShownAlpha = 1e-9f;
 constexpr int kLanes = 4;  // pixels the read-back works out at once with SSE2
-// A Marker cell whose points differ by more than this in opacity, colour strength or any channel of the stroke's paint is worked
-// out per pixel, and goes back to being read between them once every pixel is within it of that reading again: an 8-bit level. With the
-// finished stroke shown again from its points, cells within it of each other come out within 0.9 levels of the per-pixel model's.
-constexpr float kMarkerSmoothRange = 1.0f / 255.0f;
 constexpr int kWideLanes = 8;  // and with AVX2, where the grid's points are at least this far apart
 constexpr int kAllLanes = (1 << kWideLanes) - 1;  // a movemask with every one of the kWideLanes lanes set
 // A pixel's whole opacity (DabPainter::Reach::whole) once a stamp has covered it wholly: below any opacity, so it reads as no climb, and
@@ -594,7 +593,4 @@ DabPainter::DabPainter(const StampTip& tip, const TipMixing& mixing, const Strok
                      : diameter >= kGridFourFrom ? kGridFour
                      : diameter >= kGridTwoFrom  ? kGridTwo
                                                  : kGridOne;
-    // Below kGridTwoFrom a pixel apart is the per-pixel Marker itself, so it paints per pixel.
-    if (mixing.kind == TipMixing::Kind::Marker && !mixing.transparentColour && mixing.onGrid && !tip.form && diameter >= kGridTwoFrom)
-        m_markerCell = diameter >= kGridEightFrom ? kGridEight : diameter >= kGridFourFrom ? kGridFour : kGridTwo;
 }

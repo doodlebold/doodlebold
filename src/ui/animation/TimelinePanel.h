@@ -236,10 +236,6 @@ private:
     QToolButton* m_trackLock = nullptr;
     QToolButton* m_trackDuplicate = nullptr;
     QToolButton* m_trackDelete = nullptr;
-    QDoubleSpinBox* m_rate = nullptr;  // the bar's fields (m_barRange's)
-    QSpinBox* m_rangeStart = nullptr;
-    QSpinBox* m_rangeEnd = nullptr;
-    QLabel* m_duration = nullptr;
     // In a timeline too narrow for the bottom bar's one row, the rate and the play range fold behind one button that shows them
     // (mock 1). Its menu has fields of its own, beside their names: the bar keeps its fields, hidden, so the row with them in it
     // can always be measured.
@@ -247,7 +243,6 @@ private:
     RangeFields m_menuRange;
     QWidget* m_rangeBox = nullptr;  // the bar's fields
     QToolButton* m_rangeButton = nullptr;
-    bool m_rangeFolded = false;
     QWidget* m_transport = nullptr;  // the bottom bar's other parts, for its width (fitBottomBar)
     QWidget* m_zoomBox = nullptr;
     QWidget* m_maximize = nullptr;

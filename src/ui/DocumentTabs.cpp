@@ -210,20 +210,6 @@ CanvasView* DocumentTabs::addDocument(Document* doc) {
     return view;
 }
 
-DocumentTabs::Entry* DocumentTabs::entryOf(const CanvasView* view) {
-    const int at = indexOf(view);
-    return at >= 0 ? &m_entries[static_cast<std::size_t>(at)] : nullptr;
-}
-
-const DocumentTabs::Entry* DocumentTabs::entryOf(const CanvasView* view) const {
-    const int at = indexOf(view);
-    return at >= 0 ? &m_entries[static_cast<std::size_t>(at)] : nullptr;
-}
-
-void DocumentTabs::updateHeader(Entry& entry) {
-    placePill(entry);
-}
-
 void DocumentTabs::addView(CanvasView* view, const QSize& canvas, Document* recorded) {
     QMdiSubWindow* window = m_area->addSubWindow(view);
     window->setAttribute(Qt::WA_DeleteOnClose, false);
@@ -242,7 +228,7 @@ void DocumentTabs::addView(CanvasView* view, const QSize& canvas, Document* reco
     connect(window, &QMdiSubWindow::windowStateChanged, this, [this, window](Qt::WindowStates, Qt::WindowStates) {
         const int at = indexOfWindow(window);
         if (at >= 0)
-            updateHeader(m_entries[static_cast<std::size_t>(at)]);
+            placePill(m_entries[static_cast<std::size_t>(at)]);
     });
     if (recorded) {
         auto* timeline = new TimelineTitleButtons(recorded, window);
