@@ -170,7 +170,7 @@ TilePtr DabPainter::tile(TileCoord coord) const {
 }
 
 bool DabPainter::outline(TileCoord coord, float* out) const {
-    if (m_markerCell > 0 || m_mixing.kind == TipMixing::Kind::Blur)
+    if (m_mixing.kind == TipMixing::Kind::Blur)
         return false;
     if (laysBrushGroups()) {  // laid in groups: the outline its groups kept
         const auto kept = m_groupOutline.find(coord);
@@ -203,7 +203,7 @@ Premultiplied DabPainter::shownAt(int x, int y) const {
     const Premultiplied before = readPixel(m_before.pixel(x, y).data());
     float outline = 1.0f;
     const TileCoord coord{TiledImage::tileOf(x), TiledImage::tileOf(y)};
-    if (const auto found = m_reach.find(coord); found != m_reach.end() && m_markerCell == 0)
+    if (const auto found = m_reach.find(coord); found != m_reach.end())
         outline =
             shapeOf(*found->second, static_cast<std::size_t>((y - coord.y * Tile::kSize) * Tile::kSize + (x - coord.x * Tile::kSize)));
     const PixelPasses passes =

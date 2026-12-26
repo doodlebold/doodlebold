@@ -447,7 +447,6 @@ void shapeMarker(RoundTip& tip, const BrushSettings& settings) {
     tip.mixing.shareLag = kMarkerShareLag;
     tip.mixing.keepsBodyColour = true;
     tip.mixing.holdsColour = true;
-    tip.mixing.onGrid = true;  // it reads between grid points from kGridTwoFrom
     tip.edgeShift = kMarkerEdgeShift;
 }
 

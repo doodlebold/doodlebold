@@ -147,12 +147,8 @@ inline float headingCosine(const Stamp& stamp, float dx, float dy, float distanc
     return stamp.paintRamp > 0.0f && distance > 0.0f ? std::abs(dx * stamp.headingX + dy * stamp.headingY) / distance : 1.0f;
 }
 
-// With a chordRadius, how much more a stamp lays at (dx, dy) from its centre so that a stroke's rows all get the same: a row near the side
-// is crossed by less of the stamp, so it lays that much more. With evenFrom, only the rows past it, each as much as the row there gets,
-// so the stroke's fade across stays as it is up to there and holds from there to its side.
-inline float acrossFactor(const Stamp& stamp, float dx, float dy) {
-    if (stamp.chordRadius <= 0.0f)
-        return 1.0f;
+// acrossFactor's working out, for a stamp with a chordRadius.
+inline float evenedAcross(const Stamp& stamp, float dx, float dy) {
     const float across = (dx * stamp.headingY - dy * stamp.headingX) / stamp.chordRadius;
     if (stamp.evenFrom <= 0.0f)
         return 1.0f / std::sqrt(std::max(1.0f - across * across, stamp.leastChord * stamp.leastChord));
@@ -161,6 +157,15 @@ inline float acrossFactor(const Stamp& stamp, float dx, float dy) {
     return std::max(std::sqrt(1.0f - stamp.evenFrom * stamp.evenFrom) /
                         std::sqrt(std::max(1.0f - across * across, stamp.leastChord * stamp.leastChord)),
                     1.0f);
+}
+
+// With a chordRadius, how much more a stamp lays at (dx, dy) from its centre so that a stroke's rows all get the same: a row near the side
+// is crossed by less of the stamp, so it lays that much more. With evenFrom, only the rows past it, each as much as the row there gets,
+// so the stroke's fade across stays as it is up to there and holds from there to its side. The answer without a chordRadius
+// stands apart from the working out so it's small enough to be inlined in the per-pixel loops, where calling it took Water Color and the
+// Brush up to 1.4 % more instructions a stroke.
+inline float acrossFactor(const Stamp& stamp, float dx, float dy) {
+    return stamp.chordRadius <= 0.0f ? 1.0f : evenedAcross(stamp, dx, dy);
 }
 
 // Whether a stamp lays as much across the whole of a rect as without evening: no evening, or only past the rect's farthest row across.

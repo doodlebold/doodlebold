@@ -4,8 +4,6 @@
 // A pixel's shape only rises, to 1, and the Marker's opacity and colour strength do too: once a tile's are all 1 they can't change, so the
 // array goes and every pixel reads the shared ones. Writes to those are only made where a value would change, which it can't.
 void DabPainter::shareSettledColumns(std::vector<Laying>& layings) const {
-    if (m_markerCell > 0)
-        return;  // a grid's pixels between points keep no record of their own, so none settles
     const bool marker = m_mixing.kind == TipMixing::Kind::Marker && !m_mixing.transparentColour;
     const auto settle = [&](Column<float>& column) {
         if (column.owned() && std::all_of(column.begin(), column.end(), [](float v) { return v == 1.0f; }))
@@ -25,32 +23,20 @@ void DabPainter::shareSettledColumns(std::vector<Laying>& layings) const {
 }
 
 // A blur of what's under a dab reads what the stroke has laid this far past it. Bounds blurUnder's reach, Gaussian or box, and the coarse blur's.
-// Whether the layer had nothing as far as a dab's blur of what's under reads. The Marker melts colour only, so what's under stays
-// nothing there and its blur would be nothing: it isn't worked out.
-bool DabPainter::nothingUnder(const Dab& dab) const {
-    const int far = readsAround(dab);
-    const QRect read = dab.area.adjusted(-far, -far, far, far);
-    for (int ty = TiledImage::tileOf(read.top()); ty <= TiledImage::tileOf(read.bottom()); ++ty)
-        for (int tx = TiledImage::tileOf(read.left()); tx <= TiledImage::tileOf(read.right()); ++tx)
-            if (m_before.tile(tx, ty))
-                return false;
-    return true;
-}
-
 int DabPainter::readsAround(const Dab& dab) const {
     if (m_mixing.kind == TipMixing::Kind::Brush)
         return 0;
     const double radii = m_mixing.wetBlurRadii * std::max(blurReachAt(dab.pressure), kWideBlur);
     const double passes = std::max(1, m_mixing.blurPasses);
     const double radius = m_stamps[dab.first].radius;
-    // px past the blur's radius (12f989d); 0 to 3 px read the same pixels, as the tile added after covers it. Only the Marker
-    // reads this, from 500 px, and off-grid dabs packing their record when memory is short.
+    // px past the blur's radius (12f989d); 0 to 3 px read the same pixels, as the tile added after covers it. Only off-grid
+    // dabs packing their record when memory is short read this.
     constexpr double kReadSpare = 2.0;
     return static_cast<int>(std::ceil((radius * radii + kReadSpare) * (kGaussianReach * std::sqrt(passes) + passes))) + Tile::kSize;
 }
 
 void DabPainter::packIdleReach(const Dab& dab) {
-    if (m_gridCell > 0 || m_markerCell > 0 || !m_pressed || !m_pressed())  // a grid's record isn't packed
+    if (m_gridCell > 0 || !m_pressed || !m_pressed())  // a grid's record isn't packed
         return;
     const int far = readsAround(dab) + Tile::kSize;
     const QRect kept = dab.area.adjusted(-far, -far, far, far);

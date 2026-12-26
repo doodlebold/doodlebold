@@ -636,7 +636,7 @@ The 1st Shape keeps the dab whole: with it the pack's C at Shape 1 went 12.7 -> 
 
 **Where it's used.** The Brush and Water Color lay on the grid only in the transparent colour or with Preserve Opacity, and with no
 brush shape or bristle map; in a colour of their own they're laid in groups, and with a shape or map per pixel. The Marker lays by
-events or per pixel, never on its grid. Checked on 2026-12-24 by counting, over 549 strokes and every brush-pixel case. The tests that
+events or per pixel, on no grid. Checked on 2026-12-24 by counting, over 549 strokes and every brush-pixel case. The tests that
 compare the grid with the per-pixel model (`DabPainterGrid`) paint in those two ways and check with `DabPainter::waysLaid` that the
 grid was used.
 
