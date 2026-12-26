@@ -196,7 +196,6 @@ public:
 
 signals:
     void selectionChanged();
-    void soundSelectionChanged();
     void layoutChanged();  // rows moved: the track headers follow
     void thumbnailsChanged();
     void frameMenuRequested(int frame, const QPoint& globalPos);
@@ -380,7 +379,6 @@ private:
     };
     std::map<int, Thumb> m_thumbs;     // by frame id
     std::vector<Cell> m_wanted;        // cells whose thumbnail is out of date, painted last
-    std::set<int> m_wantedSet;         // their frame ids
     QTimer m_thumbTimer;
     QTimer m_spinTimer;
     QPixmap m_pencil;         // the pencil chip's icon at the screen's pixel ratio (refreshIcons)

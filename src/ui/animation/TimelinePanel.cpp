@@ -942,14 +942,10 @@ QWidget* TimelinePanel::makeRange() {
     m_barRange = makeRangeFields(m_rangeBox, {"timelineRate", "timelineRangeStart", "timelineRangeEnd", "timelineDuration"});
     for (QWidget* field : std::initializer_list<QWidget*>{m_barRange.rate, m_barRange.start, m_barRange.end, m_barRange.duration})
         row->addWidget(field);
-    m_rate = m_barRange.rate;
-    m_rangeStart = m_barRange.start;
-    m_rangeEnd = m_barRange.end;
-    m_duration = m_barRange.duration;
     // The bar's fields say what they are ("Rate: 24 fps"); the menu's have their names beside them.
-    m_rate->setPrefix(tr("Rate: "));
-    m_rangeStart->setPrefix(tr("Start: "));
-    m_rangeEnd->setPrefix(tr("End: "));
+    m_barRange.rate->setPrefix(tr("Rate: "));
+    m_barRange.start->setPrefix(tr("Start: "));
+    m_barRange.end->setPrefix(tr("End: "));
     both->addWidget(m_rangeBox);
 
     m_rangeButton = makeToolButton(QString(), "timelineRangeButton", tr("The frame rate and the play range"));
@@ -1007,7 +1003,6 @@ TimelinePanel::RangeFields TimelinePanel::makeRangeFields(QWidget* parent, const
 }
 
 void TimelinePanel::foldRange(bool folded) {
-    m_rangeFolded = folded;
     m_rangeBox->setVisible(!folded);
     m_rangeButton->setVisible(folded);
 }
@@ -1366,8 +1361,8 @@ void TimelinePanel::syncRange() {
     fillRangeFields(m_barRange, true);
     fillRangeFields(m_menuRange, false);
     // "24 fps · 0f–8f": the rate, and the play range as Start and End show it.
-    m_rangeButton->setText(
-        tr("%1 · %2–%3").arg(m_rate->cleanText() + m_rate->suffix(), m_rangeStart->cleanText(), m_rangeEnd->cleanText()));
+    const RangeFields& f = m_barRange;
+    m_rangeButton->setText(tr("%1 · %2–%3").arg(f.rate->cleanText() + f.rate->suffix(), f.start->cleanText(), f.end->cleanText()));
 }
 
 void TimelinePanel::fillRangeFields(const RangeFields& f, bool inBar) {

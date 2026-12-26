@@ -79,9 +79,8 @@ public:
     bool isPainting() const { return m_stroke.isActive(); }
     // Lets a stroke that's still painting after the pen lifted finish now, waiting if need be, before something needs the picture.
     void settleStroke();
-    // Whether a stroke the pen has lifted from is still painting, for the view bench to wait for.
-    bool strokeFinishing() const { return m_stroke.isFinishing(); }
     static void settleAllStrokes();
+    // Whether a stroke the pen has lifted from is still painting.
     bool isStrokeFinishing() const { return m_stroke.isFinishing(); }
     const CloneStamp& cloneStamp() const { return m_stroke.cloneStamp(); }
 
@@ -196,7 +195,6 @@ signals:
 protected:
     void initializeGL() override;
     void paintGL() override;
-    void resizeGL(int w, int h) override;
 
     void tabletEvent(QTabletEvent* e) override;
     void mousePressEvent(QMouseEvent* e) override;

@@ -509,8 +509,6 @@ void CanvasView::initializeGL() {
                                });
 }
 
-void CanvasView::resizeGL(int, int) {}
-
 std::vector<CanvasView::TexturePart> CanvasView::textureLayout(const QSize& canvas, int largest) {
     std::vector<TexturePart> parts;
     const QRect whole(QPoint(0, 0), canvas);

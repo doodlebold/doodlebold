@@ -132,9 +132,6 @@ private:
 
     void addView(CanvasView* view, const QSize& canvas, Document* recorded);
     void watchDocument(CanvasView* view, Document* doc);
-    Entry* entryOf(const CanvasView* view);
-    const Entry* entryOf(const CanvasView* view) const;
-    void updateHeader(Entry& entry);
     void placePill(const Entry& entry);
     void placeReplay(const Entry& entry);
     void addCompositePill(Entry& entry, Document* doc);
