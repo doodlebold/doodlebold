@@ -54,7 +54,6 @@ public:
     bool inMemory() const { return m_place == Place::Memory; }
     // Its tiles are written on the disk's thread; it keeps them in RAM, and undoes and redoes with them, until that's done.
     void sendToDisk(std::shared_ptr<UndoDisk> disk);
-    bool onDisk() const { return m_place == Place::Disk; }
     // Reads the tiles undo (before) or redo (after) puts back, if they are on disk, for that undo or redo to take; false if they
     // can't be read.
     bool bringBack(bool before);

@@ -102,6 +102,45 @@ struct TileSource {
     std::function<std::optional<QByteArray>(qint64 at, qint64 length)> fetch;  // none: only blobs decoded here can be pointed at
 };
 
+// The versions this build reads: every one a release or a dev build has written, and no other. A new version is added here, and to
+// tilesOf if its tiles or masks may be something new.
+struct KnownVersion {
+    std::uint32_t number;
+    bool framesCopied;  // its frames' chunks are the ones this build writes, so a save may copy them (FrameCopier)
+};
+constexpr auto kKnownVersions = std::to_array<KnownVersion>({
+    {DoodleFormat::kVersion, false},  // a still picture: no frames
+    {DoodleFormat::kOneTrackVersion, false},
+    {DoodleFormat::kFramesTracksVersion, false},
+    {DoodleFormat::kAnimationVersion, true},
+    {DoodleFormat::kTrackSharedVersion, false},
+    {DoodleFormat::kEightBitVersion, true},
+    {DoodleFormat::kSharedTilesVersion, true},
+    {DoodleFormat::kOffCanvasMaskVersion, true},
+    {DoodleFormat::kSplitTilesVersion, true},
+    {DoodleFormat::kModelledTilesVersion, true},
+    {DoodleFormat::kCompositesVersion, true},
+    {DoodleFormat::kStylesVersion, true},
+});
+
+// Null: no build has written it.
+const KnownVersion* knownVersion(std::uint32_t version) {
+    for (const KnownVersion& known : kKnownVersions)
+        if (known.number == version)
+            return &known;
+    return nullptr;
+}
+
+// What the tiles and masks of a file of `version` may be: each kind from the version that brought it on.
+TileSource tilesOf(std::uint32_t version) {
+    TileSource tiles;
+    tiles.allowed = version >= DoodleFormat::kSharedTilesVersion;
+    tiles.offCanvasMasks = version >= DoodleFormat::kOffCanvasMaskVersion;
+    tiles.splitTiles = version >= DoodleFormat::kSplitTilesVersion;
+    tiles.modelledTiles = version >= DoodleFormat::kModelledTilesVersion;
+    return tiles;
+}
+
 // miniz's level for EightBitPlanes in a file: written once and kept, so the level that packs smallest for its time. On 1080p video
 // frames level 6 packs 1 to 11 % smaller than level 1 at several times the time (frames-off-memory research); the store packs at 1.
 constexpr int kFileEightBitLevel = 6;
@@ -2411,11 +2450,7 @@ FrameLayers::Loader loaderOf(const std::shared_ptr<SavedFile>& file, qint64 at, 
             return unreadable();
         FrameNodes nodes = outline;
         file_limits::DecodeBudget budget;
-        TileSource source;
-        source.allowed = file->version() >= DoodleFormat::kSharedTilesVersion;
-        source.offCanvasMasks = file->version() >= DoodleFormat::kOffCanvasMaskVersion;
-        source.splitTiles = file->version() >= DoodleFormat::kSplitTilesVersion;
-        source.modelledTiles = file->version() >= DoodleFormat::kModelledTilesVersion;
+        TileSource source = tilesOf(file->version());
         source.base = at;
         source.fileSize = file->size();
         source.fetch = [&file](qint64 target, qint64 length) { return file->read(target, target + length); };
@@ -2594,7 +2629,9 @@ public:
     // `failed` set when the device couldn't be written.
     bool copy(const FrameLayers& frame, QIODevice& device, bool& failed) {
         const std::shared_ptr<const FrameFileRef> ref = frame.fileRef();
-        if (!ref || frame.damaged() || !copiable(ref->file->version()))
+        if (!ref || frame.damaged())
+            return false;
+        if (const KnownVersion* from = knownVersion(ref->file->version()); !from || !from->framesCopied)
             return false;
         const std::optional<QByteArray> bytes = ref->file->read(ref->at, ref->end);  // nothing if the file has changed
         if (!bytes)
@@ -2639,14 +2676,6 @@ private:
         QByteArray payload;
     };
 
-    // The versions whose frame chunks are the ones this build writes: 0.1.4's, and the seven after it.
-    static bool copiable(std::uint32_t version) {
-        return version == DoodleFormat::kAnimationVersion || version == DoodleFormat::kEightBitVersion ||
-               version == DoodleFormat::kSharedTilesVersion || version == DoodleFormat::kOffCanvasMaskVersion ||
-               version == DoodleFormat::kSplitTilesVersion || version == DoodleFormat::kModelledTilesVersion ||
-               version == DoodleFormat::kCompositesVersion || version == DoodleFormat::kStylesVersion;
-    }
-
     // The frame's chunks from its bytes: each whole, a layer's or a mask's, its CRC right and the one its reference recorded.
     static std::optional<std::vector<RawChunk>> verifiedChunks(const FrameFileRef& ref, const QByteArray& bytes) {
         std::vector<RawChunk> chunks;
@@ -2680,11 +2709,7 @@ private:
             return std::nullopt;
         FrameNodes nodes = *outline;
         file_limits::DecodeBudget budget;
-        TileSource source;
-        source.allowed = ref.file->version() >= DoodleFormat::kSharedTilesVersion;
-        source.offCanvasMasks = ref.file->version() >= DoodleFormat::kOffCanvasMaskVersion;
-        source.splitTiles = ref.file->version() >= DoodleFormat::kSplitTilesVersion;
-        source.modelledTiles = ref.file->version() >= DoodleFormat::kModelledTilesVersion;
+        TileSource source = tilesOf(ref.file->version());
         source.base = ref.at;
         source.fileSize = ref.file->size();
         const std::shared_ptr<SavedFile> file = ref.file;
@@ -3443,12 +3468,7 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
     if (!isOurMagic(reinterpret_cast<const char*>(h.span(kMagic.size()))))
         return R::failure(FileError{FileError::Kind::NotADoodleFile, {}});
     const std::uint32_t version = h.u32();
-    if (version != DoodleFormat::kVersion && version != DoodleFormat::kAnimationVersion && version != DoodleFormat::kTrackSharedVersion &&
-        version != DoodleFormat::kOneTrackVersion && version != DoodleFormat::kFramesTracksVersion &&
-        version != DoodleFormat::kEightBitVersion && version != DoodleFormat::kSharedTilesVersion &&
-        version != DoodleFormat::kOffCanvasMaskVersion && version != DoodleFormat::kSplitTilesVersion &&
-        version != DoodleFormat::kModelledTilesVersion && version != DoodleFormat::kCompositesVersion &&
-        version != DoodleFormat::kStylesVersion)
+    if (!knownVersion(version))
         return R::failure(FileError{FileError::Kind::UnsupportedVersion, QStringLiteral("(file version %1)").arg(version)});
 
     auto first = readChunk(device);
@@ -3471,11 +3491,7 @@ FileResult<LoadedDocument> readDoodle(QIODevice& device, bool references, ReadCh
         return R::failure(parsed.error());
     Manifest description = parsed.value();
     DocumentContent& content = description.content;
-    TileSource tiles;
-    tiles.allowed = version >= DoodleFormat::kSharedTilesVersion;
-    tiles.offCanvasMasks = version >= DoodleFormat::kOffCanvasMaskVersion;
-    tiles.splitTiles = version >= DoodleFormat::kSplitTilesVersion;
-    tiles.modelledTiles = version >= DoodleFormat::kModelledTilesVersion;
+    TileSource tiles = tilesOf(version);
     tiles.fileSize = device.isSequential() ? std::numeric_limits<qint64>::max() : device.size();
     if (!device.isSequential())  // a blob in a frame left in the file (opened on demand) is read from there
         tiles.fetch = [&device](qint64 at, qint64 length) -> std::optional<QByteArray> {

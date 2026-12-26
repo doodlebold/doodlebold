@@ -338,7 +338,6 @@ void FrameStrip::setDocument(Document* doc) {
     m_selectedSounds.clear();
     setSelectionActive(false);  // the timeline now shows another canvas
     m_wanted.clear();
-    m_wantedSet.clear();
     m_compositeThumbs.setDocument(doc);
     if (doc) {
         connect(doc, &Document::animationChanged, this, [this] {
@@ -472,7 +471,6 @@ void FrameStrip::selectSounds(std::set<int> ids) {
     m_selectedSounds = std::move(ids);
     update();
     noteFramesChosen();
-    emit soundSelectionChanged();
 }
 
 // Frames that are gone are let go; with none left, the current frame is selected. The current frame kept selected, not picked,
@@ -1947,10 +1945,8 @@ QImage FrameStrip::thumbnail(int track, int frame) {
     // A thumbnail an edit left stale keeps showing, without the loading sign, until the canvas is idle: then it is wanted.
     const bool stale = it == m_thumbs.end() || (it->second.key != contentKey(track, frame) && canvas_idle::idle());
     const auto same = [&](const Cell& c) { return c.track == track && c.frame == frame; };
-    if (stale && std::ranges::none_of(m_wanted, same)) {
+    if (stale && std::ranges::none_of(m_wanted, same))
         m_wanted.push_back({track, frame});
-        m_wantedSet.insert(id);
-    }
     return it != m_thumbs.end() ? it->second.image : QImage();
 }
 
@@ -1962,13 +1958,7 @@ void FrameStrip::makeNextThumbnail() {
         return;  // the one being made asks for the next
     const bool idle = canvas_idle::idle();
     if (!idle)
-        std::erase_if(m_wanted, [this](const Cell& c) {
-            const int id = frameIdOf(m_doc->animation(), c.track, c.frame);
-            const bool stale = m_thumbs.contains(id);
-            if (stale)
-                m_wantedSet.erase(id);
-            return stale;
-        });
+        std::erase_if(m_wanted, [this](const Cell& c) { return m_thumbs.contains(frameIdOf(m_doc->animation(), c.track, c.frame)); });
     if (m_wanted.empty()) {
         if (idle)
             update(cellRect(m_doc->currentFrame()));  // a repaint finds whether the current frame changed
@@ -1976,7 +1966,6 @@ void FrameStrip::makeNextThumbnail() {
     }
     const Cell cell = m_wanted.front();
     m_wanted.erase(m_wanted.begin());
-    m_wantedSet.erase(frameIdOf(m_doc->animation(), cell.track, cell.frame));
     const Animation& a = m_doc->animation();
     const bool gone = cell.track >= trackCount() || cell.frame + 1 >= static_cast<int>(starts(cell.track).size());
     const int id = gone ? 0 : frameIdOf(a, cell.track, cell.frame);

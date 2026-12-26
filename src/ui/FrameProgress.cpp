@@ -1,10 +1,13 @@
 #include "ui/FrameProgress.h"
 
-#include <QCoreApplication>
+#include <QApplication>
 #include <QLocale>
 #include <QProgressDialog>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <thread>
 
 namespace doodlebold {
 
@@ -53,4 +56,34 @@ EditResult<> withFrameProgress(QWidget* parent, const QString& title, const QStr
     return done;
 }
 
+bool runUnderProgress(QWidget* parent, const QString& title, const QString& doing, int total,
+                      const std::function<void(const WorkProgress&)>& work) {
+    std::atomic<int> done{0};
+    std::atomic<int> steps{total};
+    std::atomic<bool> cancel{false};
+    std::atomic<bool> finished{false};
+    std::thread worker([&] {
+        work([&](int n, int of) {
+            done = n;
+            steps = of;
+            return !cancel.load();
+        });
+        finished = true;
+    });
+    QProgressDialog progress(doing, QCoreApplication::translate("FrameProgress", "Cancel"), 0, total, parent);
+    progress.setWindowTitle(title);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(kProgressShowsAfterMs);
+    while (!finished) {
+        progress.setMaximum(std::max(1, steps.load()));
+        progress.setValue(std::min(done.load(), std::max(0, steps.load() - 1)));  // short of full, which would close it
+        if (progress.wasCanceled())
+            cancel = true;
+        QApplication::processEvents(QEventLoop::AllEvents, kProgressEventsMs);
+        std::this_thread::sleep_for(std::chrono::milliseconds(kProgressPollMs));
+    }
+    worker.join();
+    progress.reset();
+    return cancel;
+}
 }
