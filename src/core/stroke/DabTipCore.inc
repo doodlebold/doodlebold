@@ -350,8 +350,6 @@ DabPainter::Dab DabPainter::dabOf(std::size_t first, std::size_t count, std::siz
 std::size_t DabPainter::stampsPerDab() const {
     const auto& byEdge = m_mixing.kind == TipMixing::Kind::Brush ? kBrushStampsPerDab : kStampsPerDab;
     const std::size_t stamps = byEdge[static_cast<std::size_t>(std::clamp(m_tip.edge, 0, 4))];
-    if (m_mixing.stampPerDab)  // each stamp picks up and mixes on its own
-        return 1;
     if (m_mixing.kind != TipMixing::Kind::Marker)
         return stamps;
     const std::size_t atOldSpacing = static_cast<std::size_t>(

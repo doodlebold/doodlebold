@@ -15,6 +15,9 @@ constexpr float kMostPassedShape = 0.999f;
 // Counting a mixing stroke's passes (DabPainter::countPasses): stamps closer than this share of their width are counted together, as a
 // circle for each would cost more than it shows.
 constexpr double kLeastCountedShare = 0.05;
+// Pressure falling this much a pixel travelled, or faster, takes mixMemory all the way down to fallMemory (memoryFor); slower, that share of
+// the way. Fitted to the reference's ramp over a field.
+constexpr double kFallRate = 0.003;
 constexpr double kNearlySolid = 0.999999;  // the most a stamp's opacity counts as, so its density stays finite: 13.8, over a full coat's 8
 constexpr float kPassRounding = 0.001f;  // of a pass: over what a pass's sum may gain by rounding each stamp to kPassSteps
 // The outline along the path (alongTable): its table's places and steps, and where a pass's profile turns whole.

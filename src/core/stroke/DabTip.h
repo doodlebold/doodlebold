@@ -122,14 +122,12 @@ struct TipMixing {
     double meltFirmPower = 1.0;  // with depositsTowardPaint, the melt is times (1 - firmness from Blur Pressure) to this
     bool pickUpAtPen = false;  // it picks up under its pen sample's last stamp, where the pen is, not the dab's middle one
     double penReach = 0.0;  // with pickUpAtPen, at most this many stamp diameters ahead of the dab
-    bool stampPerDab = false;  // each stamp is a dab of its own, so it picks up and mixes at every stamp
     bool pickUpEachStamp = false;  // a dab picks up at each of its stamps, what it carries following each
     bool meltsOwnPaint = false;  // the melt reads the layer as it shows and softens the stroke's own paint with what's under
     bool paintCeiling = false;  // what it picks up counts as paint at 1 - Dilution, or its own opacity if that's more, so passes
     // over thin paint build toward a ceiling rather than toward opaque, and opaque paint stays opaque
     double mixMemory = kMixMemory;  // the most density a pixel's paint counts as already holding when a dab mixes into it
-    double fallMemory = -1.0;  // while pressure falls, mixMemory comes down toward this, all the way at fallRate. Below 0, it doesn't
-    double fallRate = 0.003;  // pressure per pixel travelled, fitted to the reference's ramp over a field
+    double fallMemory = -1.0;  // while pressure falls, mixMemory comes down toward this (kFallRate). Below 0, it doesn't
     double firmLetGo =
         1.0;  // at full pressure persistenceStamps is this share of itself, straight from Blur Pressure up, so it lets go sooner
     bool transparentColour = false;  // painting with a colour with no alpha: it mixes toward transparent

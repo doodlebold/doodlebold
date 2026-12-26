@@ -323,7 +323,6 @@ struct StampTip {
     // share of Density, and a line builds up past it.
     bool densityAssist = true;
     double leastSpacing = -1.0;  // above 0, px: the closest this tip's stamps go, in place of kLeastSpacing: the Pencil's
-    double closestStep = 0.5;  // px: with fadeStep, stamps put in between never go closer than this
     // A tap leaves two stamps, at the stroke's first move and where the pen landed at the most pressure it reached, each this share
     // of the line's coverage, less on a wide tap: times (tapFullRadius / r)^tapFalloff past tapFullRadius. At 0 it's one stamp,
     // solved as a line's.
@@ -561,7 +560,6 @@ private:
     // The share of a pass formed stamp i makes over pixel (x, y), for DensityTile::passes: within its round outline, the path it stands
     // for over its diameter, so a pass through the middle adds about 1 whatever the spacing. 0 when they aren't counted.
     float passOf(std::size_t i, int x, int y) const;
-    bool skirtEight(Job& job, std::size_t i, int x, int y) const;
     bool skirtEightAvx2(Job& job, std::size_t i, int x, int y) const;
     // What stamp i adds at a pixel: its density and the share of the pixel it covers, and with a skirt what the skirt adds besides, which
     // the record takes as it is; false where it lays nothing.

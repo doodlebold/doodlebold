@@ -130,15 +130,6 @@ bool DabPainter::showEightWet(Laying& laying, const std::vector<GridColumn>& col
         const __m256 kept = _mm256_mul_ps(between(ak[c], bk[c]), over);
         o[c] = _mm256_add_ps(u[c], _mm256_mul_ps(_mm256_sub_ps(kept, u[c]), coverage));
     }
-    if (!m_mixing.transparentColour) {  // a colour never thins what's there, as shown() has it
-        const __m256 thinner =
-            _mm256_and_ps(_mm256_cmp_ps(o[3], u[3], _CMP_LT_OQ), _mm256_cmp_ps(o[3], _mm256_set1_ps(kLeastShownAlpha), _CMP_GT_OQ));
-        if (_mm256_movemask_ps(thinner) != 0) {
-            const __m256 up = _mm256_div_ps(u[3], o[3]);
-            for (__m256& v : o)
-                v = _mm256_blendv_ps(v, _mm256_mul_ps(v, up), thinner);
-        }
-    }
     const __m256 one = _mm256_set1_ps(1.0f), scale = _mm256_set1_ps(static_cast<float>(kChannelOne)), half = _mm256_set1_ps(0.5f);
     __m256 t[4];
     for (int c = 0; c < 4; ++c)

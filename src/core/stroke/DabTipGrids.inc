@@ -386,6 +386,8 @@ void DabPainter::showGridRows(const Dab& dab, const Premultiplied& paint, Laying
                 dabShape[static_cast<std::size_t>(x + i - dabShapeLeft)] = most[i];
     };
     const bool scalarOnly = s_onePixelAtATime.load(std::memory_order_relaxed);
+    // Without Preserve Opacity only the transparent colour is on this grid (DabPainter's constructor), so the pixels shown several at once
+    // need none of shown()'s raising, which keeps a colour from thinning what's there.
     const bool fourAtOnce = !scalarOnly && m_paint.mode != LayMode::KeepAlpha && reach.keepsUnderAsPixels;  // the Brush: under is the tile
     const bool eightAtOnce = fourAtOnce && cell >= kWideLanes;
     const bool melts = wet && reach.under.owned();
@@ -743,14 +745,6 @@ bool DabPainter::showFour(Laying& laying, const std::vector<GridColumn>& columns
         const __m128 kept = _mm_mul_ps(_mm_add_ps(_mm_mul_ps(vwa, keptA(c)), _mm_mul_ps(vwb, keptB(c))), over);
         o[c] = _mm_add_ps(u[c], _mm_mul_ps(_mm_sub_ps(kept, u[c]), coverage));
     }
-    if (!m_mixing.transparentColour) {  // a colour never thins what's there, as shown() has it
-        const __m128 thinner = _mm_and_ps(_mm_cmplt_ps(o[3], u[3]), _mm_cmpgt_ps(o[3], _mm_set1_ps(kLeastShownAlpha)));
-        if (_mm_movemask_ps(thinner) != 0) {
-            const __m128 up = _mm_div_ps(u[3], o[3]);
-            for (__m128& v : o)
-                v = _mm_or_ps(_mm_and_ps(thinner, _mm_mul_ps(v, up)), _mm_andnot_ps(thinner, v));
-        }
-    }
     // toChannel, and no colour over its alpha: truncation keeps order, so the least of two before it is the least after.
     const __m128 one = _mm_set1_ps(1.0f), scale = _mm_set1_ps(static_cast<float>(kChannelOne)), half = _mm_set1_ps(0.5f);
     __m128 t[4];
@@ -881,14 +875,6 @@ bool DabPainter::showFourSoft(Laying& laying, const std::vector<GridColumn>& col
         const __m128 kept = _mm_mul_ps(_mm_add_ps(_mm_mul_ps(vwa, keptA(c)), _mm_mul_ps(vwb, keptB(c))), over);
         o[c] = _mm_add_ps(u[c], _mm_mul_ps(_mm_sub_ps(kept, u[c]), coverage));
     }
-    if (!m_mixing.transparentColour) {
-        const __m128 thinner = _mm_and_ps(_mm_cmplt_ps(o[3], u[3]), _mm_cmpgt_ps(o[3], _mm_set1_ps(kLeastShownAlpha)));
-        if (_mm_movemask_ps(thinner) != 0) {
-            const __m128 up = _mm_div_ps(u[3], o[3]);
-            for (__m128& v : o)
-                v = _mm_or_ps(_mm_and_ps(thinner, _mm_mul_ps(v, up)), _mm_andnot_ps(thinner, v));
-        }
-    }
     const __m128 scale = _mm_set1_ps(static_cast<float>(kChannelOne)), half = _mm_set1_ps(0.5f);
     __m128 t[4];
     for (int c = 0; c < 4; ++c)
@@ -979,15 +965,6 @@ bool DabPainter::showEight(Laying& laying, const std::vector<GridColumn>& column
     for (int c = 0; c < 4; ++c) {
         const __m256 kept = _mm256_mul_ps(blend(c0.kept[static_cast<std::size_t>(c)], c1.kept[static_cast<std::size_t>(c)]), over);
         o[c] = _mm256_add_ps(u[c], _mm256_mul_ps(_mm256_sub_ps(kept, u[c]), coverage));
-    }
-    if (!m_mixing.transparentColour) {  // a colour never thins what's there, as shown() has it
-        const __m256 thinner =
-            _mm256_and_ps(_mm256_cmp_ps(o[3], u[3], _CMP_LT_OQ), _mm256_cmp_ps(o[3], _mm256_set1_ps(kLeastShownAlpha), _CMP_GT_OQ));
-        if (_mm256_movemask_ps(thinner) != 0) {
-            const __m256 up = _mm256_div_ps(u[3], o[3]);
-            for (__m256& v : o)
-                v = _mm256_blendv_ps(v, _mm256_mul_ps(v, up), thinner);
-        }
     }
     const __m256 one = _mm256_set1_ps(1.0f), scale = _mm256_set1_ps(static_cast<float>(kChannelOne)), half = _mm256_set1_ps(0.5f);
     __m256 t[4];
