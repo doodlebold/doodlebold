@@ -91,8 +91,10 @@ public:
 
 protected:
     bool event(QEvent* event) override {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
         if (event->type() == QEvent::DevicePixelRatioChange)
             draw();
+#endif
         return QWidget::event(event);
     }
     void paintEvent(QPaintEvent*) override {
