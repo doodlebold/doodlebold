@@ -254,6 +254,7 @@ TEST(OlderFiles, StrayLayerJoinsWaitingFrame) {
     ASSERT_TRUE(in.open(QIODevice::ReadOnly));
     const auto opened = DoodleFormat().read(in);
     ASSERT_TRUE(opened) << qPrintable(opened.error().describe());
+    in.close();  // as the program closes it once read: Windows replaces no file that is open
     const auto expectWhole = [&](const DocumentContent& read) {
         const FrameLease frame = read.state.animation.tracks[1].frames.front().layers->read();
         ASSERT_EQ(frame->size(), 2u);
