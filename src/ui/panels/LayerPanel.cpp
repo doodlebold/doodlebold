@@ -1200,18 +1200,18 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
     const int pad = Theme::metric(Theme::Metric::Padding);
     layout->setContentsMargins(pad, pad, pad, pad);
     layout->setSpacing(pad);
-    m_framesNote = components::mutedLabel(tr("Multiple frames selected"), this);
-    m_framesNote->setObjectName(QStringLiteral("multipleFramesNote"));
-    m_framesNote->hide();
-    layout->addWidget(m_framesNote);
     layout->addWidget(m_controls);
     layout->addWidget(m_buttons);
     m_listArea = new QStackedLayout;
     layout->addLayout(m_listArea, 1);
+    m_framesNote = components::mutedLabel(tr("Multiple frames selected"), this);
+    m_framesNote->setObjectName(QStringLiteral("multipleFramesNote"));
+    m_framesNote->setAlignment(Qt::AlignCenter);
     m_compositeNote = components::mutedLabel(tr("Composite selected"), this);
     m_compositeNote->setObjectName(QStringLiteral("compositeSelectedNote"));
     m_compositeNote->setAlignment(Qt::AlignCenter);
     m_listArea->addWidget(m_view);
+    m_listArea->addWidget(m_framesNote);
     m_listArea->addWidget(m_compositeNote);
 
     // Controls → document. Syncing from the document blocks these signals, so it never creates an undo step.
@@ -1377,7 +1377,6 @@ void LayerPanel::setFramesSelected(bool several) {
     if (several == m_framesSelected)
         return;
     m_framesSelected = several;
-    m_framesNote->setVisible(several);
     syncGreyed();
 }
 
@@ -1419,7 +1418,10 @@ void LayerPanel::syncGreyed() {
             m_view->clearFocus();
     }
     syncControls();
-    m_listArea->setCurrentWidget(m_onBlock && !m_framesSelected ? static_cast<QWidget*>(m_compositeNote) : m_view);
+    if (greyed())
+        m_listArea->setCurrentWidget(m_framesSelected ? m_framesNote : m_compositeNote);
+    else
+        m_listArea->setCurrentWidget(m_view);
 }
 
 void LayerPanel::setDocument(Document* doc) {
