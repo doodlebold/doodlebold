@@ -1,5 +1,6 @@
 #include "core/document/TransformSession.h"
 #include "core/layers/Compositor.h"
+#include "core/selection/SelectionOps.h"
 
 #include <QPainter>
 #include <QRandomGenerator>
@@ -326,6 +327,35 @@ TEST(TransformSessionGpuPreview, StylesFloatWithTheLayer) {
         EXPECT_EQ(f.shown(), s->styledBounds());
         EXPECT_EQ(f.source.pixelColor(QPoint(97, 80) - f.sourceRect.topLeft()), QColor(0x10, 0x20, 0xf0)) << "the stroke";
         const QImage dragged = movedPreview(f, s->offset());
+        s->endDrag();
+        EXPECT_LE(mostApart(dragged, s->image()), kEightBits);
+    }
+}
+
+// A folder dragged whole keeps its styles, round what its mask shows of it, and those of the layers in it.
+TEST(TransformSessionGpuPreview, StylesFloatWithAFolder) {
+    for (const bool masked : {false, true}) {
+        SCOPED_TRACE(masked ? "masked" : "with a styled layer in it");
+        Document doc(kCanvas, Qt::white);
+        redSquare(doc);
+        const LayerId layer = doc.currentLayerId();
+        const LayerId folder = doc.addFolder().value();
+        ASSERT_TRUE(doc.moveLayers({layer}, folder, 0));
+        ASSERT_TRUE(doc.pasteLayerStyles({folder}, strokeAndShadow()));
+        if (masked) {
+            ASSERT_TRUE(doc.setSelection(selection::rectangle(kCanvas, QRectF(90, 50, 40, 80), false)));
+            ASSERT_TRUE(doc.addLayerMask(folder));
+            doc.setMaskTarget(false);
+        } else {
+            ASSERT_TRUE(doc.pasteLayerStyles({layer}, strokeAndShadow()));
+        }
+        doc.setCurrentLayer(folder);
+        auto s = begin(doc, TransformMode::Resize);
+        s->setGpuPreview(true);
+        ASSERT_TRUE(s->gpuPreview());
+        dragInSteps(*s, H::Inside, {110, 70}, {150, 95});
+        const QPointF moved = s->floatingQuad().corner[0] - QPointF(s->sourceBounds().topLeft());
+        const QImage dragged = movedPreview(s->floatingPreview(), moved.toPoint());
         s->endDrag();
         EXPECT_LE(mostApart(dragged, s->image()), kEightBits);
     }
