@@ -358,6 +358,8 @@ Result<QString, ResourceError> BrushResourceLibrary::importImage(ResourceKind ki
         QFile::remove(to);
         if (!QDir().mkpath(kindFolder(kind)) || !QFile::copy(settingsFile, to))
             return Result<QString, ResourceError>::failure(ResourceError::WriteFailed);
+        // A copy takes the read-only mark along, and Windows deletes no file that has it.
+        QFile::setPermissions(to, QFile::permissions(to) | QFile::WriteOwner | QFile::WriteUser);
     }
     if (!add({{kind, name, asKept(kind, image)}}).ok())
         return Result<QString, ResourceError>::failure(ResourceError::WriteFailed);

@@ -259,6 +259,27 @@ TEST(BrushResources, AShapesSettingsFileComesWithIt) {
     EXPECT_FALSE(QFile::exists(QDir(lib.kindFolder(ResourceKind::Shape)).filePath(QStringLiteral("Drop.ini"))));
 }
 
+// Windows copies a file's read-only mark with it, and deletes no file that has one: the settings of a shape imported from such a
+// file could be neither replaced nor removed.
+TEST(BrushResources, ReadOnlySettingsAreReplaced) {
+    QTemporaryDir source, dir;
+    QImage picture(32, 32, QImage::Format_Grayscale8);
+    picture.fill(0);
+    const QString pictureFile = source.filePath(QStringLiteral("Splash.png"));
+    ASSERT_TRUE(picture.save(pictureFile));
+    QFile ini(source.filePath(QStringLiteral("Splash.ini")));
+    ASSERT_TRUE(ini.open(QIODevice::WriteOnly));
+    ini.write("[Parameters]\nDensity = 40\n");
+    ini.close();
+    ASSERT_TRUE(ini.setPermissions(QFile::ReadOwner | QFile::ReadUser));
+    BrushResourceLibrary lib(dir.path());
+    ASSERT_TRUE(lib.importImage(ResourceKind::Shape, pictureFile).ok());
+    EXPECT_TRUE(lib.importImage(ResourceKind::Shape, pictureFile, BrushResourceLibrary::SameName::Replace).ok());
+    ASSERT_TRUE(lib.remove(ResourceKind::Shape, QStringLiteral("Splash")));
+    EXPECT_FALSE(QFile::exists(QDir(lib.kindFolder(ResourceKind::Shape)).filePath(QStringLiteral("Splash.ini"))));
+    ini.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser | QFile::WriteUser);  // so the folder can be deleted
+}
+
 // Flat Nib comes with a settings file that makes it a calligraphic nib: held still at its Angle, its stamps close enough that
 // none shows. Choosing it puts those into the tool's.
 TEST(BrushResources, FlatNibIsCalligraphic) {
