@@ -97,7 +97,6 @@ private:
     QCheckBox* m_preview = nullptr;
     PatternList* m_patterns = nullptr;
     std::vector<std::pair<ValueBar*, LayerStyles::Light*>> m_angles;  // the Angle bar of each style that has a light
-    bool m_tickPressed = false;  // the press on the list ticked or unticked its row, so it isn't also one that turns the row on
 };
 
 }

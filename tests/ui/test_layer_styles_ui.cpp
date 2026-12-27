@@ -87,17 +87,19 @@ struct Dialog {
 
 }
 
-// A press on a style's name shows its settings and turns it on, its tick only turns it on or off, and the keyboard goes through the list
-// without turning anything on.
-TEST(LayerStylesDialog, NameTurnsOnTickToggles) {
+// A press on a style's name only shows its settings, as the keyboard's going through the list does; its tick turns it on or off.
+TEST(LayerStylesDialog, NameShowsTickToggles) {
     Dialog d;
     EXPECT_EQ(d.list()->currentRow(), Style::DropShadow) << "none is on: Drop Shadow";
     EXPECT_EQ(d.styles(), LayerStyles());
     d.clickName(Style::Stroke);
-    EXPECT_TRUE(d.styles().stroke.on);
     EXPECT_EQ(d.list()->currentRow(), Style::Stroke);
+    EXPECT_EQ(d.changes, 0);
+    EXPECT_EQ(d.styles(), LayerStyles());
+    d.clickTick(Style::Stroke);
+    EXPECT_TRUE(d.styles().stroke.on);
     d.clickName(Style::Stroke);
-    EXPECT_TRUE(d.styles().stroke.on) << "a second press leaves it on";
+    EXPECT_TRUE(d.styles().stroke.on) << "a press on its name leaves it on";
     d.clickTick(Style::Stroke);
     EXPECT_FALSE(d.styles().stroke.on);
     d.clickTick(Style::InnerGlow);
@@ -157,7 +159,7 @@ TEST(LayerStylesDialog, BoxShowsTickedStyles) {
     Dialog d;
     auto* box = control<QWidget>(*d.dialog, "stylesPreviewBox");
     const QImage plain = box->grab().toImage();
-    d.clickName(Style::Stroke);
+    d.clickTick(Style::Stroke);
     const QImage stroked = box->grab().toImage();
     EXPECT_NE(stroked, plain);
     auto* preview = control<QCheckBox>(*d.dialog, "stylesPreview");
@@ -570,8 +572,8 @@ TEST_F(LayerStylesUiTest, EveryStyleHasItsPage) {
     const QSize opened = dialog()->size();
     auto* list = control<QListWidget>(*dialog(), "stylesList");
     EXPECT_TRUE(list->viewport()->rect().contains(list->visualItemRect(list->item(Style::DropShadow)))) << "every row is in sight";
-    for (int style = 0; style < LayerStylesDialog::StyleCount; ++style)  // the names turn all seven on, for the pictures
-        click(list->viewport(), list->visualItemRect(list->item(style)).center());
+    for (int style = 0; style < LayerStylesDialog::StyleCount; ++style)  // all seven on, for the pictures
+        list->item(style)->setCheckState(Qt::Checked);
     for (int style = 0; style < LayerStylesDialog::StyleCount; ++style) {
         click(list->viewport(), list->visualItemRect(list->item(style)).center());
         EXPECT_EQ(dialog()->size(), opened) << "it keeps its size";
