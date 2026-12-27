@@ -281,11 +281,13 @@ void TransformSession::copyTree() {
 void TransformSession::takeStyles() {
     m_styles.clear();
     m_stylesReach = {};
+    m_styled = false;
     if (!styles::anyShown(m_layers.root().children))
         return;
     const auto take = [this](const auto& self, const LayerNode& n) -> void {
         if (n.props.styles)
             m_styles.push_back({n.props.id, n.props.styles});
+        m_styled = m_styled || n.props.styles.shows();
         const QMargins reach = styles::reachOf(m_layers, n.props.id);
         m_stylesReach = {std::max(m_stylesReach.left(), reach.left()), std::max(m_stylesReach.top(), reach.top()),
                          std::max(m_stylesReach.right(), reach.right()), std::max(m_stylesReach.bottom(), reach.bottom())};
@@ -293,13 +295,16 @@ void TransformSession::takeStyles() {
             self(self, child);
     };
     for (const LayerId id : layer_ops::topMost(m_layers, m_selected.empty() ? std::vector{m_layer} : m_selected))
-        if (const LayerNode* n = m_layers.find(id))
+        if (const LayerNode* n = m_layers.find(id)) {
             take(take, *n);
+            for (const LayerNode* f = m_layers.parentOf(id); f && f->props.id != kNoLayer; f = m_layers.parentOf(f->props.id))
+                m_styled = m_styled || f->props.styles.shows();
+        }
     m_patternsMove = !m_selected.empty() || transform_edits::carriesPattern(m_doc.state(), m_layer);
 }
 
-// What moves shows its styles at rest, its patterns where the commit will leave them; while it is dragged it goes without, for making
-// them again at each step would hold the drag back.
+// What moves shows its styles at rest, its patterns where the commit will leave them. While it is dragged they aren't made again, for
+// that would hold each step back: the GPU's preview and a move carry a picture of them (withStyles), and the CPU's transform goes without.
 void TransformSession::putStyles(bool shown) {
     if (m_styles.empty())
         return;
@@ -312,12 +317,88 @@ void TransformSession::putStyles(bool shown) {
     layer_ops::movePatterns(m_layers, m_selected.empty() ? std::vector{m_layer} : m_selected, offset);
 }
 
+LayerStack TransformSession::styledTree() const {
+    LayerStack tree = m_layers;
+    for (const MovedStyles& of : m_styles)
+        if (LayerNode* n = tree.find(of.id))
+            n->props.styles = of.styles;
+    return tree;
+}
+
+namespace {
+
+// The layer as it is on its own: how it is laid on others is left to who draws its picture.
+LayerNode alone(LayerNode n) {
+    n.props.opacity = 100;
+    n.props.visible = true;
+    n.props.clipping = false;
+    n.props.mode = BlendMode::Normal;
+    return n;
+}
+
+}
+
+// The lifted layer or folder as one picture with its styles, and with those of the folders it is in as if it were alone in them.
+TiledImage TransformSession::withStyles(LayerNode lifted) const {
+    LayerNode shown = alone(std::move(lifted));
+    for (const LayerNode* f = m_layers.parentOf(m_layer); f && f->props.id != kNoLayer; f = m_layers.parentOf(f->props.id)) {
+        if (!f->props.styles.shows())
+            continue;
+        LayerNode around;
+        around.props = f->props;
+        around.children.push_back(std::move(shown));
+        shown = alone(std::move(around));
+    }
+    return Compositor::flatten({&shown}, m_doc.size());
+}
+
+// A mask that stays while its layer moves changes the styles' shape at each step, and layers clipped to a picture would show on its
+// shadow too: those go without their styles until the drag ends.
+void TransformSession::bakeMovedStyles(const std::vector<LayerNode>& nodes, bool moving) {
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const LayerNode& n = nodes[i];
+        const bool moves =
+            moving || (m_selected.empty() ? n.props.id == m_layer : std::ranges::find(m_selected, n.props.id) != m_selected.end());
+        if (!moves || !n.props.styles.shows()) {
+            bakeMovedStyles(n.children, moves);
+            continue;
+        }
+        if (holdsStillMask(n) || (i + 1 < nodes.size() && nodes[i + 1].props.clipping))
+            continue;
+        const LayerNode shown = alone(n);
+        TiledImage pixels = Compositor::flatten({&shown}, m_doc.size());
+        const QRect box = pixels.contentBounds(false);
+        m_pictures->push_back({n.props.id, std::move(pixels), box});
+    }
+}
+
+void TransformSession::showMovedStyles() {
+    if (!m_pictures) {
+        m_pictures.emplace();
+        bakeMovedStyles(m_doc.displayLayers().root().children, false);
+    }
+    m_dragTree = m_layers;
+    for (const StyledPicture& picture : *m_pictures) {
+        LayerNode* n = m_dragTree->find(picture.id);
+        if (!n)
+            continue;
+        LayerNode moved;
+        moved.props = n->props;
+        moved.props.kind = LayerKind::Raster;
+        if (moved.props.mode == BlendMode::PassThrough)
+            moved.props.mode = BlendMode::Normal;  // a folder's alone
+        moved.pixels = transform::moveExactly(picture.pixels, picture.box, transform::Turn::None, m_offset);
+        *n = std::move(moved);
+    }
+}
+
 bool TransformSession::followUnderlay() {
     // A tree without the moved layers is never copied: the session's own copy keeps them until the canvas cancels it.
     if (m_doc.underlayKey() == m_underlayKey || !layersPresent())
         return false;
     copyTree();
     m_floating.reset();
+    m_pictures.reset();
     refreshCpu(m_dragging);
     m_projection.invalidate(m_doc.rect());
     m_dirty |= m_doc.rect();
@@ -603,22 +684,25 @@ void TransformSession::setGpuPreview(bool on) {
 // The folder as one layer, its layers and its mask made into a picture once, which the GPU then draws as it draws a lifted layer: a
 // step costs the same however many layers are inside.
 FloatingPreview TransformSession::floatingFolder() const {
-    std::vector<const LayerNode*> inside;
-    const LayerNode paint = styles::unstyled(*m_folder);  // as a lifted layer is (FloatingPreview)
-    for (const LayerNode& child : paint.children)
-        inside.push_back(&child);
     LayerNode picture;
-    picture.pixels = Compositor::flatten(inside, m_doc.size());
-    picture.mask = m_folder->mask;
-    picture.props.maskEnabled = m_folder->props.maskEnabled;
-    bakeMask(picture);
+    if (m_styled) {
+        picture.pixels = withStyles(*m_folder);
+    } else {
+        std::vector<const LayerNode*> inside;
+        for (const LayerNode& child : m_folder->children)
+            inside.push_back(&child);
+        picture.pixels = Compositor::flatten(inside, m_doc.size());
+        picture.mask = m_folder->mask;
+        picture.props.maskEnabled = m_folder->props.maskEnabled;
+        bakeMask(picture);
+    }
     LayerStack tree = m_layers;
     LayerNode empty;
     empty.props = m_folder->props;
     empty.props.kind = LayerKind::Raster;
     empty.props.mode = BlendMode::Normal;  // Pass Through is a folder's alone
     *tree.find(m_layer) = std::move(empty);
-    return buildFloatingPreview(tree, m_layer, TiledImage(m_doc.size()), picture.pixels, m_box, m_doc.background());
+    return buildFloatingPreview(tree, m_layer, TiledImage(m_doc.size()), picture.pixels, m_box, m_doc.background(), m_stylesReach);
 }
 
 const FloatingPreview& TransformSession::floatingPreview() {
@@ -626,13 +710,19 @@ const FloatingPreview& TransformSession::floatingPreview() {
         m_floating = floatingFolder();
     if (!m_floating) {
         // The GPU draws the lifted pixels through the quad; a mask moves with them, so it is multiplied in for the preview.
-        const LayerNode* node = m_layers.find(m_layer);
+        const LayerStack tree = styledTree();
+        const LayerNode* node = tree.find(m_layer);
         LayerNode masked;
         masked.pixels = m_part;
         masked.mask = m_originalMask;
         masked.props.maskEnabled = node && node->props.maskEnabled;
         bakeMask(masked);
-        m_floating = buildFloatingPreview(m_layers, m_layer, m_rest, masked.pixels, m_box, m_doc.background());
+        if (node && m_styled) {
+            masked.mask.reset();
+            masked.props.styles = node->props.styles;
+            masked.pixels = withStyles(masked);
+        }
+        m_floating = buildFloatingPreview(tree, m_layer, m_rest, masked.pixels, m_box, m_doc.background(), m_stylesReach);
     }
     return *m_floating;
 }
@@ -753,7 +843,10 @@ void TransformSession::refreshCpu(bool dragQuality) {
             m_selection = moved.isEmpty() ? std::nullopt : std::optional<SelectionMask>(std::move(moved));
         }
     }
-    putStyles(!dragQuality);
+    m_dragTree.reset();
+    putStyles(!dragQuality || isIdentity());
+    if (dragQuality && m_kind == Kind::Move && !isIdentity() && !m_styles.empty() && !m_onMask && !m_originalSelection)
+        showMovedStyles();
     const QRect covered = coveredArea().marginsAdded(m_stylesReach);
     const QRect area = (m_lastArea | covered).intersected(m_doc.rect());
     m_lastArea = covered;
@@ -762,7 +855,7 @@ void TransformSession::refreshCpu(bool dragQuality) {
 }
 
 const QImage& TransformSession::image() {
-    return m_projection.image(m_layers);
+    return m_projection.image(m_dragTree ? *m_dragTree : m_layers);
 }
 
 QRect TransformSession::takeDirty() {

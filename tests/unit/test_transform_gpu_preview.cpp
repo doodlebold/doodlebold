@@ -1,11 +1,14 @@
 #include "core/document/TransformSession.h"
 #include "core/layers/Compositor.h"
 
+#include <QPainter>
 #include <QRandomGenerator>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
 using namespace doodlebold;
@@ -261,6 +264,99 @@ QImage inBox(const FloatingPreview& f) {
 
 }
 
+namespace {
+
+// A stroke round the paint and a shadow, which reach past it.
+LayerStyles strokeAndShadow() {
+    LayerStyles s;
+    s.stroke.on = true;
+    s.stroke.size = 6;
+    s.stroke.paint.colour = 0xff1020f0;
+    s.dropShadow.on = true;
+    return s;
+}
+
+// The most any channel of two pictures of one size differs by.
+int mostApart(const QImage& a, const QImage& b) {
+    int most = 0;
+    for (int y = 0; y < a.height(); ++y)
+        for (int x = 0; x < a.width(); ++x) {
+            const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+            most = std::max({most, std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)), std::abs(qBlue(p) - qBlue(q))});
+        }
+    return most;
+}
+
+// The preview drawn as a move by `offset` draws it.
+QImage movedPreview(const FloatingPreview& f, const QPoint& offset) {
+    QImage img = f.below;
+    QPainter p(&img);
+    p.setOpacity(f.opacity);
+    p.drawImage(f.sourceRect.topLeft() + offset, f.source);
+    p.setOpacity(1.0);
+    if (!f.above.isNull())
+        p.drawImage(0, 0, f.above);
+    return img;
+}
+
+constexpr int kEightBits = 2;  // levels a picture composited from 8-bit pictures may be off the compositor's own
+
+}
+
+// A dragged layer keeps its styles, and those of the folder it is in: they are in the picture that floats, which moved is the picture the
+// move leaves.
+TEST(TransformSessionGpuPreview, StylesFloatWithTheLayer) {
+    for (const bool folder : {false, true}) {
+        SCOPED_TRACE(folder ? "the folder's" : "the layer's");
+        Document doc(kCanvas, Qt::white);
+        redSquare(doc);
+        const LayerId layer = doc.currentLayerId();
+        LayerId styled = layer;
+        if (folder) {
+            styled = doc.addFolder().value();
+            ASSERT_TRUE(doc.moveLayers({layer}, styled, 0));
+        }
+        ASSERT_TRUE(doc.pasteLayerStyles({styled}, strokeAndShadow()));
+        auto s = TransformSession::beginMove(doc, layer, MarqueeOptions{}).value();
+        s->setGpuPreview(true);
+        ASSERT_TRUE(s->gpuPreview());
+        dragInSteps(*s, H::Inside, {110, 70}, {150, 95});
+        const FloatingPreview& f = s->floatingPreview();
+        EXPECT_EQ(f.box, QRect(100, 60, 40, 40));
+        EXPECT_EQ(f.shown(), s->styledBounds());
+        EXPECT_EQ(f.source.pixelColor(QPoint(97, 80) - f.sourceRect.topLeft()), QColor(0x10, 0x20, 0xf0)) << "the stroke";
+        const QImage dragged = movedPreview(f, s->offset());
+        s->endDrag();
+        EXPECT_LE(mostApart(dragged, s->image()), kEightBits);
+    }
+}
+
+// What is dragged keeps its styles where the CPU draws it too: two layers moved together, one in a folder that moves whole.
+TEST(TransformSession, StylesMoveWithSeveral) {
+    Document doc(kCanvas, Qt::white);
+    redSquare(doc);
+    const LayerId red = doc.currentLayerId();
+    const LayerId blue = doc.addLayer().value();
+    doc.paintTarget(blue).value()->fill(QRect(40, 30, 30, 30), Qt::blue);
+    doc.notifyPixelsChanged(blue, QRect(40, 30, 30, 30));
+    const LayerId folder = doc.addFolder().value();
+    ASSERT_TRUE(doc.moveLayers({blue}, folder, 0));
+    ASSERT_TRUE(doc.pasteLayerStyles({red, blue}, strokeAndShadow()));
+    auto s = TransformSession::beginMoveLayers(doc, {red, folder}, MarqueeOptions{}).value();
+    const QImage before = s->image().copy();
+    s->beginDrag(H::Inside, {110, 70});
+    s->dragTo({110.2, 70}, {});
+    EXPECT_EQ(s->image(), before) << "not moved yet";
+    s->dragTo({150, 95}, {});
+    const QImage dragged = s->image().copy();
+    s->endDrag();
+    EXPECT_LE(mostApart(dragged, s->image()), kEightBits);
+    s->beginDrag(H::Inside, {150, 95});
+    s->dragTo({110, 70}, {});
+    s->endDrag();
+    EXPECT_EQ(s->image(), before) << "back where it was";
+}
+
 // The lifted pixels' picture, put back in the box it was cut from, and the picture above them are TiledImage::toImage's to the
 // byte, wherever the box falls: across tiles and past missing ones, left of and above the canvas, and past the room a layer keeps
 // off it. The box is cut to the tiles the lifted pixels have.
@@ -377,6 +473,27 @@ TEST(TransformSessionGpuPreview, FadedTrackFloatsFaded) {
     EXPECT_EQ(f.above.pixelColor(210, 30), QColor(Qt::blue));
     EXPECT_EQ(f.below.pixelColor(210, 30), QColor(Qt::white));
 }
+
+// Two layers moved together on a faded track, whose folder has no id of its own: a styled one that isn't moved stays where it is.
+TEST(TransformSession, OnlyMovedStylesMove) {
+    constexpr int kHalf = 50;  // percent
+    Document doc(kCanvas, Qt::white);
+    twoFrames(doc);
+    const LayerId red = doc.currentLayerId();
+    const LayerId moved = doc.addLayer().value();
+    doc.paintTarget(moved).value()->fill(QRect(60, 60, 20, 20), Qt::green);
+    const LayerId still = doc.addLayer().value();
+    doc.paintTarget(still).value()->fill(QRect(200, 20, 30, 30), Qt::blue);
+    ASSERT_TRUE(doc.pasteLayerStyles({red, still}, strokeAndShadow()));
+    ASSERT_TRUE(doc.setTrackOpacity(0, kHalf));
+    auto s = TransformSession::beginMoveLayers(doc, {red, moved}, MarqueeOptions{}).value();
+    s->beginDrag(H::Inside, {110, 70});
+    s->dragTo({150, 95}, {});
+    const QImage dragged = s->image().copy();
+    s->endDrag();
+    EXPECT_LE(mostApart(dragged, s->image()), kEightBits);
+}
+
 // A Move dragged on the GPU and dropped never writes the canvas picture it took at the start, so it never copies it, and at the
 // drop the document recomposites its own picture in place.
 TEST(TransformSessionGpuPreview, DropRecompositesInPlace) {
@@ -394,7 +511,6 @@ TEST(TransformSessionGpuPreview, DropRecompositesInPlace) {
     EXPECT_EQ(after.pixelColor(145, 90), QColor(Qt::red)) << "moved";
     EXPECT_EQ(after.pixelColor(110, 70), QColor(Qt::white));
 }
-
 
 // The GPU draws the lifted pixels, and what lies above them, without the masks of the folders they are in. So a layer moved in a
 // folder whose mask is on drags on the CPU's preview, which keeps the folder's mask on it, at every depth.

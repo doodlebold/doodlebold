@@ -112,9 +112,10 @@ QImage pictureByTileRows(const TiledImage& pixels, const QRect& r) {
 }
 
 FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const TiledImage& rest, const TiledImage& part, const QRect& box,
-                                     const CanvasBackground& background) {
+                                     const CanvasBackground& background, const QMargins& reach) {
     FloatingPreview out;
     out.box = box;
+    out.reach = reach;
     const LayerNode* layer = layers.find(id);
     if (!layer)
         return out;
@@ -122,8 +123,8 @@ FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const
     out.opacity = shownOpacity(layers.root(), place, *layer);
     // Only the rectangle round the tiles the lifted pixels have is made into a picture, and uploaded: under a mask that shows a
     // 1200 px square of a 3000 px layer, a sixth of the box.
-    const QRect tiles = part.contentBounds(false).intersected(box);
-    out.sourceRect = tiles.isEmpty() ? box : tiles;
+    const QRect tiles = part.contentBounds(false).intersected(out.shown());
+    out.sourceRect = tiles.isEmpty() ? out.shown() : tiles;
     out.source = pictureByTileRows(part, out.sourceRect);
 
     if (const std::vector<const LayerNode*> later = laterNodes(layers.root(), place); !later.empty()) {
@@ -132,17 +133,11 @@ FloatingPreview buildFloatingPreview(const LayerStack& layers, LayerId id, const
             out.above = pictureByTileRows(flat, flat.rect());
     }
 
-    // The picture below: a copy of the tree with the layer reduced to `rest` and everything painted after it removed. The layer and the
-    // folders it is in are without their styles: the graphics card draws the lifted pixels plain, and a shadow of the rest alone would
-    // be no layer's.
+    // The picture below: a copy of the tree with the layer reduced to `rest` and everything painted after it removed.
     LayerStack tree = layers;
-    for (std::size_t depth = 0; LayerNode* folder : foldersOn(tree.root(), place)) {
+    for (std::size_t depth = 0; LayerNode* folder : foldersOn(tree.root(), place))
         folder->children.resize(place[depth++] + 1);
-        folder->props.styles = {};
-    }
-    LayerNode& left = *tree.find(id);
-    left.pixels = rest;
-    left.props.styles = {};
+    tree.find(id)->pixels = rest;
     out.below = QImage(tree.size(), QImage::Format_RGBA8888_Premultiplied);
     writeFirstInBands(out.below);
     Compositor::renderDisplay(tree, QRect(QPoint(0, 0), tree.size()), background, &out.below);

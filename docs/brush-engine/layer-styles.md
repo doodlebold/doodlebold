@@ -222,6 +222,26 @@ coverage a pixel, no division. The other modes go through `blend::blendSpan`. Bo
 **What they save.** A 500 px brush on 8000 × 6000 at 100 %, all seven styles, 4 cores: the first version, which sent every style
 through the general blend, took 19.7 ms a frame (median), and most of it was blending. As built it takes 7.8.
 
+## While a layer is dragged
+
+Making the styles again at each step of a move or a transform would hold the drag back. What is dragged is made into one picture with its
+styles, once, and each step carries that (`TransformSession::withStyles`, `bakeMovedStyles`). That took 7 to 29 ms with a shadow and 22 to
+95 ms with six styles on paint 500 to 1500 px across, and 364 ms with six on a whole 3000 × 3000 canvas (RTX 4070 SUPER's machine, once
+at the start).
+
+- A move shows what it leaves.
+- A resize, turn, Deform or Warp carries the styles with the picture, so a shadow turns with it and a stroke widens. They are drawn afresh
+  when the drag pauses or ends.
+- They go without until then where the processor draws a resize, turn, Deform or Warp (a layer in a folder with a mask on), where a mask
+  stays while its layer moves or moves alone, where only a selected part moves and the processor draws it, and, among several layers moved together, where layers are clipped to a styled one.
+
+### `kStyledCells` (`src/ui/FloatingLayerRenderer.cpp`)
+
+**What it does.** 1 cell more on each side of a warp's grid, for what the styles draw round the box.
+
+**Why.** The default grid's cell is a third of the box, more than styles reach at ordinary sizes, and each one more makes the shader's
+array of points longer (169 points with one). What reaches farther is cut off there until the drag pauses.
+
 ## The dialog (`src/ui/LayerStylesDialog.cpp`, `src/ui/PatternList.cpp`)
 
 Sizes are in px at UI size 100 % and grow with it. All are the design's.

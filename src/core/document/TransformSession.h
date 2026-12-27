@@ -75,6 +75,8 @@ public:
     bool warping() const { return m_kind == Kind::Transform && m_mode == TransformMode::Warp; }
     const transform::Warp& warp() const { return m_warp; }
     QRect sourceBounds() const { return m_box; }
+    // sourceBounds() with what the styles draw round it: what floatingPreview()'s source covers.
+    QRect styledBounds() const { return m_box.marginsAdded(m_stylesReach); }
     const transform::Quad& quad() const { return m_quad; }
     QPoint offset() const { return m_offset; }  // Move sessions
     double perspective() const { return m_perspective; }
@@ -177,6 +179,10 @@ private:
     bool underStillMask() const;
     void takeStyles();
     void putStyles(bool shown);
+    LayerStack styledTree() const;
+    TiledImage withStyles(LayerNode lifted) const;
+    void bakeMovedStyles(const std::vector<LayerNode>& nodes, bool moving);
+    void showMovedStyles();
     FloatingPreview floatingFolder() const;
     QPointF centre() const;
 
@@ -224,7 +230,16 @@ private:
     };
     std::vector<MovedStyles> m_styles;
     QMargins m_stylesReach;  // how far round what moves they are drawn, with those of the folders it is in
+    bool m_styled = false;  // what moves shows a style, its own or one of the folders' it is in
     bool m_patternsMove = false;
+    // A move by the CPU: each styled layer or folder that moves, as one picture with its styles, made at the first step.
+    struct StyledPicture {
+        LayerId id;
+        TiledImage pixels;
+        QRect box;
+    };
+    std::optional<std::vector<StyledPicture>> m_pictures;
+    std::optional<LayerStack> m_dragTree;  // m_layers with those pictures where the drag has them; image() shows it in place of m_layers
 
     LayerStack m_layers;
     quint64 m_underlayKey = 0;  // the Document::underlayKey() m_layers was copied with

@@ -1,4 +1,5 @@
 #include "CanvasFrames.h"
+#include "ScreenshotSupport.h"
 #include "core/document/Document.h"
 #include "core/input/TabletStats.h"
 #include "core/document/TransformSession.h"
@@ -16,7 +17,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <memory>
+#include <optional>
 
 using namespace doodlebold;
 using test::Match;
@@ -423,6 +426,69 @@ TEST(CanvasPicture, TransformedLayerShowsOnGl) {
         };
         const Match m = test::compareUpright(*c.view, dragged, test::layersOf(c.doc), 0, kKernel, nearOutline);
         EXPECT_LE(m.off, mode == TransformMode::Deform ? kGuideLines : 0) << m;
+    }
+}
+
+// A layer with styles that reach past its paint keeps them while it is moved, resized, pulled out of shape and warped. The stroke has
+// one colour, so the styles show by it alone: a shadow or an outline carried with the picture isn't the one drawn afresh round it.
+TEST(CanvasPicture, DraggedLayerKeepsStylesOnGl) {
+    DOODLEBOLD_NEEDS_SHOWN_FRAMES();
+    const QRect paint(kDoc.width() / 2 - 60, kDoc.height() / 2 - 50, 120, 100);
+    const QRgb strokeColour = qRgb(16, 32, 240);
+    constexpr int kStroke = 12;  // px, wide enough to be hit in its middle under any of the shapes
+    constexpr int kNear = 40;  // levels a channel of the stroke's colour may be off, for the layer edge's softness
+    for (const std::optional<TransformMode> mode : {std::optional<TransformMode>(), std::optional(TransformMode::Resize),
+                                                    std::optional(TransformMode::Deform), std::optional(TransformMode::Warp)}) {
+        SCOPED_TRACE(mode ? transformModeKey(*mode).toStdString() : "moved");
+        QImage picture(kDoc, QImage::Format_ARGB32_Premultiplied);
+        picture.fill(Qt::transparent);
+        {
+            QPainter p(&picture);
+            p.fillRect(paint, Qt::red);
+        }
+        Canvas c(QImage(kDoc, QImage::Format_ARGB32_Premultiplied));
+        c.write(picture);
+        LayerStyles styles;
+        styles.stroke.on = styles.dropShadow.on = true;
+        styles.stroke.size = kStroke;
+        styles.stroke.paint.colour = strokeColour;
+        ASSERT_TRUE(c.doc.pasteLayerStyles({c.doc.currentLayerId()}, styles).ok());
+        c.look(1.0);
+        ASSERT_TRUE(c.view->beginTransform(mode.value_or(TransformMode::Resize)));
+        const TransformSession* session = c.view->transformSession();
+        const bool byCorner = mode.has_value();
+        const QPointF from = byCorner ? QPointF(paint.right() + 1, paint.bottom() + 1) : QPointF(paint.center());
+        const QPointF to = from + QPointF(40, 30);
+        c.drag(from, to);
+        const auto until = c.frames->count();
+        c.view->update();
+        ASSERT_TRUE(test::waitUntil([&] { return c.frames->count() > until; }));
+        ASSERT_TRUE(session->gpuPreviewActive()) << "the graphics card draws the drag";
+        const QImage dragged = c.frames->last();
+        const auto land = session->floatingLanding();
+        // Half the stroke's width past the middle of each half of each side, away from the handles.
+        const double half = kStroke / 2.0;
+        int seen = 0, asked = 0;
+        for (const double along : {0.25, 0.75})
+            for (const QPointF& p : {QPointF(paint.left() + along * paint.width(), paint.top() - half),
+                                     QPointF(paint.left() + along * paint.width(), paint.bottom() + 1 + half),
+                                     QPointF(paint.left() - half, paint.top() + along * paint.height()),
+                                     QPointF(paint.right() + 1 + half, paint.top() + along * paint.height())}) {
+                const QRgb got = dragged.pixel(c.onScreen(land(p)).toPoint());
+                ++asked;
+                seen += std::abs(qRed(got) - qRed(strokeColour)) <= kNear && std::abs(qGreen(got) - qGreen(strokeColour)) <= kNear &&
+                                std::abs(qBlue(got) - qBlue(strokeColour)) <= kNear
+                            ? 1
+                            : 0;
+            }
+        EXPECT_EQ(seen, asked);
+        EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(dragged),
+                                         QStringLiteral("styled_drag_%1").arg(mode ? transformModeKey(*mode) : QStringLiteral("move"))));
+        c.release(to);
+        ASSERT_TRUE(c.frames->next());
+        EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(c.frames->last()),
+                                         QStringLiteral("styled_drop_%1").arg(mode ? transformModeKey(*mode) : QStringLiteral("move"))));
+        c.view->commitTransform();
     }
 }
 
