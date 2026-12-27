@@ -1228,6 +1228,21 @@ TEST_F(FileUiTest, PictureOptionsAskedOnce) {
     EXPECT_EQ(d->filePath(), path("shot.jpg"));
 }
 
+#ifdef Q_OS_WIN
+// Windows takes a path in any letter case for the same file: opened twice, the two tabs would save over each other.
+TEST_F(FileUiTest, OtherLetterCaseIsTheSameFile) {
+    const Document saved(QSize(8, 8), Qt::white);
+    ASSERT_TRUE(
+        io::saveFile(saved.content(), path("picture.doodle"), *FormatRegistry::instance().byId(QStringLiteral("doodle"))).ok());
+    ASSERT_TRUE(files->openFile(path("picture.doodle")));
+    ASSERT_TRUE(files->openFile(path("PICTURE.doodle")));
+    EXPECT_EQ(tabs.count(), 1);
+    ASSERT_TRUE(tabs.requestCloseTab(0));
+    ASSERT_TRUE(files->openFile(path("PICTURE.doodle")));
+    EXPECT_EQ(files->recentFiles().filter(QStringLiteral("picture.doodle"), Qt::CaseInsensitive).size(), 1);
+}
+#endif
+
 TEST_F(FileUiTest, OpenedPictureIsUnsaved) {
     const QImage img = solid(QSize(40, 30), QColor(30, 60, 90));
     ASSERT_TRUE(img.save(path("photo.png")));

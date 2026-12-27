@@ -51,6 +51,15 @@ QString canonical(const QString& path) {
     return c.isEmpty() ? QFileInfo(path).absoluteFilePath() : c;
 }
 
+// Whether two canonical paths are one file's. On Windows they keep the letter case they were typed in, which it doesn't tell apart.
+bool sameFile(const QString& a, const QString& b) {
+#ifdef Q_OS_WIN
+    return a.compare(b, Qt::CaseInsensitive) == 0;
+#else
+    return a == b;
+#endif
+}
+
 }
 
 FileController::FileController(DocumentTabs* tabs, const FormatRegistry& registry, QWidget* dialogParent, QObject* parent)
@@ -259,7 +268,7 @@ bool FileController::openFile(const QString& path) {
     const QString where = canonical(path);
     for (int i = 0; i < m_tabs->count(); ++i)
         if (const CanvasView* v = m_tabs->canvasAt(i);
-            v && v->document() && !v->document()->filePath().isEmpty() && canonical(v->document()->filePath()) == where) {
+            v && v->document() && !v->document()->filePath().isEmpty() && sameFile(canonical(v->document()->filePath()), where)) {
             m_tabs->setCurrentIndex(i);
             return true;
         }
@@ -455,7 +464,7 @@ QStringList FileController::recentFiles() const {
 void FileController::addRecent(const QString& path) {
     QSettings s = app_identity::settings();
     QStringList recent = s.value(QStringLiteral("files/recent")).toStringList();
-    recent.removeAll(path);
+    recent.removeIf([&path](const QString& other) { return sameFile(other, path); });
     recent.prepend(path);
     while (recent.size() > kMaxRecent)
         recent.removeLast();
