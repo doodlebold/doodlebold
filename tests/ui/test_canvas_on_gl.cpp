@@ -393,7 +393,7 @@ TEST(CanvasPicture, TransformedLayerShowsOnGl) {
     DOODLEBOLD_NEEDS_SHOWN_FRAMES();
     constexpr double kHandles = 16;  // screen px round the box's outline that its line and handles may cover
     constexpr int kKernel = 6;  // levels OpenGL's picture of the pulled pixels may be off the compositor's: 1 here (llvmpipe)
-    constexpr int kGuideLines = 1600;  // px Deform's six guide lines, 1 px wide, take inside the box: 1,293 here
+    constexpr int kGuideLines = 2000;  // px Deform's seven guide lines, 1 px wide, take inside the box: 1,625 here
     for (const TransformMode mode : {TransformMode::Freeform, TransformMode::Deform}) {
         SCOPED_TRACE(mode == TransformMode::Freeform ? "Freeform" : "Deform");
         Stack c(true);

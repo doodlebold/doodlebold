@@ -1139,6 +1139,16 @@ TEST(TransformBoxTest, WarpBoxShowsItsGrid) {
     EXPECT_TRUE(test::saveScreenshot(QPixmap::fromImage(img), QStringLiteral("transform_box_warp")));
 }
 
+// A diagonal from the box's top-left corner to its bottom-right one, in Deform alone.
+TEST(TransformBoxTest, DeformShowsADiagonal) {
+    const QPointF onDiagonal(75, 55), onTheOther(85, 55);  // off the lines of the grid, every 10 px
+    for (const TransformMode mode : {TransformMode::Deform, TransformMode::Resize}) {
+        const QImage img = drawnBox(mode).image;
+        EXPECT_EQ(isWarpLine(boxPixel(img, onDiagonal)), mode == TransformMode::Deform);
+        EXPECT_FALSE(isWarpLine(boxPixel(img, onTheOther)));
+    }
+}
+
 // The warp lines follow the picture's mapping: with the box narrowed at the top, its middle crossing is where the picture's
 // middle lands, at Perspective 0 and 100, which put it apart.
 TEST(TransformBoxTest, WarpLinesFollowThePicture) {
