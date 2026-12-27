@@ -71,6 +71,23 @@ QRect buttonRect(const QRect& bar, int slot) {
                  DoodleboldStyle::kButtonSize, DoodleboldStyle::kButtonSize);
 }
 
+QPen markPen(const QColor& colour) {
+    QPen pen(colour, Theme::kGlyphStroke);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    return pen;
+}
+
+// The tick of a check box and of a menu's item, in a box of the indicator's size.
+void drawTick(QPainter* p, const QRectF& box, const QColor& colour) {
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing);
+    p->setPen(markPen(colour));
+    const auto at = [&box](double x, double y) { return box.topLeft() + QPointF(box.width() * x, box.height() * y); };
+    p->drawPolyline(QPolygonF({at(0.24, 0.52), at(0.43, 0.71), at(0.76, 0.30)}));
+    p->restore();
+}
+
 void drawButton(QPainter* p, const QRect& r, QStyle::SubControl which, bool hover, bool pressed, bool active) {
     p->save();
     p->setRenderHint(QPainter::Antialiasing);
@@ -351,6 +368,11 @@ QPixmap DoodleboldStyle::generatedIconPixmap(QIcon::Mode mode, const QPixmap& pi
 void DoodleboldStyle::drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter, const QWidget* widget) const {
     if (element == PE_IndicatorDockWidgetResizeHandle)
         return;
+    if (element == PE_IndicatorMenuCheckMark) {
+        // Fusion's is drawn without smoothing, which shows as steps at this size.
+        drawTick(painter, option->rect, option->palette.text().color());
+        return;
+    }
     if (element == PE_IndicatorCheckBox || element == PE_IndicatorRadioButton) {
         const bool enabled = option->state & State_Enabled;
         const bool on = option->state & State_On;
@@ -379,15 +401,14 @@ void DoodleboldStyle::drawPrimitive(PrimitiveElement element, const QStyleOption
                 painter->setBrush(accent);
             }
             painter->drawRoundedRect(box, radius, radius);
-            QPen mark(Theme::color(enabled ? Token::AccentText : Token::TextDisabled), Theme::kGlyphStroke);
-            mark.setCapStyle(Qt::RoundCap);
-            mark.setJoinStyle(Qt::RoundJoin);
-            painter->setPen(mark);
-            const auto at = [&box](double x, double y) { return box.topLeft() + QPointF(box.width() * x, box.height() * y); };
-            if (on)
-                painter->drawPolyline(QPolygonF({at(0.24, 0.52), at(0.43, 0.71), at(0.76, 0.30)}));
-            else if (partly)
+            const QColor mark = Theme::color(enabled ? Token::AccentText : Token::TextDisabled);
+            if (on) {
+                drawTick(painter, box, mark);
+            } else if (partly) {
+                painter->setPen(markPen(mark));
+                const auto at = [&box](double x, double y) { return box.topLeft() + QPointF(box.width() * x, box.height() * y); };
                 painter->drawLine(at(0.27, 0.5), at(0.73, 0.5));
+            }
         }
         painter->restore();
         return;
