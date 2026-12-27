@@ -72,6 +72,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QGuiApplication>
+#include <QSessionManager>
 #include <QLabel>
 #include <QMimeData>
 #include <QPointer>
@@ -155,6 +156,14 @@ MainWindow::MainWindow(QWidget* parent)
     m_options = new AppOptions(this);
     connect(m_options, &AppOptions::changed, this, &MainWindow::applyOptions);
     m_recovery = new RecoveryController(this);
+    // Asked while the session can still go on: by the time the system closes the window, it is ending the program too.
+    connect(
+        qGuiApp, &QGuiApplication::commitDataRequest, this,
+        [this](QSessionManager& session) {
+            if (!readyForSessionEnd(session.allowsInteraction()))
+                session.cancel();
+        },
+        Qt::DirectConnection);
     connect(m_recovery, &RecoveryController::documentRestored, this, &MainWindow::addDocument);
     connect(m_recovery, &RecoveryController::restoredWithNotes, this,
             [this](const QStringList& notes) { showError(notes.join(QLatin1Char('\n'))); });
@@ -1342,6 +1351,21 @@ void MainWindow::restoreLayout() {
         }
     }
     m_colorLayouts.clear();
+}
+
+bool MainWindow::readyForSessionEnd(bool mayAsk) {
+    // First, as the system may end the program before the question is answered: the next start then offers the copies.
+    CanvasView::settleAllStrokes();
+    m_recovery->saveCopies();
+    m_recovery->waitForWrites();
+    bool unsaved = false;
+    for (int i = 0; i < m_tabs->count(); ++i)
+        unsaved = unsaved || m_tabs->canvasAt(i)->document()->isModified();
+    if (!unsaved || !mayAsk)
+        return true;
+    if (QApplication::activeModalWidget())
+        return false;  // an open dialog may be at work on a canvas, so none is closed under it
+    return m_tabs->requestCloseAll();
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {

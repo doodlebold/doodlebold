@@ -103,6 +103,10 @@ public:
     // Once the window shows: unless Options › View turned it off, the once-a-day check that speaks only of a newer release.
     void checkForUpdatesAtStart();
 
+    // Before the user's session ends (a shutdown, a sign-out): asks about unsaved canvases as closing the window does, where the
+    // system lets it ask. False keeps the session going.
+    bool readyForSessionEnd(bool mayAsk);
+
 public slots:
     void newDocument();
     void openFiles(const QStringList& paths);
