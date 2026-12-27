@@ -50,9 +50,6 @@ elseif(MSVC)
   # linker listed, not into the middle of one an attacker picked. Compiler and linker both need the flag.
   add_compile_options(/guard:cf)
   add_link_options(/guard:cf)
-  # CET shadow stack: on processors and Windows versions that have it, return addresses are kept on a second stack the program
-  # can't write, and a return to a changed address stops the program. x86 and x64 only.
-  if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(x64|X86)$")
-    add_link_options(/CETCOMPAT)
-  endif()
+  # Left out: the CET shadow stack (/CETCOMPAT), a second copy of every return address that the program can't write. Painting makes
+  # many small calls, and it made them 8 % slower (stroke_speed_bench --small-tips, 5 to 13 % by brush, on Windows 11).
 endif()
