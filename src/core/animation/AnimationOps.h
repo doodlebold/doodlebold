@@ -69,9 +69,10 @@ CopiedFrames copiedFrames(const DocumentState& s, std::vector<int> frames);
 // on a locked one, SizeMismatch when they were copied from a canvas of another size (blocks alone fit any: pasteComposites).
 // `sameCanvas`: copied from this one, so its blocks go on playing its composites; from another, those are pasted with them.
 EditResult<int> pasteFrames(DocumentState& s, const CopiedFrames& copied, int after, bool sameCanvas = true);
-// Keep Only This Frame: what the playhead shows stays (every shown track's frame) as ordinary layers;
-// the other frames, the tracks and the sound clips go. The canvas is an ordinary picture again. NoChange on a picture, LastLayer
-// past every shown track's end, where nothing would stay.
+// Keep Only This Frame: what the playhead shows stays (every shown track's frame) as ordinary layers, a faded track's in a folder
+// with the track's name and opacity, so the picture looks as it did; the other frames, the tracks and the sound clips go. The canvas
+// is an ordinary picture again. NoChange on a picture, LastLayer past every shown track's end, where nothing would stay;
+// FoldersTooDeep and MoreLayersThanAFile where such a folder, or a block's layers, would be more than a file can hold.
 EditResult<> keepOnly(DocumentState& s);
 // Hold More / Hold Less: each frame's hold by `delta` beats, kept in 1 … kMaxHold. NoChange if none changed.
 EditResult<> changeHold(DocumentState& s, std::vector<int> frames, int delta);

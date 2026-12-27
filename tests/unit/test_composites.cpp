@@ -1378,6 +1378,46 @@ TEST(Composites, KeepOnlyThisFrameKeepsABlock) {
     expectWhole(doc.state());
 }
 
+// A faded track inside, on a faded track: a folder in a folder, each at its track's opacity.
+TEST(Composites, KeepOnlyKeepsABlocksFades) {
+    constexpr int kInner = 30, kOuter = 60;  // percent
+    Document doc(kCompositeCanvas, Qt::white);
+    const int id = drawWithComposite(doc);
+    ASSERT_TRUE(doc.openComposite(id).ok());
+    ASSERT_TRUE(doc.setTrackOpacity(1, kInner).ok());
+    ASSERT_TRUE(doc.closeComposite().ok());
+    ASSERT_TRUE(doc.setTrackOpacity(0, kOuter).ok());
+    ASSERT_TRUE(doc.goToCell(0, 1).ok());
+    ASSERT_TRUE(doc.goToBeat(3).ok());
+    const QImage before = animation_ops::exportedBeat(doc.state(), 3);
+    ASSERT_TRUE(doc.keepOnlyCurrentFrame().ok());
+    expectWhole(doc.state());
+    EXPECT_EQ(animation_ops::exportedBeat(doc.state(), 0), before);
+    const LayerNode& outer = doc.layers().root().children.front();
+    EXPECT_EQ(outer.props.opacity, kOuter);
+    ASSERT_FALSE(outer.children.empty());
+    EXPECT_EQ(outer.children.back().props.opacity, kInner);
+    doodlebold::testing::expectSavesSafely(doc.content());
+    ASSERT_TRUE(doc.undo().ok());
+    EXPECT_EQ(trackAt(doc, 0).opacity, kOuter);
+    expectWhole(doc.state());
+}
+
+// The folder a faded track inside a block shows in is kept too, and counts as a level where the block's own track isn't faded.
+TEST(Composites, KeepOnlyRefusesADeepBlock) {
+    Document doc(kCompositeCanvas, Qt::white);
+    drawFrames(doc, 2, 1);
+    LayerId top = doc.currentLayerId();
+    for (int i = 0; i < LayerStack::kMaxFolderLevels; ++i)
+        top = doc.addFolderHolding({top}).value();
+    const int frame = doc.currentFrame();
+    ASSERT_TRUE(doc.setTrackOpacity(0, 40).ok());
+    ASSERT_TRUE(doc.makeComposite(cellsOf(0, {0, 1})).ok());
+    ASSERT_EQ(trackAt(doc, 0).opacity, 100) << "the fade went into the composite";
+    ASSERT_TRUE(doc.goToBeat(frame).ok());
+    expectRefused(doc.keepOnlyCurrentFrame(), EditError::FoldersTooDeep, "a level too many");
+}
+
 // ---- Anything, in any order ----
 
 namespace {

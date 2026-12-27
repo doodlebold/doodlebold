@@ -639,12 +639,25 @@ EditResult<> keepOnly(DocumentState& s) {
         return Failure::failure(EditError::LastLayer);  // past every track's end
     // What the playhead shows is in the stack already, and stays as ordinary layers; a block's copies become the canvas's own.
     std::map<LayerId, LayerId> renamed;
-    for (const AnimationTrack& t : a.tracks)
+    for (AnimationTrack& t : a.tracks)
         if (t.onBlock())
-            for (const LayerId id : t.layers)
+            for (LayerId& id : t.layers) {
                 reassignIds(s.layers, *s.layers.find(id), &renamed);
+                id = renamed.at(id);
+            }
     if (const auto own = renamed.find(s.current); own != renamed.end())
         s.current = own->second;
+    // The tracks go, and their opacity with them: a faded one's layers stay in the folder they were shown in.
+    fadeTracks(a, topLevel(s));
+    bool folders = false;
+    for (LayerNode& n : topLevel(s))
+        if (n.props.id == kNoLayer) {
+            n.props.id = s.layers.allocateId();
+            folders = true;
+        }
+    // A block's faded tracks brought folders of their own, so every layer is looked at, not those in the new ones alone.
+    if (std::ranges::any_of(topLevel(s), [](const LayerNode& n) { return LayerStack::folderLevels(n) > LayerStack::kMaxFolderLevels; }))
+        return Failure::failure(EditError::FoldersTooDeep);
     const Animation old = a;
     a = Animation{};
     a.fps = old.fps;
@@ -654,8 +667,10 @@ EditResult<> keepOnly(DocumentState& s) {
     a.nextSoundId = old.nextSoundId;
     a.nextTrackId = old.nextTrackId;
     a.nextCompositeId = old.nextCompositeId;
-    // The blocks' copies count now (layersAndFolders), a composite on several tracks once for each.
-    return renamed.empty() || layersAndFolders(s) <= file_limits::kMaxLayers ? Failure{} : Failure::failure(EditError::MoreLayersThanAFile);
+    // The blocks' copies count now (layersAndFolders), a composite on several tracks once for each, and so do the tracks' folders.
+    return (renamed.empty() && !folders) || layersAndFolders(s) <= file_limits::kMaxLayers
+               ? Failure{}
+               : Failure::failure(EditError::MoreLayersThanAFile);
 }
 
 EditResult<> changeHold(DocumentState& s, std::vector<int> frames, int delta) {

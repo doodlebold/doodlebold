@@ -4,6 +4,7 @@
 #include "core/document/Clipboard.h"
 #include "core/document/Document.h"
 #include "core/io/DoodleFormat.h"
+#include "core/io/FileLimits.h"
 #include "core/io/ImageConvert.h"
 
 #include <QBuffer>
@@ -1961,6 +1962,92 @@ TEST(AnimationTracks, FadedTrackIsFlattened) {
     ASSERT_TRUE(doc.setTrackOpacity(1, AnimationTrack::kFullOpacity));
     EXPECT_FALSE(doc.hasUnderlay());
     EXPECT_EQ(doc.displayImage().pixel(2, 2), QColor(Qt::yellow).rgba());
+}
+
+// Keep Only This Frame: a faded track's layers go into a folder at its opacity, so the picture stays as it was.
+TEST(AnimationTracks, KeepOnlyKeepsATracksFade) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoLayersOnTop(doc);
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    const QString track = doc.animation().tracks[1].name;
+    const LayerId current = doc.currentLayerId();
+    const QImage before = doc.displayImage();
+    ASSERT_TRUE(doc.keepOnlyCurrentFrame());
+    EXPECT_EQ(doc.displayImage(), before);
+    EXPECT_EQ(doc.currentLayerId(), current);
+    const std::vector<LayerNode>& kept = doc.layers().root().children;
+    ASSERT_EQ(kept.size(), 2u);
+    EXPECT_FALSE(kept[0].isFolder());
+    EXPECT_TRUE(kept[1].isFolder());
+    EXPECT_NE(kept[1].props.id, kNoLayer);
+    EXPECT_EQ(kept[1].props.name, track);
+    EXPECT_EQ(kept[1].props.opacity, kHalf);
+    EXPECT_EQ(kept[1].children.size(), 2u);
+    doodlebold::testing::expectSavesSafely(doc.content());
+    const auto opened = parse(saved(doc.content()));
+    ASSERT_TRUE(opened.ok());
+    EXPECT_EQ(Document(opened.value().content).displayImage(), before);
+    ASSERT_TRUE(doc.undo());
+    EXPECT_EQ(doc.animation().tracks[1].opacity, kHalf);
+    EXPECT_EQ(doc.displayImage(), before);
+}
+
+// Only a faded track with layers there gets a folder: not one at full opacity, nor a hidden one.
+TEST(AnimationTracks, KeepOnlyFoldsOnlyFadedTracks) {
+    Document doc(QSize(32, 32), Qt::white);
+    twoLayersOnTop(doc);
+    const auto ids = [&doc] {
+        std::vector<LayerId> out;
+        for (const LayerNode& n : doc.layers().root().children)
+            out.push_back(n.props.id);
+        return out;
+    };
+    std::vector<LayerId> before = ids();
+    ASSERT_TRUE(doc.keepOnlyCurrentFrame());
+    EXPECT_EQ(ids(), before);
+    ASSERT_TRUE(doc.undo());
+    ASSERT_TRUE(doc.setTrackOpacity(1, kHalf));
+    ASSERT_TRUE(doc.setTrackHidden(1, true));
+    before = ids();
+    ASSERT_EQ(before.size(), 1u);
+    ASSERT_TRUE(doc.keepOnlyCurrentFrame());
+    EXPECT_EQ(ids(), before);
+}
+
+// The track's folder is one level more: refused where the layers' own folders go as deep as folders may.
+TEST(AnimationTracks, KeepOnlyRefusesTooDeepFolders) {
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    LayerId top = doc.currentLayerId();
+    for (int i = 0; i < LayerStack::kMaxFolderLevels; ++i)
+        top = doc.addFolderHolding({top}).value();
+    ASSERT_TRUE(doc.setTrackOpacity(0, kHalf));
+    const int steps = doc.undoStack()->count();
+    EXPECT_EQ(doc.keepOnlyCurrentFrame().error(), EditError::FoldersTooDeep);
+    EXPECT_EQ(doc.undoStack()->count(), steps);
+    EXPECT_EQ(doc.frameCount(), 2);
+    EXPECT_EQ(doc.layers().root().children.front().props.id, top);
+    ASSERT_TRUE(doc.setTrackOpacity(0, AnimationTrack::kFullOpacity));
+    EXPECT_TRUE(doc.keepOnlyCurrentFrame());
+}
+
+// The track's folder counts: a frame with as many layers as a file holds would make a canvas that can't be saved.
+TEST(AnimationTracks, KeepOnlyCountsTheNewFolder) {
+    Document doc(QSize(32, 32), Qt::white);
+    ASSERT_TRUE(doc.newFrame());
+    ASSERT_TRUE(doc.setTrackOpacity(0, kHalf));
+    for (const bool full : {false, true}) {
+        DocumentState s = doc.state();
+        LayerNode folder = s.layers.makeFolder(QStringLiteral("Full"));
+        folder.children.assign(static_cast<std::size_t>(file_limits::kMaxLayers - (full ? 1 : 2)), LayerNode{});
+        for (LayerNode& n : folder.children)
+            n.props.id = s.layers.allocateId();
+        s.animation.tracks[0].layers = {folder.props.id};
+        s.layers.root().children = {std::move(folder)};
+        const EditResult<> kept = animation_ops::keepOnly(s);
+        ASSERT_EQ(kept.ok(), !full);
+        EXPECT_TRUE(!full || kept.error() == EditError::MoreLayersThanAFile);
+    }
 }
 
 // While a stroke paints the faded track, the canvas shows what it paints at the track's opacity, as it will be.
