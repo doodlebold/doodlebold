@@ -11,6 +11,10 @@
 
 #include <algorithm>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 namespace doodlebold {
 
 ClipboardImage ClipboardImage::centred(const QImage& picture, const QSize& canvas) {
@@ -60,10 +64,23 @@ QImage decodedPicture(const QByteArray& bytes) {
     return reader.read();
 }
 
+#ifdef Q_OS_WIN
+// Whether a program offers bytes under Qt's own name for a picture. Qt decodes those by their content among every installed picture
+// reader, and takes them before a Windows bitmap beside them. A Qt program's own picture isn't offered so, but as Windows' formats.
+bool offersBytesAsQtPicture() {
+    static const UINT format = RegisterClipboardFormatW(L"application/x-qt-image");
+    return IsClipboardFormatAvailable(format);
+}
+#endif
+
 }
 
 SystemPicture systemPictureHere() {
     const QString platform = QGuiApplication::platformName();
+#ifdef Q_OS_WIN
+    if (platform == QLatin1String("windows") && offersBytesAsQtPicture())
+        return SystemPicture::Never;
+#endif
     return platform == QLatin1String("xcb") || platform.startsWith(QLatin1String("wayland")) ? SystemPicture::Never
                                                                                              : SystemPicture::WhenNoPictureBytes;
 }
