@@ -353,6 +353,31 @@ TEST(BrushResources, ReplaceLeavesOnlyNew) {
     EXPECT_FALSE(QFile::exists(QDir(lib.kindFolder(ResourceKind::BlotMap)).filePath(QStringLiteral("Mine.bmp"))));
 }
 
+// Windows and macOS keep one file for "Blots" and "blots": the second import must not write over the first.
+TEST(BrushResources, NamesDifferByMoreThanCase) {
+    QTemporaryDir dir, from;
+    BrushResourceLibrary lib(dir.path(), BrushResourceLibrary::BuiltIns::Left);
+    ASSERT_TRUE(lib.add({{ResourceKind::BlotMap, QStringLiteral("Mine"), grey(40)}}).ok());
+    const QString file = from.filePath(QStringLiteral("mine.png"));
+    ASSERT_TRUE(grey(90).save(file));
+    const auto both = lib.importImage(ResourceKind::BlotMap, file);
+    ASSERT_TRUE(both.ok());
+    EXPECT_EQ(both.value(), QStringLiteral("mine 2"));
+    ASSERT_NE(lib.form(QStringLiteral("Mine")), nullptr);
+    EXPECT_EQ(qGray(lib.form(QStringLiteral("Mine"))->image.pixel(3, 3)), 40) << "the first picture is kept";
+
+    const auto replaced = lib.importImage(ResourceKind::BlotMap, file, BrushResourceLibrary::SameName::Replace);
+    ASSERT_TRUE(replaced.ok());
+    EXPECT_EQ(replaced.value(), QStringLiteral("Mine")) << "the name the tools that use it know";
+    EXPECT_EQ(qGray(lib.form(QStringLiteral("Mine"))->image.pixel(3, 3)), 90);
+    EXPECT_EQ(lib.forms().size(), 2u);
+
+    EXPECT_EQ(lib.rename(ResourceKind::BlotMap, QStringLiteral("mine 2"), QStringLiteral("MINE")).error(), ResourceError::NameTaken);
+    const auto recased = lib.rename(ResourceKind::BlotMap, QStringLiteral("Mine"), QStringLiteral("MINE"));
+    ASSERT_TRUE(recased.ok()) << "its own name in other letters is free";
+    EXPECT_NE(lib.form(QStringLiteral("MINE")), nullptr);
+}
+
 TEST(BrushResources, RenameRefusesTakenName) {
     QTemporaryDir dir;
     BrushResourceLibrary lib(dir.path());
